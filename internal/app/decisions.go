@@ -29,6 +29,32 @@ func (s *Service) raiseNoticeDecisions(ctx context.Context, db *store.DB, projec
 	if err != nil {
 		return err
 	}
+	cfg, err := config.LoadReadOnly(s.Home, project.Name)
+	if err != nil {
+		return configFailure(err)
+	}
+	pending, err := db.Decisions(ctx, project.ID, false)
+	if err != nil {
+		return err
+	}
+	for _, decision := range pending {
+		if decision.Kind != "merge_ready" {
+			continue
+		}
+		task, err := db.TaskByID(ctx, project.ID, decision.TaskID)
+		if err != nil {
+			return err
+		}
+		plan, err := task.AdmittedPlan()
+		if err != nil {
+			return admittedPlanFailure(err)
+		}
+		if mergeAuthorityAtAction(task, plan, cfg) {
+			if err := db.ObsoletePendingMergeReadyDecisions(ctx, task.ID, "Current Project merge grant makes User approval unnecessary"); err != nil {
+				return err
+			}
+		}
+	}
 	capNotices, err := db.ReviewCapNotices(ctx, project.ID)
 	if err != nil {
 		return err
@@ -115,7 +141,14 @@ func (s *Service) raiseNoticeDecisions(ctx context.Context, db *store.DB, projec
 			} else if !store.IsNotFound(err) {
 				return err
 			}
-		case notice.Kind == "merge_ready" && task.AutonomyMerge != "auto" && (task.State == store.StateDone || task.State == store.StateMerging):
+		case notice.Kind == "merge_ready" && (task.State == store.StateDone || task.State == store.StateMerging):
+			plan, err := task.AdmittedPlan()
+			if err != nil {
+				return admittedPlanFailure(err)
+			}
+			if mergeAuthorityAtAction(task, plan, cfg) {
+				continue
+			}
 			request.Kind = "merge_ready"
 			request.Question = "Merge " + task.Title + "? " + notice.Summary
 			request.Options = []string{"merge", "wait", "discard"}

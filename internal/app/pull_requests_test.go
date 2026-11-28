@@ -566,6 +566,9 @@ func TestPRMergeRequiresGreenObservationForGatedHead(t *testing.T) {
 	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE tasks SET autonomy_land='auto' WHERE id=?`, task.ID); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(fixture.home, "projects", "shop", "config.toml"), []byte("[autonomy]\nmerge = \"auto\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	fixture.setGHHead(t, task.GatedSHA)
 
 	code, output, _ := fixture.run("merge", "t1", "--execute")

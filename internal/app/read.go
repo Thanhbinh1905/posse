@@ -837,6 +837,17 @@ func (s *Service) show(ctx *axi.Context, args []string) error {
 	if err != nil {
 		return admittedPlanFailure(err)
 	}
+	projectMergeAuthority := cfg.Autonomy.Merge
+	if projectMergeAuthority == "" {
+		projectMergeAuthority = "ask"
+	}
+	effectiveMergeAuthority := "ask"
+	if mergeAuthorityAtAction(task, plan, cfg) {
+		effectiveMergeAuthority = "auto"
+	}
+	if effectiveMergeAuthority != projectMergeAuthority {
+		view["merge_authority"] = map[string]string{"value": effectiveMergeAuthority, "source": mergeAuthoritySource(task, plan, cfg)}
+	}
 	view["review_evidence"] = reviewEvidenceStatus(task)
 	view["admission"] = "legacy"
 	if plan != nil {

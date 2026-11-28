@@ -156,6 +156,19 @@ func TestMergeReadyNoticeRaisesDecisionWhileTaskIsDone(t *testing.T) {
 	if err != nil || len(decisions) != 1 || decisions[0].Kind != "merge_ready" {
 		t.Fatalf("merge_ready Decision = %#v, %v", decisions, err)
 	}
+	if err := os.WriteFile(filepath.Join(fixture.home, "projects", "shop", "config.toml"), []byte("[autonomy]\nmerge = \"auto\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.db.ExecContext(ctx, `UPDATE tasks SET autonomy_land='auto' WHERE id=?`, fixture.task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.raiseNoticeDecisions(ctx, fixture.db, fixture.project); err != nil {
+		t.Fatal(err)
+	}
+	all, err := fixture.db.Decisions(ctx, fixture.project.ID, false)
+	if err != nil || len(all) != 1 || all[0].ObsoleteAt == 0 || !strings.Contains(all[0].ObsoleteReason, "grant") {
+		t.Fatalf("merge Decision after grant: %#v, %v", all, err)
+	}
 }
 
 func TestLegacyWorkerExitedNoticeDoesNotAttachToLaterLaunch(t *testing.T) {

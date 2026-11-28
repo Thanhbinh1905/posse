@@ -15,6 +15,7 @@ import (
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/runtime"
 	"github.com/thanhbinh1905/posse/internal/store"
+	"github.com/thanhbinh1905/posse/internal/taskplan"
 )
 
 func TestLocalMergeRefusesOverlappingRootWriterBeforeChangingTargetRef(t *testing.T) {
@@ -37,6 +38,50 @@ func TestLocalMergeRefusesOverlappingRootWriterBeforeChangingTargetRef(t *testin
 	after := strings.TrimSpace(gitTest(t, fixture.repo, "rev-parse", "refs/heads/main"))
 	if after != before {
 		t.Fatalf("target ref moved despite resource conflict: before=%s after=%s", before, after)
+	}
+}
+
+func TestMergeAuthorityUsesCurrentGrantAndOnlyRestrictsExplicitBriefCaps(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		taskValue  string
+		grantValue string
+		source     string
+		current    string
+		want       bool
+	}{
+		{name: "inherited grant expands", taskValue: "ask", grantValue: "ask", source: "effective config: project", current: "auto", want: true},
+		{name: "inherited grant revoked", taskValue: "auto", grantValue: "auto", source: "effective config: project", current: "ask"},
+		{name: "brief cap narrows", taskValue: "auto", grantValue: "ask", source: "brief: brief.md", current: "auto"},
+		{name: "brief cannot grant beyond current", taskValue: "ask", grantValue: "auto", source: "brief: brief.md", current: "ask"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := mergeAuthorityAtAction(store.Task{AutonomyMerge: tc.taskValue}, &taskplan.Plan{Grants: []taskplan.Grant{{Name: "autonomy.merge", Value: tc.grantValue, Source: tc.source}}}, config.Config{Autonomy: config.Autonomy{Merge: tc.current}})
+			if got != tc.want {
+				t.Fatalf("authority = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestLocalMergeRevocationAppliesToLegacyTaskAtActionTime(t *testing.T) {
+	fixture := newPRMergeFixture(t, "local", store.StateDone)
+	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE tasks SET autonomy_land='auto' WHERE id=?`, fixture.task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(fixture.home, "projects", "shop"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fixture.home, "projects", "shop", "config.toml"), []byte("[autonomy]\nmerge = \"ask\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	code, output, errOutput := fixture.run("merge", "t1", "--execute")
+	if code == 0 || !strings.Contains(output+errOutput, "merge_approval_required") {
+		t.Fatalf("legacy task merged after Project grant revocation: exit=%d output=%s error=%s", code, output, errOutput)
+	}
+	if got := strings.TrimSpace(gitTest(t, fixture.repo, "rev-parse", "refs/heads/main")); got == fixture.headSHA {
+		t.Fatal("target ref moved after revoked legacy grant")
 	}
 }
 
@@ -118,6 +163,10 @@ func TestLocalMergeRequiresApprovalAndTeardownAudits(t *testing.T) {
 	}
 	if got := strings.TrimSpace(gitTest(t, repo, "show", "refs/heads/main:change.txt")); got != "worker change" {
 		t.Fatalf("merged file = %q", got)
+	}
+	var actor, grantSource, recordedQuote, observedConfig string
+	if err := db.QueryRowContext(context.Background(), `SELECT actor,grant_source,user_quote,observed_config FROM approvals WHERE task_id=? AND action='merge' ORDER BY id DESC LIMIT 1`, taskID).Scan(&actor, &grantSource, &recordedQuote, &observedConfig); err != nil || actor != "user" || grantSource == "" || recordedQuote != "User approved this merge" || observedConfig == "" {
+		t.Fatalf("merge audit = actor %q source %q quote %q observed %q err %v", actor, grantSource, recordedQuote, observedConfig, err)
 	}
 	mainSHA := strings.TrimSpace(gitTest(t, repo, "rev-parse", "refs/heads/main"))
 	if !strings.Contains(output.String(), mainSHA) {

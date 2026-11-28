@@ -139,7 +139,11 @@ func (s *Service) preparePullRequestMerge(out *axi.Context, db *store.DB, projec
 			}
 			return axi.Failure("merge_refused", "Task must be done or merging before Merge", false)
 		}
-		if task.AutonomyMerge != "auto" && userQuote == "" {
+		plan, err := task.AdmittedPlan()
+		if err != nil {
+			return admittedPlanFailure(err)
+		}
+		if !mergeAuthorityAtAction(task, plan, cfg) && userQuote == "" {
 			return axi.Failure("merge_approval_required", "pull request merge needs User approval", false, "Pass `--user-approved \"<User's words>\"` after the User approves")
 		}
 	}
@@ -765,10 +769,12 @@ func (s *Service) mergePullRequest(out *axi.Context, db *store.DB, project store
 		if err := requireSelectedReviewAt(ctx, db, project, cfg, task, task.GatedSHA); err != nil {
 			return err
 		}
-		if userQuote != "" {
-			if err := db.RecordApproval(ctx, task.ID, "merge", userQuote); err != nil {
-				return err
-			}
+		plan, err := task.AdmittedPlan()
+		if err != nil {
+			return admittedPlanFailure(err)
+		}
+		if err := s.recordMergeAuthority(ctx, db, project, task, plan, cfg, userQuote); err != nil {
+			return err
 		}
 		confirmed, confirmErr := s.reconcileMergedPullRequest(ctx, db, project, cfg, task, forge, number)
 		if confirmErr != nil {
@@ -807,15 +813,24 @@ func (s *Service) mergePullRequest(out *axi.Context, db *store.DB, project store
 	if err := requireSelectedReviewAt(ctx, db, project, cfg, task, task.GatedSHA); err != nil {
 		return err
 	}
-	if userQuote != "" {
-		if err := db.RecordApproval(ctx, task.ID, "merge", userQuote); err != nil {
-			return err
-		}
-	}
 	if err := s.requirePRTargetFresh(ctx, db, project, cfg, task, "", task.MergeMode, task.GatedSHA); err != nil {
 		return err
 	}
 	if err := requireGreenObservation(ctx, db, task); err != nil {
+		return err
+	}
+	plan, err := task.AdmittedPlan()
+	if err != nil {
+		return admittedPlanFailure(err)
+	}
+	liveConfig, err := config.LoadReadOnly(s.Home, project.Name)
+	if err != nil {
+		return configFailure(err)
+	}
+	if !mergeAuthorityAtAction(task, plan, liveConfig) && userQuote == "" {
+		return axi.Failure("merge_approval_required", "pull request merge needs User approval", false, "Pass `--user-approved \"<User's words>\"` after the User approves")
+	}
+	if err := s.recordMergeAuthority(ctx, db, project, task, plan, liveConfig, userQuote); err != nil {
 		return err
 	}
 	method := defaultValue(cfg.Defaults.MergeMethod, "squash")

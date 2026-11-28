@@ -649,6 +649,17 @@ func (db *DB) TransitionWithApproval(ctx context.Context, taskID int64, expected
 	return db.PersistTask(ctx, taskID)
 }
 
+func (db *DB) RecordMergeAuthority(ctx context.Context, taskID, projectID int64, quote, actor, grantSource, configKey, configValue, observedConfig string) error {
+	if actor != "user" && actor != "lead" {
+		return fmt.Errorf("invalid merge authority actor %q", actor)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO approvals(task_id,action,user_quote,at,actor,grant_source,config_approval_id,observed_config)
+		VALUES(?,'merge',?,?,?, ?, (SELECT id FROM config_approvals WHERE project_id=? AND key=? AND action='set' AND value=? ORDER BY id DESC LIMIT 1),?)`, taskID, quote, time.Now().UnixMilli(), actor, grantSource, projectID, configKey, configValue, observedConfig); err != nil {
+		return err
+	}
+	return db.PersistTask(ctx, taskID)
+}
+
 func (db *DB) RecordApproval(ctx context.Context, taskID int64, action, quote string) error {
 	if strings.TrimSpace(quote) == "" {
 		return fmt.Errorf("user approval quote is required")
