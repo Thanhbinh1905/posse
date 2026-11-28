@@ -161,6 +161,7 @@ func (s *Service) commands() *axi.Command {
 		{Name: "list", Usage: "$ list [--all] [--full]", Summary: "List Tasks in this Project or every Project.", Handler: s.ls},
 		{Name: "queue", Summary: "Manage queued Tasks.", Subcommands: []*axi.Command{
 			{Name: "move", Usage: "$ queue move <task>", Summary: "Move a queued Task to the front without changing Worker capacity.", Handler: s.moveQueuedTask},
+			{Name: "prerequisites", Usage: "$ queue prerequisites <task> [--after <task:milestone>]... | --clear", Summary: "Revise the complete prerequisite set of a queued Task without changing its admitted identity or frozen inputs.", Handler: s.reviseQueuedPrerequisites},
 		}},
 		{Name: "heavy", Usage: "$ heavy --status | heavy [--class cpu|reviewer] -- <command>", Summary: "Run a command after acquiring a machine-wide slot, or list current holders.", Handler: s.heavyCommand},
 		{Name: "show", Usage: "$ show <task> [--full]", Summary: "Inspect a Task, model-error recovery episode, undelivered messages, Signals and transitions.", Handler: s.show},
@@ -230,6 +231,7 @@ func (s *Service) commands() *axi.Command {
 		{Name: "ack", Usage: "$ ack <id...|all>", Summary: "Acknowledge open Notices.", Handler: s.ack},
 		{Name: "project", Summary: "Inspect or change a Project's settings.", Subcommands: []*axi.Command{
 			{Name: "add", Usage: "$ project add [--name <n>]", Summary: "Register a Git repository, workspace or Directory Project without starting its Lead.", Handler: s.projectAdd},
+			{Name: "init", Usage: "$ project init [--user-approved <quote>]", Summary: "Initialize Git in a Directory Project after explicit consent, without staging or committing files.", Handler: s.projectInit},
 			{Name: "scan", Usage: "$ project scan [<name>]", Summary: "Re-detect a workspace Project's member repositories, or convert a Directory Project whose folder gained Git.", Handler: s.projectScan},
 			{Name: "show", Summary: "Show a Project's effective config.", Handler: s.projectShow},
 			{Name: "move", Summary: "Update a moved Project's root path.", Handler: s.projectMove},
