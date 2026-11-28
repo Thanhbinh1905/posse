@@ -1108,12 +1108,13 @@ func (s *Service) handleGreenhouseBlockingVerdict(ctx context.Context, db *store
 			return err
 		}
 		maxRounds := plan.ValidationLoops.MaxReviewRounds()
-		if usage.ReviewRounds >= maxRounds {
+		used := reviewCapUsed(current, usage)
+		if used >= maxRounds {
 			binding, err := reviewCapHead(ctx, db, project, current)
 			if err != nil {
 				return err
 			}
-			if err := s.raiseReviewCapNotice(ctx, db, project, current, binding, usage.ReviewRounds, maxRounds); err != nil {
+			if err := s.raiseReviewCapNotice(ctx, db, project, current, binding, used, maxRounds); err != nil {
 				return err
 			}
 			if err := s.deliverNotices(ctx, db, project); err != nil && !isHerdrUnavailable(err) {

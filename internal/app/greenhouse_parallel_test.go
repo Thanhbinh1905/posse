@@ -772,7 +772,7 @@ func TestGreenhousePassQueuesPublicationForNeedsDecisionWorker(t *testing.T) {
 	}
 }
 
-func TestGreenhouseBlockingVerdictAfterPassAndCIFixRaisesReviewCap(t *testing.T) {
+func TestGreenhouseBlockingVerdictAfterPassAndCIFixUsesRepairRoundsForCap(t *testing.T) {
 	ctx := context.Background()
 	f := newPRMergeFixture(t, "local", store.StateDone)
 	defer f.db.Close()
@@ -797,6 +797,9 @@ func TestGreenhouseBlockingVerdictAfterPassAndCIFixRaisesReviewCap(t *testing.T)
 		t.Fatal(err)
 	}
 	seedHistoricalValidationFixRounds(t, f, 2)
+	if _, err := f.db.AddSignal(ctx, f.task.ID, "done", "Two Review fixes completed", map[string]string{}); err != nil {
+		t.Fatal(err)
+	}
 	for i, outcome := range []string{"findings", "findings", "clean"} {
 		verdict := store.Verdict{TaskID: f.task.ID, Repository: f.project.Name, Provider: store.GreenhouseReviewProvider, Protocol: "2", Grant: fmt.Sprintf("shop/t1/shop/r%d", i+1), Head: f.headSHA, Target: f.headSHA, ReviewBase: f.headSHA, Outcome: outcome, Mode: "gate"}
 		if outcome == "findings" {
@@ -823,15 +826,8 @@ func TestGreenhouseBlockingVerdictAfterPassAndCIFixRaisesReviewCap(t *testing.T)
 	if err := f.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM notices WHERE task_id=? AND kind='review_cap_reached'`, f.task.ID).Scan(&caps); err != nil {
 		t.Fatal(err)
 	}
-	if fixes != 2 || caps != 1 {
-		t.Fatalf("review fixes=%d review_cap_reached Notices=%d; want two fixes and one cap Notice", fixes, caps)
-	}
-	if err := f.service.raiseNoticeDecisions(ctx, f.db, f.project); err != nil {
-		t.Fatal(err)
-	}
-	decisions, err := f.db.PendingDecisions(ctx, f.project.ID)
-	if err != nil || len(decisions) != 1 || decisions[0].Kind != "review_cap" {
-		t.Fatalf("pending Decisions=%+v err=%v; want one review_cap Decision", decisions, err)
+	if fixes != 3 || caps != 0 {
+		t.Fatalf("review fixes=%d review_cap_reached Notices=%d; want the third allowed fix and no cap Notice", fixes, caps)
 	}
 }
 
