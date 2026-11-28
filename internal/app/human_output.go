@@ -150,7 +150,8 @@ func renderUpdateInstalledHuman(ctx *axi.Context, current, version, binary strin
 	if backupWarning != "" {
 		fmt.Fprintf(ctx.Out, "  Warning: %s\n", backupWarning)
 	}
-	fmt.Fprintln(ctx.Out, "Next: run `posse doctor` to verify the update.")
+	fmt.Fprintln(ctx.Out, "Next: installation and setup completed; restart agent sessions to load updated integrations.")
+	fmt.Fprintln(ctx.Out, "Run `posse doctor` to verify the installed setup.")
 	return nil
 }
 

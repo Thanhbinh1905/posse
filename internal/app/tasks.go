@@ -1466,7 +1466,7 @@ func workerProtocol(home string, project store.Project, task store.Task, brief d
 	workerCache := workerGoBuildCachePath(home)
 	work += " Wrap heavy commands, including multi-package `go test`, every `-race` run, `scripts/preflight.sh` and E2E shard runs, with `posse heavy -- <command>`. Wrap Greenhouse `cmd/eval run`, `judge` and `fix-run` with `posse heavy --class reviewer -- <command>`. Run those commands in the background and wait for them so slot waits do not occupy the agent's foreground-command timeout."
 	temporaryFiles := fmt.Sprintf("Use the Posse-owned Task scratch directory `%s` for every temporary file, repro fixture, test home and Task-specific cache. Posse exports `TMPDIR`, `GOTMPDIR`, `TMP` and `TEMP` to this directory. Do not write temporary data to `/tmp` or the Sandbox. Go builds use the shared Posse-owned `GOCACHE` at `%s`, which is shared across Tasks and periodically pruned; `GOMODCACHE` remains the user's shared module cache. Do not create per-Task Go caches.", scratchPath, workerCache)
-	signalFiles := fmt.Sprintf("Files passed to `--findings` and `--report` may be in this Worker's worktree or this Task's scratch directory (`%s`); relative paths resolve against the shell's current directory, and paths outside those locations are refused.", scratchPath)
+	signalFiles := fmt.Sprintf("Files passed to `--findings`, `--report` and `--attach` may be in this Worker's worktree or this Task's scratch directory (`%s`); relative paths resolve against the shell's current directory, and paths outside those locations are refused. Scratch attachments are saved under the Task Report's `scratch/` directory.", scratchPath)
 	header := fmt.Sprintf("# Worker protocol\n\nTask: %s\nProject: %s\n", taskIDString(task.Seq), project.Name)
 	if brief.Ticket != nil {
 		header += "Ticket: " + brief.Ticket.String() + "\n"
@@ -2138,8 +2138,8 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 				return err
 			}
 		}
-		for _, path := range attachments {
-			if err := saveExplicitAttachment(task, home, project, path); err != nil {
+		if len(attachments) > 0 {
+			if err := saveExplicitAttachments(task, home, project, attachments); err != nil {
 				return axi.Failure("signal_invalid", err.Error(), false)
 			}
 		}
@@ -2370,6 +2370,11 @@ func (s *Service) brief(ctx *axi.Context, args []string) error {
 	return ctx.Print(axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "brief", Value: string(contents)}, {Key: "help", Value: []any{"Use `posse signal` to report this Worker's state"}}})
 }
 
+func researchTaskFollowUpHelp(home string, project store.Project, task store.Task) string {
+	reportPath := filepath.Join(home, "projects", project.Name, "tasks", taskIDString(task.Seq), "report.md")
+	return "Continue with a new Research Task and cite the prior Report at `" + reportPath + "` in its Brief"
+}
+
 func (s *Service) send(ctx *axi.Context, args []string) (returnErr error) {
 	defer func() {
 		if returnErr == nil {
@@ -2465,11 +2470,17 @@ func (s *Service) send(ctx *axi.Context, args []string) (returnErr error) {
 		}
 	}
 	if task.State == store.StateDone && task.Type != "change" {
-		return axi.Failure("message_refused", "Task is not accepting Worker instructions in state done because it is not a Change Task", false, "Create a new Change Task with `posse start --brief <file> [--name <short>]` to continue the work")
+		nextStep := "Create a new Change Task with `posse start --brief <file> [--name <short>]` to continue the work"
+		if task.Type == "research" {
+			nextStep = researchTaskFollowUpHelp(home, project, task)
+		}
+		return axi.Failure("message_refused", "Task is not accepting Worker instructions in state done because it is not a Change Task", false, nextStep)
 	}
 	if task.State == store.StateReported || task.State == store.StateMerged || task.State == store.StateTornDown || task.State == store.StateFailed || task.State == store.StateLost {
 		nextStep := "Create a new Change Task with `posse start --brief <file> [--name <short>]` to continue the work"
-		if task.State == store.StateFailed || task.State == store.StateLost {
+		if task.Type == "research" && task.State != store.StateFailed && task.State != store.StateLost {
+			nextStep = researchTaskFollowUpHelp(home, project, task)
+		} else if task.State == store.StateFailed || task.State == store.StateLost {
 			nextStep = "Run `posse relaunch " + taskIDString(task.Seq) + "` to resume this Task"
 		}
 		return axi.Failure("message_refused", "Task is not accepting Worker instructions in state "+string(task.State), false, nextStep)
@@ -4019,33 +4030,6 @@ func validateChangeSignal(ctx context.Context, task store.Task) error {
 
 func copySignalFile(home string, project store.Project, task store.Task, supplied, destination string) (string, error) {
 	path, contents, err := resolveSignalFile(home, project, task, supplied)
-	if err != nil {
-		return "", err
-	}
-	if err := writeFile(destination, contents); err != nil {
-		return "", err
-	}
-	return path, nil
-}
-
-func copyWorktreeFile(task store.Task, supplied, destination string) (string, error) {
-	root, err := filepath.Abs(task.WorktreePath)
-	if err != nil {
-		return "", err
-	}
-	path := supplied
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(root, path)
-	}
-	path, err = filepath.EvalSymlinks(path)
-	if err != nil {
-		return "", err
-	}
-	relative, err := filepath.Rel(root, path)
-	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("report and findings files must stay inside the Worker's worktree")
-	}
-	contents, err := os.ReadFile(path)
 	if err != nil {
 		return "", err
 	}

@@ -48,7 +48,7 @@ func TestUpdateHumanOutputGolden(t *testing.T) {
 	if err := renderUpdateInstalledHuman(ctx, "v1.2.0", "v1.3.0", "/opt/posse", nil, []watchProcess{{Project: "demo", Kind: "lead"}}, "", ""); err != nil {
 		t.Fatal(err)
 	}
-	want := "Posse update\n  Current:  v1.2.0\n  Latest:   v1.3.0\n  Download: complete\n  Verify:   SHA-256 checksum passed\n  Installed: v1.3.0\n  Binary:    /opt/posse\n  Watches:  restart requested for 1\n    demo (lead): Lead restarts its background Watch on its next wake\nNext: run `posse doctor` to verify the update.\n"
+	want := "Posse update\n  Current:  v1.2.0\n  Latest:   v1.3.0\n  Download: complete\n  Verify:   SHA-256 checksum passed\n  Installed: v1.3.0\n  Binary:    /opt/posse\n  Watches:  restart requested for 1\n    demo (lead): Lead restarts its background Watch on its next wake\nNext: installation and setup completed; restart agent sessions to load updated integrations.\nRun `posse doctor` to verify the installed setup.\n"
 	if output.String() != want {
 		t.Fatalf("update install output:\n%s\nwant:\n%s", output.String(), want)
 	}

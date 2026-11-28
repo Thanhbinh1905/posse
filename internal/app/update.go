@@ -198,7 +198,7 @@ func (s *Service) update(ctx *axi.Context, args []string) error {
 	if err := s.installRelease(ctx.Context, release, parsed.Bool("force"), parsed.Bool("stop-watches"), &installed, &stopped); err != nil {
 		return err
 	}
-	result := axi.Object{{Key: "installed", Value: release.Tag}, {Key: "binary", Value: installed.binary}, {Key: "backup", Value: installed.backup}, {Key: "stopped_watches", Value: watchRows(stopped, true)}, {Key: "reexec_watches", Value: watchRows(installed.reexecWatches, true)}, {Key: "help", Value: []any{"Run `posse doctor` to verify the update"}}}
+	result := axi.Object{{Key: "installed", Value: release.Tag}, {Key: "binary", Value: installed.binary}, {Key: "backup", Value: installed.backup}, {Key: "stopped_watches", Value: watchRows(stopped, true)}, {Key: "reexec_watches", Value: watchRows(installed.reexecWatches, true)}, {Key: "help", Value: []any{"Installation and setup completed; restart agent sessions to load updated integrations", "Run `posse doctor` to verify the installed setup"}}}
 	if installed.reexecWarning != "" {
 		result = append(result, axi.Field{Key: "watch_reexec_warning", Value: installed.reexecWarning})
 	}
