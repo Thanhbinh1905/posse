@@ -751,39 +751,100 @@ func safeAttachmentDestination(root, path string) error {
 	return nil
 }
 
+const explicitAttachmentMaxBytes = 10 << 20
+
 // saveExplicitAttachment includes ignored evidence named by a Worker on its done Signal.
 func saveExplicitAttachment(task store.Task, home string, project store.Project, supplied string) error {
-	root, err := filepath.Abs(task.WorktreePath)
+	worktree, err := filepath.Abs(task.WorktreePath)
 	if err != nil {
 		return err
 	}
+	scratch, err := validatedTaskScratchRoot(home, project, task)
+	if err != nil {
+		return fmt.Errorf("invalid Task scratch directory: %w", err)
+	}
 	path := supplied
 	if !filepath.IsAbs(path) {
-		path = filepath.Join(root, path)
+		path = filepath.Join(worktree, path)
+	}
+	path, err = filepath.Abs(path)
+	if err != nil {
+		return err
+	}
+	root, prefix := "", ""
+	for _, candidate := range []struct{ path, prefix string }{{worktree, ""}, {scratch, "scratch"}} {
+		if workspaceRelativePathWithin(candidate.path, path) {
+			root, prefix = candidate.path, candidate.prefix
+			break
+		}
+	}
+	if root == "" {
+		return fmt.Errorf("attachment must stay inside the Worker's worktree (Sandbox) or this Task's scratch directory")
 	}
 	relative, err := filepath.Rel(root, path)
-	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(os.PathSeparator)) || relative == ".git" || strings.HasPrefix(relative, ".git"+string(os.PathSeparator)) {
-		return fmt.Errorf("attachment must stay inside the Worker's Sandbox")
+	if err != nil || relative == "." || isGitMetadataPath(relative) {
+		return fmt.Errorf("invalid attachment %q", supplied)
 	}
 	destination := filepath.Join(home, "projects", project.Name, "tasks", taskIDString(task.Seq))
-	return filepath.WalkDir(path, func(source string, entry os.DirEntry, err error) error {
-		if err != nil {
-			return err
+	type attachmentCopy struct {
+		target   string
+		contents []byte
+	}
+	var copies []attachmentCopy
+	var totalBytes int64
+	err = filepath.WalkDir(path, func(source string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
 		}
 		if entry.IsDir() {
 			return nil
 		}
-		name, err := filepath.Rel(root, source)
-		if err != nil || name == "report.md" || name == "brief.md" || name == "launch.md" || name == "relaunch.md" || name == "findings.toon" || name == reportBundleManifestName {
+		name, err := filepath.Rel(path, source)
+		if err != nil {
+			return err
+		}
+		attachmentPath := filepath.Join(relative, name)
+		if attachmentPath == "report.md" || attachmentPath == "brief.md" || attachmentPath == "launch.md" || attachmentPath == "relaunch.md" || attachmentPath == "findings.toon" || attachmentPath == reportBundleManifestName {
 			return fmt.Errorf("invalid attachment %q", source)
 		}
+		name = filepath.Join(prefix, attachmentPath)
+		resolvedSource, err := filepath.EvalSymlinks(source)
+		if err != nil || !workspaceRelativePathWithin(root, resolvedSource) {
+			return fmt.Errorf("attachment must stay inside the Worker's worktree (Sandbox) or this Task's scratch directory")
+		}
+		info, err := os.Stat(resolvedSource)
+		if err != nil || !info.Mode().IsRegular() {
+			return fmt.Errorf("attachment %q is not a regular file", source)
+		}
+		if info.Size() > explicitAttachmentMaxBytes-totalBytes {
+			return fmt.Errorf("attachments exceed the %d-byte size limit", explicitAttachmentMaxBytes)
+		}
+		totalBytes += info.Size()
 		target := filepath.Join(destination, name)
 		if err := safeAttachmentDestination(destination, target); err != nil {
 			return err
 		}
-		_, err = copyWorktreeFile(task, source, target)
-		return err
+		if _, err := os.Lstat(target); err == nil {
+			return fmt.Errorf("attachment %q conflicts with an existing saved file", name)
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+		contents, err := os.ReadFile(resolvedSource)
+		if err != nil {
+			return err
+		}
+		copies = append(copies, attachmentCopy{target: target, contents: contents})
+		return nil
 	})
+	if err != nil {
+		return err
+	}
+	for _, copy := range copies {
+		if err := writeFile(copy.target, copy.contents); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func reportAttachments(home string, project store.Project, task store.Task) ([]string, error) {

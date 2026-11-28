@@ -883,8 +883,8 @@ func TestUpdateFromUserShellPaneBacksUpAndAtomicallyInstallsVerifiedArchive(t *t
 	if code != 0 {
 		t.Fatalf("update --stop-watches: %d %s", code, output)
 	}
-	if !strings.Contains(output, "stopped_watches") || !strings.Contains(output, "watch") || !strings.Contains(output, "lead") || !strings.Contains(output, "Project watch re-execs") || !strings.Contains(output, "Lead restarts") {
-		t.Fatalf("update omitted stopped processes or restart owners: %s", output)
+	if !strings.Contains(output, "stopped_watches") || !strings.Contains(output, "watch") || !strings.Contains(output, "lead") || !strings.Contains(output, "Project watch re-execs") || !strings.Contains(output, "Lead restarts") || !strings.Contains(output, "Installation and setup completed") || !strings.Contains(output, "restart agent sessions to load updated integrations") || !strings.Contains(output, "posse doctor") {
+		t.Fatalf("update omitted stopped processes, restart owners or integration guidance: %s", output)
 	}
 	leadStopped := waitForFile(2*time.Second, lead.stopped)
 	tabStopped := waitForFile(2*time.Second, watchTab.stopped)

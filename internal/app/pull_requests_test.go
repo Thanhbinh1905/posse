@@ -352,6 +352,25 @@ func TestSendToMergeWithoutFailureNoticeReturnsToWorking(t *testing.T) {
 	}
 }
 
+func TestSendResearchFollowUpNamesResearchAndPriorReport(t *testing.T) {
+	fixture := newPRMergeFixture(t, "pr", store.StateReported)
+	defer fixture.db.Close()
+	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE tasks SET type='research',state='reported' WHERE id=?`, fixture.task.ID); err != nil {
+		t.Fatal(err)
+	}
+	reportPath := filepath.Join(fixture.home, "projects", fixture.project.Name, "tasks", "t1", "report.md")
+	if err := os.MkdirAll(filepath.Dir(reportPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(reportPath, []byte("prior findings\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, output, errOutput := fixture.run("send", "t1", "Continue the investigation")
+	if code != 1 || !strings.Contains(output, "message_refused") || !strings.Contains(output, "Research Task") || !strings.Contains(output, reportPath) || strings.Contains(output, "Change Task") {
+		t.Fatalf("Research follow-up guidance exit=%d output=%s error=%s", code, output, errOutput)
+	}
+}
+
 func TestSendRefusesTerminalTasksWithNextSteps(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -363,8 +382,8 @@ func TestSendRefusesTerminalTasksWithNextSteps(t *testing.T) {
 		{name: "torn-down", state: store.StateTornDown, taskType: "change", next: "Create a new Change Task"},
 		{name: "failed", state: store.StateFailed, taskType: "change", next: "posse relaunch t1"},
 		{name: "lost", state: store.StateLost, taskType: "change", next: "posse relaunch t1"},
-		{name: "reported", state: store.StateReported, taskType: "research", next: "Create a new Change Task"},
-		{name: "done non-change", state: store.StateDone, taskType: "research", next: "Create a new Change Task"},
+		{name: "reported", state: store.StateReported, taskType: "research", next: "Research Task"},
+		{name: "done non-change", state: store.StateDone, taskType: "research", next: "Research Task"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

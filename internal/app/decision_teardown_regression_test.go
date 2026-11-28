@@ -113,7 +113,14 @@ func TestResearchDoneSignalCopiesExplicitIgnoredAttachments(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	code, out, stderr := f.run("signal", "done", "Report ready", "--report", "report.md", "--attach", "ignored/probe.txt", "--attach", "ignored/log.txt")
+	scratch, err := ensureTaskScratch(f.home, f.project, f.task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(scratch, "scratch-evidence.txt"), []byte("from scratch"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, stderr := f.run("signal", "done", "Report ready", "--report", "report.md", "--attach", "ignored/probe.txt", "--attach", "ignored/log.txt", "--attach", filepath.Join(scratch, "scratch-evidence.txt"))
 	if code != 0 {
 		t.Fatalf("done --attach: %s %s", out, stderr)
 	}
@@ -122,6 +129,10 @@ func TestResearchDoneSignalCopiesExplicitIgnoredAttachments(t *testing.T) {
 		if err != nil || string(saved) != name {
 			t.Fatalf("%s missing: %q %v", name, saved, err)
 		}
+	}
+	saved, err := os.ReadFile(filepath.Join(f.home, "projects", "shop", "tasks", "t1", "scratch", "scratch-evidence.txt"))
+	if err != nil || string(saved) != "from scratch" {
+		t.Fatalf("scratch attachment missing: %q %v", saved, err)
 	}
 }
 
