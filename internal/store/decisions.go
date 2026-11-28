@@ -457,7 +457,12 @@ const decisionSourceNoticesQuery = `SELECT n.id,n.project_id,COALESCE(n.task_id,
 		SELECT n.id,n.project_id,COALESCE(n.task_id,0),n.kind,n.summary,n.data_json,n.created_at,COALESCE(n.delivered_at,0),COALESCE(n.acked_at,0)
 		FROM tasks t INDEXED BY tasks_project_state_idx JOIN notices n INDEXED BY notices_task_kind_idx ON n.task_id=t.id AND n.kind='merge_ready'
 		WHERE t.project_id=? AND n.project_id=t.project_id AND t.state IN ('done','merging')
-		AND (t.autonomy_land<>'auto' OR EXISTS(SELECT 1 FROM decisions d WHERE d.project_id=n.project_id AND d.origin='notice:'||n.id AND d.kind='merge_ready' AND d.answered_at=0 AND d.obsolete_at>0 AND d.obsolete_reason='` + MergeGrantDecisionObsoleteReason + `'))
+		AND (t.autonomy_land<>'auto' OR EXISTS(
+			SELECT 1 FROM task_plan_revisions r, json_each(CASE WHEN json_valid(r.plan_json) THEN r.plan_json ELSE '{}' END,'$.grants') g
+			WHERE r.task_id=t.id AND r.revision=t.plan_revision
+			AND json_extract(g.value,'$.name')='autonomy.merge' AND json_extract(g.value,'$.value')='ask'
+			AND json_extract(g.value,'$.source') LIKE 'brief:%'
+		) OR EXISTS(SELECT 1 FROM decisions d WHERE d.project_id=n.project_id AND d.origin='notice:'||n.id AND d.kind='merge_ready' AND d.answered_at=0 AND d.obsolete_at>0 AND d.obsolete_reason='` + MergeGrantDecisionObsoleteReason + `'))
 		AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.project_id=n.project_id AND d.origin='notice:'||n.id AND (d.answered_at<>0 OR d.obsolete_at=0 OR d.obsolete_reason<>'` + MergeGrantDecisionObsoleteReason + `'))
 		UNION
 		SELECT n.id,n.project_id,COALESCE(n.task_id,0),n.kind,n.summary,n.data_json,n.created_at,COALESCE(n.delivered_at,0),COALESCE(n.acked_at,0)
