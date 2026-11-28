@@ -69,6 +69,11 @@ func TestClassifyModelErrorAtTurnEnd(t *testing.T) {
 			output: "────────────────\nRead worker.log\nError: stream error: stream disconnected before completion: stream closed before response.completed\n" + piErrorHelpLine + "\n────────────────",
 		},
 		{
+			name:   "wrapped Pi error inside a closed tool panel is ignored",
+			agent:  "pi",
+			output: "────────────────\nError: stream error: stream disconnected before completion: stream closed before response.completed\ncontinued error details\n" + piErrorHelpLine + "\n────────────────",
+		},
+		{
 			name:   "Pi failure after a completed tool result",
 			agent:  "pi",
 			output: "────────────────\n$ grep stream-error worker.log\nno match\n────────────────\nError: stream error: stream disconnected before completion: stream closed before response.completed\n" + piErrorHelpLine,
