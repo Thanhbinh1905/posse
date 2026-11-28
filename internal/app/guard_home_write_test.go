@@ -191,7 +191,7 @@ func TestRunGuardUsesRelaunchedTasksCurrentSandboxAfterReleaseAndReuse(t *testin
 	t.Setenv(workerHomeEnv, home)
 	t.Setenv("HERDR_PANE_ID", "")
 	t.Setenv("POSSE_PROJECT", "shop")
-	t.Setenv("POSSE_TASK_SEQ", "1")
+	t.Setenv("POSSE_TASK_SEQ", "t1")
 	if err := os.MkdirAll(oldSandbox, 0o700); err != nil {
 		t.Fatal(err)
 	}

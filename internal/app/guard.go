@@ -144,7 +144,7 @@ func (s *Service) workerWritable(home string) []string {
 		if err != nil {
 			return nil
 		}
-		task, err = db.Task(ctx, project.ID, "t"+taskSeq)
+		task, err = db.Task(ctx, project.ID, taskSeq)
 		if err != nil {
 			return nil
 		}
