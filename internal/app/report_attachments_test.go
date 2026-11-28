@@ -13,6 +13,32 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
+func TestExplicitAttachmentRejectsNestedGitMetadata(t *testing.T) {
+	home := t.TempDir()
+	project := store.Project{Name: "shop"}
+	task := store.Task{Seq: 1, WorktreePath: filepath.Join(t.TempDir(), "worktree")}
+	if err := os.MkdirAll(task.WorktreePath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	scratch, err := ensureTaskScratch(home, project, task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	directory := filepath.Join(scratch, "evidence", ".git")
+	if err := os.MkdirAll(directory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(directory, "config"), []byte("git metadata"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveExplicitAttachment(task, home, project, filepath.Join(scratch, "evidence")); err == nil || !strings.Contains(err.Error(), "Git metadata") {
+		t.Fatalf("nested Git metadata attachment error = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(home, "projects", project.Name, "tasks", "t1", "scratch", "evidence", ".git", "config")); !os.IsNotExist(err) {
+		t.Fatalf("nested Git metadata was saved: %v", err)
+	}
+}
+
 func TestExplicitAttachmentFromScratchRejectsEscapesAndCollisions(t *testing.T) {
 	home := t.TempDir()
 	project := store.Project{Name: "shop"}

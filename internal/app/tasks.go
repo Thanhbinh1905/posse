@@ -2462,7 +2462,7 @@ func (s *Service) send(ctx *axi.Context, args []string) (returnErr error) {
 	}
 	if task.State == store.StateReported || task.State == store.StateMerged || task.State == store.StateTornDown || task.State == store.StateFailed || task.State == store.StateLost {
 		nextStep := "Create a new Change Task with `posse start --brief <file> [--name <short>]` to continue the work"
-		if task.Type == "research" {
+		if task.Type == "research" && task.State != store.StateFailed && task.State != store.StateLost {
 			nextStep = researchTaskFollowUpHelp(home, project, task)
 		} else if task.State == store.StateFailed || task.State == store.StateLost {
 			nextStep = "Run `posse relaunch " + taskIDString(task.Seq) + "` to resume this Task"

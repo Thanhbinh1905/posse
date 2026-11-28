@@ -382,6 +382,8 @@ func TestSendRefusesTerminalTasksWithNextSteps(t *testing.T) {
 		{name: "torn-down", state: store.StateTornDown, taskType: "change", next: "Create a new Change Task"},
 		{name: "failed", state: store.StateFailed, taskType: "change", next: "posse relaunch t1"},
 		{name: "lost", state: store.StateLost, taskType: "change", next: "posse relaunch t1"},
+		{name: "failed research", state: store.StateFailed, taskType: "research", next: "posse relaunch t1"},
+		{name: "lost research", state: store.StateLost, taskType: "research", next: "posse relaunch t1"},
 		{name: "reported", state: store.StateReported, taskType: "research", next: "Research Task"},
 		{name: "done non-change", state: store.StateDone, taskType: "research", next: "Research Task"},
 	}

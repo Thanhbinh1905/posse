@@ -800,6 +800,9 @@ func saveExplicitAttachment(task store.Task, home string, project store.Project,
 			return err
 		}
 		attachmentPath := filepath.Join(relative, name)
+		if isGitMetadataPath(attachmentPath) {
+			return fmt.Errorf("attachment %q contains reserved Git metadata", source)
+		}
 		if attachmentPath == "report.md" || attachmentPath == "brief.md" || attachmentPath == "launch.md" || attachmentPath == "relaunch.md" || attachmentPath == "findings.toon" || attachmentPath == reportBundleManifestName {
 			return fmt.Errorf("invalid attachment %q", source)
 		}
