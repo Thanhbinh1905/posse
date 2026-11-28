@@ -135,13 +135,32 @@ func (s *Service) workerWritable(home string) []string {
 	}
 	defer db.Close()
 	ctx := context.Background()
-	task, err := s.workerTask(ctx, db)
-	if err != nil || task.WorktreePath == "" {
-		return fallback
+	var task store.Task
+	var project store.Project
+	projectName, taskSeq := os.Getenv("POSSE_PROJECT"), os.Getenv("POSSE_TASK_SEQ")
+	if projectName != "" && taskSeq != "" {
+		var err error
+		project, err = db.ProjectByName(ctx, projectName)
+		if err != nil {
+			return nil
+		}
+		task, err = db.Task(ctx, project.ID, taskSeq)
+		if err != nil {
+			return nil
+		}
+	} else {
+		var err error
+		task, err = s.workerTask(ctx, db)
+		if err != nil {
+			return fallback
+		}
+		project, err = db.ProjectByID(ctx, task.ProjectID)
+		if err != nil {
+			return fallback
+		}
 	}
-	project, err := db.ProjectByID(ctx, task.ProjectID)
-	if err != nil {
-		return fallback
+	if task.WorktreePath == "" {
+		return nil
 	}
 	scratch, err := taskScratchPath(home, project, task)
 	if err != nil {
