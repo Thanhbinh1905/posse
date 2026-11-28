@@ -3678,7 +3678,7 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 		}
 		instructions := relaunchInstructionsFor(task, gitStateReport, messages, currentTurn)
 		if waitingOn != "" {
-			instructions = []byte("This Task is waiting on " + waitingOn + ". Do not resume work until Posse delivers a resume instruction.\n")
+			instructions = []byte("This Task is waiting on " + waitingOn + ". Do not resume work until Posse delivers a resume instruction.\n" + relaunchSandboxLine(task))
 		}
 		if len(changedPlanFields) > 0 {
 			instructions = append(instructions, []byte("\nThis relaunch revised the admitted plan fields: "+strings.Join(changedPlanFields, ", ")+". Earlier evidence tied to the previous revision is invalid.\n")...)
@@ -3806,10 +3806,15 @@ func relaunchTurnLine(turnToken string) string {
 }
 
 func relaunchBody(task store.Task, gitStateReport string, messages []store.Message) []byte {
+	text := "You were interrupted. Re-read `launch.md`, inspect `git status` and `git log`, continue the Task, and report with `posse signal`.\n"
 	if completedChangeTask(task) {
-		return relaunchText("Your Worker was restarted after this Task reached state "+string(task.State)+". Re-read `launch.md` and inspect `git status` and `git log`, but do not change the work on your own. Wait for Lead instructions; they arrive as Posse envelopes.\n", gitStateReport, messages)
+		text = "Your Worker was restarted after this Task reached state " + string(task.State) + ". Re-read `launch.md` and inspect `git status` and `git log`, but do not change the work on your own. Wait for Lead instructions; they arrive as Posse envelopes.\n"
 	}
-	return relaunchInstructions(gitStateReport, messages)
+	return relaunchText(text+relaunchSandboxLine(task), gitStateReport, messages)
+}
+
+func relaunchSandboxLine(task store.Task) string {
+	return "Current Sandbox path: `" + task.WorktreePath + "`. Any earlier Sandbox path in this session is stale.\n"
 }
 
 func relaunchInstructions(gitStateReport string, messageSets ...[]store.Message) []byte {

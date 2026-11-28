@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -91,6 +92,8 @@ func TestGuardAllowsWorkerWritesOutsideTheLivePosseHome(t *testing.T) {
 
 func TestRunGuardRefusesWorkerFileToolWritesToTheLivePosseHome(t *testing.T) {
 	t.Setenv("POSSE_TASK_GENERATION", "")
+	t.Setenv("POSSE_PROJECT", "")
+	t.Setenv("POSSE_TASK_SEQ", "")
 	root := t.TempDir()
 	home := filepath.Join(root, "posse")
 	db, err := store.Open(home)
@@ -131,7 +134,89 @@ func TestRunGuardRefusesWorkerFileToolWritesToTheLivePosseHome(t *testing.T) {
 	}
 }
 
+func TestRunGuardUsesRelaunchedTasksCurrentSandboxAfterReleaseAndReuse(t *testing.T) {
+	root := t.TempDir()
+	home := filepath.Join(root, "posse")
+	db, err := store.Open(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	project, err := db.CreateProject(ctx, "shop", t.TempDir(), "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldSandbox := filepath.Join(home, "pool", "shop", "sandbox-1")
+	newSandbox := filepath.Join(home, "pool", "shop", "sandbox-2")
+	releasedID, err := db.CreateTask(ctx, project.ID, store.Task{Seq: 1, Type: "change", Title: "Released", MergeMode: "local", PaneID: "w9:p1", PaneLabel: "posse:shop:t1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := db.ExecContext(ctx, `INSERT INTO mounts(project_id,n,path,state,task_id,acquired_at,released_at) VALUES(?,1,?,'idle',NULL,0,0)`, project.ID, oldSandbox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reusedSandboxID, err := result.LastInsertId()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reusedID, err := db.CreateTask(ctx, project.ID, store.Task{Seq: 2, Type: "change", Title: "Reused", MergeMode: "local", PaneID: "w9:p2", PaneLabel: "posse:shop:t2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE mounts SET state='held',task_id=? WHERE id=?`, reusedID, reusedSandboxID); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UpdateTaskSandboxPath(ctx, reusedID, reusedSandboxID, oldSandbox); err != nil {
+		t.Fatal(err)
+	}
+	result, err = db.ExecContext(ctx, `INSERT INTO mounts(project_id,n,path,state,task_id,acquired_at,released_at) VALUES(?,2,?,'held',?,0,0)`, project.ID, newSandbox, releasedID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	currentSandboxID, err := result.LastInsertId()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UpdateTaskSandboxPath(ctx, releasedID, currentSandboxID, newSandbox); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range guardEnv {
+		name, value, _ := strings.Cut(entry, "=")
+		t.Setenv(name, value)
+	}
+	t.Setenv(workerHomeEnv, home)
+	t.Setenv("HERDR_PANE_ID", "")
+	t.Setenv("POSSE_PROJECT", "shop")
+	t.Setenv("POSSE_TASK_SEQ", "1")
+	if err := os.MkdirAll(oldSandbox, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(newSandbox, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(oldSandbox)
+	service := testService(home, herdr.NewFake())
+	write := func(command string) (int, string) {
+		var stderr bytes.Buffer
+		code := service.RunGuard(strings.NewReader(`{"tool_name":"Bash","tool_input":{"command":"`+command+`"}}`), &stderr)
+		return code, stderr.String()
+	}
+	if code, stderr := write("git commit -m unsafe"); code != guardExitBlocked || !strings.Contains(stderr, "by guard rule "+ruleWorkerHomeWrite) || !strings.Contains(stderr, oldSandbox) {
+		t.Errorf("guard did not refuse the released Sandbox based on the relaunched Task's current path: code=%d stderr=%s", code, stderr)
+	}
+	t.Chdir(newSandbox)
+	if code, stderr := write("git commit -m safe"); code != 0 {
+		t.Errorf("guard refused relaunched Worker's current Sandbox: code=%d stderr=%s", code, stderr)
+	}
+}
+
 func TestRunGuardLimitsWritesToTheWorkerTaskSandboxScratchAndCandidates(t *testing.T) {
+	t.Setenv("POSSE_PROJECT", "")
+	t.Setenv("POSSE_TASK_SEQ", "")
 	root := t.TempDir()
 	home := filepath.Join(root, "posse")
 	db, err := store.Open(home)
