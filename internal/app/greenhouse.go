@@ -1098,11 +1098,15 @@ func (s *Service) handleGreenhouseBlockingVerdict(ctx context.Context, db *store
 	if _, err := db.CreateGreenhouseFailureNoticeOnce(ctx, project.ID, current.ID, verdict.Repository, verdict.Head, reason); err != nil {
 		return err
 	}
+	pending, err := db.ReviewFixInstructionPending(ctx, current.ID)
+	if err != nil {
+		return err
+	}
 	plan, err := current.AdmittedPlan()
 	if err != nil {
 		return admittedPlanFailure(err)
 	}
-	if planUsesSharedReviewRepairCap(plan) && plan.ValidationLoops != nil {
+	if !pending && planUsesSharedReviewRepairCap(plan) && plan.ValidationLoops != nil {
 		usage, err := db.ReviewCapUsage(ctx, current.ID)
 		if err != nil {
 			return err
@@ -1122,10 +1126,6 @@ func (s *Service) handleGreenhouseBlockingVerdict(ctx context.Context, db *store
 			}
 			return nil
 		}
-	}
-	pending, err := db.ReviewFixInstructionPending(ctx, current.ID)
-	if err != nil {
-		return err
 	}
 	if !pending {
 		if _, err := s.queueGreenhouseReviewFix(ctx, db, project, current); err != nil {

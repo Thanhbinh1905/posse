@@ -831,6 +831,57 @@ func TestGreenhouseBlockingVerdictAfterPassAndCIFixUsesRepairRoundsForCap(t *tes
 	}
 }
 
+func TestGreenhouseBlockingVerdictPreservesPendingRepairAtCap(t *testing.T) {
+	ctx := context.Background()
+	f := newPRMergeFixture(t, "local", store.StateDone)
+	defer f.db.Close()
+	freezeCILoopWithReview(t, f, 0, 0, "full-pipeline")
+	plan, err := f.task.AdmittedPlan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan.ReviewProvider = store.GreenhouseReviewProvider
+	encoded, err := plan.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.ExecContext(ctx, `UPDATE tasks SET plan_json=? WHERE id=?`, encoded, f.task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.ExecContext(ctx, `UPDATE task_plan_revisions SET plan_json=? WHERE task_id=?`, encoded, f.task.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.task, err = f.db.TaskByID(ctx, f.project.ID, f.task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedHistoricalValidationFixRounds(t, f, 2)
+	if _, err := f.db.QueueValidationFixInstruction(ctx, f.task.ID, "review", f.headSHA, "pending-review", "Apply the pending Review repair"); err != nil {
+		t.Fatal(err)
+	}
+	verdict := store.Verdict{TaskID: f.task.ID, Repository: f.project.Name, Provider: store.GreenhouseReviewProvider, Protocol: "2", Grant: "shop/t1/shop/r1", Head: f.headSHA, Target: f.headSHA, ReviewBase: f.headSHA, Outcome: "findings", Blocking: 1, FindingsPath: "findings.md", Mode: "gate", Findings: []store.ProviderFinding{{Key: "blocking", Severity: "P1", Origin: "correctness", Path: "main.go", Line: 1, Excerpt: "bad", Guidance: "fix", Head: f.headSHA}}}
+	if recorded, err := f.db.RecordGreenhouseVerdict(ctx, verdict, func(context.Context) (string, error) { return f.headSHA, nil }); err != nil || !recorded {
+		t.Fatalf("record findings Verdict: recorded=%v err=%v", recorded, err)
+	}
+	if err := f.service.handleGreenhouseBlockingVerdict(ctx, f.db, f.project, f.task, verdict); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := f.db.ReviewFixInstructionPending(ctx, f.task.ID)
+	if err != nil || !pending {
+		t.Fatalf("pending Review repair=%t err=%v; want it preserved", pending, err)
+	}
+	var fixes, caps int
+	if err := f.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM validation_fix_rounds WHERE ship_task_id=? AND kind='review'`, f.task.ID).Scan(&fixes); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM notices WHERE task_id=? AND kind='review_cap_reached'`, f.task.ID).Scan(&caps); err != nil {
+		t.Fatal(err)
+	}
+	if fixes != 3 || caps != 0 {
+		t.Fatalf("review fixes=%d review_cap_reached Notices=%d; want pending third fix and no cap Notice", fixes, caps)
+	}
+}
+
 func TestGreenhouseBlockingVerdictQueuesEveryFindingPattern(t *testing.T) {
 	f := newPRMergeFixture(t, "local", store.StateDone)
 	defer f.db.Close()
