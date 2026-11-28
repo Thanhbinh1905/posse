@@ -452,6 +452,42 @@ func TestProjectInitRequiresExplicitConsent(t *testing.T) {
 	assertNoGit(t, dir)
 }
 
+func TestProjectInitAllowsUserShellWithoutApprovalFlag(t *testing.T) {
+	harness, dir := startDirectoryLead(t, nil)
+	harness.service.herdrContext = func() bool { return false }
+	t.Setenv("HERDR_PANE_ID", "")
+	t.Setenv("HERDR_WORKSPACE_ID", "")
+	if code := harness.run("project", "init"); code != 0 || !strings.Contains(harness.out.String(), "converted: true") {
+		t.Fatalf("project init from User shell: %d\n%s", code, harness.out.String())
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
+		t.Fatalf("User shell did not initialize Git: %v", err)
+	}
+}
+
+func TestProjectInitRejectsLeadFromAnotherProject(t *testing.T) {
+	harness, dir := startDirectoryLead(t, nil)
+	otherRepo := filepath.Join(t.TempDir(), "other")
+	initRepo(t, otherRepo)
+	db := harness.db(t)
+	other, err := db.CreateProject(context.Background(), "other", otherRepo, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetProjectLead(context.Background(), other.ID, "w2", "w2:p1", "posse:other:lead"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HERDR_PANE_ID", "w2:p1")
+	if code := harness.run("project", "init", "--user-approved", "initialize this Directory Project"); code == 0 || !strings.Contains(harness.out.String(), "lead_only") {
+		t.Fatalf("project init from another Project's Lead: %d\n%s", code, harness.out.String())
+	}
+	assertNoGit(t, dir)
+	project, err := db.ProjectByRoot(context.Background(), dir)
+	if err != nil || !project.IsDirectory() {
+		t.Fatalf("target Project after refused init = %#v, %v", project, err)
+	}
+}
+
 func TestProjectInitConvertsDirectoryProjectWithoutStagingOrCommitting(t *testing.T) {
 	harness, dir := startDirectoryLead(t, map[string]string{"ideas.md": "plan\n"})
 	if code := harness.run("project", "init", "--user-approved", "initialize this Directory Project"); code != 0 || !strings.Contains(harness.out.String(), "converted: true") {

@@ -35,6 +35,9 @@ func (s *Service) projectInit(ctx *axi.Context, args []string) error {
 	if !project.IsDirectory() {
 		return axi.Failure("project_not_directory", "Git init is supported only for a registered Directory Project", false, "Run `posse project show` to inspect the Project")
 	}
+	if err := s.requireLead(ctx.Context, db, project); err != nil {
+		return err
+	}
 	if _, err := s.requireUserApproval(ctx.Context, db, "project init", project.Name, parsed.Flags["user-approved"]); err != nil {
 		return err
 	}
