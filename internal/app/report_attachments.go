@@ -763,11 +763,7 @@ func saveExplicitAttachment(task store.Task, home string, project store.Project,
 	if err != nil {
 		return fmt.Errorf("invalid Task scratch directory: %w", err)
 	}
-	path := supplied
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(worktree, path)
-	}
-	path, err = filepath.Abs(path)
+	path, err := filepath.Abs(supplied)
 	if err != nil {
 		return err
 	}

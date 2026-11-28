@@ -54,7 +54,7 @@ func TestAckReportedReviewPreservesSandboxAttachments(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := saveExplicitAttachment(task, f.home, f.project, "ignored-evidence"); err != nil {
+	if err := saveExplicitAttachment(task, f.home, f.project, filepath.Join(f.worktree, "ignored-evidence")); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(f.home, "projects", "shop", "tasks", "t1", "report.md"), []byte("See reports/t1-probes/probe.txt"), 0600); err != nil {
@@ -120,7 +120,15 @@ func TestResearchDoneSignalCopiesExplicitIgnoredAttachments(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(scratch, "scratch-evidence.txt"), []byte("from scratch"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	code, out, stderr := f.run("signal", "done", "Report ready", "--report", "report.md", "--attach", "ignored/probe.txt", "--attach", "ignored/log.txt", "--attach", filepath.Join(scratch, "scratch-evidence.txt"))
+	t.Chdir(scratch)
+	t.Setenv("HERDR_PANE_ID", "w2:p1")
+	f.output.Reset()
+	f.errOut.Reset()
+	cli := f.service.CLI()
+	cli.Out = &f.output
+	cli.ErrOut = &f.errOut
+	code := cli.Run([]string{"signal", "done", "Report ready", "--report", filepath.Join(f.worktree, "report.md"), "--attach", filepath.Join(f.worktree, "ignored", "probe.txt"), "--attach", filepath.Join(f.worktree, "ignored", "log.txt"), "--attach", "scratch-evidence.txt"})
+	out, stderr := f.output.String(), f.errOut.String()
 	if code != 0 {
 		t.Fatalf("done --attach: %s %s", out, stderr)
 	}
