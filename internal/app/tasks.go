@@ -4039,33 +4039,6 @@ func copySignalFile(home string, project store.Project, task store.Task, supplie
 	return path, nil
 }
 
-func copyWorktreeFile(task store.Task, supplied, destination string) (string, error) {
-	root, err := filepath.Abs(task.WorktreePath)
-	if err != nil {
-		return "", err
-	}
-	path := supplied
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(root, path)
-	}
-	path, err = filepath.EvalSymlinks(path)
-	if err != nil {
-		return "", err
-	}
-	relative, err := filepath.Rel(root, path)
-	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("report and findings files must stay inside the Worker's worktree")
-	}
-	contents, err := os.ReadFile(path)
-	if err != nil {
-		return "", err
-	}
-	if err := writeFile(destination, contents); err != nil {
-		return "", err
-	}
-	return path, nil
-}
-
 func profileError(err error) error {
 	var profileErr *dispatch.ProfileError
 	if !errors.As(err, &profileErr) {
