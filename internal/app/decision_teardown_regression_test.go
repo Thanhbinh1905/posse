@@ -144,6 +144,33 @@ func TestResearchDoneSignalCopiesExplicitIgnoredAttachments(t *testing.T) {
 	}
 }
 
+func TestResearchDoneSignalDoesNotSavePartialAttachmentSet(t *testing.T) {
+	f := newPRMergeFixture(t, "local", store.StateWorking)
+	defer f.db.Close()
+	if _, err := f.db.ExecContext(context.Background(), `UPDATE tasks SET type='research' WHERE id=?`, f.task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.worktree, "report.md"), []byte("Research report\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	valid := filepath.Join(f.worktree, "valid.txt")
+	if err := os.WriteFile(valid, []byte("evidence"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "outside.txt")
+	if err := os.WriteFile(outside, []byte("outside"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, stderr := f.run("signal", "done", "Report ready", "--report", filepath.Join(f.worktree, "report.md"), "--attach", valid, "--attach", outside)
+	if code == 0 || !strings.Contains(out, "signal_invalid") {
+		t.Fatalf("done with invalid later attachment exit=%d output=%s error=%s", code, out, stderr)
+	}
+	saved := filepath.Join(f.home, "projects", "shop", "tasks", "t1", "valid.txt")
+	if _, err := os.Stat(saved); !os.IsNotExist(err) {
+		t.Fatalf("earlier attachment remained after the Signal was refused: %v", err)
+	}
+}
+
 func TestClosedPRInvalidObservationSupersedesClosedDecision(t *testing.T) {
 	f := newPRMergeFixture(t, "pr", store.StateDone)
 	defer f.db.Close()

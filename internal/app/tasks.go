@@ -2122,8 +2122,8 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 				return err
 			}
 		}
-		for _, path := range attachments {
-			if err := saveExplicitAttachment(task, home, project, path); err != nil {
+		if len(attachments) > 0 {
+			if err := saveExplicitAttachments(task, home, project, attachments); err != nil {
 				return axi.Failure("signal_invalid", err.Error(), false)
 			}
 		}
