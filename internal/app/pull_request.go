@@ -143,7 +143,11 @@ func (s *Service) preparePullRequestMerge(out *axi.Context, db *store.DB, projec
 		if err != nil {
 			return admittedPlanFailure(err)
 		}
-		if !mergeAuthorityAtAction(task, plan, cfg) && userQuote == "" {
+		liveConfig, err := config.LoadReadOnly(s.Home, project.Name)
+		if err != nil {
+			return configFailure(err)
+		}
+		if !mergeAuthorityAtAction(task, plan, liveConfig) && userQuote == "" {
 			return axi.Failure("merge_approval_required", "pull request merge needs User approval", false, "Pass `--user-approved \"<User's words>\"` after the User approves")
 		}
 	}

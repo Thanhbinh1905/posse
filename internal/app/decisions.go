@@ -50,7 +50,7 @@ func (s *Service) raiseNoticeDecisions(ctx context.Context, db *store.DB, projec
 			return admittedPlanFailure(err)
 		}
 		if mergeAuthorityAtAction(task, plan, cfg) {
-			if err := db.ObsoletePendingMergeReadyDecisions(ctx, task.ID, "Current Project merge grant makes User approval unnecessary"); err != nil {
+			if err := db.ObsoletePendingMergeReadyDecisions(ctx, task.ID, store.MergeGrantDecisionObsoleteReason); err != nil {
 				return err
 			}
 		}
@@ -148,6 +148,9 @@ func (s *Service) raiseNoticeDecisions(ctx context.Context, db *store.DB, projec
 			}
 			if mergeAuthorityAtAction(task, plan, cfg) {
 				continue
+			}
+			if err := db.ReviveMergeReadyDecision(ctx, project.ID, request.Origin); err != nil {
+				return err
 			}
 			request.Kind = "merge_ready"
 			request.Question = "Merge " + task.Title + "? " + notice.Summary

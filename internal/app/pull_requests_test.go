@@ -541,6 +541,27 @@ func TestGreenhouseMergeUsesPullRequestLifecycle(t *testing.T) {
 	}
 }
 
+func TestPreparePullRequestMergeUsesLiveAuthorityPrecheck(t *testing.T) {
+	fixture := newPRMergeFixture(t, "pr", store.StateDone)
+	ctx := context.Background()
+	staleConfig, err := config.Load(fixture.home, fixture.project.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(fixture.home, "projects", fixture.project.Name, "config.toml")
+	if err := os.WriteFile(configPath, []byte("[autonomy]\nmerge = \"auto\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	task := fixture.task
+	task.State = store.StateMerging
+	task.AutonomyMerge = "auto"
+	err = fixture.service.preparePullRequestMerge(&axi.Context{Context: ctx, Out: &bytes.Buffer{}}, fixture.db, fixture.project, staleConfig, task, true, "", nil)
+	var failure *axi.Error
+	if !errors.As(err, &failure) || failure.Code != "intent_active" {
+		t.Fatalf("PR merge with a newly granted live config = %v, want to pass the authority precheck", err)
+	}
+}
+
 func TestPRMergeUsesPRTitleInsteadOfItsSingleCommitMessage(t *testing.T) {
 	fixture := newPRMergeFixture(t, "pr", store.StateDone)
 	if err := fixture.db.SetTaskPRTitle(context.Background(), fixture.task.ID, "fix: E2E PR title"); err != nil {

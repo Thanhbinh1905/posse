@@ -60,8 +60,14 @@ func (s *Service) mergeWorkspace(out *axi.Context, db *store.DB, project store.P
 	if err != nil {
 		return admittedPlanFailure(err)
 	}
-	if merge && !mergeAuthorityAtAction(task, plan, cfg) && quote == "" {
-		return axi.Failure("merge_approval_required", "merging a workspace Task needs User approval", false, "Pass `--user-approved \"<User's words>\"` after the User approves")
+	if merge {
+		liveConfig, err := config.LoadReadOnly(s.Home, project.Name)
+		if err != nil {
+			return configFailure(err)
+		}
+		if !mergeAuthorityAtAction(task, plan, liveConfig) && quote == "" {
+			return axi.Failure("merge_approval_required", "merging a workspace Task needs User approval", false, "Pass `--user-approved \"<User's words>\"` after the User approves")
+		}
 	}
 	members, err := workspaceMembers(ctx, db, project, task)
 	if err != nil {
