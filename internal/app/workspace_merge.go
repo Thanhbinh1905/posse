@@ -128,7 +128,14 @@ func (s *Service) mergeWorkspace(out *axi.Context, db *store.DB, project store.P
 		}
 	}
 	if merge {
-		if err := s.recordMergeAuthority(ctx, db, project, task, plan, cfg, quote); err != nil {
+		liveConfig, err := config.LoadReadOnly(s.Home, project.Name)
+		if err != nil {
+			return configFailure(err)
+		}
+		if !mergeAuthorityAtAction(task, plan, liveConfig) && quote == "" {
+			return axi.Failure("merge_approval_required", "merging a workspace Task needs User approval", false, "Pass `--user-approved \"<User's words>\"` after the User approves")
+		}
+		if err := s.recordMergeAuthority(ctx, db, project, task, plan, liveConfig, quote); err != nil {
 			return err
 		}
 		if err := s.mergeWorkspaceMembers(ctx, db, project, cfg, task, intent, members); err != nil {
