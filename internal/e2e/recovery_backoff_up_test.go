@@ -132,6 +132,9 @@ esac
 	if contents, err := os.ReadFile(startLog); err != nil || strings.Count(string(contents), "lead\n") != 1 {
 		t.Fatalf("Lead starts=%q err=%v, want exactly one replacement Lead", contents, err)
 	}
+	if !waitForCondition(10*time.Second, func() bool { return workerStarts() >= startsBeforeCrash+2 }) {
+		t.Fatalf("Worker starts after replacement up=%d, want one launch to settle the interrupted intent", workerStarts()-startsBeforeCrash)
+	}
 	if got := workerStarts(); got != startsBeforeCrash+2 {
 		t.Fatalf("Worker starts after replacement up=%d, want one launch to settle the interrupted intent", got-startsBeforeCrash)
 	}
