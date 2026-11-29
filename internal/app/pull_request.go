@@ -777,7 +777,14 @@ func (s *Service) mergePullRequest(out *axi.Context, db *store.DB, project store
 		if err != nil {
 			return admittedPlanFailure(err)
 		}
-		if err := s.recordMergeAuthority(ctx, db, project, task, plan, cfg, userQuote); err != nil {
+		liveConfig, err := config.LoadReadOnly(s.Home, project.Name)
+		if err != nil {
+			return configFailure(err)
+		}
+		if !mergeAuthorityAtAction(task, plan, liveConfig) && userQuote == "" {
+			return axi.Failure("merge_approval_required", "pull request merge needs User approval", false, "Pass `--user-approved \"<User's words>\"` after the User approves")
+		}
+		if err := s.recordMergeAuthority(ctx, db, project, task, plan, liveConfig, userQuote); err != nil {
 			return err
 		}
 		confirmed, confirmErr := s.reconcileMergedPullRequest(ctx, db, project, cfg, task, forge, number)
