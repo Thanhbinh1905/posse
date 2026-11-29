@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
@@ -65,6 +67,13 @@ func TestNoticeHandoffSurvivesHarnessCrashAndAvoidsRecordedReplay(t *testing.T) 
 	project, err = db.ProjectByID(ctx, project.ID)
 	if err != nil {
 		t.Fatal(err)
+	}
+	dashboard := exec.Command(binary, "_adapter", "dashboard")
+	dashboard.Dir = repo
+	dashboard.Env = env
+	dashboardOutput, err := dashboard.CombinedOutput()
+	if err != nil || !json.Valid(dashboardOutput) {
+		t.Fatalf("private dashboard output: err=%v output=%s", err, dashboardOutput)
 	}
 	noticeID, err := db.CreateNotice(ctx, store.Notice{ProjectID: project.ID, Kind: "task_done", Summary: "Worker finished"})
 	if err != nil {
@@ -290,6 +299,49 @@ esac
 	replacementNotices, err := db.NoticesByIDs(ctx, project.ID, []int64{replacementNoticeID})
 	if err != nil || replacementNotices[0].DeliveredAt == 0 {
 		t.Fatalf("prior-session receipt did not preserve the recorded effect: %#v, %v", replacementNotices, err)
+	}
+
+	toonNoticeID, err := db.CreateNotice(ctx, store.Notice{ProjectID: project.ID, Kind: "task_done", Summary: "TOON handoff"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	watch := exec.Command(binary, "watch", "--quiet-routine", "--handoff", "--destination", "fake:toon-session", "--timeout", "1000")
+	watch.Dir = repo
+	watch.Env = harnessEnv
+	toonOutput, err := watch.CombinedOutput()
+	if err != nil {
+		t.Fatalf("TOON handoff Watch: %v output=%s", err, toonOutput)
+	}
+	decoded, err := axi.DecodeCLIOutput(string(toonOutput))
+	if err != nil {
+		t.Fatalf("decode TOON handoff batch %q: %v", toonOutput, err)
+	}
+	encoded, err := json.Marshal(decoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var toonBatch noticeHandoffPayload
+	if err := json.Unmarshal(encoded, &toonBatch); err != nil {
+		t.Fatal(err)
+	}
+	if len(toonBatch.Notices) != 1 || toonBatch.Notices[0].ID != toonNoticeID || toonBatch.Delivery.DeliveryID == "" || toonBatch.Delivery.BatchID == "" || len(toonBatch.Delivery.NoticeIDs) != 1 || toonBatch.Delivery.NoticeIDs[0] != toonNoticeID || toonBatch.Delivery.OwnerToken == "" {
+		t.Fatalf("TOON handoff batch lost receipt identity or Notice IDs: %#v; output=%s", toonBatch, toonOutput)
+	}
+	ack := exec.Command(binary, "ack", fmt.Sprint(toonNoticeID))
+	ack.Dir = repo
+	ack.Env = harnessEnv
+	if output, err := ack.CombinedOutput(); err != nil {
+		t.Fatalf("ack exact TOON Notice ID: %v output=%s", err, output)
+	}
+	settle := exec.Command(binary, "watch", "--receipt", toonBatch.Delivery.DeliveryID, "--receipt-outcome", "accepted", "--receipt-token", toonBatch.Delivery.OwnerToken)
+	settle.Dir = repo
+	settle.Env = harnessEnv
+	if output, err := settle.CombinedOutput(); err != nil {
+		t.Fatalf("accept TOON handoff receipt: %v output=%s", err, output)
+	}
+	accepted, err := db.NoticeDelivery(ctx, toonBatch.Delivery.DeliveryID)
+	if err != nil || accepted.State != "accepted" {
+		t.Fatalf("TOON handoff receipt state = %#v, %v", accepted, err)
 	}
 }
 

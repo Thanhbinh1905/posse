@@ -386,7 +386,7 @@ func (s *Service) installRelease(ctx context.Context, release githubRelease, for
 		return err
 	}
 	// The downloaded binary knows which of its migrations require idle Tasks.
-	preflight := exec.CommandContext(ctx, temp.Name(), "_update-preflight", "--json")
+	preflight := exec.CommandContext(ctx, temp.Name(), "_update-preflight")
 	preflight.Env = append(os.Environ(), "POSSE_HOME="+home)
 	if force {
 		preflight.Env = append(preflight.Env, store.ForceMigrationEnv+"=1")
@@ -399,7 +399,7 @@ func (s *Service) installRelease(ctx context.Context, release githubRelease, for
 			Retryable bool     `json:"retryable"`
 			Help      []string `json:"help"`
 		}
-		if json.Unmarshal(preflightOutput, &failure) == nil && failure.Code != "" {
+		if decodeCLIOutputInto(preflightOutput, &failure) == nil && failure.Code != "" {
 			return axi.Failure(failure.Code, failure.Message, failure.Retryable, failure.Help...)
 		}
 		return axi.Failure("migration_refused", strings.TrimSpace(string(preflightOutput)), false, "Finish live Tasks or retry with `posse update --force`")
@@ -408,7 +408,7 @@ func (s *Service) installRelease(ctx context.Context, release githubRelease, for
 		ConfigRepair *updateConfigRepair `json:"config_repair"`
 	}
 	if len(bytes.TrimSpace(preflightOutput)) > 0 {
-		if err := json.Unmarshal(preflightOutput, &preflightResult); err != nil {
+		if err := decodeCLIOutputInto(preflightOutput, &preflightResult); err != nil {
 			return axi.Failure("update_preflight_invalid", "target binary returned an invalid preflight result", false, strings.TrimSpace(string(preflightOutput)))
 		}
 	}
@@ -486,7 +486,7 @@ func (s *Service) installRelease(ctx context.Context, release githubRelease, for
 			Message string   `json:"message"`
 			Help    []string `json:"help"`
 		}
-		if json.Unmarshal(output, &failure) == nil && (failure.Code == "config_invalid" || failure.Code == "config_migration_required") {
+		if decodeCLIOutputInto(output, &failure) == nil && (failure.Code == "config_invalid" || failure.Code == "config_migration_required") {
 			if _, repairable := configRepairForError(config.ValidateAll(home)); repairable {
 				help := append([]string(nil), failure.Help...)
 				if err := os.Remove(binaryBackup); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -525,11 +525,23 @@ func (s *Service) installRelease(ctx context.Context, release githubRelease, for
 	}
 	return nil
 }
+func decodeCLIOutputInto(output []byte, target any) error {
+	value, err := axi.DecodeCLIOutput(string(output))
+	if err != nil {
+		return err
+	}
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(encoded, target)
+}
+
 func (s *Service) runUpdateSetup(ctx context.Context, destination, home string, force bool) ([]byte, error) {
 	if s.updateSetup != nil {
 		return s.updateSetup(ctx, destination, home, force)
 	}
-	setup := exec.CommandContext(ctx, destination, "setup", "--binary", destination, "--json")
+	setup := exec.CommandContext(ctx, destination, "setup", "--binary", destination)
 	setup.Env = append(os.Environ(), "POSSE_HOME="+home)
 	if force {
 		setup.Env = append(setup.Env, store.ForceMigrationEnv+"=1")

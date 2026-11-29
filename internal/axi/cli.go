@@ -53,6 +53,7 @@ type Command struct {
 	Summary     string
 	Hidden      bool
 	HumanOutput bool
+	MachineJSON bool
 	// ReplacedBy rejects removed input, including --help. An optional Handler
 	// may accept a narrowly scoped, persisted runtime protocol.
 	ReplacedBy  string
@@ -254,6 +255,7 @@ func (a *App) Run(args []string) int {
 	if a.Root != nil {
 		if resolved, _, _, found := a.findCommand(filtered); found && resolved != nil {
 			commandForOutput = resolved
+			jsonOutput = jsonOutput || resolved.MachineJSON
 		}
 	}
 	versionOnly := len(filtered) == 1 && filtered[0] == "--version"

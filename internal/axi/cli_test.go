@@ -80,6 +80,26 @@ func TestAgentOnlyCommandKeepsJSONAndRejectsHumanRendering(t *testing.T) {
 	}
 }
 
+func TestPrivateMachineCommandEmitsJSONWithoutExposingHelp(t *testing.T) {
+	var output bytes.Buffer
+	private := &Command{Name: "_adapter", Hidden: true, Subcommands: []*Command{{
+		Name:        "watch",
+		Hidden:      true,
+		MachineJSON: true,
+		Handler: func(ctx *Context, _ []string) error {
+			return ctx.Print(Object{{Key: "state", Value: "ready"}})
+		},
+	}}}
+	app := App{Name: "posse", Out: &output, Root: &Command{Subcommands: []*Command{private}}}
+	if code := app.Run([]string{"_adapter", "watch"}); code != 0 || !json.Valid(output.Bytes()) || !strings.Contains(output.String(), `"state":"ready"`) {
+		t.Fatalf("private machine output: code=%d output=%q", code, output.String())
+	}
+	output.Reset()
+	if code := app.Run([]string{"--help"}); code != 0 || strings.Contains(output.String(), "_adapter") {
+		t.Fatalf("private command exposed in help: code=%d output=%q", code, output.String())
+	}
+}
+
 func TestHumanFacingCommandAcceptsHumanFormat(t *testing.T) {
 	var out bytes.Buffer
 	app := App{Name: "posse", Out: &out, Root: &Command{Subcommands: []*Command{{
