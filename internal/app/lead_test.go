@@ -801,13 +801,16 @@ func TestWorkerProtocolScopesPRPublishing(t *testing.T) {
 	pr := workerProtocol("/home/user/.posse", project, store.Task{Seq: 2, Type: "change", MergeMode: "pr"}, brief, "/tmp/launch.md", "/home/user/.posse/scratch/shop/t2", "none")
 	noMistakes := workerProtocol("/home/user/.posse", project, store.Task{Seq: 3, Type: "change", MergeMode: "no-mistakes"}, brief, "/tmp/launch.md", "/home/user/.posse/scratch/shop/t3", "none")
 	workspace := workerProtocol("/home/user/.posse", store.Project{Name: "stack", Kind: store.ProjectKindWorkspace}, store.Task{Seq: 4, Type: "change"}, brief, "/tmp/launch.md", "/home/user/.posse/scratch/stack/t4", "none")
-	if !strings.Contains(local, "Never git push or open a PR") || !strings.Contains(local, "Use the Posse-owned Task scratch directory `/home/user/.posse/scratch/shop/t1`") || !strings.Contains(local, "Files passed to `--findings`, `--report` and `--attach` may be in this Worker's worktree or this Task's scratch directory (`/home/user/.posse/scratch/shop/t1`); relative paths resolve against the shell's current directory, and paths outside those locations are refused. Scratch attachments are saved under the Task Report's `scratch/` directory") || !strings.Contains(local, "Go builds use the shared Posse-owned `GOCACHE` at `/home/user/.posse/cache/worker-go-build`") || !strings.Contains(local, "`GOMODCACHE` remains the user's shared module cache") {
+	if !strings.Contains(local, "Never git push or open a PR") || strings.Contains(local, "For Change Tasks, prefer `posse publish --summary-file") || !strings.Contains(local, "Prefer `--note-file <path|->`") || !strings.Contains(local, "Use the Posse-owned Task scratch directory `/home/user/.posse/scratch/shop/t1`") || !strings.Contains(local, "Files passed to `--findings`, `--report` and `--attach` may be in this Worker's worktree or this Task's scratch directory (`/home/user/.posse/scratch/shop/t1`); relative paths resolve against the shell's current directory, and paths outside those locations are refused. Scratch attachments are saved under the Task Report's `scratch/` directory") || !strings.Contains(local, "Go builds use the shared Posse-owned `GOCACHE` at `/home/user/.posse/cache/worker-go-build`") || !strings.Contains(local, "`GOMODCACHE` remains the user's shared module cache") {
 		t.Fatalf("normal Worker protocol does not ban push: %s", local)
 	}
 	if !strings.Contains(pr, `posse publish "<summary>" [--verify "<command> -> <result>"] [--proof "<markdown>"] [--risk "<markdown>"]`) || !strings.Contains(pr, "screenshots/images") || !strings.Contains(pr, "test/log evidence") || !strings.Contains(pr, "risk plus rollback") || !strings.Contains(pr, "posse publish --rewrite --user-approved") || !strings.Contains(pr, "Never rewrite published history without that quote") || !strings.Contains(pr, "--pr <url>") || !strings.Contains(pr, "Never push directly") || !strings.Contains(pr, "or merge") {
 		t.Fatalf("PR Worker protocol has incorrect publishing rules: %s", pr)
 	}
-	if !strings.Contains(workspace, `posse publish --repo <member> "<summary>" [--verify "<command> -> <result>"] [--proof "<markdown>"] [--risk "<markdown>"]`) || !strings.Contains(workspace, "screenshots/images") || !strings.Contains(workspace, "test/log evidence") || !strings.Contains(workspace, "risk plus rollback") {
+	if !strings.Contains(pr, "--note-file <path|->") || !strings.Contains(pr, "--summary-file <path|->") || !strings.Contains(pr, "shell interpretation of Markdown backticks") {
+		t.Fatalf("PR Worker protocol does not recommend prose files: %s", pr)
+	}
+	if !strings.Contains(workspace, `posse publish --repo <member> "<summary>" [--verify "<command> -> <result>"] [--proof "<markdown>"] [--risk "<markdown>"]`) || !strings.Contains(workspace, "--summary-file <path|->") || !strings.Contains(workspace, "screenshots/images") || !strings.Contains(workspace, "test/log evidence") || !strings.Contains(workspace, "risk plus rollback") {
 		t.Fatalf("workspace Worker protocol has incorrect publishing rules: %s", workspace)
 	}
 	// A Task admitted before the no-mistakes removal gets the no-push protocol;
@@ -824,7 +827,7 @@ func TestWorkerProtocolUsesGreenhouseForGreenhouseDelivery(t *testing.T) {
 			t.Errorf("Greenhouse Worker protocol lacks %q: %s", want, protocol)
 		}
 	}
-	if strings.Contains(protocol, "Posse reviews this exact Task branch head") || strings.Contains(protocol, "--head <current-commit-sha>") {
+	if strings.Contains(protocol, "Posse reviews this exact Task branch head") || strings.Contains(protocol, "--head <current-commit-sha>") || strings.Contains(protocol, "For Change Tasks, prefer `posse publish --summary-file") {
 		t.Fatalf("Greenhouse delivery uses Posse publication or the old host-review flow: %s", protocol)
 	}
 }
