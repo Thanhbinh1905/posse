@@ -12,6 +12,14 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
+func TestReclaimerPlanUsesTaskSequenceWhenTaskIDIsUnavailable(t *testing.T) {
+	project := store.Project{Name: "shop"}
+	plan := reclaimerPlan([]pruneItem{{kind: "artifacts", label: "t2", seq: 2}}, project)
+	if got := plan[0]["owner"]; got != "t2" {
+		t.Fatalf("artifact owner = %v, want t2", got)
+	}
+}
+
 func TestPruneSafetyPredicatesMatchActualItemKinds(t *testing.T) {
 	for _, test := range []struct {
 		kind string

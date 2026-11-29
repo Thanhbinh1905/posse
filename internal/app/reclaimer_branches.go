@@ -67,7 +67,7 @@ func (s *Service) removeResearchReviewBranch(ctx context.Context, db *store.DB, 
 			return readErr
 		}
 		if strings.TrimSpace(current) != head {
-			return fmt.Errorf("Task branch %s changed during Teardown", task.Branch)
+			return fmt.Errorf("task branch %s changed during Teardown", task.Branch)
 		}
 		return err
 	}

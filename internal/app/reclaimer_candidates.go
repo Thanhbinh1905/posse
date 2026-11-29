@@ -15,6 +15,13 @@ func (s *Service) reclaimTaskCandidates(ctx context.Context, db *store.DB, home 
 	if err != nil {
 		return false, err
 	}
+	if !project.IsWorkspace() {
+		for index := range candidates {
+			if candidates[index].Repo == "" {
+				candidates[index].Repo = project.Name
+			}
+		}
+	}
 	for _, candidate := range candidates {
 		if !candidateRefBelongsToTask(task, candidate) {
 			return false, fmt.Errorf("candidate %d ref %q is outside Task t%d candidate namespaces", candidate.ID, candidate.RefName, task.Seq)

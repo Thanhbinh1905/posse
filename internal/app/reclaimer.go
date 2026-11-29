@@ -19,7 +19,7 @@ func reclaimerPlan(items []pruneItem, project store.Project) []map[string]any {
 	plan := make([]map[string]any, 0, len(items))
 	for _, item := range items {
 		owner := "project:" + project.Name
-		if item.taskID != 0 {
+		if item.taskID != 0 || item.seq != 0 {
 			owner = fmt.Sprintf("t%d", item.seq)
 		} else if item.sandbox.ID != 0 {
 			owner = fmt.Sprintf("sandbox-%d", item.sandbox.Number)
