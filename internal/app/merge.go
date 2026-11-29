@@ -14,6 +14,7 @@ import (
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/execution"
 	"github.com/thanhbinh1905/posse/internal/store"
+	"github.com/thanhbinh1905/posse/internal/taskplan"
 )
 
 func mergeIntentFailure(err error) error {
@@ -21,6 +22,65 @@ func mergeIntentFailure(err error) error {
 		return axi.Failure("store_busy", "the store was busy while recording the merge intent", true, "Retry the command after the store is available")
 	}
 	return axi.Failure("intent_active", "Task already has an unfinished command", true, err.Error())
+}
+
+func mergeAuthorityAtAction(task store.Task, plan *taskplan.Plan, live config.Config) bool {
+	current := live.Autonomy.Merge
+	if current == "" {
+		current = "ask"
+	}
+	if plan == nil {
+		return task.AutonomyMerge == "auto" && current == "auto"
+	}
+	for _, grant := range plan.Grants {
+		if grant.Name != "autonomy.merge" {
+			continue
+		}
+		if strings.HasPrefix(grant.Source, "brief:") {
+			return grant.Value == "auto" && current == "auto"
+		}
+		if strings.HasPrefix(grant.Source, "effective config: ") {
+			return current == "auto"
+		}
+		return task.AutonomyMerge == "auto" && current == "auto"
+	}
+	return task.AutonomyMerge == "auto" && current == "auto"
+}
+
+func (s *Service) recordMergeAuthority(ctx context.Context, db *store.DB, project store.Project, task store.Task, plan *taskplan.Plan, cfg config.Config, quote string) error {
+	actor := s.configCaller(ctx, db).role
+	if strings.TrimSpace(quote) != "" {
+		actor = "user"
+	} else if actor != "user" {
+		actor = "lead"
+	}
+	sources, err := cfg.EffectiveSources()
+	if err != nil {
+		return err
+	}
+	configKey, configValue := "autonomy.merge", cfg.Autonomy.Merge
+	if cfg.Autonomy.Yolo {
+		configKey, configValue = "autonomy.yolo", "true"
+	}
+	observed := fmt.Sprintf(`{"key":%q,"value":%q,"source":%q}`, configKey, configValue, strings.Join(sources[configKey], ","))
+	return db.RecordMergeAuthority(ctx, task.ID, project.ID, quote, actor, mergeAuthoritySource(task, plan, cfg), configKey, configValue, observed)
+}
+
+func mergeAuthoritySource(task store.Task, plan *taskplan.Plan, live config.Config) string {
+	if plan != nil {
+		for _, grant := range plan.Grants {
+			if grant.Name == "autonomy.merge" {
+				if strings.HasPrefix(grant.Source, "brief:") || !strings.HasPrefix(grant.Source, "effective config: ") {
+					return grant.Source
+				}
+				return "current Project config"
+			}
+		}
+	}
+	if task.AutonomyMerge != "" && task.AutonomyMerge != live.Autonomy.Merge {
+		return "legacy grant and current Project config"
+	}
+	return "current Project config"
 }
 
 // taskStateChangedFailure reports a normal race with another Task state change
@@ -126,7 +186,11 @@ func (s *Service) merge(ctx *axi.Context, args []string) (returnErr error) {
 			}
 			return axi.Failure("merge_refused", "Task must be done or merging before Merge", false)
 		}
-		if task.AutonomyMerge != "auto" && strings.TrimSpace(parsed.Flags["user-approved"]) == "" {
+		liveConfig, configErr := config.Load(home, project.Name)
+		if configErr != nil {
+			return configFailure(configErr)
+		}
+		if !mergeAuthorityAtAction(task, plan, liveConfig) && strings.TrimSpace(parsed.Flags["user-approved"]) == "" {
 			mergeKind := "local merge"
 			if deliveredByPullRequest(task.MergeMode) {
 				mergeKind = "pull request merge"
@@ -241,7 +305,7 @@ func (s *Service) merge(ctx *axi.Context, args []string) (returnErr error) {
 			return axi.Failure("merge_refused", "Task must be done or merging before Merge", false)
 		}
 		quote := strings.TrimSpace(parsed.Flags["user-approved"])
-		if task.AutonomyMerge != "auto" && quote == "" {
+		if !mergeAuthorityAtAction(task, plan, cfg) && quote == "" {
 			return axi.Failure("merge_approval_required", "local merge needs User approval", false, "Pass `--user-approved \"<User's words>\"` after the User approves")
 		}
 	}
@@ -321,10 +385,15 @@ func (s *Service) merge(ctx *axi.Context, args []string) (returnErr error) {
 		return axi.Failure("branch_moved", "Task branch moved after its merge head was recorded", false, "Run `posse merge "+taskIDString(task.Seq)+"` again")
 	}
 	quote := strings.TrimSpace(parsed.Flags["user-approved"])
-	if quote != "" {
-		if err := runMergeStep("approval.record", func() error { return db.RecordApproval(ctx.Context, task.ID, "merge", quote) }); err != nil {
-			return err
-		}
+	cfg, err = config.LoadReadOnly(home, project.Name)
+	if err != nil {
+		return configFailure(err)
+	}
+	if !mergeAuthorityAtAction(task, plan, cfg) && quote == "" {
+		return axi.Failure("merge_approval_required", "local merge needs User approval", false, "Pass `--user-approved \"<User's words>\"` after the User approves")
+	}
+	if err := runMergeStep("approval.record", func() error { return s.recordMergeAuthority(ctx.Context, db, project, task, plan, cfg, quote) }); err != nil {
+		return err
 	}
 	if err := runMergeStep("merge", func() error {
 		pathScope, err := localMergePathScope(ctx.Context, project, task)
