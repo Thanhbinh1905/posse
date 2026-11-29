@@ -187,7 +187,7 @@ func (s *Service) applyScratchPruneItem(ctx context.Context, db *store.DB, home 
 		}
 		for _, sandbox := range sandboxes {
 			if sandbox.State == "held" || sandbox.State == "releasing" {
-				return axi.Failure("prune_skipped", fmt.Sprintf("Task scratch %s may be in use by held Sandbox for Task t%d", item.label, sandbox.TaskID), false)
+				return axi.Failure("prune_skipped", fmt.Sprintf("Task scratch %s may be in use by %s Sandbox for Task t%d", item.label, sandbox.State, sandbox.TaskID), false)
 			}
 		}
 		expected, err := taskScratchPath(home, project, store.Task{Seq: item.seq})
