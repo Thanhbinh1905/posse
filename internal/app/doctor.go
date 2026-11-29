@@ -34,6 +34,13 @@ func (s *Service) doctor(ctx *axi.Context, args []string) error {
 	}
 	checks, help := doctorRows(result.Checks)
 	output := axi.Object{{Key: "checks", Value: checks}, {Key: "help", Value: help}}
+	plan, err := s.doctorReclaimerPlan(ctx.Context)
+	if err != nil {
+		return err
+	}
+	if plan != nil {
+		output = append(output, axi.Field{Key: "reclaimer_plan", Value: plan})
+	}
 	if parsed.Bool("full") && len(result.Manifests) > 0 {
 		output = append(output, axi.Field{Key: "agent_manifests", Value: jsonRaw(result.Manifests)})
 	}
@@ -47,7 +54,20 @@ func (s *Service) doctor(ctx *axi.Context, args []string) error {
 		}
 	}
 	if ctx.Human {
-		return renderDoctorHuman(ctx, checks, help, parsed.Bool("verbose"))
+		if err := renderDoctorHuman(ctx, checks, help, parsed.Bool("verbose")); err != nil {
+			return err
+		}
+		if len(plan) > 0 {
+			if _, err := fmt.Fprintln(ctx.Out, "\nReclaimer plan"); err != nil {
+				return err
+			}
+			for _, item := range plan {
+				if _, err := fmt.Fprintf(ctx.Out, "  - %v (%v, %v bytes): %v\n", item["item"], item["owner"], item["size_bytes"], item["reason"]); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
 	}
 	return ctx.Print(output)
 }

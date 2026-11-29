@@ -514,6 +514,13 @@ type QuotaExhaustion struct {
 	UpdatedAt  int64
 }
 
+type ReclaimerAppliedItem struct {
+	ProjectID int64
+	TaskID    int64
+	ItemKey   string
+	AppliedAt int64
+}
+
 type RemoteBranchCleanup struct {
 	TaskID    int64
 	Repo      string
