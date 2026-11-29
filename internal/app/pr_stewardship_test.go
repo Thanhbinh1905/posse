@@ -812,6 +812,9 @@ func TestPRReleaseKeepsDeliveryAndWatchStateAfterExecutorIsAbsent(t *testing.T) 
 	if err := fixture.service.pollProjectPullRequests(context.Background(), fixture.db, fixture.project, cfg, true); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE notices SET acked_at=? WHERE task_id=?`, time.Now().UnixMilli(), fixture.task.ID); err != nil {
+		t.Fatal(err)
+	}
 	idle, waiting, err := fixture.db.IdleSlotTasks(context.Background(), fixture.project.ID, time.Nanosecond, time.Now().Add(time.Hour))
 	if err != nil || len(waiting) != 1 || len(idle) != 0 {
 		t.Fatalf("released PR Task occupies idle Pool slot: idle=%#v waiting=%#v err=%v", idle, waiting, err)
