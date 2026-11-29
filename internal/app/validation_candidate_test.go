@@ -1359,7 +1359,7 @@ func TestWorkerProtocolGuidesFullPipelineLanes(t *testing.T) {
 			t.Fatalf("Greenhouse workspace protocol lacks %q: %s", want, greenhouseWorkspace)
 		}
 	}
-	if strings.Contains(greenhouseWorkspace, "signal done \"<summary>\" --head") || strings.Contains(greenhouseWorkspace, "posse validate test") || strings.Contains(greenhouseWorkspace, "submit a private candidate") {
+	if strings.Contains(greenhouseWorkspace, "signal done \"<summary>\" --head") || strings.Contains(greenhouseWorkspace, "posse validate test") || strings.Contains(greenhouseWorkspace, "submit a private candidate") || strings.Contains(greenhouseWorkspace, "--summary-file <path|->") {
 		t.Fatalf("Greenhouse workspace protocol includes built-in validation steps: %s", greenhouseWorkspace)
 	}
 	quick := workerProtocol("/home/user/.posse", store.Project{Name: "shop"}, store.Task{Seq: 3, Type: "change", MergeMode: "local"}, brief, "/tmp/launch.md", "/home/user/.posse/scratch/shop/t3", "none")
