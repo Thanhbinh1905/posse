@@ -18,7 +18,7 @@ import (
 
 const projectReclaimerInterval = time.Hour
 
-var errProjectRepositoryUnavailable = errors.New("Project repository is unavailable")
+var errProjectRepositoryUnavailable = errors.New("project repository is unavailable")
 
 func (s *Service) startProjectReclaimer(ctx context.Context, db *store.DB, project store.Project, home string) {
 	key := fmt.Sprintf("project-reclaimer:%d", project.ID)
@@ -36,7 +36,7 @@ func (s *Service) startProjectReclaimer(ctx context.Context, db *store.DB, proje
 		lock, err := acquireFileLock(reclaimCtx, filepath.Join(cacheDir, "project-reclaimer.lock"))
 		if err != nil {
 			if !errors.Is(err, context.Canceled) {
-				_ = s.recordWatchMaintenanceFailure(context.Background(), db, project, fmt.Errorf("Project Reclaimer lock: %w", err))
+				_ = s.recordWatchMaintenanceFailure(context.Background(), db, project, fmt.Errorf("project reclaimer lock: %w", err))
 			}
 			return
 		}
@@ -53,7 +53,7 @@ func (s *Service) startProjectReclaimer(ctx context.Context, db *store.DB, proje
 				return
 			}
 			if !errors.Is(err, context.Canceled) {
-				_ = s.recordWatchMaintenanceFailure(context.Background(), db, project, fmt.Errorf("Project Reclaimer: %w", err))
+				_ = s.recordWatchMaintenanceFailure(context.Background(), db, project, fmt.Errorf("project reclaimer: %w", err))
 			}
 			return
 		}
