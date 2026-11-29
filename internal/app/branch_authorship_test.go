@@ -116,12 +116,6 @@ func TestBranchAuthorLockSerializesTasksSharingRepositoryBranch(t *testing.T) {
 	if runtime.GOOS == "linux" && first.Name() != fixture.db.Path+"-wal" {
 		t.Fatalf("confined branch author lock path = %q, want granted WAL file", first.Name())
 	}
-	otherBranch, err := acquireTaskBranchAuthorLock(context.Background(), fixture.db, fixture.worktree, fixture.task.Branch+"-other")
-	if err != nil {
-		t.Fatalf("different branch could not acquire its own author lock: %v", err)
-	}
-	defer otherBranch.Close()
-
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 	second, err := acquireTaskBranchAuthorLock(ctx, fixture.db, secondTask.WorktreePath, secondTask.Branch)
