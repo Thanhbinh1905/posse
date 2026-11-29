@@ -95,13 +95,16 @@ func remoteBranchHead(ctx context.Context, root, ref string) (string, error) {
 // publish is the only supported direct delivery path for a normal PR-mode Worker.
 // It never accepts a branch, remote, refspec, or merge option from the caller.
 func (s *Service) publish(out *axi.Context, args []string) (returnErr error) {
-	parsed, err := parseArgs("publish", args, map[string]flagSpec{"repo": {}, "verify": {repeatable: true}, "proof": {repeatable: true}, "risk": {repeatable: true}, "refresh": {boolean: true}, "rewrite": {boolean: true}, "user-approved": {}})
+	parsed, err := parseArgs("publish", args, map[string]flagSpec{"repo": {}, "verify": {repeatable: true}, "proof": {repeatable: true}, "risk": {repeatable: true}, "summary-file": {}, "verify-file": {repeatable: true}, "proof-file": {repeatable: true}, "risk-file": {repeatable: true}, "refresh": {boolean: true}, "rewrite": {boolean: true}, "user-approved": {}})
 	if err != nil {
 		return err
 	}
 	rewrite, rewriteQuote := parsed.Bool("rewrite"), parsed.Flags["user-approved"]
 	if rewrite != (strings.TrimSpace(rewriteQuote) != "") {
 		return axi.Usage("publish --rewrite requires --user-approved \"<User's words>\", and --user-approved requires --rewrite")
+	}
+	if err := loadPublishProse(&parsed); err != nil {
+		return axi.Failure("prose_input_failed", err.Error(), false)
 	}
 	db, home, err := s.openDB()
 	if err != nil {
@@ -190,7 +193,7 @@ func (s *Service) publish(out *axi.Context, args []string) (returnErr error) {
 		return s.publishFullPipeline(out, db, home, project, task, repoFilter, cwd, cfg, parsed)
 	}
 	if len(parsed.Positionals) != 1 || strings.TrimSpace(parsed.Positionals[0]) == "" {
-		return axi.Usage("publish requires a Worker summary")
+		return axi.Usage("publish requires a Worker summary or --summary-file <path|->")
 	}
 	if !pathWithin(task.WorktreePath, cwd) {
 		return axi.Failure("publish_refused", "publish must run inside this Worker's Task Sandbox", false)

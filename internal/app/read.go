@@ -796,7 +796,7 @@ func (s *Service) show(ctx *axi.Context, args []string) error {
 	id := taskIDString(task.Seq)
 	view := map[string]any{"id": id, "type": task.Type, "state": string(task.State), "title": task.Title, "name": taskDisplayName(task), "profile": task.Profile, "usage": taskUsage(ctx.Context, db, task, cfg)}
 	if parsed.Bool("full") {
-		decisions, err := db.Decisions(ctx.Context, project.ID, false)
+		decisions, err := db.ListDecisions(ctx.Context, project.ID, false)
 		if err != nil {
 			return err
 		}
@@ -836,6 +836,17 @@ func (s *Service) show(ctx *axi.Context, args []string) error {
 	plan, err := task.AdmittedPlan()
 	if err != nil {
 		return admittedPlanFailure(err)
+	}
+	projectMergeAuthority := cfg.Autonomy.Merge
+	if projectMergeAuthority == "" {
+		projectMergeAuthority = "ask"
+	}
+	effectiveMergeAuthority := "ask"
+	if mergeAuthorityAtAction(task, plan, cfg) {
+		effectiveMergeAuthority = "auto"
+	}
+	if effectiveMergeAuthority != projectMergeAuthority {
+		view["merge_authority"] = map[string]string{"value": effectiveMergeAuthority, "source": mergeAuthoritySource(task, plan, cfg)}
 	}
 	view["review_evidence"] = reviewEvidenceStatus(task)
 	view["admission"] = "legacy"

@@ -24,6 +24,9 @@ type DecisionRequest struct {
 	Evidence  []byte
 }
 
+// MergeGrantDecisionObsoleteReason identifies merge-ready Decisions retired by an active Project grant.
+const MergeGrantDecisionObsoleteReason = "Current Project merge grant makes User approval unnecessary"
+
 type Decision struct {
 	ID             int64    `json:"id"`
 	ProjectID      int64    `json:"project_id"`
@@ -232,8 +235,21 @@ WHERE task_id=? AND kind='review_cap' AND answered_at=0 AND obsolete_at=0`, time
 	return db.PersistProject(ctx, projectID)
 }
 
-// ObsoletePendingMergeReadyDecisions retires unanswered merge-ready choices
-// after review invalidates the Task's readiness.
+// ReviveMergeReadyDecision reopens an unanswered merge Decision after its Project grant is revoked.
+func (db *DB) ReviveMergeReadyDecision(ctx context.Context, projectID int64, origin string) error {
+	result, err := db.ExecContext(ctx, `UPDATE decisions SET obsolete_at=0,obsolete_reason=''
+		WHERE project_id=? AND origin=? AND kind='merge_ready' AND answered_at=0 AND obsolete_at>0 AND obsolete_reason=?`, projectID, origin, MergeGrantDecisionObsoleteReason)
+	if err != nil {
+		return err
+	}
+	changed, err := result.RowsAffected()
+	if err != nil || changed == 0 {
+		return err
+	}
+	return db.PersistProject(ctx, projectID)
+}
+
+// ObsoletePendingMergeReadyDecisions retires unanswered merge-ready Decisions with the supplied reason.
 func (db *DB) ObsoletePendingMergeReadyDecisions(ctx context.Context, taskID int64, reason string) error {
 	result, err := db.ExecContext(ctx, `UPDATE decisions SET obsolete_at=?,obsolete_reason=?
 		WHERE task_id=? AND kind='merge_ready' AND answered_at=0 AND obsolete_at=0`, time.Now().UnixMilli(), reason, taskID)
@@ -440,8 +456,14 @@ const decisionSourceNoticesQuery = `SELECT n.id,n.project_id,COALESCE(n.task_id,
 		UNION
 		SELECT n.id,n.project_id,COALESCE(n.task_id,0),n.kind,n.summary,n.data_json,n.created_at,COALESCE(n.delivered_at,0),COALESCE(n.acked_at,0)
 		FROM tasks t INDEXED BY tasks_project_state_idx JOIN notices n INDEXED BY notices_task_kind_idx ON n.task_id=t.id AND n.kind='merge_ready'
-		WHERE t.project_id=? AND n.project_id=t.project_id AND t.state IN ('done','merging') AND t.autonomy_land<>'auto'
-		AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.project_id=n.project_id AND d.origin='notice:'||n.id)
+		WHERE t.project_id=? AND n.project_id=t.project_id AND t.state IN ('done','merging')
+		AND (t.autonomy_land<>'auto' OR EXISTS(
+			SELECT 1 FROM task_plan_revisions r, json_each(CASE WHEN json_valid(r.plan_json) THEN r.plan_json ELSE '{}' END,'$.grants') g
+			WHERE r.task_id=t.id AND r.revision=t.plan_revision
+			AND json_extract(g.value,'$.name')='autonomy.merge' AND json_extract(g.value,'$.value')='ask'
+			AND json_extract(g.value,'$.source') LIKE 'brief:%'
+		) OR EXISTS(SELECT 1 FROM decisions d WHERE d.project_id=n.project_id AND d.origin='notice:'||n.id AND d.kind='merge_ready' AND d.answered_at=0 AND d.obsolete_at>0 AND d.obsolete_reason='` + MergeGrantDecisionObsoleteReason + `'))
+		AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.project_id=n.project_id AND d.origin='notice:'||n.id AND (d.answered_at<>0 OR d.obsolete_at=0 OR d.obsolete_reason<>'` + MergeGrantDecisionObsoleteReason + `'))
 		UNION
 		SELECT n.id,n.project_id,COALESCE(n.task_id,0),n.kind,n.summary,n.data_json,n.created_at,COALESCE(n.delivered_at,0),COALESCE(n.acked_at,0)
 		FROM tasks t INDEXED BY tasks_project_state_idx JOIN notices n INDEXED BY notices_task_kind_idx ON n.task_id=t.id AND n.kind='needs_decision'
@@ -451,7 +473,7 @@ const decisionSourceNoticesQuery = `SELECT n.id,n.project_id,COALESCE(n.task_id,
 		ORDER BY 1`
 
 // DecisionSourceNotices returns unevaluated Notices and merge_ready Notices
-// without a Decision, even if the cursor advanced before reconciliation completed.
+// without an active Decision, even if the cursor advanced before reconciliation completed.
 // Each branch reads Notices through a cursor or Task index, not the Project's whole history.
 func (db *DB) DecisionSourceNotices(ctx context.Context, projectID int64) ([]Notice, error) {
 	rows, err := db.QueryContext(ctx, decisionSourceNoticesQuery, projectID, projectID, projectID)
@@ -700,6 +722,11 @@ func (db *DB) Decisions(ctx context.Context, projectID int64, pendingOnly bool) 
 	if err := db.ObsoleteResolvedDecisions(ctx, projectID); err != nil {
 		return nil, err
 	}
+	return db.listDecisions(ctx, projectID, pendingOnly)
+}
+
+// ListDecisions reads Decisions without reconciling or changing their state.
+func (db *DB) ListDecisions(ctx context.Context, projectID int64, pendingOnly bool) ([]Decision, error) {
 	return db.listDecisions(ctx, projectID, pendingOnly)
 }
 

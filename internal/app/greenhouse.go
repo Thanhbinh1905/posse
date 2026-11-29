@@ -962,8 +962,21 @@ func (s *Service) reconcileGreenhouseRepositoryPrepublication(ctx context.Contex
 func (s *Service) queueGreenhouseReviewFix(ctx context.Context, db *store.DB, project store.Project, task store.Task) (reviewFixQueued, error) {
 	queued, err := s.queueReviewFix(ctx, db, project, task, nil, false)
 	var failure *axi.Error
-	if errors.As(err, &failure) && (failure.Code == "review_fix_empty" || failure.Code == "review_fix_non_blocking" || failure.Code == "review_fix_duplicate" || failure.Code == "review_fix_pending") {
-		return reviewFixQueued{}, nil
+	if errors.As(err, &failure) {
+		switch failure.Code {
+		case "review_fix_empty", "review_fix_non_blocking", "review_fix_duplicate", "review_fix_pending":
+			return reviewFixQueued{}, nil
+		case "review_cap_reached":
+			decisions, decisionErr := db.PendingDecisions(ctx, project.ID)
+			if decisionErr != nil {
+				return reviewFixQueued{}, decisionErr
+			}
+			for _, decision := range decisions {
+				if decision.TaskID == task.ID && decision.Kind == "review_cap" {
+					return reviewFixQueued{}, nil
+				}
+			}
+		}
 	}
 	return queued, err
 }

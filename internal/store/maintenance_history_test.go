@@ -59,6 +59,12 @@ func newMaintenanceHistoryFixture(t *testing.T) maintenanceHistoryFixture {
 	}
 	done := create(100, StateDone, "posse:shop:t100")
 	f.mergeReadyNotice = notice(done, "merge_ready")
+	if _, err := db.ExecContext(ctx, `UPDATE tasks SET autonomy_land='auto',plan_revision=1,plan_json=? WHERE id=?`, `{"grants":[{"name":"autonomy.merge","value":"ask","source":"brief: brief.md"}]}`, done); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO task_plan_revisions(task_id,revision,plan_json) VALUES(?,1,?)`, done, `{"grants":[{"name":"autonomy.merge","value":"ask","source":"brief: brief.md"}]}`); err != nil {
+		t.Fatal(err)
+	}
 	f.workerExitedNotice = notice(done, "worker_exited")
 	f.reviewCapNotice = notice(create(101, StateWorking, ""), "review_cap_reached")
 	f.merged = create(102, StateMerged, "posse:shop:t102")
@@ -133,7 +139,7 @@ func TestDecisionNoticeLookupsSkipProjectHistory(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, step := range plan {
-			if strings.HasPrefix(step, "SCAN ") || strings.HasSuffix(step, "notices_project_id_idx (project_id=?)") {
+			if (strings.HasPrefix(step, "SCAN ") && !strings.HasPrefix(step, "SCAN g VIRTUAL TABLE")) || strings.HasSuffix(step, "notices_project_id_idx (project_id=?)") {
 				t.Fatalf("%s walks Project history: %q in plan\n%s", name, step, strings.Join(plan, "\n"))
 			}
 		}
