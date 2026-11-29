@@ -561,12 +561,12 @@ func mergeLocal(ctx context.Context, project store.Project, task store.Task) err
 		if branch != targetBranch {
 			return axi.Failure("merge_target_busy", "target branch is checked out in a different worktree", false, "Switch the Project checkout to "+targetBranch+" and retry")
 		}
-		status, err := gitStatusOutput(ctx, project.Root, "--porcelain")
+		reason, err := rootGitIntegrationBlockReason(ctx, project.Root, targetRef, task.GatedSHA)
 		if err != nil {
 			return err
 		}
-		if status != "" {
-			return axi.Failure("merge_target_busy", "Project checkout has uncommitted changes", false, "Clean the Project checkout and retry")
+		if reason != "" {
+			return axi.Failure("merge_target_busy", reason, false, "Resolve the path collision or unmerged index, preserve unrelated work, then retry")
 		}
 		if _, err := gitOutput(ctx, project.Root, "merge", "--ff-only", task.GatedSHA); err != nil {
 			return axi.Failure("needs_rebase", "local fast-forward merge failed", false, err.Error())

@@ -30,7 +30,7 @@ func TestFailedMergeIntentDoesNotPoisonNextCLICommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(fixture.repo, "user-edit.txt"), []byte("uncommitted\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(fixture.repo, "change.txt"), []byte("conflicting user edit\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	code, output := fixture.run(t, "", "merge", taskID, "--execute", "--user-approved", "User approved this merge")
