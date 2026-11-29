@@ -26,6 +26,24 @@ func (s *Service) prRelease(ctx *axi.Context, args []string) error {
 		if target.task.State != store.StateDone && target.task.State != store.StateMerging {
 			return prReleaseRefused("executor policy can change only after the Worker signals done", false)
 		}
+		if policy == "release" {
+			_, intentErr := db.IntentByTask(ctx.Context, target.task.ID)
+			if store.IsNotFound(intentErr) {
+				applied, policyErr := db.DeliveryExecutorPolicy(ctx.Context, target.delivery.ID)
+				_, sandboxErr := db.SandboxByTask(ctx.Context, target.task.ID)
+				if policyErr != nil {
+					return policyErr
+				}
+				if sandboxErr != nil && !store.IsNotFound(sandboxErr) {
+					return sandboxErr
+				}
+				if applied == "release" && store.IsNotFound(sandboxErr) {
+					return printExecutorPolicy(ctx, target, policy, true)
+				}
+			} else if intentErr != nil {
+				return intentErr
+			}
+		}
 		var interruptedRelease, withdrawnFreshness bool
 		var err error
 		releaseStarted := false
@@ -433,13 +451,13 @@ func (s *Service) releaseExecutor(ctx context.Context, db *store.DB, target stew
 			return err
 		}
 	}
-	if onReleased != nil {
-		if err := onReleased(); err != nil {
+	if afterRelease != nil {
+		if err := afterRelease(); err != nil {
 			return err
 		}
 	}
-	if afterRelease != nil {
-		if err := afterRelease(); err != nil {
+	if onReleased != nil {
+		if err := onReleased(); err != nil {
 			return err
 		}
 	}

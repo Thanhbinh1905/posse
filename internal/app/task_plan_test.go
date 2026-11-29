@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/thanhbinh1905/posse/internal/config"
+	"github.com/thanhbinh1905/posse/internal/dispatch"
 	"github.com/thanhbinh1905/posse/internal/store"
 	"github.com/thanhbinh1905/posse/internal/taskplan"
 )
@@ -279,6 +280,42 @@ func TestStartFreezesAndDeliversSelectedInputWithoutDirtyingWorktree(t *testing.
 	contents, err = os.ReadFile(managed)
 	if err != nil || !bytes.Equal(contents, original) {
 		t.Fatalf("root edit changed frozen managed input: %q, %v", contents, err)
+	}
+}
+
+func TestWorkspaceAdmissionFreezesSelectedMemberInput(t *testing.T) {
+	f := newWorkspaceMergeFixture(t, localWorkspaceConfig, []string{"worker"}, []string{"worker"})
+	memberRoot := filepath.Join(f.workspace, "worker")
+	if err := os.MkdirAll(filepath.Join(memberRoot, "docs"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(memberRoot, "docs", "contract.md"), []byte("member contract"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	briefData := []byte("---\ntype: change\ntitle: Member input\ndone_when: use member contract\nrepos: [worker]\ninputs: [member:worker/docs/contract.md=Use as the member contract]\n---\nUse the selected contract.\n")
+	brief, err := dispatch.ParseBriefText(string(briefData))
+	if err != nil {
+		t.Fatal(err)
+	}
+	members, _, err := f.service.planTaskMembers(context.Background(), f.db, f.project, f.config(), brief, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := f.config()
+	cfg.Kinds["test"] = config.Kind{}
+	resolution := dispatch.Resolution{Profile: "test", Resolved: config.Profile{Kind: "pi"}}
+	plan, err := resolveTaskPlan(context.Background(), f.home, f.project, cfg, store.Task{Type: "change", MergeMode: "local"}, resolution, filepath.Join(f.home, "brief.md"), briefData, members, nil)
+	if err != nil {
+		t.Fatalf("workspace admission rejected selected Member input: %v", err)
+	}
+	var selected *taskplan.Input
+	for i := range plan.Inputs {
+		if plan.Inputs[i].Role == "selected-input" {
+			selected = &plan.Inputs[i]
+		}
+	}
+	if selected == nil || selected.Source != "member:worker/docs/contract.md" || string(selected.Bytes) != "member contract" || selected.Use != "Use as the member contract" {
+		t.Fatalf("admitted selected Member input = %#v", selected)
 	}
 }
 

@@ -800,9 +800,31 @@ func TestPRReleaseKeepsDeliveryAndWatchStateAfterExecutorIsAbsent(t *testing.T) 
 	if count, err := fixture.db.ActiveWorkerCount(context.Background(), fixture.project.ID); err != nil || count != 0 {
 		t.Fatalf("released done Change still counts as a Worker: count=%d err=%v", count, err)
 	}
+	_, err = fixture.db.CreateTask(context.Background(), fixture.project.ID, store.Task{Seq: 2, Type: "change", Title: "waiting", State: store.StateQueued})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture.setGraphQLState(t, "OPEN", "PENDING", "APPROVED", "MERGEABLE", "", fixture.headSHA)
 	cfg, err := config.Load(fixture.home, fixture.project.Name)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if err := fixture.service.pollProjectPullRequests(context.Background(), fixture.db, fixture.project, cfg, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE notices SET acked_at=? WHERE task_id=?`, time.Now().UnixMilli(), fixture.task.ID); err != nil {
+		t.Fatal(err)
+	}
+	idle, waiting, err := fixture.db.IdleSlotTasks(context.Background(), fixture.project.ID, time.Nanosecond, time.Now().Add(time.Hour))
+	if err != nil || len(waiting) != 1 || len(idle) != 0 {
+		t.Fatalf("released PR Task occupies idle Pool slot: idle=%#v waiting=%#v err=%v", idle, waiting, err)
+	}
+	if code, output, stderr := fixture.run("pr", "release", "t1", "--policy", "release"); code != 0 {
+		t.Fatalf("repeat release: %d %s %s", code, output, stderr)
+	}
+	var releaseOperations int
+	if err := fixture.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM delivery_operations WHERE operation='executor_policy' AND subject='release' AND outcome='succeeded'`).Scan(&releaseOperations); err != nil || releaseOperations != 1 {
+		t.Fatalf("repeated release recorded %d successful release operations, err=%v; want one", releaseOperations, err)
 	}
 	if err := fixture.service.pollProjectPullRequests(context.Background(), fixture.db, fixture.project, cfg, true); err != nil {
 		t.Fatalf("PR watch after release: %v", err)
@@ -942,8 +964,8 @@ func TestPRReleaseKeepsRefreshIntentUntilConflictRequeueSucceeds(t *testing.T) {
 		t.Fatalf("releaseExecutor error = %v, want simulated PR refresh failure", err)
 	}
 	var policyOutcome string
-	if err := fixture.db.QueryRowContext(ctx, `SELECT outcome FROM delivery_operations WHERE id=?`, policy.ID).Scan(&policyOutcome); err != nil || policyOutcome != "succeeded" {
-		t.Fatalf("executor policy after post-release refresh failure = %q, err=%v", policyOutcome, err)
+	if err := fixture.db.QueryRowContext(ctx, `SELECT outcome FROM delivery_operations WHERE id=?`, policy.ID).Scan(&policyOutcome); err != nil || policyOutcome != "pending" {
+		t.Fatalf("executor policy after post-release refresh failure = %q, err=%v; want pending", policyOutcome, err)
 	}
 	intent, err := fixture.db.IntentByTask(ctx, fixture.task.ID)
 	if err != nil || intent.Command != "pr-release" {

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -316,7 +318,8 @@ func (s *Service) syncRepository(ctx context.Context, db *store.DB, project stor
 	defaultCheckedOut := worktreeHasBranch(worktrees, target.DefaultBranch)
 	trackedChanges := []string(nil)
 	if rootStatus != "" {
-		trackedOutput, trackedErr := gitOutputRaw(ctx, target.Root, "diff", "--name-only", "-z", "HEAD")
+		var trackedErr error
+		trackedChanges, trackedErr = rootTrackedChanges(ctx, target.Root)
 		if trackedErr != nil {
 			result.Status = "root_behind"
 			result.Reason = "could not identify tracked local changes: " + truncate(trackedErr.Error(), 200)
@@ -324,26 +327,19 @@ func (s *Service) syncRepository(ctx context.Context, db *store.DB, project stor
 			_, recordErr := db.RecordRootBehind(ctx, project.ID, target.Name, now.UnixMilli(), upstreamHead, result.CommitsBehind, result.Reason)
 			return result, recordErr
 		}
-		trackedChanges = nulPaths(trackedOutput)
 	}
 	var branchUpdateErr error
 	if currentBranch == target.DefaultBranch && localAhead == 0 && (rootStatus == "" || result.CommitsBehind > 0) {
 		if result.CommitsBehind > 0 {
-			if reason := rootSyncBlockReason(trackedChanges, nil); reason != "" {
-				result.Status = "root_behind"
-				result.Reason = reason
-				_, recordErr := db.RecordRootBehind(ctx, project.ID, target.Name, now.UnixMilli(), upstreamHead, result.CommitsBehind, result.Reason)
-				return result, recordErr
-			}
-			collisions, collisionErr := untrackedPathCollisions(ctx, target.Root, "refs/heads/"+target.DefaultBranch, upstreamRef)
+			reason, collisionErr := rootGitIntegrationBlockReason(ctx, target.Root, "refs/heads/"+target.DefaultBranch, upstreamRef)
 			if collisionErr != nil {
 				result.Status = "root_behind"
-				result.Reason = "could not verify local ignored and untracked paths: " + truncate(collisionErr.Error(), 200)
+				result.Reason = "could not verify root work: " + truncate(collisionErr.Error(), 200)
 				result.Err = collisionErr
 				_, recordErr := db.RecordRootBehind(ctx, project.ID, target.Name, now.UnixMilli(), upstreamHead, result.CommitsBehind, result.Reason)
 				return result, recordErr
 			}
-			if reason := rootSyncBlockReason(nil, collisions); reason != "" {
+			if reason != "" {
 				result.Status = "root_behind"
 				result.Reason = reason
 				_, recordErr := db.RecordRootBehind(ctx, project.ID, target.Name, now.UnixMilli(), upstreamHead, result.CommitsBehind, result.Reason)
@@ -403,8 +399,118 @@ func (s *Service) syncRepository(ctx context.Context, db *store.DB, project stor
 	return result, err
 }
 
+func rootTrackedChanges(ctx context.Context, root string) ([]string, error) {
+	if _, err := gitOutput(ctx, root, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"); err == nil {
+		output, err := gitOutputRaw(ctx, root, "diff", "--name-only", "-z", "HEAD")
+		return nulPaths(output), err
+	} else if _, symbolicErr := gitOutput(ctx, root, "symbolic-ref", "--quiet", "HEAD"); symbolicErr != nil {
+		return nil, err
+	}
+	unstaged, err := gitOutputRaw(ctx, root, "diff", "--name-only", "-z")
+	if err != nil {
+		return nil, err
+	}
+	staged, err := gitOutputRaw(ctx, root, "diff", "--cached", "--name-only", "-z")
+	if err != nil {
+		return nil, err
+	}
+	paths := append(nulPaths(unstaged), nulPaths(staged)...)
+	return uniqueGitPaths(paths), nil
+}
+
+func incomingPathCollisions(ctx context.Context, root, localRef, upstreamRef string, localPaths []string) ([]string, error) {
+	base := localRef + ".." + upstreamRef
+	args := []string{"diff", "--name-only", "-z", base}
+	if _, err := gitOutput(ctx, root, "rev-parse", "--verify", "--quiet", localRef+"^{commit}"); err != nil {
+		head, symbolicErr := gitOutput(ctx, root, "symbolic-ref", "--quiet", "HEAD")
+		if symbolicErr != nil || head != localRef {
+			return nil, err
+		}
+		args = []string{"ls-tree", "-r", "--name-only", "-z", upstreamRef}
+	}
+	changedOutput, err := gitOutputRaw(ctx, root, args...)
+	if err != nil {
+		return nil, err
+	}
+	return gitPathCollisions(nulPaths(changedOutput), localPaths), nil
+}
+
+func uniqueGitPaths(paths []string) []string {
+	seen := make(map[string]bool, len(paths))
+	unique := make([]string, 0, len(paths))
+	for _, path := range paths {
+		if path != "" && !seen[path] {
+			seen[path] = true
+			unique = append(unique, path)
+		}
+	}
+	return unique
+}
+
+func rootGitIntegrationBlockReason(ctx context.Context, root, localRef, incomingRef string) (string, error) {
+	if lockPath, err := existingGitCheckoutLock(ctx, root, localRef); err != nil {
+		return "", err
+	} else if lockPath != "" {
+		return fmt.Sprintf("Git lock %q blocks checkout. Posse will not remove Git locks. Verify no Git process is using this repository; if the lock is stale, remove it manually, inspect `git status` and the target ref, preserve partial checkout changes, then retry", lockPath), nil
+	}
+	unmerged, err := gitOutputRaw(ctx, root, "diff", "--name-only", "--diff-filter=U", "-z")
+	if err != nil {
+		return "", err
+	}
+	if paths := nulPaths(unmerged); len(paths) > 0 {
+		return "the root index has unmerged paths: " + formatGitPaths(paths), nil
+	}
+	trackedPaths, err := rootTrackedChanges(ctx, root)
+	if err != nil {
+		return "", err
+	}
+	tracked, err := incomingPathCollisions(ctx, root, localRef, incomingRef, trackedPaths)
+	if err != nil {
+		return "", err
+	}
+	if reason := rootSyncBlockReason(tracked, nil); reason != "" {
+		return reason, nil
+	}
+	untracked, err := untrackedPathCollisions(ctx, root, localRef, incomingRef)
+	if err != nil {
+		return "", err
+	}
+	return rootSyncBlockReason(nil, untracked), nil
+}
+
+func existingGitCheckoutLock(ctx context.Context, root, localRef string) (string, error) {
+	locks := []string{"HEAD.lock", "index.lock"}
+	if strings.HasPrefix(localRef, "refs/heads/") {
+		locks = append(locks, localRef+".lock")
+	}
+	for _, lock := range locks {
+		path, err := gitOutput(ctx, root, "rev-parse", "--git-path", lock)
+		if err != nil {
+			return "", err
+		}
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(root, path)
+		}
+		path = filepath.Clean(path)
+		if _, err := os.Lstat(path); err == nil {
+			return path, nil
+		} else if !os.IsNotExist(err) {
+			return "", err
+		}
+	}
+	return "", nil
+}
+
 func untrackedPathCollisions(ctx context.Context, root, localRef, upstreamRef string) ([]string, error) {
-	changedOutput, err := gitOutputRaw(ctx, root, "diff", "--name-only", "-z", localRef+".."+upstreamRef)
+	changedArgs := []string{"diff", "--name-only", "-z", localRef + ".." + upstreamRef}
+	if _, err := gitOutput(ctx, root, "rev-parse", "--verify", "--quiet", localRef+"^{commit}"); err != nil {
+		head, symbolicErr := gitOutput(ctx, root, "symbolic-ref", "--quiet", "HEAD")
+		if symbolicErr != nil || head != localRef {
+			return nil, err
+		}
+		changedArgs = []string{"ls-tree", "-r", "--name-only", "-z", upstreamRef}
+	}
+	changedOutput, err := gitOutputRaw(ctx, root, changedArgs...)
 	if err != nil {
 		return nil, err
 	}

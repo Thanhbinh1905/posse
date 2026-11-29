@@ -9,11 +9,11 @@ import (
 )
 
 func TestParseBriefTextAcceptsSelectedInputs(t *testing.T) {
-	brief, err := ParseBriefText("---\ntype: change\ntitle: Selected inputs\ndone_when: use frozen contract\ninputs: [spec/API.md=API contract, api:docs/contract.md=Member contract]\n---\nUse these files.\n")
+	brief, err := ParseBriefText("---\ntype: change\ntitle: Selected inputs\ndone_when: use frozen contract\ninputs: [spec/API.md=API contract, member:api/docs/contract.md=Member contract]\n---\nUse these files.\n")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(brief.Inputs) != 2 || brief.Inputs[0] != (InputSelection{Path: "spec/API.md", Use: "API contract"}) || brief.Inputs[1] != (InputSelection{Path: "api:docs/contract.md", Use: "Member contract"}) {
+	if len(brief.Inputs) != 2 || brief.Inputs[0] != (InputSelection{Path: "spec/API.md", Use: "API contract"}) || brief.Inputs[1] != (InputSelection{Path: "member:api/docs/contract.md", Use: "Member contract"}) {
 		t.Fatalf("selected inputs = %#v", brief.Inputs)
 	}
 }
