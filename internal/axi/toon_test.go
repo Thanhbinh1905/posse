@@ -65,6 +65,44 @@ func TestOfficialEncodeFixtures(t *testing.T) {
 	}
 }
 
+func TestDecodeCLIOutputAcceptsTOONAndLegacyJSON(t *testing.T) {
+	for _, input := range []string{
+		"delivery:\n  delivery_id: receipt-1\n  batch_id: batch-1\n  notice_ids[2]: 41,42",
+		`{"delivery":{"delivery_id":"receipt-1","batch_id":"batch-1","notice_ids":[41,42]}}`,
+	} {
+		value, err := DecodeCLIOutput(input)
+		if err != nil {
+			t.Fatalf("decode %q: %v", input, err)
+		}
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var result map[string]map[string]any
+		if err := json.Unmarshal(encoded, &result); err != nil {
+			t.Fatal(err)
+		}
+		if result["delivery"]["delivery_id"] != "receipt-1" || result["delivery"]["batch_id"] != "batch-1" {
+			t.Fatalf("decoded output = %s", encoded)
+		}
+		ids := result["delivery"]["notice_ids"].([]any)
+		if len(ids) != 2 || ids[0] != float64(41) || ids[1] != float64(42) {
+			t.Fatalf("notice IDs = %#v", ids)
+		}
+	}
+}
+
+func TestDecodeCLIOutputRecognizesRootTOONArrays(t *testing.T) {
+	value, err := DecodeCLIOutput("[2]: 41,42")
+	if err != nil {
+		t.Fatal(err)
+	}
+	values, ok := value.([]any)
+	if !ok || len(values) != 2 || values[0] != float64(41) || values[1] != float64(42) {
+		t.Fatalf("decoded TOON array = %#v", value)
+	}
+}
+
 func TestEncodeNamedPrimitivesAndTypedMaps(t *testing.T) {
 	type name string
 	type count int

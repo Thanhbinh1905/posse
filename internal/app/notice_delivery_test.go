@@ -137,7 +137,7 @@ func TestWatchExposesAmbiguousNoticeDelivery(t *testing.T) {
 	fake := herdr.NewFake()
 	fake.SnapshotValue = herdr.Snapshot{ServerStartedAt: "server-generation-1", Panes: []herdr.Pane{{PaneID: "w1:p1", WorkspaceID: "w1", Label: "posse:shop:lead", Agent: "pi", AgentStatus: "idle"}}}
 	service := testService(home, fake)
-	code, output := runCLI(t, service, "watch", "--json", "--quiet-routine", "--handoff", "--destination", "pi:session-1")
+	code, output := runCLI(t, service, "watch", "--quiet-routine", "--handoff", "--destination", "pi:session-1")
 	if code != 0 {
 		t.Fatalf("claim Notice handoff: %s", output)
 	}
@@ -146,15 +146,24 @@ func TestWatchExposesAmbiguousNoticeDelivery(t *testing.T) {
 			ID int64 `json:"id"`
 		} `json:"notices"`
 		Delivery struct {
-			DeliveryID string `json:"delivery_id"`
-			BatchID    string `json:"batch_id"`
-			OwnerToken string `json:"owner_token"`
+			DeliveryID string  `json:"delivery_id"`
+			BatchID    string  `json:"batch_id"`
+			NoticeIDs  []int64 `json:"notice_ids"`
+			OwnerToken string  `json:"owner_token"`
 		} `json:"delivery"`
 	}
-	if err := json.Unmarshal([]byte(output), &batch); err != nil {
+	decoded, err := axi.DecodeCLIOutput(output)
+	if err != nil {
 		t.Fatalf("decode handoff: %s: %v", output, err)
 	}
-	if len(batch.Notices) != 1 || batch.Notices[0].ID != noticeID || batch.Delivery.DeliveryID == "" || batch.Delivery.OwnerToken == "" {
+	encoded, err := json.Marshal(decoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(encoded, &batch); err != nil {
+		t.Fatalf("decode handoff fields: %s: %v", output, err)
+	}
+	if len(batch.Notices) != 1 || batch.Notices[0].ID != noticeID || batch.Delivery.DeliveryID == "" || batch.Delivery.OwnerToken == "" || len(batch.Delivery.NoticeIDs) != 1 || batch.Delivery.NoticeIDs[0] != noticeID {
 		t.Fatalf("handoff result = %+v", batch)
 	}
 	if fake.CallCount("session.snapshot") != 1 || len(fake.Calls) != 1 || len(fake.Runs) != 0 {

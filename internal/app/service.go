@@ -134,12 +134,12 @@ func isOnlyStateRace(err error) bool {
 }
 
 func (s *Service) commands() *axi.Command {
-	root := &axi.Command{Usage: "$ [--full] [--json] [--format human|toon|json]", Summary: "A local-first Lead and Worker CLI for Herdr. `posse --full` prints the full Project dashboard."}
+	root := &axi.Command{HumanOutput: true, Usage: "$ [--full] [--json] [--format human|toon|json]", Summary: "A local-first Lead and Worker CLI for Herdr. `posse --full` prints the full Project dashboard."}
 	root.Handler = s.home
 	root.Subcommands = []*axi.Command{
-		{Name: "up", Usage: "$ up [--<kind>] [--replace] [--name <n>] [--yes] | up --all", Summary: "Register a repository or workspace folder after one confirmation, and start its Lead; --all restores the Lead, Workers and Watch of every Project that is not down.", Handler: s.up},
+		{Name: "up", HumanOutput: true, Usage: "$ up [--<kind>] [--replace] [--name <n>] [--yes] | up --all", Summary: "Register a repository or workspace folder after one confirmation, and start its Lead; --all restores the Lead, Workers and Watch of every Project that is not down.", Handler: s.up},
 		{Name: "attach", Usage: "$ attach --pane <pane-id> --session <session-id>", Summary: "Attach a supported existing Herdr session as this Project's Lead without replacing its conversation.", Handler: s.attach},
-		{Name: "down", Usage: "$ down [--plan | --execute --user-approved <quote>]", Summary: "Stop this Project's Lead and Watch; nothing restarts them until `posse up`. --plan previews tearing down every Task; --execute does it.", Handler: s.down},
+		{Name: "down", HumanOutput: true, Usage: "$ down [--plan | --execute --user-approved <quote>]", Summary: "Stop this Project's Lead and Watch; nothing restarts them until `posse up`. --plan previews tearing down every Task; --execute does it.", Handler: s.down},
 		{Name: "lead", Summary: "Print Lead instructions or message another Project Lead.", Handler: s.lead, Subcommands: []*axi.Command{
 			{Name: "send", Usage: "$ lead send <project> <message>", Summary: "Queue a Notice for another registered Project's Lead.", Handler: s.leadSend},
 		}},
@@ -246,20 +246,20 @@ func (s *Service) commands() *axi.Command {
 		{Name: "skills", Usage: "$ skills [--project <n>]", Summary: "Show configured and recommended workflow skills per role; `skills add` installs the recommended set.", Handler: s.skillsShow, Subcommands: []*axi.Command{
 			{Name: "add", Usage: "$ skills add [--all | <name>...] [--project <n>] [--user-approved <quote>]", Summary: "Add recommended skills to the [skills] config: pick on a terminal, or pass --all or names.", Handler: s.skillsAdd},
 		}},
-		{Name: "update", Usage: "$ update [--check] [--version vX.Y.Z] [--force] [--stop-watches]", Summary: "Check or install a verified GitHub release.", Handler: s.update},
+		{Name: "update", HumanOutput: true, Usage: "$ update [--check] [--version vX.Y.Z] [--force] [--stop-watches]", Summary: "Check or install a verified GitHub release.", Handler: s.update},
 		{Name: "_update-preflight", Hidden: true, Handler: s.updatePreflight},
 		{Name: "_greenhouse", Summary: "Request Greenhouse host-mode review (contract stage; no gate reads it).", Hidden: true, Subcommands: []*axi.Command{
 			{Name: "review", Usage: "$ _greenhouse review <task> [--repo <member>] [--rule <name>]... [--reviewer-backend <b>] [--reviewer-model <m>] [--timeout ms] [" + greenhouseRuntimeFlags + "]", Summary: "Request or continue one Greenhouse review of a Change Task Member's exact head and record its Verdict.", Hidden: true, Handler: s.greenhouseReview},
 			{Name: "stop", Usage: "$ _greenhouse stop", Summary: "Stop the Posse-owned Greenhouse daemon once its reviews settle, unless a Project comes up.", Hidden: true, Handler: s.greenhouseStop},
 		}},
-		{Name: "setup", Summary: "Install or update the Herdr plugin and hooks; Posse skills load at launch, with optional global install/removal (--check previews; --human prints a checklist).", Handler: s.setup},
+		{Name: "setup", HumanOutput: true, Summary: "Install or update the Herdr plugin and hooks; Posse skills load at launch, with optional global install/removal (--check previews; --human prints a checklist).", Handler: s.setup},
 		{Name: "_home", Summary: "Print or save the posse data folder for install.sh.", Hidden: true, Handler: s.homeCommand},
 		{Name: "recover", Usage: "$ recover --rebuild", Summary: "Rebuild Projects, Tasks, Sandboxes, Decisions and Notices from snapshots.", Handler: s.recover},
 		{Name: "_herdr_started", Summary: "Record a Herdr restart and tell the User how to restore.", Hidden: true, Handler: s.herdrStarted},
 		{Name: "_watch-pass", Summary: "Run one Project Watch pass now and wait for it to finish.", Hidden: true, Handler: s.watchPass},
 		{Name: "_context", Summary: "Print Lead or Worker context inside a posse pane.", Hidden: true, Handler: s.context},
 		{Name: "_pi-lead", Summary: "Succeed only in a Pi Lead pane whose Notices use the Pi extension.", Hidden: true, Handler: s.piLead},
-		{Name: "doctor", Usage: "$ doctor [--full] [--verbose] [--json]", Summary: "Check Herdr, plugin, config, database and merging tools; --verbose expands successful checks.", Handler: s.doctor},
+		{Name: "doctor", HumanOutput: true, Usage: "$ doctor [--full] [--verbose] [--json]", Summary: "Check Herdr, plugin, config, database and merging tools; --verbose expands successful checks.", Handler: s.doctor},
 	}
 	return root
 }

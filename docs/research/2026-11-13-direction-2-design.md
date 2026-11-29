@@ -621,7 +621,7 @@ T-1 starts after G-1 has merged, so that the provider interface exists before th
 | Private Candidate rows | read-only history | same |
 | `review_evidence: legacy-evidence` (version 1 plans) | unchanged | unchanged |
 
-`posse list --json` and `posse show --json` keep the fields `type` and the historical `state` value for historical Tasks, and add `outcome` and `delivery`. A consumer that reads the old fields sees no change.
+Posse list and show output keep the fields `type` and the historical `state` value for historical Tasks, and add `outcome` and `delivery`. A consumer that reads the old fields sees no change.
 
 ### 9.3 Config, Briefs and commands
 
@@ -636,7 +636,7 @@ T-1 starts after G-1 has merged, so that the provider interface exists before th
 
 ### 9.4 Proof
 
-- **Fixture home.** A synthetic `POSSE_HOME` holding Tasks of every plan version, every terminal state and every review mode, built from the existing migration fixtures and containing no real Project data. For every step in sections 2.8 and 8, `posse list --json`, `posse show <task> --json` and `posse stats --json` over that home are compared before and after; legacy fields must be identical.
+- **Fixture home.** A synthetic `POSSE_HOME` holding Tasks of every plan version, every terminal state and every review mode, built from the existing migration fixtures and containing no real Project data. For every step in sections 2.8 and 8, Posse list, show and stats output over that home are compared before and after; legacy fields must be identical.
 - **Real history check.** A read-only command run by the User on a backup copy of the real database renders every Task and reports failures. It is a release gate for T-2, T-5 and R-1.
 - **Live Task check.** An E2E upgrades the binary while one Change Task waits in `merging` and one Review Round runs, and both finish on their frozen path.
 

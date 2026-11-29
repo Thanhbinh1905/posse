@@ -43,7 +43,7 @@ On confirm, the board sends a `posse-board-start` prompt with the issue number a
 
 The board lives in `~/.posse/projects/<project>/board/`. The skill's `refresh.sh` copies the fixed `board.html` there as `index.html` only when it changed, and writes three data files:
 
-- `posse.js`: `posse --full --json`.
+- `posse.js`: the structured full-dashboard output used by the board refresh script.
 - `issues.js`: `gh issue list --label ready-for-agent --state all --limit 200 --json number,title,state,body,url,createdAt,closedAt,labels`.
 - `starts.js`: request IDs found in `start-completions/`.
 
