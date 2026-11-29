@@ -18,6 +18,8 @@ import (
 
 const projectReclaimerInterval = time.Hour
 
+var errProjectRepositoryUnavailable = errors.New("Project repository is unavailable")
+
 func (s *Service) startProjectReclaimer(ctx context.Context, db *store.DB, project store.Project, home string) {
 	const key = "project-reclaimer"
 	reclaimCtx, started := s.beginMaintenanceContext(key, ctx)
@@ -47,6 +49,9 @@ func (s *Service) startProjectReclaimer(ctx context.Context, db *store.DB, proje
 			return
 		}
 		if err := s.reclaimProject(reclaimCtx, db, project, home); err != nil {
+			if errors.Is(err, errProjectRepositoryUnavailable) {
+				return
+			}
 			if !errors.Is(err, context.Canceled) {
 				_ = s.recordWatchMaintenanceFailure(context.Background(), db, project, fmt.Errorf("Project Reclaimer: %w", err))
 			}
@@ -65,8 +70,11 @@ func (s *Service) startProjectReclaimer(ctx context.Context, db *store.DB, proje
 
 func (s *Service) reclaimProject(ctx context.Context, db *store.DB, project store.Project, home string) error {
 	available, err := projectRepositoryAvailable(ctx, db, project)
-	if err != nil || !available {
+	if err != nil {
 		return err
+	}
+	if !available {
+		return errProjectRepositoryUnavailable
 	}
 	cfg, err := config.Load(home, project.Name)
 	if err != nil {
@@ -137,17 +145,25 @@ func (s *Service) reclaimProject(ctx context.Context, db *store.DB, project stor
 		if !terminalScratchState(task.State) {
 			continue
 		}
-		_, _, _, eligible, err := taskScratchPruneOwnership(ctx, db, project, task.Seq)
-		if err != nil {
+		if err := withSandboxStateLock(ctx, db, func() error {
+			current, err := db.TaskByID(ctx, project.ID, task.ID)
+			if err != nil {
+				return err
+			}
+			if !terminalScratchState(current.State) {
+				return nil
+			}
+			_, _, _, eligible, err := taskScratchPruneOwnership(ctx, db, project, current.Seq)
+			if err != nil || !eligible {
+				return err
+			}
+			if err := s.reclaimTaskScratchWorktrees(ctx, db, home, project, current); err != nil {
+				return err
+			}
+			_, err = s.reclaimTaskCandidates(ctx, db, home, project, current)
 			return err
-		}
-		if eligible {
-			if err := s.reclaimTaskScratchWorktrees(ctx, db, home, project, task); err != nil {
-				return err
-			}
-			if _, err := s.reclaimTaskCandidates(ctx, db, home, project, task); err != nil {
-				return err
-			}
+		}); err != nil {
+			return err
 		}
 	}
 	if err := s.prunePreUpdateBackups(home); err != nil {
@@ -158,6 +174,15 @@ func (s *Service) reclaimProject(ctx context.Context, db *store.DB, project stor
 			var commandError *axi.Error
 			if errors.As(err, &commandError) && commandError.Code == "prune_skipped" {
 				continue
+			}
+			if item.kind == "scratch" {
+				_, _, _, eligible, checkErr := taskScratchPruneOwnership(ctx, db, project, item.seq)
+				if checkErr != nil {
+					return checkErr
+				}
+				if !eligible {
+					continue
+				}
 			}
 			return err
 		}
