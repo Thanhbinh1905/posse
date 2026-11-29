@@ -1505,6 +1505,14 @@ func greenhouseTaskMember(ctx context.Context, db *store.DB, project store.Proje
 	return greenhouseMember{}, axi.Usage("Task " + taskIDString(task.Seq) + " has no Member " + repo)
 }
 
+func workspaceMemberUsesGreenhouse(cfg config.Config, name string, brief dispatch.Brief) bool {
+	if brief.Delivery != "" {
+		return brief.Delivery == "greenhouse"
+	}
+	delivery := cfg.Repositories[name].Delivery
+	return delivery == "greenhouse" || delivery == "" && cfg.Defaults.Delivery == "greenhouse"
+}
+
 func deliveryRequiresGreenhouse(cfg config.Config) bool {
 	if cfg.Defaults.Delivery == "greenhouse" {
 		return true

@@ -50,6 +50,20 @@ func TestRelaunchPlanRevisionRequiresEffectiveChanges(t *testing.T) {
 	}
 }
 
+func TestWorkspaceBriefDeliveryRequiresGreenhouse(t *testing.T) {
+	cfg := config.Config{
+		Defaults:    config.Defaults{Delivery: "pr"},
+		Repositories: map[string]config.Repository{"worker": {Delivery: "pr"}},
+	}
+	if !workspaceMemberUsesGreenhouse(cfg, "worker", dispatch.Brief{Delivery: "greenhouse"}) {
+		t.Fatal("workspace Brief delivery = greenhouse did not require Greenhouse")
+	}
+	cfg.Defaults.Delivery = "greenhouse"
+	if workspaceMemberUsesGreenhouse(cfg, "worker", dispatch.Brief{Delivery: "pr"}) {
+		t.Fatal("workspace Brief delivery = pr inherited the Project Greenhouse default")
+	}
+}
+
 func TestStartRefusesGreenhouseDeliveryWhenGreenhouseIsUnavailable(t *testing.T) {
 	fixture := newStartFixture(t)
 	if err := os.WriteFile(fixture.brief, []byte("---\ntype: change\ntitle: Greenhouse availability\ndone_when: delivery is gated\ndelivery: greenhouse\n---\nCreate a committed file.\n"), 0o600); err != nil {

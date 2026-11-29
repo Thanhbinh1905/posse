@@ -406,9 +406,7 @@ func (s *Service) spawnTask(ctx *axi.Context, args []string, generated *generate
 	}
 	if project.IsWorkspace() && brief.Type == "change" {
 		for _, member := range members {
-			delivery := cfg.Repositories[member.Name].Delivery
-			usesGreenhouse := delivery == "greenhouse" || delivery == "" && cfg.Defaults.Delivery == "greenhouse" && brief.Delivery == ""
-			if usesGreenhouse {
+			if workspaceMemberUsesGreenhouse(cfg, member.Name, brief) {
 				if err := requireGreenhouseInstalled(); err != nil {
 					return axi.Failure("greenhouse_unavailable", err.Error(), false)
 				}
