@@ -523,7 +523,7 @@ func taskScratchProcessDetails(home string, project store.Project, task store.Ta
 	} else if err != nil {
 		return nil, err
 	}
-	pids, err := processIDsInRoots([]ownedProcessRoot{{path: root, includeOpenFiles: true, includeMappedFiles: true, excludedExact: map[int]bool{os.Getpid(): true}}})
+	pids, err := processIDsInRoots([]ownedProcessRoot{{path: root, includeOpenFiles: true, includeMappedFiles: true}})
 	if err != nil {
 		return nil, err
 	}

@@ -102,10 +102,7 @@ func TestBranchAuthorTransferWaitsForActiveOperation(t *testing.T) {
 	if _, err := fixture.db.ClaimBranchAuthor(context.Background(), repository, fixture.task.Branch, fixture.task.ID, 1, fixture.headSHA, fixture.headSHA, false); err != nil {
 		t.Fatal(err)
 	}
-	lockDir, err := taskScratchPath(fixture.home, fixture.project, fixture.task)
-	if err != nil {
-		t.Fatal(err)
-	}
+	lockDir := filepath.Join(fixture.home, "projects", "shop", "tasks", "t1")
 	lock, err := acquireTaskBranchAuthorLock(context.Background(), fixture.worktree, fixture.task.Branch, lockDir)
 	if err != nil {
 		t.Fatal(err)

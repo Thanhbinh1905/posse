@@ -143,7 +143,7 @@ func (s *Service) merge(ctx *axi.Context, args []string) (returnErr error) {
 		return err
 	}
 	if sandboxAvailable && !project.IsWorkspace() && task.WorktreePath != "" && task.Branch != "" {
-		lockDir, lockErr := taskScratchPath(home, project, task)
+		lockDir, lockErr := taskRecordDirectory(home, project, task)
 		if lockErr != nil {
 			return lockErr
 		}

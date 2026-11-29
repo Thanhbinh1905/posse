@@ -552,10 +552,7 @@ func TestRelaunchRefusesWhenTheBranchClaimIsHeldWithoutStartingAnotherAttempt(t 
 	if err != nil {
 		t.Fatal(err)
 	}
-	lockDir, err := taskScratchPath(f.home, f.project, task)
-	if err != nil {
-		t.Fatal(err)
-	}
+	lockDir := filepath.Join(f.home, "projects", f.project.Name, "tasks", taskIDString(task.Seq))
 	lock, err := acquireTaskBranchAuthorLock(context.Background(), task.WorktreePath, task.Branch, lockDir)
 	if err != nil {
 		t.Fatal(err)

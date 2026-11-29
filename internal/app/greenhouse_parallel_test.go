@@ -2320,11 +2320,7 @@ func TestWorkspaceGreenhouseRecordsExactHeadEvenWhenHostMarksItNonCurrent(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	lockDir, err := taskScratchPath(f.home, f.project, f.task)
-	if err != nil {
-		t.Fatal(err)
-	}
-	lockPath := filepath.Join(lockDir, branchAuthorLockFilename(f.task.Branch))
+	lockPath := filepath.Join(f.home, "projects", f.project.Name, "tasks", "t1", branchAuthorLockFilename(f.task.Branch))
 	if err := os.Remove(lockPath); err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
@@ -2341,7 +2337,7 @@ func TestWorkspaceGreenhouseRecordsExactHeadEvenWhenHostMarksItNonCurrent(t *tes
 		t.Fatalf("workspace review calls=%d requests=%+v, want one exact-head Verdict", calls, requests)
 	}
 	if _, err := os.Stat(lockPath); err != nil {
-		t.Fatalf("workspace branch author lock was not placed in Task scratch: %v", err)
+		t.Fatalf("workspace branch author lock was not placed in Task state: %v", err)
 	}
 	verdicts, err := f.db.VerdictsFor(ctx, f.task.ID)
 	if err != nil || len(verdicts) != 1 || verdicts[0].Head != head || verdicts[0].Outcome != "findings" {

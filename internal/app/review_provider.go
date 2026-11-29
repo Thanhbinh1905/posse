@@ -165,7 +165,7 @@ func greenhouseWorkspacePendingHeads(ctx context.Context, db *store.DB, home str
 		if !ok {
 			return nil, fmt.Errorf("workspace member %s has no registered repository", repo.Repo)
 		}
-		lockDir, err := taskScratchPath(home, project, task)
+		lockDir, err := taskRecordDirectory(home, project, task)
 		if err != nil {
 			return nil, err
 		}

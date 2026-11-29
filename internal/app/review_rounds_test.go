@@ -70,10 +70,7 @@ func TestReviewStartRequestsGreenhouseVerdict(t *testing.T) {
 	var output bytes.Buffer
 	cli := f.service.CLI()
 	cli.Out, cli.ErrOut = &output, &output
-	lockDir, err := taskScratchPath(f.home, f.project, change)
-	if err != nil {
-		t.Fatal(err)
-	}
+	lockDir := filepath.Join(f.home, "projects", f.project.Name, "tasks", taskIDString(change.Seq))
 	currentHead, err := lockedTaskBranchAuthorHead(context.Background(), f.project.Root, change.Branch, lockDir)
 	if err != nil {
 		t.Fatal(err)
