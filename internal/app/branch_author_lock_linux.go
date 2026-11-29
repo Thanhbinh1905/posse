@@ -14,7 +14,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Confined Workers can use the granted WAL file for keyed branch locks without another writable path.
 func acquireBranchAuthorFileLock(ctx context.Context, path, _ string, scope [32]byte) (*os.File, error) {
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
