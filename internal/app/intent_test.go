@@ -143,6 +143,43 @@ func TestTeardownHelperStopRunsOnceWithoutRewindingLegacyIntent(t *testing.T) {
 	}
 }
 
+func TestTeardownResumesCandidateCleanupAfterLegacyScratchStep(t *testing.T) {
+	ctx := context.Background()
+	db, err := store.OpenAt(filepath.Join(t.TempDir(), "posse.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	project, err := db.CreateProject(ctx, "shop", t.TempDir(), "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	taskID, err := db.CreateTask(ctx, project.ID, store.Task{Seq: 1, Type: "change", Title: "Legacy teardown"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	step := "done:scratch.remove"
+	if err := db.StartIntent(ctx, project.ID, taskID, "teardown", step, marshalJSON(discardIntentPayload{Discard: true}), os.Getpid()); err != nil {
+		t.Fatal(err)
+	}
+	intent, err := db.IntentByTask(ctx, taskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	called := 0
+	service := &Service{}
+	if err := service.runIntentStep(ctx, db, intent, "candidates.remove", func() error { called++; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	current, err := db.IntentByTask(ctx, taskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if called != 1 || current.Step != step {
+		t.Fatalf("candidate cleanup called %d times and intent step became %q; want once without rewinding %q", called, current.Step, step)
+	}
+}
+
 func TestIntentProcessAliveChecksBootAndStartTime(t *testing.T) {
 	bootID, startTime, err := store.ProcessIdentityForPID(os.Getpid())
 	if err != nil {
@@ -168,7 +205,7 @@ func TestIntentCrashHookExitsAfterPersistingCompletedStep(t *testing.T) {
 	checkpoints := map[string][]string{
 		"start":           {"scratch.create", "sandbox.acquire", "pane.open", "pane.record", "scratch.environment", "repository.prepare", "agent.sequence", "agent.record", "pane.label", "agent.start", "brief.write", "launch.write", "branch-author.handoff", "agent.prompt", "pane.metadata", "task.working"},
 		"merge --execute": {"gate.record", "task.merging", "notice.create", "approval.record", "merge", "merged_ref.record", "task.merged"},
-		"teardown":        {"approval.record", "discard.capture", "process.stop", "panes.close", "sandbox.stop", "scratch.remove", "sandbox.release", "branch.remove", "task.torn_down"},
+		"teardown":        {"approval.record", "discard.capture", "process.stop", "panes.close", "sandbox.stop", "report.attachments", "candidates.remove", "scratch.remove", "sandbox.release", "branch.remove", "task.torn_down"},
 		"relaunch":        {"git.inspect", "pane.open", "agent.stop", "pane.label", "scratch.environment", "agent.sequence", "agent.record", "pane.metadata", "agent.start", "relaunch.write", "agent.prompt", "task.working", "task.progress"},
 	}
 	dbPath := filepath.Join(t.TempDir(), "posse.db")

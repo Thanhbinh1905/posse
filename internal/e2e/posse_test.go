@@ -994,9 +994,9 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 		t.Fatal(err)
 	}
 	pruneDryRun := runPosse(t, posseBinary, repo, leadEnv, "pool", "prune")
-	artifactRow := fmt.Sprintf("t2,artifacts,%s,Task artifacts exceeded retention,%d,torn-down", filepath.Join(home, "projects", "shop", "tasks", "t2"), artifactBytes)
-	if !strings.Contains(pruneDryRun, "sandbox-2") || !strings.Contains(pruneDryRun, "t999,scratch,") || !strings.Contains(pruneDryRun, "Task no longer exists,4,orphan") || !strings.Contains(pruneDryRun, artifactRow) || !strings.Contains(pruneDryRun, "dry_run: true") || !strings.Contains(pruneDryRun, "prune[3]") {
-		t.Fatalf("prune dry run did not list exactly the extra Sandbox, orphan scratch and expired discard bundle with sizes: %s", pruneDryRun)
+	artifactRow := fmt.Sprintf("t2,artifacts,t2,%s,Task artifacts exceeded retention,Task artifact is past retention and no live Git registration depends on the path,%d,torn-down", filepath.Join(home, "projects", "shop", "tasks", "t2"), artifactBytes)
+	if !strings.Contains(pruneDryRun, "sandbox-2") || !strings.Contains(pruneDryRun, "t999,scratch,t999,") || !strings.Contains(pruneDryRun, "Task no longer exists") || !strings.Contains(pruneDryRun, "4,orphan") || !strings.Contains(pruneDryRun, artifactRow) || !strings.Contains(pruneDryRun, "dry_run: true") || !strings.Contains(pruneDryRun, "prune[3]") {
+		t.Fatalf("prune dry run did not list exactly the extra Sandbox, orphan scratch and expired discard bundle with sizes; expected artifact row %q: %s", artifactRow, pruneDryRun)
 	}
 	if _, err := os.Stat(extraSandbox); err != nil {
 		t.Fatalf("dry run removed the extra Sandbox: %v", err)

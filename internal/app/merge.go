@@ -1140,36 +1140,110 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 			return result, s.teardownIncomplete(ctx, db, project, task, "Report attachment preservation", err)
 		}
 	}
+	if err := s.runIntentStep(ctx, db, intent, "candidates.remove", func() error {
+		return withSandboxStateLock(ctx, db, func() error {
+			retainCandidateRoot, err := s.reclaimTaskCandidates(ctx, db, home, project, task)
+			if err != nil {
+				return err
+			}
+			if retainCandidateRoot {
+				return nil
+			}
+			candidateRoot, err := taskCandidateRoot(home, project, task)
+			if err != nil {
+				return err
+			}
+			if info, err := os.Lstat(candidateRoot); err == nil {
+				if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+					return fmt.Errorf("refuse to remove unsafe Task candidate root %s", candidateRoot)
+				}
+			} else if !os.IsNotExist(err) {
+				return err
+			}
+			if err := os.RemoveAll(candidateRoot); err != nil {
+				if noticeErr := recordTeardownRetainedPath(ctx, db, project, task, candidateRoot, err); noticeErr != nil {
+					return noticeErr
+				}
+				return nil
+			}
+			return db.RecordReclaimerItemApplied(ctx, project.ID, task.ID, "candidate-root")
+		})
+	}); err != nil {
+		return result, s.teardownIncomplete(ctx, db, project, task, "Private Candidate cleanup", err)
+	}
 	if err := s.runIntentStep(ctx, db, intent, "scratch.remove", func() error {
-		if discardable {
-			if err := verifyNoTaskOwnedProcesses(ctx, db, home, project, task); err != nil {
-				return err
-			}
-		} else {
-			_, excluded, err := taskSharedProcessExclusions(task)
-			if err != nil {
-				return err
-			}
-			newlyStopped, err := stopTaskScratchProcessesAuthorized(home, project, task, processAuthorization, excluded)
-			if err != nil {
-				return err
-			}
-			stopped = append(stopped, newlyStopped...)
-			scratchProcesses, err := taskScratchProcessDetails(home, project, task)
-			if err != nil {
-				return err
-			}
-			for _, process := range scratchProcesses {
-				preserved, err := taskProcessHasExcludedAncestor(process.PID, excluded)
+		return withSandboxStateLock(ctx, db, func() error {
+			if discardable {
+				if err := verifyNoTaskOwnedProcesses(ctx, db, home, project, task); err != nil {
+					return err
+				}
+			} else {
+				_, excluded, err := taskSharedProcessExclusions(task)
 				if err != nil {
-					return fmt.Errorf("verify preserved daemon process %d before removing Task scratch: %w", process.PID, err)
+					return err
 				}
-				if preserved {
-					return fmt.Errorf("cannot remove Task scratch while preserved shared daemon process %d (%s) still references it", process.PID, process.Command)
+				newlyStopped, err := stopTaskScratchProcessesAuthorized(home, project, task, processAuthorization, excluded)
+				if err != nil {
+					return err
+				}
+				stopped = append(stopped, newlyStopped...)
+				scratchProcesses, err := taskScratchProcessDetails(home, project, task)
+				if err != nil {
+					return err
+				}
+				for _, process := range scratchProcesses {
+					preserved, err := taskProcessHasExcludedAncestor(process.PID, excluded)
+					if err != nil {
+						return fmt.Errorf("verify preserved daemon process %d before removing Task scratch: %w", process.PID, err)
+					}
+					if preserved {
+						return fmt.Errorf("cannot remove Task scratch while preserved shared daemon process %d (%s) still references it", process.PID, process.Command)
+					}
 				}
 			}
-		}
-		return removeTaskScratch(home, project, task)
+			scratch, err := validatedTaskScratchRoot(home, project, task)
+			if err != nil {
+				return err
+			}
+			roots := []string{}
+			if project.IsWorkspace() {
+				targets, err := workspaceSandboxTargets(ctx, db, project)
+				if err != nil {
+					return err
+				}
+				for _, target := range targets {
+					roots = append(roots, target.Root)
+				}
+			} else {
+				roots = append(roots, project.Root)
+			}
+			retainedWorktree := false
+			for _, root := range roots {
+				if err := removeTaskScratchWorktrees(ctx, root, scratch); err != nil {
+					if !isPermissionError(err) {
+						return err
+					}
+					path := scratch
+					if removal, ok := err.(*worktreeRemovalError); ok {
+						path = removal.path
+					}
+					if noticeErr := recordTeardownRetainedPath(ctx, db, project, task, path, err); noticeErr != nil {
+						return noticeErr
+					}
+					retainedWorktree = true
+				}
+			}
+			if retainedWorktree {
+				return nil
+			}
+			if err := removeTaskScratch(home, project, task); err != nil {
+				if noticeErr := recordTeardownRetainedPath(ctx, db, project, task, scratch, err); noticeErr != nil {
+					return noticeErr
+				}
+				return nil
+			}
+			return db.RecordReclaimerItemApplied(ctx, project.ID, task.ID, "task-scratch")
+		})
 	}); err != nil {
 		return result, s.teardownIncomplete(ctx, db, project, task, "Task scratch removal", err)
 	}
@@ -1292,7 +1366,15 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 	} else {
 		if task.Branch != "" {
 			err = s.runIntentStep(ctx, db, intent, "branch.remove", func() error {
-				if keepBranch || !plan.DeletesBranchOnMerge("") {
+				if keepBranch {
+					return nil
+				}
+				if task.Type == "review" || task.Type == "research" {
+					return withSandboxStateLock(ctx, db, func() error {
+						return s.removeResearchReviewBranch(ctx, db, home, project, task)
+					})
+				}
+				if !plan.DeletesBranchOnMerge("") {
 					return nil
 				}
 				// A PR branch advanced after its external merge stays at its
@@ -1386,6 +1468,12 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 				}
 			}
 		}
+	}
+	if err := db.AbandonSubmittingMessagesForTeardown(ctx, task.ID); err != nil {
+		return result, s.teardownIncomplete(ctx, db, project, task, "message terminalization", err)
+	}
+	if err := db.RecordReclaimerItemApplied(ctx, project.ID, task.ID, "submitting-messages"); err != nil {
+		return result, err
 	}
 	err = s.runIntentStep(ctx, db, intent, "task.torn_down", func() error {
 		if discardable {

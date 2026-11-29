@@ -114,10 +114,7 @@ func (s *Service) pool(ctx *axi.Context, args []string) error {
 			items = append(items, registration)
 		}
 	}
-	rows := make([]map[string]any, 0, len(items))
-	for _, item := range items {
-		rows = append(rows, map[string]any{"kind": item.kind, "item": item.label, "path": item.path, "state": item.state, "size_bytes": item.bytes, "reason": item.reason, "applied": false})
-	}
+	rows := reclaimerPlan(items, project)
 	var pruneErr error
 	if parsed.Bool("yes") {
 		for index, item := range items {
@@ -130,6 +127,16 @@ func (s *Service) pool(ctx *axi.Context, args []string) error {
 				}
 				pruneErr = err
 				break
+			}
+			taskID := item.taskID
+			if taskID == 0 {
+				taskID = item.sandbox.TaskID
+			}
+			if taskID > 0 {
+				if err := db.RecordReclaimerItemApplied(ctx.Context, project.ID, taskID, "prune:"+item.kind+":"+item.label); err != nil {
+					pruneErr = err
+					break
+				}
 			}
 			rows[index]["applied"] = true
 		}
