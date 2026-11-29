@@ -703,6 +703,11 @@ func (db *DB) Decisions(ctx context.Context, projectID int64, pendingOnly bool) 
 	return db.listDecisions(ctx, projectID, pendingOnly)
 }
 
+// ListDecisions reads Decisions without reconciling or changing their state.
+func (db *DB) ListDecisions(ctx context.Context, projectID int64, pendingOnly bool) ([]Decision, error) {
+	return db.listDecisions(ctx, projectID, pendingOnly)
+}
+
 // PendingDecisions lists unanswered Decisions without first marking resolved
 // ones obsolete, so read commands work while the store is contended.
 func (db *DB) PendingDecisions(ctx context.Context, projectID int64) ([]Decision, error) {
