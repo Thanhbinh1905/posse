@@ -27,6 +27,50 @@ import (
 	"github.com/thanhbinh1905/posse/internal/taskplan"
 )
 
+func (db *DB) approvalSnapshots(ctx context.Context, taskID int64) ([]ApprovalSnapshot, error) {
+	rows, err := db.QueryContext(ctx, `SELECT id,task_id,action,user_quote,branch_sha,at,actor,grant_source,config_approval_id,observed_config FROM approvals WHERE task_id=? ORDER BY id`, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var approvals []ApprovalSnapshot
+	for rows.Next() {
+		var approval ApprovalSnapshot
+		var actor, grantSource, observedConfig sql.NullString
+		var configApprovalID sql.NullInt64
+		if err := rows.Scan(&approval.ID, &approval.TaskID, &approval.Action, &approval.UserQuote, &approval.BranchSHA, &approval.At, &actor, &grantSource, &configApprovalID, &observedConfig); err != nil {
+			return nil, err
+		}
+		if actor.Valid {
+			approval.Actor = actor.String
+		}
+		if grantSource.Valid {
+			approval.GrantSource = grantSource.String
+		}
+		if configApprovalID.Valid {
+			approval.ConfigApprovalID = configApprovalID.Int64
+		}
+		if observedConfig.Valid {
+			approval.ObservedConfig = observedConfig.String
+		}
+		approvals = append(approvals, approval)
+	}
+	return approvals, rows.Err()
+}
+
+type ApprovalSnapshot struct {
+	ID               int64  `toml:"id"`
+	TaskID           int64  `toml:"task_id"`
+	Action           string `toml:"action"`
+	UserQuote        string `toml:"user_quote"`
+	BranchSHA        string `toml:"branch_sha"`
+	At               int64  `toml:"at"`
+	Actor            string `toml:"actor,omitempty"`
+	GrantSource      string `toml:"grant_source,omitempty"`
+	ConfigApprovalID int64  `toml:"config_approval_id,omitempty"`
+	ObservedConfig   string `toml:"observed_config,omitempty"`
+}
+
 type TaskSnapshot struct {
 	Version          int     `toml:"version"`
 	Project          Project `toml:"project"`
@@ -39,6 +83,7 @@ type TaskSnapshot struct {
 	LaunchIdentities          []TaskLaunchIdentity `toml:"launch_identities,omitempty"`
 	BranchAuthors             []BranchAuthorClaim  `toml:"branch_authors,omitempty"`
 	TaskAdoptions             []TaskAdoption       `toml:"task_adoptions,omitempty"`
+	Approvals                 []ApprovalSnapshot   `toml:"approvals,omitempty"`
 	InvalidatedReviewVerdicts []int64              `toml:"invalidated_review_verdicts,omitempty"`
 	ReportReviews             []ReportReview       `toml:"report_reviews,omitempty"`
 	ReportAcceptance          *ReportAcceptance    `toml:"report_acceptance,omitempty"`
@@ -90,13 +135,24 @@ type projectSnapshot struct {
 	State       projectStateSnapshot `toml:"state"`
 }
 
+type ConfigApprovalSnapshot struct {
+	ID        int64  `toml:"id"`
+	ProjectID int64  `toml:"project_id"`
+	Key       string `toml:"key"`
+	Action    string `toml:"action"`
+	Value     string `toml:"value,omitempty"`
+	UserQuote string `toml:"user_quote"`
+	At        int64  `toml:"at"`
+}
+
 type projectStateSnapshot struct {
-	CapturedAt           int64                   `toml:"captured_at"`
-	Sandboxes            []sandboxSnapshot       `toml:"mounts,omitempty"`
-	ResourceLeases       []resourceLeaseSnapshot `toml:"resource_leases,omitempty"`
-	Decisions            []decisionSnapshot      `toml:"decisions,omitempty"`
-	Notices              []noticeSnapshot        `toml:"notices,omitempty"`
-	DecisionNoticeCursor int64                   `toml:"decision_notice_cursor"`
+	CapturedAt           int64                    `toml:"captured_at"`
+	ConfigApprovals      []ConfigApprovalSnapshot `toml:"config_approvals,omitempty"`
+	Sandboxes            []sandboxSnapshot        `toml:"mounts,omitempty"`
+	ResourceLeases       []resourceLeaseSnapshot  `toml:"resource_leases,omitempty"`
+	Decisions            []decisionSnapshot       `toml:"decisions,omitempty"`
+	Notices              []noticeSnapshot         `toml:"notices,omitempty"`
+	DecisionNoticeCursor int64                    `toml:"decision_notice_cursor"`
 	// HistoryRevision changes with every write to the Project's Notices or
 	// Decisions (migration 00069). The digest covers it instead of that
 	// history, which can hold thousands of open Notices. Zero means unknown.
@@ -322,6 +378,10 @@ func (db *DB) persistTask(ctx context.Context, taskID int64, persistProject bool
 	if err != nil {
 		return err
 	}
+	approvals, err := db.approvalSnapshots(ctx, taskID)
+	if err != nil {
+		return err
+	}
 	branchAuthors, err := db.BranchAuthorsForTask(ctx, taskID)
 	if err != nil {
 		return err
@@ -439,7 +499,7 @@ func (db *DB) persistTask(ctx context.Context, taskID int64, persistProject bool
 		}
 		dependencyID = wait.id
 	}
-	snapshot := TaskSnapshot{Version: 1, Project: project, Task: task, WorkerTurnToken: turnToken, DependencyTaskID: dependencyID, LaunchIdentities: identities, BranchAuthors: branchAuthors, TaskAdoptions: adoptions, InvalidatedReviewVerdicts: invalidatedReviewVerdicts, ReportReviews: reportReviews, ReportAcceptance: reportAcceptance, PRBodyMarkers: markers, PRWatchFailures: watchFailures, Deliveries: deliveries, DeliveryOperations: deliveryOperations, TargetChanges: targetChanges, PlanRevisions: plans, BudgetUsage: budgetUsage, BudgetCrossings: budgetCrossings, LaunchUsage: launchUsage, ReviewRequests: reviewRequests, ReviewUsage: reviewUsage}
+	snapshot := TaskSnapshot{Version: 1, Project: project, Task: task, WorkerTurnToken: turnToken, DependencyTaskID: dependencyID, LaunchIdentities: identities, BranchAuthors: branchAuthors, TaskAdoptions: adoptions, Approvals: approvals, InvalidatedReviewVerdicts: invalidatedReviewVerdicts, ReportReviews: reportReviews, ReportAcceptance: reportAcceptance, PRBodyMarkers: markers, PRWatchFailures: watchFailures, Deliveries: deliveries, DeliveryOperations: deliveryOperations, TargetChanges: targetChanges, PlanRevisions: plans, BudgetUsage: budgetUsage, BudgetCrossings: budgetCrossings, LaunchUsage: launchUsage, ReviewRequests: reviewRequests, ReviewUsage: reviewUsage}
 	if task.Type == "review" {
 		if snapshot.ReviewTargets, err = db.ReviewTargets(ctx, taskID); err != nil {
 			return err
@@ -654,9 +714,30 @@ func (db *DB) projectStateSnapshot(ctx context.Context, projectID int64) (projec
 
 // projectLiveStateSnapshot reads the Project state other than its Notice and
 // Decision history, and the revision of that history.
+func (db *DB) configApprovalSnapshots(ctx context.Context, projectID int64) ([]ConfigApprovalSnapshot, error) {
+	rows, err := db.QueryContext(ctx, `SELECT id,project_id,key,action,COALESCE(value,''),user_quote,at FROM config_approvals WHERE project_id=? ORDER BY id`, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var approvals []ConfigApprovalSnapshot
+	for rows.Next() {
+		var approval ConfigApprovalSnapshot
+		if err := rows.Scan(&approval.ID, &approval.ProjectID, &approval.Key, &approval.Action, &approval.Value, &approval.UserQuote, &approval.At); err != nil {
+			return nil, err
+		}
+		approvals = append(approvals, approval)
+	}
+	return approvals, rows.Err()
+}
+
 func (db *DB) projectLiveStateSnapshot(ctx context.Context, projectID int64) (projectStateSnapshot, error) {
 	state := projectStateSnapshot{CapturedAt: time.Now().UnixNano()}
-	err := db.QueryRowContext(ctx, `SELECT revision FROM project_history_revisions WHERE project_id=?`, projectID).Scan(&state.HistoryRevision)
+	var err error
+	if state.ConfigApprovals, err = db.configApprovalSnapshots(ctx, projectID); err != nil {
+		return projectStateSnapshot{}, err
+	}
+	err = db.QueryRowContext(ctx, `SELECT revision FROM project_history_revisions WHERE project_id=?`, projectID).Scan(&state.HistoryRevision)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return projectStateSnapshot{}, err
 	}
@@ -1192,6 +1273,18 @@ func (db *DB) rebuild(ctx context.Context, snapshots []TaskSnapshot, projects ma
 			project.ID, project.Name, project.Root, project.DefaultBranch, kind, project.HerdrWorkspaceID, project.LeadPaneID, project.LeadLabel, project.LeadAbsentSince, project.Status, project.CreatedAt, project.LastActivityAt, project.LeadLaunches, project.DownAt, project.UUID); err != nil {
 			return err
 		}
+		for _, approval := range projectStates[project.ID].ConfigApprovals {
+			if approval.ProjectID != project.ID || approval.ID < 1 || approval.Key == "" || approval.UserQuote == "" || approval.At < 1 {
+				return fmt.Errorf("invalid config approval in Project snapshot for %s", project.Name)
+			}
+			var value any
+			if approval.Action != "unset" {
+				value = approval.Value
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO config_approvals(id,project_id,key,action,value,user_quote,at) VALUES(?,?,?,?,?,?,?)`, approval.ID, project.ID, approval.Key, approval.Action, value, approval.UserQuote, approval.At); err != nil {
+				return fmt.Errorf("restore config approval %d: %w", approval.ID, err)
+			}
+		}
 		for _, member := range members[project.ID] {
 			if _, err := tx.ExecContext(ctx, `INSERT INTO project_repos(project_id,name,path,default_branch,status,created_at,updated_at,origin_host) VALUES(?,?,?,?,?,?,?,?)`, project.ID, member.Name, member.Path, member.DefaultBranch, member.Status, project.CreatedAt, project.LastActivityAt, member.OriginHost); err != nil {
 				return err
@@ -1252,6 +1345,14 @@ func (db *DB) rebuild(ctx context.Context, snapshots []TaskSnapshot, projects ma
 			}
 			if _, err := tx.ExecContext(ctx, `INSERT INTO task_review_usage(request_id,task_id,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,cost_usd,usage_json) VALUES(?,?,?,?,?,?,?,?)`, usage.RequestID, task.ID, usage.Input, usage.Output, usage.CacheRead, usage.CacheWrite, usage.CostUSD, usage.UsageJSON); err != nil {
 				return err
+			}
+		}
+		for _, approval := range snapshot.Approvals {
+			if approval.TaskID != task.ID || approval.ID < 1 || approval.Action == "" || approval.At < 1 {
+				return fmt.Errorf("invalid approval in snapshot for t%d", task.Seq)
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO approvals(id,task_id,action,user_quote,branch_sha,at,actor,grant_source,config_approval_id,observed_config) VALUES(?,?,?,?,?,?,?,?,NULLIF(?,0),?)`, approval.ID, task.ID, approval.Action, approval.UserQuote, approval.BranchSHA, approval.At, nullableText(approval.Actor), nullableText(approval.GrantSource), approval.ConfigApprovalID, approval.ObservedConfig); err != nil {
+				return fmt.Errorf("restore approval %d: %w", approval.ID, err)
 			}
 		}
 		for _, a := range snapshot.TaskAdoptions {
