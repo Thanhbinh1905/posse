@@ -291,6 +291,39 @@ func TestRecentHandoffAckSuppressesReceiverAlarms(t *testing.T) {
 	}
 }
 
+func TestPreAcceptanceUndeliveredNoticeStillRaisesReceiverMissing(t *testing.T) {
+	stubLeadReceiver(t, false, leadReceiverGrace)
+	fixture := newCodexLeadFixture(t, idlePiLead, "", "0")
+	ctx := context.Background()
+	ackID, err := fixture.db.CreateNotice(ctx, store.Notice{ProjectID: fixture.project.ID, Kind: "task_done", Summary: "accepted batch", CreatedAt: currentTime() - 100_000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.db.MarkNoticesDelivered(ctx, fixture.project.ID, []int64{ackID}, currentTime()-100_000); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.db.AckNotices(ctx, fixture.project.ID, []string{fmt.Sprint(ackID)}); err != nil {
+		t.Fatal(err)
+	}
+	acceptedAt := currentTime() - 70_000
+	if _, err := fixture.db.ExecContext(ctx, `UPDATE notices SET acked_at=? WHERE id=?`, acceptedAt, ackID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.db.ExecContext(ctx, `INSERT INTO notice_delivery_receipts(delivery_id,batch_id,project_id,notice_ids_json,destination,generation,state,accepted_at,created_at,updated_at) VALUES('handoff-accepted','batch-accepted',?,'[' || ? || ']','claude:session-1','generation','accepted',?,?,?)`, fixture.project.ID, ackID, acceptedAt, acceptedAt, acceptedAt); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.db.CreateNotice(ctx, store.Notice{ProjectID: fixture.project.ID, Kind: "task_done", Summary: "pending before acceptance", CreatedAt: currentTime() - 91_000}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := fixture.service.deliverNotices(ctx, fixture.db, fixture.project); err != nil {
+		t.Fatal(err)
+	}
+	if missing := fixture.receiverMissingNotices(t); len(missing) != 1 {
+		t.Fatalf("pre-acceptance undelivered Notice did not raise lead_receiver_missing: %#v", missing)
+	}
+}
+
 func TestReceiverRecoveryClosesTheMissingEpisode(t *testing.T) {
 	stubLeadReceiver(t, true, 0)
 	fixture := newCodexLeadFixture(t, idlePiLead, "", "0")
