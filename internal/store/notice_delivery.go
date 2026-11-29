@@ -217,6 +217,16 @@ func equalInt64s(left, right []int64) bool {
 	return true
 }
 
+// RecentAcceptedNoticeDelivery returns the newest accepted handoff time since the cutoff.
+func (db *DB) RecentAcceptedNoticeDelivery(ctx context.Context, projectID int64, since int64) (int64, error) {
+	var acceptedAt sql.NullInt64
+	err := db.QueryRowContext(ctx, `SELECT MAX(accepted_at) FROM notice_delivery_receipts WHERE project_id=? AND state='accepted' AND accepted_at>=?`, projectID, since).Scan(&acceptedAt)
+	if err != nil {
+		return 0, err
+	}
+	return acceptedAt.Int64, nil
+}
+
 func (db *DB) NoticeDelivery(ctx context.Context, deliveryID string) (NoticeDelivery, error) {
 	var delivery NoticeDelivery
 	var rawIDs string
