@@ -2291,6 +2291,38 @@ func TestProjectSyncWatcherFastForwardsWithUnrelatedUntrackedFiles(t *testing.T)
 	}
 }
 
+func TestProjectSyncPreservesUnrelatedStagedAndUnstagedTrackedChanges(t *testing.T) {
+	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+	staged := filepath.Join(fixture.repo, "go.mod")
+	unstaged := filepath.Join(fixture.repo, "README.md")
+	if err := os.WriteFile(staged, []byte("staged user edit\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitTest(t, fixture.repo, "add", "go.mod")
+	if err := os.WriteFile(unstaged, []byte("unstaged user edit\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	beforeIndex := strings.TrimSpace(gitTest(t, fixture.repo, "diff", "--cached", "--binary"))
+	upstream := updateBareMain(t, fixture, "upstream.txt", "origin update\n")
+	cfg, err := config.Load(fixture.home, fixture.project.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := fixture.service.syncProjectRoot(context.Background(), fixture.db, fixture.project, cfg, true)
+	if err != nil || result.Status != "updated" || strings.TrimSpace(gitTest(t, fixture.repo, "rev-parse", "HEAD")) != upstream {
+		t.Fatalf("sync did not preserve unrelated tracked edits while advancing: result=%#v err=%v", result, err)
+	}
+	if got, err := os.ReadFile(staged); err != nil || string(got) != "staged user edit\n" {
+		t.Fatalf("staged user bytes = %q, %v", got, err)
+	}
+	if got, err := os.ReadFile(unstaged); err != nil || string(got) != "unstaged user edit\n" {
+		t.Fatalf("unstaged user bytes = %q, %v", got, err)
+	}
+	if got := strings.TrimSpace(gitTest(t, fixture.repo, "diff", "--cached", "--binary")); got != beforeIndex {
+		t.Fatalf("staged index changed during sync: got %q, want %q", got, beforeIndex)
+	}
+}
+
 func TestProjectSyncLeavesDirtyRootBytesUntouchedAndDeduplicatesNotice(t *testing.T) {
 	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
 	tracked := filepath.Join(fixture.repo, "README.md")
@@ -2302,7 +2334,7 @@ func TestProjectSyncLeavesDirtyRootBytesUntouchedAndDeduplicatesNotice(t *testin
 		t.Fatal(err)
 	}
 	beforeTree := snapshotProjectFiles(t, fixture.repo)
-	updateBareMain(t, fixture, "dirty-update.txt", "origin update\n")
+	updateBareMain(t, fixture, "README.md", "origin update\n")
 	cfg, err := config.Load(fixture.home, fixture.project.Name)
 	if err != nil {
 		t.Fatal(err)
@@ -2330,8 +2362,8 @@ func TestProjectSyncLeavesDirtyRootBytesUntouchedAndDeduplicatesNotice(t *testin
 	if code != 0 || !strings.Contains(output, "updated") {
 		t.Fatalf("explicit sync did not retry after the root was cleaned: exit=%d output=%s error=%s", code, output, errOutput)
 	}
-	if _, err := os.Stat(filepath.Join(fixture.repo, "dirty-update.txt")); err != nil {
-		t.Fatalf("explicit sync did not fast-forward the root after cleanup: %v", err)
+	if contents, err := os.ReadFile(tracked); err != nil || string(contents) != "origin update\n" {
+		t.Fatalf("explicit sync did not fast-forward the root after cleanup: contents=%q err=%v", contents, err)
 	}
 }
 
@@ -2361,6 +2393,31 @@ func TestProjectSyncRefusesToOverwriteUntrackedLocalPath(t *testing.T) {
 	notices, err := fixture.db.Notices(context.Background(), fixture.project.ID, false)
 	if err != nil || countNoticeKind(notices, "root_behind") != 1 || !strings.Contains(notices[0].Summary, "AGENTS.md") {
 		t.Fatalf("root_behind Notice did not name the untracked blocker: notices=%#v err=%v", notices, err)
+	}
+}
+
+func TestProjectSyncRefusesIdenticalUntrackedIncomingFile(t *testing.T) {
+	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+	localPath := filepath.Join(fixture.repo, "AGENTS.md")
+	localContents := []byte("incoming content\n")
+	if err := os.WriteFile(localPath, localContents, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := strings.TrimSpace(gitTest(t, fixture.repo, "rev-parse", "HEAD"))
+	updateBareMain(t, fixture, "AGENTS.md", string(localContents))
+	cfg, err := config.Load(fixture.home, fixture.project.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := fixture.service.syncProjectRoot(context.Background(), fixture.db, fixture.project, cfg, true)
+	if err != nil || result.Status != "root_behind" || !strings.Contains(result.Reason, "AGENTS.md") {
+		t.Fatalf("sync did not refuse the identical untracked incoming file: result=%#v err=%v", result, err)
+	}
+	if got := strings.TrimSpace(gitTest(t, fixture.repo, "rev-parse", "HEAD")); got != before {
+		t.Fatalf("sync moved the root ref across identical untracked content: before=%s after=%s", before, got)
+	}
+	if got, err := os.ReadFile(localPath); err != nil || !bytes.Equal(got, localContents) {
+		t.Fatalf("sync changed identical untracked bytes: %q, %v", got, err)
 	}
 }
 
