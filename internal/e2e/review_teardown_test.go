@@ -86,6 +86,10 @@ func TestTeardownReclaimsCandidatesScratchWorktreesReviewBranchAndSubmittingMess
 	gitTest(t, fixture.env, candidatePath, "add", "candidate.txt")
 	gitTest(t, fixture.env, candidatePath, "-c", "user.name=Worker", "-c", "user.email=worker@example.com", "commit", "-m", "candidate")
 	candidateSHA := strings.TrimSpace(gitTest(t, fixture.env, candidatePath, "rev-parse", "HEAD"))
+	gitTest(t, fixture.env, fixture.repo, "branch", "candidate-base", candidateSHA)
+	if _, err := fixture.db.ExecContext(ctx, `UPDATE tasks SET base_ref='candidate-base' WHERE id=?`, task.ID); err != nil {
+		t.Fatal(err)
+	}
 	candidateRef := "refs/posse/candidate/t2"
 	gitTest(t, fixture.env, fixture.repo, "update-ref", candidateRef, candidateSHA)
 	if _, err := fixture.db.CreateValidationCandidate(ctx, store.ValidationCandidate{

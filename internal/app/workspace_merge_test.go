@@ -107,6 +107,40 @@ func newWorkspaceMergeFixture(t *testing.T, config string, repos []string, chang
 	return fixture
 }
 
+func TestCandidateOriginTargetRefUsesWorkspaceMemberTarget(t *testing.T) {
+	fixture := newWorkspaceMergeFixture(t, "", []string{"worker", "e2e-tool"}, []string{"worker"})
+	ctx := context.Background()
+	for _, target := range []struct{ repo, branch string }{
+		{repo: "worker", branch: "worker-release"},
+		{repo: "e2e-tool", branch: "tool-release"},
+	} {
+		if _, err := fixture.db.ExecContext(ctx, `UPDATE task_repos SET target_branch=? WHERE task_id=? AND repo=?`, target.branch, fixture.task.ID, target.repo); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, member := range []string{"worker", "e2e-tool"} {
+		root := filepath.Join(fixture.workspace, member)
+		head, err := gitOutput(ctx, root, "rev-parse", "HEAD")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, branch := range []string{"worker-release", "tool-release"} {
+			if _, err := gitOutput(ctx, root, "update-ref", "refs/remotes/origin/"+branch, strings.TrimSpace(head)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, want := range []struct{ repo, ref string }{
+		{repo: "worker", ref: "refs/remotes/origin/worker-release"},
+		{repo: "e2e-tool", ref: "refs/remotes/origin/tool-release"},
+	} {
+		got, err := candidateOriginTargetRef(ctx, fixture.db, fixture.project, fixture.task, want.repo)
+		if err != nil || got != want.ref {
+			t.Errorf("candidate target for %s = %q, %v; want %q", want.repo, got, err, want.ref)
+		}
+	}
+}
+
 func (f *workspaceMergeFixture) config() config.Config {
 	cfg, err := config.Load(f.home, "stack")
 	if err != nil {

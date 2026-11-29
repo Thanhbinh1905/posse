@@ -33,7 +33,13 @@ func (s *Service) reclaimTaskCandidates(ctx context.Context, db *store.DB, home 
 	} else {
 		roots[project.Name] = project.Root
 	}
+	targetsByRef := make(map[string]string, len(candidates))
+	targetsByRepo := make(map[string]string, len(candidates))
 	for _, candidate := range candidates {
+		if candidate.RefName != "" {
+			targetsByRef[candidate.RefName] = candidate.TargetSHA
+		}
+		targetsByRepo[candidate.Repo] = candidate.TargetSHA
 		root := roots[candidate.Repo]
 		if root == "" {
 			return fmt.Errorf("candidate %d has unknown repository %q", candidate.ID, candidate.Repo)
@@ -45,7 +51,7 @@ func (s *Service) reclaimTaskCandidates(ctx context.Context, db *store.DB, home 
 			return err
 		}
 		if candidate.RefName != "" {
-			if err := reclaimCandidateRef(ctx, db, home, project, task, candidate.Repo, root, candidate.RefName); err != nil {
+			if err := reclaimCandidateRef(ctx, db, home, project, task, candidate.Repo, root, candidate.RefName, candidate.TargetSHA); err != nil {
 				return err
 			}
 		}
@@ -60,7 +66,11 @@ func (s *Service) reclaimTaskCandidates(ctx context.Context, db *store.DB, home 
 				if ref != prefix && !strings.HasPrefix(ref, prefix+"/") {
 					continue
 				}
-				if err := reclaimCandidateRef(ctx, db, home, project, task, repo, root, ref); err != nil {
+				targetSHA := targetsByRef[ref]
+				if targetSHA == "" {
+					targetSHA = targetsByRepo[repo]
+				}
+				if err := reclaimCandidateRef(ctx, db, home, project, task, repo, root, ref, targetSHA); err != nil {
 					return err
 				}
 			}
@@ -108,7 +118,39 @@ func reclaimCandidateWorktree(ctx context.Context, root, candidateRoot, candidat
 	return nil
 }
 
-func reclaimCandidateRef(ctx context.Context, db *store.DB, home string, project store.Project, task store.Task, repo, root, ref string) error {
+func candidateOriginTargetRef(ctx context.Context, db *store.DB, project store.Project, task store.Task, repo string) (string, error) {
+	branch := taskTargetBranch(project, task)
+	if project.IsWorkspace() {
+		repos, err := db.TaskRepos(ctx, task.ID)
+		if err != nil {
+			return "", err
+		}
+		for _, taskRepo := range repos {
+			if taskRepo.Repo == repo && taskRepo.TargetBranch != "" {
+				branch = taskRepo.TargetBranch
+				break
+			}
+		}
+		if branch == "" {
+			targets, err := workspaceSandboxTargets(ctx, db, project)
+			if err != nil {
+				return "", err
+			}
+			for _, target := range targets {
+				if target.Name == repo {
+					branch = target.DefaultBranch
+					break
+				}
+			}
+		}
+	}
+	if branch == "" {
+		return "", nil
+	}
+	return "refs/remotes/origin/" + branch, nil
+}
+
+func reclaimCandidateRef(ctx context.Context, db *store.DB, home string, project store.Project, task store.Task, repo, root, ref, targetSHA string) error {
 	head, err := gitOutput(ctx, root, "rev-parse", "--verify", ref)
 	if err != nil {
 		if isMissingGitRef(err) {
@@ -116,15 +158,26 @@ func reclaimCandidateRef(ctx context.Context, db *store.DB, home string, project
 		}
 		return err
 	}
-	base := task.BaseRef
-	if base == "" {
-		base = taskTargetBranch(project, task)
+	targetRef, err := candidateOriginTargetRef(ctx, db, project, task, repo)
+	if err != nil {
+		return err
 	}
 	reachable := false
-	for _, target := range []string{"refs/remotes/origin/" + base, base} {
-		if _, err := gitOutput(ctx, root, "merge-base", "--is-ancestor", head, target); err == nil {
+	if targetRef != "" {
+		if _, err := gitOutput(ctx, root, "merge-base", "--is-ancestor", head, targetRef); err == nil {
 			reachable = true
-			break
+		}
+	}
+	if !reachable && targetSHA != "" {
+		resolved, err := gitOutput(ctx, root, "rev-parse", "--verify", strings.TrimSpace(targetSHA)+"^{commit}")
+		if err != nil {
+			return fmt.Errorf("resolve candidate TargetSHA %s for %s: %w", targetSHA, ref, err)
+		}
+		if strings.TrimSpace(resolved) != strings.TrimSpace(targetSHA) {
+			return fmt.Errorf("candidate TargetSHA %s resolved to %s", targetSHA, strings.TrimSpace(resolved))
+		}
+		if _, err := gitOutput(ctx, root, "merge-base", "--is-ancestor", head, strings.TrimSpace(targetSHA)); err == nil {
+			reachable = true
 		}
 	}
 	if !reachable {
@@ -140,7 +193,7 @@ func reclaimCandidateRef(ctx context.Context, db *store.DB, home string, project
 		if err != nil {
 			return err
 		}
-		if err := captureDiscardTip(ctx, discardTip{repository: repo, root: root, sha: strings.TrimSpace(head), baseRef: base}, artifactDir, task); err != nil {
+		if err := captureDiscardTip(ctx, discardTip{repository: repo, root: root, sha: strings.TrimSpace(head), baseRef: strings.TrimSpace(targetSHA)}, artifactDir, task); err != nil {
 			return fmt.Errorf("bundle unreached candidate ref %s at %s: %w", ref, strings.TrimSpace(head), err)
 		}
 	}
