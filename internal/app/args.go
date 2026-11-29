@@ -12,10 +12,16 @@ type flagSpec struct {
 	repeatable bool
 }
 
+type argOccurrence struct {
+	Name  string
+	Value string
+}
+
 type parsedArgs struct {
 	Flags       map[string]string
 	Repeated    map[string][]string
 	Positionals []string
+	Occurrences []argOccurrence
 }
 
 func parseArgs(command string, args []string, specs map[string]flagSpec) (parsedArgs, error) {
@@ -55,6 +61,7 @@ func parseArgs(command string, args []string, specs map[string]flagSpec) (parsed
 		result.Flags[name] = value
 		if spec.repeatable {
 			result.Repeated[name] = append(result.Repeated[name], value)
+			result.Occurrences = append(result.Occurrences, argOccurrence{Name: name, Value: value})
 		}
 	}
 	return result, nil

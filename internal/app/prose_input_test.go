@@ -57,6 +57,30 @@ func TestLoadPublishProseFromFilesAndStdin(t *testing.T) {
 	}
 }
 
+func TestLoadPublishProsePreservesMixedInlineAndFileOrder(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "middle.md")
+	if err := os.WriteFile(file, []byte("middle evidence"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := parseArgs("publish", []string{"--verify", "first", "--verify-file", file, "--verify", "last"}, map[string]flagSpec{"verify": {repeatable: true}, "verify-file": {repeatable: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := loadPublishProse(&parsed); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"first", "middle evidence", "last"}
+	got := parsed.Repeated["verify"]
+	if len(got) != len(want) {
+		t.Fatalf("ordered verification = %#v, want %#v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("ordered verification = %#v, want %#v", got, want)
+		}
+	}
+}
+
 func TestLoadPublishProseKeepsPositionalFormAndRejectsMultipleStdinFields(t *testing.T) {
 	parsed := parsedArgs{Positionals: []string{"existing summary"}, Flags: map[string]string{}, Repeated: map[string][]string{"verify": {"go test -> passed"}}}
 	if err := loadPublishProse(&parsed); err != nil || parsed.Positionals[0] != "existing summary" || parsed.Repeated["verify"][0] != "go test -> passed" {
