@@ -117,6 +117,13 @@ type noticeSummary struct {
 	Summary string `json:"summary"`
 }
 
+func (s *Service) adapterDashboard(ctx *axi.Context, args []string) error {
+	if len(args) != 0 {
+		return axi.Usage("posse _adapter dashboard accepts no arguments")
+	}
+	return s.home(ctx, []string{"--full"})
+}
+
 func (s *Service) home(ctx *axi.Context, args []string) error {
 	if len(args) > 1 || len(args) == 1 && args[0] != "--full" {
 		return axi.Usage("posse accepts only --full", "Run `posse --help` to list commands")

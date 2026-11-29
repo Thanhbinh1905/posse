@@ -259,6 +259,15 @@ func (s *Service) commands() *axi.Command {
 		{Name: "_watch-pass", Summary: "Run one Project Watch pass now and wait for it to finish.", Hidden: true, Handler: s.watchPass},
 		{Name: "_context", Summary: "Print Lead or Worker context inside a posse pane.", Hidden: true, Handler: s.context},
 		{Name: "_pi-lead", Summary: "Succeed only in a Pi Lead pane whose Notices use the Pi extension.", Hidden: true, Handler: s.piLead},
+		{Name: "_adapter", Hidden: true, Subcommands: []*axi.Command{
+			{Name: "dashboard", Hidden: true, MachineJSON: true, Handler: s.adapterDashboard},
+			{Name: "watch", Hidden: true, MachineJSON: true, Handler: s.wait},
+			{Name: "research", Hidden: true, Subcommands: []*axi.Command{
+				{Name: "start", Hidden: true, MachineJSON: true, Handler: s.researchStart},
+				{Name: "wait", Hidden: true, MachineJSON: true, Handler: s.researchWait},
+				{Name: "cancel", Hidden: true, MachineJSON: true, Handler: s.researchCancel},
+			}},
+		}},
 		{Name: "doctor", HumanOutput: true, Usage: "$ doctor [--full] [--verbose] [--json]", Summary: "Check Herdr, plugin, config, database and merging tools; --verbose expands successful checks.", Handler: s.doctor},
 	}
 	return root
