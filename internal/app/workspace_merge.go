@@ -56,8 +56,18 @@ func (s *Service) mergeWorkspace(out *axi.Context, db *store.DB, project store.P
 	if task.State != store.StateDone && task.State != store.StateMerging {
 		return axi.Failure("merge_refused", "Task must be done or merging before Merge", false, "Run `posse show "+taskIDString(task.Seq)+"` to inspect its state")
 	}
-	if merge && task.AutonomyMerge != "auto" && quote == "" {
-		return axi.Failure("merge_approval_required", "merging a workspace Task needs User approval", false, "Pass `--user-approved \"<User's words>\"` after the User approves")
+	plan, err := task.AdmittedPlan()
+	if err != nil {
+		return admittedPlanFailure(err)
+	}
+	if merge {
+		liveConfig, err := config.LoadReadOnly(s.Home, project.Name)
+		if err != nil {
+			return configFailure(err)
+		}
+		if !mergeAuthorityAtAction(task, plan, liveConfig) && quote == "" {
+			return axi.Failure("merge_approval_required", "merging a workspace Task needs User approval", false, "Pass `--user-approved \"<User's words>\"` after the User approves")
+		}
 	}
 	members, err := workspaceMembers(ctx, db, project, task)
 	if err != nil {
@@ -124,10 +134,15 @@ func (s *Service) mergeWorkspace(out *axi.Context, db *store.DB, project store.P
 		}
 	}
 	if merge {
-		if quote != "" {
-			if err := db.RecordApproval(ctx, task.ID, "merge", quote); err != nil {
-				return err
-			}
+		liveConfig, err := config.LoadReadOnly(s.Home, project.Name)
+		if err != nil {
+			return configFailure(err)
+		}
+		if !mergeAuthorityAtAction(task, plan, liveConfig) && quote == "" {
+			return axi.Failure("merge_approval_required", "merging a workspace Task needs User approval", false, "Pass `--user-approved \"<User's words>\"` after the User approves")
+		}
+		if err := s.recordMergeAuthority(ctx, db, project, task, plan, liveConfig, quote); err != nil {
+			return err
 		}
 		if err := s.mergeWorkspaceMembers(ctx, db, project, cfg, task, intent, members); err != nil {
 			_ = s.deliverNotices(ctx, db, project)

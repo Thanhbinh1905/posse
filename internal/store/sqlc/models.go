@@ -9,12 +9,16 @@ import (
 )
 
 type Approval struct {
-	ID        int64
-	TaskID    int64
-	Action    string
-	UserQuote string
-	At        int64
-	BranchSha string
+	ID               int64
+	TaskID           int64
+	Action           string
+	UserQuote        string
+	At               int64
+	BranchSha        string
+	Actor            sql.NullString
+	GrantSource      sql.NullString
+	ConfigApprovalID sql.NullInt64
+	ObservedConfig   sql.NullString
 }
 
 type BranchAuthorInvalidatedVerdict struct {
