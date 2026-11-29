@@ -223,7 +223,7 @@ func (s *Service) commands() *axi.Command {
 			{Name: "start", Usage: "$ research start --harness codex|pi --scope <dir> (--prompt <text>|--prompt-file <file>) [--model <m>] [--key <k>] [--wait] [--timeout ms]", Summary: "Register and launch a read-only Codex or Pi child in an explicit scope; --key makes a repeated start return the same attempt.", Handler: s.researchStart},
 			{Name: "follow-up", Usage: "$ research follow-up <attempt> (--prompt <text>|--prompt-file <file>) [--key <k>] [--wait] [--timeout ms]", Summary: "Continue a completed or resumable interrupted child's own thread or session as a new linked attempt.", Handler: s.researchFollowUp},
 			{Name: "wait", Usage: "$ research wait <attempt> [--timeout ms]", Summary: "Wait until an attempt settles and print it with its result.", Handler: s.researchWait},
-			{Name: "cancel", Usage: "$ research cancel <attempt>", Summary: "Cancel the exact child of a registered or running attempt; later output is not accepted.", Handler: s.researchCancel},
+			{Name: "cancel", Usage: "$ research cancel <attempt> | research cancel --harness <harness> --key <key>", Summary: "Cancel a registered or running child by attempt id or idempotency key; later output is not accepted.", Handler: s.researchCancel},
 		}},
 		{Name: "sync", Summary: "Fast-forward the Project's default branch from origin when safe.", Handler: s.sync},
 		{Name: "teardown", Summary: "Teardown finished Tasks or cancel Sandbox work with User approval and verified Worker shutdown.", Handler: s.teardown},
@@ -263,12 +263,6 @@ func (s *Service) commands() *axi.Command {
 		{Name: "_pi-lead", Summary: "Succeed only in a Pi Lead pane whose Notices use the Pi extension.", Hidden: true, Handler: s.piLead},
 		{Name: "_adapter", Hidden: true, Subcommands: []*axi.Command{
 			{Name: "dashboard", Hidden: true, MachineJSON: true, Handler: s.adapterDashboard},
-			{Name: "watch", Hidden: true, MachineJSON: true, Handler: s.wait},
-			{Name: "research", Hidden: true, Subcommands: []*axi.Command{
-				{Name: "start", Hidden: true, MachineJSON: true, Handler: s.researchStart},
-				{Name: "wait", Hidden: true, MachineJSON: true, Handler: s.researchWait},
-				{Name: "cancel", Hidden: true, MachineJSON: true, Handler: s.researchCancel},
-			}},
 		}},
 		{Name: "doctor", HumanOutput: true, Usage: "$ doctor [--full] [--verbose] [--json]", Summary: "Check Herdr, plugin, config, database and merging tools; --verbose expands successful checks.", Handler: s.doctor},
 	}
