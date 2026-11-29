@@ -2,7 +2,7 @@
 
 ## Behavior
 
-Claude Leads with `notice_delivery = "watch"` keep one receipt-backed `posse watch --json --quiet-routine --handoff --destination "claude:$CLAUDE_CODE_SESSION_ID"` running as a background Bash command. In a local interactive Claude Code session, it waits without model requests. When the Notice arrives, Claude Code reports task completion with an output-file path; the Lead reads that file, handles the exact batch, acknowledges its Notice IDs, and starts one replacement Watch.
+Claude Leads with `notice_delivery = "watch"` keep one receipt-backed `posse watch --quiet-routine --handoff --destination "claude:$CLAUDE_CODE_SESSION_ID"` running as a background Bash command. In a local interactive Claude Code session, it waits without model requests. When the Notice arrives, Claude Code reports task completion with an output-file path; the Lead reads that file, handles the exact batch, acknowledges its Notice IDs, and starts one replacement Watch.
 
 The former bounded Stop hook remains callable for existing sessions, but new Claude Leads do not load its plugin or depend on its four-minute renewal.
 

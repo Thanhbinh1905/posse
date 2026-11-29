@@ -1,6 +1,6 @@
 # posse-board start flow proof
 
-The images come from a real `lavish-axi` 0.1.63 session with its state directory and port under the Task scratch directory, driven by keyboard in an isolated headless Chrome. The data files were written from fixture JSON, because a Worker may not run `posse --full --json` against the User's posse home.
+The images come from a real `lavish-axi` 0.1.63 session with its state directory and port under the Task scratch directory, driven by keyboard in an isolated headless Chrome. The data files were written from fixture JSON, because a Worker may not read the User's live Posse home.
 
 Pressing `s` on the Ready issue #585 opens the confirmation:
 

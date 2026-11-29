@@ -11,7 +11,7 @@ Lead skill. If `posse _context` says you are a Worker, follow your Brief instead
 
 1. **Check Lavish.** If `command -v lavish-axi` finds nothing, tell the User the board needs Lavish, give `npm install -g lavish-axi` (https://github.com/kunchenguid/lavish-axi), and stop.
    Done when `lavish-axi` is on PATH.
-2. **Refresh** from the Project's repository: `sh <this skill's directory>/refresh.sh ~/.posse/projects/<project>/board` (under `$POSSE_HOME` when set). It copies `board.html` to `index.html` when it changed, writes `posse.js` from `posse --full --json` and `issues.js` from the `ready-for-agent` issues, and prints the page path. The page rereads both every 3 seconds.
+2. **Refresh** from the Project's repository: `sh <this skill's directory>/refresh.sh ~/.posse/projects/<project>/board` (under `$POSSE_HOME` when set). It copies `board.html` to `index.html` when it changed, writes `posse.js` from Posse's structured dashboard interface and `issues.js` from the `ready-for-agent` issues, and prints the page path. The page rereads both every 3 seconds.
    Done when the script printed the page path.
 3. **Open** it with `lavish-axi <page>` and keep exactly one `lavish-axi poll <page>` running as a background command your harness tracks and wakes you from (Claude Code: `run_in_background`). Without such a facility, tell the User the board is view-only in this session and skip polling.
    Done when the page is open and one poll runs.

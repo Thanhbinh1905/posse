@@ -48,10 +48,11 @@ func Usage(message string, help ...string) *Error {
 }
 
 type Command struct {
-	Name    string
-	Usage   string
-	Summary string
-	Hidden  bool
+	Name        string
+	Usage       string
+	Summary     string
+	Hidden      bool
+	HumanOutput bool
 	// ReplacedBy rejects removed input, including --help. An optional Handler
 	// may accept a narrowly scoped, persisted runtime protocol.
 	ReplacedBy  string
@@ -249,7 +250,18 @@ func (a *App) Run(args []string) int {
 	if format == "json" {
 		jsonOutput = true
 	}
-	human := format == "human" || format == "" && isTTY(a.Out)
+	commandForOutput := a.Root
+	if a.Root != nil {
+		if resolved, _, _, found := a.findCommand(filtered); found && resolved != nil {
+			commandForOutput = resolved
+		}
+	}
+	versionOnly := len(filtered) == 1 && filtered[0] == "--version"
+	if format == "human" && !versionOnly && commandForOutput != nil && !commandForOutput.HumanOutput {
+		ctx := &Context{Context: a.Context, Out: a.Out, ErrOut: a.ErrOut}
+		return a.printError(ctx, Usage("agent-only commands emit TOON by default; human output is not supported"))
+	}
+	human := commandForOutput != nil && commandForOutput.HumanOutput && (format == "human" || format == "" && isTTY(a.Out))
 	width := 80
 	if file, ok := a.Out.(*os.File); ok && isatty.IsTerminal(file.Fd()) {
 		if columns, _, err := term.GetSize(int(file.Fd())); err == nil && columns >= 40 {

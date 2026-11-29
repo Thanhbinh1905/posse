@@ -3,6 +3,7 @@ package axi
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -15,7 +16,8 @@ func TestCommandDispatchAndGlobalJSON(t *testing.T) {
 			return ctx.Print(Object{{Key: "status", Value: "ready"}})
 		},
 		Subcommands: []*Command{{
-			Name: "doctor",
+			Name:        "doctor",
+			HumanOutput: true,
 			Handler: func(ctx *Context, args []string) error {
 				return ctx.Print(Object{{Key: "doctor", Value: "ok"}})
 			},
@@ -42,7 +44,7 @@ func TestExplicitFormatSelection(t *testing.T) {
 		{args: []string{"--json"}, json: true},
 	} {
 		var output bytes.Buffer
-		root := &Command{Handler: func(ctx *Context, _ []string) error {
+		root := &Command{HumanOutput: true, Handler: func(ctx *Context, _ []string) error {
 			if ctx.JSON != test.json || ctx.Human != test.human {
 				t.Errorf("context JSON=%t Human=%t, want JSON=%t Human=%t", ctx.JSON, ctx.Human, test.json, test.human)
 			}
@@ -52,6 +54,45 @@ func TestExplicitFormatSelection(t *testing.T) {
 		if code := app.Run(test.args); code != 0 {
 			t.Fatalf("%v: code %d, output %s", test.args, code, output.String())
 		}
+	}
+}
+
+func TestAgentOnlyCommandKeepsJSONAndRejectsHumanRendering(t *testing.T) {
+	for _, args := range [][]string{{"agent"}, {"agent", "--json"}, {"agent", "--format", "json"}, {"agent", "--format", "human"}} {
+		var out bytes.Buffer
+		app := App{Name: "posse", Out: &out, Root: &Command{Subcommands: []*Command{{
+			Name: "agent",
+			Handler: func(ctx *Context, _ []string) error {
+				return ctx.Print(Object{{Key: "ok", Value: true}})
+			},
+		}}}}
+		code := app.Run(args)
+		if len(args) == 1 && (code != 0 || out.String() != "ok: true\nhelp: []\n") {
+			t.Fatalf("default agent output: code=%d output=%q", code, out.String())
+		}
+		if len(args) > 1 && args[len(args)-1] == "human" {
+			if code != 2 || !strings.Contains(out.String(), "TOON") {
+				t.Errorf("args %v: code=%d output=%q, want usage error naming TOON", args, code, out.String())
+			}
+		} else if len(args) > 1 && (code != 0 || !json.Valid(out.Bytes()) || !strings.Contains(out.String(), `"ok":true`) || !strings.Contains(out.String(), `"help":[]`)) {
+			t.Errorf("args %v: legacy JSON output failed: code=%d output=%q", args, code, out.String())
+		}
+	}
+}
+
+func TestHumanFacingCommandAcceptsHumanFormat(t *testing.T) {
+	var out bytes.Buffer
+	app := App{Name: "posse", Out: &out, Root: &Command{Subcommands: []*Command{{
+		Name: "update", HumanOutput: true,
+		Handler: func(ctx *Context, _ []string) error {
+			if !ctx.Human {
+				t.Fatal("human format did not reach command")
+			}
+			return nil
+		},
+	}}}}
+	if code := app.Run([]string{"update", "--format", "human"}); code != 0 {
+		t.Fatalf("exit=%d output=%q", code, out.String())
 	}
 }
 
@@ -117,7 +158,7 @@ func TestStructuredErrorsAndUsageExit(t *testing.T) {
 		{wantCode: "usage", wantExit: 2, wantJSON: true},
 	} {
 		var out, errOut bytes.Buffer
-		root := &Command{Handler: func(ctx *Context, args []string) error {
+		root := &Command{HumanOutput: true, Handler: func(ctx *Context, args []string) error {
 			if testCase.wantCode == "usage" {
 				return Usage("bad input", "use a valid command")
 			}

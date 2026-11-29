@@ -9,7 +9,7 @@ import (
 )
 
 func TestCLIOutputsSnakeCaseAndLocalISOTime(t *testing.T) {
-	commands := &Command{Handler: func(ctx *Context, _ []string) error {
+	commands := &Command{HumanOutput: true, Handler: func(ctx *Context, _ []string) error {
 		return ctx.Print(Object{{Key: "TaskID", Value: "t8"}, {Key: "NestedRows", Value: []any{struct {
 			TaskID    int64
 			PRURL     string

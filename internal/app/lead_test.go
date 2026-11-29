@@ -686,7 +686,7 @@ func TestFinalizeLeadRenamesDetectedAgentAndDeliversFallbackInstructions(t *test
 
 func TestLeadInstructionsReportNoticesProactivelyByKind(t *testing.T) {
 	for kind, rule := range map[string]string{
-		"claude": "Keep exactly one `posse watch --json --quiet-routine --handoff",
+		"claude": "Keep exactly one `posse watch --quiet-routine --handoff",
 		"codex":  "posse queues each batch of Notices into this conversation",
 		"pi":     "The Pi extension delivers Notices through Pi's persisted session queue",
 		"gemini": "Notices arrive as a Posse Notice prompt only while your pane is idle and unfocused",

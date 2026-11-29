@@ -22,7 +22,7 @@ The step is done when you are following `posse lead` or `posse brief`, or the Us
 ## Working with the CLI
 
 - The CLI is the source of truth for commands and rules: `posse --help`, `posse <command> --help`, and the `help[]` lines at the end of every output name the next step.
-- Output is TOON. Add `--json` only when you must parse strictly.
+- Posse output defaults to TOON when piped. Human output is limited to the commands listed as human-facing in the CLI command audience table in the Posse repository documentation.
 - Errors arrive as `error{code,message,retryable,help}`. Act on `help`, and retry only when `retryable` is true.
 - When the User asks to amend, squash or force-push a published single-repository Task branch, the Lead relays the User's exact quote to the Worker. The Worker uses `posse publish --rewrite --user-approved "<User's words>"`; never rewrite without that quote or force-push outside Posse. A `branch_rewritten` Notice is routine.
 - A Change Task that needs no code (verify-only or already fixed on its base) finishes with `posse signal done <note> --no-change`, with the evidence in the note. It is accepted only when the branch has no commits ahead of base and the worktree is clean. The Lead then runs `posse teardown <task>`; `posse merge` refuses such a Task.
