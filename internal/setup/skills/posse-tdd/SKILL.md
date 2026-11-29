@@ -15,7 +15,7 @@ Your Brief names the entry: bug or feature.
    Done when every acceptance criterion has a test that went red, then green.
 3. **Prove it on the real path.** Run the change once the way a user would (the CLI command, UI or flow), not only the tests. Wrap heavy commands such as multi-package `go test`, `go test -race`, `scripts/preflight.sh` and E2E shard runs in `posse heavy`. For a UI change, attach a screenshot with `posse publish --proof`.
    Done when the real-path run shows the expected result.
-4. **Report** in `posse publish --verify`: the red-before check with its quoted failure, the green-after run and the real-path run.
+4. **Report** in `posse publish --verify-file <path|->`: the red-before check with its quoted failure, the green-after run and the real-path run. Prefer prose files (`--verify-file`, `--proof-file`, and `--summary-file`) or stdin via `-` when content includes Markdown backticks or `$`; existing inline forms remain supported.
    Done when the PR carries all three.
 
 No test is better than a bad test: one built mostly on mocks, implementation details, timing or global state, or expensive infrastructure for a small change. Then use the closest executable check and state why in the PR.

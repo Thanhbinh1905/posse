@@ -796,7 +796,7 @@ func (s *Service) show(ctx *axi.Context, args []string) error {
 	id := taskIDString(task.Seq)
 	view := map[string]any{"id": id, "type": task.Type, "state": string(task.State), "title": task.Title, "name": taskDisplayName(task), "profile": task.Profile, "usage": taskUsage(ctx.Context, db, task, cfg)}
 	if parsed.Bool("full") {
-		decisions, err := db.Decisions(ctx.Context, project.ID, false)
+		decisions, err := db.ListDecisions(ctx.Context, project.ID, false)
 		if err != nil {
 			return err
 		}

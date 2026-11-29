@@ -65,6 +65,22 @@ func runCLI(t *testing.T, service *Service, args ...string) (int, string) {
 	return cli.Run(args), output.String()
 }
 
+func TestWorkerShowFullWorksWithReadOnlyStore(t *testing.T) {
+	fixture := newWorkerFixture(t)
+	t.Setenv(workerHomeEnv, fixture.home)
+	t.Setenv("HERDR_ENV", "1")
+	t.Setenv("HERDR_PANE_ID", "w2:p1")
+	t.Chdir(fixture.sandbox)
+	previousProcRoot := procRoot
+	procRoot = fakeProc(t, fixture.sandbox, []string{"PI_CODING_AGENT=1", workerHomeEnv + "=" + fixture.home, "HERDR_PANE_ID=w2:p1"})
+	t.Cleanup(func() { procRoot = previousProcRoot })
+
+	code, output := runCLI(t, testService(fixture.home, herdr.NewFake()), "show", "t1", "--full")
+	if code != 0 || !strings.Contains(output, "launch_identity_history_known:") || !strings.Contains(output, "signals:") {
+		t.Fatalf("Worker show --full failed or omitted full Task details: code=%d output=%s", code, output)
+	}
+}
+
 func TestWorkerCannotRunStateChangingCommandsAgainstItsHome(t *testing.T) {
 	fixture := newWorkerFixture(t)
 	brief := filepath.Join(fixture.root, "brief.md")

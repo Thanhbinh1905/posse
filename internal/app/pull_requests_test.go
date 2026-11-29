@@ -219,6 +219,55 @@ func TestPublishWritesSevenSectionPullRequestBody(t *testing.T) {
 	}
 }
 
+func TestPublishAcceptsProseFieldsFromFilesAndStdin(t *testing.T) {
+	t.Run("files", func(t *testing.T) {
+		fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+		values := map[string]string{"summary": "Summary with `$literal`", "verify": "test command -> passed", "proof": "Markdown `proof`", "risk": "Risk: low\nRollback: revert"}
+		args := []string{"publish"}
+		for field, flag := range map[string]string{"summary": "summary-file", "verify": "verify-file", "proof": "proof-file", "risk": "risk-file"} {
+			path := filepath.Join(fixture.root, field+".md")
+			if err := os.WriteFile(path, []byte(values[field]), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			args = append(args, "--"+flag, path)
+		}
+		if code, output, stderr := fixture.run(args...); code != 0 {
+			t.Fatalf("publish from files: %d %s %s", code, output, stderr)
+		}
+		log, err := os.ReadFile(fixture.ghLog)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(log), "Summary with `$literal`") || !strings.Contains(string(log), "test command -> passed") || !strings.Contains(string(log), "Markdown `proof`") {
+			t.Fatalf("publish body lost file prose: %s", log)
+		}
+	})
+	t.Run("stdin", func(t *testing.T) {
+		fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+		old := os.Stdin
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.WriteString("Summary with `$stdin`"); err != nil {
+			t.Fatal(err)
+		}
+		w.Close()
+		os.Stdin = r
+		t.Cleanup(func() { os.Stdin = old; r.Close() })
+		if code, output, stderr := fixture.run("publish", "--summary-file", "-"); code != 0 {
+			t.Fatalf("publish from stdin: %d %s %s", code, output, stderr)
+		}
+		log, err := os.ReadFile(fixture.ghLog)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(log), "Summary with `$stdin`") {
+			t.Fatalf("publish body lost stdin summary: %s", log)
+		}
+	})
+}
+
 func TestPublishRefreshOnBehindBranchExplainsTargetMerge(t *testing.T) {
 	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
 	if code, output, stderr := fixture.run("publish", "Initial publication"); code != 0 {
