@@ -16,6 +16,44 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
+func TestDoctorFailsWhenGreenhouseDeliveryIsSelectedWithoutGreenhouse(t *testing.T) {
+	home := t.TempDir()
+	repo := t.TempDir()
+	initRepo(t, repo)
+	db, err := store.Open(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.CreateProject(context.Background(), "shop", repo, "main"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	configPath := config.ConfigPath(home, "shop")
+	if err := os.MkdirAll(filepath.Dir(configPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configPath, []byte("[defaults]\ndelivery = 'greenhouse'\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", filepath.Join(home, "missing-home"))
+	t.Setenv("PATH", t.TempDir())
+	result, err := testService(home, herdr.NewFake()).collectDoctorChecks(&axi.Context{Context: context.Background()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, check := range result.Checks {
+		if check.Name == "Greenhouse shop" {
+			if check.Status != "fail" || !strings.Contains(check.Detail, "go install github.com/Thanhbinh1905/greenhouse/cmd/greenhouse@latest") {
+				t.Fatalf("Greenhouse doctor check = %#v", check)
+			}
+			return
+		}
+	}
+	t.Fatalf("doctor omitted Greenhouse availability check: %#v", result.Checks)
+}
+
 func TestDoctorReportsMultipleLeadPanesInOneWorkspace(t *testing.T) {
 	home := t.TempDir()
 	root := t.TempDir()
@@ -240,8 +278,8 @@ func TestDoctorNamesNoMistakesConfigReplacements(t *testing.T) {
 	}
 	configBefore := map[string][]byte{}
 	for project, text := range map[string]string{
-		"shop":  "[defaults]\nmerge_mode = \"no-mistakes\"\n",
-		"stack": "[defaults]\nmerge_mode = \"pr\"\n[repositories.api]\nreview = \"no-mistakes\"\n",
+		"shop":  "[defaults]\ndelivery = \"no-mistakes\"\n",
+		"stack": "[defaults]\ndelivery = \"pr\"\n[repositories.api]\ndelivery = \"no-mistakes\"\n",
 	} {
 		path := filepath.Join(home, "projects", project, "config.toml")
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -278,15 +316,14 @@ func TestDoctorNamesNoMistakesConfigReplacements(t *testing.T) {
 	}
 	shopPath := filepath.Join(home, "projects", "shop", "config.toml")
 	shop := checks["config shop"]
-	if shop.Status != "fail" || !strings.Contains(shop.Detail, shopPath+": defaults.merge_mode: no-mistakes was removed; use pr") ||
-		!strings.Contains(shop.Action, "`posse config set defaults.merge_mode pr --project shop`") || !strings.Contains(shop.Action, "commands.test and commands.lint") {
+	if shop.Status != "fail" || !strings.Contains(shop.Detail, shopPath+": defaults.delivery: no-mistakes was removed; use pr") ||
+		!strings.Contains(shop.Action, "`posse config set defaults.delivery pr --project shop`") || !strings.Contains(shop.Action, "commands.test and commands.lint") {
 		t.Fatalf("shop config check = %#v\n%s", shop, output.String())
 	}
 	stackPath := filepath.Join(home, "projects", "stack", "config.toml")
 	stack := checks["config stack"]
-	if stack.Status != "fail" || !strings.Contains(stack.Detail, stackPath+": repositories.api.review: no-mistakes was removed; use full-pipeline (quick or none are lighter choices)") ||
-		!strings.Contains(stack.Action, "`posse config set repositories.api.review full-pipeline --project stack`") ||
-		!strings.Contains(stack.Action, "`posse config set repositories.api.review quick --project stack`") || !strings.Contains(stack.Action, "`posse config set repositories.api.review none --project stack`") {
+	if stack.Status != "fail" || !strings.Contains(stack.Detail, stackPath+": repositories.api.delivery: no-mistakes was removed; use pr") ||
+		!strings.Contains(stack.Action, "`posse config set repositories.api.delivery pr --project stack`") {
 		t.Fatalf("stack config check = %#v\n%s", stack, output.String())
 	}
 	if strings.Contains(output.String(), "no_mistakes_migration") {

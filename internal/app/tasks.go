@@ -308,14 +308,19 @@ func (s *Service) spawnTask(ctx *axi.Context, args []string, generated *generate
 	if adoption != nil && mode != "pr" {
 		return axi.Failure("adoption_refused", "adopt requires PR delivery", false)
 	}
-	if brief.Type == "change" && mode == "greenhouse" && !project.IsWorkspace() {
-		if err := requireGreenhouseRepositorySafe(project.Root); err != nil {
-			return axi.Failure("greenhouse_repository_unsupported", "repository is not safe for Greenhouse pipeline commits: "+err.Error(), false, "Use `merge_mode = pr` for this repository")
+	if brief.Type == "change" && mode == "greenhouse" {
+		if err := requireGreenhouseInstalled(); err != nil {
+			return axi.Failure("greenhouse_unavailable", err.Error(), false)
+		}
+		if !project.IsWorkspace() {
+			if err := requireGreenhouseRepositorySafe(project.Root); err != nil {
+				return axi.Failure("greenhouse_repository_unsupported", "Greenhouse cannot safely operate on Project "+project.Name+": "+err.Error(), false, "Use `delivery = pr` in the Brief or Project config")
+			}
 		}
 	}
 	if !project.IsWorkspace() && brief.Type == "change" && mode != "local" && originHost(ctx.Context, project.Root) == "" {
 		return axi.Failure("remote_missing", "Project "+project.Name+" has no origin remote to open a pull request against", false,
-			"Add one with `git remote add origin <url>` and push "+project.DefaultBranch+", or remove `merge_mode: pr` from the Brief to Merge locally")
+			"Add one with `git remote add origin <url>` and push "+project.DefaultBranch+", or select `delivery: local` in the Brief to Merge locally")
 	}
 	if len(brief.Followups) > 0 {
 		areas, err := reviewFollowupAreas(ctx.Context, db, project, brief.Followups)
@@ -398,6 +403,20 @@ func (s *Service) spawnTask(ctx *axi.Context, args []string, generated *generate
 	members, workspaceMode, err := s.planTaskMembersWithChoice(ctx.Context, db, project, cfg, brief, reviewedTask, choice != nil)
 	if err != nil {
 		return err
+	}
+	if project.IsWorkspace() && brief.Type == "change" {
+		for _, member := range members {
+			delivery := cfg.Repositories[member.Name].Delivery
+			usesGreenhouse := delivery == "greenhouse" || delivery == "" && cfg.Defaults.Delivery == "greenhouse" && brief.Delivery == ""
+			if usesGreenhouse {
+				if err := requireGreenhouseInstalled(); err != nil {
+					return axi.Failure("greenhouse_unavailable", err.Error(), false)
+				}
+				if err := requireGreenhouseRepositorySafe(member.repoTarget.Root); err != nil {
+					return axi.Failure("greenhouse_repository_unsupported", "Greenhouse cannot safely operate on repository "+member.Name+": "+err.Error(), false, "Use `delivery = pr` for this repository")
+				}
+			}
+		}
 	}
 	for _, member := range members {
 		if defaultBranchUnborn(ctx.Context, member.repoTarget) {
@@ -549,7 +568,7 @@ func (s *Service) spawnTask(ctx *axi.Context, args []string, generated *generate
 	}
 	task := store.Task{
 		Type: brief.Type, ReviewsTaskID: reviewsTaskID, Title: brief.Title, ShortName: name, State: store.StateSpawning, ReportKind: brief.ReportKind,
-		Profile: resolution.Profile, DispatchRule: resolution.Rule, MergeMode: mode,
+		Profile: resolution.Profile, DispatchRule: resolution.Rule, MergeMode: workspaceDeliveryMode(mode),
 		AutonomyReview: defaultValue(autonomy.Review, "ask"), AutonomyMerge: defaultValue(autonomy.Merge, "ask"),
 		Branch: branch, BaseRef: baseRef, TargetBranch: targetBranch, ReviewTargets: reviewTargets, Adoption: adoption,
 	}

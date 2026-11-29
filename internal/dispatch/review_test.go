@@ -5,36 +5,19 @@ import (
 	"testing"
 )
 
-func TestReviewPolicyBriefSelectionAndMigration(t *testing.T) {
-	for _, policy := range []string{"none", "quick", "full-pipeline", "no-mistakes", "local", "always", "on_risk", "never"} {
-		text := "---\ntype: change\ntitle: Policy\ndone_when: checked\nreview: " + policy + "\n---\n"
+func TestBriefDeliverySelectsUnifiedDeliveryAndAcceptsLegacyFields(t *testing.T) {
+	for _, delivery := range []string{"greenhouse", "pr", "local"} {
+		text := "---\ntype: change\ntitle: Delivery\ndone_when: checked\ndelivery: " + delivery + "\n---\n"
 		brief, err := ParseBriefText(text)
-		legacy := policy == "always" || policy == "on_risk" || policy == "never"
-		switch {
-		case policy == "local":
-			if err == nil || !strings.Contains(err.Error(), "use quick") {
-				t.Fatalf("local alias admitted: %v", err)
-			}
-		case policy == "no-mistakes":
-			if err == nil || !strings.Contains(err.Error(), "no-mistakes was removed; use full-pipeline") {
-				t.Fatalf("removed no-mistakes admitted: %v", err)
-			}
-			for _, parse := range []func(string) (Brief, error){ParseStoredBriefText, ParseHistoricalBriefText} {
-				if stored, err := parse(text); err != nil || stored.Review != policy {
-					t.Fatalf("stored no-mistakes Brief changed: %#v %v", stored, err)
-				}
-			}
-		case legacy:
-			if err == nil || !strings.Contains(err.Error(), "legacy review policy") {
-				t.Fatalf("legacy admitted: %s %v", policy, err)
-			}
-			if historical, err := ParseHistoricalBriefText(text); err != nil || historical.Review != policy {
-				t.Fatalf("historical Brief changed: %#v %v", historical, err)
-			}
-		default:
-			if err != nil || brief.Review != policy {
-				t.Fatalf("policy refused: %#v %v", brief, err)
-			}
+		if err != nil || brief.Delivery != delivery {
+			t.Fatalf("delivery %s refused: %#v %v", delivery, brief, err)
+		}
+	}
+	for field, want := range map[string]string{"merge_mode: pr": "pr", "review: full-pipeline": "greenhouse", "review_provider: greenhouse": ""} {
+		text := "---\ntype: change\ntitle: Legacy setting\ndone_when: checked\n" + field + "\n---\n"
+		brief, err := ParseBriefText(text)
+		if err != nil || brief.Delivery != want {
+			t.Fatalf("legacy field %q = %#v, %v; want delivery %q", field, brief, err, want)
 		}
 	}
 }

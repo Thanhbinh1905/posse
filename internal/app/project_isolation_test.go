@@ -55,7 +55,7 @@ func TestBrokenProjectDoesNotBlockHomeListOrProjectsRegeneration(t *testing.T) {
 	if code := cli.Run(nil); code != 0 {
 		t.Fatalf("home failed on a broken Project: code=%d output=%s", code, output.String())
 	}
-	if !strings.Contains(output.String(), "good") || !strings.Contains(output.String(), "broken") || !strings.Contains(output.String(), "merge_mode") {
+	if !strings.Contains(output.String(), "good") || !strings.Contains(output.String(), "broken") || !strings.Contains(output.String(), "delivery") {
 		t.Fatalf("home did not report both Project rows and the broken config: %s", output.String())
 	}
 
@@ -85,7 +85,7 @@ func TestBrokenProjectDoesNotBlockHomeListOrProjectsRegeneration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(generated), "## broken") || !strings.Contains(string(generated), "## good") || !strings.Contains(string(generated), "merge_mode") {
+	if !strings.Contains(string(generated), "## broken") || !strings.Contains(string(generated), "## good") || !strings.Contains(string(generated), "delivery") {
 		t.Fatalf("projects.md omitted a Project or its config error: %s", generated)
 	}
 }

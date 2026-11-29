@@ -5,16 +5,42 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 
 	"github.com/BurntSushi/toml"
 	"github.com/thanhbinh1905/posse/internal/atomicfile"
 )
 
+var deliveryMigrationReports = struct {
+	sync.Mutex
+	byPath map[string][]string
+}{byPath: map[string][]string{}}
+
+func takeDeliveryMigrationReport(path string) []string {
+	deliveryMigrationReports.Lock()
+	defer deliveryMigrationReports.Unlock()
+	report := deliveryMigrationReports.byPath[path]
+	delete(deliveryMigrationReports.byPath, path)
+	return report
+}
+
+func recordDeliveryMigrationReport(path string, report []string) {
+	if len(report) == 0 {
+		return
+	}
+	deliveryMigrationReports.Lock()
+	deliveryMigrationReports.byPath[path] = append(deliveryMigrationReports.byPath[path], report...)
+	deliveryMigrationReports.Unlock()
+}
+
 const (
 	vocabularyMarkerV1               = "# posse vocabulary: 1\n"
-	vocabularyMarker                 = "# posse vocabulary: 2\n"
+	vocabularyMarkerV2               = "# posse vocabulary: 2\n"
+	vocabularyMarker                 = "# posse vocabulary: 3\n"
 	deprecatedWorkerDisplayPrefixKey = "identity.worker.display_prefix"
 	legacyForgeKey                   = "defaults.forge"
 )
@@ -22,6 +48,8 @@ const (
 func vocabularyMarkerVersion(data []byte) int {
 	switch {
 	case bytes.HasPrefix(data, []byte(vocabularyMarker)):
+		return 3
+	case bytes.HasPrefix(data, []byte(vocabularyMarkerV2)):
 		return 2
 	case bytes.HasPrefix(data, []byte(vocabularyMarkerV1)):
 		return 1
@@ -62,14 +90,20 @@ func ReplacementKey(key string) string {
 		return "defaults.merge_mode"
 	case "defaults.auto_unsaddle":
 		return "defaults.auto_teardown"
+	case "merge_mode", "defaults.merge_mode", "review", "defaults.review", "review_provider":
+		return "delivery"
 	case "autonomy.land":
 		return "autonomy.merge"
 	}
 	if strings.HasPrefix(key, "remuda.") {
 		return "pool." + strings.TrimPrefix(key, "remuda.")
 	}
-	if strings.HasPrefix(key, "repositories.") && strings.HasSuffix(key, ".landing_mode") && len(key) > len("repositories.")+len(".landing_mode") {
-		return strings.TrimSuffix(key, ".landing_mode") + ".merge_mode"
+	if strings.HasPrefix(key, "repositories.") {
+		for _, suffix := range []string{".landing_mode", ".merge_mode", ".review", ".review_provider"} {
+			if strings.HasSuffix(key, suffix) && len(key) > len("repositories.")+len(suffix) {
+				return strings.TrimSuffix(key, suffix) + map[string]string{".landing_mode": ".merge_mode", ".merge_mode": ".delivery", ".review": ".delivery", ".review_provider": ".delivery"}[suffix]
+			}
+		}
 	}
 	return ""
 }
@@ -182,8 +216,17 @@ func migrateVocabularyFile(path string) error {
 		return err
 	}
 	version, err := vocabularyVersion(data, path)
-	if err != nil || version >= 2 {
+	if err != nil {
 		return err
+	}
+	if version >= 3 {
+		var values map[string]any
+		if _, err := toml.Decode(string(data), &values); err != nil {
+			return &InvalidError{File: path, Key: tomlErrorKey(err), Cause: err}
+		}
+		if !containsLegacyDelivery(values, "") {
+			return nil
+		}
 	}
 	lock, err := os.OpenFile(path+".vocabulary-lock", os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
@@ -199,7 +242,7 @@ func migrateVocabularyFile(path string) error {
 		return err
 	}
 	version, err = vocabularyVersion(data, path)
-	if err != nil || version >= 2 {
+	if err != nil {
 		return err
 	}
 	values := map[string]any{}
@@ -207,12 +250,18 @@ func migrateVocabularyFile(path string) error {
 		return &InvalidError{File: path, Key: tomlErrorKey(err), Cause: err}
 	}
 	originalValues := clone(values).(map[string]any)
+	if version >= 3 && !containsLegacyDelivery(originalValues, "") {
+		return nil
+	}
 	var changed bool
 	if version == 1 {
 		changed = migrateReviewPolicies(values, "")
 	} else {
 		changed, err = migrateVocabularyMap(values, "")
 	}
+	vocabularyValues := clone(values).(map[string]any)
+	legacyDelivery, deliveryChanges := migrateDeliverySettings(values, "")
+	changed = changed || legacyDelivery
 	if err != nil {
 		return &InvalidError{File: path, Key: "config", Cause: err}
 	}
@@ -231,18 +280,31 @@ func migrateVocabularyFile(path string) error {
 	}
 	inlineVersion := vocabularyMarkerVersion(data)
 	if !changed {
-		if inlineVersion == 1 {
-			updated := append([]byte(vocabularyMarker), data[len(vocabularyMarkerV1):]...)
+		if inlineVersion > 0 {
+			marker := []byte(vocabularyMarkerV1)
+			if inlineVersion == 2 {
+				marker = []byte(vocabularyMarkerV2)
+			}
+			updated := append([]byte(vocabularyMarker), data[len(marker):]...)
 			return atomicfile.Write(path, updated, filePerm(path))
 		}
 		return atomicfile.Write(path+".vocabulary", []byte(vocabularyMarker), 0o600)
 	}
-	updatedText, err := rewriteVocabularyText(string(data), values)
+	vocabularyText, err := rewriteVocabularyText(string(data), vocabularyValues)
 	if err != nil {
 		return &InvalidError{File: path, Key: "config", Cause: err}
 	}
-	if inlineVersion == 1 {
+	updatedText, err := rewriteVocabularyText(removeLegacyDeliveryLines(vocabularyText, values), values)
+	if err != nil {
+		return &InvalidError{File: path, Key: "config", Cause: err}
+	}
+	switch inlineVersion {
+	case 1:
 		updatedText = strings.TrimPrefix(updatedText, vocabularyMarkerV1)
+	case 2:
+		updatedText = strings.TrimPrefix(updatedText, vocabularyMarkerV2)
+	case 3:
+		updatedText = strings.TrimPrefix(updatedText, vocabularyMarker)
 	}
 	updated := append([]byte(vocabularyMarker), []byte(updatedText)...)
 	if containsReviewLocal(originalValues, "") {
@@ -255,7 +317,14 @@ func migrateVocabularyFile(path string) error {
 			return err
 		}
 	}
-	return atomicfile.Write(path, updated, filePerm(path))
+	if err := atomicfile.Write(path, updated, filePerm(path)); err != nil {
+		return err
+	}
+	for i := range deliveryChanges {
+		deliveryChanges[i] = path + ": " + deliveryChanges[i]
+	}
+	recordDeliveryMigrationReport(path, deliveryChanges)
+	return nil
 }
 
 func containsReviewLocal(values map[string]any, prefix string) bool {
@@ -281,6 +350,229 @@ func isReviewPolicyPath(path string) bool {
 	return strings.HasPrefix(path, "repositories.") && strings.HasSuffix(path, ".review") && strings.Count(path, ".") == 2
 }
 
+func greenhouseAvailable() bool {
+	if _, err := exec.LookPath("greenhouse"); err == nil {
+		return true
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		candidate := filepath.Join(home, ".local", "bin", "greenhouse")
+		if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0 {
+			return true
+		}
+	}
+	if executable, err := os.Executable(); err == nil {
+		candidate := filepath.Join(filepath.Dir(executable), "greenhouse")
+		if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func migrateDeliverySettings(values map[string]any, prefix string) (bool, []string) {
+	changed := false
+	var report []string
+	migrateTable := func(table map[string]any, path string) {
+		delivery, hasDelivery := table["delivery"]
+		mode, hasMode := table["merge_mode"]
+		review, hasReview := table["review"]
+		provider, hasProvider := table["review_provider"]
+		if !hasMode && !hasReview && !hasProvider {
+			return
+		}
+		fallbackReason := ""
+		if hasDelivery {
+			table["delivery"] = delivery
+			if (review == "quick" || review == "local" || review == "full-pipeline") && delivery != "greenhouse" {
+				fallbackReason = "the existing delivery value takes precedence; the review gate was dropped"
+			}
+		} else {
+			modeText, modeIsString := mode.(string)
+			invalidMode := hasMode && (!modeIsString || modeText != "" && !oneOf(modeText, "greenhouse", "pr", "local", NoMistakes))
+			selected := "pr"
+			if invalidMode {
+				selected = modeText
+			} else {
+				if mode == "local" {
+					selected = "local"
+				} else if mode == NoMistakes || review == NoMistakes {
+					selected = NoMistakes
+				}
+				if review == "none" {
+					selected = "pr"
+				}
+				needsGreenhouse := mode == "greenhouse" || review != "none" && (review == "quick" || review == "local" || review == "full-pipeline" || review == "always" || review == "on_risk" || provider == "greenhouse" && review != nil)
+				if needsGreenhouse && greenhouseAvailable() {
+					selected = "greenhouse"
+				} else if needsGreenhouse {
+					selected = "pr"
+					fallbackReason = "Greenhouse is unavailable; the review gate was dropped. Install it with `go install github.com/Thanhbinh1905/greenhouse/cmd/greenhouse@latest`"
+				}
+			}
+			table["delivery"] = selected
+		}
+		for _, key := range []string{"merge_mode", "review", "review_provider"} {
+			if _, exists := table[key]; exists {
+				delete(table, key)
+				source := strings.TrimPrefix(path+"."+key, ".")
+				target := strings.TrimPrefix(path+".delivery", ".")
+				entry := source + " -> " + target + " = " + fmt.Sprint(table["delivery"])
+				if fallbackReason != "" {
+					entry += " (" + fallbackReason + ")"
+				}
+				report = append(report, entry)
+			}
+		}
+		changed = true
+	}
+	if prefix == "" {
+		defaults, _ := values["defaults"].(map[string]any)
+		rootKeys := []string{}
+		for _, key := range []string{"merge_mode", "review", "review_provider"} {
+			if _, exists := values[key]; exists {
+				rootKeys = append(rootKeys, key)
+			}
+		}
+		if len(rootKeys) > 0 {
+			if defaults == nil {
+				defaults = map[string]any{}
+				values["defaults"] = defaults
+			}
+			for _, key := range rootKeys {
+				defaults[key] = values[key]
+				delete(values, key)
+			}
+			migrateTable(defaults, "defaults")
+		}
+		if table, ok := values["defaults"].(map[string]any); ok {
+			migrateTable(table, "defaults")
+		}
+		if repos, ok := values["repositories"].(map[string]any); ok {
+			for name, raw := range repos {
+				if table, ok := raw.(map[string]any); ok {
+					migrateTable(table, "repositories."+name)
+				}
+			}
+		}
+	}
+	return changed, report
+}
+
+func removeLegacyDeliveryLines(contents string, expected map[string]any) string {
+	var out strings.Builder
+	section := []string{}
+	written := map[string]bool{}
+	existing := existingDeliverySections(contents)
+	rootDelivery, defaultsWritten, defaultsPresent := false, false, false
+	for offset := 0; offset < len(contents); {
+		end := strings.IndexByte(contents[offset:], '\n')
+		if end < 0 {
+			end = len(contents)
+		} else {
+			end += offset
+		}
+		line := contents[offset:end]
+		if _, start, stop, ok := tableHeaderSpans(contents, offset, end); ok {
+			section = tomlKeyPath(contents[start:stop])
+			if strings.Join(section, ".") == "defaults" {
+				defaultsPresent = true
+				if rootDelivery && !existing["defaults"] {
+					out.WriteString(line)
+					out.WriteByte('\n')
+					out.WriteString("delivery = \"" + deliveryAt(expected, []string{"defaults"}) + "\"")
+					defaultsWritten = true
+					written["defaults"] = true
+					offset = end + 1
+					continue
+				}
+			}
+		}
+		remove := false
+		if equal := findTOMLCharacter(contents, offset, end, '='); equal >= 0 {
+			left, right := trimTOMLRange(contents, offset, equal)
+			key := strings.Join(append(append([]string(nil), section...), tomlKeyPath(contents[left:right])...), ".")
+			if isLegacyDeliveryKey(key) {
+				remove = true
+				if len(section) == 0 {
+					rootDelivery = true
+				}
+				path := strings.Join(section, ".")
+				if len(section) > 0 && !written[path] && !existing[path] {
+					if value := deliveryAt(expected, section); value != "" {
+						out.WriteString("delivery = \"" + value + "\"")
+						if comment := strings.Index(line, "#"); comment >= 0 {
+							out.WriteString(" " + line[comment:])
+						}
+					}
+					written[path] = true
+				}
+			}
+		}
+		if !remove {
+			out.WriteString(line)
+		}
+		if end < len(contents) {
+			out.WriteByte('\n')
+			offset = end + 1
+		} else {
+			offset = end
+		}
+	}
+	if rootDelivery && !defaultsWritten && !existing["defaults"] && !defaultsPresent {
+		if out.Len() > 0 && !strings.HasSuffix(out.String(), "\n") {
+			out.WriteByte('\n')
+		}
+		out.WriteString("[defaults]\ndelivery = \"" + deliveryAt(expected, []string{"defaults"}) + "\"\n")
+	}
+	return out.String()
+}
+
+func existingDeliverySections(contents string) map[string]bool {
+	sections := map[string]bool{}
+	section := []string{}
+	for offset := 0; offset < len(contents); {
+		end := strings.IndexByte(contents[offset:], '\n')
+		if end < 0 {
+			end = len(contents)
+		} else {
+			end += offset
+		}
+		if _, start, stop, ok := tableHeaderSpans(contents, offset, end); ok {
+			section = tomlKeyPath(contents[start:stop])
+		} else if equal := findTOMLCharacter(contents, offset, end, '='); equal >= 0 {
+			left, right := trimTOMLRange(contents, offset, equal)
+			if strings.Join(append(append([]string(nil), section...), tomlKeyPath(contents[left:right])...), ".") == strings.Join(append(append([]string(nil), section...), "delivery"), ".") {
+				sections[strings.Join(section, ".")] = true
+			}
+		}
+		if end == len(contents) {
+			break
+		}
+		offset = end + 1
+	}
+	return sections
+}
+
+func deliveryAt(values map[string]any, section []string) string {
+	if len(section) == 0 {
+		if defaults, ok := values["defaults"].(map[string]any); ok {
+			if value, _ := defaults["delivery"].(string); value != "" {
+				return value
+			}
+		}
+	}
+	current := values
+	for _, key := range section {
+		next, ok := current[key].(map[string]any)
+		if !ok {
+			return ""
+		}
+		current = next
+	}
+	value, _ := current["delivery"].(string)
+	return value
+}
+
 func migrateReviewPolicies(values map[string]any, prefix string) bool {
 	changed := false
 	for key, value := range values {
@@ -298,6 +590,32 @@ func migrateReviewPolicies(values map[string]any, prefix string) bool {
 	return changed
 }
 
+func containsLegacyDelivery(values map[string]any, prefix string) bool {
+	for key, value := range values {
+		full := key
+		if prefix != "" {
+			full = prefix + "." + key
+		}
+		if isLegacyDeliveryKey(full) {
+			return true
+		}
+		if table, ok := value.(map[string]any); ok && containsLegacyDelivery(table, full) {
+			return true
+		}
+	}
+	return false
+}
+
+func isLegacyDeliveryKey(key string) bool {
+	if oneOf(key, "merge_mode", "defaults.merge_mode", "review", "defaults.review", "review_provider") {
+		return true
+	}
+	if !strings.HasPrefix(key, "repositories.") {
+		return false
+	}
+	return strings.HasSuffix(key, ".merge_mode") || strings.HasSuffix(key, ".review") || strings.HasSuffix(key, ".review_provider")
+}
+
 func migrateVocabularyMap(values map[string]any, prefix string) (bool, error) {
 	changed := false
 	for key, value := range values {
@@ -306,6 +624,9 @@ func migrateVocabularyMap(values map[string]any, prefix string) (bool, error) {
 			full = prefix + "." + key
 		}
 		target := ReplacementKey(full)
+		if isLegacyDeliveryKey(full) {
+			target = ""
+		}
 		if target != "" {
 			newKey := target[strings.LastIndex(target, ".")+1:]
 			if newKey != key {

@@ -278,7 +278,7 @@ func TestGlobalAutonomyIsRejected(t *testing.T) {
 func TestLoadRejectsUnknownAndInvalidKeys(t *testing.T) {
 	for _, tc := range []struct{ contents, key string }{
 		{"[defaults]\nmax_workers=0\n", "defaults.max_workers"},
-		{"[defaults]\nmerge_mode='unsafe'\n", "defaults.merge_mode"},
+		{"[defaults]\ndelivery='unsafe'\n", "defaults.delivery"},
 		{"[defaults]\nunknown=true\n", "defaults.unknown"},
 	} {
 		t.Run(tc.key, func(t *testing.T) {
@@ -309,16 +309,18 @@ func TestLoadRefusesRemovedAutoRecover(t *testing.T) {
 	}
 }
 
-func TestReviewProviderProjectSetting(t *testing.T) {
+func TestLegacyReviewProviderMigratesToDelivery(t *testing.T) {
 	home := t.TempDir()
-	writeConfig(t, filepath.Join(home, "projects", "shop", "config.toml"), `review_provider = "greenhouse"`)
+	path := filepath.Join(home, "projects", "shop", "config.toml")
+	writeConfig(t, path, `review_provider = "greenhouse"`)
 	cfg, err := Load(home, "shop")
-	if err != nil || cfg.ReviewProvider != "greenhouse" {
-		t.Fatalf("review_provider = %q, %v", cfg.ReviewProvider, err)
+	if err != nil || cfg.Defaults.Delivery != "pr" || !strings.Contains(strings.Join(cfg.Warnings, "\n"), "defaults.review_provider -> defaults.delivery") {
+		t.Fatalf("review_provider migration = %#v, %v", cfg, err)
 	}
-	writeConfig(t, filepath.Join(home, "projects", "shop", "config.toml"), `review_provider = "unknown"`)
-	if _, err := Load(home, "shop"); err == nil || !strings.Contains(err.Error(), "review_provider") {
-		t.Fatalf("unsupported review_provider was accepted: %v", err)
+	writeConfig(t, path, `review_provider = "unknown"`)
+	cfg, err = Load(home, "shop")
+	if err != nil || cfg.Defaults.Delivery != "pr" {
+		t.Fatalf("unknown legacy provider blocked startup: %#v, %v", cfg, err)
 	}
 }
 

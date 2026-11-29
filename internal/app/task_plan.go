@@ -62,11 +62,15 @@ func resolveTaskPlan(ctx context.Context, home string, project store.Project, cf
 		}
 	}
 	for _, member := range members {
-		selected := taskplan.Member{Name: member.Name, Path: member.Path, Base: member.BaseRef, Target: defaultValue(member.TargetBranch, member.DefaultBranch), Delivery: member.MergeMode, Review: cfg.MemberReview(member.Name), ReviewSource: "defaults.review", ReviewProvider: cfg.EffectiveReviewProvider(member.Name)}
+		delivery := cfg.Repositories[member.Name].Delivery
+		selected := taskplan.Member{Name: member.Name, Path: member.Path, Base: member.BaseRef, Target: defaultValue(member.TargetBranch, member.DefaultBranch), Delivery: member.MergeMode, Review: cfg.MemberReview(member.Name), ReviewSource: "defaults.delivery", ReviewProvider: cfg.EffectiveReviewProvider(member.Name)}
+		if delivery == "greenhouse" {
+			selected.Delivery, selected.Review, selected.ReviewProvider = "pr", "full-pipeline", "greenhouse"
+		}
 		deleteBranch := cfg.MemberDeleteBranchOnMerge(member.Name)
 		selected.DeleteBranchOnMerge = &deleteBranch
 		if cfg.Repositories[member.Name].Review != "" {
-			selected.ReviewSource = "repositories." + member.Name + ".review"
+			selected.ReviewSource = "repositories." + member.Name + ".delivery"
 		}
 		if pinsBase(cfg, brief, member.Name, member.DefaultBranch) {
 			selected.BaseCommit, err = selectedBaseCommit(ctx, member.Root, member.BaseRef)

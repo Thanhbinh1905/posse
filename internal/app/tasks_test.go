@@ -50,6 +50,27 @@ func TestRelaunchPlanRevisionRequiresEffectiveChanges(t *testing.T) {
 	}
 }
 
+func TestStartRefusesGreenhouseDeliveryWhenGreenhouseIsUnavailable(t *testing.T) {
+	fixture := newStartFixture(t)
+	if err := os.WriteFile(fixture.brief, []byte("---\ntype: change\ntitle: Greenhouse availability\ndone_when: delivery is gated\ndelivery: greenhouse\n---\nCreate a committed file.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", filepath.Join(fixture.home, "missing-home"))
+	t.Setenv("PATH", "/usr/bin:/bin")
+	code, output := fixture.start(t)
+	if code == 0 || !strings.Contains(output, "greenhouse_unavailable") || !strings.Contains(output, "go install github.com/Thanhbinh1905/greenhouse/cmd/greenhouse@latest") {
+		t.Fatalf("start without Greenhouse: code=%d output=%s", code, output)
+	}
+	db, err := store.Open(fixture.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if tasks, err := db.Tasks(context.Background(), fixture.project.ID, true); err != nil || len(tasks) != 0 {
+		t.Fatalf("unavailable Greenhouse created Tasks: %#v, %v", tasks, err)
+	}
+}
+
 func TestStartRejectsUnbornWorkspaceMemberBeforeAdmissionOnOldGit(t *testing.T) {
 	fixture := newStartFixture(t)
 	root := t.TempDir()
@@ -1302,7 +1323,7 @@ func TestStartRejectsGreenhouseRepositoryHazardBeforeAllocatingResources(t *test
 	gitTest(t, f.repo, "remote", "add", "origin", "https://github.com/acme/shop.git")
 	gitTest(t, f.repo, "config", "--local", "commit.gpgsign", "true")
 	code, output := f.start(t)
-	if code != 1 || !strings.Contains(output, "greenhouse_repository_unsupported") || !strings.Contains(output, "merge_mode = pr") {
+	if code != 1 || !strings.Contains(output, "greenhouse_repository_unsupported") || !strings.Contains(output, "delivery = pr") {
 		t.Fatalf("unsafe Greenhouse repository was not refused with the alternative: code=%d %s", code, output)
 	}
 	if len(f.fake.Calls) != 0 {
@@ -1320,7 +1341,7 @@ func TestStartRejectsGreenhouseRepositoryHazardBeforeAllocatingResources(t *test
 }
 
 func TestStartRejectsNoMistakesBriefBeforeAllocatingResources(t *testing.T) {
-	for field, replacement := range map[string]string{"merge_mode": "pr", "review": "full-pipeline"} {
+	for field := range map[string]struct{}{"merge_mode": {}, "review": {}} {
 		t.Run(field, func(t *testing.T) {
 			fixture := newStartFixture(t)
 			brief := "---\ntype: change\ntitle: Launch probe\ndone_when: the Worker acts\n" + field + ": no-mistakes\n---\nCreate a committed file.\n"
@@ -1328,7 +1349,11 @@ func TestStartRejectsNoMistakesBriefBeforeAllocatingResources(t *testing.T) {
 				t.Fatal(err)
 			}
 			code, output := fixture.start(t)
-			if code != 1 || !strings.Contains(output, field) || !strings.Contains(output, "no-mistakes was removed; use "+replacement) {
+			want := "delivery: no-mistakes was removed; use pr"
+			if field == "review" {
+				want = "review: no-mistakes was removed; use full-pipeline"
+			}
+			if code != 1 || !strings.Contains(output, want) {
 				t.Fatalf("start did not refuse the removed no-mistakes %s: code=%d output=%s", field, code, output)
 			}
 			if fixture.fake.CallCount("tab.create") != 0 || fixture.fake.CallCount("agent.start") != 0 {

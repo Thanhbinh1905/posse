@@ -184,7 +184,7 @@ func TestFirstOutcomeUpRefusesNoMistakesConfigWithItsReplacement(t *testing.T) {
 	t.Setenv("HERDR_PANE_ID", "w1:p1")
 	t.Setenv("HERDR_WORKSPACE_ID", "w1")
 	output := outcomeCLI(t, f.service, 1, "up", "--pi", "--json")
-	for _, want := range []string{"config_migration_required", projectConfig + ": defaults.merge_mode: no-mistakes was removed; use pr", "posse config set defaults.merge_mode pr --project " + f.project.Name} {
+	for _, want := range []string{"config_migration_required", projectConfig + ": defaults.delivery: no-mistakes was removed; use pr", "posse config set defaults.delivery pr --project " + f.project.Name} {
 		if !strings.Contains(output, want) {
 			t.Fatalf("up omitted %q: %s", want, output)
 		}

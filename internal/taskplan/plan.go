@@ -267,12 +267,29 @@ func Resolve(r Request) (Plan, error) {
 	if err != nil {
 		return Plan{}, err
 	}
-	if r.Execution.Scope == "workspace" {
-		r.Delivery = workspaceDeliveryMode(r.Delivery)
-		brief.MergeMode = workspaceDeliveryMode(brief.MergeMode)
+	requestedDelivery := brief.Delivery
+	if brief.Delivery == "greenhouse" {
+		brief.Delivery = "pr"
+		r.Delivery, r.Review, r.ReviewProvider = "pr", "full-pipeline", "greenhouse"
 		for i := range r.Execution.Members {
-			r.Execution.Members[i].Delivery = workspaceDeliveryMode(r.Execution.Members[i].Delivery)
+			r.Execution.Members[i].Delivery = "pr"
+			r.Execution.Members[i].Review = "full-pipeline"
+			r.Execution.Members[i].ReviewProvider = "greenhouse"
 		}
+	}
+	if r.Delivery == "greenhouse" {
+		r.Delivery, r.Review, r.ReviewProvider = "pr", "full-pipeline", "greenhouse"
+	}
+	for i := range r.Execution.Members {
+		if r.Execution.Members[i].Delivery == "greenhouse" {
+			r.Execution.Members[i].Delivery = "pr"
+			r.Execution.Members[i].Review = "full-pipeline"
+			r.Execution.Members[i].ReviewProvider = "greenhouse"
+		}
+	}
+	if r.Execution.Scope == "workspace" {
+		brief.Delivery = workspaceDeliveryMode(brief.Delivery)
+		brief.MergeMode = workspaceDeliveryMode(brief.MergeMode)
 	}
 	var validationLoops *ValidationLoops
 	if brief.Type == "change" && r.ValidationLoops != nil {
@@ -300,6 +317,22 @@ func Resolve(r Request) (Plan, error) {
 	review, err := dispatch.ResolveReview(brief.Review, r.Review, userChoice || r.Execution.Scope == "workspace")
 	if err != nil {
 		return Plan{}, err
+	}
+	if requestedDelivery == "greenhouse" {
+		review, r.ReviewProvider = "full-pipeline", "greenhouse"
+		for i := range r.Execution.Members {
+			r.Execution.Members[i].Delivery = "pr"
+			r.Execution.Members[i].Review = "full-pipeline"
+			r.Execution.Members[i].ReviewProvider = "greenhouse"
+			r.Execution.Members[i].ReviewSource = "brief: " + r.Brief.Source
+		}
+	} else if requestedDelivery == "pr" || requestedDelivery == "local" {
+		review, r.ReviewProvider = "none", "builtin"
+		for i := range r.Execution.Members {
+			r.Execution.Members[i].Delivery = requestedDelivery
+			r.Execution.Members[i].Review = "none"
+			r.Execution.Members[i].ReviewProvider = "builtin"
+		}
 	}
 	outcome := "report"
 	if brief.Type == "change" {
@@ -590,10 +623,8 @@ func (p Plan) Validate() error {
 		if p.Type != "change" {
 			return invalid("validation loops are only valid for Change Tasks")
 		}
-		if p.ValidationLoops.ReviewProvider != "" {
-			if err := config.ValidateSetting("review_provider", p.ValidationLoops.ReviewProvider, false); err != nil {
-				return invalid(err.Error())
-			}
+		if p.ValidationLoops.ReviewProvider != "" && p.ValidationLoops.ReviewProvider != "builtin" && p.ValidationLoops.ReviewProvider != "greenhouse" {
+			return invalid("unsupported historical review provider")
 		}
 		if p.ValidationLoops.ReviewParallel != "" {
 			if err := config.ValidateSetting("review_parallel", p.ValidationLoops.ReviewParallel, false); err != nil {

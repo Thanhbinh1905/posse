@@ -41,6 +41,24 @@ func TestConfigRollbackPreservesOriginalMode(t *testing.T) {
 	}
 }
 
+func TestConfigSetRequiresGreenhouseInstallation(t *testing.T) {
+	root := t.TempDir()
+	repo := filepath.Join(root, "repo")
+	initRepo(t, repo)
+	home := filepath.Join(root, "posse")
+	t.Setenv("HOME", filepath.Join(root, "missing-home"))
+	t.Setenv("PATH", t.TempDir())
+	service := testService(home, herdr.NewFake())
+	t.Chdir(repo)
+	code, output := runCLI(t, service, "config", "set", "defaults.delivery", "greenhouse")
+	if code == 0 || !strings.Contains(output, "greenhouse_unavailable") || !strings.Contains(output, "go install github.com/Thanhbinh1905/greenhouse/cmd/greenhouse@latest") {
+		t.Fatalf("config set without Greenhouse: code=%d output=%s", code, output)
+	}
+	if _, err := os.Stat(filepath.Join(home, "config.toml")); !os.IsNotExist(err) {
+		t.Fatalf("refused config set wrote the config file: %v", err)
+	}
+}
+
 func TestConfigSetWritesModelPrices(t *testing.T) {
 	root := t.TempDir()
 	repo := filepath.Join(root, "repo")
@@ -195,7 +213,7 @@ func TestConfigEditsCanRepairMultipleInvalidSettings(t *testing.T) {
 	}
 }
 
-func TestConfigProjectReviewShorthandCanBeRepairedByCLI(t *testing.T) {
+func TestConfigProjectLegacyReviewMigratesAndCanBeChangedByCLI(t *testing.T) {
 	for _, action := range []string{"set", "unset"} {
 		t.Run(action, func(t *testing.T) {
 			root := t.TempDir()
@@ -220,8 +238,8 @@ func TestConfigProjectReviewShorthandCanBeRepairedByCLI(t *testing.T) {
 			}
 			service := testService(home, herdr.NewFake())
 			t.Chdir(repo)
-			if code, output := runCLI(t, service, "config", "show", "--project", "shop"); code != 1 || !strings.Contains(output, "posse config set defaults.review none --project shop") {
-				t.Fatalf("invalid Project policy lacks an actionable repair: code=%d output=%s", code, output)
+			if code, output := runCLI(t, service, "config", "show", "--project", "shop"); code != 0 || !strings.Contains(output, "delivery") {
+				t.Fatalf("legacy Project policy did not migrate to delivery: code=%d output=%s", code, output)
 			}
 			args := []string{"config", action, "defaults.review", "--project", "shop"}
 			if action == "set" {
@@ -428,13 +446,15 @@ func TestConfigSetRefusesNoMistakesWithItsReplacement(t *testing.T) {
 	cli.Out, cli.ErrOut = output, errorsOut
 	t.Chdir(repo)
 	projectPath := config.ConfigPath(home, "shop")
-	for key, replacement := range map[string]string{"defaults.merge_mode": "pr", "repositories.api.merge_mode": "pr", "defaults.review": "full-pipeline", "repositories.api.review": "full-pipeline"} {
+	for key := range map[string]struct{}{"defaults.merge_mode": {}, "repositories.api.merge_mode": {}, "defaults.review": {}, "repositories.api.review": {}} {
 		output.Reset()
 		errorsOut.Reset()
 		code := cli.Run([]string{"config", "set", key, "no-mistakes", "--project", "shop"})
 		text := output.String() + errorsOut.String()
-		if code != 1 || !strings.Contains(text, "config_migration_required") || !strings.Contains(text, key+": no-mistakes was removed; use "+replacement) ||
-			!strings.Contains(text, "posse config set "+key+" "+replacement+" --project shop") {
+		target := strings.ReplaceAll(key, "merge_mode", "delivery")
+		target = strings.ReplaceAll(target, "review", "delivery")
+		if code != 1 || !strings.Contains(text, "config_migration_required") || !strings.Contains(text, target+": no-mistakes was removed; use pr") ||
+			!strings.Contains(text, "posse config set "+target+" pr --project shop") {
 			t.Fatalf("config set %s no-mistakes: code=%d output=%s", key, code, text)
 		}
 		if _, err := os.Stat(projectPath); !os.IsNotExist(err) {

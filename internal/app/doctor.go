@@ -194,6 +194,13 @@ func (s *Service) collectDoctorChecks(ctx *axi.Context) (doctorResult, error) {
 				if migrationRequired {
 					addCheck("config "+project.Name, "fail", projectConfigErr.Error(), configCheckAction(projectConfigErr))
 				}
+				if projectConfigErr == nil && deliveryRequiresGreenhouse(projectCfg) {
+					if err := requireGreenhouseInstalled(); err != nil {
+						addCheck("Greenhouse "+project.Name, "fail", err.Error(), "go install github.com/Thanhbinh1905/greenhouse/cmd/greenhouse@latest")
+					} else {
+						addCheck("Greenhouse "+project.Name, "ok", "Greenhouse is installed", "")
+					}
+				}
 				if reason := staleProjectRootReason(project.Root, home); reason != "" {
 					addCheck("project "+project.Name, "warn", reason, "Run `posse project remove "+project.Name+"`")
 					continue

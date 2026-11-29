@@ -1567,7 +1567,7 @@ func TestUpRefusesNoMistakesConfigWithItsReplacement(t *testing.T) {
 	}
 	fixture.service.herdrContext = func() bool { return true }
 	code, output, _ := fixture.run("up", "--claude")
-	if code != 1 || !strings.Contains(output, "config_migration_required") || !strings.Contains(output, configPath+": defaults.merge_mode: no-mistakes was removed; use pr") || !strings.Contains(output, "posse config set defaults.merge_mode pr") {
+	if code != 1 || !strings.Contains(output, "config_migration_required") || !strings.Contains(output, configPath+": defaults.delivery: no-mistakes was removed; use pr") || !strings.Contains(output, "posse config set defaults.delivery pr") {
 		t.Fatalf("up did not name the no-mistakes replacement: exit=%d output=%s", code, output)
 	}
 }
