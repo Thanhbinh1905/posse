@@ -732,18 +732,17 @@ func TestFullPipelineWorkspaceMergesEveryPRMemberInOneRun(t *testing.T) {
 		t.Fatalf("done Signal: code=%d %s", code, output)
 	}
 
-	// One run merges both PR Members: the first merge moves api's origin
-	// main, and the barrier still admits web. The local quick Member zeta
-	// merges last and fails on a busy target checkout, leaving both PR
-	// Members merged on the forge before the PR poll records them.
 	reviewedZeta := gitRef(t, f, worktrees["zeta"], "HEAD")
 	zetaTarget := gitRef(t, f, zeta, "refs/heads/main")
-	busy := filepath.Join(zeta, "busy.txt")
-	if err := os.WriteFile(busy, []byte("uncommitted\n"), 0o600); err != nil {
+	busy := filepath.Join(zeta, "change.txt")
+	if err := os.WriteFile(busy, []byte("user version\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if code, output := runReleaseCLI(t, f.binary, root, leadEnv, "merge", "t1", "--execute", "--user-approved", "Merge every Member"); code == 0 || !strings.Contains(output, "merge_target_busy") {
 		t.Fatalf("first Merge run: code=%d %s", code, output)
+	}
+	if contents, err := os.ReadFile(busy); err != nil || string(contents) != "user version\n" {
+		t.Fatalf("colliding root file after refused integration: %q %v", contents, err)
 	}
 	for _, member := range []string{"api", "web"} {
 		if main := gitRef(t, f, remotes[member], "refs/heads/main"); main != candidates[member].CandidateSHA {
