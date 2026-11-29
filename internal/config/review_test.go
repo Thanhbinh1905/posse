@@ -28,14 +28,44 @@ func TestDeliveryDefaultsAndMemberOverrides(t *testing.T) {
 	if err != nil || cfg.Repositories["api"].Delivery != "local" || cfg.MemberReview("api") != "none" || cfg.MemberReview("worker") != "full-pipeline" || cfg.EffectiveReviewProvider("worker") != "greenhouse" {
 		t.Fatalf("overrides: %#v %v", cfg, err)
 	}
-	for key, value := range map[string]string{"defaults.merge_mode": "local", "defaults.review": "none", "review_provider": "greenhouse", "repositories.api.review_provider": "greenhouse"} {
-		if _, err := SetFile(path, key, value, true); err != nil {
-			t.Errorf("legacy key %s was not mapped to delivery: %v", key, err)
+	for _, setting := range [][2]string{{"defaults.merge_mode", "local"}, {"defaults.review", "none"}, {"repositories.api.review_provider", "builtin"}} {
+		if _, err := SetFile(path, setting[0], setting[1], true); err != nil {
+			t.Errorf("legacy key %s was not mapped to delivery: %v", setting[0], err)
 		}
 	}
 	cfg, err = Load(home, "shop")
 	if err != nil || cfg.Defaults.Delivery != "pr" || cfg.Repositories["api"].Delivery != "pr" {
 		t.Fatalf("legacy writes did not map to delivery: %#v %v", cfg, err)
+	}
+}
+
+func TestLegacyReviewProviderWritesPreserveGreenhouseSelection(t *testing.T) {
+	for _, tc := range []struct {
+		key, value, want string
+	}{
+		{"review_provider", "greenhouse", "greenhouse"},
+		{"review_provider", "builtin", "pr"},
+		{"repositories.api.review_provider", "greenhouse", "greenhouse"},
+		{"repositories.api.review_provider", "builtin", "pr"},
+	} {
+		t.Run(tc.key+"/"+tc.value, func(t *testing.T) {
+			home := t.TempDir()
+			path := ConfigPath(home, "shop")
+			if _, err := SetFile(path, tc.key, tc.value, true); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := Load(home, "shop")
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := cfg.Defaults.Delivery
+			if strings.HasPrefix(tc.key, "repositories.") {
+				got = cfg.Repositories["api"].Delivery
+			}
+			if got != tc.want {
+				t.Fatalf("legacy write produced delivery %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 

@@ -39,7 +39,7 @@ func mapLegacyDeliveryWrite(key, text string) (string, string) {
 				if suffix == ".review" {
 					text = legacyReviewDelivery(text)
 				} else if suffix == ".review_provider" {
-					text = "pr"
+					text = legacyReviewProviderDelivery(text)
 				}
 				return key, text
 			}
@@ -47,7 +47,7 @@ func mapLegacyDeliveryWrite(key, text string) (string, string) {
 	}
 	switch key {
 	case "merge_mode", "review", "review_provider":
-		key = "delivery"
+		key = "defaults.delivery"
 	case "defaults.merge_mode", "defaults.review":
 		key = "defaults.delivery"
 	default:
@@ -56,9 +56,20 @@ func mapLegacyDeliveryWrite(key, text string) (string, string) {
 	if strings.HasSuffix(original, ".review") || original == "review" {
 		text = legacyReviewDelivery(text)
 	} else if original == "review_provider" {
-		text = "pr"
+		text = legacyReviewProviderDelivery(text)
 	}
 	return key, text
+}
+
+func legacyReviewProviderDelivery(text string) string {
+	switch text {
+	case "greenhouse":
+		return "greenhouse"
+	case "builtin":
+		return "pr"
+	default:
+		return text
+	}
 }
 
 func legacyDeliveryWriteKey(key string) string {

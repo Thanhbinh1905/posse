@@ -284,6 +284,41 @@ func TestStartFreezesAndDeliversSelectedInputWithoutDirtyingWorktree(t *testing.
 	}
 }
 
+func TestWorkspaceTaskPlanRejectsBriefPRAgainstGreenhouseMember(t *testing.T) {
+	f := newWorkspaceMergeFixture(t, localWorkspaceConfig, []string{"worker"}, []string{"worker"})
+	cfg := f.config()
+	cfg.Defaults.Delivery, cfg.Defaults.MergeMode = "greenhouse", "greenhouse"
+	briefData := []byte("---\ntype: change\ntitle: Greenhouse member\ndone_when: preserve review\nrepos: [worker]\ndelivery: pr\n---\n")
+	brief, err := dispatch.ParseBriefText(string(briefData))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.service.planTaskMembers(context.Background(), f.db, f.project, cfg, brief, nil); err == nil || !strings.Contains(err.Error(), "would lower member worker from greenhouse") {
+		t.Fatalf("workspace Brief lowered Greenhouse Member delivery: %v", err)
+	}
+}
+
+func TestWorkspaceTaskPlanFreezesGreenhouseMemberGates(t *testing.T) {
+	f := newWorkspaceMergeFixture(t, localWorkspaceConfig, []string{"worker"}, []string{"worker"})
+	cfg := f.config()
+	cfg.Defaults.Delivery, cfg.Defaults.MergeMode = "greenhouse", "greenhouse"
+	briefData := []byte("---\ntype: change\ntitle: Greenhouse member\ndone_when: preserve review\nrepos: [worker]\n---\n")
+	brief, err := dispatch.ParseBriefText(string(briefData))
+	if err != nil {
+		t.Fatal(err)
+	}
+	members, _, err := f.service.planTaskMembers(context.Background(), f.db, f.project, cfg, brief, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Kinds["test"] = config.Kind{}
+	resolution := dispatch.Resolution{Profile: "test", Resolved: config.Profile{Kind: "pi"}}
+	plan, err := resolveTaskPlan(context.Background(), f.home, f.project, cfg, store.Task{Type: "change", MergeMode: "pr"}, resolution, filepath.Join(f.home, "brief.md"), briefData, members, nil)
+	if err != nil || plan.Execution.Members[0].Delivery != "pr" || plan.Execution.Members[0].Review != "full-pipeline" || plan.Execution.Members[0].ReviewProvider != "greenhouse" {
+		t.Fatalf("Greenhouse Member gates were not frozen: %#v, %v", plan.Execution.Members, err)
+	}
+}
+
 func TestWorkspaceAdmissionFreezesSelectedMemberInput(t *testing.T) {
 	f := newWorkspaceMergeFixture(t, localWorkspaceConfig, []string{"worker"}, []string{"worker"})
 	memberRoot := filepath.Join(f.workspace, "worker")

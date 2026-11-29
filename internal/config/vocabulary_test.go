@@ -139,6 +139,30 @@ func TestDeliveryMigrationMapsQuickReviewToGreenhouseWhenAvailable(t *testing.T)
 	}
 }
 
+func TestDeliveryMigrationPreservesExplicitGreenhouseWhenUnavailable(t *testing.T) {
+	for _, setting := range []string{"merge_mode = 'greenhouse'"} {
+		t.Run(setting, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", filepath.Join(home, "user"))
+			t.Setenv("PATH", filepath.Join(home, "bin"))
+			path := ConfigPath(home, "shop")
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(vocabularyMarkerV2+setting+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := Load(home, "shop")
+			if err != nil || cfg.Defaults.Delivery != "greenhouse" {
+				t.Fatalf("explicit Greenhouse selection was lost: delivery=%q err=%v", cfg.Defaults.Delivery, err)
+			}
+			if report := strings.Join(cfg.Warnings, "\n"); !strings.Contains(report, "Greenhouse is unavailable") || !strings.Contains(report, "explicit selection remains greenhouse") {
+				t.Fatalf("missing Greenhouse dependency was not reported: %s", report)
+			}
+		})
+	}
+}
+
 func TestRepairingLegacyReviewPreservesOriginalVocabularyBackup(t *testing.T) {
 	home := t.TempDir()
 	path := filepath.Join(home, "config.toml")

@@ -59,6 +59,31 @@ func TestConfigSetRequiresGreenhouseInstallation(t *testing.T) {
 	}
 }
 
+func TestConfigSetLegacyGreenhouseProviderSelectsGreenhouseDelivery(t *testing.T) {
+	root := t.TempDir()
+	repo := filepath.Join(root, "repo")
+	initRepo(t, repo)
+	home := filepath.Join(root, "posse")
+	greenhouseBin := filepath.Join(home, ".local", "bin")
+	if err := os.MkdirAll(greenhouseBin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(greenhouseBin, "greenhouse"), []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	service := testService(home, herdr.NewFake())
+	t.Chdir(repo)
+	code, output := runCLI(t, service, "config", "set", "review_provider", "greenhouse")
+	if code != 0 {
+		t.Fatalf("legacy config set: code=%d output=%s", code, output)
+	}
+	cfg, err := config.Load(home, "")
+	if err != nil || cfg.Defaults.Delivery != "greenhouse" {
+		t.Fatalf("legacy review_provider selected delivery %q, err=%v", cfg.Defaults.Delivery, err)
+	}
+}
+
 func TestConfigSetRequiresGreenhouseInstallationForLegacyDeliveryKeys(t *testing.T) {
 	for _, tc := range []struct {
 		key     string

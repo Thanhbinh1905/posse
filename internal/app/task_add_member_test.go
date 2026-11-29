@@ -62,6 +62,44 @@ func TestTaskAddMemberCLIRefusesRepositoryProject(t *testing.T) {
 	}
 }
 
+func TestTaskAddMemberRequiresGreenhouseBeforeAddingConfiguredMember(t *testing.T) {
+	fixture := newWorkspaceMergeFixture(t, "[defaults]\ndelivery = \"local\"\nauto_teardown = \"never\"\n[repositories.e2e-tool]\ndelivery = \"greenhouse\"\n", []string{"worker"}, []string{"worker"})
+	gitTest(t, filepath.Join(fixture.workspace, "e2e-tool"), "remote", "add", "origin", "https://github.com/acme/e2e-tool.git")
+	admitRunningWorkspacePlan(t, fixture)
+	t.Setenv("HOME", fixture.home)
+	t.Setenv("PATH", "/usr/bin:/bin")
+	output := outcomeCLI(t, fixture.service, 1, "task", "add-member", "t1", "e2e-tool", "--user-approved", "Add e2e-tool to this Task")
+	if !strings.Contains(output, "greenhouse_unavailable") {
+		t.Fatalf("adding Greenhouse Member without Greenhouse: %s", output)
+	}
+	if _, err := os.Stat(filepath.Join(fixture.task.WorktreePath, "e2e-tool", ".git")); !os.IsNotExist(err) {
+		t.Fatalf("refused Greenhouse Member created a worktree: %v", err)
+	}
+}
+
+func TestTaskAddMemberChecksGreenhouseRepositorySafety(t *testing.T) {
+	fixture := newWorkspaceMergeFixture(t, "[defaults]\ndelivery = \"local\"\nauto_teardown = \"never\"\n[repositories.e2e-tool]\ndelivery = \"greenhouse\"\n", []string{"worker"}, []string{"worker"})
+	admitRunningWorkspacePlan(t, fixture)
+	memberRoot := filepath.Join(fixture.workspace, "e2e-tool")
+	gitTest(t, memberRoot, "remote", "add", "origin", "https://github.com/acme/e2e-tool.git")
+	gitTest(t, memberRoot, "config", "commit.gpgsign", "true")
+	greenhouseBin := filepath.Join(fixture.home, ".local", "bin")
+	if err := os.MkdirAll(greenhouseBin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(greenhouseBin, "greenhouse"), []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", fixture.home)
+	output := outcomeCLI(t, fixture.service, 1, "task", "add-member", "t1", "e2e-tool", "--user-approved", "Add e2e-tool to this Task")
+	if !strings.Contains(output, "greenhouse_repository_unsupported") {
+		t.Fatalf("adding unsafe Greenhouse Member: %s", output)
+	}
+	if _, err := os.Stat(filepath.Join(fixture.task.WorktreePath, "e2e-tool", ".git")); !os.IsNotExist(err) {
+		t.Fatalf("unsafe Greenhouse Member created a worktree: %v", err)
+	}
+}
+
 func TestTaskAddMemberCLIAddsMemberAndNotifiesWorker(t *testing.T) {
 	fixture := newWorkspaceMergeFixture(t, "[defaults]\nmerge_mode = \"local\"\nreview = \"none\"\nauto_teardown = \"never\"\n[repositories.e2e-tool]\ntarget_branch = \"release\"\n", []string{"worker"}, []string{"worker"})
 	gitTest(t, filepath.Join(fixture.workspace, "e2e-tool"), "branch", "release", "main")

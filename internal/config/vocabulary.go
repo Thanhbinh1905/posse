@@ -401,9 +401,13 @@ func migrateDeliverySettings(values map[string]any, prefix string) (bool, []stri
 				if review == "none" {
 					selected = "pr"
 				}
-				needsGreenhouse := mode == "greenhouse" || review != "none" && (review == "quick" || review == "local" || review == "full-pipeline" || review == "always" || review == "on_risk" || provider == "greenhouse" && review != nil)
+				explicitGreenhouse := mode == "greenhouse"
+				needsGreenhouse := explicitGreenhouse || review != "none" && (review == "quick" || review == "local" || review == "full-pipeline" || review == "always" || review == "on_risk" || provider == "greenhouse" && review != nil)
 				if needsGreenhouse && greenhouseAvailable() {
 					selected = "greenhouse"
+				} else if explicitGreenhouse {
+					selected = "greenhouse"
+					fallbackReason = "Greenhouse is unavailable; explicit selection remains greenhouse. Install it with `go install github.com/Thanhbinh1905/greenhouse/cmd/greenhouse@latest`"
 				} else if needsGreenhouse {
 					selected = "pr"
 					fallbackReason = "Greenhouse is unavailable; the review gate was dropped. Install it with `go install github.com/Thanhbinh1905/greenhouse/cmd/greenhouse@latest`"
