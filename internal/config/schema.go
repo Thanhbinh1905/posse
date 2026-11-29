@@ -94,7 +94,7 @@ var keySpecs = []KeySpec{
 	{Key: "research.max_result_bytes", Type: TypeInteger, Default: 262144, Meaning: "Largest research result kept; longer results are truncated and marked."},
 	{Key: "research.max_output_bytes", Type: TypeInteger, Default: 8388608, Meaning: "Largest event stream a process-launched research child may write before Posse stops it."},
 	{Key: "research.timeout", Type: TypeDuration, Default: "30m", Meaning: "Longest run of a process-launched research child before Posse stops it."},
-	{Key: "retention.task_artifacts", Type: TypeDuration, Default: "2160h", Meaning: "How long Teardown keeps Reports, saved Task attachments and approved discard-tip bundles; `posse pool prune` removes expired artifacts."},
+	{Key: "retention.task_artifacts", Type: TypeDuration, Default: "2160h", Meaning: "How long Teardown keeps Reports, saved Task attachments and approved discard-tip bundles; the Project Watch reclaims expired artifacts hourly, and `posse pool prune --yes` applies cleanup immediately."},
 	{Key: "worker_go_cache.max_size", Type: TypeString, Default: "8GiB", Meaning: "Size of the shared Posse Worker GOCACHE at which Posse trims least-recently-used entries; accepts bytes or a KiB, MiB, GiB or TiB suffix. User config only."},
 	{Key: "worker_go_cache.min_age", Type: TypeDuration, Default: "6h", Meaning: "Worker GOCACHE entries used more recently are never trimmed, so active Workers keep their builds; at least 2h. User config only."},
 	{Key: "worker_go_cache.interval", Type: TypeDuration, Default: "1h", Meaning: "Minimum time between Worker GOCACHE trims run by Project watches and Teardown. User config only."},

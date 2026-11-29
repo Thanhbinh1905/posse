@@ -1,0 +1,310 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/config"
+	"github.com/thanhbinh1905/posse/internal/store"
+)
+
+const projectReclaimerInterval = time.Hour
+
+func (s *Service) startProjectReclaimer(ctx context.Context, db *store.DB, project store.Project, home string) {
+	const key = "project-reclaimer"
+	reclaimCtx, started := s.beginMaintenanceContext(key, ctx)
+	if !started {
+		return
+	}
+	go func() {
+		defer s.endMaintenance(key)
+		cacheDir := filepath.Join(home, "cache")
+		if err := os.MkdirAll(cacheDir, 0o700); err != nil {
+			_ = s.recordWatchMaintenanceFailure(context.Background(), db, project, fmt.Errorf("create Project Reclaimer lock directory: %w", err))
+			return
+		}
+		lock, err := acquireFileLock(reclaimCtx, filepath.Join(cacheDir, "project-reclaimer.lock"))
+		if err != nil {
+			if !errors.Is(err, context.Canceled) {
+				_ = s.recordWatchMaintenanceFailure(context.Background(), db, project, fmt.Errorf("Project Reclaimer lock: %w", err))
+			}
+			return
+		}
+		defer lock.Close()
+		marker := filepath.Join(home, "projects", project.Name, "project-reclaimer.stamp")
+		if info, err := os.Stat(marker); err == nil && time.Since(info.ModTime()) < projectReclaimerInterval {
+			return
+		} else if err != nil && !os.IsNotExist(err) {
+			_ = s.recordWatchMaintenanceFailure(context.Background(), db, project, fmt.Errorf("inspect Project Reclaimer marker: %w", err))
+			return
+		}
+		if err := s.reclaimProject(reclaimCtx, db, project, home); err != nil {
+			if !errors.Is(err, context.Canceled) {
+				_ = s.recordWatchMaintenanceFailure(context.Background(), db, project, fmt.Errorf("Project Reclaimer: %w", err))
+			}
+			return
+		}
+		if err := os.MkdirAll(filepath.Dir(marker), 0o700); err != nil {
+			_ = s.recordWatchMaintenanceFailure(context.Background(), db, project, fmt.Errorf("create Project Reclaimer marker directory: %w", err))
+			return
+		}
+		now := time.Now()
+		if err := os.WriteFile(marker, []byte(now.UTC().Format(time.RFC3339Nano)+"\n"), 0o600); err != nil {
+			_ = s.recordWatchMaintenanceFailure(context.Background(), db, project, fmt.Errorf("write Project Reclaimer marker: %w", err))
+		}
+	}()
+}
+
+func (s *Service) reclaimProject(ctx context.Context, db *store.DB, project store.Project, home string) error {
+	available, err := projectRepositoryAvailable(ctx, db, project)
+	if err != nil || !available {
+		return err
+	}
+	cfg, err := config.Load(home, project.Name)
+	if err != nil {
+		return configError(err)
+	}
+	sandboxes, err := db.Sandboxes(ctx, project.ID)
+	if err != nil {
+		return err
+	}
+	tasks, err := db.Tasks(ctx, project.ID, true)
+	if err != nil {
+		return err
+	}
+	clean := sandboxWorktreeClean
+	if project.IsWorkspace() {
+		clean = workspaceSandboxClean
+	}
+	items := []pruneItem{}
+	prunable := map[string]bool{}
+	managed := make([]store.Sandbox, 0, len(sandboxes))
+	for _, sandbox := range sandboxes {
+		if safeManagedSandboxPath(home, project.Name, sandbox.Path) {
+			managed = append(managed, sandbox)
+		}
+	}
+	for _, sandbox := range pruneCandidates(ctx, managed, cfg.Pool.KeepIdle, clean) {
+		prunable[filepath.Clean(sandbox.Path)] = true
+		size, err := pathBytes(sandbox.Path)
+		if err != nil {
+			return err
+		}
+		reason := "idle Sandbox beyond keep_idle"
+		if sandbox.State == "broken" {
+			reason = "quarantined Sandbox is safe to remove"
+		}
+		items = append(items, pruneItem{kind: "sandbox", label: fmt.Sprintf("sandbox-%d", sandbox.Number), path: sandbox.Path, state: sandbox.State, reason: reason, bytes: size, sandbox: sandbox})
+	}
+	scratch, err := taskScratchPruneItems(ctx, db, home, project)
+	if err != nil {
+		return err
+	}
+	items = append(items, scratch...)
+	artifacts, err := expiredTaskArtifactItems(home, project, tasks, duration(cfg.Retention.TaskArtifacts), time.Now())
+	if err != nil {
+		return err
+	}
+	items = append(items, artifacts...)
+	branches, err := mergedOrDiscardedBranchItems(ctx, db, home, project, tasks)
+	if err != nil {
+		return err
+	}
+	items = append(items, branches...)
+	remoteBranches, err := mergedRemoteBranchItems(ctx, db, project, cfg, tasks)
+	if err != nil {
+		return err
+	}
+	items = append(items, remoteBranches...)
+	registrations, err := staleOwnedWorktreeItems(ctx, db, project, home, sandboxes)
+	if err != nil {
+		return err
+	}
+	for _, item := range registrations {
+		if !prunable[filepath.Clean(item.path)] && !prunable[filepath.Clean(item.sandboxPath)] {
+			items = append(items, item)
+		}
+	}
+	for _, task := range tasks {
+		if !terminalScratchState(task.State) {
+			continue
+		}
+		_, _, _, eligible, err := taskScratchPruneOwnership(ctx, db, project, task.Seq)
+		if err != nil {
+			return err
+		}
+		if eligible {
+			if err := s.reclaimTaskScratchWorktrees(ctx, db, home, project, task); err != nil {
+				return err
+			}
+			if _, err := s.reclaimTaskCandidates(ctx, db, home, project, task); err != nil {
+				return err
+			}
+		}
+	}
+	if err := s.prunePreUpdateBackups(home); err != nil {
+		return err
+	}
+	for _, item := range items {
+		if err := s.applyPruneItem(ctx, db, home, project, item); err != nil {
+			var commandError *axi.Error
+			if errors.As(err, &commandError) && commandError.Code == "prune_skipped" {
+				continue
+			}
+			return err
+		}
+		taskID := item.taskID
+		if taskID == 0 {
+			taskID = item.sandbox.TaskID
+		}
+		if taskID > 0 {
+			if err := db.RecordReclaimerItemApplied(ctx, project.ID, taskID, "watch:"+item.kind+":"+item.label); err != nil {
+				return err
+			}
+		}
+	}
+	if _, err := s.pruneOrphanPanes(&axi.Context{Context: ctx, Out: io.Discard, ErrOut: io.Discard}, db, project, true); err != nil && !isHerdrUnavailable(err) {
+		return err
+	}
+	if err := s.pruneRemoteTrackingRefs(ctx, db, project); err != nil {
+		return err
+	}
+	return s.retainGreenhouseArtifacts(ctx, db, project)
+}
+
+func projectRepositoryAvailable(ctx context.Context, db *store.DB, project store.Project) (bool, error) {
+	roots := []string{project.Root}
+	if project.IsWorkspace() {
+		repos, err := db.ProjectRepos(ctx, project.ID)
+		if err != nil {
+			return false, err
+		}
+		roots = roots[:0]
+		for _, repo := range repos {
+			if repo.Status != store.RepoMissing {
+				roots = append(roots, filepath.Join(project.Root, repo.Path))
+			}
+		}
+	}
+	if len(roots) == 0 {
+		return false, nil
+	}
+	for _, root := range roots {
+		if _, err := gitOutput(ctx, root, "rev-parse", "--show-toplevel"); err != nil {
+			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				return false, err
+			}
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+func (s *Service) reclaimTaskScratchWorktrees(ctx context.Context, db *store.DB, home string, project store.Project, task store.Task) error {
+	scratchPath, err := taskScratchPath(home, project, task)
+	if err != nil {
+		return err
+	}
+	roots := []string{project.Root}
+	if project.IsWorkspace() {
+		members, err := workspaceSandboxTargets(ctx, db, project)
+		if err != nil {
+			return err
+		}
+		roots = roots[:0]
+		for _, member := range members {
+			roots = append(roots, member.Root)
+		}
+	}
+	for _, root := range roots {
+		if err := removeTaskScratchWorktrees(ctx, root, scratchPath); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Service) prunePreUpdateBackups(home string) error {
+	root := filepath.Join(home, "backup")
+	entries, err := os.ReadDir(root)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	type backup struct {
+		path string
+		mod  time.Time
+	}
+	var backups []backup
+	for _, entry := range entries {
+		if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 || !strings.HasPrefix(entry.Name(), "posse-pre-") || !strings.HasSuffix(entry.Name(), ".db") {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			continue
+		}
+		backups = append(backups, backup{path: filepath.Join(root, entry.Name()), mod: info.ModTime()})
+	}
+	sort.Slice(backups, func(i, j int) bool {
+		if backups[i].mod.Equal(backups[j].mod) {
+			return backups[i].path > backups[j].path
+		}
+		return backups[i].mod.After(backups[j].mod)
+	})
+	if len(backups) <= 3 {
+		return nil
+	}
+	for _, backup := range backups[3:] {
+		if err := os.Remove(backup.path); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Service) pruneRemoteTrackingRefs(ctx context.Context, db *store.DB, project store.Project) error {
+	roots := []string{project.Root}
+	if project.IsWorkspace() {
+		repos, err := db.ProjectRepos(ctx, project.ID)
+		if err != nil {
+			return err
+		}
+		roots = roots[:0]
+		for _, repo := range repos {
+			if repo.Status != store.RepoMissing {
+				roots = append(roots, filepath.Join(project.Root, repo.Path))
+			}
+		}
+	}
+	for _, root := range roots {
+		remotes, err := gitOutput(ctx, root, "remote")
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(remotes) == "" {
+			continue
+		}
+		if _, err := gitOutput(ctx, root, "fetch", "--prune"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Service) retainGreenhouseArtifacts(context.Context, *store.DB, store.Project) error {
+	return nil
+}
