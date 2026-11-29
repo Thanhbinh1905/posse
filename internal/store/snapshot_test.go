@@ -490,6 +490,15 @@ func TestRebuildRestoresPRWatchFailureStreakAndClearsIntentRuntimeForeignKeys(t 
 	if _, err := db.ExecContext(ctx, `INSERT INTO project_runtime(project_id,server_started_at) VALUES(?,'generation-1')`, project.ID); err != nil {
 		t.Fatal(err)
 	}
+	if err := db.RecordConfigApproval(ctx, project.ID, "autonomy.merge", "set", "auto", "User approved automatic merging"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RecordMergeAuthority(ctx, taskID, project.ID, "", "lead", "autonomy.merge from project config", "autonomy.merge", "auto", `{"merge":"auto"}`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.PersistTask(ctx, taskID); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := db.RebuildFromSnapshots(ctx, home); err != nil {
 		t.Fatalf("rebuild failed with dependent rows present: %v", err)
 	}
@@ -497,6 +506,12 @@ func TestRebuildRestoresPRWatchFailureStreakAndClearsIntentRuntimeForeignKeys(t 
 	var failureURL, failureMessage string
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*),COALESCE(MAX(consecutive_failures),0),COALESCE(MAX(pr_url),''),COALESCE(MAX(last_error),'') FROM pr_task_watch_failures`).Scan(&failureRows, &failureCount, &failureURL, &failureMessage); err != nil || failureRows != 1 || failureCount != 1 || failureURL != prURL || failureMessage != "offline" {
 		t.Fatalf("rebuild did not restore the PR watch failure streak: rows=%d count=%d url=%q error=%q err=%v", failureRows, failureCount, failureURL, failureMessage, err)
+	}
+	var approvals int
+	var actor, source, observed string
+	var configApprovalID int64
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*),MAX(actor),MAX(grant_source),MAX(observed_config),MAX(config_approval_id) FROM approvals WHERE task_id=? AND action='merge'`, taskID).Scan(&approvals, &actor, &source, &observed, &configApprovalID); err != nil || approvals != 1 || actor != "lead" || source != "autonomy.merge from project config" || observed != `{"merge":"auto"}` || configApprovalID == 0 {
+		t.Fatalf("rebuild did not restore merge approval provenance: count=%d actor=%q source=%q observed=%q config-approval=%d err=%v", approvals, actor, source, observed, configApprovalID, err)
 	}
 }
 

@@ -513,6 +513,74 @@ func TestWorkspaceChangeSignalRefusesChangesOutsideRequestedMembers(t *testing.T
 	}
 }
 
+func TestWorkspaceMergeRechecksAuthorityAfterConfigRevocation(t *testing.T) {
+	f := newWorkspaceMergeFixture(t, localWorkspaceConfig, []string{"worker"}, []string{"worker"})
+	configPath := filepath.Join(f.home, "projects", f.project.Name, "config.toml")
+	if err := os.MkdirAll(filepath.Dir(configPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configPath, []byte("[autonomy]\nmerge = \"auto\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.ExecContext(context.Background(), `UPDATE tasks SET autonomy_land='auto' WHERE id=?`, f.task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if code := f.run("merge", "t1"); code != 0 {
+		t.Fatalf("open workspace merge: %d\n%s", code, f.out.String())
+	}
+	staleConfig := f.config()
+	if staleConfig.Autonomy.Merge != "auto" {
+		t.Fatalf("fixture merge authority = %q, want auto", staleConfig.Autonomy.Merge)
+	}
+	if err := os.WriteFile(configPath, []byte("[autonomy]\nmerge = \"ask\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	task, err := f.db.TaskByID(context.Background(), f.project.ID, f.task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := strings.TrimSpace(gitTest(t, filepath.Join(f.workspace, "worker"), "rev-parse", "refs/heads/main"))
+	err = f.service.mergeWorkspace(&axi.Context{Context: context.Background(), Out: &bytes.Buffer{}}, f.db, f.project, staleConfig, task, true, "")
+	var failure *axi.Error
+	if !errors.As(err, &failure) || failure.Code != "merge_approval_required" {
+		t.Fatalf("workspace merge after grant revocation = %v, want merge_approval_required", err)
+	}
+	after := strings.TrimSpace(gitTest(t, filepath.Join(f.workspace, "worker"), "rev-parse", "refs/heads/main"))
+	if after != before {
+		t.Fatalf("target ref moved after grant revocation: before %s, after %s", before, after)
+	}
+	var approvals int
+	if err := f.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM approvals WHERE task_id=? AND action='merge'`, f.task.ID).Scan(&approvals); err != nil || approvals != 0 {
+		t.Fatalf("recorded merge authority after grant revocation: count=%d err=%v", approvals, err)
+	}
+}
+
+func TestWorkspaceMergeAcceptsGrantAddedAfterCallerConfigLoad(t *testing.T) {
+	f := newWorkspaceMergeFixture(t, localWorkspaceConfig, []string{"worker"}, []string{"worker"})
+	staleConfig := f.config()
+	configPath := filepath.Join(f.home, "projects", f.project.Name, "config.toml")
+	if err := os.MkdirAll(filepath.Dir(configPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configPath, []byte("[autonomy]\nmerge = \"auto\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.ExecContext(context.Background(), `UPDATE tasks SET autonomy_land='auto' WHERE id=?`, f.task.ID); err != nil {
+		t.Fatal(err)
+	}
+	task, err := f.db.TaskByID(context.Background(), f.project.ID, f.task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = f.service.mergeWorkspace(&axi.Context{Context: context.Background(), Out: &bytes.Buffer{}}, f.db, f.project, staleConfig, task, true, "")
+	if err != nil {
+		t.Fatalf("workspace merge with live auto grant: %v", err)
+	}
+	if f.state() != store.StateMerged {
+		t.Fatalf("workspace state = %s, want merged", f.state())
+	}
+}
+
 func TestWorkspaceLocalMergeMergesEveryChangedMember(t *testing.T) {
 	f := newWorkspaceMergeFixture(t, localWorkspaceConfig, []string{"backend", "worker", "e2e-tool"}, []string{"backend", "e2e-tool"})
 	if code := f.run("merge", "t1"); code != 0 {

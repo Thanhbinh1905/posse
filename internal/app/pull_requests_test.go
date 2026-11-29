@@ -590,6 +590,27 @@ func TestGreenhouseMergeUsesPullRequestLifecycle(t *testing.T) {
 	}
 }
 
+func TestPreparePullRequestMergeUsesLiveAuthorityPrecheck(t *testing.T) {
+	fixture := newPRMergeFixture(t, "pr", store.StateDone)
+	ctx := context.Background()
+	staleConfig, err := config.Load(fixture.home, fixture.project.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(fixture.home, "projects", fixture.project.Name, "config.toml")
+	if err := os.WriteFile(configPath, []byte("[autonomy]\nmerge = \"auto\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	task := fixture.task
+	task.State = store.StateMerging
+	task.AutonomyMerge = "auto"
+	err = fixture.service.preparePullRequestMerge(&axi.Context{Context: ctx, Out: &bytes.Buffer{}}, fixture.db, fixture.project, staleConfig, task, true, "", nil)
+	var failure *axi.Error
+	if !errors.As(err, &failure) || failure.Code != "intent_active" {
+		t.Fatalf("PR merge with a newly granted live config = %v, want to pass the authority precheck", err)
+	}
+}
+
 func TestPRMergeUsesPRTitleInsteadOfItsSingleCommitMessage(t *testing.T) {
 	fixture := newPRMergeFixture(t, "pr", store.StateDone)
 	if err := fixture.db.SetTaskPRTitle(context.Background(), fixture.task.ID, "fix: E2E PR title"); err != nil {
@@ -624,6 +645,64 @@ func TestPRMergeUsesPRTitleInsteadOfItsSingleCommitMessage(t *testing.T) {
 	}
 }
 
+func TestAlreadyMergedPRDoesNotRecordUnauthorizedMergeApproval(t *testing.T) {
+	fixture := newPRMergeFixture(t, "pr", store.StateDone)
+	ctx := context.Background()
+	if code, output, stderr := fixture.run("merge", "t1"); code != 0 {
+		t.Fatalf("prepare PR merge: %d %s %s", code, output, stderr)
+	}
+	task, err := fixture.db.Task(ctx, fixture.project.ID, "t1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(fixture.home, "projects", fixture.project.Name, "config.toml")
+	if err := os.WriteFile(configPath, []byte("[autonomy]\nmerge = \"auto\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	staleConfig, err := config.Load(fixture.home, fixture.project.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configPath, []byte("[autonomy]\nmerge = \"ask\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.db.ExecContext(ctx, `UPDATE tasks SET autonomy_land='auto' WHERE id=?`, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	task, err = fixture.db.Task(ctx, fixture.project.ID, "t1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture.setGHHead(t, task.GatedSHA)
+	t.Setenv("POSSE_TEST_GH_MERGE_COMMIT", task.GatedSHA)
+	fixture.setGraphQLState(t, "MERGED", "SUCCESS", "APPROVED", "MERGEABLE", task.GatedSHA, task.GatedSHA)
+	if _, err := fixture.db.RecordPRObservation(ctx, store.PRObservation{
+		ProjectID: fixture.project.ID, TaskID: task.ID, PRURL: task.PRURL,
+		HeadSHA: task.GatedSHA, State: "OPEN", Checks: `{"state":"SUCCESS"}`,
+		Review: "APPROVED", Mergeable: "MERGEABLE",
+	}, store.PRObservationEffect{}, task); err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	err = fixture.service.mergePullRequest(&axi.Context{Context: ctx, Out: &output}, fixture.db, fixture.project, staleConfig, task, "", store.Intent{})
+	var failure *axi.Error
+	if !errors.As(err, &failure) || failure.Code != "merge_approval_required" {
+		t.Fatalf("already-merged PR without live authority or User quote = %v, want merge_approval_required", err)
+	}
+	var approvals int
+	if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM approvals WHERE task_id=? AND action='merge'`, task.ID).Scan(&approvals); err != nil || approvals != 0 {
+		t.Fatalf("unauthorized external merge was recorded as authorized: approvals=%d err=%v", approvals, err)
+	}
+	quote := "User approved the already-merged PR"
+	if err := fixture.service.mergePullRequest(&axi.Context{Context: ctx, Out: &output}, fixture.db, fixture.project, staleConfig, task, quote, store.Intent{}); err != nil {
+		t.Fatalf("reconcile already-merged PR with User approval: %v", err)
+	}
+	var actor, recordedQuote string
+	if err := fixture.db.QueryRowContext(ctx, `SELECT actor,user_quote FROM approvals WHERE task_id=? AND action='merge' ORDER BY id DESC LIMIT 1`, task.ID).Scan(&actor, &recordedQuote); err != nil || actor != "user" || recordedQuote != quote {
+		t.Fatalf("approved external merge audit = actor %q quote %q err %v", actor, recordedQuote, err)
+	}
+}
+
 func TestPRMergeRequiresGreenObservationForGatedHead(t *testing.T) {
 	fixture := newPRMergeFixture(t, "pr", store.StateDone)
 	if code, output, errOutput := fixture.run("merge", "t1"); code != 0 {
@@ -634,6 +713,9 @@ func TestPRMergeRequiresGreenObservationForGatedHead(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE tasks SET autonomy_land='auto' WHERE id=?`, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fixture.home, "projects", "shop", "config.toml"), []byte("[autonomy]\nmerge = \"auto\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	fixture.setGHHead(t, task.GatedSHA)
@@ -1849,7 +1931,7 @@ case "$1 $2" in
          if [ "${POSSE_TEST_GH_GREENHOUSE:-}" = "1" ]; then
            printf '{"url":"%s","state":"%s","headRefOid":"%s","title":"fix: E2E PR title","headRefName":"%s","baseRefName":"%s","headRepository":{"nameWithOwner":"%s"},"number":17,"statusCheckRollup":[{"status":"COMPLETED","conclusion":"SUCCESS"}]}\n' "${POSSE_TEST_GH_VIEW_URL:-$POSSE_TEST_GH_URL}" "$state" "$(cat "$POSSE_TEST_GH_HEAD")" "${POSSE_TEST_GH_HEAD_BRANCH:-posse/t1}" "$base" "$source"
          else
-           printf '{"url":"%s","state":"%s","headRefOid":"%s","title":"fix: E2E PR title","headRefName":"%s","baseRefName":"%s","headRepository":%s}\n' "${POSSE_TEST_GH_VIEW_URL:-$POSSE_TEST_GH_URL}" "$state" "$(cat "$POSSE_TEST_GH_HEAD")" "${POSSE_TEST_GH_HEAD_BRANCH:-posse/t1}" "$base" "$repository"
+           printf '{"url":"%s","state":"%s","headRefOid":"%s","title":"fix: E2E PR title","headRefName":"%s","baseRefName":"%s","headRepository":%s,"mergeCommit":{"oid":"%s"}}\n' "${POSSE_TEST_GH_VIEW_URL:-$POSSE_TEST_GH_URL}" "$state" "$(cat "$POSSE_TEST_GH_HEAD")" "${POSSE_TEST_GH_HEAD_BRANCH:-posse/t1}" "$base" "$repository" "${POSSE_TEST_GH_MERGE_COMMIT:-}"
          fi ;;
     esac ;;
   "pr merge")
@@ -1872,6 +1954,7 @@ esac
 	t.Setenv("POSSE_TEST_GH_EDIT_BODY", filepath.Join(fixture.root, "gh-edited-body.md"))
 	t.Setenv("POSSE_TEST_GH_FAIL", "")
 	t.Setenv("POSSE_TEST_GH_VIEW_FAIL", "")
+	t.Setenv("POSSE_TEST_GH_MERGE_COMMIT", "")
 	t.Setenv("POSSE_TEST_GH_LEGACY_REPOSITORY", "")
 	t.Setenv("POSSE_TEST_GH_CANCELLED", "")
 	t.Setenv("POSSE_TEST_GH_RUN_LOG", "")
