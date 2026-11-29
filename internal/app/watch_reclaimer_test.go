@@ -65,6 +65,43 @@ func TestReclaimerRechecksTaskOwnershipUnderSandboxStateLock(t *testing.T) {
 	}
 }
 
+func TestProjectReclaimerSchedulesEachProjectWhileSharingTheFileLock(t *testing.T) {
+	fixture := newStartFixture(t)
+	ctx := context.Background()
+	db, err := store.Open(fixture.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	otherRoot := filepath.Join(filepath.Dir(fixture.repo), "other-repo")
+	initRepo(t, otherRoot)
+	other, err := db.CreateProject(ctx, "other", otherRoot, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(fixture.home, "cache"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := acquireFileLock(ctx, filepath.Join(fixture.home, "cache", "project-reclaimer.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture.service.startProjectReclaimer(ctx, db, fixture.project, fixture.home)
+	fixture.service.startProjectReclaimer(ctx, db, other, fixture.home)
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !fixture.service.waitForWatchMaintenance(5 * time.Second) {
+		t.Fatal("Project Reclaimer passes did not finish")
+	}
+	for _, project := range []store.Project{fixture.project, other} {
+		marker := filepath.Join(fixture.home, "projects", project.Name, "project-reclaimer.stamp")
+		if _, err := os.Stat(marker); err != nil {
+			t.Errorf("Project %s did not receive a Reclaimer pass: %v", project.Name, err)
+		}
+	}
+}
+
 func TestProjectReclaimerDoesNotMarkUnavailableRepositoryAsCleaned(t *testing.T) {
 	fixture := newStartFixture(t)
 	ctx := context.Background()

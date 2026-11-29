@@ -21,7 +21,7 @@ const projectReclaimerInterval = time.Hour
 var errProjectRepositoryUnavailable = errors.New("Project repository is unavailable")
 
 func (s *Service) startProjectReclaimer(ctx context.Context, db *store.DB, project store.Project, home string) {
-	const key = "project-reclaimer"
+	key := fmt.Sprintf("project-reclaimer:%d", project.ID)
 	reclaimCtx, started := s.beginMaintenanceContext(key, ctx)
 	if !started {
 		return
