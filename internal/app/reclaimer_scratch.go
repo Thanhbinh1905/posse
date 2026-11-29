@@ -3,9 +3,56 @@ package app
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 )
+
+type worktreeRemovalError struct {
+	path string
+	err  error
+}
+
+func (e *worktreeRemovalError) Error() string {
+	return fmt.Sprintf("remove worktree %s: %v", e.path, e.err)
+}
+func (e *worktreeRemovalError) Unwrap() error { return e.err }
+
+func validateDirectoryPath(root, target string) error {
+	root, err := filepath.Abs(root)
+	if err != nil {
+		return err
+	}
+	target, err = filepath.Abs(target)
+	if err != nil {
+		return err
+	}
+	relative, err := filepath.Rel(root, target)
+	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) || filepath.IsAbs(relative) {
+		return fmt.Errorf("path %s is outside validated root %s", target, root)
+	}
+	current := root
+	paths := []string{current}
+	if relative != "." {
+		for _, component := range strings.Split(relative, string(filepath.Separator)) {
+			current = filepath.Join(current, component)
+			paths = append(paths, current)
+		}
+	}
+	for _, path := range paths {
+		info, err := os.Lstat(path)
+		if os.IsNotExist(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("refuse to use non-directory or symlink path component %s", path)
+		}
+	}
+	return nil
+}
 
 func gitWorktreeRegistered(ctx context.Context, repositoryRoot, path string) (bool, error) {
 	expected, err := filepath.Abs(path)
@@ -41,6 +88,7 @@ func removeTaskScratchWorktrees(ctx context.Context, repositoryRoot, scratchRoot
 		return err
 	}
 	var registered string
+	var retained error
 	remove := func() error {
 		if registered == "" {
 			return nil
@@ -53,8 +101,23 @@ func removeTaskScratchWorktrees(ctx context.Context, repositoryRoot, scratchRoot
 		if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) || filepath.IsAbs(relative) {
 			return nil
 		}
+		if err := validateDirectoryPath(root, path); err != nil {
+			if !isPermissionError(err) {
+				return err
+			}
+			if retained == nil {
+				retained = &worktreeRemovalError{path: path, err: err}
+			}
+			return nil
+		}
 		if _, err := gitOutput(ctx, repositoryRoot, "worktree", "remove", "--force", path); err != nil {
-			return fmt.Errorf("remove scratch worktree registration %s: %w", path, err)
+			failure := &worktreeRemovalError{path: path, err: err}
+			if !isPermissionError(err) {
+				return failure
+			}
+			if retained == nil {
+				retained = failure
+			}
 		}
 		return nil
 	}
@@ -71,5 +134,8 @@ func removeTaskScratchWorktrees(ctx context.Context, repositoryRoot, scratchRoot
 			registered = ""
 		}
 	}
-	return remove()
+	if err := remove(); err != nil {
+		return err
+	}
+	return retained
 }

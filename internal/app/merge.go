@@ -1142,15 +1142,17 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 	}
 	if err := s.runIntentStep(ctx, db, intent, "candidates.remove", func() error {
 		return withSandboxStateLock(ctx, db, func() error {
-			if err := s.reclaimTaskCandidates(ctx, db, home, project, task); err != nil {
-				return err
-			}
-			scratch, err := taskScratchPath(home, project, task)
+			retainCandidateRoot, err := s.reclaimTaskCandidates(ctx, db, home, project, task)
 			if err != nil {
 				return err
 			}
-			candidateRoot := filepath.Join(filepath.Dir(filepath.Dir(scratch)), "..", "projects", project.Name, "tasks", taskIDString(task.Seq), "candidates")
-			candidateRoot = filepath.Clean(candidateRoot)
+			if retainCandidateRoot {
+				return nil
+			}
+			candidateRoot, err := taskCandidateRoot(home, project, task)
+			if err != nil {
+				return err
+			}
 			if info, err := os.Lstat(candidateRoot); err == nil {
 				if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 					return fmt.Errorf("refuse to remove unsafe Task candidate root %s", candidateRoot)
@@ -1215,10 +1217,24 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 			} else {
 				roots = append(roots, project.Root)
 			}
+			retainedWorktree := false
 			for _, root := range roots {
 				if err := removeTaskScratchWorktrees(ctx, root, scratch); err != nil {
-					return err
+					if !isPermissionError(err) {
+						return err
+					}
+					path := scratch
+					if removal, ok := err.(*worktreeRemovalError); ok {
+						path = removal.path
+					}
+					if noticeErr := recordTeardownRetainedPath(ctx, db, project, task, path, err); noticeErr != nil {
+						return noticeErr
+					}
+					retainedWorktree = true
 				}
+			}
+			if retainedWorktree {
+				return nil
 			}
 			if err := removeTaskScratch(home, project, task); err != nil {
 				if noticeErr := recordTeardownRetainedPath(ctx, db, project, task, scratch, err); noticeErr != nil {

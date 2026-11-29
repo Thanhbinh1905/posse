@@ -2,7 +2,9 @@ package app
 
 import (
 	"context"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -23,6 +25,82 @@ func TestPruneSafetyPredicatesMatchActualItemKinds(t *testing.T) {
 				t.Fatalf("pruneSafetyPredicate(%q) = %q, want predicate containing %q", test.kind, got, test.want)
 			}
 		})
+	}
+}
+
+func TestTaskCandidateRootRejectsSymlinkedAncestor(t *testing.T) {
+	home := t.TempDir()
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(home, "projects")); err != nil {
+		t.Fatal(err)
+	}
+	root, err := taskCandidateRoot(home, store.Project{Name: "shop"}, store.Task{Seq: 1})
+	if err == nil {
+		t.Fatalf("candidate root %s accepted symlinked projects ancestor", root)
+	}
+}
+
+func TestReclaimCandidateWorktreeRejectsSymlinkedIntermediatePath(t *testing.T) {
+	home := t.TempDir()
+	candidateRoot := filepath.Join(home, "projects", "shop", "tasks", "t1", "candidates")
+	outside := t.TempDir()
+	if err := os.MkdirAll(candidateRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(candidateRoot, "shop")); err != nil {
+		t.Fatal(err)
+	}
+	candidatePath := filepath.Join(candidateRoot, "shop", "g1")
+	if err := reclaimCandidateWorktree(context.Background(), t.TempDir(), candidateRoot, candidatePath); err == nil {
+		t.Fatal("candidate worktree path through a symlink was accepted")
+	}
+}
+
+func TestRemoveScratchWorktreesReportsPermissionAndContinues(t *testing.T) {
+	root := t.TempDir()
+	repo := filepath.Join(root, "repo")
+	initRepo(t, repo)
+	home := filepath.Join(root, "home")
+	scratch := filepath.Join(home, "scratch", "shop", "t1")
+	blocked := filepath.Join(scratch, "blocked")
+	removable := filepath.Join(scratch, "removable")
+	if err := os.MkdirAll(filepath.Dir(blocked), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{blocked, removable} {
+		if _, err := gitOutput(context.Background(), repo, "worktree", "add", "--detach", path, "HEAD"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shimDir := filepath.Join(root, "bin")
+	if err := os.MkdirAll(shimDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	shim := "#!/bin/sh\ncase \"$*\" in *\"worktree remove --force " + blocked + "\"*) echo 'Permission denied' >&2; exit 1;; esac\nexec " + realGit + " \"$@\"\n"
+	gitShim := filepath.Join(shimDir, "git")
+	if err := os.WriteFile(gitShim, []byte(shim), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", shimDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	err = removeTaskScratchWorktrees(context.Background(), repo, scratch)
+	if !isPermissionError(err) {
+		t.Fatalf("removeTaskScratchWorktrees error = %v, want permission error", err)
+	}
+	var removal *worktreeRemovalError
+	if !errors.As(err, &removal) || removal.path != blocked {
+		t.Fatalf("worktree error = %#v, want path %s", removal, blocked)
+	}
+	registered, err := gitWorktreeRegistered(context.Background(), repo, removable)
+	if err != nil || registered {
+		t.Fatalf("unblocked worktree remains registered=%v err=%v", registered, err)
+	}
+	registered, err = gitWorktreeRegistered(context.Background(), repo, blocked)
+	if err != nil || !registered {
+		t.Fatalf("blocked worktree registered=%v err=%v; want retained registration", registered, err)
 	}
 }
 
