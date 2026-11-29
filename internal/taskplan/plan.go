@@ -268,6 +268,11 @@ func Resolve(r Request) (Plan, error) {
 		return Plan{}, err
 	}
 	requestedDelivery := brief.Delivery
+	projectDelivery := r.Delivery
+	memberDeliveries := make([]string, len(r.Execution.Members))
+	for i := range r.Execution.Members {
+		memberDeliveries[i] = r.Execution.Members[i].Delivery
+	}
 	if brief.Delivery == "greenhouse" {
 		brief.Delivery = "pr"
 		r.Delivery, r.Review, r.ReviewProvider = "pr", "full-pipeline", "greenhouse"
@@ -308,6 +313,13 @@ func Resolve(r Request) (Plan, error) {
 		budgetTokens = brief.BudgetTokens
 	}
 	userChoice := r.UserChoice != nil
+	if r.Execution.Scope == "workspace" && requestedDelivery != "" && requestedDelivery != "greenhouse" {
+		for _, memberDelivery := range memberDeliveries {
+			if _, _, err := dispatch.ResolveDelivery(brief, memberDelivery, r.Autonomy, userChoice); err != nil {
+				return Plan{}, err
+			}
+		}
+	}
 	delivery, autonomy, err := dispatch.ResolveDelivery(brief, r.Delivery, r.Autonomy, userChoice)
 	if err != nil {
 		return Plan{}, err
@@ -330,8 +342,13 @@ func Resolve(r Request) (Plan, error) {
 			r.Execution.Members[i].ReviewSource = "brief: " + r.Brief.Source
 		}
 	} else if requestedDelivery == "pr" || requestedDelivery == "local" {
-		review, r.ReviewProvider = "none", "builtin"
+		if projectDelivery != "greenhouse" || userChoice {
+			review, r.ReviewProvider = "none", "builtin"
+		}
 		for i := range r.Execution.Members {
+			if memberDeliveries[i] == "greenhouse" && !userChoice {
+				continue
+			}
 			r.Execution.Members[i].Delivery = requestedDelivery
 			r.Execution.Members[i].Review = "none"
 			r.Execution.Members[i].ReviewProvider = "builtin"

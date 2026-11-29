@@ -138,7 +138,18 @@ func hideAdvancedConfig(values map[string]any) {
 }
 
 func deliverySettingKey(key string) bool {
-	return key == "delivery" || key == "defaults.delivery" || strings.HasPrefix(key, "repositories.") && strings.HasSuffix(key, ".delivery")
+	if key == "delivery" || key == "defaults.delivery" || key == "merge_mode" || key == "review" || key == "review_provider" || key == "defaults.merge_mode" || key == "defaults.review" {
+		return true
+	}
+	if !strings.HasPrefix(key, "repositories.") {
+		return false
+	}
+	for _, suffix := range []string{".delivery", ".merge_mode", ".review", ".review_provider"} {
+		if strings.HasSuffix(key, suffix) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Service) configSet(ctx *axi.Context, args []string) error {

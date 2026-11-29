@@ -59,6 +59,54 @@ func TestConfigSetRequiresGreenhouseInstallation(t *testing.T) {
 	}
 }
 
+func TestConfigSetRequiresGreenhouseInstallationForLegacyDeliveryKeys(t *testing.T) {
+	for _, tc := range []struct {
+		key     string
+		project bool
+	}{
+		{key: "defaults.merge_mode"},
+		{key: "repositories.api.merge_mode", project: true},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			root := t.TempDir()
+			repo := filepath.Join(root, "repo")
+			initRepo(t, repo)
+			home := filepath.Join(root, "posse")
+			if tc.project {
+				db, err := store.Open(home)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := db.CreateProject(context.Background(), "shop", repo, "main"); err != nil {
+					t.Fatal(err)
+				}
+				if err := db.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Setenv("HOME", filepath.Join(root, "missing-home"))
+			t.Setenv("PATH", t.TempDir())
+			service := testService(home, herdr.NewFake())
+			t.Chdir(repo)
+			args := []string{"config", "set", tc.key, "greenhouse"}
+			if tc.project {
+				args = append(args, "--project", "shop")
+			}
+			code, output := runCLI(t, service, args...)
+			if code == 0 || !strings.Contains(output, "greenhouse_unavailable") {
+				t.Fatalf("legacy config set without Greenhouse: code=%d output=%s", code, output)
+			}
+			projectName := ""
+			if tc.project {
+				projectName = "shop"
+			}
+			if _, err := os.Stat(config.ConfigPath(home, projectName)); !os.IsNotExist(err) {
+				t.Fatalf("refused legacy config set wrote the config file: %v", err)
+			}
+		})
+	}
+}
+
 func TestConfigSetWritesModelPrices(t *testing.T) {
 	root := t.TempDir()
 	repo := filepath.Join(root, "repo")

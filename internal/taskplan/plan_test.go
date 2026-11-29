@@ -100,6 +100,18 @@ func TestBriefCannotLowerGreenhouseProjectDelivery(t *testing.T) {
 	}
 }
 
+func TestWorkspaceBriefCannotLowerGreenhouseMemberDelivery(t *testing.T) {
+	r := request("change")
+	r.Delivery = "pr"
+	r.Execution.Scope = "workspace"
+	r.Execution.Members = []taskplan.Member{{Name: "api", Path: "api", Delivery: "greenhouse", Review: "full-pipeline", ReviewProvider: "greenhouse"}}
+	r.Brief = taskplan.Select("brief", "delivery.md", []byte("---\ntype: change\ntitle: Delivery\ndone_when: checked\ndelivery: pr\n---\n"))
+
+	if _, err := taskplan.Resolve(r); err == nil || !strings.Contains(err.Error(), "cannot loosen the Project delivery") {
+		t.Fatalf("workspace Brief lowered Greenhouse Member delivery: %v", err)
+	}
+}
+
 func TestExplicitBriefDeliveryDrivesTheFrozenGates(t *testing.T) {
 	for _, tc := range []struct {
 		delivery, review, provider string
