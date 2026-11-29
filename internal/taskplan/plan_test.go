@@ -86,6 +86,20 @@ func TestGreenhouseDeliveryFreezesPrepublicationReviewAndPRDelivery(t *testing.T
 	}
 }
 
+func TestBriefCannotLowerGreenhouseProjectDelivery(t *testing.T) {
+	r := request("change")
+	r.Delivery, r.Review, r.ReviewProvider = "greenhouse", "full-pipeline", "greenhouse"
+	r.Brief = taskplan.Select("brief", "delivery.md", []byte("---\ntype: change\ntitle: Delivery\ndone_when: checked\ndelivery: pr\n---\n"))
+
+	plan, err := taskplan.Resolve(r)
+	if err == nil && (plan.Delivery != "pr" || plan.Review != "full-pipeline" || plan.ReviewProvider != "greenhouse") {
+		t.Fatalf("Brief lowered Greenhouse Project gates: %#v", plan)
+	}
+	if err != nil && !strings.Contains(err.Error(), "cannot loosen the Project delivery") {
+		t.Fatalf("unexpected delivery error: %v", err)
+	}
+}
+
 func TestExplicitBriefDeliveryDrivesTheFrozenGates(t *testing.T) {
 	for _, tc := range []struct {
 		delivery, review, provider string

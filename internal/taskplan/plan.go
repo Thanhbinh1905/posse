@@ -278,7 +278,7 @@ func Resolve(r Request) (Plan, error) {
 		}
 	}
 	if r.Delivery == "greenhouse" {
-		r.Delivery, r.Review, r.ReviewProvider = "pr", "full-pipeline", "greenhouse"
+		r.Review, r.ReviewProvider = "full-pipeline", "greenhouse"
 	}
 	for i := range r.Execution.Members {
 		if r.Execution.Members[i].Delivery == "greenhouse" {
@@ -311,6 +311,9 @@ func Resolve(r Request) (Plan, error) {
 	delivery, autonomy, err := dispatch.ResolveDelivery(brief, r.Delivery, r.Autonomy, userChoice)
 	if err != nil {
 		return Plan{}, err
+	}
+	if delivery == "greenhouse" {
+		delivery = "pr"
 	}
 	// Workspace tightening is checked against every Member below, not against
 	// a Project default that the selected Members may all override.
