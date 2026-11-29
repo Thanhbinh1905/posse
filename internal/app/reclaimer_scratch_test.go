@@ -28,6 +28,50 @@ func TestPruneSafetyPredicatesMatchActualItemKinds(t *testing.T) {
 	}
 }
 
+func TestReclaimTaskCandidatesRejectsRefOutsideTaskNamespace(t *testing.T) {
+	ctx := context.Background()
+	home := filepath.Join(t.TempDir(), "home")
+	db, err := store.Open(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	repo := filepath.Join(t.TempDir(), "repo")
+	initRepo(t, repo)
+	project, err := db.CreateProject(ctx, "shop", repo, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	taskID, err := db.CreateTask(ctx, project.ID, store.Task{Seq: 1, Type: "change", Title: "Candidate ref safety"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := db.TaskByID(ctx, project.ID, taskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shaOutput, err := gitOutput(ctx, repo, "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sha := strings.TrimSpace(shaOutput)
+	_, err = db.CreateValidationCandidate(ctx, store.ValidationCandidate{
+		TaskID: task.ID, Repo: project.Name, SubmittedSHA: sha, CandidateSHA: sha,
+		TargetSHA: sha, ExpectedRemoteSHA: sha, RefName: "refs/heads/main",
+		WorktreePath: filepath.Join(home, "projects", "shop", "tasks", "t1", "candidates", "shop", "g1"),
+		Summary:      "Malformed persisted ref",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (&Service{}).reclaimTaskCandidates(ctx, db, home, project, task); err == nil {
+		t.Fatal("candidate cleanup accepted a persisted ref outside the Task namespace")
+	}
+	if _, err := gitOutput(ctx, repo, "rev-parse", "--verify", "refs/heads/main"); err != nil {
+		t.Fatalf("unrelated main ref was removed: %v", err)
+	}
+}
+
 func TestTaskCandidateRootRejectsSymlinkedAncestor(t *testing.T) {
 	home := t.TempDir()
 	outside := t.TempDir()

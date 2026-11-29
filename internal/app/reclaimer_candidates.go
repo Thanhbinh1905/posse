@@ -15,6 +15,11 @@ func (s *Service) reclaimTaskCandidates(ctx context.Context, db *store.DB, home 
 	if err != nil {
 		return false, err
 	}
+	for _, candidate := range candidates {
+		if !candidateRefBelongsToTask(task, candidate) {
+			return false, fmt.Errorf("candidate %d ref %q is outside Task t%d candidate namespaces", candidate.ID, candidate.RefName, task.Seq)
+		}
+	}
 	candidateRoot, err := taskCandidateRoot(home, project, task)
 	if err != nil {
 		return false, err
@@ -95,6 +100,15 @@ func (s *Service) reclaimTaskCandidates(ctx context.Context, db *store.DB, home 
 		}
 	}
 	return retainCandidateRoot, nil
+}
+
+func candidateRefBelongsToTask(task store.Task, candidate store.ValidationCandidate) bool {
+	if task.Seq < 1 || candidate.Generation < 1 {
+		return false
+	}
+	privateRef := fmt.Sprintf("refs/posse/candidate/t%d", task.Seq)
+	archiveRef := fmt.Sprintf("refs/posse/candidate/archive/t%d/%d", task.Seq, candidate.Generation)
+	return candidate.RefName == privateRef || candidate.RefName == archiveRef
 }
 
 func taskCandidateRoot(home string, project store.Project, task store.Task) (string, error) {
