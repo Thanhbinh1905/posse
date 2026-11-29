@@ -351,7 +351,7 @@ func TestWatchContentionLineNamesItsCause(t *testing.T) {
 		err  error
 		want string
 	}{
-		{name: "file lock", err: fmt.Errorf("ensure Sandbox locks: %w", &fileLockWaitError{path: "/home/posse/posse.db-wal"}), want: "timed out waiting for posse.db-wal"},
+		{name: "file lock", err: fmt.Errorf("ensure Sandbox locks: %w", &fileLockWaitError{path: "/home/posse/posse.db.mount-lock"}), want: "timed out waiting for posse.db.mount-lock"},
 		{name: "sqlite busy", err: fmt.Errorf("write Task observation: %w: database is locked (5) (SQLITE_BUSY)", store.ErrBusy), want: "SQLite busy"},
 	} {
 		t.Run(test.name, func(t *testing.T) {

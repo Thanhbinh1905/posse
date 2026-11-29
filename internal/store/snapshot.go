@@ -346,7 +346,7 @@ func (db *DB) BeginSnapshotDeferral(ctx context.Context) error {
 	if db.snapshotDeferralLock != nil {
 		return nil
 	}
-	lock, err := acquireSnapshotDeferralLock(ctx, db.Path)
+	lock, err := acquireSnapshotDeferralLock(ctx, db.Path+"-shm")
 	if err != nil {
 		return err
 	}
@@ -656,7 +656,7 @@ func (db *DB) PersistStaleSnapshots(ctx context.Context, projectID int64) error 
 		lockCtx, cancel = context.WithTimeout(ctx, time.Duration(sqliteBusyTimeoutMillis)*time.Millisecond)
 		defer cancel()
 	}
-	lock, err := acquireSnapshotRefreshLock(lockCtx, db.Path)
+	lock, err := acquireSnapshotRefreshLock(lockCtx, db.Path+"-shm")
 	if err != nil {
 		if cancel != nil && errors.Is(err, context.DeadlineExceeded) {
 			return nil
@@ -1105,7 +1105,7 @@ func (db *DB) RebuildFromSnapshots(ctx context.Context, home string) (int, error
 	if staleCount > 0 {
 		return 0, fmt.Errorf("cannot rebuild from snapshots while %d snapshots are stale; the database is authoritative", staleCount)
 	}
-	lock, err := acquireSnapshotRefreshLock(ctx, db.Path)
+	lock, err := acquireSnapshotRefreshLock(ctx, db.Path+"-shm")
 	if err != nil {
 		return 0, err
 	}

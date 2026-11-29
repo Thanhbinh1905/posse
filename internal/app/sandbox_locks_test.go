@@ -13,6 +13,29 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
+func TestConfinedSandboxStateLockDoesNotConflictWithSnapshotDeferral(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	db, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.BeginSnapshotDeferral(ctx); err != nil {
+		t.Fatal(err)
+	}
+	run := false
+	if err := withSandboxStateLock(ctx, db, func() error {
+		run = true
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !run {
+		t.Fatal("sandbox state operation did not run while snapshot deferral was active")
+	}
+}
+
 func TestHeldSandboxLockSurvivesReconcileAndUnlocksOnRelease(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()

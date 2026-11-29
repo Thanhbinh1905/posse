@@ -110,7 +110,7 @@ func TestTaskCreationAndScratchAcquisitionSharePruneLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lock, err := acquireFileLock(ctx, db.Path+"-wal")
+	lock, err := acquireFileLock(ctx, db.Path+".mount-lock")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +139,7 @@ func TestTaskCreationAndScratchAcquisitionSharePruneLock(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	lock, err = acquireFileLock(ctx, db.Path+"-wal")
+	lock, err = acquireFileLock(ctx, db.Path+".mount-lock")
 	if err != nil {
 		t.Fatal(err)
 	}
