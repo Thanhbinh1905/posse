@@ -143,7 +143,7 @@ func pinGreenhouseReviewCheckout(ctx context.Context, db *store.DB, home string,
 	return member, nil
 }
 
-func greenhouseWorkspacePendingHeads(ctx context.Context, db *store.DB, project store.Project, task store.Task) ([]greenhousePendingMember, error) {
+func greenhouseWorkspacePendingHeads(ctx context.Context, db *store.DB, home string, project store.Project, task store.Task) ([]greenhousePendingMember, error) {
 	repos, err := db.TaskRepos(ctx, task.ID)
 	if err != nil {
 		return nil, err
@@ -165,7 +165,11 @@ func greenhouseWorkspacePendingHeads(ctx context.Context, db *store.DB, project 
 		if !ok {
 			return nil, fmt.Errorf("workspace member %s has no registered repository", repo.Repo)
 		}
-		head, err := lockedTaskBranchAuthorHead(ctx, root, task.Branch)
+		lockDir, err := taskRecordDirectory(home, project, task)
+		if err != nil {
+			return nil, err
+		}
+		head, err := lockedTaskBranchAuthorHead(ctx, root, task.Branch, lockDir)
 		if err != nil {
 			return nil, fmt.Errorf("resolve Task branch for workspace member %s: %w", repo.Repo, err)
 		}

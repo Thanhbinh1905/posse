@@ -102,14 +102,14 @@ func TestBranchAuthorTransferWaitsForActiveOperation(t *testing.T) {
 	if _, err := fixture.db.ClaimBranchAuthor(context.Background(), repository, fixture.task.Branch, fixture.task.ID, 1, fixture.headSHA, fixture.headSHA, false); err != nil {
 		t.Fatal(err)
 	}
-	lock, err := acquireTaskBranchAuthorLock(context.Background(), fixture.worktree, fixture.task.Branch)
+	lock, err := acquireTaskBranchAuthorLock(context.Background(), fixture.worktree, fixture.task.Branch, filepath.Join(fixture.home, "projects", "shop", "tasks", "t1"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer lock.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
-	if _, err := claimTaskBranchAuthor(ctx, fixture.db, fixture.task, 2, true); !errors.Is(err, store.ErrBusy) {
+	if _, err := claimTaskBranchAuthor(ctx, fixture.db, fixture.home, fixture.task, 2, true); !errors.Is(err, store.ErrBusy) {
 		t.Fatalf("author transfer during active publish/merge operation error = %v, want busy", err)
 	}
 	claim, err := fixture.db.BranchAuthor(context.Background(), repository, fixture.task.Branch)

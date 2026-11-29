@@ -336,7 +336,58 @@ func (db *DB) PersistTask(ctx context.Context, taskID int64) error {
 	return db.persistTask(ctx, taskID, true)
 }
 
+func snapshotWritesDeferred() bool {
+	return os.Getenv("POSSE_LANDLOCK_CONFINE") == "1"
+}
+
+func snapshotStaleGeneration(ctx context.Context, db *DB, query string, id int64) (int64, error) {
+	var generation int64
+	err := db.QueryRowContext(ctx, query, id).Scan(&generation)
+	return generation, err
+}
+
+func (db *DB) clearStaleProjectSnapshot(ctx context.Context, projectID, generation int64) error {
+	if generation == 0 {
+		return nil
+	}
+	_, err := db.ExecContext(ctx, `DELETE FROM stale_project_snapshots WHERE project_id=? AND generation=?`, projectID, generation)
+	return err
+}
+
+func (db *DB) markTaskSnapshotStale(ctx context.Context, taskID int64, persistProject bool) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var projectID int64
+	if err := tx.QueryRowContext(ctx, `SELECT project_id FROM tasks WHERE id=?`, taskID).Scan(&projectID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO stale_task_snapshots(task_id) VALUES(?) ON CONFLICT(task_id) DO UPDATE SET generation=generation+1`, taskID); err != nil {
+		return err
+	}
+	if persistProject {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO stale_project_snapshots(project_id) VALUES(?) ON CONFLICT(project_id) DO UPDATE SET generation=generation+1`, projectID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (db *DB) markProjectSnapshotStale(ctx context.Context, projectID int64) error {
+	_, err := db.ExecContext(ctx, `INSERT INTO stale_project_snapshots(project_id) VALUES(?) ON CONFLICT(project_id) DO UPDATE SET generation=generation+1`, projectID)
+	return err
+}
+
 func (db *DB) persistTask(ctx context.Context, taskID int64, persistProject bool) error {
+	if snapshotWritesDeferred() {
+		return db.markTaskSnapshotStale(ctx, taskID, persistProject)
+	}
+	staleGeneration, err := snapshotStaleGeneration(ctx, db, `SELECT COALESCE((SELECT generation FROM stale_task_snapshots WHERE task_id=?),0)`, taskID)
+	if err != nil {
+		return err
+	}
 	var projectID int64
 	if err := db.QueryRowContext(ctx, `SELECT project_id FROM tasks WHERE id=?`, taskID).Scan(&projectID); err != nil {
 		return err
@@ -557,17 +608,86 @@ func (db *DB) persistTask(ctx context.Context, taskID int64, persistProject bool
 	if err := atomicfile.Write(db.TaskSnapshotPath(project.Name, task.Seq), encoded.Bytes(), 0o600); err != nil {
 		return err
 	}
+	if staleGeneration > 0 {
+		if _, err := db.ExecContext(ctx, `DELETE FROM stale_task_snapshots WHERE task_id=? AND generation=?`, taskID, staleGeneration); err != nil {
+			return err
+		}
+	}
 	if persistProject {
 		return db.PersistProject(ctx, projectID)
 	}
 	return nil
 }
 
+func (db *DB) StaleSnapshotCount(ctx context.Context, projectID int64) (int, error) {
+	var count int
+	err := db.QueryRowContext(ctx, `SELECT
+		(SELECT COUNT(*) FROM stale_task_snapshots stale JOIN tasks task ON task.id=stale.task_id WHERE ?=0 OR task.project_id=?) +
+		(SELECT COUNT(*) FROM stale_project_snapshots WHERE ?=0 OR project_id=?)`, projectID, projectID, projectID, projectID).Scan(&count)
+	return count, err
+}
+
+func (db *DB) PersistStaleSnapshots(ctx context.Context, projectID int64) error {
+	if snapshotWritesDeferred() {
+		return nil
+	}
+	taskRows, err := db.QueryContext(ctx, `SELECT stale.task_id FROM stale_task_snapshots stale JOIN tasks task ON task.id=stale.task_id WHERE ?=0 OR task.project_id=? ORDER BY task.project_id,task.seq`, projectID, projectID)
+	if err != nil {
+		return err
+	}
+	var taskIDs []int64
+	for taskRows.Next() {
+		var taskID int64
+		if err := taskRows.Scan(&taskID); err != nil {
+			_ = taskRows.Close()
+			return err
+		}
+		taskIDs = append(taskIDs, taskID)
+	}
+	if err := errors.Join(taskRows.Err(), taskRows.Close()); err != nil {
+		return err
+	}
+	for _, taskID := range taskIDs {
+		if err := db.persistTask(ctx, taskID, false); err != nil {
+			return fmt.Errorf("refresh stale Task snapshot %d: %w", taskID, err)
+		}
+	}
+	projectRows, err := db.QueryContext(ctx, `SELECT project_id FROM stale_project_snapshots WHERE ?=0 OR project_id=? ORDER BY project_id`, projectID, projectID)
+	if err != nil {
+		return err
+	}
+	var projectIDs []int64
+	for projectRows.Next() {
+		var staleProjectID int64
+		if err := projectRows.Scan(&staleProjectID); err != nil {
+			_ = projectRows.Close()
+			return err
+		}
+		projectIDs = append(projectIDs, staleProjectID)
+	}
+	if err := errors.Join(projectRows.Err(), projectRows.Close()); err != nil {
+		return err
+	}
+	for _, staleProjectID := range projectIDs {
+		if err := db.PersistProject(ctx, staleProjectID); err != nil {
+			return fmt.Errorf("refresh stale Project snapshot %d: %w", staleProjectID, err)
+		}
+	}
+	return nil
+}
+
 func (db *DB) PersistProject(ctx context.Context, projectID int64) error {
+	if snapshotWritesDeferred() {
+		return db.markProjectSnapshotStale(ctx, projectID)
+	}
 	return db.persistProject(ctx, projectID, false)
 }
 
 func (db *DB) persistProject(ctx context.Context, projectID int64, projectLockHeld bool) error {
+	staleGeneration, err := snapshotStaleGeneration(ctx, db, `SELECT COALESCE((SELECT generation FROM stale_project_snapshots WHERE project_id=?),0)`, projectID)
+	if err != nil {
+		return err
+	}
 	project, err := db.ProjectByID(ctx, projectID)
 	if err != nil {
 		return err
@@ -595,7 +715,7 @@ func (db *DB) persistProject(ctx context.Context, projectID int64, projectLockHe
 	// snapshot or read its history on every Task write, so only the recorded
 	// digest is compared.
 	if recordedProjectSnapshotDigest(path) == snapshot.StateDigest {
-		return nil
+		return db.clearStaleProjectSnapshot(ctx, projectID, staleGeneration)
 	}
 	// History read after its revision can only be newer than the digest
 	// claims, which costs at most one more rewrite.
@@ -605,9 +725,9 @@ func (db *DB) persistProject(ctx context.Context, projectID int64, projectLockHe
 		}
 	}
 	if projectLockHeld {
-		return db.writeProjectSnapshotLocked(ctx, projectID, snapshot)
+		return db.writeProjectSnapshotLockedWithGeneration(ctx, projectID, snapshot, staleGeneration)
 	}
-	return db.writeProjectSnapshot(ctx, projectID, snapshot)
+	return db.writeProjectSnapshotWithGeneration(ctx, projectID, snapshot, staleGeneration)
 }
 
 // writeProjectSnapshot serializes only the final Project identity check and
@@ -616,12 +736,20 @@ func (db *DB) persistProject(ctx context.Context, projectID int64, projectLockHe
 // Watch process. Re-read the Project while holding the lock so a snapshot
 // captured before a Project move cannot overwrite its new root afterward.
 func (db *DB) writeProjectSnapshot(ctx context.Context, projectID int64, snapshot projectSnapshot) error {
+	generation, err := snapshotStaleGeneration(ctx, db, `SELECT COALESCE((SELECT generation FROM stale_project_snapshots WHERE project_id=?),0)`, projectID)
+	if err != nil {
+		return err
+	}
+	return db.writeProjectSnapshotWithGeneration(ctx, projectID, snapshot, generation)
+}
+
+func (db *DB) writeProjectSnapshotWithGeneration(ctx context.Context, projectID int64, snapshot projectSnapshot, generation int64) error {
 	lock, err := db.projectSnapshotLock(ctx, projectID, false)
 	if err != nil {
 		return err
 	}
 	defer lock.Close()
-	return db.writeProjectSnapshotLocked(ctx, projectID, snapshot)
+	return db.writeProjectSnapshotLockedWithGeneration(ctx, projectID, snapshot, generation)
 }
 
 func (db *DB) projectSnapshotLock(ctx context.Context, projectID int64, exclusive bool) (*os.File, error) {
@@ -647,7 +775,7 @@ func (db *DB) projectSnapshotLock(ctx context.Context, projectID int64, exclusiv
 	return lock, nil
 }
 
-func (db *DB) writeProjectSnapshotLocked(ctx context.Context, projectID int64, snapshot projectSnapshot) error {
+func (db *DB) writeProjectSnapshotLockedWithGeneration(ctx context.Context, projectID int64, snapshot projectSnapshot, staleGeneration int64) error {
 	project, err := db.ProjectByID(ctx, projectID)
 	if err != nil {
 		return err
@@ -661,7 +789,10 @@ func (db *DB) writeProjectSnapshotLocked(ctx context.Context, projectID int64, s
 	if err := toml.NewEncoder(&encoded).Encode(snapshot); err != nil {
 		return err
 	}
-	return atomicfile.Write(db.ProjectSnapshotPath(project.Name), encoded.Bytes(), 0o600)
+	if err := atomicfile.Write(db.ProjectSnapshotPath(project.Name), encoded.Bytes(), 0o600); err != nil {
+		return err
+	}
+	return db.clearStaleProjectSnapshot(ctx, projectID, staleGeneration)
 }
 
 func projectSnapshotDigest(snapshot projectSnapshot) string {
@@ -913,6 +1044,13 @@ func (db *DB) BackupBeforeRebuild(ctx context.Context, now time.Time) (string, e
 }
 
 func (db *DB) RebuildFromSnapshots(ctx context.Context, home string) (int, error) {
+	staleCount, err := db.StaleSnapshotCount(ctx, 0)
+	if err != nil {
+		return 0, err
+	}
+	if staleCount > 0 {
+		return 0, fmt.Errorf("cannot rebuild from snapshots while %d snapshots are stale; the database is authoritative", staleCount)
+	}
 	if _, err := db.BackupBeforeRebuild(ctx, time.Now()); err != nil {
 		return 0, err
 	}

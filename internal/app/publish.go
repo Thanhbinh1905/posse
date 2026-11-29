@@ -126,7 +126,11 @@ func (s *Service) publish(out *axi.Context, args []string) (returnErr error) {
 		return executionUnavailable(project)
 	}
 	if task.Type == "change" && !project.IsWorkspace() && task.WorktreePath != "" && task.Branch != "" {
-		lock, lockErr := acquireTaskBranchAuthorLock(out.Context, task.WorktreePath, task.Branch)
+		lockDir, lockErr := taskRecordDirectory(home, project, task)
+		if lockErr != nil {
+			return lockErr
+		}
+		lock, lockErr := acquireTaskBranchAuthorLock(out.Context, task.WorktreePath, task.Branch, lockDir)
 		if lockErr != nil {
 			return axi.Failure("publish_refused", "could not acquire the branch author operation lock", true, lockErr.Error())
 		}

@@ -209,7 +209,11 @@ func (s *Service) spawnTask(ctx *axi.Context, args []string, generated *generate
 		if pane, found := findTaskPane(snapshot.Panes, source); found && pane.Agent != "" {
 			return axi.Failure("adoption_refused", "the source Task still has a live executor; stop it before adoption", false)
 		}
-		lock, err := acquireTaskBranchAuthorLock(ctx.Context, project.Root, source.Branch)
+		lockDir, err := taskRecordDirectory(home, project, source)
+		if err != nil {
+			return err
+		}
+		lock, err := acquireTaskBranchAuthorLock(ctx.Context, project.Root, source.Branch, lockDir)
 		if err != nil {
 			return err
 		}
@@ -783,7 +787,7 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 			}
 		}
 		if !adopted {
-			generation, err = claimTaskBranchAuthor(ctx.Context, db, task, launch, false)
+			generation, err = claimTaskBranchAuthor(ctx.Context, db, home, task, launch, false)
 		}
 		if err == nil && generation > 0 {
 			err = exportTaskAuthorGeneration(ctx.Context, s, opened.PaneID, generation)
@@ -1854,7 +1858,7 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 		if err := validateWorkspaceChangeSignal(ctx.Context, db, task); err != nil {
 			return axi.Failure("signal_invalid", err.Error(), false, "Commit each changed Member and leave every worktree clean before signalling done")
 		}
-		heads, err := greenhouseWorkspacePendingHeads(ctx.Context, db, project, task)
+		heads, err := greenhouseWorkspacePendingHeads(ctx.Context, db, home, project, task)
 		if err != nil {
 			return err
 		}
@@ -2302,6 +2306,10 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 		if err := s.checkReviewCapAfterReviewDone(maintenanceCtx, db, project, task); err != nil {
 			fmt.Fprintf(ctx.ErrOut, "Signal recorded; Review cap reconciliation deferred: %v\n", normalizeCommandError(store.WithoutBusy(err)))
 		}
+	}
+	if os.Getenv("POSSE_LANDLOCK_CONFINE") == "1" {
+		fmt.Fprintln(ctx.ErrOut, "Signal recorded; Project maintenance deferred to Watch or the next unconfined Posse command.")
+		return ctx.Print(signalResult)
 	}
 	if _, err := s.prepareTaskProject(maintenanceCtx, db, project, task.ID); err != nil {
 		if store.IsOnlyBusy(err) {
@@ -3439,7 +3447,7 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 		if err := requireReleasedTaskBranchHead(ctx, db, preserved); err != nil {
 			return failure(err)
 		}
-		generation, err = claimTaskBranchAuthor(ctx, db, preserved, launch, true)
+		generation, err = claimTaskBranchAuthor(ctx, db, home, preserved, launch, true)
 		if err != nil {
 			return failure(err)
 		}
@@ -3568,7 +3576,7 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 	}
 	if task.Type == "change" {
 		if generation == 0 {
-			generation, err = claimTaskBranchAuthor(ctx, db, task, launch, true)
+			generation, err = claimTaskBranchAuthor(ctx, db, home, task, launch, true)
 		}
 		if err == nil && generation > 0 {
 			err = exportTaskAuthorGeneration(ctx, s, pane.PaneID, generation)

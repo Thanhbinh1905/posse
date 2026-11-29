@@ -351,6 +351,12 @@ func (s *Service) openDB() (*store.DB, string, error) {
 	} else {
 		db, err = store.Open(home)
 	}
+	if err == nil {
+		err = db.PersistStaleSnapshots(context.Background(), 0)
+	}
+	if err != nil && db != nil {
+		_ = db.Close()
+	}
 	return db, home, schemaFailure(err)
 }
 

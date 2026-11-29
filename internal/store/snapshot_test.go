@@ -16,6 +16,81 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
+func TestConfinedTaskPersistenceDefersSnapshotsUntilRefresh(t *testing.T) {
+	ctx := context.Background()
+	home := t.TempDir()
+	db, err := Open(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	project, err := db.CreateProject(ctx, "shop", filepath.Join(home, "repo"), "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	taskID, err := db.CreateTask(ctx, project.ID, Task{Seq: 1, Type: "change", Title: "Snapshot", MergeMode: "local"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	taskPath := db.TaskSnapshotPath(project.Name, 1)
+	projectPath := db.ProjectSnapshotPath(project.Name)
+	beforeTask, err := os.ReadFile(taskPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeProject, err := os.ReadFile(projectPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("POSSE_LANDLOCK_CONFINE", "1")
+	if err := db.UpdateTaskContainment(ctx, taskID, "marker", "", "confined-change"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE projects SET last_activity_at=last_activity_at+1 WHERE id=?`, project.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.PersistProject(ctx, project.ID); err != nil {
+		t.Fatal(err)
+	}
+	afterTask, err := os.ReadFile(taskPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	afterProject, err := os.ReadFile(projectPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(afterTask, beforeTask) || !bytes.Equal(afterProject, beforeProject) {
+		t.Fatal("confined persistence wrote a recovery snapshot")
+	}
+	if count, err := db.StaleSnapshotCount(ctx, project.ID); err != nil || count != 2 {
+		t.Fatalf("stale Task and Project snapshots = %d, %v; want 2", count, err)
+	}
+	if _, err := db.RebuildFromSnapshots(ctx, home); err == nil || !strings.Contains(err.Error(), "snapshots are stale") {
+		t.Fatalf("rebuild with stale snapshots = %v, want refusal", err)
+	}
+	if task, err := db.Task(ctx, project.ID, "t1"); err != nil || task.ContainmentMarker != "confined-change" {
+		t.Fatalf("database lost the confined update: %#v, %v", task, err)
+	}
+	if err := os.Unsetenv("POSSE_LANDLOCK_CONFINE"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.PersistStaleSnapshots(ctx, project.ID); err != nil {
+		t.Fatal(err)
+	}
+	updatedTask, err := os.ReadFile(taskPath)
+	if err != nil || bytes.Equal(updatedTask, beforeTask) || !bytes.Contains(updatedTask, []byte(`containment_marker = "confined-change"`)) {
+		t.Fatalf("refreshed Task snapshot = %s, %v", updatedTask, err)
+	}
+	updatedProject, err := os.ReadFile(projectPath)
+	if err != nil || bytes.Equal(updatedProject, beforeProject) {
+		t.Fatalf("refreshed Project snapshot did not change: %s, %v", updatedProject, err)
+	}
+	if count, err := db.StaleSnapshotCount(ctx, project.ID); err != nil || count != 0 {
+		t.Fatalf("stale snapshots after refresh = %d, %v; want 0", count, err)
+	}
+}
+
 func TestTaskSnapshotsRebuildStateAndDailyBackupRetention(t *testing.T) {
 	ctx := context.Background()
 	home := t.TempDir()

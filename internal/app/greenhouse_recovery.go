@@ -78,7 +78,11 @@ func (s *Service) reviewRecover(out *axi.Context, args []string) error {
 	} else if fenced || task.State == store.StateMerged {
 		return axi.Failure("greenhouse_target_invalid", "this Task no longer accepts Greenhouse reviews", false)
 	}
-	branchLock, err := acquireTaskBranchAuthorLock(ctx, member.root, task.Branch)
+	lockDir, err := taskRecordDirectory(home, project, task)
+	if err != nil {
+		return err
+	}
+	branchLock, err := acquireTaskBranchAuthorLock(ctx, member.root, task.Branch, lockDir)
 	if err != nil {
 		return err
 	}

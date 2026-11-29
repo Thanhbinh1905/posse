@@ -591,7 +591,7 @@ func (s *Service) reconcileGreenhouseWorkspacePrepublication(ctx context.Context
 		if err := json.Unmarshal([]byte(signals[0].DataJSON), &data); err != nil || len(data.Members) == 0 {
 			continue
 		}
-		current, err := greenhouseWorkspacePendingHeads(ctx, db, project, task)
+		current, err := greenhouseWorkspacePendingHeads(ctx, db, home, project, task)
 		if err != nil {
 			return err
 		}
@@ -1000,7 +1000,7 @@ func (s *Service) handleGreenhouseBlockingVerdict(ctx context.Context, db *store
 		return nil
 	}
 	if project.IsWorkspace() {
-		heads, err := greenhouseWorkspacePendingHeads(ctx, db, project, current)
+		heads, err := greenhouseWorkspacePendingHeads(ctx, db, filepath.Dir(db.Path), project, current)
 		if err != nil {
 			return err
 		}

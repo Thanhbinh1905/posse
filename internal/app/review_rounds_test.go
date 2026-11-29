@@ -70,7 +70,7 @@ func TestReviewStartRequestsGreenhouseVerdict(t *testing.T) {
 	var output bytes.Buffer
 	cli := f.service.CLI()
 	cli.Out, cli.ErrOut = &output, &output
-	currentHead, err := lockedTaskBranchAuthorHead(context.Background(), f.project.Root, change.Branch)
+	currentHead, err := lockedTaskBranchAuthorHead(context.Background(), f.project.Root, change.Branch, filepath.Join(f.home, "projects", f.project.Name, "tasks", taskIDString(change.Seq)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,7 @@ func TestReviewStartRequestsGreenhouseVerdict(t *testing.T) {
 	if err != nil || usage.ReviewRounds != 1 {
 		t.Fatalf("earlier built-in Review history changed: %+v %v", usage, err)
 	}
-	head, err := lockedTaskBranchAuthorHead(context.Background(), f.project.Root, change.Branch)
+	head, err := lockedTaskBranchAuthorHead(context.Background(), f.project.Root, change.Branch, filepath.Join(f.home, "projects", f.project.Name, "tasks", taskIDString(change.Seq)))
 	if err != nil {
 		t.Fatal(err)
 	}
