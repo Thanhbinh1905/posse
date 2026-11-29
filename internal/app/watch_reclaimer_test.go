@@ -102,6 +102,59 @@ func TestProjectReclaimerSchedulesEachProjectWhileSharingTheFileLock(t *testing.
 	}
 }
 
+func TestProjectRepositoryAvailabilityRejectsRepositoryRedirection(t *testing.T) {
+	fixture := newStartFixture(t)
+	ctx := context.Background()
+	db, err := store.Open(fixture.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	foreignRoot := filepath.Join(filepath.Dir(fixture.repo), "foreign-repo")
+	initRepo(t, foreignRoot)
+	registeredRoot := fixture.repo + "-registered"
+	if err := os.Rename(fixture.repo, registeredRoot); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(foreignRoot, fixture.repo); err != nil {
+		t.Fatal(err)
+	}
+	available, err := projectRepositoryAvailable(ctx, db, fixture.project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if available {
+		t.Fatal("Reclaimer accepted a foreign repository redirected through the registered Project path")
+	}
+}
+
+func TestProjectRepositoryAvailabilityRejectsForeignCommonDirectory(t *testing.T) {
+	fixture := newStartFixture(t)
+	ctx := context.Background()
+	db, err := store.Open(fixture.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	foreignRoot := filepath.Join(filepath.Dir(fixture.repo), "foreign-repo")
+	initRepo(t, foreignRoot)
+	gitDir := filepath.Join(fixture.repo, ".git")
+	backupGitDir := filepath.Join(fixture.repo, ".git-original")
+	if err := os.Rename(gitDir, backupGitDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(foreignRoot, ".git"), gitDir); err != nil {
+		t.Fatal(err)
+	}
+	available, err := projectRepositoryAvailable(ctx, db, fixture.project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if available {
+		t.Fatal("Reclaimer accepted a repository whose common directory belongs to another Project")
+	}
+}
+
 func TestProjectReclaimerDoesNotMarkUnavailableRepositoryAsCleaned(t *testing.T) {
 	fixture := newStartFixture(t)
 	ctx := context.Background()

@@ -223,14 +223,112 @@ func projectRepositoryAvailable(ctx context.Context, db *store.DB, project store
 		return false, nil
 	}
 	for _, root := range roots {
-		if _, err := gitOutput(ctx, root, "rev-parse", "--show-toplevel"); err != nil {
-			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-				return false, err
-			}
+		matches, err := registeredRepositoryIdentityMatches(ctx, root)
+		if err != nil {
+			return false, err
+		}
+		if !matches {
 			return false, nil
 		}
 	}
 	return true, nil
+}
+
+func registeredRepositoryIdentityMatches(ctx context.Context, root string) (bool, error) {
+	registeredRoot, err := filepath.Abs(root)
+	if err != nil {
+		return false, err
+	}
+	top, err := gitOutput(ctx, root, "rev-parse", "--show-toplevel")
+	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return false, err
+		}
+		return false, nil
+	}
+	if filepath.Clean(strings.TrimSpace(top)) != filepath.Clean(registeredRoot) {
+		return false, nil
+	}
+	expectedGitDir, expectedCommonDir, ok := registeredGitDirectories(root)
+	if !ok {
+		return false, nil
+	}
+	gitDir, err := gitOutput(ctx, root, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return false, err
+		}
+		return false, nil
+	}
+	commonDir, err := gitOutput(ctx, root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return false, err
+		}
+		return false, nil
+	}
+	actualGitDir, ok := canonicalExistingGitPath(strings.TrimSpace(gitDir))
+	if !ok || actualGitDir != expectedGitDir {
+		return false, nil
+	}
+	actualCommonDir, ok := canonicalExistingGitPath(strings.TrimSpace(commonDir))
+	return ok && actualCommonDir == expectedCommonDir, nil
+}
+
+func registeredGitDirectories(root string) (string, string, bool) {
+	gitEntry := filepath.Join(root, ".git")
+	info, err := os.Lstat(gitEntry)
+	if err != nil || info.Mode()&os.ModeSymlink != 0 {
+		return "", "", false
+	}
+	if info.IsDir() {
+		common, ok := canonicalExistingGitPath(gitEntry)
+		return common, common, ok
+	}
+	if !info.Mode().IsRegular() {
+		return "", "", false
+	}
+	contents, err := os.ReadFile(gitEntry)
+	if err != nil {
+		return "", "", false
+	}
+	line := strings.TrimSpace(string(contents))
+	gitDirValue, found := strings.CutPrefix(line, "gitdir:")
+	if !found || strings.TrimSpace(gitDirValue) == "" {
+		return "", "", false
+	}
+	gitDirPath := strings.TrimSpace(gitDirValue)
+	if !filepath.IsAbs(gitDirPath) {
+		gitDirPath = filepath.Join(root, gitDirPath)
+	}
+	gitDir, ok := canonicalExistingGitPath(gitDirPath)
+	if !ok {
+		return "", "", false
+	}
+	commonDirPath := gitDir
+	commondirFile := filepath.Join(gitDir, "commondir")
+	if contents, err := os.ReadFile(commondirFile); err == nil {
+		commonDirPath = strings.TrimSpace(string(contents))
+		if !filepath.IsAbs(commonDirPath) {
+			commonDirPath = filepath.Join(gitDir, commonDirPath)
+		}
+	} else if !os.IsNotExist(err) {
+		return "", "", false
+	}
+	commonDir, ok := canonicalExistingGitPath(commonDirPath)
+	return gitDir, commonDir, ok
+}
+
+func canonicalExistingGitPath(path string) (string, bool) {
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return "", false
+	}
+	resolved, err := filepath.EvalSymlinks(absolute)
+	if err != nil {
+		return "", false
+	}
+	return filepath.Clean(resolved), true
 }
 
 func (s *Service) reclaimTaskScratchWorktrees(ctx context.Context, db *store.DB, home string, project store.Project, task store.Task) error {
