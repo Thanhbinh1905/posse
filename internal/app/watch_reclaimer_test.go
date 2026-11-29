@@ -3,7 +3,9 @@ package app
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
@@ -62,6 +64,71 @@ func TestReclaimerRechecksTaskOwnershipUnderSandboxStateLock(t *testing.T) {
 	}
 	if _, err := os.Stat(worktree); err != nil {
 		t.Fatalf("Reclaimer removed a Task scratch worktree after the Task became live: %v", err)
+	}
+}
+
+func TestInitialProjectReclaimerPreservesLiveTaskProcessUsingOrphanScratch(t *testing.T) {
+	fixture := newStartFixture(t)
+	ctx := context.Background()
+	db, err := store.Open(fixture.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	liveTaskID, err := db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 1, Type: "change", Title: "Live Task", Branch: "posse/live", BaseRef: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Transition(ctx, liveTaskID, store.StateSpawning, store.StateWorking, "cli", "Worker started"); err != nil {
+		t.Fatal(err)
+	}
+	const taskMarker = "live-task-marker"
+	if _, err := db.ExecContext(ctx, `UPDATE tasks SET containment_marker=? WHERE id=?`, taskMarker, liveTaskID); err != nil {
+		t.Fatal(err)
+	}
+	orphanScratch := filepath.Join(fixture.home, "scratch", fixture.project.Name, "t2")
+	if err := os.MkdirAll(orphanScratch, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cache := filepath.Join(orphanScratch, "cache")
+	if err := os.WriteFile(cache, []byte("live Task cache"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ready := filepath.Join(filepath.Dir(fixture.repo), "child-ready")
+	child := exec.Command("sh", "-c", `exec 3<cache; printf ready > "$1"; exec sleep 600`, "live-task-child", ready)
+	child.Dir = orphanScratch
+	child.Env = append(os.Environ(), "POSSE_TASK_ID="+taskMarker)
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = child.Process.Kill()
+		_ = child.Wait()
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := os.Stat(ready); err != nil {
+		t.Fatalf("live Task child did not open its scratch cache: %v", err)
+	}
+
+	fixture.service.startProjectReclaimer(ctx, db, fixture.project, fixture.home)
+	if !fixture.service.waitForWatchMaintenance(5 * time.Second) {
+		t.Fatal("initial Project Reclaimer pass did not finish")
+	}
+	marker := filepath.Join(fixture.home, "projects", fixture.project.Name, "project-reclaimer.stamp")
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("initial Project Reclaimer pass did not stamp completion: %v", err)
+	}
+	if err := child.Process.Signal(syscall.Signal(0)); err != nil {
+		t.Fatalf("initial Reclaimer pass stopped a live Task child: %v", err)
+	}
+	if contents, err := os.ReadFile(cache); err != nil || string(contents) != "live Task cache" {
+		t.Fatalf("initial Reclaimer pass removed live Task data: %q %v", contents, err)
 	}
 }
 
