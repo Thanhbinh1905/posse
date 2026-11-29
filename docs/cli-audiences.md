@@ -127,13 +127,16 @@ The User-facing CLI is limited to commands the User invokes directly. The Lead a
 
 | Program | Interface | Reason to keep JSON in this PR |
 | --- | --- | --- |
-| `internal/setup/skills/posse-board/refresh.sh` and its browser page | Posse's full-dashboard JSON mode | The shell script writes JSON data consumed by JavaScript. Migrate this pair with the board contract. |
-| `internal/app/lead_pi_extension.ts` and `internal/app/lead_opencode_plugin.js` | Private Watch subprocess output | Each adapter parses handoff and receipt records to verify exact Notice IDs and stable delivery IDs. |
+| `internal/setup/skills/posse-board/refresh.sh` and its browser page | `posse _adapter dashboard` JSON output | The browser page consumes this machine-data endpoint. It is the only Posse CLI command that emits JSON for a machine consumer. |
 | `notify.command` | JSON on stdin | This is a configured integration contract, not Posse CLI output. |
 | `internal/app/greenhouse.go`, `internal/app/greenhouse_delivery.go`, and forge command adapters | JSON from `gh` and reviewer protocols | These are external program interfaces, not Posse CLI output. |
 | `internal/app/update.go` and `internal/app/setup.go` subprocesses | JSON from Posse self-exec and Herdr CLI | These are private machine-to-machine interfaces used for update preflight, setup and Herdr plugin inventory. |
 | Go CLI tests and E2E fixtures | JSON from commands | Existing tests stay compatible while output migrations move to the shared `axi.DecodeCLIOutput` decoder. |
 
-## Deferred migration
+## Agent relays
 
-The full migration must remove JSON and human-format overrides from every agent-only command, migrate the board and Watch adapters, move test parsing to one shared TOON decoder, and update every remaining command-output reference in skills, ADRs and documentation. The User will decide whether to make that change breaking.
+The Pi and OpenCode adapters invoke `posse watch` and forward its AXI output verbatim. The Lead acknowledges handled Notice IDs with `posse ack`; the adapters do not inspect Notice or receipt fields.
+
+## Remaining migration
+
+Agent-only commands still accept `--json` and `--format` for compatibility. Remove those overrides and migrate command tests to `axi.DecodeCLIOutput`.

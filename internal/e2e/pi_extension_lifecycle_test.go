@@ -8,19 +8,17 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"syscall"
 	"testing"
-	"time"
 
-	"github.com/thanhbinh1905/posse/internal/config"
+	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
-func TestPiExtensionSessionReplacementOwnsOneWatchGeneration(t *testing.T) {
-	root := newFixtureRoot(t, fixturePrefix("pi-"))
+func TestPiLeadRelaysAXIAndAckAcceptsHandoff(t *testing.T) {
+	root := newFixtureRoot(t, fixturePrefix("pi-axi-relay-"))
 	binDir := filepath.Join(root, "bin")
 	if err := os.MkdirAll(binDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -36,7 +34,6 @@ func TestPiExtensionSessionReplacementOwnsOneWatchGeneration(t *testing.T) {
 	env = setEnv(env, "POSSE_TEST_ROOT", root)
 	env = setEnv(env, "POSSE_E2E_POSSE_BIN", binary)
 	env = setEnv(env, "PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
-
 	if _, err := herdr.WriteIsolatedConfig(root); err != nil {
 		t.Fatal(err)
 	}
@@ -63,15 +60,11 @@ func TestPiExtensionSessionReplacementOwnsOneWatchGeneration(t *testing.T) {
 	if err := db.SetProjectLead(ctx, project.ID, workspace.Workspace.WorkspaceID, workspace.RootPane.PaneID, "posse:shop:lead"); err != nil {
 		t.Fatal(err)
 	}
+	noticeID, err := db.CreateNotice(ctx, store.Notice{ProjectID: project.ID, Kind: "task_done", Summary: "Worker finished"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	env = setEnv(env, "POSSE_E2E_PI_EXTENSION", filepath.Join(moduleRoot(t), "internal/app/lead_pi_extension.ts"))
-	env = setEnv(env, "POSSE_E2E_LIFECYCLE_STATE", filepath.Join(root, "lifecycle-state.json"))
-	if err := os.MkdirAll(filepath.Dir(config.ConfigPath(home, "shop")), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(config.ConfigPath(home, "shop"), []byte("[lowkey]\nlead = true\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
 	harnessEnv := setEnv(env, "HERDR_ENV", "1")
 	harnessEnv = setEnv(harnessEnv, "HERDR_PANE_ID", workspace.RootPane.PaneID)
 	harnessEnv = setEnv(harnessEnv, "HERDR_WORKSPACE_ID", workspace.Workspace.WorkspaceID)
@@ -80,174 +73,64 @@ func TestPiExtensionSessionReplacementOwnsOneWatchGeneration(t *testing.T) {
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	command.Dir = repo
 	command.Env = harnessEnv
-	var output strings.Builder
-	command.Stdout = &output
-	command.Stderr = &output
-	if err := command.Start(); err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan error, 1)
-	go func() { done <- command.Wait() }()
-
-	ready := filepath.Join(root, "lifecycle-state.json")
-	if !waitForCondition(20*time.Second, func() bool {
-		data, err := os.ReadFile(ready)
-		if err != nil {
-			return false
-		}
-		var state piLifecycleState
-		return json.Unmarshal(data, &state) == nil && state.Session == "fork-session" && state.Stage == "ready-first-notice" && state.ActiveWatches == 1
-	}) {
-		_ = syscall.Kill(-command.Process.Pid, syscall.SIGKILL)
-		<-done
-		data, _ := os.ReadFile(ready)
-		t.Fatalf("Pi harness did not signal readiness for the first Notice batch: state=%s output=%s", data, output.String())
-	}
-
-	routineID, err := db.CreateNotice(ctx, store.Notice{ProjectID: project.ID, Kind: "pr_opened", Summary: "safe routine Notice"})
+	output, err := command.CombinedOutput()
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("Pi Lead relay: %v\n%s", err, output)
 	}
-	actionableID, err := db.CreateNotice(ctx, store.Notice{ProjectID: project.ID, Kind: "task_done", Summary: "actionable Notice"})
+	var result struct {
+		Received string   `json:"received"`
+		AckExit  int      `json:"ackExit"`
+		Watch    []string `json:"watchArgs"`
+	}
+	if err := json.Unmarshal(output, &result); err != nil {
+		t.Fatalf("decode Pi harness result %q: %v", output, err)
+	}
+	if result.AckExit != 0 || !strings.HasPrefix(result.Received, "project: shop\nnotices") {
+		t.Fatalf("Pi did not receive AXI output and acknowledge it: %#v", result)
+	}
+	if len(result.Watch) == 0 || result.Watch[0] != "watch" || !hasArgPair(result.Watch, "--destination", "pi:pi-e2e-session") || strings.Contains(strings.Join(result.Watch, " "), "--json") {
+		t.Fatalf("Pi Watch arguments = %v", result.Watch)
+	}
+	if json.Valid([]byte(result.Received)) {
+		t.Fatalf("Pi received JSON instead of AXI output: %s", result.Received)
+	}
+	decoded, err := axi.DecodeCLIOutput(result.Received)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("decode relayed AXI output: %v\n%s", err, result.Received)
 	}
-	if !waitForCondition(20*time.Second, func() bool {
-		data, err := os.ReadFile(ready)
-		if err != nil {
-			return false
-		}
-		var state piLifecycleState
-		return json.Unmarshal(data, &state) == nil && state.Stage == "ready-send-failure" && state.ActiveWatches == 1
-	}) {
-		_ = syscall.Kill(-command.Process.Pid, syscall.SIGKILL)
-		<-done
-		data, _ := os.ReadFile(ready)
-		t.Fatalf("Pi extension did not re-arm after accepting the first batch: state=%s output=%s", data, output.String())
+	batch, ok := decoded.(map[string]any)
+	if !ok {
+		t.Fatalf("decoded Watch batch has type %T", decoded)
 	}
-	sendFailureID, err := db.CreateNotice(ctx, store.Notice{ProjectID: project.ID, Kind: "task_done", Summary: "recoverable send failure"})
-	if err != nil {
-		t.Fatal(err)
+	delivery, ok := batch["delivery"].(map[string]any)
+	if !ok {
+		t.Fatalf("Watch output has no delivery record: %#v", batch)
 	}
-	if !waitForCondition(20*time.Second, func() bool {
-		data, err := os.ReadFile(ready)
-		if err != nil {
-			return false
-		}
-		var state piLifecycleState
-		return json.Unmarshal(data, &state) == nil && state.Stage == "ready-replacement" && state.ActiveWatches == 1
-	}) {
-		_ = syscall.Kill(-command.Process.Pid, syscall.SIGKILL)
-		<-done
-		data, _ := os.ReadFile(ready)
-		t.Fatalf("Pi extension did not re-arm after the rejected send: state=%s output=%s", data, output.String())
+	deliveryID, _ := delivery["delivery_id"].(string)
+	if deliveryID == "" {
+		t.Fatalf("Watch output has no delivery id: %#v", delivery)
 	}
-	replacementID, err := db.CreateNotice(ctx, store.Notice{ProjectID: project.ID, Kind: "task_done", Summary: "accepted but not persisted before replacement"})
-	if err != nil {
-		t.Fatal(err)
+	receipt, err := db.NoticeDelivery(ctx, deliveryID)
+	if err != nil || receipt.State != "accepted" || len(receipt.NoticeIDs) != 1 || receipt.NoticeIDs[0] != noticeID {
+		t.Fatalf("acknowledged handoff receipt = %#v, %v", receipt, err)
 	}
-	if !waitForCondition(20*time.Second, func() bool {
-		data, _ := os.ReadFile(ready)
-		var state piLifecycleState
-		return json.Unmarshal(data, &state) == nil && state.Stage == "ready-fresh"
-	}) {
-		_ = syscall.Kill(-command.Process.Pid, syscall.SIGKILL)
-		<-done
-		t.Fatalf("replacement did not expose quarantine: %s", output.String())
-	}
-	var freshIDs []int64
-	for _, kind := range []string{"task_done", "merge_ready", "quota_exhausted"} {
-		id, err := db.CreateNotice(ctx, store.Notice{ProjectID: project.ID, Kind: kind, Summary: "fresh " + kind})
-		if err != nil {
-			t.Fatal(err)
-		}
-		freshIDs = append(freshIDs, id)
-	}
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatalf("Pi extension lifecycle adapter: %v output=%s", err, output.String())
-		}
-	case <-time.After(30 * time.Second):
-		_ = syscall.Kill(-command.Process.Pid, syscall.SIGKILL)
-		<-done
-		t.Fatalf("Pi extension did not settle and auto-rearm: %s", output.String())
+	notices, err := db.NoticesByIDs(ctx, project.ID, []int64{noticeID})
+	if err != nil || notices[0].AckedAt == 0 || notices[0].DeliveredAt == 0 {
+		t.Fatalf("acknowledged Notice state = %#v, %v", notices, err)
 	}
 
-	var result piLifecycleResult
-	if err := json.Unmarshal([]byte(strings.TrimSpace(output.String())), &result); err != nil {
-		t.Fatalf("decode Pi lifecycle result %q: %v", output.String(), err)
+	watch := exec.Command(binary, "watch", "--quiet-routine", "--handoff", "--destination", "pi:pi-e2e-session", "--timeout", "100")
+	watch.Dir, watch.Env = repo, harnessEnv
+	replayOutput, err := watch.CombinedOutput()
+	if err != nil {
+		t.Fatalf("watch after acknowledgment: %v\n%s", err, replayOutput)
 	}
-	for _, id := range freshIDs {
-		found := false
-		for _, received := range result.FreshNoticeIDs {
-			found = found || received == id
-		}
-		if !found {
-			t.Fatalf("fresh Notice %d missing from Pi custom message: %+v", id, result)
-		}
+	replay, err := axi.DecodeCLIOutput(string(replayOutput))
+	if err != nil {
+		t.Fatalf("decode post-ack Watch result: %v\n%s", err, replayOutput)
 	}
-	if result.MaxActiveWatches != 1 {
-		t.Fatalf("session replacements overlapped watch generations: maximum active=%d destinations=%v", result.MaxActiveWatches, result.Destinations)
+	replayResult, ok := replay.(map[string]any)
+	if !ok || replayResult["state"] != "timeout" || !strings.Contains(string(replayOutput), "state: timeout") {
+		t.Fatalf("accepted batch replayed after posse ack: %s", replayOutput)
 	}
-	if !reflect.DeepEqual(result.Reasons, []string{"reload", "new", "resume", "fork", "new", "quit"}) {
-		t.Fatalf("Pi session lifecycle reasons = %v", result.Reasons)
-	}
-	if !reflect.DeepEqual(result.DeliveredNoticeIDs, []int64{actionableID}) {
-		t.Fatalf("lowkey wake did not quietly acknowledge only the safe routine Notice: routine=%d actionable=%d result=%#v", routineID, actionableID, result)
-	}
-	routine, err := db.NoticesByIDs(ctx, project.ID, []int64{routineID})
-	if err != nil || routine[0].AckedAt == 0 || routine[0].DeliveredAt == 0 {
-		t.Fatalf("safe routine acknowledgment = %#v, %v", routine, err)
-	}
-	actionable, err := db.NoticesByIDs(ctx, project.ID, []int64{actionableID})
-	if err != nil || actionable[0].DeliveredAt == 0 {
-		t.Fatalf("actionable batch was not accepted after session lifecycle: %#v, %v", actionable, err)
-	}
-	if result.AutoRearmedWatches < 1 {
-		t.Fatalf("Pi extension did not auto-rearm after the ordinary Notice wake: %#v", result)
-	}
-	if !reflect.DeepEqual(result.SendFailureNoticeIDs, []int64{sendFailureID}) || result.SendFailureAttempts != 2 || !result.SendFailureKeptStableID {
-		t.Fatalf("known send failure did not retry the same batch by ID: notice=%d result=%#v", sendFailureID, result)
-	}
-	if result.FailedWatchAttempts != 5 || result.HealthEpisodes != 1 {
-		t.Fatalf("watch spawn failure retries/health episode = %d/%d, want 5/1", result.FailedWatchAttempts, result.HealthEpisodes)
-	}
-	if !reflect.DeepEqual(result.ReplacementNoticeIDs, []int64{replacementID}) || !reflect.DeepEqual(result.ReplacementUncertaintyIDs, []int64{replacementID}) || !result.ReplacementPendingRetained || result.ReplacementDeliveryID == "" || result.ReplacementBatchID == "" || !strings.Contains(result.ReplacementUncertaintyContent, "Notice count: 1") || strings.Contains(result.ReplacementUncertaintyContent, "Notice IDs") {
-		t.Fatalf("accepted-but-unconsumed replacement lost recoverable IDs: notice=%d result=%#v", replacementID, result)
-	}
-	replacementReceipt, err := db.NoticeDelivery(ctx, result.ReplacementDeliveryID)
-	if err != nil || replacementReceipt.State != "uncertain" || !reflect.DeepEqual(replacementReceipt.NoticeIDs, []int64{replacementID}) || replacementReceipt.BatchID != result.ReplacementBatchID {
-		t.Fatalf("replacement delivery receipt = %#v, %v", replacementReceipt, err)
-	}
-	secondActionable, err := db.NoticesByIDs(ctx, project.ID, []int64{sendFailureID})
-	if err != nil || secondActionable[0].DeliveredAt == 0 {
-		t.Fatalf("retried send batch was not accepted: %#v, %v", secondActionable, err)
-	}
-}
-
-type piLifecycleState struct {
-	Session       string `json:"session"`
-	ActiveWatches int    `json:"activeWatches"`
-	Stage         string `json:"stage"`
-}
-
-type piLifecycleResult struct {
-	FreshNoticeIDs                []int64  `json:"freshNoticeIDs"`
-	Reasons                       []string `json:"reasons"`
-	Destinations                  []string `json:"destinations"`
-	MaxActiveWatches              int      `json:"maxActiveWatches"`
-	AutoRearmedWatches            int      `json:"autoRearmedWatches"`
-	DeliveredNoticeIDs            []int64  `json:"deliveredNoticeIDs"`
-	SendFailureNoticeIDs          []int64  `json:"sendFailureNoticeIDs"`
-	SendFailureAttempts           int      `json:"sendFailureAttempts"`
-	SendFailureKeptStableID       bool     `json:"sendFailureKeptStableID"`
-	ReplacementNoticeIDs          []int64  `json:"replacementNoticeIDs"`
-	ReplacementDeliveryID         string   `json:"replacementDeliveryID"`
-	ReplacementBatchID            string   `json:"replacementBatchID"`
-	ReplacementPendingRetained    bool     `json:"replacementPendingRetained"`
-	ReplacementUncertaintyIDs     []int64  `json:"replacementUncertaintyIDs"`
-	ReplacementUncertaintyContent string   `json:"replacementUncertaintyContent"`
-	FailedWatchAttempts           int      `json:"failedWatchAttempts"`
-	HealthEpisodes                int      `json:"healthEpisodes"`
 }

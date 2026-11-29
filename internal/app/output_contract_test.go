@@ -163,6 +163,28 @@ func TestTaskOutputContract(t *testing.T) {
 	}
 }
 
+func TestAdapterRetainsOnlyDashboardMachineEndpoint(t *testing.T) {
+	cli := testService(t.TempDir(), nil).CLI()
+	var adapter *axi.Command
+	for _, command := range cli.Root.Subcommands {
+		if command.Name == "_adapter" {
+			adapter = command
+			break
+		}
+	}
+	if adapter == nil || len(adapter.Subcommands) != 1 || adapter.Subcommands[0].Name != "dashboard" {
+		t.Fatalf("adapter command = %#v, want dashboard only", adapter)
+	}
+	var output bytes.Buffer
+	cli.Out, cli.ErrOut = &output, &output
+	for _, args := range [][]string{{"_adapter", "watch"}, {"_adapter", "research", "start"}} {
+		output.Reset()
+		if code := cli.Run(args); code == 0 {
+			t.Fatalf("removed adapter command %v still runs: %q", args, output.String())
+		}
+	}
+}
+
 // All registered command paths share the formatter, including nested commands.
 // Real dashboard, list and show outputs are covered above.
 func TestEveryCommandUsesSharedOutputFormat(t *testing.T) {

@@ -64,20 +64,17 @@ function installLowkeyLayout() {
 	return state;
 }
 
-function runPosseAdapter(args) {
+function runPosseCommand(args) {
 	return new Promise((resolve, reject) => {
-		const command = spawn(posse, ["_adapter", ...args], { stdio: ["ignore", "pipe", "pipe"] });
+		const command = spawn(posse, args, { stdio: ["ignore", "pipe", "pipe"] });
 		let stdout = "";
 		let stderr = "";
 		command.stdout.on("data", (chunk) => { stdout += chunk; });
 		command.stderr.on("data", (chunk) => { stderr += chunk; });
 		command.on("error", reject);
 		command.on("close", (code) => {
-			let parsed;
-			try { parsed = JSON.parse(stdout || stderr); } catch {}
-			if (code !== 0) return reject(new Error(parsed?.error?.message || stderr.trim() || `posse ${args[0]} exited ${code}`));
-			if (!parsed) return reject(new Error(`posse ${args.join(" ")} returned no JSON`));
-			resolve(parsed);
+			if (code !== 0) return reject(new Error(stderr.trim() || stdout.trim() || `posse ${args[0]} exited ${code}`));
+			resolve(stdout);
 		});
 	});
 }
@@ -90,7 +87,7 @@ function runPosseAdapter(args) {
 const researchKey = Symbol.for("posse:pi-research:v1");
 function registerResearch(pi) {
 	if (typeof pi.registerTool !== "function") return async () => {};
-	const research = globalThis[researchKey] ??= { owned: new Map() };
+	const research = globalThis[researchKey] ??= { owned: new Set() };
 	const schema = typeof Type === "object" && Type ? Type.Object({
 		task: Type.String({ description: "Self-contained research question for the child" }),
 		scope: Type.String({ description: "Absolute directory the child may read: the Project root or a Task Sandbox" }),
@@ -100,7 +97,7 @@ function registerResearch(pi) {
 		required: ["task", "scope"],
 		properties: { task: { type: "string" }, scope: { type: "string" }, model: { type: "string" } },
 	};
-	const cancel = (id) => runPosseAdapter(["research", "cancel", id]).catch(() => {});
+	const cancel = (key) => runPosseCommand(["research", "cancel", "--harness", "pi", `--key=${key}`]).catch(() => {});
 	pi.registerTool({
 		name: "posse_research",
 		label: "Posse research",
@@ -113,17 +110,15 @@ function registerResearch(pi) {
 			// The name=value form keeps a task that begins with "--" a value.
 			const args = ["research", "start", "--harness", "pi", `--scope=${params.scope}`, `--prompt=${params.task}`, `--key=${key}`];
 			if (params.model) args.push(`--model=${params.model}`);
-			const started = await runPosseAdapter(args);
-			const id = started.research.id;
-			research.owned.set(key, id);
-			const abort = () => { void cancel(id); };
+			args.push("--wait");
+			research.owned.add(key);
+			const abort = () => { void cancel(key); };
 			if (signal?.aborted) abort();
 			signal?.addEventListener?.("abort", abort, { once: true });
 			try {
-				const settled = await runPosseAdapter(["research", "wait", id]);
-				const attempt = settled.research;
-				if (attempt.state !== "completed") throw new Error(`Posse research ${id} ${attempt.state}: ${attempt.note || "no result"}`);
-				return { content: [{ type: "text", text: attempt.result_text ?? "" }], details: { attempt: id, state: attempt.state, usage: attempt.usage, result: attempt.result } };
+				const output = await runPosseCommand(args);
+				if (signal?.aborted) throw new Error(output.trim());
+				return { content: [{ type: "text", text: output }] };
 			} finally {
 				signal?.removeEventListener?.("abort", abort);
 				research.owned.delete(key);
@@ -131,7 +126,7 @@ function registerResearch(pi) {
 		},
 	});
 	return async () => {
-		const owned = [...research.owned.values()];
+		const owned = [...research.owned];
 		research.owned.clear();
 		await Promise.all(owned.map(cancel));
 	};
@@ -154,14 +149,11 @@ export default function (pi) {
 		generation: 0,
 		running: false,
 		blocked: false,
-		continueFresh: false,
 		child: undefined,
 		timer: undefined,
 		backoffMs: 1_000,
 		failures: 0,
 		healthNotified: false,
-		pendingAcceptance: new Map(),
-		sessionManager: undefined,
 		destination: undefined,
 		kick: undefined,
 	};
@@ -169,7 +161,6 @@ export default function (pi) {
 	runtime.owner = owner;
 	runtime.generation++;
 	runtime.running = false;
-	runtime.sessionManager = undefined;
 	runtime.destination = undefined;
 	runtime.kick = undefined;
 	clearTimeout(runtime.timer);
@@ -268,12 +259,8 @@ export default function (pi) {
 	});
 	// Only custom messages sent by this extension have this type and trusted
 	// origin details. A User typing the same header cannot impersonate one.
-	pi.registerMessageRenderer("posse-notices", (message, { outputPad }, theme) => {
-		const [header, quotedBody] = message.content.split("\nbody: ", 2);
-		let body = quotedBody;
-		try { body = JSON.parse(quotedBody); } catch {}
-		return new Text(theme.fg("accent", header) + "\n" + String(body).split("\n").map((line) => "│ " + line).join("\n"), outputPad, 0);
-	});
+	pi.registerMessageRenderer("posse-notices", (message, { outputPad }, theme) =>
+		new Text(theme.fg("accent", message.content.split("\n").join("\n│ ")), outputPad, 0));
 	const notifyFailure = () => {
 		if (runtime.healthNotified) return;
 		runtime.healthNotified = true;
@@ -287,52 +274,6 @@ export default function (pi) {
 			}, { triggerTurn: true, deliverAs: "followUp" });
 		} catch {
 			ui?.notify("Notice delivery paused. Inspect open Notices with posse, repair delivery, then /posse-notices retry.", "warning");
-		}
-	};
-
-	const notifyUncertainty = (warning, delivery, canContinue = false) => {
-		runtime.blocked = !canContinue;
-		if (canContinue) {
-			runtime.continueFresh = true;
-			runtime.pendingAcceptance.delete(delivery?.delivery_id);
-			schedule(0, runtime.generation);
-		}
-		ui?.setStatus?.("posse-notices", canContinue ? "Notices: old batch held; fresh delivery active" : "Notices paused: /posse-notices retry");
-		try {
-			if (runtime.sessionManager?.getEntries?.().some((entry) => entry.type === "custom_message" &&
-				entry.customType === "posse-notices" && entry.details?.type === "delivery-uncertain" &&
-				entry.details?.delivery_id === delivery?.delivery_id)) return;
-		} catch {}
-		warning += canContinue ? " The old batch remains held; fresh Notices continue." : " Automatic delivery is paused. After restoring session inspection, run /posse-notices retry; this does not resolve held receipts.";
-		const content = `[posse | Posse -> Lead project | delivery-uncertain]\nbody: ${JSON.stringify(warning)}`;
-		const details = { origin: "posse", from: "Posse", to: "Lead", task: "project", type: "delivery-uncertain" };
-		if (delivery?.delivery_id) details.delivery_id = delivery.delivery_id;
-		if (delivery?.batch_id) details.batch_id = delivery.batch_id;
-		if (Array.isArray(delivery?.notice_ids)) details.ids = delivery.notice_ids;
-		try {
-			pi.sendMessage({
-				customType: "posse-notices",
-				content,
-				display: true,
-				details,
-			}, { triggerTurn: true, deliverAs: "followUp" });
-		} catch {
-			ui?.notify(warning, "warning");
-		}
-	};
-
-	const sessionHasReceipt = (delivery) => {
-		if (typeof runtime.sessionManager?.getEntries !== "function") return undefined;
-		try {
-			return runtime.sessionManager.getEntries().some((entry) =>
-				entry.type === "custom_message" && entry.customType === "posse-notices" &&
-				entry.details?.origin === "posse" && entry.details?.type === "notice" &&
-				Array.isArray(entry.details.ids) && Array.isArray(delivery.notice_ids) &&
-				entry.details.ids.length === delivery.notice_ids.length &&
-				entry.details.ids.every((id, index) => id === delivery.notice_ids[index]) &&
-				(entry.details?.delivery_id === delivery.delivery_id || entry.details?.batch_id === delivery.batch_id));
-		} catch {
-			return undefined;
 		}
 	};
 
@@ -392,170 +333,26 @@ export default function (pi) {
 		return record;
 	};
 
-	const settleReceipt = (delivery, outcome, generation) => new Promise((resolve) => {
-		if (!isCurrent(generation)) {
-			resolve(false);
-			return;
-		}
-		const args = ["_adapter", "watch", "--receipt", delivery.delivery_id,
-			"--receipt-outcome", outcome];
-		if (delivery.owner_token) args.push("--receipt-token", delivery.owner_token);
-		const record = startChild(args, ["ignore", "ignore", "ignore"], generation, (code) => resolve(code === 0));
-		if (!record) resolve(false);
-	});
-
-	const reconcilePendingAcceptance = async (generation) => {
-		if (!isCurrent(generation) || agentRunActive || runtime.child) return;
-		const currentDeliveries = [...runtime.pendingAcceptance].filter(([, pending]) => pending.destination === runtime.destination);
-		for (const [deliveryID, pending] of currentDeliveries) {
-			if (!isCurrent(generation)) return;
-			const { delivery } = pending;
-			const persisted = sessionHasReceipt(delivery);
-			if (persisted === true) {
-				if (!await settleReceipt(delivery, "accepted", generation)) {
-					retry(generation);
-					return;
-				}
-				if (!isCurrent(generation)) return;
-				runtime.pendingAcceptance.delete(deliveryID);
-				resetHealth();
-				continue;
-			}
-			const recorded = await settleReceipt(delivery, "uncertain", generation);
-			if (!isCurrent(generation)) return;
-			if (!recorded) {
-				retry(generation);
-				return;
-			}
-			const count = delivery.notice_ids?.length ?? 0;
-			const warning = persisted === undefined
-				? `Pi could not inspect the session receipt. Notice count: ${count}. Inspect the Lead session before retrying receipt ${delivery.delivery_id}.`
-				: `Pi did not persist the queued Notice batch before its run settled. Notice count: ${count}. Inspect the Lead session before retrying receipt ${delivery.delivery_id}.`;
-			notifyUncertainty(warning, delivery, persisted !== undefined);
-			return;
-		}
-		schedule(0, generation);
-	};
-
 	const watch = (generation) => {
 		if (!isCurrent(generation) || runtime.blocked || runtime.child || !runtime.destination) return;
 		let output = "";
-		const watchRevision = choiceRevision;
-		const destination = runtime.destination;
-		const args = ["_adapter", "watch", "--quiet-routine", "--handoff", "--destination", destination];
-		if (runtime.continueFresh) args.push("--continue-fresh");
-		const record = startChild(args, ["ignore", "pipe", "ignore"], generation, async (code) => {
+		const args = ["watch", "--quiet-routine", "--handoff", "--destination", runtime.destination];
+		const record = startChild(args, ["ignore", "pipe", "ignore"], generation, (code) => {
 			if (!isCurrent(generation)) return;
-			if (code !== 0) {
+			if (code !== 0 || output.trim() === "") {
 				retry(generation);
 				return;
 			}
-			let result;
-			try {
-				result = JSON.parse(output);
-			} catch {
-				// The printed receipt remains durable, so a later query can recover it.
-				retry(generation);
-				return;
-			}
-			const lowkey = result.lowkey;
-			if (typeof lowkey === "boolean" && watchRevision === choiceRevision) {
-				choiceRevision++;
-				applyLowkey(lowkey);
-			}
-			// Another Watch owns this destination; back off instead of re-arming at once.
-			if (result.state === "already_active") {
-				retry(generation);
-				return;
-			}
-			if (result.state === "uncertain") {
-				const delivery = result.delivery;
-				if (delivery?.delivery_id && sessionHasReceipt(delivery) === true) {
-					if (await settleReceipt(delivery, "accepted", generation)) {
-						if (!isCurrent(generation)) return;
-						runtime.pendingAcceptance.delete(delivery.delivery_id);
-						resetHealth();
-						schedule(0, generation);
-					} else {
-						retry(generation);
-					}
-					return;
-				}
-				const warning = result.warning ?? "A Notice delivery has an ambiguous receipt. Inspect the Lead session before retrying the receipt.";
-				notifyUncertainty(warning, delivery, sessionHasReceipt(delivery) !== undefined);
-				return;
-			}
-			const notices = result.notices ?? [];
-			if (notices.length === 0) {
-				resetHealth();
-				schedule(0, generation);
-				return;
-			}
-			const delivery = result.delivery;
-			if (!delivery?.delivery_id || !delivery?.batch_id || !delivery?.owner_token ||
-				!notices.every((notice) => Number.isSafeInteger(notice.id) && notice.id > 0)) {
-				retry(generation);
-				return;
-			}
-			const previouslyAccepted = sessionHasReceipt(delivery);
-			if (previouslyAccepted === undefined) {
-				const recorded = await settleReceipt(delivery, "uncertain", generation);
-				if (!isCurrent(generation)) return;
-				if (!recorded) retry(generation);
-				notifyUncertainty(`Pi could not inspect the session receipt. Notice count: ${delivery.notice_ids?.length ?? 0}. Inspect the Lead session before retrying receipt ${delivery.delivery_id}.`, delivery);
-				return;
-			}
-			if (previouslyAccepted) {
-				if (await settleReceipt(delivery, "accepted", generation)) {
-					if (!isCurrent(generation)) return;
-					runtime.pendingAcceptance.delete(delivery.delivery_id);
-					resetHealth();
-					schedule(0, generation);
-				} else {
-					retry(generation);
-				}
-				return;
-			}
-			const wake = result.wake;
-			const ids = notices.map((notice) => notice.id);
-			if (typeof wake !== "string" || !wake.startsWith("[posse | Posse -> Lead ")) {
-				await settleReceipt(delivery, "rejected", generation);
-				if (isCurrent(generation)) retry(generation);
-				return;
-			}
-			const tasks = [...new Set(notices.map((notice) => /^t[1-9][0-9]*$/.test(notice.task) ? notice.task : "project"))];
-			runtime.pendingAcceptance.set(delivery.delivery_id, { delivery, destination, generation });
 			try {
 				pi.sendMessage({
 					customType: "posse-notices",
-					content: wake,
-					display: lowkey !== true,
-					details: { origin: "posse", from: "Posse", to: "Lead", tasks, type: "notice", ids, notices, delivery_id: delivery.delivery_id, batch_id: delivery.batch_id },
+					content: output,
+					display: !lowkeyActive,
 				}, { triggerTurn: true, deliverAs: "followUp" });
+				resetHealth();
 			} catch {
-				if (!isCurrent(generation)) return;
-				const foundAfterFailure = sessionHasReceipt(delivery);
-				if (foundAfterFailure === true) {
-					if (await settleReceipt(delivery, "accepted", generation)) {
-						if (!isCurrent(generation)) return;
-						runtime.pendingAcceptance.delete(delivery.delivery_id);
-						resetHealth();
-						schedule(0, generation);
-					} else retry(generation);
-				} else if (foundAfterFailure === false) {
-					const rejected = await settleReceipt(delivery, "rejected", generation);
-					if (!isCurrent(generation)) return;
-					if (rejected) runtime.pendingAcceptance.delete(delivery.delivery_id);
-					retry(generation);
-				} else if (await settleReceipt(delivery, "uncertain", generation)) {
-					if (!isCurrent(generation)) return;
-					notifyUncertainty(`Pi could not verify delivery. Notice count: ${delivery.notice_ids.length}. Inspect the Lead session before retrying receipt ${delivery.delivery_id}.`, delivery);
-				} else retry(generation);
-				return;
+				retry(generation);
 			}
-			if (!isCurrent(generation)) return;
-			// A busy-session follow-up is accepted only after its stable ID is persisted.
-			if (sessionHasReceipt(delivery) === true) void reconcilePendingAcceptance(generation);
 		});
 		if (!record) retry(generation);
 		else record.process.stdout?.on("data", (chunk) => { output += chunk; });
@@ -568,8 +365,7 @@ export default function (pi) {
 				runtime.blocked = false;
 				resetHealth();
 				ctx.ui.setStatus?.("posse-notices", undefined);
-				if (runtime.pendingAcceptance.size) await reconcilePendingAcceptance(runtime.generation);
-				else schedule(0, runtime.generation);
+				schedule(0, runtime.generation);
 			} else ctx.ui.notify(runtime.blocked ? "Notice delivery paused. Repair the delivery or session inspection failure, then /posse-notices retry. Held receipts require confirmed outcomes." : "Notice receiver active. Uncertain batches stay held; new Notices remain eligible.", "info");
 		},
 	});
@@ -588,21 +384,13 @@ export default function (pi) {
 		agentRunActive = false;
 		ui = ctx.ui;
 		applySlabPresentation(true);
-		if (runtime.pendingAcceptance.size > 0) {
-			const timer = setTimeout(() => {
-				if (!isCurrent(generation) || agentRunActive || typeof ctx.isIdle === "function" && !ctx.isIdle()) return;
-				void reconcilePendingAcceptance(generation);
-			}, 0);
-			timer.unref?.();
-		}
+		if (typeof ctx.isIdle !== "function" || ctx.isIdle()) schedule(0, generation);
 	});
 
 	pi.on("session_start", async (event, ctx) => {
 		const generation = ++runtime.generation;
-		runtime.sessionManager = ctx.sessionManager;
 		runtime.destination = `pi:${ctx.sessionManager.getSessionId()}`;
 		runtime.blocked = false;
-		runtime.continueFresh = false;
 		runtime.running = true;
 		runtime.failures = 0;
 		runtime.backoffMs = 1_000;
@@ -624,7 +412,6 @@ export default function (pi) {
 		agentRunActive = false;
 		applySlabPresentation(true);
 		ui = undefined;
-		runtime.sessionManager = undefined;
 		runtime.destination = undefined;
 		clearTimeout(runtime.timer);
 		runtime.timer = undefined;
