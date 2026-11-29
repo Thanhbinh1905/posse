@@ -964,8 +964,8 @@ func TestPRReleaseKeepsRefreshIntentUntilConflictRequeueSucceeds(t *testing.T) {
 		t.Fatalf("releaseExecutor error = %v, want simulated PR refresh failure", err)
 	}
 	var policyOutcome string
-	if err := fixture.db.QueryRowContext(ctx, `SELECT outcome FROM delivery_operations WHERE id=?`, policy.ID).Scan(&policyOutcome); err != nil || policyOutcome != "succeeded" {
-		t.Fatalf("executor policy after post-release refresh failure = %q, err=%v", policyOutcome, err)
+	if err := fixture.db.QueryRowContext(ctx, `SELECT outcome FROM delivery_operations WHERE id=?`, policy.ID).Scan(&policyOutcome); err != nil || policyOutcome != "pending" {
+		t.Fatalf("executor policy after post-release refresh failure = %q, err=%v; want pending", policyOutcome, err)
 	}
 	intent, err := fixture.db.IntentByTask(ctx, fixture.task.ID)
 	if err != nil || intent.Command != "pr-release" {
