@@ -308,7 +308,7 @@ func (s *Service) applyDecision(out *axi.Context, args []string) error {
 		}
 		actual := ""
 		if project.IsWorkspace() {
-			members, err := greenhouseWorkspacePendingHeads(out.Context, db, home, project, task)
+			members, err := greenhouseWorkspacePendingHeads(out.Context, db, project, task)
 			if err != nil {
 				return err
 			}

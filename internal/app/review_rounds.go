@@ -127,7 +127,7 @@ func (s *Service) startReviewRound(ctx *axi.Context, db *store.DB, home string, 
 	if taskUsesGreenhouseReviewProvider(change, cfg, "") {
 		var targets []store.ReviewTarget
 		if project.IsWorkspace() {
-			heads, err := greenhouseWorkspacePendingHeads(ctx.Context, db, home, project, change)
+			heads, err := greenhouseWorkspacePendingHeads(ctx.Context, db, project, change)
 			if err != nil {
 				return err
 			}
@@ -135,11 +135,7 @@ func (s *Service) startReviewRound(ctx *axi.Context, db *store.DB, home string, 
 				targets = append(targets, store.ReviewTarget{Repository: member.Repository, Commit: member.Head})
 			}
 		} else {
-			lockDir, err := taskRecordDirectory(home, project, change)
-			if err != nil {
-				return err
-			}
-			head, err := lockedTaskBranchAuthorHead(ctx.Context, project.Root, change.Branch, lockDir)
+			head, err := lockedTaskBranchAuthorHead(ctx.Context, db, project.Root, change.Branch)
 			if err != nil {
 				return err
 			}

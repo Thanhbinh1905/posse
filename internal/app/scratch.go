@@ -12,25 +12,6 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
-func taskRecordDirectory(home string, project store.Project, task store.Task) (string, error) {
-	if project.Name == "" || project.Name == "." || project.Name == ".." || filepath.Base(project.Name) != project.Name || strings.ContainsAny(project.Name, `/\\`) {
-		return "", fmt.Errorf("unsafe Project name %q for Task directory", project.Name)
-	}
-	if task.Seq < 1 {
-		return "", fmt.Errorf("invalid Task sequence %d for Task directory", task.Seq)
-	}
-	root, err := filepath.Abs(home)
-	if err != nil {
-		return "", err
-	}
-	if resolved, err := filepath.EvalSymlinks(root); err == nil {
-		root = resolved
-	} else if !os.IsNotExist(err) {
-		return "", err
-	}
-	return filepath.Join(root, "projects", project.Name, "tasks", taskIDString(task.Seq)), nil
-}
-
 func taskScratchPath(home string, project store.Project, task store.Task) (string, error) {
 	if project.Name == "" || project.Name == "." || project.Name == ".." || filepath.Base(project.Name) != project.Name || strings.ContainsAny(project.Name, `/\\`) {
 		return "", fmt.Errorf("unsafe Project name %q for Task scratch", project.Name)

@@ -591,8 +591,7 @@ func TestRelaunchAfterReleaseRefusesWhenTheHeadClaimOrStoppedWriterCannotBeVerif
 				}
 				gitTest(t, fixture.repo, "update-ref", "refs/heads/"+fixture.task.Branch, advancedHead)
 			case "claim-lock":
-				lockDir := filepath.Join(fixture.home, "projects", fixture.project.Name, "tasks", taskIDString(fixture.task.Seq))
-				lock, err := acquireTaskBranchAuthorLock(context.Background(), fixture.worktree, fixture.task.Branch, lockDir)
+				lock, err := acquireTaskBranchAuthorLock(context.Background(), fixture.db, fixture.worktree, fixture.task.Branch)
 				if err != nil {
 					t.Fatal(err)
 				}

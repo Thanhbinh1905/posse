@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strconv"
 
 	"github.com/thanhbinh1905/posse/internal/store"
@@ -37,7 +36,7 @@ func requireReleasedTaskBranchHead(ctx context.Context, db *store.DB, task store
 	return nil
 }
 
-func claimTaskBranchAuthor(ctx context.Context, db *store.DB, home string, task store.Task, attempt int, previousWriterStopped bool) (int64, error) {
+func claimTaskBranchAuthor(ctx context.Context, db *store.DB, task store.Task, attempt int, previousWriterStopped bool) (int64, error) {
 	project, err := db.ProjectByID(ctx, task.ProjectID)
 	if err != nil {
 		return 0, err
@@ -48,11 +47,7 @@ func claimTaskBranchAuthor(ctx context.Context, db *store.DB, home string, task 
 	if task.WorktreePath == "" || task.Branch == "" {
 		return 0, fmt.Errorf("task has no author branch checkout")
 	}
-	lockDir, err := taskRecordDirectory(home, project, task)
-	if err != nil {
-		return 0, err
-	}
-	lock, err := acquireTaskBranchAuthorLock(ctx, task.WorktreePath, task.Branch, lockDir)
+	lock, err := acquireTaskBranchAuthorLock(ctx, db, task.WorktreePath, task.Branch)
 	if err != nil {
 		return 0, err
 	}
@@ -124,24 +119,20 @@ func claimTaskBranchAuthor(ctx context.Context, db *store.DB, home string, task 
 	return claim.Generation, nil
 }
 
-func acquireTaskBranchAuthorLock(ctx context.Context, worktree, branch, taskDir string) (*os.File, error) {
-	if taskDir == "" {
-		return nil, fmt.Errorf("resolve branch author lock directory: Task directory is empty")
+func acquireTaskBranchAuthorLock(ctx context.Context, db *store.DB, worktree, branch string) (*os.File, error) {
+	if db == nil || db.Path == "" {
+		return nil, fmt.Errorf("resolve branch author lock file: Posse database path is empty")
 	}
-	if err := os.MkdirAll(taskDir, 0700); err != nil {
-		return nil, fmt.Errorf("create branch author lock directory: %w", err)
+	commonDir, err := repositoryCommonDir(ctx, worktree)
+	if err != nil {
+		return nil, fmt.Errorf("resolve branch author lock scope: %w", err)
 	}
-	path := filepath.Join(taskDir, branchAuthorLockFilename(branch))
-	return acquireFileLockWithin(ctx, path, fileLockWaitBudget)
+	scope := sha256.Sum256([]byte(commonDir + "\x00" + branch))
+	return acquireBranchAuthorFileLock(ctx, db.Path+"-wal", commonDir, scope)
 }
 
-func branchAuthorLockFilename(branch string) string {
-	scope := sha256.Sum256([]byte(branch))
-	return fmt.Sprintf("branch-author-%x.lock", scope[:12])
-}
-
-func lockedTaskBranchAuthorHead(ctx context.Context, worktree, branch, taskDir string) (head string, err error) {
-	lock, err := acquireTaskBranchAuthorLock(ctx, worktree, branch, taskDir)
+func lockedTaskBranchAuthorHead(ctx context.Context, db *store.DB, worktree, branch string) (head string, err error) {
+	lock, err := acquireTaskBranchAuthorLock(ctx, db, worktree, branch)
 	if err != nil {
 		return "", err
 	}

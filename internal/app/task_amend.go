@@ -45,11 +45,7 @@ func (s *Service) taskAmend(out *axi.Context, args []string) error {
 	if task.WorktreePath == "" || task.Branch == "" {
 		return axi.Failure("scope_amendment_refused", "Task has no Sandbox branch", false)
 	}
-	lockDir, err := taskRecordDirectory(home, project, task)
-	if err != nil {
-		return err
-	}
-	authorLock, err := acquireTaskBranchAuthorLock(ctx, task.WorktreePath, task.Branch, lockDir)
+	authorLock, err := acquireTaskBranchAuthorLock(ctx, db, task.WorktreePath, task.Branch)
 	if err != nil {
 		return err
 	}
