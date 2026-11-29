@@ -75,7 +75,7 @@ func piRenderedErrors(output string) []piRenderedError {
 			continue
 		}
 		i := piErrorStart(lines, helpAt)
-		if i < 0 || piErrorInsideToolOutput(lines, i) {
+		if i < 0 || piErrorInsideToolOutput(lines, i, helpAt) {
 			continue
 		}
 		errorLine := strings.TrimSpace(strings.Join(strings.Fields(strings.Join(lines[i:helpAt], " ")), " "))
@@ -103,7 +103,7 @@ func piRenderedErrors(output string) []piRenderedError {
 	}
 	for i := len(lines) - 1; i >= 0; i-- {
 		line := strings.TrimSpace(lines[i])
-		if !piRetryErrorHead.MatchString(line) || piErrorInsideToolOutput(lines, i) {
+		if !piRetryErrorHead.MatchString(line) || piErrorInsideToolOutput(lines, i, -1) {
 			continue
 		}
 		end := i + 1
@@ -146,7 +146,7 @@ func piErrorStart(lines []string, helpAt int) int {
 // midway through an earlier panel, making its closing rule appear unmatched.
 // A rule directly before the candidate closes that truncated panel; tool text
 // after an opening rule keeps the candidate inside the panel.
-func piErrorInsideToolOutput(lines []string, errorLine int) bool {
+func piErrorInsideToolOutput(lines []string, errorLine, helpLine int) bool {
 	insideToolOutput := false
 	lastBorder := -1
 	for i, line := range lines[:errorLine] {
@@ -166,7 +166,11 @@ func piErrorInsideToolOutput(lines []string, errorLine int) bool {
 	// A border immediately after the error help line closes this panel. A
 	// border after a blank footer gap may instead close an earlier panel in
 	// a truncated pane tail.
-	return errorLine+2 < len(lines) && piTerminalBorder(strings.TrimSpace(lines[errorLine+2]))
+	closingCheck, closingOffset := errorLine, 2
+	if helpLine >= 0 {
+		closingCheck, closingOffset = helpLine, 1
+	}
+	return closingCheck+closingOffset < len(lines) && piTerminalBorder(strings.TrimSpace(lines[closingCheck+closingOffset]))
 }
 
 func piHasFooter(lines []string) bool {
