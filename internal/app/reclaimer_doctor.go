@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/config"
@@ -36,6 +37,7 @@ func (s *Service) doctorReclaimerPlan(ctx context.Context) ([]map[string]any, er
 		clean = workspaceSandboxClean
 	}
 	items := []pruneItem{}
+	prunableSandboxPaths := map[string]bool{}
 	managed := make([]store.Sandbox, 0, len(sandboxes))
 	for _, sandbox := range sandboxes {
 		if safeManagedSandboxPath(home, project.Name, sandbox.Path) {
@@ -43,6 +45,7 @@ func (s *Service) doctorReclaimerPlan(ctx context.Context) ([]map[string]any, er
 		}
 	}
 	for _, sandbox := range pruneCandidates(ctx, managed, cfg.Pool.KeepIdle, clean) {
+		prunableSandboxPaths[filepath.Clean(sandbox.Path)] = true
 		size, err := pathBytes(sandbox.Path)
 		if err != nil {
 			return nil, err
@@ -77,6 +80,10 @@ func (s *Service) doctorReclaimerPlan(ctx context.Context) ([]map[string]any, er
 	if err != nil {
 		return nil, err
 	}
-	items = append(items, registrations...)
+	for _, registration := range registrations {
+		if !prunableSandboxPaths[filepath.Clean(registration.path)] && !prunableSandboxPaths[filepath.Clean(registration.sandboxPath)] {
+			items = append(items, registration)
+		}
+	}
 	return reclaimerPlan(items, project), nil
 }
