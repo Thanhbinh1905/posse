@@ -377,7 +377,11 @@ func (s *Service) deliverNoticesWithSnapshot(ctx context.Context, db *store.DB, 
 	// example when Herdr resumes the Lead without Posse's launch arguments.
 	monitorsReceiver := extensionOwnsNotices(delivery) || lead.Agent == "claude" && delivery == config.NoticeDeliveryWatch
 	idleLead := lead.AgentStatus == "idle" || lead.AgentStatus == "done"
-	if monitorsReceiver && (idleLead || lead.Agent == "claude") && oldestNoticeAge(notices) >= leadReceiverGrace {
+	recentAcceptance, err := recentLeadHandoffAcceptanceTime(ctx, db, project)
+	if err != nil {
+		return err
+	}
+	if monitorsReceiver && (idleLead || lead.Agent == "claude") && oldestNoticeAgeBefore(notices, recentAcceptance) >= leadReceiverGrace {
 		missing, err := s.leadReceiverMissing(project, lead)
 		if err != nil {
 			return err
@@ -515,7 +519,16 @@ func (s *Service) leadReceiverMissing(project store.Project, lead herdr.Pane) (b
 	return !live, err
 }
 
+func recentLeadHandoffAcceptanceTime(ctx context.Context, db *store.DB, project store.Project) (int64, error) {
+	cutoff := currentTime() - leadReceiverGrace.Milliseconds()
+	return db.RecentAcceptedNoticeDelivery(ctx, project.ID, cutoff)
+}
+
 func raiseDelayedNoticeAlert(ctx context.Context, db *store.DB, project store.Project) error {
+	acceptedAt, err := recentLeadHandoffAcceptanceTime(ctx, db, project)
+	if err != nil {
+		return err
+	}
 	notices, err := db.Notices(ctx, project.ID, false)
 	if err != nil {
 		return err
@@ -532,7 +545,7 @@ func raiseDelayedNoticeAlert(ctx context.Context, db *store.DB, project store.Pr
 			}
 			continue
 		}
-		if !noticeNeedsUser(*notice, "ask") || notice.AckedAt != 0 {
+		if !noticeNeedsUser(*notice, "ask") || notice.AckedAt != 0 || notice.CreatedAt >= acceptedAt && acceptedAt > 0 {
 			continue
 		}
 		if currentTime()-notice.CreatedAt >= delayedNoticeAlertAfter.Milliseconds() {
@@ -570,9 +583,13 @@ func (s *Service) monitorLeadReceiver(ctx context.Context, db *store.DB, project
 	if err != nil {
 		return err
 	}
+	acceptedAt, err := recentLeadHandoffAcceptanceTime(ctx, db, project)
+	if err != nil {
+		return err
+	}
 	var pendingActionable []store.Notice
 	for _, notice := range open {
-		if noticeNeedsUser(notice, "ask") && notice.DeliveredAt == 0 {
+		if noticeNeedsUser(notice, "ask") && notice.DeliveredAt == 0 && (acceptedAt == 0 || notice.CreatedAt < acceptedAt) {
 			pendingActionable = append(pendingActionable, notice)
 		}
 	}
@@ -618,8 +635,15 @@ func (s *Service) monitorLeadReceiver(ctx context.Context, db *store.DB, project
 }
 
 func oldestNoticeAge(notices []store.Notice) time.Duration {
+	return oldestNoticeAgeBefore(notices, 0)
+}
+
+func oldestNoticeAgeBefore(notices []store.Notice, before int64) time.Duration {
 	oldest := int64(0)
 	for _, notice := range notices {
+		if before > 0 && notice.CreatedAt >= before {
+			continue
+		}
 		if oldest == 0 || notice.CreatedAt < oldest {
 			oldest = notice.CreatedAt
 		}
