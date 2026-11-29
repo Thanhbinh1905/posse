@@ -300,7 +300,26 @@ func (s *Service) applyPruneItem(ctx context.Context, db *store.DB, home string,
 	case "scratch":
 		return s.applyScratchPruneItem(ctx, db, home, project, item)
 	case "artifacts":
-		return removeTaskArtifacts(home, project, item.seq, item.files)
+		return withSandboxStateLock(ctx, db, func() error {
+			task, err := db.Task(ctx, project.ID, taskIDString(item.seq))
+			if store.IsNotFound(err) {
+				return axi.Failure("prune_skipped", "Task no longer exists", false)
+			}
+			if err != nil {
+				return err
+			}
+			if task.State != store.StateTornDown {
+				return axi.Failure("prune_skipped", "Task is no longer torn down", false)
+			}
+			_, reason, _, eligible, err := taskScratchPruneOwnership(ctx, db, project, item.seq)
+			if err != nil {
+				return err
+			}
+			if !eligible {
+				return axi.Failure("prune_skipped", reason, false)
+			}
+			return removeTaskArtifacts(home, project, item.seq, item.files)
+		})
 	case "branch":
 		return s.applyBranchPruneItem(ctx, db, project, item)
 	case "remote-branch":

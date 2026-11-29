@@ -240,6 +240,73 @@ func TestScratchPruneRevalidatesTaskOwnershipAtApply(t *testing.T) {
 	}
 }
 
+func TestTaskArtifactPruneRevalidatesTaskOwnershipAtApply(t *testing.T) {
+	for _, scenario := range []string{"active-state", "active-intent", "held-sandbox", "eligible-terminal-task"} {
+		t.Run(scenario, func(t *testing.T) {
+			fixture := newStartFixture(t)
+			ctx := context.Background()
+			db, err := store.Open(fixture.home)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			taskID, err := db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 1, Type: "change", Title: "Expired Task", Branch: "posse/t1", BaseRef: "main"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.ExecContext(ctx, `UPDATE tasks SET state=?,updated_at=? WHERE id=?`, string(store.StateTornDown), time.Now().Add(-48*time.Hour).UnixMilli(), taskID); err != nil {
+				t.Fatal(err)
+			}
+			task, err := db.TaskByID(ctx, fixture.project.ID, taskID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			artifact := filepath.Join(fixture.home, "projects", fixture.project.Name, "tasks", "t1", "report.md")
+			if err := os.MkdirAll(filepath.Dir(artifact), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(artifact, []byte("retained Task report"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			items, err := expiredTaskArtifactItems(fixture.home, fixture.project, []store.Task{task}, time.Hour, time.Now())
+			if err != nil || len(items) != 1 {
+				t.Fatalf("expired artifact plan = %#v, %v", items, err)
+			}
+			switch scenario {
+			case "active-state":
+				if _, err := db.ExecContext(ctx, `UPDATE tasks SET state=? WHERE id=?`, string(store.StateWorking), taskID); err != nil {
+					t.Fatal(err)
+				}
+			case "active-intent":
+				if err := db.StartIntent(ctx, fixture.project.ID, taskID, "relaunch", "started", "{}", os.Getpid()); err != nil {
+					t.Fatal(err)
+				}
+			case "held-sandbox":
+				if _, err := acquireSandbox(ctx, db, fixture.project, task, fixture.home, "warm", nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err = fixture.service.applyPruneItem(ctx, db, fixture.home, fixture.project, items[0])
+			if scenario == "eligible-terminal-task" {
+				if err != nil {
+					t.Fatalf("remove eligible expired artifact: %v", err)
+				}
+				if _, err := os.Stat(artifact); !os.IsNotExist(err) {
+					t.Fatalf("eligible expired artifact remains: %v", err)
+				}
+				return
+			}
+			var skipped *axi.Error
+			if !errors.As(err, &skipped) || skipped.Code != "prune_skipped" {
+				t.Fatalf("stale artifact prune error = %v, want prune_skipped", err)
+			}
+			if contents, err := os.ReadFile(artifact); err != nil || string(contents) != "retained Task report" {
+				t.Fatalf("stale artifact plan removed Task data: %q %v", contents, err)
+			}
+		})
+	}
+}
+
 func TestExpiredTaskArtifactsAreSizedAndRemovedWithoutFollowingSymlinks(t *testing.T) {
 	home := t.TempDir()
 	project := store.Project{Name: "shop"}
