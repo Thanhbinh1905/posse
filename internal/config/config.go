@@ -642,7 +642,14 @@ func readConfigMap(path string, migrate bool) (map[string]any, []string, error) 
 				return nil, nil, &InvalidError{File: path, Key: "config", Cause: err}
 			}
 		}
-		migrateDeliverySettings(decoded, "")
+		_, _, err = migrateDeliverySettings(decoded, "")
+		if err != nil {
+			var invalid *InvalidError
+			if errors.As(err, &invalid) {
+				invalid.File = path
+			}
+			return nil, nil, err
+		}
 	}
 	return decoded, migrationReport, nil
 }

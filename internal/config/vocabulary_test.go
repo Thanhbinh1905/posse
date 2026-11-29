@@ -89,6 +89,55 @@ func TestDeliveryMigrationUnifiesLegacySettingsAndReportsChanges(t *testing.T) {
 	}
 }
 
+func TestDeliveryMigrationPreservesExplicitLocalOverReviewNone(t *testing.T) {
+	home := t.TempDir()
+	path := filepath.Join(home, "config.toml")
+	if err := os.WriteFile(path, []byte("[defaults]\nmerge_mode = 'local'\nreview = 'none'\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(home, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Defaults.Delivery != "local" {
+		t.Fatalf("delivery = %q, want explicit local", cfg.Defaults.Delivery)
+	}
+}
+
+func TestDeliveryMigrationRejectsMalformedLegacyValues(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		text string
+		key  string
+	}{
+		{name: "merge mode type", text: "[defaults]\nmerge_mode = 7\n", key: "defaults.merge_mode"},
+		{name: "merge mode value", text: "[defaults]\nmerge_mode = 'remote'\n", key: "defaults.merge_mode"},
+		{name: "review type", text: "[defaults]\nreview = 7\n", key: "defaults.review"},
+		{name: "review value", text: "[defaults]\nreview = 'thorough'\n", key: "defaults.review"},
+		{name: "provider type", text: "[defaults]\nreview_provider = 7\n", key: "defaults.review_provider"},
+		{name: "provider value", text: "[defaults]\nreview_provider = 'unknown'\n", key: "defaults.review_provider"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			path := filepath.Join(home, "config.toml")
+			if err := os.WriteFile(path, []byte(tc.text), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := Load(home, "")
+			if err == nil || !strings.Contains(err.Error(), tc.key) {
+				t.Fatalf("Load error = %v, want invalid legacy key %s", err, tc.key)
+			}
+			persisted, readErr := os.ReadFile(path)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			if string(persisted) != tc.text {
+				t.Fatalf("invalid legacy config was rewritten:\n%s", persisted)
+			}
+		})
+	}
+}
+
 func TestDeliveryMigrationDropsQuickReviewGateWhenGreenhouseIsUnavailable(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", filepath.Join(home, "user"))

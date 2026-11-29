@@ -260,7 +260,14 @@ func migrateVocabularyFile(path string) error {
 		changed, err = migrateVocabularyMap(values, "")
 	}
 	vocabularyValues := clone(values).(map[string]any)
-	legacyDelivery, deliveryChanges := migrateDeliverySettings(values, "")
+	legacyDelivery, deliveryChanges, migrationErr := migrateDeliverySettings(values, "")
+	if migrationErr != nil {
+		var invalid *InvalidError
+		if errors.As(migrationErr, &invalid) {
+			invalid.File = path
+		}
+		return migrationErr
+	}
 	changed = changed || legacyDelivery
 	if err != nil {
 		return &InvalidError{File: path, Key: "config", Cause: err}
@@ -369,49 +376,69 @@ func greenhouseAvailable() bool {
 	return false
 }
 
-func migrateDeliverySettings(values map[string]any, prefix string) (bool, []string) {
+func migrateDeliverySettings(values map[string]any, prefix string) (bool, []string, error) {
 	changed := false
 	var report []string
-	migrateTable := func(table map[string]any, path string) {
+	migrateTable := func(table map[string]any, path string) error {
 		delivery, hasDelivery := table["delivery"]
 		mode, hasMode := table["merge_mode"]
 		review, hasReview := table["review"]
 		provider, hasProvider := table["review_provider"]
 		if !hasMode && !hasReview && !hasProvider {
-			return
+			return nil
+		}
+		invalid := func(key, reason string) error {
+			return &InvalidError{Key: strings.TrimPrefix(path+"."+key, "."), Reason: reason}
+		}
+		if hasMode {
+			text, ok := mode.(string)
+			if !ok {
+				return invalid("merge_mode", "must be greenhouse, pr or local")
+			}
+			if err := ValidateMergeMode(text); err != nil {
+				var migration *MigrationError
+				if !errors.As(err, &migration) {
+					return &InvalidError{Key: strings.TrimPrefix(path+".merge_mode", "."), Cause: err}
+				}
+			}
+		}
+		if hasReview {
+			text, ok := review.(string)
+			if !ok || !oneOf(text, "none", "quick", "local", "full-pipeline", "always", "on_risk", "never", NoMistakes) {
+				return invalid("review", "must be none, quick or full-pipeline")
+			}
+		}
+		if hasProvider {
+			text, ok := provider.(string)
+			if !ok || !oneOf(text, "builtin", "greenhouse") {
+				return invalid("review_provider", "must be builtin or greenhouse")
+			}
 		}
 		fallbackReason := ""
 		if hasDelivery {
-			table["delivery"] = delivery
 			if (review == "quick" || review == "local" || review == "full-pipeline") && delivery != "greenhouse" {
 				fallbackReason = "the existing delivery value takes precedence; the review gate was dropped"
 			}
 		} else {
-			modeText, modeIsString := mode.(string)
-			invalidMode := hasMode && (!modeIsString || modeText != "" && !oneOf(modeText, "greenhouse", "pr", "local", NoMistakes))
 			selected := "pr"
-			if invalidMode {
-				selected = modeText
-			} else {
-				if mode == "local" {
-					selected = "local"
-				} else if mode == NoMistakes || review == NoMistakes {
-					selected = NoMistakes
-				}
-				if review == "none" {
-					selected = "pr"
-				}
-				explicitGreenhouse := mode == "greenhouse"
-				needsGreenhouse := explicitGreenhouse || review != "none" && (review == "quick" || review == "local" || review == "full-pipeline" || review == "always" || review == "on_risk" || provider == "greenhouse" && review != nil)
-				if needsGreenhouse && greenhouseAvailable() {
-					selected = "greenhouse"
-				} else if explicitGreenhouse {
-					selected = "greenhouse"
-					fallbackReason = "Greenhouse is unavailable; explicit selection remains greenhouse. Install it with `go install github.com/Thanhbinh1905/greenhouse/cmd/greenhouse@latest`"
-				} else if needsGreenhouse {
-					selected = "pr"
-					fallbackReason = "Greenhouse is unavailable; the review gate was dropped. Install it with `go install github.com/Thanhbinh1905/greenhouse/cmd/greenhouse@latest`"
-				}
+			if mode == "local" {
+				selected = "local"
+			} else if mode == NoMistakes || review == NoMistakes {
+				selected = NoMistakes
+			}
+			if review == "none" && !hasMode {
+				selected = "pr"
+			}
+			explicitGreenhouse := mode == "greenhouse"
+			needsGreenhouse := explicitGreenhouse || review != "none" && (review == "quick" || review == "local" || review == "full-pipeline" || review == "always" || review == "on_risk" || provider == "greenhouse" && review != nil)
+			if needsGreenhouse && greenhouseAvailable() {
+				selected = "greenhouse"
+			} else if explicitGreenhouse {
+				selected = "greenhouse"
+				fallbackReason = "Greenhouse is unavailable; explicit selection remains greenhouse. Install it with `go install github.com/Thanhbinh1905/greenhouse/cmd/greenhouse@latest`"
+			} else if needsGreenhouse {
+				selected = "pr"
+				fallbackReason = "Greenhouse is unavailable; the review gate was dropped. Install it with `go install github.com/Thanhbinh1905/greenhouse/cmd/greenhouse@latest`"
 			}
 			table["delivery"] = selected
 		}
@@ -428,6 +455,7 @@ func migrateDeliverySettings(values map[string]any, prefix string) (bool, []stri
 			}
 		}
 		changed = true
+		return nil
 	}
 	if prefix == "" {
 		defaults, _ := values["defaults"].(map[string]any)
@@ -446,20 +474,26 @@ func migrateDeliverySettings(values map[string]any, prefix string) (bool, []stri
 				defaults[key] = values[key]
 				delete(values, key)
 			}
-			migrateTable(defaults, "defaults")
+			if err := migrateTable(defaults, "defaults"); err != nil {
+				return false, nil, err
+			}
 		}
 		if table, ok := values["defaults"].(map[string]any); ok {
-			migrateTable(table, "defaults")
+			if err := migrateTable(table, "defaults"); err != nil {
+				return false, nil, err
+			}
 		}
 		if repos, ok := values["repositories"].(map[string]any); ok {
 			for name, raw := range repos {
 				if table, ok := raw.(map[string]any); ok {
-					migrateTable(table, "repositories."+name)
+					if err := migrateTable(table, "repositories."+name); err != nil {
+						return false, nil, err
+					}
 				}
 			}
 		}
 	}
-	return changed, report
+	return changed, report, nil
 }
 
 func removeLegacyDeliveryLines(contents string, expected map[string]any) string {

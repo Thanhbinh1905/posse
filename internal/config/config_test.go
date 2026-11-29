@@ -318,9 +318,8 @@ func TestLegacyReviewProviderMigratesToDelivery(t *testing.T) {
 		t.Fatalf("review_provider migration = %#v, %v", cfg, err)
 	}
 	writeConfig(t, path, `review_provider = "unknown"`)
-	cfg, err = Load(home, "shop")
-	if err != nil || cfg.Defaults.Delivery != "pr" {
-		t.Fatalf("unknown legacy provider blocked startup: %#v, %v", cfg, err)
+	if _, err := Load(home, "shop"); err == nil || !strings.Contains(err.Error(), "defaults.review_provider") {
+		t.Fatalf("unknown legacy provider was not rejected: %v", err)
 	}
 }
 

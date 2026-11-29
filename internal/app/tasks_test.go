@@ -51,16 +51,20 @@ func TestRelaunchPlanRevisionRequiresEffectiveChanges(t *testing.T) {
 }
 
 func TestWorkspaceBriefDeliveryRequiresGreenhouse(t *testing.T) {
-	cfg := config.Config{
-		Defaults:    config.Defaults{Delivery: "pr"},
-		Repositories: map[string]config.Repository{"worker": {Delivery: "pr"}},
+	cfg := config.Config{Defaults: config.Defaults{Delivery: "greenhouse", MergeMode: "greenhouse"}}
+	withoutOrigin := memberMergeMode(cfg, "worker", "")
+	if workspaceMemberUsesGreenhouse(withoutOrigin, dispatch.Brief{}) {
+		t.Fatal("member without an origin inherited the Project Greenhouse default instead of falling back to local")
 	}
-	if !workspaceMemberUsesGreenhouse(cfg, "worker", dispatch.Brief{Delivery: "greenhouse"}) {
+	if !workspaceMemberUsesGreenhouse(withoutOrigin, dispatch.Brief{Delivery: "greenhouse"}) {
 		t.Fatal("workspace Brief delivery = greenhouse did not require Greenhouse")
 	}
-	cfg.Defaults.Delivery = "greenhouse"
-	if workspaceMemberUsesGreenhouse(cfg, "worker", dispatch.Brief{Delivery: "pr"}) {
+	withOrigin := memberMergeMode(cfg, "worker", "github.com")
+	if workspaceMemberUsesGreenhouse(withOrigin, dispatch.Brief{Delivery: "pr"}) {
 		t.Fatal("workspace Brief delivery = pr inherited the Project Greenhouse default")
+	}
+	if !workspaceMemberUsesGreenhouse(withOrigin, dispatch.Brief{}) {
+		t.Fatal("member with an origin did not inherit the Project Greenhouse default")
 	}
 }
 
