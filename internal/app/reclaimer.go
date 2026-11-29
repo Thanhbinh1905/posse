@@ -42,9 +42,9 @@ func pruneSafetyPredicate(kind string) string {
 		return "Sandbox is idle or safely quarantined and remains eligible under the prune lease"
 	case "branch":
 		return "Task is terminal, no Sandbox or intent is active, and ref tip is unchanged and not checked out"
-	case "artifact":
+	case "artifact", "artifacts":
 		return "Task artifact is past retention and no live Git registration depends on the path"
-	case "worktree":
+	case "worktree", "worktree-registration":
 		return "Git worktree registration is Posse-owned and remains stale under the prune lease"
 	case "remote-branch":
 		return "Remote branch remains at the recorded merged PR head"

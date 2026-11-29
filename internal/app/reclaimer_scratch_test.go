@@ -10,6 +10,22 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
+func TestPruneSafetyPredicatesMatchActualItemKinds(t *testing.T) {
+	for _, test := range []struct {
+		kind string
+		want string
+	}{
+		{kind: "artifacts", want: "retention"},
+		{kind: "worktree-registration", want: "registration"},
+	} {
+		t.Run(test.kind, func(t *testing.T) {
+			if got := pruneSafetyPredicate(test.kind); !strings.Contains(got, test.want) || strings.Contains(got, "apply-time lease") {
+				t.Fatalf("pruneSafetyPredicate(%q) = %q, want predicate containing %q", test.kind, got, test.want)
+			}
+		})
+	}
+}
+
 func TestRemoveScratchWorktreesBeforeScratchDirectory(t *testing.T) {
 	root := t.TempDir()
 	repo := filepath.Join(root, "repo")
