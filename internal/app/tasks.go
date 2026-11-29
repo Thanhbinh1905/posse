@@ -1402,12 +1402,12 @@ func workerProtocol(home string, project store.Project, task store.Task, brief d
 	if greenhouseDelivery {
 		work = "Work only inside this Worker's Task worktree. Read anything, write nothing outside it. Commit changes on this branch, then drive Greenhouse's full pipeline to completion. Do not push or open a PR yourself."
 	} else if merge == "pr" && task.Type == "change" && !project.IsWorkspace() {
-		work = "Work only inside this Worker's Task worktree. Read anything, write nothing outside it. Commit changes on this branch. Run `posse publish \"<summary>\" [--verify \"<command> -> <result>\"] [--proof \"<markdown>\"] [--risk \"<markdown>\"]` to push only this Task branch and open or reuse its PR, then report its URL. Supply verification commands and results, screenshots/images for UI proof or test/log evidence otherwise, and risk plus rollback details. Never push directly or force-push outside `posse publish --rewrite --user-approved \"<User's words>\"`; never delete branches, change the default branch, or merge."
+		work = "Work only inside this Worker's Task worktree. Read anything, write nothing outside it. Commit changes on this branch. Write prose to files and use `--summary-file`, `--verify-file`, `--proof-file` and `--risk-file` (use `-` for stdin) so shell metacharacters are not interpreted; positional forms remain supported. Run `posse publish \"<summary>\" [--verify \"<command> -> <result>\"] [--proof \"<markdown>\"] [--risk \"<markdown>\"]` to push only this Task branch and open or reuse its PR, then report its URL. Supply verification commands and results, screenshots/images for UI proof or test/log evidence otherwise, and risk plus rollback details. Never push directly or force-push outside `posse publish --rewrite --user-approved \"<User's words>\"`; never delete branches, change the default branch, or merge."
 	} else if project.IsWorkspace() && task.Type == "change" {
 		if greenhouseWorkspace {
 			work = "Work only inside this Worker's Task Sandbox. Read anything, write nothing outside it. Commit changes inside each changed Member repository, leave every changed worktree clean, then signal done and end the turn. Do not publish before Posse requests Greenhouse reviews for the exact Member heads. Publish only the unchanged heads after Posse sends its publication instruction. Never push directly, force-push, delete branches, change default branches, or merge."
 		} else {
-			work = "Work only inside this Worker's Task Sandbox. Read anything, write nothing outside it. Commit inside changed member repositories. For each changed PR-mode member, run `posse publish --repo <member> \"<summary>\" [--verify \"<command> -> <result>\"] [--proof \"<markdown>\"] [--risk \"<markdown>\"]` to push only its Task branch and open or reuse its PR. Supply verification commands and results, screenshots/images for UI proof or test/log evidence otherwise, and risk plus rollback details. Never push directly, force-push, delete branches, change default branches, or merge."
+			work = "Work only inside this Worker's Task Sandbox. Read anything, write nothing outside it. Commit inside changed member repositories. For each changed PR-mode member, prefer prose files via `--summary-file`, `--verify-file`, `--proof-file` and `--risk-file` (use `-` for stdin); positional forms remain supported. Run `posse publish --repo <member> \"<summary>\" [--verify \"<command> -> <result>\"] [--proof \"<markdown>\"] [--risk \"<markdown>\"]` to push only its Task branch and open or reuse its PR. Supply verification commands and results, screenshots/images for UI proof or test/log evidence otherwise, and risk plus rollback details. Never push directly, force-push, delete branches, change default branches, or merge."
 		}
 	}
 	if task.Type == "change" && merge == "pr" && !project.IsWorkspace() {
@@ -1441,6 +1441,7 @@ func workerProtocol(home string, project store.Project, task store.Task, brief d
 			work += "\n\nCommit messages carry no agent attribution trailer such as `Co-Authored-By: Claude`; Posse refuses to push a Task commit that has one. Reword such a commit before publishing."
 		}
 	}
+	work += "\n\nPrefer `--note-file <path|->` for Signal prose and use `-` for stdin. For Change Tasks, prefer `posse publish --summary-file <path|->` with `--verify-file`, `--proof-file` and `--risk-file`. These forms avoid shell interpretation of Markdown backticks and `$`; existing positional and inline forms remain supported."
 	signal := fmt.Sprintf("posse signal done \"<summary>\" --turn %s", turnToken)
 	if task.Type == "change" {
 		signal += " after committing and ensuring a clean worktree"
@@ -1588,22 +1589,33 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 			filtered = append(filtered, args[i])
 		}
 	}
-	parsed, err := parseArgs("signal", filtered, map[string]flagSpec{"report": {}, "findings": {}, "resolutions": {}, "pr": {}, "head": {}, "greenhouse-run": {}, "verdict": {}, "turn": {}, "on": {}, "no-change": {boolean: true}})
+	parsed, err := parseArgs("signal", filtered, map[string]flagSpec{"report": {}, "findings": {}, "resolutions": {}, "pr": {}, "head": {}, "greenhouse-run": {}, "verdict": {}, "turn": {}, "on": {}, "note-file": {}, "no-change": {boolean: true}})
 	if err != nil {
 		return err
 	}
-	if len(parsed.Positionals) < 2 {
+	if len(parsed.Positionals) < 1 {
 		return axi.Usage("signal requires <verb> <note>")
 	}
 	verb := parsed.Positionals[0]
 	note := strings.Join(parsed.Positionals[1:], " ")
+	if path, given := parsed.Flags["note-file"]; given {
+		if len(parsed.Positionals) != 1 {
+			return axi.Usage("--note-file cannot be combined with a positional note")
+		}
+		note, err = readProseInput(path, os.Stdin)
+		if err != nil {
+			return axi.Failure("prose_input_failed", err.Error(), false)
+		}
+	} else if len(parsed.Positionals) < 2 {
+		return axi.Usage("signal requires <verb> <note> or --note-file <path|->")
+	}
 	noChange := parsed.Bool("no-change")
 	if !oneOfString(verb, "working", "blocked", "needs-decision", "done", "failed") {
 		return axi.Usage("Signal verb must be working, blocked, needs-decision, done or failed")
 	}
 	dependency, onGiven := parsed.Flags["on"]
 	if verb == "blocked" {
-		if !onGiven || dependency == "" || len(parsed.Flags) != 1 || len(attachments) > 0 || strings.TrimSpace(note) == "" {
+		if !onGiven || dependency == "" || (len(parsed.Flags) != 1 && !(len(parsed.Flags) == 2 && parsed.Flags["note-file"] != "")) || len(attachments) > 0 || strings.TrimSpace(note) == "" {
 			return axi.Usage("use `posse signal blocked <note> --on <task-id>`")
 		}
 	} else if onGiven {

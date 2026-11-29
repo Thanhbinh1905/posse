@@ -807,7 +807,10 @@ func TestWorkerProtocolScopesPRPublishing(t *testing.T) {
 	if !strings.Contains(pr, `posse publish "<summary>" [--verify "<command> -> <result>"] [--proof "<markdown>"] [--risk "<markdown>"]`) || !strings.Contains(pr, "screenshots/images") || !strings.Contains(pr, "test/log evidence") || !strings.Contains(pr, "risk plus rollback") || !strings.Contains(pr, "posse publish --rewrite --user-approved") || !strings.Contains(pr, "Never rewrite published history without that quote") || !strings.Contains(pr, "--pr <url>") || !strings.Contains(pr, "Never push directly") || !strings.Contains(pr, "or merge") {
 		t.Fatalf("PR Worker protocol has incorrect publishing rules: %s", pr)
 	}
-	if !strings.Contains(workspace, `posse publish --repo <member> "<summary>" [--verify "<command> -> <result>"] [--proof "<markdown>"] [--risk "<markdown>"]`) || !strings.Contains(workspace, "screenshots/images") || !strings.Contains(workspace, "test/log evidence") || !strings.Contains(workspace, "risk plus rollback") {
+	if !strings.Contains(pr, "--note-file <path|->") || !strings.Contains(pr, "--summary-file <path|->") || !strings.Contains(pr, "shell interpretation of Markdown backticks") {
+		t.Fatalf("PR Worker protocol does not recommend prose files: %s", pr)
+	}
+	if !strings.Contains(workspace, `posse publish --repo <member> "<summary>" [--verify "<command> -> <result>"] [--proof "<markdown>"] [--risk "<markdown>"]`) || !strings.Contains(workspace, "--summary-file <path|->") || !strings.Contains(workspace, "screenshots/images") || !strings.Contains(workspace, "test/log evidence") || !strings.Contains(workspace, "risk plus rollback") {
 		t.Fatalf("workspace Worker protocol has incorrect publishing rules: %s", workspace)
 	}
 	// A Task admitted before the no-mistakes removal gets the no-push protocol;
