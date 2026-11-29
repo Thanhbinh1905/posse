@@ -377,7 +377,11 @@ func (s *Service) deliverNoticesWithSnapshot(ctx context.Context, db *store.DB, 
 	// example when Herdr resumes the Lead without Posse's launch arguments.
 	monitorsReceiver := extensionOwnsNotices(delivery) || lead.Agent == "claude" && delivery == config.NoticeDeliveryWatch
 	idleLead := lead.AgentStatus == "idle" || lead.AgentStatus == "done"
-	if monitorsReceiver && (idleLead || lead.Agent == "claude") && oldestNoticeAge(notices) >= leadReceiverGrace {
+	recentAck, err := recentLeadHandoffAckTime(ctx, db, project)
+	if err != nil {
+		return err
+	}
+	if monitorsReceiver && recentAck == 0 && (idleLead || lead.Agent == "claude") && oldestNoticeAge(notices) >= leadReceiverGrace {
 		missing, err := s.leadReceiverMissing(project, lead)
 		if err != nil {
 			return err
@@ -515,7 +519,26 @@ func (s *Service) leadReceiverMissing(project store.Project, lead herdr.Pane) (b
 	return !live, err
 }
 
+func recentLeadHandoffAckTime(ctx context.Context, db *store.DB, project store.Project) (int64, error) {
+	notices, err := db.Notices(ctx, project.ID, false)
+	if err != nil {
+		return 0, err
+	}
+	cutoff := currentTime() - leadReceiverGrace.Milliseconds()
+	var latest int64
+	for _, notice := range notices {
+		if notice.DeliveredAt > 0 && notice.AckedAt >= cutoff && notice.AckedAt > latest && noticeNeedsUser(notice, "ask") {
+			latest = notice.AckedAt
+		}
+	}
+	return latest, nil
+}
+
 func raiseDelayedNoticeAlert(ctx context.Context, db *store.DB, project store.Project) error {
+	lastHandoffAck, err := recentLeadHandoffAckTime(ctx, db, project)
+	if err != nil {
+		return err
+	}
 	notices, err := db.Notices(ctx, project.ID, false)
 	if err != nil {
 		return err
@@ -532,7 +555,7 @@ func raiseDelayedNoticeAlert(ctx context.Context, db *store.DB, project store.Pr
 			}
 			continue
 		}
-		if !noticeNeedsUser(*notice, "ask") || notice.AckedAt != 0 {
+		if !noticeNeedsUser(*notice, "ask") || notice.AckedAt != 0 || notice.CreatedAt >= lastHandoffAck && lastHandoffAck > 0 {
 			continue
 		}
 		if currentTime()-notice.CreatedAt >= delayedNoticeAlertAfter.Milliseconds() {
@@ -570,9 +593,13 @@ func (s *Service) monitorLeadReceiver(ctx context.Context, db *store.DB, project
 	if err != nil {
 		return err
 	}
+	lastHandoffAck, err := recentLeadHandoffAckTime(ctx, db, project)
+	if err != nil {
+		return err
+	}
 	var pendingActionable []store.Notice
 	for _, notice := range open {
-		if noticeNeedsUser(notice, "ask") && notice.DeliveredAt == 0 {
+		if noticeNeedsUser(notice, "ask") && notice.DeliveredAt == 0 && (lastHandoffAck == 0 || notice.CreatedAt < lastHandoffAck) {
 			pendingActionable = append(pendingActionable, notice)
 		}
 	}

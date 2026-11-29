@@ -192,6 +192,66 @@ func TestHandoffRestartWithinNinetySecondsDoesNotAlertOnTwoNoticeBurst(t *testin
 	}
 }
 
+func TestRecentHandoffAckSuppressesReceiverAlarms(t *testing.T) {
+	stubLeadReceiver(t, false, leadReceiverGrace)
+	fixture := newCodexLeadFixture(t, idlePiLead, "", "0")
+	ctx := context.Background()
+	ackID, err := fixture.db.CreateNotice(ctx, store.Notice{ProjectID: fixture.project.ID, Kind: "task_done", Summary: "handled batch", CreatedAt: currentTime() - 70_000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.db.MarkNoticesDelivered(ctx, fixture.project.ID, []int64{ackID}, currentTime()-70_000); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.db.AckNotices(ctx, fixture.project.ID, []string{fmt.Sprint(ackID)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.db.ExecContext(ctx, `UPDATE notices SET acked_at=? WHERE id=?`, currentTime()-70_000, ackID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.db.CreateNotice(ctx, store.Notice{ProjectID: fixture.project.ID, Kind: "task_done", Summary: "new during handoff gap", CreatedAt: currentTime() - 61_000}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := raiseDelayedNoticeAlert(ctx, fixture.db, fixture.project); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.service.monitorLeadReceiver(ctx, fixture.db, fixture.project); err != nil {
+		t.Fatal(err)
+	}
+	open, err := fixture.db.Notices(ctx, fixture.project.ID, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, notice := range open {
+		if notice.Kind == "lead_receiver_missing" || notice.Kind == "notice_delivery_delayed" {
+			t.Errorf("recent handoff ack raised %s during the Watch restart gap: %#v", notice.Kind, notice)
+		}
+	}
+
+	withoutAck := newCodexLeadFixture(t, idlePiLead, "", "0")
+	if _, err := withoutAck.db.CreateNotice(ctx, store.Notice{ProjectID: withoutAck.project.ID, Kind: "task_done", Summary: "still unhandled", CreatedAt: currentTime() - 91_000}); err != nil {
+		t.Fatal(err)
+	}
+	if err := raiseDelayedNoticeAlert(ctx, withoutAck.db, withoutAck.project); err != nil {
+		t.Fatal(err)
+	}
+	if err := withoutAck.service.monitorLeadReceiver(ctx, withoutAck.db, withoutAck.project); err != nil {
+		t.Fatal(err)
+	}
+	open, err = withoutAck.db.Notices(ctx, withoutAck.project.ID, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kinds := map[string]bool{}
+	for _, notice := range open {
+		kinds[notice.Kind] = true
+	}
+	if !kinds["lead_receiver_missing"] || !kinds["notice_delivery_delayed"] {
+		t.Fatalf("stale receiver without a recent ack raised alarms %v, want both receiver-missing and delivery-delayed", kinds)
+	}
+}
+
 func TestReceiverRecoveryClosesTheMissingEpisode(t *testing.T) {
 	stubLeadReceiver(t, true, 0)
 	fixture := newCodexLeadFixture(t, idlePiLead, "", "0")
