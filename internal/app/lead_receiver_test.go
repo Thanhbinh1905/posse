@@ -206,7 +206,11 @@ func TestRecentHandoffAckSuppressesReceiverAlarms(t *testing.T) {
 	if _, err := fixture.db.AckNotices(ctx, fixture.project.ID, []string{fmt.Sprint(ackID)}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fixture.db.ExecContext(ctx, `UPDATE notices SET acked_at=? WHERE id=?`, currentTime()-70_000, ackID); err != nil {
+	ackTime := currentTime() - 70_000
+	if _, err := fixture.db.ExecContext(ctx, `UPDATE notices SET acked_at=? WHERE id=?`, ackTime, ackID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.db.ExecContext(ctx, `INSERT INTO notice_delivery_receipts(delivery_id,batch_id,project_id,notice_ids_json,destination,generation,state,accepted_at,created_at,updated_at) VALUES('handoff-accepted','batch-accepted',?,'[' || ? || ']','claude:session-1','generation','accepted',?,?,?)`, fixture.project.ID, ackID, ackTime, ackTime, ackTime); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := fixture.db.CreateNotice(ctx, store.Notice{ProjectID: fixture.project.ID, Kind: "task_done", Summary: "new during handoff gap", CreatedAt: currentTime() - 61_000}); err != nil {
@@ -229,17 +233,30 @@ func TestRecentHandoffAckSuppressesReceiverAlarms(t *testing.T) {
 		}
 	}
 
-	withoutAck := newCodexLeadFixture(t, idlePiLead, "", "0")
-	if _, err := withoutAck.db.CreateNotice(ctx, store.Notice{ProjectID: withoutAck.project.ID, Kind: "task_done", Summary: "still unhandled", CreatedAt: currentTime() - 91_000}); err != nil {
+	userAck := newCodexLeadFixture(t, idlePiLead, "", "0")
+	userAckID, err := userAck.db.CreateNotice(ctx, store.Notice{ProjectID: userAck.project.ID, Kind: "task_done", Summary: "older delivered Notice", CreatedAt: currentTime() - 100_000})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := raiseDelayedNoticeAlert(ctx, withoutAck.db, withoutAck.project); err != nil {
+	if err := userAck.db.MarkNoticesDelivered(ctx, userAck.project.ID, []int64{userAckID}, currentTime()-100_000); err != nil {
 		t.Fatal(err)
 	}
-	if err := withoutAck.service.monitorLeadReceiver(ctx, withoutAck.db, withoutAck.project); err != nil {
+	if _, err := userAck.db.AckNotices(ctx, userAck.project.ID, []string{fmt.Sprint(userAckID)}); err != nil {
 		t.Fatal(err)
 	}
-	open, err = withoutAck.db.Notices(ctx, withoutAck.project.ID, true)
+	if _, err := userAck.db.ExecContext(ctx, `UPDATE notices SET acked_at=? WHERE id=?`, currentTime()-70_000, userAckID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := userAck.db.CreateNotice(ctx, store.Notice{ProjectID: userAck.project.ID, Kind: "task_done", Summary: "still unhandled after user ack", CreatedAt: currentTime() - 61_000}); err != nil {
+		t.Fatal(err)
+	}
+	if err := raiseDelayedNoticeAlert(ctx, userAck.db, userAck.project); err != nil {
+		t.Fatal(err)
+	}
+	if err := userAck.service.monitorLeadReceiver(ctx, userAck.db, userAck.project); err != nil {
+		t.Fatal(err)
+	}
+	open, err = userAck.db.Notices(ctx, userAck.project.ID, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,8 +264,30 @@ func TestRecentHandoffAckSuppressesReceiverAlarms(t *testing.T) {
 	for _, notice := range open {
 		kinds[notice.Kind] = true
 	}
+	if !kinds["notice_delivery_delayed"] {
+		t.Fatalf("recent User ack suppressed delayed-delivery for a newer Notice: %v", kinds)
+	}
+
+	stale := newCodexLeadFixture(t, idlePiLead, "", "0")
+	if _, err := stale.db.CreateNotice(ctx, store.Notice{ProjectID: stale.project.ID, Kind: "task_done", Summary: "still unhandled", CreatedAt: currentTime() - 91_000}); err != nil {
+		t.Fatal(err)
+	}
+	if err := raiseDelayedNoticeAlert(ctx, stale.db, stale.project); err != nil {
+		t.Fatal(err)
+	}
+	if err := stale.service.monitorLeadReceiver(ctx, stale.db, stale.project); err != nil {
+		t.Fatal(err)
+	}
+	open, err = stale.db.Notices(ctx, stale.project.ID, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kinds = map[string]bool{}
+	for _, notice := range open {
+		kinds[notice.Kind] = true
+	}
 	if !kinds["lead_receiver_missing"] || !kinds["notice_delivery_delayed"] {
-		t.Fatalf("stale receiver without a recent ack raised alarms %v, want both receiver-missing and delivery-delayed", kinds)
+		t.Fatalf("stale receiver without a recent handoff ack raised alarms %v, want both receiver-missing and delivery-delayed", kinds)
 	}
 }
 

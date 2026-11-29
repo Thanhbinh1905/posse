@@ -377,7 +377,7 @@ func (s *Service) deliverNoticesWithSnapshot(ctx context.Context, db *store.DB, 
 	// example when Herdr resumes the Lead without Posse's launch arguments.
 	monitorsReceiver := extensionOwnsNotices(delivery) || lead.Agent == "claude" && delivery == config.NoticeDeliveryWatch
 	idleLead := lead.AgentStatus == "idle" || lead.AgentStatus == "done"
-	recentAck, err := recentLeadHandoffAckTime(ctx, db, project)
+	recentAck, err := recentLeadHandoffAcceptanceTime(ctx, db, project)
 	if err != nil {
 		return err
 	}
@@ -519,23 +519,13 @@ func (s *Service) leadReceiverMissing(project store.Project, lead herdr.Pane) (b
 	return !live, err
 }
 
-func recentLeadHandoffAckTime(ctx context.Context, db *store.DB, project store.Project) (int64, error) {
-	notices, err := db.Notices(ctx, project.ID, false)
-	if err != nil {
-		return 0, err
-	}
+func recentLeadHandoffAcceptanceTime(ctx context.Context, db *store.DB, project store.Project) (int64, error) {
 	cutoff := currentTime() - leadReceiverGrace.Milliseconds()
-	var latest int64
-	for _, notice := range notices {
-		if notice.DeliveredAt > 0 && notice.AckedAt >= cutoff && notice.AckedAt > latest && noticeNeedsUser(notice, "ask") {
-			latest = notice.AckedAt
-		}
-	}
-	return latest, nil
+	return db.RecentAcceptedNoticeDelivery(ctx, project.ID, cutoff)
 }
 
 func raiseDelayedNoticeAlert(ctx context.Context, db *store.DB, project store.Project) error {
-	lastHandoffAck, err := recentLeadHandoffAckTime(ctx, db, project)
+	lastHandoffAck, err := recentLeadHandoffAcceptanceTime(ctx, db, project)
 	if err != nil {
 		return err
 	}
@@ -593,7 +583,7 @@ func (s *Service) monitorLeadReceiver(ctx context.Context, db *store.DB, project
 	if err != nil {
 		return err
 	}
-	lastHandoffAck, err := recentLeadHandoffAckTime(ctx, db, project)
+	lastHandoffAck, err := recentLeadHandoffAcceptanceTime(ctx, db, project)
 	if err != nil {
 		return err
 	}
