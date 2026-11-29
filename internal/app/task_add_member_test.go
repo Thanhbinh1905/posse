@@ -63,7 +63,7 @@ func TestTaskAddMemberCLIRefusesRepositoryProject(t *testing.T) {
 }
 
 func TestTaskAddMemberCLIAddsMemberAndNotifiesWorker(t *testing.T) {
-	fixture := newWorkspaceMergeFixture(t, "[defaults]\nmerge_mode = \"local\"\nreview = \"none\"\nauto_teardown = \"never\"\n[repositories.e2e-tool]\ntarget_branch = \"release\"\n", []string{"worker"}, []string{"worker"})
+	fixture := newWorkspaceMergeFixture(t, "[defaults]\nmerge_mode = \"local\"\nreview = \"none\"\nauto_teardown = \"never\"\n[repositories.e2e-tool]\ntarget_branch = \"release\"\ndelivery = \"local\"\n", []string{"worker"}, []string{"worker"})
 	gitTest(t, filepath.Join(fixture.workspace, "e2e-tool"), "branch", "release", "main")
 	admitRunningWorkspacePlan(t, fixture)
 	ctx := context.Background()
@@ -97,6 +97,9 @@ func TestTaskAddMemberCLIAddsMemberAndNotifiesWorker(t *testing.T) {
 	added := plan.Execution.Members[1]
 	if added.Name != "e2e-tool" || added.Target != "release" || added.Base != "refs/heads/main" {
 		t.Fatalf("member branches did not honor the base flag and Project target override: %#v", added)
+	}
+	if added.ReviewSource != "repositories.e2e-tool.delivery" {
+		t.Fatalf("Member ReviewSource = %q, want repositories.e2e-tool.delivery", added.ReviewSource)
 	}
 	member, err := fixture.db.TaskRepos(ctx, fixture.task.ID)
 	if err != nil || len(member) != 2 {
@@ -185,7 +188,7 @@ func admitRunningWorkspacePlan(t *testing.T, fixture *workspaceMergeFixture) {
 	brief := []byte("---\ntype: change\ntitle: Span members\ndone_when: members changed\nrepos: [worker]\n---\nChange the member.\n")
 	plan, err := taskplan.Resolve(taskplan.Request{
 		Brief:     taskplan.Select("brief", "workspace.md", brief),
-		Execution: taskplan.Execution{Scope: "workspace", Members: []taskplan.Member{{Name: "worker", Path: "worker", Base: "refs/heads/main", Target: "main", Delivery: "local", Review: "none", ReviewSource: "defaults.review"}}},
+		Execution: taskplan.Execution{Scope: "workspace", Members: []taskplan.Member{{Name: "worker", Path: "worker", Base: "refs/heads/main", Target: "main", Delivery: "local", Review: "none", ReviewSource: "defaults.delivery"}}},
 		Launch:    taskplan.Launch{ProfileName: "author", Profile: config.Profile{Kind: "claude"}},
 		Review:    "none", Delivery: "local", Autonomy: config.Autonomy{Review: "ask", Merge: "ask"},
 		Paths: taskplan.Paths{Scratch: filepath.Join(fixture.home, "scratch", "stack", "t1"), Output: filepath.Join(fixture.home, "projects", "stack", "tasks", "t1")},

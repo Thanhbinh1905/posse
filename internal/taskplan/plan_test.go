@@ -114,8 +114,8 @@ func TestReviewProvidersAreFrozenPerPlanMember(t *testing.T) {
 	r.ReviewProvider = "greenhouse"
 	r.Execution.Scope = "workspace"
 	r.Execution.Members = []taskplan.Member{
-		{Name: "api", Path: "api", Base: "main", Target: "main", Delivery: "local", Review: "none", ReviewSource: "defaults.review", ReviewProvider: "builtin"},
-		{Name: "worker", Path: "worker", Base: "main", Target: "main", Delivery: "local", Review: "none", ReviewSource: "defaults.review"},
+		{Name: "api", Path: "api", Base: "main", Target: "main", Delivery: "local", Review: "none", ReviewSource: "defaults.delivery", ReviewProvider: "builtin"},
+		{Name: "worker", Path: "worker", Base: "main", Target: "main", Delivery: "local", Review: "none", ReviewSource: "defaults.delivery"},
 	}
 	plan, err := taskplan.Resolve(r)
 	if err != nil {

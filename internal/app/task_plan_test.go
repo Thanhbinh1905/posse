@@ -303,10 +303,14 @@ func TestWorkspaceAdmissionFreezesSelectedMemberInput(t *testing.T) {
 	}
 	cfg := f.config()
 	cfg.Kinds["test"] = config.Kind{}
+	cfg.Repositories = map[string]config.Repository{"worker": {Delivery: "greenhouse"}}
 	resolution := dispatch.Resolution{Profile: "test", Resolved: config.Profile{Kind: "pi"}}
 	plan, err := resolveTaskPlan(context.Background(), f.home, f.project, cfg, store.Task{Type: "change", MergeMode: "local"}, resolution, filepath.Join(f.home, "brief.md"), briefData, members, nil)
 	if err != nil {
 		t.Fatalf("workspace admission rejected selected Member input: %v", err)
+	}
+	if got := plan.Execution.Members[0].ReviewSource; got != "repositories.worker.delivery" {
+		t.Fatalf("Member ReviewSource = %q, want repositories.worker.delivery", got)
 	}
 	var selected *taskplan.Input
 	for i := range plan.Inputs {

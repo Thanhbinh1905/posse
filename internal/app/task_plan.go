@@ -69,7 +69,7 @@ func resolveTaskPlan(ctx context.Context, home string, project store.Project, cf
 		}
 		deleteBranch := cfg.MemberDeleteBranchOnMerge(member.Name)
 		selected.DeleteBranchOnMerge = &deleteBranch
-		if cfg.Repositories[member.Name].Review != "" {
+		if cfg.Repositories[member.Name].Delivery != "" {
 			selected.ReviewSource = "repositories." + member.Name + ".delivery"
 		}
 		if pinsBase(cfg, brief, member.Name, member.DefaultBranch) {
