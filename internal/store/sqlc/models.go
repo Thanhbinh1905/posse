@@ -761,6 +761,16 @@ type Signal struct {
 	At       int64
 }
 
+type StaleProjectSnapshot struct {
+	ProjectID  int64
+	Generation int64
+}
+
+type StaleTaskSnapshot struct {
+	TaskID     int64
+	Generation int64
+}
+
 type Task struct {
 	ID                   int64
 	ProjectID            int64
