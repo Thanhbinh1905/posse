@@ -59,7 +59,7 @@ func TestTaskIntentClaimWaitsForSandboxStateLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lock, err := acquireFileLock(ctx, db.Path+".mount-lock")
+	lock, err := acquireFileLock(ctx, db.Path+"-wal")
 	if err != nil {
 		t.Fatal(err)
 	}

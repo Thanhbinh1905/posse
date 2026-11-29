@@ -1407,7 +1407,7 @@ func taskOwnedProcessRoots(ctx context.Context, db *store.DB, home string, proje
 	if err != nil {
 		return nil, err
 	}
-	roots = append(roots, ownedProcessRoot{path: scratch, includeOpenFiles: true, includeMappedFiles: true})
+	roots = append(roots, ownedProcessRoot{path: scratch, includeOpenFiles: true, includeMappedFiles: true, excludedExact: map[int]bool{os.Getpid(): true}})
 	return roots, nil
 }
 func normalizeOwnedProcessRoot(path string) (string, error) {

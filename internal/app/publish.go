@@ -126,7 +126,7 @@ func (s *Service) publish(out *axi.Context, args []string) (returnErr error) {
 		return executionUnavailable(project)
 	}
 	if task.Type == "change" && !project.IsWorkspace() && task.WorktreePath != "" && task.Branch != "" {
-		lockDir, lockErr := taskRecordDirectory(home, project, task)
+		lockDir, lockErr := taskScratchPath(home, project, task)
 		if lockErr != nil {
 			return lockErr
 		}

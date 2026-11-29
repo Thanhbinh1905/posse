@@ -48,7 +48,7 @@ func claimTaskBranchAuthor(ctx context.Context, db *store.DB, home string, task 
 	if task.WorktreePath == "" || task.Branch == "" {
 		return 0, fmt.Errorf("task has no author branch checkout")
 	}
-	lockDir, err := taskRecordDirectory(home, project, task)
+	lockDir, err := taskScratchPath(home, project, task)
 	if err != nil {
 		return 0, err
 	}

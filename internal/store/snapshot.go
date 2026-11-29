@@ -340,6 +340,24 @@ func snapshotWritesDeferred() bool {
 	return os.Getenv("POSSE_LANDLOCK_CONFINE") == "1"
 }
 
+func (db *DB) BeginSnapshotDeferral(ctx context.Context) error {
+	db.snapshotDeferralMu.Lock()
+	defer db.snapshotDeferralMu.Unlock()
+	if db.snapshotDeferralLock != nil {
+		return nil
+	}
+	lock, err := acquireSnapshotDeferralLock(ctx, db.Path)
+	if err != nil {
+		return err
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO snapshot_refresh_required(singleton,generation) VALUES(1,1) ON CONFLICT(singleton) DO UPDATE SET generation=generation+1`); err != nil {
+		_ = lock.Close()
+		return err
+	}
+	db.snapshotDeferralLock = lock
+	return nil
+}
+
 func snapshotStaleGeneration(ctx context.Context, db *DB, query string, id int64) (int64, error) {
 	var generation int64
 	err := db.QueryRowContext(ctx, query, id).Scan(&generation)
@@ -623,7 +641,8 @@ func (db *DB) StaleSnapshotCount(ctx context.Context, projectID int64) (int, err
 	var count int
 	err := db.QueryRowContext(ctx, `SELECT
 		(SELECT COUNT(*) FROM stale_task_snapshots stale JOIN tasks task ON task.id=stale.task_id WHERE ?=0 OR task.project_id=?) +
-		(SELECT COUNT(*) FROM stale_project_snapshots WHERE ?=0 OR project_id=?)`, projectID, projectID, projectID, projectID).Scan(&count)
+		(SELECT COUNT(*) FROM stale_project_snapshots WHERE ?=0 OR project_id=?) +
+		(SELECT COUNT(*) FROM snapshot_refresh_required)`, projectID, projectID, projectID, projectID).Scan(&count)
 	return count, err
 }
 
@@ -631,7 +650,31 @@ func (db *DB) PersistStaleSnapshots(ctx context.Context, projectID int64) error 
 	if snapshotWritesDeferred() {
 		return nil
 	}
-	taskRows, err := db.QueryContext(ctx, `SELECT stale.task_id FROM stale_task_snapshots stale JOIN tasks task ON task.id=stale.task_id WHERE ?=0 OR task.project_id=? ORDER BY task.project_id,task.seq`, projectID, projectID)
+	lockCtx := ctx
+	var cancel context.CancelFunc
+	if _, ok := ctx.Deadline(); !ok {
+		lockCtx, cancel = context.WithTimeout(ctx, time.Duration(sqliteBusyTimeoutMillis)*time.Millisecond)
+		defer cancel()
+	}
+	lock, err := acquireSnapshotRefreshLock(lockCtx, db.Path)
+	if err != nil {
+		if cancel != nil && errors.Is(err, context.DeadlineExceeded) {
+			return nil
+		}
+		return err
+	}
+	defer lock.Close()
+	var globalGeneration int64
+	if err := db.QueryRowContext(ctx, `SELECT COALESCE((SELECT generation FROM snapshot_refresh_required WHERE singleton=1),0)`).Scan(&globalGeneration); err != nil {
+		return err
+	}
+	taskQuery := `SELECT stale.task_id FROM stale_task_snapshots stale JOIN tasks task ON task.id=stale.task_id WHERE ?=0 OR task.project_id=? ORDER BY task.project_id,task.seq`
+	var taskArgs []any = []any{projectID, projectID}
+	if globalGeneration > 0 {
+		taskQuery = `SELECT id FROM tasks ORDER BY project_id,seq`
+		taskArgs = nil
+	}
+	taskRows, err := db.QueryContext(ctx, taskQuery, taskArgs...)
 	if err != nil {
 		return err
 	}
@@ -652,7 +695,13 @@ func (db *DB) PersistStaleSnapshots(ctx context.Context, projectID int64) error 
 			return fmt.Errorf("refresh stale Task snapshot %d: %w", taskID, err)
 		}
 	}
-	projectRows, err := db.QueryContext(ctx, `SELECT project_id FROM stale_project_snapshots WHERE ?=0 OR project_id=? ORDER BY project_id`, projectID, projectID)
+	projectQuery := `SELECT project_id FROM stale_project_snapshots WHERE ?=0 OR project_id=? ORDER BY project_id`
+	var projectArgs []any = []any{projectID, projectID}
+	if globalGeneration > 0 {
+		projectQuery = `SELECT id FROM projects ORDER BY id`
+		projectArgs = nil
+	}
+	projectRows, err := db.QueryContext(ctx, projectQuery, projectArgs...)
 	if err != nil {
 		return err
 	}
@@ -671,6 +720,11 @@ func (db *DB) PersistStaleSnapshots(ctx context.Context, projectID int64) error 
 	for _, staleProjectID := range projectIDs {
 		if err := db.PersistProject(ctx, staleProjectID); err != nil {
 			return fmt.Errorf("refresh stale Project snapshot %d: %w", staleProjectID, err)
+		}
+	}
+	if globalGeneration > 0 {
+		if _, err := db.ExecContext(ctx, `DELETE FROM snapshot_refresh_required WHERE singleton=1 AND generation=?`, globalGeneration); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -1045,6 +1099,18 @@ func (db *DB) BackupBeforeRebuild(ctx context.Context, now time.Time) (string, e
 
 func (db *DB) RebuildFromSnapshots(ctx context.Context, home string) (int, error) {
 	staleCount, err := db.StaleSnapshotCount(ctx, 0)
+	if err != nil {
+		return 0, err
+	}
+	if staleCount > 0 {
+		return 0, fmt.Errorf("cannot rebuild from snapshots while %d snapshots are stale; the database is authoritative", staleCount)
+	}
+	lock, err := acquireSnapshotRefreshLock(ctx, db.Path)
+	if err != nil {
+		return 0, err
+	}
+	defer lock.Close()
+	staleCount, err = db.StaleSnapshotCount(ctx, 0)
 	if err != nil {
 		return 0, err
 	}

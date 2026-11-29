@@ -82,7 +82,7 @@ func (s *Service) RunGuard(stdin io.Reader, stderr io.Writer) int {
 	_ = db.Close()
 	if taskErr != nil && (os.Getenv("POSSE_TASK_GENERATION") != "" || taskErr == store.ErrBranchAuthorStale) {
 		if taskErr == store.ErrBranchAuthorStale {
-			if noticeDB, noticeErr := store.Open(home); noticeErr != nil {
+			if noticeDB, _, noticeErr := s.openDB(); noticeErr != nil {
 				fmt.Fprintf(stderr, "posse: could not open the store to notify the Lead about the stale branch author claim: %v\n", noticeErr)
 			} else {
 				project, projectErr := noticeDB.ProjectByID(context.Background(), task.ProjectID)

@@ -21,6 +21,26 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
+func TestTaskScratchProcessDetailsIgnoresCurrentLockHolder(t *testing.T) {
+	fixture := newPRMergeFixture(t, "local", store.StateWorking)
+	scratch, err := ensureTaskScratch(fixture.home, fixture.project, fixture.task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock, err := os.OpenFile(filepath.Join(scratch, "branch-author-test.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	processes, err := taskScratchProcessDetails(fixture.home, fixture.project, fixture.task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(processes) != 0 {
+		t.Fatalf("current lock holder was treated as a Worker process in Task scratch: %+v", processes)
+	}
+}
+
 func TestSandboxProcessHandleTreatsExitedPIDFDAsGoneBeforePIDReuseCheck(t *testing.T) {
 	command := exec.Command("sleep", "300")
 	command.Stdout, command.Stderr = io.Discard, io.Discard

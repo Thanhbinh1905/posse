@@ -91,6 +91,47 @@ func TestConfinedTaskPersistenceDefersSnapshotsUntilRefresh(t *testing.T) {
 	}
 }
 
+func TestSnapshotRefreshWaitsForConfinedDatabaseOwner(t *testing.T) {
+	ctx := context.Background()
+	home := t.TempDir()
+	workerDB, err := Open(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err := workerDB.CreateProject(ctx, "shop", filepath.Join(home, "repo"), "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := workerDB.CreateTask(ctx, project.ID, Task{Seq: 1, Type: "change", Title: "Snapshot"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := workerDB.BeginSnapshotDeferral(ctx); err != nil {
+		t.Fatal(err)
+	}
+	refreshDB, err := Open(home)
+	if err != nil {
+		_ = workerDB.Close()
+		t.Fatal(err)
+	}
+	defer refreshDB.Close()
+
+	refreshCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer cancel()
+	if err := refreshDB.PersistStaleSnapshots(refreshCtx, 0); !errors.Is(err, context.DeadlineExceeded) {
+		_ = workerDB.Close()
+		t.Fatalf("refresh during confined database owner = %v, want deadline exceeded", err)
+	}
+	if err := workerDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := refreshDB.PersistStaleSnapshots(ctx, 0); err != nil {
+		t.Fatalf("refresh after confined database owner closed: %v", err)
+	}
+	if count, err := refreshDB.StaleSnapshotCount(ctx, project.ID); err != nil || count != 0 {
+		t.Fatalf("stale snapshots after serialized refresh = %d, %v; want none", count, err)
+	}
+}
+
 func TestTaskSnapshotsRebuildStateAndDailyBackupRetention(t *testing.T) {
 	ctx := context.Background()
 	home := t.TempDir()

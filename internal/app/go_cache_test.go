@@ -265,7 +265,7 @@ func TestWorkerGoBuildCacheTrimDoesNotWaitForSandboxStateLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	stateLock, err := acquireFileLock(context.Background(), db.Path+".mount-lock")
+	stateLock, err := acquireFileLock(context.Background(), db.Path+"-wal")
 	if err != nil {
 		t.Fatal(err)
 	}

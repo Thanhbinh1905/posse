@@ -135,7 +135,7 @@ func (s *Service) startReviewRound(ctx *axi.Context, db *store.DB, home string, 
 				targets = append(targets, store.ReviewTarget{Repository: member.Repository, Commit: member.Head})
 			}
 		} else {
-			lockDir, err := taskRecordDirectory(home, project, change)
+			lockDir, err := taskScratchPath(home, project, change)
 			if err != nil {
 				return err
 			}

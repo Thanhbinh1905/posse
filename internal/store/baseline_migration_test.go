@@ -17,6 +17,7 @@ func prepareSupportedHomeAtVersion(t *testing.T, db *DB, version int64) {
 		`DROP VIEW IF EXISTS current_verdicts`,
 		`DROP TRIGGER IF EXISTS clear_task_dependency_wait`,
 		`DROP TABLE IF EXISTS task_dependency_waits`,
+		`DROP TABLE IF EXISTS snapshot_refresh_required`,
 		`DROP TABLE IF EXISTS stale_project_snapshots`,
 		`DROP TABLE IF EXISTS stale_task_snapshots`,
 		`DROP TABLE IF EXISTS greenhouse_task_watches`,

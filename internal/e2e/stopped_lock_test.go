@@ -22,7 +22,7 @@ func TestProjectCommandDoesNotWaitForeverForStoppedLockOwner(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			f := newPRLifecycleFixtureWithLead(t, true)
 			defer f.db.Close()
-			path := f.db.Path + ".mount-lock"
+			path := f.db.Path + "-wal"
 			if kind == "fetch" {
 				path = filepath.Join(f.repo, ".git", "posse-fetch.lock")
 				configPath := filepath.Join(f.home, "config.toml")

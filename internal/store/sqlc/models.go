@@ -761,6 +761,11 @@ type Signal struct {
 	At       int64
 }
 
+type SnapshotRefreshRequired struct {
+	Singleton  int64
+	Generation int64
+}
+
 type StaleProjectSnapshot struct {
 	ProjectID  int64
 	Generation int64

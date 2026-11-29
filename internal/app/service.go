@@ -352,7 +352,11 @@ func (s *Service) openDB() (*store.DB, string, error) {
 		db, err = store.Open(home)
 	}
 	if err == nil {
-		err = db.PersistStaleSnapshots(context.Background(), 0)
+		if os.Getenv("POSSE_LANDLOCK_CONFINE") == "1" {
+			err = db.BeginSnapshotDeferral(context.Background())
+		} else {
+			err = db.PersistStaleSnapshots(context.Background(), 0)
+		}
 	}
 	if err != nil && db != nil {
 		_ = db.Close()
