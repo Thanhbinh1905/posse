@@ -378,7 +378,7 @@ func (s *Service) deliverNoticesWithSnapshot(ctx context.Context, db *store.DB, 
 	monitorsReceiver := extensionOwnsNotices(delivery) || lead.Agent == "claude" && delivery == config.NoticeDeliveryWatch
 	idleLead := lead.AgentStatus == "idle" || lead.AgentStatus == "done"
 	if monitorsReceiver && (idleLead || lead.Agent == "claude") && oldestNoticeAge(notices) >= leadReceiverGrace {
-		missing, err := s.leadReceiverMissing(project, lead)
+		missing, err := s.leadReceiverMissing(ctx, db, project, lead)
 		if err != nil {
 			return err
 		}
@@ -493,6 +493,30 @@ func extensionOwnsNotices(delivery string) bool {
 // before Posse treats the extension's receiver as missing.
 var leadReceiverGrace = 90 * time.Second
 
+// leadAckGrace is how long a Lead's acknowledgement of a delivered Notice
+// counts as receiver liveness. A one-shot handoff Watch exits after each
+// batch, so no process is registered during the gap while the Lead handles
+// that batch.
+var leadAckGrace = leadReceiverGrace
+
+// recentLeadAck reports whether the Lead acknowledged a Notice it had
+// actually received within the grace window. An ack of a Notice that was
+// never delivered does not prove a receiver is present.
+func recentLeadAck(notices []store.Notice) bool {
+	for i := range notices {
+		notice := &notices[i]
+		// Watch plugins acknowledge routine batches without the Lead, so an
+		// ack only proves liveness when the Notice needed a Lead decision.
+		if notice.DeliveredAt == 0 || notice.AckedAt == 0 || !noticeNeedsUser(*notice, "ask") {
+			continue
+		}
+		if currentTime()-notice.AckedAt < leadAckGrace.Milliseconds() {
+			return true
+		}
+	}
+	return false
+}
+
 var leadReceiverLive = func(home string, project store.Project) (bool, error) {
 	processes, err := systemWatchProcesses(home)
 	if err != nil {
@@ -501,10 +525,17 @@ var leadReceiverLive = func(home string, project store.Project) (bool, error) {
 	return liveLeadWatch(project, processes), nil
 }
 
-func (s *Service) leadReceiverMissing(project store.Project, lead herdr.Pane) (bool, error) {
+func (s *Service) leadReceiverMissing(ctx context.Context, db *store.DB, project store.Project, lead herdr.Pane) (bool, error) {
 	delivery := s.leadNoticeDelivery(project, lead.Agent)
 	monitorsReceiver := extensionOwnsNotices(delivery) || lead.Agent == "claude" && delivery == config.NoticeDeliveryWatch
 	if lead.Tokens["posse_attached"] == "true" || !monitorsReceiver {
+		return false, nil
+	}
+	notices, err := db.Notices(ctx, project.ID, false)
+	if err != nil {
+		return false, err
+	}
+	if recentLeadAck(notices) {
 		return false, nil
 	}
 	home, err := s.homePath()
@@ -539,7 +570,7 @@ func raiseDelayedNoticeAlert(ctx context.Context, db *store.DB, project store.Pr
 			overdue = append(overdue, notice.ID)
 		}
 	}
-	if len(overdue) == 0 {
+	if recentLeadAck(notices) || len(overdue) == 0 {
 		if currentAlert != nil {
 			_, err = db.AckNotices(ctx, project.ID, []string{fmt.Sprint(currentAlert.ID)})
 		}
@@ -577,7 +608,7 @@ func (s *Service) monitorLeadReceiver(ctx context.Context, db *store.DB, project
 		}
 	}
 	monitorsReceiver := extensionOwnsNotices(s.leadNoticeDelivery(project, lead.Agent)) || lead.Agent == "claude"
-	missing, err := s.leadReceiverMissing(project, lead)
+	missing, err := s.leadReceiverMissing(ctx, db, project, lead)
 	if err != nil {
 		return err
 	}

@@ -118,7 +118,7 @@ func (s *Service) adoptCurrentGeneration(ctx context.Context, db *store.DB, proj
 	}
 	lead, _ := herdr.FindPane(snapshot.Panes, project.LeadPaneID, project.LeadLabel)
 	if extensionOwnsNotices(s.leadNoticeDelivery(project, lead.Agent)) {
-		if missing, err := s.leadReceiverMissing(project, lead); err != nil || missing {
+		if missing, err := s.leadReceiverMissing(ctx, db, project, lead); err != nil || missing {
 			return false, err
 		}
 	}
