@@ -64,11 +64,12 @@ func TestReclaimTaskCandidatesRejectsRefOutsideTaskNamespace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := (&Service{}).reclaimTaskCandidates(ctx, db, home, project, task); err == nil {
-		t.Fatal("candidate cleanup accepted a persisted ref outside the Task namespace")
-	}
+	_, cleanupErr := (&Service{}).reclaimTaskCandidates(ctx, db, home, project, task)
 	if _, err := gitOutput(ctx, repo, "rev-parse", "--verify", "refs/heads/main"); err != nil {
-		t.Fatalf("unrelated main ref was removed: %v", err)
+		t.Fatalf("unrelated main ref was removed (cleanup error: %v): %v", cleanupErr, err)
+	}
+	if cleanupErr == nil {
+		t.Fatal("candidate cleanup accepted a persisted ref outside the Task namespace")
 	}
 }
 
