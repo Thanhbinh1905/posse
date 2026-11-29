@@ -20,6 +20,11 @@ WHERE tasks.project_id=? AND tasks.type='change' AND tasks.state IN ('done','mer
 AND NOT EXISTS (SELECT 1 FROM notices WHERE notices.task_id=tasks.id AND notices.acked_at IS NULL)
 AND NOT EXISTS (SELECT 1 FROM decisions WHERE decisions.task_id=tasks.id AND decisions.kind<>'workflow_stage' AND decisions.answered_at=0)
 AND NOT EXISTS (SELECT 1 FROM messages WHERE messages.task_id=tasks.id AND messages.status IN ('queued','claimed','interrupting','submitting'))
+AND NOT EXISTS (
+  SELECT 1 FROM delivery_operations o JOIN deliveries d ON d.id=o.delivery_id
+  WHERE d.task_id=tasks.id AND o.operation='executor_policy' AND o.subject='release' AND o.outcome='succeeded'
+  AND o.id=(SELECT MAX(o2.id) FROM delivery_operations o2 JOIN deliveries d2 ON d2.id=o2.delivery_id WHERE d2.task_id=tasks.id AND o2.operation='executor_policy' AND o2.outcome='succeeded')
+)
 AND NOT (
   tasks.landing_mode IN ('pr','greenhouse')
   AND EXISTS (
