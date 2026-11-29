@@ -13,6 +13,7 @@ import (
 
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/dispatch"
+	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
 	"github.com/thanhbinh1905/posse/internal/taskplan"
 )
@@ -557,6 +558,40 @@ func TestSkillSelectionIsFrozenIntoThePlan(t *testing.T) {
 	}
 	if got, want := skillInputNames(reconfigured.Inputs), []string{"posse", "posse-setup", "posse-down", "posse-update", "posse-better-each-day", "posse-deslop"}; !slices.Equal(got, want) {
 		t.Fatalf("plan without frozen skills selected %v, want %v", got, want)
+	}
+}
+
+func TestAddedMemberPlanUsesDeliveryOverrideAsReviewSource(t *testing.T) {
+	fixture := newWorkspaceMergeFixture(t, `[defaults]
+merge_mode = "local"
+review = "none"
+auto_teardown = "never"
+[repositories.e2e-tool]
+target_branch = "release"
+delivery = "local"
+`, []string{"worker"}, []string{"worker"})
+	gitTest(t, filepath.Join(fixture.workspace, "e2e-tool"), "branch", "release", "main")
+	admitRunningWorkspacePlan(t, fixture)
+	ctx := context.Background()
+	if err := fixture.db.UpdateTaskWorkspace(ctx, fixture.task.ID, "w1", "w1:p2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.db.UpdateTaskLaunch(ctx, fixture.task.ID, fixture.task.WorktreePath, "w1", "w1:p2", fixture.task.PaneLabel, "worker"); err != nil {
+		t.Fatal(err)
+	}
+	fake := fixture.service.Herdr.(*herdr.Fake)
+	fake.SnapshotValue.Panes = append(fake.SnapshotValue.Panes, herdr.Pane{PaneID: "w1:p2", WorkspaceID: "w1", Label: fixture.task.PaneLabel, Agent: "claude", AgentStatus: "idle"})
+	outcomeCLI(t, fixture.service, 0, "task", "add-member", "t1", "e2e-tool", "--base", "main", "--user-approved", "Add e2e-tool to this Task")
+	planTask, err := fixture.db.TaskByID(ctx, fixture.project.ID, fixture.task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := planTask.AdmittedPlan()
+	if err != nil || plan == nil || len(plan.Execution.Members) != 2 {
+		t.Fatalf("admitted plan was not revised with the Member: %#v, %v", plan, err)
+	}
+	if got := plan.Execution.Members[1].ReviewSource; got != "repositories.e2e-tool.delivery" {
+		t.Fatalf("Member ReviewSource = %q, want repositories.e2e-tool.delivery", got)
 	}
 }
 

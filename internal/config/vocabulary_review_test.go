@@ -125,6 +125,32 @@ func TestVocabularyMigrationValidatesBeforeRecordingCompletion(t *testing.T) {
 	}
 }
 
+func TestNestedLegacyReviewMigratesAfterVocabularyKeyUpgrade(t *testing.T) {
+	for name, marker := range map[string]string{"v2": vocabularyMarkerV2, "v3": vocabularyMarker} {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", filepath.Join(home, "missing-home"))
+			t.Setenv("PATH", t.TempDir())
+			path := ConfigPath(home, "shop")
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			original := marker + "[defaults]\nreview = 'quick'\n"
+			if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := Load(home, "shop")
+			if err != nil || cfg.Defaults.Delivery != "pr" {
+				t.Fatalf("legacy defaults.review blocked startup or did not fall back: delivery=%q err=%v", cfg.Defaults.Delivery, err)
+			}
+			data, err := os.ReadFile(path)
+			if err != nil || !strings.Contains(string(data), `delivery = "pr"`) || strings.Contains(string(data), "review =") {
+				t.Fatalf("legacy defaults.review was not migrated to PR delivery: %q, %v", data, err)
+			}
+		})
+	}
+}
+
 func TestReviewModeUpgradeFrom015UnifiesDeliveryAndDropsGateWhenUnavailable(t *testing.T) {
 	home := t.TempDir()
 	globalPath := ConfigPath(home, "")

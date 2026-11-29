@@ -623,9 +623,9 @@ func migrateVocabularyMap(values map[string]any, prefix string) (bool, error) {
 		if prefix != "" {
 			full = prefix + "." + key
 		}
-		target := ReplacementKey(full)
-		if isLegacyDeliveryKey(full) {
-			target = ""
+		target := ""
+		if !isLegacyDeliveryKey(full) {
+			target = ReplacementKey(full)
 		}
 		if target != "" {
 			newKey := target[strings.LastIndex(target, ".")+1:]
