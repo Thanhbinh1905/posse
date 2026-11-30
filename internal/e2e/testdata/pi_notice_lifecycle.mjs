@@ -75,7 +75,8 @@ function updateState(destination, stage) {
 }
 
 function spawn(command, args, options) {
-  const isHandoff = args[0] === "watch" && args.includes("--handoff");
+  const commandArgs = args[0] === "_adapter" ? args.slice(1) : args;
+  const isHandoff = commandArgs[0] === "watch" && commandArgs.includes("--handoff");
   if (isHandoff && failWatchSpawns > 0) {
     failWatchSpawns--;
     failedWatchAttempts++;
@@ -89,16 +90,16 @@ function spawn(command, args, options) {
     return failed;
   }
   const child = realSpawn(command, args, options);
-  const outcomeIndex = args.indexOf("--receipt-outcome");
+  const outcomeIndex = commandArgs.indexOf("--receipt-outcome");
   if (isHandoff) {
-    const destination = args[args.indexOf("--destination") + 1];
+    const destination = commandArgs[commandArgs.indexOf("--destination") + 1];
     activeWatches++;
     maxActiveWatches = Math.max(maxActiveWatches, activeWatches);
     watchStarts++;
     updateState(destination);
   }
   if (outcomeIndex >= 0) {
-    const outcome = args[outcomeIndex + 1];
+    const outcome = commandArgs[outcomeIndex + 1];
     child.once("close", (code) => outcomes.push(code === 0 ? outcome : `failed:${outcome}`));
   }
   const wrapped = new Proxy(child, {

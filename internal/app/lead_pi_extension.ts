@@ -64,10 +64,9 @@ function installLowkeyLayout() {
 	return state;
 }
 
-// Run one posse command and parse its JSON output.
-function runPosseJSON(args) {
+function runPosseAdapter(args) {
 	return new Promise((resolve, reject) => {
-		const command = spawn(posse, [...args, "--json"], { stdio: ["ignore", "pipe", "pipe"] });
+		const command = spawn(posse, ["_adapter", ...args], { stdio: ["ignore", "pipe", "pipe"] });
 		let stdout = "";
 		let stderr = "";
 		command.stdout.on("data", (chunk) => { stdout += chunk; });
@@ -101,7 +100,7 @@ function registerResearch(pi) {
 		required: ["task", "scope"],
 		properties: { task: { type: "string" }, scope: { type: "string" }, model: { type: "string" } },
 	};
-	const cancel = (id) => runPosseJSON(["research", "cancel", id]).catch(() => {});
+	const cancel = (id) => runPosseAdapter(["research", "cancel", id]).catch(() => {});
 	pi.registerTool({
 		name: "posse_research",
 		label: "Posse research",
@@ -114,14 +113,14 @@ function registerResearch(pi) {
 			// The name=value form keeps a task that begins with "--" a value.
 			const args = ["research", "start", "--harness", "pi", `--scope=${params.scope}`, `--prompt=${params.task}`, `--key=${key}`];
 			if (params.model) args.push(`--model=${params.model}`);
-			const started = await runPosseJSON(args);
+			const started = await runPosseAdapter(args);
 			const id = started.research.id;
 			research.owned.set(key, id);
 			const abort = () => { void cancel(id); };
 			if (signal?.aborted) abort();
 			signal?.addEventListener?.("abort", abort, { once: true });
 			try {
-				const settled = await runPosseJSON(["research", "wait", id]);
+				const settled = await runPosseAdapter(["research", "wait", id]);
 				const attempt = settled.research;
 				if (attempt.state !== "completed") throw new Error(`Posse research ${id} ${attempt.state}: ${attempt.note || "no result"}`);
 				return { content: [{ type: "text", text: attempt.result_text ?? "" }], details: { attempt: id, state: attempt.state, usage: attempt.usage, result: attempt.result } };
@@ -398,7 +397,7 @@ export default function (pi) {
 			resolve(false);
 			return;
 		}
-		const args = ["watch", "--json", "--receipt", delivery.delivery_id,
+		const args = ["_adapter", "watch", "--receipt", delivery.delivery_id,
 			"--receipt-outcome", outcome];
 		if (delivery.owner_token) args.push("--receipt-token", delivery.owner_token);
 		const record = startChild(args, ["ignore", "ignore", "ignore"], generation, (code) => resolve(code === 0));
@@ -443,7 +442,7 @@ export default function (pi) {
 		let output = "";
 		const watchRevision = choiceRevision;
 		const destination = runtime.destination;
-		const args = ["watch", "--json", "--quiet-routine", "--handoff", "--destination", destination];
+		const args = ["_adapter", "watch", "--quiet-routine", "--handoff", "--destination", destination];
 		if (runtime.continueFresh) args.push("--continue-fresh");
 		const record = startChild(args, ["ignore", "pipe", "ignore"], generation, async (code) => {
 			if (!isCurrent(generation)) return;

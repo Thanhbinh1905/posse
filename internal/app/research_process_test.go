@@ -408,6 +408,7 @@ func TestPiResearchToolTracksOwnedAttempts(t *testing.T) {
 	fake := filepath.Join(root, "posse")
 	script := `#!/bin/sh
 printf '%s\n' "$*" >>"` + log + `"
+if [ "$1" = _adapter ]; then shift; fi
 case "$1 $2" in
 "research start")
 	case "$*" in
@@ -468,9 +469,9 @@ esac
 	}
 	starts := 0
 	for _, line := range strings.Split(string(calls), "\n") {
-		if strings.HasPrefix(line, "research start") {
+		if strings.HasPrefix(line, "_adapter research start") {
 			starts++
-			for _, want := range []string{"--harness pi", "--scope=/repo", "--key=pi-tool:session-1:call-", "--json"} {
+			for _, want := range []string{"--harness pi", "--scope=/repo", "--key=pi-tool:session-1:call-"} {
 				if !strings.Contains(line, want) {
 					t.Fatalf("start %q missing %q", line, want)
 				}
@@ -478,10 +479,10 @@ esac
 		}
 	}
 	// Both executions of call-1 used one key; Posse returns the same attempt.
-	if starts != 3 || strings.Count(string(calls), "--key=pi-tool:session-1:call-1 ") != 2 {
+	if starts != 3 || strings.Count(string(calls), "--key=pi-tool:session-1:call-1") != 2 {
 		t.Fatalf("starts=%d calls:\n%s", starts, calls)
 	}
-	if strings.Count(string(calls), "research cancel r9") < 1 || strings.Contains(string(calls), "research cancel r7") {
+	if strings.Count(string(calls), "_adapter research cancel r9") < 1 || strings.Contains(string(calls), "_adapter research cancel r7") {
 		t.Fatalf("cancel did not bind to the owned attempt:\n%s", calls)
 	}
 }
