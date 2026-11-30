@@ -15,9 +15,9 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
-func runLegacyLookoutJSON(f *prLifecycleFixture, args ...string) ([]byte, error) {
+func runLegacyLookoutJSON(f *prLifecycleFixture, env []string, args ...string) ([]byte, error) {
 	command := exec.Command(f.binary, append([]string{"lookout", "--json"}, args...)...)
-	command.Dir, command.Env = f.repo, f.leadEnv
+	command.Dir, command.Env = f.repo, env
 	return command.CombinedOutput()
 }
 
@@ -28,11 +28,35 @@ func Test014LeadAdapterVocabularyHandoffAndReceipt(t *testing.T) {
 	stopBackgroundWatch(t, f)
 	for _, adapter := range []string{"pi", "opencode"} {
 		t.Run(adapter, func(t *testing.T) {
+			session := "retained-session"
+			env := f.leadEnv
+			leadKind := adapter
+			if adapter == "pi" {
+				env = setEnv(env, "PI_SESSION_ID", session)
+			} else {
+				env = setEnv(env, "OPENCODE_SESSION_ID", session)
+			}
+			leadAgent := store.LeadAgent{Kind: leadKind, Session: session}
+			if err := f.db.SetProjectLeadAgent(context.Background(), f.project.ID, leadAgent); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.db.SetProjectLeadAgent(context.Background(), f.project.ID, store.LeadAgent{Kind: leadKind, Session: "different-session"}); err != nil {
+				t.Fatal(err)
+			}
+			if output, err := runLegacyLookoutJSON(f, env, "--quiet-routine", "--handoff", "--destination", adapter+":"+session); err == nil || !strings.Contains(string(output), "legacy_adapter_forbidden") {
+				t.Fatalf("lookout accepted a session different from the recorded Lead session: err=%v output=%s", err, output)
+			}
+			if err := f.db.SetProjectLeadAgent(context.Background(), f.project.ID, leadAgent); err != nil {
+				t.Fatal(err)
+			}
 			id, err := f.db.CreateNotice(context.Background(), store.Notice{ProjectID: f.project.ID, Kind: "worker_error", Summary: "Retained adapter upgrade notice"})
 			if err != nil {
 				t.Fatal(err)
 			}
-			outputBytes, err := runLegacyLookoutJSON(f, "--quiet-routine", "--handoff", "--destination", adapter+":retained-session")
+			if output, err := runLegacyLookoutJSON(f, f.callerEnv, "--quiet-routine", "--handoff", "--destination", adapter+":"+session); err == nil || !strings.Contains(string(output), "legacy_adapter_forbidden") {
+				t.Fatalf("unmarked caller used the retained lookout route: err=%v output=%s", err, output)
+			}
+			outputBytes, err := runLegacyLookoutJSON(f, env, "--quiet-routine", "--handoff", "--destination", adapter+":"+session)
 			if err != nil {
 				t.Fatalf("retained lookout handoff: %v\n%s", err, outputBytes)
 			}
@@ -59,7 +83,7 @@ func Test014LeadAdapterVocabularyHandoffAndReceipt(t *testing.T) {
 				t.Fatalf("retained adapter lost its Notice: %s", output)
 			}
 			wrongOwner := exec.Command(f.binary, "lookout", "--json", "--receipt", batch.Delivery.ID, "--receipt-outcome", "accepted", "--receipt-token", "wrong-owner")
-			wrongOwner.Dir, wrongOwner.Env = f.repo, f.leadEnv
+			wrongOwner.Dir, wrongOwner.Env = f.repo, env
 			if output, err := wrongOwner.CombinedOutput(); err == nil {
 				t.Fatalf("compatibility path accepted the wrong receipt owner: %s", output)
 			}
@@ -67,7 +91,7 @@ func Test014LeadAdapterVocabularyHandoffAndReceipt(t *testing.T) {
 			if err != nil || len(before) != 1 || before[0].DeliveredAt != 0 {
 				t.Fatalf("wrong owner changed delivery state: %#v %v", before, err)
 			}
-			if output, err := runLegacyLookoutJSON(f, "--receipt", batch.Delivery.ID, "--receipt-outcome", "accepted", "--receipt-token", batch.Delivery.Token); err != nil {
+			if output, err := runLegacyLookoutJSON(f, env, "--receipt", batch.Delivery.ID, "--receipt-outcome", "accepted", "--receipt-token", batch.Delivery.Token); err != nil {
 				t.Fatalf("retained lookout receipt: %v\n%s", err, output)
 			}
 			notices, err := f.db.NoticesByIDs(context.Background(), f.project.ID, []int64{id})
