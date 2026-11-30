@@ -95,9 +95,6 @@ func claimProjectReclaimerAttempt(ctx context.Context, marker string) (int, bool
 	return failures, true, nil
 }
 
-// projectReclaimerStampDue reads the stamp's consecutive failure count and
-// reports whether the next pass is due. Each failure doubles the interval up
-// to sixteen hours.
 func projectReclaimerStampDue(marker string) (int, bool, error) {
 	info, err := os.Lstat(marker)
 	if os.IsNotExist(err) {
@@ -134,9 +131,6 @@ func writeProjectReclaimerStamp(marker string, failures int) error {
 
 const projectReclaimerFailureThreshold = 3
 
-// recordReclaimerFailure raises at most one open maintenance_failing Notice
-// per Project, and only after repeated failed passes. Individual failures are
-// logged; they never raise pr_watch_failing.
 func (s *Service) recordReclaimerFailure(db *store.DB, project store.Project, home string, cause error) {
 	log.Printf("posse: Project %s Reclaimer failed: %v", project.Name, cause)
 	marker, err := projectReclaimerMarkerPath(home, project)
