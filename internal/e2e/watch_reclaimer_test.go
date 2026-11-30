@@ -93,11 +93,11 @@ func TestProjectWatchReclaimsSurplusIdleSandbox(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := os.Remove(filepath.Join(f.home, "projects", f.project.Name, "project-reclaimer.stamp")); err != nil && !os.IsNotExist(err) {
-		t.Fatal(err)
-	}
-	runWatchPass(t, f.binary, f.repo, f.leadEnv)
 	if !waitForCondition(10*time.Second, func() bool {
+		if err := os.Remove(filepath.Join(f.home, "projects", f.project.Name, "project-reclaimer.stamp")); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		runWatchPass(t, f.binary, f.repo, f.leadEnv)
 		_, err := os.Stat(path)
 		return os.IsNotExist(err)
 	}) {

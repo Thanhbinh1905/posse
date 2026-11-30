@@ -61,17 +61,19 @@ func (s *Service) runProjectReclaimer(ctx context.Context, db *store.DB, project
 		state.lastFailure = time.Now()
 		s.recordReclaimerFailure(db, project, state, err)
 	}
-	if state.failures > 0 && time.Since(state.lastFailure) < projectReclaimerBackoff(state.failures) {
-		return
+	stampUnusable := func(err error) {
+		if state.failures == 0 || time.Since(state.lastFailure) >= projectReclaimerBackoff(state.failures) {
+			fail(err)
+		}
 	}
 	marker, err := projectReclaimerMarkerPath(home, project)
 	if err != nil {
-		fail(fmt.Errorf("validate Project Reclaimer marker: %w", err))
+		stampUnusable(fmt.Errorf("validate Project Reclaimer marker: %w", err))
 		return
 	}
 	stamp, err := readProjectReclaimerStamp(marker)
 	if err != nil {
-		fail(fmt.Errorf("inspect Project Reclaimer marker: %w", err))
+		stampUnusable(fmt.Errorf("inspect Project Reclaimer marker: %w", err))
 		return
 	}
 	if !stamp.due() {
