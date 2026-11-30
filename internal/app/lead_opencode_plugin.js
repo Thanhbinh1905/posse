@@ -51,7 +51,12 @@ export const PosseLead = async ({ client, directory }) => {
   };
 
   const watch = () => {
-    if (stopped || watcher || pending || !session || (!prompting && (!idle || sending))) return;
+    if (stopped || watcher || !session) return;
+    if (pending) {
+      if (idle && !sending) flush();
+      return;
+    }
+    if (!prompting && (!idle || sending)) return;
     let current;
     try {
       current = spawnOwned(["watch", "--quiet-routine", "--handoff", "--destination", `opencode:${session}`], {
@@ -95,11 +100,12 @@ export const PosseLead = async ({ client, directory }) => {
       if (stopped) return;
       console.error("Posse OpenCode Notice: session delivery failed", error);
       pending = output;
+      idle = true;
       retry();
     }).finally(() => {
       sending = false;
       prompting = false;
-      if (!stopped && idle) {
+      if (!stopped && idle && !pending) {
         flush();
         schedule(0);
       }
