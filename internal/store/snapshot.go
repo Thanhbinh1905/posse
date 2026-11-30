@@ -824,7 +824,7 @@ func (db *DB) writeProjectSnapshotWithGeneration(ctx context.Context, projectID 
 
 func (db *DB) projectSnapshotLock(ctx context.Context, projectID int64, exclusive bool) (*os.File, error) {
 	lockPath := db.Path + ".project-" + strconv.FormatInt(projectID, 10) + ".snapshot.lock"
-	lockCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	lockCtx, cancel := context.WithTimeout(ctx, time.Duration(sqliteBusyTimeoutMillis)*time.Millisecond)
 	defer cancel()
 	var lock *os.File
 	var err error

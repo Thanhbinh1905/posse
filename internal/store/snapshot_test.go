@@ -802,7 +802,7 @@ func TestProjectSnapshotWriteRechecksIdentityAfterLock(t *testing.T) {
 		_ = lock.Close()
 		t.Fatalf("unbounded snapshot write while lock held = %v, want ErrBusy", err)
 	}
-	if elapsed := time.Since(started); elapsed > 2*time.Second {
+	if elapsed := time.Since(started); elapsed > 7*time.Second {
 		_ = lock.Close()
 		t.Fatalf("snapshot lock wait took %s, want bounded wait", elapsed)
 	}
