@@ -55,7 +55,7 @@ func TestRealClaudeBackgroundWatchWakesOnlyForNotice(t *testing.T) {
 	firstWatchStarted := filepath.Join(f.root, "claude-watch-started")
 	rearmedWatchStarted := filepath.Join(f.root, "claude-watch-rearmed")
 	watchCommand := func(marker string) string {
-		return fmt.Sprintf("touch %s && exec %s watch --json --quiet-routine --handoff --destination \"claude:${CLAUDE_CODE_SESSION_ID}\"", shellQuote(marker), shellQuote(f.binary))
+		return fmt.Sprintf("touch %s && exec %s watch --quiet-routine --handoff --destination \"claude:${CLAUDE_CODE_SESSION_ID}\"", shellQuote(marker), shellQuote(f.binary))
 	}
 	server := claudeLocalModel(t, func(call int, body string) []map[string]any {
 		requests <- modelRequest{call: call, body: body}

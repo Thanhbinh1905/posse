@@ -60,13 +60,13 @@ func TestBrokenProjectDoesNotBlockHomeListOrProjectsRegeneration(t *testing.T) {
 	}
 
 	output.Reset()
-	if code := cli.Run([]string{"list", "--all", "--json"}); code != 0 {
+	if code := cli.Run([]string{"list", "--all"}); code != 0 {
 		t.Fatalf("list --all failed on a broken Project: code=%d output=%s", code, output.String())
 	}
 	var result struct {
 		Projects []map[string]any `json:"projects"`
 	}
-	if err := json.Unmarshal(output.Bytes(), &result); err != nil {
+	if err := json.Unmarshal(decodeCLIJSON(t, output.String()), &result); err != nil {
 		t.Fatalf("decode list JSON: %v: %s", err, output.String())
 	}
 	if len(result.Projects) != 2 || result.Projects[0]["name"] != "broken" || result.Projects[0]["error"] == nil || result.Projects[1]["name"] != "good" {
@@ -116,11 +116,11 @@ func TestProjectShowSeparatesRepositoryStatusFromLeadLiveness(t *testing.T) {
 	var output bytes.Buffer
 	cli := testService(home, fake).CLI()
 	cli.Out = &output
-	if code := cli.Run([]string{"--json", "project", "show"}); code != 0 {
+	if code := cli.Run([]string{"project", "show"}); code != 0 {
 		t.Fatalf("project show failed: code=%d output=%s", code, output.String())
 	}
 	var result map[string]any
-	if err := json.Unmarshal(output.Bytes(), &result); err != nil {
+	if err := json.Unmarshal(decodeCLIJSON(t, output.String()), &result); err != nil {
 		t.Fatalf("decode project show: %v: %s", err, output.String())
 	}
 	if result["status"] != "active" || result["lead"] != "working" || result["target_branch"] != "main" {

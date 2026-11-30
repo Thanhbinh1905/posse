@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/thanhbinh1905/posse/internal/app"
+	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/store"
 	"github.com/thanhbinh1905/posse/internal/taskplan"
 )
@@ -1140,9 +1142,20 @@ func (c *greenhouseContract) reviewArgs() []string {
 }
 
 func (c *greenhouseContract) posse(env []string, dir string, args ...string) (string, error) {
-	command := exec.Command(c.f.binary, args...)
+	cli := app.New("", nil).CLI()
+	actualArgs, agentOnly, changed := normalizeE2ECLIArgs(cli.Root, args)
+	command := exec.Command(c.f.binary, actualArgs...)
 	command.Dir, command.Env = dir, taskAuthorGenerationEnv(env)
 	output, err := command.CombinedOutput()
+	if agentOnly && changed {
+		decoded, decodeErr := axi.DecodeCLIOutput(string(output))
+		if decodeErr != nil {
+			return string(output), fmt.Errorf("decode CLI output: %w", decodeErr)
+		}
+		if encoded, marshalErr := json.Marshal(decoded); marshalErr == nil {
+			output = encoded
+		}
+	}
 	return string(output), err
 }
 

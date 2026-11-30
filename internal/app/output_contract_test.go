@@ -68,11 +68,11 @@ func TestTaskOutputContract(t *testing.T) {
 	run := func(args ...string) map[string]any {
 		t.Helper()
 		output.Reset()
-		if code := cli.Run(append([]string{"--json"}, args...)); code != 0 {
+		if code := cli.Run(args); code != 0 {
 			t.Fatalf("%v: %d %s", args, code, output.String())
 		}
 		var result map[string]any
-		if err := json.Unmarshal(output.Bytes(), &result); err != nil {
+		if err := json.Unmarshal(decodeCLIJSON(t, output.String()), &result); err != nil {
 			t.Fatal(err)
 		}
 		return result
@@ -151,14 +151,14 @@ func TestTaskOutputContract(t *testing.T) {
 	}
 	t.Chdir(repo)
 	output.Reset()
-	if code := cli.Run([]string{"--json", "show", "duplicate"}); code != 1 {
+	if code := cli.Run([]string{"show", "duplicate"}); code != 1 {
 		t.Fatalf("ambiguous name accepted: %d %s", code, output.String())
 	}
 	if !strings.Contains(output.String(), `"task_ambiguous"`) || !strings.Contains(output.String(), "t1") || !strings.Contains(output.String(), "t2") {
 		t.Errorf("ambiguous: %s", output.String())
 	}
 	output.Reset()
-	if code := cli.Run([]string{"--json", "show", "t1"}); code != 0 {
+	if code := cli.Run([]string{"show", "t1"}); code != 0 {
 		t.Errorf("ID not accepted: %d %s", code, output.String())
 	}
 }
@@ -207,16 +207,14 @@ func TestEveryCommandUsesSharedOutputFormat(t *testing.T) {
 		t.Fatalf("only %d commands tested", len(paths))
 	}
 	for _, path := range paths {
-		for _, format := range []string{"--json", ""} {
-			var output bytes.Buffer
-			cli.Out = &output
-			args := append([]string(nil), path...)
-			if format != "" {
-				args = append(args, format)
-			}
-			if code := cli.Run(args); code != 0 || strings.Contains(output.String(), "TaskID") || strings.Contains(output.String(), "TransitionAt") || !strings.Contains(output.String(), "task_id") || !strings.Contains(output.String(), "transition_at") || strings.Contains(output.String(), "1735689600000") {
-				t.Errorf("%v: code=%d output=%s", args, code, output.String())
-			}
+		var output bytes.Buffer
+		cli.Out = &output
+		args := append([]string(nil), path...)
+		if len(path) == 2 && path[0] == "_adapter" && path[1] == "dashboard" {
+			args = append(args, "--json")
+		}
+		if code := cli.Run(args); code != 0 || strings.Contains(output.String(), "TaskID") || strings.Contains(output.String(), "TransitionAt") || !strings.Contains(output.String(), "task_id") || !strings.Contains(output.String(), "transition_at") || strings.Contains(output.String(), "1735689600000") {
+			t.Errorf("%v: code=%d output=%s", args, code, output.String())
 		}
 	}
 }

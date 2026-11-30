@@ -16,6 +16,7 @@ export const PosseLead = async ({ client, directory }) => {
   let timer;
   let stopped = false;
   let sending = false;
+  let prompting = false;
   let backoff = 1_000;
   const children = new Map();
 
@@ -50,7 +51,7 @@ export const PosseLead = async ({ client, directory }) => {
   };
 
   const watch = () => {
-    if (stopped || watcher || pending || !session || !idle || sending) return;
+    if (stopped || watcher || pending || !session || (!prompting && (!idle || sending))) return;
     let current;
     try {
       current = spawnOwned(["watch", "--quiet-routine", "--handoff", "--destination", `opencode:${session}`], {
@@ -82,6 +83,7 @@ export const PosseLead = async ({ client, directory }) => {
     const output = pending;
     pending = undefined;
     sending = true;
+    prompting = true;
     idle = false;
     void client.session.prompt({
       path: { id: session }, query: { directory },
@@ -96,11 +98,13 @@ export const PosseLead = async ({ client, directory }) => {
       retry();
     }).finally(() => {
       sending = false;
+      prompting = false;
       if (!stopped && idle) {
         flush();
         schedule(0);
       }
     });
+    schedule(0);
   };
 
   schedule(0);
