@@ -1,6 +1,6 @@
 # CLI command audiences
 
-The User-facing CLI is limited to commands the User invokes directly. The Lead and Workers use agent-only commands, which emit TOON and reject `--json` and `--format`. The `HumanOutput` command property marks commands that may render human output.
+The User-facing CLI is limited to commands the User invokes directly. The Lead and Workers use agent-only commands, which emit TOON and reject `--json` and `--format`. The `HumanOutput` command property marks commands that may render human output. Hidden `_adapter watch` and `_adapter research` compatibility routes remain available only to a matching, recorded Lead harness so already-running adapters continue working until restart; they are not supported User commands.
 
 | Command | Audience | Reason |
 | --- | --- | --- |
@@ -127,7 +127,8 @@ The User-facing CLI is limited to commands the User invokes directly. The Lead a
 
 | Program | Interface | Reason to keep JSON in this PR |
 | --- | --- | --- |
-| `internal/setup/skills/posse-board/refresh.sh` and its browser page | `posse _adapter dashboard` JSON output | The browser page consumes this machine-data endpoint. It is the only Posse CLI command that emits JSON for a machine consumer. |
+| `internal/setup/skills/posse-board/refresh.sh` and its browser page | `posse _adapter dashboard` JSON output | The browser page consumes the sole supported machine-data endpoint. |
+| Already-running Pi/OpenCode Lead adapters | Hidden `_adapter watch` and `_adapter research` JSON output | Caller-guarded compatibility until the Lead restarts; not a supported machine-data interface. |
 | `notify.command` | JSON on stdin | This is a configured integration contract, not Posse CLI output. |
 | `internal/app/greenhouse.go`, `internal/app/greenhouse_delivery.go`, and forge command adapters | JSON from `gh` and reviewer protocols | These are external program interfaces, not Posse CLI output. |
 | `internal/app/update.go` and `internal/app/setup.go` subprocesses | JSON from Posse self-exec and Herdr CLI | These are private machine-to-machine interfaces used for update preflight, setup and Herdr plugin inventory. |
@@ -139,4 +140,4 @@ The Pi and OpenCode adapters invoke `posse watch` and forward its AXI output ver
 
 ## Human-facing output
 
-Human-facing commands retain their explicit output formats. The board dashboard remains the only CLI machine-data endpoint that emits JSON.
+Human-facing commands retain their explicit output formats. The board dashboard remains the only supported CLI machine-data JSON endpoint; hidden compatibility routes serve only resident adapters until restart.

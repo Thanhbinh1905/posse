@@ -163,7 +163,7 @@ func TestTaskOutputContract(t *testing.T) {
 	}
 }
 
-func TestAdapterRetainsOnlyDashboardMachineEndpoint(t *testing.T) {
+func TestAdapterKeepsDashboardAndGuardedLegacyRoutes(t *testing.T) {
 	cli := testService(t.TempDir(), nil).CLI()
 	var adapter *axi.Command
 	for _, command := range cli.Root.Subcommands {
@@ -172,15 +172,35 @@ func TestAdapterRetainsOnlyDashboardMachineEndpoint(t *testing.T) {
 			break
 		}
 	}
-	if adapter == nil || len(adapter.Subcommands) != 1 || adapter.Subcommands[0].Name != "dashboard" {
-		t.Fatalf("adapter command = %#v, want dashboard only", adapter)
+	if adapter == nil {
+		t.Fatal("hidden adapter command is missing")
+	}
+	children := map[string]*axi.Command{}
+	for _, command := range adapter.Subcommands {
+		children[command.Name] = command
+	}
+	if dashboard := children["dashboard"]; dashboard == nil || !dashboard.MachineJSON || !dashboard.Hidden {
+		t.Fatalf("dashboard adapter = %#v, want hidden machine JSON endpoint", dashboard)
+	}
+	watch := children["watch"]
+	research := children["research"]
+	if watch == nil || !watch.Hidden || !watch.MachineJSON || research == nil || !research.Hidden || len(research.Subcommands) != 3 {
+		t.Fatalf("legacy adapter routes = %#v, %#v", watch, research)
+	}
+	for _, command := range research.Subcommands {
+		if !command.Hidden || !command.MachineJSON {
+			t.Fatalf("legacy research route = %#v", command)
+		}
 	}
 	var output bytes.Buffer
 	cli.Out, cli.ErrOut = &output, &output
-	for _, args := range [][]string{{"_adapter", "watch"}, {"_adapter", "research", "start"}} {
+	t.Setenv("PI_CODING_AGENT", "")
+	t.Setenv("PI_SESSION_ID", "")
+	t.Setenv("OPENCODE_SESSION_ID", "")
+	for _, args := range [][]string{{"_adapter", "watch", "--handoff", "--destination", "pi:session", "--quiet-routine"}, {"_adapter", "research", "start", "--harness", "pi"}} {
 		output.Reset()
-		if code := cli.Run(args); code == 0 {
-			t.Fatalf("removed adapter command %v still runs: %q", args, output.String())
+		if code := cli.Run(args); code == 0 || !strings.Contains(output.String(), "legacy_adapter_forbidden") {
+			t.Fatalf("unmarked caller used legacy adapter route %v: code=%d output=%q", args, code, output.String())
 		}
 	}
 }
