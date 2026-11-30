@@ -31,11 +31,26 @@ var migrationFiles embed.FS
 
 type DB struct {
 	*sql.DB
-	Path           string
-	queries        *dbgen.Queries
-	planCacheMu    sync.Mutex
-	planCache      map[taskPlanCacheKey]cachedTaskPlan
-	planCacheBytes int64
+	Path                 string
+	queries              *dbgen.Queries
+	planCacheMu          sync.Mutex
+	planCache            map[taskPlanCacheKey]cachedTaskPlan
+	planCacheBytes       int64
+	snapshotDeferralMu   sync.Mutex
+	snapshotDeferralLock *os.File
+	snapshotCaptured     func(kind string)
+}
+
+func (db *DB) Close() error {
+	db.snapshotDeferralMu.Lock()
+	defer db.snapshotDeferralMu.Unlock()
+	err := db.DB.Close()
+	lock := db.snapshotDeferralLock
+	db.snapshotDeferralLock = nil
+	if lock != nil {
+		err = errors.Join(err, lock.Close())
+	}
+	return err
 }
 
 var ErrNotFound = sql.ErrNoRows

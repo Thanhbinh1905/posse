@@ -21,7 +21,7 @@ import (
 func TestCompletedTaskWithoutPaneRelaunchesAndReceivesQueuedMessage(t *testing.T) {
 	for _, state := range []store.State{store.StateDone, store.StateMerging} {
 		t.Run(string(state), func(t *testing.T) {
-			fixture := newPRLifecycleFixture(t)
+			fixture := newPRLifecycleFixtureWithManualWatchOwner(t)
 			defer fixture.db.Close()
 			brief := filepath.Join(fixture.root, "change.md")
 			if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: PR lifecycle change\ndone_when: committed change exists\n---\nMake a change.\n"), 0o600); err != nil {

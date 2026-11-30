@@ -1,0 +1,487 @@
+package app
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/thanhbinh1905/posse/internal/store"
+)
+
+func TestReclaimerRechecksTaskOwnershipUnderSandboxStateLock(t *testing.T) {
+	fixture := newStartFixture(t)
+	ctx := context.Background()
+	db, err := store.Open(fixture.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	taskID, err := db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 1, Type: "change", Title: "Terminal Task", Branch: "posse/t1", BaseRef: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE tasks SET state=? WHERE id=?`, string(store.StateTornDown), taskID); err != nil {
+		t.Fatal(err)
+	}
+	task, err := db.TaskByID(ctx, fixture.project.ID, taskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scratch, err := taskScratchPath(fixture.home, fixture.project, task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	worktree := filepath.Join(scratch, "nested-worktree")
+	if err := os.MkdirAll(filepath.Dir(worktree), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gitOutput(ctx, fixture.repo, "worktree", "add", "--detach", worktree, "main"); err != nil {
+		t.Fatal(err)
+	}
+
+	lock, err := acquireFileLock(ctx, db.Path+".mount-lock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- fixture.service.reclaimProject(ctx, db, fixture.project, fixture.home) }()
+	time.Sleep(100 * time.Millisecond)
+	if _, err := os.Stat(worktree); err != nil {
+		t.Fatalf("Reclaimer removed the Task scratch worktree before acquiring the shared lock: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE tasks SET state=? WHERE id=?`, string(store.StateWorking), taskID); err != nil {
+		t.Fatal(err)
+	}
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(worktree); err != nil {
+		t.Fatalf("Reclaimer removed a Task scratch worktree after the Task became live: %v", err)
+	}
+}
+
+func TestInitialProjectReclaimerPreservesLiveTaskProcessUsingOrphanScratch(t *testing.T) {
+	fixture := newStartFixture(t)
+	ctx := context.Background()
+	db, err := store.Open(fixture.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	liveTaskID, err := db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 1, Type: "change", Title: "Live Task", Branch: "posse/live", BaseRef: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Transition(ctx, liveTaskID, store.StateSpawning, store.StateWorking, "cli", "Worker started"); err != nil {
+		t.Fatal(err)
+	}
+	const taskMarker = "live-task-marker"
+	if _, err := db.ExecContext(ctx, `UPDATE tasks SET containment_marker=? WHERE id=?`, taskMarker, liveTaskID); err != nil {
+		t.Fatal(err)
+	}
+	orphanScratch := filepath.Join(fixture.home, "scratch", fixture.project.Name, "t2")
+	if err := os.MkdirAll(orphanScratch, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cache := filepath.Join(orphanScratch, "cache")
+	if err := os.WriteFile(cache, []byte("live Task cache"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ready := filepath.Join(filepath.Dir(fixture.repo), "child-ready")
+	child := exec.Command("sh", "-c", `exec 3<cache; printf ready > "$1"; exec sleep 600`, "live-task-child", ready)
+	child.Dir = orphanScratch
+	child.Env = append(os.Environ(), "POSSE_TASK_ID="+taskMarker)
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = child.Process.Kill()
+		_ = child.Wait()
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := os.Stat(ready); err != nil {
+		t.Fatalf("live Task child did not open its scratch cache: %v", err)
+	}
+
+	fixture.service.startProjectReclaimer(ctx, db, fixture.project, fixture.home)
+	if !fixture.service.waitForWatchMaintenance(5 * time.Second) {
+		t.Fatal("initial Project Reclaimer pass did not finish")
+	}
+	marker := filepath.Join(fixture.home, "projects", fixture.project.Name, "project-reclaimer.stamp")
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("initial Project Reclaimer pass did not stamp completion: %v", err)
+	}
+	if err := child.Process.Signal(syscall.Signal(0)); err != nil {
+		t.Fatalf("initial Reclaimer pass stopped a live Task child: %v", err)
+	}
+	if contents, err := os.ReadFile(cache); err != nil || string(contents) != "live Task cache" {
+		t.Fatalf("initial Reclaimer pass removed live Task data: %q %v", contents, err)
+	}
+}
+
+func TestProjectReclaimerSchedulesEachProjectWhileSharingTheFileLock(t *testing.T) {
+	fixture := newStartFixture(t)
+	ctx := context.Background()
+	db, err := store.Open(fixture.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	otherRoot := filepath.Join(filepath.Dir(fixture.repo), "other-repo")
+	initRepo(t, otherRoot)
+	other, err := db.CreateProject(ctx, "other", otherRoot, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(fixture.home, "cache"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := acquireFileLock(ctx, filepath.Join(fixture.home, "cache", "project-reclaimer.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture.service.startProjectReclaimer(ctx, db, fixture.project, fixture.home)
+	fixture.service.startProjectReclaimer(ctx, db, other, fixture.home)
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !fixture.service.waitForWatchMaintenance(5 * time.Second) {
+		t.Fatal("Project Reclaimer passes did not finish")
+	}
+	for _, project := range []store.Project{fixture.project, other} {
+		marker := filepath.Join(fixture.home, "projects", project.Name, "project-reclaimer.stamp")
+		if _, err := os.Stat(marker); err != nil {
+			t.Errorf("Project %s did not receive a Reclaimer pass: %v", project.Name, err)
+		}
+	}
+}
+
+func TestProjectRepositoryAvailabilityRejectsRepositoryRedirection(t *testing.T) {
+	fixture := newStartFixture(t)
+	ctx := context.Background()
+	db, err := store.Open(fixture.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	foreignRoot := filepath.Join(filepath.Dir(fixture.repo), "foreign-repo")
+	initRepo(t, foreignRoot)
+	registeredRoot := fixture.repo + "-registered"
+	if err := os.Rename(fixture.repo, registeredRoot); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(foreignRoot, fixture.repo); err != nil {
+		t.Fatal(err)
+	}
+	available, err := projectRepositoryAvailable(ctx, db, fixture.project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if available {
+		t.Fatal("Reclaimer accepted a foreign repository redirected through the registered Project path")
+	}
+}
+
+func TestProjectRepositoryAvailabilityRejectsForeignCommonDirectory(t *testing.T) {
+	fixture := newStartFixture(t)
+	ctx := context.Background()
+	db, err := store.Open(fixture.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	foreignRoot := filepath.Join(filepath.Dir(fixture.repo), "foreign-repo")
+	initRepo(t, foreignRoot)
+	gitDir := filepath.Join(fixture.repo, ".git")
+	backupGitDir := filepath.Join(fixture.repo, ".git-original")
+	if err := os.Rename(gitDir, backupGitDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(foreignRoot, ".git"), gitDir); err != nil {
+		t.Fatal(err)
+	}
+	available, err := projectRepositoryAvailable(ctx, db, fixture.project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if available {
+		t.Fatal("Reclaimer accepted a repository whose common directory belongs to another Project")
+	}
+}
+
+func TestProjectReclaimerDoesNotMarkUnavailableRepositoryAsCleaned(t *testing.T) {
+	fixture := newStartFixture(t)
+	ctx := context.Background()
+	db, err := store.Open(fixture.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	project := fixture.project
+	project.Root = filepath.Join(fixture.home, "not-a-repository")
+	marker := filepath.Join(fixture.home, "projects", project.Name, "project-reclaimer.stamp")
+	fixture.service.startProjectReclaimer(ctx, db, project, fixture.home)
+	if !fixture.service.waitForWatchMaintenance(time.Second) {
+		t.Fatal("unavailable-repository Reclaimer did not finish")
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("unavailable repository was marked cleaned: %v", err)
+	}
+
+	project.Root = fixture.repo
+	fixture.service.startProjectReclaimer(ctx, db, project, fixture.home)
+	if !fixture.service.waitForWatchMaintenance(time.Second) {
+		t.Fatal("available-repository Reclaimer did not finish")
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("available repository did not complete Reclaimer pass: %v", err)
+	}
+}
+
+func TestReclaimerStopsLiveScratchProcessBeforeRemovingTerminalTaskWorktree(t *testing.T) {
+	fixture := newStartFixture(t)
+	ctx := context.Background()
+	db, err := store.Open(fixture.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	taskID, err := db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 1, Type: "change", Title: "Terminal Task", Branch: "posse/t1", BaseRef: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE tasks SET state=? WHERE id=?`, string(store.StateTornDown), taskID); err != nil {
+		t.Fatal(err)
+	}
+	task, err := db.TaskByID(ctx, fixture.project.ID, taskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scratch, err := taskScratchPath(fixture.home, fixture.project, task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	worktree := filepath.Join(scratch, "nested-worktree")
+	if err := os.MkdirAll(filepath.Dir(worktree), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gitOutput(ctx, fixture.repo, "worktree", "add", "--detach", worktree, "main"); err != nil {
+		t.Fatal(err)
+	}
+	ready := filepath.Join(filepath.Dir(fixture.repo), "child-ready")
+	observed := filepath.Join(filepath.Dir(fixture.repo), "child-observed")
+	child := exec.Command("sh", "-c", `exec 3<README.md; trap 'if [ -e README.md ]; then echo intact > "$2"; else echo removed > "$2"; fi; exit 0' TERM; printf ready > "$1"; while :; do sleep 1; done`, "scratch-child", ready, observed)
+	child.Dir = worktree
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	exited := make(chan struct{})
+	go func() { _ = child.Wait(); close(exited) }()
+	defer func() { _ = child.Process.Kill(); <-exited }()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := os.Stat(ready); err != nil {
+		t.Fatalf("child did not open its scratch file: %v", err)
+	}
+
+	if err := fixture.service.reclaimProject(ctx, db, fixture.project, fixture.home); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-exited:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Reclaimer removed Task scratch without stopping the process holding it open")
+	}
+	if got, err := os.ReadFile(observed); err != nil || strings.TrimSpace(string(got)) != "intact" {
+		t.Fatalf("process saw its scratch files %q (%v) when stopped; want intact", got, err)
+	}
+	if _, err := os.Stat(worktree); !os.IsNotExist(err) {
+		t.Fatalf("Reclaimer left the terminal Task scratch worktree: %v", err)
+	}
+}
+
+func TestPrunePreUpdateBackupsRefusesSymlinkedBackupDirectory(t *testing.T) {
+	fixture := newStartFixture(t)
+	outside := t.TempDir()
+	var victims []string
+	for _, name := range []string{"posse-pre-1.db", "posse-pre-2.db", "posse-pre-3.db", "posse-pre-4.db", "posse-pre-5.db"} {
+		victim := filepath.Join(outside, name)
+		if err := os.WriteFile(victim, []byte("outside"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		old := time.Now().Add(-time.Duration(len(victims)+1) * time.Hour)
+		if err := os.Chtimes(victim, old, old); err != nil {
+			t.Fatal(err)
+		}
+		victims = append(victims, victim)
+	}
+	backup := filepath.Join(fixture.home, "backup")
+	if err := os.RemoveAll(backup); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, backup); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.service.prunePreUpdateBackups(fixture.home); err == nil {
+		t.Fatal("prunePreUpdateBackups accepted a symlinked backup directory")
+	}
+	for _, victim := range victims {
+		if _, err := os.Stat(victim); err != nil {
+			t.Fatalf("cleanup deleted a file outside POSSE_HOME: %v", err)
+		}
+	}
+}
+
+func TestReclaimerLeavesTerminalTaskScratchUsedByLiveTaskProcess(t *testing.T) {
+	fixture := newStartFixture(t)
+	ctx := context.Background()
+	db, err := store.Open(fixture.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	terminalID, err := db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 1, Type: "change", Title: "Terminal Task", Branch: "posse/t1", BaseRef: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE tasks SET state=? WHERE id=?`, string(store.StateTornDown), terminalID); err != nil {
+		t.Fatal(err)
+	}
+	liveID, err := db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 2, Type: "change", Title: "Live Task", Branch: "posse/t2", BaseRef: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Transition(ctx, liveID, store.StateSpawning, store.StateWorking, "cli", "Worker started"); err != nil {
+		t.Fatal(err)
+	}
+	const taskMarker = "live-task-marker"
+	if _, err := db.ExecContext(ctx, `UPDATE tasks SET containment_marker=? WHERE id=?`, taskMarker, liveID); err != nil {
+		t.Fatal(err)
+	}
+	terminal, err := db.TaskByID(ctx, fixture.project.ID, terminalID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scratch, err := taskScratchPath(fixture.home, fixture.project, terminal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	worktree := filepath.Join(scratch, "nested-worktree")
+	if err := os.MkdirAll(filepath.Dir(worktree), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gitOutput(ctx, fixture.repo, "worktree", "add", "--detach", worktree, "main"); err != nil {
+		t.Fatal(err)
+	}
+	ready := filepath.Join(filepath.Dir(fixture.repo), "child-ready")
+	child := exec.Command("sh", "-c", `exec 3<README.md; printf ready > "$1"; exec sleep 600`, "live-child", ready)
+	child.Dir = worktree
+	child.Env = append(os.Environ(), "POSSE_TASK_ID="+taskMarker)
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = child.Process.Kill(); _ = child.Wait() }()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := os.Stat(ready); err != nil {
+		t.Fatalf("live Task child did not open its file: %v", err)
+	}
+
+	_ = fixture.service.reclaimProject(ctx, db, fixture.project, fixture.home)
+	if err := child.Process.Signal(syscall.Signal(0)); err != nil {
+		t.Fatalf("Reclaimer stopped a live Task process: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(worktree, "README.md")); err != nil {
+		t.Fatalf("Reclaimer removed scratch used by a live Task process: %v", err)
+	}
+}
+
+func TestProjectReclaimerRefusesSymlinkedMarkerDirectory(t *testing.T) {
+	fixture := newStartFixture(t)
+	ctx := context.Background()
+	db, err := store.Open(fixture.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	outside := t.TempDir()
+	projectDir := filepath.Join(fixture.home, "projects", fixture.project.Name)
+	if err := os.RemoveAll(projectDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(projectDir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, projectDir); err != nil {
+		t.Fatal(err)
+	}
+	fixture.service.startProjectReclaimer(ctx, db, fixture.project, fixture.home)
+	if !fixture.service.waitForWatchMaintenance(5 * time.Second) {
+		t.Fatal("Project Reclaimer pass did not finish")
+	}
+	if _, err := os.Stat(filepath.Join(outside, "project-reclaimer.stamp")); !os.IsNotExist(err) {
+		t.Fatalf("Reclaimer wrote its marker through a symlinked project directory: %v", err)
+	}
+}
+
+func TestReclaimerSkipsMissingWorkspaceMembers(t *testing.T) {
+	fixture := newStartFixture(t)
+	ctx := context.Background()
+	workspace := workspaceFixture(t, t.TempDir())
+	db, err := store.Open(fixture.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	project, err := db.CreateWorkspaceProject(ctx, "stack", workspace, []store.ProjectRepo{
+		{Name: "backend", Path: "backend", DefaultBranch: "main", Status: "active"},
+		{Name: "gone", Path: "gone", DefaultBranch: "main", Status: store.RepoMissing},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE project_repos SET status=? WHERE project_id=? AND name='gone'`, store.RepoMissing, project.ID); err != nil {
+		t.Fatal(err)
+	}
+	taskID, err := db.CreateTask(ctx, project.ID, store.Task{Seq: 1, Type: "change", Title: "Terminal Task", Branch: "posse/t1", BaseRef: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE tasks SET state=? WHERE id=?`, string(store.StateTornDown), taskID); err != nil {
+		t.Fatal(err)
+	}
+	task, err := db.TaskByID(ctx, project.ID, taskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.service.reclaimTaskScratchWorktrees(ctx, db, fixture.home, project, task); err != nil {
+		t.Fatalf("scratch reclamation failed on a missing member: %v", err)
+	}
+	if _, err := fixture.service.reclaimTaskCandidates(ctx, db, fixture.home, project, task); err != nil {
+		t.Fatalf("candidate reclamation failed on a missing member: %v", err)
+	}
+}

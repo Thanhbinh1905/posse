@@ -226,6 +226,11 @@ func (s *Service) startMergedTaskTeardown(ctx context.Context, db *store.DB, pro
 }
 
 func (s *Service) maintainProjectWatch(ctx context.Context, db *store.DB, project store.Project) error {
+	if ctx.Err() == nil {
+		if err := db.PersistStaleSnapshots(ctx, project.ID); err != nil {
+			return fmt.Errorf("refresh stale snapshots: %w", err)
+		}
+	}
 	home, err := s.homePath()
 	if err != nil {
 		return err
@@ -235,6 +240,7 @@ func (s *Service) maintainProjectWatch(ctx context.Context, db *store.DB, projec
 		return configError(err)
 	}
 	s.startWorkerGoCacheTrim(ctx, db, project, home)
+	s.startProjectReclaimer(ctx, db, project, home)
 	defer func() {
 		// Detached goroutines stop once ctx is done; wait so none writes under
 		// the posse home after the caller has torn it down.

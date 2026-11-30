@@ -78,8 +78,19 @@ func acquireStoreFileLockShared(ctx context.Context, path, purpose string) (*os.
 	return acquireStoreFileLockMode(ctx, path, purpose, unix.LOCK_SH)
 }
 
+func acquireSnapshotDeferralLock(ctx context.Context, databasePath string) (*os.File, error) {
+	return acquireStoreFileLockShared(ctx, databasePath, "snapshot deferral")
+}
+
+func acquireSnapshotRefreshLock(ctx context.Context, databasePath string) (*os.File, error) {
+	return acquireStoreFileLock(ctx, databasePath, "snapshot refresh")
+}
+
 func acquireStoreFileLockMode(ctx context.Context, path, purpose string, mode int) (*os.File, error) {
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	file, err := os.OpenFile(path, os.O_RDWR, 0o600)
+	if os.IsNotExist(err) {
+		file, err = os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("open %s lock: %w", purpose, err)
 	}

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 )
 
@@ -37,8 +38,21 @@ func TestOpenRecordsMigrationChecksums(t *testing.T) {
 	}
 	defer db.Close()
 	var count int
-	if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM posse_migration_checksums`).Scan(&count); err != nil || count != 10 {
-		t.Fatalf("recorded %d migration checksums, want 10: %v", count, err)
+	if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM posse_migration_checksums`).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	sources, err := embeddedMigrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantCount := 0
+	for _, source := range sources {
+		if source.version >= baselineMigrationVersion {
+			wantCount++
+		}
+	}
+	if count != wantCount {
+		t.Fatalf("recorded %d migration checksums, want %d", count, wantCount)
 	}
 }
 
@@ -82,8 +96,18 @@ func TestMigrationGateDecidesPendingMigrations(t *testing.T) {
 	}
 	_, err = Open(home)
 	requireSchemaError(t, err, "migration_refused")
-	if len(gotPending) != 18 || gotForced {
-		t.Fatalf("gate saw pending=%v forced=%v, want 18 pending migrations without force", gotPending, gotForced)
+	sources, err := embeddedMigrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantPending := make([]int64, 0, len(sources))
+	for _, source := range sources {
+		if source.version > 95 {
+			wantPending = append(wantPending, source.version)
+		}
+	}
+	if !reflect.DeepEqual(gotPending, wantPending) || gotForced {
+		t.Fatalf("gate saw pending=%v forced=%v, want %v without force", gotPending, gotForced, wantPending)
 	}
 	calls := 0
 	MigrationGate = func(string, []int64, bool) error { calls++; return nil }
