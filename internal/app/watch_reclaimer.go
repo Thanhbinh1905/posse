@@ -203,11 +203,14 @@ func (s *Service) recordReclaimerFailure(db *store.DB, project store.Project, st
 	}
 	summary := "Project maintenance keeps failing: " + truncate(normalizeCommandError(cause).Error(), 200)
 	ctx := context.Background()
-	if _, err := db.CreateNotice(ctx, store.Notice{ProjectID: project.ID, Kind: "maintenance_failing", Summary: summary, DataJSON: `{}`}); err != nil {
+	created, err := db.CreateNoticeIfNoneOpen(ctx, store.Notice{ProjectID: project.ID, Kind: "maintenance_failing", Summary: summary, DataJSON: `{}`})
+	if err != nil {
 		return
 	}
 	state.announced = true
-	_ = s.regenerateProjects(ctx, db)
+	if created {
+		_ = s.regenerateProjects(ctx, db)
+	}
 }
 
 func (s *Service) clearReclaimerFailure(db *store.DB, project store.Project) {

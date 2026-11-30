@@ -651,3 +651,34 @@ func TestProjectReclaimerKeepsFailureCountWhenStampIsCorrupt(t *testing.T) {
 		t.Fatalf("claim did not repair the stamp: %+v", reread)
 	}
 }
+
+func TestProjectReclaimerRaisesOneDiagnosticAcrossProcesses(t *testing.T) {
+	fixture := newStartFixture(t)
+	ctx := context.Background()
+	db, err := store.Open(fixture.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	projectDir := filepath.Join(fixture.home, "projects", fixture.project.Name)
+	if err := os.RemoveAll(projectDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), projectDir); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		service := &Service{Home: fixture.service.Home}
+		state := service.reclaimerStateFor(fixture.project.ID)
+		for range 4 {
+			state.lastFailure = time.Time{}
+			service.startProjectReclaimer(ctx, db, fixture.project, fixture.home)
+			if !service.waitForWatchMaintenance(5 * time.Second) {
+				t.Fatal("Project Reclaimer pass did not finish")
+			}
+		}
+	}
+	if got := countMaintenanceFailingNotices(t, db, fixture.project); got != 1 {
+		t.Fatalf("separate processes raised %d open maintenance_failing Notices, want 1", got)
+	}
+}

@@ -3926,6 +3926,28 @@ func (db *DB) CreateNotice(ctx context.Context, notice Notice) (int64, error) {
 	return id, nil
 }
 
+// CreateNoticeIfNoneOpen inserts the Notice only when the Project has no
+// unacknowledged Notice of the same kind, in one statement so concurrent
+// processes cannot both insert. It reports whether a row was created.
+func (db *DB) CreateNoticeIfNoneOpen(ctx context.Context, notice Notice) (bool, error) {
+	if notice.DataJSON == "" {
+		notice.DataJSON = "{}"
+	}
+	createdAt := notice.CreatedAt
+	if createdAt == 0 {
+		createdAt = time.Now().UnixMilli()
+	}
+	result, err := db.ExecContext(ctx, `INSERT INTO notices(project_id,kind,summary,data_json,created_at) SELECT ?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM notices WHERE project_id=? AND kind=? AND acked_at IS NULL)`, notice.ProjectID, notice.Kind, notice.Summary, notice.DataJSON, createdAt, notice.ProjectID, notice.Kind)
+	if err != nil {
+		return false, err
+	}
+	changed, err := result.RowsAffected()
+	if err != nil || changed == 0 {
+		return false, err
+	}
+	return true, db.PersistProject(ctx, notice.ProjectID)
+}
+
 func (db *DB) InterruptWorker(ctx context.Context, task Task, generation string, now time.Time) (Notice, error) {
 	dataJSON, err := json.Marshal(struct {
 		Launch          int    `json:"launch"`
