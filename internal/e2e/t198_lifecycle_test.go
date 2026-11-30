@@ -111,11 +111,6 @@ while IFS= read -r line; do :; done
 	env = setEnv(env, "GOTMPDIR", globalTmp)
 	env = setEnv(env, "POSSE_TEST_GLOBAL_TMPDIR", globalTmp)
 	otherTaskScratch := filepath.Join(root, "posse", "scratch", "shop", "t2")
-	if mode == "scratch-child" {
-		if err := os.MkdirAll(otherTaskScratch, 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
 	env = setEnv(env, "POSSE_TEST_OTHER_TASK_SCRATCH", otherTaskScratch)
 	herdr.WriteIsolatedConfig(root)
 	for _, dir := range []string{"posse", "home", "claude", "codex", "pi"} {
@@ -171,6 +166,18 @@ while IFS= read -r line; do :; done
 	project, err := db.ProjectByName(context.Background(), "shop")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if mode == "scratch-child" {
+		marker := filepath.Join(home, "projects", project.Name, "project-reclaimer.stamp")
+		if ok, reason := waitForEvent(t, func() bool {
+			_, err := os.Stat(marker)
+			return err == nil
+		}, nil); !ok {
+			t.Fatalf("Project Reclaimer did not finish its initial pass: %s", reason)
+		}
+		if err := os.MkdirAll(otherTaskScratch, 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
 	leadEnv := setEnv(env, "HERDR_ENV", "1")
 	leadEnv = setEnv(leadEnv, "HERDR_PANE_ID", project.LeadPaneID)
