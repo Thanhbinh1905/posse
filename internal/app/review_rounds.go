@@ -135,7 +135,7 @@ func (s *Service) startReviewRound(ctx *axi.Context, db *store.DB, home string, 
 				targets = append(targets, store.ReviewTarget{Repository: member.Repository, Commit: member.Head})
 			}
 		} else {
-			head, err := lockedTaskBranchAuthorHead(ctx.Context, project.Root, change.Branch)
+			head, err := lockedTaskBranchAuthorHead(ctx.Context, db, project.Root, change.Branch)
 			if err != nil {
 				return err
 			}

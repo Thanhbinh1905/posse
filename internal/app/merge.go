@@ -143,7 +143,7 @@ func (s *Service) merge(ctx *axi.Context, args []string) (returnErr error) {
 		return err
 	}
 	if sandboxAvailable && !project.IsWorkspace() && task.WorktreePath != "" && task.Branch != "" {
-		lock, lockErr := acquireTaskBranchAuthorLock(ctx.Context, task.WorktreePath, task.Branch)
+		lock, lockErr := acquireTaskBranchAuthorLock(ctx.Context, db, task.WorktreePath, task.Branch)
 		if lockErr != nil {
 			return axi.Failure("merge_refused", "could not acquire the branch author operation lock", true, lockErr.Error())
 		}
