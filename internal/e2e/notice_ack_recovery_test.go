@@ -398,6 +398,28 @@ func TestOpenCodeQueuesNoticeBatchDuringBusyTurn(t *testing.T) {
 	}
 }
 
+func TestOpenCodeRetriesAXIBatchAfterPromptRejection(t *testing.T) {
+	f := newAcknowledgedNoticeFixture(t)
+	leadFile := filepath.Join(f.root, "lead.md")
+	if err := os.WriteFile(leadFile, []byte("Fixture Lead"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := setEnv(f.env, "NOTICE_REJECT_SOURCE", moduleRoot(t))
+	env = setEnv(env, "NOTICE_REJECT_BIN", f.binary)
+	env = setEnv(env, "NOTICE_REJECT_ID", strconv.FormatInt(f.noticeID, 10))
+	env = setEnv(env, "NOTICE_REJECT_LEAD_FILE", leadFile)
+	command := exec.Command("node", filepath.Join(moduleRoot(t), "internal/e2e/testdata/opencode_notice_prompt_rejection.mjs"))
+	command.Dir, command.Env = f.repo, env
+	output, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatalf("OpenCode prompt-rejection retry: %v\n%s", err, output)
+	}
+	notices, err := f.db.NoticesByIDs(context.Background(), f.project.ID, []int64{f.noticeID})
+	if err != nil || len(notices) != 1 || notices[0].AckedAt == 0 {
+		t.Fatalf("OpenCode did not retry and acknowledge the preserved AXI batch: notices=%+v err=%v", notices, err)
+	}
+}
+
 func TestOpenCodeAcknowledgedReceiptRecoversAfterLeaseExpiry(t *testing.T) {
 	f := newAcknowledgedNoticeFixture(t)
 	leadFile := filepath.Join(f.root, "lead.md")
