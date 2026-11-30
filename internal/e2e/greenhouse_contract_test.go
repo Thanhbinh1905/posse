@@ -234,12 +234,8 @@ func TestGreenhouseFullPipelinePrepublicationReviewRunsFromWatch(t *testing.T) {
 	if err != nil || reviews != 0 || handoffs != 1 {
 		t.Fatalf("Review Tasks = %d, publication handoffs = %d (want 1): %v", reviews, handoffs, err)
 	}
-	if output, err := c.posse(c.env, f.repo, "merge", "t1", "--execute", "--user-approved", "User approved the Greenhouse-reviewed change"); err != nil {
-		t.Fatalf("Lead merge: %v\n%s", err, output)
-	}
-	merged := f.task(t, "t1")
-	if merged.State != store.StateMerged || merged.MergedRef != head || merged.GatedSHA != head {
-		t.Fatalf("merged head is not the passing Greenhouse head %s: %#v", head, merged)
+	if output, err := c.posse(c.env, f.repo, "merge", "t1", "--execute", "--user-approved", "User approved the Greenhouse-reviewed change"); err == nil || !strings.Contains(output, "publish_required") {
+		t.Fatalf("Lead merged before Worker publication: %v\n%s", err, output)
 	}
 }
 
