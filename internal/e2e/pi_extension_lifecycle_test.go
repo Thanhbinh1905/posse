@@ -17,6 +17,25 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
+func TestPiStatusOnlyWatchDoesNotSendFollowUp(t *testing.T) {
+	root := newFixtureRoot(t, fixturePrefix("pi-status-only-"))
+	env := isolatedE2EEnv(t, root)
+	binary := filepath.Join(root, "posse")
+	build := exec.Command("go", "build", "-o", binary, "./cmd/posse")
+	build.Dir, build.Env = moduleRoot(t), env
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build posse: %v\n%s", err, output)
+	}
+	env = setEnv(env, "POSSE_E2E_POSSE_BIN", binary)
+	env = setEnv(env, "POSSE_E2E_PI_EXTENSION", filepath.Join(moduleRoot(t), "internal/app/lead_pi_extension.ts"))
+	command := exec.Command("node", filepath.Join(moduleRoot(t), "internal/e2e/testdata/pi_notice_status_only.mjs"))
+	command.Dir, command.Env = moduleRoot(t), env
+	output, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatalf("Pi status-only Watch: %v\n%s", err, output)
+	}
+}
+
 func TestPiLeadRelaysAXIAndAckAcceptsHandoff(t *testing.T) {
 	root := newFixtureRoot(t, fixturePrefix("pi-axi-relay-"))
 	binDir := filepath.Join(root, "bin")

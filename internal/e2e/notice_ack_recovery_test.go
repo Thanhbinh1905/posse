@@ -398,6 +398,22 @@ func TestOpenCodeQueuesNoticeBatchDuringBusyTurn(t *testing.T) {
 	}
 }
 
+func TestOpenCodeStatusOnlyWatchDoesNotPrompt(t *testing.T) {
+	f := newAcknowledgedNoticeFixture(t)
+	leadFile := filepath.Join(f.root, "lead.md")
+	if err := os.WriteFile(leadFile, []byte("Fixture Lead"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := setEnv(f.env, "NOTICE_STATUS_SOURCE", moduleRoot(t))
+	env = setEnv(env, "NOTICE_STATUS_LEAD_FILE", leadFile)
+	command := exec.Command("node", filepath.Join(moduleRoot(t), "internal/e2e/testdata/opencode_notice_status_only.mjs"))
+	command.Dir, command.Env = f.repo, env
+	output, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatalf("OpenCode status-only Watch: %v\n%s", err, output)
+	}
+}
+
 func TestOpenCodeRetriesAXIBatchAfterPromptRejection(t *testing.T) {
 	f := newAcknowledgedNoticeFixture(t)
 	leadFile := filepath.Join(f.root, "lead.md")

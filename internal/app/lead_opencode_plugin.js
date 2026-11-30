@@ -50,6 +50,9 @@ export const PosseLead = async ({ client, directory }) => {
     backoff = Math.min(backoff * 2, maxBackoff);
   };
 
+  const hasNoticeBatch = (output) =>
+    /^notices\[[1-9]\d*\](?:\{|:)/m.test(output) && /^delivery:/m.test(output);
+
   const watch = () => {
     if (stopped || watcher || !session) return;
     if (pending) {
@@ -74,7 +77,7 @@ export const PosseLead = async ({ client, directory }) => {
     current.on("close", (code) => {
       if (watcher === current) watcher = undefined;
       if (stopped) return;
-      if (code !== 0 || output.trim() === "") {
+      if (code !== 0 || !hasNoticeBatch(output)) {
         retry();
         return;
       }

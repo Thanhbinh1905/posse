@@ -350,6 +350,9 @@ export default function (pi) {
 		return record;
 	};
 
+	const hasNoticeBatch = (output) =>
+		/^notices\[[1-9]\d*\](?:\{|:)/m.test(output) && /^delivery:/m.test(output);
+
 	const watch = (generation) => {
 		if (!isCurrent(generation) || runtime.blocked || runtime.child || !runtime.destination) return;
 		if (runtime.pending) {
@@ -360,7 +363,7 @@ export default function (pi) {
 		const args = ["watch", "--quiet-routine", "--handoff", "--destination", runtime.destination];
 		const record = startChild(args, ["ignore", "pipe", "ignore"], generation, (code) => {
 			if (!isCurrent(generation)) return;
-			if (code !== 0 || output.trim() === "") {
+			if (code !== 0 || !hasNoticeBatch(output)) {
 				retry(generation);
 				return;
 			}
