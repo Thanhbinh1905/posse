@@ -152,7 +152,14 @@ func (s *Service) recordReclaimerFailure(db *store.DB, project store.Project, ho
 }
 
 func (s *Service) clearReclaimerFailure(db *store.DB, project store.Project) {
-	_, _ = db.ExecContext(context.Background(), `UPDATE notices SET acked_at=COALESCE(acked_at,?) WHERE project_id=? AND kind='maintenance_failing' AND acked_at IS NULL`, time.Now().UnixMilli(), project.ID)
+	ctx := context.Background()
+	result, err := db.ExecContext(ctx, `UPDATE notices SET acked_at=COALESCE(acked_at,?) WHERE project_id=? AND kind='maintenance_failing' AND acked_at IS NULL`, time.Now().UnixMilli(), project.ID)
+	if err != nil {
+		return
+	}
+	if changed, _ := result.RowsAffected(); changed > 0 {
+		_ = db.PersistProject(ctx, project.ID)
+	}
 }
 
 func projectReclaimerMarkerPath(home string, project store.Project) (string, error) {

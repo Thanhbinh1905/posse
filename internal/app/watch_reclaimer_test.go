@@ -557,3 +557,9 @@ func TestReclaimerSkipsMissingWorkspaceMembers(t *testing.T) {
 		t.Fatalf("candidate reclamation failed on a missing member: %v", err)
 	}
 }
+
+func TestMaintenanceFailingNoticeNeedsUser(t *testing.T) {
+	if !noticeNeedsUser(store.Notice{Kind: "maintenance_failing", DataJSON: `{}`}, "ask") {
+		t.Fatal("maintenance_failing Notice is not classified as User-actionable")
+	}
+}
