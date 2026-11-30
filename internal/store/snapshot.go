@@ -814,7 +814,7 @@ func (db *DB) writeProjectSnapshotWithGeneration(ctx context.Context, projectID 
 	if db.snapshotCaptured != nil {
 		db.snapshotCaptured("project")
 	}
-	lock, err := db.projectSnapshotLock(ctx, projectID, false)
+	lock, err := db.projectSnapshotLock(ctx, projectID, true)
 	if err != nil {
 		return err
 	}

@@ -308,3 +308,21 @@ func TestPublishRefusesStaleBranchAuthorGeneration(t *testing.T) {
 		t.Fatalf("current author publish failed: code=%d output=%s stderr=%s", code, output, stderr)
 	}
 }
+
+func TestBranchAuthorFallbackLockDoesNotConflictWithSnapshotDeferral(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	db, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.BeginSnapshotDeferral(ctx); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := acquireBranchAuthorFallbackLock(ctx, t.TempDir(), [32]byte{1})
+	if err != nil {
+		t.Fatalf("fallback branch author lock while snapshot deferral is held: %v", err)
+	}
+	_ = lock.Close()
+}

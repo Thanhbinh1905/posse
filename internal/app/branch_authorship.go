@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 
 	"github.com/thanhbinh1905/posse/internal/store"
@@ -129,6 +130,11 @@ func acquireTaskBranchAuthorLock(ctx context.Context, db *store.DB, worktree, br
 	}
 	scope := sha256.Sum256([]byte(commonDir + "\x00" + branch))
 	return acquireBranchAuthorFileLock(ctx, db.Path+"-wal", commonDir, scope)
+}
+
+func acquireBranchAuthorFallbackLock(ctx context.Context, commonDir string, scope [32]byte) (*os.File, error) {
+	path := filepath.Join(commonDir, fmt.Sprintf("posse-branch-author-%x.lock", scope[:12]))
+	return acquireFileLockWithin(ctx, path, fileLockWaitBudget)
 }
 
 func lockedTaskBranchAuthorHead(ctx context.Context, db *store.DB, worktree, branch string) (head string, err error) {

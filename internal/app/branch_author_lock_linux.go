@@ -14,7 +14,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func acquireBranchAuthorFileLock(ctx context.Context, path, _ string, scope [32]byte) (*os.File, error) {
+func acquireBranchAuthorFileLock(ctx context.Context, path, commonDir string, scope [32]byte) (*os.File, error) {
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
@@ -31,7 +31,7 @@ func acquireBranchAuthorFileLock(ctx context.Context, path, _ string, scope [32]
 		}
 		if errors.Is(err, unix.EINVAL) || errors.Is(err, unix.ENOSYS) || errors.Is(err, unix.EOPNOTSUPP) {
 			_ = file.Close()
-			return acquireFileLockWithin(ctx, path, fileLockWaitBudget)
+			return acquireBranchAuthorFallbackLock(ctx, commonDir, scope)
 		}
 		if !errors.Is(err, unix.EAGAIN) && !errors.Is(err, unix.EACCES) && !errors.Is(err, unix.EINTR) {
 			_ = file.Close()

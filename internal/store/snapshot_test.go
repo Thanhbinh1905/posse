@@ -1177,3 +1177,28 @@ func TestStaleRefreshDoesNotOverwriteNewerProjectSnapshot(t *testing.T) {
 		t.Fatalf("Project snapshot lost the newer write:\n%s", snapshot)
 	}
 }
+
+func TestProjectSnapshotWritersExcludeEachOther(t *testing.T) {
+	ctx := context.Background()
+	home := t.TempDir()
+	db, err := Open(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	project, err := db.CreateProject(ctx, "shop", filepath.Join(home, "repo"), "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := db.projectSnapshotLock(ctx, project.ID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	if _, err := db.ExecContext(ctx, `INSERT INTO decision_notice_cursors(project_id,last_notice_id) VALUES(?,7) ON CONFLICT(project_id) DO UPDATE SET last_notice_id=7`, project.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.PersistProject(ctx, project.ID); !errors.Is(err, ErrBusy) {
+		t.Fatalf("Project snapshot write while another writer holds the lock = %v, want ErrBusy", err)
+	}
+}
