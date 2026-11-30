@@ -350,3 +350,100 @@ func TestPrunePreUpdateBackupsRefusesSymlinkedBackupDirectory(t *testing.T) {
 		}
 	}
 }
+
+func TestReclaimerLeavesTerminalTaskScratchUsedByLiveTaskProcess(t *testing.T) {
+	fixture := newStartFixture(t)
+	ctx := context.Background()
+	db, err := store.Open(fixture.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	terminalID, err := db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 1, Type: "change", Title: "Terminal Task", Branch: "posse/t1", BaseRef: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE tasks SET state=? WHERE id=?`, string(store.StateTornDown), terminalID); err != nil {
+		t.Fatal(err)
+	}
+	liveID, err := db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 2, Type: "change", Title: "Live Task", Branch: "posse/t2", BaseRef: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Transition(ctx, liveID, store.StateSpawning, store.StateWorking, "cli", "Worker started"); err != nil {
+		t.Fatal(err)
+	}
+	const taskMarker = "live-task-marker"
+	if _, err := db.ExecContext(ctx, `UPDATE tasks SET containment_marker=? WHERE id=?`, taskMarker, liveID); err != nil {
+		t.Fatal(err)
+	}
+	terminal, err := db.TaskByID(ctx, fixture.project.ID, terminalID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scratch, err := taskScratchPath(fixture.home, fixture.project, terminal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	worktree := filepath.Join(scratch, "nested-worktree")
+	if err := os.MkdirAll(filepath.Dir(worktree), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gitOutput(ctx, fixture.repo, "worktree", "add", "--detach", worktree, "main"); err != nil {
+		t.Fatal(err)
+	}
+	ready := filepath.Join(filepath.Dir(fixture.repo), "child-ready")
+	child := exec.Command("sh", "-c", `exec 3<README.md; printf ready > "$1"; exec sleep 600`, "live-child", ready)
+	child.Dir = worktree
+	child.Env = append(os.Environ(), "POSSE_TASK_ID="+taskMarker)
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = child.Process.Kill(); _ = child.Wait() }()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := os.Stat(ready); err != nil {
+		t.Fatalf("live Task child did not open its file: %v", err)
+	}
+
+	_ = fixture.service.reclaimProject(ctx, db, fixture.project, fixture.home)
+	if err := child.Process.Signal(syscall.Signal(0)); err != nil {
+		t.Fatalf("Reclaimer stopped a live Task process: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(worktree, "README.md")); err != nil {
+		t.Fatalf("Reclaimer removed scratch used by a live Task process: %v", err)
+	}
+}
+
+func TestProjectReclaimerRefusesSymlinkedMarkerDirectory(t *testing.T) {
+	fixture := newStartFixture(t)
+	ctx := context.Background()
+	db, err := store.Open(fixture.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	outside := t.TempDir()
+	projectDir := filepath.Join(fixture.home, "projects", fixture.project.Name)
+	if err := os.RemoveAll(projectDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(projectDir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, projectDir); err != nil {
+		t.Fatal(err)
+	}
+	fixture.service.startProjectReclaimer(ctx, db, fixture.project, fixture.home)
+	if !fixture.service.waitForWatchMaintenance(5 * time.Second) {
+		t.Fatal("Project Reclaimer pass did not finish")
+	}
+	if _, err := os.Stat(filepath.Join(outside, "project-reclaimer.stamp")); !os.IsNotExist(err) {
+		t.Fatalf("Reclaimer wrote its marker through a symlinked project directory: %v", err)
+	}
+}

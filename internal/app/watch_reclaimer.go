@@ -41,8 +41,12 @@ func (s *Service) startProjectReclaimer(ctx context.Context, db *store.DB, proje
 			return
 		}
 		defer lock.Close()
-		marker := filepath.Join(home, "projects", project.Name, "project-reclaimer.stamp")
-		if info, err := os.Stat(marker); err == nil && time.Since(info.ModTime()) < projectReclaimerInterval {
+		marker, err := projectReclaimerMarkerPath(home, project)
+		if err != nil {
+			_ = s.recordWatchMaintenanceFailure(context.Background(), db, project, fmt.Errorf("validate Project Reclaimer marker: %w", err))
+			return
+		}
+		if info, err := os.Lstat(marker); err == nil && time.Since(info.ModTime()) < projectReclaimerInterval {
 			return
 		} else if err != nil && !os.IsNotExist(err) {
 			_ = s.recordWatchMaintenanceFailure(context.Background(), db, project, fmt.Errorf("inspect Project Reclaimer marker: %w", err))
@@ -61,11 +65,43 @@ func (s *Service) startProjectReclaimer(ctx context.Context, db *store.DB, proje
 			_ = s.recordWatchMaintenanceFailure(context.Background(), db, project, fmt.Errorf("create Project Reclaimer marker directory: %w", err))
 			return
 		}
+		if marker, err = projectReclaimerMarkerPath(home, project); err != nil {
+			_ = s.recordWatchMaintenanceFailure(context.Background(), db, project, fmt.Errorf("validate Project Reclaimer marker: %w", err))
+			return
+		}
 		now := time.Now()
-		if err := os.WriteFile(marker, []byte(now.UTC().Format(time.RFC3339Nano)+"\n"), 0o600); err != nil {
+		if err := writeFileReplacing(marker, []byte(now.UTC().Format(time.RFC3339Nano)+"\n")); err != nil {
 			_ = s.recordWatchMaintenanceFailure(context.Background(), db, project, fmt.Errorf("write Project Reclaimer marker: %w", err))
 		}
 	}()
+}
+
+func projectReclaimerMarkerPath(home string, project store.Project) (string, error) {
+	canonicalHome, err := filepath.EvalSymlinks(home)
+	if err != nil {
+		return "", err
+	}
+	directory := filepath.Join(canonicalHome, "projects", project.Name)
+	if err := validateDirectoryPath(canonicalHome, directory); err != nil {
+		return "", err
+	}
+	return filepath.Join(directory, "project-reclaimer.stamp"), nil
+}
+
+func writeFileReplacing(path string, contents []byte) error {
+	temporary, err := os.CreateTemp(filepath.Dir(path), ".project-reclaimer-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(temporary.Name())
+	if _, err := temporary.Write(contents); err != nil {
+		temporary.Close()
+		return err
+	}
+	if err := temporary.Close(); err != nil {
+		return err
+	}
+	return os.Rename(temporary.Name(), path)
 }
 
 func (s *Service) reclaimProject(ctx context.Context, db *store.DB, project store.Project, home string) error {
@@ -166,6 +202,10 @@ func (s *Service) reclaimProject(ctx context.Context, db *store.DB, project stor
 			_, err = s.reclaimTaskCandidates(ctx, db, home, project, current)
 			return err
 		}); err != nil {
+			var commandError *axi.Error
+			if errors.As(err, &commandError) && commandError.Code == "prune_skipped" {
+				continue
+			}
 			return err
 		}
 	}
@@ -347,8 +387,47 @@ func stopTaskReclaimProcesses(ctx context.Context, db *store.DB, home string, pr
 	if _, err := os.Lstat(candidateRoot); err == nil {
 		roots = append(roots, ownedProcessRoot{path: candidateRoot, includeOpenFiles: true, includeMappedFiles: true})
 	}
+	if err := ensureNoLiveTaskUsesRoots(ctx, db, project, roots); err != nil {
+		return err
+	}
 	if _, err := stopOwnedProcesses(roots); err != nil {
 		return axi.Failure("prune_incomplete", err.Error(), true, "Resolve Task scratch processes, then retry")
+	}
+	return nil
+}
+
+func ensureNoLiveTaskUsesRoots(ctx context.Context, db *store.DB, project store.Project, roots []ownedProcessRoot) error {
+	liveTasks, err := db.LiveTasks(ctx, project.ID)
+	if err != nil {
+		return err
+	}
+	sandboxes, err := db.Sandboxes(ctx, project.ID)
+	if err != nil {
+		return err
+	}
+	for _, sandbox := range sandboxes {
+		if sandbox.State != "held" && sandbox.State != "releasing" {
+			continue
+		}
+		for _, root := range roots {
+			if pathInside(sandbox.Path, root.path) {
+				return axi.Failure("prune_skipped", fmt.Sprintf("Task root %s contains %s Sandbox for Task t%d", root.path, sandbox.State, sandbox.TaskID), false)
+			}
+		}
+	}
+	if len(liveTasks) == 0 {
+		return nil
+	}
+	pids, err := processIDsInRoots(roots)
+	if err != nil {
+		return axi.Failure("prune_incomplete", err.Error(), true, "Resolve Task scratch processes, then retry")
+	}
+	for _, pid := range pids {
+		for _, live := range liveTasks {
+			if processInTaskContainment(pid, live) {
+				return axi.Failure("prune_skipped", fmt.Sprintf("Task root is in use by process %d of live Task t%d", pid, live.Seq), false)
+			}
+		}
 	}
 	return nil
 }
