@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -28,52 +30,135 @@ func (s *Service) startProjectReclaimer(ctx context.Context, db *store.DB, proje
 	}
 	go func() {
 		defer s.endMaintenance(key)
-		cacheDir := filepath.Join(home, "cache")
-		if err := os.MkdirAll(cacheDir, 0o700); err != nil {
-			_ = s.recordWatchMaintenanceFailure(context.Background(), db, project, fmt.Errorf("create Project Reclaimer lock directory: %w", err))
-			return
-		}
-		lock, err := acquireFileLock(reclaimCtx, filepath.Join(cacheDir, "project-reclaimer.lock"))
-		if err != nil {
-			if !errors.Is(err, context.Canceled) {
-				_ = s.recordWatchMaintenanceFailure(context.Background(), db, project, fmt.Errorf("project reclaimer lock: %w", err))
-			}
-			return
-		}
-		defer lock.Close()
 		marker, err := projectReclaimerMarkerPath(home, project)
 		if err != nil {
-			_ = s.recordWatchMaintenanceFailure(context.Background(), db, project, fmt.Errorf("validate Project Reclaimer marker: %w", err))
+			s.recordReclaimerFailure(db, project, home, fmt.Errorf("validate Project Reclaimer marker: %w", err))
 			return
 		}
-		if info, err := os.Lstat(marker); err == nil && time.Since(info.ModTime()) < projectReclaimerInterval {
+		if _, due, err := projectReclaimerStampDue(marker); err != nil {
+			s.recordReclaimerFailure(db, project, home, fmt.Errorf("inspect Project Reclaimer marker: %w", err))
 			return
-		} else if err != nil && !os.IsNotExist(err) {
-			_ = s.recordWatchMaintenanceFailure(context.Background(), db, project, fmt.Errorf("inspect Project Reclaimer marker: %w", err))
+		} else if !due {
 			return
 		}
-		if err := s.reclaimProject(reclaimCtx, db, project, home); err != nil {
-			if errors.Is(err, errProjectRepositoryUnavailable) {
-				return
-			}
-			if !errors.Is(err, context.Canceled) {
-				_ = s.recordWatchMaintenanceFailure(context.Background(), db, project, fmt.Errorf("project reclaimer: %w", err))
+		failures, claimed, err := claimProjectReclaimerAttempt(reclaimCtx, marker)
+		if err != nil {
+			if !errors.Is(err, context.Canceled) && !errors.Is(err, store.ErrBusy) {
+				s.recordReclaimerFailure(db, project, home, fmt.Errorf("claim Project Reclaimer attempt: %w", err))
 			}
 			return
 		}
-		if err := os.MkdirAll(filepath.Dir(marker), 0o700); err != nil {
-			_ = s.recordWatchMaintenanceFailure(context.Background(), db, project, fmt.Errorf("create Project Reclaimer marker directory: %w", err))
+		if !claimed {
 			return
 		}
-		if marker, err = projectReclaimerMarkerPath(home, project); err != nil {
-			_ = s.recordWatchMaintenanceFailure(context.Background(), db, project, fmt.Errorf("validate Project Reclaimer marker: %w", err))
+		err = s.reclaimProject(reclaimCtx, db, project, home)
+		if errors.Is(err, errProjectRepositoryUnavailable) || errors.Is(err, context.Canceled) {
+			_ = os.Remove(marker)
 			return
 		}
-		now := time.Now()
-		if err := writeFileReplacing(marker, []byte(now.UTC().Format(time.RFC3339Nano)+"\n")); err != nil {
-			_ = s.recordWatchMaintenanceFailure(context.Background(), db, project, fmt.Errorf("write Project Reclaimer marker: %w", err))
+		if err != nil {
+			failures++
+		} else {
+			failures = 0
 		}
+		if writeErr := writeProjectReclaimerStamp(marker, failures); writeErr != nil {
+			s.recordReclaimerFailure(db, project, home, fmt.Errorf("write Project Reclaimer marker: %w", writeErr))
+			return
+		}
+		if err != nil {
+			s.recordReclaimerFailure(db, project, home, fmt.Errorf("project reclaimer: %w", err))
+			return
+		}
+		s.clearReclaimerFailure(db, project)
 	}()
+}
+
+// claimProjectReclaimerAttempt stamps the attempt under a short per-Project
+// lock so concurrent Watches run one pass. The lock is released before the
+// pass starts, so no lock is held across network Git operations.
+func claimProjectReclaimerAttempt(ctx context.Context, marker string) (int, bool, error) {
+	if err := os.MkdirAll(filepath.Dir(marker), 0o700); err != nil {
+		return 0, false, err
+	}
+	lock, err := acquireFileLock(ctx, filepath.Join(filepath.Dir(marker), "project-reclaimer.lock"))
+	if err != nil {
+		return 0, false, err
+	}
+	defer lock.Close()
+	failures, due, err := projectReclaimerStampDue(marker)
+	if err != nil || !due {
+		return 0, false, err
+	}
+	if err := writeProjectReclaimerStamp(marker, failures); err != nil {
+		return 0, false, err
+	}
+	return failures, true, nil
+}
+
+// projectReclaimerStampDue reads the stamp's consecutive failure count and
+// reports whether the next pass is due. Each failure doubles the interval up
+// to sixteen hours.
+func projectReclaimerStampDue(marker string) (int, bool, error) {
+	info, err := os.Lstat(marker)
+	if os.IsNotExist(err) {
+		return 0, true, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	failures := 0
+	if contents, err := os.ReadFile(marker); err == nil {
+		for _, line := range strings.Split(string(contents), "\n") {
+			if value, ok := strings.CutPrefix(line, "failures="); ok {
+				failures, _ = strconv.Atoi(strings.TrimSpace(value))
+			}
+		}
+	}
+	interval := projectReclaimerInterval
+	if failures > 1 {
+		interval <<= min(failures-1, 4)
+	}
+	return failures, time.Since(info.ModTime()) >= interval, nil
+}
+
+func writeProjectReclaimerStamp(marker string, failures int) error {
+	if err := os.MkdirAll(filepath.Dir(marker), 0o700); err != nil {
+		return err
+	}
+	contents := time.Now().UTC().Format(time.RFC3339Nano) + "\n"
+	if failures > 0 {
+		contents += fmt.Sprintf("failures=%d\n", failures)
+	}
+	return writeFileReplacing(marker, []byte(contents))
+}
+
+const projectReclaimerFailureThreshold = 3
+
+// recordReclaimerFailure raises at most one open maintenance_failing Notice
+// per Project, and only after repeated failed passes. Individual failures are
+// logged; they never raise pr_watch_failing.
+func (s *Service) recordReclaimerFailure(db *store.DB, project store.Project, home string, cause error) {
+	log.Printf("posse: Project %s Reclaimer failed: %v", project.Name, cause)
+	marker, err := projectReclaimerMarkerPath(home, project)
+	if err != nil {
+		return
+	}
+	if failures, _, _ := projectReclaimerStampDue(marker); failures < projectReclaimerFailureThreshold {
+		return
+	}
+	ctx := context.Background()
+	var exists bool
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM notices WHERE project_id=? AND kind='maintenance_failing' AND acked_at IS NULL)`, project.ID).Scan(&exists); err != nil || exists {
+		return
+	}
+	summary := "Project maintenance keeps failing: " + truncate(normalizeCommandError(cause).Error(), 200)
+	if _, err := db.CreateNotice(ctx, store.Notice{ProjectID: project.ID, Kind: "maintenance_failing", Summary: summary, DataJSON: `{}`}); err == nil {
+		_ = s.regenerateProjects(ctx, db)
+	}
+}
+
+func (s *Service) clearReclaimerFailure(db *store.DB, project store.Project) {
+	_, _ = db.ExecContext(context.Background(), `UPDATE notices SET acked_at=COALESCE(acked_at,?) WHERE project_id=? AND kind='maintenance_failing' AND acked_at IS NULL`, time.Now().UnixMilli(), project.ID)
 }
 
 func projectReclaimerMarkerPath(home string, project store.Project) (string, error) {
