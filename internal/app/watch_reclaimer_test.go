@@ -230,6 +230,7 @@ func TestProjectReclaimerStampsFailedPassAndRaisesOneDiagnostic(t *testing.T) {
 		if err := os.Chtimes(stamp, old, old); err != nil {
 			t.Fatal(err)
 		}
+		fixture.service.reclaimerStateFor(fixture.project.ID).lastFailure = time.Time{}
 		run()
 		assertNoWatchFailingNotice(t, db, fixture.project)
 	}
@@ -561,5 +562,92 @@ func TestReclaimerSkipsMissingWorkspaceMembers(t *testing.T) {
 func TestMaintenanceFailingNoticeNeedsUser(t *testing.T) {
 	if !noticeNeedsUser(store.Notice{Kind: "maintenance_failing", DataJSON: `{}`}, "ask") {
 		t.Fatal("maintenance_failing Notice is not classified as User-actionable")
+	}
+}
+
+func countMaintenanceFailingNotices(t *testing.T, db *store.DB, project store.Project) int {
+	t.Helper()
+	var count int
+	if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM notices WHERE project_id=? AND kind='maintenance_failing'`, project.ID).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	return count
+}
+
+func TestProjectReclaimerCountsFailuresWithoutAUsableStamp(t *testing.T) {
+	fixture := newStartFixture(t)
+	ctx := context.Background()
+	db, err := store.Open(fixture.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	projectDir := filepath.Join(fixture.home, "projects", fixture.project.Name)
+	if err := os.RemoveAll(projectDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), projectDir); err != nil {
+		t.Fatal(err)
+	}
+	state := fixture.service.reclaimerStateFor(fixture.project.ID)
+	for range 5 {
+		state.lastFailure = time.Time{}
+		fixture.service.startProjectReclaimer(ctx, db, fixture.project, fixture.home)
+		if !fixture.service.waitForWatchMaintenance(5 * time.Second) {
+			t.Fatal("Project Reclaimer pass did not finish")
+		}
+	}
+	if got := countMaintenanceFailingNotices(t, db, fixture.project); got != 1 {
+		t.Fatalf("an unusable marker path raised %d maintenance_failing Notices, want 1", got)
+	}
+}
+
+func TestProjectReclaimerDoesNotRepeatAnAcknowledgedDiagnostic(t *testing.T) {
+	fixture := newStartFixture(t)
+	ctx := context.Background()
+	db, err := store.Open(fixture.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	projectDir := filepath.Join(fixture.home, "projects", fixture.project.Name)
+	if err := os.RemoveAll(projectDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), projectDir); err != nil {
+		t.Fatal(err)
+	}
+	state := fixture.service.reclaimerStateFor(fixture.project.ID)
+	for range 6 {
+		state.lastFailure = time.Time{}
+		fixture.service.startProjectReclaimer(ctx, db, fixture.project, fixture.home)
+		if !fixture.service.waitForWatchMaintenance(5 * time.Second) {
+			t.Fatal("Project Reclaimer pass did not finish")
+		}
+		if _, err := db.ExecContext(ctx, `UPDATE notices SET acked_at=1 WHERE kind='maintenance_failing'`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := countMaintenanceFailingNotices(t, db, fixture.project); got != 1 {
+		t.Fatalf("an acknowledged diagnostic was raised %d times, want 1", got)
+	}
+}
+
+func TestProjectReclaimerKeepsFailureCountWhenStampIsCorrupt(t *testing.T) {
+	stamp := filepath.Join(t.TempDir(), "project-reclaimer.stamp")
+	if err := os.WriteFile(stamp, []byte("2026-01-01T00:00:00Z\nfailures=oops\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	read, err := readProjectReclaimerStamp(stamp)
+	if err != nil || !read.corrupt || !read.due() {
+		t.Fatalf("corrupt stamp must be due and flagged: %+v %v", read, err)
+	}
+	state := &reclaimerState{failures: 2}
+	claimed, err := claimProjectReclaimerAttempt(context.Background(), stamp, state)
+	if err != nil || !claimed || state.failures != 2 {
+		t.Fatalf("claim over a corrupt stamp reset failures: %+v %v %v", state, claimed, err)
+	}
+	if reread, _ := readProjectReclaimerStamp(stamp); reread.corrupt || reread.failures != 2 {
+		t.Fatalf("claim did not repair the stamp: %+v", reread)
 	}
 }
