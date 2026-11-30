@@ -240,6 +240,7 @@ func (s *Service) maintainProjectWatch(ctx context.Context, db *store.DB, projec
 		return configError(err)
 	}
 	s.startWorkerGoCacheTrim(ctx, db, project, home)
+	s.startProjectReclaimer(ctx, db, project, home)
 	defer func() {
 		// Detached goroutines stop once ctx is done; wait so none writes under
 		// the posse home after the caller has torn it down.

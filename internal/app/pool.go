@@ -174,6 +174,22 @@ func (s *Service) applyScratchPruneItem(ctx context.Context, db *store.DB, home 
 		if !eligible || taskID != item.taskID {
 			return axi.Failure("prune_incomplete", fmt.Sprintf("Task scratch ownership changed for %s (%s)", item.label, reason), true, "Retry `posse pool prune` after the Task operation finishes")
 		}
+		liveTasks, err := db.LiveTasks(ctx, project.ID)
+		if err != nil {
+			return err
+		}
+		if len(liveTasks) > 0 {
+			return axi.Failure("prune_skipped", fmt.Sprintf("Task scratch %s may be in use by live Task t%d", item.label, liveTasks[0].Seq), false)
+		}
+		sandboxes, err := db.Sandboxes(ctx, project.ID)
+		if err != nil {
+			return err
+		}
+		for _, sandbox := range sandboxes {
+			if sandbox.State == "held" || sandbox.State == "releasing" {
+				return axi.Failure("prune_skipped", fmt.Sprintf("Task scratch %s may be in use by %s Sandbox for Task t%d", item.label, sandbox.State, sandbox.TaskID), false)
+			}
+		}
 		expected, err := taskScratchPath(home, project, store.Task{Seq: item.seq})
 		if err != nil {
 			return err
@@ -197,6 +213,9 @@ func (s *Service) applyScratchPruneItem(ctx context.Context, db *store.DB, home 
 		return nil
 	}
 	var commandError *axi.Error
+	if errors.As(err, &commandError) && commandError.Code == "prune_skipped" {
+		return err
+	}
 	if errors.As(err, &commandError) && commandError.Code == "prune_incomplete" && commandError.Retryable {
 		return err
 	}
@@ -300,7 +319,26 @@ func (s *Service) applyPruneItem(ctx context.Context, db *store.DB, home string,
 	case "scratch":
 		return s.applyScratchPruneItem(ctx, db, home, project, item)
 	case "artifacts":
-		return removeTaskArtifacts(home, project, item.seq, item.files)
+		return withSandboxStateLock(ctx, db, func() error {
+			task, err := db.Task(ctx, project.ID, taskIDString(item.seq))
+			if store.IsNotFound(err) {
+				return axi.Failure("prune_skipped", "Task no longer exists", false)
+			}
+			if err != nil {
+				return err
+			}
+			if task.State != store.StateTornDown {
+				return axi.Failure("prune_skipped", "Task is no longer torn down", false)
+			}
+			_, reason, _, eligible, err := taskScratchPruneOwnership(ctx, db, project, item.seq)
+			if err != nil {
+				return err
+			}
+			if !eligible {
+				return axi.Failure("prune_skipped", reason, false)
+			}
+			return removeTaskArtifacts(home, project, item.seq, item.files)
+		})
 	case "branch":
 		return s.applyBranchPruneItem(ctx, db, project, item)
 	case "remote-branch":
