@@ -378,7 +378,7 @@ func TestProtectedHarnessPathsMustStayOutsideWritableRules(t *testing.T) {
 
 func TestBuiltinFullPipelineWorkersFallBackOrRefuseInStrictMode(t *testing.T) {
 	f := newConfinementFixture(t)
-	service := &Service{Herdr: herdr.New()}
+	service := &Service{Herdr: herdr.New(), ConfineWorkers: true}
 	builtin := &taskplan.Plan{Review: "full-pipeline", ReviewProvider: "builtin"}
 	env, err := service.workerLaunchEnvironment(f.home, f.sandbox, f.scratch, f.taskHome, "codex", "auto", builtin, nil)
 	if err != nil || env["PATH"] != "" || env["GOTELEMETRY"] != "off" {

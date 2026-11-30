@@ -32,6 +32,7 @@ func main() {
 	service := app.New("", herdr.New())
 	store.MigrationGate = service.MigrationGate
 	service.DetachQueuedLaunch = true
+	service.ConfineWorkers = true
 	if len(os.Args) > 1 && os.Args[1] == "_ingest" {
 		os.Exit(service.RunIngest(os.Args[2:]))
 	}

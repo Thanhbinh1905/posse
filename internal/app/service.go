@@ -51,6 +51,9 @@ type Service struct {
 	// DetachQueuedLaunch runs each queued Task start in its own session. The
 	// posse binary sets it; unit tests keep the start in-process.
 	DetachQueuedLaunch bool
+	// ConfineWorkers launches Worker harnesses under Landlock. The posse binary
+	// sets it; unit tests launch fake Workers unconfined.
+	ConfineWorkers bool
 }
 
 func New(home string, adapter herdr.Adapter) *Service {

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -34,5 +35,28 @@ func TestClosingLastConnectionKeepsWALAndSharedMemoryFiles(t *testing.T) {
 		if got := info.Sys().(*syscall.Stat_t).Ino; got != inode {
 			t.Fatalf("%s inode = %d, want %d", name, got, inode)
 		}
+	}
+}
+
+// Stale WAL frames left after close would be read back over a replaced
+// posse.db, hiding a corrupt or restored database.
+func TestClosingLastConnectionEmptiesWAL(t *testing.T) {
+	home := t.TempDir()
+	db, err := Open(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.CreateProject(context.Background(), "shop", t.TempDir(), "main"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(filepath.Join(home, "posse.db-wal"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size() != 0 {
+		t.Fatalf("posse.db-wal holds %d bytes after the last connection closed, want 0", info.Size())
 	}
 }

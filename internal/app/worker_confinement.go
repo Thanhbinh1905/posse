@@ -14,7 +14,6 @@ import (
 
 	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/confine"
-	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
 	"github.com/thanhbinh1905/posse/internal/taskplan"
 )
@@ -54,7 +53,7 @@ func workerConfinementRequired(mode string) error {
 // with, confined when the kernel supports it.
 func (s *Service) workerLaunchEnvironment(home, sandbox, scratch, taskHome, kind, mode string, plan *taskplan.Plan, gitRepositories []workerGitRepository) (map[string]string, error) {
 	env := map[string]string{workerHomeEnv: home, "GOTELEMETRY": "off"}
-	if _, fake := s.Herdr.(*herdr.Fake); fake {
+	if !s.ConfineWorkers {
 		return env, nil
 	}
 	// Fake harnesses in E2E tests record evidence outside their Sandbox; only
