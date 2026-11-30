@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/thanhbinh1905/posse/internal/app"
 	"github.com/thanhbinh1905/posse/internal/research"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
@@ -28,9 +29,12 @@ func researchE2EEnv(t *testing.T, f *prLifecycleFixture) []string {
 
 func runResearchCLI(t *testing.T, f *prLifecycleFixture, env []string, args ...string) (map[string]any, string, error) {
 	t.Helper()
-	command := exec.Command(f.binary, append(args, "--json")...)
+	cli := app.New("", nil).CLI()
+	actualArgs, _, _ := normalizeE2ECLIArgs(cli.Root, args)
+	command := exec.Command(f.binary, actualArgs...)
 	command.Dir, command.Env = f.repo, env
 	output, err := command.CombinedOutput()
+	output = decodeE2ECLIOutput(t, output)
 	var decoded map[string]any
 	_ = json.Unmarshal(output, &decoded)
 	return decoded, string(output), err

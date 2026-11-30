@@ -92,6 +92,21 @@ func TestDecodeCLIOutputAcceptsTOONAndLegacyJSON(t *testing.T) {
 	}
 }
 
+func TestDecodeCLIOutputReadsErrorEnvelopes(t *testing.T) {
+	value, err := DecodeCLIOutput(`error{code,message,retryable,help}: "profile_required","choose a Profile",false,["Run posse config"]`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, ok := value.(map[string]any)
+	if !ok || result["code"] != "profile_required" || result["message"] != "choose a Profile" || result["retryable"] != false {
+		t.Fatalf("decoded error = %#v", value)
+	}
+	help, ok := result["help"].([]string)
+	if !ok || len(help) != 1 || help[0] != "Run posse config" {
+		t.Fatalf("decoded error help = %#v", result["help"])
+	}
+}
+
 func TestDecodeCLIOutputRecognizesRootTOONArrays(t *testing.T) {
 	value, err := DecodeCLIOutput("[2]: 41,42")
 	if err != nil {

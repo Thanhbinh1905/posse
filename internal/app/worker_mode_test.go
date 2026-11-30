@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/dispatch"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
@@ -57,12 +59,66 @@ func newWorkerFixture(t *testing.T) workerFixture {
 	return workerFixture{root: root, repo: repo, home: home, sandbox: sandbox, project: project}
 }
 
+func decodeCLIJSON(t *testing.T, output string) []byte {
+	t.Helper()
+	value, err := axi.DecodeCLIOutput(output)
+	if err != nil {
+		t.Fatalf("decode CLI output: %v: %s", err, output)
+	}
+	var encoded bytes.Buffer
+	encoder := json.NewEncoder(&encoded)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(value); err != nil {
+		t.Fatalf("encode decoded CLI output: %v", err)
+	}
+	return bytes.TrimSpace(encoded.Bytes())
+}
+
+func normalizeAgentCLIArgs(root *axi.Command, args []string) ([]string, bool, bool) {
+	command := root
+	for _, arg := range args {
+		if strings.HasPrefix(arg, "-") {
+			continue
+		}
+		for _, child := range command.Subcommands {
+			if child.Name == arg {
+				command = child
+				break
+			}
+		}
+	}
+	if command.HumanOutput || command.MachineJSON {
+		return args, false, false
+	}
+	actualArgs := make([]string, 0, len(args))
+	changed := false
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--json" || strings.HasPrefix(args[i], "--format=") {
+			changed = true
+			continue
+		}
+		if args[i] == "--format" {
+			changed = true
+			i++
+			continue
+		}
+		actualArgs = append(actualArgs, args[i])
+	}
+	return actualArgs, true, changed
+}
+
 func runCLI(t *testing.T, service *Service, args ...string) (int, string) {
 	t.Helper()
 	var output bytes.Buffer
 	cli := service.CLI()
 	cli.Out, cli.ErrOut = &output, &output
-	return cli.Run(args), output.String()
+	actualArgs, agentOnly, changed := normalizeAgentCLIArgs(cli.Root, args)
+	code := cli.Run(actualArgs)
+	text := output.String()
+	if agentOnly && changed {
+		text = string(decodeCLIJSON(t, text))
+	}
+	return code, text
 }
 
 func TestWorkerShowFullWorksWithReadOnlyStore(t *testing.T) {

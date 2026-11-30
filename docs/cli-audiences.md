@@ -1,6 +1,6 @@
 # CLI command audiences
 
-The User-facing CLI is limited to commands the User invokes directly. The Lead and Workers use agent-only commands. Agent-only commands default to TOON; JSON remains accepted during this compatibility period. The `HumanOutput` command property marks commands that may render human output.
+The User-facing CLI is limited to commands the User invokes directly. The Lead and Workers use agent-only commands, which emit TOON and reject `--json` and `--format`. The `HumanOutput` command property marks commands that may render human output.
 
 | Command | Audience | Reason |
 | --- | --- | --- |
@@ -131,12 +131,12 @@ The User-facing CLI is limited to commands the User invokes directly. The Lead a
 | `notify.command` | JSON on stdin | This is a configured integration contract, not Posse CLI output. |
 | `internal/app/greenhouse.go`, `internal/app/greenhouse_delivery.go`, and forge command adapters | JSON from `gh` and reviewer protocols | These are external program interfaces, not Posse CLI output. |
 | `internal/app/update.go` and `internal/app/setup.go` subprocesses | JSON from Posse self-exec and Herdr CLI | These are private machine-to-machine interfaces used for update preflight, setup and Herdr plugin inventory. |
-| Go CLI tests and E2E fixtures | JSON from commands | Existing tests stay compatible while output migrations move to the shared `axi.DecodeCLIOutput` decoder. |
+| Go CLI tests and E2E fixtures | TOON from agent-only commands | Tests decode command output with the shared `axi.DecodeCLIOutput` decoder. |
 
 ## Agent relays
 
 The Pi and OpenCode adapters invoke `posse watch` and forward its AXI output verbatim. The Lead acknowledges handled Notice IDs with `posse ack`; the adapters do not inspect Notice or receipt fields.
 
-## Remaining migration
+## Human-facing output
 
-Agent-only commands still accept `--json` and `--format` for compatibility. Remove those overrides and migrate command tests to `axi.DecodeCLIOutput`.
+Human-facing commands retain their explicit output formats. The board dashboard remains the only CLI machine-data endpoint that emits JSON.

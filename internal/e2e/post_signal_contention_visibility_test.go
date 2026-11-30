@@ -92,7 +92,7 @@ func TestListSucceedsDuringTransientObservationContention(t *testing.T) {
 	if err := os.WriteFile(shim, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	command := exec.Command(f.binary, "list", "--json")
+	command := exec.Command(f.binary, "list")
 	command.Dir, command.Env = f.repo, setEnv(f.leadEnv, "HERDR_BIN_PATH", shim)
 	output := &bytes.Buffer{}
 	command.Stdout, command.Stderr = output, output
@@ -136,7 +136,7 @@ func TestListSucceedsDuringTransientObservationContention(t *testing.T) {
 	if err := <-released; err != nil {
 		t.Fatal(err)
 	}
-	if commandErr != nil || strings.Contains(output.String(), "store_busy") || !strings.Contains(output.String(), `"tasks"`) {
+	if commandErr != nil || strings.Contains(output.String(), "store_busy") || !strings.Contains(output.String(), "tasks[") {
 		t.Fatalf("list should keep showing its durable Task view during observation contention: error=%v output=%s", commandErr, output.String())
 	}
 }

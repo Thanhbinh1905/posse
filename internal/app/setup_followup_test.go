@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 )
@@ -85,14 +84,14 @@ func TestFreshSetupLeavesLeadAndProfilesImplicit(t *testing.T) {
 			dispatchOutput, dispatchErrors := &bytes.Buffer{}, &bytes.Buffer{}
 			cli = service.CLI()
 			cli.Out, cli.ErrOut = dispatchOutput, dispatchErrors
-			if code := cli.Run([]string{"dispatch", "--brief", briefPath, "--json"}); code != 0 {
+			if code := cli.Run([]string{"dispatch", "--brief", briefPath}); code != 0 {
 				t.Fatalf("dispatch exit=%d output=%s stderr=%s", code, dispatchOutput, dispatchErrors)
 			}
 			var result struct {
 				Profile      string `json:"profile"`
 				DispatchRule string `json:"dispatch_rule"`
 			}
-			if err := json.Unmarshal(dispatchOutput.Bytes(), &result); err != nil {
+			if err := json.Unmarshal(decodeCLIJSON(t, dispatchOutput.String()), &result); err != nil {
 				t.Fatalf("dispatch output is not JSON: %s: %v", dispatchOutput, err)
 			}
 			if result.Profile != "implicit:"+testCase.leadKind || result.DispatchRule != "implicit: lead kind" {
@@ -129,24 +128,16 @@ func TestStartAndDispatchExplainMissingDefaultWithUnmatchedConfiguredRules(t *te
 			output, errorsOut := &bytes.Buffer{}, &bytes.Buffer{}
 			cli := service.CLI()
 			cli.Out, cli.ErrOut = output, errorsOut
-			args := []string{command, "--brief", briefPath, "--json"}
+			args := []string{command, "--brief", briefPath}
 			if command == "start" {
-				args = []string{command, "--brief", briefPath, "--name", "missing-default", "--json"}
+				args = []string{command, "--brief", briefPath, "--name", "missing-default"}
 			}
 			if code := cli.Run(args); code != 1 {
 				t.Fatalf("%s exit=%d output=%s stderr=%s", command, code, output, errorsOut)
 			}
-			var failure axi.Error
-			if err := json.Unmarshal(output.Bytes(), &failure); err != nil {
-				t.Fatalf("%s did not return a structured error: output=%s err=%v", command, output, err)
-			}
-			if failure.Code != "profile_required" {
-				t.Fatalf("%s error code=%q, want profile_required: %#v", command, failure.Code, failure)
-			}
-			help := strings.Join(failure.Help, "\n")
-			for _, want := range []string{"posse config set dispatch.default.use <profile>", "/posse-setup"} {
-				if !strings.Contains(help, want) {
-					t.Errorf("%s help omitted %q: %#v", command, want, failure.Help)
+			for _, want := range []string{"profile_required", "posse config set dispatch.default.use <profile>", "/posse-setup"} {
+				if !strings.Contains(output.String(), want) {
+					t.Errorf("%s output omitted %q: %s", command, want, output)
 				}
 			}
 		})

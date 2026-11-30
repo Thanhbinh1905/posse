@@ -255,7 +255,7 @@ func (a *App) Run(args []string) int {
 		}
 	}
 	versionOnly := len(filtered) == 1 && filtered[0] == "--version"
-	if !versionOnly && commandForOutput != nil && !commandForOutput.HumanOutput && (jsonOutput || formatSet) {
+	if !versionOnly && commandForOutput != nil && !commandForOutput.HumanOutput && !commandForOutput.MachineJSON && (jsonOutput || formatSet) {
 		ctx := &Context{Context: a.Context, Out: a.Out, ErrOut: a.ErrOut}
 		return a.printError(ctx, Usage("agent-only commands emit TOON by default; --json and --format are not supported"))
 	}

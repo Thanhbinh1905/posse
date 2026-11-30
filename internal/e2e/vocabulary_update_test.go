@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/thanhbinh1905/posse/internal/app"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 )
 
@@ -133,6 +134,9 @@ func testProcessHasHerdrAncestor(pid int) bool {
 
 func runReleaseCLIInUserPane(t *testing.T, fixture *prLifecycleFixture, binary, cwd string, env []string, args ...string) (int, string) {
 	t.Helper()
+	cli := app.New("", nil).CLI()
+	actualArgs, agentOnly, changed := normalizeE2ECLIArgs(cli.Root, args)
+	args = actualArgs
 	paneID := testEnvValue(env, "HERDR_PANE_ID")
 	if paneID == "" {
 		t.Fatal("User shell environment has no HERDR_PANE_ID")
@@ -178,6 +182,9 @@ func runReleaseCLIInUserPane(t *testing.T, fixture *prLifecycleFixture, binary, 
 	code, err := strconv.Atoi(strings.TrimSpace(string(status)))
 	if err != nil {
 		t.Fatalf("invalid release CLI exit code %q: %v", status, err)
+	}
+	if agentOnly && changed {
+		output = decodeE2ECLIOutput(t, output)
 	}
 	return code, string(output)
 }
@@ -230,6 +237,9 @@ func testEnvValue(env []string, key string) string {
 func runReleaseCLI(t *testing.T, binary, cwd string, env []string, args ...string) (int, string) {
 	t.Helper()
 	env = taskAuthorGenerationEnv(env)
+	cli := app.New("", nil).CLI()
+	actualArgs, agentOnly, changed := normalizeE2ECLIArgs(cli.Root, args)
+	args = actualArgs
 	dir := t.TempDir()
 	outputPath := filepath.Join(dir, "output")
 	command := exec.Command("sh", append([]string{"-c", `( "$@" >"$0" 2>&1 </dev/null; echo $? >"$0.status.tmp"; mv "$0.status.tmp" "$0.status" ) &`, outputPath, binary}, args...)...)
@@ -252,6 +262,9 @@ func runReleaseCLI(t *testing.T, binary, cwd string, env []string, args ...strin
 	output, err := os.ReadFile(outputPath)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if agentOnly && changed {
+		output = decodeE2ECLIOutput(t, output)
 	}
 	return code, string(output)
 }

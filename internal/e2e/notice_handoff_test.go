@@ -34,7 +34,7 @@ func TestNoticeHandoffSurvivesHarnessCrashAndAvoidsRecordedReplay(t *testing.T) 
 	}
 	env = setEnv(env, "POSSE_TEST_ROOT", root)
 	env = setEnv(env, "POSSE_E2E_POSSE_BIN", binary)
-	env = setEnv(env, "POSSE_E2E_RECEIVED", filepath.Join(root, "harness-received.json"))
+	env = setEnv(env, "POSSE_E2E_RECEIVED", filepath.Join(root, "harness-received.toon"))
 	env = setEnv(env, "POSSE_E2E_INBOX", filepath.Join(root, "harness-inbox.txt"))
 	env = setEnv(env, "PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
@@ -86,12 +86,12 @@ func TestNoticeHandoffSurvivesHarnessCrashAndAvoidsRecordedReplay(t *testing.T) 
 	script := `#!/bin/sh
 set -eu
 if [ "$POSSE_E2E_PHASE" = replay ]; then
-  "$POSSE_E2E_POSSE_BIN" watch --json --quiet-routine --handoff --destination fake:session-1 --timeout 1 > "$POSSE_E2E_RECEIVED" 2>"$POSSE_TEST_ROOT/harness-error.log"
+  "$POSSE_E2E_POSSE_BIN" watch --quiet-routine --handoff --destination fake:session-1 --timeout 1 > "$POSSE_E2E_RECEIVED" 2>"$POSSE_TEST_ROOT/harness-error.log"
   exit 0
 fi
-"$POSSE_E2E_POSSE_BIN" watch --json --quiet-routine --handoff --destination fake:session-1 > "$POSSE_E2E_RECEIVED" 2>"$POSSE_TEST_ROOT/harness-error.log"
-ID=$(sed -n 's/.*"delivery_id":"\([^"]*\)".*/\1/p' "$POSSE_E2E_RECEIVED")
-TOKEN=$(sed -n 's/.*"owner_token":"\([^"]*\)".*/\1/p' "$POSSE_E2E_RECEIVED")
+"$POSSE_E2E_POSSE_BIN" watch --quiet-routine --handoff --destination fake:session-1 > "$POSSE_E2E_RECEIVED" 2>"$POSSE_TEST_ROOT/harness-error.log"
+ID=$(sed -n 's/^  delivery_id: //p' "$POSSE_E2E_RECEIVED")
+TOKEN=$(sed -n 's/^  owner_token: //p' "$POSSE_E2E_RECEIVED")
 test -n "$ID"
 case "$POSSE_E2E_PHASE" in
   crash-before) exit 86 ;;
@@ -107,7 +107,7 @@ case "$POSSE_E2E_PHASE" in
       printf '%s\n' "$ID" >> "$POSSE_E2E_INBOX"
       printf 'forge-effect\n' >> "$POSSE_TEST_ROOT/forge-effects.log"
     fi
-    "$POSSE_E2E_POSSE_BIN" watch --json --receipt "$ID" --receipt-outcome accepted --receipt-token "$TOKEN" >/dev/null
+    "$POSSE_E2E_POSSE_BIN" watch --receipt "$ID" --receipt-outcome accepted --receipt-token "$TOKEN" >/dev/null
     exit 89
     ;;
   *) exit 2 ;;
@@ -138,13 +138,21 @@ esac
 				t.Fatalf("fake harness %s exit = %v output=%s, want %d", phase, err, output, expectedExit)
 			}
 		}
-		data, err := os.ReadFile(filepath.Join(root, "harness-received.json"))
+		data, err := os.ReadFile(filepath.Join(root, "harness-received.toon"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		decoded, err := axi.DecodeCLIOutput(string(data))
+		if err != nil {
+			t.Fatalf("decode %s receipt: %s: %v", phase, data, err)
+		}
+		encoded, err := json.Marshal(decoded)
 		if err != nil {
 			t.Fatal(err)
 		}
 		var payload noticeHandoffPayload
-		if err := json.Unmarshal(data, &payload); err != nil {
-			t.Fatalf("decode %s receipt: %s: %v", phase, data, err)
+		if err := json.Unmarshal(encoded, &payload); err != nil {
+			t.Fatalf("decode %s receipt: %s: %v", phase, encoded, err)
 		}
 		return payload
 	}
