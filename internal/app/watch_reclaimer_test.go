@@ -318,3 +318,35 @@ func TestReclaimerStopsLiveScratchProcessBeforeRemovingTerminalTaskWorktree(t *t
 		t.Fatalf("Reclaimer left the terminal Task scratch worktree: %v", err)
 	}
 }
+
+func TestPrunePreUpdateBackupsRefusesSymlinkedBackupDirectory(t *testing.T) {
+	fixture := newStartFixture(t)
+	outside := t.TempDir()
+	var victims []string
+	for _, name := range []string{"posse-pre-1.db", "posse-pre-2.db", "posse-pre-3.db", "posse-pre-4.db", "posse-pre-5.db"} {
+		victim := filepath.Join(outside, name)
+		if err := os.WriteFile(victim, []byte("outside"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		old := time.Now().Add(-time.Duration(len(victims)+1) * time.Hour)
+		if err := os.Chtimes(victim, old, old); err != nil {
+			t.Fatal(err)
+		}
+		victims = append(victims, victim)
+	}
+	backup := filepath.Join(fixture.home, "backup")
+	if err := os.RemoveAll(backup); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, backup); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.service.prunePreUpdateBackups(fixture.home); err == nil {
+		t.Fatal("prunePreUpdateBackups accepted a symlinked backup directory")
+	}
+	for _, victim := range victims {
+		if _, err := os.Stat(victim); err != nil {
+			t.Fatalf("cleanup deleted a file outside POSSE_HOME: %v", err)
+		}
+	}
+}
