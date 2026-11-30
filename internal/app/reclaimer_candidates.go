@@ -33,8 +33,18 @@ func (s *Service) reclaimTaskCandidates(ctx context.Context, db *store.DB, home 
 	}
 	retainCandidateRoot := false
 	roots := map[string]string{}
+	missingRepos := map[string]bool{}
 	if project.IsWorkspace() {
-		members, err := workspaceSandboxTargets(ctx, db, project)
+		repos, err := db.ProjectRepos(ctx, project.ID)
+		if err != nil {
+			return false, err
+		}
+		for _, repo := range repos {
+			if repo.Status == store.RepoMissing {
+				missingRepos[repo.Name] = true
+			}
+		}
+		members, err := availableWorkspaceTargets(ctx, db, project)
 		if err != nil {
 			return false, err
 		}
@@ -52,6 +62,9 @@ func (s *Service) reclaimTaskCandidates(ctx context.Context, db *store.DB, home 
 		}
 		targetsByRepo[candidate.Repo] = candidate.TargetSHA
 		root := roots[candidate.Repo]
+		if root == "" && missingRepos[candidate.Repo] {
+			continue
+		}
 		if root == "" {
 			return false, fmt.Errorf("candidate %d has unknown repository %q", candidate.ID, candidate.Repo)
 		}
