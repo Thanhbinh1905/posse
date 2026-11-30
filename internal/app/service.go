@@ -23,6 +23,8 @@ import (
 )
 
 type Service struct {
+	reclaimerMu          sync.Mutex
+	reclaimerStates      map[int64]*reclaimerState
 	Home                 string
 	Version              string
 	storeBusyTimeout     time.Duration
