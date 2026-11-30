@@ -40,6 +40,80 @@ func runResearchCLI(t *testing.T, f *prLifecycleFixture, env []string, args ...s
 	return decoded, string(output), err
 }
 
+func TestResidentPiResearchAdapterRemainsCompatibleAfterUpdate(t *testing.T) {
+	f := newPRLifecycleFixtureWithLead(t, true)
+	defer f.db.Close()
+	if err := f.db.SetProjectLeadAgent(context.Background(), f.project.ID, store.LeadAgent{Kind: "pi", Session: "retained-research-session"}); err != nil {
+		t.Fatal(err)
+	}
+	env := researchE2EEnv(t, f)
+	untrusted := exec.Command(f.binary, "_adapter", "research", "start", "--harness", "pi", "--scope", f.repo, "--prompt", "untrusted caller")
+	untrusted.Dir, untrusted.Env = f.repo, env
+	if output, err := untrusted.CombinedOutput(); err == nil || !strings.Contains(string(output), "legacy_adapter_forbidden") {
+		t.Fatalf("unmarked caller used legacy research route: err=%v output=%s", err, output)
+	}
+	env = setEnv(env, "PI_CODING_AGENT", "1")
+	env = setEnv(env, "PI_SESSION_ID", "retained-research-session")
+	start := exec.Command(f.binary, "_adapter", "research", "start", "--harness", "pi", "--scope", f.repo, "--prompt", "resident adapter compatibility")
+	start.Dir, start.Env = f.repo, env
+	output, err := start.CombinedOutput()
+	if err != nil {
+		t.Fatalf("resident Pi research start: %v\n%s", err, output)
+	}
+	var started struct {
+		Research struct {
+			ID string `json:"id"`
+		} `json:"research"`
+	}
+	if err := json.Unmarshal(output, &started); err != nil || started.Research.ID == "" {
+		t.Fatalf("decode resident research start %q: %v", output, err)
+	}
+	wait := exec.Command(f.binary, "_adapter", "research", "wait", started.Research.ID)
+	wait.Dir, wait.Env = f.repo, env
+	output, err = wait.CombinedOutput()
+	if err != nil {
+		t.Fatalf("resident Pi research wait: %v\n%s", err, output)
+	}
+	var settled struct {
+		Research struct {
+			State      string `json:"state"`
+			ResultText string `json:"result_text"`
+		} `json:"research"`
+	}
+	if err := json.Unmarshal(output, &settled); err != nil || settled.Research.State != "completed" || settled.Research.ResultText != "pi answer to: resident adapter compatibility" {
+		t.Fatalf("decode resident research result %q: %v", output, err)
+	}
+	env = setEnv(env, "FAKE_PI_MODE", "sleep")
+	start = exec.Command(f.binary, "_adapter", "research", "start", "--harness", "pi", "--scope", f.repo, "--prompt", "resident adapter cancellation")
+	start.Dir, start.Env = f.repo, env
+	output, err = start.CombinedOutput()
+	if err != nil {
+		t.Fatalf("resident Pi research start for cancellation: %v\n%s", err, output)
+	}
+	started = struct {
+		Research struct {
+			ID string `json:"id"`
+		} `json:"research"`
+	}{}
+	if err := json.Unmarshal(output, &started); err != nil || started.Research.ID == "" {
+		t.Fatalf("decode resident cancellation start %q: %v", output, err)
+	}
+	cancel := exec.Command(f.binary, "_adapter", "research", "cancel", started.Research.ID)
+	cancel.Dir, cancel.Env = f.repo, env
+	output, err = cancel.CombinedOutput()
+	if err != nil {
+		t.Fatalf("resident Pi research cancel: %v\n%s", err, output)
+	}
+	var cancelled struct {
+		Research struct {
+			State string `json:"state"`
+		} `json:"research"`
+	}
+	if err := json.Unmarshal(output, &cancelled); err != nil || cancelled.Research.State != "cancelled" {
+		t.Fatalf("decode resident research cancellation %q: %v", output, err)
+	}
+}
+
 func TestResearchChildrenRunThroughTheDetachedRunner(t *testing.T) {
 	f := newPRLifecycleFixtureWithLead(t, true)
 	defer f.db.Close()

@@ -150,6 +150,7 @@ export default function (pi) {
 		running: false,
 		blocked: false,
 		child: undefined,
+		pending: undefined,
 		timer: undefined,
 		backoffMs: 1_000,
 		failures: 0,
@@ -310,6 +311,22 @@ export default function (pi) {
 		runtime.healthNotified = false;
 	};
 
+	const deliverPending = (generation) => {
+		if (!isCurrent(generation) || runtime.blocked || !runtime.pending) return;
+		const output = runtime.pending;
+		try {
+			pi.sendMessage({
+				customType: "posse-notices",
+				content: output,
+				display: !lowkeyActive,
+			}, { triggerTurn: true, deliverAs: "followUp" });
+			runtime.pending = undefined;
+			resetHealth();
+		} catch {
+			retry(generation);
+		}
+	};
+
 	const startChild = (args, stdio, generation, onClose) => {
 		if (!isCurrent(generation) || runtime.child) return undefined;
 		let process;
@@ -335,6 +352,10 @@ export default function (pi) {
 
 	const watch = (generation) => {
 		if (!isCurrent(generation) || runtime.blocked || runtime.child || !runtime.destination) return;
+		if (runtime.pending) {
+			deliverPending(generation);
+			return;
+		}
 		let output = "";
 		const args = ["watch", "--quiet-routine", "--handoff", "--destination", runtime.destination];
 		const record = startChild(args, ["ignore", "pipe", "ignore"], generation, (code) => {
@@ -343,16 +364,8 @@ export default function (pi) {
 				retry(generation);
 				return;
 			}
-			try {
-				pi.sendMessage({
-					customType: "posse-notices",
-					content: output,
-					display: !lowkeyActive,
-				}, { triggerTurn: true, deliverAs: "followUp" });
-				resetHealth();
-			} catch {
-				retry(generation);
-			}
+			runtime.pending = output;
+			deliverPending(generation);
 		});
 		if (!record) retry(generation);
 		else record.process.stdout?.on("data", (chunk) => { output += chunk; });

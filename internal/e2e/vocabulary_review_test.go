@@ -68,6 +68,70 @@ func Test014LeadAdapterVocabularyHandoffAndReceipt(t *testing.T) {
 
 // Exercise the actual exec boundary with the argv retained by a pre-upgrade
 // observer. Adapter handoff/receipt acceptance is covered above.
+func TestResidentLeadAdapterWatchRemainsCompatibleAfterUpdate(t *testing.T) {
+	f := newPRLifecycleFixture(t)
+	defer f.db.Close()
+	stopBackgroundWatch(t, f)
+	if err := f.db.SetProjectLeadAgent(context.Background(), f.project.ID, store.LeadAgent{Kind: "pi", Session: "retained-session"}); err != nil {
+		t.Fatal(err)
+	}
+	noticeID, err := f.db.CreateNotice(context.Background(), store.Notice{ProjectID: f.project.ID, Kind: "task_done", Summary: "Resident adapter compatibility"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	untrusted := exec.Command(f.binary, "_adapter", "watch", "--quiet-routine", "--handoff", "--destination", "pi:retained-session")
+	untrusted.Dir, untrusted.Env = f.repo, f.leadEnv
+	if output, err := untrusted.CombinedOutput(); err == nil || !strings.Contains(string(output), "legacy_adapter_forbidden") {
+		t.Fatalf("unmarked caller used legacy adapter route: err=%v output=%s", err, output)
+	}
+	env := setEnv(f.leadEnv, "PI_CODING_AGENT", "1")
+	env = setEnv(env, "PI_SESSION_ID", "retained-session")
+	output := runPosse(t, f.binary, f.repo, env, "_adapter", "watch", "--quiet-routine", "--handoff", "--destination", "pi:retained-session")
+	var batch struct {
+		Notices []struct {
+			ID int64 `json:"id"`
+		} `json:"notices"`
+		Delivery struct {
+			DeliveryID string `json:"delivery_id"`
+			OwnerToken string `json:"owner_token"`
+		} `json:"delivery"`
+	}
+	if err := json.Unmarshal([]byte(output), &batch); err != nil || len(batch.Notices) != 1 || batch.Notices[0].ID != noticeID || batch.Delivery.DeliveryID == "" || batch.Delivery.OwnerToken == "" {
+		t.Fatalf("resident adapter did not receive the legacy JSON batch: %s; error=%v", output, err)
+	}
+	runPosse(t, f.binary, f.repo, env, "_adapter", "watch", "--receipt", batch.Delivery.DeliveryID, "--receipt-token", batch.Delivery.OwnerToken, "--receipt-outcome", "accepted")
+	notices, err := f.db.NoticesByIDs(context.Background(), f.project.ID, []int64{noticeID})
+	if err != nil || len(notices) != 1 || notices[0].DeliveredAt == 0 {
+		t.Fatalf("resident adapter receipt was not accepted: notices=%+v err=%v", notices, err)
+	}
+	if err := f.db.SetProjectLeadAgent(context.Background(), f.project.ID, store.LeadAgent{Kind: "opencode", Session: "retained-open-code-session"}); err != nil {
+		t.Fatal(err)
+	}
+	noticeID, err = f.db.CreateNotice(context.Background(), store.Notice{ProjectID: f.project.ID, Kind: "task_done", Summary: "Resident OpenCode adapter compatibility"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opencodeEnv := setEnv(f.leadEnv, "OPENCODE_SESSION_ID", "retained-open-code-session")
+	output = runPosse(t, f.binary, f.repo, opencodeEnv, "_adapter", "watch", "--quiet-routine", "--handoff", "--destination", "opencode:retained-open-code-session")
+	batch = struct {
+		Notices []struct {
+			ID int64 `json:"id"`
+		} `json:"notices"`
+		Delivery struct {
+			DeliveryID string `json:"delivery_id"`
+			OwnerToken string `json:"owner_token"`
+		} `json:"delivery"`
+	}{}
+	if err := json.Unmarshal([]byte(output), &batch); err != nil || len(batch.Notices) != 1 || batch.Notices[0].ID != noticeID || batch.Delivery.DeliveryID == "" || batch.Delivery.OwnerToken == "" {
+		t.Fatalf("resident OpenCode adapter did not receive the legacy JSON batch: %s; error=%v", output, err)
+	}
+	runPosse(t, f.binary, f.repo, opencodeEnv, "_adapter", "watch", "--receipt", batch.Delivery.DeliveryID, "--receipt-token", batch.Delivery.OwnerToken, "--receipt-outcome", "accepted")
+	notices, err = f.db.NoticesByIDs(context.Background(), f.project.ID, []int64{noticeID})
+	if err != nil || len(notices) != 1 || notices[0].DeliveredAt == 0 {
+		t.Fatalf("resident OpenCode adapter receipt was not accepted: notices=%+v err=%v", notices, err)
+	}
+}
+
 func Test014LookoutReexecReportsReplacement(t *testing.T) {
 	f := newPRLifecycleFixture(t)
 	defer f.db.Close()
