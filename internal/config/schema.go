@@ -98,6 +98,7 @@ var keySpecs = []KeySpec{
 	{Key: "worker_go_cache.max_size", Type: TypeString, Default: "8GiB", Meaning: "Size of the shared Posse Worker GOCACHE at which Posse trims least-recently-used entries; accepts bytes or a KiB, MiB, GiB or TiB suffix. User config only."},
 	{Key: "worker_go_cache.min_age", Type: TypeDuration, Default: "6h", Meaning: "Worker GOCACHE entries used more recently are never trimmed, so active Workers keep their builds; at least 2h. User config only."},
 	{Key: "worker_go_cache.interval", Type: TypeDuration, Default: "1h", Meaning: "Minimum time between Worker GOCACHE trims run by Project watches and Teardown. User config only."},
+	{Key: "sandbox.confine", Type: TypeString, Allowed: []string{"auto", "strict"}, Default: "auto", Meaning: "Confine pi, codex and claude Worker writes with Landlock ABI 3 or later; auto falls back to the Git command-line guard when Posse cannot confine a Worker, strict refuses that launch. User config only.", UserOnly: true},
 	{Key: "up.projects", Type: TypeStringArray, Meaning: "Projects `posse up --all` restores; the others are left as they are and listed under skipped_projects. Unset restores every Project that is not down; an empty list restores none. `posse up` in a Project's folder restores that Project either way. User config only.", UserOnly: true},
 	{Key: "kinds.<kind>.disabled", Type: TypeBoolean, Default: false, Meaning: "Disable this kind for new Worker dispatch without removing its historical or frozen launch settings."},
 	{Key: "kinds.<kind>.auto_approve_args", Type: TypeStringArray, Default: []string{}, Meaning: "Arguments that enable automatic approvals for this agent kind; Leads also get them by default when lead_auto_approve is true.", UserOnly: true},
@@ -188,7 +189,7 @@ func IsUserOnly(key string) bool {
 }
 
 // userConfigOnlyTables are the config tables a Project config may not set.
-var userConfigOnlyTables = []string{"worker_go_cache", "up"}
+var userConfigOnlyTables = []string{"worker_go_cache", "sandbox", "up"}
 
 // userConfigOnlyReason explains why a Project config may not set key, or
 // returns "" when it may.

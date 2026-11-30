@@ -1,0 +1,395 @@
+package app
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/thanhbinh1905/posse/internal/confine"
+	"github.com/thanhbinh1905/posse/internal/herdr"
+	"github.com/thanhbinh1905/posse/internal/taskplan"
+)
+
+func TestWorkerGitMetadataScopeIncludesOnlyWorkspaceMemberBranches(t *testing.T) {
+	root := t.TempDir()
+	sandbox := filepath.Join(root, "sandbox")
+	if err := os.MkdirAll(sandbox, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var want []string
+	var repositories []workerGitRepository
+	for _, member := range []string{"api", "web"} {
+		repository := filepath.Join(root, "repositories", member)
+		worktree := filepath.Join(sandbox, member)
+		if err := os.MkdirAll(filepath.Dir(repository), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		runConfinementGit(t, root, "init", "--quiet", "--initial-branch=main", repository)
+		runConfinementGit(t, repository, "config", "user.name", "Worker Test")
+		runConfinementGit(t, repository, "config", "user.email", "worker@example.test")
+		if err := os.WriteFile(filepath.Join(repository, "README.md"), []byte(member+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		runConfinementGit(t, repository, "add", "README.md")
+		runConfinementGit(t, repository, "commit", "--quiet", "-m", "initial")
+		runConfinementGit(t, repository, "worktree", "add", "--quiet", "-b", "posse/t1", worktree)
+		repositories = append(repositories, workerGitRepository{sandbox: worktree, root: repository})
+		for _, args := range [][]string{{"--absolute-git-dir"}, {"--git-path", "objects"}} {
+			want = append(want, confinementGitOutput(t, worktree, append([]string{"rev-parse", "--path-format=absolute"}, args...)...))
+		}
+		commonDir := confinementGitOutput(t, worktree, "rev-parse", "--path-format=absolute", "--git-common-dir")
+		want = append(want, filepath.Join(commonDir, "refs", "heads", "posse"), filepath.Join(commonDir, "logs", "refs", "heads", "posse"))
+	}
+	got, err := workerGitMetadataDirectories(repositories)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantSet := make(map[string]bool, len(want))
+	for _, path := range want {
+		wantSet[filepath.Clean(path)] = true
+	}
+	if len(got) != len(wantSet) {
+		t.Fatalf("workspace Git metadata paths = %v, want exactly %v", got, wantSet)
+	}
+	for _, path := range got {
+		if !wantSet[filepath.Clean(path)] {
+			t.Fatalf("workspace Git metadata scope includes unexpected path %q; wanted %v", path, wantSet)
+		}
+	}
+}
+
+func TestWorkerGitMetadataRejectsModifiedWorktreePointer(t *testing.T) {
+	root := t.TempDir()
+	repository := filepath.Join(root, "repository")
+	sandbox := filepath.Join(root, "sandbox")
+	if err := os.MkdirAll(filepath.Dir(repository), 0700); err != nil {
+		t.Fatal(err)
+	}
+	runConfinementGit(t, root, "init", "--quiet", "--initial-branch=main", repository)
+	runConfinementGit(t, repository, "config", "user.name", "Worker Test")
+	runConfinementGit(t, repository, "config", "user.email", "worker@example.test")
+	if err := os.WriteFile(filepath.Join(repository, "README.md"), []byte("test\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	runConfinementGit(t, repository, "add", "README.md")
+	runConfinementGit(t, repository, "commit", "--quiet", "-m", "initial")
+	runConfinementGit(t, repository, "worktree", "add", "--quiet", "-b", "posse/t1", sandbox)
+	if err := os.WriteFile(filepath.Join(sandbox, ".git"), []byte("gitdir: "+filepath.Join(repository, ".git")+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if paths, err := workerGitMetadataDirectories([]workerGitRepository{{sandbox: sandbox, root: repository}}); err == nil {
+		t.Fatalf("modified worktree pointer granted Git metadata paths %v", paths)
+	}
+}
+
+func runConfinementGit(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	command := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, output)
+	}
+}
+
+func confinementGitOutput(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	command := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	output, err := command.Output()
+	if err != nil {
+		t.Fatalf("git %v: %v", args, err)
+	}
+	return strings.TrimSpace(string(output))
+}
+
+type confinementFixture struct {
+	root, home, sandbox, scratch, taskHome, bin, moduleCache, userHome string
+}
+
+// newConfinementFixture prepares a Posse home with a database, a Task
+// Sandbox, scratch and Task directory, and fake harness executables.
+func newConfinementFixture(t *testing.T) confinementFixture {
+	t.Helper()
+	if _, err := confine.ABI(); err != nil {
+		t.Skip(err)
+	}
+	root := t.TempDir()
+	f := confinementFixture{
+		root:        root,
+		home:        filepath.Join(root, "posse"),
+		sandbox:     filepath.Join(root, "sandbox"),
+		bin:         filepath.Join(root, "bin"),
+		moduleCache: filepath.Join(root, "modules"),
+		userHome:    filepath.Join(root, "user"),
+	}
+	f.scratch = filepath.Join(f.home, "scratch", "shop", "t1")
+	f.taskHome = filepath.Join(f.home, "projects", "shop", "tasks", "t1")
+	for _, dir := range []string{f.home, f.sandbox, f.scratch, f.taskHome, f.bin, f.moduleCache, f.userHome} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(f.home, "posse.db"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, command := range []string{"pi", "codex", "claude"} {
+		if err := os.WriteFile(filepath.Join(f.bin, command), []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", f.bin+string(os.PathListSeparator)+"/bin")
+	t.Setenv("GOMODCACHE", f.moduleCache)
+	t.Setenv("HOME", f.userHome)
+	for _, key := range []string{"PI_CODING_AGENT_DIR", "CODEX_HOME", "CLAUDE_CONFIG_DIR"} {
+		t.Setenv(key, "")
+	}
+	return f
+}
+
+func (f confinementFixture) environment(t *testing.T, kind string) map[string]string {
+	t.Helper()
+	env, err := workerConfinementEnvironment(f.home, f.sandbox, f.scratch, f.taskHome, kind, "auto", nil)
+	if err != nil {
+		t.Fatalf("%s confinement environment: %v", kind, err)
+	}
+	if env == nil {
+		t.Fatalf("%s confinement environment is nil on a Landlock kernel", kind)
+	}
+	return env
+}
+
+func shimPolicy(t *testing.T, env map[string]string, command string) confine.Policy {
+	t.Helper()
+	shim, err := os.ReadFile(filepath.Join(strings.Split(env["PATH"], string(os.PathListSeparator))[0], command))
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := strings.Index(string(shim), "_confine '")
+	if start < 0 {
+		t.Fatalf("harness shim does not call the confinement wrapper: %s", shim)
+	}
+	start += len("_confine '")
+	end := strings.Index(string(shim)[start:], "' ")
+	if end < 0 {
+		t.Fatalf("harness shim has an unterminated confinement policy: %s", shim)
+	}
+	var policy confine.Policy
+	if err := json.Unmarshal(shim[start:start+end], &policy); err != nil {
+		t.Fatal(err)
+	}
+	return policy
+}
+
+func TestWorkerConfinementCreatesShimForEachWorkerHarness(t *testing.T) {
+	f := newConfinementFixture(t)
+	for kind, envKey := range map[string]string{"pi": "PI_CODING_AGENT_DIR", "codex": "CODEX_HOME", "claude": "CLAUDE_CONFIG_DIR"} {
+		env := f.environment(t, kind)
+		if env["GOTELEMETRY"] != "off" || env[envKey] != filepath.Join(f.taskHome, "harness-home", "config") || env["HOME"] != "" {
+			t.Fatalf("%s environment = %#v", kind, env)
+		}
+		policy := shimPolicy(t, env, kind)
+		if len(policy.Writable) == 0 {
+			t.Fatalf("%s policy grants no writable directory", kind)
+		}
+		shim, err := os.ReadFile(filepath.Join(f.taskHome, "harness-home", "bin", kind))
+		if err != nil || !strings.Contains(string(shim), filepath.Join(f.bin, kind)) {
+			t.Fatalf("%s shim = %q, %v; want it to exec the real harness", kind, shim, err)
+		}
+	}
+}
+
+func TestWorkerConfinementCreatesMissingDefaultGoModuleCache(t *testing.T) {
+	f := newConfinementFixture(t)
+	t.Setenv("GOENV", "off")
+	t.Setenv("GOPATH", "")
+	t.Setenv("GOMODCACHE", "")
+	t.Setenv("PATH", f.bin+string(os.PathListSeparator)+os.Getenv("PATH")+string(os.PathListSeparator)+filepath.Dir(goExecutable(t)))
+	defaultCache := filepath.Join(f.userHome, "go", "pkg", "mod")
+	env := f.environment(t, "codex")
+	info, err := os.Stat(defaultCache)
+	if err != nil || !info.IsDir() {
+		t.Fatalf("default module cache was not created: %v", err)
+	}
+	if env["GOMODCACHE"] != defaultCache {
+		t.Fatalf("GOMODCACHE = %q, want %q", env["GOMODCACHE"], defaultCache)
+	}
+}
+
+func goExecutable(t *testing.T) string {
+	t.Helper()
+	path, err := exec.LookPath("go")
+	if err != nil {
+		t.Skip(err)
+	}
+	return path
+}
+
+func TestWorkerConfinementSupportsSymlinkedPosseHome(t *testing.T) {
+	f := newConfinementFixture(t)
+	realHome := filepath.Join(f.root, "posse-data")
+	if err := os.Rename(f.home, realHome); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(realHome, f.home); err != nil {
+		t.Fatal(err)
+	}
+	env := f.environment(t, "codex")
+	if !strings.HasPrefix(env["CODEX_HOME"], realHome+string(filepath.Separator)) {
+		t.Fatalf("CODEX_HOME = %q, want a directory under %q", env["CODEX_HOME"], realHome)
+	}
+	for _, path := range shimPolicy(t, env, "codex").Files {
+		if !strings.HasPrefix(path, realHome+string(filepath.Separator)) {
+			t.Fatalf("database file rule %q is not under the resolved Posse home %q", path, realHome)
+		}
+	}
+}
+
+func TestWorkerConfinementWritesOnlyTaskStateCachesAndDatabaseFiles(t *testing.T) {
+	f := newConfinementFixture(t)
+	env := f.environment(t, "codex")
+	policy := shimPolicy(t, env, "codex")
+	harnessHome := filepath.Join(f.taskHome, "harness-home")
+	want := map[string]bool{f.sandbox: true, f.scratch: true, filepath.Join(harnessHome, "state"): true, env["GOCACHE"]: true, f.moduleCache: true}
+	if len(policy.Writable) != len(want) {
+		t.Fatalf("writable directories = %v, want exactly %v", policy.Writable, want)
+	}
+	for _, path := range policy.Writable {
+		if !want[path] {
+			t.Fatalf("unexpected writable directory %q in %v", path, policy.Writable)
+		}
+	}
+	wantFiles := []string{filepath.Join(f.home, "posse.db"), filepath.Join(f.home, "posse.db-wal"), filepath.Join(f.home, "posse.db-shm")}
+	if strings.Join(policy.Files, "\n") != strings.Join(wantFiles, "\n") {
+		t.Fatalf("writable files = %v, want exactly %v", policy.Files, wantFiles)
+	}
+	if len(policy.LockDirectories) != 0 {
+		t.Fatalf("codex policy grants lock directories %v", policy.LockDirectories)
+	}
+	if env["XDG_CACHE_HOME"] != filepath.Join(harnessHome, "state", "cache") {
+		t.Fatalf("XDG_CACHE_HOME = %q, want private state", env["XDG_CACHE_HOME"])
+	}
+}
+
+func TestWorkerConfinementKeepsCredentialsAndConfigOutsideWritableRules(t *testing.T) {
+	f := newConfinementFixture(t)
+	codexHome := filepath.Join(f.userHome, ".codex")
+	if err := os.MkdirAll(filepath.Join(codexHome, "sessions"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, contents := range map[string]string{"auth.json": "secret", "config.toml": "model = \"m\"\n", "models_cache.json": "{}", "state_9.sqlite": ""} {
+		if err := os.WriteFile(filepath.Join(codexHome, name), []byte(contents), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env := f.environment(t, "codex")
+	config := env["CODEX_HOME"]
+	state := filepath.Join(f.taskHome, "harness-home", "state", "CODEX_HOME")
+	for name, contents := range map[string]string{"auth.json": "secret", "config.toml": "model = \"m\"\n"} {
+		path := filepath.Join(config, name)
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o222 != 0 {
+			t.Fatalf("%s = %v, %v; want a read-only regular file", name, info, err)
+		}
+		if got, _ := os.ReadFile(path); string(got) != contents {
+			t.Fatalf("%s = %q, want %q", name, got, contents)
+		}
+	}
+	for name, target := range map[string]string{
+		"sessions":                 filepath.Join(state, "sessions"),
+		"state_9.sqlite":           filepath.Join(state, "state_9.sqlite"),
+		"state_9.sqlite-wal":       filepath.Join(state, "state_9.sqlite-wal"),
+		"state_5.sqlite":           filepath.Join(state, "state_5.sqlite"),
+		"models_cache.json":        filepath.Join(state, "models_cache.json"),
+		"thread-writer-locks":      filepath.Join(state, "thread-writer-locks"),
+		"session_index.jsonl":      filepath.Join(state, "session_index.jsonl"),
+		".sqlite-maintenance.lock": filepath.Join(state, ".sqlite-maintenance.lock"),
+	} {
+		if got, err := os.Readlink(filepath.Join(config, name)); err != nil || got != target {
+			t.Fatalf("%s links to %q, %v; want %q", name, got, err, target)
+		}
+	}
+	if got, _ := os.ReadFile(filepath.Join(state, "models_cache.json")); string(got) != "{}" {
+		t.Fatalf("seeded models cache = %q", got)
+	}
+	if _, err := os.Lstat(filepath.Join(config, "auth.json.lock")); !os.IsNotExist(err) {
+		t.Fatalf("a writable entry shadows the credential lock path: %v", err)
+	}
+	policy := shimPolicy(t, env, "codex")
+	for _, protected := range []string{filepath.Join(config, "auth.json"), filepath.Join(config, "config.toml"), config} {
+		for _, root := range policy.Writable {
+			if pathWithin(root, protected) {
+				t.Fatalf("protected path %s is inside writable rule %s", protected, root)
+			}
+		}
+	}
+}
+
+func TestWorkerConfinementGivesPiLockDirectoriesOnly(t *testing.T) {
+	f := newConfinementFixture(t)
+	agent := filepath.Join(f.userHome, ".pi", "agent")
+	if err := os.MkdirAll(filepath.Join(agent, "extensions"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(agent, "auth.json"), []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := f.environment(t, "pi")
+	policy := shimPolicy(t, env, "pi")
+	if len(policy.LockDirectories) != 1 || policy.LockDirectories[0] != env["PI_CODING_AGENT_DIR"] {
+		t.Fatalf("pi lock directories = %v, want only %s", policy.LockDirectories, env["PI_CODING_AGENT_DIR"])
+	}
+	if got, err := os.Readlink(filepath.Join(env["PI_CODING_AGENT_DIR"], "extensions")); err != nil || got != filepath.Join(agent, "extensions") {
+		t.Fatalf("pi extensions link to %q, %v; want the User's read-only extensions", got, err)
+	}
+}
+
+func TestWorkerConfinementRefusesSymlinkedDatabaseFile(t *testing.T) {
+	f := newConfinementFixture(t)
+	outside := filepath.Join(f.root, "outside-wal")
+	if err := os.WriteFile(outside, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(f.home, "posse.db-wal")); err != nil {
+		t.Fatal(err)
+	}
+	env, err := workerConfinementEnvironment(f.home, f.sandbox, f.scratch, f.taskHome, "codex", "auto", nil)
+	if err == nil || !strings.Contains(err.Error(), "posse.db-wal") {
+		t.Fatalf("symlinked database file = %v, %v; want a refusal naming posse.db-wal", env, err)
+	}
+	if _, err := os.Stat(filepath.Join(f.taskHome, "harness-home", "bin", "codex")); !os.IsNotExist(err) {
+		t.Fatalf("shim was written despite the refused policy: %v", err)
+	}
+}
+
+func TestProtectedHarnessPathsMustStayOutsideWritableRules(t *testing.T) {
+	root := t.TempDir()
+	config := filepath.Join(root, "task", "harness-home", "config")
+	credential := filepath.Join(config, "auth.json")
+	if err := checkProtectedOutsideWritable([]string{credential, config}, []string{filepath.Join(root, "sandbox"), filepath.Join(root, "task", "harness-home", "state")}); err != nil {
+		t.Fatalf("separate writable state = %v", err)
+	}
+	for _, writable := range []string{config, filepath.Join(root, "task"), filepath.Join(root, "task", "harness-home")} {
+		if err := checkProtectedOutsideWritable([]string{credential, config}, []string{writable}); err == nil {
+			t.Fatalf("writable rule %s covering the credential was accepted", writable)
+		}
+	}
+}
+
+func TestBuiltinFullPipelineWorkersFallBackOrRefuseInStrictMode(t *testing.T) {
+	f := newConfinementFixture(t)
+	service := &Service{Herdr: herdr.New()}
+	builtin := &taskplan.Plan{Review: "full-pipeline", ReviewProvider: "builtin"}
+	env, err := service.workerLaunchEnvironment(f.home, f.sandbox, f.scratch, f.taskHome, "codex", "auto", builtin, nil)
+	if err != nil || env["PATH"] != "" || env["GOTELEMETRY"] != "off" {
+		t.Fatalf("auto built-in full-pipeline environment = %#v, %v; want the unconfined guard fallback", env, err)
+	}
+	if _, err := service.workerLaunchEnvironment(f.home, f.sandbox, f.scratch, f.taskHome, "codex", "strict", builtin, nil); err == nil || !strings.Contains(err.Error(), "private candidates") {
+		t.Fatalf("strict built-in full-pipeline launch = %v; want a refusal", err)
+	}
+	greenhouse := &taskplan.Plan{Review: "full-pipeline", ReviewProvider: "greenhouse"}
+	env, err = service.workerLaunchEnvironment(f.home, f.sandbox, f.scratch, f.taskHome, "codex", "strict", greenhouse, nil)
+	if err != nil || !strings.Contains(env["PATH"], "harness-home") {
+		t.Fatalf("Greenhouse full-pipeline environment = %#v, %v; want confinement", env, err)
+	}
+}

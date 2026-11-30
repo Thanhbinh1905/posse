@@ -47,7 +47,7 @@ func acquireFileLockWithin(ctx context.Context, path string, budget time.Duratio
 func acquireFileLockReason(ctx context.Context, path string, budget time.Duration, reason string) (*os.File, error) {
 	waitCtx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	file, err := store.OpenLockFile(path)
 	if err != nil {
 		return nil, err
 	}

@@ -665,6 +665,10 @@ func (s *Service) spawnTask(ctx *axi.Context, args []string, generated *generate
 }
 
 func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string, project store.Project, cfg config.Config, task store.Task, taskID int64, sequence int, intent store.Intent, plan taskplan.Plan, brief dispatch.Brief, briefData []byte, resolution dispatch.Resolution, mode, name string, members []taskMember, generated *generatedReviewRound, report bool) error {
+	if err := workerConfinementRequired(cfg.Sandbox.Confine); err != nil {
+		_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, err.Error())
+		return err
+	}
 	var scratchPath string
 	if err := s.runIntentStep(ctx.Context, db, intent, "scratch.create", func() error {
 		var createErr error
@@ -885,8 +889,17 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 	case "opencode":
 		argsForAgent = append(argsForAgent, "--prompt", openingText)
 	}
+	gitRoot := project.Root
+	if project.IsDirectory() {
+		gitRoot = ""
+	}
+	workerEnv, err := s.workerLaunchEnvironment(home, worktreePath, scratchPath, taskHome, kind, cfg.Sandbox.Confine, &plan, workerGitRepositories(worktreePath, gitRoot, project.IsWorkspace(), members))
+	if err != nil {
+		_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, err.Error())
+		return err
+	}
 	err = s.runIntentStep(ctx.Context, db, intent, "agent.start", func() error {
-		return s.launchAgent(ctx.Context, opened.PaneID, workerName, kind, argsForAgent, map[string]string{workerHomeEnv: home}, filepath.Join(taskHome, "agent-launch.sh"))
+		return s.launchAgent(ctx.Context, opened.PaneID, workerName, kind, argsForAgent, workerEnv, filepath.Join(taskHome, "agent-launch.sh"))
 	})
 	if err != nil {
 		_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, err.Error())
@@ -3265,6 +3278,9 @@ func relaunchNeedsPlanRevision(plan, revision *taskplan.Plan) bool {
 
 func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home string, project store.Project, cfg config.Config, task store.Task, requestedProfile string, automatic bool) (relaunchResult, error) {
 	failure := func(err error) (relaunchResult, error) { return relaunchResult{}, err }
+	if err := workerConfinementRequired(cfg.Sandbox.Confine); err != nil {
+		return failure(err)
+	}
 	current, err := db.TaskByID(ctx, project.ID, task.ID)
 	if err != nil {
 		return failure(err)
@@ -3711,8 +3727,24 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 		return failure(err)
 	}
 	relaunchPrompt := "Read " + relaunchPath + " and follow it."
+	var gitRepositories []workerGitRepository
+	if project.IsWorkspace() {
+		members, err := workspaceMembers(ctx, db, project, task)
+		if err != nil {
+			return failure(err)
+		}
+		for _, member := range members {
+			gitRepositories = append(gitRepositories, workerGitRepository{sandbox: member.repo.WorktreePath, root: member.target.Root})
+		}
+	} else if !project.IsDirectory() {
+		gitRepositories = []workerGitRepository{{sandbox: task.WorktreePath, root: project.Root}}
+	}
+	workerEnv, err := s.workerLaunchEnvironment(home, task.WorktreePath, scratchPath, filepath.Dir(relaunchPath), kind, cfg.Sandbox.Confine, plan, gitRepositories)
+	if err != nil {
+		return failure(err)
+	}
 	if err := track("agent.start", func() error {
-		return s.launchAgent(ctx, pane.PaneID, workerName, kind, startArgs, map[string]string{workerHomeEnv: home}, filepath.Join(filepath.Dir(relaunchPath), "agent-launch.sh"))
+		return s.launchAgent(ctx, pane.PaneID, workerName, kind, startArgs, workerEnv, filepath.Join(filepath.Dir(relaunchPath), "agent-launch.sh"))
 	}); err != nil {
 		return failure(err)
 	}
