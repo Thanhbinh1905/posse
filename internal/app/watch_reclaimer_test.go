@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -248,5 +249,72 @@ func TestProjectReclaimerDoesNotMarkUnavailableRepositoryAsCleaned(t *testing.T)
 	}
 	if _, err := os.Stat(marker); err != nil {
 		t.Fatalf("available repository did not complete Reclaimer pass: %v", err)
+	}
+}
+
+func TestReclaimerStopsLiveScratchProcessBeforeRemovingTerminalTaskWorktree(t *testing.T) {
+	fixture := newStartFixture(t)
+	ctx := context.Background()
+	db, err := store.Open(fixture.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	taskID, err := db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 1, Type: "change", Title: "Terminal Task", Branch: "posse/t1", BaseRef: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE tasks SET state=? WHERE id=?`, string(store.StateTornDown), taskID); err != nil {
+		t.Fatal(err)
+	}
+	task, err := db.TaskByID(ctx, fixture.project.ID, taskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scratch, err := taskScratchPath(fixture.home, fixture.project, task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	worktree := filepath.Join(scratch, "nested-worktree")
+	if err := os.MkdirAll(filepath.Dir(worktree), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gitOutput(ctx, fixture.repo, "worktree", "add", "--detach", worktree, "main"); err != nil {
+		t.Fatal(err)
+	}
+	ready := filepath.Join(filepath.Dir(fixture.repo), "child-ready")
+	observed := filepath.Join(filepath.Dir(fixture.repo), "child-observed")
+	child := exec.Command("sh", "-c", `exec 3<README.md; trap 'if [ -e README.md ]; then echo intact > "$2"; else echo removed > "$2"; fi; exit 0' TERM; printf ready > "$1"; while :; do sleep 1; done`, "scratch-child", ready, observed)
+	child.Dir = worktree
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	exited := make(chan struct{})
+	go func() { _ = child.Wait(); close(exited) }()
+	defer func() { _ = child.Process.Kill(); <-exited }()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := os.Stat(ready); err != nil {
+		t.Fatalf("child did not open its scratch file: %v", err)
+	}
+
+	if err := fixture.service.reclaimProject(ctx, db, fixture.project, fixture.home); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-exited:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Reclaimer removed Task scratch without stopping the process holding it open")
+	}
+	if got, err := os.ReadFile(observed); err != nil || strings.TrimSpace(string(got)) != "intact" {
+		t.Fatalf("process saw its scratch files %q (%v) when stopped; want intact", got, err)
+	}
+	if _, err := os.Stat(worktree); !os.IsNotExist(err) {
+		t.Fatalf("Reclaimer left the terminal Task scratch worktree: %v", err)
 	}
 }

@@ -157,6 +157,9 @@ func (s *Service) reclaimProject(ctx context.Context, db *store.DB, project stor
 			if err != nil || !eligible {
 				return err
 			}
+			if err := stopTaskReclaimProcesses(ctx, db, home, project, current); err != nil {
+				return err
+			}
 			if err := s.reclaimTaskScratchWorktrees(ctx, db, home, project, current); err != nil {
 				return err
 			}
@@ -329,6 +332,25 @@ func canonicalExistingGitPath(path string) (string, bool) {
 		return "", false
 	}
 	return filepath.Clean(resolved), true
+}
+
+func stopTaskReclaimProcesses(ctx context.Context, db *store.DB, home string, project store.Project, task store.Task) error {
+	scratchRoot, err := validatedTaskScratchRoot(home, project, task)
+	if err != nil {
+		return axi.Failure("prune_incomplete", err.Error(), true, "Repair the Task scratch path, then retry")
+	}
+	candidateRoot, err := taskCandidateRoot(home, project, task)
+	if err != nil {
+		return err
+	}
+	roots := []ownedProcessRoot{{path: scratchRoot, includeOpenFiles: true, includeMappedFiles: true}}
+	if _, err := os.Lstat(candidateRoot); err == nil {
+		roots = append(roots, ownedProcessRoot{path: candidateRoot, includeOpenFiles: true, includeMappedFiles: true})
+	}
+	if _, err := stopOwnedProcesses(roots); err != nil {
+		return axi.Failure("prune_incomplete", err.Error(), true, "Resolve Task scratch processes, then retry")
+	}
+	return nil
 }
 
 func (s *Service) reclaimTaskScratchWorktrees(ctx context.Context, db *store.DB, home string, project store.Project, task store.Task) error {
