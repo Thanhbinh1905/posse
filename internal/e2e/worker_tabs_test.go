@@ -560,13 +560,10 @@ func TestWorkerHarnessNestedChildCannotWriteOutsideSandbox(t *testing.T) {
 	t.Cleanup(func() { _ = os.Remove(outside) })
 	repo := filepath.Join(fixture.root, "repo")
 	scratch := filepath.Join(fixture.home, "scratch", "shop", "t1")
-	if err := os.MkdirAll(scratch, 0700); err != nil {
-		t.Fatal(err)
-	}
+	seed := filepath.Join(fixture.root, "origin.git")
 	remote := filepath.Join(scratch, "origin.git")
-	gitTest(t, fixture.env, fixture.root, "clone", "--bare", filepath.Join(fixture.root, "origin.git"), remote)
 	gitTest(t, fixture.env, repo, "remote", "set-url", "origin", "https://github.com/acme/shop")
-	gitTest(t, fixture.env, repo, "config", "url.file://"+remote+".insteadOf", "https://github.com/acme/shop")
+	gitTest(t, fixture.env, repo, "config", "url.file://"+seed+".insteadOf", "https://github.com/acme/shop")
 	if err := os.WriteFile(filepath.Join(fixture.root, "wait-for-confinement"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -622,6 +619,11 @@ func TestWorkerHarnessNestedChildCannotWriteOutsideSandbox(t *testing.T) {
 	}) {
 		t.Fatal("Task launch intent did not finish before the Worker commands")
 	}
+	// The Watch reclaims scratch of a Task that does not exist yet, so the
+	// remote the confined Worker pushes to is copied in only after start.
+	gitTest(t, fixture.env, fixture.root, "clone", "--bare", seed, remote)
+	gitTest(t, fixture.env, repo, "config", "--unset", "url.file://"+seed+".insteadOf")
+	gitTest(t, fixture.env, repo, "config", "url.file://"+remote+".insteadOf", "https://github.com/acme/shop")
 	if err := os.WriteFile(filepath.Join(fixture.root, "check-confinement"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
