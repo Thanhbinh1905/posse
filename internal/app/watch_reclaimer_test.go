@@ -447,3 +447,41 @@ func TestProjectReclaimerRefusesSymlinkedMarkerDirectory(t *testing.T) {
 		t.Fatalf("Reclaimer wrote its marker through a symlinked project directory: %v", err)
 	}
 }
+
+func TestReclaimerSkipsMissingWorkspaceMembers(t *testing.T) {
+	fixture := newStartFixture(t)
+	ctx := context.Background()
+	workspace := workspaceFixture(t, t.TempDir())
+	db, err := store.Open(fixture.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	project, err := db.CreateWorkspaceProject(ctx, "stack", workspace, []store.ProjectRepo{
+		{Name: "backend", Path: "backend", DefaultBranch: "main", Status: "active"},
+		{Name: "gone", Path: "gone", DefaultBranch: "main", Status: store.RepoMissing},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE project_repos SET status=? WHERE project_id=? AND name='gone'`, store.RepoMissing, project.ID); err != nil {
+		t.Fatal(err)
+	}
+	taskID, err := db.CreateTask(ctx, project.ID, store.Task{Seq: 1, Type: "change", Title: "Terminal Task", Branch: "posse/t1", BaseRef: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE tasks SET state=? WHERE id=?`, string(store.StateTornDown), taskID); err != nil {
+		t.Fatal(err)
+	}
+	task, err := db.TaskByID(ctx, project.ID, taskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.service.reclaimTaskScratchWorktrees(ctx, db, fixture.home, project, task); err != nil {
+		t.Fatalf("scratch reclamation failed on a missing member: %v", err)
+	}
+	if _, err := fixture.service.reclaimTaskCandidates(ctx, db, fixture.home, project, task); err != nil {
+		t.Fatalf("candidate reclamation failed on a missing member: %v", err)
+	}
+}

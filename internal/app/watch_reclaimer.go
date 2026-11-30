@@ -432,6 +432,30 @@ func ensureNoLiveTaskUsesRoots(ctx context.Context, db *store.DB, project store.
 	return nil
 }
 
+func availableWorkspaceTargets(ctx context.Context, db *store.DB, project store.Project) ([]taskMember, error) {
+	targets, err := workspaceSandboxTargets(ctx, db, project)
+	if err != nil {
+		return nil, err
+	}
+	repos, err := db.ProjectRepos(ctx, project.ID)
+	if err != nil {
+		return nil, err
+	}
+	missing := map[string]bool{}
+	for _, repo := range repos {
+		if repo.Status == store.RepoMissing {
+			missing[repo.Name] = true
+		}
+	}
+	available := targets[:0]
+	for _, target := range targets {
+		if !missing[target.Name] {
+			available = append(available, target)
+		}
+	}
+	return available, nil
+}
+
 func (s *Service) reclaimTaskScratchWorktrees(ctx context.Context, db *store.DB, home string, project store.Project, task store.Task) error {
 	scratchPath, err := taskScratchPath(home, project, task)
 	if err != nil {
@@ -439,7 +463,7 @@ func (s *Service) reclaimTaskScratchWorktrees(ctx context.Context, db *store.DB,
 	}
 	roots := []string{project.Root}
 	if project.IsWorkspace() {
-		members, err := workspaceSandboxTargets(ctx, db, project)
+		members, err := availableWorkspaceTargets(ctx, db, project)
 		if err != nil {
 			return err
 		}
