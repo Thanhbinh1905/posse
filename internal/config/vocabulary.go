@@ -416,7 +416,13 @@ func migrateDeliverySettings(values map[string]any, prefix string) (bool, []stri
 		}
 		fallbackReason := ""
 		if hasDelivery {
-			if (review == "quick" || review == "local" || review == "full-pipeline") && delivery != "greenhouse" {
+			if mode == NoMistakes || review == NoMistakes {
+				key := "merge_mode"
+				if review == NoMistakes {
+					key = "review"
+				}
+				return &InvalidError{Key: strings.TrimPrefix(path+"."+key, "."), Cause: &MigrationError{Value: NoMistakes, Replacement: "pr"}}
+			} else if (review == "quick" || review == "local" || review == "full-pipeline") && delivery != "greenhouse" {
 				fallbackReason = "the existing delivery value takes precedence; the review gate was dropped"
 			}
 		} else {

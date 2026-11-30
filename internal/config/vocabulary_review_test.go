@@ -232,3 +232,23 @@ func TestVocabularyReplacementKeysPreserveRepositoryNames(t *testing.T) {
 		}
 	}
 }
+
+func TestMigrationKeepsNoMistakesWhenDeliveryExists(t *testing.T) {
+	for _, legacy := range []string{"review = 'no-mistakes'", "merge_mode = 'no-mistakes'"} {
+		t.Run(legacy, func(t *testing.T) {
+			home := t.TempDir()
+			path := filepath.Join(home, "projects", "p", "config.toml")
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte("[defaults]\ndelivery = 'pr'\n"+legacy+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := Load(home, "p")
+			var migration *MigrationError
+			if !errors.As(err, &migration) {
+				t.Fatalf("no-mistakes was dropped next to an explicit delivery: %v", err)
+			}
+		})
+	}
+}
