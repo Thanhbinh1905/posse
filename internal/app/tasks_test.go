@@ -1335,6 +1335,11 @@ func TestStartRejectsTaskBoundBranchCollisionBeforeTaskCreation(t *testing.T) {
 
 func TestStartRejectsGreenhouseRepositoryHazardBeforeAllocatingResources(t *testing.T) {
 	f := newStartFixture(t)
+	greenhouseBin := filepath.Join(t.TempDir(), "greenhouse")
+	if err := os.WriteFile(greenhouseBin, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", filepath.Dir(greenhouseBin)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	if _, err := config.SetFile(config.ConfigPath(f.home, f.project.Name), "defaults.merge_mode", "greenhouse", true); err != nil {
 		t.Fatal(err)
 	}

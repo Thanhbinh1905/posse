@@ -51,6 +51,7 @@ func TestDeliveryMigrationUnifiesLegacySettingsAndReportsChanges(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(projectPath), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	installTestGreenhouse(t)
 	if err := os.WriteFile(globalPath, []byte("[defaults]\nmerge_mode = 'pr'\nreview = 'quick'\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -213,6 +214,7 @@ func TestDeliveryMigrationPreservesExplicitGreenhouseWhenUnavailable(t *testing.
 }
 
 func TestRepairingLegacyReviewPreservesOriginalVocabularyBackup(t *testing.T) {
+	installTestGreenhouse(t)
 	home := t.TempDir()
 	path := filepath.Join(home, "config.toml")
 	original := "[defaults]\nreview = 'on_risk'\nlanding_mode = 'pr'\n"
@@ -227,6 +229,16 @@ func TestRepairingLegacyReviewPreservesOriginalVocabularyBackup(t *testing.T) {
 	if err != nil || string(backup) != original {
 		t.Fatalf("migration backup = %q err=%v; want original %q", backup, err, original)
 	}
+}
+
+func installTestGreenhouse(t *testing.T) {
+	t.Helper()
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "greenhouse"), []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
 func TestVocabularyMigrationPreservesCommentsAndLayout(t *testing.T) {

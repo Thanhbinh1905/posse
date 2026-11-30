@@ -29,6 +29,22 @@ func startPrivateReviewChange(t *testing.T, f *prLifecycleFixture, maxRounds str
 		t.Fatalf("start Change Task: %d %s", code, output)
 	}
 	change := f.mustTask(t, "t1")
+	plan, err := change.AdmittedPlan()
+	if err != nil || plan == nil {
+		t.Fatalf("read admitted plan: %v", err)
+	}
+	plan.PreviousSHA256 = plan.SHA256()
+	plan.Revision++
+	plan.Delivery, plan.ReviewProvider = "pr", "builtin"
+	if plan.ValidationLoops != nil {
+		plan.ValidationLoops.ReviewProvider = "builtin"
+		plan.ValidationLoops.ReviewParallel = ""
+	}
+	if err := f.db.ReviseTaskPlan(context.Background(), change, *plan); err != nil {
+		t.Fatalf("retain legacy PR full-pipeline behavior: %v", err)
+	}
+	runPosse(t, f.binary, f.repo, f.env, "config", "set", "defaults.delivery", "pr", "--project", "shop")
+	change = f.mustTask(t, "t1")
 	path := filepath.Join(change.WorktreePath, "review-issue.txt")
 	if err := os.WriteFile(path, []byte("unsafe operation\n"), 0o600); err != nil {
 		t.Fatal(err)
