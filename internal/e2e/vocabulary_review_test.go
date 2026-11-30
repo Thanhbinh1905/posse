@@ -15,6 +15,12 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
+func runLegacyLookoutJSON(f *prLifecycleFixture, args ...string) ([]byte, error) {
+	command := exec.Command(f.binary, append([]string{"lookout", "--json"}, args...)...)
+	command.Dir, command.Env = f.repo, f.leadEnv
+	return command.CombinedOutput()
+}
+
 // Running 0.14 adapters retain these argv arrays after the binary is replaced.
 func Test014LeadAdapterVocabularyHandoffAndReceipt(t *testing.T) {
 	f := newPRLifecycleFixture(t)
@@ -26,7 +32,11 @@ func Test014LeadAdapterVocabularyHandoffAndReceipt(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			output := runPosse(t, f.binary, f.repo, f.leadEnv, "lookout", "--json", "--quiet-routine", "--handoff", "--destination", adapter+":retained-session")
+			outputBytes, err := runLegacyLookoutJSON(f, "--quiet-routine", "--handoff", "--destination", adapter+":retained-session")
+			if err != nil {
+				t.Fatalf("retained lookout handoff: %v\n%s", err, outputBytes)
+			}
+			output := string(outputBytes)
 			var batch struct {
 				Notices []struct {
 					ID int64 `json:"id"`
@@ -57,7 +67,9 @@ func Test014LeadAdapterVocabularyHandoffAndReceipt(t *testing.T) {
 			if err != nil || len(before) != 1 || before[0].DeliveredAt != 0 {
 				t.Fatalf("wrong owner changed delivery state: %#v %v", before, err)
 			}
-			runPosse(t, f.binary, f.repo, f.leadEnv, "lookout", "--json", "--receipt", batch.Delivery.ID, "--receipt-outcome", "accepted", "--receipt-token", batch.Delivery.Token)
+			if output, err := runLegacyLookoutJSON(f, "--receipt", batch.Delivery.ID, "--receipt-outcome", "accepted", "--receipt-token", batch.Delivery.Token); err != nil {
+				t.Fatalf("retained lookout receipt: %v\n%s", err, output)
+			}
 			notices, err := f.db.NoticesByIDs(context.Background(), f.project.ID, []int64{id})
 			if err != nil || len(notices) != 1 || notices[0].DeliveredAt == 0 {
 				t.Fatalf("retained receipt was not settled: %#v %v", notices, err)

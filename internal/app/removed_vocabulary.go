@@ -22,8 +22,11 @@ func addRemovedVocabularyCommands(root *axi.Command, legacyPoller func(*axi.Cont
 	} {
 		old, replacement := entry[0], entry[1]
 		command := &axi.Command{Name: old, Hidden: true, ReplacedBy: replacement}
-		if old == "lookout" && watchHandler != nil {
-			command.Handler = legacyAdapterWatch(watchHandler, legacyPoller)
+		if old == "lookout" {
+			command.MachineJSONCompatibility = true
+			if watchHandler != nil {
+				command.Handler = legacyAdapterWatch(watchHandler, legacyPoller)
+			}
 		}
 		root.Subcommands = append(root.Subcommands, command)
 	}

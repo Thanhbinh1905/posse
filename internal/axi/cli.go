@@ -48,12 +48,13 @@ func Usage(message string, help ...string) *Error {
 }
 
 type Command struct {
-	Name        string
-	Usage       string
-	Summary     string
-	Hidden      bool
-	HumanOutput bool
-	MachineJSON bool
+	Name                     string
+	Usage                    string
+	Summary                  string
+	Hidden                   bool
+	HumanOutput              bool
+	MachineJSON              bool
+	MachineJSONCompatibility bool
 	// ReplacedBy rejects removed input, including --help. An optional Handler
 	// may accept a narrowly scoped, persisted runtime protocol.
 	ReplacedBy  string
@@ -255,7 +256,8 @@ func (a *App) Run(args []string) int {
 		}
 	}
 	versionOnly := len(filtered) == 1 && filtered[0] == "--version"
-	if !versionOnly && commandForOutput != nil && !commandForOutput.HumanOutput && !commandForOutput.MachineJSON && (jsonOutput || formatSet) {
+	compatibilityJSON := commandForOutput != nil && commandForOutput.MachineJSONCompatibility && jsonOutput
+	if !versionOnly && commandForOutput != nil && !commandForOutput.HumanOutput && !commandForOutput.MachineJSON && (jsonOutput || formatSet) && !compatibilityJSON {
 		ctx := &Context{Context: a.Context, Out: a.Out, ErrOut: a.ErrOut}
 		return a.printError(ctx, Usage("agent-only commands emit TOON by default; --json and --format are not supported"))
 	}
