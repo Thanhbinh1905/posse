@@ -75,6 +75,38 @@ func TestAgentOnlyCommandRejectsOutputFormatOverrides(t *testing.T) {
 	}
 }
 
+func TestMachineJSONCompatibilityRequiresExplicitJSON(t *testing.T) {
+	for _, test := range []struct {
+		args     []string
+		wantJSON bool
+		wantExit int
+	}{
+		{args: []string{"lookout"}},
+		{args: []string{"lookout", "--json"}, wantJSON: true},
+		{args: []string{"lookout", "--format=json"}, wantJSON: true},
+		{args: []string{"lookout", "--format=toon"}, wantExit: 2},
+	} {
+		var output bytes.Buffer
+		handlerCalled := false
+		app := App{Name: "posse", Out: &output, Root: &Command{Subcommands: []*Command{{
+			Name: "lookout", MachineJSONCompatibility: true,
+			Handler: func(ctx *Context, _ []string) error {
+				handlerCalled = true
+				if ctx.JSON != test.wantJSON {
+					t.Errorf("args %v: ctx.JSON=%t, want %t", test.args, ctx.JSON, test.wantJSON)
+				}
+				return ctx.Print(Object{{Key: "ok", Value: true}})
+			},
+		}}}}
+		if code := app.Run(test.args); code != test.wantExit {
+			t.Fatalf("args %v: exit=%d output=%q, want %d", test.args, code, output.String(), test.wantExit)
+		}
+		if test.wantExit == 2 && handlerCalled {
+			t.Fatalf("args %v reached the handler after format refusal", test.args)
+		}
+	}
+}
+
 func TestHumanFacingCommandAcceptsHumanFormat(t *testing.T) {
 	var out bytes.Buffer
 	app := App{Name: "posse", Out: &out, Root: &Command{Subcommands: []*Command{{
