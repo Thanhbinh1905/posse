@@ -303,10 +303,16 @@ func Test014MalformedConfigRetainsFilenameAndErrorCode(t *testing.T) {
 	if err := os.Remove(path + ".vocabulary"); err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
-	command := exec.Command(f.binary, "config", "show", "--project", f.project.Name, "--json")
+	command := exec.Command(f.binary, "config", "show", "--project", f.project.Name)
 	command.Dir, command.Env = f.repo, f.leadEnv
 	output, err := command.CombinedOutput()
-	if err == nil || !strings.Contains(string(output), `"code":"config_invalid"`) || !strings.Contains(string(output), path) || !strings.Contains(string(output), "Edit the named config file") {
+	var failure struct {
+		Code    string   `json:"code"`
+		Message string   `json:"message"`
+		Help    []string `json:"help"`
+	}
+	decodeErr := json.Unmarshal(decodeE2ECLIOutput(t, output), &failure)
+	if err == nil || decodeErr != nil || failure.Code != "config_invalid" || !strings.Contains(failure.Message, path) || !strings.Contains(strings.Join(failure.Help, " "), "Edit the named config file") {
 		t.Fatalf("malformed upgrade config lost diagnostics: %v %s", err, output)
 	}
 }

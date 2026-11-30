@@ -1147,7 +1147,7 @@ func (c *greenhouseContract) posse(env []string, dir string, args ...string) (st
 	command := exec.Command(c.f.binary, actualArgs...)
 	command.Dir, command.Env = dir, taskAuthorGenerationEnv(env)
 	output, err := command.CombinedOutput()
-	if agentOnly && changed {
+	if agentOnly && changed && len(output) > 0 {
 		decoded, decodeErr := axi.DecodeCLIOutput(string(output))
 		if decodeErr != nil {
 			return string(output), fmt.Errorf("decode CLI output: %w", decodeErr)
