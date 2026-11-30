@@ -378,8 +378,12 @@ func (s *Service) reclaimTaskScratchWorktrees(ctx context.Context, db *store.DB,
 }
 
 func (s *Service) prunePreUpdateBackups(home string) error {
-	root := filepath.Join(home, "backup")
-	if err := validateDirectoryPath(home, root); err != nil {
+	canonicalHome, err := filepath.EvalSymlinks(home)
+	if err != nil {
+		return err
+	}
+	root := filepath.Join(canonicalHome, "backup")
+	if err := validateDirectoryPath(canonicalHome, root); err != nil {
 		return err
 	}
 	entries, err := os.ReadDir(root)
