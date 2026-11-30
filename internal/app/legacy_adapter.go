@@ -9,6 +9,7 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
+// Deprecated compatibility routes remain for resident adapters until #1442 removes them.
 func legacyAgentHarness() string {
 	piSession := os.Getenv("PI_SESSION_ID")
 	opencodeSession := os.Getenv("OPENCODE_SESSION_ID")
