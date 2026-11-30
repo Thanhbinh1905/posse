@@ -15,10 +15,10 @@ write() {
 	mv -f "$board/$1.js.tmp" "$board/$1.js"
 }
 
-if posse_data=$(posse --full --json); then
+if posse_data=$(posse _adapter dashboard); then
 	:
 else
-	echo "posse-board: posse --full --json failed; board data was not updated" >&2
+	echo "posse-board: posse _adapter dashboard failed; board data was not updated" >&2
 	exit 1
 fi
 write posse "$posse_data"

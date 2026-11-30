@@ -63,7 +63,7 @@ export const PosseLead = async ({ client, directory }) => {
 
   const settleReceipt = (delivery, outcome) => new Promise((resolve) => {
     if (stopped) return resolve(false);
-    const args = ["watch", "--json", "--receipt", delivery.delivery_id,
+    const args = ["_adapter", "watch", "--receipt", delivery.delivery_id,
       "--receipt-outcome", outcome];
     if (delivery.owner_token) args.push("--receipt-token", delivery.owner_token);
     let current;
@@ -94,7 +94,7 @@ export const PosseLead = async ({ client, directory }) => {
 
   const watch = () => {
     if (stopped || blocked || watcher || pending || !session || (sending && !prompting)) return;
-    const args = ["watch", "--json", "--quiet-routine", "--handoff", "--destination", `opencode:${session}`];
+    const args = ["_adapter", "watch", "--quiet-routine", "--handoff", "--destination", `opencode:${session}`];
     let current;
     try {
       current = spawnOwned(args, { stdio: ["ignore", "pipe", "ignore"] });
