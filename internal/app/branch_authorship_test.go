@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -93,6 +94,39 @@ func TestBranchAuthorHeadUpdateRejectsRewind(t *testing.T) {
 	}
 }
 
+func TestBranchAuthorLockSerializesTasksSharingRepositoryBranch(t *testing.T) {
+	fixture := newPRMergeFixture(t, "local", store.StateWorking)
+	firstTask := fixture.task
+	secondID, err := fixture.db.CreateTask(context.Background(), fixture.project.ID, store.Task{
+		Seq: 2, Type: "change", Title: "second writer", State: store.StateQueued,
+		Branch: firstTask.Branch, BaseRef: "main", TargetBranch: "main", WorktreePath: fixture.worktree,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondTask, err := fixture.db.Task(context.Background(), fixture.project.ID, "t2")
+	if err != nil || secondTask.ID != secondID {
+		t.Fatalf("load second Task: %#v, %v", secondTask, err)
+	}
+	first, err := acquireTaskBranchAuthorLock(context.Background(), fixture.db, firstTask.WorktreePath, firstTask.Branch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	if runtime.GOOS == "linux" && first.Name() != fixture.db.Path+"-wal" {
+		t.Fatalf("confined branch author lock path = %q, want granted WAL file", first.Name())
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	second, err := acquireTaskBranchAuthorLock(ctx, fixture.db, secondTask.WorktreePath, secondTask.Branch)
+	if second != nil {
+		_ = second.Close()
+	}
+	if !errors.Is(err, store.ErrBusy) {
+		t.Fatalf("second Task acquired the same repository/branch author lock: %v", err)
+	}
+}
+
 func TestBranchAuthorTransferWaitsForActiveOperation(t *testing.T) {
 	fixture := newPRMergeFixture(t, "local", store.StateWorking)
 	repository, err := gitCommonDir(context.Background(), fixture.worktree)
@@ -102,7 +136,7 @@ func TestBranchAuthorTransferWaitsForActiveOperation(t *testing.T) {
 	if _, err := fixture.db.ClaimBranchAuthor(context.Background(), repository, fixture.task.Branch, fixture.task.ID, 1, fixture.headSHA, fixture.headSHA, false); err != nil {
 		t.Fatal(err)
 	}
-	lock, err := acquireTaskBranchAuthorLock(context.Background(), fixture.worktree, fixture.task.Branch)
+	lock, err := acquireTaskBranchAuthorLock(context.Background(), fixture.db, fixture.worktree, fixture.task.Branch)
 	if err != nil {
 		t.Fatal(err)
 	}

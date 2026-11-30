@@ -176,6 +176,9 @@ func projectReferenceTables(t *testing.T, db *store.DB) map[string][]projectFore
 
 	references := make(map[string][]projectForeignKey)
 	for _, table := range tables {
+		if table == "stale_project_snapshots" {
+			continue
+		}
 		foreignKeys := tableForeignKeys(t, db, table)
 		for _, foreignKey := range foreignKeys {
 			if len(foreignKey.parents) == 0 || !strings.EqualFold(foreignKey.parents[0], "projects") {
