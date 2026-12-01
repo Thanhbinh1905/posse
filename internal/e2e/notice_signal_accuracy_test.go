@@ -359,8 +359,9 @@ func TestUnsendRaceNeverReportsWithdrawnAfterDelivery(t *testing.T) {
 func TestQueuedDeliveryAfterDoneDoesNotLookLikeExternalResume(t *testing.T) {
 	fixture := newPRLifecycleFixture(t)
 	defer fixture.db.Close()
-	if output := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "config", "set", "defaults.merge_mode", "local"); !strings.Contains(output, "local") {
-		t.Fatalf("configure local Merge Mode: %s", output)
+	setFixtureDelivery(t, fixture.binary, fixture.repo, fixture.leadEnv, "local", "")
+	if output := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "config", "show", "--effective"); !strings.Contains(output, "local") {
+		t.Fatalf("configure local delivery: %s", output)
 	}
 	agent := `#!/bin/sh
 set -eu
