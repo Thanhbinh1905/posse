@@ -552,7 +552,7 @@ func TestRelaunchRefusesWhenTheBranchClaimIsHeldWithoutStartingAnotherAttempt(t 
 	if err != nil {
 		t.Fatal(err)
 	}
-	lock, err := acquireTaskBranchAuthorLock(context.Background(), task.WorktreePath, task.Branch)
+	lock, err := acquireTaskBranchAuthorLock(context.Background(), f.db, task.WorktreePath, task.Branch)
 	if err != nil {
 		t.Fatal(err)
 	}

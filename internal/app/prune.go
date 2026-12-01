@@ -247,12 +247,17 @@ func removeTaskArtifactFiles(root string, files []string) error {
 			return fmt.Errorf("unsafe Task artifact path %q", relative)
 		}
 		path := filepath.Join(root, relative)
+		missingParent := false
 		for directory := filepath.Dir(path); ; directory = filepath.Dir(directory) {
 			directoryRelative, err := filepath.Rel(root, directory)
 			if err != nil || directoryRelative == ".." || strings.HasPrefix(directoryRelative, ".."+string(os.PathSeparator)) {
 				return fmt.Errorf("task artifact parent escapes Task data: %s", directory)
 			}
 			info, err := os.Lstat(directory)
+			if os.IsNotExist(err) {
+				missingParent = true
+				break
+			}
 			if err != nil {
 				return err
 			}
@@ -267,6 +272,9 @@ func removeTaskArtifactFiles(root string, files []string) error {
 			if directory == root {
 				break
 			}
+		}
+		if missingParent {
+			continue
 		}
 		info, err := os.Lstat(path)
 		if os.IsNotExist(err) {

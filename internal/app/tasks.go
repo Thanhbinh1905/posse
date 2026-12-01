@@ -209,7 +209,7 @@ func (s *Service) spawnTask(ctx *axi.Context, args []string, generated *generate
 		if pane, found := findTaskPane(snapshot.Panes, source); found && pane.Agent != "" {
 			return axi.Failure("adoption_refused", "the source Task still has a live executor; stop it before adoption", false)
 		}
-		lock, err := acquireTaskBranchAuthorLock(ctx.Context, project.Root, source.Branch)
+		lock, err := acquireTaskBranchAuthorLock(ctx.Context, db, project.Root, source.Branch)
 		if err != nil {
 			return err
 		}

@@ -226,6 +226,11 @@ func (s *Service) startMergedTaskTeardown(ctx context.Context, db *store.DB, pro
 }
 
 func (s *Service) maintainProjectWatch(ctx context.Context, db *store.DB, project store.Project) error {
+	if ctx.Err() == nil {
+		if err := db.PersistStaleSnapshots(ctx, project.ID); err != nil {
+			return fmt.Errorf("refresh stale snapshots: %w", err)
+		}
+	}
 	home, err := s.homePath()
 	if err != nil {
 		return err

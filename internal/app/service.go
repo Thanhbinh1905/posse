@@ -23,6 +23,8 @@ import (
 )
 
 type Service struct {
+	reclaimerMu          sync.Mutex
+	reclaimerStates      map[int64]*reclaimerState
 	Home                 string
 	Version              string
 	storeBusyTimeout     time.Duration
@@ -359,6 +361,16 @@ func (s *Service) openDB() (*store.DB, string, error) {
 		db, err = store.OpenWithBusyTimeout(home, s.storeBusyTimeout)
 	} else {
 		db, err = store.Open(home)
+	}
+	if err == nil {
+		if os.Getenv("POSSE_LANDLOCK_CONFINE") == "1" {
+			err = db.BeginSnapshotDeferral(context.Background())
+		} else {
+			err = db.PersistStaleSnapshots(context.Background(), 0)
+		}
+	}
+	if err != nil && db != nil {
+		_ = db.Close()
 	}
 	return db, home, schemaFailure(err)
 }

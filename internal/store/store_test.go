@@ -560,8 +560,18 @@ func TestOpenAtAppliesGooseMigrations(t *testing.T) {
 	if err := db.QueryRow(`SELECT COUNT(*) FROM goose_db_version WHERE is_applied=1 AND version_id>0`).Scan(&applied); err != nil {
 		t.Fatal(err)
 	}
-	if applied != 10 {
-		t.Fatalf("fresh home applied %d migrations, want 10", applied)
+	sources, err := embeddedMigrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantApplied := 0
+	for _, source := range sources {
+		if source.version >= baselineMigrationVersion {
+			wantApplied++
+		}
+	}
+	if applied != wantApplied {
+		t.Fatalf("fresh home applied %d migrations, want %d", applied, wantApplied)
 	}
 }
 

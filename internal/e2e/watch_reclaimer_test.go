@@ -93,11 +93,11 @@ func TestProjectWatchReclaimsSurplusIdleSandbox(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := os.Remove(filepath.Join(f.home, "projects", f.project.Name, "project-reclaimer.stamp")); err != nil && !os.IsNotExist(err) {
-		t.Fatal(err)
-	}
-	runWatchPass(t, f.binary, f.repo, f.leadEnv)
 	if !waitForCondition(10*time.Second, func() bool {
+		if err := os.Remove(filepath.Join(f.home, "projects", f.project.Name, "project-reclaimer.stamp")); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		runWatchPass(t, f.binary, f.repo, f.leadEnv)
 		_, err := os.Stat(path)
 		return os.IsNotExist(err)
 	}) {
@@ -126,5 +126,50 @@ func TestProjectWatchReclaimsSurplusIdleSandbox(t *testing.T) {
 	}
 	if contents, err := os.ReadFile(liveScratchFile); err != nil || string(contents) != "live" {
 		t.Fatalf("Project Watch changed live Task scratch: %q %v", contents, err)
+	}
+}
+
+func TestProjectWatchFailingReclaimerPassRaisesNoNoticeStorm(t *testing.T) {
+	f := newPRLifecycleFixture(t)
+	defer f.db.Close()
+
+	stamp := filepath.Join(f.home, "projects", f.project.Name, "project-reclaimer.stamp")
+	if !waitForCondition(10*time.Second, func() bool {
+		_, err := os.Stat(stamp)
+		return err == nil
+	}) {
+		t.Fatal("initial Watch Reclaimer pass did not finish")
+	}
+	if err := os.RemoveAll(filepath.Join(f.home, "backup")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.home, "backup"), []byte("not a directory"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(stamp); err != nil {
+		t.Fatal(err)
+	}
+	runWatchPass(t, f.binary, f.repo, f.leadEnv)
+	var first os.FileInfo
+	if !waitForCondition(10*time.Second, func() bool {
+		info, err := os.Stat(stamp)
+		first = info
+		return err == nil
+	}) {
+		t.Fatal("failing Reclaimer pass left no stamp")
+	}
+	for range 10 {
+		runWatchPass(t, f.binary, f.repo, f.leadEnv)
+	}
+	second, err := os.Stat(stamp)
+	if err != nil || !second.ModTime().Equal(first.ModTime()) {
+		t.Fatalf("failing Reclaimer pass reran before its stamp expired: %v", err)
+	}
+	var notices int
+	if err := f.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM notices WHERE project_id=? AND kind IN ('pr_watch_failing','maintenance_failing')`, f.project.ID).Scan(&notices); err != nil {
+		t.Fatal(err)
+	}
+	if notices != 0 {
+		t.Fatalf("failing Reclaimer pass raised %d maintenance Notices", notices)
 	}
 }
