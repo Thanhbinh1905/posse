@@ -101,7 +101,7 @@ func (s *Service) autoTeardownMergedTasks(ctx context.Context, db *store.DB, pro
 		}
 		if _, err := s.teardownTask(ctx, db, project, cfg, task, false, ""); err != nil {
 			var commandError *axi.Error
-			if errors.As(err, &commandError) && commandError.Code == "intent_active" {
+			if errors.As(err, &commandError) && (commandError.Code == "intent_active" || commandError.Code == "store_busy") {
 				continue
 			}
 			if noticeErr := s.recordTeardownIncomplete(ctx, db, project, task, err); noticeErr != nil {
@@ -1578,7 +1578,14 @@ func missingPaneError(err error) bool {
 	return herdrErr.Code == "pane_not_found" || herdrErr.Code == "tab_not_found" || herdrErr.Code == "workspace_not_found" || herdrErr.Code == "not_found"
 }
 
+func teardownContention(cause error) error {
+	return axi.Failure("store_busy", cause.Error(), true, "Retry the command after the store is available")
+}
+
 func (s *Service) teardownIncomplete(ctx context.Context, db *store.DB, project store.Project, task store.Task, step string, cause error) error {
+	if store.IsOnlyBusy(cause) {
+		return teardownContention(cause)
+	}
 	if err := s.recordTeardownIncomplete(ctx, db, project, task, cause); err != nil {
 		return errors.Join(cause, err)
 	}
@@ -1594,6 +1601,9 @@ func (s *Service) teardownIncomplete(ctx context.Context, db *store.DB, project 
 }
 
 func (s *Service) teardownDiscardIncomplete(ctx context.Context, db *store.DB, project store.Project, task store.Task, step string, cause error) error {
+	if store.IsOnlyBusy(cause) {
+		return teardownContention(cause)
+	}
 	if err := s.recordTeardownIncomplete(ctx, db, project, task, cause); err != nil {
 		return errors.Join(cause, err)
 	}
