@@ -10,15 +10,20 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// MigrationLockPath is the lock file that serializes schema migrations.
+func MigrationLockPath(databasePath string) string {
+	return databasePath + ".migrate.lock"
+}
+
 func acquireMigrationLock(ctx context.Context, databasePath string) (*os.File, error) {
-	return acquireStoreFileLock(ctx, databasePath+".migrate.lock", "database migration")
+	return acquireStoreFileLock(ctx, MigrationLockPath(databasePath), "database migration")
 }
 
 // awaitMigrationLock waits for the migration lock for as long as its holder
 // keeps advancing the lock file heartbeat, so a waiter outlasts a migration
 // chain of any length but gives up on a holder that stalls.
 func awaitMigrationLock(ctx context.Context, databasePath string) (*os.File, error) {
-	path := databasePath + ".migrate.lock"
+	path := MigrationLockPath(databasePath)
 	lastBeat := heartbeatTime(path)
 	lastProgress := time.Now()
 	for {
@@ -39,7 +44,7 @@ func awaitMigrationLock(ctx context.Context, databasePath string) (*os.File, err
 // beatMigrationLock advances the lock file heartbeat until the returned stop
 // function runs, telling waiters that this holder is still migrating.
 func beatMigrationLock(databasePath string) (stop func()) {
-	path := databasePath + ".migrate.lock"
+	path := MigrationLockPath(databasePath)
 	done := make(chan struct{})
 	finished := make(chan struct{})
 	go func() {

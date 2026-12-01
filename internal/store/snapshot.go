@@ -324,6 +324,18 @@ func (db *DB) TaskSnapshotPath(project string, sequence int) string {
 	return filepath.Join(filepath.Dir(db.Path), "projects", project, "tasks", fmt.Sprintf("t%d", sequence), "task.toml")
 }
 
+// ProjectSnapshotLockPath is the lock file that serializes a Project
+// snapshot's writers and readers.
+func ProjectSnapshotLockPath(databasePath string, projectID int64) string {
+	return databasePath + ".project-" + strconv.FormatInt(projectID, 10) + ".snapshot.lock"
+}
+
+// TaskSnapshotLockPath is the lock file that serializes writers of one Task
+// snapshot.
+func TaskSnapshotLockPath(snapshotPath string) string {
+	return snapshotPath + ".lock"
+}
+
 func (db *DB) ProjectSnapshotPath(project string) string {
 	return filepath.Join(filepath.Dir(db.Path), "projects", project, "project.toml")
 }
@@ -422,7 +434,7 @@ func (db *DB) persistTask(ctx context.Context, taskID int64, persistProject bool
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	lock, err := acquireStoreFileLock(ctx, path+".lock", "Task snapshot")
+	lock, err := acquireStoreFileLock(ctx, TaskSnapshotLockPath(path), "Task snapshot")
 	if err != nil {
 		return err
 	}
@@ -823,7 +835,7 @@ func (db *DB) writeProjectSnapshotWithGeneration(ctx context.Context, projectID 
 }
 
 func (db *DB) projectSnapshotLock(ctx context.Context, projectID int64, exclusive bool) (*os.File, error) {
-	lockPath := db.Path + ".project-" + strconv.FormatInt(projectID, 10) + ".snapshot.lock"
+	lockPath := ProjectSnapshotLockPath(db.Path, projectID)
 	lockCtx, cancel := context.WithTimeout(ctx, time.Duration(sqliteBusyTimeoutMillis)*time.Millisecond)
 	defer cancel()
 	var lock *os.File

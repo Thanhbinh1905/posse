@@ -10,7 +10,9 @@ import (
 
 	"github.com/thanhbinh1905/posse/internal/confine"
 	"github.com/thanhbinh1905/posse/internal/herdr"
+	"github.com/thanhbinh1905/posse/internal/store"
 	"github.com/thanhbinh1905/posse/internal/taskplan"
+	"golang.org/x/sys/unix"
 )
 
 func TestWorkerGitMetadataScopeIncludesOnlyWorkspaceMemberBranches(t *testing.T) {
@@ -149,7 +151,7 @@ func newConfinementFixture(t *testing.T) confinementFixture {
 
 func (f confinementFixture) environment(t *testing.T, kind string) map[string]string {
 	t.Helper()
-	env, err := workerConfinementEnvironment(f.home, f.sandbox, f.scratch, f.taskHome, kind, "auto", nil)
+	env, err := workerConfinementEnvironment(f.home, f.sandbox, f.scratch, f.taskHome, kind, "auto", 1, nil)
 	if err != nil {
 		t.Fatalf("%s confinement environment: %v", kind, err)
 	}
@@ -353,7 +355,7 @@ func TestWorkerConfinementRefusesSymlinkedDatabaseFile(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(f.home, "posse.db-wal")); err != nil {
 		t.Fatal(err)
 	}
-	env, err := workerConfinementEnvironment(f.home, f.sandbox, f.scratch, f.taskHome, "codex", "auto", nil)
+	env, err := workerConfinementEnvironment(f.home, f.sandbox, f.scratch, f.taskHome, "codex", "auto", 1, nil)
 	if err == nil || !strings.Contains(err.Error(), "posse.db-wal") {
 		t.Fatalf("symlinked database file = %v, %v; want a refusal naming posse.db-wal", env, err)
 	}
@@ -380,16 +382,76 @@ func TestBuiltinFullPipelineWorkersFallBackOrRefuseInStrictMode(t *testing.T) {
 	f := newConfinementFixture(t)
 	service := &Service{Herdr: herdr.New(), ConfineWorkers: true}
 	builtin := &taskplan.Plan{Review: "full-pipeline", ReviewProvider: "builtin"}
-	env, err := service.workerLaunchEnvironment(f.home, f.sandbox, f.scratch, f.taskHome, "codex", "auto", builtin, nil)
+	env, err := service.workerLaunchEnvironment(f.home, f.sandbox, f.scratch, f.taskHome, "codex", "auto", 1, builtin, nil)
 	if err != nil || env["PATH"] != "" || env["GOTELEMETRY"] != "off" {
 		t.Fatalf("auto built-in full-pipeline environment = %#v, %v; want the unconfined guard fallback", env, err)
 	}
-	if _, err := service.workerLaunchEnvironment(f.home, f.sandbox, f.scratch, f.taskHome, "codex", "strict", builtin, nil); err == nil || !strings.Contains(err.Error(), "private candidates") {
+	if _, err := service.workerLaunchEnvironment(f.home, f.sandbox, f.scratch, f.taskHome, "codex", "strict", 1, builtin, nil); err == nil || !strings.Contains(err.Error(), "private candidates") {
 		t.Fatalf("strict built-in full-pipeline launch = %v; want a refusal", err)
 	}
 	greenhouse := &taskplan.Plan{Review: "full-pipeline", ReviewProvider: "greenhouse"}
-	env, err = service.workerLaunchEnvironment(f.home, f.sandbox, f.scratch, f.taskHome, "codex", "strict", greenhouse, nil)
+	env, err = service.workerLaunchEnvironment(f.home, f.sandbox, f.scratch, f.taskHome, "codex", "strict", 1, greenhouse, nil)
 	if err != nil || !strings.Contains(env["PATH"], "harness-home") {
 		t.Fatalf("Greenhouse full-pipeline environment = %#v, %v; want confinement", env, err)
+	}
+}
+
+func TestConfinedWorkerAcquiresEveryLockFile(t *testing.T) {
+	f := newConfinementFixture(t)
+	repository := filepath.Join(f.root, "repository")
+	worktree := filepath.Join(f.root, "worktree")
+	runConfinementGit(t, f.root, "init", "--quiet", "--initial-branch=main", repository)
+	runConfinementGit(t, repository, "config", "user.name", "Worker Test")
+	runConfinementGit(t, repository, "config", "user.email", "worker@example.test")
+	runConfinementGit(t, repository, "commit", "--quiet", "--allow-empty", "-m", "initial")
+	runConfinementGit(t, repository, "worktree", "add", "--quiet", "-b", "posse/t1", worktree)
+	env, err := workerConfinementEnvironment(f.home, worktree, f.scratch, f.taskHome, "codex", "auto", 7, []workerGitRepository{{sandbox: worktree, root: repository}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy, err := json.Marshal(shimPolicy(t, env, "codex"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	commonDir := confinementGitOutput(t, repository, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	locks := []string{
+		filepath.Join(f.home, "posse.db.mount-lock"),
+		filepath.Join(f.home, "posse.db.migrate.lock"),
+		filepath.Join(f.home, "posse.db.project-7.snapshot.lock"),
+		filepath.Join(f.taskHome, "task.toml.lock"),
+		filepath.Join(commonDir, "posse-fetch.lock"),
+		filepath.Join(commonDir, "posse-sync.lock"),
+	}
+	child := exec.Command(os.Args[0], "-test.run=^TestConfinedLockChild$")
+	child.Env = append(os.Environ(), "TMPDIR="+f.scratch, "POSSE_TEST_LOCK_POLICY="+string(policy), "POSSE_TEST_LOCK_PATHS="+strings.Join(locks, "\n"))
+	if output, err := child.CombinedOutput(); err != nil {
+		t.Fatalf("confined Worker could not take every Posse lock: %v\n%s", err, output)
+	}
+}
+
+// TestConfinedLockChild applies the Worker policy, then re-executes itself to
+// take each lock the way a confined `posse` command does.
+func TestConfinedLockChild(t *testing.T) {
+	encoded := os.Getenv("POSSE_TEST_LOCK_POLICY")
+	if encoded == "" {
+		t.Skip("run by TestConfinedWorkerAcquiresEveryLockFile")
+	}
+	if os.Getenv(confine.MarkerEnv) != "1" {
+		var policy confine.Policy
+		if err := json.Unmarshal([]byte(encoded), &policy); err != nil {
+			t.Fatal(err)
+		}
+		t.Fatal(confine.Exec(policy, os.Args[0], []string{os.Args[0], "-test.run=^TestConfinedLockChild$"}, os.Environ()))
+	}
+	for _, path := range strings.Split(os.Getenv("POSSE_TEST_LOCK_PATHS"), "\n") {
+		file, err := store.OpenLockFile(path)
+		if err != nil {
+			t.Errorf("open %s: %v", path, err)
+			continue
+		}
+		if err := unix.Flock(int(file.Fd()), unix.LOCK_EX); err != nil {
+			t.Errorf("lock %s: %v", path, err)
+		}
+		_ = file.Close()
 	}
 }

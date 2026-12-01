@@ -51,7 +51,7 @@ func workerConfinementRequired(mode string) error {
 
 // workerLaunchEnvironment returns the environment a Worker harness starts
 // with, confined when the kernel supports it.
-func (s *Service) workerLaunchEnvironment(home, sandbox, scratch, taskHome, kind, mode string, plan *taskplan.Plan, gitRepositories []workerGitRepository) (map[string]string, error) {
+func (s *Service) workerLaunchEnvironment(home, sandbox, scratch, taskHome, kind, mode string, projectID int64, plan *taskplan.Plan, gitRepositories []workerGitRepository) (map[string]string, error) {
 	env := map[string]string{workerHomeEnv: home, "GOTELEMETRY": "off"}
 	if !s.ConfineWorkers {
 		return env, nil
@@ -67,7 +67,7 @@ func (s *Service) workerLaunchEnvironment(home, sandbox, scratch, taskHome, kind
 		}
 		return env, nil
 	}
-	confined, err := workerConfinementEnvironment(home, sandbox, scratch, taskHome, kind, mode, gitRepositories)
+	confined, err := workerConfinementEnvironment(home, sandbox, scratch, taskHome, kind, mode, projectID, gitRepositories)
 	if err != nil {
 		return nil, err
 	}
@@ -185,7 +185,7 @@ func inUserDir(name string) func(string, string) string {
 // workerConfinementEnvironment prepares a confined launch of a Worker harness
 // and returns the environment that runs it through `posse _confine`. It
 // returns nil when Landlock cannot enforce the policy and mode is not strict.
-func workerConfinementEnvironment(home, sandbox, scratch, taskHome, kind, mode string, gitRepositories []workerGitRepository) (map[string]string, error) {
+func workerConfinementEnvironment(home, sandbox, scratch, taskHome, kind, mode string, projectID int64, gitRepositories []workerGitRepository) (map[string]string, error) {
 	if _, err := confine.ABI(); err != nil {
 		if mode == "strict" {
 			return nil, confinementRefused(err.Error())
@@ -235,6 +235,9 @@ func workerConfinementEnvironment(home, sandbox, scratch, taskHome, kind, mode s
 	writable = append(writable, gitWritable...)
 	databaseFiles, err := workerDatabaseFiles(home)
 	if err != nil {
+		return nil, err
+	}
+	if err := ensureWorkerLockFiles(home, taskHome, projectID, gitRepositories); err != nil {
 		return nil, err
 	}
 	userHome, err := os.UserHomeDir()
@@ -311,26 +314,64 @@ func workerDatabaseFiles(home string) ([]string, error) {
 	var files []string
 	for _, name := range []string{"posse.db", "posse.db-wal", "posse.db-shm"} {
 		path := filepath.Join(home, name)
-		flags := unix.O_RDONLY | unix.O_NOFOLLOW | unix.O_CLOEXEC
-		if name != "posse.db" {
-			flags |= unix.O_CREAT
-		}
-		fd, err := unix.Open(path, flags, 0o600)
-		if err != nil {
-			return nil, fmt.Errorf("posse database file %s must be a regular file, not a symlink: %w", path, err)
-		}
-		var stat unix.Stat_t
-		statErr := unix.Fstat(fd, &stat)
-		_ = unix.Close(fd)
-		if statErr != nil {
-			return nil, statErr
-		}
-		if stat.Mode&unix.S_IFMT != unix.S_IFREG {
-			return nil, fmt.Errorf("posse database file %s is not a regular file", path)
+		if err := ensureRegularFile(path, name != "posse.db"); err != nil {
+			return nil, fmt.Errorf("posse database file %s: %w", path, err)
 		}
 		files = append(files, path)
 	}
 	return files, nil
+}
+
+// ensureWorkerLockFiles creates every lock file a confined Worker command can
+// take. The Worker cannot create files outside its writable rules, and flock
+// needs only read access to an existing file.
+func ensureWorkerLockFiles(home, taskHome string, projectID int64, gitRepositories []workerGitRepository) error {
+	database := filepath.Join(home, "posse.db")
+	paths := []string{
+		sandboxStateLockPath(database),
+		store.MigrationLockPath(database),
+		store.ProjectSnapshotLockPath(database, projectID),
+		store.TaskSnapshotLockPath(filepath.Join(taskHome, "task.toml")),
+	}
+	for _, repository := range gitRepositories {
+		command := exec.Command("git", "-C", repository.root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+		command.Env = workerGitCommandEnvironment()
+		output, err := command.Output()
+		if err != nil {
+			return fmt.Errorf("resolve Git common directory of %s for Worker lock files: %w", repository.root, err)
+		}
+		commonDir := strings.TrimSpace(string(output))
+		paths = append(paths, repositoryFetchLockPath(commonDir), repositorySyncLockPath(commonDir))
+	}
+	for _, path := range paths {
+		if err := ensureRegularFile(path, true); err != nil {
+			return fmt.Errorf("posse lock file %s: %w", path, err)
+		}
+	}
+	return nil
+}
+
+// ensureRegularFile refuses a symlink or non-regular file at path, creating an
+// empty file when create is set and the path is missing.
+func ensureRegularFile(path string, create bool) error {
+	flags := unix.O_RDONLY | unix.O_NOFOLLOW | unix.O_CLOEXEC
+	if create {
+		flags |= unix.O_CREAT
+	}
+	fd, err := unix.Open(path, flags, 0o600)
+	if err != nil {
+		return fmt.Errorf("must be a regular file, not a symlink: %w", err)
+	}
+	var stat unix.Stat_t
+	statErr := unix.Fstat(fd, &stat)
+	_ = unix.Close(fd)
+	if statErr != nil {
+		return statErr
+	}
+	if stat.Mode&unix.S_IFMT != unix.S_IFREG {
+		return errors.New("not a regular file")
+	}
+	return nil
 }
 
 // buildHarnessConfig rebuilds the harness config directory from the User's

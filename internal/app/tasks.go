@@ -893,7 +893,7 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 	if project.IsDirectory() {
 		gitRoot = ""
 	}
-	workerEnv, err := s.workerLaunchEnvironment(home, worktreePath, scratchPath, taskHome, kind, cfg.Sandbox.Confine, &plan, workerGitRepositories(worktreePath, gitRoot, project.IsWorkspace(), members))
+	workerEnv, err := s.workerLaunchEnvironment(home, worktreePath, scratchPath, taskHome, kind, cfg.Sandbox.Confine, project.ID, &plan, workerGitRepositories(worktreePath, gitRoot, project.IsWorkspace(), members))
 	if err != nil {
 		_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, err.Error())
 		return err
@@ -3739,7 +3739,7 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 	} else if !project.IsDirectory() {
 		gitRepositories = []workerGitRepository{{sandbox: task.WorktreePath, root: project.Root}}
 	}
-	workerEnv, err := s.workerLaunchEnvironment(home, task.WorktreePath, scratchPath, filepath.Dir(relaunchPath), kind, cfg.Sandbox.Confine, plan, gitRepositories)
+	workerEnv, err := s.workerLaunchEnvironment(home, task.WorktreePath, scratchPath, filepath.Dir(relaunchPath), kind, cfg.Sandbox.Confine, project.ID, plan, gitRepositories)
 	if err != nil {
 		return failure(err)
 	}
