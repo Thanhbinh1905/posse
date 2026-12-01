@@ -9,9 +9,14 @@ const source = (await readFile(process.env.POSSE_E2E_PI_EXTENSION, "utf8"))
   .replace("export default function (pi)", "globalThis.start = function (pi)");
 const handlers = new Map();
 let received;
+let watchArgs;
 let notify;
 const messageReceived = new Promise((resolve) => { notify = resolve; });
-function spawn(command, args, options) { return realSpawn(command, args, options); }
+function spawn(command, args, options) {
+  const child = realSpawn(command, args, options);
+  if (args[0] === "watch") watchArgs = args;
+  return child;
+}
 const context = vm.createContext({
   spawn,
   spawnSync,
@@ -49,4 +54,5 @@ await Promise.race([
 ]);
 const ack = spawnSync(posse, ["ack", "all"], { cwd: process.cwd(), env: process.env, stdio: "ignore" });
 await handlers.get("session_shutdown")();
-process.stdout.write(JSON.stringify({ ackExit: ack.status ?? 127, received }) + "\n");
+process.stdout.write(JSON.stringify({ ackExit: ack.status ?? 127, received, watchArgs }) + "\n");
+if (!watchArgs?.includes("--continue-fresh")) throw new Error("Pi did not continue fresh Notices past held receipts");

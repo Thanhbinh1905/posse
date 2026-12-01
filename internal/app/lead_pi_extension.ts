@@ -360,7 +360,7 @@ export default function (pi) {
 			return;
 		}
 		let output = "";
-		const args = ["watch", "--quiet-routine", "--handoff", "--destination", runtime.destination];
+		const args = ["watch", "--quiet-routine", "--handoff", "--destination", runtime.destination, "--continue-fresh"];
 		const record = startChild(args, ["ignore", "pipe", "ignore"], generation, (code) => {
 			if (!isCurrent(generation)) return;
 			if (code !== 0 || !hasNoticeBatch(output)) {

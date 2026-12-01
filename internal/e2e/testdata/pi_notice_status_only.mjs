@@ -39,4 +39,4 @@ await handlers.get("session_start")({}, { ui, sessionManager: { getSessionId: ()
 await new Promise((resolve) => setTimeout(resolve, 2_300));
 await handlers.get("session_shutdown")();
 process.stdout.write(JSON.stringify({ watchCount: watchArgs.length, sendCalls }) + "\n");
-if (sendCalls !== 0 || watchArgs.length < 2) throw new Error("Pi created a model turn or did not re-arm after an already_active status");
+if (sendCalls !== 0 || watchArgs.length < 2 || watchArgs.some((args) => !args.includes("--continue-fresh"))) throw new Error("Pi created a model turn, omitted fresh-delivery mode, or did not re-arm after an already_active status");
