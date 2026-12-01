@@ -113,26 +113,31 @@ func Test014ProjectShorthandConfigVocabularyUpgrade(t *testing.T) {
 			if mode == "no-mistakes" {
 				// The rename still runs; the removed value then needs the User's replacement.
 				code, out := runReleaseCLI(t, f.binary, f.repo, f.leadEnv, "config", "show", "--project", f.project.Name, "--effective", "--json")
-				if code != 1 || !strings.Contains(out, "config_migration_required") || !strings.Contains(out, path+": defaults.merge_mode: no-mistakes was removed; use pr") {
+				if code != 1 || !strings.Contains(out, "config_migration_required") || !strings.Contains(out, path+": defaults.delivery: no-mistakes was removed; use pr") {
 					t.Fatalf("upgraded no-mistakes shorthand did not require migration: %d %s", code, out)
 				}
 				if data, err := os.ReadFile(path + ".v014"); err != nil || string(data) != original {
 					t.Fatalf("original spec config not preserved: %q %v", data, err)
 				}
-				runPosse(t, f.binary, f.repo, f.leadEnv, "config", "set", "defaults.merge_mode", "pr", "--project", f.project.Name)
-				if code, out := runReleaseCLI(t, f.binary, f.repo, f.leadEnv, "config", "show", "--project", f.project.Name, "--effective", "--json"); code != 0 || !strings.Contains(out, `"merge_mode":"pr"`) {
+				runPosse(t, f.binary, f.repo, f.leadEnv, "config", "set", "defaults.delivery", "pr", "--project", f.project.Name)
+				if code, out := runReleaseCLI(t, f.binary, f.repo, f.leadEnv, "config", "show", "--project", f.project.Name, "--effective", "--json"); code != 0 || !strings.Contains(out, `"delivery":"pr"`) {
 					t.Fatalf("printed replacement did not repair the upgraded config: %d %s", code, out)
 				}
 				return
 			}
-			output := runPosse(t, f.binary, f.repo, f.leadEnv, "config", "show", "--project", f.project.Name, "--effective", "--json")
+			code, output := runReleaseCLI(t, f.binary, f.repo, f.leadEnv, "config", "show", "--project", f.project.Name, "--effective", "--json")
+			if code != 0 {
+				data, _ := os.ReadFile(path)
+				t.Fatalf("config show failed: %s; config=%q", output, data)
+			}
 			var result struct {
 				Effective config.Config `json:"effective"`
 			}
 			if err := json.Unmarshal([]byte(output), &result); err != nil {
-				t.Fatal(err)
+				data, _ := os.ReadFile(path)
+				t.Fatalf("decode migrated config: %v; content=%q", err, data)
 			}
-			if result.Effective.Defaults.MergeMode != mode || result.Effective.Defaults.AutoTeardown != "merged" || result.Effective.Repositories["worker"].MergeMode != "local" {
+			if result.Effective.Defaults.Delivery != mode || result.Effective.Defaults.AutoTeardown != "merged" || result.Effective.Repositories["worker"].Delivery != "local" {
 				t.Fatalf("Project shorthand changed meaning: %s", output)
 			}
 			if data, err := os.ReadFile(path + ".v014"); err != nil || string(data) != original {
@@ -145,7 +150,7 @@ func Test014ProjectShorthandConfigVocabularyUpgrade(t *testing.T) {
 	}
 }
 
-func Test015ReviewModeUpgradeMigratesLocalWithoutTouchingMergeMode(t *testing.T) {
+func Test015DeliveryUpgradePreservesExplicitLocalDelivery(t *testing.T) {
 	f := newPRLifecycleFixture(t)
 	defer f.db.Close()
 	stopBackgroundWatch(t, f)
@@ -155,7 +160,7 @@ func Test015ReviewModeUpgradeMigratesLocalWithoutTouchingMergeMode(t *testing.T)
 		t.Fatal(err)
 	}
 	globalOriginal := "# posse vocabulary: 1\n[defaults]\nreview = 'local' # global review\nmerge_mode = 'local' # delivery stays local\n"
-	projectOriginal := "# posse vocabulary: 1\nreview = 'local' # Project shorthand\n[repositories.api]\nreview = 'local' # member review\n"
+	projectOriginal := "# posse vocabulary: 1\nreview = 'local' # Project shorthand\nmerge_mode = 'local'\n[repositories.api]\nreview = 'local' # member review\nmerge_mode = 'local'\n"
 	if err := os.WriteFile(globalPath, []byte(globalOriginal), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -170,15 +175,16 @@ func Test015ReviewModeUpgradeMigratesLocalWithoutTouchingMergeMode(t *testing.T)
 	if err := json.Unmarshal([]byte(output), &result); err != nil {
 		t.Fatal(err)
 	}
-	if result.Effective.Defaults.Review != "quick" || result.Effective.Defaults.MergeMode != "local" || result.Effective.Repositories["api"].Review != "quick" {
-		t.Fatalf("0.15 review migration changed effective policies: %s", output)
+	if result.Effective.Defaults.Delivery != "local" || result.Effective.Repositories["api"].Delivery != "local" {
+		t.Fatalf("0.15 delivery migration changed explicit local delivery: %s", output)
 	}
-	for path, want := range map[string]string{
-		globalPath:  "# posse vocabulary: 2\n[defaults]\nreview = 'quick' # global review\nmerge_mode = 'local' # delivery stays local\n",
-		projectPath: "# posse vocabulary: 2\nreview = 'quick' # Project shorthand\n[repositories.api]\nreview = 'quick' # member review\n",
-	} {
-		if got, err := os.ReadFile(path); err != nil || string(got) != want {
-			t.Errorf("migrated %s = %q, %v; want %q", path, got, err, want)
+	for path, deliveries := range map[string]int{globalPath: 1, projectPath: 2} {
+		got, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(got), "merge_mode") || strings.Contains(string(got), "review =") || strings.Count(string(got), `delivery = "local"`) != deliveries {
+			t.Errorf("migrated %s does not contain %d local deliveries: %s", path, deliveries, got)
 		}
 	}
 	for path, want := range map[string]string{globalPath + ".v015": globalOriginal, projectPath + ".v015": projectOriginal} {
@@ -186,9 +192,9 @@ func Test015ReviewModeUpgradeMigratesLocalWithoutTouchingMergeMode(t *testing.T)
 			t.Errorf("backup %s = %q, %v; want original bytes %q", path, got, err, want)
 		}
 	}
-	code, output := runReleaseCLI(t, f.binary, f.repo, f.env, "config", "set", "defaults.review", "local")
-	if code == 0 || !strings.Contains(output, "use quick") {
-		t.Fatalf("local remained a new-config alias: code=%d output=%s", code, output)
+	code, output := runReleaseCLI(t, f.binary, f.repo, f.env, "config", "set", "defaults.review", "full-pipeline")
+	if code != 0 || !strings.Contains(output, "greenhouse") {
+		t.Fatalf("legacy full-pipeline write did not translate to greenhouse delivery: code=%d output=%s", code, output)
 	}
 }
 

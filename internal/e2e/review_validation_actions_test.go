@@ -19,8 +19,8 @@ import (
 func startPrivateReviewChange(t *testing.T, f *prLifecycleFixture, maxRounds string) (changePath, candidatePath string, changeSeq string) {
 	t.Helper()
 	stopBackgroundWatch(t, f)
-	for _, setting := range [][2]string{{"defaults.merge_mode", "pr"}, {"defaults.review", "full-pipeline"}, {"review_loop.enabled", "true"}} {
-		runPosse(t, f.binary, f.repo, f.env, "config", "set", setting[0], setting[1])
+	for _, setting := range [][2]string{{"defaults.delivery", "greenhouse"}, {"review_loop.enabled", "true"}} {
+		runPosse(t, f.binary, f.repo, f.env, "config", "set", setting[0], setting[1], "--project", "shop")
 	}
 	if maxRounds != "" {
 		runPosse(t, f.binary, f.repo, f.env, "config", "set", "review_loop.max_rounds", maxRounds)

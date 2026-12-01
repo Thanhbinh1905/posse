@@ -436,7 +436,7 @@ func migrateDeliverySettings(values map[string]any, prefix string) (bool, []stri
 				selected = "pr"
 			}
 			explicitGreenhouse := mode == "greenhouse"
-			needsGreenhouse := explicitGreenhouse || review != "none" && (review == "quick" || review == "local" || review == "full-pipeline" || review == "always" || review == "on_risk" || provider == "greenhouse" && review != nil)
+			needsGreenhouse := explicitGreenhouse || mode != "local" && review != "none" && (review == "quick" || review == "local" || review == "full-pipeline" || review == "always" || review == "on_risk" || provider == "greenhouse" && review != nil)
 			if needsGreenhouse && greenhouseAvailable() {
 				selected = "greenhouse"
 			} else if explicitGreenhouse {
@@ -524,6 +524,7 @@ func removeLegacyDeliveryLines(contents string, expected map[string]any) string 
 					out.WriteString(line)
 					out.WriteByte('\n')
 					out.WriteString("delivery = \"" + deliveryAt(expected, []string{"defaults"}) + "\"")
+					out.WriteByte('\n')
 					defaultsWritten = true
 					written["defaults"] = true
 					offset = end + 1

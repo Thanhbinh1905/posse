@@ -173,10 +173,10 @@ func TestReviewModeUpgradeFrom015UnifiesDeliveryAndDropsGateWhenUnavailable(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Defaults.Delivery != "pr" || cfg.MemberReview("api") != "none" || len(cfg.Warnings) < 3 {
+	if cfg.Defaults.Delivery != "pr" || cfg.Repositories["api"].Delivery != "pr" || cfg.MemberReview("api") != "none" || len(cfg.Warnings) < 3 {
 		t.Fatalf("migration did not report the dropped review gate: %#v", cfg)
 	}
-	globalWant := vocabularyMarker + "[defaults]\ndelivery = \"pr\" # global review\n\n"
+	globalWant := vocabularyMarker + "[defaults]\ndelivery = \"local\" # global review\n\n"
 	projectWant := vocabularyMarker + "\n[repositories.api]\ndelivery = \"pr\" # member review\n[defaults]\ndelivery = \"pr\"\n"
 	for path, want := range map[string]string{globalPath: globalWant, projectPath: projectWant} {
 		if got, err := os.ReadFile(path); err != nil || string(got) != want {
@@ -193,7 +193,7 @@ func TestReviewModeUpgradeFrom015UnifiesDeliveryAndDropsGateWhenUnavailable(t *t
 	}
 	cfg, err = Load(home, "shop")
 	if err != nil || cfg.Defaults.Delivery != "pr" {
-		t.Fatalf("legacy review write did not migrate to PR delivery: %#v %v", cfg.Defaults, err)
+		t.Fatalf("legacy review write did not map to PR delivery: %#v %v", cfg.Defaults, err)
 	}
 }
 
