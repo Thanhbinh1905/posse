@@ -12,6 +12,7 @@ const source = (await readFile(extensionPath, "utf8"))
   .replace("export default function (pi)", "globalThis.start = function (pi)");
 const watchArgs = [];
 let sendCalls = 0;
+const fastTimeout = (callback, delay, ...args) => setTimeout(callback, Math.min(delay, 5), ...args);
 function spawn(_command, args) {
   if (args[0] !== "watch") throw new Error(`unexpected command: ${args.join(" ")}`);
   watchArgs.push(args);
@@ -25,7 +26,7 @@ function spawn(_command, args) {
   });
   return child;
 }
-const context = vm.createContext({ spawn, spawnSync, console, setTimeout, clearTimeout, setInterval, clearInterval, Text: class {}, AssistantMessageComponent: undefined, ToolExecutionComponent: undefined });
+const context = vm.createContext({ spawn, spawnSync, console, setTimeout: fastTimeout, clearTimeout, setInterval, clearInterval, Text: class {}, AssistantMessageComponent: undefined, ToolExecutionComponent: undefined });
 vm.runInContext(source, context);
 const handlers = new Map();
 context.start({
@@ -36,7 +37,7 @@ context.start({
 });
 const ui = { notify() {}, setWidget() {}, setWorkingVisible() {}, setHiddenThinkingLabel() {} };
 await handlers.get("session_start")({}, { ui, sessionManager: { getSessionId: () => "test-session", getEntries: () => [] } });
-await new Promise((resolve) => setTimeout(resolve, 2_300));
+await new Promise((resolve) => setTimeout(resolve, 100));
 await handlers.get("session_shutdown")();
 process.stdout.write(JSON.stringify({ watchCount: watchArgs.length, sendCalls }) + "\n");
-if (sendCalls !== 0 || watchArgs.length < 2 || watchArgs.some((args) => !args.includes("--continue-fresh"))) throw new Error("Pi created a model turn, omitted fresh-delivery mode, or did not re-arm after an already_active status");
+if (sendCalls !== 0 || watchArgs.length < 6 || watchArgs.some((args) => !args.includes("--continue-fresh"))) throw new Error(`Pi paused on ordinary already_active status results: watches=${watchArgs.length} sends=${sendCalls}`);

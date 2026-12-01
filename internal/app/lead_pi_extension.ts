@@ -363,8 +363,14 @@ export default function (pi) {
 		const args = ["watch", "--quiet-routine", "--handoff", "--destination", runtime.destination, "--continue-fresh"];
 		const record = startChild(args, ["ignore", "pipe", "ignore"], generation, (code) => {
 			if (!isCurrent(generation)) return;
-			if (code !== 0 || !hasNoticeBatch(output)) {
+			if (code !== 0) {
 				retry(generation);
+				return;
+			}
+			if (!hasNoticeBatch(output)) {
+				const delay = runtime.backoffMs;
+				runtime.backoffMs = Math.min(runtime.backoffMs * 2, maxBackoffMs);
+				schedule(delay, generation);
 				return;
 			}
 			runtime.pending = output;

@@ -7,6 +7,7 @@ const pluginPath = `${process.env.NOTICE_STATUS_SOURCE}/internal/app/lead_openco
 const leadFile = process.env.NOTICE_STATUS_LEAD_FILE;
 const watchArgs = [];
 let promptCalls = 0;
+const fastTimeout = (callback, delay, ...args) => setTimeout(callback, Math.min(delay, 5), ...args);
 const source = (await readFile(pluginPath, "utf8"))
   .replace(/^import .*;\n/gm, "")
   .replace('const leadFile = "lead.md";', `const leadFile = ${JSON.stringify(leadFile)};`)
@@ -23,11 +24,11 @@ function spawn(_command, args) {
   });
   return child;
 }
-const context = vm.createContext({ spawn, readFile, console, setTimeout, clearTimeout });
+const context = vm.createContext({ spawn, readFile, console, setTimeout: fastTimeout, clearTimeout });
 vm.runInContext(source, context);
-const plugin = await context.start({ session: { prompt: async () => { promptCalls++; } }, tui: { showToast() {} } }, { directory: process.cwd() });
+const plugin = await context.start({ client: { session: { prompt: async () => { promptCalls++; } } }, directory: process.cwd() });
 await plugin.event({ event: { type: "session.idle", properties: { sessionID: "test-session" } } });
-await new Promise((resolve) => setTimeout(resolve, 2_300));
+await new Promise((resolve) => setTimeout(resolve, 100));
 await plugin.dispose();
 process.stdout.write(JSON.stringify({ watchCount: watchArgs.length, promptCalls }) + "\n");
-if (promptCalls !== 0 || watchArgs.length < 2) throw new Error("OpenCode created a model turn or did not re-arm after an already_active status");
+if (promptCalls !== 0 || watchArgs.length < 6) throw new Error(`OpenCode paused on ordinary already_active status results: watches=${watchArgs.length} prompts=${promptCalls}`);

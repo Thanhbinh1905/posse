@@ -14,6 +14,7 @@ const fastTimeout = (callback, delay, ...args) => setTimeout(callback, Math.min(
 async function loadPlugin(mode) {
   const watches = [];
   const prompts = [];
+  const children = [];
   let plugin;
   let rejectFirst;
   const context = vm.createContext({
@@ -21,7 +22,10 @@ async function loadPlugin(mode) {
       const child = new EventEmitter();
       child.stdout = new PassThrough();
       child.kill = () => {};
-      if (mode === "bounded") {
+      children.push(child);
+      if (mode === "stale-session") {
+        watches.push(args);
+      } else if (mode === "bounded") {
         watches.push(args);
         queueMicrotask(() => {
           child.stdout.once("end", () => child.emit("close", 1));
@@ -70,7 +74,7 @@ async function loadPlugin(mode) {
   };
   plugin = await context.start({ client, directory: process.cwd() });
   await plugin.event({ event: { type: "session.idle", properties: { sessionID: "test-session" } } });
-  return { plugin, watches, prompts };
+  return { plugin, watches, prompts, children };
 }
 
 const bounded = await loadPlugin("bounded");
@@ -102,4 +106,20 @@ await successor.plugin.dispose();
 if (successor.prompts.length !== 3 || successor.prompts[0] !== successor.prompts[1] || !successor.prompts[2].includes("batch-2")) {
   throw new Error(`failed batch was not retried before its successor: ${successor.prompts.map((text) => text.match(/delivery_id: batch-\d+/)?.[0])}`);
 }
-process.stdout.write(JSON.stringify({ boundedAttempts: bounded.watches.length, promptAttempts: promptBounded.prompts.length, deliveryErrors: [bounded.prompts.length, promptBounded.prompts.length - 5], promptBatches: successor.prompts.map((text) => text.match(/delivery_id: batch-\d+/)?.[0]) }) + "\n");
+const stale = await loadPlugin("stale-session");
+const staleWatchDeadline = Date.now() + 500;
+while (stale.watches.length < 1 && Date.now() < staleWatchDeadline) await new Promise((resolve) => setTimeout(resolve, 5));
+await stale.plugin.event({ event: { type: "session.idle", properties: { sessionID: "replacement-session" } } });
+const oldWatch = stale.children[0];
+oldWatch.stdout.emit("data", Buffer.from("project: shop\nnotices[1]{id}:\n  99\ndelivery:\n  delivery_id: stale-batch\n"));
+oldWatch.stdout.end();
+oldWatch.emit("close", 0);
+const replacementWatchDeadline = Date.now() + 100;
+while (stale.watches.length < 2 && Date.now() < replacementWatchDeadline) await new Promise((resolve) => setTimeout(resolve, 5));
+await new Promise((resolve) => setTimeout(resolve, 20));
+const staleWatchCount = stale.watches.length;
+const disposingStalePlugin = stale.plugin.dispose();
+stale.children[1]?.emit("close", 0);
+await disposingStalePlugin;
+if (staleWatchCount !== 2 || !stale.watches[1].includes("opencode:replacement-session") || stale.prompts.some((text) => text.includes("stale-batch"))) throw new Error(`stale Watch result crossed session generations: watches=${staleWatchCount} prompts=${stale.prompts}`);
+process.stdout.write(JSON.stringify({ boundedAttempts: bounded.watches.length, promptAttempts: promptBounded.prompts.length, deliveryErrors: [bounded.prompts.length, promptBounded.prompts.length - 5], staleWatchCount, promptBatches: successor.prompts.map((text) => text.match(/delivery_id: batch-\d+/)?.[0]) }) + "\n");

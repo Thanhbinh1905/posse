@@ -10,6 +10,7 @@ const maxBackoff = 60_000;
 export const PosseLead = async ({ client, directory }) => {
   const instructions = await readFile(leadFile, "utf8");
   let session;
+  let sessionGeneration = 0;
   let idle = false;
   let pending;
   let successor;
@@ -79,6 +80,19 @@ export const PosseLead = async ({ client, directory }) => {
     backoff = 1_000;
   };
 
+  const replaceSession = (id) => {
+    if (!session || session === id) return;
+    sessionGeneration++;
+    resetHealth();
+    pending = undefined;
+    successor = undefined;
+    sending = false;
+    prompting = false;
+    const previousWatcher = watcher;
+    watcher = undefined;
+    previousWatcher?.kill();
+  };
+
   const hasNoticeBatch = (output) =>
     /^notices\[[1-9]\d*\](?:\{|:)/m.test(output) && /^delivery:/m.test(output);
 
@@ -90,6 +104,8 @@ export const PosseLead = async ({ client, directory }) => {
     }
     if (successor) return;
     if (!prompting && (!idle || sending)) return;
+    const generation = sessionGeneration;
+    const watchingSession = session;
     let current;
     try {
       current = spawnOwned(["watch", "--quiet-routine", "--handoff", "--destination", `opencode:${session}`], {
@@ -105,10 +121,20 @@ export const PosseLead = async ({ client, directory }) => {
     current.stdout.on("data", (chunk) => { output += chunk; });
     current.on("error", () => {});
     current.on("close", (code) => {
-      if (watcher === current) watcher = undefined;
+      const wasCurrent = watcher === current;
+      if (wasCurrent) watcher = undefined;
       if (stopped) return;
-      if (code !== 0 || !hasNoticeBatch(output)) {
+      if (generation !== sessionGeneration || watchingSession !== session) {
+        if (wasCurrent) schedule(0);
+        return;
+      }
+      if (code !== 0) {
         retry();
+        return;
+      }
+      if (!hasNoticeBatch(output)) {
+        schedule(backoff);
+        backoff = Math.min(backoff * 2, maxBackoff);
         return;
       }
       if (pending) successor = output;
@@ -119,6 +145,7 @@ export const PosseLead = async ({ client, directory }) => {
 
   const flush = () => {
     if (!pending || !session || !idle || sending || stopped || blocked) return;
+    const generation = sessionGeneration;
     const output = pending;
     sending = true;
     prompting = true;
@@ -128,6 +155,7 @@ export const PosseLead = async ({ client, directory }) => {
       path: { id: session }, query: { directory },
       body: { parts: [{ type: "text", text: output }] },
     }).then((response) => {
+      if (generation !== sessionGeneration) return;
       if (response?.error) throw new Error(String(response.error));
       failures = 0;
       backoff = 1_000;
@@ -137,11 +165,15 @@ export const PosseLead = async ({ client, directory }) => {
       }
       delivered = true;
     }).catch((error) => {
-      if (stopped) return;
+      if (stopped || generation !== sessionGeneration) return;
       console.error("Posse OpenCode Notice: session delivery failed", error);
       idle = true;
       retry();
     }).finally(() => {
+      if (generation !== sessionGeneration) {
+        if (!stopped) schedule(0);
+        return;
+      }
       sending = false;
       prompting = false;
       if (!stopped && idle && delivered) {
@@ -163,13 +195,13 @@ export const PosseLead = async ({ client, directory }) => {
       const id = event.properties?.sessionID;
       if (!id) return;
       if (event.type === "session.idle") {
-        if (session && session !== id) resetHealth();
+        replaceSession(id);
         session = id;
         idle = true;
         flush();
         schedule(0);
       } else if (event.type === "session.status" && event.properties.status?.type === "busy") {
-        if (session && session !== id) resetHealth();
+        replaceSession(id);
         session = id;
         idle = false;
         schedule(0);
