@@ -65,7 +65,7 @@ func recordTaskUsage(ctx context.Context, db *store.DB, task store.Task, cfg con
 }
 
 func (s *Service) evaluateBudgets(ctx context.Context, db *store.DB, project store.Project, cfg config.Config) error {
-	tasks, err := db.Tasks(ctx, project.ID, true)
+	tasks, err := db.Tasks(ctx, project.ID, false)
 	if err != nil {
 		return err
 	}

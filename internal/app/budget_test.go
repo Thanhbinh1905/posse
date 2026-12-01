@@ -467,3 +467,80 @@ func TestTaskDailyBudgetUsageResetsAtHostLocalDate(t *testing.T) {
 		t.Fatalf("new-day usage totals task=%d daily=%d err=%v", taskTotal, dailyTotal, err)
 	}
 }
+
+func TestBudgetEvaluationSkipsFinishedTasks(t *testing.T) {
+	f := newWorkerFixture(t)
+	ctx := context.Background()
+	db, err := store.Open(f.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	sessionRoot := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", sessionRoot)
+	sessionPath := filepath.Join(sessionRoot, "sessions", "session_finished.jsonl")
+	if err := os.MkdirAll(filepath.Dir(sessionPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sessionPath, []byte(`{"type":"message","message":{"role":"assistant","usage":{"input":50,"output":20,"cacheRead":10,"cacheWrite":5}}}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE tasks SET agent_session=?,agent_session_kind='pi',state='torn-down' WHERE project_id=? AND seq=1`, `{"session_id":"finished"}`, f.project.ID); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(f.home, f.project.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := testService(f.home, nil).evaluateBudgets(ctx, db, f.project, cfg); err != nil {
+		t.Fatal(err)
+	}
+	var observed int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM task_launch_usage`).Scan(&observed); err != nil {
+		t.Fatal(err)
+	}
+	if observed != 0 {
+		t.Fatalf("budget evaluation re-read %d finished Task transcript(s)", observed)
+	}
+}
+
+func TestRecordTaskLaunchUsageSkipsUnchangedObservation(t *testing.T) {
+	f := newWorkerFixture(t)
+	ctx := context.Background()
+	db, err := store.Open(f.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	task, err := db.Task(ctx, f.project.ID, "t1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := store.TaskLaunchUsage{TaskID: task.ID, Launch: 1, SessionID: "pi-one", SessionKind: "pi", Input: 10, Output: 5, Profile: "primary"}
+	if err := db.RecordTaskLaunchUsage(ctx, record); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE task_launch_usage SET updated_at=1 WHERE task_id=?`, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	updatedAt := func() int64 {
+		var value int64
+		if err := db.QueryRowContext(ctx, `SELECT updated_at FROM task_launch_usage WHERE task_id=?`, task.ID).Scan(&value); err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	if err := db.RecordTaskLaunchUsage(ctx, record); err != nil {
+		t.Fatal(err)
+	}
+	if got := updatedAt(); got != 1 {
+		t.Fatalf("unchanged usage observation rewrote the row: updated_at=%d", got)
+	}
+	record.Output = 6
+	if err := db.RecordTaskLaunchUsage(ctx, record); err != nil {
+		t.Fatal(err)
+	}
+	if got := updatedAt(); got == 1 {
+		t.Fatal("changed usage observation was not recorded")
+	}
+}
