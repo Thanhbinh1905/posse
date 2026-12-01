@@ -51,7 +51,7 @@ func acquireRepositoryFetchLock(ctx context.Context, root string) (*os.File, err
 	if err != nil {
 		return nil, fmt.Errorf("resolve Git common directory for fetch lock: %w", err)
 	}
-	return acquireFileLockReason(ctx, filepath.Join(commonDir, "posse-fetch.lock"), fetchLockWaitBudget, fetchLockBusyReason)
+	return acquireFileLockReason(ctx, repositoryFetchLockPath(commonDir), fetchLockWaitBudget, fetchLockBusyReason)
 }
 
 func acquireRepositorySyncLock(ctx context.Context, root string) (*os.File, error) {
@@ -63,7 +63,15 @@ func repositorySyncLock(ctx context.Context, root string, budget time.Duration) 
 	if err != nil {
 		return nil, fmt.Errorf("resolve Git common directory for sync lock: %w", err)
 	}
-	return acquireFileLockWithin(ctx, filepath.Join(commonDir, "posse-sync.lock"), budget)
+	return acquireFileLockWithin(ctx, repositorySyncLockPath(commonDir), budget)
+}
+
+func repositoryFetchLockPath(commonDir string) string {
+	return filepath.Join(commonDir, "posse-fetch.lock")
+}
+
+func repositorySyncLockPath(commonDir string) string {
+	return filepath.Join(commonDir, "posse-sync.lock")
 }
 
 func repositoryCommonDir(ctx context.Context, root string) (string, error) {
