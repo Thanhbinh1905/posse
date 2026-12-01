@@ -50,11 +50,11 @@ func runJSON(t *testing.T, home string, args ...string) map[string]any {
 	var output bytes.Buffer
 	cli := testService(home, nil).CLI()
 	cli.Out, cli.ErrOut = &output, &output
-	if code := cli.Run(append([]string{"--json"}, args...)); code != 0 {
+	if code := cli.Run(args); code != 0 {
 		t.Fatalf("%v = %d: %s", args, code, output.String())
 	}
 	var result map[string]any
-	if err := json.Unmarshal(output.Bytes(), &result); err != nil {
+	if err := json.Unmarshal(decodeCLIJSON(t, output.String()), &result); err != nil {
 		t.Fatalf("%v: %v: %s", args, err, output.String())
 	}
 	return result

@@ -66,7 +66,7 @@ func TestStoppingBackgroundWatchReleasesActiveForgePoll(t *testing.T) {
 func stopLiveWatchRuntime(t *testing.T, root string) {
 	t.Helper()
 	for _, pid := range watchPIDs(root) {
-		if err := syscall.Kill(pid, syscall.SIGTERM); err != nil {
+		if err := syscall.Kill(pid, syscall.SIGTERM); err != nil && err != syscall.ESRCH {
 			t.Fatalf("stop live hidden Watch %d: %v", pid, err)
 		}
 	}

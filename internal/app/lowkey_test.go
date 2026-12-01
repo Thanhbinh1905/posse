@@ -73,8 +73,12 @@ func TestLowkeyToggleAndWatchWakeWithoutRestart(t *testing.T) {
 		t.Helper()
 		out.Reset()
 		errOut.Reset()
-		if code := cli.Run(args); code != 0 {
+		actualArgs, agentOnly, changed := normalizeAgentCLIArgs(cli.Root, args)
+		if code := cli.Run(actualArgs); code != 0 {
 			t.Fatalf("posse %v failed: %s %s", args, out.String(), errOut.String())
+		}
+		if agentOnly && changed {
+			return string(decodeCLIJSON(t, out.String()))
 		}
 		return out.String()
 	}
@@ -133,7 +137,7 @@ func TestLowkeyToggleAndWatchWakeWithoutRestart(t *testing.T) {
 	if _, err := db.CreateNotice(context.Background(), store.Notice{ProjectID: project.ID, Kind: "pr_opened", Summary: "opened"}); err != nil {
 		t.Fatal(err)
 	}
-	if got := run("watch", "--json", "--timeout", "1000"); !strings.Contains(got, "[posse | Posse -> Lead project | notice #") || !strings.Contains(got, `"lowkey":false`) {
+	if got := run("watch", "--json", "--timeout", "1000"); !strings.Contains(got, "pr_opened") || !strings.Contains(got, `"lowkey":false`) {
 		t.Fatal(got)
 	}
 	if data, err := os.ReadFile(config.ConfigPath(home, "shop")); err != nil || !strings.Contains(string(data), "lead = false") {

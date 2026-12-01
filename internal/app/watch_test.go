@@ -238,7 +238,7 @@ func TestLeadWatchReportsRestartAfterUpdateSignal(t *testing.T) {
 	cli := service.CLI()
 	cli.Out, cli.ErrOut = &output, &output
 	done := make(chan int, 1)
-	go func() { done <- cli.Run([]string{"watch", "--json"}) }()
+	go func() { done <- cli.Run([]string{"watch"}) }()
 	observer, err := store.Open(home)
 	if err != nil {
 		t.Fatal(err)
@@ -288,7 +288,7 @@ func TestLeadWatchReportsRestartAfterUpdateSignal(t *testing.T) {
 		t.Fatal("Lead watch did not return after SIGTERM")
 	}
 	var result map[string]any
-	if err := json.Unmarshal([]byte(output.String()), &result); err != nil {
+	if err := json.Unmarshal(decodeCLIJSON(t, output.String()), &result); err != nil {
 		t.Fatalf("Lead watch output: %s: %v", output.String(), err)
 	}
 	if result["state"] != "stopped" || result["reason"] != "update" || !strings.Contains(output.String(), "restart `posse watch`") {
@@ -324,13 +324,13 @@ func TestPiWatchQuietRoutineAndMixedBatches(t *testing.T) {
 	run := func(extra ...string) map[string]any {
 		t.Helper()
 		output.Reset()
-		args := append([]string{"watch", "--json", "--quiet-routine", "--timeout", "1"}, extra...)
+		args := append([]string{"watch", "--quiet-routine", "--timeout", "1"}, extra...)
 		if code := cli.Run(args); code != 0 {
 			t.Fatalf("watch failed: %s", output.String())
 		}
 		var result map[string]any
-		if err := json.Unmarshal([]byte(output.String()), &result); err != nil {
-			t.Fatalf("watch JSON: %s: %v", output.String(), err)
+		if err := json.Unmarshal(decodeCLIJSON(t, output.String()), &result); err != nil {
+			t.Fatalf("watch TOON: %s: %v", output.String(), err)
 		}
 		return result
 	}

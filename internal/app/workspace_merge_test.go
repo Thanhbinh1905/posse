@@ -852,10 +852,10 @@ func TestWorkspaceMergeShowAndPRInspectNameEachMemberGatedHead(t *testing.T) {
 	if err := f.service.pollWorkspacePullRequests(context.Background(), f.db, f.project, f.config(), true); err != nil {
 		t.Fatal(err)
 	}
-	if code := f.run("merge", "t1", "--json"); code != 0 || !strings.Contains(f.out.String(), `"gated_sha":"`+head+`"`) || !strings.Contains(f.out.String(), `"pr_head":"`+head+`"`) {
+	if code := f.run("merge", "t1"); code != 0 || !strings.Contains(string(decodeCLIJSON(t, f.out.String())), `"gated_sha":"`+head+`"`) || !strings.Contains(string(decodeCLIJSON(t, f.out.String())), `"pr_head":"`+head+`"`) {
 		t.Fatalf("merge does not name the gated and PR heads: %d\n%s", code, f.out.String())
 	}
-	if code := f.run("show", "t1", "--json"); code != 0 || !strings.Contains(f.out.String(), `"gated_sha":"`+head+`"`) || !strings.Contains(f.out.String(), `"pr_head":"`+head+`"`) {
+	if code := f.run("show", "t1"); code != 0 || !strings.Contains(string(decodeCLIJSON(t, f.out.String())), `"gated_sha":"`+head+`"`) || !strings.Contains(string(decodeCLIJSON(t, f.out.String())), `"pr_head":"`+head+`"`) {
 		t.Fatalf("show does not name the gated and PR heads: %d\n%s", code, f.out.String())
 	}
 	if code := f.run("pr", "inspect", "t1", "--repo", "worker"); code != 0 || !strings.Contains(f.out.String(), head) {

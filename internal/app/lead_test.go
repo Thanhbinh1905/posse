@@ -686,10 +686,11 @@ func TestFinalizeLeadRenamesDetectedAgentAndDeliversFallbackInstructions(t *test
 
 func TestLeadInstructionsReportNoticesProactivelyByKind(t *testing.T) {
 	for kind, rule := range map[string]string{
-		"claude": "Keep exactly one `posse watch --quiet-routine --handoff",
-		"codex":  "posse queues each batch of Notices into this conversation",
-		"pi":     "The Pi extension delivers Notices through Pi's persisted session queue",
-		"gemini": "Notices arrive as a Posse Notice prompt only while your pane is idle and unfocused",
+		"claude":   "Keep exactly one `posse watch --quiet-routine --handoff",
+		"codex":    "posse queues each batch of Notices into this conversation",
+		"pi":       "The Pi extension forwards raw AXI output from `posse watch` verbatim",
+		"opencode": "The OpenCode plugin forwards raw AXI output from `posse watch` verbatim",
+		"gemini":   "Notices arrive as a Posse Notice prompt only while your pane is idle and unfocused",
 	} {
 		t.Run(kind, func(t *testing.T) {
 			root := t.TempDir()
@@ -733,6 +734,16 @@ func TestLeadInstructionsReportNoticesProactivelyByKind(t *testing.T) {
 			}
 			if kind != "claude" && !strings.Contains(output.String(), "Do not run `posse watch`") {
 				t.Fatalf("%s Lead was not told to skip `posse watch`: %s", kind, output.String())
+			}
+			if kind == "pi" || kind == "opencode" {
+				for _, phrase := range []string{"acknowledge exactly its Notice IDs with `posse ack <ids>`", "Do not inspect receipt metadata"} {
+					if !strings.Contains(output.String(), phrase) {
+						t.Fatalf("%s Lead instructions omitted %q: %s", kind, phrase, output.String())
+					}
+				}
+				if strings.Contains(output.String(), "persisted session queue") || strings.Contains(output.String(), "durable Posse receipt") {
+					t.Fatalf("%s Lead instructions still describe parsed receipt delivery: %s", kind, output.String())
+				}
 			}
 		})
 	}

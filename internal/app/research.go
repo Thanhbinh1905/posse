@@ -442,8 +442,12 @@ func (s *Service) researchShow(ctx *axi.Context, args []string) error {
 }
 
 func (s *Service) researchCancel(ctx *axi.Context, args []string) error {
-	if len(args) != 1 {
-		return axi.Usage("research cancel requires one attempt id")
+	parsed, err := parseArgs("research cancel", args, map[string]flagSpec{"harness": {}, "key": {}})
+	if err != nil {
+		return err
+	}
+	if parsed.Flags["key"] == "" && len(parsed.Positionals) != 1 || parsed.Flags["key"] != "" && len(parsed.Positionals) != 0 {
+		return axi.Usage("research cancel requires one attempt id or --harness <harness> --key <key>")
 	}
 	db, _, err := s.openDB()
 	if err != nil {
@@ -457,7 +461,19 @@ func (s *Service) researchCancel(ctx *axi.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	attempt, err := s.researchAttemptFor(ctx.Context, db, project, task, args[0])
+	var attempt store.ResearchAttempt
+	if parsed.Flags["key"] == "" {
+		attempt, err = s.researchAttemptFor(ctx.Context, db, project, task, parsed.Positionals[0])
+	} else {
+		harness, parseErr := research.ParseHarness(parsed.Flags["harness"])
+		if parseErr != nil {
+			return axi.Usage("--harness is required when cancelling by --key")
+		}
+		attempt, err = db.ResearchAttemptByKey(ctx.Context, project.ID, string(harness), parsed.Flags["key"])
+		if store.IsNotFound(err) || err == nil && task != nil && attempt.TaskID != task.ID {
+			return axi.Failure("research_unknown", "unknown research attempt for this idempotency key", false, "Run `posse research list` to list attempts this caller may see")
+		}
+	}
 	if err != nil {
 		return err
 	}

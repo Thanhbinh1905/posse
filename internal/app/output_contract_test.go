@@ -68,11 +68,11 @@ func TestTaskOutputContract(t *testing.T) {
 	run := func(args ...string) map[string]any {
 		t.Helper()
 		output.Reset()
-		if code := cli.Run(append([]string{"--json"}, args...)); code != 0 {
+		if code := cli.Run(args); code != 0 {
 			t.Fatalf("%v: %d %s", args, code, output.String())
 		}
 		var result map[string]any
-		if err := json.Unmarshal(output.Bytes(), &result); err != nil {
+		if err := json.Unmarshal(decodeCLIJSON(t, output.String()), &result); err != nil {
 			t.Fatal(err)
 		}
 		return result
@@ -151,15 +151,57 @@ func TestTaskOutputContract(t *testing.T) {
 	}
 	t.Chdir(repo)
 	output.Reset()
-	if code := cli.Run([]string{"--json", "show", "duplicate"}); code != 1 {
+	if code := cli.Run([]string{"show", "duplicate"}); code != 1 {
 		t.Fatalf("ambiguous name accepted: %d %s", code, output.String())
 	}
 	if !strings.Contains(output.String(), `"task_ambiguous"`) || !strings.Contains(output.String(), "t1") || !strings.Contains(output.String(), "t2") {
 		t.Errorf("ambiguous: %s", output.String())
 	}
 	output.Reset()
-	if code := cli.Run([]string{"--json", "show", "t1"}); code != 0 {
+	if code := cli.Run([]string{"show", "t1"}); code != 0 {
 		t.Errorf("ID not accepted: %d %s", code, output.String())
+	}
+}
+
+func TestAdapterKeepsDashboardAndGuardedLegacyRoutes(t *testing.T) {
+	cli := testService(t.TempDir(), nil).CLI()
+	var adapter *axi.Command
+	for _, command := range cli.Root.Subcommands {
+		if command.Name == "_adapter" {
+			adapter = command
+			break
+		}
+	}
+	if adapter == nil {
+		t.Fatal("hidden adapter command is missing")
+	}
+	children := map[string]*axi.Command{}
+	for _, command := range adapter.Subcommands {
+		children[command.Name] = command
+	}
+	if dashboard := children["dashboard"]; dashboard == nil || !dashboard.MachineJSON || !dashboard.Hidden {
+		t.Fatalf("dashboard adapter = %#v, want hidden machine JSON endpoint", dashboard)
+	}
+	watch := children["watch"]
+	research := children["research"]
+	if watch == nil || !watch.Hidden || !watch.MachineJSON || research == nil || !research.Hidden || len(research.Subcommands) != 3 {
+		t.Fatalf("legacy adapter routes = %#v, %#v", watch, research)
+	}
+	for _, command := range research.Subcommands {
+		if !command.Hidden || !command.MachineJSON {
+			t.Fatalf("legacy research route = %#v", command)
+		}
+	}
+	var output bytes.Buffer
+	cli.Out, cli.ErrOut = &output, &output
+	t.Setenv("PI_CODING_AGENT", "")
+	t.Setenv("PI_SESSION_ID", "")
+	t.Setenv("OPENCODE_SESSION_ID", "")
+	for _, args := range [][]string{{"_adapter", "watch", "--handoff", "--destination", "pi:session", "--quiet-routine"}, {"_adapter", "research", "start", "--harness", "pi"}} {
+		output.Reset()
+		if code := cli.Run(args); code == 0 || !strings.Contains(output.String(), "legacy_adapter_forbidden") {
+			t.Fatalf("unmarked caller used legacy adapter route %v: code=%d output=%q", args, code, output.String())
+		}
 	}
 }
 
@@ -185,16 +227,14 @@ func TestEveryCommandUsesSharedOutputFormat(t *testing.T) {
 		t.Fatalf("only %d commands tested", len(paths))
 	}
 	for _, path := range paths {
-		for _, format := range []string{"--json", ""} {
-			var output bytes.Buffer
-			cli.Out = &output
-			args := append([]string(nil), path...)
-			if format != "" {
-				args = append(args, format)
-			}
-			if code := cli.Run(args); code != 0 || strings.Contains(output.String(), "TaskID") || strings.Contains(output.String(), "TransitionAt") || !strings.Contains(output.String(), "task_id") || !strings.Contains(output.String(), "transition_at") || strings.Contains(output.String(), "1735689600000") {
-				t.Errorf("%v: code=%d output=%s", args, code, output.String())
-			}
+		var output bytes.Buffer
+		cli.Out = &output
+		args := append([]string(nil), path...)
+		if len(path) == 2 && path[0] == "_adapter" && path[1] == "dashboard" {
+			args = append(args, "--json")
+		}
+		if code := cli.Run(args); code != 0 || strings.Contains(output.String(), "TaskID") || strings.Contains(output.String(), "TransitionAt") || !strings.Contains(output.String(), "task_id") || !strings.Contains(output.String(), "transition_at") || strings.Contains(output.String(), "1735689600000") {
+			t.Errorf("%v: code=%d output=%s", args, code, output.String())
 		}
 	}
 }

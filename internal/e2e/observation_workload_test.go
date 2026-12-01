@@ -5,6 +5,7 @@ package e2e
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -244,7 +245,7 @@ func TestObservationWorkloadDiscoversForgeResultsWithoutModelTurns(t *testing.T)
 	// The actionable wake is one receipt-backed batch; accepting it leaves
 	// nothing for the next arm to repeat.
 	handoff := func(timeout string) noticeHandoffPayload {
-		command := exec.Command(f.binary, "watch", "--json", "--quiet-routine", "--handoff", "--destination", "fake:workload", "--timeout", timeout)
+		command := exec.Command(f.binary, "watch", "--quiet-routine", "--handoff", "--destination", "fake:workload", "--timeout", timeout)
 		command.Dir, command.Env = f.repo, f.leadEnv
 		output, err := command.Output()
 		if err != nil {
@@ -252,7 +253,7 @@ func TestObservationWorkloadDiscoversForgeResultsWithoutModelTurns(t *testing.T)
 		}
 		workload.HandoffArms++
 		var payload noticeHandoffPayload
-		if err := json.Unmarshal(output, &payload); err != nil {
+		if err := json.Unmarshal(decodeE2ECLIOutput(t, output), &payload); err != nil {
 			t.Fatalf("decode handoff: %s: %v", output, err)
 		}
 		return payload
@@ -262,10 +263,12 @@ func TestObservationWorkloadDiscoversForgeResultsWithoutModelTurns(t *testing.T)
 		t.Fatalf("handoff did not wake with the pending forge Notices: %#v", wake)
 	}
 	workload.ActionableWakes++
-	resolve := exec.Command(f.binary, "watch", "--json", "--receipt", wake.Delivery.DeliveryID, "--receipt-outcome", "accepted", "--receipt-token", wake.Delivery.OwnerToken)
-	resolve.Dir, resolve.Env = f.repo, f.leadEnv
-	if output, err := resolve.CombinedOutput(); err != nil {
-		t.Fatalf("accept receipt: %v\n%s", err, output)
+	for _, id := range wake.Delivery.NoticeIDs {
+		ack := exec.Command(f.binary, "ack", fmt.Sprint(id))
+		ack.Dir, ack.Env = f.repo, f.leadEnv
+		if output, err := ack.CombinedOutput(); err != nil {
+			t.Fatalf("ack Notice %d: %v\n%s", id, err, output)
+		}
 	}
 	if again := handoff("1000"); again.Delivery.DeliveryID != "" {
 		t.Fatalf("accepted batch woke again: %#v", again)
@@ -336,7 +339,7 @@ func TestObservationWorkloadCountersAreDeterministic(t *testing.T) {
 	if got := len(observationNotices(t, f, "pr_checks_failed")); got != 2 {
 		t.Fatalf("checks Notices = %d, want one per head (2)", got)
 	}
-	handoff := exec.Command(f.binary, "watch", "--json", "--quiet-routine", "--handoff", "--destination", "fake:deterministic", "--timeout", "5000")
+	handoff := exec.Command(f.binary, "watch", "--quiet-routine", "--handoff", "--destination", "fake:deterministic", "--timeout", "5000")
 	handoff.Dir, handoff.Env = f.repo, f.leadEnv
 	output, err := handoff.Output()
 	if err != nil {
@@ -344,7 +347,7 @@ func TestObservationWorkloadCountersAreDeterministic(t *testing.T) {
 	}
 	workload.HandoffArms++
 	var wake noticeHandoffPayload
-	if err := json.Unmarshal(output, &wake); err != nil {
+	if err := json.Unmarshal(decodeE2ECLIOutput(t, output), &wake); err != nil {
 		t.Fatal(err)
 	}
 	carried := map[int64]bool{}
