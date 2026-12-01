@@ -57,101 +57,10 @@ func signalReviewPolicyTaskAllowFailure(t *testing.T, f *prLifecycleFixture, tas
 	return code, string(output)
 }
 
-func TestSelectedReviewPolicyLocalMerge(t *testing.T) {
-	f := reviewIdentityFixture(t)
-	stopBackgroundWatch(t, f)
-	runPosse(t, f.binary, f.repo, f.env, "config", "set", "defaults.review", "quick")
-	runPosse(t, f.binary, f.repo, f.env, "config", "set", "review_loop.auto_start", "false")
-	runPosse(t, f.binary, f.repo, f.env, "config", "set", "autonomy.yolo", "true", "--project", "shop")
-	if code, out := startReviewIdentityTask(t, f, "Selected policy", "author", ""); code != 0 {
-		t.Fatalf("start: %d %s", code, out)
-	}
-	change := f.mustTask(t, "t1")
-	gitTest(t, f.env, change.WorktreePath, "commit", "--allow-empty", "-m", "candidate")
-	signalReviewPolicyTask(t, f, change)
-	before := gitTest(t, f.env, f.repo, "rev-parse", "main")
-	for _, args := range [][]string{{"merge", "t1"}, {"merge", "t1", "--execute"}} {
-		code, out := runReviewIdentityCLI(t, f, args...)
-		if code != 1 || !strings.Contains(out, "review_required") {
-			t.Fatalf("missing pass admitted: %d %s", code, out)
-		}
-	}
-	if code, out := startReviewIdentityTask(t, f, "Independent verdict", "reviewer", "t1"); code != 0 {
-		t.Fatalf("review: %d %s", code, out)
-	}
-	review := f.mustTask(t, "t2")
-	report := filepath.Join(f.root, "posse", "scratch", "shop", "t2", "report.md")
-	if err := os.WriteFile(report, []byte("No findings.\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	signalReviewPolicyTask(t, f, review, "--report", report, "--verdict", "pass")
-	if code, out := runReviewIdentityCLI(t, f, "merge", "t1"); code != 0 {
-		t.Fatalf("current pass refused: %d %s", code, out)
-	}
-	if err := os.WriteFile(filepath.Join(change.WorktreePath, "unreviewed-follow-up.txt"), []byte("new review scope\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	gitTest(t, f.env, change.WorktreePath, "add", "unreviewed-follow-up.txt")
-	gitTest(t, f.env, change.WorktreePath, "commit", "-m", "unreviewed follow-up")
-	code, out := runReviewIdentityCLI(t, f, "merge", "t1")
-	if code != 1 || !strings.Contains(out, "review_required") {
-		t.Fatalf("stale pass admitted: %d %s", code, out)
-	}
-	if got := gitTest(t, f.env, f.repo, "rev-parse", "main"); got != before {
-		t.Fatal("refused Merge changed main")
-	}
-	if code, out := startReviewIdentityTask(t, f, "Current verdict", "reviewer", "t1"); code != 0 {
-		t.Fatalf("second review: %d %s", code, out)
-	}
-	review = f.mustTask(t, "t3")
-	report = filepath.Join(f.home, "scratch", "shop", "t3", "report.md")
-	if err := os.WriteFile(report, []byte("Current candidate passes.\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	signalReviewPolicyTask(t, f, review, "--report", report, "--verdict", "pass")
-	// The new pass is current, but the Gate must run again for the changed branch.
-	code, out = runReviewIdentityCLI(t, f, "merge", "t1", "--execute")
-	if code != 1 || !strings.Contains(out, "branch_moved") {
-		t.Fatalf("missing re-gate: %d %s", code, out)
-	}
-	if code, out = runReviewIdentityCLI(t, f, "merge", "t1", "--execute"); code != 0 {
-		t.Fatalf("current pass merge: %d %s", code, out)
-	}
-	if got := strings.TrimSpace(gitTest(t, f.env, f.repo, "rev-parse", "main")); got != strings.TrimSpace(gitTest(t, f.env, f.repo, "rev-parse", "refs/heads/"+change.Branch)) {
-		t.Fatal("merge did not merge the reviewed candidate")
-	}
-}
-
-func TestQuickLocalMergeUsesExactHeadPassWithoutOrigin(t *testing.T) {
-	f := reviewIdentityFixture(t)
-	stopBackgroundWatch(t, f)
-	runPosse(t, f.binary, f.repo, f.env, "config", "set", "defaults.review", "quick")
-	runPosse(t, f.binary, f.repo, f.env, "config", "set", "autonomy.yolo", "true", "--project", "shop")
-	if code, output := startReviewIdentityTask(t, f, "Local without origin", "author", ""); code != 0 {
-		t.Fatalf("start Change: %d %s", code, output)
-	}
-	change := f.mustTask(t, "t1")
-	gitTest(t, f.env, change.WorktreePath, "commit", "--allow-empty", "-m", "candidate")
-	signalReviewPolicyTask(t, f, change)
-	if code, output := startReviewIdentityTask(t, f, "Pass local candidate", "reviewer", "t1"); code != 0 {
-		t.Fatalf("start Review: %d %s", code, output)
-	}
-	review := f.mustTask(t, "t2")
-	report := filepath.Join(f.home, "scratch", "shop", "t2", "report.md")
-	if err := os.WriteFile(report, []byte("Exact candidate passes.\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	signalReviewPolicyTask(t, f, review, "--report", report, "--verdict", "pass")
-	gitTest(t, f.env, change.WorktreePath, "remote", "remove", "origin")
-	if code, output := runReviewIdentityCLI(t, f, "merge", "t1"); code != 0 {
-		t.Fatalf("exact-head quick pass did not permit local merge without origin: %d %s", code, output)
-	}
-}
-
 func TestFrozen015LocalReviewPlanKeepsItsEvidenceRequirement(t *testing.T) {
 	f := reviewIdentityFixture(t)
 	stopBackgroundWatch(t, f)
-	runPosse(t, f.binary, f.repo, f.env, "config", "set", "defaults.review", "quick")
+	setFixtureDelivery(t, f.binary, f.repo, f.env, "local", "shop")
 	runPosse(t, f.binary, f.repo, f.env, "config", "set", "review_loop.auto_start", "false")
 	if code, out := startReviewIdentityTask(t, f, "Legacy local review", "author", ""); code != 0 {
 		t.Fatalf("start: %d %s", code, out)
@@ -196,44 +105,24 @@ func TestFrozen015LocalReviewPlanKeepsItsEvidenceRequirement(t *testing.T) {
 	}
 }
 
-func TestFullPipelineCanBeFrozenAndSubmitsPrivateCandidateWithoutPublishing(t *testing.T) {
+func TestGreenhouseDeliveryIsFrozenInAdmittedPlan(t *testing.T) {
 	f := reviewIdentityFixture(t)
 	stopBackgroundWatch(t, f)
-	runPosse(t, f.binary, f.repo, f.env, "config", "set", "defaults.merge_mode", "pr")
-	runPosse(t, f.binary, f.repo, f.env, "config", "set", "defaults.review", "full-pipeline")
-	if code, out := startReviewIdentityTask(t, f, "Frozen full pipeline", "author", ""); code != 0 {
-		t.Fatalf("start: %d %s", code, out)
+	setFixtureDelivery(t, f.binary, f.repo, f.env, "greenhouse", "shop")
+	if code, output := startReviewIdentityTask(t, f, "Greenhouse delivery", "author", ""); code != 0 {
+		t.Fatalf("start: %d %s", code, output)
 	}
 	change := f.mustTask(t, "t1")
 	plan, err := change.AdmittedPlan()
-	if err != nil || plan == nil || plan.Review != "full-pipeline" {
-		t.Fatalf("selected mode was not frozen: %#v %v", plan, err)
-	}
-	gitTest(t, f.env, change.WorktreePath, "commit", "--allow-empty", "-m", "candidate")
-	workerEnv := setEnv(f.env, "HERDR_PANE_ID", change.PaneID)
-	workerEnv = setEnv(workerEnv, "POSSE_WORKER_HOME", f.home)
-	code, out := runReleaseCLI(t, f.binary, change.WorktreePath, workerEnv, "publish", "Candidate summary")
-	if code != 0 || !strings.Contains(out, "candidate_head") || !strings.Contains(out, "validation required before publication") {
-		t.Fatalf("full-pipeline did not submit a private candidate without promoting it: %d %s", code, out)
-	}
-	stored := f.mustTask(t, "t1")
-	if stored.PRURL != "" {
-		t.Fatalf("unvalidated candidate opened a PR: %s", stored.PRURL)
-	}
-	command := exec.Command("git", "--git-dir", f.remote, "show-ref", "--verify", "--quiet", "refs/heads/"+change.Branch)
-	command.Env = f.env
-	if output, err := command.CombinedOutput(); err == nil {
-		t.Fatalf("private candidate submission pushed the Task branch: %s", output)
-	} else if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 1 {
-		t.Fatalf("could not verify the remote Task branch remained absent: %v %s", err, output)
+	if err != nil || plan == nil || plan.Delivery != "pr" || plan.Review != "full-pipeline" || plan.ReviewProvider != "greenhouse" {
+		t.Fatalf("Greenhouse review policy was not frozen: %#v %v", plan, err)
 	}
 }
 
 func TestFullPipelineValidatesPrivateCandidateBeforeBareOriginPublication(t *testing.T) {
 	f := reviewIdentityFixture(t)
 	stopBackgroundWatch(t, f)
-	runPosse(t, f.binary, f.repo, f.env, "config", "set", "defaults.merge_mode", "pr")
-	runPosse(t, f.binary, f.repo, f.env, "config", "set", "defaults.review", "full-pipeline")
+	setFixtureDelivery(t, f.binary, f.repo, f.env, "greenhouse", "shop")
 	runPosse(t, f.binary, f.repo, f.env, "config", "set", "full_pipeline.run_workflows", "true", "--project", "shop")
 	if code, output := startReviewIdentityTask(t, f, "Validate before publish", "author", ""); code != 0 {
 		t.Fatalf("start Change Task: code=%d %s", code, output)
@@ -509,28 +398,30 @@ func runReviewIdentityCLIWithResourceConflictRetry(t *testing.T, f *prLifecycleF
 	}
 }
 
-func TestSelectedReviewPolicyConfigNeedsUserConsent(t *testing.T) {
+func TestDeliveryConfigSet(t *testing.T) {
 	f := reviewIdentityFixture(t)
-	for _, key := range []string{"defaults.review", "repositories.api.review"} {
-		for _, args := range [][]string{{"config", "set", key, "quick", "--project", "shop"}, {"config", "unset", key, "--project", "shop"}} {
-			code, out := runReviewIdentityCLI(t, f, args...)
-			if code != 1 || !strings.Contains(out, "user_only") {
-				t.Fatalf("unapproved policy write: %d %s", code, out)
-			}
-		}
-		const quote = "  Use local independent review.  "
-		code, out := runReviewIdentityCLI(t, f, "config", "set", key, "quick", "--project", "shop", "--user-approved", quote)
-		if code != 0 {
-			t.Fatalf("consented policy: %d %s", code, out)
-		}
-		var recorded string
-		if err := f.db.QueryRowContext(context.Background(), "SELECT user_quote FROM config_approvals WHERE key=? ORDER BY id DESC LIMIT 1", key).Scan(&recorded); err != nil || recorded != quote {
-			t.Fatalf("consent lost: %q %v", recorded, err)
+	for _, key := range []string{"defaults.delivery", "repositories.api.delivery"} {
+		code, out := runReviewIdentityCLI(t, f, "config", "set", key, "greenhouse", "--project", "shop")
+		if code != 0 || !strings.Contains(out, "value: greenhouse") {
+			t.Fatalf("delivery config set: %d %s", code, out)
 		}
 	}
 }
 
-func TestSelectedReviewPolicyWorkspaceAdmission(t *testing.T) {
+func TestGreenhouseProjectDeliveryCannotBeDowngradedByBrief(t *testing.T) {
+	f := reviewIdentityFixture(t)
+	stopBackgroundWatch(t, f)
+	setFixtureDelivery(t, f.binary, f.repo, f.env, "greenhouse", "shop")
+	brief := filepath.Join(f.root, "lower-delivery.md")
+	if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: Lower delivery\ndone_when: checked\ndelivery: pr\n---\nKeep Greenhouse delivery.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, output := runReleaseCLI(t, f.binary, f.repo, f.leadEnv, "start", "--brief", brief, "--name", "lower-delivery", "--profile", "author"); code != 1 || !strings.Contains(output, "cannot loosen the Project delivery") {
+		t.Fatalf("Brief downgrade was not refused: %d %s", code, output)
+	}
+}
+
+func TestGreenhouseWorkspaceDeliveryCannotBeDowngradedByBrief(t *testing.T) {
 	f := reviewIdentityFixture(t)
 	root := filepath.Join(f.root, "policy-stack")
 	if err := os.Mkdir(root, 0700); err != nil {
@@ -549,9 +440,7 @@ func TestSelectedReviewPolicyWorkspaceAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	leadEnv := setEnv(f.env, "HERDR_PANE_ID", workspace.RootPane.PaneID)
-	for _, setting := range [][2]string{{"defaults.merge_mode", "local"}, {"defaults.review", "full-pipeline"}, {"repositories.api.review", "none"}} {
-		runPosse(t, f.binary, root, f.env, "config", "set", setting[0], setting[1], "--project", "policy-stack")
-	}
+	setFixtureDelivery(t, f.binary, root, f.env, "greenhouse", "policy-stack")
 	brief := filepath.Join(f.root, "member-policy.md")
 	writeBrief := func(fields string) {
 		t.Helper()
@@ -570,31 +459,19 @@ func TestSelectedReviewPolicyWorkspaceAdmission(t *testing.T) {
 		t.Fatalf("workspace Task: %#v %v", tasks, err)
 	}
 	plan, err := tasks[0].AdmittedPlan()
-	if err != nil || plan == nil || len(plan.Execution.Members) != 1 || plan.Execution.Members[0].Review != "none" || plan.Execution.Members[0].ReviewSource != "repositories.api.review" {
-		t.Fatalf("member override not admitted: %#v %v", plan, err)
+	if err != nil || plan == nil || len(plan.Execution.Members) != 1 || plan.ReviewProvider != "greenhouse" || plan.Execution.Members[0].Review != "full-pipeline" {
+		t.Fatalf("Project Greenhouse validation was downgraded: %#v %v", plan, err)
 	}
-	// A stricter live override does not rewrite the already admitted policy.
-	runPosse(t, f.binary, root, f.env, "config", "set", "repositories.api.review", "quick", "--project", "policy-stack")
-	writeBrief("review: none\n")
+	writeBrief("delivery: pr\n")
 	cmd := exec.Command(f.binary, "start", "--brief", brief, "--name", "lighter-member", "--profile", "author")
 	cmd.Dir, cmd.Env = root, leadEnv
-	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "scoped User choice") {
-		t.Fatalf("unapproved Member override: %v %s", err, out)
+	out, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "would lower member api from greenhouse") {
+		t.Fatalf("Brief downgrade was not refused: %v %s", err, out)
 	}
-	const quote = "  Use no independent review for this Member Task.  "
-	runPosse(t, f.binary, root, leadEnv, "start", "--brief", brief, "--name", "lighter-member", "--profile", "author", "--user-approved", quote)
 	tasks, err = f.db.Tasks(context.Background(), project.ID, true)
-	if err != nil || len(tasks) != 2 {
-		t.Fatalf("scoped workspace Task: %#v %v", tasks, err)
-	}
-	for _, task := range tasks {
-		plan, err := task.AdmittedPlan()
-		if err != nil || plan.Execution.Members[0].Review != "none" {
-			t.Fatalf("Member policy changed: %#v %v", plan, err)
-		}
-		if task.ShortName == "lighter-member" && (plan.UserChoice == nil || plan.UserChoice.Quote != quote || task.AutonomyMerge != "ask") {
-			t.Fatalf("Member consent lost or escalated: %#v", plan)
-		}
+	if err != nil || len(tasks) != 1 {
+		t.Fatalf("refused Brief created a workspace Task: %#v %v", tasks, err)
 	}
 }
 
