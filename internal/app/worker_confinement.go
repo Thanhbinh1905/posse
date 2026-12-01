@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -56,9 +57,9 @@ func (s *Service) workerLaunchEnvironment(home, sandbox, scratch, taskHome, kind
 	if !s.ConfineWorkers {
 		return env, nil
 	}
-	// Fake harnesses in E2E tests record evidence outside their Sandbox; only
-	// tests of confinement itself opt in.
-	if os.Getenv("POSSE_TEST_HERDR") == "1" && os.Getenv("POSSE_TEST_CONFINE") != "1" {
+	// Only a binary built by the E2E suite runs its fake harnesses unconfined,
+	// and only in auto mode; tests of confinement itself opt back in.
+	if e2eHarnessBuild && mode != "strict" && os.Getenv("POSSE_TEST_HERDR") == "1" && os.Getenv("POSSE_TEST_CONFINE") != "1" {
 		return env, nil
 	}
 	if planUsesPrivateCandidates(plan) {
@@ -351,16 +352,42 @@ func ensureWorkerLockFiles(home, taskHome string, projectID int64, gitRepositori
 	return nil
 }
 
-// ensureRegularFile refuses a symlink or non-regular file at path, creating an
-// empty file when create is set and the path is missing.
-func ensureRegularFile(path string, create bool) error {
-	flags := unix.O_RDONLY | unix.O_NOFOLLOW | unix.O_CLOEXEC
-	if create {
-		flags |= unix.O_CREAT
+// readRegularFile reads path only when it is a regular file. O_NONBLOCK keeps
+// a FIFO from blocking the open; follow allows a symlinked User config file.
+func readRegularFile(path string, follow bool) ([]byte, error) {
+	flags := unix.O_RDONLY | unix.O_NONBLOCK | unix.O_CLOEXEC
+	if !follow {
+		flags |= unix.O_NOFOLLOW
 	}
-	fd, err := unix.Open(path, flags, 0o600)
+	fd, err := unix.Open(path, flags, 0)
 	if err != nil {
-		return fmt.Errorf("must be a regular file, not a symlink: %w", err)
+		return nil, &fs.PathError{Op: "open", Path: path, Err: err}
+	}
+	file := os.NewFile(uintptr(fd), path)
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", path)
+	}
+	return io.ReadAll(file)
+}
+
+// ensureRegularFile refuses a symlink or non-regular file at path, creating an
+// empty file when create is set and the path is missing. The type is checked
+// through an O_PATH descriptor, so a FIFO cannot block the open.
+func ensureRegularFile(path string, create bool) error {
+	fd, err := unix.Open(path, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if errors.Is(err, unix.ENOENT) && create {
+		fd, err = unix.Open(path, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
+		if errors.Is(err, unix.EEXIST) {
+			fd, err = unix.Open(path, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		}
+	}
+	if err != nil {
+		return err
 	}
 	var stat unix.Stat_t
 	statErr := unix.Fstat(fd, &stat)
@@ -392,7 +419,7 @@ func buildHarnessConfig(layout harnessLayout, userDir, userHome, configDir, stat
 	var protectedPaths []string
 	for _, name := range layout.protected {
 		taken[name], taken[name+".lock"] = true, true
-		data, err := os.ReadFile(filepath.Join(userDir, name))
+		data, err := readRegularFile(filepath.Join(userDir, name), true)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
@@ -412,7 +439,7 @@ func buildHarnessConfig(layout harnessLayout, userDir, userHome, configDir, stat
 	for name, source := range layout.seeded {
 		target := filepath.Join(harnessState, name)
 		if _, err := os.Lstat(target); errors.Is(err, fs.ErrNotExist) {
-			data, err := os.ReadFile(source(userHome, userDir))
+			data, err := readRegularFile(source(userHome, userDir), true)
 			if err == nil {
 				err = replaceFile(target, data, 0o600)
 			}
@@ -586,7 +613,7 @@ func workerGitMetadataDirectories(repositories []workerGitRepository) ([]string,
 		if err != nil || !info.Mode().IsRegular() {
 			return nil, fmt.Errorf("worker worktree pointer %s is not a regular file", gitPointer)
 		}
-		pointer, err := os.ReadFile(gitPointer)
+		pointer, err := readRegularFile(gitPointer, false)
 		if err != nil {
 			return nil, err
 		}
@@ -602,7 +629,7 @@ func workerGitMetadataDirectories(repositories []workerGitRepository) ([]string,
 		if err != nil || pointerDir != gitDir {
 			return nil, fmt.Errorf("worker worktree pointer %s does not match its Git directory", gitPointer)
 		}
-		backPointer, err := os.ReadFile(filepath.Join(gitDir, "gitdir"))
+		backPointer, err := readRegularFile(filepath.Join(gitDir, "gitdir"), false)
 		if err != nil {
 			return nil, err
 		}

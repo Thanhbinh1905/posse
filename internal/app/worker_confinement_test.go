@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/thanhbinh1905/posse/internal/confine"
 	"github.com/thanhbinh1905/posse/internal/herdr"
@@ -454,4 +455,81 @@ func TestConfinedLockChild(t *testing.T) {
 		}
 		_ = file.Close()
 	}
+}
+
+func TestTestHerdrEnvironmentDoesNotSkipConfinement(t *testing.T) {
+	f := newConfinementFixture(t)
+	t.Setenv("POSSE_TEST_HERDR", "1")
+	t.Setenv("POSSE_TEST_CONFINE", "")
+	service := &Service{Herdr: herdr.New(), ConfineWorkers: true}
+	for _, mode := range []string{"auto", "strict"} {
+		env, err := service.workerLaunchEnvironment(f.home, f.sandbox, f.scratch, f.taskHome, "codex", mode, 1, &taskplan.Plan{}, nil)
+		if err != nil {
+			t.Fatalf("%s launch environment: %v", mode, err)
+		}
+		if env["CODEX_HOME"] == "" || !strings.Contains(env["PATH"], filepath.Join("harness-home", "bin")) {
+			t.Fatalf("%s mode with POSSE_TEST_HERDR=1 launched unconfined: %v", mode, env)
+		}
+	}
+}
+
+// refusesFIFOWithoutBlocking runs launch, which must refuse the FIFO at fifo
+// naming want, instead of blocking until a writer opens it.
+func refusesFIFOWithoutBlocking(t *testing.T, fifo, want string, launch func() error) {
+	t.Helper()
+	if err := unix.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	result := make(chan error, 1)
+	go func() { result <- launch() }()
+	select {
+	case err := <-result:
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("FIFO at %s = %v; want a refusal naming %s", fifo, err, want)
+		}
+	case <-time.After(2 * time.Second):
+		if writer, err := os.OpenFile(fifo, os.O_WRONLY, 0); err == nil {
+			_ = writer.Close()
+		}
+		t.Fatalf("Worker launch blocked opening the FIFO at %s instead of refusing it", fifo)
+	}
+}
+
+func TestWorkerConfinementRefusesFIFODatabaseFileWithoutBlocking(t *testing.T) {
+	f := newConfinementFixture(t)
+	refusesFIFOWithoutBlocking(t, filepath.Join(f.home, "posse.db-wal"), "posse.db-wal", func() error {
+		_, err := workerConfinementEnvironment(f.home, f.sandbox, f.scratch, f.taskHome, "codex", "auto", 1, nil)
+		return err
+	})
+}
+
+func TestWorkerConfinementRefusesFIFOUserCredentialWithoutBlocking(t *testing.T) {
+	f := newConfinementFixture(t)
+	userDir := filepath.Join(f.userHome, ".codex")
+	if err := os.MkdirAll(userDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	refusesFIFOWithoutBlocking(t, filepath.Join(userDir, "auth.json"), "auth.json", func() error {
+		_, err := workerConfinementEnvironment(f.home, f.sandbox, f.scratch, f.taskHome, "codex", "auto", 1, nil)
+		return err
+	})
+}
+
+func TestWorkerGitMetadataRefusesFIFOBackPointerWithoutBlocking(t *testing.T) {
+	root := t.TempDir()
+	repository := filepath.Join(root, "repository")
+	worktree := filepath.Join(root, "worktree")
+	runConfinementGit(t, root, "init", "--quiet", "--initial-branch=main", repository)
+	runConfinementGit(t, repository, "config", "user.name", "Worker Test")
+	runConfinementGit(t, repository, "config", "user.email", "worker@example.test")
+	runConfinementGit(t, repository, "commit", "--quiet", "--allow-empty", "-m", "initial")
+	runConfinementGit(t, repository, "worktree", "add", "--quiet", "-b", "posse/t1", worktree)
+	backPointer := filepath.Join(confinementGitOutput(t, worktree, "rev-parse", "--path-format=absolute", "--absolute-git-dir"), "gitdir")
+	if err := os.Remove(backPointer); err != nil {
+		t.Fatal(err)
+	}
+	refusesFIFOWithoutBlocking(t, backPointer, "gitdir", func() error {
+		_, err := workerGitMetadataDirectories([]workerGitRepository{{sandbox: worktree, root: repository}})
+		return err
+	})
 }
