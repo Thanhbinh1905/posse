@@ -25,7 +25,7 @@ func reviewIdentityFixture(t *testing.T) *prLifecycleFixture {
 	fixture := newPRLifecycleFixture(t)
 	t.Cleanup(func() { _ = fixture.db.Close() })
 	for _, setting := range [][2]string{
-		{"defaults.merge_mode", "local"},
+		{"defaults.delivery", "local"},
 		{"defaults.auto_teardown", "never"},
 		{"defaults.max_workers", "20"},
 		{"profiles.author.kind", "claude"},
