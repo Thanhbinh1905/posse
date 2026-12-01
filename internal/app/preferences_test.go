@@ -122,7 +122,7 @@ func TestPreferencesShowAndPathExposeEffectiveSources(t *testing.T) {
 	var output bytes.Buffer
 	cli := service.CLI()
 	cli.Out, cli.ErrOut = &output, &output
-	if code := cli.Run([]string{"preferences", "show", "--json"}); code != 0 {
+	if code := cli.Run([]string{"preferences", "show"}); code != 0 {
 		t.Fatalf("preferences show failed: %s", output.String())
 	}
 	text := output.String()
@@ -135,7 +135,7 @@ func TestPreferencesShowAndPathExposeEffectiveSources(t *testing.T) {
 	output.Reset()
 	cli = service.CLI()
 	cli.Out, cli.ErrOut = &output, &output
-	if code := cli.Run([]string{"preferences", "path", "worker", "--json"}); code != 0 {
+	if code := cli.Run([]string{"preferences", "path", "worker"}); code != 0 {
 		t.Fatalf("preferences path failed: %s", output.String())
 	}
 	for _, path := range []string{
@@ -369,13 +369,11 @@ func newPreferenceSetFixture(t *testing.T) preferenceSetFixture {
 
 func runPreferenceSetCLI(t *testing.T, service *Service, wantCode int, args ...string) string {
 	t.Helper()
-	var output bytes.Buffer
-	cli := service.CLI()
-	cli.Out, cli.ErrOut = &output, &output
-	if code := cli.Run(args); code != wantCode {
-		t.Fatalf("%v exit=%d want=%d:\n%s", args, code, wantCode, output.String())
+	code, output := runCLI(t, service, args...)
+	if code != wantCode {
+		t.Fatalf("%v exit=%d want=%d:\n%s", args, code, wantCode, output)
 	}
-	return output.String()
+	return output
 }
 
 func TestPreferencesSetWritesUserAndProjectLayersWithoutQuote(t *testing.T) {

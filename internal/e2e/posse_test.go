@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/thanhbinh1905/posse/internal/app"
+	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	posseRuntime "github.com/thanhbinh1905/posse/internal/runtime"
 	setupassets "github.com/thanhbinh1905/posse/internal/setup"
@@ -2102,14 +2104,67 @@ func taskAuthorGenerationEnv(env []string) []string {
 func runPosse(t *testing.T, binary, cwd string, env []string, args ...string) string {
 	t.Helper()
 	env = taskAuthorGenerationEnv(env)
-	command := exec.Command(binary, args...)
+	cli := app.New("", nil).CLI()
+	actualArgs, agentOnly, changed := normalizeE2ECLIArgs(cli.Root, args)
+	command := exec.Command(binary, actualArgs...)
 	command.Dir = cwd
 	command.Env = env
 	output, err := command.CombinedOutput()
 	if err != nil {
-		t.Fatalf("posse %s: %v\n%s", strings.Join(args, " "), err, output)
+		t.Fatalf("posse %s: %v\n%s", strings.Join(actualArgs, " "), err, output)
+	}
+	if agentOnly && changed {
+		return string(decodeE2ECLIOutput(t, output))
 	}
 	return string(output)
+}
+
+func normalizeE2ECLIArgs(root *axi.Command, args []string) ([]string, bool, bool) {
+	command := root
+	for _, arg := range args {
+		if strings.HasPrefix(arg, "-") {
+			continue
+		}
+		for _, child := range command.Subcommands {
+			if child.Name == arg {
+				command = child
+				break
+			}
+		}
+	}
+	if command.HumanOutput || command.MachineJSON {
+		return args, false, false
+	}
+	actualArgs := make([]string, 0, len(args))
+	changed := false
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--json" || strings.HasPrefix(args[i], "--format=") {
+			changed = true
+			continue
+		}
+		if args[i] == "--format" {
+			changed = true
+			i++
+			continue
+		}
+		actualArgs = append(actualArgs, args[i])
+	}
+	return actualArgs, true, changed
+}
+
+func decodeE2ECLIOutput(t *testing.T, output []byte) []byte {
+	t.Helper()
+	value, err := axi.DecodeCLIOutput(string(output))
+	if err != nil {
+		t.Fatalf("decode CLI output: %v: %s", err, output)
+	}
+	var encoded bytes.Buffer
+	encoder := json.NewEncoder(&encoded)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(value); err != nil {
+		t.Fatalf("encode decoded CLI output: %v", err)
+	}
+	return bytes.TrimSpace(encoded.Bytes())
 }
 
 func hasArgPair(args []string, key, value string) bool {

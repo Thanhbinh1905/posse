@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/thanhbinh1905/posse/internal/app"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
@@ -25,7 +26,7 @@ func TestNoticeReceiptsSurviveProjectMoveAndRebuild(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	first := deliverAndAcceptNotice(t, f)
+	first := deliverAndAckNotice(t, f)
 
 	movedRoot := filepath.Join(f.root, "moved-repo")
 	if err := os.Rename(f.repo, movedRoot); err != nil {
@@ -59,7 +60,7 @@ func TestNoticeReceiptRebuildRejectsReusedProjectID(t *testing.T) {
 	f := newAcknowledgedNoticeFixture(t)
 	ctx := context.Background()
 	oldProject := f.project
-	batch := deliverAndAcceptNotice(t, f)
+	batch := deliverAndAckNotice(t, f)
 	// Notice commands start the hidden Project Watch. Stop it before deleting
 	// the database and snapshot so it cannot recreate the old Project snapshot.
 	stopLiveWatchRuntime(t, f.root)
@@ -116,7 +117,7 @@ func TestAcceptedNoticeReceiptSurvivesColdRebuild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	code, output := f.cli(t, "ack", strconv.FormatInt(acknowledgedID, 10), "--json")
+	code, output := f.cli(t, "ack", strconv.FormatInt(acknowledgedID, 10))
 	if code != 0 {
 		t.Fatalf("acknowledge Notice before cold rebuild: %s", output)
 	}
@@ -124,7 +125,7 @@ func TestAcceptedNoticeReceiptSurvivesColdRebuild(t *testing.T) {
 	if err != nil || len(acknowledgedBefore) != 1 || acknowledgedBefore[0].AckedAt == 0 {
 		t.Fatalf("acknowledged Notice before cold rebuild = %+v, %v", acknowledgedBefore, err)
 	}
-	accepted := deliverAndAcceptNotice(t, f)
+	accepted := deliverAndAckNotice(t, f)
 	before, err := f.db.NoticesByIDs(ctx, f.project.ID, accepted.Delivery.NoticeIDs)
 	if err != nil || len(before) != 1 || before[0].DeliveredAt == 0 {
 		t.Fatalf("accepted Notice before cold rebuild = %+v, %v", before, err)
@@ -140,7 +141,7 @@ func TestAcceptedNoticeReceiptSurvivesColdRebuild(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	code, output = f.cliAsUser(t, "recover", "--rebuild", "--json")
+	code, output = f.cliAsUser(t, "recover", "--rebuild")
 	if code != 0 {
 		t.Fatalf("recover after database loss: %s", output)
 	}
@@ -169,12 +170,12 @@ func TestAcceptedNoticeReceiptSurvivesColdRebuild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	code, output = f.cli(t, "watch", "--json", "--handoff", "--destination", f.destination, "--timeout", "2000")
+	code, output = f.cli(t, "watch", "--handoff", "--destination", f.destination, "--timeout", "2000")
 	if code != 0 {
 		t.Fatalf("handoff after cold rebuild: %s", output)
 	}
 	var next noticeHandoffPayload
-	if err := json.Unmarshal(output, &next); err != nil {
+	if err := json.Unmarshal(decodeE2ECLIOutput(t, output), &next); err != nil {
 		t.Fatalf("decode post-rebuild handoff %s: %v", output, err)
 	}
 	if len(next.Notices) != 1 || next.Notices[0].ID != newerID || next.Delivery.DeliveryID == accepted.Delivery.DeliveryID {
@@ -184,9 +185,11 @@ func TestAcceptedNoticeReceiptSurvivesColdRebuild(t *testing.T) {
 
 func (f *acknowledgedNoticeFixture) cliAsUser(t *testing.T, args ...string) (int, []byte) {
 	t.Helper()
+	cli := app.New("", nil).CLI()
+	actualArgs, _, _ := normalizeE2ECLIArgs(cli.Root, args)
 	env := herdr.IsolatedTestEnvironment(f.root)
 	env = setEnv(env, "PATH", filepath.Dir(f.binary)+string(os.PathListSeparator)+os.Getenv("PATH"))
-	command := exec.Command(f.binary, args...)
+	command := exec.Command(f.binary, actualArgs...)
 	command.Dir, command.Env = f.repo, env
 	output, err := command.CombinedOutput()
 	if err == nil {
@@ -208,7 +211,7 @@ func TestNoticeReceiptRebuildAcceptsRenamedProjectSnapshotIdentity(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	batch := deliverAndAcceptNotice(t, f)
+	batch := deliverAndAckNotice(t, f)
 
 	oldTaskDir := filepath.Dir(f.db.TaskSnapshotPath(f.project.Name, 1))
 	newName := "market"
@@ -248,19 +251,21 @@ func TestNoticeReceiptRebuildAcceptsRenamedProjectSnapshotIdentity(t *testing.T)
 	}
 }
 
-func deliverAndAcceptNotice(t *testing.T, f *acknowledgedNoticeFixture) noticeHandoffPayload {
+func deliverAndAckNotice(t *testing.T, f *acknowledgedNoticeFixture) noticeHandoffPayload {
 	t.Helper()
-	code, output := f.cli(t, "watch", "--json", "--handoff", "--destination", f.destination, "--timeout", "2000")
+	code, output := f.cli(t, "watch", "--handoff", "--destination", f.destination, "--timeout", "2000")
 	if code != 0 {
 		t.Fatalf("print Notice handoff: %s", output)
 	}
 	var batch noticeHandoffPayload
-	if err := json.Unmarshal(output, &batch); err != nil {
+	if err := json.Unmarshal(decodeE2ECLIOutput(t, output), &batch); err != nil {
 		t.Fatalf("decode Notice handoff %s: %v", output, err)
 	}
-	code, output = f.cli(t, "watch", "--json", "--receipt", batch.Delivery.DeliveryID, "--receipt-outcome", "accepted", "--receipt-token", batch.Delivery.OwnerToken)
-	if code != 0 {
-		t.Fatalf("accept Notice handoff: %s", output)
+	for _, id := range batch.Delivery.NoticeIDs {
+		code, output = f.cli(t, "ack", strconv.FormatInt(id, 10))
+		if code != 0 {
+			t.Fatalf("acknowledge Notice %d: %s", id, output)
+		}
 	}
 	return batch
 }

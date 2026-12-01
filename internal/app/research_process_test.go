@@ -210,7 +210,7 @@ func TestCodexResearchCancelBudgetAndRunnerLoss(t *testing.T) {
 		t.Fatal(output)
 	}
 	t.Setenv("FAKE_CODEX_MODE", "sleep")
-	code, output := runCLI(t, f.service, "research", "start", "--harness", "codex", "--scope", f.repo, "--prompt", "long")
+	code, output := runCLI(t, f.service, "research", "start", "--harness", "codex", "--scope", f.repo, "--prompt", "long", "--key", "cancel-key")
 	if code != 0 {
 		t.Fatal(output)
 	}
@@ -227,7 +227,7 @@ func TestCodexResearchCancelBudgetAndRunnerLoss(t *testing.T) {
 	if code, output := runCLI(t, f.service, "research", "start", "--harness", "codex", "--scope", f.repo, "--prompt", "second"); code == 0 || !strings.Contains(output, "research_budget") {
 		t.Fatalf("budget: %d %s", code, output)
 	}
-	code, output = runCLI(t, f.service, "research", "cancel", research.AttemptID(running.ID))
+	code, output = runCLI(t, f.service, "research", "cancel", "--harness", "codex", "--key", "cancel-key")
 	if code != 0 || !strings.Contains(output, "cancelled") {
 		t.Fatalf("cancel: %d %s", code, output)
 	}
@@ -408,29 +408,25 @@ func TestPiResearchToolTracksOwnedAttempts(t *testing.T) {
 	fake := filepath.Join(root, "posse")
 	script := `#!/bin/sh
 printf '%s\n' "$*" >>"` + log + `"
-if [ "$1" = _adapter ]; then shift; fi
 case "$1 $2" in
 "research start")
-	case "$*" in
-	*call-3*) id=r9 ;;
-	*) id=r7 ;;
-	esac
-	printf '{"research":{"id":"%s","state":"registered"}}\n' "$id" ;;
-"research wait")
-	if [ "$FAKE_POSSE_WAIT" = hang ]; then
-		i=0
-		while [ ! -e "` + log + `.cancel-$3" ] && [ $i -lt 100 ]; do sleep 0.05; i=$((i + 1)); done
-		printf '{"research":{"id":"%s","state":"cancelled","note":"cancelled by posse research cancel"}}\n' "$3"
-	else
-		printf '{"research":{"id":"%s","state":"completed","result_text":"the store lives in internal/store","usage":"in=1 out=1"}}\n' "$3"
-	fi ;;
+  for arg do case "$arg" in --key=*) key=${arg#--key=} ;; esac; done
+  case "$key" in *call-3) id=r9 ;; *) id=r7 ;; esac
+  if [ "$FAKE_POSSE_WAIT" = hang ]; then
+    i=0
+    while [ ! -e "` + log + `.cancel-$key" ] && [ $i -lt 100 ]; do sleep 0.05; i=$((i + 1)); done
+    printf 'research: id: %s\nstate: cancelled\n' "$id"
+  else
+    printf 'research: id: %s\nstate: completed\nresult_text: the store lives in internal/store\n' "$id"
+  fi ;;
 "research cancel")
-	: >"` + log + `.cancel-$3"
-	printf '{"research":{"id":"%s","state":"cancelled"}}\n' "$3" ;;
-*)
-	printf '{}\n' ;;
+  for arg do case "$arg" in --key=*) key=${arg#--key=} ;; esac; done
+  : >"` + log + `.cancel-$key"
+  printf 'research: state: cancelled\n' ;;
+*) printf '{}\n' ;;
 esac
 `
+
 	if err := os.WriteFile(fake, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -454,13 +450,13 @@ esac
 	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &results); err != nil {
 		t.Fatalf("harness output %s: %v", output, err)
 	}
-	if results.Answer != "the store lives in internal/store" || results.Details["attempt"] != "r7" {
+	if !strings.Contains(results.Answer, "state: completed") || !strings.Contains(results.Answer, "result_text: the store lives in internal/store") || results.Details != nil {
 		t.Fatalf("answer %+v", results)
 	}
 	if !strings.Contains(results.MissingScope, "explicit scope") {
 		t.Fatalf("missing scope accepted: %+v", results)
 	}
-	if !strings.Contains(results.Aborted, "r9 cancelled") {
+	if !strings.Contains(results.Aborted, "state: cancelled") {
 		t.Fatalf("abort did not cancel the owned attempt: %+v", results)
 	}
 	calls, err := os.ReadFile(log)
@@ -469,9 +465,9 @@ esac
 	}
 	starts := 0
 	for _, line := range strings.Split(string(calls), "\n") {
-		if strings.HasPrefix(line, "_adapter research start") {
+		if strings.HasPrefix(line, "research start") {
 			starts++
-			for _, want := range []string{"--harness pi", "--scope=/repo", "--key=pi-tool:session-1:call-"} {
+			for _, want := range []string{"--harness pi", "--scope=/repo", "--key=pi-tool:session-1:call-", "--wait"} {
 				if !strings.Contains(line, want) {
 					t.Fatalf("start %q missing %q", line, want)
 				}
@@ -482,7 +478,7 @@ esac
 	if starts != 3 || strings.Count(string(calls), "--key=pi-tool:session-1:call-1") != 2 {
 		t.Fatalf("starts=%d calls:\n%s", starts, calls)
 	}
-	if strings.Count(string(calls), "_adapter research cancel r9") < 1 || strings.Contains(string(calls), "_adapter research cancel r7") {
+	if !strings.Contains(string(calls), "research cancel --harness pi --key=pi-tool:session-1:call-3") || strings.Contains(string(calls), "research cancel --harness pi --key=pi-tool:session-1:call-1") {
 		t.Fatalf("cancel did not bind to the owned attempt:\n%s", calls)
 	}
 }

@@ -82,7 +82,7 @@ func testQuotaNoticeReachesPi(t *testing.T, model string) {
 		t.Fatalf("old receipt changed: %+v %v", held, err)
 	}
 	delivered, err := db.NoticesByIDs(ctx, project.ID, []int64{notice.ID})
-	if err != nil || delivered[0].DeliveredAt == 0 {
+	if err != nil || delivered[0].AckedAt == 0 {
 		t.Fatalf("quota acceptance missing: %+v %v", delivered, err)
 	}
 }

@@ -140,7 +140,7 @@ func TestWorkerStatusReadsOnlyOwnAdmittedStateWithoutMaintenance(t *testing.T) {
 	cli := testService(f.home, nil).CLI()
 	output := &bytes.Buffer{}
 	cli.Out, cli.ErrOut = output, output
-	if code := cli.Run([]string{"status", "--json"}); code != 0 {
+	if code := cli.Run([]string{"status"}); code != 0 {
 		t.Fatalf("status triggered preparation: code=%d %s", code, output)
 	}
 	var view struct {
@@ -149,7 +149,7 @@ func TestWorkerStatusReadsOnlyOwnAdmittedStateWithoutMaintenance(t *testing.T) {
 		Plan      taskplan.Plan    `json:"plan"`
 		Findings  []map[string]any `json:"open_findings"`
 	}
-	if err := json.Unmarshal(output.Bytes(), &view); err != nil {
+	if err := json.Unmarshal(decodeCLIJSON(t, output.String()), &view); err != nil {
 		t.Fatal(err)
 	}
 	if view.Task != "t1" || view.Admission != "admitted" || view.Plan.Version != taskplan.Version || strings.Contains(output.String(), "private sibling") || strings.Contains(output.String(), "private-profile") {

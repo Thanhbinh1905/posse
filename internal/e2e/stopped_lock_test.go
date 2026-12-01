@@ -5,7 +5,6 @@ package e2e
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -87,7 +86,7 @@ func TestProjectCommandDoesNotWaitForeverForStoppedLockOwner(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 			defer cancel()
-			wakeArgs := []string{"--json"}
+			wakeArgs := []string{}
 			if kind == "sandbox" {
 				brief := filepath.Join(f.root, "contended-start.md")
 				contents := "---\ntype: change\ntitle: contended Sandbox start\ndone_when: the change is ready\n---\nCreate a Task after the Sandbox-state lock is available.\n"
@@ -108,8 +107,9 @@ func TestProjectCommandDoesNotWaitForeverForStoppedLockOwner(t *testing.T) {
 			if ctx.Err() != nil {
 				t.Fatalf("CLI wake waited indefinitely for stopped lock owner: %s", time.Since(started))
 			}
-			var failure axi.Error
-			if err == nil || json.Unmarshal(output, &failure) != nil || failure.Code != "store_busy" || !failure.Retryable {
+			decoded, decodeErr := axi.DecodeCLIOutput(string(output))
+			failure, _ := decoded.(map[string]any)
+			if err == nil || decodeErr != nil || failure["code"] != "store_busy" || failure["retryable"] != true {
 				t.Fatalf("stopped owner failure = %s, %v; want retryable store_busy", output, err)
 			}
 			if kind == "fetch" {

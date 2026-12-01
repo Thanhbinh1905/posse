@@ -28,7 +28,7 @@ func TestWatchProcessListingMatchesPaneAndPosseHome(t *testing.T) {
 }
 
 func TestWatchProcessListingRecognizesLeadWatchersRenamedBinariesAndDefaultHome(t *testing.T) {
-	listing := "21 /nix/store/posse/bin/posse watch --json --quiet-routine HERDR_PANE_ID=w1:p1 POSSE_HOME=/tmp/shop HOME=/tmp PWD=/tmp/shop\n" +
+	listing := "21 /nix/store/posse/bin/posse watch --quiet-routine HERDR_PANE_ID=w1:p1 POSSE_HOME=/tmp/shop HOME=/tmp PWD=/tmp/shop\n" +
 		"22 /usr/local/bin/posse watch --ack 9 HOME=/home/user POSSE_HOME=/home/user/.posse PWD=/repo\n" +
 		"23 /usr/local/bin/renamed-posse watch --poll-only POSSE_HOME=/tmp/shop HOME=/tmp\n" +
 		"24 /usr/local/bin/unrelated watch --poll-only POSSE_HOME=/tmp/shop HOME=/tmp\n"

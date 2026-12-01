@@ -48,12 +48,13 @@ func Usage(message string, help ...string) *Error {
 }
 
 type Command struct {
-	Name        string
-	Usage       string
-	Summary     string
-	Hidden      bool
-	HumanOutput bool
-	MachineJSON bool
+	Name                     string
+	Usage                    string
+	Summary                  string
+	Hidden                   bool
+	HumanOutput              bool
+	MachineJSON              bool
+	MachineJSONCompatibility bool
 	// ReplacedBy rejects removed input, including --help. An optional Handler
 	// may accept a narrowly scoped, persisted runtime protocol.
 	ReplacedBy  string
@@ -220,6 +221,7 @@ func (a *App) Run(args []string) int {
 	jsonOutput := false
 	format := ""
 	formatSet := false
+	missingFormat := false
 	filtered := make([]string, 0, len(args))
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -232,7 +234,8 @@ func (a *App) Run(args []string) int {
 			if arg == "--format" {
 				i++
 				if i >= len(args) {
-					return a.printError(&Context{Context: a.Context, Out: a.Out, ErrOut: a.ErrOut}, Usage("--format requires human, toon or json"))
+					missingFormat = true
+					continue
 				}
 				format = args[i]
 			} else {
@@ -241,12 +244,6 @@ func (a *App) Run(args []string) int {
 			continue
 		}
 		filtered = append(filtered, arg)
-	}
-	if formatSet && format != "human" && format != "toon" && format != "json" {
-		return a.printError(&Context{Context: a.Context, Out: a.Out, ErrOut: a.ErrOut}, Usage("--format must be human, toon or json"))
-	}
-	if jsonOutput && formatSet && format != "json" {
-		return a.printError(&Context{Context: a.Context, JSON: true, Out: a.Out, ErrOut: a.ErrOut}, Usage("--json cannot be combined with a non-json --format"))
 	}
 	if format == "json" {
 		jsonOutput = true
@@ -259,9 +256,19 @@ func (a *App) Run(args []string) int {
 		}
 	}
 	versionOnly := len(filtered) == 1 && filtered[0] == "--version"
-	if format == "human" && !versionOnly && commandForOutput != nil && !commandForOutput.HumanOutput {
+	compatibilityJSON := commandForOutput != nil && commandForOutput.MachineJSONCompatibility && jsonOutput
+	if !versionOnly && commandForOutput != nil && !commandForOutput.HumanOutput && !commandForOutput.MachineJSON && (jsonOutput || formatSet) && !compatibilityJSON {
 		ctx := &Context{Context: a.Context, Out: a.Out, ErrOut: a.ErrOut}
-		return a.printError(ctx, Usage("agent-only commands emit TOON by default; human output is not supported"))
+		return a.printError(ctx, Usage("agent-only commands emit TOON by default; --json and --format are not supported"))
+	}
+	if missingFormat {
+		return a.printError(&Context{Context: a.Context, Out: a.Out, ErrOut: a.ErrOut}, Usage("--format requires human, toon or json"))
+	}
+	if formatSet && format != "human" && format != "toon" && format != "json" {
+		return a.printError(&Context{Context: a.Context, Out: a.Out, ErrOut: a.ErrOut}, Usage("--format must be human, toon or json"))
+	}
+	if jsonOutput && formatSet && format != "json" {
+		return a.printError(&Context{Context: a.Context, Out: a.Out, ErrOut: a.ErrOut}, Usage("--json cannot be combined with a non-json --format"))
 	}
 	human := commandForOutput != nil && commandForOutput.HumanOutput && (format == "human" || format == "" && isTTY(a.Out))
 	width := 80
@@ -371,10 +378,18 @@ func (a *App) printHelp(command *Command, path []string) {
 		}
 	}
 	if command == a.Root {
-		fmt.Fprintf(a.Out, "\nflags: --json, --format human|toon|json, --help, --version\n")
+		if command.HumanOutput {
+			fmt.Fprintf(a.Out, "\nflags: --json, --format human|toon|json, --help, --version\n")
+		} else {
+			fmt.Fprintf(a.Out, "\nflags: --help, --version\n")
+		}
 		return
 	}
-	fmt.Fprintf(a.Out, "\nflags: --json, --format human|toon|json, --help\n")
+	if command.HumanOutput {
+		fmt.Fprintf(a.Out, "\nflags: --json, --format human|toon|json, --help\n")
+	} else {
+		fmt.Fprintf(a.Out, "\nflags: --help\n")
+	}
 }
 
 func (a *App) printError(ctx *Context, err error) int {
