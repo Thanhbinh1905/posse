@@ -21,7 +21,7 @@ func TestGreenhouseQuotaFailureRetriesSameHeadWithoutWorkerAction(t *testing.T) 
 	if err := os.MkdirAll(filepath.Dir(projectConfig), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(projectConfig, []byte("review_provider = \"greenhouse\"\nreview_parallel = \"greenhouse\"\n[defaults]\nreview = \"full-pipeline\"\nmerge_mode = \"local\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(projectConfig, []byte("review_parallel = \"greenhouse\"\n[defaults]\ndelivery = \"greenhouse\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	c := newGreenhouseContract(t, f)
@@ -131,7 +131,7 @@ func TestGreenhouseSameHeadReviewerOverflowStopsAfterHistoricalLoop(t *testing.T
 	if err := os.MkdirAll(filepath.Dir(projectConfig), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(projectConfig, []byte("review_provider = \"greenhouse\"\n[defaults]\nreview = \"full-pipeline\"\nmerge_mode = \"local\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(projectConfig, []byte("[defaults]\ndelivery = \"greenhouse\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	c := newGreenhouseContract(t, f)
