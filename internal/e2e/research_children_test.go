@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/app"
+	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/research"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
@@ -41,8 +42,19 @@ func runResearchCLI(t *testing.T, f *prLifecycleFixture, env []string, args ...s
 }
 
 func TestResidentPiResearchAdapterRemainsCompatibleAfterUpdate(t *testing.T) {
-	f := newPRLifecycleFixtureWithLead(t, true)
+	f := newPRLifecycleFixtureWithLead(t, false)
 	defer f.db.Close()
+	stopLiveWatchRuntime(t, f.root)
+	client := herdr.NewWithEnv("herdr", f.env)
+	if _, err := client.Run(context.Background(), "pane", "release-agent", f.project.LeadPaneID, "--source", "posse.fake", "--agent", "claude"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Run(context.Background(), "pane", "report-agent", f.project.LeadPaneID, "--source", "posse.fake", "--agent", "pi", "--state", "working"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Run(context.Background(), "pane", "report-agent-session", f.project.LeadPaneID, "--source", "posse.fake", "--agent", "pi", "--agent-session-id", "retained-research-session", "--session-start-source", "startup"); err != nil {
+		t.Fatal(err)
+	}
 	if err := f.db.SetProjectLeadAgent(context.Background(), f.project.ID, store.LeadAgent{Kind: "pi", Session: "retained-research-session"}); err != nil {
 		t.Fatal(err)
 	}
