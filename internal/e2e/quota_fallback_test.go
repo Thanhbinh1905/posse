@@ -406,7 +406,7 @@ func newQuotaFixture(t *testing.T, settings [][2]string) *quotaFixture {
 	if _, err := client.Run(context.Background(), "integration", "install", "pi"); err != nil {
 		t.Fatalf("install Pi integration in isolated Herdr: %v", err)
 	}
-	for _, setting := range append([][2]string{{"defaults.merge_mode", "local"}, {"defaults.auto_teardown", "never"}}, settings...) {
+	for _, setting := range append([][2]string{{"defaults.delivery", "local"}, {"defaults.auto_teardown", "never"}}, settings...) {
 		runPosse(t, base.binary, base.repo, base.env, "config", "set", setting[0], setting[1])
 	}
 	for kind, screen := range quotaScreens {
