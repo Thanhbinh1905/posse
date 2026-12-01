@@ -80,7 +80,7 @@ func piLeadNativeResume(t *testing.T, globalCopy bool) {
 		t.Fatal(err)
 	}
 	home := filepath.Join(root, "posse")
-	config := "[lead]\nkind = \"pi\"\n\n[lead.profiles]\npi = \"lead\"\n\n[profiles.lead]\nkind = \"pi\"\nmodel = \"test\"\nargs = [\"--provider\", \"local\"]\n\n[defaults]\nmerge_mode = \"local\"\n"
+	config := "[lead]\nkind = \"pi\"\n\n[lead.profiles]\npi = \"lead\"\n\n[profiles.lead]\nkind = \"pi\"\nmodel = \"test\"\nargs = [\"--provider\", \"local\"]\n\n[defaults]\ndelivery = \"local\"\n"
 	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(config), 0o600); err != nil {
 		t.Fatal(err)
 	}
