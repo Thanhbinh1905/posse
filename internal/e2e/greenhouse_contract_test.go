@@ -107,11 +107,7 @@ func TestGreenhouseFullPipelineMergeOnlyTaskRecordsEmptyDiffVerdict(t *testing.T
 		t.Fatal(err)
 	}
 	projectDir := filepath.Join(f.home, "projects", project.Name)
-	if err := os.WriteFile(filepath.Join(projectDir, "config.toml"), []byte(`review_provider = "greenhouse"
-[defaults]
-review = "full-pipeline"
-merge_mode = "local"
-`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(projectDir, "config.toml"), []byte("[defaults]\ndelivery = \"greenhouse\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	c.change = f.start(t, "t1", "Merge-only Greenhouse Task", "merge-only-greenhouse")
@@ -190,7 +186,7 @@ func TestGreenhouseFullPipelinePrepublicationReviewRunsFromWatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	projectDir := filepath.Join(f.home, "projects", project.Name)
-	if err := os.WriteFile(filepath.Join(projectDir, "config.toml"), []byte("review_provider = \"greenhouse\"\n[defaults]\nreview = \"full-pipeline\"\nmerge_mode = \"local\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(projectDir, "config.toml"), []byte("[defaults]\ndelivery = \"greenhouse\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	c.change = f.start(t, "t1", "Greenhouse prepublication change", "greenhouse-prepubl")
@@ -254,11 +250,7 @@ func TestGreenhouseWatchDoesNotReviewPublishedHeadAgain(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(f.root, "bin", "gh"), forge, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(f.home, "projects", "shop", "config.toml"), []byte(`review_provider = "greenhouse"
-[defaults]
-review = "full-pipeline"
-merge_mode = "pr"
-`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(f.home, "projects", "shop", "config.toml"), []byte("[defaults]\ndelivery = \"greenhouse\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	c.env = setEnv(c.env, "POSSE_TEST_REMOTE", remote)
@@ -430,7 +422,7 @@ func TestGreenhousePrepublicationReconcilesMultipleDoneTasks(t *testing.T) {
 		t.Fatal(err)
 	}
 	projectDir := filepath.Join(f.home, "projects", project.Name)
-	if err := os.WriteFile(filepath.Join(projectDir, "config.toml"), []byte("review_provider = \"greenhouse\"\n[defaults]\nreview = \"full-pipeline\"\nmerge_mode = \"local\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(projectDir, "config.toml"), []byte("[defaults]\ndelivery = \"greenhouse\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	c.change = f.start(t, "t1", "First Greenhouse prepublication change", "first-greenhouse-prepubl")
@@ -557,7 +549,7 @@ func TestGreenhousePrepublicationFindingsQueueReviewFix(t *testing.T) {
 		t.Fatal(err)
 	}
 	projectDir := filepath.Join(f.home, "projects", project.Name)
-	if err := os.WriteFile(filepath.Join(projectDir, "config.toml"), []byte("review_provider = \"greenhouse\"\n[defaults]\nreview = \"full-pipeline\"\nmerge_mode = \"local\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(projectDir, "config.toml"), []byte("[defaults]\ndelivery = \"greenhouse\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	c.change = f.start(t, "t1", "Greenhouse findings change", "greenhouse-findings")
@@ -907,10 +899,7 @@ func testGreenhouseRecoverInterruptedReview(t *testing.T, isolated, amended bool
 	if isolated {
 		c, _ = newIsolatedGreenhouseContract(t, c)
 	}
-	config := "review_provider = \"greenhouse\"\n[defaults]\nreview = \"full-pipeline\"\n"
-	if amended {
-		config += "merge_mode = \"pr\"\n"
-	}
+	config := "[defaults]\ndelivery = \"greenhouse\"\n"
 	if err := os.WriteFile(filepath.Join(f.home, "projects", "shop", "config.toml"), []byte(config), 0o600); err != nil {
 		t.Fatal(err)
 	}
