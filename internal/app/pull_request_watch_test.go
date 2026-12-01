@@ -1770,6 +1770,84 @@ func TestPRMergeAutoTeardownRetriesAfterHerdrReturns(t *testing.T) {
 	}
 }
 
+func TestPRMergeAutoTeardownWaitsOutStoreContention(t *testing.T) {
+	fixture := newPRMergeFixture(t, "pr", store.StateDone)
+	configText := "[defaults]\nmerge_mode = \"pr\"\nmerge_method = \"squash\"\nauto_teardown = \"merged\"\n"
+	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte(configText), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, output, errOutput := fixture.run("merge", "t1"); code != 0 {
+		t.Fatalf("open PR exit=%d output=%s error=%s", code, output, errOutput)
+	}
+	cfg, err := config.Load(fixture.home, fixture.project.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture.setGraphQLState(t, "MERGED", "SUCCESS", "APPROVED", "MERGEABLE", fixture.headSHA, fixture.headSHA)
+	availableHerdr := fixture.service.Herdr
+	fixture.service.Herdr = nil
+	if err := fixture.service.pollProjectPullRequests(context.Background(), fixture.db, fixture.project, cfg, true); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := store.OpenLockFile(sandboxStateLockPath(fixture.db.Path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	fixture.service.Herdr = availableHerdr
+	removeFixtureTaskPane(fixture)
+	adapter := &lockAfterIntentAdapter{Fake: availableHerdr.(*herdr.Fake), db: fixture.db, taskID: fixture.task.ID, lock: lock}
+	fixture.service.Herdr = adapter
+	if err := fixture.service.autoTeardownMergedTasks(context.Background(), fixture.db, fixture.project, cfg); err != nil {
+		t.Fatalf("contended auto teardown: %v", err)
+	}
+	if !adapter.locked {
+		t.Fatal("teardown recorded no intent, so it never met the contention")
+	}
+	notices, err := fixture.db.Notices(context.Background(), fixture.project.ID, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, notice := range notices {
+		if notice.Kind == "teardown_incomplete" {
+			t.Fatalf("store contention surfaced to the Lead: %s", notice.Summary)
+		}
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_UN); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.service.autoTeardownMergedTasks(context.Background(), fixture.db, fixture.project, cfg); err != nil {
+		t.Fatalf("auto teardown after contention cleared: %v", err)
+	}
+	task, err := fixture.db.Task(context.Background(), fixture.project.ID, "t1")
+	if err != nil || task.State != store.StateTornDown {
+		t.Fatalf("merged Task was not torn down once contention cleared: %#v, %v", task, err)
+	}
+}
+
+// lockAfterIntentAdapter takes the Sandbox state lock on the first Herdr
+// snapshot after the teardown intent is recorded, so the contention hits a
+// teardown step rather than the intent claim.
+type lockAfterIntentAdapter struct {
+	*herdr.Fake
+	db     *store.DB
+	taskID int64
+	lock   *os.File
+	locked bool
+}
+
+func (adapter *lockAfterIntentAdapter) Snapshot(ctx context.Context) (herdr.Snapshot, error) {
+	if !adapter.locked {
+		if intent, err := adapter.db.IntentByTask(ctx, adapter.taskID); err == nil && intent.Command == "teardown" {
+			adapter.locked = true
+			if err := syscall.Flock(int(adapter.lock.Fd()), syscall.LOCK_EX); err != nil {
+				return herdr.Snapshot{}, err
+			}
+		}
+	}
+	return adapter.Fake.Snapshot(ctx)
+}
+
 func TestPRWatchContinuesAfterExecutorPaneAndMountAreAbsent(t *testing.T) {
 	fixture := newPRMergeFixture(t, "pr", store.StateDone)
 	defer fixture.db.Close()
