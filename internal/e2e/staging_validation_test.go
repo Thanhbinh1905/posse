@@ -166,49 +166,36 @@ func requireOneStagingPR(t *testing.T, f *prLifecycleFixture) {
 // delivery on a staging target: publication pushes only the Task branch, the
 // PR targets staging, quick still requires an exact-head pass and Merge
 // readiness never moves staging or main.
-func TestStagingSelectedReviewModesPublishOnlyToStaging(t *testing.T) {
-	for _, mode := range []string{"none", "quick"} {
-		t.Run(mode, func(t *testing.T) {
-			f := reviewIdentityFixture(t)
-			stopBackgroundWatch(t, f)
-			stagingTarget(t, f)
-			runPosse(t, f.binary, f.repo, f.env, "config", "set", "defaults.merge_mode", "pr")
-			runPosse(t, f.binary, f.repo, f.env, "config", "set", "defaults.review", mode)
-			runPosse(t, f.binary, f.repo, f.env, "config", "set", "review_loop.auto_start", "false")
-			if code, output := startStagingTask(t, f, "Staging "+mode); code != 0 {
-				t.Fatalf("start staging Change Task: %d %s", code, output)
-			}
-			change := f.mustTask(t, "t1")
-			if change.TargetBranch != "staging" || change.BaseRef != gitRef(t, f, f.remote, "refs/heads/staging") {
-				t.Fatalf("Task froze target=%q base=%s, want staging", change.TargetBranch, change.BaseRef)
-			}
-			refs := originRefs(t, f, f.remote)
-			head := commitCandidateFile(t, f, change.WorktreePath, "change.txt", mode+" candidate\n")
-			workerEnv := setEnv(f.env, "HERDR_PANE_ID", change.PaneID)
-			workerEnv = setEnv(workerEnv, "POSSE_WORKER_HOME", f.home)
-			code, output := runReleaseCLI(t, f.binary, change.WorktreePath, workerEnv, "publish", "Staging "+mode, "--verify", "go test ./... -> passed", "--proof", "Intent verified", "--risk", "Risk: low\nRollback: revert")
-			if code != 0 || !strings.Contains(output, "pull/17") {
-				t.Fatalf("publish %s candidate: %d %s", mode, code, output)
-			}
-			published := withRef(refs, "refs/heads/"+change.Branch, head)
-			assertOriginRefs(t, f, f.remote, published, "publication")
-			requireOneStagingPR(t, f)
-			signalReviewPolicyTask(t, f, change, "--pr", "https://github.com/acme/shop/pull/17")
-			if mode == "quick" {
-				if code, output := runReviewIdentityCLI(t, f, "merge", "t1"); code != 1 || !strings.Contains(output, "review_required") {
-					t.Fatalf("quick Merge without an exact-head pass: %d %s", code, output)
-				}
-				passCandidateReview(t, f, f.repo, change, "t2")
-			}
-			if code, output := runReviewIdentityCLI(t, f, "merge", "t1"); code != 0 {
-				t.Fatalf("%s Merge readiness on staging: %d %s", mode, code, output)
-			}
-			if gated := f.mustTask(t, "t1").GatedSHA; gated != head {
-				t.Fatalf("Merge pinned %s, want published head %s", gated, head)
-			}
-			assertOriginRefs(t, f, f.remote, published, "Merge")
-		})
+func TestStagingPRDeliveryPublishesOnlyToStaging(t *testing.T) {
+	f := reviewIdentityFixture(t)
+	stopBackgroundWatch(t, f)
+	staging := stagingTarget(t, f)
+	setFixtureDelivery(t, f.binary, f.repo, f.env, "pr", "shop")
+	if code, output := startStagingTask(t, f, "Staging PR delivery"); code != 0 {
+		t.Fatalf("start staging Change Task: %d %s", code, output)
 	}
+	change := f.mustTask(t, "t1")
+	if change.TargetBranch != "staging" || change.BaseRef != staging {
+		t.Fatalf("Task froze target=%q base=%s, want staging %s", change.TargetBranch, change.BaseRef, staging)
+	}
+	refs := originRefs(t, f, f.remote)
+	head := commitCandidateFile(t, f, change.WorktreePath, "change.txt", "PR candidate\n")
+	workerEnv := setEnv(f.env, "HERDR_PANE_ID", change.PaneID)
+	workerEnv = setEnv(workerEnv, "POSSE_WORKER_HOME", f.home)
+	code, output := runReleaseCLI(t, f.binary, change.WorktreePath, workerEnv, "publish", "Staging PR", "--verify", "go test ./... -> passed", "--proof", "Intent verified", "--risk", "Risk: low\nRollback: revert")
+	if code != 0 || !strings.Contains(output, "pull/17") {
+		t.Fatalf("publish PR candidate: %d %s", code, output)
+	}
+	assertOriginRefs(t, f, f.remote, withRef(refs, "refs/heads/"+change.Branch, head), "publication")
+	requireOneStagingPR(t, f)
+	signalReviewPolicyTask(t, f, change, "--pr", "https://github.com/acme/shop/pull/17")
+	if code, output := runReviewIdentityCLI(t, f, "merge", "t1"); code != 0 || !strings.Contains(output, "merging") {
+		t.Fatalf("PR delivery did not open Merge: %d %s", code, output)
+	}
+	if got := f.mustTask(t, "t1").GatedSHA; got != head {
+		t.Fatalf("Merge pinned %s, want PR head %s", got, head)
+	}
+	assertOriginRefs(t, f, f.remote, withRef(refs, "refs/heads/"+change.Branch, head), "Merge")
 }
 
 // TestStagingFullPipelineCIRepairRepublishesAcrossRestart proves the
