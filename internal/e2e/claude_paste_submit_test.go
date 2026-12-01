@@ -35,7 +35,8 @@ func TestClaudePastePlaceholderInstructionIsSubmitted(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(fixture.root, "bin", "claude"), append([]byte("#!"+python+"\n"), source...), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	runPosse(t, fixture.binary, fixture.repo, fixture.env, "config", "set", "ci_loop.max_fix_rounds", "2")
+	setFixtureDelivery(t, fixture.binary, fixture.repo, fixture.env, "pr", "shop")
+	runPosse(t, fixture.binary, fixture.repo, fixture.env, "config", "set", "ci_loop.max_fix_rounds", "2", "--project", "shop")
 	brief := filepath.Join(fixture.root, "change.md")
 	if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: Paste placeholder change\ndone_when: committed change exists\n---\nCreate a committed change.\n"), 0o600); err != nil {
 		t.Fatal(err)

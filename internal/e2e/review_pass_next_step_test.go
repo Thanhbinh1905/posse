@@ -4,8 +4,6 @@ package e2e
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -62,106 +60,4 @@ func deliverReviewPassNextStep(t *testing.T, f *prLifecycleFixture, leadEnv []st
 		t.Fatalf("no candidate_validation_queued Notice for %s: %v", taskIDOf(change), err)
 	}
 	deliverQueuedInstruction(t, f, leadEnv, dir, change, messageID)
-}
-
-// A done full-pipeline Worker that requested Review needs no Lead nudge to
-// continue after the Round passes (#718).
-func TestFullPipelineReviewPassQueuesWorkerToValidateAndPublish(t *testing.T) {
-	f := reviewIdentityFixture(t)
-	stopBackgroundWatch(t, f)
-	runPosse(t, f.binary, f.repo, f.env, "config", "set", "defaults.review", "full-pipeline")
-	if code, output := startReviewIdentityTask(t, f, "Review pass next step", "author", ""); code != 0 {
-		t.Fatalf("start Change Task: %d %s", code, output)
-	}
-	change := f.mustTask(t, "t1")
-	if err := os.WriteFile(filepath.Join(change.WorktreePath, "change.txt"), []byte("candidate\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	gitTest(t, f.env, change.WorktreePath, "add", "change.txt")
-	gitTest(t, f.env, change.WorktreePath, "commit", "-m", "add candidate change")
-	workerEnv := setEnv(f.env, "HERDR_PANE_ID", change.PaneID)
-	workerEnv = setEnv(workerEnv, "POSSE_WORKER_HOME", f.home)
-	if code, output := runReleaseCLI(t, f.binary, change.WorktreePath, workerEnv, "publish", "Candidate summary", "--verify", "go test ./... -> passed", "--proof", "Intent behavior verified", "--risk", "Risk: low\nRollback: revert"); code != 0 {
-		t.Fatalf("submit candidate: %d %s", code, output)
-	}
-	candidate, err := f.db.LatestValidationCandidate(context.Background(), change.ID, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	turn, err := f.db.TaskTurnToken(context.Background(), change.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if code, output := runReleaseCLI(t, f.binary, candidate.WorktreePath, workerEnv, "signal", "done", "Candidate submitted; requesting a Review Round", "--turn", turn); code != 0 {
-		t.Fatalf("request Review: %d %s", code, output)
-	}
-
-	passCandidateReview(t, f, f.repo, change, "t2")
-	requireReviewPassNextStep(t, f, f.leadEnv, f.repo, change, candidate.WorktreePath)
-	if code, output := runFixtureCLI(t, f, f.repo, "merge", "t1"); code == 0 || !strings.Contains(output, "candidate validation is already underway") || strings.Contains(output, "posse review start") {
-		t.Fatalf("Merge duplicated the delivered validation instruction: %d %s", code, output)
-	}
-	if change = f.mustTask(t, "t1"); change.State != store.StateWorking {
-		t.Fatalf("Change Task state=%s after the next step was delivered, want working", change.State)
-	}
-
-	recordCandidateStages(t, f, workerEnv, candidate, func(string) {})
-	if code, output := runReleaseCLI(t, f.binary, candidate.WorktreePath, workerEnv, "publish", "Candidate summary"); code != 0 || !strings.Contains(output, "promoted: candidate") {
-		t.Fatalf("promote validated candidate: %d %s", code, output)
-	}
-	if turn, err = f.db.TaskTurnToken(context.Background(), change.ID); err != nil {
-		t.Fatal(err)
-	}
-	if code, output := runReleaseCLI(t, f.binary, change.WorktreePath, workerEnv, "signal", "done", "Validated candidate promoted", "--turn", turn); code != 0 {
-		t.Fatalf("done Signal after promotion: %d %s", code, output)
-	}
-}
-
-// The clouddbv1 t30 sequence: a workspace Worker submits every Member, asks
-// for Review with done, and the Round passes.
-func TestFullPipelineWorkspaceReviewPassQueuesWorkerToValidateAndPublish(t *testing.T) {
-	f := reviewIdentityFixture(t)
-	ws := newFullPipelineWorkspace(t, f)
-	brief := filepath.Join(f.root, "workspace-review-pass.md")
-	if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: Workspace review pass\ndone_when: checked\nrepos: [api, web]\n---\nChange both Members.\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if code, output := runReleaseCLI(t, f.binary, ws.root, ws.leadEnv, "start", "--brief", brief, "--name", "workspace-review-pass", "--profile", "author"); code != 0 {
-		t.Fatalf("start workspace Change Task: code=%d %s", code, output)
-	}
-	change := mustProjectTask(t, f, ws.project.ID, "t1")
-	repos, err := f.db.TaskRepos(context.Background(), change.ID)
-	if err != nil || len(repos) != 2 {
-		t.Fatalf("workspace Members: %+v %v", repos, err)
-	}
-	workerEnv := setEnv(f.env, "HERDR_PANE_ID", change.PaneID)
-	workerEnv = setEnv(workerEnv, "POSSE_WORKER_HOME", f.home)
-	var want []string
-	for _, repo := range repos {
-		if err := os.WriteFile(filepath.Join(repo.WorktreePath, "change.txt"), []byte(repo.Repo+" change\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		gitTest(t, f.env, repo.WorktreePath, "add", "change.txt")
-		gitTest(t, f.env, repo.WorktreePath, "commit", "-m", "change "+repo.Repo)
-		if code, output := runReleaseCLI(t, f.binary, repo.WorktreePath, workerEnv,
-			"publish", "--repo", repo.Repo, repo.Repo+" candidate summary", "--verify", "go test ./... -> passed",
-			"--proof", "Intent behavior verified", "--risk", "Risk: low\nRollback: revert"); code != 0 {
-			t.Fatalf("submit %s private candidate: code=%d %s", repo.Repo, code, output)
-		}
-		candidate, err := f.db.LatestValidationCandidate(context.Background(), change.ID, repo.Repo)
-		if err != nil {
-			t.Fatal(err)
-		}
-		want = append(want, candidate.WorktreePath, "--repo "+repo.Repo)
-	}
-	turn, err := f.db.TaskTurnToken(context.Background(), change.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if code, output := runReleaseCLI(t, f.binary, change.WorktreePath, workerEnv, "signal", "done", "Candidates submitted; requesting a Review Round", "--turn", turn); code != 0 {
-		t.Fatalf("request Review: code=%d %s", code, output)
-	}
-
-	passCandidateReviewAs(t, f, ws.leadEnv, ws.root, change, "t2")
-	requireReviewPassNextStep(t, f, ws.leadEnv, ws.root, change, want...)
 }

@@ -97,23 +97,6 @@ func requireRefusal(t *testing.T, f *prLifecycleFixture, code string, args ...st
 	}
 }
 
-func passReview(t *testing.T, f *prLifecycleFixture, change store.Task, title string) {
-	t.Helper()
-	if code, out := startReviewIdentityTask(t, f, title, "reviewer", taskIDOf(change)); code != 0 {
-		t.Fatalf("review: %d %s", code, out)
-	}
-	tasks, err := f.db.Tasks(context.Background(), f.project.ID, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	review := tasks[len(tasks)-1]
-	report := filepath.Join(f.home, "scratch", "shop", taskIDOf(review), "report.md")
-	if err := os.WriteFile(report, []byte("No findings.\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	signalReviewPolicyTask(t, f, review, "--report", report, "--verdict", "pass")
-}
-
 func TestPRMergeBindsHeadObservationAndChecks(t *testing.T) {
 	f := reviewEvidenceFixture(t)
 	change := publishCandidate(t, f, "PR lifecycle change", "author", 17)
