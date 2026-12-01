@@ -450,8 +450,12 @@ func TestConfinedLockChild(t *testing.T) {
 			t.Errorf("open %s: %v", path, err)
 			continue
 		}
-		if err := unix.Flock(int(file.Fd()), unix.LOCK_EX); err != nil {
-			t.Errorf("lock %s: %v", path, err)
+		flags, err := unix.FcntlInt(file.Fd(), unix.F_GETFL, 0)
+		if err != nil || flags&unix.O_ACCMODE != unix.O_RDONLY {
+			t.Errorf("confined lock file %s access mode = %#x, %v; want read-only", path, flags&unix.O_ACCMODE, err)
+		}
+		if err := unix.Flock(int(file.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+			t.Errorf("exclusive lock %s: %v", path, err)
 		}
 		_ = file.Close()
 	}
