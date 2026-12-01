@@ -12,16 +12,20 @@ export const PosseLead = async ({ client, directory }) => {
   let session;
   let idle = false;
   let pending;
+  let successor;
   let watcher;
   let timer;
   let stopped = false;
   let sending = false;
   let prompting = false;
+  let failures = 0;
+  let blocked = false;
+  let failureNotified = false;
   let backoff = 1_000;
   const children = new Map();
 
   const schedule = (delay) => {
-    if (stopped) return;
+    if (stopped || blocked) return;
     clearTimeout(timer);
     timer = setTimeout(watch, delay);
     timer.unref?.();
@@ -45,20 +49,45 @@ export const PosseLead = async ({ client, directory }) => {
     return current;
   };
 
+  const notifyFailure = () => {
+    if (failureNotified) return;
+    failureNotified = true;
+    void client.tui.showToast({
+      body: { title: "Posse Notice delivery paused", message: "Notice delivery failed five times. Repair delivery and start a new session to retry.", variant: "error" },
+      query: { directory },
+    }).catch((error) => console.error("Posse OpenCode Notice: could not notify delivery failure", error));
+  };
+
   const retry = () => {
+    if (stopped || blocked) return;
+    failures++;
+    if (failures >= 5) {
+      blocked = true;
+      clearTimeout(timer);
+      notifyFailure();
+      return;
+    }
     schedule(backoff);
     backoff = Math.min(backoff * 2, maxBackoff);
+  };
+
+  const resetHealth = () => {
+    failures = 0;
+    blocked = false;
+    failureNotified = false;
+    backoff = 1_000;
   };
 
   const hasNoticeBatch = (output) =>
     /^notices\[[1-9]\d*\](?:\{|:)/m.test(output) && /^delivery:/m.test(output);
 
   const watch = () => {
-    if (stopped || watcher || !session) return;
-    if (pending) {
-      if (idle && !sending) flush();
+    if (stopped || blocked || watcher || !session) return;
+    if (pending && !sending && !prompting) {
+      if (idle) flush();
       return;
     }
+    if (successor) return;
     if (!prompting && (!idle || sending)) return;
     let current;
     try {
@@ -81,34 +110,40 @@ export const PosseLead = async ({ client, directory }) => {
         retry();
         return;
       }
-      pending = output;
+      if (pending) successor = output;
+      else pending = output;
       flush();
     });
   };
 
   const flush = () => {
-    if (!pending || !session || !idle || sending || stopped) return;
+    if (!pending || !session || !idle || sending || stopped || blocked) return;
     const output = pending;
-    pending = undefined;
     sending = true;
     prompting = true;
     idle = false;
+    let delivered = false;
     void client.session.prompt({
       path: { id: session }, query: { directory },
       body: { parts: [{ type: "text", text: output }] },
     }).then((response) => {
       if (response?.error) throw new Error(String(response.error));
+      failures = 0;
       backoff = 1_000;
+      if (pending === output) {
+        pending = successor;
+        successor = undefined;
+      }
+      delivered = true;
     }).catch((error) => {
       if (stopped) return;
       console.error("Posse OpenCode Notice: session delivery failed", error);
-      pending = output;
       idle = true;
       retry();
     }).finally(() => {
       sending = false;
       prompting = false;
-      if (!stopped && idle && !pending) {
+      if (!stopped && idle && delivered) {
         flush();
         schedule(0);
       }
@@ -127,11 +162,13 @@ export const PosseLead = async ({ client, directory }) => {
       const id = event.properties?.sessionID;
       if (!id) return;
       if (event.type === "session.idle") {
+        if (session && session !== id) resetHealth();
         session = id;
         idle = true;
         flush();
         schedule(0);
       } else if (event.type === "session.status" && event.properties.status?.type === "busy") {
+        if (session && session !== id) resetHealth();
         session = id;
         idle = false;
         schedule(0);
@@ -144,6 +181,7 @@ export const PosseLead = async ({ client, directory }) => {
       for (const [child] of owned) child.kill();
       await Promise.all(owned.map(([, state]) => state.closed));
       pending = undefined;
+      successor = undefined;
       watcher = undefined;
     },
   };

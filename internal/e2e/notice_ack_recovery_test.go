@@ -398,6 +398,22 @@ func TestOpenCodeQueuesNoticeBatchDuringBusyTurn(t *testing.T) {
 	}
 }
 
+func TestOpenCodeRetriesAreBoundedAndKeepFailedBatchAheadOfSuccessor(t *testing.T) {
+	f := newAcknowledgedNoticeFixture(t)
+	leadFile := filepath.Join(f.root, "lead.md")
+	if err := os.WriteFile(leadFile, []byte("Fixture Lead"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := setEnv(f.env, "NOTICE_RETRY_SOURCE", moduleRoot(t))
+	env = setEnv(env, "NOTICE_RETRY_LEAD_FILE", leadFile)
+	command := exec.Command("node", filepath.Join(moduleRoot(t), "internal/e2e/testdata/opencode_notice_retry_contract.mjs"))
+	command.Dir, command.Env = f.repo, env
+	output, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatalf("OpenCode retry contract: %v\n%s", err, output)
+	}
+}
+
 func TestOpenCodeStatusOnlyWatchDoesNotPrompt(t *testing.T) {
 	f := newAcknowledgedNoticeFixture(t)
 	leadFile := filepath.Join(f.root, "lead.md")
