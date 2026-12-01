@@ -2538,7 +2538,7 @@ esac
 
 	home := filepath.Join(root, "posse")
 	// Lifecycle tests exercise explicit Lead instructions; CI auto-fixes have fake-forge coverage elsewhere.
-	configText := "[lead]\nkind = \"claude\"\n\n[defaults]\nmerge_mode = \"pr\"\nauto_teardown = \"finished\"\npr_poll = \"1ms\"\n\n[ci_loop]\nmax_fix_rounds = 0\nrerun_cancelled = 0\n\n[profiles.deep]\nkind = \"claude\"\n\n[dispatch.default]\nuse = \"deep\"\n"
+	configText := "[lead]\nkind = \"claude\"\n\n[defaults]\ndelivery = \"pr\"\nauto_teardown = \"finished\"\npr_poll = \"1ms\"\n\n[ci_loop]\nmax_fix_rounds = 0\nrerun_cancelled = 0\n\n[profiles.deep]\nkind = \"claude\"\n\n[dispatch.default]\nuse = \"deep\"\n"
 	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(configText), 0o600); err != nil {
 		t.Fatal(err)
 	}
