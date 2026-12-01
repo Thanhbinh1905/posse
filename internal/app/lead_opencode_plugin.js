@@ -52,9 +52,10 @@ export const PosseLead = async ({ client, directory }) => {
   const notifyFailure = () => {
     if (failureNotified) return;
     failureNotified = true;
-    void client.tui.showToast({
-      body: { title: "Posse Notice delivery paused", message: "Notice delivery failed five times. Repair delivery and start a new session to retry.", variant: "error" },
-      query: { directory },
+    const message = '[posse | Posse -> Lead project | delivery-error]\nbody: "Notice delivery paused after bounded retries. Run `posse` to inspect open Notices. Repair delivery, then use /posse-notices retry. Held receipts remain unresolved."';
+    void client.session.prompt({
+      path: { id: session }, query: { directory },
+      body: { parts: [{ type: "text", text: message }] },
     }).catch((error) => console.error("Posse OpenCode Notice: could not notify delivery failure", error));
   };
 
