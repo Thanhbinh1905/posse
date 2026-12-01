@@ -20,7 +20,7 @@ func TestTimedOutWatcherGitReadDoesNotLockWorktreeOrFailWatch(t *testing.T) {
 	defer f.db.Close()
 	stopBackgroundWatch(t, f)
 
-	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte("[defaults]\nmerge_mode = \"pr\"\nauto_teardown = \"never\"\npr_poll = \"1ms\"\nstall_after = \"30m\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte("[defaults]\ndelivery = \"pr\"\nauto_teardown = \"never\"\npr_poll = \"1ms\"\nstall_after = \"30m\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	brief := filepath.Join(f.root, "watcher-worker.md")
