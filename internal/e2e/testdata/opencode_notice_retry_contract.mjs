@@ -15,8 +15,11 @@ async function loadPlugin(mode) {
   const watches = [];
   const prompts = [];
   const children = [];
+  const promptTargets = [];
   let plugin;
   let rejectFirst;
+  let rejectStalePrompt;
+  let stalePromptCalls = 0;
   const context = vm.createContext({
     spawn(_command, args) {
       const child = new EventEmitter();
@@ -59,9 +62,18 @@ async function loadPlugin(mode) {
   vm.runInContext(source, context);
   const client = {
     session: {
-      prompt: ({ body }) => {
+      prompt: ({ path, body }) => {
         const text = body.parts[0].text;
         prompts.push(text);
+        promptTargets.push(path.id);
+        if (mode === "stale-session" && text.includes("stale-batch")) {
+          stalePromptCalls++;
+          if (stalePromptCalls === 1) return new Promise((_resolve, reject) => { rejectStalePrompt = () => reject(new Error("old-session prompt rejected")); });
+          return Promise.resolve({ data: {} }).then(async (result) => {
+            await plugin.event({ event: { type: "session.idle", properties: { sessionID: "replacement-session" } } });
+            return result;
+          });
+        }
         if (text.includes("delivery-error")) return Promise.resolve({ data: {} });
         if (mode === "prompt-bounded") return Promise.reject(new Error("prompt rejected"));
         if (prompts.length === 1) return new Promise((_resolve, reject) => { rejectFirst = reject; });
@@ -74,7 +86,7 @@ async function loadPlugin(mode) {
   };
   plugin = await context.start({ client, directory: process.cwd() });
   await plugin.event({ event: { type: "session.idle", properties: { sessionID: "test-session" } } });
-  return { plugin, watches, prompts, children };
+  return { plugin, watches, prompts, promptTargets, children, rejectStalePrompt: () => rejectStalePrompt?.() };
 }
 
 const bounded = await loadPlugin("bounded");
@@ -109,17 +121,25 @@ if (successor.prompts.length !== 3 || successor.prompts[0] !== successor.prompts
 const stale = await loadPlugin("stale-session");
 const staleWatchDeadline = Date.now() + 500;
 while (stale.watches.length < 1 && Date.now() < staleWatchDeadline) await new Promise((resolve) => setTimeout(resolve, 5));
-await stale.plugin.event({ event: { type: "session.idle", properties: { sessionID: "replacement-session" } } });
 const oldWatch = stale.children[0];
+await stale.plugin.event({ event: { type: "session.idle", properties: { sessionID: "replacement-session" } } });
 oldWatch.stdout.emit("data", Buffer.from("project: shop\nnotices[1]{id}:\n  99\ndelivery:\n  delivery_id: stale-batch\n"));
 oldWatch.stdout.end();
 oldWatch.emit("close", 0);
-const replacementWatchDeadline = Date.now() + 100;
+const stalePromptDeadline = Date.now() + 100;
+while (stale.prompts.length < 1 && Date.now() < stalePromptDeadline) await new Promise((resolve) => setTimeout(resolve, 5));
+await new Promise((resolve) => setTimeout(resolve, 20));
+if (stale.prompts.length !== 1 || stale.promptTargets[0] !== "test-session" || stale.watches.length !== 1) throw new Error(`replacement session overtook an in-flight old-session batch: targets=${stale.promptTargets} watches=${stale.watches.length}`);
+stale.rejectStalePrompt();
+const staleRetryDeadline = Date.now() + 2_000;
+while (stale.prompts.length < 2 && Date.now() < staleRetryDeadline) await new Promise((resolve) => setTimeout(resolve, 5));
+if (stale.prompts.length !== 2 || stale.promptTargets.some((target) => target !== "test-session") || stale.watches.length !== 2 || !stale.watches[1].includes("opencode:replacement-session")) throw new Error(`old-session receipt was not preserved for retry before replacement delivery: targets=${stale.promptTargets} watches=${stale.watches.length}`);
+const replacementWatchDeadline = Date.now() + 500;
 while (stale.watches.length < 2 && Date.now() < replacementWatchDeadline) await new Promise((resolve) => setTimeout(resolve, 5));
 await new Promise((resolve) => setTimeout(resolve, 20));
 const staleWatchCount = stale.watches.length;
 const disposingStalePlugin = stale.plugin.dispose();
 stale.children[1]?.emit("close", 0);
 await disposingStalePlugin;
-if (staleWatchCount !== 2 || !stale.watches[1].includes("opencode:replacement-session") || stale.prompts.some((text) => text.includes("stale-batch"))) throw new Error(`stale Watch result crossed session generations: watches=${staleWatchCount} prompts=${stale.prompts}`);
+if (staleWatchCount !== 2 || !stale.watches[1].includes("opencode:replacement-session") || stale.promptTargets.some((target) => target !== "test-session") || stale.prompts.length !== 2 || stale.prompts[0] !== stale.prompts[1]) throw new Error(`old-session AXI batch was not preserved through retry before replacement delivery: watches=${staleWatchCount} targets=${stale.promptTargets}`);
 process.stdout.write(JSON.stringify({ boundedAttempts: bounded.watches.length, promptAttempts: promptBounded.prompts.length, deliveryErrors: [bounded.prompts.length, promptBounded.prompts.length - 5], staleWatchCount, promptBatches: successor.prompts.map((text) => text.match(/delivery_id: batch-\d+/)?.[0]) }) + "\n");

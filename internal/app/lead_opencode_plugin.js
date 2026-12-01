@@ -11,9 +11,11 @@ export const PosseLead = async ({ client, directory }) => {
   const instructions = await readFile(leadFile, "utf8");
   let session;
   let sessionGeneration = 0;
-  let idle = false;
+  const idleSessions = new Set();
   let pending;
+  let pendingSession;
   let successor;
+  let successorSession;
   let watcher;
   let timer;
   let stopped = false;
@@ -84,13 +86,6 @@ export const PosseLead = async ({ client, directory }) => {
     if (!session || session === id) return;
     sessionGeneration++;
     resetHealth();
-    pending = undefined;
-    successor = undefined;
-    sending = false;
-    prompting = false;
-    const previousWatcher = watcher;
-    watcher = undefined;
-    previousWatcher?.kill();
   };
 
   const hasNoticeBatch = (output) =>
@@ -98,12 +93,16 @@ export const PosseLead = async ({ client, directory }) => {
 
   const watch = () => {
     if (stopped || blocked || watcher || !session) return;
+    if (pending && pendingSession !== session) {
+      if (!sending && !prompting && idleSessions.has(pendingSession)) flush();
+      return;
+    }
     if (pending && !sending && !prompting) {
-      if (idle) flush();
+      if (idleSessions.has(pendingSession)) flush();
       return;
     }
     if (successor) return;
-    if (!prompting && (!idle || sending)) return;
+    if (!prompting && (!idleSessions.has(session) || sending)) return;
     const generation = sessionGeneration;
     const watchingSession = session;
     let current;
@@ -124,59 +123,59 @@ export const PosseLead = async ({ client, directory }) => {
       const wasCurrent = watcher === current;
       if (wasCurrent) watcher = undefined;
       if (stopped) return;
-      if (generation !== sessionGeneration || watchingSession !== session) {
-        if (wasCurrent) schedule(0);
+      const stale = generation !== sessionGeneration || watchingSession !== session;
+      if (hasNoticeBatch(output)) {
+        if (pending) {
+          successor = output;
+          successorSession = watchingSession;
+        } else {
+          pending = output;
+          pendingSession = watchingSession;
+        }
+        if (!stale || idleSessions.has(watchingSession)) flush();
         return;
       }
-      if (code !== 0) {
+      if (code !== 0 && !stale) {
         retry();
         return;
       }
-      if (!hasNoticeBatch(output)) {
-        schedule(backoff);
-        backoff = Math.min(backoff * 2, maxBackoff);
-        return;
-      }
-      if (pending) successor = output;
-      else pending = output;
-      flush();
+      schedule(backoff);
+      backoff = Math.min(backoff * 2, maxBackoff);
     });
   };
 
   const flush = () => {
-    if (!pending || !session || !idle || sending || stopped || blocked) return;
+    if (!pending || !pendingSession || !idleSessions.has(pendingSession) || sending || stopped || blocked) return;
     const generation = sessionGeneration;
+    const targetSession = pendingSession;
     const output = pending;
     sending = true;
     prompting = true;
-    idle = false;
+    idleSessions.delete(targetSession);
     let delivered = false;
     void client.session.prompt({
-      path: { id: session }, query: { directory },
+      path: { id: targetSession }, query: { directory },
       body: { parts: [{ type: "text", text: output }] },
     }).then((response) => {
-      if (generation !== sessionGeneration) return;
       if (response?.error) throw new Error(String(response.error));
-      failures = 0;
-      backoff = 1_000;
-      if (pending === output) {
+      idleSessions.add(targetSession);
+      if (pending === output && pendingSession === targetSession) {
         pending = successor;
+        pendingSession = successorSession;
         successor = undefined;
+        successorSession = undefined;
       }
+      resetHealth();
       delivered = true;
     }).catch((error) => {
-      if (stopped || generation !== sessionGeneration) return;
+      if (stopped) return;
       console.error("Posse OpenCode Notice: session delivery failed", error);
-      idle = true;
+      idleSessions.add(targetSession);
       retry();
     }).finally(() => {
-      if (generation !== sessionGeneration) {
-        if (!stopped) schedule(0);
-        return;
-      }
       sending = false;
       prompting = false;
-      if (!stopped && idle && delivered) {
+      if (!stopped && idleSessions.has(session) && delivered) {
         flush();
         schedule(0);
       }
@@ -195,15 +194,20 @@ export const PosseLead = async ({ client, directory }) => {
       const id = event.properties?.sessionID;
       if (!id) return;
       if (event.type === "session.idle") {
+        idleSessions.add(id);
+        if (id !== session && (id === pendingSession || id === successorSession)) {
+          flush();
+          return;
+        }
         replaceSession(id);
         session = id;
-        idle = true;
         flush();
         schedule(0);
       } else if (event.type === "session.status" && event.properties.status?.type === "busy") {
+        idleSessions.delete(id);
+        if (id !== session && (id === pendingSession || id === successorSession)) return;
         replaceSession(id);
         session = id;
-        idle = false;
         schedule(0);
       }
     },
@@ -214,7 +218,9 @@ export const PosseLead = async ({ client, directory }) => {
       for (const [child] of owned) child.kill();
       await Promise.all(owned.map(([, state]) => state.closed));
       pending = undefined;
+      pendingSession = undefined;
       successor = undefined;
+      successorSession = undefined;
       watcher = undefined;
     },
   };
