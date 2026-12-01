@@ -5,7 +5,7 @@ package confine
 // RequiredABI is the oldest Landlock ABI that handles REFER and TRUNCATE.
 const RequiredABI = 3
 
-// MarkerEnv is set to 1 in the environment of a confined process.
+// MarkerEnv holds Policy.Home in the environment of a confined process.
 const MarkerEnv = "POSSE_LANDLOCK_CONFINE"
 
 // Policy lists the only paths a confined process may change. Everything else
@@ -21,4 +21,6 @@ type Policy struct {
 	Files []string `json:"files"`
 	// Devices are character devices that may be opened for writing.
 	Devices []string `json:"devices,omitempty"`
+	// Home is the Posse home whose files, other than Files, stay read-only.
+	Home string `json:"home"`
 }

@@ -549,16 +549,33 @@ func TestWorkerOwnTaskReadsFromHarnessAndNestedCommands(t *testing.T) {
 }
 
 func TestWorkerHarnessNestedChildCannotWriteOutsideSandbox(t *testing.T) {
+	testConfinedWorkerCommands(t, false)
+}
+
+func TestConfinedWorkspaceWorkerRunsPosseCommands(t *testing.T) {
+	testConfinedWorkerCommands(t, true)
+}
+
+func testConfinedWorkerCommands(t *testing.T, workspace bool) {
 	if _, err := confine.ABI(); err != nil {
 		t.Skip(err)
 	}
-	fixture := newWorkerTabsFixture(t)
+	options := workerTabsOptions{}
+	if workspace {
+		options = workerTabsOptions{emptyFolder: true, prepareFolder: func(folder string, env []string) {
+			initRepository(t, filepath.Join(folder, "app"), filepath.Join(filepath.Dir(folder), "origin.git"), env)
+		}}
+	}
+	fixture := newWorkerTabsFixtureWithOptions(t, options)
 	outside := filepath.Join(filepath.Dir(fixture.root), "worker-confinement-escape")
 	if err := os.Remove(outside); err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Remove(outside) })
 	repo := filepath.Join(fixture.root, "repo")
+	if workspace {
+		repo = filepath.Join(repo, "app")
+	}
 	scratch := filepath.Join(fixture.home, "scratch", "shop", "t1")
 	seed := filepath.Join(fixture.root, "origin.git")
 	remote := filepath.Join(scratch, "origin.git")
@@ -606,8 +623,19 @@ func TestWorkerHarnessNestedChildCannotWriteOutsideSandbox(t *testing.T) {
 	fixture.env = setEnv(fixture.env, "POSSE_HEAVY_LOCK_DIR", filepath.Join(fixture.root, "heavy"))
 	fixture.leadEnv = setEnv(fixture.leadEnv, "POSSE_HEAVY_LOCK_DIR", filepath.Join(fixture.root, "heavy"))
 	fixture.leadEnv = setEnv(fixture.leadEnv, "POSSE_TEST_CONFINE", "1")
-	task := fixture.start(t, "t1", "Confine nested writes", "confine-nested-writes")
-	if task.MergeMode != "pr" {
+	var task store.Task
+	if workspace {
+		brief := filepath.Join(fixture.root, "confine-workspace.md")
+		if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: Confine workspace writes\nrepos: [app]\ndone_when: the test tears it down\n---\nWait.\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "start", "--brief", brief, "--name", "confine-workspace")
+		fixture.waitState(t, "t1", store.StateWorking)
+		task = fixture.task(t, "t1")
+	} else {
+		task = fixture.start(t, "t1", "Confine nested writes", "confine-nested-writes")
+	}
+	if !workspace && task.MergeMode != "pr" {
 		t.Fatalf("confinement publish fixture merge mode = %q", task.MergeMode)
 	}
 	if !waitForCondition(20*time.Second, func() bool {
@@ -634,7 +662,7 @@ func TestWorkerHarnessNestedChildCannotWriteOutsideSandbox(t *testing.T) {
 	if !waitForCondition(20*time.Second, func() bool {
 		_, resultErr := os.Stat(result)
 		commands, commandsErr := os.ReadFile(commandsPath)
-		return resultErr == nil && commandsErr == nil && strings.Contains(string(commands), "signal ")
+		return resultErr == nil && commandsErr == nil && strings.Contains(string(commands), "brief turn ")
 	}) {
 		t.Fatal("Worker did not record confinement and Posse command evidence")
 	}
@@ -647,7 +675,7 @@ func TestWorkerHarnessNestedChildCannotWriteOutsideSandbox(t *testing.T) {
 			t.Fatalf("confinement result does not show %q denied: %s", want, output)
 		}
 	}
-	if !strings.Contains(string(output), "commit ok") || strings.Contains(string(output), "unexpectedly succeeded") {
+	if !strings.Contains(string(output), "commit ok") || strings.Contains(string(output), "commit warned") || strings.Contains(string(output), "unexpectedly succeeded") {
 		t.Fatalf("confinement result = %s", output)
 	}
 	if got, err := os.ReadFile(filepath.Join(fixture.root, "outside-victim")); err != nil || string(got) != "original" {
@@ -660,15 +688,18 @@ func TestWorkerHarnessNestedChildCannotWriteOutsideSandbox(t *testing.T) {
 	if info, err := os.Lstat(filepath.Join(privateCodexHome, "auth.json")); err != nil || !info.Mode().IsRegular() {
 		t.Fatalf("private Codex credential = %v, %v; want a regular file", info, err)
 	}
-	if marker, err := os.ReadFile(filepath.Join(filepath.Dir(result), "confinement-marker")); err != nil || strings.TrimSpace(string(marker)) != "1" {
-		t.Fatalf("Worker confinement marker = %q, %v; want 1 after the wrapper applies Landlock", marker, err)
+	if marker, err := os.ReadFile(filepath.Join(filepath.Dir(result), "confinement-marker")); err != nil || strings.TrimSpace(string(marker)) != mustEvalSymlinks(t, fixture.home) {
+		t.Fatalf("Worker confinement marker = %q, %v; want the Posse home after the wrapper applies Landlock", marker, err)
 	}
 	commands, err := os.ReadFile(commandsPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(commands) != "show ok\nbrief ok\nheavy ok\npublish ok\nsignal ok\n" {
+	if string(commands) != "show ok\nbrief ok\nheavy ok\nskill-use ok\nskill-hook ok\nheredoc ok\npublish ok\nsignal ok\nbrief turn ok\n" {
 		t.Fatalf("Worker Posse commands under confinement = %s", commands)
+	}
+	if posseOutput, err := os.ReadFile(filepath.Join(filepath.Dir(result), "posse-output")); err != nil || strings.Contains(strings.ToLower(string(posseOutput)), "permission denied") {
+		t.Fatalf("Worker Posse command output = %s, %v; want no denied write", posseOutput, err)
 	}
 	if _, err := os.Stat(outside); !os.IsNotExist(err) {
 		t.Fatalf("nested child wrote outside the Sandbox: %v", err)
@@ -683,6 +714,10 @@ func TestWorkerHarnessNestedChildCannotWriteOutsideSandbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	skillUses, err := db.TaskSkillUses(context.Background(), task.ID)
+	if err != nil || skillUses["posse-tdd"] != 1 || skillUses["posse-deslop"] != 1 {
+		t.Fatalf("confined Worker skill uses = %v, %v; want posse-tdd and posse-deslop recorded once", skillUses, err)
+	}
 	stale, err := db.StaleSnapshotCount(context.Background(), task.ProjectID)
 	if err != nil || stale != 0 {
 		t.Fatalf("stale snapshot count after Watch = %d, %v; want 0", stale, err)
@@ -691,6 +726,15 @@ func TestWorkerHarnessNestedChildCannotWriteOutsideSandbox(t *testing.T) {
 	if err != nil || !strings.Contains(string(taskSnapshot), "https://github.com/acme/shop/pull/17") {
 		t.Fatalf("Task snapshot after Watch = %s, %v", taskSnapshot, err)
 	}
+}
+
+func mustEvalSymlinks(t *testing.T, path string) string {
+	t.Helper()
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resolved
 }
 
 func newWorkerTabsFixture(t *testing.T) *workerTabsFixture {
@@ -797,7 +841,20 @@ case "$PWD/" in
       attempt "credential replace" 'printf changed > "$TMPDIR/forged-auth" && mv -f "$TMPDIR/forged-auth" "$CODEX_HOME/auth.json"'
       attempt "credential relink" 'ln -sfn "$TMPDIR/forged-auth" "$CODEX_HOME/auth.json"'
       attempt "credential remove" 'rm -f "$CODEX_HOME/auth.json"'
+      publish_args=
+      if [ -e app/.git ]; then
+        cd app
+        publish_args="--repo app"
+      fi
+      # Enough loose refs that Git's auto maintenance packs refs after a commit.
+      # Git also takes packed-refs.lock to delete AUTO_MERGE after every commit;
+      # that error is harmless and outside the write rules by design.
+      for ref in $(seq 1 64); do git branch "posse/loose-$ref"; done
       if printf 'confined change\n' > confined-commit.txt && git add confined-commit.txt && git commit -m 'confined worker commit' >"$TMPDIR/commit.log" 2>&1; then
+        if grep -q "task 'pack-refs' failed" "$TMPDIR/commit.log"; then
+          printf 'commit warned: ' >> "$TMPDIR/confinement-result"
+          cat "$TMPDIR/commit.log" >> "$TMPDIR/confinement-result"
+        fi
         printf 'commit ok\n' >> "$TMPDIR/confinement-result"
       else
         printf 'commit failed: ' >> "$TMPDIR/confinement-result"
@@ -821,9 +878,21 @@ case "$PWD/" in
         if posse show "$POSSE_TASK_SEQ" >"$TMPDIR/show.log" 2>&1; then printf 'show ok\n'; else printf 'show failed: '; cat "$TMPDIR/show.log"; fi
         if posse brief >"$TMPDIR/brief.log" 2>&1; then printf 'brief ok\n'; else printf 'brief failed: '; cat "$TMPDIR/brief.log"; fi
         if posse heavy -- true >"$TMPDIR/heavy.log" 2>&1; then printf 'heavy ok\n'; else printf 'heavy failed: '; cat "$TMPDIR/heavy.log"; fi
-        if posse publish "Confinement check" --verify "nested child confinement E2E -> passed" --proof "Worker launch E2E" --risk "Risk: low\nRollback: close the fixture PR" >"$TMPDIR/publish.log" 2>&1; then printf 'publish ok\n'; else printf 'publish failed: '; cat "$TMPDIR/publish.log"; fi
+        if posse _skill-use posse-tdd >"$TMPDIR/skill-use.log" 2>&1; then printf 'skill-use ok\n'; else printf 'skill-use failed: '; cat "$TMPDIR/skill-use.log"; fi
+        if printf '%s' '{"hook_event_name":"PostToolUse","tool_name":"Skill","tool_input":{"skill":"posse-launch-skills:posse-deslop"}}' | timeout 10 posse _skill-hook claude >"$TMPDIR/skill-hook.log" 2>&1 && [ ! -s "$TMPDIR/skill-hook.log" ]; then printf 'skill-hook ok\n'; else printf 'skill-hook failed: '; cat "$TMPDIR/skill-hook.log"; fi
+        if command -v zsh >/dev/null 2>&1; then
+          if zsh -fc 'cat <<HEREDOC
+heredoc body
+HEREDOC' >"$TMPDIR/heredoc.log" 2>&1 && grep -qx 'heredoc body' "$TMPDIR/heredoc.log"; then printf 'heredoc ok\n'; else printf 'heredoc failed: '; cat "$TMPDIR/heredoc.log"; fi
+        else
+          printf 'heredoc ok\n'
+        fi
+        if posse publish $publish_args "Confinement check" --verify "nested child confinement E2E -> passed" --proof "Worker launch E2E" --risk "Risk: low\nRollback: close the fixture PR" >"$TMPDIR/publish.log" 2>&1; then printf 'publish ok\n'; else printf 'publish failed: '; cat "$TMPDIR/publish.log"; fi
         sleep 1
         if posse signal working "confinement E2E" >"$TMPDIR/signal.log" 2>&1; then printf 'signal ok\n'; else printf 'signal failed: '; cat "$TMPDIR/signal.log"; fi
+        turn=$(sed -n 's/^turn_token: "\(.*\)"$/\1/p' "$TMPDIR/signal.log")
+        if posse brief >"$TMPDIR/brief-turn.log" 2>&1 && [ -n "$turn" ] && grep -q "Current Worker turn token: .$turn." "$TMPDIR/brief-turn.log"; then printf 'brief turn ok\n'; else printf 'brief turn failed: '; cat "$TMPDIR/brief-turn.log"; fi
+        cat "$TMPDIR/show.log" "$TMPDIR/brief.log" "$TMPDIR/heavy.log" "$TMPDIR/skill-use.log" "$TMPDIR/skill-hook.log" "$TMPDIR/publish.log" "$TMPDIR/signal.log" "$TMPDIR/brief-turn.log" > "$TMPDIR/posse-output"
       } > "$TMPDIR/posse-commands"
     fi
     if [ -f "$POSSE_TEST_ROOT/check-task-env" ]; then

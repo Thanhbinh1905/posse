@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -893,7 +894,7 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 	if project.IsDirectory() {
 		gitRoot = ""
 	}
-	workerEnv, err := s.workerLaunchEnvironment(home, worktreePath, scratchPath, taskHome, kind, cfg.Sandbox.Confine, project.ID, &plan, workerGitRepositories(worktreePath, gitRoot, project.IsWorkspace(), members))
+	workerEnv, err := s.workerLaunchEnvironment(home, worktreePath, scratchPath, taskHome, kind, "", cfg.Sandbox.Confine, project.ID, &plan, workerGitRepositories(worktreePath, gitRoot, project.IsWorkspace(), members))
 	if err != nil {
 		_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, err.Error())
 		return err
@@ -1499,6 +1500,12 @@ func updateTaskWorkerTurnProtocol(home string, project store.Project, task store
 	if err != nil {
 		return err
 	}
+	return writeFile(path, workerTurnProtocol(contents, turnToken))
+}
+
+// workerTurnProtocol returns launch.md contents naming turnToken as the
+// current Worker turn token.
+func workerTurnProtocol(contents []byte, turnToken string) []byte {
 	marker := "Current Worker turn token: "
 	line := marker + fmt.Sprintf("`%s`. Include it exactly as `--turn %s` on every `done` Signal. Each delivered Lead instruction carries a new `turn` token in its Posse envelope; `done` must use the latest one. A successful `working` Signal returns a fresh `turn_token`; use it for the next completion.", turnToken, turnToken)
 	lines := strings.Split(string(contents), "\n")
@@ -1512,7 +1519,7 @@ func updateTaskWorkerTurnProtocol(home string, project store.Project, task store
 	if !replaced {
 		lines = append(lines, line)
 	}
-	return writeFile(path, []byte(strings.Join(lines, "\n")))
+	return []byte(strings.Join(lines, "\n"))
 }
 
 func workspaceProtocol(project store.Project, members []taskMember, rootContext string) string {
@@ -2384,13 +2391,18 @@ func (s *Service) brief(ctx *axi.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := updateTaskWorkerTurnProtocol(home, project, task, turnToken); err != nil {
-		return err
-	}
 	path := filepath.Join(home, "projects", project.Name, "tasks", taskIDString(task.Seq), "launch.md")
 	contents, err := os.ReadFile(path)
 	if err != nil {
 		return err
+	}
+	if current := workerTurnProtocol(contents, turnToken); !bytes.Equal(current, contents) {
+		contents = current
+		if !store.ConfinedHome(home) {
+			if err := writeFile(path, contents); err != nil {
+				return err
+			}
+		}
 	}
 	return ctx.Print(axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "brief", Value: string(contents)}, {Key: "help", Value: []any{"Use `posse signal` to report this Worker's state"}}})
 }
@@ -3739,7 +3751,7 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 	} else if !project.IsDirectory() {
 		gitRepositories = []workerGitRepository{{sandbox: task.WorktreePath, root: project.Root}}
 	}
-	workerEnv, err := s.workerLaunchEnvironment(home, task.WorktreePath, scratchPath, filepath.Dir(relaunchPath), kind, cfg.Sandbox.Confine, project.ID, plan, gitRepositories)
+	workerEnv, err := s.workerLaunchEnvironment(home, task.WorktreePath, scratchPath, filepath.Dir(relaunchPath), kind, session, cfg.Sandbox.Confine, project.ID, plan, gitRepositories)
 	if err != nil {
 		return failure(err)
 	}

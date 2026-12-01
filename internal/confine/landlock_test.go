@@ -57,7 +57,7 @@ for step in write rename link truncate; do
   esac 2>/dev/null && echo "$step allowed" || echo "$step denied"
 done'
 `
-	output, err := runConfined(t, Policy{Writable: []string{allowed}, Devices: []string{os.DevNull}}, script, "ROOT="+root)
+	output, err := runConfined(t, Policy{Writable: []string{allowed}, Devices: []string{os.DevNull}, Home: outside}, script, "ROOT="+root)
 	if err != nil {
 		t.Fatalf("confined child = %v, output %s", err, output)
 	}
@@ -72,8 +72,8 @@ done'
 	if _, err := os.Stat(filepath.Join(outside, "new")); !os.IsNotExist(err) {
 		t.Fatalf("outside file was created: %v", err)
 	}
-	if got, err := os.ReadFile(filepath.Join(allowed, "marker")); err != nil || string(got) != "1" {
-		t.Fatalf("confined process marker = %q, %v; want 1", got, err)
+	if got, err := os.ReadFile(filepath.Join(allowed, "marker")); err != nil || string(got) != outside {
+		t.Fatalf("confined process marker = %q, %v; want the Posse home %s", got, err, outside)
 	}
 }
 

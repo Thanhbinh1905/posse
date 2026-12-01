@@ -22,6 +22,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"github.com/thanhbinh1905/posse/internal/atomicfile"
+	"github.com/thanhbinh1905/posse/internal/confine"
 	"github.com/thanhbinh1905/posse/internal/execgroup"
 	dbgen "github.com/thanhbinh1905/posse/internal/store/sqlc"
 	"github.com/thanhbinh1905/posse/internal/taskplan"
@@ -348,8 +349,25 @@ func (db *DB) PersistTask(ctx context.Context, taskID int64) error {
 	return db.persistTask(ctx, taskID, true)
 }
 
-func snapshotWritesDeferred() bool {
-	return os.Getenv("POSSE_LANDLOCK_CONFINE") == "1"
+// ConfinedHome reports whether this process runs under a Worker confinement
+// policy that keeps home read-only apart from its database files.
+func ConfinedHome(home string) bool {
+	marker := os.Getenv(confine.MarkerEnv)
+	if marker == "" || home == "" {
+		return false
+	}
+	return resolvedPath(marker) == resolvedPath(home)
+}
+
+func resolvedPath(path string) string {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
+	}
+	return filepath.Clean(path)
+}
+
+func (db *DB) snapshotWritesDeferred() bool {
+	return ConfinedHome(filepath.Dir(db.Path))
 }
 
 func (db *DB) BeginSnapshotDeferral(ctx context.Context) error {
@@ -360,10 +378,6 @@ func (db *DB) BeginSnapshotDeferral(ctx context.Context) error {
 	}
 	lock, err := acquireSnapshotDeferralLock(ctx, db.Path+"-wal")
 	if err != nil {
-		return err
-	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO snapshot_refresh_required(singleton,generation) VALUES(1,1) ON CONFLICT(singleton) DO UPDATE SET generation=generation+1`); err != nil {
-		_ = lock.Close()
 		return err
 	}
 	db.snapshotDeferralLock = lock
@@ -411,7 +425,7 @@ func (db *DB) markProjectSnapshotStale(ctx context.Context, projectID int64) err
 }
 
 func (db *DB) persistTask(ctx context.Context, taskID int64, persistProject bool) error {
-	if snapshotWritesDeferred() {
+	if db.snapshotWritesDeferred() {
 		return db.markTaskSnapshotStale(ctx, taskID, persistProject)
 	}
 	var projectID int64
@@ -662,7 +676,7 @@ func (db *DB) StaleSnapshotCount(ctx context.Context, projectID int64) (int, err
 }
 
 func (db *DB) PersistStaleSnapshots(ctx context.Context, projectID int64) error {
-	if snapshotWritesDeferred() {
+	if db.snapshotWritesDeferred() {
 		return nil
 	}
 	lockCtx := ctx
@@ -746,7 +760,7 @@ func (db *DB) PersistStaleSnapshots(ctx context.Context, projectID int64) error 
 }
 
 func (db *DB) PersistProject(ctx context.Context, projectID int64) error {
-	if snapshotWritesDeferred() {
+	if db.snapshotWritesDeferred() {
 		return db.markProjectSnapshotStale(ctx, projectID)
 	}
 	return db.persistProject(ctx, projectID, false)
