@@ -596,6 +596,9 @@ func TestRelaunchMovesClaudeSessionBetweenConfinedAndUnconfinedLaunches(t *testi
 	if err := os.WriteFile(privateTranscript, []byte("unconfined turn\nconfined turn\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// A relaunch from a pane that a confined launch configured still exports
+	// the private config directory.
+	t.Setenv("CLAUDE_CONFIG_DIR", env["CLAUDE_CONFIG_DIR"])
 	env = launch(false)
 	if value, ok := env["CLAUDE_CONFIG_DIR"]; !ok || value != "" || strings.Contains(env["PATH"], "harness-home") || env["PATH"] == "" {
 		t.Fatalf("unconfined relaunch keeps the private Claude config directory or confinement shim: %v", env)

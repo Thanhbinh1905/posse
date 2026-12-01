@@ -116,7 +116,7 @@ func unconfinedWorkerEnvironment(taskHome string) map[string]string {
 		keys = append(keys, key)
 	}
 	for _, key := range keys {
-		env[key] = os.Getenv(key)
+		env[key] = userEnvironment(key)
 	}
 	return env
 }
@@ -204,7 +204,7 @@ var harnessLayouts = map[string]harnessLayout{
 		protected: []string{".credentials.json", "settings.json", "settings.local.json", "CLAUDE.md"},
 		seeded: map[string]func(string, string) string{
 			".claude.json": func(userHome, userDir string) string {
-				if os.Getenv("CLAUDE_CONFIG_DIR") != "" {
+				if userEnvironment("CLAUDE_CONFIG_DIR") != "" {
 					return filepath.Join(userDir, ".claude.json")
 				}
 				return filepath.Join(userHome, ".claude.json")
@@ -221,10 +221,21 @@ var harnessLayouts = map[string]harnessLayout{
 }
 
 func envOr(key, fallback string) string {
-	if value := os.Getenv(key); value != "" {
+	if value := userEnvironment(key); value != "" {
 		return value
 	}
 	return fallback
+}
+
+// userEnvironment returns the User's value of key. A value inside a Task's
+// harness-home comes from a confined launch exported into a reused pane, not
+// from the User, so it counts as unset.
+func userEnvironment(key string) string {
+	value := os.Getenv(key)
+	if strings.Contains(value, string(filepath.Separator)+"harness-home"+string(filepath.Separator)) || strings.HasSuffix(value, string(filepath.Separator)+"harness-home") {
+		return ""
+	}
+	return value
 }
 
 func inUserDir(name string) func(string, string) string {
