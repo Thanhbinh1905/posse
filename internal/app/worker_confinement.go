@@ -376,14 +376,15 @@ func readRegularFile(path string, follow bool) ([]byte, error) {
 }
 
 // ensureRegularFile refuses a symlink or non-regular file at path, creating an
-// empty file when create is set and the path is missing. The type is checked
-// through an O_PATH descriptor, so a FIFO cannot block the open.
+// empty file when create is set and the path is missing. O_NONBLOCK keeps a
+// FIFO from blocking the open before its type is checked.
 func ensureRegularFile(path string, create bool) error {
-	fd, err := unix.Open(path, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	const inspect = unix.O_RDONLY | unix.O_NONBLOCK | unix.O_NOFOLLOW | unix.O_CLOEXEC
+	fd, err := unix.Open(path, inspect, 0)
 	if errors.Is(err, unix.ENOENT) && create {
 		fd, err = unix.Open(path, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
 		if errors.Is(err, unix.EEXIST) {
-			fd, err = unix.Open(path, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+			fd, err = unix.Open(path, inspect, 0)
 		}
 	}
 	if err != nil {
