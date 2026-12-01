@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"golang.org/x/sys/unix"
@@ -52,31 +53,72 @@ func workerConfinementRequired(mode string) error {
 }
 
 // workerLaunchEnvironment returns the environment a Worker harness starts
-// with, confined when the kernel supports it.
-func (s *Service) workerLaunchEnvironment(home, sandbox, scratch, taskHome, kind, mode string, projectID int64, plan *taskplan.Plan, gitRepositories []workerGitRepository) (map[string]string, error) {
+// with, confined when the kernel supports it. An empty value unsets its key.
+// A resumed harness session moves into the config directory the launch uses.
+func (s *Service) workerLaunchEnvironment(home, sandbox, scratch, taskHome, kind, session, mode string, projectID int64, plan *taskplan.Plan, gitRepositories []workerGitRepository) (map[string]string, error) {
+	confined, err := s.workerConfinedEnvironment(home, sandbox, scratch, taskHome, kind, mode, projectID, plan, gitRepositories)
+	if err != nil {
+		return nil, err
+	}
+	if err := moveHarnessSession(taskHome, kind, session, confined != nil); err != nil {
+		return nil, err
+	}
+	if confined == nil {
+		confined = unconfinedWorkerEnvironment(taskHome)
+	}
 	env := map[string]string{workerHomeEnv: home, "GOTELEMETRY": "off"}
+	for key, value := range confined {
+		env[key] = value
+	}
+	return env, nil
+}
+
+// workerConfinedEnvironment returns the environment of a confined launch, or
+// nil when the Worker runs unconfined.
+func (s *Service) workerConfinedEnvironment(home, sandbox, scratch, taskHome, kind, mode string, projectID int64, plan *taskplan.Plan, gitRepositories []workerGitRepository) (map[string]string, error) {
 	if !s.ConfineWorkers {
-		return env, nil
+		return nil, nil
 	}
 	// Only a binary built by the E2E suite runs its fake harnesses unconfined,
 	// and only in auto mode; tests of confinement itself opt back in.
 	if e2eHarnessBuild && mode != "strict" && os.Getenv("POSSE_TEST_HERDR") == "1" && os.Getenv("POSSE_TEST_CONFINE") != "1" {
-		return env, nil
+		return nil, nil
 	}
 	if planUsesPrivateCandidates(plan) {
 		if mode == "strict" {
 			return nil, confinementRefused("built-in full-pipeline review publishes through private candidates outside the Task Sandbox")
 		}
-		return env, nil
+		return nil, nil
 	}
-	confined, err := workerConfinementEnvironment(home, sandbox, scratch, taskHome, kind, mode, projectID, gitRepositories)
-	if err != nil {
-		return nil, err
+	return workerConfinementEnvironment(home, sandbox, scratch, taskHome, kind, mode, projectID, gitRepositories)
+}
+
+// unconfinedWorkerEnvironment undoes what an earlier confined launch exported
+// into the Worker pane shell: the confinement shim on PATH and the private
+// harness directories. Each variable gets the Posse process value back, or is
+// unset when Posse has none.
+func unconfinedWorkerEnvironment(taskHome string) map[string]string {
+	if _, err := os.Lstat(filepath.Join(taskHome, "harness-home", "bin")); err != nil {
+		return nil
 	}
-	for key, value := range confined {
-		env[key] = value
+	var path []string
+	for _, directory := range filepath.SplitList(os.Getenv("PATH")) {
+		if !strings.Contains(directory, string(filepath.Separator)+"harness-home") {
+			path = append(path, directory)
+		}
 	}
-	return env, nil
+	env := map[string]string{"PATH": strings.Join(path, string(os.PathListSeparator))}
+	keys := []string{"XDG_CACHE_HOME", "npm_config_cache", "GOMODCACHE", heavy.LockDirEnv}
+	for _, layout := range harnessLayouts {
+		keys = append(keys, layout.envKey)
+	}
+	for key := range workerGitConfigEnvironment() {
+		keys = append(keys, key)
+	}
+	for _, key := range keys {
+		env[key] = userEnvironment(key)
+	}
+	return env
 }
 
 // planUsesPrivateCandidates reports whether the Worker's `posse publish`
@@ -115,6 +157,8 @@ type harnessLayout struct {
 	// lockDirectories lets the harness create mkdir locks beside protected
 	// files, which pi takes even for reads.
 	lockDirectories bool
+	// sessions is the config subdirectory that holds resumable sessions.
+	sessions string
 }
 
 var harnessLayouts = map[string]harnessLayout{
@@ -131,6 +175,7 @@ var harnessLayouts = map[string]harnessLayout{
 		shared:          []string{"extensions", "skills", "prompts", "themes"},
 		state:           map[string]bool{"sessions": true, "npm": true, "git": true, "bin": true},
 		lockDirectories: true,
+		sessions:        "sessions",
 	},
 	"codex": {
 		envKey: "CODEX_HOME",
@@ -149,6 +194,7 @@ var harnessLayouts = map[string]harnessLayout{
 			"history.jsonl": false, "session_index.jsonl": false, "version.json": false, "installation_id": false,
 			".sqlite-maintenance.lock": false, "memories_v2.lock": false, "environments.toml": false,
 		},
+		sessions: "sessions",
 	},
 	"claude": {
 		envKey: "CLAUDE_CONFIG_DIR",
@@ -158,7 +204,7 @@ var harnessLayouts = map[string]harnessLayout{
 		protected: []string{".credentials.json", "settings.json", "settings.local.json", "CLAUDE.md"},
 		seeded: map[string]func(string, string) string{
 			".claude.json": func(userHome, userDir string) string {
-				if os.Getenv("CLAUDE_CONFIG_DIR") != "" {
+				if userEnvironment("CLAUDE_CONFIG_DIR") != "" {
 					return filepath.Join(userDir, ".claude.json")
 				}
 				return filepath.Join(userHome, ".claude.json")
@@ -170,14 +216,26 @@ var harnessLayouts = map[string]harnessLayout{
 			"session-env": true, "file-history": true, "paste-cache": true, "cache": true, "backups": true, "debug": true,
 			"telemetry": true, "plans": true, "history.jsonl": false,
 		},
+		sessions: "projects",
 	},
 }
 
 func envOr(key, fallback string) string {
-	if value := os.Getenv(key); value != "" {
+	if value := userEnvironment(key); value != "" {
 		return value
 	}
 	return fallback
+}
+
+// userEnvironment returns the User's value of key. A value inside a Task's
+// harness-home comes from a confined launch exported into a reused pane, not
+// from the User, so it counts as unset.
+func userEnvironment(key string) string {
+	value := os.Getenv(key)
+	if strings.Contains(value, string(filepath.Separator)+"harness-home"+string(filepath.Separator)) || strings.HasSuffix(value, string(filepath.Separator)+"harness-home") {
+		return ""
+	}
+	return value
 }
 
 func inUserDir(name string) func(string, string) string {
@@ -260,7 +318,7 @@ func workerConfinementEnvironment(home, sandbox, scratch, taskHome, kind, mode s
 	if err := checkProtectedOutsideWritable(append(protectedPaths, configDir), writable); err != nil {
 		return nil, err
 	}
-	policy := confine.Policy{Writable: writable, Files: databaseFiles, Devices: []string{os.DevNull, "/dev/tty", "/dev/ptmx"}}
+	policy := confine.Policy{Writable: writable, Files: databaseFiles, Devices: []string{os.DevNull, "/dev/tty", "/dev/ptmx"}, Home: home}
 	if layout.lockDirectories {
 		policy.LockDirectories = []string{configDir}
 	}
@@ -281,7 +339,7 @@ func workerConfinementEnvironment(home, sandbox, scratch, taskHome, kind, mode s
 	if err := replaceFile(filepath.Join(binDir, command), []byte(shim), 0o700); err != nil {
 		return nil, err
 	}
-	return map[string]string{
+	env := map[string]string{
 		"PATH":           binDir + string(os.PathListSeparator) + os.Getenv("PATH"),
 		layout.envKey:    configDir,
 		"XDG_CACHE_HOME": filepath.Join(stateDir, "cache"),
@@ -291,7 +349,112 @@ func workerConfinementEnvironment(home, sandbox, scratch, taskHome, kind, mode s
 		"GOCACHE":          cache,
 		"GOMODCACHE":       modCache,
 		heavy.LockDirEnv:   heavyDir,
-	}, nil
+	}
+	for key, value := range workerGitConfigEnvironment() {
+		env[key] = value
+	}
+	return env, nil
+}
+
+// workerGitConfigEnvironment turns off Git auto maintenance, whose ref packing
+// takes packed-refs.lock in the shared Git directory outside the write rules.
+// It keeps any configuration the Posse environment already passes this way.
+func workerGitConfigEnvironment() map[string]string {
+	count, err := strconv.Atoi(os.Getenv("GIT_CONFIG_COUNT"))
+	if err != nil || count < 0 {
+		count = 0
+	}
+	env := make(map[string]string, 2*count+3)
+	for index := 0; index < count; index++ {
+		suffix := strconv.Itoa(index)
+		env["GIT_CONFIG_KEY_"+suffix] = os.Getenv("GIT_CONFIG_KEY_" + suffix)
+		env["GIT_CONFIG_VALUE_"+suffix] = os.Getenv("GIT_CONFIG_VALUE_" + suffix)
+	}
+	suffix := strconv.Itoa(count)
+	env["GIT_CONFIG_KEY_"+suffix] = "maintenance.auto"
+	env["GIT_CONFIG_VALUE_"+suffix] = "false"
+	env["GIT_CONFIG_COUNT"] = strconv.Itoa(count + 1)
+	return env
+}
+
+// moveHarnessSession copies the files of a resumed harness session from the
+// config directory of the other launch mode: the User's directory for a
+// confined launch and the Task's private state for an unconfined one. A file
+// is copied when the destination lacks it or holds an older copy.
+func moveHarnessSession(taskHome, kind, session string, confined bool) error {
+	layout, ok := harnessLayouts[kind]
+	if !ok || session == "" || filepath.IsAbs(session) {
+		return nil
+	}
+	userHome, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	private := filepath.Join(taskHome, "harness-home", "state", filepath.Base(layout.envKey), layout.sessions)
+	user := filepath.Join(layout.userDir(userHome), layout.sessions)
+	from, to := private, user
+	if confined {
+		from, to = user, private
+	}
+	err = filepath.WalkDir(from, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || !strings.Contains(entry.Name(), session) {
+			return err
+		}
+		relative, err := filepath.Rel(from, path)
+		if err != nil {
+			return err
+		}
+		if err := copySessionTree(path, filepath.Join(to, relative)); err != nil {
+			return fmt.Errorf("move %s session %s for relaunch: %w", kind, session, err)
+		}
+		if entry.IsDir() {
+			return filepath.SkipDir
+		}
+		return nil
+	})
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+// copySessionTree copies regular files and directories beneath source to
+// target, keeping a target file at least as new as its source.
+func copySessionTree(source, target string) error {
+	return filepath.WalkDir(source, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		relative, err := filepath.Rel(source, path)
+		if err != nil {
+			return err
+		}
+		destination := filepath.Join(target, relative)
+		if entry.IsDir() {
+			return os.MkdirAll(destination, 0o700)
+		}
+		if !entry.Type().IsRegular() {
+			return nil
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		if current, err := os.Lstat(destination); err == nil && !current.ModTime().Before(info.ModTime()) {
+			return nil
+		}
+		data, err := readRegularFile(path, false)
+		if err != nil {
+			return err
+		}
+		if err := os.MkdirAll(filepath.Dir(destination), 0o700); err != nil {
+			return err
+		}
+		if err := replaceFile(destination, data, 0o600); err != nil {
+			return err
+		}
+		return os.Chtimes(destination, info.ModTime(), info.ModTime())
+	})
 }
 
 // confinementRefused reports a Worker launch that sandbox.confine = strict

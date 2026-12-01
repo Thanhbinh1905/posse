@@ -964,7 +964,7 @@ func (s *Service) projectMove(ctx *axi.Context, args []string) error {
 
 func (s *Service) regenerateProjects(ctx context.Context, db *store.DB) error {
 	home, err := s.homePath()
-	if err != nil {
+	if err != nil || store.ConfinedHome(home) {
 		return err
 	}
 	projects, err := db.Projects(ctx)

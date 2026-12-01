@@ -11,7 +11,7 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
-func TestConfinedOpenDBMarksSnapshotsStaleBeforeDatabaseMutation(t *testing.T) {
+func TestConfinedDatabaseMutationMarksItsSnapshotsStale(t *testing.T) {
 	ctx := context.Background()
 	home := t.TempDir()
 	db, err := store.Open(home)
@@ -30,13 +30,13 @@ func TestConfinedOpenDBMarksSnapshotsStaleBeforeDatabaseMutation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	t.Setenv("POSSE_LANDLOCK_CONFINE", "1")
+	t.Setenv("POSSE_LANDLOCK_CONFINE", home)
 	service := testService(home, herdr.NewFake())
 	db, _, err = service.openDB()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, `UPDATE tasks SET title='after' WHERE id=?`, taskID); err != nil {
+	if err := db.UpdateTaskContainment(ctx, taskID, "marker", "", "after"); err != nil {
 		_ = db.Close()
 		t.Fatal(err)
 	}
@@ -72,7 +72,47 @@ func TestConfinedOpenDBMarksSnapshotsStaleBeforeDatabaseMutation(t *testing.T) {
 	if _, err := toml.Decode(string(data), &snapshot); err != nil {
 		t.Fatal(err)
 	}
-	if snapshot.Task.Title != "after" {
-		t.Fatalf("refreshed Task snapshot title = %q, want after", snapshot.Task.Title)
+	if snapshot.Task.ContainmentMarker != "after" {
+		t.Fatalf("refreshed Task snapshot containment marker = %q, want after", snapshot.Task.ContainmentMarker)
+	}
+}
+
+// Every confined command opens the database. A refresh of every snapshot after
+// each one held the snapshot lock long enough to time out the Skill hook.
+func TestConfinedOpenDBLeavesUnchangedSnapshotsFresh(t *testing.T) {
+	ctx := context.Background()
+	home := t.TempDir()
+	db, err := store.Open(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err := db.CreateProject(ctx, "shop", filepath.Join(home, "repo"), "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.CreateTask(ctx, project.ID, store.Task{Seq: 1, Type: "change", Title: "unchanged"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("POSSE_LANDLOCK_CONFINE", home)
+	db, _, err = testService(home, herdr.NewFake()).openDB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Unsetenv("POSSE_LANDLOCK_CONFINE"); err != nil {
+		t.Fatal(err)
+	}
+	db, err = store.Open(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if count, err := db.StaleSnapshotCount(ctx, project.ID); err != nil || count != 0 {
+		t.Fatalf("stale snapshots after a confined command changed nothing = %d, %v; want none", count, err)
 	}
 }

@@ -14,10 +14,10 @@ func Exec(policy Policy, executable string, args, env []string) error {
 		runtime.UnlockOSThread()
 		return err
 	}
-	return syscall.Exec(executable, args, markedEnvironment(env))
+	return syscall.Exec(executable, args, markedEnvironment(env, policy.Home))
 }
 
-func markedEnvironment(env []string) []string {
+func markedEnvironment(env []string, home string) []string {
 	marked := make([]string, 0, len(env)+1)
 	for _, value := range env {
 		if strings.HasPrefix(value, MarkerEnv+"=") {
@@ -25,5 +25,5 @@ func markedEnvironment(env []string) []string {
 		}
 		marked = append(marked, value)
 	}
-	return append(marked, MarkerEnv+"=1")
+	return append(marked, MarkerEnv+"="+home)
 }

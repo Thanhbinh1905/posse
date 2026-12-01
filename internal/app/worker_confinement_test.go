@@ -389,15 +389,15 @@ func TestBuiltinFullPipelineWorkersFallBackOrRefuseInStrictMode(t *testing.T) {
 	f := newConfinementFixture(t)
 	service := &Service{Herdr: herdr.New(), ConfineWorkers: true}
 	builtin := &taskplan.Plan{Review: "full-pipeline", ReviewProvider: "builtin"}
-	env, err := service.workerLaunchEnvironment(f.home, f.sandbox, f.scratch, f.taskHome, "codex", "auto", 1, builtin, nil)
+	env, err := service.workerLaunchEnvironment(f.home, f.sandbox, f.scratch, f.taskHome, "codex", "", "auto", 1, builtin, nil)
 	if err != nil || env["PATH"] != "" || env["GOTELEMETRY"] != "off" {
 		t.Fatalf("auto built-in full-pipeline environment = %#v, %v; want the unconfined guard fallback", env, err)
 	}
-	if _, err := service.workerLaunchEnvironment(f.home, f.sandbox, f.scratch, f.taskHome, "codex", "strict", 1, builtin, nil); err == nil || !strings.Contains(err.Error(), "private candidates") {
+	if _, err := service.workerLaunchEnvironment(f.home, f.sandbox, f.scratch, f.taskHome, "codex", "", "strict", 1, builtin, nil); err == nil || !strings.Contains(err.Error(), "private candidates") {
 		t.Fatalf("strict built-in full-pipeline launch = %v; want a refusal", err)
 	}
 	greenhouse := &taskplan.Plan{Review: "full-pipeline", ReviewProvider: "greenhouse"}
-	env, err = service.workerLaunchEnvironment(f.home, f.sandbox, f.scratch, f.taskHome, "codex", "strict", 1, greenhouse, nil)
+	env, err = service.workerLaunchEnvironment(f.home, f.sandbox, f.scratch, f.taskHome, "codex", "", "strict", 1, greenhouse, nil)
 	if err != nil || !strings.Contains(env["PATH"], "harness-home") {
 		t.Fatalf("Greenhouse full-pipeline environment = %#v, %v; want confinement", env, err)
 	}
@@ -443,7 +443,7 @@ func TestConfinedLockChild(t *testing.T) {
 	if encoded == "" {
 		t.Skip("run by TestConfinedWorkerAcquiresEveryLockFile")
 	}
-	if os.Getenv(confine.MarkerEnv) != "1" {
+	if os.Getenv(confine.MarkerEnv) == "" {
 		var policy confine.Policy
 		if err := json.Unmarshal([]byte(encoded), &policy); err != nil {
 			t.Fatal(err)
@@ -481,7 +481,7 @@ func TestTestHerdrEnvironmentDoesNotSkipConfinement(t *testing.T) {
 	t.Setenv("POSSE_TEST_CONFINE", "")
 	service := &Service{Herdr: herdr.New(), ConfineWorkers: true}
 	for _, mode := range []string{"auto", "strict"} {
-		env, err := service.workerLaunchEnvironment(f.home, f.sandbox, f.scratch, f.taskHome, "codex", mode, 1, &taskplan.Plan{}, nil)
+		env, err := service.workerLaunchEnvironment(f.home, f.sandbox, f.scratch, f.taskHome, "codex", "", mode, 1, &taskplan.Plan{}, nil)
 		if err != nil {
 			t.Fatalf("%s launch environment: %v", mode, err)
 		}
@@ -550,4 +550,60 @@ func TestWorkerGitMetadataRefusesFIFOBackPointerWithoutBlocking(t *testing.T) {
 		_, err := workerGitMetadataDirectories([]workerGitRepository{{sandbox: worktree, root: repository}})
 		return err
 	})
+}
+
+// A relaunch can switch a Task between confined and unconfined launches
+// (rollback, sandbox.confine = auto on a kernel without Landlock). Claude then
+// resumes from whichever config directory the launch uses.
+func TestRelaunchMovesClaudeSessionBetweenConfinedAndUnconfinedLaunches(t *testing.T) {
+	f := newConfinementFixture(t)
+	const session = "9030f712-cdfe-4ed4-bccd-e1a54472a9cd"
+	project := filepath.Join(".claude", "projects", "-sandbox")
+	userTranscript := filepath.Join(f.userHome, project, session+".jsonl")
+	userToolResult := filepath.Join(f.userHome, project, session, "tool-results", "r1.txt")
+	for path, contents := range map[string]string{userTranscript: "unconfined turn\n", userToolResult: "result\n"} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(userTranscript, old, old); err != nil {
+		t.Fatal(err)
+	}
+	launch := func(confined bool) map[string]string {
+		t.Helper()
+		service := &Service{Herdr: herdr.New(), ConfineWorkers: confined}
+		env, err := service.workerLaunchEnvironment(f.home, f.sandbox, f.scratch, f.taskHome, "claude", session, "auto", 1, &taskplan.Plan{}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return env
+	}
+
+	env := launch(true)
+	privateProject := filepath.Join(env["CLAUDE_CONFIG_DIR"], "projects", "-sandbox")
+	privateTranscript := filepath.Join(privateProject, session+".jsonl")
+	if got, err := os.ReadFile(privateTranscript); err != nil || string(got) != "unconfined turn\n" {
+		t.Fatalf("confined relaunch transcript = %q, %v; want the unconfined session", got, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(privateProject, session, "tool-results", "r1.txt")); err != nil || string(got) != "result\n" {
+		t.Fatalf("confined relaunch tool result = %q, %v; want the unconfined session's", got, err)
+	}
+
+	if err := os.WriteFile(privateTranscript, []byte("unconfined turn\nconfined turn\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// A relaunch from a pane that a confined launch configured still exports
+	// the private config directory.
+	t.Setenv("CLAUDE_CONFIG_DIR", env["CLAUDE_CONFIG_DIR"])
+	env = launch(false)
+	if value, ok := env["CLAUDE_CONFIG_DIR"]; !ok || value != "" || strings.Contains(env["PATH"], "harness-home") || env["PATH"] == "" {
+		t.Fatalf("unconfined relaunch keeps the private Claude config directory or confinement shim: %v", env)
+	}
+	if got, err := os.ReadFile(userTranscript); err != nil || string(got) != "unconfined turn\nconfined turn\n" {
+		t.Fatalf("unconfined relaunch transcript = %q, %v; want the confined session", got, err)
+	}
 }

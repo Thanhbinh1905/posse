@@ -295,7 +295,7 @@ func (s *Service) deliverNotices(ctx context.Context, db *store.DB, project stor
 }
 
 func (s *Service) deliverNoticesWithSnapshot(ctx context.Context, db *store.DB, project store.Project, suppliedSnapshot *herdr.Snapshot) error {
-	if project.IsParked() {
+	if project.IsParked() || s.confinedWorker() {
 		return nil
 	}
 	if suppliedSnapshot == nil {

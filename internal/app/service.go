@@ -366,7 +366,7 @@ func (s *Service) openDB() (*store.DB, string, error) {
 		db, err = store.Open(home)
 	}
 	if err == nil {
-		if os.Getenv("POSSE_LANDLOCK_CONFINE") == "1" {
+		if store.ConfinedHome(home) {
 			err = db.BeginSnapshotDeferral(context.Background())
 		} else {
 			err = db.PersistStaleSnapshots(context.Background(), 0)
@@ -376,6 +376,14 @@ func (s *Service) openDB() (*store.DB, string, error) {
 		_ = db.Close()
 	}
 	return db, home, schemaFailure(err)
+}
+
+// confinedWorker reports whether this command runs in a confined Worker, which
+// may change the Posse home only through its database. Such a command skips
+// Project maintenance and generated files; Watch does that work.
+func (s *Service) confinedWorker() bool {
+	home, err := s.homePath()
+	return err == nil && store.ConfinedHome(home)
 }
 
 func (s *Service) projectForCWD(ctx context.Context, db *store.DB) (store.Project, error) {
@@ -762,7 +770,7 @@ func (s *Service) prepareProjectWithOptions(ctx context.Context, db *store.DB, p
 	if err != nil {
 		return config.Config{}, configError(err)
 	}
-	if project.IsParked() {
+	if project.IsParked() || store.ConfinedHome(home) {
 		return cfg, nil
 	}
 	if _, err := s.raiseExpiredMessageDeliveryNotices(ctx, db, project); err != nil {
