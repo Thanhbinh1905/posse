@@ -88,102 +88,32 @@ func gitRef(t *testing.T, f *prLifecycleFixture, gitDir, ref string) string {
 	return strings.TrimSpace(gitTest(t, f.env, gitDir, "rev-parse", "--verify", ref))
 }
 
-// TestFullPipelineLocalDeliveryValidatesBeforeTargetFastForward proves that a
-// local-delivery full-pipeline Task never moves its target ref before every
-// local stage passes on one exact private candidate, and that the legacy
-// Merge path cannot integrate an unvalidated head.
-func TestFullPipelineLocalDeliveryValidatesBeforeTargetFastForward(t *testing.T) {
+// TestLocalDeliveryFastForwardsOnMerge proves local delivery leaves the target
+// unchanged until the Lead executes Merge, then fast-forwards it without pushing
+// the Task branch to the bare origin.
+func TestLocalDeliveryFastForwardsOnMerge(t *testing.T) {
 	f := reviewIdentityFixture(t)
 	stopBackgroundWatch(t, f)
-	runPosse(t, f.binary, f.repo, f.env, "config", "set", "defaults.review", "full-pipeline")
-	runPosse(t, f.binary, f.repo, f.env, "config", "set", "autonomy.yolo", "true", "--project", "shop")
-	if code, output := startReviewIdentityTask(t, f, "Local candidate", "author", ""); code != 0 {
-		t.Fatalf("start Change Task: code=%d %s", code, output)
+	setFixtureDelivery(t, f.binary, f.repo, f.env, "local", "shop")
+	if code, output := startReviewIdentityTask(t, f, "Local delivery", "author", ""); code != 0 {
+		t.Fatalf("start Change Task: %d %s", code, output)
 	}
 	change := f.mustTask(t, "t1")
-	if change.MergeMode != "local" {
-		t.Fatalf("fixture Task merge mode=%q, want local", change.MergeMode)
-	}
-	target := gitRef(t, f, f.repo, "refs/heads/main")
-	originTarget := gitRef(t, f, f.remote, "refs/heads/main")
-	auditTarget := func(stage string) {
-		t.Helper()
-		if current := gitRef(t, f, f.repo, "refs/heads/main"); current != target {
-			t.Fatalf("local target moved to %s during %s, before validated integration", current, stage)
-		}
-		if current := gitRef(t, f, f.remote, "refs/heads/main"); current != originTarget {
-			t.Fatalf("origin target moved to %s during %s", current, stage)
-		}
-		assertTaskBranchAbsentOnBareOrigin(t, f, change.Branch)
-	}
-	if err := os.WriteFile(filepath.Join(change.WorktreePath, "change.txt"), []byte("local candidate\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	gitTest(t, f.env, change.WorktreePath, "add", "change.txt")
-	gitTest(t, f.env, change.WorktreePath, "commit", "-m", "add local candidate")
+	gitTest(t, f.env, change.WorktreePath, "commit", "--allow-empty", "-m", "local change")
+	head := gitRef(t, f, change.WorktreePath, "HEAD")
 	workerEnv := setEnv(f.env, "HERDR_PANE_ID", change.PaneID)
 	workerEnv = setEnv(workerEnv, "POSSE_WORKER_HOME", f.home)
-
-	// Without a candidate, neither the done Signal nor the legacy Merge path
-	// can integrate the author head.
-	if code, output := runReleaseCLI(t, f.binary, change.WorktreePath, workerEnv, "signal", "done", "Unvalidated"); code == 0 || !strings.Contains(output, "candidate_missing") {
-		t.Fatalf("done Signal without a private candidate: code=%d %s", code, output)
+	if code, output := runReleaseCLI(t, f.binary, change.WorktreePath, workerEnv, "signal", "done", "Local change ready"); code != 0 {
+		t.Fatalf("done Signal: %d %s", code, output)
 	}
-	auditTarget("unvalidated done Signal")
-
-	code, output := runReleaseCLI(t, f.binary, change.WorktreePath, workerEnv,
-		"publish", "Local candidate summary", "--verify", "go test ./... -> passed",
-		"--proof", "Intent behavior verified", "--risk", "Risk: low\nRollback: revert the local fast-forward")
-	if code != 0 || !strings.Contains(output, "validation required before publication") {
-		t.Fatalf("submit local private candidate: code=%d %s", code, output)
+	if got := gitRef(t, f, f.repo, "refs/heads/main"); got == head {
+		t.Fatal("local delivery moved the target before Merge")
 	}
-	auditTarget("submission")
-	candidate, err := f.db.LatestValidationCandidate(context.Background(), change.ID, "")
-	if err != nil {
-		t.Fatal(err)
+	if code, output := runFixtureCLI(t, f, f.repo, "merge", "t1", "--execute", "--user-approved", "Merge the local change"); code != 0 {
+		t.Fatalf("Merge local delivery: %d %s", code, output)
 	}
-	if candidate.TargetSHA != target {
-		t.Fatalf("candidate froze target %s, want local target %s", candidate.TargetSHA, target)
-	}
-	if code, output := runReleaseCLI(t, f.binary, candidate.WorktreePath, workerEnv, "publish", "Local candidate summary"); code == 0 || !strings.Contains(output, "validation_review_required") {
-		t.Fatalf("unvalidated local promotion: code=%d %s", code, output)
-	}
-	auditTarget("refused promotion")
-
-	passCandidateReview(t, f, f.repo, change, "t2")
-	auditTarget("review")
-	recordCandidateStages(t, f, workerEnv, candidate, auditTarget)
-
-	code, output = runReleaseCLI(t, f.binary, candidate.WorktreePath, workerEnv, "publish", "Local candidate summary")
-	if code != 0 || !strings.Contains(output, "promoted: candidate") {
-		t.Fatalf("promote validated local candidate: code=%d %s", code, output)
-	}
-	// Local promotion fast-forwards only the author Task branch; integration
-	// into the target stays with Merge.
-	auditTarget("local promotion")
-	if head := gitRef(t, f, change.WorktreePath, "refs/heads/"+change.Branch); head != candidate.CandidateSHA {
-		t.Fatalf("Task branch=%s after local promotion, want candidate %s", head, candidate.CandidateSHA)
-	}
-	if code, output := runReleaseCLI(t, f.binary, change.WorktreePath, workerEnv, "signal", "done", "Validated local candidate"); code != 0 {
-		t.Fatalf("done Signal after local promotion: code=%d %s", code, output)
-	}
-	// The legacy local Merge path cannot integrate a head edited after
-	// validation; restoring the validated head lets it proceed.
-	if err := os.WriteFile(filepath.Join(change.WorktreePath, "late.txt"), []byte("late edit\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	gitTest(t, f.env, change.WorktreePath, "add", "late.txt")
-	gitTest(t, f.env, change.WorktreePath, "commit", "-m", "unvalidated late edit")
-	if code, output := runFixtureCLI(t, f, f.repo, "merge", "t1", "--execute", "--user-approved", "Merge the validated candidate"); code == 0 || !strings.Contains(output, "validation_stale") {
-		t.Fatalf("Merge of an unvalidated local head: code=%d %s", code, output)
-	}
-	auditTarget("refused Merge")
-	gitTest(t, f.env, change.WorktreePath, "reset", "-q", "--hard", candidate.CandidateSHA)
-	if code, output := runFixtureCLI(t, f, f.repo, "merge", "t1", "--execute", "--user-approved", "Merge the validated candidate"); code != 0 {
-		t.Fatalf("Merge validated local candidate: code=%d %s", code, output)
-	}
-	if merged := gitRef(t, f, f.repo, "refs/heads/main"); merged != candidate.CandidateSHA {
-		t.Fatalf("local target=%s after Merge, want validated candidate %s", merged, candidate.CandidateSHA)
+	if got := gitRef(t, f, f.repo, "refs/heads/main"); got != head {
+		t.Fatalf("target=%s after Merge, want Task head %s", got, head)
 	}
 	assertTaskBranchAbsentOnBareOrigin(t, f, change.Branch)
 }

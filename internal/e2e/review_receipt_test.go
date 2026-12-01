@@ -17,7 +17,7 @@ import (
 
 // reviewEvidenceFixture drives Change Tasks by hand on PR delivery: the fake
 // agents stay idle, so each test commits, publishes and signals explicitly.
-func reviewEvidenceFixture(t *testing.T) *prLifecycleFixture {
+func reviewEvidenceFixture(t *testing.T, _ ...string) *prLifecycleFixture {
 	t.Helper()
 	f := reviewIdentityFixture(t)
 	setFixtureDelivery(t, f.binary, f.repo, f.env, "pr", "shop")
