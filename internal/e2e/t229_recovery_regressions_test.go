@@ -247,16 +247,6 @@ func TestT233MovedProjectRebuild(t *testing.T) {
 			}
 			if mode != "existing" {
 				stopBackgroundWatch(t, f)
-				if mode == "deleted-with-valid-sidecars" {
-					for _, suffix := range []string{"-wal", "-shm"} {
-						data, err := os.ReadFile(database + suffix)
-						if err != nil {
-							t.Fatalf("read live SQLite sidecar %s: %v", suffix, err)
-						}
-						sidecarContents[suffix] = data
-						sidecarSuffixes = append(sidecarSuffixes, suffix)
-					}
-				}
 				if err := f.db.Close(); err != nil {
 					t.Fatal(err)
 				}
@@ -264,14 +254,13 @@ func TestT233MovedProjectRebuild(t *testing.T) {
 					t.Fatal(err)
 				}
 				if mode == "deleted-with-valid-sidecars" {
-					for suffix, data := range sidecarContents {
-						if _, err := os.Stat(database + suffix); errors.Is(err, os.ErrNotExist) {
-							if err := os.WriteFile(database+suffix, data, 0o600); err != nil {
-								t.Fatal(err)
-							}
-						} else if err != nil {
-							t.Fatal(err)
+					for _, suffix := range []string{"-wal", "-shm"} {
+						data, err := os.ReadFile(database + suffix)
+						if err != nil {
+							t.Fatalf("read persisted SQLite sidecar %s: %v", suffix, err)
 						}
+						sidecarContents[suffix] = data
+						sidecarSuffixes = append(sidecarSuffixes, suffix)
 					}
 				}
 				if mode == "deleted-with-stale-sidecars" {

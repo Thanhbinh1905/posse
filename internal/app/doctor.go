@@ -14,6 +14,7 @@ import (
 
 	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/config"
+	"github.com/thanhbinh1905/posse/internal/confine"
 	"github.com/thanhbinh1905/posse/internal/dispatch"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	setupassets "github.com/thanhbinh1905/posse/internal/setup"
@@ -127,6 +128,15 @@ func (s *Service) collectDoctorChecks(ctx *axi.Context) (doctorResult, error) {
 	}
 	workerCacheStatus, workerCacheDetail, workerCacheAction := workerGoBuildCacheDiagnostic(home, workerCachePolicy)
 	addCheck("Posse Worker Go build cache", workerCacheStatus, workerCacheDetail, workerCacheAction)
+	if abi, err := confine.ABI(); err != nil {
+		detail := err.Error() + "; Workers fall back to the Git command-line guard"
+		if configErr == nil && cfg.Sandbox.Confine == "strict" {
+			detail = err.Error() + "; sandbox.confine = strict refuses Worker launches"
+		}
+		addCheck("Worker write confinement", "warn", detail, fmt.Sprintf("Use a Linux kernel with Landlock ABI %d or later", confine.RequiredABI))
+	} else {
+		addCheck("Worker write confinement", "ok", fmt.Sprintf("Landlock ABI %d confines pi, codex and claude Worker writes", abi), "")
+	}
 	if configErr != nil {
 		addCheck("config", "fail", configErr.Error(), configCheckAction(configErr))
 	} else {

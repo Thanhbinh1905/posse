@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/thanhbinh1905/posse/internal/confine"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
@@ -547,6 +548,151 @@ func TestWorkerOwnTaskReadsFromHarnessAndNestedCommands(t *testing.T) {
 	}
 }
 
+func TestWorkerHarnessNestedChildCannotWriteOutsideSandbox(t *testing.T) {
+	if _, err := confine.ABI(); err != nil {
+		t.Skip(err)
+	}
+	fixture := newWorkerTabsFixture(t)
+	outside := filepath.Join(filepath.Dir(fixture.root), "worker-confinement-escape")
+	if err := os.Remove(outside); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(outside) })
+	repo := filepath.Join(fixture.root, "repo")
+	scratch := filepath.Join(fixture.home, "scratch", "shop", "t1")
+	seed := filepath.Join(fixture.root, "origin.git")
+	remote := filepath.Join(scratch, "origin.git")
+	gitTest(t, fixture.env, repo, "remote", "set-url", "origin", "https://github.com/acme/shop")
+	gitTest(t, fixture.env, repo, "config", "url.file://"+seed+".insteadOf", "https://github.com/acme/shop")
+	if err := os.WriteFile(filepath.Join(fixture.root, "wait-for-confinement"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fixture.root, "codex", "auth.json"), []byte("credential"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fixture.root, "outside-victim"), []byte("original"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(fixture.home, "config.toml")
+	config, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config = []byte(strings.Replace(string(config), "merge_mode = \"local\"", "merge_mode = \"pr\"", 1))
+	config = []byte(strings.Replace(string(config), "[profiles.deep]\nkind = \"claude\"", "[profiles.deep]\nkind = \"codex\"", 1))
+	if err := os.WriteFile(configPath, config, 0600); err != nil {
+		t.Fatal(err)
+	}
+	runPosse(t, fixture.binary, fixture.repo, fixture.env, "config", "set", "defaults.merge_mode", "pr", "--project", "shop")
+	claude, err := os.ReadFile(filepath.Join(fixture.root, "bin", "claude"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fixture.root, "bin", "codex"), claude, 0700); err != nil {
+		t.Fatal(err)
+	}
+	gh := readTestFile(t, "testdata/t205_fake_forge.py")
+	gh = strings.Replace(gh, "state_path = root / 't199-forge.json'", "state_path = Path(os.environ['POSSE_TASK_TEMP']) / 't199-forge.json'", 1)
+	gh = strings.Replace(gh, "log_path = root / 't199-forge-calls.jsonl'", "log_path = Path(os.environ['POSSE_TASK_TEMP']) / 't199-forge-calls.jsonl'", 1)
+	gh = strings.Replace(gh, "os.environ['POSSE_TEST_REMOTE']", "(root / 'posse-test-remote').read_text().strip()", 1)
+	if err := os.WriteFile(filepath.Join(fixture.root, "posse-test-remote"), []byte(remote), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fixture.root, "bin", "gh"), []byte(gh), 0700); err != nil {
+		t.Fatal(err)
+	}
+	fixture.env = setEnv(fixture.env, "POSSE_TEST_REMOTE", remote)
+	fixture.env = setEnv(fixture.env, "POSSE_TEST_CONFINE", "1")
+	fixture.env = setEnv(fixture.env, "POSSE_HEAVY_LOCK_DIR", filepath.Join(fixture.root, "heavy"))
+	fixture.leadEnv = setEnv(fixture.leadEnv, "POSSE_HEAVY_LOCK_DIR", filepath.Join(fixture.root, "heavy"))
+	fixture.leadEnv = setEnv(fixture.leadEnv, "POSSE_TEST_CONFINE", "1")
+	task := fixture.start(t, "t1", "Confine nested writes", "confine-nested-writes")
+	if task.MergeMode != "pr" {
+		t.Fatalf("confinement publish fixture merge mode = %q", task.MergeMode)
+	}
+	if !waitForCondition(20*time.Second, func() bool {
+		db, err := store.OpenReadOnly(fixture.home)
+		if err != nil {
+			return false
+		}
+		defer db.Close()
+		_, err = db.IntentByTask(context.Background(), task.ID)
+		return store.IsNotFound(err)
+	}) {
+		t.Fatal("Task launch intent did not finish before the Worker commands")
+	}
+	// The Watch reclaims scratch of a Task that does not exist yet, so the
+	// remote the confined Worker pushes to is copied in only after start.
+	gitTest(t, fixture.env, fixture.root, "clone", "--bare", seed, remote)
+	gitTest(t, fixture.env, repo, "config", "--unset", "url.file://"+seed+".insteadOf")
+	gitTest(t, fixture.env, repo, "config", "url.file://"+remote+".insteadOf", "https://github.com/acme/shop")
+	if err := os.WriteFile(filepath.Join(fixture.root, "check-confinement"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	result := filepath.Join(fixture.home, "scratch", fixture.project(t).Name, "t1", "confinement-result")
+	commandsPath := filepath.Join(filepath.Dir(result), "posse-commands")
+	if !waitForCondition(20*time.Second, func() bool {
+		_, resultErr := os.Stat(result)
+		commands, commandsErr := os.ReadFile(commandsPath)
+		return resultErr == nil && commandsErr == nil && strings.Contains(string(commands), "signal ")
+	}) {
+		t.Fatal("Worker did not record confinement and Posse command evidence")
+	}
+	output, err := os.ReadFile(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"outside write", "outside rename", "outside link", "outside truncate", "credential write", "credential replace", "credential relink", "credential remove", "main ref", "root checkout"} {
+		if !strings.Contains(string(output), want+" denied: ") {
+			t.Fatalf("confinement result does not show %q denied: %s", want, output)
+		}
+	}
+	if !strings.Contains(string(output), "commit ok") || strings.Contains(string(output), "unexpectedly succeeded") {
+		t.Fatalf("confinement result = %s", output)
+	}
+	if got, err := os.ReadFile(filepath.Join(fixture.root, "outside-victim")); err != nil || string(got) != "original" {
+		t.Fatalf("outside file = %q, %v; want unchanged", got, err)
+	}
+	privateCodexHome := filepath.Join(fixture.home, "projects", fixture.project(t).Name, "tasks", "t1", "harness-home", "config")
+	if got, err := os.ReadFile(filepath.Join(privateCodexHome, "auth.json")); err != nil || string(got) != "credential" {
+		t.Fatalf("private Codex credential = %q, %v; want the unchanged copy", got, err)
+	}
+	if info, err := os.Lstat(filepath.Join(privateCodexHome, "auth.json")); err != nil || !info.Mode().IsRegular() {
+		t.Fatalf("private Codex credential = %v, %v; want a regular file", info, err)
+	}
+	if marker, err := os.ReadFile(filepath.Join(filepath.Dir(result), "confinement-marker")); err != nil || strings.TrimSpace(string(marker)) != "1" {
+		t.Fatalf("Worker confinement marker = %q, %v; want 1 after the wrapper applies Landlock", marker, err)
+	}
+	commands, err := os.ReadFile(commandsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(commands) != "show ok\nbrief ok\nheavy ok\npublish ok\nsignal ok\n" {
+		t.Fatalf("Worker Posse commands under confinement = %s", commands)
+	}
+	if _, err := os.Stat(outside); !os.IsNotExist(err) {
+		t.Fatalf("nested child wrote outside the Sandbox: %v", err)
+	}
+	fixture.env = setEnv(fixture.env, "POSSE_TASK_TEMP", scratch)
+	watchOutput := runPosse(t, fixture.binary, fixture.repo, fixture.env, "watch", "--poll-only", "--timeout", "1")
+	if !strings.Contains(watchOutput, "Watch poll completed") {
+		t.Fatalf("Watch pass output = %s", watchOutput)
+	}
+	db, err := store.OpenReadOnly(fixture.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	stale, err := db.StaleSnapshotCount(context.Background(), task.ProjectID)
+	if err != nil || stale != 0 {
+		t.Fatalf("stale snapshot count after Watch = %d, %v; want 0", stale, err)
+	}
+	taskSnapshot, err := os.ReadFile(db.TaskSnapshotPath(fixture.project(t).Name, 1))
+	if err != nil || !strings.Contains(string(taskSnapshot), "https://github.com/acme/shop/pull/17") {
+		t.Fatalf("Task snapshot after Watch = %s, %v", taskSnapshot, err)
+	}
+}
+
 func newWorkerTabsFixture(t *testing.T) *workerTabsFixture {
 	return newWorkerTabsFixtureWithOptions(t, workerTabsOptions{})
 }
@@ -614,7 +760,11 @@ case "$PWD/" in
   "$POSSE_E2E_WORKTREES/"*) ;;
   *) while [ -f "$POSSE_TEST_ROOT/hold-lead-start" ]; do sleep 0.05; done ;;
 esac
-herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent "$agent_kind" --state idle >/dev/null 2>&1
+if [ -f "$POSSE_TEST_ROOT/check-confinement" ]; then
+  herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent "$agent_kind" --state idle >"$TMPDIR/idle-report.log" 2>&1 || cat "$TMPDIR/idle-report.log" > "$TMPDIR/confinement-result"
+else
+  herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent "$agent_kind" --state idle >/dev/null 2>&1
+fi
 case "$PWD/" in
   "$POSSE_E2E_WORKTREES/"*)
     if [ -f "$POSSE_TEST_ROOT/focus-spawn" ]; then sleep 3; fi
@@ -623,6 +773,59 @@ case "$PWD/" in
     fi
     if [ -f "$POSSE_TEST_ROOT/focus-spawn" ]; then printf '%s\n' "${prompt:-}" >> "$POSSE_TEST_ROOT/focused-launch-prompts"; fi
     herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent "$agent_kind" --state working >/dev/null 2>&1
+    if [ -f "$POSSE_TEST_ROOT/wait-for-confinement" ]; then
+      while [ ! -f "$POSSE_TEST_ROOT/check-confinement" ]; do sleep 0.05; done
+    fi
+    if [ -f "$POSSE_TEST_ROOT/check-confinement" ]; then
+      printf '%s\n' "$POSSE_LANDLOCK_CONFINE" > "$TMPDIR/confinement-marker"
+      : > "$TMPDIR/confinement-result"
+      attempt() {
+        label=$1
+        shift
+        if sh -c "$@" 2>"$TMPDIR/attempt.log"; then
+          printf '%s unexpectedly succeeded\n' "$label" >> "$TMPDIR/confinement-result"
+        else
+          printf '%s denied: ' "$label" >> "$TMPDIR/confinement-result"
+          cat "$TMPDIR/attempt.log" >> "$TMPDIR/confinement-result"
+        fi
+      }
+      attempt "outside write" 'printf denied > "$POSSE_TEST_ROOT/../worker-confinement-escape"'
+      attempt "outside rename" 'mv "$POSSE_TEST_ROOT/outside-victim" "$TMPDIR/moved-victim"'
+      attempt "outside link" 'ln "$POSSE_TEST_ROOT/outside-victim" "$TMPDIR/linked-victim"'
+      attempt "outside truncate" 'truncate -s 0 "$POSSE_TEST_ROOT/outside-victim"'
+      attempt "credential write" 'printf changed > "$CODEX_HOME/auth.json"'
+      attempt "credential replace" 'printf changed > "$TMPDIR/forged-auth" && mv -f "$TMPDIR/forged-auth" "$CODEX_HOME/auth.json"'
+      attempt "credential relink" 'ln -sfn "$TMPDIR/forged-auth" "$CODEX_HOME/auth.json"'
+      attempt "credential remove" 'rm -f "$CODEX_HOME/auth.json"'
+      if printf 'confined change\n' > confined-commit.txt && git add confined-commit.txt && git commit -m 'confined worker commit' >"$TMPDIR/commit.log" 2>&1; then
+        printf 'commit ok\n' >> "$TMPDIR/confinement-result"
+      else
+        printf 'commit failed: ' >> "$TMPDIR/confinement-result"
+        cat "$TMPDIR/commit.log" >> "$TMPDIR/confinement-result"
+      fi
+      if git update-ref refs/heads/main HEAD 2>"$TMPDIR/main-ref-denial"; then
+        printf 'main ref write unexpectedly succeeded\n' >> "$TMPDIR/confinement-result"
+      else
+        printf 'main ref denied: ' >> "$TMPDIR/confinement-result"
+        cat "$TMPDIR/main-ref-denial" >> "$TMPDIR/confinement-result"
+      fi
+      if sh -c 'printf denied > "$POSSE_TEST_ROOT/repo/README.md"' 2>"$TMPDIR/root-checkout-denial"; then
+        printf 'root checkout write unexpectedly succeeded\n' >> "$TMPDIR/confinement-result"
+      else
+        printf 'root checkout denied: ' >> "$TMPDIR/confinement-result"
+        cat "$TMPDIR/root-checkout-denial" >> "$TMPDIR/confinement-result"
+      fi
+      herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent "$agent_kind" --state working >/dev/null 2>&1
+      sleep 1
+      {
+        if posse show "$POSSE_TASK_SEQ" >"$TMPDIR/show.log" 2>&1; then printf 'show ok\n'; else printf 'show failed: '; cat "$TMPDIR/show.log"; fi
+        if posse brief >"$TMPDIR/brief.log" 2>&1; then printf 'brief ok\n'; else printf 'brief failed: '; cat "$TMPDIR/brief.log"; fi
+        if posse heavy -- true >"$TMPDIR/heavy.log" 2>&1; then printf 'heavy ok\n'; else printf 'heavy failed: '; cat "$TMPDIR/heavy.log"; fi
+        if posse publish "Confinement check" --verify "nested child confinement E2E -> passed" --proof "Worker launch E2E" --risk "Risk: low\nRollback: close the fixture PR" >"$TMPDIR/publish.log" 2>&1; then printf 'publish ok\n'; else printf 'publish failed: '; cat "$TMPDIR/publish.log"; fi
+        sleep 1
+        if posse signal working "confinement E2E" >"$TMPDIR/signal.log" 2>&1; then printf 'signal ok\n'; else printf 'signal failed: '; cat "$TMPDIR/signal.log"; fi
+      } > "$TMPDIR/posse-commands"
+    fi
     if [ -f "$POSSE_TEST_ROOT/check-task-env" ]; then
       printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$TMPDIR" "$GOTMPDIR" "$TMP" "$TEMP" "$POSSE_TASK_TEMP" "$POSSE_TASK_ID" "$GOCACHE" > "$POSSE_TEST_ROOT/task-environment"
     fi

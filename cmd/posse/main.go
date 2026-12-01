@@ -1,10 +1,12 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 
 	"github.com/thanhbinh1905/posse/internal/app"
+	"github.com/thanhbinh1905/posse/internal/confine"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
@@ -12,9 +14,25 @@ import (
 var version = "dev"
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "_confine" {
+		if len(os.Args) < 4 {
+			fmt.Fprintln(os.Stderr, "posse confinement: usage: _confine <policy> <executable> [args...]")
+			os.Exit(125)
+		}
+		var policy confine.Policy
+		if err := json.Unmarshal([]byte(os.Args[2]), &policy); err != nil {
+			fmt.Fprintln(os.Stderr, "posse confinement: invalid policy:", err)
+			os.Exit(125)
+		}
+		if err := confine.Exec(policy, os.Args[3], os.Args[3:], os.Environ()); err != nil {
+			fmt.Fprintln(os.Stderr, "posse confinement: could not exec confined Worker:", err)
+			os.Exit(125)
+		}
+	}
 	service := app.New("", herdr.New())
 	store.MigrationGate = service.MigrationGate
 	service.DetachQueuedLaunch = true
+	service.ConfineWorkers = true
 	if len(os.Args) > 1 && os.Args[1] == "_ingest" {
 		os.Exit(service.RunIngest(os.Args[2:]))
 	}
