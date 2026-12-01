@@ -15,6 +15,7 @@ import (
 
 	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/confine"
+	"github.com/thanhbinh1905/posse/internal/heavy"
 	"github.com/thanhbinh1905/posse/internal/store"
 	"github.com/thanhbinh1905/posse/internal/taskplan"
 )
@@ -228,7 +229,14 @@ func workerConfinementEnvironment(home, sandbox, scratch, taskHome, kind, mode s
 	if err != nil {
 		return nil, err
 	}
-	writable := []string{sandbox, scratch, stateDir, cache, modCache}
+	heavyDir := heavy.LockDirectory()
+	if err := os.MkdirAll(heavyDir, 0o700); err != nil {
+		return nil, fmt.Errorf("create heavy command lock directory: %w", err)
+	}
+	if heavyDir, err = realDirectoryWithoutSymlink(heavyDir); err != nil {
+		return nil, err
+	}
+	writable := []string{sandbox, scratch, stateDir, cache, modCache, heavyDir}
 	gitWritable, err := workerGitMetadataDirectories(gitRepositories)
 	if err != nil {
 		return nil, err
@@ -282,6 +290,7 @@ func workerConfinementEnvironment(home, sandbox, scratch, taskHome, kind, mode s
 		"GOTELEMETRY":      "off",
 		"GOCACHE":          cache,
 		"GOMODCACHE":       modCache,
+		heavy.LockDirEnv:   heavyDir,
 	}, nil
 }
 

@@ -603,6 +603,8 @@ func TestWorkerHarnessNestedChildCannotWriteOutsideSandbox(t *testing.T) {
 	}
 	fixture.env = setEnv(fixture.env, "POSSE_TEST_REMOTE", remote)
 	fixture.env = setEnv(fixture.env, "POSSE_TEST_CONFINE", "1")
+	fixture.env = setEnv(fixture.env, "POSSE_HEAVY_LOCK_DIR", filepath.Join(fixture.root, "heavy"))
+	fixture.leadEnv = setEnv(fixture.leadEnv, "POSSE_HEAVY_LOCK_DIR", filepath.Join(fixture.root, "heavy"))
 	fixture.leadEnv = setEnv(fixture.leadEnv, "POSSE_TEST_CONFINE", "1")
 	task := fixture.start(t, "t1", "Confine nested writes", "confine-nested-writes")
 	if task.MergeMode != "pr" {
@@ -665,7 +667,7 @@ func TestWorkerHarnessNestedChildCannotWriteOutsideSandbox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(commands) != "show ok\nbrief ok\npublish ok\nsignal ok\n" {
+	if string(commands) != "show ok\nbrief ok\nheavy ok\npublish ok\nsignal ok\n" {
 		t.Fatalf("Worker Posse commands under confinement = %s", commands)
 	}
 	if _, err := os.Stat(outside); !os.IsNotExist(err) {
@@ -818,6 +820,7 @@ case "$PWD/" in
       {
         if posse show "$POSSE_TASK_SEQ" >"$TMPDIR/show.log" 2>&1; then printf 'show ok\n'; else printf 'show failed: '; cat "$TMPDIR/show.log"; fi
         if posse brief >"$TMPDIR/brief.log" 2>&1; then printf 'brief ok\n'; else printf 'brief failed: '; cat "$TMPDIR/brief.log"; fi
+        if posse heavy -- true >"$TMPDIR/heavy.log" 2>&1; then printf 'heavy ok\n'; else printf 'heavy failed: '; cat "$TMPDIR/heavy.log"; fi
         if posse publish "Confinement check" --verify "nested child confinement E2E -> passed" --proof "Worker launch E2E" --risk "Risk: low\nRollback: close the fixture PR" >"$TMPDIR/publish.log" 2>&1; then printf 'publish ok\n'; else printf 'publish failed: '; cat "$TMPDIR/publish.log"; fi
         sleep 1
         if posse signal working "confinement E2E" >"$TMPDIR/signal.log" 2>&1; then printf 'signal ok\n'; else printf 'signal failed: '; cat "$TMPDIR/signal.log"; fi

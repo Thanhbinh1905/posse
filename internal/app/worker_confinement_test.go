@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/confine"
+	"github.com/thanhbinh1905/posse/internal/heavy"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
 	"github.com/thanhbinh1905/posse/internal/taskplan"
@@ -143,6 +145,7 @@ func newConfinementFixture(t *testing.T) confinementFixture {
 	}
 	t.Setenv("PATH", f.bin+string(os.PathListSeparator)+"/bin")
 	t.Setenv("GOMODCACHE", f.moduleCache)
+	t.Setenv(heavy.LockDirEnv, filepath.Join(root, "heavy"))
 	t.Setenv("HOME", f.userHome)
 	for _, key := range []string{"PI_CODING_AGENT_DIR", "CODEX_HOME", "CLAUDE_CONFIG_DIR"} {
 		t.Setenv(key, "")
@@ -253,9 +256,12 @@ func TestWorkerConfinementWritesOnlyTaskStateCachesAndDatabaseFiles(t *testing.T
 	env := f.environment(t, "codex")
 	policy := shimPolicy(t, env, "codex")
 	harnessHome := filepath.Join(f.taskHome, "harness-home")
-	want := map[string]bool{f.sandbox: true, f.scratch: true, filepath.Join(harnessHome, "state"): true, env["GOCACHE"]: true, f.moduleCache: true}
+	want := map[string]bool{f.sandbox: true, f.scratch: true, filepath.Join(harnessHome, "state"): true, env["GOCACHE"]: true, f.moduleCache: true, filepath.Join(f.root, "heavy"): true}
 	if len(policy.Writable) != len(want) {
 		t.Fatalf("writable directories = %v, want exactly %v", policy.Writable, want)
+	}
+	if env[heavy.LockDirEnv] != filepath.Join(f.root, "heavy") {
+		t.Fatalf("Worker heavy lock directory = %q, want the granted %q", env[heavy.LockDirEnv], filepath.Join(f.root, "heavy"))
 	}
 	for _, path := range policy.Writable {
 		if !want[path] {
@@ -456,6 +462,14 @@ func TestConfinedLockChild(t *testing.T) {
 		}
 		if err := unix.Flock(int(file.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
 			t.Errorf("exclusive lock %s: %v", path, err)
+		}
+		if second, err := store.OpenLockFile(path); err != nil {
+			t.Errorf("open %s again: %v", path, err)
+		} else {
+			if err := unix.Flock(int(second.Fd()), unix.LOCK_EX|unix.LOCK_NB); !errors.Is(err, unix.EWOULDBLOCK) {
+				t.Errorf("second exclusive lock %s = %v, want EWOULDBLOCK", path, err)
+			}
+			_ = second.Close()
 		}
 		_ = file.Close()
 	}

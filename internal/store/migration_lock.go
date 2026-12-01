@@ -100,6 +100,7 @@ func OpenLockFile(path string) (*os.File, error) {
 		file, err = os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	}
 	if os.IsPermission(err) {
+		// flock(2) LOCK_EX does not need write access, unlike fcntl write locks.
 		file, err = os.Open(path)
 	}
 	return file, err
