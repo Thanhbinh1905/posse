@@ -884,7 +884,7 @@ func workerGitMetadataFiles(repositories []workerGitRepository) ([]string, error
 		}
 		path := filepath.Join(commonDir, "FETCH_HEAD")
 		if err := ensureRegularFile(path, true); err != nil {
-			return nil, fmt.Errorf("Worker Git fetch metadata %s: %w", path, err)
+			return nil, fmt.Errorf("worker Git fetch metadata %s: %w", path, err)
 		}
 		if _, ok := seen[path]; !ok {
 			seen[path] = struct{}{}
