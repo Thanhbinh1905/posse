@@ -11,6 +11,42 @@ import (
 	"testing"
 )
 
+func TestGitFetchDoesNotFollowRemoteTags(t *testing.T) {
+	root := t.TempDir()
+	remote := filepath.Join(root, "origin.git")
+	source := filepath.Join(root, "source")
+	worker := filepath.Join(root, "worker")
+	for _, args := range [][]string{{"init", "--bare", remote}, {"init", "--initial-branch=main", source}} {
+		command := exec.Command("git", append([]string{"-C", root}, args...)...)
+		if output, err := command.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, output)
+		}
+	}
+	for _, args := range [][]string{{"config", "user.name", "Test"}, {"config", "user.email", "test@example.test"}, {"commit", "--allow-empty", "--quiet", "-m", "initial"}, {"tag", "release"}, {"remote", "add", "origin", remote}, {"push", "origin", "main", "refs/tags/release"}} {
+		command := exec.Command("git", append([]string{"-C", source}, args...)...)
+		if output, err := command.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, output)
+		}
+	}
+	command := exec.Command("git", "init", "--initial-branch=worker", worker)
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("git init worker: %v\n%s", err, output)
+	}
+	command = exec.Command("git", "-C", worker, "remote", "add", "origin", remote)
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("add worker remote: %v\n%s", err, output)
+	}
+	if _, err := gitFetch(context.Background(), worker, "origin", "+refs/heads/main:refs/remotes/origin/main"); err != nil {
+		t.Fatalf("gitFetch() error = %v", err)
+	}
+	if _, err := exec.Command("git", "-C", worker, "rev-parse", "--verify", "refs/remotes/origin/main").Output(); err != nil {
+		t.Fatalf("target branch was not fetched: %v", err)
+	}
+	if _, err := exec.Command("git", "-C", worker, "show-ref", "--verify", "--quiet", "refs/tags/release").Output(); err == nil {
+		t.Fatal("gitFetch() followed the remote release tag")
+	}
+}
+
 func TestGitFetchRetriesTransientRefLock(t *testing.T) {
 	root := newGitFetchTestRepo(t)
 	bin, countPath := installFakeGitFetch(t)
