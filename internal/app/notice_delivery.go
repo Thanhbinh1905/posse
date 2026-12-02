@@ -57,7 +57,19 @@ func noticeDeliveryRow(delivery store.NoticeDelivery, includeToken bool) axi.Obj
 }
 
 func waitNoticeDeliveryRetry(ctx context.Context) error {
-	timer := time.NewTimer(100 * time.Millisecond)
+	return waitNoticeDelivery(ctx, 100*time.Millisecond)
+}
+
+func waitNoticeClaimRaceBackoff(ctx context.Context, attempt int) error {
+	delay := time.Second
+	if attempt < 5 {
+		delay = 100 * time.Millisecond << (attempt - 1)
+	}
+	return waitNoticeDelivery(ctx, delay)
+}
+
+func waitNoticeDelivery(ctx context.Context, delay time.Duration) error {
+	timer := time.NewTimer(delay)
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():
