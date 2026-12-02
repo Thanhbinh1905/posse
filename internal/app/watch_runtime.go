@@ -398,8 +398,11 @@ func (s *Service) ensureWatchRuntime(ctx context.Context, db *store.DB, home str
 
 	if state.PID > 0 {
 		reason := "stale heartbeat"
+		var failureErr error
 		if stored != nil {
-			if _, err := db.RaiseWatchRuntimeFailure(ctx, project.ID, state.Token, watchRuntimeFailureSummary(project, reason), currentTime()); err != nil {
+			raised, err := db.RaiseWatchRuntimeFailure(ctx, project.ID, state.Token, watchRuntimeFailureSummary(project, reason), currentTime())
+			failureErr = err
+			if err != nil && !raised {
 				return err
 			}
 			if err := stopStoredWatchRuntime(ctx, home, *stored); err != nil {
@@ -407,12 +410,17 @@ func (s *Service) ensureWatchRuntime(ctx context.Context, db *store.DB, home str
 			}
 		} else if state.HeartbeatAt > 0 && time.Since(time.UnixMilli(state.HeartbeatAt)) > time.Minute {
 			reason = "watch process stopped without a heartbeat for more than one minute"
-			if _, err := db.RaiseWatchRuntimeFailure(ctx, project.ID, state.Token, watchRuntimeFailureSummary(project, reason), currentTime()); err != nil {
+			raised, err := db.RaiseWatchRuntimeFailure(ctx, project.ID, state.Token, watchRuntimeFailureSummary(project, reason), currentTime())
+			failureErr = err
+			if err != nil && !raised {
 				return err
 			}
 		}
 		if err := db.ClearWatchRuntime(ctx, project.ID, state.PID, state.Token); err != nil {
 			return err
+		}
+		if failureErr != nil {
+			return failureErr
 		}
 	}
 

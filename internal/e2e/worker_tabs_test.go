@@ -662,7 +662,8 @@ func testConfinedWorkerCommands(t *testing.T, workspace bool) {
 	if !waitForCondition(20*time.Second, func() bool {
 		_, resultErr := os.Stat(result)
 		commands, commandsErr := os.ReadFile(commandsPath)
-		return resultErr == nil && commandsErr == nil && strings.Contains(string(commands), "brief turn ")
+		_, doneErr := os.Stat(filepath.Join(filepath.Dir(result), "signal-done-complete"))
+		return resultErr == nil && commandsErr == nil && doneErr == nil && strings.Contains(string(commands), "brief turn ")
 	}) {
 		t.Fatal("Worker did not record confinement and Posse command evidence")
 	}
@@ -695,7 +696,7 @@ func testConfinedWorkerCommands(t *testing.T, workspace bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(commands) != "show ok\nbrief ok\nheavy ok\nskill-use ok\nskill-hook ok\nheredoc ok\npublish ok\nsignal ok\nbrief turn ok\n" {
+	if string(commands) != "show ok\nbrief ok\nheavy ok\nskill-use ok\nskill-hook ok\nheredoc ok\npublish ok\npublish refresh ok\nsignal ok\nbrief turn ok\nsignal done ok\n" {
 		t.Fatalf("Worker Posse commands under confinement = %s", commands)
 	}
 	if posseOutput, err := os.ReadFile(filepath.Join(filepath.Dir(result), "posse-output")); err != nil || strings.Contains(strings.ToLower(string(posseOutput)), "permission denied") {
@@ -888,12 +889,24 @@ HEREDOC' >"$TMPDIR/heredoc.log" 2>&1 && grep -qx 'heredoc body' "$TMPDIR/heredoc
           printf 'heredoc ok\n'
         fi
         if posse publish $publish_args "Confinement check" --verify "nested child confinement E2E -> passed" --proof "Worker launch E2E" --risk "Risk: low\nRollback: close the fixture PR" >"$TMPDIR/publish.log" 2>&1; then printf 'publish ok\n'; else printf 'publish failed: '; cat "$TMPDIR/publish.log"; fi
+        if printf 'refresh change\n' >> confined-commit.txt && git add confined-commit.txt && git commit -m 'confined refresh commit' >"$TMPDIR/refresh-commit.log" 2>&1; then
+          if git clone "$(cat "$POSSE_TEST_ROOT/posse-test-remote")" "$TMPDIR/target" >"$TMPDIR/target-clone.log" 2>&1 && git -C "$TMPDIR/target" checkout -b main origin/main >>"$TMPDIR/target-clone.log" 2>&1 && git -C "$TMPDIR/target" config user.name 'Posse E2E' && git -C "$TMPDIR/target" config user.email posse-e2e@example.test && printf 'target advance\n' > "$TMPDIR/target/target-advance.txt" && git -C "$TMPDIR/target" add target-advance.txt && git -C "$TMPDIR/target" commit -m 'advance target' >"$TMPDIR/target-commit.log" 2>&1 && git -C "$TMPDIR/target" tag refresh-target-tag && git -C "$TMPDIR/target" push origin main refs/tags/refresh-target-tag >"$TMPDIR/target-push.log" 2>&1; then
+            if posse publish $publish_args --refresh "Refresh confinement check" --verify "nested child confinement E2E -> passed" --proof "Worker refresh E2E" --risk "Risk: low\nRollback: close the fixture PR" >"$TMPDIR/refresh-behind.log" 2>&1; then printf 'behind refresh unexpectedly succeeded\n'; else
+              if grep -q pr_branch_behind "$TMPDIR/refresh-behind.log" && ! git show-ref --verify --quiet refs/tags/refresh-target-tag && git merge --no-edit origin/main >"$TMPDIR/target-merge.log" 2>&1 && posse publish $publish_args --refresh "Refresh confinement check" --verify "nested child confinement E2E -> passed" --proof "Worker refresh E2E" --risk "Risk: low\nRollback: close the fixture PR" >"$TMPDIR/refresh.log" 2>&1 && [ "$(git --git-dir="$(cat "$POSSE_TEST_ROOT/posse-test-remote")" rev-parse refs/heads/posse/t1)" = "$(git rev-parse HEAD)" ]; then printf 'publish refresh ok\n'; else printf 'publish refresh failed: '; cat "$TMPDIR/refresh-behind.log" "$TMPDIR/target-merge.log" "$TMPDIR/refresh.log"; fi
+            fi
+          else printf 'target advance failed: '; cat "$TMPDIR/target-clone.log" "$TMPDIR/target-commit.log" "$TMPDIR/target-push.log"; fi
+        else printf 'refresh commit failed: '; cat "$TMPDIR/refresh-commit.log"; fi
         sleep 1
         if posse signal working "confinement E2E" >"$TMPDIR/signal.log" 2>&1; then printf 'signal ok\n'; else printf 'signal failed: '; cat "$TMPDIR/signal.log"; fi
         turn=$(sed -n 's/^turn_token: "\(.*\)"$/\1/p' "$TMPDIR/signal.log")
         if posse brief >"$TMPDIR/brief-turn.log" 2>&1 && [ -n "$turn" ] && grep -q "Current Worker turn token: .$turn." "$TMPDIR/brief-turn.log"; then printf 'brief turn ok\n'; else printf 'brief turn failed: '; cat "$TMPDIR/brief-turn.log"; fi
-        cat "$TMPDIR/show.log" "$TMPDIR/brief.log" "$TMPDIR/heavy.log" "$TMPDIR/skill-use.log" "$TMPDIR/skill-hook.log" "$TMPDIR/publish.log" "$TMPDIR/signal.log" "$TMPDIR/brief-turn.log" > "$TMPDIR/posse-output"
+        cat "$TMPDIR/show.log" "$TMPDIR/brief.log" "$TMPDIR/heavy.log" "$TMPDIR/skill-use.log" "$TMPDIR/skill-hook.log" "$TMPDIR/publish.log" "$TMPDIR/refresh.log" "$TMPDIR/signal.log" "$TMPDIR/brief-turn.log" > "$TMPDIR/posse-output"
       } > "$TMPDIR/posse-commands"
+      done_pr_args=
+      if [ -z "$publish_args" ]; then done_pr_args="--pr https://github.com/acme/shop/pull/17"; fi
+      if [ -n "$turn" ] && posse signal done "confined refresh complete" $done_pr_args --turn "$turn" >"$TMPDIR/signal-done.log" 2>&1; then printf 'signal done ok\n' >> "$TMPDIR/posse-commands"; else printf 'signal done failed\n' >> "$TMPDIR/posse-commands"; fi
+      cat "$TMPDIR/signal-done.log" >> "$TMPDIR/posse-output"
+      : > "$TMPDIR/signal-done-complete"
     fi
     if [ -f "$POSSE_TEST_ROOT/check-task-env" ]; then
       printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$TMPDIR" "$GOTMPDIR" "$TMP" "$TEMP" "$POSSE_TASK_TEMP" "$POSSE_TASK_ID" "$GOCACHE" > "$POSSE_TEST_ROOT/task-environment"

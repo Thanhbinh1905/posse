@@ -1032,6 +1032,9 @@ func TestWatchRuntimeStaleHeartbeatRaisesOneNoticeAndRepairs(t *testing.T) {
 	if pids := watchPIDs(f.root); len(pids) != 1 || pids[0] != pid {
 		t.Fatalf("supervision killed or replaced a nonresponsive watch instead of stopping gracefully: %v\n%s", pids, result.output)
 	}
+	if !strings.Contains(string(result.output), "did not stop gracefully") && !strings.Contains(string(result.output), "Project snapshot lock") {
+		t.Fatalf("stale Watch supervision did not report its blocked stop: %s", result.output)
+	}
 	if err := syscall.Kill(pid, syscall.SIGCONT); err != nil {
 		t.Fatal(err)
 	}

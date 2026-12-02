@@ -46,7 +46,12 @@ func TestWorkerGitMetadataScopeIncludesOnlyWorkspaceMemberBranches(t *testing.T)
 			want = append(want, confinementGitOutput(t, worktree, append([]string{"rev-parse", "--path-format=absolute"}, args...)...))
 		}
 		commonDir := confinementGitOutput(t, worktree, "rev-parse", "--path-format=absolute", "--git-common-dir")
-		want = append(want, filepath.Join(commonDir, "refs", "heads", "posse"), filepath.Join(commonDir, "logs", "refs", "heads", "posse"))
+		want = append(want,
+			filepath.Join(commonDir, "refs", "heads", "posse"),
+			filepath.Join(commonDir, "logs", "refs", "heads", "posse"),
+			filepath.Join(commonDir, "refs", "remotes", "origin"),
+			filepath.Join(commonDir, "logs", "refs", "remotes", "origin"),
+		)
 	}
 	got, err := workerGitMetadataDirectories(repositories)
 	if err != nil {

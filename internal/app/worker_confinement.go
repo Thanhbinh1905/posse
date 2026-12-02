@@ -842,7 +842,12 @@ func workerGitMetadataDirectories(repositories []workerGitRepository) ([]string,
 				return nil, err
 			}
 		}
-		for _, path := range []string{filepath.Join(commonDir, "refs", "heads", "posse"), filepath.Join(commonDir, "logs", "refs", "heads", "posse")} {
+		for _, path := range []string{
+			filepath.Join(commonDir, "refs", "heads", "posse"),
+			filepath.Join(commonDir, "logs", "refs", "heads", "posse"),
+			filepath.Join(commonDir, "refs", "remotes", "origin"),
+			filepath.Join(commonDir, "logs", "refs", "remotes", "origin"),
+		} {
 			if err := os.MkdirAll(path, 0700); err != nil {
 				return nil, err
 			}
