@@ -304,11 +304,6 @@ func workerConfinementEnvironment(home, sandbox, scratch, taskHome, kind, mode s
 	if err != nil {
 		return nil, err
 	}
-	gitFiles, err := workerGitMetadataFiles(gitRepositories)
-	if err != nil {
-		return nil, err
-	}
-	databaseFiles = append(databaseFiles, gitFiles...)
 	if err := ensureWorkerLockFiles(home, taskHome, projectID, gitRepositories); err != nil {
 		return nil, err
 	}
@@ -866,32 +861,6 @@ func workerGitMetadataDirectories(repositories []workerGitRepository) ([]string,
 		}
 	}
 	return writable, nil
-}
-
-func workerGitMetadataFiles(repositories []workerGitRepository) ([]string, error) {
-	seen := make(map[string]struct{})
-	var files []string
-	for _, repository := range repositories {
-		command := exec.Command("git", "-C", repository.root, "rev-parse", "--path-format=absolute", "--git-common-dir")
-		command.Env = workerGitCommandEnvironment()
-		output, err := command.Output()
-		if err != nil {
-			return nil, fmt.Errorf("resolve Worker Git common directory from %s: %w", repository.root, err)
-		}
-		commonDir, err := realDirectory(strings.TrimSpace(string(output)))
-		if err != nil {
-			return nil, err
-		}
-		path := filepath.Join(commonDir, "FETCH_HEAD")
-		if err := ensureRegularFile(path, true); err != nil {
-			return nil, fmt.Errorf("worker Git fetch metadata %s: %w", path, err)
-		}
-		if _, ok := seen[path]; !ok {
-			seen[path] = struct{}{}
-			files = append(files, path)
-		}
-	}
-	return files, nil
 }
 
 func workerGitCommandEnvironment() []string {

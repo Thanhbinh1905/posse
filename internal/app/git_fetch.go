@@ -28,7 +28,7 @@ func gitFetch(ctx context.Context, root string, args ...string) (string, error) 
 	defer lock.Close()
 	defer unix.Flock(int(lock.Fd()), unix.LOCK_UN)
 
-	commandArgs := append([]string{"fetch", "--no-tags"}, args...)
+	commandArgs := append([]string{"fetch", "--no-tags", "--no-write-fetch-head"}, args...)
 	for attempt := 0; ; attempt++ {
 		reportWatchProgress(ctx)
 		output, err := gitOutput(ctx, root, commandArgs...)

@@ -32,18 +32,37 @@ func TestGitFetchDoesNotFollowRemoteTags(t *testing.T) {
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("git init worker: %v\n%s", err, output)
 	}
-	command = exec.Command("git", "-C", worker, "remote", "add", "origin", remote)
-	if output, err := command.CombinedOutput(); err != nil {
-		t.Fatalf("add worker remote: %v\n%s", err, output)
+	for _, args := range [][]string{{"config", "user.name", "Test"}, {"config", "user.email", "test@example.test"}, {"commit", "--allow-empty", "--quiet", "-m", "initial"}, {"remote", "add", "origin", remote}} {
+		command := exec.Command("git", append([]string{"-C", worker}, args...)...)
+		if output, err := command.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, output)
+		}
 	}
-	if _, err := gitFetch(context.Background(), worker, "origin", "+refs/heads/main:refs/remotes/origin/main"); err != nil {
+	workerWorktree := filepath.Join(root, "worker-worktree")
+	command = exec.Command("git", "-C", worker, "worktree", "add", "--quiet", "-b", "posse/t1", workerWorktree, "HEAD")
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("add linked Worker worktree: %v\n%s", err, output)
+	}
+	commonDir := confinementGitOutput(t, workerWorktree, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	fetchHead := filepath.Join(commonDir, "FETCH_HEAD")
+	wantFetchHead := []byte("preserve existing FETCH_HEAD\n")
+	if err := os.WriteFile(fetchHead, wantFetchHead, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gitFetch(context.Background(), workerWorktree, "origin", "+refs/heads/main:refs/remotes/origin/main"); err != nil {
 		t.Fatalf("gitFetch() error = %v", err)
 	}
-	if _, err := exec.Command("git", "-C", worker, "rev-parse", "--verify", "refs/remotes/origin/main").Output(); err != nil {
+	if _, err := exec.Command("git", "-C", workerWorktree, "rev-parse", "--verify", "refs/remotes/origin/main").Output(); err != nil {
 		t.Fatalf("target branch was not fetched: %v", err)
 	}
-	if _, err := exec.Command("git", "-C", worker, "show-ref", "--verify", "--quiet", "refs/tags/release").Output(); err == nil {
+	if _, err := exec.Command("git", "-C", workerWorktree, "show-ref", "--verify", "--quiet", "refs/tags/release").Output(); err == nil {
 		t.Fatal("gitFetch() followed the remote release tag")
+	}
+	if got, err := os.ReadFile(fetchHead); err != nil || string(got) != string(wantFetchHead) {
+		t.Fatalf("gitFetch() changed common-dir FETCH_HEAD to %q, %v; want %q", got, err, wantFetchHead)
+	}
+	if _, err := os.Stat(fetchHead + ".lock"); !os.IsNotExist(err) {
+		t.Fatalf("gitFetch() created common-dir FETCH_HEAD.lock: stat error = %v", err)
 	}
 }
 
