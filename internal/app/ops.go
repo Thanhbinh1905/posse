@@ -485,6 +485,23 @@ func (s *Service) wait(ctx *axi.Context, args []string) error {
 	if timeout > 0 {
 		deadline = time.Now().Add(timeout)
 	}
+	deadlinePassed := func() bool { return !deadline.IsZero() && !time.Now().Before(deadline) }
+	printTimeout := func() error {
+		home, err := s.homePath()
+		if err != nil {
+			return err
+		}
+		cfg, err := config.Load(home, project.Name)
+		if err != nil {
+			return configError(err)
+		}
+		result := axi.Object{{Key: "project", Value: project.Name}, {Key: "notices", Value: []any{}}, {Key: "state", Value: "timeout"}, {Key: "lowkey", Value: cfg.Lowkey.Lead}, {Key: "reporting_rule", Value: reportingRule(cfg.Lowkey.Lead)}}
+		if acknowledged >= 0 {
+			result = append(result, axi.Field{Key: "acknowledged", Value: acknowledged})
+		}
+		result = append(result, axi.Field{Key: "help", Value: []any{"Run `posse watch` to keep waiting for a Notice"}})
+		return ctx.Print(result)
+	}
 	lastHerdrReconcile := time.Time{}
 	lastReexecCheck := time.Time{}
 	claimRaceAttempts := 0
@@ -534,6 +551,9 @@ func (s *Service) wait(ctx *axi.Context, args []string) error {
 					if prior.LeaseUntil > currentTime() {
 						if err := waitNoticeDeliveryRetry(ctx.Context); err != nil {
 							return err
+						}
+						if deadlinePassed() {
+							return printTimeout()
 						}
 						continue
 					}
@@ -637,6 +657,9 @@ func (s *Service) wait(ctx *axi.Context, args []string) error {
 					if err := waitNoticeClaimRaceBackoff(ctx.Context, claimRaceAttempts); err != nil {
 						return err
 					}
+					if deadlinePassed() {
+						return printTimeout()
+					}
 					continue
 				}
 				if err != nil {
@@ -645,6 +668,9 @@ func (s *Service) wait(ctx *axi.Context, args []string) error {
 				if !claimed {
 					if err := waitNoticeDeliveryRetry(ctx.Context); err != nil {
 						return err
+					}
+					if deadlinePassed() {
+						return printTimeout()
 					}
 					continue
 				}
@@ -734,21 +760,8 @@ func (s *Service) wait(ctx *axi.Context, args []string) error {
 			}
 			lastReexecCheck = time.Now()
 		}
-		if !deadline.IsZero() && !time.Now().Before(deadline) {
-			home, err := s.homePath()
-			if err != nil {
-				return err
-			}
-			cfg, err := config.Load(home, project.Name)
-			if err != nil {
-				return configError(err)
-			}
-			result := axi.Object{{Key: "project", Value: project.Name}, {Key: "notices", Value: []any{}}, {Key: "state", Value: "timeout"}, {Key: "lowkey", Value: cfg.Lowkey.Lead}, {Key: "reporting_rule", Value: reportingRule(cfg.Lowkey.Lead)}}
-			if acknowledged >= 0 {
-				result = append(result, axi.Field{Key: "acknowledged", Value: acknowledged})
-			}
-			result = append(result, axi.Field{Key: "help", Value: []any{"Run `posse watch` to keep waiting for a Notice"}})
-			return ctx.Print(result)
+		if deadlinePassed() {
+			return printTimeout()
 		}
 		select {
 		case <-stopSignals:

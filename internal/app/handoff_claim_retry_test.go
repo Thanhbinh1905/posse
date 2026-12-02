@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
@@ -31,7 +32,7 @@ func handoffClaimFixture(t *testing.T) (string, string, store.Project, *store.DB
 	return home, repo, project, db
 }
 
-func runHandoffWatch(t *testing.T, home, repo, destination string) (int, string) {
+func runHandoffWatch(t *testing.T, home, repo, destination, timeout string) (int, string) {
 	t.Helper()
 	t.Chdir(repo)
 	t.Setenv("HERDR_ENV", "1")
@@ -39,7 +40,7 @@ func runHandoffWatch(t *testing.T, home, repo, destination string) (int, string)
 	t.Setenv("HERDR_WORKSPACE_ID", "w1")
 	fake := herdr.NewFake()
 	fake.SnapshotValue = herdr.Snapshot{ServerStartedAt: "server-generation-1", Panes: []herdr.Pane{{PaneID: "w1:p1", WorkspaceID: "w1", Label: "posse:shop:lead", Agent: "claude", AgentStatus: "idle"}}}
-	return runCLI(t, testService(home, fake), "watch", "--json", "--quiet-routine", "--handoff", "--destination", destination, "--timeout", "10000")
+	return runCLI(t, testService(home, fake), "watch", "--json", "--quiet-routine", "--handoff", "--destination", destination, "--timeout", timeout)
 }
 
 func TestHandoffWatchSkipsRejectedBatchAcknowledgedLater(t *testing.T) {
@@ -68,7 +69,7 @@ func TestHandoffWatchSkipsRejectedBatchAcknowledgedLater(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	code, output := runHandoffWatch(t, home, repo, destination)
+	code, output := runHandoffWatch(t, home, repo, destination, "10000")
 	if code != 0 || !strings.Contains(output, fmt.Sprintf(`"id":%d`, freshID)) || strings.Contains(output, fmt.Sprintf(`"id":%d`, staleID)) {
 		t.Fatalf("handoff Watch did not deliver the fresh batch: code=%d output=%s", code, output)
 	}
@@ -105,7 +106,7 @@ func TestHandoffWatchRetriesRepeatedClaimContention(t *testing.T) {
 		_ = db.Close()
 	})
 
-	code, output := runHandoffWatch(t, home, repo, "claude:lead-session")
+	code, output := runHandoffWatch(t, home, repo, "claude:lead-session", "10000")
 	if code != 0 || !strings.Contains(output, fmt.Sprintf(`"id":%d`, realID)) || strings.Contains(output, "watch_state_changed") {
 		t.Fatalf("handoff Watch exited under claim contention: code=%d output=%s", code, output)
 	}
@@ -116,5 +117,36 @@ func TestHandoffWatchRetriesRepeatedClaimContention(t *testing.T) {
 	}
 	if attempts != races+1 {
 		t.Fatalf("claim attempts = %d, want %d", attempts, races+1)
+	}
+}
+
+func TestHandoffWatchTimesOutUnderPersistentClaimContention(t *testing.T) {
+	ctx := context.Background()
+	home, repo, project, db := handoffClaimFixture(t)
+	if _, err := db.CreateNotice(ctx, store.Notice{ProjectID: project.ID, Kind: "task_done", Summary: "first"}); err != nil {
+		t.Fatal(err)
+	}
+	attempts := 0
+	watchBeforeHandoffClaim = func(ids []int64) {
+		attempts++
+		if attempts > 10 {
+			return
+		}
+		if _, err := db.CreateNotice(ctx, store.Notice{ProjectID: project.ID, Kind: "task_done", Summary: fmt.Sprintf("next %d", attempts)}); err != nil {
+			t.Errorf("create Notice: %v", err)
+		}
+		if _, err := db.AckNotices(ctx, project.ID, []string{fmt.Sprint(ids[0])}); err != nil {
+			t.Errorf("concurrent ack: %v", err)
+		}
+	}
+	t.Cleanup(func() {
+		watchBeforeHandoffClaim = nil
+		_ = db.Close()
+	})
+
+	started := time.Now()
+	code, output := runHandoffWatch(t, home, repo, "claude:lead-session", "300")
+	if elapsed := time.Since(started); code != 0 || !strings.Contains(output, `"state":"timeout"`) || elapsed > 3*time.Second {
+		t.Fatalf("handoff Watch ignored --timeout under claim contention: code=%d elapsed=%s output=%s", code, elapsed, output)
 	}
 }
