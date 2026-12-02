@@ -628,16 +628,16 @@ func (s *Service) wait(ctx *axi.Context, args []string) error {
 				if err != nil {
 					return err
 				}
+				if watchBeforeHandoffClaim != nil {
+					watchBeforeHandoffClaim(ids)
+				}
 				delivery, claimed, err := db.ClaimNoticeDelivery(ctx.Context, project.ID, ids, parsed.Flags["destination"], generation, token, currentTime(), noticeDeliveryLeaseTimeout.Milliseconds())
 				if errors.Is(err, store.ErrStateRace) {
 					claimRaceAttempts++
-					if claimRaceAttempts <= 3 {
-						if err := waitNoticeDeliveryRetry(ctx.Context); err != nil {
-							return err
-						}
-						continue
+					if err := waitNoticeClaimRaceBackoff(ctx.Context, claimRaceAttempts); err != nil {
+						return err
 					}
-					return axi.Failure("watch_state_changed", "Notice state changed repeatedly while claiming the handoff; retry this Watch.", true)
+					continue
 				}
 				if err != nil {
 					return err
