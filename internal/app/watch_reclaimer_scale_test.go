@@ -1,9 +1,11 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -20,6 +22,9 @@ func TestConcurrentReclaimerScaleDoesNotStarveTaskIntent(t *testing.T) {
 	initRepo(t, otherRoot)
 	other, err := fixture.db.CreateProject(ctx, "other", otherRoot, "main")
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(fixture.home, "projects", other.Name), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	competitorRoot := filepath.Join(fixture.root, "competitor")
@@ -76,21 +81,31 @@ func TestConcurrentReclaimerScaleDoesNotStarveTaskIntent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	services := []*Service{fixture.service, testService(fixture.home, herdr.NewFake())}
 	projects := []store.Project{fixture.project, other}
 	reclaimerStarted := time.Now()
-	for i := range projects {
-		services[i].startProjectReclaimer(ctx, fixture.db, projects[i], fixture.home)
+	commands := make([]*exec.Cmd, len(projects))
+	outputs := make([]bytes.Buffer, len(projects))
+	exits := make(chan error, len(projects))
+	for i, project := range projects {
+		commands[i] = exec.CommandContext(ctx, os.Args[0], "-test.run=^TestPollOnlyWatchScaleChild$")
+		commands[i].Dir = project.Root
+		commands[i].Env = append(os.Environ(), "POSSE_TEST_WATCH_HOME="+fixture.home, "POSSE_TEST_WATCH_PROC_ROOT="+fakeProc)
+		commands[i].Stdout = &outputs[i]
+		commands[i].Stderr = &outputs[i]
+		if err := commands[i].Start(); err != nil {
+			t.Fatal(err)
+		}
+		go func(command *exec.Cmd) { exits <- command.Wait() }(commands[i])
 	}
 	deadline := time.Now().Add(5 * time.Second)
-	for _, project := range projects {
+	for i, project := range projects {
 		marker := filepath.Join(fixture.home, "projects", project.Name, "project-reclaimer.stamp")
 		for {
 			if _, err := os.Stat(marker); err == nil {
 				break
 			}
 			if time.Now().After(deadline) {
-				t.Fatalf("Project %s Reclaimer did not claim its pass", project.Name)
+				t.Fatalf("Project %s poll-only Watch did not start its Reclaimer: %s", project.Name, outputs[i].String())
 			}
 			time.Sleep(time.Millisecond)
 		}
@@ -132,16 +147,32 @@ func TestConcurrentReclaimerScaleDoesNotStarveTaskIntent(t *testing.T) {
 		_ = probe.Close()
 		time.Sleep(time.Millisecond)
 	}
-	for i, service := range services {
-		if !service.waitForWatchMaintenance(3 * time.Minute) {
-			t.Fatalf("Project %s Reclaimer did not finish", projects[i].Name)
-		}
-		if state := service.reclaimerStateFor(projects[i].ID); state.failures != 0 {
-			t.Fatalf("Project %s Reclaimer failed %d times", projects[i].Name, state.failures)
+	for i := range projects {
+		select {
+		case err := <-exits:
+			if err != nil {
+				t.Fatalf("Project %s poll-only Watch: %v\n%s", projects[i].Name, err, outputs[i].String())
+			}
+		case <-ctx.Done():
+			t.Fatalf("poll-only Watches did not finish: %v", ctx.Err())
 		}
 	}
 	if observedReclaimerLock {
 		t.Fatal("Reclaimer acquired the mount lock for cleaned terminal history")
 	}
-	t.Logf("two concurrent Project Reclaimers screened 1,606 cleaned terminal Tasks in %s; competing Task intent completed in %s with the real 3s lock budget; mount-lock acquisitions observed during the 500ms, 1ms-interval probe: 0", time.Since(reclaimerStarted), intentWait)
+	t.Logf("two concurrent poll-only Watch CLIs screened 1,606 cleaned terminal Tasks in %s; competing Task intent completed in %s with the real 3s lock budget; mount-lock acquisitions observed during the 500ms, 1ms-interval probe: 0", time.Since(reclaimerStarted), intentWait)
+}
+
+func TestPollOnlyWatchScaleChild(t *testing.T) {
+	home := os.Getenv("POSSE_TEST_WATCH_HOME")
+	if home == "" {
+		t.Skip("run by TestConcurrentReclaimerScaleDoesNotStarveTaskIntent")
+	}
+	previousProcRoot := procRoot
+	procRoot = os.Getenv("POSSE_TEST_WATCH_PROC_ROOT")
+	t.Cleanup(func() { procRoot = previousProcRoot })
+	service := testService(home, herdr.NewFake())
+	if code := service.CLI().Run([]string{"watch", "--poll-only", "--timeout", "1000"}); code != 0 {
+		t.Fatalf("poll-only Watch exited with code %d", code)
+	}
 }
