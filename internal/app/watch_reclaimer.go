@@ -325,8 +325,61 @@ func (s *Service) reclaimProject(ctx context.Context, db *store.DB, project stor
 			items = append(items, item)
 		}
 	}
+	needsCleanup := map[int64]bool{}
+	terminalTasks := []store.Task{}
 	for _, task := range tasks {
-		if !terminalScratchState(task.State) {
+		if terminalScratchState(task.State) {
+			terminalTasks = append(terminalTasks, task)
+		}
+	}
+	artifactState := map[int64]bool{}
+	if !project.IsWorkspace() {
+		artifactState, err = taskReclaimerArtifactState(ctx, home, project, terminalTasks)
+		if err != nil {
+			return err
+		}
+	}
+	type processCandidate struct {
+		task  store.Task
+		roots []ownedProcessRoot
+	}
+	processCandidates := []processCandidate{}
+	processRoots := []ownedProcessRoot{}
+	for _, task := range terminalTasks {
+		if project.IsWorkspace() {
+			needsCleanup[task.ID] = true
+			continue
+		}
+		needed, err := taskHasReclaimerCleanupState(ctx, db, home, project, task)
+		if err != nil {
+			return err
+		}
+		if needed || artifactState[task.ID] {
+			needsCleanup[task.ID] = true
+			continue
+		}
+		roots, err := taskReclaimerProcessRoots(home, project, task)
+		if err != nil {
+			return err
+		}
+		processCandidates = append(processCandidates, processCandidate{task: task, roots: roots})
+		processRoots = append(processRoots, roots...)
+	}
+	if len(processCandidates) > 0 {
+		pids, err := processIDsInRoots(processRoots)
+		if err != nil {
+			return axi.Failure("prune_incomplete", err.Error(), true, "Resolve Task scratch processes, then retry")
+		}
+		for _, pid := range pids {
+			for _, candidate := range processCandidates {
+				if processReferencesRoots(pid, candidate.roots) {
+					needsCleanup[candidate.task.ID] = true
+				}
+			}
+		}
+	}
+	for _, task := range tasks {
+		if !terminalScratchState(task.State) || !needsCleanup[task.ID] {
 			continue
 		}
 		if err := withSandboxStateLock(ctx, db, func() error {
@@ -522,18 +575,118 @@ func canonicalExistingGitPath(path string) (string, bool) {
 	return filepath.Clean(resolved), true
 }
 
-func stopTaskReclaimProcesses(ctx context.Context, db *store.DB, home string, project store.Project, task store.Task) error {
+func taskReclaimerProcessRoots(home string, project store.Project, task store.Task) ([]ownedProcessRoot, error) {
 	scratchRoot, err := validatedTaskScratchRoot(home, project, task)
 	if err != nil {
-		return axi.Failure("prune_incomplete", err.Error(), true, "Repair the Task scratch path, then retry")
+		return nil, axi.Failure("prune_incomplete", err.Error(), true, "Repair the Task scratch path, then retry")
 	}
 	candidateRoot, err := taskCandidateRoot(home, project, task)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	roots := []ownedProcessRoot{{path: scratchRoot, includeOpenFiles: true, includeMappedFiles: true}}
-	if _, err := os.Lstat(candidateRoot); err == nil {
-		roots = append(roots, ownedProcessRoot{path: candidateRoot, includeOpenFiles: true, includeMappedFiles: true})
+	roots := []ownedProcessRoot{
+		{path: scratchRoot, includeOpenFiles: true, includeMappedFiles: true},
+		{path: candidateRoot, includeOpenFiles: true, includeMappedFiles: true},
+	}
+	return roots, nil
+}
+
+func taskNeedsReclaimerCleanup(ctx context.Context, db *store.DB, home string, project store.Project, task store.Task) (bool, error) {
+	needed, err := taskHasReclaimerCleanupState(ctx, db, home, project, task)
+	if err != nil || needed {
+		return needed, err
+	}
+	artifacts, err := taskReclaimerArtifactState(ctx, home, project, []store.Task{task})
+	if err != nil {
+		return false, err
+	}
+	if artifacts[task.ID] {
+		return true, nil
+	}
+	roots, err := taskReclaimerProcessRoots(home, project, task)
+	if err != nil {
+		return false, err
+	}
+	pids, err := processIDsInRoots(roots)
+	if err != nil {
+		return false, axi.Failure("prune_incomplete", err.Error(), true, "Resolve Task scratch processes, then retry")
+	}
+	return len(pids) > 0, nil
+}
+
+func taskHasReclaimerCleanupState(ctx context.Context, db *store.DB, home string, project store.Project, task store.Task) (bool, error) {
+	roots, err := taskReclaimerProcessRoots(home, project, task)
+	if err != nil {
+		return false, err
+	}
+	for _, root := range roots {
+		if _, err := os.Lstat(root.path); err == nil {
+			return true, nil
+		} else if !os.IsNotExist(err) {
+			return false, err
+		}
+	}
+	candidates, err := db.ValidationCandidates(ctx, task.ID)
+	if err != nil {
+		return false, err
+	}
+	if len(candidates) > 0 {
+		return true, nil
+	}
+	return false, nil
+}
+
+func taskReclaimerArtifactState(ctx context.Context, home string, project store.Project, tasks []store.Task) (map[int64]bool, error) {
+	state := make(map[int64]bool)
+	if len(tasks) == 0 {
+		return state, nil
+	}
+	worktrees, err := gitOutput(ctx, project.Root, "worktree", "list", "--porcelain")
+	if err != nil {
+		return nil, err
+	}
+	worktreePaths := []string{}
+	for _, line := range strings.Split(worktrees, "\n") {
+		if path, ok := strings.CutPrefix(line, "worktree "); ok {
+			worktreePaths = append(worktreePaths, path)
+		}
+	}
+	refs, err := gitOutput(ctx, project.Root, "for-each-ref", "--format=%(refname)", "refs/posse/candidate")
+	if err != nil {
+		return nil, err
+	}
+	refSet := make(map[string]bool)
+	for _, ref := range strings.Fields(refs) {
+		refSet[ref] = true
+	}
+	for _, task := range tasks {
+		roots, err := taskReclaimerProcessRoots(home, project, task)
+		if err != nil {
+			return nil, err
+		}
+		if refSet[fmt.Sprintf("refs/posse/candidate/t%d", task.Seq)] || refSet[fmt.Sprintf("refs/posse/candidate/archive/t%d", task.Seq)] {
+			state[task.ID] = true
+			continue
+		}
+		for _, worktree := range worktreePaths {
+			for _, root := range roots {
+				if pathInside(worktree, root.path) {
+					state[task.ID] = true
+					break
+				}
+			}
+			if state[task.ID] {
+				break
+			}
+		}
+	}
+	return state, nil
+}
+
+func stopTaskReclaimProcesses(ctx context.Context, db *store.DB, home string, project store.Project, task store.Task) error {
+	roots, err := taskReclaimerProcessRoots(home, project, task)
+	if err != nil {
+		return err
 	}
 	if err := ensureNoLiveTaskUsesRoots(ctx, db, project, roots); err != nil {
 		return err
