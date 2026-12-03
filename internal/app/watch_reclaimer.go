@@ -664,13 +664,13 @@ func taskReclaimerArtifactState(ctx context.Context, home string, project store.
 		if err != nil {
 			return nil, err
 		}
-		if refSet[fmt.Sprintf("refs/posse/candidate/t%d", task.Seq)] || refSet[fmt.Sprintf("refs/posse/candidate/archive/t%d", task.Seq)] {
+		if taskHasCandidateRef(refSet, task.Seq) {
 			state[task.ID] = true
 			continue
 		}
 		for _, worktree := range worktreePaths {
 			for _, root := range roots {
-				if pathInside(worktree, root.path) {
+				if reclaimerWorktreeInsideRoot(worktree, root.path) {
 					state[task.ID] = true
 					break
 				}
@@ -681,6 +681,32 @@ func taskReclaimerArtifactState(ctx context.Context, home string, project store.
 		}
 	}
 	return state, nil
+}
+
+func taskHasCandidateRef(refs map[string]bool, taskSeq int) bool {
+	for _, prefix := range []string{
+		fmt.Sprintf("refs/posse/candidate/t%d", taskSeq),
+		fmt.Sprintf("refs/posse/candidate/archive/t%d", taskSeq),
+	} {
+		for ref := range refs {
+			if ref == prefix || strings.HasPrefix(ref, prefix+"/") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func reclaimerWorktreeInsideRoot(path, root string) bool {
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return false
+	}
+	root, err = filepath.Abs(root)
+	if err != nil {
+		return false
+	}
+	return lexicallyInside(filepath.Clean(path), filepath.Clean(root))
 }
 
 func stopTaskReclaimProcesses(ctx context.Context, db *store.DB, home string, project store.Project, task store.Task) error {
