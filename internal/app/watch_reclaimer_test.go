@@ -13,6 +13,166 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
+func TestTaskNeedsReclaimerCleanupSkipsOnlyAbsentScratchAndCandidateState(t *testing.T) {
+	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+	ctx := context.Background()
+	taskID, err := fixture.db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 9, Type: "change", Title: "Terminal Task", Branch: "posse/t9", BaseRef: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.db.ExecContext(ctx, `UPDATE tasks SET state=? WHERE id=?`, string(store.StateTornDown), taskID); err != nil {
+		t.Fatal(err)
+	}
+	task, err := fixture.db.TaskByID(ctx, fixture.project.ID, taskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	needed, err := taskNeedsReclaimerCleanup(ctx, fixture.db, fixture.home, fixture.project, task)
+	if err != nil || needed {
+		t.Fatalf("cleaned Task needs reclaimer cleanup = %t, %v; want false, nil", needed, err)
+	}
+	scratch, err := validatedTaskScratchRoot(fixture.home, fixture.project, task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(scratch, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	needed, err = taskNeedsReclaimerCleanup(ctx, fixture.db, fixture.home, fixture.project, task)
+	if err != nil || !needed {
+		t.Fatalf("Task with scratch data needs reclaimer cleanup = %t, %v; want true, nil", needed, err)
+	}
+}
+
+func TestReclaimerDetectsOrphanProcessReferencingAbsentCandidateRoot(t *testing.T) {
+	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+	ctx := context.Background()
+	taskID, err := fixture.db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 9, Type: "change", Title: "Terminal Task", Branch: "posse/t9", BaseRef: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.db.ExecContext(ctx, `UPDATE tasks SET state=? WHERE id=?`, string(store.StateTornDown), taskID); err != nil {
+		t.Fatal(err)
+	}
+	task, err := fixture.db.TaskByID(ctx, fixture.project.ID, taskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots, err := taskReclaimerProcessRoots(fixture.home, fixture.project, task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidateRoot, err := taskCandidateRoot(fixture.home, fixture.project, task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(candidateRoot); !os.IsNotExist(err) {
+		t.Fatalf("candidate root exists or could not be checked: %v", err)
+	}
+	fakeProc := t.TempDir()
+	processDir := filepath.Join(fakeProc, "12345")
+	if err := os.MkdirAll(filepath.Join(processDir, "fd"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/", filepath.Join(processDir, "cwd")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(candidateRoot+" (deleted)", filepath.Join(processDir, "fd", "3")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(processDir, "maps"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	previousProcRoot := procRoot
+	procRoot = fakeProc
+	t.Cleanup(func() { procRoot = previousProcRoot })
+	pids, err := processIDsInRoots(roots)
+	if err != nil || len(pids) != 1 {
+		t.Fatalf("synthetic process references = %v, %v", pids, err)
+	}
+	needed, err := taskNeedsReclaimerCleanup(ctx, fixture.db, fixture.home, fixture.project, task)
+	if err != nil || !needed {
+		t.Fatalf("Task with orphan process referencing absent candidate root needs cleanup = %t, %v; want true, nil", needed, err)
+	}
+	if len(pids) != 1 || pids[0] != 12345 {
+		t.Fatalf("orphan process references for absent candidate root = %v, want [12345]", pids)
+	}
+}
+
+func TestTaskNeedsReclaimerCleanupDetectsArchivedCandidateRefs(t *testing.T) {
+	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+	ctx := context.Background()
+	taskID, err := fixture.db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 9, Type: "change", Title: "Terminal Task", Branch: "posse/t9", BaseRef: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.db.ExecContext(ctx, `UPDATE tasks SET state=? WHERE id=?`, string(store.StateTornDown), taskID); err != nil {
+		t.Fatal(err)
+	}
+	task, err := fixture.db.TaskByID(ctx, fixture.project.ID, taskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := strings.TrimSpace(gitTest(t, fixture.repo, "rev-parse", "main"))
+	gitTest(t, fixture.repo, "update-ref", "refs/posse/candidate/archive/t9/1", head)
+	needed, err := taskNeedsReclaimerCleanup(ctx, fixture.db, fixture.home, fixture.project, task)
+	if err != nil || !needed {
+		t.Fatalf("Task with an archived candidate ref needs cleanup = %t, %v; want true, nil", needed, err)
+	}
+	if taskHasCandidateRef(map[string]bool{"refs/posse/candidate/archive/t90/1": true}, task.Seq) {
+		t.Fatal("candidate ref for another Task matched this Task's namespace")
+	}
+	if err := fixture.service.reclaimProject(ctx, fixture.db, fixture.project, fixture.home); err != nil {
+		t.Fatalf("Reclaim archived candidate ref: %v", err)
+	}
+	if _, err := gitOutput(ctx, fixture.repo, "show-ref", "--verify", "--quiet", "refs/posse/candidate/archive/t9/1"); err == nil {
+		t.Fatal("archived candidate ref remains after Reclaimer cleanup")
+	}
+}
+
+func TestTaskNeedsReclaimerCleanupDetectsMissingRegisteredWorktree(t *testing.T) {
+	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+	ctx := context.Background()
+	taskID, err := fixture.db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 9, Type: "change", Title: "Terminal Task", Branch: "posse/t9", BaseRef: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.db.ExecContext(ctx, `UPDATE tasks SET state=? WHERE id=?`, string(store.StateTornDown), taskID); err != nil {
+		t.Fatal(err)
+	}
+	task, err := fixture.db.TaskByID(ctx, fixture.project.ID, taskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scratch, err := taskScratchPath(fixture.home, fixture.project, task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	worktree := filepath.Join(scratch, "repo")
+	if err := os.MkdirAll(filepath.Dir(worktree), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	gitTest(t, fixture.repo, "worktree", "add", "--detach", worktree, "main")
+	if err := os.RemoveAll(scratch); err != nil {
+		t.Fatal(err)
+	}
+	list := gitTest(t, fixture.repo, "worktree", "list", "--porcelain")
+	if !strings.Contains(list, "worktree "+worktree+"\n") {
+		t.Fatalf("Git no longer reports missing worktree registration:\n%s", list)
+	}
+	needed, err := taskNeedsReclaimerCleanup(ctx, fixture.db, fixture.home, fixture.project, task)
+	if err != nil || !needed {
+		t.Fatalf("Task with a missing registered worktree needs cleanup = %t, %v; want true, nil", needed, err)
+	}
+	if err := fixture.service.reclaimProject(ctx, fixture.db, fixture.project, fixture.home); err != nil {
+		t.Fatalf("Reclaim missing registered worktree: %v", err)
+	}
+	list = gitTest(t, fixture.repo, "worktree", "list", "--porcelain")
+	if strings.Contains(list, "worktree "+worktree+"\n") {
+		t.Fatalf("stale worktree registration remains after Reclaimer cleanup:\n%s", list)
+	}
+}
+
 func TestReclaimerRechecksTaskOwnershipUnderSandboxStateLock(t *testing.T) {
 	fixture := newStartFixture(t)
 	ctx := context.Background()

@@ -1616,7 +1616,7 @@ func processIDsInRoots(roots []ownedProcessRoot) ([]int, error) {
 	if message := processIdentityCapabilityError(); message != "" {
 		return nil, fmt.Errorf("%s; refusing to release Task-owned paths", message)
 	}
-	entries, err := os.ReadDir("/proc")
+	entries, err := os.ReadDir(procRoot)
 	if err != nil {
 		return nil, err
 	}
@@ -1797,14 +1797,18 @@ func processReferencesRoots(pid int, roots []ownedProcessRoot) bool {
 }
 
 func processRootReferences(pid int, roots []ownedProcessRoot) (references, fileReference bool) {
-	procRoot := filepath.Join("/proc", strconv.Itoa(pid))
-	if cwd, err := os.Readlink(filepath.Join(procRoot, "cwd")); err == nil {
-		for _, root := range roots {
-			excluded, err := ownedProcessRootExcludesPID(pid, root)
-			if err != nil {
-				return true, false
-			}
-			if excluded {
+	processDir := filepath.Join(procRoot, strconv.Itoa(pid))
+	excludedRoots := make([]bool, len(roots))
+	for i, root := range roots {
+		excluded, err := ownedProcessRootExcludesPID(pid, root)
+		if err != nil {
+			return true, false
+		}
+		excludedRoots[i] = excluded
+	}
+	if cwd, err := os.Readlink(filepath.Join(processDir, "cwd")); err == nil {
+		for i, root := range roots {
+			if excludedRoots[i] {
 				continue
 			}
 			if processPathInsideRoot(cwd, root.path) {
@@ -1813,42 +1817,44 @@ func processRootReferences(pid int, roots []ownedProcessRoot) (references, fileR
 			}
 		}
 	}
-	for _, root := range roots {
-		excluded, err := ownedProcessRootExcludesPID(pid, root)
-		if err != nil {
-			return true, false
-		}
-		if excluded || !root.includeOpenFiles {
-			continue
-		}
-		entries, err := os.ReadDir(filepath.Join(procRoot, "fd"))
-		if err != nil {
-			continue
-		}
+	entries, err := os.ReadDir(filepath.Join(processDir, "fd"))
+	if err == nil {
 		for _, entry := range entries {
-			path, err := os.Readlink(filepath.Join(procRoot, "fd", entry.Name()))
-			if err == nil && processPathInsideRoot(path, root.path) {
-				references, fileReference = true, true
+			path, err := os.Readlink(filepath.Join(processDir, "fd", entry.Name()))
+			if err != nil {
+				continue
+			}
+			for i, root := range roots {
+				if !root.includeOpenFiles || excludedRoots[i] {
+					continue
+				}
+				if processPathInsideRoot(path, root.path) {
+					references, fileReference = true, true
+					break
+				}
+			}
+			if fileReference {
 				break
 			}
 		}
 	}
-	for _, root := range roots {
-		excluded, err := ownedProcessRootExcludesPID(pid, root)
-		if err != nil {
-			return true, false
-		}
-		if excluded || !root.includeMappedFiles {
-			continue
-		}
-		maps, err := os.ReadFile(filepath.Join(procRoot, "maps"))
-		if err != nil {
-			continue
-		}
+	maps, err := os.ReadFile(filepath.Join(processDir, "maps"))
+	if err == nil {
 		for _, line := range strings.Split(string(maps), "\n") {
 			mappedPath := procMapPath(line)
-			if mappedPath != "" && processPathInsideRoot(mappedPath, root.path) {
-				references, fileReference = true, true
+			if mappedPath == "" {
+				continue
+			}
+			for i, root := range roots {
+				if !root.includeMappedFiles || excludedRoots[i] {
+					continue
+				}
+				if processPathInsideRoot(mappedPath, root.path) {
+					references, fileReference = true, true
+					break
+				}
+			}
+			if fileReference {
 				break
 			}
 		}
