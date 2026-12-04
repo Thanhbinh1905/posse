@@ -485,8 +485,9 @@ func (s *Service) wait(ctx *axi.Context, args []string) error {
 		}
 	}
 	defer func() {
-		s.cancelWatchMaintenance()
-		s.waitForMaintenance(fmt.Sprintf("project-reclaimer:%d", project.ID))
+		if !s.stopWatchMaintenance(4 * time.Second) {
+			fmt.Fprintln(ctx.ErrOut, "Watch maintenance shutdown timed out; unfinished poll claims will expire")
+		}
 	}()
 	deadline := time.Time{}
 	if timeout > 0 {

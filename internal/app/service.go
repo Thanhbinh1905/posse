@@ -43,7 +43,6 @@ type Service struct {
 	maintenanceMu        sync.Mutex
 	maintenance          map[string]bool
 	maintenanceCancels   map[string]context.CancelFunc
-	maintenanceDone      map[string]chan struct{}
 	maintenanceWG        sync.WaitGroup
 	teardownMu           sync.Mutex
 	teardowns            map[string]chan struct{}
@@ -289,10 +288,6 @@ func (s *Service) beginMaintenance(key string) bool {
 		return false
 	}
 	s.maintenance[key] = true
-	if s.maintenanceDone == nil {
-		s.maintenanceDone = make(map[string]chan struct{})
-	}
-	s.maintenanceDone[key] = make(chan struct{})
 	s.maintenanceWG.Add(1)
 	return true
 }
@@ -315,10 +310,6 @@ func (s *Service) beginMaintenanceContext(key string, parent context.Context) (c
 func (s *Service) endMaintenance(key string) {
 	s.maintenanceMu.Lock()
 	delete(s.maintenance, key)
-	if done := s.maintenanceDone[key]; done != nil {
-		close(done)
-		delete(s.maintenanceDone, key)
-	}
 	cancel := s.maintenanceCancels[key]
 	delete(s.maintenanceCancels, key)
 	s.maintenanceMu.Unlock()
@@ -340,13 +331,9 @@ func (s *Service) cancelWatchMaintenance() {
 	}
 }
 
-func (s *Service) waitForMaintenance(key string) {
-	s.maintenanceMu.Lock()
-	done := s.maintenanceDone[key]
-	s.maintenanceMu.Unlock()
-	if done != nil {
-		<-done
-	}
+func (s *Service) stopWatchMaintenance(timeout time.Duration) bool {
+	s.cancelWatchMaintenance()
+	return s.waitForWatchMaintenance(timeout)
 }
 
 func (s *Service) waitForWatchMaintenance(timeout time.Duration) bool {
