@@ -427,10 +427,11 @@ func migrateDeliverySettings(values map[string]any, prefix string) (bool, []stri
 			}
 		} else {
 			selected := "pr"
+			if mode == NoMistakes || review == NoMistakes {
+				return &InvalidError{Key: strings.TrimPrefix(path+".delivery", "."), Cause: &MigrationError{Value: NoMistakes, Replacement: "pr"}}
+			}
 			if mode == "local" {
 				selected = "local"
-			} else if mode == NoMistakes || review == NoMistakes {
-				selected = NoMistakes
 			}
 			if review == "none" && !hasMode {
 				selected = "pr"

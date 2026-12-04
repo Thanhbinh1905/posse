@@ -81,15 +81,14 @@ func TestVocabularyUpgradeOfNoMistakesShorthandRequiresMigration(t *testing.T) {
 	if !errors.As(err, &migration) || migration.Replacement != "pr" || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "defaults.delivery") {
 		t.Fatalf("no-mistakes shorthand did not require migration: %v", err)
 	}
-	if backup, err := os.ReadFile(path + ".v014"); err != nil || string(backup) != "landing_mode = 'no-mistakes'\n" {
-		t.Fatalf("original Project config lost: %q %v", backup, err)
+	if data, err := os.ReadFile(path); err != nil || string(data) != "landing_mode = 'no-mistakes'\n" {
+		t.Fatalf("refused Project config changed: %q %v", data, err)
 	}
-	// The printed replacement repairs the renamed key.
-	if _, err := SetFile(path, "defaults.delivery", "pr", true); err != nil {
+	if err := os.WriteFile(path, []byte("[defaults]\ndelivery = 'pr'\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if cfg, err := Load(home, "p"); err != nil || cfg.Defaults.MergeMode != "pr" {
-		t.Fatalf("replacement did not repair config: %#v %v", cfg.Defaults, err)
+	if cfg, err := Load(home, "p"); err != nil || cfg.Defaults.Delivery != "pr" {
+		t.Fatalf("explicit repair did not load config: %#v %v", cfg.Defaults, err)
 	}
 }
 

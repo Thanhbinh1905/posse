@@ -90,6 +90,26 @@ func TestDeliveryMigrationUnifiesLegacySettingsAndReportsChanges(t *testing.T) {
 	}
 }
 
+func TestDeliveryMigrationRejectsNoMistakesReviewWithLegacyLocalMergeMode(t *testing.T) {
+	home := t.TempDir()
+	path := filepath.Join(home, "config.toml")
+	original := "[defaults]\nmerge_mode = 'local'\nreview = 'no-mistakes'\n"
+	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Load(home, "")
+	if err == nil || !strings.Contains(err.Error(), "defaults.delivery") || !strings.Contains(err.Error(), "no-mistakes was removed; use pr") {
+		t.Fatalf("Load error = %v, want a refusal requiring explicit repair of defaults.delivery to pr", err)
+	}
+	persisted, readErr := os.ReadFile(path)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if string(persisted) != original {
+		t.Fatalf("refused legacy config was rewritten:\n%s", persisted)
+	}
+}
+
 func TestDeliveryMigrationPreservesExplicitLocalOverReviewNone(t *testing.T) {
 	home := t.TempDir()
 	path := filepath.Join(home, "config.toml")
