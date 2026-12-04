@@ -80,8 +80,15 @@ func TestReviewDisputeAcceptsPrintedGreenhouseFindingID(t *testing.T) {
 	if err := os.WriteFile(evidence, []byte("Test: validation rejects this finding.\nHead: "+f.headSHA+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if code, output, _ := f.run("review", "dispute", "t1", "G-1", "--evidence", evidence); code != 0 {
+		t.Fatalf("dispute printed Greenhouse database ID: %d %s", code, output)
+	}
+	var origin string
+	if err := f.db.QueryRowContext(ctx, `SELECT origin FROM decisions WHERE task_id=? AND kind='review_dispute'`, f.task.ID).Scan(&origin); err != nil || !strings.Contains(origin, ":1:") {
+		t.Fatalf("dispute Decision origin = %q, %v; want resolved database finding ID 1", origin, err)
+	}
 	if code, output, _ := f.run("review", "dispute", "t1", "G-42", "--evidence", evidence); code != 0 {
-		t.Fatalf("dispute printed Greenhouse ID: %d %s", code, output)
+		t.Fatalf("dispute provider-key Greenhouse ID: %d %s", code, output)
 	}
 }
 
