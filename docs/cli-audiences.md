@@ -1,6 +1,6 @@
 # CLI command audiences
 
-The User-facing CLI is limited to commands the User invokes directly. The Lead and Workers use agent-only commands. Agent-only commands default to TOON; JSON remains accepted during this compatibility period. The `HumanOutput` command property marks commands that may render human output.
+The User-facing CLI is limited to commands the User invokes directly. The Lead and Workers use agent-only commands, which emit TOON and reject `--json` and `--format`. The `HumanOutput` command property marks commands that may render human output. Hidden `_adapter watch` and `_adapter research` compatibility routes remain available only to a matching, recorded Lead harness so already-running adapters continue working until restart; they are not supported User commands.
 
 | Command | Audience | Reason |
 | --- | --- | --- |
@@ -127,13 +127,17 @@ The User-facing CLI is limited to commands the User invokes directly. The Lead a
 
 | Program | Interface | Reason to keep JSON in this PR |
 | --- | --- | --- |
-| `internal/setup/skills/posse-board/refresh.sh` and its browser page | Posse's full-dashboard JSON mode | The shell script writes JSON data consumed by JavaScript. Migrate this pair with the board contract. |
-| `internal/app/lead_pi_extension.ts` and `internal/app/lead_opencode_plugin.js` | Private Watch subprocess output | Each adapter parses handoff and receipt records to verify exact Notice IDs and stable delivery IDs. |
+| `internal/setup/skills/posse-board/refresh.sh` and its browser page | `posse _adapter dashboard` JSON output | The browser page consumes the sole supported machine-data endpoint. |
+| Already-running Pi/OpenCode Lead adapters | Hidden `_adapter watch` and `_adapter research` JSON output | Caller-guarded compatibility until the Lead restarts; not a supported machine-data interface. |
 | `notify.command` | JSON on stdin | This is a configured integration contract, not Posse CLI output. |
 | `internal/app/greenhouse.go`, `internal/app/greenhouse_delivery.go`, and forge command adapters | JSON from `gh` and reviewer protocols | These are external program interfaces, not Posse CLI output. |
 | `internal/app/update.go` and `internal/app/setup.go` subprocesses | JSON from Posse self-exec and Herdr CLI | These are private machine-to-machine interfaces used for update preflight, setup and Herdr plugin inventory. |
-| Go CLI tests and E2E fixtures | JSON from commands | Existing tests stay compatible while output migrations move to the shared `axi.DecodeCLIOutput` decoder. |
+| Go CLI tests and E2E fixtures | TOON from agent-only commands | Tests decode command output with the shared `axi.DecodeCLIOutput` decoder. |
 
-## Deferred migration
+## Agent relays
 
-The full migration must remove JSON and human-format overrides from every agent-only command, migrate the board and Watch adapters, move test parsing to one shared TOON decoder, and update every remaining command-output reference in skills, ADRs and documentation. The User will decide whether to make that change breaking.
+The Pi and OpenCode adapters invoke `posse watch` and forward its AXI output verbatim. The Lead acknowledges handled Notice IDs with `posse ack`; the adapters do not inspect Notice or receipt fields.
+
+## Human-facing output
+
+Human-facing commands retain their explicit output formats. The board dashboard remains the only supported CLI machine-data JSON endpoint; hidden compatibility routes serve only resident adapters until restart.

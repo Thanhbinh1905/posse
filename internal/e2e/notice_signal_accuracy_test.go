@@ -924,12 +924,12 @@ func TestAckedClaudeWakeResolvesReceiptInSameTurn(t *testing.T) {
 	fixture := newAcknowledgedNoticeFixture(t)
 	defer fixture.db.Close()
 
-	code, output := fixture.cli(t, "watch", "--json", "--handoff", "--destination", fixture.destination, "--timeout", "2000")
+	code, output := fixture.cli(t, "watch", "--handoff", "--destination", fixture.destination, "--timeout", "2000")
 	if code != 0 {
 		t.Fatalf("deliver Notice wake: %s", output)
 	}
 	var batch noticeHandoffPayload
-	if err := json.Unmarshal(output, &batch); err != nil {
+	if err := json.Unmarshal(decodeE2ECLIOutput(t, output), &batch); err != nil {
 		t.Fatalf("decode Notice wake %q: %v", output, err)
 	}
 	if len(batch.Notices) != 1 || batch.Notices[0].ID != fixture.noticeID || batch.Delivery.State != "printed" {
@@ -953,11 +953,11 @@ func TestAckedClaudeWakeResolvesReceiptInSameTurn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	code, output = fixture.cli(t, "watch", "--json", "--handoff", "--destination", fixture.destination, "--timeout", "2000")
+	code, output = fixture.cli(t, "watch", "--handoff", "--destination", fixture.destination, "--timeout", "2000")
 	if code != 0 {
 		t.Fatalf("deliver the next Notice after acknowledgement: %s", output)
 	}
-	if err := json.Unmarshal(output, &batch); err != nil {
+	if err := json.Unmarshal(decodeE2ECLIOutput(t, output), &batch); err != nil {
 		t.Fatalf("decode next Notice wake %q: %v", output, err)
 	}
 	if len(batch.Notices) != 1 || batch.Notices[0].ID != nextID {

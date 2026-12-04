@@ -22,6 +22,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"github.com/thanhbinh1905/posse/internal/atomicfile"
+	"github.com/thanhbinh1905/posse/internal/confine"
 	"github.com/thanhbinh1905/posse/internal/execgroup"
 	dbgen "github.com/thanhbinh1905/posse/internal/store/sqlc"
 	"github.com/thanhbinh1905/posse/internal/taskplan"
@@ -324,6 +325,18 @@ func (db *DB) TaskSnapshotPath(project string, sequence int) string {
 	return filepath.Join(filepath.Dir(db.Path), "projects", project, "tasks", fmt.Sprintf("t%d", sequence), "task.toml")
 }
 
+// ProjectSnapshotLockPath is the lock file that serializes a Project
+// snapshot's writers and readers.
+func ProjectSnapshotLockPath(databasePath string, projectID int64) string {
+	return databasePath + ".project-" + strconv.FormatInt(projectID, 10) + ".snapshot.lock"
+}
+
+// TaskSnapshotLockPath is the lock file that serializes writers of one Task
+// snapshot.
+func TaskSnapshotLockPath(snapshotPath string) string {
+	return snapshotPath + ".lock"
+}
+
 func (db *DB) ProjectSnapshotPath(project string) string {
 	return filepath.Join(filepath.Dir(db.Path), "projects", project, "project.toml")
 }
@@ -336,8 +349,25 @@ func (db *DB) PersistTask(ctx context.Context, taskID int64) error {
 	return db.persistTask(ctx, taskID, true)
 }
 
-func snapshotWritesDeferred() bool {
-	return os.Getenv("POSSE_LANDLOCK_CONFINE") == "1"
+// ConfinedHome reports whether this process runs under a Worker confinement
+// policy that keeps home read-only apart from its database files.
+func ConfinedHome(home string) bool {
+	marker := os.Getenv(confine.MarkerEnv)
+	if marker == "" || home == "" {
+		return false
+	}
+	return resolvedPath(marker) == resolvedPath(home)
+}
+
+func resolvedPath(path string) string {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
+	}
+	return filepath.Clean(path)
+}
+
+func (db *DB) snapshotWritesDeferred() bool {
+	return ConfinedHome(filepath.Dir(db.Path))
 }
 
 func (db *DB) BeginSnapshotDeferral(ctx context.Context) error {
@@ -348,10 +378,6 @@ func (db *DB) BeginSnapshotDeferral(ctx context.Context) error {
 	}
 	lock, err := acquireSnapshotDeferralLock(ctx, db.Path+"-wal")
 	if err != nil {
-		return err
-	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO snapshot_refresh_required(singleton,generation) VALUES(1,1) ON CONFLICT(singleton) DO UPDATE SET generation=generation+1`); err != nil {
-		_ = lock.Close()
 		return err
 	}
 	db.snapshotDeferralLock = lock
@@ -399,7 +425,7 @@ func (db *DB) markProjectSnapshotStale(ctx context.Context, projectID int64) err
 }
 
 func (db *DB) persistTask(ctx context.Context, taskID int64, persistProject bool) error {
-	if snapshotWritesDeferred() {
+	if db.snapshotWritesDeferred() {
 		return db.markTaskSnapshotStale(ctx, taskID, persistProject)
 	}
 	var projectID int64
@@ -422,7 +448,7 @@ func (db *DB) persistTask(ctx context.Context, taskID int64, persistProject bool
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	lock, err := acquireStoreFileLock(ctx, path+".lock", "Task snapshot")
+	lock, err := acquireStoreFileLock(ctx, TaskSnapshotLockPath(path), "Task snapshot")
 	if err != nil {
 		return err
 	}
@@ -650,7 +676,7 @@ func (db *DB) StaleSnapshotCount(ctx context.Context, projectID int64) (int, err
 }
 
 func (db *DB) PersistStaleSnapshots(ctx context.Context, projectID int64) error {
-	if snapshotWritesDeferred() {
+	if db.snapshotWritesDeferred() {
 		return nil
 	}
 	lockCtx := ctx
@@ -734,7 +760,7 @@ func (db *DB) PersistStaleSnapshots(ctx context.Context, projectID int64) error 
 }
 
 func (db *DB) PersistProject(ctx context.Context, projectID int64) error {
-	if snapshotWritesDeferred() {
+	if db.snapshotWritesDeferred() {
 		return db.markProjectSnapshotStale(ctx, projectID)
 	}
 	return db.persistProject(ctx, projectID, false)
@@ -823,7 +849,7 @@ func (db *DB) writeProjectSnapshotWithGeneration(ctx context.Context, projectID 
 }
 
 func (db *DB) projectSnapshotLock(ctx context.Context, projectID int64, exclusive bool) (*os.File, error) {
-	lockPath := db.Path + ".project-" + strconv.FormatInt(projectID, 10) + ".snapshot.lock"
+	lockPath := ProjectSnapshotLockPath(db.Path, projectID)
 	lockCtx, cancel := context.WithTimeout(ctx, time.Duration(sqliteBusyTimeoutMillis)*time.Millisecond)
 	defer cancel()
 	var lock *os.File

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -586,6 +587,22 @@ func TestLaunchAgentRetriesBusyPaneInput(t *testing.T) {
 	}
 	if got := fake.CallCount("pane.send_input"); got != 3 {
 		t.Fatalf("pane.send_input calls = %d, want 3", got)
+	}
+}
+
+func TestLaunchAgentUnsetsEmptyEnvironmentValues(t *testing.T) {
+	service, fake := promptDeliveryService(t)
+	if err := service.launchAgent(context.Background(), "w1:p1", "w", "claude", nil, map[string]string{"CLAUDE_CONFIG_DIR": "", "PATH": "/bin"}, filepath.Join(t.TempDir(), "agent-launch.sh")); err != nil {
+		t.Fatal(err)
+	}
+	var lines []string
+	for _, call := range fake.Calls {
+		if text, ok := call.Params["text"].(string); ok && call.Method == "pane.send_input" {
+			lines = append(lines, strings.TrimSpace(text))
+		}
+	}
+	if !slices.Contains(lines, "unset CLAUDE_CONFIG_DIR") || !slices.Contains(lines, "export PATH='/bin'") {
+		t.Fatalf("launch input = %q, want CLAUDE_CONFIG_DIR unset and PATH exported", lines)
 	}
 }
 

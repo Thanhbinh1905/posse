@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/thanhbinh1905/posse/internal/app"
 )
 
 func TestB05ConfigDispatchAndFrozenRelaunch(t *testing.T) {
@@ -189,9 +191,14 @@ func b05Dispatch(t *testing.T, fixture *prLifecycleFixture, brief string) b05Dis
 
 func runB05CLI(t *testing.T, fixture *prLifecycleFixture, env []string, args ...string) (int, string) {
 	t.Helper()
-	command := exec.Command(fixture.binary, args...)
+	cli := app.New("", nil).CLI()
+	actualArgs, agentOnly, changed := normalizeE2ECLIArgs(cli.Root, args)
+	command := exec.Command(fixture.binary, actualArgs...)
 	command.Dir, command.Env = fixture.repo, env
 	output, err := command.CombinedOutput()
+	if agentOnly && changed {
+		output = decodeE2ECLIOutput(t, output)
+	}
 	if err == nil {
 		return 0, string(output)
 	}

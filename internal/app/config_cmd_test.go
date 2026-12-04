@@ -691,7 +691,7 @@ func TestContextPrintsOnlyForRecordedPane(t *testing.T) {
 	}
 }
 
-func TestConfigSchemaRunsThroughCLIInToonAndJSON(t *testing.T) {
+func TestConfigSchemaRunsThroughCLIInToonAndRejectsJSON(t *testing.T) {
 	service := testService(t.TempDir(), nil)
 	output, errorsOut := &bytes.Buffer{}, &bytes.Buffer{}
 	cli := service.CLI()
@@ -707,8 +707,12 @@ func TestConfigSchemaRunsThroughCLIInToonAndJSON(t *testing.T) {
 		t.Fatalf("config schema --all exit=%d stdout=%q stderr=%q", code, output, errorsOut)
 	}
 	output.Reset()
-	if code := cli.Run([]string{"config", "schema", "--json"}); code != 0 {
-		t.Fatalf("config schema JSON exit=%d stdout=%q stderr=%q", code, output, errorsOut)
+	if code := cli.Run([]string{"config", "schema", "--json"}); code != 2 || !strings.Contains(output.String(), "TOON") {
+		t.Fatalf("config schema JSON override exit=%d stdout=%q stderr=%q", code, output, errorsOut)
+	}
+	output.Reset()
+	if code := cli.Run([]string{"config", "schema"}); code != 0 {
+		t.Fatalf("config schema TOON exit=%d stdout=%q stderr=%q", code, output, errorsOut)
 	}
 	var decoded struct {
 		Keys []struct {
@@ -717,8 +721,8 @@ func TestConfigSchemaRunsThroughCLIInToonAndJSON(t *testing.T) {
 			UserOnly bool            `json:"user_only"`
 		} `json:"keys"`
 	}
-	if err := json.Unmarshal(output.Bytes(), &decoded); err != nil {
-		t.Fatalf("config schema JSON invalid: %v: %s", err, output)
+	if err := json.Unmarshal(decodeCLIJSON(t, output.String()), &decoded); err != nil {
+		t.Fatalf("config schema TOON invalid: %v: %s", err, output)
 	}
 	for _, row := range decoded.Keys {
 		if strings.HasPrefix(row.Key, "kinds.") || row.Key == "identity.worker.display_prefix" {
@@ -726,11 +730,15 @@ func TestConfigSchemaRunsThroughCLIInToonAndJSON(t *testing.T) {
 		}
 	}
 	output.Reset()
-	if code := cli.Run([]string{"config", "schema", "--all", "--json"}); code != 0 {
-		t.Fatalf("config schema --all JSON exit=%d stdout=%q stderr=%q", code, output, errorsOut)
+	if code := cli.Run([]string{"config", "schema", "--all", "--json"}); code != 2 || !strings.Contains(output.String(), "TOON") {
+		t.Fatalf("config schema --all JSON override exit=%d stdout=%q stderr=%q", code, output, errorsOut)
 	}
-	if err := json.Unmarshal(output.Bytes(), &decoded); err != nil {
-		t.Fatalf("config schema --all JSON invalid: %v: %s", err, output)
+	output.Reset()
+	if code := cli.Run([]string{"config", "schema", "--all"}); code != 0 {
+		t.Fatalf("config schema --all TOON exit=%d stdout=%q stderr=%q", code, output, errorsOut)
+	}
+	if err := json.Unmarshal(decodeCLIJSON(t, output.String()), &decoded); err != nil {
+		t.Fatalf("config schema --all TOON invalid: %v: %s", err, output)
 	}
 	userOnly := map[string]bool{}
 	for _, row := range decoded.Keys {

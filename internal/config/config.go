@@ -128,6 +128,10 @@ type WorkerGoCache struct {
 	Interval string `toml:"interval" json:"interval"`
 }
 
+type Sandbox struct {
+	Confine string `toml:"confine" json:"confine"`
+}
+
 // MinWorkerGoCacheAge is the shortest allowed worker_go_cache.min_age. Go
 // refreshes a cache entry's mtime only when it is over an hour old, so a
 // longer floor keeps every entry used within the last hour.
@@ -259,6 +263,7 @@ type Config struct {
 	Retention           Retention             `toml:"retention" json:"retention"`
 	Research            Research              `toml:"research" json:"research"`
 	WorkerGoCache       WorkerGoCache         `toml:"worker_go_cache" json:"worker_go_cache"`
+	Sandbox             Sandbox               `toml:"sandbox" json:"sandbox"`
 	Up                  Up                    `toml:"up" json:"up"`
 	Kinds               map[string]Kind       `toml:"kinds" json:"kinds"`
 	Profiles            map[string]Profile    `toml:"profiles" json:"profiles"`
@@ -752,6 +757,7 @@ func defaultMap() map[string]any {
 		"retention":       map[string]any{"task_artifacts": "2160h"},
 		"research":        map[string]any{"native": DefaultResearch.Native, "max_active": DefaultResearch.MaxActive, "max_result_bytes": DefaultResearch.MaxResultBytes, "max_output_bytes": DefaultResearch.MaxOutputBytes, "timeout": DefaultResearch.Timeout},
 		"worker_go_cache": map[string]any{"max_size": DefaultWorkerGoCache.MaxSize, "min_age": DefaultWorkerGoCache.MinAge, "interval": DefaultWorkerGoCache.Interval},
+		"sandbox":         map[string]any{"confine": "auto"},
 		"review_loop":     map[string]any{"enabled": true, "max_rounds": 3, "block_at": "P1", "auto_start": true, "docs": false, "guidance": []string{}, "profile": "", "greenhouse_timeout": "90m"},
 		"ci_loop":         map[string]any{"max_fix_rounds": 3, "rerun_cancelled": 1, "flake_window": "168h"},
 		"full_pipeline":   map[string]any{"run_workflows": false},

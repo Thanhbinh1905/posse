@@ -10,15 +10,20 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// MigrationLockPath is the lock file that serializes schema migrations.
+func MigrationLockPath(databasePath string) string {
+	return databasePath + ".migrate.lock"
+}
+
 func acquireMigrationLock(ctx context.Context, databasePath string) (*os.File, error) {
-	return acquireStoreFileLock(ctx, databasePath+".migrate.lock", "database migration")
+	return acquireStoreFileLock(ctx, MigrationLockPath(databasePath), "database migration")
 }
 
 // awaitMigrationLock waits for the migration lock for as long as its holder
 // keeps advancing the lock file heartbeat, so a waiter outlasts a migration
 // chain of any length but gives up on a holder that stalls.
 func awaitMigrationLock(ctx context.Context, databasePath string) (*os.File, error) {
-	path := databasePath + ".migrate.lock"
+	path := MigrationLockPath(databasePath)
 	lastBeat := heartbeatTime(path)
 	lastProgress := time.Now()
 	for {
@@ -39,7 +44,7 @@ func awaitMigrationLock(ctx context.Context, databasePath string) (*os.File, err
 // beatMigrationLock advances the lock file heartbeat until the returned stop
 // function runs, telling waiters that this holder is still migrating.
 func beatMigrationLock(databasePath string) (stop func()) {
-	path := databasePath + ".migrate.lock"
+	path := MigrationLockPath(databasePath)
 	done := make(chan struct{})
 	finished := make(chan struct{})
 	go func() {
@@ -86,11 +91,23 @@ func acquireSnapshotRefreshLock(ctx context.Context, databasePath string) (*os.F
 	return acquireStoreFileLock(ctx, databasePath, "snapshot refresh")
 }
 
-func acquireStoreFileLockMode(ctx context.Context, path, purpose string, mode int) (*os.File, error) {
+// OpenLockFile opens path for flock, creating it when missing. A confined
+// Worker may not write the file, so an existing lock file it cannot open for
+// writing is opened read-only; flock does not need write access.
+func OpenLockFile(path string) (*os.File, error) {
 	file, err := os.OpenFile(path, os.O_RDWR, 0o600)
 	if os.IsNotExist(err) {
 		file, err = os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	}
+	if os.IsPermission(err) {
+		// flock(2) LOCK_EX does not need write access, unlike fcntl write locks.
+		file, err = os.Open(path)
+	}
+	return file, err
+}
+
+func acquireStoreFileLockMode(ctx context.Context, path, purpose string, mode int) (*os.File, error) {
+	file, err := OpenLockFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("open %s lock: %w", purpose, err)
 	}

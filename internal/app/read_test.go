@@ -80,25 +80,25 @@ func TestProjectHomeUsesCompactRowAndStateDerivedHelp(t *testing.T) {
 		t.Fatalf("home output included list fields, omitted the Task name, or used a hardcoded Task id: %s", output.String())
 	}
 	output.Reset()
-	if code := cli.Run([]string{"list", "--json"}); code != 0 {
+	if code := cli.Run([]string{"list"}); code != 0 {
 		t.Fatalf("list JSON failed: code=%d output=%s", code, output.String())
 	}
 	var list struct {
 		Tasks []map[string]any `json:"tasks"`
 	}
-	if err := json.Unmarshal(output.Bytes(), &list); err != nil || len(list.Tasks) != 1 || list.Tasks[0]["id"] != "t5" || list.Tasks[0]["name"] != "ready-to-merge" || list.Tasks[0]["worker_workspace_layout"] != "legacy-worktree-open" {
+	if err := json.Unmarshal(decodeCLIJSON(t, output.String()), &list); err != nil || len(list.Tasks) != 1 || list.Tasks[0]["id"] != "t5" || list.Tasks[0]["name"] != "ready-to-merge" || list.Tasks[0]["worker_workspace_layout"] != "legacy-worktree-open" {
 		t.Fatalf("list omitted the Task name: err=%v output=%s rows=%#v", err, output.String(), list.Tasks)
 	}
 	output.Reset()
-	if code := cli.Run([]string{"--json", "list", "--full"}); code != 0 || strings.Contains(output.String(), "posse/t5") {
+	if code := cli.Run([]string{"list", "--full"}); code != 0 || strings.Contains(output.String(), "posse/t5") {
 		t.Fatalf("full list exposed legacy branch: code=%d output=%s", code, output.String())
 	}
 	output.Reset()
-	if code := cli.Run([]string{"--json", "show", "ready-to-merge"}); code != 0 || !strings.Contains(output.String(), `"id":"t5"`) || !strings.Contains(output.String(), `"name":"ready-to-merge"`) {
+	if code := cli.Run([]string{"show", "ready-to-merge"}); code != 0 || !strings.Contains(output.String(), "id: t5") || !strings.Contains(output.String(), "name: ready-to-merge") {
 		t.Fatalf("show by visible Worker name failed: code=%d output=%s", code, output.String())
 	}
 	output.Reset()
-	if code := cli.Run([]string{"--json", "show", "ready-to-merge", "--full"}); code != 0 || strings.Contains(output.String(), "posse/t5") || strings.Contains(output.String(), "posse-shop-t5") {
+	if code := cli.Run([]string{"show", "ready-to-merge", "--full"}); code != 0 || strings.Contains(output.String(), "posse/t5") || strings.Contains(output.String(), "posse-shop-t5") {
 		t.Fatalf("full show exposed legacy Task identity: code=%d output=%s", code, output.String())
 	}
 	output.Reset()
@@ -150,11 +150,11 @@ func TestShowIncludesSignalsAndTransitionsOnlyWithFull(t *testing.T) {
 	var output bytes.Buffer
 	cli := testService(home, nil).CLI()
 	cli.Out = &output
-	if code := cli.Run([]string{"--json", "show", "t5"}); code != 0 {
+	if code := cli.Run([]string{"show", "t5"}); code != 0 {
 		t.Fatalf("show failed: code=%d output=%s", code, output.String())
 	}
 	var compact map[string]any
-	if err := json.Unmarshal(output.Bytes(), &compact); err != nil {
+	if err := json.Unmarshal(decodeCLIJSON(t, output.String()), &compact); err != nil {
 		t.Fatalf("decode compact show: %v: %s", err, output.String())
 	}
 	if _, exists := compact["signals"]; exists {
@@ -167,21 +167,21 @@ func TestShowIncludesSignalsAndTransitionsOnlyWithFull(t *testing.T) {
 		t.Fatalf("default show Profile = %#v, want current Profile fast", compact["profile"])
 	}
 	output.Reset()
-	if code := cli.Run([]string{"--json", "list"}); code != 0 {
+	if code := cli.Run([]string{"list"}); code != 0 {
 		t.Fatalf("list failed: code=%d output=%s", code, output.String())
 	}
 	var list struct {
 		Tasks []map[string]any `json:"tasks"`
 	}
-	if err := json.Unmarshal(output.Bytes(), &list); err != nil || len(list.Tasks) != 1 || list.Tasks[0]["profile"] != "fast" {
+	if err := json.Unmarshal(decodeCLIJSON(t, output.String()), &list); err != nil || len(list.Tasks) != 1 || list.Tasks[0]["profile"] != "fast" {
 		t.Fatalf("list omitted the current Profile: %#v, %v, output=%s", list, err, output.String())
 	}
 	output.Reset()
-	if code := cli.Run([]string{"--json", "show", "t5", "--full"}); code != 0 {
+	if code := cli.Run([]string{"show", "t5", "--full"}); code != 0 {
 		t.Fatalf("show --full failed: code=%d output=%s", code, output.String())
 	}
 	var full map[string]any
-	if err := json.Unmarshal(output.Bytes(), &full); err != nil {
+	if err := json.Unmarshal(decodeCLIJSON(t, output.String()), &full); err != nil {
 		t.Fatalf("decode full show: %v: %s", err, output.String())
 	}
 	if _, exists := full["signals"]; !exists {
@@ -204,7 +204,7 @@ func TestShowMarksUndeliverableAndWithdrawnMessagesAsHistory(t *testing.T) {
 	var output bytes.Buffer
 	cli := fixture.service.CLI()
 	cli.Out, cli.ErrOut = &output, &output
-	if code := cli.Run([]string{"--json", "show", "t1"}); code != 0 {
+	if code := cli.Run([]string{"show", "t1"}); code != 0 {
 		t.Fatalf("show failed: code=%d output=%s", code, output.String())
 	}
 	var result struct {
@@ -215,7 +215,7 @@ func TestShowMarksUndeliverableAndWithdrawnMessagesAsHistory(t *testing.T) {
 		} `json:"undelivered_messages"`
 		Help []string `json:"help"`
 	}
-	if err := json.Unmarshal(output.Bytes(), &result); err != nil {
+	if err := json.Unmarshal(decodeCLIJSON(t, output.String()), &result); err != nil {
 		t.Fatalf("decode show output: %v: %s", err, output.String())
 	}
 	if len(result.Messages) != 2 {
@@ -377,13 +377,13 @@ func TestShowIncludesBlockedDialog(t *testing.T) {
 	var output bytes.Buffer
 	cli := fixture.service.CLI()
 	cli.Out, cli.ErrOut = &output, &output
-	if code := cli.Run([]string{"--json", "show", "t1"}); code != 0 {
+	if code := cli.Run([]string{"show", "t1"}); code != 0 {
 		t.Fatalf("show failed: code=%d output=%s", code, output.String())
 	}
 	var result struct {
 		Dialog string `json:"blocked_dialog"`
 	}
-	if err := json.Unmarshal(output.Bytes(), &result); err != nil {
+	if err := json.Unmarshal(decodeCLIJSON(t, output.String()), &result); err != nil {
 		t.Fatalf("decode show output: %v: %s", err, output.String())
 	}
 	for _, want := range []string{"rm -rf build/*", "Do you want to proceed?"} {

@@ -31,7 +31,7 @@ func TestLeadMessageUsesTargetNoticeReceiver(t *testing.T) {
 		NoticeID int64  `json:"notice_id"`
 		State    string `json:"state"`
 	}
-	output := runPosse(t, f.binary, f.repo, f.leadEnv, "lead", "send", "receiver", message, "--json")
+	output := string(decodeE2ECLIOutput(t, []byte(runPosse(t, f.binary, f.repo, f.leadEnv, "lead", "send", "receiver", message))))
 	if err := json.Unmarshal([]byte(output), &sent); err != nil || sent.NoticeID == 0 || sent.State != "queued" {
 		t.Fatalf("send result = %s, err = %v", output, err)
 	}
@@ -43,13 +43,12 @@ func TestLeadMessageUsesTargetNoticeReceiver(t *testing.T) {
 			Kind    string `json:"kind"`
 			Summary string `json:"summary"`
 		} `json:"notices"`
-		Wake     string `json:"wake"`
 		Delivery struct {
 			ID    string `json:"delivery_id"`
 			Token string `json:"owner_token"`
 		} `json:"delivery"`
 	}
-	output = runPosse(t, f.binary, receiverRepo, receiverEnv, "watch", "--json", "--handoff", "--destination", "fake:receiver", "--timeout", "2000")
+	output = string(decodeE2ECLIOutput(t, []byte(runPosse(t, f.binary, receiverRepo, receiverEnv, "watch", "--handoff", "--destination", "fake:receiver", "--timeout", "2000"))))
 	if err := json.Unmarshal([]byte(output), &batch); err != nil || batch.Project != "receiver" || batch.Delivery.ID == "" || batch.Delivery.Token == "" {
 		t.Fatalf("receiver batch = %s, err = %v", output, err)
 	}
@@ -65,12 +64,6 @@ func TestLeadMessageUsesTargetNoticeReceiver(t *testing.T) {
 	if !found {
 		t.Fatalf("Notice %d missing from %s", sent.NoticeID, output)
 	}
-	_, encoded, _ := strings.Cut(batch.Wake, "\nbody: ")
-	var wakeBody string
-	if err := json.Unmarshal([]byte(encoded), &wakeBody); err != nil || !strings.Contains(wakeBody, strconv.Quote(wantSummary)) {
-		t.Fatalf("wake did not include the full attributed message: %q (%v)", batch.Wake, err)
-	}
-
 	accept := []string{"watch", "--receipt", batch.Delivery.ID, "--receipt-token", batch.Delivery.Token, "--receipt-outcome", "accepted"}
 	runPosseExpectingFailure(t, f, f.repo, f.leadEnv, "no rows", accept...)
 	runPosse(t, f.binary, receiverRepo, receiverEnv, accept...)

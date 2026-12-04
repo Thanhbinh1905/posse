@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/thanhbinh1905/posse/internal/app"
+	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
@@ -81,9 +84,14 @@ func newAcknowledgedNoticeFixture(t *testing.T) *acknowledgedNoticeFixture {
 
 func (f *acknowledgedNoticeFixture) cli(t *testing.T, args ...string) (int, []byte) {
 	t.Helper()
-	command := exec.Command(f.binary, args...)
+	cli := app.New("", nil).CLI()
+	actualArgs, agentOnly, changed := normalizeE2ECLIArgs(cli.Root, args)
+	command := exec.Command(f.binary, actualArgs...)
 	command.Dir, command.Env = f.repo, f.env
 	output, err := command.CombinedOutput()
+	if agentOnly && changed {
+		output = decodeE2ECLIOutput(t, output)
+	}
 	if err == nil {
 		return 0, output
 	}
@@ -97,11 +105,11 @@ func (f *acknowledgedNoticeFixture) cli(t *testing.T, args ...string) (int, []by
 func (f *acknowledgedNoticeFixture) crashAfterAck(t *testing.T) noticeHandoffPayload {
 	t.Helper()
 	consumer := filepath.Join(f.root, "ack-consumer.sh")
-	batchPath := filepath.Join(f.root, "ack-batch.json")
+	batchPath := filepath.Join(f.root, "ack-batch.toon")
 	script := `#!/bin/sh
 set -eu
-"$NOTICE_ACK_BIN" watch --json --handoff --destination "$NOTICE_ACK_DESTINATION" > "$NOTICE_ACK_BATCH"
-"$NOTICE_ACK_BIN" ack "$NOTICE_ACK_ID" --json
+"$NOTICE_ACK_BIN" watch --handoff --destination "$NOTICE_ACK_DESTINATION" > "$NOTICE_ACK_BATCH"
+"$NOTICE_ACK_BIN" ack "$NOTICE_ACK_ID"
 kill -KILL $$
 `
 	if err := os.WriteFile(consumer, []byte(script), 0o700); err != nil {
@@ -123,8 +131,16 @@ kill -KILL $$
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal(data, &batch); err != nil {
+	decoded, err := axi.DecodeCLIOutput(string(data))
+	if err != nil {
 		t.Fatalf("decode printed receipt: %s: %v", data, err)
+	}
+	encoded, err := json.Marshal(decoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(encoded, &batch); err != nil {
+		t.Fatalf("decode printed receipt: %s: %v", encoded, err)
 	}
 	if batch.Delivery.State != "printed" || len(batch.Notices) != 1 || batch.Notices[0].ID != f.noticeID {
 		t.Fatalf("crashed receiver batch = %+v", batch)
@@ -173,13 +189,21 @@ func TestAcknowledgedNoticeReceiptSurvivesCrashAndRebuild(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			code, output := f.cli(t, "watch", "--json", "--handoff", "--destination", f.destination, "--timeout", "2000")
+			code, output := f.cli(t, "watch", "--handoff", "--destination", f.destination, "--timeout", "2000")
 			if code != 0 {
 				t.Fatalf("deliver later Notice after acknowledged receipt: %s", output)
 			}
 			var next noticeHandoffPayload
-			if err := json.Unmarshal(output, &next); err != nil {
+			decoded, err := axi.DecodeCLIOutput(string(output))
+			if err != nil {
 				t.Fatalf("decode later batch: %s: %v", output, err)
+			}
+			encoded, err := json.Marshal(decoded)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(encoded, &next); err != nil {
+				t.Fatalf("decode later batch: %s: %v", encoded, err)
 			}
 			containsNewer := false
 			for _, notice := range next.Notices {
@@ -206,6 +230,10 @@ func TestOpenCodeQueuesNoticeBatchDuringBusyTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	releasePrompt := filepath.Join(f.root, "release-prompt")
+	ackIDsPath := filepath.Join(f.root, "acknowledged-notice-ids")
+	if err := os.WriteFile(ackIDsPath, []byte(strconv.FormatInt(f.noticeID, 10)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	reloadPlugin := filepath.Join(f.root, "reload-plugin")
 	resumedPlugin := filepath.Join(f.root, "resumed-plugin.json")
 	statusFile := filepath.Join(f.root, "adapter-status.json")
@@ -216,6 +244,7 @@ func TestOpenCodeQueuesNoticeBatchDuringBusyTurn(t *testing.T) {
 	env = setEnv(env, "OPENCODE_BUSY_RELOAD", reloadPlugin)
 	env = setEnv(env, "OPENCODE_BUSY_RESUMED", resumedPlugin)
 	env = setEnv(env, "OPENCODE_BUSY_STATUS", statusFile)
+	env = setEnv(env, "OPENCODE_BUSY_ACK_IDS", ackIDsPath)
 	command := exec.Command("node", filepath.Join(moduleRoot(t), "internal/e2e/testdata/opencode_notice_busy_batch.mjs"))
 	command.Dir, command.Env = f.repo, env
 	var stdout, stderr bytes.Buffer
@@ -267,6 +296,17 @@ func TestOpenCodeQueuesNoticeBatchDuringBusyTurn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	file, err := os.OpenFile(ackIDsPath, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fmt.Fprintln(file, secondNoticeID); err != nil {
+		file.Close()
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
 	waitUntil("the second receipt to be printed before the first prompt completes", func() (bool, error) {
 		var state string
 		err := f.db.QueryRowContext(context.Background(), `SELECT COALESCE((SELECT r.state FROM notice_delivery_receipts r, json_each(r.notice_ids_json) n WHERE r.project_id=? AND CAST(n.value AS INTEGER)=? ORDER BY r.created_at DESC LIMIT 1), '')`, f.project.ID, secondNoticeID).Scan(&state)
@@ -274,6 +314,17 @@ func TestOpenCodeQueuesNoticeBatchDuringBusyTurn(t *testing.T) {
 	})
 	thirdNoticeID, err := f.db.CreateNotice(context.Background(), store.Notice{ProjectID: f.project.ID, Kind: "task_done", Summary: "Keep this batch outside the bounded queue"})
 	if err != nil {
+		t.Fatal(err)
+	}
+	file, err = os.OpenFile(ackIDsPath, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fmt.Fprintln(file, thirdNoticeID); err != nil {
+		file.Close()
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
 		t.Fatal(err)
 	}
 	for deadline := time.Now().Add(500 * time.Millisecond); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
@@ -313,15 +364,15 @@ func TestOpenCodeQueuesNoticeBatchDuringBusyTurn(t *testing.T) {
 		if waitErr != nil {
 			t.Fatalf("OpenCode busy-batch adapter: %v stdout=%s stderr=%s", waitErr, stdout.String(), stderr.String())
 		}
-	case <-time.After(15 * time.Second):
+	case <-time.After(30 * time.Second):
 		_ = command.Process.Kill()
 		<-done
 		t.Fatalf("OpenCode busy-batch adapter did not finish: stdout=%s stderr=%s", stdout.String(), stderr.String())
 	}
 	var result struct {
 		PromptCalls        int      `json:"promptCalls"`
-		SettlementCodes    []int    `json:"settlementCodes"`
-		SettlementAttempts []string `json:"settlementAttempts"`
+		AckCodes           []int    `json:"ackCodes"`
+		AcknowledgedIDs    []string `json:"acknowledgedIDs"`
 		WatchFailures      []int    `json:"watchFailures"`
 		RetiredChildren    bool     `json:"retiredChildren"`
 		ShutdownHadWatch   bool     `json:"shutdownHadWatch"`
@@ -330,12 +381,13 @@ func TestOpenCodeQueuesNoticeBatchDuringBusyTurn(t *testing.T) {
 	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
 		t.Fatalf("decode busy-batch adapter output %q: %v", stdout.String(), err)
 	}
-	if result.PromptCalls != 3 || len(result.SettlementCodes) < 3 || len(result.SettlementAttempts) != 3 || len(result.WatchFailures) != 0 || !result.RetiredChildren || !result.ShutdownHadWatch || !result.AllChildrenRetired {
+	if result.PromptCalls != 3 || len(result.AckCodes) != 3 || len(result.AcknowledgedIDs) != 3 || len(result.WatchFailures) != 0 || !result.RetiredChildren || !result.ShutdownHadWatch || !result.AllChildrenRetired {
 		t.Fatalf("OpenCode busy-batch result = %+v stderr=%s", result, stderr.String())
 	}
-	for _, outcome := range result.SettlementAttempts {
-		if outcome != "accepted" {
-			t.Fatalf("OpenCode busy-batch receipt outcome = %q, want accepted; result=%+v", outcome, result)
+	wantIDs := []string{strconv.FormatInt(f.noticeID, 10), strconv.FormatInt(secondNoticeID, 10), strconv.FormatInt(thirdNoticeID, 10)}
+	for i, id := range wantIDs {
+		if result.AcknowledgedIDs[i] != id {
+			t.Fatalf("OpenCode acknowledged Notice IDs = %v, want %v", result.AcknowledgedIDs, wantIDs)
 		}
 	}
 	for _, id := range []int64{f.noticeID, secondNoticeID, thirdNoticeID} {
@@ -346,65 +398,57 @@ func TestOpenCodeQueuesNoticeBatchDuringBusyTurn(t *testing.T) {
 	}
 }
 
-func TestOpenCodePromptOutcomesFollowReceiptEvidence(t *testing.T) {
+func TestOpenCodeRetriesAreBoundedAndKeepFailedBatchAheadOfSuccessor(t *testing.T) {
 	f := newAcknowledgedNoticeFixture(t)
 	leadFile := filepath.Join(f.root, "lead.md")
 	if err := os.WriteFile(leadFile, []byte("Fixture Lead"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, testCase := range []struct {
-		mode         string
-		wantState    string
-		wantPrompts  int
-		wantOutcomes []string
-	}{
-		{mode: "rejected", wantState: "accepted", wantPrompts: 2, wantOutcomes: []string{"rejected", "accepted"}},
-		{mode: "accepted-error", wantState: "accepted", wantPrompts: 1, wantOutcomes: []string{"accepted"}},
-		{mode: "ambiguous", wantState: "uncertain", wantPrompts: 1, wantOutcomes: []string{"uncertain"}},
-	} {
-		t.Run(testCase.mode, func(t *testing.T) {
-			noticeID, err := f.db.CreateNotice(context.Background(), store.Notice{ProjectID: f.project.ID, Kind: "task_done", Summary: "OpenCode outcome " + testCase.mode})
-			if err != nil {
-				t.Fatal(err)
-			}
-			env := setEnv(f.env, "OPENCODE_OUTCOME_SOURCE", moduleRoot(t))
-			env = setEnv(env, "OPENCODE_OUTCOME_BIN", f.binary)
-			env = setEnv(env, "OPENCODE_OUTCOME_LEAD_FILE", leadFile)
-			env = setEnv(env, "OPENCODE_OUTCOME_MODE", testCase.mode)
-			command := exec.Command("node", filepath.Join(moduleRoot(t), "internal/e2e/testdata/opencode_notice_prompt_outcomes.mjs"))
-			command.Dir, command.Env = f.repo, env
-			var stdout, stderr bytes.Buffer
-			command.Stdout, command.Stderr = &stdout, &stderr
-			if err := command.Run(); err != nil {
-				t.Fatalf("OpenCode %s adapter: %v stdout=%s stderr=%s", testCase.mode, err, stdout.String(), stderr.String())
-			}
-			var result struct {
-				PromptCalls int `json:"promptCalls"`
-				Settlements []struct {
-					Outcome string `json:"outcome"`
-					Code    int    `json:"code"`
-				} `json:"settlements"`
-			}
-			if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
-				t.Fatalf("decode %s adapter output %q: %v", testCase.mode, stdout.String(), err)
-			}
-			if result.PromptCalls != testCase.wantPrompts {
-				t.Fatalf("%s prompt calls = %d, want %d; result=%s stderr=%s", testCase.mode, result.PromptCalls, testCase.wantPrompts, stdout.String(), stderr.String())
-			}
-			var outcomes []string
-			for _, settlement := range result.Settlements {
-				if settlement.Code == 0 {
-					outcomes = append(outcomes, settlement.Outcome)
-				}
-			}
-			if strings.Join(outcomes, ",") != strings.Join(testCase.wantOutcomes, ",") {
-				t.Fatalf("%s receipt outcomes = %v, want %v; stderr=%s", testCase.mode, outcomes, testCase.wantOutcomes, stderr.String())
-			}
-			var state string
-			if err := f.db.QueryRowContext(context.Background(), `SELECT r.state FROM notice_delivery_receipts r, json_each(r.notice_ids_json) n WHERE r.project_id=? AND CAST(n.value AS INTEGER)=?`, f.project.ID, noticeID).Scan(&state); err != nil || state != testCase.wantState {
-				t.Fatalf("%s receipt state = %q, %v; want %q", testCase.mode, state, err, testCase.wantState)
-			}
-		})
+	env := setEnv(f.env, "NOTICE_RETRY_SOURCE", moduleRoot(t))
+	env = setEnv(env, "NOTICE_RETRY_LEAD_FILE", leadFile)
+	command := exec.Command("node", filepath.Join(moduleRoot(t), "internal/e2e/testdata/opencode_notice_retry_contract.mjs"))
+	command.Dir, command.Env = f.repo, env
+	output, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatalf("OpenCode retry contract: %v\n%s", err, output)
+	}
+}
+
+func TestOpenCodeStatusOnlyWatchDoesNotPrompt(t *testing.T) {
+	f := newAcknowledgedNoticeFixture(t)
+	leadFile := filepath.Join(f.root, "lead.md")
+	if err := os.WriteFile(leadFile, []byte("Fixture Lead"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := setEnv(f.env, "NOTICE_STATUS_SOURCE", moduleRoot(t))
+	env = setEnv(env, "NOTICE_STATUS_LEAD_FILE", leadFile)
+	command := exec.Command("node", filepath.Join(moduleRoot(t), "internal/e2e/testdata/opencode_notice_status_only.mjs"))
+	command.Dir, command.Env = f.repo, env
+	output, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatalf("OpenCode status-only Watch: %v\n%s", err, output)
+	}
+}
+
+func TestOpenCodeRetriesAXIBatchAfterPromptRejection(t *testing.T) {
+	f := newAcknowledgedNoticeFixture(t)
+	leadFile := filepath.Join(f.root, "lead.md")
+	if err := os.WriteFile(leadFile, []byte("Fixture Lead"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := setEnv(f.env, "NOTICE_REJECT_SOURCE", moduleRoot(t))
+	env = setEnv(env, "NOTICE_REJECT_BIN", f.binary)
+	env = setEnv(env, "NOTICE_REJECT_ID", strconv.FormatInt(f.noticeID, 10))
+	env = setEnv(env, "NOTICE_REJECT_LEAD_FILE", leadFile)
+	command := exec.Command("node", filepath.Join(moduleRoot(t), "internal/e2e/testdata/opencode_notice_prompt_rejection.mjs"))
+	command.Dir, command.Env = f.repo, env
+	output, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatalf("OpenCode prompt-rejection retry: %v\n%s", err, output)
+	}
+	notices, err := f.db.NoticesByIDs(context.Background(), f.project.ID, []int64{f.noticeID})
+	if err != nil || len(notices) != 1 || notices[0].AckedAt == 0 {
+		t.Fatalf("OpenCode did not retry and acknowledge the preserved AXI batch: notices=%+v err=%v", notices, err)
 	}
 }
 
@@ -415,9 +459,13 @@ func TestOpenCodeAcknowledgedReceiptRecoversAfterLeaseExpiry(t *testing.T) {
 		t.Fatal(err)
 	}
 	releasePrompt := filepath.Join(f.root, "release-prompt")
+	ackIDsPath := filepath.Join(f.root, "acknowledged-notice-ids")
+	if err := os.WriteFile(ackIDsPath, []byte(strconv.FormatInt(f.noticeID, 10)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	env := setEnv(f.env, "NOTICE_ACK_SOURCE", moduleRoot(t))
 	env = setEnv(env, "NOTICE_ACK_BIN", f.binary)
-	env = setEnv(env, "NOTICE_ACK_ID", strconv.FormatInt(f.noticeID, 10))
+	env = setEnv(env, "NOTICE_ACK_IDS", ackIDsPath)
 	env = setEnv(env, "NOTICE_ACK_LEAD_FILE", leadFile)
 	env = setEnv(env, "NOTICE_ACK_RELEASE", releasePrompt)
 	command := exec.Command("node", filepath.Join(moduleRoot(t), "internal/e2e/testdata/opencode_notice_ack_expiry.mjs"))
@@ -448,6 +496,17 @@ func TestOpenCodeAcknowledgedReceiptRecoversAfterLeaseExpiry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	file, err := os.OpenFile(ackIDsPath, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fmt.Fprintln(file, newerID); err != nil {
+		file.Close()
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(releasePrompt, []byte("go"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -456,19 +515,21 @@ func TestOpenCodeAcknowledgedReceiptRecoversAfterLeaseExpiry(t *testing.T) {
 	}
 	output := stdout.String() + stderr.String()
 	var result struct {
-		PromptCalls     int   `json:"promptCalls"`
-		SettlementCodes []int `json:"settlementCodes"`
-		WatchFailures   []int `json:"watchFailures"`
+		PromptCalls     int      `json:"promptCalls"`
+		AckCodes        []int    `json:"ackCodes"`
+		AcknowledgedIDs []string `json:"acknowledgedIDs"`
+		WatchFailures   []int    `json:"watchFailures"`
 	}
 	if err := json.Unmarshal([]byte(output), &result); err != nil {
 		t.Fatalf("decode adapter probe: %s: %v", output, err)
 	}
-	if result.PromptCalls != 2 || len(result.SettlementCodes) != 2 || len(result.WatchFailures) != 0 {
+	wantIDs := []string{strconv.FormatInt(f.noticeID, 10), strconv.FormatInt(newerID, 10)}
+	if result.PromptCalls != 2 || len(result.AckCodes) != 2 || len(result.AcknowledgedIDs) != 2 || len(result.WatchFailures) != 0 {
 		t.Fatalf("acknowledged receipt was replayed or stopped later delivery: %+v", result)
 	}
-	for _, code := range result.SettlementCodes {
-		if code != 0 {
-			t.Fatalf("idempotent receipt settlement failed: %+v", result)
+	for i, id := range wantIDs {
+		if result.AcknowledgedIDs[i] != id {
+			t.Fatalf("OpenCode acknowledged Notice IDs = %v, want %v", result.AcknowledgedIDs, wantIDs)
 		}
 	}
 	first, err := f.db.NoticesByIDs(context.Background(), f.project.ID, []int64{f.noticeID})

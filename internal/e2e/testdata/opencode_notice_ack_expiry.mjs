@@ -1,12 +1,13 @@
 import { readFile } from "node:fs/promises";
-import { spawn as realSpawn } from "node:child_process";
+import { execFileSync, spawn as realSpawn } from "node:child_process";
 import vm from "node:vm";
 
 const binary = process.env.NOTICE_ACK_BIN;
 const pluginPath = `${process.env.NOTICE_ACK_SOURCE}/internal/app/lead_opencode_plugin.js`;
 const leadFile = process.env.NOTICE_ACK_LEAD_FILE;
-const noticeID = process.env.NOTICE_ACK_ID;
-const settlementCodes = [];
+const ackIDsFile = process.env.NOTICE_ACK_IDS;
+const ackCodes = [];
+const acknowledgedIDs = [];
 const watchFailures = [];
 const messages = [];
 let promptCalls = 0;
@@ -22,14 +23,7 @@ const source = (await readFile(pluginPath, "utf8"))
 
 function spawn(command, args, options) {
   const child = realSpawn(command, args, options);
-  if (args.includes("--receipt-outcome")) {
-    child.once("close", (code) => {
-      settlementCodes.push(code);
-      if (code === 0 && settlementCodes.filter((value) => value === 0).length >= 2 && promptCalls >= 2) {
-        resolveFinished({ complete: true });
-      }
-    });
-  } else if (args.includes("--handoff")) {
+  if (args.includes("--handoff")) {
     child.once("close", (code) => {
       if (code !== 0) {
         watchFailures.push(code);
@@ -56,10 +50,13 @@ const client = {
     prompt: async (request) => {
       promptCalls++;
       messages.push({ parts: request.body.parts });
+      const ids = (await readFile(ackIDsFile, "utf8")).trim().split("\n");
+      const id = ids[promptCalls - 1];
+      if (!id) throw new Error(`no expected Notice ID for prompt ${promptCalls}`);
+      execFileSync(binary, ["ack", id], { cwd: process.cwd(), env: process.env });
+      acknowledgedIDs.push(id);
+      ackCodes.push(0);
       if (promptCalls === 1) {
-        const ack = realSpawn(binary, ["ack", noticeID, "--json"], { stdio: "ignore" });
-        const code = await new Promise((resolve) => ack.once("close", resolve));
-        if (code !== 0) throw new Error(`in-turn ack exited ${code}`);
         const deadline = Date.now() + 10000;
         while (Date.now() < deadline) {
           try {
@@ -72,6 +69,7 @@ const client = {
         if (Date.now() >= deadline) throw new Error("test did not release the pending OpenCode turn");
       }
       await plugin.event({ event: { type: "session.idle", properties: { sessionID: "session-1" } } });
+      if (ackCodes.length >= 2 && promptCalls >= 2) resolveFinished({ complete: true });
       return { data: {} };
     },
   },
@@ -86,7 +84,7 @@ const result = await Promise.race([
 ]);
 clearTimeout(timeout);
 await plugin.dispose();
-process.stdout.write(JSON.stringify({ result, promptCalls, settlementCodes, watchFailures }) + "\n");
-if (!result.complete || promptCalls !== 2 || watchFailures.length !== 0) {
+process.stdout.write(JSON.stringify({ result, promptCalls, ackCodes, acknowledgedIDs, watchFailures }) + "\n");
+if (!result.complete || promptCalls !== 2 || acknowledgedIDs.length !== 2 || watchFailures.length !== 0) {
   throw new Error("OpenCode did not reclaim its acknowledged receipt and deliver the later Notice");
 }

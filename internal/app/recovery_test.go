@@ -51,7 +51,9 @@ func TestRecoverRebuildMovesCorruptDatabaseAside(t *testing.T) {
 	if code := cli.Run([]string{"recover", "--rebuild"}); code != 0 {
 		t.Fatalf("recover --rebuild failed: code=%d out=%s err=%s", code, output, errorsOut)
 	}
-	corruptCopies, err := filepath.Glob(databasePath + ".corrupt-*")
+	// The WAL and shared-memory files persist after close and move aside with
+	// the database.
+	corruptCopies, err := filepath.Glob(databasePath + ".corrupt-*[0-9]")
 	if err != nil || len(corruptCopies) != 1 {
 		t.Fatalf("corrupt database was not preserved aside: %v, %v", corruptCopies, err)
 	}

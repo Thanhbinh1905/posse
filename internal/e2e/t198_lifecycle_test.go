@@ -118,6 +118,19 @@ while IFS= read -r line; do :; done
 	}
 	config := "[lead]\nkind = \"claude\"\n[defaults]\ndelivery = \"local\"\nauto_teardown = \"never\"\n[profiles.test]\nkind = \"claude\"\n[dispatch.default]\nuse = \"test\"\n"
 	os.WriteFile(filepath.Join(root, "posse", "config.toml"), []byte(config), 0600)
+	if mode == "scratch-child" {
+		// The Watch writes this stamp when it claims a Reclaimer pass, before
+		// the pass runs, so the stamp cannot tell when the pass finished. A
+		// fresh stamp keeps the pass from running: it would remove the other
+		// Task's scratch below as an orphan while no Task is live yet.
+		stampDir := filepath.Join(root, "posse", "projects", "shop")
+		if err := os.MkdirAll(stampDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(stampDir, "project-reclaimer.stamp"), []byte(time.Now().UTC().Format(time.RFC3339Nano)+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	repo := filepath.Join(root, "repo")
 	os.MkdirAll(repo, 0700)
 	gitTest(t, env, repo, "init", "-b", "main")
@@ -168,13 +181,6 @@ while IFS= read -r line; do :; done
 		t.Fatal(err)
 	}
 	if mode == "scratch-child" {
-		marker := filepath.Join(home, "projects", project.Name, "project-reclaimer.stamp")
-		if ok, reason := waitForEvent(t, func() bool {
-			_, err := os.Stat(marker)
-			return err == nil
-		}, nil); !ok {
-			t.Fatalf("Project Reclaimer did not finish its initial pass: %s", reason)
-		}
 		if err := os.MkdirAll(otherTaskScratch, 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -246,7 +252,12 @@ while IFS= read -r line; do :; done
 		t.Fatalf("Worker did not finish its test process: %s; tests=%s", reason, log)
 	}
 	for _, name := range processNames {
-		if ok, reason := waitForEvent(t, exists(filepath.Join(root, name+"-ready")), taskEnded); !ok {
+		if ok, reason := waitForEvent(t, exists(filepath.Join(root, name+"-ready")), func() string {
+			if reason := taskEnded(); reason != "" {
+				return reason
+			}
+			return teardownFixtureProcessExited(root, name)
+		}); !ok {
 			t.Fatalf("Worker's %s process did not start: %s", name, reason)
 		}
 		processes[name] = readTeardownFixtureProcess(t, root, name)

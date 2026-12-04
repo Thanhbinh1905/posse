@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -682,6 +683,10 @@ func (s *Service) spawnTask(ctx *axi.Context, args []string, generated *generate
 }
 
 func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string, project store.Project, cfg config.Config, task store.Task, taskID int64, sequence int, intent store.Intent, plan taskplan.Plan, brief dispatch.Brief, briefData []byte, resolution dispatch.Resolution, mode, name string, members []taskMember, generated *generatedReviewRound, report bool) error {
+	if err := workerConfinementRequired(cfg.Sandbox.Confine); err != nil {
+		_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, err.Error())
+		return err
+	}
 	var scratchPath string
 	if err := s.runIntentStep(ctx.Context, db, intent, "scratch.create", func() error {
 		var createErr error
@@ -902,8 +907,17 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 	case "opencode":
 		argsForAgent = append(argsForAgent, "--prompt", openingText)
 	}
+	gitRoot := project.Root
+	if project.IsDirectory() {
+		gitRoot = ""
+	}
+	workerEnv, err := s.workerLaunchEnvironment(home, worktreePath, scratchPath, taskHome, kind, "", cfg.Sandbox.Confine, project.ID, &plan, workerGitRepositories(worktreePath, gitRoot, project.IsWorkspace(), members))
+	if err != nil {
+		_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, err.Error())
+		return err
+	}
 	err = s.runIntentStep(ctx.Context, db, intent, "agent.start", func() error {
-		return s.launchAgent(ctx.Context, opened.PaneID, workerName, kind, argsForAgent, map[string]string{workerHomeEnv: home}, filepath.Join(taskHome, "agent-launch.sh"))
+		return s.launchAgent(ctx.Context, opened.PaneID, workerName, kind, argsForAgent, workerEnv, filepath.Join(taskHome, "agent-launch.sh"))
 	})
 	if err != nil {
 		_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, err.Error())
@@ -1503,6 +1517,12 @@ func updateTaskWorkerTurnProtocol(home string, project store.Project, task store
 	if err != nil {
 		return err
 	}
+	return writeFile(path, workerTurnProtocol(contents, turnToken))
+}
+
+// workerTurnProtocol returns launch.md contents naming turnToken as the
+// current Worker turn token.
+func workerTurnProtocol(contents []byte, turnToken string) []byte {
 	marker := "Current Worker turn token: "
 	line := marker + fmt.Sprintf("`%s`. Include it exactly as `--turn %s` on every `done` Signal. Each delivered Lead instruction carries a new `turn` token in its Posse envelope; `done` must use the latest one. A successful `working` Signal returns a fresh `turn_token`; use it for the next completion.", turnToken, turnToken)
 	lines := strings.Split(string(contents), "\n")
@@ -1516,7 +1536,7 @@ func updateTaskWorkerTurnProtocol(home string, project store.Project, task store
 	if !replaced {
 		lines = append(lines, line)
 	}
-	return writeFile(path, []byte(strings.Join(lines, "\n")))
+	return []byte(strings.Join(lines, "\n"))
 }
 
 func workspaceProtocol(project store.Project, members []taskMember, rootContext string) string {
@@ -2388,13 +2408,18 @@ func (s *Service) brief(ctx *axi.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := updateTaskWorkerTurnProtocol(home, project, task, turnToken); err != nil {
-		return err
-	}
 	path := filepath.Join(home, "projects", project.Name, "tasks", taskIDString(task.Seq), "launch.md")
 	contents, err := os.ReadFile(path)
 	if err != nil {
 		return err
+	}
+	if current := workerTurnProtocol(contents, turnToken); !bytes.Equal(current, contents) {
+		contents = current
+		if !store.ConfinedHome(home) {
+			if err := writeFile(path, contents); err != nil {
+				return err
+			}
+		}
 	}
 	return ctx.Print(axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "brief", Value: string(contents)}, {Key: "help", Value: []any{"Use `posse signal` to report this Worker's state"}}})
 }
@@ -3282,6 +3307,9 @@ func relaunchNeedsPlanRevision(plan, revision *taskplan.Plan) bool {
 
 func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home string, project store.Project, cfg config.Config, task store.Task, requestedProfile string, automatic bool) (relaunchResult, error) {
 	failure := func(err error) (relaunchResult, error) { return relaunchResult{}, err }
+	if err := workerConfinementRequired(cfg.Sandbox.Confine); err != nil {
+		return failure(err)
+	}
 	current, err := db.TaskByID(ctx, project.ID, task.ID)
 	if err != nil {
 		return failure(err)
@@ -3728,8 +3756,24 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 		return failure(err)
 	}
 	relaunchPrompt := "Read " + relaunchPath + " and follow it."
+	var gitRepositories []workerGitRepository
+	if project.IsWorkspace() {
+		members, err := workspaceMembers(ctx, db, project, task)
+		if err != nil {
+			return failure(err)
+		}
+		for _, member := range members {
+			gitRepositories = append(gitRepositories, workerGitRepository{sandbox: member.repo.WorktreePath, root: member.target.Root})
+		}
+	} else if !project.IsDirectory() {
+		gitRepositories = []workerGitRepository{{sandbox: task.WorktreePath, root: project.Root}}
+	}
+	workerEnv, err := s.workerLaunchEnvironment(home, task.WorktreePath, scratchPath, filepath.Dir(relaunchPath), kind, session, cfg.Sandbox.Confine, project.ID, plan, gitRepositories)
+	if err != nil {
+		return failure(err)
+	}
 	if err := track("agent.start", func() error {
-		return s.launchAgent(ctx, pane.PaneID, workerName, kind, startArgs, map[string]string{workerHomeEnv: home}, filepath.Join(filepath.Dir(relaunchPath), "agent-launch.sh"))
+		return s.launchAgent(ctx, pane.PaneID, workerName, kind, startArgs, workerEnv, filepath.Join(filepath.Dir(relaunchPath), "agent-launch.sh"))
 	}); err != nil {
 		return failure(err)
 	}

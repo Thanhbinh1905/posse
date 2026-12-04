@@ -22,7 +22,7 @@ func TestTwoConcurrentHandoffWatchesForOneDestination(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	first := exec.Command(f.binary, "watch", "--json", "--quiet-routine", "--handoff", "--destination", "pi:concurrent-session")
+	first := exec.Command(f.binary, "watch", "--quiet-routine", "--handoff", "--destination", "pi:concurrent-session")
 	first.Dir, first.Env = f.repo, f.leadEnv
 	var firstOutput bytes.Buffer
 	first.Stdout, first.Stderr = &firstOutput, &firstOutput
@@ -37,7 +37,7 @@ func TestTwoConcurrentHandoffWatchesForOneDestination(t *testing.T) {
 	}()
 	time.Sleep(300 * time.Millisecond)
 
-	second := exec.Command(f.binary, "watch", "--json", "--quiet-routine", "--handoff", "--destination", "pi:concurrent-session", "--timeout", "3000")
+	second := exec.Command(f.binary, "watch", "--quiet-routine", "--handoff", "--destination", "pi:concurrent-session", "--timeout", "3000")
 	second.Dir, second.Env = f.repo, f.leadEnv
 	var secondOutput bytes.Buffer
 	second.Stdout, second.Stderr = &secondOutput, &secondOutput
@@ -65,7 +65,7 @@ func TestTwoConcurrentHandoffWatchesForOneDestination(t *testing.T) {
 		t.Fatalf("second Watch for a live destination failed: %v\n%s", err, secondOutput.String())
 	}
 	var duplicate map[string]any
-	if err := json.Unmarshal(secondOutput.Bytes(), &duplicate); err != nil {
+	if err := json.Unmarshal(decodeE2ECLIOutput(t, secondOutput.Bytes()), &duplicate); err != nil {
 		t.Fatalf("decode already-active result %s: %v", secondOutput.String(), err)
 	}
 	if duplicate["state"] != "already_active" || duplicate["destination"] != "pi:concurrent-session" || duplicate["pid"] != float64(first.Process.Pid) {
@@ -93,7 +93,7 @@ func TestTwoConcurrentHandoffWatchesForOneDestination(t *testing.T) {
 			DeliveryID string `json:"delivery_id"`
 		} `json:"delivery"`
 	}
-	if err := json.Unmarshal(firstOutput.Bytes(), &handoff); err != nil || len(handoff.Notices) != 1 || handoff.Notices[0].ID != noticeID || handoff.Delivery.DeliveryID == "" {
+	if err := json.Unmarshal(decodeE2ECLIOutput(t, firstOutput.Bytes()), &handoff); err != nil || len(handoff.Notices) != 1 || handoff.Notices[0].ID != noticeID || handoff.Delivery.DeliveryID == "" {
 		t.Fatalf("first Watch did not hand off exactly the pending Notice: %s; error=%v", firstOutput.String(), err)
 	}
 	if status := watchStatus(t, f.binary, f.repo, f.leadEnv, "pi:concurrent-session"); status["state"] != "inactive" {
@@ -111,14 +111,14 @@ func TestTwoConcurrentHandoffWatchesForOneDestination(t *testing.T) {
 
 func watchStatus(t *testing.T, binary, dir string, env []string, destination string) map[string]any {
 	t.Helper()
-	command := exec.Command(binary, "watch", "--json", "--status", "--destination", destination)
+	command := exec.Command(binary, "watch", "--status", "--destination", destination)
 	command.Dir, command.Env = dir, env
 	output, err := command.CombinedOutput()
 	if err != nil {
 		t.Fatalf("watch --status failed: %v\n%s", err, output)
 	}
 	var status map[string]any
-	if err := json.Unmarshal(output, &status); err != nil {
+	if err := json.Unmarshal(decodeE2ECLIOutput(t, output), &status); err != nil {
 		t.Fatalf("decode watch --status %s: %v", output, err)
 	}
 	return status

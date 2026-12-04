@@ -75,13 +75,11 @@ func newFirstOutcomeFixture(t *testing.T) firstOutcomeFixture {
 
 func outcomeCLI(t *testing.T, service *Service, wantCode int, args ...string) string {
 	t.Helper()
-	var output bytes.Buffer
-	cli := service.CLI()
-	cli.Out, cli.ErrOut = &output, &output
-	if code := cli.Run(args); code != wantCode {
-		t.Fatalf("%v exit=%d want=%d:\n%s", args, code, wantCode, &output)
+	code, output := runCLI(t, service, args...)
+	if code != wantCode {
+		t.Fatalf("%v exit=%d want=%d:\n%s", args, code, wantCode, output)
 	}
-	return output.String()
+	return output
 }
 
 func TestFirstOutcomeUpKindSelection(t *testing.T) {

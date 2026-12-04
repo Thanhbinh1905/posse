@@ -3,7 +3,6 @@ package axi
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -57,8 +56,8 @@ func TestExplicitFormatSelection(t *testing.T) {
 	}
 }
 
-func TestAgentOnlyCommandKeepsJSONAndRejectsHumanRendering(t *testing.T) {
-	for _, args := range [][]string{{"agent"}, {"agent", "--json"}, {"agent", "--format", "json"}, {"agent", "--format", "human"}} {
+func TestAgentOnlyCommandRejectsOutputFormatOverrides(t *testing.T) {
+	for _, args := range [][]string{{"agent"}, {"agent", "--json"}, {"agent", "--format", "json"}, {"agent", "--format=toon"}, {"agent", "--format", "human"}, {"agent", "--format=json"}, {"agent", "--format=invalid"}, {"agent", "--format"}} {
 		var out bytes.Buffer
 		app := App{Name: "posse", Out: &out, Root: &Command{Subcommands: []*Command{{
 			Name: "agent",
@@ -70,33 +69,41 @@ func TestAgentOnlyCommandKeepsJSONAndRejectsHumanRendering(t *testing.T) {
 		if len(args) == 1 && (code != 0 || out.String() != "ok: true\nhelp: []\n") {
 			t.Fatalf("default agent output: code=%d output=%q", code, out.String())
 		}
-		if len(args) > 1 && args[len(args)-1] == "human" {
-			if code != 2 || !strings.Contains(out.String(), "TOON") {
-				t.Errorf("args %v: code=%d output=%q, want usage error naming TOON", args, code, out.String())
-			}
-		} else if len(args) > 1 && (code != 0 || !json.Valid(out.Bytes()) || !strings.Contains(out.String(), `"ok":true`) || !strings.Contains(out.String(), `"help":[]`)) {
-			t.Errorf("args %v: legacy JSON output failed: code=%d output=%q", args, code, out.String())
+		if len(args) > 1 && (code != 2 || !strings.Contains(out.String(), "TOON")) {
+			t.Errorf("args %v: code=%d output=%q, want usage error naming TOON", args, code, out.String())
 		}
 	}
 }
 
-func TestPrivateMachineCommandEmitsJSONWithoutExposingHelp(t *testing.T) {
-	var output bytes.Buffer
-	private := &Command{Name: "_adapter", Hidden: true, Subcommands: []*Command{{
-		Name:        "watch",
-		Hidden:      true,
-		MachineJSON: true,
-		Handler: func(ctx *Context, _ []string) error {
-			return ctx.Print(Object{{Key: "state", Value: "ready"}})
-		},
-	}}}
-	app := App{Name: "posse", Out: &output, Root: &Command{Subcommands: []*Command{private}}}
-	if code := app.Run([]string{"_adapter", "watch"}); code != 0 || !json.Valid(output.Bytes()) || !strings.Contains(output.String(), `"state":"ready"`) {
-		t.Fatalf("private machine output: code=%d output=%q", code, output.String())
-	}
-	output.Reset()
-	if code := app.Run([]string{"--help"}); code != 0 || strings.Contains(output.String(), "_adapter") {
-		t.Fatalf("private command exposed in help: code=%d output=%q", code, output.String())
+func TestMachineJSONCompatibilityRequiresExplicitJSON(t *testing.T) {
+	for _, test := range []struct {
+		args     []string
+		wantJSON bool
+		wantExit int
+	}{
+		{args: []string{"lookout"}},
+		{args: []string{"lookout", "--json"}, wantJSON: true},
+		{args: []string{"lookout", "--format=json"}, wantJSON: true},
+		{args: []string{"lookout", "--format=toon"}, wantExit: 2},
+	} {
+		var output bytes.Buffer
+		handlerCalled := false
+		app := App{Name: "posse", Out: &output, Root: &Command{Subcommands: []*Command{{
+			Name: "lookout", MachineJSONCompatibility: true,
+			Handler: func(ctx *Context, _ []string) error {
+				handlerCalled = true
+				if ctx.JSON != test.wantJSON {
+					t.Errorf("args %v: ctx.JSON=%t, want %t", test.args, ctx.JSON, test.wantJSON)
+				}
+				return ctx.Print(Object{{Key: "ok", Value: true}})
+			},
+		}}}}
+		if code := app.Run(test.args); code != test.wantExit {
+			t.Fatalf("args %v: exit=%d output=%q, want %d", test.args, code, output.String(), test.wantExit)
+		}
+		if test.wantExit == 2 && handlerCalled {
+			t.Fatalf("args %v reached the handler after format refusal", test.args)
+		}
 	}
 }
 

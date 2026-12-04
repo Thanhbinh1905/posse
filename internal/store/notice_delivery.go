@@ -291,8 +291,11 @@ func (db *DB) NoticeDeliveryForDestination(ctx context.Context, projectID int64,
 
 func (db *DB) NoticeDeliveryForDestinationRetry(ctx context.Context, projectID int64, destination string, now int64, skipHeld bool) (NoticeDelivery, bool, error) {
 	var deliveryID string
-	err := db.QueryRowContext(ctx, `SELECT delivery_id FROM notice_delivery_receipts
+	err := db.QueryRowContext(ctx, `SELECT delivery_id FROM notice_delivery_receipts r
 		WHERE project_id=? AND destination=? AND (state IN ('rejected','uncertain') OR state IN ('claimed','printed') AND lease_until<=?) AND (state<>'uncertain' OR NOT ?)
+			AND (state<>'rejected' OR NOT EXISTS (SELECT 1 FROM json_each(r.notice_ids_json) member
+				LEFT JOIN notices n ON n.id=member.value AND n.project_id=r.project_id
+				WHERE n.id IS NULL OR n.delivered_at IS NOT NULL OR n.acked_at IS NOT NULL OR n.claim_token<>''))
 		ORDER BY CASE WHEN state='uncertain' THEN 0 WHEN state IN ('claimed','printed') THEN 1 ELSE 2 END,created_at,delivery_id LIMIT 1`, projectID, destination, now, skipHeld).Scan(&deliveryID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return NoticeDelivery{}, false, nil

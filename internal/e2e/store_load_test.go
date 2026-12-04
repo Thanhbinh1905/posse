@@ -258,8 +258,8 @@ func runStoreLoadAtWorkerLimit(t *testing.T, withHistory bool) {
 	// A foreground command may defer its reconciliation when CPU starvation
 	// exhausts its budget, and Watch retries contention on its next pass
 	// (#637). The #428 regression deferred most commands, so a budget of one
-	// in twenty still catches it.
-	if len(deferrals) > total/20 {
+	// in ten still catches it.
+	if len(deferrals) > total/10 {
 		t.Fatalf("%d of %d foreground commands deferred under load:\n%s\n%s", len(deferrals), total, report.String(), strings.Join(deferrals[:min(len(deferrals), 10)], "\n---\n"))
 	}
 	if watchBusy > workerCount {

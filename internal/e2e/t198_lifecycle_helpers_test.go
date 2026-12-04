@@ -216,6 +216,22 @@ func readTeardownFixtureProcess(t *testing.T, root, name string) teardownFixture
 	return teardownFixtureProcess{PID: pid, BootID: bootID, StartTime: startTime}
 }
 
+func teardownFixtureProcessExited(root, name string) string {
+	contents, err := os.ReadFile(filepath.Join(root, name+"-pid"))
+	if err != nil {
+		return ""
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(contents)))
+	if err != nil || pid < 2 {
+		return ""
+	}
+	bootID, startTime, err := store.ProcessIdentityForPID(pid)
+	if err == nil && teardownFixtureProcessRunning(teardownFixtureProcess{PID: pid, BootID: bootID, StartTime: startTime}) {
+		return ""
+	}
+	return fmt.Sprintf("%s process %d exited before it was ready", name, pid)
+}
+
 func teardownFixtureProcessRunning(process teardownFixtureProcess) bool {
 	bootID, startTime, err := store.ProcessIdentityForPID(process.PID)
 	if err != nil || bootID != process.BootID || startTime != process.StartTime {

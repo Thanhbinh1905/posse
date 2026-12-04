@@ -2055,7 +2055,13 @@ func (fixture *prMergeFixture) run(args ...string) (int, string, string) {
 			}
 		}()
 	}
-	code := cli.Run(args)
+	actualArgs, agentOnly, changed := normalizeAgentCLIArgs(cli.Root, args)
+	code := cli.Run(actualArgs)
+	if agentOnly && changed {
+		text := decodeCLIJSON(fixture.test, fixture.output.String())
+		fixture.output.Reset()
+		fixture.output.Write(text)
+	}
 	return code, fixture.output.String(), fixture.errOut.String()
 }
 

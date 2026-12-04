@@ -53,6 +53,9 @@ type Service struct {
 	// DetachQueuedLaunch runs each queued Task start in its own session. The
 	// posse binary sets it; unit tests keep the start in-process.
 	DetachQueuedLaunch bool
+	// ConfineWorkers launches Worker harnesses under Landlock. The posse binary
+	// sets it; unit tests launch fake Workers unconfined.
+	ConfineWorkers bool
 }
 
 func New(home string, adapter herdr.Adapter) *Service {
@@ -69,7 +72,7 @@ func New(home string, adapter herdr.Adapter) *Service {
 func (s *Service) CLI() *axi.App {
 	root := s.commands()
 	s.guardWorkers(root, nil)
-	addRemovedVocabularyCommands(root, s.legacyPollerAdapter)
+	addRemovedVocabularyCommands(root, s.legacyPollerAdapter, s.legacyAdapterWatch)
 	s.structureStoreErrors(root)
 	return &axi.App{Name: "posse", Root: root}
 }
@@ -223,7 +226,7 @@ func (s *Service) commands() *axi.Command {
 			{Name: "start", Usage: "$ research start --harness codex|pi --scope <dir> (--prompt <text>|--prompt-file <file>) [--model <m>] [--key <k>] [--wait] [--timeout ms]", Summary: "Register and launch a read-only Codex or Pi child in an explicit scope; --key makes a repeated start return the same attempt.", Handler: s.researchStart},
 			{Name: "follow-up", Usage: "$ research follow-up <attempt> (--prompt <text>|--prompt-file <file>) [--key <k>] [--wait] [--timeout ms]", Summary: "Continue a completed or resumable interrupted child's own thread or session as a new linked attempt.", Handler: s.researchFollowUp},
 			{Name: "wait", Usage: "$ research wait <attempt> [--timeout ms]", Summary: "Wait until an attempt settles and print it with its result.", Handler: s.researchWait},
-			{Name: "cancel", Usage: "$ research cancel <attempt>", Summary: "Cancel the exact child of a registered or running attempt; later output is not accepted.", Handler: s.researchCancel},
+			{Name: "cancel", Usage: "$ research cancel <attempt> | research cancel --harness <harness> --key <key>", Summary: "Cancel a registered or running child by attempt id or idempotency key; later output is not accepted.", Handler: s.researchCancel},
 		}},
 		{Name: "sync", Summary: "Fast-forward the Project's default branch from origin when safe.", Handler: s.sync},
 		{Name: "teardown", Summary: "Teardown finished Tasks or cancel Sandbox work with User approval and verified Worker shutdown.", Handler: s.teardown},
@@ -263,11 +266,11 @@ func (s *Service) commands() *axi.Command {
 		{Name: "_pi-lead", Summary: "Succeed only in a Pi Lead pane whose Notices use the Pi extension.", Hidden: true, Handler: s.piLead},
 		{Name: "_adapter", Hidden: true, Subcommands: []*axi.Command{
 			{Name: "dashboard", Hidden: true, MachineJSON: true, Handler: s.adapterDashboard},
-			{Name: "watch", Hidden: true, MachineJSON: true, Handler: s.wait},
+			{Name: "watch", Hidden: true, MachineJSON: true, Handler: s.legacyAdapterWatch},
 			{Name: "research", Hidden: true, Subcommands: []*axi.Command{
-				{Name: "start", Hidden: true, MachineJSON: true, Handler: s.researchStart},
-				{Name: "wait", Hidden: true, MachineJSON: true, Handler: s.researchWait},
-				{Name: "cancel", Hidden: true, MachineJSON: true, Handler: s.researchCancel},
+				{Name: "start", Hidden: true, MachineJSON: true, Handler: s.legacyAdapterResearch(s.researchStart)},
+				{Name: "wait", Hidden: true, MachineJSON: true, Handler: s.legacyAdapterResearch(s.researchWait)},
+				{Name: "cancel", Hidden: true, MachineJSON: true, Handler: s.legacyAdapterResearch(s.researchCancel)},
 			}},
 		}},
 		{Name: "doctor", HumanOutput: true, Usage: "$ doctor [--full] [--verbose] [--json]", Summary: "Check Herdr, plugin, config, database and merging tools; --verbose expands successful checks.", Handler: s.doctor},
@@ -363,7 +366,7 @@ func (s *Service) openDB() (*store.DB, string, error) {
 		db, err = store.Open(home)
 	}
 	if err == nil {
-		if os.Getenv("POSSE_LANDLOCK_CONFINE") == "1" {
+		if store.ConfinedHome(home) {
 			err = db.BeginSnapshotDeferral(context.Background())
 		} else {
 			err = db.PersistStaleSnapshots(context.Background(), 0)
@@ -373,6 +376,14 @@ func (s *Service) openDB() (*store.DB, string, error) {
 		_ = db.Close()
 	}
 	return db, home, schemaFailure(err)
+}
+
+// confinedWorker reports whether this command runs in a confined Worker, which
+// may change the Posse home only through its database. Such a command skips
+// Project maintenance and generated files; Watch does that work.
+func (s *Service) confinedWorker() bool {
+	home, err := s.homePath()
+	return err == nil && store.ConfinedHome(home)
 }
 
 func (s *Service) projectForCWD(ctx context.Context, db *store.DB) (store.Project, error) {
@@ -759,7 +770,7 @@ func (s *Service) prepareProjectWithOptions(ctx context.Context, db *store.DB, p
 	if err != nil {
 		return config.Config{}, configError(err)
 	}
-	if project.IsParked() {
+	if project.IsParked() || store.ConfinedHome(home) {
 		return cfg, nil
 	}
 	if _, err := s.raiseExpiredMessageDeliveryNotices(ctx, db, project); err != nil {

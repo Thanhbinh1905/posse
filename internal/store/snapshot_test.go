@@ -43,7 +43,7 @@ func TestConfinedTaskPersistenceDefersSnapshotsUntilRefresh(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("POSSE_LANDLOCK_CONFINE", "1")
+	t.Setenv("POSSE_LANDLOCK_CONFINE", home)
 	if err := db.UpdateTaskContainment(ctx, taskID, "marker", "", "confined-change"); err != nil {
 		t.Fatal(err)
 	}
@@ -89,6 +89,33 @@ func TestConfinedTaskPersistenceDefersSnapshotsUntilRefresh(t *testing.T) {
 	}
 	if count, err := db.StaleSnapshotCount(ctx, project.ID); err != nil || count != 0 {
 		t.Fatalf("stale snapshots after refresh = %d, %v; want 0", count, err)
+	}
+}
+
+// A confined Worker exports the marker to every child, including `go test`
+// runs whose stores live in their own temporary homes.
+func TestConfinementMarkerOfAnotherHomeDoesNotDeferSnapshots(t *testing.T) {
+	ctx := context.Background()
+	for _, marker := range []string{"1", t.TempDir()} {
+		home := t.TempDir()
+		t.Setenv("POSSE_LANDLOCK_CONFINE", marker)
+		db, err := Open(home)
+		if err != nil {
+			t.Fatal(err)
+		}
+		project, err := db.CreateProject(ctx, "shop", filepath.Join(home, "repo"), "main")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.CreateTask(ctx, project.ID, Task{Seq: 1, Type: "change", Title: "Snapshot"}); err != nil {
+			t.Fatal(err)
+		}
+		_, statErr := os.Stat(db.TaskSnapshotPath(project.Name, 1))
+		count, countErr := db.StaleSnapshotCount(ctx, project.ID)
+		_ = db.Close()
+		if statErr != nil || countErr != nil || count != 0 {
+			t.Fatalf("marker %q: Task snapshot = %v, stale snapshots = %d, %v; want written and none stale", marker, statErr, count, countErr)
+		}
 	}
 }
 
@@ -1072,7 +1099,7 @@ func TestStaleRefreshDoesNotOverwriteNewerTaskSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("POSSE_LANDLOCK_CONFINE", "1")
+	t.Setenv("POSSE_LANDLOCK_CONFINE", home)
 	if err := db.UpdateTaskContainment(ctx, taskID, "marker", "", "marker-a"); err != nil {
 		t.Fatal(err)
 	}
@@ -1136,7 +1163,7 @@ func TestStaleRefreshDoesNotOverwriteNewerProjectSnapshot(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	t.Setenv("POSSE_LANDLOCK_CONFINE", "1")
+	t.Setenv("POSSE_LANDLOCK_CONFINE", home)
 	setCursor(1111)
 	if err := db.PersistProject(ctx, project.ID); err != nil {
 		t.Fatal(err)

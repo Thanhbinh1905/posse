@@ -220,6 +220,10 @@ func (s *Service) launchAgent(ctx context.Context, paneID, name, kind string, ar
 	sort.Strings(keys)
 	lines := make([]string, 0, len(keys))
 	for _, key := range keys {
+		if env[key] == "" {
+			lines = append(lines, "unset "+key)
+			continue
+		}
 		lines = append(lines, "export "+key+"="+shellQuote(env[key]))
 	}
 	launch := command

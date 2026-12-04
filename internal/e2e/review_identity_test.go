@@ -15,6 +15,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/thanhbinh1905/posse/internal/app"
 )
 
 // reviewIdentityFixture exercises review admission through the real CLI and an
@@ -105,9 +107,14 @@ func startReviewIdentityTask(t *testing.T, fixture *prLifecycleFixture, title, p
 
 func runReviewIdentityCLI(t *testing.T, fixture *prLifecycleFixture, args ...string) (int, string) {
 	t.Helper()
-	command := exec.Command(fixture.binary, args...)
+	cli := app.New("", nil).CLI()
+	actualArgs, agentOnly, changed := normalizeE2ECLIArgs(cli.Root, args)
+	command := exec.Command(fixture.binary, actualArgs...)
 	command.Dir, command.Env = fixture.repo, fixture.leadEnv
 	output, err := command.CombinedOutput()
+	if agentOnly && changed {
+		output = decodeE2ECLIOutput(t, output)
+	}
 	code := 0
 	if exit, ok := err.(*exec.ExitError); ok {
 		code = exit.ExitCode()

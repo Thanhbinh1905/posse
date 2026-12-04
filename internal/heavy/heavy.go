@@ -59,7 +59,16 @@ func slots(class string) (int, error) {
 	return count, nil
 }
 
-func lockDirectory() string {
+// LockDirEnv pins the lock directory, so a confined Worker uses the directory
+// its Landlock policy grants.
+const LockDirEnv = "POSSE_HEAVY_LOCK_DIR"
+
+// LockDirectory holds the slot locks and wait records shared by every heavy
+// command of the User.
+func LockDirectory() string {
+	if dir := os.Getenv(LockDirEnv); filepath.IsAbs(dir) {
+		return filepath.Clean(dir)
+	}
 	if runtimeDir := os.Getenv("XDG_RUNTIME_DIR"); filepath.IsAbs(runtimeDir) {
 		return filepath.Join(runtimeDir, "posse", "heavy")
 	}
@@ -172,7 +181,7 @@ func queueGate(ctx context.Context, dir string) (*os.File, error) {
 }
 
 func IsWaiting(home, project, task string) bool {
-	entries, err := os.ReadDir(lockDirectory())
+	entries, err := os.ReadDir(LockDirectory())
 	if err != nil {
 		return false
 	}
@@ -180,7 +189,7 @@ func IsWaiting(home, project, task string) bool {
 		if !strings.HasPrefix(entry.Name(), "wait-") || !strings.HasSuffix(entry.Name(), ".json") {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(lockDirectory(), entry.Name()))
+		data, err := os.ReadFile(filepath.Join(LockDirectory(), entry.Name()))
 		if err != nil {
 			continue
 		}
@@ -191,13 +200,13 @@ func IsWaiting(home, project, task string) bool {
 		if err := syscall.Kill(waiting.PID, 0); err == nil || errors.Is(err, syscall.EPERM) {
 			return true
 		}
-		_ = os.Remove(filepath.Join(lockDirectory(), entry.Name()))
+		_ = os.Remove(filepath.Join(LockDirectory(), entry.Name()))
 	}
 	return false
 }
 
 func HolderSummary() []string {
-	entries, err := os.ReadDir(lockDirectory())
+	entries, err := os.ReadDir(LockDirectory())
 	if err != nil {
 		return nil
 	}
@@ -206,7 +215,7 @@ func HolderSummary() []string {
 		if !strings.HasSuffix(entry.Name(), ".json") || strings.HasPrefix(entry.Name(), "wait-") {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(lockDirectory(), entry.Name()))
+		data, err := os.ReadFile(filepath.Join(LockDirectory(), entry.Name()))
 		if err != nil {
 			continue
 		}
@@ -214,7 +223,7 @@ func HolderSummary() []string {
 		if json.Unmarshal(data, &holder) != nil || holder.PID < 2 {
 			continue
 		}
-		lockFile, err := os.OpenFile(filepath.Join(lockDirectory(), strings.TrimSuffix(entry.Name(), ".json")+".lock"), os.O_CREATE|os.O_RDWR, 0o600)
+		lockFile, err := os.OpenFile(filepath.Join(LockDirectory(), strings.TrimSuffix(entry.Name(), ".json")+".lock"), os.O_CREATE|os.O_RDWR, 0o600)
 		if err != nil {
 			continue
 		}
@@ -237,7 +246,7 @@ func HolderSummary() []string {
 }
 
 func WaiterSummary() []string {
-	dir := lockDirectory()
+	dir := LockDirectory()
 	var waiters []string
 	for _, entry := range queueEntries(dir, "") {
 		data, err := os.ReadFile(filepath.Join(dir, entry.Name()))
@@ -258,7 +267,7 @@ func WaiterSummary() []string {
 }
 
 func IsWaitingTask(home, project, task, marker string) bool {
-	entries, err := os.ReadDir(lockDirectory())
+	entries, err := os.ReadDir(LockDirectory())
 	if err != nil {
 		return false
 	}
@@ -266,7 +275,7 @@ func IsWaitingTask(home, project, task, marker string) bool {
 		if !strings.HasPrefix(entry.Name(), "wait-") || !strings.HasSuffix(entry.Name(), ".json") {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(lockDirectory(), entry.Name()))
+		data, err := os.ReadFile(filepath.Join(LockDirectory(), entry.Name()))
 		if err != nil {
 			continue
 		}
@@ -275,7 +284,7 @@ func IsWaitingTask(home, project, task, marker string) bool {
 			if err := syscall.Kill(waiting.PID, 0); err == nil || errors.Is(err, syscall.EPERM) {
 				return true
 			}
-			_ = os.Remove(filepath.Join(lockDirectory(), entry.Name()))
+			_ = os.Remove(filepath.Join(LockDirectory(), entry.Name()))
 		}
 	}
 	return false
@@ -291,7 +300,7 @@ func Acquire(ctx context.Context, class, command string) (*os.File, time.Duratio
 		return nil, 0, err
 	}
 	started := time.Now()
-	dir := lockDirectory()
+	dir := LockDirectory()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, 0, err
 	}

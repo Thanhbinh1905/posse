@@ -191,12 +191,13 @@ func TestNotifyCommandSchemaAndHelpDescribeTheKey(t *testing.T) {
 	output := &bytes.Buffer{}
 	cli := service.CLI()
 	cli.Out = output
-	if code := cli.Run([]string{"config", "schema", "--json"}); code != 0 {
+	if code := cli.Run([]string{"config", "schema"}); code != 0 {
 		t.Fatalf("config schema exit=%d output=%s", code, output)
 	}
+	decoded := string(decodeCLIJSON(t, output.String()))
 	for _, want := range []string{"notify.command", "JSON User-actionable Notices", `"user_only":true`} {
-		if !strings.Contains(output.String(), want) {
-			t.Fatalf("config schema omitted %q: %s", want, output)
+		if !strings.Contains(decoded, want) {
+			t.Fatalf("config schema omitted %q: %s", want, decoded)
 		}
 	}
 	if !strings.Contains(reportingRule(true), "notify.command") {
