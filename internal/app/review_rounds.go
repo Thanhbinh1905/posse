@@ -1285,6 +1285,12 @@ func (s *Service) startParallelGreenhouseReviewsTracked(ctx context.Context, db 
 			continue
 		}
 		requestHead, requestStarted := parallelRequestMetadata(target.Commit, time.Now().UnixMilli(), hasPending, owner)
+		if explicitStart {
+			if err := db.RecordGreenhouseReviewRetry(ctx, change.ID, target.Repository, target.Commit, time.Now().UnixMilli()); err != nil {
+				_ = releaseParallelReviewLock(lock)
+				return err
+			}
+		}
 		recordFailure := func(reason string) error {
 			if err := db.RecordGreenhouseReviewRequest(ctx, store.GreenhouseReviewRequest{ProjectID: project.ID, TaskID: change.ID, Repository: target.Repository, RequestedHead: requestHead, Provider: store.GreenhouseReviewProvider, RequestedAt: requestStarted, SettledAt: time.Now().UnixMilli(), Outcome: "failed"}); err != nil {
 				return err

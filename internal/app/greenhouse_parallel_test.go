@@ -2092,6 +2092,58 @@ func TestRepeatedGreenhouseReviewFailuresAreBoundedByExactHead(t *testing.T) {
 	}
 }
 
+func TestRepeatedGreenhouseReviewFailuresIgnoreEarlierRetryEpoch(t *testing.T) {
+	requests := []store.GreenhouseReviewRequest{
+		{TaskID: 1, Repository: "shop", RequestedHead: "head-a", RequestedAt: 100, SettledAt: 110, Outcome: "failed", RetryEpoch: 200, RetryFailureBaseline: 3},
+		{TaskID: 1, Repository: "shop", RequestedHead: "head-a", RequestedAt: 120, SettledAt: 130, Outcome: "failed", RetryEpoch: 200, RetryFailureBaseline: 3},
+		{TaskID: 1, Repository: "shop", RequestedHead: "head-a", RequestedAt: 140, SettledAt: 150, Outcome: "failed", RetryEpoch: 200, RetryFailureBaseline: 3},
+		{TaskID: 1, Repository: "shop", RequestedHead: "head-a", RequestedAt: 201, SettledAt: 210, Outcome: "failed", RetryEpoch: 200, RetryFailureBaseline: 3},
+	}
+	if got, _ := repeatedGreenhouseReviewFailures(requests, 1, "shop", "head-a"); got != 1 {
+		t.Fatalf("same-head failures after User retry = %d, want 1", got)
+	}
+}
+
+func TestExplicitGreenhouseRetryStartsFreshFailureEpoch(t *testing.T) {
+	f := newPRMergeFixture(t, "local", store.StateDone)
+	ctx := context.Background()
+	now := time.Now().UnixMilli()
+	for i := 0; i < greenhouseReviewFailureLimit; i++ {
+		at := now - int64(100-i)
+		if err := f.db.RecordGreenhouseReviewRequest(ctx, store.GreenhouseReviewRequest{ProjectID: f.project.ID, TaskID: f.task.ID, Repository: f.project.Name, RequestedHead: f.headSHA, Provider: store.GreenhouseReviewProvider, RequestedAt: at, SettledAt: at, Outcome: "failed"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	previous := selfExecCommand
+	selfExecCommand = func(...string) (*exec.Cmd, error) { return exec.Command("true"), nil }
+	t.Cleanup(func() { selfExecCommand = previous })
+	started := false
+	if err := f.service.startParallelGreenhouseReviewsTracked(ctx, f.db, f.home, f.project, f.task, []store.ReviewTarget{{Repository: f.project.Name, Commit: f.headSHA}}, &started, true); err != nil {
+		t.Fatal(err)
+	}
+	if !started {
+		t.Fatal("explicit retry did not start a review")
+	}
+	requests, err := f.db.GreenhouseReviewRequests(ctx, f.project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if failures, _ := repeatedGreenhouseReviewFailures(requests, f.task.ID, f.project.Name, f.headSHA); failures != 0 {
+		t.Fatalf("failure count after User retry = %d, want 0", failures)
+	}
+	at := time.Now().UnixMilli()
+	if err := f.db.RecordGreenhouseReviewRequest(ctx, store.GreenhouseReviewRequest{ProjectID: f.project.ID, TaskID: f.task.ID, Repository: f.project.Name, RequestedHead: f.headSHA, Provider: store.GreenhouseReviewProvider, RequestedAt: at, SettledAt: at, Outcome: "failed"}); err != nil {
+		t.Fatal(err)
+	}
+	requests, err = f.db.GreenhouseReviewRequests(ctx, f.project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if failures, _ := repeatedGreenhouseReviewFailures(requests, f.task.ID, f.project.Name, f.headSHA); failures != 1 {
+		t.Fatalf("failure count after post-retry failure = %d, want 1", failures)
+	}
+}
+
 func TestParallelReviewDoesNotRetryNonRetryableSizeErrors(t *testing.T) {
 	for _, message := range []string{
 		"intent_too_long: intent is 8193 bytes; maximum is 8192",

@@ -288,6 +288,9 @@ func TestTaskUsageSurvivesSnapshotRebuild(t *testing.T) {
 	if err := db.RecordGreenhouseReviewRequest(ctx, unknownRequest); err != nil {
 		t.Fatal(err)
 	}
+	if err := db.RecordGreenhouseReviewRetry(ctx, taskID, request.Repository, request.RequestedHead, 5); err != nil {
+		t.Fatal(err)
+	}
 	if count, err := db.RebuildFromSnapshots(ctx, home); err != nil || count != 1 {
 		t.Fatalf("rebuild count = %d, %v", count, err)
 	}
@@ -298,6 +301,9 @@ func TestTaskUsageSurvivesSnapshotRebuild(t *testing.T) {
 	requests, err := db.GreenhouseReviewRequests(ctx, project.ID)
 	if err != nil || len(requests) != 2 {
 		t.Fatalf("rebuilt Greenhouse requests = %+v, err=%v", requests, err)
+	}
+	if requests[0].RetryEpoch != 5 || requests[0].RetryFailureBaseline != 2 {
+		t.Fatalf("rebuilt Greenhouse retry epoch = %+v; want retry time 5 and baseline 2", requests[0])
 	}
 	reviewTotal, err := db.ProjectReviewUsageTotal(ctx, project.ID, 0)
 	if err != nil || reviewTotal.Known || reviewTotal.Unknown != 1 {

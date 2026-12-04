@@ -45,26 +45,27 @@ func nextGreenhouseLedgerGrant(requests []store.GreenhouseReviewRequest, taskID 
 const greenhouseReviewFailureLimit = 3
 
 func repeatedGreenhouseReviewFailures(requests []store.GreenhouseReviewRequest, taskID int64, repository, head string) (int, int64) {
-	count, latestFailure := 0, int64(0)
+	count, latestFailure, baseline := 0, int64(0), 0
 	for _, request := range requests {
 		if request.TaskID != taskID || request.Repository != repository || request.RequestedHead != head {
 			continue
 		}
+		baseline = max(baseline, request.RetryFailureBaseline)
 		failures := request.FailureCount
 		if failures == 0 && request.Outcome == "failed" {
 			failures = 1
 		}
 		count += failures
-		if failures > 0 {
+		if failures > 0 && (request.RetryEpoch == 0 || request.SettledAt >= request.RetryEpoch) {
 			latestFailure = max(latestFailure, request.SettledAt)
 		}
 	}
-	return count, latestFailure
+	return max(0, count-baseline), latestFailure
 }
 
 func greenhouseReviewHasRefusedRequest(requests []store.GreenhouseReviewRequest, taskID int64, repository, head string) bool {
 	for _, request := range requests {
-		if request.TaskID == taskID && request.Repository == repository && request.RequestedHead == head && request.Outcome == "refused" {
+		if request.TaskID == taskID && request.Repository == repository && request.RequestedHead == head && request.Outcome == "refused" && (request.RetryEpoch == 0 || request.SettledAt >= request.RetryEpoch) {
 			return true
 		}
 	}
@@ -74,7 +75,7 @@ func greenhouseReviewHasRefusedRequest(requests []store.GreenhouseReviewRequest,
 func greenhouseReviewRetryAt(requests []store.GreenhouseReviewRequest, taskID int64, repository, head string) int64 {
 	count, latestFailure := repeatedGreenhouseReviewFailures(requests, taskID, repository, head)
 	for _, request := range requests {
-		if request.TaskID != taskID || request.Repository != repository || request.RequestedHead != head || request.Outcome != "refused" {
+		if request.TaskID != taskID || request.Repository != repository || request.RequestedHead != head || request.Outcome != "refused" || request.RetryEpoch > 0 && request.SettledAt < request.RetryEpoch {
 			continue
 		}
 		count++

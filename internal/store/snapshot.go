@@ -95,15 +95,16 @@ type TaskSnapshot struct {
 	Deliveries         []Delivery          `toml:"deliveries,omitempty"`
 	DeliveryOperations []DeliveryOperation `toml:"delivery_operations,omitempty"`
 	// Members and TaskRepos are set for a workspace Project only.
-	Members         []ProjectRepo             `toml:"members,omitempty"`
-	TaskRepos       []TaskRepo                `toml:"task_repos,omitempty"`
-	TargetChanges   []TaskTargetChange        `toml:"target_changes,omitempty"`
-	PlanRevisions   []string                  `toml:"plan_revisions,omitempty"`
-	BudgetUsage     []BudgetUsageRecord       `toml:"budget_usage,omitempty"`
-	BudgetCrossings []BudgetCrossing          `toml:"budget_crossings,omitempty"`
-	LaunchUsage     []TaskLaunchUsage         `toml:"launch_usage,omitempty"`
-	ReviewRequests  []GreenhouseReviewRequest `toml:"greenhouse_review_requests,omitempty"`
-	ReviewUsage     []TaskReviewUsage         `toml:"review_usage,omitempty"`
+	Members           []ProjectRepo                `toml:"members,omitempty"`
+	TaskRepos         []TaskRepo                   `toml:"task_repos,omitempty"`
+	TargetChanges     []TaskTargetChange           `toml:"target_changes,omitempty"`
+	PlanRevisions     []string                     `toml:"plan_revisions,omitempty"`
+	BudgetUsage       []BudgetUsageRecord          `toml:"budget_usage,omitempty"`
+	BudgetCrossings   []BudgetCrossing             `toml:"budget_crossings,omitempty"`
+	LaunchUsage       []TaskLaunchUsage            `toml:"launch_usage,omitempty"`
+	ReviewRequests    []GreenhouseReviewRequest    `toml:"greenhouse_review_requests,omitempty"`
+	ReviewRetryEpochs []GreenhouseReviewRetryEpoch `toml:"greenhouse_review_retry_epochs,omitempty"`
+	ReviewUsage       []TaskReviewUsage            `toml:"review_usage,omitempty"`
 	// ReviewTargets and ReviewVerdict are set for a Review Task only.
 	ReviewTargets []ReviewTarget `toml:"review_targets,omitempty"`
 	ReviewVerdict *ReviewVerdict `toml:"review_verdict,omitempty"`
@@ -576,6 +577,10 @@ func (db *DB) persistTask(ctx context.Context, taskID int64, persistProject bool
 			reviewRequests = append(reviewRequests, request)
 		}
 	}
+	retryEpochs, err := db.GreenhouseReviewRetryEpochs(ctx, taskID)
+	if err != nil {
+		return err
+	}
 	turnToken, err := db.TaskTurnToken(ctx, taskID)
 	if err != nil {
 		return err
@@ -594,7 +599,7 @@ func (db *DB) persistTask(ctx context.Context, taskID int64, persistProject bool
 		}
 		dependencyID = wait.id
 	}
-	snapshot := TaskSnapshot{Version: 1, Project: project, Task: task, WorkerTurnToken: turnToken, DependencyTaskID: dependencyID, LaunchIdentities: identities, BranchAuthors: branchAuthors, TaskAdoptions: adoptions, Approvals: approvals, InvalidatedReviewVerdicts: invalidatedReviewVerdicts, ReportReviews: reportReviews, ReportAcceptance: reportAcceptance, PRBodyMarkers: markers, PRWatchFailures: watchFailures, Deliveries: deliveries, DeliveryOperations: deliveryOperations, TargetChanges: targetChanges, PlanRevisions: plans, BudgetUsage: budgetUsage, BudgetCrossings: budgetCrossings, LaunchUsage: launchUsage, ReviewRequests: reviewRequests, ReviewUsage: reviewUsage}
+	snapshot := TaskSnapshot{Version: 1, Project: project, Task: task, WorkerTurnToken: turnToken, DependencyTaskID: dependencyID, LaunchIdentities: identities, BranchAuthors: branchAuthors, TaskAdoptions: adoptions, Approvals: approvals, InvalidatedReviewVerdicts: invalidatedReviewVerdicts, ReportReviews: reportReviews, ReportAcceptance: reportAcceptance, PRBodyMarkers: markers, PRWatchFailures: watchFailures, Deliveries: deliveries, DeliveryOperations: deliveryOperations, TargetChanges: targetChanges, PlanRevisions: plans, BudgetUsage: budgetUsage, BudgetCrossings: budgetCrossings, LaunchUsage: launchUsage, ReviewRequests: reviewRequests, ReviewRetryEpochs: retryEpochs, ReviewUsage: reviewUsage}
 	if task.Type == "review" {
 		if snapshot.ReviewTargets, err = db.ReviewTargets(ctx, taskID); err != nil {
 			return err
@@ -1502,7 +1507,7 @@ func (db *DB) rebuild(ctx context.Context, snapshots []TaskSnapshot, projects ma
 	if _, err := tx.ExecContext(ctx, `DROP TRIGGER IF EXISTS greenhouse_review_requests_no_delete`); err != nil {
 		return err
 	}
-	for _, table := range []string{"task_review_usage", "greenhouse_review_requests", "task_launch_usage", "provider_finding_events", "fix_round_provider_findings", "provider_findings", "provider_finding_patterns", "review_cap_grants", "task_adoptions", "merge_queue_entries", "notice_notifications", "approvals", "events", "messages", "notice_delivery_receipts", "notices", "decision_evidence", "decisions", "decision_notice_cursors", "report_acceptances", "report_reviews", "signals", "completed_rider_busy", "transitions", "intents", "resource_leases", "mounts", "project_runtime", "lead_start_claims", "validation_stage_results", "validation_candidates", "validation_fix_rounds", "branch_author_invalidated_verdicts", "branch_authorship", "review_dispositions", "review_carries", "review_finding_events", "review_findings", "review_patterns", "review_rounds", "review_receipts", "review_verdicts", "review_targets", "task_launch_identities", "task_plan_revisions", "task_target_changes", "pr_body_markers", "pr_task_watch_failures", "delivery_operations", "deliveries", "task_repos", "project_repos", "repo_watch_state", "pr_observations", "project_watch_state"} {
+	for _, table := range []string{"task_review_usage", "greenhouse_review_retry_epochs", "greenhouse_review_requests", "task_launch_usage", "provider_finding_events", "fix_round_provider_findings", "provider_findings", "provider_finding_patterns", "review_cap_grants", "task_adoptions", "merge_queue_entries", "notice_notifications", "approvals", "events", "messages", "notice_delivery_receipts", "notices", "decision_evidence", "decisions", "decision_notice_cursors", "report_acceptances", "report_reviews", "signals", "completed_rider_busy", "transitions", "intents", "resource_leases", "mounts", "project_runtime", "lead_start_claims", "validation_stage_results", "validation_candidates", "validation_fix_rounds", "branch_author_invalidated_verdicts", "branch_authorship", "review_dispositions", "review_carries", "review_finding_events", "review_findings", "review_patterns", "review_rounds", "review_receipts", "review_verdicts", "review_targets", "task_launch_identities", "task_plan_revisions", "task_target_changes", "pr_body_markers", "pr_task_watch_failures", "delivery_operations", "deliveries", "task_repos", "project_repos", "repo_watch_state", "pr_observations", "project_watch_state"} {
 		if _, err := tx.ExecContext(ctx, "DELETE FROM "+table); err != nil {
 			return err
 		}
@@ -1580,6 +1585,14 @@ func (db *DB) rebuild(ctx context.Context, snapshots []TaskSnapshot, projects ma
 				return fmt.Errorf("invalid Task launch usage in snapshot for t%d", task.Seq)
 			}
 			if _, err := tx.ExecContext(ctx, `INSERT INTO task_launch_usage(task_id,launch,session_id,session_kind,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,cost_usd,profile,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`, task.ID, usage.Launch, usage.SessionID, usage.SessionKind, usage.Input, usage.Output, usage.CacheRead, usage.CacheWrite, usage.CostUSD, usage.Profile, task.UpdatedAt); err != nil {
+				return err
+			}
+		}
+		for _, epoch := range snapshot.ReviewRetryEpochs {
+			if epoch.TaskID != task.ID || epoch.ID < 1 || epoch.Repository == "" || len(epoch.RequestedHead) != 40 && len(epoch.RequestedHead) != 64 || epoch.RetriedAt < 1 || epoch.FailureCountBefore < 0 {
+				return fmt.Errorf("invalid Greenhouse review retry epoch in snapshot for t%d", task.Seq)
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO greenhouse_review_retry_epochs(id,task_id,repo,requested_head,retried_at,failure_count_before) VALUES(?,?,?,?,?,?)`, epoch.ID, task.ID, epoch.Repository, epoch.RequestedHead, epoch.RetriedAt, epoch.FailureCountBefore); err != nil {
 				return err
 			}
 		}

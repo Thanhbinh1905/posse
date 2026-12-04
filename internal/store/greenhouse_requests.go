@@ -6,19 +6,30 @@ import (
 	"errors"
 )
 
+type GreenhouseReviewRetryEpoch struct {
+	ID                 int64
+	TaskID             int64
+	Repository         string
+	RequestedHead      string
+	RetriedAt          int64
+	FailureCountBefore int
+}
+
 type GreenhouseReviewRequest struct {
-	ID            int64
-	ProjectID     int64
-	TaskID        int64
-	Repository    string
-	RequestedHead string
-	Provider      string
-	RequestedAt   int64
-	SettledAt     int64
-	Outcome       string
-	VerdictID     *int64
-	Grant         string
-	FailureCount  int
+	ID                   int64
+	ProjectID            int64
+	TaskID               int64
+	Repository           string
+	RequestedHead        string
+	Provider             string
+	RequestedAt          int64
+	SettledAt            int64
+	Outcome              string
+	VerdictID            *int64
+	Grant                string
+	FailureCount         int
+	RetryEpoch           int64
+	RetryFailureBaseline int
 }
 
 func (db *DB) RecordGreenhouseReviewRequest(ctx context.Context, request GreenhouseReviewRequest) error {
@@ -89,8 +100,39 @@ func (db *DB) HasCurrentGreenhouseReviewRequest(ctx context.Context, taskID int6
 	return exists, err
 }
 
+func (db *DB) RecordGreenhouseReviewRetry(ctx context.Context, taskID int64, repository, head string, retriedAt int64) error {
+	if taskID < 1 || repository == "" || len(head) != 40 && len(head) != 64 || retriedAt < 1 {
+		return errors.New("invalid Greenhouse review retry epoch")
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO greenhouse_review_retry_epochs(task_id,repo,requested_head,retried_at,failure_count_before)
+VALUES(?,?,?, ?, COALESCE((SELECT SUM(CASE WHEN failure_count=0 AND outcome='failed' THEN 1 ELSE failure_count END) FROM greenhouse_review_requests WHERE task_id=? AND repo=? AND requested_head=?),0))`, taskID, repository, head, retriedAt, taskID, repository, head); err != nil {
+		return err
+	}
+	return db.PersistTask(ctx, taskID)
+}
+
+func (db *DB) GreenhouseReviewRetryEpochs(ctx context.Context, taskID int64) ([]GreenhouseReviewRetryEpoch, error) {
+	rows, err := db.QueryContext(ctx, `SELECT id,task_id,repo,requested_head,retried_at,failure_count_before FROM greenhouse_review_retry_epochs WHERE task_id=? ORDER BY id`, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var epochs []GreenhouseReviewRetryEpoch
+	for rows.Next() {
+		var epoch GreenhouseReviewRetryEpoch
+		if err := rows.Scan(&epoch.ID, &epoch.TaskID, &epoch.Repository, &epoch.RequestedHead, &epoch.RetriedAt, &epoch.FailureCountBefore); err != nil {
+			return nil, err
+		}
+		epochs = append(epochs, epoch)
+	}
+	return epochs, rows.Err()
+}
+
 func (db *DB) GreenhouseReviewRequests(ctx context.Context, projectID int64) ([]GreenhouseReviewRequest, error) {
-	rows, err := db.QueryContext(ctx, `SELECT id,project_id,task_id,repo,requested_head,provider,requested_at,settled_at,outcome,verdict_id,COALESCE(grant_id,''),failure_count FROM greenhouse_review_requests WHERE project_id=? ORDER BY requested_at,id`, projectID)
+	rows, err := db.QueryContext(ctx, `SELECT r.id,r.project_id,r.task_id,r.repo,r.requested_head,r.provider,r.requested_at,r.settled_at,r.outcome,r.verdict_id,COALESCE(r.grant_id,''),r.failure_count,
+COALESCE((SELECT e.retried_at FROM greenhouse_review_retry_epochs e WHERE e.task_id=r.task_id AND e.repo=r.repo AND e.requested_head=r.requested_head ORDER BY e.id DESC LIMIT 1),0),
+COALESCE((SELECT e.failure_count_before FROM greenhouse_review_retry_epochs e WHERE e.task_id=r.task_id AND e.repo=r.repo AND e.requested_head=r.requested_head ORDER BY e.id DESC LIMIT 1),0)
+FROM greenhouse_review_requests r WHERE r.project_id=? ORDER BY r.requested_at,r.id`, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -98,7 +140,7 @@ func (db *DB) GreenhouseReviewRequests(ctx context.Context, projectID int64) ([]
 	var requests []GreenhouseReviewRequest
 	for rows.Next() {
 		var request GreenhouseReviewRequest
-		if err := rows.Scan(&request.ID, &request.ProjectID, &request.TaskID, &request.Repository, &request.RequestedHead, &request.Provider, &request.RequestedAt, &request.SettledAt, &request.Outcome, &request.VerdictID, &request.Grant, &request.FailureCount); err != nil {
+		if err := rows.Scan(&request.ID, &request.ProjectID, &request.TaskID, &request.Repository, &request.RequestedHead, &request.Provider, &request.RequestedAt, &request.SettledAt, &request.Outcome, &request.VerdictID, &request.Grant, &request.FailureCount, &request.RetryEpoch, &request.RetryFailureBaseline); err != nil {
 			return nil, err
 		}
 		requests = append(requests, request)
