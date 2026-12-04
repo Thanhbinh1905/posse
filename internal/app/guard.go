@@ -382,7 +382,11 @@ func (g *guard) statement(e *shellEnv, script string, stmt *syntax.Stmt, depth i
 		if refused {
 			return true, reason
 		}
-		e.merge(left, right, e)
+		if cmd.Op == syntax.AndStmt {
+			*e = *right
+		} else {
+			e.merge(left, right, e)
+		}
 		return false, guardReason{}
 	case *syntax.WhileClause:
 		body := e.clone()
@@ -742,7 +746,7 @@ func (g *guard) command(e *shellEnv, args []string, literal []bool, raw, stdin s
 			if gitRemoteWrite(e, args[1:], literal[1:]) {
 				return refuse(ruleGitPush, raw, "Workers must push their Task branch through `posse publish`, not `git push`")
 			}
-			if target := gitTargetOutsideWorker(e, args[1:], literal[1:], g.writable); target != "" {
+			if target := gitTargetOutsideWorker(e, args[1:], literal[1:], g.writable); target != "" && !gitRemoteInspection(args[1:], literal[1:]) {
 				return refuse(ruleWorkerHomeWrite, raw, "it runs Git against "+target+" outside this Worker's Sandbox and Task scratch")
 			}
 			return false, guardReason{}
@@ -818,6 +822,29 @@ func (g *guard) command(e *shellEnv, args []string, literal []bool, raw, stdin s
 		return false, guardReason{}
 	}
 	return false, guardReason{}
+}
+
+func gitRemoteInspection(args []string, literal []bool) bool {
+	index := 0
+	for index < len(args) {
+		if !literal[index] {
+			return false
+		}
+		switch args[index] {
+		case "-C":
+			index += 2
+		case "--":
+			index++
+			goto command
+		default:
+			if strings.HasPrefix(args[index], "-") {
+				return false
+			}
+			goto command
+		}
+	}
+command:
+	return index+2 == len(args) && literal[index] && args[index] == "remote" && literal[index+1] && oneOfString(args[index+1], "-v", "--verbose")
 }
 
 func gitTargetOutsideWorker(e *shellEnv, args []string, literal []bool, writable []string) string {
