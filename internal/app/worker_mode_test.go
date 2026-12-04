@@ -1118,6 +1118,22 @@ func TestWorkerIdentitySurvivesRemovedEnvironmentAndCwd(t *testing.T) {
 	}
 }
 
+func TestWorkerIdentityIncludesTaskScratch(t *testing.T) {
+	fixture := newWorkerFixture(t)
+	scratch := filepath.Join(fixture.home, "scratch", "shop", "t1")
+	if err := os.MkdirAll(scratch, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(scratch)
+	t.Setenv(workerHomeEnv, "")
+	previous := procRoot
+	procRoot = fakeProc(t, "/", []string{"PATH=/usr/bin"})
+	t.Cleanup(func() { procRoot = previous })
+	if !testService(fixture.home, herdr.NewFake()).workerCaller(context.Background(), fixture.home) {
+		t.Fatal("workerCaller missed a process running from Task scratch")
+	}
+}
+
 func TestMigrationGateAllowsOnlyTheInstalledBuildOutsideWorkers(t *testing.T) {
 	fixture := newWorkerFixture(t)
 	path := filepath.Join(fixture.home, "posse.db")

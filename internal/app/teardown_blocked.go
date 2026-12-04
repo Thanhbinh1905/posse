@@ -13,10 +13,14 @@ import (
 
 func (s *Service) recordTeardownBlocked(ctx context.Context, db *store.DB, project store.Project, task store.Task, cause error) error {
 	collect := func() []taskProcessDetail {
-		processes := taskContainmentProcessDetails(task)
-		// Owned roots cover the Sandbox only while this Task still holds it.
+		var processes []taskProcessDetail
 		if home, err := s.homePath(); err == nil {
 			if roots, rootErr := taskOwnedProcessRoots(ctx, db, home, project, task); rootErr == nil {
+				for _, process := range taskContainmentProcessDetails(task) {
+					if taskContainsProcess(process.PID, task, roots) {
+						processes = append(processes, process)
+					}
+				}
 				if pids, pidErr := processIDsInRoots(roots); pidErr == nil {
 					processes = mergeTaskProcessDetails(processes, taskOwnedProcessDetails(pids))
 				}

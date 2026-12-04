@@ -61,6 +61,57 @@ func TestSandboxProcessStartedBefore(t *testing.T) {
 	}
 }
 
+func TestTeardownBlockedNoticeIgnoresMarkedProcessWithoutTaskPathReference(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	home := filepath.Join(root, "posse")
+	db, err := store.Open(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	project, err := db.CreateProject(ctx, "shop", filepath.Join(root, "repo"), "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	marker := fmt.Sprintf("teardown-test-%d", os.Getpid())
+	taskID, err := db.CreateTask(ctx, project.ID, store.Task{Seq: 1, Type: "change", Title: "Work", State: store.StateSpawning, MergeMode: "pr", WorktreePath: t.TempDir(), ContainmentMarker: marker})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := db.TaskByID(ctx, project.ID, taskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task.ContainmentMarker = marker
+	process := exec.Command("sleep", "60")
+	process.Env = []string{"POSSE_TASK_ID=" + marker}
+	process.Dir = root
+	if err := process.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = process.Process.Kill()
+		_, _ = process.Process.Wait()
+	}()
+	if details := taskContainmentProcessDetails(task); len(details) == 0 || details[0].PID != process.Process.Pid {
+		t.Fatalf("test process did not reproduce stale marker attribution: %#v", details)
+	}
+	service := testService(home, nil)
+	if err := service.recordTeardownBlocked(ctx, db, project, task, errors.New("cleanup failed")); err != nil {
+		t.Fatal(err)
+	}
+	notices, err := db.Notices(ctx, project.ID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, notice := range notices {
+		if notice.TaskID == task.ID && notice.Kind == "teardown_blocked" {
+			t.Fatalf("process with only a stale Task marker was attributed without a Sandbox path reference: %#v", notice)
+		}
+	}
+}
+
 func TestTeardownBlockedNoticeIgnoresProcessesInAReleasedSandbox(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()

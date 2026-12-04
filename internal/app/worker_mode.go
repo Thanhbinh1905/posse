@@ -155,7 +155,7 @@ func workerOwnTaskRefusal() error {
 // workerCaller reports whether this process runs on behalf of a Worker of
 // home. It is a Worker when it, or any process it descends from, carries
 // POSSE_WORKER_HOME for home in its environment or runs inside one of home's
-// Sandboxes, or when its HERDR_PANE_ID is a Task's pane. Ancestors are read from
+// Sandboxes or Task scratch directories, or when its HERDR_PANE_ID is a Task's pane. Ancestors are read from
 // /proc, so `env -u`, `cd` or a subshell cannot shed the identity: the agent
 // process itself keeps the marker it was started with and its Sandbox cwd.
 func (s *Service) workerCaller(ctx context.Context, home string) bool {
@@ -185,11 +185,15 @@ func (s *Service) workerCaller(ctx context.Context, home string) bool {
 		}
 	}
 	sandboxes := homeSandboxes(ctx, db)
-	if cwd, err := os.Getwd(); err == nil && insideAny(cwd, sandboxes) {
+	scratchRoot, _ := filepath.EvalSymlinks(filepath.Join(home, "scratch"))
+	inWorkerPath := func(cwd string) bool {
+		return insideAny(cwd, sandboxes) || scratchRoot != "" && pathInside(cwd, scratchRoot)
+	}
+	if cwd, err := os.Getwd(); err == nil && inWorkerPath(cwd) {
 		return true
 	}
 	for _, process := range ancestors {
-		if process.cwd != "" && insideAny(process.cwd, sandboxes) {
+		if process.cwd != "" && inWorkerPath(process.cwd) {
 			return true
 		}
 	}
