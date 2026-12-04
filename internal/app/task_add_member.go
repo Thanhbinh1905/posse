@@ -89,7 +89,12 @@ func (s *Service) taskAddMember(ctx *axi.Context, args []string) error {
 	root := filepath.Join(project.Root, repo.Path)
 	remote := originHost(ctx.Context, root)
 	member := taskMember{repoTarget: repoTarget{Name: repo.Name, Root: root, DefaultBranch: repo.DefaultBranch}, Path: repo.Path}
-	member.EffectiveDelivery = memberMergeMode(cfg, repo.Name, remote)
+	member.EffectiveDelivery = admittedWorkspaceDelivery(plan)
+	admittedDelivery := member.EffectiveDelivery
+	configuredDelivery := cfg.Repositories[repo.Name].Delivery
+	if mergeRank[configuredDelivery] > mergeRank[member.EffectiveDelivery] {
+		member.EffectiveDelivery = configuredDelivery
+	}
 	brief, err := admittedChangeBrief(plan)
 	if err != nil {
 		return err
@@ -136,11 +141,11 @@ func (s *Service) taskAddMember(ctx *axi.Context, args []string) error {
 	}
 	deleteBranch := cfg.MemberDeleteBranchOnMerge(repoName)
 	selected := taskplan.Member{Name: repoName, Path: repo.Path, Base: member.BaseRef, Target: member.TargetBranch, Delivery: member.MergeMode,
-		Review: cfg.MemberReview(repoName), ReviewSource: "defaults.delivery", ReviewProvider: cfg.EffectiveReviewProvider(repoName), DeleteBranchOnMerge: &deleteBranch}
+		Review: plan.Review, ReviewSource: "admitted workspace plan", ReviewProvider: plan.ReviewProvider, DeleteBranchOnMerge: &deleteBranch}
 	if member.EffectiveDelivery == "greenhouse" {
 		selected.Review, selected.ReviewProvider = "full-pipeline", "greenhouse"
 	}
-	if cfg.Repositories[repoName].Delivery != "" {
+	if configuredDelivery != "" && mergeRank[configuredDelivery] >= mergeRank[admittedDelivery] {
 		selected.ReviewSource = "repositories." + repoName + ".delivery"
 	}
 	if pinsBase(cfg, brief, repo.Name, repo.DefaultBranch) {
@@ -198,6 +203,13 @@ func (s *Service) taskAddMember(ctx *axi.Context, args []string) error {
 	}
 	instruction := fmt.Sprintf("Added workspace Member %s to Task %s. Its Sandbox path is %s. Include this Member in the change if needed.", repoName, taskIDString(task.Seq), sandboxMemberPath)
 	return s.send(ctx, []string{taskIDString(task.Seq), instruction})
+}
+
+func admittedWorkspaceDelivery(plan *taskplan.Plan) string {
+	if plan.Review == "full-pipeline" && plan.ReviewProvider == "greenhouse" {
+		return "greenhouse"
+	}
+	return plan.Delivery
 }
 
 func admittedChangeBrief(plan *taskplan.Plan) (dispatch.Brief, error) {

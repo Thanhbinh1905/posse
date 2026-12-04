@@ -100,6 +100,67 @@ func TestTaskAddMemberChecksGreenhouseRepositorySafety(t *testing.T) {
 	}
 }
 
+func TestTaskAddMemberUsesAdmittedDeliveryAfterConfigChanges(t *testing.T) {
+	fixture := newWorkspaceMergeFixture(t, "[defaults]\ndelivery = \"greenhouse\"\nauto_teardown = \"never\"\n", []string{"worker"}, []string{"worker"})
+	memberRoot := filepath.Join(fixture.workspace, "e2e-tool")
+	gitTest(t, memberRoot, "remote", "add", "origin", "https://github.com/acme/e2e-tool.git")
+	gitTest(t, memberRoot, "update-ref", "refs/remotes/origin/main", "HEAD")
+	brief := []byte("---\ntype: change\ntitle: Span members\ndone_when: members changed\nrepos: [worker]\n---\nChange the member.\n")
+	initialPlan, err := taskplan.Resolve(taskplan.Request{
+		Brief:     taskplan.Select("brief", "workspace.md", brief),
+		Execution: taskplan.Execution{Scope: "workspace", Members: []taskplan.Member{{Name: "worker", Path: "worker", Base: "refs/heads/main", Target: "main", Delivery: "greenhouse"}}},
+		Launch:    taskplan.Launch{ProfileName: "author", Profile: config.Profile{Kind: "claude"}},
+		Review:    "none", Delivery: "greenhouse", Autonomy: config.Autonomy{Review: "ask", Merge: "ask"},
+		Paths: taskplan.Paths{Scratch: filepath.Join(fixture.home, "scratch", "stack", "t1"), Output: filepath.Join(fixture.home, "projects", "stack", "tasks", "t1")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := initialPlan.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE tasks SET state='working',plan_json=? WHERE id=?`, encoded, fixture.task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.db.ExecContext(context.Background(), `INSERT INTO task_plan_revisions(task_id,revision,plan_json) VALUES(?,1,?)`, fixture.task.ID, encoded); err != nil {
+		t.Fatal(err)
+	}
+	greenhouseBin := filepath.Join(fixture.home, ".local", "bin")
+	if err := os.MkdirAll(greenhouseBin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(greenhouseBin, "greenhouse"), []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", fixture.home)
+	if _, err := config.SetFile(config.ConfigPath(fixture.home, fixture.project.Name), "defaults.delivery", "local", true); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := fixture.db.UpdateTaskWorkspace(ctx, fixture.task.ID, "w1", "w1:p2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.db.UpdateTaskLaunch(ctx, fixture.task.ID, fixture.task.WorktreePath, "w1", "w1:p2", fixture.task.PaneLabel, "worker"); err != nil {
+		t.Fatal(err)
+	}
+	fake := fixture.service.Herdr.(*herdr.Fake)
+	fake.SnapshotValue.Panes = append(fake.SnapshotValue.Panes, herdr.Pane{PaneID: "w1:p2", WorkspaceID: "w1", Label: fixture.task.PaneLabel, Agent: "claude", AgentStatus: "idle"})
+	outcomeCLI(t, fixture.service, 0, "task", "add-member", "t1", "e2e-tool", "--user-approved", "Add e2e-tool using the admitted delivery")
+	task, err := fixture.db.TaskByID(ctx, fixture.project.ID, fixture.task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := task.AdmittedPlan()
+	if err != nil || len(plan.Execution.Members) != 2 {
+		t.Fatalf("updated plan does not include the Member: %#v, %v", plan, err)
+	}
+	added := plan.Execution.Members[1]
+	if added.Delivery != "pr" || added.Review != "full-pipeline" || added.ReviewProvider != "greenhouse" {
+		t.Fatalf("added Member did not preserve admitted Greenhouse policy: %#v", added)
+	}
+}
+
 func TestTaskAddMemberCLIAddsMemberAndNotifiesWorker(t *testing.T) {
 	fixture := newWorkspaceMergeFixture(t, "[defaults]\nmerge_mode = \"local\"\nreview = \"none\"\nauto_teardown = \"never\"\n[repositories.e2e-tool]\ntarget_branch = \"release\"\n", []string{"worker"}, []string{"worker"})
 	gitTest(t, filepath.Join(fixture.workspace, "e2e-tool"), "branch", "release", "main")
