@@ -33,7 +33,7 @@ func TestGreenhouseFullPipelineDeliveryGatesRepairedHead(t *testing.T) {
 	remote := filepath.Join(f.root, "origin.git")
 	gitTest(t, f.env, f.repo, "remote", "set-url", "origin", "https://github.com/acme/shop.git")
 	gitTest(t, f.env, f.repo, "config", "url.file://"+remote+".insteadOf", "https://github.com/acme/shop.git")
-	runPosse(t, f.binary, f.repo, f.leadEnv, "config", "set", "defaults.merge_mode", "greenhouse", "--project", "shop")
+	setFixtureDelivery(t, f.binary, f.repo, f.leadEnv, "greenhouse", "shop")
 
 	control := filepath.Join(f.root, "greenhouse-control")
 	agentHome := filepath.Join(f.root, "pi-home")
@@ -166,6 +166,9 @@ esac
 	submittedHead := strings.TrimSpace(gitTest(t, greenhouseEnv, task.WorktreePath, "rev-parse", "HEAD"))
 
 	ghBin := filepath.Join(f.root, "bin", "greenhouse")
+	if err := os.Remove(ghBin); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
 	if err := os.Symlink(greenhouseBinary, ghBin); err != nil {
 		t.Fatal(err)
 	}

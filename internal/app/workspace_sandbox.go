@@ -26,15 +26,16 @@ const (
 	sharedEntriesLimit = 10000
 )
 
-var mergeRank = map[string]int{"local": 0, "pr": 1}
+var mergeRank = map[string]int{"local": 0, "pr": 1, "greenhouse": 2}
 
 // taskMember is one member repository a workspace Task checks out.
 type taskMember struct {
 	repoTarget
-	Path         string // relative to the workspace root and to the Sandbox
-	MergeMode    string
-	BaseRef      string
-	TargetBranch string
+	Path              string // relative to the workspace root and to the Sandbox
+	MergeMode         string
+	EffectiveDelivery string
+	BaseRef           string
+	TargetBranch      string
 }
 
 // planTaskMembers resolves a Brief's `repos:` against the Project and returns the
@@ -103,13 +104,15 @@ func (s *Service) planTaskMembersWithChoice(ctx context.Context, db *store.DB, p
 		}
 		member := taskMember{repoTarget: repoTarget{Name: repo.Name, Root: filepath.Join(project.Root, repo.Path), DefaultBranch: repo.DefaultBranch}, Path: repo.Path}
 		remote := originHost(ctx, member.Root)
-		member.MergeMode = workspaceMemberMergeMode(cfg, repo.Name, remote)
+		member.EffectiveDelivery = memberMergeMode(cfg, repo.Name, remote)
+		member.MergeMode = workspaceDeliveryMode(member.EffectiveDelivery)
 		if brief.MergeMode != "" {
-			mergeMode := workspaceDeliveryMode(brief.MergeMode)
-			if !userChoice && mergeRank[mergeMode] < mergeRank[member.MergeMode] {
-				return nil, "", axi.Failure("brief_invalid", fmt.Sprintf("merge_mode %s would loosen member %s from %s", brief.MergeMode, name, member.MergeMode), false, "Remove merge_mode or tighten it")
+			effectiveDelivery := member.EffectiveDelivery
+			if !userChoice && mergeRank[brief.MergeMode] < mergeRank[effectiveDelivery] {
+				return nil, "", axi.Failure("brief_invalid", fmt.Sprintf("delivery %s would lower member %s from %s", brief.MergeMode, name, effectiveDelivery), false, "Remove delivery or tighten it")
 			}
-			member.MergeMode = mergeMode
+			member.EffectiveDelivery = brief.MergeMode
+			member.MergeMode = workspaceDeliveryMode(member.EffectiveDelivery)
 		}
 		if member.MergeMode == "pr" && remote == "" {
 			return nil, "", axi.Failure("brief_invalid", "member "+name+" has no origin and can only Merge locally", false, "Remove merge_mode from the Brief")

@@ -1497,6 +1497,32 @@ func greenhouseTaskMember(ctx context.Context, db *store.DB, project store.Proje
 	return greenhouseMember{}, axi.Usage("Task " + taskIDString(task.Seq) + " has no Member " + repo)
 }
 
+func workspaceMemberUsesGreenhouse(effectiveDelivery string, brief dispatch.Brief) bool {
+	if brief.Delivery != "" {
+		return brief.Delivery == "greenhouse"
+	}
+	return effectiveDelivery == "greenhouse"
+}
+
+func deliveryRequiresGreenhouse(cfg config.Config) bool {
+	if cfg.Defaults.Delivery == "greenhouse" {
+		return true
+	}
+	for _, repository := range cfg.Repositories {
+		if repository.Delivery == "greenhouse" {
+			return true
+		}
+	}
+	return false
+}
+
+func requireGreenhouseInstalled() error {
+	if _, err := greenhouseBinary(); err != nil {
+		return fmt.Errorf("delivery = greenhouse requires Greenhouse; install it with `go install github.com/Thanhbinh1905/greenhouse/cmd/greenhouse@latest`")
+	}
+	return nil
+}
+
 func greenhouseBinary() (string, error) {
 	if binary, err := exec.LookPath("greenhouse"); err == nil {
 		return binary, nil

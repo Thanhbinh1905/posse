@@ -87,6 +87,53 @@ func TestAdmittedPublishUsesSelectedBriefInsteadOfMutableCopy(t *testing.T) {
 	}
 }
 
+func TestPreDeliveryPlanCanRelaunchSignalAndMerge(t *testing.T) {
+	fixture := reviewIdentityFixture(t)
+	if code, output := startReviewIdentityTask(t, fixture, "Historical delivery plan", "author", ""); code != 0 {
+		t.Fatalf("start: code=%d %s", code, output)
+	}
+	task := fixture.mustTask(t, "t1")
+	plan, err := task.AdmittedPlan()
+	if err != nil || plan == nil {
+		t.Fatalf("load admitted plan: %v", err)
+	}
+	plan.Inputs[0] = taskplan.Select("brief", plan.Inputs[0].Source, []byte("---\ntype: change\ntitle: Historical delivery plan\ndone_when: committed change exists\nmerge_mode: local\nreview: none\n---\nCreate a committed change.\n"))
+	plan.Delivery, plan.Review, plan.ReviewProvider = "local", "none", "builtin"
+	plan.AdmittedSHA256 = ""
+	encoded, err := plan.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE tasks SET plan_json=? WHERE id=?`, encoded, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE task_plan_revisions SET plan_json=? WHERE task_id=? AND revision=?`, encoded, task.ID, plan.Revision); err != nil {
+		t.Fatal(err)
+	}
+	if code, output := runReviewIdentityCLI(t, fixture, "relaunch", "t1"); code != 0 {
+		t.Fatalf("relaunch historical plan: code=%d %s", code, output)
+	}
+	task = fixture.mustTask(t, "t1")
+	changePath := filepath.Join(task.WorktreePath, "historical.txt")
+	if err := os.WriteFile(changePath, []byte("historical plan change\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitTest(t, fixture.env, task.WorktreePath, "add", "historical.txt")
+	gitTest(t, fixture.env, task.WorktreePath, "commit", "-m", "historical plan change")
+	workerEnv := setEnv(fixture.env, "HERDR_PANE_ID", task.PaneID)
+	workerEnv = setEnv(workerEnv, "POSSE_WORKER_HOME", fixture.home)
+	turn, err := fixture.db.TaskTurnToken(context.Background(), task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, output := runReleaseCLI(t, fixture.binary, task.WorktreePath, workerEnv, "signal", "done", "Historical plan change committed", "--turn", turn); code != 0 {
+		t.Fatalf("signal done with historical plan: code=%d %s", code, output)
+	}
+	if code, output := runReviewIdentityCLI(t, fixture, "merge", "t1", "--execute", "--user-approved", "Merge the historical local change."); code != 0 {
+		t.Fatalf("merge historical plan: code=%d %s", code, output)
+	}
+}
+
 func TestFrozenPre1332BriefRemainsReadableByCLI(t *testing.T) {
 	fixture := newPRLifecycleFixture(t)
 	defer fixture.db.Close()

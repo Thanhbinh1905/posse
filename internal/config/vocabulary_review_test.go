@@ -78,18 +78,17 @@ func TestVocabularyUpgradeOfNoMistakesShorthandRequiresMigration(t *testing.T) {
 	}
 	_, err := Load(home, "p")
 	var migration *MigrationError
-	if !errors.As(err, &migration) || migration.Replacement != "pr" || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "defaults.merge_mode") {
+	if !errors.As(err, &migration) || migration.Replacement != "pr" || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "defaults.delivery") {
 		t.Fatalf("no-mistakes shorthand did not require migration: %v", err)
 	}
-	if backup, err := os.ReadFile(path + ".v014"); err != nil || string(backup) != "landing_mode = 'no-mistakes'\n" {
-		t.Fatalf("original Project config lost: %q %v", backup, err)
+	if data, err := os.ReadFile(path); err != nil || string(data) != "landing_mode = 'no-mistakes'\n" {
+		t.Fatalf("refused Project config changed: %q %v", data, err)
 	}
-	// The printed replacement repairs the renamed key.
-	if _, err := SetFile(path, "defaults.merge_mode", "pr", true); err != nil {
+	if err := os.WriteFile(path, []byte("[defaults]\ndelivery = 'pr'\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if cfg, err := Load(home, "p"); err != nil || cfg.Defaults.MergeMode != "pr" {
-		t.Fatalf("replacement did not repair config: %#v %v", cfg.Defaults, err)
+	if cfg, err := Load(home, "p"); err != nil || cfg.Defaults.Delivery != "pr" {
+		t.Fatalf("explicit repair did not load config: %#v %v", cfg.Defaults, err)
 	}
 }
 
@@ -125,7 +124,33 @@ func TestVocabularyMigrationValidatesBeforeRecordingCompletion(t *testing.T) {
 	}
 }
 
-func TestReviewModeUpgradeFrom015PreservesLayoutAndRejectsLocalAlias(t *testing.T) {
+func TestNestedLegacyReviewMigratesAfterVocabularyKeyUpgrade(t *testing.T) {
+	for name, marker := range map[string]string{"v2": vocabularyMarkerV2, "v3": vocabularyMarker} {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", filepath.Join(home, "missing-home"))
+			t.Setenv("PATH", t.TempDir())
+			path := ConfigPath(home, "shop")
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			original := marker + "[defaults]\nreview = 'quick'\n"
+			if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := Load(home, "shop")
+			if err != nil || cfg.Defaults.Delivery != "pr" {
+				t.Fatalf("legacy defaults.review blocked startup or did not fall back: delivery=%q err=%v", cfg.Defaults.Delivery, err)
+			}
+			data, err := os.ReadFile(path)
+			if err != nil || !strings.Contains(string(data), `delivery = "pr"`) || strings.Contains(string(data), "review =") {
+				t.Fatalf("legacy defaults.review was not migrated to PR delivery: %q, %v", data, err)
+			}
+		})
+	}
+}
+
+func TestReviewModeUpgradeFrom015UnifiesDeliveryAndDropsGateWhenUnavailable(t *testing.T) {
 	home := t.TempDir()
 	globalPath := ConfigPath(home, "")
 	projectPath := ConfigPath(home, "shop")
@@ -141,15 +166,17 @@ func TestReviewModeUpgradeFrom015PreservesLayoutAndRejectsLocalAlias(t *testing.
 		t.Fatal(err)
 	}
 
+	t.Setenv("HOME", filepath.Join(home, "missing-home"))
+	t.Setenv("PATH", t.TempDir())
 	cfg, err := Load(home, "shop")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Defaults.Review != "quick" || cfg.Defaults.MergeMode != "local" || cfg.MemberReview("api") != "quick" {
-		t.Fatalf("migration changed review semantics or local delivery: %#v", cfg)
+	if cfg.Defaults.Delivery != "pr" || cfg.Repositories["api"].Delivery != "pr" || cfg.MemberReview("api") != "none" || len(cfg.Warnings) < 3 {
+		t.Fatalf("migration did not report the dropped review gate: %#v", cfg)
 	}
-	globalWant := vocabularyMarker + "[defaults]\nreview = 'quick' # global review\nmerge_mode = 'local' # local delivery stays local\n"
-	projectWant := vocabularyMarker + "review = 'quick' # project shorthand\n[repositories.api]\nreview = 'quick' # member review\n"
+	globalWant := vocabularyMarker + "[defaults]\ndelivery = \"local\" # global review\n\n"
+	projectWant := vocabularyMarker + "\n[repositories.api]\ndelivery = \"pr\" # member review\n[defaults]\ndelivery = \"pr\"\n"
 	for path, want := range map[string]string{globalPath: globalWant, projectPath: projectWant} {
 		if got, err := os.ReadFile(path); err != nil || string(got) != want {
 			t.Errorf("migrated %s = %q, %v; want %q", path, got, err, want)
@@ -160,15 +187,12 @@ func TestReviewModeUpgradeFrom015PreservesLayoutAndRejectsLocalAlias(t *testing.
 			t.Errorf("backup %s = %q, %v; want original bytes %q", path, got, err, want)
 		}
 	}
-	if _, err := SetFile(globalPath, "defaults.review", "local", false); err == nil || !strings.Contains(err.Error(), "use quick") {
-		t.Fatalf("post-migration local config remained an alias: %v", err)
-	}
-	if _, err := SetFile(globalPath, "defaults.review", "full-pipeline", false); err != nil {
-		t.Fatalf("full-pipeline could not be selected: %v", err)
+	if _, err := SetFile(globalPath, "defaults.review", "none", false); err != nil {
+		t.Fatalf("legacy review key was not accepted: %v", err)
 	}
 	cfg, err = Load(home, "shop")
-	if err != nil || cfg.Defaults.Review != "quick" {
-		t.Fatalf("Project override or frozen config changed: %#v %v", cfg.Defaults, err)
+	if err != nil || cfg.Defaults.Delivery != "pr" {
+		t.Fatalf("legacy review write did not map to PR delivery: %#v %v", cfg.Defaults, err)
 	}
 }
 
@@ -196,14 +220,34 @@ func TestReviewModeUpgradeFailureLeaves015BytesUsableForRepair(t *testing.T) {
 }
 
 func TestVocabularyReplacementKeysPreserveRepositoryNames(t *testing.T) {
-	for _, key := range []string{"repositories.landing_mode", "repositories.auto_unsaddle", "repositories.landing_mode.gate", "repositories.auto_unsaddle.review", "repositories.remuda.gate", "profiles.landing_mode.model"} {
+	for _, key := range []string{"repositories.landing_mode", "repositories.auto_unsaddle", "repositories.landing_mode.gate", "repositories.remuda.gate", "profiles.landing_mode.model"} {
 		if replacement := ReplacementKey(key); replacement != "" {
 			t.Errorf("repository or Profile name %q rewritten to %q", key, replacement)
 		}
 	}
-	for old, want := range map[string]string{"landing_mode": "merge_mode", "auto_unsaddle": "auto_teardown", "remuda": "pool", "remuda.setup": "pool.setup", "defaults.landing_mode": "defaults.merge_mode", "defaults.auto_unsaddle": "defaults.auto_teardown", "autonomy.land": "autonomy.merge", "repositories.myremuda.landing_mode": "repositories.myremuda.merge_mode"} {
+	for old, want := range map[string]string{"landing_mode": "merge_mode", "auto_unsaddle": "auto_teardown", "remuda": "pool", "remuda.setup": "pool.setup", "defaults.landing_mode": "defaults.merge_mode", "defaults.auto_unsaddle": "defaults.auto_teardown", "autonomy.land": "autonomy.merge", "repositories.myremuda.landing_mode": "repositories.myremuda.merge_mode", "repositories.auto_unsaddle.review": "repositories.auto_unsaddle.delivery"} {
 		if replacement := ReplacementKey(old); replacement != want {
 			t.Errorf("%q -> %q, want %q", old, replacement, want)
 		}
+	}
+}
+
+func TestMigrationKeepsNoMistakesWhenDeliveryExists(t *testing.T) {
+	for _, legacy := range []string{"review = 'no-mistakes'", "merge_mode = 'no-mistakes'"} {
+		t.Run(legacy, func(t *testing.T) {
+			home := t.TempDir()
+			path := filepath.Join(home, "projects", "p", "config.toml")
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte("[defaults]\ndelivery = 'pr'\n"+legacy+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := Load(home, "p")
+			var migration *MigrationError
+			if !errors.As(err, &migration) {
+				t.Fatalf("no-mistakes was dropped next to an explicit delivery: %v", err)
+			}
+		})
 	}
 }

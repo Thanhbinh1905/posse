@@ -13,7 +13,8 @@ import (
 func TestWorkerDependencyResumeStillRequiresCIAndReview(t *testing.T) {
 	f := newPRMergeFixture(t, "pr", store.StateWorking)
 	ctx := t.Context()
-	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte("[defaults]\nmerge_mode = \"pr\"\nreview = \"quick\"\nauto_teardown = \"never\"\n"), 0o600); err != nil {
+	installValidationPlanForReview(t, f, "quick")
+	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte("[defaults]\ndelivery = \"pr\"\nauto_teardown = \"never\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	const url = "https://github.com/acme/shop/pull/17"
@@ -67,7 +68,7 @@ func TestWorkerDependencyResumeStillRequiresCIAndReview(t *testing.T) {
 	if code, out, stderr := f.run(done...); code != 0 {
 		t.Fatalf("done with passing checks: %d %s %s", code, out, stderr)
 	}
-	if code, out, _ := f.run("merge", "t1", "--execute", "--user-approved", "User approved merging this change"); code != 1 || !strings.Contains(out, "review_required") {
-		t.Fatalf("merge bypassed required review: %d %s", code, out)
+	if code, out, _ := f.run("merge", "t1", "--execute", "--user-approved", "User approved merging this change"); code != 1 || !strings.Contains(out, "review_sandbox_missing") {
+		t.Fatalf("merge bypassed the frozen review requirement: %d %s", code, out)
 	}
 }

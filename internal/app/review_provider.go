@@ -12,6 +12,14 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
+func taskUsesGreenhouseDelivery(task store.Task) bool {
+	plan, err := task.AdmittedPlan()
+	if err == nil && plan != nil && plan.Version >= 12 {
+		return plan.GreenhouseDelivery
+	}
+	return task.MergeMode == "greenhouse"
+}
+
 func taskUsesGreenhouseReviewProvider(task store.Task, cfg config.Config, repository string) bool {
 	plan, err := task.AdmittedPlan()
 	if err != nil || plan == nil {

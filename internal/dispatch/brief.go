@@ -14,6 +14,7 @@ type Brief struct {
 	Type           string
 	Title          string
 	DoneWhen       string
+	Delivery       string
 	MergeMode      string
 	Execution      string
 	Paths          []string
@@ -92,8 +93,7 @@ func ParseBriefText(contents string) (Brief, error) {
 	return parseBriefText(contents, false, false)
 }
 
-// ParseStoredBriefText reads a Brief frozen under the current contract before
-// no-mistakes was removed, so its stored merge_mode or review stays readable.
+// ParseStoredBriefText reads frozen Briefs that used retired delivery keys.
 func ParseStoredBriefText(contents string) (Brief, error) {
 	return parseBriefText(contents, false, true)
 }
@@ -151,7 +151,7 @@ func parseBriefText(contents string, allowHistoricalMultiIssue, stored bool) (Br
 		}
 		if key == "landing_mode" {
 			if !allowHistoricalMultiIssue {
-				return Brief{}, &BriefError{Field: key, Reason: "was removed; use merge_mode"}
+				return Brief{}, &BriefError{Field: key, Reason: "was removed; use delivery"}
 			}
 			key = "merge_mode"
 		}
@@ -191,7 +191,7 @@ func parseBriefText(contents string, allowHistoricalMultiIssue, stored bool) (Br
 			}
 			continue
 		}
-		if !oneOf(key, "type", "title", "done_when", "merge_mode", "execution", "paths", "review", "review_rounds", "budget_tokens", "base", "target", "review_of", "supersedes", "adopt", "report_kind", "autonomy", "repos", "inputs", "root_context", "ticket", "issues", "refs", "after", "followups") {
+		if !oneOf(key, "type", "title", "done_when", "delivery", "merge_mode", "execution", "paths", "review", "review_provider", "review_rounds", "budget_tokens", "base", "target", "review_of", "supersedes", "adopt", "report_kind", "autonomy", "repos", "inputs", "root_context", "ticket", "issues", "refs", "after", "followups") {
 			return Brief{}, &BriefError{Field: key, Reason: "unknown Brief field"}
 		}
 		if _, exists := values[key]; exists {
@@ -199,11 +199,29 @@ func parseBriefText(contents string, allowHistoricalMultiIssue, stored bool) (Br
 		}
 		values[key] = value
 	}
+	delivery := values["delivery"]
+	if delivery == "" {
+		delivery = values["merge_mode"]
+		legacyReview := unquote(values["review"])
+		switch legacyReview {
+		case "none":
+			if values["merge_mode"] == "" {
+				delivery = "pr"
+			}
+		case "quick", "local", "full-pipeline":
+			delivery = "greenhouse"
+		default:
+			if unquote(values["review_provider"]) == "greenhouse" && legacyReview != "" {
+				delivery = "greenhouse"
+			}
+		}
+	}
 	brief := Brief{
 		Type:        unquote(values["type"]),
 		Title:       unquote(values["title"]),
 		DoneWhen:    unquote(values["done_when"]),
-		MergeMode:   unquote(values["merge_mode"]),
+		Delivery:    unquote(delivery),
+		MergeMode:   unquote(delivery),
 		Execution:   unquote(values["execution"]),
 		Review:      unquote(values["review"]),
 		ReviewOf:    unquote(values["review_of"]),
@@ -381,7 +399,7 @@ func parseBriefText(contents string, allowHistoricalMultiIssue, stored bool) (Br
 	}
 	if brief.MergeMode != "" && !(stored && brief.MergeMode == config.NoMistakes) {
 		if err := config.ValidateMergeMode(brief.MergeMode); err != nil {
-			return Brief{}, &BriefError{Field: "merge_mode", Reason: err.Error()}
+			return Brief{}, &BriefError{Field: "delivery", Reason: err.Error()}
 		}
 	}
 	if brief.ReportKind != "" {
@@ -790,11 +808,15 @@ func ValidateTightening(brief Brief, mode string, autonomy config.Autonomy) (str
 // lighter delivery, never additional review-decision or merge authority.
 func ResolveDelivery(brief Brief, mode string, autonomy config.Autonomy, userChoice bool) (string, config.Autonomy, error) {
 	resultMode := mode
-	if brief.MergeMode != "" {
-		if !userChoice && mergeRank(brief.MergeMode) < mergeRank(mode) {
-			return "", config.Autonomy{}, &BriefError{Field: "merge_mode", Reason: "cannot loosen the Project Merge Mode"}
+	selected := brief.Delivery
+	if selected == "" {
+		selected = brief.MergeMode
+	}
+	if selected != "" {
+		if !userChoice && mergeRank(selected) < mergeRank(mode) {
+			return "", config.Autonomy{}, &BriefError{Field: "delivery", Reason: "cannot loosen the Project delivery"}
 		}
-		resultMode = brief.MergeMode
+		resultMode = selected
 	}
 	if autonomy.Review == "" {
 		autonomy.Review = "ask"

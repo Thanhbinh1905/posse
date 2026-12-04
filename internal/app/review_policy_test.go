@@ -128,7 +128,7 @@ func TestSelectedReviewPolicyFrozenAndLegacyEvidenceVisible(t *testing.T) {
 }
 
 func TestWorkspaceSelectedReviewOverridesStayFrozen(t *testing.T) {
-	f := newWorkspaceMergeFixture(t, localWorkspaceConfig+"review='quick'\n[repositories.backend]\nreview='none'\n[repositories.worker]\nreview='full-pipeline'\n", []string{"backend", "worker"}, []string{"backend"})
+	f := newWorkspaceMergeFixture(t, "[defaults]\ndelivery='local'\nauto_teardown='never'\n[repositories.backend]\ndelivery='local'\n[repositories.worker]\ndelivery='greenhouse'\n", []string{"backend", "worker"}, []string{"backend"})
 	ctx := context.Background()
 	task, err := f.db.TaskByID(ctx, f.project.ID, f.task.ID)
 	if err != nil {
@@ -138,8 +138,8 @@ func TestWorkspaceSelectedReviewOverridesStayFrozen(t *testing.T) {
 	plan, err := taskplan.Resolve(taskplan.Request{
 		Brief: taskplan.Select("brief", "workspace.md", []byte("---\ntype: change\ntitle: Member policy\ndone_when: checked\nrepos: [backend, worker]\n---\n")),
 		Execution: taskplan.Execution{Scope: "workspace", Members: []taskplan.Member{
-			{Name: "backend", Path: "backend", Delivery: "local", Review: cfg.MemberReview("backend"), ReviewSource: "repositories.backend.review"},
-			{Name: "worker", Path: "worker", Delivery: "local", Review: cfg.MemberReview("worker"), ReviewSource: "repositories.worker.review"},
+			{Name: "backend", Path: "backend", Delivery: "local", Review: cfg.MemberReview("backend"), ReviewSource: "repositories.backend.delivery"},
+			{Name: "worker", Path: "worker", Delivery: "local", Review: cfg.MemberReview("worker"), ReviewSource: "repositories.worker.delivery"},
 		}},
 		Launch: taskplan.Launch{ProfileName: "author", Profile: config.Profile{Kind: "claude"}},
 		Review: cfg.Defaults.Review, Delivery: "local", Autonomy: config.Autonomy{Review: "ask", Merge: "ask"},
@@ -160,7 +160,7 @@ func TestWorkspaceSelectedReviewOverridesStayFrozen(t *testing.T) {
 	}
 	// Live config cannot replace the selected Member policy. Unchanged worker's
 	// full-pipeline selection must not block backend's none policy.
-	if _, err := config.SetFile(config.ConfigPath(f.home, ""), "repositories.backend.review", "full-pipeline", false); err != nil {
+	if _, err := config.SetFile(config.ConfigPath(f.home, ""), "repositories.backend.delivery", "greenhouse", false); err != nil {
 		t.Fatal(err)
 	}
 	if code := f.run("merge", "t1", "--execute", "--user-approved", "Merge the selected local member"); code != 0 {
@@ -170,7 +170,8 @@ func TestWorkspaceSelectedReviewOverridesStayFrozen(t *testing.T) {
 
 func TestLocalReviewRecheckedBeforeMerge(t *testing.T) {
 	f := newReviewVerdictFixture(t)
-	configText := "[defaults]\nmerge_mode='local'\nreview='quick'\nauto_teardown='never'\n"
+	freezeReviewPolicy(t, f, "quick", taskplan.Version)
+	configText := "[defaults]\ndelivery='local'\nauto_teardown='never'\n"
 	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte(configText), 0600); err != nil {
 		t.Fatal(err)
 	}

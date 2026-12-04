@@ -137,6 +137,21 @@ func hideAdvancedConfig(values map[string]any) {
 	}
 }
 
+func deliverySettingKey(key string) bool {
+	if key == "delivery" || key == "defaults.delivery" || key == "merge_mode" || key == "review" || key == "review_provider" || key == "defaults.merge_mode" || key == "defaults.review" {
+		return true
+	}
+	if !strings.HasPrefix(key, "repositories.") {
+		return false
+	}
+	for _, suffix := range []string{".delivery", ".merge_mode", ".review", ".review_provider"} {
+		if strings.HasSuffix(key, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Service) configSet(ctx *axi.Context, args []string) error {
 	parsed, err := parseArgs("config set", args, map[string]flagSpec{"project": {}, "user-approved": {}})
 	if err != nil {
@@ -157,6 +172,11 @@ func (s *Service) configSet(ctx *axi.Context, args []string) error {
 		}
 	}
 	key := parsed.Positionals[0]
+	if deliverySettingKey(key) && parsed.Positionals[1] == "greenhouse" {
+		if err := requireGreenhouseInstalled(); err != nil {
+			return axi.Failure("greenhouse_unavailable", err.Error(), false)
+		}
+	}
 	if config.IsRemovedGateKey(key) {
 		return configError(&config.InvalidError{Key: key, Reason: "command Gates were removed; PR delivery uses forge CI and local delivery has no automated verification"})
 	}

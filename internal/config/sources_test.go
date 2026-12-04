@@ -29,7 +29,7 @@ func TestEffectiveSourcesFollowAliasesOverridesAndDerivedGrants(t *testing.T) {
 		t.Fatal(err)
 	}
 	for key, want := range map[string][]string{
-		"defaults.review": {project}, "defaults.merge_mode": {global}, "defaults.max_workers": {"built-in default"},
+		"defaults.delivery": {project}, "defaults.max_workers": {"built-in default"},
 		"defaults.dispatch_inheritance": {"built-in default"}, "kinds.claude.disabled": {"built-in default"},
 		"autonomy.review": {project}, "autonomy.merge": {project}, "dispatch": {project, global},
 	} {

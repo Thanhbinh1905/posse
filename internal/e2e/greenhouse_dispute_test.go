@@ -40,7 +40,7 @@ func runGreenhouseSpentCapDispute(t *testing.T, moveHead bool) {
 			t.Fatal(err)
 		}
 		projectDir := filepath.Join(f.home, "projects", project.Name)
-		config := "review_provider = \"greenhouse\"\n[review_loop]\nmax_rounds = 1\n[defaults]\nreview = \"full-pipeline\"\nmerge_mode = \"local\"\n"
+		config := "[review_loop]\nmax_rounds = 1\n[defaults]\ndelivery = \"greenhouse\"\n"
 		if err := os.WriteFile(filepath.Join(projectDir, "config.toml"), []byte(config), 0o600); err != nil {
 			t.Fatal(err)
 		}

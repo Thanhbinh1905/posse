@@ -30,7 +30,7 @@ func TestReviewStartPassesPinnedHeadAfterSandboxOwnershipRace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte("review_provider = \"greenhouse\"\n[defaults]\nmerge_mode = \"pr\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte("[defaults]\ndelivery = \"greenhouse\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	binDir, err := os.MkdirTemp(os.Getenv("TMPDIR"), "gb")
@@ -127,7 +127,7 @@ func TestGreenhouseReviewRefreshesTargetAfterTaskBranchRefresh(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte("review_provider = \"greenhouse\"\n[review_loop]\ngreenhouse_timeout = \"1s\"\n[defaults]\nmerge_mode = \"local\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte("[review_loop]\ngreenhouse_timeout = \"1s\"\n[defaults]\ndelivery = \"greenhouse\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	oldTarget, err := gitOutput(context.Background(), f.repo, "rev-parse", "refs/remotes/origin/main")

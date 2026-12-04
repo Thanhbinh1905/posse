@@ -37,7 +37,8 @@ type Defaults struct {
 	AutoTeardown        string `toml:"auto_teardown" json:"auto_teardown"`
 	RecoveryAttempts    int    `toml:"recovery_attempts" json:"recovery_attempts"`
 	RecoveryBackoff     string `toml:"recovery_backoff" json:"recovery_backoff"`
-	MergeMode           string `toml:"merge_mode" json:"merge_mode"`
+	Delivery            string `toml:"delivery" json:"delivery"`
+	MergeMode           string `toml:"-" json:"-"`
 	TargetBranch        string `toml:"target_branch" json:"target_branch"`
 	MergeMethod         string `toml:"merge_method" json:"merge_method"`
 	// RequireCurrentTarget enables ADR 0019's current-target rule and the
@@ -45,7 +46,7 @@ type Defaults struct {
 	RequireCurrentTarget bool   `toml:"require_current_target" json:"require_current_target"`
 	LegacyForge          string `toml:"forge" json:"-"`
 	PRPoll               string `toml:"pr_poll" json:"pr_poll"`
-	Review               string `toml:"review" json:"review"`
+	Review               string `toml:"-" json:"-"`
 	DeleteBranchOnMerge  bool   `toml:"delete_branch_on_merge" json:"delete_branch_on_merge"`
 }
 
@@ -202,9 +203,10 @@ type Autonomy struct {
 // Repository is the per-member policy of a workspace Project.
 type Repository struct {
 	CandidateFiles []string `toml:"candidate_files" json:"candidate_files"`
-	Review         string   `toml:"review" json:"review"`
-	ReviewProvider string   `toml:"review_provider" json:"review_provider"`
-	MergeMode      string   `toml:"merge_mode" json:"merge_mode"`
+	Delivery       string   `toml:"delivery" json:"delivery"`
+	Review         string   `toml:"-" json:"-"`
+	ReviewProvider string   `toml:"-" json:"-"`
+	MergeMode      string   `toml:"-" json:"-"`
 	TargetBranch   string   `toml:"target_branch" json:"target_branch"`
 	Forge          string   `toml:"forge" json:"forge,omitempty"`
 	// DeleteBranchOnMerge is nil when the Member inherits the Project value.
@@ -244,7 +246,7 @@ const DefaultKnowledgeBudgetBytes = 8192
 type Config struct {
 	ReviewParallel      string                `toml:"review_parallel" json:"review_parallel"`
 	Repositories        map[string]Repository `toml:"repositories" json:"repositories"`
-	ReviewProvider      string                `toml:"review_provider" json:"review_provider"`
+	ReviewProvider      string                `toml:"-" json:"-"`
 	Lowkey              Lowkey                `toml:"lowkey" json:"lowkey"`
 	Notify              Notify                `toml:"notify" json:"notify"`
 	Knowledge           Knowledge             `toml:"knowledge" json:"knowledge"`
@@ -359,7 +361,7 @@ func ValidationIssues(home, projectName string) []error {
 		}
 	}
 	globalPath := filepath.Join(home, "config.toml")
-	global, globalErr := readConfigMap(globalPath, false)
+	global, _, globalErr := readConfigMap(globalPath, false)
 	issues := []error{}
 	if globalErr != nil {
 		issues = append(issues, globalErr)
@@ -376,7 +378,7 @@ func ValidationIssues(home, projectName string) []error {
 	var projectErr error
 	if projectName != "" {
 		projectPath = filepath.Join(home, "projects", projectName, "config.toml")
-		project, projectErr = readConfigMap(projectPath, false)
+		project, _, projectErr = readConfigMap(projectPath, false)
 		if projectErr != nil {
 			issues = append(issues, projectErr)
 			project = map[string]any{}
@@ -426,11 +428,12 @@ func loadConfig(home, projectName string, migrate bool) (Config, error) {
 		}
 	}
 	globalPath := filepath.Join(home, "config.toml")
-	global, err := readConfigMap(globalPath, migrate)
+	global, globalMigrationReport, err := readConfigMap(globalPath, migrate)
 	if err != nil {
 		return Config{}, err
 	}
-	warnings := removeLegacyGateSettings(globalPath, global)
+	warnings := append([]string(nil), globalMigrationReport...)
+	warnings = append(warnings, removeLegacyGateSettings(globalPath, global)...)
 	warnings = append(warnings, removeDeprecatedSettings(globalPath, global)...)
 	warnings = append(warnings, legacyForgeWarnings(globalPath, "", global)...)
 	if _, found := global["autonomy"]; found {
@@ -443,10 +446,12 @@ func loadConfig(home, projectName string, migrate bool) (Config, error) {
 	var project map[string]any
 	if projectName != "" {
 		projectPath = filepath.Join(home, "projects", projectName, "config.toml")
-		project, err = readConfigMap(projectPath, migrate)
+		var projectMigrationReport []string
+		project, projectMigrationReport, err = readConfigMap(projectPath, migrate)
 		if err != nil {
 			return Config{}, err
 		}
+		warnings = append(warnings, projectMigrationReport...)
 		warnings = append(warnings, removeLegacyGateSettings(projectPath, project)...)
 		warnings = append(warnings, removeDeprecatedSettings(projectPath, project)...)
 		warnings = append(warnings, legacyForgeWarnings(projectPath, projectName, project)...)
@@ -608,22 +613,24 @@ func hasLeadLanguage(values map[string]any) bool {
 	return found
 }
 
-func readConfigMap(path string, migrate bool) (map[string]any, error) {
+func readConfigMap(path string, migrate bool) (map[string]any, []string, error) {
+	var migrationReport []string
 	if migrate {
 		if err := migrateVocabularyFile(path); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
+		migrationReport = takeDeliveryMigrationReport(path)
 	}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return map[string]any{}, nil
+		return map[string]any{}, migrationReport, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var decoded map[string]any
 	if _, err := toml.Decode(string(data), &decoded); err != nil {
-		return nil, &InvalidError{File: path, Key: tomlErrorKey(err), Cause: err}
+		return nil, nil, &InvalidError{File: path, Key: tomlErrorKey(err), Cause: err}
 	}
 	if decoded == nil {
 		decoded = map[string]any{}
@@ -631,17 +638,25 @@ func readConfigMap(path string, migrate bool) (map[string]any, error) {
 	if !migrate {
 		version, err := vocabularyVersion(data, path)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		if version < 2 {
+		if version < 3 {
 			if version == 1 {
 				migrateReviewPolicies(decoded, "")
 			} else if _, err := migrateVocabularyMap(decoded, ""); err != nil {
-				return nil, &InvalidError{File: path, Key: "config", Cause: err}
+				return nil, nil, &InvalidError{File: path, Key: "config", Cause: err}
 			}
 		}
+		_, _, err = migrateDeliverySettings(decoded, "")
+		if err != nil {
+			var invalid *InvalidError
+			if errors.As(err, &invalid) {
+				invalid.File = path
+			}
+			return nil, nil, err
+		}
 	}
-	return decoded, nil
+	return decoded, migrationReport, nil
 }
 
 func extractDispatch(values map[string]any) ([]any, string) {
@@ -678,7 +693,7 @@ func applyProjectScalars(project map[string]any) map[string]any {
 	if !ok {
 		defaults = map[string]any{}
 	}
-	for _, key := range []string{"max_workers", "stall_after", "idle_after", "auto_teardown", "merge_mode", "merge_method", "forge", "pr_poll", "review"} {
+	for _, key := range []string{"max_workers", "stall_after", "idle_after", "auto_teardown", "delivery", "merge_method", "forge", "pr_poll"} {
 		if value, found := project[key]; found {
 			defaults[key] = value
 			delete(project, key)
@@ -751,10 +766,9 @@ func defaultMap() map[string]any {
 		"lowkey":          map[string]any{"lead": false},
 		"notify":          map[string]any{"command": ""},
 		"knowledge":       map[string]any{"enabled": true, "budget_bytes": DefaultKnowledgeBudgetBytes},
-		"review_provider": "builtin",
 		"defaults": map[string]any{
-			"max_workers": 4, "dispatch_inheritance": "kind", "stall_after": "20m", "idle_after": "3m", "auto_teardown": "finished", "recovery_attempts": 3, "recovery_backoff": "5s", "merge_mode": "greenhouse",
-			"merge_method": "squash", "require_current_target": false, "pr_poll": "2m", "review": "none",
+			"max_workers": 4, "dispatch_inheritance": "kind", "stall_after": "20m", "idle_after": "3m", "auto_teardown": "finished", "recovery_attempts": 3, "recovery_backoff": "5s", "delivery": "pr",
+			"merge_method": "squash", "require_current_target": false, "pr_poll": "2m",
 			"delete_branch_on_merge": true,
 		},
 		"kinds": map[string]any{
@@ -771,6 +785,32 @@ func defaultMap() map[string]any {
 func (c *Config) normalizeBuiltins() {
 	if c.ReviewProvider == "" {
 		c.ReviewProvider = "builtin"
+	}
+	if c.Defaults.Delivery == "" {
+		c.Defaults.Delivery = c.Defaults.MergeMode
+	}
+	if c.Defaults.Delivery == "" {
+		c.Defaults.Delivery = "pr"
+	}
+	c.Defaults.MergeMode = c.Defaults.Delivery
+	if c.Defaults.Review == "" {
+		if c.Defaults.Delivery == "greenhouse" {
+			c.Defaults.Review = "full-pipeline"
+		} else {
+			c.Defaults.Review = "none"
+		}
+	}
+	if c.Defaults.Delivery == "greenhouse" {
+		c.ReviewProvider = "greenhouse"
+	} else {
+		c.ReviewProvider = "builtin"
+	}
+	for name, repository := range c.Repositories {
+		if repository.Delivery == "" {
+			repository.Delivery = repository.MergeMode
+		}
+		repository.MergeMode = repository.Delivery
+		c.Repositories[name] = repository
 	}
 	if c.Kinds == nil {
 		c.Kinds = map[string]Kind{}
@@ -887,11 +927,8 @@ func (c Config) ValidationIssues(projectFile bool) []error {
 	if !oneOf(c.Defaults.AutoTeardown, "finished", "merged", "never") {
 		add("defaults.auto_teardown", "must be one of finished, merged, never")
 	}
-	if err := ValidateMergeMode(c.Defaults.MergeMode); err != nil {
-		addErr("defaults.merge_mode", err)
-	}
-	if !oneOf(c.ReviewProvider, "builtin", "greenhouse") {
-		add("review_provider", "must be builtin or greenhouse")
+	if err := ValidateMergeMode(c.Defaults.Delivery); err != nil {
+		addErr("defaults.delivery", err)
 	}
 	for _, name := range sortedMapKeys(c.Repositories) {
 		repo := c.Repositories[name]
@@ -906,8 +943,8 @@ func (c Config) ValidationIssues(projectFile bool) []error {
 				addErr("repositories."+name+".review", err)
 			}
 		}
-		if repo.ReviewProvider != "" && !oneOf(repo.ReviewProvider, "builtin", "greenhouse") {
-			add("repositories."+name+".review_provider", "must be builtin or greenhouse")
+		if repo.Delivery != "" && !oneOf(repo.Delivery, "greenhouse", "pr", "local") {
+			add("repositories."+name+".delivery", "must be greenhouse, pr or local")
 		}
 		if !oneOf(repo.Forge, "", "auto", "github", "gitlab") {
 			add("repositories."+name+".forge", "must be auto, github or gitlab")
@@ -921,9 +958,6 @@ func (c Config) ValidationIssues(projectFile bool) []error {
 	}
 	if !oneOf(c.Defaults.MergeMethod, "squash", "merge", "rebase") {
 		add("defaults.merge_method", "must be squash, merge or rebase")
-	}
-	if err := ValidateReview(c.Defaults.Review); err != nil {
-		addErr("defaults.review", err)
 	}
 	if !oneOf(c.Pool.Clean, "warm", "pristine") {
 		add("pool.clean", "must be warm or pristine")

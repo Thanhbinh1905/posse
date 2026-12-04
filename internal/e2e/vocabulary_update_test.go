@@ -69,7 +69,7 @@ func TestOfficial015HomeRefusesDirectUpgradeBeforeV033(t *testing.T) {
 	if code, output := runReleaseCLIInUserPane(t, f, legacyBinary, f.repo, updateEnv, "update", "--version", release.tag); code != 1 || !strings.Contains(output, "setup_failed") || !strings.Contains(output, "update to posse v0.33.0 first") {
 		t.Fatalf("v0.15.0 home update did not refuse the unsupported schema: code=%d output=%s", code, output)
 	}
-	want := "# posse vocabulary: 2\n# Keep this User comment.\n[defaults]\nreview = 'quick' # Existing review behavior\nmerge_mode = 'local' # Local delivery is unchanged\n"
+	want := "# posse vocabulary: 3\n# Keep this User comment.\n[defaults]\ndelivery = \"local\" # Existing review behavior\n\n"
 	if got, err := os.ReadFile(configPath); err != nil || string(got) != want {
 		t.Fatalf("update config = %q err=%v; want migrated config %q", got, err, want)
 	}

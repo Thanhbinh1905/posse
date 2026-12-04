@@ -9,7 +9,7 @@ func TestOldBriefVocabularyIsRejectedOnlyForNewInput(t *testing.T) {
 	for _, tc := range []struct{ name, text, replacement string }{
 		{"ship", "type: ship\n", "change"},
 		{"scout", "type: scout\n", "research"},
-		{"mode", "type: change\nlanding_mode: local\n", "merge_mode"},
+		{"mode", "type: change\nlanding_mode: local\n", "delivery"},
 		{"execution", "type: change\nexecution: mount\n", "sandbox"},
 		{"autonomy", "type: change\nautonomy: { land: ask }\n", "autonomy.merge"},
 	} {

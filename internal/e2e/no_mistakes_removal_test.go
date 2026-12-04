@@ -106,11 +106,10 @@ func TestNoMistakesConfigNamesFileKeyAndReplacement(t *testing.T) {
 	path := filepath.Join(f.home, "config.toml")
 	for _, tc := range []struct {
 		config, key, replacement string
-		lighter                  []string
 	}{
-		{"[defaults]\nmerge_mode = 'no-mistakes'\n", "defaults.merge_mode", "pr", nil},
-		{"[defaults]\nreview = 'no-mistakes'\n", "defaults.review", "full-pipeline", []string{"quick", "none"}},
-		{"[repositories.api]\nreview = 'no-mistakes'\n", "repositories.api.review", "full-pipeline", []string{"quick", "none"}},
+		{"[defaults]\nmerge_mode = 'no-mistakes'\n", "defaults.delivery", "pr"},
+		{"[defaults]\nreview = 'no-mistakes'\n", "defaults.delivery", "pr"},
+		{"[repositories.api]\nreview = 'no-mistakes'\n", "repositories.api.delivery", "pr"},
 	} {
 		t.Run(tc.key, func(t *testing.T) {
 			if err := os.WriteFile(path, []byte(tc.config), 0o600); err != nil {
@@ -123,14 +122,10 @@ func TestNoMistakesConfigNamesFileKeyAndReplacement(t *testing.T) {
 					!strings.Contains(output, "posse config set "+tc.key+" "+tc.replacement) {
 					t.Fatalf("posse %s did not name the file, key and replacement: %d %s", strings.Join(args, " "), code, output)
 				}
-				for _, lighter := range tc.lighter {
-					if !strings.Contains(output, "posse config set "+tc.key+" "+lighter) {
-						t.Fatalf("posse %s omitted the lighter %s choice: %s", strings.Join(args, " "), lighter, output)
-					}
-				}
 			}
-			if data, err := os.ReadFile(path); err != nil || string(data) != tc.config {
-				t.Fatalf("refusal changed config: %q %v", data, err)
+			data, err := os.ReadFile(path)
+			if err != nil || !strings.Contains(string(data), "# posse vocabulary: 3") || !strings.Contains(string(data), "delivery = \"no-mistakes\"") {
+				t.Fatalf("legacy delivery migration did not preserve the removed value: %q %v", data, err)
 			}
 			if code, output := f.run(t, "config", "set", tc.key, "no-mistakes"); code != 1 || !strings.Contains(output, "config_migration_required") {
 				t.Fatalf("config set accepted no-mistakes: %d %s", code, output)

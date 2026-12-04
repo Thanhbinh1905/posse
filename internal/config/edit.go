@@ -30,7 +30,74 @@ func ReadFile(path string) (map[string]any, []byte, error) {
 	return values, contents, nil
 }
 
+func mapLegacyDeliveryWrite(key, text string) (string, string) {
+	original := key
+	if strings.HasPrefix(key, "repositories.") {
+		for _, suffix := range []string{".merge_mode", ".review", ".review_provider"} {
+			if strings.HasSuffix(key, suffix) {
+				key = strings.TrimSuffix(key, suffix) + ".delivery"
+				if suffix == ".review" {
+					text = legacyReviewDelivery(text)
+				} else if suffix == ".review_provider" {
+					text = legacyReviewProviderDelivery(text)
+				}
+				return key, text
+			}
+		}
+	}
+	switch key {
+	case "merge_mode", "review", "review_provider":
+		key = "defaults.delivery"
+	case "defaults.merge_mode", "defaults.review":
+		key = "defaults.delivery"
+	default:
+		return key, text
+	}
+	if strings.HasSuffix(original, ".review") || original == "review" {
+		text = legacyReviewDelivery(text)
+	} else if original == "review_provider" {
+		text = legacyReviewProviderDelivery(text)
+	}
+	return key, text
+}
+
+func legacyReviewProviderDelivery(text string) string {
+	switch text {
+	case "greenhouse":
+		return "greenhouse"
+	case "builtin":
+		return "pr"
+	default:
+		return text
+	}
+}
+
+func legacyDeliveryWriteKey(key string) string {
+	mapped, _ := mapLegacyDeliveryWrite(key, "")
+	return mapped
+}
+
+func legacyReviewDelivery(text string) string {
+	var value map[string]any
+	review := strings.Trim(text, "\"'")
+	if _, err := toml.Decode("value = "+text, &value); err == nil {
+		review, _ = value["value"].(string)
+	}
+	switch review {
+	case "none", "never":
+		return "pr"
+	case "quick", "local", "full-pipeline", "always", "on_risk":
+		if greenhouseAvailable() {
+			return "greenhouse"
+		}
+		return "pr"
+	default:
+		return text
+	}
+}
+
 func SetFile(path, key, text string, projectFile bool) (any, error) {
+	key, text = mapLegacyDeliveryWrite(key, text)
 	schemaKey := key
 	if projectFile {
 		schemaKey = CanonicalProjectKey(schemaKey)
@@ -59,13 +126,36 @@ func SetFile(path, key, text string, projectFile bool) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	updated, err = removeLegacyDeliveryAssignments(updated, key)
+	if err != nil {
+		return nil, err
+	}
 	if err := atomicfile.Write(path, []byte(updated), filePerm(path)); err != nil {
 		return nil, err
 	}
 	return value, nil
 }
 
+func removeLegacyDeliveryAssignments(contents, key string) (string, error) {
+	var legacyKeys []string
+	if strings.HasPrefix(key, "repositories.") && strings.HasSuffix(key, ".delivery") {
+		section := strings.TrimSuffix(key, ".delivery")
+		legacyKeys = []string{section + ".merge_mode", section + ".review", section + ".review_provider"}
+	} else if key == "defaults.delivery" {
+		legacyKeys = []string{"merge_mode", "review", "review_provider", "defaults.merge_mode", "defaults.review", "defaults.review_provider"}
+	}
+	for _, legacyKey := range legacyKeys {
+		updated, _, err := removeTOMLValue(contents, legacyKey)
+		if err != nil {
+			return "", err
+		}
+		contents = updated
+	}
+	return contents, nil
+}
+
 func UnsetFile(path, key string, projectFile bool) error {
+	key = legacyDeliveryWriteKey(key)
 	schemaKey := key
 	if projectFile {
 		schemaKey = CanonicalProjectKey(schemaKey)

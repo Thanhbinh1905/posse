@@ -27,10 +27,8 @@ func TestGreenhouseRepublishRetainsEarlierPREvidence(t *testing.T) {
 	}{
 		{filepath.Join(f.root, "bin", "gh"), forge, 0o700},
 		{filepath.Join(f.root, "quiet-agent"), "", 0o600},
-		{filepath.Join(f.home, "projects", "shop", "config.toml"), `review_provider = "greenhouse"
-[defaults]
-review = "full-pipeline"
-merge_mode = "pr"
+		{filepath.Join(f.home, "projects", "shop", "config.toml"), `[defaults]
+delivery = "greenhouse"
 require_current_target = true
 `, 0o600},
 	} {

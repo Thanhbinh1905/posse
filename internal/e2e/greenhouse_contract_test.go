@@ -109,11 +109,7 @@ func TestGreenhouseFullPipelineMergeOnlyTaskRecordsEmptyDiffVerdict(t *testing.T
 		t.Fatal(err)
 	}
 	projectDir := filepath.Join(f.home, "projects", project.Name)
-	if err := os.WriteFile(filepath.Join(projectDir, "config.toml"), []byte(`review_provider = "greenhouse"
-[defaults]
-review = "full-pipeline"
-merge_mode = "local"
-`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(projectDir, "config.toml"), []byte("[defaults]\ndelivery = \"greenhouse\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	c.change = f.start(t, "t1", "Merge-only Greenhouse Task", "merge-only-greenhouse")
@@ -192,7 +188,7 @@ func TestGreenhouseFullPipelinePrepublicationReviewRunsFromWatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	projectDir := filepath.Join(f.home, "projects", project.Name)
-	if err := os.WriteFile(filepath.Join(projectDir, "config.toml"), []byte("review_provider = \"greenhouse\"\n[defaults]\nreview = \"full-pipeline\"\nmerge_mode = \"local\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(projectDir, "config.toml"), []byte("[defaults]\ndelivery = \"greenhouse\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	c.change = f.start(t, "t1", "Greenhouse prepublication change", "greenhouse-prepubl")
@@ -236,12 +232,8 @@ func TestGreenhouseFullPipelinePrepublicationReviewRunsFromWatch(t *testing.T) {
 	if err != nil || reviews != 0 || handoffs != 1 {
 		t.Fatalf("Review Tasks = %d, publication handoffs = %d (want 1): %v", reviews, handoffs, err)
 	}
-	if output, err := c.posse(c.env, f.repo, "merge", "t1", "--execute", "--user-approved", "User approved the Greenhouse-reviewed change"); err != nil {
-		t.Fatalf("Lead merge: %v\n%s", err, output)
-	}
-	merged := f.task(t, "t1")
-	if merged.State != store.StateMerged || merged.MergedRef != head || merged.GatedSHA != head {
-		t.Fatalf("merged head is not the passing Greenhouse head %s: %#v", head, merged)
+	if output, err := c.posse(c.env, f.repo, "merge", "t1", "--execute", "--user-approved", "User approved the Greenhouse-reviewed change"); err == nil || !strings.Contains(output, "publish_required") {
+		t.Fatalf("Lead merged before Worker publication: %v\n%s", err, output)
 	}
 }
 
@@ -260,11 +252,7 @@ func TestGreenhouseWatchDoesNotReviewPublishedHeadAgain(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(f.root, "bin", "gh"), forge, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(f.home, "projects", "shop", "config.toml"), []byte(`review_provider = "greenhouse"
-[defaults]
-review = "full-pipeline"
-merge_mode = "pr"
-`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(f.home, "projects", "shop", "config.toml"), []byte("[defaults]\ndelivery = \"greenhouse\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	c.env = setEnv(c.env, "POSSE_TEST_REMOTE", remote)
@@ -436,7 +424,7 @@ func TestGreenhousePrepublicationReconcilesMultipleDoneTasks(t *testing.T) {
 		t.Fatal(err)
 	}
 	projectDir := filepath.Join(f.home, "projects", project.Name)
-	if err := os.WriteFile(filepath.Join(projectDir, "config.toml"), []byte("review_provider = \"greenhouse\"\n[defaults]\nreview = \"full-pipeline\"\nmerge_mode = \"local\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(projectDir, "config.toml"), []byte("[defaults]\ndelivery = \"greenhouse\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	c.change = f.start(t, "t1", "First Greenhouse prepublication change", "first-greenhouse-prepubl")
@@ -563,7 +551,7 @@ func TestGreenhousePrepublicationFindingsQueueReviewFix(t *testing.T) {
 		t.Fatal(err)
 	}
 	projectDir := filepath.Join(f.home, "projects", project.Name)
-	if err := os.WriteFile(filepath.Join(projectDir, "config.toml"), []byte("review_provider = \"greenhouse\"\n[defaults]\nreview = \"full-pipeline\"\nmerge_mode = \"local\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(projectDir, "config.toml"), []byte("[defaults]\ndelivery = \"greenhouse\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	c.change = f.start(t, "t1", "Greenhouse findings change", "greenhouse-findings")
@@ -913,10 +901,7 @@ func testGreenhouseRecoverInterruptedReview(t *testing.T, isolated, amended bool
 	if isolated {
 		c, _ = newIsolatedGreenhouseContract(t, c)
 	}
-	config := "review_provider = \"greenhouse\"\n[defaults]\nreview = \"full-pipeline\"\n"
-	if amended {
-		config += "merge_mode = \"pr\"\n"
-	}
+	config := "[defaults]\ndelivery = \"greenhouse\"\n"
 	if err := os.WriteFile(filepath.Join(f.home, "projects", "shop", "config.toml"), []byte(config), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -1101,11 +1086,15 @@ func (c *greenhouseContract) seedScopeAmendment(t *testing.T, oldHead, newHead s
 
 func newGreenhouseContract(t *testing.T, f *workerTabsFixture) *greenhouseContract {
 	t.Helper()
+	greenhousePath := filepath.Join(f.root, "bin", "greenhouse")
+	if err := os.Remove(greenhousePath); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
 	if binary := os.Getenv("POSSE_T1258_GREENHOUSE_BIN"); binary != "" {
 		if !filepath.IsAbs(binary) {
 			t.Fatalf("POSSE_T1258_GREENHOUSE_BIN must be absolute: %s", binary)
 		}
-		if err := os.Symlink(binary, filepath.Join(f.root, "bin", "greenhouse")); err != nil {
+		if err := os.Symlink(binary, greenhousePath); err != nil {
 			t.Fatalf("link real Greenhouse binary: %v", err)
 		}
 	} else {

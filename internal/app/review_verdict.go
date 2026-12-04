@@ -337,7 +337,7 @@ func requireSelectedReviewAt(ctx context.Context, db *store.DB, project store.Pr
 // forge merge. After it, mergeCommit names the merge, and full-pipeline
 // evidence is checked against the target tip that merge landed on.
 func requireSelectedReviewForMerge(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, task store.Task, commit, mergeCommit string) error {
-	if task.MergeMode == "greenhouse" {
+	if taskUsesGreenhouseDelivery(task) {
 		if err := requireGreenhouseDeliverySignal(ctx, db, task); err != nil {
 			return err
 		}

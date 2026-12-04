@@ -13,7 +13,7 @@ import (
 // merge_ready tells the Lead to merge, so it must not be raised while the
 // review gate of `posse merge` refuses the green head (#615).
 func TestChangesRequestedReviewRoundWithGreenChecksRaisesNoMergeReady(t *testing.T) {
-	f := reviewEvidenceFixture(t, "quick")
+	f := reviewEvidenceFixture(t)
 	runPosse(t, f.binary, f.repo, f.env, "config", "set", "review_loop.enabled", "true")
 	runPosse(t, f.binary, f.repo, f.env, "config", "set", "review_loop.auto_start", "false")
 	change := publishCandidate(t, f, "Reviewed PR change", "author", 17)
@@ -33,7 +33,7 @@ func TestChangesRequestedReviewRoundWithGreenChecksRaisesNoMergeReady(t *testing
 	signalReviewPolicyTask(t, f, review, "--report", report, "--findings", findings, "--verdict", "changes_requested")
 	head := strings.TrimSpace(gitTest(t, f.env, change.WorktreePath, "rev-parse", "HEAD"))
 	observePR(t, f, change, 17, "OPEN", "SUCCESS", head, "")
-	requireRefusal(t, f, "review_required", "merge", "t1")
+	requireRefusal(t, f, "review_findings_open", "merge", "t1")
 	var count int
 	if err := f.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM notices WHERE task_id=? AND kind='merge_ready'`, change.ID).Scan(&count); err != nil {
 		t.Fatal(err)

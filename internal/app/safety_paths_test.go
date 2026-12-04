@@ -18,7 +18,7 @@ func TestStartRejectsEachLooserContractBeforeCreatingTask(t *testing.T) {
 		frontmatter string
 		wantField   string
 	}{
-		{name: "Merge Mode", frontmatter: "merge_mode: local\n", wantField: "merge_mode"},
+		{name: "Merge Mode", frontmatter: "merge_mode: local\n", wantField: "delivery"},
 		{name: "Autonomy", frontmatter: "autonomy: { merge: auto }\n", wantField: "autonomy.merge"},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {

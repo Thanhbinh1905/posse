@@ -56,7 +56,7 @@ func TestReviewStartRequestsGreenhouseVerdict(t *testing.T) {
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte("review_provider = \"greenhouse\"\n[defaults]\nmerge_mode = \"local\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte("[defaults]\ndelivery = \"greenhouse\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	db, err = store.Open(f.home)
@@ -579,6 +579,7 @@ auto_start = true
 		t.Fatal(err)
 	}
 	defer db.Close()
+	freezeAutoStartReviewPlan(t, db, &change)
 	ctx := context.Background()
 	if err := db.Transition(ctx, change.ID, change.State, store.StateDone, "worker", "done"); err != nil {
 		t.Fatal(err)
@@ -665,6 +666,7 @@ auto_start = true
 		t.Fatal(err)
 	}
 	defer db.Close()
+	freezeAutoStartReviewPlan(t, db, &change)
 	ctx := context.Background()
 	if err := db.Transition(ctx, change.ID, change.State, store.StateDone, "worker", "done"); err != nil {
 		t.Fatal(err)
@@ -1146,6 +1148,35 @@ auto_start = true
 	}
 }
 
+func freezeAutoStartReviewPlan(t *testing.T, db *store.DB, change *store.Task) {
+	t.Helper()
+	plan, err := change.AdmittedPlan()
+	if err != nil || plan == nil {
+		t.Fatalf("load admitted plan: %v", err)
+	}
+	plan.Delivery = "local"
+	plan.Review, plan.ReviewProvider = "quick", "builtin"
+	for index := range plan.Preferences {
+		switch plan.Preferences[index].Name {
+		case "delivery":
+			plan.Preferences[index].Value = "local"
+		case "review":
+			plan.Preferences[index].Value = "quick"
+		}
+	}
+	encoded, err := plan.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(context.Background(), `UPDATE tasks SET plan_json=?,landing_mode='local' WHERE id=?`, encoded, change.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(context.Background(), `UPDATE task_plan_revisions SET plan_json=? WHERE task_id=? AND revision=?`, encoded, change.ID, plan.Revision); err != nil {
+		t.Fatal(err)
+	}
+	change.PlanJSON, change.MergeMode = encoded, "local"
+}
+
 func newAutoStartReviewFixture(t *testing.T, configText string) (startFixture, *store.DB, store.Task) {
 	t.Helper()
 	f := newStartFixture(t)
@@ -1165,6 +1196,7 @@ func newAutoStartReviewFixture(t *testing.T, configText string) (startFixture, *
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
+	freezeAutoStartReviewPlan(t, db, &change)
 	ctx := context.Background()
 	if err := db.Transition(ctx, change.ID, change.State, store.StateDone, "worker", "done"); err != nil {
 		t.Fatal(err)

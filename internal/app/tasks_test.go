@@ -50,6 +50,99 @@ func TestRelaunchPlanRevisionRequiresEffectiveChanges(t *testing.T) {
 	}
 }
 
+func TestWorkspaceBriefDeliveryRequiresGreenhouse(t *testing.T) {
+	cfg := config.Config{Defaults: config.Defaults{Delivery: "greenhouse", MergeMode: "greenhouse"}}
+	withoutOrigin := memberMergeMode(cfg, "worker", "")
+	if workspaceMemberUsesGreenhouse(withoutOrigin, dispatch.Brief{}) {
+		t.Fatal("member without an origin inherited the Project Greenhouse default instead of falling back to local")
+	}
+	if !workspaceMemberUsesGreenhouse(withoutOrigin, dispatch.Brief{Delivery: "greenhouse"}) {
+		t.Fatal("workspace Brief delivery = greenhouse did not require Greenhouse")
+	}
+	withOrigin := memberMergeMode(cfg, "worker", "github.com")
+	if workspaceMemberUsesGreenhouse(withOrigin, dispatch.Brief{Delivery: "pr"}) {
+		t.Fatal("workspace Brief delivery = pr inherited the Project Greenhouse default")
+	}
+	if !workspaceMemberUsesGreenhouse(withOrigin, dispatch.Brief{}) {
+		t.Fatal("member with an origin did not inherit the Project Greenhouse default")
+	}
+}
+
+func TestGreenhouseDeliveryUsesFrozenPipelineProtocol(t *testing.T) {
+	fixture := newStartFixture(t)
+	greenhouseBin := filepath.Join(fixture.home, ".local", "bin")
+	if err := os.MkdirAll(greenhouseBin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(greenhouseBin, "greenhouse"), []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	remote := filepath.Join(t.TempDir(), "origin.git")
+	if err := os.MkdirAll(remote, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	gitTest(t, remote, "init", "--bare")
+	gitTest(t, fixture.repo, "remote", "add", "origin", remote)
+	gitTest(t, fixture.repo, "push", "-u", "origin", "main")
+	t.Setenv("HOME", fixture.home)
+	t.Setenv("PATH", greenhouseBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if err := os.WriteFile(fixture.brief, []byte("---\ntype: change\ntitle: Greenhouse delivery\ndone_when: delivery remains Greenhouse\ndelivery: greenhouse\n---\nCreate a committed file.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, output := fixture.start(t); code != 0 {
+		t.Fatalf("start Greenhouse delivery: code=%d output=%s", code, output)
+	}
+	task, _ := fixture.onlyTask(t)
+	if task.MergeMode != "pr" {
+		t.Fatalf("forge delivery mode = %q, want PR", task.MergeMode)
+	}
+	plan, err := task.AdmittedPlan()
+	if err != nil || plan == nil || plan.Delivery != "pr" || !plan.GreenhouseDelivery || plan.ReviewProvider != "greenhouse" || plan.Review != "full-pipeline" {
+		t.Fatalf("frozen forge delivery and review policy = %#v, %v; want PR, Greenhouse delivery and full-pipeline", plan, err)
+	}
+	if !taskUsesGreenhouseDelivery(task) {
+		t.Fatal("admitted Greenhouse delivery was not recognized from its frozen plan")
+	}
+	briefData, err := os.ReadFile(fixture.brief)
+	if err != nil {
+		t.Fatal(err)
+	}
+	brief, err := dispatch.ParseBriefText(string(briefData))
+	if err != nil {
+		t.Fatal(err)
+	}
+	protocol := workerProtocol(fixture.home, fixture.project, task, brief, fixture.brief, filepath.Join(fixture.home, "scratch", fixture.project.Name, "t1"), "none")
+	for _, want := range []string{"Greenhouse delivery: after committing the change, start the pipeline", "posse signal done \"<summary>\" --greenhouse-run <run-id>"} {
+		if !strings.Contains(protocol, want) {
+			t.Errorf("Worker protocol omits frozen Greenhouse delivery instruction %q: %s", want, protocol)
+		}
+	}
+	if strings.Contains(protocol, "--head <current-commit-sha>") {
+		t.Fatalf("Greenhouse delivery protocol unexpectedly uses PR review handoff: %s", protocol)
+	}
+}
+
+func TestStartRefusesGreenhouseDeliveryWhenGreenhouseIsUnavailable(t *testing.T) {
+	fixture := newStartFixture(t)
+	if err := os.WriteFile(fixture.brief, []byte("---\ntype: change\ntitle: Greenhouse availability\ndone_when: delivery is gated\ndelivery: greenhouse\n---\nCreate a committed file.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", filepath.Join(fixture.home, "missing-home"))
+	t.Setenv("PATH", "/usr/bin:/bin")
+	code, output := fixture.start(t)
+	if code == 0 || !strings.Contains(output, "greenhouse_unavailable") || !strings.Contains(output, "go install github.com/Thanhbinh1905/greenhouse/cmd/greenhouse@latest") {
+		t.Fatalf("start without Greenhouse: code=%d output=%s", code, output)
+	}
+	db, err := store.Open(fixture.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if tasks, err := db.Tasks(context.Background(), fixture.project.ID, true); err != nil || len(tasks) != 0 {
+		t.Fatalf("unavailable Greenhouse created Tasks: %#v, %v", tasks, err)
+	}
+}
+
 func TestStartRejectsUnbornWorkspaceMemberBeforeAdmissionOnOldGit(t *testing.T) {
 	fixture := newStartFixture(t)
 	root := t.TempDir()
@@ -1296,13 +1389,18 @@ func TestStartRejectsTaskBoundBranchCollisionBeforeTaskCreation(t *testing.T) {
 
 func TestStartRejectsGreenhouseRepositoryHazardBeforeAllocatingResources(t *testing.T) {
 	f := newStartFixture(t)
+	greenhouseBin := filepath.Join(t.TempDir(), "greenhouse")
+	if err := os.WriteFile(greenhouseBin, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", filepath.Dir(greenhouseBin)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	if _, err := config.SetFile(config.ConfigPath(f.home, f.project.Name), "defaults.merge_mode", "greenhouse", true); err != nil {
 		t.Fatal(err)
 	}
 	gitTest(t, f.repo, "remote", "add", "origin", "https://github.com/acme/shop.git")
 	gitTest(t, f.repo, "config", "--local", "commit.gpgsign", "true")
 	code, output := f.start(t)
-	if code != 1 || !strings.Contains(output, "greenhouse_repository_unsupported") || !strings.Contains(output, "merge_mode = pr") {
+	if code != 1 || !strings.Contains(output, "greenhouse_repository_unsupported") || !strings.Contains(output, "delivery = pr") {
 		t.Fatalf("unsafe Greenhouse repository was not refused with the alternative: code=%d %s", code, output)
 	}
 	if len(f.fake.Calls) != 0 {
@@ -1320,7 +1418,7 @@ func TestStartRejectsGreenhouseRepositoryHazardBeforeAllocatingResources(t *test
 }
 
 func TestStartRejectsNoMistakesBriefBeforeAllocatingResources(t *testing.T) {
-	for field, replacement := range map[string]string{"merge_mode": "pr", "review": "full-pipeline"} {
+	for field := range map[string]struct{}{"merge_mode": {}, "review": {}} {
 		t.Run(field, func(t *testing.T) {
 			fixture := newStartFixture(t)
 			brief := "---\ntype: change\ntitle: Launch probe\ndone_when: the Worker acts\n" + field + ": no-mistakes\n---\nCreate a committed file.\n"
@@ -1328,7 +1426,11 @@ func TestStartRejectsNoMistakesBriefBeforeAllocatingResources(t *testing.T) {
 				t.Fatal(err)
 			}
 			code, output := fixture.start(t)
-			if code != 1 || !strings.Contains(output, field) || !strings.Contains(output, "no-mistakes was removed; use "+replacement) {
+			want := "delivery: no-mistakes was removed; use pr"
+			if field == "review" {
+				want = "review: no-mistakes was removed; use full-pipeline"
+			}
+			if code != 1 || !strings.Contains(output, want) {
 				t.Fatalf("start did not refuse the removed no-mistakes %s: code=%d output=%s", field, code, output)
 			}
 			if fixture.fake.CallCount("tab.create") != 0 || fixture.fake.CallCount("agent.start") != 0 {

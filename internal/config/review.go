@@ -64,6 +64,12 @@ func ValidateHistoricalReview(value string) error {
 }
 
 func (c Config) MemberReview(name string) string {
+	if delivery := c.Repositories[name].Delivery; delivery != "" {
+		if delivery == "greenhouse" {
+			return "full-pipeline"
+		}
+		return "none"
+	}
 	if review := c.Repositories[name].Review; review != "" {
 		return review
 	}
@@ -72,6 +78,12 @@ func (c Config) MemberReview(name string) string {
 
 func (c Config) EffectiveReviewProvider(member string) string {
 	if member != "" {
+		if delivery := c.Repositories[member].Delivery; delivery != "" {
+			if delivery == "greenhouse" {
+				return "greenhouse"
+			}
+			return "builtin"
+		}
 		if provider := c.Repositories[member].ReviewProvider; provider != "" {
 			return provider
 		}

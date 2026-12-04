@@ -13,6 +13,7 @@ import (
 
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/dispatch"
+	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
 	"github.com/thanhbinh1905/posse/internal/taskplan"
 )
@@ -69,7 +70,7 @@ func TestUnsupportedBriefsRefuseBeforePreparationOrResourceAllocation(t *testing
 
 func TestAdmittedTaskFreezesReviewProviderAcrossConfigChanges(t *testing.T) {
 	f := newStartFixture(t)
-	if _, err := config.SetFile(config.ConfigPath(f.home, f.project.Name), "review_provider", "greenhouse", true); err != nil {
+	if _, err := config.SetFile(config.ConfigPath(f.home, f.project.Name), "defaults.delivery", "greenhouse", true); err != nil {
 		t.Fatal(err)
 	}
 	if code, output := f.start(t); code != 0 {
@@ -80,7 +81,7 @@ func TestAdmittedTaskFreezesReviewProviderAcrossConfigChanges(t *testing.T) {
 	if err != nil || plan == nil || plan.ReviewProvider != "greenhouse" {
 		t.Fatalf("admitted provider = %#v, %v; want greenhouse", plan, err)
 	}
-	if _, err := config.SetFile(config.ConfigPath(f.home, f.project.Name), "review_provider", "builtin", true); err != nil {
+	if _, err := config.SetFile(config.ConfigPath(f.home, f.project.Name), "defaults.delivery", "pr", true); err != nil {
 		t.Fatal(err)
 	}
 	db, err := store.Open(f.home)
@@ -283,6 +284,69 @@ func TestStartFreezesAndDeliversSelectedInputWithoutDirtyingWorktree(t *testing.
 	}
 }
 
+func TestWorkspaceTaskPlanRejectsBriefPRAgainstGreenhouseMember(t *testing.T) {
+	f := newWorkspaceMergeFixture(t, localWorkspaceConfig, []string{"worker"}, []string{"worker"})
+	cfg := f.config()
+	cfg.Defaults.Delivery, cfg.Defaults.MergeMode = "greenhouse", "greenhouse"
+	briefData := []byte("---\ntype: change\ntitle: Greenhouse member\ndone_when: preserve review\nrepos: [worker]\ndelivery: pr\n---\n")
+	brief, err := dispatch.ParseBriefText(string(briefData))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.service.planTaskMembers(context.Background(), f.db, f.project, cfg, brief, nil); err == nil || !strings.Contains(err.Error(), "would lower member worker from greenhouse") {
+		t.Fatalf("workspace Brief lowered Greenhouse Member delivery: %v", err)
+	}
+}
+
+func TestWorkspaceTaskPlanHonorsScopedDeliveryDowngrade(t *testing.T) {
+	f := newWorkspaceMergeFixture(t, localWorkspaceConfig, []string{"worker"}, []string{"worker"})
+	cfg := f.config()
+	cfg.Defaults.Delivery, cfg.Defaults.MergeMode = "greenhouse", "greenhouse"
+	briefData := []byte("---\ntype: change\ntitle: Consented PR delivery\ndone_when: preserve selected delivery\nrepos: [worker]\ndelivery: pr\n---\n")
+	brief, err := dispatch.ParseBriefText(string(briefData))
+	if err != nil {
+		t.Fatal(err)
+	}
+	members, _, err := f.service.planTaskMembersWithChoice(context.Background(), f.db, f.project, cfg, brief, nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if members[0].EffectiveDelivery != "pr" {
+		t.Fatalf("effective delivery = %q, want the consented PR selection", members[0].EffectiveDelivery)
+	}
+	cfg.Kinds["test"] = config.Kind{}
+	resolution := dispatch.Resolution{Profile: "test", Resolved: config.Profile{Kind: "pi"}}
+	plan, err := resolveTaskPlan(context.Background(), f.home, f.project, cfg, store.Task{Type: "change", MergeMode: "pr"}, resolution, filepath.Join(f.home, "brief.md"), briefData, members, &taskplan.UserChoice{Quote: "User approved PR delivery", Actor: "lead", Source: "start --user-approved"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	member := plan.Execution.Members[0]
+	if member.Delivery != "pr" || member.Review == "full-pipeline" || member.ReviewProvider == "greenhouse" {
+		t.Fatalf("consented PR delivery retained Greenhouse gates: %#v", member)
+	}
+}
+
+func TestWorkspaceTaskPlanFreezesGreenhouseMemberGates(t *testing.T) {
+	f := newWorkspaceMergeFixture(t, localWorkspaceConfig, []string{"worker"}, []string{"worker"})
+	cfg := f.config()
+	cfg.Defaults.Delivery, cfg.Defaults.MergeMode = "greenhouse", "greenhouse"
+	briefData := []byte("---\ntype: change\ntitle: Greenhouse member\ndone_when: preserve review\nrepos: [worker]\n---\n")
+	brief, err := dispatch.ParseBriefText(string(briefData))
+	if err != nil {
+		t.Fatal(err)
+	}
+	members, _, err := f.service.planTaskMembers(context.Background(), f.db, f.project, cfg, brief, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Kinds["test"] = config.Kind{}
+	resolution := dispatch.Resolution{Profile: "test", Resolved: config.Profile{Kind: "pi"}}
+	plan, err := resolveTaskPlan(context.Background(), f.home, f.project, cfg, store.Task{Type: "change", MergeMode: "pr"}, resolution, filepath.Join(f.home, "brief.md"), briefData, members, nil)
+	if err != nil || plan.Execution.Members[0].Delivery != "pr" || plan.Execution.Members[0].Review != "full-pipeline" || plan.Execution.Members[0].ReviewProvider != "greenhouse" {
+		t.Fatalf("Greenhouse Member gates were not frozen: %#v, %v", plan.Execution.Members, err)
+	}
+}
+
 func TestWorkspaceAdmissionFreezesSelectedMemberInput(t *testing.T) {
 	f := newWorkspaceMergeFixture(t, localWorkspaceConfig, []string{"worker"}, []string{"worker"})
 	memberRoot := filepath.Join(f.workspace, "worker")
@@ -303,10 +367,14 @@ func TestWorkspaceAdmissionFreezesSelectedMemberInput(t *testing.T) {
 	}
 	cfg := f.config()
 	cfg.Kinds["test"] = config.Kind{}
+	cfg.Repositories = map[string]config.Repository{"worker": {Delivery: "greenhouse"}}
 	resolution := dispatch.Resolution{Profile: "test", Resolved: config.Profile{Kind: "pi"}}
 	plan, err := resolveTaskPlan(context.Background(), f.home, f.project, cfg, store.Task{Type: "change", MergeMode: "local"}, resolution, filepath.Join(f.home, "brief.md"), briefData, members, nil)
 	if err != nil {
 		t.Fatalf("workspace admission rejected selected Member input: %v", err)
+	}
+	if got := plan.Execution.Members[0].ReviewSource; got != "repositories.worker.delivery" {
+		t.Fatalf("Member ReviewSource = %q, want repositories.worker.delivery", got)
 	}
 	var selected *taskplan.Input
 	for i := range plan.Inputs {
@@ -553,6 +621,40 @@ func TestSkillSelectionIsFrozenIntoThePlan(t *testing.T) {
 	}
 	if got, want := skillInputNames(reconfigured.Inputs), []string{"posse", "posse-setup", "posse-down", "posse-update", "posse-better-each-day", "posse-deslop"}; !slices.Equal(got, want) {
 		t.Fatalf("plan without frozen skills selected %v, want %v", got, want)
+	}
+}
+
+func TestAddedMemberPlanUsesDeliveryOverrideAsReviewSource(t *testing.T) {
+	fixture := newWorkspaceMergeFixture(t, `[defaults]
+merge_mode = "local"
+review = "none"
+auto_teardown = "never"
+[repositories.e2e-tool]
+target_branch = "release"
+delivery = "local"
+`, []string{"worker"}, []string{"worker"})
+	gitTest(t, filepath.Join(fixture.workspace, "e2e-tool"), "branch", "release", "main")
+	admitRunningWorkspacePlan(t, fixture)
+	ctx := context.Background()
+	if err := fixture.db.UpdateTaskWorkspace(ctx, fixture.task.ID, "w1", "w1:p2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.db.UpdateTaskLaunch(ctx, fixture.task.ID, fixture.task.WorktreePath, "w1", "w1:p2", fixture.task.PaneLabel, "worker"); err != nil {
+		t.Fatal(err)
+	}
+	fake := fixture.service.Herdr.(*herdr.Fake)
+	fake.SnapshotValue.Panes = append(fake.SnapshotValue.Panes, herdr.Pane{PaneID: "w1:p2", WorkspaceID: "w1", Label: fixture.task.PaneLabel, Agent: "claude", AgentStatus: "idle"})
+	outcomeCLI(t, fixture.service, 0, "task", "add-member", "t1", "e2e-tool", "--base", "main", "--user-approved", "Add e2e-tool to this Task")
+	planTask, err := fixture.db.TaskByID(ctx, fixture.project.ID, fixture.task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := planTask.AdmittedPlan()
+	if err != nil || plan == nil || len(plan.Execution.Members) != 2 {
+		t.Fatalf("admitted plan was not revised with the Member: %#v, %v", plan, err)
+	}
+	if got := plan.Execution.Members[1].ReviewSource; got != "repositories.e2e-tool.delivery" {
+		t.Fatalf("Member ReviewSource = %q, want repositories.e2e-tool.delivery", got)
 	}
 }
 

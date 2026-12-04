@@ -227,7 +227,7 @@ func greenhouseRunIDForHead(ctx context.Context, db *store.DB, task store.Task, 
 }
 
 func validateTaskPullRequest(ctx context.Context, db *store.DB, project store.Project, task store.Task, forge repositoryForge, prURL, head string) error {
-	if task.MergeMode != "greenhouse" {
+	if !taskUsesGreenhouseDelivery(task) {
 		return validateWorkerPullRequest(ctx, project, task, forge, prURL, head)
 	}
 	runID, err := greenhouseRunIDForHead(ctx, db, task, prURL, head)

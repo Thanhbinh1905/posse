@@ -36,7 +36,7 @@ func rewriteVocabularyText(contents string, expected map[string]any) (string, er
 		nextOffset := fullEnd
 		if _, nameStart, nameEnd, ok := tableHeaderSpans(contents, offset, fullEnd); ok {
 			section = tomlKeyPath(contents[nameStart:nameEnd])
-			if target := ReplacementKey(strings.Join(section, ".")); target != "" {
+			if target := ReplacementKey(strings.Join(section, ".")); target != "" && !isLegacyDeliveryKey(strings.Join(section, ".")) {
 				targetParts := strings.Split(target, ".")
 				segment := changedPathSegment(section, targetParts)
 				if segment >= 0 && segment < len(section) {
@@ -58,7 +58,7 @@ func rewriteVocabularyText(contents string, expected map[string]any) (string, er
 				}
 				fullParts := append(append([]string(nil), section...), keyParts...)
 				fullPath := strings.Join(fullParts, ".")
-				if target := ReplacementKey(fullPath); target != "" {
+				if target := ReplacementKey(fullPath); target != "" && !isLegacyDeliveryKey(fullPath) {
 					targetParts := strings.Split(target, ".")
 					segment := changedPathSegment(fullParts, targetParts)
 					keySegment := segment - len(section)

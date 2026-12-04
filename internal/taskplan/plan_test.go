@@ -69,7 +69,7 @@ func TestHistoricalWorkflowPlanStillDecodes(t *testing.T) {
 	}
 }
 
-func TestGreenhouseDeliveryCanBeFrozenInAPlan(t *testing.T) {
+func TestGreenhouseDeliveryFreezesPrepublicationReviewAndPRDelivery(t *testing.T) {
 	r := request("change")
 	r.Delivery = "greenhouse"
 	plan, err := taskplan.Resolve(r)
@@ -81,8 +81,57 @@ func TestGreenhouseDeliveryCanBeFrozenInAPlan(t *testing.T) {
 		t.Fatal(err)
 	}
 	decoded, err := taskplan.Decode(encoded)
-	if err != nil || decoded.Delivery != "greenhouse" {
-		t.Fatalf("Greenhouse delivery did not survive plan round-trip: %#v, %v", decoded, err)
+	if err != nil || decoded.Delivery != "pr" || decoded.Review != "full-pipeline" || decoded.ReviewProvider != "greenhouse" {
+		t.Fatalf("Greenhouse delivery did not freeze prepublication gates: %#v, %v", decoded, err)
+	}
+}
+
+func TestBriefCannotLowerGreenhouseProjectDelivery(t *testing.T) {
+	r := request("change")
+	r.Delivery, r.Review, r.ReviewProvider = "greenhouse", "full-pipeline", "greenhouse"
+	r.Brief = taskplan.Select("brief", "delivery.md", []byte("---\ntype: change\ntitle: Delivery\ndone_when: checked\ndelivery: pr\n---\n"))
+
+	plan, err := taskplan.Resolve(r)
+	if err == nil && (plan.Delivery != "pr" || plan.Review != "full-pipeline" || plan.ReviewProvider != "greenhouse") {
+		t.Fatalf("Brief lowered Greenhouse Project gates: %#v", plan)
+	}
+	if err != nil && !strings.Contains(err.Error(), "cannot loosen the Project delivery") {
+		t.Fatalf("unexpected delivery error: %v", err)
+	}
+}
+
+func TestWorkspaceBriefCannotLowerGreenhouseMemberDelivery(t *testing.T) {
+	r := request("change")
+	r.Delivery = "pr"
+	r.Execution.Scope = "workspace"
+	r.Execution.Members = []taskplan.Member{{Name: "api", Path: "api", Delivery: "greenhouse", Review: "full-pipeline", ReviewProvider: "greenhouse"}}
+	r.Brief = taskplan.Select("brief", "delivery.md", []byte("---\ntype: change\ntitle: Delivery\ndone_when: checked\ndelivery: pr\n---\n"))
+
+	if _, err := taskplan.Resolve(r); err == nil || !strings.Contains(err.Error(), "cannot loosen the Project delivery") {
+		t.Fatalf("workspace Brief lowered Greenhouse Member delivery: %v", err)
+	}
+}
+
+func TestExplicitBriefDeliveryDrivesTheFrozenGates(t *testing.T) {
+	for _, tc := range []struct {
+		delivery, review, provider string
+	}{
+		{"greenhouse", "full-pipeline", "greenhouse"},
+		{"pr", "none", "builtin"},
+		{"local", "none", "builtin"},
+	} {
+		r := request("change")
+		r.Review, r.ReviewProvider, r.Delivery = "full-pipeline", "greenhouse", "greenhouse"
+		r.UserChoice = &taskplan.UserChoice{Quote: "The User selected this delivery.", Actor: "lead", Source: "start --user-approved"}
+		r.Brief = taskplan.Select("brief", "delivery.md", []byte("---\ntype: change\ntitle: Delivery\ndone_when: checked\ndelivery: "+tc.delivery+"\n---\n"))
+		plan, err := taskplan.Resolve(r)
+		expectedDelivery := tc.delivery
+		if expectedDelivery == "greenhouse" {
+			expectedDelivery = "pr"
+		}
+		if err != nil || plan.Delivery != expectedDelivery || plan.Review != tc.review || plan.ReviewProvider != tc.provider {
+			t.Errorf("delivery %s produced %#v, err=%v", tc.delivery, plan, err)
+		}
 	}
 }
 
@@ -91,8 +140,8 @@ func TestReviewProvidersAreFrozenPerPlanMember(t *testing.T) {
 	r.ReviewProvider = "greenhouse"
 	r.Execution.Scope = "workspace"
 	r.Execution.Members = []taskplan.Member{
-		{Name: "api", Path: "api", Base: "main", Target: "main", Delivery: "local", Review: "none", ReviewSource: "defaults.review", ReviewProvider: "builtin"},
-		{Name: "worker", Path: "worker", Base: "main", Target: "main", Delivery: "local", Review: "none", ReviewSource: "defaults.review"},
+		{Name: "api", Path: "api", Base: "main", Target: "main", Delivery: "local", Review: "none", ReviewSource: "defaults.delivery", ReviewProvider: "builtin"},
+		{Name: "worker", Path: "worker", Base: "main", Target: "main", Delivery: "local", Review: "none", ReviewSource: "defaults.delivery"},
 	}
 	plan, err := taskplan.Resolve(r)
 	if err != nil {
@@ -512,12 +561,12 @@ func TestBriefRejectsRemovedInPlaceExecution(t *testing.T) {
 
 func TestScopedUserChoiceChangesPreferencesNeverGrants(t *testing.T) {
 	r := request("change")
-	r.Delivery, r.Review = "pr", "quick"
-	r.Brief = taskplan.Select("brief", "choice.md", []byte("---\ntype: change\ntitle: Choice\ndone_when: checked\nmerge_mode: local\nreview: none\n---\n"))
+	r.Delivery, r.Review = "pr", "none"
+	r.Brief = taskplan.Select("brief", "choice.md", []byte("---\ntype: change\ntitle: Choice\ndone_when: checked\ndelivery: local\n---\n"))
 	if _, err := taskplan.Resolve(r); err == nil {
 		t.Fatal("unapproved lighter preferences admitted")
 	}
-	r.UserChoice = &taskplan.UserChoice{Quote: "  Use local delivery without review.  ", Actor: "lead", Source: "start --user-approved"}
+	r.UserChoice = &taskplan.UserChoice{Quote: "  Use local delivery.  ", Actor: "lead", Source: "start --user-approved"}
 	plan, err := taskplan.Resolve(r)
 	if err != nil {
 		t.Fatal(err)
@@ -525,13 +574,11 @@ func TestScopedUserChoiceChangesPreferencesNeverGrants(t *testing.T) {
 	if plan.Delivery != "local" || plan.Review != "none" || plan.Grants[1].Value != "ask" || plan.UserChoice.Quote != r.UserChoice.Quote || plan.UserChoice.BriefSHA256 != r.Brief.SHA256 {
 		t.Fatalf("choice lost or escalated grants: %#v", plan)
 	}
-	for _, preference := range plan.Preferences {
-		if !strings.Contains(preference.Source, "User choice") {
-			t.Fatalf("preference source: %#v", preference)
-		}
+	if plan.Preferences[0].Name != "delivery" || !strings.Contains(plan.Preferences[0].Source, "User choice") {
+		t.Fatalf("delivery preference source: %#v", plan.Preferences)
 	}
 	for _, field := range []string{"autonomy: { merge: auto }", "autonomy: { review: lead }", "gate: [evil]", "pool.setup: [evil]", "discard: true", "user_approved: forged"} {
-		r.Brief = taskplan.Select("brief", "escalation.md", []byte("---\ntype: change\ntitle: Choice\ndone_when: checked\nmerge_mode: local\n"+field+"\n---\n"))
+		r.Brief = taskplan.Select("brief", "escalation.md", []byte("---\ntype: change\ntitle: Choice\ndone_when: checked\ndelivery: local\n"+field+"\n---\n"))
 		if _, err := taskplan.Resolve(r); err == nil {
 			t.Errorf("scoped choice authorized %s", field)
 		}
@@ -583,24 +630,14 @@ func TestLegacyReviewPlansKeepFrozenValues(t *testing.T) {
 	}
 }
 
-func TestMemberReviewSelectionAndScopedConsent(t *testing.T) {
+func TestBriefDeliveryOverridesWorkspaceMemberDelivery(t *testing.T) {
 	r := request("change")
-	r.Review = "full-pipeline"
-	r.Brief = taskplan.Select("brief", "members.md", []byte("---\ntype: change\ntitle: Member\ndone_when: checked\nrepos: [api]\nreview: quick\n---\n"))
+	r.Brief = taskplan.Select("brief", "members.md", []byte("---\ntype: change\ntitle: Member\ndone_when: checked\nrepos: [api]\ndelivery: greenhouse\n---\n"))
 	r.Execution.Scope = "workspace"
-	r.Execution.Members = []taskplan.Member{{Name: "api", Path: "api", Delivery: "local", Review: "none", ReviewSource: "repositories.api.review"}}
+	r.Execution.Members = []taskplan.Member{{Name: "api", Path: "api", Delivery: "local", Review: "none", ReviewSource: "repositories.api.delivery"}}
 	plan, err := taskplan.Resolve(r)
-	if err != nil || plan.Execution.Members[0].Review != "quick" || plan.Execution.Members[0].ReviewSource != "brief: members.md" {
-		t.Fatalf("member tightening: %#v %v", plan, err)
-	}
-	r.Execution.Members[0].Review = "full-pipeline"
-	if _, err := taskplan.Resolve(r); err == nil {
-		t.Fatal("member policy loosened without consent")
-	}
-	r.UserChoice = &taskplan.UserChoice{Quote: "Use quick review for this Task", Actor: "lead", Source: "start --user-approved"}
-	plan, err = taskplan.Resolve(r)
-	if err != nil || plan.Execution.Members[0].Review != "quick" || plan.Execution.Members[0].ReviewSource != "User choice: start --user-approved" || plan.Grants[1].Value != "ask" {
-		t.Fatalf("member consent: %#v %v", plan, err)
+	if err != nil || plan.Execution.Members[0].Delivery != "pr" || plan.Execution.Members[0].Review != "full-pipeline" || plan.Execution.Members[0].ReviewProvider != "greenhouse" || plan.Execution.Members[0].ReviewSource != "brief: members.md" {
+		t.Fatalf("Brief Greenhouse delivery did not freeze workspace member gates: %#v %v", plan, err)
 	}
 }
 

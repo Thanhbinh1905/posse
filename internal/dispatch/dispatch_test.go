@@ -8,6 +8,19 @@ import (
 	"github.com/thanhbinh1905/posse/internal/config"
 )
 
+func TestBriefDeliveryMapsLegacyFields(t *testing.T) {
+	brief, err := ParseBriefText("---\ntype: change\ntitle: Ship\ndone_when: checks pass\ndelivery: greenhouse\n---\n")
+	if err != nil || brief.Delivery != "greenhouse" {
+		t.Fatalf("parse delivery Brief: %#v, %v", brief, err)
+	}
+	for field, want := range map[string]string{"merge_mode: pr": "pr", "merge_mode: local": "local", "review: none": "pr", "review: full-pipeline": "greenhouse"} {
+		brief, err := ParseBriefText("---\ntype: change\ntitle: Ship\ndone_when: checks pass\n" + field + "\n---\n")
+		if err != nil || brief.Delivery != want {
+			t.Errorf("legacy Brief field %q = %#v, %v; want delivery %q", field, brief, err, want)
+		}
+	}
+}
+
 func TestParseBriefTextAcceptsSelectedInputs(t *testing.T) {
 	brief, err := ParseBriefText("---\ntype: change\ntitle: Selected inputs\ndone_when: use frozen contract\ninputs: [spec/API.md=API contract, member:api/docs/contract.md=Member contract]\n---\nUse these files.\n")
 	if err != nil {
@@ -317,7 +330,7 @@ func TestBriefExplainsYAMLListFrontmatter(t *testing.T) {
 }
 
 func TestBriefParsesDoneWhenList(t *testing.T) {
-	brief, err := ParseBriefText("---\ntype: change\ntitle: List\ndone_when:\n  - tests pass\n  - \"Root cause at a_test.go:178 is identified\" # note\n  -   'lint is clean'\nmerge_mode: pr\n---\nbody\n")
+	brief, err := ParseBriefText("---\ntype: change\ntitle: List\ndone_when:\n  - tests pass\n  - \"Root cause at a_test.go:178 is identified\" # note\n  -   'lint is clean'\ndelivery: pr\n---\nbody\n")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -470,7 +483,7 @@ func TestBriefParsingAndTightening(t *testing.T) {
 type: change
 title: Fix login
 done_when: login test passes
-merge_mode: pr
+delivery: pr
 autonomy: { merge: ask }
 ---
 Do the work.
@@ -489,7 +502,7 @@ func TestBriefRejectsInvalidOrLooserContract(t *testing.T) {
 		"---\ntitle: missing type\ndone_when: x\n---\n",
 		"---\ntype: change\ntitle: x\ndone_when: x\nunknown: x\n---\n",
 		"---\ntype: review\ntitle: x\ndone_when: x\n---\n",
-		"---\ntype: change\ntitle: x\ndone_when: x\nmerge_mode: no-mistakes\n---\n",
+		"---\ntype: change\ntitle: x\ndone_when: x\ndelivery: no-mistakes\n---\n",
 	} {
 		if _, err := ParseBriefText(source); err == nil {
 			t.Fatalf("accepted invalid Brief:\n%s", source)
@@ -502,7 +515,7 @@ func TestBriefRejectsInvalidOrLooserContract(t *testing.T) {
 		autonomy    config.Autonomy
 		wantField   string
 	}{
-		{name: "Merge Mode", frontmatter: "merge_mode: local\n", mode: "pr", autonomy: config.Autonomy{Merge: "ask"}, wantField: "merge_mode"},
+		{name: "Delivery", frontmatter: "delivery: local\n", mode: "pr", autonomy: config.Autonomy{Merge: "ask"}, wantField: "delivery"},
 		{name: "Autonomy", frontmatter: "autonomy: { merge: auto }\n", mode: "pr", autonomy: config.Autonomy{Merge: "ask"}, wantField: "autonomy.merge"},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {

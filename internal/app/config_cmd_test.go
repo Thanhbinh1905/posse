@@ -41,6 +41,126 @@ func TestConfigRollbackPreservesOriginalMode(t *testing.T) {
 	}
 }
 
+func TestConfigSetRepairsNoMistakesLegacyDelivery(t *testing.T) {
+	root := t.TempDir()
+	repo := filepath.Join(root, "repo")
+	initRepo(t, repo)
+	home := filepath.Join(root, "posse")
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(home, "config.toml")
+	original := "[defaults]\nmerge_mode = 'local'\nreview = 'no-mistakes'\n"
+	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	service := testService(home, herdr.NewFake())
+	t.Chdir(repo)
+	code, output := runCLI(t, service, "config", "set", "defaults.delivery", "pr")
+	if code != 0 {
+		t.Fatalf("config set repair: code=%d output=%s", code, output)
+	}
+	cfg, err := config.Load(home, "")
+	if err != nil || cfg.Defaults.Delivery != "pr" {
+		t.Fatalf("repaired config delivery=%q err=%v", cfg.Defaults.Delivery, err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || strings.Contains(string(data), "merge_mode") || strings.Contains(string(data), "review =") {
+		t.Fatalf("config set retained legacy assignments: %q err=%v", data, err)
+	}
+}
+
+func TestConfigSetRequiresGreenhouseInstallation(t *testing.T) {
+	root := t.TempDir()
+	repo := filepath.Join(root, "repo")
+	initRepo(t, repo)
+	home := filepath.Join(root, "posse")
+	t.Setenv("HOME", filepath.Join(root, "missing-home"))
+	t.Setenv("PATH", t.TempDir())
+	service := testService(home, herdr.NewFake())
+	t.Chdir(repo)
+	code, output := runCLI(t, service, "config", "set", "defaults.delivery", "greenhouse")
+	if code == 0 || !strings.Contains(output, "greenhouse_unavailable") || !strings.Contains(output, "go install github.com/Thanhbinh1905/greenhouse/cmd/greenhouse@latest") {
+		t.Fatalf("config set without Greenhouse: code=%d output=%s", code, output)
+	}
+	if _, err := os.Stat(filepath.Join(home, "config.toml")); !os.IsNotExist(err) {
+		t.Fatalf("refused config set wrote the config file: %v", err)
+	}
+}
+
+func TestConfigSetLegacyGreenhouseProviderSelectsGreenhouseDelivery(t *testing.T) {
+	root := t.TempDir()
+	repo := filepath.Join(root, "repo")
+	initRepo(t, repo)
+	home := filepath.Join(root, "posse")
+	greenhouseBin := filepath.Join(home, ".local", "bin")
+	if err := os.MkdirAll(greenhouseBin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(greenhouseBin, "greenhouse"), []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	service := testService(home, herdr.NewFake())
+	t.Chdir(repo)
+	code, output := runCLI(t, service, "config", "set", "review_provider", "greenhouse")
+	if code != 0 {
+		t.Fatalf("legacy config set: code=%d output=%s", code, output)
+	}
+	cfg, err := config.Load(home, "")
+	if err != nil || cfg.Defaults.Delivery != "greenhouse" {
+		t.Fatalf("legacy review_provider selected delivery %q, err=%v", cfg.Defaults.Delivery, err)
+	}
+}
+
+func TestConfigSetRequiresGreenhouseInstallationForLegacyDeliveryKeys(t *testing.T) {
+	for _, tc := range []struct {
+		key     string
+		project bool
+	}{
+		{key: "defaults.merge_mode"},
+		{key: "repositories.api.merge_mode", project: true},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			root := t.TempDir()
+			repo := filepath.Join(root, "repo")
+			initRepo(t, repo)
+			home := filepath.Join(root, "posse")
+			if tc.project {
+				db, err := store.Open(home)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := db.CreateProject(context.Background(), "shop", repo, "main"); err != nil {
+					t.Fatal(err)
+				}
+				if err := db.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Setenv("HOME", filepath.Join(root, "missing-home"))
+			t.Setenv("PATH", t.TempDir())
+			service := testService(home, herdr.NewFake())
+			t.Chdir(repo)
+			args := []string{"config", "set", tc.key, "greenhouse"}
+			if tc.project {
+				args = append(args, "--project", "shop")
+			}
+			code, output := runCLI(t, service, args...)
+			if code == 0 || !strings.Contains(output, "greenhouse_unavailable") {
+				t.Fatalf("legacy config set without Greenhouse: code=%d output=%s", code, output)
+			}
+			projectName := ""
+			if tc.project {
+				projectName = "shop"
+			}
+			if _, err := os.Stat(config.ConfigPath(home, projectName)); !os.IsNotExist(err) {
+				t.Fatalf("refused legacy config set wrote the config file: %v", err)
+			}
+		})
+	}
+}
+
 func TestConfigSetWritesModelPrices(t *testing.T) {
 	root := t.TempDir()
 	repo := filepath.Join(root, "repo")
@@ -195,7 +315,7 @@ func TestConfigEditsCanRepairMultipleInvalidSettings(t *testing.T) {
 	}
 }
 
-func TestConfigProjectReviewShorthandCanBeRepairedByCLI(t *testing.T) {
+func TestConfigProjectLegacyReviewMigratesAndCanBeChangedByCLI(t *testing.T) {
 	for _, action := range []string{"set", "unset"} {
 		t.Run(action, func(t *testing.T) {
 			root := t.TempDir()
@@ -220,8 +340,8 @@ func TestConfigProjectReviewShorthandCanBeRepairedByCLI(t *testing.T) {
 			}
 			service := testService(home, herdr.NewFake())
 			t.Chdir(repo)
-			if code, output := runCLI(t, service, "config", "show", "--project", "shop"); code != 1 || !strings.Contains(output, "posse config set defaults.review none --project shop") {
-				t.Fatalf("invalid Project policy lacks an actionable repair: code=%d output=%s", code, output)
+			if code, output := runCLI(t, service, "config", "show", "--project", "shop"); code != 0 || !strings.Contains(output, "delivery") {
+				t.Fatalf("legacy Project policy did not migrate to delivery: code=%d output=%s", code, output)
 			}
 			args := []string{"config", action, "defaults.review", "--project", "shop"}
 			if action == "set" {
@@ -428,13 +548,15 @@ func TestConfigSetRefusesNoMistakesWithItsReplacement(t *testing.T) {
 	cli.Out, cli.ErrOut = output, errorsOut
 	t.Chdir(repo)
 	projectPath := config.ConfigPath(home, "shop")
-	for key, replacement := range map[string]string{"defaults.merge_mode": "pr", "repositories.api.merge_mode": "pr", "defaults.review": "full-pipeline", "repositories.api.review": "full-pipeline"} {
+	for key := range map[string]struct{}{"defaults.merge_mode": {}, "repositories.api.merge_mode": {}, "defaults.review": {}, "repositories.api.review": {}} {
 		output.Reset()
 		errorsOut.Reset()
 		code := cli.Run([]string{"config", "set", key, "no-mistakes", "--project", "shop"})
 		text := output.String() + errorsOut.String()
-		if code != 1 || !strings.Contains(text, "config_migration_required") || !strings.Contains(text, key+": no-mistakes was removed; use "+replacement) ||
-			!strings.Contains(text, "posse config set "+key+" "+replacement+" --project shop") {
+		target := strings.ReplaceAll(key, "merge_mode", "delivery")
+		target = strings.ReplaceAll(target, "review", "delivery")
+		if code != 1 || !strings.Contains(text, "config_migration_required") || !strings.Contains(text, target+": no-mistakes was removed; use pr") ||
+			!strings.Contains(text, "posse config set "+target+" pr --project shop") {
 			t.Fatalf("config set %s no-mistakes: code=%d output=%s", key, code, text)
 		}
 		if _, err := os.Stat(projectPath); !os.IsNotExist(err) {

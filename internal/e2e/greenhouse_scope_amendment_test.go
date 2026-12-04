@@ -23,10 +23,8 @@ func TestGreenhouseScopeAmendmentReusesPublishedPR(t *testing.T) {
 	gitTest(t, f.env, f.repo, "config", "url.file://"+remote+".insteadOf", origin)
 	for path, text := range map[string]string{
 		filepath.Join(f.root, "bin", "gh"): readTestFile(t, "testdata/t205_fake_forge.py"),
-		filepath.Join(f.home, "projects", "shop", "config.toml"): `review_provider = "greenhouse"
-[defaults]
-review = "full-pipeline"
-merge_mode = "pr"
+		filepath.Join(f.home, "projects", "shop", "config.toml"): `[defaults]
+delivery = "greenhouse"
 `,
 	} {
 		if err := os.WriteFile(path, []byte(text), 0o700); err != nil {

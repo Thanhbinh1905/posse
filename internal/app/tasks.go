@@ -309,14 +309,19 @@ func (s *Service) spawnTask(ctx *axi.Context, args []string, generated *generate
 	if adoption != nil && mode != "pr" {
 		return axi.Failure("adoption_refused", "adopt requires PR delivery", false)
 	}
-	if brief.Type == "change" && mode == "greenhouse" && !project.IsWorkspace() {
-		if err := requireGreenhouseRepositorySafe(project.Root); err != nil {
-			return axi.Failure("greenhouse_repository_unsupported", "repository is not safe for Greenhouse pipeline commits: "+err.Error(), false, "Use `merge_mode = pr` for this repository")
+	if brief.Type == "change" && mode == "greenhouse" {
+		if err := requireGreenhouseInstalled(); err != nil {
+			return axi.Failure("greenhouse_unavailable", err.Error(), false)
+		}
+		if !project.IsWorkspace() {
+			if err := requireGreenhouseRepositorySafe(project.Root); err != nil {
+				return axi.Failure("greenhouse_repository_unsupported", "Greenhouse cannot safely operate on Project "+project.Name+": "+err.Error(), false, "Use `delivery = pr` in the Brief or Project config")
+			}
 		}
 	}
 	if !project.IsWorkspace() && brief.Type == "change" && mode != "local" && originHost(ctx.Context, project.Root) == "" {
 		return axi.Failure("remote_missing", "Project "+project.Name+" has no origin remote to open a pull request against", false,
-			"Add one with `git remote add origin <url>` and push "+project.DefaultBranch+", or remove `merge_mode: pr` from the Brief to Merge locally")
+			"Add one with `git remote add origin <url>` and push "+project.DefaultBranch+", or select `delivery: local` in the Brief to Merge locally")
 	}
 	if len(brief.Followups) > 0 {
 		areas, err := reviewFollowupAreas(ctx.Context, db, project, brief.Followups)
@@ -399,6 +404,18 @@ func (s *Service) spawnTask(ctx *axi.Context, args []string, generated *generate
 	members, workspaceMode, err := s.planTaskMembersWithChoice(ctx.Context, db, project, cfg, brief, reviewedTask, choice != nil)
 	if err != nil {
 		return err
+	}
+	if project.IsWorkspace() && brief.Type == "change" {
+		for _, member := range members {
+			if workspaceMemberUsesGreenhouse(member.EffectiveDelivery, brief) {
+				if err := requireGreenhouseInstalled(); err != nil {
+					return axi.Failure("greenhouse_unavailable", err.Error(), false)
+				}
+				if err := requireGreenhouseRepositorySafe(member.repoTarget.Root); err != nil {
+					return axi.Failure("greenhouse_repository_unsupported", "Greenhouse cannot safely operate on repository "+member.Name+": "+err.Error(), false, "Use `delivery = pr` for this repository")
+				}
+			}
+		}
 	}
 	for _, member := range members {
 		if defaultBranchUnborn(ctx.Context, member.repoTarget) {
@@ -550,7 +567,7 @@ func (s *Service) spawnTask(ctx *axi.Context, args []string, generated *generate
 	}
 	task := store.Task{
 		Type: brief.Type, ReviewsTaskID: reviewsTaskID, Title: brief.Title, ShortName: name, State: store.StateSpawning, ReportKind: brief.ReportKind,
-		Profile: resolution.Profile, DispatchRule: resolution.Rule, MergeMode: mode,
+		Profile: resolution.Profile, DispatchRule: resolution.Rule, MergeMode: workspaceDeliveryMode(mode),
 		AutonomyReview: defaultValue(autonomy.Review, "ask"), AutonomyMerge: defaultValue(autonomy.Merge, "ask"),
 		Branch: branch, BaseRef: baseRef, TargetBranch: targetBranch, ReviewTargets: reviewTargets, Adoption: adoption,
 	}
@@ -1410,7 +1427,7 @@ func workerProtocol(home string, project store.Project, task store.Task, brief d
 	merge := task.MergeMode
 	cfg, _ := config.Load(home, project.Name)
 	greenhouseSingle := !project.IsWorkspace() && greenhouseFullPipelineTaskWithConfig(task, cfg, "")
-	greenhouseDelivery := merge == "greenhouse" && task.Type == "change" && !project.IsWorkspace()
+	greenhouseDelivery := task.Type == "change" && taskUsesGreenhouseDelivery(task) && !project.IsWorkspace()
 	greenhouseWorkspace := project.IsWorkspace() && workspaceGreenhouseFullPipelinePlan(task, cfg)
 	work := "Work only inside this Worker's Task worktree. Read anything, write nothing outside it. Commit changes on this branch. Never git push or open a PR."
 	if greenhouseDelivery {
@@ -1424,7 +1441,7 @@ func workerProtocol(home string, project store.Project, task store.Task, brief d
 			work = "Work only inside this Worker's Task Sandbox. Read anything, write nothing outside it. Commit inside changed member repositories. For each changed PR-mode member, prefer publication prose files via `--summary-file <path|->`, `--verify-file <path|->`, `--proof-file <path|->` and `--risk-file <path|->` (use `-` for stdin) to avoid shell interpretation of Markdown backticks and `$`; positional and inline forms remain supported. Run `posse publish --repo <member> \"<summary>\" [--verify \"<command> -> <result>\"] [--proof \"<markdown>\"] [--risk \"<markdown>\"]` to push only its Task branch and open or reuse its PR. Supply verification commands and results, screenshots/images for UI proof or test/log evidence otherwise, and risk plus rollback details. Never push directly, force-push, delete branches, change default branches, or merge."
 		}
 	}
-	if task.Type == "change" && merge == "pr" && !project.IsWorkspace() {
+	if task.Type == "change" && merge == "pr" && !greenhouseDelivery && !project.IsWorkspace() {
 		work += " When the User asks you to amend, squash or force-push this published Task branch, use `posse publish --rewrite --user-approved \"<User's words>\"` with the User's exact quote. Never rewrite published history without that quote or force-push outside this command."
 	}
 	if task.Type == "change" {
@@ -1789,7 +1806,7 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 		return axi.Failure("in_place_removed", "in-place execution was removed; legacy Tasks are readable and can be torn down", false)
 	}
 	greenhouseFullPipeline := greenhouseSelected && fullPipelineSelected(task, "")
-	greenhouseDelivery := task.Type == "change" && task.MergeMode == "greenhouse" && !project.IsWorkspace()
+	greenhouseDelivery := task.Type == "change" && taskUsesGreenhouseDelivery(task) && !project.IsWorkspace()
 	if parsed.Flags["greenhouse-run"] != "" && (verb != "done" || !greenhouseDelivery) {
 		return axi.Failure("signal_invalid", "--greenhouse-run is only valid on a Greenhouse delivery done Signal", false)
 	}

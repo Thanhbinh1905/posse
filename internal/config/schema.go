@@ -58,16 +58,18 @@ var keySpecs = []KeySpec{
 	{Key: "defaults.auto_teardown", Type: TypeString, Allowed: []string{"finished", "merged", "never"}, Default: "finished", Meaning: "Whether completed Tasks are automatically Teardown after merging or Notice acknowledgement."},
 	{Key: "defaults.recovery_attempts", Type: TypeInteger, Default: 3, Meaning: "Maximum relaunch attempts per Worker during one `posse up --all` restore episode; exhaustion requires explicit relaunch."},
 	{Key: "defaults.recovery_backoff", Type: TypeDuration, Default: "5s", Meaning: "Initial delay between failed Worker relaunches during a restore; doubles up to one minute."},
-	{Key: "defaults.merge_mode", Type: TypeString, Allowed: []string{"greenhouse", "pr", "local"}, Default: "greenhouse", Meaning: "How Change Task changes are Delivered."},
+	{Key: "defaults.delivery", Type: TypeString, Allowed: []string{"greenhouse", "pr", "local"}, Default: "pr", Meaning: "How Change Task changes are Delivered."},
+	{Key: "defaults.merge_mode", Type: TypeString, Allowed: []string{"greenhouse", "pr", "local"}, Meaning: "Legacy delivery key; configuration load migrates it to defaults.delivery."},
+	{Key: "defaults.review", Type: TypeString, Allowed: []string{"none", "quick", "full-pipeline", "local", "always", "on_risk", "never"}, UserOnly: true, Meaning: "Legacy review key; configuration load migrates it to defaults.delivery."},
+	{Key: "review_provider", Type: TypeString, Allowed: []string{"builtin", "greenhouse"}, UserOnly: true, Meaning: "Legacy review provider key; configuration load migrates it to defaults.delivery."},
+	{Key: "repositories.<member>.merge_mode", Type: TypeString, Allowed: []string{"greenhouse", "pr", "local"}, Meaning: "Legacy delivery key; configuration load migrates it to repositories.<member>.delivery."},
+	{Key: "repositories.<member>.review", Type: TypeString, Allowed: []string{"none", "quick", "full-pipeline", "local", "always", "on_risk", "never"}, UserOnly: true, Meaning: "Legacy review key; configuration load migrates it to repositories.<member>.delivery."},
+	{Key: "repositories.<member>.review_provider", Type: TypeString, Allowed: []string{"builtin", "greenhouse"}, UserOnly: true, Meaning: "Legacy review provider key; configuration load migrates it to repositories.<member>.delivery."},
 	{Key: "defaults.target_branch", Type: TypeString, Default: "", Meaning: "Default PR/MR target branch for Change Tasks; empty uses each repository's default branch."},
 	{Key: repositoryForgeKey, Type: TypeString, Allowed: []string{"auto", "github", "gitlab"}, Default: "auto", Meaning: "Override forge detection for a workspace Member or a single-repository Project (use its Project name)."},
 	{Key: "defaults.merge_method", Type: TypeString, Allowed: []string{"squash", "merge", "rebase"}, Default: "squash", Meaning: "Merge method used for pull requests."},
 	{Key: "defaults.require_current_target", Type: TypeBoolean, Default: false, Meaning: "Require a PR/MR head to contain the current target tip before final CI evidence and Merge, asking behind Workers to merge the target through a per-target merge queue (ADR 0019, ADR 0031); when false, a green, mergeable PR merges while behind and only conflicts ask the Worker to merge the target.", UserOnly: true},
 	{Key: "defaults.pr_poll", Type: TypeDuration, Default: "2m", Meaning: "Minimum interval between pull request and Project checkout polls."},
-	{Key: "review_provider", Type: TypeString, Allowed: []string{"builtin", "greenhouse"}, Default: "builtin", Meaning: "Review provider selected for newly admitted Tasks; admitted Tasks keep their frozen provider. Set to builtin to roll back.", UserOnly: true},
-	{Key: "repositories.<member>.review_provider", Type: TypeString, Allowed: []string{"builtin", "greenhouse"}, Meaning: "Override the review_provider for this workspace Member; admitted Tasks keep their frozen provider. Set to builtin to roll back.", UserOnly: true},
-	{Key: "defaults.review", Type: TypeString, Allowed: []string{"none", "quick", "full-pipeline"}, Default: "none", Meaning: "Review evidence required to Merge a Change Task. full-pipeline validates a private candidate through review, test, docs and lint before every publication.", UserOnly: true},
-	{Key: "repositories.<member>.review", Type: TypeString, Allowed: []string{"none", "quick", "full-pipeline"}, Meaning: "Override defaults.review for this workspace Member.", UserOnly: true},
 	{Key: "defaults.delete_branch_on_merge", Type: TypeBoolean, Default: true, Meaning: "Delete a merged Task branch locally and, for PR/MR delivery, on origin at the exact merged head; false keeps both. Frozen at admission."},
 	{Key: "repositories.<member>.delete_branch_on_merge", Type: TypeBoolean, Meaning: "Override defaults.delete_branch_on_merge for this workspace Member."},
 	{Key: "review_loop.enabled", Type: TypeBoolean, Default: true, Meaning: "Enable built-in Review Rounds for Change Tasks.", UserOnly: true},
@@ -84,7 +86,7 @@ var keySpecs = []KeySpec{
 	{Key: "full_pipeline.run_workflows", Type: TypeBoolean, Default: false, Meaning: "Explicitly allow locally executing repository CI workflow shell steps in the private full-pipeline candidate; unsupported jobs remain visible and cannot be inferred from repository files.", UserOnly: true},
 	{Key: "pipeline.candidate_files", Type: TypeStringArray, Default: []string{}, Meaning: "Repository-relative gitignored paths copied from the Task Sandbox into each private candidate checkout before validation."},
 	{Key: "repositories.<repo>.candidate_files", Type: TypeStringArray, Meaning: "Repository-relative gitignored paths copied from this workspace Member's Task Sandbox into its private candidate checkout before validation."},
-	{Key: "repositories.<repo>.merge_mode", Type: TypeString, Allowed: []string{"greenhouse", "pr", "local"}, Meaning: "How this member repository of a workspace Project is Delivered; defaults to local without an origin, else the Project merge_mode."},
+	{Key: "repositories.<repo>.delivery", Type: TypeString, Allowed: []string{"greenhouse", "pr", "local"}, Meaning: "How this member repository of a workspace Project is Delivered; defaults to local without an origin, else the Project delivery."},
 	{Key: "repositories.<repo>.target_branch", Type: TypeString, Default: "", Meaning: "Default PR/MR target branch for this workspace Member; overrides defaults.target_branch and the Member's default branch."},
 	{Key: "pool.clean", Type: TypeString, Allowed: []string{"warm", "pristine"}, Default: "warm", Meaning: "Whether released Sandboxes keep ignored files."},
 	{Key: "pool.setup", Type: TypeStringArray, Default: []string{}, Meaning: "Commands run in a Sandbox after it is acquired.", UserOnly: true},
@@ -269,14 +271,14 @@ func ValidateSetting(key string, value any, projectFile bool) error {
 		if strings.HasSuffix(key, "auto_teardown") && text == "landed" {
 			return fmt.Errorf("%s: landed was removed; use merged", key)
 		}
-		if key == "defaults.review" || strings.HasPrefix(key, "repositories.") && strings.HasSuffix(key, ".review") {
-			if err := ValidateReview(text); err != nil {
+		if key == "defaults.delivery" || key == "defaults.merge_mode" || strings.HasPrefix(key, "repositories.") && (strings.HasSuffix(key, ".delivery") || strings.HasSuffix(key, ".merge_mode")) {
+			if err := ValidateMergeMode(text); err != nil {
 				return err
 			}
 		}
-		if key == "defaults.merge_mode" || strings.HasPrefix(key, "repositories.") && strings.HasSuffix(key, ".merge_mode") {
-			if err := ValidateMergeMode(text); err != nil {
-				return err
+		if key == "review_provider" || strings.HasPrefix(key, "repositories.") && strings.HasSuffix(key, ".review_provider") {
+			if !oneOf(text, "builtin", "greenhouse") {
+				return fmt.Errorf("%s must be builtin or greenhouse", key)
 			}
 		}
 		if len(spec.Allowed) > 0 && !oneOf(text, spec.Allowed...) {
@@ -501,7 +503,7 @@ func schemaKeyMatches(pattern, key string) bool {
 
 func canonicalSchemaKey(key string) string {
 	switch key {
-	case "max_workers", "stall_after", "idle_after", "auto_teardown", "merge_mode", "merge_method", "forge", "pr_poll", "review":
+	case "max_workers", "stall_after", "idle_after", "auto_teardown", "delivery", "merge_mode", "merge_method", "forge", "pr_poll", "review":
 		return "defaults." + key
 	}
 	return key
@@ -524,7 +526,7 @@ func knownContainer(prefix string) bool {
 
 func isProjectScalarAlias(key string) bool {
 	switch key {
-	case "merge_mode", "max_workers", "stall_after", "idle_after", "auto_teardown", "merge_method", "forge", "pr_poll", "review":
+	case "delivery", "merge_mode", "max_workers", "stall_after", "idle_after", "auto_teardown", "merge_method", "forge", "pr_poll", "review":
 		return true
 	default:
 		return false

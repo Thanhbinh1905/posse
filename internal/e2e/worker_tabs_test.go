@@ -758,6 +758,7 @@ func newWorkerTabsFixtureWithOptions(t *testing.T, options workerTabsOptions) *w
 			t.Fatal(err)
 		}
 	}
+	installGreenhouseAvailabilityStub(t, binDir)
 	env := isolatedE2EEnv(t, root)
 	if options.greenhouseHome {
 		env = setEnv(env, "GREENHOUSE_HOME", filepath.Join(root, "greenhouse"))
@@ -953,11 +954,11 @@ esac
 	if err := os.WriteFile(filepath.Join(binDir, "claude"), []byte(agent), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	mergeMode := "merge_mode = \"local\"\n"
+	delivery := "delivery = \"local\"\n"
 	if options.emptyFolder {
-		mergeMode = ""
+		delivery = ""
 	}
-	config := "[lead]\nkind = \"claude\"\n\n[defaults]\n" + mergeMode + "auto_teardown = \"never\"\nmax_workers = 4\n\n[profiles.deep]\nkind = \"claude\"\n\n[dispatch.default]\nuse = \"deep\"\n"
+	config := "[lead]\nkind = \"claude\"\n\n[defaults]\n" + delivery + "auto_teardown = \"never\"\nmax_workers = 4\n\n[profiles.deep]\nkind = \"claude\"\n\n[dispatch.default]\nuse = \"deep\"\n"
 	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(config), 0o600); err != nil {
 		t.Fatal(err)
 	}

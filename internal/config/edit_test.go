@@ -4,8 +4,50 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
+
+func TestSetDeliveryRepairRemovesLegacyAssignments(t *testing.T) {
+	for _, tc := range []struct {
+		name, legacyKey, original, want string
+	}{
+		{name: "root review", legacyKey: "defaults.delivery", original: "review = 'no-mistakes'\n", want: "defaults"},
+		{name: "defaults merge mode and review", legacyKey: "defaults.delivery", original: "[defaults]\nmerge_mode = 'local'\nreview = 'no-mistakes'\n", want: "defaults"},
+		{name: "repository merge mode and review", legacyKey: "repositories.api.delivery", original: "[repositories.api]\nmerge_mode = 'local'\nreview = 'no-mistakes'\n", want: "repository"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			path := ConfigPath(home, "shop")
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(tc.original), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Load(home, "shop"); err == nil || !strings.Contains(err.Error(), "no-mistakes was removed") {
+				t.Fatalf("legacy config did not require repair: %v", err)
+			}
+			if _, err := SetFile(path, tc.legacyKey, "pr", true); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := Load(home, "shop")
+			if err != nil {
+				t.Fatalf("repaired config did not load: %v", err)
+			}
+			if tc.want == "defaults" && cfg.Defaults.Delivery != "pr" || tc.want == "repository" && cfg.Repositories["api"].Delivery != "pr" {
+				t.Fatalf("repaired config has wrong delivery: defaults=%q api=%q", cfg.Defaults.Delivery, cfg.Repositories["api"].Delivery)
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(data), "merge_mode") || strings.Contains(string(data), "review =") {
+				t.Fatalf("repair retained legacy assignments: %s", data)
+			}
+		})
+	}
+}
 
 func TestSetFilePreservesUntouchedBytes(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")

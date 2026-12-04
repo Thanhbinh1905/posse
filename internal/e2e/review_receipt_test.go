@@ -17,12 +17,12 @@ import (
 
 // reviewEvidenceFixture drives Change Tasks by hand on PR delivery: the fake
 // agents stay idle, so each test commits, publishes and signals explicitly.
-func reviewEvidenceFixture(t *testing.T, review string) *prLifecycleFixture {
+func reviewEvidenceFixture(t *testing.T, _ ...string) *prLifecycleFixture {
 	t.Helper()
 	f := reviewIdentityFixture(t)
-	runPosse(t, f.binary, f.repo, f.env, "config", "set", "defaults.merge_mode", "pr")
-	runPosse(t, f.binary, f.repo, f.env, "config", "set", "defaults.review", review)
-	runPosse(t, f.binary, f.repo, f.env, "config", "set", "review_loop.auto_start", "false")
+	setFixtureDelivery(t, f.binary, f.repo, f.env, "pr", "shop")
+	runPosse(t, f.binary, f.repo, f.env, "config", "set", "review_loop.enabled", "true", "--project", "shop")
+	runPosse(t, f.binary, f.repo, f.env, "config", "set", "review_loop.auto_start", "false", "--project", "shop")
 	runPosse(t, f.binary, f.repo, f.env, "config", "set", "autonomy.yolo", "true", "--project", "shop")
 	return f
 }
@@ -97,79 +97,45 @@ func requireRefusal(t *testing.T, f *prLifecycleFixture, code string, args ...st
 	}
 }
 
-func passReview(t *testing.T, f *prLifecycleFixture, change store.Task, title string) {
-	t.Helper()
-	if code, out := startReviewIdentityTask(t, f, title, "reviewer", taskIDOf(change)); code != 0 {
-		t.Fatalf("review: %d %s", code, out)
-	}
-	tasks, err := f.db.Tasks(context.Background(), f.project.ID, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	review := tasks[len(tasks)-1]
-	report := filepath.Join(f.home, "scratch", "shop", taskIDOf(review), "report.md")
-	if err := os.WriteFile(report, []byte("No findings.\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	signalReviewPolicyTask(t, f, review, "--report", report, "--verdict", "pass")
-}
-
-func TestPRMergeBindsHeadObservationAndLocalVerdict(t *testing.T) {
-	f := reviewEvidenceFixture(t, "quick")
+func TestPRMergeBindsHeadObservationAndChecks(t *testing.T) {
+	f := reviewEvidenceFixture(t)
 	change := publishCandidate(t, f, "PR lifecycle change", "author", 17)
-	requireRefusal(t, f, "review_required", "merge", "t1")
-	passReview(t, f, change, "First review")
 	if code, out := runReviewIdentityCLI(t, f, "merge", "t1"); code != 0 || !strings.Contains(out, "merging") {
-		t.Fatalf("reviewed PR did not open Merge: %d %s", code, out)
+		t.Fatalf("PR delivery did not open Merge: %d %s", code, out)
 	}
-	reviewed := f.mustTask(t, "t1").GatedSHA
-	observePR(t, f, change, 17, "OPEN", "SUCCESS", reviewed, "")
+	firstHead := f.mustTask(t, "t1").GatedSHA
+	observePR(t, f, change, 17, "OPEN", "SUCCESS", firstHead, "")
 
-	// The Worker pushes an unreviewed commit; CI turns green for the new head.
-	commitFile(t, f, change, "follow-up.txt", "unreviewed follow-up")
+	commitFile(t, f, change, "follow-up.txt", "follow-up")
 	gitTest(t, f.env, change.WorktreePath, "push", "origin", change.Branch)
 	moved := strings.TrimSpace(gitTest(t, f.env, change.WorktreePath, "rev-parse", "HEAD"))
 	observePR(t, f, change, 17, "OPEN", "SUCCESS", moved, "")
 	requireRefusal(t, f, "branch_moved", "merge", "t1", "--execute")
-	// Re-gating the new head finds the pass bound to the older head only.
-	requireRefusal(t, f, "review_required", "merge", "t1")
-	if got := f.mustTask(t, "t1"); got.State != store.StateDone {
-		t.Fatalf("stale evidence advanced the Task: %s", got.State)
-	}
-
-	passReview(t, f, f.mustTask(t, "t1"), "Second review")
-	if code, out := runReviewIdentityCLI(t, f, "merge", "t1"); code != 0 {
-		t.Fatalf("current pass refused: %d %s", code, out)
+	if code, out := runReviewIdentityCLI(t, f, "merge", "t1"); code != 0 || !strings.Contains(out, "merging") {
+		t.Fatalf("current PR head could not be re-gated: %d %s", code, out)
 	}
 	if got := f.mustTask(t, "t1").GatedSHA; got != moved {
-		t.Fatalf("gated %s, want %s", got, moved)
+		t.Fatalf("gated %s, want current PR head %s", got, moved)
 	}
-	// A green observation of the older head never qualifies the new head.
-	observePR(t, f, change, 17, "OPEN", "SUCCESS", reviewed, "")
-	requireRefusal(t, f, "checks_not_green", "merge", "t1", "--execute")
 	observePR(t, f, change, 17, "OPEN", "SUCCESS", moved, "")
 	if code, out := runReviewIdentityCLI(t, f, "merge", "t1", "--execute"); code != 0 {
-		t.Fatalf("aligned head, observation and verdict refused: %d %s", code, out)
+		t.Fatalf("current green PR head refused: %d %s", code, out)
 	}
 	calls, err := os.ReadFile(f.ghLog)
 	if err != nil || strings.Count(string(calls), "pr merge") != 1 || !strings.Contains(string(calls), "--match-head-commit "+moved) {
-		t.Fatalf("merge was not pinned to the reviewed head: %v\n%s", err, calls)
+		t.Fatalf("Merge was not pinned to current PR head: %v\n%s", err, calls)
 	}
-	merge := f.mergeOnLocalOrigin(t, f.mustTask(t, "t1"), "t1")
-	observePR(t, f, change, 17, "MERGED", "SUCCESS", moved, merge)
-	waitMerged(t, f, "t1", merge)
-	requireNoNotice(t, f, "t1", "review_policy_violation")
 }
 
-func TestExternalMergeWithoutEvidenceIsPolicyViolation(t *testing.T) {
-	f := reviewEvidenceFixture(t, "quick")
+func TestExternalPRMergeIsObservedWithoutPosseMerge(t *testing.T) {
+	f := reviewEvidenceFixture(t)
 	change := publishCandidate(t, f, "External merge change", "author", 17)
 	stopBackgroundWatch(t, f)
 	merge := f.mergeOnLocalOrigin(t, change, "t1")
 	observePR(t, f, change, 17, "MERGED", "SUCCESS", strings.TrimSpace(gitTest(t, f.env, change.WorktreePath, "rev-parse", "HEAD")), merge)
 	waitMerged(t, f, "t1", merge)
 	f.requireNotice(t, "t1", "pr_merged")
-	f.requireNotice(t, "t1", "review_policy_violation")
+	requireNoNotice(t, f, "t1", "review_policy_violation")
 	verdicts, err := f.db.ReviewVerdictsFor(context.Background(), change.ID)
 	if err != nil || len(verdicts) != 0 {
 		t.Fatalf("external merge fabricated a verdict: %#v %v", verdicts, err)
