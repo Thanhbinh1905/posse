@@ -178,6 +178,18 @@ func inheritedParallelReviewLock(fd int, path string) (*os.File, error) {
 	return file, nil
 }
 
+func parallelReviewOwnerProcessAlive(pid int) bool {
+	if pid < 2 {
+		return false
+	}
+	process, err := os.FindProcess(pid)
+	if err != nil {
+		return false
+	}
+	err = process.Signal(syscall.Signal(0))
+	return err == nil || errors.Is(err, os.ErrPermission)
+}
+
 func parallelReviewInFlight(path string) (bool, error) {
 	file, busy, err := acquireParallelReviewLock(path)
 	if err != nil || busy {

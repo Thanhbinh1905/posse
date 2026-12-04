@@ -2407,6 +2407,36 @@ func TestWorkspaceGreenhouseMovedPendingHeadRaisesNotice(t *testing.T) {
 	t.Fatalf("moved pending head Notice has no working next step: %+v", notices)
 }
 
+func TestDeadParallelReviewOwnerRaisesFailureNotice(t *testing.T) {
+	f := newPRMergeFixture(t, "local", store.StateDone)
+	ctx := context.Background()
+	roundDir := filepath.Join(f.home, "projects", f.project.Name, "tasks", "t1", "greenhouse")
+	ownerPath := parallelReviewOwnerPath(roundDir, f.project.Name)
+	if err := writeParallelReviewOwner(ownerPath, parallelReviewOwner{PID: 2147483647, Head: f.headSHA, RequestedAt: time.Now().UnixMilli()}); err != nil {
+		t.Fatal(err)
+	}
+	previous := selfExecCommand
+	selfExecCommand = func(...string) (*exec.Cmd, error) { return exec.Command("true"), nil }
+	t.Cleanup(func() { selfExecCommand = previous })
+	started := false
+	if err := f.service.startParallelGreenhouseReviewsTracked(ctx, f.db, f.home, f.project, f.task, []store.ReviewTarget{{Repository: f.project.Name, Commit: f.headSHA}}, &started, true); err != nil {
+		t.Fatal(err)
+	}
+	notices, err := f.db.Notices(ctx, f.project.ID, false)
+	if err != nil || countNoticeKind(notices, "greenhouse_review_failed") != 1 {
+		t.Fatalf("dead owner failure Notices = %+v, %v; want one failure Notice", notices, err)
+	}
+}
+
+func TestParallelReviewOwnerProcessAlive(t *testing.T) {
+	if !parallelReviewOwnerProcessAlive(os.Getpid()) {
+		t.Fatal("current process was reported dead")
+	}
+	if parallelReviewOwnerProcessAlive(2147483647) {
+		t.Fatal("nonexistent process was reported alive")
+	}
+}
+
 func TestAbandonedParallelReviewKeepsItsHeadUntilAdapterResume(t *testing.T) {
 	dir := t.TempDir()
 	ownerPath := filepath.Join(dir, "shop.parallel-owner.json")

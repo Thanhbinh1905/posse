@@ -84,6 +84,44 @@ func TestGreenhouseNonBlockingFixNeedsFinalFixApproval(t *testing.T) {
 	}
 }
 
+func TestInconclusiveGreenhouseVerdictRaisesReviewCapDecision(t *testing.T) {
+	f := newPRMergeFixture(t, "pr", store.StateDone)
+	freezeCILoopWithReview(t, f, 0, 0, "quick")
+	plan, err := f.task.AdmittedPlan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan.ReviewProvider = store.GreenhouseReviewProvider
+	encoded, err := plan.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.ExecContext(context.Background(), `UPDATE tasks SET plan_json=? WHERE id=?`, encoded, f.task.ID); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		verdict := store.Verdict{TaskID: f.task.ID, Repository: f.project.Name, Provider: store.GreenhouseReviewProvider, Protocol: "2", Grant: fmt.Sprintf("shop/t1/prior-%d", i), Head: f.headSHA, Target: f.headSHA, ReviewBase: f.headSHA, Outcome: "clean", Mode: "gate"}
+		if _, err := f.db.RecordGreenhouseVerdict(context.Background(), verdict, func(context.Context) (string, error) { return f.headSHA, nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	task, err := f.db.TaskByID(context.Background(), f.project.ID, f.task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verdict := store.Verdict{TaskID: task.ID, Repository: f.project.Name, Provider: store.GreenhouseReviewProvider, Protocol: "2", Grant: "shop/t1/inconclusive", Head: f.headSHA, Target: f.headSHA, ReviewBase: f.headSHA, Outcome: "inconclusive", Mode: "gate"}
+	if err := f.service.applyGreenhouseVerdict(context.Background(), f.db, f.project, task, verdict); err != nil {
+		t.Fatalf("apply inconclusive verdict at spent cap: %v", err)
+	}
+	if err := f.service.raiseNoticeDecisions(context.Background(), f.db, f.project); err != nil {
+		t.Fatal(err)
+	}
+	decisions, err := f.db.Decisions(context.Background(), f.project.ID, true)
+	if err != nil || len(decisions) != 1 || decisions[0].Kind != "review_cap" {
+		t.Fatalf("inconclusive cap Decisions = %+v, %v; want a usable review_cap Decision", decisions, err)
+	}
+}
+
 func TestFullPipelineReviewCapCountsOnlyBlockingFindingRepairs(t *testing.T) {
 	fixture := newPRMergeFixture(t, "pr", store.StateDone)
 	installValidationPlanForReview(t, fixture, "full-pipeline")

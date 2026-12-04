@@ -1238,7 +1238,7 @@ func (s *Service) startParallelGreenhouseReviewsTracked(ctx context.Context, db 
 				return err
 			}
 		}
-		if !restarted && failures >= greenhouseReviewFailureLimit && !transientGreenhouseFailure(errors.New(latestFailure)) {
+		if !explicitStart && !restarted && failures >= greenhouseReviewFailureLimit && !transientGreenhouseFailure(errors.New(latestFailure)) {
 			reason := "Needs a decision: split the change or land it another way. Latest failure: " + latestFailure
 			if !hasFailureNotice {
 				reason = "Needs a decision: split the change or land it another way. The latest Greenhouse review failed, but Posse could not retrieve its failure reason."
@@ -1291,6 +1291,13 @@ func (s *Service) startParallelGreenhouseReviewsTracked(ctx context.Context, db 
 			}
 			_, err := db.CreateGreenhouseFailureNoticeOnce(ctx, project.ID, change.ID, target.Repository, requestHead, reason)
 			return err
+		}
+		if owner != nil && owner.Head == target.Commit && !parallelReviewOwnerProcessAlive(owner.PID) {
+			reason := fmt.Sprintf("Greenhouse review owner process %d exited before recording a Verdict; retry `posse review start %s`", owner.PID, taskIDString(change.Seq))
+			if err := recordFailure(reason); err != nil {
+				_ = releaseParallelReviewLock(lock)
+				return err
+			}
 		}
 		args := []string{"_greenhouse", "review", taskIDString(change.Seq), "--head", target.Commit, "--parallel-owner", ownerPath, "--parallel-lock-fd", "3"}
 		if restarted {

@@ -306,6 +306,9 @@ func (s *Service) greenhouseReview(ctx *axi.Context, args []string) error {
 		}
 		reviewMember, err := pinGreenhouseReviewCheckout(ctx.Context, db, home, project, task, member, requestHead)
 		if err != nil {
+			if recordErr := recordInitialFailure(err.Error()); recordErr != nil {
+				return recordErr
+			}
 			return err
 		}
 		round.Worktree = reviewMember.worktree
@@ -985,7 +988,30 @@ func (s *Service) applyGreenhouseVerdict(ctx context.Context, db *store.DB, proj
 	if verdict.Outcome == "findings" && verdict.Blocking > 0 {
 		return s.handleGreenhouseBlockingVerdict(ctx, db, project, task, verdict)
 	}
-	return nil
+	if verdict.Outcome != "inconclusive" {
+		return nil
+	}
+	plan, err := task.AdmittedPlan()
+	if err != nil {
+		return admittedPlanFailure(err)
+	}
+	if plan == nil || plan.ValidationLoops == nil || !plan.ValidationLoops.Review.Enabled {
+		return nil
+	}
+	usage, err := db.ReviewCapUsage(ctx, task.ID)
+	if err != nil {
+		return err
+	}
+	maxRounds := plan.ValidationLoops.MaxReviewRounds()
+	used := reviewCapUsed(task, usage)
+	if used < maxRounds {
+		return nil
+	}
+	binding, err := reviewCapHead(ctx, db, project, task)
+	if err != nil {
+		return err
+	}
+	return s.raiseReviewCapNotice(ctx, db, project, task, binding, used, maxRounds)
 }
 
 func (s *Service) handleGreenhouseBlockingVerdict(ctx context.Context, db *store.DB, project store.Project, task store.Task, verdict store.Verdict) error {
