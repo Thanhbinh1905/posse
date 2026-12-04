@@ -20,6 +20,9 @@ import (
 )
 
 func (s *Service) recordWatchMaintenanceFailure(ctx context.Context, db *store.DB, project store.Project, cause error) error {
+	if store.IsOnlyBusy(cause) {
+		return nil
+	}
 	summary := "Watch maintenance failed (retryable): " + truncate(normalizeCommandError(cause).Error(), 200)
 	var exists bool
 	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM notices WHERE project_id=? AND kind='pr_watch_failing' AND summary=? AND acked_at IS NULL)`, project.ID, summary).Scan(&exists); err != nil {
@@ -481,6 +484,10 @@ func (s *Service) wait(ctx *axi.Context, args []string) error {
 			return err
 		}
 	}
+	defer func() {
+		s.cancelWatchMaintenance()
+		s.waitForMaintenance(fmt.Sprintf("project-reclaimer:%d", project.ID))
+	}()
 	deadline := time.Time{}
 	if timeout > 0 {
 		deadline = time.Now().Add(timeout)
