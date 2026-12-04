@@ -84,6 +84,25 @@ func TestGreenhouseNonBlockingFixNeedsFinalFixApproval(t *testing.T) {
 	}
 }
 
+func TestFinalFixAtReviewCapAllowsHeadWithoutFindings(t *testing.T) {
+	f := newPRMergeFixture(t, "pr", store.StateDone)
+	freezeCILoopWithReview(t, f, 0, 0, "quick")
+	ctx := context.Background()
+	decision, err := f.db.RaiseDecision(ctx, store.DecisionRequest{ProjectID: f.project.ID, TaskID: f.task.ID, Kind: "review_cap", Origin: reviewCapOrigin(f.task, f.headSHA), Question: "Accept or repair this exact head?", Options: []string{"accept-head", "final-fix", "rethink", "discard"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, output, stderr := f.run("decide", fmt.Sprint(decision.ID), "final-fix", "--user-approved", "Authorize one final independent review."); code != 0 {
+		t.Fatalf("answer final-fix: %d %s %s", code, output, stderr)
+	}
+	if code, output, stderr := f.run("apply", fmt.Sprint(decision.ID)); code != 0 || !strings.Contains(output, "final-review-ready") {
+		t.Fatalf("apply final-fix without findings: %d %s %s", code, output, stderr)
+	}
+	if _, err := f.db.ReviewCapGrant(ctx, f.task.ID); err != nil {
+		t.Fatalf("final review grant: %v", err)
+	}
+}
+
 func TestInconclusiveGreenhouseVerdictRaisesReviewCapDecision(t *testing.T) {
 	f := newPRMergeFixture(t, "pr", store.StateDone)
 	freezeCILoopWithReview(t, f, 0, 0, "quick")
