@@ -25,9 +25,9 @@ func (s *Service) reviewDispute(ctx *axi.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	seq, err := strconv.Atoi(strings.TrimPrefix(parsed.Positionals[1], "F-"))
-	if err != nil || seq < 1 {
-		return axi.Usage("finding id must be F-n")
+	findingID := parsed.Positionals[1]
+	if strings.TrimSpace(findingID) != findingID || findingID == "" {
+		return axi.Usage("finding id must match a Greenhouse finding ID")
 	}
 	db, _, err := s.openDB()
 	if err != nil {
@@ -49,9 +49,16 @@ func (s *Service) reviewDispute(ctx *axi.Context, args []string) error {
 	if change.Type != "change" {
 		return axi.Failure("review_dispute_refused", "finding disputes require a Change Task", false)
 	}
-	finding, err := db.ProviderFindingForTask(ctx.Context, change.ID, seq)
+	finding, err := db.ProviderFindingForTaskByKey(ctx.Context, change.ID, findingID)
 	if err != nil {
-		return axi.Failure("review_dispute_refused", "Greenhouse finding not found in the latest Verdict", false)
+		seq, parseErr := strconv.Atoi(strings.TrimPrefix(findingID, "F-"))
+		if parseErr != nil || seq < 1 {
+			return axi.Failure("review_dispute_refused", "Greenhouse finding not found in the latest Verdict", false)
+		}
+		finding, err = db.ProviderFindingForTask(ctx.Context, change.ID, seq)
+		if err != nil {
+			return axi.Failure("review_dispute_refused", "Greenhouse finding not found in the latest Verdict", false)
+		}
 	}
 	if finding.State != "open" && finding.State != "disputed" {
 		return axi.Failure("review_dispute_refused", "only open or disputed Greenhouse findings may be disputed", false)
@@ -79,15 +86,15 @@ func (s *Service) reviewDispute(ctx *axi.Context, args []string) error {
 	digest := sha256.Sum256(data)
 	request := store.DecisionRequest{
 		ProjectID: project.ID, TaskID: change.ID, Kind: "review_dispute",
-		Origin:   fmt.Sprintf("review_dispute:%d:%d:%s", change.ID, seq, head),
-		Question: fmt.Sprintf("Withdraw Greenhouse finding F-%d at %s?", seq, head),
+		Origin:   fmt.Sprintf("review_dispute:%d:%d:%s", change.ID, finding.FindingSeq, head),
+		Question: fmt.Sprintf("Withdraw Greenhouse finding %s at %s?", findingID, head),
 		Options:  []string{"withdraw", "keep"}, Evidence: data,
 	}
 	decision, err := db.RaiseDecision(ctx.Context, request)
 	if err != nil {
 		return err
 	}
-	return ctx.Print(axi.Object{{Key: "decision", Value: decision.ID}, {Key: "finding", Value: "F-" + strconv.Itoa(seq)}, {Key: "head", Value: head}, {Key: "evidence_digest", Value: hex.EncodeToString(digest[:])}, {Key: "state", Value: "awaiting_user"}})
+	return ctx.Print(axi.Object{{Key: "decision", Value: decision.ID}, {Key: "finding", Value: findingID}, {Key: "head", Value: head}, {Key: "evidence_digest", Value: hex.EncodeToString(digest[:])}, {Key: "state", Value: "awaiting_user"}})
 }
 
 func readDisputeEvidence(path string) ([]byte, error) {

@@ -69,6 +69,22 @@ auto_teardown = "never"
 	}
 }
 
+func TestReviewDisputeAcceptsPrintedGreenhouseFindingID(t *testing.T) {
+	f := newPRMergeFixture(t, "local", store.StateDone)
+	ctx := context.Background()
+	verdict := store.Verdict{TaskID: f.task.ID, Repository: f.project.Name, Provider: store.GreenhouseReviewProvider, Protocol: "2", Grant: "shop/t1/shop/r1", Head: f.headSHA, Target: f.headSHA, ReviewBase: f.headSHA, Outcome: "findings", Blocking: 1, Mode: "gate", Findings: []store.ProviderFinding{{Key: "G-42", Severity: "P1", Origin: "correctness", Path: "main.go", Line: 1, Excerpt: "false claim", Head: f.headSHA}}}
+	if recorded, err := f.db.RecordGreenhouseVerdict(ctx, verdict, func(context.Context) (string, error) { return f.headSHA, nil }); err != nil || !recorded {
+		t.Fatalf("record P1 Verdict: recorded=%v err=%v", recorded, err)
+	}
+	evidence := filepath.Join(t.TempDir(), "evidence.md")
+	if err := os.WriteFile(evidence, []byte("Test: validation rejects this finding.\nHead: "+f.headSHA+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, output, _ := f.run("review", "dispute", "t1", "G-42", "--evidence", evidence); code != 0 {
+		t.Fatalf("dispute printed Greenhouse ID: %d %s", code, output)
+	}
+}
+
 func TestReviewDisputeRefusesResolvedFindingStates(t *testing.T) {
 	for _, state := range []string{"fix_claimed", "fixed"} {
 		t.Run(state, func(t *testing.T) {

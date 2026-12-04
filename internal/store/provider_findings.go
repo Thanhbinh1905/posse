@@ -101,6 +101,17 @@ WHERE f.task_id=? AND f.id=? AND v.provider=f.provider AND v.id=(SELECT id FROM 
 	return finding, err
 }
 
+func (db *DB) ProviderFindingForTaskByKey(ctx context.Context, taskID int64, key string) (ProviderFindingDetail, error) {
+	var seq int
+	err := db.QueryRowContext(ctx, `SELECT f.id FROM provider_findings f JOIN current_verdicts v ON v.id=f.verdict_id
+WHERE f.task_id=? AND f.finding_key=? AND v.provider=f.provider
+AND v.id=(SELECT id FROM current_verdicts latest WHERE latest.task_id=f.task_id AND latest.repo=f.repo AND latest.provider=f.provider ORDER BY latest.recorded_at DESC,latest.id DESC LIMIT 1)`, taskID, key).Scan(&seq)
+	if err != nil {
+		return ProviderFindingDetail{}, err
+	}
+	return db.ProviderFindingForTask(ctx, taskID, seq)
+}
+
 func (db *DB) WithdrawProviderFinding(ctx context.Context, taskID, findingID, decisionID int64, evidenceDigest, userQuote string) error {
 	tx, err := db.beginTxWithRetry(ctx)
 	if err != nil {
