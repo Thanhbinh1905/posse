@@ -41,6 +41,35 @@ func TestConfigRollbackPreservesOriginalMode(t *testing.T) {
 	}
 }
 
+func TestConfigSetRepairsNoMistakesLegacyDelivery(t *testing.T) {
+	root := t.TempDir()
+	repo := filepath.Join(root, "repo")
+	initRepo(t, repo)
+	home := filepath.Join(root, "posse")
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(home, "config.toml")
+	original := "[defaults]\nmerge_mode = 'local'\nreview = 'no-mistakes'\n"
+	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	service := testService(home, herdr.NewFake())
+	t.Chdir(repo)
+	code, output := runCLI(t, service, "config", "set", "defaults.delivery", "pr")
+	if code != 0 {
+		t.Fatalf("config set repair: code=%d output=%s", code, output)
+	}
+	cfg, err := config.Load(home, "")
+	if err != nil || cfg.Defaults.Delivery != "pr" {
+		t.Fatalf("repaired config delivery=%q err=%v", cfg.Defaults.Delivery, err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || strings.Contains(string(data), "merge_mode") || strings.Contains(string(data), "review =") {
+		t.Fatalf("config set retained legacy assignments: %q err=%v", data, err)
+	}
+}
+
 func TestConfigSetRequiresGreenhouseInstallation(t *testing.T) {
 	root := t.TempDir()
 	repo := filepath.Join(root, "repo")

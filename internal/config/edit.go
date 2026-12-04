@@ -126,10 +126,32 @@ func SetFile(path, key, text string, projectFile bool) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	updated, err = removeLegacyDeliveryAssignments(updated, key)
+	if err != nil {
+		return nil, err
+	}
 	if err := atomicfile.Write(path, []byte(updated), filePerm(path)); err != nil {
 		return nil, err
 	}
 	return value, nil
+}
+
+func removeLegacyDeliveryAssignments(contents, key string) (string, error) {
+	var legacyKeys []string
+	if strings.HasPrefix(key, "repositories.") && strings.HasSuffix(key, ".delivery") {
+		section := strings.TrimSuffix(key, ".delivery")
+		legacyKeys = []string{section + ".merge_mode", section + ".review", section + ".review_provider"}
+	} else if key == "defaults.delivery" {
+		legacyKeys = []string{"merge_mode", "review", "review_provider", "defaults.merge_mode", "defaults.review", "defaults.review_provider"}
+	}
+	for _, legacyKey := range legacyKeys {
+		updated, _, err := removeTOMLValue(contents, legacyKey)
+		if err != nil {
+			return "", err
+		}
+		contents = updated
+	}
+	return contents, nil
 }
 
 func UnsetFile(path, key string, projectFile bool) error {
