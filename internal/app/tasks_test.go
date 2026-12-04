@@ -68,6 +68,60 @@ func TestWorkspaceBriefDeliveryRequiresGreenhouse(t *testing.T) {
 	}
 }
 
+func TestGreenhouseDeliveryUsesFrozenPipelineProtocol(t *testing.T) {
+	fixture := newStartFixture(t)
+	greenhouseBin := filepath.Join(fixture.home, ".local", "bin")
+	if err := os.MkdirAll(greenhouseBin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(greenhouseBin, "greenhouse"), []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	remote := filepath.Join(t.TempDir(), "origin.git")
+	if err := os.MkdirAll(remote, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	gitTest(t, remote, "init", "--bare")
+	gitTest(t, fixture.repo, "remote", "add", "origin", remote)
+	gitTest(t, fixture.repo, "push", "-u", "origin", "main")
+	t.Setenv("HOME", fixture.home)
+	t.Setenv("PATH", greenhouseBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if err := os.WriteFile(fixture.brief, []byte("---\ntype: change\ntitle: Greenhouse delivery\ndone_when: delivery remains Greenhouse\ndelivery: greenhouse\n---\nCreate a committed file.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, output := fixture.start(t); code != 0 {
+		t.Fatalf("start Greenhouse delivery: code=%d output=%s", code, output)
+	}
+	task, _ := fixture.onlyTask(t)
+	if task.MergeMode != "pr" {
+		t.Fatalf("forge delivery mode = %q, want PR", task.MergeMode)
+	}
+	plan, err := task.AdmittedPlan()
+	if err != nil || plan == nil || plan.Delivery != "pr" || !plan.GreenhouseDelivery || plan.ReviewProvider != "greenhouse" || plan.Review != "full-pipeline" {
+		t.Fatalf("frozen forge delivery and review policy = %#v, %v; want PR, Greenhouse delivery and full-pipeline", plan, err)
+	}
+	if !taskUsesGreenhouseDelivery(task) {
+		t.Fatal("admitted Greenhouse delivery was not recognized from its frozen plan")
+	}
+	briefData, err := os.ReadFile(fixture.brief)
+	if err != nil {
+		t.Fatal(err)
+	}
+	brief, err := dispatch.ParseBriefText(string(briefData))
+	if err != nil {
+		t.Fatal(err)
+	}
+	protocol := workerProtocol(fixture.home, fixture.project, task, brief, fixture.brief, filepath.Join(fixture.home, "scratch", fixture.project.Name, "t1"), "none")
+	for _, want := range []string{"Greenhouse delivery: after committing the change, start the pipeline", "posse signal done \"<summary>\" --greenhouse-run <run-id>"} {
+		if !strings.Contains(protocol, want) {
+			t.Errorf("Worker protocol omits frozen Greenhouse delivery instruction %q: %s", want, protocol)
+		}
+	}
+	if strings.Contains(protocol, "--head <current-commit-sha>") {
+		t.Fatalf("Greenhouse delivery protocol unexpectedly uses PR review handoff: %s", protocol)
+	}
+}
+
 func TestStartRefusesGreenhouseDeliveryWhenGreenhouseIsUnavailable(t *testing.T) {
 	fixture := newStartFixture(t)
 	if err := os.WriteFile(fixture.brief, []byte("---\ntype: change\ntitle: Greenhouse availability\ndone_when: delivery is gated\ndelivery: greenhouse\n---\nCreate a committed file.\n"), 0o600); err != nil {

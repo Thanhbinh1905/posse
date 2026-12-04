@@ -182,7 +182,7 @@ func (s *Service) observeGreenhouseTasks(ctx context.Context, db *store.DB, proj
 		return err
 	}
 	for _, task := range tasks {
-		if task.MergeMode != "greenhouse" || task.WorktreePath == "" || task.State == store.StateTornDown {
+		if !taskUsesGreenhouseDelivery(task) || task.WorktreePath == "" || task.State == store.StateTornDown {
 			continue
 		}
 		watch, err := db.GreenhouseTaskWatch(ctx, task.ID)

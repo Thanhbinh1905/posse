@@ -1427,7 +1427,7 @@ func workerProtocol(home string, project store.Project, task store.Task, brief d
 	merge := task.MergeMode
 	cfg, _ := config.Load(home, project.Name)
 	greenhouseSingle := !project.IsWorkspace() && greenhouseFullPipelineTaskWithConfig(task, cfg, "")
-	greenhouseDelivery := merge == "greenhouse" && task.Type == "change" && !project.IsWorkspace()
+	greenhouseDelivery := task.Type == "change" && taskUsesGreenhouseDelivery(task) && !project.IsWorkspace()
 	greenhouseWorkspace := project.IsWorkspace() && workspaceGreenhouseFullPipelinePlan(task, cfg)
 	work := "Work only inside this Worker's Task worktree. Read anything, write nothing outside it. Commit changes on this branch. Never git push or open a PR."
 	if greenhouseDelivery {
@@ -1441,7 +1441,7 @@ func workerProtocol(home string, project store.Project, task store.Task, brief d
 			work = "Work only inside this Worker's Task Sandbox. Read anything, write nothing outside it. Commit inside changed member repositories. For each changed PR-mode member, prefer publication prose files via `--summary-file <path|->`, `--verify-file <path|->`, `--proof-file <path|->` and `--risk-file <path|->` (use `-` for stdin) to avoid shell interpretation of Markdown backticks and `$`; positional and inline forms remain supported. Run `posse publish --repo <member> \"<summary>\" [--verify \"<command> -> <result>\"] [--proof \"<markdown>\"] [--risk \"<markdown>\"]` to push only its Task branch and open or reuse its PR. Supply verification commands and results, screenshots/images for UI proof or test/log evidence otherwise, and risk plus rollback details. Never push directly, force-push, delete branches, change default branches, or merge."
 		}
 	}
-	if task.Type == "change" && merge == "pr" && !project.IsWorkspace() {
+	if task.Type == "change" && merge == "pr" && !greenhouseDelivery && !project.IsWorkspace() {
 		work += " When the User asks you to amend, squash or force-push this published Task branch, use `posse publish --rewrite --user-approved \"<User's words>\"` with the User's exact quote. Never rewrite published history without that quote or force-push outside this command."
 	}
 	if task.Type == "change" {
@@ -1806,7 +1806,7 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 		return axi.Failure("in_place_removed", "in-place execution was removed; legacy Tasks are readable and can be torn down", false)
 	}
 	greenhouseFullPipeline := greenhouseSelected && fullPipelineSelected(task, "")
-	greenhouseDelivery := task.Type == "change" && task.MergeMode == "greenhouse" && !project.IsWorkspace()
+	greenhouseDelivery := task.Type == "change" && taskUsesGreenhouseDelivery(task) && !project.IsWorkspace()
 	if parsed.Flags["greenhouse-run"] != "" && (verb != "done" || !greenhouseDelivery) {
 		return axi.Failure("signal_invalid", "--greenhouse-run is only valid on a Greenhouse delivery done Signal", false)
 	}

@@ -16,7 +16,7 @@ import (
 	"github.com/thanhbinh1905/posse/internal/dispatch"
 )
 
-const Version = 11
+const Version = 12
 
 const planVersionWithoutStagedWorkflows = 10
 const planVersionSelectedInputs = 11
@@ -169,35 +169,36 @@ func (loops ValidationLoops) MaxReviewRounds() int {
 
 type Plan struct {
 	// Original bytes retain the digest and provenance of admitted 0.14 plans.
-	legacyJSON       string
-	AdmittedSHA256   string                `json:"admitted_sha256,omitempty"`
-	Version          int                   `json:"version"`
-	Revision         int                   `json:"revision"`
-	PreviousSHA256   string                `json:"previous_sha256,omitempty"`
-	Type             string                `json:"type"`
-	Outcome          string                `json:"outcome"`
-	Executor         string                `json:"executor"`
-	Execution        Execution             `json:"execution"`
-	Review           string                `json:"review"`
-	ReviewProvider   string                `json:"review_provider,omitempty"`
-	BudgetTokens     int64                 `json:"budget_tokens,omitempty"`
-	ReviewOf         int64                 `json:"review_of,omitempty"`
-	Dependencies     []dispatch.Dependency `json:"dependencies,omitempty"`
-	Delivery         string                `json:"delivery"`
-	Grants           []Grant               `json:"grants"`
-	Preferences      []Preference          `json:"preferences,omitempty"`
-	UserChoice       *UserChoice           `json:"user_choice,omitempty"`
-	MemberAdmissions []MemberAdmission     `json:"member_admissions,omitempty"`
-	ScopeAmendments  []ScopeAmendment      `json:"scope_amendments,omitempty"`
-	Inputs           []Input               `json:"inputs"`
-	Paths            Paths                 `json:"paths"`
-	Launch           Launch                `json:"launch"`
-	WorkflowJobs     bool                  `json:"workflow_jobs,omitempty"`
-	ValidationLoops  *ValidationLoops      `json:"validation_loops,omitempty"`
-	Workflow         json.RawMessage       `json:"workflow,omitempty"`
-	MergeMethod      string                `json:"merge_method"`
-	ProseLanguage    string                `json:"prose_language,omitempty"`
-	Pool             config.Pool           `json:"pool"`
+	legacyJSON         string
+	AdmittedSHA256     string                `json:"admitted_sha256,omitempty"`
+	Version            int                   `json:"version"`
+	Revision           int                   `json:"revision"`
+	PreviousSHA256     string                `json:"previous_sha256,omitempty"`
+	Type               string                `json:"type"`
+	Outcome            string                `json:"outcome"`
+	Executor           string                `json:"executor"`
+	Execution          Execution             `json:"execution"`
+	Review             string                `json:"review"`
+	ReviewProvider     string                `json:"review_provider,omitempty"`
+	BudgetTokens       int64                 `json:"budget_tokens,omitempty"`
+	ReviewOf           int64                 `json:"review_of,omitempty"`
+	Dependencies       []dispatch.Dependency `json:"dependencies,omitempty"`
+	Delivery           string                `json:"delivery"`
+	GreenhouseDelivery bool                  `json:"greenhouse_delivery,omitempty"`
+	Grants             []Grant               `json:"grants"`
+	Preferences        []Preference          `json:"preferences,omitempty"`
+	UserChoice         *UserChoice           `json:"user_choice,omitempty"`
+	MemberAdmissions   []MemberAdmission     `json:"member_admissions,omitempty"`
+	ScopeAmendments    []ScopeAmendment      `json:"scope_amendments,omitempty"`
+	Inputs             []Input               `json:"inputs"`
+	Paths              Paths                 `json:"paths"`
+	Launch             Launch                `json:"launch"`
+	WorkflowJobs       bool                  `json:"workflow_jobs,omitempty"`
+	ValidationLoops    *ValidationLoops      `json:"validation_loops,omitempty"`
+	Workflow           json.RawMessage       `json:"workflow,omitempty"`
+	MergeMethod        string                `json:"merge_method"`
+	ProseLanguage      string                `json:"prose_language,omitempty"`
+	Pool               config.Pool           `json:"pool"`
 	// DeleteBranchOnMerge is nil in plans admitted before the setting existed.
 	DeleteBranchOnMerge *bool `json:"delete_branch_on_merge,omitempty"`
 }
@@ -381,8 +382,9 @@ func Resolve(r Request) (Plan, error) {
 	}
 	p := Plan{Version: Version, Revision: 1, Type: brief.Type, Outcome: outcome, Executor: "worker",
 		Execution: r.Execution, Review: review, ReviewProvider: r.ReviewProvider, BudgetTokens: budgetTokens, ReviewOf: r.ReviewOf, Delivery: delivery,
-		Grants: []Grant{{Name: "autonomy.review", Value: autonomy.Review, Source: reviewSource}, {Name: "autonomy.merge", Value: autonomy.Merge, Source: mergeSource}},
-		Inputs: append([]Input{r.Brief}, r.Inputs...), Paths: r.Paths, Launch: r.Launch,
+		GreenhouseDelivery: (requestedDelivery == "greenhouse" || requestedDelivery == "" && r.Delivery == "greenhouse") && r.Execution.Scope != "workspace",
+		Grants:             []Grant{{Name: "autonomy.review", Value: autonomy.Review, Source: reviewSource}, {Name: "autonomy.merge", Value: autonomy.Merge, Source: mergeSource}},
+		Inputs:             append([]Input{r.Brief}, r.Inputs...), Paths: r.Paths, Launch: r.Launch,
 		WorkflowJobs: r.WorkflowJobs && brief.Type == "change" && review == "full-pipeline", ValidationLoops: validationLoops, MergeMethod: r.MergeMethod, ProseLanguage: r.ProseLanguage, Pool: r.Pool,
 		DeleteBranchOnMerge: &r.DeleteBranchOnMerge}
 	p.Preferences = []Preference{{Name: "delivery", Value: p.Delivery, Source: source}, {Name: "review", Value: p.Review, Source: source}}
@@ -500,6 +502,9 @@ func (p Plan) Validate() error {
 	storedNoMistakes := p.Version < planVersionWithoutNoMistakes && p.Delivery == config.NoMistakes
 	if p.Delivery != "local" && p.Delivery != "pr" && !(p.Version >= planVersionGreenhouseDelivery && p.Delivery == "greenhouse") && !storedNoMistakes {
 		return invalid("unsupported delivery")
+	}
+	if p.GreenhouseDelivery && (p.Version < 12 || p.Execution.Scope != "repo" || p.Delivery != "pr" || p.Review != "full-pipeline" || p.ReviewProvider != "greenhouse") {
+		return invalid("Greenhouse delivery marker does not match its frozen delivery and review policy")
 	}
 	if p.Execution.Scope == "workspace" && storedNoMistakes {
 		return invalid("no-mistakes delivery is unsupported for Workspaces")
