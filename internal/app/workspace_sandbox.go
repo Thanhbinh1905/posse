@@ -107,10 +107,12 @@ func (s *Service) planTaskMembersWithChoice(ctx context.Context, db *store.DB, p
 		member.EffectiveDelivery = memberMergeMode(cfg, repo.Name, remote)
 		member.MergeMode = workspaceDeliveryMode(member.EffectiveDelivery)
 		if brief.MergeMode != "" {
-			if !userChoice && mergeRank[brief.MergeMode] < mergeRank[member.EffectiveDelivery] {
-				return nil, "", axi.Failure("brief_invalid", fmt.Sprintf("delivery %s would lower member %s from %s", brief.MergeMode, name, member.EffectiveDelivery), false, "Remove delivery or tighten it")
+			effectiveDelivery := member.EffectiveDelivery
+			if !userChoice && mergeRank[brief.MergeMode] < mergeRank[effectiveDelivery] {
+				return nil, "", axi.Failure("brief_invalid", fmt.Sprintf("delivery %s would lower member %s from %s", brief.MergeMode, name, effectiveDelivery), false, "Remove delivery or tighten it")
 			}
-			member.MergeMode = workspaceDeliveryMode(brief.MergeMode)
+			member.EffectiveDelivery = brief.MergeMode
+			member.MergeMode = workspaceDeliveryMode(member.EffectiveDelivery)
 		}
 		if member.MergeMode == "pr" && remote == "" {
 			return nil, "", axi.Failure("brief_invalid", "member "+name+" has no origin and can only Merge locally", false, "Remove merge_mode from the Brief")

@@ -298,6 +298,34 @@ func TestWorkspaceTaskPlanRejectsBriefPRAgainstGreenhouseMember(t *testing.T) {
 	}
 }
 
+func TestWorkspaceTaskPlanHonorsScopedDeliveryDowngrade(t *testing.T) {
+	f := newWorkspaceMergeFixture(t, localWorkspaceConfig, []string{"worker"}, []string{"worker"})
+	cfg := f.config()
+	cfg.Defaults.Delivery, cfg.Defaults.MergeMode = "greenhouse", "greenhouse"
+	briefData := []byte("---\ntype: change\ntitle: Consented PR delivery\ndone_when: preserve selected delivery\nrepos: [worker]\ndelivery: pr\n---\n")
+	brief, err := dispatch.ParseBriefText(string(briefData))
+	if err != nil {
+		t.Fatal(err)
+	}
+	members, _, err := f.service.planTaskMembersWithChoice(context.Background(), f.db, f.project, cfg, brief, nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if members[0].EffectiveDelivery != "pr" {
+		t.Fatalf("effective delivery = %q, want the consented PR selection", members[0].EffectiveDelivery)
+	}
+	cfg.Kinds["test"] = config.Kind{}
+	resolution := dispatch.Resolution{Profile: "test", Resolved: config.Profile{Kind: "pi"}}
+	plan, err := resolveTaskPlan(context.Background(), f.home, f.project, cfg, store.Task{Type: "change", MergeMode: "pr"}, resolution, filepath.Join(f.home, "brief.md"), briefData, members, &taskplan.UserChoice{Quote: "User approved PR delivery", Actor: "lead", Source: "start --user-approved"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	member := plan.Execution.Members[0]
+	if member.Delivery != "pr" || member.Review == "full-pipeline" || member.ReviewProvider == "greenhouse" {
+		t.Fatalf("consented PR delivery retained Greenhouse gates: %#v", member)
+	}
+}
+
 func TestWorkspaceTaskPlanFreezesGreenhouseMemberGates(t *testing.T) {
 	f := newWorkspaceMergeFixture(t, localWorkspaceConfig, []string{"worker"}, []string{"worker"})
 	cfg := f.config()
