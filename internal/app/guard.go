@@ -531,7 +531,25 @@ func (g *guard) redirectsToHome(e *shellEnv, script string, stmt *syntax.Stmt) (
 // merge retains only environment facts established on every possible path.
 func (e *shellEnv) merge(paths ...*shellEnv) {
 	first := paths[0]
-	for _, name := range []string{"HERDR_SOCKET_PATH", "HERDR_CONFIG_PATH", "HERDR_SESSION", "XDG_CONFIG_HOME", "HOME", "POSSE_HOME", "PATH"} {
+	names := map[string]struct{}{"HERDR_SOCKET_PATH": {}, "HERDR_CONFIG_PATH": {}, "HERDR_SESSION": {}, "XDG_CONFIG_HOME": {}, "HOME": {}, "POSSE_HOME": {}, "PATH": {}}
+	for _, path := range paths {
+		for name := range path.values {
+			if strings.HasPrefix(name, "GIT_CONFIG_") {
+				names[name] = struct{}{}
+			}
+		}
+		for name := range path.exported {
+			if strings.HasPrefix(name, "GIT_CONFIG_") {
+				names[name] = struct{}{}
+			}
+		}
+		for name := range path.unknown {
+			if strings.HasPrefix(name, "GIT_CONFIG_") {
+				names[name] = struct{}{}
+			}
+		}
+	}
+	for name := range names {
 		common := true
 		for _, path := range paths[1:] {
 			if first.values[name] != path.values[name] || first.exported[name] != path.exported[name] || first.unknown[name] != path.unknown[name] {

@@ -38,6 +38,17 @@ func TestWorkerGitGuardKeepsSandboxCWDAfterPosseCommand(t *testing.T) {
 	}
 }
 
+func TestWorkerGitGuardKeepsInheritedGitAliasesAcrossSkippedAndBranches(t *testing.T) {
+	scope, _ := guardFixture(t)
+	foreign := t.TempDir()
+	gitTest(t, foreign, "init")
+	scope.env = append(scope.env, "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=alias.remote", "GIT_CONFIG_VALUE_0=update-ref refs/heads/pwn HEAD")
+	command := "false && unset GIT_CONFIG_COUNT; git -C " + foreign + " remote -v"
+	if refused, reason := guardCommand(command, scope); !refused {
+		t.Fatalf("outside Git with inherited alias after skipped unset was allowed: %#v", reason)
+	}
+}
+
 func TestWorkerGitGuardKeepsPossibleCWDWhenAndChainFailsBeforeNextStatement(t *testing.T) {
 	scope, _ := guardFixture(t)
 	repo := t.TempDir()
