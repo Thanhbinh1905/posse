@@ -284,7 +284,7 @@ func TestWorkerConfinementWritesOnlyTaskStateCachesAndDatabaseFiles(t *testing.T
 			t.Fatalf("unexpected writable directory %q in %v", path, policy.Writable)
 		}
 	}
-	wantFiles := []string{filepath.Join(f.home, "posse.db"), filepath.Join(f.home, "posse.db-wal"), filepath.Join(f.home, "posse.db-shm"), filepath.Join(f.taskHome, "report.md"), filepath.Join(f.taskHome, "findings.toon")}
+	wantFiles := []string{filepath.Join(f.home, "posse.db"), filepath.Join(f.home, "posse.db-wal"), filepath.Join(f.home, "posse.db-shm"), filepath.Join(f.taskHome, "report.md"), filepath.Join(f.taskHome, "findings.toon"), filepath.Join(f.taskHome, "findings.json")}
 	if strings.Join(policy.Files, "\n") != strings.Join(wantFiles, "\n") {
 		t.Fatalf("writable files = %v, want exactly %v", policy.Files, wantFiles)
 	}
@@ -354,7 +354,7 @@ func TestWorkerConfinementAllowsOnlyPrecreatedSignalArtifactFiles(t *testing.T) 
 	f := newConfinementFixture(t)
 	env := f.environment(t, "codex")
 	policy := shimPolicy(t, env, "codex")
-	want := []string{filepath.Join(f.taskHome, "report.md"), filepath.Join(f.taskHome, "findings.toon")}
+	want := []string{filepath.Join(f.taskHome, "report.md"), filepath.Join(f.taskHome, "findings.toon"), filepath.Join(f.taskHome, "findings.json")}
 	attachmentScratch := filepath.Join(f.taskHome, "scratch")
 	if !slices.Contains(policy.Writable, attachmentScratch) {
 		t.Errorf("Task attachment scratch %s missing from writable rules: %v", attachmentScratch, policy.Writable)
@@ -394,6 +394,9 @@ func TestConfinedSignalArtifactChild(t *testing.T) {
 	if err := writeFile(filepath.Join(taskHome, "scratch", "evidence.txt"), []byte("attachment")); err != nil {
 		t.Fatalf("write Signal attachment: %v", err)
 	}
+	if err := writeReviewFindingsArtifact(store.Project{Name: "shop"}, store.Task{Seq: 1}, os.Getenv("POSSE_TEST_HOME"), []byte("{}")); err != nil {
+		t.Fatalf("write Review findings artifact: %v", err)
+	}
 }
 
 func TestWorkerConfinementAllowsSignalArtifactWrites(t *testing.T) {
@@ -404,7 +407,7 @@ func TestWorkerConfinementAllowsSignalArtifactWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	child := exec.Command(os.Args[0], "-test.run=^TestConfinedSignalArtifactChild$")
-	child.Env = append(os.Environ(), "POSSE_TEST_SIGNAL_POLICY="+string(policy), "POSSE_TEST_TASK_HOME="+f.taskHome)
+	child.Env = append(os.Environ(), "POSSE_TEST_SIGNAL_POLICY="+string(policy), "POSSE_TEST_TASK_HOME="+f.taskHome, "POSSE_TEST_HOME="+f.home)
 	if output, err := child.CombinedOutput(); err != nil {
 		t.Fatalf("confined Signal artifact write failed: %v\n%s", err, output)
 	}

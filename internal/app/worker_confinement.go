@@ -490,7 +490,7 @@ func ensureGoModuleCache() (string, error) {
 
 func workerSignalArtifactFiles(taskHome string) ([]string, error) {
 	files := make([]string, 0, 2)
-	for _, name := range []string{"report.md", "findings.toon"} {
+	for _, name := range []string{"report.md", "findings.toon", "findings.json"} {
 		path := filepath.Join(taskHome, name)
 		if err := ensureRegularFile(path, true); err != nil {
 			return nil, fmt.Errorf("Worker Signal artifact %s: %w", path, err)

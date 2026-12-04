@@ -38,6 +38,19 @@ func TestWorkerGitGuardKeepsSandboxCWDAfterPosseCommand(t *testing.T) {
 	}
 }
 
+func TestWorkerGitGuardKeepsPossibleCWDWhenAndChainFailsBeforeNextStatement(t *testing.T) {
+	scope, _ := guardFixture(t)
+	repo := t.TempDir()
+	gitTest(t, repo, "init")
+	sandbox := t.TempDir()
+	scope.cwd = repo
+	scope.writable = append(scope.writable, sandbox)
+	command := "cd /tmp && cd " + filepath.Join(sandbox, "missing") + "; git status --short"
+	if refused, reason := guardCommand(command, scope); !refused {
+		t.Fatalf("Git after a possibly failed && chain was allowed: %#v", reason)
+	}
+}
+
 func TestWorkerGitGuardDoesNotRunGitFromPATHWhileChecking(t *testing.T) {
 	scope, _ := guardFixture(t)
 	repo := t.TempDir()

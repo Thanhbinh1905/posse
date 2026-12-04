@@ -322,9 +322,15 @@ func writtenFiles(script string, file *syntax.File) map[string]bool {
 }
 
 func (g *guard) statements(e *shellEnv, script string, stmts []*syntax.Stmt, depth int, stdinRedirected bool) (bool, guardReason) {
-	for _, stmt := range stmts {
+	for index, stmt := range stmts {
+		before := e.clone()
 		if refused, reason := g.statement(e, script, stmt, depth, stdinRedirected); refused {
 			return true, reason
+		}
+		if index+1 < len(stmts) {
+			if binary, ok := stmt.Cmd.(*syntax.BinaryCmd); ok && binary.Op == syntax.AndStmt {
+				e.merge(before, e)
+			}
 		}
 	}
 	return false, guardReason{}
