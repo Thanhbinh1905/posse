@@ -967,15 +967,7 @@ func (s *Service) queueGreenhouseReviewFix(ctx context.Context, db *store.DB, pr
 		case "review_fix_empty", "review_fix_non_blocking", "review_fix_duplicate", "review_fix_pending":
 			return reviewFixQueued{}, nil
 		case "review_cap_reached":
-			decisions, decisionErr := db.PendingDecisions(ctx, project.ID)
-			if decisionErr != nil {
-				return reviewFixQueued{}, decisionErr
-			}
-			for _, decision := range decisions {
-				if decision.TaskID == task.ID && decision.Kind == "review_cap" {
-					return reviewFixQueued{}, nil
-				}
-			}
+			return reviewFixQueued{}, nil
 		}
 	}
 	return queued, err
