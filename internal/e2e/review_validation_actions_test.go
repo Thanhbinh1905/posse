@@ -36,6 +36,11 @@ func startPrivateReviewChange(t *testing.T, f *prLifecycleFixture, maxRounds str
 	plan.PreviousSHA256 = plan.SHA256()
 	plan.Revision++
 	plan.Delivery, plan.ReviewProvider = "pr", "builtin"
+	for i := range plan.Execution.Members {
+		plan.Execution.Members[i].Delivery = "pr"
+		plan.Execution.Members[i].Review = "full-pipeline"
+		plan.Execution.Members[i].ReviewProvider = "builtin"
+	}
 	if plan.ValidationLoops != nil {
 		plan.ValidationLoops.ReviewProvider = "builtin"
 		plan.ValidationLoops.ReviewParallel = ""
@@ -1077,7 +1082,6 @@ func TestDefaultCapRoundThreeChangesRequestedRaisesOneUserOnlyDecision(t *testin
 		t.Fatalf("cap Decision changed without the User: %v", decisions)
 	}
 }
-
 
 func TestReviewRoundLaunchNamesRealReviewDirWithoutGuidanceFiles(t *testing.T) {
 	f := reviewIdentityFixture(t)

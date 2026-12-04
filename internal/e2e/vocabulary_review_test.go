@@ -292,6 +292,7 @@ func Test015DeliveryUpgradePreservesExplicitLocalDelivery(t *testing.T) {
 			t.Errorf("backup %s = %q, %v; want original bytes %q", path, got, err, want)
 		}
 	}
+	installGreenhouseAvailabilityStub(t, filepath.Join(f.root, "bin"))
 	code, output := runReleaseCLI(t, f.binary, f.repo, f.env, "config", "set", "defaults.review", "full-pipeline")
 	if code != 0 || !strings.Contains(output, "greenhouse") {
 		t.Fatalf("legacy full-pipeline write did not translate to greenhouse delivery: code=%d output=%s", code, output)

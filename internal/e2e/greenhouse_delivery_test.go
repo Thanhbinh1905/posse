@@ -166,6 +166,9 @@ esac
 	submittedHead := strings.TrimSpace(gitTest(t, greenhouseEnv, task.WorktreePath, "rev-parse", "HEAD"))
 
 	ghBin := filepath.Join(f.root, "bin", "greenhouse")
+	if err := os.Remove(ghBin); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
 	if err := os.Symlink(greenhouseBinary, ghBin); err != nil {
 		t.Fatal(err)
 	}

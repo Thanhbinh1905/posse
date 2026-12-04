@@ -758,6 +758,7 @@ func newWorkerTabsFixtureWithOptions(t *testing.T, options workerTabsOptions) *w
 			t.Fatal(err)
 		}
 	}
+	installGreenhouseAvailabilityStub(t, binDir)
 	env := isolatedE2EEnv(t, root)
 	if options.greenhouseHome {
 		env = setEnv(env, "GREENHOUSE_HOME", filepath.Join(root, "greenhouse"))

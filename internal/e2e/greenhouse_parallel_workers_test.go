@@ -142,6 +142,9 @@ esac
 	defer server.Close()
 
 	ghBin := filepath.Join(f.root, "bin", "greenhouse")
+	if err := os.Remove(ghBin); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
 	greenhousePath, err := filepath.Abs(greenhouseBinary)
 	if err != nil {
 		t.Fatal(err)

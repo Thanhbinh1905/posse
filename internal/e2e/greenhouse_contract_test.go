@@ -1086,11 +1086,15 @@ func (c *greenhouseContract) seedScopeAmendment(t *testing.T, oldHead, newHead s
 
 func newGreenhouseContract(t *testing.T, f *workerTabsFixture) *greenhouseContract {
 	t.Helper()
+	greenhousePath := filepath.Join(f.root, "bin", "greenhouse")
+	if err := os.Remove(greenhousePath); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
 	if binary := os.Getenv("POSSE_T1258_GREENHOUSE_BIN"); binary != "" {
 		if !filepath.IsAbs(binary) {
 			t.Fatalf("POSSE_T1258_GREENHOUSE_BIN must be absolute: %s", binary)
 		}
-		if err := os.Symlink(binary, filepath.Join(f.root, "bin", "greenhouse")); err != nil {
+		if err := os.Symlink(binary, greenhousePath); err != nil {
 			t.Fatalf("link real Greenhouse binary: %v", err)
 		}
 	} else {
