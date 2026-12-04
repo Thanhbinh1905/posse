@@ -1119,17 +1119,27 @@ func TestWorkerIdentitySurvivesRemovedEnvironmentAndCwd(t *testing.T) {
 }
 
 func TestWorkerIdentityIncludesTaskScratch(t *testing.T) {
-	fixture := newWorkerFixture(t)
-	scratch := filepath.Join(fixture.home, "scratch", "shop", "t1")
-	if err := os.MkdirAll(scratch, 0o700); err != nil {
+	ctx := context.Background()
+	scratch := filepath.Join(t.TempDir(), "scratch", "posse", "t1")
+	home := filepath.Join(scratch, "home")
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.CreateProject(ctx, "shop", t.TempDir(), "main"); err != nil {
 		t.Fatal(err)
 	}
 	t.Chdir(scratch)
 	t.Setenv(workerHomeEnv, "")
+	t.Setenv("POSSE_TASK_TEMP", scratch)
 	previous := procRoot
-	procRoot = fakeProc(t, "/", []string{"PATH=/usr/bin"})
+	procRoot = fakeProc(t, "/", []string{"PATH=/usr/bin", "POSSE_TASK_TEMP=" + scratch})
 	t.Cleanup(func() { procRoot = previous })
-	if !testService(fixture.home, herdr.NewFake()).workerCaller(context.Background(), fixture.home) {
+	if !testService(home, herdr.NewFake()).workerCaller(ctx, home) {
 		t.Fatal("workerCaller missed a process running from Task scratch")
 	}
 }

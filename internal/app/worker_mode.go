@@ -154,10 +154,10 @@ func workerOwnTaskRefusal() error {
 
 // workerCaller reports whether this process runs on behalf of a Worker of
 // home. It is a Worker when it, or any process it descends from, carries
-// POSSE_WORKER_HOME for home in its environment or runs inside one of home's
-// Sandboxes or Task scratch directories, or when its HERDR_PANE_ID is a Task's pane. Ancestors are read from
-// /proc, so `env -u`, `cd` or a subshell cannot shed the identity: the agent
-// process itself keeps the marker it was started with and its Sandbox cwd.
+// POSSE_WORKER_HOME for home in its environment, runs inside one of home's
+// Sandboxes or Task scratch directories, or has a HERDR_PANE_ID matching a Task.
+// Ancestors are read from /proc, so `env -u`, `cd` or a subshell cannot shed
+// the identity: the agent process itself keeps the marker and Sandbox cwd.
 func (s *Service) workerCaller(ctx context.Context, home string) bool {
 	if value := os.Getenv(workerHomeEnv); value != "" && samePath(value, home) {
 		return true
@@ -185,9 +185,32 @@ func (s *Service) workerCaller(ctx context.Context, home string) bool {
 		}
 	}
 	sandboxes := homeSandboxes(ctx, db)
-	scratchRoot, _ := filepath.EvalSymlinks(filepath.Join(home, "scratch"))
+	scratchRoots := []string{}
+	if scratchRoot, err := filepath.EvalSymlinks(filepath.Join(home, "scratch")); err == nil {
+		scratchRoots = append(scratchRoots, scratchRoot)
+	}
+	processEnvs := make([]map[string]string, 0, len(ancestors)+1)
+	currentEnv := make(map[string]string)
+	for _, entry := range os.Environ() {
+		if key, value, ok := strings.Cut(entry, "="); ok {
+			currentEnv[key] = value
+		}
+	}
+	processEnvs = append(processEnvs, currentEnv)
+	for _, process := range ancestors {
+		processEnvs = append(processEnvs, process.env)
+	}
+	for _, env := range processEnvs {
+		taskScratch := env["POSSE_TASK_TEMP"]
+		if taskScratch == "" || !pathInside(home, taskScratch) && !pathInside(taskScratch, filepath.Join(home, "scratch")) {
+			continue
+		}
+		if scratchRoot, err := filepath.EvalSymlinks(taskScratch); err == nil {
+			scratchRoots = append(scratchRoots, scratchRoot)
+		}
+	}
 	inWorkerPath := func(cwd string) bool {
-		return insideAny(cwd, sandboxes) || scratchRoot != "" && pathInside(cwd, scratchRoot)
+		return insideAny(cwd, sandboxes) || insideAny(cwd, scratchRoots)
 	}
 	if cwd, err := os.Getwd(); err == nil && inWorkerPath(cwd) {
 		return true
