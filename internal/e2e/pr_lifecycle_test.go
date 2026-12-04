@@ -2261,7 +2261,6 @@ func newPRLifecycleFixtureWithOptions(t *testing.T, liveLead, slowLoginShell, ma
 		}
 	}
 	installGreenhouseAvailabilityStub(t, binDir)
-	installGreenhouseAvailabilityStub(t, binDir)
 	for _, directory := range []string{filepath.Join(root, "claude", "skills"), filepath.Join(root, "codex")} {
 		if err := os.MkdirAll(directory, 0o700); err != nil {
 			t.Fatal(err)

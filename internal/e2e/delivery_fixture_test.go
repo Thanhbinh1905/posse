@@ -16,7 +16,7 @@ func installGreenhouseAvailabilityStub(t *testing.T, binDir string) {
 	} else if !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+	if err := os.WriteFile(path, []byte("#!/bin/sh\nexit 127\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 }
