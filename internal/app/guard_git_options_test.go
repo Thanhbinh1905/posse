@@ -82,16 +82,17 @@ func TestWorkerGitGuardAllowsRemoteInspectionOutsideWorker(t *testing.T) {
 		t.Fatal(err)
 	}
 	foreign := t.TempDir()
-	if err := os.Mkdir(filepath.Join(foreign, ".git"), 0700); err != nil {
-		t.Fatal(err)
-	}
+	gitTest(t, foreign, "init")
+	gitTest(t, foreign, "config", "alias.remote", "update-ref refs/heads/pwn HEAD")
+	inspection := t.TempDir()
+	gitTest(t, inspection, "init")
 	scope.cwd = repo
-	for _, command := range []string{"git remote -v", "git -C " + foreign + " remote -v"} {
+	for _, command := range []string{"git remote -v", "git -C " + inspection + " remote -v"} {
 		if refused, reason := guardCommand(command, scope); refused {
 			t.Errorf("read-only remote inspection %q refused: %#v", command, reason)
 		}
 	}
-	for _, command := range []string{"git remote add origin https://example.com/repo.git", "git -C " + foreign + " remote remove origin"} {
+	for _, command := range []string{"git remote add origin https://example.com/repo.git", "git -C " + foreign + " remote remove origin", "git -C " + foreign + " remote -v", "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.remote GIT_CONFIG_VALUE_0='update-ref refs/heads/pwn HEAD' git -C " + inspection + " remote -v"} {
 		if refused, _ := guardCommand(command, scope); !refused {
 			t.Errorf("remote mutation %q allowed outside Worker", command)
 		}

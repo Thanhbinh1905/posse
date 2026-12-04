@@ -752,7 +752,7 @@ func (g *guard) command(e *shellEnv, args []string, literal []bool, raw, stdin s
 			if gitRemoteWrite(e, args[1:], literal[1:]) {
 				return refuse(ruleGitPush, raw, "Workers must push their Task branch through `posse publish`, not `git push`")
 			}
-			if target := gitTargetOutsideWorker(e, args[1:], literal[1:], g.writable); target != "" && !gitRemoteInspection(args[1:], literal[1:]) {
+			if target := gitTargetOutsideWorker(e, args[1:], literal[1:], g.writable); target != "" && !gitRemoteInspection(e, args[1:], literal[1:]) {
 				return refuse(ruleWorkerHomeWrite, raw, "it runs Git against "+target+" outside this Worker's Sandbox and Task scratch")
 			}
 			return false, guardReason{}
@@ -830,7 +830,7 @@ func (g *guard) command(e *shellEnv, args []string, literal []bool, raw, stdin s
 	return false, guardReason{}
 }
 
-func gitRemoteInspection(args []string, literal []bool) bool {
+func gitRemoteInspection(e *shellEnv, args []string, literal []bool) bool {
 	index := 0
 	for index < len(args) {
 		if !literal[index] {
@@ -850,7 +850,32 @@ func gitRemoteInspection(args []string, literal []bool) bool {
 		}
 	}
 command:
-	return index+2 == len(args) && literal[index] && args[index] == "remote" && literal[index+1] && oneOfString(args[index+1], "-v", "--verbose")
+	if index+2 != len(args) || !literal[index] || args[index] != "remote" || !literal[index+1] || !oneOfString(args[index+1], "-v", "--verbose") {
+		return false
+	}
+	cwd := gitEffectiveCWD(e, args, literal)
+	if cwd == "" {
+		return false
+	}
+	if _, found, known := gitConfigAlias(e, cwd, "remote"); !known || found {
+		return false
+	}
+	if e.unknown["GIT_CONFIG_COUNT"] || e.unknown["GIT_CONFIG_PARAMETERS"] || strings.Contains(strings.ToLower(e.values["GIT_CONFIG_PARAMETERS"]), "alias.") {
+		return false
+	}
+	if e.exported["GIT_CONFIG_COUNT"] {
+		count, err := strconv.Atoi(e.values["GIT_CONFIG_COUNT"])
+		if err != nil || count < 0 || count > 128 {
+			return false
+		}
+		for i := 0; i < count; i++ {
+			suffix := strconv.Itoa(i)
+			if e.unknown["GIT_CONFIG_KEY_"+suffix] || e.unknown["GIT_CONFIG_VALUE_"+suffix] || strings.EqualFold(e.values["GIT_CONFIG_KEY_"+suffix], "alias.remote") {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func gitTargetOutsideWorker(e *shellEnv, args []string, literal []bool, writable []string) string {
