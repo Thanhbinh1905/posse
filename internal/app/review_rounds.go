@@ -1304,6 +1304,22 @@ func (s *Service) startParallelGreenhouseReviewsTracked(ctx context.Context, db 
 				_ = releaseParallelReviewLock(lock)
 				return err
 			}
+			if !explicitStart {
+				requests, err = db.GreenhouseReviewRequests(ctx, project.ID)
+				if err != nil {
+					_ = releaseParallelReviewLock(lock)
+					return err
+				}
+				failures, _ = repeatedGreenhouseReviewFailures(requests, change.ID, target.Repository, target.Commit)
+				if failures >= greenhouseReviewFailureLimit {
+					_, err = db.CreateGreenhouseNeedsDecisionNoticeOnce(ctx, project.ID, change.ID, target.Repository, target.Commit, "Needs a decision: split the change or land it another way. Latest failure: "+reason)
+					_ = releaseParallelReviewLock(lock)
+					if err != nil {
+						return err
+					}
+					continue
+				}
+			}
 		}
 		args := []string{"_greenhouse", "review", taskIDString(change.Seq), "--head", target.Commit, "--parallel-owner", ownerPath, "--parallel-lock-fd", "3"}
 		if restarted {

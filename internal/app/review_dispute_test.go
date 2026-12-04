@@ -72,7 +72,7 @@ auto_teardown = "never"
 func TestReviewDisputeAcceptsPrintedGreenhouseFindingID(t *testing.T) {
 	f := newPRMergeFixture(t, "local", store.StateDone)
 	ctx := context.Background()
-	verdict := store.Verdict{TaskID: f.task.ID, Repository: f.project.Name, Provider: store.GreenhouseReviewProvider, Protocol: "2", Grant: "shop/t1/shop/r1", Head: f.headSHA, Target: f.headSHA, ReviewBase: f.headSHA, Outcome: "findings", Blocking: 1, Mode: "gate", Findings: []store.ProviderFinding{{Key: "G-42", Severity: "P1", Origin: "correctness", Path: "main.go", Line: 1, Excerpt: "false claim", Head: f.headSHA}}}
+	verdict := store.Verdict{TaskID: f.task.ID, Repository: f.project.Name, Provider: store.GreenhouseReviewProvider, Protocol: "2", Grant: "shop/t1/shop/r1", Head: f.headSHA, Target: f.headSHA, ReviewBase: f.headSHA, Outcome: "findings", Blocking: 1, Mode: "gate", Findings: []store.ProviderFinding{{Key: "G-42", Severity: "P1", Origin: "correctness", Path: "main.go", Line: 1, Excerpt: "false claim", Head: f.headSHA}, {Key: "G-1", Severity: "P1", Origin: "correctness", Path: "other.go", Line: 2, Excerpt: "another false claim", Head: f.headSHA}}}
 	if recorded, err := f.db.RecordGreenhouseVerdict(ctx, verdict, func(context.Context) (string, error) { return f.headSHA, nil }); err != nil || !recorded {
 		t.Fatalf("record P1 Verdict: recorded=%v err=%v", recorded, err)
 	}
@@ -87,8 +87,46 @@ func TestReviewDisputeAcceptsPrintedGreenhouseFindingID(t *testing.T) {
 	if err := f.db.QueryRowContext(ctx, `SELECT origin FROM decisions WHERE task_id=? AND kind='review_dispute'`, f.task.ID).Scan(&origin); err != nil || !strings.Contains(origin, ":1:") {
 		t.Fatalf("dispute Decision origin = %q, %v; want resolved database finding ID 1", origin, err)
 	}
-	if code, output, _ := f.run("review", "dispute", "t1", "G-42", "--evidence", evidence); code != 0 {
+	if code, output, _ := f.run("review", "dispute", "t1", "key:G-42", "--evidence", evidence); code != 0 {
 		t.Fatalf("dispute provider-key Greenhouse ID: %d %s", code, output)
+	}
+	if code, output, _ := f.run("review", "dispute", "t1", "key:G-1", "--evidence", evidence); code != 0 {
+		t.Fatalf("dispute provider key colliding with printed ID: %d %s", code, output)
+	}
+	var count int
+	if err := f.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM decisions WHERE task_id=? AND kind='review_dispute' AND origin LIKE 'review_dispute:%:2:%'`, f.task.ID).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("provider-key collision Decision count = %d, %v; want only database finding ID 2", count, err)
+	}
+}
+
+func TestReviewDisputeRejectsAmbiguousProviderKeyAcrossWorkspaceMembers(t *testing.T) {
+	f := newWorkspaceMergeFixture(t, `review_provider = "greenhouse"
+[defaults]
+review = "full-pipeline"
+merge_mode = "local"
+auto_teardown = "never"
+`, []string{"backend", "worker"}, []string{"backend", "worker"})
+	ctx := context.Background()
+	targets, err := changeCandidateTargets(ctx, f.db, f.project, f.task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var firstHead string
+	for index, target := range targets {
+		if index == 0 {
+			firstHead = target.Commit
+		}
+		verdict := store.Verdict{TaskID: f.task.ID, Repository: target.Repository, Provider: store.GreenhouseReviewProvider, Protocol: "2", Grant: "stack/t1/" + target.Repository + "/r1", Head: target.Commit, Target: target.Commit, ReviewBase: target.Commit, Outcome: "findings", Blocking: 1, Mode: "gate", Findings: []store.ProviderFinding{{Key: "G-42", Severity: "P1", Origin: "correctness", Path: "main.go", Line: 1, Excerpt: "false claim", Head: target.Commit}}}
+		if recorded, err := f.db.RecordGreenhouseVerdict(ctx, verdict, func(context.Context) (string, error) { return target.Commit, nil }); err != nil || !recorded {
+			t.Fatalf("record %s finding: recorded=%v err=%v", target.Repository, recorded, err)
+		}
+	}
+	evidence := filepath.Join(t.TempDir(), "evidence.md")
+	if err := os.WriteFile(evidence, []byte("Test: validation rejects this finding.\nHead: "+firstHead+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code := f.run("review", "dispute", "t1", "key:G-42", "--evidence", evidence); code == 0 || !strings.Contains(f.out.String(), "ambiguous") {
+		t.Fatalf("ambiguous provider key = %d %s; want refusal", code, f.out.String())
 	}
 }
 

@@ -2144,6 +2144,40 @@ func TestExplicitGreenhouseRetryStartsFreshFailureEpoch(t *testing.T) {
 	}
 }
 
+func TestDeadOwnerThirdFailureStopsBeforeLaunchingAnotherReview(t *testing.T) {
+	f := newPRMergeFixture(t, "local", store.StateDone)
+	ctx := context.Background()
+	for i := 0; i < 2; i++ {
+		at := int64(10 + i)
+		if err := f.db.RecordGreenhouseReviewRequest(ctx, store.GreenhouseReviewRequest{ProjectID: f.project.ID, TaskID: f.task.ID, Repository: f.project.Name, RequestedHead: f.headSHA, Provider: store.GreenhouseReviewProvider, RequestedAt: at, SettledAt: at, Outcome: "failed"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	roundDir := filepath.Join(f.home, "projects", f.project.Name, "tasks", "t1", "greenhouse")
+	ownerPath := parallelReviewOwnerPath(roundDir, f.project.Name)
+	if err := writeParallelReviewOwner(ownerPath, parallelReviewOwner{PID: 2147483647, Head: f.headSHA, RequestedAt: 20}); err != nil {
+		t.Fatal(err)
+	}
+	starts := 0
+	previous := selfExecCommand
+	selfExecCommand = func(...string) (*exec.Cmd, error) {
+		starts++
+		return exec.Command("true"), nil
+	}
+	t.Cleanup(func() { selfExecCommand = previous })
+	started := false
+	if err := f.service.startParallelGreenhouseReviewsTracked(ctx, f.db, f.home, f.project, f.task, []store.ReviewTarget{{Repository: f.project.Name, Commit: f.headSHA}}, &started, false); err != nil {
+		t.Fatal(err)
+	}
+	if started || starts != 0 {
+		t.Fatalf("dead-owner failure limit started=%t, child starts=%d; want no new attempt", started, starts)
+	}
+	notices, err := f.db.Notices(ctx, f.project.ID, false)
+	if err != nil || countNoticeKind(notices, "needs_decision") != 1 {
+		t.Fatalf("dead-owner failure-limit Notices = %+v, %v; want one needs_decision Notice", notices, err)
+	}
+}
+
 func TestParallelReviewDoesNotRetryNonRetryableSizeErrors(t *testing.T) {
 	for _, message := range []string{
 		"intent_too_long: intent is 8193 bytes; maximum is 8192",

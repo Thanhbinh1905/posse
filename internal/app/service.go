@@ -213,7 +213,7 @@ func (s *Service) commands() *axi.Command {
 			{Name: "waive", Usage: "$ review waive <change> [--repo <member>] --head <sha> --user-approved <quote>", Summary: "Waive Greenhouse review for one exact PR-delivery head. Forge CI is still required.", Handler: s.reviewWaive},
 			{Name: "carry", Usage: "$ review carry <change> <passed-head> <candidate-head>", Summary: "Record a Review-only carry for a tree-identical private candidate merge.", Handler: s.reviewCarry},
 			{Name: "dispose", Usage: "$ review dispose <change> <F-n|P-n>... <fix|accept|defer|withdraw|reclassify> [--severity P0|P1|P2|P3] [--issue <url>] [--reason <text>] [--user-approved <quote>]", Summary: "Record a finding disposition or queue a whole-pattern fix.", Handler: s.reviewDispose},
-			{Name: "dispute", Usage: "$ review dispute <change> <F-n> --evidence <file>", Summary: "Request a User Decision to withdraw a disproved P0/P1 Greenhouse finding.", Handler: s.reviewDispute},
+			{Name: "dispute", Usage: "$ review dispute <change> <G-n|F-n|key:<provider-key>> --evidence <file>", Summary: "Request a User Decision to withdraw a disproved P0/P1 Greenhouse finding.", Handler: s.reviewDispute},
 			{Name: "merge", Usage: "$ review merge <change> <P-n> <P-n>...", Summary: "Merge duplicate Finding Patterns into the first pattern.", Handler: s.reviewMergePatterns},
 			{Name: "followups", Usage: "$ review followups", Summary: "List the Project's unlinked non-blocking findings or the Worker's assigned findings.", Handler: s.reviewFollowups, Subcommands: []*axi.Command{
 				{Name: "defer", Usage: "$ review followups defer --area <dir> [--repo <repository>] --issue <url>", Summary: "Defer every listed finding of one area to its rolling follow-up issue.", Handler: s.reviewFollowupsDefer},

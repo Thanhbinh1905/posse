@@ -3,6 +3,7 @@ package app
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -27,7 +28,7 @@ func (s *Service) reviewDispute(ctx *axi.Context, args []string) error {
 	}
 	findingID := parsed.Positionals[1]
 	if strings.TrimSpace(findingID) != findingID || findingID == "" {
-		return axi.Usage("finding id must match a Greenhouse finding ID")
+		return axi.Usage("finding id must match a printed G-n ID, F-n ID, or key:<provider-key>")
 	}
 	db, _, err := s.openDB()
 	if err != nil {
@@ -52,23 +53,20 @@ func (s *Service) reviewDispute(ctx *axi.Context, args []string) error {
 	var finding store.ProviderFindingDetail
 	var lookupErr error
 	found := false
-	prefix := ""
-	if strings.HasPrefix(findingID, "G-") {
-		prefix = "G-"
-	} else if strings.HasPrefix(findingID, "F-") {
-		prefix = "F-"
-	}
-	if prefix != "" {
-		if seq, parseErr := strconv.Atoi(strings.TrimPrefix(findingID, prefix)); parseErr == nil && seq > 0 {
+	if strings.HasPrefix(findingID, "G-") || strings.HasPrefix(findingID, "F-") {
+		seq, parseErr := strconv.Atoi(findingID[2:])
+		if parseErr == nil && seq > 0 {
 			finding, lookupErr = db.ProviderFindingForTask(ctx.Context, change.ID, seq)
 			found = lookupErr == nil
 		}
-	}
-	if !found {
-		finding, lookupErr = db.ProviderFindingForTaskByKey(ctx.Context, change.ID, findingID)
+	} else if strings.HasPrefix(findingID, "key:") && len(findingID) > len("key:") {
+		finding, lookupErr = db.ProviderFindingForTaskByKey(ctx.Context, change.ID, strings.TrimPrefix(findingID, "key:"))
 		found = lookupErr == nil
 	}
 	if !found {
+		if errors.Is(lookupErr, store.ErrProviderFindingKeyAmbiguous) {
+			return axi.Failure("review_dispute_ambiguous", "Greenhouse provider finding key matches multiple current findings; use the printed G-n finding ID", false)
+		}
 		return axi.Failure("review_dispute_refused", "Greenhouse finding not found in the latest Verdict", false)
 	}
 	if finding.State != "open" && finding.State != "disputed" {

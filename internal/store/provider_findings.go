@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -12,6 +13,7 @@ import (
 
 type ProviderFindingDetail struct {
 	FindingSeq  int
+	FindingKey  string
 	PatternSeq  int
 	PatternKey  string
 	Title       string
@@ -93,23 +95,35 @@ func recordProviderFindingsTx(ctx context.Context, tx *sql.Tx, verdictID int64, 
 
 func (db *DB) ProviderFindingForTask(ctx context.Context, taskID int64, seq int) (ProviderFindingDetail, error) {
 	var finding ProviderFindingDetail
-	err := db.QueryRowContext(ctx, `SELECT f.id,f.pattern_seq,p.key,p.title,p.rule,p.fix_guidance,COALESCE((SELECT e.note FROM provider_finding_events e WHERE e.finding_id=f.id AND e.event='guidance' ORDER BY e.id DESC LIMIT 1),p.fix_guidance,''),f.repo,f.head_sha,f.path,f.line,f.excerpt,f.severity,f.origin,CASE WHEN EXISTS(SELECT 1 FROM provider_finding_events e WHERE e.finding_id=f.id AND e.event='withdrawn') THEN 'withdrawn' ELSE f.state END
+	err := db.QueryRowContext(ctx, `SELECT f.id,f.finding_key,f.pattern_seq,p.key,p.title,p.rule,p.fix_guidance,COALESCE((SELECT e.note FROM provider_finding_events e WHERE e.finding_id=f.id AND e.event='guidance' ORDER BY e.id DESC LIMIT 1),p.fix_guidance,''),f.repo,f.head_sha,f.path,f.line,f.excerpt,f.severity,f.origin,CASE WHEN EXISTS(SELECT 1 FROM provider_finding_events e WHERE e.finding_id=f.id AND e.event='withdrawn') THEN 'withdrawn' ELSE f.state END
 FROM provider_findings f JOIN provider_finding_patterns p ON p.task_id=f.task_id AND p.seq=f.pattern_seq
 JOIN current_verdicts v ON v.id=f.verdict_id
-WHERE f.task_id=? AND f.id=? AND v.provider=f.provider AND v.id=(SELECT id FROM current_verdicts latest WHERE latest.task_id=f.task_id AND latest.repo=f.repo AND latest.provider=f.provider ORDER BY latest.recorded_at DESC,latest.id DESC LIMIT 1)`, taskID, seq).Scan(&finding.FindingSeq, &finding.PatternSeq, &finding.PatternKey, &finding.Title, &finding.Rule, &finding.FixGuidance, &finding.Guidance,
+WHERE f.task_id=? AND f.id=? AND v.provider=f.provider AND v.id=(SELECT id FROM current_verdicts latest WHERE latest.task_id=f.task_id AND latest.repo=f.repo AND latest.provider=f.provider ORDER BY latest.recorded_at DESC,latest.id DESC LIMIT 1)`, taskID, seq).Scan(&finding.FindingSeq, &finding.FindingKey, &finding.PatternSeq, &finding.PatternKey, &finding.Title, &finding.Rule, &finding.FixGuidance, &finding.Guidance,
 		&finding.Repository, &finding.HeadSHA, &finding.Path, &finding.Line, &finding.Excerpt, &finding.Severity, &finding.Origin, &finding.State)
 	return finding, err
 }
 
+var ErrProviderFindingKeyAmbiguous = errors.New("Greenhouse provider finding key is ambiguous")
+
 func (db *DB) ProviderFindingForTaskByKey(ctx context.Context, taskID int64, key string) (ProviderFindingDetail, error) {
-	var seq int
-	err := db.QueryRowContext(ctx, `SELECT f.id FROM provider_findings f JOIN current_verdicts v ON v.id=f.verdict_id
-WHERE f.task_id=? AND f.finding_key=? AND v.provider=f.provider
-AND v.id=(SELECT id FROM current_verdicts latest WHERE latest.task_id=f.task_id AND latest.repo=f.repo AND latest.provider=f.provider ORDER BY latest.recorded_at DESC,latest.id DESC LIMIT 1)`, taskID, key).Scan(&seq)
+	findings, err := db.ProviderFindingsForTask(ctx, taskID)
 	if err != nil {
 		return ProviderFindingDetail{}, err
 	}
-	return db.ProviderFindingForTask(ctx, taskID, seq)
+	var match *ProviderFindingDetail
+	for i := range findings {
+		if findings[i].FindingKey != key {
+			continue
+		}
+		if match != nil {
+			return ProviderFindingDetail{}, ErrProviderFindingKeyAmbiguous
+		}
+		match = &findings[i]
+	}
+	if match == nil {
+		return ProviderFindingDetail{}, sql.ErrNoRows
+	}
+	return *match, nil
 }
 
 func (db *DB) WithdrawProviderFinding(ctx context.Context, taskID, findingID, decisionID int64, evidenceDigest, userQuote string) error {
@@ -139,7 +153,7 @@ func (db *DB) WithdrawProviderFinding(ctx context.Context, taskID, findingID, de
 }
 
 func (db *DB) ProviderFindingsForTask(ctx context.Context, taskID int64) ([]ProviderFindingDetail, error) {
-	rows, err := db.QueryContext(ctx, `SELECT f.id,f.pattern_seq,p.key,p.title,p.rule,p.fix_guidance,COALESCE((SELECT e.note FROM provider_finding_events e WHERE e.finding_id=f.id AND e.event='guidance' ORDER BY e.id DESC LIMIT 1),p.fix_guidance,''),f.repo,f.head_sha,f.path,f.line,f.excerpt,f.severity,f.origin,CASE WHEN EXISTS(SELECT 1 FROM provider_finding_events e WHERE e.finding_id=f.id AND e.event='withdrawn') THEN 'withdrawn' ELSE f.state END
+	rows, err := db.QueryContext(ctx, `SELECT f.id,f.finding_key,f.pattern_seq,p.key,p.title,p.rule,p.fix_guidance,COALESCE((SELECT e.note FROM provider_finding_events e WHERE e.finding_id=f.id AND e.event='guidance' ORDER BY e.id DESC LIMIT 1),p.fix_guidance,''),f.repo,f.head_sha,f.path,f.line,f.excerpt,f.severity,f.origin,CASE WHEN EXISTS(SELECT 1 FROM provider_finding_events e WHERE e.finding_id=f.id AND e.event='withdrawn') THEN 'withdrawn' ELSE f.state END
 FROM provider_findings f JOIN provider_finding_patterns p ON p.task_id=f.task_id AND p.seq=f.pattern_seq
 JOIN current_verdicts v ON v.id=f.verdict_id
 WHERE f.task_id=? AND v.provider=f.provider AND v.id=(SELECT id FROM current_verdicts latest WHERE latest.task_id=f.task_id AND latest.repo=f.repo AND latest.provider=f.provider ORDER BY latest.recorded_at DESC,latest.id DESC LIMIT 1)
@@ -151,7 +165,7 @@ ORDER BY f.repo,f.pattern_seq,f.id`, taskID)
 	var findings []ProviderFindingDetail
 	for rows.Next() {
 		var finding ProviderFindingDetail
-		if err := rows.Scan(&finding.FindingSeq, &finding.PatternSeq, &finding.PatternKey, &finding.Title, &finding.Rule, &finding.FixGuidance, &finding.Guidance,
+		if err := rows.Scan(&finding.FindingSeq, &finding.FindingKey, &finding.PatternSeq, &finding.PatternKey, &finding.Title, &finding.Rule, &finding.FixGuidance, &finding.Guidance,
 			&finding.Repository, &finding.HeadSHA, &finding.Path, &finding.Line, &finding.Excerpt, &finding.Severity, &finding.Origin, &finding.State); err != nil {
 			return nil, err
 		}
