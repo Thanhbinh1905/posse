@@ -331,6 +331,11 @@ func (s *Service) cancelWatchMaintenance() {
 	}
 }
 
+func (s *Service) stopWatchMaintenance(timeout time.Duration) bool {
+	s.cancelWatchMaintenance()
+	return s.waitForWatchMaintenance(timeout)
+}
+
 func (s *Service) waitForWatchMaintenance(timeout time.Duration) bool {
 	done := make(chan struct{})
 	go func() {

@@ -1154,8 +1154,7 @@ func (s *Service) runWatchLoop(ctx *axi.Context, db *store.DB, project store.Pro
 		loopCtx = withWatchProgress(loopCtx, progress.Report)
 	}
 	defer func() {
-		s.cancelWatchMaintenance()
-		if !s.waitForWatchMaintenance(4 * time.Second) {
+		if !s.stopWatchMaintenance(4 * time.Second) {
 			fmt.Fprintln(ctx.ErrOut, "Watch maintenance shutdown timed out; unfinished poll claims will expire")
 		}
 	}()
