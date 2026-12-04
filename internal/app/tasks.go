@@ -14,6 +14,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/dispatch"
@@ -1481,7 +1483,7 @@ func workerProtocol(home string, project store.Project, task store.Task, brief d
 	workerCache := workerGoBuildCachePath(home)
 	work += " Wrap heavy commands, including multi-package `go test`, every `-race` run, `scripts/preflight.sh` and E2E shard runs, with `posse heavy -- <command>`. Wrap Greenhouse `cmd/eval run`, `judge` and `fix-run` with `posse heavy --class reviewer -- <command>`. Run those commands in the background and wait for them so slot waits do not occupy the agent's foreground-command timeout."
 	temporaryFiles := fmt.Sprintf("Use the Posse-owned Task scratch directory `%s` for every temporary file, repro fixture, test home and Task-specific cache. Posse exports `TMPDIR`, `GOTMPDIR`, `TMP` and `TEMP` to this directory. Do not write temporary data to `/tmp` or the Sandbox. Go builds use the shared Posse-owned `GOCACHE` at `%s`, which is shared across Tasks and periodically pruned; `GOMODCACHE` remains the user's shared module cache. Do not create per-Task Go caches.", scratchPath, workerCache)
-	signalFiles := fmt.Sprintf("Files passed to `--findings`, `--report` and `--attach` may be in this Worker's worktree or this Task's scratch directory (`%s`); relative paths resolve against the shell's current directory, and paths outside those locations are refused. Scratch attachments are saved under the Task Report's `scratch/` directory.", scratchPath)
+	signalFiles := fmt.Sprintf("Files passed to `--findings`, `--report` and `--attach` may be in this Worker's worktree or this Task's scratch directory (`%s`); relative paths resolve against the shell's current directory, and paths outside those locations are refused. Scratch attachments are saved under the Task Report's `scratch/` directory. Use `--attach` only on a Research or Review done Signal; Change evidence belongs in `posse publish --proof-file`.", scratchPath)
 	header := fmt.Sprintf("# Worker protocol\n\nTask: %s\nProject: %s\n", taskIDString(task.Seq), project.Name)
 	if brief.Ticket != nil {
 		header += "Ticket: " + brief.Ticket.String() + "\n"
@@ -4089,12 +4091,26 @@ func validateChangeSignal(ctx context.Context, task store.Task) error {
 	return nil
 }
 
+func writeSignalFile(path string, contents []byte) error {
+	fd, err := unix.Open(path, unix.O_WRONLY|unix.O_TRUNC|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if errors.Is(err, unix.ENOENT) {
+		return writeFile(path, contents)
+	}
+	if err != nil {
+		return err
+	}
+	file := os.NewFile(uintptr(fd), path)
+	defer file.Close()
+	_, err = file.Write(contents)
+	return err
+}
+
 func copySignalFile(home string, project store.Project, task store.Task, supplied, destination string) (string, error) {
 	path, contents, err := resolveSignalFile(home, project, task, supplied)
 	if err != nil {
 		return "", err
 	}
-	if err := writeFile(destination, contents); err != nil {
+	if err := writeSignalFile(destination, contents); err != nil {
 		return "", err
 	}
 	return path, nil

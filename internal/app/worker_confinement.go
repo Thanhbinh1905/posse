@@ -274,7 +274,7 @@ func workerConfinementEnvironment(home, sandbox, scratch, taskHome, kind, mode s
 	binDir := filepath.Join(harnessHome, "bin")
 	configDir := filepath.Join(harnessHome, "config")
 	stateDir := filepath.Join(harnessHome, "state")
-	for _, dir := range []string{harnessHome, binDir, stateDir, filepath.Join(stateDir, "cache")} {
+	for _, dir := range []string{harnessHome, binDir, stateDir, filepath.Join(stateDir, "cache"), filepath.Join(taskHome, "scratch")} {
 		if err := ensurePrivateDirectory(dir); err != nil {
 			return nil, err
 		}
@@ -294,7 +294,7 @@ func workerConfinementEnvironment(home, sandbox, scratch, taskHome, kind, mode s
 	if heavyDir, err = realDirectoryWithoutSymlink(heavyDir); err != nil {
 		return nil, err
 	}
-	writable := []string{sandbox, scratch, stateDir, cache, modCache, heavyDir}
+	writable := []string{sandbox, scratch, filepath.Join(taskHome, "scratch"), stateDir, cache, modCache, heavyDir}
 	gitWritable, err := workerGitMetadataDirectories(gitRepositories)
 	if err != nil {
 		return nil, err
@@ -304,6 +304,11 @@ func workerConfinementEnvironment(home, sandbox, scratch, taskHome, kind, mode s
 	if err != nil {
 		return nil, err
 	}
+	signalFiles, err := workerSignalArtifactFiles(taskHome)
+	if err != nil {
+		return nil, err
+	}
+	databaseFiles = append(databaseFiles, signalFiles...)
 	if err := ensureWorkerLockFiles(home, taskHome, projectID, gitRepositories); err != nil {
 		return nil, err
 	}
@@ -356,15 +361,15 @@ func workerConfinementEnvironment(home, sandbox, scratch, taskHome, kind, mode s
 	return env, nil
 }
 
-// workerGitConfigEnvironment turns off Git auto maintenance, whose ref packing
-// takes packed-refs.lock in the shared Git directory outside the write rules.
+// workerGitConfigEnvironment turns off Git auto maintenance and automatic GC,
+// whose ref packing takes packed-refs.lock in the shared Git directory.
 // It keeps any configuration the Posse environment already passes this way.
 func workerGitConfigEnvironment() map[string]string {
 	count, err := strconv.Atoi(os.Getenv("GIT_CONFIG_COUNT"))
 	if err != nil || count < 0 {
 		count = 0
 	}
-	env := make(map[string]string, 2*count+3)
+	env := make(map[string]string, 2*count+5)
 	for index := 0; index < count; index++ {
 		suffix := strconv.Itoa(index)
 		env["GIT_CONFIG_KEY_"+suffix] = os.Getenv("GIT_CONFIG_KEY_" + suffix)
@@ -373,7 +378,10 @@ func workerGitConfigEnvironment() map[string]string {
 	suffix := strconv.Itoa(count)
 	env["GIT_CONFIG_KEY_"+suffix] = "maintenance.auto"
 	env["GIT_CONFIG_VALUE_"+suffix] = "false"
-	env["GIT_CONFIG_COUNT"] = strconv.Itoa(count + 1)
+	suffix = strconv.Itoa(count + 1)
+	env["GIT_CONFIG_KEY_"+suffix] = "gc.auto"
+	env["GIT_CONFIG_VALUE_"+suffix] = "0"
+	env["GIT_CONFIG_COUNT"] = strconv.Itoa(count + 2)
 	return env
 }
 
@@ -478,6 +486,18 @@ func ensureGoModuleCache() (string, error) {
 		return "", fmt.Errorf("create shared Go module cache: %w", err)
 	}
 	return realDirectory(modCache)
+}
+
+func workerSignalArtifactFiles(taskHome string) ([]string, error) {
+	files := make([]string, 0, 2)
+	for _, name := range []string{"report.md", "findings.toon", "findings.json"} {
+		path := filepath.Join(taskHome, name)
+		if err := ensureRegularFile(path, true); err != nil {
+			return nil, fmt.Errorf("Worker Signal artifact %s: %w", path, err)
+		}
+		files = append(files, path)
+	}
+	return files, nil
 }
 
 // workerDatabaseFiles returns posse.db and its WAL and shared-memory files,

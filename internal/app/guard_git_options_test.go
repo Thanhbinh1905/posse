@@ -17,6 +17,40 @@ func TestWorkerGitGuardRefusesGitAfterUnresolvedCd(t *testing.T) {
 	}
 }
 
+func TestWorkerGitGuardKeepsSandboxCWDAfterPosseCommand(t *testing.T) {
+	scope, _ := guardFixture(t)
+	repo := t.TempDir()
+	gitTest(t, repo, "init")
+	nested := filepath.Join(repo, "cloud-database-backend")
+	if err := os.Mkdir(nested, 0700); err != nil {
+		t.Fatal(err)
+	}
+	gitTest(t, nested, "init")
+	scope.cwd = repo
+	scope.writable = append(scope.writable, repo)
+	for _, command := range []string{
+		"posse _skill-use x && git status --short",
+		"posse _skill-use x && cd cloud-database-backend && git status --short",
+	} {
+		if refused, reason := guardCommand(command, scope); refused {
+			t.Errorf("Sandbox Git command after posse %q refused: %#v", command, reason)
+		}
+	}
+}
+
+func TestWorkerGitGuardKeepsPossibleCWDWhenAndChainFailsBeforeNextStatement(t *testing.T) {
+	scope, _ := guardFixture(t)
+	repo := t.TempDir()
+	gitTest(t, repo, "init")
+	sandbox := t.TempDir()
+	scope.cwd = repo
+	scope.writable = append(scope.writable, sandbox)
+	command := "cd /tmp && cd " + filepath.Join(sandbox, "missing") + "; git status --short"
+	if refused, reason := guardCommand(command, scope); !refused {
+		t.Fatalf("Git after a possibly failed && chain was allowed: %#v", reason)
+	}
+}
+
 func TestWorkerGitGuardDoesNotRunGitFromPATHWhileChecking(t *testing.T) {
 	scope, _ := guardFixture(t)
 	repo := t.TempDir()
@@ -38,6 +72,30 @@ func TestWorkerGitGuardDoesNotRunGitFromPATHWhileChecking(t *testing.T) {
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatalf("guard executed the PATH-provided Git program: %v", err)
+	}
+}
+
+func TestWorkerGitGuardAllowsRemoteInspectionOutsideWorker(t *testing.T) {
+	scope, _ := guardFixture(t)
+	repo := t.TempDir()
+	if err := os.Mkdir(filepath.Join(repo, ".git"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	foreign := t.TempDir()
+	gitTest(t, foreign, "init")
+	gitTest(t, foreign, "config", "alias.remote", "update-ref refs/heads/pwn HEAD")
+	inspection := t.TempDir()
+	gitTest(t, inspection, "init")
+	scope.cwd = repo
+	for _, command := range []string{"git remote -v", "git -C " + inspection + " remote -v"} {
+		if refused, reason := guardCommand(command, scope); refused {
+			t.Errorf("read-only remote inspection %q refused: %#v", command, reason)
+		}
+	}
+	for _, command := range []string{"git remote add origin https://example.com/repo.git", "git -C " + foreign + " remote remove origin", "git -C " + foreign + " remote -v", "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.remote GIT_CONFIG_VALUE_0='update-ref refs/heads/pwn HEAD' git -C " + inspection + " remote -v"} {
+		if refused, _ := guardCommand(command, scope); !refused {
+			t.Errorf("remote mutation %q allowed outside Worker", command)
+		}
 	}
 }
 

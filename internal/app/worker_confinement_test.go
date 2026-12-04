@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -192,6 +193,16 @@ func shimPolicy(t *testing.T, env map[string]string, command string) confine.Pol
 	return policy
 }
 
+func TestWorkerGitConfigEnvironmentDisablesAutomaticRefPacking(t *testing.T) {
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "user.name")
+	t.Setenv("GIT_CONFIG_VALUE_0", "Worker")
+	env := workerGitConfigEnvironment()
+	if env["GIT_CONFIG_COUNT"] != "3" || env["GIT_CONFIG_KEY_0"] != "user.name" || env["GIT_CONFIG_VALUE_0"] != "Worker" || env["GIT_CONFIG_KEY_1"] != "maintenance.auto" || env["GIT_CONFIG_VALUE_1"] != "false" || env["GIT_CONFIG_KEY_2"] != "gc.auto" || env["GIT_CONFIG_VALUE_2"] != "0" {
+		t.Fatalf("worker Git config = %#v", env)
+	}
+}
+
 func TestWorkerConfinementCreatesShimForEachWorkerHarness(t *testing.T) {
 	f := newConfinementFixture(t)
 	for kind, envKey := range map[string]string{"pi": "PI_CODING_AGENT_DIR", "codex": "CODEX_HOME", "claude": "CLAUDE_CONFIG_DIR"} {
@@ -261,7 +272,7 @@ func TestWorkerConfinementWritesOnlyTaskStateCachesAndDatabaseFiles(t *testing.T
 	env := f.environment(t, "codex")
 	policy := shimPolicy(t, env, "codex")
 	harnessHome := filepath.Join(f.taskHome, "harness-home")
-	want := map[string]bool{f.sandbox: true, f.scratch: true, filepath.Join(harnessHome, "state"): true, env["GOCACHE"]: true, f.moduleCache: true, filepath.Join(f.root, "heavy"): true}
+	want := map[string]bool{f.sandbox: true, f.scratch: true, filepath.Join(f.taskHome, "scratch"): true, filepath.Join(harnessHome, "state"): true, env["GOCACHE"]: true, f.moduleCache: true, filepath.Join(f.root, "heavy"): true}
 	if len(policy.Writable) != len(want) {
 		t.Fatalf("writable directories = %v, want exactly %v", policy.Writable, want)
 	}
@@ -273,7 +284,7 @@ func TestWorkerConfinementWritesOnlyTaskStateCachesAndDatabaseFiles(t *testing.T
 			t.Fatalf("unexpected writable directory %q in %v", path, policy.Writable)
 		}
 	}
-	wantFiles := []string{filepath.Join(f.home, "posse.db"), filepath.Join(f.home, "posse.db-wal"), filepath.Join(f.home, "posse.db-shm")}
+	wantFiles := []string{filepath.Join(f.home, "posse.db"), filepath.Join(f.home, "posse.db-wal"), filepath.Join(f.home, "posse.db-shm"), filepath.Join(f.taskHome, "report.md"), filepath.Join(f.taskHome, "findings.toon"), filepath.Join(f.taskHome, "findings.json")}
 	if strings.Join(policy.Files, "\n") != strings.Join(wantFiles, "\n") {
 		t.Fatalf("writable files = %v, want exactly %v", policy.Files, wantFiles)
 	}
@@ -336,6 +347,69 @@ func TestWorkerConfinementKeepsCredentialsAndConfigOutsideWritableRules(t *testi
 				t.Fatalf("protected path %s is inside writable rule %s", protected, root)
 			}
 		}
+	}
+}
+
+func TestWorkerConfinementAllowsOnlyPrecreatedSignalArtifactFiles(t *testing.T) {
+	f := newConfinementFixture(t)
+	env := f.environment(t, "codex")
+	policy := shimPolicy(t, env, "codex")
+	want := []string{filepath.Join(f.taskHome, "report.md"), filepath.Join(f.taskHome, "findings.toon"), filepath.Join(f.taskHome, "findings.json")}
+	attachmentScratch := filepath.Join(f.taskHome, "scratch")
+	if !slices.Contains(policy.Writable, attachmentScratch) {
+		t.Errorf("Task attachment scratch %s missing from writable rules: %v", attachmentScratch, policy.Writable)
+	}
+	for _, path := range want {
+		if !slices.Contains(policy.Files, path) {
+			t.Errorf("Signal artifact %s missing from exact-file rules: %v", path, policy.Files)
+		}
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("Signal artifact %s not precreated: %v", path, err)
+		}
+	}
+	for _, path := range policy.Writable {
+		if path == f.taskHome || pathWithin(path, f.taskHome) && path != attachmentScratch && path != filepath.Join(f.taskHome, "harness-home", "state") {
+			t.Errorf("unexpected Task directory write rule: %s", path)
+		}
+	}
+}
+
+func TestConfinedSignalArtifactChild(t *testing.T) {
+	encoded := os.Getenv("POSSE_TEST_SIGNAL_POLICY")
+	if encoded == "" {
+		t.Skip("run by TestWorkerConfinementAllowsSignalArtifactWrites")
+	}
+	if os.Getenv(confine.MarkerEnv) == "" {
+		var policy confine.Policy
+		if err := json.Unmarshal([]byte(encoded), &policy); err != nil {
+			t.Fatal(err)
+		}
+		t.Fatal(confine.Exec(policy, os.Args[0], []string{os.Args[0], "-test.run=^TestConfinedSignalArtifactChild$"}, os.Environ()))
+	}
+	taskHome := os.Getenv("POSSE_TEST_TASK_HOME")
+	report := filepath.Join(taskHome, "report.md")
+	if err := writeSignalFile(report, []byte("report")); err != nil {
+		t.Fatalf("write precreated signal artifact: %v", err)
+	}
+	if err := writeFile(filepath.Join(taskHome, "scratch", "evidence.txt"), []byte("attachment")); err != nil {
+		t.Fatalf("write Signal attachment: %v", err)
+	}
+	if err := writeReviewFindingsArtifact(store.Project{Name: "shop"}, store.Task{Seq: 1}, os.Getenv("POSSE_TEST_HOME"), []byte("{}")); err != nil {
+		t.Fatalf("write Review findings artifact: %v", err)
+	}
+}
+
+func TestWorkerConfinementAllowsSignalArtifactWrites(t *testing.T) {
+	f := newConfinementFixture(t)
+	env := f.environment(t, "codex")
+	policy, err := json.Marshal(shimPolicy(t, env, "codex"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := exec.Command(os.Args[0], "-test.run=^TestConfinedSignalArtifactChild$")
+	child.Env = append(os.Environ(), "POSSE_TEST_SIGNAL_POLICY="+string(policy), "POSSE_TEST_TASK_HOME="+f.taskHome, "POSSE_TEST_HOME="+f.home)
+	if output, err := child.CombinedOutput(); err != nil {
+		t.Fatalf("confined Signal artifact write failed: %v\n%s", err, output)
 	}
 }
 
