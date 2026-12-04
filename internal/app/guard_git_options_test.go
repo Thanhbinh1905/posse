@@ -38,6 +38,18 @@ func TestWorkerGitGuardKeepsSandboxCWDAfterPosseCommand(t *testing.T) {
 	}
 }
 
+func TestWorkerGitGuardRefusesRemoteInspectionWithExternalGitDirAlias(t *testing.T) {
+	scope, _ := guardFixture(t)
+	foreign := t.TempDir()
+	gitTest(t, foreign, "init")
+	gitTest(t, foreign, "config", "alias.remote", "update-ref refs/heads/pwn HEAD")
+	scope.env = append(scope.env, "GIT_DIR="+filepath.Join(foreign, ".git"))
+	command := "git -C " + t.TempDir() + " remote -v"
+	if refused, reason := guardCommand(command, scope); !refused {
+		t.Fatalf("outside Git with external GIT_DIR alias was allowed: %#v", reason)
+	}
+}
+
 func TestWorkerGitGuardKeepsInheritedGitAliasesAcrossSkippedAndBranches(t *testing.T) {
 	scope, _ := guardFixture(t)
 	foreign := t.TempDir()

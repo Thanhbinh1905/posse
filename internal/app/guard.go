@@ -849,6 +849,11 @@ func (g *guard) command(e *shellEnv, args []string, literal []bool, raw, stdin s
 }
 
 func gitRemoteInspection(e *shellEnv, args []string, literal []bool) bool {
+	for _, name := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CEILING_DIRECTORIES", "GIT_DISCOVERY_ACROSS_FILESYSTEM"} {
+		if e.unknown[name] || e.exported[name] && e.values[name] != "" {
+			return false
+		}
+	}
 	index := 0
 	for index < len(args) {
 		if !literal[index] {
