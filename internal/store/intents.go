@@ -196,6 +196,21 @@ func (db *DB) RecordDiscardApprovalForIntent(ctx context.Context, intentID int64
 	return branchSHA, nil
 }
 
+func (db *DB) MarkTeardownIntentRetryable(ctx context.Context, intentID int64, processID int) error {
+	result, err := db.ExecContext(ctx, `UPDATE intents SET step=CASE WHEN step LIKE 'retryable:%' THEN step WHEN step LIKE 'resuming:retryable:%' THEN 'retryable:'||substr(substr(step,10),11) WHEN step LIKE 'resuming:%' THEN 'retryable:'||substr(step,10) ELSE 'retryable:'||step END,updated_at=? WHERE id=? AND process_id=? AND command='teardown'`, time.Now().UnixMilli(), intentID, processID)
+	if err != nil {
+		return err
+	}
+	changed, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if changed != 1 {
+		return ErrIntentOwned
+	}
+	return nil
+}
+
 func (db *DB) ClaimIntent(ctx context.Context, intentID int64, oldProcessID, newProcessID int, step string) (bool, error) {
 	bootID, startTime, _ := ProcessIdentityForPID(newProcessID)
 	result, err := db.ExecContext(ctx, `UPDATE intents SET process_id=?,process_boot_id=?,process_start_time=?,step=?,updated_at=? WHERE id=? AND process_id=?`, newProcessID, bootID, startTime, step, time.Now().UnixMilli(), intentID, oldProcessID)

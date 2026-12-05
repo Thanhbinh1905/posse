@@ -42,7 +42,8 @@ func (s *Service) startTaskIntentWithPayloadLockedAtStep(ctx context.Context, db
 		if intent.ProcessID == processID && intent.Command == command {
 			return intent, nil
 		}
-		if intent.Command != command || intentProcessAlive(intent) {
+		retryableTeardown := intent.Command == "teardown" && strings.HasPrefix(intent.Step, "retryable:")
+		if intent.Command != command || !retryableTeardown && intentProcessAlive(intent) {
 			return store.Intent{}, fmt.Errorf("task already has an active %s intent at %s", intent.Command, intent.Step)
 		}
 		claimed, claimErr := db.ClaimIntent(ctx, intent.ID, intent.ProcessID, processID, "resuming:"+intent.Step)
@@ -134,7 +135,7 @@ func (s *Service) runIntentStep(ctx context.Context, db *store.DB, intent store.
 		if err != nil {
 			return err
 		}
-		priorStep := strings.TrimPrefix(current.Step, "resuming:")
+		priorStep := strings.TrimPrefix(strings.TrimPrefix(current.Step, "resuming:"), "retryable:")
 		priorDone := strings.HasPrefix(priorStep, "done:")
 		priorName := strings.TrimPrefix(strings.TrimPrefix(priorStep, "done:"), "in_progress:")
 		if priorDone && priorName == step {
@@ -222,6 +223,10 @@ func (s *Service) runTeardownHelperStopStep(ctx context.Context, db *store.DB, i
 		return err
 	}
 	return s.completeIntentStep(ctx, db, current, "task.helpers.stop")
+}
+
+func markTeardownIntentRetryable(ctx context.Context, db *store.DB, intent store.Intent) error {
+	return db.MarkTeardownIntentRetryable(ctx, intent.ID, intent.ProcessID)
 }
 
 func (s *Service) completeIntentStep(ctx context.Context, db *store.DB, intent store.Intent, step string) error {

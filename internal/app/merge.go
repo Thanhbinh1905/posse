@@ -758,6 +758,11 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 			return result, axi.Failure("teardown_refused", "Task in state "+string(task.State)+" cannot be discarded", false)
 		}
 	}
+	operationLock, err := acquireFileLock(ctx, fmt.Sprintf("%s.teardown-%d.lock", db.Path, task.ID))
+	if err != nil {
+		return result, err
+	}
+	defer operationLock.Close()
 	release, err := s.holdTaskTeardown(ctx, db, task.ID)
 	if err != nil {
 		return result, err
@@ -804,7 +809,16 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 		if intentFinished {
 			return
 		}
-		if finishErr := db.FinishIntent(context.WithoutCancel(ctx), intent.ID, intent.ProcessID); finishErr != nil {
+		finishCtx := context.WithoutCancel(ctx)
+		var failure *axi.Error
+		if store.IsOnlyBusy(returnErr) || errors.As(returnErr, &failure) && failure.Code == "store_busy" {
+			if retryErr := markTeardownIntentRetryable(finishCtx, db, intent); retryErr == nil {
+				return
+			} else {
+				returnErr = errors.Join(returnErr, fmt.Errorf("mark Teardown intent retryable: %w", retryErr))
+			}
+		}
+		if finishErr := db.FinishIntent(finishCtx, intent.ID, intent.ProcessID); finishErr != nil {
 			returnErr = errors.Join(returnErr, fmt.Errorf("finish Teardown intent: %w", finishErr))
 		}
 	}()

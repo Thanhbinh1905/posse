@@ -8,9 +8,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
@@ -41,6 +43,94 @@ func TestIntentCrashHelperProcess(t *testing.T) {
 		os.Exit(5)
 	}
 	os.Exit(0)
+}
+
+func TestFailedTeardownLockReleasesIntentForRetry(t *testing.T) {
+	fixture, task, cfg := newMergedLocalTeardownFixture(t)
+	fake := fixture.service.Herdr.(*herdr.Fake)
+	snapshot := fake.SnapshotValue
+	snapshot.Panes[1].Agent = ""
+	adapter := &changingSnapshotAdapter{Fake: fake, snapshot: snapshot}
+	adapter.snapshot.Panes = adapter.snapshot.Panes[:1]
+	fixture.service.Herdr = adapter
+	ctx := context.Background()
+	root := t.TempDir()
+	marker := filepath.Join(root, "pause")
+	t.Setenv("POSSE_TEST_ROOT", root)
+	t.Setenv("POSSE_INTENT_PAUSE_AT", "teardown:before:scratch.remove")
+	t.Setenv("POSSE_INTENT_PAUSE_FILE", marker)
+	result := make(chan error, 1)
+	go func() {
+		_, err := fixture.service.teardownTask(ctx, fixture.db, fixture.project, cfg, task, false, "")
+		result <- err
+	}()
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		if _, err := os.Stat(marker); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			select {
+			case err := <-result:
+				t.Fatalf("Teardown ended before scratch.remove: %v", err)
+			default:
+				t.Fatal("Teardown did not reach scratch.remove")
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	lock, err := acquireFileLock(ctx, fixture.db.Path+".mount-lock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := os.WriteFile(marker+".continue", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-result; err == nil || !strings.Contains(err.Error(), "timed out acquiring") {
+		t.Fatalf("Teardown with a held mount lock returned %v, want lock timeout", err)
+	}
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+	intent, err := fixture.db.IntentByTask(ctx, task.ID)
+	if err != nil {
+		t.Fatalf("lock-timeout Teardown did not retain retry state: %v", err)
+	}
+	if !strings.HasPrefix(intent.Step, "retryable:") {
+		t.Fatalf("lock-timeout Teardown intent step = %q, want retryable", intent.Step)
+	}
+	if _, err := fixture.service.teardownTask(ctx, fixture.db, fixture.project, cfg, task, false, ""); err != nil {
+		t.Fatalf("manual Teardown retry after lock timeout: %v", err)
+	}
+}
+
+func TestRetryableTeardownIntentCanBeClaimedWhenOwnerAlive(t *testing.T) {
+	fixture, task, cfg := newMergedLocalTeardownFixture(t)
+	ctx := context.Background()
+	owner := exec.Command("sleep", "60")
+	if err := owner.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = owner.Process.Kill(); _ = owner.Wait() }()
+	if err := fixture.db.StartIntent(ctx, fixture.project.ID, task.ID, "teardown", "started", `{"discard":false}`, owner.Process.Pid); err != nil {
+		t.Fatal(err)
+	}
+	intent, err := fixture.db.IntentByTask(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := markTeardownIntentRetryable(ctx, fixture.db, intent); err != nil {
+		t.Fatal(err)
+	}
+	fake := fixture.service.Herdr.(*herdr.Fake)
+	snapshot := fake.SnapshotValue
+	snapshot.Panes[1].Agent = ""
+	adapter := &changingSnapshotAdapter{Fake: fake, snapshot: snapshot}
+	adapter.snapshot.Panes = adapter.snapshot.Panes[:1]
+	fixture.service.Herdr = adapter
+	if _, err := fixture.service.teardownTask(ctx, fixture.db, fixture.project, cfg, task, false, ""); err != nil {
+		t.Fatalf("manual Teardown could not claim retryable intent owned by live Watch process: %v", err)
+	}
 }
 
 func TestTaskIntentClaimWaitsForSandboxStateLock(t *testing.T) {
