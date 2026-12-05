@@ -433,6 +433,9 @@ func gitlabObservationWithChecks(ctx context.Context, forge repositoryForge, tas
 	if mr.MergeStatus == "discussions_not_resolved" {
 		review = "CHANGES_REQUESTED"
 	}
+	if checks.State == "FAILURE" && allChecksCancelled(checks.Failures) {
+		checks.State = "PENDING"
+	}
 	mergeable := "UNKNOWN"
 	if mr.HasConflicts || mr.MergeStatus == "conflict" {
 		mergeable = "CONFLICTING"
