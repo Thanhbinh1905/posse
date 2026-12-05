@@ -760,6 +760,9 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 	}
 	operationLock, err := acquireFileLock(ctx, fmt.Sprintf("%s.teardown-%d.lock", db.Path, task.ID))
 	if err != nil {
+		if store.IsOnlyBusy(err) {
+			return result, teardownContention(err)
+		}
 		return result, err
 	}
 	defer operationLock.Close()
