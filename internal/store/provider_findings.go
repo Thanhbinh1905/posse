@@ -103,7 +103,7 @@ WHERE f.task_id=? AND f.id=? AND v.provider=f.provider AND v.id=(SELECT id FROM 
 	return finding, err
 }
 
-var ErrProviderFindingKeyAmbiguous = errors.New("Greenhouse provider finding key is ambiguous")
+var ErrProviderFindingKeyAmbiguous = errors.New("greenhouse provider finding key is ambiguous")
 
 func (db *DB) ProviderFindingForTaskByKey(ctx context.Context, taskID int64, key string) (ProviderFindingDetail, error) {
 	findings, err := db.ProviderFindingsForTask(ctx, taskID)

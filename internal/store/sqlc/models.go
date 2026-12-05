@@ -204,6 +204,15 @@ type GreenhouseReviewRequest struct {
 	FailureCount  int64
 }
 
+type GreenhouseReviewRetryEpoch struct {
+	ID                 int64
+	TaskID             int64
+	Repo               string
+	RequestedHead      string
+	RetriedAt          int64
+	FailureCountBefore int64
+}
+
 type GreenhouseTaskWatch struct {
 	TaskID          int64
 	RunID           string
