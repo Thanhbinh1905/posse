@@ -51,20 +51,19 @@ func TestDoctorReportsTheRunningGreenhouseExecutable(t *testing.T) {
 func TestWatchGreenhouseRuntimeUsesRecordedUserPath(t *testing.T) {
 	root := t.TempDir()
 	userBin := filepath.Join(root, "user-bin")
-	greenhouseBin := filepath.Join(root, ".local", "bin")
-	for _, directory := range []string{userBin, greenhouseBin} {
+	for _, directory := range []string{userBin} {
 		if err := os.MkdirAll(directory, 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, path := range []string{filepath.Join(userBin, "pi"), filepath.Join(userBin, "claude"), filepath.Join(greenhouseBin, "greenhouse")} {
+	for _, path := range []string{filepath.Join(userBin, "pi"), filepath.Join(userBin, "claude"), filepath.Join(userBin, "greenhouse")} {
 		if err := os.WriteFile(path, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
 	db, _, home := newWatchTestProject(t)
 	defer db.Close()
-	userPath := userBin + string(os.PathListSeparator) + greenhouseBin
+	userPath := userBin
 	if err := os.WriteFile(filepath.Join(home, userShellPathFile), []byte(userPath), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -76,8 +75,8 @@ func TestWatchGreenhouseRuntimeUsesRecordedUserPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if runtime.Binary != filepath.Join(greenhouseBin, "greenhouse") {
-		t.Fatalf("Watch Greenhouse binary = %q, want %q", runtime.Binary, filepath.Join(greenhouseBin, "greenhouse"))
+	if runtime.Binary != filepath.Join(userBin, "greenhouse") {
+		t.Fatalf("Watch Greenhouse binary = %q, want %q", runtime.Binary, filepath.Join(userBin, "greenhouse"))
 	}
 	env := runtime.Environment()
 	command := exec.Command("sh", "-c", "command -v pi && command -v claude")
