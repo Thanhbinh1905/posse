@@ -322,9 +322,15 @@ func writtenFiles(script string, file *syntax.File) map[string]bool {
 }
 
 func (g *guard) statements(e *shellEnv, script string, stmts []*syntax.Stmt, depth int, stdinRedirected bool) (bool, guardReason) {
-	for _, stmt := range stmts {
+	for index, stmt := range stmts {
+		before := e.clone()
 		if refused, reason := g.statement(e, script, stmt, depth, stdinRedirected); refused {
 			return true, reason
+		}
+		if index+1 < len(stmts) {
+			if binary, ok := stmt.Cmd.(*syntax.BinaryCmd); ok && binary.Op == syntax.AndStmt {
+				e.merge(before, e)
+			}
 		}
 	}
 	return false, guardReason{}
@@ -382,7 +388,11 @@ func (g *guard) statement(e *shellEnv, script string, stmt *syntax.Stmt, depth i
 		if refused {
 			return true, reason
 		}
-		e.merge(left, right, e)
+		if cmd.Op == syntax.AndStmt {
+			*e = *right
+		} else {
+			e.merge(left, right, e)
+		}
 		return false, guardReason{}
 	case *syntax.WhileClause:
 		body := e.clone()
@@ -521,7 +531,25 @@ func (g *guard) redirectsToHome(e *shellEnv, script string, stmt *syntax.Stmt) (
 // merge retains only environment facts established on every possible path.
 func (e *shellEnv) merge(paths ...*shellEnv) {
 	first := paths[0]
-	for _, name := range []string{"HERDR_SOCKET_PATH", "HERDR_CONFIG_PATH", "HERDR_SESSION", "XDG_CONFIG_HOME", "HOME", "POSSE_HOME", "PATH"} {
+	names := map[string]struct{}{"HERDR_SOCKET_PATH": {}, "HERDR_CONFIG_PATH": {}, "HERDR_SESSION": {}, "XDG_CONFIG_HOME": {}, "HOME": {}, "POSSE_HOME": {}, "PATH": {}}
+	for _, path := range paths {
+		for name := range path.values {
+			if strings.HasPrefix(name, "GIT_CONFIG_") {
+				names[name] = struct{}{}
+			}
+		}
+		for name := range path.exported {
+			if strings.HasPrefix(name, "GIT_CONFIG_") {
+				names[name] = struct{}{}
+			}
+		}
+		for name := range path.unknown {
+			if strings.HasPrefix(name, "GIT_CONFIG_") {
+				names[name] = struct{}{}
+			}
+		}
+	}
+	for name := range names {
 		common := true
 		for _, path := range paths[1:] {
 			if first.values[name] != path.values[name] || first.exported[name] != path.exported[name] || first.unknown[name] != path.unknown[name] {
@@ -742,7 +770,7 @@ func (g *guard) command(e *shellEnv, args []string, literal []bool, raw, stdin s
 			if gitRemoteWrite(e, args[1:], literal[1:]) {
 				return refuse(ruleGitPush, raw, "Workers must push their Task branch through `posse publish`, not `git push`")
 			}
-			if target := gitTargetOutsideWorker(e, args[1:], literal[1:], g.writable); target != "" {
+			if target := gitTargetOutsideWorker(e, args[1:], literal[1:], g.writable); target != "" && !gitRemoteInspection(e, args[1:], literal[1:]) {
 				return refuse(ruleWorkerHomeWrite, raw, "it runs Git against "+target+" outside this Worker's Sandbox and Task scratch")
 			}
 			return false, guardReason{}
@@ -818,6 +846,59 @@ func (g *guard) command(e *shellEnv, args []string, literal []bool, raw, stdin s
 		return false, guardReason{}
 	}
 	return false, guardReason{}
+}
+
+func gitRemoteInspection(e *shellEnv, args []string, literal []bool) bool {
+	for _, name := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CEILING_DIRECTORIES", "GIT_DISCOVERY_ACROSS_FILESYSTEM"} {
+		if e.unknown[name] || e.exported[name] && e.values[name] != "" {
+			return false
+		}
+	}
+	index := 0
+	for index < len(args) {
+		if !literal[index] {
+			return false
+		}
+		switch args[index] {
+		case "-C":
+			index += 2
+		case "--":
+			index++
+			goto command
+		default:
+			if strings.HasPrefix(args[index], "-") {
+				return false
+			}
+			goto command
+		}
+	}
+command:
+	if index+2 != len(args) || !literal[index] || args[index] != "remote" || !literal[index+1] || !oneOfString(args[index+1], "-v", "--verbose") {
+		return false
+	}
+	cwd := gitEffectiveCWD(e, args, literal)
+	if cwd == "" {
+		return false
+	}
+	if _, found, known := gitConfigAlias(e, cwd, "remote"); !known || found {
+		return false
+	}
+	if e.unknown["GIT_CONFIG_COUNT"] || e.unknown["GIT_CONFIG_PARAMETERS"] || strings.Contains(strings.ToLower(e.values["GIT_CONFIG_PARAMETERS"]), "alias.") {
+		return false
+	}
+	if e.exported["GIT_CONFIG_COUNT"] {
+		count, err := strconv.Atoi(e.values["GIT_CONFIG_COUNT"])
+		if err != nil || count < 0 || count > 128 {
+			return false
+		}
+		for i := 0; i < count; i++ {
+			suffix := strconv.Itoa(i)
+			if e.unknown["GIT_CONFIG_KEY_"+suffix] || e.unknown["GIT_CONFIG_VALUE_"+suffix] || strings.EqualFold(e.values["GIT_CONFIG_KEY_"+suffix], "alias.remote") {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func gitTargetOutsideWorker(e *shellEnv, args []string, literal []bool, writable []string) string {

@@ -502,7 +502,7 @@ func resolveSignalFile(home string, project store.Project, task store.Task, supp
 
 func writeReviewFindingsArtifact(project store.Project, review store.Task, home string, contents []byte) error {
 	destination := filepath.Join(home, "projects", project.Name, "tasks", taskIDString(review.Seq), "findings.json")
-	return writeFile(destination, contents)
+	return writeSignalFile(destination, contents)
 }
 
 func verifyReviewDeltaBindings(ctx context.Context, project store.Project, rounds []store.ReviewRound, patch []byte, roots map[string]string) error {
