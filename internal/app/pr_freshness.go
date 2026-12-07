@@ -147,7 +147,7 @@ func (s *Service) queuePRTargetSyncInstruction(ctx context.Context, db *store.DB
 	if freshness.Root != "" {
 		queuedHead := headSHA
 		checkedHead := headSHA
-		if greenhouseFullPipelineTaskWithConfig(task, config.Config{}, member) {
+		if taskUsesGreenhouseReviewProvider(task, config.Config{}, member) {
 			released, err := taskExecutorReleased(ctx, db, task.ID)
 			if err != nil {
 				return targetSync{}, err
@@ -391,7 +391,7 @@ func mergeRefusalIndicatesTargetMovement(err error) bool {
 }
 
 func (s *Service) refreshAfterPRMergeRefusal(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, task store.Task, member string, mergeErr error) error {
-	if !cfg.Defaults.RequireCurrentTarget && !greenhouseFullPipelineTaskWithConfig(task, cfg, member) {
+	if !cfg.Defaults.RequireCurrentTarget && !taskUsesGreenhouseReviewProvider(task, cfg, member) {
 		return nil
 	}
 	if !mergeRefusalIndicatesTargetMovement(mergeErr) {
@@ -440,7 +440,7 @@ func (s *Service) refreshAfterPRMergeRefusal(ctx context.Context, db *store.DB, 
 }
 
 func (s *Service) requirePRTargetFresh(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, task store.Task, member, mergeMode, headSHA string) error {
-	if !deliveredByPullRequest(mergeMode) || (!cfg.Defaults.RequireCurrentTarget && !greenhouseFullPipelineTaskWithConfig(task, cfg, member)) {
+	if !deliveredByPullRequest(mergeMode) || (!cfg.Defaults.RequireCurrentTarget && !taskUsesGreenhouseReviewProvider(task, cfg, member)) {
 		return nil
 	}
 	targetBranch := taskTargetBranch(project, task)

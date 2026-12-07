@@ -1416,7 +1416,8 @@ func (s *Service) pollProjectPullRequestsPass(ctx context.Context, db *store.DB,
 	targetTips := make(map[string]prTargetFreshness)
 	for _, task := range watched {
 		var targetTip prTargetFreshness
-		if cfg.Defaults.RequireCurrentTarget {
+		requireCurrentTarget := cfg.Defaults.RequireCurrentTarget || taskUsesGreenhouseReviewProvider(task, cfg, "")
+		if requireCurrentTarget {
 			branch := taskTargetBranch(project, task)
 			fetched := false
 			if targetTip, fetched = targetTips[branch]; !fetched {
@@ -1449,7 +1450,7 @@ func (s *Service) pollProjectPullRequestsPass(ctx context.Context, db *store.DB,
 			staleBeforeQuery[task.ID] = true
 			continue
 		}
-		if !cfg.Defaults.RequireCurrentTarget {
+		if !requireCurrentTarget {
 			continue
 		}
 		freshness, freshnessErr := targetTip.of(ctx, project.Root, headSHA)
@@ -1638,10 +1639,11 @@ func (s *Service) pollProjectPullRequestsPass(ctx context.Context, db *store.DB,
 		}
 		ciFailures := failures
 		retainGreenObservation := false
-		if observation.State == "OPEN" && (cfg.Defaults.RequireCurrentTarget || observation.Mergeable == "CONFLICTING" || observation.Mergeable == "BEHIND" || fullPipelineSelected(task, "")) {
+		requireCurrentTarget := cfg.Defaults.RequireCurrentTarget || taskUsesGreenhouseReviewProvider(task, cfg, "")
+		if observation.State == "OPEN" && (requireCurrentTarget || observation.Mergeable == "CONFLICTING" || observation.Mergeable == "BEHIND" || fullPipelineSelected(task, "")) {
 			freshness, freshnessErr := inspectPRTargetFreshness(ctx, project.Root, taskTargetBranch(project, task), observation.HeadSHA)
 			var beforeQuery prTargetFreshness
-			if freshnessErr == nil && !freshness.Fresh && cfg.Defaults.RequireCurrentTarget {
+			if freshnessErr == nil && !freshness.Fresh && requireCurrentTarget {
 				beforeQuery, freshnessErr = targetTips[freshness.Branch].of(ctx, project.Root, observation.HeadSHA)
 			}
 			if freshnessErr != nil {
@@ -1650,7 +1652,7 @@ func (s *Service) pollProjectPullRequestsPass(ctx context.Context, db *store.DB,
 				}
 				continue
 			}
-			if !freshness.Fresh && !cfg.Defaults.RequireCurrentTarget && (observation.Mergeable == "CONFLICTING" || observation.Mergeable == "BEHIND") && !fullPipelineSelected(task, "") {
+			if !freshness.Fresh && !requireCurrentTarget && (observation.Mergeable == "CONFLICTING" || observation.Mergeable == "BEHIND") && !fullPipelineSelected(task, "") {
 				conflicts = append(conflicts, behindPR{task: task, freshness: freshness, headSHA: observation.HeadSHA})
 			} else if !freshness.Fresh {
 				// A target that advanced only during the query may hold this
@@ -2061,6 +2063,9 @@ func makePRObservation(projectID int64, task store.Task, pull *ghPullRequest, no
 	if checks.State == "FAILURE" && len(checks.Failures) == 0 {
 		checks.Failures = append(checks.Failures, failedCheck{Name: "required check rollup", URL: ""})
 	}
+	if checks.State == "FAILURE" && allChecksCancelled(checks.Failures) {
+		checks.State = "PENDING"
+	}
 	checks.Running = pull.checksRunning()
 	sort.Slice(checks.Failures, func(i, j int) bool {
 		if checks.Failures[i].Name == checks.Failures[j].Name {
@@ -2143,8 +2148,9 @@ func prObservationEffect(project store.Project, task store.Task, current store.P
 		if newHead {
 			noticed = nil
 		}
-		if len(failures) > 0 && (len(noticed) == 0 || !checks.Running && !sameFailures(noticed, failures)) {
-			addNotice("pr_checks_failed", task.Title+": required checks failed: "+failedCheckNames(failures)+"; Posse queues the Worker fix (ci_fix_queued), or raises ci_fix_exhausted, and the Lead sends one only after ci_fix_exhausted", map[string]any{"url": current.PRURL, "head_sha": current.HeadSHA, "checks": failures})
+		requiredFailures := requiredPRFailures(failures)
+		if len(requiredFailures) > 0 && (len(noticed) == 0 || !checks.Running && !sameFailures(noticed, requiredFailures)) {
+			addNotice("pr_checks_failed", task.Title+": required checks failed: "+failedCheckNames(requiredFailures)+"; Posse queues the Worker fix (ci_fix_queued), or raises ci_fix_exhausted, and the Lead sends one only after ci_fix_exhausted", map[string]any{"url": current.PRURL, "head_sha": current.HeadSHA, "checks": requiredFailures})
 		}
 		if current.Review == "CHANGES_REQUESTED" && (newHead || previous.Review != "CHANGES_REQUESTED") {
 			addNotice("pr_changes_requested", task.Title+": review requests changes", map[string]any{"url": current.PRURL, "head_sha": current.HeadSHA, "review": current.Review})
@@ -2203,11 +2209,25 @@ func stampNoticedFailures(current store.PRObservation, previous store.PRObservat
 	checks := decodeChecks(current.Checks)
 	switch {
 	case slices.ContainsFunc(effect.Notices, func(notice store.Notice) bool { return notice.Kind == "pr_checks_failed" }):
-		checks.Noticed = failures
+		checks.Noticed = requiredPRFailures(failures)
 	case hasPrevious && previous.HeadSHA == current.HeadSHA:
 		checks.Noticed = decodeChecks(previous.Checks).Noticed
 	}
 	return marshalJSON(checks)
+}
+
+func allChecksCancelled(checks []failedCheck) bool {
+	return len(checks) > 0 && !slices.ContainsFunc(checks, func(check failedCheck) bool { return !check.Cancelled })
+}
+
+func requiredPRFailures(checks []failedCheck) []failedCheck {
+	required := make([]failedCheck, 0, len(checks))
+	for _, check := range checks {
+		if !check.Cancelled {
+			required = append(required, check)
+		}
+	}
+	return required
 }
 
 func sameFailures(left, right []failedCheck) bool {

@@ -13,6 +13,56 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
+func TestGreenhouseMergeExecuteRefusesBehindGatedHeadWhenTargetRuleIsOff(t *testing.T) {
+	fixture := newPRMergeFixture(t, "pr", store.StateDone)
+	ctx := context.Background()
+	freezeCILoopWithReview(t, fixture, 0, 0, "quick")
+	plan, err := fixture.task.AdmittedPlan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan.ReviewProvider = store.GreenhouseReviewProvider
+	encoded, err := plan.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.db.ExecContext(ctx, `UPDATE tasks SET plan_json=? WHERE id=?`, encoded, fixture.task.ID); err != nil {
+		t.Fatal(err)
+	}
+	prURL := "https://github.com/acme/shop/pull/17"
+	if err := fixture.db.UpdateTaskMerge(ctx, fixture.task.ID, prURL, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.db.SetTaskGatedSHA(ctx, fixture.task.ID, fixture.headSHA); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.db.Transition(ctx, fixture.task.ID, store.StateDone, store.StateMerging, "cli", "Greenhouse gate passed"); err != nil {
+		t.Fatal(err)
+	}
+	fixture.setGHHead(t, fixture.headSHA)
+	fixture.setGraphQLState(t, "OPEN", "SUCCESS", "APPROVED", "MERGEABLE", "", fixture.headSHA)
+	observation := store.PRObservation{ProjectID: fixture.project.ID, TaskID: fixture.task.ID, PRURL: prURL, HeadSHA: fixture.headSHA, State: "OPEN", Checks: marshalJSON(checkSnapshot{State: "SUCCESS"}), Review: "APPROVED", Mergeable: "MERGEABLE"}
+	if _, err := fixture.db.RecordPRObservation(ctx, observation, store.PRObservationEffect{}, fixture.task); err != nil {
+		t.Fatal(err)
+	}
+	verdict := store.Verdict{TaskID: fixture.task.ID, Repository: fixture.project.Name, Provider: store.GreenhouseReviewProvider, Protocol: "2", Grant: "shop/t1/shop/r1", Head: fixture.headSHA, Target: fixture.headSHA, ReviewBase: fixture.headSHA, Outcome: "clean", Mode: "gate"}
+	if recorded, err := fixture.db.RecordGreenhouseVerdict(ctx, verdict, func(context.Context) (string, error) { return fixture.headSHA, nil }); err != nil || !recorded {
+		t.Fatalf("record exact-head clean Verdict: recorded=%v err=%v", recorded, err)
+	}
+	targetTip := fixture.advanceTarget(t, false, true)
+	code, output, stderr := fixture.run("merge", "t1", "--execute", "--user-approved", "Greenhouse gate passed")
+	if code == 0 || !strings.Contains(output, "pr_branch_behind") || !strings.Contains(output, targetTip) {
+		t.Fatalf("Greenhouse merge executed a head behind the target: exit=%d output=%s error=%s", code, output, stderr)
+	}
+	log, err := os.ReadFile(fixture.ghLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(log), "pr merge") {
+		t.Fatalf("Greenhouse merge reached the forge despite a stale target: %s", log)
+	}
+}
+
 func TestPRMergeBehindTargetReportsQueuedTargetSyncInstruction(t *testing.T) {
 	fixture := newPRMergeFixture(t, "pr", store.StateDone)
 	fixture.requireCurrentTarget(t)
