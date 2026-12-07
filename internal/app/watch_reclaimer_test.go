@@ -293,6 +293,31 @@ func TestInitialProjectReclaimerPreservesLiveTaskProcessUsingOrphanScratch(t *te
 	}
 }
 
+func TestStopWatchMaintenanceWaitsForAllTrackedWorkWithinBudget(t *testing.T) {
+	service := &Service{}
+	ctx, started := service.beginMaintenanceContext("worker-cache-trim:1", context.Background())
+	if !started {
+		t.Fatal("worker cache trim did not start")
+	}
+	finished := make(chan struct{})
+	go func() {
+		<-ctx.Done()
+		close(finished)
+	}()
+	if service.stopWatchMaintenance(10 * time.Millisecond) {
+		t.Fatal("shutdown reported complete while maintenance was still running")
+	}
+	select {
+	case <-finished:
+	default:
+		t.Fatal("shutdown did not cancel maintenance")
+	}
+	service.endMaintenance("worker-cache-trim:1")
+	if !service.stopWatchMaintenance(time.Second) {
+		t.Fatal("shutdown did not finish after maintenance stopped")
+	}
+}
+
 func TestProjectReclaimerIgnoresOtherProjectsLocksAndSkipsFreshStamp(t *testing.T) {
 	fixture := newStartFixture(t)
 	ctx := context.Background()

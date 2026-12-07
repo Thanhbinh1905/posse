@@ -344,6 +344,21 @@ func TestPoolExplainsBrokenSandboxAndItsRepair(t *testing.T) {
 	}
 }
 
+func TestRetryableMaintenanceLockTimeoutDoesNotRaiseWatchFailure(t *testing.T) {
+	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+	err := fmt.Errorf("project reclaimer lock: %w", &fileLockWaitError{path: "/home/posse/cache/project-reclaimer.lock"})
+	if err := fixture.service.recordWatchMaintenanceFailure(context.Background(), fixture.db, fixture.project, err); err != nil {
+		t.Fatal(err)
+	}
+	notices, err := fixture.db.Notices(context.Background(), fixture.project.ID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count := countNoticeKind(notices, "pr_watch_failing"); count != 0 {
+		t.Fatalf("retryable Reclaimer lock timeout raised %d pr_watch_failing Notices", count)
+	}
+}
+
 func TestWatchContentionLineNamesItsCause(t *testing.T) {
 	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
 	for _, test := range []struct {
