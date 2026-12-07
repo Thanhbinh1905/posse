@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -154,14 +153,14 @@ func greenhouseRunIDFromSignals(ctx context.Context, db *store.DB, task store.Ta
 
 func inspectGreenhouseTask(ctx context.Context, home, projectRoot string) (greenhouseWatchSnapshot, error) {
 	request := []byte(`{"version":2,"op":"inspect"}`)
-	binary, err := greenhouseBinary()
+	binary, err := greenhouseBinary(home)
 	if err != nil {
 		return greenhouseWatchSnapshot{}, err
 	}
 	command := exec.CommandContext(ctx, binary, "axi")
 	command.Dir = projectRoot
 	command.Stdin = bytes.NewReader(request)
-	command.Env = (&greenhouse.Daemon{Binary: binary, Home: greenhouse.HomeFor(home), Env: os.Environ()}).Environment()
+	command.Env = (&greenhouse.Daemon{Binary: binary, Home: greenhouse.HomeFor(home), Env: greenhouseDaemonEnvironment(home)}).Environment()
 	output, err := command.Output()
 	if err != nil {
 		return greenhouseWatchSnapshot{}, fmt.Errorf("inspect Greenhouse from %s: %w", projectRoot, err)
@@ -280,14 +279,14 @@ func raiseGreenhouseNotice(ctx context.Context, db *store.DB, project store.Proj
 
 func inspectGreenhouseRun(ctx context.Context, home, projectRoot, runID string) greenhouseWatchSnapshot {
 	request, _ := json.Marshal(map[string]any{"version": 2, "op": "inspect", "run_id": runID})
-	binary, err := greenhouseBinary()
+	binary, err := greenhouseBinary(home)
 	if err != nil {
 		return greenhouseWatchSnapshot{}
 	}
 	command := exec.CommandContext(ctx, binary, "axi")
 	command.Dir = projectRoot
 	command.Stdin = bytes.NewReader(request)
-	command.Env = (&greenhouse.Daemon{Binary: binary, Home: greenhouse.HomeFor(home), Env: os.Environ()}).Environment()
+	command.Env = (&greenhouse.Daemon{Binary: binary, Home: greenhouse.HomeFor(home), Env: greenhouseDaemonEnvironment(home)}).Environment()
 	output, err := command.Output()
 	if err != nil {
 		return greenhouseWatchSnapshot{}

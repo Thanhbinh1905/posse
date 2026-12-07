@@ -1497,8 +1497,8 @@ func greenhouseTaskMember(ctx context.Context, db *store.DB, project store.Proje
 	return greenhouseMember{}, axi.Usage("Task " + taskIDString(task.Seq) + " has no Member " + repo)
 }
 
-func greenhouseBinary() (string, error) {
-	if binary, err := exec.LookPath("greenhouse"); err == nil {
+func greenhouseBinary(home string) (string, error) {
+	if binary, err := lookPathOutsidePrivateHomes("greenhouse", home); err == nil {
 		return binary, nil
 	}
 	candidates := []string{}
@@ -1539,7 +1539,7 @@ func greenhouseReviewHost(project store.Project, task store.Task, member greenho
 func newGreenhouseDaemon(ctx context.Context, db *store.DB, home string, runtime greenhouse.ReviewRuntime) (*greenhouse.Daemon, error) {
 	isolated := runtime != (greenhouse.ReviewRuntime{})
 	if !isolated {
-		binary, err := greenhouseBinary()
+		binary, err := greenhouseBinary(home)
 		if err != nil {
 			return nil, axi.Failure("greenhouse_missing", err.Error(), false, "Install Greenhouse, then retry")
 		}
@@ -1549,7 +1549,7 @@ func newGreenhouseDaemon(ctx context.Context, db *store.DB, home string, runtime
 	if err != nil {
 		return nil, err
 	}
-	return &greenhouse.Daemon{Binary: runtime.Binary, Home: runtime.Home, Isolated: isolated, Env: os.Environ(), InTask: func(pid int) bool {
+	return &greenhouse.Daemon{Binary: runtime.Binary, Home: runtime.Home, Isolated: isolated, Env: greenhouseDaemonEnvironment(home), InTask: func(pid int) bool {
 		for _, task := range tasks {
 			if processInTaskContainment(pid, task) {
 				return true
@@ -1557,6 +1557,10 @@ func newGreenhouseDaemon(ctx context.Context, db *store.DB, home string, runtime
 		}
 		return false
 	}}, nil
+}
+
+func greenhouseDaemonEnvironment(home string) []string {
+	return replaceEnvironment(os.Environ(), "PATH", effectiveUserShellPath(home, os.Getenv("PATH")))
 }
 
 // posseTasks lists every Task of this Posse home whose processes may still run.

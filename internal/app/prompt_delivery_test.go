@@ -254,6 +254,7 @@ func newStartFixture(t *testing.T) startFixture {
 	fake.SnapshotValue = herdr.Snapshot{Panes: []herdr.Pane{{PaneID: "w1:p1", WorkspaceID: "w1", Label: "posse:shop:lead", Agent: "claude", AgentStatus: "idle"}}}
 	fake.Results["tab.create"] = json.RawMessage(`{"tab":{"tab_id":"w1:t2","workspace_id":"w1"},"root_pane":{"pane_id":"w1:p2","tab_id":"w1:t2"}}`)
 	fake.Results["agent.get"] = json.RawMessage(`{"agent":{"agent_status":"idle","interactive_ready":true,"launch_pending":false}}`)
+	installTestHarness(t, root, "claude")
 	t.Chdir(repo)
 	return startFixture{fake: fake, service: testService(home, fake), home: home, repo: repo, brief: briefPath, project: project}
 }

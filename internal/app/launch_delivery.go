@@ -166,7 +166,27 @@ func (s *Service) refillQueuedTasks(ctx context.Context, db *store.DB, project s
 			if attempted[taskID] {
 				continue
 			}
-			if decline, found := declines[taskID]; found && (!watch || time.Since(decline.CheckedAt) < queuedDeclineRecheck) {
+			decline, declined := declines[taskID]
+			if declined && strings.HasPrefix(decline.Reason, "required harness unavailable:") {
+				queued, err := db.TaskByID(ctx, project.ID, taskID)
+				if err != nil {
+					return admitted, err
+				}
+				plan, err := queued.AdmittedPlan()
+				if err != nil {
+					return admitted, admittedPlanFailure(err)
+				}
+				if plan != nil {
+					if _, err := lookPathOutsidePrivateHomes(agentCLIName(plan.Launch.Profile.Kind), home); err == nil {
+						if err := db.ClearQueuedTaskDecline(ctx, taskID); err != nil {
+							return admitted, err
+						}
+						delete(declines, taskID)
+						declined = false
+					}
+				}
+			}
+			if declined && (!watch || time.Since(decline.CheckedAt) < queuedDeclineRecheck) {
 				continue
 			}
 			queued, err := db.TaskByID(ctx, project.ID, taskID)
@@ -327,6 +347,18 @@ func frozenLaunchConfig(cfg config.Config, plan *taskplan.Plan) (config.Config, 
 // in its own session and the caller only waits for it; an interrupted start
 // would otherwise leave a Sandbox and a pane without a Worker.
 func (s *Service) admitQueuedTask(ctx context.Context, db *store.DB, home string, project store.Project, cfg config.Config, queued store.Task, plan *taskplan.Plan, inline bool) (bool, error) {
+	command := agentCLIName(plan.Launch.Profile.Kind)
+	if _, err := lookPathOutsidePrivateHomes(command, home); err != nil {
+		reason := fmt.Sprintf("required harness unavailable: %s is not installed on the recorded User shell PATH or service PATH", command)
+		if err := db.RecordQueuedTaskDecline(ctx, queued.ID, reason); err != nil {
+			return false, err
+		}
+		summary := fmt.Sprintf("Queued Task %s cannot start because %s is unavailable; repair the User shell PATH or install the harness, then Watch will retry", taskIDString(queued.Seq), command)
+		if err := createNoticeOnce(ctx, db, store.Notice{ProjectID: project.ID, TaskID: queued.ID, Kind: "queued_harness_unavailable", Summary: summary, DataJSON: `{}`}); err != nil {
+			return false, err
+		}
+		return false, nil
+	}
 	briefBytes, brief, err := frozenTaskBrief(queued, plan)
 	if err != nil {
 		return false, err
