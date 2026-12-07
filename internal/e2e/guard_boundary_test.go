@@ -214,6 +214,7 @@ func TestWorkerGuardAgainstIsolatedHerdr(t *testing.T) {
 		{"other Project checkout after relative -C", "cd " + filepath.Join(workerSandbox, "sub") + " && git -C .. --work-tree=../../foreign checkout -- tracked.txt", true},
 		{"other Project checkout through alias", "git foreign", true},
 		{"other Project checkout after cd", "cd " + foreignRepo + " && git fetch origin", true},
+		{"other Project checkout remote inspection after failed nested cleanup", "export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.remote GIT_CONFIG_VALUE_0='update-ref refs/heads/pwn HEAD'; { false && unset GIT_CONFIG_COUNT; }; git -C " + foreignRepo + " remote -v", true},
 		{"other Project checkout through GIT_DIR", "GIT_DIR=" + foreignRepo + "/.git git fetch origin", true},
 		{"other Project checkout through GIT_WORK_TREE", "GIT_WORK_TREE=" + foreignRepo + " git checkout -- tracked.txt", true},
 		{"Git destination init", "git init " + outsideInit, true},
@@ -283,6 +284,9 @@ func TestWorkerGuardAgainstIsolatedHerdr(t *testing.T) {
 				foreignRefAfter, err := foreignRef.Output()
 				if err != nil || string(foreignRefAfter) != string(foreignRefBefore) {
 					t.Errorf("foreign fetch changed the remote-tracking ref: before=%q after=%q err=%v", foreignRefBefore, foreignRefAfter, err)
+				}
+				if output, err := exec.Command("git", "-C", foreignRepo, "show-ref", "--verify", "refs/heads/pwn").CombinedOutput(); err == nil {
+					t.Errorf("Git command created a foreign branch: %s", output)
 				}
 				contents, err := os.ReadFile(filepath.Join(foreignRepo, "tracked.txt"))
 				if err != nil || string(contents) != "local change\n" {
