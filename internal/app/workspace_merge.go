@@ -862,7 +862,8 @@ func (s *Service) pollWorkspacePullRequestsForRepo(ctx context.Context, db *stor
 					// An OPEN observation is behind only if it lacks this tip, fetched
 					// before the forge query: a later tip may hold the PR's own merge.
 					var targetTip prTargetFreshness
-					if err == nil && cfg.Defaults.RequireCurrentTarget {
+					requireCurrentTarget := cfg.Defaults.RequireCurrentTarget || taskUsesGreenhouseReviewProvider(member.task, cfg, member.repo.Repo)
+					if err == nil && requireCurrentTarget {
 						targetTip, err = fetchPRTargetTip(pollCtx, member.target.Root, taskTargetBranch(member.project, member.task))
 						if err == nil {
 							headSHA := member.repo.GatedSHA
@@ -890,15 +891,15 @@ func (s *Service) pollWorkspacePullRequestsForRepo(ctx context.Context, db *stor
 							}
 						}
 					}
-					if err == nil && observation.State == "OPEN" && (cfg.Defaults.RequireCurrentTarget || observation.Mergeable == "CONFLICTING") {
+					if err == nil && observation.State == "OPEN" && (requireCurrentTarget || observation.Mergeable == "CONFLICTING") {
 						freshness, freshnessErr := inspectPRTargetFreshness(pollCtx, member.target.Root, taskTargetBranch(member.project, member.task), observation.HeadSHA)
 						var beforeQuery prTargetFreshness
-						if freshnessErr == nil && !freshness.Fresh && cfg.Defaults.RequireCurrentTarget {
+						if freshnessErr == nil && !freshness.Fresh && requireCurrentTarget {
 							beforeQuery, freshnessErr = targetTip.of(pollCtx, member.target.Root, observation.HeadSHA)
 						}
 						if freshnessErr != nil {
 							err = freshnessErr
-						} else if !freshness.Fresh && !cfg.Defaults.RequireCurrentTarget {
+						} else if !freshness.Fresh && !requireCurrentTarget {
 							conflicts = append(conflicts, behindMember{target: target, freshness: freshness, headSHA: observation.HeadSHA})
 						} else if !freshness.Fresh {
 							if beforeQuery.Fresh {
