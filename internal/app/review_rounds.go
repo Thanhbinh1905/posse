@@ -1169,6 +1169,34 @@ func (s *Service) startParallelGreenhouseReviews(ctx context.Context, db *store.
 }
 
 func (s *Service) startParallelGreenhouseReviewsTracked(ctx context.Context, db *store.DB, home string, project store.Project, change store.Task, targets []store.ReviewTarget, started *bool, explicitStart bool) error {
+	if !explicitStart {
+		plan, err := change.AdmittedPlan()
+		if err != nil {
+			return admittedPlanFailure(err)
+		}
+		if plan != nil && plan.ValidationLoops != nil && plan.ValidationLoops.Review.Enabled {
+			usage, err := db.ReviewCapUsage(ctx, change.ID)
+			if err != nil {
+				return err
+			}
+			used, max := reviewCapUsed(change, usage), plan.ValidationLoops.MaxReviewRounds()
+			if used >= max {
+				_, grantErr := db.ReviewCapGrant(ctx, change.ID)
+				if store.IsNotFound(grantErr) {
+					err = s.reviewCapFailure(ctx, db, project, change, used, max)
+				} else if grantErr != nil {
+					return grantErr
+				}
+				var failure *axi.Error
+				if errors.As(err, &failure) && failure.Code == "review_cap_reached" {
+					return nil
+				}
+				if err != nil {
+					return err
+				}
+			}
+		}
+	}
 	for _, target := range targets {
 		if !explicitStart {
 			waived, err := hasReviewWaiver(ctx, db, change.ID, target.Repository, target.Commit)

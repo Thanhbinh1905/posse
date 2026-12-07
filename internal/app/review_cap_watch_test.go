@@ -2,15 +2,18 @@ package app
 
 import (
 	"context"
-	"fmt"
 	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
-func TestWatchMaintenanceHandlesPendingReviewCapDecision(t *testing.T) {
+func TestWatchMaintenanceHandlesReviewCapWithoutPendingDecision(t *testing.T) {
 	fixture := newPRMergeFixture(t, "pr", store.StateDone)
 	defer fixture.db.Close()
 	ctx := context.Background()
@@ -57,21 +60,62 @@ func TestWatchMaintenanceHandlesPendingReviewCapDecision(t *testing.T) {
 	if err := fixture.service.raiseReviewCapNotice(ctx, fixture.db, fixture.project, fixture.task, binding, 3, 3); err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.service.raiseNoticeDecisions(ctx, fixture.db, fixture.project); err != nil {
-		t.Fatal(err)
-	}
-	decisions, err := fixture.db.PendingDecisions(ctx, fixture.project.ID)
-	if err != nil || len(decisions) != 1 {
-		t.Fatalf("pending Review cap Decision = %#v, %v", decisions, err)
-	}
-	if _, err := fixture.db.AnswerDecision(ctx, fixture.project.ID, decisions[0].ID, "rethink", "Use a new approach"); err != nil {
-		t.Fatal(err)
-	}
-	if code, output, errOutput := fixture.run("apply", fmt.Sprint(decisions[0].ID)); code != 0 {
-		t.Fatalf("apply rethink to retained predecessor: code=%d output=%s stderr=%s", code, output, errOutput)
-	}
 	if _, err := fixture.service.queueGreenhouseReviewFix(ctx, fixture.db, fixture.project, fixture.task); err != nil {
-		t.Fatalf("Greenhouse review retry at the retained predecessor's reached cap: %v", err)
+		t.Fatalf("Greenhouse review retry at the reached cap without a pending Decision: %v", err)
+	}
+	var capNotices int
+	if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM notices WHERE task_id=? AND kind='review_cap_reached'`, fixture.task.ID).Scan(&capNotices); err != nil {
+		t.Fatal(err)
+	}
+	if capNotices != 1 {
+		t.Fatalf("Review cap Notices = %d after retry at the same capped head, want one", capNotices)
+	}
+
+	secondWorktree := filepath.Join(fixture.root, "sandbox-2")
+	gitTest(t, fixture.repo, "worktree", "add", "-b", "posse/t2", secondWorktree, "main")
+	if err := os.WriteFile(filepath.Join(secondWorktree, "second-change.txt"), []byte("review this\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitTest(t, secondWorktree, "add", "second-change.txt")
+	gitTest(t, secondWorktree, "commit", "-m", "second worker change")
+	secondHead := gitTest(t, secondWorktree, "rev-parse", "HEAD")
+	secondID, err := fixture.db.CreateTask(ctx, fixture.project.ID, store.Task{
+		Seq: 2, Type: "change", Title: "Reviewable Task", State: store.StateSpawning,
+		MergeMode: "pr", Branch: "posse/t2", BaseRef: "main", WorktreePath: secondWorktree,
+		PlanJSON: encoded, AutonomyMerge: "ask",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.db.Transition(ctx, secondID, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.db.AddSignal(ctx, secondID, "done", "Ready for review", map[string]string{"greenhouse_pending_head": strings.TrimSpace(secondHead)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.db.Transition(ctx, secondID, store.StateWorking, store.StateDone, "worker", "Ready for review"); err != nil {
+		t.Fatal(err)
+	}
+	starts := 0
+	previousExec := selfExecCommand
+	selfExecCommand = func(...string) (*exec.Cmd, error) {
+		starts++
+		return exec.Command("true"), nil
+	}
+	t.Cleanup(func() { selfExecCommand = previousExec })
+	if err := fixture.service.reconcileGreenhousePrepublication(ctx, fixture.db, fixture.home, fixture.project); err != nil {
+		t.Fatalf("reconcile capped and reviewable Tasks: %v", err)
+	}
+	ownerPath := parallelReviewOwnerPath(filepath.Join(fixture.home, "projects", fixture.project.Name, "tasks", "t2", "greenhouse"), fixture.project.Name)
+	if starts != 1 {
+		t.Fatalf("Greenhouse review child starts = %d, want one for the reviewable Task after the capped Task", starts)
+	}
+	if _, err := os.Stat(ownerPath); err != nil {
+		t.Fatalf("reviewable Task dispatch owner missing: %v", err)
+	}
+	cappedOwnerPath := parallelReviewOwnerPath(filepath.Join(fixture.home, "projects", fixture.project.Name, "tasks", "t1", "greenhouse"), fixture.project.Name)
+	if _, err := os.Stat(cappedOwnerPath); !os.IsNotExist(err) {
+		t.Fatalf("capped Task has a Greenhouse review owner: %v", err)
 	}
 
 	maintenanceErr := fixture.service.maintainProjectWatch(ctx, fixture.db, fixture.project)
@@ -83,9 +127,9 @@ func TestWatchMaintenanceHandlesPendingReviewCapDecision(t *testing.T) {
 		t.Fatal(err)
 	}
 	if countNoticeKind(notices, "pr_watch_failing") != 0 {
-		t.Fatalf("watch maintenance raised pr_watch_failing for pending Review cap Decision: %#v", notices)
+		t.Fatalf("watch maintenance raised pr_watch_failing for a reached Review cap: %#v", notices)
 	}
 	if maintenanceErr != nil {
-		t.Fatalf("watch maintenance returned error with pending Review cap Decision: %v", maintenanceErr)
+		t.Fatalf("watch maintenance returned error with a reached Review cap: %v", maintenanceErr)
 	}
 }
