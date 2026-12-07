@@ -269,7 +269,8 @@ func (g *guard) check(e *shellEnv, script string, depth int, stdinRedirected boo
 	outer, outerWritten := g.source, g.written
 	g.source, g.written = script, writtenFiles(script, file)
 	defer func() { g.source, g.written = outer, outerWritten }()
-	return g.statements(e, script, file.Stmts, depth, stdinRedirected)
+	_, refused, reason := g.statements(e, script, file.Stmts, depth, stdinRedirected)
+	return refused, reason
 }
 
 // writtenFiles returns the base names of the files a script visibly writes
@@ -321,102 +322,134 @@ func writtenFiles(script string, file *syntax.File) map[string]bool {
 	return names
 }
 
-func (g *guard) statements(e *shellEnv, script string, stmts []*syntax.Stmt, depth int, stdinRedirected bool) (bool, guardReason) {
+func (g *guard) statements(e *shellEnv, script string, stmts []*syntax.Stmt, depth int, stdinRedirected bool) (*shellEnv, bool, guardReason) {
+	failed := e.clone()
 	for index, stmt := range stmts {
-		before := e.clone()
-		if refused, reason := g.statement(e, script, stmt, depth, stdinRedirected); refused {
-			return true, reason
+		stmtFailed, refused, reason := g.statement(e, script, stmt, depth, stdinRedirected)
+		if refused {
+			return nil, true, reason
 		}
+		failed = stmtFailed
 		if index+1 < len(stmts) {
-			if binary, ok := stmt.Cmd.(*syntax.BinaryCmd); ok && binary.Op == syntax.AndStmt {
-				e.merge(before, e)
-			}
+			e.merge(e, failed)
 		}
 	}
-	return false, guardReason{}
+	return failed, false, guardReason{}
 }
 
-func (g *guard) statement(e *shellEnv, script string, stmt *syntax.Stmt, depth int, stdinRedirected bool) (bool, guardReason) {
+func (g *guard) statement(succeeded *shellEnv, script string, stmt *syntax.Stmt, depth int, stdinRedirected bool) (failed *shellEnv, refused bool, reason guardReason) {
+	failed, refused, reason = g.statementCmd(succeeded, script, stmt, depth, stdinRedirected)
+	if refused {
+		return nil, true, reason
+	}
+	if stmt.Negated {
+		succeeded.merge(succeeded, failed)
+		failed = succeeded.clone()
+	}
+	return failed, false, guardReason{}
+}
+
+func (g *guard) statementCmd(e *shellEnv, script string, stmt *syntax.Stmt, depth int, stdinRedirected bool) (*shellEnv, bool, guardReason) {
 	if refused, reason := g.redirectsToHome(e, script, stmt); refused {
-		return true, reason
+		return nil, true, reason
 	}
 	switch cmd := stmt.Cmd.(type) {
 	case *syntax.IfClause:
 		if len(cmd.Cond) == 0 {
 			return g.statements(e, script, cmd.Then, depth, stdinRedirected)
 		}
-		if refused, reason := g.statements(e, script, cmd.Cond, depth, stdinRedirected); refused {
-			return true, reason
+		condFailed, refused, reason := g.statements(e, script, cmd.Cond, depth, stdinRedirected)
+		if refused {
+			return nil, true, reason
 		}
-		before := e.clone()
 		thenEnv := e.clone()
-		if refused, reason := g.statements(thenEnv, script, cmd.Then, depth, stdinRedirected); refused {
-			return true, reason
+		thenFailed, refused, reason := g.statements(thenEnv, script, cmd.Then, depth, stdinRedirected)
+		if refused {
+			return nil, true, reason
 		}
-		elseEnv := before.clone()
+		elseEnv := condFailed.clone()
+		failed := thenFailed.clone()
 		if cmd.Else != nil {
-			if refused, reason := g.statement(elseEnv, script, &syntax.Stmt{Cmd: cmd.Else}, depth, stdinRedirected); refused {
-				return true, reason
+			elseFailed, refused, reason := g.statement(elseEnv, script, &syntax.Stmt{Cmd: cmd.Else}, depth, stdinRedirected)
+			if refused {
+				return nil, true, reason
 			}
+			failed.merge(thenFailed, elseFailed)
 		}
 		e.merge(thenEnv, elseEnv)
-		return false, guardReason{}
+		return failed, false, guardReason{}
 	case *syntax.FuncDecl:
 		body := e.clone()
-		if refused, reason := g.statement(body, script, cmd.Body, depth, stdinRedirected); refused {
-			return true, reason
+		failed, refused, reason := g.statement(body, script, cmd.Body, depth, stdinRedirected)
+		if refused {
+			return nil, true, reason
 		}
-		e.merge(e, body)
-		return false, guardReason{}
+		e.merge(e, body, failed)
+		return e.clone(), false, guardReason{}
 	case *syntax.Block:
 		return g.statements(e, script, cmd.Stmts, depth, stdinRedirected)
 	case *syntax.Subshell:
-		return g.statements(e.clone(), script, cmd.Stmts, depth, stdinRedirected)
+		if _, refused, reason := g.statements(e.clone(), script, cmd.Stmts, depth, stdinRedirected); refused {
+			return nil, true, reason
+		}
+		return e.clone(), false, guardReason{}
 	case *syntax.BinaryCmd:
 		left := e.clone()
-		if refused, reason := g.statement(left, script, cmd.X, depth, stdinRedirected); refused {
-			return true, reason
+		leftFailed, refused, reason := g.statement(left, script, cmd.X, depth, stdinRedirected)
+		if refused {
+			return nil, true, reason
 		}
 		right := left.clone()
+		if cmd.Op == syntax.OrStmt {
+			right = leftFailed.clone()
+		}
 		piped := cmd.Op == syntax.Pipe || cmd.Op == syntax.PipeAll
 		input := g.input
 		if piped {
 			g.input = pipeInput(left, script, cmd.X, input)
 		}
-		refused, reason := g.statement(right, script, cmd.Y, depth, stdinRedirected || piped)
+		rightFailed, refused, reason := g.statement(right, script, cmd.Y, depth, stdinRedirected || piped)
 		g.input = input
 		if refused {
-			return true, reason
+			return nil, true, reason
 		}
 		if cmd.Op == syntax.AndStmt {
+			failed := e.clone()
+			failed.merge(e, leftFailed, rightFailed)
 			*e = *right
-		} else {
-			e.merge(left, right, e)
+			return failed, false, guardReason{}
 		}
-		return false, guardReason{}
+		e.merge(left, right, e, rightFailed)
+		return e.clone(), false, guardReason{}
 	case *syntax.WhileClause:
 		body := e.clone()
-		if refused, reason := g.statements(body, script, cmd.Cond, depth, stdinRedirected); refused {
-			return true, reason
+		condFailed, refused, reason := g.statements(body, script, cmd.Cond, depth, stdinRedirected)
+		if refused {
+			return nil, true, reason
 		}
-		if refused, reason := g.statements(body, script, cmd.Do, depth, stdinRedirected); refused {
-			return true, reason
+		doFailed, refused, reason := g.statements(body, script, cmd.Do, depth, stdinRedirected)
+		if refused {
+			return nil, true, reason
 		}
-		e.merge(e, body)
-		return false, guardReason{}
+		e.merge(e, body, condFailed, doFailed)
+		return e.clone(), false, guardReason{}
 	case *syntax.ForClause:
-		return g.forLoop(e, script, cmd, depth, stdinRedirected)
+		if refused, reason := g.forLoop(e, script, cmd, depth, stdinRedirected); refused {
+			return nil, true, reason
+		}
+		return e.clone(), false, guardReason{}
 	case *syntax.CaseClause:
 		paths := []*shellEnv{e.clone()} // no pattern need match
 		for _, item := range cmd.Items {
 			branch := e.clone()
-			if refused, reason := g.statements(branch, script, item.Stmts, depth, stdinRedirected); refused {
-				return true, reason
+			failed, refused, reason := g.statements(branch, script, item.Stmts, depth, stdinRedirected)
+			if refused {
+				return nil, true, reason
 			}
-			paths = append(paths, branch)
+			paths = append(paths, branch, failed)
 		}
 		e.merge(paths...)
-		return false, guardReason{}
+		return e.clone(), false, guardReason{}
 	}
 	unknownCWD := false
 	if outer, ok := stmt.Cmd.(*syntax.CallExpr); ok && len(outer.Args) > 1 {
@@ -448,7 +481,10 @@ func (g *guard) statement(e *shellEnv, script string, stmt *syntax.Stmt, depth i
 	if unknownCWD {
 		e.cwd = ""
 	}
-	return refused, reason
+	if refused {
+		return nil, true, reason
+	}
+	return e.clone(), false, guardReason{}
 }
 
 // forLoop checks the body of a for loop once for each item it iterates over,
@@ -456,8 +492,9 @@ func (g *guard) statement(e *shellEnv, script string, stmt *syntax.Stmt, depth i
 func (g *guard) forLoop(e *shellEnv, script string, loop *syntax.ForClause, depth int, stdinRedirected bool) (bool, guardReason) {
 	bodies := []*shellEnv{e}
 	check := func(body *shellEnv) (bool, guardReason) {
-		bodies = append(bodies, body)
-		return g.statements(body, script, loop.Do, depth, stdinRedirected)
+		failed, refused, reason := g.statements(body, script, loop.Do, depth, stdinRedirected)
+		bodies = append(bodies, body, failed)
+		return refused, reason
 	}
 	iter, ok := loop.Loop.(*syntax.WordIter)
 	if !ok || !iter.InPos.IsValid() {
@@ -531,22 +568,16 @@ func (g *guard) redirectsToHome(e *shellEnv, script string, stmt *syntax.Stmt) (
 // merge retains only environment facts established on every possible path.
 func (e *shellEnv) merge(paths ...*shellEnv) {
 	first := paths[0]
-	names := map[string]struct{}{"HERDR_SOCKET_PATH": {}, "HERDR_CONFIG_PATH": {}, "HERDR_SESSION": {}, "XDG_CONFIG_HOME": {}, "HOME": {}, "POSSE_HOME": {}, "PATH": {}}
-	for _, path := range paths {
-		for name := range path.values {
-			if strings.HasPrefix(name, "GIT_CONFIG_") {
-				names[name] = struct{}{}
-			}
+	names := map[string]struct{}{}
+	for _, state := range append([]*shellEnv{e}, paths...) {
+		for name := range state.values {
+			names[name] = struct{}{}
 		}
-		for name := range path.exported {
-			if strings.HasPrefix(name, "GIT_CONFIG_") {
-				names[name] = struct{}{}
-			}
+		for name := range state.exported {
+			names[name] = struct{}{}
 		}
-		for name := range path.unknown {
-			if strings.HasPrefix(name, "GIT_CONFIG_") {
-				names[name] = struct{}{}
-			}
+		for name := range state.unknown {
+			names[name] = struct{}{}
 		}
 	}
 	for name := range names {
@@ -556,21 +587,25 @@ func (e *shellEnv) merge(paths ...*shellEnv) {
 				common = false
 			}
 		}
+		value, set := first.values[name]
+		exported, unknown := first.exported[name], first.unknown[name]
 		if !common {
-			e.unknown[name] = true
-			continue
+			unknown = true
+			for _, path := range paths {
+				exported = exported || path.exported[name]
+			}
 		}
-		if value, ok := first.values[name]; ok {
+		if set {
 			e.values[name] = value
 		} else {
 			delete(e.values, name)
 		}
-		if first.exported[name] {
+		if exported {
 			e.exported[name] = true
 		} else {
 			delete(e.exported, name)
 		}
-		if first.unknown[name] {
+		if unknown {
 			e.unknown[name] = true
 		} else {
 			delete(e.unknown, name)
