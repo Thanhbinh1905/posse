@@ -493,7 +493,7 @@ func workerSignalArtifactFiles(taskHome string) ([]string, error) {
 	for _, name := range []string{"report.md", "findings.toon", "findings.json"} {
 		path := filepath.Join(taskHome, name)
 		if err := ensureRegularFile(path, true); err != nil {
-			return nil, fmt.Errorf("Worker Signal artifact %s: %w", path, err)
+			return nil, fmt.Errorf("worker Signal artifact %s: %w", path, err)
 		}
 		files = append(files, path)
 	}

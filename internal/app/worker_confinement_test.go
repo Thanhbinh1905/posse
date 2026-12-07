@@ -407,7 +407,7 @@ func TestWorkerConfinementAllowsSignalArtifactWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	child := exec.Command(os.Args[0], "-test.run=^TestConfinedSignalArtifactChild$")
-	child.Env = append(os.Environ(), "POSSE_TEST_SIGNAL_POLICY="+string(policy), "POSSE_TEST_TASK_HOME="+f.taskHome, "POSSE_TEST_HOME="+f.home)
+	child.Env = append(os.Environ(), "TMPDIR="+f.scratch, "POSSE_TEST_SIGNAL_POLICY="+string(policy), "POSSE_TEST_TASK_HOME="+f.taskHome, "POSSE_TEST_HOME="+f.home)
 	if output, err := child.CombinedOutput(); err != nil {
 		t.Fatalf("confined Signal artifact write failed: %v\n%s", err, output)
 	}
