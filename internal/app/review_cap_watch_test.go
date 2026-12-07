@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"testing"
 
@@ -58,6 +59,19 @@ func TestWatchMaintenanceHandlesPendingReviewCapDecision(t *testing.T) {
 	}
 	if err := fixture.service.raiseNoticeDecisions(ctx, fixture.db, fixture.project); err != nil {
 		t.Fatal(err)
+	}
+	decisions, err := fixture.db.PendingDecisions(ctx, fixture.project.ID)
+	if err != nil || len(decisions) != 1 {
+		t.Fatalf("pending Review cap Decision = %#v, %v", decisions, err)
+	}
+	if _, err := fixture.db.AnswerDecision(ctx, fixture.project.ID, decisions[0].ID, "rethink", "Use a new approach"); err != nil {
+		t.Fatal(err)
+	}
+	if code, output, errOutput := fixture.run("apply", fmt.Sprint(decisions[0].ID)); code != 0 {
+		t.Fatalf("apply rethink to retained predecessor: code=%d output=%s stderr=%s", code, output, errOutput)
+	}
+	if _, err := fixture.service.queueGreenhouseReviewFix(ctx, fixture.db, fixture.project, fixture.task); err != nil {
+		t.Fatalf("Greenhouse review retry at the retained predecessor's reached cap: %v", err)
 	}
 
 	maintenanceErr := fixture.service.maintainProjectWatch(ctx, fixture.db, fixture.project)
