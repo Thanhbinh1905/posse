@@ -257,6 +257,18 @@ func gitTest(t *testing.T, cwd string, args ...string) string {
 	return string(output)
 }
 
+func installTestHarness(t *testing.T, root, command string) {
+	t.Helper()
+	bin := filepath.Join(root, "harness-bin")
+	if err := os.MkdirAll(bin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, command), []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
 func testService(home string, adapter herdr.Adapter) *Service {
 	service := New(home, adapter)
 	service.herdrContext = hasHerdrEnvironment
