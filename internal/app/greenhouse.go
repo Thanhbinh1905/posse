@@ -1549,8 +1549,7 @@ func newGreenhouseDaemon(ctx context.Context, db *store.DB, home string, runtime
 	if err != nil {
 		return nil, err
 	}
-	env := replaceEnvironment(os.Environ(), "PATH", effectiveUserShellPath(home, os.Getenv("PATH")))
-	return &greenhouse.Daemon{Binary: runtime.Binary, Home: runtime.Home, Isolated: isolated, Env: env, InTask: func(pid int) bool {
+	return &greenhouse.Daemon{Binary: runtime.Binary, Home: runtime.Home, Isolated: isolated, Env: greenhouseDaemonEnvironment(home), InTask: func(pid int) bool {
 		for _, task := range tasks {
 			if processInTaskContainment(pid, task) {
 				return true
@@ -1558,6 +1557,10 @@ func newGreenhouseDaemon(ctx context.Context, db *store.DB, home string, runtime
 		}
 		return false
 	}}, nil
+}
+
+func greenhouseDaemonEnvironment(home string) []string {
+	return replaceEnvironment(os.Environ(), "PATH", effectiveUserShellPath(home, os.Getenv("PATH")))
 }
 
 // posseTasks lists every Task of this Posse home whose processes may still run.

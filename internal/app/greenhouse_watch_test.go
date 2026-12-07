@@ -105,6 +105,47 @@ func TestGreenhouseBinaryIsFoundOutsideTheCallerPATH(t *testing.T) {
 	}
 }
 
+func TestGreenhouseInspectionUsesRecordedUserPath(t *testing.T) {
+	root := t.TempDir()
+	home := filepath.Join(root, "posse")
+	userBin := filepath.Join(root, "user-bin")
+	greenhouseBin := filepath.Join(root, ".local", "bin")
+	for _, directory := range []string{home, userBin, greenhouseBin} {
+		if err := os.MkdirAll(directory, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	probe := filepath.Join(home, "inspection-path")
+	installedHarness := filepath.Join(userBin, "installed-review-harness")
+	if err := os.WriteFile(installedHarness, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	greenhouseScript := "#!/bin/sh\ncommand -v installed-review-harness >> '" + probe + "' || exit 10\nprintf '%s\\n' '{\"run_id\":\"run-1\",\"run\":{\"id\":\"run-1\",\"status\":\"running\",\"stage\":\"review\"}}'\n"
+	if err := os.WriteFile(filepath.Join(greenhouseBin, "greenhouse"), []byte(greenhouseScript), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, userShellPathFile), []byte(userBin), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", root)
+	t.Setenv("PATH", "/usr/bin:/bin")
+
+	if _, err := inspectGreenhouseTask(context.Background(), home, root); err != nil {
+		t.Fatalf("inspect Greenhouse task: %v", err)
+	}
+	if snapshot := inspectGreenhouseRun(context.Background(), home, root, "run-1"); snapshot.RunID != "run-1" {
+		t.Fatalf("inspect Greenhouse run = %+v, want run-1", snapshot)
+	}
+	contents, err := os.ReadFile(probe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := installedHarness + "\n" + installedHarness + "\n"
+	if string(contents) != want {
+		t.Fatalf("Greenhouse inspection resolved PATH harnesses %q, want %q", contents, want)
+	}
+}
+
 func TestGreenhouseWatchUsesGreenhouseTimestampsAndFallsBackWhenAbsent(t *testing.T) {
 	started := "2026-11-20T00:00:00Z"
 	stageStarted := "2026-11-20T00:02:00Z"
