@@ -102,7 +102,6 @@ func (s *Service) processCIObservation(ctx context.Context, db *store.DB, projec
 			return err
 		}
 		if !reserved {
-			fixChecks = append(fixChecks, group.checks...)
 			continue
 		}
 		requestErr := requestCIRerun(ctx, forge.Root, prURL, forge, group)
