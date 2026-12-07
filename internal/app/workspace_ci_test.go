@@ -111,7 +111,7 @@ cat "$POSSE_TEST_GH_VIEW"
 	}
 }
 
-func TestWorkspacePRWatchRunsCILoopAgainstMemberPR(t *testing.T) {
+func TestWorkspacePRWatchRetriesCancelledCheckWithoutCIFixRound(t *testing.T) {
 	configText := `[defaults]
 merge_mode = "local"
 review = "none"
@@ -233,23 +233,19 @@ esac
 		}
 	}
 	poll()
-	var rounds, reruns int
-	if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM validation_fix_rounds WHERE ship_task_id=? AND kind='ci'`, fixture.task.ID).Scan(&rounds); err != nil || rounds != 1 {
-		// #682: name the poll failure that left no fix round.
-		memberErrors, memberErr := fixture.db.MemberWatchErrors(ctx, fixture.project.ID)
-		taskFailures, taskErr := fixture.db.PRTaskWatchFailuresForTask(ctx, fixture.task.ID)
-		calls, _ := os.ReadFile(logPath)
-		t.Fatalf("workspace CI fix rounds=%d err=%v member_watch_errors=%#v (%v) pr_task_watch_failures=%#v (%v) gh calls=%q", rounds, err, memberErrors, memberErr, taskFailures, taskErr, calls)
+	var rounds, reruns, queued int
+	if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM validation_fix_rounds WHERE ship_task_id=? AND kind='ci'`, fixture.task.ID).Scan(&rounds); err != nil || rounds != 0 {
+		t.Fatalf("workspace CI fix rounds=%d err=%v, want none for a cancelled check", rounds, err)
 	}
 	if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM notices WHERE task_id=? AND kind='ci_rerun_requested'`, fixture.task.ID).Scan(&reruns); err != nil || reruns != 1 {
 		t.Fatalf("workspace CI rerun notices=%d err=%v", reruns, err)
 	}
-	var body string
-	if err := fixture.db.QueryRowContext(ctx, `SELECT body FROM messages WHERE task_id=? ORDER BY id DESC LIMIT 1`, fixture.task.ID).Scan(&body); err != nil {
-		t.Fatal(err)
+	if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM messages WHERE task_id=? AND status='queued'`, fixture.task.ID).Scan(&queued); err != nil || queued != 0 {
+		t.Fatalf("workspace queued CI instructions=%d err=%v, want none", queued, err)
 	}
-	if !strings.Contains(body, "--repo worker") || !strings.Contains(body, "unit failed log") {
-		t.Fatalf("workspace CI instruction omitted member evidence: %s", body)
+	observation, err := fixture.db.LatestMemberPRObservation(ctx, fixture.task.ID, "worker")
+	if err != nil || decodeChecks(observation.Checks).State != "PENDING" {
+		t.Fatalf("workspace cancelled check observation=%+v err=%v, want pending", observation, err)
 	}
 	log, err := os.ReadFile(logPath)
 	if err != nil {
@@ -257,11 +253,6 @@ esac
 	}
 	if strings.Count(string(log), "run rerun --failed 123 --repo acme/worker") != 1 {
 		t.Fatalf("workspace rerun commands = %q", log)
-	}
-
-	var status string
-	if err := fixture.db.QueryRowContext(ctx, `SELECT status FROM messages WHERE task_id=? ORDER BY id DESC LIMIT 1`, fixture.task.ID).Scan(&status); err != nil || status != "delivered" {
-		t.Fatalf("workspace CI fix instruction status=%q err=%v, want delivered after the member PR poll", status, err)
 	}
 }
 
