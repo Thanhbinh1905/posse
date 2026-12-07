@@ -61,6 +61,44 @@ func TestSandboxProcessStartedBefore(t *testing.T) {
 	}
 }
 
+func TestTeardownBlockedInspectionFailurePreservesExistingNotice(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	home := filepath.Join(root, "posse")
+	db, err := store.Open(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	project, err := db.CreateProject(ctx, "shop", filepath.Join(root, "repo"), "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	taskID, err := db.CreateTask(ctx, project.ID, store.Task{Seq: 1, Type: "change", Title: "Work", State: store.StateSpawning, MergeMode: "pr", WorktreePath: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := db.TaskByID(ctx, project.ID, taskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	noticeID, err := db.CreateNotice(ctx, store.Notice{ProjectID: project.ID, TaskID: task.ID, Kind: "teardown_blocked", Summary: "existing blocker"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task.Seq = 0
+	if err := testService(home, nil).recordTeardownBlocked(ctx, db, project, task, errors.New("cleanup failed")); err == nil {
+		t.Fatal("inspection failure was ignored")
+	}
+	var cleared bool
+	if err := db.QueryRowContext(ctx, `SELECT COALESCE(json_extract(data_json,'$.cleared'),false) FROM notices WHERE id=?`, noticeID).Scan(&cleared); err != nil {
+		t.Fatal(err)
+	}
+	if cleared {
+		t.Fatal("inspection failure cleared the existing blocker notice")
+	}
+}
+
 func TestTeardownBlockedNoticeIgnoresMarkedProcessWithoutTaskPathReference(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()

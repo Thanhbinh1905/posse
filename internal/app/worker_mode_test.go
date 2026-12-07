@@ -1139,6 +1139,10 @@ func TestWorkerIdentityIncludesTaskScratch(t *testing.T) {
 	previous := procRoot
 	procRoot = fakeProc(t, "/", []string{"PATH=/usr/bin", "POSSE_TASK_TEMP=" + scratch})
 	t.Cleanup(func() { procRoot = previous })
+	ancestors := processAncestors(procRoot, os.Getpid())
+	if len(ancestors) == 0 || ancestors[len(ancestors)-1].env["POSSE_TASK_TEMP"] != scratch {
+		t.Fatalf("ancestor Task scratch environment = %#v, want %q", ancestors, scratch)
+	}
 	if !testService(home, herdr.NewFake()).workerCaller(ctx, home) {
 		t.Fatal("workerCaller missed a process running from Task scratch")
 	}
