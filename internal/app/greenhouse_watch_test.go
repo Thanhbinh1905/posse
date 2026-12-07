@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -47,6 +48,46 @@ func TestDoctorReportsTheRunningGreenhouseExecutable(t *testing.T) {
 	}
 }
 
+func TestWatchGreenhouseRuntimeUsesRecordedUserPath(t *testing.T) {
+	root := t.TempDir()
+	userBin := filepath.Join(root, "user-bin")
+	greenhouseBin := filepath.Join(root, ".local", "bin")
+	for _, directory := range []string{userBin, greenhouseBin} {
+		if err := os.MkdirAll(directory, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, path := range []string{filepath.Join(userBin, "pi"), filepath.Join(userBin, "claude"), filepath.Join(greenhouseBin, "greenhouse")} {
+		if err := os.WriteFile(path, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db, _, home := newWatchTestProject(t)
+	defer db.Close()
+	userPath := userBin + string(os.PathListSeparator) + greenhouseBin
+	if err := os.WriteFile(filepath.Join(home, userShellPathFile), []byte(userPath), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("POSSE_HOME", home)
+	t.Setenv("HOME", root)
+	t.Setenv("PATH", "/usr/bin:/bin")
+
+	runtime, err := newGreenhouseDaemon(context.Background(), db, home, greenhouse.ReviewRuntime{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.Binary != filepath.Join(greenhouseBin, "greenhouse") {
+		t.Fatalf("Watch Greenhouse binary = %q, want %q", runtime.Binary, filepath.Join(greenhouseBin, "greenhouse"))
+	}
+	env := runtime.Environment()
+	command := exec.Command("sh", "-c", "command -v pi && command -v claude")
+	command.Env = env
+	output, err := command.CombinedOutput()
+	if err != nil || strings.TrimSpace(string(output)) != filepath.Join(userBin, "pi")+"\n"+filepath.Join(userBin, "claude") {
+		t.Fatalf("Watch Greenhouse harness lookup = %q, %v", output, err)
+	}
+}
+
 func TestGreenhouseBinaryIsFoundOutsideTheCallerPATH(t *testing.T) {
 	root := t.TempDir()
 	bin := filepath.Join(root, ".local", "bin")
@@ -59,7 +100,7 @@ func TestGreenhouseBinaryIsFoundOutsideTheCallerPATH(t *testing.T) {
 	}
 	t.Setenv("HOME", root)
 	t.Setenv("PATH", filepath.Join(root, "empty-path"))
-	got, err := greenhouseBinary()
+	got, err := greenhouseBinary(filepath.Join(root, "posse"))
 	if err != nil || got != binary {
 		t.Fatalf("greenhouseBinary() = %q, %v; want %q", got, err, binary)
 	}

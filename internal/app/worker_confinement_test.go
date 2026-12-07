@@ -203,6 +203,42 @@ func TestWorkerGitConfigEnvironmentDisablesAutomaticRefPacking(t *testing.T) {
 	}
 }
 
+func TestWorkerConfinementResolvesHarnessFromRecordedUserPath(t *testing.T) {
+	f := newConfinementFixture(t)
+	userPath := f.bin
+	if err := os.WriteFile(filepath.Join(f.home, userShellPathFile), []byte(userPath), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", "/usr/bin:/bin")
+	taskBin := filepath.Join(f.home, "projects", "shop", "tasks", "t1", "bin")
+	if err := os.MkdirAll(taskBin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(taskBin, "claude"), []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.home, userShellPathFile), []byte(taskBin), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lookPathOutsidePrivateHomes("claude", f.home); err == nil {
+		t.Fatal("resolved a Task-controlled harness path")
+	}
+	if err := os.WriteFile(filepath.Join(f.home, userShellPathFile), []byte(userPath), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, kind := range []string{"pi", "claude"} {
+		env := f.environment(t, kind)
+		if !strings.Contains(env["PATH"], userPath) {
+			t.Fatalf("%s confined Worker PATH = %q, want installed harness directory %q", kind, env["PATH"], userPath)
+		}
+		shim, err := os.ReadFile(filepath.Join(f.taskHome, "harness-home", "bin", kind))
+		if err != nil || !strings.Contains(string(shim), filepath.Join(userPath, kind)) {
+			t.Fatalf("%s shim = %q, %v; want recorded installed executable %q", kind, shim, err, filepath.Join(userPath, kind))
+		}
+	}
+}
+
 func TestWorkerConfinementCreatesShimForEachWorkerHarness(t *testing.T) {
 	f := newConfinementFixture(t)
 	for kind, envKey := range map[string]string{"pi": "PI_CODING_AGENT_DIR", "codex": "CODEX_HOME", "claude": "CLAUDE_CONFIG_DIR"} {

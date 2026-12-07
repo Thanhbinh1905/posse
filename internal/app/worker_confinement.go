@@ -64,9 +64,12 @@ func (s *Service) workerLaunchEnvironment(home, sandbox, scratch, taskHome, kind
 		return nil, err
 	}
 	if confined == nil {
-		confined = unconfinedWorkerEnvironment(taskHome)
+		confined = unconfinedWorkerEnvironment(home, taskHome)
 	}
 	env := map[string]string{workerHomeEnv: home, "GOTELEMETRY": "off"}
+	if !planUsesPrivateCandidates(plan) {
+		env["PATH"] = effectiveUserShellPath(home, os.Getenv("PATH"))
+	}
 	for key, value := range confined {
 		env[key] = value
 	}
@@ -97,7 +100,7 @@ func (s *Service) workerConfinedEnvironment(home, sandbox, scratch, taskHome, ki
 // into the Worker pane shell: the confinement shim on PATH and the private
 // harness directories. Each variable gets the Posse process value back, or is
 // unset when Posse has none.
-func unconfinedWorkerEnvironment(taskHome string) map[string]string {
+func unconfinedWorkerEnvironment(home, taskHome string) map[string]string {
 	if _, err := os.Lstat(filepath.Join(taskHome, "harness-home", "bin")); err != nil {
 		return nil
 	}
@@ -107,7 +110,7 @@ func unconfinedWorkerEnvironment(taskHome string) map[string]string {
 			path = append(path, directory)
 		}
 	}
-	env := map[string]string{"PATH": strings.Join(path, string(os.PathListSeparator))}
+	env := map[string]string{"PATH": effectiveUserShellPath(home, strings.Join(path, string(os.PathListSeparator)))}
 	keys := []string{"XDG_CACHE_HOME", "npm_config_cache", "GOMODCACHE", heavy.LockDirEnv}
 	for _, layout := range harnessLayouts {
 		keys = append(keys, layout.envKey)
@@ -336,7 +339,7 @@ func workerConfinementEnvironment(home, sandbox, scratch, taskHome, kind, mode s
 		return nil, err
 	}
 	command := agentCLIName(kind)
-	target, err := lookPathOutsidePrivateHomes(command)
+	target, err := lookPathOutsidePrivateHomes(command, home)
 	if err != nil {
 		return nil, fmt.Errorf("resolve %s for Worker confinement: %w", command, err)
 	}
@@ -345,7 +348,7 @@ func workerConfinementEnvironment(home, sandbox, scratch, taskHome, kind, mode s
 		return nil, err
 	}
 	env := map[string]string{
-		"PATH":           binDir + string(os.PathListSeparator) + os.Getenv("PATH"),
+		"PATH":           binDir + string(os.PathListSeparator) + effectiveUserShellPath(home, os.Getenv("PATH")),
 		layout.envKey:    configDir,
 		"XDG_CACHE_HOME": filepath.Join(stateDir, "cache"),
 		// npm ignores XDG_CACHE_HOME; pi installs its extension packages with it.
@@ -940,12 +943,19 @@ func realDirectoryWithoutSymlink(path string) (string, error) {
 	}
 	return realDirectory(path)
 }
-func lookPathOutsidePrivateHomes(command string) (string, error) {
-	for _, directory := range filepath.SplitList(os.Getenv("PATH")) {
-		if strings.Contains(directory, string(filepath.Separator)+"harness-home") {
+func lookPathOutsidePrivateHomes(command, home string) (string, error) {
+	for _, directory := range filepath.SplitList(effectiveUserShellPath(home, os.Getenv("PATH"))) {
+		if !filepath.IsAbs(directory) || strings.Contains(directory, string(filepath.Separator)+"harness-home") {
 			continue
 		}
-		candidate := filepath.Join(directory, command)
+		resolvedDirectory, err := filepath.EvalSymlinks(directory)
+		if err != nil || workerControlledPath(home, resolvedDirectory) {
+			continue
+		}
+		candidate, err := filepath.EvalSymlinks(filepath.Join(resolvedDirectory, command))
+		if err != nil || workerControlledPath(home, candidate) {
+			continue
+		}
 		info, err := os.Stat(candidate)
 		if err != nil || info.IsDir() || info.Mode()&0111 == 0 {
 			continue
@@ -953,4 +963,22 @@ func lookPathOutsidePrivateHomes(command string) (string, error) {
 		return filepath.Abs(candidate)
 	}
 	return "", exec.ErrNotFound
+}
+
+func workerControlledPath(home, path string) bool {
+	if resolved, err := filepath.EvalSymlinks(home); err == nil {
+		home = resolved
+	}
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		path = resolved
+	}
+	home = filepath.Clean(home)
+	path = filepath.Clean(path)
+	for _, root := range []string{filepath.Join(home, "scratch"), filepath.Join(home, "projects")} {
+		relative, err := filepath.Rel(root, path)
+		if err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
 }

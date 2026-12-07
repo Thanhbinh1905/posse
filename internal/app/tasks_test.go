@@ -544,6 +544,119 @@ func TestConcurrentQueuedLaunchAndListTolerateAgentRegistrationRace(t *testing.T
 	}
 }
 
+func TestQueuedTaskWaitsForHarnessAndResumesAfterPathRepair(t *testing.T) {
+	fixture := newStartFixture(t)
+	fixture.fake.SnapshotValue = herdr.Snapshot{
+		Workspaces: []herdr.Workspace{{WorkspaceID: "w1", Label: "Lead:shop"}},
+		Panes:      []herdr.Pane{{PaneID: "w1:p1", WorkspaceID: "w1", Label: "posse:shop:lead", Agent: "claude", AgentStatus: "idle"}},
+	}
+	fixture.fake.Results["workspace.create"] = json.RawMessage(`{"workspace":{"workspace_id":"w2"},"tab":{"tab_id":"w2:t1"},"root_pane":{"pane_id":"w2:p1","tab_id":"w2:t1"}}`)
+	fixture.fake.BeforeCall = func(method string) {
+		if method == "workspace.create" {
+			fixture.fake.SnapshotValue.Workspaces = append(fixture.fake.SnapshotValue.Workspaces, herdr.Workspace{WorkspaceID: "w2", Label: "Worker:shop:t2"})
+			fixture.fake.SnapshotValue.Panes = append(fixture.fake.SnapshotValue.Panes, herdr.Pane{PaneID: "w2:p1", WorkspaceID: "w2", Label: "posse:shop:t2", Agent: "claude", AgentStatus: "idle"})
+		}
+		if method == "agent.start" {
+			for index := range fixture.fake.SnapshotValue.Panes {
+				if fixture.fake.SnapshotValue.Panes[index].PaneID == "w2:p1" {
+					fixture.fake.SnapshotValue.Panes[index].AgentStatus = "working"
+				}
+			}
+		}
+	}
+	ctx := context.Background()
+	configText := "[defaults]\nmax_workers = 1\nmerge_mode = \"local\"\n\n[profiles.claude]\nkind = \"claude\"\n\n[dispatch.default]\nuse = \"claude\"\n"
+	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte(configText), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(fixture.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	activeID, err := db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 1, Type: "change", Title: "Current Worker", ShortName: "current-worker", State: store.StateSpawning})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	output := &bytes.Buffer{}
+	cli := fixture.service.CLI()
+	cli.Out, cli.ErrOut = output, output
+	if code := cli.Run([]string{"start", "--brief", fixture.brief, "--name", "recoverable-queue", "--queue"}); code != 0 {
+		t.Fatalf("queue exit=%d output=%s", code, output.String())
+	}
+	db, err = store.Open(fixture.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	fixture.project, err = db.ProjectByID(ctx, fixture.project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	queued, err := db.Task(ctx, fixture.project.ID, "t2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Transition(ctx, activeID, store.StateSpawning, store.StateFailed, "cli", "fixture Worker finished"); err != nil {
+		t.Fatal(err)
+	}
+	userBin := filepath.Join(t.TempDir(), "installed")
+	if err := os.MkdirAll(userBin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", "/usr/bin:/bin")
+	cfg, err := config.Load(fixture.home, fixture.project.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := fixture.service.refillQueuedTasks(ctx, db, fixture.project, cfg, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waiting, err := db.TaskByID(ctx, fixture.project.ID, queued.ID)
+	if err != nil || waiting.State != store.StateQueued || waiting.PaneID != "" || waiting.SandboxID != 0 {
+		t.Fatalf("missing harness changed queued Task resources: task=%+v err=%v", waiting, err)
+	}
+	declines, err := db.QueuedTaskDeclines(ctx, fixture.project.ID)
+	if err != nil || len(declines) != 1 || !strings.Contains(declines[queued.ID].Reason, "claude") {
+		t.Fatalf("harness wait declines=%+v err=%v", declines, err)
+	}
+	notices, err := db.Notices(ctx, fixture.project.ID, false)
+	if err != nil || countNoticeKind(notices, "queued_harness_unavailable") != 1 {
+		t.Fatalf("repeated Watch passes raised notices=%+v err=%v", notices, err)
+	}
+	decisions, err := db.Decisions(ctx, fixture.project.ID, false)
+	if err != nil || len(decisions) != 0 || fixture.fake.CallCount("tab.create") != 0 {
+		t.Fatalf("missing harness created decisions=%+v panes=%d err=%v", decisions, fixture.fake.CallCount("tab.create"), err)
+	}
+	if err := os.WriteFile(filepath.Join(userBin, "claude"), []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fixture.home, userShellPathFile), []byte(userBin), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.service.refillQueuedTasks(ctx, db, fixture.project, cfg, true); err != nil {
+		t.Fatal(err)
+	}
+	resumed, err := db.TaskByID(ctx, fixture.project.ID, queued.ID)
+	if err != nil || resumed.State != store.StateWorking || resumed.PaneID == "" {
+		t.Fatalf("queue did not resume after User PATH repair: task=%+v err=%v", resumed, err)
+	}
+	pathExported := false
+	for _, call := range fixture.fake.Calls {
+		if call.Method == "pane.send_input" && strings.Contains(fmt.Sprint(call.Params["text"]), "PATH=") && strings.Contains(fmt.Sprint(call.Params["text"]), userBin) {
+			pathExported = true
+			break
+		}
+	}
+	if !pathExported {
+		t.Fatalf("queued Worker did not receive the repaired installed harness PATH: %#v", fixture.fake.Calls)
+	}
+}
+
 func TestQueuedTaskRefillsAfterRestartWithFrozenAdmission(t *testing.T) {
 	marker := forbidQuotaCollection(t)
 	fixture := newStartFixture(t)

@@ -174,11 +174,38 @@ func readUserShellPath() string {
 	if err != nil {
 		return ""
 	}
+	return readUserShellPathFromHome(home)
+}
+
+func readUserShellPathFromHome(home string) string {
 	path, err := os.ReadFile(filepath.Join(home, userShellPathFile))
 	if err != nil {
 		return ""
 	}
 	return strings.TrimSpace(string(path))
+}
+
+func effectiveUserShellPath(home, servicePath string) string {
+	seen := make(map[string]bool)
+	var directories []string
+	for _, directory := range filepath.SplitList(readUserShellPathFromHome(home)) {
+		if directory == "" || !filepath.IsAbs(directory) || seen[directory] {
+			continue
+		}
+		if strings.Contains(directory, string(filepath.Separator)+"harness-home") || workerControlledPath(home, directory) {
+			continue
+		}
+		seen[directory] = true
+		directories = append(directories, directory)
+	}
+	for _, directory := range filepath.SplitList(servicePath) {
+		if directory == "" || seen[directory] || strings.Contains(directory, string(filepath.Separator)+"harness-home") || workerControlledPath(home, directory) {
+			continue
+		}
+		seen[directory] = true
+		directories = append(directories, directory)
+	}
+	return strings.Join(directories, string(os.PathListSeparator))
 }
 
 func externalCommandEnvironment(name string) []string {
