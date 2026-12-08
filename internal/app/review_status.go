@@ -65,6 +65,18 @@ func (s *Service) reviewStatus(ctx *axi.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	providerFindings, err := db.ProviderFindingsForTask(ctx.Context, change.ID)
+	if err != nil {
+		return err
+	}
+	providerByID := map[int]store.ProviderFindingDetail{}
+	if len(providerFindings) > 0 {
+		findings = make([]store.ReviewFindingDetail, 0, len(providerFindings))
+		for _, finding := range providerFindings {
+			providerByID[finding.FindingSeq] = finding
+			findings = append(findings, store.ReviewFindingDetail{FindingSeq: finding.FindingSeq, PatternSeq: finding.PatternSeq, Title: finding.Title, Rule: finding.Rule, FixGuidance: finding.Guidance, Repository: finding.Repository, Path: finding.Path, Excerpt: finding.Excerpt, Severity: finding.Severity, State: finding.State})
+		}
+	}
 	type patternStatus struct {
 		ID        string           `json:"id"`
 		Seq       int              `json:"seq"`
@@ -94,7 +106,13 @@ func (s *Service) reviewStatus(ctx *axi.Context, args []string) error {
 		if finding.InheritedFrom > 0 {
 			state = "inherited"
 		}
-		row := map[string]any{"id": "F-" + strconv.Itoa(finding.FindingSeq), "state": state, "severity": finding.Severity, "origin": finding.Origin, "in_scope": finding.InScope, "repository": finding.Repository, "path": finding.Path, "symbol": finding.Symbol}
+		row := map[string]any{"id": "F-" + strconv.Itoa(finding.FindingSeq), "state": state, "severity": finding.Severity, "repository": finding.Repository, "path": finding.Path}
+		if providerFinding, ok := providerByID[finding.FindingSeq]; ok {
+			row["origin"] = providerFinding.Origin
+			row["head"] = providerFinding.HeadSHA
+		} else {
+			row["origin"], row["in_scope"], row["symbol"] = finding.Origin, finding.InScope, finding.Symbol
+		}
 		if finding.InheritedFrom > 0 {
 			row["inherited"] = true
 		}

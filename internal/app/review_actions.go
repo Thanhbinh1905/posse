@@ -193,6 +193,7 @@ func (s *Service) queueReviewFix(ctx context.Context, db *store.DB, project stor
 			body.WriteString("\nFix the other Members on their Task branch and commit the changes there.\n")
 		}
 	}
+	body.WriteString("\nCommit every fix as a new commit. Do not amend or otherwise rewrite the reviewed history.\n")
 	doneFlags := "--resolutions <file>"
 	if greenhouse && !project.IsWorkspace() && fullPipelineSelected(change, "") {
 		doneFlags += " --head <current-commit-sha>"
@@ -401,7 +402,7 @@ func (s *Service) reviewDispose(ctx *axi.Context, args []string) error {
 		return err
 	}
 	if action == "fix" {
-		patterns, err := dispositionPatterns(ctx.Context, db, change.ID, ids)
+		patterns, err := dispositionPatterns(ctx.Context, db, project, change, ids)
 		if err != nil {
 			return axi.Usage(err.Error())
 		}
@@ -518,13 +519,73 @@ func (s *Service) reviewMergePatterns(ctx *axi.Context, args []string) error {
 	return ctx.Print(axi.Object{{Key: "task", Value: taskIDString(change.Seq)}, {Key: "merged", Value: args[2:]}, {Key: "into", Value: args[1]}})
 }
 
-func dispositionPatterns(ctx context.Context, db *store.DB, taskID int64, ids []string) ([]int, error) {
-	findings, patterns, err := dispositionIDs(ctx, db, taskID, ids)
+func dispositionPatterns(ctx context.Context, db *store.DB, project store.Project, change store.Task, ids []string) ([]int, error) {
+	providerFindings, err := db.ProviderFindingsForTask(ctx, change.ID)
+	if err != nil {
+		return nil, err
+	}
+	if len(providerFindings) > 0 {
+		targets, err := changeCandidateTargets(ctx, db, project, change)
+		if err != nil {
+			return nil, err
+		}
+		currentHeads := make(map[string]string, len(targets))
+		for _, target := range targets {
+			currentHeads[target.Repository] = target.Commit
+		}
+		selected := map[int]bool{}
+		seen := map[string]bool{}
+		for _, value := range ids {
+			if seen[value] {
+				return nil, fmt.Errorf("duplicate finding or pattern %s", value)
+			}
+			seen[value] = true
+			if strings.HasPrefix(value, "F-") {
+				seq, ok := parseFindingID(value)
+				if !ok {
+					return nil, fmt.Errorf("invalid finding ID %q", value)
+				}
+				found := false
+				for _, finding := range providerFindings {
+					if finding.FindingSeq == seq {
+						selected[finding.PatternSeq], found = true, true
+					}
+				}
+				if !found {
+					return nil, fmt.Errorf("finding F-%d does not exist", seq)
+				}
+			} else if strings.HasPrefix(value, "P-") {
+				seq, ok := parsePatternID(value)
+				if !ok {
+					return nil, fmt.Errorf("invalid pattern ID %q", value)
+				}
+				found := slices.ContainsFunc(providerFindings, func(finding store.ProviderFindingDetail) bool { return finding.PatternSeq == seq })
+				if !found {
+					return nil, fmt.Errorf("pattern P-%d does not exist", seq)
+				}
+				selected[seq] = true
+			} else {
+				return nil, fmt.Errorf("IDs must be F-n or P-n: %q", value)
+			}
+		}
+		for _, finding := range providerFindings {
+			if selected[finding.PatternSeq] && currentHeads[finding.Repository] != finding.HeadSHA {
+				return nil, fmt.Errorf("provider pattern P-%d has a finding not bound to the current Member head", finding.PatternSeq)
+			}
+		}
+		result := make([]int, 0, len(selected))
+		for seq := range selected {
+			result = append(result, seq)
+		}
+		sort.Ints(result)
+		return result, nil
+	}
+	findings, patterns, err := dispositionIDs(ctx, db, change.ID, ids)
 	if err != nil {
 		return nil, err
 	}
 	selected := map[int]bool{}
-	all, err := db.ReviewFindingsForTask(ctx, taskID)
+	all, err := db.ReviewFindingsForTask(ctx, change.ID)
 	if err != nil {
 		return nil, err
 	}

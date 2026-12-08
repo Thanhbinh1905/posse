@@ -98,16 +98,28 @@ func validationSummaryFor(ctx context.Context, db *store.DB, task store.Task, re
 		}
 	}
 	summary.Remaining = max(0, summary.MaxRounds-reviewCapUsed(task, usage)-summary.Pending)
-	findings, err := db.ReviewFindingsForTask(ctx, task.ID)
-	if err != nil {
-		return summary, err
-	}
-	for _, finding := range findings {
-		state := finding.State
-		if finding.InheritedFrom > 0 {
-			state = "inherited"
+	if summary.LatestGreenhouseVerdict != nil {
+		findings, err := db.ProviderFindingsForTask(ctx, task.ID)
+		if err != nil {
+			return summary, err
 		}
-		summary.Findings[state]++
+		for _, finding := range findings {
+			if repository == "" || finding.Repository == repository {
+				summary.Findings[finding.State]++
+			}
+		}
+	} else {
+		findings, err := db.ReviewFindingsForTask(ctx, task.ID)
+		if err != nil {
+			return summary, err
+		}
+		for _, finding := range findings {
+			state := finding.State
+			if finding.InheritedFrom > 0 {
+				state = "inherited"
+			}
+			summary.Findings[state]++
+		}
 	}
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM review_carries WHERE ship_task_id=?`, task.ID).Scan(&summary.Carries); err != nil {
 		return summary, err
