@@ -4,6 +4,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
@@ -127,10 +129,150 @@ func TestTeardownBlockedNoticeIgnoresProcessesInAReleasedSandbox(t *testing.T) {
 		_, _ = blocker.Process.Wait()
 	}()
 	pid := blocker.Process.Pid
+	matchingCause := axi.Failure("sandbox_process_not_owned", fmt.Sprintf("Task pane w1D8:p2 shell PID %d no longer matches its recorded shell image: identity changed", pid), false)
+	incompleteData, err := json.Marshal(map[string]any{"cause": matchingCause.Error(), "blocker_pids": []int{pid}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.CreateNotice(ctx, store.Notice{ProjectID: project.ID, TaskID: holder.ID, Kind: "teardown_incomplete", Summary: "Work teardown incomplete", DataJSON: string(incompleteData)}); err != nil {
+		t.Fatal(err)
+	}
+	open, err := db.Notices(ctx, project.ID, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, notice := range open {
+		if notice.TaskID == holder.ID && notice.Kind == "teardown_incomplete" {
+			if _, err := db.AckNotices(ctx, project.ID, []string{fmt.Sprint(notice.ID)}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := service.recordTeardownBlocked(ctx, db, project, holder, matchingCause); err != nil {
+		t.Fatal(err)
+	}
+	open, err = db.Notices(ctx, project.ID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(open) != 1 || open[0].Kind != "teardown_incomplete" || open[0].AckedAt == 0 {
+		t.Fatalf("blocked report duplicated an acknowledged incomplete Notice: %#v", open)
+	}
+	holder.Title = "Renamed work"
+	if err := service.recordTeardownIncomplete(ctx, db, project, holder, matchingCause); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.recordTeardownBlocked(ctx, db, project, holder, errors.New("pane close failed")); err != nil {
+		t.Fatal(err)
+	}
+	open, err = db.Notices(ctx, project.ID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(open) != 1 || open[0].Kind != "teardown_incomplete" || open[0].AckedAt == 0 {
+		t.Fatalf("same unresolved blocker produced another Notice after acknowledgement: %#v", open)
+	}
+	if err := service.recordTeardownIncomplete(ctx, db, project, holder, errors.New("unrelated cleanup step failed")); err != nil {
+		t.Fatal(err)
+	}
+	open, err = db.Notices(ctx, project.ID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unrelatedShown := false
+	for _, notice := range open {
+		if notice.TaskID == holder.ID && notice.Kind == "teardown_incomplete" && strings.Contains(notice.Summary, "unrelated cleanup step failed") {
+			unrelatedShown = true
+		}
+	}
+	if !unrelatedShown {
+		t.Fatalf("an unrelated incomplete failure was hidden by the process blocker: %#v", open)
+	}
+	blockedFirstPath := t.TempDir()
+	blockedFirst := addTask(3, blockedFirstPath, "held")
+	blockedFirstProcess := exec.Command("sleep", "60")
+	blockedFirstProcess.Dir = blockedFirstPath
+	if err := blockedFirstProcess.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = blockedFirstProcess.Process.Kill()
+		_, _ = blockedFirstProcess.Process.Wait()
+	}()
+	blockedFirstCause := axi.Failure("sandbox_process_not_owned", fmt.Sprintf("Task pane w1D8:p3 shell PID %d no longer matches its recorded shell image", blockedFirstProcess.Process.Pid), false)
+	if err := service.recordTeardownBlocked(ctx, db, project, blockedFirst, blockedFirstCause); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.recordTeardownIncomplete(ctx, db, project, blockedFirst, blockedFirstCause); err != nil {
+		t.Fatal(err)
+	}
+	blockedFirstNotices, err := db.Notices(ctx, project.ID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	for _, notice := range blockedFirstNotices {
+		if notice.TaskID == blockedFirst.ID && (notice.Kind == "teardown_blocked" || notice.Kind == "teardown_incomplete") {
+			count++
+			if notice.Kind != "teardown_blocked" {
+				t.Fatalf("incomplete retry changed the existing blocked Notice: %#v", notice)
+			}
+		}
+	}
+	if count != 1 {
+		t.Fatalf("blocked-first retry produced %d Notices, want one: %#v", count, blockedFirstNotices)
+	}
+	for _, notice := range open {
+		if notice.TaskID == holder.ID && notice.Kind == "teardown_incomplete" && strings.Contains(notice.Summary, "unrelated cleanup step failed") {
+			if _, err := db.AckNotices(ctx, project.ID, []string{fmt.Sprint(notice.ID)}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := service.recordTeardownBlocked(ctx, db, project, holder, errors.New("pane close failed")); err != nil {
+		t.Fatal(err)
+	}
+	open, err = db.Notices(ctx, project.ID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, notice := range open {
+		if notice.TaskID == holder.ID && (notice.Kind == "teardown_blocked" || notice.Kind == "teardown_incomplete") && notice.AckedAt == 0 {
+			t.Fatalf("alternating report created another actionable Notice: %#v", notice)
+		}
+	}
+	changed := exec.Command("sleep", "60")
+	changed.Dir = held
+	if err := changed.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = changed.Process.Kill()
+		_, _ = changed.Process.Wait()
+	}()
 	if err := service.recordTeardownBlocked(ctx, db, project, holder, cause); err != nil {
 		t.Fatal(err)
 	}
-	notices, err := db.Notices(ctx, project.ID, true)
+	open, err = db.Notices(ctx, project.ID, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changedNotice := false
+	for _, notice := range open {
+		if notice.TaskID == holder.ID && notice.Kind == "teardown_blocked" && strings.Contains(notice.Summary, fmt.Sprintf("PID %d", changed.Process.Pid)) {
+			changedNotice = true
+		}
+	}
+	if !changedNotice {
+		t.Fatalf("changed blocker did not raise a new Notice: %#v", open)
+	}
+	if err := changed.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := changed.Process.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	notices, err := db.Notices(ctx, project.ID, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +297,7 @@ func TestTeardownBlockedNoticeIgnoresProcessesInAReleasedSandbox(t *testing.T) {
 	if err := service.recordTeardownBlocked(ctx, db, project, holder, cause); err != nil {
 		t.Fatal(err)
 	}
-	open, err := db.Notices(ctx, project.ID, true)
+	open, err = db.Notices(ctx, project.ID, true)
 	if err != nil {
 		t.Fatal(err)
 	}

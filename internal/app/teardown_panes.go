@@ -1616,8 +1616,15 @@ func (s *Service) teardownDiscardIncomplete(ctx context.Context, db *store.DB, p
 }
 
 func (s *Service) recordTeardownIncomplete(ctx context.Context, db *store.DB, project store.Project, task store.Task, cause error) error {
-	if err := s.recordTeardownBlocked(ctx, db, project, task, cause); err != nil {
+	blockerPIDs, err := s.recordTeardownBlockedIdentity(ctx, db, project, task, cause)
+	if err != nil {
 		return err
+	}
+	identifiedPIDs := teardownBlockerPIDs(cause)
+	if len(identifiedPIDs) > 0 && blockerContainsIdentifiedPIDs(blockerPIDs, identifiedPIDs) {
+		identifiedPIDs = blockerPIDs
+	} else {
+		identifiedPIDs = nil
 	}
 	notices, err := db.Notices(ctx, project.ID, false)
 	if err != nil {
@@ -1625,14 +1632,57 @@ func (s *Service) recordTeardownIncomplete(ctx context.Context, db *store.DB, pr
 	}
 	found := false
 	for _, notice := range notices {
-		if notice.TaskID == task.ID && notice.Kind == "teardown_incomplete" && notice.AckedAt == 0 && strings.Contains(notice.Summary, cause.Error()) {
-			found = true
-			break
+		if notice.TaskID != task.ID {
+			continue
+		}
+		if notice.Kind == "teardown_blocked" {
+			var cleared bool
+			if err := db.QueryRowContext(ctx, `SELECT COALESCE(json_extract(data_json,'$.cleared'),false) FROM notices WHERE id=?`, notice.ID).Scan(&cleared); err != nil {
+				return err
+			}
+			if !cleared {
+				var data struct {
+					BlockerPIDs []int               `json:"blocker_pids"`
+					Processes   []taskProcessDetail `json:"processes"`
+				}
+				if err := json.Unmarshal([]byte(notice.DataJSON), &data); err != nil {
+					return err
+				}
+				previousPIDs := taskProcessPIDSet(data.BlockerPIDs)
+				if len(previousPIDs) == 0 {
+					previousPIDs = taskProcessDetailsPIDSet(data.Processes)
+				}
+				if blockerIdentityMatches(previousPIDs, identifiedPIDs) {
+					found = true
+					break
+				}
+			}
+		}
+		if notice.Kind == "teardown_incomplete" {
+			var data struct {
+				Cause       string `json:"cause"`
+				BlockerPIDs []int  `json:"blocker_pids"`
+			}
+			if err := json.Unmarshal([]byte(notice.DataJSON), &data); err != nil {
+				return err
+			}
+			var cleared bool
+			if err := db.QueryRowContext(ctx, `SELECT COALESCE(json_extract(data_json,'$.cleared'),false) FROM notices WHERE id=?`, notice.ID).Scan(&cleared); err != nil {
+				return err
+			}
+			if !cleared && data.Cause == cause.Error() && equalTaskProcessPIDs(identifiedPIDs, taskProcessPIDSet(data.BlockerPIDs)) {
+				found = true
+				break
+			}
 		}
 	}
 	if !found {
 		summary := fmt.Sprintf("%s teardown incomplete: %s", taskDisplayName(task), cause)
-		if _, err := db.CreateNotice(ctx, store.Notice{ProjectID: project.ID, TaskID: task.ID, Kind: "teardown_incomplete", Summary: summary, DataJSON: `{}`}); err != nil {
+		data, err := json.Marshal(map[string]any{"cause": cause.Error(), "blocker_pids": sortedTaskProcessPIDs(identifiedPIDs)})
+		if err != nil {
+			return err
+		}
+		if _, err := db.CreateNotice(ctx, store.Notice{ProjectID: project.ID, TaskID: task.ID, Kind: "teardown_incomplete", Summary: summary, DataJSON: string(data)}); err != nil {
 			return err
 		}
 	}
