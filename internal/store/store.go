@@ -1260,7 +1260,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'posse:' || ? || ':t' ||
 	return id, seq, nil
 }
 
-func validateTaskDependenciesTx(ctx context.Context, tx *sql.Tx, projectID int64, taskSequence int, taskType, planJSON string) error {
+func validateTaskDependenciesTx(ctx context.Context, tx *sql.Tx, projectID int64, taskSequence int, taskType, planJSON string, previousDependencies ...[]dispatch.Dependency) error {
 	if planJSON == "" {
 		return nil
 	}
@@ -1284,7 +1284,9 @@ func validateTaskDependenciesTx(ctx context.Context, tx *sql.Tx, projectID int64
 			return fmt.Errorf("Task cannot depend on itself")
 		}
 		if predecessorSequence > taskSequence {
-			return fmt.Errorf("Task prerequisite %s cannot refer to a future Task", dependency.TaskID)
+			if len(previousDependencies) == 0 || !isLandedRethinkSuccessorTx(ctx, tx, projectID, taskSequence, predecessorSequence, dependency, previousDependencies[0]) {
+				return fmt.Errorf("Task prerequisite %s cannot refer to a future Task", dependency.TaskID)
+			}
 		}
 		if seen[predecessorSequence] {
 			return fmt.Errorf("Task prerequisite %s is duplicated", dependency.TaskID)
@@ -1314,6 +1316,74 @@ func validateTaskDependenciesTx(ctx context.Context, tx *sql.Tx, projectID int64
 		}
 	}
 	return nil
+}
+
+func isLandedRethinkSuccessorTx(ctx context.Context, tx *sql.Tx, projectID int64, queuedSequence, successorSequence int, replacement dispatch.Dependency, previous []dispatch.Dependency) bool {
+	if replacement.Milestone != "landed" {
+		return false
+	}
+	var state State
+	var landedRef, planJSON string
+	if err := tx.QueryRowContext(ctx, `SELECT state,landed_ref,plan_json FROM tasks WHERE project_id=? AND seq=? AND type='change'`, projectID, successorSequence).Scan(&state, &landedRef, &planJSON); err != nil || !taskDependencyLanded(state, landedRef) {
+		return false
+	}
+	previouslyValidated := false
+	for _, prior := range previous {
+		if prior == replacement {
+			previouslyValidated = true
+			break
+		}
+	}
+	if !previouslyValidated {
+		successorPlan, err := taskplan.Decode(planJSON)
+		if err != nil || len(successorPlan.Inputs) == 0 {
+			return false
+		}
+		brief, err := dispatch.ParseStoredBriefText(string(successorPlan.Inputs[0].Bytes))
+		if err != nil {
+			return false
+		}
+		for _, prior := range previous {
+			priorSequence := mustTaskSequence(prior.TaskID)
+			if priorSequence < queuedSequence && prior.Milestone == replacement.Milestone && brief.Supersedes == prior.TaskID {
+				previouslyValidated = true
+				break
+			}
+		}
+	}
+	if !previouslyValidated {
+		return false
+	}
+	cyclic, err := taskDependencyPathTx(ctx, tx, projectID, successorSequence, queuedSequence, make(map[int]bool))
+	return err == nil && !cyclic
+}
+
+func taskDependencyPathTx(ctx context.Context, tx *sql.Tx, projectID int64, fromSequence, targetSequence int, seen map[int]bool) (bool, error) {
+	if fromSequence == targetSequence {
+		return true, nil
+	}
+	if seen[fromSequence] {
+		return false, nil
+	}
+	seen[fromSequence] = true
+	var planJSON string
+	if err := tx.QueryRowContext(ctx, `SELECT plan_json FROM tasks WHERE project_id=? AND seq=?`, projectID, fromSequence).Scan(&planJSON); err != nil {
+		return false, err
+	}
+	if planJSON == "" {
+		return false, nil
+	}
+	plan, err := taskplan.Decode(planJSON)
+	if err != nil {
+		return false, err
+	}
+	for _, dependency := range plan.Dependencies {
+		path, err := taskDependencyPathTx(ctx, tx, projectID, mustTaskSequence(dependency.TaskID), targetSequence, seen)
+		if err != nil || path {
+			return path, err
+		}
+	}
+	return false, nil
 }
 
 func (db *DB) UnmetTaskDependencies(ctx context.Context, projectID int64, dependencies []dispatch.Dependency) ([]string, error) {

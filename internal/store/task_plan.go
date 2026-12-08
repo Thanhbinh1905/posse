@@ -143,7 +143,7 @@ func (db *DB) ReviseTaskPlans(ctx context.Context, revisions []TaskPlanRevision)
 	for _, revision := range prepared {
 		task, plan, data := revision.Task, revision.Plan, revision.Data
 		if !slices.Equal(plan.Dependencies, revision.Previous.Dependencies) {
-			if err := validateTaskDependenciesTx(ctx, tx.Tx, task.ProjectID, task.Seq, task.Type, data); err != nil {
+			if err := validateTaskDependenciesTx(ctx, tx.Tx, task.ProjectID, task.Seq, task.Type, data, revision.Previous.Dependencies); err != nil {
 				return err
 			}
 		}

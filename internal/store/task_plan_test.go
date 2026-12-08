@@ -560,6 +560,158 @@ func TestCascadeTeardownSkipsTaskWhosePlanChangedAfterClosureSelection(t *testin
 	}
 }
 
+func TestDependencyPlanRevisionRetainsPreviouslyValidatedRethinkSuccessor(t *testing.T) {
+	ctx := context.Background()
+	home := t.TempDir()
+	db, err := Open(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	project, err := db.CreateProject(ctx, "shop", filepath.Join(home, "repo"), "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for seq, title := range []string{"Original", "Second original", "Remaining unmet"} {
+		plan := admittedStorePlan(t, home).Bind(fmt.Sprintf("t%d", seq+1))
+		data, err := plan.Encode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.CreateTask(ctx, project.ID, Task{Seq: seq + 1, Type: "change", Title: title, State: StateQueued, PlanJSON: data}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dependentPlan := admittedStorePlan(t, home).Bind("t4")
+	dependentPlan.Dependencies = []dispatch.Dependency{{TaskID: "t1", Milestone: "landed"}, {TaskID: "t2", Milestone: "landed"}, {TaskID: "t3", Milestone: "landed"}}
+	dependentJSON, err := dependentPlan.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dependentID, err := db.CreateTask(ctx, project.ID, Task{Seq: 4, Type: "change", Title: "Dependent", State: StateQueued, PlanJSON: dependentJSON})
+	if err != nil {
+		t.Fatal(err)
+	}
+	createLandedSuccessor := func(seq int, supersedes string) {
+		t.Helper()
+		plan := admittedStorePlan(t, home).Bind(fmt.Sprintf("t%d", seq))
+		plan.Inputs[0] = taskplan.Select("brief", "successor brief", []byte(fmt.Sprintf("---\ntype: change\ntitle: Rethink successor\ndone_when: revised approach is checked\nsupersedes: %s\n---\nUse a revised approach.\n", supersedes)))
+		data, err := plan.Encode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, err := db.CreateTask(ctx, project.ID, Task{Seq: seq, Type: "change", Title: "Successor", PlanJSON: data})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, transition := range []struct {
+			from, to State
+			source   string
+		}{{StateSpawning, StateWorking, "cli"}, {StateWorking, StateDone, "worker"}, {StateDone, StateMerging, "cli"}, {StateMerging, StateMerged, "cli"}} {
+			if err := db.Transition(ctx, id, transition.from, transition.to, transition.source, "fixture successor landed"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := db.UpdateTaskMerge(ctx, id, "", "landed-sha"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	createLandedSuccessor(5, "t1")
+	createLandedSuccessor(6, "t2")
+	dependent, err := db.TaskByID(ctx, project.ID, dependentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstRevision, err := dependentPlan.WithDependencies([]dispatch.Dependency{{TaskID: "t2", Milestone: "landed"}, {TaskID: "t3", Milestone: "landed"}, {TaskID: "t5", Milestone: "landed"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.ReviseTaskPlan(ctx, dependent, firstRevision); err != nil {
+		t.Fatalf("replace first prerequisite with rethink successor: %v", err)
+	}
+	updated, err := db.TaskByID(ctx, project.ID, dependentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondRevision, err := firstRevision.WithDependencies([]dispatch.Dependency{{TaskID: "t3", Milestone: "landed"}, {TaskID: "t5", Milestone: "landed"}, {TaskID: "t6", Milestone: "landed"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.ReviseTaskPlan(ctx, updated, secondRevision); err != nil {
+		t.Fatalf("retain validated rethink successor while revising another prerequisite: %v", err)
+	}
+	updated, err = db.TaskByID(ctx, project.ID, dependentID)
+	plan, planErr := updated.AdmittedPlan()
+	if err != nil || planErr != nil || updated.State != StateQueued || updated.PlanRevision != 3 || len(plan.Dependencies) != 3 || plan.Dependencies[0].TaskID != "t3" || plan.Dependencies[1].TaskID != "t5" || plan.Dependencies[2].TaskID != "t6" {
+		t.Fatalf("repeated prerequisite revision = task=%+v plan=%#v errors=%v/%v", updated, plan, err, planErr)
+	}
+}
+
+func TestDependencyPlanRevisionRejectsCycleThroughLandedRethinkSuccessor(t *testing.T) {
+	ctx := context.Background()
+	home := t.TempDir()
+	db, err := Open(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	project, err := db.CreateProject(ctx, "shop", filepath.Join(home, "repo"), "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	originalPlan := admittedStorePlan(t, home).Bind("t1")
+	originalJSON, err := originalPlan.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.CreateTask(ctx, project.ID, Task{Seq: 1, Type: "change", Title: "Original", State: StateQueued, PlanJSON: originalJSON}); err != nil {
+		t.Fatal(err)
+	}
+	dependentPlan := admittedStorePlan(t, home).Bind("t2")
+	dependentPlan.Dependencies = []dispatch.Dependency{{TaskID: "t1", Milestone: "landed"}}
+	dependentJSON, err := dependentPlan.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dependentID, err := db.CreateTask(ctx, project.ID, Task{Seq: 2, Type: "change", Title: "Dependent", State: StateQueued, PlanJSON: dependentJSON})
+	if err != nil {
+		t.Fatal(err)
+	}
+	successorPlan := admittedStorePlan(t, home).Bind("t3")
+	successorPlan.Inputs[0] = taskplan.Select("brief", "successor brief", []byte("---\ntype: change\ntitle: Rethink successor\ndone_when: revised approach is checked\nsupersedes: t1\n---\nUse a revised approach.\n"))
+	successorPlan.Dependencies = []dispatch.Dependency{{TaskID: "t2", Milestone: "landed"}}
+	successorJSON, err := successorPlan.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	successorID, err := db.CreateTask(ctx, project.ID, Task{Seq: 3, Type: "change", Title: "Successor", PlanJSON: successorJSON})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, transition := range []struct {
+		from, to State
+		source   string
+	}{{StateSpawning, StateWorking, "cli"}, {StateWorking, StateDone, "worker"}, {StateDone, StateMerging, "cli"}, {StateMerging, StateMerged, "cli"}} {
+		if err := db.Transition(ctx, successorID, transition.from, transition.to, transition.source, "fixture successor landed"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.UpdateTaskMerge(ctx, successorID, "", "landed-sha"); err != nil {
+		t.Fatal(err)
+	}
+	dependent, err := db.TaskByID(ctx, project.ID, dependentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revision, err := dependentPlan.WithDependencies([]dispatch.Dependency{{TaskID: "t3", Milestone: "landed"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.ReviseTaskPlan(ctx, dependent, revision); err == nil {
+		t.Fatal("revision accepted a cycle through the rethink successor")
+	}
+}
+
 func TestDependencyPlanRevisionRequiresQueuedTaskAndValidPrerequisites(t *testing.T) {
 	ctx := context.Background()
 	home := t.TempDir()
