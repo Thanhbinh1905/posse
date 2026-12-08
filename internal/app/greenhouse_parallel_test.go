@@ -2358,7 +2358,7 @@ func TestWorkspaceGreenhouseRecordsExactHeadEvenWhenHostMarksItNonCurrent(t *tes
 	if err != nil || len(findings) != 1 || findings[0].Repository != "worker" || findings[0].HeadSHA != head {
 		t.Fatalf("workspace provider findings=%+v err=%v, want one finding for %s", findings, err, head)
 	}
-	if code := f.run("review", "t1", "--full"); code != 0 || !strings.Contains(f.out.String(), "F-1") || !strings.Contains(f.out.String(), "P-1") {
+	if code := f.run("review", "t1", "--full"); code != 0 || !strings.Contains(f.out.String(), "F-1") || !strings.Contains(f.out.String(), "P-1") || !strings.Contains(f.out.String(), head) || !strings.Contains(f.out.String(), "worker,P1") {
 		t.Fatalf("workspace review status omitted member finding: code=%d output=%s", code, f.out.String())
 	}
 	cfg, err := config.Load(f.home, f.project.Name)

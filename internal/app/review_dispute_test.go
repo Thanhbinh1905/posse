@@ -42,9 +42,15 @@ auto_teardown = "never"
 	if err != nil {
 		t.Fatal(err)
 	}
+	if code := f.run("review", "t1", "--full"); code != 0 || !strings.Contains(f.out.String(), "F-1") || !strings.Contains(f.out.String(), "F-2") || !strings.Contains(f.out.String(), "P-1") || !strings.Contains(f.out.String(), backendHead) {
+		t.Fatalf("workspace review status omitted current member finding IDs or heads: code=%d output=%s", code, f.out.String())
+	}
 	evidence := filepath.Join(t.TempDir(), "evidence.md")
 	if err := os.WriteFile(evidence, []byte("Test: backend validation rejects this finding.\nHead: "+backendHead+"\n"), 0o600); err != nil {
 		t.Fatal(err)
+	}
+	if code := f.run("review", "dispute", "t1", "F-2", "--evidence", evidence); code == 0 || !strings.Contains(f.out.String(), "evidence_unpinned") {
+		t.Fatalf("backend evidence authorized another workspace member: code=%d output=%s", code, f.out.String())
 	}
 	if code := f.run("review", "dispute", "t1", "F-1", "--evidence", evidence); code != 0 {
 		t.Fatalf("create workspace dispute Decision: %d %s", code, f.out.String())
@@ -66,6 +72,88 @@ auto_teardown = "never"
 	var queued int
 	if err := f.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM messages WHERE task_id=? AND body LIKE '%Publish this exact head%'`, f.task.ID).Scan(&queued); err != nil || queued != 0 {
 		t.Fatalf("queued publication count = %d, %v; want none while another member is blocked", queued, err)
+	}
+}
+
+func TestGreenhouseFindingIDCanQueueDispositionFix(t *testing.T) {
+	f := newPRMergeFixture(t, "local", store.StateDone)
+	defer f.db.Close()
+	installValidationPlanForReview(t, f, "full-pipeline")
+	task, err := f.db.TaskByID(context.Background(), f.project.ID, f.task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.task = task
+	plan, err := f.task.AdmittedPlan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan.ReviewProvider = store.GreenhouseReviewProvider
+	encoded, err := plan.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.ExecContext(context.Background(), `UPDATE tasks SET plan_json=? WHERE id=?`, encoded, f.task.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.task, err = f.db.TaskByID(context.Background(), f.project.ID, f.task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verdict := store.Verdict{TaskID: f.task.ID, Repository: f.project.Name, Provider: store.GreenhouseReviewProvider, Protocol: "2", Grant: "shop/t1/shop/r1", Head: f.headSHA, Target: f.headSHA, ReviewBase: f.headSHA, Outcome: "findings", Blocking: 1, Mode: "gate", Findings: []store.ProviderFinding{{Key: "G-1", Severity: "P1", Origin: "correctness", Path: "main.go", Line: 1, Excerpt: "unsafe write", Head: f.headSHA}}}
+	if recorded, err := f.db.RecordGreenhouseVerdict(context.Background(), verdict, func(context.Context) (string, error) { return f.headSHA, nil }); err != nil || !recorded {
+		t.Fatalf("record Greenhouse finding = %v, %v", recorded, err)
+	}
+	if code, output, _ := f.run("review", "t1", "--full"); code != 0 || !strings.Contains(output, "F-1") || !strings.Contains(output, "P-1") || !strings.Contains(output, f.headSHA) || !strings.Contains(output, "correctness") || strings.Contains(output, "in_scope") || strings.Contains(output, "symbol") {
+		t.Fatalf("review status omitted the actionable Greenhouse finding identity or head: code=%d output=%s", code, output)
+	}
+	if code, output, _ := f.run("review", "dispose", "t1", "F-1", "fix"); code != 0 || !strings.Contains(output, "queued") {
+		t.Fatalf("dispose current Greenhouse finding as fix: code=%d output=%s", code, output)
+	}
+	var instruction string
+	if err := f.db.QueryRowContext(context.Background(), `SELECT body FROM messages WHERE task_id=? ORDER BY id DESC LIMIT 1`, f.task.ID).Scan(&instruction); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(instruction, "commit the changes and signal done again") {
+		t.Fatalf("Greenhouse fix instruction lacks commit guidance: %s", instruction)
+	}
+}
+
+func TestGreenhouseFindingDispositionRejectsStaleHead(t *testing.T) {
+	f := newPRMergeFixture(t, "local", store.StateDone)
+	defer f.db.Close()
+	installValidationPlanForReview(t, f, "full-pipeline")
+	task, err := f.db.TaskByID(context.Background(), f.project.ID, f.task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := task.AdmittedPlan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan.ReviewProvider = store.GreenhouseReviewProvider
+	encoded, err := plan.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.ExecContext(context.Background(), `UPDATE tasks SET plan_json=? WHERE id=?`, encoded, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.task, err = f.db.TaskByID(context.Background(), f.project.ID, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verdict := store.Verdict{TaskID: f.task.ID, Repository: f.project.Name, Provider: store.GreenhouseReviewProvider, Protocol: "2", Grant: "shop/t1/shop/r1", Head: f.headSHA, Target: f.headSHA, ReviewBase: f.headSHA, Outcome: "findings", Blocking: 1, Mode: "gate", Findings: []store.ProviderFinding{{Key: "G-1", Severity: "P1", Origin: "correctness", Path: "main.go", Line: 1, Excerpt: "unsafe write", Head: f.headSHA}}}
+	if recorded, err := f.db.RecordGreenhouseVerdict(context.Background(), verdict, func(context.Context) (string, error) { return f.headSHA, nil }); err != nil || !recorded {
+		t.Fatalf("record Greenhouse finding = %v, %v", recorded, err)
+	}
+	if err := os.WriteFile(filepath.Join(f.worktree, "moved.txt"), []byte("move head\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitTest(t, f.worktree, "add", "moved.txt")
+	gitTest(t, f.worktree, "commit", "-m", "move Task head")
+	if code, output, _ := f.run("review", "dispose", "t1", "F-1", "fix"); code == 0 || !strings.Contains(output, "not bound to the current Member head") {
+		t.Fatalf("dispose stale Greenhouse finding: code=%d output=%s", code, output)
 	}
 }
 
@@ -135,6 +223,9 @@ func TestReviewDisputeDecisionWithdrawsOnlyAtBoundHead(t *testing.T) {
 				}
 				gitTest(t, f.worktree, "add", "moved.txt")
 				gitTest(t, f.worktree, "commit", "-m", "move Task head")
+				if code, output, _ := f.run("review", "dispute", "t1", "F-1", "--evidence", evidence); code == 0 || !strings.Contains(output, "not bound to the current Task head") {
+					t.Fatalf("dispute at stale finding head = %d %s; want refusal", code, output)
+				}
 				if code, output, _ := f.run("apply", strconv.FormatInt(decisionID, 10)); code == 0 || !strings.Contains(output, "head changed") {
 					t.Fatalf("apply at changed head = %d %s", code, output)
 				}
