@@ -572,7 +572,7 @@ func TestDependencyPlanRevisionRetainsPreviouslyValidatedRethinkSuccessor(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	for seq, title := range []string{"Original", "Second original"} {
+	for seq, title := range []string{"Original", "Second original", "Remaining unmet"} {
 		plan := admittedStorePlan(t, home).Bind(fmt.Sprintf("t%d", seq+1))
 		data, err := plan.Encode()
 		if err != nil {
@@ -582,13 +582,13 @@ func TestDependencyPlanRevisionRetainsPreviouslyValidatedRethinkSuccessor(t *tes
 			t.Fatal(err)
 		}
 	}
-	dependentPlan := admittedStorePlan(t, home).Bind("t3")
-	dependentPlan.Dependencies = []dispatch.Dependency{{TaskID: "t1", Milestone: "landed"}, {TaskID: "t2", Milestone: "landed"}}
+	dependentPlan := admittedStorePlan(t, home).Bind("t4")
+	dependentPlan.Dependencies = []dispatch.Dependency{{TaskID: "t1", Milestone: "landed"}, {TaskID: "t2", Milestone: "landed"}, {TaskID: "t3", Milestone: "landed"}}
 	dependentJSON, err := dependentPlan.Encode()
 	if err != nil {
 		t.Fatal(err)
 	}
-	dependentID, err := db.CreateTask(ctx, project.ID, Task{Seq: 3, Type: "change", Title: "Dependent", State: StateQueued, PlanJSON: dependentJSON})
+	dependentID, err := db.CreateTask(ctx, project.ID, Task{Seq: 4, Type: "change", Title: "Dependent", State: StateQueued, PlanJSON: dependentJSON})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -616,13 +616,13 @@ func TestDependencyPlanRevisionRetainsPreviouslyValidatedRethinkSuccessor(t *tes
 			t.Fatal(err)
 		}
 	}
-	createLandedSuccessor(4, "t1")
-	createLandedSuccessor(5, "t2")
+	createLandedSuccessor(5, "t1")
+	createLandedSuccessor(6, "t2")
 	dependent, err := db.TaskByID(ctx, project.ID, dependentID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	firstRevision, err := dependentPlan.WithDependencies([]dispatch.Dependency{{TaskID: "t2", Milestone: "landed"}, {TaskID: "t4", Milestone: "landed"}})
+	firstRevision, err := dependentPlan.WithDependencies([]dispatch.Dependency{{TaskID: "t2", Milestone: "landed"}, {TaskID: "t3", Milestone: "landed"}, {TaskID: "t5", Milestone: "landed"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -633,7 +633,7 @@ func TestDependencyPlanRevisionRetainsPreviouslyValidatedRethinkSuccessor(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	secondRevision, err := firstRevision.WithDependencies([]dispatch.Dependency{{TaskID: "t4", Milestone: "landed"}, {TaskID: "t5", Milestone: "landed"}})
+	secondRevision, err := firstRevision.WithDependencies([]dispatch.Dependency{{TaskID: "t3", Milestone: "landed"}, {TaskID: "t5", Milestone: "landed"}, {TaskID: "t6", Milestone: "landed"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -642,7 +642,7 @@ func TestDependencyPlanRevisionRetainsPreviouslyValidatedRethinkSuccessor(t *tes
 	}
 	updated, err = db.TaskByID(ctx, project.ID, dependentID)
 	plan, planErr := updated.AdmittedPlan()
-	if err != nil || planErr != nil || updated.State != StateQueued || updated.PlanRevision != 3 || len(plan.Dependencies) != 2 || plan.Dependencies[0].TaskID != "t4" || plan.Dependencies[1].TaskID != "t5" {
+	if err != nil || planErr != nil || updated.State != StateQueued || updated.PlanRevision != 3 || len(plan.Dependencies) != 3 || plan.Dependencies[0].TaskID != "t3" || plan.Dependencies[1].TaskID != "t5" || plan.Dependencies[2].TaskID != "t6" {
 		t.Fatalf("repeated prerequisite revision = task=%+v plan=%#v errors=%v/%v", updated, plan, err, planErr)
 	}
 }
