@@ -1327,23 +1327,35 @@ func isLandedRethinkSuccessorTx(ctx context.Context, tx *sql.Tx, projectID int64
 	if err := tx.QueryRowContext(ctx, `SELECT state,landed_ref,plan_json FROM tasks WHERE project_id=? AND seq=? AND type='change'`, projectID, successorSequence).Scan(&state, &landedRef, &planJSON); err != nil || !taskDependencyLanded(state, landedRef) {
 		return false
 	}
-	successorPlan, err := taskplan.Decode(planJSON)
-	if err != nil || len(successorPlan.Inputs) == 0 {
-		return false
-	}
-	brief, err := dispatch.ParseStoredBriefText(string(successorPlan.Inputs[0].Bytes))
-	if err != nil {
-		return false
-	}
+	previouslyValidated := false
 	for _, prior := range previous {
-		priorSequence := mustTaskSequence(prior.TaskID)
-		if priorSequence >= queuedSequence || prior.Milestone != replacement.Milestone || brief.Supersedes != prior.TaskID {
-			continue
+		if prior == replacement {
+			previouslyValidated = true
+			break
 		}
-		cyclic, err := taskDependencyPathTx(ctx, tx, projectID, successorSequence, queuedSequence, make(map[int]bool))
-		return err == nil && !cyclic
 	}
-	return false
+	if !previouslyValidated {
+		successorPlan, err := taskplan.Decode(planJSON)
+		if err != nil || len(successorPlan.Inputs) == 0 {
+			return false
+		}
+		brief, err := dispatch.ParseStoredBriefText(string(successorPlan.Inputs[0].Bytes))
+		if err != nil {
+			return false
+		}
+		for _, prior := range previous {
+			priorSequence := mustTaskSequence(prior.TaskID)
+			if priorSequence < queuedSequence && prior.Milestone == replacement.Milestone && brief.Supersedes == prior.TaskID {
+				previouslyValidated = true
+				break
+			}
+		}
+	}
+	if !previouslyValidated {
+		return false
+	}
+	cyclic, err := taskDependencyPathTx(ctx, tx, projectID, successorSequence, queuedSequence, make(map[int]bool))
+	return err == nil && !cyclic
 }
 
 func taskDependencyPathTx(ctx context.Context, tx *sql.Tx, projectID int64, fromSequence, targetSequence int, seen map[int]bool) (bool, error) {
