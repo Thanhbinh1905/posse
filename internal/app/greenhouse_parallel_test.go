@@ -1947,6 +1947,26 @@ func TestAutomaticGreenhouseReviewDoesNotRetrySizeFailures(t *testing.T) {
 	}
 }
 
+func TestExplicitGreenhouseReviewBackoffReportsDeferralTime(t *testing.T) {
+	requests := []store.GreenhouseReviewRequest{{TaskID: 1, Repository: "shop", RequestedHead: "head", RequestedAt: 10, SettledAt: 100, Outcome: "failed"}}
+	retryAt := greenhouseReviewBackoffUntil(101, requests, 1, "shop", "head", true, "pi is not installed on PATH")
+	if retryAt != 0 {
+		t.Fatalf("permanent failure backoff until=%d, want no deferral", retryAt)
+	}
+	retryAt = greenhouseReviewBackoffUntil(101, requests, 1, "shop", "head", true, "Greenhouse binary is missing")
+	if retryAt != 0 {
+		t.Fatalf("unrefused terminal failure backoff until=%d, want no deferral", retryAt)
+	}
+	requests[0].Outcome = "refused"
+	retryAt = greenhouseReviewBackoffUntil(101, requests, 1, "shop", "head", true, "Greenhouse binary is missing")
+	if retryAt <= 101 {
+		t.Fatalf("refused request retry time=%d, want a future deadline", retryAt)
+	}
+	if got := greenhouseReviewBackoffUntil(retryAt, requests, 1, "shop", "head", true, "Greenhouse binary is missing"); got != 0 {
+		t.Fatalf("retry at deadline deferred until=%d, want ready", got)
+	}
+}
+
 func TestExplicitGreenhouseReviewRespectsQuotaRetryBackoff(t *testing.T) {
 	f := newPRMergeFixture(t, "local", store.StateDone)
 	ctx := context.Background()

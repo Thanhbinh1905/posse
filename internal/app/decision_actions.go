@@ -1,7 +1,9 @@
 package app
 
 import (
+	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -59,6 +61,32 @@ func (s *Service) applyDecision(out *axi.Context, args []string) error {
 		return axi.Failure("decision_refused", "budget Decision is obsolete: "+reason, false)
 	}
 	switch decision.Kind {
+	case "worker_question":
+		if decision.Answer != "retry" && decision.Answer != "stop" {
+			break
+		}
+		noticeID, err := greenhouseDecisionNoticeID(decision.Origin)
+		if err != nil {
+			break
+		}
+		var repository, head string
+		err = db.QueryRowContext(out.Context, `SELECT json_extract(data_json,'$.repo'),json_extract(data_json,'$.head') FROM notices WHERE id=? AND task_id=? AND kind='needs_decision'`, noticeID, task.ID).Scan(&repository, &head)
+		if errors.Is(err, sql.ErrNoRows) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		if decision.Answer == "stop" {
+			return out.Print(axi.Object{{Key: "decision", Value: id}, {Key: "state", Value: "stopped"}})
+		}
+		if err := s.authorizeGreenhouseRetry(out.Context, db, project, task, decision.ID, repository, head); err != nil {
+			return err
+		}
+		if err := s.startReviewRound(out, db, home, project, task, "", "", true); err != nil {
+			return err
+		}
+		return nil
 	case "teardown_dependants":
 		if task.State != store.StateTornDown {
 			return axi.Failure("decision_refused", "teardown dependant Decision no longer applies", false)
@@ -651,6 +679,44 @@ func (s *Service) applyDecision(out *axi.Context, args []string) error {
 		return out.Print(axi.Object{{Key: "decision", Value: id}, {Key: "state", Value: "working"}})
 	}
 	return axi.Failure("decision_refused", "this Decision has no apply action", false)
+}
+
+func greenhouseDecisionNoticeID(origin string) (int64, error) {
+	value, ok := strings.CutPrefix(origin, "notice:")
+	if !ok {
+		return 0, errors.New("not a Greenhouse Notice Decision")
+	}
+	id, err := strconv.ParseInt(value, 10, 64)
+	if err != nil || id < 1 {
+		return 0, errors.New("invalid Greenhouse Notice Decision origin")
+	}
+	return id, nil
+}
+
+func (s *Service) authorizeGreenhouseRetry(ctx context.Context, db *store.DB, project store.Project, task store.Task, decisionID int64, repository, head string) error {
+	var current string
+	if project.IsWorkspace() {
+		members, err := greenhouseWorkspacePendingHeads(ctx, db, project, task)
+		if err != nil {
+			return err
+		}
+		for _, member := range members {
+			if member.Repository == repository {
+				current = member.Head
+				break
+			}
+		}
+	} else if repository == project.Name {
+		var err error
+		current, err = lockedTaskBranchAuthorHead(ctx, db, project.Root, task.Branch)
+		if err != nil {
+			return err
+		}
+	}
+	if current == "" || current != head {
+		return axi.Failure("decision_refused", "Greenhouse retry Decision no longer names the current Task head", false)
+	}
+	return db.RecordGreenhouseReviewDecisionRetry(ctx, project.ID, task.ID, decisionID, repository, head)
 }
 
 func canDiscardFromDecision(kind string, state store.State) bool {

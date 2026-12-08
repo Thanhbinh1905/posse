@@ -210,13 +210,6 @@ func (s *Service) startReviewRound(ctx *axi.Context, db *store.DB, home string, 
 			if started {
 				break
 			}
-			pending := filepath.Join(roundDir, target.Repository+".pending.json")
-			if _, err := os.Stat(pending); err == nil {
-				started = true
-				break
-			} else if !errors.Is(err, os.ErrNotExist) {
-				return err
-			}
 			owner, err := readParallelReviewOwner(parallelReviewOwnerPath(roundDir, target.Repository))
 			if err != nil {
 				return err
@@ -233,6 +226,27 @@ func (s *Service) startReviewRound(ctx *axi.Context, db *store.DB, home string, 
 			}
 		}
 		if !started {
+			if explicitStart && len(targets) > 0 {
+				latestFailure, hasFailure, err := db.GreenhouseFailureNoticeSummary(ctx.Context, change.ID, targets[0].Repository, targets[0].Commit)
+				if err != nil {
+					return err
+				}
+				requests, err := db.GreenhouseReviewRequests(ctx.Context, project.ID)
+				if err != nil {
+					return err
+				}
+				if hasFailure || greenhouseReviewHasRefusedRequest(requests, change.ID, targets[0].Repository, targets[0].Commit) {
+					reason := greenhouseLatestFailure(latestFailure)
+					if !hasFailure {
+						reason = "Greenhouse refused the prior request"
+					}
+					retryAt := greenhouseReviewBackoffUntil(time.Now().UnixMilli(), requests, change.ID, targets[0].Repository, targets[0].Commit, true, reason)
+					if retryAt > 0 {
+						return axi.Failure("greenhouse_review_deferred", fmt.Sprintf("No Greenhouse review started for %s at %s: %s; retry backoff is active until %s", targets[0].Repository, shortSHA(targets[0].Commit), reason, time.UnixMilli(retryAt).UTC().Format(time.RFC3339)), false, "Retry `posse review start` after the named time")
+					}
+					return axi.Failure("greenhouse_review_not_started", fmt.Sprintf("No Greenhouse review started for %s at %s: %s", targets[0].Repository, shortSHA(targets[0].Commit), reason), false, "Inspect the Greenhouse request and owner state, then retry `posse review start`")
+				}
+			}
 			return axi.Failure("greenhouse_review_not_started", "No Greenhouse run was created for the requested head", false, "Inspect the Greenhouse request and owner state, then retry `posse review start`")
 		}
 		return ctx.Print(axi.Object{{Key: "task", Value: taskIDString(change.Seq)}, {Key: "review", Value: "Greenhouse Verdict requested"}})
@@ -1232,11 +1246,11 @@ func (s *Service) startParallelGreenhouseReviewsTracked(ctx context.Context, db 
 				}
 				continue
 			}
-			restarted, err = db.GreenhouseReviewRestartedSince(ctx, change.ID, target.Repository, target.Commit, pendingGrant, lastFailedAt)
-			if err != nil {
-				_ = releaseParallelReviewLock(lock)
-				return err
-			}
+		}
+		restarted, err = db.GreenhouseReviewRestartedSince(ctx, change.ID, target.Repository, target.Commit, pendingGrant, lastFailedAt)
+		if err != nil {
+			_ = releaseParallelReviewLock(lock)
+			return err
 		}
 		if !restarted && failures >= greenhouseReviewFailureLimit && !transientGreenhouseFailure(errors.New(latestFailure)) {
 			reason := "Needs a decision: split the change or land it another way. Latest failure: " + latestFailure
@@ -1254,8 +1268,8 @@ func (s *Service) startParallelGreenhouseReviewsTracked(ctx context.Context, db 
 			_ = releaseParallelReviewLock(lock)
 			continue
 		}
-		retryBackoff := !explicitStart || transientGreenhouseFailure(errors.New(latestFailure)) || greenhouseReviewHasRefusedRequest(requests, change.ID, target.Repository, target.Commit)
-		if !restarted && retryBackoff && time.Now().UnixMilli() < greenhouseReviewRetryAt(requests, change.ID, target.Repository, target.Commit) {
+		retryAt := greenhouseReviewBackoffUntil(time.Now().UnixMilli(), requests, change.ID, target.Repository, target.Commit, explicitStart, latestFailure)
+		if retryAt > 0 && (!restarted || greenhouseReviewHasRefusedRequest(requests, change.ID, target.Repository, target.Commit)) {
 			_ = releaseParallelReviewLock(lock)
 			continue
 		}
@@ -1293,7 +1307,7 @@ func (s *Service) startParallelGreenhouseReviewsTracked(ctx context.Context, db 
 			return err
 		}
 		args := []string{"_greenhouse", "review", taskIDString(change.Seq), "--head", target.Commit, "--parallel-owner", ownerPath, "--parallel-lock-fd", "3"}
-		if restarted {
+		if restarted && pendingGrant != "" {
 			args = append(args, "--follow-grant", pendingGrant)
 		}
 		if token := os.Getenv(watchRuntimeTokenEnv); token != "" {
