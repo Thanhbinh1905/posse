@@ -937,7 +937,7 @@ func TestGreenhouseAutomaticFixInstructionResolutionsMatchProviderPatterns(t *te
 	if !found || !closed || json.Unmarshal([]byte(example), &resolutions) != nil {
 		t.Fatalf("decode generated resolution example from instruction: %s", message.Body)
 	}
-	if resolutions.Schema != "posse.review-resolutions.v1" || len(resolutions.Patterns) != 2 || resolutions.Patterns[0].Pattern != "P-1" || resolutions.Patterns[1].Pattern != "P-2" || !strings.Contains(message.Body, "Commit every fix as a new commit") || !strings.Contains(message.Body, "Do not amend or otherwise rewrite the reviewed history") {
+	if resolutions.Schema != "posse.review-resolutions.v1" || len(resolutions.Patterns) != 2 || resolutions.Patterns[0].Pattern != "P-1" || resolutions.Patterns[0].Status != "fixed" || resolutions.Patterns[1].Pattern != "P-2" || resolutions.Patterns[1].Status != "fixed" || !strings.Contains(message.Body, "Commit every fix as a new commit") || !strings.Contains(message.Body, "Do not amend or otherwise rewrite the reviewed history") {
 		t.Fatalf("generated fix instruction = %s; want exactly P-1/P-2 and no-rewrite guidance", message.Body)
 	}
 	if code, output, stderr := f.run("show", "t1"); code != 0 {
