@@ -77,8 +77,8 @@ func TestReviewStartRequestsGreenhouseVerdict(t *testing.T) {
 	if err := db.RecordGreenhouseReviewRequest(context.Background(), store.GreenhouseReviewRequest{ProjectID: f.project.ID, TaskID: change.ID, Repository: f.project.Name, RequestedHead: currentHead, Provider: store.GreenhouseReviewProvider, RequestedAt: 10, SettledAt: 20, Outcome: "refused"}); err != nil {
 		t.Fatal(err)
 	}
-	if code := cli.Run([]string{"review", "start", fmt.Sprintf("t%d", change.Seq)}); code == 0 || !strings.Contains(output.String(), "greenhouse_review_not_started") || strings.Contains(output.String(), "Greenhouse Verdict requested") {
-		t.Fatalf("review start reported a Greenhouse request without a run: code=%d output=%s", code, output.String())
+	if code := cli.Run([]string{"review", "start", fmt.Sprintf("t%d", change.Seq)}); code == 0 || !strings.Contains(output.String(), "greenhouse_review_deferred") || !strings.Contains(output.String(), "No Greenhouse review started") || !strings.Contains(output.String(), "retry backoff is active until") || strings.Contains(output.String(), "Greenhouse Verdict requested") {
+		t.Fatalf("review start did not report its deferred retry time: code=%d output=%s", code, output.String())
 	}
 	rounds, err := db.ReviewRoundsFor(context.Background(), change.ID)
 	if err != nil || len(rounds) != 1 || rounds[0].Round != 1 || rounds[0].Verdict != "changes_requested" {

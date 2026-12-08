@@ -87,6 +87,17 @@ func greenhouseReviewRetryAt(requests []store.GreenhouseReviewRequest, taskID in
 	return latestFailure + delay.Milliseconds()
 }
 
+func greenhouseReviewBackoffUntil(now int64, requests []store.GreenhouseReviewRequest, taskID int64, repository, head string, explicitStart bool, latestFailure string) int64 {
+	retryBackoff := !explicitStart || transientGreenhouseFailure(errors.New(latestFailure)) || greenhouseReviewHasRefusedRequest(requests, taskID, repository, head)
+	if retryBackoff {
+		retryAt := greenhouseReviewRetryAt(requests, taskID, repository, head)
+		if now < retryAt {
+			return retryAt
+		}
+	}
+	return 0
+}
+
 func nextParallelReviewAction(hasVerdict, hasPending bool) parallelReviewAction {
 	if hasPending {
 		return parallelReviewResume
