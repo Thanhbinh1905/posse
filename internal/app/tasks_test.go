@@ -1128,10 +1128,9 @@ func TestQueuePrerequisitesRevisesOnlyQueuedTask(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for sequence, title := range []string{"First predecessor", "Replacement predecessor"} {
-		if _, err := db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: sequence + 1, Type: "change", Title: title, MergeMode: "local"}); err != nil {
-			t.Fatal(err)
-		}
+	originalID, err := db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 1, Type: "change", Title: "Original predecessor", MergeMode: "local"})
+	if err != nil {
+		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
@@ -1153,27 +1152,85 @@ Wait for the selected prerequisite.
 	if code := cli.Run([]string{"start", "--brief", fixture.brief}); code != 0 {
 		t.Fatalf("start queued dependant: code=%d output=%s", code, output.String())
 	}
-	output.Reset()
-	if code := cli.Run([]string{"queue", "prerequisites", "t3", "--after", "t2:landed"}); code != 0 {
-		t.Fatalf("revise queued prerequisites: code=%d output=%s", code, output.String())
-	}
 	db, err = store.Open(fixture.home)
 	if err != nil {
 		t.Fatal(err)
 	}
-	queued, err := db.Task(ctx, fixture.project.ID, "t3")
-	plan, planErr := queued.AdmittedPlan()
-	if err != nil || planErr != nil || queued.State != store.StateQueued || queued.PlanRevision != 2 || len(plan.Dependencies) != 1 || plan.Dependencies[0].TaskID != "t2" {
-		t.Fatalf("revised queued Task=%+v plan=%#v errors=%v/%v output=%s", queued, plan, err, planErr, output.String())
+	queuedTask, err := db.Task(ctx, fixture.project.ID, "t2")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, queued.ID, store.StateQueued, store.StateSpawning, "cli", "fixture claim"); err != nil {
+	originalProfile := queuedTask.Profile
+	successorPlan, err := queuedTask.AdmittedPlan()
+	if err != nil || successorPlan == nil {
+		t.Fatalf("load queued plan for successor fixture: plan=%#v err=%v", successorPlan, err)
+	}
+	originalBriefSHA := successorPlan.Inputs[0].SHA256
+	successorPlan.Inputs[0] = taskplan.Select("brief", "successor brief", []byte("---\ntype: change\ntitle: Rethink successor\ndone_when: revised approach is checked\nsupersedes: t1\n---\nUse a revised approach.\n"))
+	successorPlanJSON, err := successorPlan.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	successorID, err := db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 3, Type: "change", Title: "Landed rethink successor", MergeMode: "local", PlanJSON: successorPlanJSON})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, transition := range []struct {
+		from, to store.State
+		source   string
+	}{{store.StateSpawning, store.StateWorking, "cli"}, {store.StateWorking, store.StateDone, "worker"}, {store.StateDone, store.StateMerging, "cli"}, {store.StateMerging, store.StateMerged, "cli"}} {
+		if err := db.Transition(ctx, successorID, transition.from, transition.to, transition.source, "fixture successor landed"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.UpdateTaskMerge(ctx, successorID, "", "landed-sha"); err != nil {
+		t.Fatal(err)
+	}
+	invalidFutureID, err := db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 4, Type: "change", Title: "Unrelated landed Task", MergeMode: "local"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, transition := range []struct {
+		from, to store.State
+		source   string
+	}{{store.StateSpawning, store.StateWorking, "cli"}, {store.StateWorking, store.StateDone, "worker"}, {store.StateDone, store.StateMerging, "cli"}, {store.StateMerging, store.StateMerged, "cli"}} {
+		if err := db.Transition(ctx, invalidFutureID, transition.from, transition.to, transition.source, "fixture unrelated Task landed"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.UpdateTaskMerge(ctx, invalidFutureID, "", "unrelated-sha"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
 	output.Reset()
-	if code := cli.Run([]string{"queue", "prerequisites", "t3", "--clear"}); code == 0 || !strings.Contains(output.String(), "not queued") {
+	if code := cli.Run([]string{"queue", "prerequisites", "t2", "--after", "t4:landed"}); code == 0 || !strings.Contains(output.String(), "cannot refer to a future Task") {
+		t.Fatalf("revise queued prerequisites to unrelated future Task: code=%d output=%s", code, output.String())
+	}
+	output.Reset()
+	if code := cli.Run([]string{"queue", "prerequisites", "t2", "--after", "t3:landed"}); code != 0 {
+		t.Fatalf("revise queued prerequisites to landed successor: code=%d output=%s", code, output.String())
+	}
+	db, err = store.Open(fixture.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	queued, err := db.Task(ctx, fixture.project.ID, "t2")
+	plan, planErr := queued.AdmittedPlan()
+	if err != nil || planErr != nil || queued.State != store.StateWorking || queued.PlanRevision != 2 || queued.Profile != originalProfile || plan.Delivery != successorPlan.Delivery || plan.Inputs[0].SHA256 != originalBriefSHA || len(plan.Dependencies) != 1 || plan.Dependencies[0].TaskID != "t3" {
+		t.Fatalf("revised queued Task=%+v plan=%#v errors=%v/%v output=%s", queued, plan, err, planErr, output.String())
+	}
+	original, originalErr := db.TaskByID(ctx, fixture.project.ID, originalID)
+	successor, successorErr := db.TaskByID(ctx, fixture.project.ID, successorID)
+	if originalErr != nil || successorErr != nil || original.State == store.StateMerged || successor.State != store.StateMerged || queued.ID == original.ID || queued.ID == successor.ID {
+		t.Fatalf("rethink prerequisite identity changed: original=%+v successor=%+v queued=%+v errors=%v/%v", original, successor, queued, originalErr, successorErr)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	output.Reset()
+	if code := cli.Run([]string{"queue", "prerequisites", "t2", "--clear"}); code == 0 || !strings.Contains(output.String(), "not queued") {
 		t.Fatalf("claimed Task accepted prerequisite revision: code=%d output=%s", code, output.String())
 	}
 }

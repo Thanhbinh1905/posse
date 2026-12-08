@@ -560,6 +560,71 @@ func TestCascadeTeardownSkipsTaskWhosePlanChangedAfterClosureSelection(t *testin
 	}
 }
 
+func TestDependencyPlanRevisionRejectsCycleThroughLandedRethinkSuccessor(t *testing.T) {
+	ctx := context.Background()
+	home := t.TempDir()
+	db, err := Open(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	project, err := db.CreateProject(ctx, "shop", filepath.Join(home, "repo"), "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	originalPlan := admittedStorePlan(t, home).Bind("t1")
+	originalJSON, err := originalPlan.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.CreateTask(ctx, project.ID, Task{Seq: 1, Type: "change", Title: "Original", State: StateQueued, PlanJSON: originalJSON}); err != nil {
+		t.Fatal(err)
+	}
+	dependentPlan := admittedStorePlan(t, home).Bind("t2")
+	dependentPlan.Dependencies = []dispatch.Dependency{{TaskID: "t1", Milestone: "landed"}}
+	dependentJSON, err := dependentPlan.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dependentID, err := db.CreateTask(ctx, project.ID, Task{Seq: 2, Type: "change", Title: "Dependent", State: StateQueued, PlanJSON: dependentJSON})
+	if err != nil {
+		t.Fatal(err)
+	}
+	successorPlan := admittedStorePlan(t, home).Bind("t3")
+	successorPlan.Inputs[0] = taskplan.Select("brief", "successor brief", []byte("---\ntype: change\ntitle: Rethink successor\ndone_when: revised approach is checked\nsupersedes: t1\n---\nUse a revised approach.\n"))
+	successorPlan.Dependencies = []dispatch.Dependency{{TaskID: "t2", Milestone: "landed"}}
+	successorJSON, err := successorPlan.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	successorID, err := db.CreateTask(ctx, project.ID, Task{Seq: 3, Type: "change", Title: "Successor", PlanJSON: successorJSON})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, transition := range []struct {
+		from, to State
+		source   string
+	}{{StateSpawning, StateWorking, "cli"}, {StateWorking, StateDone, "worker"}, {StateDone, StateMerging, "cli"}, {StateMerging, StateMerged, "cli"}} {
+		if err := db.Transition(ctx, successorID, transition.from, transition.to, transition.source, "fixture successor landed"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.UpdateTaskMerge(ctx, successorID, "", "landed-sha"); err != nil {
+		t.Fatal(err)
+	}
+	dependent, err := db.TaskByID(ctx, project.ID, dependentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revision, err := dependentPlan.WithDependencies([]dispatch.Dependency{{TaskID: "t3", Milestone: "landed"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.ReviseTaskPlan(ctx, dependent, revision); err == nil {
+		t.Fatal("revision accepted a cycle through the rethink successor")
+	}
+}
+
 func TestDependencyPlanRevisionRequiresQueuedTaskAndValidPrerequisites(t *testing.T) {
 	ctx := context.Background()
 	home := t.TempDir()
