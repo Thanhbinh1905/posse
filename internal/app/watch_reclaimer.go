@@ -411,7 +411,11 @@ func (s *Service) reclaimProject(ctx context.Context, db *store.DB, project stor
 		}
 	}
 	if err := s.prunePreUpdateBackups(home); err != nil {
-		return err
+		var commandError *axi.Error
+		if !errors.As(err, &commandError) || commandError.Code != "prune_skipped" {
+			return err
+		}
+		log.Printf("posse: Project %s skipped pre-update backup pruning: %v", project.Name, err)
 	}
 	for _, item := range items {
 		if err := s.applyPruneItem(ctx, db, home, project, item); err != nil {
@@ -814,7 +818,7 @@ func (s *Service) prunePreUpdateBackups(home string) error {
 	}
 	root := filepath.Join(canonicalHome, "backup")
 	if err := validateDirectoryPath(canonicalHome, root); err != nil {
-		return err
+		return axi.Failure("prune_skipped", fmt.Sprintf("pre-update backup pruning skipped: %v", err), false)
 	}
 	entries, err := os.ReadDir(root)
 	if os.IsNotExist(err) {
