@@ -548,7 +548,7 @@ func dispositionPatterns(ctx context.Context, db *store.DB, project store.Projec
 				for _, finding := range providerFindings {
 					if finding.FindingSeq == seq {
 						if currentHeads[finding.Repository] != finding.HeadSHA {
-							return nil, fmt.Errorf("Greenhouse finding F-%d is not bound to the current Member head", seq)
+							return nil, fmt.Errorf("provider finding F-%d is not bound to the current Member head", seq)
 						}
 						selected[finding.PatternSeq], found = true, true
 					}
