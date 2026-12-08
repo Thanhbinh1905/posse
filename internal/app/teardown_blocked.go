@@ -64,7 +64,7 @@ func (s *Service) recordTeardownBlockedIdentity(ctx context.Context, db *store.D
 				return nil, err
 			}
 		}
-		if _, err := db.ExecContext(ctx, `UPDATE notices SET data_json=json_set(data_json,'$.cleared',true) WHERE project_id=? AND task_id=? AND (kind='teardown_blocked' OR (kind='teardown_incomplete' AND json_type(data_json,'$.blocker_pids')='array'))`, project.ID, task.ID); err != nil {
+		if _, err := db.ExecContext(ctx, `UPDATE notices SET data_json=json_set(data_json,'$.cleared',true) WHERE project_id=? AND task_id=? AND (kind='teardown_blocked' OR (kind='teardown_incomplete' AND json_array_length(data_json,'$.blocker_pids')>0))`, project.ID, task.ID); err != nil {
 			return nil, err
 		}
 		return nil, db.PersistProject(ctx, project.ID)
