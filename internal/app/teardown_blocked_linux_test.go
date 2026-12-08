@@ -188,6 +188,40 @@ func TestTeardownBlockedNoticeIgnoresProcessesInAReleasedSandbox(t *testing.T) {
 	if !unrelatedShown {
 		t.Fatalf("an unrelated incomplete failure was hidden by the process blocker: %#v", open)
 	}
+	blockedFirstPath := t.TempDir()
+	blockedFirst := addTask(3, blockedFirstPath, "held")
+	blockedFirstProcess := exec.Command("sleep", "60")
+	blockedFirstProcess.Dir = blockedFirstPath
+	if err := blockedFirstProcess.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = blockedFirstProcess.Process.Kill()
+		_, _ = blockedFirstProcess.Process.Wait()
+	}()
+	blockedFirstCause := axi.Failure("sandbox_process_not_owned", fmt.Sprintf("Task pane w1D8:p3 shell PID %d no longer matches its recorded shell image", blockedFirstProcess.Process.Pid), false)
+	if err := service.recordTeardownBlocked(ctx, db, project, blockedFirst, blockedFirstCause); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.recordTeardownIncomplete(ctx, db, project, blockedFirst, blockedFirstCause); err != nil {
+		t.Fatal(err)
+	}
+	blockedFirstNotices, err := db.Notices(ctx, project.ID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	for _, notice := range blockedFirstNotices {
+		if notice.TaskID == blockedFirst.ID && (notice.Kind == "teardown_blocked" || notice.Kind == "teardown_incomplete") {
+			count++
+			if notice.Kind != "teardown_blocked" {
+				t.Fatalf("incomplete retry changed the existing blocked Notice: %#v", notice)
+			}
+		}
+	}
+	if count != 1 {
+		t.Fatalf("blocked-first retry produced %d Notices, want one: %#v", count, blockedFirstNotices)
+	}
 	for _, notice := range open {
 		if notice.TaskID == holder.ID && notice.Kind == "teardown_incomplete" && strings.Contains(notice.Summary, "unrelated cleanup step failed") {
 			if _, err := db.AckNotices(ctx, project.ID, []string{fmt.Sprint(notice.ID)}); err != nil {
