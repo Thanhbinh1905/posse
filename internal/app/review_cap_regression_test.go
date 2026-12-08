@@ -74,14 +74,16 @@ func TestReviewCapFinalFixRequestsReviewWithoutCurrentGreenhouseVerdict(t *testi
 		t.Fatal(err)
 	}
 	var launchArgs []string
+	launches := 0
 	previousExec := selfExecCommand
 	selfExecCommand = func(args ...string) (*exec.Cmd, error) {
+		launches++
 		launchArgs = append([]string(nil), args...)
 		return exec.Command("true"), nil
 	}
 	t.Cleanup(func() { selfExecCommand = previousExec })
 	code, reviewOutput, stderr := f.run("review", "start", "t1")
-	if code != 0 || !strings.Contains(reviewOutput, "Greenhouse Verdict requested") || !slices.Contains(launchArgs, currentHead) {
+	if code != 0 || launches != 1 || !strings.Contains(reviewOutput, "Greenhouse Verdict requested") || !slices.Contains(launchArgs, currentHead) {
 		t.Fatalf("final independent Review start = %d %s%s args=%v; want a request at %s", code, reviewOutput, stderr, launchArgs, currentHead)
 	}
 	verdicts, err := f.db.CurrentVerdictsFor(ctx, f.task.ID)
