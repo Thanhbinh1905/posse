@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -577,6 +578,96 @@ func TestReclaimerStopsLiveScratchProcessBeforeRemovingTerminalTaskWorktree(t *t
 	}
 }
 
+func TestReclaimerContinuesWhenBackupPruningRefusesSymlink(t *testing.T) {
+	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+	ctx := context.Background()
+	taskID, err := fixture.db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 9, Type: "change", Title: "Terminal Task", Branch: "posse/t9", BaseRef: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.db.ExecContext(ctx, `UPDATE tasks SET state=? WHERE id=?`, string(store.StateTornDown), taskID); err != nil {
+		t.Fatal(err)
+	}
+	head := strings.TrimSpace(gitTest(t, fixture.repo, "rev-parse", "main"))
+	gitTest(t, fixture.repo, "update-ref", "refs/posse/candidate/archive/t9/1", head)
+
+	outside := t.TempDir()
+	for _, name := range []string{"posse-pre-1.db", "posse-pre-2.db", "posse-pre-3.db", "posse-pre-4.db"} {
+		if err := os.WriteFile(filepath.Join(outside, name), []byte("outside"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	backup := filepath.Join(fixture.home, "backup")
+	if err := os.RemoveAll(backup); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, backup); err != nil {
+		t.Fatal(err)
+	}
+
+	stamp := filepath.Join(fixture.home, "projects", fixture.project.Name, "project-reclaimer.stamp")
+	for attempt := range 2 {
+		if attempt > 0 {
+			old := time.Now().Add(-48 * time.Hour)
+			if err := os.Chtimes(stamp, old, old); err != nil {
+				t.Fatal(err)
+			}
+		}
+		fixture.service.startProjectReclaimer(ctx, fixture.db, fixture.project, fixture.home)
+		if !fixture.service.waitForWatchMaintenance(10 * time.Second) {
+			t.Fatal("Project Reclaimer pass did not finish")
+		}
+	}
+	var failures int
+	if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM notices WHERE project_id=? AND kind='maintenance_failing'`, fixture.project.ID).Scan(&failures); err != nil {
+		t.Fatal(err)
+	}
+	if failures != 0 {
+		t.Fatalf("persistent backup refusal raised %d maintenance_failing Notices", failures)
+	}
+	if _, err := gitOutput(ctx, fixture.repo, "show-ref", "--verify", "--quiet", "refs/posse/candidate/archive/t9/1"); err == nil {
+		t.Fatal("eligible candidate-ref cleanup did not continue after backup pruning was refused")
+	}
+	info, err := os.Lstat(backup)
+	if err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("backup symlink changed: %v, %v", info, err)
+	}
+	entries, err := os.ReadDir(outside)
+	if err != nil || len(entries) != 4 {
+		t.Fatalf("backup destination was changed: %d entries, %v", len(entries), err)
+	}
+}
+
+func TestPrunePreUpdateBackupsKeepsNewestThree(t *testing.T) {
+	fixture := newStartFixture(t)
+	backup := filepath.Join(fixture.home, "backup")
+	if err := os.MkdirAll(backup, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= 5; i++ {
+		path := filepath.Join(backup, fmt.Sprintf("posse-pre-%d.db", i))
+		if err := os.WriteFile(path, []byte("backup"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		stamp := time.Now().Add(time.Duration(i) * time.Hour)
+		if err := os.Chtimes(path, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := fixture.service.prunePreUpdateBackups(fixture.home); err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= 5; i++ {
+		_, err := os.Stat(filepath.Join(backup, fmt.Sprintf("posse-pre-%d.db", i)))
+		if i <= 2 && !os.IsNotExist(err) {
+			t.Errorf("old backup %d remains: %v", i, err)
+		}
+		if i > 2 && err != nil {
+			t.Errorf("new backup %d was removed: %v", i, err)
+		}
+	}
+}
+
 func TestPrunePreUpdateBackupsRefusesSymlinkedBackupDirectory(t *testing.T) {
 	fixture := newStartFixture(t)
 	outside := t.TempDir()
@@ -599,8 +690,8 @@ func TestPrunePreUpdateBackupsRefusesSymlinkedBackupDirectory(t *testing.T) {
 	if err := os.Symlink(outside, backup); err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.service.prunePreUpdateBackups(fixture.home); err == nil {
-		t.Fatal("prunePreUpdateBackups accepted a symlinked backup directory")
+	if err := fixture.service.prunePreUpdateBackups(fixture.home); err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Fatalf("prunePreUpdateBackups error = %v, want a symlink refusal", err)
 	}
 	for _, victim := range victims {
 		if _, err := os.Stat(victim); err != nil {
