@@ -380,6 +380,14 @@ func (s *Service) applyDecision(out *axi.Context, args []string) error {
 		if !ok || taskRef != taskIDString(task.Seq) || task.Type != "change" {
 			return axi.Failure("decision_refused", "Review cap Decision binding is invalid", false)
 		}
+		actual, err := currentReviewCapHead(out.Context, db, project, task)
+		if err != nil {
+			return err
+		}
+		if actual.Head != expectedHead {
+			return axi.Failure("decision_refused", "the candidate head changed after this Review cap Decision", false,
+				"Run `posse decisions` to find the Review cap Decision for the current candidate. It needs a separate answer.")
+		}
 		if decision.Answer == "final-fix" {
 			grant, err := db.ReviewCapGrant(out.Context, task.ID)
 			if err == nil {
@@ -395,14 +403,6 @@ func (s *Service) applyDecision(out *axi.Context, args []string) error {
 			if !store.IsNotFound(err) {
 				return err
 			}
-		}
-		actual, err := currentReviewCapHead(out.Context, db, project, task)
-		if err != nil {
-			return err
-		}
-		if actual.Head != expectedHead {
-			return axi.Failure("decision_refused", "the candidate head changed after this Review cap Decision", false,
-				"Run `posse decisions` to find the Review cap Decision for the current candidate. It needs a separate answer.")
 		}
 		switch decision.Answer {
 		case "accept-head":
