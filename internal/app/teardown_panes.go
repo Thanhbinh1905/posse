@@ -1616,8 +1616,15 @@ func (s *Service) teardownDiscardIncomplete(ctx context.Context, db *store.DB, p
 }
 
 func (s *Service) recordTeardownIncomplete(ctx context.Context, db *store.DB, project store.Project, task store.Task, cause error) error {
-	if err := s.recordTeardownBlocked(ctx, db, project, task, cause); err != nil {
+	blockerPIDs, err := s.recordTeardownBlockedIdentity(ctx, db, project, task, cause)
+	if err != nil {
 		return err
+	}
+	identifiedPIDs := teardownBlockerPIDs(cause)
+	if len(identifiedPIDs) == 0 || !blockerIdentityMatches(blockerPIDs, identifiedPIDs) {
+		identifiedPIDs = nil
+	} else {
+		identifiedPIDs = blockerPIDs
 	}
 	notices, err := db.Notices(ctx, project.ID, false)
 	if err != nil {
@@ -1634,13 +1641,27 @@ func (s *Service) recordTeardownIncomplete(ctx context.Context, db *store.DB, pr
 				return err
 			}
 			if !cleared {
-				found = true
-				break
+				var data struct {
+					BlockerPIDs []int               `json:"blocker_pids"`
+					Processes   []taskProcessDetail `json:"processes"`
+				}
+				if err := json.Unmarshal([]byte(notice.DataJSON), &data); err != nil {
+					return err
+				}
+				previousPIDs := taskProcessPIDSet(data.BlockerPIDs)
+				if len(previousPIDs) == 0 {
+					previousPIDs = taskProcessDetailsPIDSet(data.Processes)
+				}
+				if equalTaskProcessPIDs(previousPIDs, identifiedPIDs) {
+					found = true
+					break
+				}
 			}
 		}
 		if notice.Kind == "teardown_incomplete" {
 			var data struct {
-				Cause string `json:"cause"`
+				Cause       string `json:"cause"`
+				BlockerPIDs []int  `json:"blocker_pids"`
 			}
 			if err := json.Unmarshal([]byte(notice.DataJSON), &data); err != nil {
 				return err
@@ -1649,7 +1670,7 @@ func (s *Service) recordTeardownIncomplete(ctx context.Context, db *store.DB, pr
 			if err := db.QueryRowContext(ctx, `SELECT COALESCE(json_extract(data_json,'$.cleared'),false) FROM notices WHERE id=?`, notice.ID).Scan(&cleared); err != nil {
 				return err
 			}
-			if !cleared && data.Cause == cause.Error() {
+			if !cleared && data.Cause == cause.Error() && equalTaskProcessPIDs(identifiedPIDs, taskProcessPIDSet(data.BlockerPIDs)) {
 				found = true
 				break
 			}
@@ -1657,7 +1678,7 @@ func (s *Service) recordTeardownIncomplete(ctx context.Context, db *store.DB, pr
 	}
 	if !found {
 		summary := fmt.Sprintf("%s teardown incomplete: %s", taskDisplayName(task), cause)
-		data, err := json.Marshal(map[string]string{"cause": cause.Error()})
+		data, err := json.Marshal(map[string]any{"cause": cause.Error(), "blocker_pids": sortedTaskProcessPIDs(identifiedPIDs)})
 		if err != nil {
 			return err
 		}
