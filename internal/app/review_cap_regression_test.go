@@ -11,6 +11,70 @@ import (
 	"github.com/thanhbinh1905/posse/internal/taskplan"
 )
 
+func TestReviewCapFinalFixRefusesMissingCurrentGreenhouseVerdict(t *testing.T) {
+	ctx := context.Background()
+	f := newPRMergeFixture(t, "pr", store.StateDone)
+	freezeCILoopWithReview(t, f, 0, 0, "full-pipeline")
+	plan, err := f.task.AdmittedPlan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan.ReviewProvider = store.GreenhouseReviewProvider
+	encoded, err := plan.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.ExecContext(ctx, `UPDATE tasks SET plan_json=? WHERE id=?`, encoded, f.task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.ExecContext(ctx, `UPDATE task_plan_revisions SET plan_json=? WHERE task_id=?`, encoded, f.task.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.task, err = f.db.TaskByID(ctx, f.project.ID, f.task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedHistoricalValidationFixRounds(t, f, 3)
+	verdict := store.Verdict{TaskID: f.task.ID, Repository: f.project.Name, Provider: store.GreenhouseReviewProvider, Protocol: "2", Grant: "shop/t1/old-review", Head: f.headSHA, Target: f.headSHA, ReviewBase: f.headSHA, Outcome: "findings", Blocking: 1, Mode: "gate", Findings: []store.ProviderFinding{{Key: "old", Severity: "P1", Origin: "correctness", Path: "main.go", Line: 1, Rule: "Old finding", Guidance: "Fix it", Head: f.headSHA}}}
+	if recorded, err := f.db.RecordGreenhouseVerdict(ctx, verdict, func(context.Context) (string, error) { return f.headSHA, nil }); err != nil || !recorded {
+		t.Fatalf("record old-head finding Verdict: recorded=%v err=%v", recorded, err)
+	}
+	gitTest(t, f.worktree, "commit", "--allow-empty", "-m", "advance candidate after capped review")
+	currentHead := strings.TrimSpace(gitTest(t, f.worktree, "rev-parse", "HEAD"))
+	decision, err := f.db.RaiseDecision(ctx, store.DecisionRequest{ProjectID: f.project.ID, TaskID: f.task.ID, Kind: "review_cap", Origin: reviewCapOrigin(f.task, currentHead), Question: "Review cap reached?", Options: []string{"accept-head", "final-fix", "rethink", "discard"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.AnswerDecision(ctx, f.project.ID, decision.ID, "final-fix", "Approve one final repair and Review"); err != nil {
+		t.Fatal(err)
+	}
+	code, output, stderr := f.run("apply", fmt.Sprint(decision.ID))
+	if code == 0 || !strings.Contains(output+stderr, "no current Greenhouse Verdict") || !strings.Contains(output+stderr, "--recover") {
+		t.Fatalf("apply without a current Verdict = %d %s%s; want policy refusal and recovery guidance", code, output, stderr)
+	}
+	currentVerdict := store.Verdict{TaskID: f.task.ID, Repository: f.project.Name, Provider: store.GreenhouseReviewProvider, Protocol: "2", Grant: "shop/t1/current-review", Head: currentHead, Target: currentHead, ReviewBase: currentHead, Outcome: "clean", Mode: "gate"}
+	if recorded, err := f.db.RecordGreenhouseVerdict(ctx, currentVerdict, func(context.Context) (string, error) { return currentHead, nil }); err != nil || !recorded {
+		t.Fatalf("record current-head clean Verdict: recorded=%v err=%v", recorded, err)
+	}
+	code, output, stderr = f.run("apply", fmt.Sprint(decision.ID))
+	if code != 0 || !strings.Contains(output, "state: final-review-ready") || strings.Contains(output, "final-fix-queued") {
+		t.Fatalf("apply with only a stale finding = %d %s%s; want final-review-ready without a repair", code, output, stderr)
+	}
+	code, repeated, stderr := f.run("apply", fmt.Sprint(decision.ID))
+	if code != 0 || !strings.Contains(repeated, "state: final-review-ready") {
+		t.Fatalf("repeated apply = %d %s%s; want the recorded final-review-ready result", code, repeated, stderr)
+	}
+	grant, err := f.db.ReviewCapGrant(ctx, f.task.ID)
+	if err != nil || grant.DecisionID != decision.ID {
+		t.Fatalf("final review grant = %+v, %v", grant, err)
+	}
+	gitTest(t, f.worktree, "commit", "--allow-empty", "-m", "advance after final-fix authorization")
+	code, changedHead, stderr := f.run("apply", fmt.Sprint(decision.ID))
+	if code == 0 || !strings.Contains(changedHead+stderr, "candidate head changed after this Review cap Decision") {
+		t.Fatalf("apply after the Decision head changed = %d %s%s; want refusal", code, changedHead, stderr)
+	}
+}
+
 func TestFullPipelineReviewFixRejectsNonBlockingPatterns(t *testing.T) {
 	plan := &taskplan.Plan{Review: "full-pipeline", ValidationLoops: &taskplan.ValidationLoops{Review: config.ReviewLoop{BlockAt: "P1"}}}
 	findings := []store.ReviewFindingDetail{{PatternSeq: 2, Severity: "P3", State: "open", Origin: "introduced", InScope: true}}

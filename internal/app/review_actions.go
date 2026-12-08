@@ -93,6 +93,37 @@ func (s *Service) queueReviewFix(ctx context.Context, db *store.DB, project stor
 	if !capAuthorized && used >= maxRounds {
 		return reviewFixQueued{}, s.reviewCapFailure(ctx, db, project, change, used, maxRounds)
 	}
+	head, members, err := reviewFixHeads(ctx, db, project, change, greenhouse)
+	if err != nil {
+		return reviewFixQueued{}, err
+	}
+	currentHeads := map[string]string{}
+	if greenhouse {
+		if len(members) == 0 {
+			currentHeads[project.Name] = head.ExpectedBaseHead
+		} else {
+			for _, member := range members {
+				currentHeads[member.Repository] = member.ExpectedBaseHead
+			}
+		}
+		verdicts, err := db.CurrentVerdictsFor(ctx, change.ID)
+		if err != nil {
+			return reviewFixQueued{}, err
+		}
+		for repository, expectedHead := range currentHeads {
+			found := false
+			for _, verdict := range verdicts {
+				if verdict.Repository == repository && verdict.Provider == store.GreenhouseReviewProvider && verdict.Head == expectedHead && verdict.Mode == "gate" {
+					found = true
+					break
+				}
+			}
+			if !found {
+				return reviewFixQueued{}, axi.Failure("greenhouse_verdict_required", "Task "+taskIDString(change.Seq)+" has no current Greenhouse Verdict for "+repository+" at "+shortSHA(expectedHead), false,
+					"Wait for a Greenhouse Verdict at the current head before applying `final-fix`; if recovery is not possible, choose `rethink` with `--recover`")
+			}
+		}
+	}
 	var findings []store.ReviewFindingDetail
 	if greenhouse {
 		stored, err := db.ProviderFindingsForTask(ctx, change.ID)
@@ -100,6 +131,9 @@ func (s *Service) queueReviewFix(ctx context.Context, db *store.DB, project stor
 			return reviewFixQueued{}, err
 		}
 		for _, finding := range stored {
+			if currentHeads[finding.Repository] != finding.HeadSHA {
+				continue
+			}
 			findings = append(findings, store.ReviewFindingDetail{FindingSeq: finding.FindingSeq, PatternSeq: finding.PatternSeq, PatternKey: finding.PatternKey,
 				Title: finding.Title, Rule: finding.Rule, FixGuidance: finding.Guidance, Repository: finding.Repository, Path: finding.Path,
 				Excerpt: finding.Excerpt, Severity: finding.Severity, Origin: "introduced", InScope: true, State: finding.State})
@@ -161,10 +195,6 @@ func (s *Service) queueReviewFix(ctx context.Context, db *store.DB, project stor
 		selected = append(selected, seq)
 	}
 	sort.Ints(selected)
-	head, members, err := reviewFixHeads(ctx, db, project, change, greenhouse)
-	if err != nil {
-		return reviewFixQueued{}, err
-	}
 	var body strings.Builder
 	fmt.Fprintf(&body, "Posse queued a whole-pattern Review fix for Task t%d.\n\n", change.Seq)
 	if len(members) == 0 {
