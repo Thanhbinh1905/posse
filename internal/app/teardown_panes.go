@@ -1621,10 +1621,10 @@ func (s *Service) recordTeardownIncomplete(ctx context.Context, db *store.DB, pr
 		return err
 	}
 	identifiedPIDs := teardownBlockerPIDs(cause)
-	if len(identifiedPIDs) == 0 || !blockerIdentityMatches(blockerPIDs, identifiedPIDs) {
-		identifiedPIDs = nil
-	} else {
+	if len(identifiedPIDs) > 0 && blockerContainsIdentifiedPIDs(blockerPIDs, identifiedPIDs) {
 		identifiedPIDs = blockerPIDs
+	} else {
+		identifiedPIDs = nil
 	}
 	notices, err := db.Notices(ctx, project.ID, false)
 	if err != nil {
@@ -1652,7 +1652,7 @@ func (s *Service) recordTeardownIncomplete(ctx context.Context, db *store.DB, pr
 				if len(previousPIDs) == 0 {
 					previousPIDs = taskProcessDetailsPIDSet(data.Processes)
 				}
-				if equalTaskProcessPIDs(previousPIDs, identifiedPIDs) {
+				if blockerIdentityMatches(previousPIDs, identifiedPIDs) {
 					found = true
 					break
 				}

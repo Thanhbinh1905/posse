@@ -155,6 +155,18 @@ func blockerIdentityMatches(blockerPIDs, identifiedPIDs map[int]bool) bool {
 	return len(identifiedPIDs) > 0 && equalTaskProcessPIDs(blockerPIDs, identifiedPIDs)
 }
 
+func blockerContainsIdentifiedPIDs(blockerPIDs, identifiedPIDs map[int]bool) bool {
+	if len(identifiedPIDs) == 0 {
+		return false
+	}
+	for pid := range identifiedPIDs {
+		if !blockerPIDs[pid] {
+			return false
+		}
+	}
+	return true
+}
+
 func equalTaskProcessPIDs(left, right map[int]bool) bool {
 	if len(left) != len(right) {
 		return false
