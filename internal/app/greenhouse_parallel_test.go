@@ -882,6 +882,108 @@ func TestGreenhouseBlockingVerdictPreservesPendingRepairAtCap(t *testing.T) {
 	}
 }
 
+func TestGreenhouseAutomaticFixInstructionResolutionsMatchProviderPatterns(t *testing.T) {
+	f := newPRMergeFixture(t, "local", store.StateDone)
+	defer f.db.Close()
+	freezeCILoopWithReview(t, f, 0, 0, "full-pipeline")
+	plan, err := f.task.AdmittedPlan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan.ReviewProvider = store.GreenhouseReviewProvider
+	encoded, err := plan.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.ExecContext(context.Background(), `UPDATE tasks SET plan_json=? WHERE id=?`, encoded, f.task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.ExecContext(context.Background(), `UPDATE task_plan_revisions SET plan_json=? WHERE task_id=?`, encoded, f.task.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.task, err = f.db.TaskByID(context.Background(), f.project.ID, f.task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verdict := store.Verdict{
+		TaskID: f.task.ID, Repository: f.project.Name, Provider: store.GreenhouseReviewProvider,
+		Protocol: "2", Grant: "shop/t1/shop/r1", Head: f.headSHA, Target: f.headSHA,
+		ReviewBase: f.headSHA, Outcome: "findings", Blocking: 1, FindingsPath: "findings.json", Mode: "gate",
+		Findings: []store.ProviderFinding{
+			{Key: "p1", Severity: "P1", Origin: "introduced", Path: "one.go", Line: 1, Rule: "P1 rule", Guidance: "Fix P1", Head: f.headSHA},
+			{Key: "p2", Severity: "P2", Origin: "introduced", Path: "two.go", Line: 2, Rule: "P2 rule", Guidance: "Fix P2", Head: f.headSHA},
+		},
+	}
+	if recorded, err := f.db.RecordGreenhouseVerdict(context.Background(), verdict, func(context.Context) (string, error) { return f.headSHA, nil }); err != nil || !recorded {
+		t.Fatalf("record mixed-severity Greenhouse Verdict: recorded=%v err=%v", recorded, err)
+	}
+	if err := f.service.handleGreenhouseBlockingVerdict(context.Background(), f.db, f.project, f.task, verdict); err != nil {
+		t.Fatalf("process automatic Greenhouse Verdict: %v", err)
+	}
+	messages, err := f.db.UndeliveredTaskMessages(context.Background(), f.task.ID)
+	if err != nil || len(messages) != 1 {
+		t.Fatalf("automatic Greenhouse fix instructions = %+v, %v", messages, err)
+	}
+	message := messages[0]
+	var resolutions struct {
+		Schema   string `json:"schema"`
+		Patterns []struct {
+			Pattern string `json:"pattern"`
+			Status  string `json:"status"`
+		} `json:"patterns"`
+	}
+	_, exampleBlock, found := strings.Cut(message.Body, "```json\n")
+	example, _, closed := strings.Cut(exampleBlock, "\n```")
+	if !found || !closed || json.Unmarshal([]byte(example), &resolutions) != nil {
+		t.Fatalf("decode generated resolution example from instruction: %s", message.Body)
+	}
+	if resolutions.Schema != "posse.review-resolutions.v1" || len(resolutions.Patterns) != 2 || resolutions.Patterns[0].Pattern != "P-1" || resolutions.Patterns[1].Pattern != "P-2" || !strings.Contains(message.Body, "Commit every fix as a new commit") || !strings.Contains(message.Body, "Do not amend or otherwise rewrite the reviewed history") {
+		t.Fatalf("generated fix instruction = %s; want exactly P-1/P-2 and no-rewrite guidance", message.Body)
+	}
+	if code, output, stderr := f.run("show", "t1"); code != 0 {
+		t.Fatalf("deliver generated review instruction through CLI: code=%d output=%s stderr=%s", code, output, stderr)
+	}
+	var deliveryStatus string
+	if err := f.db.QueryRowContext(context.Background(), `SELECT status FROM messages WHERE id=?`, message.ID).Scan(&deliveryStatus); err != nil || deliveryStatus != "delivered" {
+		t.Fatalf("generated instruction delivery status = %q, %v; want delivered", deliveryStatus, err)
+	}
+	if _, err := f.db.ExecContext(context.Background(), `UPDATE tasks SET state='working' WHERE id=?`, f.task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.worktree, "review-fixes.txt"), []byte("both findings fixed\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitTest(t, f.worktree, "add", "review-fixes.txt")
+	gitTest(t, f.worktree, "commit", "-m", "fix P1 and P2 review findings")
+	newHead := strings.TrimSpace(gitTest(t, f.worktree, "rev-parse", "HEAD"))
+	if strings.TrimSpace(gitTest(t, f.worktree, "rev-parse", "HEAD^")) != f.headSHA {
+		t.Fatalf("review fix commit does not descend directly from reviewed head %s", f.headSHA)
+	}
+	turn, err := f.db.TaskTurnToken(context.Background(), f.task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolutionsPath := filepath.Join(f.home, "scratch", "shop", "t1", "resolutions.json")
+	if err := os.MkdirAll(filepath.Dir(resolutionsPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(resolutionsPath, []byte(example), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("POSSE_WORKER_HOME", f.home)
+	t.Setenv("POSSE_TASK_ID", f.task.ContainmentMarker)
+	t.Setenv("HERDR_ENV", "1")
+	t.Setenv("HERDR_PANE_ID", f.task.PaneID)
+	code, output, stderr := f.run("signal", "done", "Fixed P-1 and P-2", "--head", newHead, "--turn", turn, "--resolutions", resolutionsPath)
+	if code != 0 || !strings.Contains(output, "state: done") {
+		t.Fatalf("Worker done Signal with both generated patterns: code=%d output=%s stderr=%s", code, output, stderr)
+	}
+	providerFindings, err := f.db.ProviderFindingsForTask(context.Background(), f.task.ID)
+	if err != nil || len(providerFindings) != 2 || providerFindings[0].State != "fix_claimed" || providerFindings[1].State != "fix_claimed" {
+		t.Fatalf("provider finding states after done Signal = %+v, %v; want both fix_claimed", providerFindings, err)
+	}
+}
+
 func TestGreenhouseBlockingVerdictQueuesEveryFindingPattern(t *testing.T) {
 	f := newPRMergeFixture(t, "local", store.StateDone)
 	defer f.db.Close()

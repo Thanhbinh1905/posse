@@ -193,6 +193,7 @@ func (s *Service) queueReviewFix(ctx context.Context, db *store.DB, project stor
 			body.WriteString("\nFix the other Members on their Task branch and commit the changes there.\n")
 		}
 	}
+	body.WriteString("\nCommit every fix as a new commit. Do not amend or otherwise rewrite the reviewed history.\n")
 	doneFlags := "--resolutions <file>"
 	if greenhouse && !project.IsWorkspace() && fullPipelineSelected(change, "") {
 		doneFlags += " --head <current-commit-sha>"

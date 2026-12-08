@@ -765,23 +765,11 @@ func TestBriefShowsAcceptedTurnTokenAfterWorkingAndReviewFixInstructions(t *test
 		db.Close()
 		t.Fatal(err)
 	}
-	secondPattern, err := db.ExecContext(context.Background(), `INSERT INTO review_patterns(ship_task_id,seq,key,title,rule,root_cause,fix_guidance,created_round) VALUES(?,2,'turn-token-two','Refresh second turn token','both instructions agree','The second pattern is independently selected','Refresh the second pattern',1)`, task.ID)
-	if err != nil {
+	if _, err := db.ExecContext(context.Background(), `INSERT INTO review_findings(ship_task_id,seq,pattern_id,fingerprint,round,repository,path,symbol,excerpt,line_at_report,head_sha,severity,origin,in_scope,state) VALUES(?,1,?,?,1,'shop','internal/app/tasks.go','brief','Current Worker turn token',1,?,'P1','introduced',1,'open')`, task.ID, patternID, strings.Repeat("a", 64), head); err != nil {
 		db.Close()
 		t.Fatal(err)
 	}
-	secondPatternID, err := secondPattern.LastInsertId()
-	if err != nil {
-		db.Close()
-		t.Fatal(err)
-	}
-	for seq, findingPatternID := range []int64{patternID, secondPatternID} {
-		if _, err := db.ExecContext(context.Background(), `INSERT INTO review_findings(ship_task_id,seq,pattern_id,fingerprint,round,repository,path,symbol,excerpt,line_at_report,head_sha,severity,origin,in_scope,state) VALUES(?,?,?,?,1,'shop','internal/app/tasks.go','brief','Current Worker turn token',1,?,'P1','introduced',1,'open')`, task.ID, seq+1, findingPatternID, strings.Repeat("a", 63)+fmt.Sprintf("%x", seq+1), head); err != nil {
-			db.Close()
-			t.Fatal(err)
-		}
-	}
-	queued, err := db.QueueReviewFixInstruction(context.Background(), task.ID, head, nil, "review:"+head+":P-1,P-2", "Fix patterns P-1 and P-2. Commit the fixes on the Task branch; do not rewrite published history.", nil, nil)
+	queued, err := db.QueueReviewFixInstruction(context.Background(), task.ID, head, nil, "review:"+head+":P-1", "Fix pattern P-1", nil, nil)
 	if err != nil || !queued.Queued {
 		db.Close()
 		t.Fatalf("queue Review fix: %#v, %v", queued, err)
@@ -798,15 +786,6 @@ func TestBriefShowsAcceptedTurnTokenAfterWorkingAndReviewFixInstructions(t *test
 	if err := db.MarkClaimedMessageDelivered(context.Background(), queued.MessageID, "delivery", 101); err != nil {
 		db.Close()
 		t.Fatal(err)
-	}
-	var instruction, instructionStatus string
-	if err := db.QueryRowContext(context.Background(), `SELECT body,status FROM messages WHERE id=?`, queued.MessageID).Scan(&instruction, &instructionStatus); err != nil {
-		db.Close()
-		t.Fatal(err)
-	}
-	if instructionStatus != "delivered" || !strings.Contains(instruction, "P-1 and P-2") || !strings.Contains(instruction, "Commit the fixes on the Task branch; do not rewrite published history") {
-		db.Close()
-		t.Fatalf("delivered instruction = %q status=%s; want both patterns and commit guidance", instruction, instructionStatus)
 	}
 	turnToken, err := db.TaskTurnToken(context.Background(), task.ID)
 	if err != nil {
@@ -838,7 +817,7 @@ func TestBriefShowsAcceptedTurnTokenAfterWorkingAndReviewFixInstructions(t *test
 		t.Fatal(err)
 	}
 	resolutions := filepath.Join(scratch, "resolutions.json")
-	if err := os.WriteFile(resolutions, []byte(`{"schema":"posse.review-resolutions.v1","patterns":[{"pattern":"P-1","status":"fixed"},{"pattern":"P-2","status":"fixed"}]}`), 0o600); err != nil {
+	if err := os.WriteFile(resolutions, []byte(`{"schema":"posse.review-resolutions.v1","patterns":[{"pattern":"P-1","status":"fixed"}]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if code, output := runCLI(t, service, "signal", "done", "Review fix complete", "--turn", turnToken, "--resolutions", resolutions); code != 0 || !strings.Contains(output, "state: done") {
