@@ -548,9 +548,6 @@ func dispositionPatterns(ctx context.Context, db *store.DB, project store.Projec
 				found := false
 				for _, finding := range providerFindings {
 					if finding.FindingSeq == seq {
-						if currentHeads[finding.Repository] != finding.HeadSHA {
-							return nil, fmt.Errorf("provider finding F-%d is not bound to the current Member head", seq)
-						}
 						selected[finding.PatternSeq], found = true, true
 					}
 				}
@@ -569,6 +566,11 @@ func dispositionPatterns(ctx context.Context, db *store.DB, project store.Projec
 				selected[seq] = true
 			} else {
 				return nil, fmt.Errorf("IDs must be F-n or P-n: %q", value)
+			}
+		}
+		for _, finding := range providerFindings {
+			if selected[finding.PatternSeq] && currentHeads[finding.Repository] != finding.HeadSHA {
+				return nil, fmt.Errorf("provider pattern P-%d has a finding not bound to the current Member head", finding.PatternSeq)
 			}
 		}
 		result := make([]int, 0, len(selected))

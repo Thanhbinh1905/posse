@@ -8,7 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/store"
+	"github.com/thanhbinh1905/posse/internal/taskplan"
 )
 
 func TestWorkspaceDisputeDoesNotPublishWhileAnotherMemberIsBlocked(t *testing.T) {
@@ -72,6 +74,85 @@ auto_teardown = "never"
 	var queued int
 	if err := f.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM messages WHERE task_id=? AND body LIKE '%Publish this exact head%'`, f.task.ID).Scan(&queued); err != nil || queued != 0 {
 		t.Fatalf("queued publication count = %d, %v; want none while another member is blocked", queued, err)
+	}
+}
+
+func TestWorkspaceGreenhouseDispositionPatternRejectsStaleMember(t *testing.T) {
+	f := newWorkspaceMergeFixture(t, `review_provider = "greenhouse"
+[defaults]
+review = "full-pipeline"
+merge_mode = "local"
+auto_teardown = "never"
+`, []string{"backend", "worker"}, []string{"backend", "worker"})
+	ctx := context.Background()
+	repos, err := f.db.TaskRepos(ctx, f.task.ID)
+	if err != nil || len(repos) != 2 {
+		t.Fatalf("workspace Task repos = %+v, %v", repos, err)
+	}
+	members := make([]taskplan.Member, 0, len(repos))
+	for _, repo := range repos {
+		members = append(members, taskplan.Member{Name: repo.Repo, Path: repo.Repo, Base: "main", Target: "main", Delivery: "local", Review: "full-pipeline", ReviewProvider: store.GreenhouseReviewProvider})
+	}
+	plan, err := taskplan.Resolve(taskplan.Request{
+		Brief:     taskplan.Select("brief", "workspace.md", []byte("---\ntype: change\ntitle: Greenhouse workspace\ndone_when: reviewed\nrepos: [backend, worker]\n---\n")),
+		Execution: taskplan.Execution{Mode: "sandbox", Scope: "workspace", Members: members},
+		Launch:    taskplan.Launch{ProfileName: "test", Profile: config.Profile{Kind: "pi"}},
+		Review:    "full-pipeline", ReviewProvider: store.GreenhouseReviewProvider, Delivery: "local",
+		Autonomy:        config.Autonomy{Review: "ask", Merge: "ask"},
+		Paths:           taskplan.Paths{Scratch: filepath.Join(f.home, "scratch", "stack", "t1"), Output: filepath.Join(f.home, "projects", "stack", "tasks", "t1")},
+		ValidationLoops: &taskplan.ValidationLoops{Review: config.ReviewLoop{Enabled: true, MaxRounds: 3, BlockAt: "P1"}, ReviewProvider: store.GreenhouseReviewProvider},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := plan.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.ExecContext(ctx, `UPDATE tasks SET plan_json=? WHERE id=?`, encoded, f.task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.ExecContext(ctx, `INSERT OR REPLACE INTO task_plan_revisions(task_id,revision,plan_json) VALUES(?,?,?)`, f.task.ID, plan.Revision, encoded); err != nil {
+		t.Fatal(err)
+	}
+	f.task, err = f.db.TaskByID(ctx, f.project.ID, f.task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	targets, err := changeCandidateTargets(ctx, f.db, f.project, f.task)
+	if err != nil || len(targets) != 2 {
+		t.Fatalf("candidate targets = %+v, %v; want both workspace members", targets, err)
+	}
+	worktrees := make(map[string]string, len(repos))
+	for _, repo := range repos {
+		worktrees[repo.Repo] = repo.WorktreePath
+	}
+	var staleMember string
+	for _, target := range targets {
+		verdict := store.Verdict{
+			TaskID: f.task.ID, Repository: target.Repository, Provider: store.GreenhouseReviewProvider, Protocol: "2",
+			Grant: "stack/t1/" + target.Repository + "/r1", Head: target.Commit, Target: target.Commit, ReviewBase: target.Commit,
+			Outcome: "findings", Blocking: 1, Mode: "gate",
+			Findings: []store.ProviderFinding{{Key: "G-" + target.Repository, Severity: "P1", Origin: "correctness", Path: "main.go", Line: 1, Rule: "Shared rule", Excerpt: "finding", Head: target.Commit}},
+		}
+		if recorded, err := f.db.RecordGreenhouseVerdict(ctx, verdict, func(context.Context) (string, error) { return target.Commit, nil }); err != nil || !recorded {
+			t.Fatalf("record %s findings Verdict: recorded=%v err=%v", target.Repository, recorded, err)
+		}
+		if target.Repository == "backend" {
+			staleMember = target.Repository
+		}
+	}
+	if err := os.WriteFile(filepath.Join(worktrees[staleMember], "moved.txt"), []byte("move member head\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitTest(t, worktrees[staleMember], "add", "moved.txt")
+	gitTest(t, worktrees[staleMember], "commit", "-m", "move backend member head")
+	if code := f.run("review", "dispose", "t1", "P-1", "fix"); code == 0 || !strings.Contains(f.out.String(), "not bound to the current Member head") {
+		t.Fatalf("dispose workspace pattern spanning stale and current Members: code=%d output=%s", code, f.out.String())
+	}
+	var rounds int
+	if err := f.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM validation_fix_rounds WHERE ship_task_id=? AND kind='review'`, f.task.ID).Scan(&rounds); err != nil || rounds != 0 {
+		t.Fatalf("stale workspace pattern created %d fix rounds: %v", rounds, err)
 	}
 }
 
