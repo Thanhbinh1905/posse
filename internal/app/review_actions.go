@@ -106,23 +106,6 @@ func (s *Service) queueReviewFix(ctx context.Context, db *store.DB, project stor
 				currentHeads[member.Repository] = member.ExpectedBaseHead
 			}
 		}
-		verdicts, err := db.CurrentVerdictsFor(ctx, change.ID)
-		if err != nil {
-			return reviewFixQueued{}, err
-		}
-		for repository, expectedHead := range currentHeads {
-			found := false
-			for _, verdict := range verdicts {
-				if verdict.Repository == repository && verdict.Provider == store.GreenhouseReviewProvider && verdict.Head == expectedHead && verdict.Mode == "gate" {
-					found = true
-					break
-				}
-			}
-			if !found {
-				return reviewFixQueued{}, axi.Failure("greenhouse_verdict_required", "Task "+taskIDString(change.Seq)+" has no current Greenhouse Verdict for "+repository+" at "+shortSHA(expectedHead), false,
-					"Wait for a Greenhouse Verdict at the current head before applying `final-fix`; if recovery is not possible, choose `rethink` with `--recover`")
-			}
-		}
 	}
 	var findings []store.ReviewFindingDetail
 	if greenhouse {

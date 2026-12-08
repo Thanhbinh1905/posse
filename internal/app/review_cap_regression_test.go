@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"fmt"
+	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 
@@ -11,7 +13,7 @@ import (
 	"github.com/thanhbinh1905/posse/internal/taskplan"
 )
 
-func TestReviewCapFinalFixRefusesMissingCurrentGreenhouseVerdict(t *testing.T) {
+func TestReviewCapFinalFixRequestsReviewWithoutCurrentGreenhouseVerdict(t *testing.T) {
 	ctx := context.Background()
 	f := newPRMergeFixture(t, "pr", store.StateDone)
 	freezeCILoopWithReview(t, f, 0, 0, "full-pipeline")
@@ -49,14 +51,6 @@ func TestReviewCapFinalFixRefusesMissingCurrentGreenhouseVerdict(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, output, stderr := f.run("apply", fmt.Sprint(decision.ID))
-	if code == 0 || !strings.Contains(output+stderr, "no current Greenhouse Verdict") || !strings.Contains(output+stderr, "--recover") {
-		t.Fatalf("apply without a current Verdict = %d %s%s; want policy refusal and recovery guidance", code, output, stderr)
-	}
-	currentVerdict := store.Verdict{TaskID: f.task.ID, Repository: f.project.Name, Provider: store.GreenhouseReviewProvider, Protocol: "2", Grant: "shop/t1/current-review", Head: currentHead, Target: currentHead, ReviewBase: currentHead, Outcome: "clean", Mode: "gate"}
-	if recorded, err := f.db.RecordGreenhouseVerdict(ctx, currentVerdict, func(context.Context) (string, error) { return currentHead, nil }); err != nil || !recorded {
-		t.Fatalf("record current-head clean Verdict: recorded=%v err=%v", recorded, err)
-	}
-	code, output, stderr = f.run("apply", fmt.Sprint(decision.ID))
 	if code != 0 || !strings.Contains(output, "state: final-review-ready") || strings.Contains(output, "final-fix-queued") {
 		t.Fatalf("apply with only a stale finding = %d %s%s; want final-review-ready without a repair", code, output, stderr)
 	}
@@ -67,6 +61,32 @@ func TestReviewCapFinalFixRefusesMissingCurrentGreenhouseVerdict(t *testing.T) {
 	grant, err := f.db.ReviewCapGrant(ctx, f.task.ID)
 	if err != nil || grant.DecisionID != decision.ID {
 		t.Fatalf("final review grant = %+v, %v", grant, err)
+	}
+	result, err := f.db.ExecContext(ctx, `INSERT INTO mounts(project_id,n,path,state,task_id) VALUES(?,1,?,'held',?)`, f.project.ID, f.worktree, f.task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mountID, err := result.LastInsertId()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.ExecContext(ctx, `UPDATE tasks SET mount_id=? WHERE id=?`, mountID, f.task.ID); err != nil {
+		t.Fatal(err)
+	}
+	var launchArgs []string
+	previousExec := selfExecCommand
+	selfExecCommand = func(args ...string) (*exec.Cmd, error) {
+		launchArgs = append([]string(nil), args...)
+		return exec.Command("true"), nil
+	}
+	t.Cleanup(func() { selfExecCommand = previousExec })
+	code, reviewOutput, stderr := f.run("review", "start", "t1")
+	if code != 0 || !strings.Contains(reviewOutput, "Greenhouse Verdict requested") || !slices.Contains(launchArgs, currentHead) {
+		t.Fatalf("final independent Review start = %d %s%s args=%v; want a request at %s", code, reviewOutput, stderr, launchArgs, currentHead)
+	}
+	verdicts, err := f.db.CurrentVerdictsFor(ctx, f.task.ID)
+	if err != nil || len(verdicts) != 1 || verdicts[0].Head != f.headSHA {
+		t.Fatalf("Review start created or replaced a Verdict: %+v, %v", verdicts, err)
 	}
 	gitTest(t, f.worktree, "commit", "--allow-empty", "-m", "advance after final-fix authorization")
 	code, changedHead, stderr := f.run("apply", fmt.Sprint(decision.ID))
