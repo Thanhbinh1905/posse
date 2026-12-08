@@ -130,7 +130,81 @@ func TestTeardownBlockedNoticeIgnoresProcessesInAReleasedSandbox(t *testing.T) {
 	if err := service.recordTeardownBlocked(ctx, db, project, holder, cause); err != nil {
 		t.Fatal(err)
 	}
-	notices, err := db.Notices(ctx, project.ID, true)
+	open, err := db.Notices(ctx, project.ID, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, notice := range open {
+		if notice.TaskID == holder.ID && notice.Kind == "teardown_blocked" {
+			if _, err := db.AckNotices(ctx, project.ID, []string{fmt.Sprint(notice.ID)}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	holder.Title = "Renamed work"
+	if err := service.recordTeardownIncomplete(ctx, db, project, holder, errors.New("pane inspection failed")); err != nil {
+		t.Fatal(err)
+	}
+	open, err = db.Notices(ctx, project.ID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	noticeCount := 0
+	for _, notice := range open {
+		if notice.TaskID == holder.ID && (notice.Kind == "teardown_blocked" || notice.Kind == "teardown_incomplete") {
+			noticeCount++
+			if notice.AckedAt == 0 {
+				t.Fatalf("acknowledged blocker became actionable again: %#v", notice)
+			}
+		}
+	}
+	if noticeCount != 1 {
+		t.Fatalf("same unresolved blocker produced %d Notices after acknowledgement: %#v", noticeCount, open)
+	}
+	if err := service.recordTeardownBlocked(ctx, db, project, holder, errors.New("pane close failed")); err != nil {
+		t.Fatal(err)
+	}
+	open, err = db.Notices(ctx, project.ID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, notice := range open {
+		if notice.TaskID == holder.ID && (notice.Kind == "teardown_blocked" || notice.Kind == "teardown_incomplete") && notice.AckedAt == 0 {
+			t.Fatalf("alternating report created another actionable Notice: %#v", notice)
+		}
+	}
+	changed := exec.Command("sleep", "60")
+	changed.Dir = held
+	if err := changed.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = changed.Process.Kill()
+		_, _ = changed.Process.Wait()
+	}()
+	if err := service.recordTeardownBlocked(ctx, db, project, holder, cause); err != nil {
+		t.Fatal(err)
+	}
+	open, err = db.Notices(ctx, project.ID, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changedNotice := false
+	for _, notice := range open {
+		if notice.TaskID == holder.ID && notice.Kind == "teardown_blocked" && strings.Contains(notice.Summary, fmt.Sprintf("PID %d", changed.Process.Pid)) {
+			changedNotice = true
+		}
+	}
+	if !changedNotice {
+		t.Fatalf("changed blocker did not raise a new Notice: %#v", open)
+	}
+	if err := changed.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := changed.Process.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	notices, err := db.Notices(ctx, project.ID, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +229,7 @@ func TestTeardownBlockedNoticeIgnoresProcessesInAReleasedSandbox(t *testing.T) {
 	if err := service.recordTeardownBlocked(ctx, db, project, holder, cause); err != nil {
 		t.Fatal(err)
 	}
-	open, err := db.Notices(ctx, project.ID, true)
+	open, err = db.Notices(ctx, project.ID, true)
 	if err != nil {
 		t.Fatal(err)
 	}

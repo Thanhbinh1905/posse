@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -141,6 +142,17 @@ func TestReviewCrossRepoPRsWedgeReconcile(t *testing.T) {
 // A merged Task whose auto teardown fails wedges every reconcile.
 func TestReviewAutoTeardownFailureWedgesReconcile(t *testing.T) {
 	fixture := newPRMergeFixture(t, "pr", store.StateDone)
+	mount, err := fixture.db.ExecContext(context.Background(), `INSERT INTO mounts(project_id,n,path,state,task_id) VALUES(?,1,?,'held',?)`, fixture.project.ID, fixture.worktree, fixture.task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mountID, err := mount.LastInsertId()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE tasks SET mount_id=? WHERE id=?`, mountID, fixture.task.ID); err != nil {
+		t.Fatal(err)
+	}
 	configText := "[defaults]\nmerge_mode = \"pr\"\nmerge_method = \"squash\"\nauto_teardown = \"merged\"\n"
 	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte(configText), 0o600); err != nil {
 		t.Fatal(err)
@@ -190,6 +202,28 @@ func TestReviewAutoTeardownFailureWedgesReconcile(t *testing.T) {
 	if err != nil || countNoticeKind(notices, "teardown_incomplete") != 1 {
 		t.Fatalf("automatic Teardown failure Notice count = %d, want one: %#v, %v", countNoticeKind(notices, "teardown_incomplete"), notices, err)
 	}
+	for _, notice := range notices {
+		if notice.TaskID == fixture.task.ID && notice.Kind == "teardown_incomplete" {
+			if code, output, errOutput := fixture.run("ack", fmt.Sprint(notice.ID)); code != 0 {
+				t.Fatalf("acknowledge teardown Notice: %d %s %s", code, output, errOutput)
+			}
+		}
+	}
+	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE project_watch_state SET pr_polled_at=0`); err != nil {
+		t.Fatal(err)
+	}
+	if code, output, errOutput := fixture.run("show", "t1"); code != 0 {
+		t.Fatalf("Watch retry after Notice acknowledgement failed: %d %s %s", code, output, errOutput)
+	}
+	notices, err = fixture.db.Notices(context.Background(), fixture.project.ID, false)
+	if err != nil || countNoticeKind(notices, "teardown_incomplete") != 1 {
+		t.Fatalf("Watch retry after acknowledgement created another incomplete Notice: %#v, %v", notices, err)
+	}
+	for _, notice := range notices {
+		if notice.TaskID == fixture.task.ID && notice.Kind == "teardown_incomplete" && notice.AckedAt == 0 {
+			t.Fatalf("Watch retry delivered an actionable duplicate Notice: %#v", notice)
+		}
+	}
 	if fake.CallCount("pane.close") != 0 || fake.CallCount("tab.close") != 0 || fake.CallCount("workspace.close") != 0 {
 		t.Fatalf("automatic Teardown issued an unconditional close RPC: %#v", fake.Calls)
 	}
@@ -205,6 +239,22 @@ func TestReviewAutoTeardownFailureWedgesReconcile(t *testing.T) {
 	}
 	if got := snapshotCalls(); got < 4 {
 		t.Fatalf("automatic Teardown did not keep reconciling the surviving pane: %d snapshots", got)
+	}
+	fake.SnapshotValue.Panes = slices.DeleteFunc(fake.SnapshotValue.Panes, func(pane herdr.Pane) bool { return pane.PaneID == "w2:p1" })
+	fake.SnapshotValue.Agents = slices.DeleteFunc(fake.SnapshotValue.Agents, func(agent herdr.Agent) bool { return agent.PaneID == "w2:p1" })
+	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE project_watch_state SET pr_polled_at=0`); err != nil {
+		t.Fatal(err)
+	}
+	if code, output, errOutput := fixture.run("watch", "--timeout", "1"); code != 0 {
+		t.Fatalf("Watch did not retry Teardown after the pane disappeared: %d %s %s", code, output, errOutput)
+	}
+	completed, err := fixture.db.TaskByID(context.Background(), fixture.project.ID, fixture.task.ID)
+	if err != nil || completed.State != store.StateTornDown {
+		t.Fatalf("Watch did not finish Teardown after the blocker cleared: task=%#v err=%v", completed, err)
+	}
+	var sandboxState string
+	if err := fixture.db.QueryRowContext(context.Background(), `SELECT state FROM mounts WHERE id=?`, mountID).Scan(&sandboxState); err != nil || sandboxState != "idle" {
+		t.Fatalf("Watch did not release the Sandbox after the blocker cleared: state=%q err=%v", sandboxState, err)
 	}
 }
 

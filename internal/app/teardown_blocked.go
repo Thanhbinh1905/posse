@@ -48,19 +48,26 @@ func (s *Service) recordTeardownBlocked(ctx context.Context, db *store.DB, proje
 	}
 	remedy := "Stop the listed processes or move their cwd and open files outside the Sandbox, then retry Teardown."
 	summary := fmt.Sprintf("%s teardown blocked by residual processes: %s. Remedy: %s", taskDisplayName(task), describeTaskProcesses(processes), remedy)
+	blockerPIDs := taskProcessDetailsPIDSet(processes)
 	notices, err := db.Notices(ctx, project.ID, false)
 	if err != nil {
 		return err
 	}
 	for _, notice := range notices {
-		if notice.TaskID != task.ID || notice.Kind != "teardown_blocked" || notice.Summary != summary {
+		if notice.TaskID != task.ID || notice.Kind != "teardown_blocked" {
 			continue
+		}
+		var previous struct {
+			Processes []taskProcessDetail `json:"processes"`
+		}
+		if err := json.Unmarshal([]byte(notice.DataJSON), &previous); err != nil {
+			return err
 		}
 		var cleared bool
 		if err := db.QueryRowContext(ctx, `SELECT COALESCE(json_extract(data_json,'$.cleared'),false) FROM notices WHERE id=?`, notice.ID).Scan(&cleared); err != nil {
 			return err
 		}
-		if !cleared {
+		if !cleared && equalTaskProcessPIDs(blockerPIDs, taskProcessDetailsPIDSet(previous.Processes)) {
 			return nil
 		}
 	}
@@ -77,6 +84,18 @@ func (s *Service) recordTeardownBlocked(ctx context.Context, db *store.DB, proje
 // transientProcessWindow separates the two scans behind stableTaskProcesses.
 // It exceeds the lifetime of the `sleep 0.1` a polling loop spawns.
 const transientProcessWindow = 200 * time.Millisecond
+
+func equalTaskProcessPIDs(left, right map[int]bool) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for pid := range left {
+		if !right[pid] {
+			return false
+		}
+	}
+	return true
+}
 
 func stableProcessIDs(first, next []int) []int {
 	present := make(map[int]bool, len(next))

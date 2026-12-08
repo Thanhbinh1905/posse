@@ -1625,14 +1625,43 @@ func (s *Service) recordTeardownIncomplete(ctx context.Context, db *store.DB, pr
 	}
 	found := false
 	for _, notice := range notices {
-		if notice.TaskID == task.ID && notice.Kind == "teardown_incomplete" && notice.AckedAt == 0 && strings.Contains(notice.Summary, cause.Error()) {
-			found = true
-			break
+		if notice.TaskID != task.ID {
+			continue
+		}
+		if notice.Kind == "teardown_blocked" {
+			var cleared bool
+			if err := db.QueryRowContext(ctx, `SELECT COALESCE(json_extract(data_json,'$.cleared'),false) FROM notices WHERE id=?`, notice.ID).Scan(&cleared); err != nil {
+				return err
+			}
+			if !cleared {
+				found = true
+				break
+			}
+		}
+		if notice.Kind == "teardown_incomplete" {
+			var data struct {
+				Cause string `json:"cause"`
+			}
+			if err := json.Unmarshal([]byte(notice.DataJSON), &data); err != nil {
+				return err
+			}
+			var cleared bool
+			if err := db.QueryRowContext(ctx, `SELECT COALESCE(json_extract(data_json,'$.cleared'),false) FROM notices WHERE id=?`, notice.ID).Scan(&cleared); err != nil {
+				return err
+			}
+			if !cleared && data.Cause == cause.Error() {
+				found = true
+				break
+			}
 		}
 	}
 	if !found {
 		summary := fmt.Sprintf("%s teardown incomplete: %s", taskDisplayName(task), cause)
-		if _, err := db.CreateNotice(ctx, store.Notice{ProjectID: project.ID, TaskID: task.ID, Kind: "teardown_incomplete", Summary: summary, DataJSON: `{}`}); err != nil {
+		data, err := json.Marshal(map[string]string{"cause": cause.Error()})
+		if err != nil {
+			return err
+		}
+		if _, err := db.CreateNotice(ctx, store.Notice{ProjectID: project.ID, TaskID: task.ID, Kind: "teardown_incomplete", Summary: summary, DataJSON: string(data)}); err != nil {
 			return err
 		}
 	}
