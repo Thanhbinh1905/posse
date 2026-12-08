@@ -65,6 +65,16 @@ func (s *Service) reviewStatus(ctx *axi.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	providerFindings, err := db.ProviderFindingsForTask(ctx.Context, change.ID)
+	if err != nil {
+		return err
+	}
+	if len(providerFindings) > 0 {
+		findings = make([]store.ReviewFindingDetail, 0, len(providerFindings))
+		for _, finding := range providerFindings {
+			findings = append(findings, store.ReviewFindingDetail{FindingSeq: finding.FindingSeq, PatternSeq: finding.PatternSeq, Title: finding.Title, Rule: finding.Rule, FixGuidance: finding.Guidance, Repository: finding.Repository, Path: finding.Path, Excerpt: finding.Excerpt, Severity: finding.Severity, Origin: "introduced", InScope: true, State: finding.State})
+		}
+	}
 	type patternStatus struct {
 		ID        string           `json:"id"`
 		Seq       int              `json:"seq"`

@@ -12,6 +12,27 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
+func TestValidationSummaryCountsCurrentGreenhouseFindings(t *testing.T) {
+	f := newPRMergeFixture(t, "pr", store.StateWorking)
+	defer f.db.Close()
+	ctx := context.Background()
+	installFullPipelinePlan(t, f)
+	verdict := store.Verdict{TaskID: f.task.ID, Provider: store.GreenhouseReviewProvider, Protocol: "2", Grant: "shop/t1/shop/r1", Repository: f.project.Name, Head: f.headSHA, Target: f.headSHA, ReviewBase: f.headSHA, Mode: "gate", Outcome: "findings", Blocking: 1, Findings: []store.ProviderFinding{{Key: "unchecked-write", Path: "internal/input.go", Line: 12, Severity: "P1", Origin: "correctness", Rule: "Check the write result", Guidance: "Handle the write error"}}}
+	if recorded, err := f.db.RecordGreenhouseVerdict(ctx, verdict, func(context.Context) (string, error) { return f.headSHA, nil }); err != nil || !recorded {
+		t.Fatalf("record Greenhouse Verdict = %v, %v", recorded, err)
+	}
+	if code, output, stderr := f.run("review", "t1", "--full"); code != 0 || !strings.Contains(output, "F-1") || !strings.Contains(output, "P-1") || !strings.Contains(output, "open") {
+		t.Fatalf("review --full omitted the Greenhouse finding: code=%d output=%s stderr=%s", code, output, stderr)
+	}
+	summary, err := validationSummaryFor(ctx, f.db, f.task, f.project.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary.Findings["open"] != 1 {
+		t.Fatalf("Greenhouse findings summary = %+v, want one open finding", summary.Findings)
+	}
+}
+
 func TestValidationSummaryListsAcceptedFindingsForItsExactHead(t *testing.T) {
 	f := newPRMergeFixture(t, "pr", store.StateWorking)
 	defer f.db.Close()

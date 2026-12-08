@@ -587,6 +587,10 @@ func TestGreenhousePrepublicationFindingsQueueReviewFix(t *testing.T) {
 	if len(verdicts) == 0 || verdicts[len(verdicts)-1].Outcome != "findings" || verdicts[len(verdicts)-1].Blocking == 0 {
 		t.Fatalf("Watch did not record blocking Greenhouse findings: %+v", verdicts)
 	}
+	reviewOutput, err := c.posse(c.env, f.repo, "review", "t1", "--full")
+	if err != nil || !strings.Contains(reviewOutput, "F-1") || !strings.Contains(reviewOutput, "P-1") || !strings.Contains(reviewOutput, "findings") {
+		t.Fatalf("review status did not expose the settled Greenhouse finding: err=%v output=%s", err, reviewOutput)
+	}
 	disputeDB, err := store.Open(f.home)
 	if err != nil {
 		t.Fatal(err)
