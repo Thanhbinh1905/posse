@@ -85,8 +85,8 @@ func TestReviewCapFinalFixRequestsReviewWithoutCurrentGreenhouseVerdict(t *testi
 		t.Fatalf("final independent Review start = %d %s%s args=%v; want a request at %s", code, reviewOutput, stderr, launchArgs, currentHead)
 	}
 	verdicts, err := f.db.CurrentVerdictsFor(ctx, f.task.ID)
-	if err != nil || len(verdicts) != 1 || verdicts[0].Head != f.headSHA {
-		t.Fatalf("Review start created or replaced a Verdict: %+v, %v", verdicts, err)
+	if err != nil || len(verdicts) != 1 || verdicts[0].Head != f.headSHA || verdicts[0].Outcome != "findings" {
+		t.Fatalf("Review start created or replaced a Verdict at the current head: %+v, %v", verdicts, err)
 	}
 	gitTest(t, f.worktree, "commit", "--allow-empty", "-m", "advance after final-fix authorization")
 	code, changedHead, stderr := f.run("apply", fmt.Sprint(decision.ID))
