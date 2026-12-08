@@ -1218,7 +1218,7 @@ Wait for the selected prerequisite.
 	}
 	queued, err := db.Task(ctx, fixture.project.ID, "t2")
 	plan, planErr := queued.AdmittedPlan()
-	if err != nil || planErr != nil || queued.State != store.StateWorking || queued.PlanRevision != 2 || queued.Profile != originalProfile || plan.Delivery != successorPlan.Delivery || plan.Inputs[0].SHA256 != originalBriefSHA || len(plan.Dependencies) != 1 || plan.Dependencies[0].TaskID != "t3" {
+	if err != nil || planErr != nil || queued.State != store.StateWorking || queued.PlanRevision != 2 || queued.Profile != originalProfile || !reflect.DeepEqual(plan.Launch, successorPlan.Launch) || plan.Delivery != successorPlan.Delivery || plan.Inputs[0].SHA256 != originalBriefSHA || len(plan.Dependencies) != 1 || plan.Dependencies[0].TaskID != "t3" {
 		t.Fatalf("revised queued Task=%+v plan=%#v errors=%v/%v output=%s", queued, plan, err, planErr, output.String())
 	}
 	original, originalErr := db.TaskByID(ctx, fixture.project.ID, originalID)
