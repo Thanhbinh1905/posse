@@ -123,9 +123,7 @@ func TestQueuedTaskCanReviseProfileBeforeAdmission(t *testing.T) {
 	if revised.ID != before.ID || revised.Seq != before.Seq || revised.State != store.StateQueued || afterPlan.Launch.ProfileName != "fast" || afterPlan.Launch.Profile.Model != "fast-model" || afterPlan.Review != beforePlan.Review || !reflect.DeepEqual(afterPlan.Grants, beforePlan.Grants) || !reflect.DeepEqual(afterPlan.Dependencies, beforePlan.Dependencies) {
 		t.Fatalf("profile revision changed unrelated queued plan fields: before=%#v after=%#v", beforePlan, afterPlan)
 	}
-	if output := runPosse(t, f.binary, f.repo, f.leadEnv, "queue", "profile", "t3", "--profile", "missing"); !strings.Contains(output, "profile_unknown") {
-		t.Fatalf("unknown Profile was not rejected: %s", output)
-	}
+	runPosseExpectingFailure(t, f.workerTabsFixture, f.repo, f.leadEnv, "profile_unknown", "queue", "profile", "t3", "--profile", "missing")
 	unchanged := f.task(t, "t3")
 	unchangedPlan, err := unchanged.AdmittedPlan()
 	if err != nil || unchanged.PlanRevision != revised.PlanRevision || unchangedPlan.Launch.ProfileName != "fast" {
