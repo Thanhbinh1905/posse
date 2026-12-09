@@ -641,6 +641,47 @@ func TestGreenhouseDoesNotRepeatPublishWhilePRReleaseIntentBlocksIt(t *testing.T
 	}
 }
 
+func TestGreenhouseDispatchSkipsTaskRefRemovedByApprovedDiscard(t *testing.T) {
+	f := newPRMergeFixture(t, "local", store.StateDone)
+	freezeCILoopWithReview(t, f, 0, 0, "full-pipeline")
+	plan, err := f.task.AdmittedPlan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan.ReviewProvider = store.GreenhouseReviewProvider
+	encoded, err := plan.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.ExecContext(context.Background(), `UPDATE tasks SET plan_json=? WHERE id=?`, encoded, f.task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.AddSignal(context.Background(), f.task.ID, "done", "Review requested", map[string]string{"greenhouse_pending_head": f.headSHA}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.RecordApprovalWithBranch(context.Background(), f.task.ID, "discard", "User approved discard", f.headSHA); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.StartIntent(context.Background(), f.project.ID, f.task.ID, "teardown", "in_progress:branch.remove", `{"discard":true}`, os.Getpid()); err != nil {
+		t.Fatal(err)
+	}
+	gitTest(t, f.repo, "update-ref", "-d", "refs/heads/"+f.task.Branch)
+	cfg, err := config.Load(f.home, f.project.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.service.reconcileGreenhouseRepositoryPrepublication(context.Background(), f.db, f.home, f.project, cfg); err != nil {
+		t.Fatalf("Greenhouse review dispatch failed during approved ref removal: %v", err)
+	}
+	notices, err := f.db.Notices(context.Background(), f.project.ID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if countNoticeKind(notices, "greenhouse_review_failed") != 0 {
+		t.Fatalf("Greenhouse emitted a failure for the intentionally removed ref: %+v", notices)
+	}
+}
+
 func TestGreenhouseCompleteGreenhouseReviewSupersedesPartialNotice(t *testing.T) {
 	f := newPRMergeFixture(t, "local", store.StateWorking)
 	freezeCILoopWithReview(t, f, 0, 0, "full-pipeline")
