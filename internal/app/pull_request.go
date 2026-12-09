@@ -1410,6 +1410,7 @@ func (s *Service) pollProjectPullRequestsPass(ctx context.Context, db *store.DB,
 	targets := make([]prWatchTarget, 0, len(watched))
 	failedTasks := make(map[int64]error)
 	staleBeforeQuery := make(map[int64]bool)
+	discardedRefTasks := make(map[int64]bool)
 	// One tip per target branch, fetched before the forge query. An OPEN
 	// observation is behind only if it lacks this tip: a tip fetched after
 	// the query may already contain this PR's own merge.
@@ -1437,7 +1438,18 @@ func (s *Service) pollProjectPullRequestsPass(ctx context.Context, db *store.DB,
 				return err
 			}
 			if sandboxAvailable {
-				headSHA, _ = gitOutput(ctx, task.WorktreePath, "rev-parse", "refs/heads/"+task.Branch)
+				var headErr error
+				headSHA, headErr = gitOutput(ctx, task.WorktreePath, "rev-parse", "refs/heads/"+task.Branch)
+				if headErr != nil {
+					skipped, skipErr := discardedTaskRefNoLongerNeeded(ctx, db, task, headErr)
+					if skipErr != nil {
+						return skipErr
+					}
+					discardedRefTasks[task.ID] = skipped
+					if !skipped {
+						failedTasks[task.ID] = headErr
+					}
+				}
 			}
 		}
 		if headSHA == "" {
@@ -1472,6 +1484,9 @@ func (s *Service) pollProjectPullRequestsPass(ctx context.Context, db *store.DB,
 	}
 	gitlabTargets := make([]store.Task, 0)
 	for _, task := range watched {
+		if discardedRefTasks[task.ID] {
+			continue
+		}
 		if forgeErr != nil {
 			continue
 		}
@@ -1594,6 +1609,9 @@ func (s *Service) pollProjectPullRequestsPass(ctx context.Context, db *store.DB,
 	// the queue; stale full-pipeline candidates use it to serialize refreshes.
 	conflicts := []behindPR{}
 	for _, task := range watched {
+		if discardedRefTasks[task.ID] {
+			continue
+		}
 		if taskErr := failedTasks[task.ID]; taskErr != nil {
 			if strings.Contains(taskErr.Error(), "Could not resolve to a PullRequest") {
 				if err := raiseInvalidPRDecision(ctx, db, project, task); err != nil {
