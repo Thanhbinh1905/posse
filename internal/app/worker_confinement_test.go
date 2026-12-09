@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -446,6 +447,153 @@ func TestWorkerConfinementAllowsSignalArtifactWrites(t *testing.T) {
 	child.Env = append(os.Environ(), "TMPDIR="+f.scratch, "POSSE_TEST_SIGNAL_POLICY="+string(policy), "POSSE_TEST_TASK_HOME="+f.taskHome, "POSSE_TEST_HOME="+f.home)
 	if output, err := child.CombinedOutput(); err != nil {
 		t.Fatalf("confined Signal artifact write failed: %v\n%s", err, output)
+	}
+}
+
+func TestConfinedSignalCLIChild(t *testing.T) {
+	encoded := os.Getenv("POSSE_TEST_SIGNAL_POLICY")
+	if encoded == "" {
+		t.Skip("run by TestWorkerConfinementAllowsSignalCLIArtifacts")
+	}
+	if os.Getenv(confine.MarkerEnv) == "" {
+		var policy confine.Policy
+		if err := json.Unmarshal([]byte(encoded), &policy); err != nil {
+			t.Fatal(err)
+		}
+		t.Fatal(confine.Exec(policy, os.Args[0], []string{os.Args[0], "-test.run=^TestConfinedSignalCLIChild$"}, os.Environ()))
+	}
+	var args []string
+	if err := json.Unmarshal([]byte(os.Getenv("POSSE_TEST_SIGNAL_ARGS")), &args); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Setenv(workerHomeEnv, os.Getenv("POSSE_TEST_HOME"))
+	_ = os.Setenv("HERDR_PANE_ID", "w2:p1")
+	_ = os.Setenv("HERDR_WORKSPACE_ID", "w2")
+	cli := New(os.Getenv("POSSE_TEST_HOME"), herdr.NewFake()).CLI()
+	cli.Out = os.Stdout
+	cli.ErrOut = os.Stderr
+	if code := cli.Run(args); code != 0 {
+		t.Fatalf("Signal CLI exited %d", code)
+	}
+	metadata := filepath.Join(os.Getenv("POSSE_TEST_TASK_HOME"), "worker-metadata.json")
+	if err := os.WriteFile(metadata, []byte("unauthorized"), 0o600); err == nil {
+		t.Errorf("confined Worker unexpectedly created arbitrary Task metadata: %s", metadata)
+	} else if _, statErr := os.Lstat(metadata); !os.IsNotExist(statErr) {
+		t.Errorf("arbitrary Task metadata exists after rejected write: %v", statErr)
+	}
+	for _, target := range []struct{ path, want string }{
+		{filepath.Join(os.Getenv("POSSE_TEST_HOME"), "projects", "shop", "tasks", "t2", "report.md"), "other task"},
+		{os.Getenv("POSSE_TEST_PROTECTED"), "secret"},
+	} {
+		if err := os.WriteFile(target.path, []byte("unauthorized"), 0o600); err == nil {
+			t.Errorf("confined Worker unexpectedly wrote outside the Signal artifact boundary: %s", target.path)
+		}
+		if contents, err := os.ReadFile(target.path); err != nil || string(contents) != target.want {
+			t.Errorf("protected file %s = %q, %v; want unchanged %q", target.path, contents, err, target.want)
+		}
+	}
+}
+
+func TestWorkerConfinementAllowsSignalCLIArtifacts(t *testing.T) {
+	for _, variant := range []struct {
+		name string
+		args []string
+	}{
+		{name: "needs-decision findings", args: []string{"signal", "needs-decision", "Need review", "--findings", "findings.md"}},
+		{name: "research report", args: []string{"signal", "done", "Research complete", "--report", "report.md", "--turn", "launch:1"}},
+		{name: "research report attachment", args: []string{"signal", "done", "Research complete", "--report", "report.md", "--attach", "evidence.txt", "--turn", "launch:1"}},
+	} {
+		t.Run(variant.name, func(t *testing.T) {
+			f := newConfinementFixture(t)
+			db, err := store.Open(f.home)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			ctx := context.Background()
+			project, err := db.CreateProject(ctx, "shop", f.sandbox, "main")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := db.SetProjectLead(ctx, project.ID, "w1", "w1:p1", "posse:shop:lead"); err != nil {
+				t.Fatal(err)
+			}
+			taskType := "research"
+			if variant.name == "needs-decision findings" {
+				taskType = "change"
+			}
+			taskID, err := db.CreateTask(ctx, project.ID, store.Task{Seq: 1, Type: taskType, Title: "Signal confinement", State: store.StateSpawning, MergeMode: "local", Branch: "posse/t1", BaseRef: "main", WorktreePath: f.sandbox, HerdrWorkspaceID: "w2", PaneID: "w2:p1", PaneLabel: "posse:shop:t1"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.NextTaskLaunchWithIdentity(ctx, taskID, "worker", "test", true); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Transition(ctx, taskID, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
+				t.Fatal(err)
+			}
+			for _, input := range []struct{ name, contents string }{{"findings.md", "task findings\n"}, {"report.md", "Task report\n"}, {"evidence.txt", "attachment\n"}} {
+				if err := os.WriteFile(filepath.Join(f.scratch, input.name), []byte(input.contents), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			otherTask := filepath.Join(f.home, "projects", "shop", "tasks", "t2")
+			if err := os.MkdirAll(otherTask, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(otherTask, "report.md"), []byte("other task"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			protected := filepath.Join(f.userHome, ".pi", "agent", "auth.json")
+			if err := os.MkdirAll(filepath.Dir(protected), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(protected, []byte("secret"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			env := f.environment(t, "pi")
+			policy, err := json.Marshal(shimPolicy(t, env, "pi"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			cliArgs := append([]string(nil), variant.args...)
+			for i, arg := range cliArgs {
+				if arg == "findings.md" || arg == "report.md" || arg == "evidence.txt" {
+					cliArgs[i] = filepath.Join(f.scratch, arg)
+				}
+			}
+			args, err := json.Marshal(cliArgs)
+			if err != nil {
+				t.Fatal(err)
+			}
+			child := exec.Command(os.Args[0], "-test.run=^TestConfinedSignalCLIChild$")
+			child.Dir = f.sandbox
+			for _, entry := range os.Environ() {
+				if !strings.HasPrefix(entry, confine.MarkerEnv+"=") {
+					child.Env = append(child.Env, entry)
+				}
+			}
+			child.Env = append(child.Env, "TMPDIR="+f.scratch, "POSSE_TEST_SIGNAL_POLICY="+string(policy), "POSSE_TEST_TASK_HOME="+f.taskHome, "POSSE_TEST_HOME="+f.home, "POSSE_TEST_PROTECTED="+protected, "POSSE_TEST_SIGNAL_ARGS="+string(args), workerHomeEnv+"="+f.home, "HERDR_PANE_ID=w2:p1", "HERDR_WORKSPACE_ID=w2")
+			if output, err := child.CombinedOutput(); err != nil {
+				t.Fatalf("confined Signal CLI failed: %v\n%s", err, output)
+			}
+			taskArtifacts := filepath.Join(f.home, "projects", "shop", "tasks", "t1")
+			switch variant.name {
+			case "needs-decision findings":
+				if contents, err := os.ReadFile(filepath.Join(taskArtifacts, "findings.toon")); err != nil || string(contents) != "task findings\n" {
+					t.Fatalf("findings artifact = %q, %v", contents, err)
+				}
+			case "research report", "research report attachment":
+				if contents, err := os.ReadFile(filepath.Join(taskArtifacts, "report.md")); err != nil || string(contents) != "Task report\n" {
+					t.Fatalf("report artifact = %q, %v", contents, err)
+				}
+				if variant.name == "research report attachment" {
+					if contents, err := os.ReadFile(filepath.Join(taskArtifacts, "scratch", "evidence.txt")); err != nil || string(contents) != "attachment\n" {
+						t.Fatalf("attachment artifact = %q, %v", contents, err)
+					}
+				}
+			}
+		})
 	}
 }
 
