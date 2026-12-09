@@ -143,9 +143,6 @@ func (s *Service) reviseQueuedProfile(ctx *axi.Context, args []string) error {
 	if err := db.ReviseTaskPlan(ctx.Context, task, revised); err != nil {
 		return err
 	}
-	if _, err := s.refillQueuedTasks(ctx.Context, db, project, cfg, false); err != nil {
-		return err
-	}
 	return ctx.Print(axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "plan_revision", Value: revised.Revision}, {Key: "profile", Value: launch.ProfileName}})
 }
 

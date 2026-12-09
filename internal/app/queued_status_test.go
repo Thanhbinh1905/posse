@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -17,7 +18,7 @@ import (
 
 func TestQueueProfileRevisesOnlyQueuedLaunchPlan(t *testing.T) {
 	fixture := newStartFixture(t)
-	configText := "[defaults]\nmax_workers = 1\nmerge_mode = \"local\"\n\n[profiles.deep]\nkind = \"claude\"\n\n[profiles.fast]\nkind = \"claude\"\nmodel = \"fast-model\"\n\n[dispatch.default]\nuse = \"deep\"\n"
+	configText := "[defaults]\nmax_workers = 1\nmerge_mode = \"local\"\n\n[profiles.deep]\nkind = \"claude\"\n\n[profiles.fast]\nkind = \"claude\"\nmodel = \"fast-model\"\n\n[profiles.other]\nkind = \"pi\"\n\n[dispatch.default]\nuse = \"deep\"\n"
 	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte(configText), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -25,7 +26,8 @@ func TestQueueProfileRevisesOnlyQueuedLaunchPlan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.CreateTask(context.Background(), fixture.project.ID, store.Task{Seq: 1, Type: "change", Title: "Slot holder", ShortName: "slot-holder", State: store.StateSpawning}); err != nil {
+	predecessorID, err := db.CreateTask(context.Background(), fixture.project.ID, store.Task{Seq: 1, Type: "change", Title: "Slot holder", ShortName: "slot-holder", State: store.StateSpawning})
+	if err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -34,11 +36,26 @@ func TestQueueProfileRevisesOnlyQueuedLaunchPlan(t *testing.T) {
 	output := &bytes.Buffer{}
 	cli := fixture.service.CLI()
 	cli.Out, cli.ErrOut = output, output
-	if err := os.WriteFile(fixture.brief, []byte("---\ntype: change\ntitle: Queued task\ndone_when: checked\n---\nWait.\n"), 0o600); err != nil {
+	if err := os.WriteFile(fixture.brief, []byte("---\ntype: change\ntitle: Queued task\ndone_when: checked\nafter: t1:landed\n---\nWait.\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if code := cli.Run([]string{"start", "--brief", fixture.brief, "--queue"}); code != 0 {
 		t.Fatalf("queue Task exit=%d output=%s", code, output.String())
+	}
+	db, err = store.Open(fixture.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := db.Task(context.Background(), fixture.project.ID, "t2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforePlan, err := before.AdmittedPlan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
 	}
 	output.Reset()
 	if code := cli.Run([]string{"queue", "profile", "t2", "--profile", "fast"}); code != 0 {
@@ -57,9 +74,16 @@ func TestQueueProfileRevisesOnlyQueuedLaunchPlan(t *testing.T) {
 	if err != nil || task.State != store.StateQueued || task.PlanRevision != 2 || plan.Launch.ProfileName != "fast" || plan.Launch.Profile.Model != "fast-model" {
 		t.Fatalf("revised queued plan = task:%#v plan:%#v err:%v", task, plan, err)
 	}
+	if plan.Review != beforePlan.Review || !reflect.DeepEqual(plan.Grants, beforePlan.Grants) || plan.Launch.DispatchRule != "--profile fast" || !reflect.DeepEqual(plan.Dependencies, beforePlan.Dependencies) {
+		t.Fatalf("profile revision changed policy, provenance, or prerequisite: before=%#v after=%#v", beforePlan, plan)
+	}
 	output.Reset()
 	if code := cli.Run([]string{"queue", "profile", "t2", "--profile", "missing"}); code == 0 || !strings.Contains(output.String(), "profile_unknown") {
 		t.Fatalf("unknown Profile exit=%d output=%s", code, output.String())
+	}
+	output.Reset()
+	if code := cli.Run([]string{"queue", "profile", "t2", "--profile", "other"}); code == 0 || !strings.Contains(output.String(), "profile_policy_mismatch") {
+		t.Fatalf("incompatible Profile exit=%d output=%s", code, output.String())
 	}
 	unchanged, err := db.Task(context.Background(), fixture.project.ID, "t2")
 	if err != nil {
@@ -68,6 +92,53 @@ func TestQueueProfileRevisesOnlyQueuedLaunchPlan(t *testing.T) {
 	unchangedPlan, err := unchanged.AdmittedPlan()
 	if err != nil || unchanged.PlanRevision != task.PlanRevision || unchangedPlan.Launch.ProfileName != "fast" {
 		t.Fatalf("failed revision changed plan = task:%#v plan:%#v err:%v", unchanged, unchangedPlan, err)
+	}
+	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte(strings.Replace(configText, "model = \"fast-model\"", "model = \"live-model\"", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err = store.Open(fixture.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, transition := range []struct {
+		from, to store.State
+		actor    string
+	}{{store.StateSpawning, store.StateWorking, "cli"}, {store.StateWorking, store.StateDone, "worker"}, {store.StateDone, store.StateMerging, "cli"}, {store.StateMerging, store.StateMerged, "cli"}} {
+		if err := db.Transition(context.Background(), predecessorID, transition.from, transition.to, transition.actor, "fixture prerequisite completed"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg, err := config.Load(fixture.home, fixture.project.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err := db.ProjectByID(context.Background(), fixture.project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := testService(fixture.home, fixture.fake)
+	if err := service.retryPendingLaunches(context.Background(), db, project, cfg, fixture.fake.SnapshotValue); err != nil {
+		t.Fatalf("admit revised Task after restart: %v", err)
+	}
+	started, err := db.Task(context.Background(), fixture.project.ID, "t2")
+	if err != nil || started.State != store.StateWorking || started.Profile != "fast" {
+		t.Fatalf("revised Profile was not admitted: task=%#v err=%v", started, err)
+	}
+	startedWithFrozenArgs := false
+	for _, call := range fixture.fake.Calls {
+		if call.Method == "agent.start" && call.Params["kind"] == "claude" {
+			args, _ := call.Params["args"].([]string)
+			if containsArgPair(args, "--model", "fast-model") && !containsArgPair(args, "--model", "live-model") {
+				startedWithFrozenArgs = true
+			}
+		}
+	}
+	if !startedWithFrozenArgs {
+		t.Fatalf("fake-Herdr did not start the revised frozen Profile: %#v", fixture.fake.Calls)
 	}
 }
 

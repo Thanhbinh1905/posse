@@ -777,7 +777,10 @@ func TestDependencyPlanRevisionRequiresQueuedTaskAndValidPrerequisites(t *testin
 	if err := db.ReviseTaskPlan(ctx, updated, invalid); err == nil {
 		t.Fatal("revision accepted a milestone the prerequisite cannot satisfy")
 	}
-	revisedAgain, err := revision.WithoutDependency("t1", "landed")
+	launch := revision.Launch
+	launch.ProfileName = "fast"
+	launch.Profile.Model = "model-b"
+	revisedAgain, err := revision.Reconfigure(launch)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -812,8 +815,8 @@ func TestDependencyPlanRevisionRequiresQueuedTaskAndValidPrerequisites(t *testin
 	if claimed && (updated.State != StateSpawning || updated.PlanRevision != revision.Revision) {
 		t.Fatalf("launch winner has inconsistent plan state: %+v", updated)
 	}
-	if !claimed && (updated.State != StateQueued || updated.PlanRevision != revisedAgain.Revision) {
-		t.Fatalf("edit winner has inconsistent plan state: %+v", updated)
+	if !claimed && (updated.State != StateQueued || updated.PlanRevision != revisedAgain.Revision || updated.Profile != "fast") {
+		t.Fatalf("Profile revision winner has inconsistent plan state: %+v", updated)
 	}
 	if _, err := db.TaskByID(ctx, project.ID, predecessorID); err != nil {
 		t.Fatal(err)
