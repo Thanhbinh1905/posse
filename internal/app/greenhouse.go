@@ -593,6 +593,13 @@ func (s *Service) reconcileGreenhouseWorkspacePrepublication(ctx context.Context
 		}
 		current, err := greenhouseWorkspacePendingHeads(ctx, db, project, task)
 		if err != nil {
+			skipped, checkErr := discardedTaskRefNoLongerNeeded(ctx, db, task, err)
+			if checkErr != nil {
+				return checkErr
+			}
+			if skipped {
+				continue
+			}
 			return err
 		}
 		currentByRepo := make(map[string]string, len(current))
@@ -764,6 +771,7 @@ func (s *Service) reconcileGreenhouseRepositoryPrepublication(ctx context.Contex
 		return err
 	}
 	tasks = append(tasks, waiting...)
+taskLoop:
 	for _, task := range tasks {
 		signals, err := db.TaskSignals(ctx, task.ID, 1)
 		if err != nil {
@@ -782,6 +790,13 @@ func (s *Service) reconcileGreenhouseRepositoryPrepublication(ctx context.Contex
 			if intentErr == nil && intent.Command == "pr-release" && !isPublished {
 				head, err := taskBranchAuthorHead(ctx, project.Root, task.Branch)
 				if err != nil {
+					skipped, checkErr := discardedTaskRefNoLongerNeeded(ctx, db, task, err)
+					if checkErr != nil {
+						return checkErr
+					}
+					if skipped {
+						continue taskLoop
+					}
 					return err
 				}
 				reason := "publication is blocked by an unfinished pr-release intent; resume with `posse pr release " + taskIDString(task.Seq) + " --policy release` or discard with User approval"
@@ -794,6 +809,13 @@ func (s *Service) reconcileGreenhouseRepositoryPrepublication(ctx context.Contex
 		if len(signals) > 0 && signals[0].Verb == "needs-decision" && usesGreenhouse {
 			head, err := taskBranchAuthorHead(ctx, project.Root, task.Branch)
 			if err != nil {
+				skipped, checkErr := discardedTaskRefNoLongerNeeded(ctx, db, task, err)
+				if checkErr != nil {
+					return checkErr
+				}
+				if skipped {
+					continue taskLoop
+				}
 				return err
 			}
 			if waived, err := queueWaivedReviewPublication(ctx, db, task, project.Name, head, signals[0].At-1); err != nil {
@@ -876,6 +898,13 @@ func (s *Service) reconcileGreenhouseRepositoryPrepublication(ctx context.Contex
 		}
 		head, err := taskBranchAuthorHead(ctx, project.Root, task.Branch)
 		if err != nil {
+			skipped, checkErr := discardedTaskRefNoLongerNeeded(ctx, db, task, err)
+			if checkErr != nil {
+				return checkErr
+			}
+			if skipped {
+				continue taskLoop
+			}
 			return err
 		}
 		if head != data.Head {

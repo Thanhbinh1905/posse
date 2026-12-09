@@ -54,6 +54,34 @@ func TestBranchAuthorHandoffBundleCapturesScopeAndValidation(t *testing.T) {
 	}
 }
 
+func TestDiscardedTaskRefIsNoLongerNeededOnlyDuringApprovedRemoval(t *testing.T) {
+	fixture := newPRMergeFixture(t, "local", store.StateDone)
+	ctx := context.Background()
+	selected := fixture.task
+	gitTest(t, fixture.repo, "update-ref", "-d", "refs/heads/"+fixture.task.Branch)
+	_, missingRef := taskBranchAuthorHead(ctx, fixture.repo, fixture.task.Branch)
+	if missingRef == nil {
+		t.Fatal("Task branch read succeeded after the ref was removed")
+	}
+
+	if noLongerNeeded, err := discardedTaskRefNoLongerNeeded(ctx, fixture.db, selected, missingRef); err != nil || noLongerNeeded {
+		t.Fatalf("active Task missing ref = %t, %v; want actionable", noLongerNeeded, err)
+	}
+	if noLongerNeeded, err := discardedTaskRefNoLongerNeeded(ctx, fixture.db, selected, errors.New("permission denied")); err != nil || noLongerNeeded {
+		t.Fatalf("generic Git error = %t, %v; want unsuppressed", noLongerNeeded, err)
+	}
+
+	if err := fixture.db.RecordApprovalWithBranch(ctx, fixture.task.ID, "discard", "User approved discard", fixture.headSHA); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.db.StartIntent(ctx, fixture.project.ID, fixture.task.ID, "teardown", "in_progress:branch.remove", `{"discard":true}`, os.Getpid()); err != nil {
+		t.Fatal(err)
+	}
+	if noLongerNeeded, err := discardedTaskRefNoLongerNeeded(ctx, fixture.db, selected, missingRef); err != nil || !noLongerNeeded {
+		t.Fatalf("approved branch removal missing ref = %t, %v; want skipped", noLongerNeeded, err)
+	}
+}
+
 func TestBranchAuthorHeadUpdateRejectsRewind(t *testing.T) {
 	fixture := newPRMergeFixture(t, "local", store.StateWorking)
 	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE tasks SET launches=1 WHERE id=?`, fixture.task.ID); err != nil {
