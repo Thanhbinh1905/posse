@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"syscall"
 	"testing"
@@ -89,6 +90,63 @@ func TestQueuedTaskAdmittedAtFreedSlotStarts(t *testing.T) {
 	f.waitState(t, "t2", store.StateWorking)
 	if task := f.task(t, "t2"); task.Launches != 1 || task.PaneID == "" {
 		t.Fatalf("admitted Task did not launch its Worker: %#v", task)
+	}
+}
+
+func TestQueuedTaskCanReviseProfileBeforeAdmission(t *testing.T) {
+	f := newQueuedAdmissionFixture(t)
+	config := "[lead]\nkind = \"claude\"\n\n[defaults]\nmerge_mode = \"local\"\nauto_teardown = \"never\"\nmax_workers = 1\n\n[profiles.deep]\nkind = \"claude\"\n\n[profiles.fast]\nkind = \"claude\"\nmodel = \"fast-model\"\n\n[dispatch.default]\nuse = \"deep\"\n"
+	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	brief := filepath.Join(f.root, "dependent.md")
+	if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: Dependent worker\ndone_when: the test tears it down\nafter: t1:landed\n---\nWait.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if output := runPosse(t, f.binary, f.repo, f.leadEnv, "start", "--brief", brief, "--name", "dependent-worker", "--queue"); !strings.Contains(output, "queued") {
+		t.Fatalf("start --queue did not queue dependent Task: %s", output)
+	}
+	f.waitState(t, "t3", store.StateQueued)
+	before := f.task(t, "t3")
+	if output := runPosse(t, f.binary, f.repo, f.leadEnv, "queue", "profile", "t3", "--profile", "fast"); !strings.Contains(output, "profile: fast") {
+		t.Fatalf("queue profile did not report selected Profile: %s", output)
+	}
+	revised := f.task(t, "t3")
+	beforePlan, err := before.AdmittedPlan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	afterPlan, err := revised.AdmittedPlan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if revised.ID != before.ID || revised.Seq != before.Seq || revised.State != store.StateQueued || afterPlan.Launch.ProfileName != "fast" || afterPlan.Launch.Profile.Model != "fast-model" || afterPlan.Review != beforePlan.Review || !reflect.DeepEqual(afterPlan.Grants, beforePlan.Grants) || !reflect.DeepEqual(afterPlan.Dependencies, beforePlan.Dependencies) {
+		t.Fatalf("profile revision changed unrelated queued plan fields: before=%#v after=%#v", beforePlan, afterPlan)
+	}
+	if output := runPosse(t, f.binary, f.repo, f.leadEnv, "queue", "profile", "t3", "--profile", "missing"); !strings.Contains(output, "profile_unknown") {
+		t.Fatalf("unknown Profile was not rejected: %s", output)
+	}
+	unchanged := f.task(t, "t3")
+	unchangedPlan, err := unchanged.AdmittedPlan()
+	if err != nil || unchanged.PlanRevision != revised.PlanRevision || unchangedPlan.Launch.ProfileName != "fast" {
+		t.Fatalf("failed revision changed the admitted plan: task=%#v plan=%#v err=%v", unchanged, unchangedPlan, err)
+	}
+	f.freeSlot(t)
+	runPosse(t, f.binary, f.repo, f.leadEnv, "list")
+	f.waitState(t, "t2", store.StateWorking)
+	f.fail(t, "t2")
+	f.exitWorker(t, "t2")
+	runPosse(t, f.binary, f.repo, f.leadEnv, "teardown", "t2", "--discard", "--user-approved", "User approved the queued admission test")
+	output := runPosse(t, f.binary, f.repo, f.leadEnv, "queue", "prerequisites", "t3", "--clear")
+	if !strings.Contains(output, "t3") {
+		t.Fatalf("clear unmet prerequisite: %s", output)
+	}
+	runPosse(t, f.binary, f.repo, f.leadEnv, "list")
+	f.waitState(t, "t3", store.StateWorking)
+	runPosseExpectingFailure(t, f.workerTabsFixture, f.repo, f.leadEnv, "task_not_queued", "queue", "profile", "t3", "--profile", "deep")
+	launched, err := f.task(t, "t3").AdmittedPlan()
+	if err != nil || launched.Launch.ProfileName != "fast" {
+		t.Fatalf("admission did not use revised frozen Profile: plan=%#v err=%v", launched, err)
 	}
 }
 

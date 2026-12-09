@@ -15,6 +15,62 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
+func TestQueueProfileRevisesOnlyQueuedLaunchPlan(t *testing.T) {
+	fixture := newStartFixture(t)
+	configText := "[defaults]\nmax_workers = 1\nmerge_mode = \"local\"\n\n[profiles.deep]\nkind = \"claude\"\n\n[profiles.fast]\nkind = \"claude\"\nmodel = \"fast-model\"\n\n[dispatch.default]\nuse = \"deep\"\n"
+	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte(configText), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(fixture.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.CreateTask(context.Background(), fixture.project.ID, store.Task{Seq: 1, Type: "change", Title: "Slot holder", ShortName: "slot-holder", State: store.StateSpawning}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	output := &bytes.Buffer{}
+	cli := fixture.service.CLI()
+	cli.Out, cli.ErrOut = output, output
+	if err := os.WriteFile(fixture.brief, []byte("---\ntype: change\ntitle: Queued task\ndone_when: checked\n---\nWait.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code := cli.Run([]string{"start", "--brief", fixture.brief, "--queue"}); code != 0 {
+		t.Fatalf("queue Task exit=%d output=%s", code, output.String())
+	}
+	output.Reset()
+	if code := cli.Run([]string{"queue", "profile", "t2", "--profile", "fast"}); code != 0 {
+		t.Fatalf("revise queued Profile exit=%d output=%s", code, output.String())
+	}
+	db, err = store.Open(fixture.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	task, err := db.Task(context.Background(), fixture.project.ID, "t2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := task.AdmittedPlan()
+	if err != nil || task.State != store.StateQueued || task.PlanRevision != 2 || plan.Launch.ProfileName != "fast" || plan.Launch.Profile.Model != "fast-model" {
+		t.Fatalf("revised queued plan = task:%#v plan:%#v err:%v", task, plan, err)
+	}
+	output.Reset()
+	if code := cli.Run([]string{"queue", "profile", "t2", "--profile", "missing"}); code == 0 || !strings.Contains(output.String(), "profile_unknown") {
+		t.Fatalf("unknown Profile exit=%d output=%s", code, output.String())
+	}
+	unchanged, err := db.Task(context.Background(), fixture.project.ID, "t2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unchangedPlan, err := unchanged.AdmittedPlan()
+	if err != nil || unchanged.PlanRevision != task.PlanRevision || unchangedPlan.Launch.ProfileName != "fast" {
+		t.Fatalf("failed revision changed plan = task:%#v plan:%#v err:%v", unchanged, unchangedPlan, err)
+	}
+}
+
 func TestStatusMakesNoNetworkCallPerQueuedTask(t *testing.T) {
 	fixture := newStartFixture(t)
 	gitTest(t, fixture.repo, "remote", "add", "origin", "https://github.com/acme/shop.git")

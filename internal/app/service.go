@@ -166,6 +166,7 @@ func (s *Service) commands() *axi.Command {
 		{Name: "list", Usage: "$ list [--all] [--full]", Summary: "List Tasks in this Project or every Project.", Handler: s.ls},
 		{Name: "queue", Summary: "Manage queued Tasks.", Subcommands: []*axi.Command{
 			{Name: "move", Usage: "$ queue move <task>", Summary: "Move a queued Task to the front without changing Worker capacity.", Handler: s.moveQueuedTask},
+			{Name: "profile", Usage: "$ queue profile <task> --profile <name>", Summary: "Revise the frozen Profile of a queued Task without changing its admitted policy or other inputs.", Handler: s.reviseQueuedProfile},
 			{Name: "prerequisites", Usage: "$ queue prerequisites <task> [--after <task:milestone>]... | --clear", Summary: "Revise the complete prerequisite set of a queued Task without changing its admitted identity or frozen inputs.", Handler: s.reviseQueuedPrerequisites},
 		}},
 		{Name: "heavy", Usage: "$ heavy --status | heavy [--class cpu|reviewer] -- <command>", Summary: "Run a command after acquiring a machine-wide slot, or list current holders.", Handler: s.heavyCommand},

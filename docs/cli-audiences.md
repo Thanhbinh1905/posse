@@ -25,6 +25,7 @@ The User-facing CLI is limited to commands the User invokes directly. The Lead a
 | `posse list` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
 | `posse queue` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
 | `posse queue move` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
+| `posse queue profile` | agent-only | A Lead explicitly revises a queued Task's frozen Profile. |
 | `posse queue prerequisites` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
 | `posse heavy` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
 | `posse show` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
