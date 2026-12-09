@@ -544,15 +544,15 @@ func TestWorkerConfinementAllowsSignalCLIArtifacts(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(otherTask, "report.md"), []byte("other task"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			protected := filepath.Join(f.userHome, ".codex", "auth.json")
+			protected := filepath.Join(f.userHome, ".pi", "agent", "auth.json")
 			if err := os.MkdirAll(filepath.Dir(protected), 0o700); err != nil {
 				t.Fatal(err)
 			}
 			if err := os.WriteFile(protected, []byte("secret"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			env := f.environment(t, "codex")
-			policy, err := json.Marshal(shimPolicy(t, env, "codex"))
+			env := f.environment(t, "pi")
+			policy, err := json.Marshal(shimPolicy(t, env, "pi"))
 			if err != nil {
 				t.Fatal(err)
 			}
