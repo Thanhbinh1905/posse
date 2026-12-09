@@ -331,6 +331,39 @@ func TestPRWatchDequeuesRedMergeQueueHead(t *testing.T) {
 	}
 }
 
+func TestPRWatchSkipsTaskRefRemovedByApprovedDiscard(t *testing.T) {
+	fixture := newPRMergeFixture(t, "pr", store.StateDone)
+	ctx := context.Background()
+	if err := fixture.db.UpdateTaskMerge(ctx, fixture.task.ID, "https://github.com/acme/shop/pull/17", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.db.ExecContext(ctx, `UPDATE tasks SET gated_sha='' WHERE id=?`, fixture.task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.db.RecordApprovalWithBranch(ctx, fixture.task.ID, "discard", "User approved discard", fixture.headSHA); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.db.StartIntent(ctx, fixture.project.ID, fixture.task.ID, "teardown", "in_progress:branch.remove", `{"discard":true}`, os.Getpid()); err != nil {
+		t.Fatal(err)
+	}
+	gitTest(t, fixture.repo, "update-ref", "-d", "refs/heads/"+fixture.task.Branch)
+
+	cfg, err := config.Load(fixture.home, fixture.project.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.service.pollProjectPullRequests(ctx, fixture.db, fixture.project, cfg, true); err != nil {
+		t.Fatalf("PR Watch failed during approved ref removal: %v", err)
+	}
+	notices, err := fixture.db.Notices(ctx, fixture.project.ID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if countNoticeKind(notices, "pr_watch_failing") != 0 {
+		t.Fatalf("PR Watch emitted a failure for the intentionally removed ref: %+v", notices)
+	}
+}
+
 func TestPRWatchMakesGreenhouseVerdictedDoneTaskMergeReadyInOnePoll(t *testing.T) {
 	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
 	freezeCILoopWithReview(t, fixture, 0, 0, "full-pipeline")
