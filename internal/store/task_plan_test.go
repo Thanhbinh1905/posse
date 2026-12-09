@@ -812,7 +812,7 @@ func TestDependencyPlanRevisionRequiresQueuedTaskAndValidPrerequisites(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	if claimed && (updated.State != StateSpawning || updated.PlanRevision != revision.Revision) {
+	if claimed && (updated.State != StateSpawning || updated.PlanRevision != revision.Revision || updated.Profile != dependentPlan.Launch.ProfileName) {
 		t.Fatalf("launch winner has inconsistent plan state: %+v", updated)
 	}
 	if !claimed && (updated.State != StateQueued || updated.PlanRevision != revisedAgain.Revision || updated.Profile != "fast") {
