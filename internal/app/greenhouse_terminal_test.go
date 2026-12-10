@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/greenhouse"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
@@ -281,6 +282,10 @@ func TestGreenhousePartialReviewCLIEmitsActionableExactHeadNotice(t *testing.T) 
 	if code != 0 || !strings.Contains(output, "verdict: partial") {
 		t.Fatalf("partial Greenhouse review CLI = %d %s %s", code, output, stderr)
 	}
+	verdicts, err := f.db.VerdictsFor(context.Background(), f.task.ID)
+	if err != nil || len(verdicts) != 1 || verdicts[0].Outcome != "inconclusive" || verdicts[0].Mode != "gate" || verdicts[0].Blocking != 0 {
+		t.Fatalf("persisted partial Greenhouse Verdict = %+v, %v", verdicts, err)
+	}
 	notices, err := f.db.Notices(context.Background(), f.project.ID, false)
 	if err != nil || len(notices) != 1 || notices[0].Kind != "greenhouse_partial_review" {
 		t.Fatalf("partial review Notice = %+v, %v", notices, err)
@@ -304,6 +309,22 @@ func TestGreenhousePartialReviewCLIEmitsActionableExactHeadNotice(t *testing.T) 
 	}
 	if code, output, stderr := f.run("watch", "--timeout", "1"); code != 0 || !strings.Contains(output, head) || !strings.Contains(output, "large.sql") {
 		t.Fatalf("Lead CLI Notice view = %d %s %s", code, output, stderr)
+	}
+	cfg, err := config.Load(f.home, f.project.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.service.reconcileGreenhouseRepositoryPrepublication(context.Background(), f.db, f.home, f.project, cfg); err != nil {
+		t.Fatal(err)
+	}
+	messages, err := f.db.UndeliveredTaskMessages(context.Background(), f.task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, message := range messages {
+		if strings.Contains(message.Body, "Publish this exact head") {
+			t.Fatalf("partial Verdict queued publication: %+v", messages)
+		}
 	}
 }
 
