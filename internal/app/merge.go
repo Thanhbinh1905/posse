@@ -1593,13 +1593,13 @@ func taskSandboxReleaseComplete(ctx context.Context, db *store.DB, projectID int
 		if sandbox.ProjectID != projectID {
 			return false, nil
 		}
+		if sandbox.State == "held" && sandbox.TaskID != task.ID {
+			return true, nil
+		}
 		if sandbox.ReleasedAt == 0 {
 			return false, nil
 		}
-		if sandbox.State == "idle" && sandbox.TaskID == 0 {
-			return true, nil
-		}
-		return sandbox.State == "held" && sandbox.TaskID != task.ID && sandbox.AcquiredAt > sandbox.ReleasedAt, nil
+		return sandbox.State == "idle" && sandbox.TaskID == 0, nil
 	}
 	return false, nil
 }

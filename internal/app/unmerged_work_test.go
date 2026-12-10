@@ -96,7 +96,7 @@ func TestUnmergedWorkIgnoresReclaimedSandboxCheckout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fixture.db.ExecContext(ctx, `UPDATE mounts SET state='held',task_id=?,acquired_at=released_at+1 WHERE id=?`, otherID, sandbox.ID); err != nil {
+	if _, err := fixture.db.ExecContext(ctx, `UPDATE mounts SET state='held',task_id=?,acquired_at=acquired_at+1,released_at=0 WHERE id=?`, otherID, sandbox.ID); err != nil {
 		t.Fatalf("assign Sandbox to next Task: %v", err)
 	}
 	removeFixtureTaskPane(fixture)
