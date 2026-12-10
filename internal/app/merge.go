@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -1594,6 +1595,9 @@ func taskSandboxReleaseComplete(ctx context.Context, db *store.DB, projectID int
 			return false, nil
 		}
 		if sandbox.State == "held" && sandbox.TaskID != task.ID {
+			return task.SandboxID == 0, nil
+		}
+		if sandbox.State == "releasing" && sandbox.TaskID == task.ID {
 			return true, nil
 		}
 		if sandbox.ReleasedAt == 0 {
@@ -1620,6 +1624,13 @@ func releasedTaskWork(ctx context.Context, db *store.DB, project store.Project, 
 	branchTip, err := gitOutput(ctx, project.Root, "rev-parse", "--verify", "--quiet", branchRef+"^{commit}")
 	if err != nil {
 		if gitRefMissing(err) {
+			noChange, signalErr := taskHasNoChangeDoneSignal(ctx, db, task.ID)
+			if signalErr != nil {
+				return "", signalErr
+			}
+			if noChange {
+				return "", nil
+			}
 			return "Task branch is missing", nil
 		}
 		return "", err
@@ -1655,6 +1666,23 @@ func releasedTaskWork(ctx context.Context, db *store.DB, project store.Project, 
 		return fmt.Sprintf("branch has %s commits ahead of %s", count, task.BaseRef), nil
 	}
 	return "", nil
+}
+
+func taskHasNoChangeDoneSignal(ctx context.Context, db *store.DB, taskID int64) (bool, error) {
+	signals, err := db.TaskSignals(ctx, taskID, 1)
+	if err != nil {
+		return false, err
+	}
+	if len(signals) == 0 || signals[0].Verb != "done" {
+		return false, nil
+	}
+	var data struct {
+		NoChange bool `json:"no_change"`
+	}
+	if err := json.Unmarshal([]byte(signals[0].DataJSON), &data); err != nil {
+		return false, err
+	}
+	return data.NoChange, nil
 }
 
 func taskSandboxHeldBy(ctx context.Context, db *store.DB, task store.Task) (bool, error) {
