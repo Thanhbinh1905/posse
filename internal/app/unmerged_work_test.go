@@ -31,6 +31,10 @@ func TestTeardownAllowsLocalBranchAlreadyContainedInTargetE2E(t *testing.T) {
 	if err != nil || updated.State != store.StateTornDown {
 		t.Fatalf("Task after plain teardown = %#v, %v", updated, err)
 	}
+	removed, err := fixture.db.ReclaimerItemApplied(context.Background(), fixture.project.ID, fixture.task.ID, "teardown-task-branch-removed")
+	if err != nil || !removed {
+		t.Fatalf("safe branch removal marker = %t, %v", removed, err)
+	}
 }
 
 func TestTeardownAllowsLocalBranchAlreadyContainedInRemoteTargetE2E(t *testing.T) {
@@ -103,25 +107,8 @@ func TestUnmergedWorkIgnoresReclaimedSandboxCheckout(t *testing.T) {
 	gitTest(t, staging, "commit", "-m", "staging work")
 	gitTest(t, fixture.repo, "worktree", "remove", staging)
 	gitTest(t, fixture.worktree, "checkout", "staging")
-	if err := fixture.db.StartIntent(ctx, fixture.project.ID, fixture.task.ID, "teardown", "started", `{"discard":false,"keep_branch":false}`, deadIntentProcessID); err != nil {
-		t.Fatal(err)
-	}
-	intent, err := fixture.db.IntentByTask(ctx, fixture.task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.db.UpdateIntentStep(ctx, intent.ID, deadIntentProcessID, "done:sandbox.release"); err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.db.UpdateIntentStep(ctx, intent.ID, deadIntentProcessID, "in_progress:branch.remove"); err != nil {
-		t.Fatal(err)
-	}
-	gitTest(t, fixture.repo, "branch", "-D", "posse/t1")
-	if err := fixture.db.UpdateIntentStep(ctx, intent.ID, deadIntentProcessID, "done:branch.remove"); err != nil {
-		t.Fatal(err)
-	}
-	fixture.task, err = fixture.db.TaskByID(ctx, fixture.project.ID, fixture.task.ID)
-	if err != nil {
+	gitTest(t, fixture.repo, "branch", "-D", fixture.task.Branch)
+	if err := fixture.db.RecordReclaimerItemApplied(ctx, fixture.project.ID, fixture.task.ID, "teardown-task-branch-removed"); err != nil {
 		t.Fatal(err)
 	}
 	released, err := taskSandboxReleaseComplete(ctx, fixture.db, fixture.project.ID, fixture.task)
@@ -132,18 +119,102 @@ func TestUnmergedWorkIgnoresReclaimedSandboxCheckout(t *testing.T) {
 	if err != nil || work == "" {
 		t.Fatalf("fixture did not reproduce unrelated checkout work: work=%q err=%v", work, err)
 	}
+	otherID, err := fixture.db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 2, Type: "change", Title: "Pool reuse", State: store.StateSpawning, MergeMode: "local", Branch: "posse/t2", BaseRef: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := store.Task{ID: otherID, ProjectID: fixture.project.ID, Seq: 2, Type: "change", MergeMode: "local", Branch: "posse/t2", BaseRef: "main"}
+	otherSandbox, err := acquireSandbox(ctx, fixture.db, fixture.project, other, fixture.home, "warm", nil)
+	if err != nil || otherSandbox.Path != fixture.worktree {
+		t.Fatalf("Pool reassignment = %#v, %v; want %s", otherSandbox, err, fixture.worktree)
+	}
+	if err := os.WriteFile(filepath.Join(fixture.worktree, "task2.txt"), []byte("Task 2 work\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitTest(t, fixture.worktree, "add", "task2.txt")
+	gitTest(t, fixture.worktree, "commit", "-m", "Task 2 work")
+	otherHead := strings.TrimSpace(gitTest(t, fixture.repo, "rev-parse", "refs/heads/posse/t2"))
 	removeFixtureTaskPane(fixture)
 	code, output, stderr := fixture.run("teardown", "t1")
 	updated, readErr := fixture.db.TaskByID(ctx, fixture.project.ID, fixture.task.ID)
-	if code != 0 || readErr != nil || updated.State != store.StateTornDown {
-		sandboxes, _ := fixture.db.Sandboxes(ctx, fixture.project.ID)
-		t.Fatalf("no-change CLI teardown after Sandbox reclaim = %d %s %s, Task=%s sandbox_id=%d path=%s, Sandbox=%#v, read error=%v", code, output, stderr, updated.State, updated.SandboxID, updated.WorktreePath, sandboxes, readErr)
+	otherUpdated, otherErr := fixture.db.TaskByID(ctx, fixture.project.ID, otherID)
+	poolOwner, poolErr := fixture.db.SandboxByTask(ctx, otherID)
+	if code != 0 || readErr != nil || updated.State != store.StateTornDown || otherErr != nil || otherUpdated.Branch != "posse/t2" || otherUpdated.WorktreePath != fixture.worktree || poolErr != nil || poolOwner.State != "held" || poolOwner.Path != fixture.worktree {
+		t.Fatalf("teardown after Pool reassignment = %d %s %s; Task1=%s/%v Task2=%#v/%v Sandbox=%#v/%v", code, output, stderr, updated.State, readErr, otherUpdated, otherErr, poolOwner, poolErr)
+	}
+	if got := strings.TrimSpace(gitTest(t, fixture.repo, "rev-parse", "refs/heads/posse/t2")); got != otherHead {
+		t.Fatalf("Pool reassignment changed Task2 branch from %s to %s", otherHead, got)
+	}
+	if got := strings.TrimSpace(gitTest(t, fixture.repo, "show", "refs/heads/posse/t2:task2.txt")); got != "Task 2 work" {
+		t.Fatalf("Task2 branch data changed to %q", got)
 	}
 }
 
-func TestTeardownCLIRefusesMissingTaskBranchWithoutNoChangeSignal(t *testing.T) {
+func TestTeardownCLIResumesInterruptedSandboxRelease(t *testing.T) {
 	ctx := context.Background()
-	fixture := newPRMergeFixture(t, "local", store.StateDone)
+	fixture := newPRMergeFixture(t, "local", store.StateWorking)
+	defer fixture.db.Close()
+	attachPRFixtureSandbox(t, fixture)
+	sandbox, err := fixture.db.SandboxByTask(ctx, fixture.task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.db.UpdateTaskSandboxPath(ctx, fixture.task.ID, sandbox.ID, sandbox.Path); err != nil {
+		t.Fatal(err)
+	}
+	fixture.task, err = fixture.db.TaskByID(ctx, fixture.project.ID, fixture.task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitTest(t, fixture.worktree, "reset", "--hard", "main")
+	gitTest(t, fixture.repo, "update-ref", "refs/heads/posse/t1", "refs/heads/main")
+	previousPaneID, hadPaneID := os.LookupEnv("HERDR_PANE_ID")
+	t.Setenv("HERDR_PANE_ID", fixture.task.PaneID)
+	if code, output, stderr := fixture.run("signal", "done", "No change needed", "--no-change"); code != 0 {
+		t.Fatalf("record no-change done Signal: %d %s %s", code, output, stderr)
+	}
+	if hadPaneID {
+		t.Setenv("HERDR_PANE_ID", previousPaneID)
+	} else if err := os.Unsetenv("HERDR_PANE_ID"); err != nil {
+		t.Fatal(err)
+	}
+	fixture.task, err = fixture.db.TaskByID(ctx, fixture.project.ID, fixture.task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := resetWorktree(ctx, sandbox.Path, projectRepoTarget(fixture.project), "warm", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.db.BeginSandboxRelease(ctx, sandbox.ID, fixture.task.ID); err != nil {
+		t.Fatal(err)
+	}
+	fixture.task, err = fixture.db.TaskByID(ctx, fixture.project.ID, fixture.task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending, err := taskSandboxReleasePending(ctx, fixture.db, fixture.project.ID, fixture.task)
+	if err != nil || !pending {
+		t.Fatalf("Task in interrupted release state = pending %t, err %v", pending, err)
+	}
+	completed, err := taskSandboxReleaseComplete(ctx, fixture.db, fixture.project.ID, fixture.task)
+	if err != nil || completed {
+		t.Fatalf("pending release reported completed = %t, err %v", completed, err)
+	}
+	removeFixtureTaskPane(fixture)
+	code, output, stderr := fixture.run("teardown", "t1")
+	updated, err := fixture.db.TaskByID(ctx, fixture.project.ID, fixture.task.ID)
+	if code != 0 || err != nil || updated.State != store.StateTornDown {
+		t.Fatalf("teardown did not resume releasing Sandbox: code=%d output=%s stderr=%s Task=%#v err=%v", code, output, stderr, updated, err)
+	}
+	released, err := fixture.db.Sandboxes(ctx, fixture.project.ID)
+	if err != nil || len(released) != 1 || released[0].State != "idle" || released[0].TaskID != 0 {
+		t.Fatalf("Sandbox after interrupted release = %#v, %v", released, err)
+	}
+}
+
+func TestTeardownCLIRefusesMissingTaskBranchWithoutRemovalEvidence(t *testing.T) {
+	ctx := context.Background()
+	fixture := newPRMergeFixture(t, "local", store.StateWorking)
 	defer fixture.db.Close()
 	attachPRFixtureSandbox(t, fixture)
 	var err error
@@ -162,23 +233,50 @@ func TestTeardownCLIRefusesMissingTaskBranchWithoutNoChangeSignal(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := releaseSandbox(ctx, fixture.db, fixture.project, fixture.task, "warm", false); err != nil {
+	gitTest(t, fixture.worktree, "reset", "--hard", "main")
+	gitTest(t, fixture.repo, "update-ref", "refs/heads/posse/t1", "refs/heads/main")
+	previousPaneID, hadPaneID := os.LookupEnv("HERDR_PANE_ID")
+	t.Setenv("HERDR_PANE_ID", fixture.task.PaneID)
+	if code, output, stderr := fixture.run("signal", "done", "No change needed", "--no-change"); code != 0 {
+		t.Fatalf("record no-change done Signal: %d %s %s", code, output, stderr)
+	}
+	if hadPaneID {
+		t.Setenv("HERDR_PANE_ID", previousPaneID)
+	} else if err := os.Unsetenv("HERDR_PANE_ID"); err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.db.StartIntent(ctx, fixture.project.ID, fixture.task.ID, "teardown", "in_progress:sandbox.release", `{"discard":false,"keep_branch":false}`, deadIntentProcessID); err != nil {
-		t.Fatal(err)
-	}
-	intent, err := fixture.db.IntentByTask(ctx, fixture.task.ID)
+	fixture.task, err = fixture.db.TaskByID(ctx, fixture.project.ID, fixture.task.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.db.UpdateIntentStep(ctx, intent.ID, deadIntentProcessID, "done:sandbox.release"); err != nil {
+	if err := resetWorktree(ctx, sandbox.Path, projectRepoTarget(fixture.project), "warm", false); err != nil {
 		t.Fatal(err)
+	}
+	if err := fixture.db.BeginSandboxRelease(ctx, sandbox.ID, fixture.task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.db.FinishSandboxRelease(ctx, sandbox.ID, fixture.task.ID); err != nil {
+		t.Fatal(err)
+	}
+	fixture.task, err = fixture.db.TaskByID(ctx, fixture.project.ID, fixture.task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	completed, err := taskSandboxReleaseComplete(ctx, fixture.db, fixture.project.ID, fixture.task)
+	if err != nil || !completed {
+		t.Fatalf("Task release state = completed %t, err %v", completed, err)
 	}
 	gitTest(t, fixture.repo, "branch", "-D", fixture.task.Branch)
 	code, output, stderr := fixture.run("teardown", "t1")
 	if code == 0 || !strings.Contains(output+stderr, "Task branch is missing") {
-		t.Fatalf("teardown accepted unexplained missing Task branch: code=%d output=%s stderr=%s", code, output, stderr)
+		t.Fatalf("teardown accepted missing Task branch based only on no-change Signal: code=%d output=%s stderr=%s", code, output, stderr)
+	}
+	if err := fixture.db.RecordReclaimerItemApplied(ctx, fixture.project.ID, fixture.task.ID, "teardown-task-branch-removed"); err != nil {
+		t.Fatal(err)
+	}
+	work, err := releasedTaskWork(ctx, fixture.db, fixture.project, fixture.task)
+	if err != nil || work != "" {
+		t.Fatalf("durable safe-removal marker did not authorize missing ref: work=%q err=%v", work, err)
 	}
 }
 

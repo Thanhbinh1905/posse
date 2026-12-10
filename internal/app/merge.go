@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -849,9 +848,14 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 				released, err = taskSandboxReleaseComplete(ctx, db, project.ID, task)
 				if err == nil && released {
 					work, err = releasedTaskWork(ctx, db, project, task)
-				}
-				if err == nil && !released {
-					work = "Task Sandbox ownership is ambiguous"
+				} else if err == nil {
+					var pending bool
+					pending, err = taskSandboxReleasePending(ctx, db, project.ID, task)
+					if err == nil && pending {
+						work, err = releasedTaskWork(ctx, db, project, task)
+					} else if err == nil {
+						work = "Task Sandbox ownership is ambiguous"
+					}
 				}
 			}
 			if err != nil {
@@ -1385,6 +1389,9 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 					if _, err := gitOutput(ctx, project.Root, "update-ref", "-d", ref, sha); err != nil {
 						return err
 					}
+					if err := db.RecordReclaimerItemApplied(ctx, project.ID, task.ID, "teardown-task-branch-removed"); err != nil {
+						return err
+					}
 					result.BranchRemoved = true
 				}
 				return nil
@@ -1447,6 +1454,9 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 					}
 					if merged {
 						if _, err := gitOutput(ctx, project.Root, "update-ref", "-d", ref, sha); err != nil {
+							return err
+						}
+						if err := db.RecordReclaimerItemApplied(ctx, project.ID, task.ID, "teardown-task-branch-removed"); err != nil {
 							return err
 						}
 						result.BranchRemoved = true
@@ -1597,13 +1607,26 @@ func taskSandboxReleaseComplete(ctx context.Context, db *store.DB, projectID int
 		if sandbox.State == "held" && sandbox.TaskID != task.ID {
 			return task.SandboxID == 0, nil
 		}
-		if sandbox.State == "releasing" && sandbox.TaskID == task.ID {
-			return true, nil
-		}
 		if sandbox.ReleasedAt == 0 {
 			return false, nil
 		}
 		return sandbox.State == "idle" && sandbox.TaskID == 0, nil
+	}
+	return false, nil
+}
+
+func taskSandboxReleasePending(ctx context.Context, db *store.DB, projectID int64, task store.Task) (bool, error) {
+	if task.SandboxID == 0 {
+		return false, nil
+	}
+	sandboxes, err := db.Sandboxes(ctx, projectID)
+	if err != nil {
+		return false, err
+	}
+	for _, sandbox := range sandboxes {
+		if sandbox.ID == task.SandboxID {
+			return sandbox.ProjectID == projectID && sandbox.State == "releasing" && sandbox.TaskID == task.ID, nil
+		}
 	}
 	return false, nil
 }
@@ -1624,11 +1647,11 @@ func releasedTaskWork(ctx context.Context, db *store.DB, project store.Project, 
 	branchTip, err := gitOutput(ctx, project.Root, "rev-parse", "--verify", "--quiet", branchRef+"^{commit}")
 	if err != nil {
 		if gitRefMissing(err) {
-			noChange, signalErr := taskHasNoChangeDoneSignal(ctx, db, task.ID)
-			if signalErr != nil {
-				return "", signalErr
+			removed, err := db.ReclaimerItemApplied(ctx, task.ProjectID, task.ID, "teardown-task-branch-removed")
+			if err != nil {
+				return "", err
 			}
-			if noChange {
+			if removed {
 				return "", nil
 			}
 			return "Task branch is missing", nil
@@ -1666,23 +1689,6 @@ func releasedTaskWork(ctx context.Context, db *store.DB, project store.Project, 
 		return fmt.Sprintf("branch has %s commits ahead of %s", count, task.BaseRef), nil
 	}
 	return "", nil
-}
-
-func taskHasNoChangeDoneSignal(ctx context.Context, db *store.DB, taskID int64) (bool, error) {
-	signals, err := db.TaskSignals(ctx, taskID, 1)
-	if err != nil {
-		return false, err
-	}
-	if len(signals) == 0 || signals[0].Verb != "done" {
-		return false, nil
-	}
-	var data struct {
-		NoChange bool `json:"no_change"`
-	}
-	if err := json.Unmarshal([]byte(signals[0].DataJSON), &data); err != nil {
-		return false, err
-	}
-	return data.NoChange, nil
 }
 
 func taskSandboxHeldBy(ctx context.Context, db *store.DB, task store.Task) (bool, error) {
