@@ -1790,7 +1790,7 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 	if admittedPlan != nil && admittedPlan.Execution.Mode == "in-place" {
 		return axi.Failure("in_place_removed", "in-place execution was removed; legacy Tasks are readable and can be torn down", false)
 	}
-	greenhouseFullPipeline := greenhouseSelected && fullPipelineSelected(task, "")
+	greenhouseFullPipeline := task.Type == "change" && greenhouseSelected && fullPipelineSelected(task, "")
 	greenhouseDelivery := task.Type == "change" && task.MergeMode == "greenhouse" && !project.IsWorkspace()
 	if parsed.Flags["greenhouse-run"] != "" && (verb != "done" || !greenhouseDelivery) {
 		return axi.Failure("signal_invalid", "--greenhouse-run is only valid on a Greenhouse delivery done Signal", false)
