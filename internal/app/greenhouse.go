@@ -505,7 +505,7 @@ func (s *Service) greenhouseReview(ctx *axi.Context, args []string) error {
 			if err := recordRequest("verdict", result.Grant, time.Now().UnixMilli()); err != nil {
 				return err
 			}
-			if len(result.Result.Uncovered) > 0 {
+			if len(result.Result.Uncovered) > 0 || result.Result.Verdict != "findings" && (result.Result.Verdict == "partial" || result.Result.Status == "partial-review") {
 				if _, err := createGreenhousePartialReviewNotice(ctx.Context, db, project, task, member.name, result.Result.Head, *result.Result); err != nil {
 					return err
 				}
@@ -517,7 +517,7 @@ func (s *Service) greenhouseReview(ctx *axi.Context, args []string) error {
 				return err
 			}
 			outputVerdict := result.Result.Verdict
-			if len(result.Result.Uncovered) > 0 && outputVerdict == "clean" {
+			if outputVerdict != "findings" && (result.Result.Status == "partial-review" || len(result.Result.Uncovered) > 0 && outputVerdict == "clean") {
 				outputVerdict = "partial"
 			}
 			output = append(output, axi.Field{Key: "head", Value: result.Result.Head}, axi.Field{Key: "verdict", Value: outputVerdict},
@@ -1212,7 +1212,7 @@ func recordGreenhouseVerdict(ctx context.Context, db *store.DB, task store.Task,
 			Excerpt: finding.Explanation, Guidance: finding.Action, Rule: finding.Rule, Head: finding.Head,
 		})
 	}
-	if hr.Verdict == "partial" || (len(hr.Uncovered) > 0 && hr.Verdict != "findings") {
+	if hr.Verdict != "findings" && (hr.Verdict == "partial" || hr.Status == "partial-review" || len(hr.Uncovered) > 0) {
 		verdict.Outcome = "inconclusive"
 	}
 	if hr.Verdict == "findings" {

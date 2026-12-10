@@ -56,7 +56,14 @@ func greenhousePartialReviewApplies(ctx context.Context, db *store.DB, task stor
 	return false, nil
 }
 
+func greenhousePartialCoverageMissingReason() string {
+	return "Greenhouse returned a partial review but supplied no uncovered-path details. Publication remains blocked. Retry the review to obtain coverage details."
+}
+
 func createGreenhousePartialReviewNotice(ctx context.Context, db *store.DB, project store.Project, task store.Task, repository, head string, result greenhouse.HostResult) (bool, error) {
+	if len(result.Uncovered) == 0 {
+		return db.CreateGreenhouseFailureNoticeOnce(ctx, project.ID, task.ID, repository, head, greenhousePartialCoverageMissingReason())
+	}
 	summary := greenhousePartialDecisionQuestion(repository, head, result)
 	return db.CreateGreenhousePartialNoticeOnce(ctx, project.ID, task.ID, repository, head, summary, result)
 }

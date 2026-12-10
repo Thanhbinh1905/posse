@@ -328,6 +328,94 @@ func TestGreenhousePartialReviewCLIEmitsActionableExactHeadNotice(t *testing.T) 
 	}
 }
 
+func TestGreenhousePartialReviewWithoutCoverageReportsMissingDetails(t *testing.T) {
+	f := newPRMergeFixture(t, "local", store.StateWorking)
+	freezeCILoopWithReview(t, f, 0, 0, "full-pipeline")
+	plan, err := f.task.AdmittedPlan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan.ReviewProvider = store.GreenhouseReviewProvider
+	plan.ValidationLoops.ReviewParallel = "greenhouse"
+	encoded, err := plan.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.ExecContext(context.Background(), `UPDATE tasks SET plan_json=? WHERE id=?`, encoded, f.task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.SetProjectLead(context.Background(), f.project.ID, "fixture", "lead-pane", "lead"); err != nil {
+		t.Fatal(err)
+	}
+	f.task, err = f.db.TaskByID(context.Background(), f.project.ID, f.task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := strings.TrimSpace(gitTest(t, f.task.WorktreePath, "rev-parse", "HEAD"))
+	if _, err := f.db.AddSignal(context.Background(), f.task.ID, "done", "Review requested", map[string]string{"greenhouse_pending_head": head}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Transition(context.Background(), f.task.ID, store.StateWorking, store.StateDone, "worker", "Review requested"); err != nil {
+		t.Fatal(err)
+	}
+	f.task, err = f.db.TaskByID(context.Background(), f.project.ID, f.task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.service.greenhouseRound = func(context.Context, greenhouse.Round) (greenhouse.RoundResult, error) {
+		return greenhouse.RoundResult{Outcome: greenhouse.Settled, Grant: "shop/t1/shop/r1", Result: &greenhouse.HostResult{
+			Head: head, Target: head, Status: "partial-review", Verdict: "partial", Current: true,
+		}}, nil
+	}
+	binDir := t.TempDir()
+	if err := os.Symlink("/usr/bin/true", filepath.Join(binDir, "greenhouse")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if code, output, stderr := f.run("_greenhouse", "review", "t1"); code != 0 || !strings.Contains(output, "verdict: partial") {
+		t.Fatalf("partial review with omitted coverage = %d %s %s", code, output, stderr)
+	}
+	verdicts, err := f.db.VerdictsFor(context.Background(), f.task.ID)
+	if err != nil || len(verdicts) != 1 || verdicts[0].Outcome != "inconclusive" || verdicts[0].Mode != "gate" {
+		t.Fatalf("partial Verdict without coverage = %+v, %v", verdicts, err)
+	}
+	notices, err := f.db.Notices(context.Background(), f.project.ID, false)
+	if err != nil || len(notices) != 1 || notices[0].Kind != "greenhouse_review_failed" {
+		t.Fatalf("partial review without coverage Notice = %+v, %v", notices, err)
+	}
+	for _, want := range []string{f.project.Name, head, "partial review", "no uncovered-path details", "Publication remains blocked"} {
+		if !strings.Contains(notices[0].Summary, want) {
+			t.Errorf("Notice summary %q does not contain %q", notices[0].Summary, want)
+		}
+	}
+	if err := f.service.raiseNoticeDecisions(context.Background(), f.db, f.project); err != nil {
+		t.Fatal(err)
+	}
+	decisions, err := f.db.Decisions(context.Background(), f.project.ID, true)
+	if err != nil || len(decisions) != 0 {
+		t.Fatalf("missing coverage created an acceptance Decision: %+v, %v", decisions, err)
+	}
+	if code, output, stderr := f.run("watch", "--timeout", "1"); code != 0 || !strings.Contains(output, "no uncovered-path details") || !strings.Contains(output, head) {
+		t.Fatalf("Lead CLI missing-coverage Notice = %d %s %s", code, output, stderr)
+	}
+	cfg, err := config.Load(f.home, f.project.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.service.reconcileGreenhouseRepositoryPrepublication(context.Background(), f.db, f.home, f.project, cfg); err != nil {
+		t.Fatal(err)
+	}
+	messages, err := f.db.UndeliveredTaskMessages(context.Background(), f.task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, message := range messages {
+		if strings.Contains(message.Body, "Publish this exact head") {
+			t.Fatalf("partial review without coverage queued publication: %+v", messages)
+		}
+	}
+}
+
 func TestGateModeGreenhouseUsageIsPersisted(t *testing.T) {
 	binDir := filepath.Join(t.TempDir(), "bin")
 	if err := os.MkdirAll(binDir, 0o700); err != nil {
