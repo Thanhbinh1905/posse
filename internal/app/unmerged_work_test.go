@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
@@ -59,16 +58,26 @@ func TestUnmergedWorkIgnoresReclaimedSandboxCheckout(t *testing.T) {
 	fixture := newPRMergeFixture(t, "local", store.StateDone)
 	defer fixture.db.Close()
 	attachPRFixtureSandbox(t, fixture)
-	if _, err := releaseSandbox(ctx, fixture.db, fixture.project, fixture.task, "warm", false); err != nil {
-		t.Fatalf("release Task Sandbox: %v", err)
+	var err error
+	fixture.task, err = fixture.db.TaskByID(ctx, fixture.project.ID, fixture.task.ID)
+	if err != nil {
+		t.Fatal(err)
 	}
 	sandbox, err := fixture.db.SandboxByTask(ctx, fixture.task.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fixture.db.ExecContext(ctx, `UPDATE mounts SET state='idle',task_id=NULL WHERE id=?`, sandbox.ID); err != nil {
-		t.Fatalf("return Sandbox to Pool: %v", err)
+	if err := fixture.db.UpdateTaskSandboxPath(ctx, fixture.task.ID, sandbox.ID, sandbox.Path); err != nil {
+		t.Fatal(err)
 	}
+	fixture.task, err = fixture.db.TaskByID(ctx, fixture.project.ID, fixture.task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := releaseSandbox(ctx, fixture.db, fixture.project, fixture.task, "warm", false); err != nil {
+		t.Fatalf("release Task Sandbox: %v", err)
+	}
+	gitTest(t, fixture.repo, "update-ref", "refs/heads/posse/t1", "refs/heads/main")
 	gitTest(t, fixture.repo, "branch", "staging", "main")
 	staging := filepath.Join(fixture.root, "staging")
 	gitTest(t, fixture.repo, "worktree", "add", staging, "staging")
@@ -79,20 +88,71 @@ func TestUnmergedWorkIgnoresReclaimedSandboxCheckout(t *testing.T) {
 	gitTest(t, staging, "commit", "-m", "staging work")
 	gitTest(t, fixture.repo, "worktree", "remove", staging)
 	gitTest(t, fixture.worktree, "checkout", "staging")
-
 	work, err := fixture.service.unmergedWork(ctx, fixture.db, fixture.project, fixture.task)
 	if err != nil || work == "" {
 		t.Fatalf("fixture did not reproduce unrelated checkout work: work=%q err=%v", work, err)
 	}
-	removeFixtureTaskPane(fixture)
-	cfg, err := config.Load(fixture.home, fixture.project.Name)
+	otherID, err := fixture.db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 2, Type: "change", Title: "Pool reuse", State: store.StateSpawning, MergeMode: "local", Branch: "posse/t2", BaseRef: "main", WorktreePath: fixture.worktree})
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := fixture.service.teardownTask(ctx, fixture.db, fixture.project, cfg, fixture.task, false, "")
+	if _, err := fixture.db.ExecContext(ctx, `UPDATE mounts SET state='held',task_id=?,acquired_at=released_at+1 WHERE id=?`, otherID, sandbox.ID); err != nil {
+		t.Fatalf("assign Sandbox to next Task: %v", err)
+	}
+	removeFixtureTaskPane(fixture)
+	code, output, stderr := fixture.run("teardown", "t1")
 	updated, readErr := fixture.db.TaskByID(ctx, fixture.project.ID, fixture.task.ID)
-	if err != nil || readErr != nil || updated.State != store.StateTornDown || result.AlreadyTornDown {
-		t.Fatalf("no-change teardown after Sandbox reclaim = %#v, Task=%s, errors=%v/%v", result, updated.State, err, readErr)
+	if code != 0 || readErr != nil || updated.State != store.StateTornDown {
+		sandboxes, _ := fixture.db.Sandboxes(ctx, fixture.project.ID)
+		t.Fatalf("no-change CLI teardown after Sandbox reclaim = %d %s %s, Task=%s sandbox_id=%d, Sandbox=%#v, read error=%v", code, output, stderr, updated.State, updated.SandboxID, sandboxes, readErr)
+	}
+}
+
+func TestTeardownCLIRefusesAmbiguousSandboxOwnership(t *testing.T) {
+	fixture := newPRMergeFixture(t, "local", store.StateDone)
+	defer fixture.db.Close()
+	attachPRFixtureSandbox(t, fixture)
+	task, err := fixture.db.TaskByID(context.Background(), fixture.project.ID, fixture.task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture.task = task
+	sandbox, err := fixture.db.SandboxByTask(context.Background(), fixture.task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.db.UpdateTaskSandboxPath(context.Background(), fixture.task.ID, sandbox.ID, sandbox.Path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE mounts SET state='broken',task_id=NULL,released_at=acquired_at+1 WHERE id=?`, sandbox.ID); err != nil {
+		t.Fatal(err)
+	}
+	code, output, stderr := fixture.run("teardown", "t1")
+	if code == 0 || !strings.Contains(output+stderr, "Task Sandbox ownership is ambiguous") {
+		t.Fatalf("teardown accepted ambiguous Sandbox ownership: code=%d output=%s stderr=%s", code, output, stderr)
+	}
+}
+
+func TestTeardownCLIRefusesTaskCommitsAndDirtyWork(t *testing.T) {
+	for _, scenario := range []string{"commit", "dirty"} {
+		t.Run(scenario, func(t *testing.T) {
+			fixture := newPRMergeFixture(t, "local", store.StateDone)
+			defer fixture.db.Close()
+			attachPRFixtureSandbox(t, fixture)
+			if scenario == "commit" {
+				gitTest(t, fixture.worktree, "commit", "--allow-empty", "-m", "unmerged Task work")
+			} else if err := os.WriteFile(filepath.Join(fixture.worktree, "dirty.txt"), []byte("uncommitted Task work\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			code, output, stderr := fixture.run("teardown", "t1")
+			if code == 0 || !strings.Contains(output+stderr, "teardown_refused") {
+				t.Fatalf("teardown accepted %s Task work: code=%d output=%s stderr=%s", scenario, code, output, stderr)
+			}
+			task, err := fixture.db.TaskByID(context.Background(), fixture.project.ID, fixture.task.ID)
+			if err != nil || task.State != store.StateDone {
+				t.Fatalf("Task after refusal = %s, %v", task.State, err)
+			}
+		})
 	}
 }
 
