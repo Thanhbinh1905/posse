@@ -1707,7 +1707,7 @@ func removeTaskBranch(ctx context.Context, db *store.DB, project store.Project, 
 		if authorized && authorizedTip == tip {
 			return false, nil
 		}
-		return false, fmt.Errorf("Task branch disappeared without matching removal authorization: %s", ref)
+		return false, fmt.Errorf("task branch disappeared without matching removal authorization: %s", ref)
 	}
 	if currentTip != tip {
 		return false, store.ErrTaskBranchRemovalTipChanged
