@@ -13,6 +13,26 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
+func TestGreenhousePartialNoticeExposesExactHeadAndUncoveredPaths(t *testing.T) {
+	f := newPRMergeFixture(t, "local", store.StateDone)
+	defer f.db.Close()
+	ctx := context.Background()
+	head := strings.TrimSpace(gitTest(t, f.repo, "rev-parse", "refs/heads/"+f.task.Branch))
+	result := greenhouse.HostResult{Verdict: "partial", Uncovered: []greenhouse.UncoveredPath{{Path: "large.sql", Reason: "hunk windows exceed 65536 bytes"}}}
+	if _, err := createGreenhousePartialReviewNotice(ctx, f.db, f.project, f.task, f.project.Name, head, result); err != nil {
+		t.Fatal(err)
+	}
+	notices, err := f.db.Notices(ctx, f.project.ID, false)
+	if err != nil || len(notices) != 1 {
+		t.Fatalf("partial review Notice = %+v, %v", notices, err)
+	}
+	for _, want := range []string{f.project.Name, head, "large.sql", "hunk windows exceed 65536 bytes"} {
+		if !strings.Contains(notices[0].Summary, want) {
+			t.Errorf("Notice summary %q does not contain %q", notices[0].Summary, want)
+		}
+	}
+}
+
 func TestGreenhousePartialDecisionNamesUncoveredPathsAndGeneratedProvenance(t *testing.T) {
 	result := greenhouse.HostResult{
 		Uncovered: []greenhouse.UncoveredPath{

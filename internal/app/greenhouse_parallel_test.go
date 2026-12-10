@@ -682,6 +682,74 @@ func TestGreenhouseDispatchSkipsTaskRefRemovedByApprovedDiscard(t *testing.T) {
 	}
 }
 
+func TestGreenhouseFullPipelineZeroFindingPartialVerdictBlocksWithExactCoverageNotice(t *testing.T) {
+	f := newPRMergeFixture(t, "local", store.StateWorking)
+	freezeCILoopWithReview(t, f, 0, 0, "full-pipeline")
+	plan, err := f.task.AdmittedPlan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan.ReviewProvider = store.GreenhouseReviewProvider
+	encoded, err := plan.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.ExecContext(context.Background(), `UPDATE tasks SET plan_json=? WHERE id=?`, encoded, f.task.ID); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if _, err := f.db.AddSignal(ctx, f.task.ID, "done", "Review requested", map[string]string{"greenhouse_pending_head": f.headSHA}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Transition(ctx, f.task.ID, store.StateWorking, store.StateDone, "worker", "Review requested"); err != nil {
+		t.Fatal(err)
+	}
+	f.task, err = f.db.TaskByID(ctx, f.project.ID, f.task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	member := greenhouseMember{name: f.project.Name, root: f.task.WorktreePath, worktree: f.task.WorktreePath}
+	result := greenhouse.RoundResult{Grant: "shop/t1/shop/r1", Result: &greenhouse.HostResult{
+		Head: f.headSHA, Target: f.headSHA, Verdict: "partial",
+		Uncovered: []greenhouse.UncoveredPath{{Path: "large.sql", Reason: "hunk windows exceed 65536 bytes"}},
+	}}
+	recorded, verdict, err := recordGreenhouseVerdict(ctx, f.db, f.task, member, t.TempDir(), "P1", config.Config{}, result)
+	if err != nil || !recorded || verdict.Outcome != "inconclusive" || verdict.Blocking != 0 || len(verdict.Findings) != 0 {
+		t.Fatalf("record zero-finding partial Verdict: recorded=%t verdict=%+v err=%v", recorded, verdict, err)
+	}
+	if _, err := createGreenhousePartialReviewNotice(ctx, f.db, f.project, f.task, member.name, f.headSHA, *result.Result); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.service.raiseNoticeDecisions(ctx, f.db, f.project); err != nil {
+		t.Fatal(err)
+	}
+	decisions, err := f.db.Decisions(ctx, f.project.ID, true)
+	if err != nil || len(decisions) != 1 {
+		t.Fatalf("coverage Decisions = %+v, %v", decisions, err)
+	}
+	for _, want := range []string{member.name, f.headSHA, "large.sql", "hunk windows exceed 65536 bytes"} {
+		if !strings.Contains(decisions[0].Question, want) {
+			t.Errorf("coverage Decision %q does not contain %q", decisions[0].Question, want)
+		}
+	}
+	cfg, err := config.Load(f.home, f.project.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.service.reconcileGreenhouseRepositoryPrepublication(ctx, f.db, f.home, f.project, cfg); err != nil {
+		t.Fatal(err)
+	}
+	messages, err := f.db.UndeliveredTaskMessages(ctx, f.task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, message := range messages {
+		if strings.Contains(message.Body, "Publish this exact head") {
+			t.Fatalf("zero-finding partial Verdict queued publication: %+v", messages)
+		}
+	}
+}
+
 func TestGreenhouseCompleteGreenhouseReviewSupersedesPartialNotice(t *testing.T) {
 	f := newPRMergeFixture(t, "local", store.StateWorking)
 	freezeCILoopWithReview(t, f, 0, 0, "full-pipeline")

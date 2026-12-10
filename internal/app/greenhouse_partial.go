@@ -56,6 +56,11 @@ func greenhousePartialReviewApplies(ctx context.Context, db *store.DB, task stor
 	return false, nil
 }
 
+func createGreenhousePartialReviewNotice(ctx context.Context, db *store.DB, project store.Project, task store.Task, repository, head string, result greenhouse.HostResult) (bool, error) {
+	summary := greenhousePartialDecisionQuestion(repository, head, result)
+	return db.CreateGreenhousePartialNoticeOnce(ctx, project.ID, task.ID, repository, head, summary, result)
+}
+
 func greenhousePartialDecisionQuestion(repository, head string, result greenhouse.HostResult) string {
 	var question strings.Builder
 	fmt.Fprintf(&question, "Greenhouse reviewed Member %s at Task head %s partially. The uncovered paths were not reviewed:\n", repository, head)

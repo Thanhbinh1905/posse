@@ -506,9 +506,7 @@ func (s *Service) greenhouseReview(ctx *axi.Context, args []string) error {
 				return err
 			}
 			if len(result.Result.Uncovered) > 0 {
-				reviewedHead := result.Result.Head
-				summary := greenhousePartialDecisionQuestion(member.name, shortSHA(reviewedHead), *result.Result)
-				if _, err := db.CreateGreenhousePartialNoticeOnce(ctx.Context, project.ID, task.ID, member.name, reviewedHead, summary, result.Result); err != nil {
+				if _, err := createGreenhousePartialReviewNotice(ctx.Context, db, project, task, member.name, result.Result.Head, *result.Result); err != nil {
 					return err
 				}
 			}
