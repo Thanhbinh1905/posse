@@ -31,9 +31,9 @@ func TestTeardownAllowsLocalBranchAlreadyContainedInTargetE2E(t *testing.T) {
 	if err != nil || updated.State != store.StateTornDown {
 		t.Fatalf("Task after plain teardown = %#v, %v", updated, err)
 	}
-	removed, err := fixture.db.ReclaimerItemApplied(context.Background(), fixture.project.ID, fixture.task.ID, "teardown-task-branch-removed")
-	if err != nil || !removed {
-		t.Fatalf("safe branch removal marker = %t, %v", removed, err)
+	tip, authorized, err := fixture.db.TaskBranchRemovalAuthorization(context.Background(), fixture.project.ID, fixture.task.ID, "refs/heads/posse/t1")
+	if err != nil || !authorized || tip != fixture.headSHA {
+		t.Fatalf("safe branch removal authorization = %s, %t, %v", tip, authorized, err)
 	}
 }
 
@@ -107,10 +107,19 @@ func TestUnmergedWorkIgnoresReclaimedSandboxCheckout(t *testing.T) {
 	gitTest(t, staging, "commit", "-m", "staging work")
 	gitTest(t, fixture.repo, "worktree", "remove", staging)
 	gitTest(t, fixture.worktree, "checkout", "staging")
-	gitTest(t, fixture.repo, "branch", "-D", fixture.task.Branch)
-	if err := fixture.db.RecordReclaimerItemApplied(ctx, fixture.project.ID, fixture.task.ID, "teardown-task-branch-removed"); err != nil {
+	if err := fixture.db.StartIntent(ctx, fixture.project.ID, fixture.task.ID, "teardown", "done:sandbox.release", `{"discard":false,"keep_branch":false}`, deadIntentProcessID); err != nil {
 		t.Fatal(err)
 	}
+	intent, err := fixture.db.IntentByTask(ctx, fixture.task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.db.UpdateIntentStep(ctx, intent.ID, deadIntentProcessID, "in_progress:branch.remove"); err != nil {
+		t.Fatal(err)
+	}
+	tip := strings.TrimSpace(gitTest(t, fixture.repo, "rev-parse", "refs/heads/posse/t1"))
+	recordBranchRemovalAuthorization(t, fixture, intent.ID, tip)
+	gitTest(t, fixture.repo, "update-ref", "-d", "refs/heads/posse/t1", tip)
 	released, err := taskSandboxReleaseComplete(ctx, fixture.db, fixture.project.ID, fixture.task)
 	if err != nil || !released {
 		t.Fatalf("fixture release proof = %t, task=%#v, err=%v", released, fixture.task, err)
@@ -147,6 +156,137 @@ func TestUnmergedWorkIgnoresReclaimedSandboxCheckout(t *testing.T) {
 	}
 	if got := strings.TrimSpace(gitTest(t, fixture.repo, "show", "refs/heads/posse/t2:task2.txt")); got != "Task 2 work" {
 		t.Fatalf("Task2 branch data changed to %q", got)
+	}
+}
+
+func TestTeardownDoesNotDeleteBranchWhenAuthorizationCannotPersist(t *testing.T) {
+	fixture := newPRMergeFixture(t, "local", store.StateDone)
+	defer fixture.db.Close()
+	attachPRFixtureSandbox(t, fixture)
+	gitTest(t, fixture.repo, "branch", "release", "main")
+	target := filepath.Join(fixture.root, "target")
+	gitTest(t, fixture.repo, "worktree", "add", target, "release")
+	gitTest(t, target, "merge", "--ff-only", "refs/heads/posse/t1")
+	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE tasks SET target_branch='release' WHERE id=?`, fixture.task.ID); err != nil {
+		t.Fatal(err)
+	}
+	branchTip := strings.TrimSpace(gitTest(t, fixture.repo, "rev-parse", "refs/heads/posse/t1"))
+	if _, err := fixture.db.ExecContext(context.Background(), `CREATE TRIGGER reject_branch_removal_authorization BEFORE INSERT ON task_branch_removal_authorizations BEGIN SELECT RAISE(ABORT,'authorization write failed'); END`); err != nil {
+		t.Fatal(err)
+	}
+	removeFixtureTaskPane(fixture)
+	code, output, stderr := fixture.run("teardown", "t1")
+	if code == 0 || !strings.Contains(output+stderr, "authorization write failed") {
+		t.Fatalf("teardown did not report failed authorization persistence: %d %s %s", code, output, stderr)
+	}
+	if got := strings.TrimSpace(gitTest(t, fixture.repo, "rev-parse", "refs/heads/posse/t1")); got != branchTip {
+		t.Fatalf("branch changed despite authorization write failure: got %s want %s", got, branchTip)
+	}
+}
+
+func TestTeardownCLIRecoversBranchRemovalAuthorizedBeforeDeletion(t *testing.T) {
+	fixture, intent, branchSHA := prepareBranchRemovalRetry(t)
+	defer fixture.db.Close()
+	recordBranchRemovalAuthorization(t, fixture, intent.ID, branchSHA)
+	removeFixtureTaskPane(fixture)
+	code, output, stderr := fixture.run("teardown", "t1")
+	if code != 0 {
+		t.Fatalf("teardown did not finish authorized branch removal: %d %s %s", code, output, stderr)
+	}
+	if _, err := gitOutput(context.Background(), fixture.repo, "show-ref", "--verify", "refs/heads/posse/t1"); err == nil {
+		t.Fatal("authorized Task branch still exists after retry")
+	}
+}
+
+func TestTeardownCLIRecoversBranchDeletionAfterInterruption(t *testing.T) {
+	fixture, intent, branchSHA := prepareBranchRemovalRetry(t)
+	defer fixture.db.Close()
+	recordBranchRemovalAuthorization(t, fixture, intent.ID, branchSHA)
+	gitTest(t, fixture.repo, "update-ref", "-d", "refs/heads/posse/t1", branchSHA)
+	removeFixtureTaskPane(fixture)
+	code, output, stderr := fixture.run("teardown", "t1")
+	if code != 0 {
+		t.Fatalf("teardown did not recognize authorized branch deletion: %d %s %s", code, output, stderr)
+	}
+}
+
+func TestTeardownCLIRefusesBranchTipChangedAfterRemovalAuthorization(t *testing.T) {
+	fixture, intent, branchSHA := prepareBranchRemovalRetry(t)
+	defer fixture.db.Close()
+	recordBranchRemovalAuthorization(t, fixture, intent.ID, branchSHA)
+	staging := filepath.Join(fixture.root, "changed-tip")
+	gitTest(t, fixture.repo, "worktree", "add", "--detach", staging, "main")
+	if err := os.WriteFile(filepath.Join(staging, "changed-tip.txt"), []byte("new Task work\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitTest(t, staging, "add", "changed-tip.txt")
+	gitTest(t, staging, "commit", "-m", "new Task work")
+	newTip := strings.TrimSpace(gitTest(t, staging, "rev-parse", "HEAD"))
+	gitTest(t, fixture.repo, "worktree", "remove", staging)
+	gitTest(t, fixture.repo, "update-ref", "refs/heads/posse/t1", newTip, branchSHA)
+	removeFixtureTaskPane(fixture)
+	code, output, stderr := fixture.run("teardown", "t1")
+	if code == 0 || !strings.Contains(output+stderr, "Task branch changed since safe removal was authorized") {
+		t.Fatalf("teardown accepted changed authorized branch tip: %d %s %s", code, output, stderr)
+	}
+	if got := strings.TrimSpace(gitTest(t, fixture.repo, "rev-parse", "refs/heads/posse/t1")); got != newTip {
+		t.Fatalf("teardown changed Task branch from new tip %s to %s", newTip, got)
+	}
+}
+
+func prepareBranchRemovalRetry(t *testing.T) (*prMergeFixture, store.Intent, string) {
+	t.Helper()
+	ctx := context.Background()
+	fixture := newPRMergeFixture(t, "local", store.StateWorking)
+	attachPRFixtureSandbox(t, fixture)
+	sandbox, err := fixture.db.SandboxByTask(ctx, fixture.task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.db.UpdateTaskSandboxPath(ctx, fixture.task.ID, sandbox.ID, sandbox.Path); err != nil {
+		t.Fatal(err)
+	}
+	fixture.task, err = fixture.db.TaskByID(ctx, fixture.project.ID, fixture.task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitTest(t, fixture.worktree, "reset", "--hard", "main")
+	gitTest(t, fixture.repo, "update-ref", "refs/heads/posse/t1", "refs/heads/main")
+	previousPaneID, hadPaneID := os.LookupEnv("HERDR_PANE_ID")
+	t.Setenv("HERDR_PANE_ID", fixture.task.PaneID)
+	if code, output, stderr := fixture.run("signal", "done", "No change needed", "--no-change"); code != 0 {
+		t.Fatalf("record no-change done Signal: %d %s %s", code, output, stderr)
+	}
+	if hadPaneID {
+		t.Setenv("HERDR_PANE_ID", previousPaneID)
+	} else if err := os.Unsetenv("HERDR_PANE_ID"); err != nil {
+		t.Fatal(err)
+	}
+	fixture.task, err = fixture.db.TaskByID(ctx, fixture.project.ID, fixture.task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := releaseSandbox(ctx, fixture.db, fixture.project, fixture.task, "warm", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.db.StartIntent(ctx, fixture.project.ID, fixture.task.ID, "teardown", "done:sandbox.release", `{"discard":false,"keep_branch":false}`, deadIntentProcessID); err != nil {
+		t.Fatal(err)
+	}
+	intent, err := fixture.db.IntentByTask(ctx, fixture.task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.db.UpdateIntentStep(ctx, intent.ID, deadIntentProcessID, "in_progress:branch.remove"); err != nil {
+		t.Fatal(err)
+	}
+	branchSHA := strings.TrimSpace(gitTest(t, fixture.repo, "rev-parse", "refs/heads/posse/t1"))
+	return fixture, intent, branchSHA
+}
+
+func recordBranchRemovalAuthorization(t *testing.T, fixture *prMergeFixture, intentID int64, branchSHA string) {
+	t.Helper()
+	if err := fixture.db.AuthorizeTaskBranchRemoval(context.Background(), fixture.project.ID, fixture.task.ID, intentID, "refs/heads/posse/t1", branchSHA); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -271,12 +411,9 @@ func TestTeardownCLIRefusesMissingTaskBranchWithoutRemovalEvidence(t *testing.T)
 	if code == 0 || !strings.Contains(output+stderr, "Task branch is missing") {
 		t.Fatalf("teardown accepted missing Task branch based only on no-change Signal: code=%d output=%s stderr=%s", code, output, stderr)
 	}
-	if err := fixture.db.RecordReclaimerItemApplied(ctx, fixture.project.ID, fixture.task.ID, "teardown-task-branch-removed"); err != nil {
-		t.Fatal(err)
-	}
 	work, err := releasedTaskWork(ctx, fixture.db, fixture.project, fixture.task)
-	if err != nil || work != "" {
-		t.Fatalf("durable safe-removal marker did not authorize missing ref: work=%q err=%v", work, err)
+	if err != nil || work != "Task branch is missing" {
+		t.Fatalf("no removal authorization was treated as safe: work=%q err=%v", work, err)
 	}
 }
 

@@ -1386,13 +1386,11 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 					return err
 				}
 				if sha != "" {
-					if _, err := gitOutput(ctx, project.Root, "update-ref", "-d", ref, sha); err != nil {
+					removed, err := removeTaskBranch(ctx, db, project, task, intent.ID, ref, sha)
+					if err != nil {
 						return err
 					}
-					if err := db.RecordReclaimerItemApplied(ctx, project.ID, task.ID, "teardown-task-branch-removed"); err != nil {
-						return err
-					}
-					result.BranchRemoved = true
+					result.BranchRemoved = removed
 				}
 				return nil
 			})
@@ -1453,13 +1451,11 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 						}
 					}
 					if merged {
-						if _, err := gitOutput(ctx, project.Root, "update-ref", "-d", ref, sha); err != nil {
+						removed, err := removeTaskBranch(ctx, db, project, task, intent.ID, ref, sha)
+						if err != nil {
 							return err
 						}
-						if err := db.RecordReclaimerItemApplied(ctx, project.ID, task.ID, "teardown-task-branch-removed"); err != nil {
-							return err
-						}
-						result.BranchRemoved = true
+						result.BranchRemoved = removed
 					}
 				}
 				return nil
@@ -1647,16 +1643,23 @@ func releasedTaskWork(ctx context.Context, db *store.DB, project store.Project, 
 	branchTip, err := gitOutput(ctx, project.Root, "rev-parse", "--verify", "--quiet", branchRef+"^{commit}")
 	if err != nil {
 		if gitRefMissing(err) {
-			removed, err := db.ReclaimerItemApplied(ctx, task.ProjectID, task.ID, "teardown-task-branch-removed")
+			_, authorized, err := db.TaskBranchRemovalAuthorization(ctx, task.ProjectID, task.ID, branchRef)
 			if err != nil {
 				return "", err
 			}
-			if removed {
+			if authorized {
 				return "", nil
 			}
 			return "Task branch is missing", nil
 		}
 		return "", err
+	}
+	authorizedTip, authorized, err := db.TaskBranchRemovalAuthorization(ctx, task.ProjectID, task.ID, branchRef)
+	if err != nil {
+		return "", err
+	}
+	if authorized && authorizedTip != branchTip {
+		return "Task branch changed since safe removal was authorized", nil
 	}
 	for _, target := range []string{taskTargetBranch(project, task), "refs/remotes/origin/" + taskTargetBranch(project, task)} {
 		if !strings.HasPrefix(target, "refs/") {
@@ -1689,6 +1692,31 @@ func releasedTaskWork(ctx context.Context, db *store.DB, project store.Project, 
 		return fmt.Sprintf("branch has %s commits ahead of %s", count, task.BaseRef), nil
 	}
 	return "", nil
+}
+
+func removeTaskBranch(ctx context.Context, db *store.DB, project store.Project, task store.Task, intentID int64, ref, tip string) (bool, error) {
+	currentTip, err := gitOutput(ctx, project.Root, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
+	if err != nil {
+		if !gitRefMissing(err) {
+			return false, err
+		}
+		authorizedTip, authorized, authErr := db.TaskBranchRemovalAuthorization(ctx, project.ID, task.ID, ref)
+		if authErr != nil {
+			return false, authErr
+		}
+		if authorized && authorizedTip == tip {
+			return false, nil
+		}
+		return false, fmt.Errorf("Task branch disappeared without matching removal authorization: %s", ref)
+	}
+	if currentTip != tip {
+		return false, store.ErrTaskBranchRemovalTipChanged
+	}
+	if err := db.AuthorizeTaskBranchRemoval(ctx, project.ID, task.ID, intentID, ref, tip); err != nil {
+		return false, err
+	}
+	_, err = gitOutput(ctx, project.Root, "update-ref", "-d", ref, tip)
+	return err == nil, err
 }
 
 func taskSandboxHeldBy(ctx context.Context, db *store.DB, task store.Task) (bool, error) {
