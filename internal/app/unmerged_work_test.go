@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
@@ -50,6 +51,48 @@ func TestTeardownAllowsLocalBranchAlreadyContainedInRemoteTargetE2E(t *testing.T
 	}
 	if _, err := gitOutput(context.Background(), fixture.repo, "rev-parse", "--verify", "refs/heads/posse/t1"); err == nil {
 		t.Fatal("teardown kept the Task branch even though the remote-tracking target contains it")
+	}
+}
+
+func TestUnmergedWorkIgnoresReclaimedSandboxCheckout(t *testing.T) {
+	ctx := context.Background()
+	fixture := newPRMergeFixture(t, "local", store.StateDone)
+	defer fixture.db.Close()
+	attachPRFixtureSandbox(t, fixture)
+	if _, err := releaseSandbox(ctx, fixture.db, fixture.project, fixture.task, "warm", false); err != nil {
+		t.Fatalf("release Task Sandbox: %v", err)
+	}
+	sandbox, err := fixture.db.SandboxByTask(ctx, fixture.task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.db.ExecContext(ctx, `UPDATE mounts SET state='idle',task_id=NULL WHERE id=?`, sandbox.ID); err != nil {
+		t.Fatalf("return Sandbox to Pool: %v", err)
+	}
+	gitTest(t, fixture.repo, "branch", "staging", "main")
+	staging := filepath.Join(fixture.root, "staging")
+	gitTest(t, fixture.repo, "worktree", "add", staging, "staging")
+	if err := os.WriteFile(filepath.Join(staging, "staging.txt"), []byte("staging commit\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitTest(t, staging, "add", "staging.txt")
+	gitTest(t, staging, "commit", "-m", "staging work")
+	gitTest(t, fixture.repo, "worktree", "remove", staging)
+	gitTest(t, fixture.worktree, "checkout", "staging")
+
+	work, err := fixture.service.unmergedWork(ctx, fixture.db, fixture.project, fixture.task)
+	if err != nil || work == "" {
+		t.Fatalf("fixture did not reproduce unrelated checkout work: work=%q err=%v", work, err)
+	}
+	removeFixtureTaskPane(fixture)
+	cfg, err := config.Load(fixture.home, fixture.project.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := fixture.service.teardownTask(ctx, fixture.db, fixture.project, cfg, fixture.task, false, "")
+	updated, readErr := fixture.db.TaskByID(ctx, fixture.project.ID, fixture.task.ID)
+	if err != nil || readErr != nil || updated.State != store.StateTornDown || result.AlreadyTornDown {
+		t.Fatalf("no-change teardown after Sandbox reclaim = %#v, Task=%s, errors=%v/%v", result, updated.State, err, readErr)
 	}
 }
 

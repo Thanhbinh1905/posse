@@ -1490,12 +1490,18 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 			return db.TransitionEndedReview(ctx, task.ID, task.State, "Review Task Sandbox released after it ended")
 		}
 		if !inPlace && task.State == store.StateDone {
-			work, workErr := s.unmergedWork(ctx, db, project, task)
-			if workErr != nil {
-				return workErr
+			held, err := taskSandboxHeldBy(ctx, db, task)
+			if err != nil {
+				return err
 			}
-			if work != "" {
-				return axi.Failure("teardown_refused", "unmerged work requires --discard and User approval", false, work)
+			if held {
+				work, err := s.unmergedWork(ctx, db, project, task)
+				if err != nil {
+					return err
+				}
+				if work != "" {
+					return axi.Failure("teardown_refused", "unmerged work requires --discard and User approval", false, work)
+				}
 			}
 			return db.TransitionWithoutUnmergedWork(ctx, task.ID, task.State, "Task Sandbox released with no unmerged work")
 		}
