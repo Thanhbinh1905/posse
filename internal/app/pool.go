@@ -74,7 +74,11 @@ func (s *Service) pool(ctx *axi.Context, args []string) error {
 		}
 	}
 	for _, sandbox := range pruneCandidates(ctx.Context, managedSandboxes, cfg.Pool.KeepIdle, clean) {
-		prunableSandboxPaths[filepath.Clean(sandbox.Path)] = true
+		canonical, err := execution.CanonicalPath(sandbox.Path)
+		if err != nil {
+			return err
+		}
+		prunableSandboxPaths[canonical] = true
 		size, err := pathBytes(sandbox.Path)
 		if err != nil {
 			return err
@@ -110,7 +114,11 @@ func (s *Service) pool(ctx *axi.Context, args []string) error {
 		return err
 	}
 	for _, registration := range registrations {
-		if !prunableSandboxPaths[filepath.Clean(registration.path)] && !prunableSandboxPaths[filepath.Clean(registration.sandboxPath)] {
+		canonical, err := execution.CanonicalPath(registration.sandboxPath)
+		if err != nil {
+			return err
+		}
+		if !prunableSandboxPaths[canonical] {
 			items = append(items, registration)
 		}
 	}
@@ -1269,7 +1277,11 @@ func sandboxLockReason(ctx context.Context, repo, path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	reason, registered := reasons[path]
+	canonical, err := execution.CanonicalPath(path)
+	if err != nil {
+		return "", err
+	}
+	reason, registered := reasons[canonical]
 	if !registered {
 		return "", fmt.Errorf("%w: %s", errSandboxNotRegistered, path)
 	}
@@ -1287,6 +1299,10 @@ func worktreeLockReasons(ctx context.Context, repo string) (map[string]string, e
 		path, ok := strings.CutPrefix(lines[0], "worktree ")
 		if !ok {
 			continue
+		}
+		path, err = execution.CanonicalPath(path)
+		if err != nil {
+			return nil, err
 		}
 		reasons[path] = ""
 		for _, line := range lines {

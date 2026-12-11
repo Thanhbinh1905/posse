@@ -76,7 +76,11 @@ func ensureHeldSandboxLocks(ctx context.Context, db *store.DB, project store.Pro
 					return err
 				}
 			}
-			if reason, registered := lockReasons[sandbox.Path]; registered && reason == fmt.Sprintf("posse: held by t%d", task.Seq) {
+			canonical, err := execution.CanonicalPath(sandbox.Path)
+			if err != nil {
+				return err
+			}
+			if reason, registered := lockReasons[canonical]; registered && reason == fmt.Sprintf("posse: held by t%d", task.Seq) {
 				continue
 			}
 			adoptions, err := db.TaskAdoptions(ctx, task.ID)

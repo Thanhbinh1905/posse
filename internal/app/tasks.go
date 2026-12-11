@@ -1956,7 +1956,7 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 						return err
 					}
 					cwd, cwdErr := currentDir()
-					if cwdErr != nil || !pathWithin(candidate.WorktreePath, cwd) {
+					if cwdErr != nil || !pathInside(cwd, candidate.WorktreePath) {
 						return axi.Failure("candidate_checkout_required", "full-pipeline done Signals must come from the private candidate checkout", false, candidate.WorktreePath)
 					}
 					candidateStatus, statusErr := gitStatusOutput(ctx.Context, candidate.WorktreePath, "--porcelain", "--untracked-files=all")
@@ -2098,7 +2098,7 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 						return err
 					}
 					cwd, cwdErr := currentDir()
-					if cwdErr != nil || !pathWithin(candidate.WorktreePath, cwd) {
+					if cwdErr != nil || !pathInside(cwd, candidate.WorktreePath) {
 						return axi.Failure("review_fix_candidate_required", "full-pipeline Review fixes must be completed in the private candidate checkout", false, candidate.WorktreePath)
 					}
 					actualHead, err = gitOutput(ctx.Context, candidate.WorktreePath, "rev-parse", "HEAD")

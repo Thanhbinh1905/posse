@@ -140,7 +140,7 @@ func workerAncestorTask(ctx context.Context, db *store.DB, home string) (store.T
 		if err != nil {
 			return store.Task{}, false, err
 		}
-		if processHome == "" && (process.cwd == "" || !pathWithin(task.WorktreePath, process.cwd)) {
+		if processHome == "" && (process.cwd == "" || !pathInside(process.cwd, task.WorktreePath)) {
 			continue
 		}
 		identity, found = task, true

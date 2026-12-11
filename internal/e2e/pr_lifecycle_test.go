@@ -2249,7 +2249,7 @@ func newPRLifecycleFixtureWithPaneShell(t *testing.T, shellName string) *prLifec
 	return newPRLifecycleFixtureWithOptions(t, false, false, false, shellName)
 }
 
-func newPRLifecycleFixtureWithOptions(t *testing.T, liveLead, slowLoginShell, manualWatchOwner bool, paneShell string) *prLifecycleFixture {
+func newPRLifecycleInfrastructure(t *testing.T, liveLead, slowLoginShell, manualWatchOwner bool, paneShell string) (*prLifecycleFixture, *herdr.Client) {
 	t.Helper()
 	root := newFixtureRoot(t, fixturePrefix("pr-"))
 	binDir := filepath.Join(root, "bin")
@@ -2581,7 +2581,20 @@ esac
 		runPRLifecycleUp(t, binary, repo, callerEnv)
 		stopLeadFinalizers(t, root, binary)
 	}
-	opened, err := store.Open(home)
+	return &prLifecycleFixture{
+		root: root, repo: repo, remote: remote, home: home, binary: binary,
+		env: env, callerEnv: callerEnv, leadEnv: callerEnv, fixGate: fixGate, ghLog: filepath.Join(root, "gh.log"),
+		ghState: filepath.Join(root, "gh-state.json"), ghOpenPRs: filepath.Join(root, "gh-open-prs.json"),
+		ghMerge: filepath.Join(root, "gh-merge-called"), ghBody: filepath.Join(root, "gh-body.md"),
+		ghTitle: filepath.Join(root, "gh-title.txt"), ghPRClosed: filepath.Join(root, "gh-pr-closed"),
+		ghCloseFail: filepath.Join(root, "gh-close-fail"),
+	}, client
+}
+
+func newPRLifecycleFixtureWithOptions(t *testing.T, liveLead, slowLoginShell, manualWatchOwner bool, paneShell string) *prLifecycleFixture {
+	t.Helper()
+	fixture, client := newPRLifecycleInfrastructure(t, liveLead, slowLoginShell, manualWatchOwner, paneShell)
+	opened, err := store.Open(fixture.home)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2592,7 +2605,7 @@ esac
 	}) {
 		t.Fatalf("Lead did not start: %v", err)
 	}
-	leadEnv := setEnv(callerEnv, "HERDR_PANE_ID", project.LeadPaneID)
+	leadEnv := setEnv(fixture.callerEnv, "HERDR_PANE_ID", project.LeadPaneID)
 	leadEnv = setEnv(leadEnv, "HERDR_WORKSPACE_ID", project.HerdrWorkspaceID)
 	if liveLead {
 		var processInfo json.RawMessage
@@ -2613,18 +2626,12 @@ esac
 		t.Fatalf("mark isolated Lead busy: %v", err)
 	}
 	if manualWatchOwner {
-		if pids := watchPIDs(root); len(pids) != 0 {
+		if pids := watchPIDs(fixture.root); len(pids) != 0 {
 			t.Fatalf("manual Watch owner unexpectedly started hidden pollers: %v", pids)
 		}
 	}
-	return &prLifecycleFixture{
-		root: root, repo: repo, remote: remote, home: home, binary: binary,
-		env: env, callerEnv: callerEnv, leadEnv: leadEnv, fixGate: fixGate, ghLog: filepath.Join(root, "gh.log"),
-		ghState: filepath.Join(root, "gh-state.json"), ghOpenPRs: filepath.Join(root, "gh-open-prs.json"),
-		ghMerge: filepath.Join(root, "gh-merge-called"), ghBody: filepath.Join(root, "gh-body.md"),
-		ghTitle: filepath.Join(root, "gh-title.txt"), ghPRClosed: filepath.Join(root, "gh-pr-closed"),
-		ghCloseFail: filepath.Join(root, "gh-close-fail"), db: opened, project: project,
-	}
+	fixture.leadEnv, fixture.db, fixture.project = leadEnv, opened, project
+	return fixture
 }
 
 func runPRLifecycleUp(t *testing.T, binary, repo string, env []string) {

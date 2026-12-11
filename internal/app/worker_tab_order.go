@@ -66,7 +66,7 @@ func (s *Service) placeWorkerWorkspace(ctx context.Context, db *store.DB, home s
 	owned := map[string]bool{workerID: true}
 	workspacesByPath := make(map[string][]string)
 	addWorkspacePath := func(path, workspaceID string) {
-		path = filepath.Clean(path)
+		path = resolvedPath(path)
 		for _, existing := range workspacesByPath[path] {
 			if existing == workspaceID {
 				return
@@ -95,7 +95,7 @@ func (s *Service) placeWorkerWorkspace(ctx context.Context, db *store.DB, home s
 		if task.ID == taskID || task.WorktreePath == "" {
 			continue
 		}
-		if ids := workspacesByPath[filepath.Clean(task.WorktreePath)]; len(ids) == 1 {
+		if ids := workspacesByPath[resolvedPath(task.WorktreePath)]; len(ids) == 1 {
 			owned[ids[0]] = true
 		}
 	}

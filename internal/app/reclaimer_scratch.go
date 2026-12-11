@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/thanhbinh1905/posse/internal/execution"
 )
 
 type worktreeRemovalError struct {
@@ -55,7 +57,7 @@ func validateDirectoryPath(root, target string) error {
 }
 
 func gitWorktreeRegistered(ctx context.Context, repositoryRoot, path string) (bool, error) {
-	expected, err := filepath.Abs(path)
+	expected, err := execution.CanonicalPath(path)
 	if err != nil {
 		return false, err
 	}
@@ -67,11 +69,11 @@ func gitWorktreeRegistered(ctx context.Context, repositoryRoot, path string) (bo
 		if !strings.HasPrefix(line, "worktree ") {
 			continue
 		}
-		registered, err := filepath.Abs(strings.TrimPrefix(line, "worktree "))
+		registered, err := execution.CanonicalPath(strings.TrimPrefix(line, "worktree "))
 		if err != nil {
 			return false, err
 		}
-		if filepath.Clean(registered) == filepath.Clean(expected) {
+		if registered == expected {
 			return true, nil
 		}
 	}
@@ -79,7 +81,7 @@ func gitWorktreeRegistered(ctx context.Context, repositoryRoot, path string) (bo
 }
 
 func removeTaskScratchWorktrees(ctx context.Context, repositoryRoot, scratchRoot string) error {
-	root, err := filepath.Abs(scratchRoot)
+	root, err := execution.CanonicalPath(scratchRoot)
 	if err != nil {
 		return err
 	}
@@ -93,7 +95,7 @@ func removeTaskScratchWorktrees(ctx context.Context, repositoryRoot, scratchRoot
 		if registered == "" {
 			return nil
 		}
-		path, err := filepath.Abs(registered)
+		path, err := execution.CanonicalPath(registered)
 		if err != nil {
 			return err
 		}
@@ -101,7 +103,7 @@ func removeTaskScratchWorktrees(ctx context.Context, repositoryRoot, scratchRoot
 		if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) || filepath.IsAbs(relative) {
 			return nil
 		}
-		if err := validateDirectoryPath(root, path); err != nil {
+		if err := validateDirectoryPath(scratchRoot, filepath.Join(scratchRoot, relative)); err != nil {
 			if !isPermissionError(err) {
 				return err
 			}
