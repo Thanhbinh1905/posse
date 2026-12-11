@@ -210,6 +210,7 @@ func TestReviewRoundCarriesScopeInstructionsThroughThirdCompletion(t *testing.T)
 		{body: "Expand scope to include the reviewed MR findings.", createdAt: 200, deliveredAt: 250},
 		{body: "Clarify the later scope instruction.", createdAt: 400, deliveredAt: 450},
 		{body: "Instruction delivered after completion.", createdAt: 550, deliveredAt: 600},
+		{body: "[Posse-generated instruction] Publish this exact head.", createdAt: 300, deliveredAt: 350},
 	} {
 		if _, err := db.ExecContext(context.Background(), `INSERT INTO messages(task_id,body,created_at,delivered_at,status) VALUES(?,?,?,?, 'delivered')`, change.ID, message.body, message.createdAt, message.deliveredAt); err != nil {
 			t.Fatal(err)

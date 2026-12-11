@@ -135,9 +135,12 @@ func runGreenhouseSpentCapDispute(t *testing.T, moveHead bool) {
 		if err != nil || cap.ObsoleteAt == 0 || !strings.Contains(cap.ObsoleteReason, fmt.Sprint(dispute.ID)) {
 			t.Fatalf("open cap Decision was not superseded by dispute: %+v, %v", cap, err)
 		}
-		var queued int
-		if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM messages WHERE task_id=? AND body LIKE '%Publish this exact head%' AND body LIKE '%Fixes #1169%' AND body LIKE '%Fixes #1135%'`, change.ID).Scan(&queued); err != nil || queued == 0 {
-			t.Fatalf("publication instruction count = %d, %v", queued, err)
+		var instruction string
+		if err := db.QueryRowContext(context.Background(), `SELECT body FROM messages WHERE task_id=? AND body LIKE '%Publish this exact head%'`, change.ID).Scan(&instruction); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(instruction, "Fixes #1169") || strings.Contains(instruction, "Fixes #1135") || !strings.Contains(instruction, "[Posse-generated instruction]") || !strings.Contains(instruction, "only from this Task's ticket") {
+			t.Fatalf("publication instruction = %q", instruction)
 		}
 		views, err := db.ProviderFindingsForTask(context.Background(), change.ID)
 		if err != nil || len(views) != 1 || views[0].State != "withdrawn" {
