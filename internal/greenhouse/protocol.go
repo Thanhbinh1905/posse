@@ -100,7 +100,13 @@ type UsageBreakdown struct {
 	Usage   TokenUsage `json:"usage"`
 }
 
+type HostFailure struct {
+	Kind    string `json:"kind"`
+	ResetAt string `json:"reset_at"`
+}
+
 type HostResult struct {
+	Failure         *HostFailure     `json:"failure,omitempty"`
 	Usage           *TokenUsage      `json:"usage"`
 	UsageBreakdown  []UsageBreakdown `json:"usage_breakdown,omitempty"`
 	Grant           string           `json:"grant"`

@@ -443,7 +443,7 @@ func TestGateModeGreenhouseUsageIsPersisted(t *testing.T) {
 	}
 }
 
-func TestInconclusiveQuotaFailureIsRecordedAndBackedOff(t *testing.T) {
+func TestLegacyInconclusiveQuotaFailureIsBounded(t *testing.T) {
 	f := newPRMergeFixture(t, "local", store.StateWorking)
 	freezeCILoopWithReview(t, f, 0, 0, "full-pipeline")
 	plan, err := f.task.AdmittedPlan()
@@ -484,16 +484,16 @@ func TestInconclusiveQuotaFailureIsRecordedAndBackedOff(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	if code, output, stderr := f.run("_greenhouse", "review", "t1"); code != 0 {
-		t.Fatalf("inconclusive quota review: %d %s %s", code, output, stderr)
+	if code, output, stderr := f.run("_greenhouse", "review", "t1"); code == 0 || !strings.Contains(output+stderr, "greenhouse_failed") {
+		t.Fatalf("legacy inconclusive quota review: %d %s %s; want bounded failure", code, output, stderr)
 	}
 	requests, err := f.db.GreenhouseReviewRequests(context.Background(), f.project.ID)
-	if err != nil || len(requests) != 1 || requests[0].Outcome != "refused" {
-		t.Fatalf("inconclusive quota requests = %+v, %v; want one refused request", requests, err)
+	if err != nil || len(requests) != 1 || requests[0].Outcome != "failed" {
+		t.Fatalf("legacy inconclusive quota requests = %+v, %v; want one failed request", requests, err)
 	}
 	notices, err := f.db.Notices(context.Background(), f.project.ID, false)
-	if err != nil || len(notices) != 0 {
-		t.Fatalf("inconclusive quota notices = %+v, %v; want no failure Notice", notices, err)
+	if err != nil || len(notices) != 1 || !strings.Contains(notices[0].Summary, "quota exhausted") {
+		t.Fatalf("legacy inconclusive quota notices = %+v, %v; want one explicit failure Notice", notices, err)
 	}
 	starts := 0
 	previous := selfExecCommand

@@ -117,7 +117,7 @@ func IsTaskScratchRootPath(root string) bool {
 	if filepath.Dir(root) == "/tmp" && strings.HasPrefix(base, "posse-") && strings.Contains(base, "-scratch-") {
 		return true
 	}
-	if filepath.Base(filepath.Dir(root)) != "posse" || filepath.Base(filepath.Dir(filepath.Dir(root))) != "scratch" || filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(root)))) != ".posse" {
+	if filepath.Base(filepath.Dir(filepath.Dir(root))) != "scratch" || filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(root)))) != ".posse" {
 		return false
 	}
 	id, err := strconv.Atoi(strings.TrimPrefix(base, "t"))
@@ -157,7 +157,7 @@ func ValidateIsolatedEnvironment(values []string) (string, error) {
 		}
 	}
 	if env["POSSE_TEST_HERDR"] != "1" || rootErr != nil || tmpDirErr != nil || resolveErr != nil || !filepath.IsAbs(root) || !strings.HasPrefix(filepath.Base(rootAbs), "posse-e2e-") || !parentIsTemp && !insideScratch || !insideTemp && !insideScratch {
-		return "", &Error{Code: "unsafe_test_environment", Message: "isolated Herdr mutation requires a /tmp/posse-e2e-* root or a fixture under the configured E2E scratch root"}
+		return "", &Error{Code: "unsafe_test_environment", Message: "isolated Herdr mutation requires a /tmp/posse-e2e-* root or a fixture under a verified isolated Task scratch root configured as POSSE_E2E_TMP_ROOT"}
 	}
 	root = rootAbs
 	for key := range env {
