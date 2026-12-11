@@ -106,26 +106,27 @@ type HostFailure struct {
 }
 
 type HostResult struct {
-	Failure        *HostFailure     `json:"failure,omitempty"`
-	Usage          *TokenUsage      `json:"usage"`
-	UsageBreakdown []UsageBreakdown `json:"usage_breakdown,omitempty"`
-	Grant          string           `json:"grant"`
-	ReviewID       string           `json:"review_id"`
-	Head           string           `json:"head"`
-	Target         string           `json:"target"`
-	ReviewBase     string           `json:"review_base"`
-	Status         string           `json:"status"`
-	Verdict        string           `json:"verdict"`
-	Current        bool             `json:"current"`
-	Findings       []Finding        `json:"findings"`
-	Uncovered      []UncoveredPath  `json:"uncovered"`
-	Generated      []GeneratedPath  `json:"generated"`
-	RulesDigest    string           `json:"rules_digest"`
-	ConfigDigest   string           `json:"config_digest"`
-	InputDigest    string           `json:"input_digest"`
-	Backend        string           `json:"backend"`
-	Model          string           `json:"model"`
-	Reason         string           `json:"reason"`
+	Failure         *HostFailure     `json:"failure,omitempty"`
+	Usage           *TokenUsage      `json:"usage"`
+	UsageBreakdown  []UsageBreakdown `json:"usage_breakdown,omitempty"`
+	Grant           string           `json:"grant"`
+	ReviewID        string           `json:"review_id"`
+	Head            string           `json:"head"`
+	Target          string           `json:"target"`
+	ReviewBase      string           `json:"review_base"`
+	Status          string           `json:"status"`
+	Verdict         string           `json:"verdict"`
+	Current         bool             `json:"current"`
+	Findings        []Finding        `json:"findings"`
+	Uncovered       []UncoveredPath  `json:"uncovered"`
+	UncoveredSource string           `json:"uncovered_source"`
+	Generated       []GeneratedPath  `json:"generated"`
+	RulesDigest     string           `json:"rules_digest"`
+	ConfigDigest    string           `json:"config_digest"`
+	InputDigest     string           `json:"input_digest"`
+	Backend         string           `json:"backend"`
+	Model           string           `json:"model"`
+	Reason          string           `json:"reason"`
 }
 
 // Recovery is set while a run waits for recovery after an interruption.
@@ -171,7 +172,7 @@ func (v response) reviewResult() *HostResult {
 		return nil
 	}
 	if v.Run != nil && v.Run.Review != nil {
-		if len(result.Uncovered) == 0 {
+		if len(result.Uncovered) == 0 && result.UncoveredSource != "result" {
 			result.Uncovered = v.Run.Review.Uncovered
 		}
 		if len(result.Generated) == 0 {

@@ -38,6 +38,28 @@ func TestReviewResultMergesCoverageFromRunSnapshot(t *testing.T) {
 	}
 }
 
+func TestReviewResultKeepsEmptyResultCoverageInsteadOfStaleAdmission(t *testing.T) {
+	var result response
+	if err := json.Unmarshal([]byte(`{"host_result":{"verdict":"partial","uncovered":[],"uncovered_source":"result"},"run":{"review":{"uncovered":[{"path":"stale.sql","reason":"admission context overflow"}],"result":{"uncovered":[]}}}}`), &result); err != nil {
+		t.Fatal(err)
+	}
+	hostResult := result.reviewResult()
+	if hostResult == nil || hostResult.UncoveredSource != "result" || len(hostResult.Uncovered) != 0 {
+		t.Fatalf("host result = %#v; final empty coverage must not fall back to stale admission paths", hostResult)
+	}
+}
+
+func TestReviewResultDoesNotInferCoverageFromNestedRunReviewResult(t *testing.T) {
+	var result response
+	if err := json.Unmarshal([]byte(`{"host_result":{"verdict":"partial","findings":[]},"run":{"review":{"status":"partial-review","result":{"verdict":"partial","findings":[],"uncovered":[{"path":"stderr.log","reason":"review_budget"}]}}}}`), &result); err != nil {
+		t.Fatal(err)
+	}
+	hostResult := result.reviewResult()
+	if hostResult == nil || hostResult.Verdict != "partial" || len(hostResult.Uncovered) != 0 {
+		t.Fatalf("host result from nested run review = %#v; expected partial Verdict with no mapped uncovered paths", hostResult)
+	}
+}
+
 func TestHostResultCarriesPartialCoverageProvenance(t *testing.T) {
 	var result HostResult
 	if err := json.Unmarshal([]byte(`{"status":"partial-review","verdict":"partial","uncovered":[{"path":"large.sql","reason":"hunk windows exceed 65536 bytes"}],"generated":[{"path":"schema.sql","added":1200,"removed":30,"generators":["tools/schema.go"]}]}`), &result); err != nil {
