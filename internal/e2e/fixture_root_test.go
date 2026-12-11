@@ -263,7 +263,7 @@ func validTaskScratchRoot(root string) bool {
 }
 
 func TestE2EFixtureAcceptsAnotherProjectsTaskScratch(t *testing.T) {
-	base := filepath.Join(os.Getenv("TMPDIR"), "x")
+	base := t.TempDir()
 	scratchRoot := filepath.Join(base, ".posse", "scratch", "greenhouse", "t248")
 	if err := os.MkdirAll(scratchRoot, 0o700); err != nil {
 		t.Fatal(err)
@@ -271,11 +271,6 @@ func TestE2EFixtureAcceptsAnotherProjectsTaskScratch(t *testing.T) {
 	if err := os.Chmod(scratchRoot, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		if err := os.RemoveAll(base); err != nil {
-			t.Errorf("remove Task scratch fixture: %v", err)
-		}
-	})
 	if !validTaskScratchRoot(scratchRoot) {
 		t.Fatalf("Task scratch root %q was not verified", scratchRoot)
 	}

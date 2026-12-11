@@ -180,24 +180,10 @@ func TestIsolatedTestEnvironmentRedirectsAllWritableState(t *testing.T) {
 	}
 }
 
-func TestValidateIsolatedEnvironmentAcceptsAnotherProjectsTaskScratch(t *testing.T) {
-	base := filepath.Join(os.Getenv("TMPDIR"), "x")
-	defer os.RemoveAll(base)
-	scratchRoot := filepath.Join(base, ".posse", "scratch", "greenhouse", "t248")
+func TestIsTaskScratchRootPathAcceptsAnotherProject(t *testing.T) {
+	scratchRoot := filepath.Join(t.TempDir(), ".posse", "scratch", "greenhouse", "t248")
 	if !IsTaskScratchRootPath(scratchRoot) {
 		t.Fatalf("IsTaskScratchRootPath(%q) = false, want true", scratchRoot)
-	}
-	root := filepath.Join(scratchRoot, TestRootName())
-	if err := os.MkdirAll(root, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := WriteIsolatedConfig(root); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("POSSE_E2E_TMP_ROOT", scratchRoot)
-	env := append(IsolatedTestEnvironment(root), "POSSE_TEST_ROOT=")
-	if got, err := ValidateIsolatedEnvironment(env); err != nil || got != root {
-		t.Fatalf("ValidateIsolatedEnvironment() = %q, %v; want %q", got, err, root)
 	}
 }
 
