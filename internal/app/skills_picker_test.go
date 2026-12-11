@@ -12,7 +12,7 @@ func testPickerChoices() []skillChoice {
 	return []skillChoice{
 		{role: "lead", name: "posse-spec", summary: "Turns a lock card into a spec"},
 		{role: "lead", name: "posse-catch-up", summary: "Catches the User up", configured: true},
-		{role: "change", name: "posse-tdd", summary: "Implements test-first"},
+		{role: "change", name: "posse-deslop", summary: "Removes AI slop"},
 		{role: "review", name: "posse-review", summary: "Reviews a Change"},
 	}
 }

@@ -24,34 +24,38 @@ set -eu
 export LC_ALL=C
 cd "$(git rev-parse --show-toplevel)"
 
-production_lines() {
-  git -C . ls-files -z --cached --others --exclude-standard '*.go' ':!:*_test.go' |
+go_lines() {
+  git -C . ls-files -z --cached --others --exclude-standard "$@" |
     xargs -0 sh -c 'for path do [ ! -f "$path" ] || wc -l < "$path"; done' sh |
     awk '{ n += $1 } END { print n+0 }'
 }
 
-production=$(production_lines)
+check_ceiling() {
+  file=scripts/$1-lines-ceiling
+  ceiling=$(cat "$file")
+  case "$ceiling" in
+    ''|*[!0-9]*)
+      echo "$file must contain one non-negative integer" >&2
+      exit 1 ;;
+  esac
+  if [ "$2" -gt "$ceiling" ]; then
+    printf '%s Go lines: %s exceeds ceiling %s (%s)\n' "$1" "$2" "$ceiling" "$file" >&2
+    exit 1
+  fi
+  printf '%s Go lines: %s <= %s (%s)\n' "$1" "$2" "$ceiling" "$file"
+}
+
+production=$(go_lines '*.go' ':!:*_test.go')
+test_lines=$(go_lines '*_test.go')
 case "${1:-}" in
   --check)
-    ceiling=$(cat scripts/production-lines-ceiling)
-    case "$ceiling" in
-      ''|*[!0-9]*)
-        echo 'scripts/production-lines-ceiling must contain one non-negative integer' >&2
-        exit 1 ;;
-    esac
-    if [ "$production" -gt "$ceiling" ]; then
-      printf 'production Go lines: %s exceeds ceiling %s (scripts/production-lines-ceiling)\n' "$production" "$ceiling" >&2
-      exit 1
-    fi
-    printf 'production Go lines: %s <= %s (scripts/production-lines-ceiling)\n' "$production" "$ceiling"
+    check_ceiling production "$production"
+    check_ceiling test "$test_lines"
     exit 0 ;;
   '') ;;
   *) echo 'usage: scripts/rebuild-metrics.sh [--check]' >&2; exit 2 ;;
 esac
 
-test_lines=$(git -C . ls-files -z --cached --others --exclude-standard '*_test.go' |
-  xargs -0 sh -c 'for path do [ ! -f "$path" ] || wc -l < "$path"; done' sh |
-  awk '{ n += $1 } END { print n+0 }')
 help=$(go run ./cmd/posse --help)
 commands=$(printf '%s\n' "$help" | awk '/^commands:/ { commands=1; next } commands && /^  [^ ]/ { n++ } END { print n+0 }')
 schema=$(go run ./cmd/posse config schema)

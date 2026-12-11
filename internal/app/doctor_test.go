@@ -429,7 +429,7 @@ func TestDoctorWarnsOnGlobalPosseSkillsShadowingRoleSnapshots(t *testing.T) {
 		t.Fatalf("empty global skill dirs = %s", status)
 	}
 	for _, path := range []string{
-		filepath.Join(dirs.agents, "posse-tdd", "SKILL.md"),
+		filepath.Join(dirs.agents, "posse-deslop", "SKILL.md"),
 		filepath.Join(dirs.claude, "skills", "posse-review", "SKILL.md"),
 		filepath.Join(dirs.claude, "skills", "my-skill", "SKILL.md"),
 	} {
@@ -441,7 +441,7 @@ func TestDoctorWarnsOnGlobalPosseSkillsShadowingRoleSnapshots(t *testing.T) {
 		}
 	}
 	_, status, detail, action := globalSkillShadowCheck(dirs)
-	if status != "warn" || action == "" || !strings.Contains(detail, filepath.Join(dirs.agents, "posse-tdd")) || !strings.Contains(detail, filepath.Join(dirs.claude, "skills", "posse-review")) || strings.Contains(detail, "my-skill") {
+	if status != "warn" || action == "" || !strings.Contains(detail, filepath.Join(dirs.agents, "posse-deslop")) || !strings.Contains(detail, filepath.Join(dirs.claude, "skills", "posse-review")) || strings.Contains(detail, "my-skill") {
 		t.Fatalf("global skill shadow check = %s %q %q", status, detail, action)
 	}
 }

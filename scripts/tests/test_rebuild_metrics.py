@@ -17,6 +17,7 @@ class ProductionCeilingTest(unittest.TestCase):
             (root / "scripts").mkdir()
             shutil.copy(ROOT / "scripts/rebuild-metrics.sh", root / "scripts")
             (root / "scripts/production-lines-ceiling").write_text("3\n")
+            (root / "scripts/test-lines-ceiling").write_text("20\n")
             (root / "main.go").write_text("package main\n")
             (root / "generated file.go").write_text("// Code generated. DO NOT EDIT.\npackage main\n")
             (root / "main_test.go").write_text("ignored\n" * 20)
@@ -24,6 +25,13 @@ class ProductionCeilingTest(unittest.TestCase):
             result = subprocess.run(command, cwd=root, text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("3 <= 3", result.stdout)
+            self.assertIn("test Go lines: 20 <= 20", result.stdout)
+            with (root / "main_test.go").open("a") as source:
+                source.write("\n")
+            result = subprocess.run(command, cwd=root, text=True, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("test Go lines: 21 exceeds ceiling 20", result.stderr)
+            (root / "scripts/test-lines-ceiling").write_text("21\n")
             with (root / "main.go").open("a") as source:
                 source.write("\n")
             result = subprocess.run(command, cwd=root, text=True, capture_output=True)

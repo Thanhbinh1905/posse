@@ -28,7 +28,6 @@ type roleSkillStep struct {
 var proseSkillStep = roleSkillStep{when: "on PR text, commit messages and Reports, before `posse publish` and the `done` Signal", steps: []string{"publish", "done"}}
 
 var roleSkillSteps = map[string]roleSkillStep{
-	"posse-tdd":               {when: "before changing code; write the failing test first", diffTriggered: true},
 	"posse-deslop":            {when: "when this Task changes code, before the `done` Signal", steps: []string{"done"}, diffTriggered: true},
 	"posse-no-comments":       {when: "when this Task changes code, before the `done` Signal and after `posse-deslop`", steps: []string{"done"}, diffTriggered: true},
 	"posse-technical-writing": proseSkillStep,
@@ -57,10 +56,7 @@ func taskRoleSkills(task store.Task, skills []string, members ...taskplan.Member
 	codeChanged := task.Type == "change" && taskHasCodeChanges(task, members...)
 	var applicable []string
 	for _, skill := range skills {
-		if task.Type == "change" && !codeChanged && (skill == "posse-tdd" || skill == "posse-deslop" || skill == "posse-no-comments") {
-			continue
-		}
-		if task.Type != "change" && (skill == "posse-deslop" || skill == "posse-no-comments") {
+		if !codeChanged && (skill == "posse-deslop" || skill == "posse-no-comments") {
 			continue
 		}
 		applicable = append(applicable, skill)

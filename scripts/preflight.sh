@@ -2,8 +2,9 @@
 set -eu
 
 # Runs the deterministic checks that have broken main after a merge: the E2E
-# shard assignment self-test, production line ceiling, go generate leaving no
-# diff, and timestamp versions for new migrations. Run it before posse publish.
+# shard assignment self-test, production and test line ceilings, go generate
+# leaving no diff, and timestamp versions for new migrations. Run it before
+# posse publish.
 cd "$(git rev-parse --show-toplevel)"
 
 migrations_dir=internal/store/migrations
@@ -18,7 +19,7 @@ fail() {
   failed=1
 }
 
-step "production Go line ceiling"
+step "production and test Go line ceilings"
 scripts/rebuild-metrics.sh --check || exit 1
 
 step "rebuild metrics tests"
