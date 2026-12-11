@@ -28,9 +28,19 @@ type contractTask struct {
 
 func newContractFixture(t *testing.T, mode string) *contractFixture {
 	t.Helper()
-	f := &contractFixture{newPRLifecycleFixtureWithManualWatchOwner(t)}
-	if err := f.db.Close(); err != nil {
-		t.Fatal(err)
+	infrastructure, _ := newPRLifecycleInfrastructure(t, false, false, true, "")
+	f := &contractFixture{infrastructure}
+	var session struct {
+		Role string `json:"role"`
+	}
+	contractDecode(t, f.ok(t, f.repo, f.leadEnv, "_context"), &session)
+	if session.Role != "lead" {
+		t.Fatalf("up did not establish the Lead: %+v", session)
+	}
+	cmd := exec.Command("herdr", "pane", "report-agent", envValue(f.leadEnv, "HERDR_PANE_ID"), "--source", "posse.fake", "--agent", "claude", "--state", "working")
+	cmd.Env = f.env
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("mark Lead busy: %v\n%s", err, out)
 	}
 	script := `#!/bin/sh
 set -eu

@@ -13,7 +13,7 @@
 - Research: teardown leaves no Task branch or PR, and the Lead can read `report.md`.
 - Review: `review_of` records a verdict; `changes_requested` blocks merge until a later pass.
 
-The suite invokes the built `posse` binary and reads CLI output, Git results, and Report files. It does not seed Tasks or assert database rows, Notice kinds, or message wording. The shared PR lifecycle fixture supplies an isolated Herdr server, fake agents, and a fake forge. Its setup currently discovers the Lead through the store; the contract closes that handle before running any scenario. Preserve or replace this setup seam when deleting the older E2E tests.
+The suite invokes the built `posse` binary and reads CLI output, Git results, and Report files. It does not seed Tasks or assert database rows, Notice kinds, or message wording. The shared PR lifecycle infrastructure supplies an isolated Herdr server, fake agents, and a fake forge. The contract discovers its Lead role through `_context`, without opening the store. Preserve or replace this setup seam when deleting the older E2E tests.
 
 The forge fake records merge requests; the PR test checks the requested head before simulating the forge's accepted fast-forward. No real forge or model is required. Commands use today's config keys and terminal states; rebuild waves can update those CLI details without weakening the outcomes.
 
