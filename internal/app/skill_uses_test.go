@@ -19,7 +19,7 @@ func TestClaudeWorkerRoleSkillsSurviveRefreshWithoutRecordingMarker(t *testing.T
 	setupFollowupAgentPath(t, "pi", "claude")
 	f.fake.Results["server.agent_manifests"] = json.RawMessage(`{"agents":[{"kind":"pi","available":true},{"kind":"claude","available":true}]}`)
 	outcomeCLI(t, f.service, 0, "config", "set", "defaults.merge_mode", "local", "--project", "shop")
-	outcomeCLI(t, f.service, 0, "config", "set", "skills.change", `["posse-tdd", "posse-deslop", "posse-no-comments", "posse-unslop"]`)
+	outcomeCLI(t, f.service, 0, "config", "set", "skills.change", `["posse-deslop", "posse-no-comments", "posse-unslop"]`)
 	outcomeCLI(t, f.service, 0, "config", "set", "profiles.routing.kind", "claude")
 	outcomeCLI(t, f.service, 0, "config", "set", "dispatch", "[{type='change', use='routing'}]")
 	f.fake.BeforeCall = func(method string) {
@@ -35,7 +35,6 @@ func TestClaudeWorkerRoleSkillsSurviveRefreshWithoutRecordingMarker(t *testing.T
 	}
 	for _, want := range []string{
 		"## Role skills",
-		"- `posse-tdd`: before changing code; write the failing test first",
 		"- `posse-deslop`: when this Task changes code, before the `done` Signal",
 		"- `posse-no-comments`: when this Task changes code, before the `done` Signal and after `posse-deslop`",
 		"- `posse-unslop`: on PR text, commit messages and Reports, before `posse publish` and the `done` Signal",
@@ -105,7 +104,7 @@ func TestClaudeWorkerRoleSkillsSurviveRefreshWithoutRecordingMarker(t *testing.T
 	gitTest(t, task.WorktreePath, "add", "change.txt")
 	gitTest(t, task.WorktreePath, "commit", "-m", "change")
 	refused := outcomeCLI(t, f.service, 1, "signal", "done", "Changed", "--turn", "launch:1")
-	for _, want := range []string{"role_skills_unused", "`posse-tdd`", "`posse-no-comments`"} {
+	for _, want := range []string{"role_skills_unused", "`posse-no-comments`"} {
 		if !strings.Contains(refused, want) {
 			t.Fatalf("refused done lacks %q:\n%s", want, refused)
 		}
@@ -113,21 +112,16 @@ func TestClaudeWorkerRoleSkillsSurviveRefreshWithoutRecordingMarker(t *testing.T
 	if strings.Contains(refused, "`posse-deslop`") || strings.Contains(refused, "`posse-unslop`") {
 		t.Fatalf("refused done names a used skill:\n%s", refused)
 	}
-	for _, skill := range []string{"posse-tdd", "posse-no-comments"} {
-		event, _ := json.Marshal(map[string]any{"hook_event_name": "PostToolUse", "session_id": "worker", "cwd": task.WorktreePath, "tool_name": "Skill", "tool_input": map[string]any{"skill": skill}})
-		var stderr bytes.Buffer
-		if code := f.service.RunSkillHook(bytes.NewReader(event), &stderr, []string{"claude"}); code != 0 {
-			t.Fatalf("skill hook exit=%d: %s", code, &stderr)
-		}
+	event, _ := json.Marshal(map[string]any{"hook_event_name": "PostToolUse", "session_id": "worker", "cwd": task.WorktreePath, "tool_name": "Skill", "tool_input": map[string]any{"skill": "posse-no-comments"}})
+	var stderr bytes.Buffer
+	if code := f.service.RunSkillHook(bytes.NewReader(event), &stderr, []string{"claude"}); code != 0 {
+		t.Fatalf("skill hook exit=%d: %s", code, &stderr)
 	}
 	done := outcomeCLI(t, f.service, 0, "signal", "done", "Changed", "--turn", "launch:1")
 	for _, want := range []string{"skill_checklist[3]{skill,when,invoked}:", "posse-deslop,\"when this Task changes code", "posse-no-comments,", "posse-unslop,"} {
 		if !strings.Contains(done, want) {
 			t.Fatalf("done output lacks %q:\n%s", want, done)
 		}
-	}
-	if strings.Contains(done, "posse-tdd,") {
-		t.Fatalf("done checklist lists a skill of another step:\n%s", done)
 	}
 	for _, row := range strings.Split(done, "\n") {
 		if strings.Contains(row, "posse-deslop,") && !strings.HasSuffix(row, ",yes") || strings.Contains(row, "posse-no-comments,") && !strings.HasSuffix(row, ",yes") {
@@ -139,7 +133,7 @@ func TestClaudeWorkerRoleSkillsSurviveRefreshWithoutRecordingMarker(t *testing.T
 	t.Setenv("HERDR_PANE_ID", "w1:p1")
 	t.Chdir(f.repo)
 	shown := outcomeCLI(t, f.service, 0, "show", "t1")
-	for _, want := range []string{"skill_uses_recorded_by: Task skill-use records", "role_skills[4]{skill,uses}:", "posse-tdd,1", "posse-deslop,2", "posse-no-comments,1", "posse-unslop,1"} {
+	for _, want := range []string{"skill_uses_recorded_by: Task skill-use records", "role_skills[3]{skill,uses}:", "posse-deslop,2", "posse-no-comments,1", "posse-unslop,1"} {
 		if !strings.Contains(shown, want) {
 			t.Fatalf("show lacks %q:\n%s", want, shown)
 		}
@@ -149,7 +143,7 @@ func TestClaudeWorkerRoleSkillsSurviveRefreshWithoutRecordingMarker(t *testing.T
 		t.Fatal(err)
 	}
 	unhooked := outcomeCLI(t, f.service, 0, "show", "t1")
-	for _, want := range []string{"role_skills[4]{skill,uses}:", "posse-tdd,1", "posse-deslop,2", "posse-no-comments,1", "posse-unslop,1"} {
+	for _, want := range []string{"role_skills[3]{skill,uses}:", "posse-deslop,2", "posse-no-comments,1", "posse-unslop,1"} {
 		if !strings.Contains(unhooked, want) {
 			t.Fatalf("show lost recorded role-skill uses after the recording marker disappeared; missing %q:\n%s", want, unhooked)
 		}
@@ -355,8 +349,8 @@ func TestTaskRoleSkillsRequireCodeCleanupOnlyWhenChangeTaskChanged(t *testing.T)
 	if got := taskRoleSkills(change, skills); strings.Join(got, ",") != "posse-technical-writing" {
 		t.Fatalf("docs-only Change Task skills = %v, want report skill only", got)
 	}
-	plan := &taskplan.Plan{Inputs: []taskplan.Input{{Role: "skill", Source: "posse-tdd"}, {Role: "skill", Source: "posse-deslop"}, {Role: "skill", Source: "posse-no-comments"}, {Role: "skill", Source: "posse-technical-writing"}}}
-	if got := roleSkillProtocol(plan, change); strings.Contains(got, "posse-tdd") || strings.Contains(got, "posse-deslop") || strings.Contains(got, "posse-no-comments") || !strings.Contains(got, "posse-technical-writing") {
+	plan := &taskplan.Plan{Inputs: []taskplan.Input{{Role: "skill", Source: "posse-deslop"}, {Role: "skill", Source: "posse-no-comments"}, {Role: "skill", Source: "posse-technical-writing"}}}
+	if got := roleSkillProtocol(plan, change); strings.Contains(got, "posse-deslop") || strings.Contains(got, "posse-no-comments") || !strings.Contains(got, "posse-technical-writing") {
 		t.Fatalf("docs-only Change launch protocol = %q", got)
 	}
 	if err := os.WriteFile(filepath.Join(root, "change.go"), []byte("package change\n"), 0o600); err != nil {
@@ -367,7 +361,7 @@ func TestTaskRoleSkillsRequireCodeCleanupOnlyWhenChangeTaskChanged(t *testing.T)
 	if got := taskRoleSkills(change, skills); strings.Join(got, ",") != strings.Join(skills, ",") {
 		t.Fatalf("changed Change Task skills = %v, want %v", got, skills)
 	}
-	if got := roleSkillProtocol(plan, change); !strings.Contains(got, "posse-tdd") || !strings.Contains(got, "posse-no-comments") || !strings.Contains(got, "posse-deslop") {
+	if got := roleSkillProtocol(plan, change); !strings.Contains(got, "posse-no-comments") || !strings.Contains(got, "posse-deslop") {
 		t.Fatalf("code Change launch skill instructions omitted code skills = %q", got)
 	}
 	if got := roleSkillProtocol(plan, store.Task{Type: "review"}); strings.Contains(got, "posse-no-comments") || !strings.Contains(got, "posse-technical-writing") {
@@ -392,7 +386,7 @@ func TestTaskRoleSkillsRequireCodeCleanupOnlyWhenChangeTaskChanged(t *testing.T)
 	workspacePlan := *plan
 	workspacePlan.Execution.Scope = "workspace"
 	workspacePlan.Execution.Members = []taskplan.Member{{Name: "member", Path: "member", Base: "main"}}
-	if got := roleSkillProtocol(&workspacePlan, workspaceChange); !strings.Contains(got, "posse-tdd") || !strings.Contains(got, "posse-deslop") || !strings.Contains(got, "posse-no-comments") {
+	if got := roleSkillProtocol(&workspacePlan, workspaceChange); !strings.Contains(got, "posse-deslop") || !strings.Contains(got, "posse-no-comments") {
 		t.Fatalf("clean workspace Change launch omitted code skills = %q", got)
 	}
 	if err := os.WriteFile(filepath.Join(memberPath, "README.md"), []byte("docs only\n"), 0o600); err != nil {
@@ -400,7 +394,7 @@ func TestTaskRoleSkillsRequireCodeCleanupOnlyWhenChangeTaskChanged(t *testing.T)
 	}
 	gitTest(t, memberPath, "add", "README.md")
 	gitTest(t, memberPath, "commit", "-m", "docs")
-	if got := roleSkillProtocol(&workspacePlan, workspaceChange); strings.Contains(got, "posse-tdd") || strings.Contains(got, "posse-deslop") || strings.Contains(got, "posse-no-comments") || !strings.Contains(got, "posse-technical-writing") {
+	if got := roleSkillProtocol(&workspacePlan, workspaceChange); strings.Contains(got, "posse-deslop") || strings.Contains(got, "posse-no-comments") || !strings.Contains(got, "posse-technical-writing") {
 		t.Fatalf("docs-only workspace Change launch protocol = %q", got)
 	}
 	if err := os.WriteFile(filepath.Join(memberPath, "change.go"), []byte("package change\n"), 0o600); err != nil {
@@ -408,13 +402,13 @@ func TestTaskRoleSkillsRequireCodeCleanupOnlyWhenChangeTaskChanged(t *testing.T)
 	}
 	gitTest(t, memberPath, "add", "change.go")
 	gitTest(t, memberPath, "commit", "-m", "change")
-	if got := roleSkillProtocol(&workspacePlan, workspaceChange); !strings.Contains(got, "posse-tdd") || !strings.Contains(got, "posse-deslop") || !strings.Contains(got, "posse-no-comments") {
+	if got := roleSkillProtocol(&workspacePlan, workspaceChange); !strings.Contains(got, "posse-deslop") || !strings.Contains(got, "posse-no-comments") {
 		t.Fatalf("code workspace Change launch omitted code skills = %q", got)
 	}
 }
 
 func TestRoleSkillChecklistNamesOnlyTheSkillsOfThatStep(t *testing.T) {
-	skills := []string{"posse-tdd", "posse-deslop", "posse-technical-writing", "posse-unslop", "go-style"}
+	skills := []string{"posse-deslop", "posse-technical-writing", "posse-unslop", "go-style"}
 	publish := roleSkillChecklist(skills, "publish", map[string]int{"posse-unslop": 1}, true)
 	var names []string
 	for _, row := range publish {

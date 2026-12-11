@@ -10,7 +10,7 @@ import (
 )
 
 func TestEffectiveConfiguredSkillsUsesProjectOverrides(t *testing.T) {
-	global := map[string][]string{"change": {"posse-tdd"}, "review": {"posse-review"}}
+	global := map[string][]string{"change": {"posse-deslop"}, "review": {"posse-review"}}
 	project := map[string][]string{"change": {"posse-unslop"}, "review": {}}
 	effective := effectiveConfiguredSkills(global, project)
 	if !reflect.DeepEqual(effective["change"], project["change"]) || effective["review"] == nil || len(effective["review"]) != 0 || !reflect.DeepEqual(effective["lead"], global["lead"]) {
@@ -28,7 +28,7 @@ func TestSkillsAddProjectPreservesExplicitRoleOverrides(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			home := t.TempDir()
-			if err := os.WriteFile(config.ConfigPath(home, ""), []byte("[skills]\nchange = [\"posse-tdd\", \"posse-deslop\"]\n"), 0o600); err != nil {
+			if err := os.WriteFile(config.ConfigPath(home, ""), []byte("[skills]\nchange = [\"posse-technical-writing\", \"posse-deslop\"]\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			service := testService(home, nil)
@@ -63,7 +63,7 @@ func TestSkillsAddProjectPreservesExplicitRoleOverrides(t *testing.T) {
 
 func TestSkillsAddProjectStartsWithGlobalRoleSkills(t *testing.T) {
 	home := t.TempDir()
-	if err := os.WriteFile(config.ConfigPath(home, ""), []byte("[skills]\nchange = [\"posse-tdd\", \"posse-deslop\"]\n"), 0o600); err != nil {
+	if err := os.WriteFile(config.ConfigPath(home, ""), []byte("[skills]\nchange = [\"posse-technical-writing\", \"posse-deslop\"]\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	service := testService(home, nil)
@@ -86,7 +86,7 @@ func TestSkillsAddProjectStartsWithGlobalRoleSkills(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"posse-tdd", "posse-deslop", "posse-no-comments"}
+	want := []string{"posse-technical-writing", "posse-deslop", "posse-no-comments"}
 	if !reflect.DeepEqual(got["change"], want) {
 		t.Fatalf("Project change skills = %v, want global skills plus the selection %v; output=%s", got["change"], want, output)
 	}

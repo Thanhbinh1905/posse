@@ -175,7 +175,7 @@ done
 
 	// A reinstall keeps the saved folder and a customized skill list.
 	configPath := filepath.Join(data, "config.toml")
-	custom := "# mine\n[skills]\nchange = [\"posse-tdd\"]\n"
+	custom := "# mine\n[skills]\nchange = [\"posse-deslop\"]\n"
 	if err := os.WriteFile(configPath, []byte(custom), 0o600); err != nil {
 		t.Fatal(err)
 	}

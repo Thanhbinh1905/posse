@@ -84,7 +84,7 @@ func TestContractI3ExclusiveSandboxAndLead(t *testing.T) {
 
 func TestContractI4ConfiguredSkillRequired(t *testing.T) {
 	f := newContractFixture(t, "local")
-	f.ok(t, f.repo, f.env, "config", "set", "skills.change", `["posse-tdd"]`)
+	f.ok(t, f.repo, f.env, "config", "set", "skills.change", `["posse-unslop"]`)
 	task := f.start(t, "t1", "change", "")
 	f.commit(t, task, "skill.txt")
 	env := f.workerEnv(t, task)
@@ -92,7 +92,7 @@ func TestContractI4ConfiguredSkillRequired(t *testing.T) {
 	if state := f.show(t, "t1").State; state == "done" {
 		t.Fatal("unused configured skill admitted done")
 	}
-	f.ok(t, task.Worktree, env, "_skill-use", "posse-tdd")
+	f.ok(t, task.Worktree, env, "_skill-use", "posse-unslop")
 	f.done(t, task)
 	f.state(t, "t1", "done")
 }

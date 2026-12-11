@@ -14,7 +14,7 @@ The input is the approved `ready-for-agent` sub-issues of a spec issue from `pos
    - `done_when`: the ticket's acceptance criteria (a diagnose fix: the repro turning green), plus "Lines added or changed in this branch carry no AI slop or needless comments, and no code or comment outside the touched hunks was changed for cleanup." `review: quick` makes a Review Round check done_when, so hygiene becomes a gate.
    - `after: [tN:landed]` for each `Blocked by: #n`.
    - The Profile its Dispatch Rules select, and a `--name` of 2-4 words, at most 24 characters.
-   - A body that says "Follow the `posse-tdd` skill" with its entry: bug, plus the repro command and root cause, or feature.
+   - For a fix, a body with the repro command and the root cause.
    - A `## Intent` block in the body: the User words that triggered the dispatch, verbatim in their original language, the goal in one sentence, and a separate `Lead assumptions:` line for anything you added.
    Done when every ticket has a Brief.
 2. **Approve.** Show all Briefs as one table: name, Profile, blocked by. One User approval covers every ticket in it.

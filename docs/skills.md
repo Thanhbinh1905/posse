@@ -12,7 +12,7 @@ Install Posse first (see the README), then adopt as much of the set as you want.
 ```sh
 posse skills add          # pick on a terminal
 posse skills add --all    # every recommended skill
-posse skills add posse-tdd posse-review
+posse skills add posse-deslop posse-review
 posse skills add --all --project shop   # one Project instead of the global config
 posse skills                            # configured and missing skills per role
 ```
@@ -27,7 +27,7 @@ lead
 > [x] posse-whats-next           Reads Posse state and gives the User one next step...
   [ ] posse-catch-up             Catches the User up in plain words: what waits on...
 change
-  [ ] posse-tdd                  Implements a fix or feature test-first and proves...
+  [ ] posse-deslop               Removes AI slop from the lines a Worker's branch ...
 
 1 selected, 0 already in config
 ```
@@ -42,8 +42,8 @@ lead     = ["posse-whats-next", "posse-catch-up", "posse-enlighten-me", "posse-r
             "posse-brainstorming", "posse-sharpen", "posse-spec", "posse-tickets",
             "posse-build", "posse-board", "posse-arena", "posse-triage",
             "posse-diagnose", "posse-technical-writing", "posse-unslop"]
-change   = ["posse-tdd", "posse-deslop", "posse-no-comments",
-            "posse-technical-writing", "posse-unslop", "~/my-skills/go-style"]
+change   = ["posse-deslop", "posse-no-comments", "posse-technical-writing",
+            "posse-unslop", "~/my-skills/go-style"]
 review   = ["posse-review", "posse-unslop"]
 research = ["posse-research", "posse-technical-writing", "posse-unslop"]
 ```
@@ -57,7 +57,7 @@ Each entry is a bundled skill name or an absolute or `~/` path to a directory ho
 | `review` | Review Round Workers | review one PR per round |
 | `research` | read-only Research Workers | read sources, write a Report |
 
-A Worker's protocol lists its role skills and the step each one belongs to: `posse-tdd` before changing code, `posse-deslop` and `posse-no-comments` before the `done` Signal, and `posse-technical-writing` and `posse-unslop` on PR text, commit messages and Reports before `posse publish` and `done`. `posse publish` and `posse signal done` print a `skill_checklist` of the role skills for that step. Claude Workers launched with the Posse `PostToolUse` hook record each Skill call automatically. Pi Workers run `posse _skill-use <skill-name>` after invoking or reading a role skill. For both kinds, the checklist marks each skill `yes` or `no`, and `posse show <task>` lists `role_skills` with their use counts. Codex Workers and Claude Tasks launched before the hook existed show `not recorded`; their `posse show` output explains that uses are not recorded.
+A Worker's protocol lists its role skills and the step each one belongs to: `posse-deslop` and `posse-no-comments` before the `done` Signal, and `posse-technical-writing` and `posse-unslop` on PR text, commit messages and Reports before `posse publish` and `done`. `posse publish` and `posse signal done` print a `skill_checklist` of the role skills for that step. Claude Workers launched with the Posse `PostToolUse` hook record each Skill call automatically. Pi Workers run `posse _skill-use <skill-name>` after invoking or reading a role skill. For both kinds, the checklist marks each skill `yes` or `no`, and `posse show <task>` lists `role_skills` with their use counts. Codex Workers and Claude Tasks launched before the hook existed show `not recorded`; their `posse show` output explains that uses are not recorded.
 
 A role skill listed in `[skills]` is required. While one has 0 recorded uses, `posse signal done`, `posse validate docs` and `posse validate lint` fail with `role_skills_unused` naming it, and the `merge_ready` Notice names it. There is no setting to relax this. Tasks launched without skill-use recording are not refused, because their uses are unknown.
 
@@ -80,7 +80,6 @@ Say the plain words in the Lead pane and the matching skill starts.
 | `posse-build` | lead | "build the tickets" |
 | `posse-board` | lead | "open the board" (needs [Lavish](board.md)) |
 | `posse-diagnose` | lead | "this is broken" |
-| `posse-tdd` | change | Workers implement test-first |
 | `posse-deslop` | change | Workers clean their own diff before publishing |
 | `posse-no-comments` | change | Workers drop needless comments before publishing |
 | `posse-review` | review | Review Round Workers review one PR |

@@ -13,7 +13,7 @@ It complements the generated Review Round instructions (findings schema, delta s
    Done when each done_when item is proven or flagged, and the Deferred list is checked.
 2. **Standards axis.**
    - Correctness.
-   - Test evidence as `posse-tdd` requires: red-before with its quoted failure, green-after, and a real-path run, or a stated reason for no test.
+   - Proof on the real user path: a fix shows its check failing before and passing after. A new test pins user-visible behaviour no existing E2E covers, or a pure function with non-obvious logic; an existing test was not edited to pass.
    - Hygiene: no slop or needless comments in added lines, no cleanup outside touched hunks.
    - Prose added in docs or PR text follows `posse-technical-writing` and `posse-unslop`.
    - The repository guidance in `review/guidance/`.

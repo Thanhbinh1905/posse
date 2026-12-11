@@ -42,7 +42,7 @@ func skillHookMarkerPath(fixture *prMergeFixture) string {
 func TestValidationDocsAndLintRefuseWhileAConfiguredRoleSkillHasNoUses(t *testing.T) {
 	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
 	installFullPipelinePlan(t, fixture)
-	installRoleSkills(t, fixture, "posse-tdd", "posse-deslop")
+	installRoleSkills(t, fixture, "posse-no-comments", "posse-deslop")
 	if err := os.MkdirAll(filepath.Dir(skillHookMarkerPath(fixture)), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestValidationDocsAndLintRefuseWhileAConfiguredRoleSkillHasNoUses(t *testin
 	lint := []string{"validate", "lint", "--proof", "Configured Gates passed", "--coverage", "No repository workflow jobs are configured locally"}
 	for _, args := range [][]string{docs, lint} {
 		code, output, _ := runCandidateCLI(t, fixture, candidate, args...)
-		if code != 1 || !strings.Contains(output, "role_skills_unused") || !strings.Contains(output, "posse-tdd") || !strings.Contains(output, "posse-deslop") {
+		if code != 1 || !strings.Contains(output, "role_skills_unused") || !strings.Contains(output, "posse-no-comments") || !strings.Contains(output, "posse-deslop") {
 			t.Fatalf("%s with unused role skills: exit=%d output=%s", args[1], code, output)
 		}
 	}
@@ -70,10 +70,10 @@ func TestValidationDocsAndLintRefuseWhileAConfiguredRoleSkillHasNoUses(t *testin
 		t.Fatal(err)
 	}
 	code, output, _ := runCandidateCLI(t, fixture, candidate, docs...)
-	if code != 1 || !strings.Contains(output, "role_skills_unused") || !strings.Contains(output, "posse-tdd") || strings.Contains(output, "posse-deslop") {
+	if code != 1 || !strings.Contains(output, "role_skills_unused") || !strings.Contains(output, "posse-no-comments") || strings.Contains(output, "posse-deslop") {
 		t.Fatalf("docs with one unused role skill: exit=%d output=%s", code, output)
 	}
-	if err := fixture.db.RecordTaskSkillUse(context.Background(), fixture.task.ID, "posse-tdd"); err != nil {
+	if err := fixture.db.RecordTaskSkillUse(context.Background(), fixture.task.ID, "posse-no-comments"); err != nil {
 		t.Fatal(err)
 	}
 	for _, args := range [][]string{docs, lint} {
@@ -86,7 +86,7 @@ func TestValidationDocsAndLintRefuseWhileAConfiguredRoleSkillHasNoUses(t *testin
 func TestValidationIgnoresRoleSkillsWhenUsesAreNotRecorded(t *testing.T) {
 	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
 	installFullPipelinePlan(t, fixture)
-	installRoleSkills(t, fixture, "posse-tdd")
+	installRoleSkills(t, fixture, "posse-deslop")
 	submitThroughCLI(t, fixture)
 	candidate, err := fixture.db.LatestValidationCandidate(context.Background(), fixture.task.ID, "")
 	if err != nil {
@@ -118,8 +118,8 @@ func TestNoChangeDoneDoesNotRequireDiffTriggeredRoleSkills(t *testing.T) {
 }
 
 func TestRoleSkillsUnusedFailureNamesEverySkill(t *testing.T) {
-	failure := roleSkillsUnusedFailure([]string{"posse-tdd", "go-style"})
-	if failure.Code != "role_skills_unused" || !strings.Contains(failure.Message, "`posse-tdd`") || !strings.Contains(failure.Message, "`go-style`") {
+	failure := roleSkillsUnusedFailure([]string{"posse-deslop", "go-style"})
+	if failure.Code != "role_skills_unused" || !strings.Contains(failure.Message, "`posse-deslop`") || !strings.Contains(failure.Message, "`go-style`") {
 		t.Fatalf("failure = %+v", failure)
 	}
 }
@@ -128,8 +128,8 @@ func TestNoticeSummaryNamesRoleSkillsWithNoUses(t *testing.T) {
 	if got := withUnusedRoleSkills("Task is ready to merge", nil); got != "Task is ready to merge" {
 		t.Fatalf("summary without gaps = %q", got)
 	}
-	got := withUnusedRoleSkills("Task is ready to merge", []string{"posse-tdd", "posse-unslop"})
-	if got != "Task is ready to merge; role skills with 0 recorded uses: `posse-tdd`, `posse-unslop`" {
+	got := withUnusedRoleSkills("Task is ready to merge", []string{"posse-deslop", "posse-unslop"})
+	if got != "Task is ready to merge; role skills with 0 recorded uses: `posse-deslop`, `posse-unslop`" {
 		t.Fatalf("summary = %q", got)
 	}
 }
