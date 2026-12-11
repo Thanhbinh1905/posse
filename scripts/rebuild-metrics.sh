@@ -201,7 +201,7 @@ words=$({
 } | wc -w | tr -d ' ')
 
 printf 'production_go_lines: %s target <= 42000\n' "$production"
-printf 'test_go_lines: %s target <= 50000\n' "$test_lines"
+printf 'test_go_lines: %s target <= 35000\n' "$test_lines"
 printf 'commands: %s target <= 20\n' "$commands"
 printf 'config_keys: %s target <= 30\n' "$keys"
 printf 'failure_codes: %s target <= 60\n' "$failures"

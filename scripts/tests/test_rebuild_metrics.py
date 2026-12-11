@@ -73,7 +73,7 @@ Decision{Kind: "not_a_notice"}
             self.assertEqual(result.returncode, 0, result.stderr)
             lines = result.stdout.splitlines()
             self.assertEqual(len(lines), 9)
-            for expected in ("test_go_lines: 0 target <= 50000", "commands: 2 target <= 20", "config_keys: 1 target <= 30", "failure_codes: 4 target <= 60", "sql_tables: 3 target <= 15", "notice_kinds: 8 target <= 15", "lead_instruction_words: 5 target <= 1000"):
+            for expected in ("test_go_lines: 0 target <= 35000", "commands: 2 target <= 20", "config_keys: 1 target <= 30", "failure_codes: 4 target <= 60", "sql_tables: 3 target <= 15", "notice_kinds: 8 target <= 15", "lead_instruction_words: 5 target <= 1000"):
                 self.assertIn(expected, lines)
             self.assertRegex(lines[0], r"^production_go_lines: [0-9]+ target <= 42000$")
 
