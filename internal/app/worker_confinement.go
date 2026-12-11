@@ -151,6 +151,9 @@ type harnessLayout struct {
 	protected []string
 	// seeded files start as a copy of the User's file and stay writable.
 	seeded map[string]func(userHome, userDir string) string
+	// refreshed names top-level keys of a seeded JSON file that every launch
+	// copies again from the User's file, such as the logged-in account.
+	refreshed map[string][]string
 	// shared entries link to the User's own read-only directory.
 	shared []string
 	// state entries are always linked into private writable state, in
@@ -213,7 +216,10 @@ var harnessLayouts = map[string]harnessLayout{
 				return filepath.Join(userHome, ".claude.json")
 			},
 		},
-		shared: []string{"skills", "commands", "agents"},
+		// Claude asks before resuming a session another account started, and
+		// its default answer exits.
+		refreshed: map[string][]string{".claude.json": {"oauthAccount", "approvedAccountMoves"}},
+		shared:    []string{"skills", "commands", "agents"},
 		state: map[string]bool{
 			"projects": true, "sessions": true, "shell-snapshots": true, "todos": true, "plugins": true, "statsig": true,
 			"session-env": true, "file-history": true, "paste-cache": true, "cache": true, "backups": true, "debug": true,
@@ -646,6 +652,8 @@ func buildHarnessConfig(layout harnessLayout, userDir, userHome, configDir, stat
 			if err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return nil, err
 			}
+		} else if err := refreshJSONKeys(target, source(userHome, userDir), layout.refreshed[name]); err != nil {
+			return nil, err
 		}
 		if err := link(name, target); err != nil {
 			return nil, err
@@ -716,6 +724,33 @@ func checkProtectedOutsideWritable(protected, writable []string) error {
 		}
 	}
 	return nil
+}
+
+// refreshJSONKeys copies keys from the User's JSON file into the Task's copy.
+// A missing or invalid file on either side keeps the copy as it is.
+func refreshJSONKeys(target, source string, keys []string) error {
+	if len(keys) == 0 {
+		return nil
+	}
+	var user, task map[string]json.RawMessage
+	userData, err := readRegularFile(source, true)
+	if err != nil || json.Unmarshal(userData, &user) != nil {
+		return nil
+	}
+	taskData, err := readRegularFile(target, false)
+	if err != nil || json.Unmarshal(taskData, &task) != nil || task == nil {
+		return nil
+	}
+	for _, key := range keys {
+		if value, ok := user[key]; ok {
+			task[key] = value
+		}
+	}
+	data, err := json.Marshal(task)
+	if err != nil {
+		return err
+	}
+	return replaceFile(target, data, 0o600)
 }
 
 // replaceFile writes a new file at path with mode, replacing any existing

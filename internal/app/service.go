@@ -1169,6 +1169,9 @@ func herdrError(err error) error {
 		if code == "pane_not_found" || code == "agent_pane_not_found" {
 			return axi.Failure(code, message, true, "The pane may have closed during this command. Run `posse up --all`; then inspect the Task and relaunch it if it still holds a Sandbox")
 		}
+		if code == "agent_not_running" {
+			return axi.Failure(code, message, false, "The agent exited; run `posse peek <task>` to see why, such as a usage limit or a dialog")
+		}
 		return axi.Failure(code, message, code == "herdr_unavailable", "Run `posse doctor` to inspect Herdr connectivity")
 	}
 	return err
