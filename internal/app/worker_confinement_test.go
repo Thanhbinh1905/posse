@@ -248,6 +248,17 @@ func TestWorkerConfinementCreatesShimForEachWorkerHarness(t *testing.T) {
 			t.Fatalf("%s environment = %#v", kind, env)
 		}
 		policy := shimPolicy(t, env, kind)
+		if policy.PTYDirectory != "/dev/pts" {
+			t.Fatalf("%s policy PTY directory = %q, want /dev/pts", kind, policy.PTYDirectory)
+		}
+		if strings.Join(policy.Devices, ",") != "/dev/null,/dev/tty,/dev/ptmx" {
+			t.Fatalf("%s policy devices = %v, want only /dev/null, /dev/tty, and /dev/ptmx", kind, policy.Devices)
+		}
+		for _, path := range append(append([]string(nil), policy.Writable...), policy.Files...) {
+			if strings.HasPrefix(path, "/dev/") {
+				t.Fatalf("%s policy grants broader /dev access through %q", kind, path)
+			}
+		}
 		if len(policy.Writable) == 0 {
 			t.Fatalf("%s policy grants no writable directory", kind)
 		}

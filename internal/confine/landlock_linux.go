@@ -91,6 +91,14 @@ func apply(policy Policy) error {
 			return err
 		}
 	}
+	if policy.PTYDirectory != "" {
+		if policy.PTYDirectory != "/dev/pts" {
+			return fmt.Errorf("unsupported PTY directory: %s", policy.PTYDirectory)
+		}
+		if err := add(policy.PTYDirectory, unix.O_DIRECTORY, unix.S_IFDIR, fsExecute|fsReadFile|fsWriteFile|fsTruncate); err != nil {
+			return fmt.Errorf("grant PTY slave access: %w", err)
+		}
+	}
 	for _, path := range policy.Files {
 		if err := add(path, unix.O_NOFOLLOW, unix.S_IFREG, fsReadFile|fsWriteFile|fsTruncate); err != nil {
 			return err

@@ -21,6 +21,8 @@ type Policy struct {
 	Files []string `json:"files"`
 	// Devices are character devices that may be opened for writing.
 	Devices []string `json:"devices,omitempty"`
+	// PTYDirectory grants access to the PTY slave devices under /dev/pts.
+	PTYDirectory string `json:"pty_directory,omitempty"`
 	// Home is the Posse home whose files, other than Files, stay read-only.
 	Home string `json:"home"`
 }

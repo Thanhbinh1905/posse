@@ -5,8 +5,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 // runConfined execs script under policy in a child test process and returns
@@ -74,6 +77,14 @@ done'
 	}
 	if got, err := os.ReadFile(filepath.Join(allowed, "marker")); err != nil || string(got) != outside {
 		t.Fatalf("confined process marker = %q, %v; want the Posse home %s", got, err, outside)
+	}
+}
+
+func TestConfinedProcessCanOpenPTYItAllocates(t *testing.T) {
+	requireLandlock(t)
+	output, err := runConfined(t, Policy{Devices: []string{"/dev/ptmx", os.DevNull}, PTYDirectory: "/dev/pts"}, `exec "$TEST_BINARY" -test.run='^TestConfinedPTYChild$'`, "TEST_BINARY="+os.Args[0], "CONFINE_PTY_CHILD=1")
+	if err != nil {
+		t.Fatalf("confined process could not open its allocated PTY: %v, output %s", err, output)
 	}
 }
 
@@ -150,6 +161,29 @@ func TestConfineExecDoesNotRunTargetWhenSetupFails(t *testing.T) {
 	if _, err := os.Stat(targetMarker); !os.IsNotExist(err) {
 		t.Fatalf("target ran without confinement: %v", err)
 	}
+}
+
+func TestConfinedPTYChild(t *testing.T) {
+	if os.Getenv("CONFINE_PTY_CHILD") == "" {
+		return
+	}
+	master, err := unix.Open("/dev/ptmx", unix.O_RDWR|unix.O_NOCTTY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(master)
+	if err := unix.IoctlSetPointerInt(master, unix.TIOCSPTLCK, 0); err != nil {
+		t.Fatal(err)
+	}
+	number, err := unix.IoctlGetInt(master, unix.TIOCGPTN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slave, err := unix.Open(filepath.Join("/dev/pts", strconv.Itoa(number)), unix.O_RDWR|unix.O_NOCTTY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unix.Close(slave)
 }
 
 func TestConfineChildProcess(t *testing.T) {
