@@ -37,6 +37,10 @@ func TestTeardownObsoletesOpenDecisionsAndHidesThemFromListing(t *testing.T) {
 	if code, out, stderr := f.run("teardown", "t1", "--discard", "--user-approved", "Stop this Task"); code != 0 {
 		t.Fatalf("teardown: %s %s", out, stderr)
 	}
+	tip, authorized, err := f.db.TaskBranchRemovalAuthorization(ctx, f.project.ID, f.task.ID, "refs/heads/posse/t1")
+	if err != nil || !authorized || tip != f.headSHA {
+		t.Fatalf("approved discard branch authorization = %s, %t, %v", tip, authorized, err)
+	}
 	pending, err := f.db.Decisions(ctx, f.project.ID, true)
 	if err != nil || len(pending) != 1 || pending[0].ID != orphan.ID {
 		t.Fatalf("pending Decisions after teardown = %#v, %v; want the Orphan Decision retained", pending, err)
