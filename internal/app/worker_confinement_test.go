@@ -215,7 +215,11 @@ func TestConfinedClaudeLaunchKeepsAgentProcessName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(testExecutable, versioned); err != nil {
+	executableBytes, err := os.ReadFile(testExecutable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(versioned, executableBytes, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	claude := filepath.Join(f.bin, "claude")
@@ -232,19 +236,44 @@ func TestConfinedClaudeLaunchKeepsAgentProcessName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(data), "_confine '") || !strings.Contains(string(data), shellQuote(claude)+" \"$@\"") {
-		t.Fatalf("Claude shim does not confine and exec the PATH symlink %q: %s", claude, data)
+	executable := filepath.Join(f.taskHome, "harness-home", "exec", "claude")
+	if !strings.Contains(string(data), "_confine '") || !strings.Contains(string(data), shellQuote(executable)+" \"$@\"") {
+		t.Fatalf("Claude shim does not confine and exec the protected alias %q: %s", executable, data)
+	}
+	resolvedExecutable, err := filepath.EvalSymlinks(executable)
+	if err != nil || resolvedExecutable != versioned {
+		t.Fatalf("protected Claude alias resolves to %q, %v; want validated target %q", resolvedExecutable, err, versioned)
 	}
 	policy := shimPolicy(t, env, "claude")
 	if len(policy.Writable) == 0 {
 		t.Fatal("Claude shim has no confinement policy")
 	}
+	for _, writable := range policy.Writable {
+		relative, err := filepath.Rel(writable, executable)
+		if err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+			t.Fatalf("Claude executable alias %q is inside writable root %q", executable, writable)
+		}
+	}
 	encoded, err := json.Marshal(policy)
 	if err != nil {
 		t.Fatal(err)
 	}
+	taskBin := filepath.Join(f.taskHome, "bin")
+	if err := os.MkdirAll(taskBin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	controlled := filepath.Join(taskBin, "claude")
+	if err := os.Symlink("/bin/true", controlled); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(claude); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(controlled, claude); err != nil {
+		t.Fatal(err)
+	}
 	command := exec.Command(os.Args[0], "-test.run=^TestConfinedClaudeLaunchChild$")
-	command.Env = append(os.Environ(), "CONFINE_CLAUDE_POLICY="+string(encoded), "CONFINE_CLAUDE_TARGET="+claude, "CONFINE_CLAUDE_HARNESS=1")
+	command.Env = append(os.Environ(), "CONFINE_CLAUDE_POLICY="+string(encoded), "CONFINE_CLAUDE_TARGET="+executable, "CONFINE_CLAUDE_HARNESS=1")
 	if err := command.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -257,6 +286,10 @@ func TestConfinedClaudeLaunchKeepsAgentProcessName(t *testing.T) {
 		comm, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(command.Process.Pid), "comm"))
 		if err == nil {
 			if got := strings.TrimSpace(string(comm)); got == "claude" {
+				resolved, err := os.Readlink(filepath.Join("/proc", strconv.Itoa(command.Process.Pid), "exe"))
+				if err != nil || resolved != versioned {
+					t.Fatalf("running Claude executable = %q, %v; want the validated versioned target %q", resolved, err, versioned)
+				}
 				if !knownAgentProcess(got) {
 					t.Fatalf("Herdr process name %q is not recognized as an agent", got)
 				}
@@ -338,8 +371,8 @@ func TestWorkerConfinementResolvesHarnessFromRecordedUserPath(t *testing.T) {
 			t.Fatalf("%s confined Worker PATH = %q, want installed harness directory %q", kind, env["PATH"], userPath)
 		}
 		shim, err := os.ReadFile(filepath.Join(f.taskHome, "harness-home", "bin", kind))
-		if err != nil || !strings.Contains(string(shim), filepath.Join(userPath, kind)) {
-			t.Fatalf("%s shim = %q, %v; want recorded installed executable %q", kind, shim, err, filepath.Join(userPath, kind))
+		if err != nil || !strings.Contains(string(shim), filepath.Join(f.taskHome, "harness-home", "exec", kind)) {
+			t.Fatalf("%s shim = %q, %v; want protected alias for recorded installed executable %q", kind, shim, err, filepath.Join(userPath, kind))
 		}
 	}
 }
@@ -356,8 +389,8 @@ func TestWorkerConfinementCreatesShimForEachWorkerHarness(t *testing.T) {
 			t.Fatalf("%s policy grants no writable directory", kind)
 		}
 		shim, err := os.ReadFile(filepath.Join(f.taskHome, "harness-home", "bin", kind))
-		if err != nil || !strings.Contains(string(shim), filepath.Join(f.bin, kind)) {
-			t.Fatalf("%s shim = %q, %v; want it to exec the real harness", kind, shim, err)
+		if err != nil || !strings.Contains(string(shim), filepath.Join(f.taskHome, "harness-home", "exec", kind)) {
+			t.Fatalf("%s shim = %q, %v; want it to exec the protected harness alias", kind, shim, err)
 		}
 	}
 }
