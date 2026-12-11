@@ -15,6 +15,7 @@ import (
 
 	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/config"
+	"github.com/thanhbinh1905/posse/internal/execution"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
@@ -702,15 +703,15 @@ func taskHasCandidateRef(refs map[string]bool, taskSeq int) bool {
 }
 
 func reclaimerWorktreeInsideRoot(path, root string) bool {
-	path, err := filepath.Abs(path)
+	path, err := execution.CanonicalPath(path)
 	if err != nil {
 		return false
 	}
-	root, err = filepath.Abs(root)
+	root, err = execution.CanonicalPath(root)
 	if err != nil {
 		return false
 	}
-	return lexicallyInside(filepath.Clean(path), filepath.Clean(root))
+	return lexicallyInside(path, root)
 }
 
 func stopTaskReclaimProcesses(ctx context.Context, db *store.DB, home string, project store.Project, task store.Task) error {

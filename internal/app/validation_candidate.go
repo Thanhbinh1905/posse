@@ -641,7 +641,7 @@ func copyConfiguredCandidateFiles(ctx context.Context, lane candidateLane, candi
 			}
 		}
 		resolvedSource, err := filepath.EvalSymlinks(source)
-		if err != nil || !pathWithin(lane.task.WorktreePath, resolvedSource) {
+		if err != nil || !pathInside(resolvedSource, lane.task.WorktreePath) {
 			return nil, fmt.Errorf("configured candidate path %q escapes the Sandbox", relative)
 		}
 		if err := requireCandidatePathIgnored(ctx, lane.task.WorktreePath, relative); err != nil {

@@ -274,7 +274,8 @@ func registeredProjectFor(ctx context.Context, db *store.DB, dir string) (store.
 
 // taskForPath finds the live-or-finished Task whose Sandbox contains dir.
 func taskForPath(ctx context.Context, db *store.DB, dir string) (store.Task, error) {
-	if top, err := gitTop(ctx, dir); err == nil {
+	top, err := gitTop(ctx, dir)
+	if err == nil {
 		task, taskErr := db.TaskByWorktree(ctx, top)
 		if taskErr == nil {
 			return task, nil
@@ -306,6 +307,23 @@ func taskForPath(ctx context.Context, db *store.DB, dir string) (store.Task, err
 				continue
 			}
 			return db.TaskByID(ctx, project.ID, sandbox.TaskID)
+		}
+	}
+	if top != "" {
+		var match store.Task
+		for _, project := range projects {
+			tasks, err := db.Tasks(ctx, project.ID, true)
+			if err != nil {
+				return store.Task{}, err
+			}
+			for _, task := range tasks {
+				if task.ID > match.ID && task.State != store.StateTornDown && task.WorktreePath != "" && samePath(task.WorktreePath, top) {
+					match = task
+				}
+			}
+		}
+		if match.ID != 0 {
+			return match, nil
 		}
 	}
 	return store.Task{}, errNoTask

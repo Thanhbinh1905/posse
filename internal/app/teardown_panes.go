@@ -1054,8 +1054,8 @@ func (s *Service) planTaskPaneTeardown(ctx context.Context, project store.Projec
 		if workspace.WorkspaceID != task.HerdrWorkspaceID || workspace.WorkspaceID == project.HerdrWorkspaceID {
 			continue
 		}
-		newLayout := workspace.Label == workerWorkspaceLabel(task) && (workspace.Root == "" || filepath.Clean(workspace.Root) == filepath.Clean(task.WorktreePath))
-		legacyLayout := workspace.Worktree.IsLinkedWorktree && filepath.Clean(workspace.Worktree.CheckoutPath) == filepath.Clean(task.WorktreePath)
+		newLayout := workspace.Label == workerWorkspaceLabel(task) && (workspace.Root == "" || samePath(workspace.Root, task.WorktreePath))
+		legacyLayout := workspace.Worktree.IsLinkedWorktree && samePath(workspace.Worktree.CheckoutPath, task.WorktreePath)
 		if !newLayout && !legacyLayout {
 			continue
 		}

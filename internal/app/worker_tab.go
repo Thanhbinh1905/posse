@@ -46,7 +46,7 @@ func isLegacyWorkerWorkspace(snapshot herdr.Snapshot, project store.Project, tas
 	}
 	for _, workspace := range snapshot.Workspaces {
 		if workspace.WorkspaceID == pane.WorkspaceID {
-			return workspace.Worktree.IsLinkedWorktree && filepath.Clean(workspace.Worktree.CheckoutPath) == filepath.Clean(task.WorktreePath)
+			return workspace.Worktree.IsLinkedWorktree && samePath(workspace.Worktree.CheckoutPath, task.WorktreePath)
 		}
 	}
 	return false
@@ -57,15 +57,14 @@ func sandboxOccupied(holder string) error {
 }
 
 func workspaceMatchesTaskPath(snapshot herdr.Snapshot, workspace herdr.Workspace, task store.Task, path string) bool {
-	cleanPath := filepath.Clean(path)
-	if workspace.Root != "" && filepath.Clean(workspace.Root) == cleanPath {
+	if workspace.Root != "" && samePath(workspace.Root, path) {
 		return true
 	}
-	if workspace.Worktree.IsLinkedWorktree && filepath.Clean(workspace.Worktree.CheckoutPath) == cleanPath {
+	if workspace.Worktree.IsLinkedWorktree && samePath(workspace.Worktree.CheckoutPath, path) {
 		return true
 	}
 	for _, pane := range snapshot.Panes {
-		if pane.WorkspaceID != workspace.WorkspaceID || filepath.Clean(pane.CWD) != cleanPath {
+		if pane.WorkspaceID != workspace.WorkspaceID || !samePath(pane.CWD, path) {
 			continue
 		}
 		if _, owned := findTaskPane([]herdr.Pane{pane}, task); owned {
@@ -108,7 +107,7 @@ func (s *Service) openWorkerTab(ctx context.Context, db *store.DB, home string, 
 		return openedTab{}, sandboxOccupied("workspace " + workspace.WorkspaceID)
 	}
 	for _, pane := range snapshot.Panes {
-		if filepath.Clean(pane.CWD) != filepath.Clean(path) || pane.PaneID == task.PaneID {
+		if !samePath(pane.CWD, path) || pane.PaneID == task.PaneID {
 			continue
 		}
 		otherTaskPane := strings.HasPrefix(pane.Label, "posse:"+project.Name+":t") && pane.Label != task.PaneLabel

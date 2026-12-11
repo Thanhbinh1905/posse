@@ -195,7 +195,7 @@ func (s *Service) publish(out *axi.Context, args []string) (returnErr error) {
 	if len(parsed.Positionals) != 1 || strings.TrimSpace(parsed.Positionals[0]) == "" {
 		return axi.Usage("publish requires a Worker summary or --summary-file <path|->")
 	}
-	if !pathWithin(task.WorktreePath, cwd) {
+	if !pathInside(cwd, task.WorktreePath) {
 		return axi.Failure("publish_refused", "publish must run inside this Worker's Task Sandbox", false)
 	}
 	var member *memberMerge
@@ -410,7 +410,7 @@ func (s *Service) publishFullPipeline(out *axi.Context, db *store.DB, home strin
 		return axi.Failure("publish_refused", lane.memberLabel("full-pipeline publication supports PR and local delivery only"), false)
 	}
 	candidate, candidateErr := db.LatestValidationCandidate(ctx, task.ID, repo)
-	candidateCWD := candidateErr == nil && pathWithin(candidate.WorktreePath, cwd)
+	candidateCWD := candidateErr == nil && pathInside(cwd, candidate.WorktreePath)
 	summary := ""
 	if len(parsed.Positionals) == 1 {
 		summary = parsed.Positionals[0]
@@ -433,7 +433,7 @@ func (s *Service) publishFullPipeline(out *axi.Context, db *store.DB, home strin
 			return axi.Failure("publish_refused", "publish must run at the root of the private candidate checkout", false)
 		}
 	} else if project.IsWorkspace() {
-		if !pathWithin(task.WorktreePath, cwd) {
+		if !pathInside(cwd, task.WorktreePath) {
 			return axi.Failure("publish_refused", "publish must run inside this Worker's Task Sandbox or the Member's private candidate checkout", false)
 		}
 	} else if root, err := gitTop(ctx, ""); err != nil || !samePath(root, task.WorktreePath) {
