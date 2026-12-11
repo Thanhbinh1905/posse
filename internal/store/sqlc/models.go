@@ -847,6 +847,15 @@ type TaskAdoption struct {
 	CreatedAt    int64
 }
 
+type TaskBranchRemovalAuthorization struct {
+	ProjectID    int64
+	TaskID       int64
+	IntentID     int64
+	Ref          string
+	Tip          string
+	AuthorizedAt int64
+}
+
 type TaskBudgetUsage struct {
 	TaskID      int64
 	Launch      int64

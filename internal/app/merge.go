@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -704,10 +705,7 @@ func (s *Service) teardown(ctx *axi.Context, args []string) error {
 	if !inPlace && !reviewEnded && store.IsApprovedDiscardSourceState(task.State) && task.State != store.StateReported && task.State != store.StateMerged {
 		work := "a live Worker needs a User-approved cancellation"
 		if task.State == store.StateDone {
-			var err error
-			if work, err = s.unmergedWork(ctx.Context, db, project, task); err != nil {
-				return err
-			}
+			work = ""
 		} else if task.State == store.StateFailed {
 			empty, err := s.failedStartEmpty(ctx.Context, db, project, task)
 			if err != nil {
@@ -834,7 +832,43 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 	if discardable && !store.IsApprovedDiscardSourceState(task.State) {
 		return result, axi.Failure("teardown_refused", "Task in state "+string(task.State)+" cannot be discarded", false)
 	}
-	sandboxHeld, err := taskSandboxHeldBy(ctx, db, task)
+	var sandboxHeld bool
+	if !discardable && !inPlace && task.State == store.StateDone {
+		err = withSandboxStateLock(ctx, db, func() error {
+			var err error
+			sandboxHeld, err = taskSandboxHeldBy(ctx, db, task)
+			if err != nil {
+				return err
+			}
+			work := ""
+			if sandboxHeld {
+				work, err = s.unmergedWork(ctx, db, project, task)
+			} else {
+				var released bool
+				released, err = taskSandboxReleaseComplete(ctx, db, project.ID, task)
+				if err == nil && released {
+					work, err = releasedTaskWork(ctx, db, project, task)
+				} else if err == nil {
+					var pending bool
+					pending, err = taskSandboxReleasePending(ctx, db, project.ID, task)
+					if err == nil && pending {
+						work, err = releasedTaskWork(ctx, db, project, task)
+					} else if err == nil {
+						work = "Task Sandbox ownership is ambiguous"
+					}
+				}
+			}
+			if err != nil {
+				return err
+			}
+			if work != "" {
+				return axi.Failure("teardown_refused", "unmerged work requires --discard and User approval", false, work)
+			}
+			return nil
+		})
+	} else {
+		sandboxHeld, err = taskSandboxHeldBy(ctx, db, task)
+	}
 	if err != nil {
 		return result, err
 	}
@@ -1352,10 +1386,11 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 					return err
 				}
 				if sha != "" {
-					if _, err := gitOutput(ctx, project.Root, "update-ref", "-d", ref, sha); err != nil {
+					removed, err := removeTaskBranch(ctx, db, project, task, intent.ID, ref, sha)
+					if err != nil {
 						return err
 					}
-					result.BranchRemoved = true
+					result.BranchRemoved = removed
 				}
 				return nil
 			})
@@ -1416,10 +1451,11 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 						}
 					}
 					if merged {
-						if _, err := gitOutput(ctx, project.Root, "update-ref", "-d", ref, sha); err != nil {
+						removed, err := removeTaskBranch(ctx, db, project, task, intent.ID, ref, sha)
+						if err != nil {
 							return err
 						}
-						result.BranchRemoved = true
+						result.BranchRemoved = removed
 					}
 				}
 				return nil
@@ -1490,13 +1526,6 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 			return db.TransitionEndedReview(ctx, task.ID, task.State, "Review Task Sandbox released after it ended")
 		}
 		if !inPlace && task.State == store.StateDone {
-			work, workErr := s.unmergedWork(ctx, db, project, task)
-			if workErr != nil {
-				return workErr
-			}
-			if work != "" {
-				return axi.Failure("teardown_refused", "unmerged work requires --discard and User approval", false, work)
-			}
 			return db.TransitionWithoutUnmergedWork(ctx, task.ID, task.State, "Task Sandbox released with no unmerged work")
 		}
 		if !inPlace && task.State == store.StateFailed {
@@ -1554,6 +1583,140 @@ func withTeardownDetails(fields axi.Object, result teardownResult) axi.Object {
 		fields = append(fields, axi.Field{Key: "remote_branch_errors", Value: result.RemoteBranchErrors})
 	}
 	return fields
+}
+
+func taskSandboxReleaseComplete(ctx context.Context, db *store.DB, projectID int64, task store.Task) (bool, error) {
+	if task.SandboxID == 0 && task.WorktreePath == "" {
+		return false, nil
+	}
+	sandboxes, err := db.Sandboxes(ctx, projectID)
+	if err != nil {
+		return false, err
+	}
+	for _, sandbox := range sandboxes {
+		if task.SandboxID != 0 && sandbox.ID != task.SandboxID || task.SandboxID == 0 && sandbox.Path != task.WorktreePath {
+			continue
+		}
+		if sandbox.ProjectID != projectID {
+			return false, nil
+		}
+		if sandbox.State == "held" && sandbox.TaskID != task.ID {
+			return task.SandboxID == 0, nil
+		}
+		if sandbox.ReleasedAt == 0 {
+			return false, nil
+		}
+		return sandbox.State == "idle" && sandbox.TaskID == 0, nil
+	}
+	return false, nil
+}
+
+func taskSandboxReleasePending(ctx context.Context, db *store.DB, projectID int64, task store.Task) (bool, error) {
+	if task.SandboxID == 0 {
+		return false, nil
+	}
+	sandboxes, err := db.Sandboxes(ctx, projectID)
+	if err != nil {
+		return false, err
+	}
+	for _, sandbox := range sandboxes {
+		if sandbox.ID == task.SandboxID {
+			return sandbox.ProjectID == projectID && sandbox.State == "releasing" && sandbox.TaskID == task.ID, nil
+		}
+	}
+	return false, nil
+}
+
+func releasedTaskWork(ctx context.Context, db *store.DB, project store.Project, task store.Task) (string, error) {
+	if project.IsWorkspace() || task.Type != "change" || task.PRURL != "" {
+		return "Task may hold work beyond its base", nil
+	}
+	if _, err := db.LatestValidationCandidate(ctx, task.ID, ""); err == nil {
+		return "Task has a private validation candidate", nil
+	} else if !store.IsNotFound(err) {
+		return "", err
+	}
+	if task.Branch == "" {
+		return "Task has no recorded branch", nil
+	}
+	branchRef := "refs/heads/" + task.Branch
+	branchTip, err := gitOutput(ctx, project.Root, "rev-parse", "--verify", "--quiet", branchRef+"^{commit}")
+	if err != nil {
+		if gitRefMissing(err) {
+			_, authorized, err := db.TaskBranchRemovalAuthorization(ctx, task.ProjectID, task.ID, branchRef)
+			if err != nil {
+				return "", err
+			}
+			if authorized {
+				return "", nil
+			}
+			return "Task branch is missing", nil
+		}
+		return "", err
+	}
+	authorizedTip, authorized, err := db.TaskBranchRemovalAuthorization(ctx, task.ProjectID, task.ID, branchRef)
+	if err != nil {
+		return "", err
+	}
+	if authorized && authorizedTip != branchTip {
+		return "Task branch changed since safe removal was authorized", nil
+	}
+	for _, target := range []string{taskTargetBranch(project, task), "refs/remotes/origin/" + taskTargetBranch(project, task)} {
+		if !strings.HasPrefix(target, "refs/") {
+			target = "refs/heads/" + target
+		}
+		if _, err := gitOutput(ctx, project.Root, "rev-parse", "--verify", "--quiet", target+"^{commit}"); err != nil {
+			if gitRefMissing(err) {
+				continue
+			}
+			return "", err
+		}
+		if _, err := gitOutput(ctx, project.Root, "merge-base", "--is-ancestor", branchTip, target); err == nil {
+			return "", nil
+		} else {
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+				return "", err
+			}
+		}
+	}
+	if task.BaseRef == "" {
+		return "Task has no recorded base ref", nil
+	}
+	count, err := gitOutput(ctx, project.Root, "rev-list", "--count", task.BaseRef+".."+branchRef)
+	if err != nil {
+		return "Task base ref cannot be verified", nil
+	}
+	ahead, err := strconv.Atoi(count)
+	if err != nil || ahead != 0 {
+		return fmt.Sprintf("branch has %s commits ahead of %s", count, task.BaseRef), nil
+	}
+	return "", nil
+}
+
+func removeTaskBranch(ctx context.Context, db *store.DB, project store.Project, task store.Task, intentID int64, ref, tip string) (bool, error) {
+	currentTip, err := gitOutput(ctx, project.Root, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
+	if err != nil {
+		if !gitRefMissing(err) {
+			return false, err
+		}
+		authorizedTip, authorized, authErr := db.TaskBranchRemovalAuthorization(ctx, project.ID, task.ID, ref)
+		if authErr != nil {
+			return false, authErr
+		}
+		if authorized && authorizedTip == tip {
+			return false, nil
+		}
+		return false, fmt.Errorf("task branch disappeared without matching removal authorization: %s", ref)
+	}
+	if currentTip != tip {
+		return false, store.ErrTaskBranchRemovalTipChanged
+	}
+	if err := db.AuthorizeTaskBranchRemoval(ctx, project.ID, task.ID, intentID, ref, tip); err != nil {
+		return false, err
+	}
+	_, err = gitOutput(ctx, project.Root, "update-ref", "-d", ref, tip)
+	return err == nil, err
 }
 
 func taskSandboxHeldBy(ctx context.Context, db *store.DB, task store.Task) (bool, error) {
