@@ -1,16 +1,23 @@
-# Running the slow suites locally
+# Tests and CI
 
-CI splits `internal/app` and `internal/e2e` into shards, each run with a 15m `go test` timeout. `scripts/run-local-tests.sh` runs the same shards with the same flags.
+CI has two tiers, plus a nightly flake run.
+
+- **Pull request gate**, within 5 minutes. `scripts/preflight.sh` defines it and CI runs each step as one job: `lint` (format, vet, staticcheck, generated code, line ceilings, migration versions), `build` (the four release targets), `test` (tests of the packages the PR changes, without the race detector) and `contract` (`internal/e2e/contract_*`). Run `scripts/preflight.sh` before `posse publish`. A change that makes the gate take longer than 5 minutes must delete or speed up tests until it fits.
+- **Push to `main`**: the full suite, `go test -race ./...` and every E2E test. A release tag publishes only a commit whose full suite passed.
+- **Nightly**: `.github/workflows/flakes.yml` runs the race suite three times and the E2E suite twice on `main`. Every test already passed on `main`, so a failure marks a flaky test; the job summary counts failures per test.
+
+A Go file may have at most 1,000 lines. `scripts/file-length-ceilings` records `<lines> <path>` for each file that was longer when the limit started, and `scripts/rebuild-metrics.sh --check <base>` fails when a file exceeds its ceiling or the PR raises a ceiling. Lower a ceiling when its file shrinks.
+
+Run the full suite locally, from the repo root:
 
 ```sh
-scripts/run-local-tests.sh app 3     # internal/app tests of race shard 3
-scripts/run-local-tests.sh app       # internal/app tests of every race shard, one go test per shard
-scripts/run-local-tests.sh e2e 5     # E2E shard 5
+go test -race -count=1 -timeout=60m ./...
+go test -tags=e2e,perf -count=1 -timeout=2h ./internal/e2e
 ```
 
-List which test belongs to which shard with `scripts/run-race-shard.sh --plan` and `scripts/run-e2e-shard.sh --plan`. E2E needs the Herdr release pinned in `.github/workflows/ci.yml` on `PATH`.
+E2E needs the Herdr release pinned in `.github/actions/herdr/action.yml` on `PATH`.
 
-A single package without sharding needs a longer timeout: `go test ./internal/app -timeout 45m -run <pattern>`.
+A test may be quarantined only while an open GitHub issue assigned to a named owner records the test, the reason, and an expiry date. Quarantine is a tracking label, not a CI exclusion: quarantined tests keep running in their normal jobs and their failures stay visible. Do not add skip directives, filters or allow-failure rules for quarantined tests.
 
 ## Run the full race suite in a Worker
 

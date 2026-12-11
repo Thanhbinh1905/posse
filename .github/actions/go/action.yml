@@ -1,0 +1,42 @@
+name: Go
+description: Install the Go version in go.mod, restore the job's Go caches and download modules. A push to main saves the caches; other events only restore them.
+inputs:
+  cache:
+    description: Cache name, one per job
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+      with:
+        go-version-file: go.mod
+        cache: false
+    - if: ${{ github.event_name == 'push' }}
+      uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+      with:
+        path: |
+          ~/.cache/go-build
+          ~/go/pkg/mod
+        key: go-${{ inputs.cache }}-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+        restore-keys: |
+          go-${{ inputs.cache }}-${{ runner.os }}-${{ hashFiles('go.sum') }}-
+          go-${{ inputs.cache }}-${{ runner.os }}-
+    - if: ${{ github.event_name != 'push' }}
+      uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+      with:
+        path: |
+          ~/.cache/go-build
+          ~/go/pkg/mod
+        key: go-${{ inputs.cache }}-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+        restore-keys: |
+          go-${{ inputs.cache }}-${{ runner.os }}-${{ hashFiles('go.sum') }}-
+          go-${{ inputs.cache }}-${{ runner.os }}-
+    - name: Download Go modules
+      shell: bash
+      run: |
+        for attempt in 1 2 3; do
+          go mod download && exit 0
+          echo "go mod download failed (attempt $attempt)" >&2
+          sleep $((attempt * 5))
+        done
+        exit 1

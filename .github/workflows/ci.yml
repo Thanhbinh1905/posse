@@ -1,3 +1,5 @@
+# Two tiers. A pull request runs the gate in scripts/preflight.sh, one job per
+# step, and must finish within 5 minutes. A push to main runs the full suite.
 # Pull requests, including forks, run only on GitHub-hosted runners.
 # No job receives repository secrets or write permissions.
 name: CI
@@ -12,6 +14,8 @@ permissions:
 
 env:
   GOPROXY: https://proxy.golang.org|direct
+  # A pull request checks out its merge commit, whose first parent is the base.
+  PREFLIGHT_BASE: HEAD^1
 
 # One group per workflow and ref: a new push to the same PR cancels its superseded run,
 # while runs for different PRs do not cancel each other. A push to main is keyed on its
@@ -23,353 +27,66 @@ concurrency:
 jobs:
   lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
+          fetch-depth: 2
           persist-credentials: false
-      - name: Check production and test Go line ceilings
-        run: scripts/rebuild-metrics.sh --check
-      - name: Check rebuild metrics
-        run: python3 -m unittest scripts/tests/test_rebuild_metrics.py
-      - name: Clean stale job-local Go caches
-        run: |
-          cache_prefix="$RUNNER_TEMP/posse-${{ github.repository_id }}"
-          for cache in "$RUNNER_TEMP"/posse-go-cache-* "$RUNNER_TEMP"/posse-go-mod-* "$cache_prefix"-go-cache-* "$cache_prefix"-go-mod-*; do
-            [ -d "$cache" ] || continue
-            case "$cache" in
-              *-"$GITHUB_RUN_ID"-"$GITHUB_RUN_ATTEMPT"-*) continue ;;
-            esac
-            find "$cache" -type d -exec chmod u+w {} +
-            rm -rf -- "$cache"
-          done
-      - name: Use job-local Go caches
-        run: |
-          echo "GOCACHE=$RUNNER_TEMP/posse-${{ github.repository_id }}-go-cache-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-lint" >> "$GITHUB_ENV"
-          echo "GOMODCACHE=$RUNNER_TEMP/posse-go-mod" >> "$GITHUB_ENV"
-      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+      - uses: ./.github/actions/go
         with:
-          go-version-file: go.mod
-          cache: false
-      - uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
-        with:
-          path: ${{ runner.temp }}/posse-go-mod
-          key: go-mod-${{ runner.os }}-lint-${{ hashFiles('go.sum') }}
-          restore-keys: |
-            go-mod-${{ runner.os }}-lint-
-      - name: Download Go modules
-        run: |
-          for attempt in 1 2 3; do
-            go mod download &&
-            scripts/staticcheck.sh --version >/dev/null && exit 0
-            echo "go mod download failed (attempt $attempt)" >&2
-            sleep $((attempt * 5))
-          done
-          exit 1
-      - name: Check formatting
-        run: |
-          files=$(git ls-files '*.go' | xargs gofmt -l)
-          if [ -n "$files" ]; then
-            printf '%s\n' "$files"
-            exit 1
-          fi
-      - name: Vet
-        run: go vet -tags=e2e,perf ./...
-      - name: Staticcheck
-        run: scripts/staticcheck.sh
-      - name: Check generated code
-        run: |
-          go generate ./...
-          git diff --exit-code
-      - name: Clean job-local Go caches
-        if: ${{ always() }}
-        run: |
-          if [ -d "$GOCACHE" ]; then
-            find "$GOCACHE" -type d -exec chmod u+w {} +
-          fi
-          rm -rf -- "$GOCACHE"
+          cache: lint
+      - run: scripts/preflight.sh lint
 
-  test-plan:
+  build:
     runs-on: ubuntu-latest
-    outputs:
-      shards: ${{ steps.plan.outputs.shards }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
+          fetch-depth: 2
           persist-credentials: false
-      - name: Use job-local Go caches
-        run: |
-          echo "GOCACHE=$RUNNER_TEMP/posse-${{ github.repository_id }}-go-cache-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-test-plan" >> "$GITHUB_ENV"
-          echo "GOMODCACHE=$RUNNER_TEMP/posse-go-mod" >> "$GITHUB_ENV"
-      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+      - uses: ./.github/actions/go
         with:
-          go-version-file: go.mod
-          cache: false
-      - uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
-        with:
-          path: ${{ runner.temp }}/posse-go-mod
-          key: go-mod-${{ runner.os }}-${{ hashFiles('go.sum') }}
-          restore-keys: |
-            go-mod-${{ runner.os }}-
-      - name: Download Go modules
-        run: |
-          for attempt in 1 2 3; do
-            go mod download && exit 0
-            echo "go mod download failed (attempt $attempt)" >&2
-            sleep $((attempt * 5))
-          done
-          exit 1
-      - name: Check race shard assignments
-        run: scripts/run-race-shard.sh --self-test
-      - name: Check changed-test stress script
-        run: scripts/stress-changed-tests.sh --self-test
-      - name: Check test result recording and summary
-        run: python3 -m unittest scripts/tests/test_results.py
-      - name: Plan race shards
-        id: plan
-        run: echo "shards=$(scripts/run-race-shard.sh --matrix)" >> "$GITHUB_OUTPUT"
-      - name: Clean job-local Go caches
-        if: ${{ always() }}
-        run: |
-          if [ -d "$GOCACHE" ]; then
-            find "$GOCACHE" -type d -exec chmod u+w {} +
-          fi
-          rm -rf -- "$GOCACHE"
-
-  test-shard:
-    name: test shard ${{ matrix.shard }}
-    needs: [test-plan]
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: ${{ fromJSON(needs.test-plan.outputs.shards) }}
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          persist-credentials: false
-      - name: Use job-local Go caches
-        run: |
-          echo "GOCACHE=$RUNNER_TEMP/posse-${{ github.repository_id }}-go-cache-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-test-${{ matrix.shard }}" >> "$GITHUB_ENV"
-          echo "GOMODCACHE=$RUNNER_TEMP/posse-go-mod" >> "$GITHUB_ENV"
-      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
-        with:
-          go-version-file: go.mod
-          cache: false
-      - uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
-        with:
-          path: ${{ runner.temp }}/posse-go-mod
-          key: go-mod-${{ runner.os }}-${{ hashFiles('go.sum') }}
-          restore-keys: |
-            go-mod-${{ runner.os }}-
-      - name: Download Go modules
-        run: |
-          for attempt in 1 2 3; do
-            go mod download && exit 0
-            echo "go mod download failed (attempt $attempt)" >&2
-            sleep $((attempt * 5))
-          done
-          exit 1
-      - name: Run race-enabled test shard
-        env:
-          POSSE_E2E_TMP_PREFIX: posse-e2e-${{ github.run_id }}-${{ github.run_attempt }}-test-${{ matrix.shard }}-
-          POSSE_TEST_HEAD: ${{ github.sha }}
-          POSSE_TEST_RESULTS: ${{ runner.temp }}/test-results.jsonl
-        run: scripts/run-race-shard.sh "${{ matrix.shard }}" "${{ strategy.job-total }}"
-      - name: Ensure per-test results file
-        if: ${{ always() }}
-        run: touch "$RUNNER_TEMP/test-results.jsonl"
-      - name: Upload per-test results
-        if: ${{ always() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: test-results-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
-          path: ${{ runner.temp }}/test-results.jsonl
-          if-no-files-found: warn
-      - name: Clean test temporary roots and caches
-        if: ${{ always() }}
-        run: |
-          prefix="posse-e2e-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-test-${{ matrix.shard }}-"
-          for root in /tmp/"$prefix"*; do
-            [ -d "$root" ] || continue
-            find "$root" -type d -exec chmod u+rwx {} +
-            rm -rf -- "$root"
-          done
-          if [ -d "$GOCACHE" ]; then
-            find "$GOCACHE" -type d -exec chmod u+w {} +
-          fi
-          rm -rf -- "$GOCACHE"
+          cache: build
+      - run: scripts/preflight.sh build
 
   test:
-    if: ${{ always() }}
-    needs: [test-shard]
     runs-on: ubuntu-latest
-    steps:
-      - name: Preserve the required test check
-        env:
-          SHARDS_RESULT: ${{ needs.test-shard.result }}
-        run: |
-          if [ "$SHARDS_RESULT" != success ]; then
-            echo "Race test shard matrix result: $SHARDS_RESULT"
-            exit 1
-          fi
-          echo "All race-enabled test shards passed."
-
-  e2e-plan:
-    runs-on: ubuntu-latest
-    outputs:
-      shards: ${{ steps.plan.outputs.shards }}
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
+          fetch-depth: 2
           persist-credentials: false
-      - name: Use job-local Go caches
-        run: |
-          echo "GOCACHE=$RUNNER_TEMP/posse-${{ github.repository_id }}-go-cache-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-e2e-plan" >> "$GITHUB_ENV"
-          echo "GOMODCACHE=$RUNNER_TEMP/posse-go-mod" >> "$GITHUB_ENV"
-      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+      - uses: ./.github/actions/go
         with:
-          go-version-file: go.mod
-          cache: false
-      - uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
-        with:
-          path: ${{ runner.temp }}/posse-go-mod
-          key: go-mod-${{ runner.os }}-${{ hashFiles('go.sum') }}
-          restore-keys: |
-            go-mod-${{ runner.os }}-
-      - name: Download Go modules
-        run: |
-          for attempt in 1 2 3; do
-            go mod download && exit 0
-            echo "go mod download failed (attempt $attempt)" >&2
-            sleep $((attempt * 5))
-          done
-          exit 1
-      - name: Check E2E shard assignments
-        run: scripts/run-e2e-shard.sh --self-test
-      - name: Plan E2E shards
-        id: plan
-        run: echo "shards=$(scripts/run-e2e-shard.sh --matrix)" >> "$GITHUB_OUTPUT"
-      - name: Clean job-local Go caches
-        if: ${{ always() }}
-        run: |
-          if [ -d "$GOCACHE" ]; then
-            find "$GOCACHE" -type d -exec chmod u+w {} +
-          fi
-          rm -rf -- "$GOCACHE"
-
-  e2e-shard:
-    name: e2e shard ${{ matrix.shard }}
-    needs: [e2e-plan]
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: ${{ fromJSON(needs.e2e-plan.outputs.shards) }}
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          persist-credentials: false
-      - name: Use job-local Go caches
-        run: |
-          echo "GOCACHE=$RUNNER_TEMP/posse-${{ github.repository_id }}-go-cache-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-e2e-${{ matrix.shard }}" >> "$GITHUB_ENV"
-          echo "GOMODCACHE=$RUNNER_TEMP/posse-go-mod" >> "$GITHUB_ENV"
-      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
-        with:
-          go-version-file: go.mod
-          cache: false
-      - uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
-        with:
-          path: ${{ runner.temp }}/posse-go-mod
-          key: go-mod-${{ runner.os }}-${{ hashFiles('go.sum') }}
-          restore-keys: |
-            go-mod-${{ runner.os }}-
-      - name: Download Go modules
-        run: |
-          for attempt in 1 2 3; do
-            go mod download && exit 0
-            echo "go mod download failed (attempt $attempt)" >&2
-            sleep $((attempt * 5))
-          done
-          exit 1
-      - name: Install pinned Herdr release
-        run: |
-          tool_dir="$RUNNER_TEMP/posse-tools-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${GITHUB_JOB}/herdr"
-          mkdir -p "$tool_dir"
-          herdr="$tool_dir/herdr"
-          curl --retry 5 --retry-all-errors --retry-delay 5 -fsSL \
-            https://github.com/herdrdev/herdr/releases/download/v0.9.1/herdr-linux-x86_64 \
-            -o "$herdr"
-          printf '%s  %s\n' \
-            2a02fed16beb651ef006e1d43f048f652ca4dc58ad053cd2d44450563d5c54b7 \
-            "$herdr" | sha256sum --check --status
-          chmod 755 "$herdr"
-          echo "$tool_dir" >> "$GITHUB_PATH"
-          "$herdr" --version
-      - name: Run first isolated Herdr end-to-end shard
-        env:
-          POSSE_E2E_TMP_PREFIX: posse-e2e-${{ github.run_id }}-${{ github.run_attempt }}-pass1-shard-${{ matrix.shard }}-
-          POSSE_TEST_HEAD: ${{ github.sha }}
-          POSSE_TEST_RESULTS: ${{ runner.temp }}/test-results.jsonl
-        run: scripts/run-e2e-shard.sh "${{ matrix.shard }}" "${{ strategy.job-total }}"
-      - name: Check command CPU budgets without the race detector
-        if: ${{ matrix.shard == 1 }}
-        env:
-          POSSE_E2E_TMP_PREFIX: posse-e2e-${{ github.run_id }}-${{ github.run_attempt }}-pass1-shard-${{ matrix.shard }}-perf-
-          POSSE_TEST_HEAD: ${{ github.sha }}
-          POSSE_TEST_RESULTS: ${{ runner.temp }}/test-results.jsonl
-        run: python3 scripts/test-results.py record --shard perf -- go test -tags='e2e perf' -json -v -count=1 ./internal/e2e -run '^TestCommandPerformanceBudgets$'
-      - name: Ensure per-test results file
-        if: ${{ always() }}
-        run: touch "$RUNNER_TEMP/test-results.jsonl"
-      - name: Upload per-test results
-        if: ${{ always() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: e2e-results-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
-          path: ${{ runner.temp }}/test-results.jsonl
-          if-no-files-found: warn
-      - name: Clean first-pass Herdr processes, fixtures and caches
-        if: ${{ always() }}
-        run: |
-          prefix="posse-e2e-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-pass1-shard-${{ matrix.shard }}-"
-          for process in /proc/[0-9]*; do
-            [ -r "$process/environ" ] || continue
-            if ! tr '\0' '\n' < "$process/environ" 2>/dev/null | grep -Fxq 'POSSE_TEST_HERDR=1'; then
-              continue
-            fi
-            if ! tr '\0' '\n' < "$process/environ" 2>/dev/null | grep -Eq "^XDG_CONFIG_HOME=/tmp/${prefix}[^/]*/xdg$"; then
-              continue
-            fi
-            command_line=$(tr '\0' ' ' < "$process/cmdline" 2>/dev/null || true)
-            case "$command_line" in
-              *herdr*server*) kill "${process##*/}" 2>/dev/null || true ;;
-            esac
-          done
-          for root in /tmp/"$prefix"* /var/tmp/"$prefix"installed-*; do
-            [ -d "$root" ] || continue
-            find "$root" -type d -exec chmod u+rwx {} +
-            rm -rf -- "$root"
-          done
-          rm -rf -- "$RUNNER_TEMP/posse-tools-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
-          if [ -d "$GOCACHE" ]; then
-            find "$GOCACHE" -type d -exec chmod u+w {} +
-          fi
-          rm -rf -- "$GOCACHE"
+          cache: test
+      - name: Test changed packages
+        if: ${{ github.event_name == 'pull_request' }}
+        run: scripts/preflight.sh test
+      - name: Run every unit test with the race detector
+        if: ${{ github.event_name == 'push' }}
+        run: go test -race -count=1 -timeout=60m ./...
 
   e2e:
-    if: ${{ always() }}
-    needs: [e2e-shard]
     runs-on: ubuntu-latest
+    timeout-minutes: 150
     steps:
-      - name: Preserve the required e2e check
-        env:
-          SHARDS_RESULT: ${{ needs.e2e-shard.result }}
-        run: |
-          if [ "$SHARDS_RESULT" != success ]; then
-            echo "E2E shard matrix result: $SHARDS_RESULT"
-            exit 1
-          fi
-          echo "All E2E shards passed."
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: ./.github/actions/go
+        with:
+          cache: e2e
+      - uses: ./.github/actions/herdr
+      - name: Run the contract suite
+        if: ${{ github.event_name == 'pull_request' }}
+        run: scripts/preflight.sh contract
+      - name: Run every E2E test and the command CPU budgets
+        if: ${{ github.event_name == 'push' }}
+        run: go test -tags=e2e,perf -count=1 -v -timeout=2h ./internal/e2e
 
   installer:
     runs-on: ubuntu-latest
@@ -426,228 +143,3 @@ jobs:
       - name: Clean installer tool downloads
         if: ${{ always() }}
         run: rm -rf -- "$RUNNER_TEMP/posse-tools-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-installer"
-
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          persist-credentials: false
-      - name: Use job-local Go caches
-        run: |
-          echo "GOCACHE=$RUNNER_TEMP/posse-${{ github.repository_id }}-go-cache-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-build" >> "$GITHUB_ENV"
-          echo "GOMODCACHE=$RUNNER_TEMP/posse-go-mod" >> "$GITHUB_ENV"
-      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
-        with:
-          go-version-file: go.mod
-          cache: false
-      - uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
-        with:
-          path: ${{ runner.temp }}/posse-go-mod
-          key: go-mod-${{ runner.os }}-${{ hashFiles('go.sum') }}
-          restore-keys: |
-            go-mod-${{ runner.os }}-
-      - name: Download Go modules
-        run: |
-          for attempt in 1 2 3; do
-            go mod download && exit 0
-            echo "go mod download failed (attempt $attempt)" >&2
-            sleep $((attempt * 5))
-          done
-          exit 1
-      - name: Cross-compile release targets
-        run: |
-          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
-            os=${target%/*}
-            arch=${target#*/}
-            CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" \
-              go build -trimpath -ldflags="-X main.version=ci" \
-              -o "$RUNNER_TEMP/posse-$os-$arch" ./cmd/posse
-          done
-      - name: Clean cross-compile output
-        if: ${{ always() }}
-        run: |
-          rm -f -- "$RUNNER_TEMP/posse-linux-amd64" "$RUNNER_TEMP/posse-linux-arm64" "$RUNNER_TEMP/posse-darwin-amd64" "$RUNNER_TEMP/posse-darwin-arm64"
-          if [ -d "$GOCACHE" ]; then
-            find "$GOCACHE" -type d -exec chmod u+w {} +
-          fi
-          rm -rf -- "$GOCACHE"
-
-  stress-unit:
-    name: stress changed unit tests
-    if: ${{ github.event_name == 'pull_request' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Use job-local Go caches
-        run: |
-          echo "GOCACHE=$RUNNER_TEMP/posse-${{ github.repository_id }}-go-cache-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-stress-unit" >> "$GITHUB_ENV"
-          echo "GOMODCACHE=$RUNNER_TEMP/posse-go-mod" >> "$GITHUB_ENV"
-      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
-        with:
-          go-version-file: go.mod
-          cache: false
-      - uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
-        with:
-          path: ${{ runner.temp }}/posse-go-mod
-          key: go-mod-${{ runner.os }}-${{ hashFiles('go.sum') }}
-          restore-keys: |
-            go-mod-${{ runner.os }}-
-      - name: Download Go modules
-        run: |
-          for attempt in 1 2 3; do
-            go mod download && exit 0
-            echo "go mod download failed (attempt $attempt)" >&2
-            sleep $((attempt * 5))
-          done
-          exit 1
-      - name: List changed unit tests
-        id: changed
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          listing=$(scripts/stress-changed-tests.sh --list "$BASE_SHA")
-          tests=$(printf '%s\n' "$listing" | awk '$1 == "unit"')
-          printf '%s\n' "$tests"
-          if [ -n "$tests" ]; then echo "any=true" >> "$GITHUB_OUTPUT"; fi
-      - name: Stress changed unit tests with the race detector
-        if: ${{ steps.changed.outputs.any == 'true' }}
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          POSSE_E2E_TMP_PREFIX: posse-e2e-${{ github.run_id }}-${{ github.run_attempt }}-stress-unit-
-          POSSE_STRESS_UNIT_BUDGET: 600
-          POSSE_TEST_HEAD: ${{ github.sha }}
-          POSSE_TEST_RESULTS: ${{ runner.temp }}/test-results.jsonl
-        run: scripts/stress-changed-tests.sh --run unit "$BASE_SHA"
-      - name: Ensure per-test results file
-        if: ${{ always() }}
-        run: touch "$RUNNER_TEMP/test-results.jsonl"
-      - name: Upload per-test results
-        if: ${{ always() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: stress-unit-results-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/test-results.jsonl
-          if-no-files-found: warn
-      - name: Clean test temporary roots and caches
-        if: ${{ always() }}
-        run: |
-          prefix="posse-e2e-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-stress-unit-"
-          for root in /tmp/"$prefix"*; do
-            [ -d "$root" ] || continue
-            find "$root" -type d -exec chmod u+rwx {} +
-            rm -rf -- "$root"
-          done
-          if [ -d "$GOCACHE" ]; then
-            find "$GOCACHE" -type d -exec chmod u+w {} +
-          fi
-          rm -rf -- "$GOCACHE"
-
-  stress-e2e:
-    name: stress changed e2e tests
-    if: ${{ github.event_name == 'pull_request' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Use job-local Go caches
-        run: |
-          echo "GOCACHE=$RUNNER_TEMP/posse-${{ github.repository_id }}-go-cache-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-stress-e2e" >> "$GITHUB_ENV"
-          echo "GOMODCACHE=$RUNNER_TEMP/posse-go-mod" >> "$GITHUB_ENV"
-      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
-        with:
-          go-version-file: go.mod
-          cache: false
-      - uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
-        with:
-          path: ${{ runner.temp }}/posse-go-mod
-          key: go-mod-${{ runner.os }}-${{ hashFiles('go.sum') }}
-          restore-keys: |
-            go-mod-${{ runner.os }}-
-      - name: Download Go modules
-        run: |
-          for attempt in 1 2 3; do
-            go mod download && exit 0
-            echo "go mod download failed (attempt $attempt)" >&2
-            sleep $((attempt * 5))
-          done
-          exit 1
-      - name: List changed e2e tests
-        id: changed
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          listing=$(scripts/stress-changed-tests.sh --list "$BASE_SHA")
-          tests=$(printf '%s\n' "$listing" | awk '$1 == "e2e"')
-          printf '%s\n' "$tests"
-          if [ -n "$tests" ]; then echo "any=true" >> "$GITHUB_OUTPUT"; fi
-      - name: Install pinned Herdr release
-        if: ${{ steps.changed.outputs.any == 'true' }}
-        run: |
-          tool_dir="$RUNNER_TEMP/posse-tools-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${GITHUB_JOB}/herdr"
-          mkdir -p "$tool_dir"
-          herdr="$tool_dir/herdr"
-          curl --retry 5 --retry-all-errors --retry-delay 5 -fsSL \
-            https://github.com/herdrdev/herdr/releases/download/v0.9.1/herdr-linux-x86_64 \
-            -o "$herdr"
-          printf '%s  %s\n' \
-            2a02fed16beb651ef006e1d43f048f652ca4dc58ad053cd2d44450563d5c54b7 \
-            "$herdr" | sha256sum --check --status
-          chmod 755 "$herdr"
-          echo "$tool_dir" >> "$GITHUB_PATH"
-          "$herdr" --version
-      - name: Stress changed E2E tests
-        if: ${{ steps.changed.outputs.any == 'true' }}
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          POSSE_E2E_TMP_PREFIX: posse-e2e-${{ github.run_id }}-${{ github.run_attempt }}-stress-e2e-
-          POSSE_TEST_HEAD: ${{ github.sha }}
-          POSSE_TEST_RESULTS: ${{ runner.temp }}/test-results.jsonl
-        run: scripts/stress-changed-tests.sh --run e2e "$BASE_SHA"
-      - name: Ensure per-test results file
-        if: ${{ always() }}
-        run: touch "$RUNNER_TEMP/test-results.jsonl"
-      - name: Upload per-test results
-        if: ${{ always() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: stress-e2e-results-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/test-results.jsonl
-          if-no-files-found: warn
-      - name: Clean stress Herdr processes, fixtures and tools
-        if: ${{ always() }}
-        run: |
-          prefix="posse-e2e-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-stress-e2e-"
-          for process in /proc/[0-9]*; do
-            [ -r "$process/environ" ] || continue
-            if ! tr '\0' '\n' < "$process/environ" 2>/dev/null | grep -Fxq 'POSSE_TEST_HERDR=1'; then
-              continue
-            fi
-            if ! tr '\0' '\n' < "$process/environ" 2>/dev/null | grep -Eq "^XDG_CONFIG_HOME=/tmp/${prefix}[^/]*/xdg$"; then
-              continue
-            fi
-            command_line=$(tr '\0' ' ' < "$process/cmdline" 2>/dev/null || true)
-            case "$command_line" in
-              *herdr*server*) kill "${process##*/}" 2>/dev/null || true ;;
-            esac
-          done
-          for root in /tmp/"$prefix"* /var/tmp/"$prefix"installed-*; do
-            [ -d "$root" ] || continue
-            find "$root" -type d -exec chmod u+rwx {} +
-            rm -rf -- "$root"
-          done
-          rm -rf -- "$RUNNER_TEMP/posse-tools-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
-      - name: Clean job-local Go caches
-        if: ${{ always() }}
-        run: |
-          if [ -d "$GOCACHE" ]; then
-            find "$GOCACHE" -type d -exec chmod u+w {} +
-          fi
-          rm -rf -- "$GOCACHE"
