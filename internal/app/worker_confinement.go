@@ -343,7 +343,11 @@ func workerConfinementEnvironment(home, sandbox, scratch, taskHome, kind, mode s
 	if err != nil {
 		return nil, fmt.Errorf("resolve %s for Worker confinement: %w", command, err)
 	}
-	shim := "#!/bin/sh\nexec " + shellQuote(posse) + " _confine " + shellQuote(string(encoded)) + " " + shellQuote(target) + " \"$@\"\n"
+	executable, err := createWorkerExecutableAlias(taskHome, command, target)
+	if err != nil {
+		return nil, fmt.Errorf("prepare %s executable for Worker confinement: %w", command, err)
+	}
+	shim := "#!/bin/sh\nexec " + shellQuote(posse) + " _confine " + shellQuote(string(encoded)) + " " + shellQuote(executable) + " \"$@\"\n"
 	if err := replaceFile(filepath.Join(binDir, command), []byte(shim), 0o700); err != nil {
 		return nil, err
 	}
@@ -943,6 +947,21 @@ func realDirectoryWithoutSymlink(path string) (string, error) {
 	}
 	return realDirectory(path)
 }
+func createWorkerExecutableAlias(taskHome, command, target string) (string, error) {
+	directory := filepath.Join(taskHome, "harness-home", "exec")
+	if err := ensurePrivateDirectory(directory); err != nil {
+		return "", err
+	}
+	alias := filepath.Join(directory, command)
+	if err := os.Remove(alias); err != nil && !os.IsNotExist(err) {
+		return "", err
+	}
+	if err := os.Symlink(target, alias); err != nil {
+		return "", err
+	}
+	return alias, nil
+}
+
 func lookPathOutsidePrivateHomes(command, home string) (string, error) {
 	for _, directory := range filepath.SplitList(effectiveUserShellPath(home, os.Getenv("PATH"))) {
 		if !filepath.IsAbs(directory) || strings.Contains(directory, string(filepath.Separator)+"harness-home") {
@@ -952,15 +971,16 @@ func lookPathOutsidePrivateHomes(command, home string) (string, error) {
 		if err != nil || workerControlledPath(home, resolvedDirectory) {
 			continue
 		}
-		candidate, err := filepath.EvalSymlinks(filepath.Join(resolvedDirectory, command))
-		if err != nil || workerControlledPath(home, candidate) {
+		candidate := filepath.Join(resolvedDirectory, command)
+		resolvedCandidate, err := filepath.EvalSymlinks(candidate)
+		if err != nil || workerControlledPath(home, resolvedCandidate) {
 			continue
 		}
-		info, err := os.Stat(candidate)
+		info, err := os.Stat(resolvedCandidate)
 		if err != nil || info.IsDir() || info.Mode()&0111 == 0 {
 			continue
 		}
-		return filepath.Abs(candidate)
+		return filepath.Abs(resolvedCandidate)
 	}
 	return "", exec.ErrNotFound
 }
