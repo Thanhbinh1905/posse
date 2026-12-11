@@ -1,0 +1,98 @@
+//go:build e2e
+
+package e2e
+
+import (
+	"encoding/json"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestContractI2DiscardPreservesUnmergedWork(t *testing.T) {
+	f := newContractFixture(t, "local")
+	task := f.start(t, "t1", "change", "")
+	head := f.commit(t, task, "unmerged.txt")
+	f.done(t, task)
+	f.state(t, "t1", "done")
+	f.refused(t, f.repo, f.leadEnv, "teardown", "t1", "--discard")
+	if got := f.head(t, task.Worktree, "HEAD"); got != head {
+		t.Fatalf("refused discard lost %s", head)
+	}
+	f.ok(t, f.repo, f.leadEnv, "teardown", "t1", "--discard", "--user-approved", "Discard this change but preserve its work")
+	f.state(t, "t1", "torn-down")
+	bundles, err := filepath.Glob(filepath.Join(f.home, "projects", "shop", "tasks", "t1", "discard", "*.bundle"))
+	if err != nil || len(bundles) != 1 {
+		t.Fatalf("recoverable bundles: %v (%v)", bundles, err)
+	}
+	recovered := filepath.Join(f.root, "recovered")
+	gitTest(t, f.env, f.repo, "clone", f.remote, recovered)
+	refs := strings.Fields(gitTest(t, f.env, f.repo, "bundle", "list-heads", bundles[0]))
+	if len(refs) != 2 || refs[0] != head {
+		t.Fatalf("bundle does not advertise %s: %v", head, refs)
+	}
+	gitTest(t, f.env, recovered, "fetch", bundles[0], refs[1])
+	gitTest(t, f.env, recovered, "checkout", "FETCH_HEAD")
+	if got := f.head(t, recovered, "HEAD"); got != head {
+		t.Fatalf("recovered %s, want %s", got, head)
+	}
+	if got := readTestFile(t, filepath.Join(recovered, "unmerged.txt")); got != "contract work\n" {
+		t.Fatalf("recovered content: %q", got)
+	}
+}
+
+func TestContractI3ExclusiveSandboxAndLead(t *testing.T) {
+	f := newContractFixture(t, "local")
+	first := f.start(t, "t1", "change", "")
+	second := f.start(t, "t2", "change", "")
+	if first.Worktree == second.Worktree {
+		t.Fatalf("Tasks share Sandbox %s", first.Worktree)
+	}
+	f.commit(t, first, "first.txt")
+	f.commit(t, second, "second.txt")
+	for _, pair := range [][2]string{{first.Worktree, "second.txt"}, {second.Worktree, "first.txt"}} {
+		if out, err := gitCommand(f.env, pair[0], "cat-file", "-e", "HEAD:"+pair[1]); err == nil {
+			t.Fatalf("cross-Sandbox content: %s", out)
+		}
+	}
+	cmd := exec.Command("herdr", "workspace", "create", "--cwd", f.repo, "--label", "second-lead", "--no-focus")
+	cmd.Env = f.env
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("create isolated second workspace: %v\n%s", err, out)
+	}
+	var response struct {
+		Result workspaceResult `json:"result"`
+	}
+	if err := json.Unmarshal(out, &response); err != nil {
+		t.Fatalf("workspace: %v\n%s", err, out)
+	}
+	workspace := response.Result
+	if workspace.RootPane.PaneID == "" {
+		t.Fatalf("workspace has no pane: %s", out)
+	}
+	env := setEnv(f.callerEnv, "HERDR_PANE_ID", workspace.RootPane.PaneID)
+	env = setEnv(env, "HERDR_TAB_ID", workspace.RootPane.TabID)
+	env = setEnv(env, "HERDR_WORKSPACE_ID", workspace.Workspace.WorkspaceID)
+	f.refused(t, f.repo, env, "up", "--name", "shop", "--yes")
+	third := f.start(t, "t3", "change", "")
+	if third.Worktree == first.Worktree || third.Worktree == second.Worktree {
+		t.Fatalf("third Task reused an occupied Sandbox: %+v", third)
+	}
+}
+
+func TestContractI4ConfiguredSkillRequired(t *testing.T) {
+	f := newContractFixture(t, "local")
+	f.ok(t, f.repo, f.env, "config", "set", "skills.change", `["posse-tdd"]`)
+	task := f.start(t, "t1", "change", "")
+	f.commit(t, task, "skill.txt")
+	env := f.workerEnv(t, task)
+	f.refused(t, task.Worktree, env, "signal", "done", "Finished without skill", "--turn", "launch:1")
+	if state := f.show(t, "t1").State; state == "done" {
+		t.Fatal("unused configured skill admitted done")
+	}
+	f.ok(t, task.Worktree, env, "_skill-use", "posse-tdd")
+	f.done(t, task)
+	f.state(t, "t1", "done")
+}
