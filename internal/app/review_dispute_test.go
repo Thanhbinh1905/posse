@@ -51,8 +51,8 @@ auto_teardown = "never"
 	if err := os.WriteFile(evidence, []byte("Test: backend validation rejects this finding.\nHead: "+backendHead+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if code := f.run("review", "dispute", "t1", "F-2", "--evidence", evidence); code == 0 || !strings.Contains(f.out.String(), "evidence_unpinned") {
-		t.Fatalf("backend evidence authorized another workspace member: code=%d output=%s", code, f.out.String())
+	if code := f.run("review", "dispute", "t1", "F-2", "--evidence", evidence); code == 0 || !strings.Contains(f.out.String(), "Head: ") || strings.Contains(f.out.String(), "Head: "+backendHead) || !strings.Contains(f.out.String(), "Test: <test command and result>") {
+		t.Fatalf("backend evidence rejection omitted required member head or accepted format: code=%d output=%s", code, f.out.String())
 	}
 	if code := f.run("review", "dispute", "t1", "F-1", "--evidence", evidence); code != 0 {
 		t.Fatalf("create workspace dispute Decision: %d %s", code, f.out.String())
@@ -266,6 +266,28 @@ func TestReviewDisputeRefusesResolvedFindingStates(t *testing.T) {
 	}
 }
 
+func TestReviewDisputeEvidenceRejectionIsActionable(t *testing.T) {
+	f := newPRMergeFixture(t, "local", store.StateDone)
+	defer f.db.Close()
+	ctx := context.Background()
+	verdict := store.Verdict{TaskID: f.task.ID, Repository: f.project.Name, Provider: store.GreenhouseReviewProvider, Protocol: "2", Grant: "shop/t1/shop/r1", Head: f.headSHA, Target: f.headSHA, ReviewBase: f.headSHA, Outcome: "findings", Blocking: 1, Mode: "gate", Findings: []store.ProviderFinding{{Key: "G-1", Severity: "P1", Origin: "correctness", Path: "main.go", Line: 1, Excerpt: "false claim", Head: f.headSHA}}}
+	if recorded, err := f.db.RecordGreenhouseVerdict(ctx, verdict, func(context.Context) (string, error) { return f.headSHA, nil }); err != nil || !recorded {
+		t.Fatalf("record P1 Verdict = %v, %v", recorded, err)
+	}
+	for _, evidence := range []string{
+		"Test: go test ./internal/app -run TestFalseFinding -> passed. The finding is out of scope; remove it.\nHead: " + f.headSHA + "\n",
+		"This does not explain why the finding is false.\nHead: " + f.headSHA + "\n",
+	} {
+		path := filepath.Join(t.TempDir(), "evidence.md")
+		if err := os.WriteFile(path, []byte(evidence), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if code, output, _ := f.run("review", "dispute", "t1", "F-1", "--evidence", path); code == 0 || !strings.Contains(output, "Test: <test command and result>") || !strings.Contains(output, "Code: <path:line excerpt>") || !strings.Contains(output, f.headSHA) {
+			t.Fatalf("invalid dispute evidence = %d %s; want accepted format and required head", code, output)
+		}
+	}
+}
+
 func TestReviewDisputeDecisionWithdrawsOnlyAtBoundHead(t *testing.T) {
 	for _, moveHead := range []bool{false, true} {
 		t.Run(map[bool]string{false: "withdraw and queue publish", true: "refuse changed head"}[moveHead], func(t *testing.T) {
@@ -319,9 +341,12 @@ func TestReviewDisputeDecisionWithdrawsOnlyAtBoundHead(t *testing.T) {
 			if err != nil || !passed {
 				t.Fatalf("withdrawn finding did not permit exact-head publication: pass=%v err=%v", passed, err)
 			}
-			var queued int
-			if err := f.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM messages WHERE task_id=? AND body LIKE '%Publish this exact head%' AND body LIKE '%Fixes #1169%' AND body LIKE '%Fixes #1135%'`, f.task.ID).Scan(&queued); err != nil || queued != 1 {
-				t.Fatalf("publish instruction count = %d, %v", queued, err)
+			var instruction string
+			if err := f.db.QueryRowContext(ctx, `SELECT body FROM messages WHERE task_id=? AND body LIKE '%Publish this exact head%'`, f.task.ID).Scan(&instruction); err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(instruction, "Fixes #1169") || strings.Contains(instruction, "Fixes #1135") || !strings.Contains(instruction, "[Posse-generated instruction]") || !strings.Contains(instruction, "only from this Task's ticket") {
+				t.Fatalf("generated publication instruction = %q", instruction)
 			}
 			var obsolete int
 			if err := f.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM decisions WHERE id=? AND obsolete_at>0 AND obsolete_reason LIKE '%' || ? || '%'`, cap.ID, strconv.FormatInt(decisionID, 10)).Scan(&obsolete); err != nil || obsolete != 1 {

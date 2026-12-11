@@ -73,8 +73,8 @@ func (s *Service) reviewDispute(ctx *axi.Context, args []string) error {
 	if head == "" || finding.HeadSHA != head {
 		return axi.Failure("review_dispute_refused", "Greenhouse finding is not bound to the current Task head", false)
 	}
-	if !strings.Contains(string(data), head) {
-		return axi.Failure("review_dispute_evidence_unpinned", "evidence must name the exact Greenhouse finding head", false)
+	if err := validateDisputeEvidence(data, head); err != nil {
+		return err
 	}
 	digest := sha256.Sum256(data)
 	request := store.DecisionRequest{
@@ -106,9 +106,23 @@ func readDisputeEvidence(path string) ([]byte, error) {
 	if len(data) == 0 {
 		return nil, axi.Failure("review_dispute_evidence_invalid", "evidence file is empty", false)
 	}
-	text := string(data)
-	if !strings.Contains(text, "Test:") && !strings.Contains(text, "Code:") {
-		return nil, axi.Failure("review_dispute_evidence_invalid", "evidence must identify a test or code excerpt", false)
-	}
 	return data, nil
+}
+
+func validateDisputeEvidence(data []byte, head string) error {
+	text := string(data)
+	lower := strings.ToLower(text)
+	validFormat := strings.Contains(text, "Test:") || strings.Contains(text, "Code:")
+	validHead := false
+	for _, line := range strings.Split(text, "\n") {
+		if strings.TrimSpace(line) == "Head: "+head {
+			validHead = true
+			break
+		}
+	}
+	scopeOnly := strings.Contains(lower, "out of scope") || strings.Contains(lower, "scope removal") || strings.Contains(lower, "remove from scope")
+	if !validFormat || !validHead || scopeOnly {
+		return axi.Failure("review_dispute_evidence_invalid", fmt.Sprintf("evidence must show why the finding is false using `Test: <test command and result>` or `Code: <path:line excerpt>` and include the full required head `Head: %s`; scope removal is not evidence that a finding is false", head), false)
+	}
+	return nil
 }
