@@ -4,8 +4,10 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
@@ -21,6 +23,75 @@ func symlinkHome(t *testing.T) (string, string) {
 		t.Fatal(err)
 	}
 	return home, alias
+}
+
+func TestSymlinkHomeWorkspaceMatchesTaskPath(t *testing.T) {
+	home, alias := symlinkHome(t)
+	task := store.Task{Seq: 1, PaneID: "worker:p1", PaneLabel: "posse:shop:t1", WorktreePath: alias}
+	for _, source := range []string{"root", "linked", "pane"} {
+		t.Run(source, func(t *testing.T) {
+			workspace := herdr.Workspace{WorkspaceID: "worker"}
+			snapshot := herdr.Snapshot{}
+			switch source {
+			case "root":
+				workspace.Root = home
+			case "linked":
+				workspace.Worktree.IsLinkedWorktree = true
+				workspace.Worktree.CheckoutPath = home
+			case "pane":
+				snapshot.Panes = []herdr.Pane{{PaneID: task.PaneID, WorkspaceID: "worker", Label: task.PaneLabel, CWD: home}}
+			}
+			if !workspaceMatchesTaskPath(snapshot, workspace, task, alias) {
+				t.Fatal("workspace did not match its aliased Task path")
+			}
+			if workspaceMatchesTaskPath(snapshot, workspace, task, t.TempDir()) {
+				t.Fatal("workspace matched a different Task path")
+			}
+		})
+	}
+}
+
+func TestSymlinkHomeCandidateCommands(t *testing.T) {
+	f := newPRMergeFixture(t, "pr", store.StateWorking)
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(f.root, alias); err != nil {
+		t.Fatal(err)
+	}
+	f.home = filepath.Join(alias, "posse")
+	f.worktree = filepath.Join(alias, "sandbox")
+	f.service.Home = f.home
+	if _, err := f.db.ExecContext(context.Background(), `UPDATE tasks SET worktree_path=? WHERE id=?`, f.worktree, f.task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.worktree, ".gitignore"), []byte("app.yaml\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitTest(t, f.worktree, "add", ".gitignore")
+	gitTest(t, f.worktree, "commit", "-m", "Ignore local configuration")
+	if err := os.WriteFile(filepath.Join(f.worktree, "app.yaml"), []byte("local: true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.home, "projects", "shop", "config.toml"), []byte("[pipeline]\ncandidate_files = [\"app.yaml\"]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	installFullPipelinePlan(t, f)
+	submitThroughCLI(t, f)
+	candidate, err := f.db.LatestValidationCandidate(context.Background(), f.task.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if contents, err := os.ReadFile(filepath.Join(candidate.WorktreePath, "app.yaml")); err != nil || string(contents) != "local: true\n" {
+		t.Fatalf("candidate local file = %q, %v", contents, err)
+	}
+	if code, output, stderr := runCandidateCLI(t, f, candidate, "validate", "status"); code != 0 {
+		t.Fatalf("candidate status exit=%d output=%s stderr=%s", code, output, stderr)
+	}
+	if code, output, stderr := runCandidateCLI(t, f, candidate, "publish", "Candidate publication"); code != 1 || !strings.Contains(output+stderr, "validation_review_required") {
+		t.Fatalf("candidate publication did not reach the review gate: exit=%d output=%s stderr=%s", code, output, stderr)
+	}
+	if code, output, stderr := runCandidateCLI(t, f, candidate, "signal", "done", "Candidate submitted"); code != 0 {
+		t.Fatalf("candidate done exit=%d output=%s stderr=%s", code, output, stderr)
+	}
 }
 
 func TestSymlinkHomeWorktreeRegistration(t *testing.T) {

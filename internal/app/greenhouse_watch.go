@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -349,7 +348,7 @@ func (s *Service) openGreenhousePane(ctx context.Context, task store.Task) (stri
 		return "", err
 	}
 	for _, pane := range snapshot.Panes {
-		if pane.WorkspaceID == task.HerdrWorkspaceID && filepath.Clean(pane.CWD) == filepath.Clean(task.WorktreePath) && pane.PaneID != task.PaneID && strings.Contains(pane.Label, "greenhouse") {
+		if pane.WorkspaceID == task.HerdrWorkspaceID && samePath(pane.CWD, task.WorktreePath) && pane.PaneID != task.PaneID && strings.Contains(pane.Label, "greenhouse") {
 			return pane.PaneID, nil
 		}
 	}

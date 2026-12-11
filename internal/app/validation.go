@@ -71,7 +71,7 @@ func (s *Service) validateCandidate(out *axi.Context, args []string) error {
 		return err
 	}
 	cwd, err := currentDir()
-	if err != nil || !pathWithin(candidate.WorktreePath, cwd) {
+	if err != nil || !pathInside(cwd, candidate.WorktreePath) {
 		return axi.Failure("validation_custody_required", "run validation from this Task's private candidate checkout", false, candidate.WorktreePath)
 	}
 	if candidate.State == store.ValidationCandidateActive {
