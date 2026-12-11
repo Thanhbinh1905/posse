@@ -944,6 +944,7 @@ func TestWorkerMayExperimentAgainstATemporaryHome(t *testing.T) {
 
 func TestStatusReportsHeavyWaitAndSurvivingHolderPID(t *testing.T) {
 	fixture := newWorkerFixture(t)
+	t.Setenv("POSSE_HEAVY_LOCK_DIR", "")
 	t.Chdir(fixture.sandbox)
 	runtimeDir := t.TempDir()
 	t.Setenv("XDG_RUNTIME_DIR", runtimeDir)

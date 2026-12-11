@@ -38,6 +38,17 @@ func TestReviewResultMergesCoverageFromRunSnapshot(t *testing.T) {
 	}
 }
 
+func TestReviewResultKeepsEmptyResultCoverageInsteadOfStaleAdmission(t *testing.T) {
+	var result response
+	if err := json.Unmarshal([]byte(`{"host_result":{"verdict":"partial","uncovered":[],"uncovered_source":"result"},"run":{"review":{"uncovered":[{"path":"stale.sql","reason":"admission context overflow"}],"result":{"uncovered":[]}}}}`), &result); err != nil {
+		t.Fatal(err)
+	}
+	hostResult := result.reviewResult()
+	if hostResult == nil || hostResult.UncoveredSource != "result" || len(hostResult.Uncovered) != 0 {
+		t.Fatalf("host result = %#v; final empty coverage must not fall back to stale admission paths", hostResult)
+	}
+}
+
 func TestReviewResultDoesNotInferCoverageFromNestedRunReviewResult(t *testing.T) {
 	var result response
 	if err := json.Unmarshal([]byte(`{"host_result":{"verdict":"partial","findings":[]},"run":{"review":{"status":"partial-review","result":{"verdict":"partial","findings":[],"uncovered":[{"path":"stderr.log","reason":"review_budget"}]}}}}`), &result); err != nil {

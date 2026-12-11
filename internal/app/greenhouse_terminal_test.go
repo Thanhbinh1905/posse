@@ -364,7 +364,7 @@ func TestGreenhousePartialReviewWithoutCoverageReportsMissingDetails(t *testing.
 	}
 	f.service.greenhouseRound = func(context.Context, greenhouse.Round) (greenhouse.RoundResult, error) {
 		return greenhouse.RoundResult{Outcome: greenhouse.Settled, Grant: "shop/t1/shop/r1", Result: &greenhouse.HostResult{
-			Head: head, Target: head, Status: "partial-review", Verdict: "partial", Current: true,
+			Head: head, Target: head, Status: "partial-review", Verdict: "partial", Current: true, UncoveredSource: "result",
 		}}, nil
 	}
 	binDir := t.TempDir()
