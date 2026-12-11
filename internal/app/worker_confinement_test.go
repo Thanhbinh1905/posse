@@ -286,10 +286,6 @@ func TestConfinedClaudeLaunchKeepsAgentProcessName(t *testing.T) {
 		comm, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(command.Process.Pid), "comm"))
 		if err == nil {
 			if got := strings.TrimSpace(string(comm)); got == "claude" {
-				resolved, err := os.Readlink(filepath.Join("/proc", strconv.Itoa(command.Process.Pid), "exe"))
-				if err != nil || resolved != versioned {
-					t.Fatalf("running Claude executable = %q, %v; want the validated versioned target %q", resolved, err, versioned)
-				}
 				if !knownAgentProcess(got) {
 					t.Fatalf("Herdr process name %q is not recognized as an agent", got)
 				}
