@@ -67,7 +67,7 @@ func TestCommandsFromSeparateHomesShareMachineSlot(t *testing.T) {
 		cmd := exec.Command(os.Args[0], "-test.run=^TestHeavySubprocess$")
 		for _, value := range os.Environ() {
 			key, _, _ := strings.Cut(value, "=")
-			if key == "POSSE_HEAVY_HELPER" || key == "POSSE_HEAVY_SCRIPT" || key == "POSSE_TEST_LOG" || key == "XDG_RUNTIME_DIR" || key == "XDG_CONFIG_HOME" || key == "POSSE_HOME" || key == "POSSE_TASK_ID" || key == "POSSE_TASK_SEQ" || key == "POSSE_PROJECT" {
+			if key == "POSSE_HEAVY_HELPER" || key == "POSSE_HEAVY_SCRIPT" || key == "POSSE_HEAVY_LOCK_DIR" || key == "POSSE_TEST_LOG" || key == "XDG_RUNTIME_DIR" || key == "XDG_CONFIG_HOME" || key == "POSSE_HOME" || key == "POSSE_TASK_ID" || key == "POSSE_TASK_SEQ" || key == "POSSE_PROJECT" {
 				continue
 			}
 			cmd.Env = append(cmd.Env, value)
@@ -105,20 +105,30 @@ func TestWaitersAreServedInArrivalOrderAcrossProjects(t *testing.T) {
 	release := filepath.Join(filepath.Dir(filepath.Dir(lockDir)), "release")
 	t.Setenv("POSSE_TEST_RELEASE", release)
 	holder := startHeavyProcess(t, `printf 'holder-start\n' >> "$POSSE_TEST_LOG"; while [ ! -e "$POSSE_TEST_RELEASE" ]; do sleep 0.01; done; printf 'holder-end\n' >> "$POSSE_TEST_LOG"`)
+	processes := []*exec.Cmd{holder}
+	t.Cleanup(func() {
+		_ = os.WriteFile(release, nil, 0o600)
+		for _, process := range processes {
+			if process.Process != nil && process.ProcessState == nil {
+				_ = process.Process.Signal(syscall.SIGCONT)
+			}
+		}
+		for _, process := range processes {
+			if process.Process != nil && process.ProcessState == nil {
+				_ = process.Wait()
+			}
+		}
+	})
 	waitForHolder(t, lockDir, holder.Process.Pid)
 	first := startHeavyProcessForProject(t, "project-one", `printf 'first\n' >> "$POSSE_TEST_LOG"`)
+	processes = append(processes, first)
 	waitForWaiter(t, lockDir, "project-one")
 	if first.Process.Pid <= 1 {
 		t.Fatalf("unsafe waiter pid %d", first.Process.Pid)
 	}
-	if err := first.Process.Signal(syscall.SIGSTOP); err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		_ = first.Process.Signal(syscall.SIGCONT)
-		_ = os.WriteFile(release, nil, 0o600)
-	}()
+	stopWaiterAfterQueueGateReleased(t, lockDir, first)
 	second := startHeavyProcessForProject(t, "project-two", `printf 'second\n' >> "$POSSE_TEST_LOG"`)
+	processes = append(processes, second)
 	waitForWaiter(t, lockDir, "project-two")
 	if err := os.WriteFile(release, nil, 0o600); err != nil {
 		t.Fatal(err)
@@ -300,6 +310,7 @@ func TestWrapperKilledLeavesChildSlotHeldUntilChildExits(t *testing.T) {
 
 func configureHeavyProcessTest(t *testing.T) string {
 	t.Helper()
+	t.Setenv(LockDirEnv, "")
 	root := t.TempDir()
 	runtimeDir := filepath.Join(root, "runtime")
 	configHome := filepath.Join(root, "config")
@@ -326,7 +337,7 @@ func startHeavyProcessForProject(t *testing.T, project, script string) *exec.Cmd
 	cmd := exec.Command(os.Args[0], "-test.run=^TestHeavySubprocess$")
 	for _, value := range os.Environ() {
 		key, _, _ := strings.Cut(value, "=")
-		if key == "POSSE_HEAVY_HELPER" || key == "POSSE_HEAVY_SCRIPT" || key == "XDG_RUNTIME_DIR" || key == "XDG_CONFIG_HOME" || key == "POSSE_HOME" || key == "POSSE_PROJECT" || key == "POSSE_TASK_SEQ" {
+		if key == "POSSE_HEAVY_HELPER" || key == "POSSE_HEAVY_SCRIPT" || key == "POSSE_HEAVY_LOCK_DIR" || key == "XDG_RUNTIME_DIR" || key == "XDG_CONFIG_HOME" || key == "POSSE_HOME" || key == "POSSE_PROJECT" || key == "POSSE_TASK_SEQ" {
 			continue
 		}
 		cmd.Env = append(cmd.Env, value)
@@ -376,6 +387,36 @@ func waitForWaiter(t *testing.T, lockDir, project string) {
 	t.Fatalf("project %s did not publish a waiter record", project)
 }
 
+func stopWaiterAfterQueueGateReleased(t *testing.T, lockDir string, waiter *exec.Cmd) {
+	t.Helper()
+	gate, err := os.OpenFile(filepath.Join(lockDir, "queue.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gate.Close()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		err = syscall.Flock(int(gate.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EAGAIN) && !errors.Is(err, syscall.EINTR) {
+			t.Fatalf("lock waiter queue gate: %v", err)
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("waiter queue gate stayed locked")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if err := waiter.Process.Signal(syscall.SIGSTOP); err != nil {
+		_ = syscall.Flock(int(gate.Fd()), syscall.LOCK_UN)
+		t.Fatalf("stop first waiter: %v", err)
+	}
+	if err := syscall.Flock(int(gate.Fd()), syscall.LOCK_UN); err != nil {
+		t.Fatalf("unlock waiter queue gate: %v", err)
+	}
+}
+
 func waitForSlot(t *testing.T, lockDir string) *os.File {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
@@ -395,6 +436,7 @@ func waitForSlot(t *testing.T, lockDir string) *os.File {
 
 func TestWaiterSummaryIncludesProjectTaskAndWaitTime(t *testing.T) {
 	root := t.TempDir()
+	t.Setenv(LockDirEnv, "")
 	t.Setenv("XDG_RUNTIME_DIR", root)
 	dir := filepath.Join(root, "posse", "heavy")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
