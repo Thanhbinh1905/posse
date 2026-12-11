@@ -89,13 +89,35 @@ func greenhouseReviewRetryAt(requests []store.GreenhouseReviewRequest, taskID in
 
 func greenhouseReviewBackoffUntil(now int64, requests []store.GreenhouseReviewRequest, taskID int64, repository, head string, explicitStart bool, latestFailure string) int64 {
 	retryBackoff := !explicitStart || transientGreenhouseFailure(errors.New(latestFailure)) || greenhouseReviewHasRefusedRequest(requests, taskID, repository, head)
+	retryAt := int64(0)
 	if retryBackoff {
-		retryAt := greenhouseReviewRetryAt(requests, taskID, repository, head)
-		if now < retryAt {
-			return retryAt
-		}
+		retryAt = greenhouseReviewRetryAt(requests, taskID, repository, head)
+	}
+	if resetAt := greenhouseFailureResetAt(latestFailure); resetAt > retryAt {
+		retryAt = resetAt
+	}
+	if now < retryAt {
+		return retryAt
 	}
 	return 0
+}
+
+func greenhouseFailureResetAt(reason string) int64 {
+	const marker = "reset_at="
+	index := strings.LastIndex(reason, marker)
+	if index < 0 {
+		return 0
+	}
+	fields := strings.Fields(reason[index+len(marker):])
+	if len(fields) == 0 {
+		return 0
+	}
+	value := strings.TrimRight(fields[0], ").,")
+	resetAt, err := time.Parse(time.RFC3339, value)
+	if err != nil {
+		return 0
+	}
+	return resetAt.UnixMilli()
 }
 
 func nextParallelReviewAction(hasVerdict, hasPending bool) parallelReviewAction {

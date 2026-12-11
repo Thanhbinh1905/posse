@@ -39,11 +39,13 @@ func transientGreenhouseFailure(err error) bool {
 	}
 	var terminalErr *greenhouse.TerminalReviewError
 	if errors.As(err, &terminalErr) {
-		return strings.EqualFold(terminalErr.Status, "inconclusive") && strings.Contains(strings.ToLower(terminalErr.Reason), "quota")
+		return terminalErr.Kind == "rate_limited" || terminalErr.Kind == "quota_exhausted" && !terminalErr.ResetAt.IsZero()
 	}
 	reason := strings.ToLower(err.Error())
-	if strings.Contains(reason, `greenhouse terminal status "inconclusive"`) && strings.Contains(reason, "quota") {
-		return true
+	if strings.Contains(reason, "(quota_exhausted reset_at=") || strings.Contains(reason, "(rate_limited reset_at=") {
+		if greenhouseFailureResetAt(reason) > 0 {
+			return true
+		}
 	}
 	for _, marker := range []string{"greenhouse review ended with status", "greenhouse terminal status", "terminal greenhouse failure"} {
 		if strings.Contains(reason, marker) {
