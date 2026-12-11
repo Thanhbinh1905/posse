@@ -286,6 +286,15 @@ func TestReviewDisputeEvidenceRejectionIsActionable(t *testing.T) {
 			t.Fatalf("invalid dispute evidence = %d %s; want accepted format and required head", code, output)
 		}
 	}
+
+	path := filepath.Join(t.TempDir(), "evidence.md")
+	valid := "Test: go test ./internal/app -run TestFalseFinding -> passed; confirms the reported behavior cannot occur and the finding is not out of scope.\nHead: " + f.headSHA + "\n"
+	if err := os.WriteFile(path, []byte(valid), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, output, _ := f.run("review", "dispute", "t1", "F-1", "--evidence", path); code != 0 {
+		t.Fatalf("valid evidence that refutes a scope claim = %d %s", code, output)
+	}
 }
 
 func TestReviewDisputeDecisionWithdrawsOnlyAtBoundHead(t *testing.T) {

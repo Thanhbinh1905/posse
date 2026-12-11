@@ -120,9 +120,33 @@ func validateDisputeEvidence(data []byte, head string) error {
 			break
 		}
 	}
-	scopeOnly := strings.Contains(lower, "out of scope") || strings.Contains(lower, "scope removal") || strings.Contains(lower, "remove from scope")
+	scopeOnly := scopeRemovalBasis(lower)
 	if !validFormat || !validHead || scopeOnly {
 		return axi.Failure("review_dispute_evidence_invalid", fmt.Sprintf("evidence must show why the finding is false using `Test: <test command and result>` or `Code: <path:line excerpt>` and include the full required head `Head: %s`; scope removal is not evidence that a finding is false", head), false)
 	}
 	return nil
+}
+
+func scopeRemovalBasis(text string) bool {
+	for _, clause := range strings.FieldsFunc(text, func(r rune) bool {
+		return r == '\n' || r == '.' || r == ';' || r == '!'
+	}) {
+		clause = strings.TrimSpace(clause)
+		if strings.Contains(clause, "out of scope") &&
+			!strings.Contains(clause, "not out of scope") &&
+			!strings.Contains(clause, "isn't out of scope") {
+			return true
+		}
+		if strings.Contains(clause, "scope removal") &&
+			!strings.Contains(clause, "scope removal is not") &&
+			!strings.Contains(clause, "scope removal does not") {
+			return true
+		}
+		if strings.Contains(clause, "remove from scope") &&
+			!strings.Contains(clause, "not remove from scope") &&
+			!strings.Contains(clause, "do not remove from scope") {
+			return true
+		}
+	}
+	return false
 }
