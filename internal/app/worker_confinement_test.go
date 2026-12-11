@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -204,6 +205,93 @@ func TestWorkerGitConfigEnvironmentDisablesAutomaticRefPacking(t *testing.T) {
 	}
 }
 
+func TestConfinedClaudeLaunchKeepsAgentProcessName(t *testing.T) {
+	f := newConfinementFixture(t)
+	versioned := filepath.Join(f.root, "versions", "2.1.345")
+	if err := os.MkdirAll(filepath.Dir(versioned), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	testExecutable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(testExecutable, versioned); err != nil {
+		t.Fatal(err)
+	}
+	claude := filepath.Join(f.bin, "claude")
+	if err := os.Remove(claude); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(versioned, claude); err != nil {
+		t.Fatal(err)
+	}
+
+	env := f.environment(t, "claude")
+	shim := filepath.Join(strings.Split(env["PATH"], string(os.PathListSeparator))[0], "claude")
+	data, err := os.ReadFile(shim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "_confine '") || !strings.Contains(string(data), shellQuote(claude)+" \"$@\"") {
+		t.Fatalf("Claude shim does not confine and exec the PATH symlink %q: %s", claude, data)
+	}
+	policy := shimPolicy(t, env, "claude")
+	if len(policy.Writable) == 0 {
+		t.Fatal("Claude shim has no confinement policy")
+	}
+	encoded, err := json.Marshal(policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := exec.Command(os.Args[0], "-test.run=^TestConfinedClaudeLaunchChild$")
+	command.Env = append(os.Environ(), "CONFINE_CLAUDE_POLICY="+string(encoded), "CONFINE_CLAUDE_TARGET="+claude, "CONFINE_CLAUDE_HARNESS=1")
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = command.Process.Kill()
+		_ = command.Wait()
+	}()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		comm, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(command.Process.Pid), "comm"))
+		if err == nil {
+			if got := strings.TrimSpace(string(comm)); got == "claude" {
+				if !knownAgentProcess(got) {
+					t.Fatalf("Herdr process name %q is not recognized as an agent", got)
+				}
+				return
+			} else if got != filepath.Base(os.Args[0]) {
+				t.Fatalf("confined Claude process name = %q, want claude", got)
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("confined Claude launch did not become a running process")
+}
+
+func TestConfinedClaudeHarnessProcess(t *testing.T) {
+	if os.Getenv("CONFINE_CLAUDE_HARNESS") == "1" {
+		time.Sleep(10 * time.Second)
+	}
+}
+
+func TestConfinedClaudeLaunchChild(t *testing.T) {
+	encoded := os.Getenv("CONFINE_CLAUDE_POLICY")
+	if encoded == "" {
+		return
+	}
+	var policy confine.Policy
+	if err := json.Unmarshal([]byte(encoded), &policy); err != nil {
+		t.Fatal(err)
+	}
+	target := os.Getenv("CONFINE_CLAUDE_TARGET")
+	args := []string{target, "-test.run=^TestConfinedClaudeHarnessProcess$"}
+	if err := confine.Exec(policy, target, args, os.Environ()); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestWorkerConfinementResolvesHarnessFromRecordedUserPath(t *testing.T) {
 	f := newConfinementFixture(t)
 	userPath := f.bin
@@ -223,6 +311,22 @@ func TestWorkerConfinementResolvesHarnessFromRecordedUserPath(t *testing.T) {
 	}
 	if _, err := lookPathOutsidePrivateHomes("claude", f.home); err == nil {
 		t.Fatal("resolved a Task-controlled harness path")
+	}
+	original := filepath.Join(f.bin, "claude")
+	if err := os.Remove(original); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(taskBin, "claude"), original); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lookPathOutsidePrivateHomes("claude", f.home); err == nil {
+		t.Fatal("resolved a harness symlink into a Task-controlled path")
+	}
+	if err := os.Remove(original); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(original, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(f.home, userShellPathFile), []byte(userPath), 0o600); err != nil {
 		t.Fatal(err)

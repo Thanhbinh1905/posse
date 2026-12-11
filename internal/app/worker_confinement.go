@@ -952,11 +952,12 @@ func lookPathOutsidePrivateHomes(command, home string) (string, error) {
 		if err != nil || workerControlledPath(home, resolvedDirectory) {
 			continue
 		}
-		candidate, err := filepath.EvalSymlinks(filepath.Join(resolvedDirectory, command))
-		if err != nil || workerControlledPath(home, candidate) {
+		candidate := filepath.Join(resolvedDirectory, command)
+		resolvedCandidate, err := filepath.EvalSymlinks(candidate)
+		if err != nil || workerControlledPath(home, resolvedCandidate) {
 			continue
 		}
-		info, err := os.Stat(candidate)
+		info, err := os.Stat(resolvedCandidate)
 		if err != nil || info.IsDir() || info.Mode()&0111 == 0 {
 			continue
 		}
