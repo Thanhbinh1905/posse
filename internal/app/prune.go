@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/thanhbinh1905/posse/internal/execution"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
@@ -717,9 +718,17 @@ func staleOwnedWorktreeItems(ctx context.Context, db *store.DB, project store.Pr
 					return nil, statErr
 				}
 			}
+			canonicalSandbox, err := execution.CanonicalPath(sandboxPath)
+			if err != nil {
+				return nil, err
+			}
 			var knownSandbox store.Sandbox
 			for _, sandbox := range sandboxes {
-				if filepath.Clean(sandbox.Path) == sandboxPath {
+				canonical, err := execution.CanonicalPath(sandbox.Path)
+				if err != nil {
+					return nil, err
+				}
+				if canonical == canonicalSandbox {
 					knownSandbox = sandbox
 					break
 				}
@@ -738,7 +747,15 @@ func staleOwnedWorktreeItems(ctx context.Context, db *store.DB, project store.Pr
 }
 
 func managedWorkspaceWorktreeSandbox(managed, path, memberPath string) (string, bool) {
-	relative, err := filepath.Rel(managed, filepath.Clean(path))
+	root, err := execution.CanonicalPath(managed)
+	if err != nil {
+		return "", false
+	}
+	canonical, err := execution.CanonicalPath(path)
+	if err != nil {
+		return "", false
+	}
+	relative, err := filepath.Rel(root, canonical)
 	if err != nil || relative == "." || filepath.IsAbs(relative) || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
 		return "", false
 	}
@@ -779,11 +796,11 @@ func safeManagedSandboxParent(home, project string) bool {
 }
 
 func managedSandboxPath(root, path string) bool {
-	root, err := filepath.Abs(root)
+	root, err := execution.CanonicalPath(root)
 	if err != nil {
 		return false
 	}
-	absolute, err := filepath.Abs(path)
+	absolute, err := execution.CanonicalPath(path)
 	if err != nil {
 		return false
 	}
@@ -810,7 +827,7 @@ func removeStaleWorktreeRegistration(ctx context.Context, root, path string) err
 	if err != nil {
 		return err
 	}
-	want, err := filepath.Abs(filepath.Join(path, ".git"))
+	want, err := execution.CanonicalPath(filepath.Join(path, ".git"))
 	if err != nil {
 		return err
 	}
@@ -835,7 +852,11 @@ func removeStaleWorktreeRegistration(ctx context.Context, root, path string) err
 		if !filepath.IsAbs(registered) {
 			registered = filepath.Join(admin, registered)
 		}
-		if filepath.Clean(registered) != want {
+		canonical, err := execution.CanonicalPath(registered)
+		if err != nil {
+			return err
+		}
+		if canonical != want {
 			continue
 		}
 		return os.RemoveAll(admin)

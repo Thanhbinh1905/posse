@@ -482,6 +482,7 @@ func cleanupEmptyFixtureTaskCgroups(t *testing.T, home string) {
 type workerTabsOptions struct {
 	manualWatchOwner bool
 	greenhouseHome   bool
+	symlinkHome      bool
 	// emptyFolder starts the Lead in a folder with no Git repository and no
 	// configured Merge Mode.
 	emptyFolder   bool
@@ -750,11 +751,27 @@ func newWorkerTabsFixtureWithOptions(t *testing.T, options workerTabsOptions) *w
 	t.Helper()
 	root := newFixtureRoot(t, fixturePrefix("tabs-"))
 	home := filepath.Join(root, "posse")
+	if options.symlinkHome {
+		realHome := filepath.Join(root, "posse-real")
+		if err := os.MkdirAll(realHome, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(realHome, home); err != nil {
+			t.Fatal(err)
+		}
+	}
 	t.Cleanup(func() { cleanupEmptyFixtureTaskCgroups(t, home) })
 	binDir := filepath.Join(root, "bin")
 	worktrees := filepath.Join(root, "posse", "pool")
 	for _, directory := range []string{binDir, worktrees, filepath.Join(root, "claude", "skills"), filepath.Join(root, "codex"), filepath.Join(root, "home")} {
 		if err := os.MkdirAll(directory, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if options.symlinkHome {
+		var err error
+		worktrees, err = filepath.EvalSymlinks(worktrees)
+		if err != nil {
 			t.Fatal(err)
 		}
 	}
