@@ -2000,7 +2000,6 @@ func TestParallelPendingGrantIdentifiesRequestForFailureRecording(t *testing.T) 
 func TestGreenhouseTransientFailuresDoNotCountTowardRetryLimit(t *testing.T) {
 	for _, reason := range []string{
 		"reviewer quota exceeded; retry after reset",
-		`Greenhouse terminal status "inconclusive": quota exhausted`,
 		"network connection reset by peer",
 		"dial tcp: i/o timeout",
 		"greenhouse daemon unavailable: socket disappeared",
@@ -2013,6 +2012,7 @@ func TestGreenhouseTransientFailuresDoNotCountTowardRetryLimit(t *testing.T) {
 	}
 	for _, reason := range []string{
 		"prompt_exceeds_context (12000 tokens > 8192)",
+		`Greenhouse terminal status "inconclusive": quota exhausted`,
 		"Greenhouse binary is missing",
 	} {
 		t.Run(reason, func(t *testing.T) {
@@ -2034,8 +2034,20 @@ func TestGreenhouseTransientFailuresDoNotCountTowardRetryLimit(t *testing.T) {
 		t.Fatalf("transientGreenhouseFailure(%q) = true for a terminal review", terminal)
 	}
 	inconclusiveQuota := &greenhouse.TerminalReviewError{Status: "inconclusive", Reason: "quota exhausted"}
-	if !transientGreenhouseFailure(inconclusiveQuota) {
-		t.Fatalf("transientGreenhouseFailure(%q) = false for an inconclusive quota result", inconclusiveQuota)
+	if transientGreenhouseFailure(inconclusiveQuota) {
+		t.Fatalf("transientGreenhouseFailure(%q) = true for legacy inconclusive quota", inconclusiveQuota)
+	}
+	quotaWithoutReset := &greenhouse.TerminalReviewError{Status: "inconclusive", Kind: "quota_exhausted"}
+	if transientGreenhouseFailure(quotaWithoutReset) {
+		t.Fatalf("transientGreenhouseFailure(%q) = true without a reset", quotaWithoutReset)
+	}
+	quotaWithReset := &greenhouse.TerminalReviewError{Status: "inconclusive", Kind: "quota_exhausted", ResetAt: time.Now().Add(time.Hour)}
+	if !transientGreenhouseFailure(quotaWithReset) {
+		t.Fatalf("transientGreenhouseFailure(%q) = false with a valid reset", quotaWithReset)
+	}
+	rateLimit := &greenhouse.TerminalReviewError{Status: "inconclusive", Kind: "rate_limited"}
+	if !transientGreenhouseFailure(rateLimit) {
+		t.Fatalf("transientGreenhouseFailure(%q) = false for a rate limit", rateLimit)
 	}
 }
 
@@ -2087,6 +2099,22 @@ func TestAutomaticGreenhouseReviewDoesNotRetrySizeFailures(t *testing.T) {
 				t.Fatalf("size-failure scheduler started=%t, child starts=%d; want no retry", started, starts)
 			}
 		})
+	}
+}
+
+func TestGreenhouseQuotaResetBackoffUsesAbsoluteNotBeforeTime(t *testing.T) {
+	resetAt := time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC).UnixMilli()
+	reason := `Greenhouse terminal status "inconclusive": quota (quota_exhausted reset_at=2030-01-02T03:04:05Z)`
+	if got := greenhouseReviewBackoffUntil(resetAt-1, nil, 1, "shop", "head", false, reason); got != resetAt {
+		t.Fatalf("backoff before reset = %d, want %d", got, resetAt)
+	}
+	if got := greenhouseReviewBackoffUntil(resetAt, nil, 1, "shop", "head", false, reason); got != 0 {
+		t.Fatalf("backoff at reset = %d, want ready", got)
+	}
+	for _, invalid := range []string{"unknown reset_at=tomorrow", "legacy quota exhausted"} {
+		if got := greenhouseFailureResetAt(invalid); got != 0 {
+			t.Fatalf("reset in %q = %d; want none", invalid, got)
+		}
 	}
 }
 
@@ -2170,7 +2198,7 @@ func TestResumedGreenhouseGrantFailuresReachRetryLimit(t *testing.T) {
 	}
 }
 
-func TestGreenhouseQuotaFailuresAtRetryLimitDoNotRaiseNeedsDecision(t *testing.T) {
+func TestLegacyGreenhouseQuotaFailuresAtRetryLimitRaiseNeedsDecision(t *testing.T) {
 	f := newPRMergeFixture(t, "local", store.StateDone)
 	ctx := context.Background()
 	for attempt := range greenhouseReviewFailureLimit {
@@ -2192,8 +2220,8 @@ func TestGreenhouseQuotaFailuresAtRetryLimitDoNotRaiseNeedsDecision(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := countNoticeKind(notices, "needs_decision"); got != 0 {
-		t.Fatalf("quota failure needs_decision Notices = %d, want zero: %+v", got, notices)
+	if got := countNoticeKind(notices, "needs_decision"); got != 1 {
+		t.Fatalf("legacy quota failure needs_decision Notices = %d, want one: %+v", got, notices)
 	}
 }
 

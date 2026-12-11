@@ -66,6 +66,27 @@ func TestSettledInspectionRejectsTerminalStatusEvenWithVerdict(t *testing.T) {
 	}
 }
 
+func TestTerminalReviewErrorRecognizesOnlyValidFailureResets(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		failure *HostFailure
+		kind    string
+	}{
+		{name: "quota with reset", failure: &HostFailure{Kind: "quota_exhausted", ResetAt: "2030-01-02T03:04:05Z"}, kind: "quota_exhausted"},
+		{name: "quota without reset", failure: &HostFailure{Kind: "quota_exhausted"}, kind: "quota_exhausted"},
+		{name: "invalid reset", failure: &HostFailure{Kind: "quota_exhausted", ResetAt: "tomorrow"}},
+		{name: "unknown kind", failure: &HostFailure{Kind: "unknown", ResetAt: "2030-01-02T03:04:05Z"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := terminalReviewError(&HostResult{Status: "inconclusive", Failure: tc.failure})
+			var terminal *TerminalReviewError
+			if !errors.As(err, &terminal) || terminal.Kind != tc.kind {
+				t.Fatalf("terminal error = %#v; want kind %q", terminal, tc.kind)
+			}
+		})
+	}
+}
+
 func TestReviewReturnsTerminalResultFromFailedAttachInspection(t *testing.T) {
 	dir := t.TempDir()
 	worktree := filepath.Join(dir, "worktree")

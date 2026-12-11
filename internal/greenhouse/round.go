@@ -56,12 +56,22 @@ const (
 )
 
 type TerminalReviewError struct {
-	Status string
-	Reason string
+	Status  string
+	Reason  string
+	Kind    string
+	ResetAt time.Time
 }
 
 func (e *TerminalReviewError) Error() string {
-	return fmt.Sprintf("Greenhouse review ended with status %q: %s", e.Status, e.Reason)
+	message := fmt.Sprintf("Greenhouse review ended with status %q: %s", e.Status, e.Reason)
+	if e.Kind != "" {
+		message += " (" + e.Kind
+		if !e.ResetAt.IsZero() {
+			message += " reset_at=" + e.ResetAt.UTC().Format(time.RFC3339Nano)
+		}
+		message += ")"
+	}
+	return message
 }
 
 type RoundResult struct {
@@ -386,10 +396,25 @@ func settledInspection(ctx context.Context, round Round, grant string, inspected
 }
 
 func terminalReviewError(result *HostResult) error {
-	if result != nil && terminalReviewStatus(result.Status) {
-		return &TerminalReviewError{Status: result.Status, Reason: result.Reason}
+	if result == nil || !terminalReviewStatus(result.Status) {
+		return nil
 	}
-	return nil
+	failure := &TerminalReviewError{Status: result.Status, Reason: result.Reason}
+	if result.Failure == nil {
+		return failure
+	}
+	switch result.Failure.Kind {
+	case "quota_exhausted", "rate_limited":
+		failure.Kind = result.Failure.Kind
+		if result.Failure.ResetAt != "" {
+			resetAt, err := time.Parse(time.RFC3339, result.Failure.ResetAt)
+			if err != nil {
+				return &TerminalReviewError{Status: result.Status, Reason: result.Reason}
+			}
+			failure.ResetAt = resetAt
+		}
+	}
+	return failure
 }
 
 func grantWasUsed(refusal error, inspected response, grant string) bool {

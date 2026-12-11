@@ -415,6 +415,12 @@ func (s *Service) greenhouseReview(ctx *axi.Context, args []string) error {
 			}
 			failureReason := err.Error()
 			if parallelMode && transientGreenhouseFailure(err) {
+				var terminalErr *greenhouse.TerminalReviewError
+				if errors.As(err, &terminalErr) && (terminalErr.Kind == "quota_exhausted" || terminalErr.Kind == "rate_limited" && !terminalErr.ResetAt.IsZero()) {
+					if noticeErr := notifyFailure(requestHead, failureReason); noticeErr != nil {
+						return noticeErr
+					}
+				}
 				if recordErr := recordRequest("refused", result.Grant, time.Now().UnixMilli()); recordErr != nil {
 					return recordErr
 				}
@@ -423,6 +429,13 @@ func (s *Service) greenhouseReview(ctx *axi.Context, args []string) error {
 			var terminalErr *greenhouse.TerminalReviewError
 			if errors.As(err, &terminalErr) {
 				failureReason = fmt.Sprintf("Greenhouse terminal status %q: %s", terminalErr.Status, terminalErr.Reason)
+				if terminalErr.Kind != "" {
+					failureReason += " (" + terminalErr.Kind
+					if !terminalErr.ResetAt.IsZero() {
+						failureReason += " reset_at=" + terminalErr.ResetAt.UTC().Format(time.RFC3339Nano)
+					}
+					failureReason += ")"
+				}
 			}
 			if recordErr := recordRequest("failed", result.Grant, time.Now().UnixMilli()); recordErr != nil {
 				return recordErr
