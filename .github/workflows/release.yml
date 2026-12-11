@@ -6,6 +6,7 @@ on:
       - 'v*'
 
 permissions:
+  actions: read
   contents: write
 
 concurrency:
@@ -20,6 +21,17 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Require the full suite to have passed on main for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          commit=$(git rev-parse "$GITHUB_SHA^{commit}")
+          passed=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --branch main --event push \
+            --commit "$commit" --status success --json databaseId --jq length)
+          if [ "$passed" -eq 0 ]; then
+            echo "::error::CI on main has not passed for $commit; release only a commit whose full suite passed"
+            exit 1
+          fi
       - name: Use job-local Go caches
         run: |
           echo "GOCACHE=$RUNNER_TEMP/posse-${{ github.repository_id }}-go-cache-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-release" >> "$GITHUB_ENV"
