@@ -180,6 +180,13 @@ func TestIsolatedTestEnvironmentRedirectsAllWritableState(t *testing.T) {
 	}
 }
 
+func TestIsTaskScratchRootPathAcceptsAnotherProject(t *testing.T) {
+	scratchRoot := filepath.Join(t.TempDir(), ".posse", "scratch", "greenhouse", "t248")
+	if !IsTaskScratchRootPath(scratchRoot) {
+		t.Fatalf("IsTaskScratchRootPath(%q) = false, want true", scratchRoot)
+	}
+}
+
 func TestValidateIsolatedEnvironmentRejectsArbitraryTMPDIR(t *testing.T) {
 	tmpRoot, err := os.MkdirTemp(os.TempDir(), "arbitrary-herdr-tmp-")
 	if err != nil {
@@ -206,6 +213,8 @@ func TestValidateIsolatedEnvironmentRejectsArbitraryTMPDIR(t *testing.T) {
 	}
 	if _, err := ValidateIsolatedEnvironment(env); err == nil {
 		t.Fatal("accepted an isolated Herdr fixture without explicit task scratch authorization")
+	} else if !strings.Contains(err.Error(), "verified isolated Task scratch root configured as POSSE_E2E_TMP_ROOT") {
+		t.Fatalf("unsupported-root error = %q, want actionable Task scratch requirement", err)
 	}
 }
 
