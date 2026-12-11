@@ -112,7 +112,7 @@ func greenhouseFailureResetAt(reason string) int64 {
 	if len(fields) == 0 {
 		return 0
 	}
-	value := strings.TrimRight(fields[0], ")")
+	value := strings.TrimRight(fields[0], ").,")
 	resetAt, err := time.Parse(time.RFC3339, value)
 	if err != nil {
 		return 0

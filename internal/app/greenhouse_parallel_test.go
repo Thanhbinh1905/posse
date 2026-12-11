@@ -2104,7 +2104,7 @@ func TestAutomaticGreenhouseReviewDoesNotRetrySizeFailures(t *testing.T) {
 
 func TestGreenhouseQuotaResetBackoffUsesAbsoluteNotBeforeTime(t *testing.T) {
 	resetAt := time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC).UnixMilli()
-	reason := `Greenhouse terminal status "inconclusive": quota (quota_exhausted reset_at=2030-01-02T03:04:05Z)`
+	reason := "Greenhouse terminal status \"inconclusive\": quota (quota_exhausted reset_at=2030-01-02T03:04:05Z). Request or retry the Greenhouse Verdict with `posse review start t1`"
 	if got := greenhouseReviewBackoffUntil(resetAt-1, nil, 1, "shop", "head", false, reason); got != resetAt {
 		t.Fatalf("backoff before reset = %d, want %d", got, resetAt)
 	}
