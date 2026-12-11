@@ -531,7 +531,7 @@ func TestSkillSelectionIsFrozenIntoThePlan(t *testing.T) {
 			Inputs:    inputs,
 			Execution: taskplan.Execution{Scope: "repo", Base: "main", Target: "main"},
 			Launch:    taskplan.Launch{ProfileName: "worker", Profile: config.Profile{Kind: kind}},
-			Review:    "none", Delivery: "pr", Autonomy: config.Autonomy{Review: "ask", Merge: "ask"},
+			Delivery:  "pr", Autonomy: config.Autonomy{Review: "ask", Merge: "ask"},
 			Paths: taskplan.Paths{Scratch: filepath.Join(root, "scratch"), Output: filepath.Join(root, "output")},
 		})
 		if err != nil {

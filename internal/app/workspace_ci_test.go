@@ -43,14 +43,15 @@ auto_teardown = "never"
 			Name: "worker", Path: "worker", Base: "main", Target: "main", Delivery: "pr",
 			Review: "full-pipeline", ReviewProvider: store.GreenhouseReviewProvider,
 		}}},
-		Launch: taskplan.Launch{ProfileName: "test", Profile: config.Profile{Kind: "pi"}},
-		Review: "full-pipeline", ReviewProvider: store.GreenhouseReviewProvider, Delivery: "pr",
+		Launch:   taskplan.Launch{ProfileName: "test", Profile: config.Profile{Kind: "pi"}},
+		Delivery: "pr",
 		Autonomy: config.Autonomy{Review: "ask", Merge: "ask"},
 		Paths:    taskplan.Paths{Scratch: filepath.Join(fixture.home, "scratch", "stack", "t1"), Output: filepath.Join(fixture.home, "projects", "stack", "tasks", "t1")},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	plan.Review, plan.ReviewProvider = "full-pipeline", store.GreenhouseReviewProvider
 	encoded, err := plan.Encode()
 	if err != nil {
 		t.Fatal(err)
@@ -148,8 +149,8 @@ rerun_cancelled = 1
 		Execution: taskplan.Execution{Scope: "workspace", Base: "main", Target: "main", Members: []taskplan.Member{{
 			Name: "worker", Path: "worker", Base: "main", Target: "main", Delivery: "pr",
 		}}},
-		Launch: taskplan.Launch{ProfileName: "author", Profile: config.Profile{Kind: "claude"}},
-		Review: "none", Delivery: "local", Autonomy: config.Autonomy{Review: "ask", Merge: "ask"},
+		Launch:   taskplan.Launch{ProfileName: "author", Profile: config.Profile{Kind: "claude"}},
+		Delivery: "local", Autonomy: config.Autonomy{Review: "ask", Merge: "ask"},
 		Paths: taskplan.Paths{Scratch: filepath.Join(fixture.home, "scratch", "stack", "t1"), Output: filepath.Join(fixture.home, "projects", "stack", "tasks", "t1")},
 		ValidationLoops: &taskplan.ValidationLoops{
 			Review: config.ReviewLoop{Enabled: true, MaxRounds: 3, BlockAt: "P1"},

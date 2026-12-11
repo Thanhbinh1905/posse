@@ -160,6 +160,11 @@ func (s *Service) configSet(ctx *axi.Context, args []string) error {
 	if config.IsRemovedGateKey(key) {
 		return configError(&config.InvalidError{Key: key, Reason: "command Gates were removed; PR delivery uses forge CI and local delivery has no automated verification"})
 	}
+	if strings.Trim(parsed.Positionals[1], `"'`) == "greenhouse" && (key == "delivery" || strings.HasSuffix(key, ".delivery")) {
+		if err := requireGreenhouseInstalled(home); err != nil {
+			return err
+		}
+	}
 	approvalProjectID, err := s.configApprovalProject(ctx.Context, db, key, projectName, parsed.Flags["user-approved"])
 	if err != nil {
 		return err

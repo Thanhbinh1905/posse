@@ -105,13 +105,14 @@ func TestGreenhouseFullPipelineResearchDoneDoesNotRequireChangeHead(t *testing.T
 		Brief:     taskplan.Select("brief", "change.md", []byte("---\ntype: change\ntitle: Greenhouse Signal\ndone_when: report stored\n---\nComplete the requested work.\n")),
 		Execution: taskplan.Execution{Scope: "repo", Base: "main", Target: "main"},
 		Launch:    taskplan.Launch{ProfileName: "author", Profile: config.Profile{Kind: "claude"}},
-		Review:    "full-pipeline", ReviewProvider: store.GreenhouseReviewProvider, Delivery: "local",
-		Autonomy: config.Autonomy{Review: "ask", Merge: "ask"},
-		Paths:    taskplan.Paths{Scratch: filepath.Join(f.home, "scratch", "shop", "t1"), Output: filepath.Join(f.home, "projects", "shop", "tasks", "t1")},
+		Delivery:  "local",
+		Autonomy:  config.Autonomy{Review: "ask", Merge: "ask"},
+		Paths:     taskplan.Paths{Scratch: filepath.Join(f.home, "scratch", "shop", "t1"), Output: filepath.Join(f.home, "projects", "shop", "tasks", "t1")},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	plan.Review, plan.ReviewProvider = "full-pipeline", store.GreenhouseReviewProvider
 	encoded, err := plan.Encode()
 	if err != nil {
 		t.Fatal(err)
@@ -127,13 +128,14 @@ func TestGreenhouseFullPipelineResearchDoneDoesNotRequireChangeHead(t *testing.T
 		Brief:     taskplan.Select("brief", "research.md", []byte("---\ntype: research\ntitle: Greenhouse Research\ndone_when: report stored\n---\nResearch the requested topic.\n")),
 		Execution: taskplan.Execution{Scope: "repo", Base: "main", Target: "main"},
 		Launch:    taskplan.Launch{ProfileName: "author", Profile: config.Profile{Kind: "claude"}},
-		Review:    "full-pipeline", ReviewProvider: store.GreenhouseReviewProvider, Delivery: "local",
-		Autonomy: config.Autonomy{Review: "ask", Merge: "ask"},
-		Paths:    taskplan.Paths{Scratch: filepath.Join(f.home, "scratch", "shop", "t1"), Output: filepath.Join(f.home, "projects", "shop", "tasks", "t1")},
+		Delivery:  "local",
+		Autonomy:  config.Autonomy{Review: "ask", Merge: "ask"},
+		Paths:     taskplan.Paths{Scratch: filepath.Join(f.home, "scratch", "shop", "t1"), Output: filepath.Join(f.home, "projects", "shop", "tasks", "t1")},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	researchPlan.Review, researchPlan.ReviewProvider = "full-pipeline", store.GreenhouseReviewProvider
 	researchPlanJSON, err := researchPlan.Encode()
 	if err != nil {
 		t.Fatal(err)

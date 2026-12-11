@@ -13,7 +13,7 @@ import (
 )
 
 func ReadFile(path string) (map[string]any, []byte, error) {
-	if err := migrateVocabularyFile(path); err != nil {
+	if _, err := migrateVocabularyFile(path); err != nil {
 		return nil, nil, err
 	}
 	contents, err := os.ReadFile(path)

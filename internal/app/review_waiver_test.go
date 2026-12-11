@@ -123,14 +123,15 @@ func TestWorkspaceReviewWaiverIsMemberScopedAndRequiresGreenCI(t *testing.T) {
 			{Name: "worker", Path: "worker", Base: "main", Target: "main", Delivery: "pr", Review: "full-pipeline", ReviewProvider: store.GreenhouseReviewProvider},
 			{Name: "e2e-tool", Path: "e2e-tool", Base: "main", Target: "main", Delivery: "pr", Review: "full-pipeline", ReviewProvider: store.GreenhouseReviewProvider},
 		}},
-		Launch: taskplan.Launch{ProfileName: "author", Profile: config.Profile{Kind: "pi"}},
-		Review: "full-pipeline", ReviewProvider: store.GreenhouseReviewProvider, Delivery: "pr",
+		Launch:   taskplan.Launch{ProfileName: "author", Profile: config.Profile{Kind: "pi"}},
+		Delivery: "pr",
 		Autonomy: config.Autonomy{Review: "ask", Merge: "ask"},
 		Paths:    taskplan.Paths{Scratch: filepath.Join(f.home, "scratch", "stack", "t1"), Output: filepath.Join(f.home, "projects", "stack", "tasks", "t1")},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	plan.Review, plan.ReviewProvider = "full-pipeline", store.GreenhouseReviewProvider
 	encoded, err := plan.Encode()
 	if err != nil {
 		t.Fatal(err)

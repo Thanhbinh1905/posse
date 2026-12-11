@@ -93,7 +93,7 @@ func TestAttributionCheckCoversOnlyTaskCommitsAndHonorsProfile(t *testing.T) {
 		Brief:     taskplan.Select("brief", "change.md", []byte("---\ntype: change\ntitle: Change\ndone_when: published\n---\n")),
 		Execution: taskplan.Execution{Scope: "repo", Base: "main", Target: "main"},
 		Launch:    taskplan.Launch{ProfileName: "credited", Profile: config.Profile{Kind: "claude", Attribution: true}},
-		Review:    "none", Delivery: "pr", Autonomy: config.Autonomy{Review: "ask", Merge: "ask"},
+		Delivery:  "pr", Autonomy: config.Autonomy{Review: "ask", Merge: "ask"},
 		Paths: taskplan.Paths{Scratch: filepath.Join(root, "scratch"), Output: filepath.Join(root, "output")},
 	})
 	if err != nil {

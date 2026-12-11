@@ -226,6 +226,17 @@ func greenhouseRunIDForHead(ctx context.Context, db *store.DB, task store.Task, 
 	return "", axi.Failure("greenhouse_run_missing", "the latest done Signal does not bind a Greenhouse run to this PR head", false)
 }
 
+const greenhouseInstallCommand = "go install github.com/Thanhbinh1905/greenhouse/cmd/greenhouse@latest"
+
+// requireGreenhouseInstalled refuses greenhouse delivery when no Greenhouse
+// binary can run it.
+func requireGreenhouseInstalled(home string) error {
+	if _, err := greenhouseBinary(home); err != nil {
+		return axi.Failure("greenhouse_missing", "delivery = greenhouse needs Greenhouse: "+err.Error(), false, "Install it with `"+greenhouseInstallCommand+"`", "Or choose another delivery with `posse config set defaults.delivery pr`")
+	}
+	return nil
+}
+
 func validateTaskPullRequest(ctx context.Context, db *store.DB, project store.Project, task store.Task, forge repositoryForge, prURL, head string) error {
 	if task.MergeMode != "greenhouse" {
 		return validateWorkerPullRequest(ctx, project, task, forge, prURL, head)

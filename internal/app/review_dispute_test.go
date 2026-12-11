@@ -94,10 +94,10 @@ auto_teardown = "never"
 		members = append(members, taskplan.Member{Name: repo.Repo, Path: repo.Repo, Base: "main", Target: "main", Delivery: "local", Review: "full-pipeline", ReviewProvider: store.GreenhouseReviewProvider})
 	}
 	plan, err := taskplan.Resolve(taskplan.Request{
-		Brief:     taskplan.Select("brief", "workspace.md", []byte("---\ntype: change\ntitle: Greenhouse workspace\ndone_when: reviewed\nrepos: [backend, worker]\n---\n")),
-		Execution: taskplan.Execution{Mode: "sandbox", Scope: "workspace", Members: members},
-		Launch:    taskplan.Launch{ProfileName: "test", Profile: config.Profile{Kind: "pi"}},
-		Review:    "full-pipeline", ReviewProvider: store.GreenhouseReviewProvider, Delivery: "local",
+		Brief:           taskplan.Select("brief", "workspace.md", []byte("---\ntype: change\ntitle: Greenhouse workspace\ndone_when: reviewed\nrepos: [backend, worker]\n---\n")),
+		Execution:       taskplan.Execution{Mode: "sandbox", Scope: "workspace", Members: members},
+		Launch:          taskplan.Launch{ProfileName: "test", Profile: config.Profile{Kind: "pi"}},
+		Delivery:        "local",
 		Autonomy:        config.Autonomy{Review: "ask", Merge: "ask"},
 		Paths:           taskplan.Paths{Scratch: filepath.Join(f.home, "scratch", "stack", "t1"), Output: filepath.Join(f.home, "projects", "stack", "tasks", "t1")},
 		ValidationLoops: &taskplan.ValidationLoops{Review: config.ReviewLoop{Enabled: true, MaxRounds: 3, BlockAt: "P1"}, ReviewProvider: store.GreenhouseReviewProvider},
@@ -105,6 +105,7 @@ auto_teardown = "never"
 	if err != nil {
 		t.Fatal(err)
 	}
+	plan.Review, plan.ReviewProvider = "full-pipeline", store.GreenhouseReviewProvider
 	encoded, err := plan.Encode()
 	if err != nil {
 		t.Fatal(err)

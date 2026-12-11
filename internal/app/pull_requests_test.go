@@ -1634,7 +1634,7 @@ func freezeCILoopConfig(t *testing.T, fixture *prMergeFixture, ci config.CILoop,
 		Brief:     taskplan.Select("brief", "change.md", brief),
 		Execution: taskplan.Execution{Scope: "repo", Base: "main", Target: "main"},
 		Launch:    taskplan.Launch{ProfileName: "author", Profile: config.Profile{Kind: "claude"}},
-		Review:    review, Delivery: "pr", Autonomy: config.Autonomy{Review: "ask", Merge: "ask"},
+		Delivery:  "pr", Autonomy: config.Autonomy{Review: "ask", Merge: "ask"},
 		Paths: taskplan.Paths{Scratch: filepath.Join(fixture.home, "scratch", "shop", "t1"), Output: filepath.Join(fixture.home, "projects", "shop", "tasks", "t1")},
 		ValidationLoops: &taskplan.ValidationLoops{
 			Review: config.ReviewLoop{Enabled: true, MaxRounds: 3, BlockAt: "P1"},
@@ -1644,6 +1644,7 @@ func freezeCILoopConfig(t *testing.T, fixture *prMergeFixture, ci config.CILoop,
 	if err != nil {
 		t.Fatal(err)
 	}
+	plan.Review = review
 	encoded, err := plan.Encode()
 	if err != nil {
 		t.Fatal(err)

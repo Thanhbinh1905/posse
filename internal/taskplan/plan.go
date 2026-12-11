@@ -28,8 +28,6 @@ const planVersionGreenhouseDelivery = 9
 // name them so stored Tasks and their review receipts stay readable.
 const planVersionWithoutNoMistakes = 6
 
-const planVersionReviewProvider = 8
-
 // planVersionCurrentBriefContract marks the first plan version written with
 // the current Brief vocabulary and semantics.
 const planVersionCurrentBriefContract = 3
@@ -91,7 +89,7 @@ type MemberAdmission struct {
 
 func PreferenceFields(brief dispatch.Brief) []string {
 	var fields []string
-	if brief.MergeMode != "" {
+	if brief.Delivery != "" {
 		fields = append(fields, "delivery")
 	}
 	if brief.Review != "" {
@@ -178,7 +176,7 @@ type Plan struct {
 	Outcome          string                `json:"outcome"`
 	Executor         string                `json:"executor"`
 	Execution        Execution             `json:"execution"`
-	Review           string                `json:"review"`
+	Review           string                `json:"review,omitempty"`
 	ReviewProvider   string                `json:"review_provider,omitempty"`
 	BudgetTokens     int64                 `json:"budget_tokens,omitempty"`
 	ReviewOf         int64                 `json:"review_of,omitempty"`
@@ -232,15 +230,12 @@ type Request struct {
 	Inputs              []Input
 	Execution           Execution
 	Launch              Launch
-	Review              string
-	ReviewProvider      string
 	ReviewOf            int64
 	Delivery            string
 	Autonomy            config.Autonomy
 	ConfigSources       []string
 	UserChoice          *UserChoice
 	Paths               Paths
-	WorkflowJobs        bool
 	ValidationLoops     *ValidationLoops
 	MergeMethod         string
 	ProseLanguage       string
@@ -269,7 +264,7 @@ func Resolve(r Request) (Plan, error) {
 	}
 	if r.Execution.Scope == "workspace" {
 		r.Delivery = workspaceDeliveryMode(r.Delivery)
-		brief.MergeMode = workspaceDeliveryMode(brief.MergeMode)
+		brief.Delivery = workspaceDeliveryMode(brief.Delivery)
 		for i := range r.Execution.Members {
 			r.Execution.Members[i].Delivery = workspaceDeliveryMode(r.Execution.Members[i].Delivery)
 		}
@@ -295,20 +290,11 @@ func Resolve(r Request) (Plan, error) {
 	if err != nil {
 		return Plan{}, err
 	}
-	// Workspace tightening is checked against every Member below, not against
-	// a Project default that the selected Members may all override.
-	review, err := dispatch.ResolveReview(brief.Review, r.Review, userChoice || r.Execution.Scope == "workspace")
-	if err != nil {
-		return Plan{}, err
-	}
 	outcome := "report"
 	if brief.Type == "change" {
 		outcome = "change"
 	}
 	source := "effective config: " + strings.Join(r.ConfigSources, ", ")
-	if r.ReviewProvider == "" {
-		r.ReviewProvider = "builtin"
-	}
 	reviewSource, mergeSource := source, source
 	if brief.AutonomyReview != "" {
 		reviewSource = "brief: " + r.Brief.Source
@@ -327,18 +313,16 @@ func Resolve(r Request) (Plan, error) {
 		}
 	}
 	p := Plan{Version: Version, Revision: 1, Type: brief.Type, Outcome: outcome, Executor: "worker",
-		Execution: r.Execution, Review: review, ReviewProvider: r.ReviewProvider, BudgetTokens: budgetTokens, ReviewOf: r.ReviewOf, Delivery: delivery,
+		Execution: r.Execution, BudgetTokens: budgetTokens, ReviewOf: r.ReviewOf, Delivery: delivery,
 		Grants: []Grant{{Name: "autonomy.review", Value: autonomy.Review, Source: reviewSource}, {Name: "autonomy.merge", Value: autonomy.Merge, Source: mergeSource}},
 		Inputs: append([]Input{r.Brief}, r.Inputs...), Paths: r.Paths, Launch: r.Launch,
-		WorkflowJobs: r.WorkflowJobs && brief.Type == "change" && review == "full-pipeline", ValidationLoops: validationLoops, MergeMethod: r.MergeMethod, ProseLanguage: r.ProseLanguage, Pool: r.Pool,
+		ValidationLoops: validationLoops, MergeMethod: r.MergeMethod, ProseLanguage: r.ProseLanguage, Pool: r.Pool,
 		DeleteBranchOnMerge: &r.DeleteBranchOnMerge}
-	p.Preferences = []Preference{{Name: "delivery", Value: p.Delivery, Source: source}, {Name: "review", Value: p.Review, Source: source}}
-	for i, explicit := range []bool{brief.MergeMode != "", brief.Review != ""} {
-		if explicit {
-			p.Preferences[i].Source = "brief: " + r.Brief.Source
-		}
-		if explicit && userChoice {
-			p.Preferences[i].Source = "User choice: " + r.UserChoice.Source
+	p.Preferences = []Preference{{Name: "delivery", Value: p.Delivery, Source: source}}
+	if brief.Delivery != "" {
+		p.Preferences[0].Source = "brief: " + r.Brief.Source
+		if userChoice {
+			p.Preferences[0].Source = "User choice: " + r.UserChoice.Source
 		}
 	}
 	if userChoice {
@@ -347,26 +331,6 @@ func Resolve(r Request) (Plan, error) {
 		p.UserChoice = &choice
 	}
 	p.Execution.Members = append([]Member(nil), p.Execution.Members...)
-	for i := range p.Execution.Members {
-		member := &p.Execution.Members[i]
-		if member.ReviewProvider == "" {
-			member.ReviewProvider = r.ReviewProvider
-		}
-		current := member.Review
-		if current == "" {
-			current = r.Review
-		}
-		member.Review, err = dispatch.ResolveReview(brief.Review, current, userChoice)
-		if err != nil {
-			return Plan{}, fmt.Errorf("member %s: %w", member.Name, err)
-		}
-		if member.ReviewSource == "" {
-			member.ReviewSource = source
-		}
-		if brief.Review != "" {
-			member.ReviewSource = p.Preferences[1].Source
-		}
-	}
 	if p.Execution.Mode == "" {
 		p.Execution.Mode = "sandbox"
 	}
@@ -374,17 +338,14 @@ func Resolve(r Request) (Plan, error) {
 	// entire TOML files, other Profiles or unrelated forge content.
 	settings, err := json.Marshal(struct {
 		Execution           Execution        `json:"execution"`
-		Review              string           `json:"review"`
-		ReviewProvider      string           `json:"review_provider"`
 		Delivery            string           `json:"delivery"`
 		Grants              []Grant          `json:"grants"`
-		WorkflowJobs        bool             `json:"workflow_jobs,omitempty"`
 		ValidationLoops     *ValidationLoops `json:"validation_loops,omitempty"`
 		MergeMethod         string           `json:"merge_method"`
 		ProseLanguage       string           `json:"prose_language"`
 		Pool                config.Pool      `json:"pool"`
 		DeleteBranchOnMerge *bool            `json:"delete_branch_on_merge,omitempty"`
-	}{p.Execution, p.Review, p.ReviewProvider, p.Delivery, p.Grants, p.WorkflowJobs, p.ValidationLoops, p.MergeMethod, p.ProseLanguage, p.Pool, p.DeleteBranchOnMerge})
+	}{p.Execution, p.Delivery, p.Grants, p.ValidationLoops, p.MergeMethod, p.ProseLanguage, p.Pool, p.DeleteBranchOnMerge})
 	if err != nil {
 		return Plan{}, err
 	}
@@ -427,23 +388,6 @@ func (p Plan) Validate() error {
 	if p.Type == "review" && p.ReviewOf < 1 || p.Type != "review" && p.ReviewOf != 0 {
 		return invalid("review target does not match Task type")
 	}
-	if p.Version == 1 {
-		if !config.LegacyReview(p.Review) {
-			return invalid("unsupported legacy review policy")
-		}
-	} else if p.Version < 4 {
-		if err := config.ValidateHistoricalReview(p.Review); err != nil {
-			return invalid(err.Error())
-		}
-	} else if err := p.validateReview(p.Review); err != nil {
-		return invalid(err.Error())
-	}
-	if p.Version >= planVersionReviewProvider && p.ReviewProvider == "" {
-		return invalid("missing review provider")
-	}
-	if p.ReviewProvider != "" && p.ReviewProvider != "builtin" && p.ReviewProvider != "greenhouse" {
-		return invalid("unsupported review provider")
-	}
 	storedNoMistakes := p.Version < planVersionWithoutNoMistakes && p.Delivery == config.NoMistakes
 	if p.Delivery != "local" && p.Delivery != "pr" && !(p.Version >= planVersionGreenhouseDelivery && p.Delivery == "greenhouse") && !storedNoMistakes {
 		return invalid("unsupported delivery")
@@ -451,22 +395,12 @@ func (p Plan) Validate() error {
 	if p.Execution.Scope == "workspace" && storedNoMistakes {
 		return invalid("no-mistakes delivery is unsupported for Workspaces")
 	}
-	if p.Version >= 4 && p.Review == "full-pipeline" && storedNoMistakes {
-		return invalid("full-pipeline cannot use no-mistakes delivery")
-	}
 	if p.Execution.Mode == "in-place" {
 		if p.Execution.Scope != "directory" || len(p.Execution.Paths) == 0 || p.Delivery != "local" {
 			return invalid("in-place execution requires a local directory scope and selected paths")
 		}
 		if p.Execution.Base != "" || p.Execution.BaseCommit != "" || p.Execution.Target != "" || p.Execution.RootContext != "" || len(p.Execution.Members) != 0 || p.Type == "review" {
 			return invalid("in-place execution cannot select Git branches, workspace context, Members or Review revisions")
-		}
-		expectedReview := "none"
-		if p.Version == 1 {
-			expectedReview = "never"
-		}
-		if p.Review != expectedReview {
-			return invalid("in-place execution cannot request Review")
 		}
 	} else if p.Execution.Scope == "directory" || len(p.Execution.Paths) != 0 {
 		return invalid("directory scope and paths require in-place execution")
@@ -520,24 +454,6 @@ func (p Plan) Validate() error {
 		if !validCommit(member.BaseCommit) {
 			return invalid("invalid pinned Member base commit")
 		}
-		if p.Version >= planVersionReviewProvider && member.ReviewProvider == "" {
-			return invalid("Member " + member.Name + ": missing review provider")
-		}
-		if member.ReviewProvider != "" && member.ReviewProvider != "builtin" && member.ReviewProvider != "greenhouse" {
-			return invalid("Member " + member.Name + ": unsupported review provider")
-		}
-		if p.Version >= 2 {
-			validateReview := p.validateReview
-			if p.Version < 4 {
-				validateReview = config.ValidateHistoricalReview
-			}
-			if err := validateReview(member.Review); err != nil {
-				return invalid("Member " + member.Name + ": " + err.Error())
-			}
-			if member.ReviewSource == "" {
-				return invalid("missing Member review provenance")
-			}
-		}
 		if member.Delivery != "local" && member.Delivery != "pr" {
 			return invalid("unsupported Member delivery")
 		}
@@ -590,11 +506,6 @@ func (p Plan) Validate() error {
 		if p.Type != "change" {
 			return invalid("validation loops are only valid for Change Tasks")
 		}
-		if p.ValidationLoops.ReviewProvider != "" {
-			if err := config.ValidateSetting("review_provider", p.ValidationLoops.ReviewProvider, false); err != nil {
-				return invalid(err.Error())
-			}
-		}
 		if p.ValidationLoops.ReviewParallel != "" {
 			if err := config.ValidateSetting("review_parallel", p.ValidationLoops.ReviewParallel, false); err != nil {
 				return invalid(err.Error())
@@ -633,12 +544,6 @@ func (p Plan) Validate() error {
 	if p.Execution.Mode == "in-place" && brief.Execution != "in-place" {
 		return invalid("in-place execution must be explicitly selected in the Brief")
 	}
-	if p.Execution.Mode == "in-place" && brief.Review != "" {
-		legacyNoReview := p.Version == 1 && brief.Review == "never"
-		if !legacyNoReview {
-			return invalid("in-place execution cannot request Review")
-		}
-	}
 	if p.Execution.Mode == "in-place" && (p.UserChoice == nil || p.UserChoice.Source != "start --user-approved") {
 		return invalid("in-place execution requires recorded User consent")
 	}
@@ -654,8 +559,8 @@ func (p Plan) Validate() error {
 			return invalid("invalid scoped User choice provenance")
 		}
 	}
-	if len(p.Preferences) > 0 {
-		if len(p.Preferences) != 2 || p.Preferences[0].Name != "delivery" || p.Preferences[0].Value != p.Delivery || p.Preferences[1].Name != "review" || p.Preferences[1].Value != p.Review || p.Preferences[0].Source == "" || p.Preferences[1].Source == "" {
+	for i, preference := range p.Preferences {
+		if preference.Source == "" || i == 0 && (preference.Name != "delivery" || preference.Value != p.Delivery) {
 			return invalid("invalid preference values or provenance")
 		}
 	}
@@ -721,14 +626,6 @@ func (p Plan) Validate() error {
 		}
 	}
 	return nil
-}
-
-// validateReview checks a review policy frozen by a version 4 or later plan.
-func (p Plan) validateReview(value string) error {
-	if p.Version < planVersionWithoutNoMistakes && value == config.NoMistakes {
-		return nil
-	}
-	return config.ValidateReview(value)
 }
 
 func Decode(data string) (Plan, error) {

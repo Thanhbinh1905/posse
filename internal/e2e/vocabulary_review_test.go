@@ -213,14 +213,14 @@ func Test014ProjectShorthandConfigVocabularyUpgrade(t *testing.T) {
 			if mode == "no-mistakes" {
 				// The rename still runs; the removed value then needs the User's replacement.
 				code, out := runReleaseCLI(t, f.binary, f.repo, f.leadEnv, "config", "show", "--project", f.project.Name, "--effective", "--json")
-				if code != 1 || !strings.Contains(out, "config_migration_required") || !strings.Contains(out, path+": defaults.merge_mode: no-mistakes was removed; use pr") {
+				if code != 1 || !strings.Contains(out, "config_migration_required") || !strings.Contains(out, path+": defaults.delivery: no-mistakes was removed; use pr") {
 					t.Fatalf("upgraded no-mistakes shorthand did not require migration: %d %s", code, out)
 				}
 				if data, err := os.ReadFile(path + ".v014"); err != nil || string(data) != original {
 					t.Fatalf("original spec config not preserved: %q %v", data, err)
 				}
-				runPosse(t, f.binary, f.repo, f.leadEnv, "config", "set", "defaults.merge_mode", "pr", "--project", f.project.Name)
-				if code, out := runReleaseCLI(t, f.binary, f.repo, f.leadEnv, "config", "show", "--project", f.project.Name, "--effective", "--json"); code != 0 || !strings.Contains(out, `"merge_mode":"pr"`) {
+				runPosse(t, f.binary, f.repo, f.leadEnv, "config", "set", "defaults.delivery", "pr", "--project", f.project.Name)
+				if code, out := runReleaseCLI(t, f.binary, f.repo, f.leadEnv, "config", "show", "--project", f.project.Name, "--effective", "--json"); code != 0 || !strings.Contains(out, `"delivery":"pr"`) {
 					t.Fatalf("printed replacement did not repair the upgraded config: %d %s", code, out)
 				}
 				return
@@ -232,7 +232,7 @@ func Test014ProjectShorthandConfigVocabularyUpgrade(t *testing.T) {
 			if err := json.Unmarshal([]byte(output), &result); err != nil {
 				t.Fatal(err)
 			}
-			if result.Effective.Defaults.MergeMode != mode || result.Effective.Defaults.AutoTeardown != "merged" || result.Effective.Repositories["worker"].MergeMode != "local" {
+			if result.Effective.Defaults.Delivery != mode || result.Effective.Defaults.AutoTeardown != "merged" || result.Effective.Repositories["worker"].Delivery != "local" {
 				t.Fatalf("Project shorthand changed meaning: %s", output)
 			}
 			if data, err := os.ReadFile(path + ".v014"); err != nil || string(data) != original {
@@ -245,7 +245,7 @@ func Test014ProjectShorthandConfigVocabularyUpgrade(t *testing.T) {
 	}
 }
 
-func Test015ReviewModeUpgradeMigratesLocalWithoutTouchingMergeMode(t *testing.T) {
+func Test015ReviewModeUpgradeReachesDelivery(t *testing.T) {
 	f := newPRLifecycleFixture(t)
 	defer f.db.Close()
 	stopBackgroundWatch(t, f)
@@ -270,12 +270,12 @@ func Test015ReviewModeUpgradeMigratesLocalWithoutTouchingMergeMode(t *testing.T)
 	if err := json.Unmarshal([]byte(output), &result); err != nil {
 		t.Fatal(err)
 	}
-	if result.Effective.Defaults.Review != "quick" || result.Effective.Defaults.MergeMode != "local" || result.Effective.Repositories["api"].Review != "quick" {
-		t.Fatalf("0.15 review migration changed effective policies: %s", output)
+	if result.Effective.Defaults.Delivery != "greenhouse" || result.Effective.Repositories["api"].Delivery != "greenhouse" {
+		t.Fatalf("quick review did not become greenhouse delivery: %s", output)
 	}
 	for path, want := range map[string]string{
-		globalPath:  "# posse vocabulary: 2\n[defaults]\nreview = 'quick' # global review\nmerge_mode = 'local' # delivery stays local\n",
-		projectPath: "# posse vocabulary: 2\nreview = 'quick' # Project shorthand\n[repositories.api]\nreview = 'quick' # member review\n",
+		globalPath:  "# posse vocabulary: 3\n[defaults]\ndelivery = \"local\" # delivery stays local\n",
+		projectPath: "# posse vocabulary: 3\ndelivery = \"greenhouse\"\n[repositories.api]\ndelivery = \"greenhouse\"\n",
 	} {
 		if got, err := os.ReadFile(path); err != nil || string(got) != want {
 			t.Errorf("migrated %s = %q, %v; want %q", path, got, err, want)
@@ -286,9 +286,12 @@ func Test015ReviewModeUpgradeMigratesLocalWithoutTouchingMergeMode(t *testing.T)
 			t.Errorf("backup %s = %q, %v; want original bytes %q", path, got, err, want)
 		}
 	}
-	code, output := runReleaseCLI(t, f.binary, f.repo, f.env, "config", "set", "defaults.review", "local")
-	if code == 0 || !strings.Contains(output, "use quick") {
-		t.Fatalf("local remained a new-config alias: code=%d output=%s", code, output)
+	if report, err := os.ReadFile(projectPath + ".delivery-migration"); err != nil || !strings.Contains(string(report), `review = "quick" -> delivery = "greenhouse"`) {
+		t.Fatalf("migration report = %q, %v", report, err)
+	}
+	code, output := runReleaseCLI(t, f.binary, f.repo, f.env, "config", "set", "defaults.review", "quick")
+	if code == 0 || !strings.Contains(output, "was removed; use defaults.delivery") {
+		t.Fatalf("review remained settable: code=%d output=%s", code, output)
 	}
 }
 

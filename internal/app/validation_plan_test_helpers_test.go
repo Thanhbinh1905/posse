@@ -31,7 +31,6 @@ func installValidationPlanForReview(t *testing.T, fixture *prMergeFixture, revie
 		Brief:         taskplan.Select("brief", briefPath, briefData),
 		Execution:     taskplan.Execution{Mode: "sandbox", Scope: "repo", Base: "main", Target: "main"},
 		Launch:        taskplan.Launch{ProfileName: "claude", Profile: config.Profile{Kind: "claude"}},
-		Review:        review,
 		Delivery:      fixture.task.MergeMode,
 		Autonomy:      config.Autonomy{Review: "ask", Merge: "ask"},
 		ConfigSources: []string{"test"},
@@ -49,6 +48,7 @@ func installValidationPlanForReview(t *testing.T, fixture *prMergeFixture, revie
 	if err != nil {
 		t.Fatal(err)
 	}
+	plan.Review = review
 	encoded, err := plan.Bind("t1").Encode()
 	if err != nil {
 		t.Fatal(err)

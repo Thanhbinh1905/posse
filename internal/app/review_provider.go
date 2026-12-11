@@ -12,37 +12,25 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
-func taskUsesGreenhouseReviewProvider(task store.Task, cfg config.Config, repository string) bool {
+func taskUsesGreenhouseReviewProvider(task store.Task, _ config.Config, repository string) bool {
 	plan, err := task.AdmittedPlan()
 	if err != nil || plan == nil {
-		return cfg.EffectiveReviewProvider(repository) == store.GreenhouseReviewProvider
+		return false
 	}
 	if repository == "" && len(plan.Execution.Members) > 0 {
 		for _, member := range plan.Execution.Members {
-			provider := member.ReviewProvider
-			if provider == "" {
-				provider = plan.FrozenReviewProvider()
-			}
-			if provider == "" {
-				provider = cfg.EffectiveReviewProvider(member.Name)
-			}
-			if provider == store.GreenhouseReviewProvider {
+			if defaultValue(member.ReviewProvider, plan.FrozenReviewProvider()) == store.GreenhouseReviewProvider {
 				return true
 			}
 		}
 		return false
 	}
-	if repository != "" {
-		for _, member := range plan.Execution.Members {
-			if member.Name == repository && member.ReviewProvider != "" {
-				return member.ReviewProvider == store.GreenhouseReviewProvider
-			}
+	for _, member := range plan.Execution.Members {
+		if member.Name == repository && member.ReviewProvider != "" {
+			return member.ReviewProvider == store.GreenhouseReviewProvider
 		}
 	}
-	if provider := plan.FrozenReviewProvider(); provider != "" {
-		return provider == store.GreenhouseReviewProvider
-	}
-	return cfg.EffectiveReviewProvider(repository) == store.GreenhouseReviewProvider
+	return plan.FrozenReviewProvider() == store.GreenhouseReviewProvider
 }
 
 func greenhouseFullPipelineTaskWithConfig(task store.Task, cfg config.Config, repository string) bool {

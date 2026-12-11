@@ -51,14 +51,14 @@ func TestVocabularyProjectShorthandUpgrade(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if cfg.Defaults.MergeMode != mode || cfg.Defaults.AutoTeardown != "merged" || !strings.Contains(strings.Join(cfg.Warnings, "\n"), "gate was removed") {
+				if cfg.Defaults.Delivery != mode || cfg.Defaults.AutoTeardown != "merged" || !strings.Contains(strings.Join(cfg.Warnings, "\n"), "gate was removed") {
 					t.Fatalf("Project shorthand changed meaning: %#v", cfg.Defaults)
 				}
 			}
 			if backup, err := os.ReadFile(path + ".v014"); err != nil || string(backup) != original {
 				t.Fatalf("original Project config lost: %q %v", backup, err)
 			}
-			for key, replacement := range map[string]string{"landing_mode": "merge_mode", "auto_unsaddle": "auto_teardown"} {
+			for key, replacement := range map[string]string{"landing_mode": "defaults.delivery", "auto_unsaddle": "auto_teardown"} {
 				if _, err := SetFile(path, key, "local", true); err == nil || !strings.Contains(err.Error(), "use "+replacement) {
 					t.Fatalf("legacy shorthand became an input alias: %s: %v", key, err)
 				}
@@ -78,17 +78,17 @@ func TestVocabularyUpgradeOfNoMistakesShorthandRequiresMigration(t *testing.T) {
 	}
 	_, err := Load(home, "p")
 	var migration *MigrationError
-	if !errors.As(err, &migration) || migration.Replacement != "pr" || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "defaults.merge_mode") {
+	if !errors.As(err, &migration) || migration.Replacement != "pr" || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "defaults.delivery") {
 		t.Fatalf("no-mistakes shorthand did not require migration: %v", err)
 	}
 	if backup, err := os.ReadFile(path + ".v014"); err != nil || string(backup) != "landing_mode = 'no-mistakes'\n" {
 		t.Fatalf("original Project config lost: %q %v", backup, err)
 	}
 	// The printed replacement repairs the renamed key.
-	if _, err := SetFile(path, "defaults.merge_mode", "pr", true); err != nil {
+	if _, err := SetFile(path, "defaults.delivery", "pr", true); err != nil {
 		t.Fatal(err)
 	}
-	if cfg, err := Load(home, "p"); err != nil || cfg.Defaults.MergeMode != "pr" {
+	if cfg, err := Load(home, "p"); err != nil || cfg.Defaults.Delivery != "pr" {
 		t.Fatalf("replacement did not repair config: %#v %v", cfg.Defaults, err)
 	}
 }
@@ -118,21 +118,21 @@ func TestVocabularyMigrationValidatesBeforeRecordingCompletion(t *testing.T) {
 			if err := os.WriteFile(path, []byte("landing_mode = 'local'\nauto_unsaddle = 'landed'\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if cfg, err := Load(home, "p"); err != nil || cfg.Defaults.MergeMode != "local" || cfg.Defaults.AutoTeardown != "merged" {
+			if cfg, err := Load(home, "p"); err != nil || cfg.Defaults.Delivery != "local" || cfg.Defaults.AutoTeardown != "merged" {
 				t.Fatalf("repaired config could not retry migration: %#v %v", cfg.Defaults, err)
 			}
 		})
 	}
 }
 
-func TestReviewModeUpgradeFrom015PreservesLayoutAndRejectsLocalAlias(t *testing.T) {
+func TestReviewModeUpgradeFrom015ReachesDelivery(t *testing.T) {
 	home := t.TempDir()
 	globalPath := ConfigPath(home, "")
 	projectPath := ConfigPath(home, "shop")
 	if err := os.MkdirAll(filepath.Dir(projectPath), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	globalOriginal := vocabularyMarkerV1 + "[defaults]\nreview = 'local' # global review\nmerge_mode = 'local' # local delivery stays local\n"
+	globalOriginal := vocabularyMarkerV1 + "[defaults]\nreview = 'local' # global review\nmerge_mode = 'local' # local delivery stays local\nmax_workers = 3 # kept\n"
 	projectOriginal := vocabularyMarkerV1 + "review = 'local' # project shorthand\n[repositories.api]\nreview = 'local' # member review\n"
 	if err := os.WriteFile(globalPath, []byte(globalOriginal), 0o600); err != nil {
 		t.Fatal(err)
@@ -145,30 +145,20 @@ func TestReviewModeUpgradeFrom015PreservesLayoutAndRejectsLocalAlias(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Defaults.Review != "quick" || cfg.Defaults.MergeMode != "local" || cfg.MemberReview("api") != "quick" {
-		t.Fatalf("migration changed review semantics or local delivery: %#v", cfg)
+	if cfg.Defaults.Delivery != "greenhouse" || cfg.Repositories["api"].Delivery != "greenhouse" {
+		t.Fatalf("quick review did not select greenhouse delivery: %#v", cfg)
 	}
-	globalWant := vocabularyMarker + "[defaults]\nreview = 'quick' # global review\nmerge_mode = 'local' # local delivery stays local\n"
-	projectWant := vocabularyMarker + "review = 'quick' # project shorthand\n[repositories.api]\nreview = 'quick' # member review\n"
+	globalWant := vocabularyMarker + "[defaults]\ndelivery = \"local\" # local delivery stays local\nmax_workers = 3 # kept\n"
+	projectWant := vocabularyMarker + "delivery = \"greenhouse\"\n[repositories.api]\ndelivery = \"greenhouse\"\n"
 	for path, want := range map[string]string{globalPath: globalWant, projectPath: projectWant} {
 		if got, err := os.ReadFile(path); err != nil || string(got) != want {
 			t.Errorf("migrated %s = %q, %v; want %q", path, got, err, want)
 		}
 	}
-	for path, want := range map[string]string{globalPath + ".v015": globalOriginal, projectPath + ".v015": projectOriginal} {
+	for path, want := range map[string]string{globalPath + ".v015": globalOriginal, projectPath + ".v015": projectOriginal, globalPath + ".v034": globalOriginal} {
 		if got, err := os.ReadFile(path); err != nil || string(got) != want {
 			t.Errorf("backup %s = %q, %v; want original bytes %q", path, got, err, want)
 		}
-	}
-	if _, err := SetFile(globalPath, "defaults.review", "local", false); err == nil || !strings.Contains(err.Error(), "use quick") {
-		t.Fatalf("post-migration local config remained an alias: %v", err)
-	}
-	if _, err := SetFile(globalPath, "defaults.review", "full-pipeline", false); err != nil {
-		t.Fatalf("full-pipeline could not be selected: %v", err)
-	}
-	cfg, err = Load(home, "shop")
-	if err != nil || cfg.Defaults.Review != "quick" {
-		t.Fatalf("Project override or frozen config changed: %#v %v", cfg.Defaults, err)
 	}
 }
 
@@ -188,7 +178,7 @@ func TestReviewModeUpgradeFailureLeaves015BytesUsableForRepair(t *testing.T) {
 	if got, err := os.ReadFile(path); err != nil || string(got) != original {
 		t.Fatalf("failed migration changed the original bytes: %q %v", got, err)
 	}
-	for _, suffix := range []string{".vocabulary", ".v015"} {
+	for _, suffix := range []string{".vocabulary", ".v015", ".v034", ".delivery-migration"} {
 		if _, err := os.Stat(path + suffix); !os.IsNotExist(err) {
 			t.Fatalf("failed migration wrote %s: %v", suffix, err)
 		}

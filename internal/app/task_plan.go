@@ -62,12 +62,9 @@ func resolveTaskPlan(ctx context.Context, home string, project store.Project, cf
 		}
 	}
 	for _, member := range members {
-		selected := taskplan.Member{Name: member.Name, Path: member.Path, Base: member.BaseRef, Target: defaultValue(member.TargetBranch, member.DefaultBranch), Delivery: member.MergeMode, Review: cfg.MemberReview(member.Name), ReviewSource: "defaults.review", ReviewProvider: cfg.EffectiveReviewProvider(member.Name)}
+		selected := taskplan.Member{Name: member.Name, Path: member.Path, Base: member.BaseRef, Target: defaultValue(member.TargetBranch, member.DefaultBranch), Delivery: member.MergeMode}
 		deleteBranch := cfg.MemberDeleteBranchOnMerge(member.Name)
 		selected.DeleteBranchOnMerge = &deleteBranch
-		if cfg.Repositories[member.Name].Review != "" {
-			selected.ReviewSource = "repositories." + member.Name + ".review"
-		}
 		if pinsBase(cfg, brief, member.Name, member.DefaultBranch) {
 			selected.BaseCommit, err = selectedBaseCommit(ctx, member.Root, member.BaseRef)
 			if err != nil {
@@ -115,16 +112,14 @@ func resolveTaskPlan(ctx context.Context, home string, project store.Project, cf
 		return taskplan.Plan{}, err
 	}
 	delivery := projectMergeMode(ctx, project, cfg)
-	review := cfg.Defaults.Review
 	if project.IsWorkspace() {
 		delivery = task.MergeMode
 	}
 	return taskplan.Resolve(taskplan.Request{Brief: taskplan.Select("brief", source, briefData), Inputs: inputs, Execution: execution, Launch: launch,
-		Review: review, ReviewProvider: cfg.EffectiveReviewProvider(""), ReviewOf: task.ReviewsTaskID, Delivery: delivery,
+		ReviewOf: task.ReviewsTaskID, Delivery: delivery,
 		Autonomy: cfg.Autonomy, ConfigSources: cfg.Files, UserChoice: choice, ProseLanguage: artifactProseLanguage,
 		Paths:           taskplan.Paths{Scratch: filepath.Join(root, "scratch", project.Name, "{task}"), Output: filepath.Join(root, "projects", project.Name, "tasks", "{task}")},
-		WorkflowJobs:    cfg.FullPipeline.RunWorkflows,
-		ValidationLoops: &taskplan.ValidationLoops{Review: cfg.ReviewLoop, CI: cfg.CILoop, ReviewProvider: cfg.ReviewProvider, ReviewParallel: cfg.ReviewParallel},
+		ValidationLoops: &taskplan.ValidationLoops{Review: cfg.ReviewLoop, CI: cfg.CILoop, ReviewParallel: cfg.ReviewParallel},
 		MergeMethod:     cfg.Defaults.MergeMethod, Pool: config.Pool{Clean: cfg.Pool.Clean, Setup: cfg.Pool.Setup},
 		DeleteBranchOnMerge: cfg.Defaults.DeleteBranchOnMerge, TaskBudgetTokens: cfg.Budget.TaskTokens})
 }

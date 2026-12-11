@@ -187,7 +187,7 @@ func admitRunningWorkspacePlan(t *testing.T, fixture *workspaceMergeFixture) {
 		Brief:     taskplan.Select("brief", "workspace.md", brief),
 		Execution: taskplan.Execution{Scope: "workspace", Members: []taskplan.Member{{Name: "worker", Path: "worker", Base: "refs/heads/main", Target: "main", Delivery: "local", Review: "none", ReviewSource: "defaults.review"}}},
 		Launch:    taskplan.Launch{ProfileName: "author", Profile: config.Profile{Kind: "claude"}},
-		Review:    "none", Delivery: "local", Autonomy: config.Autonomy{Review: "ask", Merge: "ask"},
+		Delivery:  "local", Autonomy: config.Autonomy{Review: "ask", Merge: "ask"},
 		Paths: taskplan.Paths{Scratch: filepath.Join(fixture.home, "scratch", "stack", "t1"), Output: filepath.Join(fixture.home, "projects", "stack", "tasks", "t1")},
 	})
 	if err != nil {

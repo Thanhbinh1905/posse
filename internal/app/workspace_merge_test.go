@@ -314,14 +314,15 @@ func TestWorkspacePRMergeRefusalQueuesMemberRefreshWhenTargetAdvances(t *testing
 			Name: "worker", Path: "worker", Base: "main", Target: "main", Delivery: "pr",
 			Review: "full-pipeline", ReviewProvider: store.GreenhouseReviewProvider,
 		}}},
-		Launch: taskplan.Launch{ProfileName: "test", Profile: config.Profile{Kind: "pi"}},
-		Review: "full-pipeline", ReviewProvider: store.GreenhouseReviewProvider, Delivery: "pr",
+		Launch:   taskplan.Launch{ProfileName: "test", Profile: config.Profile{Kind: "pi"}},
+		Delivery: "pr",
 		Autonomy: config.Autonomy{Review: "ask", Merge: "ask"},
 		Paths:    taskplan.Paths{Scratch: filepath.Join(f.home, "scratch", "stack", "t1"), Output: filepath.Join(f.home, "projects", "stack", "tasks", "t1")},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	plan.Review, plan.ReviewProvider = "full-pipeline", store.GreenhouseReviewProvider
 	encodedPlan, err := plan.Encode()
 	if err != nil {
 		t.Fatal(err)
@@ -804,7 +805,7 @@ func TestWorkspaceBriefsNameKnownMembersAndReviewsInheritThem(t *testing.T) {
 	if _, _, err := f.service.planTaskMembers(ctx, f.db, f.project, cfg, dispatch.Brief{Type: "change", Repos: []string{"nova"}}, nil); err == nil || !strings.Contains(err.Error(), "nova is not a member") {
 		t.Fatalf("unknown member: %v", err)
 	}
-	if _, _, err := f.service.planTaskMembers(ctx, f.db, f.project, cfg, dispatch.Brief{Type: "change", Repos: []string{"e2e-tool"}, MergeMode: "pr"}, nil); err == nil || !strings.Contains(err.Error(), "has no origin") {
+	if _, _, err := f.service.planTaskMembers(ctx, f.db, f.project, cfg, dispatch.Brief{Type: "change", Repos: []string{"e2e-tool"}, Delivery: "pr"}, nil); err == nil || !strings.Contains(err.Error(), "has no origin") {
 		t.Fatalf("pr on a member without origin: %v", err)
 	}
 	members, _, err := f.service.planTaskMembers(ctx, f.db, f.project, cfg, dispatch.Brief{Type: "review"}, &f.task)

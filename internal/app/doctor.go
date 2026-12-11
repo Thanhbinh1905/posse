@@ -219,6 +219,13 @@ func (s *Service) collectDoctorChecks(ctx *axi.Context) (doctorResult, error) {
 				} else {
 					addCheck("execution resources "+project.Name, "ok", detail, "")
 				}
+				if projectMergeMode(ctx.Context, project, projectCfg) == "greenhouse" {
+					if binary, err := greenhouseBinary(home); err != nil {
+						addCheck("delivery "+project.Name, "fail", "delivery = greenhouse needs Greenhouse: "+err.Error(), "Install it with `"+greenhouseInstallCommand+"`, or set another delivery")
+					} else {
+						addCheck("delivery "+project.Name, "ok", "greenhouse runs "+binary, "")
+					}
+				}
 				status, detail, action := s.reviewDispatchCheck(ctx.Context, project, projectCfg)
 				addCheck("review dispatch "+project.Name, status, detail, action)
 				if project.IsWorkspace() {

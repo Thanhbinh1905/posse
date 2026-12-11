@@ -20,7 +20,7 @@ func freezeReviewPolicy(t *testing.T, f *reviewVerdictFixture, policy string, ve
 		Brief:     taskplan.Select("brief", "change.md", []byte("---\ntype: change\ntitle: Candidate\ndone_when: checked\n---\n")),
 		Execution: taskplan.Execution{Scope: "repo", Base: "main", Target: "main"},
 		Launch:    taskplan.Launch{ProfileName: "author", Profile: config.Profile{Kind: "claude"}},
-		Review:    "none", Delivery: "local", Autonomy: config.Autonomy{Review: "lead", Merge: "auto"},
+		Delivery:  "local", Autonomy: config.Autonomy{Review: "lead", Merge: "auto"},
 		Paths: taskplan.Paths{Scratch: filepath.Join(f.home, "scratch", "shop", "t1"), Output: filepath.Join(f.home, "projects", "shop", "tasks", "t1")},
 	})
 	if err != nil {
@@ -98,7 +98,7 @@ func TestSelectedReviewPolicyFrozenAndLegacyEvidenceVisible(t *testing.T) {
 		t.Run(tc.policy, func(t *testing.T) {
 			f := newReviewVerdictFixture(t)
 			freezeReviewPolicy(t, f, tc.policy, tc.version)
-			cfg := config.Config{Defaults: config.Defaults{Review: "none"}}
+			cfg := config.Config{}
 			err := requireSelectedReview(context.Background(), f.db, f.project, cfg, f.task)
 			if (err != nil) != tc.blocked {
 				t.Fatalf("policy %s: %v", tc.policy, err)
@@ -124,47 +124,6 @@ func TestSelectedReviewPolicyFrozenAndLegacyEvidenceVisible(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-func TestWorkspaceSelectedReviewOverridesStayFrozen(t *testing.T) {
-	f := newWorkspaceMergeFixture(t, localWorkspaceConfig+"review='quick'\n[repositories.backend]\nreview='none'\n[repositories.worker]\nreview='full-pipeline'\n", []string{"backend", "worker"}, []string{"backend"})
-	ctx := context.Background()
-	task, err := f.db.TaskByID(ctx, f.project.ID, f.task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg := f.config()
-	plan, err := taskplan.Resolve(taskplan.Request{
-		Brief: taskplan.Select("brief", "workspace.md", []byte("---\ntype: change\ntitle: Member policy\ndone_when: checked\nrepos: [backend, worker]\n---\n")),
-		Execution: taskplan.Execution{Scope: "workspace", Members: []taskplan.Member{
-			{Name: "backend", Path: "backend", Delivery: "local", Review: cfg.MemberReview("backend"), ReviewSource: "repositories.backend.review"},
-			{Name: "worker", Path: "worker", Delivery: "local", Review: cfg.MemberReview("worker"), ReviewSource: "repositories.worker.review"},
-		}},
-		Launch: taskplan.Launch{ProfileName: "author", Profile: config.Profile{Kind: "claude"}},
-		Review: cfg.Defaults.Review, Delivery: "local", Autonomy: config.Autonomy{Review: "ask", Merge: "ask"},
-		Paths: taskplan.Paths{Scratch: filepath.Join(f.home, "scratch", "stack", "t1"), Output: filepath.Join(f.home, "projects", "stack", "tasks", "t1")},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	task.PlanJSON, err = plan.Encode()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.db.ExecContext(ctx, "UPDATE tasks SET plan_json=? WHERE id=?", task.PlanJSON, task.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.db.ExecContext(ctx, `INSERT INTO task_plan_revisions(task_id,revision,plan_json) VALUES(?,1,?)`, task.ID, task.PlanJSON); err != nil {
-		t.Fatal(err)
-	}
-	// Live config cannot replace the selected Member policy. Unchanged worker's
-	// full-pipeline selection must not block backend's none policy.
-	if _, err := config.SetFile(config.ConfigPath(f.home, ""), "repositories.backend.review", "full-pipeline", false); err != nil {
-		t.Fatal(err)
-	}
-	if code := f.run("merge", "t1", "--execute", "--user-approved", "Merge the selected local member"); code != 0 {
-		t.Fatalf("frozen member policy refused: %s", f.out.String())
 	}
 }
 
