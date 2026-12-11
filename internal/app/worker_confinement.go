@@ -644,15 +644,7 @@ func buildHarnessConfig(layout harnessLayout, userDir, userHome, configDir, stat
 	}
 	for name, source := range layout.seeded {
 		target := filepath.Join(harnessState, name)
-		if _, err := os.Lstat(target); errors.Is(err, fs.ErrNotExist) {
-			data, err := readRegularFile(source(userHome, userDir), true)
-			if err == nil {
-				err = replaceFile(target, data, 0o600)
-			}
-			if err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return nil, err
-			}
-		} else if err := refreshJSONKeys(target, source(userHome, userDir), layout.refreshed[name]); err != nil {
+		if err := seedHarnessFile(target, source(userHome, userDir), layout.refreshed[name]); err != nil {
 			return nil, err
 		}
 		if err := link(name, target); err != nil {
@@ -724,33 +716,6 @@ func checkProtectedOutsideWritable(protected, writable []string) error {
 		}
 	}
 	return nil
-}
-
-// refreshJSONKeys copies keys from the User's JSON file into the Task's copy.
-// A missing or invalid file on either side keeps the copy as it is.
-func refreshJSONKeys(target, source string, keys []string) error {
-	if len(keys) == 0 {
-		return nil
-	}
-	var user, task map[string]json.RawMessage
-	userData, err := readRegularFile(source, true)
-	if err != nil || json.Unmarshal(userData, &user) != nil {
-		return nil
-	}
-	taskData, err := readRegularFile(target, false)
-	if err != nil || json.Unmarshal(taskData, &task) != nil || task == nil {
-		return nil
-	}
-	for _, key := range keys {
-		if value, ok := user[key]; ok {
-			task[key] = value
-		}
-	}
-	data, err := json.Marshal(task)
-	if err != nil {
-		return err
-	}
-	return replaceFile(target, data, 0o600)
 }
 
 // replaceFile writes a new file at path with mode, replacing any existing

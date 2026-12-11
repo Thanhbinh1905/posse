@@ -653,3 +653,10 @@ func (s *Service) paneAgentGroup(ctx context.Context, paneID string) (int, error
 	}
 	return group, nil
 }
+
+func herdrHelp(code string) string {
+	if code == "agent_not_running" {
+		return "The agent exited; run `posse peek <task>` to see why, such as a usage limit or a dialog"
+	}
+	return "Run `posse doctor` to inspect Herdr connectivity"
+}
