@@ -23,4 +23,4 @@ Run the suite with Go, Git, Herdr, and Python 3 on `PATH`:
 go test -tags=e2e ./internal/e2e -run '^TestContract' -count=1 -v
 ```
 
-`scripts/run-e2e-shard.sh` discovers these tests automatically. They run in the PR E2E matrix and the duplicate main-branch matrix; no separate CI test list is needed.
+The PR gate runs them as its `e2e` job (`scripts/preflight.sh contract`); a push to `main` runs them with every other E2E test.

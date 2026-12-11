@@ -1,0 +1,57 @@
+# Nightly flake detection on main. Every test already passed once on main after
+# merge, so a failure in these repeated runs marks a flaky test. The job
+# summary lists each failed test with its failure count.
+name: Nightly flake detection
+
+on:
+  schedule:
+    - cron: "17 19 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GOPROXY: https://proxy.golang.org|direct
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  unit:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/go
+        with:
+          cache: test
+      - name: Run every unit test three times with the race detector
+        run: go test -race -count=3 -timeout=3h ./... 2>&1 | tee "$RUNNER_TEMP/test.log"
+      - name: List failed tests
+        if: ${{ failure() }}
+        run: grep -h -- '--- FAIL' "$RUNNER_TEMP/test.log" | sed 's/ (.*//' | sort | uniq -c | tee -a "$GITHUB_STEP_SUMMARY"
+
+  e2e:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/go
+        with:
+          cache: e2e
+      - uses: ./.github/actions/herdr
+      - name: Run every E2E test twice and repeat the stopped Worker relaunch
+        env:
+          POSSE_E2E_RELAUNCH_STRESS: "1"
+        run: go test -tags=e2e -count=2 -v -timeout=5h ./internal/e2e 2>&1 | tee "$RUNNER_TEMP/test.log"
+      - name: List failed tests
+        if: ${{ failure() }}
+        run: grep -h -- '--- FAIL' "$RUNNER_TEMP/test.log" | sed 's/ (.*//' | sort | uniq -c | tee -a "$GITHUB_STEP_SUMMARY"
