@@ -240,7 +240,7 @@ An action that fails three times ends `failed` and raises one `posse_error` Noti
 
 1. Read `events` rows after the last applied id: attribute exits (section 4), mark inbox rows seen, note turn ends.
 2. Deliver queued `messages` to Workers whose last turn boundary is a turn end, through `herdr agent prompt` (Codex Workers: `codex queue`). Set `delivered_at`. A `turn_start` within 60 s sets `taken_at`. Otherwise the daemon delivers once more, then raises `task_stuck`.
-3. Every 60 s: poll the PRs of open deliveries, one GraphQL request per repository (section 7); refresh `worktree_changed_at` for active Tasks; evaluate postures and insert once-keyed Notices.
+3. Every 60 s: poll the PRs of open deliveries, one GraphQL request per repository (section 7); refresh `worktree_changed_at` for active Tasks; evaluate postures and merge readiness, and insert once-keyed Notices.
 4. Every 5 min: fetch the mirrors of repositories with active Tasks.
 5. Every 10 min: run unfinished actions (section 4), trim shared caches and delete expired discard bundles (section 6).
 
@@ -274,7 +274,7 @@ An idle home (no active Task, no open PR) does steps 1 and 2 only, one indexed S
 | `task_stuck` | `stalled`, `idle_without_report` or `dependency_closed` starts, or a message was not taken | Task, posture, last event id |
 | `task_approval_wait` | `approval_wait` holds for 60 s | event id |
 | `task_quota` | `usage_limit`; the body says whether a fallback relaunch started | event id |
-| `merge_ready` | a `merge` Decision is raised | Decision id |
+| `merge_ready` | a current done first passes checks 1 to 4 of section 7, under either `autonomy.merge` value; under `ask` the body names the `merge` Decision | Task, declared heads |
 | `discard_ready` | a `discard` Decision is raised | Decision id |
 | `merged` | a Task's last delivery merged, through Posse or outside it | Task id |
 | `merge_blocked` | a `merge` action ends without merging: behind, conflict, red checks, head moved, blocking verdict | action id |
@@ -302,7 +302,8 @@ An idle home (no active Task, no open PR) does steps 1 and 2 only, one indexed S
 - **Fresh worktree.** `git worktree add` from the mirror puts each Task in `<home>/tasks/<project>/t<seq>/<member>/`. Nothing is reused. A Workspace Task gets one worktree per member it selects, each from its own mirror. The Worker never writes the User's repository: its refs, `packed-refs` and index stay untouched.
 - **Task directory.** `<home>/tasks/<project>/t<seq>/` holds the worktrees, `harness/` (the harness's own state: `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `PI_CODING_AGENT_DIR`, OpenCode data), and `tmp/` (`TMPDIR`).
 - **Kept files.** `<home>/projects/<project>/tasks/t<seq>/` holds `brief.md`, `report.md`, the files the Worker listed, and `discard.bundle` if any. The daemon deletes a bundle after `retention` (default 90 days); its discard carried a User quote (I2).
-- **Landlock is the only confinement.** `posse _confine` applies Landlock and then executes the harness. Writable paths: the Task directory, the Task's kept-files directory, the mirrors the Task uses, `<home>/cache/`, the heavy-slot lock directory, the `posse.db` files, `/dev/null`, `/dev/tty`, `/dev/ptmx` and `/dev/pts`. Everything stays readable, and the network is open. Posse has no command guard. A Worker's unwanted push is harmless, because I1 merges only the declared head.
+- **Landlock is the only confinement.** `posse _confine` applies Landlock and then executes the harness. Writable paths: the Task directory, the Task's kept-files directory, the mirrors the Task uses, `<home>/cache/`, the heavy-slot lock directory, the `posse.db` files, `/dev/null`, `/dev/tty`, `/dev/ptmx` and `/dev/pts`. Everything stays readable, and the network is open. Posse has no command guard. A push to the Task branch is harmless, because I1 merges only the declared head.
+- **Push hook.** Each mirror gets a `pre-push` hook that Posse writes, about 30 lines, shared by every worktree of that mirror. It refuses a push to the member's target branch or default branch. It guards against accidents, not intent: `git push --no-verify` bypasses it, and the Worker can write the mirror. Forge branch protection is the real control. `posse up` prints one warning line when the default branch is unprotected and the forge can report it.
 - **One scope per Task.** The pane command is `systemd-run --user --scope --unit posse-<sha(home)[:12]>-<project>-t<seq> --collect -- posse _confine <spec> <harness> <args>`. Close runs `systemctl --user stop` on that unit, so every process the Worker started dies with it, daemons included. Without a user manager, Posse kills the pane's process group instead.
 - **Shared caches.** Caches are shared per harness: `<home>/cache/<harness>/` for `XDG_CACHE_HOME`, `npm_config_cache`, `UV_CACHE_DIR` and plugin downloads, and `<home>/cache/go-build` for `GOCACHE`. The daemon trims each cache to a fixed cap (10 GB for Go, 2 GB per harness) by deleting the oldest files.
 
@@ -337,7 +338,7 @@ A closed Task leaves only its kept files. A one-time step of W2.4 deletes the `h
 
 `worker_confinement.go` (1,004 lines) shrinks into `internal/sandbox`. The `mounts`, `resource_leases`, `reclaimer_applied_items` and `remote_branch_cleanups` tables go too.
 
-**Budget.** `internal/sandbox`: 4,000 lines (mirror and worktree 800, Landlock and `_confine` 600, scope 300, close sweep 700, caches 200, workspace members 400, allowance 1,000).
+**Budget.** `internal/sandbox`: 4,000 lines (mirror, worktree and push hook 850, Landlock and `_confine` 600, scope 300, close sweep 700, caches 200, workspace members 400, allowance 950).
 
 ## 7. Delivery core after W1
 
@@ -355,6 +356,7 @@ A closed Task leaves only its kept files. A one-time step of W2.4 deletes the `h
   5. `autonomy.merge = auto`, or an answered `merge` Decision approves these exact heads (I5).
 
   It then runs `gh pr merge --match-head-commit <sha> --<merge_method>`, so the forge itself refuses a head that moved in between.
+- **Ready.** When a current done first passes checks 1 to 4, the daemon raises `merge_ready`, keyed by Task and declared heads, under both `autonomy.merge` values. Under `ask` it also creates the `merge` Decision, and the Notice names it. The Lead runs `posse merge` on that Notice, so `auto` needs no other trigger.
 - **Refresh.** When a PR is behind its target or conflicts, `posse merge` merges nothing and queues one message to the Worker, keyed by Task and target SHA: "Your branch is behind `<target>` or conflicts. Update it, run `posse publish`, then `posse signal done`." The action ends `done` with outcome `deferred` and raises `merge_blocked`. This is an outcome, not a refusal.
 - **Local merge.** Posse fetches the Task branch from the mirror into the Project root repository and checks that its head equals the declared head (I1). It merges with `git merge --no-ff` in the root checkout when the target is checked out there and clean, and otherwise in a temporary worktree of the root followed by a compare-and-swap `git update-ref`. A dirty root checkout ends the action as `merge_blocked`, reason `root_dirty`.
 - **Workspace members.** Each changed member has its own delivery. Posse merges members in the order the Brief lists them. When one fails, the action ends `partial` with the merged members recorded, and the next `posse merge` merges the rest.
@@ -378,7 +380,7 @@ A closed Task leaves only its kept files. A one-time step of W2.4 deletes the `h
 
 | Kind | Raised by | Answer | Effect |
 |---|---|---|---|
-| `merge` | the daemon, when a current done passes checks 1 to 4 of section 7 and `autonomy.merge = ask` | approve or decline, with the User's quote | The Lead runs `posse merge`; the approval binds the declared heads, and a new head makes it obsolete |
+| `merge` | the daemon, with the `merge_ready` Notice, when a current done passes checks 1 to 4 of section 7 and `autonomy.merge = ask` | approve or decline, with the User's quote | The Lead runs `posse merge`; the approval binds the declared heads, and a new head makes it obsolete |
 | `discard` | `posse close tN --discard` without `--quote`, when unmerged work exists | approve, with the User's quote, or keep | Approval runs the close sweep with a bundle (I2) |
 | `question` | `posse signal ask` | free text | `posse decide` queues the answer to the Worker as a message |
 
@@ -472,18 +474,18 @@ Files hold only file-shaped content: Briefs, Reports and kept files, `config.tom
 
 Removed, with what replaces them: `attach` and `lead` (`up`), `list` and `show` (`status`), `queue` (`start`), `ack`, `watch` and `peek` (`inbox`), `interrupt` (`send --interrupt`), `teardown`, `clean` and `pool` (`close`), `decisions` and `apply` (`status`, `decide`), `knowledge`, `preferences` and `skills` (`config`, `update`), `doctor` and `setup` (`up`, `update`), `pr` (`gh-axi`), `research` (Research Tasks), `stats`, `diff`, `accept`, `ask`, `dispatch`, `task`, `retitle`, `unsend`, `keys`, `sync` and `project` (no replacement). Every agent-facing command prints TOON only. Human output exists only on `up`, `down` and `update`.
 
-**Config keys (30).** Keys under `profiles.<name>` and `harness.<kind>` count once per key name.
+**Config keys (29).** Keys under `profiles.<name>` and `harness.<kind>` count once per key name.
 
 | Area | Keys |
 |---|---|
-| Lead | `lead.harness`, `identity.name`, `identity.persona`, `identity.language`, `identity.address_user`, `lowkey`, `notify.command`, `knowledge.enabled` |
+| Lead | `lead.harness`, `identity.name`, `identity.persona`, `identity.language`, `identity.address_user`, `notify.command`, `knowledge.enabled` |
 | Skills (I4) | `skills.lead`, `skills.change`, `skills.review`, `skills.research` |
 | Delivery | `delivery`, `target_branch`, `merge_method`, `delete_branch_on_merge`, `autonomy.merge` |
 | Workers | `max_workers`, `stall_after`, `idle_after`, `sandbox.setup`, `retention` |
 | Profiles | `profiles.<name>.harness`, `.model`, `.effort`, `.args`, `.fallback` |
 | Dispatch and harnesses | `dispatch_rules`, `dispatch.default`, `harness.<kind>.args` |
 
-`posse up` lists removed keys in one warning line and ignores them. Nothing refuses because of a removed key.
+`lowkey` goes: with 15 outcome-only Notice kinds, nothing routine is left to suppress. `posse up` lists removed keys in one warning line and ignores them. Nothing refuses because of a removed key.
 
 **Failure-code registry.** `internal/cli/failures.go` holds one table: code, invariant (`I1` to `I5`, or empty for a non-refusal), reason and way out. `cli.Fail(code, detail)` is the only constructor. A test in `internal/cli` walks the module's syntax trees and fails on an unregistered code, an unused code, or a refusal row without an invariant. The initial registry has 26 codes. The limit is 60.
 
@@ -539,7 +541,7 @@ Removed, with what replaces them: `attach` and `lead` (`up`), `list` and `show` 
 | `internal/harness` | launch arguments, hook and plugin installation, event mapping, skill-use detection | `launch_identity_args.go`, `lead_pi_extension.ts`, `lead_opencode_plugin.js`, skill hooks | 2,000 |
 | `internal/sandbox` | mirror, worktree, Landlock, scope, close sweep, caches | pool, containment, confinement, cleanup, `internal/confine`, `internal/execution`, `internal/prepare` | 4,000 |
 | `internal/herdr` | sub-workspace, pane run, prompt, keys, close, get | `internal/herdr` (1,149), `herdr.go` | 1,100 |
-| `internal/config` | 30 keys, TOML load, set and unset | `internal/config` (3,846), `config_cmd.go` | 2,000 |
+| `internal/config` | 29 keys, TOML load, set and unset | `internal/config` (3,846), `config_cmd.go` | 2,000 |
 | `internal/store` | schema, migrations, sqlc queries, transactions | `internal/store` (26,000) | 7,000 |
 | `internal/axi` | TOON encoding | `internal/axi` (1,229) | 1,000 |
 | `internal/heavy`, `internal/fsutil` | heavy slots, atomic writes | `internal/heavy`, `internal/atomicfile` | 800 |
@@ -565,9 +567,9 @@ Each slice is one Worker and one PR against `main`. Line figures are production 
 - Launch each Worker inside its scope (section 6) and stop the scope at teardown. Delete the containment file set.
 - Done when a Worker's `setsid` background process dies at teardown, and no `posse` process is left behind.
 
-**W2.3 Fresh worktree from a per-repository mirror.** Depends on W2.2. Removes about 3,000, adds 600 or fewer.
-- Create mirrors and per-Task worktrees under `<home>/tasks/`, and point the Landlock writable set at them. Delete the pool file set.
-- Done when two Tasks of one repository start at the same time, the User repository's `.git` is unchanged byte for byte, and the `packed-refs.lock` reproduction from #1498 passes.
+**W2.3 Fresh worktree from a per-repository mirror.** Depends on W2.2. Removes about 3,000, adds 650 or fewer.
+- Create mirrors and per-Task worktrees under `<home>/tasks/`, and point the Landlock writable set at them. Install the mirror `pre-push` hook and the `posse up` warning for an unprotected default branch (section 6). Delete the pool file set.
+- Done when two Tasks of one repository start at the same time, the User repository's `.git` is unchanged byte for byte, the `packed-refs.lock` reproduction from #1498 passes, a Worker's `git push origin HEAD:<target>` is refused by the hook while its Task branch push succeeds, and `posse up` on an unprotected default branch prints the warning once.
 
 **W2.4 Close sweep and shared caches.** Depends on W2.3. Removes about 6,000, adds 500 or fewer. Closes #1612.
 - Teardown deletes the Task directory and per-Task harness state. Caches move to `<home>/cache/<harness>/` with fixed caps. Delete the cleanup file set except the discard bundle writer.
@@ -642,7 +644,7 @@ Each slice is one Worker and one PR against `main`. Line figures are production 
 
 **W4b.3 Merge under I1 and I5, refresh, local and members.** Depends on W4b.2 and W4a.1. Removes about 2,500, adds 1,000 or fewer.
 - Implement section 7's merge checks, the refresh message and the local merge. Merge workspace members in order, with a `partial` outcome. Delete the `workspace_merge.go` paths this replaces.
-- Done when E2E proves that a moved head is not merged, a behind PR gets one refresh message, `local` delivery merges into the root, `greenhouse` delivery merges only at a ci-ready head, and a two-member Task merges both members.
+- Done when E2E proves that a moved head is not merged, a behind PR gets one refresh message, `local` delivery merges into the root, `greenhouse` delivery merges only at a ci-ready head, a two-member Task merges both members, and a done that turns green raises one `merge_ready` under each `autonomy.merge` value.
 
 **W4b.4 Publish without gates.** Depends on W4b.2. Removes about 1,000, adds 100 or fewer.
 - Reduce `posse publish` to push plus open or reuse. Delete its refusal sites, `pr_body_markers` and the `issue_links` checks that refuse.
@@ -654,9 +656,9 @@ Each slice is one Worker and one PR against `main`. Line figures are production 
 - Rebuild the command table as section 10 lists it. Delete the removed commands and `removed_vocabulary.go`.
 - Done when `posse --help` lists the 19 commands and the W0 core loop passes.
 
-**W5.2 Thirty config keys.** Depends on W5.1. Removes about 2,000, adds 100 or fewer.
+**W5.2 Twenty-nine config keys.** Depends on W5.1. Removes about 2,000, adds 100 or fewer.
 - Reduce the schema to section 10's keys, with one warning for removed keys.
-- Done when `posse config show` lists 30 key names and a config with removed keys starts with one warning.
+- Done when `posse config show` lists 29 key names and a config with removed keys starts with one warning.
 
 **W5.3 Failure-code registry.** Depends on W5.1. Removes about 1,500, adds 300 or fewer.
 - Add `internal/cli/failures.go` and its test. Replace every `axi.Failure` site with `cli.Fail`.
