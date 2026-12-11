@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/thanhbinh1905/posse/internal/store"
 )
@@ -114,12 +115,14 @@ func TestSymlinkHomeSandboxLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	runWatchPass(t, f.binary, f.repo, f.leadEnv)
-	if _, err := os.Stat(task.WorktreePath); !os.IsNotExist(err) {
-		t.Fatalf("Watch did not reclaim the idle Sandbox: %v", err)
-	}
-	sandboxes, err = db.Sandboxes(context.Background(), f.projectID)
-	if err != nil || len(sandboxes) != 0 {
-		t.Fatalf("reclaimed Sandbox is still registered: %+v, %v", sandboxes, err)
+	var pathErr error
+	if !waitForCondition(10*time.Second, func() bool {
+		_, pathErr = os.Stat(task.WorktreePath)
+		sandboxes, err = db.Sandboxes(context.Background(), f.projectID)
+		return os.IsNotExist(pathErr) && err == nil && len(sandboxes) == 0
+	}) {
+		watchLog, _ := os.ReadFile(filepath.Join(f.home, "projects", "shop", "watch.log"))
+		t.Fatalf("Watch did not finish reclaiming the idle Sandbox: path=%v sandboxes=%+v err=%v\n%s", pathErr, sandboxes, err, watchLog)
 	}
 
 	stale := filepath.Join(f.home, "pool", "shop", "sandbox-999")
