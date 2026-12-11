@@ -180,6 +180,30 @@ func TestIsolatedTestEnvironmentRedirectsAllWritableState(t *testing.T) {
 	}
 }
 
+func TestValidateIsolatedEnvironmentAcceptsAnotherProjectsTaskScratch(t *testing.T) {
+	base, err := os.MkdirTemp(os.Getenv("TMPDIR"), "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(base)
+	scratchRoot := filepath.Join(base, ".posse", "scratch", "greenhouse", "t248")
+	if !IsTaskScratchRootPath(scratchRoot) {
+		t.Fatalf("IsTaskScratchRootPath(%q) = false, want true", scratchRoot)
+	}
+	root := filepath.Join(scratchRoot, TestRootName())
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := WriteIsolatedConfig(root); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("POSSE_E2E_TMP_ROOT", scratchRoot)
+	env := IsolatedTestEnvironment(root)
+	if got, err := ValidateIsolatedEnvironment(env); err != nil || got != root {
+		t.Fatalf("ValidateIsolatedEnvironment() = %q, %v; want %q", got, err, root)
+	}
+}
+
 func TestValidateIsolatedEnvironmentRejectsArbitraryTMPDIR(t *testing.T) {
 	tmpRoot, err := os.MkdirTemp(os.TempDir(), "arbitrary-herdr-tmp-")
 	if err != nil {
@@ -206,6 +230,8 @@ func TestValidateIsolatedEnvironmentRejectsArbitraryTMPDIR(t *testing.T) {
 	}
 	if _, err := ValidateIsolatedEnvironment(env); err == nil {
 		t.Fatal("accepted an isolated Herdr fixture without explicit task scratch authorization")
+	} else if !strings.Contains(err.Error(), "verified isolated Task scratch root configured as POSSE_E2E_TMP_ROOT") {
+		t.Fatalf("unsupported-root error = %q, want actionable Task scratch requirement", err)
 	}
 }
 

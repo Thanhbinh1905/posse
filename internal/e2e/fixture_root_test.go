@@ -262,6 +262,30 @@ func validTaskScratchRoot(root string) bool {
 	return err == nil && resolved == root
 }
 
+func TestE2EFixtureAcceptsAnotherProjectsTaskScratch(t *testing.T) {
+	base := filepath.Join(os.Getenv("TMPDIR"), "x")
+	scratchRoot := filepath.Join(base, ".posse", "scratch", "greenhouse", "t248")
+	if err := os.MkdirAll(scratchRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(scratchRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(base); err != nil {
+			t.Errorf("remove Task scratch fixture: %v", err)
+		}
+	})
+	if !validTaskScratchRoot(scratchRoot) {
+		t.Fatalf("Task scratch root %q was not verified", scratchRoot)
+	}
+	t.Setenv("POSSE_E2E_TMP_ROOT", scratchRoot)
+	root := newFixtureRootAt(t, scratchRoot, fixturePrefix("another-project-"))
+	if filepath.Dir(root) != scratchRoot {
+		t.Fatalf("E2E fixture parent = %q, want %q", filepath.Dir(root), scratchRoot)
+	}
+}
+
 func TestIsolatedHerdrAcceptsDefaultTaskScratchTMPDIR(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("requires Linux procfs to keep the non-/tmp fixture physically inside Task scratch")
