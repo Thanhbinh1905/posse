@@ -1,0 +1,689 @@
+# Posse rebuild architecture
+
+This document settles the design of the Posse rebuild in epic #1618 and splits waves W2 to W5 into slices, one Worker and one PR each.
+It assumes that W0 (contract tests and the line ceiling) and W1 (the `delivery` setting, removal of built-in review and of Posse-side Greenhouse orchestration) land first.
+
+Measurements are taken at `2ba504b6` (2026-12-11) unless a line says otherwise.
+"Production lines" means every non-test `.go` line under `cmd/` and `internal/`, generated sqlc code included: 120,573 lines, 4,497 of them generated.
+The target is 42,000 production lines or fewer.
+
+## Ground rules
+
+- **Five invariants refuse; nothing else does.** I1 to I4 are the invariants of #1618. This document calls the fifth #1618 rule "I5":
+  - I1: merge exactly the head that was declared done and passed delivery.
+  - I2: never delete unmerged work without a recorded User quote.
+  - I3: one Sandbox per Task, one Lead per Project.
+  - I4: a skill configured in `[skills]` is used before done.
+  - I5: a merge needs `autonomy.merge = auto` or a recorded User approval.
+- **Store facts, derive posture.** The DB stores what happened. Posse computes "stalled" or "waiting for the User" when something reads the Task.
+- **Listen, do not guess.** Turn boundaries come from harness hooks. Herdr reports only that a pane exited.
+- **Everything Posse creates has an owner and is deleted at close.** Only the Brief, the Report, the files the Worker lists and a discard bundle stay.
+- **Every PR in W2 to W5 removes more production lines than it adds.** Each slice below states both figures.
+
+## 1. Task state model
+
+**Decision.** A Task stores one of three states and, once closed, one close reason:
+
+| State | Meaning | Enters from | Leaves to |
+|---|---|---|---|
+| `queued` | Admitted, no Sandbox yet | `posse start` | `active` (launch action), `closed` (discarded before launch) |
+| `active` | Holds a Sandbox and usually a Worker pane | `queued` | `closed` |
+| `closed` | Sandbox and per-Task state deleted | `active` or `queued` | nothing; a closed Task never reopens |
+
+`close_reason` is `merged`, `reported` or `discarded`. A Change Task closes `merged` automatically when its last delivery merges. A Research or Review Task closes `reported` when the Lead runs `posse close`. Any Task closes `discarded` through the discard rule of section 8.
+
+"Reopen" is not a state change. When a new Lead instruction arrives after a done declaration, that declaration stops being current (section 2) and the Task is still `active`.
+
+Postures are computed on read by one pure function, `task.Postures(facts, now)`, from these facts:
+
+- `L`: the latest finished `launch` or `relaunch` action.
+- `T`: the latest turn boundary of the current session: a `turn_start` or `turn_end` event, or a finished `interrupt` action, which counts as a turn end.
+- `M`: the latest Lead message with `delivered_at` set.
+- `W`: `tasks.worktree_changed_at`, set by the daemon when `git status --porcelain` plus `HEAD` changes.
+
+| Posture | Exact rule |
+|---|---|
+| `waiting_on_dependency` | `state = queued` and the Brief's `after:` Task is not `closed(merged)` |
+| `dependency_closed` | `state = queued` and the `after:` Task is `closed` with a reason other than `merged` |
+| `waiting_for_user` | an unanswered Decision exists for the Task, or the last harness event is `approval_wait` with no later `turn_start`, `turn_end` or `exit` |
+| `usage_limited` | the last harness event is `usage_limit` with no later `turn_start` |
+| `stalled` | `state = active`, `T` is a `turn_start`, no `pending` action, and `now - max(T.at, latest event at, W) > stall_after` (default 20 min) |
+| `idle_without_report` | `state = active`, `T` is a turn end, no `done`, `ask` or `fail` after `max(L, M.delivered_at)`, and `now - T.at > idle_after` (default 3 min) |
+| `exited` | a `pane_exit` event after `L` that no action claims (section 4) and no later launch |
+| `done` | a current done exists (section 2) |
+| `checks_red` | the delivery of the current done head reports a failed required check |
+| `behind_target` | the delivery of the current done head reports `mergeStateStatus = BEHIND` or `mergeable = CONFLICTING` |
+
+A Task can show several postures at once. `posse status` lists them in the order of the table.
+
+**Rejected.**
+- Keep the 13 states and 47 edges: each new situation needs a new state, edge and source rule, which is the gate pattern behind 49 fixes and 52 open issues (t1455).
+- Store postures as states: a stored `stalled` must be cleared by someone, which is the "next step lost" pattern behind 47 fixes (t1455).
+- `open | active | done | dropped` as in infinitary-apps: a separate `done` state would need an edge back to `active` when an instruction arrives after done.
+
+**Evidence.**
+- Live DB on 2026-12-11: 2,156 `torn-down`, 5 `failed`, 4 `working`, 4 `reported`, 3 `queued`. The other 8 states hold no row.
+- `transitionTx` (`internal/store/store.go:832-859`) bypasses the transition map on six paths (t1456 section 1.1).
+- infinitary-apps stores four statuses and derives "blocked", "held" and "needs you" on each tick (t1458 point 1).
+
+**Deletes.** The transition map and sources (`internal/store/store.go:406-893`), the `transitions` table (20,636 rows), `signal_state_invalid` and the other state refusals, `internal/runtime/reconcile.go` state inference (1,263 lines for the package), and the `blocked --on` wait (`task_dependency_waits`).
+
+**Budget.** Part of `internal/task`: states and postures 600 lines.
+
+## 2. Signals
+
+**Decision.** A Worker has three declarations: `posse signal done`, `posse signal ask "<question>"` and `posse signal fail "<why>"`. Each one writes one `events` row and, for `done` and `fail`, one inbox row. `ask` creates a `question` Decision (section 8). The verbs `working` and `blocked` are removed: turn start comes from hooks and `blocked --on` is gone (#1617).
+
+`posse signal done "<summary>" [--pr <url>] [--verdict pass|changes_requested|inconclusive] [--file <path>]...` records:
+
+- the summary;
+- the head of every member branch, read from the Sandbox;
+- the PR URL of every member delivery, from `--pr` or the `deliveries` row;
+- the Review verdict, for a Review Task;
+- the files to keep with the Report: `report.md` plus each `--file`.
+
+Posse attaches facts to the declaration and never refuses because of them:
+
+| Fact | Rule |
+|---|---|
+| `no_commits` | Change Task and every member head equals its base |
+| `uncommitted_changes` | a member worktree has changes outside `.gitignore` |
+| `no_pr` | `pr` or `greenhouse` delivery and a member with commits has no open PR |
+| `pr_head_differs` | an open PR head differs from the declared head |
+| `no_report` | Research or Review Task without a non-empty `report.md` |
+| `no_verdict` | Review Task without `--verdict` |
+| `skills_unverified` | a configured skill whose use the harness cannot report (section 3) |
+| `instruction_pending` | a Lead message is queued and not yet delivered |
+
+The `task_done` inbox row shows these facts, so the Lead sees "done, no PR yet" and acts on it.
+
+Only I4 refuses `done`. Posse refuses with `skills_unused` when both hold:
+
+1. a skill in the Task's frozen `[skills]` list applies (a "when this Task changes code" skill applies only when a member has commits);
+2. the harness reports skill use (section 3) and no launch of this Task recorded that skill.
+
+A refused attempt still writes a `done_refused` event, which `posse status` shows, so a refusal is never silent.
+
+I1, I2 and I3 guard later steps: merge, close and start. A `done` that names a wrong or unpushed head is harmless, because the merge checks the head again. Refusing it early writes nothing and leaves the Lead with no signal at all, the failure point #7 of t1456.
+
+**What replaces turn tokens and `queued_instructions_pending`.** One rule: a done is *current* when it is later than `L` and later than `M.delivered_at`. The merge uses only a current done. A queued message is delivered when the Worker's turn ends, so a done declared while an instruction waits stops being current as soon as that instruction is delivered. The Worker handles the instruction and declares done again. Nothing is refused and no token is passed around.
+
+**Rejected.**
+- Keep turn tokens: 18 fixes and open #1475 show a token check that refused a current token.
+- Keep `queued_instructions_pending`: it refused done with no queued instruction (#1475) and forces "end the turn and retry".
+- Signals as append-only files (t1456 option C): two writers again; the DB inbox in section 5 removes the receipt problems that motivated it.
+
+**Evidence.** 46 or more Signal refusal codes and about 25 publish refusal sites (t1456 section 1.2); `tasks.go:signal` changed by 25 fixes in 60 days (t1455); I4 false refusals #1523 and #1575 came from skill uses that were not recorded, not from skills that were not used.
+
+**Deletes.** `task_turn_tokens`, the candidate, head-continuity, PR-head, review-binding and workspace-scope gates in `signal`, `role_skills_unused` as written, `posse _skill-use` and `posse _skill-hook` (replaced by `posse _event`), and `posse signal working|blocked`.
+
+**Budget.** `internal/task` signal handling: 500 lines.
+
+## 3. Events from harnesses
+
+**Decision.** Every harness hook, harness plugin and Herdr plugin calls one hidden command:
+
+```
+posse _event <source> <name>        # JSON payload on stdin, or Codex notify JSON as the last argument
+```
+
+`<source>` is `claude`, `codex`, `pi`, `opencode` or `herdr`. The launch environment carries `POSSE_HOME`, `POSSE_PROJECT` and `POSSE_TASK` (absent for the Lead). `posse _event` maps the payload to one Posse event, inserts one `events` row and exits 0 in every case, so a hook can never block a harness. A malformed payload is written to the row's `data_json` with kind `unknown`.
+
+The event set:
+
+| Posse event | Claude Code 2.1.345 | Codex 0.169.0 | Pi 1.7.0 | OpenCode 1.18.35 |
+|---|---|---|---|---|
+| `turn_start` | `UserPromptSubmit` | `UserPromptSubmit` hook | `agent_start` | `session.status` = `busy` |
+| `turn_end` | `Stop` | `Stop` hook, or `notify` `agent-turn-complete` | `agent_settled` (`aborted` flag) | `session.idle` |
+| `approval_wait` | `Notification` `permission_prompt` | `PermissionRequest` hook | `ui_prompt_start` (Pi has no tool approval) | `permission.asked`, `question.asked` |
+| `usage_limit` | `StopFailure` (matcher `rate_limit`, `billing_error`) | none | `agent_end` with `stopReason = error`, or `after_provider_response` status 429 | `session.status` = `retry` with `message` |
+| `exit` | `SessionEnd` with `reason` | `SessionEnd` hook | `session_shutdown` with `reason` | `server.instance.disposed` |
+| `skill` | `PostToolUse`, tool `Skill`, or `Read` of a `SKILL.md` | `PostToolUse` whose command reads a `SKILL.md` | `tool_call` reading a `SKILL.md` | `tool.execute.after`, tool `skill` or a read of a `SKILL.md` |
+
+Herdr reports liveness only: its plugin sends `pane.exited`, `pane.closed` and `workspace.closed` to `posse _event herdr`, which records `pane_exit`. Posse stops subscribing to `pane.agent_status_changed` and `pane.focused`. The Lead fallback of section 5 reads focus with one `herdr pane get` call when it needs it.
+
+**Verification on this machine (2026-12-11).**
+
+Claude Code 2.1.345 ran as a TUI in a pane of an isolated Herdr 0.9.1 server, with a recorder hook on every event. Observed:
+
+| Time | Action | Hook fired |
+|---|---|---|
+| 16:56:48 | start, folder trusted | `SessionStart` |
+| 16:56:59 to 16:57:00 | prompt answered | `UserPromptSubmit`, `Stop` |
+| 16:57:21 | Bash call in manual mode | `PermissionRequest` |
+| 16:57:27 | dialog still open | `Notification`, `notification_type = permission_prompt` |
+| 16:57:40 | Escape at the dialog | nothing: an interrupt fires no `Stop` |
+| 16:58:46 | prompt answered | `UserPromptSubmit`, `Stop` |
+| 16:59:46 | 60 s idle | `Notification`, `notification_type = idle_prompt` |
+| 17:00:16 | `/exit` | `SessionEnd`, `reason = prompt_input_exit` |
+
+`StopFailure` was not triggered live. Its name and the values `authentication_failed` and `billing_error` are present in the installed binary.
+
+The other harnesses were checked against their installed code, not live:
+
+- **Codex 0.169.0.** The binary embeds hook input schemas for `SessionStart`, `SessionEnd`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PermissionRequest`, `Stop` (with `last_assistant_message`), `SubagentStart`, `SubagentStop`, `PreCompact` and `PostCompact`, plus `notify` with `agent-turn-complete`. The User's `~/.codex/hooks.json` runs `Stop` and `PermissionRequest` hooks today. A live run was not possible: an isolated `CODEX_HOME` asks for a sign-in, and this Task did not copy credentials.
+- **Pi 1.7.0.** `dist/core/extensions/types.d.ts` defines the events in the table. Herdr's own Pi integration (v9) and Posse's Lead extension subscribe to `agent_start` and `agent_settled` on this machine. Pi did not start inside this Worker's Landlock, because it takes a lock on `~/.pi/agent/trust.json`.
+- **OpenCode 1.18.35.** The binary defines `session.status` as `idle | busy | retry{attempt, message, next}`, plus `session.idle`, `session.error`, `permission.asked`, `question.asked`, `server.instance.disposed`, and the plugin hooks `tool.execute.before` and `tool.execute.after`.
+
+W3.2 must repeat the live check for Codex, Pi and OpenCode inside its E2E test, and confirm the `skill` row for those three, which is a design choice and was not observed.
+
+**How a missing event degrades.** Nothing refuses because an event is missing:
+
+| Missing event | Effect |
+|---|---|
+| `turn_end` | No `idle_without_report`. `stalled` uses worktree progress only. `posse status` marks the Task `events: partial`. |
+| `approval_wait` | The wait shows as `stalled` after `stall_after`. Workers run with their harness's auto-approve arguments, so this is rare. |
+| `usage_limit` (Codex) | The limit shows as `idle_without_report`, and no quota fallback starts on its own. The Lead reads the pane and relaunches on another Profile. |
+| `exit` | Herdr `pane_exit` covers every harness, because the harness is the pane's command. |
+| `skill` | I4 cannot be checked. `done` records `skills_unverified` instead of refusing. |
+| interrupt `turn_end` (Claude) | The `interrupt` action row counts as the turn end (section 4). |
+
+**Rejected.**
+- Herdr agent status as the turn signal: it is screen inference. In this test Herdr listed no agent for a Claude Code started through its versioned path.
+- Structured non-TUI sessions (Agent SDK, ACP) as in infinitary-apps: the User keeps Herdr TUI panes, and a headless host is out of scope.
+- One `posse _hook-<harness>` command per harness: four entry points for one mapping table.
+
+**Deletes.** `internal/app/ingest.go` status handling and `agent_observation.go` (923 lines together), `lead_claude_stop.go`, the output-hash stall detector (`tasks.last_output_hash`), `posse _skill-hook`, `posse _skill-use` and `posse _ingest`.
+
+**Budget.** `internal/harness`: event mapping 600 lines, hook and plugin installation 900 lines, launch arguments 500 lines.
+
+## 4. Action rows
+
+**Decision.** Every deliberate action writes an `actions` row with `state = pending` in the same transaction that checks its precondition, before any side effect. The kinds are `launch`, `relaunch`, `interrupt`, `merge` and `close`. `close` covers teardown and discard.
+
+Each action is a fixed list of idempotent steps. A step first checks whether its effect already exists, then acts. The row records the process that runs it (`owner_pid`, `owner_boot_id`), and ends `done`, `failed` or `partial` (a workspace merge that merged some members).
+
+**Matching an observed exit.** When the daemon applies a `pane_exit` or harness `exit` event for a Task pane, it sets `events.action_id` to the first match of:
+
+1. an action of the Task with kind `close`, `relaunch` or `interrupt` that is `pending`;
+2. such an action that finished within 60 s before the event.
+
+A matched exit raises nothing. An unmatched exit after a current done raises nothing either: the Worker quit after finishing. Any other unmatched exit raises one `task_exited` Notice, keyed by the event id.
+
+An interrupt sends Escape through Herdr. It finishes when a `turn_end` arrives or 10 s pass, because Claude Code fires no `Stop` on an interrupt (section 3).
+
+**Crash recovery.** The daemon runs a `pending` action whose owner process is gone (checked by PID and boot id):
+
+- on daemon start;
+- on each tick, for an action older than 2 min.
+
+It restarts the step list from the first step. Steps are idempotent, so a repeat is safe:
+
+- `merge` first reads the PR. Merged means the action finishes. Open at the same head means it merges again with `--match-head-commit`.
+- `close` stops the scope, removes the worktree and deletes the Task directory; each step is a no-op when already done.
+- `relaunch` checks for a live pane with a new session before launching.
+
+An action that fails three times ends `failed` and raises one `posse_error` Notice.
+
+**Rejected.**
+- Exemptions in the observer, one per deliberate stop: four `worker_exited` fixes in three days (t1455 chain 1) show where that leads.
+- The `intents` table, one intent per Task: it refuses a second action (`task_intent_active`) instead of ordering it, and it has no attribution.
+
+**Evidence.** `worker_exited` raised for suspend, teardown and release in turn (`a58a5df7`, `ba12f413`, `6c37b50e`, `ba16a04f`); 6,451 `teardown_blocked` and 1,734 `teardown_incomplete` Notices in the live DB; open #1443 (recovery resumed a Worker the User interrupted).
+
+**Deletes.** `intent*.go`, `recovery.go`, `orphan*.go` (2,008 lines together), the `intents`, `interventions`, `task_recovery` and `task_adoptions` tables, and the teardown Notices.
+
+**Budget.** `internal/task` actions and recovery: 700 lines.
+
+## 5. Daemon and inbox
+
+**Decision: one daemon per Posse home.** A machine runs one production home, so this is one daemon per machine.
+
+- `posse _daemon` takes an exclusive `flock` on `<home>/daemon.lock` and exits at once if another daemon holds it.
+- Only `posse up` and `posse update` start it. They run `systemd-run --user --unit posse-daemon-<sha(home)[:12]> -p Restart=on-failure -p RestartSec=5s posse _daemon`. No other command starts it, so #1613's revival race has no actor.
+- The daemon exits 0 when no Project is up. `Restart=on-failure` does not restart a clean exit, so a stopped home stays stopped.
+- `posse down` marks the Project down *before* it stops anything.
+- Tests run `posse _daemon --foreground` in-process and never create a systemd unit (t1457 counted 158 test units on the User's manager).
+- Without a `systemd --user` manager (macOS, containers), `posse up` starts the daemon with `setsid` and no restart.
+
+**One ticker.** One goroutine runs one pass every 2 s, in this order, and a pass never overlaps the next:
+
+1. Read `events` rows after the last applied id: attribute exits (section 4), mark inbox rows seen, note turn ends.
+2. Deliver queued `messages` to Workers whose last turn boundary is a turn end, through `herdr agent prompt` (Codex Workers: `codex queue`). Set `delivered_at`. A `turn_start` within 60 s sets `taken_at`. Otherwise the daemon delivers once more, then raises `task_stuck`.
+3. Every 60 s: poll the PRs of open deliveries, one GraphQL request per repository (section 7); refresh `worktree_changed_at` for active Tasks; evaluate postures and merge readiness, and insert once-keyed Notices.
+4. Every 5 min: fetch the mirrors of repositories with active Tasks.
+5. Every 10 min: run unfinished actions (section 4), trim shared caches and delete expired discard bundles (section 6).
+
+An idle home (no active Task, no open PR) does steps 1 and 2 only, one indexed SQLite read every 2 s.
+
+**The Lead inbox.** `inbox` rows hold Notices for the Lead. Each row carries a `once_key`, unique per Project, so a fact produces one row across restarts. The body is TOON text, rendered once at insert.
+
+- **Claim.** `posse inbox [--wait]` claims every unclaimed row of the caller's Project in one `UPDATE ... RETURNING`, sets `claimed_at` and `claim_session`, and prints the batch. `--wait` blocks until a row exists. Two concurrent waiters never print the same row.
+- **Seen.** A Lead `turn_end` whose turn started after `claimed_at` marks the claimed rows `seen_at`. That turn is the one that read them.
+- **Redeliver.** Claimed rows without `seen_at` go back to unclaimed on daemon start, on a Lead `exit` or `pane_exit`, and on a new Lead `SessionStart`.
+- There is no receipt, lease, `uncertain` state or `posse ack`.
+
+**Wake per Lead harness.** Each harness keeps the mechanism ADR 0005 proved, minus receipts:
+
+| Lead harness | Wake |
+|---|---|
+| Claude Code | The Lead keeps one background `posse inbox --wait` without a timeout. Claude Code re-invokes the Lead when it exits, and the Lead starts the next one. |
+| Codex | The daemon claims the rows and runs `codex queue --thread <session> --message <batch>`. |
+| Pi | The Lead extension runs a `posse inbox --wait` child and forwards its output verbatim with `pi.sendMessage(..., {triggerTurn: true, deliverAs: "followUp"})`. |
+| OpenCode | The Lead plugin runs `posse inbox --wait` on `session.idle` and forwards the output with `session.prompt`. |
+| Any, as fallback | When a row is unclaimed for 30 s, the Lead's last turn boundary is a turn end and its pane is not focused, the daemon types `[posse] <n> items: run posse inbox` once per batch. |
+
+**Notice kinds (15).** Only outcomes and questions:
+
+| Kind | Raised when | `once_key` |
+|---|---|---|
+| `task_done` | a done is recorded | done event id |
+| `task_question` | a Worker asks | Decision id |
+| `task_failed` | a Worker declares failure | event id |
+| `task_exited` | a pane exit matches no action and follows no current done | event id |
+| `task_stuck` | `stalled`, `idle_without_report` or `dependency_closed` starts, or a message was not taken | Task, posture, last event id |
+| `task_approval_wait` | `approval_wait` holds for 60 s | event id |
+| `task_quota` | `usage_limit`; the body says whether a fallback relaunch started | event id |
+| `merge_ready` | a current done first passes checks 1 to 4 of section 7, under either `autonomy.merge` value; under `ask` the body names the `merge` Decision | Task, declared heads |
+| `discard_ready` | a `discard` Decision is raised | Decision id |
+| `merged` | a Task's last delivery merged, through Posse or outside it | Task id |
+| `merge_blocked` | a `merge` action ends without merging: behind, conflict, red checks, head moved, blocking verdict | action id |
+| `pr_checks_failed` | a required check fails on a PR head | PR, head |
+| `pr_review_comments` | new review comments on a PR | PR, last comment id |
+| `pr_closed` | a PR closes unmerged outside Posse | PR |
+| `posse_error` | a daemon step fails 3 times in a row (`gh` auth, fetch, disk, action) | step, first failure id |
+
+**Rejected.**
+- A watch per Project: 7 idle units used 82 h 53 min of CPU in about 102 h (t1457).
+- File inboxes (t1456 option C): they still need a wake and a "handled" marker, which the DB already provides atomically.
+- Keeping `posse ack`: 21 failure points of the receipt protocol (t1456 section 2), and `ack all` acks undelivered Notices (#1615).
+
+**Evidence.** #1618 counts 36,184 Notices of 68 kinds, 64% of them system self-talk; the live DB holds 9,010 `pr_watch_failing` and 6,451 `teardown_blocked`. Once-keys and redelivery on boot work in infinitary-apps (`inbox_once`, `resetInFlight`, t1458 point 3).
+
+**Deletes.** The watch fleet (`watch_runtime.go`, `watch_process.go`, `watch_systemd_*.go`, `watch_repair.go`, `watch_pass.go`, `parked.go`: 2,451 lines), Notice delivery (`notice*.go`, `notify*.go`, `lead_delivery.go`, `handoff*.go`, `ops.go`, `lead_claude_stop.go`, `lowkey*.go`, `claude_lowkey*.go`: 2,539 lines), `internal/store/notice_delivery.go` (950 lines), the `notice_delivery_receipts`, `notice_notifications`, `project_lookout_pollers`, `project_watch_state` and `repo_watch_state` tables, `posse watch` and `posse ack`, and `superviseWatchRuntimes` after every command.
+
+**Budget.** `internal/daemon`: 3,000 lines (lock and unit 300, ticker 400, inbox and wake 900, message delivery 400, Notice rules 600, allowance 400).
+
+## 6. Sandbox and close sweep
+
+**Decision.**
+
+- **Mirror.** Posse keeps one bare clone per repository at `<home>/mirrors/<project>/<member>.git`. Its `origin` is the forge URL, or the Project root path for a repository without a remote. `posse up` creates it. `posse start` and the daemon fetch it.
+- **Fresh worktree.** `git worktree add` from the mirror puts each Task in `<home>/tasks/<project>/t<seq>/<member>/`. Nothing is reused. A Workspace Task gets one worktree per member it selects, each from its own mirror. The Worker never writes the User's repository: its refs, `packed-refs` and index stay untouched.
+- **Task directory.** `<home>/tasks/<project>/t<seq>/` holds the worktrees, `harness/` (the harness's own state: `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `PI_CODING_AGENT_DIR`, OpenCode data), and `tmp/` (`TMPDIR`).
+- **Kept files.** `<home>/projects/<project>/tasks/t<seq>/` holds `brief.md`, `report.md`, the files the Worker listed, and `discard.bundle` if any. The daemon deletes a bundle after `retention` (default 90 days); its discard carried a User quote (I2).
+- **Landlock is the only confinement.** `posse _confine` applies Landlock and then executes the harness. Writable paths: the Task directory, the Task's kept-files directory, the mirrors the Task uses, `<home>/cache/`, the heavy-slot lock directory, the `posse.db` files, `/dev/null`, `/dev/tty`, `/dev/ptmx` and `/dev/pts`. Everything stays readable, and the network is open. Posse has no command guard. A push to the Task branch is harmless, because I1 merges only the declared head.
+- **Push hook.** Each mirror gets a `pre-push` hook that Posse writes, about 30 lines, shared by every worktree of that mirror. It refuses a push to the member's target branch or default branch. It guards against accidents, not intent: `git push --no-verify` bypasses it, and the Worker can write the mirror. Forge branch protection is the real control. `posse up` prints one warning line when the default branch is unprotected and the forge can report it.
+- **One scope per Task.** The pane command is `systemd-run --user --scope --unit posse-<sha(home)[:12]>-<project>-t<seq> --collect -- posse _confine <spec> <harness> <args>`. Close runs `systemctl --user stop` on that unit, so every process the Worker started dies with it, daemons included. Without a user manager, Posse kills the pane's process group instead.
+- **Shared caches.** Caches are shared per harness: `<home>/cache/<harness>/` for `XDG_CACHE_HOME`, `npm_config_cache`, `UV_CACHE_DIR` and plugin downloads, and `<home>/cache/go-build` for `GOCACHE`. The daemon trims each cache to a fixed cap (10 GB for Go, 2 GB per harness) by deleting the oldest files.
+
+**Close sweep.** A `close` action runs these steps in order. Each step is idempotent.
+
+1. Check the close precondition: the Task merged, or reported, or the discard rule of section 8 holds (I2).
+2. For a discard, write `discard.bundle` with the commits that the target does not contain.
+3. Stop the Task's scope.
+4. Close the Worker's Herdr sub-workspace.
+5. `git worktree remove --force` each worktree, then delete `<home>/tasks/<project>/t<seq>/`.
+6. Delete the remote Task branch when the Task merged and `delete_branch_on_merge` is on.
+7. Set `state = closed`.
+
+A closed Task leaves only its kept files. A one-time step of W2.4 deletes the `harness-home` directories of torn-down Tasks: they hold caches and transcripts, never unmerged work.
+
+**Rejected.**
+- Sandbox pool reuse: Sandbox identity bugs (33 fixes) for a setup cost that a worktree from a local mirror does not have. Bring back a bounded pool only if p50 setup exceeds 60 s.
+- Worktrees from the User's repository: Landlock must then open the User's `.git`, and the `packed-refs.lock` denial was filed 8 times (#1498 and others).
+- Keep the guard next to Landlock: 22 fixes and 23 open issues (t1455). This Task's own Herdr test was refused twice by `herdr-unknown-server` and `herdr-dynamic-args` with an isolated server.
+- cgroup containment written by Posse: `systemd --user` scopes already own process lifetime.
+
+**Evidence.** 32.3 GB of 54.7 GB in `~/.posse` was `harness-home` of torn-down Tasks, kept 90 days (t1457); one `harness-home` held 248 MB of `uv` cache and 80 MB of `npm` (t1457); the reclaimer stopped at its first error, 12 to 19 times in a row in three Projects (t1457).
+
+**Deletes.**
+
+| File set | Production lines |
+|---|---|
+| Guard: `guard*.go`, `worker_mode*`, `external_commands*`, `branch_author*`, `pi-worker-guard.ts` | 3,969 |
+| Containment: `task_containment*`, `task_cgroup*`, `teardown_authorized*`, `sandbox_process*`, `process_identity*`, `task_shared_daemon*` | 2,929 |
+| Pool: `pool*`, `sandbox_locks*`, `sandbox_state_lock*`, `resource_leases*`, `restore*` | 3,034 |
+| Cleanup: `prune*`, `watch_reclaimer*`, `reclaimer*`, `clean*`, `task_storage*`, `go_cache*`, `teardown_panes*`, `teardown_blocked*`, `remote_branch_cleanup*`, `discard_*`, `unmerged_work*` | 6,441 |
+
+`worker_confinement.go` (1,004 lines) shrinks into `internal/sandbox`. The `mounts`, `resource_leases`, `reclaimer_applied_items` and `remote_branch_cleanups` tables go too.
+
+**Budget.** `internal/sandbox`: 4,000 lines (mirror, worktree and push hook 850, Landlock and `_confine` 600, scope 300, close sweep 700, caches 200, workspace members 400, allowance 950).
+
+## 7. Delivery core after W1
+
+**Decision.** `delivery` is `greenhouse`, `pr` or `local`, per Project or per member (W1). After W1, Posse owns publishing for `pr`, the PR watch for `pr` and `greenhouse`, and the merge for all three.
+
+- **Publish (`pr`).** `posse publish [--title <t>] [--body-file <f>]` pushes the Task branch from the Sandbox and opens or reuses its PR with `gh`. It writes or updates the `deliveries` row with the URL and head. It has no gates. A failure is a `git_failed` or `gh_failed` error that names the command to retry.
+- **Greenhouse.** The Worker runs the Greenhouse pipeline, which pushes and opens the PR (W1). `posse signal done --pr <url>` records it.
+- **Local.** No PR is opened. The done names the branch head.
+- **PR watch.** Every 60 s, the daemon sends one `gh api graphql` request per repository for its open deliveries. It reads `state`, `headRefOid`, `mergeable`, `mergeStateStatus`, `statusCheckRollup`, `mergeCommit` and the newest review comment id. It updates the `deliveries` row in place and inserts once-keyed Notices: `merged`, `pr_closed`, `pr_checks_failed` and `pr_review_comments`. For `pr` delivery it also queues one message to the Worker per failing head: "Required checks failed on `<sha>`: `<names>`. Fix them, run `posse publish`, then `posse signal done`." Posse runs no CI fix round and no rerun.
+- **Merge.** `posse merge tN` writes a `merge` action, then checks, for each member that has commits:
+  1. a current done exists (I1);
+  2. the PR head equals the declared head (I1);
+  3. for `pr` and `greenhouse`, required checks are green at that head; for `greenhouse`, the Greenhouse run of that head also reached ci-ready, read through Greenhouse's AXI interface (I1, "passed delivery");
+  4. the latest verdict of a Review Task with `review_of: tN` is not `changes_requested` (I1);
+  5. `autonomy.merge = auto`, or an answered `merge` Decision approves these exact heads (I5).
+
+  It then runs `gh pr merge --match-head-commit <sha> --<merge_method>`, so the forge itself refuses a head that moved in between.
+- **Ready.** When a current done first passes checks 1 to 4, the daemon raises `merge_ready`, keyed by Task and declared heads, under both `autonomy.merge` values. Under `ask` it also creates the `merge` Decision, and the Notice names it. The Lead runs `posse merge` on that Notice, so `auto` needs no other trigger.
+- **Refresh.** When a PR is behind its target or conflicts, `posse merge` merges nothing and queues one message to the Worker, keyed by Task and target SHA: "Your branch is behind `<target>` or conflicts. Update it, run `posse publish`, then `posse signal done`." The action ends `done` with outcome `deferred` and raises `merge_blocked`. This is an outcome, not a refusal.
+- **Local merge.** Posse fetches the Task branch from the mirror into the Project root repository and checks that its head equals the declared head (I1). It merges with `git merge --no-ff` in the root checkout when the target is checked out there and clean, and otherwise in a temporary worktree of the root followed by a compare-and-swap `git update-ref`. A dirty root checkout ends the action as `merge_blocked`, reason `root_dirty`.
+- **Workspace members.** Each changed member has its own delivery. Posse merges members in the order the Brief lists them. When one fails, the action ends `partial` with the merged members recorded, and the next `posse merge` merges the rest.
+- **Merged outside Posse.** The watch sees a merged PR and closes the Task `merged`. A merged head that differs from the declared head is a fact in the `merged` Notice (`merged_head_differs`). Commits beyond the merged head lead to the orphan case of section 8.
+
+**Rejected.**
+- Merge queue and target freshness: the queue is off by default since 2026-10-24, and the target refresh instruction has 9 fixes with #1398 still open.
+- Automatic CI fix rounds: 9 fixes, and #1462 and #1487 are still open.
+- Verifying the Greenhouse run at done, as #1045 specifies: done is a declaration, so the check moves to merge, where I1 lives.
+- `posse pr inspect|reply|refresh|rerun`: the Lead uses `gh-axi`.
+
+**Evidence.** The merge queue, PR watch, CI loop and publish account for 52 of 300 fixes (t1455); `pollProjectPullRequestsPass` changed in 14 fixes; 9,010 `pr_watch_failing` Notices.
+
+**Deletes.** `merge_queue.go`, `pr_freshness.go`, `stacked_targets.go`, `branch_targets.go`, `pr_stewardship.go`, `pr_release.go`, `ci_loop.go`, `ci_flakes.go`, most of `pull_request.go` (2,367 lines) and `workspace_merge.go` (1,283 lines), and the `merge_queue_entries`, `pr_observations`, `pr_task_watch_failures`, `member_pr_poll_state`, `member_watch_errors`, `ci_reruns`, `ci_test_failures`, `verified_pr_heads`, `publish_pre_push_heads`, `pr_body_markers`, `delivery_operations` and `task_target_changes` tables. The PR, merge and publish file sets hold 11,402 production lines today.
+
+**Budget.** `internal/delivery`: 5,500 lines (publish 500, PR watch 900, merge and I1 1,000, local merge 500, members 500, Greenhouse reader 400, forge helpers 700, allowance 1,000).
+
+## 8. Decisions
+
+**Decision.** A Decision is a question answered once and recorded with its authority. Exactly three kinds exist:
+
+| Kind | Raised by | Answer | Effect |
+|---|---|---|---|
+| `merge` | the daemon, with the `merge_ready` Notice, when a current done passes checks 1 to 4 of section 7 and `autonomy.merge = ask` | approve or decline, with the User's quote | The Lead runs `posse merge`; the approval binds the declared heads, and a new head makes it obsolete |
+| `discard` | `posse close tN --discard` without `--quote`, when unmerged work exists | approve, with the User's quote, or keep | Approval runs the close sweep with a bundle (I2) |
+| `question` | `posse signal ask` | free text | `posse decide` queues the answer to the Worker as a message |
+
+`posse close tN --discard --quote "<User words>"` records the quote and skips the Decision. Unmerged work means commits the target does not contain, uncommitted changes, or a Research Task without a kept Report. With none of these, a discard needs no quote.
+
+Other cases go elsewhere:
+
+- **Quota.** A `usage_limit` event relaunches on the Profile's `fallback` through a `relaunch` action, in the same Sandbox. The `task_quota` Notice reports it. Without a fallback, only the Notice is raised, and the Lead chooses with `posse relaunch --profile`.
+- **Recovery.** `posse up --all` relaunches active Tasks whose pane is gone, one `relaunch` action each. A failed relaunch raises `task_exited`. Nothing asks.
+- **Orphan.** When a merged Task has commits beyond the merged head or uncommitted changes, its close stops at step 1 and raises a `discard` Decision that lists them. The Lead starts a new Task from the branch, or the User approves the discard.
+- **Removed kinds.** `review_cap`, `review`, `review_dispute` and `greenhouse_coverage` go with W1. `dependency` goes with `blocked --on`. `worker_exited` and `pr_closed` become Notices. `teardown_dependants` goes with dependency waits.
+
+**Rejected.**
+- Decisions as the channel for every exceptional case: 13 kinds and 1,722 rows. The 989 `merge_ready` rows are the only high-volume kind that needs a human.
+- Auto-discard of orphans after a delay: it breaks I2.
+
+**Deletes.** `decision_actions.go` and most of `decisions.go` (1,315 lines together), `decision_evidence`, `decision_notice_cursors`, `queued_task_declines`, `review_cap_grants` and `approvals`.
+
+**Budget.** `internal/decision`: 900 lines.
+
+## 9. Schema and cutover
+
+**Decision.** The new database has 11 tables, `goose_db_version` included. Every state column has a `CHECK`. Each table has one writer package.
+
+| Table | Columns | Writer |
+|---|---|---|
+| `projects` | `id`, `name` unique, `root`, `kind` (`repo`, `workspace`, `directory`), `herdr_workspace_id`, `lead_pane_id`, `lead_harness`, `lead_session`, `up`, `created_at`, `down_at` | `project` |
+| `members` | `id`, `project_id`, `name`, `rel_path` (empty for a repository Project), `remote_url`, `default_branch`, `mirror_path`, `delivery`; unique (`project_id`, `name`) | `project` |
+| `tasks` | `id`, `project_id`, `seq`, `type` (`change`, `research`, `review`), `title`, `profile`, `harness`, `model`, `state`, `close_reason`, `review_of`, `after_task_id`, `branch`, `dir`, `pane_id`, `herdr_workspace_id`, `session_id`, `launches`, `worktree_changed_at`, `created_at`, `started_at`, `closed_at`; unique (`project_id`, `seq`) | `task` |
+| `task_members` | `task_id`, `member_id`, `worktree_path`, `base_sha`; primary key (`task_id`, `member_id`) | `task` |
+| `events` | `id`, `project_id`, `task_id` (null for the Lead), `source`, `kind`, `session_id`, `pane_id`, `data_json`, `action_id`, `at` | `harness` (`_event`), `task` (Signals), `daemon` (attribution only) |
+| `messages` | `id`, `task_id`, `body`, `once_key` unique, `created_at`, `delivered_at`, `taken_at` | `task`, `daemon` |
+| `inbox` | `id`, `project_id`, `task_id`, `kind`, `once_key`, `body`, `created_at`, `claimed_at`, `claim_session`, `seen_at`; unique (`project_id`, `once_key`) | `daemon`, `task` |
+| `decisions` | `id`, `project_id`, `task_id`, `kind` (`merge`, `discard`, `question`), `question`, `options_json`, `heads_json`, `answer`, `user_quote`, `answered_by` (`user`, `lead`, `autonomy`), `created_at`, `answered_at`, `obsolete_at` | `decision` |
+| `actions` | `id`, `project_id`, `task_id`, `kind`, `state`, `owner_pid`, `owner_boot_id`, `payload_json`, `outcome`, `error`, `attempts`, `started_at`, `finished_at` | `task`, `delivery`, `sandbox` |
+| `deliveries` | `id`, `task_id`, `member_id`, `pr_url`, `pr_number`, `head_sha`, `state` (`open`, `merged`, `closed`), `checks` (`pending`, `success`, `failure`), `merge_state`, `failing_head`, `last_comment_id`, `merged_sha`, `observed_at` | `delivery` |
+| `goose_db_version` | goose's own | goose |
+
+Files hold only file-shaped content: Briefs, Reports and kept files, `config.toml`, preferences and knowledge. No `task.toml` or `project.toml` mirrors the DB. Profiles and Dispatch Rules stay in `config.toml`, where the User edits them. Profile statistics are a query over `tasks` and `events`.
+
+**Cutover.** `posse update` to the first release built on this schema runs these steps:
+
+1. Stop the daemon and wait for running `posse` commands to release the DB lock.
+2. Copy the old database with `VACUUM INTO <home>/archive/posse-<yyyymmdd>.db`, set the copy to mode 0444, and move the old `posse.db` aside.
+3. Create the new database from one baseline migration.
+4. Import Projects (`project_repos` become `members`; a repository Project gets one member row).
+5. Import open Tasks. `queued` stays `queued`; every state that holds a Sandbox becomes `active`. Keep their `task_repos` paths: the pool worktree of an old Task stays in use until that Task closes.
+6. For each Task in `done` or `merging`, import one `done` event with `gated_sha` as the head, so I1 can merge it.
+7. Import open PR deliveries, and unanswered Decisions of kinds `merge_ready` (as `merge`), `worker_question` (as `question`) and `orphan` (as `discard`).
+8. Leave old Notices and every closed Task in the archive. `posse update` prints the counts.
+9. Copy `config.toml` to `config.toml.pre-rebuild`, then write it without removed keys.
+10. Start the daemon.
+
+**Rollback:** reinstall the previous release and restore the archived copy as `posse.db`. Activity after the cutover is lost, and `posse update` prints this before it starts.
+
+**Rejected.**
+- Rewriting the old schema in place: 87 tables of history, 31 triggers and a baseline migration that defines 79 tables.
+- Importing Profiles into the DB, as the Brief suggests: Profiles are User-written TOML, and a DB copy would be a second source of truth. They carry over in `config.toml`.
+
+**Evidence.** 90 tables in the live DB (t1456); `task_plan_revisions` holds 122 MB and 216 MB of the 524 MB file is free pages (t1457); `snapshot.go` (2,014 lines) and three staleness tables exist only to keep `task.toml` in step (t1456 section 3).
+
+**Deletes.** All of `internal/store` except the new schema, queries and transactions (26,000 lines today), `internal/taskplan` (1,064 lines), plan revisions and the snapshot mirror.
+
+**Budget.** `internal/store`: 7,000 lines, generated sqlc code included (hand-written about 4,000).
+
+## 10. Surface
+
+**Commands (19).**
+
+| Audience | Command | Purpose |
+|---|---|---|
+| User | `posse up [--all]` | Register a Project on first use, start its Lead and the daemon; `--all` restores every Project that is not down |
+| User | `posse down [--forget]` | Stop a Project; `--forget` also removes it from the registry |
+| User | `posse update` | Install a release, refresh hooks and skills, run the cutover once |
+| Lead | `posse start <brief.md>` | Admit a Task; it launches or waits in `queued` |
+| Lead | `posse send tN [--interrupt] <text>` | Queue an instruction; `--interrupt` first stops the current turn |
+| Lead | `posse status [tN]` | Tasks with postures, deliveries and open Decisions; with `tN`, one Task in full |
+| Lead | `posse inbox [--wait]` | Claim and print Notices |
+| Lead | `posse decide <id> <answer> [--quote <text>]` | Answer a Decision |
+| Lead | `posse merge tN` | Merge under I1 and I5 |
+| Lead | `posse close tN [--discard] [--quote <text>]` | Close a Task under I2 |
+| Lead | `posse relaunch tN [--profile <p>]` | Restart the Worker in the same Sandbox |
+| Lead | `posse config [show\|set\|unset] [preferences\|knowledge]` | Config keys, preferences and knowledge |
+| Worker | `posse brief` | Print the Brief and the Worker protocol |
+| Worker | `posse signal done\|ask\|fail` | Declarations (section 2) |
+| Worker | `posse publish` | Push and open or reuse the PR (`pr` delivery) |
+| Worker | `posse heavy -- <command>` | Run a heavy command in a machine-wide slot |
+| Hidden | `posse _event <source> <name>` | Hook, plugin and Herdr entry point |
+| Hidden | `posse _daemon` | The daemon |
+| Hidden | `posse _confine <spec> <command>` | Landlock, then exec |
+
+Removed, with what replaces them: `attach` and `lead` (`up`), `list` and `show` (`status`), `queue` (`start`), `ack`, `watch` and `peek` (`inbox`), `interrupt` (`send --interrupt`), `teardown`, `clean` and `pool` (`close`), `decisions` and `apply` (`status`, `decide`), `knowledge`, `preferences` and `skills` (`config`, `update`), `doctor` and `setup` (`up`, `update`), `pr` (`gh-axi`), `research` (Research Tasks), `stats`, `diff`, `accept`, `ask`, `dispatch`, `task`, `retitle`, `unsend`, `keys`, `sync` and `project` (no replacement). Every agent-facing command prints TOON only. Human output exists only on `up`, `down` and `update`.
+
+**Config keys (29).** Keys under `profiles.<name>` and `harness.<kind>` count once per key name.
+
+| Area | Keys |
+|---|---|
+| Lead | `lead.harness`, `identity.name`, `identity.persona`, `identity.language`, `identity.address_user`, `notify.command`, `knowledge.enabled` |
+| Skills (I4) | `skills.lead`, `skills.change`, `skills.review`, `skills.research` |
+| Delivery | `delivery`, `target_branch`, `merge_method`, `delete_branch_on_merge`, `autonomy.merge` |
+| Workers | `max_workers`, `stall_after`, `idle_after`, `sandbox.setup`, `retention` |
+| Profiles | `profiles.<name>.harness`, `.model`, `.effort`, `.args`, `.fallback` |
+| Dispatch and harnesses | `dispatch_rules`, `dispatch.default`, `harness.<kind>.args` |
+
+`lowkey` goes: with 15 outcome-only Notice kinds, nothing routine is left to suppress. `posse up` lists removed keys in one warning line and ignores them. Nothing refuses because of a removed key.
+
+**Failure-code registry.** `internal/cli/failures.go` holds one table: code, invariant (`I1` to `I5`, or empty for a non-refusal), reason and way out. `cli.Fail(code, detail)` is the only constructor. A test in `internal/cli` walks the module's syntax trees and fails on an unregistered code, an unused code, or a refusal row without an invariant. The initial registry has 26 codes. The limit is 60.
+
+| Code | Invariant | Way out |
+|---|---|---|
+| `merge_not_current` | I1 | Wait for the Worker's next `posse signal done` |
+| `merge_head_mismatch` | I1 | The Worker runs `posse publish`, then `posse signal done` |
+| `merge_checks_not_green` | I1 | Wait for checks, or send the Worker the failure |
+| `merge_review_blocks` | I1 | Start a new Review Task after the fix |
+| `merge_needs_approval` | I5 | Ask the User, then `posse decide <id> approve --quote` |
+| `discard_needs_quote` | I2 | Ask the User, then repeat with `--quote` |
+| `sandbox_exists` | I3 | Use the Task's existing Sandbox |
+| `lead_exists` | I3 | Use the live Lead pane named in the error |
+| `skills_unused` | I4 | Invoke the named skills, then repeat `posse signal done` |
+| `usage`, `brief_invalid`, `config_invalid` | | Fix the named argument, field or key |
+| `task_not_found`, `project_not_found`, `decision_not_found`, `decision_answered` | | Use the id `posse status` lists |
+| `not_in_task`, `not_in_project` | | Run the command from a Worker pane or the Project root |
+| `store_busy` | | Retry; another command holds the DB |
+| `git_failed`, `gh_failed`, `herdr_unavailable`, `harness_unavailable` | | Fix the tool error quoted in the message, then retry |
+| `systemd_unavailable`, `landlock_unavailable` | | Run on Linux with a user manager, or accept the degraded mode `posse up` reports |
+| `update_failed` | | Follow the step `posse update` names; the archive is kept |
+
+**Lead instructions outline (1,000 words or fewer).** One file, `internal/project/assets/lead.md`, replaces the composed text of `lead_instructions.go` (about 3,400 words today):
+
+| Section | Words |
+|---|---|
+| Role, identity, language and form of address | 80 |
+| The loop: write a Brief, `posse start`, end the turn; Posse wakes you | 120 |
+| The 15 inbox kinds, one line each with its usual next command | 300 |
+| Lead commands, one line each | 150 |
+| The five refusals and the way out of each | 150 |
+| The wake for this harness (one paragraph, chosen at launch) | 80 |
+| Never: poll, sleep, run Worker commands, edit a Sandbox | 70 |
+| Preferences, knowledge and handoff | 50 |
+
+**Budget.** `internal/cli` 2,300 lines; `internal/config` 2,000 lines.
+
+## 11. Package layout and line budget
+
+`internal/app` (80,823 lines in 467 files) is replaced by packages that own one subject each. Dependencies point down the table: a package imports only packages listed below it.
+
+| Package | Owns | Replaces | Budget |
+|---|---|---|---|
+| `cmd/posse` | `main` | `cmd/posse` | 100 |
+| `internal/cli` | 19 commands, arguments, human output of `up`, `down` and `update`, failure registry | `service.go`, `args.go`, `read.go`, `human_output.go`, `stats.go`, removed-vocabulary shims | 2,300 |
+| `internal/project` | `up`, `down`, `update` and the cutover, Project registry, preferences, knowledge, skill installation | `setup*`, `update*`, `doctor*`, `project_*`, `knowledge*`, `preferences*`, `skills*`, `lead*`, `internal/setup` | 3,800 |
+| `internal/daemon` | lock, unit, ticker, inbox, Lead wake, message delivery, Notice rules | watch fleet, Notice delivery, `ingest*`, `handoff*` | 3,000 |
+| `internal/delivery` | publish, PR watch, merge (I1, I5), refresh, local merge, Greenhouse reader, members | `pull_request*`, `pr_*`, `merge*`, `publish*`, `forge*`, `workspace_merge*`, `internal/greenhouse` | 5,500 |
+| `internal/task` | start, launch, relaunch, send, Signals, event application, postures, actions, close | `tasks.go`, `launch_*`, `worker_tab*`, `queue*`, `intent*`, `recovery*`, `internal/runtime`, `internal/taskplan` | 6,000 |
+| `internal/decision` | three Decision kinds | `decision*` | 900 |
+| `internal/dispatch` | Profiles, Dispatch Rules, quota fallback, Profile statistics | `internal/dispatch`, `quota*`, `model_error*`, `internal/usage` | 1,800 |
+| `internal/report` | Report, kept files, Review verdict | `research*`, `report_*`, `internal/research` | 600 |
+| `internal/harness` | launch arguments, hook and plugin installation, event mapping, skill-use detection | `launch_identity_args.go`, `lead_pi_extension.ts`, `lead_opencode_plugin.js`, skill hooks | 2,000 |
+| `internal/sandbox` | mirror, worktree, Landlock, scope, close sweep, caches | pool, containment, confinement, cleanup, `internal/confine`, `internal/execution`, `internal/prepare` | 4,000 |
+| `internal/herdr` | sub-workspace, pane run, prompt, keys, close, get | `internal/herdr` (1,149), `herdr.go` | 1,100 |
+| `internal/config` | 29 keys, TOML load, set and unset | `internal/config` (3,846), `config_cmd.go` | 2,000 |
+| `internal/store` | schema, migrations, sqlc queries, transactions | `internal/store` (26,000) | 7,000 |
+| `internal/axi` | TOON encoding | `internal/axi` (1,229) | 1,000 |
+| `internal/heavy`, `internal/fsutil` | heavy slots, atomic writes | `internal/heavy`, `internal/atomicfile` | 800 |
+| **Total** | | | **41,900** |
+
+The #1618 module budgets add up to 27,800 lines. This layout gives each module about 1.5 times its budget, for edge cases learned in production, and stays under 42,000.
+
+## Wave slices
+
+Each slice is one Worker and one PR against `main`. Line figures are production Go. "Removes" counts deleted lines, tests excluded; the tests of deleted code go in the same PR. Each slice's E2E test runs the real user path in an isolated Herdr server and `POSSE_HOME`. Wave-end ceilings feed the W0 line ratchet:
+
+| After | W1 (assumed) | W2 | W3 | W4a | W4b | W5 and cutover |
+|---|---|---|---|---|---|---|
+| Production lines at most | 103,000 | 90,000 | 82,000 | 62,000 | 55,000 | 42,000 |
+
+### W2: Sandbox and confinement
+
+**W2.1 Remove the Worker command guard.** Depends on W0. Removes about 4,000, adds 100 or fewer.
+- Delete `guard*.go`, `worker_mode*`, `external_commands*`, `branch_author*`, the `_guard` hook installation for Claude Code and Codex, `internal/setup/assets/pi-worker-guard.ts`, and the copy of it that setup installs in Pi's extension directory.
+- Done when an E2E Worker runs `git` and `herdr` commands that the guard refused before, and Landlock still blocks a write outside the Task's writable paths.
+
+**W2.2 One `systemd --user` scope per Task.** Depends on W2.1. Removes about 2,900, adds 400 or fewer.
+- Launch each Worker inside its scope (section 6) and stop the scope at teardown. Delete the containment file set.
+- Done when a Worker's `setsid` background process dies at teardown, and no `posse` process is left behind.
+
+**W2.3 Fresh worktree from a per-repository mirror.** Depends on W2.2. Removes about 3,000, adds 650 or fewer.
+- Create mirrors and per-Task worktrees under `<home>/tasks/`, and point the Landlock writable set at them. Install the mirror `pre-push` hook and the `posse up` warning for an unprotected default branch (section 6). Delete the pool file set.
+- Done when two Tasks of one repository start at the same time, the User repository's `.git` is unchanged byte for byte, the `packed-refs.lock` reproduction from #1498 passes, a Worker's `git push origin HEAD:<target>` is refused by the hook while its Task branch push succeeds, and `posse up` on an unprotected default branch prints the warning once.
+
+**W2.4 Close sweep and shared caches.** Depends on W2.3. Removes about 6,000, adds 500 or fewer. Closes #1612.
+- Teardown deletes the Task directory and per-Task harness state. Caches move to `<home>/cache/<harness>/` with fixed caps. Delete the cleanup file set except the discard bundle writer.
+- Run a one-time sweep of the `harness-home` directories of torn-down Tasks.
+- Done when a closed E2E Task leaves only its kept files, and the sweep frees the torn-down `harness-home` space.
+
+**W2.5 Workspace members from their own mirrors.** Depends on W2.3. Removes about 600, adds 200 or fewer.
+- Build one worktree per selected member and delete the workspace scope refusals in `workspace_sandbox.go`.
+- Done when an E2E workspace Task changes two members and opens two PRs.
+
+### W3: Daemon, events, inbox and action rows
+
+**W3.1 One daemon per home.** Depends on W2.4. Removes about 2,400, adds 700 or fewer. Closes #1613.
+- Add `posse _daemon`, its lock and its unit, started only by `posse up` and `posse update`. Move the Project watch pass into the ticker. Delete the watch fleet and `superviseWatchRuntimes`.
+- Done when `posse down` of the last Project leaves no `posse` process, a `kill -9` of the daemon restarts it, and 7 idle Projects use under 1% of a core over 10 minutes.
+
+**W3.2 `posse _event` and harness hooks.** Depends on W3.1. Removes about 1,500, adds 900 or fewer, plus TypeScript and JavaScript plugin assets.
+- Add the `events` table, `posse _event`, and hook and plugin installation for the four harnesses. Reduce the Herdr plugin to pane exits.
+- Delete status inference in `ingest.go`, `agent_observation.go`, `lead_claude_stop.go`, `_skill-hook` and `_skill-use`.
+- Done when the live harness test of section 3 passes for Claude Code, Codex, Pi and OpenCode in an isolated Herdr server, with each harness's version recorded.
+
+**W3.3 DB inbox and Lead wake.** Depends on W3.2. Removes about 3,500, adds 1,200 or fewer. Closes #1615 and #1616.
+- Add the `inbox` table, `posse inbox [--wait]`, the wake per Lead harness and the fallback prompt.
+- Delete receipts, leases, `posse ack`, `posse watch`, the Notice delivery file set and `internal/store/notice_delivery.go`.
+- Done when a Lead of each harness receives a Notice while idle, after a daemon restart, and after a Lead restart, each exactly once.
+
+**W3.4 Action rows.** Depends on W3.2. Removes about 2,000, adds 600 or fewer. Closes #1443.
+- Add the `actions` table. Teardown, relaunch, interrupt, merge and discard write their row first. The daemon attributes exits and resumes unfinished actions.
+- Delete `intent*`, `recovery.go`, `orphan*` and the teardown Notices.
+- Done when `posse close`, `posse relaunch` and `posse send --interrupt` raise no `task_exited`, a `kill -9` of the Worker raises exactly one, and a daemon killed mid-close finishes the close after restart.
+
+**W3.5 Postures and the 15 Notice kinds.** Depends on W3.3 and W3.4. Removes about 1,500, adds 500 or fewer.
+- Add `task.Postures`. The daemon raises only the 15 kinds of section 5. Delete the other Notice kinds and the output-hash stall detector.
+- Done when E2E scenarios for stalled, idle without a report, approval wait, usage limit and exit each raise one Notice, and a 2-hour idle run raises none.
+
+### W4a: State model and store
+
+**W4a.1 Three stored states and open Signals.** Depends on W3.5. Removes about 4,500, adds 600 or fewer. Closes #1475, #1523 and #1575.
+- Add a migration that maps the 13 states to `queued`, `active` and `closed` with `close_reason`. Add `posse signal done|ask|fail` with done facts and the I4-only refusal.
+- Delete turn tokens, `queued_instructions_pending`, the transition map, `transitions` writes, `signal working|blocked` and the Signal gates of section 2.
+- Done when a done with no PR, no commits or a dirty tree is recorded with its facts, and a done with an unused configured skill is refused with `skills_unused` and leaves a `done_refused` event.
+
+**W4a.2 Remove the snapshot mirror.** Depends on W4a.1. Removes about 3,000, adds 50 or fewer.
+- Delete `task.toml` and `project.toml` writing, `internal/store/snapshot.go`, the staleness tables and the rebuild path.
+- Done when no file under `<home>/projects` is written on a state change, and `posse status` matches the DB.
+
+**W4a.3 Remove dependency waits, budgets and model-error episodes.** Depends on W4a.1. Removes about 2,500, adds 200 or fewer. Closes #1617.
+- Delete `blocked --on`, `budget.*`, `task_budget_usage`, `budget_crossings` and `model_error_episodes`. Quota fallback reads `usage_limit` events.
+- Done when a queued `after:` Task whose dependency is discarded raises one `task_stuck`, and a usage limit on a Profile with `fallback` relaunches on the fallback.
+
+**W4a.4 Three Decision kinds.** Depends on W4a.1. Removes about 1,500, adds 200 or fewer.
+- Keep `merge`, `discard` and `question`. Move quota, recovery and orphan to section 8's paths. Delete the other kinds' code.
+- Done when E2E covers merge approval, discard approval with a quote, a Worker question answered by the Lead, and an orphan that becomes a `discard` Decision.
+
+**W4a.5 Plan revisions to Brief columns.** Depends on W4a.1. Removes about 2,500, adds 300 or fewer.
+- Store the Brief's fields as `tasks` columns. Delete `internal/taskplan`, `task_plan_revisions` and the plan input migration.
+- Done when a Task started from a Brief shows the same type, Profile, members, `after:` and `review_of:` in `posse status` as before.
+
+**W4a.6 Store code down to the target tables.** Depends on W4a.2 to W4a.5. Removes about 9,000, adds 0.
+- Delete store code, queries and readers of every table that section 9 does not list and no live code path uses. History stays in the cutover archive.
+- Done when `internal/store` reads and writes only section 9 tables plus those that W4b removes, and the W0 tests pass.
+
+### W4b: Delivery core
+
+**W4b.1 Remove merge queue, freshness, stacked targets and stewardship.** Depends on W3.5. Removes about 2,500, adds 0. Closes #1398.
+- Delete `merge_queue.go`, `pr_freshness.go`, `stacked_targets.go`, `branch_targets.go`, `pr_stewardship.go`, `pr_release.go` and `posse pr`.
+- Done when the E2E merge of a current PR still passes.
+
+**W4b.2 PR watch with one request per repository.** Depends on W4b.1. Removes about 3,500, adds 900 or fewer. Closes #1462 and #1487.
+- Rewrite the watch as section 7 describes, with one "checks failed" message per head for `pr` delivery. Delete `ci_loop.go`, `ci_flakes.go`, observation history and the old polling in `pull_request.go`.
+- Done when an E2E PR with a failing check gives the Worker exactly one message for that head, and a PR merged on the forge closes its Task `merged`.
+
+**W4b.3 Merge under I1 and I5, refresh, local and members.** Depends on W4b.2 and W4a.1. Removes about 2,500, adds 1,000 or fewer.
+- Implement section 7's merge checks, the refresh message and the local merge. Merge workspace members in order, with a `partial` outcome. Delete the `workspace_merge.go` paths this replaces.
+- Done when E2E proves that a moved head is not merged, a behind PR gets one refresh message, `local` delivery merges into the root, `greenhouse` delivery merges only at a ci-ready head, a two-member Task merges both members, and a done that turns green raises one `merge_ready` under each `autonomy.merge` value.
+
+**W4b.4 Publish without gates.** Depends on W4b.2. Removes about 1,000, adds 100 or fewer.
+- Reduce `posse publish` to push plus open or reuse. Delete its refusal sites, `pr_body_markers` and the `issue_links` checks that refuse.
+- Done when a publish from a dirty branch succeeds and the done facts report the dirty tree.
+
+### W5: Surface
+
+**W5.1 Nineteen commands.** Depends on W4a.4 and W4b.3. Removes about 4,000, adds 300 or fewer.
+- Rebuild the command table as section 10 lists it. Delete the removed commands and `removed_vocabulary.go`.
+- Done when `posse --help` lists the 19 commands and the W0 core loop passes.
+
+**W5.2 Twenty-nine config keys.** Depends on W5.1. Removes about 2,000, adds 100 or fewer.
+- Reduce the schema to section 10's keys, with one warning for removed keys.
+- Done when `posse config show` lists 29 key names and a config with removed keys starts with one warning.
+
+**W5.3 Failure-code registry.** Depends on W5.1. Removes about 1,500, adds 300 or fewer.
+- Add `internal/cli/failures.go` and its test. Replace every `axi.Failure` site with `cli.Fail`.
+- Done when CI fails on an unregistered code and the registry has 60 codes or fewer.
+
+**W5.4 Research Tasks only.** Depends on W5.1. Removes about 3,500, adds 100 or fewer.
+- Delete the `posse research` runner, `research_*`, `report_attachments.go` and `internal/research`. The Report is `report.md` plus listed files.
+- Done when a Research Task's close keeps `report.md` and its listed files, and nothing else.
+
+**W5.5 Lead instructions of 1,000 words or fewer.** Depends on W5.1. Removes about 1,000, adds 100 or fewer.
+- Write `lead.md` per section 10 and shorten the `posse` platform skill to match the 19 commands. Delete the `lead_instructions.go` composition and the lowkey and handoff paths.
+- Done when the Lead file has 1,000 words or fewer and the Lead E2E runs a Task from Brief to merge with it.
+
+**W5.6 Architecture doc as the record.** Depends on W5.5. Removes 0 Go lines.
+- Move `docs/adr/*` to `docs/adr/archive/`, link this document from `README.md`, and update the `CONTEXT.md` terms Pool, Watch, Signal, Notice, Teardown, Review Loop, Merge Queue and Steward.
+- Done when no live doc names a removed command or config key.
+
+### Cutover
+
+**C1 New database and import.** Depends on every W4 and W5 slice. Removes about 6,000, adds 600 or fewer.
+- Add the section 9 baseline migration and the importer that `posse update` runs. Delete the old migrations and their generated sqlc code.
+- Done when an E2E home built at `2ba504b6` with open Tasks updates to the new release, keeps every open Task, PR and Decision, and archives the old DB read-only. Production lines are then 42,000 or fewer.
+
+## Left to the slices
+
+- **W3.2: live harness runs.** The live hook runs for Codex, Pi and OpenCode. This Task could not run them inside a Landlock-confined Worker without copying credentials.
+- **W3.2: `StopFailure`.** Whether Claude Code's `StopFailure` fires on a real usage limit. If it does not, Claude Code joins Codex in the `usage_limit` degraded row.
+- **W2.2: platforms.** Linux without a `systemd --user` manager and macOS keep the process-group fallback and run without Landlock. `posse up` reports the degraded mode once.
