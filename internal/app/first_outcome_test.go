@@ -459,7 +459,7 @@ func TestFirstOutcomeDispatchAndStartWarnOnBriefSkillsTheRoleDoesNotLoad(t *test
 	f := newFirstOutcomeFixture(t)
 	outcomeCLI(t, f.service, 0, "config", "set", "defaults.merge_mode", "local", "--project", "shop")
 	outcomeCLI(t, f.service, 0, "config", "set", "skills.change", `["posse-deslop"]`)
-	if err := os.WriteFile(f.brief, []byte("---\ntype: change\ntitle: First outcome\ndone_when: verified\n---\nFollow the `posse-tdd` skill, then `posse-deslop`, `posse-better-each-day` and `posse-launch-skills`. Repeat: posse-tdd.\n"), 0o600); err != nil {
+	if err := os.WriteFile(f.brief, []byte("---\ntype: change\ntitle: First outcome\ndone_when: verified\n---\nFollow the `posse-review` skill, then `posse-deslop`, `posse-better-each-day` and `posse-launch-skills`. Repeat: posse-review.\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	f.fake.BeforeCall = func(method string) {
@@ -467,7 +467,7 @@ func TestFirstOutcomeDispatchAndStartWarnOnBriefSkillsTheRoleDoesNotLoad(t *test
 			f.fake.SnapshotValue.Panes = append(f.fake.SnapshotValue.Panes, herdr.Pane{PaneID: "fake:child:p1", WorkspaceID: "fake:child", Label: "posse:shop:t1", Agent: "pi", AgentStatus: "working"})
 		}
 	}
-	const warning = "Brief names skill posse-tdd, which the change role does not load"
+	const warning = "Brief names skill posse-review, which the change role does not load"
 	for _, command := range []string{"dispatch", "start"} {
 		output := outcomeCLI(t, f.service, 0, command, "--brief", f.brief, "--name", "skill-warning")
 		if strings.Count(output, warning) != 1 {

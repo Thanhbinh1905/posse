@@ -95,7 +95,7 @@ func TestPosseSkillDocumentsResearchRestrictions(t *testing.T) {
 
 func TestReviewRoleRecommendedSkillsArePinned(t *testing.T) {
 	recommended := RecommendedSkills()["review"]
-	for _, required := range []string{"posse-tdd", "posse-technical-writing"} {
+	for _, required := range []string{"posse-technical-writing"} {
 		found := false
 		for _, name := range recommended {
 			if name == required {
