@@ -151,6 +151,9 @@ type harnessLayout struct {
 	protected []string
 	// seeded files start as a copy of the User's file and stay writable.
 	seeded map[string]func(userHome, userDir string) string
+	// refreshed names top-level keys of a seeded JSON file that every launch
+	// copies again from the User's file, such as the logged-in account.
+	refreshed map[string][]string
 	// shared entries link to the User's own read-only directory.
 	shared []string
 	// state entries are always linked into private writable state, in
@@ -213,7 +216,10 @@ var harnessLayouts = map[string]harnessLayout{
 				return filepath.Join(userHome, ".claude.json")
 			},
 		},
-		shared: []string{"skills", "commands", "agents"},
+		// Claude asks before resuming a session another account started, and
+		// its default answer exits.
+		refreshed: map[string][]string{".claude.json": {"oauthAccount", "approvedAccountMoves"}},
+		shared:    []string{"skills", "commands", "agents"},
 		state: map[string]bool{
 			"projects": true, "sessions": true, "shell-snapshots": true, "todos": true, "plugins": true, "statsig": true,
 			"session-env": true, "file-history": true, "paste-cache": true, "cache": true, "backups": true, "debug": true,
@@ -638,14 +644,8 @@ func buildHarnessConfig(layout harnessLayout, userDir, userHome, configDir, stat
 	}
 	for name, source := range layout.seeded {
 		target := filepath.Join(harnessState, name)
-		if _, err := os.Lstat(target); errors.Is(err, fs.ErrNotExist) {
-			data, err := readRegularFile(source(userHome, userDir), true)
-			if err == nil {
-				err = replaceFile(target, data, 0o600)
-			}
-			if err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return nil, err
-			}
+		if err := seedHarnessFile(target, source(userHome, userDir), layout.refreshed[name]); err != nil {
+			return nil, err
 		}
 		if err := link(name, target); err != nil {
 			return nil, err
