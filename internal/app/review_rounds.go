@@ -406,6 +406,9 @@ func reviewScopeInstructions(ctx context.Context, db *store.DB, taskID int64) ([
 	}
 	instructions := make([]string, 0, len(messages))
 	for _, message := range messages {
+		if strings.HasPrefix(message.Body, "[Posse-generated instruction]") {
+			continue
+		}
 		instructions = append(instructions, message.Body)
 	}
 	return instructions, nil
