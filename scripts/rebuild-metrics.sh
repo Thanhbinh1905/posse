@@ -17,8 +17,16 @@
 # Lead words: whitespace-separated words in all Go string literals (excluding
 # imports/comments) in lead_instructions.go plus lead-guidance.md. Escape sequences
 # separating words count as whitespace. Includes all conditional instruction paths.
+# Tokens per Change Task: median of input, output, cache read and cache write
+# tokens in task_launch_usage over the last 20 landed Change Tasks of the posse
+# Project in $POSSE_HOME/posse.db. Report only; Tasks without usage rows are
+# left out and counted.
 # Targets are from #1618. Production's 42000 goal is stricter than its 60000 floor.
-# --check needs only Git and POSIX tools; the full report also needs Go.
+# --check [<base>] also fails on a Go file, test or generated, over 1000 lines
+# unless scripts/file-length-ceilings records a higher ceiling for it. Given a
+# base commit, it fails when that file raises a ceiling above the base's, so
+# ceilings only go down. --check needs only Git and POSIX tools; the full
+# report also needs Go and Python 3.
 # shellcheck disable=SC2016
 set -eu
 export LC_ALL=C
@@ -30,6 +38,38 @@ production_lines() {
     awk '{ n += $1 } END { print n+0 }'
 }
 
+# check_file_lengths reads "<kind> <lines> <path>" rows of kind base, ceiling
+# and file. It reports every file over its ceiling, and with a base every
+# ceiling above the base's. A path without a ceiling has a ceiling of 1000.
+check_file_lengths() {
+  awk -v has_base="$1" '
+    NF < 3 { next }
+    {
+      kind = $1; lines = $2 + 0; path = $0
+      sub(/^[a-z]+ [0-9]+ /, "", path)
+    }
+    kind == "base" { base[path] = lines; next }
+    kind == "ceiling" { ceiling[path] = lines; next }
+    { length_of[path] = lines }
+    END {
+      for (path in ceiling) {
+        allowed = path in base ? base[path] : 1000
+        if (has_base && ceiling[path] > allowed) {
+          printf "scripts/file-length-ceilings raises %s from %d to %d; ceilings only go down\n", path, allowed, ceiling[path] > "/dev/stderr"
+          failed = 1
+        }
+      }
+      for (path in length_of) {
+        allowed = path in ceiling ? ceiling[path] : 1000
+        if (length_of[path] > allowed) {
+          printf "%s has %d lines, over its ceiling of %d; split it or cut lines\n", path, length_of[path], allowed > "/dev/stderr"
+          failed = 1
+        }
+      }
+      exit failed
+    }'
+}
+
 production=$(production_lines)
 case "${1:-}" in
   --check)
@@ -39,14 +79,31 @@ case "${1:-}" in
         echo 'scripts/production-lines-ceiling must contain one non-negative integer' >&2
         exit 1 ;;
     esac
+    failed=0
     if [ "$production" -gt "$ceiling" ]; then
       printf 'production Go lines: %s exceeds ceiling %s (scripts/production-lines-ceiling)\n' "$production" "$ceiling" >&2
-      exit 1
+      failed=1
+    else
+      printf 'production Go lines: %s <= %s (scripts/production-lines-ceiling)\n' "$production" "$ceiling"
     fi
-    printf 'production Go lines: %s <= %s (scripts/production-lines-ceiling)\n' "$production" "$ceiling"
-    exit 0 ;;
+    base=${2-}
+    has_base=
+    if [ -n "$base" ] && git cat-file -e "$base:scripts/file-length-ceilings" 2>/dev/null; then
+      has_base=1
+    fi
+    if {
+      [ -z "$has_base" ] || git show "$base:scripts/file-length-ceilings" | sed 's/^/base /'
+      [ ! -f scripts/file-length-ceilings ] || sed 's/^/ceiling /' scripts/file-length-ceilings
+      git -C . ls-files -z --cached --others --exclude-standard '*.go' |
+        xargs -0 sh -c 'for path do [ ! -f "$path" ] || printf "file %s %s\n" "$(wc -l < "$path")" "$path"; done' sh
+    } | check_file_lengths "$has_base"; then
+      printf 'Go file lengths: within 1000 lines or scripts/file-length-ceilings\n'
+    else
+      failed=1
+    fi
+    exit "$failed" ;;
   '') ;;
-  *) echo 'usage: scripts/rebuild-metrics.sh [--check]' >&2; exit 2 ;;
+  *) echo 'usage: scripts/rebuild-metrics.sh [--check [<base>]]' >&2; exit 2 ;;
 esac
 
 test_lines=$(git -C . ls-files -z --cached --others --exclude-standard '*_test.go' |
@@ -151,3 +208,29 @@ printf 'failure_codes: %s target <= 60\n' "$failures"
 printf 'sql_tables: %s target <= 15\n' "$tables"
 printf 'notice_kinds: %s target <= 15\n' "$notices"
 printf 'lead_instruction_words: %s target <= 1000\n' "$words"
+
+python3 -I - "${POSSE_HOME:-$HOME/.posse}/posse.db" <<'EOF'
+import pathlib
+import sqlite3
+import statistics
+import sys
+
+try:
+    db = sqlite3.connect(pathlib.Path(sys.argv[1]).resolve().as_uri() + "?mode=ro", uri=True)
+    rows = db.execute("""
+        SELECT (SELECT SUM(input_tokens + output_tokens + cache_read_tokens + cache_write_tokens)
+                FROM task_launch_usage WHERE task_id = t.id)
+        FROM tasks t
+        JOIN projects p ON p.id = t.project_id
+        JOIN transitions m ON m.task_id = t.id AND m.to_state = 'merged'
+        WHERE p.name = 'posse' AND t.type = 'change'
+        GROUP BY t.id
+        ORDER BY MAX(m.at) DESC
+        LIMIT 20""").fetchall()
+except sqlite3.Error as error:
+    print(f"median_tokens_per_change_task: unknown ({error})")
+    sys.exit()
+known = [tokens for (tokens,) in rows if tokens is not None]
+median = round(statistics.median(known)) if known else "unknown"
+print(f"median_tokens_per_change_task: {median} ({len(known)} of the last {len(rows)} landed Change Tasks have usage)")
+EOF

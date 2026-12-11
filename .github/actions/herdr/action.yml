@@ -1,0 +1,19 @@
+name: Herdr
+description: Install the pinned Herdr release that E2E tests drive.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        tool_dir="$RUNNER_TEMP/herdr"
+        mkdir -p "$tool_dir"
+        herdr="$tool_dir/herdr"
+        curl --retry 5 --retry-all-errors --retry-delay 5 -fsSL \
+          https://github.com/herdrdev/herdr/releases/download/v0.9.1/herdr-linux-x86_64 \
+          -o "$herdr"
+        printf '%s  %s\n' \
+          2a02fed16beb651ef006e1d43f048f652ca4dc58ad053cd2d44450563d5c54b7 \
+          "$herdr" | sha256sum --check --status
+        chmod 755 "$herdr"
+        echo "$tool_dir" >> "$GITHUB_PATH"
+        "$herdr" --version

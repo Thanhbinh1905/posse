@@ -1,11 +1,16 @@
 #!/bin/sh
 set -eu
 
-# Runs the deterministic checks that have broken main after a merge: the E2E
-# shard assignment self-test, production line ceiling, go generate leaving no
-# diff, and timestamp versions for new migrations. Run it before posse publish.
+# The pull request gate. CI runs each step as its own job; run the whole
+# script before posse publish. Changes are measured against $PREFLIGHT_BASE,
+# by default origin/main.
 cd "$(git rev-parse --show-toplevel)"
 
+if [ -z "${PREFLIGHT_BASE-}" ]; then
+  git fetch --quiet origin main || printf 'preflight: could not fetch origin/main; using the local ref\n' >&2
+  PREFLIGHT_BASE=origin/main
+fi
+base=$(git merge-base "$PREFLIGHT_BASE" HEAD)
 migrations_dir=internal/store/migrations
 failed=0
 
@@ -18,35 +23,37 @@ fail() {
   failed=1
 }
 
-step "production Go line ceiling"
-scripts/rebuild-metrics.sh --check || exit 1
+version_of() {
+  name=${1##*/}
+  printf '%s\n' "${name%%_*}"
+}
 
-step "rebuild metrics tests"
-PYTHONDONTWRITEBYTECODE=1 python3 -m unittest scripts/tests/test_rebuild_metrics.py || fail "rebuild metrics tests failed"
+lint() {
+  step "line ceilings"
+  scripts/rebuild-metrics.sh --check "$base" || fail "a line ceiling is exceeded"
 
-step "E2E shard assignments"
-scripts/run-e2e-shard.sh --self-test || fail "E2E shard self-test failed; record durations with scripts/refresh-e2e-durations.sh"
+  step "rebuild metrics tests"
+  PYTHONDONTWRITEBYTECODE=1 python3 -m unittest scripts/tests/test_rebuild_metrics.py || fail "rebuild metrics tests failed"
 
-step "staticcheck"
-scripts/staticcheck.sh || fail "staticcheck failed"
+  step "format"
+  unformatted=$(git ls-files -z '*.go' | xargs -0 gofmt -l)
+  if [ -n "$unformatted" ]; then
+    printf '%s\n' "$unformatted" >&2
+    fail "gofmt -w the files above"
+  fi
 
-step "generated code"
-if ! go generate ./...; then
-  fail "go generate failed"
-fi
-if ! git diff --exit-code; then
-  fail "go generate changed files; commit the regenerated output"
-fi
+  step "vet"
+  go vet -tags=e2e,perf ./... || fail "go vet failed"
 
-step "new migration timestamp versions"
-git fetch --quiet origin main || printf 'preflight: could not fetch origin/main; using the local ref\n' >&2
-base=origin/main
-if git rev-parse --verify --quiet "$base" >/dev/null; then
-  version_of() {
-    name=${1##*/}
-    printf '%s\n' "${name%%_*}"
-  }
-  main_migrations=$(git ls-tree -r --name-only "$base" "$migrations_dir/")
+  step "staticcheck"
+  scripts/staticcheck.sh || fail "staticcheck failed"
+
+  step "generated code"
+  go generate ./... || fail "go generate failed"
+  git diff --exit-code || fail "go generate changed files; commit the regenerated output"
+
+  step "new migration timestamp versions"
+  base_migrations=$(git ls-tree -r --name-only "$base" "$migrations_dir/")
   for path in "$migrations_dir"/*.sql; do
     git cat-file -e "$base:$path" 2>/dev/null && continue
     version=$(version_of "$path")
@@ -71,14 +78,60 @@ if git rev-parse --verify --quiet "$base" >/dev/null; then
       fail "$path has an invalid goose timestamp version"
       continue
     fi
-    other=$(printf '%s\n' "$main_migrations" | awk -F/ -v v="$version" '{ name = $NF; sub(/_.*/, "", name); if (name == v) print $0 }')
+    other=$(printf '%s\n' "$base_migrations" | awk -F/ -v v="$version" '{ name = $NF; sub(/_.*/, "", name); if (name == v) print $0 }')
     if [ -n "$other" ]; then
-      fail "$path reuses timestamp version $version of $other on $base; create a new timestamped migration"
+      fail "$path reuses timestamp version $version of $other on the base; create a new timestamped migration"
     fi
   done
-else
-  fail "$base not found; cannot check migration numbers"
-fi
+}
+
+build() {
+  step "build"
+  for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+    CGO_ENABLED=0 GOOS=${target%/*} GOARCH=${target#*/} go build -o /dev/null ./cmd/posse || fail "build for $target failed"
+  done
+}
+
+# changed_packages prints the package of every file changed since the base:
+# the nearest directory, upward, that holds Go files. internal/e2e is left to
+# the contract step and the full suite on main.
+changed_packages() {
+  { git diff --name-only --no-renames "$base"; git ls-files --others --exclude-standard; } |
+    while IFS= read -r path; do
+      dir=$(dirname "$path")
+      until [ "$dir" = . ] || ls "$dir"/*.go >/dev/null 2>&1; do
+        dir=$(dirname "$dir")
+      done
+      case "$dir" in
+        . | internal/e2e) ;;
+        *) printf './%s\n' "$dir" ;;
+      esac
+    done | LC_ALL=C sort -u
+}
+
+test_changed() {
+  step "tests of changed packages"
+  packages=$(changed_packages)
+  if [ -z "$packages" ]; then
+    printf 'no changed Go packages\n'
+    return
+  fi
+  printf '%s\n' "$packages" | xargs go test -count=1 -timeout=30m || fail "tests of changed packages failed"
+}
+
+contract() {
+  step "contract suite"
+  go test -tags=e2e -count=1 -v -run '^TestContract' ./internal/e2e || fail "contract suite failed"
+}
+
+case "${1-}" in
+  lint) lint ;;
+  build) build ;;
+  test) test_changed ;;
+  contract) contract ;;
+  '') lint; build; test_changed; contract ;;
+  *) echo 'usage: scripts/preflight.sh [lint|build|test|contract]' >&2; exit 2 ;;
+esac
 
 if [ "$failed" -ne 0 ]; then
   exit 1
