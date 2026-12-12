@@ -1630,7 +1630,7 @@ func freezeCILoopWithReview(t *testing.T, fixture *prMergeFixture, maxFixRounds,
 func freezeCILoopConfig(t *testing.T, fixture *prMergeFixture, ci config.CILoop, review string) {
 	t.Helper()
 	brief := []byte("---\ntype: change\ntitle: CI loop test\ndone_when: checks are resolved\n---\n## Intent\nUser words (verbatim): \"Retain this exact request.\"\nGoal: keep the request.\nLead assumptions: none.\n")
-	plan, err := taskplan.Resolve(taskplan.Request{
+	plan := resolveLegacyReviewPlan(t, taskplan.Request{
 		Brief:     taskplan.Select("brief", "change.md", brief),
 		Execution: taskplan.Execution{Scope: "repo", Base: "main", Target: "main"},
 		Launch:    taskplan.Launch{ProfileName: "author", Profile: config.Profile{Kind: "claude"}},
@@ -1640,11 +1640,7 @@ func freezeCILoopConfig(t *testing.T, fixture *prMergeFixture, ci config.CILoop,
 			Review: config.ReviewLoop{Enabled: true, MaxRounds: 3, BlockAt: "P1"},
 			CI:     ci,
 		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	plan.Review = review
+	}, review)
 	encoded, err := plan.Encode()
 	if err != nil {
 		t.Fatal(err)
