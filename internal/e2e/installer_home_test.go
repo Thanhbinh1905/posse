@@ -57,6 +57,10 @@ done
 	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(agent), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	// The default delivery, greenhouse, is admitted only when Greenhouse is installed.
+	if err := os.WriteFile(filepath.Join(bin, "greenhouse"), []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	env := isolatedE2EEnv(t, root)
 	env = unsetEnv(env, "POSSE_HOME")
 	env = setEnv(env, "POSSE_TEST_ROOT", root)
