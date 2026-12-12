@@ -674,53 +674,6 @@ func TestCompletedRestoredPaneRefusesCanonicalReplacementWorker(t *testing.T) {
 	}
 }
 
-func TestApprovedDiscardRefusesUnverifiableAgentBeforeTeardown(t *testing.T) {
-	fixture := newPRMergeFixture(t, "local", store.StateWorking)
-	attachPRFixtureSandbox(t, fixture)
-	ctx := context.Background()
-	if err := fixture.db.Transition(ctx, fixture.task.ID, store.StateWorking, store.StateFailed, "worker", "Worker failed"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fixture.db.CreateNotice(ctx, store.Notice{ProjectID: fixture.project.ID, TaskID: fixture.task.ID, Kind: "worker_failed", Summary: "Worker failed", DataJSON: `{}`}); err != nil {
-		t.Fatal(err)
-	}
-	adapter := &changingSnapshotAdapter{
-		Fake: herdr.NewFake(),
-		snapshot: herdr.Snapshot{Panes: []herdr.Pane{
-			{PaneID: "w1:p1", WorkspaceID: "w1", Label: "posse:shop:lead", Agent: "claude", AgentStatus: "idle"},
-			{PaneID: fixture.task.PaneID, WorkspaceID: fixture.task.HerdrWorkspaceID, TabID: "w2:t1", Label: fixture.task.PaneLabel, CWD: fixture.worktree, Agent: "claude", AgentStatus: "working"},
-		}, Agents: []herdr.Agent{{Name: "posse-shop-t1-1", PaneID: fixture.task.PaneID}}},
-	}
-	adapter.Errors["agent.prompt"] = &herdr.Error{Code: "agent_not_ready", Message: "agent w2:p1 is no longer the pane foreground process"}
-	fixture.service.Herdr = adapter
-	t.Chdir(fixture.repo)
-	t.Setenv("HERDR_ENV", "1")
-	t.Setenv("HERDR_PANE_ID", "w1:p1")
-	var output, errorsOut bytes.Buffer
-	cli := fixture.service.CLI()
-	cli.Out, cli.ErrOut = &output, &errorsOut
-	code := cli.Run([]string{"teardown", "t1", "--discard", "--user-approved", "User approved this discard"})
-	combined := output.String() + errorsOut.String()
-	if code == 0 || !strings.Contains(combined, "discard_agent_identity_unavailable") {
-		t.Fatalf("unverifiable-agent discard was not refused: code=%d output=%s", code, combined)
-	}
-	updated, err := fixture.db.Task(ctx, fixture.project.ID, "t1")
-	if err != nil || updated.State != store.StateFailed {
-		t.Fatalf("Task after live-agent refusal = %#v, %v", updated, err)
-	}
-	sandbox, err := fixture.db.SandboxByTask(ctx, fixture.task.ID)
-	if err != nil || sandbox.State != "held" {
-		t.Fatalf("Sandbox after live-agent refusal = %#v, %v", sandbox, err)
-	}
-	var approvals int
-	if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM approvals WHERE task_id=? AND action='discard'`, fixture.task.ID).Scan(&approvals); err != nil || approvals != 0 {
-		t.Fatalf("live-agent refusal recorded %d approvals: %v", approvals, err)
-	}
-	if adapter.CallCount("agent.prompt") != 0 || adapter.CallCount("tab.close") != 0 {
-		t.Fatalf("live-agent refusal made Herdr changes: agent.prompt=%d tab.close=%d", adapter.CallCount("agent.prompt"), adapter.CallCount("tab.close"))
-	}
-}
-
 type changingSnapshotAdapter struct {
 	*herdr.Fake
 	mu                     sync.Mutex

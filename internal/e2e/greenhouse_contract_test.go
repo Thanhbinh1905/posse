@@ -122,10 +122,8 @@ func TestGreenhouseAdapterContract(t *testing.T) {
 		if !strings.Contains(string(environ), "\x00GREENHOUSE_HOME="+c.home+"\x00") || strings.Contains(string(environ), "POSSE_TASK_ID=") {
 			t.Fatalf("daemon %d environment lacks the Posse-owned home or carries a Task marker", pid)
 		}
-		for _, task := range []store.Task{c.f.task(t, "t1"), bystander} {
-			if task.ContainmentMode == "cgroup" && e2eProcessInTaskCgroup(pid, task.ContainmentPath) {
-				t.Fatalf("daemon %d runs in Task cgroup %s", pid, task.ContainmentPath)
-			}
+		if scope := e2eTaskScope(pid, f.home); scope != "" {
+			t.Fatalf("daemon %d runs in Task scope %s", pid, scope)
 		}
 		doctor := runPosse(t, f.binary, f.repo, c.env, "doctor", "--json")
 		if !strings.Contains(doctor, "Greenhouse daemon") || !strings.Contains(doctor, "speaks protocol 1-2; Posse uses 2") {

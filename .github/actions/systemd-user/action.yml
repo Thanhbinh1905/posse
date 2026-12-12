@@ -1,0 +1,17 @@
+name: systemd user manager
+description: Start the runner user's systemd --user manager, which holds each Worker's Task scope.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        sudo loginctl enable-linger "$USER"
+        runtime_dir="/run/user/$(id -u)"
+        echo "XDG_RUNTIME_DIR=$runtime_dir" >> "$GITHUB_ENV"
+        echo "DBUS_SESSION_BUS_ADDRESS=unix:path=$runtime_dir/bus" >> "$GITHUB_ENV"
+        for _ in $(seq 50); do
+          XDG_RUNTIME_DIR="$runtime_dir" systemctl --user show-environment >/dev/null 2>&1 && exit 0
+          sleep 0.2
+        done
+        echo "systemd --user manager did not start" >&2
+        exit 1

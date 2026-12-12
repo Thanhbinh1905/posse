@@ -232,7 +232,7 @@ func (s *Service) greenhouseReview(ctx *axi.Context, args []string) error {
 	if err := checkPendingGreenhouseRuntime(pendingPath, override); err != nil {
 		return err
 	}
-	daemon, err := newGreenhouseDaemon(ctx.Context, db, home, override)
+	daemon, err := newGreenhouseDaemon(home, override)
 	if err != nil {
 		if recordErr := recordInitialFailure(err.Error()); recordErr != nil {
 			return recordErr
@@ -1576,7 +1576,7 @@ func greenhouseReviewHost(project store.Project, task store.Task, member greenho
 	return greenhouse.Host{Name: "posse", ID: project.Name + "/" + taskIDString(task.Seq) + "/" + member.name}
 }
 
-func newGreenhouseDaemon(ctx context.Context, db *store.DB, home string, runtime greenhouse.ReviewRuntime) (*greenhouse.Daemon, error) {
+func newGreenhouseDaemon(home string, runtime greenhouse.ReviewRuntime) (*greenhouse.Daemon, error) {
 	isolated := runtime != (greenhouse.ReviewRuntime{})
 	if !isolated {
 		binary, err := greenhouseBinary(home)
@@ -1585,17 +1585,8 @@ func newGreenhouseDaemon(ctx context.Context, db *store.DB, home string, runtime
 		}
 		runtime = greenhouse.ReviewRuntime{Binary: binary, Home: greenhouse.HomeFor(home)}
 	}
-	tasks, err := posseTasks(ctx, db)
-	if err != nil {
-		return nil, err
-	}
 	return &greenhouse.Daemon{Binary: runtime.Binary, Home: runtime.Home, Isolated: isolated, Env: greenhouseDaemonEnvironment(home), InTask: func(pid int) bool {
-		for _, task := range tasks {
-			if processInTaskContainment(pid, task) {
-				return true
-			}
-		}
-		return false
+		return processInAnyTaskScope(pid, home)
 	}}, nil
 }
 
@@ -1604,26 +1595,6 @@ func greenhouseDaemonEnvironment(home string) []string {
 }
 
 // posseTasks lists every Task of this Posse home whose processes may still run.
-func posseTasks(ctx context.Context, db *store.DB) ([]store.Task, error) {
-	projects, err := db.Projects(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var tasks []store.Task
-	for _, project := range projects {
-		projectTasks, err := db.Tasks(ctx, project.ID, true)
-		if err != nil {
-			return nil, err
-		}
-		for _, task := range projectTasks {
-			if task.State != store.StateTornDown {
-				tasks = append(tasks, task)
-			}
-		}
-	}
-	return tasks, nil
-}
-
 // greenhouseDaemonCheck reports the protocol range Posse recorded when it placed
 // the daemon. It never calls Greenhouse.
 func greenhouseDaemonCheck(home string) (name, status, detail, action string) {

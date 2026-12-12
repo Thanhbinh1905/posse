@@ -4,9 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -1404,84 +1402,6 @@ func TestPlainTeardownRefusesMergedPRWithLateWork(t *testing.T) {
 	if content, err := os.ReadFile(work); err != nil || string(content) != "keep\n" {
 		t.Fatalf("work was discarded before pane closure: %q %v", content, err)
 	}
-}
-
-func TestPRMergePreservesWorkWrittenDuringPaneShutdown(t *testing.T) {
-	f := newPRMergeFixture(t, "pr", store.StateDone)
-	sandbox := attachPRFixtureSandbox(t, f)
-	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte("[defaults]\ndelivery = \"pr\"\nauto_teardown = \"finished\"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	ctx := context.Background()
-	if err := f.db.UpdateTaskMerge(ctx, f.task.ID, "https://github.com/acme/shop/pull/17", ""); err != nil {
-		t.Fatal(err)
-	}
-	f.setGraphQLState(t, "MERGED", "SUCCESS", "APPROVED", "MERGEABLE", f.headSHA, f.headSHA)
-	fake := f.service.Herdr.(*herdr.Fake)
-	shell := exec.Command("sleep", "300")
-	shell.Dir = f.worktree
-	shell.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if err := shell.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		_ = shell.Process.Kill()
-		_ = shell.Wait()
-	}()
-	shellIdentity, err := sandboxProcessExecutableIdentity(shell.Process.Pid)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := f.db.UpdateTaskPaneShellIdentity(ctx, f.task.ID, shellIdentity); err != nil {
-		t.Fatal(err)
-	}
-	worker := exec.Command("bash", "-c", "trap 'printf \"%s\\n\" \"preserve me\" > late-worker-work.txt; exit 0' TERM; while true; do read -t 0.1 || :; done")
-	worker.Dir = f.worktree
-	worker.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if err := worker.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		_ = worker.Process.Kill()
-		_ = worker.Wait()
-	}()
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		pids, err := sandboxProcessIDs(f.worktree)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(pids) > 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("worker did not start in Sandbox")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if err := f.db.UpdateTaskLaunch(ctx, f.task.ID, f.task.WorktreePath, f.task.HerdrWorkspaceID, f.task.PaneID, f.task.PaneLabel, "posse-shop-t1-1"); err != nil {
-		t.Fatal(err)
-	}
-	fake.SnapshotValue.Panes[0].Agent = ""
-	fake.SnapshotValue.Agents = []herdr.Agent{{Name: "posse-shop-t1-1", PaneID: "w2:p1"}}
-	fake.Results["pane.process_info"] = json.RawMessage(fmt.Sprintf(`{"process_info":{"pane_id":"w2:p1","shell_pid":%d,"foreground_process_group_id":%d,"foreground_processes":[{"pid":%d,"name":"claude","cwd":%q}]}}`, shell.Process.Pid, worker.Process.Pid, worker.Process.Pid, f.worktree))
-	work := filepath.Join(f.worktree, "late-worker-work.txt")
-	adapter := &changingSnapshotAdapter{Fake: fake, snapshot: fake.SnapshotValue, autoCloseWhenFile: work, autoClosePaneID: f.task.PaneID}
-	f.service.Herdr = adapter
-	if _, err := f.service.prepareProject(ctx, f.db, f.project); err != nil {
-		t.Fatal(err)
-	}
-	task, err := f.db.Task(ctx, f.project.ID, "t1")
-	if err != nil || task.State != store.StateTornDown {
-		t.Fatalf("Task after late Worker write: %#v %v", task, err)
-	}
-	if content := gitTest(t, f.repo, "show", "refs/heads/posse/t1-orphan:late-worker-work.txt"); content != "preserve me\n" {
-		t.Fatalf("late work missing from snapshot: %q", content)
-	}
-	if held, err := f.db.SandboxByTask(ctx, task.ID); err == nil {
-		t.Fatalf("Sandbox %d was not released: %#v", sandbox.ID, held)
-	}
-	_ = work
 }
 
 func TestPRWatchDoesNotTeardownWorkingTaskWithMergedPR(t *testing.T) {

@@ -386,14 +386,6 @@ func (s *Service) releaseExecutor(ctx context.Context, db *store.DB, target stew
 	}
 	sandboxHeld := err == nil && sandbox.State == "held"
 	sandboxNeedsRelease := err == nil && (sandboxHeld || sandbox.State == "releasing")
-	var authorization *sandboxProcessAuthorization
-	if sandboxHeld {
-		authorization = newSandboxProcessAuthorization()
-		defer authorization.Close()
-		if err := s.verifySandboxForegroundOwnershipWithAuthorization(ctx, db, project, task, authorization); err != nil {
-			return err
-		}
-	}
 	if _, err := s.planTaskPaneTeardown(ctx, project, task); err != nil {
 		return err
 	}
@@ -405,26 +397,11 @@ func (s *Service) releaseExecutor(ctx context.Context, db *store.DB, target stew
 		return prReleaseRefused("Worker status is "+pane.AgentStatus+"; wait for a settled turn before releasing it", true)
 	}
 	if err := releaseIntentStep(ctx, db, intent, "executor.stop", beforeStop, func() error {
-		guard := taskProcessSignalGuard(nil)
-		if authorization != nil {
-			guard = authorization.guardSignal
-		}
-		preserved, err := stopTaskProcessContainmentWithGuard(ctx, task, guard)
-		if err != nil {
-			return err
-		}
-		excluded := taskProcessDetailsPIDSet(preserved)
-		if sandboxHeld {
-			if _, err := stopSandboxProcessesAuthorized(task.WorktreePath, authorization, excluded); err != nil {
-				return err
-			}
-		}
 		home, err := s.homePath()
 		if err != nil {
 			return err
 		}
-		_, err = stopTaskScratchProcessesAuthorized(home, project, task, authorization, excluded)
-		return err
+		return s.stopTaskProcesses(ctx, home, project, task)
 	}); err != nil {
 		return err
 	}

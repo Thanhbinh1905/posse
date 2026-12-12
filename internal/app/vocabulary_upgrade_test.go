@@ -2,32 +2,11 @@ package app
 
 import (
 	"context"
-	"encoding/json"
-	"strings"
 	"testing"
 
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
-
-func TestHistoricalDiscardIntentRetainsVerifiedWorkerAndUserQuote(t *testing.T) {
-	original := `{"discard":true,"user_quote":"User said Rider must land","rider":{"generation":"original","launch":2,"agent_name":"posse-shop-t1-2","panes":[{"pane":{"pane_id":"owned:p1"},"shell":{"pid":123,"identity":"boot/start"}}]}}`
-	var payload discardIntentPayload
-	if err := json.Unmarshal([]byte(original), &payload); err != nil {
-		t.Fatal(err)
-	}
-	if payload.Worker == nil || payload.Worker.Generation != "original" || payload.Worker.Launch != 2 || payload.Worker.Panes[0].Shell.Identity != "boot/start" || payload.UserQuote != "User said Rider must land" {
-		t.Fatalf("upgrade lost discard authority: %#v", payload)
-	}
-	encoded, err := json.Marshal(payload)
-	if err != nil || strings.Contains(string(encoded), `"rider"`) || !strings.Contains(string(encoded), `"worker"`) {
-		t.Fatalf("new payload vocabulary=%s: %v", encoded, err)
-	}
-	conflict := strings.TrimSuffix(original, "}") + `,"worker":{"generation":"replacement"}}`
-	if err := json.Unmarshal([]byte(conflict), &payload); err == nil {
-		t.Fatal("conflicting Worker bindings were accepted")
-	}
-}
 
 func TestUpgradeRemovesOnlyRecordedLegacyWatchPane(t *testing.T) {
 	db, project, home := newWatchTestProject(t)

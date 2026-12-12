@@ -268,8 +268,6 @@ func installTestHarness(t *testing.T, root, command string) {
 func testService(home string, adapter herdr.Adapter) *Service {
 	service := New(home, adapter)
 	service.herdrContext = hasHerdrEnvironment
-	service.taskContainmentSetup = func(context.Context, store.Task, string, string) (string, error) {
-		return "marker", nil
-	}
+	service.taskContainmentSetup = func(context.Context, store.Task, string) error { return nil }
 	return service
 }

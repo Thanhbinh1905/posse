@@ -1093,9 +1093,13 @@ func sandboxHasReadOnlyUntracked(ctx context.Context, path string) bool {
 }
 
 func releaseSandbox(ctx context.Context, db *store.DB, project store.Project, task store.Task, clean string, approvedDiscard bool) ([]string, error) {
+	return nil, releaseHeldSandbox(ctx, db, project, task, clean, approvedDiscard, removeGitWorktree, true)
+}
+
+func releaseHeldSandbox(ctx context.Context, db *store.DB, project store.Project, task store.Task, clean string, approvedDiscard bool, removeWorktree func(context.Context, string, string) error, checkSubmodules bool) error {
 	sandboxes, err := db.Sandboxes(ctx, project.ID)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	var sandbox store.Sandbox
 	for _, candidate := range sandboxes {
@@ -1105,26 +1109,24 @@ func releaseSandbox(ctx context.Context, db *store.DB, project store.Project, ta
 		}
 	}
 	if sandbox.ID == 0 || sandbox.TaskID != task.ID || (sandbox.State != "held" && sandbox.State != "releasing") {
-		return nil, nil
+		return nil
+	}
+	if err := requireNoSandboxProcesses(sandbox.Path, approvedDiscard); err != nil {
+		return err
 	}
 	if sandbox.State == "releasing" {
-		if err := requireNoSandboxProcesses(sandbox.Path, approvedDiscard); err != nil {
-			return nil, err
-		}
-		return nil, finishReleasingSandbox(ctx, db, project, sandbox, task)
-	}
-	var killed []string
-	if err := requireNoSandboxProcesses(sandbox.Path, approvedDiscard); err != nil {
-		return nil, err
+		return finishReleasingSandbox(ctx, db, project, sandbox, task)
 	}
 	var resetErr error
 	if project.IsWorkspace() {
-		resetErr = releaseWorkspaceSandbox(ctx, db, project, sandbox, clean, removeGitWorktree)
+		resetErr = releaseWorkspaceSandbox(ctx, db, project, sandbox, clean, removeWorktree)
 	} else {
 		// Teardown is local and must not wait on origin. The next Sandbox
 		// acquisition fetches before starting new work.
-		if err := submodulesHaveNoUnsavedWork(ctx, sandbox.Path); err != nil {
-			return killed, err
+		if checkSubmodules {
+			if err := submodulesHaveNoUnsavedWork(ctx, sandbox.Path); err != nil {
+				return err
+			}
 		}
 		resetErr = resetWorktree(ctx, sandbox.Path, projectRepoTarget(project), clean, false)
 	}
@@ -1132,17 +1134,17 @@ func releaseSandbox(ctx context.Context, db *store.DB, project store.Project, ta
 		if errors.Is(err, errSandboxDefaultRefUnavailable) {
 			// Keep the Task's Sandbox held and retryable until a safe default ref
 			// can be fetched; never quarantine it as broken during local recovery.
-			return killed, err
+			return err
 		}
 		if breakErr := breakSandbox(ctx, db, project, task, sandbox, "Sandbox could not be reset during release", err); breakErr != nil {
-			return killed, errors.Join(err, breakErr)
+			return errors.Join(err, breakErr)
 		}
 		if approvedDiscard {
-			return killed, nil // Broken Sandbox stays quarantined; approved discard may finish.
+			return nil // Broken Sandbox stays quarantined; approved discard may finish.
 		}
-		return killed, err
+		return err
 	}
-	return killed, withSandboxStateLock(ctx, db, func() error {
+	return withSandboxStateLock(ctx, db, func() error {
 		if err := db.BeginSandboxRelease(ctx, sandbox.ID, task.ID); err != nil {
 			return err
 		}
@@ -1179,7 +1181,7 @@ func requireNoSandboxProcesses(path string, approvedDiscard bool) error {
 		}
 		pids = next
 	}
-	processes := taskOwnedProcessDetails(pids)
+	processes := processDetails(pids)
 	description := describeTaskProcesses(processes)
 	if approvedDiscard {
 		remedies := []string{"No process was stopped or signalled. Inspect the listed processes, then retry discard"}
@@ -1416,37 +1418,24 @@ type ownedProcessRoot struct {
 	path               string
 	includeOpenFiles   bool
 	includeMappedFiles bool
-	excluded           map[int]bool
-	excludedExact      map[int]bool
-}
-
-type ownedProcess struct {
-	pid    int
-	handle *sandboxProcessHandle
 }
 
 func verifyNoTaskOwnedProcesses(ctx context.Context, db *store.DB, home string, project store.Project, task store.Task) error {
-	if processes := taskContainmentProcessDetails(task); len(processes) > 0 {
-		return axi.Failure("discard_processes_present", "refusing approved discard while processes remain in Task-owned paths", true, fmt.Sprint(processes), "No process was stopped or signalled. Inspect the Sandbox and scratch processes, then retry discard")
-	}
 	roots, err := taskOwnedProcessRoots(ctx, db, home, project, task)
 	if err != nil {
 		return err
 	}
 	pids, err := processIDsInRoots(roots)
-	if err != nil {
+	if err != nil || len(pids) == 0 {
 		return err
 	}
-	if len(pids) > 0 {
-		processes := taskOwnedProcessDetails(pids)
-		description := describeTaskProcesses(processes)
-		help := []string{description, "No process was stopped or signalled. Inspect ownership before stopping any process, then retry discard"}
-		for _, process := range processes {
-			help = append(help, fmt.Sprintf("If PID %d is confirmed safe to stop, run `kill -TERM -- %d`", process.PID, process.PID))
-		}
-		return axi.Failure("discard_processes_present", "refusing approved discard while processes remain in Task-owned paths: "+description, true, help...)
+	processes := processDetails(pids)
+	description := describeTaskProcesses(processes)
+	help := []string{description, "No process was stopped or signalled. Inspect ownership before stopping any process, then retry discard"}
+	for _, process := range processes {
+		help = append(help, fmt.Sprintf("If PID %d is confirmed safe to stop, run `kill -TERM -- %d`", process.PID, process.PID))
 	}
-	return nil
+	return axi.Failure("discard_processes_present", "refusing approved discard while processes remain in Task-owned paths: "+description, true, help...)
 }
 
 func taskOwnedProcessRoots(ctx context.Context, db *store.DB, home string, project store.Project, task store.Task) ([]ownedProcessRoot, error) {
@@ -1494,135 +1483,53 @@ func stopOwnedProcesses(roots []ownedProcessRoot) ([]string, error) {
 	if len(roots) == 0 {
 		return nil, nil
 	}
-	processes, err := ownedProcessesInRoots(roots)
+	handles, err := ownedProcessesInRoots(roots)
 	if err != nil {
 		return nil, err
 	}
-	authorization := newSandboxProcessAuthorization()
-	for _, process := range processes {
-		authorization.handles[process.pid] = process.handle
-		if groupID, err := sandboxProcessGroupID(process.pid); err == nil {
-			authorization.retainProcessGroup(groupID, process.handle)
-		}
-	}
-	return stopOwnedProcessSet(roots, processes, authorization, true)
-}
-
-func stopAuthorizedOwnedProcesses(roots []ownedProcessRoot, authorization *sandboxProcessAuthorization) ([]string, error) {
-	if len(roots) == 0 {
-		return nil, nil
-	}
-	if authorization == nil {
-		return stopOwnedProcesses(roots)
-	}
-	processes := make([]ownedProcess, 0, len(authorization.handles))
-	for pid, handle := range authorization.handles {
-		references, _ := processRootReferences(pid, roots)
-		if !references {
-			continue
-		}
-		alive, err := verifySandboxProcessHandleIfAlive(pid, handle)
-		if err != nil {
-			return nil, err
-		}
-		if alive {
-			processes = append(processes, ownedProcess{pid: pid, handle: handle})
-		}
-	}
-	return stopOwnedProcessSet(roots, processes, authorization, false)
-}
-
-func stopOwnedProcessSet(roots []ownedProcessRoot, processes []ownedProcess, authorization *sandboxProcessAuthorization, closeHandles bool) ([]string, error) {
-	retained := append([]ownedProcess(nil), processes...)
-	if closeHandles {
-		defer func() {
-			for _, process := range retained {
-				_ = process.handle.Close()
-			}
-		}()
-	}
-	transients := make(map[int]*sandboxProcessHandle)
 	defer func() {
-		for _, handle := range transients {
+		for _, handle := range handles {
 			_ = handle.Close()
 		}
 	}()
-	if len(retained) == 0 {
-		if err := verifyOwnedProcessSet(roots, retained, transients, authorization, true); err != nil {
-			return nil, err
-		}
-		return nil, nil
+	labels := make([]string, 0, len(handles))
+	for _, handle := range handles {
+		labels = append(labels, strconv.Itoa(handle.PID()))
 	}
-	if err := verifyOwnedProcessSet(roots, retained, transients, authorization, true); err != nil {
-		return nil, err
-	}
-	labels := make([]string, 0, len(processes))
-	for _, process := range processes {
-		labels = append(labels, strconv.Itoa(process.pid))
-		if err := signalOwnedProcess(process, roots, syscall.SIGTERM); err != nil {
-			return labels, err
-		}
-	}
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if err := verifyOwnedProcessSet(roots, retained, transients, authorization, true); err != nil {
-			return labels, err
-		}
-		remaining := make([]ownedProcess, 0, len(processes))
-		for _, process := range processes {
-			alive, err := ownedProcessStillInRoots(process, roots)
-			if err != nil {
+	for _, stop := range []struct {
+		signal syscall.Signal
+		grace  time.Duration
+	}{{syscall.SIGTERM, 5 * time.Second}, {syscall.SIGKILL, time.Second}} {
+		for _, handle := range handles {
+			if err := handle.Signal(stop.signal); err != nil {
 				return labels, err
 			}
-			if alive {
-				remaining = append(remaining, process)
+		}
+		for deadline := time.Now().Add(stop.grace); ; time.Sleep(25 * time.Millisecond) {
+			live := handles[:0]
+			for _, handle := range handles {
+				if alive, err := handle.Alive(); err != nil {
+					return labels, err
+				} else if alive {
+					live = append(live, handle)
+				} else {
+					_ = handle.Close()
+				}
+			}
+			handles = live
+			if len(handles) == 0 || time.Now().After(deadline) {
+				break
 			}
 		}
-		processes = remaining
-		if len(processes) == 0 {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
 	}
-	if err := verifyOwnedProcessSet(roots, retained, transients, authorization, true); err != nil {
+	pids, err := processIDsInRoots(roots)
+	if err != nil {
 		return labels, err
 	}
-	for _, process := range processes {
-		if err := signalOwnedProcess(process, roots, syscall.SIGKILL); err != nil {
-			return labels, err
-		}
+	if len(pids) > 0 {
+		return labels, fmt.Errorf("processes still reference Task paths: %s", describeTaskProcesses(processDetails(pids)))
 	}
-	deadline = time.Now().Add(time.Second)
-	for time.Now().Before(deadline) {
-		if err := verifyOwnedProcessSet(roots, retained, transients, authorization, true); err != nil {
-			return labels, err
-		}
-		var survivors []string
-		for _, process := range processes {
-			alive, err := ownedProcessStillInRoots(process, roots)
-			if err != nil {
-				return labels, err
-			}
-			if alive {
-				survivors = append(survivors, strconv.Itoa(process.pid))
-			}
-		}
-		if len(survivors) == 0 {
-			return labels, nil
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	var survivors []string
-	for _, process := range processes {
-		alive, err := ownedProcessStillInRoots(process, roots)
-		if err != nil {
-			return labels, err
-		}
-		if alive {
-			survivors = append(survivors, strconv.Itoa(process.pid))
-		}
-	}
-	return labels, fmt.Errorf("task-owned processes survived teardown: %s", strings.Join(survivors, ", "))
+	return labels, nil
 }
 
 // processIDsInRoots detects candidates for fail-closed discard checks. It does
@@ -1650,161 +1557,36 @@ func processIDsInRoots(roots []ownedProcessRoot) ([]int, error) {
 	return pids, nil
 }
 
-func ownedProcessesInRoots(roots []ownedProcessRoot) ([]ownedProcess, error) {
-	if message := processIdentityCapabilityError(); message != "" {
-		return nil, fmt.Errorf("%s; refusing to signal Task-owned processes", message)
-	}
-	entries, err := os.ReadDir("/proc")
+func ownedProcessesInRoots(roots []ownedProcessRoot) ([]*sandboxProcessHandle, error) {
+	pids, err := processIDsInRoots(roots)
 	if err != nil {
 		return nil, err
 	}
-	processes := []ownedProcess{}
-	fail := func(err error) ([]ownedProcess, error) {
-		for _, process := range processes {
-			_ = process.handle.Close()
+	handles := []*sandboxProcessHandle{}
+	fail := func(err error) ([]*sandboxProcessHandle, error) {
+		for _, handle := range handles {
+			_ = handle.Close()
 		}
 		return nil, err
 	}
-	for _, entry := range entries {
-		pid, err := strconv.Atoi(entry.Name())
-		if err != nil || pid <= 1 {
-			continue
-		}
-		references, fileReference := processRootReferences(pid, roots)
-		if !references {
-			continue
-		}
-		if !fileReference {
+	for _, pid := range pids {
+		if _, fileReference := processRootReferences(pid, roots); !fileReference {
 			return fail(fmt.Errorf("process %d is identified only by CWD; refusing to authorize a signal", pid))
 		}
 		handle, err := openSandboxProcessHandle(pid)
-		if errors.Is(err, os.ErrNotExist) {
+		if processGone(err) {
 			continue
 		}
 		if err != nil {
 			return fail(fmt.Errorf("retain Task-owned process %d: %w", pid, err))
 		}
-		alive, err := handle.Alive()
-		if err != nil {
-			_ = handle.Close()
-			return fail(fmt.Errorf("check Task-owned process %d: %w", pid, err))
-		}
-		if !alive {
-			_ = handle.Close()
-			continue
-		}
-		references, fileReference = processRootReferences(pid, roots)
-		if !references {
-			_ = handle.Close()
-			continue
-		}
-		if !fileReference {
+		if _, fileReference := processRootReferences(pid, roots); !fileReference {
 			_ = handle.Close()
 			return fail(fmt.Errorf("process %d lost its file reference during ownership proof; refusing to authorize a signal", pid))
 		}
-		processes = append(processes, ownedProcess{pid: pid, handle: handle})
+		handles = append(handles, handle)
 	}
-	return processes, nil
-}
-
-func verifyOwnedProcessSet(roots []ownedProcessRoot, retained []ownedProcess, transients map[int]*sandboxProcessHandle, authorization *sandboxProcessAuthorization, waitForTransients bool) error {
-	byPID := make(map[int]ownedProcess, len(retained))
-	for _, process := range retained {
-		byPID[process.pid] = process
-	}
-	entries, err := os.ReadDir("/proc")
-	if err != nil {
-		return err
-	}
-	for _, entry := range entries {
-		pid, err := strconv.Atoi(entry.Name())
-		if err != nil || pid <= 1 {
-			continue
-		}
-		references, _ := processRootReferences(pid, roots)
-		if !references {
-			continue
-		}
-		process, retained := byPID[pid]
-		if !retained {
-			handle := transients[pid]
-			if handle == nil {
-				for _, root := range roots {
-					var found bool
-					handle, found, err = trackShortLivedSandboxProcess(pid, root.path, authorization)
-					if err != nil {
-						return fmt.Errorf("verify short-lived process %d during teardown: %w", pid, err)
-					}
-					if found {
-						transients[pid] = handle
-						break
-					}
-				}
-			}
-			if handle != nil {
-				alive, err := verifySandboxProcessHandleIfAlive(pid, handle)
-				if err != nil {
-					return err
-				}
-				if alive && waitForTransients {
-					for _, root := range roots {
-						if processInSandbox(pid, root.path) {
-							if err := waitForSandboxProcessExit(pid, root.path, handle); err != nil {
-								return err
-							}
-							break
-						}
-					}
-				}
-				continue
-			}
-			if _, _, err := store.ProcessIdentityForPID(pid); errors.Is(err, os.ErrNotExist) {
-				continue
-			} else if err != nil {
-				return fmt.Errorf("verify unretained process %d during teardown: %w", pid, err)
-			}
-			return fmt.Errorf("unverified process %d %s; preserving Task data", pid, authorization.unverifiedProcessState(pid))
-		}
-		alive, err := process.handle.Alive()
-		if err != nil {
-			return fmt.Errorf("verify retained process %d during teardown: %w", pid, err)
-		}
-		if !alive {
-			if _, _, err := store.ProcessIdentityForPID(pid); err == nil {
-				return fmt.Errorf("PID %d was reused during teardown; preserving Task data", pid)
-			} else if !errors.Is(err, os.ErrNotExist) {
-				return fmt.Errorf("verify process %d after exit: %w", pid, err)
-			}
-		}
-	}
-	return nil
-}
-
-func ownedProcessStillInRoots(process ownedProcess, roots []ownedProcessRoot) (bool, error) {
-	alive, err := process.handle.Alive()
-	if err != nil {
-		return false, fmt.Errorf("check Task-owned process %d: %w", process.pid, err)
-	}
-	if !alive {
-		return false, nil
-	}
-	if _, _, err := store.ProcessIdentityForPID(process.pid); errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	} else if err != nil {
-		return false, fmt.Errorf("verify identity for Task-owned process %d: %w", process.pid, err)
-	}
-	return processReferencesRoots(process.pid, roots), nil
-}
-
-func signalOwnedProcess(process ownedProcess, roots []ownedProcessRoot, signal syscall.Signal) error {
-	stillOwned, err := ownedProcessStillInRoots(process, roots)
-	if err != nil || !stillOwned {
-		return err
-	}
-	if err := process.handle.Signal(signal); err != nil {
-		return fmt.Errorf("signal Task-owned process instance %d: %w", process.pid, err)
-	}
-	return nil
+	return handles, nil
 }
 
 func processReferencesRoots(pid int, roots []ownedProcessRoot) bool {
@@ -1814,19 +1596,8 @@ func processReferencesRoots(pid int, roots []ownedProcessRoot) bool {
 
 func processRootReferences(pid int, roots []ownedProcessRoot) (references, fileReference bool) {
 	processDir := filepath.Join(procRoot, strconv.Itoa(pid))
-	excludedRoots := make([]bool, len(roots))
-	for i, root := range roots {
-		excluded, err := ownedProcessRootExcludesPID(pid, root)
-		if err != nil {
-			return true, false
-		}
-		excludedRoots[i] = excluded
-	}
 	if cwd, err := os.Readlink(filepath.Join(processDir, "cwd")); err == nil {
-		for i, root := range roots {
-			if excludedRoots[i] {
-				continue
-			}
+		for _, root := range roots {
 			if processPathInsideRoot(cwd, root.path) {
 				references = true
 				break
@@ -1840,8 +1611,8 @@ func processRootReferences(pid int, roots []ownedProcessRoot) (references, fileR
 			if err != nil {
 				continue
 			}
-			for i, root := range roots {
-				if !root.includeOpenFiles || excludedRoots[i] {
+			for _, root := range roots {
+				if !root.includeOpenFiles {
 					continue
 				}
 				if processPathInsideRoot(path, root.path) {
@@ -1861,8 +1632,8 @@ func processRootReferences(pid int, roots []ownedProcessRoot) (references, fileR
 			if mappedPath == "" {
 				continue
 			}
-			for i, root := range roots {
-				if !root.includeMappedFiles || excludedRoots[i] {
+			for _, root := range roots {
+				if !root.includeMappedFiles {
 					continue
 				}
 				if processPathInsideRoot(mappedPath, root.path) {
@@ -1876,16 +1647,6 @@ func processRootReferences(pid int, roots []ownedProcessRoot) (references, fileR
 		}
 	}
 	return references, fileReference
-}
-
-func ownedProcessRootExcludesPID(pid int, root ownedProcessRoot) (bool, error) {
-	if root.excludedExact[pid] {
-		return true, nil
-	}
-	if len(root.excluded) == 0 {
-		return false, nil
-	}
-	return taskProcessHasExcludedAncestor(pid, root.excluded)
 }
 
 func procMapPath(line string) string {
@@ -1932,23 +1693,6 @@ func sandboxProcessIDs(path string) ([]int, error) {
 		}
 	}
 	return pids, nil
-}
-
-func processGroupInSandbox(groupID int, root string) (bool, error) {
-	if groupID <= 1 {
-		return false, nil
-	}
-	pids, err := sandboxProcessIDs(root)
-	if err != nil {
-		return false, err
-	}
-	for _, pid := range pids {
-		processGroup, err := sandboxProcessGroupID(pid)
-		if err == nil && processGroup == groupID {
-			return true, nil
-		}
-	}
-	return false, nil
 }
 
 func processInSandbox(pid int, root string) bool {

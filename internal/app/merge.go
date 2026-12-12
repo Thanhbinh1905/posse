@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
+	"time"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/config"
@@ -428,7 +428,7 @@ func (s *Service) merge(ctx *axi.Context, args []string) (returnErr error) {
 		if completedElsewhere {
 			return ctx.Print(axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: "merged"}, {Key: "merged_head", Value: task.GatedSHA}, {Key: "teardown", Value: "torn-down"}, {Key: "help", Value: []any{"The Task Report remains in its Project record"}}})
 		}
-		return ctx.Print(withTeardownDetails(axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: "merged"}, {Key: "merged_head", Value: task.GatedSHA}, {Key: "teardown", Value: "torn-down"}, {Key: "closed_panes", Value: result.Panes.Closed}, {Key: "foreign_panes", Value: result.Panes.Foreign}, {Key: "branch_removed", Value: result.BranchRemoved}, {Key: "remote_branch_removed", Value: result.RemoteBranchRemoved}, {Key: "stopped_processes", Value: result.StoppedProcesses}, {Key: "help", Value: []any{"The Task Report remains in its Project record"}}}, result))
+		return ctx.Print(withTeardownDetails(axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: "merged"}, {Key: "merged_head", Value: task.GatedSHA}, {Key: "teardown", Value: "torn-down"}, {Key: "closed_panes", Value: result.Panes.Closed}, {Key: "foreign_panes", Value: result.Panes.Foreign}, {Key: "branch_removed", Value: result.BranchRemoved}, {Key: "remote_branch_removed", Value: result.RemoteBranchRemoved}, {Key: "help", Value: []any{"The Task Report remains in its Project record"}}}, result))
 	}
 	if err := s.regenerateProjects(ctx.Context, db); err != nil {
 		return err
@@ -687,7 +687,7 @@ func (s *Service) teardown(ctx *axi.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		return ctx.Print(withTeardownDetails(axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: "torn-down"}, {Key: "closed_panes", Value: result.Panes.Closed}, {Key: "foreign_panes", Value: result.Panes.Foreign}, {Key: "branch_removed", Value: result.BranchRemoved}, {Key: "remote_branch_removed", Value: result.RemoteBranchRemoved}, {Key: "stopped_processes", Value: result.StoppedProcesses}, {Key: "help", Value: []any{"Run `posse pool` to inspect released Sandboxes"}}}, result))
+		return ctx.Print(withTeardownDetails(axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: "torn-down"}, {Key: "closed_panes", Value: result.Panes.Closed}, {Key: "foreign_panes", Value: result.Panes.Foreign}, {Key: "branch_removed", Value: result.BranchRemoved}, {Key: "remote_branch_removed", Value: result.RemoteBranchRemoved}, {Key: "help", Value: []any{"Run `posse pool` to inspect released Sandboxes"}}}, result))
 	}
 	reviewEnded := task.Type == "review" && (task.State == store.StateFailed || task.State == store.StateLost)
 	if !inPlace && !reviewEnded && store.IsApprovedDiscardSourceState(task.State) && task.State != store.StateReported && task.State != store.StateMerged {
@@ -721,7 +721,7 @@ func (s *Service) teardown(ctx *axi.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	return ctx.Print(withTeardownDetails(axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: "torn-down"}, {Key: "closed_panes", Value: result.Panes.Closed}, {Key: "foreign_panes", Value: result.Panes.Foreign}, {Key: "branch_removed", Value: result.BranchRemoved}, {Key: "remote_branch_removed", Value: result.RemoteBranchRemoved}, {Key: "stopped_processes", Value: result.StoppedProcesses}, {Key: "help", Value: []any{"Run `posse pool` to inspect released resources"}}}, result))
+	return ctx.Print(withTeardownDetails(axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: "torn-down"}, {Key: "closed_panes", Value: result.Panes.Closed}, {Key: "foreign_panes", Value: result.Panes.Foreign}, {Key: "branch_removed", Value: result.BranchRemoved}, {Key: "remote_branch_removed", Value: result.RemoteBranchRemoved}, {Key: "help", Value: []any{"Run `posse pool` to inspect released resources"}}}, result))
 }
 
 type teardownOptions struct {
@@ -860,11 +860,6 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 	if err != nil {
 		return result, err
 	}
-	if discardable && sandboxHeld && s.Herdr != nil {
-		if err := s.verifyDiscardSandboxPaneOwnership(ctx, db, project, task); err != nil {
-			return result, s.teardownDiscardIncomplete(ctx, db, project, task, "Sandbox process ownership", err)
-		}
-	}
 	var discardPRs []discardPullRequest
 	if discardable {
 		discardPRs, err = s.discardPullRequests(ctx, db, project, task)
@@ -882,47 +877,27 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 	if err := stopTaskGreenhouseReviewOwners(ctx, db, home, project, task); err != nil {
 		return result, s.teardownIncomplete(ctx, db, project, task, "Greenhouse review owner shutdown", err)
 	}
-	var processAuthorization *sandboxProcessAuthorization
-	if !discardable && s.Herdr != nil && sandboxHeld {
-		processAuthorization = newSandboxProcessAuthorization()
-		if err := s.verifySandboxForegroundOwnershipWithAuthorization(ctx, db, project, task, processAuthorization); err != nil {
-			processAuthorization.Close()
-			return result, s.teardownIncomplete(ctx, db, project, task, "Sandbox process ownership", err)
-		}
-	}
-	defer func() {
-		if processAuthorization != nil {
-			processAuthorization.Close()
-		}
-	}()
 	panePlan, err := s.planTaskPaneTeardown(ctx, project, task, db)
 	if err != nil {
 		return result, s.teardownIncomplete(ctx, db, project, task, "pane inspection", err)
 	}
-	var stopped []string
-	var inPlaceShellPID, inPlaceForegroundPID int
-	var inPlaceAuthorization *sandboxProcessAuthorization
-	var workerPlan *discardWorkerPlan
-	if discardable {
-		workerPlan, err = s.retainDiscardWorker(ctx, db, project, task, intent, panePlan)
+	stopTask := func() error {
+		result.PaneCloseProofs, err = s.closeCompletedWorkerPanes(ctx, db, project, task)
 		if err != nil {
-			return result, err
+			return err
 		}
-		result.PaneCloseProofs = append(result.PaneCloseProofs, workerPlan.PaneCloseProofs...)
-		defer workerPlan.Close()
+		return s.stopTaskProcesses(ctx, home, project, task)
+	}
+	if discardable {
 		if !option.keepPullRequests {
 			if err := s.closeAndVerifyDiscardPullRequests(ctx, db, discardPRs, cfg); err != nil {
 				return result, s.teardownDiscardIncomplete(ctx, db, project, task, "recorded pull request closure", err)
 			}
 		}
-		// The User quote and exact instance bindings are already durable in
-		// the intent. Stop before recording the branch tip: interruption can
-		// finish a commit, which must be captured and discarded at its final SHA.
-		if err := s.runIntentStep(ctx, db, intent, "worker.stop", func() error {
-			var stopErr error
-			stopped, stopErr = s.stopDiscardWorker(ctx, project, task, workerPlan)
-			return stopErr
-		}); err != nil {
+		// The User quote is already durable in the intent. Stop before recording
+		// the branch tip: interruption can finish a commit, which must be
+		// captured and discarded at its final SHA.
+		if err := s.runIntentStep(ctx, db, intent, "worker.stop", stopTask); err != nil {
 			return result, s.teardownDiscardIncomplete(ctx, db, project, task, "Worker stop", err)
 		}
 		// A shutdown handler can emit a final Signal. Accept its new unmerged
@@ -936,13 +911,6 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 			return result, discardIdentityRefused("Task changed launch, PR identity or custody during Worker shutdown")
 		}
 		task = stoppedTask
-		if err := s.runIntentStep(ctx, db, intent, "task.helpers.stop", func() error {
-			processes, err := stopDiscardTaskHelpers(ctx, db, home, project, task)
-			stopped = append(stopped, processes...)
-			return err
-		}); err != nil {
-			return result, s.teardownDiscardIncomplete(ctx, db, project, task, "Task process shutdown", err)
-		}
 		branchSHA := ""
 		if project.IsWorkspace() {
 			var tipsErr error
@@ -971,75 +939,20 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 		}
 	}
 	if !discardable {
-		processStopErr := s.runIntentStep(ctx, db, intent, "process.stop", func() error {
-			result.PaneCloseProofs, err = s.closeCompletedWorkerPanes(ctx, db, project, task)
-			if err != nil {
-				return err
-			}
-			if inPlace {
-				paneInfo, authorization, err := s.retainInPlaceTaskProcesses(ctx, db, project, task)
-				if err != nil {
-					return err
-				}
-				inPlaceShellPID = paneInfo.ShellPID
-				inPlaceForegroundPID = paneInfo.ForegroundProcessGroup
-				inPlaceAuthorization = authorization
-				if task.AgentName != "" && processIdentityCapabilityError() != "" {
-					snapshot, err := s.snapshot(ctx)
-					if err != nil {
-						return err
-					}
-					pane, found := findTaskPane(snapshot.Panes, task)
-					if found && pane.Agent != "" {
-						if err := s.stopPaneAgent(ctx, pane.PaneID, pane.Agent); err != nil {
-							return err
-						}
-					}
-				}
-			}
-			signalGuard := taskProcessSignalGuard(nil)
-			if inPlace {
-				signalGuard = func(pid int, _ syscall.Signal) error {
-					return s.verifyInPlaceProcessSignalOwnership(ctx, project, task, pid, inPlaceShellPID, inPlaceForegroundPID, inPlaceAuthorization)
-				}
-			} else if processAuthorization != nil {
-				signalGuard = processAuthorization.guardSignal
-			}
-			preservedProcesses, containmentErr := stopTaskProcessContainmentWithGuard(ctx, task, signalGuard, inPlaceShellPID)
-			if containmentErr != nil {
-				return containmentErr
-			}
-			excluded := taskProcessDetailsPIDSet(preservedProcesses)
-			if sandboxHeld {
-				sandboxStopped, stopErr := stopSandboxProcessesAuthorized(task.WorktreePath, processAuthorization, excluded)
-				if stopErr != nil {
-					return stopErr
-				}
-				stopped = append(stopped, sandboxStopped...)
-			}
-			scratchStopped, stopErr := stopTaskScratchProcessesAuthorized(home, project, task, processAuthorization, excluded)
-			if stopErr != nil {
-				return stopErr
-			}
-			stopped = append(stopped, scratchStopped...)
-			return nil
-		})
-		if inPlaceAuthorization != nil {
-			defer inPlaceAuthorization.Close()
-		}
-		if processStopErr != nil {
-			return result, s.teardownIncomplete(ctx, db, project, task, "Task process shutdown", processStopErr)
+		if err := s.runIntentStep(ctx, db, intent, "process.stop", stopTask); err != nil {
+			return result, s.teardownIncomplete(ctx, db, project, task, "Task process shutdown", err)
 		}
 	}
 	var paneResult teardownPanes
 	err = s.runIntentStep(ctx, db, intent, "panes.close", func() error {
-		if discardable {
-			if err := s.closeDiscardWorkerPanes(ctx, project, task, workerPlan); err != nil {
-				return err
+		var closeErr error
+		// Herdr removes a pane soon after the stopped scope took its shell.
+		for deadline := time.Now().Add(paneRemovalWait); ; time.Sleep(100 * time.Millisecond) {
+			paneResult, closeErr = s.verifyTaskPanesClosed(ctx, project, task, panePlan)
+			if closeErr == nil || time.Now().After(deadline) || ctx.Err() != nil {
+				break
 			}
 		}
-		var closeErr error
-		paneResult, closeErr = s.verifyTaskPanesClosed(ctx, project, task, panePlan)
 		if closeErr == nil {
 			s.relabelProjectTabs(ctx, db, project)
 		}
@@ -1050,32 +963,6 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 			return result, s.teardownDiscardIncomplete(ctx, db, project, task, "pane closure", err)
 		}
 		return result, s.teardownIncomplete(ctx, db, project, task, "pane closure", err)
-	}
-	if err := s.runIntentStep(ctx, db, intent, "sandbox.stop", func() error {
-		if discardable {
-			if processes := taskContainmentProcessDetails(task); len(processes) > 0 {
-				return axi.Failure("discard_processes_present", "refusing approved discard while processes remain in Task-owned paths", true, fmt.Sprint(processes), "No residual process was stopped or signalled. Inspect the Sandbox and scratch processes, then retry discard")
-			}
-			if err := verifyNoTaskOwnedProcesses(ctx, db, home, project, task); err != nil {
-				return err
-			}
-			return retireEmptyTaskCgroup(task)
-		}
-		_, excluded, err := taskSharedProcessExclusions(task)
-		if err != nil {
-			return err
-		}
-		if !sandboxHeld {
-			return nil
-		}
-		newlyStopped, err := stopSandboxProcessesAuthorized(task.WorktreePath, processAuthorization, excluded)
-		if err != nil {
-			return err
-		}
-		stopped = append(stopped, newlyStopped...)
-		return nil
-	}); err != nil {
-		return result, s.teardownIncomplete(ctx, db, project, task, "Task process shutdown", err)
 	}
 	if sandboxHeld && task.State == store.StateMerged && !discardable && (deliveredByPullRequest(task.MergeMode) || project.IsWorkspace()) {
 		if err := s.runIntentStep(ctx, db, intent, "orphan.snapshot", func() error {
@@ -1195,33 +1082,10 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 	}
 	if err := s.runIntentStep(ctx, db, intent, "scratch.remove", func() error {
 		return withSandboxStateLock(ctx, db, func() error {
-			if discardable {
-				if err := verifyNoTaskOwnedProcesses(ctx, db, home, project, task); err != nil {
-					return err
-				}
-			} else {
-				_, excluded, err := taskSharedProcessExclusions(task)
-				if err != nil {
-					return err
-				}
-				newlyStopped, err := stopTaskScratchProcessesAuthorized(home, project, task, processAuthorization, excluded)
-				if err != nil {
-					return err
-				}
-				stopped = append(stopped, newlyStopped...)
-				scratchProcesses, err := taskScratchProcessDetails(home, project, task)
-				if err != nil {
-					return err
-				}
-				for _, process := range scratchProcesses {
-					preserved, err := taskProcessHasExcludedAncestor(process.PID, excluded)
-					if err != nil {
-						return fmt.Errorf("verify preserved daemon process %d before removing Task scratch: %w", process.PID, err)
-					}
-					if preserved {
-						return fmt.Errorf("cannot remove Task scratch while preserved shared daemon process %d (%s) still references it", process.PID, process.Command)
-					}
-				}
+			if processes, err := taskScratchProcessDetails(home, project, task); err != nil {
+				return err
+			} else if len(processes) > 0 {
+				return axi.Failure("scratch_processes_present", "processes outside the Task scope still reference Task scratch: "+describeTaskProcesses(processes), true, "Stop or wait for the listed processes to exit, then retry Teardown")
 			}
 			scratch, err := validatedTaskScratchRoot(home, project, task)
 			if err != nil {
@@ -1269,49 +1133,14 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 	}); err != nil {
 		return result, s.teardownIncomplete(ctx, db, project, task, "Task scratch removal", err)
 	}
-	var killed []string
 	err = s.runIntentStep(ctx, db, intent, "sandbox.release", func() error {
 		latestPanes, paneErr := s.verifyTaskPanesClosed(ctx, project, task, panePlan)
 		if paneErr != nil {
 			return paneErr
 		}
 		paneResult = latestPanes
-		if discardable && sandboxHeld {
+		if sandboxHeld {
 			if err := stopTaskHarnessDaemons(task.WorktreePath); err != nil {
-				return err
-			}
-			if err := verifyNoTaskOwnedProcesses(ctx, db, home, project, task); err != nil {
-				return err
-			}
-		}
-		if !discardable {
-			var signalGuard taskProcessSignalGuard
-			shellPID := 0
-			if inPlace && inPlaceAuthorization == nil && processIdentityCapabilityError() == "" {
-				paneInfo, authorization, proofErr := s.retainInPlaceTaskProcesses(ctx, db, project, task)
-				if proofErr != nil {
-					return proofErr
-				}
-				inPlaceShellPID = paneInfo.ShellPID
-				inPlaceForegroundPID = paneInfo.ForegroundProcessGroup
-				inPlaceAuthorization = authorization
-				if authorization != nil {
-					defer authorization.Close()
-				}
-			}
-			if inPlace {
-				shellPID = inPlaceShellPID
-				signalGuard = func(pid int, _ syscall.Signal) error {
-					return s.verifyInPlaceProcessSignalOwnership(ctx, project, task, pid, inPlaceShellPID, inPlaceForegroundPID, inPlaceAuthorization)
-				}
-			} else if processAuthorization != nil {
-				signalGuard = processAuthorization.guardSignal
-			}
-			preservedProcesses, err := stopTaskProcessContainmentWithGuard(ctx, task, signalGuard, shellPID)
-			if err != nil {
-				return err
-			}
-			if err := retireEmptyTaskCgroupWithPreserved(task, taskProcessDetailsPIDSet(preservedProcesses)); err != nil {
 				return err
 			}
 		}
@@ -1330,16 +1159,12 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 				}
 			}
 		}
-		var releaseErr error
-		killed, releaseErr = s.releaseSandboxWithAuthorization(ctx, db, project, task, cfg.Pool.Clean, discardable, processAuthorization)
-		return releaseErr
+		return releaseHeldSandbox(ctx, db, project, task, cfg.Pool.Clean, discardable, s.removeSandbox, false)
 	})
 	if err != nil {
 		return result, s.teardownIncomplete(ctx, db, project, task, "Sandbox release", err)
 	}
 	result.Panes = paneResult
-	result.StoppedProcesses = append(stopped, killed...)
-	result.EscapedProcesses = taskOwnedProcessDetails(processAuthorization.escapedProcessPIDs())
 	if project.IsWorkspace() {
 		err = s.runIntentStep(ctx, db, intent, "branch.remove", func() error {
 			if keepBranch {
@@ -1543,9 +1368,6 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 		return result, err
 	}
 	intentFinished = true
-	if err := recordTeardownEscapedProcesses(ctx, db, project, task, result.EscapedProcesses); err != nil {
-		return result, err
-	}
 	if detail, err := s.trimWorkerGoBuildCache(ctx, home); err != nil {
 		result.CacheMaintenance = "warning: " + err.Error()
 	} else {
@@ -1560,9 +1382,6 @@ func withTeardownDetails(fields axi.Object, result teardownResult) axi.Object {
 	}
 	if len(result.Dependants) > 0 {
 		fields = append(fields, axi.Field{Key: "dependants", Value: result.Dependants})
-	}
-	if len(result.EscapedProcesses) > 0 {
-		fields = append(fields, axi.Field{Key: "escaped_processes", Value: describeTaskProcesses(result.EscapedProcesses)})
 	}
 	if result.CacheMaintenance != "" {
 		fields = append(fields, axi.Field{Key: "worker_go_cache", Value: result.CacheMaintenance})

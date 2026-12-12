@@ -1,0 +1,220 @@
+package app
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/thanhbinh1905/posse/internal/store"
+)
+
+// Herdr types the harness command into the Worker pane's shell and
+// systemd-run cannot adopt a running process, so the shell joins the Task
+// scope over D-Bus before the harness starts.
+
+const (
+	taskScopeStopTimeout = 2 * time.Second
+	taskPaneStopGrace    = 3 * time.Second
+)
+
+const taskScopeDegradedNotice = "No systemd --user manager: Teardown stops a Worker only through its pane's process groups. A process the Worker detaches with setsid can outlive its Task, or hold Teardown while it uses the Sandbox."
+
+func taskScopePrefix(home string) string {
+	sum := sha256.Sum256([]byte(filepath.Clean(home)))
+	return "posse-" + hex.EncodeToString(sum[:6]) + "-"
+}
+
+func taskScopeUnit(home, project string, seq int) string {
+	return fmt.Sprintf("%s%s-t%d.scope", taskScopePrefix(home), project, seq)
+}
+
+func systemdUserManagerReachable(ctx context.Context) bool {
+	return exec.CommandContext(ctx, "systemctl", "--user", "show-environment").Run() == nil
+}
+
+func ensureTaskMarker(ctx context.Context, db *store.DB, task store.Task) (store.Task, error) {
+	if task.ContainmentMarker != "" {
+		return task, nil
+	}
+	marker := make([]byte, 24)
+	if _, err := rand.Read(marker); err != nil {
+		return task, fmt.Errorf("generate Task process marker: %w", err)
+	}
+	task.ContainmentMarker = hex.EncodeToString(marker)
+	if err := db.UpdateTaskContainment(ctx, task.ID, "", "", task.ContainmentMarker); err != nil {
+		return task, fmt.Errorf("record Task process marker: %w", err)
+	}
+	return task, nil
+}
+
+// A relaunch in a new pane joins the scope that still holds the earlier
+// launch's processes.
+func (s *Service) enterTaskScope(ctx context.Context, home string, project store.Project, task store.Task, paneID string) error {
+	if s.taskContainmentSetup != nil {
+		return s.taskContainmentSetup(ctx, task, paneID)
+	}
+	if !systemdUserManagerReachable(ctx) {
+		return nil
+	}
+	pane, err := s.sandboxPaneProcessInfo(ctx, paneID)
+	if err != nil {
+		return fmt.Errorf("inspect the Worker pane before it enters its Task scope: %w", err)
+	}
+	unit := taskScopeUnit(home, project.Name, task.Seq)
+	pid := strconv.Itoa(pane.ShellPID)
+	if callSystemdManager(ctx, "AttachProcessesToUnit", "ssau", unit, "", "1", pid) != nil {
+		timeout := strconv.FormatInt(taskScopeStopTimeout.Microseconds(), 10)
+		if err := callSystemdManager(ctx, "StartTransientUnit", "ssa(sv)a(sa(sv))", unit, "fail", "5", "PIDs", "au", "1", pid, "Delegate", "b", "true", "CollectMode", "s", "inactive-or-failed", "SendSIGHUP", "b", "true", "TimeoutStopUSec", "t", timeout, "0"); err != nil {
+			return fmt.Errorf("start Task scope %s: %w", unit, err)
+		}
+	}
+	// systemd moves the shell when the start job runs, after the call returns.
+	for deadline := time.Now().Add(5 * time.Second); !processInUnit(pane.ShellPID, unit); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			return fmt.Errorf("worker pane shell %d did not enter Task scope %s", pane.ShellPID, unit)
+		}
+	}
+	return nil
+}
+
+func callSystemdManager(ctx context.Context, method string, args ...string) error {
+	args = append([]string{"--user", "call", "org.freedesktop.systemd1", "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager", method}, args...)
+	if output, err := exec.CommandContext(ctx, "busctl", args...).CombinedOutput(); err != nil {
+		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(output)))
+	}
+	return nil
+}
+
+func processInUnit(pid int, unit string) bool {
+	contents, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "cgroup"))
+	return err == nil && strings.Contains(strings.ReplaceAll(string(contents), "\n", "/"), "/"+unit+"/")
+}
+
+func processInAnyTaskScope(pid int, home string) bool {
+	contents, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "cgroup"))
+	return err == nil && strings.Contains(string(contents), "/"+taskScopePrefix(home))
+}
+
+func processInTask(pid int, home, project string, task store.Task) bool {
+	if processInUnit(pid, taskScopeUnit(home, project, task.Seq)) {
+		return true
+	}
+	if task.ContainmentMarker == "" {
+		return false
+	}
+	environ, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "environ"))
+	return err == nil && slices.Contains(strings.Split(string(environ), "\x00"), "POSSE_TASK_ID="+task.ContainmentMarker)
+}
+
+// The pane process groups are the only stop without a user manager, and the
+// one for a Task launched before scopes or a pane Herdr restored.
+func (s *Service) stopTaskProcesses(ctx context.Context, home string, project store.Project, task store.Task) error {
+	if systemdUserManagerReachable(ctx) {
+		if err := s.stopTaskScope(ctx, project, task, taskScopeUnit(home, project.Name, task.Seq)); err != nil {
+			return err
+		}
+	}
+	panes, err := s.taskPaneProcesses(ctx, project, task)
+	if err != nil {
+		return err
+	}
+	for _, info := range panes {
+		if err := stopPaneProcessGroups(info); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Interactive pane shells ignore SIGTERM. The stop's SIGHUP ends them once
+// every other process in the scope had agentStopGrace to handle SIGTERM.
+func (s *Service) stopTaskScope(ctx context.Context, project store.Project, task store.Task, unit string) error {
+	cgroup, err := exec.CommandContext(ctx, "systemctl", "--user", "show", "--property=ControlGroup", "--value", unit).Output()
+	if err == nil && strings.TrimSpace(string(cgroup)) != "" && exec.CommandContext(ctx, "systemctl", "--user", "kill", "--signal=SIGTERM", unit).Run() == nil {
+		panes, err := s.taskPaneProcesses(ctx, project, task)
+		if err != nil {
+			return err
+		}
+		shells := map[string]bool{}
+		for _, info := range panes {
+			shells[strconv.Itoa(info.ShellPID)] = true
+		}
+		procs := filepath.Join("/sys/fs/cgroup", strings.TrimSpace(string(cgroup)), "cgroup.procs")
+		for deadline := time.Now().Add(agentStopGrace); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+			contents, err := os.ReadFile(procs)
+			if err != nil || !slices.ContainsFunc(strings.Fields(string(contents)), func(pid string) bool { return !shells[pid] }) {
+				break
+			}
+		}
+	}
+	if output, err := exec.CommandContext(ctx, "systemctl", "--user", "stop", unit).CombinedOutput(); err != nil && !strings.Contains(string(output), "not loaded") {
+		return fmt.Errorf("stop Task scope %s: %w: %s", unit, err, strings.TrimSpace(string(output)))
+	}
+	return nil
+}
+
+func (s *Service) taskPaneProcesses(ctx context.Context, project store.Project, task store.Task) ([]paneProcessInfo, error) {
+	if s.Herdr == nil {
+		return nil, nil
+	}
+	snapshot, err := s.snapshot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	tabs := taskTabs(snapshot, project, task)
+	var panes []paneProcessInfo
+	for _, pane := range snapshot.Panes {
+		if !ownsTaskPane(snapshot, project, task, tabs, pane) {
+			continue
+		}
+		if info, err := s.sandboxPaneProcessInfo(ctx, pane.PaneID); err == nil {
+			panes = append(panes, info)
+		}
+	}
+	return panes, nil
+}
+
+func stopPaneProcessGroups(info paneProcessInfo) error {
+	groups := []int{info.ShellPID}
+	if info.ForegroundProcessGroup > 1 && info.ForegroundProcessGroup != info.ShellPID {
+		groups = append(groups, info.ForegroundProcessGroup)
+	}
+	for _, signal := range []syscall.Signal{syscall.SIGHUP, syscall.SIGKILL} {
+		for _, group := range groups {
+			if err := syscall.Kill(-group, signal); err != nil && !errors.Is(err, syscall.ESRCH) {
+				return fmt.Errorf("signal Task pane process group %d: %w", group, err)
+			}
+		}
+		for deadline := time.Now().Add(taskPaneStopGrace); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+			if syscall.Kill(info.ShellPID, 0) != nil {
+				return nil
+			}
+		}
+	}
+	return nil
+}
+
+func taskProcessDetails(home, project string, task store.Task) []taskProcessDetail {
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return nil
+	}
+	pids := []int{}
+	for _, entry := range entries {
+		if pid, err := strconv.Atoi(entry.Name()); err == nil && pid > 1 && processInTask(pid, home, project, task) {
+			pids = append(pids, pid)
+		}
+	}
+	return processDetails(pids)
+}

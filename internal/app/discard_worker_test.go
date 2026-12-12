@@ -7,24 +7,8 @@ import (
 
 	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/config"
-	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
-
-func TestRetainedDiscardWorkerRejectsRelaunch(t *testing.T) {
-	fake := herdr.NewFake()
-	service := testService(t.TempDir(), fake)
-	task := store.Task{Launches: 2, AgentName: "posse-shop-t1-2"}
-	intent := store.Intent{PayloadJSON: marshalJSON(discardIntentPayload{
-		Discard: true, UserQuote: "destroy t3 now",
-		Worker: &discardWorkerPlan{Launch: 1, AgentName: "posse-shop-t1-1"},
-	})}
-	_, err := service.retainDiscardWorker(context.Background(), nil, store.Project{}, task, intent, taskPaneTeardownPlan{})
-	var refusal *axi.Error
-	if !errors.As(err, &refusal) || refusal.Code != "discard_agent_identity_unavailable" || len(fake.Calls) != 0 {
-		t.Fatalf("retained discard retargeted a relaunch: err=%v calls=%#v", err, fake.Calls)
-	}
-}
 
 func TestApprovedDiscardRefusesWorkerChangedBeforeIntent(t *testing.T) {
 	f := newPRMergeFixture(t, "local", store.StateWorking)

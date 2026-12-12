@@ -717,7 +717,7 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 		_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, err.Error())
 		return err
 	}
-	task, err = ensureTaskContainmentIdentity(ctx.Context, db, task)
+	task, err = ensureTaskMarker(ctx.Context, db, task)
 	if err != nil {
 		_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, err.Error())
 		return err
@@ -729,9 +729,7 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 		return err
 	}
 	if err := s.runIntentStep(ctx.Context, db, intent, "containment.setup", func() error {
-		var setupErr error
-		task, setupErr = s.setupTaskContainment(ctx.Context, db, project, task, opened.PaneID, scratchPath)
-		return setupErr
+		return s.enterTaskScope(ctx.Context, home, project, task, opened.PaneID)
 	}); err != nil {
 		_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, err.Error())
 		return err
@@ -1289,8 +1287,8 @@ func (s *Service) failSpawn(ctx context.Context, db *store.DB, project store.Pro
 		if s.Herdr != nil && (task.HerdrWorkspaceID != "" || task.PaneID != "" || task.PaneLabel != "") {
 			if releasesSandbox {
 				// No Worker received a Brief, so the pane holds at most the shell
-				// Posse opened. Stop it under Teardown's ownership checks.
-				if stopErr := s.stopFailedStartProcesses(ctx, db, project, task); stopErr != nil {
+				// Posse opened.
+				if stopErr := s.stopTaskProcesses(ctx, home, project, task); stopErr != nil {
 					reason += "; Task process shutdown failed: " + stopErr.Error()
 				}
 			}
@@ -3443,7 +3441,7 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 	if err != nil {
 		return failure(err)
 	}
-	task, err = ensureTaskContainmentIdentity(ctx, db, task)
+	task, err = ensureTaskMarker(ctx, db, task)
 	if err != nil {
 		return failure(err)
 	}
@@ -3544,9 +3542,7 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 		return failure(err)
 	}
 	if err := track("containment.setup", func() error {
-		var setupErr error
-		task, setupErr = s.setupTaskContainment(ctx, db, project, task, pane.PaneID, scratchPath)
-		return setupErr
+		return s.enterTaskScope(ctx, home, project, task, pane.PaneID)
 	}); err != nil {
 		return failure(err)
 	}

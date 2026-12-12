@@ -151,7 +151,7 @@ func cleanableTaskState(state store.State) bool {
 }
 
 func (s *Service) cleanTornDownTask(ctx context.Context, db *store.DB, home string, project store.Project, task store.Task, sandbox store.Sandbox) error {
-	if _, err := stopTaskProcessContainment(ctx, task); err != nil {
+	if err := s.stopTaskProcesses(ctx, home, project, task); err != nil {
 		return err
 	}
 	if sandbox.ID != 0 && sandbox.TaskID == task.ID && (sandbox.State == "held" || sandbox.State == "releasing") {
@@ -162,7 +162,7 @@ func (s *Service) cleanTornDownTask(ctx context.Context, db *store.DB, home stri
 		if !safeManagedSandboxPath(home, project.Name, sandbox.Path) || filepath.Clean(task.WorktreePath) != filepath.Clean(sandbox.Path) {
 			return fmt.Errorf("refuse to clean Task %s Sandbox without a validated path", taskIDString(task.Seq))
 		}
-		if _, err := s.releaseSandboxWithAuthorization(ctx, db, project, task, cfg.Pool.Clean, false, nil); err != nil {
+		if err := releaseHeldSandbox(ctx, db, project, task, cfg.Pool.Clean, false, s.removeSandbox, false); err != nil {
 			return err
 		}
 	}

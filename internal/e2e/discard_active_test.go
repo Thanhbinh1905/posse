@@ -274,8 +274,7 @@ func TestApprovedDiscardStopsReopenedDoneWorker(t *testing.T) {
 func testApprovedDiscardStopsWorker(t *testing.T, state store.State) {
 	f := newWorkerTabsFixture(t)
 	agent := `#!/bin/sh
-trap ': > "$POSSE_TEST_ROOT/worker-interrupted"; printf "late Worker commit\n" > cancel-late.txt; git add cancel-late.txt; git commit -m "late Worker commit" > "$POSSE_TEST_ROOT/late-commit.log" 2>&1' INT
-trap ': > "$POSSE_TEST_ROOT/worker-terminated"; posse signal failed "Worker stopped during approved cancellation" > "$POSSE_TEST_ROOT/stop-signal.log" 2>&1; exit 0' TERM
+trap ': > "$POSSE_TEST_ROOT/worker-terminated"; printf "late Worker commit\n" > cancel-late.txt; git add cancel-late.txt; git commit -m "late Worker commit" > "$POSSE_TEST_ROOT/late-commit.log" 2>&1; posse signal failed "Worker stopped during approved cancellation" > "$POSSE_TEST_ROOT/stop-signal.log" 2>&1; exit 0' TERM
 herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent claude --state idle >/dev/null 2>&1
 IFS= read -r prompt || exit 0
 herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent claude --state working >/dev/null 2>&1
@@ -393,10 +392,8 @@ done
 	if approvals != 1 || quote != "destroy t3 now" {
 		t.Fatalf("cancellation approvals = %d, quote %q", approvals, quote)
 	}
-	for _, name := range []string{"worker-interrupted", "worker-terminated"} {
-		if _, err := os.Stat(filepath.Join(f.root, name)); err != nil {
-			t.Fatalf("Worker did not receive verified %s: %v (pid %d)", name, err, pid)
-		}
+	if _, err := os.Stat(filepath.Join(f.root, "worker-terminated")); err != nil {
+		t.Fatalf("Worker did not receive SIGTERM: %v (pid %d)", err, pid)
 	}
 	if _, _, err := store.ProcessIdentityForPID(pid); err == nil {
 		t.Fatalf("Worker process %d survived cancellation", pid)
@@ -416,4 +413,21 @@ done
 	if output, err := gitCommand(f.env, f.repo, "rev-parse", "--verify", "refs/heads/"+task.Branch); err == nil {
 		t.Fatalf("cancellation kept Task branch: %s", output)
 	}
+}
+
+func foregroundPID(t *testing.T, f *workerTabsFixture, paneID string) int {
+	t.Helper()
+	raw, err := f.client.Call(context.Background(), "pane.process_info", map[string]any{"pane_id": paneID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var response struct {
+		ProcessInfo struct {
+			Foreground int `json:"foreground_process_group_id"`
+		} `json:"process_info"`
+	}
+	if err := json.Unmarshal(raw, &response); err != nil || response.ProcessInfo.Foreground <= 1 {
+		t.Fatalf("invalid process info: %s %v", raw, err)
+	}
+	return response.ProcessInfo.Foreground
 }

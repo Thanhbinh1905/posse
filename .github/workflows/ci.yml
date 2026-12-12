@@ -81,6 +81,7 @@ jobs:
         with:
           cache: e2e
       - uses: ./.github/actions/herdr
+      - uses: ./.github/actions/systemd-user
       - name: Run the contract suite
         if: ${{ github.event_name == 'pull_request' }}
         run: scripts/preflight.sh contract

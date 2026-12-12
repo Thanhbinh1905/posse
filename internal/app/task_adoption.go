@@ -21,12 +21,12 @@ func (s *Service) prepareTaskAdoption(ctx context.Context, project store.Project
 	if source.State == store.StateMerged || source.State == store.StateMerging {
 		return refuse("the source Task is merged or merging")
 	}
-	if len(taskContainmentProcessDetails(source)) > 0 {
-		return refuse("the source Task still has contained or detached executor processes")
-	}
 	home, err := s.homePath()
 	if err != nil {
 		return nil, err
+	}
+	if len(taskProcessDetails(home, project.Name, source)) > 0 {
+		return refuse("the source Task still has contained or detached executor processes")
 	}
 	processes, err := taskScratchProcessDetails(home, project, source)
 	if err != nil {

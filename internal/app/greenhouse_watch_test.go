@@ -71,7 +71,7 @@ func TestWatchGreenhouseRuntimeUsesRecordedUserPath(t *testing.T) {
 	t.Setenv("HOME", root)
 	t.Setenv("PATH", "/usr/bin:/bin")
 
-	runtime, err := newGreenhouseDaemon(context.Background(), db, home, greenhouse.ReviewRuntime{})
+	runtime, err := newGreenhouseDaemon(home, greenhouse.ReviewRuntime{})
 	if err != nil {
 		t.Fatal(err)
 	}

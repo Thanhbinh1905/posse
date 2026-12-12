@@ -4,7 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"regexp"
+	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -14,32 +15,27 @@ import (
 )
 
 func (s *Service) recordTeardownBlocked(ctx context.Context, db *store.DB, project store.Project, task store.Task, cause error) error {
-	_, err := s.recordTeardownBlockedIdentity(ctx, db, project, task, cause)
-	return err
-}
-
-func (s *Service) recordTeardownBlockedIdentity(ctx context.Context, db *store.DB, project store.Project, task store.Task, cause error) (map[int]bool, error) {
-	causePIDs := teardownBlockerPIDs(cause)
 	collect := func() []taskProcessDetail {
-		processes := taskContainmentProcessDetails(task)
 		// Owned roots cover the Sandbox only while this Task still holds it.
-		if home, err := s.homePath(); err == nil {
-			if roots, rootErr := taskOwnedProcessRoots(ctx, db, home, project, task); rootErr == nil {
-				if pids, pidErr := processIDsInRoots(roots); pidErr == nil {
-					processes = mergeTaskProcessDetails(processes, taskOwnedProcessDetails(pids))
-				}
-			}
+		home, err := s.homePath()
+		if err != nil {
+			return nil
 		}
-		return processes
+		roots, err := taskOwnedProcessRoots(ctx, db, home, project, task)
+		if err != nil {
+			return nil
+		}
+		pids, err := processIDsInRoots(roots)
+		if err != nil {
+			return nil
+		}
+		return processDetails(pids)
 	}
 	processes := stableTaskProcesses(collect(), collect)
-	if len(processes) == 0 && len(causePIDs) > 0 {
-		return causePIDs, nil
-	}
 	if len(processes) == 0 {
 		notices, err := db.Notices(ctx, project.ID, false)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		ids := make([]string, 0)
 		for _, notice := range notices {
@@ -50,7 +46,7 @@ func (s *Service) recordTeardownBlockedIdentity(ctx context.Context, db *store.D
 						BlockerPIDs []int `json:"blocker_pids"`
 					}
 					if err := json.Unmarshal([]byte(notice.DataJSON), &data); err != nil {
-						return nil, err
+						return err
 					}
 					hasBlockerIdentity = len(data.BlockerPIDs) > 0
 				}
@@ -61,20 +57,20 @@ func (s *Service) recordTeardownBlockedIdentity(ctx context.Context, db *store.D
 		}
 		if len(ids) > 0 {
 			if _, err := db.AckNotices(ctx, project.ID, ids); err != nil {
-				return nil, err
+				return err
 			}
 		}
 		if _, err := db.ExecContext(ctx, `UPDATE notices SET data_json=json_set(data_json,'$.cleared',true) WHERE project_id=? AND task_id=? AND (kind='teardown_blocked' OR (kind='teardown_incomplete' AND json_array_length(data_json,'$.blocker_pids')>0))`, project.ID, task.ID); err != nil {
-			return nil, err
+			return err
 		}
-		return nil, db.PersistProject(ctx, project.ID)
+		return db.PersistProject(ctx, project.ID)
 	}
 	remedy := "Stop the listed processes or move their cwd and open files outside the Sandbox, then retry Teardown."
 	summary := fmt.Sprintf("%s teardown blocked by residual processes: %s. Remedy: %s", taskDisplayName(task), describeTaskProcesses(processes), remedy)
 	blockerPIDs := taskProcessDetailsPIDSet(processes)
 	notices, err := db.Notices(ctx, project.ID, false)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	for _, notice := range notices {
 		if notice.TaskID != task.ID || (notice.Kind != "teardown_blocked" && notice.Kind != "teardown_incomplete") {
@@ -82,7 +78,7 @@ func (s *Service) recordTeardownBlockedIdentity(ctx context.Context, db *store.D
 		}
 		var cleared bool
 		if err := db.QueryRowContext(ctx, `SELECT COALESCE(json_extract(data_json,'$.cleared'),false) FROM notices WHERE id=?`, notice.ID).Scan(&cleared); err != nil {
-			return nil, err
+			return err
 		}
 		if cleared {
 			continue
@@ -92,10 +88,10 @@ func (s *Service) recordTeardownBlockedIdentity(ctx context.Context, db *store.D
 				Processes []taskProcessDetail `json:"processes"`
 			}
 			if err := json.Unmarshal([]byte(notice.DataJSON), &previous); err != nil {
-				return nil, err
+				return err
 			}
 			if equalTaskProcessPIDs(blockerPIDs, taskProcessDetailsPIDSet(previous.Processes)) {
-				return blockerPIDs, nil
+				return nil
 			}
 			continue
 		}
@@ -103,44 +99,25 @@ func (s *Service) recordTeardownBlockedIdentity(ctx context.Context, db *store.D
 			BlockerPIDs []int `json:"blocker_pids"`
 		}
 		if err := json.Unmarshal([]byte(notice.DataJSON), &previous); err != nil {
-			return nil, err
+			return err
 		}
 		if equalTaskProcessPIDs(blockerPIDs, taskProcessPIDSet(previous.BlockerPIDs)) {
-			return blockerPIDs, nil
+			return nil
 		}
 	}
 	data, err := json.Marshal(map[string]any{"processes": processes, "blocker_pids": sortedTaskProcessPIDs(blockerPIDs), "error": cause.Error(), "remedy": remedy})
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if _, err := db.CreateNotice(ctx, store.Notice{ProjectID: project.ID, TaskID: task.ID, Kind: "teardown_blocked", Summary: summary, DataJSON: string(data)}); err != nil {
-		return nil, err
+		return err
 	}
-	return blockerPIDs, nil
+	return nil
 }
 
 // transientProcessWindow separates the two scans behind stableTaskProcesses.
 // It exceeds the lifetime of the `sleep 0.1` a polling loop spawns.
 const transientProcessWindow = 200 * time.Millisecond
-
-var teardownPIDPatterns = []*regexp.Regexp{
-	regexp.MustCompile(`^Task pane [^ ]+ shell PID ([0-9]+) no longer matches its recorded shell image`),
-	regexp.MustCompile(`^in-place Task pane shell PID ([0-9]+) no longer matches its verified image`),
-	regexp.MustCompile(`^unowned pane [^ ]+ still references the Sandbox through shell PID ([0-9]+)$`),
-}
-
-func teardownBlockerPIDs(cause error) map[int]bool {
-	for _, pattern := range teardownPIDPatterns {
-		match := pattern.FindStringSubmatch(cause.Error())
-		if len(match) == 2 {
-			pid, err := strconv.Atoi(match[1])
-			if err == nil && pid > 1 {
-				return map[int]bool{pid: true}
-			}
-		}
-	}
-	return nil
-}
 
 func sortedTaskProcessPIDs(pids map[int]bool) []int {
 	result := make([]int, 0, len(pids))
@@ -149,22 +126,6 @@ func sortedTaskProcessPIDs(pids map[int]bool) []int {
 	}
 	sort.Ints(result)
 	return result
-}
-
-func blockerIdentityMatches(blockerPIDs, identifiedPIDs map[int]bool) bool {
-	return len(identifiedPIDs) > 0 && equalTaskProcessPIDs(blockerPIDs, identifiedPIDs)
-}
-
-func blockerContainsIdentifiedPIDs(blockerPIDs, identifiedPIDs map[int]bool) bool {
-	if len(identifiedPIDs) == 0 {
-		return false
-	}
-	for pid := range identifiedPIDs {
-		if !blockerPIDs[pid] {
-			return false
-		}
-	}
-	return true
 }
 
 func equalTaskProcessPIDs(left, right map[int]bool) bool {
@@ -261,18 +222,108 @@ func mergeTaskProcessDetails(groups ...[]taskProcessDetail) []taskProcessDetail 
 	return result
 }
 
-// recordTeardownEscapedProcesses reports Task-marked processes that outlived
-// Teardown because they no longer reference the Sandbox or Task scratch.
-func recordTeardownEscapedProcesses(ctx context.Context, db *store.DB, project store.Project, task store.Task, processes []taskProcessDetail) error {
-	if len(processes) == 0 {
+type taskProcessDetail struct {
+	PID     int    `json:"pid"`
+	Command string `json:"command"`
+	Ports   []int  `json:"ports,omitempty"`
+}
+
+func taskProcessPIDSet(pids []int) map[int]bool {
+	result := make(map[int]bool, len(pids))
+	for _, pid := range pids {
+		if pid > 1 {
+			result[pid] = true
+		}
+	}
+	return result
+}
+
+func taskProcessDetailsPIDSet(processes []taskProcessDetail) map[int]bool {
+	pids := make([]int, 0, len(processes))
+	for _, process := range processes {
+		pids = append(pids, process.PID)
+	}
+	return taskProcessPIDSet(pids)
+}
+
+func processDetails(pids []int) []taskProcessDetail {
+	result := make([]taskProcessDetail, 0, len(pids))
+	for _, pid := range pids {
+		command, _ := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "cmdline"))
+		cmd := strings.Join(strings.Fields(strings.ReplaceAll(string(command), "\x00", " ")), " ")
+		if cmd == "" {
+			if comm, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "comm")); err == nil {
+				cmd = strings.TrimSpace(string(comm))
+			}
+		}
+		result = append(result, taskProcessDetail{PID: pid, Command: cmd, Ports: processListeningPorts(pid)})
+	}
+	return result
+}
+
+func processListeningPorts(pid int) []int {
+	fdEntries, err := os.ReadDir(filepath.Join("/proc", strconv.Itoa(pid), "fd"))
+	if err != nil {
 		return nil
 	}
-	remedy := "Teardown could not prove these processes belong to the Task, so it left them running. Stop them if they are leftovers of the Task."
-	summary := fmt.Sprintf("%s was torn down, but Task-marked processes outside its Sandbox survived: %s. %s", taskDisplayName(task), describeTaskProcesses(processes), remedy)
-	data, err := json.Marshal(map[string]any{"processes": processes, "remedy": remedy})
-	if err != nil {
-		return err
+	inodes := map[string]bool{}
+	for _, entry := range fdEntries {
+		target, err := os.Readlink(filepath.Join("/proc", strconv.Itoa(pid), "fd", entry.Name()))
+		if err != nil || !strings.HasPrefix(target, "socket:[") || !strings.HasSuffix(target, "]") {
+			continue
+		}
+		inodes[strings.TrimSuffix(strings.TrimPrefix(target, "socket:["), "]")] = true
 	}
-	_, err = db.CreateNotice(ctx, store.Notice{ProjectID: project.ID, TaskID: task.ID, Kind: "teardown_escaped_processes", Summary: summary, DataJSON: string(data)})
-	return err
+	ports := map[int]bool{}
+	for _, table := range []string{"tcp", "tcp6"} {
+		contents, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "net", table))
+		if err != nil {
+			continue
+		}
+		for _, line := range strings.Split(string(contents), "\n")[1:] {
+			fields := strings.Fields(line)
+			if len(fields) < 10 || fields[3] != "0A" || !inodes[fields[9]] {
+				continue
+			}
+			separator := strings.LastIndexByte(fields[1], ':')
+			if separator < 0 {
+				continue
+			}
+			port, err := strconv.ParseInt(fields[1][separator+1:], 16, 32)
+			if err == nil && port > 0 {
+				ports[int(port)] = true
+			}
+		}
+	}
+	result := make([]int, 0, len(ports))
+	for port := range ports {
+		result = append(result, port)
+	}
+	sort.Ints(result)
+	return result
+}
+
+func sandboxTaskProcessDetails(path string) ([]taskProcessDetail, error) {
+	pids, err := sandboxProcessIDs(path)
+	if err != nil {
+		return nil, err
+	}
+	return processDetails(pids), nil
+}
+
+func taskScratchProcessDetails(home string, project store.Project, task store.Task) ([]taskProcessDetail, error) {
+	root, err := validatedTaskScratchRoot(home, project, task)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := os.Stat(root); os.IsNotExist(err) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	pids, err := processIDsInRoots([]ownedProcessRoot{{path: root, includeOpenFiles: true, includeMappedFiles: true}})
+	if err != nil {
+		return nil, err
+	}
+	return processDetails(pids), nil
 }

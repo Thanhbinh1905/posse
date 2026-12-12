@@ -719,7 +719,7 @@ func stopTaskReclaimProcesses(ctx context.Context, db *store.DB, home string, pr
 	if err != nil {
 		return err
 	}
-	if err := ensureNoLiveTaskUsesRoots(ctx, db, project, roots); err != nil {
+	if err := ensureNoLiveTaskUsesRoots(ctx, db, home, project, roots); err != nil {
 		return err
 	}
 	if _, err := stopOwnedProcesses(roots); err != nil {
@@ -728,7 +728,7 @@ func stopTaskReclaimProcesses(ctx context.Context, db *store.DB, home string, pr
 	return nil
 }
 
-func ensureNoLiveTaskUsesRoots(ctx context.Context, db *store.DB, project store.Project, roots []ownedProcessRoot) error {
+func ensureNoLiveTaskUsesRoots(ctx context.Context, db *store.DB, home string, project store.Project, roots []ownedProcessRoot) error {
 	liveTasks, err := db.LiveTasks(ctx, project.ID)
 	if err != nil {
 		return err
@@ -756,7 +756,7 @@ func ensureNoLiveTaskUsesRoots(ctx context.Context, db *store.DB, project store.
 	}
 	for _, pid := range pids {
 		for _, live := range liveTasks {
-			if processInTaskContainment(pid, live) {
+			if processInTask(pid, home, project.Name, live) {
 				return axi.Failure("prune_skipped", fmt.Sprintf("Task root is in use by process %d of live Task t%d", pid, live.Seq), false)
 			}
 		}
