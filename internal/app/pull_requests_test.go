@@ -31,57 +31,6 @@ func TestPublishMapsDeadlineAfterStaleHeadToRetryableLagTimeout(t *testing.T) {
 	}
 }
 
-func TestGreenhousePRReleaseDoesNotRequirePrivateCandidatePromotion(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
-	defer fixture.db.Close()
-	freezeCILoopWithReview(t, fixture, 0, 0, "full-pipeline")
-	plan, err := fixture.task.AdmittedPlan()
-	if err != nil {
-		t.Fatal(err)
-	}
-	plan.ReviewProvider = store.GreenhouseReviewProvider
-	encoded, err := plan.Encode()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE tasks SET plan_json=? WHERE id=?`, encoded, fixture.task.ID); err != nil {
-		t.Fatal(err)
-	}
-	fixture.task, err = fixture.db.TaskByID(context.Background(), fixture.project.ID, fixture.task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	attachPRFixtureSandbox(t, fixture)
-	gitTest(t, fixture.worktree, "push", "origin", fixture.task.Branch)
-	prURL := "https://github.com/acme/shop/pull/17"
-	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE tasks SET pr_url=?,profile='worker',launches=1 WHERE id=?`, prURL, fixture.task.ID); err != nil {
-		t.Fatal(err)
-	}
-	fixture.task.PRURL = prURL
-	fixture.task.Profile = "worker"
-	fixture.task.Launches = 1
-	if _, err := fixture.db.EnsureDelivery(context.Background(), fixture.task.ID, "", prURL, "publish"); err != nil {
-		t.Fatal(err)
-	}
-	fixture.setGraphQLState(t, "OPEN", "PENDING", "REVIEW_REQUIRED", "MERGEABLE", "", fixture.headSHA)
-	removeFixtureTaskPane(fixture)
-	if code, output, stderr := fixture.run("pr", "release", "t1", "--policy", "release"); code != 0 {
-		t.Fatalf("release Greenhouse full-pipeline PR while CI is pending: %d %s %s", code, output, stderr)
-	}
-	otherID, err := fixture.db.CreateTask(context.Background(), fixture.project.ID, store.Task{Seq: 2, Type: "change", Title: "reuse released Sandbox", State: store.StateSpawning, MergeMode: "pr", Branch: "posse/t2", BaseRef: "main"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	other := store.Task{ID: otherID, ProjectID: fixture.project.ID, Seq: 2, Type: "change", Branch: "posse/t2", BaseRef: "main"}
-	reused, err := acquireSandbox(context.Background(), fixture.db, fixture.project, other, fixture.home, "warm", nil)
-	if err != nil {
-		t.Fatalf("queued Task could not acquire the released Worker slot: %v", err)
-	}
-	if reused.Path != fixture.worktree {
-		t.Fatalf("queued Task acquired %s, want released Sandbox %s", reused.Path, fixture.worktree)
-	}
-}
-
 func TestPRMergeRefusesStaleHeadBeforeGate(t *testing.T) {
 	fixture := newPRMergeFixture(t, "pr", store.StateDone)
 	gateMarker := filepath.Join(fixture.root, "gate-ran")
@@ -209,7 +158,6 @@ func TestPublishWritesSevenSectionPullRequestBody(t *testing.T) {
 		"## Proof\n\n" + proof + "\n\n" +
 		"## Risk And Rollback\n\n" + risk + "\n\n" +
 		"## Documentation\n\n- [x] Documentation updated for this change\n- [ ] CLAUDE.md/AGENTS.md updated if needed\n"
-	expectedBody = withValidationBlock(expectedBody, fixture.headSHA)
 	token := managedPublishTokenFromLog(string(log))
 	if token == "" || !strings.Contains(string(log), "--body "+managedPublishBody(expectedBody, token)) {
 		t.Fatalf("PR body did not match the tokenized seven-section template: %q", log)
@@ -301,7 +249,6 @@ func TestPublishWithoutOptionalBodyFieldsWritesDefaults(t *testing.T) {
 		"## Proof\n\n_No proof supplied._\n\n" +
 		"## Risk And Rollback\n\nRisk: not stated\nRollback: revert this PR\n\n" +
 		"## Documentation\n\n- [ ] Documentation updated for this change\n- [ ] CLAUDE.md/AGENTS.md updated if needed\n"
-	expectedBody = withValidationBlock(expectedBody, fixture.headSHA)
 	token := managedPublishTokenFromLog(string(log))
 	if token == "" || !strings.Contains(string(log), "--body "+managedPublishBody(expectedBody, token)) {
 		t.Fatalf("PR body did not include the tokenized optional-field defaults: %q", log)
@@ -1019,235 +966,6 @@ func TestWorkerPublishesPRToFrozenNonDefaultTarget(t *testing.T) {
 	}
 }
 
-func TestGreenhouseStaleRefreshNamesReviewCommand(t *testing.T) {
-	f := newPRMergeFixture(t, "pr", store.StateWorking)
-	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte("[defaults]\ndelivery = \"pr\"\nmerge_method = \"squash\"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	freezeCILoopWithReview(t, f, 0, 0, "full-pipeline")
-	plan, err := f.task.AdmittedPlan()
-	if err != nil {
-		t.Fatal(err)
-	}
-	plan.ReviewProvider = store.GreenhouseReviewProvider
-	encoded, err := plan.Encode()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.db.ExecContext(context.Background(), `UPDATE tasks SET plan_json=? WHERE id=?`, encoded, f.task.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.db.ExecContext(context.Background(), `INSERT OR REPLACE INTO task_plan_revisions(task_id,revision,plan_json) VALUES(?,1,?)`, f.task.ID, encoded); err != nil {
-		t.Fatal(err)
-	}
-	f.task, err = f.db.TaskByID(context.Background(), f.project.ID, f.task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	head, err := gitOutput(context.Background(), f.task.WorktreePath, "rev-parse", "HEAD")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if code, output, stderr := f.run("signal", "done", "Request Greenhouse review", "--head", head); code != 0 {
-		t.Fatalf("request Greenhouse review: %d %s %s", code, output, stderr)
-	}
-	gitTest(t, f.repo, "commit", "--allow-empty", "-m", "advance target")
-	gitTest(t, f.repo, "push", "origin", "main")
-	if code, output, _ := f.run("publish", "--refresh", "Greenhouse review"); code == 0 || !strings.Contains(output, "pr_branch_behind") || !strings.Contains(output, "posse signal done") || !strings.Contains(output, "--head <sha>") || !strings.Contains(output, "do not pass --pr") {
-		t.Fatalf("stale-target refresh did not name the review request command: %d %s", code, output)
-	}
-}
-
-func TestGreenhouseFullPipelineAcceptHeadPublishesAndMergesExactHead(t *testing.T) {
-	f := newPRMergeFixture(t, "pr", store.StateWorking)
-	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte("[defaults]\ndelivery = \"pr\"\nmerge_method = \"squash\"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	freezeCILoopWithReview(t, f, 2, 0, "full-pipeline")
-	plan, err := f.task.AdmittedPlan()
-	if err != nil {
-		t.Fatal(err)
-	}
-	plan.ReviewProvider = store.GreenhouseReviewProvider
-	encoded, err := plan.Encode()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.db.ExecContext(context.Background(), `UPDATE tasks SET plan_json=? WHERE id=?`, encoded, f.task.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.db.ExecContext(context.Background(), `INSERT OR REPLACE INTO task_plan_revisions(task_id,revision,plan_json) VALUES(?,1,?)`, f.task.ID, encoded); err != nil {
-		t.Fatal(err)
-	}
-	f.task, err = f.db.TaskByID(context.Background(), f.project.ID, f.task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	head, err := gitOutput(context.Background(), f.task.WorktreePath, "rev-parse", "HEAD")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if code, output, _ := f.run("signal", "done", "Greenhouse prepublication test", "--pr", "https://github.com/acme/shop/pull/17"); code == 0 || !strings.Contains(output, "signal_invalid") || !strings.Contains(output, "posse signal done") || !strings.Contains(output, "--head") || !strings.Contains(output, "omit --pr") {
-		t.Fatalf("unpublished Greenhouse head refusal omitted its next command: %d %s", code, output)
-	}
-	if code, output, stderr := f.run("signal", "done", "Greenhouse prepublication test", "--head", head); code != 0 {
-		t.Fatalf("prepublication done: %d %s %s", code, output, stderr)
-	}
-	task, err := f.db.TaskByID(context.Background(), f.project.ID, f.task.ID)
-	if err != nil || task.State != store.StateDone || task.PRURL != "" {
-		t.Fatalf("prepublication Signal state = %+v, %v", task, err)
-	}
-	if code, output, _ := f.run("publish", "Greenhouse prepublication test"); code == 0 || !strings.Contains(output, "full-pipeline requires a passing Greenhouse Verdict") || !strings.Contains(output, "without --pr") {
-		t.Fatalf("publish without Verdict did not name the review request command: %d %s", code, output)
-	}
-	findings := store.Verdict{TaskID: task.ID, Repository: f.project.Name, Provider: store.GreenhouseReviewProvider, Protocol: "2", Grant: "shop/t1/shop/r1", Head: head, Target: head, ReviewBase: head, Outcome: "findings", Blocking: 1, Mode: "gate"}
-	if recorded, err := f.db.RecordGreenhouseVerdict(context.Background(), findings, func(context.Context) (string, error) { return head, nil }); err != nil || !recorded {
-		t.Fatalf("record no-blocker findings Verdict = %v, %v", recorded, err)
-	}
-	if code, output, _ := f.run("publish", "Greenhouse prepublication test"); code == 0 || !strings.Contains(output, "full-pipeline requires a passing Greenhouse Verdict") {
-		t.Fatalf("publish after findings Verdict was not refused: %d %s", code, output)
-	}
-	quote := "I accept the remaining Greenhouse findings on this exact head."
-	decision, err := f.db.RaiseDecision(context.Background(), store.DecisionRequest{ProjectID: f.project.ID, TaskID: task.ID, Kind: "review_cap", Origin: reviewCapOrigin(task, head), Question: "Accept this exact head?", Options: []string{"accept-head"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	decision, err = f.db.AnswerDecision(context.Background(), f.project.ID, decision.ID, "accept-head", quote)
-	if err != nil {
-		t.Fatal(err)
-	}
-	result, err := f.db.ExecContext(context.Background(), `INSERT INTO review_patterns(ship_task_id,seq,key,title,rule,root_cause,fix_guidance,created_round) VALUES(?,1,'P-1','Validate accepted input','Validate external input','Missing validation','Add validation',1)`, task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	patternID, err := result.LastInsertId()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.db.ExecContext(context.Background(), `INSERT INTO review_findings(ship_task_id,seq,pattern_id,fingerprint,round,repository,path,symbol,excerpt,line_at_report,head_sha,severity,origin,in_scope,state) VALUES(?,1,?,?,1,?,'internal/input.go','parseInput','unvalidated value',1,?,'P1','introduced',1,'open')`, task.ID, patternID, strings.Repeat("a", 64), f.project.Name, head); err != nil {
-		t.Fatal(err)
-	}
-	if code, output, stderr := f.run("apply", fmt.Sprint(decision.ID)); code != 0 {
-		t.Fatalf("apply exact-head acceptance: %d %s %s", code, output, stderr)
-	}
-	messages, err := f.db.UndeliveredTaskMessages(context.Background(), task.ID)
-	if err != nil || len(messages) == 0 || !strings.Contains(messages[len(messages)-1].Body, "Publish it unchanged") {
-		t.Fatalf("accept-head did not queue publication instruction: %+v %v", messages, err)
-	}
-	if code, output, stderr := f.run("publish", "Greenhouse prepublication test"); code != 0 {
-		t.Fatalf("publish after exact-head acceptance: %d %s %s", code, output, stderr)
-	}
-	if body, err := os.ReadFile(f.ghLog); err != nil || !strings.Contains(string(body), quote) || !strings.Contains(string(body), "Validate accepted input") {
-		t.Fatalf("PR body omitted the accepted finding or User quote: %s %v", body, err)
-	}
-	if got := strings.TrimSpace(gitTest(t, f.remote, "rev-parse", "refs/heads/posse/t1")); got != head {
-		t.Fatalf("published head %s, want %s", got, head)
-	}
-	if code, output, stderr := f.run("signal", "working", "Publication instruction received"); code != 0 {
-		t.Fatalf("reopen after publication: %d %s %s", code, output, stderr)
-	}
-	turn, err := f.db.TaskTurnToken(context.Background(), task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if code, output, stderr := f.run("signal", "done", "Published exact Greenhouse head", "--head", head, "--pr", "https://github.com/acme/shop/pull/17", "--turn", turn); code != 0 {
-		t.Fatalf("done after publication: %d %s %s", code, output, stderr)
-	}
-	publishedTask, err := f.db.TaskByID(context.Background(), f.project.ID, f.task.ID)
-	if err != nil || publishedTask.State != store.StateDone || publishedTask.GatedSHA != head {
-		t.Fatalf("published Greenhouse head was not gated on done: task=%+v err=%v", publishedTask, err)
-	}
-	cfgForCI, err := config.Load(f.home, f.project.Name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	forge, err := forgeForRepository(context.Background(), f.project.Root, cfgForCI, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := f.service.processCIObservation(context.Background(), f.db, f.project, publishedTask, store.PRObservation{PRURL: publishedTask.PRURL, State: "OPEN", HeadSHA: head}, []failedCheck{{Name: "integration", URL: "https://checks.example/integration", RunID: "123", JobID: "456"}}, forge, ""); err != nil {
-		t.Fatalf("queue failed check on published Greenhouse head: %v", err)
-	}
-	var ciMessages, ciRounds, ciNotices int
-	if err := f.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM messages WHERE task_id=? AND body LIKE '%Required CI checks failed%'`, task.ID).Scan(&ciMessages); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM validation_fix_rounds WHERE ship_task_id=? AND kind='ci'`, task.ID).Scan(&ciRounds); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM notices WHERE task_id=? AND kind='ci_fix_queued'`, task.ID).Scan(&ciNotices); err != nil {
-		t.Fatal(err)
-	}
-	if ciMessages != 1 || ciRounds != 1 || ciNotices != 1 {
-		t.Fatalf("published Greenhouse CI repair: messages=%d rounds=%d ci_fix_queued=%d, want 1/1/1", ciMessages, ciRounds, ciNotices)
-	}
-	if _, err := f.db.ExecContext(context.Background(), `UPDATE messages SET status='delivered',delivered_at=? WHERE task_id=? AND body LIKE '%Required CI checks failed%'`, time.Now().UnixMilli(), task.ID); err != nil {
-		t.Fatal(err)
-	}
-	cfgForReconcile, err := config.Load(f.home, f.project.Name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := f.service.reconcileGreenhouseRepositoryPrepublication(context.Background(), f.db, f.home, f.project, cfgForReconcile); err != nil {
-		t.Fatalf("reconcile published completion: %v", err)
-	}
-	notices, err := f.db.Notices(context.Background(), f.project.ID, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, notice := range notices {
-		if notice.Kind == "greenhouse_review_failed" {
-			t.Fatalf("published completion raised a Greenhouse failure Notice: %+v", notice)
-		}
-	}
-	latestSignals, err := f.db.TaskSignals(context.Background(), task.ID, 2)
-	if err != nil || len(latestSignals) < 2 || latestSignals[0].Note != "Published exact Greenhouse head" || strings.Contains(latestSignals[0].DataJSON, "greenhouse_pending_head") {
-		t.Fatalf("published completion re-entered Greenhouse prepublication: %+v %v", latestSignals, err)
-	}
-	var candidates int
-	if err := f.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM validation_candidates WHERE task_id=?`, task.ID).Scan(&candidates); err != nil || candidates != 0 {
-		t.Fatalf("private candidates = %d, %v; want none", candidates, err)
-	}
-	task, err = f.db.Task(context.Background(), f.project.ID, "t1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfgForGate, err := config.Load(f.home, f.project.Name)
-	if err != nil || !greenhouseFullPipelineTaskWithConfig(task, cfgForGate, "") || !greenhouseFullPipelineTask(task) {
-		t.Fatalf("Greenhouse full-pipeline Task was not recognized for merge: provider=%s review=%s err=%v", plan.ReviewProvider, plan.Review, err)
-	}
-	if targets, targetErr := changeCandidateTargets(context.Background(), f.db, f.project, task); targetErr != nil || len(targets) != 1 || targets[0].Commit != head {
-		t.Fatalf("Greenhouse merge targets = %+v, %v", targets, targetErr)
-	}
-	if code, output, stderr := f.run("merge", "t1"); code != 0 {
-		t.Fatalf("merge after Gate-passed publication: %d %s %s", code, output, stderr)
-	}
-	mergedTask, err := f.db.Task(context.Background(), f.project.ID, "t1")
-	if err != nil || mergedTask.State != store.StateMerging || mergedTask.GatedSHA != head {
-		t.Fatalf("merge was not gated at the reviewed head: %+v %v", mergedTask, err)
-	}
-	f.setGraphQLState(t, "OPEN", "SUCCESS", "APPROVED", "MERGEABLE", "", head)
-	cfg, err := config.Load(f.home, f.project.Name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := f.service.pollProjectPullRequests(context.Background(), f.db, f.project, cfg, true); err != nil {
-		t.Fatal(err)
-	}
-	if code, output, stderr := f.run("merge", "t1", "--execute", "--user-approved", "User approved the Greenhouse-reviewed PR"); code != 0 {
-		t.Fatalf("execute Gate-passed merge: %d %s %s", code, output, stderr)
-	}
-	gitTest(t, f.worktree, "push", "origin", "posse/t1:refs/heads/main")
-	f.setGraphQLState(t, "MERGED", "SUCCESS", "APPROVED", "MERGEABLE", head, head)
-	if err := f.service.pollProjectPullRequests(context.Background(), f.db, f.project, cfg, true); err != nil {
-		t.Fatal(err)
-	}
-	mergedTask, err = f.db.Task(context.Background(), f.project.ID, "t1")
-	if err != nil || mergedTask.GatedSHA != head || mergedTask.MergedRef != head {
-		t.Fatalf("merged head differs from passing Gate head %s: %+v %v", head, mergedTask, err)
-	}
-}
-
 func TestWorkerPublishesSignalsAndLeadGatesWatchesAndMerges(t *testing.T) {
 	f := newPRMergeFixture(t, "pr", store.StateWorking)
 	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte("[defaults]\ndelivery = \"pr\"\nmerge_method = \"squash\"\nauto_teardown = \"never\"\n"), 0o600); err != nil {
@@ -1634,7 +1352,7 @@ func freezeCILoopConfig(t *testing.T, fixture *prMergeFixture, ci config.CILoop,
 		Delivery:  "pr", Autonomy: config.Autonomy{Review: "ask", Merge: "ask"},
 		Paths: taskplan.Paths{Scratch: filepath.Join(fixture.home, "scratch", "shop", "t1"), Output: filepath.Join(fixture.home, "projects", "shop", "tasks", "t1")},
 		ValidationLoops: &taskplan.ValidationLoops{
-			Review: config.ReviewLoop{Enabled: true, MaxRounds: 3, BlockAt: "P1"},
+			Review: taskplan.ReviewLoop{Enabled: true, MaxRounds: 3, BlockAt: "P1"},
 			CI:     ci,
 		},
 	}, review)
@@ -2057,13 +1775,6 @@ func (fixture *prMergeFixture) run(args ...string) (int, string, string) {
 		fixture.output.Write(text)
 	}
 	return code, fixture.output.String(), fixture.errOut.String()
-}
-
-// withValidationBlock appends the Validation block a Change Task without a plan
-// renders at head.
-func withValidationBlock(body, head string) string {
-	block := validationSummary{Head: head, Review: "unknown", Findings: map[string]int{}, CI: "unknown"}.markdown()
-	return strings.TrimRight(body, "\n") + "\n\n" + block + "\n"
 }
 
 func TestGreenhouseMergeReadinessRequiresExactGatedHeadAndGreenCI(t *testing.T) {

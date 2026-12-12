@@ -63,73 +63,6 @@ func TestWorkerExitedNoticePastCursorStillRaisesDecision(t *testing.T) {
 	}
 }
 
-func TestReviewCapReconcileReusesPendingDecisionAfterFinalFixGrant(t *testing.T) {
-	fixture := newPRMergeFixture(t, "local", store.StateWorking)
-	ctx := context.Background()
-	if err := createReviewCapNotice(ctx, fixture.db, fixture.project, fixture.task, reviewCapBinding{Head: fixture.headSHA}, 1, 1); err != nil {
-		t.Fatal(err)
-	}
-	service := testService(fixture.home, herdr.NewFake())
-	if err := service.raiseNoticeDecisions(ctx, fixture.db, fixture.project); err != nil {
-		t.Fatal(err)
-	}
-	decisions, err := fixture.db.Decisions(ctx, fixture.project.ID, true)
-	if err != nil || len(decisions) != 1 {
-		t.Fatalf("initial review_cap Decision = %#v, %v", decisions, err)
-	}
-	decisionID := decisions[0].ID
-	grantDecision, err := fixture.db.RaiseDecision(ctx, store.DecisionRequest{ProjectID: fixture.project.ID, TaskID: fixture.task.ID, Origin: "review-cap:prior", Kind: "review_cap", Question: "Prior review cap?", Options: []string{"accept-head", "rethink", "discard"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fixture.db.RecordReviewCapGrant(ctx, store.ReviewCapGrant{TaskID: fixture.task.ID, DecisionID: grantDecision.ID, Round: 2, ResultJSON: `{}`}); err != nil {
-		t.Fatal(err)
-	}
-	if err := service.raiseNoticeDecisions(ctx, fixture.db, fixture.project); err != nil {
-		t.Fatalf("reconcile after final-fix grant: %v", err)
-	}
-	decisions, err = fixture.db.Decisions(ctx, fixture.project.ID, true)
-	if err != nil || len(decisions) != 1 || decisions[0].ID != decisionID || strings.Join(decisions[0].Options, ",") != "accept-head,rethink,discard" {
-		t.Fatalf("pending review_cap Decision = %#v, %v", decisions, err)
-	}
-}
-
-func TestTornDownReviewCapNoticesAreExcludedFromReconciliation(t *testing.T) {
-	fixture := newPRMergeFixture(t, "local", store.StateWorking)
-	ctx := context.Background()
-	if _, err := fixture.db.CreateNotice(ctx, store.Notice{ProjectID: fixture.project.ID, TaskID: fixture.task.ID, Kind: "review_cap_reached", Summary: "stale cap"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fixture.db.ExecContext(ctx, `UPDATE tasks SET state='torn-down' WHERE id=?`, fixture.task.ID); err != nil {
-		t.Fatal(err)
-	}
-	notices, err := fixture.db.ReviewCapNotices(ctx, fixture.project.ID)
-	if err != nil || len(notices) != 0 {
-		t.Fatalf("torn-down Review cap notices = %#v, %v; want none", notices, err)
-	}
-}
-
-func TestReviewCapNoticeIsRecreatedWhenHeadReturns(t *testing.T) {
-	fixture := newPRMergeFixture(t, "local", store.StateWorking)
-	ctx := context.Background()
-	service := testService(fixture.home, herdr.NewFake())
-	for _, head := range []string{fixture.headSHA, strings.Repeat("a", 40), fixture.headSHA} {
-		if err := createReviewCapNotice(ctx, fixture.db, fixture.project, fixture.task, reviewCapBinding{Head: head}, 1, 1); err != nil {
-			t.Fatal(err)
-		}
-		if err := service.raiseNoticeDecisions(ctx, fixture.db, fixture.project); err != nil {
-			t.Fatal(err)
-		}
-	}
-	var noticeCount int
-	if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM notices WHERE task_id=? AND kind='review_cap_reached'`, fixture.task.ID).Scan(&noticeCount); err != nil {
-		t.Fatal(err)
-	}
-	if noticeCount != 3 {
-		t.Fatalf("returned cap head notices=%d, want 3", noticeCount)
-	}
-}
-
 func TestMergeReadyNoticeRaisesDecisionWhileTaskIsDone(t *testing.T) {
 	fixture := newPRMergeFixture(t, "pr", store.StateDone)
 	ctx := context.Background()
@@ -477,13 +410,6 @@ func TestNoticeSourcesRaiseDecisionsOnce(t *testing.T) {
 	if err := service.raiseNoticeDecisions(ctx, db, project); err != nil {
 		t.Fatal(err)
 	}
-	greenhouseNoticeID, err := db.CreateNotice(ctx, store.Notice{ProjectID: project.ID, TaskID: failed.ID, Kind: "needs_decision", Summary: "Greenhouse review failed at head-a", DataJSON: `{"repo":"shop","head":"head-a"}`})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.AdvanceDecisionNoticeCursor(ctx, project.ID, greenhouseNoticeID); err != nil {
-		t.Fatal(err)
-	}
 	for i := 0; i < 2; i++ {
 		if err := service.raiseNoticeDecisions(ctx, db, project); err != nil {
 			t.Fatal(err)
@@ -491,12 +417,12 @@ func TestNoticeSourcesRaiseDecisionsOnce(t *testing.T) {
 	}
 	items, err := db.Decisions(ctx, project.ID, true)
 	// A Worker's needs_decision Notice with findings raises no Decision itself.
-	if err != nil || len(items) != 6 {
+	if err != nil || len(items) != 5 {
 		t.Fatalf("raised Decisions: %#v %v", items, err)
 	}
 	// Neither Task holds a Sandbox and both ran before, so relaunch is not offered.
-	want := [][]string{{"merge", "wait", "discard"}, {"discard"}, {"discard"}, {"accept", "request-changes", "ignore"}, {"relaunch", "discard"}, {"retry", "stop"}}
-	wantKinds := []string{"merge_ready", "recovery", "recovery", "review", "worker_exited", "worker_question"}
+	want := [][]string{{"merge", "wait", "discard"}, {"discard"}, {"discard"}, {"accept", "request-changes", "ignore"}, {"relaunch", "discard"}}
+	wantKinds := []string{"merge_ready", "recovery", "recovery", "review", "worker_exited"}
 	for i, d := range items {
 		if d.Kind != wantKinds[i] || !strings.HasPrefix(d.Origin, "notice:") {
 			t.Fatalf("Decision origin or kind not recorded explicitly: %#v", d)
@@ -527,7 +453,7 @@ func TestNoticeSourcesRaiseDecisionsOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	pending, err := db.Decisions(ctx, project.ID, true)
-	if err != nil || len(pending) != 3 {
+	if err != nil || len(pending) != 2 {
 		t.Fatalf("resolved Decisions stayed pending: %#v %v", pending, err)
 	}
 	all, err := db.Decisions(ctx, project.ID, false)
@@ -545,7 +471,7 @@ func TestNoticeSourcesRaiseDecisionsOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	pending, err = db.Decisions(ctx, project.ID, true)
-	if err != nil || len(pending) != 3 {
+	if err != nil || len(pending) != 2 {
 		t.Fatalf("repeated failure duplicated pending recovery Decision: %#v %v", pending, err)
 	}
 	if err := db.TransitionWithApproval(ctx, failed.ID, store.StateFailed, store.StateTornDown, "user", "discarded", "discard", "User requested discard"); err != nil {

@@ -48,17 +48,6 @@ type Defaults struct {
 	DeleteBranchOnMerge  bool   `toml:"delete_branch_on_merge" json:"delete_branch_on_merge"`
 }
 
-type ReviewLoop struct {
-	Enabled           bool     `toml:"enabled" json:"enabled"`
-	GreenhouseTimeout string   `toml:"greenhouse_timeout" json:"greenhouse_timeout"`
-	MaxRounds         int      `toml:"max_rounds" json:"max_rounds"`
-	BlockAt           string   `toml:"block_at" json:"block_at"`
-	AutoStart         bool     `toml:"auto_start" json:"auto_start"`
-	Docs              bool     `toml:"docs" json:"docs"`
-	Guidance          []string `toml:"guidance" json:"guidance"`
-	Profile           string   `toml:"profile" json:"profile"`
-}
-
 type CILoop struct {
 	MaxFixRounds   int    `toml:"max_fix_rounds" json:"max_fix_rounds"`
 	RerunCancelled int    `toml:"rerun_cancelled" json:"rerun_cancelled"`
@@ -74,14 +63,6 @@ func (c CILoop) FlakeWindowDuration() time.Duration {
 		return 0
 	}
 	return window
-}
-
-type FullPipeline struct {
-	RunWorkflows bool `toml:"run_workflows" json:"run_workflows"`
-}
-
-type Pipeline struct {
-	CandidateFiles []string `toml:"candidate_files" json:"candidate_files"`
 }
 
 type Pool struct {
@@ -200,10 +181,9 @@ type Autonomy struct {
 
 // Repository is the per-member policy of a workspace Project.
 type Repository struct {
-	CandidateFiles []string `toml:"candidate_files" json:"candidate_files"`
-	Delivery       string   `toml:"delivery" json:"delivery"`
-	TargetBranch   string   `toml:"target_branch" json:"target_branch"`
-	Forge          string   `toml:"forge" json:"forge,omitempty"`
+	Delivery     string `toml:"delivery" json:"delivery"`
+	TargetBranch string `toml:"target_branch" json:"target_branch"`
+	Forge        string `toml:"forge" json:"forge,omitempty"`
 	// DeleteBranchOnMerge is nil when the Member inherits the Project value.
 	DeleteBranchOnMerge *bool `toml:"delete_branch_on_merge" json:"delete_branch_on_merge,omitempty"`
 }
@@ -239,7 +219,6 @@ type Budget struct {
 const DefaultKnowledgeBudgetBytes = 8192
 
 type Config struct {
-	ReviewParallel      string                `toml:"review_parallel" json:"review_parallel"`
 	Repositories        map[string]Repository `toml:"repositories" json:"repositories"`
 	Lowkey              Lowkey                `toml:"lowkey" json:"lowkey"`
 	Notify              Notify                `toml:"notify" json:"notify"`
@@ -249,10 +228,7 @@ type Config struct {
 	Identity            Identity              `toml:"identity" json:"identity"`
 	Lead                Lead                  `toml:"lead" json:"lead"`
 	Defaults            Defaults              `toml:"defaults" json:"defaults"`
-	ReviewLoop          ReviewLoop            `toml:"review_loop" json:"review_loop"`
 	CILoop              CILoop                `toml:"ci_loop" json:"ci_loop"`
-	FullPipeline        FullPipeline          `toml:"full_pipeline" json:"full_pipeline"`
-	Pipeline            Pipeline              `toml:"pipeline" json:"pipeline"`
 	Pool                Pool                  `toml:"pool" json:"pool"`
 	Retention           Retention             `toml:"retention" json:"retention"`
 	Research            Research              `toml:"research" json:"research"`
@@ -498,7 +474,43 @@ func removeLegacyGateSettings(path string, values map[string]any) []string {
 		delete(values, "gate_loop")
 		warnings = append(warnings, fmt.Sprintf("%s: gate_loop was removed and is ignored", path))
 	}
+	if loop, ok := values["review_loop"].(map[string]any); ok {
+		if profile, _ := loop["profile"].(string); profile != "" {
+			warnings = append(warnings, fmt.Sprintf("%s: review_loop.profile is ignored. It %s", path, reviewLoopKeyRemoved("review_loop.profile")))
+		}
+	}
+	for _, key := range []string{"review_loop", "review_parallel", "full_pipeline", "pipeline"} {
+		if _, found := values[key]; found {
+			delete(values, key)
+			warnings = append(warnings, fmt.Sprintf("%s: %s is ignored. It %s", path, key, reviewLoopKeyRemoved(key)))
+		}
+	}
+	if repositories, ok := values["repositories"].(map[string]any); ok {
+		for name, raw := range repositories {
+			if repository, ok := raw.(map[string]any); ok {
+				if _, found := repository["candidate_files"]; found {
+					delete(repository, "candidate_files")
+					warnings = append(warnings, fmt.Sprintf("%s: repositories.%s.candidate_files is ignored. It %s", path, name, reviewLoopKeyRemoved("candidate_files")))
+				}
+			}
+		}
+	}
 	return warnings
+}
+
+// reviewLoopKeyRemoved explains a key removed with the built-in Review Loop
+// and private candidates, or returns "" for any other key.
+func reviewLoopKeyRemoved(key string) string {
+	switch {
+	case key == "review_loop.profile":
+		return "was removed; use a [[dispatch]] rule with type = \"review\""
+	case key == "review_loop" || strings.HasPrefix(key, "review_loop.") || key == "review_parallel":
+		return "was removed with the built-in Review Loop; nothing replaces it"
+	case key == "full_pipeline" || strings.HasPrefix(key, "full_pipeline.") || key == "pipeline" || strings.HasPrefix(key, "pipeline.") ||
+		key == "candidate_files" || strings.HasPrefix(key, "repositories.") && strings.HasSuffix(key, ".candidate_files"):
+		return "was removed with private candidates; Greenhouse delivery runs in the Task Sandbox"
+	}
+	return ""
 }
 
 func removeDeprecatedSettings(path string, values map[string]any) []string {
@@ -742,10 +754,7 @@ func defaultMap() map[string]any {
 		"research":        map[string]any{"native": DefaultResearch.Native, "max_active": DefaultResearch.MaxActive, "max_result_bytes": DefaultResearch.MaxResultBytes, "max_output_bytes": DefaultResearch.MaxOutputBytes, "timeout": DefaultResearch.Timeout},
 		"worker_go_cache": map[string]any{"max_size": DefaultWorkerGoCache.MaxSize, "min_age": DefaultWorkerGoCache.MinAge, "interval": DefaultWorkerGoCache.Interval},
 		"sandbox":         map[string]any{"confine": "auto"},
-		"review_loop":     map[string]any{"enabled": true, "max_rounds": 3, "block_at": "P1", "auto_start": true, "docs": false, "guidance": []string{}, "profile": "", "greenhouse_timeout": "90m"},
 		"ci_loop":         map[string]any{"max_fix_rounds": 3, "rerun_cancelled": 1, "flake_window": "168h"},
-		"full_pipeline":   map[string]any{"run_workflows": false},
-		"pipeline":        map[string]any{"candidate_files": []string{}},
 		"lead":            map[string]any{"kind": "", "profiles": map[string]any{}},
 		"lowkey":          map[string]any{"lead": false},
 		"notify":          map[string]any{"command": ""},
@@ -822,10 +831,6 @@ func (c Config) Validate(projectFile bool) error {
 	return issues[0]
 }
 
-func validCandidatePath(path string) bool {
-	return path != "" && filepath.IsLocal(path) && filepath.Clean(path) == path && path != "." && !strings.ContainsAny(path, `\\*?[]`)
-}
-
 // ValidationIssues returns all independent semantic config errors in stable
 // order. Validate retains the first error for normal load and setup paths.
 func (c Config) ValidationIssues(projectFile bool) []error {
@@ -887,20 +892,8 @@ func (c Config) ValidationIssues(projectFile bool) []error {
 	}
 	for _, name := range sortedMapKeys(c.Repositories) {
 		repo := c.Repositories[name]
-		for _, path := range repo.CandidateFiles {
-			if !validCandidatePath(path) {
-				add("repositories."+name+".candidate_files", "entries must be plain repository-relative paths without glob characters")
-				break
-			}
-		}
 		if !oneOf(repo.Forge, "", "auto", "github", "gitlab") {
 			add("repositories."+name+".forge", "must be auto, github or gitlab")
-		}
-	}
-	for _, path := range c.Pipeline.CandidateFiles {
-		if !validCandidatePath(path) {
-			add("pipeline.candidate_files", "entries must be plain repository-relative paths without glob characters")
-			break
 		}
 	}
 	if !oneOf(c.Defaults.MergeMethod, "squash", "merge", "rebase") {
@@ -926,14 +919,6 @@ func (c Config) ValidationIssues(projectFile bool) []error {
 	if c.DispatchDefault.Use != "" {
 		if _, ok := c.Profiles[c.DispatchDefault.Use]; !ok {
 			add("dispatch.default.use", "references unknown Profile "+c.DispatchDefault.Use)
-		}
-	}
-	if timeout, err := time.ParseDuration(c.ReviewLoop.GreenhouseTimeout); err != nil || timeout <= 0 {
-		add("review_loop.greenhouse_timeout", "must be a positive duration")
-	}
-	if c.ReviewLoop.Profile != "" {
-		if _, ok := c.Profiles[c.ReviewLoop.Profile]; !ok {
-			add("review_loop.profile", "references unknown Profile "+c.ReviewLoop.Profile)
 		}
 	}
 	for i, rule := range c.Dispatch {

@@ -39,68 +39,6 @@ func skillHookMarkerPath(fixture *prMergeFixture) string {
 	return filepath.Join(fixture.home, "projects", "shop", "tasks", "t1", skillUseMarker)
 }
 
-func TestValidationDocsAndLintRefuseWhileAConfiguredRoleSkillHasNoUses(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
-	installFullPipelinePlan(t, fixture)
-	installRoleSkills(t, fixture, "posse-no-comments", "posse-deslop")
-	if err := os.MkdirAll(filepath.Dir(skillHookMarkerPath(fixture)), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(skillHookMarkerPath(fixture), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	submitThroughCLI(t, fixture)
-	candidate, err := fixture.db.LatestValidationCandidate(context.Background(), fixture.task.ID, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	recordCandidateReviewPass(t, fixture, candidate.CandidateSHA)
-	if code, output, stderr := runCandidateCLI(t, fixture, candidate, "validate", "test", "--verify", "go test ./... -> passed", "--proof", "Intent and E2E behavior verified"); code != 0 {
-		t.Fatalf("test stage: exit=%d output=%s stderr=%s", code, output, stderr)
-	}
-	docs := []string{"validate", "docs", "--no-comments", "passed", "--no-owner-doc-change", "No owner documentation changes are warranted", "--proof", "No unnecessary comments; complete PR description prepared"}
-	lint := []string{"validate", "lint", "--proof", "Configured Gates passed", "--coverage", "No repository workflow jobs are configured locally"}
-	for _, args := range [][]string{docs, lint} {
-		code, output, _ := runCandidateCLI(t, fixture, candidate, args...)
-		if code != 1 || !strings.Contains(output, "role_skills_unused") || !strings.Contains(output, "posse-no-comments") || !strings.Contains(output, "posse-deslop") {
-			t.Fatalf("%s with unused role skills: exit=%d output=%s", args[1], code, output)
-		}
-	}
-	if err := fixture.db.RecordTaskSkillUse(context.Background(), fixture.task.ID, "posse-deslop"); err != nil {
-		t.Fatal(err)
-	}
-	code, output, _ := runCandidateCLI(t, fixture, candidate, docs...)
-	if code != 1 || !strings.Contains(output, "role_skills_unused") || !strings.Contains(output, "posse-no-comments") || strings.Contains(output, "posse-deslop") {
-		t.Fatalf("docs with one unused role skill: exit=%d output=%s", code, output)
-	}
-	if err := fixture.db.RecordTaskSkillUse(context.Background(), fixture.task.ID, "posse-no-comments"); err != nil {
-		t.Fatal(err)
-	}
-	for _, args := range [][]string{docs, lint} {
-		if code, output, stderr := runCandidateCLI(t, fixture, candidate, args...); code != 0 {
-			t.Fatalf("%s with every role skill used: exit=%d output=%s stderr=%s", args[1], code, output, stderr)
-		}
-	}
-}
-
-func TestValidationIgnoresRoleSkillsWhenUsesAreNotRecorded(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
-	installFullPipelinePlan(t, fixture)
-	installRoleSkills(t, fixture, "posse-deslop")
-	submitThroughCLI(t, fixture)
-	candidate, err := fixture.db.LatestValidationCandidate(context.Background(), fixture.task.ID, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	recordCandidateReviewPass(t, fixture, candidate.CandidateSHA)
-	if code, output, stderr := runCandidateCLI(t, fixture, candidate, "validate", "test", "--verify", "go test ./... -> passed", "--proof", "Intent and E2E behavior verified"); code != 0 {
-		t.Fatalf("test stage: exit=%d output=%s stderr=%s", code, output, stderr)
-	}
-	if code, output, stderr := runCandidateCLI(t, fixture, candidate, "validate", "docs", "--no-comments", "passed", "--no-owner-doc-change", "No owner documentation changes are warranted", "--proof", "No unnecessary comments; complete PR description prepared"); code != 0 {
-		t.Fatalf("docs for a Task launched without the skill hook: exit=%d output=%s stderr=%s", code, output, stderr)
-	}
-}
-
 func TestNoChangeDoneDoesNotRequireDiffTriggeredRoleSkills(t *testing.T) {
 	fixture := newPRMergeFixture(t, "local", store.StateWorking)
 	installFullPipelinePlan(t, fixture)

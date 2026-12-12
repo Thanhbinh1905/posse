@@ -413,27 +413,24 @@ func (s *Service) prRefresh(ctx *axi.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		title, body, err := s.readForgeMetadata(ctx.Context, target)
+		title, _, err := s.readForgeMetadata(ctx.Context, target)
 		if err != nil {
-			return axi.Failure("forge_unavailable", "could not read the PR/MR title and body: "+err.Error(), true, "Retry `posse pr refresh "+target.taskLabel()+"`; no forge effect was attempted")
+			return axi.Failure("forge_unavailable", "could not read the PR/MR title: "+err.Error(), true, "Retry `posse pr refresh "+target.taskLabel()+"`; no forge effect was attempted")
 		}
-		wantTitle, wantBody, digest, err := s.desiredForgeMetadata(ctx.Context, db, target, body)
+		wantTitle, err := s.desiredForgeTitle(target)
 		if err != nil {
 			return err
 		}
 		// Edits set exact values, so a repeat cannot duplicate an effect; an
 		// unknown earlier outcome is still settled from the metadata just read.
 		if _, err := s.settleUnresolvedOperation(ctx.Context, db, target, "refresh", observation.HeadSHA, "", func(store.DeliveryOperation) (bool, error) {
-			return title == wantTitle && body == wantBody, nil
+			return title == wantTitle, nil
 		}); err != nil {
 			return err
 		}
-		if title == wantTitle && body == wantBody {
+		if title == wantTitle {
 			operation, err := db.RecordDeliveryOperation(ctx.Context, store.DeliveryOperation{DeliveryID: target.delivery.ID, Operation: "refresh", Actor: target.actor, ActorPane: target.actorPane, HeadSHA: observation.HeadSHA, Outcome: "succeeded", Detail: "already current"})
 			if err != nil {
-				return err
-			}
-			if err := recordValidationDigest(ctx.Context, db, target, digest); err != nil {
 				return err
 			}
 			return printOperation(ctx, target, operation, "current", "Posse-owned PR/MR metadata already matches")
@@ -442,24 +439,14 @@ func (s *Service) prRefresh(ctx *axi.Context, args []string) error {
 		if err != nil {
 			return stewardBeginFailure(err, target, "refresh")
 		}
-		if title != wantTitle {
-			if err := writeForgeTitle(ctx.Context, target.forge, target.prURL, wantTitle); err != nil {
-				return uncertainOperation(ctx.Context, db, target, operation, err)
-			}
-		}
-		if body != wantBody {
-			if err := writeForgeBody(ctx.Context, target.forge, target.prURL, wantBody); err != nil {
-				return uncertainOperation(ctx.Context, db, target, operation, err)
-			}
-		}
-		if err := recordValidationDigest(ctx.Context, db, target, digest); err != nil {
-			return err
+		if err := writeForgeTitle(ctx.Context, target.forge, target.prURL, wantTitle); err != nil {
+			return uncertainOperation(ctx.Context, db, target, operation, err)
 		}
 		if err := db.ResolveDeliveryOperation(ctx.Context, operation.ID, "succeeded", ""); err != nil {
 			return err
 		}
 		operation.Outcome = "succeeded"
-		return printOperation(ctx, target, operation, "refreshed", "Only the title and Posse's Validation block were rewritten; other PR/MR text is unchanged")
+		return printOperation(ctx, target, operation, "refreshed", "Only the title was rewritten; other PR/MR text is unchanged")
 	})
 }
 
@@ -688,45 +675,20 @@ func (s *Service) readForgeMetadata(ctx context.Context, target stewardTarget) (
 	return pull.Title, pull.Body, nil
 }
 
-// desiredForgeMetadata is the Posse-owned PR/MR metadata: the saved or Brief
-// title and the current Validation block inside Posse's tokenized span.
-func (s *Service) desiredForgeMetadata(ctx context.Context, db *store.DB, target stewardTarget, body string) (string, string, string, error) {
-	title := target.task.PRTitle
-	if title == "" {
-		home, err := s.homePath()
-		if err != nil {
-			return "", "", "", err
-		}
-		brief, err := readTaskBrief(home, target.project, target.task)
-		if err != nil {
-			return "", "", "", err
-		}
-		title = brief.Title
+// desiredForgeTitle is the Posse-owned PR/MR title: the saved or Brief title.
+func (s *Service) desiredForgeTitle(target stewardTarget) (string, error) {
+	if target.task.PRTitle != "" {
+		return target.task.PRTitle, nil
 	}
-	marker, err := db.GetPRBodyMarker(ctx, target.task.ID, target.member)
-	if store.IsNotFound(err) || err == nil && marker.PRURL != target.prURL {
-		return title, body, "", nil
-	}
+	home, err := s.homePath()
 	if err != nil {
-		return "", "", "", err
+		return "", err
 	}
-	summary, err := validationSummaryFor(ctx, db, target.task, target.member)
+	brief, err := readTaskBrief(home, target.project, target.task)
 	if err != nil {
-		return "", "", "", err
+		return "", err
 	}
-	next, ok := replaceValidationBlock(body, marker.Token, summary.markdown())
-	if !ok {
-		return title, body, "", nil
-	}
-	return title, next, summary.digest(), nil
-}
-
-func recordValidationDigest(ctx context.Context, db *store.DB, target stewardTarget, digest string) error {
-	if digest == "" {
-		return nil
-	}
-	_, err := db.ExecContext(ctx, `UPDATE pr_body_markers SET validation_digest=? WHERE task_id=? AND repo=? AND pr_url=?`, digest, target.task.ID, target.member, target.prURL)
-	return err
+	return brief.Title, nil
 }
 
 func writeForgeTitle(ctx context.Context, forge repositoryForge, prURL, title string) error {

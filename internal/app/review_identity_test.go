@@ -207,17 +207,6 @@ func TestReviewStartAllowsAuthorProfileAndModelInFreshSession(t *testing.T) {
 	assertReviewLaunch(t, fixture, "claude", "author", "model-a")
 }
 
-func TestReviewStartUsesReviewLoopProfile(t *testing.T) {
-	fixture := newStartFixture(t)
-	configureReviewIdentityFixture(t, fixture, "[profiles.reviewer]\nkind = \"pi\"\nmodel = \"model-b\"\n\n[review_loop]\nprofile = \"reviewer\"\n")
-	seedReviewAuthor(t, fixture)
-	output, code := startReviewIdentityTask(t, fixture)
-	if code != 0 || !strings.Contains(output, "profile: reviewer") {
-		t.Fatalf("review_loop.profile was not used: code=%d output=%s", code, output)
-	}
-	assertReviewLaunch(t, fixture, "pi", "reviewer", "model-b")
-}
-
 func startReviewIdentityTask(t *testing.T, fixture startFixture, args ...string) (string, int) {
 	t.Helper()
 	brief := filepath.Join(filepath.Dir(fixture.brief), "review-brief.md")

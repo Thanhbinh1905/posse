@@ -313,13 +313,5 @@ func (s *Service) stats(ctx *axi.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	reviewUsage, err := db.ProjectReviewUsageTotal(ctx.Context, project.ID, time.Now().AddDate(0, 0, -days).UnixMilli())
-	if err != nil {
-		return err
-	}
-	comparison, err := reviewComparison(ctx.Context, db)
-	if err != nil {
-		return err
-	}
-	return ctx.Print(axi.Object{{Key: "project", Value: project.Name}, {Key: "window_days", Value: days}, {Key: "profiles", Value: rows}, {Key: "usage", Value: usageStats}, {Key: "review_cost_usd", Value: reviewUsage.CostUSD}, {Key: "review_cost_unknown_requests", Value: reviewUsage.Unknown}, {Key: "review_comparison", Value: comparison}, {Key: "help", Value: help}})
+	return ctx.Print(axi.Object{{Key: "project", Value: project.Name}, {Key: "window_days", Value: days}, {Key: "profiles", Value: rows}, {Key: "usage", Value: usageStats}, {Key: "help", Value: help}})
 }

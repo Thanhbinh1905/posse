@@ -48,7 +48,7 @@ func (db *DB) TaskAdoptions(ctx context.Context, taskID int64) ([]TaskAdoption, 
 
 func adoptTaskTx(ctx context.Context, tx *writeTx, projectID, id int64, task Task) error {
 	a := task.Adoption
-	if task.Type != "change" || task.State == StateQueued || a.SourceTaskID == id || a.PRURL == "" || a.Repository == "" || a.Branch != task.Branch || !validValidationSHA(a.ExpectedHead) {
+	if task.Type != "change" || task.State == StateQueued || a.SourceTaskID == id || a.PRURL == "" || a.Repository == "" || a.Branch != task.Branch || !validCommitSHA(a.ExpectedHead) {
 		return ErrTaskAdoptionChanged
 	}
 	var sourceState, sourcePR, branch string
@@ -70,7 +70,7 @@ func adoptTaskTx(ctx context.Context, tx *writeTx, projectID, id int64, task Tas
 	if blocked {
 		return ErrTaskAdoptionChanged
 	}
-	if err := invalidateAdoptedTaskEvidenceTx(ctx, tx, a.SourceTaskID, a.ExpectedHead); err != nil {
+	if err := invalidateAdoptedTaskEvidenceTx(ctx, tx, a.SourceTaskID); err != nil {
 		return err
 	}
 	now := time.Now().UnixMilli()
@@ -106,7 +106,7 @@ func adoptTaskTx(ctx context.Context, tx *writeTx, projectID, id int64, task Tas
 	return err
 }
 
-func invalidateAdoptedTaskEvidenceTx(ctx context.Context, tx *writeTx, taskID int64, head string) error {
+func invalidateAdoptedTaskEvidenceTx(ctx context.Context, tx *writeTx, taskID int64) error {
 	now := time.Now().UnixMilli()
 	if _, err := tx.ExecContext(ctx, `UPDATE tasks SET gated_sha='',updated_at=? WHERE id=?`, now, taskID); err != nil {
 		return err
@@ -115,15 +115,6 @@ func invalidateAdoptedTaskEvidenceTx(ctx context.Context, tx *writeTx, taskID in
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO branch_author_invalidated_verdicts(task_id,change_task_id,invalidated_at) SELECT v.task_id,t.reviews_task_id,? FROM review_verdicts v JOIN tasks t ON t.id=v.task_id WHERE t.reviews_task_id=?`, now, taskID); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE review_rounds SET status='void',verdict=NULL WHERE ship_task_id=? AND status IN ('admitted','verdict')`, taskID); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE validation_candidates SET state='stale',updated_at=? WHERE task_id=? AND state IN ('preparing','active','promoting')`, now, taskID); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE validation_stage_results SET status='invalidated',invalidated_by_sha=? WHERE task_id=? AND status IN ('passed','failed')`, head, taskID); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM approvals WHERE task_id=?`, taskID); err != nil {

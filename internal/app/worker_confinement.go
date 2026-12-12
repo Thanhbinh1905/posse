@@ -18,7 +18,6 @@ import (
 	"github.com/thanhbinh1905/posse/internal/confine"
 	"github.com/thanhbinh1905/posse/internal/heavy"
 	"github.com/thanhbinh1905/posse/internal/store"
-	"github.com/thanhbinh1905/posse/internal/taskplan"
 )
 
 type workerGitRepository struct {
@@ -55,8 +54,8 @@ func workerConfinementRequired(mode string) error {
 // workerLaunchEnvironment returns the environment a Worker harness starts
 // with, confined when the kernel supports it. An empty value unsets its key.
 // A resumed harness session moves into the config directory the launch uses.
-func (s *Service) workerLaunchEnvironment(home, sandbox, scratch, taskHome, kind, session, mode string, projectID int64, plan *taskplan.Plan, gitRepositories []workerGitRepository) (map[string]string, error) {
-	confined, err := s.workerConfinedEnvironment(home, sandbox, scratch, taskHome, kind, mode, projectID, plan, gitRepositories)
+func (s *Service) workerLaunchEnvironment(home, sandbox, scratch, taskHome, kind, session, mode string, projectID int64, gitRepositories []workerGitRepository) (map[string]string, error) {
+	confined, err := s.workerConfinedEnvironment(home, sandbox, scratch, taskHome, kind, mode, projectID, gitRepositories)
 	if err != nil {
 		return nil, err
 	}
@@ -67,9 +66,7 @@ func (s *Service) workerLaunchEnvironment(home, sandbox, scratch, taskHome, kind
 		confined = unconfinedWorkerEnvironment(home, taskHome)
 	}
 	env := map[string]string{workerHomeEnv: home, "GOTELEMETRY": "off"}
-	if !planUsesPrivateCandidates(plan) {
-		env["PATH"] = effectiveUserShellPath(home, os.Getenv("PATH"))
-	}
+	env["PATH"] = effectiveUserShellPath(home, os.Getenv("PATH"))
 	for key, value := range confined {
 		env[key] = value
 	}
@@ -78,19 +75,13 @@ func (s *Service) workerLaunchEnvironment(home, sandbox, scratch, taskHome, kind
 
 // workerConfinedEnvironment returns the environment of a confined launch, or
 // nil when the Worker runs unconfined.
-func (s *Service) workerConfinedEnvironment(home, sandbox, scratch, taskHome, kind, mode string, projectID int64, plan *taskplan.Plan, gitRepositories []workerGitRepository) (map[string]string, error) {
+func (s *Service) workerConfinedEnvironment(home, sandbox, scratch, taskHome, kind, mode string, projectID int64, gitRepositories []workerGitRepository) (map[string]string, error) {
 	if !s.ConfineWorkers {
 		return nil, nil
 	}
 	// Only a binary built by the E2E suite runs its fake harnesses unconfined,
 	// and only in auto mode; tests of confinement itself opt back in.
 	if e2eHarnessBuild && mode != "strict" && os.Getenv("POSSE_TEST_HERDR") == "1" && os.Getenv("POSSE_TEST_CONFINE") != "1" {
-		return nil, nil
-	}
-	if planUsesPrivateCandidates(plan) {
-		if mode == "strict" {
-			return nil, confinementRefused("built-in full-pipeline review publishes through private candidates outside the Task Sandbox")
-		}
 		return nil, nil
 	}
 	return workerConfinementEnvironment(home, sandbox, scratch, taskHome, kind, mode, projectID, gitRepositories)
@@ -122,24 +113,6 @@ func unconfinedWorkerEnvironment(home, taskHome string) map[string]string {
 		env[key] = userEnvironment(key)
 	}
 	return env
-}
-
-// planUsesPrivateCandidates reports whether the Worker's `posse publish`
-// creates built-in full-pipeline candidate checkouts and refs, which live
-// outside every confined write rule.
-func planUsesPrivateCandidates(plan *taskplan.Plan) bool {
-	if plan == nil || plan.FrozenReviewProvider() == store.GreenhouseReviewProvider {
-		return false
-	}
-	if plan.Review == "full-pipeline" {
-		return true
-	}
-	for _, member := range plan.Execution.Members {
-		if member.Review == "full-pipeline" {
-			return true
-		}
-	}
-	return false
 }
 
 // harnessLayout describes the active config directory a harness reads.

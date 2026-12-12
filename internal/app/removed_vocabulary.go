@@ -51,6 +51,15 @@ func legacyAdapterWatch(guardedAdapter func(*axi.Context, []string) error, legac
 	}
 }
 
+// removedCommand fails a removed command with a note on what replaces it.
+func removedCommand(path, reason, help string) *axi.Command {
+	name := path[strings.LastIndex(path, " ")+1:]
+	note := "posse " + path + " was removed: " + reason
+	return &axi.Command{Name: name, Hidden: true, Summary: note + ". " + help + ".", Handler: func(*axi.Context, []string) error {
+		return axi.Failure("command_removed", note, false, help)
+	}}
+}
+
 func removedFlag(command, name string) string {
 	switch {
 	case command == "merge" && name == "merge":

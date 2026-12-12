@@ -6,48 +6,19 @@ import (
 	"fmt"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
-	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
-func (s *Service) recordWorkerSignalWithContinuity(
-	ctx context.Context,
-	db *store.DB,
-	project store.Project,
-	cfg config.Config,
-	task store.Task,
-	verb, note string,
-	data any,
-	noticeKind string,
-	verdict *store.ReviewVerdictInput,
-	inPlace bool,
-	resolutions ...*store.ReviewFixResolutionsInput,
-) (store.State, error) {
-	var reviewResolutions *store.ReviewFixResolutionsInput
-	if len(resolutions) > 0 {
-		reviewResolutions = resolutions[0]
-	}
-	record := func(validation *store.ValidationContinuitySnapshot) (store.State, error) {
-		if validation != nil {
-			if reviewResolutions != nil {
-				return db.RecordWorkerSignalWithValidationAndResolutions(ctx, task, verb, note, data, noticeKind, *validation, reviewResolutions)
-			}
-			return db.RecordWorkerSignalWithValidation(ctx, task, verb, note, data, noticeKind, *validation)
-		}
-		if reviewResolutions != nil {
-			return db.RecordWorkerSignalWithResolutions(ctx, task, verb, note, data, noticeKind, verdict, reviewResolutions)
-		}
+func (s *Service) recordWorkerSignalWithContinuity(ctx context.Context, db *store.DB, project store.Project, task store.Task, verb, note string, data any, noticeKind string, verdict *store.ReviewVerdictInput) (store.State, error) {
+	if verb != "done" || task.Type != "change" || project.IsWorkspace() || task.MergeMode == "greenhouse" {
 		return db.RecordWorkerSignalWithVerdict(ctx, task, verb, note, data, noticeKind, verdict)
-	}
-	if verb != "done" || task.Type != "change" || inPlace || project.IsWorkspace() || greenhouseFullPipelineTaskWithConfig(task, cfg, "") {
-		return record(nil)
 	}
 	for attempt := 0; attempt < 3; attempt++ {
 		validation, err := s.checkedValidationContinuity(ctx, db, project, task)
 		if err != nil {
 			return "", err
 		}
-		state, err := record(&validation)
+		state, err := db.RecordWorkerSignalWithValidation(ctx, task, verb, note, data, noticeKind, validation)
 		if !errors.Is(err, store.ErrValidationHeadsChanged) {
 			return state, err
 		}
@@ -65,22 +36,12 @@ func (s *Service) checkedValidationContinuity(ctx context.Context, db *store.DB,
 	if err != nil {
 		return validation, err
 	}
-	worktreePath := task.WorktreePath
-	if fullPipelineSelected(task, "") {
-		candidate, candidateErr := db.LatestValidationCandidate(ctx, task.ID, "")
-		if candidateErr != nil {
-			return validation, candidateErr
-		}
-		if candidate.State == store.ValidationCandidateActive {
-			worktreePath = candidate.WorktreePath
-		}
-	}
-	actualHead, err := gitOutput(ctx, worktreePath, "rev-parse", "HEAD")
+	actualHead, err := gitOutput(ctx, task.WorktreePath, "rev-parse", "HEAD")
 	if err != nil {
 		return validation, err
 	}
 	for _, expectedHead := range validation.Heads {
-		descends, err := descendsThroughRewrites(ctx, db, worktreePath, task.ID, expectedHead, actualHead)
+		descends, err := descendsThroughRewrites(ctx, db, task.WorktreePath, task.ID, expectedHead, actualHead)
 		if err != nil {
 			return validation, err
 		}

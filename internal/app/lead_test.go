@@ -721,7 +721,7 @@ func TestLeadInstructionsReportNoticesProactivelyByKind(t *testing.T) {
 			if code := cli.Run([]string{"lead"}); code != 0 {
 				t.Fatalf("posse lead failed: %s", output.String())
 			}
-			for _, phrase := range []string{"When Posse delivers a Notice", "Run `posse`", "handle every Notice", "tell the User the outcome in your own words without waiting to be asked", "supervise Workers", "--name <name>", "then run `posse ack", "The optional Brief fields `ticket:` and `refs:` are available for forge issue links", "Invite a plain-language reply", "Never ask the User to run a Posse command", "Only a new, explicit User reply about that Decision authorizes an answer", "--head <head> --user-approved=<quote>", "`ticket:` names the one issue a Change Task closes", "`issues: [<one issue>]` is accepted as the same ticket", "`refs:` adds non-closing references", "qualify the ticket and each reference with its member name as `member#number`", "ticket: worker#12", "posse send <task> --interrupt <message>", "delivers the redirect before queued messages", "posse interrupt <task>", "posse unsend <message-id>", "refuses once delivery is claimed or submitting"} {
+			for _, phrase := range []string{"When Posse delivers a Notice", "Run `posse`", "handle every Notice", "tell the User the outcome in your own words without waiting to be asked", "supervise Workers", "--name <name>", "then run `posse ack", "The optional Brief fields `ticket:` and `refs:` are available for forge issue links", "`ticket:` names the one issue a Change Task closes", "`issues: [<one issue>]` is accepted as the same ticket", "`refs:` adds non-closing references", "qualify the ticket and each reference with its member name as `member#number`", "ticket: worker#12", "posse send <task> --interrupt <message>", "delivers the redirect before queued messages", "posse interrupt <task>", "posse unsend <message-id>", "refuses once delivery is claimed or submitting"} {
 				if !strings.Contains(output.String(), phrase) {
 					t.Fatalf("Lead instructions omitted %q: %s", phrase, output.String())
 				}
@@ -833,7 +833,7 @@ func TestWorkerProtocolScopesPRPublishing(t *testing.T) {
 
 func TestWorkerProtocolUsesGreenhouseForGreenhouseDelivery(t *testing.T) {
 	protocol := workerProtocol("/home/user/.posse", store.Project{Name: "shop"}, store.Task{Seq: 1, Type: "change", MergeMode: "greenhouse"}, dispatch.Brief{Type: "change", DoneWhen: "the PR is green"}, "/tmp/launch.md", "/home/user/.posse/scratch/shop/t1", "none", "launch:1")
-	for _, want := range []string{"greenhouse axi pipeline --intent", "greenhouse axi inspect", "AXI `handback`", "git push origin HEAD:refs/heads/<task-branch>", "--greenhouse-run <run-id>", "Follow every repair and re-review until the run reaches `ci-ready`", "findings word for word", "posse signal failed"} {
+	for _, want := range []string{"greenhouse axi pipeline --intent", "greenhouse axi inspect", "AXI `handback`", "git push origin HEAD:refs/heads/<task-branch>", "--pr <delivery.pr_url>", "Follow every repair and re-review until the run reaches `ci-ready`", "findings word for word", "posse signal failed"} {
 		if !strings.Contains(protocol, want) {
 			t.Errorf("Greenhouse Worker protocol lacks %q: %s", want, protocol)
 		}

@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
-	"time"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/config"
@@ -119,7 +117,7 @@ func resolveTaskPlan(ctx context.Context, home string, project store.Project, cf
 		ReviewOf: task.ReviewsTaskID, Delivery: delivery,
 		Autonomy: cfg.Autonomy, ConfigSources: cfg.Files, UserChoice: choice, ProseLanguage: artifactProseLanguage,
 		Paths:           taskplan.Paths{Scratch: filepath.Join(root, "scratch", project.Name, "{task}"), Output: filepath.Join(root, "projects", project.Name, "tasks", "{task}")},
-		ValidationLoops: &taskplan.ValidationLoops{Review: cfg.ReviewLoop, CI: cfg.CILoop, ReviewParallel: cfg.ReviewParallel},
+		ValidationLoops: &taskplan.ValidationLoops{CI: cfg.CILoop},
 		MergeMethod:     cfg.Defaults.MergeMethod, Pool: config.Pool{Clean: cfg.Pool.Clean, Setup: cfg.Pool.Setup},
 		DeleteBranchOnMerge: cfg.Defaults.DeleteBranchOnMerge, TaskBudgetTokens: cfg.Budget.TaskTokens})
 }
@@ -130,24 +128,9 @@ func restoreAdmittedLaunchFiles(home string, project store.Project, task store.T
 	if err := writeSelectedInputFiles(plan.Paths.Output, plan.Inputs); err != nil {
 		return err
 	}
-	roundFiles := make(map[string][]byte)
-	for _, input := range plan.Inputs {
-		if input.Role == "review-round-file" {
-			roundFiles[input.Source] = input.Bytes
-		}
-	}
-	if len(roundFiles) > 0 {
-		if err := writeReviewRoundFiles(plan.Paths.Output, roundFiles); err != nil {
-			return err
-		}
-	}
 	briefPath := filepath.Join(plan.Paths.Output, "brief.md")
 	if _, err := os.Stat(briefPath); os.IsNotExist(err) {
-		briefBytes := plan.Inputs[0].Bytes
-		if len(roundFiles) > 0 {
-			briefBytes = []byte(withReviewDir(string(briefBytes), plan.Paths.Output))
-		}
-		if err := writeFile(briefPath, briefBytes); err != nil {
+		if err := writeFile(briefPath, plan.Inputs[0].Bytes); err != nil {
 			return err
 		}
 	} else if err != nil {
@@ -159,11 +142,7 @@ func restoreAdmittedLaunchFiles(home string, project store.Project, task store.T
 	} else if !os.IsNotExist(err) {
 		return err
 	}
-	briefText := string(plan.Inputs[0].Bytes)
-	if len(roundFiles) > 0 {
-		briefText = withReviewDir(briefText, plan.Paths.Output)
-	}
-	brief, err := dispatch.ParseHistoricalBriefText(briefText)
+	brief, err := dispatch.ParseHistoricalBriefText(string(plan.Inputs[0].Bytes))
 	if err != nil {
 		return err
 	}
@@ -221,46 +200,10 @@ func (s *Service) status(ctx *axi.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	output := axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: string(task.State)}, {Key: "admission", Value: admission}, {Key: "launches", Value: task.Launches}, {Key: "review_evidence", Value: reviewEvidenceStatus(task)}}
+	output := axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: string(task.State)}, {Key: "admission", Value: admission}, {Key: "launches", Value: task.Launches}}
 	if heavy.IsWaiting(home, project.Name, taskIDString(task.Seq)) {
 		output = append(output, axi.Field{Key: "waiting", Value: "heavy slot"}, axi.Field{Key: "holders", Value: heavy.HolderSummary()})
 	}
-	if greenhouse, err := greenhouseTaskStatus(ctx.Context, db, task, time.Now()); err != nil {
-		return err
-	} else if greenhouse != "" {
-		output = append(output, axi.Field{Key: "greenhouse", Value: greenhouse})
-	}
-	findings, err := db.ReviewFindingsForTask(ctx.Context, task.ID)
-	if err != nil {
-		return err
-	}
-	openFindings := make([]map[string]any, 0)
-	for _, finding := range findings {
-		if !oneOfString(finding.State, "open", "fix_claimed", "unverified", "disputed", "regressed") {
-			continue
-		}
-		openFindings = append(openFindings, map[string]any{
-			"id": "F-" + strconv.Itoa(finding.FindingSeq), "pattern": "P-" + strconv.Itoa(finding.PatternSeq),
-			"title": finding.Title, "state": finding.State, "severity": finding.Severity,
-			"repository": finding.Repository, "path": finding.Path, "symbol": finding.Symbol,
-			"fix_guidance": finding.FixGuidance,
-		})
-	}
-	providerFindings, err := db.ProviderFindingsForTask(ctx.Context, task.ID)
-	if err != nil {
-		return err
-	}
-	for _, finding := range providerFindings {
-		if !reviewFindingActionable(store.ReviewFindingDetail{State: finding.State}) {
-			continue
-		}
-		openFindings = append(openFindings, map[string]any{
-			"id": "G-" + strconv.Itoa(finding.FindingSeq), "pattern": "P-" + strconv.Itoa(finding.PatternSeq),
-			"title": finding.Title, "state": finding.State, "severity": finding.Severity,
-			"repository": finding.Repository, "path": finding.Path, "fix_guidance": finding.FixGuidance,
-		})
-	}
-	output = append(output, axi.Field{Key: "open_findings", Value: openFindings})
 	if children, err := taskResearchViews(ctx.Context, db, task); err != nil {
 		return err
 	} else if len(children) > 0 {

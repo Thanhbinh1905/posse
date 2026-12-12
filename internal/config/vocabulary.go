@@ -89,6 +89,9 @@ func unknownKeyReason(key string) string {
 	if key == "defaults.auto_recover" {
 		return autoRecoverRemoved
 	}
+	if reason := reviewLoopKeyRemoved(key); reason != "" {
+		return reason
+	}
 	replacement := ReplacementKey(key)
 	if replacement == "" {
 		replacement = key

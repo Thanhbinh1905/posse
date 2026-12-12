@@ -95,10 +95,6 @@ func TestDecisionNoticeLookupsSkipProjectHistory(t *testing.T) {
 	if err != nil || len(sources) != 1 || sources[0].ID != f.mergeReadyNotice {
 		t.Fatalf("decision source Notices = %v, %v; want only live merge_ready %d", noticeIDs(sources), err, f.mergeReadyNotice)
 	}
-	caps, err := f.db.ReviewCapNotices(ctx, f.project.ID)
-	if err != nil || len(caps) != 1 || caps[0].ID != f.reviewCapNotice {
-		t.Fatalf("Review cap Notices = %v, %v; want only live %d", noticeIDs(caps), err, f.reviewCapNotice)
-	}
 	exited, err := f.db.UnansweredWorkerExitedNotices(ctx, f.project.ID)
 	if err != nil || len(exited) != 1 || exited[0].ID != f.workerExitedNotice {
 		t.Fatalf("unanswered worker_exited Notices = %v, %v; want only live %d", noticeIDs(exited), err, f.workerExitedNotice)
@@ -116,7 +112,6 @@ func TestDecisionNoticeLookupsSkipProjectHistory(t *testing.T) {
 
 	for name, query := range map[string]string{
 		"DecisionSourceNotices":         decisionSourceNoticesQuery,
-		"ReviewCapNotices":              reviewCapNoticesQuery,
 		"UnansweredWorkerExitedNotices": unansweredWorkerExitedNoticesQuery,
 	} {
 		rows, err := f.db.QueryContext(ctx, "EXPLAIN QUERY PLAN "+query, f.project.ID, f.project.ID, f.project.ID)

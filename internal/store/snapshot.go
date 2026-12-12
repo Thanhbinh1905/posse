@@ -94,35 +94,20 @@ type TaskSnapshot struct {
 	Deliveries         []Delivery          `toml:"deliveries,omitempty"`
 	DeliveryOperations []DeliveryOperation `toml:"delivery_operations,omitempty"`
 	// Members and TaskRepos are set for a workspace Project only.
-	Members         []ProjectRepo             `toml:"members,omitempty"`
-	TaskRepos       []TaskRepo                `toml:"task_repos,omitempty"`
-	TargetChanges   []TaskTargetChange        `toml:"target_changes,omitempty"`
-	PlanRevisions   []string                  `toml:"plan_revisions,omitempty"`
-	BudgetUsage     []BudgetUsageRecord       `toml:"budget_usage,omitempty"`
-	BudgetCrossings []BudgetCrossing          `toml:"budget_crossings,omitempty"`
-	LaunchUsage     []TaskLaunchUsage         `toml:"launch_usage,omitempty"`
-	ReviewRequests  []GreenhouseReviewRequest `toml:"greenhouse_review_requests,omitempty"`
-	ReviewUsage     []TaskReviewUsage         `toml:"review_usage,omitempty"`
+	Members         []ProjectRepo       `toml:"members,omitempty"`
+	TaskRepos       []TaskRepo          `toml:"task_repos,omitempty"`
+	TargetChanges   []TaskTargetChange  `toml:"target_changes,omitempty"`
+	PlanRevisions   []string            `toml:"plan_revisions,omitempty"`
+	BudgetUsage     []BudgetUsageRecord `toml:"budget_usage,omitempty"`
+	BudgetCrossings []BudgetCrossing    `toml:"budget_crossings,omitempty"`
+	LaunchUsage     []TaskLaunchUsage   `toml:"launch_usage,omitempty"`
 	// ReviewTargets and ReviewVerdict are set for a Review Task only.
 	ReviewTargets []ReviewTarget `toml:"review_targets,omitempty"`
 	ReviewVerdict *ReviewVerdict `toml:"review_verdict,omitempty"`
 	// ReviewReceipts are the no-mistakes receipts that qualified a Change Task
 	// before no-mistakes was removed; they are kept as history.
-	ReviewReceipts           []ReviewReceipt           `toml:"review_receipts,omitempty"`
-	ProviderFindingPatterns  []ProviderFindingPattern  `toml:"provider_finding_patterns,omitempty"`
-	ProviderFindings         []ProviderFindingRecord   `toml:"provider_findings,omitempty"`
-	ProviderFindingEvents    []ProviderFindingEvent    `toml:"provider_finding_events,omitempty"`
-	FixRoundProviderFindings []FixRoundProviderFinding `toml:"fix_round_provider_findings,omitempty"`
-	ReviewRounds             []ReviewRound             `toml:"review_rounds,omitempty"`
-	ReviewPatterns           []ReviewPattern           `toml:"review_patterns,omitempty"`
-	ReviewFindings           []ReviewFinding           `toml:"review_findings,omitempty"`
-	ReviewFindingEvents      []ReviewFindingEvent      `toml:"review_finding_events,omitempty"`
-	ReviewCarries            []ReviewCarry             `toml:"review_carries,omitempty"`
-	ReviewCapGrant           *ReviewCapGrant           `toml:"review_cap_grant,omitempty"`
-	ReviewDispositions       []ReviewDisposition       `toml:"review_dispositions,omitempty"`
-	ValidationFixRounds      []ValidationFixRound      `toml:"validation_fix_rounds,omitempty"`
-	ValidationCandidates     []ValidationCandidate     `toml:"validation_candidates,omitempty"`
-	ValidationStages         []ValidationStageResult   `toml:"validation_stages,omitempty"`
+	ReviewReceipts      []ReviewReceipt      `toml:"review_receipts,omitempty"`
+	ValidationFixRounds []ValidationFixRound `toml:"validation_fix_rounds,omitempty"`
 }
 
 type projectSnapshot struct {
@@ -557,20 +542,6 @@ func (db *DB) persistTask(ctx context.Context, taskID int64, persistProject bool
 	if err != nil {
 		return err
 	}
-	reviewUsage, err := db.TaskReviewUsages(ctx, taskID)
-	if err != nil {
-		return err
-	}
-	projectReviewRequests, err := db.GreenhouseReviewRequests(ctx, projectID)
-	if err != nil {
-		return err
-	}
-	var reviewRequests []GreenhouseReviewRequest
-	for _, request := range projectReviewRequests {
-		if request.TaskID == taskID {
-			reviewRequests = append(reviewRequests, request)
-		}
-	}
 	turnToken, err := db.TaskTurnToken(ctx, taskID)
 	if err != nil {
 		return err
@@ -589,7 +560,7 @@ func (db *DB) persistTask(ctx context.Context, taskID int64, persistProject bool
 		}
 		dependencyID = wait.id
 	}
-	snapshot := TaskSnapshot{Version: 1, Project: project, Task: task, WorkerTurnToken: turnToken, DependencyTaskID: dependencyID, LaunchIdentities: identities, TaskAdoptions: adoptions, Approvals: approvals, InvalidatedReviewVerdicts: invalidatedReviewVerdicts, ReportReviews: reportReviews, ReportAcceptance: reportAcceptance, PRBodyMarkers: markers, PRWatchFailures: watchFailures, Deliveries: deliveries, DeliveryOperations: deliveryOperations, TargetChanges: targetChanges, PlanRevisions: plans, BudgetUsage: budgetUsage, BudgetCrossings: budgetCrossings, LaunchUsage: launchUsage, ReviewRequests: reviewRequests, ReviewUsage: reviewUsage}
+	snapshot := TaskSnapshot{Version: 1, Project: project, Task: task, WorkerTurnToken: turnToken, DependencyTaskID: dependencyID, LaunchIdentities: identities, TaskAdoptions: adoptions, Approvals: approvals, InvalidatedReviewVerdicts: invalidatedReviewVerdicts, ReportReviews: reportReviews, ReportAcceptance: reportAcceptance, PRBodyMarkers: markers, PRWatchFailures: watchFailures, Deliveries: deliveries, DeliveryOperations: deliveryOperations, TargetChanges: targetChanges, PlanRevisions: plans, BudgetUsage: budgetUsage, BudgetCrossings: budgetCrossings, LaunchUsage: launchUsage}
 	if task.Type == "review" {
 		if snapshot.ReviewTargets, err = db.ReviewTargets(ctx, taskID); err != nil {
 			return err
@@ -604,33 +575,9 @@ func (db *DB) persistTask(ctx context.Context, taskID int64, persistProject bool
 		return err
 	}
 	if task.Type == "change" {
-		if snapshot.ValidationCandidates, err = db.ValidationCandidates(ctx, taskID); err != nil {
+		if snapshot.ValidationFixRounds, err = db.validationFixRoundsForTask(ctx, taskID); err != nil {
 			return err
 		}
-		if snapshot.ValidationStages, err = db.ValidationStages(ctx, taskID); err != nil {
-			return err
-		}
-		validationState, err := db.validationStateForTask(ctx, taskID)
-		if err != nil {
-			return err
-		}
-		snapshot.ReviewRounds = validationState.ReviewRounds
-		snapshot.ReviewPatterns = validationState.ReviewPatterns
-		snapshot.ReviewFindings = validationState.ReviewFindings
-		snapshot.ReviewFindingEvents = validationState.ReviewFindingEvents
-		snapshot.ProviderFindingPatterns = validationState.ProviderFindingPatterns
-		snapshot.ProviderFindings = validationState.ProviderFindings
-		snapshot.ProviderFindingEvents = validationState.ProviderFindingEvents
-		snapshot.FixRoundProviderFindings = validationState.FixRoundProviderFindings
-		snapshot.ReviewCarries = validationState.ReviewCarries
-		snapshot.ReviewDispositions = validationState.ReviewDispositions
-		grant, err := db.ReviewCapGrant(ctx, taskID)
-		if err == nil {
-			snapshot.ReviewCapGrant = &grant
-		} else if !IsNotFound(err) {
-			return err
-		}
-		snapshot.ValidationFixRounds = validationState.ValidationFixRounds
 	}
 	if project.IsWorkspace() {
 		if snapshot.Members, err = db.ProjectRepos(ctx, projectID); err != nil {
@@ -994,7 +941,7 @@ func (db *DB) projectLiveStateSnapshot(ctx context.Context, projectID int64) (pr
 // recent Notices to state.
 func (db *DB) readProjectHistorySnapshot(ctx context.Context, projectID int64, state *projectStateSnapshot) error {
 	decisionRows, err := db.QueryContext(ctx, decisionSelect+` WHERE project_id=? AND
-		(answered_at=0 AND obsolete_at=0 OR id IN (SELECT decision_id FROM review_cap_grants) OR id IN (
+		(answered_at=0 AND obsolete_at=0 OR id IN (
 			SELECT id FROM decisions WHERE project_id=? ORDER BY id DESC LIMIT ?
 		)) ORDER BY id`, projectID, projectID, projectSnapshotHistoryLimit)
 	if err != nil {
@@ -1578,22 +1525,6 @@ func (db *DB) rebuild(ctx context.Context, snapshots []TaskSnapshot, projects ma
 				return err
 			}
 		}
-		for _, request := range snapshot.ReviewRequests {
-			if request.TaskID != task.ID || request.ProjectID != task.ProjectID || request.ID < 1 || request.Repository == "" || request.RequestedHead == "" || request.Provider != GreenhouseReviewProvider || request.RequestedAt < 1 || request.SettledAt < request.RequestedAt {
-				return fmt.Errorf("invalid Greenhouse review request in snapshot for t%d", task.Seq)
-			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO greenhouse_review_requests(id,project_id,task_id,repo,requested_head,provider,requested_at,settled_at,outcome,verdict_id,grant_id,failure_count) VALUES(?,?,?,?,?,?,?,?,?,?,NULLIF(?,''),?)`, request.ID, task.ProjectID, task.ID, request.Repository, request.RequestedHead, request.Provider, request.RequestedAt, request.SettledAt, request.Outcome, request.VerdictID, request.Grant, request.FailureCount); err != nil {
-				return err
-			}
-		}
-		for _, usage := range snapshot.ReviewUsage {
-			if usage.TaskID != 0 && usage.TaskID != task.ID || usage.RequestID < 1 || usage.Input < 0 || usage.Output < 0 || usage.CacheRead < 0 || usage.CacheWrite < 0 || usage.UsageJSON == "" || usage.CostUSD != nil && (*usage.CostUSD < 0 || math.IsNaN(*usage.CostUSD) || math.IsInf(*usage.CostUSD, 0)) {
-				return fmt.Errorf("invalid Greenhouse review usage in snapshot for t%d", task.Seq)
-			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO task_review_usage(request_id,task_id,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,cost_usd,usage_json) VALUES(?,?,?,?,?,?,?,?)`, usage.RequestID, task.ID, usage.Input, usage.Output, usage.CacheRead, usage.CacheWrite, usage.CostUSD, usage.UsageJSON); err != nil {
-				return err
-			}
-		}
 		for _, approval := range snapshot.Approvals {
 			if approval.TaskID != task.ID || approval.ID < 1 || approval.Action == "" || approval.At < 1 {
 				return fmt.Errorf("invalid approval in snapshot for t%d", task.Seq)
@@ -1744,89 +1675,6 @@ func (db *DB) rebuild(ctx context.Context, snapshots []TaskSnapshot, projects ma
 				return fmt.Errorf("rebuild t%d review receipt: %w", task.Seq, err)
 			}
 		}
-		for _, round := range snapshot.ReviewRounds {
-			if round.ChangeTaskID != 0 && round.ChangeTaskID != task.ID {
-				return fmt.Errorf("review round in snapshot for t%d belongs to Task %d", task.Seq, round.ChangeTaskID)
-			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO review_rounds(ship_task_id,round,review_task_id,repository,scope_kind,scope_base_sha,head_sha,target_commit_sha,baseline_tree,delta_sha256,conflicted_paths_json,status,verdict,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-				task.ID, round.Round, round.ReviewTaskID, round.Repository, round.ScopeKind, round.ScopeBaseSHA, round.HeadSHA, round.TargetCommitSHA, round.BaselineTree, round.DeltaSHA256, round.ConflictedPaths, round.Status, nullableText(round.Verdict), round.CreatedAt); err != nil {
-				return fmt.Errorf("rebuild t%d review round: %w", task.Seq, err)
-			}
-		}
-		for _, pattern := range snapshot.ReviewPatterns {
-			if pattern.ChangeTaskID != 0 && pattern.ChangeTaskID != task.ID {
-				return fmt.Errorf("review pattern in snapshot for t%d belongs to Task %d", task.Seq, pattern.ChangeTaskID)
-			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO review_patterns(id,ship_task_id,seq,key,title,rule,root_cause,fix_guidance,merged_into,created_round) VALUES(?,?,?,?,?,?,?,?,?,?)`,
-				pattern.ID, task.ID, pattern.Seq, pattern.Key, pattern.Title, pattern.Rule, pattern.RootCause, pattern.FixGuidance, nullableID(pattern.MergedInto), pattern.CreatedRound); err != nil {
-				return fmt.Errorf("rebuild t%d review pattern: %w", task.Seq, err)
-			}
-		}
-		for _, finding := range snapshot.ReviewFindings {
-			if finding.ChangeTaskID != 0 && finding.ChangeTaskID != task.ID {
-				return fmt.Errorf("review finding in snapshot for t%d belongs to Task %d", task.Seq, finding.ChangeTaskID)
-			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO review_findings(id,ship_task_id,seq,pattern_id,fingerprint,round,repository,path,symbol,excerpt,line_at_report,head_sha,severity,origin,in_scope,state,follow_up_url,inherited_from) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-				finding.ID, task.ID, finding.Seq, finding.PatternID, finding.Fingerprint, finding.Round, finding.Repository, finding.Path, finding.Symbol, finding.Excerpt, finding.LineAtReport, finding.HeadSHA, finding.Severity, finding.Origin, finding.InScope, finding.State, finding.FollowUpURL, nullableID(finding.InheritedFrom)); err != nil {
-				return fmt.Errorf("rebuild t%d review finding: %w", task.Seq, err)
-			}
-		}
-		for _, event := range snapshot.ReviewFindingEvents {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO review_finding_events(id,finding_id,round,event,actor,note,user_quote,at) VALUES(?,?,?,?,?,?,?,?)`,
-				event.ID, event.FindingID, event.Round, event.Event, event.Actor, event.Note, event.UserQuote, event.At); err != nil {
-				return fmt.Errorf("rebuild t%d review finding event: %w", task.Seq, err)
-			}
-		}
-		for _, pattern := range snapshot.ProviderFindingPatterns {
-			if pattern.TaskID != 0 && pattern.TaskID != task.ID {
-				return fmt.Errorf("provider finding pattern in snapshot for t%d belongs to Task %d", task.Seq, pattern.TaskID)
-			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO provider_finding_patterns(task_id,seq,key,title,rule,fix_guidance) VALUES(?,?,?,?,?,?)`, task.ID, pattern.Seq, pattern.Key, pattern.Title, pattern.Rule, pattern.FixGuidance); err != nil {
-				return fmt.Errorf("rebuild t%d provider finding pattern: %w", task.Seq, err)
-			}
-		}
-		for _, finding := range snapshot.ProviderFindings {
-			if finding.TaskID != 0 && finding.TaskID != task.ID {
-				return fmt.Errorf("provider finding in snapshot for t%d belongs to Task %d", task.Seq, finding.TaskID)
-			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO provider_findings(id,verdict_id,task_id,provider,repo,head_sha,finding_key,pattern_seq,path,line,excerpt,severity,origin,state) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, finding.ID, finding.VerdictID, task.ID, finding.Provider, finding.Repository, finding.HeadSHA, finding.Key, finding.PatternSeq, finding.Path, finding.Line, finding.Excerpt, finding.Severity, finding.Origin, finding.State); err != nil {
-				return fmt.Errorf("rebuild t%d provider finding: %w", task.Seq, err)
-			}
-		}
-		for _, event := range snapshot.ProviderFindingEvents {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO provider_finding_events(id,finding_id,event,note,at) VALUES(?,?,?,?,?)`, event.ID, event.FindingID, event.Event, event.Note, event.At); err != nil {
-				return fmt.Errorf("rebuild t%d provider finding event: %w", task.Seq, err)
-			}
-		}
-		for _, carry := range snapshot.ReviewCarries {
-			if carry.ChangeTaskID != 0 && carry.ChangeTaskID != task.ID {
-				return fmt.Errorf("review carry in snapshot for t%d belongs to Task %d", task.Seq, carry.ChangeTaskID)
-			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO review_carries(ship_task_id,repository,from_head,to_head,target_commit_sha,tree,created_at) VALUES(?,?,?,?,?,?,?)`,
-				task.ID, carry.Repository, carry.FromHead, carry.ToHead, carry.TargetCommitSHA, carry.Tree, carry.CreatedAt); err != nil {
-				return fmt.Errorf("rebuild t%d review carry: %w", task.Seq, err)
-			}
-		}
-		if grant := snapshot.ReviewCapGrant; grant != nil {
-			if grant.TaskID != task.ID {
-				return fmt.Errorf("review cap grant belongs to another Task")
-			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO review_cap_grants(task_id,decision_id,round,result_json,created_at) VALUES(?,?,?,?,?)`, task.ID, grant.DecisionID, grant.Round, grant.ResultJSON, grant.CreatedAt); err != nil {
-				return err
-			}
-		}
-		for _, disposition := range snapshot.ReviewDispositions {
-			if disposition.Actor == "" {
-				disposition.Actor = "user"
-			}
-			if disposition.ChangeTaskID != 0 && disposition.ChangeTaskID != task.ID {
-				return fmt.Errorf("review disposition in snapshot for t%d belongs to Task %d", task.Seq, disposition.ChangeTaskID)
-			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO review_dispositions(id,ship_task_id,head_sha,decision_id,user_quote,at,actor,reason) VALUES(?,?,?,?,?,?,?,?)`,
-				disposition.ID, task.ID, disposition.HeadSHA, nullableID(disposition.DecisionID), disposition.UserQuote, disposition.At, disposition.Actor, disposition.Reason); err != nil {
-				return fmt.Errorf("rebuild t%d review disposition: %w", task.Seq, err)
-			}
-		}
 		for _, fixRound := range snapshot.ValidationFixRounds {
 			if fixRound.ChangeTaskID != 0 && fixRound.ChangeTaskID != task.ID {
 				return fmt.Errorf("validation fix round in snapshot for t%d belongs to Task %d", task.Seq, fixRound.ChangeTaskID)
@@ -1838,36 +1686,6 @@ func (db *DB) rebuild(ctx context.Context, snapshots []TaskSnapshot, projects ma
 			if _, err := tx.ExecContext(ctx, `INSERT INTO validation_fix_rounds(id,ship_task_id,kind,seq,expected_base_head,dedupe_key,message_id,created_at,member_heads_json) VALUES(?,?,?,?,?,?,?,?,?)`,
 				fixRound.ID, task.ID, fixRound.Kind, fixRound.Seq, fixRound.ExpectedBaseHead, fixRound.DedupeKey, fixRound.MessageID, fixRound.CreatedAt, memberHeads); err != nil {
 				return fmt.Errorf("rebuild t%d validation fix round: %w", task.Seq, err)
-			}
-		}
-		for _, finding := range snapshot.FixRoundProviderFindings {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO fix_round_provider_findings(fix_round_id,finding_id,pattern_seq) VALUES(?,?,?)`, finding.FixRoundID, finding.FindingID, finding.PatternSeq); err != nil {
-				return fmt.Errorf("rebuild t%d provider finding fix-round binding: %w", task.Seq, err)
-			}
-		}
-		for _, candidate := range snapshot.ValidationCandidates {
-			if candidate.TaskID != 0 && candidate.TaskID != task.ID {
-				return fmt.Errorf("validation candidate in snapshot for t%d belongs to Task %d", task.Seq, candidate.TaskID)
-			}
-			if candidate.ID < 1 || candidate.Generation < 1 || candidate.SubmittedSHA == "" || candidate.CandidateSHA == "" || candidate.TargetSHA == "" || candidate.RefName == "" || candidate.WorktreePath == "" {
-				return fmt.Errorf("invalid validation candidate in snapshot for t%d", task.Seq)
-			}
-			refresh := 0
-			if candidate.Refresh {
-				refresh = 1
-			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO validation_candidates(id,task_id,repo,generation,submitted_sha,candidate_sha,target_sha,expected_remote_sha,observed_author_sha,ref_name,worktree_path,state,promoted_sha,summary,verification,proof,risk,refresh,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-				candidate.ID, task.ID, candidate.Repo, candidate.Generation, candidate.SubmittedSHA, candidate.CandidateSHA, candidate.TargetSHA, candidate.ExpectedRemoteSHA, candidate.ObservedAuthorSHA, candidate.RefName, candidate.WorktreePath, candidate.State, candidate.PromotedSHA, candidate.Summary, candidate.Verification, candidate.Proof, candidate.Risk, refresh, candidate.CreatedAt, candidate.UpdatedAt); err != nil {
-				return fmt.Errorf("rebuild t%d validation candidate: %w", task.Seq, err)
-			}
-		}
-		for _, stage := range snapshot.ValidationStages {
-			if stage.TaskID != 0 && stage.TaskID != task.ID || stage.ID < 1 || stage.CandidateID < 1 || !validValidationSHA(stage.CandidateSHA) || !validValidationSHA(stage.TargetSHA) || len(stage.ConfigSHA256) != 64 {
-				return fmt.Errorf("invalid validation stage result in snapshot for t%d", task.Seq)
-			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO validation_stage_results(id,task_id,candidate_id,repo,stage,candidate_sha,target_sha,config_sha256,status,summary,evidence,coverage,invalidated_by_sha,invalidated_from_status,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-				stage.ID, task.ID, stage.CandidateID, stage.Repo, stage.Stage, stage.CandidateSHA, stage.TargetSHA, stage.ConfigSHA256, stage.Status, stage.Summary, stage.Evidence, stage.Coverage, stage.InvalidatedSHA, stage.InvalidatedFromStatus, stage.CreatedAt); err != nil {
-				return fmt.Errorf("rebuild t%d validation stage: %w", task.Seq, err)
 			}
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO transitions(task_id,from_state,to_state,source,note,at) VALUES(?,?,?,?,?,?)`, task.ID, "", task.State, "cli", "Rebuilt from atomic Task snapshot", task.UpdatedAt); err != nil {

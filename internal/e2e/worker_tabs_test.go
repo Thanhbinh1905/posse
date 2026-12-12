@@ -433,7 +433,6 @@ type workerTabsFixture struct {
 
 type workerTabsOptions struct {
 	manualWatchOwner bool
-	greenhouseHome   bool
 	symlinkHome      bool
 	// emptyFolder starts the Lead in a folder with no Git repository and no
 	// configured Merge Mode.
@@ -485,14 +484,14 @@ func TestWorkerOwnTaskReadsFromHarnessAndNestedCommands(t *testing.T) {
 		if !waitForCondition(30*time.Second, func() bool {
 			var err error
 			results, err = os.ReadFile(filepath.Join(f.root, "own-task-results"))
-			return err == nil && strings.Count(string(results), "\n") == 6
+			return err == nil && strings.Count(string(results), "\n") == 3
 		}) {
 			t.Fatalf("%s Worker harness did not report own-Task reads", kind)
 		}
-		if got, want := strings.TrimSpace(string(results)), "ok\nok\nok\nok\nok\nok"; got != want {
+		if got, want := strings.TrimSpace(string(results)), "ok\nok\nok"; got != want {
 			home, _ := os.ReadFile(filepath.Join(f.root, "worker-home"))
 			var output strings.Builder
-			for i := 0; i < 6; i++ {
+			for i := 0; i < 3; i++ {
 				data, _ := os.ReadFile(filepath.Join(f.root, fmt.Sprintf("own-task-output-%d", i)))
 				output.Write(data)
 			}
@@ -727,9 +726,6 @@ func newWorkerTabsFixtureWithOptions(t *testing.T, options workerTabsOptions) *w
 		}
 	}
 	env := isolatedE2EEnv(t, root)
-	if options.greenhouseHome {
-		env = setEnv(env, "GREENHOUSE_HOME", filepath.Join(root, "greenhouse"))
-	}
 	if options.manualWatchOwner {
 		env = setEnv(env, "POSSE_WATCH_TOKEN", "e2e-manual-owner")
 	}
@@ -889,12 +885,6 @@ HEREDOC' >"$TMPDIR/heredoc.log" 2>&1 && grep -qx 'heredoc body' "$TMPDIR/heredoc
         if (posse show "$task_id") > "$POSSE_TEST_ROOT/own-task-output-$index" 2>&1; then printf 'ok\n'; else printf 'fail\n'; fi
         index=$((index + 1))
         if timeout 10 posse show "$task_id" > "$POSSE_TEST_ROOT/own-task-output-$index" 2>&1; then printf 'ok\n'; else printf 'fail\n'; fi
-        index=$((index + 1))
-        if posse review "$task_id" > "$POSSE_TEST_ROOT/own-task-output-$index" 2>&1; then printf 'ok\n'; else printf 'fail\n'; fi
-        index=$((index + 1))
-        if (posse review "$task_id") > "$POSSE_TEST_ROOT/own-task-output-$index" 2>&1; then printf 'ok\n'; else printf 'fail\n'; fi
-        index=$((index + 1))
-        if timeout 10 posse review "$task_id" > "$POSSE_TEST_ROOT/own-task-output-$index" 2>&1; then printf 'ok\n'; else printf 'fail\n'; fi
       } > "$POSSE_TEST_ROOT/own-task-results"
     fi
     if [ -f "$POSSE_TEST_ROOT/launch-detached-server" ]; then

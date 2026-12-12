@@ -32,7 +32,6 @@ var roleSkillSteps = map[string]roleSkillStep{
 	"posse-no-comments":       {when: "when this Task changes code, before the `done` Signal and after `posse-deslop`", steps: []string{"done"}, diffTriggered: true},
 	"posse-technical-writing": proseSkillStep,
 	"posse-unslop":            proseSkillStep,
-	"posse-review":            {when: "for the whole review, before the `done` Signal", steps: []string{"done"}},
 	"posse-research":          {when: "for the whole investigation, before the `done` Signal", steps: []string{"done"}},
 }
 

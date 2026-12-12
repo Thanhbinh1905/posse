@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -98,30 +97,6 @@ func (s *Service) mergeWorkspace(out *axi.Context, db *store.DB, project store.P
 		if members, err = workspaceMembers(ctx, db, project, task); err != nil {
 			return err
 		}
-	}
-	if plan, planErr := task.AdmittedPlan(); planErr != nil {
-		return admittedPlanFailure(planErr)
-	} else if autoStartReviewLoop(plan) {
-		home, homeErr := s.homePath()
-		if homeErr != nil {
-			return homeErr
-		}
-		if finishErr := db.FinishIntent(ctx, intent.ID, intent.ProcessID); finishErr != nil {
-			return finishErr
-		}
-		intentOpen = false
-		started, startErr := s.maybeAutoStartReviewRound(out, db, home, project, task)
-		if startErr != nil {
-			return startErr
-		}
-		if started {
-			return nil
-		}
-		intent, err = s.startTaskIntent(ctx, db, project.ID, task.ID, workspaceMergeIntent)
-		if err != nil {
-			return axi.Failure("intent_active", "Task already has an unfinished command", true, err.Error())
-		}
-		intentOpen = true
 	}
 	if !merge {
 		for _, member := range members {
@@ -283,12 +258,6 @@ func (s *Service) openWorkspaceMerge(ctx context.Context, db *store.DB, project 
 					return prefixFailure(repo.Repo, err)
 				}
 			} else {
-				if greenhouseFullPipelineTaskWithConfig(task, cfg, repo.Repo) {
-					return axi.Failure("publish_required", repo.Repo+": the Worker must publish this Greenhouse full-pipeline Member before Merge", false)
-				}
-				if isFullPipelineTask(task, repo.Repo) {
-					return axi.Failure("candidate_promotion_required", repo.Repo+": full-pipeline Members must publish through validated private candidate promotion", false, "Complete local validation and use `posse publish --repo "+repo.Repo+"` from the private candidate checkout")
-				}
 				// Tasks completed before member publishing was available still Merge.
 				branchRef := "refs/heads/" + task.Branch
 				if err := refuseAgentAttribution(ctx, member.target.Root, branchRef, member.task); err != nil {
@@ -321,16 +290,8 @@ func (s *Service) openWorkspaceMerge(ctx context.Context, db *store.DB, project 
 	if changed == 0 {
 		return axi.Failure("merge_refused", "no member of "+taskIDString(task.Seq)+" has commits to Merge", false, "Send the Worker an instruction with `posse send`")
 	}
-	plan, planErr := task.AdmittedPlan()
-	if planErr != nil {
-		return admittedPlanFailure(planErr)
-	}
-	// Review auto-start cannot satisfy full-pipeline: its candidates were
-	// reviewed before promotion, so the barrier is checked before merging.
-	if !autoStartReviewLoop(plan) || workspaceHasFullPipeline(plan) {
-		if err := requireSelectedReview(ctx, db, project, cfg, task); err != nil {
-			return err
-		}
+	if err := requireNoChangesRequested(ctx, db, task); err != nil {
+		return err
 	}
 	note := "Every changed member has a recorded merge head or an open pull request"
 	if err := db.Transition(ctx, task.ID, store.StateDone, store.StateMerging, "cli", note); err != nil {
@@ -347,7 +308,7 @@ func (s *Service) openWorkspaceMerge(ctx context.Context, db *store.DB, project 
 // mergeWorkspaceMembers merges each member that is ready: a local fast-forward to
 // exactly the gated commit, or the forge merge of a pull request pinned to it.
 func (s *Service) mergeWorkspaceMembers(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, task store.Task, intent store.Intent, members []memberMerge) error {
-	if err := requireSelectedReview(ctx, db, project, cfg, task); err != nil {
+	if err := requireNoChangesRequested(ctx, db, task); err != nil {
 		return err
 	}
 	for _, member := range members {
@@ -372,7 +333,7 @@ func (s *Service) mergeWorkspaceMembers(ctx context.Context, db *store.DB, proje
 				targetRef := "refs/heads/" + taskTargetBranch(member.project, member.task)
 				return withIntentGitResources(ctx, db, project, task, intent.ID, member.target.Root, []string{targetRef}, pathScope,
 					func() error {
-						if err := requireSelectedReview(ctx, db, project, cfg, task); err != nil {
+						if err := requireNoChangesRequested(ctx, db, task); err != nil {
 							return err
 						}
 						return mergeLocal(ctx, member.project, member.task)
@@ -448,7 +409,7 @@ func (s *Service) mergeMemberPullRequest(ctx context.Context, db *store.DB, proj
 		}
 	}
 	if mrState == "MERGED" {
-		confirmed, confirmErr := s.reconcileGitLabMergedMember(ctx, db, project, cfg, task, member, forge, number)
+		confirmed, confirmErr := s.reconcileGitLabMergedMember(ctx, db, project, task, member, forge, number)
 		if confirmErr != nil {
 			return confirmErr
 		}
@@ -471,21 +432,11 @@ func (s *Service) mergeMemberPullRequest(ctx context.Context, db *store.DB, proj
 		return prefixFailure(repo.Repo, err)
 	}
 	// Recheck the selected evidence immediately before each Member merge effect.
-	if err := requireSelectedReview(ctx, db, project, cfg, task); err != nil {
+	if err := requireNoChangesRequested(ctx, db, task); err != nil {
 		return prefixFailure(repo.Repo, err)
 	}
 	if err := s.requirePRTargetFresh(ctx, db, member.project, cfg, member.task, repo.Repo, repo.MergeMode, repo.GatedSHA); err != nil {
 		return prefixFailure(repo.Repo, err)
-	}
-	waived, err := hasReviewWaiver(ctx, db, task.ID, repo.Repo, repo.GatedSHA)
-	if err != nil {
-		return err
-	}
-	if waived {
-		observation, err := db.LatestMemberPRObservation(ctx, task.ID, repo.Repo)
-		if err := checkGreenObservation(member.task, observation, err); err != nil {
-			return prefixFailure(repo.Repo, err)
-		}
 	}
 	method := defaultValue(cfg.Defaults.MergeMethod, "squash")
 	if forge.Kind == "gitlab" {
@@ -500,7 +451,7 @@ func (s *Service) mergeMemberPullRequest(ctx context.Context, db *store.DB, proj
 			}
 			return axi.Failure("pr_merge_failed", repo.Repo+": GitLab did not merge the merge request", true, mergeErr.Error())
 		}
-		confirmed, confirmErr := s.reconcileGitLabMergedMember(ctx, db, project, cfg, task, member, forge, number)
+		confirmed, confirmErr := s.reconcileGitLabMergedMember(ctx, db, project, task, member, forge, number)
 		if confirmErr != nil {
 			return confirmErr
 		}
@@ -529,7 +480,7 @@ func (s *Service) mergeMemberPullRequest(ctx context.Context, db *store.DB, proj
 	return nil
 }
 
-func (s *Service) reconcileGitLabMergedMember(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, task store.Task, member memberMerge, forge repositoryForge, number int) (bool, error) {
+func (s *Service) reconcileGitLabMergedMember(ctx context.Context, db *store.DB, project store.Project, task store.Task, member memberMerge, forge repositoryForge, number int) (bool, error) {
 	mr, err := gitlabMR(ctx, forge, number)
 	if err != nil {
 		return false, axi.Failure("pr_view_failed", member.repo.Repo+": could not verify the merge request after the merge command", true, err.Error())
@@ -558,7 +509,7 @@ func (s *Service) reconcileGitLabMergedMember(ctx context.Context, db *store.DB,
 	if mr.SHA != member.repo.GatedSHA || mr.TargetBranch != taskTargetBranch(member.project, member.task) || mergeCommit == "" {
 		return false, axi.Failure("pr_merged_ungated", member.repo.Repo+": GitLab reports a merged request, but its head, target, or merge commit does not match the gated request", false)
 	}
-	if err := requireSelectedReview(ctx, db, project, cfg, task); err != nil {
+	if err := requireNoChangesRequested(ctx, db, task); err != nil {
 		return false, prefixFailure(member.repo.Repo, err)
 	}
 	observation := store.PRObservation{ProjectID: project.ID, TaskID: task.ID, PRURL: member.repo.PRURL, HeadSHA: mr.SHA, State: "MERGED", MergeCommit: mergeCommit, ObservedAt: time.Now().UnixMilli()}
@@ -862,7 +813,7 @@ func (s *Service) pollWorkspacePullRequestsForRepo(ctx context.Context, db *stor
 					// An OPEN observation is behind only if it lacks this tip, fetched
 					// before the forge query: a later tip may hold the PR's own merge.
 					var targetTip prTargetFreshness
-					requireCurrentTarget := cfg.Defaults.RequireCurrentTarget || taskUsesGreenhouseReviewProvider(member.task, cfg, member.repo.Repo)
+					requireCurrentTarget := cfg.Defaults.RequireCurrentTarget
 					if err == nil && requireCurrentTarget {
 						targetTip, err = fetchPRTargetTip(pollCtx, member.target.Root, taskTargetBranch(member.project, member.task))
 						if err == nil {
@@ -1000,10 +951,6 @@ func (s *Service) pollWorkspacePullRequestsForRepo(ctx context.Context, db *stor
 			observation.Mergeable = previous.Mergeable
 		}
 		effect := prObservationEffect(project, member.task, observation, result.checks, previous, hasPrevious)
-		// A Member head is not merge-ready while any Member has a pending candidate.
-		if pendingCandidateFailure(ctx, db, task) != nil {
-			effect.Notices = slices.DeleteFunc(effect.Notices, func(notice store.Notice) bool { return notice.Kind == "merge_ready" })
-		}
 		s.annotateMergeReadyNotices(ctx, db, project, task, effect.Notices)
 		memberEffect := store.MemberPREffect{Notices: effect.Notices, MergedRef: effect.MergedRef}
 		for index := range memberEffect.Notices {

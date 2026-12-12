@@ -19,9 +19,7 @@ func noticeWakeMessage(ctx context.Context, db *store.DB, notices []store.Notice
 	ids := make([]string, 0, len(notices))
 	budget := 500
 	messageBudget := 4000
-	capReached := false
 	for _, notice := range notices {
-		capReached = capReached || notice.Kind == "review_cap_reached"
 		if notice.Kind == leadMessageNoticeKind {
 			entry := fmt.Sprintf("Notice %d: %s", notice.ID, strconv.Quote(notice.Summary))
 			if len(entry)+2 > messageBudget {
@@ -65,9 +63,6 @@ func noticeWakeMessage(ctx context.Context, db *store.DB, notices []store.Notice
 		extra = fmt.Sprintf("; +%d more (run `posse --full`)", len(notices)-len(parts))
 	}
 	body := strings.Join(parts, "; ") + extra + ". Notice ids: " + strings.Join(ids, ",") + "."
-	if capReached {
-		body += " Check `posse decisions` for pending Review-cap Decisions. When a User choice is required, present the exact head and available options and ask for a plain-language reply here. Do not give the User a command to run."
-	}
 	if !lowkey {
 		return noticeEnvelope(notices, nil, body+" Lowkey mode off: report every Notice and ack it.")
 	}

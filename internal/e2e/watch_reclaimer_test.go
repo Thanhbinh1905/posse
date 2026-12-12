@@ -6,7 +6,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -40,27 +39,6 @@ func TestProjectWatchReclaimsSurplusIdleSandbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := f.db.ExecContext(ctx, `UPDATE tasks SET state='torn-down', updated_at=1 WHERE id=?`, terminalID); err != nil {
-		t.Fatal(err)
-	}
-	mainSHA := strings.TrimSpace(gitTest(t, f.env, f.repo, "rev-parse", "main"))
-	candidatePath := filepath.Join(f.home, "projects", f.project.Name, "tasks", "t1", "candidates", f.project.Name, "g1")
-	if err := os.MkdirAll(filepath.Dir(candidatePath), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	gitTest(t, f.env, f.repo, "worktree", "add", "--detach", candidatePath, mainSHA)
-	if err := os.WriteFile(filepath.Join(candidatePath, "candidate.txt"), []byte("candidate\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	gitTest(t, f.env, candidatePath, "add", "candidate.txt")
-	gitTest(t, f.env, candidatePath, "-c", "user.name=Worker", "-c", "user.email=worker@example.com", "commit", "-m", "candidate")
-	candidateSHA := strings.TrimSpace(gitTest(t, f.env, candidatePath, "rev-parse", "HEAD"))
-	candidateRef := "refs/posse/candidate/t1"
-	gitTest(t, f.env, f.repo, "update-ref", candidateRef, candidateSHA)
-	if _, err := f.db.CreateValidationCandidate(ctx, store.ValidationCandidate{
-		TaskID: terminalID, Repo: f.project.Name, SubmittedSHA: candidateSHA, CandidateSHA: candidateSHA,
-		TargetSHA: mainSHA, ExpectedRemoteSHA: mainSHA, RefName: candidateRef, WorktreePath: candidatePath,
-		Summary: "Candidate backlog",
-	}); err != nil {
 		t.Fatal(err)
 	}
 	expiredTaskDir := filepath.Join(f.home, "projects", f.project.Name, "tasks", "t1")
@@ -114,15 +92,11 @@ func TestProjectWatchReclaimsSurplusIdleSandbox(t *testing.T) {
 	}
 	if !waitForCondition(10*time.Second, func() bool {
 		_, err := os.Stat(expiredArtifact)
-		_, candidateErr := os.Stat(candidatePath)
-		return os.IsNotExist(err) && os.IsNotExist(candidateErr)
+		return os.IsNotExist(err)
 	}) {
 		_, err := os.Stat(expiredArtifact)
 		watchLog, _ := os.ReadFile(filepath.Join(f.home, "projects", f.project.Name, "watch.log"))
 		t.Fatalf("Project Watch left expired Task artifact: %v\n%s", err, watchLog)
-	}
-	if ref := strings.TrimSpace(gitTest(t, f.env, f.repo, "for-each-ref", "--format=%(refname)", candidateRef)); ref != "" {
-		t.Fatalf("Project Watch left candidate ref %s", ref)
 	}
 	if contents, err := os.ReadFile(liveScratchFile); err != nil || string(contents) != "live" {
 		t.Fatalf("Project Watch changed live Task scratch: %q %v", contents, err)

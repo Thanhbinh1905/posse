@@ -8,22 +8,6 @@ import (
 	"testing"
 )
 
-func TestCandidateFileConfigSupportsProjectAndWorkspaceMemberLists(t *testing.T) {
-	home := t.TempDir()
-	path := ConfigPath(home, "shop")
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	contents := "[pipeline]\ncandidate_files = [\"config/local.yaml\"]\n\n[repositories.api]\ncandidate_files = [\"app.yaml\"]\n"
-	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := Load(home, "shop")
-	if err != nil || len(cfg.Pipeline.CandidateFiles) != 1 || cfg.Pipeline.CandidateFiles[0] != "config/local.yaml" || len(cfg.Repositories["api"].CandidateFiles) != 1 || cfg.Repositories["api"].CandidateFiles[0] != "app.yaml" {
-		t.Fatalf("candidate file config = %#v, err=%v", cfg, err)
-	}
-}
-
 func TestDeliveryDefaultsToGreenhouseAndAcceptsEveryMode(t *testing.T) {
 	cfg, err := Load(t.TempDir(), "shop")
 	if err != nil || cfg.Defaults.Delivery != "greenhouse" {
@@ -33,24 +17,6 @@ func TestDeliveryDefaultsToGreenhouseAndAcceptsEveryMode(t *testing.T) {
 		if err := ValidateDelivery(mode); err != nil {
 			t.Errorf("ValidateDelivery(%q): %v", mode, err)
 		}
-	}
-}
-
-func TestLocalWorkflowExecutionNeedsExplicitUserConfig(t *testing.T) {
-	home := t.TempDir()
-	cfg, err := Load(home, "shop")
-	if err != nil || cfg.FullPipeline.RunWorkflows {
-		t.Fatalf("workflow execution must default off: %#v err=%v", cfg.FullPipeline, err)
-	}
-	if !IsUserOnly("full_pipeline.run_workflows") {
-		t.Fatal("local workflow execution permission is not User-only")
-	}
-	if _, err := SetFile(ConfigPath(home, "shop"), "full_pipeline.run_workflows", "true", true); err != nil {
-		t.Fatal(err)
-	}
-	cfg, err = Load(home, "shop")
-	if err != nil || !cfg.FullPipeline.RunWorkflows {
-		t.Fatalf("Project User config did not enable workflow execution: %#v err=%v", cfg.FullPipeline, err)
 	}
 }
 
