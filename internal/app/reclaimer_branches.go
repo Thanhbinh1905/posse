@@ -9,6 +9,7 @@ import (
 )
 
 func (s *Service) removeResearchReviewBranch(ctx context.Context, db *store.DB, home string, project store.Project, task store.Task) error {
+	project.Root = taskRepositoryRoot(project, task)
 	if task.Branch == "" {
 		return db.RecordReclaimerItemApplied(ctx, project.ID, task.ID, "task-branch")
 	}

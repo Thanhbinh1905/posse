@@ -71,6 +71,9 @@ func ensureHeldSandboxLocks(ctx context.Context, db *store.DB, project store.Pro
 			if err := recordSandboxRecoveredNotice(ctx, db, project, task, sandbox); err != nil {
 				return err
 			}
+			if taskRepositoryRoot(project, task) != project.Root {
+				continue
+			}
 			if lockReasons == nil {
 				if lockReasons, err = worktreeLockReasons(ctx, project.Root); err != nil {
 					return err

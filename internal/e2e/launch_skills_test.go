@@ -57,7 +57,7 @@ func TestLaunchSkillsAreInjectedOnlyIntoPosseSessions(t *testing.T) {
 kind=${0##*/}
 printf '%s|%s\n' "$kind" "$*" >> "$POSSE_E2E_CAPTURE_FILE"
 reads="$POSSE_E2E_SKILL_READS"
-[ -d "$reads" ] && reads="$reads/${PWD##*/}"
+[ -d "$reads" ] && reads="$reads/$(printf '%s' "$PWD" | tr / _)"
 case "$kind" in
   claude)
     previous=
@@ -138,7 +138,7 @@ while [ ! -e "$POSSE_E2E_RELEASE" ]; do sleep 0.05; done
 			env = setEnv(env, "POSSE_TEST_ROOT", root)
 			env = setEnv(env, "POSSE_E2E_CAPTURE_FILE", capture)
 			env = setEnv(env, "POSSE_E2E_SKILL_READS", skillReads)
-			env = setEnv(env, "POSSE_E2E_WORKTREES", filepath.Join(root, "posse", "pool"))
+			env = setEnv(env, "POSSE_E2E_WORKTREES", filepath.Join(root, "posse"))
 			env = setEnv(env, "POSSE_E2E_RELEASE", release)
 			env = setEnv(env, "PATH", binDir+string(os.PathListSeparator)+"/usr/local/bin:/usr/bin:/bin")
 			env = setEnv(env, "GIT_AUTHOR_NAME", "Posse E2E")
@@ -237,14 +237,14 @@ while [ ! -e "$POSSE_E2E_RELEASE" ]; do sleep 0.05; done
 					t.Fatalf("Pi Lead/Worker args omitted the frozen skills directory: %s", argsContents)
 				}
 			}
-			assertReadSkills(t, kind+" Lead", filepath.Join(skillReads, filepath.Base(repo)), append(platform, "posse-whats-next", "posse-catch-up"))
-			assertReadSkills(t, kind+" Change Worker", filepath.Join(skillReads, filepath.Base(task.WorktreePath)), append(platform, "posse-deslop", "go-style"))
+			assertReadSkills(t, kind+" Lead", filepath.Join(skillReads, strings.ReplaceAll(repo, "/", "_")), append(platform, "posse-whats-next", "posse-catch-up"))
+			assertReadSkills(t, kind+" Change Worker", filepath.Join(skillReads, strings.ReplaceAll(task.WorktreePath, "/", "_")), append(platform, "posse-deslop", "go-style"))
 
 			if err := os.WriteFile(filepath.Join(root, "posse", "config.toml"), []byte(config), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			unconfigured := startWorker("t2", "no-skills-block")
-			assertReadSkills(t, kind+" Worker without a [skills] block", filepath.Join(skillReads, filepath.Base(unconfigured.WorktreePath)), platform)
+			assertReadSkills(t, kind+" Worker without a [skills] block", filepath.Join(skillReads, strings.ReplaceAll(unconfigured.WorktreePath, "/", "_")), platform)
 
 			directConfig := "[lead]\nkind = \"" + kind + "\"\n\n[defaults]\ndelivery = \"local\"\nauto_teardown = \"never\"\nmax_workers = 3\n\n[pool]\nkeep_idle = 1\n"
 			if err := os.WriteFile(filepath.Join(root, "posse", "config.toml"), []byte(directConfig), 0o600); err != nil {

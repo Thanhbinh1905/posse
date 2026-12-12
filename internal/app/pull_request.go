@@ -1397,7 +1397,7 @@ func (s *Service) pollProjectPullRequestsPass(ctx context.Context, db *store.DB,
 			fetched := false
 			if targetTip, fetched = targetTips[branch]; !fetched {
 				var fetchErr error
-				if targetTip, fetchErr = fetchPRTargetTip(ctx, project.Root, branch); fetchErr != nil {
+				if targetTip, fetchErr = fetchPRTargetTip(ctx, taskRepositoryRoot(project, task), branch); fetchErr != nil {
 					failedTasks[task.ID] = fetchErr
 					staleBeforeQuery[task.ID] = true
 					continue
@@ -1439,7 +1439,7 @@ func (s *Service) pollProjectPullRequestsPass(ctx context.Context, db *store.DB,
 		if !requireCurrentTarget {
 			continue
 		}
-		freshness, freshnessErr := targetTip.of(ctx, project.Root, headSHA)
+		freshness, freshnessErr := targetTip.of(ctx, taskRepositoryRoot(project, task), headSHA)
 		if freshnessErr != nil {
 			failedTasks[task.ID] = freshnessErr
 			staleBeforeQuery[task.ID] = true
@@ -1631,10 +1631,10 @@ func (s *Service) pollProjectPullRequestsPass(ctx context.Context, db *store.DB,
 		ciFailures := failures
 		requireCurrentTarget := cfg.Defaults.RequireCurrentTarget
 		if observation.State == "OPEN" && (requireCurrentTarget || observation.Mergeable == "CONFLICTING" || observation.Mergeable == "BEHIND") {
-			freshness, freshnessErr := inspectPRTargetFreshness(ctx, project.Root, taskTargetBranch(project, task), observation.HeadSHA)
+			freshness, freshnessErr := inspectPRTargetFreshness(ctx, taskRepositoryRoot(project, task), taskTargetBranch(project, task), observation.HeadSHA)
 			var beforeQuery prTargetFreshness
 			if freshnessErr == nil && !freshness.Fresh && requireCurrentTarget {
-				beforeQuery, freshnessErr = targetTips[freshness.Branch].of(ctx, project.Root, observation.HeadSHA)
+				beforeQuery, freshnessErr = targetTips[freshness.Branch].of(ctx, taskRepositoryRoot(project, task), observation.HeadSHA)
 			}
 			if freshnessErr != nil {
 				if recordErr := recordPRTaskWatchFailure(ctx, db, project, task, freshnessErr, now); recordErr != nil {

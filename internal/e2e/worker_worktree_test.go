@@ -125,6 +125,22 @@ func TestLegacyLinkedWorkerChildTearsDownWithoutClosingLeadOrSibling(t *testing.
 	if _, err := f.client.Call(context.Background(), "tab.close", map[string]any{"tab_id": oldTab}); err != nil {
 		t.Fatalf("close exited tab before migrating legacy fixture: %v", err)
 	}
+	mirror := filepath.Join(f.home, "mirrors", "shop", "shop.git")
+	gitTest(t, f.env, f.repo, "fetch", mirror, legacy.Branch+":"+legacy.Branch)
+	gitTest(t, f.env, mirror, "worktree", "remove", "--force", legacy.WorktreePath)
+	legacy.WorktreePath = filepath.Join(f.home, "pool", "shop", "sandbox-1")
+	gitTest(t, f.env, f.repo, "worktree", "add", legacy.WorktreePath, legacy.Branch)
+	legacyDB, err := store.Open(f.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer legacyDB.Close()
+	if _, err := legacyDB.ExecContext(context.Background(), `UPDATE mounts SET path=? WHERE id=?`, legacy.WorktreePath, legacy.SandboxID); err != nil {
+		t.Fatal(err)
+	}
+	if err := legacyDB.UpdateTaskSandboxPath(context.Background(), legacy.ID, legacy.SandboxID, legacy.WorktreePath); err != nil {
+		t.Fatal(err)
+	}
 	raw, err := f.client.Call(context.Background(), "worktree.open", map[string]any{
 		"workspace_id": f.leadWorkspaceID, "path": legacy.WorktreePath, "label": legacy.ShortName, "focus": false,
 	})

@@ -22,7 +22,7 @@ func changeCandidateTargets(ctx context.Context, db *store.DB, project store.Pro
 	}
 	ref := "refs/heads/" + change.Branch
 	if !project.IsWorkspace() {
-		sha, err := gitOutput(ctx, project.Root, "rev-parse", "--verify", ref+"^{commit}")
+		sha, err := gitOutput(ctx, taskRepositoryRoot(project, change), "rev-parse", "--verify", ref+"^{commit}")
 		if err != nil {
 			return nil, err
 		}

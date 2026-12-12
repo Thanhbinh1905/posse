@@ -57,7 +57,7 @@ func (s *Service) captureDiscardTips(ctx context.Context, db *store.DB, home str
 		if baseRef == "" {
 			baseRef = taskTargetBranch(project, task)
 		}
-		tips = append(tips, discardTip{repository: project.Name, root: project.Root, sha: captured, baseRef: baseRef})
+		tips = append(tips, discardTip{repository: project.Name, root: taskRepositoryRoot(project, task), sha: captured, baseRef: baseRef})
 	}
 	needed := tips[:0]
 	for _, tip := range tips {

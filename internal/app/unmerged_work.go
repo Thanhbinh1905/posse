@@ -61,12 +61,15 @@ func localBranchContainedInTarget(ctx context.Context, project store.Project, ta
 	if task.MergeMode != "local" || task.Branch == "" {
 		return false, nil
 	}
-	branchTip, err := gitOutput(ctx, project.Root, "rev-parse", "--verify", "--quiet", "refs/heads/"+task.Branch+"^{commit}")
+	branchTip, err := gitOutput(ctx, taskRepositoryRoot(project, task), "rev-parse", "--verify", "--quiet", "refs/heads/"+task.Branch+"^{commit}")
 	if err != nil {
 		if gitRefMissing(err) {
 			return false, nil
 		}
 		return false, err
+	}
+	if _, err := gitOutput(ctx, project.Root, "cat-file", "-e", branchTip+"^{commit}"); err != nil {
+		return false, nil
 	}
 	worktreeTip, err := gitOutput(ctx, task.WorktreePath, "rev-parse", "--verify", "HEAD^{commit}")
 	if err != nil || worktreeTip != branchTip {

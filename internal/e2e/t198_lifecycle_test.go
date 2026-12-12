@@ -54,7 +54,7 @@ func runTeardownOwnershipLifecycle(t *testing.T, mode string) {
 if [ "$1" = --version ]; then echo claude-test; exit 0; fi
 herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent claude --state idle >/dev/null 2>&1
 case "$PWD/" in
- "$POSSE_HOME/pool/"*)
+ "$POSSE_HOME/tasks/"*)
   IFS= read -r line || exit 0
   herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent claude --state working >/dev/null 2>&1
   printf '%s\n' "$TMPDIR" > "$POSSE_TEST_ROOT/worker-tmpdir"

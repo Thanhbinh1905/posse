@@ -64,7 +64,7 @@ esac
 	if before.State != store.StateDone {
 		t.Fatalf("Worker Signal left Task in %s", before.State)
 	}
-	branchTip := strings.TrimSpace(gitTest(t, f.env, f.repo, "rev-parse", "refs/heads/"+task.Branch))
+	branchTip := strings.TrimSpace(gitTest(t, f.env, task.WorktreePath, "rev-parse", "refs/heads/"+task.Branch))
 	if err := os.WriteFile(filepath.Join(f.root, "agent-finished"), []byte("done\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -404,13 +404,13 @@ done
 	if err != nil || len(bundles) != 1 {
 		t.Fatalf("cancelled commits were not captured: %v %v", bundles, err)
 	}
-	if contents := strings.TrimSpace(gitTest(t, f.env, f.repo, "show", approvedTip+":cancel-late.txt")); contents != "late Worker commit" {
+	if contents := strings.TrimSpace(gitTest(t, f.env, filepath.Join(f.home, "mirrors", "shop", "shop.git"), "show", approvedTip+":cancel-late.txt")); contents != "late Worker commit" {
 		t.Fatalf("discard omitted the commit completed during interruption: %q", contents)
 	}
 	if heads := gitTest(t, f.env, f.repo, "bundle", "list-heads", bundles[0]); !strings.Contains(heads, approvedTip) {
 		t.Fatalf("discard bundle did not retain the final approved tip %s: %s", approvedTip, heads)
 	}
-	if output, err := gitCommand(f.env, f.repo, "rev-parse", "--verify", "refs/heads/"+task.Branch); err == nil {
+	if output, err := gitCommand(f.env, filepath.Join(f.home, "mirrors", "shop", "shop.git"), "rev-parse", "--verify", "refs/heads/"+task.Branch); err == nil {
 		t.Fatalf("cancellation kept Task branch: %s", output)
 	}
 }

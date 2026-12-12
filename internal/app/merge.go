@@ -503,31 +503,12 @@ func settleFailedMergeIntent(ctx context.Context, db *store.DB, project store.Pr
 	return db.FinishIntent(ctx, intent.ID, intent.ProcessID)
 }
 
-func verifyFastForward(ctx context.Context, project store.Project, task store.Task) error {
-	if task.WorktreePath == "" || task.Branch == "" {
-		return axi.Failure("merge_refused", "Task has no worktree or branch", false)
-	}
-	targetRef, err := taskTargetRef(ctx, project, task)
-	if err != nil {
-		return axi.Failure("target_branch_unavailable", "could not inspect Task target branch "+taskTargetBranch(project, task), true, err.Error())
-	}
-	// The first commit on an unborn default branch fast-forwards it from nothing.
-	unborn := taskTargetBranch(project, task) == project.DefaultBranch && defaultBranchUnborn(ctx, projectRepoTarget(project))
-	if _, err := gitOutput(ctx, project.Root, "merge-base", "--is-ancestor", targetRef, "refs/heads/"+task.Branch); err != nil && !unborn {
-		branch := taskTargetBranch(project, task)
-		return axi.Failure("needs_rebase", "Task branch is not a fast-forward of target branch "+branch, false, "Rebase the Task branch on origin/"+branch+" and signal done again")
-	}
-	status, err := gitStatusOutput(ctx, task.WorktreePath, "--porcelain")
-	if err != nil {
-		return err
-	}
-	if status != "" {
-		return axi.Failure("merge_refused", "Task worktree is not clean", false, "Commit or discard the remaining changes, then signal done again")
-	}
-	return nil
-}
-
 func mergeLocal(ctx context.Context, project store.Project, task store.Task) error {
+	if repository := taskRepositoryRoot(project, task); repository != project.Root {
+		if _, err := gitFetch(ctx, project.Root, repository, task.GatedSHA); err != nil {
+			return err
+		}
+	}
 	targetBranch := taskTargetBranch(project, task)
 	targetRef := "refs/heads/" + targetBranch
 	worktrees, err := gitOutput(ctx, project.Root, "worktree", "list", "--porcelain")
@@ -908,7 +889,7 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 			}
 		} else if task.Branch != "" {
 			var shaErr error
-			branchSHA, shaErr = gitOutput(ctx, project.Root, "rev-parse", "refs/heads/"+task.Branch)
+			branchSHA, shaErr = gitOutput(ctx, taskRepositoryRoot(project, task), "rev-parse", "refs/heads/"+task.Branch)
 			if shaErr != nil && !isMissingGitRef(shaErr) {
 				return result, shaErr
 			}
@@ -1191,14 +1172,14 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 						return observationErr
 					}
 					if observationErr == nil && observation.State == "MERGED" {
-						branchSHA, revErr := gitOutput(ctx, project.Root, "rev-parse", "refs/heads/"+task.Branch)
+						branchSHA, revErr := gitOutput(ctx, taskRepositoryRoot(project, task), "rev-parse", "refs/heads/"+task.Branch)
 						if revErr == nil && branchSHA != observation.HeadSHA {
 							return nil
 						}
 					}
 				}
 				ref := "refs/heads/" + task.Branch
-				if sha, revErr := gitOutput(ctx, project.Root, "rev-parse", ref); revErr == nil {
+				if sha, revErr := gitOutput(ctx, taskRepositoryRoot(project, task), "rev-parse", ref); revErr == nil {
 					merged := false
 					if task.State == store.StateMerged && deliveredByPullRequest(task.MergeMode) {
 						observation, observationErr := db.LatestPRObservation(ctx, task.ID)
@@ -1217,7 +1198,7 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 						if targetErr != nil {
 							return targetErr
 						}
-						if _, mergeErr := gitOutput(ctx, project.Root, "merge-base", "--is-ancestor", ref, targetRef); mergeErr == nil {
+						if _, mergeErr := gitOutput(ctx, taskRepositoryRoot(project, task), "merge-base", "--is-ancestor", ref, targetRef); mergeErr == nil {
 							merged = true
 						}
 					}
@@ -1389,6 +1370,7 @@ func taskSandboxReleasePending(ctx context.Context, db *store.DB, projectID int6
 }
 
 func releasedTaskWork(ctx context.Context, db *store.DB, project store.Project, task store.Task) (string, error) {
+	project.Root = taskRepositoryRoot(project, task)
 	if project.IsWorkspace() || task.Type != "change" || task.PRURL != "" {
 		return "Task may hold work beyond its base", nil
 	}
@@ -1451,6 +1433,7 @@ func releasedTaskWork(ctx context.Context, db *store.DB, project store.Project, 
 }
 
 func removeTaskBranch(ctx context.Context, db *store.DB, project store.Project, task store.Task, intentID int64, ref, tip string) (bool, error) {
+	project.Root = taskRepositoryRoot(project, task)
 	currentTip, err := gitOutput(ctx, project.Root, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
 	if err != nil {
 		if !gitRefMissing(err) {

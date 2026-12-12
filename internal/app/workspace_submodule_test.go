@@ -10,35 +10,6 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
-func TestWorkspaceSandboxRepairChecksMemberWorkBeforeReset(t *testing.T) {
-	f := newWorkspaceMergeFixture(t, "[defaults]\ndelivery = \"local\"\n", []string{"worker"}, []string{"worker"})
-	ctx := context.Background()
-	sandbox, err := f.db.SandboxByTask(ctx, f.task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := f.db.BreakSandbox(ctx, sandbox.ID, f.task.ID); err != nil {
-		t.Fatal(err)
-	}
-	unsaved := filepath.Join(sandbox.Path, "worker", "unsaved.txt")
-	if err := os.WriteFile(unsaved, []byte("keep\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if code := f.run("pool", "repair", "sandbox-1"); code == 0 || !strings.Contains(f.out.String(), "unsaved.txt") {
-		t.Fatalf("repair result = %d, %s; want exact unsaved path", code, f.out.String())
-	}
-	if err := os.Remove(unsaved); err != nil {
-		t.Fatal(err)
-	}
-	if code := f.run("pool", "repair", "sandbox-1"); code != 0 {
-		t.Fatalf("repair failed: %d %s", code, f.out.String())
-	}
-	sandboxes, err := f.db.Sandboxes(ctx, f.project.ID)
-	if err != nil || len(sandboxes) != 1 || sandboxes[0].State != "idle" {
-		t.Fatalf("Sandboxes after repair = %#v, %v", sandboxes, err)
-	}
-}
-
 func TestReleaseWorkspaceSandboxResetsSubmoduleGitlinkDrift(t *testing.T) {
 	ctx := context.Background()
 	t.Setenv("GIT_CONFIG_COUNT", "1")

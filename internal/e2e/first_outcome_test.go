@@ -47,7 +47,7 @@ if [ "$1" = "--version" ]; then echo 'claude 0.0.0'; exit 0; fi
 herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent claude --state idle >/dev/null 2>&1
 while IFS= read -r line; do
  printf '%s\n' "$line" >> "$POSSE_TEST_ROOT/prompts.log"
- case "$PWD/" in "$POSSE_HOME/pool/"*) herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent claude --state working >/dev/null 2>&1 & ;; esac
+ case "$PWD/" in "$POSSE_HOME/tasks/"*) herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent claude --state working >/dev/null 2>&1 & ;; esac
 done
 `
 	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(agent), 0700); err != nil {

@@ -18,8 +18,12 @@ import (
 
 var errClaudeStoreChanged = errors.New("config changed during Claude trust registration")
 
-func ClaudeTrust(worktreePath, projectRoot string) error {
-	if err := validateLinkedWorktree(worktreePath, projectRoot); err != nil {
+func ClaudeTrust(worktreePath, projectRoot string, repository ...string) error {
+	gitRoot := projectRoot
+	if len(repository) > 0 {
+		gitRoot = repository[0]
+	}
+	if err := validateLinkedWorktree(worktreePath, gitRoot); err != nil {
 		return fmt.Errorf("refuse Claude trust registration: %w", err)
 	}
 	return registerClaudeTrust(worktreePath, projectRoot)
@@ -177,7 +181,11 @@ func validateLinkedWorktree(worktreePath, projectRoot string) error {
 	}
 	projectTop, err := gitPath(projectRoot, "rev-parse", "--show-toplevel")
 	if err != nil {
-		return fmt.Errorf("project is not a Git checkout: %w", err)
+		bare, bareErr := gitPath(projectRoot, "rev-parse", "--is-bare-repository")
+		if bareErr != nil || bare != "true" {
+			return fmt.Errorf("project is not a Git repository: %w", err)
+		}
+		projectTop = projectRoot
 	}
 	worktreeRoot, err = filepath.EvalSymlinks(worktreeRoot)
 	if err != nil {

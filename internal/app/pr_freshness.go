@@ -100,7 +100,7 @@ func pendingTargetSyncFailure(ctx context.Context, db *store.DB, project store.P
 		return err
 	}
 	branch := taskTargetBranch(project, task)
-	freshness, err := inspectPRTargetFreshness(ctx, project.Root, branch, headSHA)
+	freshness, err := inspectPRTargetFreshness(ctx, taskRepositoryRoot(project, task), branch, headSHA)
 	if err != nil {
 		return err
 	}
@@ -127,7 +127,7 @@ func workingPRBehindFailure(ctx context.Context, db *store.DB, project store.Pro
 	if observation.PRURL != task.PRURL || observation.State != "OPEN" || observation.HeadSHA == "" {
 		return nil
 	}
-	freshness, err := inspectPRTargetFreshness(ctx, project.Root, taskTargetBranch(project, task), observation.HeadSHA)
+	freshness, err := inspectPRTargetFreshness(ctx, taskRepositoryRoot(project, task), taskTargetBranch(project, task), observation.HeadSHA)
 	if err != nil {
 		return err
 	}
@@ -271,7 +271,7 @@ func (s *Service) refreshAfterPRMergeRefusal(ctx context.Context, db *store.DB, 
 	if !mergeRefusalIndicatesTargetMovement(mergeErr) {
 		return nil
 	}
-	freshness, err := inspectPRTargetFreshness(ctx, project.Root, taskTargetBranch(project, task), task.GatedSHA)
+	freshness, err := inspectPRTargetFreshness(ctx, taskRepositoryRoot(project, task), taskTargetBranch(project, task), task.GatedSHA)
 	if err != nil {
 		return err
 	}
@@ -318,7 +318,7 @@ func (s *Service) requirePRTargetFresh(ctx context.Context, db *store.DB, projec
 		return nil
 	}
 	targetBranch := taskTargetBranch(project, task)
-	freshness, err := inspectPRTargetFreshness(ctx, project.Root, targetBranch, headSHA)
+	freshness, err := inspectPRTargetFreshness(ctx, taskRepositoryRoot(project, task), targetBranch, headSHA)
 	if err != nil {
 		return err
 	}

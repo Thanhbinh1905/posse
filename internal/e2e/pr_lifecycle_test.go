@@ -2251,7 +2251,7 @@ func newPRLifecycleInfrastructure(t *testing.T, liveLead, slowLoginShell, manual
 	t.Helper()
 	root := newFixtureRoot(t, fixturePrefix("pr-"))
 	binDir := filepath.Join(root, "bin")
-	worktrees := filepath.Join(root, "posse", "pool")
+	worktrees := filepath.Join(root, "posse")
 	fixGate := filepath.Join(root, "fix-gates")
 	for _, directory := range []string{binDir, worktrees, fixGate} {
 		if err := os.MkdirAll(directory, 0o700); err != nil {

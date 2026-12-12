@@ -396,8 +396,8 @@ func TestRelaunchAfterPublishedPRReleaseReacquiresSandbox(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reuse released Sandbox: %v", err)
 	}
-	if reused.Path != fixture.worktree {
-		t.Fatalf("Task t2 acquired %s, want released Sandbox %s", reused.Path, fixture.worktree)
+	if reused.Path == fixture.worktree {
+		t.Fatalf("Task t2 reused the released Sandbox %s", reused.Path)
 	}
 	if branch := strings.TrimSpace(gitTest(t, reused.Path, "branch", "--show-current")); branch != "posse/t2" {
 		t.Fatalf("reused Sandbox branch = %s, want posse/t2", branch)
@@ -616,8 +616,8 @@ func TestReleasedPRMergeDoesNotTouchReusedSandbox(t *testing.T) {
 	}
 	other := store.Task{ID: otherID, ProjectID: fixture.project.ID, Seq: 2, Type: "change", Branch: "posse/t2", BaseRef: "main"}
 	reused, err := acquireSandbox(ctx, fixture.db, fixture.project, other, fixture.home, "warm", nil)
-	if err != nil || reused.Path != fixture.worktree {
-		t.Fatalf("reuse released Sandbox: %#v err=%v", reused, err)
+	if err != nil || reused.Path == fixture.worktree {
+		t.Fatalf("fresh Task Sandbox: %#v err=%v", reused, err)
 	}
 	otherFile := filepath.Join(reused.Path, "other-task.txt")
 	if err := os.WriteFile(otherFile, []byte("uncommitted other Task work\n"), 0o600); err != nil {

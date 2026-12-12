@@ -24,11 +24,8 @@ func (s *Service) pool(ctx *axi.Context, args []string) error {
 	if args[0] == "reconcile-resource" {
 		return s.reconcileResourceLease(ctx, args[1:])
 	}
-	if args[0] == "repair" {
-		return s.repairPoolSandbox(ctx, args[1:])
-	}
 	if args[0] != "prune" {
-		return axi.Usage("pool accepts the prune, repair, or reconcile-resource subcommand", "Run `posse pool` to list Sandboxes")
+		return axi.Usage("pool accepts the prune or reconcile-resource subcommand", "Run `posse pool` to list Sandboxes")
 	}
 	parsed, err := parseArgs("pool prune", args[1:], map[string]flagSpec{"yes": {boolean: true}})
 	if err != nil {
@@ -529,178 +526,6 @@ func (s *Service) listSandboxes(ctx *axi.Context) error {
 	return ctx.Print(axi.Object{{Key: "project", Value: project.Name}, {Key: "sandboxes", Value: rows}, {Key: "resources", Value: leaseRows}, {Key: "help", Value: []any{"Run `posse pool prune` to review idle Sandboxes beyond keep_idle", "Inspect a resource lease before `posse pool reconcile-resource <id> --user-approved <explanation>`"}}})
 }
 
-func acquireSandbox(ctx context.Context, db *store.DB, project store.Project, task store.Task, home string, cleanMode string, setup []string) (store.Sandbox, error) {
-	return acquireSandboxWithBranch(ctx, db, project, task, home, cleanMode, setup, false)
-}
-
-func acquireSandboxForExistingBranch(ctx context.Context, db *store.DB, project store.Project, task store.Task, home string, cleanMode string, setup []string) (store.Sandbox, error) {
-	return acquireSandboxWithBranch(ctx, db, project, task, home, cleanMode, setup, true)
-}
-
-func acquireSandboxWithBranch(ctx context.Context, db *store.DB, project store.Project, task store.Task, home string, cleanMode string, setup []string, existingBranch bool) (store.Sandbox, error) {
-	adoptions, err := db.TaskAdoptions(ctx, task.ID)
-	if err != nil {
-		return store.Sandbox{}, err
-	}
-	adopted := false
-	for _, a := range adoptions {
-		if a.TaskID == task.ID {
-			adopted = true
-			break
-		}
-	}
-	if adopted && task.SandboxID != 0 {
-		var sandbox store.Sandbox
-		err := withSandboxStateLock(ctx, db, func() error {
-			var err error
-			sandbox, err = db.SandboxByTask(ctx, task.ID)
-			if err != nil {
-				return err
-			}
-			return lockClaimedSandbox(ctx, db, project, sandbox, task)
-		})
-		return sandbox, err
-	}
-	base := poolProjectPath(home, project.Name)
-	if err := os.MkdirAll(base, 0o700); err != nil {
-		return store.Sandbox{}, err
-	}
-	var lastFailure error
-	for attempts := 0; attempts < 64; attempts++ {
-		var sandbox store.Sandbox
-		err := withSandboxStateLock(ctx, db, func() error {
-			// Protect the oldest idle checkout before AcquireSandbox can expose
-			// it as held. New checkouts are created with Git's atomic --lock.
-			sandboxes, err := db.Sandboxes(ctx, project.ID)
-			if err != nil {
-				return err
-			}
-			var prelocked store.Sandbox
-			for _, candidate := range sandboxes {
-				if candidate.State == "idle" && (prelocked.ID == 0 || candidate.Number < prelocked.Number) {
-					prelocked = candidate
-				}
-			}
-			if prelocked.ID != 0 {
-				if _, statErr := os.Stat(filepath.Join(prelocked.Path, ".git")); statErr == nil {
-					if err := lockAvailableSandbox(ctx, db, project, prelocked, task); err != nil {
-						return err
-					}
-				} else if !os.IsNotExist(statErr) {
-					return statErr
-				}
-			}
-			var claimErr error
-			sandbox, claimErr = db.AcquireSandbox(ctx, project.ID, task.ID, base)
-			if claimErr != nil {
-				if prelocked.ID != 0 {
-					current, lookupErr := db.Sandboxes(ctx, project.ID)
-					if lookupErr != nil {
-						return errors.Join(claimErr, lookupErr)
-					}
-					for _, candidate := range current {
-						if candidate.ID == prelocked.ID && candidate.State == "idle" {
-							return errors.Join(claimErr, unlockTaskSandbox(ctx, project.Root, prelocked.Path, task.Seq))
-						}
-					}
-				}
-				return claimErr
-			}
-			if prelocked.ID != 0 && prelocked.ID != sandbox.ID {
-				return fmt.Errorf("prelocked sandbox %d differs from claimed sandbox %d: %w", prelocked.ID, sandbox.ID, store.ErrStateRace)
-			}
-			if err := execution.NewManager(db).EnsureSandboxLeases(ctx); err != nil {
-				return errors.Join(resourceLeaseError(err), abandonUnpreparedSandbox(ctx, db, project, task, sandbox))
-			}
-			return nil
-		})
-		if err != nil {
-			return sandbox, err
-		}
-		unborn := defaultBranchUnborn(ctx, projectRepoTarget(project))
-		if _, statErr := os.Stat(filepath.Join(sandbox.Path, ".git")); os.IsNotExist(statErr) {
-			if err := os.MkdirAll(filepath.Dir(sandbox.Path), 0o700); err != nil {
-				return sandbox, err
-			}
-			lock := []string{"--lock", "--reason", fmt.Sprintf("posse: held by t%d", task.Seq)}
-			args := append(append([]string{"worktree", "add", "--orphan", "-b", task.Branch}, lock...), sandbox.Path)
-			if !unborn {
-				ref, remote := sandboxDefaultRef(ctx, projectRepoTarget(project))
-				if remote {
-					if _, err := gitFetch(ctx, project.Root, "origin"); err != nil {
-						return sandbox, err
-					}
-					ref = "refs/remotes/origin/" + project.DefaultBranch
-				}
-				args = append(append([]string{"worktree", "add", "--detach"}, lock...), sandbox.Path, ref)
-			}
-			if _, err := gitOutput(ctx, project.Root, args...); err != nil {
-				lastFailure = sandboxAcquisitionFailure(sandbox, "create worktree", err)
-				if breakErr := breakSandbox(ctx, db, project, task, sandbox, "Git could not create the Sandbox worktree", err); breakErr != nil {
-					return sandbox, errors.Join(err, breakErr)
-				}
-				continue
-			}
-		}
-		if err := withSandboxStateLock(ctx, db, func() error {
-			return lockClaimedSandbox(ctx, db, project, sandbox, task)
-		}); err != nil {
-			return sandbox, err
-		}
-		if unborn {
-			// With no commit to branch from, the Task branch starts as an
-			// orphan; its first commit becomes the default branch's first.
-			if err := resetUnbornWorktree(ctx, sandbox.Path, task.Branch, cleanMode); err != nil {
-				if breakErr := breakSandbox(ctx, db, project, task, sandbox, "Sandbox could not be reset to a clean state", err); breakErr != nil {
-					return sandbox, errors.Join(err, breakErr)
-				}
-				continue
-			}
-		} else {
-			if err := resetSandbox(ctx, sandbox.Path, project, cleanMode); err != nil {
-				lastFailure = sandboxAcquisitionFailure(sandbox, "reset to a clean state", err)
-				if breakErr := breakSandbox(ctx, db, project, task, sandbox, "Sandbox could not be reset to a clean state", err); breakErr != nil {
-					return sandbox, errors.Join(err, breakErr)
-				}
-				continue
-			}
-			if existingBranch {
-				if _, err := gitOutput(ctx, project.Root, "show-ref", "--verify", "--quiet", "refs/heads/"+task.Branch); err != nil {
-					return sandbox, errors.Join(err, abandonUnpreparedSandbox(ctx, db, project, task, sandbox))
-				}
-				if _, err := gitOutput(ctx, sandbox.Path, "checkout", task.Branch); err != nil {
-					return sandbox, errors.Join(err, abandonUnpreparedSandbox(ctx, db, project, task, sandbox))
-				}
-			} else {
-				base, err := taskCheckoutBase(ctx, project.Root, task, "", task.BaseRef)
-				if err != nil {
-					return sandbox, err
-				}
-				args := []string{"checkout", "-b", task.Branch, base}
-				if adopted {
-					args = []string{"checkout", task.Branch}
-				}
-				if _, err := gitOutput(ctx, sandbox.Path, args...); err != nil {
-					return sandbox, err
-				}
-			}
-		}
-		if err := db.UpdateTaskSandboxPath(ctx, task.ID, sandbox.ID, sandbox.Path); err != nil {
-			return sandbox, err
-		}
-		for _, command := range setup {
-			if output, err := commandOutput(ctx, sandbox.Path, command); err != nil {
-				return sandbox, axi.Failure("sandbox_setup_failed", fmt.Sprintf("setup %q failed: %s", command, truncate(strings.TrimSpace(output), 1200)), false, "Fix the Pool setup command, then retry the Task")
-			}
-		}
-		return sandbox, nil
-	}
-	if lastFailure != nil {
-		return store.Sandbox{}, lastFailure
-	}
-	return store.Sandbox{}, fmt.Errorf("no clean Sandbox could be acquired")
-}
-
 func sandboxAcquisitionFailure(sandbox store.Sandbox, step string, err error) *axi.Error {
 	var resetErr *sandboxResetError
 	if errors.As(err, &resetErr) {
@@ -710,7 +535,7 @@ func sandboxAcquisitionFailure(sandbox store.Sandbox, step string, err error) *a
 		"sandbox_acquisition_failed",
 		fmt.Sprintf("sandbox-%d failed during %s: %v", sandbox.Number, step, err),
 		true,
-		fmt.Sprintf("Run `posse pool repair sandbox-%d` to repair the broken Sandbox", sandbox.Number),
+		"Inspect the failed Task checkout before relaunching it",
 	)
 }
 
@@ -794,10 +619,6 @@ func sandboxResetRef(ctx context.Context, target repoTarget, fetch bool) (string
 
 func projectRepoTarget(project store.Project) repoTarget {
 	return repoTarget{Root: project.Root, DefaultBranch: project.DefaultBranch}
-}
-
-func resetSandbox(ctx context.Context, path string, project store.Project, clean string) error {
-	return resetWorktree(ctx, path, projectRepoTarget(project), clean, true)
 }
 
 // resetWorktree detaches a Sandbox worktree at the repository's default branch
@@ -1097,6 +918,7 @@ func releaseSandbox(ctx context.Context, db *store.DB, project store.Project, ta
 }
 
 func releaseHeldSandbox(ctx context.Context, db *store.DB, project store.Project, task store.Task, clean string, approvedDiscard bool, removeWorktree func(context.Context, string, string) error, checkSubmodules bool) error {
+	project.Root = taskRepositoryRoot(project, task)
 	sandboxes, err := db.Sandboxes(ctx, project.ID)
 	if err != nil {
 		return err
@@ -1200,6 +1022,7 @@ func finishReleasingSandbox(ctx context.Context, db *store.DB, project store.Pro
 }
 
 func finishReleasingSandboxLocked(ctx context.Context, db *store.DB, project store.Project, sandbox store.Sandbox, task store.Task) error {
+	project.Root = taskRepositoryRoot(project, task)
 	current, err := db.SandboxByTask(ctx, task.ID)
 	if err != nil {
 		return err
@@ -1361,8 +1184,6 @@ func breakSandbox(ctx context.Context, db *store.DB, project store.Project, task
 	return err
 }
 
-// sandboxBrokenSummary states why the Sandbox was quarantined and the commands
-// that recover it. Workspace Sandboxes cannot be repaired, only pruned.
 func sandboxBrokenSummary(project store.Project, sandbox store.Sandbox, reason string, cause error) string {
 	summary := fmt.Sprintf("sandbox-%d: %s", sandbox.Number, reason)
 	if cause != nil {
@@ -1371,11 +1192,8 @@ func sandboxBrokenSummary(project store.Project, sandbox store.Sandbox, reason s
 	return summary + sandboxBrokenRemedy(project, sandbox)
 }
 
-func sandboxBrokenRemedy(project store.Project, sandbox store.Sandbox) string {
-	if project.IsWorkspace() {
-		return fmt.Sprintf(". Repair it with `posse pool repair sandbox-%d`", sandbox.Number)
-	}
-	return fmt.Sprintf(". Repair it with `posse pool repair sandbox-%d`, or remove it with `posse pool prune --yes`", sandbox.Number)
+func sandboxBrokenRemedy(_ store.Project, _ store.Sandbox) string {
+	return ". Inspect the checkout and preserve its work before running `posse pool prune --yes`"
 }
 
 // latestSandboxBrokenSummaries maps each Sandbox number to the summary of its

@@ -837,7 +837,7 @@ func workerGitMetadataDirectories(repositories []workerGitRepository) ([]string,
 		if err != nil || sandboxObjects != objects {
 			return nil, fmt.Errorf("worker Git object directory changed for %s", sandbox)
 		}
-		for _, path := range []string{gitDir, objects} {
+		for _, path := range append([]string{gitDir, objects}, mirrorWritable(root, commonDir)...) {
 			if err := add(path); err != nil {
 				return nil, err
 			}
