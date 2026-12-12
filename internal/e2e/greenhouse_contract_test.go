@@ -403,7 +403,7 @@ func (c *greenhouseContract) posse(env []string, dir string, args ...string) (st
 	cli := app.New("", nil).CLI()
 	actualArgs, agentOnly, changed := normalizeE2ECLIArgs(cli.Root, args)
 	command := exec.Command(c.f.binary, actualArgs...)
-	command.Dir, command.Env = dir, taskAuthorGenerationEnv(env)
+	command.Dir, command.Env = dir, env
 	output, err := command.CombinedOutput()
 	if agentOnly && changed && len(output) > 0 {
 		decoded, decodeErr := axi.DecodeCLIOutput(string(output))

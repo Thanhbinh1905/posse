@@ -96,7 +96,7 @@ func TestWorkerWorkspaceOrderGroupsTwoProjectsAndRelaunchesOnRealHerdr(t *testin
 		}
 		commands[i] = exec.Command(f.binary, "start", "--brief", brief, "--name", job.name)
 		commands[i].Dir = job.repo
-		commands[i].Env = taskAuthorGenerationEnv(job.env)
+		commands[i].Env = job.env
 	}
 	begin := make(chan struct{})
 	outputs := make([][]byte, len(jobs))

@@ -137,121 +137,6 @@ func TestWorkerShowFullWorksWithReadOnlyStore(t *testing.T) {
 	}
 }
 
-func TestWorkerCannotRunStateChangingCommandsAgainstItsHome(t *testing.T) {
-	fixture := newWorkerFixture(t)
-	brief := filepath.Join(fixture.root, "brief.md")
-	if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: T\ndone_when: d\n---\nbody\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	forbidden := [][]string{
-		{"start", "--brief", brief},
-		{"project", "add", "--name", "stray"},
-		{"project", "remove", "shop", "--yes"},
-		{"up", "--claude"},
-		{"setup", "--check"},
-		{"_home", "--set", filepath.Join(fixture.root, "elsewhere")},
-		{"config", "set", "defaults.max_workers", "6"},
-		{"teardown", "t1"},
-		{"accept", "t1"},
-		{"list"},
-		{},
-	}
-	for _, caller := range []struct {
-		name  string
-		setup func(t *testing.T)
-	}{
-		{"pane", func(t *testing.T) {
-			t.Setenv("HERDR_ENV", "1")
-			t.Setenv("HERDR_PANE_ID", "w2:p1")
-			t.Chdir(fixture.repo)
-		}},
-		{"marker", func(t *testing.T) {
-			t.Setenv(workerHomeEnv, fixture.home)
-			t.Chdir(fixture.root)
-		}},
-		{"sandbox", func(t *testing.T) {
-			t.Chdir(filepath.Join(fixture.sandbox))
-		}},
-	} {
-		t.Run(caller.name, func(t *testing.T) {
-			caller.setup(t)
-			service := testService(fixture.home, herdr.NewFake())
-			for _, args := range forbidden {
-				if code, output := runCLI(t, service, args...); code == 0 || !strings.Contains(output, "worker_forbidden") || !strings.Contains(output, "did not run") || !strings.Contains(output, "posse show <own-task>") || !strings.Contains(output, "posse review <own-task>") {
-					t.Fatalf("Worker (%s) ran `posse %s`: code=%d output=%s", caller.name, strings.Join(args, " "), code, output)
-				}
-			}
-			if code, output := runCLI(t, service, "config", "show"); code != 0 {
-				t.Fatalf("Worker (%s) could not read config: code=%d output=%s", caller.name, code, output)
-			}
-		})
-	}
-}
-
-func TestWorkerCanReadOwnTaskAndReviewButNotAnotherTask(t *testing.T) {
-	fixture := newWorkerFixture(t)
-	otherSandbox := filepath.Join(fixture.home, "pool", "shop", "sandbox-2")
-	gitTest(t, fixture.repo, "worktree", "add", "--detach", otherSandbox)
-	db, err := store.Open(fixture.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.CreateTask(context.Background(), fixture.project.ID, store.Task{Seq: 2, Type: "change", Title: "Other", State: store.StateSpawning, MergeMode: "local", PaneID: "w3:p1", WorktreePath: otherSandbox}); err != nil {
-		db.Close()
-		t.Fatal(err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv(workerHomeEnv, fixture.home)
-	t.Setenv("HERDR_ENV", "1")
-	t.Setenv("HERDR_PANE_ID", "w2:p1")
-	t.Chdir(fixture.sandbox)
-	previousProcRoot := procRoot
-	procRoot = fakeProc(t, fixture.sandbox, []string{"PI_CODING_AGENT=1", workerHomeEnv + "=" + fixture.home, "HERDR_PANE_ID=w2:p1"})
-	t.Cleanup(func() { procRoot = previousProcRoot })
-	service := testService(fixture.home, herdr.NewFake())
-	for _, command := range [][]string{{"show", "t1"}, {"review", "t1"}} {
-		if code, output := runCLI(t, service, command...); code != 0 {
-			t.Fatalf("Worker could not run read-only `posse %s` on its Task: code=%d output=%s", strings.Join(command, " "), code, output)
-		}
-	}
-	for _, command := range [][]string{{"show", "t2"}, {"review", "t2"}, {"review", "start", "t1"}} {
-		if code, output := runCLI(t, service, command...); code == 0 || !strings.Contains(output, "worker_forbidden") || !strings.Contains(output, "did not run") || !strings.Contains(output, "Allowed Posse commands:") {
-			t.Fatalf("Worker could access out-of-scope `posse %s`: code=%d output=%s", strings.Join(command, " "), code, output)
-		}
-	}
-	t.Setenv("HERDR_PANE_ID", "w3:p1")
-	t.Chdir(otherSandbox)
-	for _, command := range [][]string{{"show", "t2"}, {"review", "t2"}} {
-		if code, output := runCLI(t, service, command...); code == 0 || !strings.Contains(output, "worker_forbidden") {
-			t.Fatalf("Worker read another Task after spoofing its pane id with `posse %s`: code=%d output=%s", strings.Join(command, " "), code, output)
-		}
-	}
-
-	procRoot = fakeProc(t, fixture.root, []string{"PATH=/usr/bin"})
-	t.Setenv("HERDR_PANE_ID", "w3:p1")
-	t.Chdir(fixture.root)
-	for _, command := range [][]string{{"show", "t2"}, {"review", "t2"}} {
-		if code, output := runCLI(t, service, command...); code == 0 || !strings.Contains(output, "worker_forbidden") {
-			t.Fatalf("Worker outside its Sandbox read another Task by spoofing HERDR_PANE_ID with `posse %s`: code=%d output=%s", strings.Join(command, " "), code, output)
-		}
-	}
-	procRoot = fakeProc(t, fixture.repo, []string{"PI_CODING_AGENT=1", workerHomeEnv + "=" + fixture.home, "HERDR_PANE_ID=w2:p1"})
-	t.Setenv("HERDR_PANE_ID", "w2:p1")
-	t.Chdir(fixture.repo)
-	if code, output := runCLI(t, service, "show", "t1"); code != 0 {
-		t.Fatalf("Worker could not inspect its Task from outside its Sandbox: code=%d output=%s", code, output)
-	}
-	t.Setenv(workerHomeEnv, "")
-	t.Setenv("HERDR_PANE_ID", "")
-	t.Chdir(fixture.sandbox)
-	procRoot = fakeProc(t, fixture.sandbox, []string{"PATH=/usr/bin"})
-	if code, output := runCLI(t, service, "show", "t1"); code == 0 || !strings.Contains(output, "worker_forbidden") {
-		t.Fatalf("Sandbox path alone granted Task identity: code=%d output=%s", code, output)
-	}
-}
-
 func TestWorkerCanReadOwnTaskWithoutWorkerHomeMarker(t *testing.T) {
 	fixture := newWorkerFixture(t)
 	t.Setenv(workerHomeEnv, "")
@@ -265,57 +150,6 @@ func TestWorkerCanReadOwnTaskWithoutWorkerHomeMarker(t *testing.T) {
 	service := testService(fixture.home, herdr.NewFake())
 	if code, output := runCLI(t, service, "show", "t1"); code != 0 {
 		t.Fatalf("Worker without POSSE_WORKER_HOME could not inspect its Task: code=%d output=%s", code, output)
-	}
-
-	otherSandbox := filepath.Join(fixture.home, "pool", "shop", "sandbox-2")
-	gitTest(t, fixture.repo, "worktree", "add", "--detach", otherSandbox)
-	db, err := store.Open(fixture.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.CreateTask(context.Background(), fixture.project.ID, store.Task{Seq: 2, Type: "change", Title: "Other", State: store.StateSpawning, MergeMode: "local", PaneID: "w3:p1", WorktreePath: otherSandbox}); err != nil {
-		db.Close()
-		t.Fatal(err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	t.Setenv("HERDR_PANE_ID", "w3:p1")
-	procRoot = fakeProc(t, fixture.sandbox, []string{"PI_CODING_AGENT=1", "HERDR_PANE_ID=w2:p1"})
-	if code, output := runCLI(t, service, "show", "t2"); code == 0 || !strings.Contains(output, "worker_forbidden") {
-		t.Fatalf("Worker without POSSE_WORKER_HOME read another Task using its pane id: code=%d output=%s", code, output)
-	}
-}
-
-func TestSandboxAloneDoesNotGrantWorkerTaskIdentity(t *testing.T) {
-	fixture := newWorkerFixture(t)
-	otherSandbox := filepath.Join(fixture.home, "pool", "shop", "sandbox-2")
-	gitTest(t, fixture.repo, "worktree", "add", "--detach", otherSandbox)
-	db, err := store.Open(fixture.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	otherID, err := db.CreateTask(context.Background(), fixture.project.ID, store.Task{Seq: 2, Type: "change", Title: "Other", State: store.StateSpawning, MergeMode: "local", PaneID: "w3:p1", WorktreePath: otherSandbox})
-	if err != nil {
-		db.Close()
-		t.Fatal(err)
-	}
-	if _, err := db.ExecContext(context.Background(), `INSERT INTO mounts(project_id,n,path,state,task_id,acquired_at,released_at) VALUES(?,?,?,?,?,0,0)`, fixture.project.ID, 2, otherSandbox, "held", otherID); err != nil {
-		db.Close()
-		t.Fatal(err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv(workerHomeEnv, fixture.home)
-	t.Setenv("HERDR_ENV", "1")
-	t.Chdir(otherSandbox)
-	previousProcRoot := procRoot
-	procRoot = fakeProc(t, otherSandbox, []string{workerHomeEnv + "=" + fixture.home, "PATH=/usr/bin"})
-	t.Cleanup(func() { procRoot = previousProcRoot })
-	if code, output := runCLI(t, testService(fixture.home, herdr.NewFake()), "show", "t2"); code == 0 || !strings.Contains(output, "worker_forbidden") {
-		t.Fatalf("Sandbox path alone granted Task identity: code=%d output=%s", code, output)
 	}
 }
 
@@ -928,20 +762,6 @@ func TestDoneSignalAcceptsDeliveredTaskInstructions(t *testing.T) {
 	}
 }
 
-func TestWorkerMayExperimentAgainstATemporaryHome(t *testing.T) {
-	fixture := newWorkerFixture(t)
-	t.Setenv(workerHomeEnv, fixture.home)
-	t.Setenv("HERDR_ENV", "1")
-	t.Setenv("HERDR_PANE_ID", "w2:p1")
-	scratch := filepath.Join(fixture.root, "scratch")
-	initRepo(t, scratch)
-	t.Chdir(scratch)
-	service := testService(filepath.Join(fixture.root, "experiment-home"), herdr.NewFake())
-	if code, output := runCLI(t, service, "project", "add", "--name", "scratch"); code != 0 || !strings.Contains(output, "registered: true") {
-		t.Fatalf("Worker could not register a Project in a temporary home: code=%d output=%s", code, output)
-	}
-}
-
 func TestStatusReportsHeavyWaitAndSurvivingHolderPID(t *testing.T) {
 	fixture := newWorkerFixture(t)
 	t.Setenv("POSSE_HEAVY_LOCK_DIR", "")
@@ -1079,7 +899,6 @@ func fakeProc(t *testing.T, agentCWD string, agentEnv []string) string {
 
 func TestWorkerIdentitySurvivesRemovedEnvironmentAndCwd(t *testing.T) {
 	fixture := newWorkerFixture(t)
-	brief := filepath.Join(fixture.root, "brief.md")
 	t.Chdir(fixture.root)
 	t.Setenv(workerHomeEnv, "")
 	for _, testCase := range []struct {
@@ -1098,11 +917,6 @@ func TestWorkerIdentitySurvivesRemovedEnvironmentAndCwd(t *testing.T) {
 			procRoot = fakeProc(t, testCase.cwd, testCase.env)
 			t.Cleanup(func() { procRoot = previous })
 			service := testService(fixture.home, herdr.NewFake())
-			for _, args := range [][]string{{"config", "set", "defaults.auto_teardown", "never"}, {"start", "--brief", brief}} {
-				if code, output := runCLI(t, service, args...); code == 0 || !strings.Contains(output, "worker_forbidden") {
-					t.Fatalf("a descendant of a Worker ran `posse %s`: code=%d output=%s", strings.Join(args, " "), code, output)
-				}
-			}
 			if !service.workerCaller(context.Background(), fixture.home) {
 				t.Fatal("workerCaller missed the Worker ancestor")
 			}

@@ -135,7 +135,7 @@ func (s *Service) startReviewRound(ctx *axi.Context, db *store.DB, home string, 
 				targets = append(targets, store.ReviewTarget{Repository: member.Repository, Commit: member.Head})
 			}
 		} else {
-			head, err := lockedTaskBranchAuthorHead(ctx.Context, db, project.Root, change.Branch)
+			head, err := taskBranchHead(ctx.Context, project.Root, change.Branch)
 			if err != nil {
 				return err
 			}
@@ -1139,7 +1139,7 @@ func recordEmptyGreenhouseVerdict(ctx context.Context, db *store.DB, project sto
 			return false, nil
 		}
 	}
-	branchHead, err := taskBranchAuthorHead(ctx, member.root, change.Branch)
+	branchHead, err := taskBranchHead(ctx, member.root, change.Branch)
 	if err != nil {
 		return false, err
 	}
@@ -1176,7 +1176,7 @@ func recordEmptyGreenhouseVerdict(ctx context.Context, db *store.DB, project sto
 		Head: target.Commit, Target: providerTarget, ReviewBase: reviewBase, Outcome: "clean", Mode: "gate", ScopeRevision: plan.ScopeRevision(),
 	}
 	_, err = db.RecordGreenhouseVerdict(ctx, verdict, func(ctx context.Context) (string, error) {
-		return taskBranchAuthorHead(ctx, member.root, change.Branch)
+		return taskBranchHead(ctx, member.root, change.Branch)
 	})
 	return err == nil, err
 }

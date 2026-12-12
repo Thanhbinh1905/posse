@@ -152,7 +152,7 @@ func (s *Service) greenhouseReview(ctx *axi.Context, args []string) error {
 		requestedHead = requestOwner.Head
 	}
 	if requestedHead == "" {
-		requestedHead, err = taskBranchAuthorHead(ctx.Context, member.root, task.Branch)
+		requestedHead, err = taskBranchHead(ctx.Context, member.root, task.Branch)
 		if err != nil {
 			return err
 		}
@@ -293,7 +293,7 @@ func (s *Service) greenhouseReview(ctx *axi.Context, args []string) error {
 		requestHead, requestedAt := requestedHead, requestStartedAt
 		if parallelAttempt > 0 {
 			var headErr error
-			requestHead, headErr = taskBranchAuthorHead(ctx.Context, member.root, task.Branch)
+			requestHead, headErr = taskBranchHead(ctx.Context, member.root, task.Branch)
 			if headErr != nil {
 				return headErr
 			}
@@ -799,7 +799,7 @@ taskLoop:
 			}
 			isPublished := json.Unmarshal([]byte(signals[0].DataJSON), &published) == nil && published.PRURL != ""
 			if intentErr == nil && intent.Command == "pr-release" && !isPublished {
-				head, err := taskBranchAuthorHead(ctx, project.Root, task.Branch)
+				head, err := taskBranchHead(ctx, project.Root, task.Branch)
 				if err != nil {
 					skipped, checkErr := discardedTaskRefNoLongerNeeded(ctx, db, task, err)
 					if checkErr != nil {
@@ -818,7 +818,7 @@ taskLoop:
 			}
 		}
 		if len(signals) > 0 && signals[0].Verb == "needs-decision" && usesGreenhouse {
-			head, err := taskBranchAuthorHead(ctx, project.Root, task.Branch)
+			head, err := taskBranchHead(ctx, project.Root, task.Branch)
 			if err != nil {
 				skipped, checkErr := discardedTaskRefNoLongerNeeded(ctx, db, task, err)
 				if checkErr != nil {
@@ -868,7 +868,7 @@ taskLoop:
 					PRURL string `json:"pr_url"`
 				}
 				if json.Unmarshal([]byte(signals[0].DataJSON), &published) == nil && published.PRURL != "" {
-					head, err := taskBranchAuthorHead(ctx, project.Root, task.Branch)
+					head, err := taskBranchHead(ctx, project.Root, task.Branch)
 					if err != nil {
 						return err
 					}
@@ -907,7 +907,7 @@ taskLoop:
 			}
 			continue
 		}
-		head, err := taskBranchAuthorHead(ctx, project.Root, task.Branch)
+		head, err := taskBranchHead(ctx, project.Root, task.Branch)
 		if err != nil {
 			skipped, checkErr := discardedTaskRefNoLongerNeeded(ctx, db, task, err)
 			if checkErr != nil {
@@ -1047,7 +1047,7 @@ func (s *Service) handleGreenhouseBlockingVerdict(ctx context.Context, db *store
 			return nil
 		}
 	} else {
-		head, err := taskBranchAuthorHead(ctx, project.Root, current.Branch)
+		head, err := taskBranchHead(ctx, project.Root, current.Branch)
 		if err != nil {
 			return err
 		}
@@ -1260,7 +1260,7 @@ func recordGreenhouseVerdict(ctx context.Context, db *store.DB, task store.Task,
 		}
 	}
 	recorded, err := db.RecordGreenhouseVerdict(ctx, verdict, func(ctx context.Context) (string, error) {
-		return taskBranchAuthorHead(ctx, member.root, task.Branch)
+		return taskBranchHead(ctx, member.root, task.Branch)
 	})
 	if err != nil || recorded {
 		return recorded, verdict, err

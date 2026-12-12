@@ -27,5 +27,3 @@ env -i HOME="$LAB/home" XDG_CONFIG_HOME="$LAB/xdg" POSSE_HOME="$LAB/posse" \
 Run commands from the shell pane Herdr opens. Start a Lead with `posse up --yes` and choose an available harness with `--claude`, `--codex`, or `--pi` when needed. You can then exercise Lead-side commands such as `posse lead` and `posse send` from the isolated Project.
 
 Keep every Herdr command in the lab pointed at the isolated `XDG_CONFIG_HOME`. Do not inherit any `HERDR_*` variables. Configure the harness credentials under the isolated `HOME` before starting a Lead. Agent requests can still reach the provider. Run `herdr server stop` with the lab environment after your checks, then remove the lab directory.
-
-The shell guard permits references to `HERDR_*` variable names when they are ordinary text. Code that reads those variables to connect to the Worker's Herdr remains blocked unless it proves that it targets a different socket.

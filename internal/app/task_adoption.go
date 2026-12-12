@@ -11,7 +11,7 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
-func (s *Service) prepareTaskAdoption(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, source store.Task) (*store.TaskAdoptionRequest, error) {
+func (s *Service) prepareTaskAdoption(ctx context.Context, project store.Project, cfg config.Config, source store.Task) (*store.TaskAdoptionRequest, error) {
 	refuse := func(reason string) (*store.TaskAdoptionRequest, error) {
 		return nil, axi.Failure("adoption_refused", reason, false)
 	}
@@ -44,7 +44,7 @@ func (s *Service) prepareTaskAdoption(ctx context.Context, db *store.DB, project
 		if err != nil {
 			return nil, err
 		}
-		expected, err := taskBranchAuthorHead(ctx, project.Root, source.Branch)
+		expected, err := taskBranchHead(ctx, project.Root, source.Branch)
 		if err != nil {
 			return nil, err
 		}
@@ -70,22 +70,9 @@ func (s *Service) prepareTaskAdoption(ctx context.Context, db *store.DB, project
 	if err != nil {
 		return nil, err
 	}
-	claim, err := db.BranchAuthor(ctx, repository, source.Branch)
-	if err != nil {
-		if !store.IsNotFound(err) {
-			return nil, err
-		}
-		return refuse("the source Task has no exclusive branch claim")
-	}
-	if claim.TaskID != source.ID {
-		return refuse("the source Task no longer owns its branch")
-	}
-	head, err := taskBranchAuthorHead(ctx, project.Root, source.Branch)
+	head, err := taskBranchHead(ctx, project.Root, source.Branch)
 	if err != nil {
 		return nil, err
-	}
-	if head != claim.HeadSHA {
-		return refuse("the source branch differs from its expected head")
 	}
 	remote, err := remoteBranchHead(ctx, project.Root, "refs/heads/"+source.Branch)
 	if err != nil {
@@ -132,7 +119,7 @@ func (s *Service) prepareTaskAdoption(ctx context.Context, db *store.DB, project
 			return refuse("the source pull request is not open at its expected branch and head")
 		}
 	}
-	confirmed, err := taskBranchAuthorHead(ctx, project.Root, source.Branch)
+	confirmed, err := taskBranchHead(ctx, project.Root, source.Branch)
 	if err != nil {
 		return nil, err
 	}
@@ -146,5 +133,5 @@ func (s *Service) prepareTaskAdoption(ctx context.Context, db *store.DB, project
 	if remote != head {
 		return refuse("the remote branch changed while adoption was checked")
 	}
-	return &store.TaskAdoptionRequest{SourceTaskID: source.ID, Repository: repository, Branch: source.Branch, PRURL: source.PRURL, ExpectedHead: head, ExpectedGeneration: claim.Generation, PreviousWriterStopped: true}, nil
+	return &store.TaskAdoptionRequest{SourceTaskID: source.ID, Repository: repository, Branch: source.Branch, PRURL: source.PRURL, ExpectedHead: head}, nil
 }

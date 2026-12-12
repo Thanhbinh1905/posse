@@ -96,14 +96,6 @@ func TestLeadStewardsTrivialCIFailureWithoutWakingWorker(t *testing.T) {
 		t.Fatalf("refused rerun reached the forge %d times", calls)
 	}
 	expectFailure("usage", "pr", "merge", "t1")
-	workerEnv := setEnv(fixture.leadEnv, "HERDR_PANE_ID", task.PaneID)
-	workerEnv = setEnv(workerEnv, "HERDR_WORKSPACE_ID", task.HerdrWorkspaceID)
-	workerEnv = setEnv(workerEnv, "POSSE_WORKER_HOME", fixture.home)
-	worker := exec.Command(fixture.binary, "pr", "rerun", "t1", "--run", "4242")
-	worker.Dir, worker.Env = task.WorktreePath, workerEnv
-	if output, err := worker.CombinedOutput(); err == nil || !strings.Contains(string(output), `"worker_forbidden"`) {
-		t.Fatalf("a Worker ran a steward operation: err=%v output=%s", err, output)
-	}
 
 	// The forge starts the rerun but the response is lost. The next attempt
 	// observes the started run instead of requesting it again.

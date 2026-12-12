@@ -26,10 +26,6 @@ func newPublishedRewriteFixture(t *testing.T) *prMergeFixture {
 	if code, output, stderr := f.run("publish", "Worker completion summary"); code != 0 {
 		t.Fatalf("first publish: %d %s %s", code, output, stderr)
 	}
-	repository, err := gitCommonDir(context.Background(), f.worktree)
-	if err != nil {
-		t.Fatal(err)
-	}
 	recordCandidateReviewPass(t, f, f.headSHA)
 	queueDeliveredValidationFix(t, f)
 	currentTask, err := f.db.TaskByID(context.Background(), f.project.ID, f.task.ID)
@@ -37,11 +33,6 @@ func newPublishedRewriteFixture(t *testing.T) *prMergeFixture {
 		t.Fatal(err)
 	}
 	f.task.Launches = currentTask.Launches
-	claim, err := f.db.ClaimBranchAuthor(context.Background(), repository, f.task.Branch, f.task.ID, currentTask.Launches, f.headSHA, f.headSHA, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("POSSE_TASK_GENERATION", fmt.Sprint(claim.Generation))
 	return f
 }
 
@@ -101,18 +92,10 @@ func TestPublishAfterRebasingUnpublishedBranch(t *testing.T) {
 	if err := os.WriteFile(briefPath, []byte("---\ntype: change\ntitle: E2E Brief title\ndone_when: unpublished rebase publishes\nissues: [1185]\n---\nE2E intent\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	repository, err := gitCommonDir(context.Background(), f.worktree)
-	if err != nil {
-		t.Fatal(err)
-	}
 	if _, err := f.db.ExecContext(context.Background(), `UPDATE tasks SET launches=1 WHERE id=?`, f.task.ID); err != nil {
 		t.Fatal(err)
 	}
 	f.task.Launches = 1
-	if _, err := f.db.ClaimBranchAuthor(context.Background(), repository, f.task.Branch, f.task.ID, 1, f.headSHA, f.headSHA, false); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("POSSE_TASK_GENERATION", "1")
 	base := strings.TrimSpace(gitTest(t, f.repo, "rev-parse", "main"))
 	gitTest(t, f.repo, "checkout", "--detach", base)
 	gitTest(t, f.repo, "commit", "--allow-empty", "-m", "upstream change")
@@ -200,45 +183,12 @@ func TestPublishRefusesRewriteWithoutApprovalAndRecordsApprovedRewrite(t *testin
 	if got := f.originHead(t); got != newHead {
 		t.Fatalf("approved rewrite left origin at %s, want %s", got, newHead)
 	}
-	repository, err := gitCommonDir(context.Background(), f.worktree)
-	if err != nil {
-		t.Fatal(err)
-	}
-	claim, err := f.db.BranchAuthor(context.Background(), repository, f.task.Branch)
-	if err != nil || claim.HeadSHA != newHead {
-		t.Fatalf("approved rewrite claim = %#v, %v; want head %s", claim, err, newHead)
-	}
 	rewrites := f.rewriteNotices(t)
 	if len(rewrites) != 1 || rewrites[0]["from_head"] != oldHead || rewrites[0]["to_head"] != newHead || rewrites[0]["user_quote"] != rewriteQuote {
 		t.Fatalf("rewrite record = %#v", rewrites)
 	}
 	if code, output, _ := f.run("publish", "--rewrite", "--user-approved", rewriteQuote, "Worker completion summary"); code != 1 || !strings.Contains(output, "rewrite_not_needed") {
 		t.Fatalf("rewrite of an already published head: exit=%d output=%s", code, output)
-	}
-}
-
-func TestPublishRewriteRefusesClaimHeadMismatchBeforePushing(t *testing.T) {
-	f := newPublishedRewriteFixture(t)
-	oldHead := f.originHead(t)
-	baseHead := strings.TrimSpace(gitTest(t, f.worktree, "rev-parse", oldHead+"^"))
-	repository, err := gitCommonDir(context.Background(), f.worktree)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.db.ExecContext(context.Background(), `UPDATE branch_authorship SET head_sha=? WHERE repository=? AND branch=?`, baseHead, repository, f.task.Branch); err != nil {
-		t.Fatal(err)
-	}
-	f.amend(t, false)
-
-	code, output, _ := f.run("publish", "--rewrite", "--user-approved", rewriteQuote, "Worker completion summary")
-	if code == 0 || !strings.Contains(output, "branch head changed since the previous author claim") {
-		t.Fatalf("rewrite with a stale claim head was not refused: exit=%d output=%s", code, output)
-	}
-	if got := f.originHead(t); got != oldHead {
-		t.Fatalf("refused rewrite moved origin to %s, want %s", got, oldHead)
-	}
-	if rewrites := f.rewriteNotices(t); len(rewrites) != 0 {
-		t.Fatalf("refused rewrite recorded notices: %#v", rewrites)
 	}
 }
 

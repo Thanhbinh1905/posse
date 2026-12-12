@@ -43,15 +43,6 @@ func TestExistingSandboxWorktreeOpenAndLockSpike(t *testing.T) {
 		}
 		t.Logf("remove(force=%v) refused: %v", force, err)
 	}
-	workerEnv := setEnv(f.env, "HERDR_ENV", "1")
-	workerEnv = setEnv(workerEnv, "HERDR_PANE_ID", task.PaneID)
-	workerEnv = setEnv(workerEnv, "HERDR_WORKSPACE_ID", task.HerdrWorkspaceID)
-	workerEnv = setEnv(workerEnv, "HERDR_TAB_ID", tabOf(t, f.snapshot(t), task.PaneID))
-	command := exec.Command(f.binary, "list")
-	command.Env, command.Dir = workerEnv, task.WorktreePath
-	if output, err := command.CombinedOutput(); err == nil || !strings.Contains(string(output), "worker_forbidden") {
-		t.Fatalf("native Worker without POSSE_WORKER_HOME escaped Worker mode: %s %v", output, err)
-	}
 	snap = f.snapshot(t)
 	if snap.FocusedPaneID != f.leadPaneID {
 		t.Fatalf("focus stolen: %s", snap.FocusedPaneID)

@@ -236,7 +236,6 @@ func testEnvValue(env []string, key string) string {
 // Worker pane) is not among its ancestors, as in CI.
 func runReleaseCLI(t *testing.T, binary, cwd string, env []string, args ...string) (int, string) {
 	t.Helper()
-	env = taskAuthorGenerationEnv(env)
 	cli := app.New("", nil).CLI()
 	actualArgs, agentOnly, changed := normalizeE2ECLIArgs(cli.Root, args)
 	args = actualArgs

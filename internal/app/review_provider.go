@@ -153,7 +153,7 @@ func greenhouseWorkspacePendingHeads(ctx context.Context, db *store.DB, project 
 		if !ok {
 			return nil, fmt.Errorf("workspace member %s has no registered repository", repo.Repo)
 		}
-		head, err := lockedTaskBranchAuthorHead(ctx, db, root, task.Branch)
+		head, err := taskBranchHead(ctx, root, task.Branch)
 		if err != nil {
 			return nil, fmt.Errorf("resolve Task branch for workspace member %s: %w", repo.Repo, err)
 		}

@@ -29,16 +29,6 @@ func TestLegacyWatchRejectsNonAdapterInvocations(t *testing.T) {
 	}
 }
 
-func TestLegacyWatchRetainsCanonicalWorkerGuard(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv(workerHomeEnv, home)
-	service := testService(home, herdr.NewFake())
-	code, output := runCLI(t, service, "watch", "--handoff", "--destination", "pi:old")
-	if code == 0 || !strings.Contains(output, "worker_forbidden") || !strings.Contains(output, "posse watch") {
-		t.Fatalf("legacy protocol bypassed canonical Worker guard: %d %s", code, output)
-	}
-}
-
 type pruneSnapshotFailureAdapter struct {
 	*herdr.Fake
 	removedPath string

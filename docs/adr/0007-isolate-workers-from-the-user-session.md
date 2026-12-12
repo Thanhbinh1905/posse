@@ -1,5 +1,7 @@
 # Isolate Workers from the User's Herdr session and posse home
 
+*Layers 2 and 3 removed by [#1629](https://github.com/Thanhbinh1905/posse/issues/1629): Posse has no command guard and Landlock is the only confinement ([architecture section 6](../rebuild/architecture.md#6-sandbox-and-close-sweep)).*
+
 On 2026-09-24 a Worker cleaned up a workspace it had created in the User's Herdr session with `herdr workspace close wGN --group`. Herdr closed the Lead and all four Workers with it. The same day Workers created a real Task with `posse start`, typed into the Lead pane and registered test Projects in the real posse home. Workers inherit the pane's `HERDR_SOCKET_PATH` and `HERDR_*`, so every `herdr` or `posse` command they ran reached the real session and home. The cause was the Worker's close, not the Lead's quota.
 
 posse now enforces isolation at four layers:

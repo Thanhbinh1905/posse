@@ -348,3 +348,20 @@ func recordReviewVerdictTx(ctx context.Context, tx *writeTx, taskID, signalID in
 	}
 	return queueReviewPassNextStepTx(ctx, tx, projectID, changeTaskID.Int64, *input.NextStep)
 }
+
+func (db *DB) InvalidatedReviewVerdictsForChange(ctx context.Context, changeTaskID int64) ([]int64, error) {
+	rows, err := db.QueryContext(ctx, `SELECT task_id FROM branch_author_invalidated_verdicts WHERE change_task_id=? ORDER BY task_id`, changeTaskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var taskIDs []int64
+	for rows.Next() {
+		var taskID int64
+		if err := rows.Scan(&taskID); err != nil {
+			return nil, err
+		}
+		taskIDs = append(taskIDs, taskID)
+	}
+	return taskIDs, rows.Err()
+}

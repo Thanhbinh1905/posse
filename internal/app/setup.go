@@ -389,11 +389,11 @@ func (s *Service) setupPlan(home, binary, version string, dirs setupDirs, manife
 	for _, name := range setupassets.SkillNames() {
 		rows = append(rows, skillSetupPlanRow(name, version, dirs, manifest.Skills, state.GlobalSkillsMode))
 	}
-	for _, hook := range setupHookTargets(claudeDir, codexDir) {
+	for _, hook := range setupHookTargets(claudeDir, codexDir, sessionStartHook) {
 		path, spec := hook.path, hook.spec
 		command := hookCommand(binary, spec)
 		resolved, pathErr := hookWritePath(path)
-		row := map[string]any{"step": hook.step(), "target": path, "action": "merge_" + hook.stepName(), "agent": hook.agent}
+		row := map[string]any{"step": "session_start_hook", "target": path, "action": "merge_session_start", "agent": hook.agent}
 		if resolvedPath, resolveErr := filepath.EvalSymlinks(path); resolveErr == nil && resolvedPath != path {
 			row["resolved_target"] = resolvedPath
 		}
@@ -420,20 +420,13 @@ func (s *Service) setupPlan(home, binary, version string, dirs setupDirs, manife
 		}
 		rows = append(rows, row)
 	}
-	if path := dirs.piGuardPath(); path != "" {
-		action := "install"
-		contents, _ := setupassets.PiWorkerGuard(binary)
-		if current, err := os.ReadFile(path); err == nil {
-			switch {
-			case fileHash(current) == fileHash(contents):
-				action = "keep"
-			case manifest.PiGuardHash != "" && fileHash(current) == manifest.PiGuardHash:
-				action = "update"
-			default:
-				action = "conflict"
-			}
+	for _, hook := range setupHookTargets(claudeDir, codexDir, retiredGuardHook) {
+		if retiredGuardCommand(hook.path) != "" {
+			rows = append(rows, map[string]any{"step": "guard_hook", "target": hook.path, "action": "remove", "agent": hook.agent})
 		}
-		rows = append(rows, map[string]any{"step": "pi_guard", "target": path, "action": action})
+	}
+	if manifest.PiGuardPath != "" {
+		rows = append(rows, map[string]any{"step": "pi_guard", "target": manifest.PiGuardPath, "action": "remove"})
 	}
 	if path := dirs.piLeadPath(); path != "" {
 		action := "install"
@@ -734,8 +727,8 @@ func validateSetupPlan(plan []map[string]any) error {
 			return axi.Failure("setup_path_conflict", "setup would overwrite an unmanaged path", false, fmt.Sprint(row["target"]), "Move that path aside, then rerun `posse setup`")
 		}
 		if action == "invalid" {
-			if event, ok := hookStepEvents[fmt.Sprint(row["step"])]; ok {
-				return axi.Failure("setup_hook_invalid", "cannot safely merge "+event+" hook into "+fmt.Sprint(row["target"]), false, fmt.Sprint(row["error"]))
+			if row["step"] == "session_start_hook" {
+				return axi.Failure("setup_hook_invalid", "cannot safely merge "+sessionStartHook.Event+" hook into "+fmt.Sprint(row["target"]), false, fmt.Sprint(row["error"]))
 			}
 			return axi.Failure("setup_path_invalid", "setup found an invalid target", false, fmt.Sprint(row["target"]), fmt.Sprint(row["error"]))
 		}
@@ -1064,7 +1057,7 @@ func (s *Service) applySetup(ctx context.Context, home, manifestPath string, man
 			}
 		}
 	}
-	for _, hook := range setupHookTargets(claudeDir, codexDir) {
+	for _, hook := range setupHookTargets(claudeDir, codexDir, sessionStartHook) {
 		path, spec := hook.path, hook.spec
 		command := hookCommand(binary, spec)
 		previous := previousHook(manifest.Hooks, path, spec)
@@ -1090,27 +1083,23 @@ func (s *Service) applySetup(ctx context.Context, home, manifestPath string, man
 			return changed, err
 		}
 	}
-	if path := dirs.piGuardPath(); path != "" {
-		contents, err := setupassets.PiWorkerGuard(binary)
+	for _, hook := range setupHookTargets(claudeDir, codexDir, retiredGuardHook) {
+		removed, err := removeRetiredGuardHook(hook.path)
 		if err != nil {
 			return changed, err
 		}
-		createdDirs, err := makeSetupDirs(filepath.Dir(path))
-		if err != nil {
-			return changed, err
+		if removed {
+			changed = append(changed, "guard_hook_removed:"+hook.path)
 		}
-		manifest.PiGuardDirs = appendUniqueStrings(manifest.PiGuardDirs, createdDirs...)
-		made, err := installManagedFile(path, contents, manifest.PiGuardHash, 0o600)
-		if err != nil {
-			return changed, axi.Failure("setup_path_conflict", "cannot install the pi Worker guard", false, err.Error())
-		}
-		manifest.PiGuardPath, manifest.PiGuardHash = path, fileHash(contents)
-		if made {
-			changed = append(changed, "pi_guard")
-		}
+		manifest.Hooks = removeHookRecord(manifest.Hooks, hook.path, retiredGuardHook)
 		if err := writeSetupManifest(manifestPath, manifest); err != nil {
 			return changed, err
 		}
+	}
+	if removed, err := removeRetiredPiGuard(manifestPath, &manifest); err != nil {
+		return changed, err
+	} else if removed {
+		changed = append(changed, "pi_guard_removed")
 	}
 	if path := dirs.piLeadPath(); path != "" {
 		contents, err := renderLeadPiExtension(binary, true)
@@ -1211,6 +1200,11 @@ func (s *Service) uninstallSetup(ctx *axi.Context, home, manifestPath string, ma
 		}
 		removeCreatedSkillDirs(record, dirs)
 	}
+	if piGuardRemoved, err := removeRetiredPiGuard(manifestPath, &manifest); err != nil {
+		return err
+	} else if piGuardRemoved {
+		removed = append(removed, "pi_guard")
+	}
 	if manifest.PiLeadPath != "" && manifest.PiLeadHash != "" {
 		data, err := os.ReadFile(manifest.PiLeadPath)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -1224,23 +1218,6 @@ func (s *Service) uninstallSetup(ctx *axi.Context, home, manifestPath string, ma
 		}
 		removeCreatedDirs(manifest.PiLeadDirs)
 		manifest.PiLeadPath, manifest.PiLeadHash, manifest.PiLeadDirs = "", "", nil
-		if err := writeSetupManifest(manifestPath, manifest); err != nil {
-			return err
-		}
-	}
-	if manifest.PiGuardPath != "" && manifest.PiGuardHash != "" {
-		data, err := os.ReadFile(manifest.PiGuardPath)
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-		if err == nil && fileHash(data) == manifest.PiGuardHash {
-			if err := os.Remove(manifest.PiGuardPath); err != nil {
-				return err
-			}
-			removed = append(removed, "pi_guard")
-		}
-		removeCreatedDirs(manifest.PiGuardDirs)
-		manifest.PiGuardPath, manifest.PiGuardHash, manifest.PiGuardDirs = "", "", nil
 		if err := writeSetupManifest(manifestPath, manifest); err != nil {
 			return err
 		}
@@ -1386,23 +1363,15 @@ func setupDirectories() (setupDirs, error) {
 	return setupDirs{claude: filepath.Clean(claudeDir), codex: filepath.Clean(codexDir), agents: filepath.Join(home, ".agents", "skills"), pi: filepath.Clean(piDir)}, nil
 }
 
-// piGuardPath is where the pi Worker guard goes, or "" when pi is not set up.
-func (d setupDirs) piGuardPath() string {
+// piLeadPath is where the pi Lead extension goes, or "" when pi is not set up.
+func (d setupDirs) piLeadPath() string {
 	if d.pi == "" {
 		return ""
 	}
 	if info, err := os.Stat(d.pi); err != nil || !info.IsDir() {
 		return ""
 	}
-	return filepath.Join(d.pi, "extensions", "posse-worker-guard.ts")
-}
-
-// piLeadPath is where the pi Lead extension goes, or "" when pi is not set up.
-func (d setupDirs) piLeadPath() string {
-	if path := d.piGuardPath(); path != "" {
-		return filepath.Join(filepath.Dir(path), "posse-lead.ts")
-	}
-	return ""
+	return filepath.Join(d.pi, "extensions", "posse-lead.ts")
 }
 
 func readSetupManifest(path string) (setupManifest, bool, error) {
@@ -1886,15 +1855,13 @@ type hookSpec struct {
 
 var (
 	sessionStartHook = hookSpec{Event: "SessionStart", Matcher: "startup|resume|compact", Subcommand: "_context"}
-	guardHook        = hookSpec{Event: "PreToolUse", Subcommand: "_guard"}
-	setupHooks       = []hookSpec{sessionStartHook, guardHook}
+	setupHooks       = []hookSpec{sessionStartHook}
+	retiredGuardHook = hookSpec{Event: "PreToolUse", Subcommand: "_guard"}
 )
 
 func hookSpecForEvent(event string) hookSpec {
-	for _, spec := range setupHooks {
-		if spec.Event == event {
-			return spec
-		}
+	if event == retiredGuardHook.Event {
+		return retiredGuardHook
 	}
 	return sessionStartHook
 }
@@ -2468,26 +2435,58 @@ type setupHookTarget struct {
 	spec  hookSpec
 }
 
-// hookStepEvents maps each hook plan step to the hook event it installs.
-var hookStepEvents = map[string]string{"session_start_hook": sessionStartHook.Event, "guard_hook": guardHook.Event}
-
-func (t setupHookTarget) stepName() string {
-	if t.spec == guardHook {
-		return "guard"
+func setupHookTargets(claudeDir, codexDir string, spec hookSpec) []setupHookTarget {
+	return []setupHookTarget{
+		{agent: "Claude Code", path: filepath.Join(claudeDir, "settings.json"), spec: spec},
+		{agent: "Codex", path: filepath.Join(codexDir, "hooks.json"), spec: spec},
 	}
-	return "session_start"
 }
 
-func (t setupHookTarget) step() string { return t.stepName() + "_hook" }
-
-// setupHookTargets lists every agent hook posse installs: the SessionStart
-// role hook and the PreToolUse Worker guard, for Claude Code and Codex.
-func setupHookTargets(claudeDir, codexDir string) []setupHookTarget {
-	targets := []setupHookTarget{}
-	for _, spec := range setupHooks {
-		targets = append(targets,
-			setupHookTarget{agent: "Claude Code", path: filepath.Join(claudeDir, "settings.json"), spec: spec},
-			setupHookTarget{agent: "Codex", path: filepath.Join(codexDir, "hooks.json"), spec: spec})
+func retiredGuardCommand(path string) string {
+	writePath, err := hookWritePath(path)
+	if err != nil {
+		return ""
 	}
-	return targets
+	root, _, err := readJSONFile(writePath)
+	if err != nil {
+		return ""
+	}
+	hooks, _ := root["hooks"].(map[string]any)
+	groups, _ := hooks[retiredGuardHook.Event].([]any)
+	return findPosseHookCommand(groups, retiredGuardHook)
+}
+
+func removeRetiredGuardHook(path string) (bool, error) {
+	removed := false
+	for command := retiredGuardCommand(path); command != ""; command = retiredGuardCommand(path) {
+		changed, err := removeHook(setupHookRecord{Event: retiredGuardHook.Event, Path: path, Command: command, HookMade: true, CreatedGroup: true, CreatedSessionKey: true, CreatedRoot: true})
+		if err != nil || !changed {
+			return removed, err
+		}
+		removed = true
+	}
+	return removed, nil
+}
+
+func removeRetiredPiGuard(manifestPath string, manifest *setupManifest) (bool, error) {
+	if manifest.PiGuardPath == "" {
+		return false, nil
+	}
+	data, err := os.ReadFile(manifest.PiGuardPath)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+	removed := err == nil && fileHash(data) == manifest.PiGuardHash
+	if removed {
+		if err := os.Remove(manifest.PiGuardPath); err != nil {
+			return false, err
+		}
+	}
+	if manifest.PiLeadPath == "" {
+		removeCreatedDirs(manifest.PiGuardDirs)
+	} else {
+		manifest.PiLeadDirs = appendUniqueStrings(manifest.PiLeadDirs, manifest.PiGuardDirs...)
+	}
+	manifest.PiGuardPath, manifest.PiGuardHash, manifest.PiGuardDirs = "", "", nil
+	return removed, writeSetupManifest(manifestPath, *manifest)
 }

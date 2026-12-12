@@ -36,11 +36,6 @@ func TestGreenhouseReviewRuntimeIsolation(t *testing.T) {
 	head = c.authorCommit(t)
 	args := c.reviewArgs()
 	override := append(slices.Clone(args), isolated.runtimeFlags...)
-	workerEnv := setEnv(c.env, "POSSE_TASK_ID", c.change.ContainmentMarker)
-	workerEnv = setEnv(workerEnv, "HERDR_PANE_ID", c.change.PaneID)
-	if output, err := c.posse(workerEnv, c.change.WorktreePath, override...); err == nil || !strings.Contains(output, `"code":"worker_forbidden"`) {
-		t.Fatalf("Worker runtime override = %v\n%s; want worker_forbidden", err, output)
-	}
 	alias := filepath.Join(f.root, "shared-alias")
 	if err := os.Symlink(c.home, alias); err != nil {
 		t.Fatal(err)

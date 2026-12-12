@@ -23,13 +23,6 @@ func newTaskAdoptionFixture(t *testing.T) (*prMergeFixture, string) {
 	f.service.Herdr.(*herdr.Fake).Results["agent.get"] = json.RawMessage(`{"agent":{"agent_status":"idle","interactive_ready":true,"launch_pending":false}}`)
 	t.Setenv("HERDR_PANE_ID", "w1:p1")
 	gitTest(t, f.worktree, "push", "origin", "posse/t1")
-	repository, err := gitCommonDir(ctx, f.repo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.db.ClaimBranchAuthor(ctx, repository, f.task.Branch, f.task.ID, 1, f.headSHA, f.headSHA, false); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := f.db.ExecContext(ctx, `UPDATE tasks SET pr_url='https://github.com/acme/shop/pull/17' WHERE id=?`, f.task.ID); err != nil {
 		t.Fatal(err)
 	}

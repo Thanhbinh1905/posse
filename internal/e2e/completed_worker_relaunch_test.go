@@ -5,7 +5,6 @@ package e2e
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -127,21 +126,6 @@ done
 					t.Fatalf("send to %s Task without a pane omitted %q: %s", state, expected, sent)
 				}
 			}
-			gitTest(t, fixture.env, before.WorktreePath, "commit", "--amend", "-m", "worker change t1 (reworded)")
-			rewrittenHead := strings.TrimSpace(gitTest(t, fixture.env, before.WorktreePath, "rev-parse", "HEAD"))
-			command := exec.Command(fixture.binary, "relaunch", "t1")
-			command.Dir, command.Env = fixture.repo, fixture.leadEnv
-			if output, err := command.CombinedOutput(); err == nil || !strings.Contains(string(output), "branch head changed since the previous author claim") {
-				t.Fatalf("relaunch accepted an unapproved rewrite: err=%v output=%s", err, output)
-			}
-			refused := fixture.mustTask(t, "t1")
-			if refused.Launches != first.Launches || refused.PaneID != first.PaneID || refused.GatedSHA != first.GatedSHA || refused.State != first.State {
-				t.Fatalf("refused relaunch changed the Task: before=%#v after=%#v", first, refused)
-			}
-			if got := strings.TrimSpace(gitTest(t, fixture.env, before.WorktreePath, "rev-parse", "HEAD")); got != rewrittenHead {
-				t.Fatalf("refused relaunch changed the rewritten head: got %s, want %s", got, rewrittenHead)
-			}
-			gitTest(t, fixture.env, before.WorktreePath, "reset", "--hard", head)
 			gitTest(t, fixture.env, before.WorktreePath, "commit", "--allow-empty", "-m", "worker follow-up t1")
 			nextHead := strings.TrimSpace(gitTest(t, fixture.env, before.WorktreePath, "rev-parse", "HEAD"))
 			gitTest(t, fixture.env, before.WorktreePath, "push", "origin", "HEAD:"+before.Branch)

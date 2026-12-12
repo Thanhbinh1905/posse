@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -19,8 +18,6 @@ import (
 )
 
 const fixtureLockName = ".posse-e2e-fixture.lock"
-
-var fixtureRootPathHandles sync.Map
 
 func isTaskScratchRoot(path string) bool {
 	return herdr.IsTaskScratchRootPath(path)
@@ -37,51 +34,6 @@ func fixturePrefix(suffix string) string {
 		prefix = "posse-e2e-"
 	}
 	return prefix + suffix
-}
-
-// shortFixtureRootPath uses a short symlink under a procfs directory alias when
-// a long Task scratch path would make Herdr choose a sibling socket path.
-func shortFixtureRootPath(t *testing.T, root string) string {
-	t.Helper()
-	defaultSocketPath := filepath.Join(root, "xdg", "herdr", "herdr.sock")
-	if runtime.GOOS != "linux" || len(defaultSocketPath) < 100 {
-		return root
-	}
-	parent, err := os.Open(filepath.Dir(root))
-	if err != nil {
-		t.Fatal(err)
-	}
-	fixtureRootPathHandles.Store(root, parent)
-	aliasName := fmt.Sprintf("posse-e2e-%x", time.Now().UnixNano())
-	aliasTarget := filepath.Join(filepath.Dir(root), aliasName)
-	if err := os.Symlink(root, aliasTarget); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := os.Remove(aliasTarget); err != nil && !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("remove short E2E fixture alias %s: %v", aliasTarget, err)
-		}
-	})
-	alias := fmt.Sprintf("/proc/%d/fd/%d/%s", os.Getpid(), parent.Fd(), aliasName)
-	resolvedAlias, err := filepath.EvalSymlinks(alias)
-	if err != nil {
-		t.Fatalf("resolve short E2E fixture path %s: %v", alias, err)
-	}
-	resolvedRoot, err := filepath.EvalSymlinks(root)
-	if err != nil || resolvedAlias != resolvedRoot {
-		t.Fatalf("short E2E fixture path resolves to %s, want %s: %v", resolvedAlias, resolvedRoot, err)
-	}
-	shortSocketPath := filepath.Join(alias, "xdg", "herdr", "herdr.sock")
-	if len(shortSocketPath) >= 100 || herdr.IsolatedTestSocketPath(alias) != shortSocketPath {
-		t.Fatalf("short E2E fixture did not restore its default Herdr socket path: %s", herdr.IsolatedTestSocketPath(alias))
-	}
-	socketDir := herdr.IsolatedTestSocketDir(alias)
-	t.Cleanup(func() {
-		if err := os.RemoveAll(socketDir); err != nil {
-			t.Errorf("remove short-path Herdr socket directory %s: %v", socketDir, err)
-		}
-	})
-	return alias
 }
 
 // newFixtureRoot keeps a lock for the lifetime of this test. A later test run
@@ -220,9 +172,6 @@ func newFixtureRootAt(t *testing.T, parent, prefix string) string {
 		}
 		if !canRemove {
 			_ = lock.Close()
-			if handle, ok := fixtureRootPathHandles.LoadAndDelete(root); ok {
-				_ = handle.(*os.File).Close()
-			}
 			return
 		}
 		socketPath := herdr.IsolatedTestSocketPath(root)
@@ -237,9 +186,6 @@ func newFixtureRootAt(t *testing.T, parent, prefix string) string {
 		}
 		if err := removeFixtureRoot(root); err != nil {
 			t.Errorf("remove E2E fixture %s: %v", root, err)
-		}
-		if handle, ok := fixtureRootPathHandles.LoadAndDelete(root); ok {
-			_ = handle.(*os.File).Close()
 		}
 		_ = lock.Close()
 	})

@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"github.com/thanhbinh1905/posse/internal/store"
@@ -148,13 +147,5 @@ func exportTaskScratch(ctx context.Context, s *Service, paneID, scratch, taskMar
 	quotedMarker := shellQuote(taskMarker)
 	quotedCache := shellQuote(workerCache)
 	command := "export TMPDIR=" + quotedScratch + " GOTMPDIR=" + quotedScratch + " TMP=" + quotedScratch + " TEMP=" + quotedScratch + " TMPPREFIX=" + shellQuote(filepath.Join(scratch, "zsh")) + " POSSE_TASK_TEMP=" + quotedScratch + " POSSE_TASK_ID=" + quotedMarker + " POSSE_TASK_SEQ=" + shellQuote(taskID) + " POSSE_PROJECT=" + shellQuote(projectName) + " POSSE_HOME=" + shellQuote(home) + " GOCACHE=" + quotedCache
-	return s.sendLaunchInput(ctx, paneID, command)
-}
-
-func exportTaskAuthorGeneration(ctx context.Context, s *Service, paneID string, generation int64) error {
-	if paneID == "" || generation < 1 {
-		return fmt.Errorf("task author generation requires a pane and positive generation")
-	}
-	command := "export POSSE_TASK_GENERATION=" + strconv.FormatInt(generation, 10)
 	return s.sendLaunchInput(ctx, paneID, command)
 }

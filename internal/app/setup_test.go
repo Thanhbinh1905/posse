@@ -229,19 +229,6 @@ func TestSetupHookInsertionMatchesIndentedJSON(t *testing.T) {
 	}
 }
 
-func TestSetupHookEventInsertionMatchesIndentedJSON(t *testing.T) {
-	command := hookCommand("/opt/posse/bin/posse", guardHook)
-	original := []byte("{\n  \"hooks\": {\n    \"Stop\": [\n      {\n        \"hooks\": []\n      }\n    ]\n  }\n}\n")
-	want := "{\n  \"hooks\": {\n    \"Stop\": [\n      {\n        \"hooks\": []\n      }\n    ],\n    \"PreToolUse\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": " + mustJSONString(t, command) + ",\n            \"timeout\": 5\n          }\n        ]\n      }\n    ]\n  }\n}\n"
-	updated, _, createdKey, createdGroup, changed, err := installHookBytes(original, guardHook, command, "")
-	if err != nil || !changed || !createdKey || !createdGroup {
-		t.Fatalf("install guard hook changed=%v key=%v group=%v err=%v", changed, createdKey, createdGroup, err)
-	}
-	if got := string(updated); got != want {
-		t.Fatalf("inserted hook event formatting mismatch\nwant:\n%s\ngot:\n%s", want, got)
-	}
-}
-
 func mustJSONString(t *testing.T, value string) string {
 	t.Helper()
 	encoded, err := json.Marshal(value)
@@ -718,7 +705,7 @@ func TestSetupUninstallPersistsCompletedItemsBeforeFailure(t *testing.T) {
 	}
 }
 
-func TestSetupInstallsAndRemovesThePiWorkerGuardAndLeadExtension(t *testing.T) {
+func TestSetupInstallsAndRemovesThePiLeadExtension(t *testing.T) {
 	home := t.TempDir()
 	binDir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(binDir, "claude"), []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
@@ -736,18 +723,9 @@ func TestSetupInstallsAndRemovesThePiWorkerGuardAndLeadExtension(t *testing.T) {
 	if _, err := service.applySetup(context.Background(), home, manifestPath, setupManifest{}, "/opt/posse/bin/posse", "1", dirs, setupInspection{}); err != nil {
 		t.Fatal(err)
 	}
-	guard := filepath.Join(piDir, "extensions", "posse-worker-guard.ts")
 	leadExtension := filepath.Join(piDir, "extensions", "posse-lead.ts")
-	if _, err := os.Stat(guard); !os.IsNotExist(err) {
-		t.Fatalf("pi guard was installed without a pi agent directory: %v", err)
-	}
 	if err := os.MkdirAll(piDir, 0o700); err != nil {
 		t.Fatal(err)
-	}
-	for _, row := range service.setupPlan(home, "/opt/posse/bin/posse", "1", dirs, setupManifest{}, false, setupInspection{}) {
-		if row["step"] == "pi_guard" && row["action"] != "install" {
-			t.Fatalf("pi guard plan = %#v, want install", row)
-		}
 	}
 	manifest, _, err := readSetupManifest(manifestPath)
 	if err != nil {
@@ -757,11 +735,7 @@ func TestSetupInstallsAndRemovesThePiWorkerGuardAndLeadExtension(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	contents, err := os.ReadFile(guard)
-	if err != nil || !bytes.Contains(contents, []byte(`"/opt/posse/bin/posse"`)) || !bytes.Contains(contents, []byte(`"_guard"`)) || !containsValue(changed, "pi_guard") {
-		t.Fatalf("pi guard not installed: changed=%v contents=%s err=%v", changed, contents, err)
-	}
-	contents, err = os.ReadFile(leadExtension)
+	contents, err := os.ReadFile(leadExtension)
 	if err != nil || !bytes.Contains(contents, []byte(`const posse = "/opt/posse/bin/posse";`)) || !bytes.Contains(contents, []byte("const globalCopy = true;")) || !containsValue(changed, "pi_lead") {
 		t.Fatalf("pi Lead extension not installed as the global copy: changed=%v err=%v", changed, err)
 	}
@@ -770,9 +744,6 @@ func TestSetupInstallsAndRemovesThePiWorkerGuardAndLeadExtension(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, row := range service.setupPlan(home, "/opt/posse/bin/posse", "1", dirs, manifest, true, setupInspection{}) {
-		if row["step"] == "pi_guard" && row["action"] != "keep" {
-			t.Fatalf("pi guard plan after install = %#v, want keep", row)
-		}
 		if row["step"] == "pi_lead" && row["action"] != "keep" {
 			t.Fatalf("pi Lead extension plan after install = %#v, want keep", row)
 		}
@@ -780,24 +751,12 @@ func TestSetupInstallsAndRemovesThePiWorkerGuardAndLeadExtension(t *testing.T) {
 	if err := service.uninstallSetup(&axi.Context{Context: context.Background(), Out: &bytes.Buffer{}}, home, manifestPath, manifest, true); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(guard); !os.IsNotExist(err) {
-		t.Fatalf("uninstall kept the pi guard: %v", err)
-	}
 	if _, err := os.Stat(leadExtension); !os.IsNotExist(err) {
 		t.Fatalf("uninstall kept the pi Lead extension: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(piDir, "extensions")); !os.IsNotExist(err) {
 		t.Fatalf("uninstall kept the extensions directory it created: %v", err)
 	}
-}
-
-func containsValue(values []any, want any) bool {
-	for _, value := range values {
-		if value == want {
-			return true
-		}
-	}
-	return false
 }
 
 func TestSetupUpgradeWritesTheRecommendedSkillsOnce(t *testing.T) {

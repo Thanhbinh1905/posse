@@ -323,11 +323,9 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 		}
 		want := []byte(fixture.original)
 		contextCommand, _ := json.Marshal(shellQuote(stableBinary) + " _context")
-		guardCommand, _ := json.Marshal(shellQuote(stableBinary) + " _guard")
 		want = appendHookGroupFixture(want, "SessionStart", []byte(`{"matcher":"startup|resume|compact","hooks":[{"type":"command","command":`+string(contextCommand)+`,"timeout":5}]}`))
-		want = appendHookGroupFixture(want, "PreToolUse", []byte(`{"hooks":[{"type":"command","command":`+string(guardCommand)+`,"timeout":5}]}`))
 		if !bytes.Equal(data, want) {
-			t.Fatalf("setup changed bytes outside the SessionStart and PreToolUse insertions in %s:\n got: %s\nwant: %s", fixture.path, data, want)
+			t.Fatalf("setup changed bytes outside the SessionStart insertion in %s:\n got: %s\nwant: %s", fixture.path, data, want)
 		}
 	}
 	for _, name := range setupassets.SkillNames() {
@@ -339,9 +337,6 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 		if _, err := os.Lstat(link); !os.IsNotExist(err) {
 			t.Fatalf("default setup linked global skill %s: %v", name, err)
 		}
-	}
-	if guard, err := os.ReadFile(filepath.Join(root, "pi", "extensions", "posse-worker-guard.ts")); err != nil || !strings.Contains(string(guard), strconv.Quote(stableBinary)) {
-		t.Fatalf("setup did not install the pi Worker guard: %s %v", guard, err)
 	}
 	if output := runPosse(t, posseBinary, repoRoot, env, "setup", "--binary", stableBinary, "--check"); !strings.Contains(output, "{step,target,action,note}:") || strings.Contains(output, "needs_apply") {
 		t.Fatalf("setup check did not return a single action-bearing plan: %s", output)
@@ -483,7 +478,7 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 		t.Fatal("Worker pane was not working and unfocused before mid-turn send")
 	}
 	assertLeadSidebarPresentation(t, client, setupProject.HerdrWorkspaceID, leadPaneID, "Lead:shop")
-	assertWorkerIsolation(t, client, posseBinary, home, repo, root, callerEnv, setupProject.ID, leadPaneID)
+	assertWorkerIsolation(t, client, home, setupProject.ID)
 	presentationDB, err := store.OpenReadOnly(home)
 	if err != nil {
 		t.Fatal(err)
@@ -955,12 +950,7 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 	if err := os.WriteFile(expiredBundle, bundleContents, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	authorHandoff := filepath.Join(home, "projects", "shop", "tasks", "t2", "author-handoff-launch-1.json")
-	authorHandoffInfo, err := os.Stat(authorHandoff)
-	if err != nil {
-		t.Fatalf("read retained branch author handoff: %v", err)
-	}
-	artifactBytes := int64(len(bundleContents)) + authorHandoffInfo.Size()
+	artifactBytes := int64(len(bundleContents))
 	if _, err := db.ExecContext(context.Background(), `UPDATE tasks SET updated_at=? WHERE id=?`, time.Now().Add(-91*24*time.Hour).UnixMilli(), secondTask.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -1845,8 +1835,8 @@ func assertWorkerSidebarPresentation(t *testing.T, client *herdr.Client, task st
 	}
 }
 
-// assertWorkerIsolation checks the Worker guard and Sandbox identity.
-func assertWorkerIsolation(t *testing.T, client *herdr.Client, posseBinary, home, repo, root string, callerEnv []string, projectID int64, leadPaneID string) {
+// assertWorkerIsolation checks that the Worker runs as a tab in its own labeled workspace.
+func assertWorkerIsolation(t *testing.T, client *herdr.Client, home string, projectID int64) {
 	t.Helper()
 	db, err := store.Open(home)
 	if err != nil {
@@ -1891,51 +1881,6 @@ func assertWorkerIsolation(t *testing.T, client *herdr.Client, posseBinary, home
 		if err := json.Unmarshal(raw, &info); err != nil || info.ProcessInfo.ShellPID == 0 {
 			t.Fatalf("Worker pane process info: %s %v", raw, err)
 		}
-		// Herdr's worktree.open does not accept per-pane env; the Sandbox cwd
-		// and labeled pane identify this Worker to Posse's Worker mode.
-	}
-
-	workerEnv := setEnv(callerEnv, "HERDR_PANE_ID", task.PaneID)
-	workerEnv = setEnv(workerEnv, "HERDR_WORKSPACE_ID", task.HerdrWorkspaceID)
-	workerEnv = setEnv(workerEnv, "HERDR_SOCKET_PATH", herdr.SocketPath(callerEnv))
-	workerEnv = setEnv(workerEnv, "POSSE_WORKER_HOME", home)
-	workerEnv = taskAuthorGenerationEnv(workerEnv)
-	for _, args := range [][]string{{"project", "add", "--name", "stray"}, {"start", "--brief", filepath.Join(root, "change.md")}, {"config", "set", "defaults.max_workers", "2"}, {"list"}} {
-		command := exec.Command(posseBinary, args...)
-		command.Dir = repo
-		command.Env = workerEnv
-		output, err := command.CombinedOutput()
-		if err == nil || !strings.Contains(string(output), "worker_forbidden") {
-			t.Fatalf("Worker ran `posse %s` against its home: err=%v output=%s", strings.Join(args, " "), err, output)
-		}
-	}
-	// The review's bypass: drop the marker and the pane id, leave the Sandbox. An
-	// ancestor (the agent, here the outer sh) still carries the marker or still
-	// runs inside the Sandbox, and /proc shows it.
-	bypass := "cd / && env -u POSSE_WORKER_HOME -u HERDR_PANE_ID " + shellQuote(posseBinary) + " config set defaults.auto_teardown never; true"
-	for _, ancestor := range []struct {
-		name string
-		env  []string
-	}{
-		{"marker", workerEnv},
-		{"sandbox", setEnv(setEnv(workerEnv, "POSSE_WORKER_HOME", ""), "HERDR_PANE_ID", "")},
-	} {
-		command := exec.Command("sh", "-c", "sh -c "+shellQuote(bypass)+"; true")
-		command.Dir = task.WorktreePath
-		command.Env = ancestor.env
-		output, _ := command.CombinedOutput()
-		if !strings.Contains(string(output), "worker_forbidden") {
-			t.Fatalf("a Worker (%s ancestor) shed its identity with env -u and cd: %s", ancestor.name, output)
-		}
-	}
-	guard := exec.Command(posseBinary, "_guard")
-	guard.Dir = task.WorktreePath
-	guard.Env = workerEnv
-	guard.Stdin = strings.NewReader(`{"tool_name":"Bash","tool_input":{"command":"herdr workspace close wGN --group"}}`)
-	var guardErr bytes.Buffer
-	guard.Stderr = &guardErr
-	if err := guard.Run(); err == nil || guard.ProcessState.ExitCode() != 2 || !strings.Contains(guardErr.String(), "isolated Herdr server") {
-		t.Fatalf("Worker guard allowed a Herdr group close: err=%v stderr=%s", err, guardErr.String())
 	}
 }
 
@@ -2066,44 +2011,8 @@ func killServer(t *testing.T, process *herdr.ServerProcess) {
 	}
 }
 
-func taskAuthorGenerationEnv(env []string) []string {
-	for _, entry := range env {
-		if strings.HasPrefix(entry, "POSSE_TASK_GENERATION=") {
-			return env
-		}
-	}
-	paneID := testEnvValue(env, "HERDR_PANE_ID")
-	home := testEnvValue(env, "POSSE_WORKER_HOME")
-	if home == "" {
-		home = testEnvValue(env, "POSSE_HOME")
-	}
-	if paneID == "" || home == "" {
-		return env
-	}
-	db, err := store.OpenReadOnly(home)
-	if err != nil {
-		return env
-	}
-	defer db.Close()
-	task, err := db.TaskByPane(context.Background(), paneID)
-	if err != nil || task.Type != "change" {
-		return env
-	}
-	claims, err := db.BranchAuthorsForTask(context.Background(), task.ID)
-	if err != nil {
-		return env
-	}
-	for _, claim := range claims {
-		if claim.Branch == task.Branch && claim.Attempt == task.Launches {
-			return setEnv(env, "POSSE_TASK_GENERATION", strconv.FormatInt(claim.Generation, 10))
-		}
-	}
-	return env
-}
-
 func runPosse(t *testing.T, binary, cwd string, env []string, args ...string) string {
 	t.Helper()
-	env = taskAuthorGenerationEnv(env)
 	cli := app.New("", nil).CLI()
 	actualArgs, agentOnly, changed := normalizeE2ECLIArgs(cli.Root, args)
 	command := exec.Command(binary, actualArgs...)

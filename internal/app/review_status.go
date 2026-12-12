@@ -35,12 +35,10 @@ func (s *Service) reviewStatus(ctx *axi.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if s.workerCaller(ctx.Context, home) {
-		if err := s.requireWorkerOwnTask(ctx.Context, db, project, change); err != nil {
+	if !s.workerCaller(ctx.Context, home) {
+		if err := s.requireLeadOrUser(ctx.Context, db, project); err != nil {
 			return err
 		}
-	} else if err := s.requireLeadOrUser(ctx.Context, db, project); err != nil {
-		return err
 	}
 	if change.Type != "change" {
 		return axi.Failure("review_task_invalid", "review status requires a Change Task", false)

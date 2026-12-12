@@ -18,6 +18,10 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
+// claudeHookRefused is the exit code a Claude Code PreToolUse hook uses to
+// refuse a tool call; stderr is shown to the agent.
+const claudeHookRefused = 2
+
 // claudeResearchHookInput is the subset of Claude Code hook input the research
 // adapter reads. agent_id is present only inside a subagent.
 type claudeResearchHookInput struct {
@@ -67,7 +71,7 @@ func (s *Service) RunResearchHook(stdin io.Reader, stdout, stderr io.Writer, arg
 	if err != nil {
 		if input.HookEventName == "PreToolUse" {
 			fmt.Fprintf(stderr, "posse: research hook failed, so this call is refused: %v\n", err)
-			return guardExitBlocked
+			return claudeHookRefused
 		}
 		fmt.Fprintf(stderr, "posse: research hook failed: %v\n", err)
 		return 1
@@ -78,7 +82,7 @@ func (s *Service) RunResearchHook(stdin io.Reader, stdout, stderr io.Writer, arg
 	}
 	if refusal != "" {
 		fmt.Fprintln(stderr, "posse: "+refusal)
-		return guardExitBlocked
+		return claudeHookRefused
 	}
 	return 0
 }

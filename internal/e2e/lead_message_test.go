@@ -85,12 +85,10 @@ func TestLeadMessageRequiresLeadAndQueuesWithoutReceiver(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(f.root, "quiet-agent"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	worker := f.start(t, "t1", "Worker cannot send Lead messages", "worker-denied")
 	offline := filepath.Join(f.root, "offline")
 	initRepository(t, offline, filepath.Join(f.root, "offline-origin.git"), f.env)
 	runPosse(t, f.binary, offline, f.env, "project", "add", "--name", "offline")
 
-	runPosseExpectingFailure(t, f, worker.WorktreePath, workerSignalEnv(f, worker), "worker_forbidden", "lead", "send", "offline", "Unapproved Worker message")
 	runPosseExpectingFailure(t, f, f.repo, f.env, "lead_only", "lead", "send", "offline", "Unbound sender")
 	runPosseExpectingFailure(t, f, offline, f.leadEnv, "lead_only", "lead", "send", "shop", "Wrong sender Project")
 	runPosseExpectingFailure(t, f, f.repo, f.leadEnv, "project_unknown", "lead", "send", "unknown", "No such Project")

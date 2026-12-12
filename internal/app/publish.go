@@ -92,6 +92,19 @@ func remoteBranchHead(ctx context.Context, root, ref string) (string, error) {
 	return "", nil
 }
 
+func taskBranchHead(ctx context.Context, worktree, branch string) (string, error) {
+	head, err := gitOutput(ctx, worktree, "rev-parse", "refs/heads/"+branch)
+	if err == nil {
+		return head, nil
+	}
+	current, currentErr := gitOutput(ctx, worktree, "symbolic-ref", "--quiet", "--short", "HEAD")
+	_, refErr := gitOutput(ctx, worktree, "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
+	if currentErr == nil && current == branch && refErr != nil {
+		return "", nil
+	}
+	return "", err
+}
+
 // publish is the only supported direct delivery path for a normal PR-mode Worker.
 // It never accepts a branch, remote, refspec, or merge option from the caller.
 func (s *Service) publish(out *axi.Context, args []string) (returnErr error) {
@@ -124,16 +137,6 @@ func (s *Service) publish(out *axi.Context, args []string) (returnErr error) {
 	}
 	if project.IsDirectory() {
 		return executionUnavailable(project)
-	}
-	if task.Type == "change" && !project.IsWorkspace() && task.WorktreePath != "" && task.Branch != "" {
-		lock, lockErr := acquireTaskBranchAuthorLock(out.Context, db, task.WorktreePath, task.Branch)
-		if lockErr != nil {
-			return axi.Failure("publish_refused", "could not acquire the branch author operation lock", true, lockErr.Error())
-		}
-		defer lock.Close()
-	}
-	if err := requireWorkerBranchAuthor(out.Context, db, task); err != nil {
-		return axi.Failure("publish_refused", "the Worker does not hold the current branch author claim", false, err.Error())
 	}
 	plan, planErr := task.AdmittedPlan()
 	if planErr != nil {
@@ -306,15 +309,6 @@ func (s *Service) publish(out *axi.Context, args []string) (returnErr error) {
 		}
 		pushOptions = append(pushOptions, "--force-with-lease="+ref+":"+previousRemoteHead)
 	}
-	requiredAuthorHead := ""
-	if rewrite {
-		requiredAuthorHead = previousRemoteHead
-	}
-	allowUnpublishedRebase := previousRemoteHead == "" && task.PRURL == ""
-	expectedAuthorHead, err := validateWorkerBranchAuthorHeadUpdate(out.Context, db, task, requiredAuthorHead, sha, rewrite, allowUnpublishedRebase)
-	if err != nil {
-		return axi.Failure("publish_refused", "the branch author claim cannot authorize this head update", false, err.Error())
-	}
 	if greenhouseFullPipelineTaskWithConfig(task, cfg, repoFilter) {
 		if err := requireGreenhouseGatePass(out.Context, db, project, cfg, task, sha, repoFilter); err != nil {
 			return axi.Failure("publish_refused", "full-pipeline requires a passing Greenhouse Verdict for this head before push", false, err.Error(), "Run `posse signal working \"Requesting Greenhouse review\"`, then `posse signal done \"<summary>\" --head "+sha+"` without --pr")
@@ -323,9 +317,6 @@ func (s *Service) publish(out *axi.Context, args []string) (returnErr error) {
 	if err := db.RecordPublishPrePushHead(out.Context, task.ID, parsed.Flags["repo"], previousRemoteHead); err != nil {
 		return err
 	}
-	if err := requireWorkerBranchAuthor(out.Context, db, task); err != nil {
-		return axi.Failure("publish_refused", "the branch author claim changed before push", false, err.Error())
-	}
 	if rewrite {
 		if err := recordBranchRewrite(out.Context, db, project, task, parsed.Flags["repo"], previousRemoteHead, sha, rewriteQuote); err != nil {
 			return err
@@ -333,9 +324,6 @@ func (s *Service) publish(out *axi.Context, args []string) (returnErr error) {
 	}
 	if err := pushWithCredentialRetry(out.Context, task.WorktreePath, sha+":"+ref, pushOptions...); err != nil {
 		return axi.Failure("pr_push_failed", "could not push the Task branch", true, pushFailureHelp(out.Context, task.WorktreePath, err)...)
-	}
-	if err := recordWorkerBranchAuthorHead(out.Context, db, task, expectedAuthorHead, sha, rewrite, allowUnpublishedRebase); err != nil {
-		return err
 	}
 	// findOrCreate uses the expected tip to reject an existing PR on a moved head.
 	task.GatedSHA = sha // ephemeral until the Lead records the merge head.

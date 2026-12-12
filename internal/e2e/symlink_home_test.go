@@ -34,7 +34,6 @@ func TestSymlinkHomePublish(t *testing.T) {
 	workerEnv := setEnv(f.leadEnv, "HERDR_PANE_ID", task.PaneID)
 	workerEnv = setEnv(workerEnv, "HERDR_WORKSPACE_ID", task.HerdrWorkspaceID)
 	workerEnv = setEnv(workerEnv, "POSSE_WORKER_HOME", f.home)
-	workerEnv = taskAuthorGenerationEnv(workerEnv)
 	escape := filepath.Join(task.WorktreePath, "outside")
 	if err := os.Symlink(f.repo, escape); err != nil {
 		t.Fatal(err)
