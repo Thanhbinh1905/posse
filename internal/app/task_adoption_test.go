@@ -96,9 +96,6 @@ func TestStartAdoptsStoppedTaskBranchAndPR(t *testing.T) {
 	if code, out, stderr := f.run("relaunch", "t1"); code == 0 {
 		t.Fatalf("superseded Task relaunched: %s %s", out, stderr)
 	}
-	if blocked, err := taskBranchPruneBlocked(ctx, f.db, old); err != nil || !blocked {
-		t.Fatalf("source can prune adopted branch: %v %v", blocked, err)
-	}
 }
 
 func TestStartAdoptionInvalidSourceHasNoEffects(t *testing.T) {

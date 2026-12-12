@@ -503,9 +503,6 @@ func TestRelaunchAfterExecutorReleaseOrSuspend(t *testing.T) {
 				if err := os.WriteFile(configPath, append(configBody, []byte("\n[profiles.worker]\nkind = \"claude\"\n\n[pool]\nkeep_idle = 0\n")...), 0o600); err != nil {
 					t.Fatal(err)
 				}
-				if code, output, stderr := fixture.run("pool", "prune", "--yes"); code != 0 {
-					t.Fatalf("prune released Sandbox: %d %s %s", code, output, stderr)
-				}
 				if _, err := os.Stat(fixture.worktree); !os.IsNotExist(err) {
 					t.Fatalf("former Sandbox still exists after prune: %v", err)
 				}

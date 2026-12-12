@@ -1447,40 +1447,6 @@ func (db *DB) UpdateTaskAgentServerGeneration(ctx context.Context, taskID int64,
 	return db.PersistTask(ctx, taskID)
 }
 
-func (db *DB) RepairBrokenSandbox(ctx context.Context, sandboxID int64) error {
-	tx, err := db.beginTxWithRetry(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-
-	var projectID int64
-	if err := tx.QueryRowContext(ctx, `SELECT project_id FROM mounts WHERE id=? AND state='broken' AND task_id IS NULL`, sandboxID).Scan(&projectID); err != nil {
-		if err == sql.ErrNoRows {
-			return ErrStateRace
-		}
-		return err
-	}
-	result, err := tx.ExecContext(ctx, `UPDATE mounts SET state='idle',task_id=NULL,released_at=? WHERE id=? AND state='broken' AND task_id IS NULL`, time.Now().UnixMilli(), sandboxID)
-	if err != nil {
-		return err
-	}
-	changed, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if changed != 1 {
-		return ErrStateRace
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM resource_leases WHERE mount_id=?`, sandboxID); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	return db.PersistProject(ctx, projectID)
-}
-
 func (db *DB) BreakSandbox(ctx context.Context, sandboxID, taskID int64) error {
 	tx, err := db.beginTxWithRetry(ctx)
 	if err != nil {
@@ -1518,45 +1484,6 @@ func (db *DB) BreakSandbox(ctx context.Context, sandboxID, taskID int64) error {
 		return err
 	}
 	return db.PersistTask(ctx, taskID)
-}
-
-func (db *DB) ClaimSandboxPrune(ctx context.Context, projectID, sandboxID int64) (bool, error) {
-	result, err := db.ExecContext(ctx, `UPDATE mounts SET state='pruning' WHERE id=? AND project_id=? AND state IN ('idle','broken')`, sandboxID, projectID)
-	if err != nil {
-		return false, err
-	}
-	count, err := result.RowsAffected()
-	return count == 1, err
-}
-
-func (db *DB) RestoreSandboxAfterPrune(ctx context.Context, sandboxID int64, state string) error {
-	if state != "idle" && state != "broken" {
-		return fmt.Errorf("invalid Sandbox state after prune: %q", state)
-	}
-	result, err := db.ExecContext(ctx, `UPDATE mounts SET state=? WHERE id=? AND state='pruning'`, state, sandboxID)
-	if err != nil {
-		return err
-	}
-	count, err := result.RowsAffected()
-	if err == nil && count != 1 {
-		return ErrStateRace
-	}
-	return err
-}
-
-func (db *DB) DeletePrunedSandbox(ctx context.Context, projectID, sandboxID int64) error {
-	result, err := db.ExecContext(ctx, `DELETE FROM mounts WHERE id=? AND project_id=? AND state='pruning'`, sandboxID, projectID)
-	if err != nil {
-		return err
-	}
-	count, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if count != 1 {
-		return ErrStateRace
-	}
-	return db.PersistProject(ctx, projectID)
 }
 
 func (db *DB) Sandboxes(ctx context.Context, projectID int64) ([]Sandbox, error) {
@@ -3048,17 +2975,6 @@ func (db *DB) Notices(ctx context.Context, projectID int64, openOnly bool) ([]No
 		}
 	}
 	return notices, nil
-}
-
-// SandboxMissingEpisodeOpen reports whether the Task's latest Sandbox
-// availability Notice records a disappearance that no recovery has closed.
-func (db *DB) SandboxMissingEpisodeOpen(ctx context.Context, projectID, taskID int64) (bool, error) {
-	var kind string
-	err := db.QueryRowContext(ctx, `SELECT kind FROM notices INDEXED BY notices_sandbox_episode_idx WHERE task_id=? AND kind IN ('sandbox_missing','sandbox_recovered') AND project_id=? ORDER BY id DESC LIMIT 1`, taskID, projectID).Scan(&kind)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	return kind == "sandbox_missing", err
 }
 
 func (db *DB) UndeliveredNotices(ctx context.Context, projectID int64) ([]Notice, error) {

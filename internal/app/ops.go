@@ -242,8 +242,7 @@ func (s *Service) maintainProjectWatch(ctx context.Context, db *store.DB, projec
 	if err != nil {
 		return configError(err)
 	}
-	s.startWorkerGoCacheTrim(ctx, db, project, home)
-	s.startProjectReclaimer(ctx, db, project, home)
+	s.startHomeMaintenance(ctx, db, project, home, duration(cfg.Retention.TaskArtifacts))
 	defer func() {
 		// Detached goroutines stop once ctx is done; wait so none writes under
 		// the posse home after the caller has torn it down.
@@ -255,9 +254,6 @@ func (s *Service) maintainProjectWatch(ctx context.Context, db *store.DB, projec
 		var failures []error
 		if err := s.autoTeardownMergedTasks(ctx, db, project, cfg); err != nil {
 			failures = append(failures, fmt.Errorf("merged Task Teardown: %w", err))
-		}
-		if err := retryRemoteBranchCleanups(ctx, db, project, cfg); err != nil {
-			failures = append(failures, fmt.Errorf("remote branch cleanup: %w", err))
 		}
 		if err := s.startWorkspacePRPolls(ctx, db, project, cfg); err != nil {
 			failures = append(failures, fmt.Errorf("PR polling: %w", err))
@@ -319,9 +315,6 @@ func (s *Service) maintainProjectWatch(ctx context.Context, db *store.DB, projec
 	case <-mergedTasks:
 		runTeardown()
 	default:
-	}
-	if err := retryRemoteBranchCleanups(ctx, db, project, cfg); err != nil {
-		failures = append(failures, fmt.Errorf("remote branch cleanup: %w", err))
 	}
 	if s.Herdr != nil {
 		// A Teardown still running after the bounded wait is routine after a

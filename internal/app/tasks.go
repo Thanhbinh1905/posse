@@ -1215,7 +1215,7 @@ func (s *Service) failSpawn(ctx context.Context, db *store.DB, project store.Pro
 		}
 		if releasesSandbox {
 			cfg, _ := config.Load(home, project.Name)
-			if _, releaseErr := releaseSandbox(ctx, db, project, task, cfg.Pool.Clean, false); releaseErr != nil {
+			if releaseErr := s.releaseTaskSandbox(ctx, db, project, task, cfg.Pool.Clean, false); releaseErr != nil {
 				reason += "; Sandbox release failed: " + releaseErr.Error()
 			}
 		}
@@ -3065,7 +3065,7 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 			}
 		}
 	}
-	if err := stopTaskHarnessDaemons(task.WorktreePath); err != nil {
+	if err := stopTaskHarnessDaemons(home, project, task); err != nil {
 		return failure(err)
 	}
 	if prepareChanged || kindConfig.Prepare != "" {
@@ -3440,11 +3440,7 @@ func inspectWorktreeGitState(ctx context.Context, sandboxPath string) (string, e
 			return "", err
 		}
 	}
-	processIDs, err := sandboxProcessIDs(sandboxPath)
-	if err != nil {
-		return "", err
-	}
-	for _, pid := range processIDs {
+	for _, pid := range processesWorkingIn(sandboxPath) {
 		procPath := filepath.Join("/proc", strconv.Itoa(pid))
 		comm, _ := os.ReadFile(filepath.Join(procPath, "comm"))
 		commandLine, _ := os.ReadFile(filepath.Join(procPath, "cmdline"))

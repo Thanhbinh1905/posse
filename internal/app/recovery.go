@@ -346,9 +346,6 @@ func (s *Service) recoverProject(ctx context.Context, db *store.DB, home string,
 	if err != nil {
 		return 0, configError(err)
 	}
-	if err := ensureHeldSandboxLocks(ctx, db, project); err != nil {
-		return 0, err
-	}
 	project, err = s.ensureRecoveryWorkspace(ctx, db, project, snapshot)
 	if err != nil {
 		return 0, err

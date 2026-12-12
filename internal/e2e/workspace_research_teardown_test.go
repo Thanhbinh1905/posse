@@ -859,29 +859,4 @@ esac
 		t.Fatalf("rebuilt Report acceptance = %#v, err=%v", rebuiltAcceptance, err)
 	}
 	assertE2EReportBundle(t, filepath.Join(root, "posse", "projects", "stack", "tasks", "t1"), rebuiltReport)
-
-	sandboxes, err := db.Sandboxes(context.Background(), project.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(sandboxes) == 0 {
-		t.Fatal("workspace Project has no idle Sandbox for stale registration coverage")
-	}
-	staleSandbox := sandboxes[0]
-	staleMemberWorktree := filepath.Join(staleSandbox.Path, "backend")
-	if err := os.RemoveAll(staleMemberWorktree); err != nil {
-		t.Fatal(err)
-	}
-	dryRun := runPosse(t, binary, workspace, leadEnv, "pool", "prune")
-	if !strings.Contains(dryRun, "worktree-registration") || !strings.Contains(dryRun, "dry_run: true") {
-		t.Fatalf("workspace prune dry run omitted its member registration: %s", dryRun)
-	}
-	applied := runPosse(t, binary, workspace, leadEnv, "pool", "prune", "--yes")
-	if !strings.Contains(applied, "dry_run: false") {
-		t.Fatalf("workspace prune --yes did not apply its dry-run plan: %s", applied)
-	}
-	listing := gitTest(t, env, filepath.Join(workspace, "backend"), "worktree", "list", "--porcelain")
-	if strings.Contains(listing, staleMemberWorktree) {
-		t.Fatalf("workspace prune left the stale Member worktree registration: %s", listing)
-	}
 }

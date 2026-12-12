@@ -301,7 +301,7 @@ func TestWorkspaceScopedCleanupPreservesDirtyUnselectedMember(t *testing.T) {
 	if err := os.WriteFile(dirtyPath, []byte("unselected work\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := releaseWorkspaceSandbox(ctx, f.db, f.project, sandbox, "warm", removeGitWorktree); err == nil {
+	if err := releaseWorkspaceSandbox(ctx, f.db, f.project, sandbox, "warm", f.service.removeSandbox); err == nil {
 		t.Fatal("cleanup reset or removed a dirty unselected Member")
 	}
 	if contents, err := os.ReadFile(dirtyPath); err != nil || string(contents) != "unselected work\n" {

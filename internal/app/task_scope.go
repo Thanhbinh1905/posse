@@ -200,7 +200,7 @@ func stopPaneProcessGroups(info paneProcessInfo) error {
 	return nil
 }
 
-func taskProcessDetails(home, project string, task store.Task) []taskProcessDetail {
+func taskProcessIDs(home, project string, task store.Task) []int {
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
 		return nil
@@ -211,5 +211,48 @@ func taskProcessDetails(home, project string, task store.Task) []taskProcessDeta
 			pids = append(pids, pid)
 		}
 	}
-	return processDetails(pids)
+	return pids
+}
+
+func processesWorkingIn(root string) []int {
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return nil
+	}
+	pids := []int{}
+	for _, entry := range entries {
+		pid, err := strconv.Atoi(entry.Name())
+		if err != nil {
+			continue
+		}
+		if cwd, err := os.Readlink(filepath.Join("/proc", entry.Name(), "cwd")); err == nil && pathInside(cwd, root) {
+			pids = append(pids, pid)
+		}
+	}
+	return pids
+}
+
+// stopTaskHarnessDaemons stops a Codex app-server an earlier launch left in the
+// Task, so a relaunched Worker does not attach to it.
+func stopTaskHarnessDaemons(home string, project store.Project, task store.Task) error {
+	for _, pid := range taskProcessIDs(home, project.Name, task) {
+		commandLine, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "cmdline"))
+		if err != nil {
+			continue
+		}
+		args := strings.Split(strings.TrimRight(string(commandLine), "\x00"), "\x00")
+		daemon := false
+		for index, arg := range args {
+			daemon = daemon || filepath.Base(arg) == "codex" && slices.Contains(args[index+1:min(index+3, len(args))], "app-server")
+		}
+		if !daemon || syscall.Kill(pid, syscall.SIGTERM) != nil {
+			continue
+		}
+		for deadline := time.Now().Add(5 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(50 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				return fmt.Errorf("task harness daemon %d did not stop", pid)
+			}
+		}
+	}
+	return nil
 }

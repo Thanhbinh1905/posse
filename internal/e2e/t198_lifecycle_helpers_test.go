@@ -88,33 +88,17 @@ func finishTeardownOwnershipLifecycle(t *testing.T, mode, binary, repo, home, ro
 	scratch := filepath.Join(home, "scratch", "shop", "t1")
 
 	switch mode {
-	case "local-ordering", "local-held-prune":
+	case "local-ordering", "local-held":
 		if got := runPosse(t, binary, repo, leadEnv, "merge", "t1", "--execute", "--user-approved", "User approved the isolated local Merge"); !strings.Contains(got, "state: merged") {
 			t.Fatalf("local Merge did not leave a merged Task for explicit Teardown: %s", got)
 		}
 		if got := gitTest(t, env, repo, "show", "main:evidence.txt"); got != "evidence\n" {
 			t.Fatalf("local Merge lost delivered work: %q", got)
 		}
-		if mode == "local-held-prune" {
+		if mode == "local-held" {
 			sandbox, err := db.SandboxByTask(context.Background(), task.ID)
 			if err != nil || sandbox.State != "held" {
 				t.Fatalf("Merge did not retain its Sandbox: %#v %v", sandbox, err)
-			}
-			before := strings.TrimSpace(gitTest(t, env, task.WorktreePath, "rev-parse", "HEAD"))
-			dryRun := runPosse(t, binary, repo, leadEnv, "pool", "prune")
-			if strings.Contains(dryRun, task.Branch) {
-				t.Fatalf("prune lists held Worker branch %s as reclaimable: %s", task.Branch, dryRun)
-			}
-			runPosse(t, binary, repo, leadEnv, "pool", "prune", "--yes")
-			after := strings.TrimSpace(gitTest(t, env, task.WorktreePath, "rev-parse", "HEAD"))
-			if after != before {
-				t.Fatalf("prune changed held Worker HEAD from %s to %s", before, after)
-			}
-			if current, err := db.SandboxByTask(context.Background(), task.ID); err != nil || current.State != "held" {
-				t.Fatalf("prune changed the held Sandbox: %#v %v", current, err)
-			}
-			if _, err := gitCommand(env, task.WorktreePath, "show-ref", "--verify", "refs/heads/"+task.Branch); err != nil {
-				t.Fatalf("prune deleted the checked-out branch: %v", err)
 			}
 			runPosse(t, binary, repo, leadEnv, "teardown", "t1")
 			return
@@ -188,8 +172,8 @@ func finishTeardownOwnershipLifecycle(t *testing.T, mode, binary, repo, home, ro
 			}
 		}
 	}
-	if got := gitTest(t, env, task.WorktreePath, "status", "--porcelain"); strings.TrimSpace(got) != "" {
-		t.Errorf("Sandbox not clean: %s", got)
+	if _, err := os.Stat(filepath.Dir(task.WorktreePath)); !os.IsNotExist(err) {
+		t.Errorf("Teardown kept the Task directory: %v", err)
 	}
 	if _, err := gitCommand(env, filepath.Join(home, "mirrors", "shop", "shop.git"), "show-ref", "--verify", "refs/heads/"+task.Branch); err == nil {
 		t.Error("finished Task local branch remains")

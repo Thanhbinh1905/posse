@@ -186,7 +186,7 @@ func (s *Service) acquireWorkspaceSandbox(ctx context.Context, db *store.DB, pro
 				return err
 			}
 			if err := manager.EnsureSandboxLeases(ctx); err != nil {
-				return errors.Join(resourceLeaseError(err), abandonUnpreparedSandbox(ctx, db, project, task, sandbox))
+				return errors.Join(resourceLeaseError(err), abandonUnpreparedSandbox(ctx, db, task, sandbox))
 			}
 			return nil
 		})
@@ -416,11 +416,6 @@ func workspaceSandboxWorktreePresent(path string) (bool, error) {
 	return true, nil
 }
 
-func removeGitWorktree(ctx context.Context, root, path string) error {
-	_, err := gitOutput(ctx, root, "worktree", "remove", path)
-	return err
-}
-
 func addMemberWorktree(ctx context.Context, target repoTarget, worktree string) error {
 	ref, remote := sandboxDefaultRef(ctx, target)
 	if remote {
@@ -503,49 +498,6 @@ func releaseWorkspaceSandbox(ctx context.Context, db *store.DB, project store.Pr
 		}
 	}
 	return removeSharedCopies(sandbox.Path, reserved)
-}
-
-// removeWorkspaceSandbox deletes a pruned workspace Sandbox: each member worktree
-// through Git, then the folder.
-func (s *Service) removeWorkspaceSandbox(ctx context.Context, db *store.DB, project store.Project, path string) error {
-	targets, err := workspaceSandboxTargets(ctx, db, project)
-	if err != nil {
-		return err
-	}
-	for _, target := range targets {
-		worktree := filepath.Join(path, target.Path)
-		if _, err := os.Stat(filepath.Join(worktree, ".git")); err != nil {
-			continue
-		}
-		if err := submodulesHaveNoUnsavedWork(ctx, worktree); err != nil {
-			return fmt.Errorf("%s submodule: %w", target.Name, err)
-		}
-		if err := resetWorktree(ctx, worktree, target.repoTarget, "pristine", false); err != nil {
-			return fmt.Errorf("%s: %w", target.Name, err)
-		}
-		if err := s.removeSandbox(ctx, target.Root, worktree); err != nil {
-			return fmt.Errorf("%s: %w", target.Name, err)
-		}
-	}
-	return os.RemoveAll(path)
-}
-
-// workspaceSandboxClean reports whether every member worktree in a Sandbox is clean.
-func workspaceSandboxClean(ctx context.Context, path string) bool {
-	entries, err := os.ReadDir(path)
-	if err != nil {
-		return false
-	}
-	for _, entry := range entries {
-		worktree := filepath.Join(path, entry.Name())
-		if _, err := os.Stat(filepath.Join(worktree, ".git")); !entry.IsDir() || err != nil {
-			continue
-		}
-		if !sandboxWorktreeClean(ctx, worktree) {
-			return false
-		}
-	}
-	return true
 }
 
 // removeSharedCopies deletes everything in a workspace Sandbox except member worktrees.

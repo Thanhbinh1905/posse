@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -89,45 +88,15 @@ func validatedTaskScratchRoot(home string, project store.Project, task store.Tas
 }
 
 func removeTaskScratch(home string, project store.Project, task store.Task) error {
-	path, err := taskScratchPath(home, project, task)
+	path, err := validatedTaskScratchRoot(home, project, task)
 	if err != nil {
 		return err
 	}
-	root := filepath.Join(filepath.Dir(filepath.Dir(path)))
-	for _, directory := range []string{root, filepath.Dir(path), path} {
-		info, err := os.Lstat(directory)
-		if os.IsNotExist(err) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("refuse to remove non-directory Task scratch component %s", directory)
-		}
-	}
-	if err := filepath.WalkDir(path, func(current string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if entry.IsDir() {
-			info, err := entry.Info()
-			if err != nil {
-				return err
-			}
-			if info.Mode().Perm()&0o700 != 0o700 {
-				return os.Chmod(current, info.Mode().Perm()|0o700)
-			}
-		}
-		return nil
-	}); err != nil {
-		return err
-	}
-	if err := os.RemoveAll(path); err != nil {
+	if err := removeTree(path); err != nil {
 		return err
 	}
 	_ = os.Remove(filepath.Dir(path))
-	_ = os.Remove(root)
+	_ = os.Remove(filepath.Dir(filepath.Dir(path)))
 	return nil
 }
 
@@ -139,7 +108,7 @@ func exportTaskScratch(ctx context.Context, s *Service, paneID, scratch, taskMar
 	if err != nil {
 		return err
 	}
-	workerCache, err := ensureWorkerGoBuildCache(home)
+	workerCache, err := sharedCacheDirectory(home, filepath.Base(workerGoBuildCachePath(home)))
 	if err != nil {
 		return err
 	}

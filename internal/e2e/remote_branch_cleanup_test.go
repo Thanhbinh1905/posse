@@ -39,9 +39,7 @@ func TestMergedPRTeardownDeletesRemoteBranch(t *testing.T) {
 		t.Fatalf("merged PR did not tear down: %#v", task)
 	}
 	if remote := strings.TrimSpace(gitTest(t, f.env, f.remote, "for-each-ref", "refs/heads/"+candidate.Branch)); remote != "" {
-		var cause string
-		_ = f.db.QueryRow(`SELECT cause FROM remote_branch_cleanups WHERE task_id=?`, candidate.ID).Scan(&cause)
-		t.Fatalf("Teardown kept the merged remote branch %s (recorded cause %q)", remote, cause)
+		t.Fatalf("Teardown kept the merged remote branch %s", remote)
 	}
 	if local := strings.TrimSpace(gitTest(t, f.env, f.repo, "for-each-ref", "refs/heads/"+candidate.Branch)); local != "" {
 		t.Fatalf("Teardown kept the merged local branch %s", local)
@@ -68,7 +66,6 @@ func TestMergedPRTeardownKeepsBranchesWhenDeleteBranchOnMergeIsOff(t *testing.T)
 	if task := f.mustTask(t, "t1"); task.State != store.StateTornDown {
 		t.Fatalf("merged PR did not tear down: %#v", task)
 	}
-	runPosse(t, f.binary, f.repo, f.leadEnv, "pool", "prune", "--yes")
 	ref := "refs/heads/" + candidate.Branch
 	if remote := strings.TrimSpace(gitTest(t, f.env, f.remote, "rev-parse", "--verify", ref)); remote != candidate.GatedSHA {
 		t.Fatalf("remote Task branch=%q, want kept at %s", remote, candidate.GatedSHA)

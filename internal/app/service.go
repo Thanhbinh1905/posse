@@ -22,8 +22,6 @@ import (
 )
 
 type Service struct {
-	reclaimerMu          sync.Mutex
-	reclaimerStates      map[int64]*reclaimerState
 	Home                 string
 	Version              string
 	storeBusyTimeout     time.Duration
@@ -214,8 +212,6 @@ func (s *Service) commands() *axi.Command {
 		{Name: "sync", Summary: "Fast-forward the Project's default branch from origin when safe.", Handler: s.sync},
 		{Name: "teardown", Summary: "Teardown finished Tasks or cancel Sandbox work with User approval and verified Worker shutdown.", Handler: s.teardown},
 		{Name: "watch", Usage: "$ watch [--ack <ids>] [--timeout ms] [--quiet-routine] [--requeue <ids>] [--handoff --destination adapter:session [--continue-fresh]] [--status --destination adapter:session] [--receipt <id> --receipt-outcome accepted|rejected|uncertain [--receipt-token token]] [--poll-only] [--repair]", Summary: "Wait for Notices; adapter handoffs are receiver-only, or perform a User-only repair of the Project watch.", Handler: s.wait},
-		{Name: "pool", Summary: "List a Project's Pool or prune safe, Posse-owned orphan panes.", Handler: s.pool},
-		{Name: "clean", Usage: "$ clean [--dry-run|--yes]", Summary: "Review or reclaim finished Tasks, their processes, scratch and held Sandboxes.", Handler: s.clean},
 		{Name: "ack", Usage: "$ ack <id...|all>", Summary: "Acknowledge open Notices.", Handler: s.ack},
 		{Name: "project", Summary: "Inspect or change a Project's settings.", Subcommands: []*axi.Command{
 			{Name: "add", Usage: "$ project add [--name <n>]", Summary: "Register a Git repository, workspace or Directory Project without starting its Lead.", Handler: s.projectAdd},
@@ -427,9 +423,6 @@ func (s *Service) projectByName(ctx context.Context, db *store.DB, name string) 
 // callers record the episode, get errRecoveryHeld and must not reconcile the
 // stale panes (ADR 0035).
 func (s *Service) reconcileProject(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, userStart bool) (runtime.RunResult, error) {
-	if err := ensureHeldSandboxLocks(ctx, db, project); err != nil {
-		return runtime.RunResult{}, err
-	}
 	// No snapshot taken during a recovery claim is a complete project view.
 	if err := waitProjectRecovery(ctx, db, project); err != nil {
 		return runtime.RunResult{}, err
