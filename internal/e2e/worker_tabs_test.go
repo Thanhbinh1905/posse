@@ -717,8 +717,8 @@ func testConfinedWorkerCommands(t *testing.T, workspace bool) {
 	}
 	defer db.Close()
 	skillUses, err := db.TaskSkillUses(context.Background(), task.ID)
-	if err != nil || skillUses["posse-tdd"] != 1 || skillUses["posse-deslop"] != 1 {
-		t.Fatalf("confined Worker skill uses = %v, %v; want posse-tdd and posse-deslop recorded once", skillUses, err)
+	if err != nil || skillUses["posse-unslop"] != 1 || skillUses["posse-deslop"] != 1 {
+		t.Fatalf("confined Worker skill uses = %v, %v; want posse-unslop and posse-deslop recorded once", skillUses, err)
 	}
 	stale, err := db.StaleSnapshotCount(context.Background(), task.ProjectID)
 	if err != nil || stale != 0 {
@@ -896,7 +896,7 @@ case "$PWD/" in
         if posse show "$POSSE_TASK_SEQ" >"$TMPDIR/show.log" 2>&1; then printf 'show ok\n'; else printf 'show failed: '; cat "$TMPDIR/show.log"; fi
         if posse brief >"$TMPDIR/brief.log" 2>&1; then printf 'brief ok\n'; else printf 'brief failed: '; cat "$TMPDIR/brief.log"; fi
         if posse heavy -- true >"$TMPDIR/heavy.log" 2>&1; then printf 'heavy ok\n'; else printf 'heavy failed: '; cat "$TMPDIR/heavy.log"; fi
-        if posse _skill-use posse-tdd >"$TMPDIR/skill-use.log" 2>&1; then printf 'skill-use ok\n'; else printf 'skill-use failed: '; cat "$TMPDIR/skill-use.log"; fi
+        if posse _skill-use posse-unslop >"$TMPDIR/skill-use.log" 2>&1; then printf 'skill-use ok\n'; else printf 'skill-use failed: '; cat "$TMPDIR/skill-use.log"; fi
         if printf '%s' '{"hook_event_name":"PostToolUse","tool_name":"Skill","tool_input":{"skill":"posse-launch-skills:posse-deslop"}}' | timeout 10 posse _skill-hook claude >"$TMPDIR/skill-hook.log" 2>&1 && [ ! -s "$TMPDIR/skill-hook.log" ]; then printf 'skill-hook ok\n'; else printf 'skill-hook failed: '; cat "$TMPDIR/skill-hook.log"; fi
         if command -v zsh >/dev/null 2>&1; then
           if zsh -fc 'cat <<HEREDOC

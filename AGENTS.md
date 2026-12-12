@@ -4,7 +4,7 @@ When the User asks to publish or update a Posse release, follow [the release ski
 
 Create new Goose migrations with timestamp versions (`YYYYMMDDHHMMSS`, using `goose create` without `-s`); leave existing `000NN` migration files unchanged. Out-of-order application is enabled for branches that merge in a different order.
 
-Before `posse publish`, run `scripts/preflight.sh`. It runs the E2E shard self-test, `go generate` with a clean diff, and checks new migration timestamp versions against `origin/main`. Fix every failure first; each one has broken main after a merge.
+Before `posse publish`, run `scripts/preflight.sh`. It runs the same pull request gate as CI: lint, line ceilings, generated code, migration timestamp versions against `origin/main`, the build, tests of changed packages and the contract suite. Fix every failure first.
 
 ## Agent skills
 

@@ -17,6 +17,7 @@ class ProductionCeilingTest(unittest.TestCase):
             (root / "scripts").mkdir()
             shutil.copy(ROOT / "scripts/rebuild-metrics.sh", root / "scripts")
             (root / "scripts/production-lines-ceiling").write_text("3\n")
+            (root / "scripts/test-lines-ceiling").write_text("20\n")
             (root / "main.go").write_text("package main\n")
             (root / "generated file.go").write_text("// Code generated. DO NOT EDIT.\npackage main\n")
             (root / "main_test.go").write_text("ignored\n" * 20)
@@ -24,6 +25,13 @@ class ProductionCeilingTest(unittest.TestCase):
             result = subprocess.run(command, cwd=root, text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("3 <= 3", result.stdout)
+            self.assertIn("test Go lines: 20 <= 20", result.stdout)
+            with (root / "main_test.go").open("a") as source:
+                source.write("\n")
+            result = subprocess.run(command, cwd=root, text=True, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("test Go lines: 21 exceeds ceiling 20", result.stderr)
+            (root / "scripts/test-lines-ceiling").write_text("21\n")
             with (root / "main.go").open("a") as source:
                 source.write("\n")
             result = subprocess.run(command, cwd=root, text=True, capture_output=True)
@@ -68,12 +76,12 @@ noticeKind := map[string]string{"done": "notice_six"}[verb]
 Decision{Kind: "not_a_notice"}
 `SELECT * FROM decisions WHERE kind='not_a_notice'`
 ''')
-            env = dict(os.environ, PATH=str(root / "bin") + os.pathsep + os.environ["PATH"])
+            env = dict(os.environ, PATH=str(root / "bin") + os.pathsep + os.environ["PATH"], POSSE_HOME=str(root))
             result = subprocess.run(["sh", "scripts/rebuild-metrics.sh"], cwd=root, env=env, text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             lines = result.stdout.splitlines()
-            self.assertEqual(len(lines), 8)
-            for expected in ("test_go_lines: 0 target <= 50000", "commands: 2 target <= 20", "config_keys: 1 target <= 30", "failure_codes: 4 target <= 60", "sql_tables: 3 target <= 15", "notice_kinds: 8 target <= 15", "lead_instruction_words: 5 target <= 1000"):
+            self.assertEqual(len(lines), 9)
+            for expected in ("test_go_lines: 0 target <= 35000", "commands: 2 target <= 20", "config_keys: 1 target <= 30", "failure_codes: 4 target <= 60", "sql_tables: 3 target <= 15", "notice_kinds: 8 target <= 15", "lead_instruction_words: 5 target <= 1000"):
                 self.assertIn(expected, lines)
             self.assertRegex(lines[0], r"^production_go_lines: [0-9]+ target <= 42000$")
 

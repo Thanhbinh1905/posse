@@ -20,7 +20,7 @@ func TestSkillsResolveBundledNamesAndSkillDirectories(t *testing.T) {
 	writeConfig(t, filepath.Join(absolute, "SKILL.md"), "---\ndescription: Named by its directory.\n---\n")
 	writeConfig(t, filepath.Join(home, "config.toml"), `[skills]
 lead = ["posse-spec"]
-change = ["posse-tdd", "~/my-skills/go-style", "`+absolute+`", "posse-tdd"]
+change = ["posse-unslop", "~/my-skills/go-style", "`+absolute+`", "posse-unslop"]
 `)
 	cfg, err := Load(home, "")
 	if err != nil {
@@ -30,7 +30,7 @@ change = ["posse-tdd", "~/my-skills/go-style", "`+absolute+`", "posse-tdd"]
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []SkillSource{{Name: "posse-tdd"}, {Name: "go-style", Path: filepath.Join(userHome, "my-skills", "go-style")}, {Name: "other", Path: absolute}}
+	want := []SkillSource{{Name: "posse-unslop"}, {Name: "go-style", Path: filepath.Join(userHome, "my-skills", "go-style")}, {Name: "other", Path: absolute}}
 	if !reflect.DeepEqual(change, want) {
 		t.Fatalf("change skills = %#v, want %#v", change, want)
 	}
@@ -41,7 +41,7 @@ change = ["posse-tdd", "~/my-skills/go-style", "`+absolute+`", "posse-tdd"]
 
 func TestSkillsProjectListReplacesGlobalListForThatRole(t *testing.T) {
 	home := t.TempDir()
-	writeConfig(t, filepath.Join(home, "config.toml"), "[skills]\nlead = [\"posse-spec\"]\nchange = [\"posse-tdd\", \"posse-deslop\"]\n")
+	writeConfig(t, filepath.Join(home, "config.toml"), "[skills]\nlead = [\"posse-spec\"]\nchange = [\"posse-unslop\", \"posse-deslop\"]\n")
 	writeConfig(t, filepath.Join(home, "projects", "shop", "config.toml"), "[skills]\nchange = [\"posse-unslop\"]\n")
 	cfg, err := Load(home, "shop")
 	if err != nil {
@@ -58,7 +58,7 @@ func TestSkillsBadEntryFailsLoadNamingIt(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(userHome, "empty"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	writeConfig(t, filepath.Join(userHome, "clash", "SKILL.md"), "---\nname: posse-tdd\ndescription: Shadows a bundled skill.\n---\n")
+	writeConfig(t, filepath.Join(userHome, "clash", "SKILL.md"), "---\nname: posse-unslop\ndescription: Shadows a bundled skill.\n---\n")
 	for _, test := range []struct {
 		name, list, key, entry string
 	}{
@@ -67,7 +67,7 @@ func TestSkillsBadEntryFailsLoadNamingIt(t *testing.T) {
 		{name: "missing directory", list: `lead = ["~/missing"]`, key: "skills.lead", entry: "~/missing"},
 		{name: "directory without SKILL.md", list: `research = ["~/empty"]`, key: "skills.research", entry: "~/empty"},
 		{name: "path shadowing a bundled skill", list: `change = ["~/clash"]`, key: "skills.change", entry: "~/clash"},
-		{name: "not a list of strings", list: `change = "posse-tdd"`, key: "skills.change", entry: ""},
+		{name: "not a list of strings", list: `change = "posse-unslop"`, key: "skills.change", entry: ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			home := t.TempDir()
@@ -79,7 +79,7 @@ func TestSkillsBadEntryFailsLoadNamingIt(t *testing.T) {
 		})
 	}
 	home := t.TempDir()
-	writeConfig(t, filepath.Join(home, "config.toml"), "[skills]\nworker = [\"posse-tdd\"]\n")
+	writeConfig(t, filepath.Join(home, "config.toml"), "[skills]\nworker = [\"posse-unslop\"]\n")
 	if _, err := Load(home, ""); err == nil || !strings.Contains(err.Error(), "skills.worker") {
 		t.Fatalf("unknown role error = %v", err)
 	}
@@ -97,7 +97,7 @@ func TestSkillsBadEntryErrorNamesTheFileThatHoldsTheKey(t *testing.T) {
 	if _, err := Load(home, "shop"); !errors.As(err, &invalid) || invalid.File != globalPath || invalid.Key != "skills.change" {
 		t.Fatalf("global key error = %#v, want file %s", err, globalPath)
 	}
-	writeConfig(t, globalPath, "[skills]\nchange = [\"posse-tdd\"]\n")
+	writeConfig(t, globalPath, "[skills]\nchange = [\"posse-unslop\"]\n")
 	writeConfig(t, projectPath, "[skills]\nreview = [\"posse-nope\"]\n")
 	if _, err := Load(home, "shop"); !errors.As(err, &invalid) || invalid.File != projectPath || invalid.Key != "skills.review" {
 		t.Fatalf("project key error = %#v, want file %s", err, projectPath)
@@ -147,8 +147,8 @@ func TestConfiguredSkillsDistinguishesAbsentAndEmptyRoles(t *testing.T) {
 
 func TestAddSkillsKeepsCommentsAndExistingEntries(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
-	writeConfig(t, path, "# my config\n[defaults]\nmax_workers = 3 # keep\n\n[skills]\n# mine\nchange = [\"~/x\", \"posse-tdd\"]\n")
-	added, err := AddSkills(path, map[string][]string{"change": {"posse-tdd", "posse-deslop"}, "review": {"posse-review"}})
+	writeConfig(t, path, "# my config\n[defaults]\nmax_workers = 3 # keep\n\n[skills]\n# mine\nchange = [\"~/x\", \"posse-unslop\"]\n")
+	added, err := AddSkills(path, map[string][]string{"change": {"posse-unslop", "posse-deslop"}, "review": {"posse-review"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +159,7 @@ func TestAddSkillsKeepsCommentsAndExistingEntries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"# my config\n", "max_workers = 3 # keep\n", "# mine\n", "\"~/x\",\n  \"posse-tdd\",\n  \"posse-deslop\",\n"} {
+	for _, want := range []string{"# my config\n", "max_workers = 3 # keep\n", "# mine\n", "\"~/x\",\n  \"posse-unslop\",\n  \"posse-deslop\",\n"} {
 		if !strings.Contains(string(contents), want) {
 			t.Fatalf("config lost %q:\n%s", want, contents)
 		}

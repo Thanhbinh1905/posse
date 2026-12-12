@@ -926,7 +926,7 @@ func TestSetupKeepsACustomSkillSelection(t *testing.T) {
 	if err := os.MkdirAll(service.Home, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	custom := "# mine\n[skills]\nchange = [\"posse-tdd\"]\n"
+	custom := "# mine\n[skills]\nchange = [\"posse-deslop\"]\n"
 	if err := os.WriteFile(configPath, []byte(custom), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -952,7 +952,7 @@ func TestDoctorReportsRecommendedSkillsMissingFromConfig(t *testing.T) {
 	if got := doctor(); !strings.Contains(got, "workflow skills,warn,\"no [skills] block") {
 		t.Fatalf("doctor without a block: %s", got)
 	}
-	if _, err := config.AddSkills(configPath, map[string][]string{"change": {"posse-tdd"}}); err != nil {
+	if _, err := config.AddSkills(configPath, map[string][]string{"change": {"posse-deslop"}}); err != nil {
 		t.Fatal(err)
 	}
 	if got := doctor(); !strings.Contains(got, "workflow skills,ok,") || !strings.Contains(got, "recommended skills are not in config") {

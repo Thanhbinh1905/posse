@@ -484,12 +484,12 @@ func TestAdmittedCodexInstructionsDoNotReadCurrentHarnessConfig(t *testing.T) {
 
 func TestSkillSelectionIsFrozenIntoThePlan(t *testing.T) {
 	t.Setenv("CODEX_HOME", t.TempDir())
-	cfg := config.Config{Skills: config.Skills{Change: []string{"posse-tdd"}, Review: []string{"posse-review"}}}
+	cfg := config.Config{Skills: config.Skills{Change: []string{"posse-deslop"}, Review: []string{"posse-review"}}}
 	inputs, err := selectedSkillInputs(cfg, "change", "claude")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := skillInputNames(inputs), []string{"posse", "posse-setup", "posse-down", "posse-update", "posse-better-each-day", "posse-tdd"}; !slices.Equal(got, want) {
+	if got, want := skillInputNames(inputs), []string{"posse", "posse-setup", "posse-down", "posse-update", "posse-better-each-day", "posse-deslop"}; !slices.Equal(got, want) {
 		t.Fatalf("Change Worker skills = %v, want %v", got, want)
 	}
 	resolve := func(kind string, inputs []taskplan.Input) taskplan.Plan {

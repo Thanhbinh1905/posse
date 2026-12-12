@@ -66,23 +66,23 @@ func TestSkillsAddNonInteractive(t *testing.T) {
 	if output, err := f.run(t, "skills", "add", "posse-nope"); err == nil || !strings.Contains(output, "not a recommended skill") {
 		t.Fatalf("unknown name: err=%v output=%s", err, output)
 	}
-	output, err := f.run(t, "skills", "add", "posse-tdd", "posse-review")
+	output, err := f.run(t, "skills", "add", "posse-technical-writing", "posse-review")
 	if err != nil {
 		t.Fatalf("add names: %v\n%s", err, output)
 	}
-	for _, want := range []string{"role: change", "role: review", "skills[1]: posse-tdd", "skills[2]: posse-review,posse-tdd"} {
+	for _, want := range []string{"role: change", "role: review", "skills[1]: posse-technical-writing", "skills[2]: posse-review,posse-technical-writing"} {
 		if !strings.Contains(output, want) {
 			t.Fatalf("result lacks %q:\n%s", want, output)
 		}
 	}
-	if got := f.configured(t); strings.Join(got["change"], ",") != "posse-tdd" || strings.Join(got["review"], ",") != "posse-review,posse-tdd" || len(got["lead"]) != 0 {
+	if got := f.configured(t); strings.Join(got["change"], ",") != "posse-technical-writing" || strings.Join(got["review"], ",") != "posse-review,posse-technical-writing" || strings.Join(got["lead"], ",") != "posse-technical-writing" {
 		t.Fatalf("configured after names = %#v", got)
 	}
 	if output, err := f.run(t, "skills", "add", "--all"); err != nil || !strings.Contains(output, "role: lead") {
 		t.Fatalf("add --all: %v\n%s", err, output)
 	}
 	got := f.configured(t)
-	if strings.Join(got["change"], ",") != "posse-tdd,posse-deslop,posse-no-comments,posse-technical-writing,posse-unslop" || len(got["lead"]) != 15 || len(got["research"]) != 3 {
+	if strings.Join(got["change"], ",") != "posse-technical-writing,posse-deslop,posse-no-comments,posse-unslop" || len(got["lead"]) != 15 || len(got["research"]) != 3 {
 		t.Fatalf("configured after --all = %#v", got)
 	}
 	contents, err := os.ReadFile(configPath)

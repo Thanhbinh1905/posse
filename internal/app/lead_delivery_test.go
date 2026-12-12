@@ -901,7 +901,7 @@ func TestLeadIntakeLineListsOnlyLoadedLeadSkills(t *testing.T) {
 		listed       []string
 		omitted      []string
 	}{
-		{name: "empty lead role", skills: "[skills]\nlead = []\n", listed: []string{"`posse-better-each-day` (what should improve)"}, omitted: []string{"posse-whats-next", "posse-tdd", "something broken"}},
+		{name: "empty lead role", skills: "[skills]\nlead = []\n", listed: []string{"`posse-better-each-day` (what should improve)"}, omitted: []string{"posse-whats-next", "posse-deslop", "something broken"}},
 		{name: "configured lead role", skills: "[skills]\nlead = [\"posse-diagnose\", \"posse-catch-up\"]\n", listed: []string{"`posse-catch-up` (catch up)", "`posse-diagnose` (something broken)", "`posse-better-each-day`"}, omitted: []string{"posse-whats-next", "posse-spec"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
