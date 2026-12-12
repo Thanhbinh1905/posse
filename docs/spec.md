@@ -338,7 +338,7 @@ tasks(
   type TEXT,                         -- change | research | review
   reviews_task_id INTEGER,           -- review only
   title TEXT, state TEXT, profile TEXT, dispatch_rule TEXT,
-  merge_mode TEXT, autonomy_review TEXT, autonomy_merge TEXT,
+  delivery TEXT, autonomy_review TEXT, autonomy_merge TEXT,
   branch TEXT, base_ref TEXT, target_branch TEXT, worktree_path TEXT, sandbox_id INTEGER,
   launches INTEGER,                  -- agent launches, for unique agent names
   gated_sha TEXT,                    -- exact merge pin; the only commit --execute may merge
@@ -397,7 +397,7 @@ config_approvals(id, project_id, key, action, value, user_quote, at)  -- Lead's 
 pr_observations(id, task_id, repo, pr_url, head_sha, state, checks, review, mergeable, observed_at, confirmed_at)
   -- a changed state inserts a row; an unchanged poll only updates confirmed_at
 project_repos(id, project_id, name, path, default_branch, status, origin_host)  -- saved workspace members; status active | missing
-task_repos(id, task_id, repo, worktree_path, base_ref, target_branch, merge_mode, state, gated_sha, pr_url, merged_ref)
+task_repos(id, task_id, repo, worktree_path, base_ref, target_branch, delivery, state, gated_sha, pr_url, merged_ref)
   -- one row per member a workspace Task touches; state open | unchanged | gated | merging | merged
 task_target_changes(id, project_id, task_id, repo, source_task_id, from_branch, to_branch, pr_url, status, error, created_at, completed_at)
   -- durable stacked-PR retarget record; status pending | complete | blocked | skipped
@@ -1149,7 +1149,7 @@ detected:
   project: sample-stack
   kind: workspace
   root: /home/user/projects/sample-stack
-repos[3]{name,default_branch,remote,merge_mode}:
+repos[3]{name,default_branch,remote,delivery}:
   backend,main,git.example.com,pr
   worker,main,git.example.com,pr
   e2e-tool,main,none,local
