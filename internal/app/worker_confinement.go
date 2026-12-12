@@ -154,7 +154,7 @@ type harnessLayout struct {
 	// refreshed names top-level keys of a seeded JSON file that every launch
 	// copies again from the User's file, such as the logged-in account.
 	refreshed map[string][]string
-	// shared entries link to the User's own read-only directory.
+	// shared entries link to the User's live files or directories, read-only.
 	shared []string
 	// state entries are always linked into private writable state, in
 	// addition to every other entry of the User's directory. The value is
@@ -207,7 +207,7 @@ var harnessLayouts = map[string]harnessLayout{
 		userDir: func(userHome string) string {
 			return envOr("CLAUDE_CONFIG_DIR", filepath.Join(userHome, ".claude"))
 		},
-		protected: []string{".credentials.json", "settings.json", "settings.local.json", "CLAUDE.md"},
+		protected: []string{"settings.json", "settings.local.json", "CLAUDE.md"},
 		seeded: map[string]func(string, string) string{
 			".claude.json": func(userHome, userDir string) string {
 				if userEnvironment("CLAUDE_CONFIG_DIR") != "" {
@@ -219,7 +219,7 @@ var harnessLayouts = map[string]harnessLayout{
 		// Claude asks before resuming a session another account started, and
 		// its default answer exits.
 		refreshed: map[string][]string{".claude.json": {"oauthAccount", "approvedAccountMoves"}},
-		shared:    []string{"skills", "commands", "agents"},
+		shared:    []string{".credentials.json", "skills", "commands", "agents"},
 		state: map[string]bool{
 			"projects": true, "sessions": true, "shell-snapshots": true, "todos": true, "plugins": true, "statsig": true,
 			"session-env": true, "file-history": true, "paste-cache": true, "cache": true, "backups": true, "debug": true,
