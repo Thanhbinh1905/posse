@@ -286,7 +286,7 @@ func seedProjectReference(t *testing.T, db *store.DB, table string, foreignKeys 
 	}
 	if table == "greenhouse_review_requests" {
 		values["requested_head"] = strings.Repeat("a", 40)
-		values["provider"] = store.GreenhouseReviewProvider
+		values["provider"] = "greenhouse"
 		values["outcome"] = "failed"
 	}
 	if table == "research_attempts" {

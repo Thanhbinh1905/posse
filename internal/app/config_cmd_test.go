@@ -282,11 +282,6 @@ func TestConfigUserOnlyBoundaryForPaneRoles(t *testing.T) {
 	if code := cli.Run([]string{"config", "set", "autonomy.merge", `"auto"`, "--project", "shop"}); code != 1 || !strings.Contains(output.String()+errorsOut.String(), "user_only") {
 		t.Fatalf("Lead was allowed to change a User-only setting: code=%d out=%s err=%s", code, output, errorsOut)
 	}
-	output.Reset()
-	errorsOut.Reset()
-	if code := cli.Run([]string{"config", "set", "review_loop.max_rounds", "2", "--project", "shop"}); code != 1 || !strings.Contains(output.String()+errorsOut.String(), "user_only") {
-		t.Fatalf("Lead was allowed to change a User-only validation setting: code=%d out=%s err=%s", code, output, errorsOut)
-	}
 	if _, err := os.Stat(filepath.Join(home, "projects", "shop", "config.toml")); err != nil {
 		t.Fatal(err)
 	}
@@ -636,7 +631,7 @@ func TestConfigSchemaRunsThroughCLIInToonAndRejectsJSON(t *testing.T) {
 	for _, row := range decoded.Keys {
 		userOnly[row.Key] = row.UserOnly
 	}
-	for key, want := range map[string]bool{"review_loop.max_rounds": true, "gate_loop.max_fix_rounds": false, "defaults.gate": false, "ci_loop.max_fix_rounds": true, "pool.setup": true, "kinds.<kind>.lead_auto_approve": true, "autonomy.yolo": true, "autonomy.review": true, "autonomy.merge": true, "defaults.delivery": false} {
+	for key, want := range map[string]bool{"gate_loop.max_fix_rounds": false, "defaults.gate": false, "ci_loop.max_fix_rounds": true, "pool.setup": true, "kinds.<kind>.lead_auto_approve": true, "autonomy.yolo": true, "autonomy.review": true, "autonomy.merge": true, "defaults.delivery": false} {
 		if userOnly[key] != want {
 			t.Fatalf("config schema user_only for %s = %v, want %v", key, userOnly[key], want)
 		}

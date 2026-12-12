@@ -31,7 +31,7 @@ func installValidationPlanForReview(t *testing.T, fixture *prMergeFixture, revie
 			Output:  filepath.Join(fixture.home, "projects", "shop", "tasks", "{task}"),
 		},
 		ValidationLoops: &taskplan.ValidationLoops{
-			Review: config.ReviewLoop{Enabled: true, MaxRounds: 3, BlockAt: "P1", AutoStart: true},
+			Review: taskplan.ReviewLoop{Enabled: true, MaxRounds: 3, BlockAt: "P1", AutoStart: true},
 			CI:     config.CILoop{MaxFixRounds: 3, RerunCancelled: 1},
 		},
 		MergeMethod: "squash",

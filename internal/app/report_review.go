@@ -9,7 +9,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/store"
 	"github.com/thanhbinh1905/posse/internal/taskplan"
 )
@@ -18,43 +17,6 @@ type reportReviewTarget struct {
 	ReportTaskID int64  `json:"report_task_id"`
 	ReportDigest string `json:"report_digest"`
 	ManifestJSON string `json:"manifest_json"`
-}
-
-func (s *Service) startReportReview(ctx *axi.Context, home string, project store.Project, report store.Task, profile, name string) error {
-	if report.ReportKind != "spec" && report.ReportKind != "tickets" {
-		return axi.Failure("report_review_target_invalid", "only publication-bound spec or tickets Reports can be reviewed", false)
-	}
-	if report.State != store.StateTornDown {
-		return axi.Failure("report_review_target_incomplete", "Report review requires a completed Research Task sealed by Teardown", false)
-	}
-	if err := verifyReportBundle(home, project, report); err != nil {
-		return axi.Failure("report_bundle_invalid", err.Error(), false)
-	}
-	if name == "" {
-		name = defaultTaskName("report review " + taskIDString(report.Seq))
-	}
-	if err := validateWorkerName(name); err != nil {
-		return invalidWorkerNameFailure(name, err)
-	}
-	brief := fmt.Sprintf("---\ntype: review\ntitle: Review publication Report %s\ndone_when: the exact Report bundle receives a review verdict\nreview_of: %s\n---\nReview this publication-bound Report and record a verdict for its exact sealed bundle.\n", taskIDString(report.Seq), taskIDString(report.Seq))
-	file, err := os.CreateTemp("", "posse-report-review-*.md")
-	if err != nil {
-		return err
-	}
-	briefPath := file.Name()
-	defer os.Remove(briefPath)
-	if _, err := file.WriteString(brief); err != nil {
-		file.Close()
-		return err
-	}
-	if err := file.Close(); err != nil {
-		return err
-	}
-	args := []string{"--brief", briefPath, "--name", name}
-	if profile != "" {
-		args = append(args, "--profile", profile)
-	}
-	return s.spawnTask(ctx, args, nil)
 }
 
 func reportReviewPlanInputs(home string, project store.Project, report store.Task) ([]taskplan.Input, error) {

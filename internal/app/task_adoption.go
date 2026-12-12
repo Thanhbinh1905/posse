@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
@@ -134,4 +135,12 @@ func (s *Service) prepareTaskAdoption(ctx context.Context, project store.Project
 		return refuse("the remote branch changed while adoption was checked")
 	}
 	return &store.TaskAdoptionRequest{SourceTaskID: source.ID, Repository: repository, Branch: source.Branch, PRURL: source.PRURL, ExpectedHead: head}, nil
+}
+
+func gitCommonDir(ctx context.Context, path string) (string, error) {
+	commonDir, err := gitOutput(ctx, path, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return "", err
+	}
+	return filepath.Abs(strings.TrimSpace(commonDir))
 }

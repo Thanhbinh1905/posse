@@ -19,14 +19,12 @@ type Brief struct {
 	Paths     []string
 	// Review keeps the removed review field of a stored Brief.
 	Review         string
-	ReviewRounds   int
 	BudgetTokens   int64
 	Base           string
 	BaseByRepo     map[string]string
 	Target         string
 	TargetByRepo   map[string]string
 	ReviewOf       string
-	Supersedes     string
 	Adopt          string
 	ReportKind     string
 	AutonomyReview string
@@ -37,11 +35,10 @@ type Brief struct {
 	RootContext string
 	Ticket      *IssueRef
 	// Issues preserves the legacy `issues:` field, including historical multi-issue Briefs.
-	Issues    []IssueRef
-	Refs      []IssueRef
-	After     []Dependency
-	Followups []Followup
-	Body      string
+	Issues []IssueRef
+	Refs   []IssueRef
+	After  []Dependency
+	Body   string
 }
 
 var taskIDPattern = regexp.MustCompile(`^t[1-9][0-9]*$`)
@@ -59,11 +56,6 @@ type IssueRef struct {
 type Dependency struct {
 	TaskID    string
 	Milestone string
-}
-
-type Followup struct {
-	TaskID  string
-	Finding int
 }
 
 func (ref IssueRef) String() string {
@@ -191,13 +183,19 @@ func parseBriefText(contents string, allowHistoricalMultiIssue, stored bool) (Br
 		if key == "autonomy" && allowHistoricalMultiIssue {
 			value = regexp.MustCompile(`\bland\s*:`).ReplaceAllString(value, "merge:")
 		}
+		if oneOf(key, "review_rounds", "supersedes", "followups") {
+			if !stored {
+				return Brief{}, &BriefError{Field: key, Reason: "was removed with the built-in Review Loop; nothing replaces it"}
+			}
+			continue
+		}
 		if oneOf(key, "workflow", "workflow_run", "stage") {
 			if !allowHistoricalMultiIssue {
 				return Brief{}, &BriefError{Field: key, Reason: "was removed; staged workflows are no longer supported"}
 			}
 			continue
 		}
-		if !oneOf(key, "type", "title", "done_when", "delivery", "execution", "paths", "review", "review_rounds", "budget_tokens", "base", "target", "review_of", "supersedes", "adopt", "report_kind", "autonomy", "repos", "inputs", "root_context", "ticket", "issues", "refs", "after", "followups") {
+		if !oneOf(key, "type", "title", "done_when", "delivery", "execution", "paths", "review", "budget_tokens", "base", "target", "review_of", "adopt", "report_kind", "autonomy", "repos", "inputs", "root_context", "ticket", "issues", "refs", "after") {
 			return Brief{}, &BriefError{Field: key, Reason: "unknown Brief field"}
 		}
 		if _, exists := values[key]; exists {
@@ -213,7 +211,6 @@ func parseBriefText(contents string, allowHistoricalMultiIssue, stored bool) (Br
 		Execution:   unquote(values["execution"]),
 		Review:      unquote(values["review"]),
 		ReviewOf:    unquote(values["review_of"]),
-		Supersedes:  unquote(values["supersedes"]),
 		Adopt:       unquote(values["adopt"]),
 		ReportKind:  unquote(values["report_kind"]),
 		RootContext: unquote(values["root_context"]),
@@ -233,32 +230,12 @@ func parseBriefText(contents string, allowHistoricalMultiIssue, stored bool) (Br
 		}
 		brief.After = dependencies
 	}
-	if raw, found := values["followups"]; found {
-		if brief.Type != "research" {
-			return Brief{}, &BriefError{Field: "followups", Reason: "is valid only for a Research Task"}
-		}
-		followups, err := parseFollowups(raw)
-		if err != nil {
-			return Brief{}, err
-		}
-		brief.Followups = followups
-	}
 	if raw, found := values["budget_tokens"]; found {
 		limit, err := strconv.ParseInt(unquote(raw), 10, 64)
 		if err != nil || limit < 1 {
 			return Brief{}, &BriefError{Field: "budget_tokens", Reason: "must be a positive integer"}
 		}
 		brief.BudgetTokens = limit
-	}
-	if raw, found := values["review_rounds"]; found {
-		rounds, err := strconv.Atoi(unquote(raw))
-		if err != nil {
-			return Brief{}, &BriefError{Field: "review_rounds", Reason: "must be an integer from 1 to 3"}
-		}
-		if rounds < 1 || rounds > 3 {
-			return Brief{}, &BriefError{Field: "review_rounds", Reason: "must be between 1 and 3"}
-		}
-		brief.ReviewRounds = rounds
 	}
 	if raw, found := values["paths"]; found {
 		paths, err := parsePaths(raw)
@@ -358,14 +335,6 @@ func parseBriefText(contents string, allowHistoricalMultiIssue, stored bool) (Br
 	}
 	if brief.Type != "change" && (brief.Target != "" || len(brief.TargetByRepo) > 0) {
 		return Brief{}, &BriefError{Field: "target", Reason: "is valid only for a Change Task"}
-	}
-	if brief.ReviewRounds > 0 && brief.Type != "change" {
-		return Brief{}, &BriefError{Field: "review_rounds", Reason: "is valid only for a Change Task"}
-	}
-	if brief.Supersedes != "" {
-		if brief.Type != "change" || !taskIDPattern.MatchString(brief.Supersedes) {
-			return Brief{}, &BriefError{Field: "supersedes", Reason: "must name a Change Task such as t12"}
-		}
 	}
 	if _, found := values["adopt"]; found && (brief.Type != "change" || !taskIDPattern.MatchString(brief.Adopt)) {
 		return Brief{}, &BriefError{Field: "adopt", Reason: "must name an existing Change Task such as t12"}
@@ -484,29 +453,6 @@ func parseDependencies(raw string) ([]Dependency, error) {
 		return nil, &BriefError{Field: "after", Reason: "must list at least one typed Task prerequisite"}
 	}
 	return dependencies, nil
-}
-
-func parseFollowups(raw string) ([]Followup, error) {
-	if !strings.HasPrefix(raw, "[") || !strings.HasSuffix(raw, "]") {
-		return nil, &BriefError{Field: "followups", Reason: "must be a list such as [t12/F-3, t14/F-1]"}
-	}
-	var followups []Followup
-	seen := map[Followup]bool{}
-	for _, item := range strings.Split(raw[1:len(raw)-1], ",") {
-		value := unquote(strings.TrimSpace(item))
-		task, finding, found := strings.Cut(value, "/F-")
-		seq, err := strconv.Atoi(finding)
-		if !found || !taskIDPattern.MatchString(task) || !issueNumber.MatchString(finding) || err != nil {
-			return nil, &BriefError{Field: "followups", Reason: fmt.Sprintf("%q must name one finding as t12/F-3", value)}
-		}
-		ref := Followup{TaskID: task, Finding: seq}
-		if seen[ref] {
-			return nil, &BriefError{Field: "followups", Reason: value + " is listed more than once"}
-		}
-		seen[ref] = true
-		followups = append(followups, ref)
-	}
-	return followups, nil
 }
 
 var repoName = regexp.MustCompile(`^[a-z0-9_-]+$`)

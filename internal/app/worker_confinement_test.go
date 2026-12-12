@@ -17,7 +17,6 @@ import (
 	"github.com/thanhbinh1905/posse/internal/heavy"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
-	"github.com/thanhbinh1905/posse/internal/taskplan"
 	"golang.org/x/sys/unix"
 )
 
@@ -575,9 +574,6 @@ func TestConfinedSignalArtifactChild(t *testing.T) {
 	if err := writeFile(filepath.Join(taskHome, "scratch", "evidence.txt"), []byte("attachment")); err != nil {
 		t.Fatalf("write Signal attachment: %v", err)
 	}
-	if err := writeReviewFindingsArtifact(store.Project{Name: "shop"}, store.Task{Seq: 1}, os.Getenv("POSSE_TEST_HOME"), []byte("{}")); err != nil {
-		t.Fatalf("write Review findings artifact: %v", err)
-	}
 }
 
 func TestWorkerConfinementAllowsSignalArtifactWrites(t *testing.T) {
@@ -792,24 +788,6 @@ func TestProtectedHarnessPathsMustStayOutsideWritableRules(t *testing.T) {
 	}
 }
 
-func TestBuiltinFullPipelineWorkersFallBackOrRefuseInStrictMode(t *testing.T) {
-	f := newConfinementFixture(t)
-	service := &Service{Herdr: herdr.New(), ConfineWorkers: true}
-	builtin := &taskplan.Plan{Review: "full-pipeline", ReviewProvider: "builtin"}
-	env, err := service.workerLaunchEnvironment(f.home, f.sandbox, f.scratch, f.taskHome, "codex", "", "auto", 1, builtin, nil)
-	if err != nil || env["PATH"] != "" || env["GOTELEMETRY"] != "off" {
-		t.Fatalf("auto built-in full-pipeline environment = %#v, %v; want the unconfined guard fallback", env, err)
-	}
-	if _, err := service.workerLaunchEnvironment(f.home, f.sandbox, f.scratch, f.taskHome, "codex", "", "strict", 1, builtin, nil); err == nil || !strings.Contains(err.Error(), "private candidates") {
-		t.Fatalf("strict built-in full-pipeline launch = %v; want a refusal", err)
-	}
-	greenhouse := &taskplan.Plan{Review: "full-pipeline", ReviewProvider: "greenhouse"}
-	env, err = service.workerLaunchEnvironment(f.home, f.sandbox, f.scratch, f.taskHome, "codex", "", "strict", 1, greenhouse, nil)
-	if err != nil || !strings.Contains(env["PATH"], "harness-home") {
-		t.Fatalf("Greenhouse full-pipeline environment = %#v, %v; want confinement", env, err)
-	}
-}
-
 func TestConfinedWorkerAcquiresEveryLockFile(t *testing.T) {
 	f := newConfinementFixture(t)
 	repository := filepath.Join(f.root, "repository")
@@ -888,7 +866,7 @@ func TestTestHerdrEnvironmentDoesNotSkipConfinement(t *testing.T) {
 	t.Setenv("POSSE_TEST_CONFINE", "")
 	service := &Service{Herdr: herdr.New(), ConfineWorkers: true}
 	for _, mode := range []string{"auto", "strict"} {
-		env, err := service.workerLaunchEnvironment(f.home, f.sandbox, f.scratch, f.taskHome, "codex", "", mode, 1, &taskplan.Plan{}, nil)
+		env, err := service.workerLaunchEnvironment(f.home, f.sandbox, f.scratch, f.taskHome, "codex", "", mode, 1, nil)
 		if err != nil {
 			t.Fatalf("%s launch environment: %v", mode, err)
 		}
@@ -983,7 +961,7 @@ func TestRelaunchMovesClaudeSessionBetweenConfinedAndUnconfinedLaunches(t *testi
 	launch := func(confined bool) map[string]string {
 		t.Helper()
 		service := &Service{Herdr: herdr.New(), ConfineWorkers: confined}
-		env, err := service.workerLaunchEnvironment(f.home, f.sandbox, f.scratch, f.taskHome, "claude", session, "auto", 1, &taskplan.Plan{}, nil)
+		env, err := service.workerLaunchEnvironment(f.home, f.sandbox, f.scratch, f.taskHome, "claude", session, "auto", 1, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

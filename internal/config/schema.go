@@ -34,7 +34,6 @@ type KeySpec struct {
 const repositoryForgeKey = "repositories.<repository>.forge"
 
 var keySpecs = []KeySpec{
-	{Key: "review_parallel", Type: TypeString, Allowed: []string{"greenhouse"}, Meaning: "Record Greenhouse Verdicts in parallel with the built-in review loop; unset disables parallel requests.", UserOnly: true},
 	{Key: "budget.daily_tokens", Type: TypeInteger, Default: int64(0), Meaning: "Per-Project token limit for the host-local calendar day; 0 disables it."},
 	{Key: "budget.task_tokens", Type: TypeInteger, Default: int64(0), Meaning: "Default total-token limit per Task; a Brief budget_tokens value overrides it. 0 disables it."},
 	{Key: "identity.lead.name", Type: TypeString, Default: "Lead", Meaning: "Display name and Lead voice toward the User."},
@@ -48,7 +47,7 @@ var keySpecs = []KeySpec{
 	{Key: "knowledge.budget_bytes", Type: TypeInteger, Default: 8192, Meaning: "Startup budget for always-loaded knowledge plus the same role's preferences; a knowledge write that grows an over-budget total is refused until entries are curated."},
 	{Key: "skills.lead", Type: TypeStringArray, Default: []string{}, Meaning: "Workflow skills the Lead loads on top of the platform skills: bundled skill names or absolute or ~/ paths to directories holding SKILL.md. A Project list replaces the User list."},
 	{Key: "skills.change", Type: TypeStringArray, Default: []string{}, Meaning: "Workflow skills Change Task Workers load on top of the platform skills, frozen at admission; entries as in skills.lead."},
-	{Key: "skills.review", Type: TypeStringArray, Default: []string{}, Meaning: "Workflow skills Review Round Workers load on top of the platform skills, frozen at admission; entries as in skills.lead."},
+	{Key: "skills.review", Type: TypeStringArray, Default: []string{}, Meaning: "Workflow skills Review Task Workers load on top of the platform skills, frozen at admission; entries as in skills.lead."},
 	{Key: "skills.research", Type: TypeStringArray, Default: []string{}, Meaning: "Workflow skills Research Workers load on top of the platform skills, frozen at admission; entries as in skills.lead."},
 	{Key: "lead.profiles.<kind>", Type: TypeString, Meaning: "Profile used by the Lead for this agent kind."},
 	{Key: "defaults.max_workers", Type: TypeInteger, Default: 4, Meaning: "Maximum concurrent Workers for a Project."},
@@ -66,20 +65,9 @@ var keySpecs = []KeySpec{
 	{Key: "defaults.pr_poll", Type: TypeDuration, Default: "2m", Meaning: "Minimum interval between pull request and Project checkout polls."},
 	{Key: "defaults.delete_branch_on_merge", Type: TypeBoolean, Default: true, Meaning: "Delete a merged Task branch locally and, for PR/MR delivery, on origin at the exact merged head; false keeps both. Frozen at admission."},
 	{Key: "repositories.<member>.delete_branch_on_merge", Type: TypeBoolean, Meaning: "Override defaults.delete_branch_on_merge for this workspace Member."},
-	{Key: "review_loop.enabled", Type: TypeBoolean, Default: true, Meaning: "Enable built-in Review Rounds for Change Tasks.", UserOnly: true},
-	{Key: "review_loop.max_rounds", Type: TypeInteger, Default: 3, Meaning: "Maximum Review Rounds per Change Task; may be lowered to 1 or 2.", UserOnly: true},
-	{Key: "review_loop.block_at", Type: TypeString, Allowed: []string{"P0", "P1", "P2"}, Default: "P1", Meaning: "Finding severity at or above which introduced findings block Merge.", UserOnly: true},
-	{Key: "review_loop.auto_start", Type: TypeBoolean, Default: true, Meaning: "Automatically admit the next Review Round when a completed Task enters the merge flow.", UserOnly: true},
-	{Key: "review_loop.docs", Type: TypeBoolean, Default: false, Meaning: "Include documentation gaps in the Review rubric.", UserOnly: true},
-	{Key: "review_loop.guidance", Type: TypeStringArray, Default: []string{}, Meaning: "Repository guidance paths supplied to Reviewers from the frozen target branch.", UserOnly: true},
-	{Key: "review_loop.profile", Type: TypeString, Default: "", Meaning: "Profile every Review Task launches with when `posse review start` names none; empty leaves the choice to the review Dispatch Rules. A Review Task always runs in its own session, so this Profile may match the author's.", UserOnly: true},
-	{Key: "review_loop.greenhouse_timeout", Type: TypeDuration, Default: "90m", Meaning: "Maximum time Posse waits for one Greenhouse review attempt before raising a Notice. Greenhouse may enforce a shorter executor timeout.", UserOnly: true},
 	{Key: "ci_loop.max_fix_rounds", Type: TypeInteger, Default: 3, Meaning: "Maximum automatic CI fix instructions per Change Task; 0 disables them.", UserOnly: true},
 	{Key: "ci_loop.rerun_cancelled", Type: TypeInteger, Default: 1, Meaning: "Same-head retries for provider-cancelled checks per check and Change Task.", UserOnly: true},
 	{Key: "ci_loop.flake_window", Type: TypeDuration, Default: "168h", Meaning: "Rerun a failed check once instead of queueing a CI fix round when every failing test is outside the packages the PR changes and failed on another PR within this window; 0 disables.", UserOnly: true},
-	{Key: "full_pipeline.run_workflows", Type: TypeBoolean, Default: false, Meaning: "Explicitly allow locally executing repository CI workflow shell steps in the private full-pipeline candidate; unsupported jobs remain visible and cannot be inferred from repository files.", UserOnly: true},
-	{Key: "pipeline.candidate_files", Type: TypeStringArray, Default: []string{}, Meaning: "Repository-relative gitignored paths copied from the Task Sandbox into each private candidate checkout before validation."},
-	{Key: "repositories.<repo>.candidate_files", Type: TypeStringArray, Meaning: "Repository-relative gitignored paths copied from this workspace Member's Task Sandbox into its private candidate checkout before validation."},
 	{Key: "repositories.<repo>.delivery", Type: TypeString, Allowed: []string{"greenhouse", "pr", "local"}, Meaning: "How this member repository of a workspace Project is Delivered; defaults to local without an origin, else defaults.delivery. A workspace Member delivers greenhouse as pr."},
 	{Key: "repositories.<repo>.target_branch", Type: TypeString, Default: "", Meaning: "Default PR/MR target branch for this workspace Member; overrides defaults.target_branch and the Member's default branch."},
 	{Key: "pool.clean", Type: TypeString, Allowed: []string{"warm", "pristine"}, Default: "warm", Meaning: "Whether released Sandboxes keep ignored files."},
@@ -307,11 +295,6 @@ func ValidateSetting(key string, value any, projectFile bool) error {
 	if key == "defaults.max_workers" || key == "defaults.recovery_attempts" {
 		if number, ok := integerValue(value); ok && number < 1 {
 			return fmt.Errorf("%s must be positive", key)
-		}
-	}
-	if key == "review_loop.max_rounds" {
-		if number, ok := integerValue(value); ok && (number < 1 || number > 3) {
-			return fmt.Errorf("%s must be between 1 and 3", key)
 		}
 	}
 	if key == "ci_loop.max_fix_rounds" || key == "ci_loop.rerun_cancelled" {

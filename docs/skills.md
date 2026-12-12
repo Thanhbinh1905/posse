@@ -12,7 +12,7 @@ Install Posse first (see the README), then adopt as much of the set as you want.
 ```sh
 posse skills add          # pick on a terminal
 posse skills add --all    # every recommended skill
-posse skills add posse-deslop posse-review
+posse skills add posse-deslop posse-unslop
 posse skills add --all --project shop   # one Project instead of the global config
 posse skills                            # configured and missing skills per role
 ```
@@ -44,7 +44,7 @@ lead     = ["posse-whats-next", "posse-catch-up", "posse-enlighten-me", "posse-r
             "posse-diagnose", "posse-technical-writing", "posse-unslop"]
 change   = ["posse-deslop", "posse-no-comments", "posse-technical-writing",
             "posse-unslop", "~/my-skills/go-style"]
-review   = ["posse-review", "posse-unslop"]
+review   = ["posse-technical-writing", "posse-unslop"]
 research = ["posse-research", "posse-technical-writing", "posse-unslop"]
 ```
 
@@ -53,13 +53,13 @@ Each entry is a bundled skill name or an absolute or `~/` path to a directory ho
 | Key | Loaded into | Purpose |
 |---|---|---|
 | `lead` | the Lead session | talk with the User, clarify, plan, split, supervise |
-| `change` | Workers of Change Tasks, including CI and review fix turns | edit code, test, open a PR |
-| `review` | Review Round Workers | review one PR per round |
+| `change` | Workers of Change Tasks, including CI fix turns | edit code, test, open a PR |
+| `review` | Review Task Workers | review one Change, write a Report |
 | `research` | read-only Research Workers | read sources, write a Report |
 
 A Worker's protocol lists its role skills and the step each one belongs to: `posse-deslop` and `posse-no-comments` before the `done` Signal, and `posse-technical-writing` and `posse-unslop` on PR text, commit messages and Reports before `posse publish` and `done`. `posse publish` and `posse signal done` print a `skill_checklist` of the role skills for that step. Claude Workers launched with the Posse `PostToolUse` hook record each Skill call automatically. Pi Workers run `posse _skill-use <skill-name>` after invoking or reading a role skill. For both kinds, the checklist marks each skill `yes` or `no`, and `posse show <task>` lists `role_skills` with their use counts. Codex Workers and Claude Tasks launched before the hook existed show `not recorded`; their `posse show` output explains that uses are not recorded.
 
-A role skill listed in `[skills]` is required. While one has 0 recorded uses, `posse signal done`, `posse validate docs` and `posse validate lint` fail with `role_skills_unused` naming it, and the `merge_ready` Notice names it. There is no setting to relax this. Tasks launched without skill-use recording are not refused, because their uses are unknown.
+A role skill listed in `[skills]` is required. While one has 0 recorded uses, `posse signal done` fails with `role_skills_unused` naming it, and the `merge_ready` Notice names it. There is no setting to relax this. Tasks launched without skill-use recording are not refused, because their uses are unknown.
 
 ## Skills
 
@@ -82,6 +82,5 @@ Say the plain words in the Lead pane and the matching skill starts.
 | `posse-diagnose` | lead | "this is broken" |
 | `posse-deslop` | change | Workers clean their own diff before publishing |
 | `posse-no-comments` | change | Workers drop needless comments before publishing |
-| `posse-review` | review | Review Round Workers review one PR |
-| `posse-technical-writing` | lead, change, research | prose in any language |
+| `posse-technical-writing` | lead, change, review, research | prose in any language |
 | `posse-unslop` | lead, change, review, research | removes AI tells from prose |

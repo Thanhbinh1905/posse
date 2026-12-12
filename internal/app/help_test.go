@@ -62,13 +62,8 @@ func TestHelpHidesInternalContextAndUsesCanonicalCommandSummaries(t *testing.T) 
 		t.Fatalf("publish help omitted repeatable metadata flags: code=%d output=%s", code, output.String())
 	}
 	output.Reset()
-	if code := cli.Run([]string{"signal", "--help"}); code != 0 || !strings.Contains(output.String(), "--note-file <path|->") || !strings.Contains(output.String(), "[--findings <file>] [--resolutions <file>] [--report <file>] [--attach <file-or-directory>]...") {
+	if code := cli.Run([]string{"signal", "--help"}); code != 0 || !strings.Contains(output.String(), "--note-file <path|->") || !strings.Contains(output.String(), "[--findings <file>] [--report <file>] [--attach <file-or-directory>]...") {
 		t.Fatalf("signal help omitted Signal file flags: code=%d output=%s", code, output.String())
-	}
-
-	output.Reset()
-	if code := cli.Run([]string{"validate", "test", "--help"}); code != 0 || !strings.Contains(output.String(), "Each --verify value must contain a command and result separated by ->") {
-		t.Fatalf("validate help omitted the --verify separator rule: code=%d output=%s", code, output.String())
 	}
 
 	var checkSummary func(*axi.Command)

@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -53,69 +52,4 @@ func signalReviewPolicyTaskAllowFailure(t *testing.T, f *prLifecycleFixture, tas
 		t.Fatal(err)
 	}
 	return code, string(output)
-}
-
-func TestSelectedReviewPolicyNoneKeepsMergeAuthorityWithoutCommandGates(t *testing.T) {
-	f := reviewIdentityFixture(t)
-	stopBackgroundWatch(t, f)
-	// No explicit review setting: the built-in policy is none.
-	runPosse(t, f.binary, f.repo, f.env, "config", "set", "review_loop.enabled", "true")
-	runPosse(t, f.binary, f.repo, f.env, "config", "set", "review_loop.max_rounds", "1")
-	runPosse(t, f.binary, f.repo, f.env, "config", "set", "review_loop.auto_start", "true")
-	if code, out := startReviewIdentityTask(t, f, "No independent review", "author", ""); code != 0 {
-		t.Fatalf("start: %d %s", code, out)
-	}
-	change := f.mustTask(t, "t1")
-	gitTest(t, f.env, change.WorktreePath, "commit", "--allow-empty", "-m", "candidate")
-	signalReviewPolicyTask(t, f, change)
-	db, err := store.Open(f.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.ExecContext(context.Background(), `UPDATE tasks SET pr_url=? WHERE id=?`, "https://github.com/acme/shop/pull/17", change.ID); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if code, out := runReviewIdentityCLI(t, f, "show", "t1", "--json"); code != 0 || !strings.Contains(out, `"review":"none"`) {
-		t.Fatalf("show did not reflect the admitted review:none policy: %d %s", code, out)
-	}
-	before := gitTest(t, f.env, f.repo, "rev-parse", "main")
-	code, out := runReviewIdentityCLI(t, f, "merge", "t1", "--execute")
-	if code != 1 || !strings.Contains(out, "merge_approval_required") {
-		t.Fatalf("authority bypassed: %d %s", code, out)
-	}
-	code, out = runReviewIdentityCLI(t, f, "merge", "t1")
-	if code != 0 {
-		t.Fatalf("local merge readiness: %d %s", code, out)
-	}
-	if got := gitTest(t, f.env, f.repo, "rev-parse", "main"); got != before {
-		t.Fatal("refusal changed target")
-	}
-	if code, out = runReviewIdentityCLIWithResourceConflictRetry(t, f, "merge", "t1", "--execute", "--user-approved", "Merge this checked Task"); code != 0 {
-		t.Fatalf("none refused: %d %s", code, out)
-	}
-	db, err = store.Open(f.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	rounds, err := db.ReviewRoundsFor(context.Background(), change.ID)
-	if err != nil || len(rounds) != 0 {
-		t.Fatalf("review policy none unexpectedly admitted auto-start Review Rounds: %#v, %v", rounds, err)
-	}
-}
-
-func runReviewIdentityCLIWithResourceConflictRetry(t *testing.T, f *prLifecycleFixture, args ...string) (int, string) {
-	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		code, output := runReviewIdentityCLI(t, f, args...)
-		if code == 0 || !strings.Contains(output, `"resource_conflict"`) || !time.Now().Before(deadline) {
-			return code, output
-		}
-		// Project sync owns the same root-path lease; retry its safe transient conflict.
-		time.Sleep(100 * time.Millisecond)
-	}
 }

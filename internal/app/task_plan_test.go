@@ -78,12 +78,6 @@ func TestWorkerStatusReadsOnlyOwnAdmittedStateWithoutMaintenance(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err := db.ExecContext(context.Background(), `INSERT INTO review_patterns(id,ship_task_id,seq,key,title,rule,root_cause,fix_guidance,created_round) VALUES(1,?,1,'dropped-error','Dropped write errors','Check writes','Errors are ignored','Check every write',1)`, task.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.ExecContext(context.Background(), `INSERT INTO review_findings(ship_task_id,seq,pattern_id,fingerprint,round,repository,path,symbol,excerpt,line_at_report,head_sha,severity,origin,in_scope,state) VALUES(?,1,1,?,1,'shop','internal/x.go','save','db.Exec(ctx, q)',1,?,'P1','introduced',1,'open')`, task.ID, strings.Repeat("a", 64), strings.Repeat("b", 40)); err != nil {
-		t.Fatal(err)
-	}
 	siblingID, err := db.CreateTask(context.Background(), f.project.ID, store.Task{Seq: 2, Type: "research", Title: "private sibling", Profile: "private-profile"})
 	if err != nil {
 		t.Fatal(err)
@@ -113,19 +107,15 @@ func TestWorkerStatusReadsOnlyOwnAdmittedStateWithoutMaintenance(t *testing.T) {
 		t.Fatalf("status triggered preparation: code=%d %s", code, output)
 	}
 	var view struct {
-		Task      string           `json:"task"`
-		Admission string           `json:"admission"`
-		Plan      taskplan.Plan    `json:"plan"`
-		Findings  []map[string]any `json:"open_findings"`
+		Task      string        `json:"task"`
+		Admission string        `json:"admission"`
+		Plan      taskplan.Plan `json:"plan"`
 	}
 	if err := json.Unmarshal(decodeCLIJSON(t, output.String()), &view); err != nil {
 		t.Fatal(err)
 	}
 	if view.Task != "t1" || view.Admission != "admitted" || view.Plan.Version != taskplan.Version || strings.Contains(output.String(), "private sibling") || strings.Contains(output.String(), "private-profile") {
 		t.Fatalf("status exposed wrong Task: %s", output)
-	}
-	if len(view.Findings) != 1 || view.Findings[0]["id"] != "F-1" || view.Findings[0]["state"] != "open" {
-		t.Fatalf("status omitted this Task's open findings: %s", output)
 	}
 	output.Reset()
 	if code := cli.Run([]string{"status", "t2"}); code != 2 {
@@ -359,14 +349,6 @@ kind = "claude"
 [dispatch.default]
 use = "claude"
 
-[review_loop]
-enabled = true
-max_rounds = 3
-block_at = "P1"
-auto_start = false
-docs = true
-guidance = ["docs/review.md"]
-
 [ci_loop]
 max_fix_rounds = 1
 rerun_cancelled = 2
@@ -374,7 +356,7 @@ rerun_cancelled = 2
 	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte(global), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	brief := "---\ntype: change\ntitle: Launch probe\ndone_when: the Worker acts\nreview_rounds: 2\n---\nCreate a committed file.\n"
+	brief := "---\ntype: change\ntitle: Launch probe\ndone_when: the Worker acts\n---\nCreate a committed file.\n"
 	if err := os.WriteFile(f.brief, []byte(brief), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -387,17 +369,11 @@ rerun_cancelled = 2
 		t.Fatalf("admitted validation loops = %#v, %v", plan, err)
 	}
 	frozen := plan.ValidationLoops
-	if frozen.Review.MaxRounds != 3 || frozen.BriefReviewRounds != 2 || frozen.MaxReviewRounds() != 2 || frozen.Review.AutoStart || !frozen.Review.Docs || !reflect.DeepEqual(frozen.Review.Guidance, []string{"docs/review.md"}) || frozen.CI.MaxFixRounds != 1 || frozen.CI.RerunCancelled != 2 {
+	if frozen.CI.MaxFixRounds != 1 || frozen.CI.RerunCancelled != 2 {
 		t.Fatalf("admitted validation settings = %#v", frozen)
 	}
 
-	changed := strings.ReplaceAll(global, "enabled = true", "enabled = false")
-	changed = strings.ReplaceAll(changed, "max_rounds = 3", "max_rounds = 1")
-	changed = strings.ReplaceAll(changed, "block_at = \"P1\"", "block_at = \"P2\"")
-	changed = strings.ReplaceAll(changed, "auto_start = false", "auto_start = true")
-	changed = strings.ReplaceAll(changed, "docs = true", "docs = false")
-	changed = strings.ReplaceAll(changed, "docs/review.md", "changed.md")
-	changed = strings.ReplaceAll(changed, "max_fix_rounds = 2", "max_fix_rounds = 0")
+	changed := strings.ReplaceAll(global, "max_fix_rounds = 2", "max_fix_rounds = 0")
 	changed = strings.ReplaceAll(changed, "max_fix_rounds = 1", "max_fix_rounds = 0")
 	changed = strings.ReplaceAll(changed, "rerun_cancelled = 2", "rerun_cancelled = 0")
 	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte(changed), 0o600); err != nil {
@@ -407,49 +383,6 @@ rerun_cancelled = 2
 	updated, err := task.AdmittedPlan()
 	if err != nil || updated == nil || !reflect.DeepEqual(updated.ValidationLoops, frozen) {
 		t.Fatalf("admitted plan followed later config edits: %#v, %v", updated, err)
-	}
-}
-
-func TestStartRejectsValidationConfigAboveThreeRounds(t *testing.T) {
-	f := newStartFixture(t)
-	global := "[review_loop]\nmax_rounds = 4\n"
-	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte(global), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if code, output := f.start(t); code != 1 || !strings.Contains(output, "config_invalid") || !strings.Contains(output, "review_loop.max_rounds") {
-		t.Fatalf("invalid review cap exit=%d output=%s", code, output)
-	}
-	if f.fake.CallCount("tab.create") != 0 || f.fake.CallCount("agent.start") != 0 {
-		t.Fatalf("invalid loop config allocated Worker resources: %#v", f.fake.Calls)
-	}
-}
-
-func TestStartRejectsBriefReviewRoundsAboveConfiguredCap(t *testing.T) {
-	f := newStartFixture(t)
-	global := `[defaults]
-delivery = "local"
-
-[profiles.claude]
-kind = "claude"
-
-[dispatch.default]
-use = "claude"
-
-[review_loop]
-max_rounds = 2
-`
-	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte(global), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	brief := "---\ntype: change\ntitle: Launch probe\ndone_when: the Worker acts\nreview_rounds: 3\n---\nCreate a committed file.\n"
-	if err := os.WriteFile(f.brief, []byte(brief), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if code, output := f.start(t); code != 1 || !strings.Contains(output, "brief_invalid") || !strings.Contains(output, "cannot exceed") {
-		t.Fatalf("raised Brief cap exit=%d output=%s", code, output)
-	}
-	if f.fake.CallCount("tab.create") != 0 || f.fake.CallCount("agent.start") != 0 {
-		t.Fatalf("invalid Brief allocated Worker resources: %#v", f.fake.Calls)
 	}
 }
 

@@ -114,15 +114,8 @@ func (db *DB) ReviseTaskPlans(ctx context.Context, revisions []TaskPlanRevision)
 		if dependenciesChanged && revision.Task.State != StateQueued {
 			return fmt.Errorf("Task prerequisites can only be revised while queued")
 		}
-		count := len(previous.ScopeAmendments)
-		if len(plan.ScopeAmendments) < count || !slices.Equal(plan.ScopeAmendments[:count], previous.ScopeAmendments) {
+		if !slices.Equal(plan.ScopeAmendments, previous.ScopeAmendments) {
 			return fmt.Errorf("execution plan revision cannot alter the approved scope history")
-		}
-		if len(plan.ScopeAmendments) > count {
-			amendment := plan.ScopeAmendments[count]
-			if len(plan.ScopeAmendments) != count+1 || amendment.Revision != plan.Revision || revision.Task.State != StateWorking || amendment.PRURL != revision.Task.PRURL || revision.Repo != nil || !slices.Equal(plan.ChangedFields(*previous), []string{"scope_amendments"}) {
-				return fmt.Errorf("scope amendment must extend only the working Task's approved scope")
-			}
 		}
 		plan.AdmittedSHA256 = ""
 		data, err := plan.Encode()
@@ -147,13 +140,8 @@ func (db *DB) ReviseTaskPlans(ctx context.Context, revisions []TaskPlanRevision)
 				return err
 			}
 		}
-		amendedRepository := ""
-		if len(plan.ScopeAmendments) > len(revision.Previous.ScopeAmendments) {
-			amendedRepository = plan.ScopeAmendments[len(plan.ScopeAmendments)-1].Repository
-		}
-		result, err := tx.ExecContext(ctx, `UPDATE tasks SET plan_json=?, profile=?, dispatch_rule=?, workflow_run_id=?, plan_revision=?, gated_sha=CASE WHEN state='merging' THEN gated_sha ELSE '' END, updated_at=? WHERE id=? AND plan_json=? AND launches=? AND state=? AND (?='' OR (pr_url=? AND EXISTS(SELECT 1 FROM projects WHERE id=tasks.project_id AND name=?)))`,
-			data, plan.Launch.ProfileName, plan.Launch.DispatchRule, storedWorkflowRunID(data), storedPlanRevision(data), time.Now().UnixMilli(), task.ID, task.PlanJSON, task.Launches, task.State,
-			amendedRepository, task.PRURL, amendedRepository)
+		result, err := tx.ExecContext(ctx, `UPDATE tasks SET plan_json=?, profile=?, dispatch_rule=?, workflow_run_id=?, plan_revision=?, gated_sha=CASE WHEN state='merging' THEN gated_sha ELSE '' END, updated_at=? WHERE id=? AND plan_json=? AND launches=? AND state=?`,
+			data, plan.Launch.ProfileName, plan.Launch.DispatchRule, storedWorkflowRunID(data), storedPlanRevision(data), time.Now().UnixMilli(), task.ID, task.PlanJSON, task.Launches, task.State)
 		if err != nil {
 			return err
 		}
@@ -184,16 +172,7 @@ func (db *DB) ReviseTaskPlans(ctx context.Context, revisions []TaskPlanRevision)
 		}
 		invalidateReview := reviewRelevant && task.State != StateMerging
 		if invalidateReview {
-			if _, err := tx.ExecContext(ctx, `UPDATE validation_candidates SET state='stale',observed_author_sha=submitted_sha,updated_at=? WHERE task_id=? AND state IN ('preparing','active')`, time.Now().UnixMilli(), task.ID); err != nil {
-				return err
-			}
-			if _, err := tx.ExecContext(ctx, `UPDATE validation_stage_results SET invalidated_from_status=status,status='invalidated',invalidated_by_sha=(SELECT candidate_sha FROM validation_candidates WHERE id=validation_stage_results.candidate_id) WHERE task_id=? AND status IN ('passed','failed')`, task.ID); err != nil {
-				return err
-			}
 			if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO branch_author_invalidated_verdicts(task_id,change_task_id,invalidated_at) SELECT v.task_id,t.reviews_task_id,? FROM review_verdicts v JOIN tasks t ON t.id=v.task_id WHERE t.reviews_task_id=?`, time.Now().UnixMilli(), task.ID); err != nil {
-				return err
-			}
-			if _, err := tx.ExecContext(ctx, `UPDATE review_rounds SET status='void',verdict=NULL WHERE ship_task_id=? AND status IN ('admitted','verdict')`, task.ID); err != nil {
 				return err
 			}
 		}

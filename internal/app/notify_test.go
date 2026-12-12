@@ -58,19 +58,20 @@ func TestNotifyCommandReceivesOnlyUserActionableNoticePayload(t *testing.T) {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if _, err := os.Stat(payloadPath); err == nil {
+	var data []byte
+	var payload []map[string]any
+	for {
+		data, err = os.ReadFile(payloadPath)
+		if err == nil {
+			err = json.Unmarshal(data, &payload)
+		}
+		if err == nil {
 			break
 		}
+		if time.Now().After(deadline) {
+			t.Fatalf("notify command did not receive a valid JSON payload %q: %v", data, err)
+		}
 		time.Sleep(10 * time.Millisecond)
-	}
-	data, err := os.ReadFile(payloadPath)
-	if err != nil {
-		t.Fatal("notify command did not receive a payload")
-	}
-	var payload []map[string]any
-	if err := json.Unmarshal(data, &payload); err != nil {
-		t.Fatalf("invalid JSON payload %q: %v", data, err)
 	}
 	if len(payload) != 1 || payload[0]["kind"] != "task_failed" {
 		t.Fatalf("notify payload = %s", data)

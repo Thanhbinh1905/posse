@@ -31,59 +31,6 @@ type TaskLaunchUsage struct {
 	Profile     string   `json:"profile"`
 }
 
-type TaskReviewUsage struct {
-	RequestID  int64
-	TaskID     int64
-	Repository string
-	Head       string
-	Grant      string
-	Input      int64
-	Output     int64
-	CacheRead  int64
-	CacheWrite int64
-	CostUSD    *float64
-	UsageJSON  string
-}
-
-func (db *DB) TaskReviewUsages(ctx context.Context, taskID int64) ([]TaskReviewUsage, error) {
-	rows, err := db.QueryContext(ctx, `SELECT request_id,task_id,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,cost_usd,usage_json FROM task_review_usage WHERE task_id=? ORDER BY request_id`, taskID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var result []TaskReviewUsage
-	for rows.Next() {
-		var row TaskReviewUsage
-		var cost sql.NullFloat64
-		if err := rows.Scan(&row.RequestID, &row.TaskID, &row.Input, &row.Output, &row.CacheRead, &row.CacheWrite, &cost, &row.UsageJSON); err != nil {
-			return nil, err
-		}
-		if cost.Valid {
-			row.CostUSD = &cost.Float64
-		}
-		result = append(result, row)
-	}
-	return result, rows.Err()
-}
-
-func (db *DB) RecordTaskReviewUsage(ctx context.Context, usage TaskReviewUsage) error {
-	if usage.TaskID < 1 || usage.Repository == "" || usage.Head == "" || usage.UsageJSON == "" || usage.Input < 0 || usage.Output < 0 || usage.CacheRead < 0 || usage.CacheWrite < 0 || usage.CostUSD != nil && (*usage.CostUSD < 0 || math.IsNaN(*usage.CostUSD) || math.IsInf(*usage.CostUSD, 0)) {
-		return fmt.Errorf("invalid Task review usage")
-	}
-	result, err := db.ExecContext(ctx, `INSERT INTO task_review_usage(request_id,task_id,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,cost_usd,usage_json) SELECT id,task_id,?,?,?,?,?,? FROM greenhouse_review_requests WHERE task_id=? AND repo=? AND requested_head=? AND COALESCE(grant_id,'')=? ORDER BY id DESC LIMIT 1 ON CONFLICT(request_id) DO UPDATE SET input_tokens=excluded.input_tokens,output_tokens=excluded.output_tokens,cache_read_tokens=excluded.cache_read_tokens,cache_write_tokens=excluded.cache_write_tokens,cost_usd=excluded.cost_usd,usage_json=excluded.usage_json`, usage.Input, usage.Output, usage.CacheRead, usage.CacheWrite, usage.CostUSD, usage.UsageJSON, usage.TaskID, usage.Repository, usage.Head, usage.Grant)
-	if err != nil {
-		return err
-	}
-	changed, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if changed == 0 {
-		return fmt.Errorf("greenhouse review request not found for usage")
-	}
-	return db.PersistTask(ctx, usage.TaskID)
-}
-
 type TaskUsageTotal struct {
 	Input      int64    `json:"input_tokens"`
 	Output     int64    `json:"output_tokens"`
@@ -131,27 +78,6 @@ func (db *DB) TaskLaunchUsages(ctx context.Context, taskID int64) ([]TaskLaunchU
 	return result, rows.Err()
 }
 
-type ReviewUsageTotal struct {
-	CostUSD *float64
-	Known   bool
-	Unknown int
-}
-
-func (db *DB) ProjectReviewUsageTotal(ctx context.Context, projectID, since int64) (ReviewUsageTotal, error) {
-	var total ReviewUsageTotal
-	var cost sql.NullFloat64
-	var requests, known int
-	err := db.QueryRowContext(ctx, `SELECT COUNT(r.id),COUNT(u.request_id),SUM(u.cost_usd),COALESCE(SUM(CASE WHEN r.id IS NOT NULL AND (u.request_id IS NULL OR u.cost_usd IS NULL) THEN 1 ELSE 0 END),0) FROM greenhouse_review_requests r JOIN tasks t ON t.id=r.task_id LEFT JOIN task_review_usage u ON u.request_id=r.id WHERE t.project_id=? AND r.requested_at>=?`, projectID, since).Scan(&requests, &known, &cost, &total.Unknown)
-	if err != nil {
-		return ReviewUsageTotal{}, err
-	}
-	total.Known = requests > 0 && known == requests && total.Unknown == 0 && cost.Valid
-	if total.Known {
-		total.CostUSD = &cost.Float64
-	}
-	return total, nil
-}
-
 func (db *DB) TaskUsageTotal(ctx context.Context, taskID int64) (TaskUsageTotal, error) {
 	var total TaskUsageTotal
 	var cost sql.NullFloat64
@@ -160,24 +86,7 @@ func (db *DB) TaskUsageTotal(ctx context.Context, taskID int64) (TaskUsageTotal,
 	if err != nil {
 		return TaskUsageTotal{}, err
 	}
-	var reviewInput, reviewOutput, reviewRead, reviewWrite, reviewRecords, reviewUnknown int64
-	var reviewCost sql.NullFloat64
-	if err := db.QueryRowContext(ctx, `SELECT COALESCE(SUM(u.input_tokens),0),COALESCE(SUM(u.output_tokens),0),COALESCE(SUM(u.cache_read_tokens),0),COALESCE(SUM(u.cache_write_tokens),0),COUNT(u.request_id),COALESCE(SUM(CASE WHEN r.id IS NOT NULL AND (u.request_id IS NULL OR u.cost_usd IS NULL) THEN 1 ELSE 0 END),0),SUM(u.cost_usd) FROM greenhouse_review_requests r LEFT JOIN task_review_usage u ON u.request_id=r.id WHERE r.task_id=?`, taskID).Scan(&reviewInput, &reviewOutput, &reviewRead, &reviewWrite, &reviewRecords, &reviewUnknown, &reviewCost); err != nil {
-		return TaskUsageTotal{}, err
-	}
-	total.Input += reviewInput
-	total.Output += reviewOutput
-	total.CacheRead += reviewRead
-	total.CacheWrite += reviewWrite
-	total.Known = records > 0 || reviewRecords > 0
-	if cost.Valid && reviewCost.Valid {
-		value := cost.Float64 + reviewCost.Float64
-		cost.Float64 = value
-		cost.Valid = true
-	} else if reviewCost.Valid {
-		cost = reviewCost
-	}
-	unknown += int(reviewUnknown)
+	total.Known = records > 0
 	if unknown == 0 && cost.Valid {
 		total.CostUSD = &cost.Float64
 		total.KnownCost = true
