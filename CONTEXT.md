@@ -23,7 +23,7 @@ A bounded read-only native child of a Lead's or Worker's harness that Posse regi
 _Avoid_: Subagent swarm, helper Worker
 
 **Task**:
-One unit of delegated work with an explicit contract, carried out by one Worker.
+One unit of delegated work with an explicit contract, carried out by one Worker. Its type is `change`, `research`, or `review`.
 _Avoid_: Job, ticket, run
 
 **Task ID**:
@@ -39,7 +39,7 @@ The Git branch that holds a Task's code; it is independent of the Task Name.
 _Avoid_: Task Name, slug
 
 **Change Task**:
-A Task whose outcome is a change to the Project, integrated through a Merge Mode. Formerly: Ship Task.
+A Task whose outcome is a change to the Project, integrated through its Delivery Mode. Formerly: Ship Task.
 _Avoid_: Fix task, build task
 
 **Closing Issue**:
@@ -51,40 +51,16 @@ A Task whose outcome is a Report and never a change to the Project. Formerly: Sc
 _Avoid_: Investigation
 
 **Review Task**:
-A Research Task that examines a Change Task's change adversarially before it Merges.
+A Task that examines a completed Change or a publication-bound Report and leaves a Report with a Review Verdict. The Lead starts it explicitly.
 _Avoid_: Code review, audit
 
 **Review Verdict**:
-The typed outcome (`pass`, `changes_requested` or `inconclusive`) of a Review Task, bound by Posse to the exact Change revision it examined. Only a current `pass` is a passing Review Verdict; selected review evidence may also include an explicit carry or User acceptance.
+The typed outcome (`pass`, `changes_requested`, or `inconclusive`) of a Review Task, bound to the exact Change revision or Report digest examined. A Change's latest decisive verdict blocks Merge if it requests changes, until a later pass.
 _Avoid_: Approval, review result
 
-**Review Mode**:
-The User's choice of review evidence, frozen into each Change Task's plan: `none` (the default), `quick` (exact-head independent review before Merge) or `full-pipeline` (a Private Candidate passes review, test, docs and lint before every publication). All three are ready.
-_Avoid_: Review level, review gate
-
-**Private Candidate**:
-The unpublished checkout of one exact submitted Change head that `full-pipeline` validates before promotion pushes it or fast-forwards its Task branch; any later commit needs a fresh candidate, and abandoning a pending candidate returns the lane to its last promoted head.
-_Avoid_: Draft PR, staging branch
-
-**Review Loop**:
-The optional built-in protocol that turns successive Review Tasks of one Change Task into at most three Review Rounds over a Finding Ledger; part of the built-in validation that replaced no-mistakes.
-_Avoid_: Review pipeline, review cycle
-
-**Review Round**:
-One Review Task in a Review Loop that records a verdict for one exact Change head; round 1 reviews the full candidate and later rounds only the author changes since the last reviewed head.
-_Avoid_: Pass, iteration, rereview
-
 **Fix Round**:
-One instruction Posse or the Lead queues to a Change Worker to fix failed CI checks or selected Finding Patterns for one head (one head per changed Member in a workspace), within a per-Project budget.
+One instruction Posse queues to a Change Worker to fix failed CI checks for one head, within a per-Project budget.
 _Avoid_: Retry, fix attempt
-
-**Finding Pattern**:
-A group of findings that share one root cause or violated rule, fixed together in one fix round.
-_Avoid_: Category, file group
-
-**Finding Ledger**:
-The durable record of every finding a Change Task's Review Rounds raised, keyed by stable fingerprints, so no finding is reported twice.
-_Avoid_: Findings list, issue log
 
 **Report**:
 The standalone written findings a Research Task leaves behind, preserved with its attachments as an immutable, digested Report Bundle after Teardown.
@@ -107,7 +83,7 @@ A Worker's own declaration of where its Task stands, such as done, needs-decisio
 _Avoid_: Status, report, event
 
 **Decision**:
-A question answered once and recorded with its authority; normally the User answers, while YOLO delegates Review-cap outcomes to the Lead.
+A question the User answers once, with the answer and its authority recorded.
 _Avoid_: Approval (for the question itself), prompt, needs-decision (that is a Signal to the Lead)
 
 **Brief**:
@@ -127,7 +103,7 @@ A per-Task git worktree with per-Task process containment; for a Workspace, it c
 _Avoid_: Worktree (when the reusable unit is meant), lease
 
 **Merge**:
-To integrate a Change Task's change into the Project through the Project's merge mode, either a pull request or a local merge. A pull request has Merged once the forge reports it merged, whatever its Worker is doing at the time.
+To integrate a Change Task's change into the Project through its Delivery Mode, either a pull request or a local merge. A pull request has Merged once the forge reports it merged, whatever its Worker is doing at the time.
 Formerly: Land.
 _Avoid_: Deliver
 
@@ -147,13 +123,12 @@ _Avoid_: Owner, maintainer
 Work a Worker made on a merged Task beyond what merged, such as later commits or uncommitted changes; the User decides whether it becomes a new Task or is discarded. Formerly: Leftover.
 _Avoid_: Follow-up (that is a message to a Worker), residue, diff
 
-**Merge Mode**:
-How a Project's Change Tasks Merge: `local` (merge on this machine) or `pr` (a pull request). The removed `no-mistakes` mode fails config with `config_migration_required` naming `pr`; Tasks admitted under it stay readable as history.
-Formerly: Landing Mode.
-_Avoid_: Delivery mode
+**Delivery Mode**:
+How a Change Task reaches Merge: `greenhouse` runs the Greenhouse pipeline through the Worker, `pr` uses forge CI, and `local` fast-forwards on this machine without automated verification.
+_Avoid_: Merge mode, review mode
 
 **Autonomy**:
-A standing grant the User gives a Project that lets the Lead decide review findings, Merge, or both without asking; `yolo` grants both and delegates Review-cap recovery.
+A standing grant the User gives a Project that lets the Lead decide review findings, Merge, or both without asking; `yolo` grants both.
 _Avoid_: Permission, auto mode
 
 **Watch**:
@@ -185,7 +160,7 @@ A Project whose root is a folder without Git; its Lead explores and plans with t
 _Avoid_: Plain folder project, non-Git project
 
 **Member**:
-One repository of a Workspace, with its own default branch, remote and Merge Mode.
+One repository of a Workspace, with its own default branch, remote, and Delivery Mode.
 _Avoid_: Subproject, submodule, child repo
 
 **Profile**:

@@ -564,7 +564,6 @@ main {
         const tone = task.ci === "success" ? "ok" : task.ci === "failure" ? "bad" : "";
         badges.push(h("span", { class: "badge " + tone }, "CI " + task.ci));
       }
-      if (task.review_round) badges.push(h("span", { class: "badge" }, "R" + task.review_round));
       if (task.merge_queue) badges.push(h("span", { class: "badge" }, task.merge_queue));
     }
     if (card.stale) badges.push(h("span", { class: "badge warn", title: "Older than " + STALE_DAYS + " days: run posse-triage" }, "stale"));
@@ -687,7 +686,6 @@ main {
       nodes.push(h("h3", null, "Details"), h("dl", null,
         row("PR", task.pr_url ? link(task.pr_url, task.pr_state ? task.pr_url.replace(/^.*\//, "#") + " " + task.pr_state.toLowerCase() : null) : null),
         row("CI", task.ci),
-        row("Review", task.review_round ? "round " + task.review_round : null),
         row("Ticket", card.number && issue ? link(issue.url, "#" + card.number) : task.ticket),
         row("Profile", task.profile),
         row("Age", shortAge(task.created_at, now)),

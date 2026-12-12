@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted. [ADR 0024](0024-built-in-validation-replaces-no-mistakes.md) and spec section 25.17 record the removal of no-mistakes (V15, #305); the `no-mistakes` exception below no longer exists. [ADR 0038](0038-directory-projects-start-a-lead-without-execution.md) lets a folder without Git register as a Directory Project with a Lead but no Task execution; in-place execution stays removed.
+Accepted. Delivery now follows [spec section 25](../spec.md#25-delivery); the historical no-mistakes exception no longer exists. [ADR 0038](0038-directory-projects-start-a-lead-without-execution.md) lets a folder without Git register as a Directory Project with a Lead but no Task execution; in-place execution stays removed.
 
 ## Decision
 
@@ -15,7 +15,7 @@ The configurable command Gate, its fix loop and its notices are removed. Legacy 
 ## Consequences
 
 - New Tasks use Git Sandbox execution and branches.
-- There is no command Gate run at Merge or during full-pipeline lint.
+- There is no command Gate run at Merge.
 - PR freshness, CI observations, review evidence, merge authority and exact-head checks remain enforced.
 - Local Merges have no automated verification.
 - Persisted plans and snapshots remain backward-readable; no Directory Project is migrated to Git.
