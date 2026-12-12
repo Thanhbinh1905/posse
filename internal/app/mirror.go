@@ -58,6 +58,9 @@ func (s *Service) syncTaskRepositories(ctx context.Context, db *store.DB, projec
 			return nil
 		}
 		if _, err := ensureRepositoryMirror(ctx, filepath.Dir(db.Path), project, project.DefaultBranch); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			log.Printf("posse: mirror fetch for %s failed: %v", project.Name, err)
 		}
 		return db.RecordCheckoutAttempt(ctx, project.ID, now.UnixMilli())
@@ -210,6 +213,7 @@ func acquireSandboxWithBranch(ctx context.Context, db *store.DB, project store.P
 		}
 		args = append(args, "-b", task.Branch, path, base)
 	}
+	_ = lock.Close()
 	if _, err := os.Stat(filepath.Join(path, ".git")); err == nil {
 		if _, err := gitOutput(ctx, path, "checkout", task.Branch); err != nil {
 			return sandbox, err
@@ -217,7 +221,6 @@ func acquireSandboxWithBranch(ctx context.Context, db *store.DB, project store.P
 	} else if _, err := gitOutput(ctx, mirror, args...); err != nil {
 		return sandbox, err
 	}
-	_ = lock.Close()
 	if hasSubmodules, err := worktreeHasSubmodules(ctx, path); err != nil {
 		return sandbox, err
 	} else if hasSubmodules {

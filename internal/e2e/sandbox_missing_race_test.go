@@ -26,7 +26,7 @@ func TestConcurrentStartsDoNotReportSandboxMissingDuringCheckout(t *testing.T) {
 	blockedPath := filepath.Join(f.home, "tasks", "shop", "t1", "shop")
 	entered := filepath.Join(f.root, "worktree-add-entered")
 	release := filepath.Join(f.root, "release-worktree-add")
-	shim := fmt.Sprintf("#!/bin/sh\nif [ \"$3\" = worktree ] && [ \"$4\" = add ] && [ \"$9\" = %s ]; then\n  : > %s\n  while [ ! -e %s ]; do sleep 0.01; done\nfi\nexec %s \"$@\"\n", shellQuote(blockedPath), shellQuote(entered), shellQuote(release), shellQuote(realGit))
+	shim := fmt.Sprintf("#!/bin/sh\nif [ \"$3\" = worktree ] && [ \"$4\" = add ] && [ \"$7\" = %s ]; then\n  : > %s\n  while [ ! -e %s ]; do sleep 0.01; done\nfi\nexec %s \"$@\"\n", shellQuote(blockedPath), shellQuote(entered), shellQuote(release), shellQuote(realGit))
 	if err := os.WriteFile(filepath.Join(f.root, "bin", "git"), []byte(shim), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +151,7 @@ func TestConcurrentStartsDoNotReportSandboxMissingDuringCheckout(t *testing.T) {
 	// missing later. This catches a false-positive Notice masking real loss.
 	f.fail(t, "t1")
 	f.exitWorker(t, "t1")
-	if _, err := exec.Command(realGit, "-C", f.repo, "worktree", "remove", "--force", "--force", blockedPath).CombinedOutput(); err != nil {
+	if _, err := exec.Command(realGit, "-C", filepath.Join(f.home, "mirrors", "shop", "shop.git"), "worktree", "remove", "--force", "--force", blockedPath).CombinedOutput(); err != nil {
 		t.Fatalf("remove fixture checkout to reproduce a later real loss: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(blockedPath, ".git")); !os.IsNotExist(err) {

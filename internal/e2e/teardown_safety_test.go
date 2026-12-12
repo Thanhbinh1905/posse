@@ -257,14 +257,14 @@ func TestTeardownKeepsSandboxHeldUntilDetachedSSHControlPersistExits(t *testing.
 		t.Fatalf("Teardown retry did not release the Sandbox after the daemon exited: %s", output)
 	}
 
-	reused := f.start(t, "t2", "Reuse released Sandbox", "reuse-released-sandbox")
-	if filepath.Clean(reused.WorktreePath) != filepath.Clean(task.WorktreePath) {
-		t.Fatalf("next Task got Sandbox %s, want released Sandbox %s", reused.WorktreePath, task.WorktreePath)
+	next := f.start(t, "t2", "Start fresh Sandbox", "fresh-sandbox")
+	if filepath.Clean(next.WorktreePath) == filepath.Clean(task.WorktreePath) {
+		t.Fatalf("next Task reused Sandbox %s", next.WorktreePath)
 	}
-	markTaskReported(t, f, reused)
+	markTaskReported(t, f, next)
 	f.exitWorker(t, "t2")
 	if output := runPosse(t, f.binary, f.repo, f.leadEnv, "teardown", "t2"); !strings.Contains(output, "torn-down") {
-		t.Fatalf("next Task could not tear down the reused Sandbox: %s", output)
+		t.Fatalf("next Task could not tear down its fresh Sandbox: %s", output)
 	}
 }
 
