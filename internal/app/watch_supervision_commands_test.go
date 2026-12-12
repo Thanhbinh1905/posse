@@ -395,7 +395,7 @@ func TestWorkerCommandsSkipWatchSupervision(t *testing.T) {
 	}
 	service := New(fixture.home, nil)
 	ctx := &axi.Context{Context: context.Background(), Out: &bytes.Buffer{}, ErrOut: &bytes.Buffer{}}
-	for _, name := range []string{"validate", "publish", "signal"} {
+	for _, name := range []string{"publish", "signal"} {
 		command := &axi.Command{Name: name, Handler: func(*axi.Context, []string) error { return nil }}
 		service.structureStoreErrors(command)
 		if err := command.Handler(ctx, nil); err != nil {
@@ -611,12 +611,12 @@ func TestWorkerSignalPreservesRunningProjectWatch(t *testing.T) {
 		},
 	}
 	service = New(fixture.home, fake)
-	for _, args := range [][]string{{"signal", "working", "Watch regression check"}, {"validate", "status"}} {
+	for _, args := range [][]string{{"signal", "working", "Watch regression check"}} {
 		code, output := runCLI(t, service, args...)
 		if strings.Contains(output, "worker_forbidden") {
 			t.Fatalf("Worker command %q attempted forbidden watch supervision: %s", args, output)
 		}
-		if args[0] == "signal" && code != 0 || args[0] == "validate" && (code == 0 || !strings.Contains(output, "validation_not_selected")) {
+		if code != 0 {
 			t.Fatalf("Worker command %q returned unexpected result: exit=%d output=%s", args, code, output)
 		}
 	}

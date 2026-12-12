@@ -351,7 +351,7 @@ func (s *Service) reclaimProject(ctx context.Context, db *store.DB, project stor
 			needsCleanup[task.ID] = true
 			continue
 		}
-		needed, err := taskHasReclaimerCleanupState(ctx, db, home, project, task)
+		needed, err := taskHasReclaimerCleanupState(home, project, task)
 		if err != nil {
 			return err
 		}
@@ -398,11 +398,7 @@ func (s *Service) reclaimProject(ctx context.Context, db *store.DB, project stor
 			if err := stopTaskReclaimProcesses(ctx, db, home, project, current); err != nil {
 				return err
 			}
-			if err := s.reclaimTaskScratchWorktrees(ctx, db, home, project, current); err != nil {
-				return err
-			}
-			_, err = s.reclaimTaskCandidates(ctx, db, home, project, current)
-			return err
+			return s.reclaimTaskScratchWorktrees(ctx, db, home, project, current)
 		}); err != nil {
 			var commandError *axi.Error
 			if errors.As(err, &commandError) && commandError.Code == "prune_skipped" {
@@ -585,19 +581,11 @@ func taskReclaimerProcessRoots(home string, project store.Project, task store.Ta
 	if err != nil {
 		return nil, axi.Failure("prune_incomplete", err.Error(), true, "Repair the Task scratch path, then retry")
 	}
-	candidateRoot, err := taskCandidateRoot(home, project, task)
-	if err != nil {
-		return nil, err
-	}
-	roots := []ownedProcessRoot{
-		{path: scratchRoot, includeOpenFiles: true, includeMappedFiles: true},
-		{path: candidateRoot, includeOpenFiles: true, includeMappedFiles: true},
-	}
-	return roots, nil
+	return []ownedProcessRoot{{path: scratchRoot, includeOpenFiles: true, includeMappedFiles: true}}, nil
 }
 
-func taskNeedsReclaimerCleanup(ctx context.Context, db *store.DB, home string, project store.Project, task store.Task) (bool, error) {
-	needed, err := taskHasReclaimerCleanupState(ctx, db, home, project, task)
+func taskNeedsReclaimerCleanup(ctx context.Context, home string, project store.Project, task store.Task) (bool, error) {
+	needed, err := taskHasReclaimerCleanupState(home, project, task)
 	if err != nil || needed {
 		return needed, err
 	}
@@ -619,7 +607,7 @@ func taskNeedsReclaimerCleanup(ctx context.Context, db *store.DB, home string, p
 	return len(pids) > 0, nil
 }
 
-func taskHasReclaimerCleanupState(ctx context.Context, db *store.DB, home string, project store.Project, task store.Task) (bool, error) {
+func taskHasReclaimerCleanupState(home string, project store.Project, task store.Task) (bool, error) {
 	roots, err := taskReclaimerProcessRoots(home, project, task)
 	if err != nil {
 		return false, err
@@ -630,13 +618,6 @@ func taskHasReclaimerCleanupState(ctx context.Context, db *store.DB, home string
 		} else if !os.IsNotExist(err) {
 			return false, err
 		}
-	}
-	candidates, err := db.ValidationCandidates(ctx, task.ID)
-	if err != nil {
-		return false, err
-	}
-	if len(candidates) > 0 {
-		return true, nil
 	}
 	return false, nil
 }
@@ -656,22 +637,10 @@ func taskReclaimerArtifactState(ctx context.Context, home string, project store.
 			worktreePaths = append(worktreePaths, path)
 		}
 	}
-	refs, err := gitOutput(ctx, project.Root, "for-each-ref", "--format=%(refname)", "refs/posse/candidate")
-	if err != nil {
-		return nil, err
-	}
-	refSet := make(map[string]bool)
-	for _, ref := range strings.Fields(refs) {
-		refSet[ref] = true
-	}
 	for _, task := range tasks {
 		roots, err := taskReclaimerProcessRoots(home, project, task)
 		if err != nil {
 			return nil, err
-		}
-		if taskHasCandidateRef(refSet, task.Seq) {
-			state[task.ID] = true
-			continue
 		}
 		for _, worktree := range worktreePaths {
 			for _, root := range roots {
@@ -688,20 +657,6 @@ func taskReclaimerArtifactState(ctx context.Context, home string, project store.
 	return state, nil
 }
 
-func taskHasCandidateRef(refs map[string]bool, taskSeq int) bool {
-	for _, prefix := range []string{
-		fmt.Sprintf("refs/posse/candidate/t%d", taskSeq),
-		fmt.Sprintf("refs/posse/candidate/archive/t%d", taskSeq),
-	} {
-		for ref := range refs {
-			if ref == prefix || strings.HasPrefix(ref, prefix+"/") {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 func reclaimerWorktreeInsideRoot(path, root string) bool {
 	path, err := execution.CanonicalPath(path)
 	if err != nil {
@@ -711,7 +666,8 @@ func reclaimerWorktreeInsideRoot(path, root string) bool {
 	if err != nil {
 		return false
 	}
-	return lexicallyInside(path, root)
+	rel, err := filepath.Rel(root, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func stopTaskReclaimProcesses(ctx context.Context, db *store.DB, home string, project store.Project, task store.Task) error {

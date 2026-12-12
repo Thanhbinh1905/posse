@@ -14,7 +14,7 @@ import (
 // unmergedWork returns a reason when a Change Task holds work that a teardown
 // would lose, and "" when its branch has no commits beyond its base and its
 // Sandbox is clean. Anything it cannot prove empty counts as work.
-func (s *Service) unmergedWork(ctx context.Context, db *store.DB, project store.Project, task store.Task) (string, error) {
+func (s *Service) unmergedWork(ctx context.Context, project store.Project, task store.Task) (string, error) {
 	if project.IsWorkspace() || task.Type != "change" || task.PRURL != "" {
 		return "Task may hold work beyond its base", nil
 	}
@@ -53,11 +53,6 @@ func (s *Service) unmergedWork(ctx context.Context, db *store.DB, project store.
 	}
 	if status != "" {
 		return "Sandbox has uncommitted changes", nil
-	}
-	if _, err := db.LatestValidationCandidate(ctx, task.ID, ""); err == nil {
-		return "Task has a private validation candidate", nil
-	} else if !store.IsNotFound(err) {
-		return "", err
 	}
 	return "", nil
 }
@@ -130,6 +125,6 @@ func (s *Service) failedStartEmpty(ctx context.Context, db *store.DB, project st
 	if err != nil || sandbox.State != "held" || sandbox.TaskID != task.ID {
 		return false, nil
 	}
-	work, err := s.unmergedWork(ctx, db, project, task)
+	work, err := s.unmergedWork(ctx, project, task)
 	return work == "", err
 }

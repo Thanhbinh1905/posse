@@ -101,11 +101,6 @@ func processInUnit(pid int, unit string) bool {
 	return err == nil && strings.Contains(strings.ReplaceAll(string(contents), "\n", "/"), "/"+unit+"/")
 }
 
-func processInAnyTaskScope(pid int, home string) bool {
-	contents, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "cgroup"))
-	return err == nil && strings.Contains(string(contents), "/"+taskScopePrefix(home))
-}
-
 func processInTask(pid int, home, project string, task store.Task) bool {
 	if processInUnit(pid, taskScopeUnit(home, project, task.Seq)) {
 		return true

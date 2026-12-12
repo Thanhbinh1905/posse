@@ -7,45 +7,6 @@ import (
 	"testing"
 )
 
-func TestCIFixesDoNotConsumeTheFrozenReviewCap(t *testing.T) {
-	fixture := newReviewVerdictFixture(t, nil)
-	if err := fixture.db.Transition(fixture.ctx, fixture.change, StateSpawning, StateWorking, "cli", "started"); err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.db.Transition(fixture.ctx, fixture.change, StateWorking, StateDone, "worker", "completed"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fixture.db.ExecContext(fixture.ctx, `UPDATE tasks SET landing_mode='pr',gated_sha=?,pr_url='https://github.com/acme/shop/pull/1' WHERE id=?`, reviewShaA, fixture.change); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fixture.db.ExecContext(fixture.ctx, `INSERT INTO review_rounds(ship_task_id,round,review_task_id,repository,scope_kind,scope_base_sha,head_sha,target_commit_sha,baseline_tree,delta_sha256,conflicted_paths_json,status,verdict,created_at) VALUES(?,1,?,'shop','full',?,?,?,?,?,'[]','verdict','pass',1)`, fixture.change, fixture.review, reviewShaA, reviewShaA, reviewShaA, reviewShaA, reportHash); err != nil {
-		t.Fatal(err)
-	}
-	review, err := fixture.db.QueueValidationFixInstructionWithSharedBudget(fixture.ctx, fixture.change, "review", reviewShaA, "review:shared", "Fix review findings", 3, 2)
-	if err != nil || !review.Queued {
-		t.Fatalf("queue Review repair: %+v %v", review, err)
-	}
-	ci, err := fixture.db.QueueCIFixInstruction(fixture.ctx, fixture.change, reviewShaA, "https://github.com/acme/shop/pull/1", "ci:flake", "Fix CI", "", 3)
-	if err != nil || !ci.Queued {
-		t.Fatalf("CI repair after the Review cap was spent: %+v %v", ci, err)
-	}
-	usage, err := fixture.db.ReviewCapUsage(fixture.ctx, fixture.change)
-	if err != nil || usage.Total() != 2 || usage.RepairRounds != 1 || usage.ReviewRounds != 1 {
-		t.Fatalf("CI repair consumed the Review cap: %+v err=%v", usage, err)
-	}
-}
-
-func TestActiveReviewRoundDoesNotReserveSharedRepairCapacity(t *testing.T) {
-	fixture := newReviewVerdictFixture(t, nil)
-	if _, err := fixture.db.ExecContext(fixture.ctx, `INSERT INTO review_rounds(ship_task_id,round,review_task_id,repository,scope_kind,scope_base_sha,head_sha,target_commit_sha,baseline_tree,delta_sha256,conflicted_paths_json,status,verdict,created_at) VALUES(?,1,?,'shop','full',?,?,?,?,?,'[]','admitted',NULL,1)`, fixture.change, fixture.review, reviewShaA, reviewShaA, reviewShaA, reviewShaA, reportHash); err != nil {
-		t.Fatal(err)
-	}
-	result, err := fixture.db.QueueValidationFixInstructionWithSharedBudget(fixture.ctx, fixture.change, "review", reviewShaA, "review:reserved", "Fix review findings", 3, 1)
-	if err != nil || !result.Queued || result.SharedExhausted {
-		t.Fatalf("active Review reserved shared repair capacity before findings existed: %+v %v", result, err)
-	}
-}
-
 func TestQueueCIFixInstructionEnforcesBudgetAtomically(t *testing.T) {
 	fixture := newReviewVerdictFixture(t, nil)
 	if err := fixture.db.Transition(fixture.ctx, fixture.change, StateSpawning, StateWorking, "cli", "started"); err != nil {

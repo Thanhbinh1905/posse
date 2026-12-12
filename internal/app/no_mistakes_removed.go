@@ -41,3 +41,29 @@ func noMistakesRemoved(task store.Task) error {
 func deliveredByPullRequest(mode string) bool {
 	return mode == "greenhouse" || mode == "pr" || mode == config.NoMistakes
 }
+
+// usesRemovedReviewLoop reports a Task admitted with the removed built-in
+// Review Loop: review quick or full-pipeline, for the Task or a Member.
+func usesRemovedReviewLoop(task store.Task) bool {
+	plan, err := task.AdmittedPlan()
+	if err != nil || plan == nil {
+		return false
+	}
+	removed := func(review string) bool { return review == "quick" || review == "full-pipeline" }
+	if removed(plan.Review) {
+		return true
+	}
+	for _, member := range plan.Execution.Members {
+		if removed(member.Review) {
+			return true
+		}
+	}
+	return false
+}
+
+func reviewLoopRemoved(task store.Task) error {
+	id := taskIDString(task.Seq)
+	return axi.Failure("review_loop_removed", "Task "+id+" was admitted with the removed built-in Review Loop; this release cannot deliver, review or merge it", false,
+		"Cancel it with `posse teardown "+id+" --discard --user-approved \"<User's words>\"`, then start a replacement Task",
+		"To finish it unchanged instead, reinstall the previous Posse release")
+}

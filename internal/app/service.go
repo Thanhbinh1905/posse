@@ -16,7 +16,6 @@ import (
 
 	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/config"
-	"github.com/thanhbinh1905/posse/internal/greenhouse"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/runtime"
 	"github.com/thanhbinh1905/posse/internal/store"
@@ -48,7 +47,6 @@ type Service struct {
 	teardowns            map[string]chan struct{}
 	taskContainmentSetup func(context.Context, store.Task, string) error
 	checkQueuedBranch    func(context.Context, *store.DB, store.Project, string, []taskMember) error
-	greenhouseRound      func(context.Context, greenhouse.Round) (greenhouse.RoundResult, error)
 	waitForPRPollRetry   func(context.Context) error
 	// DetachQueuedLaunch runs each queued Task start in its own session. The
 	// posse binary sets it; unit tests keep the start in-process.
@@ -174,31 +172,29 @@ func (s *Service) commands() *axi.Command {
 		{Name: "accept", Usage: "$ accept <task> [--user-approved <quote>]", Summary: "Record User acceptance of a publication-bound Research Report after independent review.", Handler: s.acceptReport},
 		{Name: "ask", Usage: "$ ask <task> <question> --option <choice> --option <choice>...", Summary: "Put a Worker's question to the User as a Decision.", Handler: s.ask},
 		{Name: "decisions", Usage: "$ decisions [--all]", Summary: "List pending Decisions, or include answered ones.", Handler: s.decisions},
-		{Name: "decide", Usage: "$ decide <decision> <option> [--head <sha>] [--to <task>] [--user-approved <quote> | --lead-reason <reason>] [--recover]", Summary: "Record a User answer or YOLO Lead Review-cap resolution.", Handler: s.decide},
+		{Name: "decide", Usage: "$ decide <decision> <option> [--to <task>] [--user-approved <quote>]", Summary: "Record a User answer to a Decision.", Handler: s.decide},
 		{Name: "apply", Usage: "$ apply <decision>", Summary: "Carry out an answered Decision action.", Handler: s.applyDecision},
 		{Name: "dispatch", Usage: "$ dispatch --brief <file> [--name <short>] [--profile <name>]", Summary: "Preview Dispatch Rule, Profile and Task Name selection.", Handler: s.dispatch},
 		{Name: "stats", Usage: "$ stats [--days n]", Summary: "Show Task cost and token percentiles overall, by Task type and Profile, plus each Profile's landed rate and relaunches.", Handler: s.stats},
 		{Name: "start", Usage: "$ start <brief.md> [--name <short>] [--profile p] [--from-orphan <decision>] [--user-approved <quote>] [--queue]", Summary: "Start a Worker from a Brief with an optional display name. Positional paths and `--brief <file>` are accepted. `--user-approved` scopes consent to explicit Brief preferences; `--queue` admits it durably until prerequisites and capacity permit dispatch.", Handler: s.spawn},
 		{Name: "task", Summary: "Manage an admitted Task.", Subcommands: []*axi.Command{
 			{Name: "add-member", Usage: "$ task add-member <task> <repo> --user-approved <quote> [--base <ref>] [--target <ref>]", Summary: "Add a Project Member to a running workspace Change Task with recorded User approval.", Handler: s.taskAddMember},
-			{Name: "amend", Usage: "$ task amend <task> <repo> --head <sha> --scope <addition> --user-approved <quote>", Summary: "Record a User-approved scope addition for a published Greenhouse Task.", Handler: s.taskAmend},
+			removedCommand("task amend", "scope amendments were removed", "Start a new Task for the added scope"),
 		}},
-		{Name: "signal", Usage: "$ signal <working|blocked|needs-decision|done|failed> <note>|--note-file <path|-> [--on <task-id>] [--turn <token>] [--findings <file>] [--resolutions <file>] [--report <file>] [--attach <file-or-directory>]... [--no-change]", Summary: "Record a Worker's Signal; done requires the current turn token and no queued instructions. --attach is for Research or Review done Signals; Change evidence belongs in publish --proof-file.", Handler: s.signal},
-		{Name: "publish", Usage: "$ publish [--repo <member>] [--refresh] [--rewrite --user-approved <User's words>] <summary>|--summary-file <path|-> [--verify <command -> result>]... [--verify-file <path|->]... [--proof <markdown>]... [--proof-file <path|->]... [--risk <markdown>]... [--risk-file <path|->]...", Summary: "Publish or submit this PR-mode Change Task according to its frozen review mode. Use --refresh from the Task Sandbox after the target advances; it submits a fresh candidate and preserves prior summary, verification, proof and risk unless replaced. Repeated --verify, --proof and --risk values are retained in order. Risk must state how to roll back, for example a `Rollback: <how to revert>` line. Under full-pipeline, publishing an unchanged candidate head again replaces the stored description fields you pass.", Handler: s.publish},
-		{Name: "validate", Usage: "$ validate <status|test|docs|lint> [--repo <member>] [stage evidence flags]", Summary: "Record ordered, exact-head full-pipeline evidence from the private candidate checkout. Each --verify value must contain a command and result separated by ->.", Handler: s.validateCandidate},
-		{Name: "candidate", Summary: "Manage a full-pipeline Task's private candidates.", Subcommands: []*axi.Command{
-			{Name: "abandon", Usage: "$ candidate abandon <task> [--repo <member>] --reason <why>", Summary: "Discard the pending unpromoted candidate and return to the promoted head the Task branch is reset to; recorded in Task history.", Handler: s.abandonCandidate},
-		}},
+		{Name: "signal", Usage: "$ signal <working|blocked|needs-decision|done|failed> <note>|--note-file <path|-> [--on <task-id>] [--turn <token>] [--findings <file>] [--report <file>] [--attach <file-or-directory>]... [--no-change]", Summary: "Record a Worker's Signal; done requires the current turn token and no queued instructions. --attach is for Research or Review done Signals; Change evidence belongs in publish --proof-file.", Handler: s.signal},
+		{Name: "publish", Usage: "$ publish [--repo <member>] [--refresh] [--rewrite --user-approved <User's words>] <summary>|--summary-file <path|-> [--verify <command -> result>]... [--verify-file <path|->]... [--proof <markdown>]... [--proof-file <path|->]... [--risk <markdown>]... [--risk-file <path|->]...", Summary: "Publish this PR-mode Change Task. Use --refresh from the Task Sandbox after the target advances; it preserves prior summary, verification, proof and risk unless replaced. Repeated --verify, --proof and --risk values are retained in order. Risk must state how to roll back, for example a `Rollback: <how to revert>` line.", Handler: s.publish},
+		removedCommand("validate", "Posse runs no validation stages", "Under `delivery = greenhouse` the Greenhouse pipeline runs test, docs and lint; under `delivery = pr` forge CI gates the PR"),
+		removedCommand("candidate", "private candidates were removed", "Commit on the Task branch; nothing replaces candidates"),
 		{Name: "retitle", Usage: "$ retitle <task> \"<conventional title>\"", Summary: "Set the PR title that the Worker's next publish will use.", Handler: s.retitle},
 		{Name: "pr", Summary: "Steward a Task's PR/MR as the Lead: inspect, reply, refresh metadata, rerun failed CI or set executor retention. Operations are recorded; merge keeps its own approval.", Subcommands: []*axi.Command{
 			{Name: "inspect", Usage: "$ pr inspect <task> [--repo <member>]", Summary: "Read the current PR/MR state, failed checks, authors and recent steward operations.", Handler: s.prInspect},
 			{Name: "reply", Usage: "$ pr reply <task> --body <text> [--repo <member>]", Summary: "Post a reply on the PR/MR once; an unconfirmed reply is checked on the forge before any repeat.", Handler: s.prReply},
-			{Name: "refresh", Usage: "$ pr refresh <task> [--repo <member>]", Summary: "Rewrite the Posse-owned title and Validation block; other PR/MR text is unchanged.", Handler: s.prRefresh},
+			{Name: "refresh", Usage: "$ pr refresh <task> [--repo <member>]", Summary: "Rewrite the Posse-owned title; other PR/MR text is unchanged.", Handler: s.prRefresh},
 			{Name: "rerun", Usage: "$ pr rerun <task> (--run <id>|--job <id>) [--repo <member>]", Summary: "Rerun an existing failed CI run (GitHub) or job (GitLab) on the current head, at most twice per run and head.", Handler: s.prRerun},
 			{Name: "release", Usage: "$ pr release <task> --policy retain|suspend|release", Summary: "Set executor retention for a repository PR delivery. Release frees the Sandbox only after preservation is verified.", Handler: s.prRelease},
 		}},
 		{Name: "brief", Summary: "Reprint this Worker's launch Brief.", Handler: s.brief},
-		{Name: "status", Summary: "Read this Worker's recorded status, admitted plan and open Review findings without maintenance.", Handler: s.status},
+		{Name: "status", Summary: "Read this Worker's recorded status and admitted plan without maintenance.", Handler: s.status},
 		{Name: "send", Usage: "$ send <task> <message> [--queue] [--reason <text>] | send <task> --file <path.md> [--queue] [--reason <text>] | send <task> --interrupt <message> [--reason <text>]", Summary: "Send a message or a Markdown instruction file, optionally queueing it or interrupting and redirecting a busy Worker. Withdraw a queued message with `posse unsend <message-id>`.", Handler: s.send},
 		{Name: "unsend", Usage: "$ unsend <message-id>", Summary: "Withdraw a queued Worker message before delivery begins.", Handler: s.unsend},
 		{Name: "peek", Usage: "$ peek <task> [--lines n]", Summary: "Read the Worker's visible screen; --lines n reads n recent lines and scrolls a fullscreen Worker to the top and back.", Handler: s.peek},
@@ -206,20 +202,7 @@ func (s *Service) commands() *axi.Command {
 		{Name: "interrupt", Usage: "$ interrupt <task>", Summary: "Interrupt a working Worker and verify it stopped; report when no working turn can be interrupted.", Handler: s.interrupt},
 		{Name: "relaunch", Usage: "$ relaunch <task> [--profile <name>]", Summary: "Restart the Worker in the same execution root, optionally with another Profile.", Handler: s.relaunch},
 		{Name: "merge", Usage: "$ merge <task> [--execute] [--user-approved <quote>]", Summary: "Merge a completed Change Task; PR merges require the recorded head to include the target branch.", Handler: s.merge},
-		{Name: "review", Usage: "$ review <change> [--full]", Summary: "Inspect Review Rounds, findings, carries and remaining budget.", Handler: s.reviewStatus, Subcommands: []*axi.Command{
-			{Name: "start", Usage: "$ review start <task> [--profile <name>] [--name <short>]", Summary: "Review a completed Change Task or publication-bound Report.", Handler: s.reviewStart},
-			{Name: "recover", Usage: "$ review recover <task> [--repo <member>] --head <full-sha> --recovery <id> [" + greenhouseRuntimeFlags + "]", Summary: "Restart an interrupted Greenhouse review under its existing grant.", Handler: s.reviewRecover},
-			{Name: "fix", Usage: "$ review fix <change> [--pattern P-n]...", Summary: "Queue one whole-pattern fix instruction for the Change Worker.", Handler: s.reviewFix},
-			{Name: "waive", Usage: "$ review waive <change> [--repo <member>] --head <sha> --user-approved <quote>", Summary: "Waive Greenhouse review for one exact PR-delivery head. Forge CI is still required.", Handler: s.reviewWaive},
-			{Name: "carry", Usage: "$ review carry <change> <passed-head> <candidate-head>", Summary: "Record a Review-only carry for a tree-identical private candidate merge.", Handler: s.reviewCarry},
-			{Name: "dispose", Usage: "$ review dispose <change> <F-n|P-n>... <fix|accept|defer|withdraw|reclassify> [--severity P0|P1|P2|P3] [--issue <url>] [--reason <text>] [--user-approved <quote>]", Summary: "Record a finding disposition or queue a whole-pattern fix.", Handler: s.reviewDispose},
-			{Name: "dispute", Usage: "$ review dispute <change> <F-n> --evidence <file>", Summary: "Request a User Decision to withdraw a disproved P0/P1 Greenhouse finding.", Handler: s.reviewDispute},
-			{Name: "merge", Usage: "$ review merge <change> <P-n> <P-n>...", Summary: "Merge duplicate Finding Patterns into the first pattern.", Handler: s.reviewMergePatterns},
-			{Name: "followups", Usage: "$ review followups", Summary: "List the Project's unlinked non-blocking findings or the Worker's assigned findings.", Handler: s.reviewFollowups, Subcommands: []*axi.Command{
-				{Name: "defer", Usage: "$ review followups defer --area <dir> [--repo <repository>] --issue <url>", Summary: "Defer every listed finding of one area to its rolling follow-up issue.", Handler: s.reviewFollowupsDefer},
-				{Name: "resolve", Usage: "$ review followups resolve <change> <F-n> <fixed|obsolete> --reason <evidence>", Summary: "Record why a verified non-blocking finding no longer needs follow-up.", Handler: s.reviewFollowupsResolve},
-			}},
-		}},
+		removedCommand("review", "the built-in Review Loop was removed", "Start a Review Task with `posse start <brief.md>` whose Brief sets `type: review` and `review_of: <task>`"),
 		{Name: "research", Summary: "Inspect and control bounded read-only native research children of the Lead or a Task.", Subcommands: []*axi.Command{
 			{Name: "list", Usage: "$ research list [--all] [--task <task>]", Summary: "List active research attempts with parent, child identity, scope, usage and result pointers; --all includes finished ones.", Handler: s.researchList},
 			{Name: "show", Usage: "$ research show <attempt> [--result]", Summary: "Show one attempt; --result prints its digest-checked result.", Handler: s.researchShow},
@@ -253,10 +236,7 @@ func (s *Service) commands() *axi.Command {
 		}},
 		{Name: "update", HumanOutput: true, Usage: "$ update [--check] [--version vX.Y.Z] [--force] [--stop-watches]", Summary: "Check or install a verified GitHub release.", Handler: s.update},
 		{Name: "_update-preflight", Hidden: true, Handler: s.updatePreflight},
-		{Name: "_greenhouse", Summary: "Request Greenhouse host-mode review (contract stage; no gate reads it).", Hidden: true, Subcommands: []*axi.Command{
-			{Name: "review", Usage: "$ _greenhouse review <task> [--repo <member>] [--rule <name>]... [--reviewer-backend <b>] [--reviewer-model <m>] [--timeout ms] [" + greenhouseRuntimeFlags + "]", Summary: "Request or continue one Greenhouse review of a Change Task Member's exact head and record its Verdict.", Hidden: true, Handler: s.greenhouseReview},
-			{Name: "stop", Usage: "$ _greenhouse stop", Summary: "Stop the Posse-owned Greenhouse daemon once its reviews settle, unless a Project comes up.", Hidden: true, Handler: s.greenhouseStop},
-		}},
+		removedCommand("_greenhouse", "Posse no longer drives Greenhouse", "The Worker runs `greenhouse axi pipeline` in its Sandbox"),
 		{Name: "setup", HumanOutput: true, Summary: "Install or update the Herdr plugin and hooks; Posse skills load at launch, with optional global install/removal (--check previews; --human prints a checklist).", Handler: s.setup},
 		{Name: "_home", Summary: "Print or save the posse data folder for install.sh.", Hidden: true, Handler: s.homeCommand},
 		{Name: "recover", Usage: "$ recover --rebuild", Summary: "Rebuild Projects, Tasks, Sandboxes, Decisions and Notices from snapshots.", Handler: s.recover},

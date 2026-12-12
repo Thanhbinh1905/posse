@@ -150,19 +150,25 @@ type Paths struct {
 	Output  string `json:"output"`
 }
 
+// ValidationLoops freezes the CI loop. Its review fields hold the removed
+// built-in Review Loop settings of earlier plans, which keep their digests.
 type ValidationLoops struct {
-	Review            config.ReviewLoop `json:"review_loop"`
-	CI                config.CILoop     `json:"ci_loop"`
-	ReviewProvider    string            `json:"review_provider,omitempty"`
-	ReviewParallel    string            `json:"review_parallel,omitempty"`
-	BriefReviewRounds int               `json:"brief_review_rounds,omitempty"`
+	Review            ReviewLoop    `json:"review_loop"`
+	CI                config.CILoop `json:"ci_loop"`
+	ReviewProvider    string        `json:"review_provider,omitempty"`
+	ReviewParallel    string        `json:"review_parallel,omitempty"`
+	BriefReviewRounds int           `json:"brief_review_rounds,omitempty"`
 }
 
-func (loops ValidationLoops) MaxReviewRounds() int {
-	if loops.BriefReviewRounds > 0 {
-		return loops.BriefReviewRounds
-	}
-	return loops.Review.MaxRounds
+type ReviewLoop struct {
+	Enabled           bool     `json:"enabled"`
+	GreenhouseTimeout string   `json:"greenhouse_timeout"`
+	MaxRounds         int      `json:"max_rounds"`
+	BlockAt           string   `json:"block_at"`
+	AutoStart         bool     `json:"auto_start"`
+	Docs              bool     `json:"docs"`
+	Guidance          []string `json:"guidance"`
+	Profile           string   `json:"profile"`
 }
 
 type Plan struct {
@@ -198,16 +204,6 @@ type Plan struct {
 	Pool             config.Pool           `json:"pool"`
 	// DeleteBranchOnMerge is nil in plans admitted before the setting existed.
 	DeleteBranchOnMerge *bool `json:"delete_branch_on_merge,omitempty"`
-}
-
-func (p Plan) FrozenReviewProvider() string {
-	if p.ReviewProvider != "" {
-		return p.ReviewProvider
-	}
-	if p.ValidationLoops != nil {
-		return p.ValidationLoops.ReviewProvider
-	}
-	return ""
 }
 
 // DeletesBranchOnMerge reports the frozen delete_branch_on_merge of a workspace
@@ -272,14 +268,7 @@ func Resolve(r Request) (Plan, error) {
 	var validationLoops *ValidationLoops
 	if brief.Type == "change" && r.ValidationLoops != nil {
 		frozen := *r.ValidationLoops
-		frozen.Review.Guidance = append([]string(nil), frozen.Review.Guidance...)
-		if brief.ReviewRounds > frozen.Review.MaxRounds {
-			return Plan{}, &dispatch.BriefError{Field: "review_rounds", Reason: "cannot exceed the configured review_loop.max_rounds"}
-		}
-		frozen.BriefReviewRounds = brief.ReviewRounds
 		validationLoops = &frozen
-	} else if brief.ReviewRounds > 0 {
-		return Plan{}, &dispatch.BriefError{Field: "review_rounds", Reason: "cannot be frozen without review loop configuration"}
 	}
 	budgetTokens := r.TaskBudgetTokens
 	if brief.BudgetTokens > 0 {
@@ -466,9 +455,6 @@ func (p Plan) Validate() error {
 		}
 		seenAdmissions[admission.Repository] = true
 	}
-	if err := p.validateScopeAmendments(); err != nil {
-		return invalid(err.Error())
-	}
 	if p.Launch.ProfileName == "" || p.Launch.Profile.Kind == "" {
 		return invalid("missing launch Profile or kind")
 	}
@@ -498,29 +484,14 @@ func (p Plan) Validate() error {
 	if p.Version >= 7 && brief.BudgetTokens > 0 && p.BudgetTokens != brief.BudgetTokens {
 		return invalid("frozen Task token budget does not match the selected Brief")
 	}
-	if p.ValidationLoops == nil {
-		if brief.ReviewRounds > 0 {
-			return invalid("Brief review_rounds is not frozen in the plan")
-		}
-	} else {
+	if p.ValidationLoops != nil {
 		if p.Type != "change" {
 			return invalid("validation loops are only valid for Change Tasks")
-		}
-		if p.ValidationLoops.ReviewParallel != "" {
-			if err := config.ValidateSetting("review_parallel", p.ValidationLoops.ReviewParallel, false); err != nil {
-				return invalid(err.Error())
-			}
 		}
 		settings := []struct {
 			key   string
 			value any
 		}{
-			{"review_loop.enabled", p.ValidationLoops.Review.Enabled},
-			{"review_loop.max_rounds", p.ValidationLoops.Review.MaxRounds},
-			{"review_loop.block_at", p.ValidationLoops.Review.BlockAt},
-			{"review_loop.auto_start", p.ValidationLoops.Review.AutoStart},
-			{"review_loop.docs", p.ValidationLoops.Review.Docs},
-			{"review_loop.guidance", p.ValidationLoops.Review.Guidance},
 			{"ci_loop.max_fix_rounds", p.ValidationLoops.CI.MaxFixRounds},
 			{"ci_loop.rerun_cancelled", p.ValidationLoops.CI.RerunCancelled},
 		}
@@ -533,9 +504,6 @@ func (p Plan) Validate() error {
 			if err := config.ValidateSetting("ci_loop.flake_window", window, false); err != nil {
 				return invalid(err.Error())
 			}
-		}
-		if brief.ReviewRounds != p.ValidationLoops.BriefReviewRounds || p.ValidationLoops.BriefReviewRounds > p.ValidationLoops.Review.MaxRounds {
-			return invalid("frozen review_rounds does not match or exceeds the selected config")
 		}
 	}
 	if brief.Execution != "" && brief.Execution != p.Execution.Mode || strings.Join(brief.Paths, "\x00") != strings.Join(p.Execution.Paths, "\x00") {

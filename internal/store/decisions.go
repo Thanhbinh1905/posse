@@ -2,8 +2,6 @@ package store
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,7 +19,6 @@ type DecisionRequest struct {
 	Kind      string
 	Question  string
 	Options   []string
-	Evidence  []byte
 }
 
 // MergeGrantDecisionObsoleteReason identifies merge-ready Decisions retired by an active Project grant.
@@ -75,26 +72,9 @@ func (db *DB) RaiseDecision(ctx context.Context, request DecisionRequest) (Decis
 		return Decision{}, fmt.Errorf("decision requires a Project, Task, origin, question and at least one option")
 	}
 	switch request.Kind {
-	case "merge_ready", "recovery", "worker_exited", "review", "review_cap", "greenhouse_coverage", "worker_question", "orphan", "pr_closed", "dependency", "teardown_dependants", "quota", "budget", "review_dispute":
+	case "merge_ready", "recovery", "worker_exited", "review", "worker_question", "orphan", "pr_closed", "dependency", "teardown_dependants", "quota", "budget":
 	default:
 		return Decision{}, fmt.Errorf("invalid Decision kind %q", request.Kind)
-	}
-	if len(request.Evidence) > 64*1024 {
-		return Decision{}, fmt.Errorf("decision evidence exceeds the 64 KiB limit")
-	}
-	if request.Kind == "review_dispute" && (len(request.Evidence) == 0 || !slices.Equal(request.Options, []string{"withdraw", "keep"})) {
-		return Decision{}, fmt.Errorf("review dispute Decisions require evidence and the withdraw, keep options")
-	}
-	if request.Kind != "review_dispute" && len(request.Evidence) > 0 {
-		return Decision{}, fmt.Errorf("evidence is supported only for review dispute Decisions")
-	}
-	evidenceDigest := ""
-	if request.Evidence == nil {
-		request.Evidence = []byte{}
-	}
-	if len(request.Evidence) > 0 {
-		digest := sha256.Sum256(request.Evidence)
-		evidenceDigest = hex.EncodeToString(digest[:])
 	}
 	seen := map[string]bool{}
 	for _, option := range request.Options {
@@ -115,21 +95,6 @@ func (db *DB) RaiseDecision(ctx context.Context, request DecisionRequest) (Decis
 	if original, err := decisionRow(tx.QueryRowContext(ctx, decisionSelect+` WHERE project_id=? AND origin=?`, request.ProjectID, request.Origin)); err == nil {
 		// A dependency question names the prerequisite's current state, which
 		// may move (failed, then torn-down) under the same origin.
-		if original.Kind == "review_cap" && request.Kind == "review_cap" && original.TaskID == request.TaskID && original.Question == request.Question && original.AnsweredAt == 0 && original.ObsoleteAt == 0 {
-			if !slices.Equal(original.Options, request.Options) {
-				if _, err := tx.ExecContext(ctx, `UPDATE decisions SET options_json=? WHERE id=?`, string(options), original.ID); err != nil {
-					return Decision{}, err
-				}
-				if err := tx.Commit(); err != nil {
-					return Decision{}, err
-				}
-				if err := db.PersistProject(ctx, request.ProjectID); err != nil {
-					return Decision{}, err
-				}
-				original.Options = request.Options
-			}
-			return original, nil
-		}
 		if original.Kind == "dependency" && request.Kind == "dependency" && original.TaskID == request.TaskID && original.Question != request.Question && slices.Equal(original.Options, request.Options) {
 			if original.AnsweredAt != 0 || original.ObsoleteAt != 0 {
 				return original, nil
@@ -146,7 +111,7 @@ func (db *DB) RaiseDecision(ctx context.Context, request DecisionRequest) (Decis
 			original.Question = request.Question
 			return original, nil
 		}
-		if original.TaskID != request.TaskID || original.Kind != request.Kind || original.Question != request.Question || !slices.Equal(original.Options, request.Options) || !slices.Equal(original.Evidence, request.Evidence) {
+		if original.TaskID != request.TaskID || original.Kind != request.Kind || original.Question != request.Question || !slices.Equal(original.Options, request.Options) {
 			return Decision{}, fmt.Errorf("decision origin %q already belongs to another question", request.Origin)
 		}
 		return original, nil
@@ -180,13 +145,7 @@ func (db *DB) RaiseDecision(ctx context.Context, request DecisionRequest) (Decis
 	if err != nil {
 		return Decision{}, err
 	}
-	if count == 1 && len(request.Evidence) > 0 {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO decision_evidence(decision_id,evidence,digest) VALUES(?,?,?)`, decision.ID, request.Evidence, evidenceDigest); err != nil {
-			return Decision{}, err
-		}
-		decision.Evidence, decision.EvidenceDigest = request.Evidence, evidenceDigest
-	}
-	if count == 0 && (decision.TaskID != request.TaskID || decision.Kind != request.Kind || decision.Question != request.Question || !slices.Equal(request.Options, decision.Options) || !slices.Equal(request.Evidence, decision.Evidence)) {
+	if count == 0 && (decision.TaskID != request.TaskID || decision.Kind != request.Kind || decision.Question != request.Question || !slices.Equal(request.Options, decision.Options)) {
 		return Decision{}, fmt.Errorf("decision origin %q already belongs to another question", request.Origin)
 	}
 	if err := tx.Commit(); err != nil {
@@ -196,43 +155,6 @@ func (db *DB) RaiseDecision(ctx context.Context, request DecisionRequest) (Decis
 		return Decision{}, err
 	}
 	return decision, nil
-}
-
-// ObsoleteStaleReviewCapDecisions retires unanswered cap choices for an older
-// exact head, preserving answered history.
-func (db *DB) ObsoleteStaleReviewCapDecisions(ctx context.Context, taskID int64, currentOrigin string) error {
-	var projectID int64
-	if err := db.QueryRowContext(ctx, `SELECT project_id FROM tasks WHERE id=?`, taskID).Scan(&projectID); err != nil {
-		return err
-	}
-	result, err := db.ExecContext(ctx, `UPDATE decisions SET obsolete_at=?,obsolete_reason='Review candidate head changed'
-WHERE task_id=? AND kind='review_cap' AND answered_at=0 AND obsolete_at=0 AND origin<>?`, time.Now().UnixMilli(), taskID, currentOrigin)
-	if err != nil {
-		return err
-	}
-	changed, err := result.RowsAffected()
-	if err != nil || changed == 0 {
-		return err
-	}
-	return db.PersistProject(ctx, projectID)
-}
-
-func (db *DB) ObsoletePendingReviewCapDecisions(ctx context.Context, taskID, disputeDecisionID int64) error {
-	reason := fmt.Sprintf("Superseded by Greenhouse dispute Decision #%d", disputeDecisionID)
-	result, err := db.ExecContext(ctx, `UPDATE decisions SET obsolete_at=?,obsolete_reason=?
-WHERE task_id=? AND kind='review_cap' AND answered_at=0 AND obsolete_at=0`, time.Now().UnixMilli(), reason, taskID)
-	if err != nil {
-		return err
-	}
-	changed, err := result.RowsAffected()
-	if err != nil || changed == 0 {
-		return err
-	}
-	var projectID int64
-	if err := db.QueryRowContext(ctx, `SELECT project_id FROM tasks WHERE id=?`, taskID).Scan(&projectID); err != nil {
-		return err
-	}
-	return db.PersistProject(ctx, projectID)
 }
 
 // ReviveMergeReadyDecision reopens an unanswered merge Decision after its Project grant is revoked.
@@ -426,31 +348,6 @@ func (db *DB) Decision(ctx context.Context, projectID, id int64) (Decision, erro
 	return decisionRow(db.QueryRowContext(ctx, decisionSelect+` WHERE project_id=? AND id=? AND kind<>'workflow_stage'`, projectID, id))
 }
 
-const reviewCapNoticesQuery = `SELECT n.id,n.project_id,COALESCE(n.task_id,0),n.kind,n.summary,n.data_json,n.created_at,COALESCE(n.delivered_at,0),COALESCE(n.acked_at,0)
-		FROM tasks t INDEXED BY tasks_project_state_idx JOIN notices n INDEXED BY notices_task_kind_idx ON n.task_id=t.id AND n.kind='review_cap_reached'
-		WHERE t.project_id=? AND n.project_id=t.project_id AND t.type='change' AND t.state<>'torn-down'
-		ORDER BY n.id`
-
-// ReviewCapNotices returns cap Notices regardless of the general decision cursor,
-// so a newer exact-head cap cannot be skipped by older reconciliation state.
-// Torn-down Tasks are excluded, so the scan does not grow with Project history.
-func (db *DB) ReviewCapNotices(ctx context.Context, projectID int64) ([]Notice, error) {
-	rows, err := db.QueryContext(ctx, reviewCapNoticesQuery, projectID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var notices []Notice
-	for rows.Next() {
-		var notice Notice
-		if err := rows.Scan(&notice.ID, &notice.ProjectID, &notice.TaskID, &notice.Kind, &notice.Summary, &notice.DataJSON, &notice.CreatedAt, &notice.DeliveredAt, &notice.AckedAt); err != nil {
-			return nil, err
-		}
-		notices = append(notices, notice)
-	}
-	return notices, rows.Err()
-}
-
 const decisionSourceNoticesQuery = `SELECT n.id,n.project_id,COALESCE(n.task_id,0),n.kind,n.summary,n.data_json,n.created_at,COALESCE(n.delivered_at,0),COALESCE(n.acked_at,0)
 		FROM notices n WHERE n.project_id=? AND n.id>COALESCE((SELECT last_notice_id FROM decision_notice_cursors WHERE project_id=?),0)
 		UNION
@@ -591,21 +488,6 @@ func (db *DB) ObsoleteTaskDecisions(ctx context.Context, taskID int64) error {
 		return err
 	}
 	return db.PersistProject(ctx, projectID)
-}
-
-// ObsoleteGreenhouseCoverageDecision retires a pending coverage choice after a complete Verdict.
-func (db *DB) ObsoleteGreenhouseCoverageDecision(ctx context.Context, taskID int64, repository, head, reason string) error {
-	result, err := db.ExecContext(ctx, `UPDATE decisions SET obsolete_at=?,obsolete_reason=?
-WHERE task_id=? AND kind='greenhouse_coverage' AND answered_at=0 AND obsolete_at=0
-AND origin=(SELECT 'greenhouse-coverage:t'||seq||':'||?||':'||? FROM tasks WHERE id=?)`, time.Now().UnixMilli(), reason, taskID, repository, head, taskID)
-	if err != nil {
-		return err
-	}
-	changed, err := result.RowsAffected()
-	if err != nil || changed == 0 {
-		return err
-	}
-	return db.PersistTask(ctx, taskID)
 }
 
 // ObsoleteResolvedDecisions removes unanswered questions whose situation has

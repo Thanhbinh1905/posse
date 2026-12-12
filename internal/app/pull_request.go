@@ -210,18 +210,15 @@ func (s *Service) preparePullRequestMerge(out *axi.Context, db *store.DB, projec
 			return axi.Failure("merge_refused", "released Task has no recorded gated commit", false)
 		}
 		workerPR := task.PRURL != ""
-		if fullPipelineSelected(task, "") && !workerPR {
-			if greenhouseFullPipelineTaskWithConfig(task, cfg, "") {
-				return axi.Failure("publish_required", "the Worker must publish this Greenhouse full-pipeline head before Merge", false)
-			}
-			return axi.Failure("candidate_promotion_required", "full-pipeline Tasks must publish through the validated private candidate promotion path", false, "Complete local validation and run `posse publish` from the private candidate checkout")
+		if task.MergeMode == "greenhouse" && !workerPR {
+			return axi.Failure("merge_refused", "a Greenhouse delivery Task merges only the PR its Worker reported at done", false)
 		}
 		if workerPR {
 			forge, err := forgeForRepository(ctx, project.Root, cfg, "")
 			if err != nil {
 				return err
 			}
-			if err := validateTaskPullRequest(ctx, db, project, task, forge, task.PRURL, gatedSHA); err != nil {
+			if err := validateWorkerPullRequest(ctx, project, task, forge, task.PRURL, gatedSHA); err != nil {
 				return err
 			}
 		}
@@ -250,16 +247,7 @@ func (s *Service) preparePullRequestMerge(out *axi.Context, db *store.DB, projec
 			}
 			return err
 		}
-		home, err := s.homePath()
-		if err != nil {
-			return err
-		}
-		if started, err := s.maybeAutoStartReviewRound(out, db, home, project, task); err != nil {
-			return err
-		} else if started {
-			return nil
-		}
-		if err := requireSelectedReviewAt(ctx, db, project, cfg, task, gatedSHA); err != nil {
+		if err := requireNoChangesRequested(ctx, db, task); err != nil {
 			return err
 		}
 		forge, err := forgeForRepository(ctx, project.Root, cfg, "")
@@ -270,7 +258,7 @@ func (s *Service) preparePullRequestMerge(out *axi.Context, db *store.DB, projec
 			return err
 		}
 		if workerPR {
-			if err := validateTaskPullRequest(ctx, db, project, task, forge, task.PRURL, gatedSHA); err != nil {
+			if err := validateWorkerPullRequest(ctx, project, task, forge, task.PRURL, gatedSHA); err != nil {
 				return err
 			}
 		} else {
@@ -386,9 +374,6 @@ func (s *Service) findOrCreateGitHubPullRequest(ctx context.Context, db *store.D
 		}
 		if mismatch != nil {
 			return "", false, pullRequestTargetMismatch(mismatch.URL, mismatch.BaseRefName, taskTargetBranch(project, task))
-		}
-		if description.expectedURL != "" && (!found || candidateURL != description.expectedURL) {
-			return "", false, axi.Failure("scope_pr_mismatch", "the amended Task must update its original open PR", false)
 		}
 		if !found {
 			if !foundOpenPR {
@@ -540,8 +525,8 @@ func (s *Service) refreshExistingPullRequest(ctx context.Context, db *store.DB, 
 		existingBody = strings.ReplaceAll(existingBody, publishBodyMarker("start", oldToken), publishBodyMarker("start", token))
 		existingBody = strings.ReplaceAll(existingBody, publishBodyMarker("end", oldToken), publishBodyMarker("end", token))
 	}
-	if description.retainEvidence != nil || description.refreshLegacy {
-		nextBody = preserveOmittedPublishBodyFields(existingBody, nextBody, token, description.retainEvidence)
+	if description.refreshLegacy {
+		nextBody = preserveOmittedPublishBodyFields(existingBody, nextBody, token)
 	}
 	nextBody, err = refreshPublishBody(existingBody, nextBody, token, description.refreshLegacy)
 	if err != nil {
@@ -770,7 +755,7 @@ func (s *Service) mergePullRequest(out *axi.Context, db *store.DB, project store
 		if err := requireGreenObservation(ctx, db, task); err != nil {
 			return err
 		}
-		if err := requireSelectedReviewAt(ctx, db, project, cfg, task, task.GatedSHA); err != nil {
+		if err := requireNoChangesRequested(ctx, db, task); err != nil {
 			return err
 		}
 		plan, err := task.AdmittedPlan()
@@ -787,7 +772,7 @@ func (s *Service) mergePullRequest(out *axi.Context, db *store.DB, project store
 		if err := s.recordMergeAuthority(ctx, db, project, task, plan, liveConfig, userQuote); err != nil {
 			return err
 		}
-		confirmed, confirmErr := s.reconcileMergedPullRequest(ctx, db, project, cfg, task, forge, number)
+		confirmed, confirmErr := s.reconcileMergedPullRequest(ctx, db, project, task, forge, number)
 		if confirmErr != nil {
 			return confirmErr
 		}
@@ -821,7 +806,7 @@ func (s *Service) mergePullRequest(out *axi.Context, db *store.DB, project store
 	if err := requireGreenObservation(ctx, db, task); err != nil {
 		return err
 	}
-	if err := requireSelectedReviewAt(ctx, db, project, cfg, task, task.GatedSHA); err != nil {
+	if err := requireNoChangesRequested(ctx, db, task); err != nil {
 		return err
 	}
 	if err := s.requirePRTargetFresh(ctx, db, project, cfg, task, "", task.MergeMode, task.GatedSHA); err != nil {
@@ -857,7 +842,7 @@ func (s *Service) mergePullRequest(out *axi.Context, db *store.DB, project store
 			}
 			return axi.Failure("pr_merge_failed", "GitLab did not merge the merge request", true, mergeErr.Error())
 		}
-		confirmed, confirmErr := s.reconcileMergedPullRequest(ctx, db, project, cfg, task, forge, number)
+		confirmed, confirmErr := s.reconcileMergedPullRequest(ctx, db, project, task, forge, number)
 		if confirmErr != nil {
 			return confirmErr
 		}
@@ -886,7 +871,7 @@ func (s *Service) mergePullRequest(out *axi.Context, db *store.DB, project store
 			}
 			return axi.Failure("pr_merge_failed", "GitHub did not merge the pull request", true, mergeErr.Error())
 		}
-		confirmed, confirmErr := s.reconcileMergedPullRequest(ctx, db, project, cfg, task, forge, number)
+		confirmed, confirmErr := s.reconcileMergedPullRequest(ctx, db, project, task, forge, number)
 		if confirmErr != nil {
 			return confirmErr
 		}
@@ -918,7 +903,7 @@ func pullRequestMergeRequested(ctx context.Context, db *store.DB, task store.Tas
 	return observation.PRURL == task.PRURL && observation.HeadSHA == task.GatedSHA && decodeChecks(observation.Checks).MergeRequested, nil
 }
 
-func (s *Service) reconcileMergedPullRequest(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, task store.Task, forge repositoryForge, number int) (bool, error) {
+func (s *Service) reconcileMergedPullRequest(ctx context.Context, db *store.DB, project store.Project, task store.Task, forge repositoryForge, number int) (bool, error) {
 	var state, head, target, mergeCommit string
 	if forge.Kind == "gitlab" {
 		mr, err := gitlabMR(ctx, forge, number)
@@ -970,7 +955,7 @@ func (s *Service) reconcileMergedPullRequest(ctx context.Context, db *store.DB, 
 	if head != task.GatedSHA || target != taskTargetBranch(project, task) || mergeCommit == "" {
 		return false, axi.Failure("pr_merged_ungated", "the forge reports a merged request, but its head, target, or merge commit does not match the gated request", false)
 	}
-	if err := requireSelectedReviewForMerge(ctx, db, project, cfg, task, head, mergeCommit); err != nil {
+	if err := requireNoChangesRequested(ctx, db, task); err != nil {
 		return false, err
 	}
 	observation, err := db.LatestPRObservation(ctx, task.ID)
@@ -1109,13 +1094,6 @@ func prDetails(ctx context.Context, db *store.DB, project store.Project, task st
 		"## Proof\n\n" + proof,
 		"## Risk And Rollback\n\n" + risk,
 		"## Documentation\n\n" + documentation,
-	}
-	if task.Type == "change" {
-		validation, err := validationSummaryFor(ctx, db, task, member)
-		if err != nil {
-			return "", "", err
-		}
-		sections = append(sections, validation.markdown())
 	}
 	body := strings.Join(sections, "\n\n") + "\n"
 	title := task.PRTitle
@@ -1309,7 +1287,7 @@ func (s *Service) refreshProjectPullRequests(ctx context.Context, db *store.DB, 
 	}
 }
 
-func (s *Service) reconcileCachedMergeReadiness(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, now time.Time) error {
+func (s *Service) reconcileCachedMergeReadiness(ctx context.Context, db *store.DB, project store.Project, now time.Time) error {
 	if project.IsWorkspace() {
 		return nil
 	}
@@ -1337,11 +1315,7 @@ func (s *Service) reconcileCachedMergeReadiness(ctx context.Context, db *store.D
 		if !slices.ContainsFunc(effect.Notices, func(notice store.Notice) bool { return notice.Kind == "merge_ready" }) {
 			continue
 		}
-		gateErr := requireSelectedReviewAt(ctx, db, project, cfg, task, observation.HeadSHA)
-		if gateErr == nil {
-			gateErr = pendingCandidateFailure(ctx, db, task)
-		}
-		if gateErr != nil {
+		if gateErr := requireNoChangesRequested(ctx, db, task); gateErr != nil {
 			if reviewGateRefusal(gateErr) {
 				continue
 			}
@@ -1369,7 +1343,7 @@ func (s *Service) pollProjectPullRequestsPass(ctx context.Context, db *store.DB,
 		return err
 	}
 	if claim == "" {
-		if err := s.reconcileCachedMergeReadiness(ctx, db, project, cfg, now); err != nil {
+		if err := s.reconcileCachedMergeReadiness(ctx, db, project, now); err != nil {
 			return err
 		}
 		if contended != nil {
@@ -1417,7 +1391,7 @@ func (s *Service) pollProjectPullRequestsPass(ctx context.Context, db *store.DB,
 	targetTips := make(map[string]prTargetFreshness)
 	for _, task := range watched {
 		var targetTip prTargetFreshness
-		requireCurrentTarget := cfg.Defaults.RequireCurrentTarget || taskUsesGreenhouseReviewProvider(task, cfg, "")
+		requireCurrentTarget := cfg.Defaults.RequireCurrentTarget
 		if requireCurrentTarget {
 			branch := taskTargetBranch(project, task)
 			fetched := false
@@ -1605,8 +1579,7 @@ func (s *Service) pollProjectPullRequestsPass(ctx context.Context, db *store.DB,
 	}
 	behind := []behindPR{}
 	moved := false
-	// Without the current-target rule, conflicting non-full-pipeline PRs bypass
-	// the queue; stale full-pipeline candidates use it to serialize refreshes.
+	// Without the current-target rule, conflicting PRs bypass the queue.
 	conflicts := []behindPR{}
 	for _, task := range watched {
 		if discardedRefTasks[task.ID] {
@@ -1656,9 +1629,8 @@ func (s *Service) pollProjectPullRequestsPass(ctx context.Context, db *store.DB,
 			continue
 		}
 		ciFailures := failures
-		retainGreenObservation := false
-		requireCurrentTarget := cfg.Defaults.RequireCurrentTarget || taskUsesGreenhouseReviewProvider(task, cfg, "")
-		if observation.State == "OPEN" && (requireCurrentTarget || observation.Mergeable == "CONFLICTING" || observation.Mergeable == "BEHIND" || fullPipelineSelected(task, "")) {
+		requireCurrentTarget := cfg.Defaults.RequireCurrentTarget
+		if observation.State == "OPEN" && (requireCurrentTarget || observation.Mergeable == "CONFLICTING" || observation.Mergeable == "BEHIND") {
 			freshness, freshnessErr := inspectPRTargetFreshness(ctx, project.Root, taskTargetBranch(project, task), observation.HeadSHA)
 			var beforeQuery prTargetFreshness
 			if freshnessErr == nil && !freshness.Fresh && requireCurrentTarget {
@@ -1670,7 +1642,7 @@ func (s *Service) pollProjectPullRequestsPass(ctx context.Context, db *store.DB,
 				}
 				continue
 			}
-			if !freshness.Fresh && !requireCurrentTarget && (observation.Mergeable == "CONFLICTING" || observation.Mergeable == "BEHIND") && !fullPipelineSelected(task, "") {
+			if !freshness.Fresh && !requireCurrentTarget && (observation.Mergeable == "CONFLICTING" || observation.Mergeable == "BEHIND") {
 				conflicts = append(conflicts, behindPR{task: task, freshness: freshness, headSHA: observation.HeadSHA})
 			} else if !freshness.Fresh {
 				// A target that advanced only during the query may hold this
@@ -1684,22 +1656,9 @@ func (s *Service) pollProjectPullRequestsPass(ctx context.Context, db *store.DB,
 						return err
 					}
 					behind = append(behind, behindPR{task: task, freshness: freshness, headSHA: observation.HeadSHA})
-					if fullPipelineSelected(task, "") && hasPrevious && previous.HeadSHA == observation.HeadSHA {
-						place, placeErr := db.PlaceInMergeQueue(ctx, task.ID, "", freshness.Branch, now.UnixMilli())
-						if placeErr != nil {
-							return placeErr
-						}
-						if !place.Head() {
-							observation.Checks = previous.Checks
-							failures = nil
-							retainGreenObservation = true
-						}
-					}
 				}
-				if !retainGreenObservation {
-					observation.Checks = stalePRChecks()
-					failures = nil
-				}
+				observation.Checks = stalePRChecks()
+				failures = nil
 			}
 		}
 		if observation.State == "MERGED" {
@@ -1772,10 +1731,7 @@ func (s *Service) pollProjectPullRequestsPass(ctx context.Context, db *store.DB,
 		// gate `posse merge` applies to the same head.
 		mergeReady := func(notice store.Notice) bool { return notice.Kind == "merge_ready" }
 		if slices.ContainsFunc(effect.Notices, mergeReady) {
-			gateErr := requireSelectedReviewAt(ctx, db, project, cfg, observed.task, observed.current.HeadSHA)
-			if gateErr == nil {
-				gateErr = pendingCandidateFailure(ctx, db, observed.task)
-			}
+			gateErr := requireNoChangesRequested(ctx, db, observed.task)
 			switch {
 			case gateErr == nil:
 			case reviewGateRefusal(gateErr):
@@ -1790,7 +1746,7 @@ func (s *Service) pollProjectPullRequestsPass(ctx context.Context, db *store.DB,
 		}
 		s.annotateMergeReadyNotices(ctx, db, project, observed.task, effect.Notices)
 		if observed.current.State == "MERGED" && (!observed.hasBefore || observed.previous.State != "MERGED") {
-			if notice, violated := reviewPolicyViolation(ctx, db, project, cfg, observed.task, observed.current); violated {
+			if notice, violated := reviewPolicyViolation(ctx, db, project, observed.task, observed.current); violated {
 				effect.Notices = append(effect.Notices, notice)
 			}
 		}
@@ -1811,11 +1767,6 @@ func (s *Service) pollProjectPullRequestsPass(ctx context.Context, db *store.DB,
 		if observed.current.State == "OPEN" {
 			if err := s.processCIObservation(ctx, db, project, observed.task, observed.current, observed.ciFailures, forge, ""); err != nil {
 				return err
-			}
-			if err := s.refreshPRValidationBlock(ctx, db, project, observed.task, forge, observed.current.PRURL, ""); err != nil {
-				if noticeErr := recordPRTaskWatchFailure(ctx, db, project, observed.task, err, now); noticeErr != nil {
-					return noticeErr
-				}
 			}
 		}
 		if recorded && observed.current.State == "CLOSED" {
@@ -1903,8 +1854,8 @@ func reviewGateRefusal(err error) bool {
 // reviewPolicyViolation evaluates the selected evidence for the head the forge
 // merged. A merge Posse did not guard still Merges (ADR 0011), but it never gains
 // a fabricated pass: the missing evidence is reported as a policy violation.
-func reviewPolicyViolation(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, task store.Task, merged store.PRObservation) (store.Notice, bool) {
-	err := requireSelectedReviewForMerge(ctx, db, project, cfg, task, merged.HeadSHA, merged.MergeCommit)
+func reviewPolicyViolation(ctx context.Context, db *store.DB, project store.Project, task store.Task, merged store.PRObservation) (store.Notice, bool) {
+	err := requireNoChangesRequested(ctx, db, task)
 	if err == nil {
 		return store.Notice{}, false
 	}

@@ -88,43 +88,6 @@ func TestTaskIntentClaimWaitsForSandboxStateLock(t *testing.T) {
 	}
 }
 
-func TestTeardownResumesCandidateCleanupAfterLegacyScratchStep(t *testing.T) {
-	ctx := context.Background()
-	db, err := store.OpenAt(filepath.Join(t.TempDir(), "posse.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	project, err := db.CreateProject(ctx, "shop", t.TempDir(), "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-	taskID, err := db.CreateTask(ctx, project.ID, store.Task{Seq: 1, Type: "change", Title: "Legacy teardown"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	step := "done:scratch.remove"
-	if err := db.StartIntent(ctx, project.ID, taskID, "teardown", step, marshalJSON(discardIntentPayload{Discard: true}), os.Getpid()); err != nil {
-		t.Fatal(err)
-	}
-	intent, err := db.IntentByTask(ctx, taskID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	called := 0
-	service := &Service{}
-	if err := service.runIntentStep(ctx, db, intent, "candidates.remove", func() error { called++; return nil }); err != nil {
-		t.Fatal(err)
-	}
-	current, err := db.IntentByTask(ctx, taskID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if called != 1 || current.Step != step {
-		t.Fatalf("candidate cleanup called %d times and intent step became %q; want once without rewinding %q", called, current.Step, step)
-	}
-}
-
 func TestIntentProcessAliveChecksBootAndStartTime(t *testing.T) {
 	bootID, startTime, err := store.ProcessIdentityForPID(os.Getpid())
 	if err != nil {

@@ -264,8 +264,12 @@ esac
 	mergeEnv := setEnv(f.leadEnv, "POSSE_TEST_ROOT", f.root)
 	mergeEnv = setEnv(mergeEnv, "POSSE_TEST_REMOTE", remote)
 	mergeEnv = setEnv(mergeEnv, "PATH", filepath.Join(f.root, "bin")+string(os.PathListSeparator)+filepath.Dir(pi)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	prURL := delivery["pr_url"].(string)
 	turn := greenhouseTaskTurn(t, f, task.ID)
-	if output, err := runBinaryAllowFailure(f.binary, task.WorktreePath, workerEnv, "signal", "done", "Greenhouse run passed", "--greenhouse-run", runID, "--turn", turn); err == nil || !strings.Contains(output, "git push origin HEAD:refs/heads/<task-branch>") {
+	if output, err := runBinaryAllowFailure(f.binary, task.WorktreePath, workerEnv, "signal", "done", "Greenhouse run passed", "--greenhouse-run", runID, "--turn", turn); err == nil || !strings.Contains(output, "flag_removed") || !strings.Contains(output, "--pr <url>") {
+		t.Fatalf("removed --greenhouse-run did not name --pr: err=%v output=%s", err, output)
+	}
+	if output, err := runBinaryAllowFailure(f.binary, task.WorktreePath, workerEnv, "signal", "done", "Greenhouse run passed", "--pr", prURL, "--turn", turn); err == nil || !strings.Contains(output, "git push origin HEAD:refs/heads/<task-branch>") {
 		t.Fatalf("missing Task branch did not explain the required handback push: err=%v output=%s", err, output)
 	}
 	gitTest(t, greenhouseEnv, task.WorktreePath, "push", "origin", branch)
@@ -274,24 +278,31 @@ esac
 	}
 
 	turn = greenhouseTaskTurn(t, f, task.ID)
-	if output, err := runBinaryAllowFailure(f.binary, task.WorktreePath, workerEnv, "signal", "done", "Greenhouse run passed", "--greenhouse-run", "forged-run-id", "--turn", turn); err == nil {
-		t.Fatalf("Posse accepted a forged Greenhouse run ID: %s", output)
+	if output, err := runBinaryAllowFailure(f.binary, task.WorktreePath, workerEnv, "signal", "done", "Greenhouse run passed", "--turn", turn); err == nil || !strings.Contains(output, "--pr") {
+		t.Fatalf("Posse accepted a Greenhouse done Signal without its PR: err=%v output=%s", err, output)
+	}
+	turn = greenhouseTaskTurn(t, f, task.ID)
+	if output, err := runBinaryAllowFailure(f.binary, task.WorktreePath, workerEnv, "signal", "done", "Greenhouse run passed", "--pr", "https://github.com/acme/shop/pull/18", "--turn", turn); err == nil {
+		t.Fatalf("Posse accepted a forged PR URL: %s", output)
 	}
 	if err := os.WriteFile(filepath.Join(f.root, "greenhouse-pr-moved"), []byte(strings.Repeat("f", 40)+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	turn = greenhouseTaskTurn(t, f, task.ID)
-	if output, err := runBinaryAllowFailure(f.binary, task.WorktreePath, workerEnv, "signal", "done", "Greenhouse run passed", "--greenhouse-run", runID, "--turn", turn); err == nil || !strings.Contains(output, "PR is not open with checks at gated head") {
+	if output, err := runBinaryAllowFailure(f.binary, task.WorktreePath, workerEnv, "signal", "done", "Greenhouse run passed", "--pr", prURL, "--turn", turn); err == nil || !strings.Contains(output, "pr_head_mismatch") {
 		t.Fatalf("Posse accepted a PR with a forged head: err=%v output=%s", err, output)
 	}
 	_ = os.Remove(filepath.Join(f.root, "greenhouse-pr-moved"))
 	turn = greenhouseTaskTurn(t, f, task.ID)
-	if output, err := runBinaryAllowFailure(f.binary, task.WorktreePath, workerEnv, "signal", "done", "Greenhouse run passed", "--greenhouse-run", runID, "--turn", turn); err != nil {
-		t.Fatalf("Posse rejected the real Greenhouse run at repaired head %s: %v", actualHead, output)
+	if output, err := runBinaryAllowFailure(f.binary, task.WorktreePath, workerEnv, "signal", "done", "Greenhouse run passed", "--pr", prURL, "--turn", turn); err != nil {
+		t.Fatalf("Posse rejected the Greenhouse PR at repaired head %s: %v", actualHead, output)
 	}
 	done := f.task(t, "t1")
 	if done.State != store.StateDone || done.GatedSHA != actualHead || done.PRURL != "https://github.com/acme/shop/pull/17" {
 		t.Fatalf("verified done Signal did not gate the exact Greenhouse delivery: %+v", done)
+	}
+	if _, err := f.client.Run(context.Background(), "pane", "report-agent", done.PaneID, "--source", "posse.fake", "--agent", "claude", "--state", "idle"); err != nil {
+		t.Fatal(err)
 	}
 	watchEnv := setEnv(mergeEnv, "POSSE_WATCH_TOKEN", "")
 	releaseCtx, cancelRelease := context.WithTimeout(context.Background(), 60*time.Second)
@@ -365,11 +376,8 @@ releaseFinished:
 		t.Fatal(err)
 	}
 	for _, notice := range notices {
-		if notice.TaskID == task.ID && notice.Kind == "greenhouse_review_failed" {
-			t.Fatalf("published, Greenhouse-approved head raised failure Notice during PR release: %+v", notice)
-		}
-		if notice.TaskID == task.ID && notice.Kind == "greenhouse_publish_queued" {
-			t.Fatalf("published, Greenhouse-approved head queued another publication: %+v", notice)
+		if notice.TaskID == task.ID && strings.HasPrefix(notice.Kind, "greenhouse_") {
+			t.Fatalf("Posse raised a Greenhouse Notice for a Worker-driven run: %+v", notice)
 		}
 	}
 	messages, err := stateDB.TaskMessagesAfter(context.Background(), task.ID, 0, 100)
@@ -382,21 +390,8 @@ releaseFinished:
 			t.Fatalf("published, Greenhouse-approved head queued another publication: %+v", message)
 		}
 	}
-	statusOutput := runPosse(t, f.binary, f.repo, mergeEnv, "--json", "list", "--full")
-	if !strings.Contains(statusOutput, `"greenhouse":"PR green"`) {
-		t.Fatalf("posse list omitted the green Greenhouse status: %s", statusOutput)
-	}
-	watchDB, err := store.OpenReadOnly(f.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	watch, watchErr := watchDB.GreenhouseTaskWatch(context.Background(), task.ID)
-	watchDB.Close()
-	if watchErr != nil || watch.RunID != runID || watch.Status != "ci-ready" {
-		t.Fatalf("Greenhouse Watch did not persist the completed run: %+v, %v", watch, watchErr)
-	}
 	watchOutput := runPosse(t, f.binary, f.repo, mergeEnv, "pr", "inspect", "t1")
-	watchDB, err = store.OpenReadOnly(f.home)
+	watchDB, err := store.OpenReadOnly(f.home)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -413,17 +408,19 @@ releaseFinished:
 	if err := os.WriteFile(filepath.Join(f.root, "greenhouse-pr-moved"), []byte(strings.Repeat("f", 40)+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if output, err := runBinaryAllowFailure(f.binary, f.repo, mergeEnv, "merge", "t1", "--execute", "--user-approved", "Merge the reviewed and green PR"); err == nil || !strings.Contains(output, "PR is not open with checks at gated head") {
+	if output, err := runBinaryAllowFailure(f.binary, f.repo, mergeEnv, "merge", "t1", "--execute", "--user-approved", "Merge the reviewed and green PR"); err == nil || !strings.Contains(output, "pr_head_mismatch") {
 		t.Fatalf("Posse did not reject the moved PR head: err=%v output=%s", err, output)
 	}
 	_ = os.Remove(filepath.Join(f.root, "greenhouse-pr-moved"))
 	if err := os.WriteFile(filepath.Join(f.root, "greenhouse-checks-red"), []byte("red\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if output, err := runBinaryAllowFailure(f.binary, f.repo, mergeEnv, "merge", "t1", "--execute", "--user-approved", "Merge the reviewed and green PR"); err == nil || !strings.Contains(output, "PR has a non-success check run") {
+	runPosse(t, f.binary, f.repo, mergeEnv, "pr", "inspect", "t1")
+	if output, err := runBinaryAllowFailure(f.binary, f.repo, mergeEnv, "merge", "t1", "--execute", "--user-approved", "Merge the reviewed and green PR"); err == nil || !strings.Contains(output, "checks_not_green") {
 		t.Fatalf("Posse did not reject failing PR checks: err=%v output=%s", err, output)
 	}
 	_ = os.Remove(filepath.Join(f.root, "greenhouse-checks-red"))
+	runPosse(t, f.binary, f.repo, mergeEnv, "pr", "inspect", "t1")
 	output, mergeErr := runBinaryAllowFailure(f.binary, f.repo, mergeEnv, "merge", "t1", "--execute", "--user-approved", "Merge the reviewed and green PR")
 	if mergeErr != nil || !strings.Contains(output, "merging") && !strings.Contains(output, "merged") {
 		current := f.task(t, "t1")

@@ -4,14 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/config"
-	"github.com/thanhbinh1905/posse/internal/greenhouse"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
@@ -55,31 +53,8 @@ func (s *Service) raiseNoticeDecisions(ctx context.Context, db *store.DB, projec
 			}
 		}
 	}
-	capNotices, err := db.ReviewCapNotices(ctx, project.ID)
-	if err != nil {
-		return err
-	}
-	byID := make(map[int64]store.Notice, len(notices)+len(capNotices))
 	for _, notice := range notices {
-		byID[notice.ID] = notice
-	}
-	latestCapNotice := map[int64]int64{}
-	for _, notice := range capNotices {
-		byID[notice.ID] = notice
-		if notice.ID > latestCapNotice[notice.TaskID] {
-			latestCapNotice[notice.TaskID] = notice.ID
-		}
-	}
-	notices = notices[:0]
-	for _, notice := range byID {
-		notices = append(notices, notice)
-	}
-	sort.Slice(notices, func(i, j int) bool { return notices[i].ID < notices[j].ID })
-	for _, notice := range notices {
-		if notice.Kind == "review_cap_reached" && latestCapNotice[notice.TaskID] != notice.ID {
-			continue
-		}
-		if notice.TaskID == 0 || !oneOfString(notice.Kind, "merge_ready", "task_failed", "task_lost", "task_done", "needs_decision", "worker_exited", "review_cap_reached", "quota_exhausted", "budget_exceeded", "greenhouse_partial_review") {
+		if notice.TaskID == 0 || !oneOfString(notice.Kind, "merge_ready", "task_failed", "task_lost", "task_done", "needs_decision", "worker_exited", "quota_exhausted", "budget_exceeded") {
 			continue
 		}
 		task, err := db.TaskByID(ctx, project.ID, notice.TaskID)
@@ -94,53 +69,6 @@ func (s *Service) raiseNoticeDecisions(ctx context.Context, db *store.DB, projec
 		}
 		request := store.DecisionRequest{ProjectID: project.ID, TaskID: task.ID, Origin: fmt.Sprintf("notice:%d", notice.ID)}
 		switch {
-		case greenhouseNeedsDecisionNotice(notice):
-			request.Kind = "worker_question"
-			request.Question = notice.Summary
-			request.Options = []string{"retry", "stop"}
-		case notice.Kind == "greenhouse_partial_review" && task.Type == "change":
-			var data struct {
-				Repository string                `json:"repo"`
-				Head       string                `json:"head"`
-				Result     greenhouse.HostResult `json:"result"`
-			}
-			if err := json.Unmarshal([]byte(notice.DataJSON), &data); err != nil {
-				return err
-			}
-			applies, err := greenhousePartialReviewApplies(ctx, db, task, data.Repository, data.Head)
-			if err != nil {
-				return err
-			}
-			if !applies {
-				continue
-			}
-			request.Kind = "greenhouse_coverage"
-			request.Origin = greenhouseCoverageDecisionOrigin(task.Seq, data.Repository, data.Head)
-			request.Question = greenhousePartialDecisionQuestion(data.Repository, data.Head, data.Result)
-			request.Options = []string{"accept-coverage-at-exact-head", "hold"}
-		case notice.Kind == "review_cap_reached" && task.Type == "change":
-			binding, used, max, err := reviewCapNoticeData(notice)
-			if err != nil {
-				return err
-			}
-			if err := db.ObsoleteStaleReviewCapDecisions(ctx, task.ID, reviewCapOrigin(task, binding.Head)); err != nil {
-				return err
-			}
-			request.Kind = "review_cap"
-			request.Origin = reviewCapOrigin(task, binding.Head)
-			request.Question = fmt.Sprintf("Review and repair cap reached for %s at %s (%s). %s. Choose how to proceed.", taskIDString(task.Seq), binding.label(), reviewCapUsageDescription(task, used, max), reviewCapRule(task, max))
-			request.Options = []string{"accept-head", "final-fix", "rethink", "discard"}
-			if grant, err := db.ReviewCapGrant(ctx, task.ID); err == nil {
-				var sameDecision bool
-				if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM decisions WHERE id=? AND origin=?)`, grant.DecisionID, request.Origin).Scan(&sameDecision); err != nil {
-					return err
-				}
-				if !sameDecision {
-					request.Options = []string{"accept-head", "rethink", "discard"}
-				}
-			} else if !store.IsNotFound(err) {
-				return err
-			}
 		case notice.Kind == "merge_ready" && (task.State == store.StateDone || task.State == store.StateMerging):
 			plan, err := task.AdmittedPlan()
 			if err != nil {
@@ -236,17 +164,6 @@ func (s *Service) raiseNoticeDecisions(ctx context.Context, db *store.DB, projec
 		return db.AdvanceDecisionNoticeCursor(ctx, project.ID, notices[len(notices)-1].ID)
 	}
 	return nil
-}
-
-func greenhouseNeedsDecisionNotice(notice store.Notice) bool {
-	if notice.Kind != "needs_decision" {
-		return false
-	}
-	var data struct {
-		Repository string `json:"repo"`
-		Head       string `json:"head"`
-	}
-	return json.Unmarshal([]byte(notice.DataJSON), &data) == nil && data.Repository != "" && data.Head != ""
 }
 
 func (s *Service) raiseWorkerExitedDecision(ctx context.Context, db *store.DB, project store.Project, task store.Task, notice store.Notice) error {
@@ -358,27 +275,10 @@ func (s *Service) decisions(ctx *axi.Context, args []string) error {
 		return err
 	}
 	rows := make([]any, 0, len(items))
-	pendingCap := false
 	for _, item := range items {
-		row := decisionOutput(ctx.Context, db, project.ID, item)
-		if item.Kind == "review_cap" && item.AnsweredAt == 0 && item.ObsoleteAt == 0 {
-			pendingCap = true
-			if project.IsWorkspace() {
-				task, err := db.TaskByID(ctx.Context, project.ID, item.TaskID)
-				if err != nil {
-					return err
-				}
-				if binding, err := currentReviewCapHead(ctx.Context, db, project, task); err == nil && binding.Head == row["head"] {
-					row["heads"] = binding.Targets
-				}
-			}
-		}
-		rows = append(rows, row)
+		rows = append(rows, decisionOutput(ctx.Context, db, project.ID, item))
 	}
 	help := "Run `posse decide <decision> <option> --user-approved \"<User's words>\"` to answer a Decision"
-	if pendingCap {
-		help = "Reply in the Lead chat to answer a Review-cap Decision. Name the Task or Decision and say what should happen. No command is needed."
-	}
 	return ctx.Print(axi.Object{{Key: "decisions", Value: rows}, {Key: "help", Value: []any{help}}})
 }
 
@@ -389,15 +289,6 @@ func decisionOutput(ctx context.Context, db *store.DB, projectID int64, d store.
 		"answer": d.Answer, "user_quote": d.UserQuote, "answer_actor": d.AnswerActor, "answer_reason": d.AnswerReason, "created_at": d.CreatedAt,
 		"answered_at": d.AnsweredAt, "kind": d.Kind, "task_launches": d.TaskLaunches,
 		"obsolete_at": d.ObsoleteAt, "obsolete_reason": d.ObsoleteReason,
-	}
-	if d.Kind == "review_cap" {
-		if _, head, ok := parseReviewCapOrigin(d.Origin); ok {
-			output["head"] = head
-		}
-	}
-	if d.Kind == "review_dispute" {
-		output["evidence"] = string(d.Evidence)
-		output["evidence_digest"] = d.EvidenceDigest
 	}
 	return output
 }
@@ -418,6 +309,11 @@ func (s *Service) decide(ctx *axi.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	for _, flag := range []string{"lead-reason", "head", "recover"} {
+		if _, given := parsed.Flags[flag]; given {
+			return axi.Failure("flag_removed", "--"+flag+" was removed with Review-cap Decisions", false, "Nothing replaces it; answer the Decision with `--user-approved \"<User's words>\"`")
+		}
+	}
 	if len(parsed.Positionals) != 2 {
 		return axi.Usage("decide requires <decision> <option>")
 	}
@@ -425,7 +321,7 @@ func (s *Service) decide(ctx *axi.Context, args []string) error {
 	if err != nil || id < 1 {
 		return axi.Usage("Decision id must be a positive number")
 	}
-	db, home, err := s.openDB()
+	db, _, err := s.openDB()
 	if err != nil {
 		return err
 	}
@@ -442,68 +338,10 @@ func (s *Service) decide(ctx *axi.Context, args []string) error {
 	if len(trimmedQuote) >= 2 && strings.HasPrefix(trimmedQuote, "<") && strings.HasSuffix(trimmedQuote, ">") {
 		return axi.Failure("user_approval_placeholder", "--user-approved requires the User's actual words, not a placeholder", false)
 	}
-	if _, supplied := parsed.Flags["lead-reason"]; supplied && (strings.TrimSpace(parsed.Flags["lead-reason"]) == "" || quote != "") {
-		return axi.Usage("--lead-reason requires a non-empty reason and cannot be combined with --user-approved")
-	}
 	role := s.configCallerRole(ctx.Context, db)
 	decisionBefore, err := db.Decision(ctx.Context, project.ID, id)
 	if err != nil {
 		return axi.Failure("decision_unknown", "Decision not found in this Project", false, "Run `posse decisions` to list pending Decisions")
-	}
-	shownHead, headSupplied := parsed.Flags["head"]
-	if headSupplied && (shownHead == "" || decisionBefore.Kind != "review_cap" || parsed.Bool("recover")) {
-		return axi.Usage("--head requires the full head from a Review-cap Decision and cannot be combined with --recover")
-	}
-	if parsed.Bool("recover") {
-		if decisionBefore.Kind != "review_cap" || decisionBefore.Answer != "final-fix" || parsed.Positionals[1] != "rethink" {
-			return axi.Failure("decision_refused", "recovery requires an answered final-fix Review-cap Decision and a new explicit rethink choice", false)
-		}
-		task, err := db.TaskByID(ctx.Context, project.ID, decisionBefore.TaskID)
-		if err != nil {
-			return err
-		}
-		binding, err := currentReviewCapHead(ctx.Context, db, project, task)
-		if err != nil {
-			return err
-		}
-		cfg, err := config.Load(home, project.Name)
-		if err != nil {
-			return err
-		}
-		if role == "lead" && !(cfg.Autonomy.Yolo && strings.TrimSpace(parsed.Flags["lead-reason"]) != "") && strings.TrimSpace(quote) == "" {
-			return axi.Failure("user_only", "recovery requires a new User choice or an audited YOLO Lead choice", false)
-		}
-		recovered, err := db.RaiseDecision(ctx.Context, store.DecisionRequest{ProjectID: project.ID, TaskID: task.ID, Kind: "review_cap", Origin: reviewCapOrigin(task, binding.Head) + ":recovery:" + strconv.FormatInt(id, 10), Question: fmt.Sprintf("Rethink after final-fix Decision #%d; prior answers remain unchanged", id), Options: []string{"rethink"}})
-		if err != nil {
-			return err
-		}
-		id, decisionBefore = recovered.ID, recovered
-	}
-	if decisionBefore.Kind == "review_cap" && parsed.Positionals[1] == "final-fix" {
-		grant, err := db.ReviewCapGrant(ctx.Context, decisionBefore.TaskID)
-		if err == nil && grant.DecisionID != id {
-			return axi.Failure("review_final_fix_spent", "the one final repair and Review allowance belongs to another Decision", false, "Choose `accept-head` or `rethink` instead")
-		}
-		if err != nil && !store.IsNotFound(err) {
-			return err
-		}
-	}
-	if reason := strings.TrimSpace(parsed.Flags["lead-reason"]); reason != "" {
-		cfg, cfgErr := config.Load(home, project.Name)
-		if role != "lead" || decisionBefore.Kind != "review_cap" || cfgErr != nil || !cfg.Autonomy.Yolo {
-			return axi.Failure("decision_refused", "--lead-reason is only available to a Lead for a review_cap Decision under delegated review autonomy", false)
-		}
-		if err := requireReviewCapAnswerHead(ctx.Context, db, project, decisionBefore, shownHead); err != nil {
-			return err
-		}
-		decision, err := db.AnswerDecisionAs(ctx.Context, project.ID, id, parsed.Positionals[1], "lead", "", reason)
-		if err != nil {
-			return axi.Failure("decision_refused", err.Error(), false, "Run `posse decisions` to inspect valid options")
-		}
-		if err := s.deliverNotices(ctx.Context, db, project); err != nil && !isHerdrUnavailable(err) {
-			return err
-		}
-		return ctx.Print(axi.Object{{Key: "decision", Value: decisionOutput(ctx.Context, db, project.ID, decision)}, {Key: "help", Value: []any{"The Lead's review-cap choice is recorded with its reason and exact-head binding"}}})
 	}
 	if decisionBefore.Kind == "teardown_dependants" && parsed.Positionals[1] == "re-point" {
 		replacementID := strings.TrimSpace(parsed.Flags["to"])
@@ -523,11 +361,6 @@ func (s *Service) decide(ctx *axi.Context, args []string) error {
 	}
 	if role == "lead" && strings.TrimSpace(quote) == "" {
 		return axi.Failure("user_only", "only the User answers a Decision; the Lead must quote the User", false, "Pass `--user-approved \"<User's words>\"` after the User answers")
-	}
-	if headSupplied {
-		if err := requireReviewCapAnswerHead(ctx.Context, db, project, decisionBefore, shownHead); err != nil {
-			return err
-		}
 	}
 	if quote == "" {
 		quote = parsed.Positionals[1]

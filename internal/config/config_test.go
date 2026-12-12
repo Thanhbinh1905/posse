@@ -309,61 +309,21 @@ func TestLoadRefusesRemovedAutoRecover(t *testing.T) {
 	}
 }
 
-func TestReviewParallelProjectSetting(t *testing.T) {
-	home := t.TempDir()
-	writeConfig(t, filepath.Join(home, "projects", "shop", "config.toml"), `review_parallel = "greenhouse"`)
-	cfg, err := Load(home, "shop")
-	if err != nil || cfg.ReviewParallel != "greenhouse" {
-		t.Fatalf("review_parallel = %q, %v", cfg.ReviewParallel, err)
-	}
-	writeConfig(t, filepath.Join(home, "projects", "shop", "config.toml"), `review_parallel = "builtin"`)
-	if _, err := Load(home, "shop"); err == nil || !strings.Contains(err.Error(), "review_parallel") {
-		t.Fatalf("unsupported review_parallel was accepted: %v", err)
-	}
-}
-
 func TestValidationLoopDefaultsAndProjectOverrides(t *testing.T) {
 	home := t.TempDir()
-	writeConfig(t, filepath.Join(home, "config.toml"), `[review_loop]
-max_rounds = 2
-guidance = ["docs/review.md"]
-
-[gate_loop]
+	writeConfig(t, filepath.Join(home, "config.toml"), `[gate_loop]
 max_fix_rounds = 0
 
 [ci_loop]
 max_fix_rounds = 1
 rerun_cancelled = 0
 `)
-	writeConfig(t, filepath.Join(home, "projects", "shop", "config.toml"), `[review_loop]
-max_rounds = 1
-auto_start = false
-greenhouse_timeout = "45m"
-`)
 	cfg, err := Load(home, "shop")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.ReviewLoop.MaxRounds != 1 || cfg.ReviewLoop.AutoStart || cfg.ReviewLoop.BlockAt != "P1" || !cfg.ReviewLoop.Enabled || cfg.ReviewLoop.GreenhouseTimeout != "45m" || !reflect.DeepEqual(cfg.ReviewLoop.Guidance, []string{"docs/review.md"}) {
-		t.Fatalf("effective review loop = %#v", cfg.ReviewLoop)
-	}
 	if cfg.CILoop.MaxFixRounds != 1 || cfg.CILoop.RerunCancelled != 0 || !strings.Contains(strings.Join(cfg.Warnings, "\n"), "gate_loop was removed") {
 		t.Fatalf("effective CI loop = %#v, warnings = %v", cfg.CILoop, cfg.Warnings)
-	}
-
-	writeConfig(t, filepath.Join(home, "config.toml"), "[profiles.reviewer]\nkind = \"codex\"\n")
-	writeConfig(t, filepath.Join(home, "projects", "shop", "config.toml"), "[review_loop]\nprofile = \"reviewer\"\n")
-	if cfg, err := Load(home, "shop"); err != nil || cfg.ReviewLoop.Profile != "reviewer" || cfg.ReviewLoop.GreenhouseTimeout != "90m" {
-		t.Fatalf("Project review_loop.profile = %q, %v", cfg.ReviewLoop.Profile, err)
-	}
-	writeConfig(t, filepath.Join(home, "projects", "shop", "config.toml"), "[review_loop]\nprofile = \"missing\"\n")
-	if _, err := Load(home, "shop"); err == nil || !strings.Contains(err.Error(), "review_loop.profile") {
-		t.Fatalf("unknown review_loop.profile error = %v", err)
-	}
-
-	writeConfig(t, filepath.Join(home, "config.toml"), "[review_loop]\nmax_rounds = 4\n")
-	if _, err := Load(home, ""); err == nil || !strings.Contains(err.Error(), "review_loop.max_rounds") {
-		t.Fatalf("max_rounds=4 config error = %v", err)
 	}
 }
 

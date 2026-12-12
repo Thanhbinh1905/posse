@@ -56,7 +56,6 @@ done
 		{"defaults.delivery", mode}, {"defaults.max_workers", "8"},
 		{"profiles.author.kind", "claude"}, {"profiles.author.model", "model-a"},
 		{"profiles.reviewer.kind", "claude"}, {"profiles.reviewer.model", "model-b"},
-		{"review_loop.auto_start", "false"},
 	} {
 		f.ok(t, f.repo, f.env, "config", "set", setting[0], setting[1])
 	}

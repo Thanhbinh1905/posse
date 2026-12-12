@@ -303,18 +303,8 @@ func TestFullJSONHomeCarriesBoardFields(t *testing.T) {
 	if _, err := fixture.db.ExecContext(ctx, `UPDATE tasks SET profile='deep',created_at=? WHERE id=?`, created, fixture.task.ID); err != nil {
 		t.Fatal(err)
 	}
-	sha := strings.Repeat("a", 40)
-	for round, status := range []string{"verdict", "admitted"} {
-		reviewID, err := fixture.db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: round + 2, Type: "review", Title: "Review", ReviewsTaskID: fixture.task.ID})
-		if err != nil {
-			t.Fatal(err)
-		}
-		verdict := any(nil)
-		if status == "verdict" {
-			verdict = "changes_requested"
-		}
-		if _, err := fixture.db.ExecContext(ctx, `INSERT INTO review_rounds(ship_task_id,round,review_task_id,repository,scope_kind,scope_base_sha,head_sha,target_commit_sha,baseline_tree,delta_sha256,conflicted_paths_json,status,verdict,created_at) VALUES(?,?,?,'shop','full',?,?,?,?,?,'[]',?,?,1)`,
-			fixture.task.ID, round+1, reviewID, sha, sha, sha, sha, strings.Repeat("b", 64), status, verdict); err != nil {
+	for round := range 2 {
+		if _, err := fixture.db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: round + 2, Type: "review", Title: "Review", ReviewsTaskID: fixture.task.ID}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -349,15 +339,14 @@ func TestFullJSONHomeCarriesBoardFields(t *testing.T) {
 		t.Fatalf("home omitted t1: %s", output)
 	}
 	want := map[string]any{
-		"profile":      "deep",
-		"created_at":   time.UnixMilli(created).UTC().Format(time.RFC3339),
-		"ticket":       "#571",
-		"ci":           "failure",
-		"review_round": float64(2),
-		"intent":       "User's words: \"one view\"",
-		"pr_state":     "OPEN",
-		"pr_url":       task.PRURL,
-		"last_signal":  "working: rebased on main",
+		"profile":     "deep",
+		"created_at":  time.UnixMilli(created).UTC().Format(time.RFC3339),
+		"ticket":      "#571",
+		"ci":          "failure",
+		"intent":      "User's words: \"one view\"",
+		"pr_state":    "OPEN",
+		"pr_url":      task.PRURL,
+		"last_signal": "working: rebased on main",
 	}
 	for key, value := range want {
 		if row[key] != value {

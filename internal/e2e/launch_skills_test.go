@@ -157,7 +157,7 @@ while [ ! -e "$POSSE_E2E_RELEASE" ]; do sleep 0.05; done
 			remote := filepath.Join(root, "remote.git")
 			initRepository(t, repo, remote, env)
 			config := "[lead]\nkind = \"" + kind + "\"\n\n[defaults]\ndelivery = \"local\"\nauto_teardown = \"never\"\nmax_workers = 2\n\n[pool]\nkeep_idle = 1\n\n[profiles.worker]\nkind = \"" + kind + "\"\n\n[dispatch.default]\nuse = \"worker\"\n"
-			skills := "\n[skills]\nlead = [\"posse-whats-next\", \"posse-catch-up\"]\nchange = [\"posse-deslop\", \"" + customSkill + "\"]\nreview = [\"posse-review\"]\nresearch = [\"posse-research\"]\n"
+			skills := "\n[skills]\nlead = [\"posse-whats-next\", \"posse-catch-up\"]\nchange = [\"posse-deslop\", \"" + customSkill + "\"]\nreview = [\"posse-unslop\"]\nresearch = [\"posse-research\"]\n"
 			if err := os.WriteFile(filepath.Join(root, "posse", "config.toml"), []byte(config+skills), 0o600); err != nil {
 				t.Fatal(err)
 			}
