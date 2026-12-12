@@ -246,26 +246,6 @@ func TestKnowledgeSourcesPointToReportsNotLiveState(t *testing.T) {
 	runPreferenceSetCLI(t, f.service, 0, "knowledge", "set", "outcome", "--file", body, "--source", "report:shop/t3", "--user")
 }
 
-func TestWorkerCannotWriteKnowledge(t *testing.T) {
-	f := newPreferenceSetFixture(t)
-	enableKnowledge(t, f.home, 0)
-	writePreferenceFile(t, f.home, "projects/shop/knowledge/fact.md", "---\nsource: user\nverified: 2026-10-01\nload: always\n---\nFact.\n")
-	t.Chdir(f.repo)
-	t.Setenv(workerHomeEnv, f.home)
-	body := writeKnowledgeBody(t, f.root, "Worker fact.\n")
-	output := runPreferenceSetCLI(t, f.service, 1, "knowledge", "set", "worker-fact", "--file", body, "--source", "user")
-	if !strings.Contains(output, "worker_forbidden") || fileExists(filepath.Join(f.home, "projects", "shop", "knowledge", "worker-fact.md")) {
-		t.Fatalf("Worker wrote knowledge: %s", output)
-	}
-	output = runPreferenceSetCLI(t, f.service, 1, "knowledge", "archive", "fact", "--reason", "x")
-	if !strings.Contains(output, "worker_forbidden") || !fileExists(filepath.Join(f.home, "projects", "shop", "knowledge", "fact.md")) {
-		t.Fatalf("Worker archived knowledge: %s", output)
-	}
-	if output := runPreferenceSetCLI(t, f.service, 0, "knowledge", "show", "fact", "--project", "shop"); !strings.Contains(output, "Fact.") {
-		t.Fatalf("Worker could not read knowledge on demand: %s", output)
-	}
-}
-
 func TestWorkerKnowledgeIsFrozenAtAdmission(t *testing.T) {
 	f := newPreferenceSetFixture(t)
 	enableKnowledge(t, f.home, 0)

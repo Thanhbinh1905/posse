@@ -995,14 +995,12 @@ func testGreenhouseRecoverInterruptedReview(t *testing.T, isolated, amended bool
 	c.requireNoVerdictFor(t, head)
 	t.Logf("ordinary review remains recovery-required after the daemon and executor exit: %s", recovery)
 
-	workerEnv := setEnv(setEnv(c.env, "HERDR_PANE_ID", c.change.PaneID), "POSSE_TASK_ID", c.change.ContainmentMarker)
 	base := strings.TrimSpace(gitTest(t, f.env, f.repo, "rev-parse", "main"))
 	for _, test := range []struct {
 		name, dir, code string
 		env             []string
 		args            []string
 	}{
-		{"worker", c.change.WorktreePath, "worker_forbidden", workerEnv, args},
 		{"other Task", f.repo, "greenhouse_head_mismatch", c.env, []string{"review", "recover", "t2", "--head", head, "--recovery", recovery, "--json"}},
 		{"other repo", f.repo, "usage", c.env, append(append([]string(nil), args...), "--repo", "other")},
 		{"other head", f.repo, "greenhouse_head_mismatch", c.env, []string{"review", "recover", "t1", "--head", base, "--recovery", recovery, "--json"}},
@@ -1149,7 +1147,7 @@ func (c *greenhouseContract) posse(env []string, dir string, args ...string) (st
 	cli := app.New("", nil).CLI()
 	actualArgs, agentOnly, changed := normalizeE2ECLIArgs(cli.Root, args)
 	command := exec.Command(c.f.binary, actualArgs...)
-	command.Dir, command.Env = dir, taskAuthorGenerationEnv(env)
+	command.Dir, command.Env = dir, env
 	output, err := command.CombinedOutput()
 	if agentOnly && changed && len(output) > 0 {
 		decoded, decodeErr := axi.DecodeCLIOutput(string(output))

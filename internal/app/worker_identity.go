@@ -7,79 +7,11 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
 // workerHomeEnv is set in every Worker pane to the posse home that owns it.
 const workerHomeEnv = "POSSE_WORKER_HOME"
-
-// workerCommands are the only commands a Worker may run against its own posse
-// home.
-const workerAllowedCommands = "`posse brief`, `posse status`, `posse signal`, `posse publish`, `posse validate`, `posse heavy`, `posse show <own-task>` or the assigned Change for Review Workers, `posse review <own-task>`, `posse review followups` for assigned findings, `posse candidate abandon`, `posse _context`, `posse research <list|show|cancel|start|wait|follow-up>` for own children, `posse knowledge show` and `posse config <show|schema>`"
-
-var workerCommands = map[string]bool{
-	"show":               true,
-	"review":             true,
-	"review followups":   true,
-	"brief":              true,
-	"status":             true,
-	"signal":             true,
-	"publish":            true,
-	"heavy":              true,
-	"validate":           true,
-	"candidate abandon":  true,
-	"_context":           true,
-	"config schema":      true,
-	"research list":      true,
-	"research show":      true,
-	"research cancel":    true,
-	"research start":     true,
-	"research wait":      true,
-	"research follow-up": true,
-	"config show":        true,
-	"knowledge show":     true,
-}
-
-// guardWorkers wraps every handler in the tree so a Worker cannot run
-// state-changing commands against the posse home it belongs to.
-func (s *Service) guardWorkers(command *axi.Command, path []string) {
-	if command.Handler != nil {
-		name := strings.Join(path, " ")
-		next := command.Handler
-		command.Handler = func(ctx *axi.Context, args []string) error {
-			if err := s.refuseWorker(ctx.Context, name); err != nil {
-				return err
-			}
-			return next(ctx, args)
-		}
-	}
-	for _, sub := range command.Subcommands {
-		s.guardWorkers(sub, append(append([]string(nil), path...), sub.Name))
-	}
-}
-
-func (s *Service) refuseWorker(ctx context.Context, command string) error {
-	if workerCommands[command] {
-		return nil
-	}
-	home, err := s.homePath()
-	if err != nil {
-		return nil
-	}
-	if !s.workerCaller(ctx, home) {
-		return nil
-	}
-	name := "posse"
-	if command != "" {
-		name += " " + command
-	}
-	return axi.Failure("worker_forbidden",
-		"`"+name+"` did not run against the posse home "+home+". Allowed Posse commands: "+workerAllowedCommands+".",
-		false,
-		"Experiment with posse under a temporary POSSE_HOME and an isolated Herdr server",
-		"Report what the Lead should do with `posse signal needs-decision`")
-}
 
 func (s *Service) openInspectionDB(ctx context.Context) (*store.DB, string, bool, error) {
 	home, err := s.homePath()
@@ -92,18 +24,6 @@ func (s *Service) openInspectionDB(ctx context.Context) (*store.DB, string, bool
 	}
 	db, _, err := s.openDB()
 	return db, home, false, err
-}
-
-func (s *Service) requireWorkerOwnTask(ctx context.Context, db *store.DB, project store.Project, task store.Task) error {
-	home, err := s.homePath()
-	if err != nil {
-		return workerOwnTaskRefusal()
-	}
-	current, err := workerIdentityTask(ctx, db, home)
-	if err != nil || current.ID != task.ID || current.ProjectID != project.ID {
-		return workerOwnTaskRefusal()
-	}
-	return nil
 }
 
 func workerIdentityTask(ctx context.Context, db *store.DB, home string) (store.Task, error) {
@@ -146,10 +66,6 @@ func workerAncestorTask(ctx context.Context, db *store.DB, home string) (store.T
 		identity, found = task, true
 	}
 	return identity, found, nil
-}
-
-func workerOwnTaskRefusal() error {
-	return axi.Failure("worker_forbidden", "The command did not run; Workers may inspect only their own Task or use `posse show` for the Change they are assigned to review. Allowed Posse commands: "+workerAllowedCommands, false)
 }
 
 // workerCaller reports whether this process runs on behalf of a Worker of

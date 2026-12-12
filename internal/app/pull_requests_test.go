@@ -52,9 +52,6 @@ func TestGreenhousePRReleaseDoesNotRequirePrivateCandidatePromotion(t *testing.T
 		t.Fatal(err)
 	}
 	attachPRFixtureSandbox(t, fixture)
-	if _, err := fixture.db.ClaimBranchAuthor(context.Background(), fixture.repo, fixture.task.Branch, fixture.task.ID, 1, fixture.headSHA, fixture.headSHA, false); err != nil {
-		t.Fatal(err)
-	}
 	gitTest(t, fixture.worktree, "push", "origin", fixture.task.Branch)
 	prURL := "https://github.com/acme/shop/pull/17"
 	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE tasks SET pr_url=?,profile='worker',launches=1 WHERE id=?`, prURL, fixture.task.ID); err != nil {

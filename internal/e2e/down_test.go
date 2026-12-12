@@ -228,9 +228,6 @@ func TestDownExecuteFromLeadShutsEverythingDown(t *testing.T) {
 func TestDownExecuteRefusesMergingTaskAndWorkers(t *testing.T) {
 	f := newWorkerTabsFixture(t)
 	task := f.start(t, "t1", "Merging worker", "merging-worker")
-	for _, args := range [][]string{{"down", "--plan"}, {"down", "--execute", "--user-approved", "ok"}} {
-		runPosseExpectingFailure(t, f, f.repo, workerSignalEnv(f, task), "worker_forbidden", args...)
-	}
 
 	db, err := store.Open(f.home)
 	if err != nil {

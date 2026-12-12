@@ -212,12 +212,7 @@ func (s *Service) spawnTask(ctx *axi.Context, args []string, generated *generate
 		if pane, found := findTaskPane(snapshot.Panes, source); found && pane.Agent != "" {
 			return axi.Failure("adoption_refused", "the source Task still has a live executor; stop it before adoption", false)
 		}
-		lock, err := acquireTaskBranchAuthorLock(ctx.Context, db, project.Root, source.Branch)
-		if err != nil {
-			return err
-		}
-		defer lock.Close()
-		adoption, err = s.prepareTaskAdoption(ctx.Context, db, project, cfg, source)
+		adoption, err = s.prepareTaskAdoption(ctx.Context, project, cfg, source)
 		if err != nil {
 			return err
 		}
@@ -772,34 +767,6 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 		_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, err.Error())
 		return err
 	}
-	generation := int64(0)
-	if task.Type == "change" {
-		adoptions, adoptErr := db.TaskAdoptions(ctx.Context, task.ID)
-		if adoptErr != nil {
-			return adoptErr
-		}
-		adopted := false
-		for _, a := range adoptions {
-			if a.TaskID == task.ID && launch == 1 {
-				generation = a.Generation
-				if err := db.RequireBranchAuthor(ctx.Context, a.Repository, a.Branch, task.ID, generation); err != nil {
-					return err
-				}
-				adopted = true
-				break
-			}
-		}
-		if !adopted {
-			generation, err = claimTaskBranchAuthor(ctx.Context, db, task, launch, false)
-		}
-		if err == nil && generation > 0 {
-			err = exportTaskAuthorGeneration(ctx.Context, s, opened.PaneID, generation)
-		}
-		if err != nil {
-			_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, err.Error())
-			return err
-		}
-	}
 	workerName := agentName(project.Name, sequence, launch)
 	if err := s.runIntentStep(ctx.Context, db, intent, "agent.record", func() error {
 		return db.UpdateTaskLaunch(ctx.Context, taskID, worktreePath, opened.WorkspaceID, opened.PaneID, worktreeLabel, workerName)
@@ -869,19 +836,6 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 	if err := s.runIntentStep(ctx.Context, db, intent, "launch.write", func() error { return writeFile(launchPath, []byte(launchContents)) }); err != nil {
 		_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, err.Error())
 		return err
-	}
-	if generation > 0 {
-		bundlePath := filepath.Join(taskHome, fmt.Sprintf("author-handoff-launch-%d.json", launch))
-		if err := s.runIntentStep(ctx.Context, db, intent, "branch-author.handoff", func() error {
-			bundle, err := buildBranchAuthorHandoffBundle(ctx.Context, db, home, project.Name, task, launch, generation)
-			if err != nil {
-				return err
-			}
-			return writeFile(bundlePath, bundle)
-		}); err != nil {
-			_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, err.Error())
-			return err
-		}
 	}
 	// Keep the existing opening-argument path for Codex and OpenCode.
 	openingPrompt := kind == "codex" || kind == "opencode"
@@ -2226,15 +2180,6 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 			}
 		}
 	}
-	if verb == "done" && task.Type == "change" && !project.IsWorkspace() && task.MergeMode == "local" && !noChange && !isFullPipelineTask(task, "") {
-		head, err := gitOutput(ctx.Context, task.WorktreePath, "rev-parse", "HEAD")
-		if err != nil {
-			return err
-		}
-		if err := updateWorkerBranchAuthorHead(ctx.Context, db, task, head); err != nil {
-			return err
-		}
-	}
 	var state store.State
 	if noChange {
 		// No candidate or head to validate: the Task changed nothing.
@@ -2477,9 +2422,6 @@ func (s *Service) send(ctx *axi.Context, args []string) (returnErr error) {
 	task, err := s.currentTask(ctx.Context, db, project, parsed.Positionals[0])
 	if err != nil {
 		return err
-	}
-	if err := requireCurrentTaskBranchAuthor(ctx.Context, db, task); err != nil {
-		return axi.Failure("message_refused", "Task does not hold the current branch author claim", false, err.Error())
 	}
 	// Plain sends refresh PR state best-effort to retain the merged-PR guard,
 	// but refresh failures must not prevent delivery using the last observation.
@@ -3441,7 +3383,6 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 		return failure(axi.Failure("relaunch_sandbox_missing", "Task has no recorded Sandbox or branch", false))
 	}
 	launch := task.Launches + 1
-	generation := int64(0)
 	payload := `{}`
 	if automatic {
 		payload = `{"automatic_recovery":true}`
@@ -3464,38 +3405,11 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 		if pane.PaneID == "" || pane.Agent != "" || s.paneHasAgentAuthority(ctx, pane.PaneID) {
 			return failure(prReleaseRefused("the released Task executor is still present and cannot be verified as stopped", true))
 		}
-		preserved := task
-		preserved.WorktreePath = project.Root
-		if err := requireReleasedTaskBranchHead(ctx, db, preserved); err != nil {
-			return failure(err)
-		}
-		generation, err = claimTaskBranchAuthor(ctx, db, preserved, launch, true)
-		if err != nil {
-			return failure(err)
-		}
 		sandbox, err = acquireSandboxForExistingBranch(ctx, db, project, task, home, cfg.Pool.Clean, cfg.Pool.Setup)
 		if err != nil {
 			return failure(err)
 		}
 		task.SandboxID, task.WorktreePath = sandbox.ID, sandbox.Path
-		repository, err := gitCommonDir(ctx, sandbox.Path)
-		if err != nil {
-			_, releaseErr := releaseSandbox(ctx, db, project, task, cfg.Pool.Clean, false)
-			return failure(errors.Join(err, releaseErr))
-		}
-		claim, err := db.BranchAuthor(ctx, repository, task.Branch)
-		if err != nil {
-			_, releaseErr := releaseSandbox(ctx, db, project, task, cfg.Pool.Clean, false)
-			return failure(errors.Join(err, releaseErr))
-		}
-		head, err := taskBranchAuthorHead(ctx, sandbox.Path, task.Branch)
-		if err != nil || head != claim.HeadSHA {
-			_, releaseErr := releaseSandbox(ctx, db, project, task, cfg.Pool.Clean, false)
-			if err == nil {
-				err = store.ErrBranchAuthorHeadChanged
-			}
-			return failure(errors.Join(err, releaseErr))
-		}
 	}
 	var changedPlanFields []string
 	if revision != nil {
@@ -3595,17 +3509,6 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 	}
 	if err := stopTaskHarnessDaemons(task.WorktreePath); err != nil {
 		return failure(err)
-	}
-	if task.Type == "change" {
-		if generation == 0 {
-			generation, err = claimTaskBranchAuthor(ctx, db, task, launch, true)
-		}
-		if err == nil && generation > 0 {
-			err = exportTaskAuthorGeneration(ctx, s, pane.PaneID, generation)
-		}
-		if err != nil {
-			return failure(err)
-		}
 	}
 	if prepareChanged || kindConfig.Prepare != "" {
 		if err := track("repository.prepare", func() error {
@@ -3724,17 +3627,6 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 		}
 		if len(changedPlanFields) > 0 {
 			instructions = append(instructions, []byte("\nThis relaunch revised the admitted plan fields: "+strings.Join(changedPlanFields, ", ")+". Earlier evidence tied to the previous revision is invalid.\n")...)
-		}
-		if generation > 0 {
-			bundle, err := buildBranchAuthorHandoffBundle(ctx, db, home, project.Name, task, launch, generation)
-			if err != nil {
-				return err
-			}
-			bundlePath := filepath.Join(filepath.Dir(relaunchPath), fmt.Sprintf("author-handoff-launch-%d.json", launch))
-			if err := writeFile(bundlePath, bundle); err != nil {
-				return err
-			}
-			instructions = append(instructions, []byte(fmt.Sprintf("\nBranch author handoff bundle: `%s`. It contains the exact Task scope, current findings, candidate state, validation evidence, and branch head for this launch.\n", bundlePath))...)
 		}
 		return writeFile(relaunchPath, instructions)
 	}); err != nil {

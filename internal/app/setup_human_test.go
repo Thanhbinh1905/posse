@@ -63,7 +63,6 @@ func TestHumanSetupAppliesWithoutHerdrServer(t *testing.T) {
 		"+  Herdr plugin and agent integrations: will be added\n",
 		"+  SessionStart hook for Claude Code, Codex: will be added\n",
 		"     Codex asks once to trust its new hook.\n",
-		"+  Worker guard hook for Claude Code, Codex",
 		"+  Recommended workflow skills: will be added\n",
 	} {
 		if !strings.Contains(preview, want) {
@@ -87,7 +86,6 @@ func TestHumanSetupAppliesWithoutHerdrServer(t *testing.T) {
 	for _, want := range []string{
 		"✓  Herdr plugin and agent integrations\n",
 		"✓  SessionStart hook for Claude Code, Codex\n",
-		"✓  Worker guard hook for Claude Code, Codex",
 		"✓  Recommended workflow skills\n",
 	} {
 		if !strings.Contains(applied, want) {

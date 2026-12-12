@@ -139,7 +139,7 @@ func TestClaudeResearchHookAcceptsWebFetchAndRefusesGeneralPurpose(t *testing.T)
 	if !found {
 		t.Fatalf("web-fetch was not registered with only the WebFetch tool: %+v", attempts)
 	}
-	if code, _, stderr := f.hook(agentCall("tool-general", "general-purpose", nil)); code != guardExitBlocked || !strings.Contains(stderr, "refused") || !strings.Contains(stderr, "only Explore, Plan") || strings.Contains(stderr, "concurrency budget") {
+	if code, _, stderr := f.hook(agentCall("tool-general", "general-purpose", nil)); code != claudeHookRefused || !strings.Contains(stderr, "refused") || !strings.Contains(stderr, "only Explore, Plan") || strings.Contains(stderr, "concurrency budget") {
 		t.Fatalf("general-purpose type refusal: code=%d stderr=%s", code, stderr)
 	}
 }
@@ -155,7 +155,7 @@ func TestClaudeResearchBudgetRefusalIdentifiesCapacityAndNextStep(t *testing.T) 
 		}
 	}
 	code, _, stderr := f.hook(agentCall("explore-3", "Explore", nil))
-	if code != guardExitBlocked || !strings.Contains(stderr, "research concurrency budget is exhausted") || !strings.Contains(stderr, "limit applies to Explore agents") || !strings.Contains(stderr, "wait for a child to finish") || strings.Contains(stderr, "Use a read-only Explore") {
+	if code != claudeHookRefused || !strings.Contains(stderr, "research concurrency budget is exhausted") || !strings.Contains(stderr, "limit applies to Explore agents") || !strings.Contains(stderr, "wait for a child to finish") || strings.Contains(stderr, "Use a read-only Explore") {
 		t.Fatalf("full research budget refusal is misleading: code=%d stderr=%s", code, stderr)
 	}
 }
@@ -171,7 +171,7 @@ func TestClaudeResearchHooksTrackReadOnlyChildren(t *testing.T) {
 
 	// A write-capable general agent is refused visibly and recorded.
 	code, _, stderr := f.hook(agentCall("tool-general", "general-purpose", nil))
-	if code != guardExitBlocked || !strings.Contains(stderr, "refused") {
+	if code != claudeHookRefused || !strings.Contains(stderr, "refused") {
 		t.Fatalf("general-purpose: code=%d stderr=%s", code, stderr)
 	}
 	attempts := f.attempts()
@@ -194,14 +194,14 @@ func TestClaudeResearchHooksTrackReadOnlyChildren(t *testing.T) {
 		t.Fatalf("duplicate registration: code=%d attempts=%d", code, len(f.attempts()))
 	}
 	// A second unbound Explore could not be bound unambiguously.
-	if code, _, stderr := f.hook(agentCall("tool-explore-2", "Explore", nil)); code != guardExitBlocked || !strings.Contains(stderr, "has not started yet") {
+	if code, _, stderr := f.hook(agentCall("tool-explore-2", "Explore", nil)); code != claudeHookRefused || !strings.Contains(stderr, "has not started yet") {
 		t.Fatalf("ambiguous second child: code=%d stderr=%s", code, stderr)
 	}
 
 	// A child without a registration of its type is refused tools.
 	unknown := childCall("agent-unknown", "Read", map[string]any{"file_path": "go.mod"})
 	unknown["agent_type"] = "general-purpose"
-	if code, _, stderr := f.hook(unknown); code != guardExitBlocked || !strings.Contains(stderr, "not a registered") {
+	if code, _, stderr := f.hook(unknown); code != claudeHookRefused || !strings.Contains(stderr, "not a registered") {
 		t.Fatalf("untracked child: code=%d stderr=%s", code, stderr)
 	}
 
@@ -265,7 +265,7 @@ func TestClaudeResearchHooksTrackReadOnlyChildren(t *testing.T) {
 	if code, _, stderr := f.hook(childCall("agent-1", "Read", map[string]any{"file_path": "go.mod"})); code != 0 {
 		t.Fatalf("resumed child refused: code=%d stderr=%s", code, stderr)
 	}
-	if code, _, _ := f.hook(childCall("agent-1", "Bash", map[string]any{"command": "rm -rf internal"})); code != guardExitBlocked {
+	if code, _, _ := f.hook(childCall("agent-1", "Bash", map[string]any{"command": "rm -rf internal"})); code != claudeHookRefused {
 		t.Fatalf("resumed child lost read-only enforcement: code=%d", code)
 	}
 	if resumed, err := f.db.ResearchAttempt(ctx, registered.ID); err != nil || resumed.State != "running" {
@@ -280,7 +280,7 @@ func TestClaudeResearchHooksTrackReadOnlyChildren(t *testing.T) {
 	// Completed again, a foreign session may not resume it.
 	foreign := childCall("agent-1", "Read", map[string]any{"file_path": "go.mod"})
 	foreign["session_id"] = "other-session"
-	if code, _, stderr := f.hook(foreign); code != guardExitBlocked || !strings.Contains(stderr, "another session") {
+	if code, _, stderr := f.hook(foreign); code != claudeHookRefused || !strings.Contains(stderr, "another session") {
 		t.Fatalf("foreign resume: code=%d stderr=%s", code, stderr)
 	}
 	completed, err = f.db.ResearchAttempt(ctx, registered.ID)
@@ -322,7 +322,7 @@ func TestClaudeResearchCancellationBindsToTheExactChild(t *testing.T) {
 	if code != 0 || !strings.Contains(output, "cancelled") {
 		t.Fatalf("cancel: %d %s", code, output)
 	}
-	if code, _, stderr := f.hook(childCall("agent-0", "Read", map[string]any{"file_path": "go.mod"})); code != guardExitBlocked || !strings.Contains(stderr, "cancelled") {
+	if code, _, stderr := f.hook(childCall("agent-0", "Read", map[string]any{"file_path": "go.mod"})); code != claudeHookRefused || !strings.Contains(stderr, "cancelled") {
 		t.Fatalf("cancelled child: code=%d stderr=%s", code, stderr)
 	}
 	planChild := childCall("agent-1", "Read", map[string]any{"file_path": "go.mod"})
@@ -384,7 +384,7 @@ func TestClaudeResearchParentRestartInterruptsOrResumes(t *testing.T) {
 	// A different session cannot continue the child; the resumed parent can.
 	other := childCall("agent-0", "Read", map[string]any{"file_path": "go.mod"})
 	other["session_id"] = "other-session"
-	if code, _, _ := f.hook(other); code != guardExitBlocked {
+	if code, _, _ := f.hook(other); code != claudeHookRefused {
 		t.Fatal("foreign session resumed the child")
 	}
 	f.identities[researchAgentPID] = "boot/200"
@@ -405,22 +405,22 @@ func TestClaudeResearchRefusesBudgetVersionAndForeignScope(t *testing.T) {
 	if code, _, stderr := f.hook(agentCall("tool-a", "Explore", nil)); code != 0 {
 		t.Fatal(stderr)
 	}
-	if code, _, stderr := f.hook(agentCall("tool-b", "Plan", nil)); code != guardExitBlocked || !strings.Contains(stderr, "budget") {
+	if code, _, stderr := f.hook(agentCall("tool-b", "Plan", nil)); code != claudeHookRefused || !strings.Contains(stderr, "budget") {
 		t.Fatalf("budget: code=%d stderr=%s", code, stderr)
 	}
 	outside := t.TempDir()
 	call := agentCall("tool-c", "Plan", nil)
 	call["cwd"] = outside
-	if code, _, stderr := f.hook(call); code != guardExitBlocked || !strings.Contains(stderr, "outside") {
+	if code, _, stderr := f.hook(call); code != claudeHookRefused || !strings.Contains(stderr, "outside") {
 		t.Fatalf("scope: code=%d stderr=%s", code, stderr)
 	}
 	data, _ := json.Marshal(map[string]any{"session_id": "s", "cwd": f.repo, "hook_event_name": "PreToolUse", "tool_name": "Agent", "tool_use_id": "tool-d", "tool_input": map[string]any{"subagent_type": "Plan"}})
 	var stdout, stderr bytes.Buffer
-	if code := f.service.RunResearchHook(bytes.NewReader(data), &stdout, &stderr, []string{"claude", "--version", "2.0.1"}); code != guardExitBlocked || !strings.Contains(stderr.String(), "older") {
+	if code := f.service.RunResearchHook(bytes.NewReader(data), &stdout, &stderr, []string{"claude", "--version", "2.0.1"}); code != claudeHookRefused || !strings.Contains(stderr.String(), "older") {
 		t.Fatalf("old Claude: code=%d stderr=%s", code, stderr.String())
 	}
 	stderr.Reset()
-	if code := f.service.RunResearchHook(bytes.NewReader(data), &stdout, &stderr, []string{"claude"}); code != guardExitBlocked || !strings.Contains(stderr.String(), "version") {
+	if code := f.service.RunResearchHook(bytes.NewReader(data), &stdout, &stderr, []string{"claude"}); code != claudeHookRefused || !strings.Contains(stderr.String(), "version") {
 		t.Fatalf("unknown Claude version: code=%d stderr=%s", code, stderr.String())
 	}
 	refused := 0
@@ -488,7 +488,7 @@ func TestClaudeResearchPluginInstallsHooksOnlyWhenTracked(t *testing.T) {
 		t.Fatalf("admission: code=%d probes=%d stderr=%s", code, probes, stderr)
 	}
 	version = ""
-	if code, stderr := hook(agentCall("tool-2", "Plan", nil)); code != guardExitBlocked || !strings.Contains(stderr, "version") {
+	if code, stderr := hook(agentCall("tool-2", "Plan", nil)); code != claudeHookRefused || !strings.Contains(stderr, "version") {
 		t.Fatalf("unknown version: code=%d stderr=%s", code, stderr)
 	}
 }
@@ -506,7 +506,7 @@ func TestClaudeResearchResumeOfCompletedChildHonorsBudget(t *testing.T) {
 	if code, _, stderr := f.hook(agentCall("tool-b", "Plan", nil)); code != 0 {
 		t.Fatal(stderr)
 	}
-	if code, _, stderr := f.hook(childCall("agent-a", "Read", map[string]any{"file_path": "go.mod"})); code != guardExitBlocked || !strings.Contains(stderr, "cannot resume") || !strings.Contains(stderr, "budget") {
+	if code, _, stderr := f.hook(childCall("agent-a", "Read", map[string]any{"file_path": "go.mod"})); code != claudeHookRefused || !strings.Contains(stderr, "cannot resume") || !strings.Contains(stderr, "budget") {
 		t.Fatalf("resume over budget: code=%d stderr=%s", code, stderr)
 	}
 	if first := f.attempts()[len(f.attempts())-1]; first.State != "completed" {

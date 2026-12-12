@@ -45,11 +45,6 @@ func (s *Service) taskAmend(out *axi.Context, args []string) error {
 	if task.WorktreePath == "" || task.Branch == "" {
 		return axi.Failure("scope_amendment_refused", "Task has no Sandbox branch", false)
 	}
-	authorLock, err := acquireTaskBranchAuthorLock(ctx, db, task.WorktreePath, task.Branch)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = authorLock.Close() }()
 	roundDir := filepath.Join(home, "projects", project.Name, "tasks", taskIDString(task.Seq), "greenhouse")
 	reviewLock, busy, err := acquireParallelReviewLock(parallelReviewLockPath(roundDir, project.Name))
 	if err != nil {
@@ -75,14 +70,11 @@ func (s *Service) taskAmend(out *axi.Context, args []string) error {
 	if task.State != store.StateWorking || task.Type != "change" || task.MergeMode != "pr" || task.PRURL == "" || plan == nil || !greenhouseFullPipelineTask(task) {
 		return axi.Failure("scope_amendment_refused", "scope amendments require a working Greenhouse full-pipeline Change Task with an existing PR or MR", false)
 	}
-	if err := requireCurrentTaskBranchAuthor(ctx, db, task); err != nil {
-		return err
-	}
 	oldHead, err := remoteBranchHead(ctx, task.WorktreePath, "refs/heads/"+task.Branch)
 	if err != nil {
 		return err
 	}
-	newHead, err := taskBranchAuthorHead(ctx, task.WorktreePath, task.Branch)
+	newHead, err := taskBranchHead(ctx, task.WorktreePath, task.Branch)
 	if err != nil {
 		return err
 	}

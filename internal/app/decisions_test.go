@@ -367,11 +367,6 @@ func TestAskAndDecideThroughCLIWithUserOnlyBoundary(t *testing.T) {
 	if got := run(0, "decisions"); !strings.Contains(got, "decisions: []") {
 		t.Fatal(got)
 	}
-	t.Setenv("HERDR_PANE_ID", "w1:p2")
-	if got := run(1, "decide", decisionID, "wait"); !strings.Contains(got, "worker_forbidden") {
-		t.Fatal(got)
-	}
-	t.Setenv("HERDR_PANE_ID", "w1:p1")
 	if got := run(0, "ask", "t1", "One more?", "--option", "yes", "--option", "no"); !strings.Contains(got, "One more?") {
 		t.Fatal(got)
 	}

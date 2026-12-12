@@ -102,7 +102,6 @@ func TestPublishRefreshesReusedPRMetadata(t *testing.T) {
 	workerEnv := setEnv(fixture.leadEnv, "HERDR_PANE_ID", task.PaneID)
 	workerEnv = setEnv(workerEnv, "HERDR_WORKSPACE_ID", task.HerdrWorkspaceID)
 	workerEnv = setEnv(workerEnv, "POSSE_WORKER_HOME", fixture.home)
-	workerEnv = taskAuthorGenerationEnv(workerEnv)
 	publish := func(env []string, args ...string) string {
 		t.Helper()
 		command := exec.Command(fixture.binary, append([]string{"publish"}, args...)...)
@@ -1964,7 +1963,6 @@ func TestWorkerPublishDistinguishesMovedHeadFromLagTimeout(t *testing.T) {
 	workerEnv := setEnv(fixture.leadEnv, "HERDR_PANE_ID", task.PaneID)
 	workerEnv = setEnv(workerEnv, "HERDR_WORKSPACE_ID", task.HerdrWorkspaceID)
 	workerEnv = setEnv(workerEnv, "POSSE_WORKER_HOME", fixture.home)
-	workerEnv = taskAuthorGenerationEnv(workerEnv)
 	command := exec.Command(fixture.binary, "publish", "Worker unexpected-head follow-up")
 	command.Dir, command.Env = task.WorktreePath, workerEnv
 	output, err := command.CombinedOutput()

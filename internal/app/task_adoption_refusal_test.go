@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"os"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -11,14 +10,10 @@ import (
 )
 
 func TestStartAdoptionForgeAndHeadRefusalsHaveNoEffects(t *testing.T) {
-	for _, scenario := range []string{"merged", "closed", "expected head", "remote head", "PR head", "live executor", "unanswered Decision"} {
+	for _, scenario := range []string{"merged", "closed", "remote head", "PR head", "live executor", "unanswered Decision"} {
 		t.Run(scenario, func(t *testing.T) {
 			f, brief := newTaskAdoptionFixture(t)
 			ctx := context.Background()
-			repository, err := gitCommonDir(ctx, f.repo)
-			if err != nil {
-				t.Fatal(err)
-			}
 			switch scenario {
 			case "live executor":
 				f.service.Herdr.(*herdr.Fake).SnapshotValue.Panes = append(f.service.Herdr.(*herdr.Fake).SnapshotValue.Panes, herdr.Pane{PaneID: f.task.PaneID, WorkspaceID: f.task.HerdrWorkspaceID, Label: f.task.PaneLabel, Agent: "claude", AgentStatus: "idle"})
@@ -30,27 +25,15 @@ func TestStartAdoptionForgeAndHeadRefusalsHaveNoEffects(t *testing.T) {
 				t.Setenv("POSSE_TEST_GH_VIEW_STATE", "MERGED")
 			case "closed":
 				t.Setenv("POSSE_TEST_GH_VIEW_STATE", "CLOSED")
-			case "expected head":
-				if _, err := f.db.ExecContext(ctx, `UPDATE branch_authorship SET head_sha=?`, strings.Repeat("2", 40)); err != nil {
-					t.Fatal(err)
-				}
 			case "remote head":
 				gitTest(t, f.remote, "update-ref", "refs/heads/posse/t1", strings.TrimSpace(gitTest(t, f.repo, "rev-parse", "main")))
 			case "PR head":
 				f.setGHHead(t, strings.Repeat("2", 40))
 			}
-			before, err := f.db.BranchAuthor(ctx, repository, "posse/t1")
-			if err != nil {
-				t.Fatal(err)
-			}
 			refs := gitTest(t, f.repo, "show-ref")
 			code, out, stderr := f.run("start", "--brief", brief, "--profile", "maintenance")
 			if code == 0 || !strings.Contains(out+stderr, "adoption_refused") {
 				t.Fatalf("refusal exit=%d out=%s stderr=%s", code, out, stderr)
-			}
-			after, err := f.db.BranchAuthor(ctx, repository, "posse/t1")
-			if err != nil || after != before {
-				t.Fatalf("claim changed: %+v -> %+v, %v", before, after, err)
 			}
 			if got := gitTest(t, f.repo, "show-ref"); got != refs {
 				t.Fatalf("refs changed: %s", got)
@@ -112,15 +95,6 @@ func TestAdoptingTaskPublishReplacesSourceToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	repository, err := gitCommonDir(ctx, f.repo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	claim, err := f.db.BranchAuthor(ctx, repository, next.Branch)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("POSSE_TASK_GENERATION", strconv.FormatInt(claim.Generation, 10))
 	t.Setenv("HERDR_PANE_ID", next.PaneID)
 	if code, out, stderr := f.run("publish", "Continue maintenance", "--verify", "CLI adoption tests pass"); code != 0 {
 		t.Fatalf("publish: %d %s %s", code, out, stderr)

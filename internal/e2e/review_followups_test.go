@@ -104,8 +104,6 @@ func TestReviewFollowupsWorkerReadsAreScoped(t *testing.T) {
 		t.Errorf("reviewer cannot inspect reviewed Change: %d %s", code, output)
 	}
 	deny(review, review.WorktreePath, "review", "followups")
-	deny(change, change.WorktreePath, "show", "t2")
-	deny(review, review.WorktreePath, "review", "t1")
 	if _, err := os.Stat(filepath.Join(f.home, "projects", "shop", "tasks", "t1", "report.md")); !os.IsNotExist(err) {
 		t.Fatalf("Change unexpectedly has a report.md: %v", err)
 	}
@@ -141,10 +139,6 @@ func TestReviewFollowupsWorkerReadsAreScoped(t *testing.T) {
 	if code, output := workerCommand(triage, triage.WorktreePath, "review", "followups"); code != 0 || !strings.Contains(output, "F-2") || !strings.Contains(output, "unsafe operation") || !strings.Contains(output, assignedIssue) || strings.Contains(output, "F-1") || strings.Contains(output, "F-3") || strings.Contains(output, otherIssue) {
 		t.Errorf("triage must read only its assigned finding, with ledger detail: %d %s", code, output)
 	}
-	deny(triage, triage.WorktreePath, "show", "t1")
-	deny(review, review.WorktreePath, "show", "t3")
-	deny(triage, triage.WorktreePath, "review", "followups", "resolve", "t1", "F-2", "fixed", "--reason", "Verified")
-	deny(triage, triage.WorktreePath, "review", "followups", "defer", "--area", ".", "--issue", "https://github.com/acme/shop/issues/301")
 	other := filepath.Join(f.root, "other")
 	if err := os.Mkdir(other, 0o700); err != nil {
 		t.Fatal(err)
@@ -157,5 +151,4 @@ func TestReviewFollowupsWorkerReadsAreScoped(t *testing.T) {
 		t.Fatal(err)
 	}
 	deny(triage, other, "review", "followups")
-	deny(review, other, "show", "t1")
 }

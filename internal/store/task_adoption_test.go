@@ -2,9 +2,10 @@ package store
 
 import (
 	"context"
-	"errors"
 	"testing"
 )
+
+const adoptionTestSHA = "1111111111111111111111111111111111111111"
 
 func TestAdmissionTransfersBranchAndDeliveryCustody(t *testing.T) {
 	ctx := context.Background()
@@ -24,17 +25,14 @@ func TestAdmissionTransfersBranchAndDeliveryCustody(t *testing.T) {
 		t.Fatal(err)
 	}
 	const url = "https://github.com/acme/shop/pull/17"
-	if _, err := db.ExecContext(ctx, `UPDATE tasks SET state='done',pr_url=?,gated_sha=? WHERE id=?`, url, branchAuthorTestSHA, source); err != nil {
+	if _, err := db.ExecContext(ctx, `UPDATE tasks SET state='done',pr_url=?,gated_sha=? WHERE id=?`, url, adoptionTestSHA, source); err != nil {
 		t.Fatal(err)
 	}
 	delivery, err := db.EnsureDelivery(ctx, source, "", url, "publish")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ClaimBranchAuthor(ctx, "shop", "posse/t1", source, 1, branchAuthorTestSHA, branchAuthorTestSHA, false); err != nil {
-		t.Fatal(err)
-	}
-	task := Task{Type: "change", ShortName: "successor", Title: "Successor", Branch: "posse/t1", Adoption: &TaskAdoptionRequest{SourceTaskID: source, Repository: "shop", Branch: "posse/t1", PRURL: url, ExpectedHead: branchAuthorTestSHA, ExpectedGeneration: 1, PreviousWriterStopped: true}}
+	task := Task{Type: "change", ShortName: "successor", Title: "Successor", Branch: "posse/t1", Adoption: &TaskAdoptionRequest{SourceTaskID: source, Repository: "shop", Branch: "posse/t1", PRURL: url, ExpectedHead: adoptionTestSHA}}
 	id, _, err := db.CreateTaskWithSequenceAndIntentWithinLimit(ctx, p.ID, p.Name, task, "start", 1, 1, occupied)
 	if err != nil {
 		t.Fatal(err)
@@ -50,16 +48,9 @@ func TestAdmissionTransfersBranchAndDeliveryCustody(t *testing.T) {
 	if old.PRURL != "" || old.State != StateTornDown || old.GatedSHA != "" || next.PRURL != url {
 		t.Fatalf("source=%+v successor=%+v", old, next)
 	}
-	claim, err := db.BranchAuthor(ctx, "shop", "posse/t1")
-	if err != nil || claim.TaskID != id || claim.Generation != 2 {
-		t.Fatalf("claim=%+v err=%v", claim, err)
-	}
 	history, err := db.TaskDeliveries(ctx, source)
 	if err != nil || len(history) != 1 || history[0].ID != delivery.ID {
 		t.Fatalf("history=%+v err=%v", history, err)
-	}
-	if _, err := db.ClaimBranchAuthor(ctx, "shop", "posse/t1", source, 2, branchAuthorTestSHA, branchAuthorTestSHA, true); !errors.Is(err, ErrBranchAuthorStale) {
-		t.Fatalf("superseded source reclaimed branch: %v", err)
 	}
 	if _, _, err := db.CreateTaskWithSequenceAndIntentWithinLimit(ctx, p.ID, p.Name, task, "start", 1, 3, occupied); err == nil {
 		t.Fatal("source adopted twice")

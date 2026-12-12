@@ -51,18 +51,6 @@ func TestInvalidURLDecisionIsIndependentPerTask(t *testing.T) {
 	}
 }
 
-func TestGuardBlocksLiteralNestedGitPush(t *testing.T) {
-	scope, _ := guardFixture(t)
-	for _, command := range []string{
-		"git rebase -x 'git push origin HEAD' HEAD~1",
-		"git submodule foreach git push origin HEAD",
-	} {
-		if refused, _ := guardCommand(command, scope); !refused {
-			t.Errorf("remote write allowed: %s", command)
-		}
-	}
-}
-
 func TestConcurrentWatchsClaimOnePRPollPerInterval(t *testing.T) {
 	f := newPRMergeFixture(t, "pr", store.StateDone)
 	defer f.db.Close()

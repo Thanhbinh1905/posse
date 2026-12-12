@@ -36,8 +36,10 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "_ingest" {
 		os.Exit(service.RunIngest(os.Args[2:]))
 	}
+	// A hook left by a release before #1629 still runs `posse _guard`; an
+	// unknown command exits 2, which a PreToolUse hook reads as a refusal.
 	if len(os.Args) > 1 && os.Args[1] == "_guard" {
-		os.Exit(service.RunGuard(os.Stdin, os.Stderr))
+		os.Exit(0)
 	}
 	if len(os.Args) > 1 && os.Args[1] == "_research-hook" {
 		os.Exit(service.RunResearchHook(os.Stdin, os.Stdout, os.Stderr, os.Args[2:]))

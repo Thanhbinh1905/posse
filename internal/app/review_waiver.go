@@ -83,13 +83,8 @@ func (s *Service) reviewWaive(out *axi.Context, args []string) error {
 	if lane.MergeMode != "pr" || !greenhouseFullPipelineTaskWithConfig(task, cfg, repo) {
 		return axi.Failure("review_waiver_refused", "only Greenhouse full-pipeline PR delivery supports CI-only waivers", false)
 	}
-	lock, err := acquireTaskBranchAuthorLock(ctx, db, root, task.Branch)
-	if err != nil {
-		return err
-	}
-	defer lock.Close()
 	ref := "refs/heads/" + task.Branch
-	current, err := taskBranchAuthorHead(ctx, root, task.Branch)
+	current, err := taskBranchHead(ctx, root, task.Branch)
 	if err != nil {
 		return err
 	}

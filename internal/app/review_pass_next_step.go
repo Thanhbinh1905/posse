@@ -122,7 +122,7 @@ func queueSettledReviewStep(ctx context.Context, db *store.DB, project store.Pro
 			return admittedPlanFailure(err)
 		}
 		if plan != nil && plan.Review == "full-pipeline" && taskUsesGreenhouseReviewProvider(change, config.Config{}, "") {
-			head, err := taskBranchAuthorHead(ctx, project.Root, change.Branch)
+			head, err := taskBranchHead(ctx, project.Root, change.Branch)
 			if err != nil {
 				return err
 			}
