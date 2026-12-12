@@ -2206,10 +2206,7 @@ func prObservationEffect(project store.Project, task store.Task, current store.P
 }
 
 func mergeReadySummary(task store.Task, head string) string {
-	if plan, err := task.AdmittedPlan(); err == nil && plan != nil && plan.Review == "none" {
-		return task.Title + ": pull request checks are ready; merging without review (review: none) for head " + shortSHA(head)
-	}
-	return task.Title + ": pull request checks and reviews are ready to merge head " + shortSHA(head)
+	return task.Title + ": pull request checks are ready to merge head " + shortSHA(head)
 }
 
 func headDiscontinuityPRSummary(project store.Project, task store.Task, current store.PRObservation) string {

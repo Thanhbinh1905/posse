@@ -18,7 +18,7 @@ func TestStoredVocabularyMigratesOnceAndRejectsReintroducedKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Pool.KeepIdle != 7 || cfg.Defaults.MergeMode != "pr" || cfg.Defaults.AutoTeardown != "merged" || cfg.Dispatch[0].Type != "change" || cfg.Kinds["claude"].NoticeDelivery != "watch" {
+	if cfg.Pool.KeepIdle != 7 || cfg.Defaults.Delivery != "pr" || cfg.Defaults.AutoTeardown != "merged" || cfg.Dispatch[0].Type != "change" || cfg.Kinds["claude"].NoticeDelivery != "watch" {
 		t.Fatalf("migrated config: %#v", cfg)
 	}
 	backup, err := os.ReadFile(path + ".v014")
@@ -31,7 +31,7 @@ func TestStoredVocabularyMigratesOnceAndRejectsReintroducedKeys(t *testing.T) {
 			t.Errorf("persisted config retains %s", old)
 		}
 	}
-	for old, replacement := range map[string]string{"remuda.keep_idle": "pool.keep_idle", "defaults.landing_mode": "defaults.merge_mode", "defaults.auto_unsaddle": "defaults.auto_teardown", "autonomy.land": "autonomy.merge"} {
+	for old, replacement := range map[string]string{"remuda.keep_idle": "pool.keep_idle", "defaults.landing_mode": "defaults.delivery", "defaults.auto_unsaddle": "defaults.auto_teardown", "autonomy.land": "autonomy.merge"} {
 		if _, err := SetFile(path, old, "never", false); err == nil || !strings.Contains(err.Error(), replacement) {
 			t.Errorf("old key %s: %v", old, err)
 		}
@@ -51,8 +51,8 @@ func TestRepairingLegacyReviewPreservesOriginalVocabularyBackup(t *testing.T) {
 	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := SetFile(path, "defaults.review", "none", false); err != nil {
-		t.Fatalf("repair review: %v", err)
+	if _, err := SetFile(path, "defaults.delivery", "pr", false); err != nil {
+		t.Fatalf("repair delivery: %v", err)
 	}
 	if _, err := Load(home, ""); err != nil {
 		t.Fatalf("load repaired config: %v", err)
@@ -67,7 +67,7 @@ func TestVocabularyMigrationPreservesCommentsAndLayout(t *testing.T) {
 	home := t.TempDir()
 	path := filepath.Join(home, "config.toml")
 	original := "# User comment\n[remuda] # Pool settings\nkeep_idle   = 7 # Keep four extra Sandboxes\n\n[defaults]\nlanding_mode = 'pr' # Selected merge mode\nauto_unsaddle = 'landed'\n"
-	want := "# posse vocabulary: 2\n# User comment\n[pool] # Pool settings\nkeep_idle   = 7 # Keep four extra Sandboxes\n\n[defaults]\nmerge_mode = 'pr' # Selected merge mode\nauto_teardown = 'merged'\n"
+	want := "# posse vocabulary: 3\n# User comment\n[pool] # Pool settings\nkeep_idle   = 7 # Keep four extra Sandboxes\n\n[defaults]\ndelivery = \"pr\" # Selected merge mode\nauto_teardown = 'merged'\n"
 	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -83,15 +83,15 @@ func TestVocabularyMigrationPreservesCommentsAndLayout(t *testing.T) {
 func TestValidateAllChecksProjectConfigWithoutWriting(t *testing.T) {
 	home := t.TempDir()
 	path := filepath.Join(home, "projects", "shop", "config.toml")
-	original := "[defaults]\nreview = 'on_risk'\n"
+	original := "[defaults]\nmerge_mode = 'unsafe'\n"
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := ValidateAll(home); err == nil || !strings.Contains(err.Error(), "defaults.review") || !strings.Contains(err.Error(), "on_risk") {
-		t.Fatalf("ValidateAll did not reject the legacy Project policy: %v", err)
+	if err := ValidateAll(home); err == nil || !strings.Contains(err.Error(), "defaults.delivery") {
+		t.Fatalf("ValidateAll did not reject the invalid Project delivery: %v", err)
 	}
 	if data, err := os.ReadFile(path); err != nil || string(data) != original {
 		t.Fatalf("read-only validation changed config: %q err=%v", data, err)
@@ -107,7 +107,7 @@ func TestVocabularyMigrationPreservesInlineDispatchComments(t *testing.T) {
 	home := t.TempDir()
 	path := filepath.Join(home, "config.toml")
 	original := "# Keep ship in this comment\ndispatch = [\n  { type = 'ship', use = 'builder' }, # legacy rule\n]\n"
-	want := "# posse vocabulary: 2\n# Keep ship in this comment\ndispatch = [\n  { type = 'change', use = 'builder' }, # legacy rule\n]\n"
+	want := "# posse vocabulary: 3\n# Keep ship in this comment\ndispatch = [\n  { type = 'change', use = 'builder' }, # legacy rule\n]\n"
 	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
 		t.Fatal(err)
 	}

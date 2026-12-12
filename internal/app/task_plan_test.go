@@ -67,37 +67,6 @@ func TestUnsupportedBriefsRefuseBeforePreparationOrResourceAllocation(t *testing
 	}
 }
 
-func TestAdmittedTaskFreezesReviewProviderAcrossConfigChanges(t *testing.T) {
-	f := newStartFixture(t)
-	if _, err := config.SetFile(config.ConfigPath(f.home, f.project.Name), "review_provider", "greenhouse", true); err != nil {
-		t.Fatal(err)
-	}
-	if code, output := f.start(t); code != 0 {
-		t.Fatalf("start code=%d %s", code, output)
-	}
-	task, _ := f.onlyTask(t)
-	plan, err := task.AdmittedPlan()
-	if err != nil || plan == nil || plan.ReviewProvider != "greenhouse" {
-		t.Fatalf("admitted provider = %#v, %v; want greenhouse", plan, err)
-	}
-	if _, err := config.SetFile(config.ConfigPath(f.home, f.project.Name), "review_provider", "builtin", true); err != nil {
-		t.Fatal(err)
-	}
-	db, err := store.Open(f.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	updated, err := db.TaskByID(context.Background(), f.project.ID, task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	frozen, err := updated.AdmittedPlan()
-	if err != nil || frozen == nil || frozen.ReviewProvider != "greenhouse" {
-		t.Fatalf("config change moved admitted provider: %#v, %v", frozen, err)
-	}
-}
-
 func TestWorkerStatusReadsOnlyOwnAdmittedStateWithoutMaintenance(t *testing.T) {
 	f := newStartFixture(t)
 	if code, output := f.start(t); code != 0 {
@@ -174,7 +143,7 @@ func TestWorkerStatusReadsOnlyOwnAdmittedStateWithoutMaintenance(t *testing.T) {
 
 func TestAdmittedBriefAndPreferencesDoNotFollowMutableCopies(t *testing.T) {
 	f := newStartFixture(t)
-	configText := "[identity.lead]\nlanguage = \"vi\"\n\n[defaults]\nmerge_mode = \"local\"\n\n[profiles.claude]\nkind = \"claude\"\n\n[dispatch.default]\nuse = \"claude\"\n"
+	configText := "[identity.lead]\nlanguage = \"vi\"\n\n[defaults]\ndelivery = \"local\"\n\n[profiles.claude]\nkind = \"claude\"\n\n[dispatch.default]\nuse = \"claude\"\n"
 	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte(configText), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -382,7 +351,7 @@ func TestStartRejectsUnsafeSelectedInputsBeforeResourceAllocation(t *testing.T) 
 func TestStartFreezesValidationLoopSettingsAndBriefTightening(t *testing.T) {
 	f := newStartFixture(t)
 	global := `[defaults]
-merge_mode = "local"
+delivery = "local"
 
 [profiles.claude]
 kind = "claude"
@@ -458,7 +427,7 @@ func TestStartRejectsValidationConfigAboveThreeRounds(t *testing.T) {
 func TestStartRejectsBriefReviewRoundsAboveConfiguredCap(t *testing.T) {
 	f := newStartFixture(t)
 	global := `[defaults]
-merge_mode = "local"
+delivery = "local"
 
 [profiles.claude]
 kind = "claude"
@@ -531,7 +500,7 @@ func TestSkillSelectionIsFrozenIntoThePlan(t *testing.T) {
 			Inputs:    inputs,
 			Execution: taskplan.Execution{Scope: "repo", Base: "main", Target: "main"},
 			Launch:    taskplan.Launch{ProfileName: "worker", Profile: config.Profile{Kind: kind}},
-			Review:    "none", Delivery: "pr", Autonomy: config.Autonomy{Review: "ask", Merge: "ask"},
+			Delivery:  "pr", Autonomy: config.Autonomy{Review: "ask", Merge: "ask"},
 			Paths: taskplan.Paths{Scratch: filepath.Join(root, "scratch"), Output: filepath.Join(root, "output")},
 		})
 		if err != nil {

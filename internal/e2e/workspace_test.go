@@ -135,7 +135,7 @@ esac
 			t.Fatal(err)
 		}
 	}
-	config := "[lead]\nkind = \"claude\"\n\n[defaults]\nmerge_mode = \"local\"\nauto_teardown = \"merged\"\n\n[profiles.deep]\nkind = \"claude\"\n\n[dispatch.default]\nuse = \"deep\"\n"
+	config := "[lead]\nkind = \"claude\"\n\n[defaults]\ndelivery = \"local\"\nauto_teardown = \"merged\"\n\n[profiles.deep]\nkind = \"claude\"\n\n[dispatch.default]\nuse = \"deep\"\n"
 	if err := os.WriteFile(filepath.Join(root, "posse", "config.toml"), []byte(config), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -374,7 +374,7 @@ esac
 	if err := os.MkdirAll(filepath.Dir(projectConfig), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(projectConfig, []byte("[repositories.backend]\nmerge_mode = \"pr\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(projectConfig, []byte("[repositories.backend]\ndelivery = \"pr\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	gitTest(t, env, filepath.Join(workspace, "worker"), "branch", "posse/inspect-mixed-scope")

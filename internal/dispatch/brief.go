@@ -11,12 +11,13 @@ import (
 )
 
 type Brief struct {
-	Type           string
-	Title          string
-	DoneWhen       string
-	MergeMode      string
-	Execution      string
-	Paths          []string
+	Type      string
+	Title     string
+	DoneWhen  string
+	Delivery  string
+	Execution string
+	Paths     []string
+	// Review keeps the removed review field of a stored Brief.
 	Review         string
 	ReviewRounds   int
 	BudgetTokens   int64
@@ -92,8 +93,8 @@ func ParseBriefText(contents string) (Brief, error) {
 	return parseBriefText(contents, false, false)
 }
 
-// ParseStoredBriefText reads a Brief frozen under the current contract before
-// no-mistakes was removed, so its stored merge_mode or review stays readable.
+// ParseStoredBriefText reads a frozen Brief, so its removed merge_mode or
+// review stays readable.
 func ParseStoredBriefText(contents string) (Brief, error) {
 	return parseBriefText(contents, false, true)
 }
@@ -149,11 +150,16 @@ func parseBriefText(contents string, allowHistoricalMultiIssue, stored bool) (Br
 				i = next - 1
 			}
 		}
-		if key == "landing_mode" {
-			if !allowHistoricalMultiIssue {
-				return Brief{}, &BriefError{Field: key, Reason: "was removed; use merge_mode"}
-			}
+		if key == "landing_mode" && allowHistoricalMultiIssue {
 			key = "merge_mode"
+		}
+		if oneOf(key, "landing_mode", "merge_mode", "review") {
+			if !stored {
+				return Brief{}, &BriefError{Field: key, Reason: "was removed; use delivery"}
+			}
+			if key != "review" {
+				key = "delivery"
+			}
 		}
 		if key == "type" {
 			replacement := ""
@@ -191,7 +197,7 @@ func parseBriefText(contents string, allowHistoricalMultiIssue, stored bool) (Br
 			}
 			continue
 		}
-		if !oneOf(key, "type", "title", "done_when", "merge_mode", "execution", "paths", "review", "review_rounds", "budget_tokens", "base", "target", "review_of", "supersedes", "adopt", "report_kind", "autonomy", "repos", "inputs", "root_context", "ticket", "issues", "refs", "after", "followups") {
+		if !oneOf(key, "type", "title", "done_when", "delivery", "execution", "paths", "review", "review_rounds", "budget_tokens", "base", "target", "review_of", "supersedes", "adopt", "report_kind", "autonomy", "repos", "inputs", "root_context", "ticket", "issues", "refs", "after", "followups") {
 			return Brief{}, &BriefError{Field: key, Reason: "unknown Brief field"}
 		}
 		if _, exists := values[key]; exists {
@@ -203,7 +209,7 @@ func parseBriefText(contents string, allowHistoricalMultiIssue, stored bool) (Br
 		Type:        unquote(values["type"]),
 		Title:       unquote(values["title"]),
 		DoneWhen:    unquote(values["done_when"]),
-		MergeMode:   unquote(values["merge_mode"]),
+		Delivery:    unquote(values["delivery"]),
 		Execution:   unquote(values["execution"]),
 		Review:      unquote(values["review"]),
 		ReviewOf:    unquote(values["review_of"]),
@@ -379,9 +385,9 @@ func parseBriefText(contents string, allowHistoricalMultiIssue, stored bool) (Br
 	if brief.Execution == "in-place" && len(brief.Paths) == 0 {
 		return Brief{}, &BriefError{Field: "paths", Reason: "must list at least one directory-relative path for in-place execution"}
 	}
-	if brief.MergeMode != "" && !(stored && brief.MergeMode == config.NoMistakes) {
-		if err := config.ValidateMergeMode(brief.MergeMode); err != nil {
-			return Brief{}, &BriefError{Field: "merge_mode", Reason: err.Error()}
+	if brief.Delivery != "" && !(stored && brief.Delivery == config.NoMistakes) {
+		if err := config.ValidateDelivery(brief.Delivery); err != nil {
+			return Brief{}, &BriefError{Field: "delivery", Reason: err.Error()}
 		}
 	}
 	if brief.ReportKind != "" {
@@ -390,11 +396,6 @@ func parseBriefText(contents string, allowHistoricalMultiIssue, stored bool) (Br
 		}
 		if !oneOf(brief.ReportKind, "spec", "tickets") {
 			return Brief{}, &BriefError{Field: "report_kind", Reason: "must be spec or tickets"}
-		}
-	}
-	if brief.Review != "" && !(allowHistoricalMultiIssue && config.LegacyReview(brief.Review)) && !(stored && brief.Review == config.NoMistakes) {
-		if err := config.ValidateReview(brief.Review); err != nil {
-			return Brief{}, &BriefError{Field: "review", Reason: err.Error()}
 		}
 	}
 	if brief.Type == "review" {
@@ -790,11 +791,11 @@ func ValidateTightening(brief Brief, mode string, autonomy config.Autonomy) (str
 // lighter delivery, never additional review-decision or merge authority.
 func ResolveDelivery(brief Brief, mode string, autonomy config.Autonomy, userChoice bool) (string, config.Autonomy, error) {
 	resultMode := mode
-	if brief.MergeMode != "" {
-		if !userChoice && mergeRank(brief.MergeMode) < mergeRank(mode) {
-			return "", config.Autonomy{}, &BriefError{Field: "merge_mode", Reason: "cannot loosen the Project Merge Mode"}
+	if brief.Delivery != "" {
+		if !userChoice && mergeRank(brief.Delivery) < mergeRank(mode) {
+			return "", config.Autonomy{}, &BriefError{Field: "delivery", Reason: "cannot loosen the Project delivery"}
 		}
-		resultMode = brief.MergeMode
+		resultMode = brief.Delivery
 	}
 	if autonomy.Review == "" {
 		autonomy.Review = "ask"
@@ -815,23 +816,6 @@ func ResolveDelivery(brief Brief, mode string, autonomy config.Autonomy, userCho
 		autonomy.Merge = brief.AutonomyMerge
 	}
 	return resultMode, autonomy, nil
-}
-
-func ResolveReview(requested, current string, userChoice bool) (string, error) {
-	if err := config.ValidateReview(current); err != nil {
-		return "", &BriefError{Field: "review", Reason: err.Error()}
-	}
-	if requested == "" {
-		return current, nil
-	}
-	if err := config.ValidateReview(requested); err != nil {
-		return "", &BriefError{Field: "review", Reason: err.Error()}
-	}
-	rank := map[string]int{"none": 0, "quick": 1, "full-pipeline": 2}
-	if !userChoice && rank[requested] < rank[current] {
-		return "", &BriefError{Field: "review", Reason: "cannot loosen the Project review policy without a scoped User choice"}
-	}
-	return requested, nil
 }
 
 func mergeRank(value string) int {

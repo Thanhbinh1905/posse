@@ -15,109 +15,13 @@ import (
 	"github.com/thanhbinh1905/posse/internal/taskplan"
 )
 
-func TestWorkspacePRWatchRequiresFreshTargetForGreenhouseMember(t *testing.T) {
-	fixture := newWorkspaceMergeFixture(t, `review_provider = "greenhouse"
-[defaults]
-review = "full-pipeline"
-merge_mode = "local"
-require_current_target = false
-auto_teardown = "never"
-`, []string{"worker"}, []string{"worker"})
-	ctx := context.Background()
-	workerRoot := filepath.Join(fixture.workspace, "worker")
-	gitTest(t, workerRoot, "remote", "set-url", "origin", "https://github.com/acme/worker.git")
-	remote := filepath.Join(fixture.root, "remotes", "worker.git")
-	gitTest(t, workerRoot, "config", "remote.origin.pushurl", remote)
-	gitTest(t, workerRoot, "config", "url.file://"+remote+".insteadOf", "https://github.com/acme/worker.git")
-	member := fixture.repos()["worker"]
-	member.PRURL = "https://github.com/acme/worker/pull/7"
-	member.GatedSHA = strings.TrimSpace(gitTest(t, member.WorktreePath, "rev-parse", "HEAD"))
-	member.State = store.TaskRepoMerge
-	if err := fixture.db.UpdateTaskRepo(ctx, member); err != nil {
-		t.Fatal(err)
-	}
-	brief := []byte("---\ntype: change\ntitle: Workspace freshness\ndone_when: target is current\nrepos: [worker]\n---\nRefresh the worker target.\n")
-	plan, err := taskplan.Resolve(taskplan.Request{
-		Brief: taskplan.Select("brief", "workspace.md", brief),
-		Execution: taskplan.Execution{Scope: "workspace", Members: []taskplan.Member{{
-			Name: "worker", Path: "worker", Base: "main", Target: "main", Delivery: "pr",
-			Review: "full-pipeline", ReviewProvider: store.GreenhouseReviewProvider,
-		}}},
-		Launch: taskplan.Launch{ProfileName: "test", Profile: config.Profile{Kind: "pi"}},
-		Review: "full-pipeline", ReviewProvider: store.GreenhouseReviewProvider, Delivery: "pr",
-		Autonomy: config.Autonomy{Review: "ask", Merge: "ask"},
-		Paths:    taskplan.Paths{Scratch: filepath.Join(fixture.home, "scratch", "stack", "t1"), Output: filepath.Join(fixture.home, "projects", "stack", "tasks", "t1")},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	encoded, err := plan.Encode()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fixture.db.ExecContext(ctx, `UPDATE tasks SET plan_json=? WHERE id=?`, encoded, fixture.task.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fixture.db.ExecContext(ctx, `INSERT INTO task_plan_revisions(task_id,revision,plan_json) VALUES(?,?,?)`, fixture.task.ID, plan.Revision, encoded); err != nil {
-		t.Fatal(err)
-	}
-	fixture.task.PlanJSON = encoded
-
-	advanceTree := filepath.Join(fixture.root, "worker-target-advance")
-	gitTest(t, workerRoot, "worktree", "add", "-b", "target-advance", advanceTree, "refs/heads/main")
-	if err := os.WriteFile(filepath.Join(advanceTree, "target-only.txt"), []byte("target update\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	gitTest(t, advanceTree, "add", "target-only.txt")
-	gitTest(t, advanceTree, "commit", "-m", "advance target")
-	targetTip := strings.TrimSpace(gitTest(t, advanceTree, "rev-parse", "HEAD"))
-	gitTest(t, advanceTree, "push", "origin", targetTip+":refs/heads/main")
-
-	bin := filepath.Join(fixture.root, "bin")
-	viewPath := filepath.Join(fixture.root, "gh-view.json")
-	ghScript := `#!/bin/sh
-set -eu
-cat "$POSSE_TEST_GH_VIEW"
-`
-	if err := os.MkdirAll(bin, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(ghScript), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("POSSE_TEST_GH_VIEW", viewPath)
-	view, err := json.Marshal(map[string]any{
-		"url": member.PRURL, "state": "OPEN", "headRefOid": member.GatedSHA, "baseRefName": "main", "mergeable": "MERGEABLE", "reviewDecision": "APPROVED",
-		"statusCheckRollup": []any{map[string]any{"__typename": "CheckRun", "name": "unit", "status": "COMPLETED", "conclusion": "SUCCESS"}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(viewPath, view, 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := fixture.service.pollWorkspacePullRequests(ctx, fixture.db, fixture.project, fixture.config(), true); err != nil {
-		t.Fatal(err)
-	}
-	observation, err := fixture.db.LatestMemberPRObservation(ctx, fixture.task.ID, "worker")
-	if err != nil || decodeChecks(observation.Checks).State != "STALE" {
-		t.Fatalf("Greenhouse Member observation = %+v err=%v, want stale checks", observation, err)
-	}
-	var body string
-	if err := fixture.db.QueryRowContext(ctx, `SELECT body FROM messages WHERE task_id=? AND status='queued' ORDER BY id DESC LIMIT 1`, fixture.task.ID).Scan(&body); err != nil || !strings.Contains(body, targetTip) || !strings.Contains(body, "Greenhouse-reviewed head") {
-		t.Fatalf("Greenhouse Member target refresh = %q err=%v, want target tip and gated-head guidance", body, err)
-	}
-}
-
 func TestWorkspacePRWatchRetriesCancelledCheckWithoutCIFixRound(t *testing.T) {
 	configText := `[defaults]
-merge_mode = "local"
+delivery = "local"
 review = "none"
 auto_teardown = "never"
 [repositories.worker]
-merge_mode = "pr"
+delivery = "pr"
 [review_loop]
 enabled = true
 max_rounds = 3
@@ -148,8 +52,8 @@ rerun_cancelled = 1
 		Execution: taskplan.Execution{Scope: "workspace", Base: "main", Target: "main", Members: []taskplan.Member{{
 			Name: "worker", Path: "worker", Base: "main", Target: "main", Delivery: "pr",
 		}}},
-		Launch: taskplan.Launch{ProfileName: "author", Profile: config.Profile{Kind: "claude"}},
-		Review: "none", Delivery: "local", Autonomy: config.Autonomy{Review: "ask", Merge: "ask"},
+		Launch:   taskplan.Launch{ProfileName: "author", Profile: config.Profile{Kind: "claude"}},
+		Delivery: "local", Autonomy: config.Autonomy{Review: "ask", Merge: "ask"},
 		Paths: taskplan.Paths{Scratch: filepath.Join(fixture.home, "scratch", "stack", "t1"), Output: filepath.Join(fixture.home, "projects", "stack", "tasks", "t1")},
 		ValidationLoops: &taskplan.ValidationLoops{
 			Review: config.ReviewLoop{Enabled: true, MaxRounds: 3, BlockAt: "P1"},
@@ -269,7 +173,7 @@ func TestWorkspacePRWatchRequeriesMemberPRWhoseTargetAdvancedDuringQuery(t *test
 		{name: "still open behind", wantRounds: 1},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
-			fixture := newWorkspaceMergeFixture(t, "[defaults]\nmerge_mode = \"local\"\nrequire_current_target = true\nreview = \"none\"\nauto_teardown = \"never\"\n[repositories.worker]\nmerge_mode = \"pr\"\n", []string{"worker"}, []string{"worker"})
+			fixture := newWorkspaceMergeFixture(t, "[defaults]\ndelivery = \"local\"\nrequire_current_target = true\nauto_teardown = \"never\"\n[repositories.worker]\ndelivery = \"pr\"\n", []string{"worker"}, []string{"worker"})
 			ctx := context.Background()
 			workerRoot := filepath.Join(fixture.workspace, "worker")
 			remote := filepath.Join(fixture.root, "remotes", "worker.git")

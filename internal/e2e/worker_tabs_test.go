@@ -596,12 +596,12 @@ func testConfinedWorkerCommands(t *testing.T, workspace bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	config = []byte(strings.Replace(string(config), "merge_mode = \"local\"", "merge_mode = \"pr\"", 1))
+	config = []byte(strings.Replace(string(config), "delivery = \"local\"", "delivery = \"pr\"", 1))
 	config = []byte(strings.Replace(string(config), "[profiles.deep]\nkind = \"claude\"", "[profiles.deep]\nkind = \"codex\"", 1))
 	if err := os.WriteFile(configPath, config, 0600); err != nil {
 		t.Fatal(err)
 	}
-	runPosse(t, fixture.binary, fixture.repo, fixture.env, "config", "set", "defaults.merge_mode", "pr", "--project", "shop")
+	runPosse(t, fixture.binary, fixture.repo, fixture.env, "config", "set", "defaults.delivery", "pr", "--project", "shop")
 	claude, err := os.ReadFile(filepath.Join(fixture.root, "bin", "claude"))
 	if err != nil {
 		t.Fatal(err)
@@ -970,7 +970,7 @@ esac
 	if err := os.WriteFile(filepath.Join(binDir, "claude"), []byte(agent), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	mergeMode := "merge_mode = \"local\"\n"
+	mergeMode := "delivery = \"local\"\n"
 	if options.emptyFolder {
 		mergeMode = ""
 	}

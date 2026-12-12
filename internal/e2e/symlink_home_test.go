@@ -24,7 +24,7 @@ func TestSymlinkHomePublish(t *testing.T) {
 	}
 	f.env = setEnv(f.env, "POSSE_TEST_REMOTE", remote)
 	f.leadEnv = setEnv(f.leadEnv, "POSSE_TEST_REMOTE", remote)
-	runPosse(t, f.binary, f.repo, f.env, "config", "set", "defaults.merge_mode", "pr", "--project", "shop")
+	runPosse(t, f.binary, f.repo, f.env, "config", "set", "defaults.delivery", "pr", "--project", "shop")
 	task := f.start(t, "t1", "Symlink home publish", "symlink-publish")
 	if err := os.WriteFile(filepath.Join(task.WorktreePath, "change.txt"), []byte("change\n"), 0o600); err != nil {
 		t.Fatal(err)

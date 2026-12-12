@@ -16,7 +16,7 @@ import (
 // A: a workspace member PR published but not yet gated (repo state "open")
 // merges on the forge. The Task must Merge.
 func TestWorkspaceOpenMemberMergedMerges(t *testing.T) {
-	f := newWorkspaceMergeFixture(t, "[defaults]\nmerge_mode = \"pr\"\nauto_teardown = \"never\"\n", []string{"worker", "e2e-tool"}, []string{"worker"})
+	f := newWorkspaceMergeFixture(t, "[defaults]\ndelivery = \"pr\"\nauto_teardown = \"never\"\n", []string{"worker", "e2e-tool"}, []string{"worker"})
 	bin := filepath.Join(f.root, "bin")
 	state := filepath.Join(f.root, "gh-view.json")
 	script := "#!/bin/sh\nset -eu\nprintf '%s\\n' \"$*\" >> \"$POSSE_TEST_GH_LOG\"\ncase \"$1 $2\" in\n" +
@@ -319,7 +319,7 @@ func TestClosedPRObsoletesMergeReadyDecision(t *testing.T) {
 // the Worker left in another member (here the already-merged local member) must
 // be snapshotted or kept, not discarded by Sandbox release.
 func TestWorkspaceTeardownKeepsNonPRMemberWork(t *testing.T) {
-	f := newWorkspaceMergeFixture(t, "[defaults]\nmerge_mode = \"pr\"\nauto_teardown = \"never\"\n", []string{"worker", "e2e-tool"}, []string{"worker", "e2e-tool"})
+	f := newWorkspaceMergeFixture(t, "[defaults]\ndelivery = \"pr\"\nauto_teardown = \"never\"\n", []string{"worker", "e2e-tool"}, []string{"worker", "e2e-tool"})
 	bin := filepath.Join(f.root, "bin")
 	state := filepath.Join(f.root, "gh-view.json")
 	script := "#!/bin/sh\nset -eu\nprintf '%s\\n' \"$*\" >> \"$POSSE_TEST_GH_LOG\"\ncase \"$1 $2\" in\n" +

@@ -175,14 +175,14 @@ func TestFirstOutcomeUpRefusesNoMistakesConfigWithItsReplacement(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(projectConfig), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(projectConfig, []byte("[defaults]\nmerge_mode='no-mistakes'\n"), 0600); err != nil {
+	if err := os.WriteFile(projectConfig, []byte("[defaults]\ndelivery='no-mistakes'\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("HERDR_ENV", "1")
 	t.Setenv("HERDR_PANE_ID", "w1:p1")
 	t.Setenv("HERDR_WORKSPACE_ID", "w1")
 	output := outcomeCLI(t, f.service, 1, "up", "--pi", "--json")
-	for _, want := range []string{"config_migration_required", projectConfig + ": defaults.merge_mode: no-mistakes was removed; use pr", "posse config set defaults.merge_mode pr --project " + f.project.Name} {
+	for _, want := range []string{"config_migration_required", projectConfig + ": defaults.delivery: no-mistakes was removed; use pr", "posse config set defaults.delivery pr --project " + f.project.Name} {
 		if !strings.Contains(output, want) {
 			t.Fatalf("up omitted %q: %s", want, output)
 		}
@@ -457,7 +457,7 @@ func TestFirstOutcomeDispatchOmitsProfileArguments(t *testing.T) {
 
 func TestFirstOutcomeDispatchAndStartWarnOnBriefSkillsTheRoleDoesNotLoad(t *testing.T) {
 	f := newFirstOutcomeFixture(t)
-	outcomeCLI(t, f.service, 0, "config", "set", "defaults.merge_mode", "local", "--project", "shop")
+	outcomeCLI(t, f.service, 0, "config", "set", "defaults.delivery", "local", "--project", "shop")
 	outcomeCLI(t, f.service, 0, "config", "set", "skills.change", `["posse-deslop"]`)
 	if err := os.WriteFile(f.brief, []byte("---\ntype: change\ntitle: First outcome\ndone_when: verified\n---\nFollow the `posse-tdd` skill, then `posse-deslop`, `posse-better-each-day` and `posse-launch-skills`. Repeat: posse-tdd.\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -483,7 +483,7 @@ func TestFirstOutcomeDispatchAndStartWarnOnBriefSkillsTheRoleDoesNotLoad(t *test
 
 func TestRelaunchRefusesAChangedClaimedHeadWithoutStartingAnotherAttempt(t *testing.T) {
 	f := newFirstOutcomeFixture(t)
-	outcomeCLI(t, f.service, 0, "config", "set", "defaults.merge_mode", "local", "--project", "shop")
+	outcomeCLI(t, f.service, 0, "config", "set", "defaults.delivery", "local", "--project", "shop")
 	f.fake.BeforeCall = func(method string) {
 		if method == "agent.start" && len(f.fake.SnapshotValue.Panes) == 1 {
 			f.fake.SnapshotValue.Panes = append(f.fake.SnapshotValue.Panes, herdr.Pane{PaneID: "fake:child:p1", WorkspaceID: "fake:child", Label: "posse:shop:t1", Agent: "pi", AgentStatus: "working"})
@@ -539,7 +539,7 @@ func TestRelaunchRefusesAChangedClaimedHeadWithoutStartingAnotherAttempt(t *test
 
 func TestRelaunchRefusesWhenTheBranchClaimIsHeldWithoutStartingAnotherAttempt(t *testing.T) {
 	f := newFirstOutcomeFixture(t)
-	outcomeCLI(t, f.service, 0, "config", "set", "defaults.merge_mode", "local", "--project", "shop")
+	outcomeCLI(t, f.service, 0, "config", "set", "defaults.delivery", "local", "--project", "shop")
 	f.fake.BeforeCall = func(method string) {
 		if method == "agent.start" && len(f.fake.SnapshotValue.Panes) == 1 {
 			f.fake.SnapshotValue.Panes = append(f.fake.SnapshotValue.Panes, herdr.Pane{PaneID: "fake:child:p1", WorkspaceID: "fake:child", Label: "posse:shop:t1", Agent: "pi", AgentStatus: "working"})
@@ -572,7 +572,7 @@ func TestRelaunchRefusesWhenTheBranchClaimIsHeldWithoutStartingAnotherAttempt(t 
 
 func TestRelaunchRefusesWhenAnotherTaskOwnsTheBranchClaim(t *testing.T) {
 	f := newFirstOutcomeFixture(t)
-	outcomeCLI(t, f.service, 0, "config", "set", "defaults.merge_mode", "local", "--project", "shop")
+	outcomeCLI(t, f.service, 0, "config", "set", "defaults.delivery", "local", "--project", "shop")
 	f.fake.BeforeCall = func(method string) {
 		if method == "agent.start" && len(f.fake.SnapshotValue.Panes) == 1 {
 			f.fake.SnapshotValue.Panes = append(f.fake.SnapshotValue.Panes, herdr.Pane{PaneID: "fake:child:p1", WorkspaceID: "fake:child", Label: "posse:shop:t1", Agent: "pi", AgentStatus: "working"})
@@ -617,7 +617,7 @@ func TestRelaunchRefusesWhenAnotherTaskOwnsTheBranchClaim(t *testing.T) {
 
 func TestRelaunchPreservesUnpublishedCommitAndClaimsHead(t *testing.T) {
 	f := newFirstOutcomeFixture(t)
-	outcomeCLI(t, f.service, 0, "config", "set", "defaults.merge_mode", "local", "--project", "shop")
+	outcomeCLI(t, f.service, 0, "config", "set", "defaults.delivery", "local", "--project", "shop")
 	f.fake.BeforeCall = func(method string) {
 		if method == "agent.start" && len(f.fake.SnapshotValue.Panes) == 1 {
 			f.fake.SnapshotValue.Panes = append(f.fake.SnapshotValue.Panes, herdr.Pane{PaneID: "fake:child:p1", WorkspaceID: "fake:child", Label: "posse:shop:t1", Agent: "pi", AgentStatus: "working"})
@@ -660,7 +660,7 @@ func TestRelaunchPreservesUnpublishedCommitAndClaimsHead(t *testing.T) {
 func TestFirstOutcomeImplicitStartRelaunchAndRecovery(t *testing.T) {
 	f := newFirstOutcomeFixture(t)
 	// This fixture has no origin, so Change delivery must be local.
-	outcomeCLI(t, f.service, 0, "config", "set", "defaults.merge_mode", "local", "--project", "shop")
+	outcomeCLI(t, f.service, 0, "config", "set", "defaults.delivery", "local", "--project", "shop")
 	f.fake.BeforeCall = func(method string) {
 		if method == "agent.start" && len(f.fake.SnapshotValue.Panes) == 1 {
 			f.fake.SnapshotValue.Panes = append(f.fake.SnapshotValue.Panes, herdr.Pane{PaneID: "fake:child:p1", WorkspaceID: "fake:child", Label: "posse:shop:t1", Agent: "pi", AgentStatus: "working"})

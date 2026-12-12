@@ -147,7 +147,7 @@ func TestConfiguredSkillsDistinguishesAbsentAndEmptyRoles(t *testing.T) {
 
 func TestAddSkillsKeepsCommentsAndExistingEntries(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
-	writeConfig(t, path, "# my config\n[defaults]\nreview = \"none\" # keep\n\n[skills]\n# mine\nchange = [\"~/x\", \"posse-tdd\"]\n")
+	writeConfig(t, path, "# my config\n[defaults]\nmax_workers = 3 # keep\n\n[skills]\n# mine\nchange = [\"~/x\", \"posse-tdd\"]\n")
 	added, err := AddSkills(path, map[string][]string{"change": {"posse-tdd", "posse-deslop"}, "review": {"posse-review"}})
 	if err != nil {
 		t.Fatal(err)
@@ -159,7 +159,7 @@ func TestAddSkillsKeepsCommentsAndExistingEntries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"# my config\n", "review = \"none\" # keep\n", "# mine\n", "\"~/x\",\n  \"posse-tdd\",\n  \"posse-deslop\",\n"} {
+	for _, want := range []string{"# my config\n", "max_workers = 3 # keep\n", "# mine\n", "\"~/x\",\n  \"posse-tdd\",\n  \"posse-deslop\",\n"} {
 		if !strings.Contains(string(contents), want) {
 			t.Fatalf("config lost %q:\n%s", want, contents)
 		}

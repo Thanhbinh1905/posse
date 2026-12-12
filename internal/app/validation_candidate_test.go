@@ -25,13 +25,14 @@ func installFullPipelinePlan(t *testing.T, fixture *prMergeFixture, workflowOptI
 		Brief:     taskplan.Select("brief", "change.md", []byte("---\ntype: change\ntitle: Candidate\ndone_when: candidate is promoted\n---\nImplement the requested change.\n")),
 		Execution: taskplan.Execution{Scope: "repo", Base: "main", Target: "main"},
 		Launch:    taskplan.Launch{ProfileName: "author", Profile: config.Profile{Kind: "claude"}},
-		Review:    "full-pipeline", Delivery: "pr", Autonomy: config.Autonomy{Review: "ask", Merge: "ask"},
-		Paths:        taskplan.Paths{Scratch: filepath.Join(fixture.home, "scratch", "shop", "t1"), Output: filepath.Join(fixture.home, "projects", "shop", "tasks", "t1")},
-		WorkflowJobs: runWorkflows,
+		Delivery:  "pr", Autonomy: config.Autonomy{Review: "ask", Merge: "ask"},
+		Paths: taskplan.Paths{Scratch: filepath.Join(fixture.home, "scratch", "shop", "t1"), Output: filepath.Join(fixture.home, "projects", "shop", "tasks", "t1")},
 	})
 	if err != nil {
 		t.Fatalf("resolve full-pipeline plan: %v", err)
 	}
+	plan.Review, plan.WorkflowJobs = "full-pipeline", runWorkflows
+	plan.Preferences = append(plan.Preferences, taskplan.Preference{Name: "review", Value: "full-pipeline", Source: "defaults.review"})
 	encoded, err := plan.Encode()
 	if err != nil {
 		t.Fatal(err)
@@ -1317,12 +1318,13 @@ func TestWorkerProtocolGuidesFullPipelineLanes(t *testing.T) {
 		Brief:     taskplan.Select("brief", "change.md", []byte("---\ntype: change\ntitle: Candidate\ndone_when: candidate is promoted\n---\nImplement the requested change.\n")),
 		Execution: taskplan.Execution{Scope: "repo", Base: "main", Target: "main"},
 		Launch:    taskplan.Launch{ProfileName: "author", Profile: config.Profile{Kind: "claude"}},
-		Review:    "full-pipeline", Delivery: "local", Autonomy: config.Autonomy{Review: "ask", Merge: "ask"},
+		Delivery:  "local", Autonomy: config.Autonomy{Review: "ask", Merge: "ask"},
 		Paths: taskplan.Paths{Scratch: "/home/user/.posse/scratch/shop/t1", Output: "/home/user/.posse/projects/shop/tasks/t1"},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	plan.Review = "full-pipeline"
 	encoded, err := plan.Encode()
 	if err != nil {
 		t.Fatal(err)
@@ -1342,12 +1344,16 @@ func TestWorkerProtocolGuidesFullPipelineLanes(t *testing.T) {
 		Brief:     taskplan.Select("brief", "workspace.md", []byte("---\ntype: change\ntitle: Greenhouse workspace\ndone_when: changed Members pass\n---\nChange the selected Members.\n")),
 		Execution: taskplan.Execution{Scope: "workspace", Base: "main", Target: "main", Members: []taskplan.Member{{Name: "api", Path: "api", Base: "main", Target: "main", Delivery: "local"}, {Name: "web", Path: "web", Base: "main", Target: "main", Delivery: "local"}}},
 		Launch:    taskplan.Launch{ProfileName: "author", Profile: config.Profile{Kind: "claude"}},
-		Review:    "full-pipeline", ReviewProvider: store.GreenhouseReviewProvider, Delivery: "local", Autonomy: config.Autonomy{Review: "ask", Merge: "ask"},
+		Delivery:  "local", Autonomy: config.Autonomy{Review: "ask", Merge: "ask"},
 		Paths:           taskplan.Paths{Scratch: "/home/user/.posse/scratch/stack/t4", Output: "/home/user/.posse/projects/stack/tasks/t4"},
 		ValidationLoops: &taskplan.ValidationLoops{Review: config.ReviewLoop{Enabled: true, MaxRounds: 3, BlockAt: "P1"}, CI: config.CILoop{MaxFixRounds: 3}},
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	workspacePlan.Review, workspacePlan.ReviewProvider = "full-pipeline", store.GreenhouseReviewProvider
+	for i := range workspacePlan.Execution.Members {
+		workspacePlan.Execution.Members[i].Review, workspacePlan.Execution.Members[i].ReviewProvider = "full-pipeline", store.GreenhouseReviewProvider
 	}
 	workspaceEncoded, err := workspacePlan.Encode()
 	if err != nil {
@@ -1407,7 +1413,7 @@ func TestLocalFullPipelineBarrierRequiresGatedHeadToBeTheCandidate(t *testing.T)
 // records it, the barrier admits those Members; a quick Member in the same
 // workspace must still need its own exact-head review.
 func TestMixedWorkspaceQuickMemberKeepsReviewAfterFullPipelineMembersMerge(t *testing.T) {
-	f := newWorkspaceMergeFixture(t, "[defaults]\nmerge_mode = \"pr\"\nauto_teardown = \"never\"\n", []string{"worker", "e2e-tool"}, []string{"worker", "e2e-tool"})
+	f := newWorkspaceMergeFixture(t, "[defaults]\ndelivery = \"pr\"\nauto_teardown = \"never\"\n", []string{"worker", "e2e-tool"}, []string{"worker", "e2e-tool"})
 	ctx := context.Background()
 	plan, err := taskplan.Resolve(taskplan.Request{
 		Brief: taskplan.Select("brief", "workspace.md", []byte("---\ntype: change\ntitle: Mixed\ndone_when: checked\nrepos: [worker, e2e-tool]\n---\n")),
@@ -1415,13 +1421,14 @@ func TestMixedWorkspaceQuickMemberKeepsReviewAfterFullPipelineMembersMerge(t *te
 			{Name: "e2e-tool", Path: "e2e-tool", Delivery: "local", Review: "quick", ReviewSource: "repositories.e2e-tool.review"},
 			{Name: "worker", Path: "worker", Delivery: "pr", Review: "full-pipeline", ReviewSource: "defaults.review"},
 		}},
-		Launch: taskplan.Launch{ProfileName: "author", Profile: config.Profile{Kind: "claude"}},
-		Review: "full-pipeline", Delivery: "pr", Autonomy: config.Autonomy{Review: "ask", Merge: "ask"},
+		Launch:   taskplan.Launch{ProfileName: "author", Profile: config.Profile{Kind: "claude"}},
+		Delivery: "pr", Autonomy: config.Autonomy{Review: "ask", Merge: "ask"},
 		Paths: taskplan.Paths{Scratch: filepath.Join(f.home, "scratch", "stack", "t1"), Output: filepath.Join(f.home, "projects", "stack", "tasks", "t1")},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	plan.Review = "full-pipeline"
 	encoded, err := plan.Encode()
 	if err != nil {
 		t.Fatal(err)

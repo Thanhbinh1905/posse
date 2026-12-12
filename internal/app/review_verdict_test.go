@@ -233,48 +233,6 @@ func TestReviewVerdictRefusedWithoutBoundTargetOrForOtherRevision(t *testing.T) 
 	}
 }
 
-func TestReviewVerdictOnlyPassSatisfiesMergeAndMovementInvalidatesIt(t *testing.T) {
-	for _, tc := range []struct {
-		verdict string
-		merge   bool
-	}{{"pass", true}, {"changes_requested", false}, {"inconclusive", false}} {
-		t.Run(tc.verdict, func(t *testing.T) {
-			f := newReviewVerdictFixture(t)
-			if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte("[defaults]\nmerge_mode = \"local\"\nreview = \"quick\"\nauto_teardown = \"never\"\n"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			if code, out, _ := f.run("merge", "t1"); code == 0 || !strings.Contains(out, "review_required") {
-				t.Fatalf("merge without review: %d %s", code, out)
-			}
-			if code, out := f.signal(t, f.review.PaneID, "done", "x", "--report", "report.md", "--verdict", tc.verdict); code != 0 {
-				t.Fatalf("signal: %d %s", code, out)
-			}
-			code, out, _ := f.run("merge", "t1")
-			if got := !strings.Contains(out, "review_required"); got != tc.merge {
-				t.Fatalf("merge satisfied by %s = %v: %d %s", tc.verdict, got, code, out)
-			}
-			if tc.verdict != "pass" {
-				return
-			}
-			// The candidate moves: the old pass has no current standing and is not rebound.
-			if err := f.db.Transition(context.Background(), f.task.ID, store.StateMerging, store.StateDone, "cli", "test"); err != nil && !strings.Contains(err.Error(), "state") {
-				t.Fatal(err)
-			}
-			f.commitToChange(t)
-			if _, ok := f.pass(t); ok {
-				t.Fatal("old pass is current for a moved candidate")
-			}
-			if code, out, _ := f.run("merge", "t1"); code == 0 || !strings.Contains(out, "review_required") {
-				t.Fatalf("merge after movement: %d %s", code, out)
-			}
-			targets, err := f.db.ReviewTargets(context.Background(), f.review.ID)
-			if err != nil || len(targets) != 1 || targets[0].Commit == strings.TrimSpace(gitTest(t, f.repo, "rev-parse", "refs/heads/posse/t1")) {
-				t.Fatalf("old Review targets were rebound: %#v %v", targets, err)
-			}
-		})
-	}
-}
-
 func TestReviewVerdictDuplicateCompletionAndTeardownRebuild(t *testing.T) {
 	f := newReviewVerdictFixture(t)
 	ctx := context.Background()

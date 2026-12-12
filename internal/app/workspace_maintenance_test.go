@@ -14,7 +14,7 @@ import (
 )
 
 func TestWorkspaceMaintenanceContinuesAfterMemberForgeDiscoveryFailure(t *testing.T) {
-	f := newWorkspaceMergeFixture(t, "[defaults]\nmerge_mode = \"pr\"\nauto_teardown = \"merged\"\npr_poll = \"1ms\"\nforge = \"auto\"\n", []string{"backend"}, []string{"backend"})
+	f := newWorkspaceMergeFixture(t, "[defaults]\ndelivery = \"pr\"\nauto_teardown = \"merged\"\npr_poll = \"1ms\"\nforge = \"auto\"\n", []string{"backend"}, []string{"backend"})
 	ctx := context.Background()
 	goodURL := "https://github.com/acme/worker/pull/2"
 	offlineURL := "https://vpn-t181.invalid/acme/backend/pull/1"
@@ -187,7 +187,7 @@ func TestWorkspaceMaintenanceContinuesAfterMemberForgeDiscoveryFailure(t *testin
 
 func TestWorkspaceMemberPRFailureDoesNotAlsoRaiseProjectFailureNotice(t *testing.T) {
 	f := newWorkspaceMergeFixture(t, `[defaults]
-merge_mode = "pr"
+delivery = "pr"
 auto_teardown = "merged"
 pr_poll = "1ms"
 forge = "auto"

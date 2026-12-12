@@ -13,7 +13,7 @@ import (
 )
 
 func TestWorkspaceGitLabMergePendingRejectsMovedLiveHead(t *testing.T) {
-	f := newWorkspaceMergeFixture(t, "[defaults]\nmerge_mode = \"pr\"\n\n[repositories.worker]\nforge = \"gitlab\"\n", []string{"worker"}, []string{"worker"})
+	f := newWorkspaceMergeFixture(t, "[defaults]\ndelivery = \"pr\"\n\n[repositories.worker]\nforge = \"gitlab\"\n", []string{"worker"}, []string{"worker"})
 	ctx := context.Background()
 	repo := f.repos()["worker"]
 	gitTest(t, repo.WorktreePath, "remote", "set-url", "origin", "https://git.example.com/group/worker.git")

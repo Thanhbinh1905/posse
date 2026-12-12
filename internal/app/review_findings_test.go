@@ -98,7 +98,7 @@ func TestFindingAnchorsNormalizeWhitespaceAndScopeChangedLines(t *testing.T) {
 func TestReviewRoundFindingsAdmissionAnchoringAndVerdictE2E(t *testing.T) {
 	f := newStartFixture(t)
 	configText := `[defaults]
-merge_mode = "local"
+delivery = "local"
 
 [profiles.author]
 kind = "claude"
@@ -256,7 +256,7 @@ block_at = "P1"
 func TestReviewRoundRecordsUnrelatedHunkAsP1E2E(t *testing.T) {
 	f := newStartFixture(t)
 	configText := `[defaults]
-merge_mode = "local"
+delivery = "local"
 
 [profiles.author]
 kind = "claude"

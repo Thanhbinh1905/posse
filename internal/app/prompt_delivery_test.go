@@ -228,7 +228,7 @@ func newStartFixture(t *testing.T) startFixture {
 	if err := os.MkdirAll(filepath.Join(home, "projects", "shop"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	globalConfig := "[defaults]\nmerge_mode = \"local\"\n\n[profiles.claude]\nkind = \"claude\"\n\n[dispatch.default]\nuse = \"claude\"\n"
+	globalConfig := "[defaults]\ndelivery = \"local\"\n\n[profiles.claude]\nkind = \"claude\"\n\n[dispatch.default]\nuse = \"claude\"\n"
 	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(globalConfig), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -316,7 +316,7 @@ func TestSupportedLaunchKindsDeliverBriefWithoutWaitingForFocus(t *testing.T) {
 	for _, kind := range []string{"claude", "codex", "pi", "opencode"} {
 		t.Run(kind, func(t *testing.T) {
 			fixture := newStartFixture(t)
-			cfg := "[defaults]\nmerge_mode = \"local\"\n\n[profiles." + kind + "]\nkind = \"" + kind + "\"\n\n[dispatch.default]\nuse = \"" + kind + "\"\n"
+			cfg := "[defaults]\ndelivery = \"local\"\n\n[profiles." + kind + "]\nkind = \"" + kind + "\"\n\n[dispatch.default]\nuse = \"" + kind + "\"\n"
 			if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte(cfg), 0o600); err != nil {
 				t.Fatal(err)
 			}

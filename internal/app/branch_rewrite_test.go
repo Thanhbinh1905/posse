@@ -121,7 +121,7 @@ func TestPublishAfterRebasingUnpublishedBranch(t *testing.T) {
 	gitTest(t, f.worktree, "rebase", "--onto", "origin/main", base)
 	f.headSHA = strings.TrimSpace(gitTest(t, f.worktree, "rev-parse", "HEAD"))
 	f.setGHHead(t, f.headSHA)
-	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte("[defaults]\nmerge_mode = \"pr\"\nmerge_method = \"squash\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte("[defaults]\ndelivery = \"pr\"\nmerge_method = \"squash\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	freezeCILoopWithReview(t, f, 0, 0, "full-pipeline")

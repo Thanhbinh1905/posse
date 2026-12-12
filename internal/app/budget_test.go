@@ -62,7 +62,7 @@ done_when: usage stays bounded
 		Brief:     brief,
 		Execution: taskplan.Execution{Mode: "sandbox", Scope: "repo", Base: "main", Target: "main"},
 		Launch:    taskplan.Launch{ProfileName: "worker", Profile: config.Profile{Kind: "pi"}},
-		Review:    "none", Delivery: "local", Paths: taskplan.Paths{Scratch: "/scratch", Output: "/output"},
+		Delivery:  "local", Paths: taskplan.Paths{Scratch: "/scratch", Output: "/output"},
 		Pool: config.Pool{Clean: "warm"}, MergeMethod: "squash", TaskBudgetTokens: 900,
 	}
 	plan, err := taskplan.Resolve(request)

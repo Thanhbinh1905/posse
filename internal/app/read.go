@@ -1156,7 +1156,7 @@ func (s *Service) show(ctx *axi.Context, args []string) error {
 		view["launch_identities"] = identityViews(launchIdentities)
 		view["launch_identity_history_known"] = launchHistoryComplete(task, launchIdentities)
 		view["dispatch_rule"] = task.DispatchRule
-		view["merge_mode"] = task.MergeMode
+		view["delivery"] = task.MergeMode
 		if task.Type == "change" && !project.IsWorkspace() && !project.IsDirectory() {
 			view["target_branch"] = taskTargetBranch(project, task)
 		}

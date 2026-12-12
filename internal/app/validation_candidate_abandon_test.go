@@ -18,7 +18,7 @@ import (
 func TestWorkspaceMemberMergeReadyWithheldWhileCandidatePending(t *testing.T) {
 	for _, scenario := range []string{"no candidate", "validation queued and delivered", "validation stage recorded", "candidate promoting", "unrelated historical instruction"} {
 		t.Run(scenario, func(t *testing.T) {
-			f := newWorkspaceMergeFixture(t, "[defaults]\nmerge_mode = \"pr\"\nreview = \"none\"\nauto_teardown = \"never\"\n\n[repositories.worker]\nforge = \"gitlab\"\n", []string{"worker"}, []string{"worker"})
+			f := newWorkspaceMergeFixture(t, "[defaults]\ndelivery = \"pr\"\nauto_teardown = \"never\"\n\n[repositories.worker]\nforge = \"gitlab\"\n", []string{"worker"}, []string{"worker"})
 			ctx := context.Background()
 			bin := filepath.Join(f.root, "bin")
 			if err := os.MkdirAll(bin, 0o700); err != nil {

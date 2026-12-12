@@ -41,10 +41,9 @@ Investigate.
 
 func TestTaskPreferencesRequireScopedUserChoice(t *testing.T) {
 	f := reviewIdentityFixture(t)
-	runPosse(t, f.binary, f.repo, f.env, "config", "set", "defaults.review", "quick")
-	runPosse(t, f.binary, f.repo, f.env, "config", "set", "defaults.merge_mode", "pr")
+	runPosse(t, f.binary, f.repo, f.env, "config", "set", "defaults.delivery", "pr")
 	brief := filepath.Join(f.root, "choice.md")
-	text := "---\ntype: change\ntitle: Scoped choice\ndone_when: checked\nmerge_mode: local\nreview: none\n---\nKeep the scope small.\n"
+	text := "---\ntype: change\ntitle: Scoped choice\ndone_when: checked\ndelivery: local\n---\nKeep the scope small.\n"
 	if err := os.WriteFile(brief, []byte(text), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -56,14 +55,14 @@ func TestTaskPreferencesRequireScopedUserChoice(t *testing.T) {
 	if err != nil || len(tasks) != 0 {
 		t.Fatalf("refusal created Tasks: %#v %v", tasks, err)
 	}
-	const quote = "  Use local delivery and no review for this Task only.  "
+	const quote = "  Use local delivery for this Task only.  "
 	code, output = runReviewIdentityCLI(t, f, "start", "--brief", brief, "--name", "scoped-choice", "--profile", "author", "--user-approved", quote)
 	if code != 0 {
 		t.Fatalf("scoped User choice refused: %d %s", code, output)
 	}
 	task := f.mustTask(t, "t1")
 	plan, err := task.AdmittedPlan()
-	if err != nil || plan == nil || plan.Delivery != "local" || plan.Review != "none" || !strings.Contains(task.PlanJSON, quote) {
+	if err != nil || plan == nil || plan.Delivery != "local" || !strings.Contains(task.PlanJSON, quote) {
 		t.Fatalf("choice/provenance lost: %s %v", task.PlanJSON, err)
 	}
 	if task.AutonomyMerge != "ask" || task.AutonomyReview != "ask" {
@@ -73,8 +72,7 @@ func TestTaskPreferencesRequireScopedUserChoice(t *testing.T) {
 
 func TestTaskPreferenceRefusalsHaveNoTaskEffects(t *testing.T) {
 	f := reviewIdentityFixture(t)
-	runPosse(t, f.binary, f.repo, f.env, "config", "set", "defaults.review", "quick")
-	runPosse(t, f.binary, f.repo, f.env, "config", "set", "defaults.merge_mode", "pr")
+	runPosse(t, f.binary, f.repo, f.env, "config", "set", "defaults.delivery", "pr")
 	client := herdr.NewWithEnv("herdr", f.env)
 	before, err := client.Snapshot(context.Background())
 	if err != nil {
@@ -85,19 +83,19 @@ func TestTaskPreferenceRefusalsHaveNoTaskEffects(t *testing.T) {
 		name, fields string
 		approval     []string
 	}{
-		{"lighter delivery", "merge_mode: local\n", nil},
-		{"lighter review", "review: none\n", nil},
-		{"blank quote", "merge_mode: local\n", []string{"--user-approved", " "}},
+		{"lighter delivery", "delivery: local\n", nil},
+		{"removed review", "review: none\n", nil},
+		{"blank quote", "delivery: local\n", []string{"--user-approved", " "}},
 		{"unscoped quote", "", []string{"--user-approved", "Unscoped consent"}},
-		{"merge escalation", "merge_mode: local\nautonomy: { merge: auto }\n", []string{"--user-approved", "Use local delivery"}},
-		{"decision escalation", "review: none\nautonomy: { review: lead }\n", []string{"--user-approved", "Skip review"}},
+		{"merge escalation", "delivery: local\nautonomy: { merge: auto }\n", []string{"--user-approved", "Use local delivery"}},
+		{"decision escalation", "delivery: local\nautonomy: { review: lead }\n", []string{"--user-approved", "Use local delivery"}},
 		{"executable escalation", "gate: [evil]\n", []string{"--user-approved", "Skip review"}},
 		{"discard escalation", "discard: true\n", []string{"--user-approved", "Skip review"}},
 		{"repo Members", "repos: [api]\n", nil},
 		{"repo branch map", "target: {api: main}\n", nil},
 		{"missing branch", "base: main\ntarget: missing\n", nil},
 		{"unsupported execution", "execution: in-place\n", nil},
-		{"removed no-mistakes", "merge_mode: no-mistakes\n", nil},
+		{"removed no-mistakes", "delivery: no-mistakes\n", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			brief := filepath.Join(f.root, "refused.md")
@@ -135,7 +133,7 @@ func TestTaskPreferenceRefusalsHaveNoTaskEffects(t *testing.T) {
 	}
 	gitTest(t, f.env, f.repo, "remote", "remove", "origin")
 	brief := filepath.Join(f.root, "no-origin.md")
-	if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: No origin\ndone_when: checked\nmerge_mode: pr\n---\n"), 0o600); err != nil {
+	if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: No origin\ndone_when: checked\ndelivery: pr\n---\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if code, output := runReviewIdentityCLI(t, f, "start", "--brief", brief, "--name", "no-origin", "--profile", "author"); code != 1 || !strings.Contains(output, "remote_missing") {
@@ -215,11 +213,11 @@ func TestWorkspacePreferenceCompatibilityPrecedesBranchEffects(t *testing.T) {
 	}
 	env := setEnv(f.env, "HERDR_PANE_ID", workspace.RootPane.PaneID)
 	for _, fields := range []string{
-		"repos: [api, tool]\nmerge_mode: pr\nbase: main\n",
-		"repos: [api]\nmerge_mode: no-mistakes\n",
+		"repos: [api, tool]\ndelivery: pr\nbase: main\n",
+		"repos: [api]\ndelivery: no-mistakes\n",
 		"repos: [api]\ntarget: {tool: main}\n",
 		"repos: [missing]\n",
-		"merge_mode: local\n",
+		"delivery: local\n",
 	} {
 		brief := filepath.Join(f.root, "workspace-refused.md")
 		if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: Workspace refusal\ndone_when: checked\n"+fields+"---\n"), 0o600); err != nil {

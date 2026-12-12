@@ -8,10 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
-	"github.com/thanhbinh1905/posse/internal/taskplan"
 )
 
 func TestAckReportedReviewPreservesSandboxAttachments(t *testing.T) {
@@ -29,7 +27,7 @@ func TestAckReportedReviewPreservesSandboxAttachments(t *testing.T) {
 	if err := f.db.Transition(ctx, f.task.ID, store.StateDone, store.StateReported, "cli", "report saved"); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte("[defaults]\nmerge_mode = \"local\"\nauto_teardown = \"finished\"\n[pool]\nclean = \"pristine\"\n"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte("[defaults]\ndelivery = \"local\"\nauto_teardown = \"finished\"\n[pool]\nclean = \"pristine\"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	dir := filepath.Join(f.worktree, "reports", "t1-probes")
@@ -90,71 +88,6 @@ func TestAckReportedReviewPreservesSandboxAttachments(t *testing.T) {
 	code, out, stderr = f.run("show", "t1")
 	if code != 0 || !strings.Contains(out, "reports/t1-probes/probe.txt") || !strings.Contains(out, "ignored-evidence/trace.txt") {
 		t.Fatalf("show omitted attachments: %d %s %s", code, out, stderr)
-	}
-}
-
-func TestGreenhouseFullPipelineResearchDoneDoesNotRequireChangeHead(t *testing.T) {
-	f := newPRMergeFixture(t, "local", store.StateWorking)
-	defer f.db.Close()
-	ctx := context.Background()
-	projectConfig := filepath.Join(f.home, "projects", f.project.Name, "config.toml")
-	if err := os.WriteFile(projectConfig, []byte("review_provider = \"greenhouse\"\n[defaults]\nreview = \"full-pipeline\"\nmerge_mode = \"local\"\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	plan, err := taskplan.Resolve(taskplan.Request{
-		Brief:     taskplan.Select("brief", "change.md", []byte("---\ntype: change\ntitle: Greenhouse Signal\ndone_when: report stored\n---\nComplete the requested work.\n")),
-		Execution: taskplan.Execution{Scope: "repo", Base: "main", Target: "main"},
-		Launch:    taskplan.Launch{ProfileName: "author", Profile: config.Profile{Kind: "claude"}},
-		Review:    "full-pipeline", ReviewProvider: store.GreenhouseReviewProvider, Delivery: "local",
-		Autonomy: config.Autonomy{Review: "ask", Merge: "ask"},
-		Paths:    taskplan.Paths{Scratch: filepath.Join(f.home, "scratch", "shop", "t1"), Output: filepath.Join(f.home, "projects", "shop", "tasks", "t1")},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	encoded, err := plan.Encode()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.db.ExecContext(ctx, `UPDATE tasks SET plan_json=? WHERE id=?`, encoded, f.task.ID); err != nil {
-		t.Fatal(err)
-	}
-
-	if code, output, _ := f.run("signal", "done", "Change complete"); code == 0 || !strings.Contains(output, "Greenhouse full-pipeline done Signals require --head") {
-		t.Fatalf("Change done Signal without exact head was not refused: code=%d output=%s", code, output)
-	}
-	researchPlan, err := taskplan.Resolve(taskplan.Request{
-		Brief:     taskplan.Select("brief", "research.md", []byte("---\ntype: research\ntitle: Greenhouse Research\ndone_when: report stored\n---\nResearch the requested topic.\n")),
-		Execution: taskplan.Execution{Scope: "repo", Base: "main", Target: "main"},
-		Launch:    taskplan.Launch{ProfileName: "author", Profile: config.Profile{Kind: "claude"}},
-		Review:    "full-pipeline", ReviewProvider: store.GreenhouseReviewProvider, Delivery: "local",
-		Autonomy: config.Autonomy{Review: "ask", Merge: "ask"},
-		Paths:    taskplan.Paths{Scratch: filepath.Join(f.home, "scratch", "shop", "t1"), Output: filepath.Join(f.home, "projects", "shop", "tasks", "t1")},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	researchPlanJSON, err := researchPlan.Encode()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.db.ExecContext(ctx, `UPDATE tasks SET type='research',plan_json=? WHERE id=?`, researchPlanJSON, f.task.ID); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(f.worktree, "report.md"), []byte("Research findings.\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-
-	if code, output, stderr := f.run("signal", "done", "Research complete", "--report", "report.md"); code != 0 {
-		t.Fatalf("Research done Signal failed in a Greenhouse full-pipeline Project: code=%d output=%s stderr=%s", code, output, stderr)
-	}
-	task, err := f.db.Task(ctx, f.project.ID, "t1")
-	if err != nil || task.State != store.StateReported {
-		t.Fatalf("Research state = %s, err=%v; want reported", task.State, err)
-	}
-	report, err := os.ReadFile(filepath.Join(f.home, "projects", f.project.Name, "tasks", "t1", "report.md"))
-	if err != nil || string(report) != "Research findings.\n" {
-		t.Fatalf("stored Research Report = %q, err=%v", report, err)
 	}
 }
 
