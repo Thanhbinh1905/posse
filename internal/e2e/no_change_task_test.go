@@ -27,7 +27,7 @@ func runPosseExpectingFailure(t *testing.T, f *workerTabsFixture, dir string, en
 
 func workerSignalEnv(f *workerTabsFixture, task store.Task) []string {
 	env := setEnv(setEnv(f.env, "HERDR_ENV", "1"), "HERDR_PANE_ID", task.PaneID)
-	return taskAuthorGenerationEnv(env)
+	return env
 }
 
 // TestNoChangeTaskFinishesAndTearsDownWithoutDiscard covers a Change Task whose

@@ -71,7 +71,6 @@ func New(home string, adapter herdr.Adapter) *Service {
 
 func (s *Service) CLI() *axi.App {
 	root := s.commands()
-	s.guardWorkers(root, nil)
 	addRemovedVocabularyCommands(root, s.legacyPollerAdapter, s.legacyAdapterWatch)
 	s.structureStoreErrors(root)
 	return &axi.App{Name: "posse", Root: root}

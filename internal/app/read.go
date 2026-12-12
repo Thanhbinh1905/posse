@@ -762,21 +762,14 @@ func (s *Service) show(ctx *axi.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var worker store.Task
-	if workerReadOnly {
-		worker, err = workerIdentityTask(ctx.Context, db, home)
-		if err != nil || worker.ProjectID != project.ID {
-			return workerOwnTaskRefusal()
+	if !workerReadOnly {
+		if err := s.requireLead(ctx.Context, db, project); err != nil {
+			return err
 		}
-	} else if err := s.requireLead(ctx.Context, db, project); err != nil {
-		return err
 	}
 	task, err := s.currentTask(ctx.Context, db, project, parsed.Positionals[0])
 	if err != nil {
 		return err
-	}
-	if workerReadOnly && worker.ID != task.ID && !(worker.Type == "review" && task.Type == "change" && worker.ReviewsTaskID == task.ID) {
-		return workerOwnTaskRefusal()
 	}
 	loadConfig := config.Load
 	if workerReadOnly {
@@ -832,7 +825,7 @@ func (s *Service) show(ctx *axi.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		view[key] = map[string]any{"task": taskIDString(other.Seq), "pr_url": a.PRURL, "head_sha": a.HeadSHA, "generation": a.Generation}
+		view[key] = map[string]any{"task": taskIDString(other.Seq), "pr_url": a.PRURL, "head_sha": a.HeadSHA}
 	}
 	if agent, mismatch := agentObservation(task, cfg, time.Now()); agent != "" {
 		view["agent"] = agent
@@ -1331,6 +1324,11 @@ func taskDisplayName(task store.Task) string {
 }
 
 func taskCLIName(task store.Task) string { return taskIDString(task.Seq) }
+
+func firstLine(text string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
+	return line
+}
 
 func truncate(value string, limit int) string {
 	if len(value) <= limit {

@@ -181,7 +181,10 @@ func humanRowState(row map[string]any, applied bool) (key string, state int, not
 	case "session_start_hook":
 		key = "session"
 	case "guard_hook", "pi_guard":
-		key = "guard"
+		if applied {
+			return "guard", humanStateChanged, "removed", true
+		}
+		return "guard", humanStateChanged, "will be removed", true
 	case "recommended_skills":
 		key = "skills"
 	case "recommended_skills_offer":
@@ -280,17 +283,6 @@ func humanSetupRow(row map[string]any, applied bool) []string {
 		default:
 			return change("Install the pi Lead extension at "+displayPath(target), "Installed the pi Lead extension at "+displayPath(target))
 		}
-	case "pi_guard":
-		switch action {
-		case "keep":
-			return kept("pi Worker guard already installed")
-		case "update":
-			return change("Update the pi Worker guard at "+displayPath(target), "Updated the pi Worker guard at "+displayPath(target))
-		case "conflict":
-			return []string{humanFailed + "  " + displayPath(target) + " was not written by posse"}
-		default:
-			return change("Install the pi Worker guard at "+displayPath(target), "Installed the pi Worker guard at "+displayPath(target))
-		}
 	case "default_config":
 		if action == "keep" {
 			return kept("Config already exists at " + displayPath(target))
@@ -334,12 +326,9 @@ func humanSetupRow(row map[string]any, applied bool) []string {
 		default:
 			return change("Install the "+name+" skill globally", "Installed the "+name+" skill globally")
 		}
-	case "session_start_hook", "guard_hook":
+	case "session_start_hook":
 		agent, _ := row["agent"].(string)
 		hook := "SessionStart hook"
-		if step == "guard_hook" {
-			hook = "Worker guard hook"
-		}
 		if resolved, ok := row["resolved_target"].(string); ok && resolved != "" {
 			target = resolved
 		}

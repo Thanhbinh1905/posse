@@ -11,13 +11,11 @@ import (
 var ErrTaskAdoptionChanged = errors.New("adoption source custody or branch head changed")
 
 type TaskAdoptionRequest struct {
-	SourceTaskID          int64
-	Repository            string
-	Branch                string
-	PRURL                 string
-	ExpectedHead          string
-	ExpectedGeneration    int64
-	PreviousWriterStopped bool
+	SourceTaskID int64
+	Repository   string
+	Branch       string
+	PRURL        string
+	ExpectedHead string
 }
 
 type TaskAdoption struct {
@@ -50,7 +48,7 @@ func (db *DB) TaskAdoptions(ctx context.Context, taskID int64) ([]TaskAdoption, 
 
 func adoptTaskTx(ctx context.Context, tx *writeTx, projectID, id int64, task Task) error {
 	a := task.Adoption
-	if task.Type != "change" || task.State == StateQueued || a.SourceTaskID == id || a.PRURL == "" || a.Repository == "" || a.Branch != task.Branch || !validValidationSHA(a.ExpectedHead) || a.ExpectedGeneration < 1 || !a.PreviousWriterStopped {
+	if task.Type != "change" || task.State == StateQueued || a.SourceTaskID == id || a.PRURL == "" || a.Repository == "" || a.Branch != task.Branch || !validValidationSHA(a.ExpectedHead) {
 		return ErrTaskAdoptionChanged
 	}
 	var sourceState, sourcePR, branch string
@@ -72,22 +70,11 @@ func adoptTaskTx(ctx context.Context, tx *writeTx, projectID, id int64, task Tas
 	if blocked {
 		return ErrTaskAdoptionChanged
 	}
-	result, err := tx.ExecContext(ctx, `UPDATE branch_authorship SET task_id=?,attempt=1,generation=generation+1,updated_at=? WHERE repository=? AND branch=? AND task_id=? AND generation=? AND head_sha=?`, id, time.Now().UnixMilli(), a.Repository, a.Branch, a.SourceTaskID, a.ExpectedGeneration, a.ExpectedHead)
-	if err != nil {
-		return err
-	}
-	n, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if n != 1 {
-		return ErrTaskAdoptionChanged
-	}
-	if err := invalidateBranchAuthorEvidenceWithObservationsTx(ctx, tx, a.SourceTaskID, a.ExpectedHead, true); err != nil {
+	if err := invalidateAdoptedTaskEvidenceTx(ctx, tx, a.SourceTaskID, a.ExpectedHead); err != nil {
 		return err
 	}
 	now := time.Now().UnixMilli()
-	if _, err := tx.ExecContext(ctx, `INSERT INTO task_adoptions(task_id,source_task_id,repository,branch,pr_url,head_sha,generation,created_at) VALUES(?,?,?,?,?,?,?,?)`, id, a.SourceTaskID, a.Repository, a.Branch, a.PRURL, a.ExpectedHead, a.ExpectedGeneration+1, now); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO task_adoptions(task_id,source_task_id,repository,branch,pr_url,head_sha,generation,created_at) VALUES(?,?,?,?,?,?,0,?)`, id, a.SourceTaskID, a.Repository, a.Branch, a.PRURL, a.ExpectedHead, now); err != nil {
 		return err
 	}
 	if mountID != 0 {
@@ -115,6 +102,35 @@ func adoptTaskTx(ctx context.Context, tx *writeTx, projectID, id int64, task Tas
 	if _, err := tx.ExecContext(ctx, `INSERT INTO transitions(task_id,from_state,to_state,source,note,at) VALUES(? ,?,'torn-down','cli',?,?)`, a.SourceTaskID, sourceState, fmt.Sprintf("PR custody adopted by Task %d", id), now); err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO deliveries(task_id,repo,pr_url,steward,origin,created_at) VALUES(?,'',?,'lead','publish',?)`, id, a.PRURL, now)
+	_, err := tx.ExecContext(ctx, `INSERT INTO deliveries(task_id,repo,pr_url,steward,origin,created_at) VALUES(?,'',?,'lead','publish',?)`, id, a.PRURL, now)
 	return err
+}
+
+func invalidateAdoptedTaskEvidenceTx(ctx context.Context, tx *writeTx, taskID int64, head string) error {
+	now := time.Now().UnixMilli()
+	if _, err := tx.ExecContext(ctx, `UPDATE tasks SET gated_sha='',updated_at=? WHERE id=?`, now, taskID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE task_repos SET gated_sha='',state=CASE WHEN state IN ('gated','unchanged','merging') THEN 'open' ELSE state END,updated_at=? WHERE task_id=? AND state<>'merged'`, now, taskID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO branch_author_invalidated_verdicts(task_id,change_task_id,invalidated_at) SELECT v.task_id,t.reviews_task_id,? FROM review_verdicts v JOIN tasks t ON t.id=v.task_id WHERE t.reviews_task_id=?`, now, taskID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE review_rounds SET status='void',verdict=NULL WHERE ship_task_id=? AND status IN ('admitted','verdict')`, taskID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE validation_candidates SET state='stale',updated_at=? WHERE task_id=? AND state IN ('preparing','active','promoting')`, now, taskID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE validation_stage_results SET status='invalidated',invalidated_by_sha=? WHERE task_id=? AND status IN ('passed','failed')`, head, taskID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM approvals WHERE task_id=?`, taskID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE merge_queue_entries SET dequeued_at=?,dequeue_reason='author_transferred' WHERE task_id=? AND dequeued_at=0`, now, taskID); err != nil {
+		return err
+	}
+	return nil
 }

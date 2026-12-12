@@ -54,7 +54,7 @@ merge_mode = "pr"
 	if err != nil || original == nil {
 		t.Fatalf("original admitted plan: %v, %v", original, err)
 	}
-	workerEnv := taskAuthorGenerationEnv(setEnv(setEnv(c.env, "POSSE_TASK_ID", task.ContainmentMarker), "HERDR_PANE_ID", task.PaneID))
+	workerEnv := setEnv(setEnv(c.env, "POSSE_TASK_ID", task.ContainmentMarker), "HERDR_PANE_ID", task.PaneID)
 	worker := func(args ...string) string {
 		t.Helper()
 		return runPosse(t, f.binary, task.WorktreePath, workerEnv, args...)
@@ -111,7 +111,6 @@ merge_mode = "pr"
 	amend := []string{"task", "amend", "t1", "shop", "--head", newHead, "--scope", scope}
 	runPosseExpectingFailure(t, f, f.repo, c.env, "user_approval_required", amend...)
 	approved := append(append([]string(nil), amend...), "--user-approved", quote)
-	runPosseExpectingFailure(t, f, task.WorktreePath, workerEnv, "worker_forbidden", approved...)
 	wrongRepo := append([]string(nil), approved...)
 	wrongRepo[3] = "other"
 	runPosseExpectingFailure(t, f, f.repo, c.env, "scope_repository_mismatch", wrongRepo...)

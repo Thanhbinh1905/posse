@@ -677,7 +677,7 @@ func testConfinedWorkerCommands(t *testing.T, workspace bool) {
 			t.Fatalf("confinement result does not show %q denied: %s", want, output)
 		}
 	}
-	if !strings.Contains(string(output), "commit ok") || strings.Contains(string(output), "commit warned") || strings.Contains(string(output), "unexpectedly succeeded") {
+	if !strings.Contains(string(output), "commit ok") || strings.Contains(string(output), "commit warned") || strings.Contains(string(output), "unexpectedly succeeded") || !strings.Contains(string(output), unguardedWorkerResult) {
 		t.Fatalf("confinement result = %s", output)
 	}
 	if got, err := os.ReadFile(filepath.Join(fixture.root, "outside-victim")); err != nil || string(got) != "original" {
@@ -889,7 +889,7 @@ case "$PWD/" in
       else
         printf 'root checkout denied: ' >> "$TMPDIR/confinement-result"
         cat "$TMPDIR/root-checkout-denial" >> "$TMPDIR/confinement-result"
-      fi
+      fi` + unguardedWorkerCommands + `
       herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent "$agent_kind" --state working >/dev/null 2>&1
       sleep 1
       {

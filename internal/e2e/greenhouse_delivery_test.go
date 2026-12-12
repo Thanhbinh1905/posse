@@ -528,7 +528,7 @@ print(json.dumps({'type': 'agent_settled', 'aborted': False}))
 
 func runBinaryAllowFailure(binary, cwd string, env []string, args ...string) (string, error) {
 	command := exec.Command(binary, args...)
-	command.Dir, command.Env = cwd, taskAuthorGenerationEnv(env)
+	command.Dir, command.Env = cwd, env
 	output, err := command.CombinedOutput()
 	return string(output), err
 }

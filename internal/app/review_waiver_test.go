@@ -49,8 +49,6 @@ func TestReviewWaiverPublishesAndMergesOnlyWithExactHeadCI(t *testing.T) {
 	run("user_approval_required", "review", "waive", "t1", "--head", f.headSHA)
 	run("review_waiver_head_mismatch", "review", "waive", "t1", "--head", strings.Repeat("a", 40), "--user-approved", quote)
 	pane := os.Getenv("HERDR_PANE_ID")
-	t.Setenv("HERDR_PANE_ID", f.task.PaneID)
-	run("worker_forbidden", "review", "waive", "t1", "--head", f.headSHA, "--user-approved", quote)
 	t.Setenv("HERDR_PANE_ID", "w1:p1")
 	run("", "review", "waive", "t1", "--head", f.headSHA, "--user-approved", quote)
 	run("publish_required", "merge", "t1")

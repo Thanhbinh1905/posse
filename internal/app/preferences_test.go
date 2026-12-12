@@ -459,21 +459,6 @@ func TestPreferencesSetRequiresAndRecordsLeadConsent(t *testing.T) {
 	}
 }
 
-func TestWorkerCannotWritePreferences(t *testing.T) {
-	f := newPreferenceSetFixture(t)
-	source := filepath.Join(f.root, "worker.md")
-	if err := os.WriteFile(source, []byte("forbidden\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Chdir(f.repo)
-	t.Setenv(workerHomeEnv, f.home)
-	output := runPreferenceSetCLI(t, f.service, 1, "preferences", "set", "worker", "--file", source)
-	target := filepath.Join(f.home, "projects", "shop", "preferences", "worker.md")
-	if _, err := os.Stat(target); !os.IsNotExist(err) || !strings.Contains(output, "worker_forbidden") {
-		t.Fatalf("Worker wrote a preferences: stat err=%v output=%s", err, output)
-	}
-}
-
 func TestDirectoryLeadInstructionsRefuseNewTasks(t *testing.T) {
 	home := t.TempDir()
 	cfg, err := config.Load(home, "")

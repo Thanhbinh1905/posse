@@ -350,7 +350,7 @@ func (s *Service) applyDecision(out *axi.Context, args []string) error {
 			if repository != project.Name {
 				return axi.Failure("decision_refused", "Greenhouse coverage Decision repository does not match this Project", false)
 			}
-			actual, err = taskBranchAuthorHead(out.Context, project.Root, task.Branch)
+			actual, err = taskBranchHead(out.Context, project.Root, task.Branch)
 			if err != nil {
 				return err
 			}
@@ -708,7 +708,7 @@ func (s *Service) authorizeGreenhouseRetry(ctx context.Context, db *store.DB, pr
 		}
 	} else if repository == project.Name {
 		var err error
-		current, err = lockedTaskBranchAuthorHead(ctx, db, project.Root, task.Branch)
+		current, err = taskBranchHead(ctx, project.Root, task.Branch)
 		if err != nil {
 			return err
 		}

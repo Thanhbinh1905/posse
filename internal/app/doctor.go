@@ -129,7 +129,7 @@ func (s *Service) collectDoctorChecks(ctx *axi.Context) (doctorResult, error) {
 	workerCacheStatus, workerCacheDetail, workerCacheAction := workerGoBuildCacheDiagnostic(home, workerCachePolicy)
 	addCheck("Posse Worker Go build cache", workerCacheStatus, workerCacheDetail, workerCacheAction)
 	if abi, err := confine.ABI(); err != nil {
-		detail := err.Error() + "; Workers fall back to the Git command-line guard"
+		detail := err.Error() + "; Workers run unconfined"
 		if configErr == nil && cfg.Sandbox.Confine == "strict" {
 			detail = err.Error() + "; sandbox.confine = strict refuses Worker launches"
 		}
@@ -466,7 +466,7 @@ func (s *Service) collectDoctorChecks(ctx *axi.Context) (doctorResult, error) {
 		if len(staleHooks) == 0 {
 			addCheck("agent hooks", "ok", "current", "")
 		} else {
-			addCheck("agent hooks", "warn", strings.Join(staleHooks, ", "), "Run `posse setup` to refresh the SessionStart and Worker guard hooks")
+			addCheck("agent hooks", "warn", strings.Join(staleHooks, ", "), "Run `posse setup` to refresh the SessionStart hook")
 		}
 	}
 	for _, tool := range []string{"gh"} {

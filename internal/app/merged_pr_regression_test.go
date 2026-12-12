@@ -215,21 +215,6 @@ func TestNewPRAfterClosedOneIsWatched(t *testing.T) {
 	}
 }
 
-// E: guard false refusals and bypasses of direct git push.
-func TestGuardGitPushSubcommands(t *testing.T) {
-	scope, _ := guardFixture(t)
-	for _, command := range []string{"git stash push -m wip", "git commit -m push", "git log --grep push", "git checkout -b push"} {
-		if refused, _ := guardCommand(command, scope); refused {
-			t.Errorf("false refusal: %q", command)
-		}
-	}
-	for _, command := range []string{"c=push; git $c origin HEAD", "git -c alias.p=push p origin HEAD", "git send-pack origin HEAD:refs/heads/main", "git \"$(echo push)\" origin HEAD"} {
-		if refused, _ := guardCommand(command, scope); !refused {
-			t.Errorf("bypass allowed: %q", command)
-		}
-	}
-}
-
 // F: a concurrent Teardown (another process holds the teardown intent) must
 // not leave a false "teardown incomplete" reason on a Task that is torn down.
 func TestConcurrentTeardownRaisesNoFalseReason(t *testing.T) {

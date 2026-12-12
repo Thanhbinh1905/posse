@@ -298,10 +298,4 @@ func TestPermissionTemplatesRequireConsentThroughCLI(t *testing.T) {
 	if code, output := startReviewIdentityTask(t, f, "Native actor", "author", ""); code != 0 {
 		t.Fatalf("native Worker: %d %s", code, output)
 	}
-	task := f.mustTask(t, "t1")
-	worker := exec.Command("sh", "-c", "env -u HERDR_PANE_ID \"$@\"; result=$?; exit \"$result\"", "worker-child", f.binary, "config", "set", "kinds.claude.prepare", "", "--project", "shop", "--user-approved", "claimed consent")
-	worker.Env, worker.Dir = setEnv(f.env, "HERDR_PANE_ID", task.PaneID), f.repo
-	if output, err := worker.CombinedOutput(); err == nil || !strings.Contains(string(output), "worker_forbidden") {
-		t.Fatalf("registered Worker child escaped identity: %v %s", err, output)
-	}
 }

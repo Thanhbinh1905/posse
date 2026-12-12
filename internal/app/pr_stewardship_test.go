@@ -362,13 +362,6 @@ func TestRelaunchAfterPublishedPRReleaseReacquiresSandbox(t *testing.T) {
 	fixture := newPRMergeFixture(t, "pr", store.StateDone)
 	ctx := context.Background()
 	attachPRFixtureSandbox(t, fixture)
-	repository, err := gitCommonDir(ctx, fixture.worktree)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fixture.db.ClaimBranchAuthor(ctx, repository, fixture.task.Branch, fixture.task.ID, 1, fixture.headSHA, fixture.headSHA, false); err != nil {
-		t.Fatal(err)
-	}
 	gitTest(t, fixture.worktree, "push", "origin", fixture.task.Branch)
 	prURL := "https://github.com/acme/shop/pull/17"
 	if _, err := fixture.db.ExecContext(ctx, `UPDATE tasks SET pr_url=?,profile='worker',launches=1 WHERE id=?`, prURL, fixture.task.ID); err != nil {
@@ -452,7 +445,7 @@ func TestRelaunchAfterPublishedPRReleaseReacquiresSandbox(t *testing.T) {
 	}
 }
 
-func TestRelaunchAfterExecutorReleaseOrSuspendReacquiresBranchAuthor(t *testing.T) {
+func TestRelaunchAfterExecutorReleaseOrSuspend(t *testing.T) {
 	for _, variant := range []string{"release", "release-pruned", "suspend"} {
 		t.Run(variant, func(t *testing.T) {
 			policy := strings.TrimSuffix(variant, "-pruned")
@@ -474,13 +467,6 @@ func TestRelaunchAfterExecutorReleaseOrSuspendReacquiresBranchAuthor(t *testing.
 				t.Fatalf("open PR: %d %s %s", code, output, stderr)
 			}
 			attachPRFixtureSandbox(t, fixture)
-			repository, err := gitCommonDir(context.Background(), fixture.worktree)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := fixture.db.ClaimBranchAuthor(context.Background(), repository, fixture.task.Branch, fixture.task.ID, 1, fixture.headSHA, fixture.headSHA, false); err != nil {
-				t.Fatal(err)
-			}
 			configPath := filepath.Join(fixture.home, "config.toml")
 			configBody, err := os.ReadFile(configPath)
 			if err != nil {
@@ -535,101 +521,54 @@ func TestRelaunchAfterExecutorReleaseOrSuspendReacquiresBranchAuthor(t *testing.
 			if err != nil || sandbox.State != "held" || sandbox.TaskID != fixture.task.ID {
 				t.Fatalf("relaunch Sandbox = %#v, err=%v", sandbox, err)
 			}
-			claim, err := fixture.db.BranchAuthor(context.Background(), repository, fixture.task.Branch)
-			if err != nil || claim.Generation != 2 || claim.Attempt != 2 || claim.HeadSHA != fixture.headSHA {
-				t.Fatalf("relaunch author claim = %#v, err=%v", claim, err)
-			}
 		})
 	}
 }
 
-func TestRelaunchAfterReleaseRefusesWhenTheHeadClaimOrStoppedWriterCannotBeVerified(t *testing.T) {
-	for _, refusal := range []string{"head", "branch-advanced", "claim-lock", "writer-active", "foreign-author"} {
-		t.Run(refusal, func(t *testing.T) {
-			fixture := newPRMergeFixture(t, "pr", store.StateDone)
-			defer fixture.db.Close()
-			fixture.setGraphQLState(t, "OPEN", "SUCCESS", "APPROVED", "MERGEABLE", "", fixture.headSHA)
-			if code, output, stderr := fixture.run("merge", "t1"); code != 0 {
-				t.Fatalf("open PR: %d %s %s", code, output, stderr)
-			}
-			attachPRFixtureSandbox(t, fixture)
-			repository, err := gitCommonDir(context.Background(), fixture.worktree)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := fixture.db.ClaimBranchAuthor(context.Background(), repository, fixture.task.Branch, fixture.task.ID, 1, fixture.headSHA, fixture.headSHA, false); err != nil {
-				t.Fatal(err)
-			}
-			configPath := filepath.Join(fixture.home, "config.toml")
-			configBody, err := os.ReadFile(configPath)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(configPath, append(configBody, []byte("\n[profiles.worker]\nkind = \"claude\"\n")...), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := fixture.db.ExecContext(context.Background(), `UPDATE tasks SET profile='worker',launches=1 WHERE id=?`, fixture.task.ID); err != nil {
-				t.Fatal(err)
-			}
-			removeFixtureTaskPane(fixture)
-			if code, output, stderr := fixture.run("pr", "release", "t1", "--policy", "release"); code != 0 {
-				t.Fatalf("release executor: %d %s %s", code, output, stderr)
-			}
-			switch refusal {
-			case "head":
-				if _, err := fixture.db.ExecContext(context.Background(), `UPDATE branch_authorship SET head_sha=? WHERE repository=? AND branch=?`, strings.Repeat("f", 40), repository, fixture.task.Branch); err != nil {
-					t.Fatal(err)
-				}
-			case "branch-advanced":
-				tree, err := gitOutput(context.Background(), fixture.repo, "rev-parse", fixture.headSHA+"^{tree}")
-				if err != nil {
-					t.Fatal(err)
-				}
-				advancedHead, err := gitOutput(context.Background(), fixture.repo, "commit-tree", tree, "-p", fixture.headSHA, "-m", "unexpected post-release commit")
-				if err != nil {
-					t.Fatal(err)
-				}
-				gitTest(t, fixture.repo, "update-ref", "refs/heads/"+fixture.task.Branch, advancedHead)
-			case "claim-lock":
-				lock, err := acquireTaskBranchAuthorLock(context.Background(), fixture.db, fixture.worktree, fixture.task.Branch)
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer lock.Close()
-			case "foreign-author":
-				other, err := fixture.db.CreateTask(context.Background(), fixture.project.ID, store.Task{Seq: 2, Type: "change", Title: "competing author", State: store.StateSpawning, Branch: fixture.task.Branch})
-				if err != nil {
-					t.Fatal(err)
-				}
-				if _, err := fixture.db.ClaimBranchAuthor(context.Background(), repository, fixture.task.Branch, other, 1, fixture.headSHA, fixture.headSHA, true); err != nil {
-					t.Fatal(err)
-				}
-			case "writer-active":
-				fake := fixture.service.Herdr.(*herdr.Fake)
-				fake.SnapshotValue.Panes = append(fake.SnapshotValue.Panes, herdr.Pane{PaneID: fixture.task.PaneID, WorkspaceID: fixture.task.HerdrWorkspaceID, Label: fixture.task.PaneLabel, Agent: "claude", AgentStatus: "working"})
-			}
-			fake := fixture.service.Herdr.(*herdr.Fake)
-			fake.Results["agent.get"] = json.RawMessage(`{"agent":{"agent_status":"idle","interactive_ready":true}}`)
-			fake.BeforeCall = func(method string) {
-				if method == "agent.start" {
-					fake.SnapshotValue.Panes = append(fake.SnapshotValue.Panes, herdr.Pane{PaneID: "fake:child:p1", WorkspaceID: "fake:child", Label: fixture.task.PaneLabel, Agent: "claude", AgentStatus: "working"})
-				}
-			}
-			code, output, stderr := fixture.run("relaunch", "t1")
-			if code == 0 {
-				t.Fatalf("relaunch ignored %s refusal: %s %s", refusal, output, stderr)
-			}
-			if _, err := fixture.db.SandboxByTask(context.Background(), fixture.task.ID); !store.IsNotFound(err) {
-				t.Fatalf("refused relaunch acquired Sandbox: err=%v", err)
-			}
-			unchanged, err := fixture.db.Task(context.Background(), fixture.project.ID, "t1")
-			if err != nil || unchanged.Launches != 1 {
-				t.Fatalf("refused relaunch changed Task attempt: %#v err=%v", unchanged, err)
-			}
-			if got := fixture.service.Herdr.(*herdr.Fake).CallCount("agent.start"); got != 0 {
-				t.Fatalf("refused relaunch started %d agents", got)
-			}
-		})
+func TestRelaunchAfterReleaseRefusesWhileTheWriterIsActive(t *testing.T) {
+	fixture := newPRMergeFixture(t, "pr", store.StateDone)
+	defer fixture.db.Close()
+	fixture.setGraphQLState(t, "OPEN", "SUCCESS", "APPROVED", "MERGEABLE", "", fixture.headSHA)
+	if code, output, stderr := fixture.run("merge", "t1"); code != 0 {
+		t.Fatalf("open PR: %d %s %s", code, output, stderr)
+	}
+	attachPRFixtureSandbox(t, fixture)
+	configPath := filepath.Join(fixture.home, "config.toml")
+	configBody, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configPath, append(configBody, []byte("\n[profiles.worker]\nkind = \"claude\"\n")...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE tasks SET profile='worker',launches=1 WHERE id=?`, fixture.task.ID); err != nil {
+		t.Fatal(err)
+	}
+	removeFixtureTaskPane(fixture)
+	if code, output, stderr := fixture.run("pr", "release", "t1", "--policy", "release"); code != 0 {
+		t.Fatalf("release executor: %d %s %s", code, output, stderr)
+	}
+	fake := fixture.service.Herdr.(*herdr.Fake)
+	fake.SnapshotValue.Panes = append(fake.SnapshotValue.Panes, herdr.Pane{PaneID: fixture.task.PaneID, WorkspaceID: fixture.task.HerdrWorkspaceID, Label: fixture.task.PaneLabel, Agent: "claude", AgentStatus: "working"})
+	fake.Results["agent.get"] = json.RawMessage(`{"agent":{"agent_status":"idle","interactive_ready":true}}`)
+	fake.BeforeCall = func(method string) {
+		if method == "agent.start" {
+			fake.SnapshotValue.Panes = append(fake.SnapshotValue.Panes, herdr.Pane{PaneID: "fake:child:p1", WorkspaceID: "fake:child", Label: fixture.task.PaneLabel, Agent: "claude", AgentStatus: "working"})
+		}
+	}
+	code, output, stderr := fixture.run("relaunch", "t1")
+	if code == 0 {
+		t.Fatalf("relaunch ignored the active writer: %s %s", output, stderr)
+	}
+	if _, err := fixture.db.SandboxByTask(context.Background(), fixture.task.ID); !store.IsNotFound(err) {
+		t.Fatalf("refused relaunch acquired Sandbox: err=%v", err)
+	}
+	unchanged, err := fixture.db.Task(context.Background(), fixture.project.ID, "t1")
+	if err != nil || unchanged.Launches != 1 {
+		t.Fatalf("refused relaunch changed Task attempt: %#v err=%v", unchanged, err)
+	}
+	if got := fixture.service.Herdr.(*herdr.Fake).CallCount("agent.start"); got != 0 {
+		t.Fatalf("refused relaunch started %d agents", got)
 	}
 }
 
@@ -640,9 +579,6 @@ func TestReviewStartRefusesReleasedTaskSandbox(t *testing.T) {
 		t.Fatalf("open PR: %d %s %s", code, output, stderr)
 	}
 	attachPRFixtureSandbox(t, fixture)
-	if _, err := fixture.db.ClaimBranchAuthor(context.Background(), mustGitCommonDir(t, fixture.worktree), fixture.task.Branch, fixture.task.ID, 1, fixture.headSHA, fixture.headSHA, false); err != nil {
-		t.Fatal(err)
-	}
 	removeFixtureTaskPane(fixture)
 	if code, output, stderr := fixture.run("pr", "release", "t1", "--policy", "release"); code != 0 {
 		t.Fatalf("release executor: %d %s %s", code, output, stderr)
@@ -675,15 +611,6 @@ func TestReviewStartRefusesReleasedTaskSandbox(t *testing.T) {
 	}
 }
 
-func mustGitCommonDir(t *testing.T, path string) string {
-	t.Helper()
-	repository, err := gitCommonDir(context.Background(), path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return repository
-}
-
 func TestReleasedPRMergeDoesNotTouchReusedSandbox(t *testing.T) {
 	fixture := newPRMergeFixture(t, "pr", store.StateDone)
 	defer fixture.db.Close()
@@ -701,9 +628,6 @@ func TestReleasedPRMergeDoesNotTouchReusedSandbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	fixture.task = task
-	if _, err := fixture.db.ClaimBranchAuthor(ctx, mustGitCommonDir(t, fixture.worktree), fixture.task.Branch, fixture.task.ID, 1, fixture.headSHA, fixture.headSHA, false); err != nil {
-		t.Fatal(err)
-	}
 	removeFixtureTaskPane(fixture)
 	if code, output, stderr := fixture.run("pr", "release", "t1", "--policy", "release"); code != 0 {
 		t.Fatalf("release executor: %d %s %s", code, output, stderr)

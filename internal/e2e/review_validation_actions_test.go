@@ -798,9 +798,6 @@ func TestReviewCapAcceptHeadIsExactHeadEvidenceAndDoesNotSkipStages(t *testing.T
 		t.Fatalf("Decision listing does not identify the exact head and chat answer path: %s", decisionsOutput)
 	}
 	const quote = "Chấp nhận head này."
-	if code, output := runReleaseCLI(t, f.binary, change.WorktreePath, workerEnv, "decide", fmt.Sprint(decisionID), "accept-head", "--head", candidate.CandidateSHA, "--user-approved="+quote); code != 1 || !strings.Contains(output, "worker_forbidden") {
-		t.Fatalf("Worker could relay a User-only Decision: %d %s", code, output)
-	}
 	for _, attempt := range []struct{ head, quote, wantError string }{
 		{candidate.CandidateSHA, "", "user_only"},
 		{candidate.CandidateSHA, " <lời bạn> ", "user_approval_placeholder"},

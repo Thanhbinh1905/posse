@@ -82,7 +82,6 @@ type TaskSnapshot struct {
 	// every recorded Task launch. Missing numbers are left missing so rebuilds
 	// can report legacy or interrupted history as unknown rather than infer it.
 	LaunchIdentities          []TaskLaunchIdentity `toml:"launch_identities,omitempty"`
-	BranchAuthors             []BranchAuthorClaim  `toml:"branch_authors,omitempty"`
 	TaskAdoptions             []TaskAdoption       `toml:"task_adoptions,omitempty"`
 	Approvals                 []ApprovalSnapshot   `toml:"approvals,omitempty"`
 	InvalidatedReviewVerdicts []int64              `toml:"invalidated_review_verdicts,omitempty"`
@@ -477,10 +476,6 @@ func (db *DB) persistTask(ctx context.Context, taskID int64, persistProject bool
 	if err != nil {
 		return err
 	}
-	branchAuthors, err := db.BranchAuthorsForTask(ctx, taskID)
-	if err != nil {
-		return err
-	}
 	invalidatedReviewVerdicts, err := db.InvalidatedReviewVerdictsForChange(ctx, taskID)
 	if err != nil {
 		return err
@@ -594,7 +589,7 @@ func (db *DB) persistTask(ctx context.Context, taskID int64, persistProject bool
 		}
 		dependencyID = wait.id
 	}
-	snapshot := TaskSnapshot{Version: 1, Project: project, Task: task, WorkerTurnToken: turnToken, DependencyTaskID: dependencyID, LaunchIdentities: identities, BranchAuthors: branchAuthors, TaskAdoptions: adoptions, Approvals: approvals, InvalidatedReviewVerdicts: invalidatedReviewVerdicts, ReportReviews: reportReviews, ReportAcceptance: reportAcceptance, PRBodyMarkers: markers, PRWatchFailures: watchFailures, Deliveries: deliveries, DeliveryOperations: deliveryOperations, TargetChanges: targetChanges, PlanRevisions: plans, BudgetUsage: budgetUsage, BudgetCrossings: budgetCrossings, LaunchUsage: launchUsage, ReviewRequests: reviewRequests, ReviewUsage: reviewUsage}
+	snapshot := TaskSnapshot{Version: 1, Project: project, Task: task, WorkerTurnToken: turnToken, DependencyTaskID: dependencyID, LaunchIdentities: identities, TaskAdoptions: adoptions, Approvals: approvals, InvalidatedReviewVerdicts: invalidatedReviewVerdicts, ReportReviews: reportReviews, ReportAcceptance: reportAcceptance, PRBodyMarkers: markers, PRWatchFailures: watchFailures, Deliveries: deliveries, DeliveryOperations: deliveryOperations, TargetChanges: targetChanges, PlanRevisions: plans, BudgetUsage: budgetUsage, BudgetCrossings: budgetCrossings, LaunchUsage: launchUsage, ReviewRequests: reviewRequests, ReviewUsage: reviewUsage}
 	if task.Type == "review" {
 		if snapshot.ReviewTargets, err = db.ReviewTargets(ctx, taskID); err != nil {
 			return err
@@ -1620,14 +1615,6 @@ func (db *DB) rebuild(ctx context.Context, snapshots []TaskSnapshot, projects ma
 			}
 			if !matches {
 				return fmt.Errorf("conflicting adoption lineage for t%d", task.Seq)
-			}
-		}
-		for _, claim := range snapshot.BranchAuthors {
-			if claim.TaskID != task.ID || claim.Repository == "" || claim.Branch == "" || claim.Generation < 1 || claim.Attempt < 1 || !validBranchAuthorHead(claim.HeadSHA) {
-				return fmt.Errorf("invalid branch author claim in snapshot for t%d", task.Seq)
-			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO branch_authorship(repository,branch,task_id,attempt,generation,head_sha,updated_at) VALUES(?,?,?,?,?,?,?)`, claim.Repository, claim.Branch, task.ID, claim.Attempt, claim.Generation, claim.HeadSHA, task.UpdatedAt); err != nil {
-				return err
 			}
 		}
 		for _, reviewTaskID := range snapshot.InvalidatedReviewVerdicts {

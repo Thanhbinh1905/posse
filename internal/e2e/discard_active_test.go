@@ -55,7 +55,6 @@ esac
 	workerEnv = setEnv(workerEnv, "HERDR_PANE_ID", task.PaneID)
 	workerEnv = setEnv(workerEnv, "HERDR_WORKSPACE_ID", task.HerdrWorkspaceID)
 	workerEnv = setEnv(workerEnv, "HERDR_TAB_ID", tabOf(t, f.snapshot(t), task.PaneID))
-	workerEnv = taskAuthorGenerationEnv(workerEnv)
 	done := exec.Command(f.binary, "signal", "done", "Worker work is complete")
 	done.Dir, done.Env = task.WorktreePath, workerEnv
 	if output, err := done.CombinedOutput(); err != nil {
@@ -354,11 +353,6 @@ done
 			t.Fatalf("unapproved cancellation was not refused: args=%v err=%v output=%s", args, err, output)
 		}
 		f.assertAlive(t, f.snapshot(t), task.PaneID)
-	}
-	workerCommand := exec.Command(f.binary, "teardown", "t1", "--discard", "--user-approved", "destroy t3 now")
-	workerCommand.Dir, workerCommand.Env = task.WorktreePath, workerEnv
-	if output, err := workerCommand.CombinedOutput(); err == nil || !strings.Contains(string(output), "worker_forbidden") {
-		t.Fatalf("Worker cancellation was not refused: %v %s", err, output)
 	}
 	change := filepath.Join(task.WorktreePath, "cancel-change.txt")
 	if err := os.WriteFile(change, []byte("committed cancelled work\n"), 0o600); err != nil {
