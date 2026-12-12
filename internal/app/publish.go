@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -424,7 +425,7 @@ func validateWorkerPullRequestWithRemote(ctx context.Context, project store.Proj
 		if !checkRemote || greenhouse {
 			return nil
 		}
-		return validateWorkerRemoteBranch(ctx, task, sha, mr.State == "merged")
+		return validateWorkerRemoteBranch(ctx, project, task, sha, mr.State == "merged")
 	}
 	output, err := commandOutputArgs(ctx, project.Root, "gh", "pr", "view", prURL, "--json", "url,state,headRefOid,headRefName,baseRefName,headRepository")
 	if err != nil {
@@ -449,12 +450,16 @@ func validateWorkerPullRequestWithRemote(ctx context.Context, project store.Proj
 	if !checkRemote || greenhouse {
 		return nil
 	}
-	return validateWorkerRemoteBranch(ctx, task, sha, pull.State == "MERGED")
+	return validateWorkerRemoteBranch(ctx, project, task, sha, pull.State == "MERGED")
 }
 
-func validateWorkerRemoteBranch(ctx context.Context, task store.Task, sha string, allowDeleted bool) error {
+func validateWorkerRemoteBranch(ctx context.Context, project store.Project, task store.Task, sha string, allowDeleted bool) error {
 	ref := "refs/heads/" + task.Branch
-	remote, err := gitOutput(ctx, task.WorktreePath, "ls-remote", "origin", ref)
+	root := task.WorktreePath
+	if _, err := os.Stat(root); err != nil {
+		root = taskRepositoryRoot(project, task) // Release removed the checkout.
+	}
+	remote, err := gitOutput(ctx, root, "ls-remote", "origin", ref)
 	if err != nil {
 		return axi.Failure("pr_head_unavailable", "could not verify the pushed Task branch", true, err.Error())
 	}

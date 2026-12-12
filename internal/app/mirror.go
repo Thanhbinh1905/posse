@@ -145,11 +145,7 @@ func acquireSandboxForExistingBranch(ctx context.Context, db *store.DB, project 
 
 func acquireSandboxWithBranch(ctx context.Context, db *store.DB, project store.Project, task store.Task, home, _ string, setup []string, existing bool) (store.Sandbox, error) {
 	if task.SandboxID != 0 {
-		sandbox, err := db.SandboxByTask(ctx, task.ID)
-		if err == nil && taskRepositoryRoot(project, task) == project.Root {
-			err = withSandboxStateLock(ctx, db, func() error { return lockClaimedSandbox(ctx, db, project, sandbox, task) })
-		}
-		return sandbox, err
+		return db.SandboxByTask(ctx, task.ID)
 	}
 	mirror, err := ensureRepositoryMirror(ctx, home, project, taskTargetBranch(project, task))
 	if err != nil {

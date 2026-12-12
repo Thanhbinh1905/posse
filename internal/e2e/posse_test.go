@@ -800,14 +800,8 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 	if output, err := exec.Command("git", "-C", filepath.Join(home, "mirrors", "shop", "shop.git"), "show-ref", "--verify", "refs/heads/"+task.Branch).CombinedOutput(); err == nil {
 		t.Fatalf("Teardown kept merged Task branch %s: %s", task.Branch, output)
 	}
-	if got, err := os.ReadFile(filepath.Join(sandboxPath, "README.md")); err != nil || string(got) != "fixture\n" {
-		t.Fatalf("Teardown kept a tracked edit: %q %v", got, err)
-	}
-	if _, err := os.Stat(filepath.Join(sandboxPath, "untracked.marker")); !os.IsNotExist(err) {
-		t.Fatalf("Teardown kept an untracked file: %v", err)
-	}
-	if got, err := os.ReadFile(filepath.Join(sandboxPath, "node_modules", "marker")); err != nil || string(got) != "keep me\n" {
-		t.Fatalf("warm cleanup lost the ignored marker: %q %v", got, err)
+	if _, err := os.Stat(filepath.Dir(sandboxPath)); !os.IsNotExist(err) {
+		t.Fatalf("Teardown kept the Task directory: %v", err)
 	}
 	assertWorkerSleepsStopped(t, sleepPIDs)
 	// The deliberate restart can leave a generic recovery Notice. Drain only
@@ -949,7 +943,6 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 	if err := os.WriteFile(expiredBundle, bundleContents, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	artifactBytes := int64(len(bundleContents))
 	if _, err := db.ExecContext(context.Background(), `UPDATE tasks SET updated_at=? WHERE id=?`, time.Now().Add(-91*24*time.Hour).UnixMilli(), secondTask.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -961,61 +954,31 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 	}
 	assertWorkerSleepsStopped(t, sleepPIDs)
 
-	runPosse(t, posseBinary, repo, env, "config", "set", "pool.keep_idle", "0", "--project", "shop")
-	extraSandbox := filepath.Join(root, "posse", "pool", "shop", "sandbox-3")
-	if err := os.MkdirAll(filepath.Dir(extraSandbox), 0o700); err != nil {
+	for _, path := range []string{filepath.Dir(secondTask.WorktreePath), filepath.Join(home, "projects", "shop", "tasks", "t2", "harness-home")} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("Merge Teardown kept %s: %v", path, err)
+		}
+	}
+	// A home from before Teardown deleted harness state: the one-time sweep frees it.
+	staleHarnessHome := filepath.Join(home, "projects", "shop", "tasks", "t2", "harness-home")
+	if err := os.MkdirAll(filepath.Join(staleHarnessHome, "state", "cache"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	gitTest(t, env, repo, "worktree", "add", "--detach", extraSandbox, "main")
-	db, err = store.Open(home)
-	if err != nil {
+	if err := os.WriteFile(filepath.Join(staleHarnessHome, "state", "cache", "blob"), make([]byte, 1<<20), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(context.Background(), `INSERT INTO mounts(project_id,n,path,state) VALUES(?,3,?,'idle')`, project.ID, extraSandbox); err != nil {
+	sweepMarker := filepath.Join(home, "projects", "shop", "harness-home-swept")
+	if err := os.Remove(sweepMarker); err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	orphanScratch := filepath.Join(home, "scratch", "shop", "t999")
-	if err := os.MkdirAll(orphanScratch, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(orphanScratch, "temp"), []byte("1234"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	pruneDryRun := runPosse(t, posseBinary, repo, leadEnv, "pool", "prune")
-	artifactRow := fmt.Sprintf("t2,artifacts,t2,%s,Task artifacts exceeded retention,Task artifact is past retention and no live Git registration depends on the path,%d,torn-down", filepath.Join(home, "projects", "shop", "tasks", "t2"), artifactBytes)
-	if !strings.Contains(pruneDryRun, "sandbox-3") || !strings.Contains(pruneDryRun, "t999,scratch,t999,") || !strings.Contains(pruneDryRun, "Task no longer exists") || !strings.Contains(pruneDryRun, "4,orphan") || !strings.Contains(pruneDryRun, artifactRow) || !strings.Contains(pruneDryRun, "dry_run: true") || !strings.Contains(pruneDryRun, "prune[3]") {
-		t.Fatalf("prune dry run did not list exactly the extra Sandbox, orphan scratch and expired discard bundle with sizes; expected artifact row %q: %s", artifactRow, pruneDryRun)
-	}
-	if _, err := os.Stat(extraSandbox); err != nil {
-		t.Fatalf("dry run removed the extra Sandbox: %v", err)
-	}
-	if _, err := os.Stat(orphanScratch); err != nil {
-		t.Fatalf("dry run removed orphan scratch: %v", err)
-	}
-	pruneOutput := runPosse(t, posseBinary, repo, leadEnv, "pool", "prune", "--yes")
-	if !strings.Contains(pruneOutput, "sandbox-3") || !strings.Contains(pruneOutput, "t999,scratch,") || !strings.Contains(pruneOutput, "t2,artifacts,") {
-		t.Fatalf("prune --yes did not report the reclaimable Sandbox, scratch and expired bundle: %s", pruneOutput)
-	}
-	if _, err := os.Stat(extraSandbox); !os.IsNotExist(err) {
-		t.Fatalf("prune --yes kept the extra Sandbox: %v", err)
-	}
-	if _, err := os.Stat(orphanScratch); !os.IsNotExist(err) {
-		t.Fatalf("prune --yes kept orphan scratch: %v", err)
-	}
-	if _, err := os.Stat(expiredBundle); !os.IsNotExist(err) {
-		t.Fatalf("prune --yes kept expired discard bundle: %v", err)
-	}
-	if output := runPosse(t, posseBinary, repo, leadEnv, "pool", "prune", "--yes"); strings.Contains(output, "kind:") {
-		t.Fatalf("repeated prune was not idempotent: %s", output)
-	}
-	if _, err := os.Stat(sandboxPath); err != nil {
-		t.Fatalf("prune removed the retained Sandbox: %v", err)
-	}
-	if got, err := os.ReadFile(filepath.Join(sandboxPath, "node_modules", "marker")); err != nil || string(got) != "keep me\n" {
-		t.Fatalf("prune changed the retained Sandbox: %q %v", got, err)
+	runWatchPass(t, posseBinary, repo, leadEnv)
+	if !waitForCondition(10*time.Second, func() bool {
+		_, bundleErr := os.Stat(expiredBundle)
+		_, harnessErr := os.Stat(staleHarnessHome)
+		_, markerErr := os.Stat(sweepMarker)
+		return os.IsNotExist(bundleErr) && os.IsNotExist(harnessErr) && markerErr == nil
+	}) {
+		t.Fatal("Watch kept a discard bundle past retention or the torn-down harness-home")
 	}
 	oldLeadPaneID := project.LeadPaneID
 	// Closing the Lead's primary workspace also closes its Worker tabs. Keep

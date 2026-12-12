@@ -26,7 +26,6 @@ type teardownPanes struct {
 
 type taskPaneTeardownPlan struct {
 	panes             teardownPanes
-	completedProofs   map[string]string
 	paneIDs           map[string]bool
 	tabs              map[string]bool
 	workspaces        map[string]bool
@@ -39,11 +38,8 @@ type teardownResult struct {
 	Dependants          []string
 	BranchRemoved       bool
 	RemoteBranchRemoved bool
-	PaneCloseProofs     []string
-	CacheMaintenance    string
 	AlreadyTornDown     bool
-	// RemoteBranchErrors name why a merged branch stayed on origin; a later
-	// watch pass or `posse pool prune` retries it.
+	// RemoteBranchErrors name why a merged branch stayed on origin.
 	RemoteBranchErrors []string
 }
 
@@ -182,11 +178,10 @@ func (s *Service) requireNoLiveTaskAgent(ctx context.Context, project store.Proj
 	}
 	tabs := taskTabs(snapshot, project, task)
 	for _, pane := range snapshot.Panes {
-		restoredProof := restoredIdleTaskPane(snapshot, project, task, pane)
-		if pane.Label == task.PaneLabel && pane.Agent != "" && !ownsTaskPane(snapshot, project, task, tabs, pane) && !restoredProof {
+		if pane.Label == task.PaneLabel && pane.Agent != "" && !ownsTaskPane(snapshot, project, task, tabs, pane) {
 			return axi.Failure("discard_agent_identity_unavailable", "cannot verify that the Task-labeled pane belongs to this Worker", true, pane.PaneID, identityHelp)
 		}
-		if !ownsTaskPane(snapshot, project, task, tabs, pane) && !restoredProof {
+		if !ownsTaskPane(snapshot, project, task, tabs, pane) {
 			continue
 		}
 		raw, err := s.herdrCall(ctx, "pane.process_info", map[string]any{"pane_id": pane.PaneID})
@@ -249,15 +244,6 @@ func snapshotPane(snapshot herdr.Snapshot, paneID string) (herdr.Pane, bool) {
 	return herdr.Pane{}, false
 }
 
-func snapshotAgentName(snapshot herdr.Snapshot, paneID string) string {
-	for _, agent := range snapshot.Agents {
-		if agent.PaneID == paneID {
-			return agent.Name
-		}
-	}
-	return ""
-}
-
 // waitTaskPanesGone verifies Herdr removed the Task's panes, allowing it a
 // moment to notice that the stopped shell exited.
 func (s *Service) waitTaskPanesGone(ctx context.Context, project store.Project, task store.Task) (teardownPanes, error) {
@@ -284,8 +270,8 @@ func (s *Service) verifyTaskPanesGone(ctx context.Context, project store.Project
 // planTaskPaneTeardown records the panes Herdr currently associates with a
 // Task. Teardown uses the plan only to verify that Herdr removes those panes
 // when their retained processes exit; it never closes a pane by id alone.
-func (s *Service) planTaskPaneTeardown(ctx context.Context, project store.Project, task store.Task, dbs ...*store.DB) (taskPaneTeardownPlan, error) {
-	plan := taskPaneTeardownPlan{paneIDs: map[string]bool{}, tabs: map[string]bool{}, workspaces: map[string]bool{}, workspaceLabels: map[string]string{}, completedProofs: map[string]string{}}
+func (s *Service) planTaskPaneTeardown(ctx context.Context, project store.Project, task store.Task) (taskPaneTeardownPlan, error) {
+	plan := taskPaneTeardownPlan{paneIDs: map[string]bool{}, tabs: map[string]bool{}, workspaces: map[string]bool{}, workspaceLabels: map[string]string{}}
 	if task.PaneLabel == "" && task.HerdrWorkspaceID == "" && task.PaneID == "" {
 		return plan, nil
 	}
@@ -297,13 +283,6 @@ func (s *Service) planTaskPaneTeardown(ctx context.Context, project store.Projec
 		return plan, err
 	}
 	plan.tabs = taskTabs(snapshot, project, task)
-	if len(dbs) > 0 && dbs[0] != nil {
-		proofs, err := s.planCompletedWorkerPaneProofs(ctx, dbs[0], project, task)
-		if err != nil {
-			return plan, err
-		}
-		plan.completedProofs = proofs
-	}
 	childID := ""
 	for _, workspace := range snapshot.Workspaces {
 		if workspace.WorkspaceID != task.HerdrWorkspaceID || workspace.WorkspaceID == project.HerdrWorkspaceID {
@@ -349,7 +328,7 @@ func (s *Service) planTaskPaneTeardown(ctx context.Context, project store.Projec
 	}
 	ownedIDs := map[string]bool{}
 	for _, pane := range snapshot.Panes {
-		if ownsTaskPane(snapshot, project, task, plan.tabs, pane) || plan.completedProofs[pane.PaneID] != "" {
+		if ownsTaskPane(snapshot, project, task, plan.tabs, pane) {
 			ownedIDs[pane.PaneID] = true
 			plan.paneIDs[pane.PaneID] = true
 			if pane.PaneID == snapshot.FocusedPaneID && leadPaneBeside(snapshot, project, pane) != "" {
@@ -452,6 +431,33 @@ func (s *Service) verifyTaskPanesClosed(ctx context.Context, project store.Proje
 	return result, nil
 }
 
+// closeTaskWorkspaces closes the Worker's own Herdr workspace when every pane
+// in it carries the Task's ownership token. A pane Herdr restored after a
+// restart runs outside the stopped scope; a User's pane keeps the workspace.
+func (s *Service) closeTaskWorkspaces(ctx context.Context, task store.Task, plan taskPaneTeardownPlan) error {
+	if len(plan.workspaceLabels) == 0 || s.Herdr == nil || task.ContainmentMarker == "" {
+		return nil
+	}
+	snapshot, err := s.snapshot(ctx)
+	if err != nil {
+		return err
+	}
+	for _, workspace := range snapshot.Workspaces {
+		if label, owned := plan.workspaceLabels[workspace.WorkspaceID]; !owned || workspace.Label != label {
+			continue
+		}
+		if slices.ContainsFunc(snapshot.Panes, func(pane herdr.Pane) bool {
+			return pane.WorkspaceID == workspace.WorkspaceID && pane.Tokens[taskPaneOwnershipTokenKey] != task.ContainmentMarker
+		}) {
+			continue
+		}
+		if _, err := s.herdrCall(ctx, "workspace.close", map[string]any{"workspace_id": workspace.WorkspaceID}); err != nil && !missingPaneError(err) {
+			return err
+		}
+	}
+	return nil
+}
+
 // uniqueSorted returns sorted values without duplicates.
 func uniqueSorted(values []string) []string {
 	if len(values) == 0 {
@@ -509,224 +515,7 @@ func ownsTaskPane(snapshot herdr.Snapshot, project store.Project, task store.Tas
 	return taskAgentMatchesPane(snapshot, project, task, pane)
 }
 
-const completedPaneCloseProof = "completed_worker_idle_shell"
 const taskPaneOwnershipTokenKey = "posse_task_identity"
-
-func completedPaneProofFailure(code, message string, retryable bool, details ...string) *axi.Error {
-	help := append([]string{"proof: " + completedPaneCloseProof}, details...)
-	return axi.Failure(code, message, retryable, help...)
-}
-
-func (s *Service) planCompletedWorkerPaneProofs(ctx context.Context, db *store.DB, project store.Project, task store.Task) (map[string]string, error) {
-	proofs := map[string]string{}
-	currentTask, err := db.TaskByID(ctx, project.ID, task.ID)
-	if err != nil {
-		return nil, err
-	}
-	if currentTask.Launches != task.Launches || currentTask.AgentName != task.AgentName || !completedWorkerHasNoReplacement(currentTask, project) {
-		return proofs, nil
-	}
-	task = currentTask
-	snapshot, err := s.snapshot(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var labeled []herdr.Pane
-	for _, pane := range snapshot.Panes {
-		if pane.Label == task.PaneLabel && task.PaneLabel != "" {
-			labeled = append(labeled, pane)
-		}
-	}
-	if len(labeled) == 0 {
-		return proofs, nil
-	}
-	if len(labeled) != 1 {
-		return nil, completedPaneProofFailure("task_pane_identity_ambiguous", "Task pane label does not identify exactly one pane", false, task.PaneLabel)
-	}
-	pane := labeled[0]
-	tasks, err := db.Tasks(ctx, project.ID, true)
-	if err != nil {
-		return nil, err
-	}
-	for _, other := range tasks {
-		if other.ID != task.ID && other.PaneID == pane.PaneID {
-			return nil, completedPaneProofFailure("task_pane_identity_ambiguous", "restored Task pane is also claimed by another Task", false, taskIDString(other.Seq), pane.PaneID)
-		}
-	}
-	if hasCanonicalTaskWorkerIdentity(snapshot, project.Name, pane.PaneID) {
-		if snapshotAgentName(snapshot, pane.PaneID) == task.AgentName || pane.Agent == task.AgentName {
-			return proofs, nil
-		}
-		return nil, completedPaneProofFailure("task_pane_replacement_worker", "a canonical Worker identity is reported for the completed Task pane", false, pane.PaneID)
-	}
-	if pane.PaneID != task.PaneID || pane.WorkspaceID != task.HerdrWorkspaceID {
-		return nil, completedPaneProofFailure("task_pane_identity_changed", "restored Task pane no longer matches its recorded Herdr identity", false, pane.PaneID)
-	}
-	if reportedPaneAgentIdentity(snapshot, project, task, pane) {
-		return nil, completedPaneProofFailure("task_pane_replacement_worker", "a reported Worker identity for the completed Task pane does not match its recorded identity", false, pane.PaneID)
-	}
-	if taskAgentMatchesPane(snapshot, project, task, pane) {
-		return proofs, nil
-	}
-	if pane.Agent == "" && pane.AgentStatus != "exited" {
-		return proofs, nil
-	}
-	if pane.AgentStatus != "idle" && pane.AgentStatus != "exited" {
-		return nil, completedPaneProofFailure("task_pane_active_agent", "completed Task pane agent is not idle or exited", false, pane.PaneID)
-	}
-	if !restoredIdleTaskPane(snapshot, project, task, pane) {
-		return proofs, nil
-	}
-	raw, err := s.herdrCall(ctx, "pane.process_info", map[string]any{"pane_id": pane.PaneID})
-	if err != nil {
-		return nil, completedPaneProofFailure("task_pane_process_identity_unavailable", "cannot verify the restored Task pane foreground process", false, err.Error())
-	}
-	var result struct {
-		ProcessInfo paneProcessInfo `json:"process_info"`
-	}
-	if err := json.Unmarshal(raw, &result); err != nil || result.ProcessInfo.PaneID != pane.PaneID || result.ProcessInfo.ShellPID <= 1 || result.ProcessInfo.ForegroundProcessGroup != result.ProcessInfo.ShellPID {
-		return nil, completedPaneProofFailure("task_pane_process_identity_unavailable", "restored Task pane does not have its shell in the foreground", false, pane.PaneID)
-	}
-	if !pathInside(pane.CWD, task.WorktreePath) {
-		return nil, completedPaneProofFailure("task_pane_process_identity_unavailable", "restored Task pane is outside the Task Sandbox", false, pane.PaneID)
-	}
-	if !snapshotStillMatchesCompletedPane(ctx, s, project, task, pane, result.ProcessInfo.ShellPID) {
-		return nil, completedPaneProofFailure("task_pane_process_identity_unavailable", "restored Task pane changed during ownership verification", false, pane.PaneID)
-	}
-	proofs[pane.PaneID] = completedPaneCloseProof
-	return proofs, nil
-}
-
-func (s *Service) closeCompletedWorkerPanes(ctx context.Context, db *store.DB, project store.Project, task store.Task) ([]string, error) {
-	if s.Herdr == nil {
-		return nil, nil
-	}
-	proofs, err := s.planCompletedWorkerPaneProofs(ctx, db, project, task)
-	if err != nil {
-		return nil, err
-	}
-	closed := make([]string, 0, len(proofs))
-	for paneID, proof := range proofs {
-		latest, err := s.planCompletedWorkerPaneProofs(ctx, db, project, task)
-		if err != nil {
-			return closed, err
-		}
-		if latest[paneID] != proof {
-			return closed, completedPaneProofFailure("task_pane_process_identity_unavailable", "restored Task pane ownership proof changed before closure", false, paneID)
-		}
-		if _, err := s.herdrCall(ctx, "pane.close", map[string]any{"pane_id": paneID}); err != nil && !missingPaneError(err) {
-			return closed, err
-		}
-		snapshot, err := s.snapshot(ctx)
-		if err != nil {
-			return closed, err
-		}
-		if _, found := snapshotPane(snapshot, paneID); found {
-			return closed, axi.Failure("task_pane_close_failed", "Herdr left the verified restored Task pane open", true, paneID)
-		}
-		closed = append(closed, paneID+":"+proof)
-	}
-	return closed, nil
-}
-
-func completedWorkerHasNoReplacement(task store.Task, project store.Project) bool {
-	if task.State != store.StateDone && task.State != store.StateMerged && task.State != store.StateTornDown {
-		return false
-	}
-	return task.Launches > 0 && task.AgentName == agentName(project.Name, task.Seq, task.Launches)
-}
-
-func snapshotStillMatchesCompletedPane(ctx context.Context, s *Service, project store.Project, task store.Task, pane herdr.Pane, shellPID int) bool {
-	bootID, startTime, err := store.ProcessIdentityForPID(shellPID)
-	if err != nil {
-		return false
-	}
-	snapshot, err := s.snapshot(ctx)
-	if err != nil {
-		return false
-	}
-	if !restoredIdleTaskPane(snapshot, project, task, pane) {
-		return false
-	}
-	current, found := snapshotPane(snapshot, pane.PaneID)
-	if !found || current.TabID != pane.TabID || current.WorkspaceID != pane.WorkspaceID || current.Agent != pane.Agent || !pathInside(current.CWD, task.WorktreePath) {
-		return false
-	}
-	raw, err := s.herdrCall(ctx, "pane.process_info", map[string]any{"pane_id": pane.PaneID})
-	if err != nil {
-		return false
-	}
-	var result struct {
-		ProcessInfo paneProcessInfo `json:"process_info"`
-	}
-	if json.Unmarshal(raw, &result) != nil || result.ProcessInfo.ShellPID != shellPID || result.ProcessInfo.ForegroundProcessGroup != shellPID {
-		return false
-	}
-	currentBootID, currentStartTime, err := store.ProcessIdentityForPID(shellPID)
-	return err == nil && currentBootID == bootID && currentStartTime == startTime
-}
-
-func restoredIdleTaskPane(snapshot herdr.Snapshot, project store.Project, task store.Task, pane herdr.Pane) bool {
-	if !completedWorkerHasNoReplacement(task, project) || task.ContainmentMarker == "" || pane.Tokens[taskPaneOwnershipTokenKey] != task.ContainmentMarker || pane.Label != task.PaneLabel || pane.Label == "" || pane.PaneID != task.PaneID || pane.WorkspaceID != task.HerdrWorkspaceID {
-		return false
-	}
-	if pane.AgentStatus != "idle" && pane.AgentStatus != "exited" {
-		return false
-	}
-	matches := 0
-	for _, candidate := range snapshot.Panes {
-		if candidate.Label == task.PaneLabel {
-			matches++
-		}
-	}
-	return matches == 1 && !hasCanonicalTaskWorkerIdentity(snapshot, project.Name, pane.PaneID) && !reportedPaneAgentIdentity(snapshot, project, task, pane)
-}
-
-func reportedPaneAgentIdentity(snapshot herdr.Snapshot, project store.Project, task store.Task, pane herdr.Pane) bool {
-	for _, agent := range snapshot.Agents {
-		if agent.PaneID != pane.PaneID {
-			continue
-		}
-		if agent.Name != "" {
-			if !agentNameMatchesTask(agent.Name, project.Name, task.Seq) {
-				return true
-			}
-			continue
-		}
-		if (agent.SessionID != "" || task.AgentSession != "") && !namelessAgentMatchesTaskSession(agent, task, pane) {
-			return true
-		}
-	}
-	return false
-}
-
-func hasCanonicalTaskWorkerIdentity(snapshot herdr.Snapshot, project, paneID string) bool {
-	for _, pane := range snapshot.Panes {
-		if pane.PaneID == paneID && canonicalTaskWorkerIdentity(pane.Agent, project) {
-			return true
-		}
-	}
-	for _, agent := range snapshot.Agents {
-		if agent.PaneID == paneID && canonicalTaskWorkerIdentity(agent.Name, project) {
-			return true
-		}
-	}
-	return false
-}
-
-func canonicalTaskWorkerIdentity(name, project string) bool {
-	index := strings.LastIndex(name, "-t")
-	if index < 0 {
-		return false
-	}
-	parts := strings.Split(name[index+2:], "-")
-	if len(parts) != 2 {
-		return false
-	}
-	sequence, sequenceErr := strconv.Atoi(parts[0])
-	launch, launchErr := strconv.Atoi(parts[1])
-	return sequenceErr == nil && launchErr == nil && sequence > 0 && launch > 0 && agentNameMatchesTask(name, project, sequence)
-}
 
 // taskAgentMatchesPane accepts a canonical launch name or the exact recorded
 // session for a named Task pane whose current Herdr agent has no name.
@@ -871,14 +660,6 @@ func (s *Service) teardownDiscardIncomplete(ctx context.Context, db *store.DB, p
 }
 
 func (s *Service) recordTeardownIncomplete(ctx context.Context, db *store.DB, project store.Project, task store.Task, cause error) error {
-	if err := s.recordTeardownBlocked(ctx, db, project, task, cause); err != nil {
-		return err
-	}
-	var structured *axi.Error
-	if errors.As(cause, &structured) && slices.Contains([]string{"sandbox_processes_present", "discard_processes_present", "scratch_processes_present"}, structured.Code) {
-		_ = s.regenerateProjects(ctx, db)
-		return nil
-	}
 	notices, err := db.Notices(ctx, project.ID, false)
 	if err != nil {
 		return err
@@ -888,23 +669,18 @@ func (s *Service) recordTeardownIncomplete(ctx context.Context, db *store.DB, pr
 			continue
 		}
 		var data struct {
-			Cause       string `json:"cause"`
-			BlockerPIDs []int  `json:"blocker_pids"`
+			Cause string `json:"cause"`
 		}
 		if err := json.Unmarshal([]byte(notice.DataJSON), &data); err != nil {
 			return err
 		}
-		var cleared bool
-		if err := db.QueryRowContext(ctx, `SELECT COALESCE(json_extract(data_json,'$.cleared'),false) FROM notices WHERE id=?`, notice.ID).Scan(&cleared); err != nil {
-			return err
-		}
-		if !cleared && data.Cause == cause.Error() && len(data.BlockerPIDs) == 0 {
+		if data.Cause == cause.Error() {
 			_ = s.regenerateProjects(ctx, db)
 			return nil
 		}
 	}
 	summary := fmt.Sprintf("%s teardown incomplete: %s", taskDisplayName(task), cause)
-	data, err := json.Marshal(map[string]any{"cause": cause.Error(), "blocker_pids": []int{}})
+	data, err := json.Marshal(map[string]any{"cause": cause.Error()})
 	if err != nil {
 		return err
 	}

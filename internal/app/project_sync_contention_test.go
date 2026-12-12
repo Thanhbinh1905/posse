@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -126,65 +125,6 @@ func TestRepositorySyncSkipsAnOverlappingSameTarget(t *testing.T) {
 	result, err := fixture.service.syncRepository(context.Background(), fixture.db, fixture.project, target, time.Now(), false)
 	if err != nil || result.Status != "skipped" {
 		t.Fatalf("overlapping repository sync = %+v, %v; want skipped", result, err)
-	}
-}
-
-func TestPoolDisplaysResourceScopeAndOwner(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
-	other, err := fixture.db.CreateProject(context.Background(), "other", fixture.root, "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-	lease, err := fixture.db.AcquireResourceLease(context.Background(), store.ResourceLeaseRequest{
-		ResourceType: store.ResourcePath, ScopePath: fixture.repo, OwnerProjectID: other.ID,
-		Owner: "local root writer", SourceKey: "test-local-root-writer",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = fixture.db.ReleaseResourceLease(context.Background(), lease.ID, lease.CustodyToken) }()
-	code, output, errOutput := fixture.run("pool")
-	if code != 0 || !strings.Contains(output, fixture.repo) || !strings.Contains(output, "local root writer") {
-		t.Fatalf("Pool resource status = %d, %s, %s; want scope and owner", code, output, errOutput)
-	}
-}
-
-func TestPoolReconcilesAnExplicitlyApprovedDeadResourceOwner(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
-	lease, err := fixture.db.AcquireResourceLease(context.Background(), store.ResourceLeaseRequest{
-		ResourceType: store.ResourcePath, ScopePath: fixture.repo, OwnerProjectID: fixture.project.ID,
-		Owner: "interrupted root writer", SourceKey: "interrupted-root-writer",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE resource_leases SET owner_pid=99999999,owner_boot_id='old-boot',owner_start_time='old-start' WHERE id=?`, lease.ID); err != nil {
-		t.Fatal(err)
-	}
-	code, output, errOutput := fixture.run("pool", "reconcile-resource", fmt.Sprint(lease.ID), "--user-approved", "verified the editor stopped and inspected the root")
-	if code != 0 || !strings.Contains(output, "reconciled_resource_lease") {
-		t.Fatalf("approved dead-owner reconciliation = %d, %s, %s", code, output, errOutput)
-	}
-	if _, err := fixture.db.ResourceLeaseByID(context.Background(), lease.ID); !store.IsNotFound(err) {
-		t.Fatalf("reconciled lease still exists: err=%v", err)
-	}
-}
-
-func TestPoolRefusesReconcileWhileResourceOwnerIsAlive(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
-	lease, err := fixture.db.AcquireResourceLease(context.Background(), store.ResourceLeaseRequest{
-		ResourceType: store.ResourcePath, ScopePath: fixture.repo, OwnerProjectID: fixture.project.ID,
-		Owner: "live root writer", SourceKey: "live-root-writer",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	code, output, errOutput := fixture.run("pool", "reconcile-resource", fmt.Sprint(lease.ID), "--user-approved", "inspected the root")
-	if code == 0 || !strings.Contains(output+errOutput, "resource_owner_live") {
-		t.Fatalf("live-owner reconciliation = %d, %s, %s; want refusal", code, output, errOutput)
-	}
-	if _, err := fixture.db.ResourceLeaseByID(context.Background(), lease.ID); err != nil {
-		t.Fatalf("live owner's lease was removed: %v", err)
 	}
 }
 
@@ -326,21 +266,6 @@ func TestWatchFailureInBothPhasesRaisesOneNoticePerPhase(t *testing.T) {
 	}
 	if got := countNoticeKind(notices, "pr_watch_failing"); got != 2 {
 		t.Fatalf("alternating Watch phase failures raised %d Notices, want 2: %#v", got, notices)
-	}
-}
-
-func TestPoolExplainsBrokenSandboxAndItsRepair(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
-	ctx := context.Background()
-	if _, err := fixture.db.ExecContext(ctx, `INSERT INTO mounts(project_id,n,path,state) VALUES(?,41,?,'broken')`, fixture.project.ID, filepath.Join(fixture.root, "sandbox-41")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fixture.db.CreateNotice(ctx, store.Notice{ProjectID: fixture.project.ID, Kind: "sandbox_broken", Summary: "sandbox-41: checkout could not be reset: index.lock exists. Repair it with `posse pool repair sandbox-41`, or remove it with `posse pool prune --yes`"}); err != nil {
-		t.Fatal(err)
-	}
-	code, output, errOutput := fixture.run("pool")
-	if code != 0 || !strings.Contains(output, "checkout could not be reset: index.lock exists") || !strings.Contains(output, "posse pool repair sandbox-41") {
-		t.Fatalf("Pool broken Sandbox = %d, %s, %s; want its reason and repair command", code, output, errOutput)
 	}
 }
 

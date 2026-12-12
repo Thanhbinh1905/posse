@@ -471,10 +471,6 @@ func (db *DB) ResourceLeasesByIntent(ctx context.Context, intentID int64) ([]Res
 	return leases, nil
 }
 
-func (db *DB) ResourceLeaseByID(ctx context.Context, id int64) (ResourceLease, error) {
-	return db.resourceLeaseByID(ctx, id)
-}
-
 func (db *DB) ResourceLeaseBySource(ctx context.Context, sourceKey string) (ResourceLease, error) {
 	row, err := db.queries.ResourceLeaseBySource(ctx, sourceKey)
 	if err != nil {

@@ -768,9 +768,6 @@ func TestTeardownRemovesExactMergedNoMistakesBranch(t *testing.T) {
 		t.Fatal(err)
 	}
 	gitTest(t, fixture.repo, "worktree", "move", fixture.worktree, sandbox.Path)
-	if err := lockSandbox(ctx, fixture.repo, sandbox.Path, fixture.task.Seq); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := gitOutput(ctx, fixture.repo, "merge", "--squash", fixture.task.Branch); err != nil {
 		t.Fatal(err)
 	}
@@ -812,9 +809,6 @@ func TestTeardownPreservesAdvancedMergedNoMistakesBranch(t *testing.T) {
 		t.Fatal(err)
 	}
 	gitTest(t, fixture.repo, "worktree", "move", fixture.worktree, sandbox.Path)
-	if err := lockSandbox(ctx, fixture.repo, sandbox.Path, fixture.task.Seq); err != nil {
-		t.Fatal(err)
-	}
 	if err := os.WriteFile(filepath.Join(sandbox.Path, "follow-up.txt"), []byte("follow-up after merged head\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}

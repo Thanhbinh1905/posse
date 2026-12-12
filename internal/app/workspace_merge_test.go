@@ -270,32 +270,6 @@ func TestWorkspaceDiscardCaptureBundlesEveryApprovedMemberTip(t *testing.T) {
 			t.Fatalf("bundle for %s does not capture approved tip %s: heads=%q err=%v", repository, commit, heads, err)
 		}
 	}
-	if _, err := f.db.ExecContext(ctx, `UPDATE tasks SET state=? WHERE id=?`, string(store.StateTornDown), f.task.ID); err != nil {
-		t.Fatal(err)
-	}
-	task, err := f.db.TaskByID(ctx, f.project.ID, f.task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := releaseSandbox(ctx, f.db, f.project, task, "", false); err != nil {
-		t.Fatalf("release workspace Sandbox before pruning its merged branches: %v", err)
-	}
-	task, err = f.db.TaskByID(ctx, f.project.ID, f.task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	items, err := mergedOrDiscardedBranchItems(ctx, f.db, f.home, f.project, []store.Task{task})
-	if err != nil || len(items) != 2 {
-		t.Fatalf("captured workspace branch prune candidates = %#v, %v; want both approved member tips", items, err)
-	}
-	for _, item := range items {
-		if err := f.service.applyPruneItem(ctx, f.db, f.home, f.project, item); err != nil {
-			t.Fatalf("remove captured workspace branch %s in %s: %v", item.label, item.path, err)
-		}
-		if _, err := gitOutput(ctx, item.path, "rev-parse", "--verify", "refs/heads/"+item.label); !isMissingGitRef(err) {
-			t.Errorf("workspace branch %s remains in %s: %v", item.label, item.path, err)
-		}
-	}
 }
 
 func TestWorkspaceTeardownRemovesOnlyRecordedMergedPRHeads(t *testing.T) {

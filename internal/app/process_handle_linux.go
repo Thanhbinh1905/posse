@@ -23,8 +23,6 @@ type sandboxProcessHandle struct {
 	identity string
 }
 
-func processIdentityCapabilityError() string { return "" }
-
 func openSandboxProcessHandle(pid int) (*sandboxProcessHandle, error) {
 	bootID, startTime, err := store.ProcessIdentityForPID(pid)
 	if err != nil {
@@ -98,8 +96,4 @@ func sandboxProcessGroupID(pid int) (int, error) {
 		return 0, fmt.Errorf("invalid process group for PID %d", pid)
 	}
 	return group, nil
-}
-
-func processGone(err error) bool {
-	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ESRCH)
 }

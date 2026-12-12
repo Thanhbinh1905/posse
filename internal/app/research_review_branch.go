@@ -11,13 +11,13 @@ import (
 func (s *Service) removeResearchReviewBranch(ctx context.Context, db *store.DB, home string, project store.Project, task store.Task) error {
 	project.Root = taskRepositoryRoot(project, task)
 	if task.Branch == "" {
-		return db.RecordReclaimerItemApplied(ctx, project.ID, task.ID, "task-branch")
+		return nil
 	}
 	ref := "refs/heads/" + task.Branch
 	head, err := gitOutput(ctx, project.Root, "rev-parse", "--verify", ref)
 	if err != nil {
 		if isMissingGitRef(err) {
-			return db.RecordReclaimerItemApplied(ctx, project.ID, task.ID, "task-branch")
+			return nil
 		}
 		return err
 	}
@@ -62,7 +62,7 @@ func (s *Service) removeResearchReviewBranch(ctx context.Context, db *store.DB, 
 	if err != nil {
 		current, readErr := gitOutput(ctx, project.Root, "rev-parse", "--verify", ref)
 		if readErr != nil && isMissingGitRef(readErr) {
-			return db.RecordReclaimerItemApplied(ctx, project.ID, task.ID, "task-branch")
+			return nil
 		}
 		if readErr != nil {
 			return readErr
@@ -72,5 +72,5 @@ func (s *Service) removeResearchReviewBranch(ctx context.Context, db *store.DB, 
 		}
 		return err
 	}
-	return db.RecordReclaimerItemApplied(ctx, project.ID, task.ID, "task-branch")
+	return nil
 }

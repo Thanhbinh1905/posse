@@ -1,90 +1,14 @@
 package app
 
 import (
-	"bytes"
 	"context"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
-
-func TestSweepOrphanPanesDryRunThenClose(t *testing.T) {
-	ctx := context.Background()
-	root := t.TempDir()
-	repo := filepath.Join(root, "repo")
-	initRepo(t, repo)
-	posseHome := filepath.Join(root, "posse")
-	sandbox := filepath.Join(root, "orphan-sandbox")
-	if err := os.MkdirAll(sandbox, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	db, err := store.Open(posseHome)
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := db.CreateProject(ctx, "shop", repo, "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.SetProjectLead(ctx, project.ID, "w1", "w1:p1", "posse:shop:lead"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO mounts(project_id,n,path,state) VALUES(?,1,?,'idle')`, project.ID, sandbox); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	fake := &changingSnapshotAdapter{Fake: herdr.NewFake(), snapshot: herdr.Snapshot{Panes: []herdr.Pane{
-		{PaneID: "w1:p1", WorkspaceID: "w1", Label: "posse:shop:lead", Agent: "claude", AgentStatus: "working"},
-		{PaneID: "w2:p1", WorkspaceID: "w2", Label: "posse:shop:t99", CWD: sandbox},
-	}}}
-	service := testService(posseHome, fake)
-	t.Chdir(repo)
-	var output bytes.Buffer
-	cli := service.CLI()
-	cli.Out = &output
-	if code := cli.Run([]string{"pool", "prune"}); code != 0 || !strings.Contains(output.String(), "dry_run: true") || !strings.Contains(output.String(), "w2:p1") {
-		t.Fatalf("pool prune dry run did not list the orphan: code=%d output=%s", code, output.String())
-	}
-	if fake.CallCount("pane.close") != 0 {
-		t.Fatalf("dry run closed an orphan pane: %#v", fake.Calls)
-	}
-	db, err = store.Open(posseHome)
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err = db.ProjectByName(ctx, "shop")
-	if err != nil {
-		t.Fatal(err)
-	}
-	notices, err := db.Notices(ctx, project.ID, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(notices) != 1 || notices[0].Kind != "orphan_pane" {
-		t.Fatalf("orphan detection did not create exactly one Notice: %#v", notices)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	output.Reset()
-	if code := cli.Run([]string{"pool", "prune", "--yes"}); code != 0 || !strings.Contains(output.String(), "w2:p1") {
-		t.Fatalf("pool prune --yes failed to close the orphan: code=%d output=%s", code, output.String())
-	}
-	if fake.CallCount("pane.close") != 1 {
-		t.Fatalf("pool prune --yes closed unexpected panes: %#v", fake.Calls)
-	}
-	for _, pane := range fake.currentSnapshot().Panes {
-		if pane.PaneID == "w2:p1" || pane.Label == "posse:shop:t99" {
-			t.Fatalf("orphan remains after pool prune: %#v", pane)
-		}
-	}
-}
 
 func TestTaskPaneCwdOwnershipResolvesSymlinks(t *testing.T) {
 	root := t.TempDir()

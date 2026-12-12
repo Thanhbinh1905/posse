@@ -256,12 +256,16 @@ func workerConfinementEnvironment(home, sandbox, scratch, taskHome, kind, mode s
 	binDir := filepath.Join(harnessHome, "bin")
 	configDir := filepath.Join(harnessHome, "config")
 	stateDir := filepath.Join(harnessHome, "state")
-	for _, dir := range []string{harnessHome, binDir, stateDir, filepath.Join(stateDir, "cache"), filepath.Join(taskHome, "scratch")} {
+	for _, dir := range []string{harnessHome, binDir, stateDir, filepath.Join(taskHome, "scratch")} {
 		if err := ensurePrivateDirectory(dir); err != nil {
 			return nil, err
 		}
 	}
-	cache, err := ensureWorkerGoBuildCache(home)
+	cache, err := sharedCacheDirectory(home, filepath.Base(workerGoBuildCachePath(home)))
+	if err != nil {
+		return nil, err
+	}
+	harnessCache, err := sharedCacheDirectory(home, kind)
 	if err != nil {
 		return nil, err
 	}
@@ -276,7 +280,7 @@ func workerConfinementEnvironment(home, sandbox, scratch, taskHome, kind, mode s
 	if heavyDir, err = realDirectoryWithoutSymlink(heavyDir); err != nil {
 		return nil, err
 	}
-	writable := []string{sandbox, scratch, filepath.Join(taskHome, "scratch"), stateDir, cache, modCache, heavyDir}
+	writable := []string{sandbox, scratch, filepath.Join(taskHome, "scratch"), stateDir, cache, harnessCache, modCache, heavyDir}
 	gitWritable, err := workerGitMetadataDirectories(gitRepositories)
 	if err != nil {
 		return nil, err
@@ -333,9 +337,9 @@ func workerConfinementEnvironment(home, sandbox, scratch, taskHome, kind, mode s
 	env := map[string]string{
 		"PATH":           binDir + string(os.PathListSeparator) + effectiveUserShellPath(home, os.Getenv("PATH")),
 		layout.envKey:    configDir,
-		"XDG_CACHE_HOME": filepath.Join(stateDir, "cache"),
+		"XDG_CACHE_HOME": harnessCache,
 		// npm ignores XDG_CACHE_HOME; pi installs its extension packages with it.
-		"npm_config_cache": filepath.Join(stateDir, "cache", "npm"),
+		"npm_config_cache": filepath.Join(harnessCache, "npm"),
 		"GOTELEMETRY":      "off",
 		"GOCACHE":          cache,
 		"GOMODCACHE":       modCache,

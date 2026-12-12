@@ -415,8 +415,6 @@ func homeHelp(project store.Project, tasks []store.Task, notices []store.Notice)
 		help = append(help, "Run `posse ack "+strings.Join(ids, ",")+"` after handling these Notices")
 	} else if project.IsDirectory() {
 		help = append(help, "Directory Projects support exploration and planning only")
-	} else {
-		help = append(help, "Run `posse pool` to inspect released Sandboxes")
 	}
 	return help
 }

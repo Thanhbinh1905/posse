@@ -5,10 +5,7 @@ package e2e
 import (
 	"bytes"
 	"context"
-	"os"
 	"os/exec"
-	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -169,102 +166,6 @@ func TestDiscardTeardownIntentWinsAgainstLostDetector(t *testing.T) {
 	}
 	if current := f.task(t, "t1"); current.State != store.StateTornDown {
 		t.Fatalf("Task state after discard = %s", current.State)
-	}
-}
-
-func TestTeardownKeepsSandboxHeldUntilDetachedSSHControlPersistExits(t *testing.T) {
-	f := newWorkerTabsFixture(t)
-	task := f.start(t, "t1", "Preserve SSH ControlPersist", "ssh-controlpersist")
-	markTaskReported(t, f, task)
-	f.exitWorker(t, "t1")
-
-	command := exec.Command("bash", "-c", `exec -a ssh bash -c "(cd /; exec sleep 120) & wait" -o ControlPersist=yes host`)
-	command.Dir = task.WorktreePath
-	command.Env = setEnv(f.env, "POSSE_TASK_ID", task.ContainmentMarker)
-	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := command.Start(); err != nil {
-		t.Fatal(err)
-	}
-	masterPID := command.Process.Pid
-	defer func() {
-		if command.Process != nil {
-			_ = syscall.Kill(-command.Process.Pid, syscall.SIGKILL)
-			_ = command.Wait()
-		}
-	}()
-	var cmdline []byte
-	var cmdlineErr error
-	if !waitForCondition(5*time.Second, func() bool {
-		cmdline, cmdlineErr = os.ReadFile(filepath.Join("/proc", strconv.Itoa(masterPID), "cmdline"))
-		return cmdlineErr == nil && strings.Contains(string(cmdline), "ControlPersist=yes")
-	}) {
-		t.Fatalf("fixture does not look like a ControlPersist daemon: %q %v", cmdline, cmdlineErr)
-	}
-	if _, _, err := store.ProcessIdentityForPID(masterPID); err != nil {
-		t.Fatalf("read detached SSH ControlPersist process identity: %v", err)
-	}
-
-	teardown := exec.Command(f.binary, "teardown", "t1")
-	teardown.Dir, teardown.Env = f.repo, f.leadEnv
-	outputBytes, teardownErr := teardown.CombinedOutput()
-	output := string(outputBytes)
-	if teardownErr == nil || !strings.Contains(output, "teardown_incomplete") || !strings.Contains(output, strconv.Itoa(masterPID)) || !strings.Contains(strings.ToLower(output), "controlpersist") {
-		t.Fatalf("Teardown should preserve the detached SSH daemon and hold its Sandbox with a PID-specific reason: err=%v output=%s", teardownErr, output)
-	}
-	if _, _, err := store.ProcessIdentityForPID(masterPID); err != nil {
-		t.Fatalf("Teardown stopped the shared SSH daemon: %v", err)
-	}
-	if taskAfter := f.task(t, "t1"); taskAfter.State != store.StateReported {
-		t.Fatalf("blocked Teardown changed Task state to %s", taskAfter.State)
-	}
-	db, err := store.Open(f.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sandboxes, err := db.Sandboxes(context.Background(), f.projectID)
-	notices, noticeErr := db.Notices(context.Background(), f.projectID, false)
-	_ = db.Close()
-	if err != nil || len(sandboxes) != 1 || sandboxes[0].State != "held" || sandboxes[0].TaskID != task.ID {
-		t.Fatalf("Sandbox released while its SSH daemon still used it: %#v %v", sandboxes, err)
-	}
-	blocked := false
-	for _, notice := range notices {
-		lowerSummary := strings.ToLower(notice.Summary)
-		blocked = blocked || (notice.TaskID == task.ID && notice.Kind == "teardown_blocked" &&
-			strings.Contains(notice.Summary, strconv.Itoa(masterPID)) &&
-			strings.Contains(lowerSummary, "controlpersist") &&
-			strings.Contains(lowerSummary, "stop the listed processes") &&
-			strings.Contains(lowerSummary, "retry teardown"))
-	}
-	if noticeErr != nil || !blocked {
-		t.Fatalf("missing actionable Notice for the preserved SSH daemon: %#v %v", notices, noticeErr)
-	}
-
-	if err := syscall.Kill(-masterPID, syscall.SIGKILL); err != nil && err != syscall.ESRCH {
-		t.Fatalf("stop test-owned SSH ControlPersist fixture: %v", err)
-	}
-	if err := command.Wait(); err == nil {
-		t.Fatal("SSH ControlPersist fixture exited without a signal")
-	}
-	command.Process = nil
-	if !waitForCondition(5*time.Second, func() bool {
-		_, _, err := store.ProcessIdentityForPID(masterPID)
-		return err != nil
-	}) {
-		t.Fatal("detached SSH ControlPersist fixture survived cleanup")
-	}
-	if output := runPosse(t, f.binary, f.repo, f.leadEnv, "teardown", "t1"); !strings.Contains(output, "torn-down") {
-		t.Fatalf("Teardown retry did not release the Sandbox after the daemon exited: %s", output)
-	}
-
-	next := f.start(t, "t2", "Start fresh Sandbox", "fresh-sandbox")
-	if filepath.Clean(next.WorktreePath) == filepath.Clean(task.WorktreePath) {
-		t.Fatalf("next Task reused Sandbox %s", next.WorktreePath)
-	}
-	markTaskReported(t, f, next)
-	f.exitWorker(t, "t2")
-	if output := runPosse(t, f.binary, f.repo, f.leadEnv, "teardown", "t2"); !strings.Contains(output, "torn-down") {
-		t.Fatalf("next Task could not tear down its fresh Sandbox: %s", output)
 	}
 }
 

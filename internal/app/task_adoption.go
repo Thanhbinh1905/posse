@@ -26,15 +26,8 @@ func (s *Service) prepareTaskAdoption(ctx context.Context, project store.Project
 	if err != nil {
 		return nil, err
 	}
-	if len(taskProcessDetails(home, project.Name, source)) > 0 {
+	if len(taskProcessIDs(home, project.Name, source)) > 0 {
 		return refuse("the source Task still has contained or detached executor processes")
-	}
-	processes, err := taskScratchProcessDetails(home, project, source)
-	if err != nil {
-		return nil, err
-	}
-	if len(processes) > 0 {
-		return refuse("the source Task still has processes in its scratch directory")
 	}
 	if source.SandboxID != 0 {
 		head, err := gitOutput(ctx, source.WorktreePath, "rev-parse", "HEAD")
@@ -51,13 +44,6 @@ func (s *Service) prepareTaskAdoption(ctx context.Context, project store.Project
 		}
 		if head != expected || branch != source.Branch {
 			return refuse("the source Sandbox does not hold the expected branch and head")
-		}
-		processes, err := sandboxTaskProcessDetails(source.WorktreePath)
-		if err != nil {
-			return nil, err
-		}
-		if len(processes) > 0 {
-			return refuse("the source Task still has processes in its Sandbox")
 		}
 		status, err := gitStatusOutput(ctx, source.WorktreePath, "--porcelain")
 		if err != nil {

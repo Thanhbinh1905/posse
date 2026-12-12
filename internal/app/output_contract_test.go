@@ -77,7 +77,7 @@ func TestTaskOutputContract(t *testing.T) {
 		}
 		return result
 	}
-	for _, args := range [][]string{{}, {"--full"}, {"list"}, {"list", "--all"}, {"show", "t3"}, {"show", "t3", "--full"}, {"decisions"}, {"project", "show"}, {"config", "schema"}, {"config", "show", "--effective"}, {"pool"}} {
+	for _, args := range [][]string{{}, {"--full"}, {"list"}, {"list", "--all"}, {"show", "t3"}, {"show", "t3", "--full"}, {"decisions"}, {"project", "show"}, {"config", "schema"}, {"config", "show", "--effective"}} {
 		result := run(args...)
 		text, _ := json.Marshal(result)
 		if matched := regexp.MustCompile(`"[A-Z][A-Za-z]*"\s*:`).Find(text); matched != nil {

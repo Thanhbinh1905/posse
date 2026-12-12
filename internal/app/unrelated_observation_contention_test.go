@@ -237,7 +237,6 @@ func TestReadCommandsDeferTaskObservationContention(t *testing.T) {
 		{name: "lead", args: []string{"lead"}, want: "instructions", deferred: projectDeferred},
 		{name: "show", args: []string{"show", "t1"}, want: "t1", deferred: projectDeferred},
 		{name: "project show", args: []string{"project", "show"}, want: "shop", deferred: projectDeferred},
-		{name: "pool", args: []string{"pool"}, want: "sandboxes", deferred: projectDeferred},
 		{name: "peek", args: []string{"peek", "t1"}, want: "output", deferred: projectDeferred},
 		{name: "list", args: []string{"list", "--json"}, want: "tasks", deferred: "Some Task observations were deferred"},
 	}

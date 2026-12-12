@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/thanhbinh1905/posse/internal/store"
 )
@@ -83,10 +82,6 @@ func TestSymlinkHomeSandboxLifecycle(t *testing.T) {
 	if task.SandboxID == 0 {
 		t.Fatal("start did not acquire a Sandbox")
 	}
-	listing := gitTest(t, f.env, f.repo, "worktree", "list", "--porcelain")
-	if !strings.Contains(listing, "locked posse: held by t1") {
-		t.Fatalf("Sandbox is not locked: %s", listing)
-	}
 	f.fail(t, "t1")
 	f.exitWorker(t, "t1")
 	runPosse(t, f.binary, f.repo, f.leadEnv, "teardown", "t1", "--discard", "--user-approved", "Discard the symlink home test Task")
@@ -103,38 +98,7 @@ func TestSymlinkHomeSandboxLifecycle(t *testing.T) {
 	if err != nil || len(sandboxes) != 1 || sandboxes[0].State != "idle" {
 		t.Fatalf("Sandbox was not released: %+v, %v", sandboxes, err)
 	}
-	listing = gitTest(t, f.env, f.repo, "worktree", "list", "--porcelain")
-	if strings.Contains(listing, "locked") {
-		t.Fatalf("released Sandbox is still locked: %s", listing)
-	}
-
-	runPosse(t, f.binary, f.repo, f.env, "config", "set", "pool.keep_idle", "0")
-	stamp := filepath.Join(f.home, "projects", "shop", "project-reclaimer.stamp")
-	if err := os.Remove(stamp); err != nil && !os.IsNotExist(err) {
-		t.Fatal(err)
-	}
-	runWatchPass(t, f.binary, f.repo, f.leadEnv)
-	var pathErr error
-	if !waitForCondition(10*time.Second, func() bool {
-		_, pathErr = os.Stat(task.WorktreePath)
-		sandboxes, err = db.Sandboxes(context.Background(), f.projectID)
-		return os.IsNotExist(pathErr) && err == nil && len(sandboxes) == 0
-	}) {
-		watchLog, _ := os.ReadFile(filepath.Join(f.home, "projects", "shop", "watch.log"))
-		t.Fatalf("Watch did not finish reclaiming the idle Sandbox: path=%v sandboxes=%+v err=%v\n%s", pathErr, sandboxes, err, watchLog)
-	}
-
-	stale := filepath.Join(f.home, "pool", "shop", "sandbox-999")
-	gitTest(t, f.env, f.repo, "worktree", "add", "--detach", stale, "main")
-	if err := os.RemoveAll(stale); err != nil {
-		t.Fatal(err)
-	}
-	output := runPosse(t, f.binary, f.repo, f.leadEnv, "pool", "prune", "--yes")
-	if !strings.Contains(output, "sandbox-999") {
-		t.Fatalf("prune did not find the stale Sandbox: %s", output)
-	}
-	listing = gitTest(t, f.env, f.repo, "worktree", "list", "--porcelain")
-	if strings.Contains(listing, "sandbox-") {
-		t.Fatalf("Sandbox registration survived reclaim/prune: %s", listing)
+	if _, err := os.Stat(task.WorktreePath); !os.IsNotExist(err) {
+		t.Fatalf("Teardown kept the Task checkout: %v", err)
 	}
 }

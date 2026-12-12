@@ -21,8 +21,8 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
-func TestTeardownStopsTaskProcessesAndPruneProtectsHeldBranches(t *testing.T) {
-	for _, mode := range []string{"scratch-child", "local-ordering", "local-held-prune", "failed-discard-ordering"} {
+func TestTeardownStopsTaskProcessesAndKeepsHeldSandbox(t *testing.T) {
+	for _, mode := range []string{"scratch-child", "local-ordering", "local-held", "failed-discard-ordering"} {
 		t.Run(mode, func(t *testing.T) { runTeardownOwnershipLifecycle(t, mode) })
 	}
 }
@@ -118,19 +118,6 @@ while IFS= read -r line; do :; done
 	}
 	config := "[lead]\nkind = \"claude\"\n[defaults]\ndelivery = \"local\"\nauto_teardown = \"never\"\n[profiles.test]\nkind = \"claude\"\n[dispatch.default]\nuse = \"test\"\n"
 	os.WriteFile(filepath.Join(root, "posse", "config.toml"), []byte(config), 0600)
-	if mode == "scratch-child" {
-		// The Watch writes this stamp when it claims a Reclaimer pass, before
-		// the pass runs, so the stamp cannot tell when the pass finished. A
-		// fresh stamp keeps the pass from running: it would remove the other
-		// Task's scratch below as an orphan while no Task is live yet.
-		stampDir := filepath.Join(root, "posse", "projects", "shop")
-		if err := os.MkdirAll(stampDir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(stampDir, "project-reclaimer.stamp"), []byte(time.Now().UTC().Format(time.RFC3339Nano)+"\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
 	repo := filepath.Join(root, "repo")
 	os.MkdirAll(repo, 0700)
 	gitTest(t, env, repo, "init", "-b", "main")

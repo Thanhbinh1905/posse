@@ -479,7 +479,6 @@ esac
 	for _, args := range [][]string{
 		{},
 		{"peek", "t4"},
-		{"pool"},
 		{"send", "t4", "Queue a note for the active Research", "--queue"},
 	} {
 		runPosse(t, posseBinary, workspace, leadEnv, args...)

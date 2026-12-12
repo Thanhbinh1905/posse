@@ -57,108 +57,6 @@ func TestTeardownAllowsLocalBranchAlreadyContainedInRemoteTargetE2E(t *testing.T
 	}
 }
 
-func TestUnmergedWorkIgnoresReclaimedSandboxCheckout(t *testing.T) {
-	ctx := context.Background()
-	fixture := newPRMergeFixture(t, "local", store.StateWorking)
-	defer fixture.db.Close()
-	attachPRFixtureSandbox(t, fixture)
-	var err error
-	fixture.task, err = fixture.db.TaskByID(ctx, fixture.project.ID, fixture.task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sandbox, err := fixture.db.SandboxByTask(ctx, fixture.task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.db.UpdateTaskSandboxPath(ctx, fixture.task.ID, sandbox.ID, sandbox.Path); err != nil {
-		t.Fatal(err)
-	}
-	fixture.task, err = fixture.db.TaskByID(ctx, fixture.project.ID, fixture.task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	gitTest(t, fixture.worktree, "reset", "--hard", "main")
-	gitTest(t, fixture.repo, "update-ref", "refs/heads/posse/t1", "refs/heads/main")
-	previousPaneID, hadPaneID := os.LookupEnv("HERDR_PANE_ID")
-	t.Setenv("HERDR_PANE_ID", fixture.task.PaneID)
-	if code, output, stderr := fixture.run("signal", "done", "No change needed", "--no-change"); code != 0 {
-		t.Fatalf("record no-change done Signal: %d %s %s", code, output, stderr)
-	}
-	if hadPaneID {
-		t.Setenv("HERDR_PANE_ID", previousPaneID)
-	} else if err := os.Unsetenv("HERDR_PANE_ID"); err != nil {
-		t.Fatal(err)
-	}
-	fixture.task, err = fixture.db.TaskByID(ctx, fixture.project.ID, fixture.task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := releaseSandbox(ctx, fixture.db, fixture.project, fixture.task, "warm", false); err != nil {
-		t.Fatalf("release Task Sandbox: %v", err)
-	}
-	gitTest(t, fixture.repo, "branch", "staging", "main")
-	staging := filepath.Join(fixture.root, "staging")
-	gitTest(t, fixture.repo, "worktree", "add", staging, "staging")
-	if err := os.WriteFile(filepath.Join(staging, "staging.txt"), []byte("staging commit\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	gitTest(t, staging, "add", "staging.txt")
-	gitTest(t, staging, "commit", "-m", "staging work")
-	gitTest(t, fixture.repo, "worktree", "remove", staging)
-	gitTest(t, fixture.worktree, "checkout", "staging")
-	if err := fixture.db.StartIntent(ctx, fixture.project.ID, fixture.task.ID, "teardown", "done:sandbox.release", `{"discard":false,"keep_branch":false}`, deadIntentProcessID); err != nil {
-		t.Fatal(err)
-	}
-	intent, err := fixture.db.IntentByTask(ctx, fixture.task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.db.UpdateIntentStep(ctx, intent.ID, deadIntentProcessID, "in_progress:branch.remove"); err != nil {
-		t.Fatal(err)
-	}
-	tip := strings.TrimSpace(gitTest(t, fixture.repo, "rev-parse", "refs/heads/posse/t1"))
-	recordBranchRemovalAuthorization(t, fixture, intent.ID, tip)
-	gitTest(t, fixture.repo, "update-ref", "-d", "refs/heads/posse/t1", tip)
-	released, err := taskSandboxReleaseComplete(ctx, fixture.db, fixture.project.ID, fixture.task)
-	if err != nil || !released {
-		t.Fatalf("fixture release proof = %t, task=%#v, err=%v", released, fixture.task, err)
-	}
-	work, err := fixture.service.unmergedWork(ctx, fixture.project, fixture.task)
-	if err != nil || work == "" {
-		t.Fatalf("fixture did not reproduce unrelated checkout work: work=%q err=%v", work, err)
-	}
-	otherID, err := fixture.db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 2, Type: "change", Title: "Pool reuse", State: store.StateSpawning, MergeMode: "local", Branch: "posse/t2", BaseRef: "main"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	other := store.Task{ID: otherID, ProjectID: fixture.project.ID, Seq: 2, Type: "change", MergeMode: "local", Branch: "posse/t2", BaseRef: "main"}
-	otherSandbox, err := acquireSandbox(ctx, fixture.db, fixture.project, other, fixture.home, "warm", nil)
-	if err != nil || otherSandbox.Path == fixture.worktree {
-		t.Fatalf("fresh Task checkout = %#v, %v; must differ from %s", otherSandbox, err, fixture.worktree)
-	}
-	if err := os.WriteFile(filepath.Join(otherSandbox.Path, "task2.txt"), []byte("Task 2 work\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	gitTest(t, otherSandbox.Path, "add", "task2.txt")
-	gitTest(t, otherSandbox.Path, "commit", "-m", "Task 2 work")
-	otherHead := strings.TrimSpace(gitTest(t, otherSandbox.Path, "rev-parse", "refs/heads/posse/t2"))
-	removeFixtureTaskPane(fixture)
-	code, output, stderr := fixture.run("teardown", "t1")
-	updated, readErr := fixture.db.TaskByID(ctx, fixture.project.ID, fixture.task.ID)
-	otherUpdated, otherErr := fixture.db.TaskByID(ctx, fixture.project.ID, otherID)
-	poolOwner, poolErr := fixture.db.SandboxByTask(ctx, otherID)
-	if code != 0 || readErr != nil || updated.State != store.StateTornDown || otherErr != nil || otherUpdated.Branch != "posse/t2" || otherUpdated.WorktreePath != otherSandbox.Path || poolErr != nil || poolOwner.State != "held" || poolOwner.Path != otherSandbox.Path {
-		t.Fatalf("teardown after Pool reassignment = %d %s %s; Task1=%s/%v Task2=%#v/%v Sandbox=%#v/%v", code, output, stderr, updated.State, readErr, otherUpdated, otherErr, poolOwner, poolErr)
-	}
-	if got := strings.TrimSpace(gitTest(t, otherSandbox.Path, "rev-parse", "refs/heads/posse/t2")); got != otherHead {
-		t.Fatalf("Pool reassignment changed Task2 branch from %s to %s", otherHead, got)
-	}
-	if got := strings.TrimSpace(gitTest(t, otherSandbox.Path, "show", "refs/heads/posse/t2:task2.txt")); got != "Task 2 work" {
-		t.Fatalf("Task2 branch data changed to %q", got)
-	}
-}
-
 func TestTeardownDoesNotDeleteBranchWhenAuthorizationCannotPersist(t *testing.T) {
 	fixture := newPRMergeFixture(t, "local", store.StateDone)
 	defer fixture.db.Close()
@@ -266,7 +164,7 @@ func prepareBranchRemovalRetry(t *testing.T) (*prMergeFixture, store.Intent, str
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := releaseSandbox(ctx, fixture.db, fixture.project, fixture.task, "warm", false); err != nil {
+	if err := fixture.service.releaseTaskSandbox(ctx, fixture.db, fixture.project, fixture.task, "warm", false); err != nil {
 		t.Fatal(err)
 	}
 	if err := fixture.db.StartIntent(ctx, fixture.project.ID, fixture.task.ID, "teardown", "done:sandbox.release", `{"discard":false,"keep_branch":false}`, deadIntentProcessID); err != nil {

@@ -412,8 +412,7 @@ func (s *Service) releaseExecutor(ctx context.Context, db *store.DB, target stew
 	}
 	if sandboxNeedsRelease {
 		if err := releaseIntentStep(ctx, db, intent, "sandbox.release", nil, func() error {
-			_, err := releaseSandbox(ctx, db, project, task, cfg.Pool.Clean, false)
-			return err
+			return s.releaseTaskSandbox(ctx, db, project, task, cfg.Pool.Clean, false)
 		}); err != nil {
 			return err
 		}

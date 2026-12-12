@@ -35,13 +35,6 @@ func (s *Service) doctor(ctx *axi.Context, args []string) error {
 	}
 	checks, help := doctorRows(result.Checks)
 	output := axi.Object{{Key: "checks", Value: checks}, {Key: "help", Value: help}}
-	plan, err := s.doctorReclaimerPlan(ctx.Context)
-	if err != nil {
-		return err
-	}
-	if plan != nil {
-		output = append(output, axi.Field{Key: "reclaimer_plan", Value: plan})
-	}
 	if parsed.Bool("full") && len(result.Manifests) > 0 {
 		output = append(output, axi.Field{Key: "agent_manifests", Value: jsonRaw(result.Manifests)})
 	}
@@ -57,16 +50,6 @@ func (s *Service) doctor(ctx *axi.Context, args []string) error {
 	if ctx.Human {
 		if err := renderDoctorHuman(ctx, checks, help, parsed.Bool("verbose")); err != nil {
 			return err
-		}
-		if len(plan) > 0 {
-			if _, err := fmt.Fprintln(ctx.Out, "\nReclaimer plan"); err != nil {
-				return err
-			}
-			for _, item := range plan {
-				if _, err := fmt.Fprintf(ctx.Out, "  - %v (%v, %v bytes): %v\n", item["item"], item["owner"], item["size_bytes"], item["reason"]); err != nil {
-					return err
-				}
-			}
 		}
 		return nil
 	}
@@ -107,27 +90,7 @@ func (s *Service) collectDoctorChecks(ctx *axi.Context) (doctorResult, error) {
 	addCheck := func(name, status, detail, action string) {
 		checks = append(checks, doctorCheck{Name: name, Status: status, Detail: detail, Action: action})
 	}
-	ownedBytes, usageErr := pathBytes(home)
 	cfg, configErr := config.Load(home, "")
-	if usageErr != nil {
-		addCheck("Posse-owned disk usage", "warn", usageErr.Error(), "Check permissions under POSSE_HOME")
-	} else {
-		retention := "retention.task_artifacts unavailable"
-		if configErr == nil {
-			retention = "retention.task_artifacts=" + cfg.Retention.TaskArtifacts
-		}
-		addCheck("Posse-owned disk usage", "ok", fmt.Sprintf("%d bytes under %s (scratch, Pool, Project data and state); %s", ownedBytes, home, retention), "")
-	}
-	cacheStatus, cacheDetail, cacheAction := sharedGoCacheDiagnostic(ctx.Context)
-	addCheck("Shared Go build cache", cacheStatus, cacheDetail, cacheAction)
-	workerCachePolicy := defaultWorkerGoCachePolicy()
-	if configErr == nil {
-		if policy, err := workerGoCachePolicyFromConfig(cfg.WorkerGoCache); err == nil {
-			workerCachePolicy = policy
-		}
-	}
-	workerCacheStatus, workerCacheDetail, workerCacheAction := workerGoBuildCacheDiagnostic(home, workerCachePolicy)
-	addCheck("Posse Worker Go build cache", workerCacheStatus, workerCacheDetail, workerCacheAction)
 	if abi, err := confine.ABI(); err != nil {
 		detail := err.Error() + "; Workers run unconfined"
 		if configErr == nil && cfg.Sandbox.Confine == "strict" {
@@ -186,22 +149,6 @@ func (s *Service) collectDoctorChecks(ctx *axi.Context) (doctorResult, error) {
 			hosts := map[string]bool{}
 			for _, project := range projects {
 				projectCfg, projectConfigErr := config.Load(home, project.Name)
-				if detail, diskErr := projectDiskUsage(home, project); diskErr != nil {
-					addCheck("Project disk usage "+project.Name, "warn", diskErr.Error(), "Inspect this Project's scratch, Pool and artifact directories")
-				} else {
-					addCheck("Project disk usage "+project.Name, "ok", detail, "")
-				}
-				tasks, tasksErr := db.Tasks(ctx.Context, project.ID, true)
-				if tasksErr != nil {
-					addCheck("Task temp and process leaks "+project.Name, "warn", tasksErr.Error(), "Inspect the Project Tasks and retry `posse doctor`")
-				} else {
-					status, detail := taskDiskLeakSummary(home, project, tasks)
-					action := ""
-					if status != "ok" {
-						action = "Review `posse clean`; use `posse clean --yes` to reclaim eligible finished Tasks"
-					}
-					addCheck("Task temp and process leaks "+project.Name, status, detail, action)
-				}
 				var migration *config.MigrationError
 				migrationRequired := configErr == nil && errors.As(projectConfigErr, &migration)
 				if migrationRequired {

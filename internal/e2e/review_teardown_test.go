@@ -73,27 +73,12 @@ func TestTeardownReclaimsScratchWorktreesReviewBranchAndSubmittingMessage(t *tes
 		t.Fatal(err)
 	}
 	mainSHA := strings.TrimSpace(gitTest(t, fixture.env, fixture.repo, "rev-parse", "main"))
-	orphanScratch := filepath.Join(fixture.home, "scratch", fixture.project.Name, "t999")
-	if err := os.MkdirAll(orphanScratch, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(orphanScratch, "leftover"), []byte("cleanup plan"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	pruneCode, prunePlan := runReviewIdentityCLI(t, fixture, "pool", "prune")
-	if pruneCode != 0 || !strings.Contains(prunePlan, "safety_predicate") || !strings.Contains(prunePlan, "owner") {
-		t.Fatalf("pool prune dry run omitted typed reclaimer fields: %s", prunePlan)
-	}
-	doctorCode, doctorPlan := runReviewIdentityCLI(t, fixture, "doctor")
-	if doctorCode != 0 || !strings.Contains(doctorPlan, "reclaimer_plan") {
-		t.Fatalf("doctor omitted the Reclaimer plan: %s", doctorPlan)
-	}
 	scratch := filepath.Join(fixture.home, "scratch", fixture.project.Name, "t2")
 	if err := os.MkdirAll(scratch, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	scratchWorktree := filepath.Join(scratch, "nested-worktree")
-	gitTest(t, fixture.env, fixture.repo, "worktree", "add", "--detach", scratchWorktree, mainSHA)
+	gitTest(t, fixture.env, task.WorktreePath, "worktree", "add", "--detach", scratchWorktree, mainSHA)
 	messageID, err := fixture.db.QueueMessage(ctx, task.ID, "stuck submission", true)
 	if err != nil {
 		t.Fatal(err)
@@ -111,17 +96,13 @@ func TestTeardownReclaimsScratchWorktreesReviewBranchAndSubmittingMessage(t *tes
 	if _, err := exec.Command("git", "-C", fixture.repo, "show-ref", "--verify", "refs/heads/"+task.Branch).CombinedOutput(); err == nil {
 		t.Error("Review branch remains after Teardown")
 	}
-	worktrees := gitTest(t, fixture.env, fixture.repo, "worktree", "list", "--porcelain")
+	worktrees := gitTest(t, fixture.env, filepath.Join(fixture.home, "mirrors", fixture.project.Name, fixture.project.Name+".git"), "worktree", "list", "--porcelain")
 	if strings.Contains(worktrees, filepath.Clean(scratchWorktree)) || strings.Contains(worktrees, "prunable") {
 		t.Errorf("scratch worktree registration remains: %s", worktrees)
 	}
 	message, err := fixture.db.MessageByID(ctx, messageID)
 	if err != nil || message.Status != "abandoned_at_teardown" {
 		t.Errorf("submitting message status=%q err=%v", message.Status, err)
-	}
-	var applied int
-	if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM reclaimer_applied_items WHERE task_id=?`, task.ID).Scan(&applied); err != nil || applied < 3 {
-		t.Errorf("recorded Reclaimer applied rows=%d err=%v; want scratch, branch, and message rows", applied, err)
 	}
 }
 

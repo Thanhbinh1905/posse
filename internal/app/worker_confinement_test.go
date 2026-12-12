@@ -452,7 +452,7 @@ func TestWorkerConfinementWritesOnlyTaskStateCachesAndDatabaseFiles(t *testing.T
 	env := f.environment(t, "codex")
 	policy := shimPolicy(t, env, "codex")
 	harnessHome := filepath.Join(f.taskHome, "harness-home")
-	want := map[string]bool{f.sandbox: true, f.scratch: true, filepath.Join(f.taskHome, "scratch"): true, filepath.Join(harnessHome, "state"): true, env["GOCACHE"]: true, f.moduleCache: true, filepath.Join(f.root, "heavy"): true}
+	want := map[string]bool{f.sandbox: true, f.scratch: true, filepath.Join(f.taskHome, "scratch"): true, filepath.Join(harnessHome, "state"): true, env["GOCACHE"]: true, env["XDG_CACHE_HOME"]: true, f.moduleCache: true, filepath.Join(f.root, "heavy"): true}
 	if len(policy.Writable) != len(want) {
 		t.Fatalf("writable directories = %v, want exactly %v", policy.Writable, want)
 	}
@@ -471,8 +471,8 @@ func TestWorkerConfinementWritesOnlyTaskStateCachesAndDatabaseFiles(t *testing.T
 	if len(policy.LockDirectories) != 0 {
 		t.Fatalf("codex policy grants lock directories %v", policy.LockDirectories)
 	}
-	if env["XDG_CACHE_HOME"] != filepath.Join(harnessHome, "state", "cache") {
-		t.Fatalf("XDG_CACHE_HOME = %q, want private state", env["XDG_CACHE_HOME"])
+	if cache, err := filepath.EvalSymlinks(filepath.Join(f.home, "cache", "codex")); err != nil || env["XDG_CACHE_HOME"] != cache {
+		t.Fatalf("XDG_CACHE_HOME = %q, want the shared codex cache %q: %v", env["XDG_CACHE_HOME"], cache, err)
 	}
 }
 

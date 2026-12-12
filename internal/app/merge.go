@@ -613,7 +613,6 @@ func (s *Service) teardown(ctx *axi.Context, args []string) error {
 		if len(dependants) > 0 {
 			fields = append(fields, axi.Field{Key: "dependants", Value: dependants})
 		}
-		fields = append(fields, axi.Field{Key: "help", Value: []any{"Run `posse pool` to inspect released resources"}})
 		return ctx.Print(fields)
 	}
 	if task.State == store.StateQueued {
@@ -661,7 +660,7 @@ func (s *Service) teardown(ctx *axi.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		return ctx.Print(withTeardownDetails(axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: "torn-down"}, {Key: "closed_panes", Value: result.Panes.Closed}, {Key: "foreign_panes", Value: result.Panes.Foreign}, {Key: "branch_removed", Value: result.BranchRemoved}, {Key: "remote_branch_removed", Value: result.RemoteBranchRemoved}, {Key: "help", Value: []any{"Run `posse pool` to inspect released Sandboxes"}}}, result))
+		return ctx.Print(withTeardownDetails(axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: "torn-down"}, {Key: "closed_panes", Value: result.Panes.Closed}, {Key: "foreign_panes", Value: result.Panes.Foreign}, {Key: "branch_removed", Value: result.BranchRemoved}, {Key: "remote_branch_removed", Value: result.RemoteBranchRemoved}}, result))
 	}
 	reviewEnded := task.Type == "review" && (task.State == store.StateFailed || task.State == store.StateLost)
 	if !inPlace && !reviewEnded && store.IsApprovedDiscardSourceState(task.State) && task.State != store.StateReported && task.State != store.StateMerged {
@@ -695,7 +694,7 @@ func (s *Service) teardown(ctx *axi.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	return ctx.Print(withTeardownDetails(axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: "torn-down"}, {Key: "closed_panes", Value: result.Panes.Closed}, {Key: "foreign_panes", Value: result.Panes.Foreign}, {Key: "branch_removed", Value: result.BranchRemoved}, {Key: "remote_branch_removed", Value: result.RemoteBranchRemoved}, {Key: "help", Value: []any{"Run `posse pool` to inspect released resources"}}}, result))
+	return ctx.Print(withTeardownDetails(axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: "torn-down"}, {Key: "closed_panes", Value: result.Panes.Closed}, {Key: "foreign_panes", Value: result.Panes.Foreign}, {Key: "branch_removed", Value: result.BranchRemoved}, {Key: "remote_branch_removed", Value: result.RemoteBranchRemoved}}, result))
 }
 
 type teardownOptions struct {
@@ -847,15 +846,11 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 	if err != nil {
 		return result, s.teardownIncomplete(ctx, db, project, task, "Task artifact access", err)
 	}
-	panePlan, err := s.planTaskPaneTeardown(ctx, project, task, db)
+	panePlan, err := s.planTaskPaneTeardown(ctx, project, task)
 	if err != nil {
 		return result, s.teardownIncomplete(ctx, db, project, task, "pane inspection", err)
 	}
 	stopTask := func() error {
-		result.PaneCloseProofs, err = s.closeCompletedWorkerPanes(ctx, db, project, task)
-		if err != nil {
-			return err
-		}
 		return s.stopTaskProcesses(ctx, home, project, task)
 	}
 	if discardable {
@@ -915,6 +910,9 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 	}
 	var paneResult teardownPanes
 	err = s.runIntentStep(ctx, db, intent, "panes.close", func() error {
+		if err := s.closeTaskWorkspaces(ctx, task, panePlan); err != nil {
+			return err
+		}
 		var closeErr error
 		// Herdr removes a pane soon after the stopped scope took its shell.
 		for deadline := time.Now().Add(paneRemovalWait); ; time.Sleep(100 * time.Millisecond) {
@@ -1021,53 +1019,10 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 	}
 	if err := s.runIntentStep(ctx, db, intent, "scratch.remove", func() error {
 		return withSandboxStateLock(ctx, db, func() error {
-			if processes, err := taskScratchProcessDetails(home, project, task); err != nil {
-				return err
-			} else if len(processes) > 0 {
-				return axi.Failure("scratch_processes_present", "processes outside the Task scope still reference Task scratch: "+describeTaskProcesses(processes), true, "Stop or wait for the listed processes to exit, then retry Teardown")
-			}
-			scratch, err := validatedTaskScratchRoot(home, project, task)
-			if err != nil {
-				return err
-			}
-			roots := []string{}
-			if project.IsWorkspace() {
-				targets, err := workspaceSandboxTargets(ctx, db, project)
-				if err != nil {
-					return err
-				}
-				for _, target := range targets {
-					roots = append(roots, target.Root)
-				}
-			} else {
-				roots = append(roots, project.Root)
-			}
-			retainedWorktree := false
-			for _, root := range roots {
-				if err := removeTaskScratchWorktrees(ctx, root, scratch); err != nil {
-					if !isPermissionError(err) {
-						return err
-					}
-					path := scratch
-					if removal, ok := err.(*worktreeRemovalError); ok {
-						path = removal.path
-					}
-					if noticeErr := recordTeardownRetainedPath(ctx, db, project, task, path, err); noticeErr != nil {
-						return noticeErr
-					}
-					retainedWorktree = true
-				}
-			}
-			if retainedWorktree {
-				return nil
-			}
 			if err := removeTaskScratch(home, project, task); err != nil {
-				if noticeErr := recordTeardownRetainedPath(ctx, db, project, task, scratch, err); noticeErr != nil {
-					return noticeErr
-				}
-				return nil
+				return err
 			}
-			return db.RecordReclaimerItemApplied(ctx, project.ID, task.ID, "task-scratch")
+			return removeTaskHarnessState(home, project, task)
 		})
 	}); err != nil {
 		return result, s.teardownIncomplete(ctx, db, project, task, "Task scratch removal", err)
@@ -1078,11 +1033,6 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 			return paneErr
 		}
 		paneResult = latestPanes
-		if sandboxHeld {
-			if err := stopTaskHarnessDaemons(task.WorktreePath); err != nil {
-				return err
-			}
-		}
 		if inPlace {
 			leases, err := db.ResourceLeases(ctx, project.ID)
 			if err != nil {
@@ -1098,7 +1048,7 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 				}
 			}
 		}
-		return releaseHeldSandbox(ctx, db, project, task, cfg.Pool.Clean, discardable, s.removeSandbox, false)
+		return s.releaseTaskSandbox(ctx, db, project, task, cfg.Pool.Clean, discardable)
 	})
 	if err != nil {
 		return result, s.teardownIncomplete(ctx, db, project, task, "Sandbox release", err)
@@ -1231,7 +1181,7 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 				if observationErr != nil {
 					return result, observationErr
 				}
-				removed, cause, removeErr := cleanUpMergedRemoteBranch(ctx, db, member.project, member.task, member.repo.Repo, cfg, observation.HeadSHA)
+				removed, cause, removeErr := cleanUpMergedRemoteBranch(ctx, member.project, member.task, member.repo.Repo, cfg, observation.HeadSHA)
 				if removeErr != nil {
 					return result, removeErr
 				}
@@ -1246,7 +1196,7 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 				return result, observationErr
 			}
 			if observationErr == nil && observation.State == "MERGED" {
-				removed, cause, removeErr := cleanUpMergedRemoteBranch(ctx, db, project, task, "", cfg, observation.HeadSHA)
+				removed, cause, removeErr := cleanUpMergedRemoteBranch(ctx, project, task, "", cfg, observation.HeadSHA)
 				if removeErr != nil {
 					return result, removeErr
 				}
@@ -1259,9 +1209,6 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 	}
 	if err := db.AbandonSubmittingMessagesForTeardown(ctx, task.ID); err != nil {
 		return result, s.teardownIncomplete(ctx, db, project, task, "message terminalization", err)
-	}
-	if err := db.RecordReclaimerItemApplied(ctx, project.ID, task.ID, "submitting-messages"); err != nil {
-		return result, err
 	}
 	err = s.runIntentStep(ctx, db, intent, "task.torn_down", func() error {
 		if discardable {
@@ -1303,23 +1250,12 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 		return result, err
 	}
 	intentFinished = true
-	if detail, err := s.trimWorkerGoBuildCache(ctx, home); err != nil {
-		result.CacheMaintenance = "warning: " + err.Error()
-	} else {
-		result.CacheMaintenance = detail
-	}
 	return result, nil
 }
 
 func withTeardownDetails(fields axi.Object, result teardownResult) axi.Object {
-	if len(result.PaneCloseProofs) > 0 {
-		fields = append(fields, axi.Field{Key: "pane_close_proofs", Value: result.PaneCloseProofs})
-	}
 	if len(result.Dependants) > 0 {
 		fields = append(fields, axi.Field{Key: "dependants", Value: result.Dependants})
-	}
-	if result.CacheMaintenance != "" {
-		fields = append(fields, axi.Field{Key: "worker_go_cache", Value: result.CacheMaintenance})
 	}
 	if len(result.RemoteBranchErrors) > 0 {
 		fields = append(fields, axi.Field{Key: "remote_branch_errors", Value: result.RemoteBranchErrors})
