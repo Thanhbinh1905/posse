@@ -57,7 +57,7 @@ func TestSkillsAddNonInteractive(t *testing.T) {
 		t.Fatal(err)
 	}
 	configPath := filepath.Join(f.home, "config.toml")
-	if err := os.WriteFile(configPath, []byte("# keep me\n[defaults]\nreview = \"none\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(configPath, []byte("# keep me\n[defaults]\nmax_workers = 3\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if output, err := f.run(t, "skills", "add"); err == nil || !strings.Contains(output, "needs --all or skill names") {
@@ -86,7 +86,7 @@ func TestSkillsAddNonInteractive(t *testing.T) {
 		t.Fatalf("configured after --all = %#v", got)
 	}
 	contents, err := os.ReadFile(configPath)
-	if err != nil || !strings.HasPrefix(string(contents), "# keep me\n[defaults]\nreview = \"none\"\n") {
+	if err != nil || !strings.HasPrefix(string(contents), "# keep me\n[defaults]\nmax_workers = 3\n") {
 		t.Fatalf("comments and settings were not kept: %v\n%s", err, contents)
 	}
 	if output, err := f.run(t, "skills"); err != nil || !strings.Contains(output, "recommended_missing: []") {

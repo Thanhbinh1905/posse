@@ -50,7 +50,7 @@ func TestFirstOutcomeWorkspaceReadinessUsesEffectiveMemberPolicies(t *testing.T)
 		}
 	}
 	check(false)
-	outcomeCLI(t, f.service, 0, "config", "set", "repositories.backend.merge_mode", "pr", "--project", "stack")
+	outcomeCLI(t, f.service, 0, "config", "set", "repositories.backend.delivery", "pr", "--project", "stack")
 	check(true)
 	check(true)
 	// Removed/missing Members do not produce a stale gap.

@@ -152,7 +152,7 @@ func TestNewFolderLandsFirstCommitWithoutGitSetup(t *testing.T) {
 	if out, err := gitCommand(f.env, f.repo, "rev-parse", "--verify", "--quiet", "HEAD"); err == nil {
 		t.Fatalf("posse up created a commit: %s", out)
 	}
-	if show := runPosse(t, f.binary, f.repo, f.leadEnv, "project", "show"); !strings.Contains(show, "merge_mode: local") {
+	if show := runPosse(t, f.binary, f.repo, f.leadEnv, "project", "show"); !strings.Contains(show, "delivery: local") {
 		t.Fatalf("a Project without origin does not use local Merge Mode: %s", show)
 	}
 
@@ -200,7 +200,7 @@ func TestNewFolderLandsFirstCommitWithoutGitSetup(t *testing.T) {
 	// A PR-mode start without a remote is a repository precondition: it
 	// refuses before admission, so no Task fails and no Sandbox breaks.
 	prBrief := filepath.Join(f.root, "pr.md")
-	if err := os.WriteFile(prBrief, []byte("---\ntype: change\ntitle: Needs a PR\ndone_when: a PR exists\nmerge_mode: pr\n---\nOpen a PR.\n"), 0o600); err != nil {
+	if err := os.WriteFile(prBrief, []byte("---\ntype: change\ntitle: Needs a PR\ndone_when: a PR exists\ndelivery: pr\n---\nOpen a PR.\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	runPosseExpectingFailure(t, f, f.repo, f.leadEnv, "remote_missing", "start", "--brief", prBrief, "--name", "needs-pr")

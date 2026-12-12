@@ -86,7 +86,7 @@ func TestTaskUsageRecordsFakeHarnessSessionsAcrossRelaunches(t *testing.T) {
 	config := `[lead]
 kind = "claude"
 [defaults]
-merge_mode = "local"
+delivery = "local"
 auto_teardown = "never"
 max_workers = 4
 [profiles.claude]
@@ -233,7 +233,7 @@ func jsonProfileStats(t *testing.T, output string) map[string]map[string]any {
 // resolution and its existing fields do not depend on them.
 func TestStatsReportProfileHistoryAndDispatchShowsItWithoutChangingRules(t *testing.T) {
 	f := newWorkerTabsFixture(t)
-	config := "[lead]\nkind = \"claude\"\n\n[defaults]\nmerge_mode = \"local\"\nauto_teardown = \"never\"\nmax_workers = 4\n\n[profiles.deep]\nkind = \"claude\"\n\n[profiles.fast]\nkind = \"claude\"\n\n[[dispatch]]\nwhen = \"hard\"\nuse = \"deep\"\n\n[[dispatch]]\nwhen = \"easy\"\nuse = \"fast\"\n"
+	config := "[lead]\nkind = \"claude\"\n\n[defaults]\ndelivery = \"local\"\nauto_teardown = \"never\"\nmax_workers = 4\n\n[profiles.deep]\nkind = \"claude\"\n\n[profiles.fast]\nkind = \"claude\"\n\n[[dispatch]]\nwhen = \"hard\"\nuse = \"deep\"\n\n[[dispatch]]\nwhen = \"easy\"\nuse = \"fast\"\n"
 	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte(config), 0o600); err != nil {
 		t.Fatal(err)
 	}

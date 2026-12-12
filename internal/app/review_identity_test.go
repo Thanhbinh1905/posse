@@ -325,7 +325,7 @@ func TestReviewRelaunchRejectsProfileResumeOverrideBeforeHerdr(t *testing.T) {
 
 func configureReviewIdentityFixture(t *testing.T, fixture startFixture, reviewerProfile string) {
 	t.Helper()
-	configText := "[defaults]\nmerge_mode = \"local\"\n\n[profiles.author]\nkind = \"claude\"\nmodel = \"model-a\"\n\n" + reviewerProfile + "\n[dispatch.default]\nuse = \"author\"\n"
+	configText := "[defaults]\ndelivery = \"local\"\n\n[profiles.author]\nkind = \"claude\"\nmodel = \"model-a\"\n\n" + reviewerProfile + "\n[dispatch.default]\nuse = \"author\"\n"
 	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte(configText), 0o600); err != nil {
 		t.Fatal(err)
 	}

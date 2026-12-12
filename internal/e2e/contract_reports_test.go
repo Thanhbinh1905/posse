@@ -35,7 +35,6 @@ func TestContractResearchReport(t *testing.T) {
 
 func TestContractReviewVerdictBlocksMerge(t *testing.T) {
 	f := newContractFixture(t, "local")
-	f.ok(t, f.repo, f.env, "config", "set", "defaults.review", "quick")
 	author := f.start(t, "t1", "change", "")
 	base := f.head(t, f.repo, "main")
 	head := f.commit(t, author, "reviewed.txt")

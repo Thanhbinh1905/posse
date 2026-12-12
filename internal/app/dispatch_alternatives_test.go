@@ -32,7 +32,7 @@ func assertNoQuotaCollection(t *testing.T, marker string) {
 func TestDispatchAndDirectStartDoNotCollectQuota(t *testing.T) {
 	f := newStartFixture(t)
 	marker := forbidQuotaCollection(t)
-	text := "[defaults]\nmerge_mode='local'\n[profiles.pinned]\nkind='claude'\n[profiles.alternative]\nkind='pi'\n[[dispatch]]\ntype='change'\nuse=['alternative','pinned']\n"
+	text := "[defaults]\ndelivery='local'\n[profiles.pinned]\nkind='claude'\n[profiles.alternative]\nkind='pi'\n[[dispatch]]\ntype='change'\nuse=['alternative','pinned']\n"
 	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte(text), 0600); err != nil {
 		t.Fatal(err)
 	}

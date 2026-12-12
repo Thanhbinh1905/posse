@@ -16,7 +16,7 @@ import (
 func TestWorkspaceGreenhouseBriefUsesPRDeliveryForMembers(t *testing.T) {
 	f := newWorkspaceMergeFixture(t, localWorkspaceConfig, []string{"worker"}, []string{"worker"})
 	ctx := context.Background()
-	briefData := []byte("---\ntype: change\ntitle: Greenhouse workspace\ndone_when: member is changed\nrepos: [worker]\nmerge_mode: greenhouse\n---\nChange the worker.\n")
+	briefData := []byte("---\ntype: change\ntitle: Greenhouse workspace\ndone_when: member is changed\nrepos: [worker]\ndelivery: greenhouse\n---\nChange the worker.\n")
 	brief, err := dispatch.ParseBriefText(string(briefData))
 	if err != nil {
 		t.Fatal(err)
@@ -34,8 +34,8 @@ func TestWorkspaceGreenhouseBriefUsesPRDeliveryForMembers(t *testing.T) {
 			Name: members[0].Name, Path: members[0].Path, Base: members[0].BaseRef,
 			Target: members[0].DefaultBranch, Delivery: "greenhouse",
 		}}},
-		Launch: taskplan.Launch{ProfileName: "test", Profile: config.Profile{Kind: "pi"}},
-		Review: "none", ReviewProvider: "builtin", Delivery: "greenhouse",
+		Launch:   taskplan.Launch{ProfileName: "test", Profile: config.Profile{Kind: "pi"}},
+		Delivery: "greenhouse",
 		Autonomy: config.Autonomy{Review: "ask", Merge: "ask"},
 		Paths:    taskplan.Paths{Scratch: filepath.Join(f.home, "scratch", "stack", "t1"), Output: filepath.Join(f.home, "projects", "stack", "tasks", "t1")},
 	})
@@ -270,8 +270,8 @@ func TestWorkspaceScopedCleanupPreservesDirtyUnselectedMember(t *testing.T) {
 		Execution: taskplan.Execution{Mode: "sandbox", Scope: "workspace", Members: []taskplan.Member{{
 			Name: "backend", Path: "backend", Base: members[0].BaseRef, Target: "main", Delivery: "local",
 		}}},
-		Launch: taskplan.Launch{ProfileName: "test", Profile: config.Profile{Kind: "pi"}},
-		Review: "none", Delivery: "local", Autonomy: config.Autonomy{Review: "ask", Merge: "ask"},
+		Launch:   taskplan.Launch{ProfileName: "test", Profile: config.Profile{Kind: "pi"}},
+		Delivery: "local", Autonomy: config.Autonomy{Review: "ask", Merge: "ask"},
 		Paths: taskplan.Paths{Scratch: filepath.Join(f.home, "scratch", "stack", "{task}"), Output: filepath.Join(f.home, "projects", "stack", "tasks", "{task}")},
 	})
 	if err != nil {

@@ -21,7 +21,7 @@ func request(taskType string) taskplan.Request {
 	r := taskplan.Request{Brief: taskplan.Select("brief", "brief.md", []byte(text)),
 		Execution: taskplan.Execution{Scope: "repo", Base: "main", Target: "main"},
 		Launch:    taskplan.Launch{ProfileName: "deep", Profile: config.Profile{Kind: "pi", Model: "configured-model", Args: []string{"--name", "worker"}}, Args: []string{"--model", "configured-model"}, ModelKnown: true, ConfiguredModel: "configured-model"},
-		Review:    "none", Delivery: "local", Autonomy: config.Autonomy{Review: "ask", Merge: "ask"}, ProseLanguage: "vi",
+		Delivery:  "local", Autonomy: config.Autonomy{Review: "ask", Merge: "ask"}, ProseLanguage: "vi",
 		Paths: taskplan.Paths{Scratch: "/managed/scratch/shop/{task}", Output: "/managed/projects/shop/tasks/{task}"}}
 	if taskType == "review" {
 		r.ReviewOf = 3
@@ -86,31 +86,6 @@ func TestGreenhouseDeliveryCanBeFrozenInAPlan(t *testing.T) {
 	}
 }
 
-func TestReviewProvidersAreFrozenPerPlanMember(t *testing.T) {
-	r := request("change")
-	r.ReviewProvider = "greenhouse"
-	r.Execution.Scope = "workspace"
-	r.Execution.Members = []taskplan.Member{
-		{Name: "api", Path: "api", Base: "main", Target: "main", Delivery: "local", Review: "none", ReviewSource: "defaults.review", ReviewProvider: "builtin"},
-		{Name: "worker", Path: "worker", Base: "main", Target: "main", Delivery: "local", Review: "none", ReviewSource: "defaults.review"},
-	}
-	plan, err := taskplan.Resolve(r)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if plan.ReviewProvider != "greenhouse" || plan.Execution.Members[0].ReviewProvider != "builtin" || plan.Execution.Members[1].ReviewProvider != "greenhouse" {
-		t.Fatalf("review providers were not frozen per Project and Member: %#v", plan)
-	}
-	encoded, err := plan.Encode()
-	if err != nil {
-		t.Fatal(err)
-	}
-	restored, err := taskplan.Decode(encoded)
-	if err != nil || restored.SHA256() != plan.SHA256() {
-		t.Fatalf("review provider did not survive plan round-trip: %#v, %v", restored, err)
-	}
-}
-
 func TestScopeAmendmentUsesFrozenReviewProvider(t *testing.T) {
 	for _, tc := range []struct {
 		name, provider, legacyProvider string
@@ -123,7 +98,7 @@ func TestScopeAmendmentUsesFrozenReviewProvider(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := request("change")
-			r.Review, r.Delivery, r.ReviewProvider = "full-pipeline", "pr", tc.provider
+			r.Delivery = "pr"
 			r.ValidationLoops = &taskplan.ValidationLoops{
 				Review: config.ReviewLoop{Enabled: true, MaxRounds: 3, BlockAt: "P1"}, ReviewProvider: tc.legacyProvider,
 			}
@@ -131,8 +106,9 @@ func TestScopeAmendmentUsesFrozenReviewProvider(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			plan.Review, plan.ReviewProvider = "full-pipeline", tc.provider
 			if tc.provider == "" {
-				plan.Version, plan.ReviewProvider = 7, ""
+				plan.Version = 7
 			}
 			if err := plan.Validate(); err != nil {
 				t.Fatalf("the original plan does not validate: %v", err)
@@ -177,57 +153,6 @@ func TestReviewParallelIsFrozenWithValidationLoops(t *testing.T) {
 	decoded, err := taskplan.Decode(encoded)
 	if err != nil || decoded.ValidationLoops == nil || decoded.ValidationLoops.ReviewProvider != "greenhouse" || decoded.ValidationLoops.ReviewParallel != "greenhouse" {
 		t.Fatalf("Greenhouse review settings were not frozen: %#v, %v", decoded.ValidationLoops, err)
-	}
-}
-
-func TestFullPipelineReviewModeCanBeFrozenBeforeVPCRuntime(t *testing.T) {
-	r := request("change")
-	r.Review = "full-pipeline"
-	plan, err := taskplan.Resolve(r)
-	if err != nil {
-		t.Fatalf("resolve selectable full-pipeline mode: %v", err)
-	}
-	if plan.Review != "full-pipeline" {
-		t.Fatalf("frozen review mode = %q", plan.Review)
-	}
-	encoded, err := plan.Encode()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if restored, err := taskplan.Decode(encoded); err != nil || restored.Review != "full-pipeline" {
-		t.Fatalf("round-trip full-pipeline plan = %#v, err=%v", restored, err)
-	}
-}
-
-func TestWorkflowExecutionPermissionIsFrozenAndDigestBound(t *testing.T) {
-	nonPipeline := request("change")
-	nonPipeline.WorkflowJobs = true
-	withoutWorkflows, err := taskplan.Resolve(nonPipeline)
-	if err != nil || withoutWorkflows.WorkflowJobs {
-		t.Fatalf("workflow execution leaked into a non-full-pipeline plan: %#v err=%v", withoutWorkflows, err)
-	}
-	base := request("change")
-	base.Review = "full-pipeline"
-	disabled, err := taskplan.Resolve(base)
-	if err != nil {
-		t.Fatal(err)
-	}
-	enabledRequest := base
-	enabledRequest.WorkflowJobs = true
-	enabled, err := taskplan.Resolve(enabledRequest)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if disabled.WorkflowJobs || !enabled.WorkflowJobs || disabled.SHA256() == enabled.SHA256() {
-		t.Fatalf("workflow execution permission was not frozen into the plan: disabled=%#v enabled=%#v", disabled.WorkflowJobs, enabled.WorkflowJobs)
-	}
-	encoded, err := enabled.Encode()
-	if err != nil {
-		t.Fatal(err)
-	}
-	restored, err := taskplan.Decode(encoded)
-	if err != nil || !restored.WorkflowJobs || restored.SHA256() != enabled.SHA256() {
-		t.Fatalf("workflow execution permission did not survive plan round-trip: %#v err=%v", restored, err)
 	}
 }
 
@@ -314,38 +239,6 @@ func TestLegacyPlansWithoutValidationLoopsKeepTheirOldContract(t *testing.T) {
 	decoded, err := taskplan.Decode(encoded)
 	if err != nil || decoded.ValidationLoops != nil || strings.Contains(encoded, "validation_loops") {
 		t.Fatalf("legacy plan changed during round-trip: %#v %s %v", decoded.ValidationLoops, encoded, err)
-	}
-}
-
-func TestFullPipelineSelectionIsFrozenAndLegacyLocalPlansRemainReadable(t *testing.T) {
-	r := request("change")
-	r.Review = "full-pipeline"
-	plan, err := taskplan.Resolve(r)
-	if err != nil || plan.Review != "full-pipeline" {
-		t.Fatalf("full-pipeline was not frozen: %#v %v", plan, err)
-	}
-	encoded, err := plan.Encode()
-	if err != nil {
-		t.Fatal(err)
-	}
-	restored, err := taskplan.Decode(encoded)
-	if err != nil || restored.Review != "full-pipeline" {
-		t.Fatalf("full-pipeline did not survive plan round-trip: %#v %v", restored, err)
-	}
-
-	legacy := request("change")
-	legacyPlan, err := taskplan.Resolve(legacy)
-	if err != nil {
-		t.Fatal(err)
-	}
-	legacyPlan.Version, legacyPlan.Review, legacyPlan.Preferences[1].Value = 3, "local", "local"
-	legacyBytes, err := legacyPlan.Encode()
-	if err != nil {
-		t.Fatal(err)
-	}
-	legacyRestored, err := taskplan.Decode(legacyBytes)
-	if err != nil || legacyRestored.Version != 3 || legacyRestored.Review != "local" {
-		t.Fatalf("frozen legacy local plan changed: %#v %v", legacyRestored, err)
 	}
 }
 
@@ -451,12 +344,10 @@ func TestUnsupportedExecutionCombinationsAreRejected(t *testing.T) {
 		{"executor mode", func(r *taskplan.Request) { r.Execution.Mode = "in-place" }},
 		{"scope", func(r *taskplan.Request) { r.Execution.Scope = "remote" }},
 		{"removed no-mistakes delivery", func(r *taskplan.Request) { r.Delivery = "no-mistakes" }},
-		{"removed no-mistakes review", func(r *taskplan.Request) { r.Review = "no-mistakes" }},
 		{"workspace missing members", func(r *taskplan.Request) { r.Execution.Scope = "workspace" }},
 		{"repo members", func(r *taskplan.Request) {
 			r.Execution.Members = []taskplan.Member{{Name: "api", Path: "api", Delivery: "local"}}
 		}},
-		{"review source", func(r *taskplan.Request) { r.Review = "invented" }},
 		{"unproven grants", func(r *taskplan.Request) { r.Autonomy.Merge = "yolo" }},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -477,7 +368,7 @@ func TestStoredNoMistakesPlanStaysReadable(t *testing.T) {
 		t.Fatal(err)
 	}
 	plan.Version, plan.Delivery, plan.Review = 5, "no-mistakes", "no-mistakes"
-	plan.Preferences[0].Value, plan.Preferences[1].Value = "no-mistakes", "no-mistakes"
+	plan.Preferences[0].Value = "no-mistakes"
 	data, err := json.Marshal(plan)
 	if err != nil {
 		t.Fatal(err)
@@ -494,7 +385,7 @@ func TestStoredNoMistakesPlanStaysReadable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := taskplan.Decode(string(current)); err == nil || !strings.Contains(err.Error(), "no-mistakes was removed") {
+	if _, err := taskplan.Decode(string(current)); err == nil || !strings.Contains(err.Error(), "unsupported delivery") {
 		t.Fatalf("current plan admitted no-mistakes: %v", err)
 	}
 }
@@ -512,8 +403,8 @@ func TestBriefRejectsRemovedInPlaceExecution(t *testing.T) {
 
 func TestScopedUserChoiceChangesPreferencesNeverGrants(t *testing.T) {
 	r := request("change")
-	r.Delivery, r.Review = "pr", "quick"
-	r.Brief = taskplan.Select("brief", "choice.md", []byte("---\ntype: change\ntitle: Choice\ndone_when: checked\nmerge_mode: local\nreview: none\n---\n"))
+	r.Delivery = "pr"
+	r.Brief = taskplan.Select("brief", "choice.md", []byte("---\ntype: change\ntitle: Choice\ndone_when: checked\ndelivery: local\n---\n"))
 	if _, err := taskplan.Resolve(r); err == nil {
 		t.Fatal("unapproved lighter preferences admitted")
 	}
@@ -522,7 +413,7 @@ func TestScopedUserChoiceChangesPreferencesNeverGrants(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if plan.Delivery != "local" || plan.Review != "none" || plan.Grants[1].Value != "ask" || plan.UserChoice.Quote != r.UserChoice.Quote || plan.UserChoice.BriefSHA256 != r.Brief.SHA256 {
+	if plan.Delivery != "local" || plan.Grants[1].Value != "ask" || plan.UserChoice.Quote != r.UserChoice.Quote || plan.UserChoice.BriefSHA256 != r.Brief.SHA256 {
 		t.Fatalf("choice lost or escalated grants: %#v", plan)
 	}
 	for _, preference := range plan.Preferences {
@@ -531,7 +422,7 @@ func TestScopedUserChoiceChangesPreferencesNeverGrants(t *testing.T) {
 		}
 	}
 	for _, field := range []string{"autonomy: { merge: auto }", "autonomy: { review: lead }", "gate: [evil]", "pool.setup: [evil]", "discard: true", "user_approved: forged"} {
-		r.Brief = taskplan.Select("brief", "escalation.md", []byte("---\ntype: change\ntitle: Choice\ndone_when: checked\nmerge_mode: local\n"+field+"\n---\n"))
+		r.Brief = taskplan.Select("brief", "escalation.md", []byte("---\ntype: change\ntitle: Choice\ndone_when: checked\ndelivery: local\n"+field+"\n---\n"))
 		if _, err := taskplan.Resolve(r); err == nil {
 			t.Errorf("scoped choice authorized %s", field)
 		}
@@ -551,56 +442,6 @@ func TestAdmittedArgumentsUseFrozenVectorAndResumeTemplate(t *testing.T) {
 	got[0] = "edited"
 	if launch.Args[0] != "--model" {
 		t.Fatal("launch arguments alias caller")
-	}
-}
-
-func TestLegacyReviewPlansKeepFrozenValues(t *testing.T) {
-	for _, policy := range []string{"always", "on_risk", "never"} {
-		r := request("change")
-		plan, err := taskplan.Resolve(r)
-		if err != nil {
-			t.Fatal(err)
-		}
-		plan.Version, plan.Review = 1, policy
-		plan.Preferences[1].Value = policy
-		plan.Inputs[0] = taskplan.Select("brief", "old.md", []byte("---\ntype: change\ntitle: Old\ndone_when: checked\nreview: "+policy+"\n---\n"))
-		data, err := plan.Encode()
-		if err != nil {
-			t.Fatal(err)
-		}
-		restored, err := taskplan.Decode(data)
-		if err != nil || restored.Review != policy || restored.Version != 1 {
-			t.Fatalf("legacy changed: %#v %v", restored, err)
-		}
-		plan.Version = taskplan.Version
-		if err := plan.Validate(); err == nil {
-			t.Fatal("legacy review admitted in a new plan")
-		}
-		r.Review = policy
-		if _, err := taskplan.Resolve(r); err == nil {
-			t.Fatal("legacy review resolved for new Task")
-		}
-	}
-}
-
-func TestMemberReviewSelectionAndScopedConsent(t *testing.T) {
-	r := request("change")
-	r.Review = "full-pipeline"
-	r.Brief = taskplan.Select("brief", "members.md", []byte("---\ntype: change\ntitle: Member\ndone_when: checked\nrepos: [api]\nreview: quick\n---\n"))
-	r.Execution.Scope = "workspace"
-	r.Execution.Members = []taskplan.Member{{Name: "api", Path: "api", Delivery: "local", Review: "none", ReviewSource: "repositories.api.review"}}
-	plan, err := taskplan.Resolve(r)
-	if err != nil || plan.Execution.Members[0].Review != "quick" || plan.Execution.Members[0].ReviewSource != "brief: members.md" {
-		t.Fatalf("member tightening: %#v %v", plan, err)
-	}
-	r.Execution.Members[0].Review = "full-pipeline"
-	if _, err := taskplan.Resolve(r); err == nil {
-		t.Fatal("member policy loosened without consent")
-	}
-	r.UserChoice = &taskplan.UserChoice{Quote: "Use quick review for this Task", Actor: "lead", Source: "start --user-approved"}
-	plan, err = taskplan.Resolve(r)
-	if err != nil || plan.Execution.Members[0].Review != "quick" || plan.Execution.Members[0].ReviewSource != "User choice: start --user-approved" || plan.Grants[1].Value != "ask" {
-		t.Fatalf("member consent: %#v %v", plan, err)
 	}
 }
 

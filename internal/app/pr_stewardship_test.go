@@ -572,45 +572,6 @@ func TestRelaunchAfterReleaseRefusesWhileTheWriterIsActive(t *testing.T) {
 	}
 }
 
-func TestReviewStartRefusesReleasedTaskSandbox(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
-	fixture.setGraphQLState(t, "OPEN", "SUCCESS", "APPROVED", "MERGEABLE", "", fixture.headSHA)
-	if code, output, stderr := fixture.run("merge", "t1"); code != 0 {
-		t.Fatalf("open PR: %d %s %s", code, output, stderr)
-	}
-	attachPRFixtureSandbox(t, fixture)
-	removeFixtureTaskPane(fixture)
-	if code, output, stderr := fixture.run("pr", "release", "t1", "--policy", "release"); code != 0 {
-		t.Fatalf("release executor: %d %s %s", code, output, stderr)
-	}
-	otherID, err := fixture.db.CreateTask(context.Background(), fixture.project.ID, store.Task{Seq: 2, Type: "change", Title: "reuse released Sandbox", State: store.StateSpawning, MergeMode: "pr", Branch: "posse/t2", BaseRef: "main"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	other := store.Task{ID: otherID, ProjectID: fixture.project.ID, Seq: 2, Type: "change", Branch: "posse/t2", BaseRef: "main"}
-	reused, err := acquireSandbox(context.Background(), fixture.db, fixture.project, other, fixture.home, "warm", nil)
-	if err != nil {
-		t.Fatalf("reuse released Sandbox: %v", err)
-	}
-	if reused.Path != fixture.worktree {
-		t.Fatalf("Task t2 acquired %s, want released Sandbox %s", reused.Path, fixture.worktree)
-	}
-	if err := os.WriteFile(filepath.Join(reused.Path, "other-task.txt"), []byte("other Task head\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	gitTest(t, reused.Path, "add", "other-task.txt")
-	gitTest(t, reused.Path, "commit", "-m", "other Task head")
-	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte("review_provider = \"greenhouse\"\n[defaults]\nmerge_mode = \"pr\"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	code, output, stderr := fixture.run("review", "start", "t1")
-	combined := output + stderr
-	if code == 0 || !strings.Contains(combined, "review_sandbox_missing") || !strings.Contains(combined, "Sandbox") {
-		t.Fatalf("review of released Task exit=%d output=%s stderr=%s", code, output, stderr)
-	}
-}
-
 func TestReleasedPRMergeDoesNotTouchReusedSandbox(t *testing.T) {
 	fixture := newPRMergeFixture(t, "pr", store.StateDone)
 	defer fixture.db.Close()

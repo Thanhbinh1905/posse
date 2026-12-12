@@ -18,7 +18,7 @@ func TestStartRejectsEachLooserContractBeforeCreatingTask(t *testing.T) {
 		frontmatter string
 		wantField   string
 	}{
-		{name: "Merge Mode", frontmatter: "merge_mode: local\n", wantField: "merge_mode"},
+		{name: "Delivery", frontmatter: "delivery: local\n", wantField: "delivery"},
 		{name: "Autonomy", frontmatter: "autonomy: { merge: auto }\n", wantField: "autonomy.merge"},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -31,7 +31,7 @@ func TestStartRejectsEachLooserContractBeforeCreatingTask(t *testing.T) {
 			if err := os.MkdirAll(home, 0o700); err != nil {
 				t.Fatal(err)
 			}
-			globalConfig := "[defaults]\nmerge_mode = \"pr\"\nmax_workers = 4\n\n[profiles.deep]\nkind = \"claude\"\n\n[dispatch.default]\nuse = \"deep\"\n"
+			globalConfig := "[defaults]\ndelivery = \"pr\"\nmax_workers = 4\n\n[profiles.deep]\nkind = \"claude\"\n\n[dispatch.default]\nuse = \"deep\"\n"
 			if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(globalConfig), 0o600); err != nil {
 				t.Fatal(err)
 			}

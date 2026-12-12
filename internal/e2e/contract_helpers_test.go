@@ -53,7 +53,7 @@ done
 `
 	contractWrite(t, filepath.Join(f.root, "bin", "claude"), script, 0700)
 	for _, setting := range [][2]string{
-		{"defaults.merge_mode", mode}, {"defaults.max_workers", "8"},
+		{"defaults.delivery", mode}, {"defaults.max_workers", "8"},
 		{"profiles.author.kind", "claude"}, {"profiles.author.model", "model-a"},
 		{"profiles.reviewer.kind", "claude"}, {"profiles.reviewer.model", "model-b"},
 		{"review_loop.auto_start", "false"},

@@ -156,7 +156,7 @@ while [ ! -e "$POSSE_E2E_RELEASE" ]; do sleep 0.05; done
 			repo := filepath.Join(root, "repo")
 			remote := filepath.Join(root, "remote.git")
 			initRepository(t, repo, remote, env)
-			config := "[lead]\nkind = \"" + kind + "\"\n\n[defaults]\nmerge_mode = \"local\"\nauto_teardown = \"never\"\nmax_workers = 2\n\n[pool]\nkeep_idle = 1\n\n[profiles.worker]\nkind = \"" + kind + "\"\n\n[dispatch.default]\nuse = \"worker\"\n"
+			config := "[lead]\nkind = \"" + kind + "\"\n\n[defaults]\ndelivery = \"local\"\nauto_teardown = \"never\"\nmax_workers = 2\n\n[pool]\nkeep_idle = 1\n\n[profiles.worker]\nkind = \"" + kind + "\"\n\n[dispatch.default]\nuse = \"worker\"\n"
 			skills := "\n[skills]\nlead = [\"posse-whats-next\", \"posse-catch-up\"]\nchange = [\"posse-deslop\", \"" + customSkill + "\"]\nreview = [\"posse-review\"]\nresearch = [\"posse-research\"]\n"
 			if err := os.WriteFile(filepath.Join(root, "posse", "config.toml"), []byte(config+skills), 0o600); err != nil {
 				t.Fatal(err)
@@ -246,7 +246,7 @@ while [ ! -e "$POSSE_E2E_RELEASE" ]; do sleep 0.05; done
 			unconfigured := startWorker("t2", "no-skills-block")
 			assertReadSkills(t, kind+" Worker without a [skills] block", filepath.Join(skillReads, filepath.Base(unconfigured.WorktreePath)), platform)
 
-			directConfig := "[lead]\nkind = \"" + kind + "\"\n\n[defaults]\nmerge_mode = \"local\"\nauto_teardown = \"never\"\nmax_workers = 3\n\n[pool]\nkeep_idle = 1\n"
+			directConfig := "[lead]\nkind = \"" + kind + "\"\n\n[defaults]\ndelivery = \"local\"\nauto_teardown = \"never\"\nmax_workers = 3\n\n[pool]\nkeep_idle = 1\n"
 			if err := os.WriteFile(filepath.Join(root, "posse", "config.toml"), []byte(directConfig), 0o600); err != nil {
 				t.Fatal(err)
 			}

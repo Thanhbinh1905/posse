@@ -19,23 +19,13 @@ func installValidationPlanForReview(t *testing.T, fixture *prMergeFixture, revie
 	if err != nil {
 		t.Fatal(err)
 	}
-	var userChoice *taskplan.UserChoice
-	if fixture.task.MergeMode == "local" {
-		briefData = []byte(strings.Replace(string(briefData), "done_when: commit exists\n", "done_when: commit exists\nreview: none\n", 1))
-		if err := os.WriteFile(briefPath, briefData, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		userChoice = &taskplan.UserChoice{Actor: "user", Source: "start --user-approved", Quote: "User approved no review for this fixture"}
-	}
 	plan, err := taskplan.Resolve(taskplan.Request{
 		Brief:         taskplan.Select("brief", briefPath, briefData),
 		Execution:     taskplan.Execution{Mode: "sandbox", Scope: "repo", Base: "main", Target: "main"},
 		Launch:        taskplan.Launch{ProfileName: "claude", Profile: config.Profile{Kind: "claude"}},
-		Review:        review,
 		Delivery:      fixture.task.MergeMode,
 		Autonomy:      config.Autonomy{Review: "ask", Merge: "ask"},
 		ConfigSources: []string{"test"},
-		UserChoice:    userChoice,
 		Paths: taskplan.Paths{
 			Scratch: filepath.Join(fixture.home, "scratch", "shop", "{task}"),
 			Output:  filepath.Join(fixture.home, "projects", "shop", "tasks", "{task}"),
@@ -49,6 +39,7 @@ func installValidationPlanForReview(t *testing.T, fixture *prMergeFixture, revie
 	if err != nil {
 		t.Fatal(err)
 	}
+	plan.Review = review
 	encoded, err := plan.Bind("t1").Encode()
 	if err != nil {
 		t.Fatal(err)

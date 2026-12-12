@@ -197,14 +197,15 @@ func TestMergeReadyNoticeRaisesDecisionForBriefCappedTask(t *testing.T) {
 		Brief:     taskplan.Select("brief", briefPath, briefData),
 		Execution: taskplan.Execution{Mode: "sandbox", Scope: "repo", Base: "main", Target: "main"},
 		Launch:    taskplan.Launch{ProfileName: "claude", Profile: config.Profile{Kind: "claude"}},
-		Review:    "quick", ReviewProvider: "builtin", Delivery: "pr",
-		Autonomy: config.Autonomy{Review: "ask", Merge: "auto"}, ConfigSources: []string{"test"},
+		Delivery:  "pr",
+		Autonomy:  config.Autonomy{Review: "ask", Merge: "auto"}, ConfigSources: []string{"test"},
 		Paths:       taskplan.Paths{Scratch: filepath.Join(fixture.home, "scratch", "shop", "{task}"), Output: filepath.Join(fixture.home, "projects", "shop", "tasks", "{task}")},
 		MergeMethod: "squash",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	plan.Review = "quick"
 	encoded, err := plan.Bind("t1").Encode()
 	if err != nil {
 		t.Fatal(err)

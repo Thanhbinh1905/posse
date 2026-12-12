@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"reflect"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -14,7 +16,8 @@ import (
 
 const (
 	vocabularyMarkerV1               = "# posse vocabulary: 1\n"
-	vocabularyMarker                 = "# posse vocabulary: 2\n"
+	vocabularyMarkerV2               = "# posse vocabulary: 2\n"
+	vocabularyMarker                 = "# posse vocabulary: 3\n"
 	deprecatedWorkerDisplayPrefixKey = "identity.worker.display_prefix"
 	legacyForgeKey                   = "defaults.forge"
 )
@@ -22,6 +25,8 @@ const (
 func vocabularyMarkerVersion(data []byte) int {
 	switch {
 	case bytes.HasPrefix(data, []byte(vocabularyMarker)):
+		return 3
+	case bytes.HasPrefix(data, []byte(vocabularyMarkerV2)):
 		return 2
 	case bytes.HasPrefix(data, []byte(vocabularyMarkerV1)):
 		return 1
@@ -84,7 +89,14 @@ func unknownKeyReason(key string) string {
 	if key == "defaults.auto_recover" {
 		return autoRecoverRemoved
 	}
-	if replacement := ReplacementKey(key); replacement != "" {
+	replacement := ReplacementKey(key)
+	if replacement == "" {
+		replacement = key
+	}
+	if delivery := deliveryReplacement(replacement); delivery != "" {
+		replacement = delivery
+	}
+	if replacement != key {
 		return "was removed; use " + replacement
 	}
 	return "unknown configuration key"
@@ -171,8 +183,8 @@ func writeFileIfMissing(path string, data []byte, mode os.FileMode) error {
 }
 
 // migrateVocabularyFile upgrades stored config once per vocabulary version,
-// before it is validated. The v2 migration renames review local to quick; later
-// explicit local values are rejected rather than treated as an alias.
+// before it is validated. The v3 migration replaces merge_mode, review and
+// review_provider with delivery and writes its report next to the file.
 func migrateVocabularyFile(path string) error {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -182,7 +194,7 @@ func migrateVocabularyFile(path string) error {
 		return err
 	}
 	version, err := vocabularyVersion(data, path)
-	if err != nil || version >= 2 {
+	if err != nil || version >= 3 {
 		return err
 	}
 	lock, err := os.OpenFile(path+".vocabulary-lock", os.O_CREATE|os.O_RDWR, 0o600)
@@ -199,7 +211,7 @@ func migrateVocabularyFile(path string) error {
 		return err
 	}
 	version, err = vocabularyVersion(data, path)
-	if err != nil || version >= 2 {
+	if err != nil || version >= 3 {
 		return err
 	}
 	values := map[string]any{}
@@ -208,14 +220,14 @@ func migrateVocabularyFile(path string) error {
 	}
 	originalValues := clone(values).(map[string]any)
 	var changed bool
-	if version == 1 {
-		changed = migrateReviewPolicies(values, "")
-	} else {
+	if version == 0 {
 		changed, err = migrateVocabularyMap(values, "")
 	}
 	if err != nil {
 		return &InvalidError{File: path, Key: "config", Cause: err}
 	}
+	renamed := clone(values).(map[string]any)
+	deliveryChanges, report := migrateDelivery(values)
 	// Check the rewritten schema before recording completion. Allow Project
 	// shorthand here; Load enforces the actual file's global/Project scope.
 	validationValues := clone(values).(map[string]any)
@@ -229,73 +241,86 @@ func migrateVocabularyFile(path string) error {
 			return issue
 		}
 	}
-	inlineVersion := vocabularyMarkerVersion(data)
-	if !changed {
-		if inlineVersion == 1 {
-			updated := append([]byte(vocabularyMarker), data[len(vocabularyMarkerV1):]...)
-			return atomicfile.Write(path, updated, filePerm(path))
+	text := string(data)
+	if changed {
+		if text, err = rewriteVocabularyText(text, renamed); err != nil {
+			return &InvalidError{File: path, Key: "config", Cause: err}
+		}
+	}
+	unmarked := strings.TrimPrefix(strings.TrimPrefix(text, vocabularyMarkerV1), vocabularyMarkerV2)
+	if !changed && len(deliveryChanges) == 0 {
+		if unmarked != text {
+			return atomicfile.Write(path, []byte(vocabularyMarker+unmarked), filePerm(path))
 		}
 		return atomicfile.Write(path+".vocabulary", []byte(vocabularyMarker), 0o600)
 	}
-	updatedText, err := rewriteVocabularyText(string(data), values)
-	if err != nil {
+	if text, err = rewriteDeliveryText(unmarked, deliveryChanges, values); err != nil {
 		return &InvalidError{File: path, Key: "config", Cause: err}
-	}
-	if inlineVersion == 1 {
-		updatedText = strings.TrimPrefix(updatedText, vocabularyMarkerV1)
-	}
-	updated := append([]byte(vocabularyMarker), []byte(updatedText)...)
-	if containsReviewLocal(originalValues, "") {
-		if err := writeFileIfMissing(path+".v015", data, filePerm(path)); err != nil {
-			return err
-		}
 	}
 	if version == 0 && containsLegacyVocabulary(originalValues, "") {
 		if err := writeFileIfMissing(path+".v014", data, filePerm(path)); err != nil {
 			return err
 		}
 	}
-	return atomicfile.Write(path, updated, filePerm(path))
+	if len(report) > 0 {
+		if err := writeFileIfMissing(path+".v034", data, filePerm(path)); err != nil {
+			return err
+		}
+		header := fmt.Sprintf("merge_mode, review and review_provider were replaced by delivery in %s; the original is %s.v034\n", path, path)
+		if err := atomicfile.Write(path+deliveryReportSuffix, []byte(header+strings.Join(report, "\n")+"\n"), 0o600); err != nil {
+			return err
+		}
+	}
+	return atomicfile.Write(path, []byte(vocabularyMarker+text), filePerm(path))
 }
 
-func containsReviewLocal(values map[string]any, prefix string) bool {
-	for key, value := range values {
-		full := key
+func rewriteDeliveryText(text string, changes []deliveryChange, expected map[string]any) (string, error) {
+	for _, change := range changes {
+		prefix := change.table
 		if prefix != "" {
-			full = prefix + "." + key
+			prefix += "."
 		}
-		if text, ok := value.(string); ok && isReviewPolicyPath(full) && text == "local" {
-			return true
+		renamed := false
+		if change.delivery != "" {
+			first := assignmentSpan{lineStart: -1}
+			for _, key := range change.removed {
+				if match, found := findAssignment(text, change.table, key); found && (first.lineStart < 0 || match.lineStart < first.lineStart) {
+					first = match
+				}
+			}
+			literal := strconv.Quote(change.delivery)
+			if match, found := findAssignment(text, change.table, "merge_mode"); found && strings.Trim(text[match.valueStart:match.valueEnd], `"'`) == change.delivery {
+				head := strings.Replace(text[match.lineStart:match.valueStart], "merge_mode", "delivery", 1)
+				text, renamed = text[:match.lineStart]+head+literal+text[match.valueEnd:], true
+			} else if first.lineStart >= 0 {
+				line := text[first.lineStart:first.valueStart]
+				indent := line[:len(line)-len(strings.TrimLeft(line, " \t"))]
+				text = text[:first.lineStart] + indent + "delivery = " + literal + "\n" + text[first.lineStart:]
+			}
 		}
-		if table, ok := value.(map[string]any); ok && containsReviewLocal(table, full) {
-			return true
+		for _, key := range change.removed {
+			if key == "merge_mode" && renamed {
+				continue
+			}
+			var err error
+			if text, _, err = removeTOMLValue(text, prefix+key); err != nil {
+				return "", err
+			}
+		}
+		if start, end, found := tableRange(text, change.table); found && change.emptied && strings.TrimSpace(text[start:end]) == "" {
+			text = text[:strings.LastIndexByte(text[:start-1], '\n')+1] + text[end:]
 		}
 	}
-	return false
-}
-
-func isReviewPolicyPath(path string) bool {
-	if path == "review" || path == "defaults.review" {
-		return true
+	text = strings.TrimRight(text, "\n") + "\n"
+	decoded := map[string]any{}
+	if _, err := toml.Decode(text, &decoded); err == nil && reflect.DeepEqual(decoded, expected) {
+		return text, nil
 	}
-	return strings.HasPrefix(path, "repositories.") && strings.HasSuffix(path, ".review") && strings.Count(path, ".") == 2
-}
-
-func migrateReviewPolicies(values map[string]any, prefix string) bool {
-	changed := false
-	for key, value := range values {
-		full := key
-		if prefix != "" {
-			full = prefix + "." + key
-		}
-		if text, ok := value.(string); ok && isReviewPolicyPath(full) && text == "local" {
-			values[key], value, changed = "quick", "quick", true
-		}
-		if table, ok := value.(map[string]any); ok && migrateReviewPolicies(table, full) {
-			changed = true
-		}
+	var encoded bytes.Buffer
+	if err := toml.NewEncoder(&encoded).Encode(expected); err != nil {
+		return "", err
 	}
-	return changed
+	return encoded.String(), nil
 }
 
 func migrateVocabularyMap(values map[string]any, prefix string) (bool, error) {
@@ -315,9 +340,6 @@ func migrateVocabularyMap(values map[string]any, prefix string) (bool, error) {
 				delete(values, key)
 				values[newKey], key, full, changed = value, newKey, target, true
 			}
-		}
-		if text, ok := value.(string); ok && isReviewPolicyPath(full) && text == "local" {
-			values[key], value, changed = "quick", "quick", true
 		}
 		if table, ok := value.(map[string]any); ok {
 			childChanged, err := migrateVocabularyMap(table, full)

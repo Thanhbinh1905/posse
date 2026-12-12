@@ -85,7 +85,7 @@ func TestGreenhousePRReleaseDoesNotRequirePrivateCandidatePromotion(t *testing.T
 func TestPRMergeRefusesStaleHeadBeforeGate(t *testing.T) {
 	fixture := newPRMergeFixture(t, "pr", store.StateDone)
 	gateMarker := filepath.Join(fixture.root, "gate-ran")
-	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte("[defaults]\nmerge_mode = \"pr\"\nmerge_method = \"squash\"\nauto_teardown = \"never\"\ngate = [\"touch "+gateMarker+"\"]\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte("[defaults]\ndelivery = \"pr\"\nmerge_method = \"squash\"\nauto_teardown = \"never\"\ngate = [\"touch "+gateMarker+"\"]\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	fixture.requireCurrentTarget(t)
@@ -483,7 +483,7 @@ func TestPRMergeRequiresCleanSandboxAndDoesNotRunLegacyGates(t *testing.T) {
 	}
 
 	fixture := newPRMergeFixture(t, "pr", store.StateDone)
-	configText := "[defaults]\nmerge_mode = \"pr\"\nmerge_method = \"squash\"\nauto_teardown = \"never\"\ngate = [\"touch " + filepath.Join(fixture.root, "gate-ran") + "\"]\n"
+	configText := "[defaults]\ndelivery = \"pr\"\nmerge_method = \"squash\"\nauto_teardown = \"never\"\ngate = [\"touch " + filepath.Join(fixture.root, "gate-ran") + "\"]\n"
 	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte(configText), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -497,7 +497,7 @@ func TestPRMergeRequiresCleanSandboxAndDoesNotRunLegacyGates(t *testing.T) {
 
 func TestPRMergeIgnoresLegacyFailingGateAndOpensPR(t *testing.T) {
 	fixture := newPRMergeFixture(t, "pr", store.StateDone)
-	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte("[defaults]\nmerge_mode = \"pr\"\nmerge_method = \"squash\"\nauto_teardown = \"never\"\ngate = [\"exit 1\"]\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte("[defaults]\ndelivery = \"pr\"\nmerge_method = \"squash\"\nauto_teardown = \"never\"\ngate = [\"exit 1\"]\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	code, output, _ := fixture.run("merge", "t1")
@@ -914,7 +914,7 @@ func TestPRMergeDoesNotWriteBranchTrackingConfig(t *testing.T) {
 
 func TestPublishRefusesExistingPRToDifferentFrozenTarget(t *testing.T) {
 	f := newPRMergeFixture(t, "pr", store.StateWorking)
-	if err := os.WriteFile(filepath.Join(f.home, "projects", "shop", "config.toml"), []byte("[defaults]\nmerge_mode = \"pr\"\ntarget_branch = \"staging\"\nmerge_method = \"squash\"\nauto_teardown = \"never\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(f.home, "projects", "shop", "config.toml"), []byte("[defaults]\ndelivery = \"pr\"\ntarget_branch = \"staging\"\nmerge_method = \"squash\"\nauto_teardown = \"never\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	prURL := "https://github.com/acme/shop/pull/105"
@@ -968,7 +968,7 @@ func TestWorkerPublishesPRToFrozenNonDefaultTarget(t *testing.T) {
 		t.Fatalf("publish did not reuse one PR with frozen target staging: %s", log)
 	}
 
-	if err := os.WriteFile(filepath.Join(f.home, "projects", "shop", "config.toml"), []byte("[defaults]\nmerge_mode = \"pr\"\ntarget_branch = \"main\"\nauto_teardown = \"finished\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(f.home, "projects", "shop", "config.toml"), []byte("[defaults]\ndelivery = \"pr\"\ntarget_branch = \"main\"\nauto_teardown = \"finished\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if code, output, stderr := f.run("signal", "done", "Worker completion summary", "--pr", url); code != 0 {
@@ -1021,7 +1021,7 @@ func TestWorkerPublishesPRToFrozenNonDefaultTarget(t *testing.T) {
 
 func TestGreenhouseStaleRefreshNamesReviewCommand(t *testing.T) {
 	f := newPRMergeFixture(t, "pr", store.StateWorking)
-	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte("[defaults]\nmerge_mode = \"pr\"\nmerge_method = \"squash\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte("[defaults]\ndelivery = \"pr\"\nmerge_method = \"squash\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	freezeCILoopWithReview(t, f, 0, 0, "full-pipeline")
@@ -1060,7 +1060,7 @@ func TestGreenhouseStaleRefreshNamesReviewCommand(t *testing.T) {
 
 func TestGreenhouseFullPipelineAcceptHeadPublishesAndMergesExactHead(t *testing.T) {
 	f := newPRMergeFixture(t, "pr", store.StateWorking)
-	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte("[defaults]\nmerge_mode = \"pr\"\nmerge_method = \"squash\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte("[defaults]\ndelivery = \"pr\"\nmerge_method = \"squash\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	freezeCILoopWithReview(t, f, 2, 0, "full-pipeline")
@@ -1250,7 +1250,7 @@ func TestGreenhouseFullPipelineAcceptHeadPublishesAndMergesExactHead(t *testing.
 
 func TestWorkerPublishesSignalsAndLeadGatesWatchesAndMerges(t *testing.T) {
 	f := newPRMergeFixture(t, "pr", store.StateWorking)
-	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte("[defaults]\nmerge_mode = \"pr\"\nmerge_method = \"squash\"\nauto_teardown = \"never\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte("[defaults]\ndelivery = \"pr\"\nmerge_method = \"squash\"\nauto_teardown = \"never\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	url := "https://github.com/acme/shop/pull/17"
@@ -1355,7 +1355,7 @@ func TestWorkerDoneAcceptsMergedPRAfterSourceBranchDeletion(t *testing.T) {
 	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
 	sandbox := attachPRFixtureSandbox(t, fixture)
 	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte(`[defaults]
-merge_mode = "pr"
+delivery = "pr"
 merge_method = "squash"
 auto_teardown = "finished"
 `), 0o600); err != nil {
@@ -1559,12 +1559,12 @@ func TestLeadDoesNotGateMovedWorkerPR(t *testing.T) {
 func TestUpRefusesNoMistakesConfigWithItsReplacement(t *testing.T) {
 	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
 	configPath := filepath.Join(fixture.home, "config.toml")
-	if err := os.WriteFile(configPath, []byte("[defaults]\nmerge_mode = \"no-mistakes\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(configPath, []byte("[defaults]\ndelivery = \"no-mistakes\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	fixture.service.herdrContext = func() bool { return true }
 	code, output, _ := fixture.run("up", "--claude")
-	if code != 1 || !strings.Contains(output, "config_migration_required") || !strings.Contains(output, configPath+": defaults.merge_mode: no-mistakes was removed; use pr") || !strings.Contains(output, "posse config set defaults.merge_mode pr") {
+	if code != 1 || !strings.Contains(output, "config_migration_required") || !strings.Contains(output, configPath+": defaults.delivery: no-mistakes was removed; use pr") || !strings.Contains(output, "posse config set defaults.delivery pr") {
 		t.Fatalf("up did not name the no-mistakes replacement: exit=%d output=%s", code, output)
 	}
 }
@@ -1627,20 +1627,17 @@ func freezeCILoopWithReview(t *testing.T, fixture *prMergeFixture, maxFixRounds,
 func freezeCILoopConfig(t *testing.T, fixture *prMergeFixture, ci config.CILoop, review string) {
 	t.Helper()
 	brief := []byte("---\ntype: change\ntitle: CI loop test\ndone_when: checks are resolved\n---\n## Intent\nUser words (verbatim): \"Retain this exact request.\"\nGoal: keep the request.\nLead assumptions: none.\n")
-	plan, err := taskplan.Resolve(taskplan.Request{
+	plan := resolveLegacyReviewPlan(t, taskplan.Request{
 		Brief:     taskplan.Select("brief", "change.md", brief),
 		Execution: taskplan.Execution{Scope: "repo", Base: "main", Target: "main"},
 		Launch:    taskplan.Launch{ProfileName: "author", Profile: config.Profile{Kind: "claude"}},
-		Review:    review, Delivery: "pr", Autonomy: config.Autonomy{Review: "ask", Merge: "ask"},
+		Delivery:  "pr", Autonomy: config.Autonomy{Review: "ask", Merge: "ask"},
 		Paths: taskplan.Paths{Scratch: filepath.Join(fixture.home, "scratch", "shop", "t1"), Output: filepath.Join(fixture.home, "projects", "shop", "tasks", "t1")},
 		ValidationLoops: &taskplan.ValidationLoops{
 			Review: config.ReviewLoop{Enabled: true, MaxRounds: 3, BlockAt: "P1"},
 			CI:     ci,
 		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	}, review)
 	encoded, err := plan.Encode()
 	if err != nil {
 		t.Fatal(err)
@@ -1739,7 +1736,7 @@ func newPRMergeFixture(t *testing.T, mode string, state store.State) *prMergeFix
 	if err := os.WriteFile(filepath.Join(home, "projects", "shop", "tasks", "t1", "brief.md"), []byte("---\ntype: change\ntitle: E2E Brief title\ndone_when: commit exists\n---\nE2E intent\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("[defaults]\nmerge_mode = \""+mode+"\"\nmerge_method = \"squash\"\nauto_teardown = \"never\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("[defaults]\ndelivery = \""+mode+"\"\nmerge_method = \"squash\"\nauto_teardown = \"never\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	db, err := store.Open(home)

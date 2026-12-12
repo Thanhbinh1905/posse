@@ -55,7 +55,7 @@ func TestQueuedTaskShowsNativeBlockerWaitReason(t *testing.T) {
 	gitTest(t, fixture.repo, "remote", "add", "origin", "https://github.com/acme/shop.git")
 	configText := `[defaults]
 max_workers = 1
-merge_mode = "local"
+delivery = "local"
 
 [profiles.claude]
 kind = "claude"
@@ -134,7 +134,7 @@ func TestTicketBlockerCheckPreventsDispatchAndFailsClosed(t *testing.T) {
 
 func TestDispatchWarnsForMissingAndClosedLinkedIssues(t *testing.T) {
 	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
-	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte("[defaults]\nmerge_mode = \"pr\"\nmerge_method = \"squash\"\nauto_teardown = \"never\"\n\n[profiles.deep]\nkind = \"claude\"\n\n[dispatch.default]\nuse = \"deep\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte("[defaults]\ndelivery = \"pr\"\nmerge_method = \"squash\"\nauto_teardown = \"never\"\n\n[profiles.deep]\nkind = \"claude\"\n\n[dispatch.default]\nuse = \"deep\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	briefPath := filepath.Join(fixture.root, "linked-issues.md")
@@ -155,7 +155,7 @@ func TestDispatchWarnsForMissingAndClosedLinkedIssues(t *testing.T) {
 
 func TestDispatchRejectsMultipleClosingIssues(t *testing.T) {
 	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
-	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte("[defaults]\nmerge_mode = \"pr\"\nmerge_method = \"squash\"\nauto_teardown = \"never\"\n\n[profiles.deep]\nkind = \"claude\"\n\n[dispatch.default]\nuse = \"deep\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte("[defaults]\ndelivery = \"pr\"\nmerge_method = \"squash\"\nauto_teardown = \"never\"\n\n[profiles.deep]\nkind = \"claude\"\n\n[dispatch.default]\nuse = \"deep\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	briefPath := filepath.Join(fixture.root, "multiple-issues.md")

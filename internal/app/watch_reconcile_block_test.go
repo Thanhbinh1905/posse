@@ -184,7 +184,7 @@ func TestWatchFailureAfterAdmissionRecordsNoReconcileBlock(t *testing.T) {
 // let the queue move, so the watch must not report admission as blocked.
 func TestWatchRefillFailingAfterFirstAdmissionRecordsNoReconcileBlock(t *testing.T) {
 	fixture := newStartFixture(t)
-	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte("[defaults]\nmax_workers = 2\nmerge_mode = \"local\"\n\n[profiles.claude]\nkind = \"claude\"\n\n[dispatch.default]\nuse = \"claude\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte("[defaults]\nmax_workers = 2\ndelivery = \"local\"\n\n[profiles.claude]\nkind = \"claude\"\n\n[dispatch.default]\nuse = \"claude\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()

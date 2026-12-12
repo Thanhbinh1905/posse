@@ -122,11 +122,7 @@ func (s *Service) taskAddMember(ctx *axi.Context, args []string) error {
 		return axi.Failure("member_invalid", "member "+repoName+" has no origin and cannot use PR delivery", false)
 	}
 	deleteBranch := cfg.MemberDeleteBranchOnMerge(repoName)
-	selected := taskplan.Member{Name: repoName, Path: repo.Path, Base: member.BaseRef, Target: member.TargetBranch, Delivery: member.MergeMode,
-		Review: cfg.MemberReview(repoName), ReviewSource: "defaults.review", ReviewProvider: cfg.EffectiveReviewProvider(repoName), DeleteBranchOnMerge: &deleteBranch}
-	if cfg.Repositories[repoName].Review != "" {
-		selected.ReviewSource = "repositories." + repoName + ".review"
-	}
+	selected := taskplan.Member{Name: repoName, Path: repo.Path, Base: member.BaseRef, Target: member.TargetBranch, Delivery: member.MergeMode, DeleteBranchOnMerge: &deleteBranch}
 	if pinsBase(cfg, brief, repo.Name, repo.DefaultBranch) {
 		if selected.BaseCommit, err = selectedBaseCommit(ctx.Context, root, member.BaseRef); err != nil {
 			return err

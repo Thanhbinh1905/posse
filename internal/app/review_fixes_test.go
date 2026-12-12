@@ -153,7 +153,7 @@ func TestReviewAutoTeardownFailureWedgesReconcile(t *testing.T) {
 	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE tasks SET mount_id=? WHERE id=?`, mountID, fixture.task.ID); err != nil {
 		t.Fatal(err)
 	}
-	configText := "[defaults]\nmerge_mode = \"pr\"\nmerge_method = \"squash\"\nauto_teardown = \"merged\"\n"
+	configText := "[defaults]\ndelivery = \"pr\"\nmerge_method = \"squash\"\nauto_teardown = \"merged\"\n"
 	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte(configText), 0o600); err != nil {
 		t.Fatal(err)
 	}
