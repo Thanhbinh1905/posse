@@ -23,7 +23,7 @@ func TestConcurrentStartsDoNotReportSandboxMissingDuringCheckout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	blockedPath := filepath.Join(f.home, "pool", "shop", "sandbox-1")
+	blockedPath := filepath.Join(f.home, "tasks", "shop", "t1", "shop")
 	entered := filepath.Join(f.root, "worktree-add-entered")
 	release := filepath.Join(f.root, "release-worktree-add")
 	shim := fmt.Sprintf("#!/bin/sh\nif [ \"$3\" = worktree ] && [ \"$4\" = add ] && [ \"$9\" = %s ]; then\n  : > %s\n  while [ ! -e %s ]; do sleep 0.01; done\nfi\nexec %s \"$@\"\n", shellQuote(blockedPath), shellQuote(entered), shellQuote(release), shellQuote(realGit))

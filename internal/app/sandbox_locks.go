@@ -35,7 +35,7 @@ func ensureHeldSandboxLocks(ctx context.Context, db *store.DB, project store.Pro
 				}
 				continue
 			}
-			if project.IsWorkspace() || strings.HasPrefix(sandbox.Path, filepath.Join(filepath.Dir(db.Path), "tasks")+string(filepath.Separator)) || sandbox.State != "held" || sandbox.TaskID == 0 {
+			if project.IsWorkspace() || sandbox.State != "held" || sandbox.TaskID == 0 {
 				continue
 			}
 			task, err := db.TaskByID(ctx, project.ID, sandbox.TaskID)
@@ -70,6 +70,9 @@ func ensureHeldSandboxLocks(ctx context.Context, db *store.DB, project store.Pro
 			}
 			if err := recordSandboxRecoveredNotice(ctx, db, project, task, sandbox); err != nil {
 				return err
+			}
+			if taskRepositoryRoot(project, task) != project.Root {
+				continue
 			}
 			if lockReasons == nil {
 				if lockReasons, err = worktreeLockReasons(ctx, project.Root); err != nil {

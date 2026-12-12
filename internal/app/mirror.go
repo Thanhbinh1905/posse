@@ -152,6 +152,11 @@ func acquireSandboxWithBranch(ctx context.Context, db *store.DB, project store.P
 	if err != nil {
 		return store.Sandbox{}, err
 	}
+	lock, err := acquireFileLock(ctx, mirror+".lock")
+	if err != nil {
+		return store.Sandbox{}, err
+	}
+	defer lock.Close()
 	path := filepath.Join(home, "tasks", project.Name, taskIDString(task.Seq), project.Name)
 	sandbox, err := db.CreateTaskSandbox(ctx, project.ID, task.ID, path)
 	if err != nil {
@@ -159,6 +164,13 @@ func acquireSandboxWithBranch(ctx context.Context, db *store.DB, project store.P
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return sandbox, err
+	}
+	adoptions, err := db.TaskAdoptions(ctx, task.ID)
+	if err != nil {
+		return sandbox, err
+	}
+	for _, adoption := range adoptions {
+		existing = existing || adoption.TaskID == task.ID
 	}
 	args := []string{"worktree", "add"}
 	if existing {
@@ -205,6 +217,7 @@ func acquireSandboxWithBranch(ctx context.Context, db *store.DB, project store.P
 	} else if _, err := gitOutput(ctx, mirror, args...); err != nil {
 		return sandbox, err
 	}
+	_ = lock.Close()
 	if hasSubmodules, err := worktreeHasSubmodules(ctx, path); err != nil {
 		return sandbox, err
 	} else if hasSubmodules {

@@ -176,8 +176,6 @@ func preserveReportAttachments(ctx context.Context, db *store.DB, home string, p
 	return preserveReportAttachmentsWithOptions(ctx, db, home, project, task, false)
 }
 
-// preserveBrokenSandboxAttachments also captures ignored files and records
-// tracked deletions before pristine repair removes them from the Sandbox.
 // A retry may encounter the same saved files but never removes or replaces them.
 func preserveReportAttachmentsWithOptions(ctx context.Context, db *store.DB, home string, project store.Project, task store.Task, preserveIgnored bool) error {
 	if task.WorktreePath == "" {

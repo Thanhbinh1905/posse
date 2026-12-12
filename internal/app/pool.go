@@ -621,10 +621,6 @@ func projectRepoTarget(project store.Project) repoTarget {
 	return repoTarget{Root: project.Root, DefaultBranch: project.DefaultBranch}
 }
 
-func resetSandbox(ctx context.Context, path string, project store.Project, clean string) error {
-	return resetWorktree(ctx, path, projectRepoTarget(project), clean, true)
-}
-
 // resetWorktree detaches a Sandbox worktree at the repository's default branch
 // and cleans it. Teardown and unrequested workspace Members use the last fetched
 // ref; acquisition fetches before new work starts.
