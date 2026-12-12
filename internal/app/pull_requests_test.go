@@ -1494,6 +1494,7 @@ func newPRMergeFixture(t *testing.T, mode string, state store.State) *prMergeFix
 		{PaneID: "w2:p1", WorkspaceID: "w2", Label: "posse:shop:t1", CWD: worktree, Agent: "claude", AgentStatus: "idle"},
 	}}
 	service := testService(home, fakeHerdr)
+	t.Cleanup(func() { service.waitForWatchMaintenance(10 * time.Second) })
 	fixture := &prMergeFixture{
 		test: t, root: root, repo: repo, remote: remote, worktree: worktree, home: home,
 		ghLog: filepath.Join(root, "gh.log"), ghState: filepath.Join(root, "gh-state.json"), ghHead: filepath.Join(root, "gh-head"),
