@@ -70,7 +70,7 @@ stages = [
   { name = "Spec", frame = "plan", gate = "user", task_type = "research", workers = 1, skills = "<opaque>" },
   { name = "Tickets", frame = "plan", gate = "user", task_type = "research", workers = 1, skills = "<opaque>" },
   { name = "Build", frame = "implement", gate = "user", task_type = "change", workers = "one-per-ticket-category-or-pattern", skills = "<opaque>" },
-  { name = "Review", frame = "review", gate = "user", task_type = "review", workers = "selected-review-mode", skills = "<opaque>" },
+  { name = "Review", frame = "review", gate = "user", task_type = "review", workers = 1, skills = "<opaque>" },
   { name = "Deliver", frame = "ship", gate = "user", task_type = "none", workers = 0, skills = "<opaque>" },
 ]
 
@@ -78,7 +78,7 @@ stages = [
 stages = [
   { name = "Diagnose", frame = "plan", gate = "user", task_type = "research", workers = 1, skills = "<opaque>" },
   { name = "Build", frame = "implement", gate = "user", task_type = "change", workers = 1, skills = "<opaque>" },
-  { name = "Review", frame = "review", gate = "user", task_type = "review", workers = "selected-review-mode", skills = "<opaque>" },
+  { name = "Review", frame = "review", gate = "user", task_type = "review", workers = 1, skills = "<opaque>" },
   { name = "Deliver", frame = "ship", gate = "user", task_type = "none", workers = 0, skills = "<opaque>" },
 ]
 ```
