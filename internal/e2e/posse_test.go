@@ -797,7 +797,7 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(home, "scratch", "shop", "t1")); !os.IsNotExist(err) {
 		t.Fatalf("Lead-restart Teardown kept Task scratch: %v", err)
 	}
-	if output, err := exec.Command("git", "-C", repo, "show-ref", "--verify", "refs/heads/"+task.Branch).CombinedOutput(); err == nil {
+	if output, err := exec.Command("git", "-C", filepath.Join(home, "mirrors", "shop", "shop.git"), "show-ref", "--verify", "refs/heads/"+task.Branch).CombinedOutput(); err == nil {
 		t.Fatalf("Teardown kept merged Task branch %s: %s", task.Branch, output)
 	}
 	if got, err := os.ReadFile(filepath.Join(sandboxPath, "README.md")); err != nil || string(got) != "fixture\n" {
@@ -835,7 +835,6 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 		}
 	}
 
-	// The next Task reuses the same clean Sandbox, including its ignored cache.
 	if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: E2E second change\ndone_when: second commit exists\n---\nCreate one more committed file.\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -848,11 +847,11 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 		t.Fatal(err)
 	}
 	secondTask, err := db.Task(context.Background(), project.ID, "t2")
-	if err != nil || secondTask.SandboxID != task.SandboxID || secondTask.WorktreePath != sandboxPath {
-		t.Fatalf("second Task did not reuse Sandbox 1: first=%#v second=%#v err=%v", task, secondTask, err)
+	if err != nil || secondTask.SandboxID == task.SandboxID || secondTask.WorktreePath == sandboxPath {
+		t.Fatalf("second Task did not get a fresh Sandbox: first=%#v second=%#v err=%v", task, secondTask, err)
 	}
-	if got, err := os.ReadFile(filepath.Join(sandboxPath, "node_modules", "marker")); err != nil || string(got) != "keep me\n" {
-		t.Fatalf("second Task did not retain the ignored marker: %q %v", got, err)
+	if _, err := os.Stat(filepath.Join(secondTask.WorktreePath, "node_modules", "marker")); !os.IsNotExist(err) {
+		t.Fatalf("second Task inherited the first Task's ignored cache: %v", err)
 	}
 	if _, err := client.Call(context.Background(), "agent.focus", map[string]any{"target": project.LeadPaneID}); err != nil {
 		t.Fatalf("focus Lead before second Worker Signal: %v", err)
@@ -929,13 +928,13 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 		t.Fatalf("snapshot after t2 teardown: %v", snapshotErr)
 	}
 	for _, pane := range postTeardownSnapshot.Panes {
-		if pane.Label == secondTask.PaneLabel || pane.CWD == sandboxPath {
+		if pane.Label == secondTask.PaneLabel || pane.CWD == secondTask.WorktreePath {
 			processInfo, _ := client.Run(context.Background(), "pane", "process-info", pane.PaneID)
 			t.Fatalf("t2 teardown left a Sandbox pane: pane=%#v processInfo=%s workspaces=%#v", pane, processInfo, postTeardownSnapshot.Workspaces)
 		}
 	}
 	for _, workspace := range postTeardownSnapshot.Workspaces {
-		if workspace.Worktree.CheckoutPath == sandboxPath || workspace.Root == sandboxPath {
+		if workspace.Worktree.CheckoutPath == secondTask.WorktreePath || workspace.Root == secondTask.WorktreePath {
 			t.Fatalf("t2 teardown left its Herdr workspace registered: %#v panes=%#v", workspace, postTeardownSnapshot.Panes)
 		}
 	}
@@ -954,7 +953,7 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 	if _, err := db.ExecContext(context.Background(), `UPDATE tasks SET updated_at=? WHERE id=?`, time.Now().Add(-91*24*time.Hour).UnixMilli(), secondTask.ID); err != nil {
 		t.Fatal(err)
 	}
-	if output, err := exec.Command("git", "-C", repo, "show-ref", "--verify", "refs/heads/"+secondTask.Branch).CombinedOutput(); err == nil {
+	if output, err := exec.Command("git", "-C", filepath.Join(home, "mirrors", "shop", "shop.git"), "show-ref", "--verify", "refs/heads/"+secondTask.Branch).CombinedOutput(); err == nil {
 		t.Fatalf("Merge Teardown kept merged Task branch %s: %s", secondTask.Branch, output)
 	}
 	if err := db.Close(); err != nil {
@@ -962,8 +961,8 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 	}
 	assertWorkerSleepsStopped(t, sleepPIDs)
 
-	// Pruning keeps the configured idle Sandbox and lists only the extra Sandbox and orphan scratch.
-	extraSandbox := filepath.Join(root, "posse", "pool", "shop", "sandbox-2")
+	runPosse(t, posseBinary, repo, env, "config", "set", "pool.keep_idle", "0", "--project", "shop")
+	extraSandbox := filepath.Join(root, "posse", "pool", "shop", "sandbox-3")
 	if err := os.MkdirAll(filepath.Dir(extraSandbox), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -972,7 +971,7 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(context.Background(), `INSERT INTO mounts(project_id,n,path,state) VALUES(?,2,?,'idle')`, project.ID, extraSandbox); err != nil {
+	if _, err := db.ExecContext(context.Background(), `INSERT INTO mounts(project_id,n,path,state) VALUES(?,3,?,'idle')`, project.ID, extraSandbox); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -987,7 +986,7 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 	}
 	pruneDryRun := runPosse(t, posseBinary, repo, leadEnv, "pool", "prune")
 	artifactRow := fmt.Sprintf("t2,artifacts,t2,%s,Task artifacts exceeded retention,Task artifact is past retention and no live Git registration depends on the path,%d,torn-down", filepath.Join(home, "projects", "shop", "tasks", "t2"), artifactBytes)
-	if !strings.Contains(pruneDryRun, "sandbox-2") || !strings.Contains(pruneDryRun, "t999,scratch,t999,") || !strings.Contains(pruneDryRun, "Task no longer exists") || !strings.Contains(pruneDryRun, "4,orphan") || !strings.Contains(pruneDryRun, artifactRow) || !strings.Contains(pruneDryRun, "dry_run: true") || !strings.Contains(pruneDryRun, "prune[3]") {
+	if !strings.Contains(pruneDryRun, "sandbox-3") || !strings.Contains(pruneDryRun, "t999,scratch,t999,") || !strings.Contains(pruneDryRun, "Task no longer exists") || !strings.Contains(pruneDryRun, "4,orphan") || !strings.Contains(pruneDryRun, artifactRow) || !strings.Contains(pruneDryRun, "dry_run: true") || !strings.Contains(pruneDryRun, "prune[3]") {
 		t.Fatalf("prune dry run did not list exactly the extra Sandbox, orphan scratch and expired discard bundle with sizes; expected artifact row %q: %s", artifactRow, pruneDryRun)
 	}
 	if _, err := os.Stat(extraSandbox); err != nil {
@@ -997,7 +996,7 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 		t.Fatalf("dry run removed orphan scratch: %v", err)
 	}
 	pruneOutput := runPosse(t, posseBinary, repo, leadEnv, "pool", "prune", "--yes")
-	if !strings.Contains(pruneOutput, "sandbox-2") || !strings.Contains(pruneOutput, "t999,scratch,") || !strings.Contains(pruneOutput, "t2,artifacts,") {
+	if !strings.Contains(pruneOutput, "sandbox-3") || !strings.Contains(pruneOutput, "t999,scratch,") || !strings.Contains(pruneOutput, "t2,artifacts,") {
 		t.Fatalf("prune --yes did not report the reclaimable Sandbox, scratch and expired bundle: %s", pruneOutput)
 	}
 	if _, err := os.Stat(extraSandbox); !os.IsNotExist(err) {
@@ -1562,7 +1561,7 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 	if err != nil || dead.State != store.StateLost || dead.WorktreePath != lostTask.WorktreePath {
 		t.Fatalf("missing Worker did not become lost safely: %#v, %v", dead, err)
 	}
-	discardTip := strings.TrimSpace(gitTest(t, env, repo, "rev-parse", "refs/heads/"+dead.Branch))
+	discardTip := strings.TrimSpace(gitTest(t, env, dead.WorktreePath, "rev-parse", "refs/heads/"+dead.Branch))
 	sandboxes, err := db.Sandboxes(context.Background(), project.ID)
 	heldByLostTask := false
 	for _, sandbox := range sandboxes {
@@ -1605,7 +1604,7 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 	if got := strings.TrimSpace(gitTest(t, env, discardRestore, "show", "refs/heads/discarded:e2e-worker-t4.txt")); got != "worker change t4" {
 		t.Fatalf("approved discard bundle restored %q, want worker change t4", got)
 	}
-	if output, err := exec.Command("git", "-C", repo, "show-ref", "--verify", "refs/heads/"+dead.Branch).CombinedOutput(); err == nil {
+	if output, err := exec.Command("git", "-C", filepath.Join(home, "mirrors", "shop", "shop.git"), "show-ref", "--verify", "refs/heads/"+dead.Branch).CombinedOutput(); err == nil {
 		t.Fatalf("approved lost-Task discard kept branch %s: %s", dead.Branch, output)
 	}
 	assertNewWorkerSleepsStopped(t, sleepPIDs, sleepPIDsBeforeLostTask)

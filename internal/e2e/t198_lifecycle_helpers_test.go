@@ -113,7 +113,7 @@ func finishTeardownOwnershipLifecycle(t *testing.T, mode, binary, repo, home, ro
 			if current, err := db.SandboxByTask(context.Background(), task.ID); err != nil || current.State != "held" {
 				t.Fatalf("prune changed the held Sandbox: %#v %v", current, err)
 			}
-			if _, err := gitCommand(env, repo, "show-ref", "--verify", "refs/heads/"+task.Branch); err != nil {
+			if _, err := gitCommand(env, task.WorktreePath, "show-ref", "--verify", "refs/heads/"+task.Branch); err != nil {
 				t.Fatalf("prune deleted the checked-out branch: %v", err)
 			}
 			runPosse(t, binary, repo, leadEnv, "teardown", "t1")
@@ -191,7 +191,7 @@ func finishTeardownOwnershipLifecycle(t *testing.T, mode, binary, repo, home, ro
 	if got := gitTest(t, env, task.WorktreePath, "status", "--porcelain"); strings.TrimSpace(got) != "" {
 		t.Errorf("Sandbox not clean: %s", got)
 	}
-	if _, err := gitCommand(env, repo, "show-ref", "--verify", "refs/heads/"+task.Branch); err == nil {
+	if _, err := gitCommand(env, filepath.Join(home, "mirrors", "shop", "shop.git"), "show-ref", "--verify", "refs/heads/"+task.Branch); err == nil {
 		t.Error("finished Task local branch remains")
 	}
 }

@@ -89,7 +89,7 @@ func TestUpStartsRegisteredWorkspaceWithoutRepositoryOrForgeCalls(t *testing.T) 
 		"git":    gitScript,
 		"gh":     "#!/bin/sh\nprintf '%s\\tgh %s\\n' \"${HERDR_PANE_ID:-}\" \"$*\" >> \"$POSSE_TEST_FORGE_LOG\"\nexit 1\n",
 		"glab":   "#!/bin/sh\nprintf '%s\\tglab %s\\n' \"${HERDR_PANE_ID:-}\" \"$*\" >> \"$POSSE_TEST_FORGE_LOG\"\nexit 1\n",
-		"claude": "#!/bin/sh\nherdr pane report-agent \"$HERDR_PANE_ID\" --source posse.test --agent claude --state idle >/dev/null 2>&1 || true\ncase \"$PWD/\" in \"$POSSE_HOME/pool/\"*) while IFS= read -r line; do herdr pane report-agent \"$HERDR_PANE_ID\" --source posse.test --agent claude --state working >/dev/null 2>&1 || true; done ;; *) printf 'started\\n' > \"$POSSE_TEST_LEAD_STARTED\"; while IFS= read -r line; do printf '%s\\n' \"$line\" >> \"$POSSE_TEST_ROOT/lead.log\"; done ;; esac\n",
+		"claude": "#!/bin/sh\nherdr pane report-agent \"$HERDR_PANE_ID\" --source posse.test --agent claude --state idle >/dev/null 2>&1 || true\ncase \"$PWD/\" in \"$POSSE_HOME/tasks/\"*) while IFS= read -r line; do herdr pane report-agent \"$HERDR_PANE_ID\" --source posse.test --agent claude --state working >/dev/null 2>&1 || true; done ;; *) printf 'started\\n' > \"$POSSE_TEST_LEAD_STARTED\"; while IFS= read -r line; do printf '%s\\n' \"$line\" >> \"$POSSE_TEST_ROOT/lead.log\"; done ;; esac\n",
 	} {
 		if err := os.WriteFile(filepath.Join(binDir, name), []byte(script), 0o700); err != nil {
 			t.Fatal(err)
