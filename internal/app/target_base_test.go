@@ -337,7 +337,7 @@ func TestWorkspaceLandedPrerequisiteAllowsExplicitMemberBase(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(home, "projects", "stack"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	configText := "[defaults]\nmerge_mode = \"local\"\n\n[profiles.claude]\nkind = \"claude\"\n\n[dispatch.default]\nuse = \"claude\"\n"
+	configText := "[defaults]\ndelivery = \"local\"\n\n[profiles.claude]\nkind = \"claude\"\n\n[dispatch.default]\nuse = \"claude\"\n"
 	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(configText), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -462,7 +462,7 @@ func TestWorkspaceTaskWithOnlyMemberTargetStartsFromFrozenTarget(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(home, "projects", "stack"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	config := "[defaults]\nmerge_mode = \"local\"\n\n[profiles.claude]\nkind = \"claude\"\n\n[dispatch.default]\nuse = \"claude\"\n"
+	config := "[defaults]\ndelivery = \"local\"\n\n[profiles.claude]\nkind = \"claude\"\n\n[dispatch.default]\nuse = \"claude\"\n"
 	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(config), 0o600); err != nil {
 		t.Fatal(err)
 	}

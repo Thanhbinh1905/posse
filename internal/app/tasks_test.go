@@ -328,7 +328,7 @@ func TestStartQueueAdmitsWithoutAllocatingResourcesAtCapacity(t *testing.T) {
 	}
 	configText := `[defaults]
 max_workers = 1
-merge_mode = "local"
+delivery = "local"
 
 [profiles.claude]
 kind = "claude"
@@ -409,7 +409,7 @@ func TestConcurrentQueuedLaunchAndListTolerateAgentRegistrationRace(t *testing.T
 		&herdr.Error{Code: "agent_not_ready", Message: "agent w1:p1 is not an active named agent"},
 		nil,
 	}
-	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte("[defaults]\nmax_workers = 1\nmerge_mode = \"local\"\n\n[profiles.claude]\nkind = \"claude\"\n\n[dispatch.default]\nuse = \"claude\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte("[defaults]\nmax_workers = 1\ndelivery = \"local\"\n\n[profiles.claude]\nkind = \"claude\"\n\n[dispatch.default]\nuse = \"claude\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
@@ -565,7 +565,7 @@ func TestQueuedTaskWaitsForHarnessAndResumesAfterPathRepair(t *testing.T) {
 		}
 	}
 	ctx := context.Background()
-	configText := "[defaults]\nmax_workers = 1\nmerge_mode = \"local\"\n\n[profiles.claude]\nkind = \"claude\"\n\n[dispatch.default]\nuse = \"claude\"\n"
+	configText := "[defaults]\nmax_workers = 1\ndelivery = \"local\"\n\n[profiles.claude]\nkind = \"claude\"\n\n[dispatch.default]\nuse = \"claude\"\n"
 	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte(configText), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -660,7 +660,7 @@ func TestQueuedTaskWaitsForHarnessAndResumesAfterPathRepair(t *testing.T) {
 func TestQueuedTaskRefillsAfterRestartWithFrozenAdmission(t *testing.T) {
 	marker := forbidQuotaCollection(t)
 	fixture := newStartFixture(t)
-	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte("[defaults]\nmax_workers = 1\nmerge_mode = \"local\"\n\n[profiles.claude]\nkind = \"claude\"\n\n[dispatch.default]\nuse = \"claude\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte("[defaults]\nmax_workers = 1\ndelivery = \"local\"\n\n[profiles.claude]\nkind = \"claude\"\n\n[dispatch.default]\nuse = \"claude\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
@@ -693,7 +693,7 @@ func TestQueuedTaskRefillsAfterRestartWithFrozenAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertNoQuotaCollection(t, marker)
-	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte("[defaults]\nmax_workers=1\nmerge_mode='local'\n[profiles.claude]\nkind='codex'\nmodel='changed-after-admission'\nfallback='other'\n[profiles.other]\nkind='pi'\n[dispatch.default]\nuse='other'\n"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte("[defaults]\nmax_workers=1\ndelivery='local'\n[profiles.claude]\nkind='codex'\nmodel='changed-after-admission'\nfallback='other'\n[profiles.other]\nkind='pi'\n[dispatch.default]\nuse='other'\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	// Reopen the store as a cold recovery would, then release the old Worker.
@@ -1466,13 +1466,13 @@ func TestStartRejectsTaskBoundBranchCollisionBeforeTaskCreation(t *testing.T) {
 
 func TestStartRejectsGreenhouseRepositoryHazardBeforeAllocatingResources(t *testing.T) {
 	f := newStartFixture(t)
-	if _, err := config.SetFile(config.ConfigPath(f.home, f.project.Name), "defaults.merge_mode", "greenhouse", true); err != nil {
+	if _, err := config.SetFile(config.ConfigPath(f.home, f.project.Name), "defaults.delivery", "greenhouse", true); err != nil {
 		t.Fatal(err)
 	}
 	gitTest(t, f.repo, "remote", "add", "origin", "https://github.com/acme/shop.git")
 	gitTest(t, f.repo, "config", "--local", "commit.gpgsign", "true")
 	code, output := f.start(t)
-	if code != 1 || !strings.Contains(output, "greenhouse_repository_unsupported") || !strings.Contains(output, "merge_mode = pr") {
+	if code != 1 || !strings.Contains(output, "greenhouse_repository_unsupported") || !strings.Contains(output, "delivery = pr") {
 		t.Fatalf("unsafe Greenhouse repository was not refused with the alternative: code=%d %s", code, output)
 	}
 	if len(f.fake.Calls) != 0 {
@@ -1490,7 +1490,7 @@ func TestStartRejectsGreenhouseRepositoryHazardBeforeAllocatingResources(t *test
 }
 
 func TestStartRejectsNoMistakesBriefBeforeAllocatingResources(t *testing.T) {
-	for field, replacement := range map[string]string{"merge_mode": "pr", "review": "full-pipeline"} {
+	for field, replacement := range map[string]string{"delivery": "pr"} {
 		t.Run(field, func(t *testing.T) {
 			fixture := newStartFixture(t)
 			brief := "---\ntype: change\ntitle: Launch probe\ndone_when: the Worker acts\n" + field + ": no-mistakes\n---\nCreate a committed file.\n"
@@ -1529,7 +1529,7 @@ func TestStartReportsSandboxSetupFailureAndReleasesSandbox(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(home, "projects", "shop"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	globalConfig := "[defaults]\nmerge_mode = \"local\"\n\n[profiles.fast]\nkind = \"claude\"\n\n[dispatch.default]\nuse = \"fast\"\n"
+	globalConfig := "[defaults]\ndelivery = \"local\"\n\n[profiles.fast]\nkind = \"claude\"\n\n[dispatch.default]\nuse = \"fast\"\n"
 	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(globalConfig), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -2218,7 +2218,7 @@ func writeCodexWorkerProfileFixture(t *testing.T, home, name, instructions strin
 	if err != nil {
 		t.Fatal(err)
 	}
-	configText := "[defaults]\nmerge_mode = \"local\"\n\n[profiles." + name + "]\nkind = \"codex\"\nmodel = \"gpt-5\"\neffort = \"high\"\nargs = " + string(profileArgs) + "\n"
+	configText := "[defaults]\ndelivery = \"local\"\n\n[profiles." + name + "]\nkind = \"codex\"\nmodel = \"gpt-5\"\neffort = \"high\"\nargs = " + string(profileArgs) + "\n"
 	if dispatchDefault {
 		configText += "\n[dispatch.default]\nuse = \"" + name + "\"\n"
 	}
@@ -2634,7 +2634,7 @@ func TestFailSpawnDeliversTaskFailedNoticeToIdleLead(t *testing.T) {
 
 func TestDoneChangeTaskKeepsWorkerSlotAgainstQueuedRefill(t *testing.T) {
 	fixture := newStartFixture(t)
-	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte("[defaults]\nmax_workers = 1\nmerge_mode = \"local\"\n\n[profiles.claude]\nkind = \"claude\"\n\n[dispatch.default]\nuse = \"claude\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte("[defaults]\nmax_workers = 1\ndelivery = \"local\"\n\n[profiles.claude]\nkind = \"claude\"\n\n[dispatch.default]\nuse = \"claude\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()

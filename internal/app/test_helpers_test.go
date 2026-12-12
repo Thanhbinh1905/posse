@@ -90,6 +90,16 @@ func TestMain(m *testing.M) {
 		}
 		_ = os.Setenv(name, path)
 	}
+	// The default delivery is greenhouse, which admission refuses without a
+	// Greenhouse binary; tests run as if Greenhouse is installed.
+	bin := filepath.Join(runRoot, "bin")
+	if err := os.MkdirAll(bin, 0o700); err != nil {
+		cleanupSetupFailure(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "greenhouse"), []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		cleanupSetupFailure(err)
+	}
+	_ = os.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	code := m.Run()
 	// Crash-helper subprocesses may bypass their own TestMain cleanup. Reap
 	// those abandoned per-run homes before this test process exits.

@@ -53,6 +53,10 @@ done
 	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(agent), 0700); err != nil {
 		t.Fatal(err)
 	}
+	// The default delivery, greenhouse, is admitted only when Greenhouse is installed.
+	if err := os.WriteFile(filepath.Join(bin, "greenhouse"), []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
 	env := isolatedE2EEnv(t, root)
 	env = setEnv(env, "POSSE_TEST_ROOT", root)
 	// Only the fake Claude harness is discoverable, regardless of the caller's installed agents.

@@ -350,7 +350,7 @@ func requireSelectedReviewForMerge(ctx context.Context, db *store.DB, project st
 	local, fullPipeline, greenhouse := false, false, false
 	for _, selected := range policies {
 		switch selected {
-		case "none":
+		case "", "none":
 		case "quick", "local", "always":
 			local = true
 		case "full-pipeline":
@@ -407,12 +407,25 @@ func requireGreenhouseDeliverySignal(ctx context.Context, db *store.DB, task sto
 	return axi.Failure("greenhouse_run_missing", "the latest done Signal does not bind a verified Greenhouse run to the gated PR head", false)
 }
 
-// requireNoBlockingReviewFinding applies under every review policy: a known
-// blocking finding stops Merge until it is fixed or accepted by the User.
+// requireNoBlockingReviewFinding applies under every delivery: changes
+// requested by the newest decisive Review verdict, or a known blocking
+// finding, stop Merge until a later pass, a fix or the User's acceptance.
 func requireNoBlockingReviewFinding(ctx context.Context, db *store.DB, task store.Task) error {
 	plan, err := task.AdmittedPlan()
 	if err != nil {
 		return admittedPlanFailure(err)
+	}
+	verdicts, err := db.ReviewVerdictsFor(ctx, task.ID)
+	if err != nil {
+		return err
+	}
+	for _, verdict := range verdicts {
+		if verdict.Verdict == store.ReviewChangesRequested {
+			return axi.Failure("review_changes_requested", "the latest Review verdict requested changes; Merge needs a later pass", false, "Fix the Change, then start a new Review with `review_of`")
+		}
+		if verdict.Verdict == store.ReviewPass {
+			break
+		}
 	}
 	findings, err := db.ReviewFindingsForTask(ctx, task.ID)
 	if err != nil {
@@ -434,7 +447,7 @@ func selectedReviewPolicies(ctx context.Context, db *store.DB, project store.Pro
 	if err != nil {
 		return nil, admittedPlanFailure(err)
 	}
-	policy := cfg.Defaults.Review
+	policy := "none"
 	if plan != nil {
 		if taskUsesGreenhouseReviewProvider(task, cfg, "") {
 			if !project.IsWorkspace() {
@@ -473,7 +486,7 @@ func selectedReviewPolicies(ctx context.Context, db *store.DB, project store.Pro
 		if ahead == 0 {
 			continue
 		}
-		selected := cfg.MemberReview(repo.Repo)
+		selected := "none"
 		greenhouse := taskUsesGreenhouseReviewProvider(task, cfg, repo.Repo)
 		if greenhouse {
 			selected = store.GreenhouseReviewProvider

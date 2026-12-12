@@ -14,7 +14,7 @@ import (
 // PR member, leave another changed member local, signal done, then let the Lead
 // gate both. The Project root is not a Git repository.
 func TestWorkspaceWorkerPublishesOnlyItsPRMemberAndLeadGates(t *testing.T) {
-	f := newWorkspaceMergeFixture(t, "[defaults]\nmerge_mode = \"pr\"\nauto_teardown = \"never\"\n", []string{"worker", "e2e-tool"}, []string{"worker", "e2e-tool"})
+	f := newWorkspaceMergeFixture(t, "[defaults]\ndelivery = \"pr\"\nauto_teardown = \"never\"\n", []string{"worker", "e2e-tool"}, []string{"worker", "e2e-tool"})
 	// No live Herdr pane is launched by this fixture; avoid reconciling its
 	// simulated Worker away before the CLI can publish.
 	f.service.Herdr = nil

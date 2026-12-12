@@ -152,6 +152,9 @@ func (s *Service) collectDoctorChecks(ctx *axi.Context) (doctorResult, error) {
 			detail += "; disabled dispatch kinds=" + strings.Join(disabledKinds, ",")
 		}
 		addCheck("config", "ok", detail, "")
+		if reports := config.DeliveryMigrationReports(home); len(reports) > 0 {
+			addCheck("delivery migration", "warn", "merge_mode, review and review_provider were replaced by delivery; see "+strings.Join(reports, ", "), "Read each report, then delete it")
+		}
 		addCheck(recommendedSkillsCheck(home))
 	}
 	if dirs, err := setupDirectories(); err != nil {
@@ -218,6 +221,13 @@ func (s *Service) collectDoctorChecks(ctx *axi.Context) (doctorResult, error) {
 					addCheck("execution resources "+project.Name, "warn", countErr.Error(), "Inspect the Project Tasks and Pool")
 				} else {
 					addCheck("execution resources "+project.Name, "ok", detail, "")
+				}
+				if projectMergeMode(ctx.Context, project, projectCfg) == "greenhouse" {
+					if binary, err := greenhouseBinary(home); err != nil {
+						addCheck("delivery "+project.Name, "fail", "delivery = greenhouse needs Greenhouse: "+err.Error(), "Install it with `"+greenhouseInstallCommand+"`, or set another delivery")
+					} else {
+						addCheck("delivery "+project.Name, "ok", "greenhouse runs "+binary, "")
+					}
 				}
 				status, detail, action := s.reviewDispatchCheck(ctx.Context, project, projectCfg)
 				addCheck("review dispatch "+project.Name, status, detail, action)

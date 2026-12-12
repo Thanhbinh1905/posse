@@ -30,7 +30,7 @@ func projectReadiness(cfg config.Config, checks []doctorCheck) []readinessGap {
 	gaps := []readinessGap{}
 	for _, code := range []string{"forge_auth", "autonomy_ask", "machine_setup"} {
 		if code == "autonomy_ask" {
-			if cfg.Defaults.MergeMode == "" {
+			if cfg.Defaults.Delivery == "" {
 				continue // Machine-only diagnostics have no Project authority.
 			}
 			var actions []string

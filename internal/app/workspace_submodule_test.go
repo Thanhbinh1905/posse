@@ -11,7 +11,7 @@ import (
 )
 
 func TestWorkspaceSandboxRepairChecksMemberWorkBeforeReset(t *testing.T) {
-	f := newWorkspaceMergeFixture(t, "[defaults]\nmerge_mode = \"local\"\n", []string{"worker"}, []string{"worker"})
+	f := newWorkspaceMergeFixture(t, "[defaults]\ndelivery = \"local\"\n", []string{"worker"}, []string{"worker"})
 	ctx := context.Background()
 	sandbox, err := f.db.SandboxByTask(ctx, f.task.ID)
 	if err != nil {
@@ -44,7 +44,7 @@ func TestReleaseWorkspaceSandboxResetsSubmoduleGitlinkDrift(t *testing.T) {
 	t.Setenv("GIT_CONFIG_COUNT", "1")
 	t.Setenv("GIT_CONFIG_KEY_0", "protocol.file.allow")
 	t.Setenv("GIT_CONFIG_VALUE_0", "always")
-	f := newWorkspaceMergeFixture(t, "[defaults]\nmerge_mode = \"local\"\n", []string{"worker"}, []string{"worker"})
+	f := newWorkspaceMergeFixture(t, "[defaults]\ndelivery = \"local\"\n", []string{"worker"}, []string{"worker"})
 	memberRoot := filepath.Join(f.workspace, "worker")
 	submodule := filepath.Join(f.root, "submodule")
 	submoduleRemote := filepath.Join(f.root, "submodule.git")

@@ -18,7 +18,7 @@ func TestClaudeWorkerRoleSkillsSurviveRefreshWithoutRecordingMarker(t *testing.T
 	f := newFirstOutcomeFixture(t)
 	setupFollowupAgentPath(t, "pi", "claude")
 	f.fake.Results["server.agent_manifests"] = json.RawMessage(`{"agents":[{"kind":"pi","available":true},{"kind":"claude","available":true}]}`)
-	outcomeCLI(t, f.service, 0, "config", "set", "defaults.merge_mode", "local", "--project", "shop")
+	outcomeCLI(t, f.service, 0, "config", "set", "defaults.delivery", "local", "--project", "shop")
 	outcomeCLI(t, f.service, 0, "config", "set", "skills.change", `["posse-deslop", "posse-no-comments", "posse-unslop"]`)
 	outcomeCLI(t, f.service, 0, "config", "set", "profiles.routing.kind", "claude")
 	outcomeCLI(t, f.service, 0, "config", "set", "dispatch", "[{type='change', use='routing'}]")
@@ -156,7 +156,7 @@ func TestPiWorkerRoleSkillUsesAreRecorded(t *testing.T) {
 	f := newFirstOutcomeFixture(t)
 	setupFollowupAgentPath(t, "pi")
 	f.fake.Results["server.agent_manifests"] = json.RawMessage(`{"agents":[{"kind":"pi","available":true}]}`)
-	outcomeCLI(t, f.service, 0, "config", "set", "defaults.merge_mode", "local", "--project", "shop")
+	outcomeCLI(t, f.service, 0, "config", "set", "defaults.delivery", "local", "--project", "shop")
 	outcomeCLI(t, f.service, 0, "config", "set", "skills.change", `["posse-deslop"]`)
 	outcomeCLI(t, f.service, 0, "config", "set", "profiles.routing.kind", "pi")
 	outcomeCLI(t, f.service, 0, "config", "set", "dispatch", "[{type='change', use='routing'}]")
@@ -199,7 +199,7 @@ func TestPiWorkerRoleSkillUsesAreRecorded(t *testing.T) {
 func TestReviewRoundDoneRequiresReportSkillsButNotCodeCleanupSkills(t *testing.T) {
 	f := newStartFixture(t)
 	configText := `[defaults]
-merge_mode = "local"
+delivery = "local"
 
 [profiles.author]
 kind = "claude"

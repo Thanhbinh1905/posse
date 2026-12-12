@@ -14,7 +14,7 @@ import (
 
 func TestWorkspaceGitLabMemberMergesOnlyAfterEveryMember(t *testing.T) {
 	t.Setenv("POSSE_TEST_GLAB_BASE_BRANCH", "staging")
-	f := newWorkspaceMergeFixture(t, "[defaults]\nmerge_mode = \"pr\"\nauto_teardown = \"never\"\n\n[repositories.worker]\nforge = \"gitlab\"\n", []string{"worker", "e2e-tool"}, []string{"worker", "e2e-tool"})
+	f := newWorkspaceMergeFixture(t, "[defaults]\ndelivery = \"pr\"\nauto_teardown = \"never\"\n\n[repositories.worker]\nforge = \"gitlab\"\n", []string{"worker", "e2e-tool"}, []string{"worker", "e2e-tool"})
 	fake, ok := f.service.Herdr.(*herdr.Fake)
 	if !ok {
 		t.Fatal("fixture does not use the fake Herdr adapter")
@@ -173,7 +173,7 @@ esac
 // the Member's Task branch. Posse keeps the guard, raises one Notice instead of
 // a pr_watch_failing streak, and settles once the head is on the Task branch.
 func TestWorkspaceGitLabSquashMergeOfUngatedHeadRaisesOneNotice(t *testing.T) {
-	f := newWorkspaceMergeFixture(t, "[defaults]\nmerge_mode = \"pr\"\nreview = \"none\"\nauto_teardown = \"never\"\n\n[repositories.worker]\nforge = \"gitlab\"\n", []string{"worker"}, []string{"worker"})
+	f := newWorkspaceMergeFixture(t, "[defaults]\ndelivery = \"pr\"\nauto_teardown = \"never\"\n\n[repositories.worker]\nforge = \"gitlab\"\n", []string{"worker"}, []string{"worker"})
 	ctx := context.Background()
 	bin := filepath.Join(f.root, "bin")
 	if err := os.MkdirAll(bin, 0o700); err != nil {
@@ -258,7 +258,7 @@ esac
 // clouddbv1 t24 (#721): the Member's open MR head was rewritten outside `posse
 // publish` after the gate. Green checks on that head never make it merge-ready.
 func TestWorkspaceGitLabOpenMRAtUngatedHeadRaisesHeadDiscontinuity(t *testing.T) {
-	f := newWorkspaceMergeFixture(t, "[defaults]\nmerge_mode = \"pr\"\nreview = \"none\"\nauto_teardown = \"never\"\n\n[repositories.worker]\nforge = \"gitlab\"\n", []string{"worker"}, []string{"worker"})
+	f := newWorkspaceMergeFixture(t, "[defaults]\ndelivery = \"pr\"\nauto_teardown = \"never\"\n\n[repositories.worker]\nforge = \"gitlab\"\n", []string{"worker"}, []string{"worker"})
 	ctx := context.Background()
 	bin := filepath.Join(f.root, "bin")
 	if err := os.MkdirAll(bin, 0o700); err != nil {

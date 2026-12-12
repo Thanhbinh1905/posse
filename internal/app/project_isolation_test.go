@@ -24,7 +24,7 @@ func TestBrokenProjectDoesNotBlockHomeListOrProjectsRegeneration(t *testing.T) {
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("[defaults]\nmerge_mode = \"local\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("[defaults]\ndelivery = \"local\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	db, err := store.Open(home)
@@ -41,7 +41,7 @@ func TestBrokenProjectDoesNotBlockHomeListOrProjectsRegeneration(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(brokenConfig), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(brokenConfig, []byte("[defaults]\nmerge_mode = \"invalid\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(brokenConfig, []byte("[defaults]\ndelivery = \"invalid\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -55,7 +55,7 @@ func TestBrokenProjectDoesNotBlockHomeListOrProjectsRegeneration(t *testing.T) {
 	if code := cli.Run(nil); code != 0 {
 		t.Fatalf("home failed on a broken Project: code=%d output=%s", code, output.String())
 	}
-	if !strings.Contains(output.String(), "good") || !strings.Contains(output.String(), "broken") || !strings.Contains(output.String(), "merge_mode") {
+	if !strings.Contains(output.String(), "good") || !strings.Contains(output.String(), "broken") || !strings.Contains(output.String(), "defaults.delivery") {
 		t.Fatalf("home did not report both Project rows and the broken config: %s", output.String())
 	}
 
@@ -85,7 +85,7 @@ func TestBrokenProjectDoesNotBlockHomeListOrProjectsRegeneration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(generated), "## broken") || !strings.Contains(string(generated), "## good") || !strings.Contains(string(generated), "merge_mode") {
+	if !strings.Contains(string(generated), "## broken") || !strings.Contains(string(generated), "## good") || !strings.Contains(string(generated), "defaults.delivery") {
 		t.Fatalf("projects.md omitted a Project or its config error: %s", generated)
 	}
 }

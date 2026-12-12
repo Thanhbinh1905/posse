@@ -176,7 +176,7 @@ func TestNoChangeDoneTaskDirectsMergeToTeardown(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			f := newWorkerTabsFixture(t)
 			brief := filepath.Join(f.root, "no-change-"+mode+".md")
-			contents := "---\ntype: change\ntitle: Already satisfied\ndone_when: the test tears it down\nmerge_mode: " + mode + "\n---\nWait.\n"
+			contents := "---\ntype: change\ntitle: Already satisfied\ndone_when: the test tears it down\ndelivery: " + mode + "\n---\nWait.\n"
 			if err := os.WriteFile(brief, []byte(contents), 0o600); err != nil {
 				t.Fatal(err)
 			}

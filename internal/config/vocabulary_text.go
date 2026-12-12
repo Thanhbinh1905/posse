@@ -303,11 +303,7 @@ func rewriteVocabularyValue(contents string, start, end int, path []string, patc
 	if !ok {
 		return nil
 	}
-	fullPath := strings.Join(path, ".")
-	updated := migrateVocabularyString(fullPath, value)
-	if isReviewPolicyPath(fullPath) && value == "local" {
-		updated = "quick"
-	}
+	updated := migrateVocabularyString(strings.Join(path, "."), value)
 	if updated != value {
 		*patches = append(*patches, vocabularyTextPatch{start: left, end: right, replacement: preserveTOMLString(contents[left:right], updated)})
 	}

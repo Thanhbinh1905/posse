@@ -32,7 +32,7 @@ func newTaskAdoptionFixture(t *testing.T) (*prMergeFixture, string) {
 	if _, err := f.db.ExecContext(ctx, `UPDATE tasks SET mount_id=(SELECT id FROM mounts WHERE task_id=?) WHERE id=?`, f.task.ID, f.task.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte("[defaults]\nmerge_mode = \"pr\"\n[profiles.maintenance]\nkind = \"pi\"\n"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte("[defaults]\ndelivery = \"pr\"\n[profiles.maintenance]\nkind = \"pi\"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	brief := filepath.Join(f.root, "adopt.md")

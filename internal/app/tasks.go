@@ -282,18 +282,14 @@ func (s *Service) spawnTask(ctx *axi.Context, args []string, generated *generate
 			return axi.Failure("user_only", "only the User or registered Lead may record a Task preference choice", false)
 		}
 		if len(taskplan.PreferenceFields(brief)) == 0 {
-			return axi.Failure("user_choice_unused", "the Brief selects no delivery, review, base, target, execution or paths preference", false, "Drop --user-approved and retry")
+			return axi.Failure("user_choice_unused", "the Brief selects no delivery, base, target, execution or paths preference", false, "Drop --user-approved and retry")
 		}
 		choice = &taskplan.UserChoice{Quote: quote, Actor: role, Source: "start --user-approved"}
-	}
-	// Workspace review tightening is checked per Member during plan resolution.
-	if _, err := dispatch.ResolveReview(brief.Review, cfg.Defaults.Review, choice != nil || project.IsWorkspace()); err != nil {
-		return briefError(err)
 	}
 	tightening := brief
 	if project.IsWorkspace() {
 		// Workspace members tighten one by one in planTaskMembers.
-		tightening.MergeMode = ""
+		tightening.Delivery = ""
 	}
 	deliveryDefault := projectMergeMode(ctx.Context, project, cfg)
 	if adoption != nil {
@@ -307,13 +303,16 @@ func (s *Service) spawnTask(ctx *axi.Context, args []string, generated *generate
 		return axi.Failure("adoption_refused", "adopt requires PR delivery", false)
 	}
 	if brief.Type == "change" && mode == "greenhouse" && !project.IsWorkspace() {
+		if err := requireGreenhouseInstalled(home); err != nil {
+			return err
+		}
 		if err := requireGreenhouseRepositorySafe(project.Root); err != nil {
-			return axi.Failure("greenhouse_repository_unsupported", "repository is not safe for Greenhouse pipeline commits: "+err.Error(), false, "Use `merge_mode = pr` for this repository")
+			return axi.Failure("greenhouse_repository_unsupported", "repository is not safe for Greenhouse pipeline commits: "+err.Error(), false, "Use `delivery = pr` for this repository")
 		}
 	}
 	if !project.IsWorkspace() && brief.Type == "change" && mode != "local" && originHost(ctx.Context, project.Root) == "" {
 		return axi.Failure("remote_missing", "Project "+project.Name+" has no origin remote to open a pull request against", false,
-			"Add one with `git remote add origin <url>` and push "+project.DefaultBranch+", or remove `merge_mode: pr` from the Brief to Merge locally")
+			"Add one with `git remote add origin <url>` and push "+project.DefaultBranch+", or remove `delivery: pr` from the Brief to Merge locally")
 	}
 	if len(brief.Followups) > 0 {
 		areas, err := reviewFollowupAreas(ctx.Context, db, project, brief.Followups)

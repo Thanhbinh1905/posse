@@ -241,7 +241,7 @@ func TestDoctorNamesNoMistakesConfigReplacements(t *testing.T) {
 	configBefore := map[string][]byte{}
 	for project, text := range map[string]string{
 		"shop":  "[defaults]\nmerge_mode = \"no-mistakes\"\n",
-		"stack": "[defaults]\nmerge_mode = \"pr\"\n[repositories.api]\nreview = \"no-mistakes\"\n",
+		"stack": "[defaults]\nmerge_mode = \"pr\"\n[repositories.api]\nmerge_mode = \"no-mistakes\"\n",
 	} {
 		path := filepath.Join(home, "projects", project, "config.toml")
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -278,23 +278,22 @@ func TestDoctorNamesNoMistakesConfigReplacements(t *testing.T) {
 	}
 	shopPath := filepath.Join(home, "projects", "shop", "config.toml")
 	shop := checks["config shop"]
-	if shop.Status != "fail" || !strings.Contains(shop.Detail, shopPath+": defaults.merge_mode: no-mistakes was removed; use pr") ||
-		!strings.Contains(shop.Action, "`posse config set defaults.merge_mode pr --project shop`") || !strings.Contains(shop.Action, "commands.test and commands.lint") {
+	if shop.Status != "fail" || !strings.Contains(shop.Detail, shopPath+": defaults.delivery: no-mistakes was removed; use pr") ||
+		!strings.Contains(shop.Action, "`posse config set defaults.delivery pr --project shop`") {
 		t.Fatalf("shop config check = %#v\n%s", shop, output.String())
 	}
 	stackPath := filepath.Join(home, "projects", "stack", "config.toml")
 	stack := checks["config stack"]
-	if stack.Status != "fail" || !strings.Contains(stack.Detail, stackPath+": repositories.api.review: no-mistakes was removed; use full-pipeline (quick or none are lighter choices)") ||
-		!strings.Contains(stack.Action, "`posse config set repositories.api.review full-pipeline --project stack`") ||
-		!strings.Contains(stack.Action, "`posse config set repositories.api.review quick --project stack`") || !strings.Contains(stack.Action, "`posse config set repositories.api.review none --project stack`") {
+	if stack.Status != "fail" || !strings.Contains(stack.Detail, stackPath+": repositories.api.delivery: no-mistakes was removed; use pr") ||
+		!strings.Contains(stack.Action, "`posse config set repositories.api.delivery pr --project stack`") {
 		t.Fatalf("stack config check = %#v\n%s", stack, output.String())
 	}
 	if strings.Contains(output.String(), "no_mistakes_migration") {
 		t.Fatalf("doctor still prints the removed migration list: %s", output.String())
 	}
-	for path, before := range configBefore {
-		if after, err := os.ReadFile(path); err != nil || !bytes.Equal(after, before) {
-			t.Fatalf("doctor changed %s: %v\n%s", path, err, after)
+	for path := range configBefore {
+		if after, err := os.ReadFile(path); err != nil || bytes.Contains(after, []byte("merge_mode")) || !bytes.Contains(after, []byte(`delivery = "no-mistakes"`)) {
+			t.Fatalf("doctor did not keep the removed value for the User to replace in %s: %v\n%s", path, err, after)
 		}
 	}
 }

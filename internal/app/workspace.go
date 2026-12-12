@@ -175,16 +175,16 @@ func originHost(ctx context.Context, root string) string {
 	return "local"
 }
 
-// memberMergeMode is how one member Merges: its own `repositories.<name>.merge_mode`,
-// else `local` when it has no origin to open a pull request against, else the Project's mode.
+// memberMergeMode is how one member Merges: its own `repositories.<name>.delivery`,
+// else `local` when it has no origin to open a pull request against, else the Project's delivery.
 func memberMergeMode(cfg config.Config, name, remote string) string {
-	if repository, ok := cfg.Repositories[name]; ok && repository.MergeMode != "" {
-		return repository.MergeMode
+	if repository, ok := cfg.Repositories[name]; ok && repository.Delivery != "" {
+		return repository.Delivery
 	}
 	if remote == "" || remote == noOriginHost {
 		return "local"
 	}
-	return cfg.Defaults.MergeMode
+	return cfg.Defaults.Delivery
 }
 
 // projectMergeMode is how a Project Merges. A repo Project Merges locally
@@ -194,10 +194,10 @@ func projectMergeMode(ctx context.Context, project store.Project, cfg config.Con
 		return "local"
 	}
 	if project.IsWorkspace() {
-		if cfg.Defaults.MergeMode == "greenhouse" {
+		if cfg.Defaults.Delivery == "greenhouse" {
 			return "pr"
 		}
-		return cfg.Defaults.MergeMode
+		return cfg.Defaults.Delivery
 	}
 	return memberMergeMode(cfg, "", originHost(ctx, project.Root))
 }
@@ -348,7 +348,7 @@ func detectionObject(detected detectedProject, cfg config.Config) axi.Object {
 		}
 		repos = append(repos, axi.Object{
 			{Key: "name", Value: repo.Name}, {Key: "default_branch", Value: repo.DefaultBranch},
-			{Key: "remote", Value: remote}, {Key: "merge_mode", Value: workspaceMemberMergeMode(cfg, repo.Name, repo.Remote)},
+			{Key: "remote", Value: remote}, {Key: "delivery", Value: workspaceMemberMergeMode(cfg, repo.Name, repo.Remote)},
 		})
 	}
 	object := axi.Object{

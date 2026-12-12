@@ -157,7 +157,7 @@ func setupFollowupAgentPath(t *testing.T, kinds ...string) string {
 	if err := os.Symlink(gitPath, filepath.Join(binDir, "git")); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range append([]string{"herdr"}, kinds...) {
+	for _, name := range append([]string{"herdr", "greenhouse"}, kinds...) {
 		path := filepath.Join(binDir, name)
 		if err := os.WriteFile(path, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
 			t.Fatal(err)

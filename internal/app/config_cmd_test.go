@@ -144,7 +144,7 @@ func TestConfigSetRejectsNewErrorAlongsideTwoExistingErrors(t *testing.T) {
 	initRepo(t, repo)
 	home := filepath.Join(root, "posse")
 	path := filepath.Join(home, "config.toml")
-	original := []byte("[defaults]\nreview = 'on_risk'\n[pool]\nkeep_idle = -1\n")
+	original := []byte("[defaults]\ndelivery = 'quick'\n[pool]\nkeep_idle = -1\n")
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -166,8 +166,8 @@ func TestConfigSetRejectsNewErrorAlongsideTwoExistingErrors(t *testing.T) {
 
 func TestConfigEditsCanRepairMultipleInvalidSettings(t *testing.T) {
 	for _, edits := range [][][]string{
-		{{"config", "set", "defaults.review", "none"}, {"config", "set", "pool.keep_idle", "2"}},
-		{{"config", "set", "pool.keep_idle", "2"}, {"config", "set", "defaults.review", "none"}},
+		{{"config", "set", "defaults.delivery", "local"}, {"config", "set", "pool.keep_idle", "2"}},
+		{{"config", "set", "pool.keep_idle", "2"}, {"config", "set", "defaults.delivery", "local"}},
 	} {
 		t.Run(edits[0][2], func(t *testing.T) {
 			root := t.TempDir()
@@ -178,7 +178,7 @@ func TestConfigEditsCanRepairMultipleInvalidSettings(t *testing.T) {
 			if err := os.MkdirAll(home, 0o700); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(path, []byte("[defaults]\nreview = 'on_risk'\n[pool]\nkeep_idle = -1\n"), 0o600); err != nil {
+			if err := os.WriteFile(path, []byte("[defaults]\ndelivery = 'quick'\n[pool]\nkeep_idle = -1\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			service := testService(home, herdr.NewFake())
@@ -195,7 +195,7 @@ func TestConfigEditsCanRepairMultipleInvalidSettings(t *testing.T) {
 	}
 }
 
-func TestConfigProjectReviewShorthandCanBeRepairedByCLI(t *testing.T) {
+func TestConfigProjectDeliveryShorthandCanBeRepairedByCLI(t *testing.T) {
 	for _, action := range []string{"set", "unset"} {
 		t.Run(action, func(t *testing.T) {
 			root := t.TempDir()
@@ -215,17 +215,17 @@ func TestConfigProjectReviewShorthandCanBeRepairedByCLI(t *testing.T) {
 				t.Fatal(err)
 			}
 			path := filepath.Join(home, "projects", project.Name, "config.toml")
-			if err := os.WriteFile(path, []byte("review = 'on_risk'\n"), 0o600); err != nil {
+			if err := os.WriteFile(path, []byte("delivery = 'quick'\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			service := testService(home, herdr.NewFake())
 			t.Chdir(repo)
-			if code, output := runCLI(t, service, "config", "show", "--project", "shop"); code != 1 || !strings.Contains(output, "posse config set defaults.review none --project shop") {
-				t.Fatalf("invalid Project policy lacks an actionable repair: code=%d output=%s", code, output)
+			if code, output := runCLI(t, service, "config", "show", "--project", "shop"); code != 1 || !strings.Contains(output, "posse config set defaults.delivery <valid-value> --project shop") {
+				t.Fatalf("invalid Project delivery lacks an actionable repair: code=%d output=%s", code, output)
 			}
-			args := []string{"config", action, "defaults.review", "--project", "shop"}
+			args := []string{"config", action, "defaults.delivery", "--project", "shop"}
 			if action == "set" {
-				args = []string{"config", action, "defaults.review", "none", "--project", "shop"}
+				args = []string{"config", action, "defaults.delivery", "local", "--project", "shop"}
 			}
 			if code, output := runCLI(t, service, args...); code != 0 {
 				t.Fatalf("Project shorthand was not repaired with %s: %d %s", action, code, output)
@@ -361,11 +361,11 @@ func TestConfigUserOnlyApprovalIsRecordedForLeadOnly(t *testing.T) {
 		t.Fatalf("Lead approval count = %d, %v", count, err)
 	}
 	run(1, "config_invalid", "config", "set", "autonomy.yolo", "not-a-boolean", "--project", "shop", "--user-approved", quote)
-	run(0, "", "config", "set", "defaults.review", `"quick"`, "--user-approved", quote)
+	run(0, "", "config", "set", "notify.command", `"true"`, "--user-approved", quote)
 	if err := db.QueryRowContext(context.Background(), `SELECT project_id,key,action,value,user_quote FROM config_approvals ORDER BY id DESC LIMIT 1`).Scan(&projectID, &key, &action, &value, &recordedQuote); err != nil {
 		t.Fatal(err)
 	}
-	if projectID != project.ID || key != "defaults.review" || action != "set" || value != `"quick"` || recordedQuote != quote {
+	if projectID != project.ID || key != "notify.command" || action != "set" || value != `"true"` || recordedQuote != quote {
 		t.Fatalf("global approval = %d %q %q %q %q", projectID, key, action, value, recordedQuote)
 	}
 	t.Setenv("HERDR_PANE_ID", "")
@@ -413,7 +413,7 @@ func TestConfigSetRefusesNoMistakesWithItsReplacement(t *testing.T) {
 	cli.Out, cli.ErrOut = output, errorsOut
 	t.Chdir(repo)
 	projectPath := config.ConfigPath(home, "shop")
-	for key, replacement := range map[string]string{"defaults.merge_mode": "pr", "repositories.api.merge_mode": "pr", "defaults.review": "full-pipeline", "repositories.api.review": "full-pipeline"} {
+	for key, replacement := range map[string]string{"defaults.delivery": "pr", "repositories.api.delivery": "pr"} {
 		output.Reset()
 		errorsOut.Reset()
 		code := cli.Run([]string{"config", "set", key, "no-mistakes", "--project", "shop"})
@@ -636,7 +636,7 @@ func TestConfigSchemaRunsThroughCLIInToonAndRejectsJSON(t *testing.T) {
 	for _, row := range decoded.Keys {
 		userOnly[row.Key] = row.UserOnly
 	}
-	for key, want := range map[string]bool{"review_loop.max_rounds": true, "gate_loop.max_fix_rounds": false, "defaults.gate": false, "ci_loop.max_fix_rounds": true, "pool.setup": true, "kinds.<kind>.lead_auto_approve": true, "autonomy.yolo": true, "autonomy.review": true, "autonomy.merge": true, "defaults.merge_mode": false} {
+	for key, want := range map[string]bool{"review_loop.max_rounds": true, "gate_loop.max_fix_rounds": false, "defaults.gate": false, "ci_loop.max_fix_rounds": true, "pool.setup": true, "kinds.<kind>.lead_auto_approve": true, "autonomy.yolo": true, "autonomy.review": true, "autonomy.merge": true, "defaults.delivery": false} {
 		if userOnly[key] != want {
 			t.Fatalf("config schema user_only for %s = %v, want %v", key, userOnly[key], want)
 		}

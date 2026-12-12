@@ -176,42 +176,7 @@ func (f *workspaceMergeFixture) state() store.State {
 	return task.State
 }
 
-const localWorkspaceConfig = "[defaults]\nmerge_mode = \"local\"\nauto_teardown = \"never\"\n"
-
-func TestGreenhouseWorkspaceResearchDoneDoesNotRequireMemberCommits(t *testing.T) {
-	f := newWorkspaceMergeFixture(t, "review_provider = \"greenhouse\"\n[defaults]\nreview = \"full-pipeline\"\nmerge_mode = \"local\"\nauto_teardown = \"never\"\n", []string{"worker"}, []string{"worker"})
-	ctx := context.Background()
-	gitTest(t, filepath.Join(f.task.WorktreePath, "worker"), "reset", "--hard", "main")
-	if err := f.db.Transition(ctx, f.task.ID, store.StateDone, store.StateWorking, "lead", "research ready"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.db.ExecContext(ctx, `UPDATE tasks SET type='research' WHERE id=?`, f.task.ID); err != nil {
-		t.Fatal(err)
-	}
-	updatedTask, err := f.db.TaskByID(ctx, f.project.ID, f.task.ID)
-	if err != nil || updatedTask.Type != "research" {
-		t.Fatalf("task type = %q, err = %v", updatedTask.Type, err)
-	}
-	report := filepath.Join(f.task.WorktreePath, "report.md")
-	if err := os.WriteFile(report, []byte("Research findings.\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("POSSE_WORKER_HOME", f.home)
-	t.Chdir(f.task.WorktreePath)
-	if code := f.run("signal", "done", "Research complete", "--report", report); code != 0 {
-		t.Fatalf("research done: %d %s", code, f.out.String())
-	}
-
-	change := newWorkspaceMergeFixture(t, "review_provider = \"greenhouse\"\n[defaults]\nreview = \"full-pipeline\"\nmerge_mode = \"local\"\nauto_teardown = \"never\"\n", []string{"worker"}, []string{"worker"})
-	gitTest(t, filepath.Join(change.task.WorktreePath, "worker"), "reset", "--hard", "main")
-	if err := change.db.Transition(ctx, change.task.ID, store.StateDone, store.StateWorking, "lead", "change ready"); err != nil {
-		t.Fatal(err)
-	}
-	t.Chdir(change.task.WorktreePath)
-	if code := change.run("signal", "done", "Change complete"); code == 0 || !strings.Contains(change.out.String(), "no member has commits") {
-		t.Fatalf("workspace Change without commits was accepted: %d %s", code, change.out.String())
-	}
-}
+const localWorkspaceConfig = "[defaults]\ndelivery = \"local\"\nauto_teardown = \"never\"\n"
 
 func TestWorkspacePRPollAndDiscardSkipMemberlessResearch(t *testing.T) {
 	f := newWorkspaceMergeFixture(t, localWorkspaceConfig, []string{"worker"}, []string{"worker"})
@@ -252,7 +217,7 @@ func TestWorkspacePRPollAndDiscardSkipMemberlessResearch(t *testing.T) {
 }
 
 func TestWorkspacePRMergeChecksTargetFreshnessBeforeRecordingHead(t *testing.T) {
-	f := newWorkspaceMergeFixture(t, "[defaults]\nmerge_mode = \"pr\"\nrequire_current_target = true\nauto_teardown = \"never\"\n", []string{"worker"}, []string{"worker"})
+	f := newWorkspaceMergeFixture(t, "[defaults]\ndelivery = \"pr\"\nrequire_current_target = true\nauto_teardown = \"never\"\n", []string{"worker"}, []string{"worker"})
 	ctx := context.Background()
 	workerRoot := filepath.Join(f.workspace, "worker")
 	advanceTree := filepath.Join(f.root, "worker-target-advance")
@@ -279,7 +244,7 @@ func TestWorkspacePRMergeChecksTargetFreshnessBeforeRecordingHead(t *testing.T) 
 }
 
 func TestWorkspacePRMergeRefusalQueuesMemberRefreshWhenTargetAdvances(t *testing.T) {
-	f := newWorkspaceMergeFixture(t, "[defaults]\nmerge_mode = \"pr\"\nauto_teardown = \"never\"\n", []string{"worker"}, []string{"worker"})
+	f := newWorkspaceMergeFixture(t, "[defaults]\ndelivery = \"pr\"\nauto_teardown = \"never\"\n", []string{"worker"}, []string{"worker"})
 	ctx := context.Background()
 	members, err := workspaceMembers(ctx, f.db, f.project, f.task)
 	if err != nil || len(members) != 1 {
@@ -314,14 +279,15 @@ func TestWorkspacePRMergeRefusalQueuesMemberRefreshWhenTargetAdvances(t *testing
 			Name: "worker", Path: "worker", Base: "main", Target: "main", Delivery: "pr",
 			Review: "full-pipeline", ReviewProvider: store.GreenhouseReviewProvider,
 		}}},
-		Launch: taskplan.Launch{ProfileName: "test", Profile: config.Profile{Kind: "pi"}},
-		Review: "full-pipeline", ReviewProvider: store.GreenhouseReviewProvider, Delivery: "pr",
+		Launch:   taskplan.Launch{ProfileName: "test", Profile: config.Profile{Kind: "pi"}},
+		Delivery: "pr",
 		Autonomy: config.Autonomy{Review: "ask", Merge: "ask"},
 		Paths:    taskplan.Paths{Scratch: filepath.Join(f.home, "scratch", "stack", "t1"), Output: filepath.Join(f.home, "projects", "stack", "tasks", "t1")},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	plan.Review, plan.ReviewProvider = "full-pipeline", store.GreenhouseReviewProvider
 	encodedPlan, err := plan.Encode()
 	if err != nil {
 		t.Fatal(err)
@@ -361,7 +327,7 @@ func TestWorkspacePRMergeRefusalQueuesMemberRefreshWhenTargetAdvances(t *testing
 // the freshness check and receives no merge-target instruction. The fixture's
 // local-path origin then stops Merge at forge validation.
 func TestWorkspacePRMergeWithoutCurrentTargetRuleSkipsFreshness(t *testing.T) {
-	f := newWorkspaceMergeFixture(t, "[defaults]\nmerge_mode = \"pr\"\nauto_teardown = \"never\"\n", []string{"worker"}, []string{"worker"})
+	f := newWorkspaceMergeFixture(t, "[defaults]\ndelivery = \"pr\"\nauto_teardown = \"never\"\n", []string{"worker"}, []string{"worker"})
 	ctx := context.Background()
 	workerRoot := filepath.Join(f.workspace, "worker")
 	advanceTree := filepath.Join(f.root, "worker-target-advance")
@@ -448,7 +414,7 @@ func TestWorkspaceDiscardCaptureBundlesEveryApprovedMemberTip(t *testing.T) {
 }
 
 func TestWorkspaceTeardownRemovesOnlyRecordedMergedPRHeads(t *testing.T) {
-	f := newWorkspaceMergeFixture(t, "[defaults]\nmerge_mode = \"pr\"\nauto_teardown = \"never\"\n", []string{"backend", "worker"}, []string{"backend", "worker"})
+	f := newWorkspaceMergeFixture(t, "[defaults]\ndelivery = \"pr\"\nauto_teardown = \"never\"\n", []string{"backend", "worker"}, []string{"backend", "worker"})
 	ctx := context.Background()
 	repos, err := f.db.TaskRepos(ctx, f.task.ID)
 	if err != nil {
@@ -693,7 +659,7 @@ func TestWorkspaceMergeRefusesMovedMemberBranch(t *testing.T) {
 }
 
 func TestWorkspacePullRequestMemberMergesWhenMerged(t *testing.T) {
-	f := newWorkspaceMergeFixture(t, "[defaults]\nmerge_mode = \"pr\"\nauto_teardown = \"never\"\n", []string{"worker", "e2e-tool"}, []string{"worker", "e2e-tool"})
+	f := newWorkspaceMergeFixture(t, "[defaults]\ndelivery = \"pr\"\nauto_teardown = \"never\"\n", []string{"worker", "e2e-tool"}, []string{"worker", "e2e-tool"})
 	bin := filepath.Join(f.root, "bin")
 	state := filepath.Join(f.root, "gh-view.json")
 	script := "#!/bin/sh\nset -eu\nprintf '%s\\n' \"$*\" >> \"$POSSE_TEST_GH_LOG\"\ncase \"$1 $2\" in\n" +
@@ -804,7 +770,7 @@ func TestWorkspaceBriefsNameKnownMembersAndReviewsInheritThem(t *testing.T) {
 	if _, _, err := f.service.planTaskMembers(ctx, f.db, f.project, cfg, dispatch.Brief{Type: "change", Repos: []string{"nova"}}, nil); err == nil || !strings.Contains(err.Error(), "nova is not a member") {
 		t.Fatalf("unknown member: %v", err)
 	}
-	if _, _, err := f.service.planTaskMembers(ctx, f.db, f.project, cfg, dispatch.Brief{Type: "change", Repos: []string{"e2e-tool"}, MergeMode: "pr"}, nil); err == nil || !strings.Contains(err.Error(), "has no origin") {
+	if _, _, err := f.service.planTaskMembers(ctx, f.db, f.project, cfg, dispatch.Brief{Type: "change", Repos: []string{"e2e-tool"}, Delivery: "pr"}, nil); err == nil || !strings.Contains(err.Error(), "has no origin") {
 		t.Fatalf("pr on a member without origin: %v", err)
 	}
 	members, _, err := f.service.planTaskMembers(ctx, f.db, f.project, cfg, dispatch.Brief{Type: "review"}, &f.task)
@@ -817,7 +783,7 @@ func TestWorkspaceBriefsNameKnownMembersAndReviewsInheritThem(t *testing.T) {
 }
 
 func TestWorkspaceMergeShowAndPRInspectNameEachMemberGatedHead(t *testing.T) {
-	f := newWorkspaceMergeFixture(t, "[defaults]\nmerge_mode = \"pr\"\nauto_teardown = \"never\"\n", []string{"worker"}, []string{"worker"})
+	f := newWorkspaceMergeFixture(t, "[defaults]\ndelivery = \"pr\"\nauto_teardown = \"never\"\n", []string{"worker"}, []string{"worker"})
 	bin := filepath.Join(f.root, "bin")
 	state := filepath.Join(f.root, "gh-view.json")
 	script := "#!/bin/sh\nset -eu\ncase \"$1 $2\" in\n" +

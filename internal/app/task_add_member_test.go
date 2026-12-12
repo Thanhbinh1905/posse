@@ -14,7 +14,7 @@ import (
 )
 
 func TestTaskAddMemberCLIRefusesNonRunningTask(t *testing.T) {
-	fixture := newWorkspaceMergeFixture(t, "[defaults]\nmerge_mode = \"local\"\nreview = \"none\"\nauto_teardown = \"never\"\n", []string{"worker"}, []string{"worker"})
+	fixture := newWorkspaceMergeFixture(t, "[defaults]\ndelivery = \"local\"\nauto_teardown = \"never\"\n", []string{"worker"}, []string{"worker"})
 	output := outcomeCLI(t, fixture.service, 1, "task", "add-member", "t1", "e2e-tool")
 	if !strings.Contains(output, "task_not_running") {
 		t.Fatalf("expected named running-state refusal, got %s", output)
@@ -22,7 +22,7 @@ func TestTaskAddMemberCLIRefusesNonRunningTask(t *testing.T) {
 }
 
 func TestTaskAddMemberCLINonChangeRefusal(t *testing.T) {
-	fixture := newWorkspaceMergeFixture(t, "[defaults]\nmerge_mode = \"local\"\nreview = \"none\"\nauto_teardown = \"never\"\n", []string{"worker"}, []string{"worker"})
+	fixture := newWorkspaceMergeFixture(t, "[defaults]\ndelivery = \"local\"\nauto_teardown = \"never\"\n", []string{"worker"}, []string{"worker"})
 	admitRunningWorkspacePlan(t, fixture)
 	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE tasks SET type='research' WHERE id=?`, fixture.task.ID); err != nil {
 		t.Fatal(err)
@@ -34,7 +34,7 @@ func TestTaskAddMemberCLINonChangeRefusal(t *testing.T) {
 }
 
 func TestTaskAddMemberCLIRefusesRepositoryProject(t *testing.T) {
-	fixture := newWorkspaceMergeFixture(t, "[defaults]\nmerge_mode = \"local\"\nreview = \"none\"\nauto_teardown = \"never\"\n", []string{"worker"}, []string{"worker"})
+	fixture := newWorkspaceMergeFixture(t, "[defaults]\ndelivery = \"local\"\nauto_teardown = \"never\"\n", []string{"worker"}, []string{"worker"})
 	ctx := context.Background()
 	repoRoot := filepath.Join(fixture.workspace, "worker")
 	detected, err := detectProject(ctx, repoRoot)
@@ -63,7 +63,7 @@ func TestTaskAddMemberCLIRefusesRepositoryProject(t *testing.T) {
 }
 
 func TestTaskAddMemberCLIAddsMemberAndNotifiesWorker(t *testing.T) {
-	fixture := newWorkspaceMergeFixture(t, "[defaults]\nmerge_mode = \"local\"\nreview = \"none\"\nauto_teardown = \"never\"\n[repositories.e2e-tool]\ntarget_branch = \"release\"\n", []string{"worker"}, []string{"worker"})
+	fixture := newWorkspaceMergeFixture(t, "[defaults]\ndelivery = \"local\"\nauto_teardown = \"never\"\n[repositories.e2e-tool]\ntarget_branch = \"release\"\n", []string{"worker"}, []string{"worker"})
 	gitTest(t, filepath.Join(fixture.workspace, "e2e-tool"), "branch", "release", "main")
 	admitRunningWorkspacePlan(t, fixture)
 	ctx := context.Background()
@@ -108,7 +108,7 @@ func TestTaskAddMemberCLIAddsMemberAndNotifiesWorker(t *testing.T) {
 }
 
 func TestTaskAddMemberRequiresApproval(t *testing.T) {
-	fixture := newWorkspaceMergeFixture(t, "[defaults]\nmerge_mode = \"local\"\nreview = \"none\"\nauto_teardown = \"never\"\n", []string{"worker"}, []string{"worker"})
+	fixture := newWorkspaceMergeFixture(t, "[defaults]\ndelivery = \"local\"\nauto_teardown = \"never\"\n", []string{"worker"}, []string{"worker"})
 	admitRunningWorkspacePlan(t, fixture)
 	output := outcomeCLI(t, fixture.service, 1, "task", "add-member", "t1", "e2e-tool")
 	if !strings.Contains(output, "user_approval_required") {
@@ -117,7 +117,7 @@ func TestTaskAddMemberRequiresApproval(t *testing.T) {
 }
 
 func TestTaskAddMemberStoresScopedUserApproval(t *testing.T) {
-	fixture := newWorkspaceMergeFixture(t, "[defaults]\nmerge_mode = \"local\"\nreview = \"none\"\nauto_teardown = \"never\"\n", []string{"worker"}, []string{"worker"})
+	fixture := newWorkspaceMergeFixture(t, "[defaults]\ndelivery = \"local\"\nauto_teardown = \"never\"\n", []string{"worker"}, []string{"worker"})
 	gitTest(t, filepath.Join(fixture.workspace, "e2e-tool"), "branch", "release", "main")
 	admitRunningWorkspacePlan(t, fixture)
 	ctx := context.Background()
@@ -169,7 +169,7 @@ func TestTaskAddMemberCLIRefusalCases(t *testing.T) {
 		{name: "not a Project Member", repo: "missing", want: "not_project_member"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			fixture := newWorkspaceMergeFixture(t, "[defaults]\nmerge_mode = \"local\"\nreview = \"none\"\nauto_teardown = \"never\"\n", []string{"worker"}, []string{"worker"})
+			fixture := newWorkspaceMergeFixture(t, "[defaults]\ndelivery = \"local\"\nauto_teardown = \"never\"\n", []string{"worker"}, []string{"worker"})
 			admitRunningWorkspacePlan(t, fixture)
 			output := outcomeCLI(t, fixture.service, 1, "task", "add-member", "t1", tc.repo)
 			if !strings.Contains(output, tc.want) {
@@ -187,7 +187,7 @@ func admitRunningWorkspacePlan(t *testing.T, fixture *workspaceMergeFixture) {
 		Brief:     taskplan.Select("brief", "workspace.md", brief),
 		Execution: taskplan.Execution{Scope: "workspace", Members: []taskplan.Member{{Name: "worker", Path: "worker", Base: "refs/heads/main", Target: "main", Delivery: "local", Review: "none", ReviewSource: "defaults.review"}}},
 		Launch:    taskplan.Launch{ProfileName: "author", Profile: config.Profile{Kind: "claude"}},
-		Review:    "none", Delivery: "local", Autonomy: config.Autonomy{Review: "ask", Merge: "ask"},
+		Delivery:  "local", Autonomy: config.Autonomy{Review: "ask", Merge: "ask"},
 		Paths: taskplan.Paths{Scratch: filepath.Join(fixture.home, "scratch", "stack", "t1"), Output: filepath.Join(fixture.home, "projects", "stack", "tasks", "t1")},
 	})
 	if err != nil {

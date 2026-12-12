@@ -33,7 +33,7 @@ func TestGreenhouseFullPipelineDeliveryGatesRepairedHead(t *testing.T) {
 	remote := filepath.Join(f.root, "origin.git")
 	gitTest(t, f.env, f.repo, "remote", "set-url", "origin", "https://github.com/acme/shop.git")
 	gitTest(t, f.env, f.repo, "config", "url.file://"+remote+".insteadOf", "https://github.com/acme/shop.git")
-	runPosse(t, f.binary, f.repo, f.leadEnv, "config", "set", "defaults.merge_mode", "greenhouse", "--project", "shop")
+	runPosse(t, f.binary, f.repo, f.leadEnv, "config", "set", "defaults.delivery", "greenhouse", "--project", "shop")
 
 	control := filepath.Join(f.root, "greenhouse-control")
 	agentHome := filepath.Join(f.root, "pi-home")

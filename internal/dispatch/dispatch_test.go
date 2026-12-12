@@ -144,7 +144,7 @@ func TestSpecBriefFixtureParsesWithTrailingComments(t *testing.T) {
 	if err != nil {
 		t.Fatalf("spec Brief fixture did not validate: %v", err)
 	}
-	if brief.Type != "change" || brief.Title != "Fix flaky login test" || brief.DoneWhen != "login spec passes 20 consecutive runs in CI mode" || brief.MergeMode != "pr" || brief.ReviewOf != "" || brief.AutonomyMerge != "ask" {
+	if brief.Type != "change" || brief.Title != "Fix flaky login test" || brief.DoneWhen != "login spec passes 20 consecutive runs in CI mode" || brief.Delivery != "pr" || brief.ReviewOf != "" || brief.AutonomyMerge != "ask" {
 		t.Fatalf("parsed spec Brief = %#v", brief)
 	}
 }
@@ -317,14 +317,14 @@ func TestBriefExplainsYAMLListFrontmatter(t *testing.T) {
 }
 
 func TestBriefParsesDoneWhenList(t *testing.T) {
-	brief, err := ParseBriefText("---\ntype: change\ntitle: List\ndone_when:\n  - tests pass\n  - \"Root cause at a_test.go:178 is identified\" # note\n  -   'lint is clean'\nmerge_mode: pr\n---\nbody\n")
+	brief, err := ParseBriefText("---\ntype: change\ntitle: List\ndone_when:\n  - tests pass\n  - \"Root cause at a_test.go:178 is identified\" # note\n  -   'lint is clean'\ndelivery: pr\n---\nbody\n")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if want := "tests pass; Root cause at a_test.go:178 is identified; lint is clean"; brief.DoneWhen != want {
 		t.Fatalf("DoneWhen = %q, want %q", brief.DoneWhen, want)
 	}
-	if brief.MergeMode != "pr" || brief.Body != "body" {
+	if brief.Delivery != "pr" || brief.Body != "body" {
 		t.Fatalf("fields after list = %#v", brief)
 	}
 }
@@ -470,7 +470,7 @@ func TestBriefParsingAndTightening(t *testing.T) {
 type: change
 title: Fix login
 done_when: login test passes
-merge_mode: pr
+delivery: pr
 autonomy: { merge: ask }
 ---
 Do the work.
@@ -489,7 +489,7 @@ func TestBriefRejectsInvalidOrLooserContract(t *testing.T) {
 		"---\ntitle: missing type\ndone_when: x\n---\n",
 		"---\ntype: change\ntitle: x\ndone_when: x\nunknown: x\n---\n",
 		"---\ntype: review\ntitle: x\ndone_when: x\n---\n",
-		"---\ntype: change\ntitle: x\ndone_when: x\nmerge_mode: no-mistakes\n---\n",
+		"---\ntype: change\ntitle: x\ndone_when: x\ndelivery: no-mistakes\n---\n",
 	} {
 		if _, err := ParseBriefText(source); err == nil {
 			t.Fatalf("accepted invalid Brief:\n%s", source)
@@ -502,7 +502,7 @@ func TestBriefRejectsInvalidOrLooserContract(t *testing.T) {
 		autonomy    config.Autonomy
 		wantField   string
 	}{
-		{name: "Merge Mode", frontmatter: "merge_mode: local\n", mode: "pr", autonomy: config.Autonomy{Merge: "ask"}, wantField: "merge_mode"},
+		{name: "Delivery", frontmatter: "delivery: local\n", mode: "pr", autonomy: config.Autonomy{Merge: "ask"}, wantField: "delivery"},
 		{name: "Autonomy", frontmatter: "autonomy: { merge: auto }\n", mode: "pr", autonomy: config.Autonomy{Merge: "ask"}, wantField: "autonomy.merge"},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {

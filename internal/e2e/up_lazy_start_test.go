@@ -149,7 +149,7 @@ func TestUpStartsRegisteredWorkspaceWithoutRepositoryOrForgeCalls(t *testing.T) 
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "posse", "config.toml"), []byte("[lead]\nkind = \"claude\"\n\n[defaults]\nmerge_mode = \"pr\"\npr_poll = \"1ms\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "posse", "config.toml"), []byte("[lead]\nkind = \"claude\"\n\n[defaults]\ndelivery = \"pr\"\npr_poll = \"1ms\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
