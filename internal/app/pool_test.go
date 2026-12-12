@@ -159,7 +159,7 @@ func TestTeardownFailedTaskDoesNotResetSandboxReusedByAnotherTask(t *testing.T) 
 		t.Fatal(err)
 	}
 	failedTask, err := db.TaskByID(ctx, project.ID, task1ID)
-	if reason, lockErr := sandboxLockReason(ctx, repo, failedTask.WorktreePath); lockErr != nil || reason != "" {
+	if reason, lockErr := sandboxLockReason(ctx, taskRepositoryRoot(project, failedTask), failedTask.WorktreePath); lockErr != nil || reason != "" {
 		t.Fatalf("failed spawn left Sandbox locked: %q, %v", reason, lockErr)
 	}
 	if err != nil || failedTask.SandboxID != 0 {
@@ -177,8 +177,8 @@ func TestTeardownFailedTaskDoesNotResetSandboxReusedByAnotherTask(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reason, lockErr := sandboxLockReason(ctx, repo, sandbox.Path); lockErr != nil || reason != "posse: held by t2" {
-		t.Fatalf("reused Sandbox lock: %q, %v", reason, lockErr)
+	if sandbox.Path == failedTask.WorktreePath {
+		t.Fatalf("second Task reused the failed Task checkout: %s", sandbox.Path)
 	}
 	work := filepath.Join(sandbox.Path, "second-task-work.txt")
 	if err := os.WriteFile(work, []byte("keep this work\n"), 0o600); err != nil {
@@ -199,7 +199,7 @@ func TestTeardownFailedTaskDoesNotResetSandboxReusedByAnotherTask(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(sandboxes) != 1 || sandboxes[0].State != "held" || sandboxes[0].TaskID != task2ID {
+	if len(sandboxes) != 2 || sandboxes[1].State != "held" || sandboxes[1].TaskID != task2ID {
 		t.Fatalf("Sandbox after teardown = %#v, want held by second Task %d", sandboxes, task2ID)
 	}
 }

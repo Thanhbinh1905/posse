@@ -522,7 +522,7 @@ func reviewRoundRepositories(ctx context.Context, db *store.DB, project store.Pr
 			}
 			worktree = candidate.WorktreePath
 		}
-		return []reviewRoundRepository{{name: project.Name, root: project.Root, worktree: worktree, targetBranch: taskTargetBranch(project, change), head: targets[0].Commit}}, nil
+		return []reviewRoundRepository{{name: project.Name, root: taskRepositoryRoot(project, change), worktree: worktree, targetBranch: taskTargetBranch(project, change), head: targets[0].Commit}}, nil
 	}
 	projectRepos, err := db.ProjectRepos(ctx, project.ID)
 	if err != nil {

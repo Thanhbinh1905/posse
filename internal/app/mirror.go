@@ -3,12 +3,16 @@ package app
 import (
 	"context"
 	"fmt"
-	"github.com/thanhbinh1905/posse/internal/config"
-	"github.com/thanhbinh1905/posse/internal/prepare"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
+	"github.com/thanhbinh1905/posse/internal/atomicfile"
+	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/config"
+	"github.com/thanhbinh1905/posse/internal/prepare"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
@@ -23,7 +27,7 @@ func taskRepositoryRoot(project store.Project, task store.Task) string {
 	parent := filepath.Dir(task.WorktreePath)
 	projectTasks := filepath.Dir(parent)
 	tasks := filepath.Dir(projectTasks)
-	if filepath.Base(task.WorktreePath) == project.Name && filepath.Base(parent) == taskIDString(task.Seq) && filepath.Base(projectTasks) == project.Name && filepath.Base(tasks) == "tasks" {
+	if filepath.Base(task.WorktreePath) == project.Name && strings.HasPrefix(filepath.Base(parent), "t") && filepath.Base(projectTasks) == project.Name && filepath.Base(tasks) == "tasks" {
 		return repositoryMirror(filepath.Dir(tasks), project)
 	}
 	return project.Root
@@ -42,8 +46,21 @@ func prepareSandboxForKind(kind config.Kind, sandboxPath, projectRoot string, re
 
 func (s *Service) syncTaskRepositories(ctx context.Context, db *store.DB, project store.Project, cfg config.Config) error {
 	if !project.IsWorkspace() && !project.IsDirectory() {
-		_, err := ensureRepositoryMirror(ctx, filepath.Dir(db.Path), project, project.DefaultBranch)
-		return err
+		if _, err := os.Stat(repositoryMirror(filepath.Dir(db.Path), project)); os.IsNotExist(err) {
+			return nil
+		}
+		state, err := db.ProjectWatchState(ctx, project.ID)
+		if err != nil {
+			return err
+		}
+		now := time.Now()
+		if !store.ProjectWatchInterval(state.CheckoutCheckedAt, parseDurationOr(cfg.Defaults.PRPoll, 2*time.Minute), now) {
+			return nil
+		}
+		if _, err := ensureRepositoryMirror(ctx, filepath.Dir(db.Path), project, project.DefaultBranch); err != nil {
+			log.Printf("posse: mirror fetch for %s failed: %v", project.Name, err)
+		}
+		return db.RecordCheckoutAttempt(ctx, project.ID, now.UnixMilli())
 	}
 	_, err := s.syncProjectRoot(ctx, db, project, cfg, false)
 	return err
@@ -74,6 +91,13 @@ func ensureRepositoryMirror(ctx context.Context, home string, project store.Proj
 		if _, err := gitOutput(ctx, mirror, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"); err != nil {
 			return "", err
 		}
+		for _, key := range []string{"user.name", "user.email", "user.signingkey", "commit.gpgsign"} {
+			if value, err := gitOutput(ctx, project.Root, "config", "--local", "--get", key); err == nil {
+				if _, err := gitOutput(ctx, mirror, "config", key, value); err != nil {
+					return "", err
+				}
+			}
+		}
 	}
 	for _, branch := range []string{project.DefaultBranch, target} {
 		if branch == "" {
@@ -86,7 +110,7 @@ func ensureRepositoryMirror(ctx context.Context, home string, project store.Proj
 	if err := os.MkdirAll(filepath.Join(mirror, "hooks"), 0700); err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(filepath.Join(mirror, "hooks", "pre-push"), []byte(mirrorPushHook), 0700); err != nil {
+	if err := atomicfile.Write(filepath.Join(mirror, "hooks", "pre-push"), []byte(mirrorPushHook), 0700); err != nil {
 		return "", err
 	}
 	if _, err := gitFetch(ctx, mirror, "origin"); err != nil {
@@ -118,7 +142,11 @@ func acquireSandboxForExistingBranch(ctx context.Context, db *store.DB, project 
 
 func acquireSandboxWithBranch(ctx context.Context, db *store.DB, project store.Project, task store.Task, home, _ string, setup []string, existing bool) (store.Sandbox, error) {
 	if task.SandboxID != 0 {
-		return db.SandboxByTask(ctx, task.ID)
+		sandbox, err := db.SandboxByTask(ctx, task.ID)
+		if err == nil && taskRepositoryRoot(project, task) == project.Root {
+			err = withSandboxStateLock(ctx, db, func() error { return lockClaimedSandbox(ctx, db, project, sandbox, task) })
+		}
+		return sandbox, err
 	}
 	mirror, err := ensureRepositoryMirror(ctx, home, project, taskTargetBranch(project, task))
 	if err != nil {
@@ -186,7 +214,7 @@ func acquireSandboxWithBranch(ctx context.Context, db *store.DB, project store.P
 	}
 	for _, command := range setup {
 		if output, err := commandOutput(ctx, path, command); err != nil {
-			return sandbox, fmt.Errorf("sandbox setup %q: %s: %w", command, output, err)
+			return sandbox, axi.Failure("sandbox_setup_failed", fmt.Sprintf("setup %q failed: %s", command, truncate(strings.TrimSpace(output), 1200)), false, "Fix the setup command, then retry the Task")
 		}
 	}
 	return sandbox, nil

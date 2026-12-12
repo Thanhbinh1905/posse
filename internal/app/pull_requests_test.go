@@ -77,8 +77,8 @@ func TestGreenhousePRReleaseDoesNotRequirePrivateCandidatePromotion(t *testing.T
 	if err != nil {
 		t.Fatalf("queued Task could not acquire the released Worker slot: %v", err)
 	}
-	if reused.Path != fixture.worktree {
-		t.Fatalf("queued Task acquired %s, want released Sandbox %s", reused.Path, fixture.worktree)
+	if reused.Path == fixture.worktree {
+		t.Fatalf("queued Task reused the released Sandbox %s", reused.Path)
 	}
 }
 

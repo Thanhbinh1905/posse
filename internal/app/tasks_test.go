@@ -1589,8 +1589,8 @@ func TestStartReportsSandboxSetupFailureAndReleasesSandbox(t *testing.T) {
 		t.Fatalf("repeated titles did not get independent display names and Task branches: %#v, %v", tasks, err)
 	}
 	sandboxes, err := db.Sandboxes(ctx, project.ID)
-	if err != nil || len(sandboxes) != 1 || sandboxes[0].State != "idle" || sandboxes[0].TaskID != 0 {
-		t.Fatalf("Sandbox after setup failure = %#v, %v", sandboxes, err)
+	if err != nil || len(sandboxes) != 3 || sandboxes[0].State != "idle" || sandboxes[0].TaskID != 0 || sandboxes[1].State != "idle" || sandboxes[1].TaskID != 0 || sandboxes[2].State != "idle" || sandboxes[2].TaskID != 0 {
+		t.Fatalf("Sandboxes after setup failure = %#v, %v", sandboxes, err)
 	}
 }
 

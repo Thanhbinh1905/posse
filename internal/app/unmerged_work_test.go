@@ -134,27 +134,27 @@ func TestUnmergedWorkIgnoresReclaimedSandboxCheckout(t *testing.T) {
 	}
 	other := store.Task{ID: otherID, ProjectID: fixture.project.ID, Seq: 2, Type: "change", MergeMode: "local", Branch: "posse/t2", BaseRef: "main"}
 	otherSandbox, err := acquireSandbox(ctx, fixture.db, fixture.project, other, fixture.home, "warm", nil)
-	if err != nil || otherSandbox.Path != fixture.worktree {
-		t.Fatalf("Pool reassignment = %#v, %v; want %s", otherSandbox, err, fixture.worktree)
+	if err != nil || otherSandbox.Path == fixture.worktree {
+		t.Fatalf("fresh Task checkout = %#v, %v; must differ from %s", otherSandbox, err, fixture.worktree)
 	}
-	if err := os.WriteFile(filepath.Join(fixture.worktree, "task2.txt"), []byte("Task 2 work\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(otherSandbox.Path, "task2.txt"), []byte("Task 2 work\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	gitTest(t, fixture.worktree, "add", "task2.txt")
-	gitTest(t, fixture.worktree, "commit", "-m", "Task 2 work")
-	otherHead := strings.TrimSpace(gitTest(t, fixture.repo, "rev-parse", "refs/heads/posse/t2"))
+	gitTest(t, otherSandbox.Path, "add", "task2.txt")
+	gitTest(t, otherSandbox.Path, "commit", "-m", "Task 2 work")
+	otherHead := strings.TrimSpace(gitTest(t, otherSandbox.Path, "rev-parse", "refs/heads/posse/t2"))
 	removeFixtureTaskPane(fixture)
 	code, output, stderr := fixture.run("teardown", "t1")
 	updated, readErr := fixture.db.TaskByID(ctx, fixture.project.ID, fixture.task.ID)
 	otherUpdated, otherErr := fixture.db.TaskByID(ctx, fixture.project.ID, otherID)
 	poolOwner, poolErr := fixture.db.SandboxByTask(ctx, otherID)
-	if code != 0 || readErr != nil || updated.State != store.StateTornDown || otherErr != nil || otherUpdated.Branch != "posse/t2" || otherUpdated.WorktreePath != fixture.worktree || poolErr != nil || poolOwner.State != "held" || poolOwner.Path != fixture.worktree {
+	if code != 0 || readErr != nil || updated.State != store.StateTornDown || otherErr != nil || otherUpdated.Branch != "posse/t2" || otherUpdated.WorktreePath != otherSandbox.Path || poolErr != nil || poolOwner.State != "held" || poolOwner.Path != otherSandbox.Path {
 		t.Fatalf("teardown after Pool reassignment = %d %s %s; Task1=%s/%v Task2=%#v/%v Sandbox=%#v/%v", code, output, stderr, updated.State, readErr, otherUpdated, otherErr, poolOwner, poolErr)
 	}
-	if got := strings.TrimSpace(gitTest(t, fixture.repo, "rev-parse", "refs/heads/posse/t2")); got != otherHead {
+	if got := strings.TrimSpace(gitTest(t, otherSandbox.Path, "rev-parse", "refs/heads/posse/t2")); got != otherHead {
 		t.Fatalf("Pool reassignment changed Task2 branch from %s to %s", otherHead, got)
 	}
-	if got := strings.TrimSpace(gitTest(t, fixture.repo, "show", "refs/heads/posse/t2:task2.txt")); got != "Task 2 work" {
+	if got := strings.TrimSpace(gitTest(t, otherSandbox.Path, "show", "refs/heads/posse/t2:task2.txt")); got != "Task 2 work" {
 		t.Fatalf("Task2 branch data changed to %q", got)
 	}
 }

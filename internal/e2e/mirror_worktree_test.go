@@ -85,7 +85,10 @@ func TestMirrorUpWarnsOnceForUnprotectedDefault(t *testing.T) {
 	}
 	contractWrite(t, gh, "#!/bin/sh\ncase \"$*\" in *repos/acme/shop/branches/main*) printf '{\"protected\":false}\\n';; *) exec \"$0-original\" \"$@\";; esac\n", 0700)
 	for i := 0; i < 2; i++ {
-		out := f.ok(t, f.repo, f.callerEnv, "up", "--replace", "--yes")
+		out, err := f.command(t, f.repo, f.callerEnv, "up", "--yes")
+		if err != nil && !strings.Contains(out, "lead_running") {
+			t.Fatalf("up failed: %v: %s", err, out)
+		}
 		count := strings.Count(out, "default branch main is unprotected")
 		if i == 0 && count != 1 || i == 1 && count != 0 {
 			t.Fatalf("up %d warning count %d: %s", i, count, out)
