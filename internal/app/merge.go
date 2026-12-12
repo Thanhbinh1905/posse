@@ -146,6 +146,9 @@ func (s *Service) merge(ctx *axi.Context, args []string) (returnErr error) {
 	if usesRemovedNoMistakes(task) {
 		return noMistakesRemoved(task)
 	}
+	if usesRemovedReviewLoop(task) {
+		return reviewLoopRemoved(task)
+	}
 	if parsed.Bool("execute") && task.State == store.StateMerged {
 		fields := axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: string(task.State)}, {Key: "result", Value: "Task is already merged"}}
 		if task.MergedRef != "" {
@@ -155,7 +158,7 @@ func (s *Service) merge(ctx *axi.Context, args []string) (returnErr error) {
 	}
 	if task.State == store.StateDone && !project.IsWorkspace() {
 		if sandboxAvailable || !deliveredByPullRequest(task.MergeMode) {
-			work, err := s.unmergedWork(ctx.Context, db, project, task)
+			work, err := s.unmergedWork(ctx.Context, project, task)
 			if err != nil {
 				return err
 			}
@@ -228,17 +231,12 @@ func (s *Service) merge(ctx *axi.Context, args []string) (returnErr error) {
 	if task.Type != "change" {
 		return axi.Failure("merge_refused", "only Change Tasks can be Merged", false)
 	}
-	if err := pendingCandidateFailure(ctx.Context, db, task); err != nil {
-		return err
-	}
 	if !project.IsWorkspace() && deliveredByPullRequest(task.MergeMode) {
 		// Pull request evidence binds to the gated forge head, not the Sandbox tip.
 		return s.preparePullRequestMerge(ctx, db, project, cfg, task, parsed.Bool("execute"), strings.TrimSpace(parsed.Flags["user-approved"]), prMergeIntent)
 	}
-	if task.State != store.StateDone || !autoStartReviewLoop(plan) {
-		if err := requireSelectedReview(ctx.Context, db, project, cfg, task); err != nil {
-			return err
-		}
+	if err := requireNoChangesRequested(ctx.Context, db, task); err != nil {
+		return err
 	}
 	if project.IsWorkspace() {
 		return s.mergeWorkspace(ctx, db, project, cfg, task, parsed.Bool("execute"), strings.TrimSpace(parsed.Flags["user-approved"]))
@@ -315,12 +313,7 @@ func (s *Service) merge(ctx *axi.Context, args []string) (returnErr error) {
 			return err
 		}
 		task.GatedSHA = gatedSHA
-		if started, err := s.maybeAutoStartReviewRound(ctx, db, home, project, task); err != nil {
-			return err
-		} else if started {
-			return nil
-		}
-		if err := requireSelectedReview(ctx.Context, db, project, cfg, task); err != nil {
+		if err := requireNoChangesRequested(ctx.Context, db, task); err != nil {
 			return err
 		}
 		if err := runMergeStep("task.merging", func() error {
@@ -392,7 +385,7 @@ func (s *Service) merge(ctx *axi.Context, args []string) (returnErr error) {
 		targetRef := "refs/heads/" + taskTargetBranch(project, task)
 		return withIntentGitResources(ctx.Context, db, project, task, intent.ID, project.Root, []string{targetRef}, pathScope,
 			func() error {
-				if err := requireSelectedReview(ctx.Context, db, project, cfg, task); err != nil {
+				if err := requireNoChangesRequested(ctx.Context, db, task); err != nil {
 					return err
 				}
 				return mergeLocal(ctx.Context, project, task)
@@ -725,7 +718,6 @@ func (s *Service) teardown(ctx *axi.Context, args []string) error {
 }
 
 type teardownOptions struct {
-	capDecision      int64
 	keepBranch       bool
 	keepPullRequests bool
 }
@@ -737,7 +729,7 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 	}
 	keepBranch := option.keepBranch
 	if discardable {
-		if strings.TrimSpace(quote) == "" && option.capDecision == 0 {
+		if strings.TrimSpace(quote) == "" {
 			return result, axi.Failure("teardown_refused", "discard requires a recorded User approval quote", false, "Pass `--discard --user-approved \"<User's words>\"`")
 		}
 		if !store.IsApprovedDiscardSourceState(task.State) {
@@ -750,7 +742,7 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 	}
 	defer release()
 	var intent store.Intent
-	payload := marshalJSON(map[string]any{"discard": discardable, "user_quote": quote, "keep_branch": keepBranch, "keep_pull_requests": option.keepPullRequests, "review_cap_decision": option.capDecision})
+	payload := marshalJSON(map[string]any{"discard": discardable, "user_quote": quote, "keep_branch": keepBranch, "keep_pull_requests": option.keepPullRequests})
 	if discardable {
 		err = withSandboxStateLock(ctx, db, func() error {
 			prior, lookupErr := db.IntentByTask(ctx, task.ID)
@@ -830,7 +822,7 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 			}
 			work := ""
 			if sandboxHeld {
-				work, err = s.unmergedWork(ctx, db, project, task)
+				work, err = s.unmergedWork(ctx, project, task)
 			} else {
 				var released bool
 				released, err = taskSandboxReleaseComplete(ctx, db, project.ID, task)
@@ -873,9 +865,6 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 	home, err := s.homePath()
 	if err != nil {
 		return result, s.teardownIncomplete(ctx, db, project, task, "Task artifact access", err)
-	}
-	if err := stopTaskGreenhouseReviewOwners(ctx, db, home, project, task); err != nil {
-		return result, s.teardownIncomplete(ctx, db, project, task, "Greenhouse review owner shutdown", err)
 	}
 	panePlan, err := s.planTaskPaneTeardown(ctx, project, task, db)
 	if err != nil {
@@ -1048,37 +1037,6 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 			}
 			return result, s.teardownIncomplete(ctx, db, project, task, "Report attachment preservation", err)
 		}
-	}
-	if err := s.runIntentStep(ctx, db, intent, "candidates.remove", func() error {
-		return withSandboxStateLock(ctx, db, func() error {
-			retainCandidateRoot, err := s.reclaimTaskCandidates(ctx, db, home, project, task)
-			if err != nil {
-				return err
-			}
-			if retainCandidateRoot {
-				return nil
-			}
-			candidateRoot, err := taskCandidateRoot(home, project, task)
-			if err != nil {
-				return err
-			}
-			if info, err := os.Lstat(candidateRoot); err == nil {
-				if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-					return fmt.Errorf("refuse to remove unsafe Task candidate root %s", candidateRoot)
-				}
-			} else if !os.IsNotExist(err) {
-				return err
-			}
-			if err := os.RemoveAll(candidateRoot); err != nil {
-				if noticeErr := recordTeardownRetainedPath(ctx, db, project, task, candidateRoot, err); noticeErr != nil {
-					return noticeErr
-				}
-				return nil
-			}
-			return db.RecordReclaimerItemApplied(ctx, project.ID, task.ID, "candidate-root")
-		})
-	}); err != nil {
-		return result, s.teardownIncomplete(ctx, db, project, task, "Private Candidate cleanup", err)
 	}
 	if err := s.runIntentStep(ctx, db, intent, "scratch.remove", func() error {
 		return withSandboxStateLock(ctx, db, func() error {
@@ -1326,11 +1284,7 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 	}
 	err = s.runIntentStep(ctx, db, intent, "task.torn_down", func() error {
 		if discardable {
-			actor, reason := "user", "Task Sandbox discarded with User approval"
-			if option.capDecision != 0 {
-				actor, reason = "lead", fmt.Sprintf("Task Sandbox discarded under delegated review-cap Decision #%d", option.capDecision)
-			}
-			return db.TransitionAfterApproval(ctx, task.ID, task.State, store.StateTornDown, actor, reason, "discard", option.capDecision)
+			return db.TransitionAfterApproval(ctx, task.ID, task.State, store.StateTornDown, "user", "Task Sandbox discarded with User approval", "discard")
 		}
 		if inPlace && strings.TrimSpace(quote) != "" && (task.State == store.StateFailed || task.State == store.StateLost) {
 			return db.TransitionInPlacePreserved(ctx, task, task.State, "in-place source preserved after User chose to stop recovery", quote)
@@ -1437,11 +1391,6 @@ func taskSandboxReleasePending(ctx context.Context, db *store.DB, projectID int6
 func releasedTaskWork(ctx context.Context, db *store.DB, project store.Project, task store.Task) (string, error) {
 	if project.IsWorkspace() || task.Type != "change" || task.PRURL != "" {
 		return "Task may hold work beyond its base", nil
-	}
-	if _, err := db.LatestValidationCandidate(ctx, task.ID, ""); err == nil {
-		return "Task has a private validation candidate", nil
-	} else if !store.IsNotFound(err) {
-		return "", err
 	}
 	if task.Branch == "" {
 		return "Task has no recorded branch", nil

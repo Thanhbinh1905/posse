@@ -26,48 +26,6 @@ func (s *Service) openInspectionDB(ctx context.Context) (*store.DB, string, bool
 	return db, home, false, err
 }
 
-func workerIdentityTask(ctx context.Context, db *store.DB, home string) (store.Task, error) {
-	ancestorTask, hasAncestor, err := workerAncestorTask(ctx, db, home)
-	if err != nil {
-		return store.Task{}, err
-	}
-	if hasAncestor {
-		return ancestorTask, nil
-	}
-	return store.Task{}, store.ErrNotFound
-}
-
-func workerAncestorTask(ctx context.Context, db *store.DB, home string) (store.Task, bool, error) {
-	var identity store.Task
-	found := false
-	for _, process := range processAncestors(procRoot, os.Getpid()) {
-		processHome := process.env[workerHomeEnv]
-		if processHome != "" && !samePath(processHome, home) {
-			continue
-		}
-		agent := process.agent
-		for key, value := range process.env {
-			agent = agent || value != "" && agentEnvironmentKey(key)
-		}
-		paneID := process.env["HERDR_PANE_ID"]
-		if !agent || paneID == "" {
-			continue
-		}
-		task, err := db.TaskByPane(ctx, paneID)
-		if store.IsNotFound(err) {
-			continue
-		}
-		if err != nil {
-			return store.Task{}, false, err
-		}
-		if processHome == "" && (process.cwd == "" || !pathInside(process.cwd, task.WorktreePath)) {
-			continue
-		}
-		identity, found = task, true
-	}
-	return identity, found, nil
-}
-
 // workerCaller reports whether this process runs on behalf of a Worker of
 // home. It is a Worker when it, or any process it descends from, carries
 // POSSE_WORKER_HOME for home in its environment or runs inside one of home's

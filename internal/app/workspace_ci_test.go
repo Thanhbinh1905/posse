@@ -56,7 +56,7 @@ rerun_cancelled = 1
 		Delivery: "local", Autonomy: config.Autonomy{Review: "ask", Merge: "ask"},
 		Paths: taskplan.Paths{Scratch: filepath.Join(fixture.home, "scratch", "stack", "t1"), Output: filepath.Join(fixture.home, "projects", "stack", "tasks", "t1")},
 		ValidationLoops: &taskplan.ValidationLoops{
-			Review: config.ReviewLoop{Enabled: true, MaxRounds: 3, BlockAt: "P1"},
+			Review: taskplan.ReviewLoop{Enabled: true, MaxRounds: 3, BlockAt: "P1"},
 			CI:     config.CILoop{MaxFixRounds: 3, RerunCancelled: 1},
 		},
 	})

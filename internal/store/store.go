@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -795,8 +796,8 @@ func (db *DB) TransitionNeverStarted(ctx context.Context, taskID int64, note str
 	return db.PersistTask(ctx, taskID)
 }
 
-func (db *DB) TransitionAfterApproval(ctx context.Context, taskID int64, expected, next State, source, note, action string, delegatedDecision ...int64) error {
-	if next != StateTornDown || !IsApprovedDiscardSourceState(expected) || (source != "user" && (source != "lead" || len(delegatedDecision) != 1 || delegatedDecision[0] == 0)) || action != "discard" {
+func (db *DB) TransitionAfterApproval(ctx context.Context, taskID int64, expected, next State, source, note, action string) error {
+	if next != StateTornDown || !IsApprovedDiscardSourceState(expected) || source != "user" || action != "discard" {
 		return ErrInvalidApprovedDiscardTransition
 	}
 	tx, err := db.beginTxWithRetry(ctx)
@@ -804,15 +805,6 @@ func (db *DB) TransitionAfterApproval(ctx context.Context, taskID int64, expecte
 		return err
 	}
 	defer tx.Rollback()
-	if source == "lead" {
-		var authorized bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM decisions WHERE id=? AND task_id=? AND kind='review_cap' AND answer='discard' AND answer_actor='lead' AND answer_reason<>'' AND user_quote='')`, delegatedDecision[0], taskID).Scan(&authorized); err != nil {
-			return err
-		}
-		if !authorized {
-			return ErrInvalidApprovedDiscardTransition
-		}
-	}
 	count, err := db.queries.WithTx(tx.Tx).CountApproval(ctx, dbgen.CountApprovalParams{TaskID: taskID, Action: action})
 	if err != nil {
 		return err
@@ -1061,7 +1053,7 @@ type Sandbox struct {
 }
 
 func (db *DB) CreateTaskWithSequence(ctx context.Context, projectID int64, projectName string, task Task, occupied func(int) (bool, error)) (int64, int, error) {
-	return db.createTaskWithSequence(ctx, projectID, projectName, task, "", 0, occupied, nil, 0)
+	return db.createTaskWithSequence(ctx, projectID, projectName, task, "", 0, occupied, 0)
 }
 
 func (db *DB) CreateTaskWithSequenceAndIntent(ctx context.Context, projectID int64, projectName string, task Task, command string, processID int, occupied func(int) (bool, error)) (int64, int, error) {
@@ -1076,19 +1068,7 @@ func (db *DB) createTaskWithSequenceAndIntentWithinLimit(ctx context.Context, pr
 	if command == "" || processID < 1 {
 		return 0, 0, fmt.Errorf("intent command and process id are required")
 	}
-	return db.createTaskWithSequence(ctx, projectID, projectName, task, command, processID, occupied, nil, maxWorkers)
-}
-
-// CreateReviewRoundTaskWithSequenceAndIntent atomically creates a Review Task
-// and admits all of its repository bindings as one numbered round.
-func (db *DB) CreateReviewRoundTaskWithSequenceAndIntent(ctx context.Context, projectID int64, projectName string, task Task, command string, processID int, admission ReviewRoundAdmission, occupied func(int) (bool, error)) (int64, int, error) {
-	if command == "" || processID < 1 {
-		return 0, 0, fmt.Errorf("intent command and process id are required")
-	}
-	if task.Type != "review" || task.ReviewsTaskID != admission.ChangeTaskID {
-		return 0, 0, fmt.Errorf("review round task does not target its admitted Change Task")
-	}
-	return db.createTaskWithSequence(ctx, projectID, projectName, task, command, processID, occupied, &admission, 0)
+	return db.createTaskWithSequence(ctx, projectID, projectName, task, command, processID, occupied, maxWorkers)
 }
 
 var ErrTaskBranchExists = errors.New("Task branch already used")
@@ -1119,7 +1099,7 @@ func (db *DB) TaskBranchExists(ctx context.Context, projectID int64, branch stri
 	return exists, err
 }
 
-func (db *DB) createTaskWithSequence(ctx context.Context, projectID int64, projectName string, task Task, intentCommand string, processID int, occupied func(int) (bool, error), roundAdmission *ReviewRoundAdmission, maxWorkers int) (int64, int, error) {
+func (db *DB) createTaskWithSequence(ctx context.Context, projectID int64, projectName string, task Task, intentCommand string, processID int, occupied func(int) (bool, error), maxWorkers int) (int64, int, error) {
 	if task.ShortName == "" {
 		return 0, 0, fmt.Errorf("Task short name is required")
 	}
@@ -1139,11 +1119,6 @@ func (db *DB) createTaskWithSequence(ctx context.Context, projectID int64, proje
 	var seq int
 	if _, err := tx.ExecContext(ctx, `UPDATE projects SET last_activity_at=last_activity_at WHERE id=?`, projectID); err != nil {
 		return 0, 0, err
-	}
-	if roundAdmission != nil {
-		if err := validateReviewRoundAdmissionTx(ctx, tx, *roundAdmission); err != nil {
-			return 0, 0, err
-		}
 	}
 	if maxWorkers > 0 && task.State != StateQueued {
 		var excludedTaskID int64
@@ -1228,11 +1203,6 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'posse:' || ? || ':t' ||
 			return 0, 0, err
 		}
 	}
-	if roundAdmission != nil {
-		if err := insertReviewRoundBindingsTx(ctx, tx, id, *roundAdmission); err != nil {
-			return 0, 0, err
-		}
-	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO transitions(task_id,from_state,to_state,source,note,at) VALUES (?, '', ?, 'cli', 'Task created', ?)`, id, string(task.State), now); err != nil {
 		return 0, 0, err
 	}
@@ -1249,11 +1219,6 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'posse:' || ? || ':t' ||
 	}
 	if task.Adoption != nil {
 		if err := db.PersistTask(ctx, task.Adoption.SourceTaskID); err != nil {
-			return 0, 0, err
-		}
-	}
-	if roundAdmission != nil {
-		if err := db.PersistTask(ctx, roundAdmission.ChangeTaskID); err != nil {
 			return 0, 0, err
 		}
 	}
@@ -1318,40 +1283,15 @@ func validateTaskDependenciesTx(ctx context.Context, tx *sql.Tx, projectID int64
 	return nil
 }
 
+// isLandedRethinkSuccessorTx keeps a prerequisite on a later Change Task that
+// a revision admitted before `supersedes` was removed.
 func isLandedRethinkSuccessorTx(ctx context.Context, tx *sql.Tx, projectID int64, queuedSequence, successorSequence int, replacement dispatch.Dependency, previous []dispatch.Dependency) bool {
-	if replacement.Milestone != "landed" {
+	if replacement.Milestone != "landed" || !slices.Contains(previous, replacement) {
 		return false
 	}
 	var state State
-	var landedRef, planJSON string
-	if err := tx.QueryRowContext(ctx, `SELECT state,landed_ref,plan_json FROM tasks WHERE project_id=? AND seq=? AND type='change'`, projectID, successorSequence).Scan(&state, &landedRef, &planJSON); err != nil || !taskDependencyLanded(state, landedRef) {
-		return false
-	}
-	previouslyValidated := false
-	for _, prior := range previous {
-		if prior == replacement {
-			previouslyValidated = true
-			break
-		}
-	}
-	if !previouslyValidated {
-		successorPlan, err := taskplan.Decode(planJSON)
-		if err != nil || len(successorPlan.Inputs) == 0 {
-			return false
-		}
-		brief, err := dispatch.ParseStoredBriefText(string(successorPlan.Inputs[0].Bytes))
-		if err != nil {
-			return false
-		}
-		for _, prior := range previous {
-			priorSequence := mustTaskSequence(prior.TaskID)
-			if priorSequence < queuedSequence && prior.Milestone == replacement.Milestone && brief.Supersedes == prior.TaskID {
-				previouslyValidated = true
-				break
-			}
-		}
-	}
-	if !previouslyValidated {
+	var landedRef string
+	if err := tx.QueryRowContext(ctx, `SELECT state,landed_ref FROM tasks WHERE project_id=? AND seq=? AND type='change'`, projectID, successorSequence).Scan(&state, &landedRef); err != nil || !taskDependencyLanded(state, landedRef) {
 		return false
 	}
 	cyclic, err := taskDependencyPathTx(ctx, tx, projectID, successorSequence, queuedSequence, make(map[int]bool))
@@ -2080,31 +2020,19 @@ func (db *DB) RecordWorkerSignal(ctx context.Context, task Task, verb, note stri
 // RecordWorkerSignalWithVerdict records a Signal and, for a Review Task's done
 // Signal, its verdict in one transaction.
 func (db *DB) RecordWorkerSignalWithVerdict(ctx context.Context, task Task, verb, note string, data any, noticeKind string, verdict *ReviewVerdictInput) (State, error) {
-	return db.recordWorkerSignal(ctx, task, verb, note, data, noticeKind, verdict, nil, nil, nil)
-}
-
-// RecordWorkerSignalWithReportReview records the Signal and Report verdict in one transaction.
-func (db *DB) RecordWorkerSignalWithReportReview(ctx context.Context, task Task, verb, note string, data any, noticeKind string, reportTaskID int64, reportDigest, reportVerdict string) (State, error) {
-	reportReview := reportReviewInput{ReportTaskID: reportTaskID, ReportDigest: reportDigest, Verdict: reportVerdict}
-	return db.recordWorkerSignal(ctx, task, verb, note, data, noticeKind, nil, nil, nil, &reportReview)
-}
-
-// RecordWorkerSignalWithResolutions records the Worker's pattern-level Review
-// fix answers with the done Signal in the same transaction.
-func (db *DB) RecordWorkerSignalWithResolutions(ctx context.Context, task Task, verb, note string, data any, noticeKind string, verdict *ReviewVerdictInput, resolutions *ReviewFixResolutionsInput) (State, error) {
-	return db.recordWorkerSignal(ctx, task, verb, note, data, noticeKind, verdict, nil, resolutions, nil)
+	return db.recordWorkerSignal(ctx, task, verb, note, data, noticeKind, verdict, nil, nil)
 }
 
 // RecordWorkerSignalWithValidation records a Change done Signal only if the
 // automatic validation instructions checked by the caller have not changed.
 func (db *DB) RecordWorkerSignalWithValidation(ctx context.Context, task Task, verb, note string, data any, noticeKind string, validation ValidationContinuitySnapshot) (State, error) {
-	return db.recordWorkerSignal(ctx, task, verb, note, data, noticeKind, nil, &validation, nil, nil)
+	return db.recordWorkerSignal(ctx, task, verb, note, data, noticeKind, nil, &validation, nil)
 }
 
-// RecordWorkerSignalWithValidationAndResolutions atomically checks instruction
-// continuity and records Review fix answers with the Worker's done Signal.
-func (db *DB) RecordWorkerSignalWithValidationAndResolutions(ctx context.Context, task Task, verb, note string, data any, noticeKind string, validation ValidationContinuitySnapshot, resolutions *ReviewFixResolutionsInput) (State, error) {
-	return db.recordWorkerSignal(ctx, task, verb, note, data, noticeKind, nil, &validation, resolutions, nil)
+// RecordWorkerSignalWithReportReview records the Signal and Report verdict in one transaction.
+func (db *DB) RecordWorkerSignalWithReportReview(ctx context.Context, task Task, verb, note string, data any, noticeKind string, reportTaskID int64, reportDigest, reportVerdict string) (State, error) {
+	reportReview := reportReviewInput{ReportTaskID: reportTaskID, ReportDigest: reportDigest, Verdict: reportVerdict}
+	return db.recordWorkerSignal(ctx, task, verb, note, data, noticeKind, nil, nil, &reportReview)
 }
 
 func workerTurnTokenFromData(data any) string {
@@ -2119,7 +2047,7 @@ func workerTurnTokenFromData(data any) string {
 	}
 }
 
-func (db *DB) recordWorkerSignal(ctx context.Context, task Task, verb, note string, data any, noticeKind string, verdict *ReviewVerdictInput, validationHeads *ValidationContinuitySnapshot, resolutions *ReviewFixResolutionsInput, reportReview *reportReviewInput) (State, error) {
+func (db *DB) recordWorkerSignal(ctx context.Context, task Task, verb, note string, data any, noticeKind string, verdict *ReviewVerdictInput, validationHeads *ValidationContinuitySnapshot, reportReview *reportReviewInput) (State, error) {
 	inPlace := false
 	if verb == "done" {
 		plan, err := task.AdmittedPlan()
@@ -2130,9 +2058,6 @@ func (db *DB) recordWorkerSignal(ctx context.Context, task Task, verb, note stri
 	}
 	if verdict != nil && verb != "done" {
 		return "", fmt.Errorf("a review verdict is valid only on a done Signal")
-	}
-	if resolutions != nil && (verb != "done" || task.Type != "change") {
-		return "", fmt.Errorf("review fix resolutions are valid only on a Change done Signal")
 	}
 	if reportReview != nil && (verb != "done" || task.Type != "review") {
 		return "", fmt.Errorf("report-review verdicts are valid only on a Review done Signal")
@@ -2181,7 +2106,7 @@ func (db *DB) recordWorkerSignal(ctx context.Context, task Task, verb, note stri
 		}
 	}
 	if verb == "done" && taskType == "change" && validationHeads != nil {
-		currentHeads, err := validationContinuitySnapshotTx(ctx, tx, task.ID)
+		currentHeads, err := validationContinuitySnapshot(ctx, tx, task.ID)
 		if err != nil {
 			return "", err
 		}
@@ -2276,21 +2201,7 @@ func (db *DB) recordWorkerSignal(ctx context.Context, task Task, verb, note stri
 			return "", ErrQueuedInstructionsPending
 		}
 	}
-	if verb == "done" && taskType == "change" {
-		if err := applyReviewFixResolutionsTx(ctx, tx, task.ID, resolutions); err != nil {
-			return "", err
-		}
-	}
 	signalAt := time.Now().UnixMilli()
-	if verb == "done" && taskType == "change" && validationHeads != nil {
-		var latestInstruction sql.NullInt64
-		if err := tx.QueryRowContext(ctx, `SELECT MAX(m.created_at) FROM messages m JOIN validation_fix_rounds r ON r.message_id=m.id WHERE r.ship_task_id=?`, task.ID).Scan(&latestInstruction); err != nil {
-			return "", err
-		}
-		if latestInstruction.Valid && signalAt <= latestInstruction.Int64 {
-			signalAt = latestInstruction.Int64 + 1
-		}
-	}
 	signal, err := queries.InsertSignal(ctx, dbgen.InsertSignalParams{TaskID: task.ID, Verb: verb, Note: note, DataJson: string(encoded), At: signalAt})
 	if err != nil {
 		return "", err
@@ -2334,31 +2245,6 @@ func (db *DB) recordWorkerSignal(ctx context.Context, task Task, verb, note stri
 		current = next
 		if err := blockModelErrorEpisodeTx(ctx, tx, task.ID, "Task transitioned to "+string(next)+" before automatic continue submission", time.Now().UnixMilli()); err != nil {
 			return "", err
-		}
-	}
-	if verb == "done" && taskType == "change" {
-		var signalData struct {
-			GreenhousePublishedHead string `json:"greenhouse_published_head"`
-			PRURL                   string `json:"pr_url"`
-		}
-		if err := json.Unmarshal(encoded, &signalData); err != nil {
-			return "", err
-		}
-		if signalData.GreenhousePublishedHead != "" {
-			if !validCommitSHA(signalData.GreenhousePublishedHead) || signalData.PRURL == "" {
-				return "", fmt.Errorf("invalid Greenhouse published head")
-			}
-			result, err := tx.ExecContext(ctx, `UPDATE tasks SET gated_sha=?,pr_url=? WHERE id=? AND project_id=? AND type='change' AND landing_mode='pr' AND (pr_url='' OR pr_url=?) AND state='done' AND (gated_sha='' OR gated_sha=?) AND EXISTS (SELECT 1 FROM verified_pr_heads WHERE task_id=tasks.id AND pr_url=? AND head_sha=?)`, signalData.GreenhousePublishedHead, signalData.PRURL, task.ID, task.ProjectID, signalData.PRURL, signalData.GreenhousePublishedHead, signalData.PRURL, signalData.GreenhousePublishedHead)
-			if err != nil {
-				return "", err
-			}
-			changed, err := result.RowsAffected()
-			if err != nil {
-				return "", err
-			}
-			if changed != 1 {
-				return "", ErrStaleValidationHead
-			}
 		}
 	}
 	if verb == "done" && task.Type == "change" && !inPlace {
@@ -2447,18 +2333,15 @@ func (db *DB) recordWorkerSignal(ctx context.Context, task Task, verb, note stri
 			prURL = values["pr_url"]
 		case map[string]any:
 			prURL, _ = values["pr_url"].(string)
+			if head, _ := values["gated_head"].(string); head != "" {
+				if _, err := tx.ExecContext(ctx, `UPDATE tasks SET gated_sha=? WHERE id=? AND state='done'`, head, task.ID); err != nil {
+					return "", err
+				}
+			}
 		}
 		if prURL != "" {
 			if _, err := tx.ExecContext(ctx, `UPDATE tasks SET pr_url=? WHERE id=?`, prURL, task.ID); err != nil {
 				return "", err
-			}
-		}
-		if values, ok := data.(map[string]any); ok {
-			runID, _ := values["greenhouse_run_id"].(string)
-			if head, hasHead := values["greenhouse_pending_head"].(string); runID != "" && hasHead && head != "" {
-				if _, err := tx.ExecContext(ctx, `UPDATE tasks SET gated_sha=? WHERE id=? AND state='done'`, head, task.ID); err != nil {
-					return "", err
-				}
 			}
 		}
 	}
@@ -2471,16 +2354,6 @@ func (db *DB) recordWorkerSignal(ctx context.Context, task Task, verb, note stri
 	if reportReview != nil {
 		if err := db.PersistTask(ctx, reportReview.ReportTaskID); err != nil {
 			log.Printf("posse: Report review committed for Task %d, but recovery snapshot refresh failed: %v", reportReview.ReportTaskID, err)
-		}
-	}
-	if verdict != nil && verdict.Findings != nil && task.ReviewsTaskID > 0 {
-		if err := db.PersistTask(ctx, task.ReviewsTaskID); err != nil {
-			log.Printf("posse: Review findings committed for Change Task %d, but recovery snapshot refresh failed: %v", task.ReviewsTaskID, err)
-		}
-	}
-	if resolutions != nil {
-		if err := db.PersistTask(ctx, task.ID); err != nil {
-			log.Printf("posse: Review fix resolutions committed for Task %d, but recovery snapshot refresh failed: %v", task.ID, err)
 		}
 	}
 	return current, nil
@@ -2569,24 +2442,6 @@ WHERE t.task_id=? AND t.token='message:' || m.id AND m.status='delivered' AND m.
 		return 0, 0, nil
 	}
 	return messageID, submittedAt, err
-}
-
-func (db *DB) DeliveredTaskMessagesThrough(ctx context.Context, taskID, deliveredAt int64) ([]Message, error) {
-	rows, err := db.QueryContext(ctx, `SELECT id, task_id, body, created_at, COALESCE(delivered_at, 0), status, wait_for_idle
-FROM messages WHERE task_id=? AND status='delivered' AND delivered_at<=? ORDER BY delivered_at, id`, taskID, deliveredAt)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var messages []Message
-	for rows.Next() {
-		var message Message
-		if err := rows.Scan(&message.ID, &message.TaskID, &message.Body, &message.CreatedAt, &message.DeliveredAt, &message.Status, &message.WaitForIdle); err != nil {
-			return nil, err
-		}
-		messages = append(messages, message)
-	}
-	return messages, rows.Err()
 }
 
 func (db *DB) UnfinishedTaskMessages(ctx context.Context, taskID int64) ([]Message, error) {

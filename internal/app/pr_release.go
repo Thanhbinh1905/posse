@@ -280,16 +280,6 @@ func (s *Service) verifyDeliveryPreserved(ctx context.Context, db *store.DB, tar
 	} else if ownedSandbox || !errors.Is(err, os.ErrNotExist) {
 		return store.PRObservation{}, prReleaseRefused("cannot inspect the Task Sandbox: "+err.Error(), true)
 	}
-	plan, err := target.task.AdmittedPlan()
-	if err != nil {
-		return store.PRObservation{}, admittedPlanFailure(err)
-	}
-	if plan != nil && plan.Review == "full-pipeline" && !taskUsesGreenhouseReviewProvider(target.task, target.cfg, "") {
-		candidate, err := db.LatestValidationCandidate(ctx, target.task.ID, "")
-		if err != nil || candidate.State != store.ValidationCandidatePromoted || candidate.PromotedSHA != branchHead {
-			return store.PRObservation{}, prReleaseRefused("the current full-pipeline candidate is not confirmed as promoted", true)
-		}
-	}
 	return observation, nil
 }
 

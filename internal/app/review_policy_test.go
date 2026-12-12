@@ -2,13 +2,10 @@ package app
 
 import (
 	"context"
-	"errors"
 	"path/filepath"
 	"testing"
 
-	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/config"
-	"github.com/thanhbinh1905/posse/internal/store"
 	"github.com/thanhbinh1905/posse/internal/taskplan"
 )
 
@@ -44,78 +41,4 @@ func freezeReviewPolicy(t *testing.T, f *reviewVerdictFixture, policy string, ve
 		t.Fatal(err)
 	}
 	f.task.PlanJSON = data
-}
-
-func TestGreenhouseAcceptHeadEvidenceRequiresReviewCapDecision(t *testing.T) {
-	ctx := context.Background()
-	f := newPRMergeFixture(t, "pr", store.StateWorking)
-	defer f.db.Close()
-	if err := f.db.RecordReviewHeadDisposition(ctx, f.task.ID, []string{f.headSHA}, "No blocking finding remains"); err != nil {
-		t.Fatal(err)
-	}
-	accepted, err := greenhouseAcceptHeadDisposition(ctx, f.db, f.task, f.project.Name, f.headSHA)
-	if err != nil || accepted {
-		t.Fatalf("system disposition qualifies as accept-head: accepted=%v err=%v", accepted, err)
-	}
-
-	f = newPRMergeFixture(t, "pr", store.StateWorking)
-	defer f.db.Close()
-	decision, err := f.db.RaiseDecision(ctx, store.DecisionRequest{ProjectID: f.project.ID, TaskID: f.task.ID, Kind: "review_cap", Origin: reviewCapOrigin(f.task, f.headSHA), Question: "Accept this exact head?", Options: []string{"accept-head"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	decision, err = f.db.AnswerDecision(ctx, f.project.ID, decision.ID, "accept-head", "I accept this exact head.")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := f.db.RecordReviewDisposition(ctx, f.task.ID, decision.ID, []string{f.headSHA}, decision.UserQuote, "P1", "user", ""); err != nil {
-		t.Fatal(err)
-	}
-	accepted, err = greenhouseAcceptHeadDisposition(ctx, f.db, f.task, f.project.Name, f.headSHA)
-	if err != nil || !accepted {
-		t.Fatalf("applied accept-head Decision not recognized: accepted=%v err=%v", accepted, err)
-	}
-}
-
-func TestSelectedReviewPolicyFrozenAndLegacyEvidenceVisible(t *testing.T) {
-	for _, tc := range []struct {
-		policy           string
-		version          int
-		blocked          bool
-		blockedAfterPass bool
-	}{
-		{"none", taskplan.Version, false, false}, {"quick", taskplan.Version, true, false}, {"local", 3, true, false},
-		{"full-pipeline", taskplan.Version, true, true}, {"no-mistakes", 5, true, true},
-		{"always", 1, true, false}, {"on_risk", 1, false, false}, {"never", 1, false, false},
-	} {
-		t.Run(tc.policy, func(t *testing.T) {
-			f := newReviewVerdictFixture(t)
-			freezeReviewPolicy(t, f, tc.policy, tc.version)
-			cfg := config.Config{}
-			err := requireSelectedReview(context.Background(), f.db, f.project, cfg, f.task)
-			if (err != nil) != tc.blocked {
-				t.Fatalf("policy %s: %v", tc.policy, err)
-			}
-			var refusal *axi.Error
-			if tc.policy == "no-mistakes" && (!errors.As(err, &refusal) || refusal.Code != "no_mistakes_removed") {
-				t.Fatal(err)
-			}
-			if (reviewEvidenceStatus(f.task) == "legacy-evidence") != (tc.version == 1) {
-				t.Fatal("wrong evidence status")
-			}
-			if code, out := f.signal(t, f.review.PaneID, "done", "Checked", "--report", "report.md", "--verdict", "pass"); code != 0 {
-				t.Fatalf("verdict: %d %s", code, out)
-			}
-			err = requireSelectedReview(context.Background(), f.db, f.project, cfg, f.task)
-			if (err != nil) != tc.blockedAfterPass {
-				t.Fatalf("policy with review pass: %v", err)
-			}
-			if tc.policy == "full-pipeline" {
-				var refusal *axi.Error
-				if !errors.As(err, &refusal) || refusal.Code != "candidate_missing" {
-					t.Fatalf("full-pipeline did not require a private candidate: %v", err)
-				}
-			}
-		})
-	}
 }

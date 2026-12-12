@@ -145,60 +145,19 @@ func (s *Service) queuePRTargetSyncInstruction(ctx context.Context, db *store.DB
 		return targetSync{}, nil
 	}
 	if freshness.Root != "" {
-		queuedHead := headSHA
-		checkedHead := headSHA
-		if taskUsesGreenhouseReviewProvider(task, config.Config{}, member) {
-			released, err := taskExecutorReleased(ctx, db, task.ID)
-			if err != nil {
-				return targetSync{}, err
-			}
-			if !released {
-				worktreePath := task.WorktreePath
-				if member != "" {
-					repos, err := db.TaskRepos(ctx, task.ID)
-					if err != nil {
-						return targetSync{}, err
-					}
-					worktreePath = ""
-					for _, repo := range repos {
-						if repo.Repo == member {
-							worktreePath = repo.WorktreePath
-							break
-						}
-					}
-					if worktreePath == "" {
-						return targetSync{}, fmt.Errorf("workspace Task %d has no repository %q", task.Seq, member)
-					}
-				}
-				if worktreePath != "" {
-					currentHead, err := gitOutput(ctx, worktreePath, "rev-parse", "HEAD")
-					if err != nil {
-						return targetSync{}, err
-					}
-					checkedHead = currentHead
-				}
-			}
-		}
-		headSHA = checkedHead
 		checked, err := freshness.of(ctx, freshness.Root, headSHA)
 		if err != nil {
 			return targetSync{}, err
 		}
 		if checked.Fresh {
-			for _, head := range []string{headSHA, queuedHead} {
-				if _, err := db.WithdrawQueuedFreshnessInstructionsForHead(ctx, task.ID, head); err != nil {
-					return targetSync{}, err
-				}
+			if _, err := db.WithdrawQueuedFreshnessInstructionsForHead(ctx, task.ID, headSHA); err != nil {
+				return targetSync{}, err
 			}
 			if err := db.DequeueMergeQueue(ctx, task.ID, member, "target_already_current", time.Now().UnixMilli()); err != nil {
 				return targetSync{}, err
 			}
 			return targetSync{}, nil
 		}
-	}
-	pending, err := hasCurrentTargetWork(ctx, db, task, member, freshness.Tip)
-	if err != nil || pending {
-		return targetSync{}, err
 	}
 	place, err := db.PlaceInMergeQueue(ctx, task.ID, member, freshness.Branch, time.Now().UnixMilli())
 	if err != nil {
@@ -217,9 +176,6 @@ func (s *Service) queuePRTargetSyncInstruction(ctx context.Context, db *store.DB
 		}
 		return targetSync{}, nil
 	}
-	if err := s.relaunchReleasedFullPipelineWorker(ctx, db, task, member); err != nil {
-		return targetSync{}, err
-	}
 	return targetSync{Queued: true, Place: place}, nil
 }
 
@@ -231,42 +187,7 @@ func (s *Service) queueConflictTargetSyncInstruction(ctx context.Context, db *st
 	if task.State != store.StateDone && task.State != store.StateMerging {
 		return nil
 	}
-	queued, err := queueTargetMergeInstruction(ctx, db, task, member, freshness, headSHA)
-	if err != nil || !queued {
-		return err
-	}
-	return s.relaunchReleasedFullPipelineWorker(ctx, db, task, member)
-}
-
-func (s *Service) relaunchReleasedFullPipelineWorker(ctx context.Context, db *store.DB, task store.Task, member string) error {
-	if !fullPipelineSelected(task, member) || s.Herdr == nil {
-		return nil
-	}
-	released, err := taskExecutorReleased(ctx, db, task.ID)
-	if err != nil || !released {
-		return err
-	}
-	snapshot, err := s.snapshot(ctx)
-	if err != nil {
-		return err
-	}
-	pane, found := findTaskPane(snapshot.Panes, task)
-	if found && pane.Agent != "" {
-		return nil
-	}
-	project, err := db.ProjectByID(ctx, task.ProjectID)
-	if err != nil {
-		return err
-	}
-	home, err := s.homePath()
-	if err != nil {
-		return err
-	}
-	cfg, err := config.Load(home, project.Name)
-	if err != nil {
-		return err
-	}
-	_, err = s.relaunchTask(ctx, db, home, project, cfg, task, "")
+	_, err := queueTargetMergeInstruction(ctx, db, task, member, freshness, headSHA)
 	return err
 }
 
@@ -276,28 +197,6 @@ func taskExecutorReleased(ctx context.Context, db *store.DB, taskID int64) (bool
 		return false, err
 	}
 	return operation.Outcome == "succeeded" && operation.Subject == "release", nil
-}
-
-func hasCurrentTargetWork(ctx context.Context, db *store.DB, task store.Task, member, targetSHA string) (bool, error) {
-	candidates, err := db.LiveValidationCandidates(ctx, task.ID)
-	if err != nil {
-		return false, err
-	}
-	for _, candidate := range candidates {
-		if candidate.Repo == member && candidate.TargetSHA == targetSHA {
-			return true, nil
-		}
-	}
-	decisions, err := db.PendingDecisions(ctx, task.ProjectID)
-	if err != nil {
-		return false, err
-	}
-	for _, decision := range decisions {
-		if decision.TaskID == task.ID && decision.Kind == "review_cap" {
-			return true, nil
-		}
-	}
-	return false, nil
 }
 
 func queueTargetMergeInstruction(ctx context.Context, db *store.DB, task store.Task, member string, freshness prTargetFreshness, headSHA string) (bool, error) {
@@ -315,45 +214,20 @@ func queueTargetMergeInstruction(ctx context.Context, db *store.DB, task store.T
 	if member != "" {
 		memberLabel = "Workspace member " + member + ": "
 	}
-	var instruction string
-	if greenhouseFullPipelineTaskWithConfig(task, config.Config{}, member) {
-		target := "origin/" + freshness.Branch
-		if freshness.Local {
-			target = freshness.Branch
-		}
-		instruction = fmt.Sprintf(
-			"%sGreenhouse-reviewed head %s is missing current target commit %s from %s. Run `posse signal working \"Refreshing the target\"`, merge %s into the Task branch and resolve conflicts, then request review for the new head with `posse signal done \"<summary>\" --head <sha>` without --pr. After Greenhouse passes, publish the exact head with `posse publish \"<summary>\"` and report done with the PR URL.",
-			memberLabel, headSHA, freshness.Tip, target, target,
-		)
-	} else if fullPipelineSelected(task, member) {
-		target := "origin/" + freshness.Branch
-		mergeTarget := "origin/" + freshness.Branch
-		if freshness.Local {
-			target = "local target " + freshness.Branch
-			mergeTarget = freshness.Branch
-		}
-		publish := "posse publish"
-		if member != "" {
-			publish += " --repo " + member
-		}
-		instruction = fmt.Sprintf(
-			"%sCandidate head %s is missing current target commit %s from %s, so its full-pipeline validation is stale. From the Task Sandbox, run `%s --refresh \"<summary>\"` to submit a fresh private candidate; Posse merges the current target into it. If the submission reports `candidate_target_conflict`, merge %s into the Task branch, resolve the conflicts and publish again. If the output names `review_carried_from`, the passed Review carries: in the candidate checkout run `posse validate test`, `posse validate docs` and `posse validate lint`, then `%s \"<summary>\"` there to promote. Otherwise signal done from the candidate checkout to request a Review Round.",
-			memberLabel, headSHA, freshness.Tip, target, publish, mergeTarget, publish,
-		)
+	target := "origin/" + freshness.Branch
+	if freshness.Local {
+		target = freshness.Branch
+	}
+	instruction := fmt.Sprintf(
+		"%sPR head %s is missing current target commit %s from %s. Merge %s into the Task branch (never rebase a pushed branch), resolve any conflicts, republish the updated head through this Task's delivery mode, and signal done again.",
+		memberLabel, headSHA, freshness.Tip, target, target,
+	)
+	if member != "" {
+		instruction += " For publication, use `posse publish --repo " + member + " \"<summary>\"` and report done without `--pr`."
+	} else if task.MergeMode == "greenhouse" {
+		instruction += " For publication, run the Greenhouse pipeline again and report done with its PR URL."
 	} else {
-		target := "origin/" + freshness.Branch
-		if freshness.Local {
-			target = freshness.Branch
-		}
-		instruction = fmt.Sprintf(
-			"%sPR head %s is missing current target commit %s from %s. Merge %s into the Task branch (never rebase a pushed branch), resolve any conflicts, republish the updated head through this Task's delivery mode, and signal done again.",
-			memberLabel, headSHA, freshness.Tip, target, target,
-		)
-		if member != "" {
-			instruction += " For publication, use `posse publish --repo " + member + " \"<summary>\"` and report done without `--pr`."
-		} else {
-			instruction += " For publication, use `posse publish \"<summary>\"` and report done with the PR URL."
-		}
+		instruction += " For publication, use `posse publish \"<summary>\"` and report done with the PR URL."
 	}
 	after := task.CreatedAt
 	signals, err := db.TaskSignals(ctx, task.ID, 1)
@@ -391,7 +265,7 @@ func mergeRefusalIndicatesTargetMovement(err error) bool {
 }
 
 func (s *Service) refreshAfterPRMergeRefusal(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, task store.Task, member string, mergeErr error) error {
-	if !cfg.Defaults.RequireCurrentTarget && !taskUsesGreenhouseReviewProvider(task, cfg, member) {
+	if !cfg.Defaults.RequireCurrentTarget {
 		return nil
 	}
 	if !mergeRefusalIndicatesTargetMovement(mergeErr) {
@@ -440,7 +314,7 @@ func (s *Service) refreshAfterPRMergeRefusal(ctx context.Context, db *store.DB, 
 }
 
 func (s *Service) requirePRTargetFresh(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, task store.Task, member, mergeMode, headSHA string) error {
-	if !deliveredByPullRequest(mergeMode) || (!cfg.Defaults.RequireCurrentTarget && !taskUsesGreenhouseReviewProvider(task, cfg, member)) {
+	if !deliveredByPullRequest(mergeMode) || !cfg.Defaults.RequireCurrentTarget {
 		return nil
 	}
 	targetBranch := taskTargetBranch(project, task)

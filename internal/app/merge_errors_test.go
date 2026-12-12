@@ -13,56 +13,6 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
-func TestGreenhouseMergeExecuteRefusesBehindGatedHeadWhenTargetRuleIsOff(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
-	ctx := context.Background()
-	freezeCILoopWithReview(t, fixture, 0, 0, "quick")
-	plan, err := fixture.task.AdmittedPlan()
-	if err != nil {
-		t.Fatal(err)
-	}
-	plan.ReviewProvider = store.GreenhouseReviewProvider
-	encoded, err := plan.Encode()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fixture.db.ExecContext(ctx, `UPDATE tasks SET plan_json=? WHERE id=?`, encoded, fixture.task.ID); err != nil {
-		t.Fatal(err)
-	}
-	prURL := "https://github.com/acme/shop/pull/17"
-	if err := fixture.db.UpdateTaskMerge(ctx, fixture.task.ID, prURL, ""); err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.db.SetTaskGatedSHA(ctx, fixture.task.ID, fixture.headSHA); err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.db.Transition(ctx, fixture.task.ID, store.StateDone, store.StateMerging, "cli", "Greenhouse gate passed"); err != nil {
-		t.Fatal(err)
-	}
-	fixture.setGHHead(t, fixture.headSHA)
-	fixture.setGraphQLState(t, "OPEN", "SUCCESS", "APPROVED", "MERGEABLE", "", fixture.headSHA)
-	observation := store.PRObservation{ProjectID: fixture.project.ID, TaskID: fixture.task.ID, PRURL: prURL, HeadSHA: fixture.headSHA, State: "OPEN", Checks: marshalJSON(checkSnapshot{State: "SUCCESS"}), Review: "APPROVED", Mergeable: "MERGEABLE"}
-	if _, err := fixture.db.RecordPRObservation(ctx, observation, store.PRObservationEffect{}, fixture.task); err != nil {
-		t.Fatal(err)
-	}
-	verdict := store.Verdict{TaskID: fixture.task.ID, Repository: fixture.project.Name, Provider: store.GreenhouseReviewProvider, Protocol: "2", Grant: "shop/t1/shop/r1", Head: fixture.headSHA, Target: fixture.headSHA, ReviewBase: fixture.headSHA, Outcome: "clean", Mode: "gate"}
-	if recorded, err := fixture.db.RecordGreenhouseVerdict(ctx, verdict, func(context.Context) (string, error) { return fixture.headSHA, nil }); err != nil || !recorded {
-		t.Fatalf("record exact-head clean Verdict: recorded=%v err=%v", recorded, err)
-	}
-	targetTip := fixture.advanceTarget(t, false, true)
-	code, output, stderr := fixture.run("merge", "t1", "--execute", "--user-approved", "Greenhouse gate passed")
-	if code == 0 || !strings.Contains(output, "pr_branch_behind") || !strings.Contains(output, targetTip) {
-		t.Fatalf("Greenhouse merge executed a head behind the target: exit=%d output=%s error=%s", code, output, stderr)
-	}
-	log, err := os.ReadFile(fixture.ghLog)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(log), "pr merge") {
-		t.Fatalf("Greenhouse merge reached the forge despite a stale target: %s", log)
-	}
-}
-
 func TestPRMergeBehindTargetReportsQueuedTargetSyncInstruction(t *testing.T) {
 	fixture := newPRMergeFixture(t, "pr", store.StateDone)
 	fixture.requireCurrentTarget(t)
@@ -86,46 +36,6 @@ func TestPRMergeBehindTargetReportsQueuedTargetSyncInstruction(t *testing.T) {
 	var instructions int
 	if err := fixture.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM messages WHERE task_id=? AND body LIKE '%missing current target commit%'`, fixture.task.ID).Scan(&instructions); err != nil || instructions != 1 {
 		t.Fatalf("merge-target instructions = %d, %v; want one", instructions, err)
-	}
-}
-
-func TestGreenhouseMergeGateRequiresRefreshWithoutCurrentTargetSetting(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
-	ctx := context.Background()
-	freezeCILoopWithReview(t, fixture, 0, 0, "full-pipeline")
-	plan, err := fixture.task.AdmittedPlan()
-	if err != nil {
-		t.Fatal(err)
-	}
-	plan.ReviewProvider = store.GreenhouseReviewProvider
-	encoded, err := plan.Encode()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fixture.db.ExecContext(ctx, `UPDATE tasks SET plan_json=? WHERE id=?`, encoded, fixture.task.ID); err != nil {
-		t.Fatal(err)
-	}
-	fixture.task, err = fixture.db.TaskByID(ctx, fixture.project.ID, fixture.task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.db.UpdateTaskMerge(ctx, fixture.task.ID, "https://github.com/acme/shop/pull/17", ""); err != nil {
-		t.Fatal(err)
-	}
-	targetTip := fixture.advanceTarget(t, false, true)
-	err = fixture.service.requirePRTargetFresh(ctx, fixture.db, fixture.project, config.Config{}, fixture.task, "", fixture.task.MergeMode, fixture.headSHA)
-	var failure *axi.Error
-	if !errors.As(err, &failure) || failure.Code != "pr_branch_behind" || !strings.Contains(failure.Message, targetTip) {
-		t.Fatalf("Greenhouse merge gate error = %v, want behind-target refusal for %s", err, targetTip)
-	}
-	var body string
-	if err := fixture.db.QueryRowContext(ctx, `SELECT body FROM messages WHERE task_id=? AND status='queued'`, fixture.task.ID).Scan(&body); err != nil {
-		t.Fatalf("Greenhouse refresh instruction: %v", err)
-	}
-	for _, expected := range []string{"posse signal working", "posse signal done", "--head <sha>", "without --pr"} {
-		if !strings.Contains(body, expected) {
-			t.Errorf("Greenhouse refresh instruction lacks %q: %s", expected, body)
-		}
 	}
 }
 

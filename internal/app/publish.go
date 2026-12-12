@@ -159,12 +159,8 @@ func (s *Service) publish(out *axi.Context, args []string) (returnErr error) {
 		}
 		repoFilter = parsed.Flags["repo"]
 	}
-	greenhouseFullPipeline := greenhouseFullPipelineTaskWithConfig(task, cfg, repoFilter)
-	fullPipeline := fullPipelineSelected(task, repoFilter)
-	if !fullPipeline {
-		if err := s.processPendingStackedTargetChanges(out.Context, db, project, cfg, repoFilter); err != nil {
-			return err
-		}
+	if err := s.processPendingStackedTargetChanges(out.Context, db, project, cfg, repoFilter); err != nil {
+		return err
 	}
 	task, err = db.TaskByID(out.Context, project.ID, task.ID)
 	if err != nil {
@@ -182,18 +178,12 @@ func (s *Service) publish(out *axi.Context, args []string) (returnErr error) {
 			return axi.Failure("stack_retarget_incomplete", "stacked PR/MR target change is "+change.Status+": "+change.Error, change.Status == "pending", "Resolve the stacked PR/MR target change before publishing again")
 		}
 	}
-	if task.Type != "change" || (task.State != store.StateWorking && task.State != store.StateStalled && !(task.State == store.StateDone && fullPipeline)) || task.WorktreePath == "" || task.Branch == "" {
+	if task.Type != "change" || (task.State != store.StateWorking && task.State != store.StateStalled) || task.WorktreePath == "" || task.Branch == "" {
 		return axi.Failure("publish_refused", "only an eligible PR-mode Change Task with its own Task branch can publish", false)
 	}
 	cwd, err := currentDir()
 	if err != nil {
 		return axi.Failure("publish_refused", "could not resolve the current directory", false)
-	}
-	if fullPipeline && !greenhouseFullPipeline {
-		if rewrite {
-			return axi.Failure("publish_refused", "--rewrite does not support full-pipeline Tasks", false)
-		}
-		return s.publishFullPipeline(out, db, home, project, task, repoFilter, cwd, cfg, parsed)
 	}
 	if len(parsed.Positionals) != 1 || strings.TrimSpace(parsed.Positionals[0]) == "" {
 		return axi.Usage("publish requires a Worker summary or --summary-file <path|->")
@@ -253,10 +243,6 @@ func (s *Service) publish(out *axi.Context, args []string) (returnErr error) {
 			return err
 		}
 		if !freshness.Fresh {
-			if greenhouseFullPipeline && repoFilter == "" {
-				return axi.Failure("pr_branch_behind", fmt.Sprintf("Task head %s does not contain current target commit %s from origin/%s", sha, freshness.Tip, freshness.Branch), false,
-					"Run `posse signal working \"Refreshing the target\"`, merge origin/"+freshness.Branch+" into the Task branch and resolve conflicts, then request review for the new head with `posse signal done \"<summary>\" --head <sha>`; do not pass --pr before Greenhouse passes")
-			}
 			return prBranchBehindFailure(task.Seq, sha, freshness, targetSync{})
 		}
 	}
@@ -281,15 +267,6 @@ func (s *Service) publish(out *axi.Context, args []string) (returnErr error) {
 	if err != nil {
 		return axi.Failure("pr_remote_head_failed", "could not inspect the Task branch on origin before publishing", true, err.Error())
 	}
-	expectedURL := plan.ScopePRURL()
-	if expectedURL != "" {
-		if task.PRURL != expectedURL {
-			return axi.Failure("scope_pr_mismatch", "the amended Task must update its original PR or MR", false)
-		}
-		if err := validateWorkerPullRequestWithRemote(out.Context, project, task, forge, expectedURL, previousRemoteHead, false); err != nil {
-			return err
-		}
-	}
 	var pushOptions []string
 	if publishRewritesHistory(out.Context, task.WorktreePath, previousRemoteHead, sha) != rewrite {
 		if rewrite {
@@ -308,11 +285,6 @@ func (s *Service) publish(out *axi.Context, args []string) (returnErr error) {
 			return axi.Failure("publish_rewrite_refused", "the Task branch on origin is not the head Posse last published for this Task", false, "Ask the Lead to resolve the unknown commits on origin before rewriting")
 		}
 		pushOptions = append(pushOptions, "--force-with-lease="+ref+":"+previousRemoteHead)
-	}
-	if greenhouseFullPipelineTaskWithConfig(task, cfg, repoFilter) {
-		if err := requireGreenhouseGatePass(out.Context, db, project, cfg, task, sha, repoFilter); err != nil {
-			return axi.Failure("publish_refused", "full-pipeline requires a passing Greenhouse Verdict for this head before push", false, err.Error(), "Run `posse signal working \"Requesting Greenhouse review\"`, then `posse signal done \"<summary>\" --head "+sha+"` without --pr")
-		}
 	}
 	if err := db.RecordPublishPrePushHead(out.Context, task.ID, parsed.Flags["repo"], previousRemoteHead); err != nil {
 		return err
@@ -333,17 +305,6 @@ func (s *Service) publish(out *axi.Context, args []string) (returnErr error) {
 		proof:         strings.Join(parsed.Repeated["proof"], "\n\n"),
 		risk:          strings.Join(parsed.Repeated["risk"], "\n\n"),
 		refreshLegacy: parsed.Bool("refresh"),
-		expectedURL:   expectedURL,
-	}
-	if greenhouseFullPipeline {
-		description.retainEvidence = []string{}
-		for _, field := range []struct{ flag, heading string }{
-			{"verify", "Verification"}, {"proof", "Proof"}, {"risk", "Risk And Rollback"},
-		} {
-			if len(parsed.Repeated[field.flag]) == 0 {
-				description.retainEvidence = append(description.retainEvidence, field.heading)
-			}
-		}
 	}
 	prURL, _, err := s.findOrCreatePullRequest(out.Context, db, project, task, intent, forge, repoFilter, description, previousRemoteHead)
 	if err != nil {
@@ -384,138 +345,20 @@ func publishRewritesHistory(ctx context.Context, worktree, remoteHead, head stri
 	return remoteHead != "" && !gitAncestor(ctx, worktree, remoteHead, head)
 }
 
-// publishFullPipeline is the full-pipeline entry point of publish for one
-// lane. From the author Sandbox it submits a private candidate; from that
-// candidate's checkout it promotes the fully validated head. PR and local
-// delivery, single-repository and per-Member, share this path.
-func (s *Service) publishFullPipeline(out *axi.Context, db *store.DB, home string, project store.Project, task store.Task, repo, cwd string, cfg config.Config, parsed parsedArgs) error {
-	ctx := out.Context
-	lane, err := resolveCandidateLane(ctx, db, project, task, repo)
-	if err != nil {
-		return err
-	}
-	if lane.task.MergeMode != "pr" && !lane.localDelivery() {
-		return axi.Failure("publish_refused", lane.memberLabel("full-pipeline publication supports PR and local delivery only"), false)
-	}
-	candidate, candidateErr := db.LatestValidationCandidate(ctx, task.ID, repo)
-	candidateCWD := candidateErr == nil && pathInside(cwd, candidate.WorktreePath)
-	summary := ""
-	if len(parsed.Positionals) == 1 {
-		summary = parsed.Positionals[0]
-	}
-	if strings.TrimSpace(summary) == "" && parsed.Bool("refresh") && candidateErr == nil {
-		summary = candidate.Summary
-	}
-	if strings.TrimSpace(summary) == "" {
-		if candidateErr == nil && candidate.State == store.ValidationCandidatePromoting {
-			if !candidateCWD {
-				return axi.Failure("candidate_promotion_in_progress", fmt.Sprintf("candidate %s for t%d is being promoted", shortSHA(candidate.CandidateSHA), task.Seq), true, "Resume its promotion by running `posse publish` from the private candidate checkout")
-			}
-		} else if !(parsed.Bool("refresh") && candidateErr == nil) {
-			return axi.Usage("publish requires a Worker summary")
-		}
-	}
-	if candidateCWD {
-		root, err := gitTop(ctx, "")
-		if err != nil || !samePath(root, candidate.WorktreePath) {
-			return axi.Failure("publish_refused", "publish must run at the root of the private candidate checkout", false)
-		}
-	} else if project.IsWorkspace() {
-		if !pathInside(cwd, task.WorktreePath) {
-			return axi.Failure("publish_refused", "publish must run inside this Worker's Task Sandbox or the Member's private candidate checkout", false)
-		}
-	} else if root, err := gitTop(ctx, ""); err != nil || !samePath(root, task.WorktreePath) {
-		return axi.Failure("publish_refused", "publish must run at the Task Sandbox or its private candidate checkout", false)
-	}
-	if candidateCWD && candidate.State == store.ValidationCandidatePromoted {
-		if err := s.ensureCandidateCheckout(ctx, db, home, lane.task, candidate); err != nil {
-			return err
-		}
-		candidateHead, found, err := readGitRef(ctx, lane.task.WorktreePath, candidate.RefName)
-		if err != nil {
-			return err
-		}
-		if found && gitAncestor(ctx, lane.task.WorktreePath, candidate.PromotedSHA, candidateHead) {
-			candidate.CandidateSHA = candidateHead
-		}
-	}
-	if err := s.refuseMovedCandidateAuthor(ctx, db, project, task, true, true); err != nil {
-		return err
-	}
-	if err := validateChangeSignal(ctx, lane.task); err != nil {
-		return axi.Failure("publish_refused", lane.memberLabel(err.Error()), false)
-	}
-	head, branch, err := authorBranchHead(ctx, lane.task)
-	if err != nil || branch != "refs/heads/"+task.Branch {
-		return axi.Failure("publish_refused", lane.memberLabel("Sandbox must be checked out on its Task branch"), false)
-	}
-	if branchHead, err := gitOutput(ctx, lane.task.WorktreePath, "rev-parse", "refs/heads/"+task.Branch); err != nil {
-		return err
-	} else if branchHead != head {
-		return axi.Failure("publish_refused", "Task branch moved while publish was inspecting the Sandbox", true, "Retry `posse publish` after the branch settles")
-	}
-	resubmittingMovedCandidate := candidateCWD && candidate.State == store.ValidationCandidatePromoted && candidate.CandidateSHA != candidate.PromotedSHA
-	if resubmittingMovedCandidate {
-		if !gitAncestor(ctx, lane.task.WorktreePath, candidate.PromotedSHA, candidate.CandidateSHA) {
-			return axi.Failure("candidate_ref_moved", "private candidate checkout no longer descends from its promoted head", false, candidate.RefName)
-		}
-		if head != candidate.PromotedSHA {
-			return candidateAuthorMovedFailure(task, candidate, head, branch)
-		}
-		status, err := gitStatusOutput(ctx, lane.task.WorktreePath, "--porcelain", "--untracked-files=all")
-		if err != nil {
-			return err
-		}
-		if status != "" {
-			return axi.Failure("candidate_author_dirty", "the Worker's Sandbox is not clean; resubmission will not overwrite it", false, "Commit or preserve Sandbox changes, then retry publish")
-		}
-		if _, err := gitOutput(ctx, lane.task.WorktreePath, "merge", "--ff-only", "--no-edit", candidate.CandidateSHA); err != nil {
-			return axi.Failure("candidate_not_fast_forward", "Task branch could not fast-forward to the moved private candidate", false, err.Error())
-		}
-		head = candidate.CandidateSHA
-	}
-	if err := refuseAgentAttribution(ctx, lane.task.WorktreePath, head, lane.task); err != nil {
-		return err
-	}
-	if parsed.Bool("refresh") && candidateErr == nil && candidate.State == store.ValidationCandidatePromoted && head == candidate.PromotedSHA && !lane.localDelivery() {
-		targetHead, err := lane.targetHead(ctx)
-		if err != nil {
-			return axi.Failure("candidate_target_head_failed", "could not inspect the frozen target before refreshing the PR/MR", true, err.Error())
-		}
-		if targetHead == candidate.TargetSHA {
-			return s.refreshPromotedPullRequest(out, db, lane, cfg, candidate, summary, strings.Join(parsed.Repeated["verify"], "\n"), strings.Join(parsed.Repeated["proof"], "\n\n"), strings.Join(parsed.Repeated["risk"], "\n\n"))
-		}
-	}
-	if candidateCWD && !resubmittingMovedCandidate {
-		if err := s.ensureCandidateCheckout(ctx, db, home, lane.task, candidate); err != nil {
-			return err
-		}
-		if parsed.Bool("refresh") && candidate.State == store.ValidationCandidateActive && (len(parsed.Positionals) > 0 || len(parsed.Repeated["verify"]) > 0 || len(parsed.Repeated["proof"]) > 0 || len(parsed.Repeated["risk"]) > 0) {
-			if err := db.UpdateValidationCandidateDescription(ctx, candidate.ID, summary, strings.Join(parsed.Repeated["verify"], "\n"), strings.Join(parsed.Repeated["proof"], "\n\n"), strings.Join(parsed.Repeated["risk"], "\n\n")); err != nil {
-				return err
-			}
-			candidate, err = db.LatestValidationCandidate(ctx, task.ID, repo)
-			if err != nil {
-				return err
-			}
-			return printCandidateSubmission(out, lane, candidate, true, nil, nil)
-		}
-		return s.promotePrivateCandidate(out, db, home, lane, cfg)
-	}
-	return s.submitPrivateCandidate(out, db, home, lane, cfg, summary, strings.Join(parsed.Repeated["verify"], "\n"), strings.Join(parsed.Repeated["proof"], "\n\n"), strings.Join(parsed.Repeated["risk"], "\n\n"), parsed.Bool("refresh"))
+func gitAncestor(ctx context.Context, root, ancestor, descendant string) bool {
+	_, err := gitOutput(ctx, root, "merge-base", "--is-ancestor", ancestor, descendant)
+	return err == nil
 }
 
 // A workspace Signal must account for every changed PR-mode member, not just
-// one URL in the Task row. Local and unchanged members need no PR. A
-// full-pipeline Member answering a Review fix or requesting Review from its
-// private candidate has not been published yet.
-func (s *Service) validateWorkspacePublishedPRs(ctx context.Context, db *store.DB, project store.Project, task store.Task, cfg config.Config, candidateFix bool) error {
+// one URL in the Task row. Local and unchanged members need no PR.
+func (s *Service) validateWorkspacePublishedPRs(ctx context.Context, db *store.DB, project store.Project, task store.Task, cfg config.Config) error {
 	members, err := workspaceMembers(ctx, db, project, task)
 	if err != nil {
 		return err
 	}
 	for _, member := range members {
-		if member.repo.MergeMode != "pr" || candidateFix && fullPipelineTaskWithConfig(task, cfg, member.repo.Repo) {
+		if member.repo.MergeMode != "pr" {
 			continue
 		}
 		baseRef := member.repo.BaseRef
@@ -568,15 +411,17 @@ func validateWorkerPullRequestWithRemote(ctx context.Context, project store.Proj
 	if task.Branch == "" || task.WorktreePath == "" {
 		return axi.Failure("pr_branch_mismatch", "Task has no own branch", false)
 	}
+	// Greenhouse pushes its own candidate branch and opens the PR from it.
+	greenhouse := task.MergeMode == "greenhouse"
 	if forge.Kind == "gitlab" {
 		mr, err := gitlabMR(ctx, forge, number)
 		if err != nil {
 			return axi.Failure("pr_view_failed", "could not verify the merge request", true, err.Error())
 		}
-		if mr.WebURL != prURL || (mr.State != "opened" && mr.State != "merged") || mr.SHA != sha || mr.SourceBranch != task.Branch || mr.TargetBranch != taskTargetBranch(project, task) || mr.SourceProjectID == 0 || mr.SourceProjectID != mr.TargetProjectID {
+		if mr.WebURL != prURL || (mr.State != "opened" && mr.State != "merged") || mr.SHA != sha || mr.SourceBranch != task.Branch && !greenhouse || mr.TargetBranch != taskTargetBranch(project, task) || mr.SourceProjectID == 0 || mr.SourceProjectID != mr.TargetProjectID {
 			return axi.Failure("pr_head_mismatch", "merge request does not target this Project from its Task branch and commit", false)
 		}
-		if !checkRemote {
+		if !checkRemote || greenhouse {
 			return nil
 		}
 		return validateWorkerRemoteBranch(ctx, task, sha, mr.State == "merged")
@@ -598,10 +443,10 @@ func validateWorkerPullRequestWithRemote(ctx context.Context, project store.Proj
 	if err := json.Unmarshal([]byte(output), &pull); err != nil {
 		return axi.Failure("pr_view_failed", "gh returned invalid pull request data", true, err.Error())
 	}
-	if pull.URL != prURL || (pull.State != "OPEN" && pull.State != "MERGED") || pull.HeadRefOID != sha || pull.HeadRefName != task.Branch || pull.BaseRefName != taskTargetBranch(project, task) || !strings.EqualFold(pull.HeadRepository.NameWithOwner, forge.Path) {
+	if pull.URL != prURL || (pull.State != "OPEN" && pull.State != "MERGED") || pull.HeadRefOID != sha || pull.HeadRefName != task.Branch && !greenhouse || pull.BaseRefName != taskTargetBranch(project, task) || !strings.EqualFold(pull.HeadRepository.NameWithOwner, forge.Path) {
 		return axi.Failure("pr_head_mismatch", fmt.Sprintf("pull request does not target %s from its Task branch and commit", forge.Path), false)
 	}
-	if !checkRemote {
+	if !checkRemote || greenhouse {
 		return nil
 	}
 	return validateWorkerRemoteBranch(ctx, task, sha, pull.State == "MERGED")

@@ -382,10 +382,6 @@ func TestDoctorWarnsOnUnresolvableReviewDispatchRules(t *testing.T) {
 		{name: "no rule matches review", config: "[profiles.deep]\nkind = \"claude\"\n[[dispatch]]\ntype = \"change\"\nuse = \"deep\"\n", status: "warn", detail: "no Dispatch Rule matches"},
 		{name: "disabled kind", config: "[kinds.pi]\ndisabled = true\n[profiles.deep]\nkind = \"pi\"\n[[dispatch]]\ntype = \"review\"\nuse = \"deep\"\n", status: "warn", detail: "disabled"},
 		{name: "one candidate unusable", config: "[kinds.pi]\ndisabled = true\n[profiles.deep]\nkind = \"pi\"\n[profiles.quick]\nkind = \"claude\"\n[[dispatch]]\ntype = \"review\"\nwhen = \"small\"\nuse = \"deep\"\n[[dispatch]]\ntype = \"review\"\nwhen = \"large\"\nuse = \"quick\"\n", status: "warn", detail: "deep"},
-		{name: "candidates all usable without auto-start", config: "[review_loop]\nauto_start = false\n[profiles.deep]\nkind = \"claude\"\n[profiles.quick]\nkind = \"codex\"\n[[dispatch]]\ntype = \"review\"\nwhen = \"small\"\nuse = \"deep\"\n[[dispatch]]\ntype = \"review\"\nwhen = \"large\"\nuse = \"quick\"\n", status: "ok", detail: "deep, quick"},
-		{name: "conditional candidates leave auto-start without a reviewer", config: "[profiles.deep]\nkind = \"claude\"\n[profiles.quick]\nkind = \"codex\"\n[[dispatch]]\ntype = \"review\"\nwhen = \"small\"\nuse = \"deep\"\n[[dispatch]]\ntype = \"review\"\nwhen = \"large\"\nuse = \"quick\"\n", status: "warn", detail: "auto-start raises a Notice"},
-		{name: "several unconditional review Profiles leave auto-start without a reviewer", config: "[profiles.deep]\nkind = \"claude\"\n[profiles.quick]\nkind = \"codex\"\n[[dispatch]]\ntype = \"review\"\nuse = \"deep\"\n[[dispatch]]\ntype = \"review\"\nuse = \"quick\"\n", status: "warn", detail: "auto-start raises a Notice"},
-		{name: "one unconditional review rule beside a conditional one feeds auto-start", config: "[profiles.deep]\nkind = \"claude\"\n[profiles.quick]\nkind = \"codex\"\n[[dispatch]]\ntype = \"review\"\nwhen = \"security changes\"\nuse = \"quick\"\n[[dispatch]]\ntype = \"review\"\nuse = \"deep\"\n", status: "ok", detail: "quick, deep"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			home := t.TempDir()
@@ -429,7 +425,7 @@ func TestDoctorWarnsOnGlobalPosseSkillsShadowingRoleSnapshots(t *testing.T) {
 	}
 	for _, path := range []string{
 		filepath.Join(dirs.agents, "posse-deslop", "SKILL.md"),
-		filepath.Join(dirs.claude, "skills", "posse-review", "SKILL.md"),
+		filepath.Join(dirs.claude, "skills", "posse-unslop", "SKILL.md"),
 		filepath.Join(dirs.claude, "skills", "my-skill", "SKILL.md"),
 	} {
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -440,7 +436,7 @@ func TestDoctorWarnsOnGlobalPosseSkillsShadowingRoleSnapshots(t *testing.T) {
 		}
 	}
 	_, status, detail, action := globalSkillShadowCheck(dirs)
-	if status != "warn" || action == "" || !strings.Contains(detail, filepath.Join(dirs.agents, "posse-deslop")) || !strings.Contains(detail, filepath.Join(dirs.claude, "skills", "posse-review")) || strings.Contains(detail, "my-skill") {
+	if status != "warn" || action == "" || !strings.Contains(detail, filepath.Join(dirs.agents, "posse-deslop")) || !strings.Contains(detail, filepath.Join(dirs.claude, "skills", "posse-unslop")) || strings.Contains(detail, "my-skill") {
 		t.Fatalf("global skill shadow check = %s %q %q", status, detail, action)
 	}
 }

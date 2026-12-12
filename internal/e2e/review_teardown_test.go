@@ -9,8 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/thanhbinh1905/posse/internal/store"
 )
 
 func endReviewIdentityTask(t *testing.T, fixture *prLifecycleFixture, taskID, state string) {
@@ -61,7 +59,7 @@ func TestEndedReviewTaskTeardownPreservesFindingsAndReport(t *testing.T) {
 	}
 }
 
-func TestTeardownReclaimsCandidatesScratchWorktreesReviewBranchAndSubmittingMessage(t *testing.T) {
+func TestTeardownReclaimsScratchWorktreesReviewBranchAndSubmittingMessage(t *testing.T) {
 	fixture := reviewIdentityFixture(t)
 	if code, output := startReviewIdentityTask(t, fixture, "Author", "author", ""); code != 0 {
 		t.Fatalf("start author Task: %s", output)
@@ -75,30 +73,6 @@ func TestTeardownReclaimsCandidatesScratchWorktreesReviewBranchAndSubmittingMess
 		t.Fatal(err)
 	}
 	mainSHA := strings.TrimSpace(gitTest(t, fixture.env, fixture.repo, "rev-parse", "main"))
-	candidatePath := filepath.Join(fixture.home, "projects", fixture.project.Name, "tasks", "t2", "candidates", fixture.project.Name, "g1")
-	if err := os.MkdirAll(filepath.Dir(candidatePath), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	gitTest(t, fixture.env, fixture.repo, "worktree", "add", "--detach", candidatePath, mainSHA)
-	if err := os.WriteFile(filepath.Join(candidatePath, "candidate.txt"), []byte("unmerged candidate\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	gitTest(t, fixture.env, candidatePath, "add", "candidate.txt")
-	gitTest(t, fixture.env, candidatePath, "-c", "user.name=Worker", "-c", "user.email=worker@example.com", "commit", "-m", "candidate")
-	candidateSHA := strings.TrimSpace(gitTest(t, fixture.env, candidatePath, "rev-parse", "HEAD"))
-	gitTest(t, fixture.env, fixture.repo, "branch", "candidate-base", candidateSHA)
-	if _, err := fixture.db.ExecContext(ctx, `UPDATE tasks SET base_ref='candidate-base' WHERE id=?`, task.ID); err != nil {
-		t.Fatal(err)
-	}
-	candidateRef := "refs/posse/candidate/t2"
-	gitTest(t, fixture.env, fixture.repo, "update-ref", candidateRef, candidateSHA)
-	if _, err := fixture.db.CreateValidationCandidate(ctx, store.ValidationCandidate{
-		TaskID: task.ID, Repo: fixture.project.Name, SubmittedSHA: candidateSHA, CandidateSHA: candidateSHA,
-		TargetSHA: mainSHA, ExpectedRemoteSHA: mainSHA, RefName: candidateRef, WorktreePath: candidatePath,
-		Summary: "Private candidate",
-	}); err != nil {
-		t.Fatal(err)
-	}
 	orphanScratch := filepath.Join(fixture.home, "scratch", fixture.project.Name, "t999")
 	if err := os.MkdirAll(orphanScratch, 0o700); err != nil {
 		t.Fatal(err)
@@ -131,14 +105,8 @@ func TestTeardownReclaimsCandidatesScratchWorktreesReviewBranchAndSubmittingMess
 	if code, output := runReviewIdentityCLI(t, fixture, "teardown", "t2"); code != 0 {
 		t.Fatalf("teardown Task with private resources: code=%d %s", code, output)
 	}
-	if _, err := os.Stat(candidatePath); !os.IsNotExist(err) {
-		t.Errorf("candidate worktree remains: %v", err)
-	}
 	if _, err := os.Stat(scratch); !os.IsNotExist(err) {
 		t.Errorf("Task scratch remains: %v", err)
-	}
-	if ref := gitTest(t, fixture.env, fixture.repo, "for-each-ref", "--format=%(refname)", "refs/posse/candidate/t2"); strings.TrimSpace(ref) != "" {
-		t.Errorf("candidate ref remains: %s", ref)
 	}
 	if _, err := exec.Command("git", "-C", fixture.repo, "show-ref", "--verify", "refs/heads/"+task.Branch).CombinedOutput(); err == nil {
 		t.Error("Review branch remains after Teardown")
@@ -152,19 +120,8 @@ func TestTeardownReclaimsCandidatesScratchWorktreesReviewBranchAndSubmittingMess
 		t.Errorf("submitting message status=%q err=%v", message.Status, err)
 	}
 	var applied int
-	if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM reclaimer_applied_items WHERE task_id=?`, task.ID).Scan(&applied); err != nil || applied < 4 {
-		t.Errorf("recorded Reclaimer applied rows=%d err=%v; want candidate, scratch, branch, and message rows", applied, err)
-	}
-	bundles, err := filepath.Glob(filepath.Join(fixture.home, "projects", fixture.project.Name, "tasks", "t2", "discard", "*.bundle"))
-	if err != nil || len(bundles) == 0 {
-		t.Fatalf("unreached candidate tip has no bundle: %v %v", bundles, err)
-	}
-	if _, err := exec.Command("git", "-C", fixture.repo, "bundle", "verify", bundles[0]).CombinedOutput(); err != nil {
-		t.Fatalf("verify saved candidate bundle %s: %v", bundles[0], err)
-	}
-	heads, err := exec.Command("git", "-C", fixture.repo, "bundle", "list-heads", bundles[0]).Output()
-	if err != nil || !strings.Contains(string(heads), candidateSHA) {
-		t.Fatalf("bundle heads=%q err=%v; want removed candidate tip %s", heads, err, candidateSHA)
+	if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM reclaimer_applied_items WHERE task_id=?`, task.ID).Scan(&applied); err != nil || applied < 3 {
+		t.Errorf("recorded Reclaimer applied rows=%d err=%v; want scratch, branch, and message rows", applied, err)
 	}
 }
 

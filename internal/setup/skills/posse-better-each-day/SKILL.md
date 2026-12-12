@@ -16,7 +16,7 @@ Lead skill, except the capture line below. A Worker follows its Brief and adds t
 
 ## Consolidate (when the User asks, or at the end of a day)
 
-1. **Collect** since the last consolidation: the `friction:` lines from done Signal notes (`posse show <task>`), the lines in the draft, Posse errors seen in this session, and review patterns that recur across two or more Change Tasks (`posse review <task>`).
+1. **Collect** since the last consolidation: the `friction:` lines from done Signal notes (`posse show <task>`), the lines in the draft, and Posse errors seen in this session.
    Done when every item has its evidence: Task, quote or error code.
 2. **Sort each item:**
    - **Posse bug or missing workflow:** one occurrence with evidence is enough. Search open and closed issues in Thanhbinh1905/posse for a duplicate; comment on a match with the new evidence, otherwise file an issue with what happened, what was expected, impact and repro.

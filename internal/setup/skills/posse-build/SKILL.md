@@ -26,6 +26,6 @@ The input is the approved `ready-for-agent` sub-issues of a spec issue from `pos
 
 A Worker that finds the spec wrong asks instead of changing direction: raise its question with `posse signal needs-decision`. The User decides; a direction change goes back to `posse-spec`.
 
-Review runs through Posse's review loop and the `posse-review` skill; CI and merge through Posse.
+CI and merge run through Posse.
 
 After Deliver, offer a release when the repository has its own release skill, and the `posse-better-each-day` skill when friction was recorded.

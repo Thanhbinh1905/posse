@@ -45,19 +45,6 @@ func TestResolvePrecedenceAcrossGlobalAndProjectConfig(t *testing.T) {
 			wantRule: "--profile b", wantUse: "b",
 		},
 		{
-			name:     "review_loop.profile beats review rules",
-			global:   "[review_loop]\nprofile = \"b\"\n",
-			project:  "[[dispatch]]\ntype = \"review\"\nuse = \"a\"\n",
-			taskType: "review",
-			wantRule: "review_loop.profile", wantUse: "b",
-		},
-		{
-			name:     "review_loop.profile does not apply to other types",
-			global:   "[review_loop]\nprofile = \"b\"\n[[dispatch]]\ntype = \"change\"\nuse = \"a\"\n",
-			taskType: "change",
-			wantRule: "type=change", wantUse: "a",
-		},
-		{
 			name:     "single typed unconditional Project rule",
 			project:  "[[dispatch]]\ntype = \"change\"\nuse = \"a\"\n",
 			taskType: "change",

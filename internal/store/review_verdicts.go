@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// Review verdicts. Only ReviewPass satisfies quick review.
+// Review verdicts.
 const (
 	ReviewPass             = "pass"
 	ReviewChangesRequested = "changes_requested"
@@ -45,13 +45,10 @@ type ReviewVerdict struct {
 	CreatedAt    int64              `toml:"created_at" json:"created_at"`
 }
 
-// ReviewVerdictInput combines the Worker's verdict with Posse-validated report and findings evidence.
+// ReviewVerdictInput combines the Worker's verdict with the Posse-validated report digest.
 type ReviewVerdictInput struct {
 	Verdict      string
 	ReportSHA256 string
-	Findings     *ReviewFindingsInput
-	// NextStep is queued to the Change Worker only when the verdict is pass.
-	NextStep *ReviewPassNextStep
 }
 
 func ValidReviewVerdict(verdict string) bool {
@@ -166,96 +163,13 @@ func (db *DB) ReviewVerdictsFor(ctx context.Context, changeTaskID int64) ([]Revi
 	return verdicts, nil
 }
 
-// CurrentReviewPass returns the newest pass verdict of the Change Task whose
-// bound targets equal its current candidate commits. A candidate that has
-// moved has no current pass, and an older pass is never rebound to the new
-// commits because targets are fixed when the Review Task is admitted.
-func (db *DB) CurrentReviewPass(ctx context.Context, changeTaskID int64, candidate []ReviewTarget) (ReviewVerdict, bool, error) {
-	verdicts, err := db.ReviewVerdictsFor(ctx, changeTaskID)
-	if err != nil {
-		return ReviewVerdict{}, false, err
-	}
-	for _, verdict := range verdicts {
-		if verdict.Verdict != ReviewPass || !SameReviewTargets(verdict.Targets, candidate) {
-			continue
-		}
-		return verdict, true, nil
-	}
-	return ReviewVerdict{}, false, nil
-}
-
-func recordBuiltinVerdictsTx(ctx context.Context, tx *writeTx, taskID int64, input ReviewVerdictInput) error {
-	provider := ReviewProvider(builtinReviewProvider{})
-	outcome := "clean"
-	blocking := 0
-	switch input.Verdict {
-	case ReviewChangesRequested:
-		outcome = "findings"
-	case ReviewInconclusive:
-		outcome = "inconclusive"
-	}
-	rows, err := tx.QueryContext(ctx, `SELECT ship_task_id,repository,head_sha,target_commit_sha,scope_base_sha FROM review_rounds WHERE review_task_id=? ORDER BY repository`, taskID)
-	if err != nil {
-		return err
-	}
-	var verdicts []Verdict
-	for rows.Next() {
-		var verdict Verdict
-		var changeTaskID int64
-		verdict.Provider, verdict.Protocol, verdict.Mode = BuiltinReviewProvider, "builtin-v1", "gate"
-		verdict.Outcome, verdict.Blocking = outcome, blocking
-		if err := rows.Scan(&changeTaskID, &verdict.Repository, &verdict.Head, &verdict.Target, &verdict.ReviewBase); err != nil {
-			rows.Close()
-			return err
-		}
-		verdict.TaskID = changeTaskID
-		if outcome == "findings" {
-			verdict.Blocking, err = countBlockingReviewFindingsTx(ctx, tx, changeTaskID, verdict.Repository, input.Findings.BlockAt)
-			if err != nil {
-				rows.Close()
-				return err
-			}
-		}
-		verdicts = append(verdicts, verdict)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return err
-	}
-	rows.Close()
-	if len(verdicts) == 0 {
-		var changeTaskID sql.NullInt64
-		if err := tx.QueryRowContext(ctx, `SELECT reviews_task_id FROM tasks WHERE id=?`, taskID).Scan(&changeTaskID); err != nil {
-			return err
-		}
-		if !changeTaskID.Valid || changeTaskID.Int64 < 1 {
-			return fmt.Errorf("review task %d has no bound Change Task", taskID)
-		}
-		targets, err := queryReviewTargets(ctx, tx, taskID)
-		if err != nil {
-			return err
-		}
-		for _, target := range targets {
-			verdicts = append(verdicts, Verdict{TaskID: changeTaskID.Int64, Repository: target.Repository, Provider: BuiltinReviewProvider, Protocol: "builtin-v1", Head: target.Commit, Target: target.Commit, ReviewBase: target.Commit, Outcome: outcome, Blocking: blocking, Mode: "gate"})
-		}
-	}
-	for _, verdict := range verdicts {
-		if err := provider.RecordVerdict(ctx, tx, verdict); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // recordReviewVerdictTx writes the verdict inside the Signal transaction. The
 // bound target, Reviewer launch identity and Review Task identity come from
 // the store, never from the Worker.
 func recordReviewVerdictTx(ctx context.Context, tx *writeTx, taskID, signalID int64, input ReviewVerdictInput) error {
 	var taskType string
 	var launches int
-	var changeTaskID sql.NullInt64
-	var projectID int64
-	if err := tx.QueryRowContext(ctx, `SELECT type,launches,reviews_task_id,project_id FROM tasks WHERE id=?`, taskID).Scan(&taskType, &launches, &changeTaskID, &projectID); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT type,launches FROM tasks WHERE id=?`, taskID).Scan(&taskType, &launches); err != nil {
 		return err
 	}
 	if taskType != "review" {
@@ -263,49 +177,6 @@ func recordReviewVerdictTx(ctx context.Context, tx *writeTx, taskID, signalID in
 	}
 	if !ValidReviewVerdict(input.Verdict) || len(input.ReportSHA256) != 64 {
 		return fmt.Errorf("invalid review verdict %q", input.Verdict)
-	}
-	var roundCount int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM review_rounds WHERE review_task_id=?`, taskID).Scan(&roundCount); err != nil {
-		return err
-	}
-	if roundCount > 0 {
-		if !changeTaskID.Valid || changeTaskID.Int64 < 1 {
-			return fmt.Errorf("%w: Review Round has no Change Task", ErrReviewFindingsInvalid)
-		}
-		if input.Findings == nil {
-			return ErrReviewFindingsRequired
-		}
-		var changeTitle string
-		if err := tx.QueryRowContext(ctx, `SELECT title FROM tasks WHERE id=?`, changeTaskID.Int64).Scan(&changeTitle); err != nil {
-			return err
-		}
-		result, err := recordReviewFindingsTx(ctx, tx, changeTaskID.Int64, taskID, *input.Findings)
-		if err != nil {
-			return err
-		}
-		if input.Verdict != ReviewInconclusive && input.Verdict != result.DerivedVerdict {
-			message := fmt.Sprintf("Reviewer supplied %s, but the Finding Ledger derives %s", input.Verdict, result.DerivedVerdict)
-			if len(result.Reclassified) > 0 {
-				message += "; " + reclassifiedFindingsText(result.Reclassified)
-			}
-			return fmt.Errorf("%w: %s", ErrReviewVerdictInconsistent, message)
-		}
-		updated, err := tx.ExecContext(ctx, `UPDATE review_rounds SET status='verdict',verdict=? WHERE review_task_id=? AND status='admitted'`, input.Verdict, taskID)
-		if err != nil {
-			return err
-		}
-		changed, err := updated.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if changed != int64(roundCount) {
-			return fmt.Errorf("%w: Review Round is no longer admitted", ErrReviewFindingsInvalid)
-		}
-		if err := insertReviewRoundNoticesTx(ctx, tx, projectID, changeTaskID.Int64, changeTitle, result, input.Verdict); err != nil {
-			return err
-		}
-	} else if input.Findings != nil {
-		return ErrReviewFindingsUnexpected
 	}
 	targets, err := queryReviewTargets(ctx, tx, taskID)
 	if err != nil {
@@ -337,16 +208,7 @@ func recordReviewVerdictTx(ctx context.Context, tx *writeTx, taskID, signalID in
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO review_verdicts(task_id,signal_id,verdict,report_sha256,targets_json,launch_number,profile_name,configured_model,model_known,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)`,
 		taskID, signalID, input.Verdict, input.ReportSHA256, string(encoded), reviewer.LaunchNumber, reviewer.Profile, reviewer.ConfiguredModel, modelKnown, time.Now().UnixMilli())
-	if err != nil {
-		return err
-	}
-	if err := recordBuiltinVerdictsTx(ctx, tx, taskID, input); err != nil {
-		return err
-	}
-	if input.Verdict != ReviewPass || input.NextStep == nil || !changeTaskID.Valid {
-		return nil
-	}
-	return queueReviewPassNextStepTx(ctx, tx, projectID, changeTaskID.Int64, *input.NextStep)
+	return err
 }
 
 func (db *DB) InvalidatedReviewVerdictsForChange(ctx context.Context, changeTaskID int64) ([]int64, error) {

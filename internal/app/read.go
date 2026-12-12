@@ -70,7 +70,6 @@ func (s *Service) leadStatus(ctx context.Context, project store.Project) string 
 
 type activeTaskSummary struct {
 	ID            string `json:"id"`
-	Greenhouse    string `json:"greenhouse,omitempty"`
 	Name          string `json:"name"`
 	State         string `json:"state"`
 	Agent         string `json:"agent,omitempty"`
@@ -88,7 +87,6 @@ type taskSummary struct {
 	Name                  string       `json:"name"`
 	PRState               string       `json:"pr_state,omitempty"`
 	PRURL                 string       `json:"pr_url,omitempty"`
-	Greenhouse            string       `json:"greenhouse,omitempty"`
 	Queue                 string       `json:"merge_queue,omitempty"`
 	WorkerWorkspaceLayout string       `json:"worker_workspace_layout,omitempty"`
 	Profile               string       `json:"profile,omitempty"`
@@ -103,7 +101,6 @@ type taskSummary struct {
 	WaitReason            string       `json:"wait_reason,omitempty"`
 	Ticket                string       `json:"ticket,omitempty"`
 	CI                    string       `json:"ci,omitempty"`
-	ReviewRound           int          `json:"review_round,omitempty"`
 	Intent                string       `json:"intent,omitempty"`
 	LastSignal            string       `json:"last_signal,omitempty"`
 	Usage                 usage.Counts `json:"usage"`
@@ -237,10 +234,6 @@ func (s *Service) printProjectHome(ctx *axi.Context, db *store.DB, project store
 	}
 	for _, task := range tasks {
 		row := taskSummary{ID: taskIDString(task.Seq), Type: task.Type, State: string(task.State), Title: task.Title, Name: taskDisplayName(task), Queue: mergeQueueLabel(queuePlaces[task.ID])}
-		row.Greenhouse, err = greenhouseTaskStatus(ctx.Context, db, task, now)
-		if err != nil {
-			return err
-		}
 		row.Agent, row.AgentMismatch = agentObservation(task, cfg, now)
 		if workerSnapshot != nil && liveWorkerState(task.State) {
 			if pane, found := findTaskPane(workerSnapshot.Panes, task); found && isLegacyWorkerWorkspace(*workerSnapshot, project, task, pane) {
@@ -313,18 +306,10 @@ func (s *Service) printProjectHome(ctx *axi.Context, db *store.DB, project store
 					reason = idle
 				}
 				row := taskSummary{ID: taskIDString(task.Seq), Name: taskDisplayName(task), State: string(task.State), Reason: reason, Decisions: decisions[task.ID]}
-				row.Greenhouse, err = greenhouseTaskStatus(ctx.Context, db, task, now)
-				if err != nil {
-					return err
-				}
 				row.Agent, row.AgentMismatch = agentObservation(task, cfg, now)
 				attention = append(attention, row)
 			} else {
 				row := activeTaskSummary{ID: taskIDString(task.Seq), Name: taskDisplayName(task), State: string(task.State), MergeQueue: mergeQueueLabel(queuePlaces[task.ID])}
-				row.Greenhouse, err = greenhouseTaskStatus(ctx.Context, db, task, now)
-				if err != nil {
-					return err
-				}
 				row.Agent, row.AgentMismatch = agentObservation(task, cfg, now)
 				active = append(active, row)
 			}
@@ -544,10 +529,6 @@ func (s *Service) ls(ctx *axi.Context, args []string) error {
 	}
 	for _, task := range tasks {
 		row := taskSummary{ID: taskIDString(task.Seq), Type: task.Type, State: string(task.State), Title: task.Title, Name: taskDisplayName(task), Queue: mergeQueueLabel(queuePlaces[task.ID]), Profile: task.Profile, Usage: taskUsage(ctx.Context, db, task, cfg)}
-		row.Greenhouse, err = greenhouseTaskStatus(ctx.Context, db, task, now)
-		if err != nil {
-			return err
-		}
 		row.Agent, row.AgentMismatch = agentObservation(task, cfg, now)
 		if herdrSnapshot != nil && liveWorkerState(task.State) {
 			if pane, found := findTaskPane(herdrSnapshot.Panes, task); found && isLegacyWorkerWorkspace(*herdrSnapshot, project, task, pane) {
@@ -684,15 +665,6 @@ func addTaskDetails(ctx context.Context, db *store.DB, home string, project stor
 	if len(signals) == 1 {
 		row.LastSignal = signals[0].Verb + ": " + signals[0].Note
 	}
-	rounds, err := db.ReviewRoundsFor(ctx, task.ID)
-	if err != nil {
-		return err
-	}
-	for _, round := range rounds {
-		if round.Status != "void" {
-			row.ReviewRound = max(row.ReviewRound, round.Round)
-		}
-	}
 	return nil
 }
 
@@ -709,20 +681,6 @@ func briefSection(body, heading string) string {
 		}
 	}
 	return strings.TrimSpace(strings.Join(section, "\n"))
-}
-
-func withoutBriefSection(body, heading string) string {
-	var kept []string
-	skipping := false
-	for _, line := range strings.SplitAfter(body, "\n") {
-		if title, found := strings.CutPrefix(line, "## "); found {
-			skipping = strings.TrimSpace(title) == heading
-		}
-		if !skipping {
-			kept = append(kept, line)
-		}
-	}
-	return strings.Join(kept, "")
 }
 
 func sessionTaskUsage(task store.Task, cfg config.Config) usage.Counts {
@@ -848,7 +806,6 @@ func (s *Service) show(ctx *axi.Context, args []string) error {
 	if effectiveMergeAuthority != projectMergeAuthority {
 		view["merge_authority"] = map[string]string{"value": effectiveMergeAuthority, "source": mergeAuthoritySource(task, plan, cfg)}
 	}
-	view["review_evidence"] = reviewEvidenceStatus(task)
 	view["admission"] = "legacy"
 	if plan != nil {
 		view["admission"], view["plan_revision"] = "admitted", plan.Revision
@@ -908,9 +865,12 @@ func (s *Service) show(ctx *axi.Context, args []string) error {
 	if task.Type == "review" {
 		if verdict, err := db.ReviewVerdict(ctx.Context, task.ID); err == nil {
 			current := false
-			if author, authorErr := db.TaskByID(ctx.Context, project.ID, task.ReviewsTaskID); authorErr == nil {
-				if pass, ok, passErr := currentReviewPass(ctx.Context, db, project, author); passErr == nil && ok && pass.TaskID == verdict.TaskID {
-					current = true
+			if verdicts, verdictsErr := db.ReviewVerdictsFor(ctx.Context, task.ReviewsTaskID); verdictsErr == nil {
+				for _, newer := range verdicts {
+					if newer.Verdict != store.ReviewInconclusive {
+						current = newer.TaskID == verdict.TaskID
+						break
+					}
 				}
 			}
 			view["review_verdict"] = reviewVerdictView(verdict, current)
@@ -919,24 +879,6 @@ func (s *Service) show(ctx *axi.Context, args []string) error {
 		}
 	}
 	if task.Type == "change" {
-		validation, err := validationSummaryFor(ctx.Context, db, task, "")
-		if err != nil {
-			return err
-		}
-		view["validation"] = validation.view()
-		if task.State == store.StateDone && fullPipelineSelected(task, "") {
-			plan, err := task.AdmittedPlan()
-			if err != nil {
-				return admittedPlanFailure(err)
-			}
-			candidate, candidateErr := db.LatestValidationCandidate(ctx.Context, task.ID, "")
-			if candidateErr != nil && !store.IsNotFound(candidateErr) {
-				return candidateErr
-			}
-			if plan != nil && plan.ValidationLoops != nil && plan.ValidationLoops.Review.Enabled && candidateErr == nil && candidate.State == store.ValidationCandidateActive {
-				view["next_action"] = "posse review start " + taskIDString(task.Seq)
-			}
-		}
 		receipts, err := db.ReviewReceipts(ctx.Context, task.ID)
 		if err != nil {
 			return err
@@ -1041,9 +983,6 @@ func (s *Service) show(ctx *axi.Context, args []string) error {
 	}
 	commandName := taskCLIName(task)
 	help := []any{"Run `posse peek " + commandName + "` to read recent Worker output"}
-	if nextAction, ok := view["next_action"].(string); ok {
-		help = append(help, "Run `"+nextAction+"` to start the full-pipeline Review Round")
-	}
 	if modelEpisode.Status != "" && modelEpisode.Status != "resolved" {
 		help = append(help, "Inspect `model_error_recovery` and its Task signals in `posse show "+commandName+" --full`")
 	}
@@ -1099,7 +1038,7 @@ func (s *Service) show(ctx *axi.Context, args []string) error {
 	if task.Type == "change" && task.State == store.StateDone {
 		noChange := false
 		if !project.IsWorkspace() {
-			work, err := s.unmergedWork(ctx.Context, db, project, task)
+			work, err := s.unmergedWork(ctx.Context, project, task)
 			if err != nil {
 				return err
 			}

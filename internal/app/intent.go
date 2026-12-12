@@ -137,11 +137,6 @@ func (s *Service) runIntentStep(ctx context.Context, db *store.DB, intent store.
 			return nil
 		}
 		if teardownStepIndex(priorName) > teardownStepIndex(step) {
-			if step == "candidates.remove" {
-				// Older Teardown intents may have passed scratch removal before candidate cleanup existed.
-				// Candidate reclamation is idempotent, so run it without rewinding the recorded step.
-				return action()
-			}
 			// Older A01 Teardown stopped processes before verifying pane removal.
 			// Recheck that safety boundary when resuming such an intent.
 			if step != "panes.close" || priorName != "sandbox.stop" {

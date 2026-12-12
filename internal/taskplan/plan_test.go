@@ -86,76 +86,6 @@ func TestGreenhouseDeliveryCanBeFrozenInAPlan(t *testing.T) {
 	}
 }
 
-func TestScopeAmendmentUsesFrozenReviewProvider(t *testing.T) {
-	for _, tc := range []struct {
-		name, provider, legacyProvider string
-		wantAmendment                  bool
-	}{
-		{"explicit Greenhouse", "greenhouse", "", true},
-		{"legacy Greenhouse", "", "greenhouse", true},
-		{"explicit builtin overrides legacy Greenhouse", "builtin", "greenhouse", false},
-		{"legacy builtin", "", "builtin", false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			r := request("change")
-			r.Delivery = "pr"
-			r.ValidationLoops = &taskplan.ValidationLoops{
-				Review: config.ReviewLoop{Enabled: true, MaxRounds: 3, BlockAt: "P1"}, ReviewProvider: tc.legacyProvider,
-			}
-			plan, err := taskplan.Resolve(r)
-			if err != nil {
-				t.Fatal(err)
-			}
-			plan.Review, plan.ReviewProvider = "full-pipeline", tc.provider
-			if tc.provider == "" {
-				plan.Version = 7
-			}
-			if err := plan.Validate(); err != nil {
-				t.Fatalf("the original plan does not validate: %v", err)
-			}
-			amended, err := plan.AmendScope(taskplan.ScopeAmendment{
-				Repository: "shop", Scope: "Add a filter", Quote: "Include the filter in the same PR.", Actor: "lead", Source: taskplan.ScopeAmendmentSource,
-				PRURL: "https://github.com/acme/shop/pull/17", OldHead: strings.Repeat("a", 40), NewHead: strings.Repeat("b", 40),
-			})
-			if !tc.wantAmendment {
-				if err == nil {
-					t.Fatal("a builtin-review plan accepted a Greenhouse scope amendment")
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("scope amendment refused for a valid frozen Greenhouse plan: %v", err)
-			}
-			encoded, err := amended.Encode()
-			if err != nil {
-				t.Fatal(err)
-			}
-			restored, err := taskplan.Decode(encoded)
-			if err != nil || restored.ScopeRevision() != 2 || restored.PreviousSHA256 != plan.SHA256() {
-				t.Fatalf("amendment did not round-trip: revision %d, err %v", restored.ScopeRevision(), err)
-			}
-		})
-	}
-}
-
-func TestReviewParallelIsFrozenWithValidationLoops(t *testing.T) {
-	r := request("change")
-	r.ValidationLoops = &taskplan.ValidationLoops{Review: config.ReviewLoop{Enabled: true, MaxRounds: 3, BlockAt: "P1", AutoStart: true}, ReviewProvider: "greenhouse", ReviewParallel: "greenhouse"}
-	plan, err := taskplan.Resolve(r)
-	if err != nil {
-		t.Fatal(err)
-	}
-	r.ValidationLoops.ReviewParallel = ""
-	encoded, err := plan.Encode()
-	if err != nil {
-		t.Fatal(err)
-	}
-	decoded, err := taskplan.Decode(encoded)
-	if err != nil || decoded.ValidationLoops == nil || decoded.ValidationLoops.ReviewProvider != "greenhouse" || decoded.ValidationLoops.ReviewParallel != "greenhouse" {
-		t.Fatalf("Greenhouse review settings were not frozen: %#v, %v", decoded.ValidationLoops, err)
-	}
-}
-
 func TestLegacyBriefsResolveWithoutChangingInputsOrLaunchSettings(t *testing.T) {
 	for _, taskType := range []string{"change", "research", "review"} {
 		t.Run(taskType, func(t *testing.T) {
@@ -188,24 +118,21 @@ func TestLegacyBriefsResolveWithoutChangingInputsOrLaunchSettings(t *testing.T) 
 	}
 }
 
-func TestValidationLoopsFreezeConfigAndBriefCanOnlyTightenReviewRounds(t *testing.T) {
+func TestValidationLoopsFreezeConfig(t *testing.T) {
 	loops := taskplan.ValidationLoops{
-		Review: config.ReviewLoop{Enabled: true, MaxRounds: 3, BlockAt: "P1", AutoStart: true, Guidance: []string{"docs/review.md"}},
-		CI:     config.CILoop{MaxFixRounds: 1, RerunCancelled: 2},
+		CI: config.CILoop{MaxFixRounds: 1, RerunCancelled: 2},
 	}
 	r := request("change")
 	r.ValidationLoops = &loops
-	r.Brief = taskplan.Select("brief", "change.md", []byte("---\ntype: change\ntitle: Frozen validation\ndone_when: checked\nreview_rounds: 2\n---\n"))
 	plan, err := taskplan.Resolve(r)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if plan.ValidationLoops == nil || plan.ValidationLoops.Review.MaxRounds != 3 || plan.ValidationLoops.BriefReviewRounds != 2 || plan.ValidationLoops.MaxReviewRounds() != 2 || plan.ValidationLoops.CI.RerunCancelled != 2 {
-		t.Fatalf("validation loops were not frozen with the tightened review cap: %#v", plan.ValidationLoops)
+	if plan.ValidationLoops == nil || plan.ValidationLoops.CI.RerunCancelled != 2 {
+		t.Fatalf("validation loops were not frozen: %#v", plan.ValidationLoops)
 	}
-	loops.Review.MaxRounds = 1
-	loops.Review.Guidance[0] = "changed.md"
-	if plan.ValidationLoops.Review.MaxRounds != 3 || plan.ValidationLoops.BriefReviewRounds != 2 || plan.ValidationLoops.MaxReviewRounds() != 2 || plan.ValidationLoops.Review.Guidance[0] != "docs/review.md" {
+	loops.CI.RerunCancelled = 0
+	if plan.ValidationLoops.CI.RerunCancelled != 2 {
 		t.Fatalf("frozen plan followed mutable config: %#v", plan.ValidationLoops)
 	}
 	encoded, err := plan.Encode()
@@ -213,13 +140,8 @@ func TestValidationLoopsFreezeConfigAndBriefCanOnlyTightenReviewRounds(t *testin
 		t.Fatal(err)
 	}
 	decoded, err := taskplan.Decode(encoded)
-	if err != nil || decoded.ValidationLoops.MaxReviewRounds() != 2 {
+	if err != nil || decoded.ValidationLoops.CI.RerunCancelled != 2 {
 		t.Fatalf("frozen loops did not survive plan round-trip: %#v %v", decoded.ValidationLoops, err)
-	}
-
-	r.ValidationLoops = &taskplan.ValidationLoops{Review: config.ReviewLoop{Enabled: true, MaxRounds: 1, BlockAt: "P1"}}
-	if _, err := taskplan.Resolve(r); err == nil || !strings.Contains(err.Error(), "cannot exceed") {
-		t.Fatalf("Brief raised the configured review cap: %v", err)
 	}
 }
 

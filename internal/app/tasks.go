@@ -129,24 +129,18 @@ func (s *Service) dispatch(ctx *axi.Context, args []string) error {
 }
 
 func (s *Service) spawn(ctx *axi.Context, args []string) error {
-	return s.spawnTask(ctx, args, nil)
-}
-
-func (s *Service) spawnTask(ctx *axi.Context, args []string, generated *generatedReviewRound) error {
 	parsed, err := parseArgs("start", args, map[string]flagSpec{"brief": {}, "name": {}, "profile": {}, "from-orphan": {}, "user-approved": {}, "queue": {boolean: true}})
 	if err != nil {
 		return err
 	}
 	briefPath := parsed.Flags["brief"]
-	if generated == nil {
-		if len(parsed.Positionals) > 1 || len(parsed.Positionals) == 1 && briefPath != "" && parsed.Positionals[0] != briefPath {
-			return axi.Usage("start accepts one Brief path; do not pass different positional and --brief paths")
-		}
-		if briefPath == "" && len(parsed.Positionals) == 1 {
-			briefPath = parsed.Positionals[0]
-		}
+	if len(parsed.Positionals) > 1 || len(parsed.Positionals) == 1 && briefPath != "" && parsed.Positionals[0] != briefPath {
+		return axi.Usage("start accepts one Brief path; do not pass different positional and --brief paths")
 	}
-	if len(parsed.Positionals) > 0 && generated != nil || briefPath == "" && generated == nil || parsed.Flags["brief"] != "" && generated != nil {
+	if briefPath == "" && len(parsed.Positionals) == 1 {
+		briefPath = parsed.Positionals[0]
+	}
+	if briefPath == "" {
 		return axi.Usage("start requires --brief <file>")
 	}
 	db, home, err := s.openDB()
@@ -166,15 +160,9 @@ func (s *Service) spawnTask(ctx *axi.Context, args []string, generated *generate
 		return configError(err)
 	}
 	sourceBriefPath := briefPath
-	var briefData []byte
-	if generated != nil {
-		sourceBriefPath = generated.BriefPath
-		briefData = append([]byte(nil), generated.BriefData...)
-	} else {
-		briefData, err = os.ReadFile(sourceBriefPath)
-		if err != nil {
-			return axi.Failure("brief_invalid", "cannot read Brief: "+err.Error(), false, "Check the path or use `posse start --brief <file>`")
-		}
+	briefData, err := os.ReadFile(sourceBriefPath)
+	if err != nil {
+		return axi.Failure("brief_invalid", "cannot read Brief: "+err.Error(), false, "Check the path or use `posse start --brief <file>`")
 	}
 	brief, err := dispatch.ParseBriefText(string(briefData))
 	if err != nil {
@@ -218,24 +206,6 @@ func (s *Service) spawnTask(ctx *axi.Context, args []string, generated *generate
 		}
 		adoptionSource = &source
 	}
-	var supersededTask *store.Task
-	if brief.Supersedes != "" {
-		source, err := s.currentTask(ctx.Context, db, project, brief.Supersedes)
-		if err != nil {
-			return err
-		}
-		if source.Type != "change" || source.ID == 0 {
-			return axi.Failure("brief_invalid", "supersedes must identify a prior Change Task", false)
-		}
-		var authorized bool
-		if err := db.QueryRowContext(ctx.Context, `SELECT EXISTS(SELECT 1 FROM decisions WHERE task_id=? AND kind='review_cap' AND answer='rethink' AND (user_quote<>'' OR (answer_actor='lead' AND answer_reason<>'')))`, source.ID).Scan(&authorized); err != nil {
-			return err
-		}
-		if !authorized {
-			return axi.Failure("brief_invalid", "supersedes requires a User-approved rethink Decision for the prior Change Task", false)
-		}
-		supersededTask = &source
-	}
 	name := parsed.Flags["name"]
 	if name == "" {
 		name = defaultTaskName(brief.Title)
@@ -258,15 +228,13 @@ func (s *Service) spawnTask(ctx *axi.Context, args []string, generated *generate
 	if err != nil {
 		return err
 	}
-	// Review Rounds are exempt from max_workers: done Change Tasks can hold
-	// slots, so gating the rounds that unblock their merges can deadlock.
-	atCapacity := count >= cfg.Defaults.MaxWorkers && generated == nil
+	atCapacity := count >= cfg.Defaults.MaxWorkers
 	if atCapacity && !parsed.Bool("queue") && len(unmetDependencies) == 0 {
 		return axi.Failure("worker_limit", fmt.Sprintf("%s already runs %d Workers (max_workers=%d)", project.Name, count, cfg.Defaults.MaxWorkers), false, "Wait for a Task to finish or raise max_workers in the Project config; use `--queue` to admit it without starting")
 	}
 	queued := atCapacity || len(unmetDependencies) > 0
-	if adoption != nil && (queued || parsed.Bool("queue") || brief.Base != "" || brief.Target != "" || parsed.Flags["from-orphan"] != "" || brief.Supersedes != "") {
-		return axi.Failure("adoption_refused", "adopt cannot be queued or combined with base, target, supersedes or from-orphan", false)
+	if adoption != nil && (queued || parsed.Bool("queue") || brief.Base != "" || brief.Target != "" || parsed.Flags["from-orphan"] != "") {
+		return axi.Failure("adoption_refused", "adopt cannot be queued or combined with base, target or from-orphan", false)
 	}
 	resolution, err := s.resolveDispatch(ctx.Context, project, cfg, brief.Type, parsed.Flags["profile"])
 	if err != nil {
@@ -314,19 +282,6 @@ func (s *Service) spawnTask(ctx *axi.Context, args []string, generated *generate
 		return axi.Failure("remote_missing", "Project "+project.Name+" has no origin remote to open a pull request against", false,
 			"Add one with `git remote add origin <url>` and push "+project.DefaultBranch+", or remove `delivery: pr` from the Brief to Merge locally")
 	}
-	if len(brief.Followups) > 0 {
-		areas, err := reviewFollowupAreas(ctx.Context, db, project, brief.Followups)
-		if err != nil {
-			return err
-		}
-		assigned := 0
-		for _, area := range areas {
-			assigned += len(area.Findings)
-		}
-		if assigned != len(brief.Followups) {
-			return axi.Failure("brief_invalid", "followups must name open or deferred non-blocking findings in this Project", false)
-		}
-	}
 	baseRef := project.DefaultBranch
 	var reviewsTaskID int64
 	var reviewedTask *store.Task
@@ -353,32 +308,14 @@ func (s *Service) spawnTask(ctx *axi.Context, args []string, generated *generate
 			if reviewed.Branch == "" {
 				return axi.Failure("brief_invalid", "the reviewed Task has no branch to inspect", false)
 			}
-			reviewPlan, planErr := reviewed.AdmittedPlan()
-			if planErr != nil {
-				return admittedPlanFailure(planErr)
-			}
-			candidateReview := reviewPlan != nil && (reviewPlan.Review == "full-pipeline" || workspaceHasFullPipeline(reviewPlan)) &&
-				(reviewed.State == store.StateWorking || reviewed.State == store.StateStalled || reviewed.State == store.StateDone || reviewed.State == store.StateMerging)
-			if !candidateReview {
-				if err := reviewableChange(reviewed); err != nil {
-					return err
-				}
+			if err := reviewableChange(reviewed); err != nil {
+				return err
 			}
 			reviewTargets, err = changeCandidateTargets(ctx.Context, db, project, reviewed)
 			if err != nil {
 				return axi.Failure("review_target_unresolved", "cannot pin the reviewed Change revision: "+err.Error(), false)
 			}
-			if generated != nil && (generated.Admission.ChangeTaskID != reviewed.ID || !store.SameReviewTargets(reviewTargets, generated.Targets)) {
-				return axi.Failure("review_head_changed", "Change head changed while the Review Round was being admitted", true, "Retry `posse review start`; Posse will recompute its scope")
-			}
 			baseRef = reviewed.Branch
-			if candidateReview && !project.IsWorkspace() {
-				candidate, err := db.LatestValidationCandidate(ctx.Context, reviewed.ID, "")
-				if err != nil {
-					return axi.Failure("candidate_missing", "private candidate disappeared before Review admission", false)
-				}
-				baseRef = candidate.RefName
-			}
 		} else {
 			return axi.Failure("brief_invalid", "review_of must identify a Change Task or publication-bound Report", false)
 		}
@@ -565,9 +502,6 @@ func (s *Service) spawnTask(ctx *axi.Context, args []string, generated *generate
 		plan.Inputs[0] = briefInput
 	}
 	plan.Dependencies = append([]dispatch.Dependency(nil), brief.After...)
-	if generated != nil {
-		plan.Inputs = append(plan.Inputs, reviewRoundPlanInputs(generated.Files)...)
-	}
 	if plan.Execution.BaseCommit != "" {
 		// All later diff, proof and teardown checks use the admitted commit,
 		// not a mutable feature/release branch. The plan retains its name.
@@ -599,15 +533,10 @@ func (s *Service) spawnTask(ctx *axi.Context, args []string, generated *generate
 	var intent store.Intent
 	if queued {
 		taskID, sequence, err = createTaskWithSequence(ctx.Context, db, project, home, task)
-	} else if generated != nil {
-		taskID, sequence, intent, err = createReviewRoundTaskWithSequenceAndIntent(ctx.Context, db, project, home, task, generated.Admission)
 	} else {
 		taskID, sequence, intent, err = createTaskWithSequenceAndIntent(ctx.Context, db, project, home, task, cfg.Defaults.MaxWorkers)
 	}
-	if generated != nil {
-		err = mapReviewRoundAdmissionError(err)
-	}
-	if errors.Is(err, store.ErrWorkerLimit) && parsed.Bool("queue") && generated == nil {
+	if errors.Is(err, store.ErrWorkerLimit) && parsed.Bool("queue") {
 		// Capacity changed after the initial observation. Re-admit the same
 		// frozen Task plan as a resource-free queue entry instead of failing.
 		queued = true
@@ -647,21 +576,15 @@ func (s *Service) spawnTask(ctx *axi.Context, args []string, generated *generate
 	if err != nil {
 		return err
 	}
-	if supersededTask != nil {
-		if err := db.InheritReviewLedger(ctx.Context, supersededTask.ID, task.ID); err != nil {
-			_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, err.Error())
-			return err
-		}
-	}
 	if admitted, planErr := task.AdmittedPlan(); planErr != nil {
 		return admittedPlanFailure(planErr)
 	} else if admitted != nil {
 		plan = *admitted
 	}
-	return s.launchAdmittedTask(ctx, db, home, project, cfg, task, taskID, sequence, intent, plan, brief, briefData, resolution, mode, name, members, generated, true)
+	return s.launchAdmittedTask(ctx, db, home, project, cfg, task, taskID, sequence, intent, plan, brief, briefData, resolution, mode, name, members, true)
 }
 
-func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string, project store.Project, cfg config.Config, task store.Task, taskID int64, sequence int, intent store.Intent, plan taskplan.Plan, brief dispatch.Brief, briefData []byte, resolution dispatch.Resolution, mode, name string, members []taskMember, generated *generatedReviewRound, report bool) error {
+func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string, project store.Project, cfg config.Config, task store.Task, taskID int64, sequence int, intent store.Intent, plan taskplan.Plan, brief dispatch.Brief, briefData []byte, resolution dispatch.Resolution, mode, name string, members []taskMember, report bool) error {
 	if err := workerConfinementRequired(cfg.Sandbox.Confine); err != nil {
 		_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, err.Error())
 		return err
@@ -680,7 +603,7 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 	if err != nil {
 		return err
 	}
-	if workerCount > cfg.Defaults.MaxWorkers && generated == nil {
+	if workerCount > cfg.Defaults.MaxWorkers {
 		_ = db.Transition(ctx.Context, taskID, store.StateSpawning, store.StateFailed, "cli", "Worker limit changed during spawn")
 		return axi.Failure("worker_limit", "Worker limit was reached during spawn", false)
 	}
@@ -806,11 +729,6 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 	if kind == "codex" {
 		argsForAgent = disableCodexWorkerMemories(argsForAgent)
 	}
-	reviewFiles := admittedReviewRoundFiles(plan)
-	if len(reviewFiles) > 0 {
-		briefData = []byte(withReviewDir(string(briefData), taskHome))
-		brief.Body = withReviewDir(brief.Body, taskHome)
-	}
 	briefPath := filepath.Join(taskHome, "brief.md")
 	launchPath := filepath.Join(taskHome, "launch.md")
 	if err := s.runIntentStep(ctx.Context, db, intent, "brief.write", func() error { return writeFile(briefPath, briefData) }); err != nil {
@@ -820,12 +738,6 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 	if err := s.runIntentStep(ctx.Context, db, intent, "selected.inputs", func() error { return writeSelectedInputFiles(taskHome, plan.Inputs) }); err != nil {
 		_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, err.Error())
 		return err
-	}
-	if len(reviewFiles) > 0 {
-		if err := s.runIntentStep(ctx.Context, db, intent, "review.files", func() error { return writeReviewRoundFiles(taskHome, reviewFiles) }); err != nil {
-			_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, err.Error())
-			return err
-		}
 	}
 	launchContents := workerProtocol(home, project, task, brief, briefPath, scratchPath, plan.Execution.RootContext, fmt.Sprintf("launch:%d", launch)) + selectedInputProtocol(taskHome, plan.Inputs) + roleSkillProtocol(&plan, task) + workspaceProtocol(project, members, plan.Execution.RootContext) + workerWaitRules(kindConfig) + "\n\n" + brief.Body + "\n"
 	launchContents = appendPreferenceInstructions(launchContents, "worker", planPreferences(&plan))
@@ -847,7 +759,7 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 	if project.IsDirectory() {
 		gitRoot = ""
 	}
-	workerEnv, err := s.workerLaunchEnvironment(home, worktreePath, scratchPath, taskHome, kind, "", cfg.Sandbox.Confine, project.ID, &plan, workerGitRepositories(worktreePath, gitRoot, project.IsWorkspace(), members))
+	workerEnv, err := s.workerLaunchEnvironment(home, worktreePath, scratchPath, taskHome, kind, "", cfg.Sandbox.Confine, project.ID, workerGitRepositories(worktreePath, gitRoot, project.IsWorkspace(), members))
 	if err != nil {
 		_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, err.Error())
 		return err
@@ -1080,24 +992,12 @@ func createTaskWithSequence(ctx context.Context, db *store.DB, project store.Pro
 }
 
 func createTaskWithSequenceAndIntent(ctx context.Context, db *store.DB, project store.Project, home string, task store.Task, maxWorkers int) (int64, int, store.Intent, error) {
-	return createTaskWithIntent(ctx, db, project, home, task, nil, maxWorkers)
-}
-
-func createReviewRoundTaskWithSequenceAndIntent(ctx context.Context, db *store.DB, project store.Project, home string, task store.Task, admission store.ReviewRoundAdmission) (int64, int, store.Intent, error) {
-	return createTaskWithIntent(ctx, db, project, home, task, &admission, 0)
-}
-
-func createTaskWithIntent(ctx context.Context, db *store.DB, project store.Project, home string, task store.Task, admission *store.ReviewRoundAdmission, maxWorkers int) (int64, int, store.Intent, error) {
 	var taskID int64
 	var sequence int
 	var intent store.Intent
 	err := withSandboxStateLock(ctx, db, func() error {
 		var err error
-		if admission == nil {
-			taskID, sequence, err = db.CreateTaskWithSequenceAndIntentWithinLimit(ctx, project.ID, project.Name, task, "start", os.Getpid(), maxWorkers, taskSequenceOccupied(ctx, db, project, home))
-		} else {
-			taskID, sequence, err = db.CreateReviewRoundTaskWithSequenceAndIntent(ctx, project.ID, project.Name, task, "start", os.Getpid(), *admission, taskSequenceOccupied(ctx, db, project, home))
-		}
+		taskID, sequence, err = db.CreateTaskWithSequenceAndIntentWithinLimit(ctx, project.ID, project.Name, task, "start", os.Getpid(), maxWorkers, taskSequenceOccupied(ctx, db, project, home))
 		if err != nil {
 			return err
 		}
@@ -1312,9 +1212,6 @@ func (s *Service) failSpawn(ctx context.Context, db *store.DB, project store.Pro
 	if err := db.Transition(ctx, id, store.StateSpawning, store.StateFailed, "cli", reason); err != nil {
 		return err
 	}
-	if err := db.VoidUnverdictReviewRound(ctx, id); err != nil {
-		return err
-	}
 	if _, err := db.CreateNotice(ctx, store.Notice{ProjectID: project.ID, TaskID: id, Kind: "task_failed", Summary: title + " failed to start", DataJSON: `{}`}); err != nil {
 		return err
 	}
@@ -1361,41 +1258,20 @@ func workerProtocol(home string, project store.Project, task store.Task, brief d
 		turnToken = turnTokens[0]
 	}
 	merge := task.MergeMode
-	cfg, _ := config.Load(home, project.Name)
-	greenhouseSingle := !project.IsWorkspace() && greenhouseFullPipelineTaskWithConfig(task, cfg, "")
 	greenhouseDelivery := merge == "greenhouse" && task.Type == "change" && !project.IsWorkspace()
-	greenhouseWorkspace := project.IsWorkspace() && workspaceGreenhouseFullPipelinePlan(task, cfg)
 	work := "Work only inside this Worker's Task worktree. Read anything, write nothing outside it. Commit changes on this branch. Never git push or open a PR."
 	if greenhouseDelivery {
-		work = "Work only inside this Worker's Task worktree. Read anything, write nothing outside it. Commit changes on this branch, then drive Greenhouse's full pipeline to completion. Do not push or open a PR yourself."
+		work = "Work only inside this Worker's Task worktree. Read anything, write nothing outside it. Commit changes on this branch, then run Greenhouse's full pipeline to a green PR. Do not open a PR yourself."
 	} else if merge == "pr" && task.Type == "change" && !project.IsWorkspace() {
 		work = "Work only inside this Worker's Task worktree. Read anything, write nothing outside it. Commit changes on this branch. For publication prose, prefer `--summary-file <path|->`, `--verify-file <path|->`, `--proof-file <path|->` and `--risk-file <path|->` (use `-` for stdin) to avoid shell interpretation of Markdown backticks and `$`; positional and inline forms remain supported. Run `posse publish \"<summary>\" [--verify \"<command> -> <result>\"] [--proof \"<markdown>\"] [--risk \"<markdown>\"]` to push only this Task branch and open or reuse its PR, then report its URL. Supply verification commands and results, screenshots/images for UI proof or test/log evidence otherwise, and risk plus rollback details. Never push directly or force-push outside `posse publish --rewrite --user-approved \"<User's words>\"`; never delete branches, change the default branch, or merge."
 	} else if project.IsWorkspace() && task.Type == "change" {
-		if greenhouseWorkspace {
-			work = "Work only inside this Worker's Task Sandbox. Read anything, write nothing outside it. Commit changes inside each changed Member repository, leave every changed worktree clean, then signal done and end the turn. Do not publish before Posse requests Greenhouse reviews for the exact Member heads. Publish only the unchanged heads after Posse sends its publication instruction. Never push directly, force-push, delete branches, change default branches, or merge."
-		} else {
-			work = "Work only inside this Worker's Task Sandbox. Read anything, write nothing outside it. Commit inside changed member repositories. For each changed PR-mode member, prefer publication prose files via `--summary-file <path|->`, `--verify-file <path|->`, `--proof-file <path|->` and `--risk-file <path|->` (use `-` for stdin) to avoid shell interpretation of Markdown backticks and `$`; positional and inline forms remain supported. Run `posse publish --repo <member> \"<summary>\" [--verify \"<command> -> <result>\"] [--proof \"<markdown>\"] [--risk \"<markdown>\"]` to push only its Task branch and open or reuse its PR. Supply verification commands and results, screenshots/images for UI proof or test/log evidence otherwise, and risk plus rollback details. Never push directly, force-push, delete branches, change default branches, or merge."
-		}
+		work = "Work only inside this Worker's Task Sandbox. Read anything, write nothing outside it. Commit inside changed member repositories. For each changed PR-mode member, prefer publication prose files via `--summary-file <path|->`, `--verify-file <path|->`, `--proof-file <path|->` and `--risk-file <path|->` (use `-` for stdin) to avoid shell interpretation of Markdown backticks and `$`; positional and inline forms remain supported. Run `posse publish --repo <member> \"<summary>\" [--verify \"<command> -> <result>\"] [--proof \"<markdown>\"] [--risk \"<markdown>\"]` to push only its Task branch and open or reuse its PR. Supply verification commands and results, screenshots/images for UI proof or test/log evidence otherwise, and risk plus rollback details. Never push directly, force-push, delete branches, change default branches, or merge."
 	}
 	if task.Type == "change" && merge == "pr" && !project.IsWorkspace() {
 		work += " When the User asks you to amend, squash or force-push this published Task branch, use `posse publish --rewrite --user-approved \"<User's words>\"` with the User's exact quote. Never rewrite published history without that quote or force-push outside this command."
 	}
-	if task.Type == "change" {
-		if greenhouseDelivery {
-			work += "\n\nGreenhouse delivery: after committing the change, start the pipeline with `greenhouse axi pipeline --intent '<change and Done when>' --target " + taskTargetBranch(project, task) + " --wait 8m`. Continue a running pipeline with `greenhouse axi watch --stream <stream> --after <sequence> --wait 1m`; use its snapshot as authoritative. When a decision parks, inspect it with `greenhouse axi inspect`, send the findings word for word in a `posse signal needs-decision` to the Lead, and answer the gate with the Lead's reply using `greenhouse axi decide`. Do not commit while the run is active. Follow every repair and re-review until the run reaches `ci-ready`. If Greenhouse fails or needs recovery, run `posse signal failed` with its reason; do not work around the failed run. Before handback, verify `greenhouse axi inspect --run <run-id>` reports `ci-ready` and current delivery. If `run.candidate` differs from `run.submitted.head`, hand it back with AXI `handback`. Use the current `run_id`, `input_id`, `gate_id` and `token` from inspection. Then push the exact Task branch head with `git push origin HEAD:refs/heads/<task-branch>`; do not create another PR. Verify the Task branch and origin point to `run.candidate`, and the Greenhouse PR and required checks still name that head. Then run `posse signal done \"<summary>\" --greenhouse-run <run-id> --turn <token>`. Do not use `posse publish`, `--head` or `posse validate`."
-		} else if greenhouseSingle {
-			work += "\n\nGreenhouse full-pipeline: do not publish first. Commit the change, then run `posse signal done \"<summary>\" --head <current-commit-sha> --turn <token>`. Posse reviews this exact Task branch head through Greenhouse outside the Task Sandbox. If it passes, Posse queues an instruction to publish that unchanged head; if the head moves, signal done again for the new head. No private candidate or `posse validate` stages are used."
-		} else if greenhouseWorkspace {
-			work += "\n\nGreenhouse full-pipeline Workspace: run `posse signal done \"<summary>\" --turn <token>` after committing every changed Member. Posse requests one Greenhouse Verdict for each exact Member head. If a Verdict queues findings, apply the Review fix and signal done again with the required `--resolutions <file>`. Publish only the exact heads Posse names after every Member Verdict passes. Do not use `--head`, private candidates, or `posse validate` stages."
-		} else if plan, err := task.AdmittedPlan(); err == nil && plan != nil && (plan.Review == "full-pipeline" || workspaceHasFullPipeline(plan)) {
-			repoFlag := ""
-			requestFrom := "from that checkout"
-			if project.IsWorkspace() {
-				repoFlag = " --repo <member>"
-				requestFrom = "after submitting every changed Member"
-			}
-			work += "\n\nFull-pipeline validation: nothing reaches the target before validation. Run `posse publish" + repoFlag + " \"<summary>\" --verify \"<command> -> <result>\" --proof \"<markdown>\" --risk \"<risk and rollback>\"` in the Sandbox to submit a private candidate; it pushes nothing. Make every further commit in the private candidate checkout it prints; it is a fresh worktree, so copy any gitignored local files that validation needs (for example local configuration) from the Sandbox into it. To request a Review Round, run `posse signal done \"<summary>\" --turn <token>` " + requestFrom + " and end the turn; the Task stays reviewable, and Review fixes or, after a pass, the validate-and-promote step arrive as instructions. Never use needs-decision to ask for Review. After an independent Review passes on that exact candidate, run there, in order, `posse validate test" + repoFlag + " --verify \"<command> -> <result>\" --proof \"<intent/E2E evidence>\"`, `posse validate docs" + repoFlag + " --no-comments passed --proof \"<documentation review>\"` (add `--no-owner-doc-change \"<reason>\"` when no owner docs change) and `posse validate lint" + repoFlag + " --proof \"<result>\" --coverage \"<workflow jobs and gaps>\"`, then `posse publish" + repoFlag + " \"<summary>\"` to promote it. The docs stage requires non-empty summary, verification and proof, and a Risk that states how to roll back (for example a `Rollback: <how to revert>` line); fix a miss by running `posse publish` again on the unchanged head with corrected flags, which updates the stored description without a new candidate. A new candidate commit repeats Review -> test -> docs -> lint. PR delivery pushes and opens the PR on promotion; local delivery only fast-forwards the Task branch for Merge. Signal done after every changed full-pipeline repository is promoted."
-		}
+	if greenhouseDelivery {
+		work += "\n\nGreenhouse delivery: after committing the change, start the pipeline with `greenhouse axi pipeline --intent '<change and Done when>' --target " + taskTargetBranch(project, task) + " --wait 8m`. Continue a running pipeline with `greenhouse axi watch --stream <stream> --after <sequence> --wait 1m`; use its snapshot as authoritative. When a decision parks, inspect it with `greenhouse axi inspect`, send the findings word for word in a `posse signal needs-decision` to the Lead, and answer the gate with the Lead's reply using `greenhouse axi decide`. Do not commit while the run is active. Follow every repair and re-review until the run reaches `ci-ready`. If Greenhouse fails or needs recovery, run `posse signal failed` with its reason; do not work around the failed run. Before handback, verify `greenhouse axi inspect --run <run-id>` reports `ci-ready` and current delivery. If `run.candidate` differs from `run.submitted.head`, hand it back with AXI `handback`. Use the current `run_id`, `input_id`, `gate_id` and `token` from inspection. Then push the exact Task branch head with `git push origin HEAD:refs/heads/<task-branch>`; do not create another PR. Verify the Task branch and origin point to `run.candidate`, and the Greenhouse PR and required checks still name that head. Then run `posse signal done \"<summary>\" --pr <delivery.pr_url> --turn <token>`; Posse merges exactly that head. Do not use `posse publish` or `--head`."
 	}
 	if task.Type == "change" {
 		work += "\n\nScope: this Task's changes hold only what Done when needs, and every hunk traces to a Done when item. Put any bug, cleanup or refactor you notice outside that scope in a `friction:` note or a proposed follow-up issue; never fix it on this branch. Before every publish or `done` Signal, read `git diff <base>...HEAD` and revert any hunk that serves no Done when item, including debug prints, whitespace and docstring churn. Review records such a hunk as a P1 finding."
@@ -1412,7 +1288,7 @@ func workerProtocol(home string, project store.Project, task store.Task, brief d
 	signal := fmt.Sprintf("posse signal done \"<summary>\" --turn %s", turnToken)
 	if task.Type == "change" {
 		signal += " after committing and ensuring a clean worktree"
-		if merge == "pr" && !project.IsWorkspace() {
+		if (merge == "pr" || merge == "greenhouse") && !project.IsWorkspace() {
 			signal += " --pr <url>"
 		}
 	} else {
@@ -1518,36 +1394,6 @@ func renderArgs(template []string, token, value string) []string {
 	return result
 }
 
-func fullPipelineCandidateTargetStale(ctx context.Context, db *store.DB, project store.Project, task store.Task) (bool, error) {
-	lanes, err := changedCandidateLanes(ctx, db, project, task)
-	if err != nil {
-		return false, err
-	}
-	for _, lane := range lanes {
-		candidate, err := db.LatestValidationCandidate(ctx, task.ID, lane.repo)
-		if err != nil {
-			if store.IsNotFound(err) {
-				continue
-			}
-			return false, err
-		}
-		if candidate.State == store.ValidationCandidateStale {
-			return true, nil
-		}
-		if candidate.State != store.ValidationCandidateActive {
-			continue
-		}
-		targetHead, err := lane.targetHead(ctx)
-		if err != nil {
-			return false, err
-		}
-		if targetHead != candidate.TargetSHA {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
 func (s *Service) signal(ctx *axi.Context, args []string) error {
 	var attachments []string
 	filtered := make([]string, 0, len(args))
@@ -1565,6 +1411,15 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 	parsed, err := parseArgs("signal", filtered, map[string]flagSpec{"report": {}, "findings": {}, "resolutions": {}, "pr": {}, "head": {}, "greenhouse-run": {}, "verdict": {}, "turn": {}, "on": {}, "note-file": {}, "no-change": {boolean: true}})
 	if err != nil {
 		return err
+	}
+	for _, removed := range []struct{ flag, help string }{
+		{"greenhouse-run", "Pass the PR the Greenhouse pipeline opened with `--pr <url>`"},
+		{"head", "Run the Greenhouse pipeline in the Sandbox and pass its PR with `--pr <url>`"},
+		{"resolutions", "The built-in Review Loop was removed; nothing replaces resolutions"},
+	} {
+		if _, given := parsed.Flags[removed.flag]; given {
+			return axi.Failure("flag_removed", "--"+removed.flag+" was removed", false, removed.help)
+		}
 	}
 	if len(parsed.Positionals) < 1 {
 		return axi.Usage("signal requires <verb> <note>")
@@ -1614,7 +1469,6 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 	if err != nil {
 		return configError(err)
 	}
-	greenhouseSelected := taskUsesGreenhouseReviewProvider(task, cfg, "")
 	if verb == "done" {
 		currentTurn, err := db.TaskTurnToken(ctx.Context, task.ID)
 		if err != nil {
@@ -1670,11 +1524,15 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 	if verb == "done" && task.Type == "change" && usesRemovedNoMistakes(task) {
 		return noMistakesRemoved(task)
 	}
-	if parsed.Flags["pr"] != "" && (verb != "done" || task.Type != "change" || project.IsWorkspace() || task.MergeMode != "pr") {
-		return axi.Failure("signal_invalid", "--pr is only valid on a PR Change Task done Signal", false)
+	if verb == "done" && task.Type == "change" && usesRemovedReviewLoop(task) {
+		return reviewLoopRemoved(task)
 	}
-	if noChange && (verb != "done" || task.Type != "change" || project.IsWorkspace() || parsed.Flags["pr"] != "" || parsed.Flags["resolutions"] != "") {
-		return axi.Failure("signal_invalid", "--no-change is only valid on a done Signal of a single-repository Change Task without --pr or --resolutions", false)
+	forgeDelivery := task.MergeMode == "pr" || task.MergeMode == "greenhouse"
+	if parsed.Flags["pr"] != "" && (verb != "done" || task.Type != "change" || project.IsWorkspace() || !forgeDelivery) {
+		return axi.Failure("signal_invalid", "--pr is only valid on a PR or Greenhouse Change Task done Signal", false)
+	}
+	if noChange && (verb != "done" || task.Type != "change" || project.IsWorkspace() || parsed.Flags["pr"] != "") {
+		return axi.Failure("signal_invalid", "--no-change is only valid on a done Signal of a single-repository Change Task without --pr", false)
 	}
 	if _, err := recordTaskUsage(ctx.Context, db, task, cfg); err != nil {
 		return err
@@ -1716,7 +1574,7 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 				return axi.Failure("report_review_target_invalid", err.Error(), false)
 			}
 			if reportReview == nil {
-				return axi.Failure("review_target_unbound", "this Report Review Task has no frozen Report bundle target", false, "Dispatch a new Review Task with `posse review start <report>`")
+				return axi.Failure("review_target_unbound", "this Report Review Task has no frozen Report bundle target", false, "Start a new Review Task whose Brief sets `review_of: <report task>`")
 			}
 			reportTask, err := db.TaskByID(ctx.Context, task.ProjectID, task.ReviewsTaskID)
 			if err != nil {
@@ -1733,111 +1591,8 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 			}
 		}
 	}
-	if task.Type == "change" {
-		if err := s.refuseMovedCandidateAuthor(ctx.Context, db, project, task, false, verb != "done"); err != nil {
-			return err
-		}
-	}
 	if admittedPlan != nil && admittedPlan.Execution.Mode == "in-place" {
 		return axi.Failure("in_place_removed", "in-place execution was removed; legacy Tasks are readable and can be torn down", false)
-	}
-	greenhouseFullPipeline := task.Type == "change" && greenhouseSelected && fullPipelineSelected(task, "")
-	greenhouseDelivery := task.Type == "change" && task.MergeMode == "greenhouse" && !project.IsWorkspace()
-	if parsed.Flags["greenhouse-run"] != "" && (verb != "done" || !greenhouseDelivery) {
-		return axi.Failure("signal_invalid", "--greenhouse-run is only valid on a Greenhouse delivery done Signal", false)
-	}
-	greenhouseWorkspaceFullPipeline := false
-	greenhouseWorkspacePrepublication := false
-	if project.IsWorkspace() {
-		greenhouseWorkspaceFullPipeline, err = workspaceGreenhouseFullPipeline(ctx.Context, db, task, cfg)
-		if err != nil {
-			return err
-		}
-		greenhouseFullPipeline = false
-	}
-	if parsed.Flags["head"] != "" && (verb != "done" || !greenhouseFullPipeline || greenhouseDelivery) {
-		return axi.Failure("signal_invalid", "--head is only valid on a Greenhouse full-pipeline done Signal", false)
-	}
-	if greenhouseDelivery && verb == "done" {
-		if parsed.Flags["greenhouse-run"] == "" {
-			return axi.Failure("signal_invalid", "Greenhouse delivery done Signals require --greenhouse-run <id>", false)
-		}
-		head, err := gitOutput(ctx.Context, task.WorktreePath, "rev-parse", "HEAD")
-		if err != nil {
-			return err
-		}
-		remoteHead, err := remoteBranchHead(ctx.Context, task.WorktreePath, "refs/heads/"+task.Branch)
-		if err != nil {
-			return err
-		}
-		if remoteHead != head {
-			return axi.Failure("signal_invalid", "Greenhouse delivery requires the Task branch on origin to match its current head", false, "After Greenhouse handback, push the exact Task head with `git push origin HEAD:refs/heads/<task-branch>`, then retry `posse signal done`.")
-		}
-		delivery, err := inspectGreenhouseDelivery(ctx.Context, task.WorktreePath, parsed.Flags["greenhouse-run"], task.Branch, head)
-		if err != nil {
-			return axi.Failure("greenhouse_run_invalid", err.Error(), false)
-		}
-		if err := verifyGreenhouseDeliveryPR(ctx.Context, project, cfg, task, delivery, head); err != nil {
-			return axi.Failure("greenhouse_run_invalid", err.Error(), false)
-		}
-		data["greenhouse_run_id"] = parsed.Flags["greenhouse-run"]
-		data["greenhouse_pending_head"] = head
-		data["pr_url"] = delivery.Delivery.PRURL
-	} else if greenhouseFullPipeline && verb == "done" {
-		head, err := gitOutput(ctx.Context, task.WorktreePath, "rev-parse", "HEAD")
-		if err != nil {
-			return err
-		}
-		if parsed.Flags["pr"] != "" {
-			if expectedURL := admittedPlan.ScopePRURL(); expectedURL != "" && parsed.Flags["pr"] != expectedURL {
-				return axi.Failure("scope_pr_mismatch", "the amended Task must report its original PR or MR", false)
-			}
-			if parsed.Flags["head"] != "" && parsed.Flags["head"] != head {
-				return axi.Failure("signal_invalid", "--head must match the current Task branch head", false, head)
-			}
-			remoteHead, err := remoteBranchHead(ctx.Context, task.WorktreePath, "refs/heads/"+task.Branch)
-			if err != nil {
-				return err
-			}
-			if remoteHead != head {
-				return axi.Failure("signal_invalid", "published PR completion requires the Task branch on origin to match its current head", false, "For Greenhouse full-pipeline review of an unpublished head, omit --pr and run `posse signal done \"<summary>\" --head "+head+"`; after Greenhouse passes, publish the exact head and signal done with --pr")
-			}
-			verified, err := db.WasVerifiedPRHead(ctx.Context, task.ID, parsed.Flags["pr"], head)
-			if err != nil {
-				return err
-			}
-			if !verified {
-				return axi.Failure("signal_invalid", "published PR completion requires a PR Posse already verified for the exact head", false)
-			}
-			if err := requireGreenhouseGatePass(ctx.Context, db, project, cfg, task, head, ""); err != nil {
-				return axi.Failure("signal_invalid", "published PR completion requires a passing Greenhouse Verdict for the exact head", false, err.Error(), "Request review for this head with `posse signal done \"<summary>\" --head "+head+"` without --pr")
-			}
-			data["greenhouse_published_head"] = head
-		} else if !noChange {
-			if parsed.Flags["head"] == "" {
-				return axi.Failure("signal_invalid", "Greenhouse full-pipeline done Signals require --head <current Task branch head>", false)
-			}
-			if parsed.Flags["head"] != head {
-				return axi.Failure("signal_invalid", "--head must match the current Task branch head", false, head)
-			}
-			data["greenhouse_pending_head"] = head
-		}
-	}
-	if greenhouseWorkspaceFullPipeline && verb == "done" {
-		if err := validateWorkspaceChangeSignal(ctx.Context, db, task); err != nil {
-			return axi.Failure("signal_invalid", err.Error(), false, "Commit each changed Member and leave every worktree clean before signalling done")
-		}
-		heads, err := greenhouseWorkspacePendingHeads(ctx.Context, db, project, task)
-		if err != nil {
-			return err
-		}
-		greenhouseWorkspacePrepublication, err = workspaceGreenhouseHeadsNeedReview(ctx.Context, db, task, heads)
-		if err != nil {
-			return err
-		}
-		if greenhouseWorkspacePrepublication {
-			data["greenhouse_pending_members"] = heads
-		}
 	}
 	if parsed.Flags["pr"] != "" {
 		data["pr_url"] = parsed.Flags["pr"]
@@ -1858,36 +1613,11 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 			if err := validateWorkspaceChangeSignal(ctx.Context, db, task); err != nil {
 				return axi.Failure("signal_invalid", err.Error(), false, "Commit the change in each member you changed and leave every member worktree clean before signalling done")
 			}
-			cfg, err := config.Load(home, project.Name)
-			if err != nil {
-				return configError(err)
-			}
-			if !greenhouseWorkspaceFullPipeline {
-				round, fixPending, err := db.ReviewFixRoundForTask(ctx.Context, task.ID)
-				if err != nil {
-					return err
-				}
-				candidateFix := fixPending && len(round.MemberHeads) > 0
-				if lanes, err := changedCandidateLanes(ctx.Context, db, project, task); err != nil {
-					return err
-				} else if len(lanes) > 0 && !candidateFix {
-					reviewRequest, err := s.workspaceCandidateReviewRequest(ctx.Context, db, home, project, task, lanes)
-					if err != nil {
-						return err
-					}
-					candidateFix = reviewRequest
-					if !reviewRequest {
-						if err := requireFullPipelineValidationAt(ctx.Context, db, project, cfg, task, "", ""); err != nil {
-							return err
-						}
-					}
-				}
-				if err := s.validateWorkspacePublishedPRs(ctx.Context, db, project, task, cfg, candidateFix); err != nil {
-					return err
-				}
+			if err := s.validateWorkspacePublishedPRs(ctx.Context, db, project, task, cfg); err != nil {
+				return err
 			}
 		} else if task.Type == "change" && noChange {
-			work, err := s.unmergedWork(ctx.Context, db, project, task)
+			work, err := s.unmergedWork(ctx.Context, project, task)
 			if err != nil {
 				return err
 			}
@@ -1895,60 +1625,24 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 				return axi.Failure("signal_invalid", "--no-change requires a branch with no commits ahead of "+task.BaseRef+" and a clean worktree: "+work, false, "Commit the change and signal done without --no-change")
 			}
 		} else if task.Type == "change" {
-			privateCandidate := false
-			if !project.IsWorkspace() && fullPipelineSelected(task, "") && !greenhouseSelected && !greenhouseDelivery {
-				candidate, candidateErr := db.LatestValidationCandidate(ctx.Context, task.ID, "")
-				if candidateErr == nil && candidate.State == store.ValidationCandidateActive {
-					if err := s.ensureCandidateCheckout(ctx.Context, db, home, task, candidate); err != nil {
-						return err
-					}
-					candidate, err = db.LatestValidationCandidate(ctx.Context, task.ID, "")
-					if err != nil {
-						return err
-					}
-					cwd, cwdErr := currentDir()
-					if cwdErr != nil || !pathInside(cwd, candidate.WorktreePath) {
-						return axi.Failure("candidate_checkout_required", "full-pipeline done Signals must come from the private candidate checkout", false, candidate.WorktreePath)
-					}
-					candidateStatus, statusErr := gitStatusOutput(ctx.Context, candidate.WorktreePath, "--porcelain", "--untracked-files=all")
-					if statusErr != nil {
-						return statusErr
-					}
-					if candidateStatus != "" {
-						return axi.Failure("candidate_dirty", "commit candidate changes before signalling done", false)
-					}
-					privateCandidate = true
-				} else if candidateErr != nil {
-					if store.IsNotFound(candidateErr) {
-						return axi.Failure("candidate_missing", "full-pipeline done Signals require a submitted private candidate", false)
-					}
-					return candidateErr
-				} else if candidate.State != store.ValidationCandidatePromoted {
-					return axi.Failure("candidate_not_active", "full-pipeline done Signals require an active private candidate or a promoted PR head", false)
+			if err := validateChangeSignal(ctx.Context, task); err != nil {
+				help := "Commit the change and leave the worktree clean before signalling done"
+				if work, workErr := s.unmergedWork(ctx.Context, project, task); workErr == nil && work == "" {
+					help = "If the Task needs no change, run `posse signal done <note> --no-change`; otherwise commit the change and leave the worktree clean"
 				}
+				return axi.Failure("signal_invalid", err.Error(), false, help)
 			}
-			if !privateCandidate {
-				if err := validateChangeSignal(ctx.Context, task); err != nil {
-					help := "Commit the change and leave the worktree clean before signalling done"
-					if work, workErr := s.unmergedWork(ctx.Context, db, project, task); workErr == nil && work == "" {
-						help = "If the Task needs no change, run `posse signal done <note> --no-change`; otherwise commit the change and leave the worktree clean"
-					}
-					return axi.Failure("signal_invalid", err.Error(), false, help)
-				}
-			}
-			if !project.IsWorkspace() && !greenhouseFullPipeline && !greenhouseDelivery {
+			if task.MergeMode != "greenhouse" {
 				if _, err := s.checkedValidationContinuity(ctx.Context, db, project, task); err != nil {
 					return err
 				}
+			} else if err := requireTaskBranchOnOrigin(ctx.Context, task); err != nil {
+				return err
 			}
-			if task.MergeMode == "pr" && parsed.Flags["pr"] == "" && !privateCandidate && !greenhouseFullPipeline {
-				return axi.Failure("signal_invalid", "a PR-mode Change Task requires --pr <url>", false)
+			if forgeDelivery && parsed.Flags["pr"] == "" {
+				return axi.Failure("signal_invalid", "a "+task.MergeMode+" delivery Change Task requires --pr <url>", false)
 			}
-			if task.MergeMode == "pr" && !privateCandidate && !greenhouseFullPipeline {
-				cfg, err := config.Load(home, project.Name)
-				if err != nil {
-					return configError(err)
-				}
+			if forgeDelivery {
 				forge, err := forgeForRepository(ctx.Context, project.Root, cfg, "")
 				if err != nil {
 					return err
@@ -1992,6 +1686,9 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 					if err := db.RecordVerifiedPRHead(ctx.Context, task.ID, parsed.Flags["pr"], sha); err != nil {
 						return err
 					}
+					if task.MergeMode == "greenhouse" {
+						data["gated_head"] = sha
+					}
 				}
 			}
 		}
@@ -2003,96 +1700,9 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 			return axi.Failure("signal_invalid", "a Research or Review Task requires --report <file>", false, fmt.Sprintf("Store the report in the Worker's worktree (%s) or this Task's scratch directory (%s)", task.WorktreePath, scratchPath))
 		}
 	}
-	var reviewFindings *store.ReviewFindingsInput
-	var findingsContents []byte
-	var reviewResolutions *store.ReviewFixResolutionsInput
-	if verb == "done" && task.Type == "change" {
-		round, pending, err := db.ReviewFixRoundForTask(ctx.Context, task.ID)
-		if err != nil {
-			return err
-		}
-		if pending && parsed.Flags["resolutions"] == "" {
-			return axi.Failure("review_resolution_missing", "a Review fix instruction requires --resolutions <file> on the done Signal", false)
-		}
-		if parsed.Flags["resolutions"] != "" && !pending {
-			return axi.Failure("review_resolutions_invalid", "--resolutions requires a delivered, unanswered Review fix instruction", false)
-		}
-		if pending {
-			contents, err := readSignalFile(home, project, task, parsed.Flags["resolutions"])
-			if err != nil {
-				return axi.Failure("signal_invalid", err.Error(), false)
-			}
-			parsedResolutions, err := decodeReviewResolutions(contents)
-			if err != nil {
-				return axi.Failure("review_resolutions_invalid", err.Error(), false)
-			}
-			if len(round.MemberHeads) > 0 {
-				members, err := s.reviewFixMemberAnswers(ctx.Context, db, home, project, task, round)
-				if err != nil {
-					return err
-				}
-				reviewResolutions = convertReviewResolutions(parsedResolutions, round.ExpectedBaseHead, "", 0)
-				reviewResolutions.Members = members
-			} else {
-				actualHead := ""
-				candidateID := int64(0)
-				if isFullPipelineTask(task, "") && !greenhouseSelected {
-					candidate, err := db.LatestValidationCandidate(ctx.Context, task.ID, "")
-					if err != nil || candidate.State != store.ValidationCandidateActive {
-						return axi.Failure("candidate_missing", "full-pipeline Review fixes require the active private candidate", false)
-					}
-					if err := s.ensureCandidateCheckout(ctx.Context, db, home, task, candidate); err != nil {
-						return err
-					}
-					candidate, err = db.LatestValidationCandidate(ctx.Context, task.ID, "")
-					if err != nil {
-						return err
-					}
-					cwd, cwdErr := currentDir()
-					if cwdErr != nil || !pathInside(cwd, candidate.WorktreePath) {
-						return axi.Failure("review_fix_candidate_required", "full-pipeline Review fixes must be completed in the private candidate checkout", false, candidate.WorktreePath)
-					}
-					actualHead, err = gitOutput(ctx.Context, candidate.WorktreePath, "rev-parse", "HEAD")
-					if err != nil {
-						return err
-					}
-					candidateID = candidate.ID
-				} else {
-					actualHead, err = gitOutput(ctx.Context, task.WorktreePath, "rev-parse", "HEAD")
-					if err != nil {
-						return err
-					}
-				}
-				if _, err := gitOutput(ctx.Context, task.WorktreePath, "merge-base", "--is-ancestor", round.ExpectedBaseHead, actualHead); err != nil {
-					root := task.WorktreePath
-					if candidateID > 0 {
-						candidate, candidateErr := db.LatestValidationCandidate(ctx.Context, task.ID, "")
-						if candidateErr != nil {
-							return candidateErr
-						}
-						root = candidate.WorktreePath
-					}
-					if _, err := gitOutput(ctx.Context, root, "merge-base", "--is-ancestor", round.ExpectedBaseHead, actualHead); err != nil {
-						return recordHeadDiscontinuity(ctx.Context, db, project, task, round.ExpectedBaseHead, actualHead)
-					}
-				}
-				reviewResolutions = convertReviewResolutions(parsedResolutions, round.ExpectedBaseHead, actualHead, candidateID)
-			}
-		}
-	} else if parsed.Flags["resolutions"] != "" {
-		return axi.Failure("signal_invalid", "--resolutions is only valid on a Change done Signal with a Review fix instruction", false)
-	}
 	if verb == "done" {
-		if task.Type == "review" {
-			reviewFindings, findingsContents, err = reviewRoundForSignal(ctx.Context, db, home, project, task, parsed.Flags["findings"])
-			if err != nil {
-				return err
-			}
-			if reviewFindings != nil && !verdictGiven {
-				return axi.Failure("signal_invalid", "a numbered Review Round requires --verdict <pass|changes_requested|inconclusive>", false)
-			}
-		} else if parsed.Flags["findings"] != "" {
-			return axi.Failure("signal_invalid", "--findings on a done Signal is only valid for a numbered Review Round", false)
+		if parsed.Flags["findings"] != "" {
+			return axi.Failure("signal_invalid", "--findings is only valid on a needs-decision Signal", false)
 		}
 		pending, err := db.HasPendingTaskInstructions(ctx.Context, task.ID)
 		if err != nil {
@@ -2118,11 +1728,6 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 		if _, err := copySignalFile(home, project, task, parsed.Flags["report"], reportPath); err != nil {
 			return axi.Failure("signal_invalid", err.Error(), false)
 		}
-		if reviewFindings != nil {
-			if err := writeReviewFindingsArtifact(project, task, home, findingsContents); err != nil {
-				return err
-			}
-		}
 		if len(attachments) > 0 {
 			if err := saveExplicitAttachments(task, home, project, attachments); err != nil {
 				return axi.Failure("signal_invalid", err.Error(), false)
@@ -2130,26 +1735,6 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 		}
 	}
 	noticeKind := map[string]string{"blocked": "task_dependency_wait", "needs-decision": "needs_decision", "failed": "task_failed", "done": "task_done"}[verb]
-	if verb == "done" && task.Type == "change" && greenhouseDelivery {
-		data["next_action"] = "Greenhouse run verified for the gated PR head; Posse will watch forge checks and merge readiness"
-	} else if verb == "done" && task.Type == "change" && greenhouseFullPipeline {
-		if _, pending := data["greenhouse_pending_head"]; pending {
-			data["next_action"] = "Greenhouse review requested automatically for the exact Task head; wait for Posse to queue publication"
-		}
-	}
-	if verb == "done" && task.Type == "change" && !noChange && isFullPipelineTask(task, "") {
-		if plan, err := task.AdmittedPlan(); err != nil {
-			return admittedPlanFailure(err)
-		} else if plan != nil && plan.ValidationLoops != nil && plan.ValidationLoops.Review.Enabled {
-			stale, err := fullPipelineCandidateTargetStale(ctx.Context, db, project, task)
-			if err != nil {
-				return err
-			}
-			if !stale {
-				data["next_action"] = "posse review start " + taskIDString(task.Seq)
-			}
-		}
-	}
 	if workerResumed {
 		noticeKind = "worker_resumed"
 		data["reason"] = note
@@ -2170,12 +1755,7 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		verdict = &store.ReviewVerdictInput{Verdict: verdictFlag, ReportSHA256: digest, Findings: reviewFindings}
-		if verdictFlag == store.ReviewPass && reviewFindings != nil {
-			if verdict.NextStep, err = reviewPassNextStep(ctx.Context, db, project, task); err != nil {
-				return err
-			}
-		}
+		verdict = &store.ReviewVerdictInput{Verdict: verdictFlag, ReportSHA256: digest}
 	}
 	var state store.State
 	if noChange {
@@ -2184,7 +1764,7 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 	} else if verb == "done" && reportReview != nil {
 		state, err = db.RecordWorkerSignalWithReportReview(ctx.Context, task, verb, note, data, noticeKind, reportReview.ReportTaskID, reportReview.ReportDigest, verdictFlag)
 	} else {
-		state, err = s.recordWorkerSignalWithContinuity(ctx.Context, db, project, cfg, task, verb, note, data, noticeKind, verdict, false, reviewResolutions)
+		state, err = s.recordWorkerSignalWithContinuity(ctx.Context, db, project, task, verb, note, data, noticeKind, verdict)
 	}
 	if err != nil {
 		if errors.Is(err, store.ErrInvalidTaskDependency) {
@@ -2198,24 +1778,6 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 		}
 		if errors.Is(err, store.ErrReviewTargetUnbound) {
 			return axi.Failure("review_target_unbound", "this Review Task has no bound Change revision, so it cannot record a verdict", false)
-		}
-		if errors.Is(err, store.ErrReviewFindingsRequired) {
-			return axi.Failure("review_findings_required", "a numbered Review Round requires --findings <file>", false)
-		}
-		if errors.Is(err, store.ErrReviewFindingsUnexpected) {
-			return axi.Failure("review_findings_unexpected", "--findings is only valid for a numbered Review Round", false)
-		}
-		if errors.Is(err, store.ErrReviewVerdictInconsistent) {
-			return axi.Failure("review_verdict_inconsistent", err.Error(), false)
-		}
-		if errors.Is(err, store.ErrReviewFindingsInvalid) {
-			return axi.Failure("review_findings_invalid", err.Error(), false)
-		}
-		if errors.Is(err, store.ErrReviewResolutionsRequired) {
-			return axi.Failure("review_resolution_missing", err.Error(), false)
-		}
-		if errors.Is(err, store.ErrReviewResolutionsInvalid) {
-			return axi.Failure("review_resolutions_invalid", err.Error(), false)
 		}
 		if errors.Is(err, store.ErrQueuedInstructionsPending) {
 			return queuedInstructionsPendingFailure(ctx.Context, db, task, time.Now())
@@ -2252,21 +1814,6 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 	}
 	maintenanceCtx, cancelMaintenance := context.WithTimeout(ctx.Context, runtime.ReconcileBudget)
 	defer cancelMaintenance()
-	if verb == "done" && task.Type == "change" && !noChange && !greenhouseSelected && !greenhouseDelivery {
-		if err := s.checkReviewCapAfterDone(maintenanceCtx, db, home, project, task); err != nil {
-			fmt.Fprintf(ctx.ErrOut, "Signal recorded; Review cap reconciliation deferred: %v\n", normalizeCommandError(store.WithoutBusy(err)))
-		} else {
-			step, err := reviewCarryNextStep(maintenanceCtx, db, project, task, true)
-			if err == nil {
-				signalResult = append(signalResult, step...)
-			}
-		}
-	}
-	if verb == "done" && task.Type == "review" && verdict != nil {
-		if err := s.checkReviewCapAfterReviewDone(maintenanceCtx, db, project, task); err != nil {
-			fmt.Fprintf(ctx.ErrOut, "Signal recorded; Review cap reconciliation deferred: %v\n", normalizeCommandError(store.WithoutBusy(err)))
-		}
-	}
 	if _, err := s.prepareTaskProject(maintenanceCtx, db, project, task.ID); err != nil {
 		if store.IsOnlyBusy(err) {
 			// Watch retries deferred maintenance and logs its own contention.
@@ -3182,6 +2729,9 @@ func (s *Service) relaunch(ctx *axi.Context, args []string) error {
 	if usesRemovedNoMistakes(task) {
 		return noMistakesRemoved(task)
 	}
+	if usesRemovedReviewLoop(task) {
+		return reviewLoopRemoved(task)
+	}
 	var cfg config.Config
 	if task.PlanJSON == "" || parsed.Flags["profile"] != "" {
 		cfg, err = config.Load(home, project.Name)
@@ -3640,7 +3190,7 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 	} else if !project.IsDirectory() {
 		gitRepositories = []workerGitRepository{{sandbox: task.WorktreePath, root: project.Root}}
 	}
-	workerEnv, err := s.workerLaunchEnvironment(home, task.WorktreePath, scratchPath, filepath.Dir(relaunchPath), kind, session, cfg.Sandbox.Confine, project.ID, plan, gitRepositories)
+	workerEnv, err := s.workerLaunchEnvironment(home, task.WorktreePath, scratchPath, filepath.Dir(relaunchPath), kind, session, cfg.Sandbox.Confine, project.ID, gitRepositories)
 	if err != nil {
 		return failure(err)
 	}
@@ -3992,6 +3542,48 @@ func writeSignalFile(path string, contents []byte) error {
 	return err
 }
 
+func resolveSignalFile(home string, project store.Project, task store.Task, supplied string) (string, []byte, error) {
+	worktreeRoot, err := filepath.Abs(task.WorktreePath)
+	if err != nil {
+		return "", nil, err
+	}
+	scratchRoot, err := taskScratchPath(home, project, task)
+	if err != nil {
+		return "", nil, err
+	}
+	validatedScratchRoot, err := validatedTaskScratchRoot(home, project, task)
+	if err != nil {
+		return "", nil, fmt.Errorf("invalid Task scratch directory %s; Signal files must be inside the Worker's worktree (%s) or this Task's scratch directory: %w", scratchRoot, worktreeRoot, err)
+	}
+	allowedRoots := []string{worktreeRoot, validatedScratchRoot}
+	allowedLocations := fmt.Sprintf("the Worker's worktree (%s) or this Task's scratch directory (%s)", worktreeRoot, scratchRoot)
+	filePath := supplied
+	filePath, err = filepath.Abs(filePath)
+	if err != nil {
+		return "", nil, err
+	}
+	filePath, err = filepath.EvalSymlinks(filePath)
+	if err != nil {
+		return "", nil, fmt.Errorf("cannot resolve Signal file %q; files must be inside %s: %w", supplied, allowedLocations, err)
+	}
+	insideAllowedRoot := false
+	for _, root := range allowedRoots {
+		relative, relErr := filepath.Rel(root, filePath)
+		if relErr == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+			insideAllowedRoot = true
+			break
+		}
+	}
+	if !insideAllowedRoot {
+		return "", nil, fmt.Errorf("Signal files must be inside %s", allowedLocations)
+	}
+	contents, err := os.ReadFile(filePath)
+	if err != nil {
+		return "", nil, fmt.Errorf("read Signal file %q inside %s: %w", supplied, allowedLocations, err)
+	}
+	return filePath, contents, nil
+}
+
 func copySignalFile(home string, project store.Project, task store.Task, supplied, destination string) (string, error) {
 	path, contents, err := resolveSignalFile(home, project, task, supplied)
 	if err != nil {
@@ -4141,7 +3733,7 @@ func (s *Service) relaunchNeverStarted(ctx context.Context, db *store.DB, home s
 		return failure(err)
 	}
 	frozenCfg, resolution := frozenLaunchConfig(cfg, plan)
-	if err := s.launchAdmittedTask(&axi.Context{Context: ctx}, db, home, project, frozenCfg, task, task.ID, task.Seq, intent, *plan, brief, briefBytes, resolution, plan.Delivery, task.ShortName, members, nil, false); err != nil {
+	if err := s.launchAdmittedTask(&axi.Context{Context: ctx}, db, home, project, frozenCfg, task, task.ID, task.Seq, intent, *plan, brief, briefBytes, resolution, plan.Delivery, task.ShortName, members, false); err != nil {
 		return failure(err)
 	}
 	task, err = db.TaskByID(ctx, project.ID, task.ID)
@@ -4174,4 +3766,22 @@ func staleWorkerTurnFailure(ctx context.Context, db *store.DB, taskID int64) *ax
 		help = append(help, "Retry the same Signal with `--turn "+current+"`")
 	}
 	return axi.Failure("stale_worker_turn", "done Signal belongs to an older Worker instance or turn", false, help...)
+}
+
+// requireTaskBranchOnOrigin requires origin to hold the Task branch head. A
+// Greenhouse PR comes from Greenhouse's own branch, and `posse pr release`
+// verifies that origin also preserves the Task branch.
+func requireTaskBranchOnOrigin(ctx context.Context, task store.Task) error {
+	head, err := gitOutput(ctx, task.WorktreePath, "rev-parse", "HEAD")
+	if err != nil {
+		return err
+	}
+	remoteHead, err := remoteBranchHead(ctx, task.WorktreePath, "refs/heads/"+task.Branch)
+	if err != nil {
+		return err
+	}
+	if remoteHead != head {
+		return axi.Failure("signal_invalid", "Greenhouse delivery requires the Task branch on origin to match its current head", false, "After Greenhouse handback, push the exact Task head with `git push origin HEAD:refs/heads/<task-branch>`, then retry `posse signal done`.")
+	}
+	return nil
 }

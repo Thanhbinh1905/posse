@@ -1,7 +1,6 @@
 package app
 
 import (
-	"slices"
 	"strings"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
@@ -27,8 +26,6 @@ var publishBodySections = []string{
 type publishDescription struct {
 	summary, verification, proof, risk string
 	refreshLegacy                      bool
-	retainEvidence                     []string
-	expectedURL                        string
 }
 
 func publishBodyMarker(edge, token string) string {
@@ -76,7 +73,7 @@ func refreshPublishBody(existing, next, token string, refreshLegacy bool) (strin
 	return "", legacyPublishConflict("description has no Posse ownership markers and is not a recognized legacy template")
 }
 
-func preserveOmittedPublishBodyFields(existing, next, token string, retainEvidence []string) string {
+func preserveOmittedPublishBodyFields(existing, next, token string) string {
 	startMarker, endMarker := publishBodyMarker("start", token), publishBodyMarker("end", token)
 	if token == "" || strings.Count(existing, startMarker) != 1 || strings.Count(existing, endMarker) != 1 {
 		return next
@@ -91,21 +88,13 @@ func preserveOmittedPublishBodyFields(existing, next, token string, retainEviden
 		"Proof":             "_No proof supplied._",
 		"Risk And Rollback": "Risk: not stated\nRollback: revert this PR",
 	}
-	const historical = "_Retained from a previous publication. Do not treat this as evidence for a new head._"
 	for heading, placeholder := range defaults {
-		if retainEvidence != nil {
-			if !slices.Contains(retainEvidence, heading) {
-				continue
-			}
-		} else if current, found := publishSection(next, heading); !found || current != placeholder {
+		if current, found := publishSection(next, heading); !found || current != placeholder {
 			continue
 		}
 		prior, found := publishSection(previous, heading)
 		if !found || prior == "" || prior == placeholder {
 			continue
-		}
-		if retainEvidence != nil && heading != "Risk And Rollback" && !strings.HasPrefix(prior, historical+"\n\n") {
-			prior = historical + "\n\n" + prior
 		}
 		next = replacePublishSection(next, heading, prior)
 	}
@@ -178,7 +167,8 @@ func publishSectionBoundary(line string) bool {
 			return true
 		}
 	}
-	return line == validationBlockStart || line == validationBlockEnd
+	// Historical PR bodies may still hold the removed Validation block.
+	return line == "<!-- posse:validation:start -->" || line == "<!-- posse:validation:end -->"
 }
 
 func markerIsWholeLine(value string, start int, marker string) bool {
