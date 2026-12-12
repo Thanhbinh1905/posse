@@ -386,6 +386,12 @@ func (s *Service) upCore(ctx *axi.Context, args []string) (returnErr error) {
 			return err
 		}
 	}
+	if !project.IsWorkspace() && !project.IsDirectory() {
+		if _, err := ensureRepositoryMirror(ctx.Context, home, project, project.DefaultBranch); err != nil {
+			return err
+		}
+		warnUnprotectedBranch(ctx, home, project, cfg)
+	}
 	now := time.Now()
 	claimed, err := db.ClaimLeadStart(ctx.Context, project.ID, now.UnixMilli(), now.Add(-2*time.Minute).UnixMilli(), "up", os.Getpid())
 	if err != nil {

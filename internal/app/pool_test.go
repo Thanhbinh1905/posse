@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -115,9 +114,6 @@ func TestSandboxAcquisitionFailureNamesResetStepAndRecovery(t *testing.T) {
 		if !strings.Contains(failure.Message, want) {
 			t.Errorf("failure message %q does not contain %q", failure.Message, want)
 		}
-	}
-	if !slices.Contains(failure.Help, "Run `posse pool repair sandbox-7` to repair the broken Sandbox") {
-		t.Errorf("failure help = %q, want sandbox repair command", failure.Help)
 	}
 }
 

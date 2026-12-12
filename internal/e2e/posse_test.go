@@ -74,7 +74,7 @@ func TestPosseSpawnNoticeMergeTeardownAndRecovery(t *testing.T) {
 	if err := os.WriteFile(stableBinary, binaryContents, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	worktrees := filepath.Join(root, "posse", "pool")
+	worktrees := filepath.Join(root, "posse")
 	if err := os.MkdirAll(filepath.Join(root, "worker-signal-gates"), 0o700); err != nil {
 		t.Fatal(err)
 	}

@@ -248,7 +248,7 @@ func (s *Service) publish(out *axi.Context, args []string) (returnErr error) {
 		return err
 	}
 	if parsed.Bool("refresh") {
-		freshness, err := inspectPRTargetFreshness(out.Context, project.Root, taskTargetBranch(project, task), sha)
+		freshness, err := inspectPRTargetFreshness(out.Context, taskRepositoryRoot(project, task), taskTargetBranch(project, task), sha)
 		if err != nil {
 			return err
 		}

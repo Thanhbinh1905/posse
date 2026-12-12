@@ -138,7 +138,7 @@ while [ ! -e "$POSSE_E2E_RELEASE" ]; do sleep 0.05; done
 			env = setEnv(env, "POSSE_TEST_ROOT", root)
 			env = setEnv(env, "POSSE_E2E_CAPTURE_FILE", capture)
 			env = setEnv(env, "POSSE_E2E_SKILL_READS", skillReads)
-			env = setEnv(env, "POSSE_E2E_WORKTREES", filepath.Join(root, "posse", "pool"))
+			env = setEnv(env, "POSSE_E2E_WORKTREES", filepath.Join(root, "posse"))
 			env = setEnv(env, "POSSE_E2E_RELEASE", release)
 			env = setEnv(env, "PATH", binDir+string(os.PathListSeparator)+"/usr/local/bin:/usr/bin:/bin")
 			env = setEnv(env, "GIT_AUTHOR_NAME", "Posse E2E")

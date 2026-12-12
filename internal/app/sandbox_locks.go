@@ -35,7 +35,7 @@ func ensureHeldSandboxLocks(ctx context.Context, db *store.DB, project store.Pro
 				}
 				continue
 			}
-			if project.IsWorkspace() || sandbox.State != "held" || sandbox.TaskID == 0 {
+			if project.IsWorkspace() || strings.HasPrefix(sandbox.Path, filepath.Join(filepath.Dir(db.Path), "tasks")+string(filepath.Separator)) || sandbox.State != "held" || sandbox.TaskID == 0 {
 				continue
 			}
 			task, err := db.TaskByID(ctx, project.ID, sandbox.TaskID)

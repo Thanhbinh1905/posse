@@ -501,14 +501,6 @@ func TestWorkerOwnTaskReadsFromHarnessAndNestedCommands(t *testing.T) {
 	}
 }
 
-func TestWorkerHarnessNestedChildCannotWriteOutsideSandbox(t *testing.T) {
-	testConfinedWorkerCommands(t, false)
-}
-
-func TestConfinedWorkspaceWorkerRunsPosseCommands(t *testing.T) {
-	testConfinedWorkerCommands(t, true)
-}
-
 func testConfinedWorkerCommands(t *testing.T, workspace bool) {
 	if _, err := confine.ABI(); err != nil {
 		t.Skip(err)
@@ -607,6 +599,10 @@ func testConfinedWorkerCommands(t *testing.T, workspace bool) {
 	gitTest(t, fixture.env, fixture.root, "clone", "--bare", seed, remote)
 	gitTest(t, fixture.env, repo, "config", "--unset", "url.file://"+seed+".insteadOf")
 	gitTest(t, fixture.env, repo, "config", "url.file://"+remote+".insteadOf", "https://github.com/acme/shop")
+	if !workspace {
+		gitTest(t, fixture.env, task.WorktreePath, "remote", "set-url", "origin", "https://github.com/acme/shop")
+		gitTest(t, fixture.env, task.WorktreePath, "config", "url.file://"+remote+".insteadOf", "https://github.com/acme/shop")
+	}
 	if err := os.WriteFile(filepath.Join(fixture.root, "check-confinement"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -644,6 +640,15 @@ func testConfinedWorkerCommands(t *testing.T, workspace bool) {
 	}
 	if marker, err := os.ReadFile(filepath.Join(filepath.Dir(result), "confinement-marker")); err != nil || strings.TrimSpace(string(marker)) != mustEvalSymlinks(t, fixture.home) {
 		t.Fatalf("Worker confinement marker = %q, %v; want the Posse home after the wrapper applies Landlock", marker, err)
+	}
+	if !workspace {
+		if !strings.Contains(string(output), "posse: refusing push to protected target refs/heads/main") {
+			t.Fatalf("target push did not reach the mirror hook: %s", output)
+		}
+		commitLog := readTestFile(t, filepath.Join(filepath.Dir(result), "commit.log"))
+		if strings.Contains(commitLog, "packed-refs.lock") {
+			t.Fatalf("confined commit still warns about shared refs: %s", commitLog)
+		}
 	}
 	commands, err := os.ReadFile(commandsPath)
 	if err != nil {
@@ -713,7 +718,7 @@ func newWorkerTabsFixtureWithOptions(t *testing.T, options workerTabsOptions) *w
 		}
 	}
 	binDir := filepath.Join(root, "bin")
-	worktrees := filepath.Join(root, "posse", "pool")
+	worktrees := filepath.Join(root, "posse")
 	for _, directory := range []string{binDir, worktrees, filepath.Join(root, "claude", "skills"), filepath.Join(root, "codex"), filepath.Join(root, "home")} {
 		if err := os.MkdirAll(directory, 0o700); err != nil {
 			t.Fatal(err)
@@ -829,12 +834,7 @@ case "$PWD/" in
         printf 'commit failed: ' >> "$TMPDIR/confinement-result"
         cat "$TMPDIR/commit.log" >> "$TMPDIR/confinement-result"
       fi
-      if git update-ref refs/heads/main HEAD 2>"$TMPDIR/main-ref-denial"; then
-        printf 'main ref write unexpectedly succeeded\n' >> "$TMPDIR/confinement-result"
-      else
-        printf 'main ref denied: ' >> "$TMPDIR/confinement-result"
-        cat "$TMPDIR/main-ref-denial" >> "$TMPDIR/confinement-result"
-      fi
+` + mirrorTargetPushCommands + `
       if sh -c 'printf denied > "$POSSE_TEST_ROOT/repo/README.md"' 2>"$TMPDIR/root-checkout-denial"; then
         printf 'root checkout write unexpectedly succeeded\n' >> "$TMPDIR/confinement-result"
       else

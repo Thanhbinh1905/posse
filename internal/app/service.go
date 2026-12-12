@@ -925,7 +925,7 @@ func (s *Service) prepareProjectWithOptions(ctx context.Context, db *store.DB, p
 		return cfg, err
 	}
 	if options.pollRepositories {
-		if _, err := s.syncProjectRoot(ctx, db, project, cfg, false); err != nil {
+		if err := s.syncTaskRepositories(ctx, db, project, cfg); err != nil {
 			return cfg, err
 		}
 		_, _ = s.availableUpdate(ctx, db, &project)

@@ -525,6 +525,15 @@ func (s *Service) spawnTask(ctx *axi.Context, args []string, generated *generate
 			}
 		}
 	}
+	admissionLock, err := acquireFileLock(ctx.Context, filepath.Join(home, "projects", project.Name, "admission.lock"))
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if admissionLock != nil {
+			_ = admissionLock.Close()
+		}
+	}()
 	branch := ""
 	if adoption != nil {
 		branch = adoption.Branch
@@ -642,6 +651,8 @@ func (s *Service) spawnTask(ctx *axi.Context, args []string, generated *generate
 		return ctx.Print(append(result, startPlanFields(cfg, project, brief, plan)...))
 	}
 	defer func() { _ = db.FinishIntent(ctx.Context, intent.ID, intent.ProcessID) }()
+	_ = admissionLock.Close()
+	admissionLock = nil
 	crashIntentAt("start", "after", "task.create")
 	task, err = db.TaskByID(ctx.Context, project.ID, taskID)
 	if err != nil {
@@ -745,7 +756,7 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 				}
 				return prepare.ClaudeTrustWorkspace(worktreePath, project.Root, worktrees)
 			}
-			return prepareSandboxForKind(kindConfig, worktreePath, project.Root)
+			return prepareSandboxForKind(kindConfig, worktreePath, project.Root, repositoryMirror(home, project))
 		})
 		if prepareErr != nil {
 			_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, prepareErr.Error())
@@ -843,7 +854,7 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 	case "opencode":
 		argsForAgent = append(argsForAgent, "--prompt", openingText)
 	}
-	gitRoot := project.Root
+	gitRoot := repositoryMirror(home, project)
 	if project.IsDirectory() {
 		gitRoot = ""
 	}
@@ -3520,7 +3531,7 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 				}
 				return prepare.ClaudeTrustWorkspace(filepath.Clean(task.WorktreePath), project.Root, worktrees)
 			}
-			return prepareSandboxForKind(kindConfig, filepath.Clean(task.WorktreePath), project.Root)
+			return prepareSandboxForKind(kindConfig, filepath.Clean(task.WorktreePath), project.Root, repositoryMirror(home, project))
 		}); err != nil {
 			return failure(axi.Failure("prepare_failed", err.Error(), false, "Inspect the Worker Sandbox and config before retrying"))
 		}
@@ -3638,7 +3649,7 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 			gitRepositories = append(gitRepositories, workerGitRepository{sandbox: member.repo.WorktreePath, root: member.target.Root})
 		}
 	} else if !project.IsDirectory() {
-		gitRepositories = []workerGitRepository{{sandbox: task.WorktreePath, root: project.Root}}
+		gitRepositories = []workerGitRepository{{sandbox: task.WorktreePath, root: repositoryMirror(home, project)}}
 	}
 	workerEnv, err := s.workerLaunchEnvironment(home, task.WorktreePath, scratchPath, filepath.Dir(relaunchPath), kind, session, cfg.Sandbox.Confine, project.ID, plan, gitRepositories)
 	if err != nil {
@@ -3796,17 +3807,6 @@ func truncateRelaunchMessage(message string) string {
 		cut--
 	}
 	return message[:cut] + "... [truncated]"
-}
-
-func prepareSandboxForKind(kind config.Kind, sandboxPath, projectRoot string) error {
-	switch kind.Prepare {
-	case "claude-trust":
-		return prepare.ClaudeTrust(sandboxPath, projectRoot)
-	case "codex-trust":
-		return prepare.CodexTrust(sandboxPath)
-	default:
-		return nil
-	}
 }
 
 func (s *Service) resolveDispatch(ctx context.Context, project store.Project, cfg config.Config, taskType, requested string) (dispatch.Resolution, error) {
