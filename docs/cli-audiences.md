@@ -40,12 +40,8 @@ The User-facing CLI is limited to commands the User invokes directly. The Lead a
 | `posse start` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
 | `posse task` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
 | `posse task add-member` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
-| `posse task amend` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
 | `posse signal` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
 | `posse publish` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
-| `posse validate` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
-| `posse candidate` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
-| `posse candidate abandon` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
 | `posse retitle` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
 | `posse pr` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
 | `posse pr inspect` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
@@ -62,18 +58,6 @@ The User-facing CLI is limited to commands the User invokes directly. The Lead a
 | `posse interrupt` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
 | `posse relaunch` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
 | `posse merge` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
-| `posse review` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
-| `posse review start` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
-| `posse review recover` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
-| `posse review fix` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
-| `posse review waive` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
-| `posse review carry` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
-| `posse review dispose` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
-| `posse review dispute` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
-| `posse review merge` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
-| `posse review followups` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
-| `posse review followups defer` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
-| `posse review followups resolve` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
 | `posse research` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
 | `posse research list` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
 | `posse research show` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
@@ -103,9 +87,6 @@ The User-facing CLI is limited to commands the User invokes directly. The Lead a
 | `posse skills add` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
 | `posse update` | human-facing | The User runs it directly for Project lifecycle, setup or diagnosis. |
 | `posse _update-preflight` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
-| `posse _greenhouse` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
-| `posse _greenhouse review` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
-| `posse _greenhouse stop` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
 | `posse setup` | human-facing | The User runs it directly for Project lifecycle, setup or diagnosis. |
 | `posse _home` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
 | `posse recover` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |

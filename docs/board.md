@@ -17,8 +17,8 @@ The Lead refreshes the data on every wake and keeps one Lavish poll running, so 
 - **Status strip:** Lead state, Pool used of `max_workers`, issues merged today, Tasks with red CI.
 - **Columns:** Needs you (failed, lost, stalled, blocked and needs-decision Tasks), Ready (open issues without a Task), Running (queued, spawning and working Tasks), PR waiting merge (done and merging Change Tasks), Merged (issues closed today and finished Research Tasks).
 - **Swimlanes:** one per parent spec issue, named by the `Parent spec: #N` line of each ticket, with closed and total tickets, for example `Spec #570 1/4`. Work without a spec sits in Loose work.
-- **Cards:** age, Profile, CI, Review Round, merge queue place, `blocked by` chips and a `stale` flag on issues older than 21 days. Queued Tasks show their wait reason.
-- **Peek panel:** the selected card's Intent block, last Signal, PR, CI, Review Round and ticket, or the issue's labels and body.
+- **Cards:** age, Profile, CI, merge queue place, `blocked by` chips and a `stale` flag on issues older than 21 days. Queued Tasks show their wait reason.
+- **Peek panel:** the selected card's Intent block, last Signal, PR, CI, and ticket, or the issue's labels and body.
 - **Activity line:** your starts and the newest open Notices.
 
 ## Keys
@@ -37,7 +37,7 @@ Dragging a Ready card onto Running asks for the same confirmation.
 
 ## Start from the board
 
-On confirm, the board sends a `posse-board-start` prompt with the issue number and a unique request ID. The card shows "sent, waiting for the Lead". The Lead writes a one-ticket Brief with `review: quick`, quotes the confirmation in `## Intent`, and starts it with `posse start --queue`. After the start succeeds or the Lead declines it, the Lead writes an empty marker named with the request ID in `board/start-completions/`. On refresh, the board replaces a successful start with its Task or returns a declined issue to Ready.
+On confirm, the board sends a `posse-board-start` prompt with the issue number and a unique request ID. The card shows "sent, waiting for the Lead". The Lead writes a one-ticket Change Brief using the configured delivery (`greenhouse`, `pr`, or `local`), quotes the confirmation in `## Intent`, and starts it with `posse start --queue`. After the start succeeds or the Lead declines it, the Lead writes an empty marker named with the request ID in `board/start-completions/`. On refresh, the board replaces a successful start with its Task or returns a declined issue to Ready.
 
 ## Data
 

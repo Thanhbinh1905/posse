@@ -30,7 +30,7 @@ Direct home upgrades are supported from v0.33.0. Update homes from an older rele
 
 To create the workspace from a Herdr shell instead, run `herdr workspace create --cwd /path/to/your/repository --focus`. Then run `posse up` in a shell in the new workspace.
 
-Each Herdr workspace holds one Project and its Lead. Workers use tabs inside that workspace. To work on another Project, create another workspace, not another tab or pane. Local delivery does not run automated verification. Pull-request delivery relies on forge CI at the exact commit being merged. Merge approval follows the Project's configured policy.
+Each Herdr workspace holds one Project and its Lead. Workers use tabs inside that workspace. To work on another Project, create another workspace, not another tab or pane. Task types are `change`, `research`, and `review`. Delivery modes are `greenhouse`, `pr`, and `local`: the Worker runs the Greenhouse pipeline, publishes a PR checked by forge CI, or leaves a committed branch for local integration without automated verification. Merge approval follows the Project's configured policy.
 
 ## Documentation
 

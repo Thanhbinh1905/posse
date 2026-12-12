@@ -14,7 +14,7 @@ Posse loads workflow skills only from the `[skills]` config block, which holds o
 |---|---|
 | `lead` | the Lead session |
 | `change` | Workers of Change Tasks, including their CI and review fix turns |
-| `review` | Review Round Workers |
+| `review` | Review Task Workers |
 | `research` | Research Workers |
 
 An entry is a bundled skill name or an absolute or `~/` path to a directory holding `SKILL.md`; Posse freezes that `SKILL.md` under the skill's frontmatter name. A config with an unknown name, a missing or unreadable directory, or a path skill named like a bundled skill fails to load with an error naming the entry. A Project list replaces the User list for that role. Without a `[skills]` block, sessions get only the platform skills.

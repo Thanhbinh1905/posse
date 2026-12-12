@@ -54,7 +54,7 @@ Each entry is a bundled skill name or an absolute or `~/` path to a directory ho
 |---|---|---|
 | `lead` | the Lead session | talk with the User, clarify, plan, split, supervise |
 | `change` | Workers of Change Tasks, including CI fix turns | edit code, test, open a PR |
-| `review` | Review Task Workers | review one Change, write a Report |
+| `review` | Review Task Workers | review a Change or publication-bound Report, record a verdict |
 | `research` | read-only Research Workers | read sources, write a Report |
 
 A Worker's protocol lists its role skills and the step each one belongs to: `posse-deslop` and `posse-no-comments` before the `done` Signal, and `posse-technical-writing` and `posse-unslop` on PR text, commit messages and Reports before `posse publish` and `done`. `posse publish` and `posse signal done` print a `skill_checklist` of the role skills for that step. Claude Workers launched with the Posse `PostToolUse` hook record each Skill call automatically. Pi Workers run `posse _skill-use <skill-name>` after invoking or reading a role skill. For both kinds, the checklist marks each skill `yes` or `no`, and `posse show <task>` lists `role_skills` with their use counts. Codex Workers and Claude Tasks launched before the hook existed show `not recorded`; their `posse show` output explains that uses are not recorded.

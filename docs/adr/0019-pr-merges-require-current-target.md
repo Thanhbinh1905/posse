@@ -2,7 +2,7 @@
 
 Amended 2026-10-24: the rule is optional and off by default; see [Amendment](#amendment-optional-and-off-by-default).
 
-**Current status:** [ADR 0024](0024-built-in-validation-replaces-no-mistakes.md) and spec section 25.17 record the removal of no-mistakes (V15, #305); its recovery-run rule below no longer applies.
+**Current status:** Delivery follows [spec section 25](../spec.md#25-delivery); the historical no-mistakes recovery rule no longer applies.
 
 ## Context
 
