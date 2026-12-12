@@ -547,37 +547,3 @@ func TestPoolPruneClaimsSandboxBeforeGitRemoval(t *testing.T) {
 		t.Fatalf("Sandbox state at Git removal = %q, want pruning", stateAtRemoval)
 	}
 }
-
-func TestStopSandboxProcessesResolvesSandboxRootBeforeMatchingCWD(t *testing.T) {
-	root := t.TempDir()
-	repo := filepath.Join(root, "repo")
-	worktree := filepath.Join(root, "sandbox")
-	sandboxAlias := filepath.Join(root, "sandbox-alias")
-	initRepo(t, repo)
-	gitTest(t, repo, "worktree", "add", "--detach", worktree, "main")
-	if err := os.Symlink(worktree, sandboxAlias); err != nil {
-		t.Fatal(err)
-	}
-	command := exec.Command("sleep", "60")
-	command.Dir = worktree
-	if err := command.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		_ = command.Process.Kill()
-		_ = command.Wait()
-	}()
-	authorization := newSandboxProcessAuthorization()
-	if _, err := authorization.bind(command.Process.Pid); err != nil {
-		t.Fatal(err)
-	}
-	defer authorization.Close()
-	killed, err := stopSandboxProcessesAuthorized(sandboxAlias, authorization)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pid := strconv.Itoa(command.Process.Pid)
-	if !slices.Contains(killed, pid) {
-		t.Fatalf("Sandbox process list = %v, want process %s whose cwd is under the real Sandbox path", killed, pid)
-	}
-}

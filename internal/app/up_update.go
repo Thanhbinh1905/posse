@@ -33,6 +33,9 @@ func (s *Service) up(ctx *axi.Context, args []string) error {
 	err = retryBusy(ctx.Context, commandContentionAttempts, commandContentionDelay, func() error {
 		return s.upCore(ctx, args)
 	})
+	if err == nil && !systemdUserManagerReachable(ctx.Context) {
+		_, _ = fmt.Fprintln(ctx.ErrOut, taskScopeDegradedNotice)
+	}
 	if !known {
 		return err
 	}

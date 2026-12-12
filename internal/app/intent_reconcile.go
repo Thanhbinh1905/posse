@@ -156,8 +156,7 @@ func (s *Service) reconcileIntentsMode(ctx context.Context, db *store.DB, projec
 						}
 						if err == nil && strings.TrimSpace(quote) == "" {
 							err = fmt.Errorf("discard recovery has no recorded User approval quote")
-						} else if err == nil && payload.Worker == nil {
-							// Legacy or pre-binding crashes have no retained stop authority.
+						} else if err == nil {
 							err = s.requireNoLiveTaskAgent(ctx, project, task)
 						}
 						if err == nil {

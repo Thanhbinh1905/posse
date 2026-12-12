@@ -2104,7 +2104,7 @@ model = "test"
 	}
 	if daemonPID <= 1 {
 		pids, _ := processIDsInRoots([]ownedProcessRoot{{path: fixture.task.WorktreePath, includeOpenFiles: true, includeMappedFiles: true}})
-		t.Fatalf("fake Codex harness did not leave a re-parented app-server in the Sandbox: PIDs=%v details=%v", pids, taskOwnedProcessDetails(pids))
+		t.Fatalf("fake Codex harness did not leave a re-parented app-server in the Sandbox: PIDs=%v details=%v", pids, processDetails(pids))
 	}
 	t.Cleanup(func() { _ = stopTaskHarnessDaemons(fixture.task.WorktreePath) })
 	if _, err := fixture.service.relaunchTask(ctx, fixture.db, fixture.home, fixture.project, fixture.cfg, fixture.task, "fast"); err != nil {

@@ -48,6 +48,7 @@ jobs:
         with:
           cache: e2e
       - uses: ./.github/actions/herdr
+      - uses: ./.github/actions/systemd-user
       - name: Run every E2E test twice and repeat the stopped Worker relaunch
         env:
           POSSE_E2E_RELAUNCH_STRESS: "1"

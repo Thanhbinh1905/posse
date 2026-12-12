@@ -3,6 +3,7 @@
 package app
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -96,4 +97,16 @@ func TestUnknownSandboxProcessIsNotSignalledAndRefusalGivesCommand(t *testing.T)
 			t.Errorf("refusal %q does not include %q", details, want)
 		}
 	}
+}
+
+func sandboxProcessParentID(pid int) (int, error) {
+	stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
+		return 0, err
+	}
+	fields := strings.Fields(string(stat)[strings.LastIndexByte(string(stat), ')')+1:])
+	if len(fields) < 2 {
+		return 0, fmt.Errorf("process stat for PID %d has no parent process", pid)
+	}
+	return strconv.Atoi(fields[1])
 }

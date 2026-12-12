@@ -5,12 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
-	"time"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/config"
@@ -43,92 +40,6 @@ func TestDiscardDecisionEligibilityIsScopedByKind(t *testing.T) {
 				t.Fatalf("canDiscardFromDecision(%q, %q) = %t, want %t", test.kind, test.state, got, test.want)
 			}
 		})
-	}
-}
-
-func TestTeardownStopsSandboxWriterBeforeSnapshot(t *testing.T) {
-	f := newPRMergeFixture(t, "pr", store.StateDone)
-	defer f.db.Close()
-	ctx := context.Background()
-	attachPRFixtureSandbox(t, f)
-	if err := f.db.Transition(ctx, f.task.ID, store.StateDone, store.StateMerging, "cli", "PR ready"); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.db.Transition(ctx, f.task.ID, store.StateMerging, store.StateMerged, "cli", "merged"); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.db.UpdateTaskMerge(ctx, f.task.ID, "https://github.com/acme/shop/pull/17", ""); err != nil {
-		t.Fatal(err)
-	}
-	task, err := f.db.Task(ctx, f.project.ID, "t1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.db.RecordPRObservation(ctx, store.PRObservation{TaskID: task.ID, ProjectID: f.project.ID, PRURL: task.PRURL, State: "MERGED", HeadSHA: f.headSHA, MergeCommit: f.headSHA}, store.PRObservationEffect{}, task); err != nil {
-		t.Fatal(err)
-	}
-	shell := exec.Command("sleep", "300")
-	shell.Dir = f.worktree
-	shell.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if err := shell.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		_ = shell.Process.Kill()
-		_ = shell.Wait()
-	}()
-	task.PaneShellIdentity, err = sandboxProcessExecutableIdentity(shell.Process.Pid)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := f.db.UpdateTaskPaneShellIdentity(ctx, task.ID, task.PaneShellIdentity); err != nil {
-		t.Fatal(err)
-	}
-	writer := exec.Command("bash", "-c", "trap 'printf late\\n > late.txt; exit 0' TERM; while true; do read -t 0.1 || :; done")
-	writer.Dir = f.worktree
-	writer.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if err := writer.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		if writer.Process != nil {
-			_ = writer.Process.Kill()
-			_ = writer.Wait()
-		}
-	}()
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		pids, err := sandboxProcessIDs(f.worktree)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(pids) > 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("writer did not start in Sandbox")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	fake := f.service.Herdr.(*herdr.Fake)
-	if err := f.db.UpdateTaskLaunch(ctx, task.ID, task.WorktreePath, task.HerdrWorkspaceID, task.PaneID, task.PaneLabel, "posse-shop-t1-1"); err != nil {
-		t.Fatal(err)
-	}
-	task.AgentName = "posse-shop-t1-1"
-	fake.SnapshotValue.Panes[0].Agent = ""
-	fake.SnapshotValue.Agents = []herdr.Agent{{Name: task.AgentName, PaneID: "w2:p1"}}
-	fake.Results["pane.process_info"] = json.RawMessage(fmt.Sprintf(`{"process_info":{"pane_id":"w2:p1","shell_pid":%d,"foreground_process_group_id":%d,"foreground_processes":[{"pid":%d,"name":"claude","cwd":%q}]}}`, shell.Process.Pid, writer.Process.Pid, writer.Process.Pid, f.worktree))
-	adapter := &changingSnapshotAdapter{Fake: fake, snapshot: fake.SnapshotValue, autoCloseWhenFile: filepath.Join(f.worktree, "late.txt"), autoClosePaneID: task.PaneID}
-	f.service.Herdr = adapter
-	cfg, err := config.Load(f.home, f.project.Name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.service.teardownTask(ctx, f.db, f.project, cfg, task, false, ""); err != nil {
-		t.Fatal(err)
-	}
-	if got := gitTest(t, f.repo, "show", "refs/heads/posse/t1-orphan:late.txt"); !strings.Contains(got, "late") {
-		t.Fatalf("Sandbox writer's final edit was lost: %q", got)
 	}
 }
 

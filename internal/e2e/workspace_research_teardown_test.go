@@ -674,7 +674,7 @@ esac
 		teardown := exec.Command(binary, "teardown", "t8")
 		teardown.Dir, teardown.Env = workspace, leadEnv
 		output, err := teardown.CombinedOutput()
-		if err == nil || !strings.Contains(string(output), "unverified process") {
+		if err == nil || !strings.Contains(string(output), "live processes still reference it") {
 			t.Fatalf("Teardown did not refuse the unproved t8 process: err=%v output=%s", err, output)
 		}
 		if err := process.Process.Kill(); err != nil {

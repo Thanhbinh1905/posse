@@ -84,12 +84,12 @@ func taskHoldsSandboxState(state store.State) bool {
 }
 
 // finishedTaskProcesses lists the live processes attributable to a finished
-// Task: members of its cgroup or marker, processes that reference its scratch,
+// Task: members of its scope or marker, processes that reference its scratch,
 // and processes in its Sandbox while the Task still holds it. A released
 // Sandbox may serve another Task or none, so its processes are not this Task's.
 func finishedTaskProcesses(home string, project store.Project, task store.Task) ([]taskProcessDetail, []string) {
 	problems := []string{}
-	processes := taskContainmentProcessDetails(task)
+	processes := taskProcessDetails(home, project.Name, task)
 	if task.SandboxID != 0 && task.WorktreePath != "" {
 		sandboxProcesses, err := sandboxTaskProcessDetails(task.WorktreePath)
 		if err != nil {

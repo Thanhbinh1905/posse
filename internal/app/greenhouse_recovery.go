@@ -121,7 +121,7 @@ func (s *Service) reviewRecover(out *axi.Context, args []string) error {
 	if pinnedHead != head {
 		return axi.Failure("greenhouse_head_mismatch", "the pinned Greenhouse review does not match the requested head", false)
 	}
-	daemon, err := newGreenhouseDaemon(ctx, db, home, override)
+	daemon, err := newGreenhouseDaemon(home, override)
 	if err != nil {
 		return err
 	}

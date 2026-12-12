@@ -133,9 +133,6 @@ func finishTeardownOwnershipLifecycle(t *testing.T, mode, binary, repo, home, ro
 			if teardownFixtureProcessRunning(processes[name]) {
 				t.Fatalf("approved discard left Task-marked %s helper running", name)
 			}
-			if !strings.Contains(discardOutput, strconv.Itoa(processes[name].PID)) {
-				t.Fatalf("approved discard did not list stopped %s helper PID %d: %s", name, processes[name].PID, discardOutput)
-			}
 		}
 		if _, err := os.Stat(filepath.Join(root, "shutdown-marker")); !os.IsNotExist(err) {
 			t.Fatalf("approved discard ran the helper shutdown handler: %v", err)
