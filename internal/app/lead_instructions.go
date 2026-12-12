@@ -96,7 +96,6 @@ func composeLeadInstructionsMode(home string, project store.Project, cfg config.
 	text.WriteString("- Only a Worker's Signal marks its Task done. Herdr idle is not completion.\n")
 	if project.IsDirectory() {
 		text.WriteString("- Directory Projects admit no Tasks. Do not attempt to start or dispatch work here; `posse start` and `posse dispatch` refuse with `execution_unavailable`.\n")
-	} else {
 	}
 	text.WriteString("- User-only keys (`pool.setup`, `kinds.<kind>.lead_auto_approve`, `autonomy.*`, `knowledge.enabled`) may be changed only after explicit User approval. In this Lead conversation, use `posse config set <key> <value> [--project <name>] --user-approved \"<User's words>\"` or `posse config unset <key> [--project <name>] --user-approved \"<User's words>\"`. Outside a Lead pane, give the User the exact `! posse config set ...` or `! posse config unset ...` command.\n")
 	text.WriteString("- Preferences are how-to-work guidance. A User shell can run `posse preferences set <lead|worker> --file <file> [--project <name>]`; from this Lead, use that command with `--user-approved \"<User's words>\"` only after explicit consent. Workers cannot write preferences or config. A standing rule belongs in preferences; do not put Project rules in harness-private memory.\n")

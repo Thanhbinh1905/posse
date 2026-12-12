@@ -119,7 +119,7 @@ The pointer holds one absolute path to an existing folder. Posse refuses a point
 
 ## 4. Configuration
 
-TOML. The effective config of a Project is the global file with the Project file merged over it: scalars and tables override key by key; `[[dispatch]]` lists concatenate with Project rules first. `defaults.delivery` selects `greenhouse`, `pr`, or `local`; a Brief selects `delivery:` (section 25).
+TOML. The effective config of a Project is the global file with the Project file merged over it: scalars and tables override key by key; `[[dispatch]]` lists concatenate with Project rules first. `defaults.delivery` selects `greenhouse`, `pr`, or `local`; a Brief selects `delivery:` (section 25). Planned workflow-profile overrides replace a named profile as a whole (ADR 0027), not by concatenating stages.
 
 ```toml
 # ~/.posse/config.toml
@@ -1203,6 +1203,10 @@ The PR watch (section 14) records each observation by head. For a Change Task in
 - **Rerun records.** Every automatic rerun (cancelled or flake) and every `posse pr rerun` is recorded with its check, tests and outcome: `pending` until the head's checks finish, then `passed`, or `failed` when the check still fails; `request_failed` when the forge refused it. `posse pr inspect` lists them.
 - **Fix rounds.** For any other failed required check on the current head, Posse fetches failed-log tails (`gh run view --log-failed`, bounded to 200 lines per check; GitLab job trace), then queues one fix instruction with check names, log URLs and tails, and raises `ci_fix_queued`. On GitHub, which reports a failed rollup as soon as one check fails, Posse waits until every check on the head has completed so the instruction names every failed check in the run. Instructions are deduplicated by the set of failing check names per head, so a repeated observation does not queue twice. Each queued instruction consumes one CI fix round. When none remain, Posse raises `ci_fix_exhausted` (in addition to `pr_checks_failed`), and the Lead decides. While rounds remain, the Lead does not send its own fix for the same failure; it may rerun a flaky check or add diagnosis.
 - Stale observations (section 14) never start a fix round. A behind head gets the freshness instruction instead. Cancellation reruns change no code and consume no code-fix round.
+
+### 25.4 Head continuity
+
+Automatic freshness and CI instructions record `expected_base_head`. The Worker's next done Signal must descend from that head; otherwise `head_discontinuity` names both heads. The PR watch raises the same Notice when the PR head differs from `gated_sha`. Publication refuses non-fast-forward pushes unless the User approves a single-repository rewrite through `posse publish --rewrite --user-approved "<User's words>"`. Merge requires the forge head, `gated_sha`, and the newest green observation to name the same commit.
 
 ## 26. Native research children
 
