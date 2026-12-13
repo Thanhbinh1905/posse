@@ -326,16 +326,6 @@ while IFS= read -r line; do :; done
 		if ok, reason := waitForEvent(t, func() bool { return len(watchPIDs(root)) == 0 }, nil); !ok {
 			t.Fatalf("fixture Watch did not stop before creating the unrelated Task: %s; live PIDs=%v", reason, watchPIDs(root))
 		}
-		// Prevent the active Lead from restarting its poll-only Watch while
-		// the synthetic Task moves through states without a Worker pane.
-		recovery, err := db.WatchRecovery(context.Background(), project.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		recovery.RetryAt = time.Now().Add(time.Hour).UnixMilli()
-		if err := db.SetWatchRecovery(context.Background(), project.ID, recovery); err != nil {
-			t.Fatal(err)
-		}
 		otherID, err := db.CreateTask(context.Background(), project.ID, store.Task{Seq: 2, Type: "research", Title: "Other Task"})
 		if err != nil {
 			t.Fatal(err)

@@ -163,7 +163,6 @@ func TestForgeProbeTimeoutIsCachedForForegroundButRetriedByWatch(t *testing.T) {
 	t.Setenv("POSSE_HOME", filepath.Join(root, "posse"))
 	t.Setenv("HOME", filepath.Join(root, "home"))
 	t.Setenv("POSSE_PROBE_LOG", logPath)
-	t.Setenv("POSSE_WATCH_TOKEN", "")
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(`#!/bin/sh
 printf 'gh\n' >> "$POSSE_PROBE_LOG"
@@ -196,7 +195,8 @@ printf 'gh\n' >> "$POSSE_PROBE_LOG"
 	if err != nil || strings.Count(string(calls), "gh\n") != 1 {
 		t.Fatalf("foreground timeout was not negatively cached: calls=%q err=%v", calls, err)
 	}
-	t.Setenv("POSSE_WATCH_TOKEN", "watch-token")
+	daemonProcess = true
+	t.Cleanup(func() { daemonProcess = false })
 	probe()
 	probe()
 	calls, err = os.ReadFile(logPath)

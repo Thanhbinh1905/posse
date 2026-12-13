@@ -38,36 +38,9 @@ func (s *Service) down(ctx *axi.Context, args []string) error {
 	if execute && strings.TrimSpace(quote) == "" {
 		return axi.Failure("down_approval_required", "posse down --execute discards unmerged work and needs User approval", false, "Show `posse down --plan` to the User, then pass `--user-approved \"<User's words>\"`")
 	}
-	dir, err := currentDir()
+	db, home, err := s.openDBForDown(ctx.Context)
 	if err != nil {
 		return err
-	}
-	db, home, err := s.openDB()
-	if err != nil {
-		if !storeBusyOpenFailure(err) {
-			return err
-		}
-		readDB, readErr := store.OpenReadOnly(home)
-		if readErr != nil {
-			return errors.Join(err, readErr)
-		}
-		request, validationErr := s.validateDownRequest(ctx.Context, readDB, execute)
-		closeErr := readDB.Close()
-		if validationErr != nil {
-			return validationErr
-		}
-		if closeErr != nil {
-			return closeErr
-		}
-		if stopErr := stopProjectPollerAfterContention(ctx.Context, home, request.project); stopErr != nil {
-			return errors.Join(err, stopErr)
-		}
-		// Retry opening the database only after the read-only validation above
-		// identifies and stops this Project's poller.
-		db, home, err = s.openDBForDown(ctx.Context, dir)
-		if err != nil {
-			return err
-		}
 	}
 	defer db.Close()
 	request, err := s.validateDownRequest(ctx.Context, db, execute)
@@ -76,31 +49,16 @@ func (s *Service) down(ctx *axi.Context, args []string) error {
 	}
 	project, callerPaneID := request.project, request.callerPaneID
 	var tornDown []any
-	if execute {
-		err := stopProjectWatchesBeforeDownTeardown(ctx.Context, func(stopCtx context.Context) error {
-			return s.stopDownProjectWatches(stopCtx, home, project)
-		}, func() error {
-			var teardownErr error
-			tornDown, teardownErr = s.teardownTasksForDown(ctx.Context, db, project, quote)
-			return teardownErr
-		})
-		if err != nil {
-			return err
-		}
-	}
-	// If the Watch is wedged while holding SQLite's writer lock, stop that
-	// exact Project process and retry the state change once its connection closes.
-	// Mark the Project down before closing anything, so the pane and
-	// workspace close events this command causes do not recover it.
+	// Mark the Project down before stopping anything, so the daemon stops
+	// serving it and the pane and workspace close events this command causes
+	// do not recover it.
 	if err := db.MarkProjectDown(ctx.Context, project.ID); err != nil {
-		if !store.IsBusy(err) {
-			return err
-		}
-		if stopErr := stopProjectPollerAfterContention(ctx.Context, home, project); stopErr != nil {
-			return errors.Join(err, stopErr)
-		}
-		if retryErr := db.MarkProjectDown(ctx.Context, project.ID); retryErr != nil {
-			return retryErr
+		return err
+	}
+	if execute {
+		var teardownErr error
+		if tornDown, teardownErr = s.teardownTasksForDown(ctx.Context, db, project, quote); teardownErr != nil {
+			return teardownErr
 		}
 	}
 	snapshot, err := s.snapshot(ctx.Context)
@@ -115,7 +73,7 @@ func (s *Service) down(ctx *axi.Context, args []string) error {
 	var callerLead *herdr.Pane
 	for _, pane := range snapshot.Panes {
 		isLead := pane.Label == leadLabel || project.LeadPaneID != "" && pane.PaneID == project.LeadPaneID && pane.WorkspaceID == project.HerdrWorkspaceID
-		if !isLead && pane.Label != watchTabLabel(project) {
+		if !isLead {
 			continue
 		}
 		if request.liveLead && pane.PaneID == callerPaneID {
@@ -148,39 +106,16 @@ func (s *Service) down(ctx *axi.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var owned, watches, leadWatches []watchProcess
+	var owned []watchProcess
 	for _, process := range processes {
-		if !processBelongsToProject(process, project) {
-			continue
-		}
-		owned = append(owned, process)
-		if process.PollOnly {
-			watches = append(watches, process)
-		} else {
-			leadWatches = append(leadWatches, process)
+		if processBelongsToProject(process, project) {
+			owned = append(owned, process)
 		}
 	}
-	if remaining, err := stopWatchProcesses(ctx.Context, home, leadWatches); err != nil {
+	if remaining, err := stopWatchProcesses(ctx.Context, home, owned); err != nil {
 		return err
 	} else if !allWatchesStopped(remaining) {
 		return axi.Failure("watch_stop_failed", "a Watch of Project "+project.Name+" is still running", true, "Retry `posse down`")
-	}
-	for _, watch := range watches {
-		if err := stopStoredWatchRuntimeForDown(ctx.Context, home, watch); err != nil {
-			return axi.Failure("watch_stop_failed", "the Project watch is still completing maintenance", true, "Retry `posse down` after it stops")
-		}
-	}
-	if !allWatchesStopped(owned) {
-		return axi.Failure("watch_stop_failed", "a Watch of Project "+project.Name+" is still running", true, "Retry `posse down`")
-	}
-	watch, err := db.WatchRuntime(ctx.Context, project.ID)
-	if err != nil {
-		return err
-	}
-	if watch.PID > 0 {
-		if err := db.ClearWatchRuntime(ctx.Context, project.ID, watch.PID, watch.Token); err != nil {
-			return err
-		}
 	}
 	if err := db.ClearDownProjectLead(ctx.Context, project.ID); err != nil {
 		return err
@@ -194,6 +129,9 @@ func (s *Service) down(ctx *axi.Context, args []string) error {
 		}
 	}
 	if err := s.regenerateProjects(ctx.Context, db); err != nil {
+		return err
+	}
+	if err := s.stopDaemonAfterLastDown(ctx.Context, db, home); err != nil {
 		return err
 	}
 	if callerLead != nil {
@@ -214,31 +152,6 @@ func (s *Service) down(ctx *axi.Context, args []string) error {
 		result = append(result, axi.Field{Key: "kept_panes", Value: stringsToAny(kept)})
 	}
 	return ctx.Print(append(result, axi.Field{Key: "help", Value: []any{"Run `posse up` here to start the Lead again"}}))
-}
-
-func (s *Service) stopDownProjectWatches(ctx context.Context, home string, project store.Project) error {
-	if s.downWatchStop != nil {
-		return s.downWatchStop(ctx, home, project)
-	}
-	processes, err := s.runningWatches(ctx, home)
-	if err != nil {
-		return err
-	}
-	for _, process := range processes {
-		if process.PollOnly && processBelongsToProject(process, project) {
-			if err := stopStoredWatchRuntimeForDown(ctx, home, process); err != nil {
-				return axi.Failure("watch_stop_failed", "the Project watch is still completing maintenance: "+err.Error(), true, "Retry `posse down --execute` after it stops")
-			}
-		}
-	}
-	return nil
-}
-
-func stopProjectWatchesBeforeDownTeardown(ctx context.Context, stopWatches func(context.Context) error, teardownTasks func() error) error {
-	if err := stopWatches(ctx); err != nil {
-		return err
-	}
-	return teardownTasks()
 }
 
 type downRequest struct {
@@ -446,14 +359,6 @@ func (s *Service) downPlan(ctx *axi.Context) error {
 	})
 }
 
-func storeBusyOpenFailure(err error) bool {
-	if store.IsBusy(err) {
-		return true
-	}
-	var failure *axi.Error
-	return errors.As(err, &failure) && failure.Code == "store_busy"
-}
-
 // closeOwnPane closes a Posse pane's tab when the tab holds nothing else, and
 // only the pane when the tab also holds panes Posse does not own.
 func (s *Service) closeOwnPane(ctx context.Context, snapshot herdr.Snapshot, pane herdr.Pane) error {
@@ -481,15 +386,10 @@ func stringsToAny(values []string) []any {
 	return result
 }
 
-func (s *Service) openDBForDown(ctx context.Context, dir string) (*store.DB, string, error) {
+func (s *Service) openDBForDown(ctx context.Context) (*store.DB, string, error) {
 	db, home, err := s.openDB()
 	if err == nil || !retryableStoreBusy(err) {
 		return db, home, err
-	}
-	if s.canStopProjectPollerFromDown(ctx) {
-		if _, stopErr := stopProjectPollerAtDirectoryAfterContention(ctx, home, dir); stopErr != nil {
-			return nil, home, errors.Join(err, stopErr)
-		}
 	}
 	for retry := 0; retry < 2; retry++ {
 		timer := time.NewTimer(time.Duration(50<<retry) * time.Millisecond)
@@ -510,42 +410,4 @@ func (s *Service) openDBForDown(ctx context.Context, dir string) (*store.DB, str
 func retryableStoreBusy(err error) bool {
 	var failure *axi.Error
 	return errors.As(err, &failure) && failure.Code == "store_busy" && failure.Retryable
-}
-
-func (s *Service) canStopProjectPollerFromDown(ctx context.Context) bool {
-	if os.Getenv(workerHomeEnv) != "" {
-		return false
-	}
-	paneID := os.Getenv("HERDR_PANE_ID")
-	for _, ancestor := range processAncestors(procRoot, os.Getpid()) {
-		if ancestor.env[workerHomeEnv] != "" || ancestor.agent {
-			return false
-		}
-		for _, key := range agentEnvironment {
-			if ancestor.env[key] != "" {
-				return false
-			}
-		}
-		if paneID == "" {
-			paneID = ancestor.env["HERDR_PANE_ID"]
-		}
-	}
-	for _, key := range agentEnvironment {
-		if os.Getenv(key) != "" {
-			return false
-		}
-	}
-	if paneID == "" {
-		return true
-	}
-	snapshot, err := s.snapshot(ctx)
-	if err != nil {
-		return false
-	}
-	for _, pane := range snapshot.Panes {
-		if pane.PaneID == paneID {
-			return pane.Agent == "" || pane.AgentStatus == "exited" || pane.AgentStatus == "stopped"
-		}
-	}
-	return false
 }

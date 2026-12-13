@@ -89,12 +89,12 @@ func fixtureSpawnedProcesses(root string) ([]isolatedHerdrServerProcess, error) 
 
 func isHiddenWatch(process isolatedHerdrServerProcess) bool {
 	args := strings.Fields(process.Args)
-	return len(args) == 3 && args[1] == "watch" && args[2] == "--poll-only"
+	return len(args) == 2 && args[1] == "_daemon" || len(args) == 3 && args[1] == "watch" && args[2] == "--poll-only"
 }
 
-// guardSpawnedProcesses runs when the test ends. It stops the hidden
-// Project Watches posse spawned from root, which have no owner but the
-// fixture, then fails the test if any other process of the fixture is still
+// guardSpawnedProcesses runs when the test ends. It stops the Posse daemon
+// and hidden Project Watches posse spawned from root, which have no owner but
+// the fixture, then fails the test if any other process of the fixture is still
 // running.
 // Cleanups run last-in first-out, so a guard registered after the fixture root
 // runs before the root is removed.

@@ -25,7 +25,7 @@ func TestStoppingBackgroundWatchReleasesActiveForgePoll(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, noticeID, _ := seedRetryableForgeWatchFixture(t, f)
-	runPosse(t, f.binary, f.repo, f.env, "watch", "--repair")
+	startFixtureDaemon(t, f.binary, f.repo, f.env)
 	// Stop while the real background process owns its five-minute poll
 	// lease, rather than relying on a race with the fixture's first empty poll.
 	if !waitForCondition(10*time.Second, func() bool {
@@ -33,9 +33,8 @@ func TestStoppingBackgroundWatchReleasesActiveForgePoll(t *testing.T) {
 		return err == nil
 	}) {
 		watchLog, _ := os.ReadFile(filepath.Join(f.home, "projects", f.project.Name, "watch.log"))
-		watch, _ := f.db.WatchRuntime(context.Background(), f.project.ID)
 		notices, _ := f.db.Notices(context.Background(), f.project.ID, false)
-		t.Fatalf("background Watch did not start the controlled forge probe: watch=%#v pids=%v log=%s notices=%#v", watch, watchPIDs(f.root), watchLog, notices)
+		t.Fatalf("background Watch did not start the controlled forge probe: pids=%v log=%s notices=%#v", watchPIDs(f.root), watchLog, notices)
 	}
 	stopLiveWatchRuntime(t, f.root)
 	var claimUntil int64

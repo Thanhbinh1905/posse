@@ -334,7 +334,7 @@ func (s *Service) wait(ctx *axi.Context, args []string) error {
 	stopSignals := make(chan os.Signal, 1)
 	signal.Notify(stopSignals, syscall.SIGTERM)
 	defer signal.Stop(stopSignals)
-	parsed, err := parseArgs("watch", args, map[string]flagSpec{"timeout": {}, "ack": {}, "requeue": {}, "destination": {}, "receipt": {}, "receipt-outcome": {}, "receipt-token": {}, "continue-fresh": {boolean: true}, "handoff": {boolean: true}, "quiet-routine": {boolean: true}, "poll-only": {boolean: true}, "repair": {boolean: true}, "status": {boolean: true}})
+	parsed, err := parseArgs("watch", args, map[string]flagSpec{"timeout": {}, "ack": {}, "requeue": {}, "destination": {}, "receipt": {}, "receipt-outcome": {}, "receipt-token": {}, "continue-fresh": {boolean: true}, "handoff": {boolean: true}, "quiet-routine": {boolean: true}, "poll-only": {boolean: true}, "status": {boolean: true}})
 	if err != nil {
 		return err
 	}
@@ -349,11 +349,8 @@ func (s *Service) wait(ctx *axi.Context, args []string) error {
 		}
 		timeout = time.Duration(milliseconds) * time.Millisecond
 	}
-	if parsed.Bool("continue-fresh") && (!parsed.Bool("handoff") || !strings.HasPrefix(parsed.Flags["destination"], "pi:") || parsed.Bool("repair") || parsed.Bool("status") || parsed.Bool("poll-only") || parsed.Flags["receipt"] != "") {
+	if parsed.Bool("continue-fresh") && (!parsed.Bool("handoff") || !strings.HasPrefix(parsed.Flags["destination"], "pi:") || parsed.Bool("status") || parsed.Bool("poll-only") || parsed.Flags["receipt"] != "") {
 		return axi.Usage("--continue-fresh requires a Pi handoff destination and keeps uncertain batches held")
-	}
-	if parsed.Bool("repair") && (parsed.Flags["timeout"] != "" || parsed.Flags["ack"] != "" || parsed.Flags["requeue"] != "" || parsed.Flags["destination"] != "" || parsed.Flags["receipt"] != "" || parsed.Flags["receipt-outcome"] != "" || parsed.Flags["receipt-token"] != "" || parsed.Bool("handoff") || parsed.Bool("quiet-routine") || parsed.Bool("poll-only")) {
-		return axi.Usage("--repair cannot be combined with Watch wait or delivery options")
 	}
 	if parsed.Bool("status") {
 		if parsed.Flags["destination"] == "" || len(parsed.Flags) != 2 {
@@ -380,21 +377,16 @@ func (s *Service) wait(ctx *axi.Context, args []string) error {
 		}
 		return ctx.Print(handoffWatchResult(state, parsed.Flags["destination"], holder))
 	}
-	if parsed.Bool("repair") {
-		return s.repairWatch(ctx, db, home, project)
-	}
-	// Keep the Project observer alive independently of receipt work; its poller
-	// performs maintenance out of process while adapters own receiver re-arming.
-	if !parsed.Bool("poll-only") && parsed.Flags["receipt"] == "" {
-		if err := s.ensureWatchRuntime(ctx.Context, db, home, project); err != nil {
-			fmt.Fprintf(ctx.ErrOut, "Watch supervision for %s failed: %v\n", project.Name, err)
-		}
+	if parsed.Bool("poll-only") && os.Getenv("POSSE_WATCH_STARTED_AT") != "" {
+		// A per-Project watch of a release before the daemon re-execs into
+		// this binary after an update; the daemon replaces it.
+		return nil
 	}
 	if parsed.Bool("poll-only") {
 		if parsed.Flags["ack"] != "" || parsed.Flags["requeue"] != "" || parsed.Flags["destination"] != "" || parsed.Flags["receipt"] != "" || parsed.Flags["receipt-outcome"] != "" || parsed.Flags["receipt-token"] != "" || parsed.Bool("quiet-routine") || parsed.Bool("handoff") {
 			return axi.Usage("--poll-only cannot deliver or acknowledge Notices")
 		}
-		return s.runProjectWatchRuntime(ctx, db, project, timeout, stopSignals)
+		return s.runWatchLoop(ctx, db, project, timeout, stopSignals)
 	}
 	if err := s.requireLead(ctx.Context, db, project); err != nil {
 		return err
@@ -505,7 +497,7 @@ func (s *Service) wait(ctx *axi.Context, args []string) error {
 			if !s.waitForWatchMaintenance(4 * time.Second) {
 				fmt.Fprintln(ctx.ErrOut, "Watch maintenance shutdown timed out; unfinished poll claims will expire")
 			}
-			return s.reportWatchStopped(ctx, project, false)
+			return s.reportWatchStopped(ctx, project)
 		default:
 		}
 		var retryDelivery *store.NoticeDelivery
@@ -746,9 +738,9 @@ func (s *Service) wait(ctx *axi.Context, args []string) error {
 			if len(os.Args) > 1 && os.Args[1] == "_claude-stop" {
 				// The hook cannot re-exec after consuming stdin. Its setup-manifest binary may differ, so only an explicit marker can request one rewake.
 				if watchReexecRequested(home, os.Getpid()) {
-					return s.reportWatchStopped(ctx, project, false)
+					return s.reportWatchStopped(ctx, project)
 				}
-			} else if err := s.reexecWatchIfUpdated(project.ID, nil); err != nil {
+			} else if err := s.reexecWatchIfUpdated(); err != nil {
 				return err
 			}
 			lastReexecCheck = time.Now()
@@ -758,7 +750,7 @@ func (s *Service) wait(ctx *axi.Context, args []string) error {
 		}
 		select {
 		case <-stopSignals:
-			return s.reportWatchStopped(ctx, project, false)
+			return s.reportWatchStopped(ctx, project)
 		case <-ctx.Context.Done():
 			return ctx.Context.Err()
 		case <-time.After(100 * time.Millisecond):
@@ -766,17 +758,13 @@ func (s *Service) wait(ctx *axi.Context, args []string) error {
 	}
 }
 
-func (s *Service) reportWatchStopped(ctx *axi.Context, project store.Project, pollOnly bool) error {
+func (s *Service) reportWatchStopped(ctx *axi.Context, project store.Project) error {
 	home, err := s.homePath()
 	if err != nil {
 		return err
 	}
 	reason := watchStopReason(home, os.Getpid())
-	help := "The Lead should restart `posse watch` on its next wake"
-	if pollOnly {
-		help = "The Project watch supervisor repairs this process on the next posse command"
-	}
-	return ctx.Print(axi.Object{{Key: "project", Value: project.Name}, {Key: "state", Value: "stopped"}, {Key: "reason", Value: reason}, {Key: "help", Value: []any{help}}})
+	return ctx.Print(axi.Object{{Key: "project", Value: project.Name}, {Key: "state", Value: "stopped"}, {Key: "reason", Value: reason}, {Key: "help", Value: []any{"The Lead should restart `posse watch` on its next wake"}}})
 }
 
 func (s *Service) ack(ctx *axi.Context, args []string) error {

@@ -39,49 +39,12 @@ type watchProcess struct {
 	QuietRoutine    bool
 	StopHook        bool
 	ForceKilled     bool
-	WatchProjectID  int64
-	WatchToken      string
-	WatchStartedAt  int64
 }
 
 var watchStopGracePeriod = 5 * time.Second
 var watchExecutableVerifier = isPosseExecutable
 
 var watchProcRoot = "/proc"
-
-func inspectWatchProcess(home string, pid int) (watchProcess, bool) {
-	if runtime.GOOS == "linux" {
-		root := filepath.Join(watchProcRoot, strconv.Itoa(pid))
-		environment, err := os.ReadFile(filepath.Join(root, "environ"))
-		if err != nil {
-			return watchProcess{}, false
-		}
-		command, err := os.ReadFile(filepath.Join(root, "cmdline"))
-		if err != nil {
-			return watchProcess{}, false
-		}
-		process, found := watchFromArgs(pid, splitProcessArgs(string(command)), parseProcessEnvironment(string(environment)), home)
-		if !found {
-			return watchProcess{}, false
-		}
-		executable, verified := inspectWatchExecutable(pid)
-		if !verified || !watchExecutableVerifier(executable.Path) {
-			return watchProcess{}, false
-		}
-		process.Executable = executable
-		return process, true
-	}
-	processes, err := systemWatchProcesses(home)
-	if err != nil {
-		return watchProcess{}, false
-	}
-	for _, process := range processes {
-		if process.PID == pid {
-			return process, true
-		}
-	}
-	return watchProcess{}, false
-}
 
 func systemWatchProcesses(home string) ([]watchProcess, error) {
 	if runtime.GOOS == "darwin" {
@@ -217,45 +180,22 @@ func splitProcessArgs(raw string) []string {
 	return args
 }
 
-// isWatchCommandArgs reports whether args name a Watch command. The former
-// name is recognized for ownership discovery and the supervised poller's narrow
-// re-entry adapter, never as general CLI input.
+// isWatchCommandArgs reports whether args name a Watch command.
 func isWatchCommandArgs(args []string) bool {
-	return len(args) >= 2 && (args[1] == "watch" || args[1] == "lookout" || args[1] == "_claude-stop")
+	return len(args) >= 2 && (args[1] == "watch" || args[1] == "_claude-stop")
 }
 
 func watchFromArgs(pid int, args []string, environment map[string]string, home string) (watchProcess, bool) {
 	if !isWatchCommandArgs(args) || !sameWatchHome(processHome(environment), home) {
 		return watchProcess{}, false
 	}
-	// Pre-upgrade supervised processes retain their private binding names.
-	// Their matching database identity is required before re-entry is allowed.
-	binding := func(current, historical string) (string, bool) {
-		value := environment[current]
-		if args[1] != "lookout" || environment[historical] == "" {
-			return value, true
-		}
-		if value != "" && value != environment[historical] {
-			return "", false
-		}
-		return environment[historical], true
-	}
-	projectBinding, projectOK := binding(watchRuntimeProjectEnv, "POSSE_LOOKOUT_PROJECT_ID")
-	tokenBinding, tokenOK := binding(watchRuntimeTokenEnv, "POSSE_LOOKOUT_TOKEN")
-	startedBinding, startedOK := binding(watchRuntimeStartedEnv, "POSSE_LOOKOUT_STARTED_AT")
-	if !projectOK || !tokenOK || !startedOK {
-		return watchProcess{}, false
-	}
 	process := watchProcess{
-		PID:            pid,
-		PaneID:         environment["HERDR_PANE_ID"],
-		WorkingDir:     environment["PWD"],
-		Kind:           "lead",
-		StopHook:       args[1] == "_claude-stop",
-		WatchToken:     tokenBinding,
-		WatchStartedAt: parseProcessInt64(startedBinding),
+		PID:        pid,
+		PaneID:     environment["HERDR_PANE_ID"],
+		WorkingDir: environment["PWD"],
+		Kind:       "lead",
+		StopHook:   args[1] == "_claude-stop",
 	}
-	process.WatchProjectID = parseProcessInt64(projectBinding)
 	for index := 2; index < len(args); index++ {
 		arg := args[index]
 		switch arg {
@@ -374,16 +314,6 @@ func processBelongsToProject(process watchProcess, project store.Project) bool {
 		return true
 	}
 	return processWorkingInProject(process, project)
-}
-
-func supervisedWatchProcessesForProject(processes []watchProcess, project store.Project) []watchProcess {
-	var supervised []watchProcess
-	for _, process := range processes {
-		if process.PollOnly && process.WatchProjectID == project.ID && process.WatchToken != "" && process.WatchStartedAt > 0 {
-			supervised = append(supervised, process)
-		}
-	}
-	return supervised
 }
 
 func processWorkingInProject(process watchProcess, project store.Project) bool {
@@ -526,15 +456,6 @@ func removeWatchUpdateMarkers(markers []string) {
 	for directory := range directories {
 		_ = os.Remove(directory)
 	}
-}
-
-func watchProcessInListingWithVerifier(listing, paneID, home string, isPosseExecutable func(string) bool) bool {
-	for _, process := range watchProcessesInListingWithVerifier(listing, home, isPosseExecutable) {
-		if process.PaneID == paneID && process.PollOnly {
-			return true
-		}
-	}
-	return false
 }
 
 func formatWatchProcesses(processes []watchProcess) string {

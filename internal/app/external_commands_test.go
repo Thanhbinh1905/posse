@@ -98,14 +98,13 @@ func TestForgeCLIsResolveTheUserShellBinaryOutsideTheUserShell(t *testing.T) {
 	persistUserShellPath = true
 	t.Cleanup(func() { persistUserShellPath = false })
 	t.Setenv("PATH", userBin+string(os.PathListSeparator)+serverBin)
-	t.Setenv(watchRuntimeTokenEnv, "")
 	t.Setenv("HERDR_PLUGIN_ID", "")
 	if err := os.WriteFile(filepath.Join(root, "posse", userShellPathFile), []byte(userBin), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
 	t.Setenv("PATH", serverBin)
-	for _, outside := range []string{watchRuntimeTokenEnv, "HERDR_PLUGIN_ID"} {
+	for _, outside := range []string{"HERDR_PLUGIN_ID"} {
 		t.Setenv(outside, "set")
 		for _, name := range []string{"gh", "glab"} {
 			if got := version(name); got != "2.97.0" {

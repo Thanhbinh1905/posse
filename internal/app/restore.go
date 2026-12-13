@@ -382,7 +382,7 @@ func (s *Service) restoreProject(ctx context.Context, db *store.DB, home string,
 		return workers, err
 	}
 	if leadAgentStarted(project, snapshot) {
-		return workers, s.ensureWatchRuntime(ctx, db, home, project)
+		return workers, nil
 	}
 	cfg, err := config.Load(home, project.Name)
 	if err != nil {

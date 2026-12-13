@@ -116,7 +116,7 @@ var userShellPathMu sync.Mutex
 var recordedUserShellPath string
 
 func isUserCommandEntry() bool {
-	if os.Getenv(watchRuntimeTokenEnv) != "" || os.Getenv("HERDR_PLUGIN_ID") != "" {
+	if daemonProcess || os.Getenv("HERDR_PLUGIN_ID") != "" {
 		return false
 	}
 	return isatty.IsTerminal(os.Stdin.Fd())

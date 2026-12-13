@@ -147,9 +147,7 @@ func TestWorkspaceFetchTimeoutNoticeCoalescesAndResets(t *testing.T) {
 		t.Fatal(err)
 	}
 	project.HerdrWorkspaceID = workspace.Workspace.WorkspaceID
-	if output := runPosse(t, binary, workspaceRoot, env, "watch", "--repair"); !strings.Contains(output, "state: running") {
-		t.Fatalf("start supervised hidden Watch runtime: %s", output)
-	}
+	startFixtureDaemon(t, binary, workspaceRoot, env)
 
 	if !waitForCondition(12*time.Second, func() bool {
 		for _, member := range members {

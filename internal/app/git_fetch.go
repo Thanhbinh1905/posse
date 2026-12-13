@@ -20,7 +20,6 @@ var fetchLockWaitBudget = 20 * time.Second
 const fetchLockBusyReason = "another origin fetch is in progress; retry the operation"
 
 func gitFetch(ctx context.Context, root string, args ...string) (string, error) {
-	reportWatchProgress(ctx)
 	lock, err := acquireRepositoryFetchLock(ctx, root)
 	if err != nil {
 		return "", err
@@ -30,7 +29,6 @@ func gitFetch(ctx context.Context, root string, args ...string) (string, error) 
 
 	commandArgs := append([]string{"fetch", "--no-tags", "--no-write-fetch-head"}, args...)
 	for attempt := 0; ; attempt++ {
-		reportWatchProgress(ctx)
 		output, err := gitOutput(ctx, root, commandArgs...)
 		if err == nil || attempt+1 == gitFetchAttempts || !isTransientGitFetchLock(err) {
 			return output, err

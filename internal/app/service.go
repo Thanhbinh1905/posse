@@ -36,7 +36,6 @@ type Service struct {
 	updateConfirm        confirmFunc
 	reexecUpdate         func(string, []string, []string) error
 	updateSetup          func(context.Context, string, string, bool) ([]byte, error)
-	downWatchStop        func(context.Context, string, store.Project) error
 	maintenanceMu        sync.Mutex
 	maintenance          map[string]bool
 	maintenanceCancels   map[string]context.CancelFunc
@@ -67,7 +66,7 @@ func New(home string, adapter herdr.Adapter) *Service {
 
 func (s *Service) CLI() *axi.App {
 	root := s.commands()
-	addRemovedVocabularyCommands(root, s.legacyPollerAdapter, s.legacyAdapterWatch)
+	addRemovedVocabularyCommands(root, s.legacyAdapterWatch)
 	s.structureStoreErrors(root)
 	return &axi.App{Name: "posse", Root: root}
 }
@@ -77,13 +76,11 @@ func (s *Service) CLI() *axi.App {
 func (s *Service) structureStoreErrors(command *axi.Command) {
 	if command.Handler != nil {
 		handler := command.Handler
-		name := command.Name
 		command.Handler = func(ctx *axi.Context, args []string) error {
 			ctx.Context = withObservationWarningWriter(ctx.Context, ctx.ErrOut)
 			err := normalizeCommandError(handler(ctx, args))
 			if err == nil {
 				flushDeferredProjectObservation(ctx.Context)
-				s.superviseWatchRuntimes(ctx, name, args)
 			}
 			return err
 		}
@@ -211,7 +208,7 @@ func (s *Service) commands() *axi.Command {
 		}},
 		{Name: "sync", Summary: "Fast-forward the Project's default branch from origin when safe.", Handler: s.sync},
 		{Name: "teardown", Summary: "Teardown finished Tasks or cancel Sandbox work with User approval and verified Worker shutdown.", Handler: s.teardown},
-		{Name: "watch", Usage: "$ watch [--ack <ids>] [--timeout ms] [--quiet-routine] [--requeue <ids>] [--handoff --destination adapter:session [--continue-fresh]] [--status --destination adapter:session] [--receipt <id> --receipt-outcome accepted|rejected|uncertain [--receipt-token token]] [--poll-only] [--repair]", Summary: "Wait for Notices; adapter handoffs are receiver-only, or perform a User-only repair of the Project watch.", Handler: s.wait},
+		{Name: "watch", Usage: "$ watch [--ack <ids>] [--timeout ms] [--quiet-routine] [--requeue <ids>] [--handoff --destination adapter:session [--continue-fresh]] [--status --destination adapter:session] [--receipt <id> --receipt-outcome accepted|rejected|uncertain [--receipt-token token]] [--poll-only]", Summary: "Wait for Notices; adapter handoffs are receiver-only.", Handler: s.wait},
 		{Name: "ack", Usage: "$ ack <id...|all>", Summary: "Acknowledge open Notices.", Handler: s.ack},
 		{Name: "project", Summary: "Inspect or change a Project's settings.", Subcommands: []*axi.Command{
 			{Name: "add", Usage: "$ project add [--name <n>]", Summary: "Register a Git repository, workspace or Directory Project without starting its Lead.", Handler: s.projectAdd},
@@ -237,7 +234,8 @@ func (s *Service) commands() *axi.Command {
 		{Name: "_home", Summary: "Print or save the posse data folder for install.sh.", Hidden: true, Handler: s.homeCommand},
 		{Name: "recover", Usage: "$ recover --rebuild", Summary: "Rebuild Projects, Tasks, Sandboxes, Decisions and Notices from snapshots.", Handler: s.recover},
 		{Name: "_herdr_started", Summary: "Record a Herdr restart and tell the User how to restore.", Hidden: true, Handler: s.herdrStarted},
-		{Name: "_watch-pass", Summary: "Run one Project Watch pass now and wait for it to finish.", Hidden: true, Handler: s.watchPass},
+		{Name: "_watch-pass", Summary: "Ask the Posse daemon for one Watch pass and wait for it to finish.", Hidden: true, Handler: s.watchPass},
+		{Name: "_daemon", Summary: "Run the Posse daemon of this home.", Hidden: true, Handler: s.runDaemon},
 		{Name: "_context", Summary: "Print Lead or Worker context inside a posse pane.", Hidden: true, Handler: s.context},
 		{Name: "_pi-lead", Summary: "Succeed only in a Pi Lead pane whose Notices use the Pi extension.", Hidden: true, Handler: s.piLead},
 		{Name: "_adapter", Hidden: true, Subcommands: []*axi.Command{

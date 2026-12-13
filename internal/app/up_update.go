@@ -24,14 +24,14 @@ func (s *Service) up(ctx *axi.Context, args []string) error {
 		return axi.Usage("up does not take positional arguments")
 	}
 	if s.herdrContext == nil || !s.herdrContext() {
-		return s.upCore(ctx, args)
+		return s.upAndStartDaemon(ctx, args)
 	}
 	known, err := s.offerUpUpdate(ctx, args)
 	if err != nil {
 		return err
 	}
 	err = retryBusy(ctx.Context, commandContentionAttempts, commandContentionDelay, func() error {
-		return s.upCore(ctx, args)
+		return s.upAndStartDaemon(ctx, args)
 	})
 	if err == nil && !systemdUserManagerReachable(ctx.Context) {
 		_, _ = fmt.Fprintln(ctx.ErrOut, taskScopeDegradedNotice)
@@ -50,6 +50,20 @@ func (s *Service) up(ctx *axi.Context, args []string) error {
 		return &updated
 	}
 	return err
+}
+
+// upAndStartDaemon starts the daemon once upCore succeeds; only `posse up`
+// and `posse update` start it.
+func (s *Service) upAndStartDaemon(ctx *axi.Context, args []string) error {
+	if err := s.upCore(ctx, args); err != nil {
+		return err
+	}
+	db, _, err := s.openDB()
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	return s.startDaemon(ctx.Context, db)
 }
 
 func (s *Service) offerUpUpdate(ctx *axi.Context, args []string) (bool, error) {

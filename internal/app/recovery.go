@@ -263,14 +263,6 @@ func (s *Service) recoverProject(ctx context.Context, db *store.DB, home string,
 		if err := db.RememberProjectServerStartedAt(ctx, project.ID, snapshot.ServerStartedAt); err != nil {
 			return 0, err
 		}
-		// A restored Herdr pane does not restore this process. Commands repair
-		// the detached watch from its SQLite heartbeat instead.
-		if _, found := leadWorkspace(snapshot, project); found {
-			if err := s.cleanupLegacyWatchTabs(ctx, db, project, snapshot); err != nil {
-				return 0, err
-			}
-			return 0, s.ensureWatchRuntime(ctx, db, home, project)
-		}
 		return 0, nil
 	}
 	recoveryOwnerPID := os.Getpid()
@@ -723,16 +715,6 @@ func (s *Service) restartLead(ctx context.Context, db *store.DB, home string, pr
 		return err
 	}
 	s.relabelProjectTabs(ctx, db, project)
-	freshSnapshot, watchErr := s.snapshot(ctx)
-	if watchErr == nil {
-		watchErr = s.cleanupLegacyWatchTabs(ctx, db, project, freshSnapshot)
-	}
-	if watchErr == nil {
-		watchErr = s.ensureWatchRuntime(ctx, db, home, project)
-	}
-	if watchErr != nil {
-		_, _ = db.CreateNotice(ctx, store.Notice{ProjectID: project.ID, Kind: "pr_watch_failing", Summary: "Watch restart failed: " + truncate(watchErr.Error(), 240), DataJSON: `{}`})
-	}
 	if leadStart.TypedPrompt != "" {
 		if err := s.deliverLaunchPrompt(ctx, current.PaneID, leadStart.TypedPrompt); err != nil {
 			return err
