@@ -42,7 +42,7 @@ func TestWorkspaceProjectRegistersStartsAndMergesAcrossMembers(t *testing.T) {
 	if err := os.WriteFile(stableBinary, contents, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	pool := filepath.Join(root, "posse", "pool")
+	pool := filepath.Join(root, "posse", "tasks")
 	leadLog := filepath.Join(root, "lead.log")
 	workerLog := filepath.Join(root, "worker.log")
 	// The fake Worker commits in every member its launch file lists, then reports done.
@@ -319,7 +319,6 @@ esac
 			t.Fatalf("Workspace admission changed Member contract: %#v", member)
 		}
 	}
-	legacySandbox := task.WorktreePath
 	for _, path := range []string{"backend/worker-change.txt", "worker/worker-change.txt"} {
 		if _, err := os.Stat(filepath.Join(task.WorktreePath, path)); err != nil {
 			t.Fatalf("Sandbox lacks %s: %v", path, err)
@@ -366,9 +365,6 @@ esac
 	if err != nil || task.State != store.StateTornDown {
 		t.Fatalf("Task after Merge = %s, %v", task.State, err)
 	}
-	if _, err := os.Stat(filepath.Join(legacySandbox, "worker", ".git")); err != nil {
-		t.Fatalf("legacy Sandbox did not retain its previous Member checkout: %v", err)
-	}
 
 	projectConfig := filepath.Join(root, "posse", "projects", "stack", "config.toml")
 	if err := os.MkdirAll(filepath.Dir(projectConfig), 0o700); err != nil {
@@ -406,9 +402,6 @@ esac
 	}
 	if mixedModes["backend"] != "pr" || mixedModes["e2e-tool"] != "local" {
 		t.Fatalf("mixed Member delivery modes = %#v", mixedModes)
-	}
-	if mixedTask.WorktreePath != legacySandbox {
-		t.Fatalf("legacy Sandbox was not reused: got %s, want %s", mixedTask.WorktreePath, legacySandbox)
 	}
 	if _, err := os.Stat(filepath.Join(mixedTask.WorktreePath, "worker")); !os.IsNotExist(err) {
 		t.Fatalf("unselected legacy Member was not drained: %v", err)

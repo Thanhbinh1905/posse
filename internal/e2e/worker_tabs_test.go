@@ -598,10 +598,7 @@ func testConfinedWorkerCommands(t *testing.T, workspace bool) {
 	gitTest(t, fixture.env, fixture.root, "clone", "--bare", seed, remote)
 	gitTest(t, fixture.env, repo, "config", "--unset", "url.file://"+seed+".insteadOf")
 	gitTest(t, fixture.env, repo, "config", "url.file://"+remote+".insteadOf", "https://github.com/acme/shop")
-	if !workspace {
-		gitTest(t, fixture.env, task.WorktreePath, "remote", "set-url", "origin", "https://github.com/acme/shop")
-		gitTest(t, fixture.env, task.WorktreePath, "config", "url.file://"+remote+".insteadOf", "https://github.com/acme/shop")
-	}
+	setMirrorTestRemote(t, fixture, task.WorktreePath, workspace, remote)
 	if err := os.WriteFile(filepath.Join(fixture.root, "check-confinement"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}

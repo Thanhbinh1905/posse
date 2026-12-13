@@ -22,6 +22,15 @@ func TestConfinedWorkspaceWorkerRunsPosseCommands(t *testing.T) {
 	testConfinedWorkerCommands(t, true)
 }
 
+func setMirrorTestRemote(t *testing.T, f *workerTabsFixture, checkout string, workspace bool, remote string) {
+	t.Helper()
+	if workspace {
+		checkout = filepath.Join(checkout, "app")
+	}
+	gitTest(t, f.env, checkout, "remote", "set-url", "origin", "https://github.com/acme/shop")
+	gitTest(t, f.env, checkout, "config", "url.file://"+remote+".insteadOf", "https://github.com/acme/shop")
+}
+
 const mirrorTargetPushCommands = `
       if [ -f "$(git rev-parse --git-common-dir)/hooks/pre-push" ]; then
         main_command='git push origin HEAD:refs/heads/main'

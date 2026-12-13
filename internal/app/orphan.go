@@ -160,6 +160,11 @@ func persistOrphanSnapshot(ctx context.Context, db *store.DB, project store.Proj
 				return err
 			}
 		}
+		if repository := taskRepositoryRoot(project, task); repository != project.Root {
+			if _, err := gitFetch(ctx, project.Root, repository, snapshot); err != nil {
+				return err
+			}
+		}
 		if _, err := gitOutput(ctx, project.Root, "update-ref", ref, snapshot, strings.Repeat("0", 40)); err != nil {
 			return err
 		}

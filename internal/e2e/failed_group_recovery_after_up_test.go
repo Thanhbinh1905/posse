@@ -78,7 +78,8 @@ esac
 	if err := os.WriteFile(preservedPath, []byte("uncommitted Worker work\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	branchBefore := gitTest(t, f.env, f.repo, "rev-parse", before.Branch)
+	mirror := filepath.Join(f.home, "mirrors", "shop", "shop.git")
+	branchBefore := gitTest(t, f.env, mirror, "rev-parse", before.Branch)
 	runPosse(t, f.binary, f.repo, f.leadEnv, "config", "set", "defaults.recovery_backoff", "15s", "--project", "shop")
 	if err := os.WriteFile(failPrompts, nil, 0o600); err != nil {
 		t.Fatal(err)
@@ -174,10 +175,7 @@ esac
 		t.Fatalf("retry changed held work identity: before=%#v current=%#v", before, current)
 	}
 	work, err := os.ReadFile(preservedPath)
-	if err != nil || string(work) != "uncommitted Worker work\n" || gitTest(t, f.env, f.repo, "rev-parse", before.Branch) != branchBefore {
+	if err != nil || string(work) != "uncommitted Worker work\n" || gitTest(t, f.env, mirror, "rev-parse", before.Branch) != branchBefore {
 		t.Fatalf("retry did not preserve Worker work: file=%q err=%v", work, err)
-	}
-	if locks := gitTest(t, f.env, f.repo, "worktree", "list", "--porcelain"); !strings.Contains(locks, "locked posse: held by t1") {
-		t.Fatalf("Sandbox lock lost after retry: %s", locks)
 	}
 }

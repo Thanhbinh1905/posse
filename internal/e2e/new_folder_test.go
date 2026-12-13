@@ -99,14 +99,20 @@ func TestResearchNoticeAcknowledgementTearsDownUnbornRepository(t *testing.T) {
 			t.Fatalf("%s has no task_done Notice: %#v", taskID, notices)
 		}
 		if taskID == "t1" {
-			gitTest(t, f.env, f.repo, "symbolic-ref", "HEAD", "refs/heads/not-main")
+			scratchParent := filepath.Join(f.home, "scratch", "shop")
+			if err := os.Chmod(scratchParent, 0o500); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(scratchParent, 0o700) })
 			runPosseExpectingFailure(t, f, f.repo, f.leadEnv, "teardown_incomplete", "ack", noticeID)
 			f.waitState(t, taskID, store.StateReported)
 			sandbox, err := db.SandboxByTask(context.Background(), task.ID)
 			if err != nil || sandbox.State != "held" {
 				t.Fatalf("failed teardown did not preserve the held Sandbox: %#v %v", sandbox, err)
 			}
-			gitTest(t, f.env, f.repo, "symbolic-ref", "HEAD", "refs/heads/main")
+			if err := os.Chmod(scratchParent, 0o700); err != nil {
+				t.Fatal(err)
+			}
 			if output := runPosse(t, f.binary, f.repo, f.leadEnv, "teardown", taskID); !strings.Contains(output, "torn-down") {
 				t.Fatalf("retry teardown %s: %s", taskID, output)
 			}
@@ -173,11 +179,7 @@ func TestNewFolderLandsFirstCommitWithoutGitSetup(t *testing.T) {
 		t.Fatalf("research teardown before the first commit: %s", output)
 	}
 
-	// The Change Task reuses the Research Task's Sandbox.
 	change := f.start(t, "t2", "First file", "first-file")
-	if change.WorktreePath != research.WorktreePath {
-		t.Fatalf("t2 Sandbox %s, want the reused %s", change.WorktreePath, research.WorktreePath)
-	}
 	if err := os.WriteFile(filepath.Join(change.WorktreePath, "hello.txt"), []byte("hello\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}

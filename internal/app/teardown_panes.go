@@ -111,7 +111,7 @@ func safeMergedPRWorktree(ctx context.Context, db *store.DB, project store.Proje
 	if !sandboxAvailable || observation.PRURL != task.PRURL || observation.HeadSHA == "" || observation.MergeCommit == "" || task.MergedRef != observation.MergeCommit || task.Branch == "" || task.WorktreePath == "" {
 		return false, nil
 	}
-	branchSHA, err := gitOutput(ctx, project.Root, "rev-parse", "refs/heads/"+task.Branch)
+	branchSHA, err := gitOutput(ctx, taskRepositoryRoot(project, task), "rev-parse", "refs/heads/"+task.Branch)
 	if err != nil {
 		return false, nil
 	}

@@ -8,11 +8,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
-// The pool that workspace Tasks still use until they get their own mirrors (W2.5).
+// Cleanup for legacy workspace pool checkouts.
 
 var errSandboxDefaultRefUnavailable = errors.New("no safe local default ref is available to reset the Sandbox")
 
@@ -21,26 +20,6 @@ var errSandboxDefaultRefUnavailable = errors.New("no safe local default ref is a
 // waiting on the default branch would check it out in the Sandbox once it
 // gains its first commit.
 const unbornIdleBranch = "posse/unborn"
-
-func sandboxAcquisitionFailure(sandbox store.Sandbox, step string, err error) *axi.Error {
-	var resetErr *sandboxResetError
-	if errors.As(err, &resetErr) {
-		step, err = resetErr.step, resetErr.err
-	}
-	return axi.Failure(
-		"sandbox_acquisition_failed",
-		fmt.Sprintf("sandbox-%d failed during %s: %v", sandbox.Number, step, err),
-		true,
-		"Inspect the failed Task checkout before relaunching it",
-	)
-}
-
-func abandonUnpreparedSandbox(ctx context.Context, db *store.DB, task store.Task, sandbox store.Sandbox) error {
-	if err := db.BeginSandboxRelease(ctx, sandbox.ID, task.ID); err != nil {
-		return err
-	}
-	return db.FinishSandboxRelease(ctx, sandbox.ID, task.ID)
-}
 
 func sandboxDefaultRef(ctx context.Context, target repoTarget) (string, bool) {
 	if _, err := gitOutput(ctx, target.Root, "remote", "get-url", "origin"); err == nil {

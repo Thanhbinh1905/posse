@@ -675,7 +675,9 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 			if project.IsWorkspace() && kindConfig.Prepare == "claude-trust" {
 				worktrees := map[string]string{}
 				for _, member := range members {
-					worktrees[filepath.Join(worktreePath, member.Path)] = member.Root
+					view, memberTask := project, task
+					view.Root, memberTask.WorktreePath = member.Root, filepath.Join(worktreePath, member.Path)
+					worktrees[memberTask.WorktreePath] = taskRepositoryRoot(view, memberTask)
 				}
 				return prepare.ClaudeTrustWorkspace(worktreePath, project.Root, worktrees)
 			}
@@ -3055,7 +3057,7 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 				return failure(err)
 			}
 			pane = herdr.Pane{PaneID: opened.PaneID, WorkspaceID: opened.WorkspaceID, TabID: opened.TabID, Label: task.PaneLabel}
-		} else if s.paneKeepsDetectedAgent(ctx, pane.PaneID) {
+		} else if s.paneHasAgentAuthority(ctx, pane.PaneID) {
 			if err := track("pane.replace", func() error {
 				fresh, replaceErr := s.replaceWorkerPane(ctx, db, home, project, task, pane, kind)
 				pane = fresh

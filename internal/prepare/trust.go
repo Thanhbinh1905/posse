@@ -26,7 +26,13 @@ func ClaudeTrust(worktreePath, projectRoot string, repository ...string) error {
 	if err := validateLinkedWorktree(worktreePath, gitRoot); err != nil {
 		return fmt.Errorf("refuse Claude trust registration: %w", err)
 	}
-	return registerClaudeTrust(worktreePath, projectRoot)
+	trusted := []string{worktreePath}
+	// Claude Code trusts a worktree through its repository, the mirror for a
+	// Task, and looks that repository up by its symlink-resolved path.
+	if resolved, err := filepath.EvalSymlinks(gitRoot); err == nil {
+		trusted = append(trusted, resolved)
+	}
+	return registerClaudeTrust(projectRoot, trusted...)
 }
 
 // ClaudeTrustWorkspace trusts a workspace Sandbox folder like the workspace root it
@@ -44,10 +50,10 @@ func ClaudeTrustWorkspace(sandboxPath, workspaceRoot string, members map[string]
 	} else if filepath.Clean(resolvedSandbox) == filepath.Clean(resolvedRoot) {
 		return fmt.Errorf("refuse Claude trust registration: the Sandbox cannot be the workspace root")
 	}
-	return registerClaudeTrust(sandboxPath, workspaceRoot)
+	return registerClaudeTrust(workspaceRoot, sandboxPath)
 }
 
-func registerClaudeTrust(worktreePath, projectRoot string) error {
+func registerClaudeTrust(projectRoot string, trustedPaths ...string) error {
 	storePath, err := claudeStorePath()
 	if err != nil {
 		return err
@@ -70,24 +76,26 @@ func registerClaudeTrust(worktreePath, projectRoot string) error {
 		if primary == nil {
 			primary = map[string]json.RawMessage{}
 		}
-		worktree := projects[worktreePath]
-		if worktree == nil {
-			worktree = map[string]json.RawMessage{}
-		}
 		changed := setJSONIfAbsent(primary, "hasTrustDialogAccepted", "true")
-		changed = setJSONIfAbsent(worktree, "hasTrustDialogAccepted", "true") || changed
-		if isTrue(primary["hasClaudeMdExternalIncludesApproved"]) {
-			for _, key := range []string{"hasClaudeMdExternalIncludesApproved", "hasClaudeMdExternalIncludesWarningShown"} {
-				if value, exists := primary[key]; exists {
-					changed = setJSONIfAbsent(worktree, key, string(value)) || changed
+		projects[projectRoot] = primary
+		for _, path := range trustedPaths {
+			entry := projects[path]
+			if entry == nil {
+				entry = map[string]json.RawMessage{}
+			}
+			changed = setJSONIfAbsent(entry, "hasTrustDialogAccepted", "true") || changed
+			if isTrue(primary["hasClaudeMdExternalIncludesApproved"]) {
+				for _, key := range []string{"hasClaudeMdExternalIncludesApproved", "hasClaudeMdExternalIncludesWarningShown"} {
+					if value, exists := primary[key]; exists {
+						changed = setJSONIfAbsent(entry, key, string(value)) || changed
+					}
 				}
 			}
+			projects[path] = entry
 		}
 		if !changed {
 			return nil
 		}
-		projects[projectRoot] = primary
-		projects[worktreePath] = worktree
 		encodedProjects, err := json.Marshal(projects)
 		if err != nil {
 			return err

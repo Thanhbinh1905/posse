@@ -85,7 +85,7 @@ func TestWorkspaceMaintenanceContinuesAfterMemberForgeDiscoveryFailure(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.service.acquireWorkspaceSandbox(ctx, f.db, f.project, goodTask, members, f.home, "warm", nil, "legacy"); err != nil {
+	if err := f.acquireLegacySandbox(ctx, goodTask, members); err != nil {
 		t.Fatal(err)
 	}
 	goodTask, err = f.db.TaskByID(ctx, f.project.ID, goodID)
