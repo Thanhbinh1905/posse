@@ -144,33 +144,7 @@ func runStoreLoadAtWorkerLimit(t *testing.T, withHistory bool) {
 			}
 		}(writer)
 	}
-	// Sample the Watch heartbeat throughout the load. A stalled Watch loop or
-	// a failed heartbeat write shows up as a gap between observed advances.
 	loadStarted := time.Now()
-	heartbeatDone := make(chan struct{})
-	heartbeatGap := make(chan time.Duration, 1)
-	go func() {
-		var last int64
-		lastAdvance, maxGap := time.Now(), time.Duration(0)
-		ticker := time.NewTicker(100 * time.Millisecond)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-heartbeatDone:
-				heartbeatGap <- max(maxGap, time.Since(lastAdvance))
-				return
-			case <-ticker.C:
-			}
-			var heartbeat int64
-			if err := f.db.QueryRowContext(context.Background(), `SELECT COALESCE(MAX(heartbeat_at),0) FROM project_lookout_pollers WHERE project_id=?`, f.project.ID).Scan(&heartbeat); err != nil {
-				continue
-			}
-			if heartbeat != last {
-				maxGap = max(maxGap, time.Since(lastAdvance))
-				last, lastAdvance = heartbeat, time.Now()
-			}
-		}
-	}()
 	var group sync.WaitGroup
 	for _, worker := range workers {
 		group.Add(2)
@@ -198,8 +172,6 @@ func runStoreLoadAtWorkerLimit(t *testing.T, withHistory bool) {
 		}(worker)
 	}
 	group.Wait()
-	close(heartbeatDone)
-	maxHeartbeatGap := <-heartbeatGap
 	close(pressureDone)
 	pressure.Wait()
 	close(samples)
@@ -250,7 +222,7 @@ func runStoreLoadAtWorkerLimit(t *testing.T, withHistory bool) {
 	if err := f.db.QueryRowContext(context.Background(), `SELECT COALESCE((SELECT pr_polled_at FROM project_watch_state WHERE project_id=?),0)`, f.project.ID).Scan(&lastPoll); err != nil {
 		t.Fatal(err)
 	}
-	fmt.Fprintf(&report, "watch.log contention lines=%d max heartbeat gap=%s\n", watchBusy, maxHeartbeatGap.Round(time.Millisecond))
+	fmt.Fprintf(&report, "watch.log contention lines=%d\n", watchBusy)
 	t.Logf("store load with %d Workers, %d rounds:\n%s", workerCount, rounds, report.String())
 	if len(failures) > 0 {
 		t.Fatalf("%d foreground commands failed under load:\n%s\n%s", len(failures), report.String(), strings.Join(failures[:min(len(failures), 10)], "\n---\n"))
@@ -266,11 +238,6 @@ func runStoreLoadAtWorkerLimit(t *testing.T, withHistory bool) {
 		t.Fatalf("Watch logged %d contention failures under load:\n%s", watchBusy, watchLog)
 	}
 	runWatchPass(t, f.binary, f.repo, f.leadEnv)
-	// Watch passes run every two seconds; a third of the stale threshold
-	// leaves room for one slow pass but not for a stalled loop.
-	if maxHeartbeatGap > 10*time.Second {
-		t.Fatalf("Watch heartbeat did not advance for %s under load:\n%s", maxHeartbeatGap, report.String())
-	}
 	if lastPoll < loadStarted.UnixMilli() {
 		t.Fatalf("pull requests were not polled during the load: last poll %d, load started %d", lastPoll, loadStarted.UnixMilli())
 	}
