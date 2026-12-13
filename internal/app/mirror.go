@@ -25,8 +25,9 @@ func mirrorWritable(root, common string) []string {
 
 func taskRepositoryRoot(project store.Project, task store.Task) string {
 	path := task.WorktreePath
-	member := projectName(filepath.Base(path))
+	member := project.Name
 	if filepath.Base(filepath.Dir(path)) == project.Name {
+		member = projectName(filepath.Base(path))
 		path = filepath.Dir(path)
 	}
 	parent := filepath.Dir(path)
