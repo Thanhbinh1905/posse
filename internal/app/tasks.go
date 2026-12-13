@@ -834,10 +834,8 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 	return nil
 }
 
-// Herdr otherwise prefers the unique agent.start name over its detected
-// harness in the Agents row. Use the resolved harness before start and Herdr's
-// detected identity afterward. Pane title and tokens remain available to other
-// UIs without changing canonical pane or agent identity.
+// Herdr's Agents row prefers the unique agent.start name. Override it with the
+// resolved harness before start and Herdr's detected identity afterward.
 func workerDisplayMetadata(task store.Task, detectedAgent, expectedAgent string) map[string]any {
 	name := taskDisplayName(task)
 	tokens := map[string]string{"posse_title": task.Title, "posse_name": name, "posse_branch": task.Branch, "posse_sandbox": filepath.Base(task.WorktreePath)}
@@ -861,9 +859,6 @@ func workerDisplayMetadata(task store.Task, detectedAgent, expectedAgent string)
 	return metadata
 }
 
-// workerTabLabel is the Worker's tab label and sidebar row text: its display
-// name followed by the Task ID, so a reported ID maps to a tab. The suffix is
-// presentation only and is not repeated when the name already ends with it.
 func workerTabLabel(task store.Task) string {
 	name := taskDisplayName(task)
 	id := taskIDString(task.Seq)
