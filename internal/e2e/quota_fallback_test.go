@@ -36,18 +36,22 @@ var quotaScreens = map[string]string{
 const claudeAutoContinueScreen = "  ⎿  You've hit your session limit · resets 1:30pm (Asia/Bangkok)\n● Usage limit reached · continuing automatically at 1:30pm · esc to cancel\n\n  ⚠ Usage limit reached · limit resets 1:30pm\n    Continuing shortly · esc to cancel\n\n────────────────────────────────────────\n> \n────────────────────────────────────────\n  ? for shortcuts\n"
 
 func TestClaudeSessionLimitFallsBackToAnotherProfile(t *testing.T) {
+	t.Parallel()
 	runQuotaFallback(t, "claude", "quota-primary", "codex", "You've hit your session limit · resets 7pm", "7pm")
 }
 
 func TestClaudeAutoContinueScreenFallsBackToAnotherProfile(t *testing.T) {
+	t.Parallel()
 	runQuotaFallback(t, "claude", "quota-autocontinue", "codex", "Usage limit reached · limit resets 1:30pm", "1:30pm")
 }
 
 func TestCodexUsageLimitFallsBackToAnotherProfile(t *testing.T) {
+	t.Parallel()
 	runQuotaFallback(t, "codex", "quota-primary", "claude", "You've hit your usage limit. Upgrade to Pro (https://openai.com/chatgpt/pricing) or try again in 2 hours 13 minutes.", "in 2 hours 13 minutes")
 }
 
 func TestPiUsageLimitFallsBackToAnotherProfile(t *testing.T) {
+	t.Parallel()
 	runQuotaFallback(t, "pi", "quota-primary", "claude", "You have hit your ChatGPT usage limit (plus plan). Try again in ~158 min.", "in ~158 min")
 }
 
@@ -193,6 +197,7 @@ func waitForQuotaNotice(t *testing.T, base *prLifecycleFixture, kind string, tim
 }
 
 func TestClaudeQuotaFallbackPreparesSandboxBeforeRelaunch(t *testing.T) {
+	t.Parallel()
 	fixture := newQuotaFixture(t, [][2]string{
 		{"profiles.primary.kind", "claude"},
 		{"profiles.primary.model", "quota-primary"},
@@ -214,6 +219,7 @@ func TestClaudeQuotaFallbackPreparesSandboxBeforeRelaunch(t *testing.T) {
 }
 
 func TestOpenCodeQuotaFallsBackToAnotherProfile(t *testing.T) {
+	t.Parallel()
 	runQuotaFallback(t, "opencode", "quota-primary", "claude", "You exceeded your current quota, please check your plan and billing details.", "")
 }
 
@@ -274,6 +280,7 @@ func runQuotaFallback(t *testing.T, primaryKind, primaryModel, backupKind, line,
 }
 
 func TestQuotaWhileHerdrReportsWorkingFallsBackOnceStalled(t *testing.T) {
+	t.Parallel()
 	fixture := newQuotaFixture(t, [][2]string{
 		{"defaults.stall_after", "1s"},
 		{"profiles.primary.kind", "claude"},
@@ -305,6 +312,7 @@ func TestQuotaWhileHerdrReportsWorkingFallsBackOnceStalled(t *testing.T) {
 }
 
 func TestQuotaMessageThenAgentExitFallsBack(t *testing.T) {
+	t.Parallel()
 	fixture := newQuotaFixture(t, [][2]string{
 		{"profiles.primary.kind", "codex"},
 		{"profiles.primary.model", "quota-exit"},
@@ -331,6 +339,7 @@ func TestQuotaMessageThenAgentExitFallsBack(t *testing.T) {
 }
 
 func TestQuotaExhaustionWithoutFallbackRaisesDecision(t *testing.T) {
+	t.Parallel()
 	// The backup Profile also runs out, and it names no fallback.
 	fixture := newQuotaFixture(t, [][2]string{
 		{"profiles.primary.kind", "claude"},

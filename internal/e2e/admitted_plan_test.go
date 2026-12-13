@@ -17,6 +17,7 @@ import (
 )
 
 func TestAdmittedPlanFreezesRelaunchConfiguration(t *testing.T) {
+	t.Parallel()
 	fixture := reviewIdentityFixture(t)
 	if code, output := startReviewIdentityTask(t, fixture, "Frozen candidate", "author", ""); code != 0 {
 		t.Fatalf("start: code=%d %s", code, output)
@@ -64,6 +65,7 @@ func TestAdmittedPlanFreezesRelaunchConfiguration(t *testing.T) {
 }
 
 func TestAdmittedPublishUsesSelectedBriefInsteadOfMutableCopy(t *testing.T) {
+	t.Parallel()
 	fixture := newPRLifecycleFixture(t)
 	defer fixture.db.Close()
 	briefPath := filepath.Join(fixture.root, "change.md")
@@ -88,6 +90,7 @@ func TestAdmittedPublishUsesSelectedBriefInsteadOfMutableCopy(t *testing.T) {
 }
 
 func TestFrozenPre1332BriefRemainsReadableByCLI(t *testing.T) {
+	t.Parallel()
 	fixture := newPRLifecycleFixture(t)
 	defer fixture.db.Close()
 	briefPath := filepath.Join(fixture.root, "change.md")
@@ -124,6 +127,7 @@ func TestFrozenPre1332BriefRemainsReadableByCLI(t *testing.T) {
 }
 
 func TestWorkerAdmittedStatusDoesNotRecoverOrExposeSibling(t *testing.T) {
+	t.Parallel()
 	fixture := reviewIdentityFixture(t)
 	if code, output := startReviewIdentityTask(t, fixture, "Own candidate", "author", ""); code != 0 {
 		t.Fatalf("start: code=%d %s", code, output)

@@ -26,6 +26,7 @@ import (
 )
 
 func TestPosseRejectsRemovedDirectoryExecution(t *testing.T) {
+	t.Parallel()
 	root := newFixtureRoot(t, herdr.TestRootName())
 	binDir := filepath.Join(root, "bin")
 	if err := os.MkdirAll(binDir, 0o700); err != nil {
@@ -53,6 +54,7 @@ func TestPosseRejectsRemovedDirectoryExecution(t *testing.T) {
 	}
 }
 func TestPosseSpawnNoticeMergeTeardownAndRecovery(t *testing.T) {
+	t.Parallel()
 	root := newFixtureRoot(t, herdr.TestRootName())
 	binDir := filepath.Join(root, "bin")
 	if err := os.MkdirAll(binDir, 0o700); err != nil {

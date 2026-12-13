@@ -22,6 +22,7 @@ import (
 // members, and it Merges only after both are merged. A second unregistered
 // single repository registers after one confirmation too.
 func TestWorkspaceProjectRegistersStartsAndMergesAcrossMembers(t *testing.T) {
+	t.Parallel()
 	root := newFixtureRoot(t, herdr.TestRootName())
 	binDir := filepath.Join(root, "bin")
 	if err := os.MkdirAll(binDir, 0o700); err != nil {

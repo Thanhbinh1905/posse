@@ -93,6 +93,7 @@ func stopFixtureWatchRuntimes(root string) error {
 }
 
 func TestFixtureCleanupStopsDirectPollOnlyWatch(t *testing.T) {
+	t.Parallel()
 	f := newPRLifecycleFixture(t)
 	defer f.db.Close()
 	if err := stopFixtureWatchRuntimes(f.root); err != nil {
@@ -129,6 +130,7 @@ func TestFixtureCleanupStopsDirectPollOnlyWatch(t *testing.T) {
 }
 
 func TestWatchDoesNotOpenLoginShellOrVisiblePane(t *testing.T) {
+	t.Parallel()
 	f := newPRLifecycleFixtureWithSlowLoginShell(t)
 	defer f.db.Close()
 	client := herdr.NewWithEnv("herdr", f.env)
@@ -152,6 +154,7 @@ func lineCount(path string) int {
 }
 
 func TestHiddenWatchRuntimeDeliversNoticesWhenLeadHasNoWait(t *testing.T) {
+	t.Parallel()
 	f := newPRLifecycleFixtureWithLead(t, true)
 	defer f.db.Close()
 	client := herdr.NewWithEnv("herdr", f.env)
@@ -199,10 +202,12 @@ func noticeDeliveredAt(t *testing.T, db *store.DB, projectID, noticeID int64) in
 }
 
 func TestWatchRestartsAfterHerdrRestart(t *testing.T) {
+	t.Parallel()
 	checkWatchRestore(t, false)
 }
 
 func TestWatchRestartsWithoutRecordedGeneration(t *testing.T) {
+	t.Parallel()
 	checkWatchRestore(t, true)
 }
 
@@ -251,6 +256,7 @@ func checkWatchRestore(t *testing.T, clearGeneration bool) {
 }
 
 func TestConcurrentWatchTeardownRaisesNoFalseReason(t *testing.T) {
+	t.Parallel()
 	f := newPRLifecycleFixture(t)
 	defer f.db.Close()
 	brief := filepath.Join(f.root, "watch-follow-up.md")
@@ -277,6 +283,7 @@ func TestConcurrentWatchTeardownRaisesNoFalseReason(t *testing.T) {
 }
 
 func TestPassiveWatchLeavesCommandBoundaryIntentsForNormalRecovery(t *testing.T) {
+	t.Parallel()
 	f := newPRLifecycleFixture(t)
 	defer f.db.Close()
 	if !waitForCondition(10*time.Second, func() bool { return len(watchPIDs(f.root)) == 1 }) {

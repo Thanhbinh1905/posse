@@ -13,6 +13,7 @@ import (
 )
 
 func TestT357ReproMergeUnderWriter(t *testing.T) {
+	t.Parallel()
 	f := newPRLifecycleFixture(t)
 	defer f.db.Close()
 	brief := filepath.Join(f.root, "merge-contention.md")
@@ -52,6 +53,7 @@ func TestT357ReproMergeUnderWriter(t *testing.T) {
 }
 
 func TestT357ReproUpUnderWriter(t *testing.T) {
+	t.Parallel()
 	f := newPRLifecycleFixtureWithLead(t, true)
 	defer f.db.Close()
 	ctx := context.Background()

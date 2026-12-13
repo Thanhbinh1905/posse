@@ -16,6 +16,7 @@ import (
 )
 
 func TestWorkerWorkspaceOrderGroupsTwoProjectsAndRelaunchesOnRealHerdr(t *testing.T) {
+	t.Parallel()
 	f := newWorkerTabsFixture(t)
 	secondRepo := filepath.Join(f.root, "greenhouse")
 	initRepository(t, secondRepo, filepath.Join(f.root, "greenhouse-origin.git"), f.env)

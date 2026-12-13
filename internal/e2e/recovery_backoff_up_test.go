@@ -17,6 +17,7 @@ import (
 )
 
 func TestUpStartsLeadAndSettlesRelaunchIntentWhileRecoveryWaitsForBackoff(t *testing.T) {
+	t.Parallel()
 	f := newWorkerTabsFixture(t)
 	t.Cleanup(func() { stopIsolatedFinalizers(t, f.root) })
 	startLog := filepath.Join(f.root, "recovery-starts.log")
@@ -166,6 +167,7 @@ esac
 }
 
 func TestUpStartsLeadAndSettlesRelaunchIntentDuringRestartBackoff(t *testing.T) {
+	t.Parallel()
 	f := newWorkerTabsFixture(t)
 	t.Cleanup(func() { stopIsolatedFinalizers(t, f.root) })
 	startLog := filepath.Join(f.root, "restart-backoff-starts.log")

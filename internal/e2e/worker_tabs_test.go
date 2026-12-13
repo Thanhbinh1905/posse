@@ -180,6 +180,7 @@ func TestTaskNamesBranchesAndLegacyRecoveryRemainIndependent(t *testing.T) {
 }
 
 func TestFocusedWorkerLaunch(t *testing.T) {
+	t.Parallel()
 	f := newWorkerTabsFixture(t)
 	if err := os.WriteFile(filepath.Join(f.root, "focus-spawn"), []byte(""), 0o600); err != nil {
 		t.Fatal(err)
@@ -234,6 +235,7 @@ func TestFocusedWorkerLaunch(t *testing.T) {
 }
 
 func TestLegacyWorkerTabsAfterWorktreeUpgrade(t *testing.T) {
+	t.Parallel()
 	fixture := newWorkerTabsFixture(t)
 	client := fixture.client
 
@@ -441,6 +443,7 @@ type workerTabsOptions struct {
 }
 
 func TestWorkerOwnTaskReadsFromHarnessAndNestedCommands(t *testing.T) {
+	t.Parallel()
 	f := newWorkerTabsFixture(t)
 	configPath := filepath.Join(f.home, "config.toml")
 	config, err := os.ReadFile(configPath)

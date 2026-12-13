@@ -24,6 +24,7 @@ import (
 )
 
 func TestFailedMergeIntentDoesNotPoisonNextCLICommand(t *testing.T) {
+	t.Parallel()
 	harness := newIntentCLIHarness(t)
 	fixture := harness.newProject(t, "merge-failure")
 	taskID, err := fixture.addChangeTask(t, store.StateDone)
@@ -59,6 +60,7 @@ func TestFailedMergeIntentDoesNotPoisonNextCLICommand(t *testing.T) {
 }
 
 func TestLocalMergeReportsConcurrentTeardownOutcomeExactlyOnce(t *testing.T) {
+	t.Parallel()
 	harness := newIntentCLIHarness(t)
 	for _, scenario := range []struct {
 		name         string
@@ -224,6 +226,7 @@ func TestLocalMergeReportsConcurrentTeardownOutcomeExactlyOnce(t *testing.T) {
 }
 
 func TestStartCrashImmediatelyAfterTaskCreationIsRecovered(t *testing.T) {
+	t.Parallel()
 	harness := newIntentCLIHarness(t)
 	fixture := harness.newProject(t, "start-crash")
 	brief := filepath.Join(fixture.root, "brief.md")
@@ -288,6 +291,7 @@ func TestStartCrashImmediatelyAfterTaskCreationIsRecovered(t *testing.T) {
 }
 
 func TestConcurrentRestoresDoNotDoubleRelaunch(t *testing.T) {
+	t.Parallel()
 	harness := newIntentCLIHarness(t)
 	fixture := harness.newProject(t, "concurrent-recovery")
 	_, err := fixture.addChangeTask(t, store.StateWorking)
@@ -415,6 +419,7 @@ func waitForRecoveryRequest(t *testing.T, requests <-chan string, method string)
 }
 
 func TestRealCLIIntentCrashMatrix(t *testing.T) {
+	t.Parallel()
 	harness := newIntentCLIHarness(t)
 	type crashPoint struct {
 		command string

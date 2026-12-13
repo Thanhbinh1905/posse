@@ -19,6 +19,7 @@ import (
 )
 
 func TestLaunchSkillsAreInjectedOnlyIntoPosseSessions(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"claude", "codex", "pi"} {
 		t.Run(kind, func(t *testing.T) {
 			root := newFixtureRoot(t, herdr.TestRootName())

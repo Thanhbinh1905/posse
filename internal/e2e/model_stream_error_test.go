@@ -17,6 +17,7 @@ import (
 )
 
 func TestPiStreamDisconnectAutomaticallyResumesWithinBound(t *testing.T) {
+	t.Parallel()
 	fixture := newPiModelErrorFixture(t, "Error: stream error: stream disconnected before completion: stream closed before response.completed", true)
 	started := time.Now()
 	fixture.emitError(t)
@@ -47,6 +48,7 @@ func TestPiStreamDisconnectAutomaticallyResumesWithinBound(t *testing.T) {
 }
 
 func TestPiStreamDisconnectTailBeginningInsideToolPanelAutomaticallyResumes(t *testing.T) {
+	t.Parallel()
 	modelError := "────────────────────────────────────────────────\n" + strings.Repeat("earlier tool panel output\n", 205) +
 		"────────────────────────────────────────────────\n Error: stream error: stream disconnected before completion: stream closed before response.completed"
 	fixture := newPiModelErrorFixture(t, modelError, false)
@@ -69,6 +71,7 @@ func TestPiStreamDisconnectTailBeginningInsideToolPanelAutomaticallyResumes(t *t
 }
 
 func TestPiUnprefixedStreamDisconnectAfterEditAutomaticallyResumes(t *testing.T) {
+	t.Parallel()
 	modelError := " edit ~/.../busy_worker_steer_interrupt_test.go\n\n\n stream error: stream disconnected before completion: stream closed before response.completed"
 	fixture := newPiModelErrorFixture(t, modelError, false)
 	fixture.emitError(t)
@@ -90,6 +93,7 @@ func TestPiUnprefixedStreamDisconnectAfterEditAutomaticallyResumes(t *testing.T)
 }
 
 func TestPiProviderRefusalIsNotRetried(t *testing.T) {
+	t.Parallel()
 	fixture := newPiModelErrorFixture(t, "This content was flagged for possible cybersecurity risk", false)
 	fixture.emitError(t)
 	if !waitForCondition(4*time.Second, func() bool { return fixture.hasNotice("model_refused") }) {
@@ -106,6 +110,7 @@ func TestPiProviderRefusalIsNotRetried(t *testing.T) {
 }
 
 func TestPiStreamDisconnectIsNotNudgedIntoFocusedWorker(t *testing.T) {
+	t.Parallel()
 	fixture := newPiModelErrorFixture(t, "Error: stream error: stream disconnected before completion: stream closed before response.completed", true)
 	task := fixture.base.mustTask(t, "t1")
 	if _, err := fixture.client.Call(context.Background(), "pane.focus", map[string]any{"pane_id": task.PaneID}); err != nil {

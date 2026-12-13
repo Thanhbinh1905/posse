@@ -47,6 +47,7 @@ func (f *workerTabsFixture) recordedGeneration(t *testing.T) string {
 }
 
 func TestWatchAdoptsGenerationWhenEveryPaneIsLive(t *testing.T) {
+	t.Parallel()
 	f := newWorkerTabsFixtureWithManualWatchOwner(t)
 	f.start(t, "t1", "Adopted worker", "adopted")
 	current := f.snapshot(t).ServerStartedAt
@@ -114,6 +115,7 @@ func TestWatchAdoptsGenerationWhenEveryPaneIsLive(t *testing.T) {
 }
 
 func TestUpAllKeepsLiveLeadAndAdoptsGeneration(t *testing.T) {
+	t.Parallel()
 	f := newWorkerTabsFixtureWithManualWatchOwner(t)
 	f.start(t, "t1", "Adopted worker", "adopted")
 	current := f.snapshot(t).ServerStartedAt

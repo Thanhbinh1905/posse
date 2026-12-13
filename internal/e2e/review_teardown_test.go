@@ -19,6 +19,7 @@ func endReviewIdentityTask(t *testing.T, fixture *prLifecycleFixture, taskID, st
 }
 
 func TestEndedReviewTaskTeardownPreservesFindingsAndReport(t *testing.T) {
+	t.Parallel()
 	for _, state := range []string{"failed", "lost"} {
 		t.Run(state, func(t *testing.T) {
 			fixture := reviewIdentityFixture(t)
@@ -60,6 +61,7 @@ func TestEndedReviewTaskTeardownPreservesFindingsAndReport(t *testing.T) {
 }
 
 func TestTeardownReclaimsScratchWorktreesReviewBranchAndSubmittingMessage(t *testing.T) {
+	t.Parallel()
 	fixture := reviewIdentityFixture(t)
 	if code, output := startReviewIdentityTask(t, fixture, "Author", "author", ""); code != 0 {
 		t.Fatalf("start author Task: %s", output)
@@ -107,6 +109,7 @@ func TestTeardownReclaimsScratchWorktreesReviewBranchAndSubmittingMessage(t *tes
 }
 
 func TestFailedChangeTaskTeardownStillRequiresDiscard(t *testing.T) {
+	t.Parallel()
 	fixture := reviewIdentityFixture(t)
 	if code, output := startReviewIdentityTask(t, fixture, "Failing author", "author", ""); code != 0 {
 		t.Fatalf("start author Task: %s", output)

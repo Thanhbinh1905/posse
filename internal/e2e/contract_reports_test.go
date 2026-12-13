@@ -9,6 +9,7 @@ import (
 )
 
 func TestContractResearchReport(t *testing.T) {
+	t.Parallel()
 	f := newContractFixture(t, "pr")
 	before := gitTest(t, f.env, f.repo, "for-each-ref", "--format=%(refname)")
 	task := f.start(t, "t1", "research", "")
@@ -34,6 +35,7 @@ func TestContractResearchReport(t *testing.T) {
 }
 
 func TestContractReviewVerdictBlocksMerge(t *testing.T) {
+	t.Parallel()
 	f := newContractFixture(t, "local")
 	author := f.start(t, "t1", "change", "")
 	base := f.head(t, f.repo, "main")

@@ -72,6 +72,7 @@ func (f *workerTabsFixture) upInNewWorkspace(t *testing.T) workspaceResult {
 }
 
 func TestDownKeepsProjectStoppedUntilUp(t *testing.T) {
+	t.Parallel()
 	f := newWorkerTabsFixture(t)
 	output := runPosse(t, f.binary, f.repo, f.userPaneEnv(f.userBefore), "down")
 	if !strings.Contains(output, "state: down") {
@@ -119,6 +120,7 @@ func TestDownKeepsProjectStoppedUntilUp(t *testing.T) {
 }
 
 func TestDownRefusesRunningTasks(t *testing.T) {
+	t.Parallel()
 	f := newWorkerTabsFixture(t)
 	f.start(t, "t1", "Busy worker", "busy-worker")
 	command := exec.Command(f.binary, "down")
@@ -136,6 +138,7 @@ func TestDownRefusesRunningTasks(t *testing.T) {
 }
 
 func TestGroupCloseHoldsUntilUp(t *testing.T) {
+	t.Parallel()
 	f := newWorkerTabsFixture(t)
 	f.start(t, "t1", "Held worker", "held-worker")
 	closeWorkerGroup(t, f)
@@ -169,6 +172,7 @@ func TestGroupCloseHoldsUntilUp(t *testing.T) {
 // TestDownExecuteFromLeadShutsEverythingDown is the Lead path of `/posse-down`:
 // a plan that changes nothing, then one approved execute from the live Lead.
 func TestDownExecuteFromLeadShutsEverythingDown(t *testing.T) {
+	t.Parallel()
 	f := queueBehindSlot(t, newWorkerTabsFixture(t))
 	runPosseExpectingFailure(t, f.workerTabsFixture, f.repo, f.leadEnv, "user_only", "down")
 	runPosseExpectingFailure(t, f.workerTabsFixture, f.repo, f.leadEnv, "down_approval_required", "down", "--execute")
@@ -226,6 +230,7 @@ func TestDownExecuteFromLeadShutsEverythingDown(t *testing.T) {
 }
 
 func TestDownExecuteRefusesMergingTaskAndWorkers(t *testing.T) {
+	t.Parallel()
 	f := newWorkerTabsFixture(t)
 	task := f.start(t, "t1", "Merging worker", "merging-worker")
 

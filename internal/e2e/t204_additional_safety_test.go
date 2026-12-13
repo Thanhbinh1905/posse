@@ -64,6 +64,7 @@ func finishShowAfterTeardown(t *testing.T, f *prLifecycleFixture, taskID string,
 }
 
 func TestShowWaitsForDeferredTeardown(t *testing.T) {
+	t.Parallel()
 	f := newPRLifecycleFixture(t)
 	defer f.db.Close()
 	ctx := context.Background()
@@ -155,6 +156,7 @@ while True:
 `
 
 func TestWorkerMappingIsStoppedBeforeRelease(t *testing.T) {
+	t.Parallel()
 	f := newPRLifecycleFixture(t)
 	defer f.db.Close()
 	if err := os.WriteFile(filepath.Join(f.root, "map-cache.py"), []byte(t204MapCachePython), 0o600); err != nil {

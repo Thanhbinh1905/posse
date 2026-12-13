@@ -15,6 +15,7 @@ import (
 )
 
 func TestMidTaskQuotaNoticeReachesPiPastHeldReceipt(t *testing.T) {
+	t.Parallel()
 	t.Run("working", func(t *testing.T) { testQuotaNoticeReachesPi(t, "quota-silent") })
 	t.Run("background completion then weekly dialog", func(t *testing.T) { testQuotaNoticeReachesPi(t, "quota-background") })
 }

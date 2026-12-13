@@ -121,7 +121,7 @@ test_changed() {
 
 contract() {
   step "contract suite"
-  go test -tags=e2e -count=1 -v -run '^TestContract' ./internal/e2e || fail "contract suite failed"
+  go test -tags=e2e -parallel=4 -count=1 -v -run '^TestContract' ./internal/e2e || fail "contract suite failed"
 }
 
 case "${1-}" in

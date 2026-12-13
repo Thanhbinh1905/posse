@@ -14,10 +14,12 @@ import (
 )
 
 func TestMaintenanceAdoptsReleasedPRBranch(t *testing.T) {
+	t.Parallel()
 	testMaintenanceAdoptsPRBranch(t, true)
 }
 
 func TestMaintenanceAdoptsLockedPRBranch(t *testing.T) {
+	t.Parallel()
 	testMaintenanceAdoptsPRBranch(t, false)
 }
 

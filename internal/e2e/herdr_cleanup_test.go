@@ -24,6 +24,10 @@ import (
 // TestMain cannot run. A detached reaper stops daemonized test servers when
 // the test process disappears; the normal path still asserts and cleans them.
 func TestMain(m *testing.M) {
+	// Fixture helpers cannot call t.Setenv once a test is parallel.
+	if root := os.Getenv("TMPDIR"); os.Getenv("POSSE_E2E_TMP_ROOT") == "" && validTaskScratchRoot(root) {
+		_ = os.Setenv("POSSE_E2E_TMP_ROOT", root)
+	}
 	// Every posse binary the suite builds lets its fake harnesses write
 	// evidence outside their Sandbox; production builds never do.
 	_ = os.Setenv("GOFLAGS", strings.TrimSpace(os.Getenv("GOFLAGS")+" -tags=posse_e2e_harness"))

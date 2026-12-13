@@ -16,6 +16,7 @@ import (
 )
 
 func TestWatchRuntimeDiscoversAndTearsDownMergedPR(t *testing.T) {
+	t.Parallel()
 	f := newPRLifecycleFixture(t)
 	defer f.db.Close()
 	brief := filepath.Join(f.root, "watch-follow-up.md")
@@ -35,6 +36,7 @@ func TestWatchRuntimeDiscoversAndTearsDownMergedPR(t *testing.T) {
 }
 
 func TestMergedPRHasExactlyOneVisibleTeardownReason(t *testing.T) {
+	t.Parallel()
 	f := newPRLifecycleFixture(t)
 	defer f.db.Close()
 	brief := filepath.Join(f.root, "unsafe-follow-up.md")
@@ -101,6 +103,7 @@ func assertSandboxUnlocked(t *testing.T, env []string, repo, path string) {
 }
 
 func TestMergeInterruptsFollowUpAndReleasesWorker(t *testing.T) {
+	t.Parallel()
 	f := newPRLifecycleFixture(t)
 	defer f.db.Close()
 	client := herdr.NewWithEnv("herdr", f.env)

@@ -52,7 +52,7 @@ jobs:
       - name: Run every E2E test twice and repeat the stopped Worker relaunch
         env:
           POSSE_E2E_RELAUNCH_STRESS: "1"
-        run: go test -tags=e2e -count=2 -v -timeout=5h ./internal/e2e 2>&1 | tee "$RUNNER_TEMP/test.log"
+        run: go test -tags=e2e -parallel=4 -count=2 -v -timeout=5h ./internal/e2e 2>&1 | tee "$RUNNER_TEMP/test.log"
       - name: List failed tests
         if: ${{ failure() }}
         run: grep -h -- '--- FAIL' "$RUNNER_TEMP/test.log" | sed 's/ (.*//' | sort | uniq -c | tee -a "$GITHUB_STEP_SUMMARY"

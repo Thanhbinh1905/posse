@@ -17,6 +17,7 @@ import (
 )
 
 func TestBusyPiSteerPastQueuedMessageAndInterruptE2E(t *testing.T) {
+	t.Parallel()
 	fixture := newPRLifecycleFixture(t)
 	defer fixture.db.Close()
 
@@ -263,6 +264,7 @@ func TestBusyPiSteerPastQueuedMessageAndInterruptE2E(t *testing.T) {
 }
 
 func TestExpiredUncertainSubmissionDoesNotBlockFreshDeliveryE2E(t *testing.T) {
+	t.Parallel()
 	fixture := newPRLifecycleFixture(t)
 	defer fixture.db.Close()
 	client := herdr.NewWithEnv("herdr", fixture.env)
@@ -360,6 +362,7 @@ func TestExpiredUncertainSubmissionDoesNotBlockFreshDeliveryE2E(t *testing.T) {
 }
 
 func TestUnsendDoesNotDeliverQueuedMessageE2E(t *testing.T) {
+	t.Parallel()
 	fixture := newPRLifecycleFixture(t)
 	defer fixture.db.Close()
 
@@ -422,6 +425,7 @@ func TestUnsendDoesNotDeliverQueuedMessageE2E(t *testing.T) {
 }
 
 func TestBuiltInInterruptKeysVerifyStoppedWorkerForEachKindE2E(t *testing.T) {
+	t.Parallel()
 	fixture := newPRLifecycleFixture(t)
 	defer fixture.db.Close()
 	client := herdr.NewWithEnv("herdr", fixture.env)

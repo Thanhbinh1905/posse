@@ -16,6 +16,7 @@ import (
 )
 
 func TestT229RecreatedDatabaseProjectIDCollision(t *testing.T) {
+	t.Parallel()
 	f := newPRLifecycleFixtureWithManualWatchOwner(t)
 	ctx := context.Background()
 	t.Cleanup(func() {
@@ -99,6 +100,7 @@ func TestT229RecreatedDatabaseProjectIDCollision(t *testing.T) {
 }
 
 func TestT229LegacyWorkspaceRebuild(t *testing.T) {
+	t.Parallel()
 	f := newPRLifecycleFixture(t)
 	ctx := context.Background()
 	t.Cleanup(func() {
@@ -162,6 +164,7 @@ func TestT229LegacyWorkspaceRebuild(t *testing.T) {
 }
 
 func TestT229SignalSnapshotFailure(t *testing.T) {
+	t.Parallel()
 	f := newPRLifecycleFixture(t)
 	ctx := context.Background()
 	t.Cleanup(func() {
@@ -208,6 +211,7 @@ func TestT229SignalSnapshotFailure(t *testing.T) {
 }
 
 func TestT233MovedProjectRebuild(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"existing", "deleted", "deleted-with-stale-sidecars", "deleted-with-valid-sidecars"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newPRLifecycleFixture(t)
@@ -355,6 +359,7 @@ func TestT233MovedProjectRebuild(t *testing.T) {
 }
 
 func TestT229RebuildPreservesStoppedProject(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"existing", "deleted", "corrupt"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newPRLifecycleFixture(t)

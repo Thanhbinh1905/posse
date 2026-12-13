@@ -17,6 +17,7 @@ import (
 // task_failed Notice. The Lead relaunches it without a discard Decision, and
 // the new agent runs in a fresh pane.
 func TestStartAgentExitBeforeBriefIsRelaunchable(t *testing.T) {
+	t.Parallel()
 	fixture := newPRLifecycleFixture(t)
 	defer fixture.db.Close()
 
