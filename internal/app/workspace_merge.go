@@ -332,7 +332,7 @@ func (s *Service) mergeWorkspaceMembers(ctx context.Context, db *store.DB, proje
 					return err
 				}
 				targetRef := "refs/heads/" + taskTargetBranch(member.project, member.task)
-				return withIntentGitResources(ctx, db, project, task, intent.ID, member.target.Root, []string{targetRef}, pathScope,
+				return withIntentGitResources(ctx, db, project, task, intent.ID, member.project.Root, []string{targetRef}, pathScope,
 					func() error {
 						if err := requireNoChangesRequested(ctx, db, task); err != nil {
 							return err

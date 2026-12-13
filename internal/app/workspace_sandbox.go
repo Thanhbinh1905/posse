@@ -220,6 +220,12 @@ func addWorkspaceMember(ctx context.Context, home string, project store.Project,
 	if err != nil {
 		return "", err
 	}
+	if strings.HasPrefix(base, "refs/heads/") {
+		base, err = gitOutput(ctx, member.Root, "rev-parse", base+"^{commit}")
+		if err != nil {
+			return "", err
+		}
+	}
 	if _, err := gitOutput(ctx, mirror, "cat-file", "-e", base+"^{commit}"); err != nil {
 		base, err = gitOutput(ctx, member.Root, "rev-parse", base+"^{commit}")
 		if err != nil {
@@ -420,18 +426,6 @@ func removeSharedCopies(sandboxPath string, reserved map[string]bool) error {
 		}
 	}
 	return nil
-}
-
-// copySharedFiles copies the workspace root into the Sandbox, except member folders
-// and any folder that is a Git repository or worktree (such as a .worktrees folder
-// of extra checkouts). A copy, unlike a link, keeps a Worker's edits away from the
-// User's real files and cannot dangle when the Sandbox moves between Tasks.
-func copySharedFiles(root, sandboxPath string, reserved map[string]bool) error {
-	return copySharedFilesWithMode(root, sandboxPath, reserved, false)
-}
-
-func copySharedFilesReadOnly(root, sandboxPath string, reserved map[string]bool) error {
-	return copySharedFilesWithMode(root, sandboxPath, reserved, true)
 }
 
 func copySharedFilesWithMode(root, sandboxPath string, reserved map[string]bool, readOnly bool) error {
