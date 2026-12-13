@@ -52,18 +52,21 @@ func (s *Service) up(ctx *axi.Context, args []string) error {
 	return err
 }
 
-// upAndStartDaemon starts the daemon once upCore succeeds; only `posse up`
-// and `posse update` start it.
 func (s *Service) upAndStartDaemon(ctx *axi.Context, args []string) error {
-	if err := s.upCore(ctx, args); err != nil {
-		return err
+	upErr := s.upCore(ctx, args)
+	var structured *axi.Error
+	if upErr != nil && (!errors.As(upErr, &structured) || structured.Code != "lead_running") {
+		return upErr
 	}
 	db, _, err := s.openDB()
 	if err != nil {
 		return err
 	}
 	defer db.Close()
-	return s.startDaemon(ctx.Context, db)
+	if err := s.startDaemon(ctx.Context, db); err != nil {
+		return err
+	}
+	return upErr
 }
 
 func (s *Service) offerUpUpdate(ctx *axi.Context, args []string) (bool, error) {
