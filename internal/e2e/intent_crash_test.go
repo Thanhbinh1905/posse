@@ -416,57 +416,26 @@ func waitForRecoveryRequest(t *testing.T, requests <-chan string, method string)
 
 func TestRealCLIIntentCrashMatrix(t *testing.T) {
 	harness := newIntentCLIHarness(t)
-	steps := []struct {
+	type crashPoint struct {
 		command string
 		step    string
 		phase   string
-	}{
+	}
+	steps := []crashPoint{
 		{command: "start", step: "task.create", phase: "before"},
 		{command: "start", step: "task.create", phase: "after"},
 	}
 	for _, step := range []string{"scratch.create", "sandbox.acquire", "pane.open", "pane.record", "scratch.environment", "repository.prepare", "agent.sequence", "agent.record", "pane.label", "agent.start", "brief.write", "launch.write", "agent.prompt", "pane.metadata", "task.working"} {
-		steps = append(steps, struct {
-			command string
-			step    string
-			phase   string
-		}{"start", step, "before"}, struct {
-			command string
-			step    string
-			phase   string
-		}{"start", step, "after"})
+		steps = append(steps, crashPoint{"start", step, "before"}, crashPoint{"start", step, "after"})
 	}
 	for _, step := range []string{"gate.record", "task.merging", "notice.create", "approval.record", "merge", "merged_ref.record", "task.merged"} {
-		steps = append(steps, struct {
-			command string
-			step    string
-			phase   string
-		}{"merge --execute", step, "before"}, struct {
-			command string
-			step    string
-			phase   string
-		}{"merge --execute", step, "after"})
+		steps = append(steps, crashPoint{"merge --execute", step, "before"}, crashPoint{"merge --execute", step, "after"})
 	}
 	for _, step := range []string{"approval.record", "discard.capture", "panes.close", "scratch.remove", "sandbox.release", "branch.remove", "task.torn_down"} {
-		steps = append(steps, struct {
-			command string
-			step    string
-			phase   string
-		}{"teardown", step, "before"}, struct {
-			command string
-			step    string
-			phase   string
-		}{"teardown", step, "after"})
+		steps = append(steps, crashPoint{"teardown", step, "before"}, crashPoint{"teardown", step, "after"})
 	}
 	for _, step := range []string{"git.inspect", "pane.open", "agent.stop", "pane.label", "scratch.environment", "agent.sequence", "agent.record", "pane.metadata", "agent.start", "relaunch.write", "agent.prompt", "task.working", "task.progress"} {
-		steps = append(steps, struct {
-			command string
-			step    string
-			phase   string
-		}{"relaunch", step, "before"}, struct {
-			command string
-			step    string
-			phase   string
-		}{"relaunch", step, "after"})
+		steps = append(steps, crashPoint{"relaunch", step, "before"}, crashPoint{"relaunch", step, "after"})
 	}
 	for _, item := range steps {
 		item := item
