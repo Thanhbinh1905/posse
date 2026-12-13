@@ -19,7 +19,7 @@ import (
 )
 
 // TestWorkspaceResearchTeardownPreservesMemberAndRootAttachments exercises Report,
-// ack, and Teardown for one- and two-Member Research Tasks on a reused workspace Sandbox.
+// ack, and Teardown for one- and two-Member Research Tasks in distinct workspace Sandboxes.
 func TestWorkspaceResearchTeardownPreservesMemberAndRootAttachments(t *testing.T) {
 	root := newFixtureRoot(t, fixturePrefix("workspace-research-"))
 	binDir := filepath.Join(root, "bin")
@@ -33,7 +33,7 @@ func TestWorkspaceResearchTeardownPreservesMemberAndRootAttachments(t *testing.T
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build posse: %v\n%s", err, output)
 	}
-	pool := filepath.Join(root, "posse", "pool")
+	pool := filepath.Join(root, "posse", "tasks")
 	leadLog := filepath.Join(root, "lead.log")
 	fakeAgent := `#!/bin/sh
 herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent claude --state idle >/dev/null 2>&1
@@ -181,7 +181,7 @@ esac
 	runPosse(t, binary, workspace, leadEnv, "config", "set", "profiles.deep.model", "model-author")
 
 	parentTest := t
-	var firstSandboxID int64
+	sandboxIDs := map[int64]bool{}
 	var firstReportDigest string
 	for _, test := range []struct {
 		taskID, title, name string
@@ -229,11 +229,10 @@ esac
 			if err != nil {
 				t.Fatal(err)
 			}
-			if test.taskID == "t1" {
-				firstSandboxID = task.SandboxID
-			} else if task.SandboxID != firstSandboxID {
-				t.Fatalf("Research did not reuse Sandbox %d: got Sandbox %d", firstSandboxID, task.SandboxID)
+			if sandboxIDs[task.SandboxID] {
+				t.Fatalf("Research reused Sandbox %d instead of acquiring a distinct Task Sandbox", task.SandboxID)
 			}
+			sandboxIDs[task.SandboxID] = true
 			if test.updateProject {
 				for path, contents := range map[string]string{"root-evidence.txt": "root evidence\n", "workspace-note.txt": "updated workspace context\n"} {
 					if err := os.WriteFile(filepath.Join(workspace, path), []byte(contents), 0o600); err != nil {
@@ -457,8 +456,14 @@ esac
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(sandboxes) == 0 || sandboxes[0].State != "idle" {
-				t.Fatalf("Sandbox was not released: %#v", sandboxes)
+			sandboxIdle := false
+			for _, sandbox := range sandboxes {
+				if sandbox.ID == task.SandboxID && sandbox.State == "idle" {
+					sandboxIdle = true
+				}
+			}
+			if !sandboxIdle {
+				t.Fatalf("Sandbox %d was not released: %#v", task.SandboxID, sandboxes)
 			}
 			artifacts := []string{"report.md"}
 			if !test.missingBaseline {
@@ -560,7 +565,7 @@ esac
 				}
 			}
 		}) {
-			t.Fatal("stop dependent Sandbox-reuse scenarios after a failed subtest")
+			t.Fatal("stop dependent Research scenarios after a failed subtest")
 		}
 	}
 
