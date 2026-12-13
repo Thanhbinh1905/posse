@@ -163,6 +163,10 @@ func (s *Service) update(ctx *axi.Context, args []string) error {
 		if err := s.requireUserUpdateCaller(ctx.Context, home); err != nil {
 			return err
 		}
+		if s.currentVersion() == "dev" {
+			return axi.Failure("dev_build", "a dev build cannot update to a release that may predate its configuration", false,
+				"Build and install the desired source revision instead", "Run `posse up` in a Project folder to start the daemon without replacing its Lead", "Use `posse update --check` to inspect the latest release")
+		}
 	}
 	watches, err := s.runningWatches(ctx.Context, home)
 	if err != nil {
@@ -191,7 +195,7 @@ func (s *Service) update(ctx *axi.Context, args []string) error {
 		}
 		return ctx.Print(axi.Object{{Key: "update", Value: axi.Row{{Key: "current", Value: s.currentVersion()}, {Key: "latest", Value: release.Tag}}}, {Key: "changelog", Value: release.Body}, {Key: "watches", Value: watchRows(watches, false)}, {Key: "help", Value: help}})
 	}
-	if tag == "" && s.currentVersion() != "dev" && !newerVersion(s.currentVersion(), release.Tag) {
+	if tag == "" && !newerVersion(s.currentVersion(), release.Tag) {
 		return axi.Failure("already_current", "no newer release is available", false, "Run `posse setup` to finish or repair integration setup", "Use `posse update --version vX.Y.Z` to select a release")
 	}
 	var installed updateInstallResult
