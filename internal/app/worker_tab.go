@@ -194,25 +194,7 @@ func findTaskPane(panes []herdr.Pane, task store.Task) (herdr.Pane, bool) {
 	return pane, found
 }
 
-// paneKeepsDetectedAgent reports whether Herdr still holds a detected agent
-// record for the pane. After a detected agent exits, Herdr 0.9.1 keeps that
-// record and rejects agent.start in the pane, with no call that removes it. A
-// record still pending its launch does not block a new start.
-func (s *Service) paneKeepsDetectedAgent(ctx context.Context, paneID string) bool {
-	raw, err := s.herdrCall(ctx, "agent.get", map[string]any{"target": paneID})
-	if err != nil {
-		return false
-	}
-	var response struct {
-		Agent struct {
-			Agent         string `json:"agent"`
-			LaunchPending bool   `json:"launch_pending"`
-		} `json:"agent"`
-	}
-	return json.Unmarshal(raw, &response) == nil && response.Agent.Agent != "" && !response.Agent.LaunchPending
-}
-
-// replaceWorkerPane moves a Task whose stopped agent left a detected record
+// replaceWorkerPane moves a Task whose stopped agent left an agent record
 // into a fresh pane. The old pane is closed only while its shell is still the
 // foreground.
 func (s *Service) replaceWorkerPane(ctx context.Context, db *store.DB, home string, project store.Project, task store.Task, old herdr.Pane, kind string) (herdr.Pane, error) {

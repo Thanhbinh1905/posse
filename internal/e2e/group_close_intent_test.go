@@ -85,9 +85,9 @@ func TestGroupCloseDuringStartRecoversLeadAndSandbox(t *testing.T) {
 		t.Fatalf("interrupted start left Task in unexpected state %s", task.State)
 	}
 	if task.SandboxID != 0 {
-		reason := gitTest(t, f.env, f.repo, "worktree", "list", "--porcelain")
-		if !strings.Contains(reason, "locked posse: held by t1") {
-			t.Fatalf("held Worker Sandbox lost its lock: %s", reason)
+		worktrees := gitTest(t, f.env, filepath.Join(f.home, "mirrors", "shop", "shop.git"), "worktree", "list", "--porcelain")
+		if !strings.Contains(worktrees, "worktree "+task.WorktreePath+"\n") {
+			t.Fatalf("held Worker Sandbox lost its worktree: %s", worktrees)
 		}
 	} else if task.State == store.StateWorking {
 		t.Fatal("working Task lost its Sandbox")

@@ -35,10 +35,6 @@ func testMaintenanceAdoptsPRBranch(t *testing.T, released bool) {
 	if released {
 		runPosse(t, f.binary, f.repo, f.leadEnv, "pr", "release", "t1", "--policy", "release")
 	} else {
-		locks := gitTest(t, f.env, f.repo, "worktree", "list", "--porcelain")
-		if !strings.Contains(locks, "locked posse: held by t1") {
-			t.Fatalf("source is not normally locked: %s", locks)
-		}
 		f.exitWorker(t, "t1")
 		client := herdr.NewWithEnv("herdr", f.env)
 		if _, err := client.Call(context.Background(), "pane.close", map[string]any{"pane_id": source.PaneID}); err != nil {
@@ -57,10 +53,6 @@ func testMaintenanceAdoptsPRBranch(t *testing.T, released bool) {
 	if !released {
 		if next.SandboxID != source.SandboxID || next.WorktreePath != source.WorktreePath {
 			t.Fatalf("held checkout was not transferred: %+v", next)
-		}
-		locks := gitTest(t, f.env, f.repo, "worktree", "list", "--porcelain")
-		if !strings.Contains(locks, "locked posse: held by t2") {
-			t.Fatalf("lock was not transferred: %s", locks)
 		}
 		runPosse(t, f.binary, f.repo, f.leadEnv, "list")
 	}

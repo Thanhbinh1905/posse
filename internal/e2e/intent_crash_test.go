@@ -141,17 +141,11 @@ func TestLocalMergeReportsConcurrentTeardownOutcomeExactlyOnce(t *testing.T) {
 				waitMarker(otherMarker, otherOutput)
 				continueAt(mergeMarker)
 				time.Sleep(time.Second)
-				var task store.Task
-				if err := fixture.openDB(t, func(db *store.DB) error {
-					var readErr error
-					task, readErr = db.Task(context.Background(), fixture.project.ID, taskID)
-					return readErr
-				}); err != nil {
+				sandboxParent := filepath.Join(fixture.home, "pool", fixture.project.Name)
+				if err := os.Chmod(sandboxParent, 0o500); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.WriteFile(filepath.Join(task.WorktreePath, ".git"), []byte("invalid git worktree metadata\n"), 0o600); err != nil {
-					t.Fatal(err)
-				}
+				t.Cleanup(func() { _ = os.Chmod(sandboxParent, 0o700) })
 				continueAt(otherMarker)
 				if err := waitCLI("automatic Teardown", otherDone, otherOutput); err != nil {
 					t.Fatalf("automatic Teardown reconcile failed: %v output=%s", err, otherOutput.String())
@@ -220,7 +214,7 @@ func TestLocalMergeReportsConcurrentTeardownOutcomeExactlyOnce(t *testing.T) {
 			}
 			wantState, wantSandbox, wantTornDown, wantIncomplete := store.StateTornDown, "idle", 1, 0
 			if scenario.failTeardown {
-				wantState, wantSandbox, wantTornDown, wantIncomplete = store.StateMerged, "broken", 0, 1
+				wantState, wantSandbox, wantTornDown, wantIncomplete = store.StateMerged, "held", 0, 1
 			}
 			if task.State != wantState || sandbox.State != wantSandbox || mergedCount != 1 || tornDownCount != wantTornDown || approvalCount != 1 || intentCount != 0 || incompleteCount != wantIncomplete {
 				t.Fatalf("unexpected exactly-once outcome: state=%s sandbox=%s merged=%d torn-down=%d approvals=%d intents=%d incomplete=%d rows=%#v notices=%#v watch PIDs=%v merge output=%s", task.State, sandbox.State, mergedCount, tornDownCount, approvalCount, intentCount, incompleteCount, intents, notices, watchPIDs(fixture.root), mergeOutput.String())
@@ -571,7 +565,7 @@ func TestRealCLIIntentCrashMatrix(t *testing.T) {
 			created := harness.session.workspaceCreates - workspaceCreates
 			var orphans []herdr.Pane
 			for _, pane := range harness.session.panes {
-				if pane.PaneID != fixture.project.LeadPaneID && strings.HasPrefix(pane.CWD, filepath.Join(fixture.home, "pool")+string(os.PathSeparator)) {
+				if pane.PaneID != fixture.project.LeadPaneID && strings.HasPrefix(pane.CWD, filepath.Join(fixture.home, "tasks")+string(os.PathSeparator)) {
 					orphans = append(orphans, pane)
 				}
 			}

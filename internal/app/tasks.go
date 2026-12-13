@@ -3055,7 +3055,7 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 				return failure(err)
 			}
 			pane = herdr.Pane{PaneID: opened.PaneID, WorkspaceID: opened.WorkspaceID, TabID: opened.TabID, Label: task.PaneLabel}
-		} else if s.paneKeepsDetectedAgent(ctx, pane.PaneID) {
+		} else if s.paneHasAgentAuthority(ctx, pane.PaneID) {
 			if err := track("pane.replace", func() error {
 				fresh, replaceErr := s.replaceWorkerPane(ctx, db, home, project, task, pane, kind)
 				pane = fresh

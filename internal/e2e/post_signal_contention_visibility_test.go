@@ -57,8 +57,8 @@ func TestPostSignalMixedContentionAndPersistentFailureIsVisible(t *testing.T) {
 		t.Fatalf("Signal maintenance did not wait for the transient writer lock: %s", elapsed)
 	}
 	var stale int64
-	if err := f.db.QueryRowContext(context.Background(), `SELECT updated_at FROM tasks WHERE project_id=? AND seq=2`, f.project.ID).Scan(&stale); err != nil || stale == 2 {
-		t.Fatalf("first unrelated Task did not complete after transient contention: %d %v", stale, err)
+	if err := f.db.QueryRowContext(context.Background(), `SELECT updated_at FROM tasks WHERE project_id=? AND seq=7`, f.project.ID).Scan(&stale); err != nil || stale == 7 {
+		t.Fatalf("last unrelated Task, reconciled after the transient lock cleared, did not complete: %d %v", stale, err)
 	}
 	if strings.Contains(output.String(), "SQLITE_BUSY") || strings.Contains(output.String(), "database contention") || !strings.Contains(output.String(), "non-transient review constraint failure") {
 		t.Fatalf("Worker should see persistent maintenance failure without transient contention details: %s", output.String())

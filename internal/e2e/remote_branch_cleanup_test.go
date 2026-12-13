@@ -70,7 +70,8 @@ func TestMergedPRTeardownKeepsBranchesWhenDeleteBranchOnMergeIsOff(t *testing.T)
 	if remote := strings.TrimSpace(gitTest(t, f.env, f.remote, "rev-parse", "--verify", ref)); remote != candidate.GatedSHA {
 		t.Fatalf("remote Task branch=%q, want kept at %s", remote, candidate.GatedSHA)
 	}
-	if local := strings.TrimSpace(gitTest(t, f.env, f.repo, "rev-parse", "--verify", ref)); local != candidate.GatedSHA {
-		t.Fatalf("local Task branch=%q, want kept at %s", local, candidate.GatedSHA)
+	mirror := filepath.Join(f.home, "mirrors", "shop", "shop.git")
+	if local := strings.TrimSpace(gitTest(t, f.env, mirror, "rev-parse", "--verify", ref)); local != candidate.GatedSHA {
+		t.Fatalf("mirror Task branch=%q, want kept at %s", local, candidate.GatedSHA)
 	}
 }
