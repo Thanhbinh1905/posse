@@ -53,7 +53,7 @@ func TestPollOnlyWatchDefersFetchLockContentionWithoutNotice(t *testing.T) {
 	fake := fixture.service.Herdr.(*herdr.Fake)
 	paneID := "w1:p9"
 	fake.SnapshotValue.Panes = append(fake.SnapshotValue.Panes, herdr.Pane{
-		PaneID: paneID, WorkspaceID: project.HerdrWorkspaceID, Label: watchTabLabel(project),
+		PaneID: paneID, WorkspaceID: project.HerdrWorkspaceID, Label: "posse:" + project.Name + ":watch",
 	})
 	t.Setenv("HERDR_PANE_ID", paneID)
 

@@ -260,41 +260,13 @@ func TestWatchKeepsHealthyMemberWorkWhenOtherForgeAndFetchStall(t *testing.T) {
 		releaseBlackhole()
 		_ = os.WriteFile(releaseStall, []byte("release\n"), 0o600)
 	})
-	if output := runPosse(t, binary, workspace, env, "watch", "--repair"); !strings.Contains(output, "state: running") {
-		t.Fatalf("start supervised hidden Watch runtime: %s", output)
-	}
+	startFixtureDaemon(t, binary, workspace, env)
 	if !waitForCondition(5*time.Second, func() bool {
 		_, err := os.Stat(stallStarted)
 		return err == nil
 	}) {
 		calls, _ := os.ReadFile(ghLog)
-		watchLog, _ := os.ReadFile(filepath.Join(home, "projects", project.Name, "watch.log"))
-		state, _ := db.WatchRuntime(context.Background(), project.ID)
-		_, procErr := os.Stat(fmt.Sprintf("/proc/%d", state.PID))
-		t.Fatalf("offline Member forge query did not enter its deliberate stall: gh calls=%s Watch log=%s Watch=%#v procErr=%v pids=%v", calls, watchLog, state, procErr, watchPIDs(root))
-	}
-	watchBeforeUpdate, err := db.WatchRuntime(context.Background(), project.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	binaryBytes, err := os.ReadFile(binary)
-	if err != nil {
-		t.Fatal(err)
-	}
-	replacement := binary + ".replacement"
-	if err := os.WriteFile(replacement, binaryBytes, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(replacement, binary); err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(7 * time.Second)
-	watchDuringStall, err := db.WatchRuntime(context.Background(), project.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if watchDuringStall.PID != watchBeforeUpdate.PID || watchDuringStall.ExecutableInode != watchBeforeUpdate.ExecutableInode {
-		t.Fatalf("Watch re-executed before its in-flight Member poll ended: before=%#v during=%#v", watchBeforeUpdate, watchDuringStall)
+		t.Fatalf("offline Member forge query did not enter its deliberate stall: gh calls=%s pids=%v", calls, watchPIDs(root))
 	}
 	if _, err := os.Stat(releaseStall); err == nil {
 		t.Fatal("offline forge stall ended before the update-boundary assertion")
@@ -398,9 +370,7 @@ func TestWatchKeepsHealthyMemberWorkWhenOtherForgeAndFetchStall(t *testing.T) {
 	}) {
 		notices, _ := db.Notices(context.Background(), project.ID, false)
 		watch, watchErr := db.ProjectRepoWatchState(context.Background(), project.ID, "offline")
-		runtime, runtimeErr := db.WatchRuntime(context.Background(), project.ID)
-		logData, _ := os.ReadFile(filepath.Join(home, "projects", project.Name, "watch.log"))
-		t.Fatalf("released forge failure and blackholed checkout failure were not recorded against the offline Member: notices=%#v watch=%#v watchErr=%v runtime=%#v runtimeErr=%v pids=%v log=%s", notices, watch, watchErr, runtime, runtimeErr, watchPIDs(root), logData)
+		t.Fatalf("released forge failure and blackholed checkout failure were not recorded against the offline Member: notices=%#v watch=%#v watchErr=%v pids=%v", notices, watch, watchErr, watchPIDs(root))
 	}
 	notices, err := db.Notices(context.Background(), project.ID, false)
 	if err != nil {
@@ -410,13 +380,6 @@ func TestWatchKeepsHealthyMemberWorkWhenOtherForgeAndFetchStall(t *testing.T) {
 		if notice.Kind == "root_behind" && strings.Contains(notice.Summary, "offline") {
 			t.Fatalf("offline Member fetch failure produced a false root_behind Notice: %#v", notice)
 		}
-	}
-	if !waitForCondition(10*time.Second, func() bool {
-		updated, err := db.WatchRuntime(context.Background(), project.ID)
-		return err == nil && updated.ExecutableInode != watchBeforeUpdate.ExecutableInode
-	}) {
-		updated, _ := db.WatchRuntime(context.Background(), project.ID)
-		t.Fatalf("Watch did not re-exec after its in-flight maintenance ended: before=%#v after=%#v", watchBeforeUpdate, updated)
 	}
 	memberErrors, err := db.MemberWatchErrors(context.Background(), project.ID)
 	if err != nil {

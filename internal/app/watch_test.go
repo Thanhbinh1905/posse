@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
@@ -47,8 +45,7 @@ func TestLeadWatchReexecsAfterUpdateRequest(t *testing.T) {
 	if err := os.WriteFile(marker, []byte("update\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ctx := &axi.Context{Context: context.Background(), JSON: true, Out: io.Discard, ErrOut: io.Discard}
-	err = service.handleLeadWatchUpdate(ctx, store.Project{ID: 1})
+	err = service.reexecWatchIfUpdated()
 	if err == nil || !strings.Contains(err.Error(), "re-exec returned unexpectedly") {
 		t.Fatalf("re-exec result = %v, want stub return guard", err)
 	}

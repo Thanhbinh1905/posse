@@ -103,7 +103,7 @@ func cachedForgeProbe(ctx context.Context, root, host string, cfg config.Config,
 		return forgeProbeOutcome{}, err
 	}
 	memoryKey := home + "\x00" + key
-	cacheTimeoutResults := os.Getenv(watchRuntimeTokenEnv) == ""
+	cacheTimeoutResults := !daemonProcess
 
 	for {
 		var entry forgeProbeCacheEntry

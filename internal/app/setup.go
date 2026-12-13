@@ -293,7 +293,7 @@ func (s *Service) runSetup(ctx context.Context, home, manifestPath string, manif
 		if openErr != nil {
 			return run, schemaFailure(openErr)
 		}
-		_ = db.Close()
+		s.startDaemonAfterSetup(ctx, db)
 	}
 	run.applied = true
 	return run, nil

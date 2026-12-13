@@ -24,6 +24,7 @@ import (
 	"github.com/thanhbinh1905/posse/internal/atomicfile"
 	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/config"
+	"github.com/thanhbinh1905/posse/internal/daemon"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
@@ -467,6 +468,11 @@ func (s *Service) installRelease(ctx context.Context, release githubRelease, for
 			return axi.Failure("watch_stop_failed", err.Error(), false, "Inspect the listed process IDs before retrying")
 		}
 		*stopped = stoppedProcesses
+	}
+	// Setup, run below with the new binary, starts the daemon again.
+	if err := daemon.Stop(ctx, home); err != nil {
+		_ = os.Remove(binaryBackup)
+		return axi.Failure("daemon_stop_failed", err.Error(), true, "Retry the update")
 	}
 	if err := os.Rename(temp.Name(), destination); err != nil {
 		if binaryBackup != "" {

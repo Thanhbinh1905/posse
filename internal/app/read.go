@@ -171,7 +171,7 @@ func (s *Service) home(ctx *axi.Context, args []string) error {
 		summary := summarizeProject(ctx.Context, project, cfg, tasks, len(notices), s.leadStatus(ctx.Context, project))
 		home, homeErr := s.homePath()
 		if homeErr == nil {
-			summary.Watch = s.watchRuntimeSummary(ctx.Context, db, home, project)
+			summary.Watch = watchSummary(home, project)
 		}
 		summaries = append(summaries, summary)
 	}
@@ -272,7 +272,7 @@ func (s *Service) printProjectHome(ctx *axi.Context, db *store.DB, project store
 	help := homeHelp(project, tasks, openNotices)
 	result := axi.Object{
 		{Key: "project", Value: summarizeHomeProject(ctx.Context, project, cfg, s.leadStatus(ctx.Context, project))},
-		{Key: "watch", Value: s.watchRuntimeRow(ctx.Context, db, home, project)},
+		{Key: "watch", Value: watchRow(home, project)},
 	}
 	if project.IsWorkspace() {
 		targets, err := projectTargets(ctx.Context, db, project)
@@ -318,7 +318,7 @@ func (s *Service) printProjectHome(ctx *axi.Context, db *store.DB, project store
 		if err != nil {
 			return err
 		}
-		result = axi.Object{{Key: "project", Value: project.Name}, {Key: "watch", Value: s.watchRuntimeRow(ctx.Context, db, home, project)}, {Key: "tasks", Value: active}, {Key: "needs_you", Value: attention}, {Key: "undelivered_notices", Value: len(pending)}, {Key: "next_action", Value: help[0]}}
+		result = axi.Object{{Key: "project", Value: project.Name}, {Key: "watch", Value: watchRow(home, project)}, {Key: "tasks", Value: active}, {Key: "needs_you", Value: attention}, {Key: "undelivered_notices", Value: len(pending)}, {Key: "next_action", Value: help[0]}}
 	}
 	if project.IsParked() {
 		result = append(result, axi.Field{Key: "project_state", Value: "parked"}, axi.Field{Key: "reason", Value: projectParkReason()})

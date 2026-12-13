@@ -478,9 +478,6 @@ func (s *Service) upCore(ctx *axi.Context, args []string) (returnErr error) {
 	if err := refuseForeignLeadWorkspace(snapshot, project, os.Getenv("HERDR_PANE_ID"), os.Getenv("HERDR_WORKSPACE_ID")); err != nil {
 		return err
 	}
-	if err := s.cleanupLegacyWatchTabs(ctx.Context, db, project, snapshot); err != nil {
-		return err
-	}
 	callerPaneID := os.Getenv("HERDR_PANE_ID")
 	callerWorkspaceID := os.Getenv("HERDR_WORKSPACE_ID")
 	if callerPaneID == "" || callerWorkspaceID == "" {
@@ -593,12 +590,6 @@ func (s *Service) upCore(ctx *axi.Context, args []string) (returnErr error) {
 		return err
 	}
 	s.relabelProjectTabs(ctx.Context, db, project)
-	if err := s.cleanupLegacyWatchTabs(ctx.Context, db, project, snapshot); err != nil {
-		return err
-	}
-	if err := s.ensureWatchRuntime(ctx.Context, db, home, project); err != nil {
-		return err
-	}
 	if err := s.regenerateProjects(ctx.Context, db); err != nil {
 		return err
 	}

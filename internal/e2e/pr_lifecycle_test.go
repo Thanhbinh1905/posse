@@ -639,7 +639,6 @@ func TestPRMergeRefusesBranchBehindLatestTarget(t *testing.T) {
 		afterSecondMerge, taskErr := fixture.db.Task(context.Background(), fixture.project.ID, "t2")
 		transitions, transitionErr := fixture.db.TaskTransitions(context.Background(), second.ID, 30)
 		recovery, recoveryErr := fixture.db.ProjectRecovery(context.Background(), fixture.project.ID)
-		watch, watchErr := fixture.db.WatchRuntime(context.Background(), fixture.project.ID)
 		messageRows, messageErr := fixture.db.QueryContext(context.Background(), `SELECT id,status,body,created_at,delivered_at FROM messages WHERE task_id=? ORDER BY id`, second.ID)
 		var messages []string
 		if messageErr == nil {
@@ -658,7 +657,7 @@ func TestPRMergeRefusesBranchBehindLatestTarget(t *testing.T) {
 				messageErr = rowsErr
 			}
 		}
-		t.Fatalf("stale PR refusal did not name the missing target commit: %v\n%s\nmissing target: %s\nTask state before/after: %q -> %q (err=%v)\ntransitions: %#v (err=%v)\nproject recovery: %#v (err=%v)\nWatch: %#v (err=%v)\nmessages: %#v (err=%v)", err, output, targetTip, beforeSecondMerge.State, afterSecondMerge.State, taskErr, transitions, transitionErr, recovery, recoveryErr, watch, watchErr, messages, messageErr)
+		t.Fatalf("stale PR refusal did not name the missing target commit: %v\n%s\nmissing target: %s\nTask state before/after: %q -> %q (err=%v)\ntransitions: %#v (err=%v)\nproject recovery: %#v (err=%v)\nmessages: %#v (err=%v)", err, output, targetTip, beforeSecondMerge.State, afterSecondMerge.State, taskErr, transitions, transitionErr, recovery, recoveryErr, messages, messageErr)
 	}
 	var instruction string
 	if err := fixture.db.QueryRowContext(context.Background(), `SELECT body FROM messages WHERE task_id=? AND status IN ('queued','claimed','interrupting','submitting','delivered') ORDER BY id DESC LIMIT 1`, second.ID).Scan(&instruction); err != nil || !strings.Contains(instruction, targetTip) || !strings.Contains(instruction, "Merge origin/main") {
@@ -743,8 +742,7 @@ func TestMergeQueuePromotesOneBehindPRPerLanding(t *testing.T) {
 			}
 			rows.Close()
 		}
-		watch, err := fixture.db.WatchRuntime(context.Background(), fixture.project.ID)
-		fmt.Fprintf(&out, "\nWatch: %#v (%v)\nnow: %d", watch, err, time.Now().UnixMilli())
+		fmt.Fprintf(&out, "\nnow: %d", time.Now().UnixMilli())
 		return out.String()
 	}
 	waitState := func(id string, want store.State) {
@@ -2624,8 +2622,9 @@ func newPRLifecycleFixtureWithOptions(t *testing.T, liveLead, slowLoginShell, ma
 		t.Fatalf("mark isolated Lead busy: %v", err)
 	}
 	if manualWatchOwner {
-		if pids := watchPIDs(fixture.root); len(pids) != 0 {
-			t.Fatalf("manual Watch owner unexpectedly started hidden pollers: %v", pids)
+		// `posse up` started the daemon; this fixture drives passes itself.
+		if err := stopFixtureWatchRuntimes(fixture.root); err != nil {
+			t.Fatal(err)
 		}
 	}
 	fixture.leadEnv, fixture.db, fixture.project = leadEnv, opened, project

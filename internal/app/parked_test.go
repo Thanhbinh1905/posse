@@ -138,7 +138,7 @@ func TestWatchParksAbandonedProjectWithoutChangingTasksOrNotices(t *testing.T) {
 	watchPassInterval = time.Millisecond
 	t.Cleanup(func() { watchPassInterval = oldInterval })
 	output := &bytes.Buffer{}
-	if err := fixture.service.runWatchLoop(&axi.Context{Context: ctx, Out: output, ErrOut: output}, db, fixture.project, 3*time.Millisecond, nil, nil); err != nil {
+	if err := fixture.service.runWatchLoop(&axi.Context{Context: ctx, Out: output, ErrOut: output}, db, fixture.project, 3*time.Millisecond, nil); err != nil {
 		t.Fatalf("run Project Watch: %v\n%s", err, output.String())
 	}
 	parked, err := db.ProjectByID(ctx, fixture.project.ID)
@@ -186,7 +186,7 @@ func TestWatchDoesNotParkWhenWorkerIsWorking(t *testing.T) {
 	oldInterval := watchPassInterval
 	watchPassInterval = time.Millisecond
 	t.Cleanup(func() { watchPassInterval = oldInterval })
-	if err := fixture.service.runWatchLoop(&axi.Context{Context: ctx, Out: &bytes.Buffer{}, ErrOut: &bytes.Buffer{}}, db, fixture.project, 3*time.Millisecond, nil, nil); err != nil {
+	if err := fixture.service.runWatchLoop(&axi.Context{Context: ctx, Out: &bytes.Buffer{}, ErrOut: &bytes.Buffer{}}, db, fixture.project, 3*time.Millisecond, nil); err != nil {
 		t.Fatal(err)
 	}
 	project, err := db.ProjectByID(ctx, fixture.project.ID)

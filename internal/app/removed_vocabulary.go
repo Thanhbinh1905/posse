@@ -6,7 +6,7 @@ import (
 	"github.com/thanhbinh1905/posse/internal/axi"
 )
 
-func addRemovedVocabularyCommands(root *axi.Command, legacyPoller func(*axi.Context, []string) (bool, error), guardedAdapter func(*axi.Context, []string) error) {
+func addRemovedVocabularyCommands(root *axi.Command, guardedAdapter func(*axi.Context, []string) error) {
 	for _, entry := range [][2]string{
 		{"ride", "start"}, {"holler", "signal"}, {"unsaddle", "teardown"},
 		{"lookout", "watch"}, {"remuda", "pool"}, {"roster", "list"},
@@ -17,24 +17,19 @@ func addRemovedVocabularyCommands(root *axi.Command, legacyPoller func(*axi.Cont
 		if old == "lookout" {
 			command.MachineJSONCompatibility = true
 			if guardedAdapter != nil {
-				command.Handler = legacyAdapterWatch(guardedAdapter, legacyPoller)
+				command.Handler = legacyAdapterWatch(guardedAdapter)
 			}
 		}
 		root.Subcommands = append(root.Subcommands, command)
 	}
 }
 
-func legacyAdapterWatch(guardedAdapter func(*axi.Context, []string) error, legacyPoller func(*axi.Context, []string) (bool, error)) func(*axi.Context, []string) error {
+func legacyAdapterWatch(guardedAdapter func(*axi.Context, []string) error) func(*axi.Context, []string) error {
 	return func(ctx *axi.Context, args []string) error {
 		parsed, err := parseArgs("watch", args, map[string]flagSpec{
-			"quiet-routine": {boolean: true}, "poll-only": {boolean: true}, "handoff": {boolean: true}, "destination": {},
+			"quiet-routine": {boolean: true}, "handoff": {boolean: true}, "destination": {},
 			"receipt": {}, "receipt-outcome": {}, "receipt-token": {},
 		})
-		if err == nil && len(args) == 1 && args[0] == "--poll-only" && legacyPoller != nil {
-			if handled, watchErr := legacyPoller(ctx, args); handled {
-				return watchErr
-			}
-		}
 		if err == nil && ctx.JSON && len(parsed.Positionals) == 0 {
 			destination := parsed.Flags["destination"]
 			adapter, session, _ := strings.Cut(destination, ":")

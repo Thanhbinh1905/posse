@@ -815,14 +815,6 @@ esac
 	if ok, reason := waitForEvent(t, func() bool { return len(watchPIDs(root)) == 0 }, nil); !ok {
 		t.Fatalf("workspace Watch did not stop: %s: %v", reason, watchPIDs(root))
 	}
-	recovery, err := db.WatchRecovery(context.Background(), project.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	recovery.RetryAt = time.Now().Add(time.Hour).UnixMilli()
-	if err := db.SetWatchRecovery(context.Background(), project.ID, recovery); err != nil {
-		t.Fatal(err)
-	}
 	reviewerID, err := db.CreateTask(context.Background(), project.ID, store.Task{Seq: 10, Type: "review", ReviewsTaskID: reportTask.ID, Title: "Independent Report review", Profile: "report-reviewer"})
 	if err != nil {
 		t.Fatal(err)

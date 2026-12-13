@@ -135,17 +135,7 @@ func (s *Service) collectDoctorChecks(ctx *axi.Context) (doctorResult, error) {
 		} else {
 			registeredProjects = projects
 			addCheck("database", "ok", "database opened", "")
-			for _, project := range projects {
-				if project.IsDown() {
-					continue
-				}
-				check, checkErr := s.watchRuntimeHealth(ctx.Context, db, home, project)
-				if checkErr != nil {
-					addCheck("Project Watch "+project.Name, "warn", "runtime state unavailable: "+checkErr.Error(), "Inspect the Posse database, then rerun `posse doctor`")
-				} else {
-					checks = append(checks, check)
-				}
-			}
+			addCheck(daemonCheck(home, projects))
 			hosts := map[string]bool{}
 			for _, project := range projects {
 				projectCfg, projectConfigErr := config.Load(home, project.Name)

@@ -90,9 +90,6 @@ func (s *Service) claudeStop(ctx context.Context, input io.Reader, output io.Wri
 	if project.Status == "down" {
 		return nil
 	}
-	if err := s.ensureWatchRuntime(bounded, db, home, project); err != nil {
-		fmt.Fprintf(output, "Watch supervision for %s failed: %v\n", project.Name, err)
-	}
 	// A new User turn can finish while the preceding async hook still waits.
 	// A process-owned flock excludes that overlap without an orphanable lease.
 	lock, err := os.OpenFile(filepath.Join(home, "projects", project.Name, "claude-stop.lock"), os.O_CREATE|os.O_RDWR, 0o600)

@@ -51,40 +51,6 @@ func TestT357ReproMergeUnderWriter(t *testing.T) {
 	}
 }
 
-func TestT357ReapLeakedPollOnlyWatch(t *testing.T) {
-	f := newPRLifecycleFixtureWithManualWatchOwner(t)
-	defer f.db.Close()
-	env := setEnv(f.env, "POSSE_WATCH_TOKEN", "")
-	command := exec.Command(f.binary, "watch", "--poll-only")
-	command.Dir, command.Env = f.repo, env
-	if err := command.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if command.Process != nil {
-			_ = command.Process.Kill()
-			_ = command.Wait()
-		}
-	})
-	if !waitForCondition(10*time.Second, func() bool { return len(watchPIDs(f.root)) == 1 }) {
-		t.Fatalf("foreground poll-only Watch did not start: %v", watchPIDs(f.root))
-	}
-	foregroundPID := watchPIDs(f.root)[0]
-	outputCommand := exec.Command(f.binary, "list")
-	outputCommand.Dir, outputCommand.Env = f.repo, env
-	output, err := outputCommand.CombinedOutput()
-	if err != nil {
-		t.Fatalf("list failed while reaping leaked Watch: %v\\n%s", err, output)
-	}
-	if !waitForCondition(10*time.Second, func() bool {
-		state, err := f.db.WatchRuntime(context.Background(), f.project.ID)
-		return err == nil && state.PID > 0 && state.PID != foregroundPID && len(watchPIDs(f.root)) == 1
-	}) {
-		state, _ := f.db.WatchRuntime(context.Background(), f.project.ID)
-		t.Fatalf("unbounded poll-only Watch was not reaped before replacement: pids=%v foreground=%d state=%#v", watchPIDs(f.root), foregroundPID, state)
-	}
-}
-
 func TestT357ReproUpUnderWriter(t *testing.T) {
 	f := newPRLifecycleFixtureWithLead(t, true)
 	defer f.db.Close()

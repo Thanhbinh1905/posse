@@ -1033,8 +1033,8 @@ esac
 		t.Fatalf("Lead did not start in the calling pane: %#v", project)
 	}
 	if options.manualWatchOwner {
-		if pids := watchPIDs(root); len(pids) != 0 {
-			t.Fatalf("manual Watch owner unexpectedly started hidden pollers: %v", pids)
+		if err := stopFixtureWatchRuntimes(root); err != nil {
+			t.Fatal(err)
 		}
 	}
 	fixture := &workerTabsFixture{

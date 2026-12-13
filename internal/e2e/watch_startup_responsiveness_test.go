@@ -77,7 +77,4 @@ func TestWatchWaitHonorsTimeoutAndSIGTERMWithoutVisibleShell(t *testing.T) {
 			t.Errorf("watch %s took %s", mode, elapsed)
 		}
 	}
-	if pids := watchPIDs(f.root); len(pids) != 1 {
-		t.Fatalf("Watch wait left %d hidden watches: %v", len(pids), pids)
-	}
 }

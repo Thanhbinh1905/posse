@@ -14,67 +14,25 @@ import (
 	"testing"
 	"time"
 
+	"github.com/thanhbinh1905/posse/internal/daemon"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
 func TestWatchKeepsWatchingAfterRetryableForgeProbeTimeout(t *testing.T) {
-	f, noticeID, probeLog := newRetryableForgeWatchFixture(t)
+	f, _, probeLog := newRetryableForgeWatchFixture(t)
 	defer f.db.Close()
 	ctx := context.Background()
 	glab := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"" + probeLog + "\"\ncase \"$1 $2\" in\n  'auth status')\n    count=$(grep -c '^auth status' \"" + probeLog + "\")\n    if [ \"$count\" -eq 1 ]; then exec sleep 3; fi\n    sleep 0.7\n    exit 0 ;;\n  'api --hostname')\n    case \"$*\" in\n      *approvals*) printf '%s\\n' '{\"approved\":false,\"approvals_left\":1}' ;;\n      *) printf '%s\\n' '{\"web_url\":\"https://git.paas.vn/acme/shop/-/merge_requests/17\",\"title\":\"Retry forge probe\",\"state\":\"opened\",\"sha\":\"1111111111111111111111111111111111111111\",\"source_branch\":\"posse/t1\",\"target_branch\":\"main\",\"detailed_merge_status\":\"not_approved\",\"has_conflicts\":false,\"head_pipeline\":{\"status\":\"running\"}}' ;;\n    esac ;;\n  *) exit 1 ;;\nesac\n"
 	if err := os.WriteFile(filepath.Join(f.root, "bin", "glab"), []byte(glab), 0o700); err != nil {
 		t.Fatal(err)
 	}
-
-	command := exec.Command(f.binary, "watch", "--ack", strconv.FormatInt(noticeID, 10), "--timeout", "7000")
-	command.Dir, command.Env = f.repo, f.leadEnv
-	outputPath := filepath.Join(f.root, "watch-output.txt")
-	output, err := os.Create(outputPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	command.Stdout, command.Stderr = output, output
-	if err := command.Start(); err != nil {
-		_ = output.Close()
-		t.Fatal(err)
-	}
-	done := make(chan error, 1)
-	go func() {
-		err := command.Wait()
-		_ = output.Close()
-		done <- err
-	}()
-	commandRunning := true
-	defer func() {
-		if commandRunning {
-			_ = command.Process.Kill()
-			<-done
-		}
-	}()
-	if !waitForCondition(2*time.Second, func() bool {
-		return noticeAckedAt(t, f.db, f.project.ID, noticeID) != 0
-	}) {
-		t.Fatal("Watch did not commit the requested acknowledgement")
-	}
-	if !waitForCondition(2*time.Second, func() bool {
-		_, err := os.Stat(probeLog)
-		return err == nil
-	}) {
-		t.Fatal("Watch did not start the slow fake forge probe")
-	}
-	if !waitForCondition(4*time.Second, func() bool {
+	startFixtureDaemon(t, f.binary, f.repo, f.env)
+	if !waitForCondition(8*time.Second, func() bool {
 		contents, err := os.ReadFile(probeLog)
 		return err == nil && strings.Count(string(contents), "auth status") >= 2
 	}) {
-		select {
-		case err := <-done:
-			commandRunning = false
-			contents, _ := os.ReadFile(outputPath)
-			t.Fatalf("Watch exited instead of retrying the forge probe: %v\n%s", err, contents)
-		default:
-			t.Fatal("Watch did not retry the forge probe on the next PR poll")
-		}
+		t.Fatal("the daemon did not retry the forge probe on the next pass")
 	}
 	taskID := retryableWatchTaskID(t, f.db, f.project.ID)
 	notices, err := f.db.Notices(ctx, f.project.ID, false)
@@ -86,25 +44,14 @@ func TestWatchKeepsWatchingAfterRetryableForgeProbeTimeout(t *testing.T) {
 			t.Fatalf("one transient forge timeout created a pr_watch_failing Notice: %#v", notices)
 		}
 	}
-	select {
-	case err := <-done:
-		commandRunning = false
-		if err != nil {
-			contents, _ := os.ReadFile(outputPath)
-			t.Fatalf("Watch failed after a transient forge timeout: %v\n%s", err, contents)
-		}
-	case <-time.After(6 * time.Second):
-		t.Fatal("Watch did not honor its bounded timeout after recovering the forge probe")
+	if !waitForCondition(6*time.Second, func() bool {
+		state, err := f.db.ProjectWatchState(ctx, f.project.ID)
+		return err == nil && state.PRConsecutiveFailures == 0 && prTaskWatchFailureCount(t, f.db, taskID) == 0
+	}) {
+		t.Fatal("successful forge observation did not reset the failure streak")
 	}
-	contents, err := os.ReadFile(outputPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(contents), "acknowledgement committed: 1") || !strings.Contains(string(contents), "acknowledged: 1") {
-		t.Fatalf("Watch did not report the committed acknowledgement: %s", contents)
-	}
-	if failures := prTaskWatchFailureCount(t, f.db, taskID); failures != 0 {
-		t.Fatalf("successful forge observation did not reset the failure streak: %d", failures)
+	if daemon.Running(f.home) == 0 {
+		t.Fatal("the daemon exited after a transient forge timeout")
 	}
 	notices, err = f.db.Notices(ctx, f.project.ID, false)
 	if err != nil {
@@ -118,60 +65,23 @@ func TestWatchKeepsWatchingAfterRetryableForgeProbeTimeout(t *testing.T) {
 }
 
 func TestWatchReportsPersistentForgeProbeFailureAfterThreePolls(t *testing.T) {
-	f, noticeID, probeLog := newRetryableForgeWatchFixture(t)
+	f, _, probeLog := newRetryableForgeWatchFixture(t)
 	defer f.db.Close()
 	glab := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"" + probeLog + "\"\ncase \"$1 $2\" in\n  'auth status') exec sleep 3 ;;\n  *) exit 1 ;;\nesac\n"
 	if err := os.WriteFile(filepath.Join(f.root, "bin", "glab"), []byte(glab), 0o700); err != nil {
 		t.Fatal(err)
 	}
-
-	command := exec.Command(f.binary, "watch", "--ack", strconv.FormatInt(noticeID, 10), "--timeout", "15000")
-	command.Dir, command.Env = f.repo, f.leadEnv
-	outputPath := filepath.Join(f.root, "watch-output.txt")
-	output, err := os.Create(outputPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	command.Stdout, command.Stderr = output, output
-	if err := command.Start(); err != nil {
-		_ = output.Close()
-		t.Fatal(err)
-	}
-	done := make(chan error, 1)
-	go func() {
-		err := command.Wait()
-		_ = output.Close()
-		done <- err
-	}()
-	commandRunning := true
-	defer func() {
-		if commandRunning {
-			_ = command.Process.Kill()
-			<-done
-		}
-	}()
-	if !waitForCondition(2*time.Second, func() bool {
-		return noticeAckedAt(t, f.db, f.project.ID, noticeID) != 0
-	}) {
-		t.Fatal("Watch did not commit the requested acknowledgement")
-	}
+	startFixtureDaemon(t, f.binary, f.repo, f.env)
 	taskID := retryableWatchTaskID(t, f.db, f.project.ID)
 	for failure := 1; failure <= 3; failure++ {
 		wantCalls := failure
-		if !waitForCondition(4*time.Second, func() bool {
+		if !waitForCondition(8*time.Second, func() bool {
 			contents, err := os.ReadFile(probeLog)
 			return err == nil && strings.Count(string(contents), "auth status") >= wantCalls
 		}) {
-			select {
-			case err := <-done:
-				commandRunning = false
-				contents, _ := os.ReadFile(outputPath)
-				t.Fatalf("Watch exited before forge failure %d: %v\n%s", failure, err, contents)
-			default:
-				t.Fatalf("Watch did not run forge probe %d", failure)
-			}
+			t.Fatalf("the daemon did not run forge probe %d", failure)
 		}
-		if !waitForCondition(4*time.Second, func() bool {
+		if !waitForCondition(6*time.Second, func() bool {
 			state, err := f.db.ProjectWatchState(context.Background(), f.project.ID)
 			return err == nil && state.PRConsecutiveFailures >= failure
 		}) {
@@ -187,31 +97,18 @@ func TestWatchReportsPersistentForgeProbeFailureAfterThreePolls(t *testing.T) {
 					t.Fatalf("failure %d raised a premature pr_watch_failing Notice: %#v", failure, notice)
 				}
 			}
-			select {
-			case err := <-done:
-				commandRunning = false
-				contents, _ := os.ReadFile(outputPath)
-				t.Fatalf("Watch exited after forge failure %d of 3: %v\n%s", failure, err, contents)
-			default:
+		}
+	}
+	if !waitForCondition(3*time.Second, func() bool {
+		notices, err := f.db.Notices(context.Background(), f.project.ID, false)
+		for _, notice := range notices {
+			if err == nil && notice.Kind == "pr_watch_failing" {
+				return true
 			}
 		}
-	}
-	select {
-	case err := <-done:
-		commandRunning = false
-		if err != nil {
-			contents, _ := os.ReadFile(outputPath)
-			t.Fatalf("Watch failed after persistent forge errors: %v\n%s", err, contents)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("Watch did not return the persistent forge failure Notice")
-	}
-	contents, err := os.ReadFile(outputPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(contents), "pr_watch_failing") || !strings.Contains(string(contents), "acknowledgement committed: 1") {
-		t.Fatalf("persistent failure or acknowledgement outcome missing from Watch output: %s", contents)
+		return false
+	}) {
+		t.Fatal("the daemon did not raise the persistent forge failure Notice")
 	}
 	if failures := prTaskWatchFailureCount(t, f.db, taskID); failures != 0 {
 		t.Fatalf("host-level forge failure incremented a Task streak: %d", failures)
@@ -476,15 +373,6 @@ func stopFixtureBackgroundWatch(t *testing.T, root string, env []string, db *sto
 	}
 	if !waitForCondition(5*time.Second, func() bool { return len(watchPIDs(root)) == 0 }) {
 		t.Fatalf("background Watch did not stop: %v", watchPIDs(root))
-	}
-	state, err := db.WatchRuntime(context.Background(), projectID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if state.PID > 0 {
-		if err := db.ClearWatchRuntime(context.Background(), projectID, state.PID, state.Token); err != nil {
-			t.Fatal(err)
-		}
 	}
 }
 

@@ -184,9 +184,6 @@ func (s *Service) attach(ctx *axi.Context, args []string) (returnErr error) {
 		return err
 	}
 	s.relabelProjectTabs(ctx.Context, db, project)
-	if err := s.ensureWatchRuntime(ctx.Context, db, home, project); err != nil {
-		return err
-	}
 	if err := s.regenerateProjects(ctx.Context, db); err != nil {
 		return err
 	}
