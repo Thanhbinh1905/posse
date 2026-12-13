@@ -97,7 +97,7 @@ func installedWatchExecutable(home string) (watchExecutableIdentity, bool) {
 type watchPassState struct {
 	lastFailures  map[string]string
 	lastLeadCheck time.Time
-	lastPass      time.Time
+	nextIdlePass  time.Time
 }
 
 // watchProjectPass runs one Watch pass for project: it reconciles the Project,
@@ -147,10 +147,12 @@ func (s *Service) watchProjectPass(ctx *axi.Context, db *store.DB, project store
 		if err := s.monitorLeadReceiver(ctx.Context, db, fresh); err != nil && !isHerdrUnavailable(err) {
 			fmt.Fprintf(ctx.ErrOut, "Lead receiver check failed for %s: %v\n", project.Name, err)
 		}
+		state.lastLeadCheck = time.Now()
+	}
+	if !workspaceMissing {
 		if err := s.deliverNotices(ctx.Context, db, fresh); err != nil && !isHerdrUnavailable(err) {
 			fmt.Fprintf(ctx.ErrOut, "Notice alert delivery failed for %s: %v\n", project.Name, err)
 		}
-		state.lastLeadCheck = time.Now()
 	}
 	return true, nil
 }
