@@ -143,10 +143,8 @@ func (s *Service) planTaskMembersWithChoice(ctx context.Context, db *store.DB, p
 			view, memberTask := project, *reviewed
 			view.Root = member.Root
 			memberTask.WorktreePath = filepath.Join(reviewed.WorktreePath, member.Path)
-			member.BaseRef, err = gitOutput(ctx, taskRepositoryRoot(view, memberTask), "rev-parse", reviewed.Branch)
-			if err != nil {
-				return nil, "", err
-			}
+			member.BaseRef = reviewed.Branch
+			member.Root = taskRepositoryRoot(view, memberTask)
 		}
 		if mergeRank[member.MergeMode] > mergeRank[taskMode] {
 			taskMode = member.MergeMode
