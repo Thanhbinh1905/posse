@@ -24,14 +24,14 @@ func (s *Service) up(ctx *axi.Context, args []string) error {
 		return axi.Usage("up does not take positional arguments")
 	}
 	if s.herdrContext == nil || !s.herdrContext() {
-		return s.upAndStartDaemon(ctx, args)
+		return s.upAndStartDaemon(ctx, parsed)
 	}
 	known, err := s.offerUpUpdate(ctx, args)
 	if err != nil {
 		return err
 	}
 	err = retryBusy(ctx.Context, commandContentionAttempts, commandContentionDelay, func() error {
-		return s.upAndStartDaemon(ctx, args)
+		return s.upAndStartDaemon(ctx, parsed)
 	})
 	if err == nil && !systemdUserManagerReachable(ctx.Context) {
 		_, _ = fmt.Fprintln(ctx.ErrOut, taskScopeDegradedNotice)
@@ -52,7 +52,7 @@ func (s *Service) up(ctx *axi.Context, args []string) error {
 	return err
 }
 
-func (s *Service) upAndStartDaemon(ctx *axi.Context, args []string) error {
+func (s *Service) upAndStartDaemon(ctx *axi.Context, args upArgs) error {
 	upErr := s.upCore(ctx, args)
 	var structured *axi.Error
 	if upErr != nil && (!errors.As(upErr, &structured) || structured.Code != "lead_running") {
