@@ -34,7 +34,9 @@ func workerGitRepositories(sandbox, root string, workspace bool, members []taskM
 	}
 	repositories := make([]workerGitRepository, 0, len(members))
 	for _, member := range members {
-		repositories = append(repositories, workerGitRepository{sandbox: filepath.Join(sandbox, member.Path), root: member.Root})
+		path := filepath.Join(sandbox, member.Path)
+		root := taskRepositoryRoot(store.Project{Name: filepath.Base(sandbox), Root: member.Root}, store.Task{WorktreePath: path})
+		repositories = append(repositories, workerGitRepository{sandbox: path, root: root})
 	}
 	return repositories
 }

@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -15,7 +14,6 @@ import (
 	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/dispatch"
-	"github.com/thanhbinh1905/posse/internal/execution"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
@@ -142,7 +140,13 @@ func (s *Service) planTaskMembersWithChoice(ctx context.Context, db *store.DB, p
 			}
 		}
 		if reviewed != nil {
-			member.BaseRef = reviewed.Branch
+			view, memberTask := project, *reviewed
+			view.Root = member.Root
+			memberTask.WorktreePath = filepath.Join(reviewed.WorktreePath, member.Path)
+			member.BaseRef, err = gitOutput(ctx, taskRepositoryRoot(view, memberTask), "rev-parse", reviewed.Branch)
+			if err != nil {
+				return nil, "", err
+			}
 		}
 		if mergeRank[member.MergeMode] > mergeRank[taskMode] {
 			taskMode = member.MergeMode
@@ -158,101 +162,84 @@ func memberBaseRef(target repoTarget, hasOrigin bool) string {
 	return "refs/heads/" + target.DefaultBranch
 }
 
-// acquireWorkspaceSandbox prepares a workspace Sandbox with only selected Member
-// worktrees and the shared-root context admitted in the Task plan.
-func (s *Service) acquireWorkspaceSandbox(ctx context.Context, db *store.DB, project store.Project, task store.Task, members []taskMember, home string, cleanMode string, setup []string, rootContext string) (store.Sandbox, error) {
-	base := poolProjectPath(home, project.Name)
-	if err := os.MkdirAll(base, 0o700); err != nil {
-		return store.Sandbox{}, err
+func (s *Service) acquireWorkspaceSandbox(ctx context.Context, db *store.DB, project store.Project, task store.Task, members []taskMember, home string, _ string, setup []string, rootContext string) (store.Sandbox, error) {
+	path := filepath.Join(home, "tasks", project.Name, taskIDString(task.Seq), project.Name)
+	sandbox, err := db.CreateTaskSandbox(ctx, project.ID, task.ID, path)
+	if err != nil {
+		return sandbox, err
+	}
+	if err := os.MkdirAll(path, 0o700); err != nil {
+		return sandbox, err
 	}
 	targets, err := workspaceSandboxTargets(ctx, db, project)
 	if err != nil {
-		return store.Sandbox{}, err
+		return sandbox, err
 	}
-	if rootContext == "" {
-		rootContext = "legacy"
+	reserved := map[string]bool{}
+	for _, target := range targets {
+		reserved[target.Path] = true
 	}
-	var lastFailure error
-	for attempts := 0; attempts < 64; attempts++ {
-		var sandbox store.Sandbox
-		err := withSandboxStateLock(ctx, db, func() error {
-			manager := execution.NewManager(db)
-			if err := manager.EnsureSandboxLeases(ctx); err != nil {
-				return resourceLeaseError(err)
-			}
-			var err error
-			sandbox, err = db.AcquireSandbox(ctx, project.ID, task.ID, base)
-			if err != nil {
-				return err
-			}
-			if err := manager.EnsureSandboxLeases(ctx); err != nil {
-				return errors.Join(resourceLeaseError(err), abandonUnpreparedSandbox(ctx, db, task, sandbox))
-			}
-			return nil
-		})
+	if rootContext == "" || rootContext == "legacy" || rootContext == "read-only" {
+		if err := copySharedFilesWithMode(project.Root, path, reserved, rootContext == "read-only"); err != nil {
+			return sandbox, err
+		}
+	}
+	rows := make([]store.TaskRepo, 0, len(members))
+	for _, member := range members {
+		worktree := filepath.Join(path, member.Path)
+		base, err := addWorkspaceMember(ctx, home, project, task, member, worktree)
 		if err != nil {
 			return sandbox, err
 		}
-		if err := os.MkdirAll(sandbox.Path, 0o700); err != nil {
-			return sandbox, err
-		}
-		if err := s.prepareWorkspaceSandbox(ctx, project, targets, members, sandbox.Path, cleanMode, rootContext); err != nil {
-			lastFailure = sandboxAcquisitionFailure(sandbox, "prepare workspace members", err)
-			if breakErr := breakSandbox(ctx, db, project, task, sandbox, err.Error(), nil); breakErr != nil {
-				return sandbox, errors.Join(err, breakErr)
-			}
-			var failure *axi.Error
-			if errors.As(err, &failure) && (failure.Code == "sandbox_shared_too_large" || failure.Code == "sandbox_root_context_unsafe") {
-				return sandbox, err
-			}
-			continue
-		}
-		rows := make([]store.TaskRepo, 0, len(members))
-		for _, member := range members {
-			worktree := filepath.Join(sandbox.Path, member.Path)
-			base, err := taskCheckoutBase(ctx, member.Root, task, member.Name, member.BaseRef)
-			if err != nil {
-				return sandbox, err
-			}
-			if _, err := gitOutput(ctx, worktree, "checkout", "-b", task.Branch, base); err != nil {
-				ref := "refs/heads/" + task.Branch
-				found, refErr := gitOutput(ctx, worktree, "for-each-ref", "--format=%(refname)", ref)
-				if refErr == nil && found != "" {
-					return sandbox, branchTaken(task.Branch, "in repository "+member.Name+" at ref "+found)
-				}
-				return sandbox, axi.Failure("branch_check_failed", "could not create "+ref+" in repository "+member.Name, true, err.Error())
-			}
-			rows = append(rows, store.TaskRepo{Repo: member.Name, WorktreePath: worktree, BaseRef: base, TargetBranch: member.TargetBranch, MergeMode: member.MergeMode})
-		}
-		if err := db.CreateTaskRepos(ctx, task.ID, rows); err != nil {
-			return sandbox, err
-		}
-		if err := db.UpdateTaskSandboxPath(ctx, task.ID, sandbox.ID, sandbox.Path); err != nil {
-			return sandbox, err
-		}
-		for _, command := range setup {
-			if output, err := commandOutput(ctx, sandbox.Path, command); err != nil {
-				return sandbox, axi.Failure("sandbox_setup_failed", fmt.Sprintf("setup %q failed: %s", command, truncate(strings.TrimSpace(output), 1200)), false, "Fix the Pool setup command, then retry the Task")
-			}
-		}
-		if rootContext == "read-only" {
-			reserved := map[string]bool{}
-			for _, target := range targets {
-				reserved[target.Path] = true
-			}
-			if err := makeWorkspaceSharedFilesReadOnly(sandbox.Path, reserved); err != nil {
-				return sandbox, err
-			}
-		}
-		if err := writeWorkspaceRootBaseline(ctx, home, project, task, sandbox.Path, targets, rootContext); err != nil {
-			return sandbox, fmt.Errorf("capture workspace root at Sandbox acquisition: %w", err)
-		}
-		return sandbox, nil
+		rows = append(rows, store.TaskRepo{Repo: member.Name, WorktreePath: worktree, BaseRef: base, TargetBranch: member.TargetBranch, MergeMode: member.MergeMode})
 	}
-	if lastFailure != nil {
-		return store.Sandbox{}, lastFailure
+	if err := db.CreateTaskRepos(ctx, task.ID, rows); err != nil {
+		return sandbox, err
 	}
-	return store.Sandbox{}, fmt.Errorf("no clean Sandbox could be acquired")
+	for _, command := range setup {
+		if output, err := commandOutput(ctx, path, command); err != nil {
+			return sandbox, axi.Failure("sandbox_setup_failed", fmt.Sprintf("setup %q failed: %s", command, truncate(strings.TrimSpace(output), 1200)), false, "Fix the setup command, then retry the Task")
+		}
+	}
+	if rootContext == "read-only" {
+		if err := makeWorkspaceSharedFilesReadOnly(path, reserved); err != nil {
+			return sandbox, err
+		}
+	}
+	return sandbox, writeWorkspaceRootBaseline(ctx, home, project, task, path, targets, rootContext)
+}
+
+func addWorkspaceMember(ctx context.Context, home string, project store.Project, task store.Task, member taskMember, path string) (string, error) {
+	view := project
+	view.Root, view.DefaultBranch = member.Root, member.DefaultBranch
+	mirror, err := ensureRepositoryMirror(ctx, home, view, member.TargetBranch, member.Name)
+	if err != nil {
+		return "", err
+	}
+	base, err := taskCheckoutBase(ctx, member.Root, task, member.Name, member.BaseRef)
+	if err != nil {
+		return "", err
+	}
+	if _, err := gitOutput(ctx, mirror, "cat-file", "-e", base+"^{commit}"); err != nil {
+		base, err = gitOutput(ctx, member.Root, "rev-parse", base+"^{commit}")
+		if err != nil {
+			return "", err
+		}
+		if _, err := gitFetch(ctx, mirror, member.Root, base); err != nil {
+			return "", err
+		}
+	}
+	if _, err := gitOutput(ctx, mirror, "worktree", "add", "-b", task.Branch, path, base); err != nil {
+		return "", err
+	}
+	if has, err := worktreeHasSubmodules(ctx, path); err != nil {
+		return "", err
+	} else if has {
+		if _, err := commandStdoutArgsWithEnv(ctx, path, []string{"PATH=" + gitSubmodulePath()}, "git", "-C", path, "submodule", "update", "--init", "--recursive"); err != nil {
+			return "", err
+		}
+	}
+	return base, nil
 }
 
 // workspaceSandboxTargets lists every member, including missing ones, so stale
@@ -270,94 +257,6 @@ func workspaceSandboxTargets(ctx context.Context, db *store.DB, project store.Pr
 		targets = append(targets, taskMember{repoTarget: repoTarget{Name: repo.Name, Root: filepath.Join(project.Root, repo.Path), DefaultBranch: repo.DefaultBranch}, Path: repo.Path})
 	}
 	return targets, nil
-}
-
-func (s *Service) prepareWorkspaceSandbox(ctx context.Context, project store.Project, targets, members []taskMember, path, cleanMode, rootContext string) error {
-	if err := validateWorkspaceSandboxRoot(path); err != nil {
-		return err
-	}
-	reserved := map[string]bool{}
-	requested := map[string]bool{}
-	for _, target := range targets {
-		reserved[target.Path] = true
-	}
-	for _, member := range members {
-		requested[member.Name] = true
-	}
-	if err := removeSharedCopies(path, reserved); err != nil {
-		return err
-	}
-	switch rootContext {
-	case "legacy":
-		if err := copySharedFiles(project.Root, path, reserved); err != nil {
-			return err
-		}
-	case "read-only":
-		if err := copySharedFilesReadOnly(project.Root, path, reserved); err != nil {
-			return err
-		}
-	}
-	if err := s.drainUnrequestedWorkspaceWorktrees(ctx, targets, requested, path); err != nil {
-		return err
-	}
-	for _, member := range members {
-		if err := validateWorkspaceSandboxMemberPath(path, member.Path); err != nil {
-			return fmt.Errorf("unsafe selected Member %s Sandbox path: %w", member.Name, err)
-		}
-		worktree := filepath.Join(path, member.Path)
-		if _, err := os.Stat(member.Root); err != nil {
-			return fmt.Errorf("%s: member checkout is missing at %s", member.Name, member.Root)
-		}
-		present, err := workspaceSandboxWorktreePresent(worktree)
-		if err != nil {
-			return fmt.Errorf("inspect Member %s worktree: %w", member.Name, err)
-		}
-		if !present {
-			if err := addMemberWorktree(ctx, member.repoTarget, worktree); err != nil {
-				return fmt.Errorf("%s: %w", member.Name, err)
-			}
-		}
-		if err := resetWorktree(ctx, worktree, member.repoTarget, cleanMode, true); err != nil {
-			return fmt.Errorf("%s: %w", member.Name, err)
-		}
-	}
-	return nil
-}
-
-func (s *Service) drainUnrequestedWorkspaceWorktrees(ctx context.Context, targets []taskMember, requested map[string]bool, sandboxPath string) error {
-	for _, target := range targets {
-		if requested[target.Name] {
-			continue
-		}
-		if err := validateWorkspaceSandboxMemberPath(sandboxPath, target.Path); err != nil {
-			return fmt.Errorf("unsafe legacy Member %s Sandbox path: %w", target.Name, err)
-		}
-		worktree := filepath.Join(sandboxPath, target.Path)
-		present, err := workspaceSandboxWorktreePresent(worktree)
-		if err != nil {
-			return fmt.Errorf("inspect legacy Member %s worktree: %w", target.Name, err)
-		}
-		if !present {
-			continue
-		}
-		if _, err := os.Stat(target.Root); err != nil {
-			return fmt.Errorf("cannot safely drain legacy Member %s worktree: repository is unavailable: %w", target.Name, err)
-		}
-		if !sandboxWorktreeClean(ctx, worktree) {
-			return fmt.Errorf("cannot safely drain legacy Member %s worktree because it is not clean", target.Name)
-		}
-		branch, err := gitOutput(ctx, worktree, "branch", "--show-current")
-		if err != nil {
-			return fmt.Errorf("inspect legacy Member %s worktree: %w", target.Name, err)
-		}
-		if branch != "" {
-			return fmt.Errorf("cannot safely drain legacy Member %s worktree because it is on branch %s", target.Name, branch)
-		}
-		if err := s.removeSandbox(ctx, target.Root, worktree); err != nil {
-			return fmt.Errorf("drain legacy Member %s worktree: %w", target.Name, err)
-		}
-	}
-	return nil
 }
 
 func validateWorkspaceSandboxRoot(sandboxPath string) error {
@@ -694,8 +593,7 @@ func copyEntry(source, target string, d fs.DirEntry) error {
 }
 
 // validateWorkspaceChangeSignal checks a workspace Change Task before it may report
-// done: every requested member is clean, at least one has commits, and no other
-// member worktree in the Sandbox was changed.
+// done: every requested member is clean and at least one has commits.
 func validateWorkspaceChangeSignal(ctx context.Context, db *store.DB, task store.Task) error {
 	repos, err := db.TaskRepos(ctx, task.ID)
 	if err != nil {
@@ -704,10 +602,8 @@ func validateWorkspaceChangeSignal(ctx context.Context, db *store.DB, task store
 	if len(repos) == 0 {
 		return fmt.Errorf("workspace Task has no member repositories")
 	}
-	requested := map[string]bool{}
 	changed := 0
 	for _, repo := range repos {
-		requested[filepath.Clean(repo.WorktreePath)] = true
 		status, err := gitStatusOutput(ctx, repo.WorktreePath, "--porcelain")
 		if err != nil {
 			return fmt.Errorf("%s: %w", repo.Repo, err)
@@ -725,24 +621,6 @@ func validateWorkspaceChangeSignal(ctx context.Context, db *store.DB, task store
 	}
 	if changed == 0 {
 		return fmt.Errorf("no member has commits on %s", task.Branch)
-	}
-	entries, err := os.ReadDir(task.WorktreePath)
-	if err != nil {
-		return err
-	}
-	for _, entry := range entries {
-		worktree := filepath.Clean(filepath.Join(task.WorktreePath, entry.Name()))
-		if _, statErr := os.Stat(filepath.Join(worktree, ".git")); !entry.IsDir() || statErr != nil || requested[worktree] {
-			continue
-		}
-		status, err := gitStatusOutput(ctx, worktree, "--porcelain")
-		if err != nil {
-			return fmt.Errorf("%s: %w", entry.Name(), err)
-		}
-		branch, _ := gitOutput(ctx, worktree, "branch", "--show-current")
-		if status != "" || branch != "" {
-			return fmt.Errorf("%s is not in this Task's repos but has changes; list it in the Brief's repos or revert it", entry.Name())
-		}
 	}
 	return nil
 }

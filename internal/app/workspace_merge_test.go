@@ -30,8 +30,8 @@ type workspaceMergeFixture struct {
 }
 
 // newWorkspaceMergeFixture registers the workspace fixture, gives Task t1 a real
-// workspace Sandbox for the named members, commits in the changed ones and moves
-// the Task to done.
+// legacy workspace Sandbox for the named members, commits in the changed ones
+// and moves the Task to done.
 func newWorkspaceMergeFixture(t *testing.T, config string, repos []string, changed []string) *workspaceMergeFixture {
 	t.Helper()
 	root := t.TempDir()
@@ -75,7 +75,7 @@ func newWorkspaceMergeFixture(t *testing.T, config string, repos []string, chang
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fixture.service.acquireWorkspaceSandbox(ctx, db, fixture.project, task, members, fixture.home, "warm", nil, "legacy"); err != nil {
+	if err := fixture.acquireLegacySandbox(ctx, task, members); err != nil {
 		t.Fatal(err)
 	}
 	if fixture.task, err = db.TaskByID(ctx, fixture.project.ID, taskID); err != nil {
