@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/daemon"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
@@ -66,13 +67,17 @@ func (s *Service) runDaemon(ctx *axi.Context, args []string) error {
 				state = &watchPassState{}
 				states[project.ID] = state
 			}
-			if !requested && time.Since(state.lastPass) < idlePassInterval {
+			if !requested && time.Now().Before(state.nextIdlePass) {
 				if needed, err := db.ProjectNeedsPass(passContext, project.ID); err == nil && !needed {
 					up = true
 					continue
 				}
 			}
-			state.lastPass = time.Now()
+			interval := idlePassInterval
+			if cfg, err := config.Load(home, project.Name); err == nil {
+				interval = min(interval, parseDurationOr(cfg.Defaults.PRPoll, interval))
+			}
+			state.nextIdlePass = time.Now().Add(interval)
 			served, err := s.watchProjectPass(&passCtx, db, project, state)
 			if err != nil {
 				logf("Watch pass failed for %s: %v", project.Name, err)

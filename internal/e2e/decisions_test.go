@@ -15,6 +15,10 @@ import (
 func TestDecisionCLIFromLeadAndUserShellDeliversAnswerToLead(t *testing.T) {
 	h := newIntentCLIHarness(t)
 	f := h.newProject(t, "decisions")
+	startFixtureDaemon(t, h.binary, f.repo, f.env)
+	if code, output := f.run(t, "", "_watch-pass"); code != 0 {
+		t.Fatalf("initial daemon pass: %d %s", code, output)
+	}
 	taskID, err := f.addChangeTask(t, store.StateFailed)
 	if err != nil {
 		t.Fatal(err)
