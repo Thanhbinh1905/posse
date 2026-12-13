@@ -155,6 +155,17 @@ func (s *Service) taskAddMember(ctx *axi.Context, args []string) error {
 		if err != nil {
 			return err
 		}
+		if taskRepositoryRoot(project, task) != project.Root {
+			view := project
+			view.Root, view.DefaultBranch = member.Root, member.DefaultBranch
+			root, err = ensureRepositoryMirror(ctx.Context, filepath.Dir(db.Path), view, member.TargetBranch, member.Name)
+			if err != nil {
+				return err
+			}
+			if _, err := gitFetch(ctx.Context, root, member.Root, base); err != nil {
+				return err
+			}
+		}
 		if _, err := gitOutput(ctx.Context, root, "worktree", "add", "-b", task.Branch, sandboxMemberPath, base); err != nil {
 			return axi.Failure("member_checkout_failed", "could not add "+repoName+" to the Task Sandbox", false, err.Error())
 		}

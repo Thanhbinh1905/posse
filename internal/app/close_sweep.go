@@ -14,8 +14,7 @@ import (
 )
 
 // releaseTaskSandbox removes a Task's checkout and releases its Sandbox. A
-// repository Task loses its worktree and, when it came from the mirror, its
-// whole Task directory. Workspace Tasks keep the pool until W2.5.
+// mirror Task loses its worktrees and its whole Task directory.
 func (s *Service) releaseTaskSandbox(ctx context.Context, db *store.DB, project store.Project, task store.Task, clean string, approvedDiscard bool) error {
 	sandbox, err := db.SandboxByTask(ctx, task.ID)
 	if store.IsNotFound(err) {
@@ -27,7 +26,23 @@ func (s *Service) releaseTaskSandbox(ctx context.Context, db *store.DB, project 
 	if sandbox.TaskID != task.ID || sandbox.State != "held" && sandbox.State != "releasing" {
 		return nil
 	}
-	if project.IsWorkspace() {
+	if project.IsWorkspace() && taskRepositoryRoot(project, task) != project.Root {
+		members, err := workspaceMembers(ctx, db, project, task)
+		if err != nil {
+			return err
+		}
+		for _, member := range members {
+			if err := removeTree(member.repo.WorktreePath); err != nil {
+				return err
+			}
+			if _, err := gitOutput(ctx, member.target.Root, "worktree", "prune"); err != nil {
+				return err
+			}
+		}
+		if err := removeTree(filepath.Dir(sandbox.Path)); err != nil {
+			return err
+		}
+	} else if project.IsWorkspace() {
 		if sandbox.State == "held" {
 			if err := releaseWorkspaceSandbox(ctx, db, project, sandbox, clean, s.removeSandbox); err != nil {
 				if breakErr := breakSandbox(ctx, db, project, task, sandbox, "Sandbox could not be reset during release", err); breakErr != nil {

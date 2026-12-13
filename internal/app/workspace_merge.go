@@ -45,6 +45,7 @@ func workspaceMembers(ctx context.Context, db *store.DB, project store.Project, 
 		memberTask.WorktreePath, memberTask.BaseRef, memberTask.TargetBranch, memberTask.MergeMode = repo.WorktreePath, repo.BaseRef, repo.TargetBranch, repo.MergeMode
 		memberTask.GatedSHA, memberTask.PRURL, memberTask.MergedRef = repo.GatedSHA, repo.PRURL, repo.MergedRef
 		memberTask.Title = repo.Repo + ": " + task.Title
+		target.Root = taskRepositoryRoot(view, memberTask)
 		members = append(members, memberMerge{repo: repo, target: target, project: view, task: memberTask})
 	}
 	return members, nil
@@ -331,7 +332,7 @@ func (s *Service) mergeWorkspaceMembers(ctx context.Context, db *store.DB, proje
 					return err
 				}
 				targetRef := "refs/heads/" + taskTargetBranch(member.project, member.task)
-				return withIntentGitResources(ctx, db, project, task, intent.ID, member.target.Root, []string{targetRef}, pathScope,
+				return withIntentGitResources(ctx, db, project, task, intent.ID, member.project.Root, []string{targetRef}, pathScope,
 					func() error {
 						if err := requireNoChangesRequested(ctx, db, task); err != nil {
 							return err
@@ -341,7 +342,7 @@ func (s *Service) mergeWorkspaceMembers(ctx context.Context, db *store.DB, proje
 			}); err != nil {
 				return prefixFailure(repo.Repo, err)
 			}
-			mergedRef, err := gitOutput(ctx, member.target.Root, "rev-parse", "refs/heads/"+taskTargetBranch(member.project, member.task))
+			mergedRef, err := gitOutput(ctx, member.project.Root, "rev-parse", "refs/heads/"+taskTargetBranch(member.project, member.task))
 			if err != nil {
 				return memberFailure(repo.Repo, err)
 			}
@@ -548,10 +549,10 @@ func (s *Service) recoverWorkspaceMergeIntent(ctx context.Context, db *store.DB,
 			continue
 		}
 		targetRef := "refs/heads/" + taskTargetBranch(member.project, member.task)
-		if _, err := gitOutput(ctx, member.target.Root, "merge-base", "--is-ancestor", repo.GatedSHA, targetRef); err != nil {
+		if _, err := gitOutput(ctx, member.project.Root, "merge-base", "--is-ancestor", repo.GatedSHA, targetRef); err != nil {
 			continue
 		}
-		mergedRef, err := gitOutput(ctx, member.target.Root, "rev-parse", "refs/heads/"+taskTargetBranch(member.project, member.task))
+		mergedRef, err := gitOutput(ctx, member.project.Root, "rev-parse", "refs/heads/"+taskTargetBranch(member.project, member.task))
 		if err != nil {
 			return err
 		}
@@ -1144,24 +1145,20 @@ func withRepo(data, repo string) string {
 // workspaceBranchTips records each member's Task branch tip as repo=sha pairs,
 // so a discarded workspace Task stays recoverable by SHA in every member.
 func (s *Service) workspaceBranchTips(ctx context.Context, db *store.DB, project store.Project, task store.Task) (string, error) {
-	repos, err := db.TaskRepos(ctx, task.ID)
+	members, err := workspaceMembers(ctx, db, project, task)
 	if err != nil {
 		return "", err
 	}
 	tips := []string{}
-	for _, repo := range repos {
-		target, err := projectTarget(ctx, db, project, repo.Repo)
-		if err != nil {
-			continue
-		}
-		sha, err := gitOutput(ctx, target.Root, "rev-parse", "refs/heads/"+task.Branch)
+	for _, member := range members {
+		sha, err := gitOutput(ctx, member.target.Root, "rev-parse", "refs/heads/"+task.Branch)
 		if err != nil {
 			if isMissingGitRef(err) {
 				continue
 			}
 			return "", err
 		}
-		tips = append(tips, repo.Repo+"="+sha)
+		tips = append(tips, member.repo.Repo+"="+sha)
 	}
 	return strings.Join(tips, ","), nil
 }
@@ -1170,7 +1167,7 @@ func (s *Service) workspaceBranchTips(ctx context.Context, db *store.DB, project
 // only where it is merged into the member's frozen target branch; when discarding,
 // exactly the tips recorded with the User's approval.
 func (s *Service) removeWorkspaceBranches(ctx context.Context, db *store.DB, project store.Project, task store.Task, discardTips string) (bool, error) {
-	repos, err := db.TaskRepos(ctx, task.ID)
+	members, err := workspaceMembers(ctx, db, project, task)
 	if err != nil {
 		return false, err
 	}
@@ -1182,11 +1179,8 @@ func (s *Service) removeWorkspaceBranches(ctx context.Context, db *store.DB, pro
 	}
 	ref := "refs/heads/" + task.Branch
 	removed := false
-	for _, repo := range repos {
-		target, err := projectTarget(ctx, db, project, repo.Repo)
-		if err != nil {
-			continue
-		}
+	for _, member := range members {
+		repo, target := member.repo, member.target
 		sha, revErr := gitOutput(ctx, target.Root, "rev-parse", ref)
 		if revErr != nil {
 			continue
@@ -1216,7 +1210,7 @@ func (s *Service) removeWorkspaceBranches(ctx context.Context, db *store.DB, pro
 			if _, mergeErr := gitOutput(ctx, target.Root, "merge-base", "--is-ancestor", ref, targetRef); mergeErr != nil {
 				// Squash and rebase merges need not contain the branch ref. Delete
 				// only the exact gated head that the recorded PR delivered.
-				if repo.State != store.TaskRepoMerged || repo.MergeMode != "pr" || repo.MergedRef == "" || repo.GatedSHA != sha {
+				if repo.State != store.TaskRepoMerged || repo.MergedRef == "" || repo.GatedSHA != sha {
 					continue
 				}
 			}

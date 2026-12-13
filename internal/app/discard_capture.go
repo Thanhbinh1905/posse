@@ -50,6 +50,13 @@ func (s *Service) captureDiscardTips(ctx context.Context, db *store.DB, home str
 					baseRef = target.DefaultBranch
 				}
 			}
+			for _, repo := range taskRepos {
+				if repo.Repo == repository {
+					view, memberTask := project, task
+					view.Root, memberTask.WorktreePath = target.Root, repo.WorktreePath
+					target.Root = taskRepositoryRoot(view, memberTask)
+				}
+			}
 			tips = append(tips, discardTip{repository: repository, root: target.Root, sha: sha, baseRef: baseRef})
 		}
 	} else {

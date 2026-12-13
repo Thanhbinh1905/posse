@@ -675,7 +675,9 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 			if project.IsWorkspace() && kindConfig.Prepare == "claude-trust" {
 				worktrees := map[string]string{}
 				for _, member := range members {
-					worktrees[filepath.Join(worktreePath, member.Path)] = member.Root
+					view, memberTask := project, task
+					view.Root, memberTask.WorktreePath = member.Root, filepath.Join(worktreePath, member.Path)
+					worktrees[memberTask.WorktreePath] = taskRepositoryRoot(view, memberTask)
 				}
 				return prepare.ClaudeTrustWorkspace(worktreePath, project.Root, worktrees)
 			}

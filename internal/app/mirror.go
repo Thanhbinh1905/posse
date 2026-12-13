@@ -24,11 +24,16 @@ func mirrorWritable(root, common string) []string {
 }
 
 func taskRepositoryRoot(project store.Project, task store.Task) string {
-	parent := filepath.Dir(task.WorktreePath)
+	path := task.WorktreePath
+	member := projectName(filepath.Base(path))
+	if filepath.Base(filepath.Dir(path)) == project.Name {
+		path = filepath.Dir(path)
+	}
+	parent := filepath.Dir(path)
 	projectTasks := filepath.Dir(parent)
 	tasks := filepath.Dir(projectTasks)
-	if filepath.Base(task.WorktreePath) == project.Name && strings.HasPrefix(filepath.Base(parent), "t") && filepath.Base(projectTasks) == project.Name && filepath.Base(tasks) == "tasks" {
-		return repositoryMirror(filepath.Dir(tasks), project)
+	if filepath.Base(path) == project.Name && strings.HasPrefix(filepath.Base(parent), "t") && filepath.Base(projectTasks) == project.Name && filepath.Base(tasks) == "tasks" {
+		return filepath.Join(filepath.Dir(tasks), "mirrors", project.Name, member+".git")
 	}
 	return project.Root
 }
@@ -73,8 +78,11 @@ func repositoryMirror(home string, project store.Project) string {
 	return filepath.Join(home, "mirrors", project.Name, project.Name+".git")
 }
 
-func ensureRepositoryMirror(ctx context.Context, home string, project store.Project, target string) (string, error) {
+func ensureRepositoryMirror(ctx context.Context, home string, project store.Project, target string, member ...string) (string, error) {
 	mirror := repositoryMirror(home, project)
+	if len(member) > 0 {
+		mirror = filepath.Join(home, "mirrors", project.Name, member[0]+".git")
+	}
 	if err := os.MkdirAll(filepath.Dir(mirror), 0700); err != nil {
 		return "", err
 	}
