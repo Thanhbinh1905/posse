@@ -232,11 +232,11 @@ func (s *Service) verifyDeliveryPreserved(ctx context.Context, db *store.DB, tar
 		return store.PRObservation{}, prReleaseRefused("the Task branch or Sandbox path is missing", false)
 	}
 	branchRef := "refs/heads/" + target.task.Branch
-	branchHead, err := gitOutput(ctx, target.project.Root, "rev-parse", branchRef)
+	branchHead, err := gitOutput(ctx, taskRepositoryRoot(target.project, target.task), "rev-parse", branchRef)
 	if err != nil {
 		return store.PRObservation{}, prReleaseRefused("cannot verify the retained Task branch: "+err.Error(), true)
 	}
-	remoteHead, err := remoteBranchHead(ctx, target.project.Root, branchRef)
+	remoteHead, err := remoteBranchHead(ctx, taskRepositoryRoot(target.project, target.task), branchRef)
 	if err != nil {
 		return store.PRObservation{}, prReleaseRefused("cannot verify the remote Task branch: "+err.Error(), true)
 	}

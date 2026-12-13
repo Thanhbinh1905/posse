@@ -29,6 +29,7 @@ func (s *Service) prepareTaskAdoption(ctx context.Context, project store.Project
 	if len(taskProcessIDs(home, project.Name, source)) > 0 {
 		return refuse("the source Task still has contained or detached executor processes")
 	}
+	root := taskRepositoryRoot(project, source)
 	if source.SandboxID != 0 {
 		head, err := gitOutput(ctx, source.WorktreePath, "rev-parse", "HEAD")
 		if err != nil {
@@ -38,7 +39,7 @@ func (s *Service) prepareTaskAdoption(ctx context.Context, project store.Project
 		if err != nil {
 			return nil, err
 		}
-		expected, err := taskBranchHead(ctx, project.Root, source.Branch)
+		expected, err := taskBranchHead(ctx, root, source.Branch)
 		if err != nil {
 			return nil, err
 		}
@@ -53,15 +54,15 @@ func (s *Service) prepareTaskAdoption(ctx context.Context, project store.Project
 			return refuse("the source Sandbox has uncommitted changes")
 		}
 	}
-	repository, err := gitCommonDir(ctx, project.Root)
+	repository, err := gitCommonDir(ctx, root)
 	if err != nil {
 		return nil, err
 	}
-	head, err := taskBranchHead(ctx, project.Root, source.Branch)
+	head, err := taskBranchHead(ctx, root, source.Branch)
 	if err != nil {
 		return nil, err
 	}
-	remote, err := remoteBranchHead(ctx, project.Root, "refs/heads/"+source.Branch)
+	remote, err := remoteBranchHead(ctx, root, "refs/heads/"+source.Branch)
 	if err != nil {
 		return nil, err
 	}
@@ -106,14 +107,14 @@ func (s *Service) prepareTaskAdoption(ctx context.Context, project store.Project
 			return refuse("the source pull request is not open at its expected branch and head")
 		}
 	}
-	confirmed, err := taskBranchHead(ctx, project.Root, source.Branch)
+	confirmed, err := taskBranchHead(ctx, root, source.Branch)
 	if err != nil {
 		return nil, err
 	}
 	if confirmed != head {
 		return refuse("the source branch changed while adoption was checked")
 	}
-	remote, err = remoteBranchHead(ctx, project.Root, "refs/heads/"+source.Branch)
+	remote, err = remoteBranchHead(ctx, root, "refs/heads/"+source.Branch)
 	if err != nil {
 		return nil, err
 	}

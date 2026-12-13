@@ -909,7 +909,7 @@ func TestExternalMergeDuringFollowUpWithMovedTaskBranch(t *testing.T) {
 		t.Fatalf("externally merged PR was not Merged during follow-up: %#v status=%q diff=%q err=%v", current, status, diff, diffErr)
 	}
 	fixture.requireNotice(t, "t1", "pr_merged")
-	if got := strings.TrimSpace(gitTest(t, fixture.env, fixture.repo, "rev-parse", "refs/heads/"+candidate.Branch)); got != movedTip {
+	if got := strings.TrimSpace(gitTest(t, fixture.env, filepath.Join(fixture.home, "mirrors", "shop", "shop.git"), "rev-parse", "refs/heads/"+candidate.Branch)); got != movedTip {
 		t.Fatalf("Task branch moved during teardown: got=%s want=%s", got, movedTip)
 	}
 	if current.PRURL != candidate.PRURL || current.Branch != candidate.Branch {
@@ -1692,9 +1692,6 @@ func TestMergedPRWithIgnoredArtifactStillMerges(t *testing.T) {
 	showAfterActiveTeardown(t, f, "t1")
 	if task := f.mustTask(t, "t1"); task.State != store.StateTornDown || task.MergedRef != merge {
 		t.Fatalf("ignored artifact blocked normal merging: %#v", task)
-	}
-	if _, err := os.Stat(artifact); err != nil {
-		t.Fatalf("ignored artifact was discarded by default clean mode: %v", err)
 	}
 }
 

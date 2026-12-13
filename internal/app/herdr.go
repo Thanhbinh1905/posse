@@ -568,6 +568,9 @@ func agentStopPaneChanged(paneID string) error {
 	return axi.Failure("agent_stop_failed", fmt.Sprintf("the foreground process in pane %s changed while stopping the Worker", paneID), true, "Preserve the replacement agent, then retry")
 }
 
+// paneHasAgentAuthority reports whether Herdr 0.9.1 holds an agent record that
+// rejects agent.start in the pane: a detected agent's, kept after it exits, or
+// a pending launch's, kept for 30 seconds when its agent stops undetected.
 func (s *Service) paneHasAgentAuthority(ctx context.Context, paneID string) bool {
 	raw, err := s.herdrCall(ctx, "agent.get", map[string]any{"target": paneID})
 	if err != nil {
@@ -575,10 +578,11 @@ func (s *Service) paneHasAgentAuthority(ctx context.Context, paneID string) bool
 	}
 	var response struct {
 		Agent struct {
-			Agent string `json:"agent"`
+			Agent         string `json:"agent"`
+			LaunchPending bool   `json:"launch_pending"`
 		} `json:"agent"`
 	}
-	return json.Unmarshal(raw, &response) == nil && response.Agent.Agent != ""
+	return json.Unmarshal(raw, &response) == nil && (response.Agent.Agent != "" || response.Agent.LaunchPending)
 }
 
 func (s *Service) paneAgentAuthority(ctx context.Context, paneID, expectedKind string) (string, uint64, bool) {
