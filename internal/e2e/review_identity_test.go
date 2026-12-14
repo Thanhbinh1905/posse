@@ -133,6 +133,7 @@ func requireReviewIdentityRefusal(t *testing.T, code int, output string) {
 }
 
 func TestFinishedReviewTaskReleasesIgnoredCacheAndMount(t *testing.T) {
+	t.Parallel()
 	fixture := reviewIdentityFixture(t)
 	if code, output := startReviewIdentityTask(t, fixture, "Cache author", "author", ""); code != 0 {
 		t.Fatalf("start author Task: %s", output)
@@ -218,6 +219,7 @@ func TestFinishedReviewTaskReleasesIgnoredCacheAndMount(t *testing.T) {
 }
 
 func TestReviewAttachmentConflictCanBeDiscardedByRecordedDecision(t *testing.T) {
+	t.Parallel()
 	fixture := reviewIdentityFixture(t)
 	if code, output := startReviewIdentityTask(t, fixture, "Conflict author", "author", ""); code != 0 {
 		t.Fatalf("start author Task: %s", output)
@@ -301,6 +303,7 @@ func TestReviewAttachmentConflictCanBeDiscardedByRecordedDecision(t *testing.T) 
 }
 
 func TestReviewRejectsExplicitAuthorSessionResume(t *testing.T) {
+	t.Parallel()
 	fixture := reviewIdentityFixture(t)
 	const session = "99e0a111-1ad9-4010-a1a1-1e2944973bce"
 	runPosse(t, fixture.binary, fixture.repo, fixture.env, "config", "set", "profiles.author.args", `["--session-id","`+session+`"]`)
@@ -318,6 +321,7 @@ func TestReviewRejectsExplicitAuthorSessionResume(t *testing.T) {
 }
 
 func TestReviewRejectsAttachedSessionSelectors(t *testing.T) {
+	t.Parallel()
 	const authorSession = "99e0a111-1ad9-4010-a1a1-1e2944973bce"
 	for _, test := range []struct {
 		name string
@@ -351,6 +355,7 @@ func TestReviewRejectsAttachedSessionSelectors(t *testing.T) {
 }
 
 func TestReviewResumeTemplateRejectsSecondSessionSelector(t *testing.T) {
+	t.Parallel()
 	fixture := reviewIdentityFixture(t)
 	stopBackgroundWatch(t, fixture)
 	const authorSession = "99e0a111-1ad9-4010-a1a1-1e2944973bce"
@@ -377,6 +382,7 @@ func TestReviewResumeTemplateRejectsSecondSessionSelector(t *testing.T) {
 }
 
 func TestAuthorRelaunchResumeModelOverrideIsRecordedUnknown(t *testing.T) {
+	t.Parallel()
 	fixture := reviewIdentityFixture(t)
 	stopBackgroundWatch(t, fixture)
 	if code, output := startReviewIdentityTask(t, fixture, "Author candidate", "author", ""); code != 0 {
@@ -411,6 +417,7 @@ func setReviewIdentityProfileArgs(t *testing.T, fixture *prLifecycleFixture, pro
 }
 
 func TestReviewRejectsCaseVariantCodexModelKeysAtSpawnAndRelaunch(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name string
 		args string
@@ -461,6 +468,7 @@ func TestReviewRejectsCaseVariantCodexModelKeysAtSpawnAndRelaunch(t *testing.T) 
 }
 
 func TestReviewRejectsCodexProfileSelectorAtSpawnAndRelaunch(t *testing.T) {
+	t.Parallel()
 	fixture := reviewIdentityFixture(t)
 	runPosse(t, fixture.binary, fixture.repo, fixture.env, "config", "set", "profiles.author.kind", "codex")
 	runPosse(t, fixture.binary, fixture.repo, fixture.env, "config", "set", "profiles.reviewer.kind", "codex")
@@ -605,6 +613,7 @@ requires_openai_auth = false
 }
 
 func TestReviewAcceptsAuthorProfileAndModelInFreshSession(t *testing.T) {
+	t.Parallel()
 	fixture := reviewIdentityFixture(t)
 	stopBackgroundWatch(t, fixture)
 	runPosse(t, fixture.binary, fixture.repo, fixture.env, "config", "set", "profiles.author.args", `["--session-id","99e0a111-1ad9-4010-a1a1-1e2944973bce"]`)

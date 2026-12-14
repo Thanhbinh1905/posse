@@ -15,10 +15,12 @@ import (
 )
 
 func TestWorkerHarnessNestedChildCannotWriteOutsideSandbox(t *testing.T) {
+	t.Parallel()
 	testConfinedWorkerCommands(t, false)
 }
 
 func TestConfinedWorkspaceWorkerRunsPosseCommands(t *testing.T) {
+	t.Parallel()
 	testConfinedWorkerCommands(t, true)
 }
 
@@ -45,6 +47,7 @@ const mirrorTargetPushCommands = `
       fi`
 
 func TestMirrorTasksLeaveUserGitUntouched(t *testing.T) {
+	t.Parallel()
 	f := newContractFixture(t, "local")
 	before := gitDirectoryBytes(t, filepath.Join(f.repo, ".git"))
 	commands := make([]*exec.Cmd, 2)
@@ -87,6 +90,7 @@ func TestMirrorTasksLeaveUserGitUntouched(t *testing.T) {
 }
 
 func TestMirrorUpWarnsOnceForUnprotectedDefault(t *testing.T) {
+	t.Parallel()
 	f := newContractFixture(t, "local")
 	gh := filepath.Join(f.root, "bin", "gh")
 	if err := os.Rename(gh, gh+"-original"); err != nil {

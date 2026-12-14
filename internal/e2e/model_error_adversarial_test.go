@@ -21,6 +21,7 @@ import (
 const t242StreamError = "Error: stream error: stream disconnected before completion: stream closed before response.completed"
 
 func TestT242OrdinaryToolOutputIsNotRetried(t *testing.T) {
+	t.Parallel()
 	f := newPiModelErrorFixture(t, "$ grep stream-error worker.log\n2026-10-06 log entry: "+t242StreamError, false)
 	f.emitError(t)
 	time.Sleep(1200 * time.Millisecond)
@@ -31,6 +32,7 @@ func TestT242OrdinaryToolOutputIsNotRetried(t *testing.T) {
 }
 
 func TestT242QuotedRefusalTranscriptIsNotRetried(t *testing.T) {
+	t.Parallel()
 	quoted := "The User asked about: Error: This content was flagged for possible cybersecurity risk\n" + e2ePiErrorHelpLine
 	f := newPiModelErrorFixture(t, quoted, false)
 	f.emitError(t)
@@ -41,6 +43,7 @@ func TestT242QuotedRefusalTranscriptIsNotRetried(t *testing.T) {
 }
 
 func TestT242DecisionWaitIsNotRetried(t *testing.T) {
+	t.Parallel()
 	f := newPiModelErrorFixture(t, t242StreamError, false)
 	task := f.base.mustTask(t, "t1")
 	workerEnv := setEnv(f.base.leadEnv, "HERDR_PANE_ID", task.PaneID)
@@ -54,6 +57,7 @@ func TestT242DecisionWaitIsNotRetried(t *testing.T) {
 }
 
 func TestT242DecisionDuringBackoffIsNotRetried(t *testing.T) {
+	t.Parallel()
 	f := newPiModelErrorFixture(t, t242StreamError, false)
 	task := f.base.mustTask(t, "t1")
 	f.emitError(t)
@@ -78,6 +82,7 @@ func TestT242DecisionDuringBackoffIsNotRetried(t *testing.T) {
 }
 
 func TestT242IdenticalRepaintDoesNotStrandRecovery(t *testing.T) {
+	t.Parallel()
 	f := newPiModelErrorFixture(t, t242StreamError, true)
 	task := f.base.mustTask(t, "t1")
 	if err := os.WriteFile(filepath.Join(f.base.root, "clear-model-screen"), nil, 0600); err != nil {
@@ -123,6 +128,7 @@ func TestT242IdenticalRepaintDoesNotStrandRecovery(t *testing.T) {
 }
 
 func TestT242InterruptedIngestRecoversOrRaisesNotice(t *testing.T) {
+	t.Parallel()
 	f := newPiModelErrorFixture(t, t242StreamError, false)
 	task := f.base.mustTask(t, "t1")
 	f.emitError(t)
@@ -167,6 +173,7 @@ func TestT242InterruptedIngestRecoversOrRaisesNotice(t *testing.T) {
 }
 
 func TestT242QueuedLeadInstructionWins(t *testing.T) {
+	t.Parallel()
 	f := newPiModelErrorFixture(t, t242StreamError, false)
 	runPosse(t, f.base.binary, f.base.repo, f.base.leadEnv, "send", "t1", "Wait for the Lead's next instruction", "--queue")
 	f.emitError(t)

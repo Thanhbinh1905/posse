@@ -16,6 +16,7 @@ import (
 )
 
 func TestFailedRestoreIsBoundedAndPluginEventsStartNothing(t *testing.T) {
+	t.Parallel()
 	h := newIntentCLIHarness(t)
 	f := h.newProject(t, "failed-recovery")
 	if _, err := f.addChangeTask(t, store.StateWorking); err != nil {
@@ -173,6 +174,7 @@ func TestFailedRestoreIsBoundedAndPluginEventsStartNothing(t *testing.T) {
 }
 
 func TestRestorePreservesLateFailedSignal(t *testing.T) {
+	t.Parallel()
 	h := newIntentCLIHarness(t)
 	f := h.newProject(t, "late-failed")
 	if _, err := f.addChangeTask(t, store.StateWorking); err != nil {
@@ -227,6 +229,7 @@ func TestRestorePreservesLateFailedSignal(t *testing.T) {
 }
 
 func TestExplicitRelaunchSettlesPendingRecovery(t *testing.T) {
+	t.Parallel()
 	h := newIntentCLIHarness(t)
 	f := h.newProject(t, "explicit-pending")
 	if _, err := f.addChangeTask(t, store.StateWorking); err != nil {
@@ -279,6 +282,7 @@ func TestExplicitRelaunchSettlesPendingRecovery(t *testing.T) {
 // that the close subsequently removes. The completed Project claim must not
 // hide those missing Workers from the older group episode.
 func TestRecoveryRepairsWorkersFromAnInterruptedGroupEpisode(t *testing.T) {
+	t.Parallel()
 	h := newIntentCLIHarness(t)
 	f := h.newProject(t, "partial-group-recovery")
 	if _, err := f.addChangeTask(t, store.StateWorking); err != nil {
@@ -336,6 +340,7 @@ func TestRecoveryRepairsWorkersFromAnInterruptedGroupEpisode(t *testing.T) {
 }
 
 func TestRecoveryRetriesMissingWorkerMarkedRecoveredInSameGroupEpisode(t *testing.T) {
+	t.Parallel()
 	h := newIntentCLIHarness(t)
 	f := h.newProject(t, "recovered-group-worker-missing")
 	if _, err := f.addChangeTask(t, store.StateWorking); err != nil {
@@ -412,6 +417,7 @@ func TestRecoveryRetriesMissingWorkerMarkedRecoveredInSameGroupEpisode(t *testin
 }
 
 func TestRecoveryCrashConsumesFinalAttempt(t *testing.T) {
+	t.Parallel()
 	h := newIntentCLIHarness(t)
 	f := h.newProject(t, "recovery-crash-budget")
 	if _, err := f.addChangeTask(t, store.StateWorking); err != nil {

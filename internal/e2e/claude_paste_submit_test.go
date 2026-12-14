@@ -20,6 +20,7 @@ import (
 // paste. Posse must confirm a new turn started and press Enter again, for
 // both `posse send` and a Posse-generated CI fix round.
 func TestClaudePastePlaceholderInstructionIsSubmitted(t *testing.T) {
+	t.Parallel()
 	fixture := newPRLifecycleFixture(t)
 	defer fixture.db.Close()
 	python, err := exec.LookPath("python3")

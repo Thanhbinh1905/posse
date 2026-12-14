@@ -30,6 +30,7 @@ func workerWorkspaceLabelForE2E(task store.Task) string {
 }
 
 func TestRepositoryWorkersUseLabeledWorkspacesAndTeardownIsScoped(t *testing.T) {
+	t.Parallel()
 	f := newWorkerTabsFixture(t)
 	first := f.start(t, "t1", "Native first", "native-first")
 	second := f.start(t, "t2", "Native second", "native-second")
@@ -116,6 +117,7 @@ func TestRepositoryWorkersUseLabeledWorkspacesAndTeardownIsScoped(t *testing.T) 
 }
 
 func TestLegacyLinkedWorkerChildTearsDownWithoutClosingLeadOrSibling(t *testing.T) {
+	t.Parallel()
 	f := newWorkerTabsFixture(t)
 	legacy := f.start(t, "t1", "Legacy linked Worker", "legacy-linked")
 	sibling := f.start(t, "t2", "Sibling tab Worker", "sibling-tab")

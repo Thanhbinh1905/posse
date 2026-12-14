@@ -14,7 +14,6 @@ import (
 	"testing"
 
 	"github.com/thanhbinh1905/posse/internal/app"
-	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
@@ -187,7 +186,7 @@ func (f *acknowledgedNoticeFixture) cliAsUser(t *testing.T, args ...string) (int
 	t.Helper()
 	cli := app.New("", nil).CLI()
 	actualArgs, _, _ := normalizeE2ECLIArgs(cli.Root, args)
-	env := herdr.IsolatedTestEnvironment(f.root)
+	env := isolatedE2EEnv(t, f.root)
 	env = setEnv(env, "PATH", filepath.Dir(f.binary)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	command := exec.Command(f.binary, actualArgs...)
 	command.Dir, command.Env = f.repo, env

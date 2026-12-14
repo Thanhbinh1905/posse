@@ -14,6 +14,7 @@ import (
 )
 
 func TestWorkspaceProjectWorkerUsesOrderedSubworkspaceAndTeardown(t *testing.T) {
+	t.Parallel()
 	f := newWorkerTabsFixture(t)
 	repositoryWorker := f.start(t, "t1", "Repository worker", "repository-worker")
 	workspaceRoot := filepath.Join(f.root, "stack")

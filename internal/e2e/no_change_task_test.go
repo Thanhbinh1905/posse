@@ -34,6 +34,7 @@ func workerSignalEnv(f *workerTabsFixture, task store.Task) []string {
 // correct outcome is "already satisfied": the Worker finishes with evidence and
 // the Lead tears it down without a User-approved discard.
 func TestNoChangeTaskFinishesAndTearsDownWithoutDiscard(t *testing.T) {
+	t.Parallel()
 	f := newWorkerTabsFixture(t)
 	if err := os.WriteFile(filepath.Join(f.root, "quiet-agent"), nil, 0o600); err != nil {
 		t.Fatal(err)
@@ -124,6 +125,7 @@ func TestNoChangeTaskFinishesAndTearsDownWithoutDiscard(t *testing.T) {
 // TestTeardownStillRefusesUnapprovedUnmergedWork keeps the safety rule: commits
 // beyond base or a dirty Sandbox still need a User-approved discard.
 func TestTeardownStillRefusesUnapprovedUnmergedWork(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"committed", "dirty", "untracked"} {
 		t.Run(name, func(t *testing.T) {
 			f := newWorkerTabsFixture(t)
@@ -172,6 +174,7 @@ func TestTeardownStillRefusesUnapprovedUnmergedWork(t *testing.T) {
 // has nothing to deliver for a no-change Task, so it points to teardown instead
 // of failing while building a pull request.
 func TestNoChangeDoneTaskDirectsMergeToTeardown(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"pr", "local"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newWorkerTabsFixture(t)

@@ -18,6 +18,7 @@ import (
 )
 
 func TestDoneTaskWithVanishedPaneCanBeDiscarded(t *testing.T) {
+	t.Parallel()
 	f := newWorkerTabsFixture(t)
 	completeAgent := `#!/bin/sh
 herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent claude --state idle >/dev/null 2>&1
@@ -262,12 +263,14 @@ esac
 }
 
 func TestApprovedDiscardStopsWorkingWorker(t *testing.T) {
+	t.Parallel()
 	for _, state := range []store.State{store.StateWorking, store.StateNeedsDecision} {
 		t.Run(string(state), func(t *testing.T) { testApprovedDiscardStopsWorker(t, state) })
 	}
 }
 
 func TestApprovedDiscardStopsReopenedDoneWorker(t *testing.T) {
+	t.Parallel()
 	testApprovedDiscardStopsWorker(t, store.StateDone)
 }
 
