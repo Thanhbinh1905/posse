@@ -50,10 +50,6 @@ func (s *Service) safePromptWhen(ctx context.Context, paneID, text string, allow
 	return s.prompt(ctx, paneID, map[string]any{"target": paneID, "text": text}, allowed)
 }
 
-func (s *Service) safePromptWhenWithSubmissionGate(ctx context.Context, paneID, text string, allowed func(herdr.Snapshot) error, gate func(func() error) error) error {
-	return s.typeIntoBeforeWithSubmissionGate(ctx, paneID, "agent.prompt", map[string]any{"target": paneID, "text": text}, allowed, nil, gate, false)
-}
-
 func (s *Service) prompt(ctx context.Context, paneID string, params map[string]any, allowed func(herdr.Snapshot) error) error {
 	return s.promptBefore(ctx, paneID, params, allowed, nil)
 }

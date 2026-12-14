@@ -29,6 +29,7 @@ func TestReviewRunBudgetWithManyContendedTasks(t *testing.T) {
 		}
 		panes = append(panes, herdr.Pane{PaneID: paneID, WorkspaceID: "w1", Label: label, Agent: "claude", AgentStatus: "idle"})
 	}
+	recordHookSnapshot(t, db, project.ID, herdr.Snapshot{Panes: panes})
 	writer, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -72,6 +73,7 @@ func TestRunPrioritizesDeferredTaskObservations(t *testing.T) {
 		}
 		adapter.SnapshotValue.Panes = append(adapter.SnapshotValue.Panes, herdr.Pane{PaneID: task.PaneID, WorkspaceID: task.HerdrWorkspaceID, Label: task.PaneLabel, Agent: "claude", AgentStatus: "idle"})
 	}
+	recordHookSnapshot(t, db, project.ID, adapter.SnapshotValue)
 	// Model a prior pass that observed t1/t2 but deferred the older t3/t4.
 	// Audit actual observation writes, not the implementation's sorted slice.
 	if _, err := db.ExecContext(ctx, `UPDATE tasks SET updated_at=CASE WHEN seq<=2 THEN 1000+seq ELSE 100-seq END WHERE project_id=?`, project.ID); err != nil {
@@ -120,6 +122,7 @@ func TestRunPrioritizesDeferredTaskObservations(t *testing.T) {
 	for index := range adapter.SnapshotValue.Panes {
 		adapter.SnapshotValue.Panes[index].AgentStatus = "working"
 	}
+	recordHookSnapshot(t, db, project.ID, adapter.SnapshotValue)
 	if order := observe(); len(order) != 4 || order[0] != 2 {
 		t.Fatalf("next-pass observation order = %v, want newly deferred t2 first", order)
 	}

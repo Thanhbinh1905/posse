@@ -33,6 +33,9 @@ func TestResumedWorkerCannotMergeOrRaiseMergeReady(t *testing.T) {
 	}
 	now := time.Now()
 	snapshot.Panes[0].AgentStatus = "idle"
+	if err := f.db.RecordHarnessEvent(ctx, "pi", "agent_settled", "turn_end", "", "", "", snapshot.Panes[0].PaneID, `{}`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := runtime.ReconcileSnapshot(ctx, f.db, f.project.ID, snapshot, now); err != nil {
 		t.Fatal(err)
 	}
@@ -41,6 +44,9 @@ func TestResumedWorkerCannotMergeOrRaiseMergeReady(t *testing.T) {
 		t.Fatal(err)
 	}
 	snapshot.Panes[0].AgentStatus = "working"
+	if err := f.db.RecordHarnessEvent(ctx, "pi", "agent_start", "turn_start", "", "", "", snapshot.Panes[0].PaneID, `{}`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := runtime.ReconcileSnapshot(ctx, f.db, f.project.ID, snapshot, now.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}

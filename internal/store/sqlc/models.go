@@ -181,6 +181,10 @@ type Event struct {
 	Kind       string
 	PaneID     string
 	DataJson   string
+	Source     string
+	Name       string
+	ProjectID  sql.NullInt64
+	TaskID     sql.NullInt64
 }
 
 type FixRoundProviderFinding struct {

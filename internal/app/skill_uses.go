@@ -2,9 +2,7 @@ package app
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -136,7 +134,7 @@ func roleSkillProtocol(plan *taskplan.Plan, task store.Task) string {
 		return ""
 	}
 	var text strings.Builder
-	text.WriteString("\n\n## Role skills\n\nPosse loaded these skills for this role. Invoke each one at its step, not from memory of it. After invoking or reading a role skill, Pi Workers must run `posse _skill-use <skill-name>` to record its use:\n")
+	text.WriteString("\n\n## Role skills\n\nPosse loaded these skills for this role. Invoke each one at its step, not from memory of it. Harness hooks record skill invocations and reads of SKILL.md:\n")
 	for _, name := range skills {
 		fmt.Fprintf(&text, "- `%s`: %s.\n", name, roleSkillWhen(name))
 	}
@@ -255,7 +253,7 @@ func withUnusedRoleSkills(summary string, unused []string) string {
 }
 
 func skillUsesRecorded(plan *taskplan.Plan, recordingInstalled bool) bool {
-	return plan != nil && recordingInstalled && (plan.Launch.Profile.Kind == "claude" || plan.Launch.Profile.Kind == "pi")
+	return plan != nil && recordingInstalled && (plan.Launch.Profile.Kind == "claude" || plan.Launch.Profile.Kind == "pi" || plan.Launch.Profile.Kind == "codex" || plan.Launch.Profile.Kind == "opencode")
 }
 
 // taskSkillChecklist is the `skill_checklist` field of publish and done
@@ -292,7 +290,7 @@ func taskSkillUseView(ctx context.Context, db *store.DB, home string, project st
 		return err
 	}
 	if len(uses) == 0 && !skillUsesRecorded(plan, skillUseRecordingInstalled(home, project.Name, task.Seq)) {
-		view["skill_uses_recorded_by"] = "nothing recorded; run `posse _skill-use <skill-name>` after reading or invoking each role skill"
+		view["skill_uses_recorded_by"] = "skills_unverified: no harness skill events recorded"
 		return nil
 	}
 	rows := make([]map[string]any, 0, len(skills))
@@ -302,69 +300,6 @@ func taskSkillUseView(ctx context.Context, db *store.DB, home string, project st
 	view["skill_uses_recorded_by"] = "Task skill-use records"
 	view["role_skills"] = rows
 	return nil
-}
-
-// RunSkillHook is `posse _skill-hook claude`, the Claude Code PostToolUse
-// hook of the Skill tool in a Posse-launched Worker. It records the invoked
-// skill for the Worker's Task and never blocks the agent.
-func (s *Service) RunSkillHook(stdin io.Reader, stderr io.Writer, args []string) int {
-	if len(args) != 1 || args[0] != "claude" {
-		fmt.Fprintln(stderr, "posse: _skill-hook supports only claude")
-		return 1
-	}
-	data, err := io.ReadAll(io.LimitReader(stdin, 4<<20))
-	if err != nil {
-		return 0
-	}
-	var input struct {
-		HookEventName string `json:"hook_event_name"`
-		ToolName      string `json:"tool_name"`
-		AgentID       string `json:"agent_id"`
-		ToolInput     struct {
-			Skill string `json:"skill"`
-		} `json:"tool_input"`
-	}
-	if json.Unmarshal(data, &input) != nil || input.HookEventName != "PostToolUse" || input.ToolName != "Skill" || input.AgentID != "" {
-		return 0
-	}
-	// Plugin skills arrive as <plugin>:<skill>.
-	skill := input.ToolInput.Skill[strings.LastIndex(input.ToolInput.Skill, ":")+1:]
-	if skill == "" {
-		return 0
-	}
-	if err := s.recordSkillUse(context.Background(), skill); err != nil {
-		fmt.Fprintf(stderr, "posse: could not record skill %s: %v\n", skill, err)
-	}
-	return 0
-}
-
-// RunSkillUse records a role skill read or invoked by a Pi Worker.
-func (s *Service) RunSkillUse(stderr io.Writer, args []string) int {
-	if len(args) != 1 || strings.TrimSpace(args[0]) == "" {
-		fmt.Fprintln(stderr, "posse: _skill-use requires one skill name")
-		return 2
-	}
-	if err := s.recordSkillUse(context.Background(), args[0]); err != nil {
-		fmt.Fprintf(stderr, "posse: could not record skill %s: %v\n", args[0], err)
-		return 1
-	}
-	return 0
-}
-
-func (s *Service) recordSkillUse(ctx context.Context, skill string) error {
-	db, _, err := s.openDB()
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	parent, err := s.resolveResearchParent(ctx, db)
-	if err != nil {
-		return err
-	}
-	if parent.task.ID == 0 {
-		return nil
-	}
-	return db.RecordTaskSkillUse(ctx, parent.task.ID, skill)
 }
 
 const (
@@ -380,32 +315,4 @@ func skillUseRecordingInstalled(home, project string, seq int) bool {
 		}
 	}
 	return false
-}
-
-func appendSkillUseLaunchArgs(home string, project store.Project, taskSeq int, kind string, args []string) ([]string, error) {
-	if kind != "claude" && kind != "pi" {
-		return args, nil
-	}
-	if kind == "claude" {
-		executable, err := os.Executable()
-		if err != nil {
-			return nil, fmt.Errorf("locate posse executable for the Claude skill hook: %w", err)
-		}
-		hooks := map[string]any{
-			"PostToolUse": []any{map[string]any{"matcher": "Skill", "hooks": []any{map[string]any{"type": "command", "command": shellQuote(executable) + " _skill-hook claude", "timeout": 10}}}},
-		}
-		root := filepath.Join(home, "projects", project.Name, "claude-skill-uses")
-		if err := writeClaudeHookPlugin(root, "posse-skill-uses", "Posse record of the skills a Worker invokes", hooks); err != nil {
-			return nil, err
-		}
-		args = append(args, "--plugin-dir", root)
-	}
-	marker := filepath.Join(home, "projects", project.Name, "tasks", taskIDString(taskSeq), skillUseMarker)
-	if err := os.MkdirAll(filepath.Dir(marker), 0o700); err != nil {
-		return nil, err
-	}
-	if err := writeFile(marker, nil); err != nil {
-		return nil, err
-	}
-	return args, nil
 }

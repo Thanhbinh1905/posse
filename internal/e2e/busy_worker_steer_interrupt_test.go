@@ -107,7 +107,7 @@ func TestBusyPiSteerPastQueuedMessageAndInterruptE2E(t *testing.T) {
 		t.Fatal(err)
 	}
 	backgroundEnv := setEnv(fixture.leadEnv, "HERDR_PLUGIN_EVENT_JSON", `{"event":"pane.focused","data":{"pane_id":"`+task.PaneID+`"}}`)
-	backgroundOutput := runPosse(t, fixture.binary, fixture.repo, backgroundEnv, "_ingest")
+	backgroundOutput := runPosse(t, fixture.binary, fixture.repo, backgroundEnv, "list")
 	backgroundMessage, err := fixture.db.MessageByID(context.Background(), backgroundID)
 	if err != nil {
 		t.Fatal(err)
@@ -147,7 +147,7 @@ func TestBusyPiSteerPastQueuedMessageAndInterruptE2E(t *testing.T) {
 		t.Fatalf("mark Pi idle to drain --queue message: %v", err)
 	}
 	idleEnv := setEnv(fixture.leadEnv, "HERDR_PLUGIN_EVENT_JSON", `{"event":"pane_agent_status_changed","data":{"pane_id":"`+task.PaneID+`","workspace_id":"`+task.HerdrWorkspaceID+`","agent_status":"idle","agent":"pi"}}`)
-	runPosse(t, fixture.binary, fixture.repo, idleEnv, "_ingest")
+	runPosse(t, fixture.binary, fixture.repo, idleEnv, "list")
 	if !waitForCondition(5*time.Second, func() bool {
 		message, err := fixture.db.MessageByID(context.Background(), pending.ID)
 		return err == nil && message.Status == "delivered"
@@ -324,7 +324,7 @@ func TestExpiredUncertainSubmissionDoesNotBlockFreshDeliveryE2E(t *testing.T) {
 		t.Fatal(err)
 	}
 	backgroundEnv := setEnv(fixture.leadEnv, "HERDR_PLUGIN_EVENT_JSON", `{"event":"pane.focused","data":{"pane_id":"`+task.PaneID+`"}}`)
-	backgroundOutput := runPosse(t, fixture.binary, fixture.repo, backgroundEnv, "_ingest")
+	backgroundOutput := runPosse(t, fixture.binary, fixture.repo, backgroundEnv, "list")
 	if !waitForCondition(5*time.Second, func() bool {
 		message, err := fixture.db.MessageByID(ctx, backgroundID)
 		if err != nil || message.Status != "delivered" {

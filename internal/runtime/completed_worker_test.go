@@ -37,7 +37,7 @@ func TestCompletedChangeWorkerReopensOnlyAfterTurnBoundary(t *testing.T) {
 				now := time.Now()
 				snapshot := herdr.Snapshot{ServerStartedAt: "generation-1", Panes: []herdr.Pane{{PaneID: task.PaneID, WorkspaceID: task.HerdrWorkspaceID, Agent: "pi", AgentStatus: "working"}}}
 				for _, elapsed := range []time.Duration{0, 10 * time.Second, time.Hour} {
-					notices, err := ReconcileSnapshot(ctx, db, project.ID, snapshot, now.Add(elapsed))
+					notices, err := reconcileHookSnapshot(t, ctx, db, project.ID, snapshot, now.Add(elapsed))
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -51,7 +51,7 @@ func TestCompletedChangeWorkerReopensOnlyAfterTurnBoundary(t *testing.T) {
 				}
 
 				snapshot.Panes[0].AgentStatus = endStatus
-				if _, err := ReconcileSnapshot(ctx, db, project.ID, snapshot, now.Add(time.Hour+time.Second)); err != nil {
+				if _, err := reconcileHookSnapshot(t, ctx, db, project.ID, snapshot, now.Add(time.Hour+time.Second)); err != nil {
 					t.Fatal(err)
 				}
 				current, _ := db.Task(ctx, project.ID, "t1")
@@ -60,7 +60,7 @@ func TestCompletedChangeWorkerReopensOnlyAfterTurnBoundary(t *testing.T) {
 				}
 
 				snapshot.Panes[0].AgentStatus = "working"
-				notices, err := ReconcileSnapshot(ctx, db, project.ID, snapshot, now.Add(time.Hour+2*time.Second))
+				notices, err := reconcileHookSnapshot(t, ctx, db, project.ID, snapshot, now.Add(time.Hour+2*time.Second))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -98,11 +98,11 @@ func TestCompletedWorkerBoundaryMustMatchPaneAndCompletion(t *testing.T) {
 			}
 			now := time.Now()
 			snapshot := herdr.Snapshot{ServerStartedAt: "generation-1", Panes: []herdr.Pane{{PaneID: task.PaneID, WorkspaceID: task.HerdrWorkspaceID, Label: task.PaneLabel, Agent: "pi", AgentStatus: "working"}}}
-			if _, err := ReconcileSnapshot(ctx, db, project.ID, snapshot, now); err != nil {
+			if _, err := reconcileHookSnapshot(t, ctx, db, project.ID, snapshot, now); err != nil {
 				t.Fatal(err)
 			}
 			snapshot.Panes[0].AgentStatus = "idle"
-			if _, err := ReconcileSnapshot(ctx, db, project.ID, snapshot, now.Add(time.Second)); err != nil {
+			if _, err := reconcileHookSnapshot(t, ctx, db, project.ID, snapshot, now.Add(time.Second)); err != nil {
 				t.Fatal(err)
 			}
 			snapshot.Panes[0].AgentStatus = "working"
@@ -119,7 +119,7 @@ func TestCompletedWorkerBoundaryMustMatchPaneAndCompletion(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if _, err := ReconcileSnapshot(ctx, db, project.ID, snapshot, now.Add(2*time.Second)); err != nil {
+			if _, err := reconcileHookSnapshot(t, ctx, db, project.ID, snapshot, now.Add(2*time.Second)); err != nil {
 				t.Fatal(err)
 			}
 			current, err := db.Task(ctx, project.ID, "t1")
@@ -179,10 +179,12 @@ func TestCompletedWorkerTurnEndBaselinePredatesSnapshot(t *testing.T) {
 	fake := herdr.NewFake()
 	fake.SnapshotValue = herdr.Snapshot{Panes: []herdr.Pane{{PaneID: task.PaneID, WorkspaceID: task.HerdrWorkspaceID, Label: task.PaneLabel, Agent: "claude", AgentStatus: "idle"}}}
 	adapter := &snapshotThenAdapter{Fake: fake}
+	recordHookSnapshot(t, db, project.ID, fake.SnapshotValue)
 	if _, err := Run(ctx, db, adapter, project.ID, 0, 0, time.Now(), nil); err != nil {
 		t.Fatal(err)
 	}
 	adapter.after = func() { commit("direct-input.txt") }
+	recordHookSnapshot(t, db, project.ID, fake.SnapshotValue)
 	if _, err := Run(ctx, db, adapter, project.ID, 0, 0, time.Now(), nil); err != nil {
 		t.Fatal(err)
 	}
@@ -190,6 +192,7 @@ func TestCompletedWorkerTurnEndBaselinePredatesSnapshot(t *testing.T) {
 		t.Fatalf("stale idle snapshot changed completed Task: %#v %v", current, err)
 	}
 	fake.SnapshotValue.Panes[0].AgentStatus = "working"
+	recordHookSnapshot(t, db, project.ID, fake.SnapshotValue)
 	notices, err := Run(ctx, db, adapter, project.ID, 0, 0, time.Now(), nil)
 	if err != nil {
 		t.Fatal(err)

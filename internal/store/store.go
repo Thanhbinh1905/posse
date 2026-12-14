@@ -3444,7 +3444,7 @@ func (db *DB) StallTasks(ctx context.Context, projectID int64) ([]Task, error) {
 	}
 	tasks := make([]Task, 0, len(rows))
 	for _, row := range rows {
-		tasks = append(tasks, Task{ID: row.ID, ProjectID: row.ProjectID, Seq: int(row.Seq), Title: row.Title, State: State(row.State), PaneID: row.PaneID, PaneLabel: row.PaneLabel, WorktreePath: row.WorktreePath, LastOutputHash: row.LastOutputHash, LastWorktreeHash: row.LastWorktreeHash, LastProgressAt: row.LastProgressAt})
+		tasks = append(tasks, Task{ID: row.ID, ProjectID: row.ProjectID, Seq: int(row.Seq), Title: row.Title, State: State(row.State), PaneID: row.PaneID, PaneLabel: row.PaneLabel, WorktreePath: row.WorktreePath, LastOutputHash: row.LastOutputHash, LastWorktreeHash: row.LastWorktreeHash, LastProgressAt: row.LastProgressAt, AgentStatus: row.AgentStatus, AgentStatusSince: row.AgentStatusSince})
 	}
 	return tasks, nil
 }

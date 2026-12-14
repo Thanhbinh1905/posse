@@ -33,8 +33,8 @@ func main() {
 	store.MigrationGate = service.MigrationGate
 	service.DetachQueuedLaunch = true
 	service.ConfineWorkers = true
-	if len(os.Args) > 1 && os.Args[1] == "_ingest" {
-		os.Exit(service.RunIngest(os.Args[2:]))
+	if len(os.Args) > 1 && os.Args[1] == "_event" {
+		os.Exit(service.RunEvent(os.Stdin, os.Args[2:]))
 	}
 	// A hook left by a release before #1629 still runs `posse _guard`; an
 	// unknown command exits 2, which a PreToolUse hook reads as a refusal.
@@ -43,12 +43,6 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == "_research-hook" {
 		os.Exit(service.RunResearchHook(os.Stdin, os.Stdout, os.Stderr, os.Args[2:]))
-	}
-	if len(os.Args) > 1 && os.Args[1] == "_skill-hook" {
-		os.Exit(service.RunSkillHook(os.Stdin, os.Stderr, os.Args[2:]))
-	}
-	if len(os.Args) > 1 && os.Args[1] == "_skill-use" {
-		os.Exit(service.RunSkillUse(os.Stderr, os.Args[2:]))
 	}
 	if len(os.Args) > 1 && os.Args[1] == "_research-run" {
 		os.Exit(service.RunResearchRunner(os.Args[2:], os.Stderr))
@@ -59,9 +53,6 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "_launch-queued" {
 		service.DetachQueuedLaunch = false
 		os.Exit(service.RunQueuedLaunch(os.Args[2:], os.Stderr))
-	}
-	if len(os.Args) > 1 && os.Args[1] == "_claude-stop" {
-		os.Exit(service.RunClaudeStop(os.Stdin, os.Stderr, os.Args[2:]))
 	}
 	service.Version = version
 	cli := service.CLI()

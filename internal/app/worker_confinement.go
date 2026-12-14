@@ -72,7 +72,8 @@ func (s *Service) workerLaunchEnvironment(home, sandbox, scratch, taskHome, kind
 	for key, value := range confined {
 		env[key] = value
 	}
-	return env, nil
+	project := filepath.Base(filepath.Dir(filepath.Dir(taskHome)))
+	return eventEnvironment(home, project, filepath.Base(taskHome), filepath.Join(taskHome, "events"), kind, env)
 }
 
 // workerConfinedEnvironment returns the environment of a confined launch, or

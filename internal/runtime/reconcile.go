@@ -266,10 +266,7 @@ func reconcileTask(ctx context.Context, db *store.DB, project store.Project, tas
 		return fmt.Errorf("update observation: %w", err)
 	}
 	pane, found := findPane(snapshot.Panes, task.PaneID, task.PaneLabel)
-	status := ""
-	if found && pane.Agent != "" {
-		status = pane.AgentStatus
-	}
+	status := task.AgentStatus
 	current := func() (string, error) { return repositoryFingerprint(ctx, task.WorktreePath) }
 	fingerprints := store.RepositoryFingerprints{TurnEnd: turnEndFingerprint(ctx, task, current), Current: current}
 	resumed, err := db.ObserveCompletedWorkerState(ctx, task, pane.PaneID, snapshot.ServerStartedAt, status, fingerprints, now)
@@ -315,7 +312,7 @@ func reconcileTask(ctx context.Context, db *store.DB, project store.Project, tas
 		return nil, observationFailure(db.UpdateTaskObservation(ctx, task.ID, observation))
 	}
 	absentSince := task.AgentAbsentSince
-	agentPresent := pane.Agent != ""
+	agentPresent := pane.Agent != "" || task.AgentStatus != "" && task.AgentStatus != store.AgentStatusNoAgent
 	session := task.AgentSession
 	sessionKind := task.AgentSessionKind
 	// A session without an agent name has no safe owner kind to persist.
@@ -352,29 +349,22 @@ func reconcileTask(ctx context.Context, db *store.DB, project store.Project, tas
 		absentSince = 0
 	}
 	serverStartedAt := task.AgentServerStartedAt
-	if agentPresent && snapshot.ServerStartedAt != "" && (serverStartedAt == "" || serverStartedAt == snapshot.ServerStartedAt || pane.AgentStatus == "working") {
+	if agentPresent && snapshot.ServerStartedAt != "" && (serverStartedAt == "" || serverStartedAt == snapshot.ServerStartedAt || task.AgentStatus == "working") {
 		serverStartedAt = snapshot.ServerStartedAt
 	}
 	idleSince := task.IdleSince
-	if task.State == store.StateWorking && !waitingHeavy && agentPresent && (pane.AgentStatus == "idle" || pane.AgentStatus == "done") {
+	if task.State == store.StateWorking && !waitingHeavy && agentPresent && (task.AgentStatus == "idle" || task.AgentStatus == "done") {
 		if idleSince == 0 {
 			idleSince = now.UnixMilli()
 		}
 	} else {
 		idleSince = 0
 	}
-	observedStatus := store.AgentStatusNoAgent
-	if agentPresent {
-		observedStatus = pane.AgentStatus
-		if observedStatus == "" {
-			observedStatus = "unknown"
-		}
-	}
 	observation := store.TaskObservation{
 		PaneID: pane.PaneID, WorkspaceID: pane.WorkspaceID, AgentSession: session, AgentSessionKind: sessionKind,
 		AgentAbsentSince: absentSince, IdleSince: idleSince, AgentServerStartedAt: serverStartedAt,
 	}
-	observation.AgentStatus, observation.AgentStatusSince = observedStatus, agentStatusSince(task, observedStatus, now)
+	observation.AgentStatus, observation.AgentStatusSince = task.AgentStatus, task.AgentStatusSince
 	if usageRecorder != nil {
 		observedTask := task
 		observedTask.AgentSession, observedTask.AgentSessionKind = observation.AgentSession, observation.AgentSessionKind
@@ -385,14 +375,6 @@ func reconcileTask(ctx context.Context, db *store.DB, project store.Project, tas
 	if err := db.UpdateTaskObservation(ctx, task.ID, observation); err != nil {
 		return nil, observationFailure(err)
 	}
-	if task.State == store.StateWorking && task.AgentStatus == "working" && task.AgentServerStartedAt != "" && snapshot.ServerStartedAt != "" && task.AgentServerStartedAt != snapshot.ServerStartedAt && (pane.AgentStatus == "idle" || pane.AgentStatus == "done") {
-		notice, err := db.InterruptWorker(ctx, task, snapshot.ServerStartedAt, now)
-		if err != nil {
-			return notices, err
-		}
-		notices = append(notices, notice)
-		task.State = store.StateStalled
-	}
 	if task.State == store.StateStalled {
 		interrupted, err := latestInterruptedStall(ctx, db, task.ID)
 		if err != nil {
@@ -402,7 +384,7 @@ func reconcileTask(ctx context.Context, db *store.DB, project store.Project, tas
 			if err := db.EnsureWorkerInterruptedNotice(ctx, task, snapshot.ServerStartedAt, now); err != nil {
 				return notices, err
 			}
-			if pane.AgentStatus == "working" {
+			if task.AgentStatus == "working" {
 				if err := db.Transition(ctx, task.ID, store.StateStalled, store.StateWorking, "cli", "Worker resumed after its interrupted turn"); err != nil {
 					return notices, err
 				}
@@ -465,8 +447,8 @@ func reconcileTask(ctx context.Context, db *store.DB, project store.Project, tas
 			}
 		}
 	}
-	if task.State == store.StateWorking && pane.AgentStatus == "blocked" {
-		if err := db.Transition(ctx, task.ID, store.StateWorking, store.StateBlocked, "herdr", "Herdr reports Worker blocked"); err != nil {
+	if task.State == store.StateWorking && task.AgentStatus == "waiting" {
+		if err := db.Transition(ctx, task.ID, store.StateWorking, store.StateBlocked, "herdr", "Harness requests approval"); err != nil {
 			return notices, err
 		}
 		summary, data := task.Title+" is blocked", "{}"
@@ -484,8 +466,8 @@ func reconcileTask(ctx context.Context, db *store.DB, project store.Project, tas
 		if err != nil {
 			return notices, err
 		}
-		if !hadDependency && pane.AgentStatus != "blocked" && agentPresent {
-			if err := db.Transition(ctx, task.ID, store.StateBlocked, store.StateWorking, "herdr", "Herdr reports Worker unblocked"); err != nil {
+		if !hadDependency && (task.AgentStatus == "working" || task.AgentStatus == "idle") && agentPresent {
+			if err := db.Transition(ctx, task.ID, store.StateBlocked, store.StateWorking, "herdr", "Harness resumed"); err != nil {
 				return notices, err
 			}
 		}

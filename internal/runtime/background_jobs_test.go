@@ -33,12 +33,12 @@ func TestClaudeBackgroundChildDoesNotDelayWorkerIdleNotice(t *testing.T) {
 	})
 
 	for _, offset := range []time.Duration{0, time.Minute - time.Millisecond} {
-		result, err := Run(ctx, db, fake, project.ID, 0, time.Minute, start.Add(offset), progress)
+		result, err := runHookSnapshot(t, ctx, db, fake, project.ID, 0, time.Minute, start.Add(offset), progress)
 		if err != nil || len(result.Notices) != 0 {
 			t.Fatalf("idle Claude Worker with a background child at +%s: %#v, %v", offset, result.Notices, err)
 		}
 	}
-	result, err := Run(ctx, db, fake, project.ID, 0, time.Minute, start.Add(time.Minute), progress)
+	result, err := runHookSnapshot(t, ctx, db, fake, project.ID, 0, time.Minute, start.Add(time.Minute), progress)
 	if err != nil || len(result.Notices) != 1 || result.Notices[0].Kind != "worker_idle" || result.Notices[0].TaskID != task.ID || result.Notices[0].Summary != task.Title+" is idle without a Signal" {
 		t.Fatalf("idle Claude Worker with a background child did not receive a Notice after idle_after: %#v, %v", result.Notices, err)
 	}

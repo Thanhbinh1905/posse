@@ -27,7 +27,7 @@ func TestHandledModelErrorSuppressesDelayedGenericIdleNotice(t *testing.T) {
 	pane := herdr.Pane{PaneID: task.PaneID, WorkspaceID: task.HerdrWorkspaceID, Label: task.PaneLabel, Agent: "pi", AgentStatus: "idle"}
 	now = time.Now()
 	for _, at := range []time.Time{now, now.Add(time.Hour)} {
-		if _, err := ReconcileSnapshot(ctx, db, project.ID, herdr.Snapshot{Panes: []herdr.Pane{pane}}, at, time.Minute); err != nil {
+		if _, err := reconcileHookSnapshot(t, ctx, db, project.ID, herdr.Snapshot{Panes: []herdr.Pane{pane}}, at, time.Minute); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -70,7 +70,7 @@ func TestOrphanedActiveModelErrorRaisesGenericIdleNotice(t *testing.T) {
 	}
 	pane := herdr.Pane{PaneID: task.PaneID, WorkspaceID: task.HerdrWorkspaceID, Label: task.PaneLabel, Agent: "pi", AgentStatus: "idle"}
 	for _, observedAt := range []time.Time{now, now.Add(time.Hour)} {
-		if _, err := ReconcileSnapshot(ctx, db, project.ID, herdr.Snapshot{Panes: []herdr.Pane{pane}}, observedAt, time.Minute); err != nil {
+		if _, err := reconcileHookSnapshot(t, ctx, db, project.ID, herdr.Snapshot{Panes: []herdr.Pane{pane}}, observedAt, time.Minute); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -102,7 +102,7 @@ func TestExpiredModelErrorNudgeRaisesSpecificInterruptionNotice(t *testing.T) {
 		t.Fatalf("claim retry: claimed=%t err=%v", claimed, err)
 	}
 	pane := herdr.Pane{PaneID: task.PaneID, WorkspaceID: task.HerdrWorkspaceID, Label: task.PaneLabel, Agent: "pi", AgentStatus: "idle"}
-	if _, err := ReconcileSnapshot(ctx, db, project.ID, herdr.Snapshot{Panes: []herdr.Pane{pane}}, now.Add(time.Hour), time.Minute); err != nil {
+	if _, err := reconcileHookSnapshot(t, ctx, db, project.ID, herdr.Snapshot{Panes: []herdr.Pane{pane}}, now.Add(time.Hour), time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	notices, err := db.Notices(ctx, project.ID, false)
@@ -138,10 +138,10 @@ func TestIdleAwaitingModelErrorTurnRetainsGenericNoticeFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	pane := herdr.Pane{PaneID: task.PaneID, WorkspaceID: task.HerdrWorkspaceID, Label: task.PaneLabel, Agent: "pi", AgentStatus: "idle"}
-	if _, err := ReconcileSnapshot(ctx, db, project.ID, herdr.Snapshot{Panes: []herdr.Pane{pane}}, now, time.Minute); err != nil {
+	if _, err := reconcileHookSnapshot(t, ctx, db, project.ID, herdr.Snapshot{Panes: []herdr.Pane{pane}}, now, time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ReconcileSnapshot(ctx, db, project.ID, herdr.Snapshot{Panes: []herdr.Pane{pane}}, now.Add(time.Hour), time.Minute); err != nil {
+	if _, err := reconcileHookSnapshot(t, ctx, db, project.ID, herdr.Snapshot{Panes: []herdr.Pane{pane}}, now.Add(time.Hour), time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	notices, err := db.Notices(ctx, project.ID, false)
@@ -167,7 +167,7 @@ func TestResolvedModelErrorAllowsOrdinaryIdleNotice(t *testing.T) {
 	pane := herdr.Pane{PaneID: task.PaneID, WorkspaceID: task.HerdrWorkspaceID, Label: task.PaneLabel, Agent: "pi", AgentStatus: "idle"}
 	now := time.Now()
 	for _, at := range []time.Time{now, now.Add(time.Hour)} {
-		if _, err := ReconcileSnapshot(ctx, db, project.ID, herdr.Snapshot{Panes: []herdr.Pane{pane}}, at, time.Minute); err != nil {
+		if _, err := reconcileHookSnapshot(t, ctx, db, project.ID, herdr.Snapshot{Panes: []herdr.Pane{pane}}, at, time.Minute); err != nil {
 			t.Fatal(err)
 		}
 	}

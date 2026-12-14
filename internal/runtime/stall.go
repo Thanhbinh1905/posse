@@ -52,26 +52,10 @@ func evaluateStallsSnapshot(ctx context.Context, db *store.DB, adapter herdr.Ada
 		if err := reconcileWorkDeferred(ctx); err != nil {
 			return notices, errors.Join(append(failures, err)...)
 		}
-		pane, found := findPane(snapshot.Panes, task.PaneID, task.PaneLabel)
-		if !found || pane.Agent == "" || (task.State == store.StateWorking && pane.AgentStatus != "working") {
-			if task.State == store.StateWorking {
-				if err := db.ResetProgress(ctx, task.ID); err != nil {
-					failures = append(failures, err)
-				}
+		if task.AgentStatus == "idle" || task.AgentStatus == "waiting" || task.AgentStatus == store.AgentStatusNoAgent {
+			if err := db.UpdateProgress(ctx, task.ID, "", "", 0); err != nil {
+				failures = append(failures, err)
 			}
-			continue
-		}
-		output, err := progress.ReadScreen(ctx, adapter, pane.PaneID)
-		if err != nil {
-			if missingPaneReadError(err) {
-				if task.State == store.StateWorking {
-					if err := db.ResetProgress(ctx, task.ID); err != nil {
-						failures = append(failures, err)
-					}
-				}
-				continue
-			}
-			failures = append(failures, fmt.Errorf("read Worker pane %s: %w", taskID(task.Seq), err))
 			continue
 		}
 		directoryWorktree := project.IsDirectory()
@@ -88,20 +72,11 @@ func evaluateStallsSnapshot(ctx context.Context, db *store.DB, adapter herdr.Ada
 			failures = append(failures, fmt.Errorf("read Worker worktree %s: %w", taskID(task.Seq), err))
 			continue
 		}
-		outputHash := digest(output)
 		worktreeHash := digest(worktree)
-		changed := task.LastProgressAt == 0 || task.LastOutputHash != outputHash || task.LastWorktreeHash != worktreeHash
+		changed := task.LastProgressAt == 0 || task.LastWorktreeHash != worktreeHash
 		if task.State == store.StateStalled {
 			if changed {
-				interrupted, err := latestInterruptedStall(ctx, db, task.ID)
-				if err != nil {
-					failures = append(failures, err)
-					continue
-				}
-				if interrupted && pane.AgentStatus != "working" {
-					continue
-				}
-				if err := db.Transition(ctx, task.ID, store.StateStalled, store.StateWorking, "cli", "Worker output or worktree changed"); err != nil {
+				if err := db.Transition(ctx, task.ID, store.StateStalled, store.StateWorking, "cli", "Worker worktree changed"); err != nil {
 					if !errors.Is(err, store.ErrStateRace) {
 						failures = append(failures, err)
 					}
@@ -110,15 +85,16 @@ func evaluateStallsSnapshot(ctx context.Context, db *store.DB, adapter herdr.Ada
 			continue
 		}
 		if changed {
-			if err := db.UpdateProgress(ctx, task.ID, outputHash, worktreeHash, now.UnixMilli()); err != nil {
+			if err := db.UpdateProgress(ctx, task.ID, "", worktreeHash, now.UnixMilli()); err != nil {
 				failures = append(failures, err)
 			}
 			continue
 		}
-		if now.Sub(time.UnixMilli(task.LastProgressAt)) < stallAfter {
+		lastActivity := max(task.LastProgressAt, task.AgentStatusSince)
+		if now.Sub(time.UnixMilli(lastActivity)) < stallAfter {
 			continue
 		}
-		if err := db.Transition(ctx, task.ID, store.StateWorking, store.StateStalled, "cli", "Worker output and worktree unchanged for "+stallAfter.String()); err != nil {
+		if err := db.Transition(ctx, task.ID, store.StateWorking, store.StateStalled, "cli", "Worker worktree unchanged for "+stallAfter.String()); err != nil {
 			if errors.Is(err, store.ErrStateRace) {
 				continue
 			}
@@ -135,21 +111,6 @@ func evaluateStallsSnapshot(ctx context.Context, db *store.DB, adapter herdr.Ada
 	return notices, errors.Join(failures...)
 }
 
-func missingPaneReadError(err error) bool {
-	var apiError *herdr.Error
-	if !errors.As(err, &apiError) {
-		return false
-	}
-	switch apiError.Code {
-	case "pane_not_found", "tab_not_found", "workspace_not_found", "not_found":
-		return true
-	default:
-		return false
-	}
-}
-
-// ReadScreen reads only the visible screen. Herdr answers a longer read of an
-// idle fullscreen agent by scrolling it to the top and back to collect history.
 func (SystemProgress) ReadScreen(ctx context.Context, adapter herdr.Adapter, paneID string) (string, error) {
 	return readPane(ctx, adapter, map[string]any{"pane_id": paneID, "source": "visible"})
 }

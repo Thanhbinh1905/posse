@@ -223,6 +223,14 @@ func (s *Service) prepareLeadLaunch(home string, project store.Project, cfg conf
 		}
 		launch.Args = append(launch.Args, profileArgs...)
 	}
+	launch.Args, err = appendEventLaunchArgs(home, project, 0, kind, launch.Args)
+	if err != nil {
+		return leadLaunch{}, err
+	}
+	launch.Env, err = eventEnvironment(home, project.Name, "", filepath.Join(home, "projects", project.Name, "events"), kind, launch.Env)
+	if err != nil {
+		return leadLaunch{}, err
+	}
 	if kind == "opencode" {
 		// --prompt starts a turn without typing into the pane. The first turn
 		// creates the session required by the plugin's session API delivery.

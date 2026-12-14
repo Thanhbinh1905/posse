@@ -111,9 +111,8 @@ func assertIdleViewStaysPut(t *testing.T, base *prLifecycleFixture, task store.T
 			time.Sleep(20 * time.Millisecond)
 		}
 	}()
-	// The turn-end event runs the model-error read and a reconcile with the quota and stall reads.
-	event := fmt.Sprintf(`{"event":"pane.agent_status_changed","data":{"pane_id":%q,"agent_status":"idle"}}`, task.PaneID)
-	runPosse(t, base.binary, base.repo, setEnv(base.env, "HERDR_PLUGIN_EVENT_JSON", event), "_ingest")
+	runPosse(t, base.binary, base.repo, setEnv(base.env, "HERDR_PANE_ID", task.PaneID), "_event", "pi", "agent_settled", `{}`)
+	runPosse(t, base.binary, base.repo, base.leadEnv, "list")
 	peeked := runPosse(t, base.binary, base.repo, base.leadEnv, "peek", "t1")
 	time.Sleep(1500 * time.Millisecond)
 	close(stop)

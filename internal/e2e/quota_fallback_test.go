@@ -21,6 +21,8 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
+const e2ePiErrorHelpLine = "If this looks like a pi bug, /bug sends a report to the developers."
+
 // quotaScreens is what each supported harness renders when its account can no
 // longer serve requests. The Claude line is the one that stalled Workers for
 // about two hours on 2026-10-25.
@@ -459,7 +461,8 @@ case " $* " in
     case " $* " in *" quota-exit "*) i=0; while herdr agent get "$HERDR_PANE_ID" 2>/dev/null | grep -q '"launch_pending":true' && [ $i -lt 1000 ]; do sleep 0.02; i=$((i+1)); done; herdr pane release-agent "$HERDR_PANE_ID" --source posse.fake --agent %[1]s >/dev/null 2>&1; exit 0 ;; esac
     report idle
     # Herdr runs plugin hooks outside the Worker's process group.
-    HERDR_PLUGIN_EVENT_JSON="{\"event\":\"pane.agent_status_changed\",\"data\":{\"pane_id\":\"$HERDR_PANE_ID\",\"agent_status\":\"idle\"}}" setsid env -u POSSE_TASK_ID "$POSSE_E2E_POSSE_BIN" _ingest >> "$POSSE_TEST_ROOT/ingest.log" 2>&1 </dev/null &
+    "$POSSE_E2E_POSSE_BIN" _event claude Stop '{}' >> "$POSSE_TEST_ROOT/ingest.log" 2>&1
+    setsid env -u POSSE_TASK_ID "$POSSE_E2E_POSSE_BIN" list >> "$POSSE_TEST_ROOT/ingest.log" 2>&1 </dev/null &
     ;;
   *)
     if [ -f quota-work.txt ]; then found='found work'; else found='missing work'; fi

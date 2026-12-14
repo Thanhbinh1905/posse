@@ -142,7 +142,7 @@ esac
 	// Plugin events never retry the pending episode; only a restore does.
 	pluginEnv := setEnv(f.env, "HERDR_PLUGIN_EVENT_JSON", fmt.Sprintf(`{"event":"pane.agent_status_changed","data":{"pane_id":%q,"agent_status":"working"}}`, lead.PaneID))
 	for range 4 {
-		runPosse(t, f.binary, f.repo, pluginEnv, "_ingest")
+		runPosse(t, f.binary, f.repo, pluginEnv, "_event", "herdr", "pane.closed")
 	}
 	if held := f.task(t, "t1"); held.Launches != before.Launches+1 || readRecovery().Attempts != 1 {
 		t.Fatalf("plugin events retried the pending Worker: before=%#v held=%#v recovery=%#v", before, held, readRecovery())
@@ -163,7 +163,7 @@ esac
 	}
 	output = runPosse(t, f.binary, f.repo, f.env, "up", "--all")
 	for range 4 {
-		runPosse(t, f.binary, f.repo, pluginEnv, "_ingest")
+		runPosse(t, f.binary, f.repo, pluginEnv, "_event", "herdr", "pane.closed")
 	}
 	if after := f.task(t, "t1"); after.Launches != current.Launches || workerStarts() != 4 || leadStarts() != 1 {
 		t.Fatalf("a repeated restore duplicated the completed retry: current=%#v after=%#v starts=%d lead_starts=%d output=%s", current, after, workerStarts(), leadStarts(), output)

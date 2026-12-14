@@ -11,129 +11,16 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/execgroup"
-	"github.com/thanhbinh1905/posse/internal/store"
 )
 
-func TestClaudeStopOverlapDeadlineAndGracefulStop(t *testing.T) {
-	f := newPRLifecycleFixtureWithLead(t, true)
-	defer f.db.Close()
-	// The test owns the poll claim below, so stop the independent Watch
-	// before claiming it to avoid racing its startup poll.
-	stopBackgroundWatch(t, f)
-	ctx := context.Background()
-	// Hold a genuine poll claim as another maintenance owner. Stop renewals
-	// must neither overwrite it nor release another process's claim.
-	pollToken, err := f.db.ClaimPRPoll(ctx, f.project.ID, time.Now(), time.Minute, true)
-	if err != nil || pollToken == "" {
-		t.Fatalf("claim PR poll: %q %v", pollToken, err)
-	}
-	defer f.db.ReleasePRPoll(ctx, f.project.ID, pollToken)
-	transcript := filepath.Join(f.root, "hook-transcript.jsonl")
-	if err := os.WriteFile(transcript, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	input, _ := json.Marshal(map[string]string{"hook_event_name": "Stop", "session_id": "fixture-session", "transcript_path": transcript})
-	newHook := func(timeout string) *exec.Cmd {
-		command := exec.Command(f.binary, "_claude-stop", "--timeout", timeout)
-		command.Dir, command.Env, command.Stdin = f.repo, f.leadEnv, bytes.NewReader(input)
-		return command
-	}
-	waitForHook := func() {
-		t.Helper()
-		if !waitForCondition(3*time.Second, func() bool {
-			lock, err := os.OpenFile(filepath.Join(f.home, "projects", "shop", "claude-stop.lock"), os.O_RDWR, 0)
-			if err != nil {
-				return false
-			}
-			defer lock.Close()
-			err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-			if err == nil {
-				_ = syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
-			}
-			return err == syscall.EWOULDBLOCK
-		}) {
-			t.Fatal("Stop hook did not own the Project wait")
-		}
-	}
-	first := newHook("600")
-	var firstOutput bytes.Buffer
-	first.Stdout, first.Stderr = &firstOutput, &firstOutput
-	if err := first.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer first.Process.Kill()
-	waitForHook()
-	if output, err := newHook("600").CombinedOutput(); err != nil || len(output) != 0 {
-		t.Fatalf("overlapping Stop claimed a second wait: %v %s", err, output)
-	}
-	if err := first.Wait(); err == nil || !strings.Contains(firstOutput.String(), "Posse Notice wait renewed") {
-		t.Fatalf("Stop did not renew near its bound: %v %s", err, firstOutput.String())
-	}
-	stopping := newHook("5000")
-	var stoppedOutput bytes.Buffer
-	stopping.Stdout, stopping.Stderr = &stoppedOutput, &stoppedOutput
-	if err := stopping.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer stopping.Process.Kill()
-	waitForHook()
-	if err := stopping.Process.Signal(syscall.SIGTERM); err != nil {
-		t.Fatal(err)
-	}
-	if err := stopping.Wait(); err != nil || stoppedOutput.Len() != 0 {
-		t.Fatalf("graceful Stop re-invoked Claude: %v %s", err, stoppedOutput.String())
-	}
-	id, err := f.db.CreateNotice(ctx, store.Notice{ProjectID: f.project.ID, Kind: "task_done", Summary: "pending after graceful stop", DataJSON: `{}`})
-	if err != nil {
-		t.Fatal(err)
-	}
-	output, err := newHook("600").CombinedOutput()
-	if err == nil || !strings.Contains(string(output), "pending after graceful stop") || !strings.Contains(string(output), "Posse batch receipt:") {
-		t.Fatalf("restart lost pending Notice %d: %v %s", id, err, output)
-	}
-	// A missing persisted receipt is held, not replayed. Once the warning
-	// itself is recorded, another Stop must not create a hot wake loop.
-	warning, err := newHook("600").CombinedOutput()
-	if err == nil || !strings.Contains(string(warning), "Posse uncertain receipt:") {
-		t.Fatalf("missing receipt was not held: %v %s", err, warning)
-	}
-	entry, _ := json.Marshal(map[string]any{"type": "user", "message": map[string]any{"content": string(warning)}})
-	if err := os.WriteFile(transcript, append(entry, '\n'), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if output, err := newHook("600").CombinedOutput(); err != nil || len(output) != 0 {
-		t.Fatalf("unresolved receipt caused another wake: %v %s", err, output)
-	}
-	var receipt string
-	if err := f.db.QueryRowContext(ctx, `SELECT delivery_id FROM notice_delivery_receipts WHERE project_id=?`, f.project.ID).Scan(&receipt); err != nil {
-		t.Fatal(err)
-	}
-	runPosse(t, f.binary, f.repo, f.leadEnv, "watch", "--receipt", receipt, "--receipt-outcome", "accepted")
-	if output, err := newHook("600").CombinedOutput(); err == nil || !strings.Contains(string(output), "Posse Notice wait renewed") {
-		t.Fatalf("explicit resolution did not rearm the next Stop: %v %s", err, output)
-	}
-	var after string
-	if err := f.db.QueryRowContext(ctx, `SELECT pr_poll_claim_token FROM project_watch_state WHERE project_id=?`, f.project.ID).Scan(&after); err != nil || after != pollToken {
-		t.Fatalf("Stop restart stole or released an active PR poll: %q, want %q: %v", after, pollToken, err)
-	}
-	var receipts int
-	if err := f.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM notice_delivery_receipts WHERE project_id=?`, f.project.ID).Scan(&receipts); err != nil || receipts != 1 {
-		t.Fatalf("pending Notice was claimed more than once: %d %v", receipts, err)
-	}
-}
-
-// A local Anthropic stream drives the real harness without credentials or an
-// external model. The isolated Herdr/Posse fixture remains the production CLI.
 func claudeLocalModel(t *testing.T, respond func(int, string) []map[string]any) *httptest.Server {
 	t.Helper()
 	var calls atomic.Int32

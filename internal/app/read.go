@@ -234,7 +234,7 @@ func (s *Service) printProjectHome(ctx *axi.Context, db *store.DB, project store
 	}
 	for _, task := range tasks {
 		row := taskSummary{ID: taskIDString(task.Seq), Type: task.Type, State: string(task.State), Title: task.Title, Name: taskDisplayName(task), Queue: mergeQueueLabel(queuePlaces[task.ID])}
-		row.Agent, row.AgentMismatch = agentObservation(task, cfg, now)
+		row.Agent = task.AgentStatus
 		if workerSnapshot != nil && liveWorkerState(task.State) {
 			if pane, found := findTaskPane(workerSnapshot.Panes, task); found && isLegacyWorkerWorkspace(*workerSnapshot, project, task, pane) {
 				row.WorkerWorkspaceLayout = "legacy-worktree-open"
@@ -306,11 +306,11 @@ func (s *Service) printProjectHome(ctx *axi.Context, db *store.DB, project store
 					reason = idle
 				}
 				row := taskSummary{ID: taskIDString(task.Seq), Name: taskDisplayName(task), State: string(task.State), Reason: reason, Decisions: decisions[task.ID]}
-				row.Agent, row.AgentMismatch = agentObservation(task, cfg, now)
+				row.Agent = task.AgentStatus
 				attention = append(attention, row)
 			} else {
 				row := activeTaskSummary{ID: taskIDString(task.Seq), Name: taskDisplayName(task), State: string(task.State), MergeQueue: mergeQueueLabel(queuePlaces[task.ID])}
-				row.Agent, row.AgentMismatch = agentObservation(task, cfg, now)
+				row.Agent = task.AgentStatus
 				active = append(active, row)
 			}
 		}
@@ -438,11 +438,10 @@ func summarizeProject(ctx context.Context, project store.Project, cfg config.Con
 	if lead == "" {
 		lead = "missing"
 	}
-	now := time.Now()
 	rows := make([]activeTaskSummary, 0, len(tasks))
 	for _, task := range tasks {
 		row := activeTaskSummary{ID: project.Name + "/" + taskIDString(task.Seq), Name: taskDisplayName(task), State: string(task.State)}
-		row.Agent, row.AgentMismatch = agentObservation(task, cfg, now)
+		row.Agent = task.AgentStatus
 		rows = append(rows, row)
 	}
 	summary := projectSummary{Name: project.Name, Mode: projectMergeMode(ctx, project, cfg), Autonomy: "review=" + autonomy.Review + " merge=" + autonomy.Merge, Lead: lead, OpenTasks: len(tasks), Tasks: rows, OpenNotices: noticeCount, Lowkey: cfg.Lowkey.Lead, ReportingRule: shortReportingRule(cfg.Lowkey.Lead)}
@@ -517,7 +516,6 @@ func (s *Service) ls(ctx *axi.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	now := time.Now()
 	rows := make([]taskSummary, 0, len(tasks))
 	var herdrSnapshot *herdr.Snapshot
 	if s.Herdr != nil {
@@ -527,7 +525,7 @@ func (s *Service) ls(ctx *axi.Context, args []string) error {
 	}
 	for _, task := range tasks {
 		row := taskSummary{ID: taskIDString(task.Seq), Type: task.Type, State: string(task.State), Title: task.Title, Name: taskDisplayName(task), Queue: mergeQueueLabel(queuePlaces[task.ID]), Profile: task.Profile, Usage: taskUsage(ctx.Context, db, task, cfg)}
-		row.Agent, row.AgentMismatch = agentObservation(task, cfg, now)
+		row.Agent = task.AgentStatus
 		if herdrSnapshot != nil && liveWorkerState(task.State) {
 			if pane, found := findTaskPane(herdrSnapshot.Panes, task); found && isLegacyWorkerWorkspace(*herdrSnapshot, project, task, pane) {
 				row.WorkerWorkspaceLayout = "legacy-worktree-open"
@@ -783,11 +781,9 @@ func (s *Service) show(ctx *axi.Context, args []string) error {
 		}
 		view[key] = map[string]any{"task": taskIDString(other.Seq), "pr_url": a.PRURL, "head_sha": a.HeadSHA}
 	}
-	if agent, mismatch := agentObservation(task, cfg, time.Now()); agent != "" {
-		view["agent"] = agent
-		if mismatch != "" {
-			view["agent_mismatch"] = mismatch
-		}
+	view["agent"] = task.AgentStatus
+	if task.AgentStatus == "" {
+		view["events"] = "partial"
 	}
 	plan, err := task.AdmittedPlan()
 	if err != nil {

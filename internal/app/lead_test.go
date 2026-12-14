@@ -149,7 +149,7 @@ func TestConcurrentUpStartsAtMostOneLead(t *testing.T) {
 		t.Fatalf("skill snapshot roots = %q, %v", skillRoots, err)
 	}
 	wantArgs := []string{"--settings", claudeNoAttributionSettings, "--dangerously-skip-permissions", "--append-system-prompt-file", filepath.Join(home, "projects", "shop", "lead.md"), "--plugin-dir", filepath.Join(home, "projects", "shop", "lead-claude-lowkey"), "--plugin-dir", skillRoots[0], "--plugin-dir", filepath.Join(home, "projects", "shop", "claude-research"), "--profile-extra", "--model=opus", "--effort", "high"}
-	if service.pendingLead == nil || service.pendingLead.PaneID != "w1:p1" || !equalStrings(service.pendingLead.Args, wantArgs) {
+	if service.pendingLead == nil || service.pendingLead.PaneID != "w1:p1" || !equalStrings(withoutEventArgs(service.pendingLead.Args), wantArgs) {
 		t.Fatalf("pending Lead launch = %#v, want pane w1:p1 and args %#v", service.pendingLead, wantArgs)
 	}
 	db, err = store.Open(home)
@@ -302,7 +302,7 @@ func TestUpSchedulesProfileLeadPromptWithoutSystemPromptWhenNoticesArePending(t 
 	if err != nil || len(skillRoots) != 1 {
 		t.Fatalf("skill snapshot roots = %q, %v", skillRoots, err)
 	}
-	if service.pendingLead == nil || !service.pendingLead.NeedsPrompt || !equalStrings(service.pendingLead.Args, []string{"--settings", claudeNoAttributionSettings, "--dangerously-skip-permissions", "--plugin-dir", filepath.Join(home, "projects", "shop", "lead-claude-lowkey"), "--plugin-dir", skillRoots[0], "--plugin-dir", filepath.Join(home, "projects", "shop", "claude-research"), "--profile-arg", "--model", "sonnet"}) {
+	if service.pendingLead == nil || !service.pendingLead.NeedsPrompt || !equalStrings(withoutEventArgs(service.pendingLead.Args), []string{"--settings", claudeNoAttributionSettings, "--dangerously-skip-permissions", "--plugin-dir", filepath.Join(home, "projects", "shop", "lead-claude-lowkey"), "--plugin-dir", skillRoots[0], "--plugin-dir", filepath.Join(home, "projects", "shop", "claude-research"), "--profile-arg", "--model", "sonnet"}) {
 		t.Fatalf("profile Lead startup did not preserve its arguments and prompt requirement: %#v", service.pendingLead)
 	}
 	if fake.CallCount("agent.prompt") != 0 {
@@ -451,7 +451,7 @@ func TestUpReplaceStopsOldLeadAndUsesSelectedKindWithConfiguredAutoApproval(t *t
 	if indices[0] < 0 || indices[1] <= indices[0] {
 		t.Fatalf("replacement did not stop the old Lead before starting a new one: %#v", fake.Calls)
 	}
-	if service.pendingLead == nil || service.pendingLead.Kind != "codex" || service.pendingLead.PaneID != "w1:p1" || service.pendingLead.NeedsPrompt || !equalStrings(service.pendingLead.Args, []string{"--bypass", "--sandbox", "danger-full-access", "--system-prompt-file", filepath.Join(home, "projects", "shop", "lead.md"), "--lead-profile", codexOpeningPrompt}) {
+	if service.pendingLead == nil || service.pendingLead.Kind != "codex" || service.pendingLead.PaneID != "w1:p1" || service.pendingLead.NeedsPrompt || !equalStrings(withoutEventArgs(service.pendingLead.Args), []string{"--bypass", "--sandbox", "danger-full-access", "--system-prompt-file", filepath.Join(home, "projects", "shop", "lead.md"), "--lead-profile", codexOpeningPrompt}) {
 		t.Fatalf("replacement kind/args/pane = %#v", service.pendingLead)
 	}
 }
