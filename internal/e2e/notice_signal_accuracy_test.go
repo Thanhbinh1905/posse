@@ -375,9 +375,11 @@ case "$PWD/" in
     git add first-change.txt
     git commit -m 'initial change' >/dev/null
     herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent claude --state working >/dev/null 2>&1
+    "$POSSE_E2E_POSSE_BIN" _event claude UserPromptSubmit '{}'
     until "$POSSE_E2E_POSSE_BIN" signal done 'Initial Worker completion' >> "$POSSE_TEST_ROOT/queued-resume.log" 2>&1; do sleep 0.02; done
     : > "$POSSE_TEST_ROOT/first-done-$task_id"
     herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent claude --state idle >/dev/null 2>&1
+    "$POSSE_E2E_POSSE_BIN" _event claude Stop '{}'
     turn_token=
     while IFS= read -r line; do
       printf '%s\n' "$line" >> "$POSSE_TEST_ROOT/queued-resume.log"
@@ -388,6 +390,7 @@ case "$PWD/" in
       : > "$POSSE_TEST_ROOT/stale-done-accepted-$task_id"
     fi
     herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent claude --state working >/dev/null 2>&1
+    "$POSSE_E2E_POSSE_BIN" _event claude UserPromptSubmit '{}'
     : > "$POSSE_TEST_ROOT/follow-up-working-$task_id"
     while [ ! -e "$POSSE_E2E_SIGNAL_GATE/continue-current-done-$task_id" ]; do sleep 0.02; done
     printf 'queued follow-up\n' > follow-up.txt
@@ -397,6 +400,7 @@ case "$PWD/" in
     until "$POSSE_E2E_POSSE_BIN" signal done 'Queued follow-up completion' $done_turn_args >> "$POSSE_TEST_ROOT/queued-resume.log" 2>&1; do sleep 0.02; done
     : > "$POSSE_TEST_ROOT/follow-up-done-$task_id"
     herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent claude --state idle >/dev/null 2>&1
+    "$POSSE_E2E_POSSE_BIN" _event claude Stop '{}'
     while IFS= read -r line; do :; done
     ;;
   *) while IFS= read -r line; do :; done ;;

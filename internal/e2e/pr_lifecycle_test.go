@@ -2301,6 +2301,12 @@ func newPRLifecycleInfrastructure(t *testing.T, liveLead, slowLoginShell, manual
 	claude := filepath.Join(binDir, "claude")
 	agentScript := `#!/bin/sh
 set -eu
+# Report each turn to Herdr and through the Claude hook Posse installs.
+turn() {
+  herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent claude --state "$1" >/dev/null 2>&1
+  event=Stop; [ "$1" != working ] || event=UserPromptSubmit
+  "$POSSE_E2E_POSSE_BIN" _event claude "$event" '{}' >/dev/null 2>&1 || true
+}
 herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent claude --state idle >/dev/null 2>&1
 if [ -e "$POSSE_TEST_ROOT/exit-before-brief" ]; then
   i=0; while herdr agent get "$HERDR_PANE_ID" 2>/dev/null | grep -q '"launch_pending":true' && [ $i -lt 1000 ]; do sleep 0.02; i=$((i+1)); done
@@ -2316,19 +2322,19 @@ case "$PWD/" in
     printf 'worker change %s\n' "$task_id" > "e2e-worker-$task_id.txt"
     git add "e2e-worker-$task_id.txt"
     git commit -m "worker change $task_id" >/dev/null
-    herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent claude --state working >/dev/null 2>&1
+    turn working
     : > "$POSSE_TEST_ROOT/worker-ready-$task_id"
     while [ ! -e "$POSSE_E2E_SIGNAL_GATE/$task_id" ]; do sleep 0.02; done
     pr_url="https://github.com/acme/shop/pull/$((16 + ${task_id#t}))"
     "$POSSE_E2E_POSSE_BIN" publish "Worker committed $task_id" >> "$POSSE_TEST_ROOT/worker-delivery.log" 2>&1
     "$POSSE_E2E_POSSE_BIN" signal done "Worker committed $task_id" --pr "$pr_url" >> "$POSSE_TEST_ROOT/worker-delivery.log" 2>&1
-    herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent claude --state idle >/dev/null 2>&1
+    turn idle
     : > "$POSSE_TEST_ROOT/worker-idle-$task_id"
     while IFS= read -r instruction; do
       # A Posse envelope puts its JSON body on the line after its header.
       case "$instruction" in "[posse |"*) IFS= read -r body || body=; instruction="$instruction
 $body" ;; esac
-      herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent claude --state working >/dev/null 2>&1
+      turn working
       while [ -e "$POSSE_TEST_ROOT/pause-fix-commit" ]; do sleep 0.02; done
       printf 'fix change %s\n' "$task_id" > "e2e-fix-$task_id.txt"
       git add "e2e-fix-$task_id.txt"
@@ -2342,11 +2348,11 @@ $body" ;; esac
       turn_token=$(printf '%s\n' "$instruction" | sed -n 's/.*| turn \([^]]*\)].*/\1/p')
       if [ -z "$turn_token" ]; then
         # Direct pane input carries no token; Posse's reopen instruction follows.
-        herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent claude --state idle >/dev/null 2>&1
+        turn idle
         continue
       fi
       "$POSSE_E2E_POSSE_BIN" signal done "Worker fixed $task_id" --pr "$pr_url" --turn "$turn_token" >> "$POSSE_TEST_ROOT/worker-delivery.log" 2>&1
-      herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent claude --state idle >/dev/null 2>&1
+      turn idle
     done
     ;;
   *)
