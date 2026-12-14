@@ -1,9 +1,21 @@
 package app
 
 import (
+	"context"
 	"path/filepath"
 	"strings"
+	"testing"
+
+	"github.com/thanhbinh1905/posse/internal/store"
 )
+
+func recordNativeEvent(t *testing.T, db *store.DB, pane, kind string) {
+	t.Helper()
+	name := map[string]string{"approval_wait": "PermissionRequest", "turn_end": "Stop"}[kind]
+	if err := db.RecordHarnessEvent(context.Background(), "claude", name, kind, "", "", "", pane, `{}`); err != nil {
+		t.Fatal(err)
+	}
+}
 
 // Profile assertions exclude the lifecycle hooks covered by the live harness E2Es.
 func withoutEventArgs(args []string) []string {

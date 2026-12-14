@@ -446,4 +446,3 @@ WHERE id = ? AND state = 'working';
 -- name: InsertNotice :execresult
 INSERT INTO notices(project_id, task_id, kind, summary, data_json, created_at, delivered_at, acked_at)
 VALUES (?, ?, ?, ?, ?, ?, NULL, NULL);
-

@@ -143,9 +143,7 @@ func TestSendDeliveryPolicy(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tc.status == "blocked" {
-				if err := db.RecordHarnessEvent(ctx, tc.kind, "PermissionRequest", "approval_wait", "", "", "", "w2:p1", `{}`); err != nil {
-					t.Fatal(err)
-				}
+				recordNativeEvent(t, db, "w2:p1", "approval_wait")
 			}
 			if tc.blockedTask {
 				if err := db.Transition(ctx, id, store.StateWorking, store.StateBlocked, "herdr", "blocked"); err != nil {
@@ -954,9 +952,7 @@ func TestSendToDoneTaskRaisesIdleNoticeWithBackgroundChild(t *testing.T) {
 	if err != nil || task.State != store.StateWorking {
 		t.Fatalf("message delivery did not reopen the Task: %#v, %v", task, err)
 	}
-	if err := db.RecordHarnessEvent(ctx, "claude", "Stop", "turn_end", "", "", "", task.PaneID, `{}`); err != nil {
-		t.Fatal(err)
-	}
+	recordNativeEvent(t, db, task.PaneID, "turn_end")
 	idleStart := time.Now().Truncate(time.Millisecond)
 	if _, err := runtime.Run(ctx, db, fake, project.ID, 0, time.Minute, idleStart, nil); err != nil {
 		t.Fatal(err)
