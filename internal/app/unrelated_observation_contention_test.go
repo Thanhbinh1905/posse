@@ -296,7 +296,7 @@ func TestSignalDoneSurvivesOtherTasksObservationContention(t *testing.T) {
 	}
 	defer tx.Rollback()
 	for seq := 2; seq <= taskCount; seq++ {
-		result, err := tx.ExecContext(ctx, `INSERT INTO tasks(project_id,seq,type,title,state,landing_mode,worktree_path,pane_id,pane_label,herdr_workspace_id,created_at,updated_at) VALUES(?,?,?,?,'working',?,?,?,?,?,1,1)`,
+		result, err := tx.ExecContext(ctx, `INSERT INTO tasks(project_id,seq,type,title,state,landing_mode,worktree_path,pane_id,pane_label,herdr_workspace_id,created_at,updated_at,agent_status,agent_status_since) VALUES(?,?,?,?,'working',?,?,?,?,?,1,1,'idle',1)`,
 			fixture.project.ID, seq, "research", fmt.Sprintf("Review %d", seq), "local",
 			filepath.Join(fixture.root, fmt.Sprintf("task-%d", seq)), "w3:p1",
 			fmt.Sprintf("posse:shop:t%d", seq), "w3")
