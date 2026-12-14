@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"net/url"
 	"path/filepath"
 	"strings"
@@ -45,8 +46,14 @@ func (db *DB) RecordHarnessEvent(ctx context.Context, source, name, kind, skill,
 				return err
 			}
 			return markInboxSeen(ctx, db, projectID.Int64, id, now)
-		case "exit", "pane_exit", "session_start":
+		case "exit", "pane_exit":
 			return db.ReleaseInbox(ctx, projectID.Int64, "")
+		case "session_start":
+			var start struct {
+				SessionID string `json:"session_id"`
+			}
+			_ = json.Unmarshal([]byte(payload), &start)
+			return db.ReleaseInbox(ctx, projectID.Int64, source+":"+start.SessionID)
 		}
 		return nil
 	}

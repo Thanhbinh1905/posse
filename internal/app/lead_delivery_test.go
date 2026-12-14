@@ -194,7 +194,7 @@ func TestLeadLaunchByKind(t *testing.T) {
 	if len(codex.Args) != 6 || !equalStrings(codex.Args[:4], []string{"--dangerously-bypass-approvals-and-sandbox", "--sandbox", "danger-full-access", "-c"}) || !strings.HasPrefix(codex.Args[4], "developer_instructions=\"# Posse Lead instructions\\n\\nYou are the Lead for Project shop.") || !strings.Contains(codex.Args[4], filepath.Join(skillRoots[0], "skills", "{name}", "SKILL.md")) || strings.Contains(codex.Args[4], "\n") || codex.Args[5] != codexOpeningPrompt || codex.TypedPrompt != "" {
 		t.Fatalf("codex launch = %#v", codex)
 	}
-	for _, rule := range []string{"posse queues each batch of Notices", noPollRule, "End your turn and let that message wake you."} {
+	for _, rule := range []string{"Posse queues each batch of Notices", noPollRule, "End your turn and let that message wake you."} {
 		if !strings.Contains(codex.Args[4], rule) {
 			t.Fatalf("codex instructions omitted %q: %s", rule, codex.Args[4])
 		}
@@ -213,17 +213,9 @@ func TestLeadLaunchByKind(t *testing.T) {
 		t.Fatal(err)
 	}
 	quoted, _ := json.Marshal(executable)
-	if !strings.Contains(string(contents), "const posse = "+string(quoted)+";") || !strings.Contains(string(contents), `["watch", "--quiet-routine", "--handoff"`) || !strings.Contains(string(contents), "content: output") || strings.Contains(string(contents), "JSON.parse(output)") || strings.Contains(string(contents), "sessionHasReceipt") || !strings.Contains(string(contents), `customType: "posse-notices"`) || !strings.Contains(string(contents), `triggerTurn: true`) || !strings.Contains(string(contents), `pi.registerCommand("lowkey"`) || !strings.Contains(string(contents), `AssistantMessageComponent.prototype.updateContent`) || !strings.Contains(string(contents), `ui?.setHiddenThinkingLabel(active ? "" : undefined)`) {
-		t.Fatalf("pi extension does not run this posse binary's watch:\n%s", contents)
-	}
-	for _, frame := range []string{"░░▒▓", "░▒▓█", "▒▓█▓", "▓█▓▒", "█▓▒░", "▓▒░░"} {
-		if !strings.Contains(string(contents), frame) {
-			t.Errorf("generated pi extension is missing Slab frame %q", frame)
-		}
-	}
-	for _, part := range []string{`const slabIntervalMs = 225;`, `placement: "aboveEditor"`, `ui.setWorkingVisible(!showSlab)`, `pi.on("agent_start"`, `pi.on("agent_settled"`, `clearInterval(animation)`} {
+	for _, part := range []string{"const posse = " + string(quoted) + ";", `["inbox", "--wait"]`, "content: output", `customType: "posse-notices"`, `triggerTurn: true`} {
 		if !strings.Contains(string(contents), part) {
-			t.Errorf("generated pi extension is missing Slab lifecycle behavior %q", part)
+			t.Fatalf("pi extension does not run this posse binary's inbox wait: missing %q\n%s", part, contents)
 		}
 	}
 	if strings.Contains(string(contents), "tui.appendPrompt") {
@@ -337,7 +329,7 @@ func TestOpenCodeLeadLaunchAndPluginConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	quoted, _ := json.Marshal(executable)
-	for _, part := range []string{"const posse = " + string(quoted), "experimental.chat.system.transform", "output.system.push(instructions)", `"watch", "--quiet-routine", "--handoff"`, "client.session.prompt(", "text: output", "event.type === \"session.idle\""} {
+	for _, part := range []string{"const posse = " + string(quoted), "experimental.chat.system.transform", "output.system.push(instructions)", `["inbox", "--wait"]`, "client.session.prompt(", "text: output", "event.type === \"session.idle\""} {
 		if !strings.Contains(string(contents), part) {
 			t.Fatalf("OpenCode plugin missing %q", part)
 		}
@@ -522,7 +514,7 @@ func TestIdentityTextLabelsSetFieldsOnly(t *testing.T) {
 
 func TestNoticeRulesForbidPollingForEveryDelivery(t *testing.T) {
 	for delivery, wake := range map[string]string{
-		config.NoticeDeliveryWatch:          "After starting the waiter, end your turn and let it wake you.",
+		config.NoticeDeliveryWatch:          "start the next `posse inbox --wait` in the background and end your turn.",
 		config.NoticeDeliveryCodexQueue:     "End your turn and let that message wake you.",
 		config.NoticeDeliveryPiExtension:    "End your turn and let that message wake you.",
 		config.NoticeDeliveryOpenCodePlugin: "End your turn and let that message wake you.",
@@ -531,16 +523,6 @@ func TestNoticeRulesForbidPollingForEveryDelivery(t *testing.T) {
 		rule := noticeRule(delivery, "claude")
 		if !strings.Contains(rule, noPollRule) || !strings.Contains(rule, wake) {
 			t.Errorf("%s Notice rule = %q", delivery, rule)
-		}
-		if delivery == config.NoticeDeliveryWatch {
-			for _, expected := range []string{"--handoff", "CLAUDE_CODE_SESSION_ID", "without model turns", "`Read` on the output file", "exact Notice IDs", "receipt is accepted", "posse watch --status --destination \"claude:$CLAUDE_CODE_SESSION_ID\"", "`inactive`", "already_active"} {
-				if !strings.Contains(rule, expected) {
-					t.Errorf("Claude Lead watch rule omitted %q: %q", expected, rule)
-				}
-			}
-			if strings.Contains(rule, "Stop hook") {
-				t.Errorf("Claude Lead watch rule still relies on a Stop hook: %q", rule)
-			}
 		}
 	}
 }

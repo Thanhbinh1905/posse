@@ -50,7 +50,6 @@ func reportingRule(lowkey bool) string {
 	return normalReportingRule
 }
 
-// noticeRule tells the Lead how its Notices arrive for the given delivery mode.
 func noticeRule(delivery, kind string) string {
 	fallback := " If Posse types `[posse] <n> items: run posse inbox`, run `posse inbox` and handle what it prints. " + noPollRule
 	switch delivery {

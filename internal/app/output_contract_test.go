@@ -182,10 +182,9 @@ func TestAdapterKeepsDashboardAndGuardedLegacyRoutes(t *testing.T) {
 	if dashboard := children["dashboard"]; dashboard == nil || !dashboard.MachineJSON || !dashboard.Hidden {
 		t.Fatalf("dashboard adapter = %#v, want hidden machine JSON endpoint", dashboard)
 	}
-	watch := children["watch"]
 	research := children["research"]
-	if watch == nil || !watch.Hidden || !watch.MachineJSON || research == nil || !research.Hidden || len(research.Subcommands) != 3 {
-		t.Fatalf("legacy adapter routes = %#v, %#v", watch, research)
+	if children["watch"] != nil || research == nil || !research.Hidden || len(research.Subcommands) != 3 {
+		t.Fatalf("legacy adapter routes = %#v, %#v", children["watch"], research)
 	}
 	for _, command := range research.Subcommands {
 		if !command.Hidden || !command.MachineJSON {
@@ -197,7 +196,7 @@ func TestAdapterKeepsDashboardAndGuardedLegacyRoutes(t *testing.T) {
 	t.Setenv("PI_CODING_AGENT", "")
 	t.Setenv("PI_SESSION_ID", "")
 	t.Setenv("OPENCODE_SESSION_ID", "")
-	for _, args := range [][]string{{"_adapter", "watch", "--handoff", "--destination", "pi:session", "--quiet-routine"}, {"_adapter", "research", "start", "--harness", "pi"}} {
+	for _, args := range [][]string{{"_adapter", "research", "start", "--harness", "pi"}} {
 		output.Reset()
 		if code := cli.Run(args); code == 0 || !strings.Contains(output.String(), "legacy_adapter_forbidden") {
 			t.Fatalf("unmarked caller used legacy adapter route %v: code=%d output=%q", args, code, output.String())

@@ -21,7 +21,7 @@ func TestLegacyWatchRejectsNonAdapterInvocations(t *testing.T) {
 		{"--json", "--handoff", "--destination", "pi:old", "--help"},
 	} {
 		code, output := runCLI(t, service, append([]string{"lookout"}, args...)...)
-		if code != 2 || !strings.Contains(output, "was removed; use posse watch") {
+		if code != 2 || !strings.Contains(output, "was removed; use posse inbox --wait") {
 			t.Fatalf("legacy User invocation %v escaped tombstone: %d %s", args, code, output)
 		}
 	}

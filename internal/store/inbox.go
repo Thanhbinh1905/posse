@@ -7,10 +7,6 @@ import (
 	"time"
 )
 
-// InboxDaemonSession is the claim session of rows the daemon claims for a
-// Codex Lead; a daemon start releases them because their wake may be lost.
-const InboxDaemonSession = "daemon"
-
 // ClaimInbox claims every unclaimed open Notice of the Project in one
 // statement, so two concurrent claimers never return the same row. A seen
 // claim is one whose output enters the Lead's conversation directly.
@@ -50,24 +46,29 @@ func (db *DB) UnclaimedInbox(ctx context.Context, projectID int64) (count, newes
 	return count, newestID, oldestAt, err
 }
 
-// ReleaseInbox returns claimed rows that no Lead turn has seen to unclaimed.
-// projectID 0 means every Project; session "" means every claim session.
-func (db *DB) ReleaseInbox(ctx context.Context, projectID int64, session string) error {
+// ReleaseInbox returns the Project's claimed rows that no Lead turn has seen
+// to unclaimed, except those of claim session keep. With keep "" it also
+// keeps Codex thread claims: `codex queue` stores the batch in the thread, so
+// a Lead that resumes the thread still reads it.
+func (db *DB) ReleaseInbox(ctx context.Context, projectID int64, keep string) error {
 	_, err := db.ExecContext(ctx, `UPDATE notices SET claimed_at=0, claim_session=''
-		WHERE acked_at IS NULL AND claimed_at>0 AND (?=0 OR project_id=?) AND (?='' OR claim_session=?)`, projectID, projectID, session, session)
+		WHERE project_id=? AND acked_at IS NULL AND claimed_at>0 AND claim_session<>?
+			AND (?<>'' OR claim_session NOT LIKE 'codex:%')`, projectID, keep, keep)
 	return err
 }
 
 // markInboxSeen applies a Lead turn_end: a claimed row is seen once a Lead
 // turn that started after its claim ends. That is this turn when the Lead was
-// idle at the claim, and otherwise any turn after the one running then.
+// idle at the claim or a turn_start was recorded after it. Hook processes can
+// record a turn's turn_end after a claim made at that turn's end, so a turn
+// that was running at the claim does not count.
 func markInboxSeen(ctx context.Context, db *DB, projectID, eventID, at int64) error {
 	_, err := db.ExecContext(ctx, `UPDATE notices SET acked_at=?
 		WHERE project_id=? AND acked_at IS NULL AND claimed_at>0 AND claimed_at<? AND (
 			COALESCE((SELECT kind FROM events e WHERE e.project_id=notices.project_id AND e.task_id IS NULL
 				AND e.kind IN ('turn_start','turn_end') AND e.received_at<=notices.claimed_at ORDER BY e.id DESC LIMIT 1), 'turn_end')='turn_end'
 			OR EXISTS (SELECT 1 FROM events e WHERE e.project_id=notices.project_id AND e.task_id IS NULL
-				AND e.kind='turn_end' AND e.received_at>notices.claimed_at AND e.id<?))`, at, projectID, at, eventID)
+				AND e.kind='turn_start' AND e.received_at>notices.claimed_at AND e.id<?))`, at, projectID, at, eventID)
 	return err
 }
 
@@ -83,8 +84,6 @@ func (db *DB) LeadIdle(ctx context.Context, projectID int64) (bool, error) {
 	return kind == "turn_end", err
 }
 
-// LeadSession returns the session id the Lead's latest hook event of source
-// carried, or "".
 func (db *DB) LeadSession(ctx context.Context, projectID int64, source string) (string, error) {
 	var session sql.NullString
 	err := db.QueryRowContext(ctx, `SELECT json_extract(data_json,'$.session_id') FROM events
@@ -96,10 +95,8 @@ func (db *DB) LeadSession(ctx context.Context, projectID int64, source string) (
 	return session.String, err
 }
 
-// SeenReportedTasks returns the Project's reported Tasks whose task_done
-// Notice a Lead turn has seen.
 func (db *DB) SeenReportedTasks(ctx context.Context, projectID int64) ([]Task, error) {
-	rows, err := db.QueryContext(ctx, `SELECT t.id, t.project_id, t.seq, t.title, t.state, t.merge_mode, t.pr_url FROM tasks t
+	rows, err := db.QueryContext(ctx, `SELECT t.id, t.project_id, t.seq, t.title, t.state, t.landing_mode, t.pr_url FROM tasks t
 		WHERE t.project_id=? AND t.state='reported' AND EXISTS (SELECT 1 FROM notices n
 			WHERE n.task_id=t.id AND n.kind='task_done' AND n.acked_at IS NOT NULL)`, projectID)
 	if err != nil {

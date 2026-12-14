@@ -71,7 +71,7 @@ func TestProjectHomeUsesCompactRowAndStateDerivedHelp(t *testing.T) {
 	if code := cli.Run([]string{"--full"}); code != 0 {
 		t.Fatalf("home failed: code=%d output=%s", code, output.String())
 	}
-	for _, expected := range []string{"project{name,mode,autonomy,lead}:", "shop,local,\"review=ask merge=ask\",working", "Run `posse show t5`", "Run `posse merge t5`", "Run `posse ack 1`"} {
+	for _, expected := range []string{"project{name,mode,autonomy,lead}:", "shop,local,\"review=ask merge=ask\",working", "Run `posse show t5`", "Run `posse merge t5`", "Run `posse inbox` to read new Notices"} {
 		if !strings.Contains(output.String(), expected) {
 			t.Errorf("home output missing %q:\n%s", expected, output.String())
 		}

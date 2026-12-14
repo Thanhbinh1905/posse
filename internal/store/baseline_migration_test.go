@@ -35,6 +35,7 @@ func prepareSupportedHomeAtVersion(t *testing.T, db *DB, version int64) {
 		`ALTER TABLE tasks DROP COLUMN queue_priority`,
 		`ALTER TABLE tasks DROP COLUMN plan_revision`,
 		`ALTER TABLE tasks DROP COLUMN workflow_run_id`,
+		`ALTER TABLE notices DROP COLUMN claim_session`,
 		`DELETE FROM goose_db_version`,
 		`DELETE FROM posse_migration_checksums`,
 		`INSERT INTO goose_db_version(version_id,is_applied) VALUES(0,1)`,

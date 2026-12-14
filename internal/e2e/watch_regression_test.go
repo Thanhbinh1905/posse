@@ -289,7 +289,6 @@ func stopLiveWatchRuntime(t *testing.T, root string) {
 	}
 }
 
-// ensureFixtureDaemon starts the daemon of the fixture home unless one runs.
 func ensureFixtureDaemon(t *testing.T, binary, dir string, env []string) {
 	t.Helper()
 	home, _, _ := strings.Cut(runPosse(t, binary, dir, env, "_home"), "\n")

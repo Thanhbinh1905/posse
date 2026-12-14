@@ -369,6 +369,9 @@ func TestPRWatchRaisesMergeReadyWhenTaskEntersMergeAfterPRIsGreen(t *testing.T) 
 	if _, err := fixture.db.ExecContext(ctx, `UPDATE tasks SET autonomy_land='auto' WHERE id=?`, fixture.task.ID); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(fixture.home, "projects", "shop", "config.toml"), []byte("[autonomy]\nmerge = \"auto\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if code, output, stderr := fixture.run("publish", "Worker completion summary"); code != 0 {
 		t.Fatalf("publish: %d %s %s", code, output, stderr)
 	}
@@ -2049,55 +2052,6 @@ func TestPRWatchReconcilesOnlyAfterConfiguredInterval(t *testing.T) {
 	observation, observationErr := fixture.db.LatestPRObservation(context.Background(), fixture.task.ID)
 	if err != nil || strings.Count(string(log), "api graphql") != 1 || observationErr != nil || decodeChecks(observation.Checks).State != "FAILURE" {
 		t.Fatalf("stale PR poll was not reconciled: log=%q observation=%#v errors=%v/%v", log, observation, err, observationErr)
-	}
-}
-
-func TestWatchPollsPRsAtConfiguredInterval(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
-	configText := "[defaults]\ndelivery = \"pr\"\nmerge_method = \"squash\"\nauto_teardown = \"never\"\npr_poll = \"20ms\"\n"
-	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte(configText), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if code, output, errOutput := fixture.run("merge", "t1"); code != 0 {
-		t.Fatalf("open PR exit=%d output=%s error=%s", code, output, errOutput)
-	}
-	if _, err := fixture.db.ClaimInbox(context.Background(), fixture.project.ID, "lead", true); err != nil {
-		t.Fatal(err)
-	}
-	fake, ok := fixture.service.Herdr.(*herdr.Fake)
-	if !ok {
-		t.Fatal("fixture does not use the isolated fake Herdr adapter")
-	}
-	fake.SnapshotValue.Panes[0].AgentStatus = "working"
-	fixture.setGraphQLState(t, "OPEN", "PENDING", "REVIEW_REQUIRED", "MERGEABLE", "", fixture.headSHA)
-	fixture.test.Chdir(fixture.repo)
-	fixture.output.Reset()
-	fixture.errOut.Reset()
-	herdrCallsBefore := fake.CallCount("session.snapshot")
-	cli := fixture.service.CLI()
-	cli.Out = &fixture.output
-	cli.ErrOut = &fixture.errOut
-	done := make(chan int, 1)
-	go func() { done <- cli.Run([]string{"watch", "--timeout", "3000"}) }()
-
-	if !waitForPRCondition(done, func() bool {
-		log, err := os.ReadFile(fixture.ghLog)
-		return err == nil && strings.Count(string(log), "api graphql") >= 1 && fake.CallCount("session.snapshot") > herdrCallsBefore
-	}) {
-		t.Fatal("watch returned before polling the watched PR")
-	}
-	if !waitForPRCondition(done, func() bool {
-		log, err := os.ReadFile(fixture.ghLog)
-		return err == nil && strings.Count(string(log), "api graphql") >= 2
-	}) {
-		t.Fatal("watch did not poll again at the configured PR interval")
-	}
-	herdrCallsAfterInitialReconcile := fake.CallCount("session.snapshot")
-	if code := <-done; code != 0 || !strings.Contains(fixture.output.String(), "timeout") {
-		t.Fatalf("watch did not finish its bounded wait: exit=%d output=%s error=%s", code, fixture.output.String(), fixture.errOut.String())
-	}
-	if got := fake.CallCount("session.snapshot"); got != herdrCallsAfterInitialReconcile || herdrCallsAfterInitialReconcile <= herdrCallsBefore {
-		t.Fatalf("short PR cadence also repeated Herdr reconciliation: snapshots=%d after initial reconcile=%d before=%d", got, herdrCallsAfterInitialReconcile, herdrCallsBefore)
 	}
 }
 

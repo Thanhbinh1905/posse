@@ -15,7 +15,7 @@ import (
 // types the fallback prompt into an idle, unfocused Lead pane.
 const inboxFallbackAfter = 30 * time.Second
 
-var inboxPollInterval = 250 * time.Millisecond
+const inboxPollInterval = 250 * time.Millisecond
 
 // inbox is `posse inbox [--wait]`: it claims every unclaimed Notice of the
 // Project and prints the batch. Without --wait the output enters the Lead's
@@ -89,7 +89,7 @@ func (s *Service) wakeLead(ctx context.Context, db *store.DB, project store.Proj
 		}
 	}
 	if session != "" {
-		notices, err := db.ClaimInbox(ctx, project.ID, store.InboxDaemonSession, false)
+		notices, err := db.ClaimInbox(ctx, project.ID, "codex:"+session, false)
 		if err != nil || len(notices) == 0 {
 			return err
 		}
@@ -98,7 +98,7 @@ func (s *Service) wakeLead(ctx context.Context, db *store.DB, project store.Proj
 			err = queueCodexPrompt(ctx, project.Root, session, "[posse] Notices:\n"+batch)
 		}
 		if err != nil {
-			return errors.Join(err, db.ReleaseInbox(ctx, project.ID, store.InboxDaemonSession))
+			return errors.Join(err, db.ReleaseInbox(ctx, project.ID, "lead"))
 		}
 		return nil
 	}

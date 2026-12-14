@@ -148,7 +148,7 @@ func TestConcurrentUpStartsAtMostOneLead(t *testing.T) {
 	if err != nil || len(skillRoots) != 1 {
 		t.Fatalf("skill snapshot roots = %q, %v", skillRoots, err)
 	}
-	wantArgs := []string{"--settings", claudeNoAttributionSettings, "--dangerously-skip-permissions", "--append-system-prompt-file", filepath.Join(home, "projects", "shop", "lead.md"), "--plugin-dir", filepath.Join(home, "projects", "shop", "lead-claude-lowkey"), "--plugin-dir", skillRoots[0], "--plugin-dir", filepath.Join(home, "projects", "shop", "claude-research"), "--profile-extra", "--model=opus", "--effort", "high"}
+	wantArgs := []string{"--settings", claudeNoAttributionSettings, "--dangerously-skip-permissions", "--append-system-prompt-file", filepath.Join(home, "projects", "shop", "lead.md"), "--plugin-dir", skillRoots[0], "--plugin-dir", filepath.Join(home, "projects", "shop", "claude-research"), "--profile-extra", "--model=opus", "--effort", "high"}
 	if service.pendingLead == nil || service.pendingLead.PaneID != "w1:p1" || !equalStrings(withoutEventArgs(service.pendingLead.Args), wantArgs) {
 		t.Fatalf("pending Lead launch = %#v, want pane w1:p1 and args %#v", service.pendingLead, wantArgs)
 	}
@@ -302,7 +302,7 @@ func TestUpSchedulesProfileLeadPromptWithoutSystemPromptWhenNoticesArePending(t 
 	if err != nil || len(skillRoots) != 1 {
 		t.Fatalf("skill snapshot roots = %q, %v", skillRoots, err)
 	}
-	if service.pendingLead == nil || !service.pendingLead.NeedsPrompt || !equalStrings(withoutEventArgs(service.pendingLead.Args), []string{"--settings", claudeNoAttributionSettings, "--dangerously-skip-permissions", "--plugin-dir", filepath.Join(home, "projects", "shop", "lead-claude-lowkey"), "--plugin-dir", skillRoots[0], "--plugin-dir", filepath.Join(home, "projects", "shop", "claude-research"), "--profile-arg", "--model", "sonnet"}) {
+	if service.pendingLead == nil || !service.pendingLead.NeedsPrompt || !equalStrings(withoutEventArgs(service.pendingLead.Args), []string{"--settings", claudeNoAttributionSettings, "--dangerously-skip-permissions", "--plugin-dir", skillRoots[0], "--plugin-dir", filepath.Join(home, "projects", "shop", "claude-research"), "--profile-arg", "--model", "sonnet"}) {
 		t.Fatalf("profile Lead startup did not preserve its arguments and prompt requirement: %#v", service.pendingLead)
 	}
 	if fake.CallCount("agent.prompt") != 0 {
@@ -686,11 +686,11 @@ func TestFinalizeLeadRenamesDetectedAgentAndDeliversFallbackInstructions(t *test
 
 func TestLeadInstructionsReportNoticesProactivelyByKind(t *testing.T) {
 	for kind, rule := range map[string]string{
-		"claude":   "Keep exactly one `posse watch --quiet-routine --handoff",
-		"codex":    "posse queues each batch of Notices into this conversation",
-		"pi":       "The Pi extension forwards raw AXI output from `posse watch` verbatim",
-		"opencode": "The OpenCode plugin forwards raw AXI output from `posse watch` verbatim",
-		"gemini":   "Notices arrive as a Posse Notice prompt only while your pane is idle and unfocused",
+		"claude":   "Keep exactly one `posse inbox --wait` running as a background command",
+		"codex":    "Posse queues each batch of Notices into this conversation",
+		"pi":       "The Pi extension forwards each batch of Notices into this conversation",
+		"opencode": "The OpenCode plugin forwards each batch of Notices into this conversation",
+		"gemini":   "Run `posse inbox` before you answer the User",
 	} {
 		t.Run(kind, func(t *testing.T) {
 			root := t.TempDir()
@@ -721,7 +721,7 @@ func TestLeadInstructionsReportNoticesProactivelyByKind(t *testing.T) {
 			if code := cli.Run([]string{"lead"}); code != 0 {
 				t.Fatalf("posse lead failed: %s", output.String())
 			}
-			for _, phrase := range []string{"When Posse delivers a Notice", "Run `posse`", "handle every Notice", "tell the User the outcome in your own words without waiting to be asked", "supervise Workers", "--name <name>", "then run `posse ack", "The optional Brief fields `ticket:` and `refs:` are available for forge issue links", "`ticket:` names the one issue a Change Task closes", "`issues: [<one issue>]` is accepted as the same ticket", "`refs:` adds non-closing references", "qualify the ticket and each reference with its member name as `member#number`", "ticket: worker#12", "posse send <task> --interrupt <message>", "delivers the redirect before queued messages", "posse interrupt <task>", "posse unsend <message-id>", "refuses once delivery is claimed or submitting"} {
+			for _, phrase := range []string{"When Posse delivers a Notice", "Run `posse`", "handle every Notice", "tell the User the outcome in your own words without waiting to be asked", "supervise Workers", "--name <name>", "nothing needs acknowledging", "The optional Brief fields `ticket:` and `refs:` are available for forge issue links", "`ticket:` names the one issue a Change Task closes", "`issues: [<one issue>]` is accepted as the same ticket", "`refs:` adds non-closing references", "qualify the ticket and each reference with its member name as `member#number`", "ticket: worker#12", "posse send <task> --interrupt <message>", "delivers the redirect before queued messages", "posse interrupt <task>", "posse unsend <message-id>", "refuses once delivery is claimed or submitting"} {
 				if !strings.Contains(output.String(), phrase) {
 					t.Fatalf("Lead instructions omitted %q: %s", phrase, output.String())
 				}
@@ -732,18 +732,8 @@ func TestLeadInstructionsReportNoticesProactivelyByKind(t *testing.T) {
 			if !strings.Contains(output.String(), rule) {
 				t.Fatalf("%s Lead instructions omitted its Notice rule %q: %s", kind, rule, output.String())
 			}
-			if kind != "claude" && !strings.Contains(output.String(), "Do not run `posse watch`") {
-				t.Fatalf("%s Lead was not told to skip `posse watch`: %s", kind, output.String())
-			}
-			if kind == "pi" || kind == "opencode" {
-				for _, phrase := range []string{"acknowledge exactly its Notice IDs with `posse ack <ids>`", "Do not inspect receipt metadata"} {
-					if !strings.Contains(output.String(), phrase) {
-						t.Fatalf("%s Lead instructions omitted %q: %s", kind, phrase, output.String())
-					}
-				}
-				if strings.Contains(output.String(), "persisted session queue") || strings.Contains(output.String(), "durable Posse receipt") {
-					t.Fatalf("%s Lead instructions still describe parsed receipt delivery: %s", kind, output.String())
-				}
+			if kind != "claude" && kind != "gemini" && !strings.Contains(output.String(), "Do not run `posse inbox --wait`") {
+				t.Fatalf("%s Lead was not told to skip `posse inbox --wait`: %s", kind, output.String())
 			}
 		})
 	}

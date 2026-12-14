@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -23,7 +24,6 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
-// modelLog records every request body a fake model server receives.
 type modelLog struct {
 	mu     sync.Mutex
 	bodies []string
@@ -45,6 +45,25 @@ func (l *modelLog) copies(marker string) int {
 		most = max(most, strings.Count(body, marker))
 	}
 	return most
+}
+
+func (l *modelLog) last() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.bodies) == 0 {
+		return ""
+	}
+	body := l.bodies[len(l.bodies)-1]
+	var request struct {
+		Messages []json.RawMessage `json:"messages"`
+		Input    []json.RawMessage `json:"input"`
+	}
+	if json.Unmarshal([]byte(body), &request) == nil {
+		if messages := append(request.Messages, request.Input...); len(messages) > 0 {
+			body = string(messages[len(messages)-1])
+		}
+	}
+	return body[max(0, len(body)-3000):]
 }
 
 func responsesModel(t *testing.T, log *modelLog) *httptest.Server {
@@ -88,7 +107,91 @@ var inboxLeadHarnesses = []inboxLeadHarness{
 		}
 		return env, "model = \"test\"\nargs = [\"--provider\", \"local\"]\n"
 	}},
+	{kind: "claude", prepare: func(t *testing.T, root string, env []string, log *modelLog) ([]string, string) {
+		var calls int
+		var mu sync.Mutex
+		read := map[string]bool{}
+		answered := 0
+		// The model acts as a Lead: on each prompt it starts a background
+		// `posse inbox --wait`, reads each output file Claude Code reports
+		// done, starts the next wait and then ends the turn.
+		model := claudeLocalModel(t, func(_ int, body string) []map[string]any {
+			log.add(body)
+			var request struct {
+				Tools    []any `json:"tools"`
+				Messages []struct {
+					Content json.RawMessage `json:"content"`
+				} `json:"messages"`
+			}
+			if json.Unmarshal([]byte(body), &request) != nil || len(request.Tools) == 0 || len(request.Messages) == 0 {
+				return []map[string]any{{"type": "text", "text": "Noted."}}
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			calls++
+			id := fmt.Sprint(calls)
+			for _, match := range outputFile.FindAllStringSubmatch(body, -1) {
+				if !read[match[1]] {
+					read[match[1]] = true
+					return []map[string]any{{"type": "tool_use", "id": "read_" + id, "name": "Read", "input": map[string]string{"file_path": match[1]}}}
+				}
+			}
+			previous := ""
+			if len(request.Messages) > 1 {
+				previous = string(request.Messages[len(request.Messages)-2].Content)
+			}
+			if prompts := strings.Count(body, `"Hello"`); prompts > answered {
+				answered = prompts
+			} else if strings.LastIndex(previous, `"id":"inbox_`) > strings.LastIndex(previous, `"id":"read_`) {
+				return []map[string]any{{"type": "text", "text": "Waiting for Notices."}}
+			}
+			return []map[string]any{{"type": "tool_use", "id": "inbox_" + id, "name": "Bash", "input": map[string]any{"command": "posse inbox --wait", "run_in_background": true, "description": "Wait for Posse Notices"}}}
+		})
+		state, _ := json.Marshal(map[string]any{"hasCompletedOnboarding": true, "bypassPermissionsModeAccepted": true, "theme": "dark", "customApiKeyResponses": map[string]any{"approved": []string{"local-test-only"}}, "projects": map[string]any{filepath.Join(root, "repo"): map[string]any{"hasTrustDialogAccepted": true, "hasCompletedProjectOnboarding": true}}})
+		if err := os.WriteFile(filepath.Join(root, "claude", ".claude.json"), state, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "claude", "settings.json"), []byte(`{"skipDangerousModePermissionPrompt":true}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for key, value := range map[string]string{"ANTHROPIC_BASE_URL": model.URL, "ANTHROPIC_API_KEY": "local-test-only", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"} {
+			env = setEnv(env, key, value)
+		}
+		return env, "model = \"claude-sonnet-4-6\"\n"
+	}},
+	{kind: "codex", prepare: func(t *testing.T, root string, env []string, log *modelLog) ([]string, string) {
+		model := responsesModel(t, log)
+		config := fmt.Sprintf("model_provider=\"local\"\n[model_providers.local]\nname=\"local\"\nbase_url=%q\nwire_api=\"responses\"\nrequires_openai_auth=false\n[projects.%q]\ntrust_level=\"trusted\"\n", model.URL+"/v1", filepath.Join(root, "repo"))
+		if err := os.WriteFile(filepath.Join(root, "codex", "config.toml"), []byte(config), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return env, "model = \"gpt-test\"\n"
+	}},
+	{kind: "opencode", prepare: func(t *testing.T, root string, env []string, log *modelLog) ([]string, string) {
+		model := claudeLocalModel(t, func(_ int, body string) []map[string]any {
+			log.add(body)
+			return []map[string]any{{"type": "text", "text": "Noted."}}
+		})
+		config, _ := json.Marshal(map[string]any{"model": "local/test", "small_model": "local/test", "provider": map[string]any{"local": map[string]any{"npm": "@ai-sdk/anthropic", "options": map[string]string{"baseURL": model.URL + "/v1", "apiKey": "local-only"}, "models": map[string]any{"test": map[string]any{"name": "test", "limit": map[string]int{"context": 100000, "output": 1024}}}}}})
+		for _, key := range []string{"XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"} {
+			env = setEnv(env, key, filepath.Join(root, key))
+		}
+		configDir := filepath.Join(root, "xdg", "opencode")
+		for _, directory := range []string{configDir, filepath.Join(root, "home", ".config", "opencode")} {
+			if err := os.MkdirAll(directory, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		install := exec.Command("npm", "install", "--prefix", configDir, "--ignore-scripts", "--no-audit", "--no-fund", "@opencode-ai/plugin@1.18.35")
+		install.Env = setEnv(env, "npm_config_cache", filepath.Join(root, "npm-cache"))
+		if output, err := install.CombinedOutput(); err != nil {
+			t.Fatalf("OpenCode dependencies: %s: %v", output, err)
+		}
+		return setEnv(env, "OPENCODE_CONFIG_CONTENT", string(config)), "model = \"local/test\"\n"
+	}},
 }
+
+var outputFile = regexp.MustCompile(`<output-file>([^<]+)</output-file>`)
 
 func TestLeadInboxDeliversEachNoticeOnce(t *testing.T) {
 	for _, harness := range inboxLeadHarnesses {
@@ -153,20 +256,27 @@ func testLeadInbox(t *testing.T, harness inboxLeadHarness) {
 			t.Fatal(err)
 		}
 		previous := project.LeadPaneID
-		// `posse up` execs the Lead in the pane that runs it, as for the User.
 		if _, err := client.Run(context.Background(), "pane", "run", workspace.RootPane.PaneID, "posse up --name shop --yes"); err != nil {
 			t.Fatal(err)
 		}
 		if !waitForCondition(90*time.Second, func() bool {
-			if project, err = db.ProjectByName(context.Background(), "shop"); err != nil || project.LeadPaneID == "" || project.LeadPaneID == previous {
-				return false
-			}
+			project, err = db.ProjectByName(context.Background(), "shop")
+			return err == nil && project.LeadPaneID != "" && project.LeadPaneID != previous
+		}) {
+			screen, _ := client.Run(context.Background(), "pane", "read", workspace.RootPane.PaneID)
+			t.Fatalf("posse up did not start the %s Lead:\n%s", harness.kind, screen)
+		}
+		time.Sleep(8 * time.Second)
+		if _, err := client.Run(context.Background(), "pane", "run", project.LeadPaneID, "Hello"); err != nil {
+			t.Fatal(err)
+		}
+		if !waitForCondition(60*time.Second, func() bool {
 			var events int
 			_ = db.QueryRow(`SELECT count(*) FROM events WHERE pane_id=? AND kind='turn_end'`, project.LeadPaneID).Scan(&events)
 			return events > 0
 		}) {
-			screen, _ := client.Run(context.Background(), "pane", "read", workspace.RootPane.PaneID)
-			t.Fatalf("posse up did not start an idle %s Lead:\n%s", harness.kind, screen)
+			screen, _ := client.Run(context.Background(), "pane", "read", project.LeadPaneID)
+			t.Fatalf("the %s Lead did not finish its first turn:\n%s", harness.kind, screen)
 		}
 	}
 	deliver := func(marker string) {
@@ -177,7 +287,7 @@ func testLeadInbox(t *testing.T, harness inboxLeadHarness) {
 		}) {
 			screen, _ := client.Run(context.Background(), "pane", "read", project.LeadPaneID)
 			notices, _ := db.Notices(context.Background(), project.ID, false)
-			t.Fatalf("the %s Lead did not receive and finish %s: copies=%d notices=%+v\n%s", harness.kind, marker, log.copies(marker), notices, screen)
+			t.Fatalf("the %s Lead did not receive and finish %s: copies=%d notices=%+v\n%s\nlast model request: %s", harness.kind, marker, log.copies(marker), notices, screen, log.last())
 		}
 		ends := turnEnds()
 		time.Sleep(6 * time.Second)

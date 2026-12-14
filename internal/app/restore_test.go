@@ -130,9 +130,6 @@ func TestHerdrRestartDoesNotRelaunchLead(t *testing.T) {
 			t.Fatalf("restore_needed Notice does not describe the restart: %+v", notice)
 		}
 	}
-	if fake.CallCount("notification.show") != 1 {
-		t.Fatalf("the User was not notified once through Herdr: %#v", fake.Calls)
-	}
 	if generation, err := db.ProjectServerStartedAt(ctx, project.ID); err != nil || generation != "old-generation" {
 		t.Fatalf("held restart consumed the generation: %q, %v", generation, err)
 	}
@@ -218,7 +215,7 @@ func TestUpAllRestoresRecordedClaudeLeadOverLeadKind(t *testing.T) {
 	if code := cli.Run([]string{"up", "--all"}); code != 0 || !strings.Contains(output.String(), "state: restored") {
 		t.Fatalf("up --all = %d: %s", code, output)
 	}
-	if pending, err := db.Notices(ctx, project.ID, true); err != nil || len(pending) != 0 {
+	if pending, err := db.Notices(ctx, project.ID, true); err != nil || countNoticeKind(pending, "restore_needed") != 0 {
 		t.Fatalf("restore left its restore_needed Notice for the restored Lead: %#v, %v", pending, err)
 	}
 	var starts []herdr.CallRecord

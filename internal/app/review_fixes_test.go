@@ -134,7 +134,7 @@ func TestReviewCrossRepoPRsWedgeReconcile(t *testing.T) {
 		t.Fatalf("signal was blocked by another Task's PR watch failure: exit=%d output=%s error=%s", code, fixture.output.String(), fixture.errOut.String())
 	}
 	fixture.test.Chdir(fixture.repo)
-	if code, output, errOutput := fixture.run("watch", "--timeout", "1"); code != 0 {
+	if code, output, errOutput := fixture.watchPass(); code != 0 {
 		t.Fatalf("watch was blocked by another Task's PR watch failure: exit=%d output=%s error=%s", code, output, errOutput)
 	}
 }
@@ -204,7 +204,7 @@ func TestReviewAutoTeardownFailureWedgesReconcile(t *testing.T) {
 	}
 	for _, notice := range notices {
 		if notice.TaskID == fixture.task.ID && notice.Kind == "teardown_incomplete" {
-			if code, output, errOutput := fixture.run("ack", fmt.Sprint(notice.ID)); code != 0 {
+			if code, output, errOutput := fixture.run("inbox"); code != 0 {
 				t.Fatalf("acknowledge teardown Notice: %d %s %s", code, output, errOutput)
 			}
 		}
@@ -234,7 +234,7 @@ func TestReviewAutoTeardownFailureWedgesReconcile(t *testing.T) {
 		t.Fatalf("signal was blocked by another Task's teardown failure: exit=%d output=%s error=%s", code, fixture.output.String(), fixture.errOut.String())
 	}
 	fixture.test.Chdir(fixture.repo)
-	if code, output, errOutput := fixture.run("watch", "--timeout", "1"); code != 0 {
+	if code, output, errOutput := fixture.watchPass(); code != 0 {
 		t.Fatalf("watch was blocked by another Task's teardown failure: exit=%d output=%s error=%s", code, output, errOutput)
 	}
 	if got := snapshotCalls(); got < 4 {
@@ -245,7 +245,7 @@ func TestReviewAutoTeardownFailureWedgesReconcile(t *testing.T) {
 	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE project_watch_state SET pr_polled_at=0`); err != nil {
 		t.Fatal(err)
 	}
-	if code, output, errOutput := fixture.run("watch", "--timeout", "1"); code != 0 {
+	if code, output, errOutput := fixture.watchPass(); code != 0 {
 		t.Fatalf("Watch did not retry Teardown after the pane disappeared: %d %s %s", code, output, errOutput)
 	}
 	completed, err := fixture.db.TaskByID(context.Background(), fixture.project.ID, fixture.task.ID)
@@ -516,7 +516,7 @@ func assertReviewCommandSurface(t *testing.T, fixture *prMergeFixture, workerRoo
 			t.Fatal(err)
 		}
 	}
-	if code, output, errOutput := fixture.run("watch", "--timeout", "1"); code != 0 {
+	if code, output, errOutput := fixture.watchPass(); code != 0 {
 		t.Fatalf("watch failed during reconciliation: exit=%d output=%s error=%s", code, output, errOutput)
 	}
 }

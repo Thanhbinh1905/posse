@@ -52,9 +52,6 @@ func (s *Service) runDaemon(ctx *axi.Context, args []string) error {
 	logf := func(format string, values ...any) {
 		fmt.Fprintf(ctx.ErrOut, time.Now().Format(time.RFC3339)+" "+format+"\n", values...)
 	}
-	if err := db.ReleaseInbox(runCtx, 0, store.InboxDaemonSession); err != nil {
-		return err
-	}
 	states := map[int64]*watchPassState{}
 	err = daemon.Run(runCtx, home, func(passContext context.Context, requested bool) (bool, error) {
 		projects, err := db.Projects(passContext)

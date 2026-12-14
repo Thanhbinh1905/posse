@@ -17,7 +17,7 @@ func TestFunctionalVocabularyHelp(t *testing.T) {
 		t.Fatal(output.String())
 	}
 	help := output.String()
-	for _, name := range []string{"start", "signal", "teardown", "watch", "pool", "list", "merge"} {
+	for _, name := range []string{"start", "signal", "teardown", "inbox", "pool", "list", "merge"} {
 		output.Reset()
 		if code := cli.Run([]string{name, "--help"}); code != 0 {
 			t.Errorf("%s help: %d %s", name, code, output.String())
@@ -36,7 +36,7 @@ func TestFunctionalVocabularyHelp(t *testing.T) {
 
 func TestRemovedVocabularyCommandsFailWithReplacement(t *testing.T) {
 	service := testService(t.TempDir(), herdr.NewFake())
-	for _, pair := range [][2]string{{"ride", "start"}, {"holler", "signal"}, {"unsaddle", "teardown"}, {"lookout", "watch"}, {"remuda", "pool"}, {"roster", "list"}, {"land", "merge"}, {"sweep", "pool prune"}, {"playbook", "preferences"}} {
+	for _, pair := range [][2]string{{"ride", "start"}, {"holler", "signal"}, {"unsaddle", "teardown"}, {"lookout", "inbox --wait"}, {"remuda", "pool"}, {"roster", "list"}, {"land", "merge"}, {"sweep", "pool prune"}, {"playbook", "preferences"}} {
 		t.Run(pair[0], func(t *testing.T) {
 			for _, suffix := range []string{"ignored", "--help"} {
 				code, output := runCLI(t, service, pair[0], suffix)
@@ -49,7 +49,7 @@ func TestRemovedVocabularyCommandsFailWithReplacement(t *testing.T) {
 }
 
 func TestRemovedVocabularyFlagsFailBeforeEffects(t *testing.T) {
-	for _, item := range []struct{ command, old, replacement string }{{"merge", "merge", "execute"}, {"start", "from-leftover", "from-orphan"}, {"update", "stop-lookouts", "stop-watches"}} {
+	for _, item := range []struct{ command, old, replacement string }{{"merge", "merge", "execute"}, {"start", "from-leftover", "from-orphan"}} {
 		_, err := parseArgs(item.command, []string{"--" + item.old}, nil)
 		if err == nil || !strings.Contains(err.Error(), "use --"+item.replacement) {
 			t.Fatalf("%s --%s: %v", item.command, item.old, err)

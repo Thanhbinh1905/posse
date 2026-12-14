@@ -12,7 +12,7 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
-func TestAckReportedReviewPreservesSandboxAttachments(t *testing.T) {
+func TestSeenReportedReviewTeardownPreservesSandboxAttachments(t *testing.T) {
 	f := newPRMergeFixture(t, "local", store.StateDone)
 	defer f.db.Close()
 	ctx := context.Background()
@@ -60,14 +60,17 @@ func TestAckReportedReviewPreservesSandboxAttachments(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(f.home, "projects", "shop", "tasks", "t1", "report.md"), []byte("See reports/t1-probes/probe.txt"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	id, err := f.db.CreateNotice(ctx, store.Notice{ProjectID: f.project.ID, TaskID: f.task.ID, Kind: "task_done", Summary: "Review finished"})
-	if err != nil {
+	if _, err := f.db.CreateNotice(ctx, store.Notice{ProjectID: f.project.ID, TaskID: f.task.ID, Kind: "task_done", Summary: "Review finished"}); err != nil {
 		t.Fatal(err)
 	}
-	code, out, stderr := f.run("ack", fmt.Sprint(id))
-	if code != 0 {
-		if !strings.Contains(out, "herdr_conditional_close_unavailable") {
-			t.Fatalf("ack failed for an unexpected reason: %s %s", out, stderr)
+	if code, out, stderr := f.run("inbox"); code != 0 {
+		t.Fatalf("inbox: %s %s", out, stderr)
+	}
+	code, out, stderr := f.watchPass()
+	if current, err := f.db.TaskByID(ctx, f.project.ID, f.task.ID); err != nil || current.State != store.StateTornDown {
+		notices, _ := f.db.Notices(ctx, f.project.ID, true)
+		if !strings.Contains(fmt.Sprint(notices), "herdr_conditional_close_unavailable") {
+			t.Fatalf("Teardown of the seen report failed for an unexpected reason: %d %s %s %#v", code, out, stderr, notices)
 		}
 		if content, err := os.ReadFile(filepath.Join(f.worktree, "change.txt")); err != nil || string(content) != "uncommitted edit" {
 			t.Fatalf("failed teardown did not preserve Sandbox edit: %q %v", content, err)
@@ -77,7 +80,7 @@ func TestAckReportedReviewPreservesSandboxAttachments(t *testing.T) {
 	path := filepath.Join(f.home, "projects", "shop", "tasks", "t1", "reports", "t1-probes", "probe.txt")
 	content, err := os.ReadFile(path)
 	if err != nil || string(content) != "repro evidence" {
-		t.Fatalf("attachment lost: %q %v; ack=%s", content, err, out)
+		t.Fatalf("attachment lost: %q %v; pass=%s", content, err, out)
 	}
 	for _, check := range []struct{ path, want string }{{"change.txt", "uncommitted edit"}, {"ignored-evidence/trace.txt", "ignored trace"}} {
 		got, err := os.ReadFile(filepath.Join(f.home, "projects", "shop", "tasks", "t1", check.path))
