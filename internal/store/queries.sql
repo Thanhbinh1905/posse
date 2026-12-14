@@ -447,8 +447,3 @@ WHERE id = ? AND state = 'working';
 INSERT INTO notices(project_id, task_id, kind, summary, data_json, created_at, delivered_at, acked_at)
 VALUES (?, ?, ?, ?, ?, ?, NULL, NULL);
 
--- name: InsertEvent :exec
-INSERT INTO events(received_at, kind, pane_id, data_json) VALUES (?, ?, ?, ?);
-
--- name: PruneEvents :exec
-DELETE FROM events WHERE received_at < ?;

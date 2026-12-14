@@ -3861,19 +3861,6 @@ func (db *DB) CreateWorkerExitedNotice(ctx context.Context, task Task, now time.
 	return db.PersistProject(ctx, task.ProjectID)
 }
 
-func (db *DB) AddEvent(ctx context.Context, kind, paneID, dataJSON string, at int64) error {
-	if at == 0 {
-		at = time.Now().UnixMilli()
-	}
-	if dataJSON == "" {
-		dataJSON = "{}"
-	}
-	if err := db.queries.InsertEvent(ctx, dbgen.InsertEventParams{ReceivedAt: at, Kind: kind, PaneID: paneID, DataJson: dataJSON}); err != nil {
-		return err
-	}
-	return db.queries.PruneEvents(ctx, time.Now().Add(-7*24*time.Hour).UnixMilli())
-}
-
 func IsNotFound(err error) bool { return errors.Is(err, sql.ErrNoRows) }
 
 // ErrProjectNotEmpty reports a Project that still has Tasks or Sandboxes.

@@ -465,27 +465,6 @@ func (q *Queries) InsertApproval(ctx context.Context, arg InsertApprovalParams) 
 	return err
 }
 
-const insertEvent = `-- name: InsertEvent :exec
-INSERT INTO events(received_at, kind, pane_id, data_json) VALUES (?, ?, ?, ?)
-`
-
-type InsertEventParams struct {
-	ReceivedAt int64
-	Kind       string
-	PaneID     string
-	DataJson   string
-}
-
-func (q *Queries) InsertEvent(ctx context.Context, arg InsertEventParams) error {
-	_, err := q.db.ExecContext(ctx, insertEvent,
-		arg.ReceivedAt,
-		arg.Kind,
-		arg.PaneID,
-		arg.DataJson,
-	)
-	return err
-}
-
 const insertLeadStartClaim = `-- name: InsertLeadStartClaim :execresult
 INSERT INTO lead_start_claims(project_id, claimed_at, holder, pid) VALUES (?, ?, ?, ?)
 ON CONFLICT(project_id) DO NOTHING
@@ -1542,15 +1521,6 @@ func (q *Queries) Projects(ctx context.Context) ([]Project, error) {
 		return nil, err
 	}
 	return items, nil
-}
-
-const pruneEvents = `-- name: PruneEvents :exec
-DELETE FROM events WHERE received_at < ?
-`
-
-func (q *Queries) PruneEvents(ctx context.Context, receivedAt int64) error {
-	_, err := q.db.ExecContext(ctx, pruneEvents, receivedAt)
-	return err
 }
 
 const queueMessage = `-- name: QueueMessage :execresult
