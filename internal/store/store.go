@@ -3416,12 +3416,13 @@ func (db *DB) PendingGroupRecoveryTaskIDs(ctx context.Context, projectID int64, 
 	return db.queries.PendingGroupRecoveryTaskIDs(ctx, dbgen.PendingGroupRecoveryTaskIDsParams{ProjectID: projectID, NextAttemptAt: now})
 }
 
-// ProjectNeedsPass reports whether a Project has a Task the Watch pass still
-// acts on: any Task not torn down, except a failed or lost one without a PR.
+// ProjectNeedsPass reports whether a Project has undelivered Notices or a Task
+// the Watch still acts on: not torn down, except failed or lost without a PR.
 func (db *DB) ProjectNeedsPass(ctx context.Context, projectID int64) (bool, error) {
 	var needed bool
 	err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks INDEXED BY tasks_project_state_idx
-		WHERE project_id = ? AND state <> 'torn-down' AND (state NOT IN ('failed', 'lost') OR pr_url <> ''))`, projectID).Scan(&needed)
+		WHERE project_id = ? AND state <> 'torn-down' AND (state NOT IN ('failed', 'lost') OR pr_url <> ''))
+		OR EXISTS(SELECT 1 FROM notices WHERE project_id = ? AND delivered_at IS NULL AND acked_at IS NULL)`, projectID, projectID).Scan(&needed)
 	return needed, err
 }
 

@@ -265,14 +265,7 @@ func refuseForeignLeadForProject(snapshot herdr.Snapshot, project store.Project,
 	return refuseForeignLeadWorkspace(snapshot, project, callerPaneID, workspaceID)
 }
 
-func (s *Service) upCore(ctx *axi.Context, args []string) (returnErr error) {
-	parsed, err := parseUpArgs(args)
-	if err != nil {
-		return err
-	}
-	if len(parsed.Positionals) != 0 {
-		return axi.Usage("up does not take positional arguments")
-	}
+func (s *Service) upCore(ctx *axi.Context, parsed upArgs) (returnErr error) {
 	if parsed.All {
 		if parsed.Kind != "" || parsed.Name != "" || parsed.Replace || parsed.Yes {
 			return axi.Usage("up --all takes no other flags; each Lead restores with its recorded agent kind")
