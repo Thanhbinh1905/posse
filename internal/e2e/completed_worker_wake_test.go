@@ -17,6 +17,7 @@ import (
 // instruction to signal again. The changed turn commits after its working
 // event and ends at once, so no watch pass needs to observe it working (#509).
 func TestDoneWorkerWakeTurnReopensOnlyWhenRepositoryChanges(t *testing.T) {
+	t.Parallel()
 	fixture := newPRLifecycleFixture(t)
 	defer fixture.db.Close()
 

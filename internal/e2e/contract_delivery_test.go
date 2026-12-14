@@ -9,6 +9,7 @@ import (
 )
 
 func TestContractCoreLoopLocal(t *testing.T) {
+	t.Parallel()
 	f := newContractFixture(t, "local")
 	task := f.start(t, "t1", "change", "")
 	head := f.commit(t, task, "local.txt")
@@ -27,6 +28,7 @@ func TestContractCoreLoopLocal(t *testing.T) {
 }
 
 func TestContractI1RejectMovedPRHead(t *testing.T) {
+	t.Parallel()
 	f := newContractFixture(t, "pr")
 	task := f.start(t, "t1", "change", "")
 	base := f.head(t, f.remote, "main")
@@ -50,6 +52,7 @@ func TestContractI1RejectMovedPRHead(t *testing.T) {
 }
 
 func TestContractCoreLoopPR(t *testing.T) {
+	t.Parallel()
 	f := newContractFixture(t, "pr")
 	task := f.start(t, "t1", "change", "")
 	head := f.commit(t, task, "pr.txt")

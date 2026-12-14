@@ -22,6 +22,7 @@ import (
 )
 
 func TestTeardownStopsTaskProcessesAndKeepsHeldSandbox(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"scratch-child", "local-ordering", "local-held", "failed-discard-ordering"} {
 		t.Run(mode, func(t *testing.T) { runTeardownOwnershipLifecycle(t, mode) })
 	}

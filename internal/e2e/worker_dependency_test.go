@@ -12,6 +12,7 @@ import (
 )
 
 func TestWorkerParksUntilDependencyLands(t *testing.T) {
+	t.Parallel()
 	f := newWorkerTabsFixtureWithManualWatchOwner(t)
 	if err := os.WriteFile(filepath.Join(f.root, "quiet-agent"), nil, 0o600); err != nil {
 		t.Fatal(err)
@@ -74,6 +75,7 @@ func TestWorkerParksUntilDependencyLands(t *testing.T) {
 }
 
 func TestWorkerDependencyRejectsInvalidTargetsAndCycles(t *testing.T) {
+	t.Parallel()
 	f := newWorkerTabsFixtureWithManualWatchOwner(t)
 	if err := os.WriteFile(filepath.Join(f.root, "quiet-agent"), nil, 0o600); err != nil {
 		t.Fatal(err)

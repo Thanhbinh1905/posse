@@ -84,6 +84,7 @@ func (f queuedAdmissionFixture) heldSandboxes(t *testing.T, taskID int64) int {
 // TestQueuedTaskAdmittedAtFreedSlotStarts queues a Task at capacity, frees the
 // slot by Teardown and expects the next command to admit and start it.
 func TestQueuedTaskAdmittedAtFreedSlotStarts(t *testing.T) {
+	t.Parallel()
 	f := newQueuedAdmissionFixture(t)
 	f.freeSlot(t)
 	runPosse(t, f.binary, f.repo, f.leadEnv, "list")
@@ -94,6 +95,7 @@ func TestQueuedTaskAdmittedAtFreedSlotStarts(t *testing.T) {
 }
 
 func TestQueuedTaskCanReviseProfileBeforeAdmission(t *testing.T) {
+	t.Parallel()
 	f := newQueuedAdmissionFixture(t)
 	config := "[lead]\nkind = \"claude\"\n\n[defaults]\ndelivery = \"local\"\nauto_teardown = \"never\"\nmax_workers = 1\n\n[profiles.deep]\nkind = \"claude\"\n\n[profiles.fast]\nkind = \"claude\"\nmodel = \"fast-model\"\n\n[dispatch.default]\nuse = \"deep\"\n"
 	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte(config), 0o600); err != nil {
@@ -149,6 +151,7 @@ func TestQueuedTaskCanReviseProfileBeforeAdmission(t *testing.T) {
 }
 
 func TestMovedQueuedTaskIsAdmittedFirst(t *testing.T) {
+	t.Parallel()
 	f := newQueuedAdmissionFixture(t)
 	brief := filepath.Join(f.root, "later.md")
 	if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: Later worker\ndone_when: the test tears it down\n---\nWait.\n"), 0o600); err != nil {
@@ -194,6 +197,7 @@ func TestMovedQueuedTaskIsAdmittedFirst(t *testing.T) {
 // TestQueuedTaskAdmittedByOneWatchPoll frees the slot and runs no reconciling
 // command; a single Project watch poll must admit and start the queued Task.
 func TestQueuedTaskAdmittedByOneWatchPoll(t *testing.T) {
+	t.Parallel()
 	f := newQueuedAdmissionFixture(t)
 	f.freeSlot(t)
 	runPosse(t, f.binary, f.repo, setEnv(f.leadEnv, "POSSE_WATCH_TOKEN", ""), "watch", "--poll-only", "--timeout", "1")
@@ -204,6 +208,7 @@ func TestQueuedTaskAdmittedByOneWatchPoll(t *testing.T) {
 }
 
 func TestWatchAdmitsQueuedTaskAfterDoneWorkerReleasesSlot(t *testing.T) {
+	t.Parallel()
 	f := newPRLifecycleFixtureWithManualWatchOwner(t)
 	t.Cleanup(func() { _ = f.db.Close() })
 	runPosse(t, f.binary, f.repo, f.leadEnv, "config", "set", "defaults.max_workers", "1")
@@ -245,6 +250,7 @@ func TestWatchAdmitsQueuedTaskAfterDoneWorkerReleasesSlot(t *testing.T) {
 // ADR 0035, but one watch poll raises one Notice naming the cause, and the
 // queued Task's wait_reason shows it.
 func TestHeldProjectWatchPollNamesTheGenerationBlocker(t *testing.T) {
+	t.Parallel()
 	f := newQueuedAdmissionFixture(t)
 	f.freeSlot(t)
 	// A Herdr restart stops the Lead, so the Project stays held rather than
@@ -293,6 +299,7 @@ func TestHeldProjectWatchPollNamesTheGenerationBlocker(t *testing.T) {
 // admitted t2 while the start is under way. The start runs detached, so t2
 // still reaches working.
 func TestQueuedTaskStartSurvivesKilledCaller(t *testing.T) {
+	t.Parallel()
 	f := newQueuedAdmissionFixture(t)
 	f.freeSlot(t)
 	marker := filepath.Join(f.root, "queued-start-paused")
@@ -329,6 +336,7 @@ func TestQueuedTaskStartSurvivesKilledCaller(t *testing.T) {
 // opened t2's pane, which then holds only its own shell. Recovery fails t2 with
 // a visible reason, closes that pane and releases the Sandbox.
 func TestInterruptedQueuedStartIsCleanedUp(t *testing.T) {
+	t.Parallel()
 	f := newQueuedAdmissionFixture(t)
 	f.freeSlot(t)
 	crash := exec.Command(f.binary, "list")
@@ -362,6 +370,7 @@ func TestInterruptedQueuedStartIsCleanedUp(t *testing.T) {
 // TestShowFullRendersBriefInputsAsText expects frozen Brief inputs as readable
 // text, not as a decimal byte array.
 func TestShowFullRendersBriefInputsAsText(t *testing.T) {
+	t.Parallel()
 	f := newQueuedAdmissionFixture(t)
 	show := runPosse(t, f.binary, f.repo, f.leadEnv, "show", "t2", "--full")
 	if !strings.Contains(show, "title: Queued worker") || strings.Contains(show, "bytes[") {

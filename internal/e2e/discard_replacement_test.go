@@ -11,6 +11,7 @@ import (
 )
 
 func TestApprovedWorkingDiscardResumesAfterCrash(t *testing.T) {
+	t.Parallel()
 	for _, step := range []string{"worker.stop", "panes.close"} {
 		for _, phase := range []string{"before", "after"} {
 			t.Run(step+"/"+phase, func(t *testing.T) {

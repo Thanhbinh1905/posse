@@ -15,6 +15,7 @@ import (
 )
 
 func TestCodexSteerFailureAppearsInIdleNotice(t *testing.T) {
+	t.Parallel()
 	t.Run("rollout present", func(t *testing.T) { testCodexSteerFailureNotice(t, false) })
 	t.Run("rollout arrives late", func(t *testing.T) { testCodexSteerFailureNotice(t, true) })
 }

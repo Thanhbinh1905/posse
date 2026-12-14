@@ -15,6 +15,7 @@ import (
 )
 
 func TestSignalFilesAcceptOwnTaskScratchAndRejectOtherRoots(t *testing.T) {
+	t.Parallel()
 	fixture := newWorkerTabsFixture(t)
 	change := fixture.start(t, "t1", "Signal Findings", "signal-findings")
 	changeScratch := filepath.Join(fixture.home, "scratch", "shop", "t1")

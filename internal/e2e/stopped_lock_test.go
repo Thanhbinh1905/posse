@@ -17,6 +17,7 @@ import (
 )
 
 func TestProjectCommandDoesNotWaitForeverForStoppedLockOwner(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"sandbox", "fetch"} {
 		t.Run(kind, func(t *testing.T) {
 			f := newPRLifecycleFixtureWithLead(t, true)

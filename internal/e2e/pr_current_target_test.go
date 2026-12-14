@@ -32,6 +32,7 @@ func writePRLifecycleProjectConfig(t *testing.T, fixture *prLifecycleFixture, co
 // PR behind its target merges without a Worker update, and only a conflicting
 // PR is asked to merge the target, outside the merge queue.
 func TestPRMergeWithoutCurrentTargetRuleMergesBehindPR(t *testing.T) {
+	t.Parallel()
 	fixture := newPRLifecycleFixture(t)
 	defer fixture.db.Close()
 	writePRLifecycleProjectConfig(t, fixture, "[autonomy]\nland = \"auto\"\n")

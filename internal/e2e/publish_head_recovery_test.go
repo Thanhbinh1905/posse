@@ -119,6 +119,7 @@ func t228WorkspacePublishArgs(summary string) []string {
 }
 
 func TestPublishRemembersUnverifiedPrePushHeadAcrossRestart(t *testing.T) {
+	t.Parallel()
 	f := t205NewPRFixture(t, "github")
 	defer f.db.Close()
 	t228InstallForgeLag(t, f)
@@ -136,6 +137,7 @@ func TestPublishRemembersUnverifiedPrePushHeadAcrossRestart(t *testing.T) {
 }
 
 func TestPublishRetriesAfterTimeoutForUnverifiedPrePushHead(t *testing.T) {
+	t.Parallel()
 	f := t205NewPRFixture(t, "github")
 	defer f.db.Close()
 	t228InstallForgeLag(t, f)
@@ -159,6 +161,7 @@ func TestPublishRetriesAfterTimeoutForUnverifiedPrePushHead(t *testing.T) {
 }
 
 func TestWorkspacePublishRemembersUnverifiedPrePushHeadAcrossRestart(t *testing.T) {
+	t.Parallel()
 	f := t228WorkspaceFixture(t)
 	defer f.db.Close()
 	f.publishOK(t, t228WorkspacePublishArgs("first")...)
@@ -179,6 +182,7 @@ func TestWorkspacePublishRemembersUnverifiedPrePushHeadAcrossRestart(t *testing.
 }
 
 func TestWorkspacePublishRetriesAfterTimeoutForUnverifiedPrePushHead(t *testing.T) {
+	t.Parallel()
 	f := t228WorkspaceFixture(t)
 	defer f.db.Close()
 	f.publishOK(t, t228WorkspacePublishArgs("first")...)
@@ -205,6 +209,7 @@ func TestWorkspacePublishRetriesAfterTimeoutForUnverifiedPrePushHead(t *testing.
 }
 
 func TestPublishRejectsUnexpectedHeadDespitePersistedPrePushEvidence(t *testing.T) {
+	t.Parallel()
 	f := t205NewPRFixture(t, "github")
 	defer f.db.Close()
 	t228InstallForgeLag(t, f)

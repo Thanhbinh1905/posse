@@ -16,6 +16,7 @@ import (
 )
 
 func TestFailedGroupAttemptRetriesAfterLeadStarts(t *testing.T) {
+	t.Parallel()
 	f := newWorkerTabsFixture(t)
 	t.Cleanup(func() { stopIsolatedFinalizers(t, f.root) })
 	startsLog := filepath.Join(f.root, "failed-group-starts.log")

@@ -18,6 +18,7 @@ import (
 // Reproduce #255: t2 has already signalled done, but the User gives its
 // Worker more work directly, bypassing posse send and all Worker Signals.
 func TestT283DirectPaneWorkReopensCompletedChange(t *testing.T) {
+	t.Parallel()
 	for _, state := range []store.State{store.StateDone, store.StateMerging} {
 		t.Run(string(state), func(t *testing.T) {
 			fixture := newPRLifecycleFixture(t)

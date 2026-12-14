@@ -17,6 +17,7 @@ import (
 )
 
 func TestStartRejectsUserChoiceWithoutPreferenceFields(t *testing.T) {
+	t.Parallel()
 	f := reviewIdentityFixture(t)
 	brief := filepath.Join(f.root, "research.md")
 	text := `---
@@ -40,6 +41,7 @@ Investigate.
 }
 
 func TestTaskPreferencesRequireScopedUserChoice(t *testing.T) {
+	t.Parallel()
 	f := reviewIdentityFixture(t)
 	runPosse(t, f.binary, f.repo, f.env, "config", "set", "defaults.delivery", "pr")
 	brief := filepath.Join(f.root, "choice.md")
@@ -71,6 +73,7 @@ func TestTaskPreferencesRequireScopedUserChoice(t *testing.T) {
 }
 
 func TestTaskPreferenceRefusalsHaveNoTaskEffects(t *testing.T) {
+	t.Parallel()
 	f := reviewIdentityFixture(t)
 	runPosse(t, f.binary, f.repo, f.env, "config", "set", "defaults.delivery", "pr")
 	client := herdr.NewWithEnv("herdr", f.env)
@@ -142,6 +145,7 @@ func TestTaskPreferenceRefusalsHaveNoTaskEffects(t *testing.T) {
 }
 
 func TestAuthorizedFeatureBranchChoiceKeepsDefaultAndSurvivesRestart(t *testing.T) {
+	t.Parallel()
 	f := reviewIdentityFixture(t)
 	gitTest(t, f.env, f.repo, "checkout", "-b", "release/next")
 	if err := os.WriteFile(filepath.Join(f.repo, "release.txt"), []byte("release base\n"), 0o600); err != nil {
@@ -186,6 +190,7 @@ func TestAuthorizedFeatureBranchChoiceKeepsDefaultAndSurvivesRestart(t *testing.
 }
 
 func TestWorkspacePreferenceCompatibilityPrecedesBranchEffects(t *testing.T) {
+	t.Parallel()
 	f := newPRLifecycleFixture(t)
 	defer f.db.Close()
 	root := filepath.Join(f.root, "stack")
@@ -241,6 +246,7 @@ func TestWorkspacePreferenceCompatibilityPrecedesBranchEffects(t *testing.T) {
 }
 
 func TestPermissionTemplatesRequireConsentThroughCLI(t *testing.T) {
+	t.Parallel()
 	f := reviewIdentityFixture(t)
 	configPath := filepath.Join(f.home, "projects", "shop", "config.toml")
 	beforeConfig, err := os.ReadFile(configPath)

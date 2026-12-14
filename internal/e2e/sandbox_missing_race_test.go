@@ -17,6 +17,7 @@ import (
 )
 
 func TestConcurrentStartsDoNotReportSandboxMissingDuringCheckout(t *testing.T) {
+	t.Parallel()
 	f := newWorkerTabsFixtureWithManualWatchOwner(t)
 	realGit, err := exec.LookPath("git")
 	if err != nil {

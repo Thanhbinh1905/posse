@@ -17,6 +17,7 @@ import (
 // Real Herdr starts a real fake-harness process for each attempt. The harness
 // remains idle after every prompt, exercising Herdr's actual prompt-wait error.
 func TestFailedRecoveryBoundWithRealHerdr(t *testing.T) {
+	t.Parallel()
 	f := newWorkerTabsFixture(t)
 	agentPath := filepath.Join(f.root, "bin", "claude")
 	agent, err := os.ReadFile(agentPath)

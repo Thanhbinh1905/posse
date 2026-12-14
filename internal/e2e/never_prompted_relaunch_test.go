@@ -19,6 +19,7 @@ import (
 // recorded session that `claude --resume` cannot find, so the recovery
 // relaunch must start a fresh session and hand it the Brief.
 func TestRelaunchAfterUndeliveredBriefStartsFreshSession(t *testing.T) {
+	t.Parallel()
 	f := newWorkerTabsFixture(t)
 	agentPath := filepath.Join(f.root, "bin", "claude")
 	agent, err := os.ReadFile(agentPath)
@@ -120,6 +121,7 @@ esac
 // An agent that exits before its Brief is delivered leaves a failed Task with
 // no work. Teardown releases it without a User discard approval (#687).
 func TestTeardownAfterAgentExitsBeforeBriefNeedsNoDiscard(t *testing.T) {
+	t.Parallel()
 	f := newWorkerTabsFixture(t)
 	agentPath := filepath.Join(f.root, "bin", "claude")
 	agent, err := os.ReadFile(agentPath)

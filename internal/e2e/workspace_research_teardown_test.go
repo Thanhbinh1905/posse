@@ -21,6 +21,7 @@ import (
 // TestWorkspaceResearchTeardownPreservesMemberAndRootAttachments exercises Report,
 // ack, and Teardown for one- and two-Member Research Tasks in distinct workspace Sandboxes.
 func TestWorkspaceResearchTeardownPreservesMemberAndRootAttachments(t *testing.T) {
+	t.Parallel()
 	root := newFixtureRoot(t, fixturePrefix("workspace-research-"))
 	binDir := filepath.Join(root, "bin")
 	if err := os.MkdirAll(binDir, 0o700); err != nil {

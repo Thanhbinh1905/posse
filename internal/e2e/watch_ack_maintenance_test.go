@@ -20,6 +20,7 @@ import (
 )
 
 func TestWatchKeepsWatchingAfterRetryableForgeProbeTimeout(t *testing.T) {
+	t.Parallel()
 	f, _, probeLog := newRetryableForgeWatchFixture(t)
 	defer f.db.Close()
 	ctx := context.Background()
@@ -65,6 +66,7 @@ func TestWatchKeepsWatchingAfterRetryableForgeProbeTimeout(t *testing.T) {
 }
 
 func TestWatchReportsPersistentForgeProbeFailureAfterThreePolls(t *testing.T) {
+	t.Parallel()
 	f, _, probeLog := newRetryableForgeWatchFixture(t)
 	defer f.db.Close()
 	glab := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"" + probeLog + "\"\ncase \"$1 $2\" in\n  'auth status') exec sleep 3 ;;\n  *) exit 1 ;;\nesac\n"
@@ -193,6 +195,7 @@ func seedRetryableForgeWatchFixture(t *testing.T, f *prLifecycleFixture) (*prLif
 }
 
 func TestWatchAckCommitsBeforeUnrelatedTeardown(t *testing.T) {
+	t.Parallel()
 	f := newPRLifecycleFixture(t)
 	defer f.db.Close()
 

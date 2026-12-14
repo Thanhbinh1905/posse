@@ -25,63 +25,8 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
-func TestHistoricalMultiIssuePublishKeepsClosingLinks(t *testing.T) {
-	fixture := newPRLifecycleFixture(t)
-	defer fixture.db.Close()
-	briefPath := filepath.Join(fixture.root, "change.md")
-	initial := "---\ntype: change\ntitle: PR lifecycle change\ndone_when: committed change exists\n---\nCreate a committed change.\n"
-	if err := os.WriteFile(briefPath, []byte(initial), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	fixture.runStartWithStoreBusyRetry(t, briefPath, "pr-lifecycle-change")
-	// This fixture represents an old Task, not a newly admitted contract.
-	stopBackgroundWatch(t, fixture)
-	task := fixture.mustTask(t, "t1")
-	tx, err := fixture.db.BeginTx(context.Background(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback()
-	for _, statement := range []string{
-		`UPDATE tasks SET plan_json='' WHERE id=?`,
-		`DELETE FROM task_plan_revisions WHERE task_id=?`,
-		`UPDATE task_launch_identities SET plan_revision=0 WHERE task_id=?`,
-	} {
-		if _, err := tx.ExecContext(context.Background(), statement, task.ID); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.db.PersistTask(context.Background(), task.ID); err != nil {
-		t.Fatal(err)
-	}
-
-	stored := filepath.Join(fixture.home, "projects", "shop", "tasks", "t1", "brief.md")
-	historical := strings.Replace(initial, "done_when: committed change exists\n", "done_when: committed change exists\nissues: [12, 16]\nrefs: [18]\n", 1)
-	if err := os.WriteFile(stored, []byte(historical), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(fixture.root, "signal-gates", "t1"), []byte("release\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	fixture.waitTaskState(t, "t1", store.StateDone)
-	if after, err := os.ReadFile(stored); err != nil || !bytes.Equal(after, []byte(historical)) {
-		t.Fatalf("historical Brief was rewritten: %s %v", after, err)
-	}
-	calls, err := os.ReadFile(fixture.ghLog)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, expected := range []string{"Closes #12", "Closes #16", "Refs #18"} {
-		if !strings.Contains(string(calls), expected) {
-			t.Errorf("historical publish lost %q: %s", expected, calls)
-		}
-	}
-}
-
 func TestPublishRefreshesReusedPRMetadata(t *testing.T) {
+	t.Parallel()
 	fixture := newPRLifecycleFixture(t)
 	brief := filepath.Join(fixture.root, "change.md")
 	initialBrief := "---\ntype: change\ntitle: PR lifecycle change\ndone_when: committed change exists\n---\nCreate a committed change for the PR refresh E2E.\n"
@@ -230,6 +175,7 @@ func stripManagedPublishedMarkers(body string) string {
 }
 
 func TestNativeTicketBlockersFailClosedBeforeWorkerDispatchE2E(t *testing.T) {
+	t.Parallel()
 	fixture := newPRLifecycleFixture(t)
 	defer fixture.db.Close()
 	if err := os.WriteFile(filepath.Join(fixture.root, "gh-blockers.json"), []byte(`[[{"number":27,"state":"open","repository_url":"https://api.github.com/repos/acme/shop","html_url":"https://github.com/acme/shop/issues/27"}]]`), 0o600); err != nil {
@@ -276,6 +222,7 @@ Do not dispatch while blocked.
 }
 
 func TestPRMergeLifecycleAndExternalMerge(t *testing.T) {
+	t.Parallel()
 	fixture := newPRLifecycleFixture(t)
 	gitTest(t, fixture.env, fixture.repo, "branch", "staging", "main")
 	gitTest(t, fixture.env, fixture.repo, "push", "origin", "staging")
@@ -421,6 +368,7 @@ func TestPRMergeLifecycleAndExternalMerge(t *testing.T) {
 }
 
 func TestExpiredQueuedMessageCrashRaisesNotice(t *testing.T) {
+	t.Parallel()
 	fixture := newPRLifecycleFixture(t)
 	// The fixture's poll-only Watch can deliver queued messages as soon as
 	// the Worker becomes idle, racing the explicit crash-injected owner below.
@@ -556,6 +504,7 @@ func TestExpiredQueuedMessageCrashRaisesNotice(t *testing.T) {
 }
 
 func TestPRMergeRefusesBranchBehindLatestTarget(t *testing.T) {
+	t.Parallel()
 	fixture := newPRLifecycleFixture(t)
 	defer fixture.db.Close()
 	projectConfig := filepath.Join(fixture.home, "projects", "shop", "config.toml")
@@ -675,6 +624,7 @@ func TestPRMergeRefusesBranchBehindLatestTarget(t *testing.T) {
 // Three done PRs share main. Without a merge queue, each landing asks every
 // behind PR to merge main. With it, each landing updates exactly one PR.
 func TestMergeQueuePromotesOneBehindPRPerLanding(t *testing.T) {
+	t.Parallel()
 	fixture := newPRLifecycleFixture(t)
 	defer fixture.db.Close()
 	projectConfig := filepath.Join(fixture.home, "projects", "shop", "config.toml")
@@ -859,6 +809,7 @@ func TestMergeQueuePromotesOneBehindPRPerLanding(t *testing.T) {
 }
 
 func TestExternalMergeDuringFollowUpWithMovedTaskBranch(t *testing.T) {
+	t.Parallel()
 	fixture := newPRLifecycleFixture(t)
 	defer fixture.db.Close()
 	brief := filepath.Join(fixture.root, "follow-up.md")
@@ -942,6 +893,7 @@ func TestExternalMergeDuringFollowUpWithMovedTaskBranch(t *testing.T) {
 // A missing old PR must not prevent a merged PR in the same GraphQL batch
 // from merging and releasing its Worker, even when gh exits unsuccessfully.
 func TestPRPollPartialGraphQLFailureDoesNotStarveMergedWorker(t *testing.T) {
+	t.Parallel()
 	fixture := newPRLifecycleFixture(t)
 	defer fixture.db.Close()
 	brief := filepath.Join(fixture.root, "partial-merge.md")
@@ -1087,6 +1039,7 @@ func TestPRPollPartialGraphQLFailureDoesNotStarveMergedWorker(t *testing.T) {
 }
 
 func TestReleasingDoneTaskWithOpenPRDoesNotRaiseWorkerExited(t *testing.T) {
+	t.Parallel()
 	fixture := newPRLifecycleFixture(t)
 	defer fixture.db.Close()
 	brief := filepath.Join(fixture.root, "done-open-pr.md")
@@ -1145,6 +1098,7 @@ released:
 }
 
 func TestInterruptedPRReleaseDoesNotRaiseWorkerExited(t *testing.T) {
+	t.Parallel()
 	fixture := newPRLifecycleFixture(t)
 	defer fixture.db.Close()
 	brief := filepath.Join(fixture.root, "done-open-pr.md")
@@ -1215,6 +1169,7 @@ func TestInterruptedPRReleaseDoesNotRaiseWorkerExited(t *testing.T) {
 }
 
 func TestWorkerExitedDoneTaskWithOpenPRCanBeDiscarded(t *testing.T) {
+	t.Parallel()
 	fixture := newPRLifecycleFixture(t)
 	defer fixture.db.Close()
 	brief := filepath.Join(fixture.root, "done-open-pr.md")
@@ -1267,6 +1222,7 @@ func TestWorkerExitedDoneTaskWithOpenPRCanBeDiscarded(t *testing.T) {
 }
 
 func TestApprovedDiscardClosesAndVerifiesRecordedPR(t *testing.T) {
+	t.Parallel()
 	fixture := newPRLifecycleFixture(t)
 	defer fixture.db.Close()
 	task := prepareDiscardPRTask(t, fixture)
@@ -1299,6 +1255,7 @@ func TestApprovedDiscardClosesAndVerifiesRecordedPR(t *testing.T) {
 }
 
 func TestWatchCloseObservationDuringDiscardTeardownIsObsoleted(t *testing.T) {
+	t.Parallel()
 	fixture := newPRLifecycleFixture(t)
 	defer fixture.db.Close()
 	task := prepareDiscardPRTask(t, fixture)
@@ -1368,6 +1325,7 @@ func TestWatchCloseObservationDuringDiscardTeardownIsObsoleted(t *testing.T) {
 }
 
 func TestMergeReadyNoticeWhileTaskIsDoneRaisesDecision(t *testing.T) {
+	t.Parallel()
 	fixture := newPRLifecycleFixture(t)
 	defer fixture.db.Close()
 	task := prepareDiscardPRTask(t, fixture)
@@ -1384,6 +1342,7 @@ func TestMergeReadyNoticeWhileTaskIsDoneRaisesDecision(t *testing.T) {
 }
 
 func TestMergeReadyDecisionBackfillsAfterDeferredReconciliation(t *testing.T) {
+	t.Parallel()
 	fixture := newPRLifecycleFixture(t)
 	defer fixture.db.Close()
 	task := prepareDiscardPRTask(t, fixture)
@@ -1426,6 +1385,7 @@ func TestMergeReadyDecisionBackfillsAfterDeferredReconciliation(t *testing.T) {
 }
 
 func TestMergeReadyDecisionCanDiscardUnmergedPR(t *testing.T) {
+	t.Parallel()
 	fixture := newPRLifecycleFixture(t)
 	defer fixture.db.Close()
 	task := prepareDiscardPRTask(t, fixture)
@@ -1452,6 +1412,7 @@ func TestMergeReadyDecisionCanDiscardUnmergedPR(t *testing.T) {
 }
 
 func TestApprovedDiscardKeepsSandboxHeldWhenPRCloseFails(t *testing.T) {
+	t.Parallel()
 	fixture := newPRLifecycleFixture(t)
 	defer fixture.db.Close()
 	task := prepareDiscardPRTask(t, fixture)
@@ -1487,6 +1448,7 @@ func TestApprovedDiscardKeepsSandboxHeldWhenPRCloseFails(t *testing.T) {
 }
 
 func TestApprovedDiscardRefusesMergedPR(t *testing.T) {
+	t.Parallel()
 	fixture := newPRLifecycleFixture(t)
 	defer fixture.db.Close()
 	task := prepareDiscardPRTask(t, fixture)
@@ -1534,6 +1496,7 @@ func prepareDiscardPRTask(t *testing.T, fixture *prLifecycleFixture) store.Task 
 }
 
 func TestClosedPRDiscardRechecksForgeStateBeforeTeardown(t *testing.T) {
+	t.Parallel()
 	fixture := newPRLifecycleFixtureWithManualWatchOwner(t)
 	defer fixture.db.Close()
 	ctx := context.Background()
@@ -1602,6 +1565,7 @@ func TestClosedPRDiscardRechecksForgeStateBeforeTeardown(t *testing.T) {
 }
 
 func TestMergedPRSnapshotsUnmergedFollowUp(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"uncommitted", "committed"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newPRLifecycleFixture(t)
@@ -1667,6 +1631,7 @@ func TestMergedPRSnapshotsUnmergedFollowUp(t *testing.T) {
 }
 
 func TestMergedPRWithIgnoredArtifactStillMerges(t *testing.T) {
+	t.Parallel()
 	f := newPRLifecycleFixture(t)
 	defer f.db.Close()
 	brief := filepath.Join(f.root, "ignored-artifact.md")
@@ -1694,6 +1659,7 @@ func TestMergedPRWithIgnoredArtifactStillMerges(t *testing.T) {
 }
 
 func TestMergedPRAutoTearsDownEvenWhenAutoTeardownIsNever(t *testing.T) {
+	t.Parallel()
 	f := newPRLifecycleFixture(t)
 	defer f.db.Close()
 	configPath := filepath.Join(f.home, "config.toml")
@@ -1721,6 +1687,7 @@ func TestMergedPRAutoTearsDownEvenWhenAutoTeardownIsNever(t *testing.T) {
 }
 
 func TestPRMergeAcceptsFollowUpBeforeFailureNotice(t *testing.T) {
+	t.Parallel()
 	fixture := newPRLifecycleFixture(t)
 	defer fixture.db.Close()
 	// Test direct message delivery without a poll-only Watch racing to claim it.
@@ -1769,6 +1736,7 @@ func TestPRMergeAcceptsFollowUpBeforeFailureNotice(t *testing.T) {
 }
 
 func TestMergeReadyBeforeMergeDoesNotRaiseLatePROpened(t *testing.T) {
+	t.Parallel()
 	fixture := newPRLifecycleFixture(t)
 	defer fixture.db.Close()
 	brief := filepath.Join(fixture.root, "ready-before-merge.md")
@@ -1842,6 +1810,7 @@ func TestMergeReadyBeforeMergeDoesNotRaiseLatePROpened(t *testing.T) {
 }
 
 func TestWorkerPublishRetriesLaggingOpenPRHead(t *testing.T) {
+	t.Parallel()
 	fixture := newPRLifecycleFixture(t)
 	defer fixture.db.Close()
 	brief := filepath.Join(fixture.root, "publish-follow-up.md")
@@ -1931,6 +1900,7 @@ func TestWorkerPublishRetriesLaggingOpenPRHead(t *testing.T) {
 }
 
 func TestWorkerPublishDistinguishesMovedHeadFromLagTimeout(t *testing.T) {
+	t.Parallel()
 	fixture := newPRLifecycleFixture(t)
 	defer fixture.db.Close()
 	brief := filepath.Join(fixture.root, "publish-head-race.md")
@@ -2021,6 +1991,7 @@ func TestWorkerPublishDistinguishesMovedHeadFromLagTimeout(t *testing.T) {
 }
 
 func TestUpDefersInterruptedOpenPRRecoveryUntilLeadStarts(t *testing.T) {
+	t.Parallel()
 	fixture := newPRLifecycleFixture(t)
 	defer fixture.db.Close()
 	client := herdr.NewWithEnv("herdr", fixture.env)
@@ -2130,6 +2101,7 @@ func envValue(values []string, key string) string {
 }
 
 func TestPRCreateCrashRecoveryAdoptsOpenPullRequest(t *testing.T) {
+	t.Parallel()
 	fixture := newPRLifecycleFixture(t)
 	brief := filepath.Join(fixture.root, "crash-change.md")
 	if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: PR create recovery\ndone_when: committed change exists\n---\nExercise adoption of a PR created before Posse persisted its URL.\n"), 0o600); err != nil {

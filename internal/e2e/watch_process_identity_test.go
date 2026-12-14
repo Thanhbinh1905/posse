@@ -14,6 +14,7 @@ import (
 )
 
 func TestDownDoesNotSignalUnrelatedExecutableNamedWatch(t *testing.T) {
+	t.Parallel()
 	f := newPRLifecycleFixture(t)
 	defer f.db.Close()
 
@@ -89,6 +90,7 @@ func main() {
 }
 
 func TestDownDoesNotSignalDifferentMainPackageInPosseModule(t *testing.T) {
+	t.Parallel()
 	f := newPRLifecycleFixture(t)
 	defer f.db.Close()
 

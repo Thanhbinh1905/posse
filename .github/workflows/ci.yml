@@ -87,7 +87,9 @@ jobs:
         run: scripts/preflight.sh contract
       - name: Run every E2E test and the command CPU budgets
         if: ${{ github.event_name == 'push' }}
-        run: go test -tags=e2e,perf -count=1 -v -timeout=2h ./internal/e2e
+        run: |
+          echo "Runner CPUs: $(nproc)"
+          go test -tags=e2e,perf -parallel=4 -count=1 -v -timeout=2h ./internal/e2e
 
   installer:
     runs-on: ubuntu-latest

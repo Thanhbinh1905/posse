@@ -66,6 +66,7 @@ func restoreWorkerGroup(t *testing.T, f *workerTabsFixture) {
 }
 
 func TestGroupCloseDuringStartRecoversLeadAndSandbox(t *testing.T) {
+	t.Parallel()
 	f := newWorkerTabsFixture(t)
 	brief := filepath.Join(f.root, "group-start.md")
 	if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: Group start\ndone_when: test finishes\n---\nWait.\n"), 0o600); err != nil {
@@ -107,6 +108,7 @@ func TestGroupCloseDuringStartRecoversLeadAndSandbox(t *testing.T) {
 }
 
 func TestGroupCloseDuringRelaunchRestoresLeadAndWorker(t *testing.T) {
+	t.Parallel()
 	f := newWorkerTabsFixture(t)
 	before := f.start(t, "t1", "Group relaunch", "group-relaunch")
 	f.fail(t, "t1")
@@ -140,6 +142,7 @@ func TestGroupCloseDuringRelaunchRestoresLeadAndWorker(t *testing.T) {
 }
 
 func TestGroupCloseDuringTeardownRestoresSurvivingWorker(t *testing.T) {
+	t.Parallel()
 	f := newWorkerTabsFixture(t)
 	first := f.start(t, "t1", "Group teardown", "group-teardown")
 	second := f.start(t, "t2", "Surviving worker", "surviving-worker")

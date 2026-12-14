@@ -14,6 +14,7 @@ import (
 )
 
 func TestResearchReportExcludesFilesChangedOnMainAfterSandboxBase(t *testing.T) {
+	t.Parallel()
 	f := newWorkerTabsFixture(t)
 	if err := os.WriteFile(filepath.Join(f.repo, "source.txt"), []byte("commit A\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -55,6 +56,7 @@ func TestResearchReportExcludesFilesChangedOnMainAfterSandboxBase(t *testing.T) 
 }
 
 func TestResearchNoticeAcknowledgementTearsDownUnbornRepository(t *testing.T) {
+	t.Parallel()
 	f := newWorkerTabsFixtureWithOptions(t, workerTabsOptions{emptyFolder: true})
 	gitTest(t, f.env, f.repo, "init", "-b", "main")
 	if scan := runPosse(t, f.binary, f.repo, f.leadEnv, "project", "scan"); !strings.Contains(scan, "converted: true") {
@@ -131,6 +133,7 @@ func TestResearchNoticeAcknowledgementTearsDownUnbornRepository(t *testing.T) {
 
 // Git initialization is explicit; conversion preserves the first-commit flow (#699).
 func TestNewFolderLandsFirstCommitWithoutGitSetup(t *testing.T) {
+	t.Parallel()
 	f := newWorkerTabsFixtureWithOptions(t, workerTabsOptions{emptyFolder: true})
 	if _, err := os.Lstat(filepath.Join(f.repo, ".git")); !os.IsNotExist(err) {
 		t.Fatalf("posse up created Git metadata: %v", err)

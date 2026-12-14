@@ -11,6 +11,7 @@ import (
 )
 
 func TestContractI2DiscardPreservesUnmergedWork(t *testing.T) {
+	t.Parallel()
 	f := newContractFixture(t, "local")
 	task := f.start(t, "t1", "change", "")
 	head := f.commit(t, task, "unmerged.txt")
@@ -43,6 +44,7 @@ func TestContractI2DiscardPreservesUnmergedWork(t *testing.T) {
 }
 
 func TestContractI3ExclusiveSandboxAndLead(t *testing.T) {
+	t.Parallel()
 	f := newContractFixture(t, "local")
 	first := f.start(t, "t1", "change", "")
 	second := f.start(t, "t2", "change", "")
@@ -83,6 +85,7 @@ func TestContractI3ExclusiveSandboxAndLead(t *testing.T) {
 }
 
 func TestContractI4ConfiguredSkillRequired(t *testing.T) {
+	t.Parallel()
 	f := newContractFixture(t, "local")
 	f.ok(t, f.repo, f.env, "config", "set", "skills.change", `["posse-unslop"]`)
 	task := f.start(t, "t1", "change", "")

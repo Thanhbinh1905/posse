@@ -18,6 +18,7 @@ import (
 // panes. posse send queued follow-ups that nothing delivered, and posse
 // relaunch refused both states.
 func TestCompletedTaskWithoutPaneRelaunchesAndReceivesQueuedMessage(t *testing.T) {
+	t.Parallel()
 	for _, state := range []store.State{store.StateDone, store.StateMerging} {
 		t.Run(string(state), func(t *testing.T) {
 			fixture := newPRLifecycleFixtureWithManualWatchOwner(t)
