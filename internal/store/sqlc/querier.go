@@ -10,8 +10,6 @@ import (
 )
 
 type Querier interface {
-	AckAllNotices(ctx context.Context, arg AckAllNoticesParams) (sql.Result, error)
-	AckNotice(ctx context.Context, arg AckNoticeParams) (sql.Result, error)
 	AcquireIdleSandbox(ctx context.Context, arg AcquireIdleSandboxParams) (sql.Result, error)
 	ActiveWorkerCount(ctx context.Context, arg ActiveWorkerCountParams) (int64, error)
 	AllResourceLeases(ctx context.Context) ([]AllResourceLeasesRow, error)
@@ -25,7 +23,6 @@ type Querier interface {
 	ClearGatedSHAMergeToDone(ctx context.Context, id int64) error
 	ClearProjectLead(ctx context.Context, id int64) error
 	ClearTaskGatedSHA(ctx context.Context, arg ClearTaskGatedSHAParams) error
-	ClearWorkspaceToken(ctx context.Context, projectID int64) error
 	CountApproval(ctx context.Context, arg CountApprovalParams) (int64, error)
 	CountResourceLeasesByIntent(ctx context.Context, intentID int64) (int64, error)
 	DeleteResourceLease(ctx context.Context, arg DeleteResourceLeaseParams) (sql.Result, error)
@@ -41,12 +38,9 @@ type Querier interface {
 	InsertSignal(ctx context.Context, arg InsertSignalParams) (sql.Result, error)
 	InsertTask(ctx context.Context, arg InsertTaskParams) (sql.Result, error)
 	InsertTransition(ctx context.Context, arg InsertTransitionParams) error
-	LastNoticeDelivery(ctx context.Context, projectID int64) (int64, error)
-	LastNoticeNotification(ctx context.Context, projectID int64) (int64, error)
 	LeadStartClaim(ctx context.Context, projectID int64) (LeadStartClaimRow, error)
 	LiveTasks(ctx context.Context, projectID int64) ([]LiveTasksRow, error)
 	MarkMessageDelivered(ctx context.Context, arg MarkMessageDeliveredParams) error
-	MarkNoticeDelivered(ctx context.Context, arg MarkNoticeDeliveredParams) error
 	MarkProjectDown(ctx context.Context, arg MarkProjectDownParams) error
 	MarkResourceLeaseForRecovery(ctx context.Context, arg MarkResourceLeaseForRecoveryParams) (sql.Result, error)
 	MergedTaskCandidates(ctx context.Context, projectID int64) ([]MergedTaskCandidatesRow, error)
@@ -71,7 +65,6 @@ type Querier interface {
 	QueuedMessageTaskIDs(ctx context.Context, projectID int64) ([]int64, error)
 	QueuedTaskIDs(ctx context.Context, projectID int64) ([]int64, error)
 	ReclaimLeadStartClaim(ctx context.Context, arg ReclaimLeadStartClaimParams) (sql.Result, error)
-	RecordNoticeNotification(ctx context.Context, arg RecordNoticeNotificationParams) error
 	ReleaseLeadStart(ctx context.Context, arg ReleaseLeadStartParams) error
 	ReleaseSandbox(ctx context.Context, arg ReleaseSandboxParams) error
 	ResetProgress(ctx context.Context, arg ResetProgressParams) error
@@ -104,7 +97,6 @@ type Querier interface {
 	TasksInState(ctx context.Context, arg TasksInStateParams) ([]Task, error)
 	TasksWithPaneLabels(ctx context.Context, arg TasksWithPaneLabelsParams) ([]TasksWithPaneLabelsRow, error)
 	TouchProjectForTask(ctx context.Context, arg TouchProjectForTaskParams) error
-	UndeliveredNotices(ctx context.Context, projectID int64) ([]UndeliveredNoticesRow, error)
 	UpdateProgress(ctx context.Context, arg UpdateProgressParams) error
 	UpdateProjectObservation(ctx context.Context, arg UpdateProjectObservationParams) error
 	UpdateTaskLaunch(ctx context.Context, arg UpdateTaskLaunchParams) error

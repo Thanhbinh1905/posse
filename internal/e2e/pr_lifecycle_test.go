@@ -462,10 +462,10 @@ func TestExpiredQueuedMessageCrashRaisesNotice(t *testing.T) {
 			t.Fatalf("Task inspection omitted uncertain instruction %q: %s", expected, show)
 		}
 	}
-	watch := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "watch", "--timeout", "1")
+	watch := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "inbox")
 	for _, expected := range []string{"message_delivery_uncertain", "#" + strconv.FormatInt(messageID, 10), body, "posse peek t1", "posse show t1 --full"} {
 		if !strings.Contains(watch, expected) {
-			t.Fatalf("Watch omitted actionable uncertainty %q: %s", expected, watch)
+			t.Fatalf("inbox omitted actionable uncertainty %q: %s", expected, watch)
 		}
 	}
 	notices, err := fixture.db.Notices(context.Background(), fixture.project.ID, false)

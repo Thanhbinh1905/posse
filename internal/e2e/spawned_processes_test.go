@@ -89,7 +89,7 @@ func fixtureSpawnedProcesses(root string) ([]isolatedHerdrServerProcess, error) 
 
 func isHiddenWatch(process isolatedHerdrServerProcess) bool {
 	args := strings.Fields(process.Args)
-	return len(args) == 2 && args[1] == "_daemon" || len(args) == 3 && args[1] == "watch" && args[2] == "--poll-only"
+	return len(args) == 2 && args[1] == "_daemon"
 }
 
 // guardSpawnedProcesses runs when the test ends. It stops the Posse daemon

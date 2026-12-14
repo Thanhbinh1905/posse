@@ -218,10 +218,6 @@ UPDATE tasks SET gated_sha = '' WHERE id = ? AND state = 'done';
 -- name: TaskGatedSHA :one
 SELECT gated_sha FROM tasks WHERE id = ?;
 
--- name: ClearWorkspaceToken :exec
-INSERT INTO notice_notifications(project_id, notified_at) VALUES (?, 0)
-ON CONFLICT(project_id) DO UPDATE SET notified_at = 0;
-
 -- name: UpdateTaskLaunch :exec
 UPDATE tasks SET worktree_path = ?, herdr_workspace_id = ?, pane_id = ?, pane_label = ?,
     agent_name = ?, updated_at = ? WHERE id = ?;
@@ -265,53 +261,6 @@ FROM notices WHERE project_id = ? AND acked_at IS NULL ORDER BY id;
 
 -- name: OpenNoticeCount :one
 SELECT COUNT(*) FROM notices WHERE project_id = ? AND acked_at IS NULL;
-
--- name: UndeliveredNotices :many
-SELECT id, project_id, COALESCE(task_id, 0) AS task_id, kind, summary, data_json,
-    created_at, 0 AS delivered_at, 0 AS acked_at
-FROM notices WHERE project_id = ? AND delivered_at IS NULL AND acked_at IS NULL AND claim_token = '' ORDER BY id;
-
--- name: MarkNoticeDelivered :exec
-UPDATE notices SET delivered_at = ?
-WHERE id = ? AND project_id = ? AND delivered_at IS NULL AND acked_at IS NULL;
-
--- name: LastNoticeDelivery :one
-SELECT CAST(COALESCE(MAX(delivered_at), 0) AS INTEGER) FROM notices WHERE project_id = ?;
-
--- name: LastNoticeNotification :one
-SELECT CAST(COALESCE((SELECT notified_at FROM notice_notifications WHERE project_id = ?), 0) AS INTEGER);
-
--- name: RecordNoticeNotification :exec
-INSERT INTO notice_notifications(project_id, notified_at) VALUES (?, ?)
-ON CONFLICT(project_id) DO UPDATE SET notified_at = excluded.notified_at;
-
--- name: AckAllNotices :execresult
-UPDATE notices SET acked_at = ?,
-    claim_token = CASE WHEN NOT EXISTS (SELECT 1 FROM notice_delivery_receipts r WHERE r.project_id = notices.project_id AND r.owner_token = notices.claim_token) THEN '' ELSE notices.claim_token END,
-    claimed_at = CASE WHEN NOT EXISTS (SELECT 1 FROM notice_delivery_receipts r WHERE r.project_id = notices.project_id AND r.owner_token = notices.claim_token) THEN 0 ELSE notices.claimed_at END
-WHERE notices.project_id = ? AND notices.acked_at IS NULL AND (
-    notices.claim_token = '' OR notices.claim_token NOT LIKE 'uncertain:%' AND NOT EXISTS (
-        SELECT 1 FROM notice_delivery_receipts r WHERE r.project_id = notices.project_id AND r.owner_token = notices.claim_token
-    ) OR EXISTS (
-        SELECT 1 FROM notice_delivery_receipts r, json_each(r.notice_ids_json) n
-        WHERE r.project_id = notices.project_id AND r.owner_token = notices.claim_token
-          AND r.state = 'printed' AND CAST(n.value AS INTEGER) = notices.id
-    )
-);
-
--- name: AckNotice :execresult
-UPDATE notices SET acked_at = ?,
-    claim_token = CASE WHEN NOT EXISTS (SELECT 1 FROM notice_delivery_receipts r WHERE r.project_id = notices.project_id AND r.owner_token = notices.claim_token) THEN '' ELSE notices.claim_token END,
-    claimed_at = CASE WHEN NOT EXISTS (SELECT 1 FROM notice_delivery_receipts r WHERE r.project_id = notices.project_id AND r.owner_token = notices.claim_token) THEN 0 ELSE notices.claimed_at END
-WHERE notices.id = ? AND notices.project_id = ? AND notices.acked_at IS NULL AND (
-    notices.claim_token = '' OR notices.claim_token NOT LIKE 'uncertain:%' AND NOT EXISTS (
-        SELECT 1 FROM notice_delivery_receipts r WHERE r.project_id = notices.project_id AND r.owner_token = notices.claim_token
-    ) OR EXISTS (
-        SELECT 1 FROM notice_delivery_receipts r, json_each(r.notice_ids_json) n
-        WHERE r.project_id = notices.project_id AND r.owner_token = notices.claim_token
-          AND r.state = 'printed' AND CAST(n.value AS INTEGER) = notices.id
-    )
-);
 
 -- name: ProjectByRoot :one
 SELECT * FROM projects WHERE root = ?;

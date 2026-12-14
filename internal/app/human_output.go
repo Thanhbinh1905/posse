@@ -122,48 +122,17 @@ func writeWrapped(out io.Writer, text string, width int) error {
 	return nil
 }
 
-func renderUpdateCheckHuman(ctx *axi.Context, current, latest string, watches []watchProcess) error {
+func renderUpdateCheckHuman(ctx *axi.Context, current, latest string) error {
 	fmt.Fprintf(ctx.Out, "Posse update\n  Current: %s\n  Latest:  %s\n", current, latest)
-	if len(watches) == 0 {
-		fmt.Fprintln(ctx.Out, "  Watches: none running")
-	} else {
-		fmt.Fprintf(ctx.Out, "  Watches: %d running; they restart automatically after installation\n", len(watches))
-	}
 	return nil
 }
 
-func renderUpdateInstalledHuman(ctx *axi.Context, current, version, binary string, stopped, restarted []watchProcess, reexecWarning, backupWarning string) error {
+func renderUpdateInstalledHuman(ctx *axi.Context, current, version, binary, backupWarning string) error {
 	fmt.Fprintf(ctx.Out, "Posse update\n  Current:  %s\n  Latest:   %s\n  Download: complete\n  Verify:   SHA-256 checksum passed\n  Installed: %s\n  Binary:    %s\n", current, version, version, binary)
-	if len(stopped) > 0 {
-		fmt.Fprintf(ctx.Out, "  Watches:  stopped %d\n", len(stopped))
-	} else if len(restarted) > 0 {
-		fmt.Fprintf(ctx.Out, "  Watches:  restart requested for %d\n", len(restarted))
-	} else {
-		fmt.Fprintln(ctx.Out, "  Watches:  none needed restarting")
-	}
-	for _, process := range append(append([]watchProcess(nil), stopped...), restarted...) {
-		fmt.Fprintf(ctx.Out, "    %s (%s): %s\n", process.Project, process.Kind, watchRestartDescription(process))
-	}
-	if reexecWarning != "" {
-		fmt.Fprintf(ctx.Out, "  Warning: watch restart request failed: %s\n", reexecWarning)
-	}
 	if backupWarning != "" {
 		fmt.Fprintf(ctx.Out, "  Warning: %s\n", backupWarning)
 	}
 	fmt.Fprintln(ctx.Out, "Next: installation and setup completed; restart agent sessions to load updated integrations.")
 	fmt.Fprintln(ctx.Out, "Run `posse doctor` to verify the installed setup.")
 	return nil
-}
-
-func watchRestartDescription(process watchProcess) string {
-	if process.PollOnly {
-		return "Project watch will re-exec after installation or on the next Posse command"
-	}
-	if process.StopHook {
-		return "legacy Claude Stop hook owns the next bounded Notice wait"
-	}
-	if process.QuietRoutine {
-		return "Lead extension restarts this process automatically"
-	}
-	return "Lead restarts its background Watch on its next wake"
 }

@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/config"
@@ -468,4 +469,14 @@ func inputGuardRefusal(err error) bool {
 		return true
 	}
 	return false
+}
+
+func clipRunes(value string, limit int) string {
+	if utf8.RuneCountInString(value) <= limit {
+		return value
+	}
+	if limit < 4 {
+		return string([]rune(value)[:max(0, limit)])
+	}
+	return string([]rune(value)[:limit-3]) + "..."
 }

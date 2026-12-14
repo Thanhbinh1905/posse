@@ -427,9 +427,6 @@ func (s *Service) recoverProject(ctx context.Context, db *store.DB, home string,
 	if err != nil {
 		return len(recovered), err
 	}
-	if err := s.deliverNotices(ctx, db, project); err != nil {
-		return len(recovered), err
-	}
 	// Keep the previous generation pending when any recovery step fails, so
 	// the next command retries instead of silently reconciling an incomplete
 	// layout as if recovery succeeded.

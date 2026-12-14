@@ -385,31 +385,21 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 	if err := setupDB.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if got := runPosse(t, posseBinary, repo, leadEnv, "lowkey", "on"); !strings.Contains(got, "lowkey: on") {
-		t.Fatalf("isolated Lead did not enable lowkey mode: %s", got)
-	}
-	if got := runPosse(t, posseBinary, repo, leadEnv); !strings.Contains(got, "lowkey: true") || !strings.Contains(got, "undelivered_notices") {
-		t.Fatalf("running Lead did not see lowkey dashboard: %s", got)
-	}
-	lowkeyDB, err := store.Open(home)
+	inboxDB, err := store.Open(home)
 	if err != nil {
 		t.Fatal(err)
 	}
-	lowkeyNotice, err := lowkeyDB.CreateNotice(context.Background(), store.Notice{ProjectID: setupProject.ID, Kind: "needs_decision", Summary: "Pick a direction"})
-	if err != nil {
+	if _, err := inboxDB.CreateNotice(context.Background(), store.Notice{ProjectID: setupProject.ID, Kind: "needs_decision", Summary: "Pick a direction"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := lowkeyDB.Close(); err != nil {
+	if err := inboxDB.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if got := runPosse(t, posseBinary, repo, leadEnv, "watch", "--timeout", "1000"); !strings.Contains(got, "needs-decision - Pick a direction") || !strings.Contains(got, "lowkey: true") {
-		t.Fatalf("running Lead did not receive Notice text and rule: %s", got)
+	if got := runPosse(t, posseBinary, repo, leadEnv, "inbox", "--wait"); !strings.Contains(got, "Pick a direction") {
+		t.Fatalf("running Lead did not receive the Notice text: %s", got)
 	}
-	if got := runPosse(t, posseBinary, repo, leadEnv, "watch", "--ack", strconv.FormatInt(lowkeyNotice, 10), "--timeout", "1"); !strings.Contains(got, "timeout") {
-		t.Fatalf("combined ack and watch did not wait: %s", got)
-	}
-	if got := runPosse(t, posseBinary, repo, leadEnv, "lowkey", "off"); !strings.Contains(got, "lowkey: off") {
-		t.Fatalf("isolated Lead did not disable lowkey mode: %s", got)
+	if got := runPosse(t, posseBinary, repo, leadEnv, "inbox"); strings.Contains(got, "Pick a direction") {
+		t.Fatalf("the inbox printed a claimed Notice twice: %s", got)
 	}
 	leadInstructions := runPosse(t, posseBinary, repo, leadEnv, "lead")
 	userLeadIndex := strings.Index(leadInstructions, "User lead marker")
@@ -588,7 +578,7 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 		if projectErr != nil {
 			return false
 		}
-		notices, noticeErr := pending.UndeliveredNotices(context.Background(), project.ID)
+		notices, noticeErr := pending.Notices(context.Background(), project.ID, true)
 		if noticeErr != nil || len(notices) != 1 {
 			return false
 		}
@@ -605,7 +595,7 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 		var noticesErr, undeliveredErr error
 		if diagnosticErr == nil {
 			notices, noticesErr = debugDB.Notices(context.Background(), project.ID, false)
-			undelivered, undeliveredErr = debugDB.UndeliveredNotices(context.Background(), project.ID)
+			undelivered, undeliveredErr = debugDB.Notices(context.Background(), project.ID, true)
 			_ = debugDB.Close()
 		}
 		leadPrompt, _ := os.ReadFile(leadLog)
@@ -656,7 +646,7 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 		var notices any
 		if dbErr == nil {
 			project, _ := db.ProjectByName(context.Background(), "shop")
-			notices, _ = db.UndeliveredNotices(context.Background(), project.ID)
+			notices, _ = db.Notices(context.Background(), project.ID, true)
 			_ = db.Close()
 		}
 		snapshot, snapshotErr := client.Snapshot(context.Background())
@@ -702,9 +692,7 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 	if output := runPosse(t, posseBinary, repo, leadEnv, "merge", "t1", "--execute", "--user-approved", "User approved the local merge"); !strings.Contains(output, "merged") {
 		t.Fatalf("local merge failed: %s", output)
 	}
-	if output := runPosse(t, posseBinary, repo, leadEnv, "ack", "all"); !strings.Contains(output, "acknowledged") {
-		t.Fatalf("could not acknowledge the first Task's Notices before the next Watch check: %s", output)
-	}
+	runPosse(t, posseBinary, repo, leadEnv, "inbox")
 	if got, err := gitCommand(env, repo, "show", "main:e2e-worker-t1.txt"); err != nil || strings.TrimSpace(got) != "worker change t1" {
 		t.Fatalf("Worker change was not merged: %q %v", got, err)
 	}
@@ -813,7 +801,7 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pendingNotices, err := recoveryDB.UndeliveredNotices(context.Background(), project.ID)
+	pendingNotices, err := recoveryDB.Notices(context.Background(), project.ID, true)
 	_ = recoveryDB.Close()
 	if err != nil {
 		t.Fatal(err)
@@ -826,9 +814,7 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 		}
 	}
 	if len(pendingNotices) != 0 {
-		if output := runPosse(t, posseBinary, repo, leadEnv, "ack", "all"); !strings.Contains(output, "acknowledged") {
-			t.Fatalf("could not acknowledge the restart recovery Notice: %s", output)
-		}
+		runPosse(t, posseBinary, repo, leadEnv, "inbox")
 	}
 
 	if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: E2E second change\ndone_when: second commit exists\n---\nCreate one more committed file.\n"), 0o600); err != nil {
@@ -857,7 +843,7 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 	watchEnv := setEnv(env, "HERDR_ENV", "1")
 	watchEnv = setEnv(watchEnv, "HERDR_PANE_ID", project.LeadPaneID)
 	watchEnv = setEnv(watchEnv, "HERDR_WORKSPACE_ID", project.HerdrWorkspaceID)
-	watch := exec.Command(posseBinary, "watch", "--timeout", "60000")
+	watch := exec.Command(posseBinary, "inbox", "--wait")
 	watch.Dir = repo
 	watch.Env = watchEnv
 	var watchOutput bytes.Buffer
@@ -882,7 +868,7 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 	}
 	if !strings.Contains(watchOutput.String(), "E2E worker committed the change") {
 		currentTask, taskErr := db.Task(context.Background(), project.ID, "t2")
-		pending, noticeErr := db.UndeliveredNotices(context.Background(), project.ID)
+		pending, noticeErr := db.Notices(context.Background(), project.ID, true)
 		worker, _ := os.ReadFile(workerLog)
 		t.Fatalf("background watch omitted the Worker completion digest: output=%s task=%#v taskErr=%v pending=%#v noticeErr=%v workerLog=%q", watchOutput.String(), currentTask, taskErr, pending, noticeErr, worker)
 	}
@@ -1052,8 +1038,8 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 	// Force the overlap that used to make the pending-Notice assertion flaky:
 	// Watch delivery is valid while the Lead is focused, but typed delivery is not.
 	watchEnv = setEnv(watchEnv, "HERDR_PANE_ID", project.LeadPaneID)
-	if output := runPosse(t, posseBinary, repo, watchEnv, "watch", "--timeout", "3000"); !strings.Contains(output, "focused guard check") {
-		t.Fatalf("focused Lead's Watch did not receive the Notice: %s", output)
+	if output := runPosse(t, posseBinary, repo, watchEnv, "inbox", "--wait"); !strings.Contains(output, "focused guard check") {
+		t.Fatalf("focused Lead's inbox did not receive the Notice: %s", output)
 	}
 	focusedEnv := setEnv(env, "HERDR_PLUGIN_EVENT_JSON", fmt.Sprintf(`{"event":"pane_focused","data":{"pane_id":%q}}`, project.LeadPaneID))
 	runPosse(t, posseBinary, repo, focusedEnv, "list")
@@ -1065,7 +1051,7 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	undelivered, err := db.UndeliveredNotices(context.Background(), project.ID)
+	undelivered, err := db.Notices(context.Background(), project.ID, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1290,8 +1276,8 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 			}
 			watchEnv = setEnv(watchEnv, "HERDR_PANE_ID", project.LeadPaneID)
 			watchEnv = setEnv(watchEnv, "HERDR_WORKSPACE_ID", project.HerdrWorkspaceID)
-			if output := runPosse(t, posseBinary, repo, watchEnv, "watch", "--timeout", "3000"); !strings.Contains(output, "recovery-worker") {
-				t.Fatalf("live Lead's Watch did not deliver the deferred recovery Notice: %s", output)
+			if output := runPosse(t, posseBinary, repo, watchEnv, "inbox", "--wait"); !strings.Contains(output, "recovery-worker") {
+				t.Fatalf("live Lead's inbox did not deliver the deferred recovery Notice: %s", output)
 			}
 		}
 	}

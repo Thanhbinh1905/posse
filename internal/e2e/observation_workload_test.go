@@ -5,7 +5,6 @@ package e2e
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -242,36 +241,22 @@ func TestObservationWorkloadDiscoversForgeResultsWithoutModelTurns(t *testing.T)
 		t.Fatalf("successful poll created %d PR recovery Notices, want one", got)
 	}
 
-	// The actionable wake is one receipt-backed batch; accepting it leaves
-	// nothing for the next arm to repeat.
-	handoff := func(timeout string) noticeHandoffPayload {
-		command := exec.Command(f.binary, "watch", "--quiet-routine", "--handoff", "--destination", "fake:workload", "--timeout", timeout)
-		command.Dir, command.Env = f.repo, f.leadEnv
-		output, err := command.Output()
-		if err != nil {
-			t.Fatalf("handoff Watch: %v\n%s", err, output)
-		}
+	// The actionable wake is one inbox batch; reading it leaves nothing for
+	// the next read to repeat.
+	inbox := func() inboxBatch {
 		workload.HandoffArms++
-		var payload noticeHandoffPayload
-		if err := json.Unmarshal(decodeE2ECLIOutput(t, output), &payload); err != nil {
-			t.Fatalf("decode handoff: %s: %v", output, err)
+		var batch inboxBatch
+		if output := runPosse(t, f.binary, f.repo, f.leadEnv, "inbox", "--json"); json.Unmarshal([]byte(output), &batch) != nil {
+			t.Fatalf("decode inbox: %s", output)
 		}
-		return payload
+		return batch
 	}
-	wake := handoff("5000")
-	if wake.Delivery.DeliveryID == "" || len(wake.Delivery.NoticeIDs) < 2 {
-		t.Fatalf("handoff did not wake with the pending forge Notices: %#v", wake)
+	if wake := inbox(); len(wake.Notices) < 2 {
+		t.Fatalf("the inbox did not hold the pending forge Notices: %#v", wake)
 	}
 	workload.ActionableWakes++
-	for _, id := range wake.Delivery.NoticeIDs {
-		ack := exec.Command(f.binary, "ack", fmt.Sprint(id))
-		ack.Dir, ack.Env = f.repo, f.leadEnv
-		if output, err := ack.CombinedOutput(); err != nil {
-			t.Fatalf("ack Notice %d: %v\n%s", id, err, output)
-		}
-	}
-	if again := handoff("1000"); again.Delivery.DeliveryID != "" {
-		t.Fatalf("accepted batch woke again: %#v", again)
+	if again := inbox(); len(again.Notices) != 0 {
+		t.Fatalf("a read batch was printed again: %#v", again)
 	}
 
 	workload.ForgeCalls = forgeCalls(t, f)
@@ -339,32 +324,33 @@ func TestObservationWorkloadCountersAreDeterministic(t *testing.T) {
 	if got := len(observationNotices(t, f, "pr_checks_failed")); got != 2 {
 		t.Fatalf("checks Notices = %d, want one per head (2)", got)
 	}
-	handoff := exec.Command(f.binary, "watch", "--quiet-routine", "--handoff", "--destination", "fake:deterministic", "--timeout", "5000")
-	handoff.Dir, handoff.Env = f.repo, f.leadEnv
-	output, err := handoff.Output()
-	if err != nil {
-		t.Fatalf("handoff: %v\n%s", err, output)
+	var wake inboxBatch
+	if output := runPosse(t, f.binary, f.repo, f.leadEnv, "inbox", "--json"); json.Unmarshal([]byte(output), &wake) != nil {
+		t.Fatalf("decode inbox: %s", output)
 	}
 	workload.HandoffArms++
-	var wake noticeHandoffPayload
-	if err := json.Unmarshal(decodeE2ECLIOutput(t, output), &wake); err != nil {
-		t.Fatal(err)
-	}
 	carried := map[int64]bool{}
-	for _, id := range wake.Delivery.NoticeIDs {
-		carried[id] = true
+	for _, notice := range wake.Notices {
+		carried[notice.ID] = true
 	}
 	for _, notice := range observationNotices(t, f, "pr_checks_failed") {
 		if !carried[notice.ID] {
-			t.Fatalf("wake carried %v, missing checks Notice %d", wake.Delivery.NoticeIDs, notice.ID)
+			t.Fatalf("wake carried %#v, missing checks Notice %d", wake.Notices, notice.ID)
 		}
 	}
 	workload.ActionableWakes++
-	workload.ForgeCalls = forgeCalls(t, f) // the handoff Watch's own polls are API cost too
+	workload.ForgeCalls = forgeCalls(t, f)
 	if workload.WatchArms != 5 || workload.HandoffArms != 1 || workload.ActionableWakes != 1 || workload.ModelTurns != 0 || workload.WatchCPU <= 0 {
 		t.Fatalf("counters = %#v", workload)
 	}
 	if prompts, _ := os.ReadFile(filepath.Join(f.root, "lead-prompts.log")); len(prompts) != 0 {
 		t.Fatalf("a model turn was needed: %q", prompts)
 	}
+}
+
+type inboxBatch struct {
+	Notices []struct {
+		ID   int64  `json:"id"`
+		Kind string `json:"kind"`
+	} `json:"notices"`
 }

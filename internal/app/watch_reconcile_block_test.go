@@ -39,7 +39,7 @@ func runOneWatchPass(t *testing.T, fixture startFixture, db *store.DB) string {
 	t.Helper()
 	output := &bytes.Buffer{}
 	ctx := &axi.Context{Context: context.Background(), Out: output, ErrOut: output}
-	if err := fixture.service.runWatchLoop(ctx, db, fixture.project, time.Millisecond, nil); err != nil {
+	if _, err := fixture.service.watchProjectPass(ctx, db, fixture.project, &watchPassState{}); err != nil {
 		t.Fatalf("watch pass: %v\n%s", err, output.String())
 	}
 	return output.String()

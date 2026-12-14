@@ -160,9 +160,6 @@ func (s *Service) finalizeLead(args []string) error {
 			return err
 		}
 	}
-	if err := s.deliverNotices(ctx, db, project); err != nil {
-		return err
-	}
 	return s.regenerateProjects(ctx, db)
 }
 

@@ -376,9 +376,6 @@ func (s *Service) decide(ctx *axi.Context, args []string) error {
 	if err != nil {
 		return axi.Failure("decision_refused", err.Error(), false, "Run `posse decisions` to inspect valid options")
 	}
-	if err := s.deliverNotices(ctx.Context, db, project); err != nil && !isHerdrUnavailable(err) {
-		return err
-	}
 	return ctx.Print(axi.Object{{Key: "decision", Value: decisionOutput(ctx.Context, db, project.ID, decision)}, {Key: "help", Value: []any{"The Lead will receive a Notice to carry out the chosen action"}}})
 }
 

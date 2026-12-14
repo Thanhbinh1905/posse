@@ -54,7 +54,7 @@ func TestListHoldsRestartUntilUpAll(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	notices, err := db.UndeliveredNotices(context.Background(), fixture.projectID)
+	notices, err := db.Notices(context.Background(), fixture.projectID, true)
 	held, heldErr := db.ProjectServerStartedAt(context.Background(), fixture.projectID)
 	_ = db.Close()
 	restoreNotices := 0
@@ -662,9 +662,8 @@ func testConfinedWorkerCommands(t *testing.T, workspace bool) {
 		t.Fatalf("nested child wrote outside the Sandbox: %v", err)
 	}
 	fixture.env = setEnv(fixture.env, "POSSE_TASK_TEMP", scratch)
-	watchOutput := runPosse(t, fixture.binary, fixture.repo, fixture.env, "watch", "--poll-only", "--timeout", "1")
-	if !strings.Contains(watchOutput, "Watch poll completed") {
-		t.Fatalf("Watch pass output = %s", watchOutput)
+	if output := runWatchPass(t, fixture.binary, fixture.repo, fixture.env); !strings.Contains(output, "watch_pass: done") {
+		t.Fatalf("Watch pass output = %s", output)
 	}
 	db, err := store.OpenReadOnly(fixture.home)
 	if err != nil {

@@ -93,9 +93,6 @@ func (s *Service) holdRestore(ctx context.Context, db *store.DB, project store.P
 		if _, err := db.CreateNotice(ctx, store.Notice{ProjectID: project.ID, Kind: "restore_needed", Summary: summary, DataJSON: data}); err != nil {
 			return err
 		}
-		// With no Lead agent, delivery is a Herdr notification to the User.
-		// The Notice stays durable if Herdr cannot show it yet.
-		_ = s.deliverNotices(ctx, db, project)
 	}
 	return errRecoveryHeld
 }
@@ -105,9 +102,7 @@ func (s *Service) holdRestore(ctx context.Context, db *store.DB, project store.P
 // confirmed agent in it. A recovery that failed after bringing every pane
 // back, or a restore the User did by hand, then ends the hold instead of
 // extending it.
-// A missing Lead or Worker keeps the hold for `posse up` (ADR 0035). A Pi or
-// OpenCode Lead whose plugin receiver is missing also stays held so `posse up`
-// can restart it with the plugin.
+// A missing Lead or Worker keeps the hold for `posse up` (ADR 0035).
 func (s *Service) adoptCurrentGeneration(ctx context.Context, db *store.DB, project store.Project, snapshot herdr.Snapshot) (bool, error) {
 	recorded, err := db.ProjectServerStartedAt(ctx, project.ID)
 	if err != nil || recorded == "" || snapshot.ServerStartedAt == "" || recorded == snapshot.ServerStartedAt {
@@ -115,12 +110,6 @@ func (s *Service) adoptCurrentGeneration(ctx context.Context, db *store.DB, proj
 	}
 	if project.IsDown() || !leadPaneLive(project, snapshot) {
 		return false, nil
-	}
-	lead, _ := herdr.FindPane(snapshot.Panes, project.LeadPaneID, project.LeadLabel)
-	if extensionOwnsNotices(s.leadNoticeDelivery(project, lead.Agent)) {
-		if missing, err := s.leadReceiverMissing(project, lead); err != nil || missing {
-			return false, err
-		}
 	}
 	tasks, err := db.Tasks(ctx, project.ID, false)
 	if err != nil {

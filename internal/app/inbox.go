@@ -1,0 +1,120 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/config"
+	"github.com/thanhbinh1905/posse/internal/store"
+)
+
+// inboxFallbackAfter is how long a Notice stays unclaimed before the daemon
+// types the fallback prompt into an idle, unfocused Lead pane.
+const inboxFallbackAfter = 30 * time.Second
+
+var inboxPollInterval = 250 * time.Millisecond
+
+// inbox is `posse inbox [--wait]`: it claims every unclaimed Notice of the
+// Project and prints the batch. Without --wait the output enters the Lead's
+// conversation as the command's result, so the batch counts as seen at once.
+func (s *Service) inbox(ctx *axi.Context, args []string) error {
+	parsed, err := parseArgs("inbox", args, map[string]flagSpec{"wait": {boolean: true}})
+	if err != nil {
+		return err
+	}
+	if len(parsed.Positionals) != 0 {
+		return axi.Usage("inbox does not take positional arguments")
+	}
+	wait := parsed.Bool("wait")
+	db, _, err := s.openDB()
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	project, err := s.projectForCWD(ctx.Context, db)
+	if err != nil {
+		return err
+	}
+	if err := s.requireLead(ctx.Context, db, project); err != nil {
+		return err
+	}
+	for {
+		notices, err := db.ClaimInbox(ctx.Context, project.ID, "lead", !wait)
+		if err != nil && !store.IsBusy(err) {
+			return err
+		}
+		if len(notices) > 0 || !wait && err == nil {
+			return ctx.Print(axi.Object{{Key: "project", Value: project.Name}, {Key: "notices", Value: noticeRows(ctx.Context, db, notices)}, {Key: "help", Value: []any{
+				"Handle each Notice and tell the User the outcome",
+				"Run `posse show <task>` for Task details",
+			}}})
+		}
+		if current, err := db.ProjectByID(ctx.Context, project.ID); err == nil && !projectUp(current) {
+			return ctx.Print(axi.Object{{Key: "project", Value: project.Name}, {Key: "notices", Value: []any{}}, {Key: "state", Value: "project_down"}})
+		}
+		select {
+		case <-ctx.Context.Done():
+			return ctx.Context.Err()
+		case <-time.After(inboxPollInterval):
+		}
+	}
+}
+
+// wakeLead runs each daemon tick for a Project that is up. Claude Code, Pi
+// and OpenCode Leads claim their own Notices through `posse inbox --wait`;
+// the daemon claims a Codex Lead's Notices and queues them into its thread.
+// Any Lead that leaves Notices unclaimed gets one typed prompt per batch.
+func (s *Service) wakeLead(ctx context.Context, db *store.DB, project store.Project, state *watchPassState) error {
+	count, newest, oldest, err := db.UnclaimedInbox(ctx, project.ID)
+	if err != nil || count == 0 {
+		return err
+	}
+	if open, err := db.Notices(ctx, project.ID, true); err == nil {
+		s.dispatchNoticeCommand(ctx, db, project, open)
+	}
+	lead, err := db.ProjectLeadAgent(ctx, project.ID)
+	if err != nil {
+		return err
+	}
+	session := ""
+	if lead.Kind == "codex" && s.leadNoticeDelivery(project, "codex") == config.NoticeDeliveryCodexQueue {
+		if session, err = db.LeadSession(ctx, project.ID, "codex"); err != nil {
+			return err
+		}
+		if session == "" {
+			session = lead.Session
+		}
+	}
+	if session != "" {
+		notices, err := db.ClaimInbox(ctx, project.ID, store.InboxDaemonSession, false)
+		if err != nil || len(notices) == 0 {
+			return err
+		}
+		batch, err := axi.Encode(axi.Object{{Key: "project", Value: project.Name}, {Key: "notices", Value: noticeRows(ctx, db, notices)}})
+		if err == nil {
+			err = queueCodexPrompt(ctx, project.Root, session, "[posse] Notices:\n"+batch)
+		}
+		if err != nil {
+			return errors.Join(err, db.ReleaseInbox(ctx, project.ID, store.InboxDaemonSession))
+		}
+		return nil
+	}
+	if newest <= state.promptedThrough || time.Since(time.UnixMilli(oldest)) < inboxFallbackAfter || project.LeadPaneID == "" {
+		return nil
+	}
+	if idle, err := db.LeadIdle(ctx, project.ID); err != nil || !idle {
+		return err
+	}
+	if err := s.safePrompt(ctx, project.LeadPaneID, fmt.Sprintf("[posse] %d items: run posse inbox", count)); err != nil {
+		var failure *axi.Error
+		if errors.As(err, &failure) && failure.Code == "pane_focused" {
+			return nil
+		}
+		return err
+	}
+	state.promptedThrough = newest
+	return nil
+}

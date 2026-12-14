@@ -222,49 +222,6 @@ func TestMessageDeliveryDoesNotDuplicateAfterOwnerCrash(t *testing.T) {
 	}
 }
 
-func TestNoticeClaimRollsBackWhenPromptFails(t *testing.T) {
-	ctx := context.Background()
-	home := t.TempDir()
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	project, err := db.CreateProject(ctx, "shop", t.TempDir(), "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.SetProjectLead(ctx, project.ID, "w1", "w1:p1", "posse:shop:lead"); err != nil {
-		t.Fatal(err)
-	}
-	project, _ = db.ProjectByID(ctx, project.ID)
-	if _, err := db.CreateNotice(ctx, store.Notice{ProjectID: project.ID, Kind: "task_done", Summary: "ready"}); err != nil {
-		t.Fatal(err)
-	}
-	fake := herdr.NewFake()
-	fake.SnapshotValue = herdr.Snapshot{Panes: []herdr.Pane{{PaneID: "w1:p1", WorkspaceID: "w1", Label: "posse:shop:lead", Agent: "claude", AgentStatus: "idle"}}}
-	fake.Errors["agent.prompt"] = errors.New("prompt failed")
-	service := testService(home, fake)
-	if err := service.deliverNotices(ctx, db, project); err == nil {
-		t.Fatal("prompt failure was not returned")
-	}
-	var claims int
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM notices WHERE project_id=? AND claim_token<>''`, project.ID).Scan(&claims); err != nil || claims != 0 {
-		t.Fatalf("failed prompt left %d Notice claims, %v", claims, err)
-	}
-	fake.Errors["agent.prompt"] = nil
-	if err := service.deliverNotices(ctx, db, project); err != nil {
-		t.Fatal(err)
-	}
-	if fake.CallCount("agent.prompt") != 2 {
-		t.Fatalf("retry prompt calls = %d", fake.CallCount("agent.prompt"))
-	}
-	undelivered, err := db.UndeliveredNotices(ctx, project.ID)
-	if err != nil || len(undelivered) != 0 {
-		t.Fatalf("retry did not deliver Notice: %#v, %v", undelivered, err)
-	}
-}
-
 func TestMessageClaimDoesNotRetryAfterAmbiguousPromptError(t *testing.T) {
 	ctx := context.Background()
 	home := t.TempDir()
@@ -401,65 +358,4 @@ func (a *promptGateAdapter) Call(ctx context.Context, method string, params map[
 		}
 	}
 	return a.Adapter.Call(ctx, method, params)
-}
-
-func TestConcurrentNoticeDeliveryClaimsBatchBeforePrompt(t *testing.T) {
-	ctx := context.Background()
-	home := t.TempDir()
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	project, err := db.CreateProject(ctx, "shop", t.TempDir(), "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.SetProjectLead(ctx, project.ID, "w1", "w1:p1", "posse:shop:lead"); err != nil {
-		t.Fatal(err)
-	}
-	project, err = db.ProjectByID(ctx, project.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.CreateNotice(ctx, store.Notice{ProjectID: project.ID, Kind: "task_done", Summary: "ready"}); err != nil {
-		t.Fatal(err)
-	}
-	fake := herdr.NewFake()
-	fake.SnapshotValue = herdr.Snapshot{Panes: []herdr.Pane{{PaneID: "w1:p1", WorkspaceID: "w1", Label: "posse:shop:lead", Agent: "claude", AgentStatus: "idle"}}}
-	adapter := &promptGateAdapter{Adapter: fake, entered: make(chan struct{}, 2), release: make(chan struct{})}
-	service := testService(home, adapter)
-	start := make(chan struct{})
-	results := make(chan error, 2)
-	for range 2 {
-		go func() {
-			<-start
-			results <- service.deliverNotices(ctx, db, project)
-		}()
-	}
-	close(start)
-	select {
-	case <-adapter.entered:
-	case <-time.After(30 * time.Second):
-		t.Fatal("no Notice prompt started")
-	}
-	select {
-	case err := <-results:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(30 * time.Second):
-		t.Fatal("second Notice delivery did not return while the first prompt was blocked")
-	}
-	close(adapter.release)
-	if err := <-results; err != nil {
-		t.Fatal(err)
-	}
-	if got := fake.CallCount("agent.prompt"); got != 1 {
-		t.Fatalf("Lead prompt calls = %d, want one", got)
-	}
-	notices, err := db.UndeliveredNotices(ctx, project.ID)
-	if err != nil || len(notices) != 0 {
-		t.Fatalf("delivered Notice batch remains pending: %#v, %v", notices, err)
-	}
 }

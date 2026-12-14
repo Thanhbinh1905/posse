@@ -138,7 +138,7 @@ func newerVersion(current, latest string) bool {
 	return x > a || x == a && (y > b || y == b && z > c)
 }
 func (s *Service) update(ctx *axi.Context, args []string) error {
-	parsed, err := parseArgs("update", args, map[string]flagSpec{"check": {boolean: true}, "version": {}, "force": {boolean: true}, "stop-watches": {boolean: true}})
+	parsed, err := parseArgs("update", args, map[string]flagSpec{"check": {boolean: true}, "version": {}, "force": {boolean: true}})
 	if err != nil {
 		return err
 	}
@@ -151,9 +151,6 @@ func (s *Service) update(ctx *axi.Context, args []string) error {
 	}
 	if parsed.Bool("force") && parsed.Bool("check") {
 		return axi.Usage("--force cannot be combined with --check")
-	}
-	if parsed.Bool("stop-watches") && parsed.Bool("check") {
-		return axi.Usage("--stop-watches cannot be combined with --check")
 	}
 	home, err := s.homePath()
 	if err != nil {
@@ -168,17 +165,9 @@ func (s *Service) update(ctx *axi.Context, args []string) error {
 				"Build and install the desired source revision instead", "Run `posse up` in a Project folder to start the daemon without replacing its Lead", "Use `posse update --check` to inspect the latest release")
 		}
 	}
-	watches, err := s.runningWatches(ctx.Context, home)
-	if err != nil {
-		return axi.Failure("watch_discovery_failed", err.Error(), false, "Check process-table access and run `posse update --check` again")
-	}
 	release, err := s.fetchRelease(ctx.Context, tag)
 	if err != nil {
-		message := err.Error()
-		if parsed.Bool("check") && len(watches) > 0 {
-			message += "; running watches: " + formatWatchProcesses(watches)
-		}
-		return axi.Failure("release_unavailable", message, true, "Retry when GitHub is reachable")
+		return axi.Failure("release_unavailable", err.Error(), true, "Retry when GitHub is reachable")
 	}
 	if parsed.Bool("check") {
 		if tag == "" {
@@ -186,61 +175,26 @@ func (s *Service) update(ctx *axi.Context, args []string) error {
 				return axi.Failure("update_cache_failed", "could not save the release check: "+err.Error(), true, "Retry `posse update --check`")
 			}
 		}
-		help := []any{updateInstallHelp}
-		if len(watches) > 0 {
-			help = append(help, "Running Watches re-exec automatically after an update; pass `--stop-watches` only to force-stop them")
-		}
 		if ctx.Human {
-			return renderUpdateCheckHuman(ctx, s.currentVersion(), release.Tag, watches)
+			return renderUpdateCheckHuman(ctx, s.currentVersion(), release.Tag)
 		}
-		return ctx.Print(axi.Object{{Key: "update", Value: axi.Row{{Key: "current", Value: s.currentVersion()}, {Key: "latest", Value: release.Tag}}}, {Key: "changelog", Value: release.Body}, {Key: "watches", Value: watchRows(watches, false)}, {Key: "help", Value: help}})
+		return ctx.Print(axi.Object{{Key: "update", Value: axi.Row{{Key: "current", Value: s.currentVersion()}, {Key: "latest", Value: release.Tag}}}, {Key: "changelog", Value: release.Body}, {Key: "help", Value: []any{updateInstallHelp}}})
 	}
 	if tag == "" && !newerVersion(s.currentVersion(), release.Tag) {
 		return axi.Failure("already_current", "no newer release is available", false, "Run `posse setup` to finish or repair integration setup", "Use `posse update --version vX.Y.Z` to select a release")
 	}
 	var installed updateInstallResult
-	var stopped []watchProcess
-	if err := s.installRelease(ctx.Context, release, parsed.Bool("force"), parsed.Bool("stop-watches"), &installed, &stopped); err != nil {
+	if err := s.installRelease(ctx.Context, release, parsed.Bool("force"), &installed); err != nil {
 		return err
 	}
-	result := axi.Object{{Key: "installed", Value: release.Tag}, {Key: "binary", Value: installed.binary}, {Key: "backup", Value: installed.backup}, {Key: "stopped_watches", Value: watchRows(stopped, true)}, {Key: "reexec_watches", Value: watchRows(installed.reexecWatches, true)}, {Key: "help", Value: []any{"Installation and setup completed; restart agent sessions to load updated integrations", "Run `posse doctor` to verify the installed setup"}}}
-	if installed.reexecWarning != "" {
-		result = append(result, axi.Field{Key: "watch_reexec_warning", Value: installed.reexecWarning})
-	}
+	result := axi.Object{{Key: "installed", Value: release.Tag}, {Key: "binary", Value: installed.binary}, {Key: "backup", Value: installed.backup}, {Key: "help", Value: []any{"Installation and setup completed; restart agent sessions to load updated integrations", "Run `posse doctor` to verify the installed setup"}}}
 	if installed.backupWarning != "" {
 		result = append(result, axi.Field{Key: "binary_backup_warning", Value: installed.backupWarning})
 	}
 	if ctx.Human {
-		return renderUpdateInstalledHuman(ctx, s.currentVersion(), release.Tag, installed.binary, stopped, installed.reexecWatches, installed.reexecWarning, installed.backupWarning)
+		return renderUpdateInstalledHuman(ctx, s.currentVersion(), release.Tag, installed.binary, installed.backupWarning)
 	}
 	return ctx.Print(result)
-}
-
-func watchRows(processes []watchProcess, includeRestart bool) []axi.Object {
-	rows := make([]axi.Object, 0, len(processes))
-	for _, process := range processes {
-		row := axi.Object{
-			{Key: "pid", Value: process.PID},
-			{Key: "project", Value: process.Project},
-			{Key: "kind", Value: process.Kind},
-		}
-		if includeRestart {
-			restart := "The Lead restarts its background Watch on its next wake"
-			if process.PollOnly {
-				restart = "The Project watch re-execs this process after installation, or the next posse command repairs it"
-			} else if process.StopHook {
-				restart = "The legacy Claude Stop hook owns the next bounded Notice wait"
-			} else if process.QuietRoutine {
-				restart = "The Lead extension restarts this process automatically"
-			}
-			if process.ForceKilled {
-				restart += " (SIGKILL required)"
-			}
-			row = append(row, axi.Field{Key: "restart", Value: restart})
-		}
-		rows = append(rows, row)
-	}
-	return rows
 }
 
 func (s *Service) requireUserUpdateCaller(ctx context.Context, home string) error {
@@ -298,22 +252,16 @@ func (s *Service) requireUserUpdateCaller(ctx context.Context, home string) erro
 // by an interactive shell's `up` prompt.
 type updateInstallResult struct {
 	binary, backup string
-	reexecWatches  []watchProcess
-	reexecWarning  string
 	backupWarning  string
 }
 
-func (s *Service) installRelease(ctx context.Context, release githubRelease, force, stopWatches bool, installed *updateInstallResult, stopped *[]watchProcess) error {
+func (s *Service) installRelease(ctx context.Context, release githubRelease, force bool, installed *updateInstallResult) error {
 	home, err := s.homePath()
 	if err != nil {
 		return err
 	}
 	if err := s.requireUserUpdateCaller(ctx, home); err != nil {
 		return err
-	}
-	watches, err := s.runningWatches(ctx, home)
-	if err != nil {
-		return axi.Failure("watch_discovery_failed", err.Error(), false, "Check process-table access and run `posse update --check` again")
 	}
 	manifest, found, err := readSetupManifest(filepath.Join(home, setupManifestName))
 	if err != nil {
@@ -460,19 +408,6 @@ func (s *Service) installRelease(ctx context.Context, release githubRelease, for
 			return fmt.Errorf("backup installed binary: %w", err)
 		}
 	}
-	if stopWatches {
-		current, err := s.runningWatches(ctx, home)
-		if err != nil {
-			_ = os.Remove(binaryBackup)
-			return axi.Failure("watch_discovery_failed", err.Error(), false, "Check process-table access and retry the update")
-		}
-		stoppedProcesses, err := stopWatchProcesses(ctx, home, current)
-		if err != nil {
-			_ = os.Remove(binaryBackup)
-			return axi.Failure("watch_stop_failed", err.Error(), false, "Inspect the listed process IDs before retrying")
-		}
-		*stopped = stoppedProcesses
-	}
 	// Setup, run below with the new binary, starts the daemon again.
 	if err := daemon.Stop(ctx, home); err != nil {
 		_ = os.Remove(binaryBackup)
@@ -526,13 +461,6 @@ func (s *Service) installRelease(ctx context.Context, release githubRelease, for
 		installed.backupWarning = "could not remove previous binary backup " + binaryBackup + ": " + err.Error()
 	}
 	installed.binary, installed.backup = destination, backup
-	if !stopWatches && len(watches) > 0 {
-		if err := requestWatchReexec(home, watches); err != nil {
-			installed.reexecWarning = err.Error()
-		} else {
-			installed.reexecWatches = watches
-		}
-	}
 	return nil
 }
 func decodeCLIOutputInto(output []byte, target any) error {

@@ -12,9 +12,10 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
-func runWatchPass(t *testing.T, binary, cwd string, env []string) {
+func runWatchPass(t *testing.T, binary, cwd string, env []string) string {
 	t.Helper()
-	runPosse(t, binary, cwd, env, "_watch-pass")
+	ensureFixtureDaemon(t, binary, cwd, env)
+	return runPosse(t, binary, cwd, env, "_watch-pass")
 }
 
 // waitForWatchPasses runs up to passes Watch passes and reports whether

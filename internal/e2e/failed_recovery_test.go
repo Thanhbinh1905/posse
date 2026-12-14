@@ -86,7 +86,7 @@ func TestFailedRestoreIsBoundedAndPluginEventsStartNothing(t *testing.T) {
 	waitForRecoveryRequest(t, h.session.requests, "agent.prompt")
 	// Read and Notice commands must not wait for the active recovery claim,
 	// enter its relaunch path, or fail because its prompt-wait is failing.
-	for _, args := range [][]string{{"show", "t1"}, {"ack", "all"}, {"lead"}, {"watch", "--timeout", "10"}} {
+	for _, args := range [][]string{{"show", "t1"}, {"inbox"}, {"lead"}} {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		read := exec.CommandContext(ctx, h.binary, args...)
 		read.Dir, read.Env = f.repo, f.env
@@ -131,8 +131,8 @@ func TestFailedRestoreIsBoundedAndPluginEventsStartNothing(t *testing.T) {
 	if after.Launches != before.Launches+2 || workerStarts() != 2 || state.Status != "exhausted" || state.Attempts != 2 || notices != 1 {
 		t.Fatalf("failed recovery not bounded: launches %d -> %d, starts=%d state=%#v Notices=%d", before.Launches, after.Launches, workerStarts(), state, notices)
 	}
-	// Acknowledgement and another server generation must not re-arm exhaustion.
-	for _, args := range [][]string{{"show", "t1"}, {"ack", "all"}, {"lead"}} {
+	// Reading the inbox and another server generation must not re-arm exhaustion.
+	for _, args := range [][]string{{"show", "t1"}, {"inbox"}, {"lead"}} {
 		if code, out := f.run(t, "", args...); code != 0 {
 			t.Fatalf("%v after exhaustion: %d %s", args, code, out)
 		}

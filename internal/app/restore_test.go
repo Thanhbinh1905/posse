@@ -218,7 +218,7 @@ func TestUpAllRestoresRecordedClaudeLeadOverLeadKind(t *testing.T) {
 	if code := cli.Run([]string{"up", "--all"}); code != 0 || !strings.Contains(output.String(), "state: restored") {
 		t.Fatalf("up --all = %d: %s", code, output)
 	}
-	if pending, err := db.UndeliveredNotices(ctx, project.ID); err != nil || len(pending) != 0 {
+	if pending, err := db.Notices(ctx, project.ID, true); err != nil || len(pending) != 0 {
 		t.Fatalf("restore left its restore_needed Notice for the restored Lead: %#v, %v", pending, err)
 	}
 	var starts []herdr.CallRecord
@@ -502,22 +502,6 @@ func adoptionFixture(t *testing.T) (string, *store.DB, store.Project, *herdr.Fak
 	return home, db, project, fake
 }
 
-func TestClaudeLeadReceiverAlertDoesNotBlockGenerationAdoption(t *testing.T) {
-	stubLeadReceiver(t, false, 0)
-	ctx := context.Background()
-	home, db, project, fake := adoptionFixture(t)
-	cfg, err := config.Load(home, project.Name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := testService(home, fake).reconcileProject(ctx, db, project, cfg, false); err != nil {
-		t.Fatalf("reconcile with a missing Claude receiver = %v, want adoption", err)
-	}
-	if generation, err := db.ProjectServerStartedAt(ctx, project.ID); err != nil || generation != "new-generation" {
-		t.Fatalf("generation = %q, %v; want new-generation adopted", generation, err)
-	}
-}
-
 func TestNativeHerdrWorkerResumeRaisesRelaunchNotice(t *testing.T) {
 	ctx := context.Background()
 	home, db, project, fake := adoptionFixture(t)
@@ -626,7 +610,7 @@ func TestWatchAdoptsGenerationWhenEveryPaneIsLive(t *testing.T) {
 	if generation, err := db.ProjectServerStartedAt(ctx, project.ID); err != nil || generation != "new-generation" {
 		t.Fatalf("generation = %q, %v; want new-generation adopted", generation, err)
 	}
-	pending, err := db.UndeliveredNotices(ctx, project.ID)
+	pending, err := db.Notices(ctx, project.ID, true)
 	if err != nil || len(pending) != 0 {
 		t.Fatalf("native turn end produced pending Notices = %#v, %v", pending, err)
 	}

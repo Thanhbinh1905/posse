@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/thanhbinh1905/posse/internal/store"
 )
@@ -106,7 +107,18 @@ func TestResearchNoticeAcknowledgementTearsDownUnbornRepository(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = os.Chmod(scratchParent, 0o700) })
-			runPosseExpectingFailure(t, f, f.repo, f.leadEnv, "teardown_incomplete", "ack", noticeID)
+			runPosse(t, f.binary, f.repo, f.leadEnv, "inbox")
+			if !waitForCondition(30*time.Second, func() bool {
+				notices, err := db.Notices(context.Background(), f.projectID, true)
+				for _, notice := range notices {
+					if notice.TaskID == task.ID && notice.Kind == "teardown_incomplete" {
+						return true
+					}
+				}
+				return err != nil
+			}) {
+				t.Fatalf("seen task_done of %s did not attempt Teardown", taskID)
+			}
 			f.waitState(t, taskID, store.StateReported)
 			sandbox, err := db.SandboxByTask(context.Background(), task.ID)
 			if err != nil || sandbox.State != "held" {
@@ -119,9 +131,8 @@ func TestResearchNoticeAcknowledgementTearsDownUnbornRepository(t *testing.T) {
 				t.Fatalf("retry teardown %s: %s", taskID, output)
 			}
 		} else {
-			output := runPosse(t, f.binary, f.repo, f.leadEnv, "ack", noticeID)
-			if !strings.Contains(output, "acknowledged: 1") {
-				t.Fatalf("ack %s: %s", noticeID, output)
+			if output := runPosse(t, f.binary, f.repo, f.leadEnv, "inbox"); !strings.Contains(output, "Report ready") {
+				t.Fatalf("inbox did not print the task_done Notice of %s: %s", taskID, output)
 			}
 		}
 		f.waitState(t, taskID, store.StateTornDown)

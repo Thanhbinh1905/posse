@@ -2061,7 +2061,7 @@ func TestWatchPollsPRsAtConfiguredInterval(t *testing.T) {
 	if code, output, errOutput := fixture.run("merge", "t1"); code != 0 {
 		t.Fatalf("open PR exit=%d output=%s error=%s", code, output, errOutput)
 	}
-	if _, err := fixture.db.AckNotices(context.Background(), fixture.project.ID, []string{"all"}); err != nil {
+	if _, err := fixture.db.ClaimInbox(context.Background(), fixture.project.ID, "lead", true); err != nil {
 		t.Fatal(err)
 	}
 	fake, ok := fixture.service.Herdr.(*herdr.Fake)

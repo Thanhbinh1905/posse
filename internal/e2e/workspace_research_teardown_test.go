@@ -440,18 +440,10 @@ esac
 					t.Fatalf("discard created %d new teardown_incomplete Notices", incompleteAfterApply-incompleteBeforeApply)
 				}
 			}
-			// A receipt claim can temporarily block ack, so retry the direct ack
-			// until it succeeds.
-			ackOutput := ""
-			if ok, reason := waitForEvent(t, func() bool {
-				ackOutput = runPosse(t, binary, workspace, leadEnv, "ack", noticeID)
-				return strings.Contains(ackOutput, "acknowledged: 1")
-			}, nil); !ok {
-				t.Fatalf("task_done Notice %s was not acknowledged: %s: %s", noticeID, reason, ackOutput)
-			}
+			inboxOutput := runPosse(t, binary, workspace, leadEnv, "inbox")
 			if current, ok, reason := waitForTaskState(t, db, project.ID, test.taskID, store.StateTornDown); !ok {
 				sandboxes, _ := db.Sandboxes(context.Background(), project.ID)
-				t.Fatalf("ack did not complete Teardown: %s: ack=%s task=%#v sandboxes=%#v", reason, ackOutput, current, sandboxes)
+				t.Fatalf("a seen task_done Notice %s did not complete Teardown: %s: inbox=%s task=%#v sandboxes=%#v", noticeID, reason, inboxOutput, current, sandboxes)
 			}
 			sandboxes, err := db.Sandboxes(context.Background(), project.ID)
 			if err != nil {
@@ -754,19 +746,7 @@ esac
 		if noticeID == "" {
 			t.Fatalf("repair-baseline Task has no task_done Notice: %#v", notices)
 		}
-		ackOutput := ""
-		ackedOrTornDown, _ := waitForEvent(t, func() bool {
-			ackOutput = runPosse(t, binary, workspace, leadEnv, "ack", noticeID)
-			if strings.Contains(ackOutput, "acknowledged: 1") {
-				return true
-			}
-			current, err := db.Task(context.Background(), project.ID, "t9")
-			return err == nil && current.State == store.StateTornDown
-		}, nil)
-		if !ackedOrTornDown {
-			current, _ := db.Task(context.Background(), project.ID, "t9")
-			t.Fatalf("ack or an already-committed acknowledgement did not repair Report Teardown: %s; task=%#v", ackOutput, current)
-		}
+		runPosse(t, binary, workspace, leadEnv, "inbox")
 		if current, ok, reason := waitForTaskState(t, db, project.ID, "t9", store.StateTornDown); !ok {
 			t.Fatalf("restored baseline did not allow Teardown retry: %s: %#v", reason, current)
 		}

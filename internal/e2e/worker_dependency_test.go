@@ -49,7 +49,7 @@ func TestWorkerParksUntilDependencyLands(t *testing.T) {
 	}
 	runPosse(t, f.binary, f.repo, f.leadEnv, "merge", "t2", "--execute", "--user-approved", "User approved the CI fix merge")
 	watchEnv := setEnv(f.leadEnv, "POSSE_WATCH_TOKEN", "")
-	runPosse(t, f.binary, f.repo, watchEnv, "watch", "--poll-only", "--timeout", "1")
+	runWatchPass(t, f.binary, f.repo, watchEnv)
 	resumed := f.task(t, "t1")
 	if resumed.State != store.StateWorking || resumed.Launches != worker.Launches || resumed.WorktreePath != worker.WorktreePath || resumed.PaneID != worker.PaneID {
 		t.Fatalf("landing did not resume the same Worker: %+v", resumed)

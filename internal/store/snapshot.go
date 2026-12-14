@@ -325,10 +325,6 @@ func (db *DB) ProjectSnapshotPath(project string) string {
 	return filepath.Join(filepath.Dir(db.Path), "projects", project, "project.toml")
 }
 
-func (db *DB) NoticeDeliverySnapshotPath(project string) string {
-	return filepath.Join(filepath.Dir(db.Path), "projects", project, "notice-delivery.toml")
-}
-
 func (db *DB) PersistTask(ctx context.Context, taskID int64) error {
 	return db.persistTask(ctx, taskID, true)
 }
@@ -1121,11 +1117,6 @@ func (db *DB) RebuildFromSnapshots(ctx context.Context, home string) (int, error
 	snapshots := make([]TaskSnapshot, 0, len(paths))
 	projects := map[int64]Project{}
 	members := map[int64][]ProjectRepo{}
-	type deliverySnapshotCandidate struct {
-		path     string
-		snapshot NoticeDeliverySnapshot
-	}
-	deliveryCandidates := map[string][]deliverySnapshotCandidate{}
 	projectStates := map[int64]projectStateSnapshot{}
 	projectSnapshotAt := map[int64]int64{}
 	projectIDsByIdentity := map[string]int64{}
@@ -1202,24 +1193,6 @@ func (db *DB) RebuildFromSnapshots(ctx context.Context, home string) (int, error
 			memberSnapshotSeq[snapshot.Project.ID] = snapshot.Task.Seq
 		}
 		snapshots = append(snapshots, snapshot)
-	}
-	deliveryPaths, err := filepath.Glob(filepath.Join(home, "projects", "*", "notice-delivery.toml"))
-	if err != nil {
-		return 0, err
-	}
-	for _, path := range deliveryPaths {
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return 0, err
-		}
-		var snapshot NoticeDeliverySnapshot
-		if _, err := toml.Decode(string(data), &snapshot); err != nil {
-			return 0, fmt.Errorf("decode %s: %w", path, err)
-		}
-		if snapshot.Version != 1 || snapshot.Project.ID == 0 || snapshot.Project.Name == "" || filepath.Base(path) != "notice-delivery.toml" {
-			return 0, fmt.Errorf("invalid Notice delivery snapshot %s", path)
-		}
-		deliveryCandidates[snapshot.Project.UUID] = append(deliveryCandidates[snapshot.Project.UUID], deliverySnapshotCandidate{path: path, snapshot: snapshot})
 	}
 	maxID := int64(0)
 	known := make(map[string]bool, len(snapshots))
@@ -1301,37 +1274,6 @@ func (db *DB) RebuildFromSnapshots(ctx context.Context, home string) (int, error
 			projectIDsByUUID[project.UUID] = projectID
 		}
 	}
-	deliverySnapshots := make(map[int64]NoticeDeliverySnapshot, len(deliveryCandidates))
-	for projectUUID, candidates := range deliveryCandidates {
-		projectID, exists := projectIDsByUUID[projectUUID]
-		if !exists {
-			return 0, fmt.Errorf("Notice delivery snapshot Project UUID %q does not match any Project", projectUUID)
-		}
-		project := projects[projectID]
-		selected := -1
-		for index, candidate := range candidates {
-			if filepath.Base(filepath.Dir(candidate.path)) == project.Name {
-				selected = index
-				break
-			}
-		}
-		if selected < 0 {
-			selected = 0
-			for index := 1; index < len(candidates); index++ {
-				if latestDeliveryUpdate(candidates[index].snapshot) > latestDeliveryUpdate(candidates[selected].snapshot) {
-					selected = index
-				}
-			}
-		}
-		snapshot := candidates[selected].snapshot
-		if snapshot.Project.UUID == "" || snapshot.Project.UUID != project.UUID {
-			return 0, fmt.Errorf("Notice delivery snapshot Project UUID %q does not match recovered Project UUID %q", snapshot.Project.UUID, project.UUID)
-		}
-		if snapshot.Project.ID != project.ID {
-			return 0, fmt.Errorf("Notice delivery snapshot Project UUID %q has ID %d, current Project ID is %d", projectUUID, snapshot.Project.ID, project.ID)
-		}
-		deliverySnapshots[projectID] = snapshot
-	}
 	for _, project := range projects {
 		recovered, err := recoverBranchSnapshots(ctx, project, known, maxID)
 		if err != nil {
@@ -1369,7 +1311,7 @@ func (db *DB) RebuildFromSnapshots(ctx context.Context, home string) (int, error
 		projectStates[snapshot.Project.ID] = state
 	}
 	sort.Slice(snapshots, func(i, j int) bool { return snapshots[i].Task.ID < snapshots[j].Task.ID })
-	if err := db.rebuild(ctx, snapshots, projects, members, projectStates, deliverySnapshots); err != nil {
+	if err := db.rebuild(ctx, snapshots, projects, members, projectStates); err != nil {
 		return 0, err
 	}
 	for _, snapshot := range snapshots {
@@ -1414,18 +1356,7 @@ func recoverBranchSnapshots(ctx context.Context, project Project, known map[stri
 	return recovered, nil
 }
 
-func latestDeliveryUpdate(snapshot NoticeDeliverySnapshot) int64 {
-	latest := snapshot.CapturedAt
-	for _, delivery := range snapshot.Deliveries {
-		updatedAt := delivery.UpdatedAt * int64(time.Millisecond)
-		if updatedAt > latest {
-			latest = updatedAt
-		}
-	}
-	return latest
-}
-
-func (db *DB) rebuild(ctx context.Context, snapshots []TaskSnapshot, projects map[int64]Project, members map[int64][]ProjectRepo, projectStates map[int64]projectStateSnapshot, deliverySnapshots map[int64]NoticeDeliverySnapshot) error {
+func (db *DB) rebuild(ctx context.Context, snapshots []TaskSnapshot, projects map[int64]Project, members map[int64][]ProjectRepo, projectStates map[int64]projectStateSnapshot) error {
 	snapshotTasks := make(map[int64]TaskSnapshot, len(snapshots))
 	for _, snapshot := range snapshots {
 		if _, exists := snapshotTasks[snapshot.Task.ID]; exists {
@@ -1444,7 +1375,7 @@ func (db *DB) rebuild(ctx context.Context, snapshots []TaskSnapshot, projects ma
 	if _, err := tx.ExecContext(ctx, `DROP TRIGGER IF EXISTS greenhouse_review_requests_no_delete`); err != nil {
 		return err
 	}
-	for _, table := range []string{"task_review_usage", "greenhouse_review_requests", "task_launch_usage", "provider_finding_events", "fix_round_provider_findings", "provider_findings", "provider_finding_patterns", "review_cap_grants", "task_adoptions", "merge_queue_entries", "notice_notifications", "approvals", "events", "messages", "notice_delivery_receipts", "notices", "decision_evidence", "decisions", "decision_notice_cursors", "report_acceptances", "report_reviews", "signals", "completed_rider_busy", "transitions", "intents", "resource_leases", "mounts", "project_runtime", "lead_start_claims", "validation_stage_results", "validation_candidates", "validation_fix_rounds", "branch_author_invalidated_verdicts", "branch_authorship", "review_dispositions", "review_carries", "review_finding_events", "review_findings", "review_patterns", "review_rounds", "review_receipts", "review_verdicts", "review_targets", "task_launch_identities", "task_plan_revisions", "task_target_changes", "pr_body_markers", "pr_task_watch_failures", "delivery_operations", "deliveries", "task_repos", "project_repos", "repo_watch_state", "pr_observations", "project_watch_state"} {
+	for _, table := range []string{"task_review_usage", "greenhouse_review_requests", "task_launch_usage", "provider_finding_events", "fix_round_provider_findings", "provider_findings", "provider_finding_patterns", "review_cap_grants", "task_adoptions", "merge_queue_entries", "approvals", "events", "messages", "notices", "decision_evidence", "decisions", "decision_notice_cursors", "report_acceptances", "report_reviews", "signals", "completed_rider_busy", "transitions", "intents", "resource_leases", "mounts", "project_runtime", "lead_start_claims", "validation_stage_results", "validation_candidates", "validation_fix_rounds", "branch_author_invalidated_verdicts", "branch_authorship", "review_dispositions", "review_carries", "review_finding_events", "review_findings", "review_patterns", "review_rounds", "review_receipts", "review_verdicts", "review_targets", "task_launch_identities", "task_plan_revisions", "task_target_changes", "pr_body_markers", "pr_task_watch_failures", "delivery_operations", "deliveries", "task_repos", "project_repos", "repo_watch_state", "pr_observations", "project_watch_state"} {
 		if _, err := tx.ExecContext(ctx, "DELETE FROM "+table); err != nil {
 			return err
 		}
@@ -1790,12 +1721,6 @@ func (db *DB) rebuild(ctx context.Context, snapshots []TaskSnapshot, projects ma
 			if _, err := tx.ExecContext(ctx, `INSERT INTO decision_notice_cursors(project_id,last_notice_id) VALUES(?,?)`, projectID, state.DecisionNoticeCursor); err != nil {
 				return err
 			}
-		}
-	}
-	for projectID, snapshot := range deliverySnapshots {
-		project := projects[projectID]
-		if err := db.RestoreNoticeDeliverySnapshot(ctx, tx, snapshot, project, projectStates[projectID].CapturedAt); err != nil {
-			return fmt.Errorf("restore Notice delivery snapshot for Project %d: %w", projectID, err)
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `CREATE TRIGGER IF NOT EXISTS greenhouse_review_requests_no_delete BEFORE DELETE ON greenhouse_review_requests BEGIN SELECT RAISE(ABORT, 'Greenhouse review request is insert-only'); END`); err != nil {

@@ -200,7 +200,7 @@ func TestQueuedTaskAdmittedByOneWatchPoll(t *testing.T) {
 	t.Parallel()
 	f := newQueuedAdmissionFixture(t)
 	f.freeSlot(t)
-	runPosse(t, f.binary, f.repo, setEnv(f.leadEnv, "POSSE_WATCH_TOKEN", ""), "watch", "--poll-only", "--timeout", "1")
+	runWatchPass(t, f.binary, f.repo, setEnv(f.leadEnv, "POSSE_WATCH_TOKEN", ""))
 	if task := f.task(t, "t2"); task.State == store.StateQueued {
 		t.Fatalf("one watch poll left t2 queued with a free Worker slot: %#v", task.State)
 	}
@@ -221,7 +221,7 @@ func TestWatchAdmitsQueuedTaskAfterDoneWorkerReleasesSlot(t *testing.T) {
 	f.writeGraphQLPulls(t, fakePull{alias: "pr1", state: "OPEN", checks: "PENDING", review: "REVIEW_REQUIRED", mergeable: "MERGEABLE", head: head})
 	runPosse(t, f.binary, f.repo, f.leadEnv, "start", "--brief", brief, "--name", "queued-change", "--queue")
 	watchEnv := setEnv(f.leadEnv, "POSSE_WATCH_TOKEN", "")
-	runPosse(t, f.binary, f.repo, watchEnv, "watch", "--poll-only", "--timeout", "1")
+	runWatchPass(t, f.binary, f.repo, watchEnv)
 	if queued := f.mustTask(t, "t2"); queued.State != store.StateQueued || queued.SandboxID != 0 || queued.PaneID != "" || queued.Branch != "" {
 		t.Fatalf("Watch admitted t2 while done t1 still held its slot: state=%s sandbox=%d pane=%q branch=%q", queued.State, queued.SandboxID, queued.PaneID, queued.Branch)
 	}
@@ -234,7 +234,7 @@ func TestWatchAdmitsQueuedTaskAfterDoneWorkerReleasesSlot(t *testing.T) {
 	if count, err := f.db.ActiveWorkerCount(t.Context(), f.project.ID); err != nil || count != 0 {
 		t.Fatalf("after release, slot accounting = %d, want 0: %v", count, err)
 	}
-	runPosse(t, f.binary, f.repo, watchEnv, "watch", "--poll-only", "--timeout", "1")
+	runWatchPass(t, f.binary, f.repo, watchEnv)
 	if queued := f.mustTask(t, "t2"); queued.State == store.StateQueued {
 		t.Fatalf("Watch left t2 queued after t1 released its Worker and Sandbox:\n%s", runPosse(t, f.binary, f.repo, f.leadEnv, "show", "t2"))
 	}
@@ -271,7 +271,7 @@ func TestHeldProjectWatchPollNamesTheGenerationBlocker(t *testing.T) {
 	}
 	watchEnv := setEnv(f.leadEnv, "POSSE_WATCH_TOKEN", "")
 	for range 2 {
-		runPosse(t, f.binary, f.repo, watchEnv, "watch", "--poll-only", "--timeout", "1")
+		runWatchPass(t, f.binary, f.repo, watchEnv)
 	}
 	if task := f.task(t, "t2"); task.State != store.StateQueued {
 		t.Fatalf("a held Project admitted t2: %#v", task.State)

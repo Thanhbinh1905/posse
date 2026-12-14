@@ -54,7 +54,7 @@ func TestNotifyCommandReceivesOnlyUserActionableNoticePayload(t *testing.T) {
 	fake := herdr.NewFake()
 	fake.SnapshotValue = herdr.Snapshot{Panes: []herdr.Pane{{PaneID: "w1:p1", WorkspaceID: "w1", Label: "posse:shop:lead", Agent: "claude", AgentStatus: "idle"}}}
 	service := testService(home, fake)
-	if err := service.deliverNotices(context.Background(), db, project); err != nil {
+	if err := service.wakeLead(context.Background(), db, project, &watchPassState{}); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(3 * time.Second)
@@ -110,13 +110,13 @@ func TestNotifyCommandFailureDoesNotBlockNoticeDelivery(t *testing.T) {
 	fake.SnapshotValue = herdr.Snapshot{Panes: []herdr.Pane{{PaneID: "w1:p1", WorkspaceID: "w1", Label: "posse:shop:lead", Agent: "claude", AgentStatus: "idle"}}}
 	service := testService(home, fake)
 	started := time.Now()
-	if err := service.deliverNotices(context.Background(), db, project); err != nil {
+	if err := service.wakeLead(context.Background(), db, project, &watchPassState{}); err != nil {
 		t.Fatal(err)
 	}
 	if time.Since(started) > time.Second {
 		t.Fatal("failed notify command delayed Notice delivery")
 	}
-	remaining, err := db.UndeliveredNotices(context.Background(), project.ID)
+	remaining, err := db.Notices(context.Background(), project.ID, true)
 	if err != nil || len(remaining) != 0 {
 		t.Fatalf("Notice delivery blocked by notify command: %d, %v; Herdr calls: %#v", len(remaining), err, fake.Calls)
 	}
@@ -168,7 +168,6 @@ func TestNoticeNeedsUserUsesLowkeyReportingKinds(t *testing.T) {
 		wantUserAction bool
 	}{
 		{kind: "task_failed", wantUserAction: true},
-		{kind: "notice_delivery_delayed", wantUserAction: true},
 		{kind: "pr_merged", wantUserAction: true},
 		{kind: "merge_ready", mergeAutonomy: "ask", wantUserAction: true},
 		{kind: "merge_ready", mergeAutonomy: "auto", wantUserAction: false},
@@ -240,7 +239,7 @@ func TestNotifyCommandDispatchesNewNoticesDuringHerdrThrottle(t *testing.T) {
 	fake := herdr.NewFake()
 	fake.SnapshotValue = herdr.Snapshot{FocusedPaneID: "w1:p1", Panes: []herdr.Pane{{PaneID: "w1:p1", WorkspaceID: "w1", Label: "posse:shop:lead", Agent: "claude", AgentStatus: "idle", Focused: true}}}
 	service := testService(home, fake)
-	if err := service.deliverNotices(context.Background(), db, project); err != nil {
+	if err := service.wakeLead(context.Background(), db, project, &watchPassState{}); err != nil {
 		t.Fatal(err)
 	}
 	waitForNotifyLines(t, payloadPath, 1)
@@ -248,13 +247,13 @@ func TestNotifyCommandDispatchesNewNoticesDuringHerdrThrottle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := service.deliverNotices(context.Background(), db, project); err != nil {
+	if err := service.wakeLead(context.Background(), db, project, &watchPassState{}); err != nil {
 		t.Fatal(err)
 	}
 	if fake.CallCount("notification.show") != 1 {
 		t.Fatalf("Herdr popup count during throttle = %d, want 1", fake.CallCount("notification.show"))
 	}
-	if err := service.deliverNotices(context.Background(), db, project); err != nil {
+	if err := service.wakeLead(context.Background(), db, project, &watchPassState{}); err != nil {
 		t.Fatal(err)
 	}
 	lines := waitForNotifyLines(t, payloadPath, 2)
@@ -273,7 +272,7 @@ func TestNotifyCommandDispatchesNewNoticesDuringHerdrThrottle(t *testing.T) {
 	if _, err := db.RebuildFromSnapshots(context.Background(), home); err != nil {
 		t.Fatal(err)
 	}
-	notices, err := db.UndeliveredNotices(context.Background(), project.ID)
+	notices, err := db.Notices(context.Background(), project.ID, true)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -7,14 +7,13 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
-func TestLeadMessageUsesTargetNoticeReceiver(t *testing.T) {
+func TestLeadMessageReachesTargetInbox(t *testing.T) {
 	f := newWorkerTabsFixtureWithManualWatchOwner(t)
 	receiverRepo := filepath.Join(f.root, "receiver")
 	initRepository(t, receiverRepo, filepath.Join(f.root, "receiver-origin.git"), f.env)
@@ -43,13 +42,9 @@ func TestLeadMessageUsesTargetNoticeReceiver(t *testing.T) {
 			Kind    string `json:"kind"`
 			Summary string `json:"summary"`
 		} `json:"notices"`
-		Delivery struct {
-			ID    string `json:"delivery_id"`
-			Token string `json:"owner_token"`
-		} `json:"delivery"`
 	}
-	output = string(decodeE2ECLIOutput(t, []byte(runPosse(t, f.binary, receiverRepo, receiverEnv, "watch", "--handoff", "--destination", "fake:receiver", "--timeout", "2000"))))
-	if err := json.Unmarshal([]byte(output), &batch); err != nil || batch.Project != "receiver" || batch.Delivery.ID == "" || batch.Delivery.Token == "" {
+	output = string(decodeE2ECLIOutput(t, []byte(runPosse(t, f.binary, receiverRepo, receiverEnv, "inbox"))))
+	if err := json.Unmarshal([]byte(output), &batch); err != nil || batch.Project != "receiver" {
 		t.Fatalf("receiver batch = %s, err = %v", output, err)
 	}
 	found := false
@@ -64,19 +59,8 @@ func TestLeadMessageUsesTargetNoticeReceiver(t *testing.T) {
 	if !found {
 		t.Fatalf("Notice %d missing from %s", sent.NoticeID, output)
 	}
-	accept := []string{"watch", "--receipt", batch.Delivery.ID, "--receipt-token", batch.Delivery.Token, "--receipt-outcome", "accepted"}
-	runPosseExpectingFailure(t, f, f.repo, f.leadEnv, "no rows", accept...)
-	runPosse(t, f.binary, receiverRepo, receiverEnv, accept...)
-	runPosse(t, f.binary, receiverRepo, receiverEnv, "ack", strconv.FormatInt(sent.NoticeID, 10))
-
-	db, err := store.OpenReadOnly(f.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	receipt, err := db.NoticeDelivery(context.Background(), batch.Delivery.ID)
-	if err != nil || receipt.State != "accepted" || receipt.ProjectID == f.projectID {
-		t.Fatalf("stored Notice receipt = %+v, err = %v", receipt, err)
+	if output := runPosse(t, f.binary, f.repo, f.leadEnv, "inbox"); strings.Contains(output, message) {
+		t.Fatalf("the sender's inbox received its own message: %s", output)
 	}
 }
 
@@ -108,7 +92,7 @@ func TestLeadMessageRequiresLeadAndQueuesWithoutReceiver(t *testing.T) {
 	if err != nil || project.LeadPaneID != "" {
 		t.Fatalf("send should not start the target Lead: %+v, err = %v", project, err)
 	}
-	notices, err := db.UndeliveredNotices(ctx, project.ID)
+	notices, err := db.Notices(ctx, project.ID, true)
 	if err != nil || len(notices) != 1 || notices[0].Kind != "lead_message" || notices[0].Summary != "Message from the shop Lead: Keep this pending" {
 		t.Fatalf("pending target Notices = %+v, err = %v", notices, err)
 	}

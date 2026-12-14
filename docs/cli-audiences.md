@@ -21,7 +21,6 @@ The User-facing CLI is limited to commands the User invokes directly. The Lead a
 | `posse preferences path` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
 | `posse preferences set` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
 | `posse preferences move` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
-| `posse lowkey` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
 | `posse list` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
 | `posse queue` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
 | `posse queue move` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
@@ -67,10 +66,9 @@ The User-facing CLI is limited to commands the User invokes directly. The Lead a
 | `posse research cancel` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
 | `posse sync` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
 | `posse teardown` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
-| `posse watch` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
+| `posse inbox` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
 | `posse pool` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
 | `posse clean` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
-| `posse ack` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
 | `posse project` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
 | `posse project add` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
 | `posse project init` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
@@ -118,7 +116,7 @@ The User-facing CLI is limited to commands the User invokes directly. The Lead a
 
 ## Agent relays
 
-The Pi and OpenCode adapters invoke `posse watch` and forward its AXI output verbatim. The Lead acknowledges handled Notice IDs with `posse ack`; the adapters do not inspect Notice or receipt fields.
+The Pi and OpenCode Lead adapters run `posse inbox --wait` and forward its AXI output verbatim; they do not inspect Notice fields.
 
 ## Human-facing output
 

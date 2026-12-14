@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"os"
-	"strings"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/store"
@@ -60,49 +59,6 @@ func legacyAgentSession(harness string) string {
 
 func legacyAdapterForbidden() error {
 	return axi.Failure("legacy_adapter_forbidden", "legacy adapter routes are available only to the matching Project Lead agent", false)
-}
-
-func (s *Service) legacyAdapterWatch(ctx *axi.Context, args []string) error {
-	if !ctx.JSON {
-		return legacyAdapterForbidden()
-	}
-	parsed, err := parseArgs("legacy adapter watch", args, map[string]flagSpec{
-		"destination": {}, "receipt": {}, "receipt-outcome": {}, "receipt-token": {},
-		"continue-fresh": {boolean: true}, "handoff": {boolean: true}, "quiet-routine": {boolean: true}, "timeout": {},
-	})
-	if err != nil {
-		return err
-	}
-	harness := legacyAgentHarness()
-	if parsed.Bool("handoff") && parsed.Flags["receipt"] == "" {
-		adapter, session, ok := strings.Cut(parsed.Flags["destination"], ":")
-		if !ok || session == "" || adapter != harness || !oneOfString(adapter, "pi", "opencode") || len(parsed.Positionals) != 0 || !parsed.Bool("quiet-routine") || parsed.Flags["timeout"] != "" || parsed.Flags["receipt-outcome"] != "" || parsed.Flags["receipt-token"] != "" {
-			return legacyAdapterForbidden()
-		}
-		db, _, err := s.requireLegacyAdapterLead(ctx.Context, harness, session)
-		if err != nil {
-			return err
-		}
-		_ = db.Close()
-		return s.wait(ctx, args)
-	}
-	if parsed.Flags["receipt"] == "" || parsed.Bool("handoff") || parsed.Flags["destination"] != "" || parsed.Bool("quiet-routine") || parsed.Bool("continue-fresh") || parsed.Flags["timeout"] != "" || len(parsed.Positionals) != 0 || !oneOfString(parsed.Flags["receipt-outcome"], "accepted", "rejected", "uncertain") || !oneOfString(harness, "pi", "opencode") {
-		return legacyAdapterForbidden()
-	}
-	db, project, err := s.requireLegacyAdapterLead(ctx.Context, harness, legacyAgentSession(harness))
-	if err != nil {
-		return err
-	}
-	delivery, deliveryErr := db.NoticeDelivery(ctx.Context, parsed.Flags["receipt"])
-	_ = db.Close()
-	if deliveryErr != nil {
-		return legacyAdapterForbidden()
-	}
-	adapter, session, destinationOK := strings.Cut(delivery.Destination, ":")
-	if delivery.ProjectID != project.ID || !destinationOK || adapter != harness || session != legacyAgentSession(harness) {
-		return legacyAdapterForbidden()
-	}
-	return s.wait(ctx, args)
 }
 
 func (s *Service) legacyAdapterResearch(handler func(*axi.Context, []string) error) func(*axi.Context, []string) error {

@@ -34,6 +34,10 @@ func Map(source, name string, raw []byte) (kind, skill string) {
 			if text(p, "notification_type") == "permission_prompt" {
 				kind = "approval_wait"
 			}
+		case "SessionStart":
+			if source := text(p, "source"); source == "startup" || source == "resume" {
+				kind = "session_start"
+			}
 		case "SessionEnd":
 			kind = "exit"
 		case "StopFailure":

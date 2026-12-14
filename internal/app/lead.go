@@ -459,9 +459,6 @@ func (s *Service) upCore(ctx *axi.Context, parsed upArgs) (returnErr error) {
 		if err := s.regenerateProjects(ctx.Context, db); err != nil {
 			return err
 		}
-		if err := s.deliverNotices(ctx.Context, db, project); err != nil {
-			return herdrError(err)
-		}
 	} else {
 		snapshot, err = s.Herdr.Snapshot(ctx.Context)
 		if err != nil {

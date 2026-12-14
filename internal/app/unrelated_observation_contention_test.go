@@ -486,7 +486,7 @@ func TestSignalSaysDeferredMaintenanceNeedsNoAction(t *testing.T) {
 }
 
 func TestReadCommandRecordsDeliveryDuringLaterContention(t *testing.T) {
-	for _, kind := range []string{"notice", "message"} {
+	for _, kind := range []string{"message"} {
 		t.Run(kind, func(t *testing.T) {
 			fixture := newPRMergeFixture(t, "local", store.StateWorking)
 			ctx := context.Background()
@@ -495,16 +495,7 @@ func TestReadCommandRecordsDeliveryDuringLaterContention(t *testing.T) {
 				t.Fatal(err)
 			}
 			var delivered func() (bool, error)
-			if kind == "notice" {
-				noticeID, err := fixture.db.CreateNotice(ctx, store.Notice{ProjectID: project.ID, Kind: "task_done", Summary: "Delivered during contention"})
-				if err != nil {
-					t.Fatal(err)
-				}
-				delivered = func() (bool, error) {
-					notices, err := fixture.db.NoticesByIDs(ctx, project.ID, []int64{noticeID})
-					return err == nil && len(notices) == 1 && notices[0].DeliveredAt != 0, err
-				}
-			} else {
+			{
 				messageID, err := fixture.db.QueueMessage(ctx, fixture.task.ID, "Delivered during contention", false)
 				if err != nil {
 					t.Fatal(err)

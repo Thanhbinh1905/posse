@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"crypto/sha256"
+	"debug/buildinfo"
 	"encoding/hex"
 	"fmt"
 	"os"
@@ -51,6 +52,9 @@ func (s *Service) runDaemon(ctx *axi.Context, args []string) error {
 	logf := func(format string, values ...any) {
 		fmt.Fprintf(ctx.ErrOut, time.Now().Format(time.RFC3339)+" "+format+"\n", values...)
 	}
+	if err := db.ReleaseInbox(runCtx, 0, store.InboxDaemonSession); err != nil {
+		return err
+	}
 	states := map[int64]*watchPassState{}
 	err = daemon.Run(runCtx, home, func(passContext context.Context, requested bool) (bool, error) {
 		projects, err := db.Projects(passContext)
@@ -66,6 +70,9 @@ func (s *Service) runDaemon(ctx *axi.Context, args []string) error {
 			if state == nil {
 				state = &watchPassState{}
 				states[project.ID] = state
+			}
+			if err := s.wakeLead(passContext, db, project, state); err != nil {
+				logf("Lead wake failed for %s: %v", project.Name, err)
 			}
 			if !requested && time.Now().Before(state.nextIdlePass) {
 				if needed, err := db.ProjectNeedsPass(passContext, project.ID); err == nil && !needed {
@@ -92,6 +99,13 @@ func (s *Service) runDaemon(ctx *axi.Context, args []string) error {
 	return err
 }
 
+// posseExecutable reports whether path is Posse's CLI, so a test binary
+// never starts a daemon.
+var posseExecutable = func(path string) bool {
+	info, err := buildinfo.ReadFile(path)
+	return err == nil && info.Path == "github.com/thanhbinh1905/posse/cmd/posse"
+}
+
 // startDaemon starts the daemon of this home when a Project is up and no
 // daemon runs. A daemon started with no Project up would exit at once.
 func (s *Service) startDaemon(ctx context.Context, db *store.DB) error {
@@ -100,7 +114,7 @@ func (s *Service) startDaemon(ctx context.Context, db *store.DB) error {
 		return err
 	}
 	binary, err := os.Executable()
-	if err != nil || !watchExecutableVerifier(binary) {
+	if err != nil || !posseExecutable(binary) {
 		return err
 	}
 	if up, err := anyProjectUp(ctx, db); err != nil || !up {

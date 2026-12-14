@@ -314,11 +314,11 @@ func (s *Service) printProjectHome(ctx *axi.Context, db *store.DB, project store
 				active = append(active, row)
 			}
 		}
-		pending, err := db.UndeliveredNotices(ctx.Context, project.ID)
+		pending, _, _, err := db.UnclaimedInbox(ctx.Context, project.ID)
 		if err != nil {
 			return err
 		}
-		result = axi.Object{{Key: "project", Value: project.Name}, {Key: "watch", Value: watchRow(home, project)}, {Key: "tasks", Value: active}, {Key: "needs_you", Value: attention}, {Key: "undelivered_notices", Value: len(pending)}, {Key: "next_action", Value: help[0]}}
+		result = axi.Object{{Key: "project", Value: project.Name}, {Key: "watch", Value: watchRow(home, project)}, {Key: "tasks", Value: active}, {Key: "needs_you", Value: attention}, {Key: "undelivered_notices", Value: pending}, {Key: "next_action", Value: help[0]}}
 	}
 	if project.IsParked() {
 		result = append(result, axi.Field{Key: "project_state", Value: "parked"}, axi.Field{Key: "reason", Value: projectParkReason()})
@@ -408,11 +408,7 @@ func homeHelp(project store.Project, tasks []store.Task, notices []store.Notice)
 		help = append(help, "Run `posse list` to inspect Worker progress")
 	}
 	if len(notices) > 0 {
-		ids := make([]string, len(notices))
-		for index, notice := range notices {
-			ids[index] = strconv.FormatInt(notice.ID, 10)
-		}
-		help = append(help, "Run `posse ack "+strings.Join(ids, ",")+"` after handling these Notices")
+		help = append(help, "Run `posse inbox` to read new Notices")
 	} else if project.IsDirectory() {
 		help = append(help, "Directory Projects support exploration and planning only")
 	}

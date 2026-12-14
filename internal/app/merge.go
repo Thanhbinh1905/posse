@@ -327,9 +327,6 @@ func (s *Service) merge(ctx *axi.Context, args []string) (returnErr error) {
 		}); err != nil {
 			return err
 		}
-		if err := s.deliverNotices(ctx.Context, db, project); err != nil {
-			return err
-		}
 		task.State = store.StateMerging
 		if !parsed.Bool("execute") {
 			if err := s.regenerateProjects(ctx.Context, db); err != nil {

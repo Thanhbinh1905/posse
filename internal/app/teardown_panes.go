@@ -76,6 +76,13 @@ func (s *Service) autoTeardownMergedTasks(ctx context.Context, db *store.DB, pro
 	if err != nil {
 		return err
 	}
+	if autoTeardownMode(cfg) == "finished" {
+		reported, err := db.SeenReportedTasks(ctx, project.ID)
+		if err != nil {
+			return err
+		}
+		tasks = append(tasks, reported...)
+	}
 	for _, task := range tasks {
 		mergedPR := deliveredByPullRequest(task.MergeMode)
 		if project.IsWorkspace() {

@@ -127,13 +127,7 @@ func (f *workspacePRReadinessFixture) writeView(t *testing.T, head, review strin
 
 func (f *workspacePRReadinessFixture) poll(t *testing.T) []byte {
 	t.Helper()
-	command := exec.Command(f.base.binary, "watch", "--poll-only", "--timeout", "2500")
-	command.Dir, command.Env = f.workspace, f.leadEnv
-	output, err := command.CombinedOutput()
-	if err != nil {
-		t.Fatalf("posse watch --poll-only: %v\n%s", err, output)
-	}
-	return output
+	return []byte(runWatchPass(t, f.base.binary, f.workspace, f.leadEnv))
 }
 
 func (f *workspacePRReadinessFixture) mergeReadyCount(t *testing.T) int {
@@ -417,15 +411,7 @@ esac
 	}) {
 		t.Fatal("Worker did not complete its first turn")
 	}
-	watch := exec.Command(fixture.binary, "watch", "--poll-only", "--timeout", "30000")
-	watch.Dir, watch.Env = fixture.repo, fixture.leadEnv
-	if err := watch.Start(); err != nil {
-		t.Fatalf("start Project Watch: %v", err)
-	}
-	defer func() {
-		_ = watch.Process.Kill()
-		_ = watch.Wait()
-	}()
+	ensureFixtureDaemon(t, fixture.binary, fixture.repo, fixture.leadEnv)
 	if !waitForCondition(10*time.Second, func() bool {
 		var turnEnded int
 		err := fixture.db.QueryRowContext(context.Background(), `SELECT turn_ended FROM completed_rider_busy WHERE task_id=?`, fixture.mustTask(t, "t1").ID).Scan(&turnEnded)
@@ -609,15 +595,7 @@ func TestWorkspacePRReadinessDoesNotOutliveDoneState(t *testing.T) {
 	if err := os.WriteFile(fixture.blockPath, []byte("block\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	command := exec.Command(fixture.base.binary, "watch", "--poll-only", "--timeout", "30000")
-	command.Dir, command.Env = fixture.workspace, fixture.leadEnv
-	if err := command.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		_ = command.Process.Kill()
-		_ = command.Wait()
-	}()
+	ensureFixtureDaemon(t, fixture.base.binary, fixture.workspace, fixture.leadEnv)
 	if !waitForCondition(10*time.Second, func() bool {
 		_, err := os.Stat(fixture.startedPath)
 		return err == nil
@@ -916,51 +894,6 @@ func TestDoneSignalRefusesStaleWorkerInstanceAfterRelaunch(t *testing.T) {
 		if signal.Verb == "done" {
 			t.Fatalf("stale completion was recorded: signal=%+v", signal)
 		}
-	}
-}
-
-func TestAckedClaudeWakeResolvesReceiptInSameTurn(t *testing.T) {
-	fixture := newAcknowledgedNoticeFixture(t)
-	defer fixture.db.Close()
-
-	code, output := fixture.cli(t, "watch", "--handoff", "--destination", fixture.destination, "--timeout", "2000")
-	if code != 0 {
-		t.Fatalf("deliver Notice wake: %s", output)
-	}
-	var batch noticeHandoffPayload
-	if err := json.Unmarshal(decodeE2ECLIOutput(t, output), &batch); err != nil {
-		t.Fatalf("decode Notice wake %q: %v", output, err)
-	}
-	if len(batch.Notices) != 1 || batch.Notices[0].ID != fixture.noticeID || batch.Delivery.State != "printed" {
-		t.Fatalf("delivered Notice wake = %+v", batch)
-	}
-
-	code, output = fixture.cli(t, "ack", strconv.FormatInt(fixture.noticeID, 10))
-	if code != 0 {
-		t.Fatalf("ack Notice in the wake's turn: %s", output)
-	}
-	delivery, err := fixture.db.NoticeDelivery(context.Background(), batch.Delivery.DeliveryID)
-	if err != nil || delivery.State != "accepted" || delivery.AcceptedAt == 0 {
-		t.Fatalf("acked Notice batch receipt = %+v, %v; want accepted", delivery, err)
-	}
-	notices, err := fixture.db.NoticesByIDs(context.Background(), fixture.project.ID, []int64{fixture.noticeID})
-	if err != nil || len(notices) != 1 || notices[0].AckedAt == 0 || notices[0].DeliveredAt == 0 {
-		t.Fatalf("acked Notice was not accepted as delivered: %+v, %v", notices, err)
-	}
-
-	nextID, err := fixture.db.CreateNotice(context.Background(), store.Notice{ProjectID: fixture.project.ID, Kind: "needs_decision", Summary: "Next Notice after the acknowledged batch"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	code, output = fixture.cli(t, "watch", "--handoff", "--destination", fixture.destination, "--timeout", "2000")
-	if code != 0 {
-		t.Fatalf("deliver the next Notice after acknowledgement: %s", output)
-	}
-	if err := json.Unmarshal(decodeE2ECLIOutput(t, output), &batch); err != nil {
-		t.Fatalf("decode next Notice wake %q: %v", output, err)
-	}
-	if len(batch.Notices) != 1 || batch.Notices[0].ID != nextID {
-		t.Fatalf("next wake repeated or lost a Notice: %+v", batch)
 	}
 }
 

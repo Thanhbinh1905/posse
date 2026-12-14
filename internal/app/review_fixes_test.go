@@ -453,7 +453,7 @@ func TestReviewReconcileFailuresDoNotBlockCommandSurface(t *testing.T) {
 		if code, output, errOutput := fixture.run("merge", "t1"); code != 0 {
 			t.Fatalf("open PR exit=%d output=%s error=%s", code, output, errOutput)
 		}
-		if _, err := fixture.db.AckNotices(context.Background(), fixture.project.ID, []string{"all"}); err != nil {
+		if _, err := fixture.db.ClaimInbox(context.Background(), fixture.project.ID, "lead", true); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(filepath.Join(fixture.bin, "gh"), []byte("#!/bin/sh\nexec sleep 30\n"), 0o700); err != nil {
