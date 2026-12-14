@@ -95,7 +95,7 @@ func TestContractI4ConfiguredSkillRequired(t *testing.T) {
 	if state := f.show(t, "t1").State; state == "done" {
 		t.Fatal("unused configured skill admitted done")
 	}
-	f.ok(t, task.Worktree, env, "_skill-use", "posse-unslop")
+	f.ok(t, task.Worktree, env, "_event", "pi", "tool_call", `{"toolName":"read","input":{"path":"/skills/posse-unslop/SKILL.md"}}`)
 	f.done(t, task)
 	f.state(t, "t1", "done")
 }

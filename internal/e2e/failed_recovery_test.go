@@ -65,7 +65,7 @@ func TestFailedRestoreIsBoundedAndPluginEventsStartNothing(t *testing.T) {
 	f.env = setEnv(f.env, "HERDR_PLUGIN_EVENT_JSON", fmt.Sprintf(`{"event":"pane.agent_status_changed","data":{"pane_id":%q,"agent_status":"working"}}`, f.project.LeadPaneID))
 	// A Herdr restart seen by plugin events and the startup hook relaunches
 	// nothing (ADR 0035).
-	for _, args := range [][]string{{"_ingest"}, {"_herdr_started"}, {"list"}} {
+	for _, args := range [][]string{{"_event", "herdr", "pane.closed"}, {"_herdr_started"}, {"list"}} {
 		if code, out := f.run(t, "", args...); code != 0 {
 			t.Fatalf("%v after a Herdr restart: %d %s", args, code, out)
 		}
@@ -141,7 +141,7 @@ func TestFailedRestoreIsBoundedAndPluginEventsStartNothing(t *testing.T) {
 	h.session.serverAt += "-again"
 	h.session.mu.Unlock()
 	for i := 0; i < 5; i++ {
-		if code, out := f.run(t, "", "_ingest"); code != 0 {
+		if code, out := f.run(t, "", "_event", "herdr", "pane.closed"); code != 0 {
 			t.Fatalf("late event: %d %s", code, out)
 		}
 		if code, out := f.run(t, "", "up", "--all"); code != 0 {
@@ -257,7 +257,7 @@ func TestExplicitRelaunchSettlesPendingRecovery(t *testing.T) {
 		t.Fatalf("explicit relaunch: %d %s", code, out)
 	}
 	for i := 0; i < 3; i++ {
-		if code, out := f.run(t, "", "_ingest"); code != 0 {
+		if code, out := f.run(t, "", "_event", "herdr", "pane.closed"); code != 0 {
 			t.Fatalf("late event: %d %s", code, out)
 		}
 	}
@@ -440,7 +440,7 @@ func TestRecoveryCrashConsumesFinalAttempt(t *testing.T) {
 		t.Fatalf("restore did not crash after spawn: %d %s", code, out)
 	}
 	for i := 0; i < 5; i++ {
-		if code, out := f.run(t, "", "_ingest"); code != 0 {
+		if code, out := f.run(t, "", "_event", "herdr", "pane.closed"); code != 0 {
 			t.Fatalf("late event: %d %s", code, out)
 		}
 		if code, out := f.run(t, "", "up", "--all"); code != 0 {

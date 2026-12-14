@@ -3445,7 +3445,7 @@ func (db *DB) StallTasks(ctx context.Context, projectID int64) ([]Task, error) {
 	}
 	tasks := make([]Task, 0, len(rows))
 	for _, row := range rows {
-		tasks = append(tasks, Task{ID: row.ID, ProjectID: row.ProjectID, Seq: int(row.Seq), Title: row.Title, State: State(row.State), PaneID: row.PaneID, PaneLabel: row.PaneLabel, WorktreePath: row.WorktreePath, LastOutputHash: row.LastOutputHash, LastWorktreeHash: row.LastWorktreeHash, LastProgressAt: row.LastProgressAt})
+		tasks = append(tasks, Task{ID: row.ID, ProjectID: row.ProjectID, Seq: int(row.Seq), Title: row.Title, State: State(row.State), PaneID: row.PaneID, PaneLabel: row.PaneLabel, WorktreePath: row.WorktreePath, LastOutputHash: row.LastOutputHash, LastWorktreeHash: row.LastWorktreeHash, LastProgressAt: row.LastProgressAt, AgentStatus: row.AgentStatus, AgentStatusSince: row.AgentStatusSince})
 	}
 	return tasks, nil
 }
@@ -3860,19 +3860,6 @@ func (db *DB) CreateWorkerExitedNotice(ctx context.Context, task Task, now time.
 		return err
 	}
 	return db.PersistProject(ctx, task.ProjectID)
-}
-
-func (db *DB) AddEvent(ctx context.Context, kind, paneID, dataJSON string, at int64) error {
-	if at == 0 {
-		at = time.Now().UnixMilli()
-	}
-	if dataJSON == "" {
-		dataJSON = "{}"
-	}
-	if err := db.queries.InsertEvent(ctx, dbgen.InsertEventParams{ReceivedAt: at, Kind: kind, PaneID: paneID, DataJson: dataJSON}); err != nil {
-		return err
-	}
-	return db.queries.PruneEvents(ctx, time.Now().Add(-7*24*time.Hour).UnixMilli())
 }
 
 func IsNotFound(err error) bool { return errors.Is(err, sql.ErrNoRows) }

@@ -1,0 +1,132 @@
+package harness
+
+import (
+	"encoding/json"
+	"path/filepath"
+	"regexp"
+	"strings"
+)
+
+// Map translates native hook names without inferring state from terminal output.
+func Map(source, name string, raw []byte) (kind, skill string) {
+	var p map[string]any
+	if json.Unmarshal(raw, &p) != nil || p == nil {
+		return "unknown", ""
+	}
+	kind = "unknown"
+	switch source {
+	case "claude", "codex":
+		if text(p, "agent_id") != "" {
+			return kind, ""
+		}
+		switch name {
+		case "UserPromptSubmit":
+			kind = "turn_start"
+		case "Stop":
+			kind = "turn_end"
+		case "notify":
+			if text(p, "type") == "agent-turn-complete" {
+				kind = "turn_end"
+			}
+		case "PermissionRequest":
+			kind = "approval_wait"
+		case "Notification":
+			if text(p, "notification_type") == "permission_prompt" {
+				kind = "approval_wait"
+			}
+		case "SessionEnd":
+			kind = "exit"
+		case "StopFailure":
+			if e := text(p, "error"); e == "rate_limit" || e == "billing_error" {
+				kind = "usage_limit"
+			}
+		case "PostToolUse":
+			skill = toolSkill(text(p, "tool_name"), object(p, "tool_input"))
+		}
+	case "pi":
+		switch name {
+		case "agent_start":
+			kind = "turn_start"
+		case "agent_settled":
+			kind = "turn_end"
+		case "ui_prompt_start":
+			kind = "approval_wait"
+		case "session_shutdown":
+			kind = "exit"
+		case "after_provider_response":
+			if p["status"] == float64(429) {
+				kind = "usage_limit"
+			}
+		case "agent_end":
+			messages, _ := p["messages"].([]any)
+			for _, m := range messages {
+				v, _ := m.(map[string]any)
+				if text(v, "role") == "assistant" && text(v, "stopReason") == "error" {
+					kind = "usage_limit"
+				}
+			}
+		case "tool_call":
+			skill = toolSkill(text(p, "toolName"), object(p, "input"))
+		}
+	case "opencode":
+		props := object(p, "properties")
+		switch name {
+		case "session.status":
+			switch text(object(props, "status"), "type") {
+			case "busy":
+				kind = "turn_start"
+			case "retry":
+				kind = "usage_limit"
+			}
+		case "session.idle":
+			kind = "turn_end"
+		case "permission.asked", "question.asked":
+			kind = "approval_wait"
+		case "server.instance.disposed", "dispose":
+			kind = "exit"
+		case "tool.execute.after":
+			skill = toolSkill(text(p, "tool"), object(p, "args"))
+		}
+	case "herdr":
+		switch name {
+		case "pane.exited", "pane.closed", "workspace.closed":
+			kind = "pane_exit"
+		}
+	}
+	if skill != "" {
+		kind = "skill"
+	}
+	return kind, skill
+}
+
+func text(p map[string]any, key string) string           { s, _ := p[key].(string); return s }
+func object(p map[string]any, key string) map[string]any { v, _ := p[key].(map[string]any); return v }
+
+func toolSkill(tool string, input map[string]any) string {
+	switch strings.ToLower(tool) {
+	case "skill":
+		name := text(input, "skill")
+		if name == "" {
+			name = text(input, "name")
+		}
+		return name[strings.LastIndex(name, ":")+1:]
+	case "read":
+		for _, key := range []string{"file_path", "path", "filePath"} {
+			path := text(input, key)
+			if filepath.Base(path) == "SKILL.md" {
+				return filepath.Base(filepath.Dir(path))
+			}
+		}
+	case "bash", "shell", "exec_command":
+		command := text(input, "command")
+		if command == "" {
+			command = text(input, "cmd")
+		}
+		// Only file-reading commands count, not mentions in output or writes.
+		match := regexp.MustCompile(`(?:^|[;&|]\s*)\s*(?:cat|head|tail|sed|less|more)\s+[^\n;&|]*?([^\s'"/]+)/SKILL\.md`).FindStringSubmatch(command)
+		if len(match) > 1 {
+			return match[1]
+		}
+	}
+	return ""
+}

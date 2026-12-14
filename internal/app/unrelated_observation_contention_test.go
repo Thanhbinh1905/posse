@@ -296,9 +296,11 @@ func TestSignalDoneSurvivesOtherTasksObservationContention(t *testing.T) {
 	}
 	defer tx.Rollback()
 	for seq := 2; seq <= taskCount; seq++ {
+		worktree := filepath.Join(fixture.root, fmt.Sprintf("task-%d", seq))
+		gitTest(t, fixture.root, "init", "--quiet", worktree)
 		result, err := tx.ExecContext(ctx, `INSERT INTO tasks(project_id,seq,type,title,state,landing_mode,worktree_path,pane_id,pane_label,herdr_workspace_id,created_at,updated_at) VALUES(?,?,?,?,'working',?,?,?,?,?,1,1)`,
 			fixture.project.ID, seq, "research", fmt.Sprintf("Review %d", seq), "local",
-			filepath.Join(fixture.root, fmt.Sprintf("task-%d", seq)), "w3:p1",
+			worktree, "w3:p1",
 			fmt.Sprintf("posse:shop:t%d", seq), "w3")
 		if err != nil {
 			t.Fatal(err)

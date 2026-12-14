@@ -33,7 +33,6 @@ type Querier interface {
 	DeleteResourceLeasesByIntent(ctx context.Context, intentID int64) error
 	DeleteSandbox(ctx context.Context, arg DeleteSandboxParams) (sql.Result, error)
 	InsertApproval(ctx context.Context, arg InsertApprovalParams) error
-	InsertEvent(ctx context.Context, arg InsertEventParams) error
 	InsertLeadStartClaim(ctx context.Context, arg InsertLeadStartClaimParams) (sql.Result, error)
 	InsertNotice(ctx context.Context, arg InsertNoticeParams) (sql.Result, error)
 	InsertProject(ctx context.Context, arg InsertProjectParams) (sql.Result, error)
@@ -68,7 +67,6 @@ type Querier interface {
 	ProjectByName(ctx context.Context, name string) (Project, error)
 	ProjectByRoot(ctx context.Context, root string) (Project, error)
 	Projects(ctx context.Context) ([]Project, error)
-	PruneEvents(ctx context.Context, receivedAt int64) error
 	QueueMessage(ctx context.Context, arg QueueMessageParams) (sql.Result, error)
 	QueuedMessageTaskIDs(ctx context.Context, projectID int64) ([]int64, error)
 	QueuedTaskIDs(ctx context.Context, projectID int64) ([]int64, error)

@@ -617,6 +617,9 @@ func TestWatchAdoptsGenerationWhenEveryPaneIsLive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := db.RecordHarnessEvent(ctx, "claude", "Stop", "turn_end", "", "", "", task.PaneID, `{}`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := testService(home, fake).reconcileProject(ctx, db, project, cfg, false); err != nil {
 		t.Fatalf("reconcile with every pane live in the new generation = %v, want adoption", err)
 	}
@@ -624,12 +627,12 @@ func TestWatchAdoptsGenerationWhenEveryPaneIsLive(t *testing.T) {
 		t.Fatalf("generation = %q, %v; want new-generation adopted", generation, err)
 	}
 	pending, err := db.UndeliveredNotices(ctx, project.ID)
-	if err != nil || len(pending) != 1 || pending[0].Kind != "worker_interrupted" {
-		t.Fatalf("adoption pending Notices = %#v, %v; want worker_interrupted", pending, err)
+	if err != nil || len(pending) != 0 {
+		t.Fatalf("native turn end produced pending Notices = %#v, %v", pending, err)
 	}
-	notices, err := db.Notices(ctx, project.ID, false)
-	if err != nil || len(notices) != 2 || notices[1].Kind != "worker_interrupted" {
-		t.Fatalf("adoption Notices = %#v, %v; want restore_needed and worker_interrupted", notices, err)
+	updated, err := db.Task(ctx, project.ID, "t1")
+	if err != nil || updated.AgentStatus != "idle" || updated.State != store.StateWorking {
+		t.Fatalf("native turn end lost during adoption: %#v, %v", updated, err)
 	}
 	if count := fake.CallCount("agent.start") + fake.CallCount("agent.stop"); count != 0 {
 		t.Fatalf("adoption started or stopped %d agents: %#v", count, fake.Calls)

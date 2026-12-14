@@ -398,6 +398,7 @@ func TestLeadLaunchByKind(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		launch.Args = withoutEventArgs(launch.Args)
 		return launch
 	}
 	instructions := filepath.Join(home, "projects", "shop", "lead.md")
@@ -623,7 +624,7 @@ func TestOpenCodeLeadLaunchAndPluginConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	plugin := filepath.Join(home, "projects", "shop", "lead-opencode-plugin.js")
-	if !equalStrings(inline.Plugin, []string{"file://" + plugin}) {
+	if !equalStrings(inline.Plugin, []string{"file://" + plugin, "file://" + filepath.Join(home, "projects", "shop", "events", "events.js")}) {
 		t.Fatalf("inline plugin config = %#v", inline)
 	}
 	contents, err := os.ReadFile(plugin)

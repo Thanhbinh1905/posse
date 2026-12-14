@@ -1597,7 +1597,7 @@ func TestRelaunchResumesLegacySessionWithFullProfileArgumentsInSameSandbox(t *te
 		switch call.Method {
 		case "agent.start":
 			args := call.Params["args"].([]string)
-			started = call.Params["kind"] == "claude" && call.Params["pane_id"] == "w4:p2" && len(args) == 16 && equalStrings(args[:12], []string{"--settings", claudeNoAttributionSettings, "--yes", "--model", "sonnet", "--effort", "low", "--fast-arg", "--resume", "session-9", "--plugin-dir", skillRoots[0]}) && args[12] == "--plugin-dir" && args[13] == filepath.Join(home, "projects", "shop", "claude-research") && args[14] == "--plugin-dir" && args[15] == filepath.Join(home, "projects", "shop", "claude-skill-uses") && !strings.Contains(strings.Join(args, " "), "relaunch.md")
+			started = call.Params["kind"] == "claude" && call.Params["pane_id"] == "w4:p2" && len(args) == 16 && equalStrings(args[:12], []string{"--settings", claudeNoAttributionSettings, "--yes", "--model", "sonnet", "--effort", "low", "--fast-arg", "--resume", "session-9", "--plugin-dir", skillRoots[0]}) && args[12] == "--plugin-dir" && args[13] == filepath.Join(home, "projects", "shop", "claude-research") && args[14] == "--plugin-dir" && args[15] == filepath.Join(home, "projects", "shop", "tasks", "t1", "events") && !strings.Contains(strings.Join(args, " "), "relaunch.md")
 		case "agent.prompt":
 			text, _ := call.Params["text"].(string)
 			typedRelaunch = typedRelaunch || strings.Contains(text, "relaunch.md")
@@ -1670,7 +1670,7 @@ func TestRelaunchResumesLegacySessionWithFullProfileArgumentsInSameSandbox(t *te
 	freshStart := false
 	for _, call := range fake.Calls {
 		if call.Method == "agent.start" && call.Params["kind"] == "codex" {
-			args := call.Params["args"].([]string)
+			args := withoutEventArgs(call.Params["args"].([]string))
 			freshStart = len(args) == 11 && equalStrings(args[:7], []string{"--disable", "memories", "--dangerously-bypass-approvals-and-sandbox", "-m", "gpt-5", "-c", "model_reasoning_effort=high"}) && args[7] == "-c" && strings.HasPrefix(args[8], "developer_instructions=") && strings.Contains(args[8], filepath.Join(skillRoots[0], "skills", "{name}", "SKILL.md")) && equalStrings(args[9:], []string{"-c", "check_for_update_on_startup=false"})
 		}
 	}

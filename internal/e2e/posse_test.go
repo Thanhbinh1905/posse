@@ -1056,7 +1056,7 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 		t.Fatalf("focused Lead's Watch did not receive the Notice: %s", output)
 	}
 	focusedEnv := setEnv(env, "HERDR_PLUGIN_EVENT_JSON", fmt.Sprintf(`{"event":"pane_focused","data":{"pane_id":%q}}`, project.LeadPaneID))
-	runPosse(t, posseBinary, repo, focusedEnv, "_ingest")
+	runPosse(t, posseBinary, repo, focusedEnv, "list")
 	currentLog, _ := os.ReadFile(leadLog)
 	if strings.Count(string(currentLog), "[posse | Posse -> Lead ") != previousPromptCount {
 		t.Fatalf("focused Lead received unexpected typed input: %q", currentLog)

@@ -733,11 +733,10 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 			_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, skillErr.Error())
 			return skillErr
 		}
-		argsForAgent, skillErr = appendSkillUseLaunchArgs(home, project, sequence, kind, argsForAgent)
-		if skillErr != nil {
-			_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, skillErr.Error())
-			return skillErr
-		}
+	}
+	argsForAgent, err = appendEventLaunchArgs(home, project, sequence, kind, argsForAgent)
+	if err != nil {
+		return err
 	}
 	if kind == "codex" {
 		argsForAgent = disableCodexWorkerMemories(argsForAgent)
@@ -3144,10 +3143,10 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 		if skillErr != nil {
 			return failure(skillErr)
 		}
-		startArgs, skillErr = appendSkillUseLaunchArgs(home, project, task.Seq, kind, startArgs)
-		if skillErr != nil {
-			return failure(skillErr)
-		}
+	}
+	startArgs, err = appendEventLaunchArgs(home, project, task.Seq, kind, startArgs)
+	if err != nil {
+		return failure(err)
 	}
 	if kind == "codex" {
 		startArgs = disableCodexWorkerMemories(startArgs)

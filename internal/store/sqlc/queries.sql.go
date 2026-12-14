@@ -465,27 +465,6 @@ func (q *Queries) InsertApproval(ctx context.Context, arg InsertApprovalParams) 
 	return err
 }
 
-const insertEvent = `-- name: InsertEvent :exec
-INSERT INTO events(received_at, kind, pane_id, data_json) VALUES (?, ?, ?, ?)
-`
-
-type InsertEventParams struct {
-	ReceivedAt int64
-	Kind       string
-	PaneID     string
-	DataJson   string
-}
-
-func (q *Queries) InsertEvent(ctx context.Context, arg InsertEventParams) error {
-	_, err := q.db.ExecContext(ctx, insertEvent,
-		arg.ReceivedAt,
-		arg.Kind,
-		arg.PaneID,
-		arg.DataJson,
-	)
-	return err
-}
-
 const insertLeadStartClaim = `-- name: InsertLeadStartClaim :execresult
 INSERT INTO lead_start_claims(project_id, claimed_at, holder, pid) VALUES (?, ?, ?, ?)
 ON CONFLICT(project_id) DO NOTHING
@@ -1544,15 +1523,6 @@ func (q *Queries) Projects(ctx context.Context) ([]Project, error) {
 	return items, nil
 }
 
-const pruneEvents = `-- name: PruneEvents :exec
-DELETE FROM events WHERE received_at < ?
-`
-
-func (q *Queries) PruneEvents(ctx context.Context, receivedAt int64) error {
-	_, err := q.db.ExecContext(ctx, pruneEvents, receivedAt)
-	return err
-}
-
 const queueMessage = `-- name: QueueMessage :execresult
 INSERT INTO messages(task_id, body, created_at, status) VALUES (?, ?, ?, 'queued')
 `
@@ -2262,7 +2232,7 @@ func (q *Queries) SpawningLaunchTasks(ctx context.Context, projectID int64) ([]S
 }
 
 const stallTasks = `-- name: StallTasks :many
-SELECT id, project_id, seq, title, state, pane_id, pane_label, worktree_path, last_output_hash, last_worktree_hash, last_progress_at
+SELECT id, project_id, seq, title, state, pane_id, pane_label, worktree_path, last_output_hash, last_worktree_hash, last_progress_at, agent_status, agent_status_since
 FROM tasks INDEXED BY tasks_project_state_idx
 WHERE project_id = ? AND state IN ('working', 'stalled') ORDER BY seq
 `
@@ -2279,6 +2249,8 @@ type StallTasksRow struct {
 	LastOutputHash   string
 	LastWorktreeHash string
 	LastProgressAt   int64
+	AgentStatus      string
+	AgentStatusSince int64
 }
 
 func (q *Queries) StallTasks(ctx context.Context, projectID int64) ([]StallTasksRow, error) {
@@ -2302,6 +2274,8 @@ func (q *Queries) StallTasks(ctx context.Context, projectID int64) ([]StallTasks
 			&i.LastOutputHash,
 			&i.LastWorktreeHash,
 			&i.LastProgressAt,
+			&i.AgentStatus,
+			&i.AgentStatusSince,
 		); err != nil {
 			return nil, err
 		}
@@ -3114,8 +3088,10 @@ func (q *Queries) UpdateTaskMerge(ctx context.Context, arg UpdateTaskMergeParams
 
 const updateTaskObservation = `-- name: UpdateTaskObservation :exec
 UPDATE tasks SET pane_id = ?, herdr_workspace_id = ?, agent_session = ?, agent_session_kind = ?, agent_absent_since = ?, agent_server_started_at = ?, idle_since = ?,
-    agent_status = ?, agent_status_since = ?, updated_at = ? WHERE id = ? AND (
-        pane_id IS NOT ? OR herdr_workspace_id IS NOT ? OR agent_session IS NOT ? OR agent_session_kind IS NOT ? OR
+    agent_status = CASE WHEN EXISTS(SELECT 1 FROM events WHERE task_id=tasks.id) THEN tasks.agent_status ELSE ? END,
+    agent_status_since = CASE WHEN EXISTS(SELECT 1 FROM events WHERE task_id=tasks.id) THEN tasks.agent_status_since ELSE ? END,
+    updated_at = ? WHERE tasks.id = ? AND (
+        tasks.pane_id IS NOT ? OR herdr_workspace_id IS NOT ? OR agent_session IS NOT ? OR agent_session_kind IS NOT ? OR
         agent_absent_since IS NOT ? OR agent_server_started_at IS NOT ? OR idle_since IS NOT ? OR
         agent_status IS NOT ? OR agent_status_since IS NOT ?
     )

@@ -61,7 +61,7 @@ func TestFailedRecoveryBoundWithRealHerdr(t *testing.T) {
 		t.Fatal(err)
 	}
 	eventEnv := setEnv(f.env, "HERDR_PLUGIN_EVENT_JSON", fmt.Sprintf(`{"event":"pane.agent_status_changed","data":{"pane_id":%q,"agent_status":"working"}}`, f.leadPaneID))
-	runPosse(t, f.binary, f.repo, eventEnv, "_ingest")
+	runPosse(t, f.binary, f.repo, eventEnv, "_event", "herdr", "pane.closed")
 	for _, args := range [][]string{{"show", "t1"}, {"ack", "all"}, {"lead"}, {"watch", "--timeout", "10"}} {
 		runPosse(t, f.binary, f.repo, f.leadEnv, args...)
 	}
@@ -71,7 +71,7 @@ func TestFailedRecoveryBoundWithRealHerdr(t *testing.T) {
 	for i := 0; i < 8; i++ {
 		time.Sleep(20 * time.Millisecond)
 		runPosse(t, f.binary, f.repo, f.env, "up", "--all")
-		runPosse(t, f.binary, f.repo, eventEnv, "_ingest")
+		runPosse(t, f.binary, f.repo, eventEnv, "_event", "herdr", "pane.closed")
 	}
 	after := f.task(t, "t1")
 	startsAfter, err := os.ReadFile(startsPath)

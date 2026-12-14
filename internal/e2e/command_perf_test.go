@@ -27,25 +27,25 @@ func TestCommandPerformanceBudgets(t *testing.T) {
 	unownedEvent := `{"event":"pane.closed","data":{"pane_id":"w9:p99"}}`
 	ownedEnv := setEnv(fixture.env, "HERDR_PLUGIN_EVENT_JSON", ownedEvent)
 	unownedEnv := setEnv(fixture.env, "HERDR_PLUGIN_EVENT_JSON", unownedEvent)
-	ownedSamples := measureCommand(t, harness.binary, fixture.repo, ownedEnv, []string{"_ingest"}, 20)
-	unownedSamples := measureCommand(t, harness.binary, fixture.repo, unownedEnv, []string{"_ingest"}, 20)
+	ownedSamples := measureCommand(t, harness.binary, fixture.repo, ownedEnv, []string{"_event", "herdr", "pane.closed"}, 20)
+	unownedSamples := measureCommand(t, harness.binary, fixture.repo, unownedEnv, []string{"_event", "herdr", "pane.closed"}, 20)
 	ownedCPU, ownedWall := summarizeCommand(ownedSamples)
 	unownedCPU, unownedWall := summarizeCommand(unownedSamples)
 
-	t.Logf("command CPU median/p95: _context=%s/%s owned _ingest=%s/%s unowned _ingest=%s/%s; wall median/p95: _context=%s/%s owned _ingest=%s/%s unowned _ingest=%s/%s",
+	t.Logf("command CPU median/p95: _context=%s/%s owned _event=%s/%s unowned _event=%s/%s; wall median/p95: _context=%s/%s owned _event=%s/%s unowned _event=%s/%s",
 		contextCPU.median, contextCPU.p95, ownedCPU.median, ownedCPU.p95, unownedCPU.median, unownedCPU.p95,
 		contextWall.median, contextWall.p95, ownedWall.median, ownedWall.p95, unownedWall.median, unownedWall.p95)
 	if contextCPU.p95 >= 100*time.Millisecond {
 		t.Fatalf("_context CPU p95 exceeded 100 ms: %s", contextCPU.p95)
 	}
 	if unownedCPU.p95 >= 50*time.Millisecond {
-		t.Fatalf("unowned _ingest CPU p95 exceeded 50 ms: %s", unownedCPU.p95)
+		t.Fatalf("unowned _event CPU p95 exceeded 50 ms: %s", unownedCPU.p95)
 	}
 	if ownedCPU.p95 >= 300*time.Millisecond {
-		t.Fatalf("owned _ingest CPU p95 exceeded 300 ms: %s", ownedCPU.p95)
+		t.Fatalf("owned _event CPU p95 exceeded 300 ms: %s", ownedCPU.p95)
 	}
 	if contextWall.p95 >= 2*time.Second || ownedWall.p95 >= 2*time.Second || unownedWall.p95 >= 2*time.Second {
-		t.Fatalf("command wall p95 exceeded the 2 s ceiling: _context=%s owned _ingest=%s unowned _ingest=%s", contextWall.p95, ownedWall.p95, unownedWall.p95)
+		t.Fatalf("command wall p95 exceeded the 2 s ceiling: _context=%s owned _event=%s unowned _event=%s", contextWall.p95, ownedWall.p95, unownedWall.p95)
 	}
 }
 

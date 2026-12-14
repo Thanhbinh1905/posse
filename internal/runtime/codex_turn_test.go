@@ -65,10 +65,10 @@ func TestCodexIdleFailureAcceptsContainedRolloutPath(t *testing.T) {
 			}
 			reference, _ := json.Marshal(map[string]string{"session_path": path})
 			snapshot := herdr.Snapshot{Panes: []herdr.Pane{{PaneID: task.PaneID, Label: task.PaneLabel, WorkspaceID: task.HerdrWorkspaceID, Agent: "codex", AgentStatus: "idle", AgentSession: reference}}}
-			if _, err := ReconcileSnapshot(ctx, db, project.ID, snapshot, now, time.Minute); err != nil {
+			if _, err := reconcileHookSnapshot(t, ctx, db, project.ID, snapshot, now, time.Minute); err != nil {
 				t.Fatal(err)
 			}
-			notices, err := ReconcileSnapshot(ctx, db, project.ID, snapshot, now.Add(time.Minute), time.Minute)
+			notices, err := reconcileHookSnapshot(t, ctx, db, project.ID, snapshot, now.Add(time.Minute), time.Minute)
 			if err != nil || len(notices) != 1 || notices[0].Kind != test.want {
 				t.Fatalf("notices = %+v, err = %v; want %s", notices, err, test.want)
 			}

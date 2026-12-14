@@ -26,7 +26,10 @@ set -eu
 # Deliver each status change through the Posse Herdr plugin hook, as in production.
 report() {
   herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent claude --state "$1" >/dev/null 2>&1
-  HERDR_PLUGIN_EVENT_JSON="{\"event\":\"pane.agent_status_changed\",\"data\":{\"pane_id\":\"$HERDR_PANE_ID\",\"agent_status\":\"$1\"}}" "$POSSE_E2E_POSSE_BIN" _ingest >> "$POSSE_TEST_ROOT/ingest.log" 2>&1 || true
+  event=Stop
+  [ "$1" != working ] || event=UserPromptSubmit
+  "$POSSE_E2E_POSSE_BIN" _event claude "$event" '{}' >> "$POSSE_TEST_ROOT/ingest.log" 2>&1 || true
+  "$POSSE_E2E_POSSE_BIN" list >> "$POSSE_TEST_ROOT/ingest.log" 2>&1 || true
 }
 report idle
 case "$PWD/" in

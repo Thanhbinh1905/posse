@@ -61,40 +61,6 @@ func TestLeadWatchReexecsAfterUpdateRequest(t *testing.T) {
 	}
 }
 
-func TestClaudeStopUpdateRewakesThroughTheRealHookWithoutReexec(t *testing.T) {
-	db, project, home := newWatchTestProject(t)
-	if err := db.SetProjectLead(context.Background(), project.ID, "w1", "w1:p1", "posse:shop:lead"); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	previousArgs := os.Args
-	os.Args = []string{"posse", "_claude-stop"}
-	t.Cleanup(func() { os.Args = previousArgs })
-	t.Chdir(project.Root)
-	service := testService(home, nil)
-	service.herdrContext = func() bool { return false }
-	marker := watchReexecMarker(home, os.Getpid())
-	if err := os.MkdirAll(filepath.Dir(marker), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(marker, []byte("update\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	var output strings.Builder
-	input := `{"hook_event_name":"Stop","session_id":"session","transcript_path":"unused"}`
-	if code := service.RunClaudeStop(strings.NewReader(input), &output, nil); code != 2 {
-		t.Fatalf("Claude Stop update exit code = %d, want async rewake: %s", code, output.String())
-	}
-	if strings.Contains(output.String(), "EOF") || strings.Contains(output.String(), "wait failed") {
-		t.Fatalf("Claude Stop update attempted to reread consumed stdin: %s", output.String())
-	}
-	if _, err := os.Stat(marker); !os.IsNotExist(err) {
-		t.Fatalf("update marker was not consumed by the hook: %v", err)
-	}
-}
-
 func TestLeadWatchDeliversPendingNoticeBeforeUpdateReexec(t *testing.T) {
 	db, project, home := newWatchTestProject(t)
 	defer db.Close()

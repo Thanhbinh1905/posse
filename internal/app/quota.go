@@ -2,8 +2,6 @@ package app
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -162,11 +160,6 @@ func matchQuotaMessage(kind, line string) (quotaExhaustion, bool) {
 	return quotaExhaustion{}, false
 }
 
-// quotaSettle is how long a Worker that Herdr still reports working must show
-// an unchanged screen before its quota message counts. A harness that keeps
-// working repaints its spinner well within this window.
-const quotaSettle = 30 * time.Second
-
 // handleQuotaExhaustion relaunches each Worker whose harness reports an
 // exhausted quota with its Profile's fallback in the same Sandbox, or asks the
 // User when no fallback remains.
@@ -198,7 +191,7 @@ func (s *Service) handleTaskQuotaExhaustion(ctx context.Context, db *store.DB, p
 		return nil, nil
 	}
 	agentWorking := pane.Agent != "" && pane.AgentStatus == "working" && task.State != store.StateStalled
-	if agentWorking && (task.LastProgressAt == 0 || time.Since(time.UnixMilli(task.LastProgressAt)) < quotaSettle) {
+	if agentWorking {
 		return nil, nil
 	}
 	kind := taskKind(cfg, task)
@@ -220,12 +213,6 @@ func (s *Service) handleTaskQuotaExhaustion(ctx context.Context, db *store.DB, p
 	output, err := (runtime.SystemProgress{}).ReadScreen(ctx, s.Herdr, pane.PaneID)
 	if err != nil {
 		return nil, nil
-	}
-	if agentWorking {
-		sum := sha256.Sum256([]byte(output))
-		if hex.EncodeToString(sum[:]) != task.LastOutputHash {
-			return nil, nil
-		}
 	}
 	quota, ok := classifyQuotaExhaustion(kind, output)
 	if !ok {
