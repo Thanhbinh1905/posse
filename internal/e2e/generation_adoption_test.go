@@ -75,6 +75,8 @@ func TestWatchAdoptsGenerationWhenEveryPaneIsLive(t *testing.T) {
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
+	// The turn ended across the restart, so the Worker was not interrupted.
+	runPosse(t, f.binary, f.repo, setEnv(setEnv(f.env, "POSSE_PROJECT", "shop"), "POSSE_TASK", "t1"), "_event", "claude", "Stop", "{}")
 	runPosse(t, f.binary, f.repo, f.env, "list")
 	if !waitForCondition(20*time.Second, func() bool {
 		if f.recordedGeneration(t) != current {
@@ -105,8 +107,11 @@ func TestWatchAdoptsGenerationWhenEveryPaneIsLive(t *testing.T) {
 			interrupted++
 		}
 	}
-	if interrupted != 1 {
-		t.Fatalf("worker_interrupted Notices = %d, want one", interrupted)
+	if interrupted != 0 {
+		t.Fatalf("worker_interrupted Notices = %d after a native turn end, want none", interrupted)
+	}
+	if task := f.task(t, "t1"); task.State != store.StateWorking || task.AgentStatus != "idle" {
+		t.Fatalf("native turn end lost during adoption: state=%s agent=%q", task.State, task.AgentStatus)
 	}
 	lead, found := findLeadInSnapshot(f.snapshot(t))
 	if !found || lead.PaneID != f.leadPaneID {

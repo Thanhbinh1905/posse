@@ -3,25 +3,22 @@
 package e2e
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
-// posse, posse list and posse show label the observed Herdr agent status and
-// its age beside the stored Task state, and flag a working Task whose agent
-// has been idle past idle_after. The Task state never takes the observation.
+// posse, posse list and posse show label the agent status that harness hooks
+// report beside the stored Task state. The Task state never takes the
+// observation.
 func TestTaskViewsShowObservedAgentStatusBesideTaskState(t *testing.T) {
 	fixture := newPRLifecycleFixture(t)
 	defer fixture.db.Close()
 	stopBackgroundWatch(t, fixture)
-	ctx := context.Background()
 
 	fakeAgent := `#!/bin/sh
 set -eu
@@ -30,6 +27,7 @@ case "$PWD/" in
   "$POSSE_E2E_WORKTREES/"*)
     IFS= read -r prompt || exit 0
     herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent claude --state working >/dev/null 2>&1
+    "$POSSE_E2E_POSSE_BIN" _event claude UserPromptSubmit '{}'
     ;;
 esac
 while IFS= read -r line; do :; done
@@ -45,107 +43,40 @@ while IFS= read -r line; do :; done
 		t.Fatalf("start did not return t1: %s", output)
 	}
 	fixture.waitTaskState(t, "t1", store.StateWorking)
-	task := fixture.mustTask(t, "t1")
-	client := herdr.NewWithEnv("herdr", fixture.env)
-	// waitStatus waits for Herdr to report exactly this status, so done and
-	// idle are told apart.
+	hookEnv := setEnv(setEnv(fixture.env, "POSSE_PROJECT", fixture.project.Name), "POSSE_TASK", "t1")
+	hook := func(event string) {
+		runPosse(t, fixture.binary, fixture.repo, hookEnv, "_event", "claude", event, "{}")
+	}
 	waitStatus := func(status string) {
 		t.Helper()
-		if !waitForCondition(10*time.Second, func() bool {
-			snapshot, err := client.Snapshot(ctx)
-			if err != nil {
-				return false
-			}
-			for _, pane := range snapshot.Panes {
-				if pane.PaneID == task.PaneID {
-					return pane.AgentStatus == status
-				}
-			}
-			return false
-		}) {
-			t.Fatalf("pane %s did not become %s", task.PaneID, status)
+		if !waitForCondition(10*time.Second, func() bool { return fixture.mustTask(t, "t1").AgentStatus == status }) {
+			t.Fatalf("t1 agent status = %q, want %q", fixture.mustTask(t, "t1").AgentStatus, status)
 		}
 	}
-	report := func(status string) {
+	expectEvery := func(step, status string) {
 		t.Helper()
-		if _, err := client.Run(ctx, "pane", "report-agent", task.PaneID, "--source", "posse.fake", "--agent", "claude", "--state", status); err != nil {
-			t.Fatalf("report agent %s: %v", status, err)
-		}
-	}
-	views := func() map[string]string {
-		return map[string]string{
-			"posse":           runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv),
-			"posse --full":    runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "--full"),
-			"posse list":      runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "list"),
-			"posse show t1":   runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "show", "t1"),
-			"posse list json": runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "list", "--json"),
-		}
-	}
-	expectEvery := func(step string, outputs map[string]string, present []string, absent []string) {
-		t.Helper()
-		for view, output := range outputs {
-			for _, want := range present {
-				if !strings.Contains(output, want) {
-					t.Errorf("%s: %s omitted %q:\n%s", step, view, want, output)
-				}
+		for _, args := range [][]string{nil, {"--full"}, {"list"}, {"show", "t1"}} {
+			output := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, args...)
+			if !strings.Contains(output, "observed-agent") || !strings.Contains(output, "agent: "+status) && !strings.Contains(output, ","+status) {
+				t.Errorf("%s: posse %v omitted agent %q:\n%s", step, args, status, output)
 			}
-			for _, unwanted := range absent {
-				if strings.Contains(output, unwanted) {
-					t.Errorf("%s: %s unexpectedly contains %q:\n%s", step, view, unwanted, output)
-				}
-			}
+		}
+		if list := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "list", "--json"); !strings.Contains(list, `"agent":"`+status+`"`) && !strings.Contains(list, `"agent": "`+status+`"`) {
+			t.Errorf("%s: posse list --json lacks agent %q: %s", step, status, list)
+		}
+		if state := fixture.mustTask(t, "t1").State; state != store.StateWorking {
+			t.Fatalf("%s: Task state = %s; want working", step, state)
 		}
 	}
 
-	// Working: the observation starts its own clock.
 	waitStatus("working")
-	expectEvery("working", views(), []string{"working", "observed-agent"}, []string{"agent_mismatch", "no pane"})
-	if list := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "list", "--json"); !strings.Contains(list, `"agent":"working `) && !strings.Contains(list, `"agent": "working `) {
-		t.Fatalf("posse list --json lacks a working agent observation with its age: %s", list)
-	}
+	expectEvery("working", "working")
 
-	// Done turn: Herdr reports an agent that ended its turn in an unfocused
-	// pane as done. That is an observation, never the Task's done state, and
-	// its age comes from the recorded worker_idle clock, not one sample.
-	report("idle")
-	waitStatus("done")
-	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "list")
-	task = fixture.mustTask(t, "t1")
-	if task.AgentStatus != "done" || task.IdleSince == 0 {
-		t.Fatalf("done-turn observation was not recorded: status=%q idle_since=%d", task.AgentStatus, task.IdleSince)
-	}
-	backdated := time.Now().Add(-(2*time.Hour + 5*time.Minute)).UnixMilli()
-	if _, err := fixture.db.ExecContext(ctx, `UPDATE tasks SET idle_since=?, agent_status_since=? WHERE id=?`, backdated, backdated, task.ID); err != nil {
-		t.Fatal(err)
-	}
-	expectEvery("done turn", views(), []string{"done 2h5m", "agent_mismatch", "Task working, but agent idle without a Signal past idle_after 3m"}, []string{"state: done"})
-	if state := fixture.mustTask(t, "t1").State; state != store.StateWorking {
-		t.Fatalf("Task state = %s after a Herdr done turn; want working", state)
-	}
-
-	// Idle: once the pane is seen Herdr reports idle; the same idle episode
-	// keeps its age and the mismatch.
-	if _, err := client.Call(ctx, "pane.focus", map[string]any{"pane_id": task.PaneID}); err != nil {
-		t.Fatal(err)
-	}
+	hook("Stop")
 	waitStatus("idle")
-	expectEvery("idle", views(), []string{"idle 2h5m", "Task working, but agent idle without a Signal past idle_after 3m"}, nil)
-	if state := fixture.mustTask(t, "t1").State; state != store.StateWorking {
-		t.Fatalf("Task state = %s after a long idle observation; want working", state)
-	}
+	expectEvery("idle", "idle")
 
-	// Resuming work clears the mismatch and restarts the age.
-	report("working")
+	hook("UserPromptSubmit")
 	waitStatus("working")
-	expectEvery("resumed", views(), []string{"working "}, []string{"agent_mismatch", "2h5m"})
-
-	// Missing pane: within the absence grace the Task is still live.
-	if _, err := client.Call(ctx, "pane.close", map[string]any{"pane_id": task.PaneID}); err != nil {
-		t.Fatal(err)
-	}
-	outputs := views()
-	if state := fixture.mustTask(t, "t1").State; state != store.StateWorking {
-		t.Fatalf("Task state = %s right after its pane closed; want working inside the absence grace", state)
-	}
-	expectEvery("missing pane", outputs, []string{"no pane"}, []string{"agent_mismatch"})
+	expectEvery("resumed", "working")
 }

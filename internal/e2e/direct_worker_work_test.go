@@ -74,9 +74,7 @@ func TestT283DirectPaneWorkReopensCompletedChange(t *testing.T) {
 				t.Fatalf("Merge accepted busy Task: err=%v output=%s", err, output)
 			}
 			// Settling the pane cannot complete the Task. Only a fresh done Signal can.
-			if _, err := client.Run(context.Background(), "pane", "report-agent", before.PaneID, "--source", "posse.fake", "--agent", "claude", "--state", "idle"); err != nil {
-				t.Fatal(err)
-			}
+			runPosse(t, fixture.binary, fixture.repo, setEnv(setEnv(fixture.env, "POSSE_PROJECT", fixture.project.Name), "POSSE_TASK", "t2"), "_event", "claude", "Stop", "{}")
 			runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "show", "t2")
 			if fixture.mustTask(t, "t2").State != store.StateWorking {
 				t.Fatal("Herdr idle completed t2 without a Signal")

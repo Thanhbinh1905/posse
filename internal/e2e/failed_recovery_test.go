@@ -440,8 +440,11 @@ func TestRecoveryCrashConsumesFinalAttempt(t *testing.T) {
 		t.Fatalf("restore did not crash after spawn: %d %s", code, out)
 	}
 	for i := 0; i < 5; i++ {
-		if code, out := f.run(t, "", "_event", "herdr", "pane.closed"); code != 0 {
-			t.Fatalf("late event: %d %s", code, out)
+		// _event only records; the Lead's next command reconciles intents.
+		for _, args := range [][]string{{"_event", "herdr", "pane.closed"}, {"list"}} {
+			if code, out := f.run(t, "", args...); code != 0 {
+				t.Fatalf("late %v: %d %s", args, code, out)
+			}
 		}
 		if code, out := f.run(t, "", "up", "--all"); code != 0 {
 			t.Fatalf("late restore: %d %s", code, out)

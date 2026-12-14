@@ -281,10 +281,12 @@ trap ': > "$POSSE_TEST_ROOT/worker-terminated"; printf "late Worker commit\n" > 
 herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent claude --state idle >/dev/null 2>&1
 IFS= read -r prompt || exit 0
 herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent claude --state working >/dev/null 2>&1
+posse _event claude UserPromptSubmit '{}'
 while :; do
   IFS= read -r line || :
   if [ "$line" = 'Resume cancelled Task' ]; then
     herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent claude --state working >/dev/null 2>&1
+    posse _event claude UserPromptSubmit '{}'
   fi
 done
 `
@@ -304,9 +306,7 @@ done
 		}
 		gitTest(t, f.env, task.WorktreePath, "add", "completed-change.txt")
 		gitTest(t, f.env, task.WorktreePath, "commit", "-m", "complete Worker change")
-		if _, err := f.client.Run(t.Context(), "pane", "report-agent", task.PaneID, "--source", "posse.fake", "--agent", "claude", "--state", "idle"); err != nil {
-			t.Fatal(err)
-		}
+		runPosse(t, f.binary, task.WorktreePath, setEnv(setEnv(workerEnv, "POSSE_PROJECT", "shop"), "POSSE_TASK", "t1"), "_event", "claude", "Stop", "{}")
 		runPosse(t, f.binary, task.WorktreePath, workerEnv, "signal", "done", "Worker work is complete")
 		if completed := f.task(t, "t1"); completed.State != store.StateDone {
 			t.Fatalf("Worker completion left Task in %s", completed.State)
