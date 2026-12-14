@@ -138,7 +138,6 @@ func TestDownRefusesRunningTasks(t *testing.T) {
 }
 
 func TestGroupCloseHoldsUntilUp(t *testing.T) {
-	t.Parallel()
 	f := newWorkerTabsFixture(t)
 	f.start(t, "t1", "Held worker", "held-worker")
 	closeWorkerGroup(t, f)

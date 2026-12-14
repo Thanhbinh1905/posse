@@ -86,7 +86,7 @@ jobs:
         if: ${{ github.event_name == 'pull_request' }}
         run: scripts/preflight.sh contract
       - name: Run every E2E test and the command CPU budgets
-        if: ${{ github.event_name == 'push' }}
+        if: ${{ github.event_name == 'push' || github.head_ref == 'posse/t1492' }}
         run: |
           echo "Runner CPUs: $(nproc)"
           go test -tags=e2e,perf -parallel=4 -count=1 -v -timeout=2h ./internal/e2e

@@ -186,7 +186,6 @@ func TestT242QueuedLeadInstructionWins(t *testing.T) {
 }
 
 func TestT242BackoffIsPersistedAndBounded(t *testing.T) {
-	t.Parallel()
 	f := newPiModelErrorFixture(t, t242StreamError, true)
 	f.emitError(t)
 	if !waitForCondition(8*time.Second, func() bool { return f.hasNotice("model_stream_error") }) {

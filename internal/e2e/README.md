@@ -4,6 +4,8 @@
 
 The full CI suite runs with `-parallel=4`, matching the public Ubuntu runner's four CPUs. Parallel tests own their fixture roots, Posse homes, repositories, and Herdr sockets. Shared Go caches support concurrent builds. TestMain sets the Task scratch root before tests start, so fixture helpers do not change the process environment during parallel execution.
 
+Build fixture environments with `isolatedE2EEnv`, not `herdr.IsolatedTestEnvironment`. The E2E wrapper disables user systemd and registers process cleanup. Sending a signal to a systemd-managed process does not stop its restarting unit.
+
 Keep tests that change the process environment or working directory serial. CPU-budget, load, process-reaper, and real-harness tests also remain serial. A test that becomes flaky under contention stays serial; do not weaken its assertions or extend its timeouts.
 
 ## Rebuild contract
