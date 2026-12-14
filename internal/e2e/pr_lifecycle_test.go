@@ -2301,11 +2301,10 @@ func newPRLifecycleInfrastructure(t *testing.T, liveLead, slowLoginShell, manual
 	claude := filepath.Join(binDir, "claude")
 	agentScript := `#!/bin/sh
 set -eu
-# Report each turn to Herdr and through the Claude hook Posse installs.
 turn() {
   herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent claude --state "$1" >/dev/null 2>&1
   event=Stop; [ "$1" != working ] || event=UserPromptSubmit
-  "$POSSE_E2E_POSSE_BIN" _event claude "$event" '{}' >/dev/null 2>&1 || true
+  "$POSSE_E2E_POSSE_BIN" _event claude "$event" '{}' >/dev/null 2>&1
 }
 herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent claude --state idle >/dev/null 2>&1
 if [ -e "$POSSE_TEST_ROOT/exit-before-brief" ]; then

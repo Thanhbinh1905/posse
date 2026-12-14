@@ -72,7 +72,6 @@ while IFS= read -r line; do :; done
 	waitStatus("working")
 	expectEvery("working", "working")
 
-	// A turn end is an observation, never the Task's done state.
 	hook("Stop")
 	waitStatus("idle")
 	expectEvery("idle", "idle")
