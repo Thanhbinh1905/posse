@@ -26,7 +26,7 @@ func newNoMistakesRemovalFixture(t *testing.T) noMistakesRemovalFixture {
 	t.Helper()
 	root := newFixtureRootAt(t, "/var/tmp", fixturePrefix("no-mistakes-removal-"))
 	binary := filepath.Join(root, "installed", "posse")
-	build := exec.Command("go", "build", "-o", binary, "./cmd/posse")
+	build := exec.Command("go", "build", "-ldflags", "-X main.version=v98.0.0", "-o", binary, "./cmd/posse")
 	build.Dir = moduleRoot(t)
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build posse: %v\n%s", err, output)
