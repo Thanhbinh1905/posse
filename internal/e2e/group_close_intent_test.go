@@ -151,7 +151,13 @@ func TestGroupCloseDuringTeardownRestoresSurvivingWorker(t *testing.T) {
 	if _, err := f.client.Call(context.Background(), "pane.close", map[string]any{"pane_id": first.PaneID}); err != nil {
 		t.Fatalf("close the exited Task pane before discard: %v", err)
 	}
-	output, err := pauseCommand(t, f, "teardown:after:panes.close", func() { closeWorkerGroup(t, f) }, "teardown", "t1", "--discard", "--user-approved", "Test approved teardown")
+	output, err := pauseCommand(t, f, "teardown:after:panes.close", func() {
+		closeWorkerGroup(t, f)
+		// Repository Workers have independent workspaces outside the Lead group.
+		if _, err := f.client.Call(context.Background(), "workspace.close", map[string]any{"workspace_id": second.HerdrWorkspaceID}); err != nil {
+			t.Fatalf("close surviving Task's workspace: %v", err)
+		}
+	}, "teardown", "t1", "--discard", "--user-approved", "Test approved teardown")
 	if err != nil {
 		t.Fatalf("teardown after group close: %s %v", output, err)
 	}

@@ -7,6 +7,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/config"
@@ -264,10 +265,7 @@ func (s *Service) restoreAll(ctx *axi.Context) error {
 	return ctx.Print(result)
 }
 
-// restoreProject records the Herdr generation after a restart or group close
-// and starts the Lead when none is running. Workers resume only through a
-// relaunch action.
-func (s *Service) restoreProject(ctx context.Context, db *store.DB, home string, project store.Project) error {
+func (s *Service) restoreProject(ctx context.Context, db *store.DB, home string, project store.Project) (result error) {
 	project, err := db.ProjectByID(ctx, project.ID)
 	if err != nil {
 		return err
@@ -283,23 +281,99 @@ func (s *Service) restoreProject(ctx context.Context, db *store.DB, home string,
 	if err != nil {
 		return configError(err)
 	}
-	if _, err := db.AckUndeliveredNotices(ctx, project.ID, "restore_needed", currentTime()); err != nil {
-		return err
-	}
-	if err := db.SetProjectServerStartedAt(ctx, project.ID, snapshot.ServerStartedAt); err != nil {
-		return err
-	}
-	if leadAgentStarted(project, snapshot) {
-		return nil
-	}
-	project, err = s.ensureRecoveryWorkspace(ctx, db, project, snapshot)
+	recorded, err := db.ProjectServerStartedAt(ctx, project.ID)
 	if err != nil {
 		return err
 	}
-	if err := s.restartLead(ctx, db, home, project, cfg, snapshot); err != nil {
-		return fmt.Errorf("restore Lead: %w", err)
+	generation := snapshot.ServerStartedAt
+	restarted := recorded != "" && generation != "" && generation != recorded
+	_, hasWorkspace := leadWorkspace(snapshot, project)
+	groupClosed := !hasWorkspace && !leadPaneLive(project, snapshot) && generation != ""
+	if restarted {
+		if adopted, err := s.adoptCurrentGeneration(ctx, db, project, snapshot); adopted || err != nil {
+			return err
+		}
 	}
-	return nil
+	if restarted || groupClosed {
+		episode := generation
+		if !restarted {
+			episode += "/group/" + project.HerdrWorkspaceID + "/" + project.LeadPaneID
+		}
+		claimed, previous, err := claimRestore(ctx, db, project, episode)
+		if err != nil || !claimed {
+			return err
+		}
+		defer func() {
+			result = errors.Join(result, db.FinishProjectRecovery(context.WithoutCancel(ctx), project.ID, episode, os.Getpid(), previous.Generation, result == nil))
+		}()
+	}
+	if !leadAgentStarted(project, snapshot) {
+		project, err = s.ensureRecoveryWorkspace(ctx, db, project, snapshot)
+		if err != nil {
+			return err
+		}
+		if err := s.restartLead(ctx, db, home, project, cfg, snapshot); err != nil {
+			return fmt.Errorf("restore Lead: %w", err)
+		}
+	}
+	if restarted || groupClosed {
+		if err := s.restoreWorkers(ctx, db, home, project, cfg, snapshot); err != nil {
+			return err
+		}
+	}
+	if err := db.SetProjectServerStartedAt(ctx, project.ID, generation); err != nil {
+		return err
+	}
+	_, err = db.AckUndeliveredNotices(ctx, project.ID, "restore_needed", currentTime())
+	return err
+}
+
+func claimRestore(ctx context.Context, db *store.DB, project store.Project, episode string) (bool, store.ProjectRecovery, error) {
+	var staleBefore int64
+	for {
+		claimed, previous, err := db.ClaimProjectRecovery(ctx, project.ID, episode, os.Getpid(), time.Now().UnixMilli(), staleBefore)
+		if err != nil || claimed || previous.OwnerPID == 0 {
+			return claimed, previous, err
+		}
+		if !processAlive(previous.OwnerPID) {
+			staleBefore = previous.ClaimedAt + 1
+			continue
+		}
+		if err := waitProjectRecovery(ctx, db, project); err != nil {
+			return false, previous, err
+		}
+	}
+}
+
+func (s *Service) restoreWorkers(ctx context.Context, db *store.DB, home string, project store.Project, cfg config.Config, snapshot herdr.Snapshot) error {
+	tasks, err := db.LiveTasks(ctx, project.ID)
+	if err != nil {
+		return err
+	}
+	var restored []string
+	var failures error
+	for _, candidate := range tasks {
+		task, err := db.TaskByID(ctx, project.ID, candidate.ID)
+		if err != nil {
+			return err
+		}
+		if task.State == store.StateFailed || !recoverableTaskState(task.State) {
+			continue
+		}
+		pane, found := findTaskPane(snapshot.Panes, task)
+		if found && paneAgentRunning(pane) && (task.AgentServerStartedAt == snapshot.ServerStartedAt || task.AgentServerStartedAt == "") {
+			continue
+		}
+		if _, err := s.relaunchTaskAttempt(ctx, db, home, project, cfg, task, "", true); err != nil {
+			failures = errors.Join(failures, fmt.Errorf("restore %s: %w", taskIDString(task.Seq), err))
+			continue
+		}
+		restored = append(restored, taskDisplayName(task))
+	}
+	if len(restored) > 0 {
+		_, err = db.CreateNotice(ctx, store.Notice{ProjectID: project.ID, Kind: "recovery", Summary: "Restored Workers: " + strings.Join(restored, ", "), DataJSON: marshalJSON(map[string]any{"server_started_at": snapshot.ServerStartedAt, "tasks": restored})})
+	}
+	return errors.Join(failures, err)
 }
 
 // herdrStarted is the Herdr plugin's startup hook. It restarts nothing: each
