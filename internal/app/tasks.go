@@ -1076,16 +1076,15 @@ func (s *Service) failSpawn(ctx context.Context, db *store.DB, project store.Pro
 		inPlace := planErr == nil && plan != nil && plan.Execution.Mode == "in-place"
 		releasesSandbox := !inPlace && (task.Branch == "" || task.WorktreePath == "" || launchErr != nil || homeErr != nil)
 		if s.Herdr != nil && (task.HerdrWorkspaceID != "" || task.PaneID != "" || task.PaneLabel != "") {
+			verifyPanes := s.waitTaskPanesGone
 			if releasesSandbox {
 				// No Worker received a Brief, so the pane holds at most the shell
 				// Posse opened.
 				if stopErr := s.stopTaskProcesses(ctx, home, project, task); stopErr != nil {
 					reason += "; Task process shutdown failed: " + stopErr.Error()
 				}
-			}
-			verifyPanes := s.verifyTaskPanesGone
-			if releasesSandbox {
-				verifyPanes = s.waitTaskPanesGone
+			} else if task.PaneID == "" || s.stopLaunchShell(ctx, task) != nil {
+				verifyPanes = s.verifyTaskPanesGone
 			}
 			if _, closeErr := verifyPanes(ctx, project, task); closeErr != nil {
 				reason += "; Task pane cleanup failed: " + closeErr.Error()
@@ -2721,19 +2720,15 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 			sessionOwner = sessionref.NormalizeKind(storedProfile.Kind)
 		}
 	}
-	if sessionOwner == sessionref.NormalizeKind(kind) {
-		session = agentSessionID(kind, task.AgentSession)
+	worked, err := db.TaskEverWorked(ctx, task.ID)
+	if err != nil {
+		return failure(err)
 	}
-	if session != "" {
-		// An agent reports its session when it starts but persists it only
-		// after a prompt, so a Task that never began working has none to resume.
-		worked, err := db.TaskEverWorked(ctx, task.ID)
-		if err != nil {
-			return failure(err)
-		}
-		if !worked {
-			session = ""
-		}
+	neverStarted := task.State == store.StateFailed && !worked
+	// An agent reports its session when it starts but persists it only
+	// after a prompt, so a Task that never began working has none to resume.
+	if worked && sessionOwner == sessionref.NormalizeKind(kind) {
+		session = agentSessionID(kind, task.AgentSession)
 	}
 	startArgs := workerAgentArgs(profile, kindConfig, session)
 	if revision != nil {
@@ -2770,10 +2765,6 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 	sandbox, sandboxErr := db.SandboxByTask(ctx, task.ID)
 	releasedSandbox := false
 	if sandboxErr != nil || sandbox.State != "held" || sandbox.TaskID != task.ID {
-		neverStarted, err := taskNeverStarted(ctx, db, task)
-		if err != nil {
-			return failure(err)
-		}
 		if neverStarted && plan != nil {
 			return s.relaunchNeverStarted(ctx, db, home, project, task, plan, revision)
 		}
@@ -2856,6 +2847,15 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 	task, err = ensureTaskMarker(ctx, db, task)
 	if err != nil {
 		return failure(err)
+	}
+	if found && neverStarted && pane.Agent == "" && !s.paneHasAgentAuthority(ctx, pane.PaneID) {
+		if err := s.stopLaunchShell(ctx, task); err != nil {
+			return failure(err)
+		}
+		if _, err := s.waitTaskPanesGone(ctx, project, task); err != nil {
+			return failure(err)
+		}
+		found = false
 	}
 	if !found {
 		var opened openedTab
