@@ -37,21 +37,20 @@ func TestCompletedChangeWorkerReopensOnlyAfterTurnBoundary(t *testing.T) {
 				now := time.Now()
 				snapshot := herdr.Snapshot{ServerStartedAt: "generation-1", Panes: []herdr.Pane{{PaneID: task.PaneID, WorkspaceID: task.HerdrWorkspaceID, Agent: "pi", AgentStatus: "working"}}}
 				for _, elapsed := range []time.Duration{0, 10 * time.Second, time.Hour} {
-					notices, err := reconcileHookSnapshot(t, ctx, db, project.ID, snapshot, now.Add(elapsed))
-					if err != nil {
+					if err := reconcileHookSnapshot(t, ctx, db, project.ID, snapshot, now.Add(elapsed)); err != nil {
 						t.Fatal(err)
 					}
 					current, err := db.Task(ctx, project.ID, "t1")
 					if err != nil {
 						t.Fatal(err)
 					}
-					if current.State != state || len(notices) != 0 {
-						t.Fatalf("same-turn busy status reopened Task: %#v %#v", current, notices)
+					if current.State != state {
+						t.Fatalf("same-turn busy status reopened Task: %#v", current)
 					}
 				}
 
 				snapshot.Panes[0].AgentStatus = endStatus
-				if _, err := reconcileHookSnapshot(t, ctx, db, project.ID, snapshot, now.Add(time.Hour+time.Second)); err != nil {
+				if err := reconcileHookSnapshot(t, ctx, db, project.ID, snapshot, now.Add(time.Hour+time.Second)); err != nil {
 					t.Fatal(err)
 				}
 				current, _ := db.Task(ctx, project.ID, "t1")
@@ -60,16 +59,12 @@ func TestCompletedChangeWorkerReopensOnlyAfterTurnBoundary(t *testing.T) {
 				}
 
 				snapshot.Panes[0].AgentStatus = "working"
-				notices, err := reconcileHookSnapshot(t, ctx, db, project.ID, snapshot, now.Add(time.Hour+2*time.Second))
-				if err != nil {
+				if err := reconcileHookSnapshot(t, ctx, db, project.ID, snapshot, now.Add(time.Hour+2*time.Second)); err != nil {
 					t.Fatal(err)
 				}
-				current, err = db.Task(ctx, project.ID, "t1")
+				current, err := db.Task(ctx, project.ID, "t1")
 				if err != nil || current.State != store.StateWorking || current.GatedSHA != "" || current.PRURL != "https://github.com/acme/shop/pull/249" {
 					t.Fatalf("new turn did not safely reopen Task: %#v %v", current, err)
-				}
-				if len(notices) != 1 || notices[0].Kind != "worker_resumed" {
-					t.Fatalf("new turn Notice = %#v; want one worker_resumed", notices)
 				}
 				var count int
 				var note string
@@ -78,9 +73,6 @@ func TestCompletedChangeWorkerReopensOnlyAfterTurnBoundary(t *testing.T) {
 				}
 				if count != 1 || !strings.Contains(note, task.PaneID) || !strings.Contains(note, "turn ended") {
 					t.Fatalf("missing transition evidence: count=%d note=%s", count, note)
-				}
-				if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM notices WHERE task_id=? AND kind='worker_resumed'`, task.ID).Scan(&count); err != nil || count != 1 {
-					t.Fatalf("missing/doubled Lead Notice: %d %v", count, err)
 				}
 			})
 		}
@@ -98,11 +90,11 @@ func TestCompletedWorkerBoundaryMustMatchPaneAndCompletion(t *testing.T) {
 			}
 			now := time.Now()
 			snapshot := herdr.Snapshot{ServerStartedAt: "generation-1", Panes: []herdr.Pane{{PaneID: task.PaneID, WorkspaceID: task.HerdrWorkspaceID, Label: task.PaneLabel, Agent: "pi", AgentStatus: "working"}}}
-			if _, err := reconcileHookSnapshot(t, ctx, db, project.ID, snapshot, now); err != nil {
+			if err := reconcileHookSnapshot(t, ctx, db, project.ID, snapshot, now); err != nil {
 				t.Fatal(err)
 			}
 			snapshot.Panes[0].AgentStatus = "idle"
-			if _, err := reconcileHookSnapshot(t, ctx, db, project.ID, snapshot, now.Add(time.Second)); err != nil {
+			if err := reconcileHookSnapshot(t, ctx, db, project.ID, snapshot, now.Add(time.Second)); err != nil {
 				t.Fatal(err)
 			}
 			snapshot.Panes[0].AgentStatus = "working"
@@ -119,7 +111,7 @@ func TestCompletedWorkerBoundaryMustMatchPaneAndCompletion(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if _, err := reconcileHookSnapshot(t, ctx, db, project.ID, snapshot, now.Add(2*time.Second)); err != nil {
+			if err := reconcileHookSnapshot(t, ctx, db, project.ID, snapshot, now.Add(2*time.Second)); err != nil {
 				t.Fatal(err)
 			}
 			current, err := db.Task(ctx, project.ID, "t1")
@@ -180,12 +172,12 @@ func TestCompletedWorkerTurnEndBaselinePredatesSnapshot(t *testing.T) {
 	fake.SnapshotValue = herdr.Snapshot{Panes: []herdr.Pane{{PaneID: task.PaneID, WorkspaceID: task.HerdrWorkspaceID, Label: task.PaneLabel, Agent: "claude", AgentStatus: "idle"}}}
 	adapter := &snapshotThenAdapter{Fake: fake}
 	recordHookSnapshot(t, db, project.ID, fake.SnapshotValue)
-	if _, err := Run(ctx, db, adapter, project.ID, 0, 0, time.Now(), nil); err != nil {
+	if _, err := Run(ctx, db, adapter, project.ID, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	adapter.after = func() { commit("direct-input.txt") }
 	recordHookSnapshot(t, db, project.ID, fake.SnapshotValue)
-	if _, err := Run(ctx, db, adapter, project.ID, 0, 0, time.Now(), nil); err != nil {
+	if _, err := Run(ctx, db, adapter, project.ID, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if current, err := db.Task(ctx, project.ID, "t1"); err != nil || current.State != store.StateDone {
@@ -193,14 +185,10 @@ func TestCompletedWorkerTurnEndBaselinePredatesSnapshot(t *testing.T) {
 	}
 	fake.SnapshotValue.Panes[0].AgentStatus = "working"
 	recordHookSnapshot(t, db, project.ID, fake.SnapshotValue)
-	notices, err := Run(ctx, db, adapter, project.ID, 0, 0, time.Now(), nil)
-	if err != nil {
+	if _, err := Run(ctx, db, adapter, project.ID, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if current, err := db.Task(ctx, project.ID, "t1"); err != nil || current.State != store.StateWorking {
 		t.Fatalf("new turn that committed did not reopen the Task: %#v %v", current, err)
-	}
-	if len(notices.Notices) != 1 || notices.Notices[0].Kind != "worker_resumed" {
-		t.Fatalf("new turn Notices = %#v; want one worker_resumed", notices.Notices)
 	}
 }

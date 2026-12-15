@@ -132,7 +132,7 @@ func TestPRMergeIntentProtectsTaskBeforeProjectReconciliation(t *testing.T) {
 	}
 	now := time.Now()
 	for _, status := range []string{"working", "idle"} {
-		if _, err := fixture.db.ObserveCompletedWorker(context.Background(), completed, fixture.task.PaneID, "generation", status, now); err != nil {
+		if _, err := fixture.db.ObserveCompletedWorkerState(context.Background(), completed, fixture.task.PaneID, "generation", status, store.RepositoryFingerprints{}, now); err != nil {
 			t.Fatalf("record completed Worker %s status: %v", status, err)
 		}
 		now = now.Add(time.Second)

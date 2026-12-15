@@ -622,7 +622,7 @@ func TestQueuedTaskWaitsForHarnessAndResumesAfterPathRepair(t *testing.T) {
 		t.Fatalf("harness wait declines=%+v err=%v", declines, err)
 	}
 	notices, err := db.Notices(ctx, fixture.project.ID, false)
-	if err != nil || countNoticeKind(notices, "queued_harness_unavailable") != 1 {
+	if err != nil || countNoticeKind(notices, "task_stuck") != 1 {
 		t.Fatalf("repeated Watch passes raised notices=%+v err=%v", notices, err)
 	}
 	decisions, err := db.Decisions(ctx, fixture.project.ID, false)

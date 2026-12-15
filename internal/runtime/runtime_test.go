@@ -32,7 +32,7 @@ func TestReconcileRecordsUsageForWorkerWithMissingPane(t *testing.T) {
 		observed = got
 		return nil
 	}
-	if _, err := reconcileSnapshot(ctx, db, project.ID, herdr.Snapshot{}, time.Now(), 0, recorder); err != nil {
+	if err := reconcileSnapshot(ctx, db, project.ID, herdr.Snapshot{}, time.Now(), recorder); err != nil {
 		t.Fatal(err)
 	}
 	if observed.ID != task.ID || observed.AgentSessionKind != "pi" || !strings.Contains(observed.AgentSession, "ended-session") {
@@ -71,7 +71,7 @@ func TestReconcileObservationWritesReturnRetryableBusyUnderConcurrentWriter(t *t
 	writeCtx, cancel := context.WithTimeout(ctx, ReconcileBudget)
 	defer cancel()
 	started := time.Now()
-	_, err = ReconcileSnapshot(writeCtx, db, project.ID, herdr.Snapshot{ServerStartedAt: "generation-1", Panes: panes}, time.Now())
+	err = ReconcileSnapshot(writeCtx, db, project.ID, herdr.Snapshot{ServerStartedAt: "generation-1", Panes: panes}, time.Now())
 	if !store.IsBusy(err) {
 		t.Fatalf("reconcile error = %v, want typed retryable store contention", err)
 	}
@@ -94,7 +94,7 @@ func TestReconcileReAdoptsPaneByLabelAndHerdrIdleIsNotDone(t *testing.T) {
 		PaneID: "w2:p9", WorkspaceID: "w2", Label: "posse:shop:t1", Agent: "claude", AgentStatus: "done",
 	}}}
 	now := time.Now()
-	if _, err := reconcileHookSnapshot(t, context.Background(), db, project.ID, fake.SnapshotValue, now); err != nil {
+	if err := reconcileHookSnapshot(t, context.Background(), db, project.ID, fake.SnapshotValue, now); err != nil {
 		t.Fatal(err)
 	}
 	updated, err := db.Task(context.Background(), project.ID, "t1")
@@ -129,7 +129,7 @@ func TestReconcileDoesNotRestoreStalePaneIDsAfterRecovery(t *testing.T) {
 		{PaneID: "w1:p1", WorkspaceID: "w1", Label: task.PaneLabel, Agent: "claude", AgentStatus: "working"},
 		{PaneID: "w1:p4", WorkspaceID: "w1", Label: "posse:shop:lead", Agent: "claude", AgentStatus: "idle"},
 	}}
-	if _, err := reconcileHookSnapshot(t, ctx, db, project.ID, stale, time.Now()); err != nil {
+	if err := reconcileHookSnapshot(t, ctx, db, project.ID, stale, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	updated, err := db.Task(ctx, project.ID, "t1")
@@ -142,56 +142,18 @@ func TestReconcileDoesNotRestoreStalePaneIDsAfterRecovery(t *testing.T) {
 	}
 }
 
-func TestReconcileSkipsCompareAndSetRacesDuringBlockedMapping(t *testing.T) {
-	for _, testCase := range []struct {
-		name        string
-		initial     store.State
-		agentStatus string
-	}{
-		{name: "blocked", initial: store.StateWorking, agentStatus: "blocked"},
-		{name: "unblocked", initial: store.StateBlocked, agentStatus: "idle"},
-	} {
-		t.Run(testCase.name, func(t *testing.T) {
-			db, project, task := createWorkingTask(t)
-			defer db.Close()
-			if testCase.initial == store.StateBlocked {
-				if err := db.Transition(context.Background(), task.ID, store.StateWorking, store.StateBlocked, "herdr", "test blocked"); err != nil {
-					t.Fatal(err)
-				}
-			}
-			trigger := fmt.Sprintf(`CREATE TRIGGER concurrent_state_change AFTER UPDATE OF pane_id ON tasks BEGIN UPDATE tasks SET state='done' WHERE id=%d; END`, task.ID)
-			if _, err := db.ExecContext(context.Background(), trigger); err != nil {
-				t.Fatal(err)
-			}
-			snapshot := herdr.Snapshot{Panes: []herdr.Pane{{PaneID: "w2:p1", WorkspaceID: "w2", Label: task.PaneLabel, Agent: "claude", AgentStatus: testCase.agentStatus}}}
-			if _, err := ReconcileSnapshot(context.Background(), db, project.ID, snapshot, time.Now()); err != nil {
-				t.Fatalf("lost Task transition race failed reconcile: %v", err)
-			}
-			updated, err := db.Task(context.Background(), project.ID, "t1")
-			if err != nil || updated.State != store.StateDone {
-				t.Fatalf("concurrent Task state was overwritten: %#v, %v", updated, err)
-			}
-			var notices int
-			if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM notices WHERE task_id=? AND kind='worker_blocked'`, task.ID).Scan(&notices); err != nil || notices != 0 {
-				t.Fatalf("lost blocked mapping created a stale Notice: %d, %v", notices, err)
-			}
-		})
-	}
-}
-
 func TestReconcileMarksUnrecoverableMissingPaneLost(t *testing.T) {
 	db, project, task := createWorkingTask(t)
 	defer db.Close()
-	notices, err := reconcileHookSnapshot(t, context.Background(), db, project.ID, herdr.Snapshot{}, time.Now())
-	if err != nil {
+	if err := reconcileHookSnapshot(t, context.Background(), db, project.ID, herdr.Snapshot{}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	updated, err := db.Task(context.Background(), project.ID, "t1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if updated.State != store.StateLost || updated.WorktreePath != task.WorktreePath || len(notices) != 1 || notices[0].Kind != "task_lost" {
-		t.Fatalf("unrecoverable missing Worker was not marked lost: task=%#v notices=%#v", updated, notices)
+	if updated.State != store.StateLost || updated.WorktreePath != task.WorktreePath {
+		t.Fatalf("unrecoverable missing Worker was not marked lost: task=%#v", updated)
 	}
 }
 
@@ -211,32 +173,29 @@ func TestReconcileWaitsBeforeMarkingMissingGroupedWorkerLost(t *testing.T) {
 	}
 	now := time.Now().Truncate(time.Millisecond)
 	snapshot := herdr.Snapshot{}
-	notices, err := reconcileHookSnapshot(t, ctx, db, project.ID, snapshot, now)
-	if err != nil {
+	if err := reconcileHookSnapshot(t, ctx, db, project.ID, snapshot, now); err != nil {
 		t.Fatal(err)
 	}
 	updated, err := db.Task(ctx, project.ID, "t1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if updated.State != store.StateWorking || updated.AgentAbsentSince != now.UnixMilli() || updated.WorktreePath != task.WorktreePath || len(notices) != 0 {
-		t.Fatalf("missing grouped Worker did not receive a recovery grace period: task=%#v notices=%#v", updated, notices)
+	if updated.State != store.StateWorking || updated.AgentAbsentSince != now.UnixMilli() || updated.WorktreePath != task.WorktreePath {
+		t.Fatalf("missing grouped Worker did not receive a recovery grace period: task=%#v", updated)
 	}
-	notices, err = reconcileHookSnapshot(t, ctx, db, project.ID, snapshot, now.Add(AgentAbsentGrace-time.Millisecond))
-	if err != nil {
+	if err := reconcileHookSnapshot(t, ctx, db, project.ID, snapshot, now.Add(AgentAbsentGrace-time.Millisecond)); err != nil {
 		t.Fatal(err)
 	}
 	updated, err = db.Task(ctx, project.ID, "t1")
-	if err != nil || updated.State != store.StateWorking || len(notices) != 0 {
-		t.Fatalf("grouped Worker was marked lost before the grace period: task=%#v notices=%#v err=%v", updated, notices, err)
+	if err != nil || updated.State != store.StateWorking {
+		t.Fatalf("grouped Worker was marked lost before the grace period: task=%#v err=%v", updated, err)
 	}
-	notices, err = reconcileHookSnapshot(t, ctx, db, project.ID, snapshot, now.Add(AgentAbsentGrace))
-	if err != nil {
+	if err := reconcileHookSnapshot(t, ctx, db, project.ID, snapshot, now.Add(AgentAbsentGrace)); err != nil {
 		t.Fatal(err)
 	}
 	updated, err = db.Task(ctx, project.ID, "t1")
-	if err != nil || updated.State != store.StateLost || updated.WorktreePath != task.WorktreePath || len(notices) != 1 || notices[0].Kind != "task_lost" {
-		t.Fatalf("persistently missing grouped Worker was not marked lost: task=%#v notices=%#v err=%v", updated, notices, err)
+	if err != nil || updated.State != store.StateLost || updated.WorktreePath != task.WorktreePath {
+		t.Fatalf("persistently missing grouped Worker was not marked lost: task=%#v err=%v", updated, err)
 	}
 }
 
@@ -246,7 +205,7 @@ func TestReconcileSkipsSpawningTaskBeforePaneCreation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err := reconcileHookSnapshot(t, context.Background(), db, project.ID, herdr.Snapshot{}, time.Now()); err != nil {
+	if err := reconcileHookSnapshot(t, context.Background(), db, project.ID, herdr.Snapshot{}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	task, err := db.Task(context.Background(), project.ID, "t1")
@@ -268,7 +227,7 @@ func TestLeadReconcileNeverStoresLivenessInProjectStatus(t *testing.T) {
 	if err := db.SetProjectLead(context.Background(), project.ID, "w1", "w1:p1", "posse:shop:lead"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := reconcileHookSnapshot(t, context.Background(), db, project.ID, herdr.Snapshot{}, time.Now()); err != nil {
+	if err := reconcileHookSnapshot(t, context.Background(), db, project.ID, herdr.Snapshot{}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	updated, err := db.ProjectByID(context.Background(), project.ID)
@@ -287,72 +246,6 @@ func TestLeadReconcileNeverStoresLivenessInProjectStatus(t *testing.T) {
 	}
 }
 
-func TestBlockedMappingUsesHerdrTransitions(t *testing.T) {
-	db, project, task := createWorkingTask(t)
-	defer db.Close()
-	now := time.Now()
-	snapshot := herdr.Snapshot{Panes: []herdr.Pane{{PaneID: task.PaneID, WorkspaceID: "w1", Label: task.PaneLabel, Agent: "claude", AgentStatus: "blocked"}}}
-	notices, err := reconcileHookSnapshot(t, context.Background(), db, project.ID, snapshot, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	updated, _ := db.Task(context.Background(), project.ID, "t1")
-	if updated.State != store.StateBlocked || len(notices) != 1 || notices[0].Kind != "worker_blocked" {
-		t.Fatalf("blocked Task = %#v, notices = %#v", updated, notices)
-	}
-	snapshot.Panes[0].AgentStatus = "idle"
-	if _, err := reconcileHookSnapshot(t, context.Background(), db, project.ID, snapshot, now.Add(time.Second)); err != nil {
-		t.Fatal(err)
-	}
-	updated, _ = db.Task(context.Background(), project.ID, "t1")
-	if updated.State != store.StateWorking {
-		t.Fatalf("blocked Worker was not returned to working: %q", updated.State)
-	}
-}
-
-func TestBlockedNoticeCarriesDialogText(t *testing.T) {
-	db, project, task := createWorkingTask(t)
-	defer db.Close()
-	fake := herdr.NewFake()
-	fake.SnapshotValue = herdr.Snapshot{Panes: []herdr.Pane{{
-		PaneID: task.PaneID, WorkspaceID: task.HerdrWorkspaceID, Label: task.PaneLabel, Agent: "claude", AgentStatus: "blocked",
-	}}}
-	fake.Results["pane.read"] = json.RawMessage(`{"text":"\n Bash command\n\n   rm -rf /tmp/build/*\n\n Do you want to proceed?\n 1. Yes\n 2. No\n\n"}`)
-	result, err := runHookSnapshot(t, context.Background(), db, fake, project.ID, 0, 0, time.Now(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(result.Notices) != 1 || result.Notices[0].Kind != "worker_blocked" {
-		t.Fatalf("reconcile Notices = %#v", result.Notices)
-	}
-	notice := result.Notices[0]
-	for _, want := range []string{"rm -rf /tmp/build/*", "Do you want to proceed?"} {
-		if !strings.Contains(notice.Summary, want) || !strings.Contains(notice.DataJSON, want) {
-			t.Fatalf("worker_blocked Notice lacks %q: %#v", want, notice)
-		}
-	}
-}
-
-func TestMissedEventStateIsRecoveredByReconcile(t *testing.T) {
-	db, project, task := createWorkingTask(t)
-	defer db.Close()
-	fake := herdr.NewFake()
-	fake.SnapshotValue = herdr.Snapshot{Panes: []herdr.Pane{{
-		PaneID: task.PaneID, WorkspaceID: task.HerdrWorkspaceID, Label: task.PaneLabel, Agent: "claude", AgentStatus: "blocked",
-	}}}
-	result, err := runHookSnapshot(t, context.Background(), db, fake, project.ID, 0, 0, time.Now(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	updated, err := db.Task(context.Background(), project.ID, "t1")
-	if err != nil || updated.State != store.StateBlocked {
-		t.Fatalf("missed blocked event was not recovered: %#v, %v", updated, err)
-	}
-	if len(result.Notices) != 1 || result.Notices[0].Kind != "worker_blocked" {
-		t.Fatalf("reconcile Notices = %#v", result.Notices)
-	}
-}
-
 func TestMissingLeadTabWaitsForGroupRecoveryInsteadOfMarkingWorkerLost(t *testing.T) {
 	db, project, task := createWorkingTask(t)
 	defer db.Close()
@@ -361,11 +254,11 @@ func TestMissingLeadTabWaitsForGroupRecoveryInsteadOfMarkingWorkerLost(t *testin
 	}
 	lead := herdr.Pane{PaneID: "w1:p2", WorkspaceID: "w1", Label: "posse:shop:lead", Agent: "claude"}
 	present := herdr.Snapshot{ServerStartedAt: "server-start-1", Panes: []herdr.Pane{{PaneID: task.PaneID, WorkspaceID: "w1", Label: task.PaneLabel, Agent: "claude"}, lead}}
-	if _, err := reconcileHookSnapshot(t, context.Background(), db, project.ID, present, time.Now()); err != nil {
+	if err := reconcileHookSnapshot(t, context.Background(), db, project.ID, present, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	closed := herdr.Snapshot{ServerStartedAt: "server-start-1"}
-	if _, err := reconcileHookSnapshot(t, context.Background(), db, project.ID, closed, time.Now().Add(time.Second)); err != nil {
+	if err := reconcileHookSnapshot(t, context.Background(), db, project.ID, closed, time.Now().Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	updated, err := db.Task(context.Background(), project.ID, "t1")
@@ -383,35 +276,30 @@ func TestAgentWithRecordedSessionIsLostAfterTwoMinutesWithoutServerRestart(t *te
 	start := time.Now().Truncate(time.Millisecond)
 	session := json.RawMessage(`{"session_id":"s1"}`)
 	present := herdr.Snapshot{ServerStartedAt: "server-start-1", Panes: []herdr.Pane{{PaneID: task.PaneID, WorkspaceID: "w1", Label: task.PaneLabel, Agent: "claude", AgentSession: session}}}
-	if _, err := reconcileHookSnapshot(t, context.Background(), db, project.ID, present, start); err != nil {
+	if err := reconcileHookSnapshot(t, context.Background(), db, project.ID, present, start); err != nil {
 		t.Fatal(err)
 	}
 	absent := herdr.Snapshot{ServerStartedAt: "server-start-1", Panes: []herdr.Pane{{PaneID: task.PaneID, WorkspaceID: "w1", Label: task.PaneLabel}}}
-	if _, err := reconcileHookSnapshot(t, context.Background(), db, project.ID, absent, start.Add(time.Second)); err != nil {
+	if err := reconcileHookSnapshot(t, context.Background(), db, project.ID, absent, start.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	updated, _ := db.Task(context.Background(), project.ID, "t1")
 	if updated.State != store.StateWorking || updated.AgentAbsentSince != start.Add(time.Second).UnixMilli() || updated.AgentSession == "" || updated.AgentServerStartedAt != "server-start-1" {
 		t.Fatalf("absence and last-seen server were not recorded: %#v", updated)
 	}
-	if _, err := reconcileHookSnapshot(t, context.Background(), db, project.ID, absent, start.Add(120*time.Second)); err != nil {
+	if err := reconcileHookSnapshot(t, context.Background(), db, project.ID, absent, start.Add(120*time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	updated, _ = db.Task(context.Background(), project.ID, "t1")
 	if updated.State != store.StateWorking {
 		t.Fatalf("Worker was marked lost before grace period: %q", updated.State)
 	}
-	notices, err := reconcileHookSnapshot(t, context.Background(), db, project.ID, absent, start.Add(121*time.Second))
-	if err != nil {
+	if err := reconcileHookSnapshot(t, context.Background(), db, project.ID, absent, start.Add(121*time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	updated, _ = db.Task(context.Background(), project.ID, "t1")
-	if updated.State != store.StateLost || updated.WorktreePath != task.WorktreePath || len(notices) != 1 || notices[0].Kind != "task_lost" {
-		t.Fatalf("dead Worker was not marked lost with task_lost: task=%#v notices=%#v", updated, notices)
-	}
-	var count int
-	if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM notices WHERE task_id=? AND kind='task_lost'`, task.ID).Scan(&count); err != nil || count != 1 {
-		t.Fatalf("task_lost Notice count = %d, %v", count, err)
+	if updated.State != store.StateLost || updated.WorktreePath != task.WorktreePath {
+		t.Fatalf("dead Worker was not marked lost: task=%#v", updated)
 	}
 }
 
@@ -428,27 +316,25 @@ func TestTeardownIntentOwnsMissingPaneUntilIntentFinishes(t *testing.T) {
 		t.Fatal(err)
 	}
 	absent := herdr.Snapshot{}
-	if _, err := reconcileHookSnapshot(t, ctx, db, project.ID, absent, start); err != nil {
+	if err := reconcileHookSnapshot(t, ctx, db, project.ID, absent, start); err != nil {
 		t.Fatal(err)
 	}
-	notices, err := reconcileHookSnapshot(t, ctx, db, project.ID, absent, start.Add(10*time.Minute))
-	if err != nil {
+	if err := reconcileHookSnapshot(t, ctx, db, project.ID, absent, start.Add(10*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	updated, err := db.Task(ctx, project.ID, "t1")
-	if err != nil || updated.State != store.StateWorking || len(notices) != 0 {
-		t.Fatalf("active discard intent did not retain transition ownership: task=%#v notices=%#v err=%v", updated, notices, err)
+	if err != nil || updated.State != store.StateWorking {
+		t.Fatalf("active discard intent did not retain transition ownership: task=%#v err=%v", updated, err)
 	}
 	if err := db.FinishAction(ctx, intent.ID, os.Getpid()); err != nil {
 		t.Fatal(err)
 	}
-	notices, err = reconcileHookSnapshot(t, ctx, db, project.ID, absent, start.Add(10*time.Minute+time.Second))
-	if err != nil {
+	if err := reconcileHookSnapshot(t, ctx, db, project.ID, absent, start.Add(10*time.Minute+time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	updated, err = db.Task(ctx, project.ID, "t1")
-	if err != nil || updated.State != store.StateLost || len(notices) != 1 || notices[0].Kind != "task_lost" {
-		t.Fatalf("real loss was not detected after intent completion: task=%#v notices=%#v err=%v", updated, notices, err)
+	if err != nil || updated.State != store.StateLost {
+		t.Fatalf("real loss was not detected after intent completion: task=%#v err=%v", updated, err)
 	}
 }
 
@@ -457,23 +343,19 @@ func TestRecordedSessionWaitsWhenHerdrRestartMakesResumePending(t *testing.T) {
 	defer db.Close()
 	start := time.Now().Truncate(time.Millisecond)
 	present := herdr.Snapshot{ServerStartedAt: "server-start-1", Panes: []herdr.Pane{{PaneID: task.PaneID, WorkspaceID: "w1", Label: task.PaneLabel, Agent: "claude", AgentSession: json.RawMessage(`{"session_id":"s1"}`)}}}
-	if _, err := reconcileHookSnapshot(t, context.Background(), db, project.ID, present, start); err != nil {
+	if err := reconcileHookSnapshot(t, context.Background(), db, project.ID, present, start); err != nil {
 		t.Fatal(err)
 	}
 	resuming := herdr.Snapshot{ServerStartedAt: "server-start-2", Panes: []herdr.Pane{{PaneID: task.PaneID, WorkspaceID: "w1", Label: task.PaneLabel}}}
-	if _, err := reconcileHookSnapshot(t, context.Background(), db, project.ID, resuming, start.Add(time.Second)); err != nil {
+	if err := reconcileHookSnapshot(t, context.Background(), db, project.ID, resuming, start.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := reconcileHookSnapshot(t, context.Background(), db, project.ID, resuming, start.Add(10*time.Minute)); err != nil {
+	if err := reconcileHookSnapshot(t, context.Background(), db, project.ID, resuming, start.Add(10*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	updated, err := db.Task(context.Background(), project.ID, "t1")
 	if err != nil || updated.State != store.StateWorking || updated.AgentServerStartedAt != "server-start-1" {
 		t.Fatalf("pending Herdr resume was marked lost or server observation overwritten: %#v, %v", updated, err)
-	}
-	var count int
-	if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM notices WHERE task_id=? AND kind='task_lost'`, task.ID).Scan(&count); err != nil || count != 0 {
-		t.Fatalf("pending resume created task_lost Notice count = %d, %v", count, err)
 	}
 }
 
@@ -495,221 +377,6 @@ func createSpawningTask(t *testing.T) (*store.DB, store.Project, error) {
 	return db, project, nil
 }
 
-func TestStallRequiresUnchangedWorktree(t *testing.T) {
-	db, project, task := createWorkingTask(t)
-	defer db.Close()
-	start := time.Now().Truncate(time.Millisecond)
-	progress := &fakeProgress{output: "same", worktree: "HEAD\n"}
-	if err := db.UpdateProgress(context.Background(), task.ID, digest(progress.output), digest(progress.worktree), start.UnixMilli()); err != nil {
-		t.Fatal(err)
-	}
-	fake := herdr.NewFake()
-	fake.SnapshotValue = herdr.Snapshot{Panes: []herdr.Pane{{PaneID: task.PaneID, Label: task.PaneLabel, Agent: "claude", AgentStatus: "working"}}}
-	notices, err := EvaluateStalls(context.Background(), db, fake, project.ID, 5*time.Minute, start.Add(4*time.Minute), progress)
-	if err != nil || len(notices) != 0 {
-		t.Fatalf("early stall result = %#v, %v", notices, err)
-	}
-	notices, err = EvaluateStalls(context.Background(), db, fake, project.ID, 5*time.Minute, start.Add(5*time.Minute), progress)
-	if err != nil || len(notices) != 1 || notices[0].Kind != "stalled" {
-		t.Fatalf("stall result = %#v, %v", notices, err)
-	}
-	updated, _ := db.Task(context.Background(), project.ID, "t1")
-	if updated.State != store.StateStalled {
-		t.Fatalf("Task state = %q", updated.State)
-	}
-}
-
-func TestHeavyWaitInAnotherHomeDoesNotSuppressStall(t *testing.T) {
-	db, project, task := createWorkingTask(t)
-	defer db.Close()
-	ctx := context.Background()
-	start := time.Now().Truncate(time.Millisecond)
-	progress := &fakeProgress{output: "same", worktree: "HEAD\n"}
-	if err := db.UpdateProgress(ctx, task.ID, digest(progress.output), digest(progress.worktree), start.UnixMilli()); err != nil {
-		t.Fatal(err)
-	}
-	runtimeDir := t.TempDir()
-	t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
-	t.Setenv("POSSE_TASK_ID", "")
-	lockDir := filepath.Join(runtimeDir, "posse", "heavy")
-	if err := os.MkdirAll(lockDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	wait := fmt.Sprintf(`{"pid":%d,"home":%q,"project":%q,"task":"t1"}`, os.Getpid(), filepath.Join(t.TempDir(), "other-home"), project.Name)
-	if err := os.WriteFile(filepath.Join(lockDir, "wait-other.json"), []byte(wait), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	fake := herdr.NewFake()
-	fake.SnapshotValue = herdr.Snapshot{Panes: []herdr.Pane{{PaneID: task.PaneID, Label: task.PaneLabel, Agent: "claude", AgentStatus: "working"}}}
-	notices, err := EvaluateStalls(ctx, db, fake, project.ID, 5*time.Minute, start.Add(5*time.Minute), progress)
-	if err != nil || len(notices) != 1 || notices[0].Kind != "stalled" {
-		t.Fatalf("unrelated home's wait record suppressed stall: notices=%#v err=%v", notices, err)
-	}
-}
-
-func TestProgressChangeResetsStallClockAndRunTakesOneSnapshot(t *testing.T) {
-	db, project, task := createWorkingTask(t)
-	defer db.Close()
-	start := time.Now().Truncate(time.Millisecond)
-	progress := &fakeProgress{output: "first", worktree: "HEAD\n"}
-	fake := herdr.NewFake()
-	fake.SnapshotValue = herdr.Snapshot{Panes: []herdr.Pane{{PaneID: task.PaneID, Label: task.PaneLabel, Agent: "codex", AgentStatus: "working"}}}
-	if err := db.UpdateProgress(context.Background(), task.ID, "", digest("old tree"), start.UnixMilli()); err != nil {
-		t.Fatal(err)
-	}
-	result, err := runHookSnapshot(t, context.Background(), db, fake, project.ID, 5*time.Minute, 0, start.Add(4*time.Minute), progress)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(result.Notices) != 0 || fake.CallCount("session.snapshot") != 1 {
-		t.Fatalf("Run() notices=%#v snapshotCalls=%d", result.Notices, fake.CallCount("session.snapshot"))
-	}
-	updated, _ := db.Task(context.Background(), project.ID, "t1")
-	if updated.LastProgressAt != start.Add(4*time.Minute).UnixMilli() {
-		t.Fatalf("progress timestamp did not reset: %d", updated.LastProgressAt)
-	}
-}
-
-func TestProgressChangeMovesStalledTaskBackToWorkingAndResetsProgress(t *testing.T) {
-	db, project, task := createWorkingTask(t)
-	defer db.Close()
-	ctx := context.Background()
-	start := time.Now().Truncate(time.Millisecond)
-	progress := &fakeProgress{output: "new output", worktree: "new tree"}
-	if err := db.UpdateProgress(ctx, task.ID, digest("old output"), digest("old tree"), start.Add(-10*time.Minute).UnixMilli()); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Transition(ctx, task.ID, store.StateWorking, store.StateStalled, "cli", "no recent progress"); err != nil {
-		t.Fatal(err)
-	}
-	fake := herdr.NewFake()
-	fake.SnapshotValue = herdr.Snapshot{Panes: []herdr.Pane{{PaneID: task.PaneID, Label: task.PaneLabel, Agent: "claude", AgentStatus: "working"}}}
-	if notices, err := EvaluateStalls(ctx, db, fake, project.ID, 5*time.Minute, start, progress); err != nil || len(notices) != 0 {
-		t.Fatalf("resumed progress produced Notices or an error: %#v, %v", notices, err)
-	}
-	updated, err := db.Task(ctx, project.ID, "t1")
-	if err != nil || updated.State != store.StateWorking {
-		t.Fatalf("Task state after progress resumed = %#v, %v", updated, err)
-	}
-	if updated.LastOutputHash != "" || updated.LastWorktreeHash != "" || updated.LastProgressAt != 0 {
-		t.Fatalf("progress baseline was not reset on return to working: %#v", updated)
-	}
-}
-
-func TestHeavyWaitInAnotherHomeDoesNotSuppressWorkerIdle(t *testing.T) {
-	ctx := context.Background()
-	db, project, task := createWorkingTask(t)
-	defer db.Close()
-	runtimeDir := t.TempDir()
-	t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
-	t.Setenv("POSSE_TASK_ID", "")
-	lockDir := filepath.Join(runtimeDir, "posse", "heavy")
-	if err := os.MkdirAll(lockDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	wait := fmt.Sprintf(`{"pid":%d,"home":%q,"project":%q,"task":"t1"}`, os.Getpid(), filepath.Join(t.TempDir(), "other-home"), project.Name)
-	if err := os.WriteFile(filepath.Join(lockDir, "wait-other.json"), []byte(wait), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	start := time.Now().Truncate(time.Millisecond)
-	pane := herdr.Pane{PaneID: task.PaneID, WorkspaceID: task.HerdrWorkspaceID, Label: task.PaneLabel, Agent: "claude", AgentStatus: "idle"}
-	snapshot := herdr.Snapshot{Panes: []herdr.Pane{pane}}
-	if _, err := reconcileHookSnapshot(t, ctx, db, project.ID, snapshot, start, time.Minute); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := reconcileHookSnapshot(t, ctx, db, project.ID, snapshot, start.Add(time.Minute), time.Minute); err != nil {
-		t.Fatal(err)
-	}
-	notices, err := db.Notices(ctx, project.ID, false)
-	if err != nil || len(notices) != 1 || notices[0].Kind != "worker_idle" {
-		t.Fatalf("unrelated home's wait record suppressed worker_idle: notices=%#v err=%v", notices, err)
-	}
-}
-
-func TestWorkerInterruptionTransitionAndNoticeAreAtomic(t *testing.T) {
-	ctx := context.Background()
-	db, project, task := createWorkingTask(t)
-	defer db.Close()
-	if _, err := db.ExecContext(ctx, `CREATE TRIGGER reject_worker_interrupted_notice BEFORE INSERT ON notices WHEN NEW.kind='worker_interrupted' BEGIN SELECT RAISE(ABORT,'notice rejected'); END`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.InterruptWorker(ctx, task, "new-generation", time.Now()); err == nil {
-		t.Fatal("interruption succeeded while notice insertion was rejected")
-	}
-	updated, err := db.Task(ctx, project.ID, taskID(task.Seq))
-	if err != nil || updated.State != store.StateWorking {
-		t.Fatalf("notice failure left Task in %#v, %v; want working", updated, err)
-	}
-	notices, err := db.Notices(ctx, project.ID, false)
-	if err != nil || len(notices) != 0 {
-		t.Fatalf("notice failure left Notices %#v, %v; want none", notices, err)
-	}
-	if _, err := db.ExecContext(ctx, `DROP TRIGGER reject_worker_interrupted_notice`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.InterruptWorker(ctx, task, "new-generation", time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.EnsureWorkerInterruptedNotice(ctx, task, "new-generation", time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	notices, err = db.Notices(ctx, project.ID, false)
-	if err != nil || len(notices) != 1 || notices[0].Kind != "worker_interrupted" {
-		t.Fatalf("repeated interruption Notice creation = %#v, %v; want one Notice", notices, err)
-	}
-}
-
-func TestWorkingTaskIdleWithoutSignalCreatesOneWorkerIdleNotice(t *testing.T) {
-	ctx := context.Background()
-	db, project, task := createWorkingTask(t)
-	defer db.Close()
-	start := time.Now().Truncate(time.Millisecond)
-	pane := herdr.Pane{PaneID: task.PaneID, WorkspaceID: task.HerdrWorkspaceID, Label: task.PaneLabel, Agent: "claude", AgentStatus: "idle"}
-	snapshot := herdr.Snapshot{Panes: []herdr.Pane{pane}}
-	if _, err := reconcileHookSnapshot(t, ctx, db, project.ID, snapshot, start, time.Minute); err != nil {
-		t.Fatal(err)
-	}
-	updated, err := db.Task(ctx, project.ID, taskID(task.Seq))
-	if err != nil || updated.IdleSince != start.UnixMilli() {
-		t.Fatalf("idle start was not recorded: %#v, %v", updated, err)
-	}
-	if _, err := reconcileHookSnapshot(t, ctx, db, project.ID, snapshot, start.Add(time.Minute), time.Minute); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := reconcileHookSnapshot(t, ctx, db, project.ID, snapshot, start.Add(2*time.Minute), time.Minute); err != nil {
-		t.Fatal(err)
-	}
-	notices, err := db.Notices(ctx, project.ID, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(notices) != 1 || notices[0].Kind != "worker_idle" || notices[0].Summary != task.Title+" is idle without a Signal" {
-		t.Fatalf("idle Notice count/content = %#v", notices)
-	}
-}
-
-func TestDoneAgentIdleNoticeSurvivesStallEvaluation(t *testing.T) {
-	ctx := context.Background()
-	db, project, task := createWorkingTask(t)
-	defer db.Close()
-	start := time.Now().Truncate(time.Millisecond)
-	fake := herdr.NewFake()
-	fake.SnapshotValue = herdr.Snapshot{Panes: []herdr.Pane{{PaneID: task.PaneID, WorkspaceID: task.HerdrWorkspaceID, Label: task.PaneLabel, Agent: "claude", AgentStatus: "done"}}}
-	progress := &fakeProgress{output: "finished turn", worktree: "unchanged"}
-
-	if _, err := runHookSnapshot(t, ctx, db, fake, project.ID, time.Minute, time.Minute, start, progress); err != nil {
-		t.Fatal(err)
-	}
-	updated, err := db.Task(ctx, project.ID, "t1")
-	if err != nil || updated.IdleSince != start.UnixMilli() {
-		t.Fatalf("done agent idle start was cleared during stall evaluation: %#v, %v", updated, err)
-	}
-	notices, err := runHookSnapshot(t, ctx, db, fake, project.ID, time.Minute, time.Minute, start.Add(time.Minute), progress)
-	if err != nil || len(notices.Notices) != 1 || notices.Notices[0].Kind != "worker_idle" {
-		t.Fatalf("done agent did not produce worker_idle after idle_after: %#v, %v", notices.Notices, err)
-	}
-}
-
 func TestIngestSanitizesReportedAgentSession(t *testing.T) {
 	ctx := context.Background()
 	db, project, task := createWorkingTask(t)
@@ -719,7 +386,7 @@ func TestIngestSanitizesReportedAgentSession(t *testing.T) {
 		PaneID: task.PaneID, WorkspaceID: task.HerdrWorkspaceID, Label: task.PaneLabel,
 		Agent: "pi", AgentStatus: "idle", AgentSession: json.RawMessage(`{"session_id":"{\"session_id\":\"nested\"}"}`),
 	}}}
-	if _, err := reconcileHookSnapshot(t, ctx, db, project.ID, fake.SnapshotValue, time.Now()); err != nil {
+	if err := reconcileHookSnapshot(t, ctx, db, project.ID, fake.SnapshotValue, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	updated, err := db.Task(ctx, project.ID, "t1")
@@ -728,7 +395,7 @@ func TestIngestSanitizesReportedAgentSession(t *testing.T) {
 	}
 
 	fake.SnapshotValue.Panes[0].AgentSession = json.RawMessage(`{"session_id":"session-123"}`)
-	if _, err := reconcileHookSnapshot(t, ctx, db, project.ID, fake.SnapshotValue, time.Now()); err != nil {
+	if err := reconcileHookSnapshot(t, ctx, db, project.ID, fake.SnapshotValue, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	updated, err = db.Task(ctx, project.ID, "t1")
@@ -738,7 +405,7 @@ func TestIngestSanitizesReportedAgentSession(t *testing.T) {
 
 	fake.SnapshotValue.Panes[0].Agent = "claude"
 	fake.SnapshotValue.Panes[0].AgentSession = nil
-	if _, err := reconcileHookSnapshot(t, ctx, db, project.ID, fake.SnapshotValue, time.Now()); err != nil {
+	if err := reconcileHookSnapshot(t, ctx, db, project.ID, fake.SnapshotValue, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	updated, err = db.Task(ctx, project.ID, "t1")
@@ -747,7 +414,7 @@ func TestIngestSanitizesReportedAgentSession(t *testing.T) {
 	}
 
 	fake.SnapshotValue.Panes[0].AgentSession = json.RawMessage(`{"session_id":"claude-session"}`)
-	if _, err := reconcileHookSnapshot(t, ctx, db, project.ID, fake.SnapshotValue, time.Now()); err != nil {
+	if err := reconcileHookSnapshot(t, ctx, db, project.ID, fake.SnapshotValue, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	updated, err = db.Task(ctx, project.ID, "t1")
@@ -768,7 +435,7 @@ func TestReconcileDoesNotProcessLostTaskSessionObservation(t *testing.T) {
 		PaneID: task.PaneID, WorkspaceID: task.HerdrWorkspaceID, Label: task.PaneLabel,
 		Agent: "claude", AgentStatus: "idle", AgentSession: json.RawMessage(`{"session_id":"empty-conversation"}`),
 	}}}
-	if _, err := reconcileHookSnapshot(t, ctx, db, project.ID, snapshot, time.Now()); err != nil {
+	if err := reconcileHookSnapshot(t, ctx, db, project.ID, snapshot, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	updated, err := db.Task(ctx, project.ID, "t1")
@@ -789,114 +456,13 @@ func TestIngestDoesNotEraseSessionOwnerWhenAgentIdentityIsMissing(t *testing.T) 
 		PaneID: task.PaneID, WorkspaceID: task.HerdrWorkspaceID, Label: task.PaneLabel,
 		AgentStatus: "idle", AgentSession: json.RawMessage(`{"session_id":"replacement-session"}`),
 	}}}
-	if _, err := reconcileHookSnapshot(t, ctx, db, project.ID, snapshot, time.Now()); err != nil {
+	if err := reconcileHookSnapshot(t, ctx, db, project.ID, snapshot, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	updated, err := db.Task(ctx, project.ID, "t1")
 	if err != nil || updated.AgentSession != "claude-session" || updated.AgentSessionKind != "claude" {
 		t.Fatalf("session without a reported agent changed known ownership: %#v, %v", updated, err)
 	}
-}
-
-func TestRelaunchedWorkerGetsIdleNoticeForItsNewLaunch(t *testing.T) {
-	ctx := context.Background()
-	db, project, task := createWorkingTask(t)
-	defer db.Close()
-	firstLaunch, err := db.NextTaskLaunch(ctx, task.ID)
-	if err != nil || firstLaunch != 1 {
-		t.Fatalf("first launch = %d, %v", firstLaunch, err)
-	}
-	if _, err := db.CreateNotice(ctx, store.Notice{ProjectID: project.ID, TaskID: task.ID, Kind: "worker_idle", Summary: "old launch idle", DataJSON: `{"launch":1}`}); err != nil {
-		t.Fatal(err)
-	}
-	secondLaunch, err := db.NextTaskLaunch(ctx, task.ID)
-	if err != nil || secondLaunch != 2 {
-		t.Fatalf("second launch = %d, %v", secondLaunch, err)
-	}
-	start := time.Now().Truncate(time.Millisecond)
-	snapshot := herdr.Snapshot{Panes: []herdr.Pane{{PaneID: task.PaneID, WorkspaceID: task.HerdrWorkspaceID, Label: task.PaneLabel, Agent: "claude", AgentStatus: "idle"}}}
-	if _, err := reconcileHookSnapshot(t, ctx, db, project.ID, snapshot, start, time.Minute); err != nil {
-		t.Fatal(err)
-	}
-	created, err := reconcileHookSnapshot(t, ctx, db, project.ID, snapshot, start.Add(time.Minute), time.Minute)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(created) != 1 || created[0].Kind != "worker_idle" || created[0].DataJSON != fmt.Sprintf(`{"launch":2,"idle_since":%d}`, start.UnixMilli()) {
-		t.Fatalf("new launch did not receive its own idle Notice: %#v", created)
-	}
-}
-
-func TestSkippedStallEvaluationResetsClockAndProgressRaceIsIgnored(t *testing.T) {
-	db, project, task := createWorkingTask(t)
-	defer db.Close()
-	ctx := context.Background()
-	start := time.Now().Truncate(time.Millisecond)
-	progress := &fakeProgress{output: "same", worktree: "HEAD\n"}
-	if err := db.UpdateProgress(ctx, task.ID, digest(progress.output), digest(progress.worktree), start.UnixMilli()); err != nil {
-		t.Fatal(err)
-	}
-	fake := herdr.NewFake()
-	fake.SnapshotValue = herdr.Snapshot{Panes: []herdr.Pane{{PaneID: task.PaneID, Label: task.PaneLabel, Agent: "claude", AgentStatus: "idle"}}}
-	recordHookSnapshot(t, db, project.ID, fake.SnapshotValue)
-	if notices, err := EvaluateStalls(ctx, db, fake, project.ID, 5*time.Minute, start.Add(4*time.Minute), progress); err != nil || len(notices) != 0 {
-		t.Fatalf("non-working evaluation = %#v, %v", notices, err)
-	}
-	updated, _ := db.Task(ctx, project.ID, "t1")
-	if updated.LastProgressAt != 0 || updated.LastOutputHash != "" || updated.LastWorktreeHash != "" {
-		t.Fatalf("skipped evaluation did not reset the stall clock: %#v", updated)
-	}
-	fake.SnapshotValue.Panes[0].AgentStatus = "working"
-	recordHookSnapshot(t, db, project.ID, fake.SnapshotValue)
-	baseline := start.Add(4*time.Minute + time.Second)
-	if notices, err := EvaluateStalls(ctx, db, fake, project.ID, 5*time.Minute, baseline, progress); err != nil || len(notices) != 0 {
-		t.Fatalf("first working evaluation after idle = %#v, %v", notices, err)
-	}
-	if notices, err := EvaluateStalls(ctx, db, fake, project.ID, 5*time.Minute, baseline.Add(4*time.Minute), progress); err != nil || len(notices) != 0 {
-		t.Fatalf("stall clock was not reset after idle: %#v, %v", notices, err)
-	}
-	notices, err := EvaluateStalls(ctx, db, fake, project.ID, 5*time.Minute, baseline.Add(6*time.Minute), progress)
-	if err != nil || len(notices) != 1 || notices[0].Kind != "stalled" {
-		t.Fatalf("unchanged output stalled after the new window: %#v, %v", notices, err)
-	}
-
-	db2, project2, racedTask := createWorkingTask(t)
-	defer db2.Close()
-	raceStart := time.Now().Add(-10 * time.Minute)
-	if err := db2.UpdateProgress(ctx, racedTask.ID, digest(progress.output), digest(progress.worktree), raceStart.UnixMilli()); err != nil {
-		t.Fatal(err)
-	}
-	raceProgress := &fakeProgress{output: progress.output, worktree: progress.worktree, onWorktree: func() error {
-		return db2.Transition(ctx, racedTask.ID, store.StateWorking, store.StateDone, "worker", "completed concurrently")
-	}}
-	fake2 := herdr.NewFake()
-	fake2.SnapshotValue = herdr.Snapshot{Panes: []herdr.Pane{{PaneID: racedTask.PaneID, Label: racedTask.PaneLabel, Agent: "claude", AgentStatus: "working"}}}
-	if notices, err := EvaluateStalls(ctx, db2, fake2, project2.ID, 5*time.Minute, time.Now(), raceProgress); err != nil || len(notices) != 0 {
-		t.Fatalf("concurrent completion race failed stall evaluation: %#v, %v", notices, err)
-	}
-	updated, err = db2.Task(ctx, project2.ID, "t1")
-	if err != nil || updated.State != store.StateDone {
-		t.Fatalf("concurrent Task state was overwritten: %#v, %v", updated, err)
-	}
-}
-
-type fakeProgress struct {
-	output     string
-	worktree   string
-	onWorktree func() error
-}
-
-func (p *fakeProgress) ReadScreen(context.Context, herdr.Adapter, string) (string, error) {
-	return p.output, nil
-}
-
-func (p *fakeProgress) WorktreeFingerprint(context.Context, string, bool) (string, error) {
-	if p.onWorktree != nil {
-		if err := p.onWorktree(); err != nil {
-			return "", err
-		}
-	}
-	return p.worktree, nil
 }
 
 func TestTaskGenerationStillGetsRestartGraceAfterProjectGenerationWasRecorded(t *testing.T) {
@@ -911,7 +477,7 @@ func TestTaskGenerationStillGetsRestartGraceAfterProjectGenerationWasRecorded(t 
 	}
 	now := time.Now().Truncate(time.Millisecond)
 	snapshot := herdr.Snapshot{ServerStartedAt: "new-generation"}
-	if _, err := reconcileHookSnapshot(t, ctx, db, project.ID, snapshot, now); err != nil {
+	if err := reconcileHookSnapshot(t, ctx, db, project.ID, snapshot, now); err != nil {
 		t.Fatal(err)
 	}
 	updated, err := db.Task(ctx, project.ID, "t1")
@@ -935,7 +501,7 @@ func TestRunWithMissingGenerationPreservesLastObservedProjectAndAgentGenerations
 	}
 	fake := herdr.NewFake()
 	fake.SnapshotValue = herdr.Snapshot{Panes: []herdr.Pane{{PaneID: task.PaneID, WorkspaceID: task.HerdrWorkspaceID, Label: task.PaneLabel, Agent: "claude", AgentStatus: "working"}}}
-	if _, err := runHookSnapshot(t, ctx, db, fake, project.ID, 0, 0, time.Now(), nil); err != nil {
+	if _, err := runHookSnapshot(t, ctx, db, fake, project.ID, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	projectGeneration, err := db.ProjectServerStartedAt(ctx, project.ID)

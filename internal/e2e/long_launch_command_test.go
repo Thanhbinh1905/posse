@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/thanhbinh1905/posse/internal/store"
 )
@@ -87,5 +88,45 @@ func TestWorkerLaunchLongerThanTTYLineFailsInFishPane(t *testing.T) {
 	}
 	if task := fixture.mustTask(t, "t1"); task.State != store.StateFailed {
 		t.Fatalf("Task state = %s, want failed", task.State)
+	}
+}
+
+// Interactive zsh expands `!` inside double quotes, so the inline launch
+// wrapper must not quote `$!`, or the agent never starts (#1693).
+func TestWorkerLaunchRunsInInteractiveZshPane(t *testing.T) {
+	zsh, err := exec.LookPath("zsh")
+	if err != nil {
+		t.Skip("zsh is not installed")
+	}
+	fixture := newPRLifecycleFixtureWithPaneShell(t, zsh)
+	defer fixture.db.Close()
+
+	started := filepath.Join(fixture.root, "claude-started.log")
+	agent := "#!/bin/sh\n" +
+		"printf 'started %s\\n' \"$PWD\" >> " + shellQuote(started) + "\n" +
+		"herdr pane report-agent \"$HERDR_PANE_ID\" --source posse.fake --agent claude --state idle >/dev/null 2>&1\n" +
+		"while IFS= read -r line; do herdr pane report-agent \"$HERDR_PANE_ID\" --source posse.fake --agent claude --state working >/dev/null 2>&1; done\n"
+	if err := os.WriteFile(filepath.Join(fixture.root, "bin", "claude"), []byte(agent), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	brief := filepath.Join(fixture.root, "zsh-launch.md")
+	if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: Zsh launch\ndone_when: the Worker runs\n---\nStart in a zsh pane.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	start := exec.Command(fixture.binary, "start", "--brief", brief, "--name", "zsh-launch")
+	start.Dir, start.Env = fixture.repo, fixture.leadEnv
+	output, startErr := start.CombinedOutput()
+	if !waitForCondition(20*time.Second, func() bool {
+		logged, _ := os.ReadFile(started)
+		return strings.Contains(string(logged), "started ")
+	}) {
+		task := fixture.mustTask(t, "t1")
+		read := exec.Command("herdr", "pane", "read", task.PaneID)
+		read.Env = fixture.env
+		screen, _ := read.CombinedOutput()
+		t.Fatalf("the Worker agent never started in the zsh pane: start=%s state=%s screen=%s", output, task.State, screen)
+	}
+	if startErr != nil {
+		t.Fatalf("posse start failed in the zsh pane: %v\n%s", startErr, output)
 	}
 }

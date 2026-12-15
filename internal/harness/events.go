@@ -134,3 +134,43 @@ func toolSkill(tool string, input map[string]any) string {
 	}
 	return ""
 }
+
+func Background(raw string) bool {
+	var p struct {
+		Tasks []struct {
+			Status string `json:"status"`
+		} `json:"background_tasks"`
+	}
+	_ = json.Unmarshal([]byte(raw), &p)
+	for _, task := range p.Tasks {
+		if task.Status == "running" {
+			return true
+		}
+	}
+	return false
+}
+
+var resetPattern = regexp.MustCompile(`(?i)"reset_time"\s*:\s*"([^"]+)"|\b(?:resets?(?: after| at| in)?|try again(?: in| at)?)\s+([^()"\\]+?)\s*(?:[()".\\]|$)`)
+
+func UsageLimit(source, raw string) (message, resets string) {
+	var p map[string]any
+	_ = json.Unmarshal([]byte(raw), &p)
+	switch source {
+	case "claude":
+		message = text(p, "last_assistant_message")
+	case "pi":
+		messages, _ := p["messages"].([]any)
+		for _, m := range messages {
+			if v, _ := m.(map[string]any); text(v, "errorMessage") != "" {
+				message = text(v, "errorMessage")
+			}
+		}
+	case "opencode":
+		message = text(object(object(p, "properties"), "status"), "message")
+	}
+	message = strings.Join(strings.Fields(message), " ")
+	if match := resetPattern.FindStringSubmatch(message); match != nil {
+		resets = strings.TrimSpace(match[1] + match[2])
+	}
+	return message, resets
+}

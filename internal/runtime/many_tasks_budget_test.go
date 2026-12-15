@@ -30,6 +30,10 @@ func TestReviewRunBudgetWithManyContendedTasks(t *testing.T) {
 		panes = append(panes, herdr.Pane{PaneID: paneID, WorkspaceID: "w1", Label: label, Agent: "claude", AgentStatus: "idle"})
 	}
 	recordHookSnapshot(t, db, project.ID, herdr.Snapshot{Panes: panes})
+	// A stale absence mark makes every Task's observation a write.
+	if _, err := db.ExecContext(ctx, `UPDATE tasks SET agent_absent_since=1 WHERE project_id=?`, project.ID); err != nil {
+		t.Fatal(err)
+	}
 	writer, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -38,7 +42,7 @@ func TestReviewRunBudgetWithManyContendedTasks(t *testing.T) {
 	adapter := herdr.NewFake()
 	adapter.SnapshotValue = herdr.Snapshot{Panes: panes}
 	started := time.Now()
-	_, runErr := Run(ctx, db, adapter, project.ID, 0, 0, started, nil)
+	_, runErr := Run(ctx, db, adapter, project.ID, started)
 	elapsed := time.Since(started)
 	t.Logf("runtime.Run with 16 Tasks and held SQLite writer took %s, error=%v", elapsed, runErr)
 	if !store.IsBusy(runErr) {
@@ -76,7 +80,7 @@ func TestRunPrioritizesDeferredTaskObservations(t *testing.T) {
 	recordHookSnapshot(t, db, project.ID, adapter.SnapshotValue)
 	// Model a prior pass that observed t1/t2 but deferred the older t3/t4.
 	// Audit actual observation writes, not the implementation's sorted slice.
-	if _, err := db.ExecContext(ctx, `UPDATE tasks SET updated_at=CASE WHEN seq<=2 THEN 1000+seq ELSE 100-seq END WHERE project_id=?`, project.ID); err != nil {
+	if _, err := db.ExecContext(ctx, `UPDATE tasks SET agent_absent_since=1,updated_at=CASE WHEN seq<=2 THEN 1000+seq ELSE 100-seq END WHERE project_id=?`, project.ID); err != nil {
 		t.Fatal(err)
 	}
 	for _, statement := range []string{
@@ -89,7 +93,7 @@ func TestRunPrioritizesDeferredTaskObservations(t *testing.T) {
 	}
 	observe := func() []int {
 		t.Helper()
-		if _, err := Run(ctx, db, adapter, project.ID, 0, 0, time.Now(), nil); err != nil {
+		if _, err := Run(ctx, db, adapter, project.ID, time.Now()); err != nil {
 			t.Fatal(err)
 		}
 		rows, err := db.QueryContext(ctx, `SELECT seq FROM observation_order ORDER BY rowid`)
@@ -116,7 +120,7 @@ func TestRunPrioritizesDeferredTaskObservations(t *testing.T) {
 	if _, err := db.ExecContext(ctx, `DELETE FROM observation_order`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, `UPDATE tasks SET updated_at=1 WHERE project_id=? AND seq=2`, project.ID); err != nil {
+	if _, err := db.ExecContext(ctx, `UPDATE tasks SET agent_absent_since=1,updated_at=CASE WHEN seq=2 THEN 1 ELSE updated_at END WHERE project_id=?`, project.ID); err != nil {
 		t.Fatal(err)
 	}
 	for index := range adapter.SnapshotValue.Panes {

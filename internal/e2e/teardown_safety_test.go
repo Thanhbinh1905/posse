@@ -145,8 +145,8 @@ func TestDiscardTeardownIntentWinsAgainstLostDetector(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, notice := range notices {
-		if notice.TaskID == task.ID && notice.Kind == "task_lost" {
-			t.Fatalf("lost detector raised task_lost during admitted discard: %#v", notice)
+		if notice.TaskID == task.ID && notice.Kind == "task_exited" {
+			t.Fatalf("lost detector raised task_exited during admitted discard: %#v", notice)
 		}
 	}
 	for _, decision := range decisions {

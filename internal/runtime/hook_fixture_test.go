@@ -32,12 +32,12 @@ func recordHookSnapshot(t *testing.T, db *store.DB, projectID int64, snapshot he
 	}
 }
 
-func reconcileHookSnapshot(t *testing.T, ctx context.Context, db *store.DB, projectID int64, snapshot herdr.Snapshot, now time.Time, idle ...time.Duration) ([]store.Notice, error) {
+func reconcileHookSnapshot(t *testing.T, ctx context.Context, db *store.DB, projectID int64, snapshot herdr.Snapshot, now time.Time) error {
 	recordHookSnapshot(t, db, projectID, snapshot)
-	return ReconcileSnapshot(ctx, db, projectID, snapshot, now, idle...)
+	return ReconcileSnapshot(ctx, db, projectID, snapshot, now)
 }
 
-func runHookSnapshot(t *testing.T, ctx context.Context, db *store.DB, adapter *herdr.Fake, projectID int64, stall, idle time.Duration, now time.Time, progress ProgressSource, recorders ...func(context.Context, store.Task) error) (RunResult, error) {
+func runHookSnapshot(t *testing.T, ctx context.Context, db *store.DB, adapter *herdr.Fake, projectID int64, now time.Time, recorders ...func(context.Context, store.Task) error) (RunResult, error) {
 	recordHookSnapshot(t, db, projectID, adapter.SnapshotValue)
-	return Run(ctx, db, adapter, projectID, stall, idle, now, progress, recorders...)
+	return Run(ctx, db, adapter, projectID, now, recorders...)
 }

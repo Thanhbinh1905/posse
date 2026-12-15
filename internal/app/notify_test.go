@@ -245,7 +245,7 @@ func TestNotifyCommandDispatchesEachNewNoticeOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitForNotifyLines(t, payloadPath, 1)
-	secondID, err := db.CreateNotice(context.Background(), store.Notice{ProjectID: project.ID, Kind: "task_lost", Summary: "second"})
+	secondID, err := db.CreateNotice(context.Background(), store.Notice{ProjectID: project.ID, Kind: "task_exited", Summary: "second"})
 	if err != nil {
 		t.Fatal(err)
 	}

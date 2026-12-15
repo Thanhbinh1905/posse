@@ -521,7 +521,7 @@ func TestTeardownChecksReAdoptedWorkspaceAgainstSandboxBeforeClosing(t *testing.
 		{PaneID: "w1:p1", WorkspaceID: "w1", Label: "posse:shop:lead", Agent: "claude", AgentStatus: "idle"},
 		workerPane,
 	}}
-	if _, err := runtime.ReconcileSnapshot(ctx, db, project.ID, snapshot, time.Now()); err != nil {
+	if err = runtime.ReconcileSnapshot(ctx, db, project.ID, snapshot, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	adopted, err := db.Task(ctx, project.ID, "t1")
