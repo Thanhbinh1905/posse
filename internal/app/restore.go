@@ -22,44 +22,6 @@ var errRecoveryHeld = errors.New("restore is held until posse up")
 
 var errRecoveryDeferred = errors.New("project recovery is in progress")
 
-func markHeldIdleWorkersInterrupted(ctx context.Context, db *store.DB, project store.Project, snapshot herdr.Snapshot) error {
-	if snapshot.ServerStartedAt == "" {
-		return nil
-	}
-	tasks, err := db.LiveTasks(ctx, project.ID)
-	if err != nil {
-		return err
-	}
-	for _, task := range tasks {
-		if task.State == store.StateStalled {
-			transitions, err := db.TaskTransitions(ctx, task.ID, 1)
-			if err != nil {
-				return err
-			}
-			if len(transitions) == 1 && transitions[0].From == string(store.StateWorking) && transitions[0].To == string(store.StateStalled) && transitions[0].Note == store.WorkerInterruptedTransitionNote {
-				if err := db.EnsureWorkerInterruptedNotice(ctx, task, snapshot.ServerStartedAt, time.Now()); err != nil {
-					return err
-				}
-			}
-			continue
-		}
-		if task.State != store.StateWorking || task.AgentStatus != "working" || task.AgentServerStartedAt == "" || task.AgentServerStartedAt == snapshot.ServerStartedAt {
-			continue
-		}
-		pane, found := findAppPane(snapshot.Panes, task.PaneID, task.PaneLabel)
-		if !found || (pane.AgentStatus != "idle" && pane.AgentStatus != "done") {
-			continue
-		}
-		if _, err := db.InterruptWorker(ctx, task, snapshot.ServerStartedAt, time.Now()); err != nil {
-			if errors.Is(err, store.ErrStateRace) {
-				continue
-			}
-			return err
-		}
-	}
-	return nil
-}
-
 // holdRestore records that a Herdr restart or group close stopped the agents
 // of a Project, and tells the User once per episode how to restore them.
 func (s *Service) holdRestore(ctx context.Context, db *store.DB, project store.Project, episode string) error {

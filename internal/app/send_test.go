@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/herdr"
-	"github.com/thanhbinh1905/posse/internal/runtime"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
@@ -204,7 +203,7 @@ func TestSendDeliveryPolicy(t *testing.T) {
 				fake.SnapshotValue.Panes[0].AgentStatus = "idle"
 				delete(fake.Results, "agent.explain")
 				fake.Results["pane.read"] = []byte(`{"text":"worker output"}`)
-				if tc.status == "blocked" {
+				if tc.blockedTask {
 					if err := db.Transition(ctx, id, store.StateBlocked, store.StateWorking, "herdr", "unblocked"); err != nil {
 						t.Fatal(err)
 					}
@@ -951,18 +950,6 @@ func TestSendToDoneTaskRaisesIdleNoticeWithBackgroundChild(t *testing.T) {
 	task, err := db.Task(ctx, project.ID, "t1")
 	if err != nil || task.State != store.StateWorking {
 		t.Fatalf("message delivery did not reopen the Task: %#v, %v", task, err)
-	}
-	recordNativeEvent(t, db, task.PaneID, "turn_end")
-	idleStart := time.Now().Truncate(time.Millisecond)
-	if _, err := runtime.Run(ctx, db, fake, project.ID, 0, time.Minute, idleStart, nil); err != nil {
-		t.Fatal(err)
-	}
-	if result, err := runtime.Run(ctx, db, fake, project.ID, 0, time.Minute, idleStart.Add(time.Minute-time.Millisecond), nil); err != nil || len(result.Notices) != 0 {
-		t.Fatalf("idle Worker received an early Notice: %#v, %v", result.Notices, err)
-	}
-	result, err := runtime.Run(ctx, db, fake, project.ID, 0, time.Minute, idleStart.Add(time.Minute), nil)
-	if err != nil || len(result.Notices) != 1 || result.Notices[0].Kind != "worker_idle" || result.Notices[0].TaskID != task.ID || result.Notices[0].Summary != task.Title+" is idle without a Signal" {
-		t.Fatalf("idle Worker with a running background child did not receive a task-specific Notice after idle_after: %#v, %v", result.Notices, err)
 	}
 	var status, body string
 	if err := db.QueryRowContext(ctx, `SELECT status,body FROM messages WHERE task_id=? ORDER BY id DESC LIMIT 1`, task.ID).Scan(&status, &body); err != nil || status != "delivered" || body != "Fix the gate failure" {

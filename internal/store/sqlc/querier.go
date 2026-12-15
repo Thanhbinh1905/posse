@@ -82,7 +82,6 @@ type Querier interface {
 	SetTaskPRTitle(ctx context.Context, arg SetTaskPRTitleParams) (sql.Result, error)
 	SetTaskPaneShellIdentity(ctx context.Context, arg SetTaskPaneShellIdentityParams) error
 	SpawningLaunchTasks(ctx context.Context, projectID int64) ([]SpawningLaunchTasksRow, error)
-	StallTasks(ctx context.Context, projectID int64) ([]StallTasksRow, error)
 	Task(ctx context.Context, arg TaskParams) (Task, error)
 	TaskByID(ctx context.Context, arg TaskByIDParams) (Task, error)
 	TaskByPane(ctx context.Context, paneID string) (Task, error)

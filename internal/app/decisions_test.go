@@ -15,54 +15,6 @@ import (
 	"github.com/thanhbinh1905/posse/internal/taskplan"
 )
 
-func TestWorkerExitedNoticePastCursorStillRaisesDecision(t *testing.T) {
-	root := t.TempDir()
-	repo := filepath.Join(root, "repo")
-	initRepo(t, repo)
-	db, err := store.Open(filepath.Join(root, "home"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	ctx := context.Background()
-	project, err := db.CreateProject(ctx, "shop", repo, "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-	taskID, err := db.CreateTask(ctx, project.ID, store.Task{Seq: 1, Type: "change", Title: "completed Worker", MergeMode: "local"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.NextTaskLaunch(ctx, taskID); err != nil {
-		t.Fatal(err)
-	}
-	for _, transition := range []struct {
-		from, to store.State
-		source   string
-	}{{store.StateSpawning, store.StateWorking, "cli"}, {store.StateWorking, store.StateDone, "worker"}} {
-		if err := db.Transition(ctx, taskID, transition.from, transition.to, transition.source, "fixture"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	noticeID, err := db.CreateNotice(ctx, store.Notice{ProjectID: project.ID, TaskID: taskID, Kind: "worker_exited", Summary: "Worker exited after reporting done"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.AdvanceDecisionNoticeCursor(ctx, project.ID, noticeID); err != nil {
-		t.Fatal(err)
-	}
-	service := testService(filepath.Join(root, "home"), herdr.NewFake())
-	for range 2 {
-		if err := service.raiseNoticeDecisions(ctx, db, project); err != nil {
-			t.Fatal(err)
-		}
-	}
-	decisions, err := db.Decisions(ctx, project.ID, true)
-	if err != nil || len(decisions) != 1 || decisions[0].Kind != "worker_exited" || strings.Join(decisions[0].Options, ",") != "relaunch,discard" {
-		t.Fatalf("backfilled worker_exited Decision = %#v, %v", decisions, err)
-	}
-}
-
 func TestMergeReadyNoticeRaisesDecisionWhileTaskIsDone(t *testing.T) {
 	fixture := newPRMergeFixture(t, "pr", store.StateDone)
 	ctx := context.Background()
@@ -173,61 +125,6 @@ func TestMergeReadyNoticeRaisesDecisionForBriefCappedTask(t *testing.T) {
 	decisions, err := fixture.db.Decisions(ctx, fixture.project.ID, true)
 	if err != nil || len(decisions) != 1 || decisions[0].Kind != "merge_ready" {
 		t.Fatalf("brief-capped merge_ready Decision = %#v, %v", decisions, err)
-	}
-}
-
-func TestLegacyWorkerExitedNoticeDoesNotAttachToLaterLaunch(t *testing.T) {
-	root := t.TempDir()
-	repo := filepath.Join(root, "repo")
-	initRepo(t, repo)
-	db, err := store.Open(filepath.Join(root, "home"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	ctx := context.Background()
-	project, err := db.CreateProject(ctx, "shop", repo, "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-	taskID, err := db.CreateTask(ctx, project.ID, store.Task{Seq: 1, Type: "change", Title: "relaunched Worker", MergeMode: "local"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.NextTaskLaunch(ctx, taskID); err != nil {
-		t.Fatal(err)
-	}
-	for _, transition := range []struct {
-		from, to store.State
-		source   string
-	}{{store.StateSpawning, store.StateWorking, "cli"}, {store.StateWorking, store.StateDone, "worker"}} {
-		if err := db.Transition(ctx, taskID, transition.from, transition.to, transition.source, "first launch"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	noticeID, err := db.CreateNotice(ctx, store.Notice{ProjectID: project.ID, TaskID: taskID, Kind: "worker_exited", Summary: "legacy exit notice"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.AdvanceDecisionNoticeCursor(ctx, project.ID, noticeID); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Transition(ctx, taskID, store.StateDone, store.StateWorking, "lead", "Worker relaunched"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.NextTaskLaunch(ctx, taskID); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Transition(ctx, taskID, store.StateWorking, store.StateDone, "worker", "second launch completed"); err != nil {
-		t.Fatal(err)
-	}
-	service := testService(filepath.Join(root, "home"), herdr.NewFake())
-	if err := service.raiseNoticeDecisions(ctx, db, project); err != nil {
-		t.Fatal(err)
-	}
-	decisions, err := db.Decisions(ctx, project.ID, true)
-	if err != nil || len(decisions) != 0 {
-		t.Fatalf("legacy worker_exited Notice created a Decision for the wrong launch: %#v %v", decisions, err)
 	}
 }
 
@@ -376,10 +273,6 @@ func TestNoticeSourcesRaiseDecisionsOnce(t *testing.T) {
 	failed := create(3, "change", store.StateFailed, 0)
 	review := create(4, "review", store.StateReported, change.ID)
 	findings := create(5, "change", store.StateWorking, 0)
-	workerExited := create(6, "change", store.StateDone, 0)
-	if _, err := db.NextTaskLaunch(ctx, workerExited.ID); err != nil {
-		t.Fatal(err)
-	}
 	if err := db.Transition(ctx, findings.ID, store.StateWorking, store.StateNeedsDecision, "worker", "Review findings"); err != nil {
 		t.Fatal(err)
 	}
@@ -393,7 +286,7 @@ func TestNoticeSourcesRaiseDecisionsOnce(t *testing.T) {
 	for _, item := range []struct {
 		task store.Task
 		kind string
-	}{{change, "merge_ready"}, {lost, "task_lost"}, {failed, "task_failed"}, {review, "task_done"}, {findings, "needs_decision"}, {workerExited, "worker_exited"}} {
+	}{{change, "merge_ready"}, {lost, "task_exited"}, {failed, "task_failed"}, {review, "task_done"}, {findings, "needs_decision"}} {
 		if _, err := db.CreateNotice(ctx, store.Notice{ProjectID: project.ID, TaskID: item.task.ID, Kind: item.kind, Summary: item.task.Title}); err != nil {
 			t.Fatal(err)
 		}
@@ -417,12 +310,12 @@ func TestNoticeSourcesRaiseDecisionsOnce(t *testing.T) {
 	}
 	items, err := db.Decisions(ctx, project.ID, true)
 	// A Worker's needs_decision Notice with findings raises no Decision itself.
-	if err != nil || len(items) != 5 {
+	if err != nil || len(items) != 4 {
 		t.Fatalf("raised Decisions: %#v %v", items, err)
 	}
 	// Neither Task holds a Sandbox and both ran before, so relaunch is not offered.
-	want := [][]string{{"merge", "wait", "discard"}, {"discard"}, {"discard"}, {"accept", "request-changes", "ignore"}, {"relaunch", "discard"}}
-	wantKinds := []string{"merge_ready", "recovery", "recovery", "review", "worker_exited"}
+	want := [][]string{{"merge", "wait", "discard"}, {"discard"}, {"discard"}, {"accept", "request-changes", "ignore"}}
+	wantKinds := []string{"merge_ready", "recovery", "recovery", "review"}
 	for i, d := range items {
 		if d.Kind != wantKinds[i] || !strings.HasPrefix(d.Origin, "notice:") {
 			t.Fatalf("Decision origin or kind not recorded explicitly: %#v", d)
@@ -445,9 +338,6 @@ func TestNoticeSourcesRaiseDecisionsOnce(t *testing.T) {
 	}
 	if err := db.Transition(ctx, failed.ID, store.StateFailed, store.StateTornDown, "user", "discarded"); err == nil {
 		t.Fatal("discard without approval unexpectedly succeeded")
-	}
-	if err := db.Transition(ctx, workerExited.ID, store.StateDone, store.StateWorking, "lead", "Worker relaunched"); err != nil {
-		t.Fatal(err)
 	}
 	if err := service.raiseNoticeDecisions(ctx, db, project); err != nil {
 		t.Fatal(err)

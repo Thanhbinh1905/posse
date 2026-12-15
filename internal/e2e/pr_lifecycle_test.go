@@ -1083,8 +1083,8 @@ released:
 		t.Fatal(err)
 	}
 	for _, notice := range notices {
-		if notice.TaskID == task.ID && notice.Kind == "worker_exited" {
-			t.Fatalf("intentional release raised worker_exited Notice: %#v", notice)
+		if notice.TaskID == task.ID && notice.Kind == "task_exited" {
+			t.Fatalf("intentional release raised task_exited Notice: %#v", notice)
 		}
 	}
 	decisions, err := fixture.db.Decisions(context.Background(), fixture.project.ID, true)
@@ -1154,8 +1154,8 @@ func TestInterruptedPRReleaseDoesNotRaiseWorkerExited(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, notice := range notices {
-		if notice.TaskID == task.ID && notice.Kind == "worker_exited" {
-			t.Fatalf("interrupted then completed release raised worker_exited Notice: %#v", notice)
+		if notice.TaskID == task.ID && notice.Kind == "task_exited" {
+			t.Fatalf("interrupted then completed release raised task_exited Notice: %#v", notice)
 		}
 	}
 	decisions, err := fixture.db.Decisions(context.Background(), fixture.project.ID, true)
@@ -2249,6 +2249,22 @@ func newPRLifecycleInfrastructure(t *testing.T, liveLead, slowLoginShell, manual
 		starts := filepath.Join(root, "slow-login-starts")
 		script := "#!/bin/sh\nif [ -e " + shellQuote(marker) + " ]; then printf 'started\\n' >> " + shellQuote(starts) + "; sleep 1.5; fi\nexec /bin/sh -l\n"
 		if err := os.WriteFile(shell, []byte(script), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := herdr.WriteIsolatedConfigWithShell(root, shell); err != nil {
+			t.Fatal(err)
+		}
+	} else if filepath.IsAbs(paneShell) {
+		// The real shell runs from the test root and reads startup files from
+		// the isolated home.
+		if err := os.MkdirAll(filepath.Join(root, "home"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "home", ".zshrc"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		shell := filepath.Join(binDir, filepath.Base(paneShell))
+		if err := os.WriteFile(shell, []byte("#!/bin/sh\nexec "+shellQuote(paneShell)+" \"$@\"\n"), 0o700); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := herdr.WriteIsolatedConfigWithShell(root, shell); err != nil {

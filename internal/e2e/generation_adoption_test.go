@@ -92,24 +92,6 @@ func TestWatchAdoptsGenerationWhenEveryPaneIsLive(t *testing.T) {
 	}) {
 		t.Fatalf("Watch did not adopt generation %q and deliver the queued instruction", current)
 	}
-	notices, err := store.OpenReadOnly(f.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	workerNotices, err := notices.Notices(context.Background(), f.projectID, false)
-	_ = notices.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
-	interrupted := 0
-	for _, notice := range workerNotices {
-		if notice.TaskID == worker.ID && notice.Kind == "worker_interrupted" {
-			interrupted++
-		}
-	}
-	if interrupted != 0 {
-		t.Fatalf("worker_interrupted Notices = %d after a native turn end, want none", interrupted)
-	}
 	if task := f.task(t, "t1"); task.State != store.StateWorking || task.AgentStatus != "idle" {
 		t.Fatalf("native turn end lost during adoption: state=%s agent=%q", task.State, task.AgentStatus)
 	}

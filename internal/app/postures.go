@@ -1,0 +1,94 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/thanhbinh1905/posse/internal/config"
+	"github.com/thanhbinh1905/posse/internal/harness"
+	"github.com/thanhbinh1905/posse/internal/store"
+	"github.com/thanhbinh1905/posse/internal/task"
+)
+
+const approvalWaitAfter = time.Minute
+
+// raisePostureNotices is the daemon's Notice rule for active Tasks: it reads
+// their postures and raises one Notice per fact. An exit is raised when its
+// event is applied, so it only silences the other rules here.
+func (s *Service) raisePostureNotices(ctx context.Context, db *store.DB, project store.Project, cfg config.Config) error {
+	rows, err := db.PostureRows(ctx, project.ID)
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	var failures []error
+	for _, row := range rows {
+		// An unreadable worktree leaves the last change time in place.
+		_ = s.refreshWorktreeChange(ctx, db, project, &row, now)
+		facts := task.Facts{
+			Active: true, Decision: row.Decision, Pending: row.Pending, Exited: row.Exited, UsageLimit: row.LimitID != 0,
+			Turn: row.Turn, TurnAt: time.UnixMilli(row.TurnAt), Background: row.Turn == "turn_end" && harness.Background(row.TurnData),
+			Last: row.Last, LastAt: time.UnixMilli(row.LastAt), WorktreeChangedAt: time.UnixMilli(row.LastProgressAt),
+			StallAfter: duration(cfg.Defaults.StallAfter), IdleAfter: duration(cfg.Defaults.IdleAfter),
+		}
+		if err := s.raiseTaskPostureNotice(ctx, db, project, cfg, row, task.Postures(facts, now), now); err != nil {
+			failures = append(failures, fmt.Errorf("raise Notice for %s: %w", taskIDString(row.Seq), err))
+		}
+	}
+	return errors.Join(failures...)
+}
+
+func (s *Service) raiseTaskPostureNotice(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, row store.PostureRow, postures []string, now time.Time) error {
+	notice := store.Notice{ProjectID: project.ID, TaskID: row.ID, CreatedAt: now.UnixMilli(), DataJSON: "{}"}
+	var key string
+	switch {
+	case slices.Contains(postures, task.Exited):
+		return nil
+	case slices.Contains(postures, task.UsageLimited):
+		full, err := db.TaskByID(ctx, project.ID, row.ID)
+		if err != nil {
+			return err
+		}
+		line, resets := harness.UsageLimit(row.LimitSource, row.LimitData)
+		_, err = s.handleTaskQuotaExhaustion(ctx, db, project, cfg, full, quotaExhaustion{Line: line, Resets: resets})
+		return err
+	case slices.Contains(postures, task.WaitingForUser):
+		if row.ApprovalID == 0 || now.Sub(time.UnixMilli(row.LastAt)) < approvalWaitAfter {
+			return nil
+		}
+		notice.Kind, notice.Summary, key = "task_approval_wait", row.Title+" waits for an approval in its pane", fmt.Sprint(row.ApprovalID)
+	case slices.Contains(postures, task.Stalled):
+		notice.Kind, notice.Summary, key = "task_stuck", row.Title+" is stalled: no event or worktree change for "+cfg.Defaults.StallAfter, fmt.Sprintf("%s:%d", task.Stalled, row.LastID)
+		notice.DataJSON = `{"posture":"stalled"}`
+	case slices.Contains(postures, task.IdleWithoutReport):
+		notice.Kind, notice.Summary, key = "task_stuck", row.Title+" ended its turn without a done, ask or fail Signal", fmt.Sprintf("%s:%d", task.IdleWithoutReport, row.TurnID)
+		notice.DataJSON = `{"posture":"idle_without_report"}`
+	default:
+		return nil
+	}
+	_, err := db.RaiseNotice(ctx, notice, key)
+	return err
+}
+
+func (s *Service) refreshWorktreeChange(ctx context.Context, db *store.DB, project store.Project, row *store.PostureRow, now time.Time) error {
+	directory := project.IsDirectory()
+	if project.IsWorkspace() {
+		members, err := db.TaskRepos(ctx, row.ID)
+		if err != nil {
+			return err
+		}
+		directory = len(members) == 0
+	}
+	state, err := s.Progress.WorktreeFingerprint(ctx, row.WorktreePath, directory)
+	if err != nil {
+		return err
+	}
+	if hash := digestText(state); hash != row.LastWorktreeHash {
+		row.LastWorktreeHash, row.LastProgressAt = hash, now.UnixMilli()
+		return db.UpdateProgress(ctx, row.ID, hash, row.LastProgressAt)
+	}
+	return nil
+}

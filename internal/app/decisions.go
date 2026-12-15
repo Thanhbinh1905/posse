@@ -50,18 +50,22 @@ func (s *Service) raiseNoticeDecisions(ctx context.Context, db *store.DB, projec
 			}
 		}
 	}
+	through := int64(0)
+	if len(notices) > 0 {
+		through = notices[len(notices)-1].ID
+	}
 	for _, notice := range notices {
-		if notice.TaskID == 0 || !oneOfString(notice.Kind, "merge_ready", "task_failed", "task_lost", "task_done", "needs_decision", "worker_exited", "quota_exhausted", "budget_exceeded") {
+		if notice.TaskID == 0 || !oneOfString(notice.Kind, "merge_ready", "task_failed", "task_exited", "task_done", "needs_decision", "task_quota", "budget_exceeded") {
 			continue
 		}
 		task, err := db.TaskByID(ctx, project.ID, notice.TaskID)
 		if err != nil {
 			return err
 		}
-		if notice.Kind == "worker_exited" {
-			if err := s.raiseWorkerExitedDecision(ctx, db, project, task, notice); err != nil {
-				return err
-			}
+		// The exit event can be applied before the pass records the lost
+		// state; hold the cursor so the next pass raises the recovery.
+		if notice.Kind == "task_exited" && task.State == store.StateWorking && time.Since(time.UnixMilli(notice.CreatedAt)) < 5*time.Minute {
+			through = min(through, notice.ID-1)
 			continue
 		}
 		request := store.DecisionRequest{ProjectID: project.ID, TaskID: task.ID, Origin: fmt.Sprintf("notice:%d", notice.ID)}
@@ -80,7 +84,7 @@ func (s *Service) raiseNoticeDecisions(ctx context.Context, db *store.DB, projec
 			request.Kind = "merge_ready"
 			request.Question = "Merge " + task.Title + "? " + notice.Summary
 			request.Options = []string{"merge", "wait", "discard"}
-		case (notice.Kind == "task_failed" || notice.Kind == "task_lost") && (task.State == store.StateFailed || task.State == store.StateLost):
+		case (notice.Kind == "task_failed" || notice.Kind == "task_exited") && (task.State == store.StateFailed || task.State == store.StateLost):
 			request.Kind = "recovery"
 			reason, err := taskFailureReason(ctx, db, task)
 			if err != nil {
@@ -121,7 +125,7 @@ func (s *Service) raiseNoticeDecisions(ctx context.Context, db *store.DB, projec
 				request.Question = fmt.Sprintf("Task %s exceeded its token budget (%d of %d tokens). Continue this Task or interrupt it?", taskIDString(task.Seq), data.Usage, data.Limit)
 			}
 			request.Options = []string{"continue", "interrupt"}
-		case notice.Kind == "quota_exhausted" && store.QuotaDecisionState(task.State):
+		case notice.Kind == "task_quota" && store.QuotaDecisionState(task.State):
 			question, ok, err := quotaDecisionQuestion(task, notice)
 			if err != nil {
 				return err
@@ -142,57 +146,10 @@ func (s *Service) raiseNoticeDecisions(ctx context.Context, db *store.DB, projec
 			}
 		}
 	}
-	// Older versions advanced the cursor past worker_exited Notices without
-	// creating a Decision. Reconcile those notices without rescanning others.
-	unanswered, err := db.UnansweredWorkerExitedNotices(ctx, project.ID)
-	if err != nil {
-		return err
-	}
-	for _, notice := range unanswered {
-		task, err := db.TaskByID(ctx, project.ID, notice.TaskID)
-		if err != nil {
-			return err
-		}
-		if err := s.raiseWorkerExitedDecision(ctx, db, project, task, notice); err != nil {
-			return err
-		}
-	}
-	if len(notices) > 0 {
-		return db.AdvanceDecisionNoticeCursor(ctx, project.ID, notices[len(notices)-1].ID)
+	if through > 0 {
+		return db.AdvanceDecisionNoticeCursor(ctx, project.ID, through)
 	}
 	return nil
-}
-
-func (s *Service) raiseWorkerExitedDecision(ctx context.Context, db *store.DB, project store.Project, task store.Task, notice store.Notice) error {
-	if task.State != store.StateDone && task.State != store.StateMerging {
-		return nil
-	}
-	var data struct {
-		TaskLaunches *int `json:"task_launches"`
-	}
-	if notice.DataJSON != "" {
-		if err := json.Unmarshal([]byte(notice.DataJSON), &data); err != nil {
-			return err
-		}
-	}
-	if data.TaskLaunches != nil {
-		if *data.TaskLaunches != task.Launches {
-			return nil
-		}
-	} else if task.Launches != 1 {
-		// Legacy Notices have no launch identity. They are safe to backfill only
-		// when the Task has never been relaunched.
-		return nil
-	}
-	_, err := db.RaiseDecision(ctx, store.DecisionRequest{
-		ProjectID: project.ID,
-		TaskID:    task.ID,
-		Origin:    fmt.Sprintf("notice:%d", notice.ID),
-		Kind:      "worker_exited",
-		Question:  "Worker exited after reporting " + string(task.State) + " for " + task.Title + ". Relaunch or discard? " + notice.Summary,
-		Options:   []string{"relaunch", "discard"},
-	})
-	return err
 }
 
 func (s *Service) ask(ctx *axi.Context, args []string) error {

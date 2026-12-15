@@ -347,11 +347,6 @@ SELECT id, project_id, seq, type, reviews_task_id, title, state, profile, dispat
 FROM tasks INDEXED BY tasks_project_state_idx
 WHERE project_id = ? AND state IN ('spawning', 'working', 'needs-decision', 'blocked', 'stalled', 'done', 'merging') ORDER BY seq;
 
--- name: StallTasks :many
-SELECT id, project_id, seq, title, state, pane_id, pane_label, worktree_path, last_output_hash, last_worktree_hash, last_progress_at, agent_status, agent_status_since
-FROM tasks INDEXED BY tasks_project_state_idx
-WHERE project_id = ? AND state IN ('working', 'stalled') ORDER BY seq;
-
 -- name: UpdateTaskObservation :exec
 UPDATE tasks SET pane_id = ?, herdr_workspace_id = ?, agent_session = ?, agent_session_kind = ?, agent_absent_since = ?, agent_server_started_at = ?, idle_since = ?,
     agent_status = CASE WHEN EXISTS(SELECT 1 FROM events WHERE task_id=tasks.id) THEN tasks.agent_status ELSE ? END,
@@ -375,7 +370,7 @@ WHERE id = sqlc.arg(project_id)
     );
 
 -- name: UpdateProgress :exec
-UPDATE tasks SET last_output_hash = ?, last_worktree_hash = ?, last_progress_at = ?, updated_at = ?
+UPDATE tasks SET last_worktree_hash = ?, last_progress_at = ?, updated_at = ?
 WHERE id = ? AND state = 'working';
 
 -- name: ResetProgress :exec

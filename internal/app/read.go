@@ -19,7 +19,6 @@ import (
 	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/herdr"
-	"github.com/thanhbinh1905/posse/internal/runtime"
 	"github.com/thanhbinh1905/posse/internal/store"
 	"github.com/thanhbinh1905/posse/internal/taskplan"
 	"github.com/thanhbinh1905/posse/internal/usage"
@@ -867,18 +866,6 @@ func (s *Service) show(ctx *axi.Context, args []string) error {
 	if err := taskSkillUseView(ctx.Context, db, home, project, task, plan, view); err != nil {
 		return err
 	}
-	modelEpisode, err := db.TaskModelErrorEpisode(ctx.Context, task.ID)
-	if err != nil {
-		return err
-	}
-	if modelEpisode.Status != "" {
-		view["model_error_recovery"] = map[string]any{
-			"episode": modelEpisode.Episode, "launch": modelEpisode.Launch, "agent": modelEpisode.Agent,
-			"kind": modelEpisode.Kind, "attempts": modelEpisode.Attempts, "max_attempts": modelStreamRetryLimit,
-			"status": modelEpisode.Status, "started_at": modelEpisode.StartedAt,
-			"next_attempt_at": modelEpisode.NextAttemptAt,
-		}
-	}
 	if task.State == store.StateBlocked {
 		waitingOn, err := db.TaskDependencyWait(ctx.Context, task.ID)
 		if err != nil {
@@ -886,10 +873,6 @@ func (s *Service) show(ctx *axi.Context, args []string) error {
 		}
 		if waitingOn != "" {
 			view["wait_reason"] = waitingOn
-		} else if task.PaneID != "" {
-			if dialog := runtime.BlockedDialog(ctx.Context, s.Herdr, task.PaneID); dialog != "" {
-				view["blocked_dialog"] = dialog
-			}
 		}
 	}
 	issues, refs, err := taskIssueReferences(home, project, task)
@@ -949,9 +932,6 @@ func (s *Service) show(ctx *axi.Context, args []string) error {
 	}
 	commandName := taskCLIName(task)
 	help := []any{"Run `posse peek " + commandName + "` to read recent Worker output"}
-	if modelEpisode.Status != "" && modelEpisode.Status != "resolved" {
-		help = append(help, "Inspect `model_error_recovery` and its Task signals in `posse show "+commandName+" --full`")
-	}
 	undeliveredMessages, err := db.UndeliveredTaskMessages(ctx.Context, task.ID)
 	if err != nil {
 		return err

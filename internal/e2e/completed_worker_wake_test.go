@@ -110,19 +110,6 @@ esac
 	gate("wake-change-t1")
 	waitMarker("wake-change-done-t1")
 	fixture.waitTaskState(t, "t1", store.StateWorking)
-	notices, err := fixture.db.Notices(t.Context(), fixture.project.ID, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	found := false
-	for _, notice := range notices {
-		if notice.Kind == "worker_resumed" && strings.Contains(notice.Summary, "requires a new done Signal") {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("changed wake turn raised no worker_resumed Notice: %#v", notices)
-	}
 	if !waitForCondition(20*time.Second, func() bool {
 		log, _ := os.ReadFile(filepath.Join(fixture.root, "worker-delivery.log"))
 		return strings.Contains(string(log), "signal done again")

@@ -43,7 +43,7 @@ func TestCompletedWorkerObservationIsDurableAtomicAndConcurrent(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	if notice, err := db.ObserveCompletedWorker(ctx, task, "w1:p2", "generation", "working", now); err != nil || notice != nil {
+	if notice, err := db.ObserveCompletedWorkerState(ctx, task, "w1:p2", "generation", "working", RepositoryFingerprints{}, now); err != nil || notice {
 		t.Fatalf("first observation: %#v %v", notice, err)
 	}
 	if err := db.Close(); err != nil {
@@ -55,21 +55,7 @@ func TestCompletedWorkerObservationIsDurableAtomicAndConcurrent(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	// Inject a failed Notice insert: the state, gate and evidence must roll back.
-	if _, err := db.ExecContext(ctx, `CREATE TRIGGER reject_resumed BEFORE INSERT ON notices WHEN NEW.kind='worker_resumed' BEGIN SELECT RAISE(ABORT,'test Notice failure'); END`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.ObserveCompletedWorker(ctx, task, "w1:p2", "generation", "idle", now.Add(time.Second)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.ObserveCompletedWorker(ctx, task, "w1:p2", "generation", "working", now.Add(2*time.Second)); err == nil {
-		t.Fatal("failed Notice insert was ignored")
-	}
-	current, _ := db.Task(ctx, project.ID, "t2")
-	if current.State != StateDone || current.GatedSHA != "head" {
-		t.Fatalf("failed Notice left partial reopen: %#v", current)
-	}
-	if _, err := db.ExecContext(ctx, `DROP TRIGGER reject_resumed`); err != nil {
+	if _, err := db.ObserveCompletedWorkerState(ctx, task, "w1:p2", "generation", "idle", RepositoryFingerprints{}, now.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	var wg sync.WaitGroup
@@ -78,7 +64,7 @@ func TestCompletedWorkerObservationIsDurableAtomicAndConcurrent(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, err := db.ObserveCompletedWorker(ctx, task, "w1:p2", "generation", "working", now.Add(3*time.Second))
+			_, err := db.ObserveCompletedWorkerState(ctx, task, "w1:p2", "generation", "working", RepositoryFingerprints{}, now.Add(3*time.Second))
 			results <- err
 		}()
 	}
@@ -88,10 +74,6 @@ func TestCompletedWorkerObservationIsDurableAtomicAndConcurrent(t *testing.T) {
 		if err != nil && !errors.Is(err, ErrStateRace) {
 			t.Fatal(err)
 		}
-	}
-	var count int
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM notices WHERE task_id=? AND kind='worker_resumed'`, id).Scan(&count); err != nil || count != 1 {
-		t.Fatalf("concurrent Notices: %d %v", count, err)
 	}
 	repos, err := db.TaskRepos(ctx, id)
 	if err != nil {
@@ -138,7 +120,7 @@ func TestCompletedWorkerUnchangedNewTurnKeepsDone(t *testing.T) {
 	fingerprint := "head-1"
 	read := func() (string, error) { return fingerprint, nil }
 	now := time.Now()
-	observe := func(status string) *Notice {
+	observe := func(status string) bool {
 		t.Helper()
 		now = now.Add(time.Second)
 		notice, err := db.ObserveCompletedWorkerState(ctx, task, "w1:p1", "generation", status, RepositoryFingerprints{TurnEnd: read, Current: read}, now)
@@ -149,7 +131,7 @@ func TestCompletedWorkerUnchangedNewTurnKeepsDone(t *testing.T) {
 	}
 	observe("working")
 	observe("idle")
-	if observe("working") != nil {
+	if observe("working") {
 		t.Fatal("unchanged new turn reopened the Task")
 	}
 	observe("idle")
@@ -157,9 +139,8 @@ func TestCompletedWorkerUnchangedNewTurnKeepsDone(t *testing.T) {
 		t.Fatalf("state = %s; want done", current.State)
 	}
 	fingerprint = "head-2"
-	notice := observe("working")
-	if notice == nil || notice.Kind != "worker_resumed" {
-		t.Fatalf("changed new turn Notice = %#v", notice)
+	if !observe("working") {
+		t.Fatal("changed new turn did not reopen the Task")
 	}
 	if queued, err := db.OldestQueuedMessage(ctx, id); err != nil || queued.Body == "" {
 		t.Fatalf("no signal-again instruction queued: %#v %v", queued, err)
@@ -205,7 +186,7 @@ func TestCompletedWorkerUnreadableTurnEndBaselineReopensOnNewTurn(t *testing.T) 
 	}
 	now = now.Add(time.Second)
 	notice, err := db.ObserveCompletedWorkerState(ctx, task, "w1:p1", "generation", "working", RepositoryFingerprints{Current: readable}, now)
-	if err != nil || notice == nil {
+	if err != nil || !notice {
 		t.Fatalf("new turn after an unreadable turn end did not reopen: %#v %v", notice, err)
 	}
 }
@@ -247,7 +228,7 @@ func TestCompletedWorkerTurnChangeAfterWorkingObservationReopensAtTurnEnd(t *tes
 			read := func() (string, error) { return head, nil }
 			stale := func() (string, error) { return "head-1", nil }
 			now := time.Now()
-			observe := func(status string, fingerprints RepositoryFingerprints) *Notice {
+			observe := func(status string, fingerprints RepositoryFingerprints) bool {
 				t.Helper()
 				now = now.Add(time.Second)
 				notice, err := db.ObserveCompletedWorkerState(ctx, task, "w1:p1", "generation", status, fingerprints, now)
@@ -259,7 +240,7 @@ func TestCompletedWorkerTurnChangeAfterWorkingObservationReopensAtTurnEnd(t *tes
 			same := RepositoryFingerprints{TurnEnd: read, Current: read}
 			observe("working", same)
 			observe("idle", same)
-			if observe("working", same) != nil {
+			if observe("working", same) {
 				t.Fatal("new turn reopened the Task before it changed the repository")
 			}
 			head = "head-2"
@@ -267,9 +248,8 @@ func TestCompletedWorkerTurnChangeAfterWorkingObservationReopensAtTurnEnd(t *tes
 			if test.staleTurnEnd {
 				turnEnd.TurnEnd = stale
 			}
-			notice := observe("idle", turnEnd)
-			if notice == nil || notice.Kind != "worker_resumed" {
-				t.Fatalf("turn that committed after its working observation did not reopen: %#v", notice)
+			if !observe("idle", turnEnd) {
+				t.Fatal("turn that committed after its working observation did not reopen")
 			}
 			if current, _ := db.Task(ctx, project.ID, "t1"); current.State != StateWorking {
 				t.Fatalf("state = %s; want working", current.State)
@@ -311,7 +291,7 @@ func TestCompletedWorkerUnchangedResumedTurnEndKeepsDone(t *testing.T) {
 	now := time.Now()
 	for _, status := range []string{"working", "idle", "working", "idle", "idle"} {
 		now = now.Add(time.Second)
-		if notice, err := db.ObserveCompletedWorkerState(ctx, task, "w1:p1", "generation", status, same, now); err != nil || notice != nil {
+		if notice, err := db.ObserveCompletedWorkerState(ctx, task, "w1:p1", "generation", status, same, now); err != nil || notice {
 			t.Fatalf("%s observation = %#v, %v; want no reopen", status, notice, err)
 		}
 	}

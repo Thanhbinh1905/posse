@@ -389,32 +389,6 @@ func (db *DB) DecisionSourceNotices(ctx context.Context, projectID int64) ([]Not
 	return result, rows.Err()
 }
 
-const unansweredWorkerExitedNoticesQuery = `SELECT n.id,n.project_id,COALESCE(n.task_id,0),n.kind,n.summary,n.data_json,n.created_at,COALESCE(n.delivered_at,0),COALESCE(n.acked_at,0)
-		FROM tasks t INDEXED BY tasks_project_state_idx JOIN notices n INDEXED BY notices_task_kind_idx ON n.task_id=t.id AND n.kind='worker_exited'
-		WHERE t.project_id=? AND n.project_id=t.project_id AND t.state IN ('done','merging')
-		AND (json_extract(n.data_json,'$.task_launches')=t.launches OR (json_type(n.data_json,'$.task_launches') IS NULL AND t.launches=1))
-		AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.project_id=n.project_id AND d.origin='notice:'||n.id)
-		ORDER BY n.id`
-
-// UnansweredWorkerExitedNotices returns completion Notices skipped by an older
-// decision cursor, unless their Task has since reopened or a Decision exists.
-func (db *DB) UnansweredWorkerExitedNotices(ctx context.Context, projectID int64) ([]Notice, error) {
-	rows, err := db.QueryContext(ctx, unansweredWorkerExitedNoticesQuery, projectID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	result := []Notice{}
-	for rows.Next() {
-		var n Notice
-		if err := rows.Scan(&n.ID, &n.ProjectID, &n.TaskID, &n.Kind, &n.Summary, &n.DataJSON, &n.CreatedAt, &n.DeliveredAt, &n.AckedAt); err != nil {
-			return nil, err
-		}
-		result = append(result, n)
-	}
-	return result, rows.Err()
-}
-
 // AdvanceDecisionNoticeCursor marks all Notices up to id evaluated, including
 // unrelated kinds and those that did not require a Decision. It is monotonic.
 func (db *DB) AdvanceDecisionNoticeCursor(ctx context.Context, projectID, id int64) error {
