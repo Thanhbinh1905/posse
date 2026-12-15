@@ -311,10 +311,7 @@ func (s *Service) preparePullRequestMerge(out *axi.Context, db *store.DB, projec
 		return axi.Failure("merge_refused", "Task must be done or merging before Merge", false, "Run `posse show "+taskIDString(task.Seq)+"` to inspect its state")
 	}
 	if !merge {
-		if err := s.deliverNotices(ctx, db, project); err != nil && !isHerdrUnavailable(err) {
-			return err
-		}
-		return ctxPrintMerge(out, task, "Run `posse watch` to watch this pull request")
+		return ctxPrintMerge(out, task, "Posse watches this pull request and raises a Notice when it changes")
 	}
 	if mergeIntent == nil {
 		return axi.Failure("intent_active", "pull request merge intent was not reserved", true)
@@ -889,7 +886,7 @@ func (s *Service) mergePullRequest(out *axi.Context, db *store.DB, project store
 			return axi.Failure("pr_merge_failed", "the forge reported an already-merged request that does not match the gated head", false, mergeErr.Error())
 		}
 	}
-	return ctxPrintMerge(out, task, "Run `posse` or `posse watch` to observe the merge")
+	return ctxPrintMerge(out, task, "Posse raises a Notice when the merge lands")
 }
 
 func pullRequestMergeRequested(ctx context.Context, db *store.DB, task store.Task) (bool, error) {

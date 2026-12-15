@@ -66,7 +66,7 @@ func New(home string, adapter herdr.Adapter) *Service {
 
 func (s *Service) CLI() *axi.App {
 	root := s.commands()
-	addRemovedVocabularyCommands(root, s.legacyAdapterWatch)
+	addRemovedVocabularyCommands(root)
 	s.structureStoreErrors(root)
 	return &axi.App{Name: "posse", Root: root}
 }
@@ -154,7 +154,6 @@ func (s *Service) commands() *axi.Command {
 			{Name: "set", Usage: "$ preferences set <lead|worker> --file <file> [--project <name>] [--user-approved <quote>]", Summary: "Write preferences atomically; a Lead needs a User quote.", Handler: s.preferencesSet},
 			{Name: "move", Usage: "$ preferences move <lead|worker> [--project <name>] [--user-approved <quote>]", Summary: "Move legacy preferences without overwriting the destination.", Handler: s.preferencesMove},
 		}},
-		{Name: "lowkey", Usage: "$ lowkey on|off|status", Summary: "Toggle or inspect persisted Lead lowkey mode without restarting.", Handler: s.lowkey},
 		{Name: "list", Usage: "$ list [--all] [--full]", Summary: "List Tasks in this Project or every Project.", Handler: s.ls},
 		{Name: "queue", Summary: "Manage queued Tasks.", Subcommands: []*axi.Command{
 			{Name: "move", Usage: "$ queue move <task>", Summary: "Move a queued Task to the front without changing Worker capacity.", Handler: s.moveQueuedTask},
@@ -208,8 +207,9 @@ func (s *Service) commands() *axi.Command {
 		}},
 		{Name: "sync", Summary: "Fast-forward the Project's default branch from origin when safe.", Handler: s.sync},
 		{Name: "teardown", Summary: "Teardown finished Tasks or cancel Sandbox work with User approval and verified Worker shutdown.", Handler: s.teardown},
-		{Name: "watch", Usage: "$ watch [--ack <ids>] [--timeout ms] [--quiet-routine] [--requeue <ids>] [--handoff --destination adapter:session [--continue-fresh]] [--status --destination adapter:session] [--receipt <id> --receipt-outcome accepted|rejected|uncertain [--receipt-token token]] [--poll-only]", Summary: "Wait for Notices; adapter handoffs are receiver-only.", Handler: s.wait},
-		{Name: "ack", Usage: "$ ack <id...|all>", Summary: "Acknowledge open Notices.", Handler: s.ack},
+		{Name: "inbox", Usage: "$ inbox [--wait]", Summary: "Claim and print new Notices for the Lead; --wait blocks until one exists.", Handler: s.inbox},
+		removedCommand("watch", "the Lead reads Notices with `posse inbox`", "Run `posse inbox --wait` as a background command"),
+		removedCommand("ack", "a Notice counts as handled once the Lead turn that read it ends", "Run `posse inbox` to read new Notices"),
 		{Name: "project", Summary: "Inspect or change a Project's settings.", Subcommands: []*axi.Command{
 			{Name: "add", Usage: "$ project add [--name <n>]", Summary: "Register a Git repository, workspace or Directory Project without starting its Lead.", Handler: s.projectAdd},
 			{Name: "init", Usage: "$ project init [--user-approved <quote>]", Summary: "Initialize Git in a Directory Project after explicit consent, without staging or committing files.", Handler: s.projectInit},
@@ -227,7 +227,7 @@ func (s *Service) commands() *axi.Command {
 		{Name: "skills", Usage: "$ skills [--project <n>]", Summary: "Show configured and recommended workflow skills per role; `skills add` installs the recommended set.", Handler: s.skillsShow, Subcommands: []*axi.Command{
 			{Name: "add", Usage: "$ skills add [--all | <name>...] [--project <n>] [--user-approved <quote>]", Summary: "Add recommended skills to the [skills] config: pick on a terminal, or pass --all or names.", Handler: s.skillsAdd},
 		}},
-		{Name: "update", HumanOutput: true, Usage: "$ update [--check] [--version vX.Y.Z] [--force] [--stop-watches]", Summary: "Check or install a verified GitHub release.", Handler: s.update},
+		{Name: "update", HumanOutput: true, Usage: "$ update [--check] [--version vX.Y.Z] [--force]", Summary: "Check or install a verified GitHub release.", Handler: s.update},
 		{Name: "_update-preflight", Hidden: true, Handler: s.updatePreflight},
 		removedCommand("_greenhouse", "Posse no longer drives Greenhouse", "The Worker runs `greenhouse axi pipeline` in its Sandbox"),
 		{Name: "setup", HumanOutput: true, Summary: "Install or update the Herdr plugin and hooks; Posse skills load at launch, with optional global install/removal (--check previews; --human prints a checklist).", Handler: s.setup},
@@ -240,7 +240,6 @@ func (s *Service) commands() *axi.Command {
 		{Name: "_pi-lead", Summary: "Succeed only in a Pi Lead pane whose Notices use the Pi extension.", Hidden: true, Handler: s.piLead},
 		{Name: "_adapter", Hidden: true, Subcommands: []*axi.Command{
 			{Name: "dashboard", Hidden: true, MachineJSON: true, Handler: s.adapterDashboard},
-			{Name: "watch", Hidden: true, MachineJSON: true, Handler: s.legacyAdapterWatch},
 			{Name: "research", Hidden: true, Subcommands: []*axi.Command{
 				{Name: "start", Hidden: true, MachineJSON: true, Handler: s.legacyAdapterResearch(s.researchStart)},
 				{Name: "wait", Hidden: true, MachineJSON: true, Handler: s.legacyAdapterResearch(s.researchWait)},
@@ -357,13 +356,8 @@ func (s *Service) openDB() (*store.DB, string, error) {
 	return db, home, schemaFailure(err)
 }
 
-// confinedWorker reports whether this command runs in a confined Worker, which
 // may change the Posse home only through its database. Such a command skips
 // Project maintenance and generated files; Watch does that work.
-func (s *Service) confinedWorker() bool {
-	home, err := s.homePath()
-	return err == nil && store.ConfinedHome(home)
-}
 
 func (s *Service) projectForCWD(ctx context.Context, db *store.DB) (store.Project, error) {
 	dir, err := currentDir()
@@ -808,15 +802,6 @@ func (s *Service) prepareProjectWithOptions(ctx context.Context, db *store.DB, p
 				// diagnostics, while foreground commands warn about stale output.
 				if errors.Is(runErr, errRecoveryHeld) {
 					s.relabelProjectTabs(ctx, db, project)
-					// A held Project whose Lead still runs, such as a Lead
-					// Herdr resumed without its Notice receiver, still gets
-					// its Notices. Only the label identifies that Lead while
-					// the recorded pane may be stale.
-					if lead, found := herdr.FindPane(result.Snapshot.Panes, "", project.LeadLabel); found && project.LeadLabel != "" && paneAgentRunning(lead) {
-						if err := s.deliverNoticesWithSnapshot(ctx, db, project, &result.Snapshot); err != nil && !isHerdrUnavailable(err) {
-							return cfg, herdrError(err)
-						}
-					}
 				}
 				if store.IsOnlyBusy(runErr) {
 					if options.watchObservation {
@@ -915,13 +900,6 @@ func (s *Service) prepareProjectWithOptions(ctx context.Context, db *store.DB, p
 			if waitErr != nil {
 				return cfg, waitErr
 			}
-		}
-		fresh, err := db.ProjectByID(ctx, project.ID)
-		if err != nil {
-			return cfg, err
-		}
-		if err := s.deliverNotices(ctx, db, fresh); err != nil && !isHerdrUnavailable(err) {
-			return cfg, herdrError(err)
 		}
 		if !options.watchObservation {
 			if err := s.regenerateProjects(ctx, db); err != nil {

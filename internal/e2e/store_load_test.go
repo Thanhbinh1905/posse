@@ -165,7 +165,7 @@ func runStoreLoadAtWorkerLimit(t *testing.T, withHistory bool) {
 				run(f.repo, f.leadEnv, "send", task, fmt.Sprintf("load instruction %d", round), "--queue")
 				run(f.repo, f.leadEnv, "show", task)
 				if worker.seq == 1 {
-					run(f.repo, f.leadEnv, "ack", "all")
+					run(f.repo, f.leadEnv, "inbox")
 					run(f.repo, f.leadEnv)
 				}
 			}

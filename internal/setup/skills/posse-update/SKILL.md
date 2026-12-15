@@ -8,11 +8,11 @@ disable-model-invocation: true
 
 The CLI is the source of truth. Check `posse --help` and follow actual command output rather than relying on remembered behavior.
 
-Installation is refused from a Lead or Worker pane. `posse update --check` may be run from a Lead, but do not install an update from an agent pane. Run `posse update --check` and report `current`, `latest`, the changelog summary and the running `watches` list. If versions match, stop and say no restart is needed.
+Installation is refused from a Lead or Worker pane. `posse update --check` may be run from a Lead, but do not install an update from an agent pane. Run `posse update --check` and report `current`, `latest` and the changelog summary. If versions match, stop and say no restart is needed.
 
 Then run `posse --full` and `posse doctor`. Report live Tasks, failed or lost Tasks, pending Decisions, undelivered Notices, and setup, skill or Watch warnings that will survive an update. An update can refuse with `migration_refused` if the release requires idle Tasks and one is live. Never suggest `--force` unless the User explicitly accepts that risk.
 
-Explain that the update restarts the Posse daemon on the new binary and that the Lead watcher re-execs it automatically. Do not pass `--stop-watches` unless the update cannot re-exec a Lead watcher or the User explicitly asks to force-stop it. A running Lead retains its old adapter and instructions in memory until restart, so restart it for the new binary's behavior.
+Explain that the update restarts the Posse daemon on the new binary. A running Lead retains its old adapter and instructions in memory until restart, so restart it for the new binary's behavior.
 
 Give the User these exact commands, to run from a User shell, never run them yourself:
 

@@ -30,7 +30,7 @@ func Install(root, binary, source string, args []string) ([]string, error) {
 		return args, os.WriteFile(filepath.Join(root, "events.js"), []byte(strings.ReplaceAll(openCodePlugin, "POSSE_BINARY", strconv.Quote(binary))), 0600)
 	case "claude", "codex":
 		hooks := map[string]any{}
-		names := []string{"UserPromptSubmit", "Stop", "SessionEnd", "PostToolUse"}
+		names := []string{"SessionStart", "UserPromptSubmit", "Stop", "SessionEnd", "PostToolUse"}
 		if source == "claude" {
 			names = append(names, "Notification", "StopFailure")
 		} else {

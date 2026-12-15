@@ -521,7 +521,7 @@ func TestReadAndSignalContinueWhenHerdrIsDown(t *testing.T) {
 	if err != nil || task.State != store.StateNeedsDecision {
 		t.Fatalf("offline Signal did not persist state: %#v, %v", task, err)
 	}
-	notices, err := db.UndeliveredNotices(context.Background(), project.ID)
+	notices, err := db.Notices(context.Background(), project.ID, true)
 	if err != nil || len(notices) != 1 {
 		t.Fatalf("offline Signal did not queue its Notice: %#v, %v", notices, err)
 	}

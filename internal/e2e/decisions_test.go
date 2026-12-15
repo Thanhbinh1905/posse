@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/thanhbinh1905/posse/internal/store"
 )
@@ -33,13 +32,6 @@ func TestDecisionCLIFromLeadAndUserShellDeliversAnswerToLead(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := db.CreateNotice(context.Background(), store.Notice{ProjectID: f.project.ID, TaskID: f.taskDBID, Kind: "task_failed", Summary: "Worker failed"}); err != nil {
-		t.Fatal(err)
-	}
-	// A test-only trigger pins a valid in-flight answer delivery before
-	// foreground or hidden Watch delivery can win it. Release it only after
-	// the CLI commits the answer, then require the real Watch to deliver it.
-	const deliveryOwner = "decision-answer-overlap"
-	if _, err := db.ExecContext(context.Background(), `CREATE TRIGGER e2e_hold_answer_delivery AFTER INSERT ON notices WHEN NEW.kind='decision_answered' BEGIN UPDATE notices SET claim_token='decision-answer-overlap',claimed_at=NEW.created_at WHERE id=NEW.id; END`); err != nil {
 		t.Fatal(err)
 	}
 	db.Close()
@@ -77,49 +69,13 @@ func TestDecisionCLIFromLeadAndUserShellDeliversAnswerToLead(t *testing.T) {
 		if d.Answer != "relaunch" || d.UserQuote != "Please relaunch the Worker" {
 			return fmt.Errorf("quoted answer: %#v", d)
 		}
-		var noticeID int64
-		var owner string
-		if err := db.QueryRowContext(context.Background(), `SELECT id,claim_token FROM notices WHERE project_id=? AND kind='decision_answered' AND json_extract(data_json,'$.decision_id')=?`, f.project.ID, failedID).Scan(&noticeID, &owner); err != nil {
-			return err
-		}
-		if owner != deliveryOwner {
-			return fmt.Errorf("answer delivery did not remain in flight: owner=%q", owner)
-		}
-		if _, err := db.ExecContext(context.Background(), `DROP TRIGGER e2e_hold_answer_delivery`); err != nil {
-			return err
-		}
-		return db.RollbackNoticeClaim(context.Background(), f.project.ID, []int64{noticeID}, deliveryOwner)
+		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	var deliveryErr error
-	if !waitForCondition(10*time.Second, func() bool {
-		deliveryErr = f.openDB(t, func(db *store.DB) error {
-			notices, err := db.Notices(context.Background(), f.project.ID, false)
-			if err != nil {
-				return err
-			}
-			for _, notice := range notices {
-				if notice.Kind == "decision_answered" && notice.DeliveredAt > 0 {
-					return nil
-				}
-			}
-			return fmt.Errorf("decision_answered did not reach Lead: %#v", notices)
-		})
-		return deliveryErr == nil
-	}) {
-		t.Fatal(deliveryErr)
-	}
-	h.session.mu.Lock()
-	received := false
-	for i, target := range h.session.promptTargets {
-		if target == f.project.LeadPaneID && strings.Contains(h.session.prompts[i], fmt.Sprintf("Decision #%d answered", failedID)) {
-			received = true
-		}
-	}
-	h.session.mu.Unlock()
-	if !received {
-		t.Fatal("decision_answered Notice was not sent to the Lead pane")
+	code, output = f.run(t, "", "inbox")
+	if code != 0 || !strings.Contains(output, fmt.Sprintf("Decision #%d answered", failedID)) {
+		t.Fatalf("decision_answered Notice did not reach the Lead inbox: %d %s", code, output)
 	}
 	code, output = f.run(t, "", "ask", taskID, "Keep the patch?", "--option", "keep", "--option", "discard")
 	if code != 0 || !strings.Contains(output, "Keep the patch?") {

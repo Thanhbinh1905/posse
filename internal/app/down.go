@@ -102,21 +102,6 @@ func (s *Service) down(ctx *axi.Context, args []string) error {
 		}
 		closed = append(closed, pane.PaneID)
 	}
-	processes, err := s.runningWatches(ctx.Context, home)
-	if err != nil {
-		return err
-	}
-	var owned []watchProcess
-	for _, process := range processes {
-		if processBelongsToProject(process, project) {
-			owned = append(owned, process)
-		}
-	}
-	if remaining, err := stopWatchProcesses(ctx.Context, home, owned); err != nil {
-		return err
-	} else if !allWatchesStopped(remaining) {
-		return axi.Failure("watch_stop_failed", "a Watch of Project "+project.Name+" is still running", true, "Retry `posse down`")
-	}
 	if err := db.ClearDownProjectLead(ctx.Context, project.ID); err != nil {
 		return err
 	}

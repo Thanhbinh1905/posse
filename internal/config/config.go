@@ -138,10 +138,10 @@ type Kind struct {
 // means NoticeDeliveryPrompt.
 const (
 	NoticeDeliveryPrompt         = "prompt"          // type a prompt when the pane is idle and unfocused
-	NoticeDeliveryWatch          = "watch"           // Claude owns a bounded Stop hook; other kinds use a background Watch
-	NoticeDeliveryCodexQueue     = "codex-queue"     // posse queues the prompt with `codex queue`
-	NoticeDeliveryPiExtension    = "pi-extension"    // a posse pi extension runs `posse watch`
-	NoticeDeliveryOpenCodePlugin = "opencode-plugin" // a Lead-only plugin queues watch batches through the session API
+	NoticeDeliveryWatch          = "watch"           // the Lead keeps a background `posse inbox --wait`
+	NoticeDeliveryCodexQueue     = "codex-queue"     // the daemon queues each batch with `codex queue`
+	NoticeDeliveryPiExtension    = "pi-extension"    // a posse pi extension runs `posse inbox --wait`
+	NoticeDeliveryOpenCodePlugin = "opencode-plugin" // a Lead-only plugin runs `posse inbox --wait` once the session is idle
 )
 
 var NoticeDeliveries = []string{NoticeDeliveryPrompt, NoticeDeliveryWatch, NoticeDeliveryCodexQueue, NoticeDeliveryPiExtension, NoticeDeliveryOpenCodePlugin}

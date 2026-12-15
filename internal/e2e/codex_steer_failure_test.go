@@ -120,8 +120,7 @@ func testCodexSteerFailureNotice(t *testing.T, late bool) {
 		if !waitForCondition(15*time.Second, func() bool { return len(noticesOfKind("worker_idle")) == 1 }) {
 			t.Fatal("generic idle Notice was not raised before the rollout arrived")
 		}
-		idle := noticesOfKind("worker_idle")[0]
-		runPosse(t, f.binary, f.repo, f.leadEnv, "ack", fmt.Sprint(idle.ID))
+		runPosse(t, f.binary, f.repo, f.leadEnv, "inbox")
 		writeRollout()
 	}
 	if !waitForCondition(15*time.Second, func() bool { return len(noticesOfKind("codex_interrupt_rejected")) > 0 }) {

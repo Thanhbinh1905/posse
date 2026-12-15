@@ -334,9 +334,7 @@ esac
 		intent, intentErr := stateDB.IntentByTask(context.Background(), task.ID)
 		stateDB.Close()
 		if intentErr == nil && intent.Command == "pr-release" {
-			if output, err := runBinaryAllowFailure(f.binary, f.repo, watchEnv, "watch", "--poll-only", "--timeout", "3000"); err != nil {
-				t.Fatalf("Project Watch during PR release: %v\n%s", err, output)
-			}
+			runWatchPass(t, f.binary, f.repo, watchEnv)
 			watchDuringRelease = true
 			break
 		}
@@ -364,9 +362,7 @@ esac
 		t.Fatal("PR release did not finish")
 	}
 releaseFinished:
-	if output, err := runBinaryAllowFailure(f.binary, f.repo, watchEnv, "watch", "--poll-only", "--timeout", "3000"); err != nil {
-		t.Fatalf("Project Watch after PR release: %v\n%s", err, output)
-	}
+	runWatchPass(t, f.binary, f.repo, watchEnv)
 	stateDB, err := store.OpenReadOnly(f.home)
 	if err != nil {
 		t.Fatal(err)

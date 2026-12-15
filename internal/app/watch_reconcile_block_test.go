@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -39,7 +40,7 @@ func runOneWatchPass(t *testing.T, fixture startFixture, db *store.DB) string {
 	t.Helper()
 	output := &bytes.Buffer{}
 	ctx := &axi.Context{Context: context.Background(), Out: output, ErrOut: output}
-	if err := fixture.service.runWatchLoop(ctx, db, fixture.project, time.Millisecond, nil); err != nil {
+	if _, err := fixture.service.watchProjectPass(ctx, db, fixture.project, &watchPassState{}); err != nil {
 		t.Fatalf("watch pass: %v\n%s", err, output.String())
 	}
 	return output.String()
@@ -156,30 +157,6 @@ func TestQueuedTaskWaitReasonNamesTheRealBlocker(t *testing.T) {
 	}
 }
 
-// A pass that admitted queued Tasks and then failed to deliver a Notice did
-// not block admission, so it must not start a reconcile_blocked episode.
-func TestWatchFailureAfterAdmissionRecordsNoReconcileBlock(t *testing.T) {
-	fixture := newStartFixture(t)
-	db, err := store.Open(fixture.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	ctx := context.Background()
-	if _, err := db.CreateNotice(ctx, store.Notice{ProjectID: fixture.project.ID, Kind: "task_done", Summary: "pending", DataJSON: `{}`}); err != nil {
-		t.Fatal(err)
-	}
-	fixture.fake.Errors["agent.prompt"] = &herdr.Error{Code: "internal_error", Message: "prompt rejected"}
-
-	if _, blocked, err := fixture.service.prepareProjectWatchObservation(ctx, db, fixture.project); err == nil || blocked != nil {
-		t.Fatalf("Notice delivery failure after admission returned blocked=%v err=%v", blocked, err)
-	}
-	runOneWatchPass(t, fixture, db)
-	if block, err := db.ReconcileBlock(ctx, fixture.project.ID); err != nil || block.Since != 0 {
-		t.Fatalf("a failure after admission recorded block=%+v err=%v", block, err)
-	}
-}
-
 // A refill that admits one queued Task and then fails to start the next did
 // let the queue move, so the watch must not report admission as blocked.
 func TestWatchRefillFailingAfterFirstAdmissionRecordsNoReconcileBlock(t *testing.T) {
@@ -230,4 +207,15 @@ func TestWatchRefillFailingAfterFirstAdmissionRecordsNoReconcileBlock(t *testing
 	if blocked != nil {
 		t.Fatalf("a refill that admitted t3 reported a reconcile block: %v", blocked)
 	}
+}
+
+func (fixture *prMergeFixture) watchPass() (int, string, string) {
+	fixture.output.Reset()
+	fixture.errOut.Reset()
+	ctx := &axi.Context{Context: context.Background(), Out: &fixture.output, ErrOut: &fixture.errOut}
+	if _, err := fixture.service.watchProjectPass(ctx, fixture.db, fixture.project, &watchPassState{}); err != nil {
+		fmt.Fprintln(&fixture.errOut, err)
+		return 1, fixture.output.String(), fixture.errOut.String()
+	}
+	return 0, fixture.output.String(), fixture.errOut.String()
 }

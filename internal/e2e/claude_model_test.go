@@ -78,7 +78,7 @@ func realClaudeEnv(f *prLifecycleFixture, server string) []string {
 	return env
 }
 
-func TestRealClaudeWatchBackgroundLimit(t *testing.T) {
+func TestRealClaudeInboxWaitBackgroundLimit(t *testing.T) {
 	claude, err := exec.LookPath("claude")
 	if err != nil {
 		t.Skip("real Claude executable is not installed")
@@ -88,7 +88,7 @@ func TestRealClaudeWatchBackgroundLimit(t *testing.T) {
 	backgrounded := make(chan struct{}, 1)
 	server := claudeLocalModel(t, func(call int, body string) []map[string]any {
 		if call == 1 {
-			return []map[string]any{{"type": "tool_use", "id": "limit_probe", "name": "Bash", "input": map[string]any{"command": "exec " + shellQuote(f.binary) + " watch --timeout 5000", "run_in_background": true, "timeout": 1000, "description": "Observe Watch at the background ceiling"}}}
+			return []map[string]any{{"type": "tool_use", "id": "limit_probe", "name": "Bash", "input": map[string]any{"command": "exec " + shellQuote(f.binary) + " inbox --wait", "run_in_background": true, "timeout": 1000, "description": "Observe the inbox wait at the background ceiling"}}}
 		}
 		if call == 2 {
 			backgrounded <- struct{}{}
@@ -126,7 +126,7 @@ func TestRealClaudeWatchBackgroundLimit(t *testing.T) {
 	select {
 	case <-backgrounded:
 	case <-ctx.Done():
-		t.Fatal("Claude did not start its background Watch")
+		t.Fatal("Claude did not start its background inbox wait")
 	}
 	for {
 		select {
@@ -135,7 +135,7 @@ func TestRealClaudeWatchBackgroundLimit(t *testing.T) {
 				t.Fatal("Claude exited before reporting the background deadline")
 			}
 			if strings.Contains(line, "was stopped after reaching its background time limit") {
-				t.Log("real Claude: 5s Watch stopped by the configured 1000ms background deadline; no harness clock or code replacement")
+				t.Log("real Claude: the inbox wait stopped by the configured 1000ms background deadline; no harness clock or code replacement")
 				t.Log(line)
 				time.Sleep(250 * time.Millisecond)
 				stopLiveWatchRuntime(t, f.root)

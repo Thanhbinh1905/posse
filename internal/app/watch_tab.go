@@ -12,8 +12,6 @@ import (
 )
 
 var watchContentionObserved func(phase string)
-var watchReconcileRecovered func()
-var watchBeforeHandoffClaim func(ids []int64)
 
 func observeWatchContention(phase string) {
 	if watchContentionObserved != nil {

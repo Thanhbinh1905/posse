@@ -105,17 +105,7 @@ func TestRealPiModelCooldownFallsBackThroughWatch(t *testing.T) {
 		t.Fatalf("start did not return t1: %s", output)
 	}
 	task := base.mustTask(t, "t1")
-	watch := exec.Command(base.binary, "watch", "--poll-only", "--timeout", "120000")
-	watch.Dir, watch.Env = base.repo, base.leadEnv
-	if err := watch.Start(); err != nil {
-		t.Fatalf("start Project Watch: %v", err)
-	}
-	defer func() {
-		if watch.Process.Pid > 1 {
-			_ = watch.Process.Kill()
-		}
-		_ = watch.Wait()
-	}()
+	ensureFixtureDaemon(t, base.binary, base.repo, base.leadEnv)
 	if !waitForCondition(30*time.Second, func() bool { return requests.Load() >= 1 }) {
 		t.Fatal("real Pi did not call the local 429 endpoint")
 	}
@@ -294,15 +284,7 @@ func TestQuotaWhileHerdrReportsWorkingFallsBackOnceStalled(t *testing.T) {
 	task := fixture.start(t)
 	// No turn-end event arrives, and the Lead may share the exhausted account;
 	// the Project Watch's periodic pass alone must notice the quota screen.
-	watch := exec.Command(fixture.base.binary, "watch", "--poll-only", "--timeout", "30000")
-	watch.Dir, watch.Env = fixture.base.repo, fixture.base.leadEnv
-	if err := watch.Start(); err != nil {
-		t.Fatalf("start Project Watch: %v", err)
-	}
-	defer func() {
-		_ = watch.Process.Kill()
-		_ = watch.Wait()
-	}()
+	ensureFixtureDaemon(t, fixture.base.binary, fixture.base.repo, fixture.base.leadEnv)
 	if !waitForCondition(60*time.Second, func() bool { return fixture.hasNotice(t, "quota_fallback") }) {
 		current := fixture.base.mustTask(t, "t1")
 		t.Fatalf("a Worker stuck at its quota message while reported working never fell back: state=%s launches=%d", current.State, current.Launches)
@@ -323,15 +305,7 @@ func TestQuotaMessageThenAgentExitFallsBack(t *testing.T) {
 		{"profiles.primary.fallback", "backup"},
 	})
 	task := fixture.start(t)
-	watch := exec.Command(fixture.base.binary, "watch", "--poll-only", "--timeout", "30000")
-	watch.Dir, watch.Env = fixture.base.repo, fixture.base.leadEnv
-	if err := watch.Start(); err != nil {
-		t.Fatalf("start Project Watch: %v", err)
-	}
-	defer func() {
-		_ = watch.Process.Kill()
-		_ = watch.Wait()
-	}()
+	ensureFixtureDaemon(t, fixture.base.binary, fixture.base.repo, fixture.base.leadEnv)
 	fixture.waitNotice(t, "quota_fallback")
 	fixture.waitLog(t, "backup claude "+filepath.Clean(task.WorktreePath)+" found work")
 	current := fixture.base.mustTask(t, "t1")

@@ -67,7 +67,7 @@ func TestPollOnlyWatchDefersFetchLockContentionWithoutNotice(t *testing.T) {
 	defer owner.Close()
 	defer unix.Flock(int(owner.Fd()), unix.LOCK_UN)
 
-	if code, output, errOutput := fixture.run("watch", "--poll-only", "--timeout", "1"); code != 0 {
+	if code, output, errOutput := fixture.watchPass(); code != 0 {
 		t.Fatalf("poll-only Watch exited during expected fetch contention: code=%d output=%s error=%s", code, output, errOutput)
 	} else if !strings.Contains(errOutput, "deferred due to transient store contention") {
 		t.Fatalf("poll-only Watch did not log deferred contention: %s", errOutput)

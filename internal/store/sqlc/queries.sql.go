@@ -10,55 +10,6 @@ import (
 	"database/sql"
 )
 
-const ackAllNotices = `-- name: AckAllNotices :execresult
-UPDATE notices SET acked_at = ?,
-    claim_token = CASE WHEN NOT EXISTS (SELECT 1 FROM notice_delivery_receipts r WHERE r.project_id = notices.project_id AND r.owner_token = notices.claim_token) THEN '' ELSE notices.claim_token END,
-    claimed_at = CASE WHEN NOT EXISTS (SELECT 1 FROM notice_delivery_receipts r WHERE r.project_id = notices.project_id AND r.owner_token = notices.claim_token) THEN 0 ELSE notices.claimed_at END
-WHERE notices.project_id = ? AND notices.acked_at IS NULL AND (
-    notices.claim_token = '' OR notices.claim_token NOT LIKE 'uncertain:%' AND NOT EXISTS (
-        SELECT 1 FROM notice_delivery_receipts r WHERE r.project_id = notices.project_id AND r.owner_token = notices.claim_token
-    ) OR EXISTS (
-        SELECT 1 FROM notice_delivery_receipts r, json_each(r.notice_ids_json) n
-        WHERE r.project_id = notices.project_id AND r.owner_token = notices.claim_token
-          AND r.state = 'printed' AND CAST(n.value AS INTEGER) = notices.id
-    )
-)
-`
-
-type AckAllNoticesParams struct {
-	AckedAt   sql.NullInt64
-	ProjectID int64
-}
-
-func (q *Queries) AckAllNotices(ctx context.Context, arg AckAllNoticesParams) (sql.Result, error) {
-	return q.db.ExecContext(ctx, ackAllNotices, arg.AckedAt, arg.ProjectID)
-}
-
-const ackNotice = `-- name: AckNotice :execresult
-UPDATE notices SET acked_at = ?,
-    claim_token = CASE WHEN NOT EXISTS (SELECT 1 FROM notice_delivery_receipts r WHERE r.project_id = notices.project_id AND r.owner_token = notices.claim_token) THEN '' ELSE notices.claim_token END,
-    claimed_at = CASE WHEN NOT EXISTS (SELECT 1 FROM notice_delivery_receipts r WHERE r.project_id = notices.project_id AND r.owner_token = notices.claim_token) THEN 0 ELSE notices.claimed_at END
-WHERE notices.id = ? AND notices.project_id = ? AND notices.acked_at IS NULL AND (
-    notices.claim_token = '' OR notices.claim_token NOT LIKE 'uncertain:%' AND NOT EXISTS (
-        SELECT 1 FROM notice_delivery_receipts r WHERE r.project_id = notices.project_id AND r.owner_token = notices.claim_token
-    ) OR EXISTS (
-        SELECT 1 FROM notice_delivery_receipts r, json_each(r.notice_ids_json) n
-        WHERE r.project_id = notices.project_id AND r.owner_token = notices.claim_token
-          AND r.state = 'printed' AND CAST(n.value AS INTEGER) = notices.id
-    )
-)
-`
-
-type AckNoticeParams struct {
-	AckedAt   sql.NullInt64
-	ID        int64
-	ProjectID int64
-}
-
-func (q *Queries) AckNotice(ctx context.Context, arg AckNoticeParams) (sql.Result, error) {
-	return q.db.ExecContext(ctx, ackNotice, arg.AckedAt, arg.ID, arg.ProjectID)
-}
-
 const acquireIdleSandbox = `-- name: AcquireIdleSandbox :execresult
 UPDATE mounts SET state = 'held', task_id = ?, acquired_at = ?, released_at = 0
 WHERE mounts.id = (
@@ -359,16 +310,6 @@ type ClearTaskGatedSHAParams struct {
 
 func (q *Queries) ClearTaskGatedSHA(ctx context.Context, arg ClearTaskGatedSHAParams) error {
 	_, err := q.db.ExecContext(ctx, clearTaskGatedSHA, arg.UpdatedAt, arg.ID)
-	return err
-}
-
-const clearWorkspaceToken = `-- name: ClearWorkspaceToken :exec
-INSERT INTO notice_notifications(project_id, notified_at) VALUES (?, 0)
-ON CONFLICT(project_id) DO UPDATE SET notified_at = 0
-`
-
-func (q *Queries) ClearWorkspaceToken(ctx context.Context, projectID int64) error {
-	_, err := q.db.ExecContext(ctx, clearWorkspaceToken, projectID)
 	return err
 }
 
@@ -753,28 +694,6 @@ func (q *Queries) InsertTransition(ctx context.Context, arg InsertTransitionPara
 	return err
 }
 
-const lastNoticeDelivery = `-- name: LastNoticeDelivery :one
-SELECT CAST(COALESCE(MAX(delivered_at), 0) AS INTEGER) FROM notices WHERE project_id = ?
-`
-
-func (q *Queries) LastNoticeDelivery(ctx context.Context, projectID int64) (int64, error) {
-	row := q.db.QueryRowContext(ctx, lastNoticeDelivery, projectID)
-	var column_1 int64
-	err := row.Scan(&column_1)
-	return column_1, err
-}
-
-const lastNoticeNotification = `-- name: LastNoticeNotification :one
-SELECT CAST(COALESCE((SELECT notified_at FROM notice_notifications WHERE project_id = ?), 0) AS INTEGER)
-`
-
-func (q *Queries) LastNoticeNotification(ctx context.Context, projectID int64) (int64, error) {
-	row := q.db.QueryRowContext(ctx, lastNoticeNotification, projectID)
-	var column_1 int64
-	err := row.Scan(&column_1)
-	return column_1, err
-}
-
 const leadStartClaim = `-- name: LeadStartClaim :one
 SELECT claimed_at, holder, pid FROM lead_start_claims WHERE project_id = ?
 `
@@ -935,22 +854,6 @@ type MarkMessageDeliveredParams struct {
 
 func (q *Queries) MarkMessageDelivered(ctx context.Context, arg MarkMessageDeliveredParams) error {
 	_, err := q.db.ExecContext(ctx, markMessageDelivered, arg.DeliveredAt, arg.ID)
-	return err
-}
-
-const markNoticeDelivered = `-- name: MarkNoticeDelivered :exec
-UPDATE notices SET delivered_at = ?
-WHERE id = ? AND project_id = ? AND delivered_at IS NULL AND acked_at IS NULL
-`
-
-type MarkNoticeDeliveredParams struct {
-	DeliveredAt sql.NullInt64
-	ID          int64
-	ProjectID   int64
-}
-
-func (q *Queries) MarkNoticeDelivered(ctx context.Context, arg MarkNoticeDeliveredParams) error {
-	_, err := q.db.ExecContext(ctx, markNoticeDelivered, arg.DeliveredAt, arg.ID, arg.ProjectID)
 	return err
 }
 
@@ -1618,21 +1521,6 @@ func (q *Queries) ReclaimLeadStartClaim(ctx context.Context, arg ReclaimLeadStar
 		arg.Holder_2,
 		arg.Pid_2,
 	)
-}
-
-const recordNoticeNotification = `-- name: RecordNoticeNotification :exec
-INSERT INTO notice_notifications(project_id, notified_at) VALUES (?, ?)
-ON CONFLICT(project_id) DO UPDATE SET notified_at = excluded.notified_at
-`
-
-type RecordNoticeNotificationParams struct {
-	ProjectID  int64
-	NotifiedAt int64
-}
-
-func (q *Queries) RecordNoticeNotification(ctx context.Context, arg RecordNoticeNotificationParams) error {
-	_, err := q.db.ExecContext(ctx, recordNoticeNotification, arg.ProjectID, arg.NotifiedAt)
-	return err
 }
 
 const releaseLeadStart = `-- name: ReleaseLeadStart :exec
@@ -2924,57 +2812,6 @@ type TouchProjectForTaskParams struct {
 func (q *Queries) TouchProjectForTask(ctx context.Context, arg TouchProjectForTaskParams) error {
 	_, err := q.db.ExecContext(ctx, touchProjectForTask, arg.LastActivityAt, arg.ID)
 	return err
-}
-
-const undeliveredNotices = `-- name: UndeliveredNotices :many
-SELECT id, project_id, COALESCE(task_id, 0) AS task_id, kind, summary, data_json,
-    created_at, 0 AS delivered_at, 0 AS acked_at
-FROM notices WHERE project_id = ? AND delivered_at IS NULL AND acked_at IS NULL AND claim_token = '' ORDER BY id
-`
-
-type UndeliveredNoticesRow struct {
-	ID          int64
-	ProjectID   int64
-	TaskID      int64
-	Kind        string
-	Summary     string
-	DataJson    string
-	CreatedAt   int64
-	DeliveredAt int64
-	AckedAt     int64
-}
-
-func (q *Queries) UndeliveredNotices(ctx context.Context, projectID int64) ([]UndeliveredNoticesRow, error) {
-	rows, err := q.db.QueryContext(ctx, undeliveredNotices, projectID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []UndeliveredNoticesRow{}
-	for rows.Next() {
-		var i UndeliveredNoticesRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.ProjectID,
-			&i.TaskID,
-			&i.Kind,
-			&i.Summary,
-			&i.DataJson,
-			&i.CreatedAt,
-			&i.DeliveredAt,
-			&i.AckedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const updateProgress = `-- name: UpdateProgress :exec

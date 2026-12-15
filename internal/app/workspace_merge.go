@@ -91,7 +91,6 @@ func (s *Service) mergeWorkspace(out *axi.Context, db *store.DB, project store.P
 	}()
 	if task.State == store.StateDone {
 		if err := s.openWorkspaceMerge(ctx, db, project, cfg, task, intent, members); err != nil {
-			_ = s.deliverNotices(ctx, db, project)
 			return err
 		}
 		task.State = store.StateMerging
@@ -121,7 +120,6 @@ func (s *Service) mergeWorkspace(out *axi.Context, db *store.DB, project store.P
 			return err
 		}
 		if err := s.mergeWorkspaceMembers(ctx, db, project, cfg, task, intent, members); err != nil {
-			_ = s.deliverNotices(ctx, db, project)
 			return err
 		}
 		if members, err = workspaceMembers(ctx, db, project, task); err != nil {
@@ -130,9 +128,6 @@ func (s *Service) mergeWorkspace(out *axi.Context, db *store.DB, project store.P
 	}
 	merged, err := db.SettleWorkspaceTask(ctx, task.ID)
 	if err != nil {
-		return err
-	}
-	if err := s.deliverNotices(ctx, db, project); err != nil && !isHerdrUnavailable(err) {
 		return err
 	}
 	current, err := db.TaskByID(ctx, project.ID, task.ID)
@@ -168,7 +163,7 @@ func (s *Service) mergeWorkspace(out *axi.Context, db *store.DB, project store.P
 	}
 	help := "Run `posse merge " + taskIDString(task.Seq) + " --execute --user-approved \"<User's words>\"` to merge every member"
 	if merge {
-		help = "Run `posse` or `posse watch` to observe the remaining pull requests"
+		help = "Posse raises a Notice when the remaining pull requests merge"
 	}
 	return out.Print(append(result, axi.Field{Key: "help", Value: []any{help}}))
 }

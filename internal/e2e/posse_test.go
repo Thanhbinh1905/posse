@@ -385,32 +385,26 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 	if err := setupDB.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if got := runPosse(t, posseBinary, repo, leadEnv, "lowkey", "on"); !strings.Contains(got, "lowkey: on") {
-		t.Fatalf("isolated Lead did not enable lowkey mode: %s", got)
-	}
-	if got := runPosse(t, posseBinary, repo, leadEnv); !strings.Contains(got, "lowkey: true") || !strings.Contains(got, "undelivered_notices") {
-		t.Fatalf("running Lead did not see lowkey dashboard: %s", got)
-	}
-	lowkeyDB, err := store.Open(home)
+	inboxDB, err := store.Open(home)
 	if err != nil {
 		t.Fatal(err)
 	}
-	lowkeyNotice, err := lowkeyDB.CreateNotice(context.Background(), store.Notice{ProjectID: setupProject.ID, Kind: "needs_decision", Summary: "Pick a direction"})
-	if err != nil {
+	if _, err := inboxDB.CreateNotice(context.Background(), store.Notice{ProjectID: setupProject.ID, Kind: "needs_decision", Summary: "Pick a direction"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := lowkeyDB.Close(); err != nil {
+	if err := inboxDB.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if got := runPosse(t, posseBinary, repo, leadEnv, "watch", "--timeout", "1000"); !strings.Contains(got, "needs-decision - Pick a direction") || !strings.Contains(got, "lowkey: true") {
-		t.Fatalf("running Lead did not receive Notice text and rule: %s", got)
+	if got := runPosse(t, posseBinary, repo, leadEnv, "inbox", "--wait"); !strings.Contains(got, "Pick a direction") {
+		t.Fatalf("running Lead did not receive the Notice text: %s", got)
 	}
-	if got := runPosse(t, posseBinary, repo, leadEnv, "watch", "--ack", strconv.FormatInt(lowkeyNotice, 10), "--timeout", "1"); !strings.Contains(got, "timeout") {
-		t.Fatalf("combined ack and watch did not wait: %s", got)
+	if got := runPosse(t, posseBinary, repo, leadEnv, "inbox"); strings.Contains(got, "Pick a direction") {
+		t.Fatalf("the inbox printed a claimed Notice twice: %s", got)
 	}
-	if got := runPosse(t, posseBinary, repo, leadEnv, "lowkey", "off"); !strings.Contains(got, "lowkey: off") {
-		t.Fatalf("isolated Lead did not disable lowkey mode: %s", got)
-	}
+	leadHookEnv := setEnv(leadEnv, "POSSE_PROJECT", "shop")
+	runPosse(t, posseBinary, repo, leadHookEnv, "_event", "claude", "UserPromptSubmit", "{}")
+	runPosse(t, posseBinary, repo, leadHookEnv, "_event", "claude", "Stop", "{}")
+	runPosse(t, posseBinary, repo, leadHookEnv, "_event", "claude", "UserPromptSubmit", "{}")
 	leadInstructions := runPosse(t, posseBinary, repo, leadEnv, "lead")
 	userLeadIndex := strings.Index(leadInstructions, "User lead marker")
 	projectLeadIndex := strings.Index(leadInstructions, "Project lead marker")
@@ -588,7 +582,7 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 		if projectErr != nil {
 			return false
 		}
-		notices, noticeErr := pending.UndeliveredNotices(context.Background(), project.ID)
+		notices, noticeErr := pending.Notices(context.Background(), project.ID, true)
 		if noticeErr != nil || len(notices) != 1 {
 			return false
 		}
@@ -605,7 +599,7 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 		var noticesErr, undeliveredErr error
 		if diagnosticErr == nil {
 			notices, noticesErr = debugDB.Notices(context.Background(), project.ID, false)
-			undelivered, undeliveredErr = debugDB.UndeliveredNotices(context.Background(), project.ID)
+			undelivered, undeliveredErr = debugDB.Notices(context.Background(), project.ID, true)
 			_ = debugDB.Close()
 		}
 		leadPrompt, _ := os.ReadFile(leadLog)
@@ -629,6 +623,7 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 	if _, err := client.Run(context.Background(), "pane", "report-agent", project.LeadPaneID, "--source", "posse.fake", "--agent", "claude", "--state", "idle"); err != nil {
 		t.Fatalf("fake Lead idle report failed: %v", err)
 	}
+	runPosse(t, posseBinary, repo, leadHookEnv, "_event", "claude", "Stop", "{}")
 	if _, err := client.Run(context.Background(), "agent", "focus", task.PaneID); err != nil {
 		t.Fatalf("focus the Worker pane to exercise unfocused Lead prompt delivery: %v", err)
 	}
@@ -647,16 +642,16 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(signalGateDir, "t1-idle"), []byte("release\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if !waitForCondition(30*time.Second, func() bool {
+	if !waitForCondition(60*time.Second, func() bool {
 		contents, readErr := os.ReadFile(leadLog)
-		return readErr == nil && strings.Contains(string(contents), "[posse | Posse -> Lead project | notice")
+		return readErr == nil && strings.Contains(string(contents), "items: run posse inbox")
 	}) {
 		contents, _ := os.ReadFile(leadLog)
 		db, dbErr := store.Open(home)
 		var notices any
 		if dbErr == nil {
 			project, _ := db.ProjectByName(context.Background(), "shop")
-			notices, _ = db.UndeliveredNotices(context.Background(), project.ID)
+			notices, _ = db.Notices(context.Background(), project.ID, true)
 			_ = db.Close()
 		}
 		snapshot, snapshotErr := client.Snapshot(context.Background())
@@ -702,9 +697,7 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 	if output := runPosse(t, posseBinary, repo, leadEnv, "merge", "t1", "--execute", "--user-approved", "User approved the local merge"); !strings.Contains(output, "merged") {
 		t.Fatalf("local merge failed: %s", output)
 	}
-	if output := runPosse(t, posseBinary, repo, leadEnv, "ack", "all"); !strings.Contains(output, "acknowledged") {
-		t.Fatalf("could not acknowledge the first Task's Notices before the next Watch check: %s", output)
-	}
+	runPosse(t, posseBinary, repo, leadEnv, "inbox")
 	if got, err := gitCommand(env, repo, "show", "main:e2e-worker-t1.txt"); err != nil || strings.TrimSpace(got) != "worker change t1" {
 		t.Fatalf("Worker change was not merged: %q %v", got, err)
 	}
@@ -815,7 +808,7 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pendingNotices, err := recoveryDB.UndeliveredNotices(context.Background(), project.ID)
+	pendingNotices, err := recoveryDB.Notices(context.Background(), project.ID, true)
 	_ = recoveryDB.Close()
 	if err != nil {
 		t.Fatal(err)
@@ -828,9 +821,7 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 		}
 	}
 	if len(pendingNotices) != 0 {
-		if output := runPosse(t, posseBinary, repo, leadEnv, "ack", "all"); !strings.Contains(output, "acknowledged") {
-			t.Fatalf("could not acknowledge the restart recovery Notice: %s", output)
-		}
+		runPosse(t, posseBinary, repo, leadEnv, "inbox")
 	}
 
 	if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: E2E second change\ndone_when: second commit exists\n---\nCreate one more committed file.\n"), 0o600); err != nil {
@@ -855,11 +846,11 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 		t.Fatalf("focus Lead before second Worker Signal: %v", err)
 	}
 	leadBeforeWatch, _ := os.ReadFile(leadLog)
-	leadPromptCount := strings.Count(string(leadBeforeWatch), "[posse | Posse -> Lead ")
+	leadPromptCount := strings.Count(string(leadBeforeWatch), "items: run posse inbox")
 	watchEnv := setEnv(env, "HERDR_ENV", "1")
 	watchEnv = setEnv(watchEnv, "HERDR_PANE_ID", project.LeadPaneID)
 	watchEnv = setEnv(watchEnv, "HERDR_WORKSPACE_ID", project.HerdrWorkspaceID)
-	watch := exec.Command(posseBinary, "watch", "--timeout", "60000")
+	watch := exec.Command(posseBinary, "inbox", "--wait")
 	watch.Dir = repo
 	watch.Env = watchEnv
 	var watchOutput bytes.Buffer
@@ -884,12 +875,12 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 	}
 	if !strings.Contains(watchOutput.String(), "E2E worker committed the change") {
 		currentTask, taskErr := db.Task(context.Background(), project.ID, "t2")
-		pending, noticeErr := db.UndeliveredNotices(context.Background(), project.ID)
+		pending, noticeErr := db.Notices(context.Background(), project.ID, true)
 		worker, _ := os.ReadFile(workerLog)
 		t.Fatalf("background watch omitted the Worker completion digest: output=%s task=%#v taskErr=%v pending=%#v noticeErr=%v workerLog=%q", watchOutput.String(), currentTask, taskErr, pending, noticeErr, worker)
 	}
 	leadAfterWatch, _ := os.ReadFile(leadLog)
-	if strings.Count(string(leadAfterWatch), "[posse | Posse -> Lead ") != leadPromptCount {
+	if strings.Count(string(leadAfterWatch), "items: run posse inbox") != leadPromptCount {
 		t.Fatalf("focused Lead received typed input while watch returned: before=%q after=%q", leadBeforeWatch, leadAfterWatch)
 	}
 	if !waitForCondition(60*time.Second, func() bool {
@@ -1037,7 +1028,7 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 		t.Fatal(err)
 	}
 	previousPromptLog, _ := os.ReadFile(leadLog)
-	previousPromptCount := strings.Count(string(previousPromptLog), "[posse | Posse -> Lead ")
+	previousPromptCount := strings.Count(string(previousPromptLog), "items: run posse inbox")
 	if _, err := db.CreateNotice(context.Background(), store.Notice{ProjectID: project.ID, Kind: "task_done", Summary: "focused guard check", DataJSON: `{}`}); err != nil {
 		t.Fatal(err)
 	}
@@ -1054,20 +1045,22 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 	// Force the overlap that used to make the pending-Notice assertion flaky:
 	// Watch delivery is valid while the Lead is focused, but typed delivery is not.
 	watchEnv = setEnv(watchEnv, "HERDR_PANE_ID", project.LeadPaneID)
-	if output := runPosse(t, posseBinary, repo, watchEnv, "watch", "--timeout", "3000"); !strings.Contains(output, "focused guard check") {
-		t.Fatalf("focused Lead's Watch did not receive the Notice: %s", output)
+	if output := runPosse(t, posseBinary, repo, watchEnv, "inbox", "--wait"); !strings.Contains(output, "focused guard check") {
+		t.Fatalf("focused Lead's inbox did not receive the Notice: %s", output)
 	}
+	runPosse(t, posseBinary, repo, leadHookEnv, "_event", "claude", "UserPromptSubmit", "{}")
+	runPosse(t, posseBinary, repo, leadHookEnv, "_event", "claude", "Stop", "{}")
 	focusedEnv := setEnv(env, "HERDR_PLUGIN_EVENT_JSON", fmt.Sprintf(`{"event":"pane_focused","data":{"pane_id":%q}}`, project.LeadPaneID))
 	runPosse(t, posseBinary, repo, focusedEnv, "list")
 	currentLog, _ := os.ReadFile(leadLog)
-	if strings.Count(string(currentLog), "[posse | Posse -> Lead ") != previousPromptCount {
+	if strings.Count(string(currentLog), "items: run posse inbox") != previousPromptCount {
 		t.Fatalf("focused Lead received unexpected typed input: %q", currentLog)
 	}
 	db, err = store.Open(home)
 	if err != nil {
 		t.Fatal(err)
 	}
-	undelivered, err := db.UndeliveredNotices(context.Background(), project.ID)
+	undelivered, err := db.Notices(context.Background(), project.ID, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1142,7 +1135,7 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 	leadPromptsBefore, _ := os.ReadFile(leadLog)
 	workerStartsBefore := strings.Count(string(workerArgsBefore), "start ")
 	leadStartsBefore := strings.Count(string(leadArgsBefore), "start ")
-	leadPromptCountBefore := strings.Count(string(leadPromptsBefore), "[posse | Posse -> Lead ")
+	leadPromptCountBefore := strings.Count(string(leadPromptsBefore), "items: run posse inbox")
 	if _, err := client.Call(context.Background(), "pane.focus", map[string]any{"pane_id": recoveryCaller.RootPane.PaneID}); err != nil {
 		t.Fatalf("could not leave the Lead pane unfocused before startup recovery: %v", err)
 	}
@@ -1292,8 +1285,8 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 			}
 			watchEnv = setEnv(watchEnv, "HERDR_PANE_ID", project.LeadPaneID)
 			watchEnv = setEnv(watchEnv, "HERDR_WORKSPACE_ID", project.HerdrWorkspaceID)
-			if output := runPosse(t, posseBinary, repo, watchEnv, "watch", "--timeout", "3000"); !strings.Contains(output, "recovery-worker") {
-				t.Fatalf("live Lead's Watch did not deliver the deferred recovery Notice: %s", output)
+			if output := runPosse(t, posseBinary, repo, watchEnv, "inbox", "--wait"); !strings.Contains(output, "recovery-worker") {
+				t.Fatalf("live Lead's inbox did not deliver the deferred recovery Notice: %s", output)
 			}
 		}
 	}
@@ -1325,7 +1318,7 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 		workerArgsNow, _ := os.ReadFile(workerArgsLog)
 		leadArgsNow, _ := os.ReadFile(leadArgsLog)
 		leadPromptsNow, _ := os.ReadFile(leadLog)
-		leadRestarted := strings.Count(string(leadArgsNow), "start ") > leadStartsBefore && strings.Count(string(leadPromptsNow), "[posse | Posse -> Lead ") > leadPromptCountBefore
+		leadRestarted := strings.Count(string(leadArgsNow), "start ") > leadStartsBefore && strings.Count(string(leadPromptsNow), "items: run posse inbox") > leadPromptCountBefore
 		return generation == afterRestart.ServerStartedAt &&
 			currentTask.State == store.StateWorking && currentTask.Launches > thirdTask.Launches && currentTask.AgentName != thirdTask.AgentName &&
 			currentTask.SandboxID == thirdTask.SandboxID && currentTask.WorktreePath == thirdTask.WorktreePath && currentTask.Branch == thirdTask.Branch &&
@@ -1436,7 +1429,7 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 		t.Fatalf("Lead was not restarted with its instruction file: before=%q after=%q", leadArgsBefore, leadArgsAfter)
 	}
 	leadPromptsAfter, _ := os.ReadFile(leadLog)
-	if !leadAlreadyLiveBeforeRestart && strings.Count(string(leadPromptsAfter), "[posse | Posse -> Lead ") <= leadPromptCountBefore {
+	if !leadAlreadyLiveBeforeRestart && strings.Count(string(leadPromptsAfter), "items: run posse inbox") <= leadPromptCountBefore {
 		t.Fatalf("restarted Lead did not receive the recovery Notice: before=%q after=%q", leadPromptsBefore, leadPromptsAfter)
 	}
 

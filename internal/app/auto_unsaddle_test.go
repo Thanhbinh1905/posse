@@ -1,18 +1,17 @@
 package app
 
 import (
-	"bytes"
 	"context"
 	"os"
 	"path/filepath"
-	"strconv"
-	"strings"
 	"testing"
 
+	"github.com/thanhbinh1905/posse/internal/config"
+	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
-func TestAckAutoTeardownsReportedTaskOnlyForFinishedPolicy(t *testing.T) {
+func TestSeenTaskDoneAutoTeardownsReportedTaskOnlyForFinishedPolicy(t *testing.T) {
 	for _, policy := range []string{"finished", "merged", "never"} {
 		t.Run(policy, func(t *testing.T) {
 			ctx := context.Background()
@@ -46,19 +45,21 @@ func TestAckAutoTeardownsReportedTaskOnlyForFinishedPolicy(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			noticeID, err := db.CreateNotice(ctx, store.Notice{ProjectID: project.ID, TaskID: taskID, Kind: "task_done", Summary: "Report finished"})
+			if _, err := db.CreateNotice(ctx, store.Notice{ProjectID: project.ID, TaskID: taskID, Kind: "task_done", Summary: "Report finished"}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.ClaimInbox(ctx, project.ID, "lead", true); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := config.Load(home, project.Name)
 			if err != nil {
+				t.Fatal(err)
+			}
+			if err := testService(home, herdr.NewFake()).autoTeardownMergedTasks(ctx, db, project, cfg); err != nil {
 				t.Fatal(err)
 			}
 			if err := db.Close(); err != nil {
 				t.Fatal(err)
-			}
-			t.Chdir(repo)
-			var output bytes.Buffer
-			cli := testService(home, nil).CLI()
-			cli.Out = &output
-			if code := cli.Run([]string{"ack", stringID(noticeID)}); code != 0 {
-				t.Fatalf("ack failed: %s", output.String())
 			}
 			observer, err := store.Open(home)
 			if err != nil {
@@ -70,8 +71,8 @@ func TestAckAutoTeardownsReportedTaskOnlyForFinishedPolicy(t *testing.T) {
 				t.Fatal(err)
 			}
 			if policy == "finished" {
-				if task.State != store.StateTornDown || !strings.Contains(output.String(), "Report") {
-					t.Fatalf("finished policy did not auto-teardown the reported Task: state=%s output=%s", task.State, output.String())
+				if task.State != store.StateTornDown {
+					t.Fatalf("finished policy did not auto-teardown the reported Task: state=%s", task.State)
 				}
 			} else if task.State != store.StateReported {
 				t.Fatalf("%s policy auto-torn down a reported Task: state=%s", policy, task.State)
@@ -79,5 +80,3 @@ func TestAckAutoTeardownsReportedTaskOnlyForFinishedPolicy(t *testing.T) {
 		})
 	}
 }
-
-func stringID(id int64) string { return strconv.FormatInt(id, 10) }

@@ -222,23 +222,6 @@ func (s *Service) collectDoctorChecks(ctx *axi.Context) (doctorResult, error) {
 		}
 	}
 	referencedKinds, kindConfigErr := configuredAgentKinds(home)
-	if claude, lookupErr := exec.LookPath("claude"); lookupErr == nil {
-		version, versionErr := commandOutputArgs(ctx.Context, "", claude, "--version")
-		if versionErr == nil {
-			version = strings.TrimSpace(version)
-			action := "Verify with `" + claudeLowkeyVerificationCommand + "`"
-			switch claudeLowkeyVersionStatus(version) {
-			case "ok":
-				addCheck("Claude Code lowkey", "ok", version+" function hooks verified", "")
-			case "info":
-				addCheck("Claude Code lowkey", "info", version+" not yet verified; the mod probes its hooks and falls back to stock rendering", action)
-			default:
-				addCheck("Claude Code lowkey", "warn", version+" function hooks unverified", action)
-			}
-		} else {
-			addCheck("Claude Code lowkey", "warn", versionErr.Error(), "Check the Claude Code installation")
-		}
-	}
 	checks = append(checks, preferenceSizeWarnings(home, registeredProjects)...)
 	checks = append(checks, knowledgeWarnings(home, registeredProjects)...)
 	// A removed config value is already reported by the config checks above.

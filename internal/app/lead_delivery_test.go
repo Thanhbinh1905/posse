@@ -1,7 +1,6 @@
 package app
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -20,232 +19,7 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
-type codexLeadFixture struct {
-	home    string
-	db      *store.DB
-	project store.Project
-	fake    *herdr.Fake
-	service *Service
-	log     string
-}
-
-// newCodexLeadFixture sets up a Project whose Lead pane runs codex with the
-// given Herdr state, one undelivered Notice, and a fake `codex` on PATH that
-// records its arguments and exits with exitCode.
-func newCodexLeadFixture(t *testing.T, lead herdr.Pane, focusedPaneID string, exitCode string) codexLeadFixture {
-	t.Helper()
-	root := t.TempDir()
-	home := filepath.Join(root, "posse")
-	if err := os.MkdirAll(home, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	bin := filepath.Join(root, "bin")
-	if err := os.MkdirAll(bin, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	log := filepath.Join(root, "codex.log")
-	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> " + log + "\nexit " + exitCode + "\n"
-	if err := os.WriteFile(filepath.Join(bin, "codex"), []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Close() })
-	ctx := context.Background()
-	project, err := db.CreateProject(ctx, "shop", root, "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.SetProjectLead(ctx, project.ID, "w1", lead.PaneID, "posse:shop:lead"); err != nil {
-		t.Fatal(err)
-	}
-	if project, err = db.ProjectByID(ctx, project.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.CreateNotice(ctx, store.Notice{ProjectID: project.ID, Kind: "task_done", Summary: "done"}); err != nil {
-		t.Fatal(err)
-	}
-	fake := herdr.NewFake()
-	fake.SnapshotValue = herdr.Snapshot{FocusedPaneID: focusedPaneID, Panes: []herdr.Pane{lead}}
-	return codexLeadFixture{home: home, db: db, project: project, fake: fake, service: testService(home, fake), log: log}
-}
-
-func (f codexLeadFixture) codexCalls(t *testing.T) string {
-	t.Helper()
-	contents, err := os.ReadFile(f.log)
-	if err != nil && !os.IsNotExist(err) {
-		t.Fatal(err)
-	}
-	return string(contents)
-}
-
-func (f codexLeadFixture) undelivered(t *testing.T) int {
-	t.Helper()
-	notices, err := f.db.UndeliveredNotices(context.Background(), f.project.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return len(notices)
-}
-
 var codexSession = json.RawMessage(`{"source":"herdr:codex","agent":"codex","kind":"id","value":"thread-1"}`)
-
-func TestCodexLeadReceivesNoticesThroughItsQueueWhileFocusedAndBusy(t *testing.T) {
-	lead := herdr.Pane{PaneID: "w1:p1", WorkspaceID: "w1", Label: "posse:shop:lead", Agent: "codex", AgentStatus: "working", Focused: true, AgentSession: codexSession}
-	fixture := newCodexLeadFixture(t, lead, "w1:p1", "0")
-	if err := fixture.service.deliverNotices(context.Background(), fixture.db, fixture.project); err != nil {
-		t.Fatal(err)
-	}
-	if got, want := fixture.codexCalls(t), "queue --thread thread-1 --message [posse | Posse -> Lead project | notice #1]\nbody: \"project done - done. Notice ids: 1. Lowkey mode off: report every Notice and ack it.\"\n"; got != want {
-		t.Fatalf("codex calls = %q, want %q", got, want)
-	}
-	if fixture.fake.CallCount("agent.prompt") != 0 {
-		t.Fatalf("focused codex Lead received typed input: %#v", fixture.fake.Calls)
-	}
-	if fixture.undelivered(t) != 0 {
-		t.Fatal("queued Notice stayed undelivered")
-	}
-}
-
-func TestLowkeyCodexQueueCarriesNoticeAndCurrentRule(t *testing.T) {
-	lead := herdr.Pane{PaneID: "w1:p1", WorkspaceID: "w1", Label: "posse:shop:lead", Agent: "codex", AgentStatus: "working", Focused: true, AgentSession: codexSession}
-	fixture := newCodexLeadFixture(t, lead, "w1:p1", "0")
-	if _, err := config.SetFile(config.ConfigPath(fixture.home, "shop"), "lowkey.lead", "true", true); err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.service.deliverNotices(context.Background(), fixture.db, fixture.project); err != nil {
-		t.Fatal(err)
-	}
-	queued := fixture.codexCalls(t)
-	for _, want := range []string{"[posse | Posse -> Lead project | notice #1]", "Lowkey mode on", "Notice ids: 1", "message the User only"} {
-		if !strings.Contains(queued, want) {
-			t.Fatalf("codex wake missing %q: %s", want, queued)
-		}
-	}
-}
-
-func TestFailedCodexQueueFallsBackToTypedPromptOnlyWhenUnfocused(t *testing.T) {
-	focused := herdr.Pane{PaneID: "w1:p1", WorkspaceID: "w1", Label: "posse:shop:lead", Agent: "codex", AgentStatus: "idle", Focused: true, AgentSession: codexSession}
-	fixture := newCodexLeadFixture(t, focused, "w1:p1", "1")
-	if err := fixture.service.deliverNotices(context.Background(), fixture.db, fixture.project); err != nil {
-		t.Fatal(err)
-	}
-	if fixture.fake.CallCount("agent.prompt") != 0 || fixture.undelivered(t) != 1 {
-		t.Fatalf("failed queue into a focused Lead: prompts=%d undelivered=%d", fixture.fake.CallCount("agent.prompt"), fixture.undelivered(t))
-	}
-
-	unfocused := focused
-	unfocused.Focused = false
-	fixture = newCodexLeadFixture(t, unfocused, "", "1")
-	if err := fixture.service.deliverNotices(context.Background(), fixture.db, fixture.project); err != nil {
-		t.Fatal(err)
-	}
-	if fixture.fake.CallCount("agent.prompt") != 1 || fixture.undelivered(t) != 0 {
-		t.Fatalf("failed queue into an unfocused Lead: prompts=%d undelivered=%d", fixture.fake.CallCount("agent.prompt"), fixture.undelivered(t))
-	}
-}
-
-func TestLowkeyTypedWakeCarriesNoticeText(t *testing.T) {
-	lead := herdr.Pane{PaneID: "w1:p1", WorkspaceID: "w1", Label: "posse:shop:lead", Agent: "codex", AgentStatus: "idle"}
-	fixture := newCodexLeadFixture(t, lead, "", "0")
-	if _, err := config.SetFile(config.ConfigPath(fixture.home, "shop"), "lowkey.lead", "true", true); err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.service.deliverNotices(context.Background(), fixture.db, fixture.project); err != nil {
-		t.Fatal(err)
-	}
-	found := false
-	for _, call := range fixture.fake.Calls {
-		if call.Method == "agent.prompt" {
-			text, _ := call.Params["text"].(string)
-			found = strings.Contains(text, "project done - done") && strings.Contains(text, "Lowkey mode on")
-		}
-	}
-	if !found {
-		t.Fatalf("typed wake missing lowkey Notice: %#v", fixture.fake.Calls)
-	}
-}
-
-func TestClaudeTypedNoticeHasMatchingDeliveryRecord(t *testing.T) {
-	lead := herdr.Pane{PaneID: "w1:p1", WorkspaceID: "w1", Label: "posse:shop:lead", Agent: "claude", AgentStatus: "idle"}
-	fixture := newCodexLeadFixture(t, lead, "", "0")
-	notices, err := fixture.db.UndeliveredNotices(context.Background(), fixture.project.ID)
-	if err != nil || len(notices) != 1 {
-		t.Fatalf("notice fixture: %v %#v", err, notices)
-	}
-	if err := fixture.service.deliverNotices(context.Background(), fixture.db, fixture.project); err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(claudeNoticeDirectory(fixture.home, "shop"), fmt.Sprint(notices[0].ID)+".txt")
-	recorded, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, call := range fixture.fake.Calls {
-		if call.Method == "agent.prompt" {
-			if text, _ := call.Params["text"].(string); string(recorded) == text && strings.HasPrefix(text, "[posse | Posse -> Lead") {
-				return
-			}
-		}
-	}
-	t.Fatalf("Claude Notice record does not match delivered prompt: %q", recorded)
-}
-
-func TestPiLowkeyRoutineDoesNotShowHerdrNotice(t *testing.T) {
-	lead := herdr.Pane{PaneID: "w1:p1", WorkspaceID: "w1", Label: "posse:shop:lead", Agent: "pi", AgentStatus: "idle"}
-	fixture := newCodexLeadFixture(t, lead, "", "0")
-	if _, err := config.SetFile(config.ConfigPath(fixture.home, "shop"), "lowkey.lead", "true", true); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fixture.db.AckNotices(context.Background(), fixture.project.ID, []string{"1"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fixture.db.CreateNotice(context.Background(), store.Notice{ProjectID: fixture.project.ID, Kind: "pr_opened", Summary: "routine"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.service.deliverNotices(context.Background(), fixture.db, fixture.project); err != nil {
-		t.Fatal(err)
-	}
-	if fixture.fake.CallCount("notification.show") != 0 || fixture.fake.CallCount("agent.prompt") != 0 || fixture.undelivered(t) != 1 {
-		t.Fatalf("quiet Pi Notice went through Herdr: calls=%#v undelivered=%d", fixture.fake.Calls, fixture.undelivered(t))
-	}
-}
-
-func TestPiExtensionOwnsDeliveryEvenWhenUnfocused(t *testing.T) {
-	lead := herdr.Pane{PaneID: "w1:p1", WorkspaceID: "w1", Label: "posse:shop:lead", Agent: "pi", AgentStatus: "idle"}
-	fixture := newCodexLeadFixture(t, lead, "", "0")
-	if err := fixture.service.deliverNotices(context.Background(), fixture.db, fixture.project); err != nil {
-		t.Fatal(err)
-	}
-	if fixture.fake.CallCount("agent.prompt") != 0 || fixture.undelivered(t) != 1 {
-		t.Fatalf("Pi extension's batch was stolen by typed fallback: calls=%#v undelivered=%d", fixture.fake.Calls, fixture.undelivered(t))
-	}
-}
-
-func TestOpenCodePluginOwnsNoticeDeliveryWithoutTyping(t *testing.T) {
-	lead := herdr.Pane{PaneID: "w1:p1", WorkspaceID: "w1", Label: "posse:shop:lead", Agent: "opencode", AgentStatus: "idle", Focused: true}
-	fixture := newCodexLeadFixture(t, lead, "w1:p1", "0")
-	if err := fixture.service.deliverNotices(context.Background(), fixture.db, fixture.project); err != nil {
-		t.Fatal(err)
-	}
-	if fixture.fake.CallCount("agent.prompt") != 0 || fixture.undelivered(t) != 1 {
-		t.Fatalf("OpenCode plugin batch was stolen: calls=%#v undelivered=%d", fixture.fake.Calls, fixture.undelivered(t))
-	}
-}
-
-func TestCodexLeadWithoutSessionUsesTypedPrompt(t *testing.T) {
-	lead := herdr.Pane{PaneID: "w1:p1", WorkspaceID: "w1", Label: "posse:shop:lead", Agent: "codex", AgentStatus: "idle"}
-	fixture := newCodexLeadFixture(t, lead, "", "0")
-	if err := fixture.service.deliverNotices(context.Background(), fixture.db, fixture.project); err != nil {
-		t.Fatal(err)
-	}
-	if fixture.codexCalls(t) != "" || fixture.fake.CallCount("agent.prompt") != 1 {
-		t.Fatalf("session-less codex Lead: codex=%q prompts=%d", fixture.codexCalls(t), fixture.fake.CallCount("agent.prompt"))
-	}
-}
 
 func TestAgentSessionIDReadsHerdrSessionValue(t *testing.T) {
 	for input, want := range map[string]string{
@@ -412,23 +186,15 @@ func TestLeadLaunchByKind(t *testing.T) {
 	}
 
 	claude := launch("claude")
-	plugin := filepath.Join(home, "projects", "shop", "lead-claude-lowkey")
-	if !equalStrings(claude.Args, []string{"--settings", claudeNoAttributionSettings, "--dangerously-skip-permissions", "--append-system-prompt-file", instructions, "--plugin-dir", plugin, "--plugin-dir", skillRoots[0], "--plugin-dir", filepath.Join(home, "projects", "shop", "claude-research")}) || claude.TypedPrompt != "" ||
-		claude.Env["CLAUDE_CODE_ENABLE_FUNCTION_HOOKS"] != "1" || claude.Env["POSSE_LOWKEY_CONFIG"] != config.ConfigPath(home, "shop") ||
-		claude.Env["POSSE_LOWKEY_GLOBAL_CONFIG"] != config.ConfigPath(home, "") || claude.Env["POSSE_LOWKEY_NOTICES_DIR"] != claudeNoticeDirectory(home, "shop") {
+	if !equalStrings(claude.Args, []string{"--settings", claudeNoAttributionSettings, "--dangerously-skip-permissions", "--append-system-prompt-file", instructions, "--plugin-dir", skillRoots[0], "--plugin-dir", filepath.Join(home, "projects", "shop", "claude-research")}) || claude.TypedPrompt != "" {
 		t.Fatalf("claude launch = %#v", claude)
-	}
-	for _, file := range []string{".claude-plugin/plugin.json", "hooks/hooks.json", "hooks/register.ts", "lib/presentation.ts"} {
-		if _, err := os.ReadFile(filepath.Join(plugin, file)); err != nil {
-			t.Fatalf("Claude Lead plugin %s: %v", file, err)
-		}
 	}
 
 	codex := launch("codex")
 	if len(codex.Args) != 6 || !equalStrings(codex.Args[:4], []string{"--dangerously-bypass-approvals-and-sandbox", "--sandbox", "danger-full-access", "-c"}) || !strings.HasPrefix(codex.Args[4], "developer_instructions=\"# Posse Lead instructions\\n\\nYou are the Lead for Project shop.") || !strings.Contains(codex.Args[4], filepath.Join(skillRoots[0], "skills", "{name}", "SKILL.md")) || strings.Contains(codex.Args[4], "\n") || codex.Args[5] != codexOpeningPrompt || codex.TypedPrompt != "" {
 		t.Fatalf("codex launch = %#v", codex)
 	}
-	for _, rule := range []string{"posse queues each batch of Notices", noPollRule, "End your turn and let that message wake you."} {
+	for _, rule := range []string{"Posse queues each batch of Notices", noPollRule, "End your turn and let that message wake you."} {
 		if !strings.Contains(codex.Args[4], rule) {
 			t.Fatalf("codex instructions omitted %q: %s", rule, codex.Args[4])
 		}
@@ -447,17 +213,9 @@ func TestLeadLaunchByKind(t *testing.T) {
 		t.Fatal(err)
 	}
 	quoted, _ := json.Marshal(executable)
-	if !strings.Contains(string(contents), "const posse = "+string(quoted)+";") || !strings.Contains(string(contents), `["watch", "--quiet-routine", "--handoff"`) || !strings.Contains(string(contents), "content: output") || strings.Contains(string(contents), "JSON.parse(output)") || strings.Contains(string(contents), "sessionHasReceipt") || !strings.Contains(string(contents), `customType: "posse-notices"`) || !strings.Contains(string(contents), `triggerTurn: true`) || !strings.Contains(string(contents), `pi.registerCommand("lowkey"`) || !strings.Contains(string(contents), `AssistantMessageComponent.prototype.updateContent`) || !strings.Contains(string(contents), `ui?.setHiddenThinkingLabel(active ? "" : undefined)`) {
-		t.Fatalf("pi extension does not run this posse binary's watch:\n%s", contents)
-	}
-	for _, frame := range []string{"░░▒▓", "░▒▓█", "▒▓█▓", "▓█▓▒", "█▓▒░", "▓▒░░"} {
-		if !strings.Contains(string(contents), frame) {
-			t.Errorf("generated pi extension is missing Slab frame %q", frame)
-		}
-	}
-	for _, part := range []string{`const slabIntervalMs = 225;`, `placement: "aboveEditor"`, `ui.setWorkingVisible(!showSlab)`, `pi.on("agent_start"`, `pi.on("agent_settled"`, `clearInterval(animation)`} {
+	for _, part := range []string{"const posse = " + string(quoted) + ";", `["inbox", "--wait"]`, "content: output", `customType: "posse-notices"`, `triggerTurn: true`} {
 		if !strings.Contains(string(contents), part) {
-			t.Errorf("generated pi extension is missing Slab lifecycle behavior %q", part)
+			t.Fatalf("pi extension does not run this posse binary's inbox wait: missing %q\n%s", part, contents)
 		}
 	}
 	if strings.Contains(string(contents), "tui.appendPrompt") {
@@ -532,71 +290,6 @@ func TestLeadLaunchDoesNotDuplicateProfileAutoApproveArgs(t *testing.T) {
 	}
 }
 
-func TestClaudeLowkeyVersionEvidence(t *testing.T) {
-	for version, verified := range map[string]bool{
-		"2.1.272 (Claude Code)": true, "2.1.280 (Claude Code)": true,
-		"2.1.282 (Claude Code)": true, "2.1.283 (Claude Code)": true,
-		"2.1.284 (Claude Code)": false, "garbage": false,
-	} {
-		if claudeLowkeyVerified(version) != verified {
-			t.Errorf("version %q verified = %v", version, !verified)
-		}
-	}
-}
-
-func TestDoctorClassifiesClaudeLowkeyVersions(t *testing.T) {
-	bin := t.TempDir()
-	claude := filepath.Join(bin, "claude")
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	for _, testCase := range []struct {
-		version string
-		status  string
-		detail  string
-	}{
-		{"2.1.283 (Claude Code)", "ok", "function hooks verified"},
-		{"2.1.284 (Claude Code)", "info", "not yet verified; the mod probes its hooks and falls back to stock rendering"},
-		{"2.1.281 (Claude Code)", "warn", "function hooks unverified"},
-	} {
-		t.Run(testCase.version, func(t *testing.T) {
-			if err := os.WriteFile(claude, []byte("#!/bin/sh\necho '"+testCase.version+"'\n"), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			service := testService(t.TempDir(), nil)
-			var output bytes.Buffer
-			cli := service.CLI()
-			cli.Out, cli.ErrOut = &output, &output
-			if code := cli.Run([]string{"doctor", "--json"}); code != 0 {
-				t.Fatalf("doctor: %d %s", code, output.String())
-			}
-			var result struct {
-				Checks []map[string]string `json:"checks"`
-				Help   []map[string]string `json:"help"`
-			}
-			if err := json.Unmarshal(output.Bytes(), &result); err != nil {
-				t.Fatal(err)
-			}
-			for _, check := range result.Checks {
-				if check["check"] != "Claude Code lowkey" {
-					continue
-				}
-				if check["status"] != testCase.status || !strings.Contains(check["detail"], testCase.detail) {
-					t.Fatalf("Claude lowkey doctor check = %#v, want %s containing %q", check, testCase.status, testCase.detail)
-				}
-				if testCase.status != "ok" {
-					for _, help := range result.Help {
-						if help["check"] == "Claude Code lowkey" && strings.Contains(help["action"], "POSSE_CLAUDE_LOWKEY_LIVE_E2E=1 scripts/claude-lowkey-live-e2e.sh") {
-							return
-						}
-					}
-					t.Fatalf("doctor help omitted live verification command: %s", output.String())
-				}
-				return
-			}
-			t.Fatalf("doctor omitted Claude lowkey check: %s", output.String())
-		})
-	}
-}
-
 func TestOpenCodeLeadLaunchAndPluginConfig(t *testing.T) {
 	t.Setenv("OPENCODE_CONFIG_CONTENT", "")
 	home := t.TempDir()
@@ -636,7 +329,7 @@ func TestOpenCodeLeadLaunchAndPluginConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	quoted, _ := json.Marshal(executable)
-	for _, part := range []string{"const posse = " + string(quoted), "experimental.chat.system.transform", "output.system.push(instructions)", `"watch", "--quiet-routine", "--handoff"`, "client.session.prompt(", "text: output", "event.type === \"session.idle\""} {
+	for _, part := range []string{"const posse = " + string(quoted), "experimental.chat.system.transform", "output.system.push(instructions)", `["inbox", "--wait"]`, "client.session.prompt(", "text: output", "event.type === \"session.idle\""} {
 		if !strings.Contains(string(contents), part) {
 			t.Fatalf("OpenCode plugin missing %q", part)
 		}
@@ -821,7 +514,7 @@ func TestIdentityTextLabelsSetFieldsOnly(t *testing.T) {
 
 func TestNoticeRulesForbidPollingForEveryDelivery(t *testing.T) {
 	for delivery, wake := range map[string]string{
-		config.NoticeDeliveryWatch:          "After starting the waiter, end your turn and let it wake you.",
+		config.NoticeDeliveryWatch:          "start the next `posse inbox --wait` in the background and end your turn.",
 		config.NoticeDeliveryCodexQueue:     "End your turn and let that message wake you.",
 		config.NoticeDeliveryPiExtension:    "End your turn and let that message wake you.",
 		config.NoticeDeliveryOpenCodePlugin: "End your turn and let that message wake you.",
@@ -830,16 +523,6 @@ func TestNoticeRulesForbidPollingForEveryDelivery(t *testing.T) {
 		rule := noticeRule(delivery, "claude")
 		if !strings.Contains(rule, noPollRule) || !strings.Contains(rule, wake) {
 			t.Errorf("%s Notice rule = %q", delivery, rule)
-		}
-		if delivery == config.NoticeDeliveryWatch {
-			for _, expected := range []string{"--handoff", "CLAUDE_CODE_SESSION_ID", "without model turns", "`Read` on the output file", "exact Notice IDs", "receipt is accepted", "posse watch --status --destination \"claude:$CLAUDE_CODE_SESSION_ID\"", "`inactive`", "already_active"} {
-				if !strings.Contains(rule, expected) {
-					t.Errorf("Claude Lead watch rule omitted %q: %q", expected, rule)
-				}
-			}
-			if strings.Contains(rule, "Stop hook") {
-				t.Errorf("Claude Lead watch rule still relies on a Stop hook: %q", rule)
-			}
 		}
 	}
 }

@@ -2977,18 +2977,6 @@ func (db *DB) Notices(ctx context.Context, projectID int64, openOnly bool) ([]No
 	return notices, nil
 }
 
-func (db *DB) UndeliveredNotices(ctx context.Context, projectID int64) ([]Notice, error) {
-	rows, err := db.queries.UndeliveredNotices(ctx, projectID)
-	if err != nil {
-		return nil, err
-	}
-	notices := make([]Notice, 0, len(rows))
-	for _, row := range rows {
-		notices = append(notices, noticeFromDB(row.ID, row.ProjectID, row.TaskID, row.Kind, row.Summary, row.DataJson, row.CreatedAt, row.DeliveredAt, row.AckedAt))
-	}
-	return notices, nil
-}
-
 // HasWorkerIdleNotice reports whether the idle episode that began at idleSince
 // in this launch already raised its worker_idle Notice.
 func (db *DB) HasWorkerIdleNotice(ctx context.Context, projectID, taskID int64, launch int, idleSince int64) (bool, error) {
@@ -3001,136 +2989,21 @@ func noticeFromDB(id, projectID, taskID int64, kind, summary, dataJSON string, c
 	return Notice{ID: id, ProjectID: projectID, TaskID: taskID, Kind: kind, Summary: summary, DataJSON: dataJSON, CreatedAt: createdAt, DeliveredAt: deliveredAt, AckedAt: ackedAt}
 }
 
-func (db *DB) MarkNoticesDelivered(ctx context.Context, projectID int64, ids []int64, at int64) error {
-	if len(ids) == 0 {
-		return nil
-	}
-	for _, id := range ids {
-		if err := db.queries.MarkNoticeDelivered(ctx, dbgen.MarkNoticeDeliveredParams{DeliveredAt: sql.NullInt64{Int64: at, Valid: true}, ID: id, ProjectID: projectID}); err != nil {
-			return err
-		}
-	}
-	return db.PersistProject(ctx, projectID)
-}
-
-func (db *DB) ClaimNoticeBatch(ctx context.Context, projectID int64, ids []int64, token string, at int64) (bool, error) {
-	if len(ids) == 0 {
-		return false, nil
-	}
-	tx, err := db.beginTxWithRetry(ctx)
-	if err != nil {
-		return false, err
-	}
-	defer tx.Rollback()
-	query := `UPDATE notices SET claim_token=?,claimed_at=? WHERE project_id=? AND delivered_at IS NULL AND acked_at IS NULL AND claim_token='' AND id IN (` + sqlPlaceholders(len(ids)) + `)`
-	args := []any{token, at, projectID}
-	for _, id := range ids {
-		args = append(args, id)
-	}
-	result, err := tx.ExecContext(ctx, query, args...)
-	if err != nil {
-		return false, err
-	}
-	count, err := result.RowsAffected()
-	if err != nil {
-		return false, err
-	}
-	if count != int64(len(ids)) {
-		return false, nil
-	}
-	if err := tx.Commit(); err != nil {
-		return false, err
-	}
-	endDeferrableWrites(ctx)
-	return true, nil
-}
-
-func (db *DB) RollbackNoticeClaim(ctx context.Context, projectID int64, ids []int64, token string) error {
-	if len(ids) == 0 {
-		return nil
-	}
-	query := `UPDATE notices SET claim_token='',claimed_at=0 WHERE project_id=? AND claim_token=? AND id IN (` + sqlPlaceholders(len(ids)) + `)`
-	args := []any{projectID, token}
-	for _, id := range ids {
-		args = append(args, id)
-	}
-	_, err := db.ExecContext(ctx, query, args...)
-	return err
-}
-
-func (db *DB) MarkClaimedNoticesDelivered(ctx context.Context, projectID int64, ids []int64, token string, at int64) error {
-	if len(ids) == 0 {
-		return nil
-	}
-	tx, err := db.beginTxWithRetry(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	query := `UPDATE notices SET delivered_at=?,claim_token='',claimed_at=0 WHERE project_id=? AND claim_token=? AND delivered_at IS NULL AND acked_at IS NULL AND id IN (` + sqlPlaceholders(len(ids)) + `)`
-	args := []any{at, projectID, token}
-	for _, id := range ids {
-		args = append(args, id)
-	}
-	result, err := tx.ExecContext(ctx, query, args...)
-	if err != nil {
-		return err
-	}
-	count, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if count != int64(len(ids)) {
-		return ErrStateRace
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	return db.PersistProject(ctx, projectID)
-}
-
 func (db *DB) ReleaseExpiredDeliveryClaims(ctx context.Context, before int64) error {
 	// Pre-submission delivery claims are safe to retry. An interrupted redirect
 	// that never reached submission expires as withdrawn, not as a normal queue item.
 	if _, err := db.ExecContext(ctx, `UPDATE messages SET status='queued',claim_token='',claimed_at=0 WHERE status='claimed' AND claimed_at>0 AND claimed_at<=?`, before); err != nil {
 		return err
 	}
-	if _, err := db.ExecContext(ctx, `UPDATE messages SET status='withdrawn',claim_token='',claimed_at=0 WHERE status='interrupting' AND claimed_at>0 AND claimed_at<=?`, before); err != nil {
-		return err
-	}
-	_, err := db.ExecContext(ctx, `UPDATE notices SET claim_token='',claimed_at=0 WHERE claim_token<>'' AND claim_token NOT LIKE 'uncertain:%' AND delivered_at IS NULL AND acked_at IS NULL AND claimed_at>0 AND claimed_at<=?
-		AND NOT EXISTS (SELECT 1 FROM notice_delivery_receipts r WHERE r.project_id=notices.project_id AND r.owner_token=notices.claim_token AND r.state IN ('printed','uncertain'))`, before)
+	_, err := db.ExecContext(ctx, `UPDATE messages SET status='withdrawn',claim_token='',claimed_at=0 WHERE status='interrupting' AND claimed_at>0 AND claimed_at<=?`, before)
 	return err
-}
-
-func sqlPlaceholders(count int) string {
-	return strings.TrimSuffix(strings.Repeat("?,", count), ",")
-}
-
-func (db *DB) LastNoticeDelivery(ctx context.Context, projectID int64) (int64, error) {
-	return db.queries.LastNoticeDelivery(ctx, projectID)
-}
-
-func (db *DB) LastNoticeNotification(ctx context.Context, projectID int64) (int64, error) {
-	return db.queries.LastNoticeNotification(ctx, projectID)
-}
-
-func (db *DB) RecordNoticeNotification(ctx context.Context, projectID, at int64) error {
-	return db.queries.RecordNoticeNotification(ctx, dbgen.RecordNoticeNotificationParams{ProjectID: projectID, NotifiedAt: at})
-}
-
-// AckUndeliveredPROpened quietly handles only PR-opened Notices which need
-// no Lead decision or follow-up. A claimed/delivered Notice belongs to its
-// existing delivery path and must not be silently acknowledged here.
-func (db *DB) AckUndeliveredPROpened(ctx context.Context, projectID, at int64) (int64, error) {
-	return db.AckUndeliveredNotices(ctx, projectID, "pr_opened", at)
 }
 
 // AckUndeliveredNotices quietly handles undelivered Notices of one kind that
 // no longer need the Lead, such as restore_needed after a restore.
 func (db *DB) AckUndeliveredNotices(ctx context.Context, projectID int64, kind string, at int64) (int64, error) {
-	result, err := db.ExecContext(ctx, `UPDATE notices SET delivered_at=?, acked_at=?
-		WHERE project_id=? AND kind=? AND delivered_at IS NULL AND acked_at IS NULL AND claim_token=''`, at, at, projectID, kind)
+	result, err := db.ExecContext(ctx, `UPDATE notices SET acked_at=?
+		WHERE project_id=? AND kind=? AND acked_at IS NULL AND claimed_at=0`, at, projectID, kind)
 	if err != nil {
 		return 0, err
 	}
@@ -3139,63 +3012,6 @@ func (db *DB) AckUndeliveredNotices(ctx context.Context, projectID int64, kind s
 		return count, err
 	}
 	return count, db.PersistProject(ctx, projectID)
-}
-
-// RequeueNotices retries a Pi message that was rejected before it entered the
-// conversation. Already acknowledged Notices and live claims are never reset.
-func (db *DB) RequeueNotices(ctx context.Context, projectID int64, ids []int64) error {
-	for _, id := range ids {
-		if _, err := db.ExecContext(ctx, `UPDATE notices SET delivered_at=NULL
-			WHERE id=? AND project_id=? AND delivered_at IS NOT NULL AND acked_at IS NULL AND claim_token=''`, id, projectID); err != nil {
-			return err
-		}
-	}
-	return db.PersistProject(ctx, projectID)
-}
-
-func (db *DB) AckNotices(ctx context.Context, projectID int64, identifiers []string) (int, error) {
-	at := time.Now().UnixMilli()
-	tx, err := db.beginTxWithRetry(ctx)
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback()
-	queries := db.queries.WithTx(tx.Tx)
-	count := 0
-	if len(identifiers) == 1 && identifiers[0] == "all" {
-		result, err := queries.AckAllNotices(ctx, dbgen.AckAllNoticesParams{AckedAt: sql.NullInt64{Int64: at, Valid: true}, ProjectID: projectID})
-		if err != nil {
-			return 0, err
-		}
-		changed, _ := result.RowsAffected()
-		count = int(changed)
-	} else {
-		for _, value := range identifiers {
-			id, err := strconv.ParseInt(value, 10, 64)
-			if err != nil || id < 1 {
-				return count, fmt.Errorf("invalid Notice id %q", value)
-			}
-			result, err := queries.AckNotice(ctx, dbgen.AckNoticeParams{AckedAt: sql.NullInt64{Int64: at, Valid: true}, ID: id, ProjectID: projectID})
-			if err != nil {
-				return count, err
-			}
-			changed, _ := result.RowsAffected()
-			count += int(changed)
-		}
-	}
-	if err := acceptAcknowledgedNoticeDeliveriesTx(ctx, tx, projectID, at); err != nil {
-		return count, err
-	}
-	if err := tx.Commit(); err != nil {
-		return count, err
-	}
-	if err := db.PersistNoticeDeliverySnapshotIfPresent(ctx, projectID); err != nil {
-		return count, err
-	}
-	if err := db.PersistProject(ctx, projectID); err != nil {
-		return count, err
-	}
-	return count, nil
 }
 
 func (db *DB) ProjectByRoot(ctx context.Context, root string) (Project, error) {

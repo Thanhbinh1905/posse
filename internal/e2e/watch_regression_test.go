@@ -34,8 +34,7 @@ func watchPanes(t *testing.T, client *herdr.Client) []herdr.Pane {
 	return panes
 }
 
-// watchPIDs lists the Posse daemon and foreground poll-only Watch processes
-// that belong to this fixture.
+// watchPIDs lists the Posse daemon processes that belong to this fixture.
 func watchPIDs(root string) []int {
 	entries, _ := os.ReadDir("/proc")
 	var pids []int
@@ -57,7 +56,7 @@ func watchPIDs(root string) []int {
 		}
 		cmdline, _ := os.ReadFile(filepath.Join(processRoot, "cmdline"))
 		args := strings.Split(strings.TrimRight(string(cmdline), "\x00"), "\x00")
-		if len(args) < 2 || args[1] != "_daemon" && (args[1] != "watch" || !strings.Contains(string(cmdline), "--poll-only")) {
+		if len(args) < 2 || args[1] != "_daemon" {
 			continue
 		}
 		environ, _ := os.ReadFile(filepath.Join(processRoot, "environ"))
@@ -92,43 +91,6 @@ func stopFixtureWatchRuntimes(root string) error {
 	return nil
 }
 
-func TestFixtureCleanupStopsDirectPollOnlyWatch(t *testing.T) {
-	t.Parallel()
-	f := newPRLifecycleFixture(t)
-	defer f.db.Close()
-	if err := stopFixtureWatchRuntimes(f.root); err != nil {
-		t.Fatal(err)
-	}
-
-	command := exec.Command(f.binary, "watch", "--poll-only")
-	command.Dir, command.Env = f.repo, f.env
-	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if err := command.Start(); err != nil {
-		t.Fatalf("start direct fixture Watch: %v", err)
-	}
-	waited := false
-	defer func() {
-		if !waited {
-			_ = syscall.Kill(-command.Process.Pid, syscall.SIGKILL)
-			_ = command.Wait()
-		}
-	}()
-	if !waitForCondition(10*time.Second, func() bool { return len(watchPIDs(f.root)) == 1 }) {
-		t.Fatalf("direct poll-only Watch did not start: %v", watchPIDs(f.root))
-	}
-	if err := stopFixtureWatchRuntimes(f.root); err != nil {
-		t.Fatal(err)
-	}
-	_ = command.Wait() // SIGTERM is an expected exit after fixture cleanup.
-	waited = true
-	if got := watchPIDs(f.root); len(got) != 0 {
-		t.Fatalf("fixture poll-only Watches survived cleanup: %v", got)
-	}
-	if err := stopFixtureWatchRuntimes(f.root); err != nil {
-		t.Fatalf("repeated fixture Watch cleanup was not idempotent: %v", err)
-	}
-}
-
 func TestWatchDoesNotOpenLoginShellOrVisiblePane(t *testing.T) {
 	t.Parallel()
 	f := newPRLifecycleFixtureWithSlowLoginShell(t)
@@ -153,7 +115,7 @@ func lineCount(path string) int {
 	return strings.Count(string(contents), "started\n")
 }
 
-func TestHiddenWatchRuntimeDeliversNoticesWhenLeadHasNoWait(t *testing.T) {
+func TestDaemonPromptsIdleLeadOnceForUnclaimedNotices(t *testing.T) {
 	t.Parallel()
 	f := newPRLifecycleFixtureWithLead(t, true)
 	defer f.db.Close()
@@ -171,34 +133,20 @@ func TestHiddenWatchRuntimeDeliversNoticesWhenLeadHasNoWait(t *testing.T) {
 	if _, err := client.Call(context.Background(), "pane.focus", map[string]any{"pane_id": other.RootPane.PaneID}); err != nil {
 		t.Fatalf("unfocus Lead: %v", err)
 	}
-	noticeID, err := f.db.CreateNotice(context.Background(), store.Notice{ProjectID: f.project.ID, Kind: "task_done", Summary: "Worker finished"})
-	if err != nil {
+	if _, err := f.db.CreateNotice(context.Background(), store.Notice{ProjectID: f.project.ID, Kind: "task_done", Summary: "Worker finished"}); err != nil {
 		t.Fatal(err)
 	}
-	if !waitForCondition(10*time.Second, func() bool {
-		return noticeDeliveredAt(t, f.db, f.project.ID, noticeID) != 0
-	}) {
-		notices, _ := f.db.Notices(context.Background(), f.project.ID, false)
-		t.Fatalf("hidden watch did not deliver a Notice without a Lead-side wait: %#v", notices)
+	prompted := func() string {
+		contents, _ := os.ReadFile(filepath.Join(f.root, "lead-prompts.log"))
+		return string(contents)
 	}
-	contents, err := os.ReadFile(filepath.Join(f.root, "lead-prompts.log"))
-	if err != nil || !strings.Contains(string(contents), "Worker finished") {
-		t.Fatalf("hidden watch did not wake the idle Lead: %s (%v)", contents, err)
+	if !waitForCondition(45*time.Second, func() bool { return strings.Contains(prompted(), "[posse] 1 items: run posse inbox") }) {
+		t.Fatalf("the daemon did not prompt the idle Lead: %q", prompted())
 	}
-}
-
-func noticeDeliveredAt(t *testing.T, db *store.DB, projectID, noticeID int64) int64 {
-	t.Helper()
-	notices, err := db.Notices(context.Background(), projectID, false)
-	if err != nil {
-		t.Fatal(err)
+	time.Sleep(5 * time.Second)
+	if count := strings.Count(prompted(), "run posse inbox"); count != 1 {
+		t.Fatalf("the daemon prompted %d times for one batch: %q", count, prompted())
 	}
-	for _, notice := range notices {
-		if notice.ID == noticeID {
-			return notice.DeliveredAt
-		}
-	}
-	return 0
 }
 
 func TestWatchRestartsAfterHerdrRestart(t *testing.T) {
@@ -326,5 +274,25 @@ func startFixtureDaemon(t *testing.T, binary, dir string, env []string) {
 	home := envValue(env, "POSSE_HOME")
 	if !waitForCondition(10*time.Second, func() bool { return daemon.Running(home) == command.Process.Pid }) {
 		t.Fatalf("fixture daemon did not take its lock in %s", home)
+	}
+}
+
+func stopLiveWatchRuntime(t *testing.T, root string) {
+	t.Helper()
+	for _, pid := range watchPIDs(root) {
+		if err := syscall.Kill(pid, syscall.SIGTERM); err != nil && err != syscall.ESRCH {
+			t.Fatalf("stop live hidden Watch %d: %v", pid, err)
+		}
+	}
+	if !waitForCondition(10*time.Second, func() bool { return len(watchPIDs(root)) == 0 }) {
+		t.Fatalf("hidden Watch runtime did not stop: %v", watchPIDs(root))
+	}
+}
+
+func ensureFixtureDaemon(t *testing.T, binary, dir string, env []string) {
+	t.Helper()
+	home, _, _ := strings.Cut(runPosse(t, binary, dir, env, "_home"), "\n")
+	if daemon.Running(home) == 0 {
+		startFixtureDaemon(t, binary, dir, setEnv(env, "POSSE_HOME", home))
 	}
 }

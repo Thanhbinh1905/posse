@@ -1222,9 +1222,6 @@ func (s *Service) failSpawn(ctx context.Context, db *store.DB, project store.Pro
 	if _, err := db.CreateNotice(ctx, store.Notice{ProjectID: project.ID, TaskID: id, Kind: "task_failed", Summary: title + " failed to start", DataJSON: `{}`}); err != nil {
 		return err
 	}
-	if err := s.deliverNotices(ctx, db, project); err != nil {
-		return err
-	}
 	if err := s.regenerateProjects(ctx, db); err != nil {
 		return err
 	}
@@ -1831,17 +1828,6 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 			return ctx.Print(signalResult)
 		}
 		fmt.Fprintf(ctx.ErrOut, "Signal recorded; Project maintenance deferred: %v. Do not resend the Signal; Watch and the next posse command retry the maintenance, so act on this error only if it repeats.\n", normalizeCommandError(store.WithoutBusy(err)))
-	}
-	if noticeKind != "" {
-		if err := s.deliverNotices(maintenanceCtx, db, project); err != nil && !isHerdrUnavailable(err) {
-			if store.IsOnlyBusy(err) {
-				return ctx.Print(signalResult)
-			}
-			fmt.Fprintf(ctx.ErrOut, "Signal recorded; Notice delivery deferred: %v\n", normalizeCommandError(store.WithoutBusy(err)))
-			if maintenanceCtx.Err() != nil {
-				return ctx.Print(signalResult)
-			}
-		}
 	}
 	if err := s.regenerateProjects(maintenanceCtx, db); err != nil && !store.IsOnlyBusy(err) {
 		fmt.Fprintf(ctx.ErrOut, "Signal recorded; Project snapshot deferred: %v\n", normalizeCommandError(store.WithoutBusy(err)))

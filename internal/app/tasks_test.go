@@ -2338,7 +2338,7 @@ func TestTaskBranchAvailabilityChecksLocalAndOrigin(t *testing.T) {
 	}
 }
 
-func TestFailSpawnDeliversTaskFailedNoticeToIdleLead(t *testing.T) {
+func TestFailSpawnRaisesTaskFailedNoticeForLead(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
 	repo := filepath.Join(root, "repo")
@@ -2370,16 +2370,12 @@ func TestFailSpawnDeliversTaskFailedNoticeToIdleLead(t *testing.T) {
 	if err := service.failSpawn(ctx, db, project, taskID, "Broken spawn", "Sandbox setup failed"); err != nil {
 		t.Fatal(err)
 	}
-	if fake.CallCount("agent.prompt") != 1 {
-		t.Fatalf("task_failed Notice was not delivered after spawn failure: %#v", fake.Calls)
+	if open, err := db.Notices(ctx, project.ID, true); err != nil || countNoticeKind(open, "task_failed") != 1 {
+		t.Fatalf("spawn failure did not raise one task_failed Notice for the Lead inbox: %#v, %v", open, err)
 	}
 	task, err := db.Task(ctx, project.ID, "t1")
 	if err != nil || task.State != store.StateFailed {
 		t.Fatalf("spawn Task state = %#v, %v", task, err)
-	}
-	notices, err := db.Notices(ctx, project.ID, false)
-	if err != nil || len(notices) != 1 || notices[0].Kind != "task_failed" || notices[0].DeliveredAt == 0 {
-		t.Fatalf("spawn failure Notice = %#v, %v", notices, err)
 	}
 }
 

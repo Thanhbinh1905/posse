@@ -403,7 +403,7 @@ func TestNoticeSourcesRaiseDecisionsOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.AckNotices(ctx, project.ID, []string{fmt.Sprint(ignoredID)}); err != nil {
+	if _, err := db.ExecContext(ctx, `UPDATE notices SET acked_at=1 WHERE id=?`, ignoredID); err != nil {
 		t.Fatal(err)
 	}
 	service := testService(home, herdr.NewFake())

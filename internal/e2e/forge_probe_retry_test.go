@@ -6,9 +6,7 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -21,7 +19,7 @@ import (
 
 func TestWatchKeepsWatchingAfterRetryableForgeProbeTimeout(t *testing.T) {
 	t.Parallel()
-	f, _, probeLog := newRetryableForgeWatchFixture(t)
+	f, probeLog := newRetryableForgeWatchFixture(t)
 	defer f.db.Close()
 	ctx := context.Background()
 	glab := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"" + probeLog + "\"\ncase \"$1 $2\" in\n  'auth status')\n    count=$(grep -c '^auth status' \"" + probeLog + "\")\n    if [ \"$count\" -eq 1 ]; then exec sleep 3; fi\n    sleep 0.7\n    exit 0 ;;\n  'api --hostname')\n    case \"$*\" in\n      *approvals*) printf '%s\\n' '{\"approved\":false,\"approvals_left\":1}' ;;\n      *) printf '%s\\n' '{\"web_url\":\"https://git.paas.vn/acme/shop/-/merge_requests/17\",\"title\":\"Retry forge probe\",\"state\":\"opened\",\"sha\":\"1111111111111111111111111111111111111111\",\"source_branch\":\"posse/t1\",\"target_branch\":\"main\",\"detailed_merge_status\":\"not_approved\",\"has_conflicts\":false,\"head_pipeline\":{\"status\":\"running\"}}' ;;\n    esac ;;\n  *) exit 1 ;;\nesac\n"
@@ -67,7 +65,7 @@ func TestWatchKeepsWatchingAfterRetryableForgeProbeTimeout(t *testing.T) {
 
 func TestWatchReportsPersistentForgeProbeFailureAfterThreePolls(t *testing.T) {
 	t.Parallel()
-	f, _, probeLog := newRetryableForgeWatchFixture(t)
+	f, probeLog := newRetryableForgeWatchFixture(t)
 	defer f.db.Close()
 	glab := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"" + probeLog + "\"\ncase \"$1 $2\" in\n  'auth status') exec sleep 3 ;;\n  *) exit 1 ;;\nesac\n"
 	if err := os.WriteFile(filepath.Join(f.root, "bin", "glab"), []byte(glab), 0o700); err != nil {
@@ -139,14 +137,14 @@ func prTaskWatchFailureCount(t *testing.T, db *store.DB, taskID int64) int {
 	return failures
 }
 
-func newRetryableForgeWatchFixture(t *testing.T) (*prLifecycleFixture, int64, string) {
+func newRetryableForgeWatchFixture(t *testing.T) (*prLifecycleFixture, string) {
 	t.Helper()
 	f := newPRLifecycleFixture(t)
 	stopBackgroundWatch(t, f)
 	return seedRetryableForgeWatchFixture(t, f)
 }
 
-func seedRetryableForgeWatchFixture(t *testing.T, f *prLifecycleFixture) (*prLifecycleFixture, int64, string) {
+func seedRetryableForgeWatchFixture(t *testing.T, f *prLifecycleFixture) (*prLifecycleFixture, string) {
 	t.Helper()
 	ctx := context.Background()
 	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte("[defaults]\ndelivery = \"pr\"\nforge = \"auto\"\npr_poll = \"1ms\"\nauto_teardown = \"never\"\n"), 0o600); err != nil {
@@ -182,156 +180,7 @@ func seedRetryableForgeWatchFixture(t *testing.T, f *prLifecycleFixture) (*prLif
 	}, store.PRObservationEffect{}, task); err != nil {
 		t.Fatal(err)
 	}
-	noticeID, err := f.db.CreateNotice(ctx, store.Notice{
-		ProjectID: f.project.ID, Kind: "worker_blocked", Summary: "ack before forge probing", DataJSON: `{}`,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := f.db.MarkNoticesDelivered(ctx, f.project.ID, []int64{noticeID}, time.Now().UnixMilli()); err != nil {
-		t.Fatal(err)
-	}
-	return f, noticeID, filepath.Join(f.root, "glab-probes.log")
-}
-
-func TestWatchAckCommitsBeforeUnrelatedTeardown(t *testing.T) {
-	t.Parallel()
-	f := newPRLifecycleFixture(t)
-	defer f.db.Close()
-
-	ctx := context.Background()
-	stopBackgroundWatch(t, f)
-
-	maintenanceTaskID, err := f.db.CreateTask(ctx, f.project.ID, store.Task{
-		Seq: 90, Type: "change", Title: "Unrelated merged Task", MergeMode: "local",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, transition := range []struct {
-		from, to store.State
-		source   string
-		note     string
-	}{
-		{store.StateSpawning, store.StateWorking, "cli", "started"},
-		{store.StateWorking, store.StateDone, "worker", "finished"},
-		{store.StateDone, store.StateMerging, "cli", "ready to merge"},
-		{store.StateMerging, store.StateMerged, "cli", "merged"},
-	} {
-		if err := f.db.Transition(ctx, maintenanceTaskID, transition.from, transition.to, transition.source, transition.note); err != nil {
-			t.Fatal(err)
-		}
-	}
-	// Keep the unrelated automatic Teardown active so shared Project preparation
-	// meets a teardown_in_progress outcome before acknowledging.
-	if err := f.db.StartIntent(ctx, f.project.ID, maintenanceTaskID, "teardown", "in_progress:panes.close", `{"discard":false}`, os.Getpid()); err != nil {
-		t.Fatalf("start unrelated automatic Teardown: %v", err)
-	}
-	intent, err := f.db.IntentByTask(ctx, maintenanceTaskID)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	requestedID, err := f.db.CreateNotice(ctx, store.Notice{
-		ProjectID: f.project.ID, Kind: "worker_blocked", Summary: "requested acknowledgement", DataJSON: `{}`,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	unrelatedID, err := f.db.CreateNotice(ctx, store.Notice{
-		ProjectID: f.project.ID, Kind: "needs_decision", Summary: "leave this Notice open", DataJSON: `{}`,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := f.db.MarkNoticesDelivered(ctx, f.project.ID, []int64{requestedID, unrelatedID}, time.Now().UnixMilli()); err != nil {
-		t.Fatal(err)
-	}
-
-	command := exec.Command(f.binary, "watch", "--ack", strconv.FormatInt(requestedID, 10), "--timeout", "30000")
-	command.Dir, command.Env = f.repo, f.leadEnv
-	if err := command.Start(); err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan error, 1)
-	go func() { done <- command.Wait() }()
-	commandRunning := true
-	defer func() {
-		if commandRunning {
-			_ = command.Process.Kill()
-			<-done
-		}
-	}()
-
-	if !waitForCondition(2*time.Second, func() bool {
-		return noticeAckedAt(t, f.db, f.project.ID, requestedID) != 0
-	}) {
-		select {
-		case err := <-done:
-			commandRunning = false
-			t.Fatalf("Watch exited before committing the requested acknowledgement: %v", err)
-		default:
-			t.Fatal("Watch did not commit the requested acknowledgement before unrelated Teardown maintenance")
-		}
-	}
-	if noticeAckedAt(t, f.db, f.project.ID, unrelatedID) != 0 {
-		t.Fatal("Watch acknowledged a Notice that was not requested")
-	}
-	select {
-	case err := <-done:
-		commandRunning = false
-		t.Fatalf("Watch exited instead of remaining armed after its acknowledgement: %v", err)
-	default:
-	}
-
-	ackedAt := noticeAckedAt(t, f.db, f.project.ID, requestedID)
-	if err := command.Process.Kill(); err != nil {
-		t.Fatal(err)
-	}
-	<-done
-	commandRunning = false
-	if got := noticeAckedAt(t, f.db, f.project.ID, requestedID); got != ackedAt {
-		t.Fatalf("acknowledgement changed after interrupt: before=%d after=%d", ackedAt, got)
-	}
-
-	retry := exec.Command(f.binary, "watch", "--ack", strconv.FormatInt(requestedID, 10), "--timeout", "15000")
-	retry.Dir, retry.Env = f.repo, f.leadEnv
-	output, err := retry.CombinedOutput()
-	if err != nil {
-		t.Fatalf("retry acknowledged Notice and report unrelated maintenance failure: %v\n%s", err, output)
-	}
-	// A Teardown still in progress is routine and must not raise a Notice.
-	notices, err := f.db.Notices(ctx, f.project.ID, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, notice := range notices {
-		if notice.Kind == "pr_watch_failing" {
-			t.Fatalf("unrelated Teardown in progress raised %#v\n%s", notice, output)
-		}
-	}
-	if err := f.db.FinishIntent(ctx, intent.ID, os.Getpid()); err != nil {
-		t.Fatal(err)
-	}
-	finalRetry := exec.Command(f.binary, "watch", "--ack", strconv.FormatInt(requestedID, 10), "--timeout", "100")
-	finalRetry.Dir, finalRetry.Env = f.repo, f.leadEnv
-	output, err = finalRetry.CombinedOutput()
-	if err != nil {
-		t.Fatalf("re-arm Watch after repairing unrelated Teardown: %v\n%s", err, output)
-	}
-	if !strings.Contains(string(output), "state: timeout") {
-		t.Fatalf("re-armed Watch did not enter its wait loop: %s", output)
-	}
-	if got := noticeAckedAt(t, f.db, f.project.ID, requestedID); got != ackedAt {
-		t.Fatalf("retry changed the successful acknowledgement: before=%d after=%d", ackedAt, got)
-	}
-	if noticeAckedAt(t, f.db, f.project.ID, unrelatedID) != 0 {
-		t.Fatal("retry acknowledged a Notice that was not requested")
-	}
-	maintenanceTask, err := f.db.TaskByID(ctx, f.project.ID, maintenanceTaskID)
-	if err != nil || maintenanceTask.State != store.StateTornDown {
-		t.Fatalf("unrelated automatic Teardown was not retried after its owner finished: task=%#v err=%v", maintenanceTask, err)
-	}
+	return f, filepath.Join(f.root, "glab-probes.log")
 }
 
 // Stop the fixture's independent poll-only Watch when a test needs to isolate
@@ -345,23 +194,6 @@ func stopBackgroundWatch(t *testing.T, f *prLifecycleFixture) {
 	stopFixtureBackgroundWatch(t, f.root, f.env, f.db, f.project.ID)
 }
 
-func stopFixtureWatchPID(pid int, signal syscall.Signal, kill func(int, syscall.Signal) error) error {
-	err := kill(pid, signal)
-	if errors.Is(err, syscall.ESRCH) {
-		return nil
-	}
-	return err
-}
-
-func TestStopFixtureWatchPIDAlreadyExited(t *testing.T) {
-	err := stopFixtureWatchPID(123, syscall.SIGTERM, func(int, syscall.Signal) error {
-		return syscall.ESRCH
-	})
-	if err != nil {
-		t.Fatalf("already-exited Watch should be treated as stopped: %v", err)
-	}
-}
-
 func stopFixtureBackgroundWatch(t *testing.T, root string, env []string, db *store.DB, projectID int64) {
 	t.Helper()
 	_ = herdr.NewWithEnv("herdr", env) // Keep the fixture's Herdr environment isolated.
@@ -370,20 +202,11 @@ func stopFixtureBackgroundWatch(t *testing.T, root string, env []string, db *sto
 	}
 	for _, pid := range watchPIDs(root) {
 		// SIGTERM lets active maintenance release its leases and SQLite writes.
-		if err := stopFixtureWatchPID(pid, syscall.SIGTERM, syscall.Kill); err != nil {
+		if err := syscall.Kill(pid, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
 			t.Fatalf("stop background Watch: %v", err)
 		}
 	}
 	if !waitForCondition(5*time.Second, func() bool { return len(watchPIDs(root)) == 0 }) {
 		t.Fatalf("background Watch did not stop: %v", watchPIDs(root))
 	}
-}
-
-func noticeAckedAt(t *testing.T, db *store.DB, projectID, noticeID int64) int64 {
-	t.Helper()
-	var ackedAt int64
-	if err := db.QueryRowContext(context.Background(), `SELECT COALESCE(acked_at, 0) FROM notices WHERE project_id=? AND id=?`, projectID, noticeID).Scan(&ackedAt); err != nil {
-		t.Fatal(err)
-	}
-	return ackedAt
 }

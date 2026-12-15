@@ -141,7 +141,7 @@ func TestRecoverRebuildWithHeldSandboxAndAcknowledgedDecisionNotices(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.AckNotices(ctx, project.ID, []string{"all"}); err != nil {
+	if _, err := db.ClaimInbox(ctx, project.ID, "lead", true); err != nil {
 		t.Fatal(err)
 	}
 	notices, err := db.Notices(ctx, project.ID, false)

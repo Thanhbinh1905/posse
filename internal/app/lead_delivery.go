@@ -2,7 +2,7 @@ package app
 
 import (
 	"context"
-	"embed"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -22,9 +22,6 @@ var leadPiExtension string
 //go:embed lead_opencode_plugin.js
 var leadOpenCodePlugin string
 
-//go:embed claude_lowkey/.claude-plugin/plugin.json claude_lowkey/FIRSTMATE-LICENSE claude_lowkey/hooks claude_lowkey/lib
-var leadClaudeLowkey embed.FS
-
 // The prompt limit is a byte-based approximation, not a model tokenizer.
 const (
 	leadInstructionTokenBudget   = 7500
@@ -42,9 +39,9 @@ const codexOpeningPrompt = "Run `posse` and give the User a short status of the 
 // Lead's whole context.
 const noPollRule = "Never poll with sleep, `posse peek`, `posse list` or repeated `posse` calls to wait for Workers, CI or PRs; use `posse peek` only to inspect a specific concern."
 
-const lowkeyReportingRule = "Lowkey mode on: message the User only about needs-decision, message/notice_delivery_uncertain, lead_receiver_missing, maintenance_failing, merge_ready when autonomy.merge=ask, merge_readiness_withdrawn, failed/lost, quota_exhausted, budget_exceeded, pr_closed, pr_merged_ungated, review_policy_violation, head_discontinuity, persistent pr_watch_failing/root_fetch_failing, and completed outcomes (done after review, pr_merged). Acknowledge routine Notices (pr_opened, quota_fallback, working notes, pr_watch_recovered, root_fetch_recovered, first pr_watch_failing, restarts) silently. Never answer a needs-decision Notice for the User. Use `posse show <task>` if the Notice lacks detail."
+const lowkeyReportingRule = "Lowkey mode on: message the User only about needs-decision, message_delivery_uncertain, maintenance_failing, merge_ready when autonomy.merge=ask, merge_readiness_withdrawn, failed/lost, quota_exhausted, budget_exceeded, pr_closed, pr_merged_ungated, review_policy_violation, head_discontinuity, persistent pr_watch_failing/root_fetch_failing, and completed outcomes (done after review, pr_merged). Handle routine Notices (pr_opened, quota_fallback, working notes, pr_watch_recovered, root_fetch_recovered, first pr_watch_failing, restarts) silently. Never answer a needs-decision Notice for the User. Use `posse show <task>` if the Notice lacks detail."
 
-const normalReportingRule = "Lowkey mode off: handle every Notice, tell the User the outcome in your own words without waiting to be asked, then run `posse ack <id|all>`. Posse runs configured `notify.command` with JSON User-actionable Notices on stdin."
+const normalReportingRule = "Lowkey mode off: handle every Notice and tell the User the outcome in your own words without waiting to be asked. Posse runs configured `notify.command` with JSON User-actionable Notices on stdin."
 
 func reportingRule(lowkey bool) string {
 	if lowkey {
@@ -53,23 +50,19 @@ func reportingRule(lowkey bool) string {
 	return normalReportingRule
 }
 
-// noticeRule tells the Lead how its Notices arrive for the given delivery mode
-// and how to wait for them.
 func noticeRule(delivery, kind string) string {
+	fallback := " If Posse types `[posse] <n> items: run posse inbox`, run `posse inbox` and handle what it prints. " + noPollRule
 	switch delivery {
 	case config.NoticeDeliveryWatch:
-		if kind != "claude" {
-			return "Keep exactly one `posse watch` running as a background command that re-invokes you when it returns. Handle Notices, acknowledge handled IDs with `posse ack <ids>`, then restart the background watch. " + noPollRule + " After (re)starting it, end your turn and let it wake you."
-		}
-		return "Keep exactly one `posse watch --quiet-routine --handoff --destination \"claude:$CLAUDE_CODE_SESSION_ID\"` running as a background command without a timeout. In Claude Code's local interactive session, the background Bash command waits without model turns. When Claude Code reports that the command completed, use `Read` on the output file it names to get the TOON Notice batch. Handle only that returned batch, acknowledge its exact Notice IDs with `posse ack <ids>` so its receipt is accepted, then start a replacement Watch only if `posse watch --status --destination \"claude:$CLAUDE_CODE_SESSION_ID\"` reports `inactive`. If a Watch you start prints `state: already_active`, another Watch for this session is still waiting with the named pid; that result holds no Notices, so start nothing more. Do not retry an uncertain receipt blindly. Read the current lowkey state and reporting rule in each Notice. " + noPollRule + " After starting the waiter, end your turn and let it wake you."
+		return "Keep exactly one `posse inbox --wait` running as a background command without a timeout. When it completes, read its output: it holds new Notices. Handle them, then start the next `posse inbox --wait` in the background and end your turn." + fallback
 	case config.NoticeDeliveryCodexQueue:
-		return "posse queues each batch of Notices into this conversation as a Posse Notice message, also while your pane is focused or the User is typing. Read the current lowkey state and reporting rule in each message. Do not run `posse watch`. " + noPollRule + " End your turn and let that message wake you."
+		return "Posse queues each batch of Notices into this conversation as a `[posse] Notices:` message, also while your pane is focused or the User is typing. Do not run `posse inbox --wait`." + fallback + " End your turn and let that message wake you."
 	case config.NoticeDeliveryPiExtension:
-		return "The Pi extension forwards raw AXI output from `posse watch` verbatim as a Posse Notice message. Handle that batch and acknowledge exactly its Notice IDs with `posse ack <ids>` so the handoff receipt is accepted. It acknowledges pr_opened without a turn only when lowkey is on; handle and acknowledge all other Notices yourself. With lowkey off, every Notice arrives as a visible Posse Notice message and needs full reporting. Read the current lowkey state and reporting rule in each message. Do not inspect receipt metadata. Do not run `posse watch`. If delivery pauses, repair the reported failure and use `/posse-notices retry`. " + noPollRule + " End your turn and let that message wake you."
+		return "The Pi extension forwards each batch of Notices into this conversation as a Posse Notice message. Do not run `posse inbox --wait`." + fallback + " End your turn and let that message wake you."
 	case config.NoticeDeliveryOpenCodePlugin:
-		return "The OpenCode plugin forwards raw AXI output from `posse watch` verbatim as a Posse Notice turn after the session is idle. Handle that batch and acknowledge exactly its Notice IDs with `posse ack <ids>` so the handoff receipt is accepted. It acknowledges pr_opened without a turn only when lowkey is on; handle and acknowledge all other Notices yourself. Read the current lowkey state and reporting rule in each message. Do not inspect receipt metadata. Do not run `posse watch`. " + noPollRule + " End your turn and let that message wake you."
+		return "The OpenCode plugin forwards each batch of Notices into this conversation once the session is idle. Do not run `posse inbox --wait`." + fallback + " End your turn and let that message wake you."
 	default:
-		return "Notices arrive as a Posse Notice prompt only while your pane is idle and unfocused. Read the current lowkey state and reporting rule in each message. Do not run `posse watch`; run `posse` before you answer the User so waiting Notices are not missed. " + noPollRule + " End your turn and let that prompt wake you."
+		return "Run `posse inbox` before you answer the User so waiting Notices are not missed." + fallback + " End your turn and let that prompt wake you."
 	}
 }
 
@@ -171,22 +164,12 @@ func (s *Service) prepareLeadLaunch(home string, project store.Project, cfg conf
 		launch.Args = append(launch.Args, strings.ReplaceAll(argument, "{text}", text))
 	}
 	if kind == "claude" {
-		plugin, err := s.writeLeadClaudeLowkey(home, project)
-		if err != nil {
-			return leadLaunch{}, err
-		}
-		launch.Args = append(launch.Args, "--plugin-dir", plugin, "--plugin-dir", skills.ClaudePluginDir)
+		launch.Args = append(launch.Args, "--plugin-dir", skills.ClaudePluginDir)
 		launch.Args, err = appendResearchLaunchArgs(context.Background(), home, project, cfg, kind, launch.Args)
 		if err != nil {
 			return leadLaunch{}, err
 		}
 		launch.Args = prependAttributionArgs(kind, cfg.Profiles[cfg.Lead.Profiles[kind]], launch.Args)
-		launch.Env = map[string]string{
-			"CLAUDE_CODE_ENABLE_FUNCTION_HOOKS": "1",
-			"POSSE_LOWKEY_CONFIG":               config.ConfigPath(home, project.Name),
-			"POSSE_LOWKEY_GLOBAL_CONFIG":        config.ConfigPath(home, ""),
-			"POSSE_LOWKEY_NOTICES_DIR":          claudeNoticeDirectory(home, project.Name),
-		}
 	}
 	if kind == "opencode" && noticeDelivery(kindConfig) == config.NoticeDeliveryOpenCodePlugin {
 		plugin, err := s.writeLeadOpenCodePlugin(home, project)
@@ -275,28 +258,6 @@ func withoutArgumentSequence(args, sequence []string) []string {
 		index++
 	}
 	return result
-}
-
-func claudeNoticeDirectory(home, project string) string {
-	return filepath.Join(home, "projects", project, "lead-claude-notices")
-}
-
-func (s *Service) writeLeadClaudeLowkey(home string, project store.Project) (string, error) {
-	root := filepath.Join(home, "projects", project.Name, "lead-claude-lowkey")
-	for _, file := range []string{".claude-plugin/plugin.json", "FIRSTMATE-LICENSE", "hooks/hooks.json", "hooks/register.ts", "lib/presentation.ts"} {
-		data, err := leadClaudeLowkey.ReadFile("claude_lowkey/" + file)
-		if err != nil {
-			return "", err
-		}
-		path := filepath.Join(root, file)
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			return "", err
-		}
-		if err := writeFile(path, data); err != nil {
-			return "", err
-		}
-	}
-	return root, nil
 }
 
 func (s *Service) writeLeadPiExtension(home string, project store.Project) (string, error) {
