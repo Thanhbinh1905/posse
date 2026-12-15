@@ -17,6 +17,7 @@ import (
 	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/confine"
 	"github.com/thanhbinh1905/posse/internal/heavy"
+	"github.com/thanhbinh1905/posse/internal/prepare"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
@@ -248,6 +249,7 @@ func workerConfinementEnvironment(home, sandbox, scratch, taskHome, kind, mode s
 	if err != nil {
 		return nil, err
 	}
+	requestedSandbox := sandbox
 	for _, directory := range []*string{&sandbox, &scratch, &taskHome} {
 		resolved, err := realDirectoryWithoutSymlink(*directory)
 		if err != nil {
@@ -306,6 +308,9 @@ func workerConfinementEnvironment(home, sandbox, scratch, taskHome, kind, mode s
 		return nil, err
 	}
 	protectedPaths, err := buildHarnessConfig(layout, layout.userDir(userHome), userHome, configDir, stateDir)
+	if err == nil && kind == "claude" { // the private Claude config outlives relaunches
+		err = prepare.ClaudeTrustConfig(filepath.Join(stateDir, layout.envKey, ".claude.json"), requestedSandbox, requestedSandbox)
+	}
 	if err != nil {
 		return nil, err
 	}
