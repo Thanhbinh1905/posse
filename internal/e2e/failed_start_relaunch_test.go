@@ -43,6 +43,7 @@ func TestFailedStartDecisionRelaunchAcquiresFreshSandbox(t *testing.T) {
 	if code, out := f.run(t, "start:after:task.create", "start", "--brief", brief, "--name", "failed-start"); code != 86 {
 		t.Fatalf("start did not crash after task creation: %d %s", code, out)
 	}
+	f.resumeActions(t)
 	if code, out := f.run(t, "", "list"); code != 0 {
 		t.Fatalf("list: %d %s", code, out)
 	}

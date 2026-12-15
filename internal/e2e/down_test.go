@@ -151,6 +151,7 @@ func TestGroupCloseHoldsUntilUp(t *testing.T) {
 	}
 
 	workspace := f.upInNewWorkspace(t)
+	runPosse(t, f.binary, f.repo, f.userPaneEnv(workspace), "relaunch", "t1")
 	f.waitState(t, "t1", store.StateWorking)
 	task := f.task(t, "t1")
 	if !waitForCondition(20*time.Second, func() bool {
@@ -161,7 +162,7 @@ func TestGroupCloseHoldsUntilUp(t *testing.T) {
 		}
 		return false
 	}) {
-		t.Fatalf("posse up did not relaunch the held Worker: %#v", task)
+		t.Fatalf("posse relaunch did not start the held Worker: %#v", task)
 	}
 	if project := f.project(t); project.HerdrWorkspaceID != workspace.Workspace.WorkspaceID {
 		t.Fatalf("recovery used workspace %s, not the new Lead's %s", project.HerdrWorkspaceID, workspace.Workspace.WorkspaceID)

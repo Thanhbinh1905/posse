@@ -368,7 +368,14 @@ func (s *Service) herdrStarted(ctx *axi.Context, args []string) error {
 			failed = append(failed, map[string]any{"project": project.Name, "error": err.Error()})
 			continue
 		}
-		if _, err := s.reconcileProject(ctx.Context, db, project, cfg, false); errors.Is(err, errRecoveryHeld) {
+		result, err := s.reconcileProject(ctx.Context, db, project, cfg, false)
+		snapshot := result.Snapshot
+		if err == nil && !project.IsWorkspace() && project.HerdrWorkspaceID != "" && snapshot.ServerStartedAt != "" {
+			if _, found := leadWorkspace(snapshot, project); !found && !leadPaneLive(project, snapshot) {
+				err = s.holdRestore(ctx.Context, db, project, snapshot.ServerStartedAt+"/group/"+project.HerdrWorkspaceID+"/"+project.LeadPaneID)
+			}
+		}
+		if errors.Is(err, errRecoveryHeld) {
 			held = append(held, project.Name)
 		} else if err != nil {
 			failed = append(failed, map[string]any{"project": project.Name, "error": err.Error()})
