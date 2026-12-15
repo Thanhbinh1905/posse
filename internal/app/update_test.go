@@ -197,17 +197,6 @@ func TestUpdateAlreadyCurrentPointsToSetup(t *testing.T) {
 	}
 }
 
-func waitForFile(timeout time.Duration, path string) bool {
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		if _, err := os.Stat(path); err == nil {
-			return true
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	return false
-}
-
 func TestUpdateCheckReadsReleaseWithoutInstalling(t *testing.T) {
 	server, url := fakeRelease(t, "bad")
 	defer server.Close()

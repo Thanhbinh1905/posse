@@ -114,14 +114,6 @@ func relaunchInProgress(ctx context.Context, db *store.DB, taskID int64) (bool, 
 	return intent.Command == "relaunch" && intentProcessAlive(intent), nil
 }
 
-func noticeIDs(notices []store.Notice) []int64 {
-	ids := make([]int64, len(notices))
-	for i, notice := range notices {
-		ids[i] = notice.ID
-	}
-	return ids
-}
-
 func noticeRows(ctx context.Context, db *store.DB, notices []store.Notice) []noticeSummary {
 	rows := make([]noticeSummary, 0, len(notices))
 	for _, notice := range notices {

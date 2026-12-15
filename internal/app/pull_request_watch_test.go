@@ -2055,21 +2055,6 @@ func TestPRWatchReconcilesOnlyAfterConfiguredInterval(t *testing.T) {
 	}
 }
 
-func waitForPRCondition(done <-chan int, condition func() bool) bool {
-	ticker := time.NewTicker(10 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		if condition() {
-			return true
-		}
-		select {
-		case <-done:
-			return condition()
-		case <-ticker.C:
-		}
-	}
-}
-
 func countNoticeKind(notices []store.Notice, kind string) int {
 	count := 0
 	for _, notice := range notices {

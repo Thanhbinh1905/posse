@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"strconv"
 	"testing"
 
 	"github.com/thanhbinh1905/posse/internal/config"
@@ -81,5 +80,3 @@ func TestSeenTaskDoneAutoTeardownsReportedTaskOnlyForFinishedPolicy(t *testing.T
 		})
 	}
 }
-
-func stringID(id int64) string { return strconv.FormatInt(id, 10) }

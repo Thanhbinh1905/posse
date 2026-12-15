@@ -2999,10 +2999,6 @@ func (db *DB) ReleaseExpiredDeliveryClaims(ctx context.Context, before int64) er
 	return err
 }
 
-func sqlPlaceholders(count int) string {
-	return strings.TrimSuffix(strings.Repeat("?,", count), ",")
-}
-
 // AckUndeliveredNotices quietly handles undelivered Notices of one kind that
 // no longer need the Lead, such as restore_needed after a restore.
 func (db *DB) AckUndeliveredNotices(ctx context.Context, projectID int64, kind string, at int64) (int64, error) {

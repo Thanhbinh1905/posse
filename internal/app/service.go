@@ -356,13 +356,8 @@ func (s *Service) openDB() (*store.DB, string, error) {
 	return db, home, schemaFailure(err)
 }
 
-// confinedWorker reports whether this command runs in a confined Worker, which
 // may change the Posse home only through its database. Such a command skips
 // Project maintenance and generated files; Watch does that work.
-func (s *Service) confinedWorker() bool {
-	home, err := s.homePath()
-	return err == nil && store.ConfinedHome(home)
-}
 
 func (s *Service) projectForCWD(ctx context.Context, db *store.DB) (store.Project, error) {
 	dir, err := currentDir()

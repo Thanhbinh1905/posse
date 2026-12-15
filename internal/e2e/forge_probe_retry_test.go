@@ -210,12 +210,3 @@ func stopFixtureBackgroundWatch(t *testing.T, root string, env []string, db *sto
 		t.Fatalf("background Watch did not stop: %v", watchPIDs(root))
 	}
 }
-
-func noticeAckedAt(t *testing.T, db *store.DB, projectID, noticeID int64) int64 {
-	t.Helper()
-	var ackedAt int64
-	if err := db.QueryRowContext(context.Background(), `SELECT COALESCE(acked_at, 0) FROM notices WHERE project_id=? AND id=?`, projectID, noticeID).Scan(&ackedAt); err != nil {
-		t.Fatal(err)
-	}
-	return ackedAt
-}
