@@ -72,10 +72,10 @@ func TestWorkspaceGitLabMergePendingRejectsMovedLiveHead(t *testing.T) {
 	if err != nil || len(members) != 1 {
 		t.Fatalf("workspace members = %#v err=%v", members, err)
 	}
-	if err := f.db.StartIntent(ctx, f.project.ID, f.task.ID, "merge", "started", "{}", os.Getpid()); err != nil {
+	if err := f.db.StartAction(ctx, f.project.ID, f.task.ID, "merge", "started", "{}", os.Getpid()); err != nil {
 		t.Fatal(err)
 	}
-	intent, err := f.db.IntentByTask(ctx, f.task.ID)
+	intent, err := f.db.ActionByTask(ctx, f.task.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

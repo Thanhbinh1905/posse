@@ -20,6 +20,8 @@ import (
 // Posse never restarts them on its own (ADR 0035); only `posse up` does.
 var errRecoveryHeld = errors.New("restore is held until posse up")
 
+var errRecoveryDeferred = errors.New("project recovery is in progress")
+
 func markHeldIdleWorkersInterrupted(ctx context.Context, db *store.DB, project store.Project, snapshot herdr.Snapshot) error {
 	if snapshot.ServerStartedAt == "" {
 		return nil
@@ -124,15 +126,6 @@ func (s *Service) adoptCurrentGeneration(ctx context.Context, db *store.DB, proj
 			return false, nil
 		}
 		if task.AgentServerStartedAt != "" && task.AgentServerStartedAt != snapshot.ServerStartedAt && pane.AgentStatus != "idle" && pane.AgentStatus != "done" {
-			return false, nil
-		}
-		// A Worker whose relaunch failed may still run an agent that never
-		// started working; its retry episode keeps the hold.
-		state, err := db.TaskRecovery(ctx, task.ID)
-		if err != nil {
-			return false, err
-		}
-		if state.Status == "pending" || state.Status == "running" {
 			return false, nil
 		}
 	}
@@ -240,13 +233,11 @@ func (s *Service) restoreAll(ctx *axi.Context) error {
 	}
 	restored := []any{}
 	failed := []any{}
-	deferredTasks := []any{}
 	down := []any{}
 	parked := []any{}
 	skipped := []any{}
 	help := []any{}
 	inLeadPane := 0
-	pending := false
 	for _, project := range projects {
 		if cfg.Up.Projects != nil && !slices.Contains(cfg.Up.Projects, project.Name) {
 			skipped = append(skipped, project.Name)
@@ -263,17 +254,7 @@ func (s *Service) restoreAll(ctx *axi.Context) error {
 		if project.HerdrWorkspaceID == "" && project.LeadPaneID == "" {
 			continue // Never started; `posse up` in its folder starts it.
 		}
-		workers, err := s.restoreProject(ctx.Context, db, home, project)
-		if errors.Is(err, errRecoveryDeferred) {
-			pending = true
-			details, detailErr := deferredRecoveryTasks(ctx.Context, db, project)
-			if detailErr != nil {
-				failed = append(failed, map[string]any{"project": project.Name, "error": detailErr.Error()})
-				continue
-			}
-			deferredTasks = append(deferredTasks, details...)
-			err = nil
-		}
+		err := s.restoreProject(ctx.Context, db, home, project)
 		// Herdr cannot start an agent in the pane running this command;
 		// `posse up` there replaces the shell with the Lead instead.
 		var failure *axi.Error
@@ -287,13 +268,9 @@ func (s *Service) restoreAll(ctx *axi.Context) error {
 			failed = append(failed, map[string]any{"project": project.Name, "error": err.Error()})
 			continue
 		}
-		restored = append(restored, map[string]any{"project": project.Name, "workers": workers})
+		restored = append(restored, map[string]any{"project": project.Name})
 	}
 	state := "restored"
-	if pending {
-		state = "partial"
-		help = append(help, "Some Workers wait for their relaunch backoff; run `posse up --all` again shortly")
-	}
 	if len(failed) > 0 {
 		state = "partial"
 	}
@@ -310,9 +287,6 @@ func (s *Service) restoreAll(ctx *axi.Context) error {
 		help = append(help, "Run `posse up` in a skipped Project's folder to restore it, or add it to up.projects")
 	}
 	result := axi.Object{{Key: "restored", Value: restored}, {Key: "failed_projects", Value: failed}}
-	if len(deferredTasks) > 0 {
-		result = append(result, axi.Field{Key: "deferred_tasks", Value: deferredTasks})
-	}
 	if len(down) > 0 {
 		result = append(result, axi.Field{Key: "down_projects", Value: down})
 	}
@@ -329,62 +303,42 @@ func (s *Service) restoreAll(ctx *axi.Context) error {
 	return ctx.Print(result)
 }
 
-// restoreProject restores Workers stopped by a Herdr restart or group close,
-// then starts the Lead when none is running and ensures the watch.
-func deferredRecoveryTasks(ctx context.Context, db *store.DB, project store.Project) ([]any, error) {
-	tasks, err := db.Tasks(ctx, project.ID, false)
+// restoreProject records the Herdr generation after a restart or group close
+// and starts the Lead when none is running. Workers resume only through a
+// relaunch action.
+func (s *Service) restoreProject(ctx context.Context, db *store.DB, home string, project store.Project) error {
+	project, err := db.ProjectByID(ctx, project.ID)
 	if err != nil {
-		return nil, err
-	}
-	deferred := []any{}
-	for _, task := range tasks {
-		state, err := db.TaskRecovery(ctx, task.ID)
-		if err != nil {
-			return nil, err
-		}
-		if state.Status != "pending" && state.Status != "running" {
-			continue
-		}
-		deferred = append(deferred, map[string]any{"project": project.Name, "task": taskIDString(task.Seq), "name": taskDisplayName(task), "reason": state.LastError})
-	}
-	return deferred, nil
-}
-
-func (s *Service) restoreProject(ctx context.Context, db *store.DB, home string, project store.Project) (int, error) {
-	restarted, err := s.recoverProject(ctx, db, home, project)
-	if err != nil {
-		return 0, err
-	}
-	workers := max(restarted-1, 0)
-	project, err = db.ProjectByID(ctx, project.ID)
-	if err != nil {
-		return workers, err
+		return err
 	}
 	snapshot, err := s.snapshot(ctx)
 	if err != nil {
-		return workers, err
+		return err
 	}
 	if err := refuseForeignLeadForProject(snapshot, project, os.Getenv("HERDR_PANE_ID")); err != nil {
-		return workers, err
-	}
-	if _, err := db.AckUndeliveredNotices(ctx, project.ID, "restore_needed", currentTime()); err != nil {
-		return workers, err
-	}
-	if leadAgentStarted(project, snapshot) {
-		return workers, nil
+		return err
 	}
 	cfg, err := config.Load(home, project.Name)
 	if err != nil {
-		return workers, configError(err)
+		return configError(err)
+	}
+	if _, err := db.AckUndeliveredNotices(ctx, project.ID, "restore_needed", currentTime()); err != nil {
+		return err
+	}
+	if err := db.SetProjectServerStartedAt(ctx, project.ID, snapshot.ServerStartedAt); err != nil {
+		return err
+	}
+	if leadAgentStarted(project, snapshot) {
+		return nil
 	}
 	project, err = s.ensureRecoveryWorkspace(ctx, db, project, snapshot)
 	if err != nil {
-		return workers, err
+		return err
 	}
 	if err := s.restartLead(ctx, db, home, project, cfg, snapshot); err != nil {
-		return workers, fmt.Errorf("restore Lead: %w", err)
+		return fmt.Errorf("restore Lead: %w", err)
 	}
-	return workers, nil
+	return nil
 }
 
 // herdrStarted is the Herdr plugin's startup hook. It restarts nothing: each

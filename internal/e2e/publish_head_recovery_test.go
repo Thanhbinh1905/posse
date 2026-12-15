@@ -150,7 +150,7 @@ func TestPublishRetriesAfterTimeoutForUnverifiedPrePushHead(t *testing.T) {
 		t.Fatalf("expected retryable lag timeout: %v\n%s", err, output)
 	}
 	t205AssertNoForgeMutation(t, strings.TrimPrefix(readTestFile(t, f.callsPath()), before))
-	intents, err := f.db.Intents(context.Background(), f.project.ID)
+	intents, err := f.db.Actions(context.Background(), f.project.ID)
 	if err != nil || len(intents) != 0 {
 		t.Fatalf("timeout left a pending publish intent: %v %v", intents, err)
 	}
@@ -195,7 +195,7 @@ func TestWorkspacePublishRetriesAfterTimeoutForUnverifiedPrePushHead(t *testing.
 		t.Fatalf("expected retryable Workspace lag timeout: %v\n%s", err, output)
 	}
 	t205AssertNoForgeMutation(t, strings.TrimPrefix(readTestFile(t, f.callsPath()), before))
-	intents, err := f.db.Intents(context.Background(), f.project.ID)
+	intents, err := f.db.Actions(context.Background(), f.project.ID)
 	if err != nil || len(intents) != 0 {
 		t.Fatalf("Workspace timeout left a pending publish intent: %v %v", intents, err)
 	}

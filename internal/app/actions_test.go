@@ -26,13 +26,13 @@ func TestIntentCrashHelperProcess(t *testing.T) {
 	oldProcess, _ := strconv.Atoi(os.Getenv("POSSE_INTENT_CRASH_OWNER"))
 	commandName := os.Getenv("POSSE_INTENT_CRASH_COMMAND")
 	stepName := os.Getenv("POSSE_INTENT_CRASH_STEP")
-	claimed, err := db.ClaimIntent(ctx, intentID, oldProcess, os.Getpid(), "child")
+	claimed, err := db.ClaimAction(ctx, intentID, oldProcess, os.Getpid(), "child")
 	if err != nil || !claimed {
 		os.Exit(3)
 	}
-	intent := store.Intent{ID: intentID, ProcessID: os.Getpid(), Command: commandName}
+	intent := store.Action{ID: intentID, ProcessID: os.Getpid(), Command: commandName}
 	service := &Service{}
-	err = service.runIntentStep(ctx, db, intent, stepName, func() error {
+	err = service.runActionStep(ctx, db, intent, stepName, func() error {
 		return os.WriteFile(os.Getenv("POSSE_INTENT_CRASH_MARKER"), []byte("completed\n"), 0o600)
 	})
 	_ = db.Close()
@@ -68,7 +68,7 @@ func TestTaskIntentClaimWaitsForSandboxStateLock(t *testing.T) {
 	result := make(chan error, 1)
 	go func() {
 		close(started)
-		_, err := service.startTaskIntent(ctx, db, project.ID, taskID, "teardown")
+		_, err := service.startTaskAction(ctx, db, project.ID, taskID, "teardown")
 		result <- err
 	}()
 	<-started
@@ -83,7 +83,7 @@ func TestTaskIntentClaimWaitsForSandboxStateLock(t *testing.T) {
 	if err := <-result; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.IntentByTask(ctx, taskID); err != nil {
+	if _, err := db.ActionByTask(ctx, taskID); err != nil {
 		t.Fatalf("serialized Task intent was not recorded: %v", err)
 	}
 }
@@ -93,7 +93,7 @@ func TestIntentProcessAliveChecksBootAndStartTime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	intent := store.Intent{ProcessID: os.Getpid(), ProcessBootID: bootID, ProcessStartTime: startTime}
+	intent := store.Action{ProcessID: os.Getpid(), ProcessBootID: bootID, ProcessStartTime: startTime}
 	if !intentProcessAlive(intent) {
 		t.Fatal("current process with matching boot id and start time was reported dead")
 	}
@@ -138,10 +138,10 @@ func TestIntentCrashHookExitsAfterPersistingCompletedStep(t *testing.T) {
 				t.Fatal(err)
 			}
 			owner := os.Getpid()
-			if err := db.StartIntent(ctx, projectID, taskID, commandName, "started", `{}`, owner); err != nil {
+			if err := db.StartAction(ctx, projectID, taskID, commandName, "started", `{}`, owner); err != nil {
 				t.Fatal(err)
 			}
-			intent, err := db.IntentByTask(ctx, taskID)
+			intent, err := db.ActionByTask(ctx, taskID)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -172,7 +172,7 @@ func TestIntentCrashHookExitsAfterPersistingCompletedStep(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			intent, err = db.IntentByTask(ctx, taskID)
+			intent, err = db.ActionByTask(ctx, taskID)
 			if err != nil || intent.Step != "done:"+stepName || intent.ProcessID == owner {
 				t.Fatalf("%s at %s checkpoint was not durable after process death: %#v, %v", commandName, stepName, intent, err)
 			}

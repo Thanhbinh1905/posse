@@ -245,10 +245,10 @@ func TestMergeTreatsConcurrentAutoTeardownAsSuccess(t *testing.T) {
 	fixture, task, cfg := newMergedLocalTeardownFixture(t)
 	ctx := context.Background()
 	// Model the other CLI that owns teardown with a live parent process id.
-	if err := fixture.db.StartIntent(ctx, fixture.project.ID, task.ID, "teardown", "in_progress:panes.close", `{"discard":false}`, os.Getppid()); err != nil {
+	if err := fixture.db.StartAction(ctx, fixture.project.ID, task.ID, "teardown", "in_progress:panes.close", `{"discard":false}`, os.Getppid()); err != nil {
 		t.Fatal(err)
 	}
-	intent, err := fixture.db.IntentByTask(ctx, task.ID)
+	intent, err := fixture.db.ActionByTask(ctx, task.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,7 +261,7 @@ func TestMergeTreatsConcurrentAutoTeardownAsSuccess(t *testing.T) {
 			finishDone <- err
 			return
 		}
-		finishDone <- fixture.db.FinishIntent(ctx, intent.ID, intent.ProcessID)
+		finishDone <- fixture.db.FinishAction(ctx, intent.ID, intent.ProcessID)
 	}()
 	defer releaseOnce.Do(func() { close(release) })
 
@@ -298,10 +298,10 @@ func TestMergeTreatsConcurrentAutoTeardownAsSuccess(t *testing.T) {
 func TestMergeReturnsErrorWhenConcurrentTeardownFails(t *testing.T) {
 	fixture, task, cfg := newMergedLocalTeardownFixture(t)
 	ctx := context.Background()
-	if err := fixture.db.StartIntent(ctx, fixture.project.ID, task.ID, "teardown", "in_progress:panes.close", `{"discard":false}`, os.Getppid()); err != nil {
+	if err := fixture.db.StartAction(ctx, fixture.project.ID, task.ID, "teardown", "in_progress:panes.close", `{"discard":false}`, os.Getppid()); err != nil {
 		t.Fatal(err)
 	}
-	intent, err := fixture.db.IntentByTask(ctx, task.ID)
+	intent, err := fixture.db.ActionByTask(ctx, task.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -320,7 +320,7 @@ func TestMergeReturnsErrorWhenConcurrentTeardownFails(t *testing.T) {
 	case <-time.After(200 * time.Millisecond):
 	}
 	// Model a failed Teardown owner finishing its intent without the state transition.
-	if err := fixture.db.FinishIntent(ctx, intent.ID, intent.ProcessID); err != nil {
+	if err := fixture.db.FinishAction(ctx, intent.ID, intent.ProcessID); err != nil {
 		t.Fatal(err)
 	}
 	got := <-done

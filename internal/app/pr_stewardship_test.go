@@ -741,7 +741,7 @@ func TestPRReleaseResumesAfterSandboxResetBeforeRelease(t *testing.T) {
 	if err := fixture.db.QueryRowContext(ctx, `SELECT message_id FROM validation_fix_rounds WHERE ship_task_id=? AND kind='freshness' ORDER BY seq DESC LIMIT 1`, fixture.task.ID).Scan(&oldMessageID); err != nil {
 		t.Fatalf("read initial freshness instruction: %v", err)
 	}
-	if err := fixture.db.StartIntent(ctx, fixture.project.ID, fixture.task.ID, "pr-release", "in_progress:sandbox.release", `{}`, deadIntentProcessID); err != nil {
+	if err := fixture.db.StartAction(ctx, fixture.project.ID, fixture.task.ID, "pr-release", "in_progress:sandbox.release", `{}`, deadIntentProcessID); err != nil {
 		t.Fatal(err)
 	}
 	if err := resetWorktree(ctx, fixture.worktree, projectRepoTarget(fixture.project), "warm", false); err != nil {
@@ -776,13 +776,13 @@ func TestPublishAndApprovedDiscardRecoverDeadPRReleaseIntent(t *testing.T) {
 	defer fixture.db.Close()
 	attachPRFixtureSandbox(t, fixture)
 	ctx := context.Background()
-	if err := fixture.db.StartIntent(ctx, fixture.project.ID, fixture.task.ID, "pr-release", "started", `{}`, deadIntentProcessID); err != nil {
+	if err := fixture.db.StartAction(ctx, fixture.project.ID, fixture.task.ID, "pr-release", "started", `{}`, deadIntentProcessID); err != nil {
 		t.Fatal(err)
 	}
 	if code, output, stderr := fixture.run("publish", "Recovered publication"); code != 0 {
 		t.Fatalf("publish after recovering dead pr-release intent: %d %s %s", code, output, stderr)
 	}
-	if _, err := fixture.db.IntentByTask(ctx, fixture.task.ID); !store.IsNotFound(err) {
+	if _, err := fixture.db.ActionByTask(ctx, fixture.task.ID); !store.IsNotFound(err) {
 		t.Fatalf("publish left a pr-release intent behind: err=%v", err)
 	}
 	removeFixtureTaskPane(fixture)
@@ -819,7 +819,7 @@ func TestPRReleaseKeepsRefreshIntentUntilConflictRequeueSucceeds(t *testing.T) {
 	if err != nil || messageBeforeRelease.Status != "queued" {
 		t.Fatalf("freshness instruction before release = %#v err=%v", messageBeforeRelease, err)
 	}
-	if err := fixture.db.StartIntent(ctx, fixture.project.ID, fixture.task.ID, "pr-release", "in_progress:sandbox.release", `{}`, deadIntentProcessID); err != nil {
+	if err := fixture.db.StartAction(ctx, fixture.project.ID, fixture.task.ID, "pr-release", "in_progress:sandbox.release", `{}`, deadIntentProcessID); err != nil {
 		t.Fatal(err)
 	}
 	if err := resetWorktree(ctx, fixture.worktree, projectRepoTarget(fixture.project), "warm", false); err != nil {
@@ -849,7 +849,7 @@ func TestPRReleaseKeepsRefreshIntentUntilConflictRequeueSucceeds(t *testing.T) {
 	if err := fixture.db.QueryRowContext(ctx, `SELECT outcome FROM delivery_operations WHERE id=?`, policy.ID).Scan(&policyOutcome); err != nil || policyOutcome != "pending" {
 		t.Fatalf("executor policy after post-release refresh failure = %q, err=%v; want pending", policyOutcome, err)
 	}
-	intent, err := fixture.db.IntentByTask(ctx, fixture.task.ID)
+	intent, err := fixture.db.ActionByTask(ctx, fixture.task.ID)
 	if err != nil || intent.Command != "pr-release" {
 		t.Fatalf("release intent was not retained for retry: %#v err=%v", intent, err)
 	}
@@ -860,7 +860,7 @@ func TestPRReleaseKeepsRefreshIntentUntilConflictRequeueSucceeds(t *testing.T) {
 	if _, err := fixture.db.SandboxByTask(ctx, fixture.task.ID); !store.IsNotFound(err) {
 		t.Fatalf("failed refresh did not leave the Sandbox released: err=%v", err)
 	}
-	if _, err := fixture.db.ExecContext(ctx, `UPDATE intents SET process_id=? WHERE task_id=? AND command='pr-release'`, deadIntentProcessID, fixture.task.ID); err != nil {
+	if _, err := fixture.db.ExecContext(ctx, `UPDATE actions SET owner_pid=? WHERE task_id=? AND command='pr-release'`, deadIntentProcessID, fixture.task.ID); err != nil {
 		t.Fatal(err)
 	}
 	if code, output, stderr := fixture.run("pr", "release", "t1", "--policy", "release"); code != 0 {
@@ -889,7 +889,7 @@ func TestPRReleaseResumeKeepsLeadInstructionsQueued(t *testing.T) {
 	attachPRFixtureSandbox(t, fixture)
 	removeFixtureTaskPane(fixture)
 	ctx := context.Background()
-	if err := fixture.db.StartIntent(ctx, fixture.project.ID, fixture.task.ID, "pr-release", "in_progress:sandbox.release", `{}`, deadIntentProcessID); err != nil {
+	if err := fixture.db.StartAction(ctx, fixture.project.ID, fixture.task.ID, "pr-release", "in_progress:sandbox.release", `{}`, deadIntentProcessID); err != nil {
 		t.Fatal(err)
 	}
 	freshness, err := fixture.db.QueueValidationFixInstruction(ctx, fixture.task.ID, "freshness", fixture.headSHA, "freshness:conflict", "Merge origin/main into the Task branch")
@@ -926,7 +926,7 @@ func TestPRReleaseResumePreservesOtherAutomaticValidationInstructions(t *testing
 	attachPRFixtureSandbox(t, fixture)
 	removeFixtureTaskPane(fixture)
 	ctx := context.Background()
-	if err := fixture.db.StartIntent(ctx, fixture.project.ID, fixture.task.ID, "pr-release", "in_progress:sandbox.release", `{}`, deadIntentProcessID); err != nil {
+	if err := fixture.db.StartAction(ctx, fixture.project.ID, fixture.task.ID, "pr-release", "in_progress:sandbox.release", `{}`, deadIntentProcessID); err != nil {
 		t.Fatal(err)
 	}
 	gateHead, ciHead, reviewHead := strings.Repeat("a", 40), strings.Repeat("b", 40), strings.Repeat("c", 40)
@@ -976,7 +976,7 @@ func TestPRReleaseRefusesWhenDeliveryPreservationIsUncertain(t *testing.T) {
 	if err := os.WriteFile(fixture.ghState, []byte("not json"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.db.StartIntent(context.Background(), fixture.project.ID, fixture.task.ID, "pr-release", "started", `{}`, deadIntentProcessID); err != nil {
+	if err := fixture.db.StartAction(context.Background(), fixture.project.ID, fixture.task.ID, "pr-release", "started", `{}`, deadIntentProcessID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1003,7 +1003,7 @@ func TestPRReleaseRefusesWhenDeliveryPreservationIsUncertain(t *testing.T) {
 	if operations != 0 {
 		t.Fatalf("refused release recorded %d applied policy operations", operations)
 	}
-	if _, err := fixture.db.IntentByTask(context.Background(), fixture.task.ID); !store.IsNotFound(err) {
+	if _, err := fixture.db.ActionByTask(context.Background(), fixture.task.ID); !store.IsNotFound(err) {
 		t.Fatalf("refused release left an intent behind: err=%v", err)
 	}
 	if cleared := fixture.service.Herdr.(*herdr.Fake).CallCount("pane.clear_agent_authority"); cleared != 0 {
@@ -1017,7 +1017,7 @@ func TestApprovedDiscardRecoversDeadPRReleaseIntent(t *testing.T) {
 	attachPRFixtureSandbox(t, fixture)
 	removeFixtureTaskPane(fixture)
 	ctx := context.Background()
-	if err := fixture.db.StartIntent(ctx, fixture.project.ID, fixture.task.ID, "pr-release", "started", `{}`, deadIntentProcessID); err != nil {
+	if err := fixture.db.StartAction(ctx, fixture.project.ID, fixture.task.ID, "pr-release", "started", `{}`, deadIntentProcessID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1029,7 +1029,7 @@ func TestApprovedDiscardRecoversDeadPRReleaseIntent(t *testing.T) {
 	if err != nil || task.State != store.StateTornDown {
 		t.Fatalf("Task after approved discard = %#v err=%v", task, err)
 	}
-	if _, err := fixture.db.IntentByTask(ctx, fixture.task.ID); !store.IsNotFound(err) {
+	if _, err := fixture.db.ActionByTask(ctx, fixture.task.ID); !store.IsNotFound(err) {
 		t.Fatalf("discard left an intent behind: err=%v", err)
 	}
 }
@@ -1040,7 +1040,7 @@ func TestApprovedDiscardDoesNotClearUnrelatedDeadIntent(t *testing.T) {
 	attachPRFixtureSandbox(t, fixture)
 	removeFixtureTaskPane(fixture)
 	ctx := context.Background()
-	if err := fixture.db.StartIntent(ctx, fixture.project.ID, fixture.task.ID, "publish", "candidate.push", `{}`, deadIntentProcessID); err != nil {
+	if err := fixture.db.StartAction(ctx, fixture.project.ID, fixture.task.ID, "publish", "candidate.push", `{}`, deadIntentProcessID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1048,7 +1048,7 @@ func TestApprovedDiscardDoesNotClearUnrelatedDeadIntent(t *testing.T) {
 	if code == 0 || !strings.Contains(output+stderr, "intent_active") {
 		t.Fatalf("discard with unrelated dead intent: %d %s %s", code, output, stderr)
 	}
-	intent, err := fixture.db.IntentByTask(ctx, fixture.task.ID)
+	intent, err := fixture.db.ActionByTask(ctx, fixture.task.ID)
 	if err != nil || intent.Command != "publish" || intent.Step != "candidate.push" {
 		t.Fatalf("unrelated dead intent after refused discard = %#v, %v", intent, err)
 	}

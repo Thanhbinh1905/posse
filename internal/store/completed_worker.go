@@ -161,7 +161,7 @@ func (db *DB) ObserveCompletedWorkerState(ctx context.Context, expected Task, pa
 func (db *DB) reopenCompletedWorkerTx(ctx context.Context, tx *writeTx, expected Task, state State, paneID, status string, now time.Time) (*Notice, error) {
 
 	if err := cancelPendingMergeIntentTx(ctx, tx, expected.ID); err != nil {
-		if errors.Is(err, ErrTaskMergeInProgress) || errors.Is(err, ErrIntentOwned) {
+		if errors.Is(err, ErrTaskMergeInProgress) || errors.Is(err, ErrActionOwned) {
 			return nil, tx.Commit()
 		}
 		return nil, err

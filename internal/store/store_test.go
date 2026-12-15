@@ -111,7 +111,7 @@ func TestQueuedTaskClaimIsAtomicCapacityBoundAndSingleUse(t *testing.T) {
 	if err != nil || task.State != StateSpawning || task.Branch != TaskBranchName(queuedSeq) {
 		t.Fatalf("claim did not atomically set Task state and branch: task=%+v err=%v", task, err)
 	}
-	intent, err := db.IntentByTask(ctx, queuedID)
+	intent, err := db.ActionByTask(ctx, queuedID)
 	if err != nil || intent.Command != "start" {
 		t.Fatalf("claim did not create normal start intent: intent=%+v err=%v", intent, err)
 	}
@@ -578,29 +578,29 @@ func TestIntentProgressIsOwnedAndClaimedWithCAS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.StartIntent(ctx, project.ID, taskID, "start", "sandbox.acquire", `{}`, 1001); err != nil {
+	if err := db.StartAction(ctx, project.ID, taskID, "start", "sandbox.acquire", `{}`, 1001); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.StartIntent(ctx, project.ID, taskID, "start", "pane.open", `{}`, 1002); !errors.Is(err, ErrIntentOwned) {
-		t.Fatalf("second process started an owned intent: %v", err)
-	}
-	intent, err := db.IntentByTask(ctx, taskID)
-	if err != nil {
+	if err := db.StartAction(ctx, project.ID, taskID, "start", "pane.open", `{}`, 1002); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.UpdateIntentStep(ctx, intent.ID, 1001, "pane.open"); err != nil {
+	intent, err := db.ActionByTask(ctx, taskID)
+	if err != nil || intent.ProcessID != 1001 {
+		t.Fatalf("a later action ran ahead of the first: %#v %v", intent, err)
+	}
+	if err := db.UpdateActionStep(ctx, intent.ID, 1001, "pane.open"); err != nil {
 		t.Fatal(err)
 	}
-	if claimed, err := db.ClaimIntent(ctx, intent.ID, 1002, 2001, "recover"); err != nil || claimed {
+	if claimed, err := db.ClaimAction(ctx, intent.ID, 1002, 2001, "recover"); err != nil || claimed {
 		t.Fatalf("intent claim ignored the recorded process id: claimed=%t err=%v", claimed, err)
 	}
-	if claimed, err := db.ClaimIntent(ctx, intent.ID, 1001, 2001, "recover"); err != nil || !claimed {
+	if claimed, err := db.ClaimAction(ctx, intent.ID, 1001, 2001, "recover"); err != nil || !claimed {
 		t.Fatalf("recovery could not claim the abandoned intent: claimed=%t err=%v", claimed, err)
 	}
-	if err := db.FinishIntent(ctx, intent.ID, 1001); !errors.Is(err, ErrIntentOwned) {
+	if err := db.FinishAction(ctx, intent.ID, 1001); !errors.Is(err, ErrActionOwned) {
 		t.Fatalf("former owner finished a claimed intent: %v", err)
 	}
-	if err := db.FinishIntent(ctx, intent.ID, 2001); err != nil {
+	if err := db.FinishAction(ctx, intent.ID, 2001); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -620,10 +620,10 @@ func TestIntentStoresProcessBootAndStartIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.StartIntent(ctx, project.ID, taskID, "start", "started", `{}`, os.Getpid()); err != nil {
+	if err := db.StartAction(ctx, project.ID, taskID, "start", "started", `{}`, os.Getpid()); err != nil {
 		t.Fatal(err)
 	}
-	intent, err := db.IntentByTask(ctx, taskID)
+	intent, err := db.ActionByTask(ctx, taskID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -634,10 +634,10 @@ func TestIntentStoresProcessBootAndStartIdentity(t *testing.T) {
 	if intent.ProcessBootID != bootID || intent.ProcessStartTime != startTime {
 		t.Fatalf("intent identity = (%q, %q), want (%q, %q)", intent.ProcessBootID, intent.ProcessStartTime, bootID, startTime)
 	}
-	if claimed, err := db.ClaimIntent(ctx, intent.ID, os.Getpid(), os.Getpid(), "recovered"); err != nil || !claimed {
+	if claimed, err := db.ClaimAction(ctx, intent.ID, os.Getpid(), os.Getpid(), "recovered"); err != nil || !claimed {
 		t.Fatalf("claim same owner = %t, %v", claimed, err)
 	}
-	claimedIntent, err := db.IntentByTask(ctx, taskID)
+	claimedIntent, err := db.ActionByTask(ctx, taskID)
 	if err != nil {
 		t.Fatal(err)
 	}

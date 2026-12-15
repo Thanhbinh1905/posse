@@ -32,13 +32,13 @@ func waitForTeardowns(ctx context.Context, db *store.DB, projectID int64, covers
 	ticker := time.NewTicker(40 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		intents, err := db.Intents(ctx, projectID)
+		intents, err := db.Actions(ctx, projectID)
 		if err != nil {
 			return err
 		}
 		active := false
 		for _, intent := range intents {
-			if intent.Command != "teardown" || !covers(intent.TaskID) {
+			if intent.Command != "teardown" || !covers(intent.TaskID) || !intentProcessAlive(intent) {
 				continue
 			}
 			task, err := db.TaskByID(ctx, projectID, intent.TaskID)

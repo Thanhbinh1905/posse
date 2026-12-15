@@ -49,7 +49,7 @@ func TestRemovedVocabularyCommandsFailWithReplacement(t *testing.T) {
 }
 
 func TestRemovedVocabularyFlagsFailBeforeEffects(t *testing.T) {
-	for _, item := range []struct{ command, old, replacement string }{{"merge", "merge", "execute"}, {"start", "from-leftover", "from-orphan"}} {
+	for _, item := range []struct{ command, old, replacement string }{{"merge", "merge", "execute"}} {
 		_, err := parseArgs(item.command, []string{"--" + item.old}, nil)
 		if err == nil || !strings.Contains(err.Error(), "use --"+item.replacement) {
 			t.Fatalf("%s --%s: %v", item.command, item.old, err)

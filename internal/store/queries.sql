@@ -316,12 +316,6 @@ SELECT id, project_id, seq, state FROM tasks INDEXED BY tasks_project_seq_idx WH
 -- name: TaskExistsBySeq :one
 SELECT EXISTS(SELECT 1 FROM tasks INDEXED BY tasks_project_seq_idx WHERE project_id=? AND seq=?);
 
--- name: PendingGroupRecoveryTaskIDs :many
-SELECT r.task_id FROM tasks t INDEXED BY tasks_project_state_idx
-JOIN task_recovery r ON r.task_id=t.id
-WHERE t.project_id=? AND t.state<>'failed' AND r.status IN ('pending','running') AND r.generation LIKE '%/group/%' AND r.next_attempt_at<=?
-ORDER BY t.seq;
-
 -- name: OpenTaskSummaries :many
 SELECT id, project_id, seq, title, short_name, state
 FROM tasks INDEXED BY tasks_project_state_idx WHERE project_id=? AND state NOT IN ('merged','reported','torn-down') ORDER BY seq;

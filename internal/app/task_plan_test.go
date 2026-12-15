@@ -51,7 +51,7 @@ func TestUnsupportedBriefsRefuseBeforePreparationOrResourceAllocation(t *testing
 			if err != nil || len(sandboxes) != 0 {
 				t.Fatalf("refusal allocated Sandbox: %#v %v", sandboxes, err)
 			}
-			intents, err := db.Intents(context.Background(), f.project.ID)
+			intents, err := db.Actions(context.Background(), f.project.ID)
 			if err != nil || len(intents) != 0 {
 				t.Fatalf("refusal allocated intent: %#v %v", intents, err)
 			}
@@ -82,10 +82,10 @@ func TestWorkerStatusReadsOnlyOwnAdmittedStateWithoutMaintenance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.StartIntent(context.Background(), f.project.ID, siblingID, "start", "done:task.create", "{}", 999999); err != nil {
+	if err := db.StartAction(context.Background(), f.project.ID, siblingID, "start", "done:task.create", "{}", 999999); err != nil {
 		t.Fatal(err)
 	}
-	beforeIntents, err := db.Intents(context.Background(), f.project.ID)
+	beforeIntents, err := db.Actions(context.Background(), f.project.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +125,7 @@ func TestWorkerStatusReadsOnlyOwnAdmittedStateWithoutMaintenance(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(beforeTask, afterTask) {
 		t.Fatalf("status recovered or cleaned sibling: %#v %v", afterTask, err)
 	}
-	afterIntents, err := db.Intents(context.Background(), f.project.ID)
+	afterIntents, err := db.Actions(context.Background(), f.project.ID)
 	if err != nil || !reflect.DeepEqual(beforeIntents, afterIntents) {
 		t.Fatalf("status settled unrelated intents: %#v %v", afterIntents, err)
 	}

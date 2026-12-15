@@ -385,7 +385,7 @@ func TestTaskCreationAtomicallyStoresAdmittedPlanAndRevision(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(revisions, []string{task.PlanJSON}) {
 		t.Fatalf("creation lost revision: %#v %v", revisions, err)
 	}
-	if intents, err := db.Intents(ctx, project.ID); err != nil || len(intents) != 1 {
+	if intents, err := db.Actions(ctx, project.ID); err != nil || len(intents) != 1 {
 		t.Fatalf("creation lost intent: %#v %v", intents, err)
 	}
 	// The first atomic snapshot must contain the plan even if no launch files or

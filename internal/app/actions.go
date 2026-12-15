@@ -9,58 +9,78 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
-func (s *Service) startTaskIntent(ctx context.Context, db *store.DB, projectID, taskID int64, command string) (store.Intent, error) {
-	return s.startTaskIntentWithPayload(ctx, db, projectID, taskID, command, `{}`)
+func (s *Service) startTaskAction(ctx context.Context, db *store.DB, projectID, taskID int64, command string) (store.Action, error) {
+	return s.startTaskActionWithPayload(ctx, db, projectID, taskID, command, `{}`)
 }
 
-func (s *Service) startTaskIntentWithPayload(ctx context.Context, db *store.DB, projectID, taskID int64, command, payload string) (store.Intent, error) {
-	return s.startTaskIntentWithInitialStep(ctx, db, projectID, taskID, command, payload, "started")
+func (s *Service) startTaskActionWithPayload(ctx context.Context, db *store.DB, projectID, taskID int64, command, payload string) (store.Action, error) {
+	return s.startTaskActionWithInitialStep(ctx, db, projectID, taskID, command, payload, "started")
 }
 
-func (s *Service) startTaskIntentAtStep(ctx context.Context, db *store.DB, projectID, taskID int64, command, step string) (store.Intent, error) {
-	return s.startTaskIntentWithInitialStep(ctx, db, projectID, taskID, command, `{}`, step)
-}
-
-func (s *Service) startTaskIntentWithInitialStep(ctx context.Context, db *store.DB, projectID, taskID int64, command, payload, step string) (store.Intent, error) {
-	var intent store.Intent
+func (s *Service) startTaskActionWithInitialStep(ctx context.Context, db *store.DB, projectID, taskID int64, command, payload, step string) (store.Action, error) {
+	var action store.Action
 	err := withSandboxStateLock(ctx, db, func() error {
-		var err error
-		intent, err = s.startTaskIntentWithPayloadLockedAtStep(ctx, db, projectID, taskID, command, payload, step)
+		prior, err := db.ActionByTask(ctx, taskID)
+		if err == nil && prior.Command == command && (prior.ProcessID == os.Getpid() || !intentProcessAlive(prior)) {
+			if prior.ProcessID != os.Getpid() {
+				claimed, err := db.ClaimAction(ctx, prior.ID, prior.ProcessID, os.Getpid(), prior.Step)
+				if err != nil {
+					return err
+				}
+				if !claimed {
+					return store.ErrActionOwned
+				}
+				prior.ProcessID = os.Getpid()
+			}
+			action = prior
+			return nil
+		}
+		if err != nil && !store.IsNotFound(err) {
+			return err
+		}
+		if err == nil && (prior.Command == command || !intentProcessAlive(prior)) {
+			if prior.Command == command || prior.Command != "pr-release" || strings.TrimPrefix(prior.Step, "resuming:") != "started" {
+				return fmt.Errorf("%w: %s at %s", store.ErrActionOwned, prior.Command, prior.Step)
+			}
+			if claimed, err := db.ClaimAction(ctx, prior.ID, prior.ProcessID, os.Getpid(), prior.Step); err != nil || !claimed {
+				return errors.Join(err, store.ErrActionOwned)
+			}
+			if err := db.FinishAction(ctx, prior.ID, os.Getpid()); err != nil {
+				return err
+			}
+		}
+		if err := db.StartAction(ctx, projectID, taskID, command, step, payload, os.Getpid()); err != nil {
+			return err
+		}
+		actions, err := db.Actions(ctx, projectID)
+		for _, a := range actions {
+			if a.TaskID == taskID && a.ProcessID == os.Getpid() && a.Command == command {
+				action = a
+			}
+		}
 		return err
 	})
-	return intent, err
-}
-
-func (s *Service) startTaskIntentWithPayloadLockedAtStep(ctx context.Context, db *store.DB, projectID, taskID int64, command, payload, initialStep string) (store.Intent, error) {
-	processID := os.Getpid()
-	intent, err := db.IntentByTask(ctx, taskID)
-	if err == nil {
-		if intent.ProcessID == processID && intent.Command == command {
-			return intent, nil
-		}
-		if intent.Command != command || intentProcessAlive(intent) {
-			return store.Intent{}, fmt.Errorf("task already has an active %s intent at %s", intent.Command, intent.Step)
-		}
-		claimed, claimErr := db.ClaimIntent(ctx, intent.ID, intent.ProcessID, processID, "resuming:"+intent.Step)
-		if claimErr != nil {
-			return store.Intent{}, claimErr
-		}
-		if !claimed {
-			return store.Intent{}, store.ErrIntentOwned
-		}
-		intent.ProcessID = processID
-		return intent, nil
+	if err != nil {
+		return action, err
 	}
-	if !store.IsNotFound(err) {
-		return store.Intent{}, err
+	for {
+		first, err := db.ActionByTask(ctx, taskID)
+		if err != nil {
+			return action, err
+		}
+		if first.ID == action.ID {
+			return action, nil
+		}
+		select {
+		case <-ctx.Done():
+			return action, ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
 	}
-	if err := db.StartIntent(ctx, projectID, taskID, command, initialStep, payload, processID); err != nil {
-		return store.Intent{}, err
-	}
-	return db.IntentByTask(ctx, taskID)
 }
 
 func processAlive(processID int) bool {
@@ -71,7 +91,7 @@ func processAlive(processID int) bool {
 	return err == nil || errors.Is(err, syscall.EPERM)
 }
 
-func intentProcessAlive(intent store.Intent) bool {
+func intentProcessAlive(intent store.Action) bool {
 	if !processAlive(intent.ProcessID) {
 		return false
 	}
@@ -110,8 +130,8 @@ func (s *Service) holdTaskTeardown(ctx context.Context, db *store.DB, taskID int
 	}
 }
 
-func (s *Service) beginIntentStep(ctx context.Context, db *store.DB, intent store.Intent, step string) error {
-	return db.UpdateIntentStep(ctx, intent.ID, os.Getpid(), "in_progress:"+step)
+func (s *Service) beginActionStep(ctx context.Context, db *store.DB, intent store.Action, step string) error {
+	return db.UpdateActionStep(ctx, intent.ID, os.Getpid(), "in_progress:"+step)
 }
 
 func teardownStepIndex(step string) int {
@@ -124,9 +144,9 @@ func teardownStepIndex(step string) int {
 	return -1
 }
 
-func (s *Service) runIntentStep(ctx context.Context, db *store.DB, intent store.Intent, step string, action func() error) error {
+func (s *Service) runActionStep(ctx context.Context, db *store.DB, intent store.Action, step string, action func() error) error {
 	if intent.Command == "teardown" && intent.TaskID > 0 {
-		current, err := db.IntentByTask(ctx, intent.TaskID)
+		current, err := db.ActionByTask(ctx, intent.TaskID)
 		if err != nil {
 			return err
 		}
@@ -144,27 +164,27 @@ func (s *Service) runIntentStep(ctx context.Context, db *store.DB, intent store.
 			}
 		}
 	}
-	if err := s.beginIntentStep(ctx, db, intent, step); err != nil {
+	if err := s.beginActionStep(ctx, db, intent, step); err != nil {
 		return err
 	}
-	crashIntentAt(intent.Command, "before", step)
+	crashActionAt(intent.Command, "before", step)
 	if err := action(); err != nil {
 		return err
 	}
-	return s.completeIntentStep(ctx, db, intent, step)
+	return s.completeActionStep(ctx, db, intent, step)
 }
 
-func (s *Service) completeIntentStep(ctx context.Context, db *store.DB, intent store.Intent, step string) error {
-	if err := db.UpdateIntentStep(ctx, intent.ID, os.Getpid(), "done:"+step); err != nil {
+func (s *Service) completeActionStep(ctx context.Context, db *store.DB, intent store.Action, step string) error {
+	if err := db.UpdateActionStep(ctx, intent.ID, os.Getpid(), "done:"+step); err != nil {
 		return err
 	}
-	crashIntentAt(intent.Command, "after", step)
+	crashActionAt(intent.Command, "after", step)
 	return nil
 }
 
 const intentPauseLimit = 15 * time.Minute
 
-func crashIntentAt(command, phase, step string) {
+func crashActionAt(command, phase, step string) {
 	// Isolated E2E can hold a live command exactly between intent steps
 	// while its Herdr group closes. Never enable the pause in a User home.
 	if os.Getenv("POSSE_TEST_ROOT") != "" && os.Getenv("POSSE_INTENT_PAUSE_AT") == command+":"+phase+":"+step {
@@ -189,11 +209,11 @@ func crashIntentAt(command, phase, step string) {
 	}
 }
 
-// finishSettledTeardownIntent completes a Teardown intent whose Task already
+// finishSettledTeardownAction completes a Teardown intent whose Task already
 // reached torn-down. Only idempotent bookkeeping follows that step, so another
 // Teardown may finish it even while the recorded owner process stays alive.
-func (s *Service) finishSettledTeardownIntent(ctx context.Context, db *store.DB, projectID, taskID int64) (bool, error) {
-	intent, err := db.IntentByTask(ctx, taskID)
+func (s *Service) finishSettledTeardownAction(ctx context.Context, db *store.DB, projectID, taskID int64) (bool, error) {
+	intent, err := db.ActionByTask(ctx, taskID)
 	if store.IsNotFound(err) {
 		return false, nil
 	}
@@ -213,19 +233,29 @@ func (s *Service) finishSettledTeardownIntent(ctx context.Context, db *store.DB,
 	if err := s.regenerateProjects(ctx, db); err != nil {
 		return false, err
 	}
-	if err := db.FinishIntent(ctx, intent.ID, intent.ProcessID); err != nil && !errors.Is(err, store.ErrIntentOwned) {
+	if err := db.FinishAction(ctx, intent.ID, intent.ProcessID); err != nil && !errors.Is(err, store.ErrActionOwned) {
 		return false, err
 	}
 	return true, nil
 }
 
-func (s *Service) finishTaskIntent(ctx context.Context, db *store.DB, taskID int64) error {
-	intent, err := db.IntentByTask(ctx, taskID)
+func (s *Service) finishTaskAction(ctx context.Context, db *store.DB, taskID int64) error {
+	intent, err := db.ActionByTask(ctx, taskID)
 	if store.IsNotFound(err) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	return db.FinishIntent(ctx, intent.ID, os.Getpid())
+	return db.FinishAction(ctx, intent.ID, os.Getpid())
+}
+
+// settleFailedAction ends an action whose command refused to run, and counts
+// any other failure as an attempt the daemon retries.
+func settleFailedAction(ctx context.Context, db *store.DB, action store.Action, cause error) error {
+	var refusal *axi.Error
+	if errors.As(cause, &refusal) && !refusal.Retryable {
+		return db.RefuseAction(ctx, action.ID, action.ProcessID)
+	}
+	return db.RetryAction(ctx, action, cause)
 }

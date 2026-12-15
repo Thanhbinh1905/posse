@@ -324,7 +324,7 @@ func TestWatchKeepsHealthyMemberWorkWhenOtherForgeAndFetchStall(t *testing.T) {
 		watch, watchErr := db.ProjectRepoWatchState(context.Background(), project.ID, "offline")
 		merged, mergedErr := db.TaskByID(context.Background(), project.ID, preMerged.ID)
 		healthy, healthyErr := db.TaskByID(context.Background(), project.ID, good.ID)
-		intent, intentErr := db.IntentByTask(context.Background(), good.ID)
+		intent, intentErr := db.ActionByTask(context.Background(), good.ID)
 		sandbox, sandboxErr := db.SandboxByTask(context.Background(), good.ID)
 		t.Fatalf("stalled offline forge blocked independent maintenance: healthy observation=%#v (%v), offline checkout=%#v (%v), already-merged Task=%#v (%v), healthy merged Task=%#v (%v), intent=%#v (%v), Sandbox=%#v (%v)", observation, observationErr, watch, watchErr, merged, mergedErr, healthy, healthyErr, intent, intentErr, sandbox, sandboxErr)
 	}

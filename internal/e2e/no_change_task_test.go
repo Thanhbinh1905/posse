@@ -60,7 +60,7 @@ func TestNoChangeTaskFinishesAndTearsDownWithoutDiscard(t *testing.T) {
 		t.Fatal(err)
 	}
 	intentPID := os.Getpid()
-	if err := db.StartIntent(t.Context(), f.projectID, task.ID, "teardown", "panes.close", `{}`, intentPID); err != nil {
+	if err := db.StartAction(t.Context(), f.projectID, task.ID, "teardown", "panes.close", `{}`, intentPID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := posseruntime.ReconcileSnapshot(t.Context(), db, f.projectID, herdr.Snapshot{}, time.Now()); err != nil {
@@ -75,11 +75,11 @@ func TestNoChangeTaskFinishesAndTearsDownWithoutDiscard(t *testing.T) {
 			t.Fatalf("deliberate teardown raised worker_exited Notice: %#v", notice)
 		}
 	}
-	intent, err := db.IntentByTask(t.Context(), task.ID)
+	intent, err := db.ActionByTask(t.Context(), task.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.FinishIntent(t.Context(), intent.ID, intentPID); err != nil {
+	if err := db.FinishAction(t.Context(), intent.ID, intentPID); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {

@@ -331,7 +331,7 @@ esac
 		if err != nil {
 			t.Fatal(err)
 		}
-		intent, intentErr := stateDB.IntentByTask(context.Background(), task.ID)
+		intent, intentErr := stateDB.ActionByTask(context.Background(), task.ID)
 		stateDB.Close()
 		if intentErr == nil && intent.Command == "pr-release" {
 			runWatchPass(t, f.binary, f.repo, watchEnv)

@@ -53,7 +53,7 @@ func TestMergedPRNeverSilentlySkipsTask(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for tick := 0; tick < 2; tick++ {
+			for tick := 0; tick < 3; tick++ {
 				if err := f.service.pollProjectPullRequests(ctx, f.db, f.project, cfg, true); err != nil {
 					t.Fatal(err)
 				}
@@ -69,7 +69,7 @@ func TestMergedPRNeverSilentlySkipsTask(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			reasons := countNoticeKind(notices, "teardown_incomplete") + countNoticeKind(notices, "pr_watch_failing")
+			reasons := countNoticeKind(notices, "posse_error") + countNoticeKind(notices, "pr_watch_failing")
 			if task.State != store.StateTornDown && (task.State != store.StateMerged || reasons != 1) {
 				t.Fatalf("merged PR silently skipped: state=%s reasons=%d notices=%#v", task.State, reasons, notices)
 			}
@@ -341,7 +341,7 @@ func TestPRWatchSkipsTaskRefRemovedByApprovedDiscard(t *testing.T) {
 	if err := fixture.db.RecordApprovalWithBranch(ctx, fixture.task.ID, "discard", "User approved discard", fixture.headSHA); err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.db.StartIntent(ctx, fixture.project.ID, fixture.task.ID, "teardown", "in_progress:branch.remove", `{"discard":true}`, os.Getpid()); err != nil {
+	if err := fixture.db.StartAction(ctx, fixture.project.ID, fixture.task.ID, "teardown", "in_progress:branch.remove", `{"discard":true}`, os.Getpid()); err != nil {
 		t.Fatal(err)
 	}
 	gitTest(t, fixture.repo, "update-ref", "-d", "refs/heads/"+fixture.task.Branch)
@@ -1297,26 +1297,29 @@ auto_teardown = "finished"
 				t.Fatalf("reconcile merged PR: %v", err)
 			}
 			task, err := fixture.db.Task(ctx, fixture.project.ID, "t1")
-			if err != nil || task.State != store.StateTornDown {
-				t.Fatalf("merged Task was not torn down: %#v, %v", task, err)
-			}
-			if containsPane(adapter.currentSnapshot(), "w2:p1") {
-				t.Fatal("merged Worker pane remained open")
-			}
-			if held, err := fixture.db.SandboxByTask(ctx, task.ID); err == nil {
-				t.Fatalf("Sandbox %d remained held: %#v", sandbox.ID, held)
-			}
-			orphan := "refs/heads/posse/t1-orphan"
-			if tc.name == "dirty worktree" {
-				if content := gitTest(t, fixture.repo, "show", orphan+":late-change.txt"); content != "preserve me\n" {
-					t.Fatalf("Orphan omitted untracked work: %q", content)
+			if tc.name != "dirty worktree" {
+				if err != nil || task.State != store.StateTornDown {
+					t.Fatalf("merged Task was not torn down: %#v, %v", task, err)
 				}
-			} else if commit := gitTest(t, fixture.repo, "log", "-1", "--format=%s", orphan); !strings.Contains(commit, "unreviewed follow-up") {
-				t.Fatalf("Orphan omitted committed work: %q", commit)
+				if containsPane(adapter.currentSnapshot(), "w2:p1") {
+					t.Fatal("merged Worker pane remained open")
+				}
+				if held, err := fixture.db.SandboxByTask(ctx, task.ID); err == nil {
+					t.Fatalf("Sandbox %d remained held: %#v", sandbox.ID, held)
+				}
+				if commit := gitTest(t, fixture.repo, "log", "-1", "--format=%s", "refs/heads/"+task.Branch); !strings.Contains(commit, "unreviewed follow-up") {
+					t.Fatalf("Task branch lost committed work: %q", commit)
+				}
+				return
 			}
-			decisions, err := fixture.db.Decisions(ctx, fixture.project.ID, true)
-			if err != nil || len(decisions) != 1 || decisions[0].Kind != "orphan" {
-				t.Fatalf("Orphan Decision: %#v %v", decisions, err)
+			if err != nil || task.State != store.StateMerged {
+				t.Fatalf("close of a merged Task with late work did not stop at merged: %#v, %v", task, err)
+			}
+			if _, err := fixture.db.SandboxByTask(ctx, task.ID); err != nil {
+				t.Fatalf("Sandbox %d holding late work was released: %v", sandbox.ID, err)
+			}
+			if content, err := os.ReadFile(filepath.Join(fixture.worktree, "late-change.txt")); err != nil || string(content) != "preserve me\n" {
+				t.Fatalf("late untracked work was lost: %q %v", content, err)
 			}
 		})
 	}
@@ -1734,7 +1737,7 @@ type lockAfterIntentAdapter struct {
 
 func (adapter *lockAfterIntentAdapter) Snapshot(ctx context.Context) (herdr.Snapshot, error) {
 	if !adapter.locked {
-		if intent, err := adapter.db.IntentByTask(ctx, adapter.taskID); err == nil && intent.Command == "teardown" {
+		if intent, err := adapter.db.ActionByTask(ctx, adapter.taskID); err == nil && intent.Command == "teardown" {
 			adapter.locked = true
 			if err := syscall.Flock(int(adapter.lock.Fd()), syscall.LOCK_EX); err != nil {
 				return herdr.Snapshot{}, err

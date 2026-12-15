@@ -173,13 +173,6 @@ func acquireSandboxWithBranch(ctx context.Context, db *store.DB, project store.P
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return sandbox, err
 	}
-	adoptions, err := db.TaskAdoptions(ctx, task.ID)
-	if err != nil {
-		return sandbox, err
-	}
-	for _, adoption := range adoptions {
-		existing = existing || adoption.TaskID == task.ID
-	}
 	args := []string{"worktree", "add"}
 	if existing {
 		args = append(args, path, task.Branch)

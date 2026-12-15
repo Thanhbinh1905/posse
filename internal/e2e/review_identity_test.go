@@ -218,7 +218,7 @@ func TestFinishedReviewTaskReleasesIgnoredCacheAndMount(t *testing.T) {
 	}
 }
 
-func TestReviewAttachmentConflictCanBeDiscardedByRecordedDecision(t *testing.T) {
+func TestReviewAttachmentConflictCanBeDiscardedWithApproval(t *testing.T) {
 	t.Parallel()
 	fixture := reviewIdentityFixture(t)
 	if code, output := startReviewIdentityTask(t, fixture, "Conflict author", "author", ""); code != 0 {
@@ -262,26 +262,9 @@ func TestReviewAttachmentConflictCanBeDiscardedByRecordedDecision(t *testing.T) 
 	if err != nil || sandbox.State != "held" || sandbox.TaskID != review.ID {
 		t.Fatalf("attachment conflict released the Review Mount: %#v %v", sandbox, err)
 	}
-	decisions, err := fixture.db.Decisions(context.Background(), fixture.project.ID, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var discardDecisionID int64
-	for _, decision := range decisions {
-		if decision.TaskID == review.ID && decision.Kind == "orphan" && strings.Join(decision.Options, ",") == "repair,discard" {
-			discardDecisionID = decision.ID
-			break
-		}
-	}
-	if discardDecisionID == 0 {
-		t.Fatalf("attachment conflict did not create repair/discard Decision: %#v", decisions)
-	}
 	quote := "User approved discarding the conflicting Review attachment"
-	if code, output := runReviewIdentityCLI(t, fixture, "decide", fmt.Sprint(discardDecisionID), "discard", "--user-approved", quote); code != 0 {
-		t.Fatalf("record User-approved discard: %s", output)
-	}
-	if code, output := runReviewIdentityCLI(t, fixture, "apply", fmt.Sprint(discardDecisionID)); code != 0 {
-		t.Fatalf("apply User-approved discard Decision: %s", output)
+	if code, output := runReviewIdentityCLI(t, fixture, "close", "t2", "--discard", "--user-approved", quote); code != 0 {
+		t.Fatalf("User-approved discard: %s", output)
 	}
 	current, err = fixture.db.Task(context.Background(), fixture.project.ID, "t2")
 	if err != nil || string(current.State) != "torn-down" {

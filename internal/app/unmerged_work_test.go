@@ -132,7 +132,7 @@ func TestTeardownCLIRefusesBranchTipChangedAfterRemovalAuthorization(t *testing.
 	}
 }
 
-func prepareBranchRemovalRetry(t *testing.T) (*prMergeFixture, store.Intent, string) {
+func prepareBranchRemovalRetry(t *testing.T) (*prMergeFixture, store.Action, string) {
 	t.Helper()
 	ctx := context.Background()
 	fixture := newPRMergeFixture(t, "local", store.StateWorking)
@@ -167,14 +167,14 @@ func prepareBranchRemovalRetry(t *testing.T) (*prMergeFixture, store.Intent, str
 	if err := fixture.service.releaseTaskSandbox(ctx, fixture.db, fixture.project, fixture.task, "warm", false); err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.db.StartIntent(ctx, fixture.project.ID, fixture.task.ID, "teardown", "done:sandbox.release", `{"discard":false,"keep_branch":false}`, deadIntentProcessID); err != nil {
+	if err := fixture.db.StartAction(ctx, fixture.project.ID, fixture.task.ID, "teardown", "done:sandbox.release", `{"discard":false,"keep_branch":false}`, deadIntentProcessID); err != nil {
 		t.Fatal(err)
 	}
-	intent, err := fixture.db.IntentByTask(ctx, fixture.task.ID)
+	intent, err := fixture.db.ActionByTask(ctx, fixture.task.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.db.UpdateIntentStep(ctx, intent.ID, deadIntentProcessID, "in_progress:branch.remove"); err != nil {
+	if err := fixture.db.UpdateActionStep(ctx, intent.ID, deadIntentProcessID, "in_progress:branch.remove"); err != nil {
 		t.Fatal(err)
 	}
 	branchSHA := strings.TrimSpace(gitTest(t, fixture.repo, "rev-parse", "refs/heads/posse/t1"))

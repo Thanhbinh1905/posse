@@ -230,10 +230,10 @@ func TestIntentCannotFinishUntilItsResourceCustodyIsReconciled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.StartIntent(ctx, project.ID, taskID, "merge", "merge", "{}", os.Getpid()); err != nil {
+	if err := db.StartAction(ctx, project.ID, taskID, "merge", "merge", "{}", os.Getpid()); err != nil {
 		t.Fatal(err)
 	}
-	intent, err := db.IntentByTask(ctx, taskID)
+	intent, err := db.ActionByTask(ctx, taskID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,13 +243,13 @@ func TestIntentCannotFinishUntilItsResourceCustodyIsReconciled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.FinishIntent(ctx, intent.ID, os.Getpid()); !errors.Is(err, store.ErrResourceLeaseHeld) {
-		t.Fatalf("FinishIntent() = %v, want unresolved resource custody", err)
+	if err := db.FinishAction(ctx, intent.ID, os.Getpid()); !errors.Is(err, store.ErrResourceLeaseHeld) {
+		t.Fatalf("FinishAction() = %v, want unresolved resource custody", err)
 	}
 	if err := db.ReconcileResourceLeasesForIntent(ctx, intent.ID, "re-read the target ref after the interrupted effect"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.FinishIntent(ctx, intent.ID, os.Getpid()); err != nil {
+	if err := db.FinishAction(ctx, intent.ID, os.Getpid()); err != nil {
 		t.Fatalf("finish reconciled intent: %v", err)
 	}
 }

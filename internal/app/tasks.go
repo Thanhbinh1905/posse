@@ -129,7 +129,7 @@ func (s *Service) dispatch(ctx *axi.Context, args []string) error {
 }
 
 func (s *Service) spawn(ctx *axi.Context, args []string) error {
-	parsed, err := parseArgs("start", args, map[string]flagSpec{"brief": {}, "name": {}, "profile": {}, "from-orphan": {}, "user-approved": {}, "queue": {boolean: true}})
+	parsed, err := parseArgs("start", args, map[string]flagSpec{"brief": {}, "name": {}, "profile": {}, "user-approved": {}, "queue": {boolean: true}})
 	if err != nil {
 		return err
 	}
@@ -176,35 +176,8 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 			return err
 		}
 	}
-	var adoption *store.TaskAdoptionRequest
-	var adoptionSource *store.Task
 	if brief.Adopt != "" {
-		source, err := db.Task(ctx.Context, project.ID, brief.Adopt)
-		if err != nil && !store.IsNotFound(err) {
-			return err
-		}
-		if store.IsNotFound(err) || source.Type != "change" || source.PRURL == "" {
-			return axi.Failure("adoption_refused", "adopt must identify an existing Change Task with an open PR/MR", false)
-		}
-		var pendingDecision bool
-		if err := db.QueryRowContext(ctx.Context, `SELECT EXISTS(SELECT 1 FROM decisions WHERE task_id=? AND answered_at=0)`, source.ID).Scan(&pendingDecision); err != nil {
-			return err
-		}
-		if pendingDecision {
-			return axi.Failure("adoption_refused", "the source Task holds custody under an unanswered Decision", false)
-		}
-		snapshot, err := s.snapshot(ctx.Context)
-		if err != nil {
-			return err
-		}
-		if pane, found := findTaskPane(snapshot.Panes, source); found && pane.Agent != "" {
-			return axi.Failure("adoption_refused", "the source Task still has a live executor; stop it before adoption", false)
-		}
-		adoption, err = s.prepareTaskAdoption(ctx.Context, project, cfg, source)
-		if err != nil {
-			return err
-		}
-		adoptionSource = &source
+		return axi.Usage("adopt was removed; relaunch the existing Task")
 	}
 	name := parsed.Flags["name"]
 	if name == "" {
@@ -221,9 +194,7 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 		return axi.Failure("dependency_invalid", err.Error(), false)
 	}
 	var excludedTaskID int64
-	if adoption != nil {
-		excludedTaskID = adoption.SourceTaskID
-	}
+
 	count, err := db.ActiveWorkerCountExcept(ctx.Context, project.ID, excludedTaskID)
 	if err != nil {
 		return err
@@ -233,9 +204,7 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 		return axi.Failure("worker_limit", fmt.Sprintf("%s already runs %d Workers (max_workers=%d)", project.Name, count, cfg.Defaults.MaxWorkers), false, "Wait for a Task to finish or raise max_workers in the Project config; use `--queue` to admit it without starting")
 	}
 	queued := atCapacity || len(unmetDependencies) > 0
-	if adoption != nil && (queued || parsed.Bool("queue") || brief.Base != "" || brief.Target != "" || parsed.Flags["from-orphan"] != "") {
-		return axi.Failure("adoption_refused", "adopt cannot be queued or combined with base, target or from-orphan", false)
-	}
+
 	resolution, err := s.resolveDispatch(ctx.Context, project, cfg, brief.Type, parsed.Flags["profile"])
 	if err != nil {
 		return profileError(err)
@@ -260,16 +229,12 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 		tightening.Delivery = ""
 	}
 	deliveryDefault := projectMergeMode(ctx.Context, project, cfg)
-	if adoption != nil {
-		deliveryDefault = "pr"
-	}
+
 	mode, autonomy, err := dispatch.ResolveDelivery(tightening, deliveryDefault, cfg.Autonomy, choice != nil)
 	if err != nil {
 		return briefError(err)
 	}
-	if adoption != nil && mode != "pr" {
-		return axi.Failure("adoption_refused", "adopt requires PR delivery", false)
-	}
+
 	if brief.Type == "change" && mode == "greenhouse" && !project.IsWorkspace() {
 		if err := requireGreenhouseInstalled(home); err != nil {
 			return err
@@ -389,79 +354,6 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 			return err
 		}
 	}
-	if from := parsed.Flags["from-orphan"]; from != "" {
-		id, parseErr := strconv.ParseInt(from, 10, 64)
-		if parseErr != nil || id < 1 {
-			return axi.Usage("--from-orphan requires a Decision id")
-		}
-		decision, lookupErr := db.Decision(ctx.Context, project.ID, id)
-		if lookupErr != nil || decision.Kind != "orphan" || decision.Answer != "open-task" {
-			return axi.Failure("orphan_refused", "an answered open-task Orphan Decision is required", false)
-		}
-		origin := strings.TrimPrefix(decision.Origin, "orphan:")
-		source, err := db.TaskByID(ctx.Context, project.ID, decision.TaskID)
-		if err != nil {
-			return err
-		}
-		if project.IsWorkspace() {
-			memberName, ref, found := strings.Cut(origin, ":")
-			if !found {
-				return axi.Failure("orphan_refused", "Orphan has no workspace Member", false)
-			}
-			matched := false
-			for i := range members {
-				if members[i].Name == memberName {
-					if _, err := gitOutput(ctx.Context, members[i].Root, "rev-parse", "--verify", "refs/heads/"+ref); err != nil {
-						return err
-					}
-					merged := members[i].BaseRef
-					repos, err := db.TaskRepos(ctx.Context, source.ID)
-					if err != nil {
-						return err
-					}
-					for _, repo := range repos {
-						if repo.Repo == memberName && repo.MergedRef != "" {
-							merged = repo.MergedRef
-							break
-						}
-					}
-					orphanBaseRef := members[i].BaseRef
-					if _, explicit := branchSelection(brief.Base, brief.BaseByRepo, members[i].Name, ""); !explicit && members[i].TargetBranch != "" {
-						orphanBaseRef, err = selectedBranchRef(ctx.Context, members[i].Root, members[i].TargetBranch, "target")
-						if err != nil {
-							return err
-						}
-					}
-					base, err := orphanBase(ctx.Context, members[i].Root, "refs/heads/"+ref, merged, orphanBaseRef)
-					if err != nil {
-						return axi.Failure("orphan_conflict", err.Error(), false, "Repair the Orphan on the current target branch before retrying")
-					}
-					members[i].BaseRef = base
-					matched = true
-				}
-			}
-			if !matched {
-				return axi.Failure("orphan_refused", "Brief does not include the Orphan Member", false)
-			}
-		} else {
-			snapshot := "refs/heads/" + origin
-			merged := source.MergedRef
-			if merged == "" {
-				merged = source.BaseRef
-			}
-			orphanBaseRef := baseRef
-			if brief.Base == "" && targetBranch != "" {
-				orphanBaseRef, err = selectedBranchRef(ctx.Context, project.Root, targetBranch, "target")
-				if err != nil {
-					return err
-				}
-			}
-			baseRef, err = orphanBase(ctx.Context, project.Root, snapshot, merged, orphanBaseRef)
-			if err != nil {
-				return axi.Failure("orphan_conflict", err.Error(), false, "Repair the Orphan on the current target branch before retrying")
-			}
-		}
-	}
 	admissionLock, err := acquireFileLock(ctx.Context, filepath.Join(home, "projects", project.Name, "admission.lock"))
 	if err != nil {
 		return err
@@ -472,12 +364,8 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 		}
 	}()
 	branch := ""
-	if adoption != nil {
-		branch = adoption.Branch
-		baseRef = adoptionSource.BaseRef
-		targetBranch = taskTargetBranch(project, *adoptionSource)
-	}
-	if !queued && adoption == nil {
+
+	if !queued {
 		sequenceCandidate, err := nextTaskSequence(ctx.Context, db, project, home)
 		if err != nil {
 			return err
@@ -494,7 +382,7 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 		Type: brief.Type, ReviewsTaskID: reviewsTaskID, Title: brief.Title, ShortName: name, State: store.StateSpawning, ReportKind: brief.ReportKind,
 		Profile: resolution.Profile, DispatchRule: resolution.Rule, MergeMode: mode,
 		AutonomyReview: defaultValue(autonomy.Review, "ask"), AutonomyMerge: defaultValue(autonomy.Merge, "ask"),
-		Branch: branch, BaseRef: baseRef, TargetBranch: targetBranch, ReviewTargets: reviewTargets, Adoption: adoption,
+		Branch: branch, BaseRef: baseRef, TargetBranch: targetBranch, ReviewTargets: reviewTargets,
 	}
 	plan, err := resolveTaskPlan(ctx.Context, home, project, cfg, task, resolution, sourceBriefPath, briefData, members, choice)
 	if err != nil {
@@ -522,10 +410,8 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 	}
 	// Admission must finish before preparation can recover other Workers or
 	// allocate this Task's scratch, Sandbox, branch or pane.
-	if adoption != nil && plan.Execution.Mode != "sandbox" && plan.Execution.Mode != "" {
-		return axi.Failure("adoption_refused", "adopt requires Sandbox execution", false)
-	}
-	if !queued && adoption == nil {
+
+	if !queued {
 		if err := retryBusy(ctx.Context, admissionPreparationAttempts, admissionPreparationDelay, func() error {
 			_, err := s.prepareProjectForTask(ctx.Context, db, project)
 			return err
@@ -536,10 +422,10 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 		task.State = store.StateQueued
 		task.Branch = ""
 	}
-	crashIntentAt("start", "before", "task.create")
+	crashActionAt("start", "before", "task.create")
 	var taskID int64
 	var sequence int
-	var intent store.Intent
+	var intent store.Action
 	if queued {
 		taskID, sequence, err = createTaskWithSequence(ctx.Context, db, project, home, task)
 	} else {
@@ -556,9 +442,7 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 	if errors.Is(err, store.ErrWorkerLimit) {
 		return axi.Failure("worker_limit", fmt.Sprintf("%s reached max_workers=%d during Task admission", project.Name, cfg.Defaults.MaxWorkers), false, "Wait for a Task to finish or use `--queue` to admit the Task without starting")
 	}
-	if errors.Is(err, store.ErrTaskAdoptionChanged) {
-		return axi.Failure("adoption_refused", err.Error(), false)
-	}
+
 	if errors.Is(err, store.ErrTaskBranchExists) {
 		return branchTaken(branch, "in Project "+project.Name+" Task history")
 	}
@@ -579,10 +463,10 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 		result := axi.Object{{Key: "task", Value: taskIDString(sequence)}, {Key: "type", Value: brief.Type}, {Key: "name", Value: name}, {Key: "state", Value: string(store.StateQueued)}, {Key: "wait_reason", Value: waitReason}, {Key: "profile", Value: resolution.Profile}, {Key: "help", Value: []any{"Task admitted durably without a Sandbox, branch or Worker; inspect it with `posse show " + taskIDString(sequence) + "`"}}}
 		return ctx.Print(append(result, startPlanFields(cfg, project, brief, plan)...))
 	}
-	defer func() { _ = db.FinishIntent(ctx.Context, intent.ID, intent.ProcessID) }()
+	defer func() { _ = db.FinishAction(ctx.Context, intent.ID, intent.ProcessID) }()
 	_ = admissionLock.Close()
 	admissionLock = nil
-	crashIntentAt("start", "after", "task.create")
+	crashActionAt("start", "after", "task.create")
 	task, err = db.TaskByID(ctx.Context, project.ID, taskID)
 	if err != nil {
 		return err
@@ -595,13 +479,13 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 	return s.launchAdmittedTask(ctx, db, home, project, cfg, task, taskID, sequence, intent, plan, brief, briefData, resolution, mode, name, members, true)
 }
 
-func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string, project store.Project, cfg config.Config, task store.Task, taskID int64, sequence int, intent store.Intent, plan taskplan.Plan, brief dispatch.Brief, briefData []byte, resolution dispatch.Resolution, mode, name string, members []taskMember, report bool) error {
+func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string, project store.Project, cfg config.Config, task store.Task, taskID int64, sequence int, intent store.Action, plan taskplan.Plan, brief dispatch.Brief, briefData []byte, resolution dispatch.Resolution, mode, name string, members []taskMember, report bool) error {
 	if err := workerConfinementRequired(cfg.Sandbox.Confine); err != nil {
 		_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, err.Error())
 		return err
 	}
 	var scratchPath string
-	if err := s.runIntentStep(ctx.Context, db, intent, "scratch.create", func() error {
+	if err := s.runActionStep(ctx.Context, db, intent, "scratch.create", func() error {
 		var createErr error
 		scratchPath, createErr = ensureTaskScratchForTask(ctx.Context, db, home, project, task)
 		return createErr
@@ -620,7 +504,7 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 	}
 	kind := taskKind(cfg, task)
 	var sandbox store.Sandbox
-	err = s.runIntentStep(ctx.Context, db, intent, "sandbox.acquire", func() error {
+	err = s.runActionStep(ctx.Context, db, intent, "sandbox.acquire", func() error {
 		var acquireErr error
 		if project.IsWorkspace() {
 			sandbox, acquireErr = s.acquireWorkspaceSandbox(ctx.Context, db, project, task, members, home, cfg.Pool.Clean, cfg.Pool.Setup, plan.Execution.RootContext)
@@ -636,7 +520,7 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 	task.SandboxID = sandbox.ID
 	task.WorktreePath = sandbox.Path
 	var opened openedTab
-	err = s.runIntentStep(ctx.Context, db, intent, "pane.open", func() error {
+	err = s.runActionStep(ctx.Context, db, intent, "pane.open", func() error {
 		var callErr error
 		opened, callErr = s.openWorkerTab(ctx.Context, db, home, project, task, sandbox.Path, kind)
 		return callErr
@@ -645,7 +529,7 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 		_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, err.Error())
 		return err
 	}
-	if err := s.runIntentStep(ctx.Context, db, intent, "pane.record", func() error {
+	if err := s.runActionStep(ctx.Context, db, intent, "pane.record", func() error {
 		return db.UpdateTaskWorkspace(ctx.Context, taskID, opened.WorkspaceID, opened.PaneID)
 	}); err != nil {
 		_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, err.Error())
@@ -656,13 +540,13 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 		_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, err.Error())
 		return err
 	}
-	if err := s.runIntentStep(ctx.Context, db, intent, "scratch.environment", func() error {
+	if err := s.runActionStep(ctx.Context, db, intent, "scratch.environment", func() error {
 		return exportTaskScratch(ctx.Context, s, opened.PaneID, scratchPath, task.ContainmentMarker, project.Name, taskIDString(task.Seq))
 	}); err != nil {
 		_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, err.Error())
 		return err
 	}
-	if err := s.runIntentStep(ctx.Context, db, intent, "containment.setup", func() error {
+	if err := s.runActionStep(ctx.Context, db, intent, "containment.setup", func() error {
 		return s.enterTaskScope(ctx.Context, home, project, task, opened.PaneID)
 	}); err != nil {
 		_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, err.Error())
@@ -671,7 +555,7 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 	s.relabelProjectTabs(ctx.Context, db, project)
 	worktreePath := filepath.Clean(sandbox.Path)
 	if kindConfig, ok := cfg.Kinds[resolution.Resolved.Kind]; ok {
-		prepareErr := s.runIntentStep(ctx.Context, db, intent, "repository.prepare", func() error {
+		prepareErr := s.runActionStep(ctx.Context, db, intent, "repository.prepare", func() error {
 			if project.IsWorkspace() && kindConfig.Prepare == "claude-trust" {
 				worktrees := map[string]string{}
 				for _, member := range members {
@@ -691,7 +575,7 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 	argsForAgent := plan.Launch.Arguments("")
 	launchIdentity := configuredLaunchIdentity(resolution.Profile, resolution.Resolved, cfg.Kinds[resolution.Resolved.Kind], argsForAgent)
 	launch := 0
-	err = s.runIntentStep(ctx.Context, db, intent, "agent.sequence", func() error {
+	err = s.runActionStep(ctx.Context, db, intent, "agent.sequence", func() error {
 		var launchErr error
 		launch, launchErr = db.NextTaskLaunchWithIdentity(ctx.Context, taskID, resolution.Profile, launchIdentity.ConfiguredModel, launchIdentity.ModelKnown)
 		return launchErr
@@ -701,13 +585,13 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 		return err
 	}
 	workerName := agentName(project.Name, sequence, launch)
-	if err := s.runIntentStep(ctx.Context, db, intent, "agent.record", func() error {
+	if err := s.runActionStep(ctx.Context, db, intent, "agent.record", func() error {
 		return db.UpdateTaskLaunch(ctx.Context, taskID, worktreePath, opened.WorkspaceID, opened.PaneID, worktreeLabel, workerName)
 	}); err != nil {
 		_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, err.Error())
 		return err
 	}
-	if err := s.runIntentStep(ctx.Context, db, intent, "pane.label", func() error {
+	if err := s.runActionStep(ctx.Context, db, intent, "pane.label", func() error {
 		_, callErr := s.herdrCall(ctx.Context, "pane.rename", map[string]any{"pane_id": opened.PaneID, "label": worktreeLabel})
 		return callErr
 	}); err != nil {
@@ -743,18 +627,18 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 	}
 	briefPath := filepath.Join(taskHome, "brief.md")
 	launchPath := filepath.Join(taskHome, "launch.md")
-	if err := s.runIntentStep(ctx.Context, db, intent, "brief.write", func() error { return writeFile(briefPath, briefData) }); err != nil {
+	if err := s.runActionStep(ctx.Context, db, intent, "brief.write", func() error { return writeFile(briefPath, briefData) }); err != nil {
 		_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, err.Error())
 		return err
 	}
-	if err := s.runIntentStep(ctx.Context, db, intent, "selected.inputs", func() error { return writeSelectedInputFiles(taskHome, plan.Inputs) }); err != nil {
+	if err := s.runActionStep(ctx.Context, db, intent, "selected.inputs", func() error { return writeSelectedInputFiles(taskHome, plan.Inputs) }); err != nil {
 		_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, err.Error())
 		return err
 	}
 	launchContents := workerProtocol(home, project, task, brief, briefPath, scratchPath, plan.Execution.RootContext, fmt.Sprintf("launch:%d", launch)) + selectedInputProtocol(taskHome, plan.Inputs) + roleSkillProtocol(&plan, task) + workspaceProtocol(project, members, plan.Execution.RootContext) + workerWaitRules(kindConfig) + "\n\n" + brief.Body + "\n"
 	launchContents = appendPreferenceInstructions(launchContents, "worker", planPreferences(&plan))
 	launchContents = appendKnowledgeInstructions(launchContents, project, planKnowledge(&plan))
-	if err := s.runIntentStep(ctx.Context, db, intent, "launch.write", func() error { return writeFile(launchPath, []byte(launchContents)) }); err != nil {
+	if err := s.runActionStep(ctx.Context, db, intent, "launch.write", func() error { return writeFile(launchPath, []byte(launchContents)) }); err != nil {
 		_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, err.Error())
 		return err
 	}
@@ -776,7 +660,7 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 		_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, err.Error())
 		return err
 	}
-	err = s.runIntentStep(ctx.Context, db, intent, "agent.start", func() error {
+	err = s.runActionStep(ctx.Context, db, intent, "agent.start", func() error {
 		return s.launchAgent(ctx.Context, opened.PaneID, workerName, kind, argsForAgent, workerEnv, filepath.Join(taskHome, "agent-launch.sh"))
 	})
 	if err != nil {
@@ -789,7 +673,7 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 		err = s.waitAgentReady(ctx.Context, opened.PaneID)
 	}
 	if err == nil && !openingPrompt {
-		err = s.runIntentStep(ctx.Context, db, intent, "agent.prompt", func() error {
+		err = s.runActionStep(ctx.Context, db, intent, "agent.prompt", func() error {
 			return s.deliverLaunchPromptFocused(ctx.Context, opened.PaneID, openingText)
 		})
 	}
@@ -798,18 +682,18 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 		return err
 	}
 
-	if err := s.runIntentStep(ctx.Context, db, intent, "pane.metadata", func() error {
+	if err := s.runActionStep(ctx.Context, db, intent, "pane.metadata", func() error {
 		return s.refreshWorkerDisplay(ctx.Context, db, project, taskID, kind)
 	}); err != nil {
 		_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, err.Error())
 		return err
 	}
-	if err := s.runIntentStep(ctx.Context, db, intent, "task.working", func() error {
+	if err := s.runActionStep(ctx.Context, db, intent, "task.working", func() error {
 		return db.Transition(ctx.Context, taskID, store.StateSpawning, store.StateWorking, "cli", "Herdr started the Worker and saw it begin the Brief prompt")
 	}); err != nil {
 		return err
 	}
-	if err := db.FinishIntent(ctx.Context, intent.ID, os.Getpid()); err != nil {
+	if err := db.FinishAction(ctx.Context, intent.ID, os.Getpid()); err != nil {
 		return err
 	}
 	if err := s.regenerateProjects(ctx.Context, db); err != nil {
@@ -998,17 +882,17 @@ func createTaskWithSequence(ctx context.Context, db *store.DB, project store.Pro
 	return db.CreateTaskWithSequence(ctx, project.ID, project.Name, task, taskSequenceOccupied(ctx, db, project, home))
 }
 
-func createTaskWithSequenceAndIntent(ctx context.Context, db *store.DB, project store.Project, home string, task store.Task, maxWorkers int) (int64, int, store.Intent, error) {
+func createTaskWithSequenceAndIntent(ctx context.Context, db *store.DB, project store.Project, home string, task store.Task, maxWorkers int) (int64, int, store.Action, error) {
 	var taskID int64
 	var sequence int
-	var intent store.Intent
+	var intent store.Action
 	err := withSandboxStateLock(ctx, db, func() error {
 		var err error
 		taskID, sequence, err = db.CreateTaskWithSequenceAndIntentWithinLimit(ctx, project.ID, project.Name, task, "start", os.Getpid(), maxWorkers, taskSequenceOccupied(ctx, db, project, home))
 		if err != nil {
 			return err
 		}
-		intent, err = db.IntentByTask(ctx, taskID)
+		intent, err = db.ActionByTask(ctx, taskID)
 		return err
 	})
 	return taskID, sequence, intent, err
@@ -1225,7 +1109,7 @@ func (s *Service) failSpawn(ctx context.Context, db *store.DB, project store.Pro
 	if err := s.regenerateProjects(ctx, db); err != nil {
 		return err
 	}
-	return s.finishTaskIntent(ctx, db, id)
+	return s.finishTaskAction(ctx, db, id)
 }
 
 // storeInstructionFile copies a Lead instruction into the Task directory under the next free number, so the Worker reads a stable copy.
@@ -1777,7 +1661,7 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 		if errors.Is(err, store.ErrTaskMergeInProgress) {
 			return axi.Failure("merge_in_progress", "cannot reopen the Task because its merge has started or is in progress", false, "Wait for the Lead to resolve the merge outcome before retrying the Signal")
 		}
-		if errors.Is(err, store.ErrIntentOwned) {
+		if errors.Is(err, store.ErrActionOwned) {
 			return axi.Failure("task_intent_active", "cannot reopen the Task while another Task operation is in progress", true, "Retry `posse signal working` after the active operation finishes")
 		}
 		if errors.Is(err, store.ErrReviewTargetUnbound) {
@@ -2011,7 +1895,7 @@ func (s *Service) send(ctx *axi.Context, args []string) (returnErr error) {
 		if task.Type != "change" {
 			return axi.Failure("message_refused", "Task is not accepting Worker instructions in state merging because it is not a Change Task", false, "Run `posse show "+taskIDString(task.Seq)+"` to inspect this Task")
 		}
-		intent, intentErr := db.IntentByTask(ctx.Context, task.ID)
+		intent, intentErr := db.ActionByTask(ctx.Context, task.ID)
 		if intentErr == nil && intent.Command == "merge --execute" && intentProcessAlive(intent) {
 			id := taskIDString(task.Seq)
 			return axi.Failure("intent_active", "Task has an active merge --execute command", true, "Let `posse merge "+id+" --execute` finish before retrying `posse send "+id+" <message>`")
@@ -2065,7 +1949,6 @@ func (s *Service) send(ctx *axi.Context, args []string) (returnErr error) {
 		return err
 	}
 	// The instruction is already queued, so a failed record must not fail the send.
-	_ = db.RecordIntervention(ctx.Context, project.ID, task.ID, store.InterventionSend, parsed.Flags["reason"])
 	if parsed.Bool("queue") {
 		if err := s.regenerateProjects(ctx.Context, db); err != nil {
 			return err
@@ -2405,7 +2288,6 @@ func (s *Service) keys(ctx *axi.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	_ = db.RecordIntervention(ctx.Context, project.ID, task.ID, store.InterventionKeys, "")
 	return ctx.Print(axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "keys", Value: args[1:]}, {Key: "state", Value: "sent"}, {Key: "help", Value: []any{"Run `posse peek " + taskIDString(task.Seq) + "` to inspect the pane"}}})
 }
 
@@ -2452,7 +2334,7 @@ func (s *Service) interrupt(ctx *axi.Context, args []string) error {
 	if task, err = s.currentTask(ctx.Context, db, project, args[0]); err != nil {
 		return err
 	}
-	outcome, err := s.interruptTask(ctx.Context, task, cfg, false)
+	outcome, err := s.interruptTask(ctx.Context, db, task, cfg, false)
 	if err != nil {
 		return err
 	}
@@ -2476,7 +2358,7 @@ func (s *Service) interrupt(ctx *axi.Context, args []string) error {
 	})
 }
 
-func (s *Service) interruptTask(ctx context.Context, task store.Task, cfg config.Config, redirecting bool) (interruptOutcome, error) {
+func (s *Service) interruptTask(ctx context.Context, db *store.DB, task store.Task, cfg config.Config, redirecting bool) (interruptOutcome, error) {
 	snapshot, err := s.snapshot(ctx)
 	if err != nil {
 		return interruptOutcome{}, err
@@ -2506,6 +2388,11 @@ func (s *Service) interruptTask(ctx context.Context, task store.Task, cfg config
 	if len(keys) == 0 {
 		return interruptOutcome{}, axi.Failure("interrupt_unsupported_kind", "no abort key sequence is configured for Worker kind "+kind, false, "Set `kinds."+kind+".interrupt_keys` to the harness sequence that stops a running turn")
 	}
+	action, err := s.startTaskAction(ctx, db, task.ProjectID, task.ID, "interrupt")
+	if err != nil {
+		return interruptOutcome{}, err
+	}
+	defer db.FinishAction(context.WithoutCancel(ctx), action.ID, action.ProcessID)
 	if _, err := s.herdrCall(ctx, "agent.send_keys", map[string]any{"target": pane.PaneID, "keys": keys}); err != nil {
 		return interruptOutcome{}, err
 	}
@@ -2565,7 +2452,6 @@ func (s *Service) sendInterrupt(ctx *axi.Context, db *store.DB, project store.Pr
 	if err != nil {
 		return err
 	}
-	_ = db.RecordIntervention(ctx.Context, project.ID, task.ID, store.InterventionInterrupt, sendReason)
 	reservationCtx, stopReservation := keepMessageDeliveryClaimsAlive(ctx.Context, db, task.ID, messageID, token)
 	reservationStopped := false
 	defer func() {
@@ -2582,7 +2468,7 @@ func (s *Service) sendInterrupt(ctx *axi.Context, db *store.DB, project store.Pr
 		}
 		return s.regenerateProjects(ctx.Context, db)
 	}
-	outcome, err := s.interruptTask(reservationCtx, task, cfg, true)
+	outcome, err := s.interruptTask(reservationCtx, db, task, cfg, true)
 	if err != nil {
 		return errors.Join(err, cleanupUnsent())
 	}
@@ -2744,17 +2630,6 @@ func (s *Service) relaunch(ctx *axi.Context, args []string) error {
 	return ctx.Print(axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: state}, {Key: "worker", Value: result.Worker}, {Key: "pane", Value: result.Pane}, {Key: "sandbox", Value: task.WorktreePath}, {Key: "help", Value: []any{"Run `posse show " + taskIDString(task.Seq) + "` to inspect the relaunched Worker"}}})
 }
 
-func relaunchReason(automatic bool, requestedProfile string) string {
-	switch {
-	case !automatic:
-		return "lead"
-	case requestedProfile != "":
-		return "quota_fallback"
-	default:
-		return "recovery"
-	}
-}
-
 type relaunchResult struct {
 	Worker string
 	Pane   string
@@ -2762,9 +2637,6 @@ type relaunchResult struct {
 
 func (s *Service) relaunchTask(ctx context.Context, db *store.DB, home string, project store.Project, cfg config.Config, task store.Task, requestedProfile string) (relaunchResult, error) {
 	result, err := s.relaunchTaskAttempt(ctx, db, home, project, cfg, task, requestedProfile, false)
-	if err == nil {
-		err = db.ResetTaskRecovery(ctx, task.ID)
-	}
 	return result, err
 }
 
@@ -2923,16 +2795,13 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 		return failure(axi.Failure("relaunch_sandbox_missing", "Task has no recorded Sandbox or branch", false))
 	}
 	launch := task.Launches + 1
-	payload := `{}`
-	if automatic {
-		payload = `{"automatic_recovery":true}`
-	}
-	intent, err := s.startTaskIntentWithPayload(ctx, db, project.ID, task.ID, "relaunch", payload)
+	payload := marshalJSON(map[string]any{"previous_launch": task.Launches, "profile": requestedProfile})
+	intent, err := s.startTaskActionWithPayload(ctx, db, project.ID, task.ID, "relaunch", payload)
 	if err != nil {
 		return failure(axi.Failure("intent_active", "Task already has an unfinished command", true, err.Error()))
 	}
-	defer func() { _ = db.FinishIntent(ctx, intent.ID, intent.ProcessID) }()
-	track := func(step string, action func() error) error { return s.runIntentStep(ctx, db, intent, step, action) }
+	defer func() { _ = db.FinishAction(ctx, intent.ID, intent.ProcessID) }()
+	track := func(step string, action func() error) error { return s.runActionStep(ctx, db, intent, step, action) }
 	if releasedSandbox {
 		snapshot, err := s.snapshot(ctx)
 		if err != nil {
@@ -3214,10 +3083,7 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 	if err := s.markRelaunchedWorking(ctx, db, project.ID, task.ID, automatic, snapshot.ServerStartedAt, track); err != nil {
 		return failure(err)
 	}
-	if err := db.RecordIntervention(ctx, project.ID, task.ID, store.InterventionRelaunch, relaunchReason(automatic, requestedProfile)); err != nil {
-		return failure(err)
-	}
-	if err := db.FinishIntent(ctx, intent.ID, intent.ProcessID); err != nil {
+	if err := db.FinishAction(ctx, intent.ID, intent.ProcessID); err != nil {
 		return failure(err)
 	}
 	if err := s.regenerateProjects(ctx, db); err != nil {
@@ -3680,11 +3546,11 @@ func (s *Service) relaunchNeverStarted(ctx context.Context, db *store.DB, home s
 	if count >= cfg.Defaults.MaxWorkers {
 		return failure(axi.Failure("worker_limit", fmt.Sprintf("%s already runs %d Workers (max_workers=%d)", project.Name, count, cfg.Defaults.MaxWorkers), false, "Wait for a Task to finish, then relaunch"))
 	}
-	intent, err := s.startTaskIntent(ctx, db, project.ID, task.ID, "start")
+	intent, err := s.startTaskAction(ctx, db, project.ID, task.ID, "start")
 	if err != nil {
 		return failure(axi.Failure("intent_active", "Task already has an unfinished command", true, err.Error()))
 	}
-	defer func() { _ = db.FinishIntent(ctx, intent.ID, intent.ProcessID) }()
+	defer func() { _ = db.FinishAction(ctx, intent.ID, intent.ProcessID) }()
 	if revision != nil {
 		if err := db.ReviseTaskPlan(ctx, task, *revision); err != nil {
 			return failure(err)

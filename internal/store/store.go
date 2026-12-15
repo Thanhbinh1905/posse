@@ -507,9 +507,9 @@ func (db *DB) ClaimQueuedTask(ctx context.Context, projectID, taskID int64, expe
 	}
 	bootID, startTime, _ := ProcessIdentityForPID(processID)
 	now := time.Now().UnixMilli()
-	if _, err := tx.ExecContext(ctx, `INSERT INTO intents(project_id,task_id,command,step,process_id,process_boot_id,process_start_time,updated_at,payload_json) VALUES(?,?,'start','done:task.admission',?,?,?,?, '{}')`, projectID, taskID, processID, bootID, startTime, now); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO actions(project_id,task_id,command,step,owner_pid,owner_boot_id,owner_start_time,updated_at,payload_json) VALUES(?,?,'start','done:task.admission',?,?,?,?, '{}')`, projectID, taskID, processID, bootID, startTime, now); err != nil {
 		if isUniqueConstraint(err) {
-			return false, ErrIntentOwned
+			return false, ErrActionOwned
 		}
 		return false, err
 	}
@@ -574,7 +574,7 @@ func (db *DB) TransitionLostUnlessTeardownIntent(ctx context.Context, taskID int
 	}
 	defer tx.Rollback()
 	var hasTeardown int
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM intents WHERE task_id=? AND command='teardown')`, taskID).Scan(&hasTeardown); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM actions WHERE state='pending' AND task_id=? AND command='teardown')`, taskID).Scan(&hasTeardown); err != nil {
 		return false, err
 	}
 	if hasTeardown != 0 {
@@ -982,7 +982,6 @@ type TaskLaunchIdentity struct {
 }
 
 type Task struct {
-	Adoption                 *TaskAdoptionRequest                      `toml:"-"`
 	planLoader               func(string, int) (*taskplan.Plan, error) `toml:"-"`
 	planJSONFingerprint      [32]byte                                  `toml:"-"`
 	planJSONFingerprintValid bool                                      `toml:"-"`
@@ -1121,11 +1120,7 @@ func (db *DB) createTaskWithSequence(ctx context.Context, projectID int64, proje
 		return 0, 0, err
 	}
 	if maxWorkers > 0 && task.State != StateQueued {
-		var excludedTaskID int64
-		if task.Adoption != nil {
-			excludedTaskID = task.Adoption.SourceTaskID
-		}
-		active, err := activeWorkerCount(ctx, db.queries.WithTx(tx.Tx), projectID, excludedTaskID)
+		active, err := activeWorkerCount(ctx, db.queries.WithTx(tx.Tx), projectID, 0)
 		if err != nil {
 			return 0, 0, err
 		}
@@ -1149,7 +1144,7 @@ func (db *DB) createTaskWithSequence(ctx context.Context, projectID int64, proje
 	if task.Branch == "" && !inPlace && task.State != StateQueued {
 		task.Branch = TaskBranchName(seq)
 	}
-	if task.Branch != "" && task.Adoption == nil {
+	if task.Branch != "" {
 		if branchSequence, ok := taskBranchSequence(task.Branch); ok && branchSequence != seq {
 			return 0, 0, ErrTaskBranchSequenceMismatch
 		}
@@ -1190,11 +1185,6 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'posse:' || ? || ':t' ||
 			return 0, 0, err
 		}
 	}
-	if task.Adoption != nil {
-		if err := adoptTaskTx(ctx, tx, projectID, id, task); err != nil {
-			return 0, 0, err
-		}
-	}
 	if len(task.ReviewTargets) != 0 {
 		if task.Type != "review" {
 			return 0, 0, ErrReviewVerdictType
@@ -1207,7 +1197,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'posse:' || ? || ':t' ||
 		return 0, 0, err
 	}
 	if intentCommand != "" {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO intents(project_id,task_id,command,step,process_id,updated_at,payload_json) VALUES(?,?,?,'done:task.create',?,?,'{}')`, projectID, id, intentCommand, processID, now); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO actions(project_id,task_id,command,step,owner_pid,updated_at,payload_json) VALUES(?,?,?,'done:task.create',?,?,'{}')`, projectID, id, intentCommand, processID, now); err != nil {
 			return 0, 0, err
 		}
 	}
@@ -1216,11 +1206,6 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'posse:' || ? || ':t' ||
 	}
 	if err := db.PersistTask(ctx, id); err != nil {
 		return 0, 0, err
-	}
-	if task.Adoption != nil {
-		if err := db.PersistTask(ctx, task.Adoption.SourceTaskID); err != nil {
-			return 0, 0, err
-		}
 	}
 	return id, seq, nil
 }
@@ -1626,9 +1611,6 @@ func (db *DB) NextLeadLaunch(ctx context.Context, projectID int64) (int, error) 
 	var launches int
 	err := db.QueryRowContext(ctx, `UPDATE projects SET lead_launches=lead_launches+1 WHERE id=? RETURNING lead_launches`, projectID).Scan(&launches)
 	if err != nil {
-		return 0, err
-	}
-	if err := db.RecordIntervention(ctx, projectID, 0, InterventionLeadLaunch, ""); err != nil {
 		return 0, err
 	}
 	return launches, db.PersistProject(ctx, projectID)
@@ -2262,7 +2244,7 @@ func (db *DB) recordWorkerSignal(ctx context.Context, task Task, verb, note stri
 func cancelPendingMergeIntentTx(ctx context.Context, tx *writeTx, taskID int64) error {
 	var intentID int64
 	var command, step string
-	err := tx.QueryRowContext(ctx, `SELECT id,command,step FROM intents WHERE task_id=?`, taskID).Scan(&intentID, &command, &step)
+	err := tx.QueryRowContext(ctx, `SELECT id,command,step FROM actions WHERE state='pending' AND task_id=?`, taskID).Scan(&intentID, &command, &step)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -2270,14 +2252,14 @@ func cancelPendingMergeIntentTx(ctx context.Context, tx *writeTx, taskID int64) 
 		return err
 	}
 	if command != "merge --execute" && command != "merge --open-pr" {
-		return fmt.Errorf("%w: %s", ErrIntentOwned, command)
+		return fmt.Errorf("%w: %s", ErrActionOwned, command)
 	}
 	step = strings.TrimPrefix(step, "resuming:")
 	step = strings.TrimPrefix(strings.TrimPrefix(step, "in_progress:"), "done:")
 	if step == "merge" || strings.HasPrefix(step, "merge:") || step == "pr.merge" || strings.HasPrefix(step, "pr.merge:") {
 		return ErrTaskMergeInProgress
 	}
-	result, err := tx.ExecContext(ctx, `DELETE FROM intents WHERE id=? AND task_id=?`, intentID, taskID)
+	result, err := tx.ExecContext(ctx, `UPDATE actions SET state='done',finished_at=? WHERE id=? AND task_id=?`, time.Now().UnixMilli(), intentID, taskID)
 	if err != nil {
 		return err
 	}
@@ -2286,7 +2268,7 @@ func cancelPendingMergeIntentTx(ctx context.Context, tx *writeTx, taskID int64) 
 		return err
 	}
 	if changed != 1 {
-		return ErrIntentOwned
+		return ErrActionOwned
 	}
 	return nil
 }
@@ -3228,12 +3210,6 @@ func (db *DB) MoveQueuedTaskToFront(ctx context.Context, projectID, taskID int64
 	return db.PersistTask(ctx, taskID)
 }
 
-func (db *DB) PendingGroupRecoveryTaskIDs(ctx context.Context, projectID int64, now int64) ([]int64, error) {
-	return db.queries.PendingGroupRecoveryTaskIDs(ctx, dbgen.PendingGroupRecoveryTaskIDsParams{ProjectID: projectID, NextAttemptAt: now})
-}
-
-// ProjectNeedsPass reports whether a Project has undelivered Notices or a Task
-// the Watch still acts on: not torn down, except failed or lost without a PR.
 func (db *DB) ProjectNeedsPass(ctx context.Context, projectID int64) (bool, error) {
 	var needed bool
 	err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks INDEXED BY tasks_project_state_idx

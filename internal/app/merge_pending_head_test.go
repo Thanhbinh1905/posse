@@ -44,10 +44,10 @@ func TestGitLabMergePendingRejectsMovedLiveHead(t *testing.T) {
 	if err != nil || observation.HeadSHA != f.headSHA || decodeChecks(observation.Checks).MergeRequested {
 		t.Fatalf("pre-merge observation = %+v err=%v", observation, err)
 	}
-	if err := f.db.StartIntent(ctx, f.project.ID, f.task.ID, "merge", "started", "{}", os.Getpid()); err != nil {
+	if err := f.db.StartAction(ctx, f.project.ID, f.task.ID, "merge", "started", "{}", os.Getpid()); err != nil {
 		t.Fatal(err)
 	}
-	intent, err := f.db.IntentByTask(ctx, f.task.ID)
+	intent, err := f.db.ActionByTask(ctx, f.task.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

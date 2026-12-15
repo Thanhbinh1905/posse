@@ -22,7 +22,7 @@ func (db *DB) AuthorizeTaskBranchRemoval(ctx context.Context, projectID, taskID,
 	defer tx.Rollback()
 	var intentProjectID, intentTaskID int64
 	var command, step string
-	if err := tx.QueryRowContext(ctx, `SELECT project_id,task_id,command,step FROM intents WHERE id=?`, intentID).Scan(&intentProjectID, &intentTaskID, &command, &step); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT project_id,task_id,command,step FROM actions WHERE id=?`, intentID).Scan(&intentProjectID, &intentTaskID, &command, &step); err != nil {
 		return err
 	}
 	if intentProjectID != projectID || intentTaskID != taskID || command != "teardown" || step != "in_progress:branch.remove" {

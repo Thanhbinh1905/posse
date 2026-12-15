@@ -1,7 +1,6 @@
 package app
 
 import (
-	"fmt"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -259,31 +258,7 @@ func (s *Service) applyDecision(out *axi.Context, args []string) error {
 			}
 			return out.Print(axi.Object{{Key: "decision", Value: id}, {Key: "state", Value: "torn-down"}})
 		}
-		if decision.Answer == "discard" {
-			target := project.Root
-			ref := strings.TrimPrefix(decision.Origin, "orphan:")
-			if project.IsWorkspace() {
-				name, branch, ok := strings.Cut(ref, ":")
-				if !ok {
-					return fmt.Errorf("invalid workspace Orphan origin")
-				}
-				member, err := projectTarget(out.Context, db, project, name)
-				if err != nil {
-					return err
-				}
-				target, ref = member.Root, branch
-			}
-			branchRef := "refs/heads/" + ref
-			sha, err := gitOutput(out.Context, target, "rev-parse", "--verify", branchRef)
-			if err == nil {
-				if _, err = gitOutput(out.Context, target, "update-ref", "-d", branchRef, sha); err != nil {
-					return err
-				}
-			}
-			return out.Print(axi.Object{{Key: "decision", Value: id}, {Key: "state", Value: "orphan_discarded"}})
-		}
-		branch := strings.TrimPrefix(decision.Origin, "orphan:")
-		return out.Print(axi.Object{{Key: "decision", Value: id}, {Key: "orphan", Value: branch}, {Key: "help", Value: []any{"Write a Change Brief for the follow-up and run `posse start --brief <file> [--name <display-name>] --from-orphan " + strconv.FormatInt(id, 10) + "`"}}})
+		return axi.Failure("decision_refused", "branch Orphan Decisions were removed", false)
 	case "pr_closed":
 		if decision.Answer == "discard" {
 			if task.State == store.StateTornDown {

@@ -288,7 +288,7 @@ func TestWorkingSignalReopensOwnCompletedTaskWithReason(t *testing.T) {
 						db.Close()
 						t.Fatal(err)
 					}
-					if err := db.StartIntent(ctx, fixture.project.ID, task.ID, "merge --execute", "started", `{}`, os.Getpid()); err != nil {
+					if err := db.StartAction(ctx, fixture.project.ID, task.ID, "merge --execute", "started", `{}`, os.Getpid()); err != nil {
 						db.Close()
 						t.Fatal(err)
 					}
@@ -322,7 +322,7 @@ func TestWorkingSignalReopensOwnCompletedTaskWithReason(t *testing.T) {
 							}
 							now = now.Add(time.Second)
 						}
-					} else if err := db.StartIntent(ctx, fixture.project.ID, task.ID, "merge --open-pr", "pr.lookup", `{}`, os.Getpid()); err != nil {
+					} else if err := db.StartAction(ctx, fixture.project.ID, task.ID, "merge --open-pr", "pr.lookup", `{}`, os.Getpid()); err != nil {
 						db.Close()
 						t.Fatal(err)
 					}
@@ -386,7 +386,7 @@ func TestWorkingSignalReopensOwnCompletedTaskWithReason(t *testing.T) {
 			if !found {
 				t.Fatalf("no worker_resumed Notice quoted %q: %#v", reason, notices)
 			}
-			if _, err := db.IntentByTask(ctx, task.ID); !store.IsNotFound(err) {
+			if _, err := db.ActionByTask(ctx, task.ID); !store.IsNotFound(err) {
 				t.Fatalf("pending Merge intent was not canceled: %v", err)
 			}
 			if initial == store.StateMerging {
@@ -423,7 +423,7 @@ func TestWorkingSignalRefusesWhilePullRequestMergeIsInFlight(t *testing.T) {
 		db.Close()
 		t.Fatal(err)
 	}
-	if err := db.StartIntent(ctx, fixture.project.ID, task.ID, "merge --execute", "in_progress:pr.merge:shop", `{}`, os.Getpid()); err != nil {
+	if err := db.StartAction(ctx, fixture.project.ID, task.ID, "merge --execute", "in_progress:pr.merge:shop", `{}`, os.Getpid()); err != nil {
 		db.Close()
 		t.Fatal(err)
 	}
@@ -460,7 +460,7 @@ func TestWorkingSignalRefusesWhilePullRequestMergeIsInFlight(t *testing.T) {
 	if err != nil || current.State != store.StateMerging {
 		t.Fatalf("in-flight merge refusal changed Task: %#v %v", current, err)
 	}
-	if _, err := db.IntentByTask(ctx, task.ID); err != nil {
+	if _, err := db.ActionByTask(ctx, task.ID); err != nil {
 		t.Fatalf("in-flight merge intent was canceled: %v", err)
 	}
 	signals, err := db.TaskSignals(ctx, task.ID, 10)

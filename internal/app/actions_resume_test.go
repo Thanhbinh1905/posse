@@ -43,7 +43,7 @@ func TestInterruptedStartWithoutPaneFailsAndReleasesSandbox(t *testing.T) {
 	if _, err := db.ExecContext(ctx, `UPDATE tasks SET mount_id=(SELECT id FROM mounts WHERE task_id=?),created_at=? WHERE id=?`, taskID, time.Now().Add(-6*time.Minute).UnixMilli(), taskID); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.StartIntent(ctx, project.ID, taskID, "start", "done:sandbox.acquire", `{}`, deadIntentProcessID); err != nil {
+	if err := db.StartAction(ctx, project.ID, taskID, "start", "done:sandbox.acquire", `{}`, deadIntentProcessID); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := config.Load(home, project.Name)
@@ -51,7 +51,7 @@ func TestInterruptedStartWithoutPaneFailsAndReleasesSandbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	service := testService(home, herdr.NewFake())
-	if err := service.reconcileIntents(ctx, db, project, cfg, herdr.Snapshot{}); err != nil {
+	if err := service.resumeActions(ctx, db, project, cfg, herdr.Snapshot{}, true, true, time.Now().UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
 	task, err := db.TaskByID(ctx, project.ID, taskID)
@@ -62,7 +62,7 @@ func TestInterruptedStartWithoutPaneFailsAndReleasesSandbox(t *testing.T) {
 	if err != nil || len(sandboxes) != 1 || sandboxes[0].State != "idle" || sandboxes[0].TaskID != 0 {
 		t.Fatalf("Sandbox after interrupted start = %#v, %v", sandboxes, err)
 	}
-	if _, err := db.IntentByTask(ctx, taskID); !store.IsNotFound(err) {
+	if _, err := db.ActionByTask(ctx, taskID); !store.IsNotFound(err) {
 		t.Fatalf("start intent remains after recovery: %v", err)
 	}
 }
@@ -116,7 +116,7 @@ use = "claude"
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := db.StartIntent(ctx, project.ID, taskID, "start", "done:agent.start", `{}`, deadIntentProcessID); err != nil {
+				if err := db.StartAction(ctx, project.ID, taskID, "start", "done:agent.start", `{}`, deadIntentProcessID); err != nil {
 					t.Fatal(err)
 				}
 				cfg, err := config.Load(home, project.Name)
@@ -131,7 +131,7 @@ use = "claude"
 				fake := herdr.NewFake()
 				fake.SnapshotValue = herdr.Snapshot{FocusedPaneID: focusedPaneID, Panes: []herdr.Pane{pane}}
 				service := testService(home, fake)
-				intent, err := db.IntentByTask(ctx, taskID)
+				intent, err := db.ActionByTask(ctx, taskID)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -139,7 +139,7 @@ use = "claude"
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := service.recoverStartIntent(ctx, db, project, cfg, task, intent, fake.SnapshotValue); err != nil {
+				if err := service.recoverStartAction(ctx, db, project, cfg, task, intent, fake.SnapshotValue); err != nil {
 					t.Fatal(err)
 				}
 				task, err = db.TaskByID(ctx, project.ID, taskID)
@@ -223,14 +223,14 @@ func TestInterruptedMergeIntentFinishesOrUndoesFromRepositoryState(t *testing.T)
 			if err := db.Transition(ctx, taskID, store.StateDone, store.StateMerging, "cli", "gate passed"); err != nil {
 				t.Fatal(err)
 			}
-			if err := db.StartIntent(ctx, project.ID, taskID, "merge --execute", "done:merge", `{}`, deadIntentProcessID); err != nil {
+			if err := db.StartAction(ctx, project.ID, taskID, "merge --execute", "done:merge", `{}`, deadIntentProcessID); err != nil {
 				t.Fatal(err)
 			}
 			cfg, err := config.Load(home, project.Name)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := testService(home, nil).reconcileIntents(ctx, db, project, cfg, herdr.Snapshot{}); err != nil {
+			if err := testService(home, nil).resumeActions(ctx, db, project, cfg, herdr.Snapshot{}, true, true, time.Now().UnixMilli()); err != nil {
 				t.Fatal(err)
 			}
 			task, err := db.TaskByID(ctx, project.ID, taskID)
@@ -244,7 +244,7 @@ func TestInterruptedMergeIntentFinishesOrUndoesFromRepositoryState(t *testing.T)
 			} else if task.State != store.StateDone || task.GatedSHA != "" {
 				t.Fatalf("unmerged recovery did not undo merging: %#v", task)
 			}
-			if _, err := db.IntentByTask(ctx, taskID); !store.IsNotFound(err) {
+			if _, err := db.ActionByTask(ctx, taskID); !store.IsNotFound(err) {
 				t.Fatalf("merge intent remains after recovery: %v", err)
 			}
 		})
@@ -282,14 +282,14 @@ func TestInterruptedTeardownObsoletesDecisionsAfterTaskCheckpoint(t *testing.T) 
 			t.Fatal(err)
 		}
 	}
-	if err := db.StartIntent(ctx, project.ID, taskID, "teardown", "done:task.torn_down", `{}`, deadIntentProcessID); err != nil {
+	if err := db.StartAction(ctx, project.ID, taskID, "teardown", "done:task.torn_down", `{}`, deadIntentProcessID); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := config.Load(home, project.Name)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := testService(home, nil).reconcileIntents(ctx, db, project, cfg, herdr.Snapshot{}); err != nil {
+	if err := testService(home, nil).resumeActions(ctx, db, project, cfg, herdr.Snapshot{}, true, true, time.Now().UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
 	pending, err := db.Decisions(ctx, project.ID, true)
@@ -337,14 +337,14 @@ func TestInterruptedTeardownRerunsThroughSandboxRelease(t *testing.T) {
 	if _, err := db.ExecContext(ctx, `UPDATE tasks SET mount_id=(SELECT id FROM mounts WHERE task_id=?) WHERE id=?`, taskID, taskID); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.StartIntent(ctx, project.ID, taskID, "teardown", "done:panes.close", `{}`, deadIntentProcessID); err != nil {
+	if err := db.StartAction(ctx, project.ID, taskID, "teardown", "done:panes.close", `{}`, deadIntentProcessID); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := config.Load(home, project.Name)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := testService(home, nil).reconcileIntents(ctx, db, project, cfg, herdr.Snapshot{}); err != nil {
+	if err := testService(home, nil).resumeActions(ctx, db, project, cfg, herdr.Snapshot{}, true, true, time.Now().UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
 	task, err := db.TaskByID(ctx, project.ID, taskID)
@@ -355,7 +355,7 @@ func TestInterruptedTeardownRerunsThroughSandboxRelease(t *testing.T) {
 	if err != nil || len(sandboxes) != 1 || sandboxes[0].State != "idle" || sandboxes[0].TaskID != 0 {
 		t.Fatalf("Sandbox after interrupted teardown = %#v, %v", sandboxes, err)
 	}
-	if _, err := db.IntentByTask(ctx, taskID); !store.IsNotFound(err) {
+	if _, err := db.ActionByTask(ctx, taskID); !store.IsNotFound(err) {
 		t.Fatalf("teardown intent remains after recovery: %v", err)
 	}
 }
@@ -402,7 +402,7 @@ func TestStartupTeardownRecoveryDoesNotFetchWhileReleasingSandbox(t *testing.T) 
 	if _, err := db.ExecContext(ctx, `UPDATE tasks SET mount_id=(SELECT id FROM mounts WHERE task_id=?) WHERE id=?`, taskID, taskID); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.StartIntent(ctx, project.ID, taskID, "teardown", "done:panes.close", `{}`, deadIntentProcessID); err != nil {
+	if err := db.StartAction(ctx, project.ID, taskID, "teardown", "done:panes.close", `{}`, deadIntentProcessID); err != nil {
 		t.Fatal(err)
 	}
 	gitTest(t, repo, "remote", "add", "origin", "https://blackhole.invalid/acme/repo.git")
@@ -427,7 +427,7 @@ func TestStartupTeardownRecoveryDoesNotFetchWhileReleasingSandbox(t *testing.T) 
 		t.Fatal(err)
 	}
 	service := testService(home, nil)
-	if err := service.reconcileIntentsMode(ctx, db, project, cfg, herdr.Snapshot{}, true, false); err != nil {
+	if err := service.resumeActions(ctx, db, project, cfg, herdr.Snapshot{}, true, false, time.Now().UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
 	task, err := db.TaskByID(ctx, project.ID, taskID)
@@ -442,46 +442,8 @@ func TestStartupTeardownRecoveryDoesNotFetchWhileReleasingSandbox(t *testing.T) 
 		contents, _ := os.ReadFile(fetchLog)
 		t.Fatalf("startup recovery fetched origin: %q (%v)", contents, err)
 	}
-	if _, err := db.IntentByTask(ctx, taskID); !store.IsNotFound(err) {
+	if _, err := db.ActionByTask(ctx, taskID); !store.IsNotFound(err) {
 		t.Fatalf("teardown intent remains after local recovery: %v", err)
-	}
-}
-
-func TestExhaustedAutomaticRecoveryFinishesAbandonedIntent(t *testing.T) {
-	ctx := context.Background()
-	root := t.TempDir()
-	repo := filepath.Join(root, "repo")
-	initRepo(t, repo)
-	home := filepath.Join(root, "posse")
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	project, err := db.CreateProject(ctx, "shop", repo, "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-	taskID, err := db.CreateTask(ctx, project.ID, store.Task{Seq: 1, Type: "change", Title: "Interrupted recovery", MergeMode: "local"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.StartIntent(ctx, project.ID, taskID, "relaunch", "done:agent.start", `{"automatic_recovery":true}`, deadIntentProcessID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO task_recovery(task_id,generation,attempts,status,last_error) VALUES(?,?,?,?,?)`, taskID, "generation", 3, "exhausted", "agent did not start"); err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := config.Load(home, project.Name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	service := testService(home, herdr.NewFake())
-	if err := service.reconcileIntentsMode(ctx, db, project, cfg, herdr.Snapshot{}, true, false); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.IntentByTask(ctx, taskID); !store.IsNotFound(err) {
-		t.Fatalf("exhausted automatic recovery intent remains: %v", err)
 	}
 }
 
@@ -518,14 +480,14 @@ func TestInterruptedCompletionTeardownCannotReleaseFailedTaskSandbox(t *testing.
 	if _, err := db.ExecContext(ctx, `UPDATE tasks SET mount_id=(SELECT id FROM mounts WHERE task_id=?) WHERE id=?`, taskID, taskID); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.StartIntent(ctx, project.ID, taskID, "teardown", "done:panes.close", `{}`, deadIntentProcessID); err != nil {
+	if err := db.StartAction(ctx, project.ID, taskID, "teardown", "done:panes.close", `{}`, deadIntentProcessID); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := config.Load(home, project.Name)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := testService(home, nil).reconcileIntents(ctx, db, project, cfg, herdr.Snapshot{}); err != nil {
+	if err := testService(home, nil).resumeActions(ctx, db, project, cfg, herdr.Snapshot{}, true, true, time.Now().UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
 	sandboxes, err := db.Sandboxes(ctx, project.ID)

@@ -27,7 +27,7 @@ func (s *Service) prRelease(ctx *axi.Context, args []string) error {
 			return prReleaseRefused("executor policy can change only after the Worker signals done", false)
 		}
 		if policy == "release" {
-			_, intentErr := db.IntentByTask(ctx.Context, target.task.ID)
+			_, intentErr := db.ActionByTask(ctx.Context, target.task.ID)
 			if store.IsNotFound(intentErr) {
 				applied, policyErr := db.DeliveryExecutorPolicy(ctx.Context, target.delivery.ID)
 				_, sandboxErr := db.SandboxByTask(ctx.Context, target.task.ID)
@@ -47,20 +47,20 @@ func (s *Service) prRelease(ctx *axi.Context, args []string) error {
 		var interruptedRelease, withdrawnFreshness bool
 		var err error
 		releaseStarted := false
-		if intent, intentErr := db.IntentByTask(ctx.Context, target.task.ID); intentErr == nil && intent.Command == "pr-release" && !intentProcessAlive(intent) {
-			claimed, claimErr := db.ClaimIntent(ctx.Context, intent.ID, intent.ProcessID, os.Getpid(), "resuming:"+intent.Step)
+		if intent, intentErr := db.ActionByTask(ctx.Context, target.task.ID); intentErr == nil && intent.Command == "pr-release" && !intentProcessAlive(intent) {
+			claimed, claimErr := db.ClaimAction(ctx.Context, intent.ID, intent.ProcessID, os.Getpid(), "resuming:"+intent.Step)
 			if claimErr != nil {
 				return claimErr
 			}
 			if !claimed {
-				return store.ErrIntentOwned
+				return store.ErrActionOwned
 			}
 			interruptedRelease = true
 			defer func() {
 				if releaseStarted {
 					return
 				}
-				if finishErr := db.FinishIntent(context.Background(), intent.ID, os.Getpid()); finishErr != nil {
+				if finishErr := db.FinishAction(context.Background(), intent.ID, os.Getpid()); finishErr != nil {
 					returnErr = errors.Join(returnErr, finishErr)
 				}
 			}()
@@ -284,7 +284,7 @@ func (s *Service) verifyDeliveryPreserved(ctx context.Context, db *store.DB, tar
 }
 
 func sandboxAtReleaseReset(ctx context.Context, db *store.DB, target stewardTarget, sandbox store.Sandbox, head string) bool {
-	intent, err := db.IntentByTask(ctx, target.task.ID)
+	intent, err := db.ActionByTask(ctx, target.task.ID)
 	if err != nil || intent.Command != "pr-release" {
 		return false
 	}
@@ -348,18 +348,18 @@ func (s *Service) suspendExecutor(ctx context.Context, task store.Task) error {
 
 func (s *Service) releaseExecutor(ctx context.Context, db *store.DB, target stewardTarget, cfg config.Config, beforeStop, onReleased, afterRelease func() error) (returnErr error) {
 	project, task := target.project, target.task
-	intent, err := s.startTaskIntentWithPayload(ctx, db, project.ID, task.ID, "pr-release", `{}`)
+	intent, err := s.startTaskActionWithPayload(ctx, db, project.ID, task.ID, "pr-release", `{}`)
 	if err != nil {
 		return err
 	}
 	defer func() {
 		if returnErr == nil {
-			returnErr = s.finishTaskIntent(context.Background(), db, task.ID)
+			returnErr = s.finishTaskAction(context.Background(), db, task.ID)
 			return
 		}
-		current, lookupErr := db.IntentByTask(context.Background(), task.ID)
+		current, lookupErr := db.ActionByTask(context.Background(), task.ID)
 		if lookupErr == nil && current.ID == intent.ID && strings.TrimPrefix(current.Step, "resuming:") == "started" {
-			if finishErr := db.FinishIntent(context.Background(), intent.ID, intent.ProcessID); finishErr != nil {
+			if finishErr := db.FinishAction(context.Background(), intent.ID, intent.ProcessID); finishErr != nil {
 				returnErr = errors.Join(returnErr, finishErr)
 			}
 		}
@@ -430,8 +430,8 @@ func (s *Service) releaseExecutor(ctx context.Context, db *store.DB, target stew
 	return nil
 }
 
-func releaseIntentStep(ctx context.Context, db *store.DB, intent store.Intent, step string, beforeAction, action func() error) error {
-	current, err := db.IntentByTask(ctx, intent.TaskID)
+func releaseIntentStep(ctx context.Context, db *store.DB, intent store.Action, step string, beforeAction, action func() error) error {
+	current, err := db.ActionByTask(ctx, intent.TaskID)
 	if err != nil {
 		return err
 	}
@@ -442,10 +442,10 @@ func releaseIntentStep(ctx context.Context, db *store.DB, intent store.Intent, s
 		}
 		return nil
 	}
-	if err := db.UpdateIntentStep(ctx, intent.ID, intent.ProcessID, "in_progress:"+step); err != nil {
+	if err := db.UpdateActionStep(ctx, intent.ID, intent.ProcessID, "in_progress:"+step); err != nil {
 		return err
 	}
-	crashIntentAt(intent.Command, "before", step)
+	crashActionAt(intent.Command, "before", step)
 	if beforeAction != nil {
 		if err := beforeAction(); err != nil {
 			return err
@@ -454,9 +454,9 @@ func releaseIntentStep(ctx context.Context, db *store.DB, intent store.Intent, s
 	if err := action(); err != nil {
 		return err
 	}
-	if err := db.UpdateIntentStep(ctx, intent.ID, intent.ProcessID, "done:"+step); err != nil {
+	if err := db.UpdateActionStep(ctx, intent.ID, intent.ProcessID, "done:"+step); err != nil {
 		return err
 	}
-	crashIntentAt(intent.Command, "after", step)
+	crashActionAt(intent.Command, "after", step)
 	return nil
 }

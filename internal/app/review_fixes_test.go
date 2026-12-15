@@ -199,11 +199,11 @@ func TestReviewAutoTeardownFailureWedgesReconcile(t *testing.T) {
 		}
 	}
 	notices, err := fixture.db.Notices(context.Background(), fixture.project.ID, false)
-	if err != nil || countNoticeKind(notices, "teardown_incomplete") != 1 {
-		t.Fatalf("automatic Teardown failure Notice count = %d, want one: %#v, %v", countNoticeKind(notices, "teardown_incomplete"), notices, err)
+	if err != nil || countNoticeKind(notices, "posse_error") != 1 {
+		t.Fatalf("automatic Teardown failure Notice count = %d, want one: %#v, %v", countNoticeKind(notices, "posse_error"), notices, err)
 	}
 	for _, notice := range notices {
-		if notice.TaskID == fixture.task.ID && notice.Kind == "teardown_incomplete" {
+		if notice.TaskID == fixture.task.ID && notice.Kind == "posse_error" {
 			if code, output, errOutput := fixture.run("inbox"); code != 0 {
 				t.Fatalf("acknowledge teardown Notice: %d %s %s", code, output, errOutput)
 			}
@@ -216,11 +216,11 @@ func TestReviewAutoTeardownFailureWedgesReconcile(t *testing.T) {
 		t.Fatalf("Watch retry after Notice acknowledgement failed: %d %s %s", code, output, errOutput)
 	}
 	notices, err = fixture.db.Notices(context.Background(), fixture.project.ID, false)
-	if err != nil || countNoticeKind(notices, "teardown_incomplete") != 1 {
+	if err != nil || countNoticeKind(notices, "posse_error") != 1 {
 		t.Fatalf("Watch retry after acknowledgement created another incomplete Notice: %#v, %v", notices, err)
 	}
 	for _, notice := range notices {
-		if notice.TaskID == fixture.task.ID && notice.Kind == "teardown_incomplete" && notice.AckedAt == 0 {
+		if notice.TaskID == fixture.task.ID && notice.Kind == "posse_error" && notice.AckedAt == 0 {
 			t.Fatalf("Watch retry delivered an actionable duplicate Notice: %#v", notice)
 		}
 	}
@@ -342,7 +342,7 @@ func TestReviewInterruptedPRCreateIsAdoptedOnReconcile(t *testing.T) {
 	if err := fixture.db.SetTaskGatedSHA(ctx, fixture.task.ID, fixture.headSHA); err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.db.StartIntent(ctx, fixture.project.ID, fixture.task.ID, "merge --open-pr", "done:pr.create", `{}`, 2147483647); err != nil {
+	if err := fixture.db.StartAction(ctx, fixture.project.ID, fixture.task.ID, "merge --open-pr", "done:pr.create", `{}`, 2147483647); err != nil {
 		t.Fatal(err)
 	}
 	openPRs := filepath.Join(fixture.root, "open-prs.json")
@@ -354,14 +354,14 @@ func TestReviewInterruptedPRCreateIsAdoptedOnReconcile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.service.reconcileIntents(ctx, fixture.db, fixture.project, cfg, herdr.Snapshot{}); err != nil {
+	if err := fixture.service.resumeActions(ctx, fixture.db, fixture.project, cfg, herdr.Snapshot{}, true, true, time.Now().UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
 	task, err := fixture.db.Task(ctx, fixture.project.ID, "t1")
 	if err != nil || task.State != store.StateMerging || task.PRURL != "https://github.com/acme/shop/pull/18" {
 		t.Fatalf("interrupted PR create was not adopted: task=%#v err=%v", task, err)
 	}
-	intents, err := fixture.db.Intents(ctx, fixture.project.ID)
+	intents, err := fixture.db.Actions(ctx, fixture.project.ID)
 	if err != nil || len(intents) != 0 {
 		t.Fatalf("recovered PR create intent remains: %#v err=%v", intents, err)
 	}
@@ -375,14 +375,14 @@ func TestInspectionDefersOpenPRRecoveryUntilLeadIsLive(t *testing.T) {
 			if err := fixture.db.SetTaskGatedSHA(ctx, fixture.task.ID, fixture.headSHA); err != nil {
 				t.Fatal(err)
 			}
-			if err := fixture.db.StartIntent(ctx, fixture.project.ID, fixture.task.ID, "merge --open-pr", "done:pr.create", `{}`, 2147483647); err != nil {
+			if err := fixture.db.StartAction(ctx, fixture.project.ID, fixture.task.ID, "merge --open-pr", "done:pr.create", `{}`, 2147483647); err != nil {
 				t.Fatal(err)
 			}
 			fixture.service.Herdr.(*herdr.Fake).SnapshotValue.Panes[0].AgentStatus = status
 			if _, err := fixture.service.prepareProjectModeWithRecoveryPolicy(ctx, fixture.db, fixture.project, false, false, true); err != nil {
 				t.Fatal(err)
 			}
-			intents, err := fixture.db.Intents(ctx, fixture.project.ID)
+			intents, err := fixture.db.Actions(ctx, fixture.project.ID)
 			if err != nil || len(intents) != 1 {
 				t.Fatalf("open PR recovery intent = %#v, err=%v", intents, err)
 			}
@@ -421,17 +421,24 @@ func TestReviewReconcileFailuresDoNotBlockCommandSurface(t *testing.T) {
 		if err := fixture.db.SetTaskGatedSHA(ctx, fixture.task.ID, fixture.headSHA); err != nil {
 			t.Fatal(err)
 		}
-		if err := fixture.db.StartIntent(ctx, fixture.project.ID, fixture.task.ID, "merge --open-pr", "done:pr.create", `{}`, 2147483647); err != nil {
+		if err := fixture.db.StartAction(ctx, fixture.project.ID, fixture.task.ID, "merge --open-pr", "done:pr.create", `{}`, 2147483647); err != nil {
 			t.Fatal(err)
 		}
 		t.Setenv("POSSE_TEST_GH_FAIL", "1")
 		if code, output, errOutput := fixture.run(); code != 0 {
 			t.Fatalf("posse was blocked by interrupted intent recovery: exit=%d output=%s error=%s", code, output, errOutput)
 		}
+		cfg, err := config.Load(fixture.home, fixture.project.Name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range 4 {
+			_ = fixture.service.resumeActions(ctx, fixture.db, fixture.project, cfg, herdr.Snapshot{}, true, true, time.Now().UnixMilli())
+		}
 		t.Setenv("POSSE_TEST_GH_FAIL", "")
 		assertReviewCommandSurface(t, fixture, workerRoot, false)
 		notices, err := fixture.db.Notices(ctx, fixture.project.ID, false)
-		if err != nil || countNoticeKind(notices, "intent_stuck") != 1 {
+		if err != nil || countNoticeKind(notices, "posse_error") != 1 {
 			t.Fatalf("intent recovery failure was not recorded once: notices=%#v err=%v", notices, err)
 		}
 	})

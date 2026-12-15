@@ -189,9 +189,6 @@ func TestWorkerDisplayUsesSidebarFieldsWithoutChangingCanonicalIdentity(t *testi
 	if metadata["title"] != "Stable output for workers · stable-output · /tmp/pool/shop/sandbox-2" || metadata["clear_display_agent"] != nil || metadata["display_agent"] != "claude" || metadata["pane_id"] != task.PaneID {
 		t.Fatalf("Worker display metadata = %#v", metadata)
 	}
-	if got := taskPaneLabel.FindString(task.PaneLabel); got != task.PaneLabel {
-		t.Fatalf("canonical pane label changed = %q", got)
-	}
 	tokens := metadata["tokens"].(map[string]string)
 	if tokens["posse_name"] != task.ShortName || tokens["posse_branch"] != task.Branch || tokens[taskPaneOwnershipTokenKey] != task.ContainmentMarker {
 		t.Fatalf("sidebar and Task ownership tokens = %#v, want name %q, branch %q, identity %q", tokens, task.ShortName, task.Branch, task.ContainmentMarker)
@@ -740,7 +737,7 @@ func TestQueuedTaskRefillsAfterRestartWithFrozenAdmission(t *testing.T) {
 	if tasks, err := db.Tasks(ctx, fixture.project.ID, true); err != nil || len(tasks) != 2 || tasks[1].ID != queued.ID {
 		t.Fatalf("refill recreated rather than resumed queued Task: tasks=%#v err=%v", tasks, err)
 	}
-	if _, err := db.IntentByTask(ctx, queued.ID); !store.IsNotFound(err) {
+	if _, err := db.ActionByTask(ctx, queued.ID); !store.IsNotFound(err) {
 		t.Fatalf("successful refill left a start intent behind: %v", err)
 	}
 }
@@ -1711,14 +1708,14 @@ func TestRelaunchResumesLegacySessionWithFullProfileArgumentsInSameSandbox(t *te
 	if err != nil || !foundProfileChanges["Profile changed from deep to fast"] || !foundProfileChanges["Profile changed from fast to codex-fast"] {
 		t.Fatalf("Profile history lost a change: %#v, %v", transitions, err)
 	}
-	if err := observer.StartIntent(ctx, project.ID, taskID, "relaunch", "done:agent.start", `{}`, deadIntentProcessID); err != nil {
+	if err := observer.StartAction(ctx, project.ID, taskID, "relaunch", "done:agent.start", `{}`, deadIntentProcessID); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err = config.Load(home, project.Name)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := service.reconcileIntents(ctx, observer, project, cfg, fake.SnapshotValue); err != nil {
+	if err := service.resumeActions(ctx, observer, project, cfg, fake.SnapshotValue, true, true, time.Now().UnixMilli()); err != nil {
 		t.Fatalf("interrupted relaunch did not recover: %v", err)
 	}
 	updated, err = observer.Task(ctx, project.ID, "t1")
@@ -1734,7 +1731,7 @@ func TestRelaunchResumesLegacySessionWithFullProfileArgumentsInSameSandbox(t *te
 	if err != nil || !reflect.DeepEqual(launchIdentities, wantLaunchIdentities) {
 		t.Fatalf("relaunch identity history = %#v, %v; want %#v", launchIdentities, err, wantLaunchIdentities)
 	}
-	if _, err := observer.IntentByTask(ctx, taskID); !store.IsNotFound(err) {
+	if _, err := observer.ActionByTask(ctx, taskID); !store.IsNotFound(err) {
 		t.Fatalf("relaunch intent remains after recovery: %v", err)
 	}
 }

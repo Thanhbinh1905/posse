@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -149,7 +150,7 @@ func (s *Service) typeIntoBeforeWithSubmissionGate(ctx context.Context, paneID, 
 	}
 	submit := func() error {
 		if method == "agent.prompt" {
-			crashIntentAt("send", "before", "message.prompt")
+			crashActionAt("send", "before", "message.prompt")
 		}
 		_, err := s.herdrCall(ctx, method, params)
 		return err
@@ -230,6 +231,14 @@ func (s *Service) launchAgent(ctx context.Context, paneID, name, kind string, ar
 	for _, line := range lines {
 		longest = max(longest, len(line))
 	}
+	exitReport := ""
+	if env["POSSE_TASK"] != "" && shellFunctionName.MatchString(command) && !nonPOSIXShells[s.paneShellName(ctx, paneID)] {
+		binary, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		exitReport = shellQuote(binary) + ` _event herdr pane.exited '{}'; true`
+	}
 	if longest > ttyLineMaxBytes {
 		if !shellFunctionName.MatchString(command) {
 			return axi.Failure("launch_line_too_long", fmt.Sprintf("the %s launch needs a %d-byte shell line, over the %d-byte tty line limit, and %s cannot be a shell function name", kind, longest, ttyLineMaxBytes, command), false, "Shorten the Profile arguments or launch environment")
@@ -237,11 +246,18 @@ func (s *Service) launchAgent(ctx context.Context, paneID, name, kind string, ar
 		if shell := s.paneShellName(ctx, paneID); nonPOSIXShells[shell] {
 			return axi.Failure("launch_shell_unsupported", fmt.Sprintf("the %s launch needs a %d-byte shell line, over the %d-byte tty line limit, and the pane shell %s cannot source the POSIX launch script", kind, longest, ttyLineMaxBytes, shell), false, "Use a POSIX pane shell such as sh, bash or zsh, or shorten the Profile arguments or launch environment")
 		}
-		contents := strings.Join(append(lines, command+"() {", "\tunset -f "+command, "\tcommand "+launch+` "$@"`, "}"), "\n") + "\n"
+		body := []string{command + "() {", "\tunset -f " + command, "\tcommand " + launch + ` "$@"`}
+		if exitReport != "" {
+			body = append(body, "\t"+exitReport)
+		}
+		body = append(body, "}")
+		contents := strings.Join(append(lines, body...), "\n") + "\n"
 		if err := writeFile(script, []byte(contents)); err != nil {
 			return err
 		}
 		lines, args = []string{". " + shellQuote(script)}, []string{}
+	} else if exitReport != "" {
+		lines = append(lines, command+"() { unset -f "+command+"; command "+command+` "$@"; `+exitReport+"; }")
 	}
 	for _, line := range lines {
 		if err := s.sendLaunchInput(ctx, paneID, line); err != nil {
