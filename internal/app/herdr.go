@@ -238,7 +238,7 @@ func (s *Service) launchAgent(ctx context.Context, paneID, name, kind string, ar
 			return err
 		}
 		// A foreground reporter looks like a replacement agent to stopPaneAgent.
-		exitReport = shellQuote(binary) + ` _event herdr pane.exited '{}' & wait "$!"`
+		exitReport = shellQuote(binary) + ` _event herdr pane.exited '{}' & wait $!`
 	}
 	if longest > ttyLineMaxBytes {
 		if !shellFunctionName.MatchString(command) {
