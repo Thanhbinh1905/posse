@@ -574,7 +574,7 @@ func TestBackupDailyReclaimsStaleLock(t *testing.T) {
 	}
 }
 
-func TestRebuildRestoresPRWatchFailureStreakAndClearsIntentRuntimeForeignKeys(t *testing.T) {
+func TestRebuildClearsIntentRuntimeForeignKeys(t *testing.T) {
 	ctx := context.Background()
 	home := t.TempDir()
 	db, err := Open(home)
@@ -591,9 +591,6 @@ func TestRebuildRestoresPRWatchFailureStreakAndClearsIntentRuntimeForeignKeys(t 
 	}
 	prURL := "https://github.com/acme/shop/pull/1"
 	if err := db.UpdateTaskMerge(ctx, taskID, prURL, ""); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.RecordPRTaskWatchFailure(ctx, project.ID, taskID, "", prURL, 1, "offline", "watch failed"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.ExecContext(ctx, `INSERT INTO mounts(project_id,n,path,state,task_id) VALUES(?,1,?,'held',?)`, project.ID, filepath.Join(home, "sandbox"), taskID); err != nil {
@@ -616,11 +613,6 @@ func TestRebuildRestoresPRWatchFailureStreakAndClearsIntentRuntimeForeignKeys(t 
 	}
 	if _, err := db.RebuildFromSnapshots(ctx, home); err != nil {
 		t.Fatalf("rebuild failed with dependent rows present: %v", err)
-	}
-	var failureRows, failureCount int
-	var failureURL, failureMessage string
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*),COALESCE(MAX(consecutive_failures),0),COALESCE(MAX(pr_url),''),COALESCE(MAX(last_error),'') FROM pr_task_watch_failures`).Scan(&failureRows, &failureCount, &failureURL, &failureMessage); err != nil || failureRows != 1 || failureCount != 1 || failureURL != prURL || failureMessage != "offline" {
-		t.Fatalf("rebuild did not restore the PR watch failure streak: rows=%d count=%d url=%q error=%q err=%v", failureRows, failureCount, failureURL, failureMessage, err)
 	}
 	var approvals int
 	var actor, source, observed string

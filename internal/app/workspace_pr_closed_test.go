@@ -16,7 +16,7 @@ func TestWorkspaceClosedMemberRaisesDecisionWithoutReopeningTask(t *testing.T) {
 	if err := os.MkdirAll(bin, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	script := "#!/bin/sh\ncase \"$1 $2\" in\n  'pr list') echo '[]' ;;\n  'pr create') echo 'https://github.com/acme/worker/pull/7' ;;\n  'pr view') cat \"$POSSE_TEST_GH_VIEW\" ;;\n  *) exit 90 ;;\nesac\n"
+	script := "#!/bin/sh\ncase \"$1 $2\" in\n  'pr list') echo '[]' ;;\n  'pr create') echo 'https://github.com/acme/worker/pull/7' ;;\n  'pr view') cat \"$POSSE_TEST_GH_VIEW\" ;;\n  'api graphql') " + fakeGraphQLFromViews(`"$POSSE_TEST_GH_VIEW"`) + " ;;\n  *) exit 90 ;;\nesac\n"
 	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func TestWorkspaceClosedMemberRaisesDecisionWithoutReopeningTask(t *testing.T) {
 	writeView("CLOSED")
 	ctx := context.Background()
 	for tick := 0; tick < 2; tick++ {
-		if err := f.service.pollWorkspacePullRequests(ctx, f.db, f.project, f.config(), true); err != nil {
+		if err := f.service.pollProjectPullRequests(ctx, f.db, f.project, f.config(), true); err != nil {
 			t.Fatal(err)
 		}
 	}

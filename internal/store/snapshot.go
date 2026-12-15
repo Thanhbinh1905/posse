@@ -87,7 +87,6 @@ type TaskSnapshot struct {
 	ReportReviews             []ReportReview       `toml:"report_reviews,omitempty"`
 	ReportAcceptance          *ReportAcceptance    `toml:"report_acceptance,omitempty"`
 	PRBodyMarkers             []PRBodyMarker       `toml:"pr_body_markers,omitempty"`
-	PRWatchFailures           []PRTaskWatchFailure `toml:"pr_watch_failures,omitempty"`
 	// Members and TaskRepos are set for a workspace Project only.
 	Members         []ProjectRepo       `toml:"members,omitempty"`
 	TaskRepos       []TaskRepo          `toml:"task_repos,omitempty"`
@@ -474,10 +473,6 @@ func (db *DB) persistTask(ctx context.Context, taskID int64, persistProject bool
 	if err != nil {
 		return err
 	}
-	watchFailures, err := db.PRTaskWatchFailuresForTask(ctx, taskID)
-	if err != nil {
-		return err
-	}
 	snapshotPath := db.TaskSnapshotPath(project.Name, task.Seq)
 	if data, readErr := os.ReadFile(snapshotPath); readErr == nil {
 		var previous TaskSnapshot
@@ -534,7 +529,7 @@ func (db *DB) persistTask(ctx context.Context, taskID int64, persistProject bool
 		}
 		dependencyID = wait.id
 	}
-	snapshot := TaskSnapshot{Version: 1, Project: project, Task: task, WorkerTurnToken: turnToken, DependencyTaskID: dependencyID, LaunchIdentities: identities, Approvals: approvals, InvalidatedReviewVerdicts: invalidatedReviewVerdicts, ReportReviews: reportReviews, ReportAcceptance: reportAcceptance, PRBodyMarkers: markers, PRWatchFailures: watchFailures, PlanRevisions: plans, BudgetUsage: budgetUsage, BudgetCrossings: budgetCrossings, LaunchUsage: launchUsage}
+	snapshot := TaskSnapshot{Version: 1, Project: project, Task: task, WorkerTurnToken: turnToken, DependencyTaskID: dependencyID, LaunchIdentities: identities, Approvals: approvals, InvalidatedReviewVerdicts: invalidatedReviewVerdicts, ReportReviews: reportReviews, ReportAcceptance: reportAcceptance, PRBodyMarkers: markers, PlanRevisions: plans, BudgetUsage: budgetUsage, BudgetCrossings: budgetCrossings, LaunchUsage: launchUsage}
 	if task.Type == "review" {
 		if snapshot.ReviewTargets, err = db.ReviewTargets(ctx, taskID); err != nil {
 			return err
@@ -1353,7 +1348,7 @@ func (db *DB) rebuild(ctx context.Context, snapshots []TaskSnapshot, projects ma
 	if _, err := tx.ExecContext(ctx, `DROP TRIGGER IF EXISTS greenhouse_review_requests_no_delete`); err != nil {
 		return err
 	}
-	for _, table := range []string{"task_review_usage", "greenhouse_review_requests", "task_launch_usage", "provider_finding_events", "fix_round_provider_findings", "provider_findings", "provider_finding_patterns", "review_cap_grants", "approvals", "events", "messages", "notices", "decision_evidence", "decisions", "decision_notice_cursors", "report_acceptances", "report_reviews", "signals", "completed_rider_busy", "transitions", "actions", "resource_leases", "mounts", "project_runtime", "lead_start_claims", "validation_stage_results", "validation_candidates", "validation_fix_rounds", "branch_author_invalidated_verdicts", "branch_authorship", "review_dispositions", "review_carries", "review_finding_events", "review_findings", "review_patterns", "review_rounds", "review_receipts", "review_verdicts", "review_targets", "task_launch_identities", "task_plan_revisions", "pr_body_markers", "pr_task_watch_failures", "task_repos", "project_repos", "repo_watch_state", "pr_observations", "project_watch_state"} {
+	for _, table := range []string{"task_review_usage", "greenhouse_review_requests", "task_launch_usage", "provider_finding_events", "fix_round_provider_findings", "provider_findings", "provider_finding_patterns", "review_cap_grants", "approvals", "events", "messages", "notices", "decision_evidence", "decisions", "decision_notice_cursors", "report_acceptances", "report_reviews", "signals", "completed_rider_busy", "transitions", "actions", "resource_leases", "mounts", "project_runtime", "lead_start_claims", "validation_stage_results", "validation_candidates", "validation_fix_rounds", "branch_author_invalidated_verdicts", "branch_authorship", "review_dispositions", "review_carries", "review_finding_events", "review_findings", "review_patterns", "review_rounds", "review_receipts", "review_verdicts", "review_targets", "task_launch_identities", "task_plan_revisions", "pr_body_markers", "task_repos", "project_repos", "repo_watch_state", "pr_observations", "project_watch_state"} {
 		if _, err := tx.ExecContext(ctx, "DELETE FROM "+table); err != nil {
 			return err
 		}
@@ -1583,27 +1578,6 @@ func (db *DB) rebuild(ctx context.Context, snapshots []TaskSnapshot, projects ma
 		for _, repo := range snapshot.TaskRepos {
 			if _, err := tx.ExecContext(ctx, `INSERT INTO task_repos(task_id,repo,worktree_path,base_ref,target_branch,landing_mode,state,gated_sha,pr_url,landed_ref,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`, task.ID, repo.Repo, repo.WorktreePath, repo.BaseRef, repo.TargetBranch, repo.MergeMode, repo.State, repo.GatedSHA, repo.PRURL, repo.MergedRef, task.UpdatedAt); err != nil {
 				return err
-			}
-		}
-		for _, failure := range snapshot.PRWatchFailures {
-			if failure.ProjectID != 0 && failure.ProjectID != task.ProjectID || failure.TaskID != 0 && failure.TaskID != task.ID || failure.PRURL == "" || failure.ConsecutiveFailures < 0 {
-				return fmt.Errorf("invalid PR watch failure in snapshot for t%d", task.Seq)
-			}
-			currentPRURL := task.PRURL
-			if failure.Repo != "" {
-				currentPRURL = ""
-				for _, repo := range snapshot.TaskRepos {
-					if repo.Repo == failure.Repo {
-						currentPRURL = repo.PRURL
-						break
-					}
-				}
-			}
-			if currentPRURL != failure.PRURL {
-				continue
-			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO pr_task_watch_failures(project_id,task_id,repo,pr_url,consecutive_failures,last_error,updated_at) VALUES(?,?,?,?,?,?,?)`, task.ProjectID, task.ID, failure.Repo, failure.PRURL, failure.ConsecutiveFailures, failure.LastError, failure.UpdatedAt); err != nil {
-				return fmt.Errorf("rebuild t%d PR watch failure: %w", task.Seq, err)
 			}
 		}
 	}

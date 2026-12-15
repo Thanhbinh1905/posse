@@ -21,6 +21,7 @@ func TestWorkspaceOpenMemberMergedMerges(t *testing.T) {
 	state := filepath.Join(f.root, "gh-view.json")
 	script := "#!/bin/sh\nset -eu\nprintf '%s\\n' \"$*\" >> \"$POSSE_TEST_GH_LOG\"\ncase \"$1 $2\" in\n" +
 		"  \"pr view\") cat \"$POSSE_TEST_GH_VIEW\" ;;\n" +
+		"  \"api graphql\") " + fakeGraphQLFromViews(`"$POSSE_TEST_GH_VIEW"`) + " ;;\n" +
 		"  *) exit 90 ;;\nesac\n"
 	if err := os.MkdirAll(bin, 0o700); err != nil {
 		t.Fatal(err)
@@ -54,7 +55,7 @@ func TestWorkspaceOpenMemberMergedMerges(t *testing.T) {
 	}
 	ctx := context.Background()
 	for tick := 0; tick < 3; tick++ {
-		if err := f.service.pollWorkspacePullRequests(ctx, f.db, f.project, f.config(), true); err != nil {
+		if err := f.service.pollProjectPullRequests(ctx, f.db, f.project, f.config(), true); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -311,6 +312,7 @@ func TestWorkspaceTeardownKeepsNonPRMemberWork(t *testing.T) {
 		"  \"pr list\") printf '[]\\n' ;;\n" +
 		"  \"pr create\") printf 'https://github.com/acme/worker/pull/7\\n' ;;\n" +
 		"  \"pr view\") cat \"$POSSE_TEST_GH_VIEW\" ;;\n" +
+		"  \"api graphql\") " + fakeGraphQLFromViews(`"$POSSE_TEST_GH_VIEW"`) + " ;;\n" +
 		"  \"pr merge\") printf 'Merged\\n' ;;\n" +
 		"  *) exit 90 ;;\nesac\n"
 	if err := os.MkdirAll(bin, 0o700); err != nil {
@@ -355,7 +357,7 @@ func TestWorkspaceTeardownKeepsNonPRMemberWork(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeView("MERGED", head)
-	if err := f.service.pollWorkspacePullRequests(ctx, f.db, f.project, f.config(), true); err != nil {
+	if err := f.service.pollProjectPullRequests(ctx, f.db, f.project, f.config(), true); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.service.autoTeardownMergedTasks(ctx, f.db, f.project, f.config()); err != nil {

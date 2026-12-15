@@ -45,10 +45,8 @@ func seedProductionHistory(t *testing.T, f *prLifecycleFixture) {
 		for signal := range 6 {
 			exec(`INSERT INTO signals(task_id,verb,note,at) VALUES(?,?,?,?)`, taskID, "working", fmt.Sprintf("historical progress %d", signal), at+int64(signal))
 		}
-		for observation := range 10 {
-			exec(`INSERT INTO pr_observations(project_id,task_id,pr_url,head_sha,state,checks,observed_at) VALUES(?,?,?,?,?,?,?)`,
-				f.project.ID, taskID, fmt.Sprintf("https://github.com/acme/shop/pull/%d", seq), fmt.Sprintf("%040d", observation), "OPEN", "SUCCESS", at+int64(observation))
-		}
+		exec(`INSERT INTO pr_observations(project_id,task_id,pr_url,head_sha,state,checks,observed_at) VALUES(?,?,?,?,?,?,?)`,
+			f.project.ID, taskID, fmt.Sprintf("https://github.com/acme/shop/pull/%d", seq), fmt.Sprintf("%040d", seq), "OPEN", "SUCCESS", at)
 		exec(`INSERT INTO messages(task_id,body,created_at,status,delivered_at) VALUES(?,?,?,?,?)`, taskID, "historical instruction", at, "delivered", at+1)
 		exec(`INSERT INTO decisions(project_id,task_id,origin,question,options_json,answer,created_at,answered_at) VALUES(?,?,?,?,?,?,?,?)`,
 			f.project.ID, taskID, fmt.Sprintf("history:%d", seq), "Historical question?", `["yes","no"]`, "yes", at, at+1)

@@ -94,14 +94,8 @@ func TestReviewCrossRepoPRsWedgeReconcile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	badPRAttributed := false
-	for _, notice := range notices {
-		if notice.TaskID == id && notice.Kind == "pr_watch_failing" {
-			badPRAttributed = true
-		}
-	}
-	if !badPRAttributed {
-		t.Fatalf("bad PR failure was not attributed to t2: %#v", notices)
+	if countNoticeKind(notices, "pr_watch_failing") != 1 {
+		t.Fatalf("bad PR failure was not shown: %#v", notices)
 	}
 	fake := fixture.service.Herdr.(*herdr.Fake)
 	fake.Results["pane.read"] = []byte(`{"text":"worker output"}`)

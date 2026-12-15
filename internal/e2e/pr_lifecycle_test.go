@@ -243,6 +243,42 @@ func TestPRMergeLifecycleAndExternalMerge(t *testing.T) {
 	if got := strings.TrimSpace(gitTest(t, fixture.env, fixture.remote, "show-ref", "--hash", "refs/heads/posse/t1")); got != strings.TrimSpace(gitTest(t, fixture.env, first.WorktreePath, "rev-parse", "HEAD")) {
 		t.Fatalf("Worker did not push its own Task branch: %s", got)
 	}
+	// Checks fail on the published head before the Lead's Gate. The daemon's
+	// PR watch sends the Worker one fix message for that head, however many
+	// polls see it (#1487).
+	failedHead := strings.TrimSpace(gitTest(t, fixture.env, fixture.remote, "show-ref", "--hash", "refs/heads/posse/t1"))
+	fixture.writeGraphQL(t, "pr1", "OPEN", "FAILURE", "REVIEW_REQUIRED", "MERGEABLE", "", failedHead)
+	fixMessages := func() (count int, delivered bool) {
+		rows, err := fixture.db.QueryContext(context.Background(), `SELECT status FROM messages WHERE task_id=? AND body LIKE ?`, first.ID, "%Required checks failed on `"+failedHead+"`%")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var status string
+			if err := rows.Scan(&status); err != nil {
+				t.Fatal(err)
+			}
+			count++
+			delivered = delivered || status == "delivered"
+		}
+		return count, delivered
+	}
+	if !waitForWatchPasses(t, fixture.binary, fixture.repo, fixture.leadEnv, 20, func() bool { _, delivered := fixMessages(); return delivered }) {
+		count, _ := fixMessages()
+		t.Fatalf("failed checks on %s did not deliver a Worker fix message: %d messages", failedHead, count)
+	}
+	fixture.requireNotice(t, "t1", "pr_checks_failed")
+	if err := os.WriteFile(filepath.Join(fixture.fixGate, "t1"), []byte("continue\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fixture.waitTaskState(t, "t1", store.StateDone)
+	for range 3 {
+		runWatchPass(t, fixture.binary, fixture.repo, fixture.leadEnv)
+	}
+	if count, _ := fixMessages(); count != 1 {
+		t.Fatalf("failed head %s produced %d Worker fix messages, want 1", failedHead, count)
+	}
 	if output := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "merge", "t1"); !strings.Contains(output, "merging") {
 		t.Fatalf("first PR did not open: %s", output)
 	}
@@ -261,30 +297,6 @@ func TestPRMergeLifecycleAndExternalMerge(t *testing.T) {
 	// Make foreground CLI observation authoritative for the forge-state
 	// assertions below, rather than racing an independent in-flight poll.
 	stopBackgroundWatch(t, fixture)
-	fixture.writeGraphQL(t, "pr1", "OPEN", "FAILURE", "REVIEW_REQUIRED", "MERGEABLE", "", first.GatedSHA)
-	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "show", "t1")
-	fixture.requireNotice(t, "t1", "pr_checks_failed")
-	fixture.requireNotice(t, "t1", "ci_fix_exhausted")
-	var queued, rounds int
-	if err := fixture.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM messages WHERE task_id=? AND status='queued'`, first.ID).Scan(&queued); err != nil || queued != 0 {
-		t.Fatalf("disabled CI loop queued %d automatic instructions: %v", queued, err)
-	}
-	if err := fixture.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM validation_fix_rounds WHERE ship_task_id=? AND kind='ci'`, first.ID).Scan(&rounds); err != nil || rounds != 0 {
-		t.Fatalf("disabled CI loop recorded %d fix rounds: %v", rounds, err)
-	}
-
-	if output := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "send", "t1", "Fix the failing unit check and report done again."); !strings.Contains(output, "delivered") {
-		t.Fatalf("PR fix instruction was not delivered: %s", output)
-	}
-	if err := os.WriteFile(filepath.Join(fixture.fixGate, "t1"), []byte("continue\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	fixture.waitTaskState(t, "t1", store.StateDone)
-	first = fixture.mustTask(t, "t1")
-	if output := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "merge", "t1"); !strings.Contains(output, "merging") {
-		t.Fatalf("fixed PR did not pass the Gate and return to merging: %s", output)
-	}
-	first = fixture.mustTask(t, "t1")
 	fixture.writeGraphQL(t, "pr1", "OPEN", "SUCCESS", "APPROVED", "MERGEABLE", "", first.GatedSHA)
 	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "show", "t1")
 	fixture.requireNotice(t, "t1", "merge_ready")

@@ -73,15 +73,3 @@ func recordCandidateReviewPass(t *testing.T, fixture *prMergeFixture, candidateH
 		t.Fatalf("record independent candidate Review: state=%s err=%v", state, err)
 	}
 }
-
-func TestCIFixInstructionNamesRunJobAndLogCommand(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
-	observation := store.PRObservation{HeadSHA: fixture.headSHA}
-	check := failedCheck{Name: "unit", URL: "https://github.com/acme/app/actions/runs/11/job/22", RunID: "11", JobID: "22"}
-	ci := renderCIFixInstruction(fixture.task, nil, observation, repositoryForge{Kind: "github"}, "https://github.com/acme/app/pull/1", "", []failedCheck{check}, map[string]string{"unit": "failed"})
-	for _, required := range []string{"Run: 11", "Job: 22", "`gh run view --job 22 --log-failed --repo acme/app`"} {
-		if !strings.Contains(ci, required) {
-			t.Errorf("CI fix instruction omitted %q: %s", required, ci)
-		}
-	}
-}

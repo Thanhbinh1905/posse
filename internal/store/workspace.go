@@ -305,27 +305,22 @@ func (db *DB) LatestMemberPRObservation(ctx context.Context, taskID int64, repo 
 
 // MemberPREffect is what one observation of a member's pull request changes.
 type MemberPREffect struct {
-	Notices   []Notice
-	RepoState string // TaskRepoMerged, TaskRepoOpen or "" for no change
-	MergedRef string
+	Notices       []Notice
+	RepoState     string // TaskRepoMerged, TaskRepoOpen or "" for no change
+	MergedRef     string
+	WorkerMessage string
 }
 
-// RecordMemberPRObservation stores a new observation of a member's pull request,
-// its Notices and the member's new state in one transaction, then settles the
-// Task: merged once every changed member has Merged, done when a member's pull
-// request closed without merging.
+// RecordMemberPRObservation stores the observation of a member's pull request,
+// its once-keyed Notices and the member's new state in one transaction, then
+// settles the Task: merged once every changed member has Merged, done when a
+// member's pull request closed without merging.
 func (db *DB) RecordMemberPRObservation(ctx context.Context, repo string, observation PRObservation, effect MemberPREffect) (bool, error) {
-	tx, err := db.beginTxWithRetry(ctx)
+	tx, err := db.beginObservationTx(ctx, observation.ProjectID)
 	if err != nil {
 		return false, err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO project_watch_state(project_id) VALUES (?)`, observation.ProjectID); err != nil {
-		return false, err
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE project_watch_state SET pr_polled_at=pr_polled_at WHERE project_id=?`, observation.ProjectID); err != nil {
-		return false, err
-	}
 	var currentPRURL, currentRepoState string
 	if err := tx.QueryRowContext(ctx, `SELECT pr_url,state FROM task_repos WHERE task_id=? AND repo=?`, observation.TaskID, repo).Scan(&currentPRURL, &currentRepoState); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -333,76 +328,16 @@ func (db *DB) RecordMemberPRObservation(ctx context.Context, repo string, observ
 		}
 		return false, err
 	}
-	var currentTaskState State
-	if err := tx.QueryRowContext(ctx, `SELECT state FROM tasks WHERE id=? AND project_id=?`, observation.TaskID, observation.ProjectID).Scan(&currentTaskState); err != nil {
+	var task Task
+	if err := tx.QueryRowContext(ctx, `SELECT state,type FROM tasks WHERE id=? AND project_id=?`, observation.TaskID, observation.ProjectID).Scan(&task.State, &task.Type); err != nil {
 		return false, err
 	}
 	if currentPRURL != observation.PRURL || currentRepoState == TaskRepoMerged {
 		return false, nil
 	}
-	var previous PRObservation
-	err = tx.QueryRowContext(ctx, `SELECT id, project_id, task_id, pr_url, head_sha, state, checks, review, mergeable, merge_commit, observed_at FROM pr_observations WHERE task_id=? AND repo=? ORDER BY id DESC LIMIT 1`, observation.TaskID, repo).
-		Scan(&previous.ID, &previous.ProjectID, &previous.TaskID, &previous.PRURL, &previous.HeadSHA, &previous.State, &previous.Checks, &previous.Review, &previous.Mergeable, &previous.MergeCommit, &previous.ObservedAt)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return false, err
-	}
-	if err == nil && previous.PRURL == observation.PRURL && observation.ObservedAt < previous.ObservedAt {
-		return false, nil
-	}
-	mergeRequested, err := preserveMergeRequestedObservation(previous, &observation)
+	changed, err := recordPRObservationTx(ctx, tx, repo, observation, effect.Notices, task, effect.WorkerMessage)
 	if err != nil {
 		return false, err
-	}
-	if mergeRequested {
-		filtered := effect.Notices[:0]
-		for _, notice := range effect.Notices {
-			if notice.Kind != "merge_ready" {
-				filtered = append(filtered, notice)
-			}
-		}
-		effect.Notices = filtered
-	}
-	recoveredWatch, err := resetPRTaskWatchFailuresTx(ctx, tx, observation.ProjectID, observation.TaskID, repo, observation.PRURL, observation.ObservedAt)
-	if err != nil {
-		return false, err
-	}
-	unchanged := err == nil && samePRObservation(previous, observation)
-	if unchanged {
-		if _, err := tx.ExecContext(ctx, `UPDATE pr_observations SET confirmed_at=? WHERE id=?`, observation.ObservedAt, previous.ID); err != nil {
-			return false, err
-		}
-	}
-	noticesToRecord := effect.Notices
-	if unchanged {
-		noticesToRecord = make([]Notice, 0, len(effect.Notices))
-		for _, notice := range effect.Notices {
-			if notice.Kind == "merge_ready" {
-				noticesToRecord = append(noticesToRecord, notice)
-			}
-		}
-	}
-	notices, err := filterMergeReadyNoticesTx(ctx, tx, observation.ProjectID, observation.TaskID, repo, currentTaskState, noticesToRecord)
-	if err != nil {
-		return false, err
-	}
-	if unchanged && effect.RepoState == "" && len(notices) == 0 {
-		if err := tx.Commit(); err != nil {
-			return false, err
-		}
-		if recoveredWatch {
-			return true, db.PersistTask(ctx, observation.TaskID)
-		}
-		return false, nil
-	}
-	if !unchanged {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO pr_observations(project_id, task_id, repo, pr_url, head_sha, state, checks, review, mergeable, merge_commit, observed_at, confirmed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, observation.ProjectID, observation.TaskID, repo, observation.PRURL, observation.HeadSHA, observation.State, observation.Checks, observation.Review, observation.Mergeable, observation.MergeCommit, observation.ObservedAt, observation.ObservedAt); err != nil {
-			return false, err
-		}
-	}
-	for _, notice := range notices {
-		if err := insertNoticeTx(ctx, tx, notice); err != nil {
-			return false, err
-		}
 	}
 	if effect.RepoState != "" {
 		now := time.Now().UnixMilli()
@@ -415,13 +350,16 @@ func (db *DB) RecordMemberPRObservation(ctx context.Context, repo string, observ
 		if err != nil {
 			return false, err
 		}
-		_, err = settleWorkspaceTaskTx(ctx, db, tx, observation.TaskID, effect.RepoState == TaskRepoOpen, "Pull request for "+repo+" closed without merging")
-		if err != nil {
+		if _, err = settleWorkspaceTaskTx(ctx, db, tx, observation.TaskID, effect.RepoState == TaskRepoOpen, "Pull request for "+repo+" closed without merging"); err != nil {
 			return false, err
 		}
+		changed = true
 	}
 	if err := tx.Commit(); err != nil {
 		return false, err
+	}
+	if !changed {
+		return false, nil
 	}
 	return true, db.PersistTask(ctx, observation.TaskID)
 }

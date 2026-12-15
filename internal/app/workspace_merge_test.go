@@ -160,7 +160,7 @@ func TestWorkspacePRPollAndDiscardSkipMemberlessResearch(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := f.service.pollWorkspacePullRequests(ctx, f.db, f.project, f.config(), true); err != nil {
+	if err := f.service.pollProjectPullRequests(ctx, f.db, f.project, f.config(), true); err != nil {
 		t.Fatalf("memberless Research broke workspace PR polling: %v", err)
 	}
 	requests, err := f.service.discardPullRequests(ctx, f.db, f.project, research)
@@ -495,6 +495,7 @@ func TestWorkspacePullRequestMemberMergesWhenMerged(t *testing.T) {
 		"  \"pr list\") printf '[]\\n' ;;\n" +
 		"  \"pr create\") printf 'https://github.com/acme/worker/pull/7\\n' ;;\n" +
 		"  \"pr view\") cat \"$POSSE_TEST_GH_VIEW\" ;;\n" +
+		"  \"api graphql\") " + fakeGraphQLFromViews(`"$POSSE_TEST_GH_VIEW"`) + " ;;\n" +
 		"  \"pr merge\") printf 'Merged\\n' ;;\n" +
 		"  *) exit 90 ;;\nesac\n"
 	if err := os.MkdirAll(bin, 0o700); err != nil {
@@ -541,7 +542,7 @@ func TestWorkspacePullRequestMemberMergesWhenMerged(t *testing.T) {
 	if err := f.db.Transition(ctx, f.task.ID, store.StateMerging, store.StateWorking, "lead", "follow-up after PR opened"); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.service.pollWorkspacePullRequests(ctx, f.db, f.project, f.config(), true); err != nil {
+	if err := f.service.pollProjectPullRequests(ctx, f.db, f.project, f.config(), true); err != nil {
 		t.Fatal(err)
 	}
 	if f.state() != store.StateMerged || f.repos()["worker"].MergedRef != head {
@@ -606,6 +607,7 @@ func TestWorkspaceMergeShowAndPRInspectNameEachMemberGatedHead(t *testing.T) {
 		"  \"pr list\") printf '[]\\n' ;;\n" +
 		"  \"pr create\") printf 'https://github.com/acme/worker/pull/7\\n' ;;\n" +
 		"  \"pr view\") cat \"$POSSE_TEST_GH_VIEW\" ;;\n" +
+		"  \"api graphql\") " + fakeGraphQLFromViews(`"$POSSE_TEST_GH_VIEW"`) + " ;;\n" +
 		"  *) exit 90 ;;\nesac\n"
 	if err := os.MkdirAll(bin, 0o700); err != nil {
 		t.Fatal(err)
@@ -631,7 +633,7 @@ func TestWorkspaceMergeShowAndPRInspectNameEachMemberGatedHead(t *testing.T) {
 	if gated := f.repos()["worker"].GatedSHA; gated != head {
 		t.Fatalf("gated head = %q, want %q", gated, head)
 	}
-	if err := f.service.pollWorkspacePullRequests(context.Background(), f.db, f.project, f.config(), true); err != nil {
+	if err := f.service.pollProjectPullRequests(context.Background(), f.db, f.project, f.config(), true); err != nil {
 		t.Fatal(err)
 	}
 	if code := f.run("merge", "t1"); code != 0 || !strings.Contains(string(decodeCLIJSON(t, f.out.String())), `"gated_sha":"`+head+`"`) || !strings.Contains(string(decodeCLIJSON(t, f.out.String())), `"pr_head":"`+head+`"`) {

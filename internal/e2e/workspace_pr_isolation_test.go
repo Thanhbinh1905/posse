@@ -158,7 +158,7 @@ func TestWatchKeepsHealthyMemberWorkWhenOtherForgeAndFetchStall(t *testing.T) {
 	preMerged, preMergedHead := createMergeTask(3, members[1], "", true)
 	goodURL := "https://github.com/acme/good/pull/2"
 	good, goodHead := createMergeTask(2, members[1], goodURL, true)
-	offline, _ := createMergeTask(1, members[0], "https://vpn-t181.invalid/acme/offline/pull/1", false)
+	createMergeTask(1, members[0], "https://vpn-t181.invalid/acme/offline/pull/1", false)
 	if err := db.Transition(context.Background(), preMerged.ID, store.StateMerging, store.StateMerged, "cli", "fixture already merged"); err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +179,7 @@ func TestWatchKeepsHealthyMemberWorkWhenOtherForgeAndFetchStall(t *testing.T) {
 	ghLog := filepath.Join(root, "gh.log")
 	stallStarted := filepath.Join(root, "offline-pr-stalled")
 	releaseStall := filepath.Join(root, "release-pr-stall")
-	gh := "#!/bin/sh\nprintf '%s %s\\n' \"${HERDR_PANE_ID:-none}\" \"$*\" >> \"" + ghLog + "\"\ncase \"$1 $2\" in\n  \"auth status\") exit 0 ;;\n  \"pr view\")\n    case \"$3\" in\n      *vpn-t181.invalid*) : > \"" + stallStarted + "\"; while [ ! -e \"" + releaseStall + "\" ]; do sleep 0.05; done; echo \"stalled forge released by test\" >&2; exit 1 ;;\n      *github.com*) cat \"" + viewPath + "\" ;;\n    esac ;;\n  *) echo \"unexpected gh command: $*\" >&2; exit 90 ;;\nesac\n"
+	gh := "#!/bin/sh\nprintf '%s %s\\n' \"${HERDR_PANE_ID:-none}\" \"$*\" >> \"" + ghLog + "\"\ncase \"$1 $2\" in\n  \"auth status\") exit 0 ;;\n  \"api graphql\")\n    case \"$*\" in\n      *vpn-t181.invalid*) : > \"" + stallStarted + "\"; while [ ! -e \"" + releaseStall + "\" ]; do sleep 0.05; done; echo \"stalled forge released by test\" >&2; exit 1 ;;\n      *github.com*) " + fakeGraphQLFromViews(viewPath) + " ;;\n    esac ;;\n  *) echo \"unexpected gh command: $*\" >&2; exit 90 ;;\nesac\n"
 	if err := os.WriteFile(filepath.Join(binDir, "gh"), []byte(gh), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -344,7 +344,7 @@ func TestWatchKeepsHealthyMemberWorkWhenOtherForgeAndFetchStall(t *testing.T) {
 		t.Fatalf("blackholed Member checkout unexpectedly completed during Teardown: %#v, %v", offlineWatch, err)
 	}
 	ghCalls, err := os.ReadFile(ghLog)
-	if err != nil || strings.Count(string(ghCalls), "pr view https://github.com/acme/good/pull/2") < 2 {
+	if err != nil || strings.Count(string(ghCalls), "api graphql --hostname github.com") < 2 {
 		t.Fatalf("healthy Member was not queried again while offline work remained stalled: %s %v", ghCalls, err)
 	}
 	if err := os.WriteFile(releaseStall, []byte("release\n"), 0o600); err != nil {
@@ -352,22 +352,20 @@ func TestWatchKeepsHealthyMemberWorkWhenOtherForgeAndFetchStall(t *testing.T) {
 	}
 	releaseBlackhole()
 	if !waitForCondition(15*time.Second, func() bool {
-		notices, err := db.Notices(context.Background(), project.ID, false)
+		memberErrors, err := db.MemberWatchErrors(context.Background(), project.ID)
 		if err != nil {
 			return false
 		}
 		foundFailure := false
-		for _, notice := range notices {
-			if notice.TaskID == offline.ID && notice.Kind == "pr_watch_failing" && strings.Contains(notice.Summary, "offline") && strings.Contains(notice.DataJSON, `"consecutive_failures":3`) {
-				foundFailure = true
-			}
+		for _, failure := range memberErrors {
+			foundFailure = foundFailure || failure.Repo == "offline" && failure.Phase == "pr_poll" && strings.Contains(failure.Error, "stalled forge released by test")
 		}
 		watch, watchErr := db.ProjectRepoWatchState(context.Background(), project.ID, "offline")
 		return foundFailure && watchErr == nil && watch.CheckoutCheckedAt > 0 && watch.CheckoutStatus == "fetch_failed"
 	}) {
-		notices, _ := db.Notices(context.Background(), project.ID, false)
+		notices, _ := db.MemberWatchErrors(context.Background(), project.ID)
 		watch, watchErr := db.ProjectRepoWatchState(context.Background(), project.ID, "offline")
-		t.Fatalf("released forge failure and blackholed checkout failure were not recorded against the offline Member: notices=%#v watch=%#v watchErr=%v pids=%v", notices, watch, watchErr, watchPIDs(root))
+		t.Fatalf("released forge failure and blackholed checkout failure were not recorded against the offline Member: member errors=%#v watch=%#v watchErr=%v pids=%v", notices, watch, watchErr, watchPIDs(root))
 	}
 	notices, err := db.Notices(context.Background(), project.ID, false)
 	if err != nil {
@@ -399,27 +397,32 @@ func TestWatchKeepsHealthyMemberWorkWhenOtherForgeAndFetchStall(t *testing.T) {
 		}
 	}
 	stopLiveWatchRuntime(t, root)
-	var activeClaims int
-	if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM member_pr_poll_state WHERE project_id=? AND (claim_until>0 OR claim_token<>'')`, project.ID).Scan(&activeClaims); err != nil {
-		t.Fatal(err)
+	t.Logf("while offline PR query and git fetch remained stalled and SQLite writes were contended, the healthy Member observation and merged-Task Teardown completed; offline failure phases remained visible")
+}
+
+// fakeGraphQLFromViews prints the PR watch's GraphQL answer from `gh pr view`
+// JSON files: each pullRequest alias in the query gets the view whose URL
+// ends in its number. The query is the last argument of `gh api graphql`.
+func fakeGraphQLFromViews(views ...string) string {
+	quoted := make([]string, 0, len(views))
+	for _, view := range views {
+		quoted = append(quoted, shellQuote(view))
 	}
-	if activeClaims != 0 {
-		rows, queryErr := db.QueryContext(context.Background(), `SELECT repo,claim_until,claim_token,pr_polled_at FROM member_pr_poll_state WHERE project_id=? AND (claim_until>0 OR claim_token<>'')`, project.ID)
-		if queryErr != nil {
-			t.Fatalf("stopped Watch left %d Member poll claims active; read claim rows: %v", activeClaims, queryErr)
-		}
-		defer rows.Close()
-		var active []string
-		for rows.Next() {
-			var repo, token string
-			var claimUntil, polledAt int64
-			if err := rows.Scan(&repo, &claimUntil, &token, &polledAt); err != nil {
-				t.Fatal(err)
-			}
-			active = append(active, fmt.Sprintf("%s until=%d token=%s polled_at=%d", repo, claimUntil, token, polledAt))
-		}
-		logData, _ := os.ReadFile(filepath.Join(home, "projects", project.Name, "watch.log"))
-		t.Fatalf("stopped Watch left %d Member poll claims active: %v; Watch log=%s", activeClaims, active, logData)
-	}
-	t.Logf("while offline PR query and git fetch remained stalled and SQLite writes were contended, the healthy Member observation and merged-Task Teardown completed; offline failure phases remained visible and claims were released")
+	return `python3 -c 'import json,re,sys
+views={}
+for path in sys.argv[2:]:
+    try: view=json.load(open(path))
+    except Exception: continue
+    views[view["url"].rsplit("/",1)[1]]=view
+pulls={}
+for alias,number in re.findall(r"(pr\d+): pullRequest\(number: (\d+)\)",sys.argv[1]):
+    if number not in views: continue
+    pull=dict(views[number]); checks=pull.get("statusCheckRollup") or []; state="SUCCESS"
+    for check in checks:
+        conclusion=(check.get("conclusion") or "").upper(); context=(check.get("state") or "").upper(); status=(check.get("status") or "COMPLETED").upper()
+        if conclusion in ("FAILURE","TIMED_OUT","ACTION_REQUIRED","STARTUP_FAILURE") or context in ("ERROR","FAILURE"): state="FAILURE"; break
+        if status!="COMPLETED" or context in ("PENDING","EXPECTED"): state="PENDING"
+    pull["statusCheckRollup"]={"state":state,"contexts":{"nodes":checks}}
+    pulls[alias]=pull
+print(json.dumps({"data":{"repo1":pulls}}))' "$(eval printf %s \"\${$#}\")" ` + strings.Join(quoted, " ")
 }

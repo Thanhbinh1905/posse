@@ -353,48 +353,41 @@ func gitlabMergedCommit(mr gitlabMergeRequest) string {
 	return ""
 }
 
-func gitlabObservationWithChecks(ctx context.Context, forge repositoryForge, task store.Task, expectedTarget string, now int64, includeChecks bool) (store.PRObservation, []failedCheck, error) {
+func gitlabObservationWithChecks(ctx context.Context, forge repositoryForge, task store.Task, expectedTarget string, now int64) (store.PRObservation, error) {
 	number, err := forgeReference(task.PRURL, forge)
 	if err != nil {
-		return store.PRObservation{}, nil, err
+		return store.PRObservation{}, err
 	}
 	mr, err := gitlabMR(ctx, forge, number)
 	if err != nil {
-		return store.PRObservation{}, nil, err
+		return store.PRObservation{}, err
 	}
 	if mr.WebURL != task.PRURL || mr.SHA == "" {
-		return store.PRObservation{}, nil, errors.New("GitLab MR URL or head SHA mismatch")
+		return store.PRObservation{}, errors.New("GitLab MR URL or head SHA mismatch")
 	}
 	state := map[string]string{"opened": "OPEN", "merged": "MERGED", "closed": "CLOSED"}[mr.State]
 	if mr.MergeStatus == "" {
 		mr.MergeStatus = mr.LegacyMergeStatus
 	}
 	if state == "" {
-		return store.PRObservation{}, nil, fmt.Errorf("unknown GitLab MR state %q", mr.State)
+		return store.PRObservation{}, fmt.Errorf("unknown GitLab MR state %q", mr.State)
 	}
 	if state == "MERGED" && mr.TargetBranch != expectedTarget {
-		return store.PRObservation{}, nil, fmt.Errorf("GitLab MR targets %q, expected %q", mr.TargetBranch, expectedTarget)
+		return store.PRObservation{}, fmt.Errorf("GitLab MR targets %q, expected %q", mr.TargetBranch, expectedTarget)
 	}
-	checks := checkSnapshot{State: "PENDING"}
-	if includeChecks {
-		checks.State = "SUCCESS"
-		if state == "OPEN" && mr.MergeStatus != "mergeable" {
-			checks.State = "PENDING"
-		}
+	checks := checkSnapshot{State: "SUCCESS"}
+	if state == "OPEN" && mr.MergeStatus != "mergeable" {
+		checks.State = "PENDING"
 	}
-	if includeChecks && mr.HeadPipeline != nil {
+	if mr.HeadPipeline != nil {
 		switch mr.HeadPipeline.Status {
 		case "success":
 			// Mergeability still controls merge_ready below.
 		case "running", "pending", "created", "waiting_for_resource", "preparing", "manual", "scheduled":
 			checks.State = "PENDING"
-		case "failed", "canceled", "cancelled", "skipped":
+		case "failed", "skipped":
 			checks.State = "FAILURE"
-			pipelineID := strconv.FormatInt(mr.HeadPipeline.ID, 10)
-			if mr.HeadPipeline.ID == 0 {
-				pipelineID = gitlabPipelineID(mr.HeadPipeline.WebURL)
-			}
-			checks.Failures = []failedCheck{{Name: "pipeline", URL: mr.HeadPipeline.WebURL, Cancelled: oneOfString(mr.HeadPipeline.Status, "canceled", "cancelled"), RunID: pipelineID}}
+			checks.Failures = []failedCheck{{Name: "pipeline", URL: mr.HeadPipeline.WebURL}}
 		default:
 			checks.State = "PENDING"
 		}
@@ -404,7 +397,7 @@ func gitlabObservationWithChecks(ctx context.Context, forge repositoryForge, tas
 		output, err = gitlabAPI(ctx, forge, "merge_requests/"+strconv.Itoa(number)+"/approvals")
 	}
 	if err != nil {
-		return store.PRObservation{}, nil, err
+		return store.PRObservation{}, err
 	}
 	var approvals struct {
 		Approved      bool  `json:"approved"`
@@ -413,7 +406,7 @@ func gitlabObservationWithChecks(ctx context.Context, forge repositoryForge, tas
 	}
 	if state == "OPEN" {
 		if err := json.Unmarshal([]byte(output), &approvals); err != nil {
-			return store.PRObservation{}, nil, err
+			return store.PRObservation{}, err
 		}
 	}
 	review := "APPROVED"
@@ -423,9 +416,6 @@ func gitlabObservationWithChecks(ctx context.Context, forge repositoryForge, tas
 	if mr.MergeStatus == "discussions_not_resolved" {
 		review = "CHANGES_REQUESTED"
 	}
-	if checks.State == "FAILURE" && allChecksCancelled(checks.Failures) {
-		checks.State = "PENDING"
-	}
 	mergeable := "UNKNOWN"
 	if mr.HasConflicts || mr.MergeStatus == "conflict" {
 		mergeable = "CONFLICTING"
@@ -434,5 +424,5 @@ func gitlabObservationWithChecks(ctx context.Context, forge repositoryForge, tas
 	}
 	encoded := marshalJSON(checks)
 	commit := gitlabMergedCommit(mr)
-	return store.PRObservation{ProjectID: task.ProjectID, TaskID: task.ID, PRURL: task.PRURL, HeadSHA: mr.SHA, State: state, Checks: encoded, Review: review, Mergeable: mergeable, MergeCommit: commit, ObservedAt: now}, checks.Failures, nil
+	return store.PRObservation{ProjectID: task.ProjectID, TaskID: task.ID, PRURL: task.PRURL, HeadSHA: mr.SHA, State: state, Checks: encoded, Review: review, Mergeable: mergeable, MergeCommit: commit, ObservedAt: now}, nil
 }

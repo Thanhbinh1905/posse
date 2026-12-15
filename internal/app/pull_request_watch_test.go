@@ -259,57 +259,6 @@ func TestPRWatchRaisesMergeReadyWhenTaskEntersMergeAfterPRIsGreen(t *testing.T) 
 	}
 }
 
-// #721: a PR head force-pushed outside `posse publish` after the gate is green
-// but is not the head Posse gated, so it is never merge-ready.
-func TestPRWatchRaisesHeadDiscontinuityInsteadOfMergeReadyForUngatedHead(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
-	ctx := context.Background()
-	if code, output, stderr := fixture.run("merge", "t1"); code != 0 {
-		t.Fatalf("open PR exit=%d output=%s error=%s", code, output, stderr)
-	}
-	task, err := fixture.db.Task(ctx, fixture.project.ID, "t1")
-	if err != nil || task.GatedSHA == "" {
-		t.Fatalf("gate did not record a head: task=%#v err=%v", task, err)
-	}
-	if _, err := fixture.db.ExecContext(ctx, `UPDATE tasks SET autonomy_land='auto' WHERE id=?`, task.ID); err != nil {
-		t.Fatal(err)
-	}
-	rewritten := strings.Repeat("b", 40)
-	fixture.setGraphQLState(t, "OPEN", "SUCCESS", "APPROVED", "MERGEABLE", "", rewritten)
-	fixture.setGHHead(t, rewritten)
-	cfg, err := config.Load(fixture.home, fixture.project.Name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	poll := func() []store.Notice {
-		t.Helper()
-		if err := fixture.service.pollProjectPullRequests(ctx, fixture.db, fixture.project, cfg, true); err != nil {
-			t.Fatal(err)
-		}
-		notices, err := fixture.db.Notices(ctx, fixture.project.ID, false)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return notices
-	}
-	poll()
-	notices := poll()
-	if countNoticeKind(notices, "merge_ready") != 0 || countNoticeKind(notices, "head_discontinuity") != 1 {
-		t.Fatalf("ungated green head: notices=%+v", notices)
-	}
-	for _, notice := range notices {
-		if notice.Kind == "head_discontinuity" && (!strings.Contains(notice.Summary, task.GatedSHA) || !strings.Contains(notice.Summary, rewritten) || !strings.Contains(notice.Summary, "posse publish --rewrite --user-approved")) {
-			t.Fatalf("head_discontinuity Notice = %+v", notice)
-		}
-	}
-	if code, output, _ := fixture.run("merge", "t1", "--execute"); code != 1 {
-		t.Fatalf("merge of an ungated head exit=%d output=%s", code, output)
-	}
-	if log, err := os.ReadFile(fixture.ghLog); err != nil || strings.Contains(string(log), "pr merge") {
-		t.Fatalf("ungated head was merged: log=%q err=%v", log, err)
-	}
-}
-
 func TestPRWatchRecordsChecksReviewConflictAndMergeTransitions(t *testing.T) {
 	fixture := newPRMergeFixture(t, "pr", store.StateDone)
 	if code, output, errOutput := fixture.run("merge", "t1"); code != 0 {
@@ -374,386 +323,8 @@ func TestPRWatchRecordsChecksReviewConflictAndMergeTransitions(t *testing.T) {
 		t.Fatalf("merged Notice count=%d notices=%#v err=%v", countNoticeKind(notices, "pr_merged"), notices, err)
 	}
 	var rows int
-	if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pr_observations WHERE task_id=?`, task.ID).Scan(&rows); err != nil || rows != 4 {
-		t.Fatalf("observation history has %d rows, want four distinct changes: %v", rows, err)
-	}
-}
-
-func TestPRWatchRerunsCancelledCheckWithoutTreatingItAsRequiredFailure(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
-	ctx := context.Background()
-	if err := fixture.db.UpdateTaskMerge(ctx, fixture.task.ID, "https://github.com/acme/shop/pull/17", ""); err != nil {
-		t.Fatal(err)
-	}
-	freezeCILoop(t, fixture, 3, 1)
-	t.Setenv("POSSE_TEST_GH_CANCELLED", "1")
-	fixture.setGraphQLState(t, "OPEN", "FAILURE", "REVIEW_REQUIRED", "MERGEABLE", "", fixture.headSHA)
-	cfg, err := config.Load(fixture.home, fixture.project.Name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	poll := func() {
-		t.Helper()
-		if err := fixture.service.pollProjectPullRequests(ctx, fixture.db, fixture.project, cfg, true); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	poll()
-	var failedNotices, reruns, fixes int
-	if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM notices WHERE task_id=? AND kind='pr_checks_failed'`, fixture.task.ID).Scan(&failedNotices); err != nil || failedNotices != 0 {
-		t.Fatalf("cancelled check produced %d required-failure notices, err=%v; want none", failedNotices, err)
-	}
-	if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM notices WHERE task_id=? AND kind='ci_rerun_requested'`, fixture.task.ID).Scan(&reruns); err != nil || reruns != 1 {
-		t.Fatalf("cancelled check rerun notices=%d err=%v", reruns, err)
-	}
-	if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM validation_fix_rounds WHERE ship_task_id=? AND kind='ci'`, fixture.task.ID).Scan(&fixes); err != nil || fixes != 0 {
-		t.Fatalf("fix rounds after first cancellation=%d err=%v", fixes, err)
-	}
-
-	poll()
-	poll()
-	if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM validation_fix_rounds WHERE ship_task_id=? AND kind='ci'`, fixture.task.ID).Scan(&fixes); err != nil || fixes != 0 {
-		t.Fatalf("repeated cancelled observation fix rounds=%d err=%v, want none", fixes, err)
-	}
-	var queued, rerunNotices, queuedNotices int
-	if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM messages WHERE task_id=? AND status='queued'`, fixture.task.ID).Scan(&queued); err != nil || queued != 0 {
-		t.Fatalf("queued CI instructions=%d err=%v, want none", queued, err)
-	}
-	if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM notices WHERE task_id=? AND kind='ci_rerun_requested'`, fixture.task.ID).Scan(&rerunNotices); err != nil || rerunNotices != 1 {
-		t.Fatalf("rerun notices=%d err=%v, want one", rerunNotices, err)
-	}
-	if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM notices WHERE task_id=? AND kind='ci_fix_queued'`, fixture.task.ID).Scan(&queuedNotices); err != nil || queuedNotices != 0 {
-		t.Fatalf("CI fix notices=%d err=%v, want none", queuedNotices, err)
-	}
-	observation, err := fixture.db.LatestPRObservation(ctx, fixture.task.ID)
-	if err != nil || decodeChecks(observation.Checks).State != "PENDING" {
-		t.Fatalf("cancelled check observation=%+v err=%v, want pending", observation, err)
-	}
-	if reruns, err := fixture.db.CIReruns(ctx, fixture.task.ID, "", "https://github.com/acme/shop/pull/17", 10); err != nil || len(reruns) != 1 || reruns[0].Reason != "cancelled" || reruns[0].Outcome != "pending" {
-		t.Fatalf("recorded cancelled reruns = %#v err=%v, want one pending retry", reruns, err)
-	}
-	ghLog, err := os.ReadFile(fixture.ghLog)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Count(string(ghLog), "run rerun --failed 123 --repo acme/shop") != 1 {
-		t.Fatalf("fake forge rerun commands = %q", ghLog)
-	}
-}
-
-func TestGitLabPRWatchRetriesCancelledJobWithoutCIFixRound(t *testing.T) {
-	fixture := gitlabFixture(t, store.StateDone)
-	ctx := context.Background()
-	if err := fixture.db.UpdateTaskMerge(ctx, fixture.task.ID, "https://git.example.com/group/sub/shop/-/merge_requests/17", ""); err != nil {
-		t.Fatal(err)
-	}
-	freezeCILoop(t, fixture, 3, 1)
-	fixture.setGitLabState(t, "opened", "mergeable", "canceled", fixture.headSHA)
-	cfg, err := config.Load(fixture.home, fixture.project.Name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	poll := func() {
-		t.Helper()
-		if err := fixture.service.pollProjectPullRequests(ctx, fixture.db, fixture.project, cfg, true); err != nil {
-			t.Fatal(err)
-		}
-	}
-	poll()
-	poll()
-	poll()
-	var reruns, fixes, queued int
-	if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM notices WHERE task_id=? AND kind='ci_rerun_requested'`, fixture.task.ID).Scan(&reruns); err != nil || reruns != 1 {
-		t.Fatalf("GitLab cancelled job rerun notices=%d err=%v", reruns, err)
-	}
-	if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM validation_fix_rounds WHERE ship_task_id=? AND kind='ci'`, fixture.task.ID).Scan(&fixes); err != nil || fixes != 0 {
-		t.Fatalf("GitLab CI fix rounds=%d err=%v, want none", fixes, err)
-	}
-	if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM messages WHERE task_id=? AND status='queued'`, fixture.task.ID).Scan(&queued); err != nil || queued != 0 {
-		t.Fatalf("GitLab queued CI instructions=%d err=%v, want none", queued, err)
-	}
-	observation, err := fixture.db.LatestPRObservation(ctx, fixture.task.ID)
-	if err != nil || decodeChecks(observation.Checks).State != "PENDING" {
-		t.Fatalf("GitLab cancelled observation=%+v err=%v, want pending", observation, err)
-	}
-	log, err := os.ReadFile(fixture.ghLog)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Count(string(log), "ci retry 77 --repo https://git.example.com/group/sub/shop") != 1 {
-		t.Fatalf("GitLab retry commands = %q", log)
-	}
-}
-
-func TestPRWatchCIFixBudgetIgnoresHistoricalRepairsOutsideFullPipeline(t *testing.T) {
-	for _, review := range []string{"none", "quick"} {
-		t.Run(review, func(t *testing.T) {
-			fixture := newPRMergeFixture(t, "pr", store.StateDone)
-			ctx := context.Background()
-			if err := fixture.db.UpdateTaskMerge(ctx, fixture.task.ID, "https://github.com/acme/shop/pull/17", ""); err != nil {
-				t.Fatal(err)
-			}
-			freezeCILoopWithReview(t, fixture, 1, 0, review)
-			seedHistoricalValidationFixRounds(t, fixture, 3)
-			fixture.setGraphQLState(t, "OPEN", "FAILURE", "REVIEW_REQUIRED", "MERGEABLE", "", fixture.headSHA)
-			cfg, err := config.Load(fixture.home, fixture.project.Name)
-			if err != nil {
-				t.Fatal(err)
-			}
-			poll := func() {
-				t.Helper()
-				if err := fixture.service.pollProjectPullRequests(ctx, fixture.db, fixture.project, cfg, true); err != nil {
-					t.Fatal(err)
-				}
-			}
-			t.Setenv("POSSE_TEST_GH_FAILURE_NAME", "integration")
-			t.Setenv("POSSE_TEST_GH_FAILURE_URL", "https://checks.example/integration")
-			poll()
-
-			var rounds, queued, exhausted int
-			if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM validation_fix_rounds WHERE ship_task_id=? AND kind='ci'`, fixture.task.ID).Scan(&rounds); err != nil {
-				t.Fatal(err)
-			}
-			if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM notices WHERE task_id=? AND kind='ci_fix_queued'`, fixture.task.ID).Scan(&queued); err != nil {
-				t.Fatal(err)
-			}
-			if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM notices WHERE task_id=? AND kind='ci_fix_exhausted'`, fixture.task.ID).Scan(&exhausted); err != nil {
-				t.Fatal(err)
-			}
-			if rounds != 1 || queued != 1 || exhausted != 0 {
-				t.Fatalf("historical repairs reduced %s CI budget: rounds=%d queued=%d exhausted=%d", review, rounds, queued, exhausted)
-			}
-		})
-	}
-}
-
-func TestPRWatchDeliversCIFixWithinTheFailurePoll(t *testing.T) {
-	for _, review := range []string{"none", "full-pipeline"} {
-		t.Run(review, func(t *testing.T) {
-			fixture := newPRMergeFixture(t, "pr", store.StateDone)
-			ctx := context.Background()
-			if code, output, errOutput := fixture.run("merge", "t1"); code != 0 {
-				t.Fatalf("open PR exit=%d output=%s error=%s", code, output, errOutput)
-			}
-			freezeCILoopWithReview(t, fixture, 2, 0, review)
-			fixture.setGraphQLState(t, "OPEN", "FAILURE", "REVIEW_REQUIRED", "MERGEABLE", "", fixture.headSHA)
-			if _, err := fixture.db.ExecContext(ctx, `UPDATE project_watch_state SET pr_polled_at=0 WHERE project_id=?`, fixture.project.ID); err != nil {
-				t.Fatal(err)
-			}
-			t.Setenv("POSSE_TEST_GH_FAILURE_NAME", "integration")
-			t.Setenv("POSSE_TEST_GH_FAILURE_URL", "https://checks.example/integration")
-			if _, err := fixture.db.QueueCIFixInstruction(ctx, fixture.task.ID, fixture.headSHA, "https://github.com/acme/shop/pull/17", "ci:existing-round", "Earlier CI repair context", "", 2); err != nil {
-				t.Fatal(err)
-			}
-
-			if err := fixture.service.maintainProjectWatch(ctx, fixture.db, fixture.project); err != nil {
-				t.Fatalf("maintain Project Watch: %v", err)
-			}
-
-			var messageStatus string
-			if err := fixture.db.QueryRowContext(ctx, `SELECT status FROM messages WHERE task_id=? ORDER BY id DESC LIMIT 1`, fixture.task.ID).Scan(&messageStatus); err != nil || messageStatus != "delivered" {
-				t.Fatalf("CI fix instruction status=%q err=%v, want delivered in the failure poll", messageStatus, err)
-			}
-			var queued, exhausted int
-			if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM notices WHERE task_id=? AND kind='ci_fix_queued'`, fixture.task.ID).Scan(&queued); err != nil {
-				t.Fatal(err)
-			}
-			if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM notices WHERE task_id=? AND kind='ci_fix_exhausted'`, fixture.task.ID).Scan(&exhausted); err != nil {
-				t.Fatal(err)
-			}
-			if queued != 1 || exhausted != 0 {
-				t.Fatalf("CI fix outcome: queued=%d exhausted=%d, want one queued round", queued, exhausted)
-			}
-		})
-	}
-}
-
-func TestPRWatchRepairsMissingCIFixNoticeAfterQueueing(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
-	ctx := context.Background()
-	if code, output, errOutput := fixture.run("merge", "t1"); code != 0 {
-		t.Fatalf("open PR exit=%d output=%s error=%s", code, output, errOutput)
-	}
-	freezeCILoopWithReview(t, fixture, 2, 0, "full-pipeline")
-	plan, err := fixture.task.AdmittedPlan()
-	if err != nil {
-		t.Fatal(err)
-	}
-	plan.ReviewProvider = "greenhouse"
-	encoded, err := plan.Encode()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fixture.db.ExecContext(ctx, `UPDATE tasks SET plan_json=? WHERE id=?`, encoded, fixture.task.ID); err != nil {
-		t.Fatal(err)
-	}
-	fixture.setGraphQLState(t, "OPEN", "FAILURE", "REVIEW_REQUIRED", "MERGEABLE", "", fixture.headSHA)
-	t.Setenv("POSSE_TEST_GH_FAILURE_NAME", "integration")
-	t.Setenv("POSSE_TEST_GH_FAILURE_URL", "https://checks.example/integration")
-	cfg, err := config.Load(fixture.home, fixture.project.Name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fixture.db.ExecContext(ctx, `CREATE TRIGGER fail_ci_queued_notice BEFORE INSERT ON notices WHEN NEW.kind='ci_fix_queued' BEGIN SELECT RAISE(ABORT, 'CI Notice persistence failed'); END`); err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.service.pollProjectPullRequests(ctx, fixture.db, fixture.project, cfg, true); err == nil || !strings.Contains(err.Error(), "CI Notice persistence failed") {
-		t.Fatalf("first CI poll error=%v, want the Notice persistence failure", err)
-	}
-	if _, err := fixture.db.ExecContext(ctx, `DROP TRIGGER fail_ci_queued_notice`); err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.service.pollProjectPullRequests(ctx, fixture.db, fixture.project, cfg, true); err != nil {
-		t.Fatalf("retry CI poll: %v", err)
-	}
-
-	var messages, rounds, notices int
-	if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM messages WHERE task_id=? AND body LIKE '%Required CI checks failed%'`, fixture.task.ID).Scan(&messages); err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM validation_fix_rounds WHERE ship_task_id=? AND kind='ci'`, fixture.task.ID).Scan(&rounds); err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM notices WHERE task_id=? AND kind='ci_fix_queued'`, fixture.task.ID).Scan(&notices); err != nil {
-		t.Fatal(err)
-	}
-	if messages != 1 || rounds != 1 || notices != 1 {
-		t.Fatalf("recovered CI fix: messages=%d rounds=%d ci_fix_queued=%d, want 1/1/1", messages, rounds, notices)
-	}
-}
-
-func TestPRWatchDeliversCIFixWhenPollReturnsErrorAfterQueueing(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
-	ctx := context.Background()
-	if code, output, errOutput := fixture.run("merge", "t1"); code != 0 {
-		t.Fatalf("open PR exit=%d output=%s error=%s", code, output, errOutput)
-	}
-	freezeCILoop(t, fixture, 2, 0)
-	fixture.setGraphQLState(t, "OPEN", "FAILURE", "REVIEW_REQUIRED", "MERGEABLE", "", fixture.headSHA)
-	if _, err := fixture.db.ExecContext(ctx, `UPDATE project_watch_state SET pr_polled_at=0 WHERE project_id=?`, fixture.project.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fixture.db.ExecContext(ctx, `CREATE TRIGGER fail_ci_queued_notice BEFORE INSERT ON notices WHEN NEW.kind='ci_fix_queued' BEGIN SELECT RAISE(ABORT, 'CI Notice persistence failed'); END`); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("POSSE_TEST_GH_FAILURE_NAME", "integration")
-	t.Setenv("POSSE_TEST_GH_FAILURE_URL", "https://checks.example/integration")
-
-	if err := fixture.service.maintainProjectWatch(ctx, fixture.db, fixture.project); err == nil || !strings.Contains(err.Error(), "CI Notice persistence failed") {
-		t.Fatalf("maintain Project Watch error=%v, want the CI Notice persistence failure", err)
-	}
-
-	var status string
-	if err := fixture.db.QueryRowContext(ctx, `SELECT status FROM messages WHERE task_id=? ORDER BY id DESC LIMIT 1`, fixture.task.ID).Scan(&status); err != nil || status != "delivered" {
-		t.Fatalf("CI fix instruction status=%q err=%v, want delivered despite the poll error", status, err)
-	}
-}
-
-func TestPRWatchRaisesCIExhaustedOnceAfterFixBudget(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
-	ctx := context.Background()
-	if err := fixture.db.UpdateTaskMerge(ctx, fixture.task.ID, "https://github.com/acme/shop/pull/17", ""); err != nil {
-		t.Fatal(err)
-	}
-	freezeCILoop(t, fixture, 1, 0)
-	fixture.setGraphQLState(t, "OPEN", "FAILURE", "REVIEW_REQUIRED", "MERGEABLE", "", fixture.headSHA)
-	cfg, err := config.Load(fixture.home, fixture.project.Name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	poll := func() {
-		t.Helper()
-		if err := fixture.service.pollProjectPullRequests(ctx, fixture.db, fixture.project, cfg, true); err != nil {
-			t.Fatal(err)
-		}
-	}
-	poll()
-	t.Setenv("POSSE_TEST_GH_FAILURE_NAME", "integration")
-	t.Setenv("POSSE_TEST_GH_FAILURE_URL", "https://checks.example/integration")
-	fixture.setGraphQLState(t, "OPEN", "FAILURE", "REVIEW_REQUIRED", "MERGEABLE", "", fixture.headSHA)
-	poll()
-	poll()
-	var exhausted, queued int
-	if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM notices WHERE task_id=? AND kind='ci_fix_exhausted'`, fixture.task.ID).Scan(&exhausted); err != nil || exhausted != 1 {
-		t.Fatalf("CI exhausted notices=%d err=%v, want one", exhausted, err)
-	}
-	if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM messages WHERE task_id=? AND status='queued'`, fixture.task.ID).Scan(&queued); err != nil || queued != 1 {
-		t.Fatalf("CI fix messages=%d err=%v, want one", queued, err)
-	}
-}
-
-// t731: a flaky CI failure after the final Review pass raised review_cap.
-func TestPRWatchCIRepairsUseCIBudgetNotSpentReviewCap(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateMerging)
-	ctx := context.Background()
-	if err := fixture.db.UpdateTaskMerge(ctx, fixture.task.ID, "https://github.com/acme/shop/pull/17", ""); err != nil {
-		t.Fatal(err)
-	}
-	freezeCILoopWithReview(t, fixture, 1, 0, "full-pipeline")
-	seedHistoricalValidationFixRounds(t, fixture, 3)
-	if _, err := fixture.db.ExecContext(ctx, `UPDATE tasks SET state='merging' WHERE id=?`, fixture.task.ID); err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := config.Load(fixture.home, fixture.project.Name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	count := func(kind string) int {
-		t.Helper()
-		var n int
-		if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM notices WHERE task_id=? AND kind=?`, fixture.task.ID, kind).Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		return n
-	}
-	poll := func() {
-		t.Helper()
-		fixture.setGraphQLState(t, "OPEN", "FAILURE", "REVIEW_REQUIRED", "MERGEABLE", "", fixture.headSHA)
-		if err := fixture.service.pollProjectPullRequests(ctx, fixture.db, fixture.project, cfg, true); err != nil {
-			t.Fatal(err)
-		}
-	}
-	poll()
-	if queued, capped := count("ci_fix_queued"), count("review_cap_reached"); queued != 1 || capped != 0 {
-		t.Fatalf("CI failure with a spent Review cap: ci_fix_queued=%d review_cap_reached=%d, want one CI fix round", queued, capped)
-	}
-	t.Setenv("POSSE_TEST_GH_FAILURE_NAME", "integration")
-	t.Setenv("POSSE_TEST_GH_FAILURE_URL", "https://checks.example/integration")
-	poll()
-	if exhausted, capped := count("ci_fix_exhausted"), count("review_cap_reached"); exhausted != 1 || capped != 0 {
-		t.Fatalf("CI budget exhaustion: ci_fix_exhausted=%d review_cap_reached=%d, want ci_fix_exhausted only", exhausted, capped)
-	}
-}
-
-func TestPRWatchDoesNotStartCILoopForStaleGatedHead(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
-	ctx := context.Background()
-	if err := fixture.db.UpdateTaskMerge(ctx, fixture.task.ID, "https://github.com/acme/shop/pull/17", ""); err != nil {
-		t.Fatal(err)
-	}
-	freezeCILoop(t, fixture, 3, 1)
-	t.Setenv("POSSE_TEST_GH_CANCELLED", "1")
-	if _, err := fixture.db.ExecContext(ctx, `UPDATE tasks SET gated_sha=? WHERE id=?`, strings.Repeat("f", 40), fixture.task.ID); err != nil {
-		t.Fatal(err)
-	}
-	fixture.setGraphQLState(t, "OPEN", "FAILURE", "REVIEW_REQUIRED", "MERGEABLE", "", fixture.headSHA)
-	cfg, err := config.Load(fixture.home, fixture.project.Name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.service.pollProjectPullRequests(ctx, fixture.db, fixture.project, cfg, true); err != nil {
-		t.Fatal(err)
-	}
-	for _, query := range []string{
-		`SELECT COUNT(*) FROM validation_fix_rounds WHERE ship_task_id=? AND kind='ci'`,
-		`SELECT COUNT(*) FROM notices WHERE task_id=? AND kind='ci_rerun_requested'`,
-		`SELECT COUNT(*) FROM notices WHERE task_id=? AND kind IN ('ci_fix_queued','ci_fix_exhausted')`,
-	} {
-		var count int
-		if err := fixture.db.QueryRowContext(ctx, query, fixture.task.ID).Scan(&count); err != nil || count != 0 {
-			t.Fatalf("stale observation side effect count=%d for %q err=%v", count, query, err)
-		}
+	if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pr_observations WHERE task_id=?`, task.ID).Scan(&rows); err != nil || rows != 1 {
+		t.Fatalf("PR has %d observation rows, want one updated in place: %v", rows, err)
 	}
 }
 
@@ -969,100 +540,6 @@ auto_teardown = "finished"
 	}
 }
 
-func TestPRWatchActiveTaskRequiresVerifiedMergedHeadAndIdentity(t *testing.T) {
-	for _, tc := range []struct {
-		name, state, source, branch, base, head string
-		verified, merge                         bool
-	}{
-		{name: "verified working", state: "MERGED", verified: true, merge: true},
-		{name: "verified needs decision", state: "MERGED", verified: true, merge: true},
-		{name: "open PR", state: "OPEN", verified: true},
-		{name: "unverified head", state: "MERGED"},
-		{name: "different head", state: "MERGED", verified: true, head: strings.Repeat("f", 40)},
-		{name: "wrong source", state: "MERGED", verified: true, source: "other/shop"},
-		{name: "wrong branch", state: "MERGED", verified: true, branch: "posse/other"},
-		{name: "wrong base", state: "MERGED", verified: true, base: "develop"},
-		{name: "wrong recorded URL", state: "MERGED", verified: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			fixture := newPRMergeFixture(t, "pr", store.StateWorking)
-			ctx := context.Background()
-			url := "https://github.com/acme/shop/pull/17"
-			if err := fixture.db.UpdateTaskMerge(ctx, fixture.task.ID, url, ""); err != nil {
-				t.Fatal(err)
-			}
-			if tc.name == "verified needs decision" {
-				if err := fixture.db.Transition(ctx, fixture.task.ID, store.StateWorking, store.StateNeedsDecision, "worker", "waiting"); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if tc.verified {
-				verifiedURL := url
-				if tc.name == "wrong recorded URL" {
-					verifiedURL = "https://github.com/acme/shop/pull/18"
-				}
-				if err := fixture.db.RecordVerifiedPRHead(ctx, fixture.task.ID, verifiedURL, fixture.headSHA); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if tc.source != "" {
-				t.Setenv("POSSE_TEST_GH_SOURCE", tc.source)
-			}
-			if tc.branch != "" {
-				t.Setenv("POSSE_TEST_GH_HEAD_BRANCH", tc.branch)
-			}
-			if tc.base != "" {
-				t.Setenv("POSSE_TEST_GH_BASE_BRANCH", tc.base)
-			}
-			if tc.head != "" {
-				fixture.setGHHead(t, tc.head)
-			}
-			t.Setenv("POSSE_TEST_GH_VIEW_STATE", tc.state)
-			fixture.setGraphQLState(t, tc.state, "SUCCESS", "APPROVED", "MERGEABLE", fixture.headSHA, map[bool]string{true: tc.head, false: fixture.headSHA}[tc.head != ""])
-			cfg, err := config.Load(fixture.home, fixture.project.Name)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for i := 0; i < 3; i++ {
-				if err := fixture.service.pollProjectPullRequests(ctx, fixture.db, fixture.project, cfg, true); err != nil {
-					t.Fatal(err)
-				}
-			}
-			task, err := fixture.db.Task(ctx, fixture.project.ID, "t1")
-			if err != nil {
-				t.Fatal(err)
-			}
-			want := store.StateWorking
-			if tc.name == "verified needs decision" {
-				want = store.StateNeedsDecision
-			}
-			if tc.merge || tc.name == "unverified head" || tc.name == "wrong recorded URL" {
-				// The observed head is on the Sandbox's Task branch, even if no
-				// publish record was retained.
-				want = store.StateMerged
-			}
-			if task.State != want || (want != store.StateMerged && task.MergedRef != "") {
-				t.Fatalf("state=%s ref=%s, want=%s", task.State, task.MergedRef, want)
-			}
-			notices, err := fixture.db.Notices(ctx, fixture.project.ID, false)
-			if err != nil {
-				t.Fatal(err)
-			}
-			wantNotices := 0
-			if want == store.StateMerged {
-				wantNotices = 1
-			}
-			if got := countNoticeKind(notices, "pr_merged"); got != wantNotices {
-				t.Fatalf("merge Notices=%d want=%d", got, wantNotices)
-			}
-			ungated := tc.name == "different head"
-			if countNoticeKind(notices, "pr_merged_ungated") != map[bool]int{true: 1}[ungated] || ungated && (countNoticeKind(notices, "pr_watch_failing") != 0 || !strings.Contains(notices[len(notices)-1].Summary, "leaves the Task working")) {
-				t.Fatalf("ungated merged head Notices = %+v", notices)
-			}
-		})
-	}
-}
-
 func TestPRObservationRejectsStaleTaskIdentity(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -1102,7 +579,7 @@ func TestPRObservationRejectsStaleTaskIdentity(t *testing.T) {
 			}
 			tc.change(t, f)
 			observed := store.PRObservation{ProjectID: f.project.ID, TaskID: f.task.ID, PRURL: snapshot.PRURL, HeadSHA: snapshot.GatedSHA, State: "MERGED", Checks: "{}", MergeCommit: f.headSHA}
-			effect := prObservationEffect(f.project, snapshot, observed, nil, store.PRObservation{}, false)
+			effect := prObservationEffect(f.project, snapshot, observed)
 			if _, err := f.db.RecordPRObservation(ctx, observed, effect, snapshot); err != nil {
 				t.Fatal(err)
 			}
@@ -1140,33 +617,6 @@ func containsPane(snapshot herdr.Snapshot, paneID string) bool {
 		}
 	}
 	return false
-}
-
-func TestPRWatchRetainsMergeabilityWhenGitHubReportsUnknown(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
-	if code, output, errOutput := fixture.run("merge", "t1"); code != 0 {
-		t.Fatalf("open PR exit=%d output=%s error=%s", code, output, errOutput)
-	}
-	cfg, err := config.Load(fixture.home, fixture.project.Name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	poll := func() {
-		t.Helper()
-		if err := fixture.service.pollProjectPullRequests(context.Background(), fixture.db, fixture.project, cfg, true); err != nil {
-			t.Fatal(err)
-		}
-	}
-	fixture.setGraphQLState(t, "OPEN", "SUCCESS", "APPROVED", "MERGEABLE", "", fixture.headSHA)
-	poll()
-	fixture.setGraphQLState(t, "OPEN", "SUCCESS", "APPROVED", "UNKNOWN", "", fixture.headSHA)
-	poll()
-	fixture.setGraphQLState(t, "OPEN", "SUCCESS", "APPROVED", "MERGEABLE", "", fixture.headSHA)
-	poll()
-	notices, err := fixture.db.Notices(context.Background(), fixture.project.ID, false)
-	if err != nil || countNoticeKind(notices, "merge_ready") != 1 {
-		t.Fatalf("UNKNOWN mergeability re-emitted readiness Notice: notices=%#v err=%v", notices, err)
-	}
 }
 
 func TestPRWatchClosedPRRaisesDecisionOnce(t *testing.T) {
@@ -1382,15 +832,10 @@ pr_poll = "1ms"
 	}
 }
 
-func TestPRWatchAttributesPartialGraphQLErrorsAndKeepsGlobalFailures(t *testing.T) {
-	for _, test := range []struct {
-		name, alias  string
-		global       bool
-		priorFailure bool
-	}{
+func TestPRWatchPartialGraphQLErrorKeepsValidPRAndShowsFailure(t *testing.T) {
+	for _, test := range []struct{ name, alias string }{
 		{name: "missing old PR", alias: "pr2"},
-		{name: "missing old PR after project failure", alias: "pr2", priorFailure: true},
-		{name: "unattributed error", alias: "unknown", global: true},
+		{name: "unattributed error", alias: "unknown"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			fixture := newPRMergeFixture(t, "pr", store.StateDone)
@@ -1442,11 +887,6 @@ func TestPRWatchAttributesPartialGraphQLErrorsAndKeepsGlobalFailures(t *testing.
 			if err != nil {
 				t.Fatal(err)
 			}
-			if test.priorFailure {
-				if _, err := fixture.db.RecordPRPoll(ctx, fixture.project.ID, time.Now().UnixMilli(), "earlier forge outage"); err != nil {
-					t.Fatal(err)
-				}
-			}
 			for i := 0; i < 3; i++ {
 				if err := fixture.service.pollProjectPullRequests(ctx, fixture.db, fixture.project, cfg, true); err != nil {
 					t.Fatal(err)
@@ -1463,23 +903,8 @@ func TestPRWatchAttributesPartialGraphQLErrorsAndKeepsGlobalFailures(t *testing.
 			if err != nil {
 				t.Fatal(err)
 			}
-			if test.global {
-				if state.PRConsecutiveFailures != 3 || countNoticeKind(notices, "pr_watch_failing") == 0 {
-					t.Fatalf("unattributed GraphQL failure hidden: state=%#v notices=%#v", state, notices)
-				}
-			} else {
-				if state.PRConsecutiveFailures != 0 {
-					t.Fatalf("target-specific error counted as global: %#v", state)
-				}
-				badFailure := false
-				for _, notice := range notices {
-					if notice.TaskID == badID && notice.Kind == "pr_watch_failing" && strings.Contains(notice.Summary, "PR 41 is inaccessible") {
-						badFailure = true
-					}
-				}
-				if !badFailure {
-					t.Fatalf("old PR has no attributed failure: %#v", notices)
-				}
+			if state.PRConsecutiveFailures != 3 || countNoticeKind(notices, "pr_watch_failing") == 0 {
+				t.Fatalf("GraphQL failure hidden: state=%#v notices=%#v", state, notices)
 			}
 		})
 	}
@@ -1549,12 +974,8 @@ func TestForgeDetectionFailureRaisesOneProjectNoticeForMultipleTasks(t *testing.
 			taskFailures++
 		}
 	}
-	var taskRows int
-	if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pr_task_watch_failures`).Scan(&taskRows); err != nil {
-		t.Fatal(err)
-	}
-	if projectFailures != 1 || taskFailures != 0 || taskRows != 0 {
-		t.Fatalf("shared forge detection failure was duplicated per Task: project notices=%d task notices=%d failure rows=%d notices=%#v", projectFailures, taskFailures, taskRows, notices)
+	if projectFailures != 1 || taskFailures != 0 {
+		t.Fatalf("shared forge detection failure was duplicated per Task: project notices=%d task notices=%d notices=%#v", projectFailures, taskFailures, notices)
 	}
 }
 
@@ -2036,51 +1457,5 @@ func TestPRWatchMissingGraphQLRepositoryDataEscalatesAtProjectScope(t *testing.T
 	state, err := fixture.db.ProjectWatchState(ctx, fixture.project.ID)
 	if err != nil || state.PRConsecutiveFailures != 3 {
 		t.Fatalf("Project failure streak=%d err=%v, want 3", state.PRConsecutiveFailures, err)
-	}
-}
-
-// #554: the Project watch held the poll claim while `posse send` refreshed
-// its merged-PR guard, so the forced poll observed nothing and send delivered
-// to a Task whose PR had merged. The refresh waits for that poll, then polls.
-func TestRefreshProjectPullRequestsWaitsForContendedPoll(t *testing.T) {
-	ctx := context.Background()
-	home := t.TempDir()
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	project, err := db.CreateProject(ctx, "shop", t.TempDir(), "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-	service := testService(home, herdr.NewFake())
-	holder, err := db.ClaimPRPoll(ctx, project.ID, time.Now(), time.Minute, true)
-	if err != nil || holder == "" {
-		t.Fatalf("watch claim=%q err=%v", holder, err)
-	}
-
-	started := time.Now()
-	refreshed := make(chan error, 1)
-	go func() {
-		refreshed <- service.refreshProjectPullRequests(ctx, db, project, config.Config{})
-	}()
-	select {
-	case err := <-refreshed:
-		t.Fatalf("refresh returned %v while the watch held the claim", err)
-	case <-time.After(200 * time.Millisecond):
-	}
-	if err := db.ReleasePRPoll(ctx, project.ID, holder); err != nil {
-		t.Fatal(err)
-	}
-	if err := <-refreshed; err != nil {
-		t.Fatal(err)
-	}
-	var polledAt int64
-	if err := db.QueryRowContext(ctx, `SELECT pr_polled_at FROM project_watch_state WHERE project_id=?`, project.ID).Scan(&polledAt); err != nil {
-		t.Fatal(err)
-	}
-	if polledAt < started.UnixMilli() {
-		t.Fatalf("refresh returned without its own poll: polled_at=%d started=%d", polledAt, started.UnixMilli())
 	}
 }

@@ -102,7 +102,7 @@ func newWorkspacePRReadinessFixture(t *testing.T) *workspacePRReadinessFixture {
 		startedPath: filepath.Join(base.root, "pr-view-started"), releasePath: filepath.Join(base.root, "release-pr-view"), ghLog: filepath.Join(base.root, "workspace-gh.log"),
 		project: project, taskID: taskID, prURL: prURL, branch: branch, head: head,
 	}
-	gh := "#!/bin/sh\nset -eu\nprintf '%s\\n' \"$*\" >> " + shellQuote(fixture.ghLog) + "\ncase \"$1 $2\" in\n  \"auth status\") exit 0 ;;\n  \"pr view\")\n    if [ -e " + shellQuote(fixture.blockPath) + " ]; then : > " + shellQuote(fixture.startedPath) + "; while [ ! -e " + shellQuote(fixture.releasePath) + " ]; do sleep 0.02; done; fi\n    cat " + shellQuote(fixture.viewPath) + " ;;\n  *) echo \"unexpected fake gh command: $*\" >&2; exit 90 ;;\nesac\n"
+	gh := "#!/bin/sh\nset -eu\nprintf '%s\\n' \"$*\" >> " + shellQuote(fixture.ghLog) + "\ncase \"$1 $2\" in\n  \"auth status\") exit 0 ;;\n  \"pr view\")\n    if [ -e " + shellQuote(fixture.blockPath) + " ]; then : > " + shellQuote(fixture.startedPath) + "; while [ ! -e " + shellQuote(fixture.releasePath) + " ]; do sleep 0.02; done; fi\n    cat " + shellQuote(fixture.viewPath) + " ;;\n  \"api graphql\")\n    if [ -e " + shellQuote(fixture.blockPath) + " ]; then : > " + shellQuote(fixture.startedPath) + "; while [ ! -e " + shellQuote(fixture.releasePath) + " ]; do sleep 0.02; done; fi\n    " + fakeGraphQLFromViews(fixture.viewPath) + " ;;\n  *) echo \"unexpected fake gh command: $*\" >&2; exit 90 ;;\nesac\n"
 	if err := os.WriteFile(filepath.Join(base.root, "bin", "gh"), []byte(gh), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -125,9 +125,17 @@ func (f *workspacePRReadinessFixture) writeView(t *testing.T, head, review strin
 	}
 }
 
+// poll runs one Watch pass and waits for its Member PR poll, which runs
+// apart from the pass.
 func (f *workspacePRReadinessFixture) poll(t *testing.T) []byte {
 	t.Helper()
-	return []byte(runWatchPass(t, f.base.binary, f.workspace, f.leadEnv))
+	started := time.Now().UnixMilli()
+	output := []byte(runWatchPass(t, f.base.binary, f.workspace, f.leadEnv))
+	waitForCondition(10*time.Second, func() bool {
+		observation, err := f.base.db.LatestMemberPRObservation(context.Background(), f.taskID, "member")
+		return err == nil && observation.ObservedAt >= started
+	})
+	return output
 }
 
 func (f *workspacePRReadinessFixture) mergeReadyCount(t *testing.T) int {
@@ -152,10 +160,10 @@ func TestWorkspaceMergeReadyNoticeIsDeduplicatedPerHeadAndCompletion(t *testing.
 	if got := fixture.mergeReadyCount(t); got != 1 {
 		observation, observationErr := fixture.base.db.LatestMemberPRObservation(context.Background(), fixture.taskID, "member")
 		log, _ := os.ReadFile(fixture.ghLog)
-		var watchFailure string
-		_ = fixture.base.db.QueryRowContext(context.Background(), `SELECT last_error FROM pr_task_watch_failures WHERE task_id=? AND repo='member'`, fixture.taskID).Scan(&watchFailure)
+		watchFailure, _ := fixture.base.db.MemberWatchErrors(context.Background(), fixture.project.ID)
+		pollFailure, _ := fixture.base.db.PRPollLastError(context.Background(), fixture.project.ID)
 		notices, _ := fixture.base.db.Notices(context.Background(), fixture.project.ID, false)
-		t.Fatalf("first ready observation created %d merge_ready Notices, want 1; watch=%s gh=%s observation=%+v err=%v failure=%q notices=%+v", got, output, log, observation, observationErr, watchFailure, notices)
+		t.Fatalf("first ready observation created %d merge_ready Notices, want 1; watch=%s gh=%s observation=%+v err=%v failure=%+v poll failure=%q notices=%+v", got, output, log, observation, observationErr, watchFailure, pollFailure, notices)
 	}
 
 	fixture.writeView(t, fixture.head, "CHANGES_REQUESTED")

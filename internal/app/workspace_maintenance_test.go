@@ -127,7 +127,7 @@ func TestWorkspaceMaintenanceContinuesAfterMemberForgeDiscoveryFailure(t *testin
 	if err := os.WriteFile(viewPath, view, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	gh := "#!/bin/sh\ncase \"$1 $2\" in\n  \"auth status\") case \" $* \" in *vpn-t181.invalid*) exit 1 ;; *) exit 0 ;; esac ;;\n  \"pr view\") cat \"" + viewPath + "\" ;;\n  *) echo \"unexpected gh command: $*\" >&2; exit 90 ;;\nesac\n"
+	gh := "#!/bin/sh\ncase \"$1 $2\" in\n  \"auth status\") case \" $* \" in *vpn-t181.invalid*) exit 1 ;; *) exit 0 ;; esac ;;\n  \"pr view\") cat \"" + viewPath + "\" ;;\n  \"api graphql\") " + fakeGraphQLFromViews(shellQuote(viewPath)) + " ;;\n  *) echo \"unexpected gh command: $*\" >&2; exit 90 ;;\nesac\n"
 	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(gh), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -146,12 +146,11 @@ func TestWorkspaceMaintenanceContinuesAfterMemberForgeDiscoveryFailure(t *testin
 		goodTask, taskErr := f.db.TaskByID(ctx, f.project.ID, goodID)
 		backend, backendErr := f.db.ProjectRepoWatchState(ctx, f.project.ID, "backend")
 		worker, workerErr := f.db.ProjectRepoWatchState(ctx, f.project.ID, "worker")
-		var watchFailures int
-		watchFailureErr := f.db.QueryRowContext(ctx, `SELECT COALESCE((SELECT consecutive_failures FROM pr_task_watch_failures WHERE project_id=? AND task_id=? AND repo='backend'), 0)`, f.project.ID, f.task.ID).Scan(&watchFailures)
+		backendFailure, watchFailureErr := memberPRPollError(ctx, f.db, f.project.ID, "backend")
 		f.service.maintenanceMu.Lock()
 		maintenancePending := len(f.service.maintenance) != 0
 		f.service.maintenanceMu.Unlock()
-		if observationErr == nil && observation.State == "MERGED" && taskErr == nil && goodTask.State == store.StateTornDown && backendErr == nil && backend.CheckoutCheckedAt > 0 && workerErr == nil && worker.CheckoutCheckedAt > 0 && watchFailureErr == nil && watchFailures == 1 && !maintenancePending {
+		if observationErr == nil && observation.State == "MERGED" && taskErr == nil && goodTask.State == store.StateTornDown && backendErr == nil && backend.CheckoutCheckedAt > 0 && workerErr == nil && worker.CheckoutCheckedAt > 0 && watchFailureErr == nil && backendFailure != "" && !maintenancePending {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -170,9 +169,8 @@ func TestWorkspaceMaintenanceContinuesAfterMemberForgeDiscoveryFailure(t *testin
 			t.Fatalf("Member %s checkout was not checked after forge discovery failed: %#v, %v", name, watch, err)
 		}
 	}
-	var watchFailures int
-	if err := f.db.QueryRowContext(ctx, `SELECT COALESCE((SELECT consecutive_failures FROM pr_task_watch_failures WHERE project_id=? AND task_id=? AND repo='backend'), 0)`, f.project.ID, f.task.ID).Scan(&watchFailures); err != nil || watchFailures != 1 {
-		t.Fatalf("offline Member failure streak = %d, %v; want one", watchFailures, err)
+	if failure, err := memberPRPollError(ctx, f.db, f.project.ID, "backend"); err != nil || failure == "" {
+		t.Fatalf("offline Member PR poll error = %q, %v; want it recorded", failure, err)
 	}
 	notices, err := f.db.Notices(ctx, f.project.ID, false)
 	if err != nil {
@@ -185,56 +183,12 @@ func TestWorkspaceMaintenanceContinuesAfterMemberForgeDiscoveryFailure(t *testin
 	}
 }
 
-func TestWorkspaceMemberPRFailureDoesNotAlsoRaiseProjectFailureNotice(t *testing.T) {
-	f := newWorkspaceMergeFixture(t, `[defaults]
-delivery = "pr"
-auto_teardown = "merged"
-pr_poll = "1ms"
-forge = "auto"
-`, []string{"backend"}, []string{"backend"})
-	ctx := context.Background()
-	backendRoot := filepath.Join(f.workspace, "backend")
-	backendURL := "https://github.com/acme/backend.git"
-	gitTest(t, backendRoot, "remote", "set-url", "origin", backendURL)
-	gitTest(t, backendRoot, "config", "url.file://"+filepath.Join(f.root, "remotes", "backend.git")+".insteadOf", backendURL)
-	repo := f.repos()["backend"]
-	repo.PRURL = "https://github.com/acme/backend/pull/1"
-	repo.GatedSHA = strings.TrimSpace(gitTest(t, filepath.Join(f.task.WorktreePath, "backend"), "rev-parse", "HEAD"))
-	if err := f.db.UpdateTaskRepo(ctx, repo); err != nil {
-		t.Fatal(err)
-	}
-	bin := filepath.Join(f.root, "failure-bin")
-	if err := os.MkdirAll(bin, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	if _, err := f.db.RecordPRPoll(ctx, f.project.ID, 1, "previous global failure"); err != nil {
-		t.Fatal(err)
-	}
-
-	for attempt := 0; attempt < 6; attempt++ {
-		if err := f.service.pollWorkspacePullRequestsForRepo(ctx, f.db, f.project, f.config(), true, nil, "", true, true, ""); err != nil {
-			t.Fatalf("Member poll %d failed: %v", attempt+1, err)
+func memberPRPollError(ctx context.Context, db *store.DB, projectID int64, repo string) (string, error) {
+	failures, err := db.MemberWatchErrors(ctx, projectID)
+	for _, failure := range failures {
+		if failure.Repo == repo && failure.Phase == memberPRPollPhase {
+			return failure.Error, err
 		}
 	}
-	notices, err := f.db.Notices(ctx, f.project.ID, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var failureNotices []store.Notice
-	for _, notice := range notices {
-		if notice.Kind == "pr_watch_failing" {
-			failureNotices = append(failureNotices, notice)
-		}
-	}
-	if len(failureNotices) != 1 || failureNotices[0].TaskID != f.task.ID {
-		t.Fatalf("one failing Member outage created %d PR failure Notices, want one Task-scoped Notice: %#v", len(failureNotices), failureNotices)
-	}
-	state, err := f.db.ProjectWatchState(ctx, f.project.ID)
-	if err != nil || state.PRConsecutiveFailures != 1 {
-		t.Fatalf("Member-scoped failures changed the existing project-wide failure streak: %+v, %v", state, err)
-	}
+	return "", err
 }
