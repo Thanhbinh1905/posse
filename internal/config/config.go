@@ -40,12 +40,9 @@ type Defaults struct {
 	Delivery            string `toml:"delivery" json:"delivery"`
 	TargetBranch        string `toml:"target_branch" json:"target_branch"`
 	MergeMethod         string `toml:"merge_method" json:"merge_method"`
-	// RequireCurrentTarget enables ADR 0019's current-target rule and the
-	// ADR 0031 merge queue; off by default.
-	RequireCurrentTarget bool   `toml:"require_current_target" json:"require_current_target"`
-	LegacyForge          string `toml:"forge" json:"-"`
-	PRPoll               string `toml:"pr_poll" json:"pr_poll"`
-	DeleteBranchOnMerge  bool   `toml:"delete_branch_on_merge" json:"delete_branch_on_merge"`
+	LegacyForge         string `toml:"forge" json:"-"`
+	PRPoll              string `toml:"pr_poll" json:"pr_poll"`
+	DeleteBranchOnMerge bool   `toml:"delete_branch_on_merge" json:"delete_branch_on_merge"`
 }
 
 type CILoop struct {
@@ -761,7 +758,7 @@ func defaultMap() map[string]any {
 		"knowledge":       map[string]any{"enabled": true, "budget_bytes": DefaultKnowledgeBudgetBytes},
 		"defaults": map[string]any{
 			"max_workers": 4, "dispatch_inheritance": "kind", "stall_after": "20m", "idle_after": "3m", "auto_teardown": "finished", "recovery_attempts": 3, "recovery_backoff": "5s", "delivery": "greenhouse",
-			"merge_method": "squash", "require_current_target": false, "pr_poll": "2m",
+			"merge_method": "squash", "pr_poll": "2m",
 			"delete_branch_on_merge": true,
 		},
 		"kinds": map[string]any{

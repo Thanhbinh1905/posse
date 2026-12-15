@@ -34,6 +34,7 @@ func TestGreenhouseFullPipelineDeliveryGatesRepairedHead(t *testing.T) {
 	gitTest(t, f.env, f.repo, "remote", "set-url", "origin", "https://github.com/acme/shop.git")
 	gitTest(t, f.env, f.repo, "config", "url.file://"+remote+".insteadOf", "https://github.com/acme/shop.git")
 	runPosse(t, f.binary, f.repo, f.leadEnv, "config", "set", "defaults.delivery", "greenhouse", "--project", "shop")
+	runPosse(t, f.binary, f.repo, f.leadEnv, "config", "set", "defaults.pr_poll", "1ms", "--project", "shop")
 
 	control := filepath.Join(f.root, "greenhouse-control")
 	agentHome := filepath.Join(f.root, "pi-home")
@@ -305,64 +306,7 @@ esac
 		t.Fatal(err)
 	}
 	watchEnv := setEnv(mergeEnv, "POSSE_WATCH_TOKEN", "")
-	releaseCtx, cancelRelease := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancelRelease()
-	release := exec.CommandContext(releaseCtx, f.binary, "pr", "release", "t1", "--policy", "release")
-	release.Dir, release.Env = f.repo, mergeEnv
-	type releaseResult struct {
-		output []byte
-		err    error
-	}
-	released := make(chan releaseResult, 1)
-	releaseCollected := false
-	defer func() {
-		cancelRelease()
-		if !releaseCollected {
-			<-released
-		}
-	}()
-	go func() {
-		output, err := release.CombinedOutput()
-		released <- releaseResult{output: output, err: err}
-	}()
-	watchDuringRelease := false
-	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); {
-		stateDB, err := store.OpenReadOnly(f.home)
-		if err != nil {
-			t.Fatal(err)
-		}
-		intent, intentErr := stateDB.ActionByTask(context.Background(), task.ID)
-		stateDB.Close()
-		if intentErr == nil && intent.Command == "pr-release" {
-			runWatchPass(t, f.binary, f.repo, watchEnv)
-			watchDuringRelease = true
-			break
-		}
-		select {
-		case result := <-released:
-			releaseCollected = true
-			if result.err != nil {
-				t.Fatalf("release Greenhouse-approved PR: %v\n%s", result.err, result.output)
-			}
-			goto releaseFinished
-		default:
-			time.Sleep(time.Millisecond)
-		}
-	}
-	if !watchDuringRelease {
-		t.Fatal("PR release did not create an intent before completing")
-	}
-	select {
-	case result := <-released:
-		releaseCollected = true
-		if result.err != nil {
-			t.Fatalf("release Greenhouse-approved PR: %v\n%s", result.err, result.output)
-		}
-	case <-time.After(30 * time.Second):
-		t.Fatal("PR release did not finish")
-	}
-releaseFinished:
-	runWatchPass(t, f.binary, f.repo, watchEnv)
+	watchOutput := runWatchPass(t, f.binary, f.repo, watchEnv)
 	stateDB, err := store.OpenReadOnly(f.home)
 	if err != nil {
 		t.Fatal(err)
@@ -386,7 +330,6 @@ releaseFinished:
 			t.Fatalf("published, Greenhouse-approved head queued another publication: %+v", message)
 		}
 	}
-	watchOutput := runPosse(t, f.binary, f.repo, mergeEnv, "pr", "inspect", "t1")
 	watchDB, err := store.OpenReadOnly(f.home)
 	if err != nil {
 		t.Fatal(err)
@@ -411,12 +354,12 @@ releaseFinished:
 	if err := os.WriteFile(filepath.Join(f.root, "greenhouse-checks-red"), []byte("red\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	runPosse(t, f.binary, f.repo, mergeEnv, "pr", "inspect", "t1")
+	runWatchPass(t, f.binary, f.repo, watchEnv)
 	if output, err := runBinaryAllowFailure(f.binary, f.repo, mergeEnv, "merge", "t1", "--execute", "--user-approved", "Merge the reviewed and green PR"); err == nil || !strings.Contains(output, "checks_not_green") {
 		t.Fatalf("Posse did not reject failing PR checks: err=%v output=%s", err, output)
 	}
 	_ = os.Remove(filepath.Join(f.root, "greenhouse-checks-red"))
-	runPosse(t, f.binary, f.repo, mergeEnv, "pr", "inspect", "t1")
+	runWatchPass(t, f.binary, f.repo, watchEnv)
 	output, mergeErr := runBinaryAllowFailure(f.binary, f.repo, mergeEnv, "merge", "t1", "--execute", "--user-approved", "Merge the reviewed and green PR")
 	if mergeErr != nil || !strings.Contains(output, "merging") && !strings.Contains(output, "merged") {
 		current := f.task(t, "t1")

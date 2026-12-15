@@ -196,16 +196,8 @@ func ciObservationMatchesGate(ctx context.Context, db *store.DB, task store.Task
 	if task.State != store.StateWorking || task.GatedSHA != "" {
 		return false, nil
 	}
-	for _, kind := range []string{"freshness", "review"} {
-		fixHead, err := db.OutstandingValidationFixHead(ctx, task.ID, kind)
-		if err != nil {
-			return false, err
-		}
-		if fixHead == headSHA {
-			return true, nil
-		}
-	}
-	return false, nil
+	fixHead, err := db.OutstandingValidationFixHead(ctx, task.ID, "review")
+	return fixHead == headSHA, err
 }
 
 func ciPlanAllowsMember(plan *taskplan.Plan, member string) bool {

@@ -120,7 +120,7 @@ func (s *Service) planTaskMembersWithChoice(ctx context.Context, db *store.DB, p
 		member := &members[i]
 		repo := byName[member.Name]
 		if brief.Type == "change" {
-			baseBranch, baseSelected := branchSelection(brief.Base, brief.BaseByRepo, repo.Name, "")
+			baseBranch, baseSelected := branchSelection(brief.Base, brief.BaseByRepo, repo.Name)
 			if baseSelected {
 				member.BaseRef, err = selectedBranchRef(ctx, member.Root, baseBranch, "base")
 				if err != nil {

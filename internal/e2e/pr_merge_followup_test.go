@@ -31,7 +31,6 @@ func TestWatchRuntimeDiscoversAndTearsDownMergedPR(t *testing.T) {
 	// No Lead command drives this reconcile. The hidden Project Watch observes the merge.
 	f.waitTaskState(t, "t1", store.StateTornDown)
 	assertNoValidationFixRound(t, f, "t1", "gate")
-	assertNoValidationFixRound(t, f, "t1", "freshness")
 	f.requireNotice(t, "t1", "pr_merged")
 }
 
@@ -82,7 +81,6 @@ func TestMergedPRHasExactlyOneVisibleTeardownReason(t *testing.T) {
 		t.Fatalf("untracked work was lost: %q %v", content, err)
 	}
 	assertNoValidationFixRound(t, f, "t1", "gate")
-	assertNoValidationFixRound(t, f, "t1", "freshness")
 }
 
 func assertNoValidationFixRound(t *testing.T, f *prLifecycleFixture, taskID, kind string) {

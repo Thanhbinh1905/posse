@@ -353,10 +353,6 @@ func gitlabMergedCommit(mr gitlabMergeRequest) string {
 	return ""
 }
 
-func gitlabObservation(ctx context.Context, forge repositoryForge, task store.Task, expectedTarget string, now int64) (store.PRObservation, []failedCheck, error) {
-	return gitlabObservationWithChecks(ctx, forge, task, expectedTarget, now, true)
-}
-
 func gitlabObservationWithChecks(ctx context.Context, forge repositoryForge, task store.Task, expectedTarget string, now int64, includeChecks bool) (store.PRObservation, []failedCheck, error) {
 	number, err := forgeReference(task.PRURL, forge)
 	if err != nil {

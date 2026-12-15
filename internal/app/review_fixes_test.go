@@ -307,7 +307,6 @@ func TestReviewRemergeAfterClosedPR(t *testing.T) {
 	}
 }
 
-// pr_conflict instructions merge origin/main, keeping the Worker branch pushable without force.
 func TestReviewMergedConflictBranchPush(t *testing.T) {
 	fixture := newPRMergeFixture(t, "pr", store.StateDone)
 	if code, out, e := fixture.run("merge", "t1"); code != 0 {

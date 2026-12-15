@@ -2763,21 +2763,11 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 		return failure(axi.Failure("in_place_removed", "in-place execution was removed; this legacy Task cannot be relaunched", false, "Existing in-place Tasks remain readable and can be torn down"))
 	}
 	sandbox, sandboxErr := db.SandboxByTask(ctx, task.ID)
-	releasedSandbox := false
 	if sandboxErr != nil || sandbox.State != "held" || sandbox.TaskID != task.ID {
 		if neverStarted && plan != nil {
 			return s.relaunchNeverStarted(ctx, db, home, project, task, plan, revision)
 		}
-		if !store.IsNotFound(sandboxErr) || task.SandboxID != 0 || task.Type != "change" {
-			return failure(axi.Failure("relaunch_sandbox_missing", "Task Sandbox is not held and the Task has prior work, so it cannot be relaunched", false, "Inspect the Task and its Pool Sandbox, or discard the Task"))
-		}
-		releasedSandbox, err = taskExecutorReleased(ctx, db, task.ID)
-		if err != nil {
-			return failure(err)
-		}
-		if !releasedSandbox {
-			return failure(axi.Failure("relaunch_sandbox_missing", "Task Sandbox is not held and the Task has prior work, so it cannot be relaunched", false, "Inspect the Task and its Pool Sandbox, or discard the Task"))
-		}
+		return failure(axi.Failure("relaunch_sandbox_missing", "Task Sandbox is not held and the Task has prior work, so it cannot be relaunched", false, "Inspect the Task and its Pool Sandbox, or discard the Task"))
 	}
 	if task.State == store.StateFailed && (task.SandboxID == 0 || task.SandboxID != sandbox.ID) {
 		return failure(axi.Failure("relaunch_sandbox_missing", "failed Task no longer owns its Sandbox", false))
@@ -2793,24 +2783,6 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 	}
 	defer func() { _ = db.FinishAction(ctx, intent.ID, intent.ProcessID) }()
 	track := func(step string, action func() error) error { return s.runActionStep(ctx, db, intent, step, action) }
-	if releasedSandbox {
-		snapshot, err := s.snapshot(ctx)
-		if err != nil {
-			return failure(err)
-		}
-		pane, found := findTaskPane(snapshot.Panes, task)
-		if !found {
-			pane.PaneID = task.PaneID
-		}
-		if pane.PaneID == "" || pane.Agent != "" || s.paneHasAgentAuthority(ctx, pane.PaneID) {
-			return failure(prReleaseRefused("the released Task executor is still present and cannot be verified as stopped", true))
-		}
-		sandbox, err = acquireSandboxForExistingBranch(ctx, db, project, task, home, cfg.Pool.Clean, cfg.Pool.Setup)
-		if err != nil {
-			return failure(err)
-		}
-		task.SandboxID, task.WorktreePath = sandbox.ID, sandbox.Path
-	}
 	var changedPlanFields []string
 	if revision != nil {
 		previousPlan, err := task.AdmittedPlan()
@@ -3612,9 +3584,6 @@ func staleWorkerTurnFailure(ctx context.Context, db *store.DB, taskID int64) *ax
 	return axi.Failure("stale_worker_turn", "done Signal belongs to an older Worker instance or turn", false, help...)
 }
 
-// requireTaskBranchOnOrigin requires origin to hold the Task branch head. A
-// Greenhouse PR comes from Greenhouse's own branch, and `posse pr release`
-// verifies that origin also preserves the Task branch.
 func requireTaskBranchOnOrigin(ctx context.Context, task store.Task) error {
 	head, err := gitOutput(ctx, task.WorktreePath, "rev-parse", "HEAD")
 	if err != nil {

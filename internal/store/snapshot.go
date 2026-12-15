@@ -88,14 +88,9 @@ type TaskSnapshot struct {
 	ReportAcceptance          *ReportAcceptance    `toml:"report_acceptance,omitempty"`
 	PRBodyMarkers             []PRBodyMarker       `toml:"pr_body_markers,omitempty"`
 	PRWatchFailures           []PRTaskWatchFailure `toml:"pr_watch_failures,omitempty"`
-	// Deliveries and their steward operations keep forge-effect history, so
-	// rerun limits and unknown outcomes survive a rebuild.
-	Deliveries         []Delivery          `toml:"deliveries,omitempty"`
-	DeliveryOperations []DeliveryOperation `toml:"delivery_operations,omitempty"`
 	// Members and TaskRepos are set for a workspace Project only.
 	Members         []ProjectRepo       `toml:"members,omitempty"`
 	TaskRepos       []TaskRepo          `toml:"task_repos,omitempty"`
-	TargetChanges   []TaskTargetChange  `toml:"target_changes,omitempty"`
 	PlanRevisions   []string            `toml:"plan_revisions,omitempty"`
 	BudgetUsage     []BudgetUsageRecord `toml:"budget_usage,omitempty"`
 	BudgetCrossings []BudgetCrossing    `toml:"budget_crossings,omitempty"`
@@ -483,18 +478,6 @@ func (db *DB) persistTask(ctx context.Context, taskID int64, persistProject bool
 	if err != nil {
 		return err
 	}
-	targetChanges, err := db.TaskTargetChanges(ctx, taskID)
-	if err != nil {
-		return err
-	}
-	deliveries, err := db.TaskDeliveries(ctx, taskID)
-	if err != nil {
-		return err
-	}
-	deliveryOperations, err := db.taskDeliveryOperations(ctx, taskID)
-	if err != nil {
-		return err
-	}
 	snapshotPath := db.TaskSnapshotPath(project.Name, task.Seq)
 	if data, readErr := os.ReadFile(snapshotPath); readErr == nil {
 		var previous TaskSnapshot
@@ -551,7 +534,7 @@ func (db *DB) persistTask(ctx context.Context, taskID int64, persistProject bool
 		}
 		dependencyID = wait.id
 	}
-	snapshot := TaskSnapshot{Version: 1, Project: project, Task: task, WorkerTurnToken: turnToken, DependencyTaskID: dependencyID, LaunchIdentities: identities, Approvals: approvals, InvalidatedReviewVerdicts: invalidatedReviewVerdicts, ReportReviews: reportReviews, ReportAcceptance: reportAcceptance, PRBodyMarkers: markers, PRWatchFailures: watchFailures, Deliveries: deliveries, DeliveryOperations: deliveryOperations, TargetChanges: targetChanges, PlanRevisions: plans, BudgetUsage: budgetUsage, BudgetCrossings: budgetCrossings, LaunchUsage: launchUsage}
+	snapshot := TaskSnapshot{Version: 1, Project: project, Task: task, WorkerTurnToken: turnToken, DependencyTaskID: dependencyID, LaunchIdentities: identities, Approvals: approvals, InvalidatedReviewVerdicts: invalidatedReviewVerdicts, ReportReviews: reportReviews, ReportAcceptance: reportAcceptance, PRBodyMarkers: markers, PRWatchFailures: watchFailures, PlanRevisions: plans, BudgetUsage: budgetUsage, BudgetCrossings: budgetCrossings, LaunchUsage: launchUsage}
 	if task.Type == "review" {
 		if snapshot.ReviewTargets, err = db.ReviewTargets(ctx, taskID); err != nil {
 			return err
@@ -1370,7 +1353,7 @@ func (db *DB) rebuild(ctx context.Context, snapshots []TaskSnapshot, projects ma
 	if _, err := tx.ExecContext(ctx, `DROP TRIGGER IF EXISTS greenhouse_review_requests_no_delete`); err != nil {
 		return err
 	}
-	for _, table := range []string{"task_review_usage", "greenhouse_review_requests", "task_launch_usage", "provider_finding_events", "fix_round_provider_findings", "provider_findings", "provider_finding_patterns", "review_cap_grants", "merge_queue_entries", "approvals", "events", "messages", "notices", "decision_evidence", "decisions", "decision_notice_cursors", "report_acceptances", "report_reviews", "signals", "completed_rider_busy", "transitions", "actions", "resource_leases", "mounts", "project_runtime", "lead_start_claims", "validation_stage_results", "validation_candidates", "validation_fix_rounds", "branch_author_invalidated_verdicts", "branch_authorship", "review_dispositions", "review_carries", "review_finding_events", "review_findings", "review_patterns", "review_rounds", "review_receipts", "review_verdicts", "review_targets", "task_launch_identities", "task_plan_revisions", "task_target_changes", "pr_body_markers", "pr_task_watch_failures", "delivery_operations", "deliveries", "task_repos", "project_repos", "repo_watch_state", "pr_observations", "project_watch_state"} {
+	for _, table := range []string{"task_review_usage", "greenhouse_review_requests", "task_launch_usage", "provider_finding_events", "fix_round_provider_findings", "provider_findings", "provider_finding_patterns", "review_cap_grants", "approvals", "events", "messages", "notices", "decision_evidence", "decisions", "decision_notice_cursors", "report_acceptances", "report_reviews", "signals", "completed_rider_busy", "transitions", "actions", "resource_leases", "mounts", "project_runtime", "lead_start_claims", "validation_stage_results", "validation_candidates", "validation_fix_rounds", "branch_author_invalidated_verdicts", "branch_authorship", "review_dispositions", "review_carries", "review_finding_events", "review_findings", "review_patterns", "review_rounds", "review_receipts", "review_verdicts", "review_targets", "task_launch_identities", "task_plan_revisions", "pr_body_markers", "pr_task_watch_failures", "task_repos", "project_repos", "repo_watch_state", "pr_observations", "project_watch_state"} {
 		if _, err := tx.ExecContext(ctx, "DELETE FROM "+table); err != nil {
 			return err
 		}
@@ -1519,38 +1502,6 @@ func (db *DB) rebuild(ctx context.Context, snapshots []TaskSnapshot, projects ma
 				return fmt.Errorf("empty PR body marker token in snapshot for t%d", task.Seq)
 			}
 			if _, err := tx.ExecContext(ctx, `INSERT INTO pr_body_markers(task_id,repo,pr_url,marker_token,updated_at) VALUES(?,?,?,?,?)`, task.ID, marker.Repo, marker.PRURL, marker.Token, marker.UpdatedAt); err != nil {
-				return err
-			}
-		}
-		restoredDeliveries := make(map[int64]bool, len(snapshot.Deliveries))
-		for _, delivery := range snapshot.Deliveries {
-			if delivery.ID < 1 || delivery.TaskID != 0 && delivery.TaskID != task.ID || delivery.PRURL == "" {
-				return fmt.Errorf("invalid delivery in snapshot for t%d", task.Seq)
-			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO deliveries(id,task_id,repo,pr_url,steward,origin,created_at) VALUES(?,?,?,?,?,?,?)`, delivery.ID, task.ID, delivery.Repo, delivery.PRURL, delivery.Steward, delivery.Origin, delivery.CreatedAt); err != nil {
-				return err
-			}
-			restoredDeliveries[delivery.ID] = true
-		}
-		for _, operation := range snapshot.DeliveryOperations {
-			if !restoredDeliveries[operation.DeliveryID] {
-				return fmt.Errorf("steward operation in snapshot for t%d has no delivery", task.Seq)
-			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_operations(id,delivery_id,operation,actor,actor_pane,head_sha,subject,baseline,outcome,detail,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, operation.ID, operation.DeliveryID, operation.Operation, operation.Actor, operation.ActorPane, operation.HeadSHA, operation.Subject, operation.Baseline, operation.Outcome, operation.Detail, operation.CreatedAt, operation.UpdatedAt); err != nil {
-				return err
-			}
-		}
-		for _, change := range snapshot.TargetChanges {
-			if change.TaskID != 0 && change.TaskID != task.ID {
-				return fmt.Errorf("target branch change in snapshot for t%d belongs to Task %d", task.Seq, change.TaskID)
-			}
-			if change.ProjectID != 0 && change.ProjectID != task.ProjectID {
-				return fmt.Errorf("target branch change in snapshot for t%d belongs to Project %d", task.Seq, change.ProjectID)
-			}
-			if change.SourceTaskID == 0 || change.FromBranch == "" || change.ToBranch == "" {
-				return fmt.Errorf("invalid target branch change in snapshot for t%d", task.Seq)
-			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO task_target_changes(id,project_id,task_id,repo,source_task_id,from_branch,to_branch,pr_url,status,error,created_at,completed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, change.ID, task.ProjectID, task.ID, change.Repo, change.SourceTaskID, change.FromBranch, change.ToBranch, change.PRURL, change.Status, change.Error, change.CreatedAt, change.CompletedAt); err != nil {
 				return err
 			}
 		}

@@ -110,7 +110,7 @@ func (s *Service) taskAddMember(ctx *axi.Context, args []string) error {
 	if selected := parsed.Flags["base"]; selected != "" {
 		brief.Base, brief.BaseByRepo = selected, nil
 		member.BaseRef, err = selectedBranchRef(ctx.Context, root, selected, "base")
-	} else if base, explicit := branchSelection(brief.Base, brief.BaseByRepo, repo.Name, ""); explicit {
+	} else if base, explicit := branchSelection(brief.Base, brief.BaseByRepo, repo.Name); explicit {
 		member.BaseRef, err = selectedBranchRef(ctx.Context, root, base, "base")
 	} else if baseFromTarget(cfg, brief, repo.Name, repo.DefaultBranch) {
 		member.BaseRef, err = selectedBranchRef(ctx.Context, root, member.TargetBranch, "target")

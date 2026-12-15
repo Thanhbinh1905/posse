@@ -167,13 +167,6 @@ func (s *Service) merge(ctx *axi.Context, args []string) (returnErr error) {
 	}
 	if parsed.Bool("execute") {
 		if task.State != store.StateDone && task.State != store.StateMerging {
-			cfg, err := config.Load(home, project.Name)
-			if err != nil {
-				return configFailure(err)
-			}
-			if err := workingPRBehindFailure(ctx.Context, db, project, cfg, task); err != nil {
-				return err
-			}
 			return axi.Failure("merge_refused", "Task must be done or merging before Merge", false)
 		}
 		liveConfig, configErr := config.Load(home, project.Name)
@@ -1335,10 +1328,6 @@ func taskSandboxAvailable(ctx context.Context, db *store.DB, task store.Task) (b
 	held, err := taskSandboxHeldBy(ctx, db, task)
 	if err != nil || held {
 		return held, err
-	}
-	released, err := taskExecutorReleased(ctx, db, task.ID)
-	if err != nil || released {
-		return false, err
 	}
 	return task.SandboxID == 0, nil
 }

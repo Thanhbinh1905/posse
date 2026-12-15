@@ -217,9 +217,6 @@ func TestWatchKeepsHealthyMemberWorkWhenOtherForgeAndFetchStall(t *testing.T) {
 		}
 	}()
 	offlineRoot := filepath.Join(workspace, "offline")
-	// Hold only the offline checkout-sync lock while Watch performs its
-	// target freshness fetch and reaches the deliberate Forge stall. This lets
-	// the test install the blackhole route before checkout sync can fetch.
 	syncLockOwner := newE2ELockOwner("offline-sync-lock", filepath.Join(offlineRoot, ".git", "posse-sync.lock"), env)
 	lockReady, err := syncLockOwner.StdoutPipe()
 	if err != nil {
