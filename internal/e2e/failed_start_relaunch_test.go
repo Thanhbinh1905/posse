@@ -87,7 +87,7 @@ func TestFailedStartDecisionRelaunchAcquiresFreshSandbox(t *testing.T) {
 		if after.State != store.StateWorking || after.Launches != 1 || after.PaneID == "" || sandbox.State != "held" || after.WorktreePath != sandbox.Path {
 			t.Errorf("relaunched Task = state %s launches %d pane %q worktree %q sandbox %#v", after.State, after.Launches, after.PaneID, after.WorktreePath, sandbox)
 		}
-		intents, err := db.Intents(context.Background(), f.project.ID)
+		intents, err := db.Actions(context.Background(), f.project.ID)
 		if err == nil && len(intents) != 0 {
 			t.Errorf("relaunch left %d intent(s)", len(intents))
 		}

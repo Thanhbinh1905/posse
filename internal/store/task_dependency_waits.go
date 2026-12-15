@@ -125,7 +125,7 @@ func (db *DB) resumeLandedDependencyWait(ctx context.Context, taskID int64) erro
 	var landedRef string
 	err = tx.QueryRowContext(ctx, `SELECT d.seq,d.state,d.landed_ref FROM task_dependency_waits w
 		JOIN tasks d ON d.id=w.dependency_id WHERE w.task_id=?
-		AND NOT EXISTS(SELECT 1 FROM intents WHERE task_id=w.task_id)`, taskID).Scan(&seq, &state, &landedRef)
+		AND NOT EXISTS(SELECT 1 FROM actions WHERE state='pending' AND task_id=w.task_id)`, taskID).Scan(&seq, &state, &landedRef)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}

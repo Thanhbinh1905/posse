@@ -84,6 +84,11 @@ func (s *Service) autoTeardownMergedTasks(ctx context.Context, db *store.DB, pro
 		tasks = append(tasks, reported...)
 	}
 	for _, task := range tasks {
+		if action, err := db.ActionByTask(ctx, task.ID); err == nil && intentProcessAlive(action) {
+			continue
+		} else if err != nil && !store.IsNotFound(err) {
+			return err
+		}
 		mergedPR := deliveredByPullRequest(task.MergeMode)
 		if project.IsWorkspace() {
 			repos, err := db.TaskRepos(ctx, task.ID)
@@ -97,15 +102,7 @@ func (s *Service) autoTeardownMergedTasks(ctx context.Context, db *store.DB, pro
 		if !shouldAutoTeardownMerged(cfg) && !mergedPR {
 			continue
 		}
-		if _, err := s.teardownTask(ctx, db, project, cfg, task, false, ""); err != nil {
-			var commandError *axi.Error
-			if errors.As(err, &commandError) && (commandError.Code == "intent_active" || commandError.Code == "store_busy") {
-				continue
-			}
-			if noticeErr := s.recordTeardownIncomplete(ctx, db, project, task, err); noticeErr != nil {
-				return noticeErr
-			}
-		}
+		_, _ = s.teardownTask(ctx, db, project, cfg, task, false, "")
 	}
 	return nil
 }
@@ -637,9 +634,6 @@ func (s *Service) teardownIncomplete(ctx context.Context, db *store.DB, project 
 	if store.IsOnlyBusy(cause) {
 		return teardownContention(cause)
 	}
-	if err := s.recordTeardownIncomplete(ctx, db, project, task, cause); err != nil {
-		return errors.Join(cause, err)
-	}
 	retryable := !errors.Is(cause, store.ErrInvalidApprovedDiscardTransition)
 	help := []string{}
 	var structured *axi.Error
@@ -655,45 +649,10 @@ func (s *Service) teardownDiscardIncomplete(ctx context.Context, db *store.DB, p
 	if store.IsOnlyBusy(cause) {
 		return teardownContention(cause)
 	}
-	if err := s.recordTeardownIncomplete(ctx, db, project, task, cause); err != nil {
-		return errors.Join(cause, err)
-	}
 	retryable := true
 	var structured *axi.Error
 	if errors.As(cause, &structured) {
 		retryable = structured.Retryable
 	}
 	return axi.Failure("teardown_incomplete", cause.Error(), retryable, "Repair the failed "+step+" step, then retry `posse teardown "+taskIDString(task.Seq)+" --discard --user-approved \"<User's original words>\"`")
-}
-
-func (s *Service) recordTeardownIncomplete(ctx context.Context, db *store.DB, project store.Project, task store.Task, cause error) error {
-	notices, err := db.Notices(ctx, project.ID, false)
-	if err != nil {
-		return err
-	}
-	for _, notice := range notices {
-		if notice.TaskID != task.ID || notice.Kind != "teardown_incomplete" {
-			continue
-		}
-		var data struct {
-			Cause string `json:"cause"`
-		}
-		if err := json.Unmarshal([]byte(notice.DataJSON), &data); err != nil {
-			return err
-		}
-		if data.Cause == cause.Error() {
-			_ = s.regenerateProjects(ctx, db)
-			return nil
-		}
-	}
-	summary := fmt.Sprintf("%s teardown incomplete: %s", taskDisplayName(task), cause)
-	data, err := json.Marshal(map[string]any{"cause": cause.Error()})
-	if err != nil {
-		return err
-	}
-	if _, err := db.CreateNotice(ctx, store.Notice{ProjectID: project.ID, TaskID: task.ID, Kind: "teardown_incomplete", Summary: summary, DataJSON: string(data)}); err != nil {
-		return err
-	}
-	_ = s.regenerateProjects(ctx, db)
-	return nil
 }

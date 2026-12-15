@@ -205,7 +205,7 @@ func (s *Service) handleTaskQuotaExhaustion(ctx context.Context, db *store.DB, p
 	}
 	// A relaunch or teardown in flight owns the pane; its old screen may still
 	// show the previous launch's message.
-	if _, err := db.IntentByTask(ctx, task.ID); err == nil {
+	if _, err := db.ActionByTask(ctx, task.ID); err == nil {
 		return nil, nil
 	} else if !store.IsNotFound(err) {
 		return nil, err

@@ -40,7 +40,7 @@ func (s *Service) retryPendingLaunches(ctx context.Context, db *store.DB, projec
 		if task.PaneID == "" {
 			continue
 		}
-		if _, err := db.IntentByTask(ctx, task.ID); err == nil {
+		if _, err := db.ActionByTask(ctx, task.ID); err == nil {
 			continue
 		} else if !store.IsNotFound(err) {
 			return err
@@ -424,18 +424,18 @@ func (s *Service) admitQueuedTask(ctx context.Context, db *store.DB, home string
 	if err != nil {
 		return false, err
 	}
-	intent, err := db.IntentByTask(ctx, task.ID)
+	intent, err := db.ActionByTask(ctx, task.ID)
 	if err != nil {
 		return false, err
 	}
 	frozenCfg, resolution := frozenLaunchConfig(cfg, plan)
 	launchCtx := &axi.Context{Context: ctx}
 	launchErr := s.launchAdmittedTask(launchCtx, db, home, project, frozenCfg, task, task.ID, task.Seq, intent, *plan, brief, briefBytes, resolution, plan.Delivery, task.ShortName, members, false)
-	finishErr := db.FinishIntent(ctx, intent.ID, intent.ProcessID)
+	finishErr := db.FinishAction(ctx, intent.ID, intent.ProcessID)
 	if launchErr != nil {
 		return false, launchErr
 	}
-	if finishErr != nil && !errors.Is(finishErr, store.ErrIntentOwned) {
+	if finishErr != nil && !errors.Is(finishErr, store.ErrActionOwned) {
 		return false, finishErr
 	}
 	return true, nil

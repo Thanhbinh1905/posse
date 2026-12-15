@@ -193,7 +193,7 @@ func t208SnapshotRebuildCases(t *testing.T) {
 			if f.mustTask(t, "t1").State != store.StateWorking {
 				t.Fatal("missing-marker refusal changed Task state")
 			}
-			intents, err := f.db.Intents(context.Background(), f.project.ID)
+			intents, err := f.db.Actions(context.Background(), f.project.ID)
 			if err != nil || len(intents) != 0 {
 				t.Fatalf("missing-marker refusal retained intent: %v %v", intents, err)
 			}

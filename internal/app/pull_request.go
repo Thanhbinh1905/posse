@@ -112,7 +112,7 @@ func createPROpenedNotice(ctx context.Context, db *store.DB, project store.Proje
 	return err
 }
 
-func (s *Service) preparePullRequestMerge(out *axi.Context, db *store.DB, project store.Project, cfg config.Config, task store.Task, merge bool, userQuote string, mergeIntent *store.Intent) (returnErr error) {
+func (s *Service) preparePullRequestMerge(out *axi.Context, db *store.DB, project store.Project, cfg config.Config, task store.Task, merge bool, userQuote string, mergeIntent *store.Action) (returnErr error) {
 	ctx := out.Context
 	if task.PRURL != "" {
 		previous, err := db.LatestPRObservation(ctx, task.ID)
@@ -123,11 +123,11 @@ func (s *Service) preparePullRequestMerge(out *axi.Context, db *store.DB, projec
 			return axi.Failure("pr_closed", "pull request closed without merging; resolve its Decision before retrying Merge", false)
 		}
 	}
-	var openIntent store.Intent
+	var openIntent store.Action
 	openIntentActive := false
 	defer func() {
 		if openIntentActive {
-			if finishErr := db.FinishIntent(ctx, openIntent.ID, openIntent.ProcessID); returnErr == nil && finishErr != nil {
+			if finishErr := db.FinishAction(ctx, openIntent.ID, openIntent.ProcessID); returnErr == nil && finishErr != nil {
 				returnErr = finishErr
 			}
 		}
@@ -273,7 +273,7 @@ func (s *Service) preparePullRequestMerge(out *axi.Context, db *store.DB, projec
 		}
 		openedURL := ""
 		if task.PRURL == "" {
-			openIntent, err = s.startTaskIntent(ctx, db, project.ID, task.ID, "merge --open-pr")
+			openIntent, err = s.startTaskAction(ctx, db, project.ID, task.ID, "merge --open-pr")
 			if err != nil {
 				return axi.Failure("intent_active", "Task already has an unfinished command", true, err.Error())
 			}
@@ -300,7 +300,7 @@ func (s *Service) preparePullRequestMerge(out *axi.Context, db *store.DB, projec
 			}
 		}
 		if openIntentActive {
-			if err := db.FinishIntent(ctx, openIntent.ID, openIntent.ProcessID); err != nil {
+			if err := db.FinishAction(ctx, openIntent.ID, openIntent.ProcessID); err != nil {
 				return err
 			}
 			openIntentActive = false
@@ -321,7 +321,7 @@ func (s *Service) preparePullRequestMerge(out *axi.Context, db *store.DB, projec
 
 // findOrCreatePullRequest opens or reuses the Task's PR/MR and records it as
 // a delivery stewarded by the Lead.
-func (s *Service) findOrCreatePullRequest(ctx context.Context, db *store.DB, project store.Project, task store.Task, intent store.Intent, forge repositoryForge, member string, description publishDescription, previousRemoteHead string) (string, bool, error) {
+func (s *Service) findOrCreatePullRequest(ctx context.Context, db *store.DB, project store.Project, task store.Task, intent store.Action, forge repositoryForge, member string, description publishDescription, previousRemoteHead string) (string, bool, error) {
 	var prURL string
 	var opened bool
 	var err error
@@ -339,7 +339,7 @@ func (s *Service) findOrCreatePullRequest(ctx context.Context, db *store.DB, pro
 	return prURL, opened, nil
 }
 
-func (s *Service) findOrCreateGitHubPullRequest(ctx context.Context, db *store.DB, project store.Project, task store.Task, intent store.Intent, forge repositoryForge, member string, description publishDescription, previousRemoteHead string) (prURL string, opened bool, resultErr error) {
+func (s *Service) findOrCreateGitHubPullRequest(ctx context.Context, db *store.DB, project store.Project, task store.Task, intent store.Action, forge repositoryForge, member string, description publishDescription, previousRemoteHead string) (prURL string, opened bool, resultErr error) {
 	args := []string{"pr", "list", "--state", "open", "--head", task.Branch, "--json", "url,headRefName,headRefOid,baseRefName,headRepository", "--limit", "100"}
 	pollCtx, cancel := context.WithTimeout(ctx, openPullRequestHeadTimeout)
 	defer cancel()
@@ -465,7 +465,7 @@ func (s *Service) findOrCreateGitHubPullRequest(ctx context.Context, db *store.D
 	return urlValue, true, nil
 }
 
-func (s *Service) refreshExistingPullRequest(ctx context.Context, db *store.DB, intent store.Intent, project store.Project, task store.Task, forge repositoryForge, prURL, member string, description publishDescription) error {
+func (s *Service) refreshExistingPullRequest(ctx context.Context, db *store.DB, intent store.Action, project store.Project, task store.Task, forge repositoryForge, prURL, member string, description publishDescription) error {
 	title, nextBody, err := prDetails(ctx, db, project, task, s.homePath, member, description.summary, description.verification, description.proof, description.risk)
 	if err != nil {
 		return err
@@ -507,21 +507,14 @@ func (s *Service) refreshExistingPullRequest(ctx context.Context, db *store.DB, 
 	if err := requirePullRequestOwnedByTask(ctx, db, task, prURL, existingBody, marker, markerErr == nil); err != nil {
 		return err
 	}
-	oldToken, err := adoptedPullRequestBodyToken(ctx, db, task, prURL, existingBody)
-	if err != nil {
-		return err
-	}
-	if store.IsNotFound(markerErr) && hasUnownedTokenizedPublishMarkerPair(existingBody) && oldToken == "" {
+	if store.IsNotFound(markerErr) && hasUnownedTokenizedPublishMarkerPair(existingBody) {
 		return missingPRBodyMarkerError()
 	}
 	token, err := db.EnsurePRBodyMarker(ctx, task.ID, member, prURL)
 	if err != nil {
 		return err
 	}
-	if oldToken != "" {
-		existingBody = strings.ReplaceAll(existingBody, publishBodyMarker("start", oldToken), publishBodyMarker("start", token))
-		existingBody = strings.ReplaceAll(existingBody, publishBodyMarker("end", oldToken), publishBodyMarker("end", token))
-	}
+
 	if description.refreshLegacy {
 		nextBody = preserveOmittedPublishBodyFields(existingBody, nextBody, token)
 	}
@@ -529,7 +522,7 @@ func (s *Service) refreshExistingPullRequest(ctx context.Context, db *store.DB, 
 	if err != nil {
 		return err
 	}
-	if oldToken == "" && existingTitle == title && existingBody == nextBody {
+	if existingTitle == title && existingBody == nextBody {
 		return nil
 	}
 	if forge.Kind == "gitlab" {
@@ -545,17 +538,9 @@ func (s *Service) refreshExistingPullRequest(ctx context.Context, db *store.DB, 
 	return nil
 }
 
-// requirePullRequestOwnedByTask accepts a stored marker, this Task's token,
-// or a prior token authorized by explicit custody transfer. Unmarked bodies
+// requirePullRequestOwnedByTask accepts a stored marker or this Task's token. Unmarked bodies
 // fall through to the legacy-template rules.
 func requirePullRequestOwnedByTask(ctx context.Context, db *store.DB, task store.Task, prURL, body string, marker store.PRBodyMarker, hasMarker bool) error {
-	oldToken, err := adoptedPullRequestBodyToken(ctx, db, task, prURL, body)
-	if err != nil {
-		return err
-	}
-	if oldToken != "" {
-		return nil
-	}
 	tokens := tokenizedPublishMarkerPairs(body)
 	if hasMarker && (marker.PRURL == prURL || slices.Contains(tokens, marker.Token)) {
 		return nil
@@ -656,7 +641,7 @@ func pullRequestTargetMismatch(prURL, actual, expected string) error {
 	)
 }
 
-func pullRequestHeadMismatch(intent store.Intent, actual, expected string) error {
+func pullRequestHeadMismatch(intent store.Action, actual, expected string) error {
 	hint := "Re-run `posse merge` to verify the Task branch tip"
 	if intent.Command == "publish" {
 		hint = "Push the local Task head to the Task branch and re-run `posse publish`, or signal needs-decision if the request head keeps differing"
@@ -678,7 +663,7 @@ func pullRequestHeadLagTimeout(actual, expected string) error {
 	return axi.Failure("pr_head_lag_timeout", fmt.Sprintf("forge has not caught up to pushed Task head %s; the request still reports previous head %s", expected, actual), true, "Re-run `posse publish` after the forge updates its request head")
 }
 
-func (s *Service) mergePullRequest(out *axi.Context, db *store.DB, project store.Project, cfg config.Config, task store.Task, userQuote string, intent store.Intent) error {
+func (s *Service) mergePullRequest(out *axi.Context, db *store.DB, project store.Project, cfg config.Config, task store.Task, userQuote string, intent store.Action) error {
 	ctx := out.Context
 	if task.GatedSHA == "" || task.PRURL == "" {
 		task, _ = db.TaskByID(ctx, project.ID, task.ID)
@@ -999,19 +984,19 @@ func acquirePRMergeLock(ctx context.Context, root string) (*os.File, error) {
 	return lock, err
 }
 
-func runOutputStep(ctx context.Context, db *store.DB, intent store.Intent, step, cwd, name string, args ...string) (string, error) {
-	if err := db.UpdateIntentStep(ctx, intent.ID, intent.ProcessID, "in_progress:"+step); err != nil {
+func runOutputStep(ctx context.Context, db *store.DB, intent store.Action, step, cwd, name string, args ...string) (string, error) {
+	if err := db.UpdateActionStep(ctx, intent.ID, intent.ProcessID, "in_progress:"+step); err != nil {
 		return "", err
 	}
-	crashIntentAt(intent.Command, "before", step)
+	crashActionAt(intent.Command, "before", step)
 	output, err := commandOutputArgs(ctx, cwd, name, args...)
 	if err != nil {
 		return output, fmt.Errorf("%s %s: %w: %s", name, strings.Join(args, " "), err, strings.TrimSpace(output))
 	}
-	if err := db.UpdateIntentStep(ctx, intent.ID, intent.ProcessID, "done:"+step); err != nil {
+	if err := db.UpdateActionStep(ctx, intent.ID, intent.ProcessID, "done:"+step); err != nil {
 		return output, err
 	}
-	crashIntentAt(intent.Command, "after", step)
+	crashActionAt(intent.Command, "after", step)
 	return output, nil
 }
 

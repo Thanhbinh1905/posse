@@ -55,7 +55,6 @@ type Querier interface {
 	OpenTaskSummaries(ctx context.Context, projectID int64) ([]OpenTaskSummariesRow, error)
 	PRBodyMarkerByTaskRepo(ctx context.Context, arg PRBodyMarkerByTaskRepoParams) (PRBodyMarkerByTaskRepoRow, error)
 	PRBodyMarkersByTask(ctx context.Context, taskID int64) ([]PRBodyMarkersByTaskRow, error)
-	PendingGroupRecoveryTaskIDs(ctx context.Context, arg PendingGroupRecoveryTaskIDsParams) ([]int64, error)
 	ProjectByID(ctx context.Context, id int64) (Project, error)
 	ProjectByLeadPane(ctx context.Context, leadPaneID string) (Project, error)
 	ProjectByName(ctx context.Context, name string) (Project, error)

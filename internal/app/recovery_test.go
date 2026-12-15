@@ -6,15 +6,12 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/BurntSushi/toml"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/herdr"
-	"github.com/thanhbinh1905/posse/internal/runtime"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
@@ -343,14 +340,6 @@ func TestRecoverRebuildFailureKeepsBeforeRebuildBackup(t *testing.T) {
 	}
 }
 
-func TestNativeHerdrResumeRequiresWorkerRecovery(t *testing.T) {
-	task := store.Task{State: store.StateWorking, PaneID: "w1:p2", PaneLabel: "posse:shop:t1", AgentServerStartedAt: "old-generation"}
-	resumed := herdr.Snapshot{ServerStartedAt: "new-generation", Panes: []herdr.Pane{{PaneID: task.PaneID, Label: task.PaneLabel, Agent: "codex", AgentStatus: "working"}}}
-	if !taskNeedsRestartRecovery(task, resumed) {
-		t.Fatal("native Herdr resume without the Posse launch environment was treated as a healthy Worker")
-	}
-}
-
 func TestRestartLeadPromptsWhenProfileArgsExistWithoutSystemPromptArg(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
@@ -666,7 +655,7 @@ func TestUpAllContinuesAcrossProjectsAndRecordsGeneration(t *testing.T) {
 	if code := cli.Run([]string{"up", "--all"}); code != 0 {
 		t.Fatalf("up --all stopped at the first Project error: code=%d out=%s err=%s", code, output, errorsOut)
 	}
-	if !strings.Contains(output.String(), "restored[1]{project,workers}:\n  beta,0") || !strings.Contains(output.String(), "failed_projects[1]") || !strings.Contains(output.String(), "alpha") || !strings.Contains(output.String(), "state: partial") {
+	if !strings.Contains(output.String(), "restored[1]{project}:\n  beta") || !strings.Contains(output.String(), "failed_projects[1]") || !strings.Contains(output.String(), "alpha") || !strings.Contains(output.String(), "state: partial") {
 		t.Fatalf("up --all did not isolate alpha's failure and restore beta: %s", output)
 	}
 	if adapter.CallCount("agent.start") != 0 {
@@ -690,203 +679,4 @@ func TestUpAllContinuesAcrossProjectsAndRecordsGeneration(t *testing.T) {
 			t.Fatalf("Project %s generation = %q, want %q: %v", project.Name, generation, want, err)
 		}
 	}
-}
-
-func TestFailedRecoveryLeavesGenerationPending(t *testing.T) {
-	ctx := context.Background()
-	home := t.TempDir()
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	project, err := db.CreateProject(ctx, "shop", filepath.Join(home, "missing-repository"), "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.RememberProjectServerStartedAt(ctx, project.ID, "old-generation"); err != nil {
-		t.Fatal(err)
-	}
-	fake := herdr.NewFake()
-	fake.SnapshotValue.ServerStartedAt = "new-generation"
-	if _, err := testService(home, fake).recoverProject(ctx, db, home, project); err == nil {
-		t.Fatal("recovery succeeded for a missing Project root")
-	}
-	generation, err := db.ProjectServerStartedAt(ctx, project.ID)
-	if err != nil || generation != "old-generation" {
-		t.Fatalf("failed recovery consumed restart generation: %q, %v", generation, err)
-	}
-}
-
-func TestStartupRecoverySurvivesReconcileBeforeHook(t *testing.T) {
-	ctx := context.Background()
-	root := t.TempDir()
-	repo := filepath.Join(root, "repo")
-	initRepo(t, repo)
-	home := filepath.Join(root, "posse")
-	taskHome := filepath.Join(home, "projects", "shop", "tasks", "t1")
-	if err := os.MkdirAll(taskHome, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(taskHome, "launch.md"), []byte("# Worker protocol\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	configText := "[lead]\nkind = \"claude\"\n\n[profiles.deep]\nkind = \"claude\"\n\n[skills]\nchange = [\"posse-deslop\"]\n"
-	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(configText), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	project, err := db.CreateProject(ctx, "shop", repo, "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.SetProjectLead(ctx, project.ID, "w1", "w1:p1", "posse:shop:lead"); err != nil {
-		t.Fatal(err)
-	}
-	project, err = db.ProjectByID(ctx, project.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	taskID, err := db.CreateTask(ctx, project.ID, store.Task{
-		Seq: 1, Type: "change", Title: "Recovery", Profile: "deep", MergeMode: "local",
-		Branch: "posse/t1", BaseRef: "main", HerdrWorkspaceID: "w1", PaneID: "w1:p2", PaneLabel: "posse:shop:t1",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Transition(ctx, taskID, store.StateSpawning, store.StateWorking, "cli", "Worker ready"); err != nil {
-		t.Fatal(err)
-	}
-	sandbox, err := db.AcquireSandbox(ctx, project.ID, taskID, filepath.Join(home, "projects", "shop", "pool"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Dir(sandbox.Path), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	gitTest(t, repo, "worktree", "add", "-b", "posse/t1", sandbox.Path, "main")
-	launch, err := db.NextTaskLaunch(ctx, taskID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.UpdateTaskLaunch(ctx, taskID, sandbox.Path, "w1", "w1:p2", "posse:shop:t1", "posse-shop-t1-"+strconv.Itoa(launch)); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.UpdateTaskObservation(ctx, taskID, store.TaskObservation{PaneID: "w1:p2", WorkspaceID: "w1", AgentSession: "", AgentSessionKind: "", AgentAbsentSince: 0, IdleSince: 0, AgentServerStartedAt: "old-generation"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.RememberProjectServerStartedAt(ctx, project.ID, "old-generation"); err != nil {
-		t.Fatal(err)
-	}
-	before, err := db.Task(ctx, project.ID, "t1")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	lead := herdr.Pane{PaneID: "w1:p1", WorkspaceID: "w1", Label: project.LeadLabel, Agent: "claude", AgentStatus: "working"}
-	worker := herdr.Pane{PaneID: "w1:p2", WorkspaceID: "w1", Label: before.PaneLabel, CWD: sandbox.Path, Agent: "claude", AgentStatus: "working"}
-	// The pre-hook reconcile sees the Worker missing, recover --all initially
-	// sees it present, and the claim-time refresh sees it missing again. The
-	// next snapshot reports the Lead shell after stopLeadAgent.
-	leadShell := herdr.Pane{PaneID: lead.PaneID, WorkspaceID: lead.WorkspaceID, Label: lead.Label}
-	snapshots := []herdr.Snapshot{
-		{ServerStartedAt: "new-generation", Workspaces: []herdr.Workspace{{WorkspaceID: "w1", Root: repo}}, Panes: []herdr.Pane{lead}},
-		{ServerStartedAt: "new-generation", Workspaces: []herdr.Workspace{{WorkspaceID: "w1", Root: repo}}, Panes: []herdr.Pane{lead, worker}},
-		{ServerStartedAt: "new-generation", Workspaces: []herdr.Workspace{{WorkspaceID: "w1", Root: repo}}, Panes: []herdr.Pane{lead}},
-		{ServerStartedAt: "new-generation", Workspaces: []herdr.Workspace{{WorkspaceID: "w1", Root: repo}}, Panes: []herdr.Pane{leadShell}},
-	}
-	adapter := &recoveryOrderingAdapter{Fake: herdr.NewFake(), snapshots: snapshots}
-	adapter.Results["tab.create"] = json.RawMessage(`{"tab":{"tab_id":"w1:t3","workspace_id":"w1"},"root_pane":{"pane_id":"w1:p3","tab_id":"w1:t3"}}`)
-	adapter.Results["agent.get"] = json.RawMessage(`{"agent":{"agent_status":"idle","interactive_ready":true,"launch_pending":false}}`)
-	service := testService(home, adapter)
-
-	if _, err := runtime.Run(ctx, db, adapter, project.ID, 0, 0, time.Now(), nil); err != nil {
-		t.Fatalf("event reconciliation before startup hook: %v", err)
-	}
-	generation, err := db.ProjectServerStartedAt(ctx, project.ID)
-	if err != nil || generation != "old-generation" {
-		t.Fatalf("event reconciliation consumed the pending Herdr restart: generation=%q err=%v", generation, err)
-	}
-	observed, err := db.Task(ctx, project.ID, "t1")
-	if err != nil || observed.AgentAbsentSince != 0 || observed.AgentServerStartedAt != "old-generation" {
-		t.Fatalf("pre-hook reconcile changed an observation before recovery: task=%#v err=%v", observed, err)
-	}
-	if recovered, err := service.recoverProject(ctx, db, home, project); err != nil {
-		t.Fatalf("startup recovery: %v", err)
-	} else if recovered < 2 {
-		t.Fatalf("startup recovery count = %d, want Worker and Lead recovery", recovered)
-	}
-
-	after, err := db.Task(ctx, project.ID, "t1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if after.State != store.StateWorking || after.Launches != before.Launches+1 || after.AgentName == before.AgentName || after.SandboxID != before.SandboxID || after.WorktreePath != before.WorktreePath || after.Branch != before.Branch {
-		t.Fatalf("startup recovery did not relaunch Worker on the same Sandbox and branch: before=%#v after=%#v", before, after)
-	}
-	generation, err = db.ProjectServerStartedAt(ctx, project.ID)
-	if err != nil || generation != "new-generation" {
-		t.Fatalf("recovered Project generation = %q, %v", generation, err)
-	}
-	notices, err := db.Notices(ctx, project.ID, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	recoveryNotices := 0
-	for _, notice := range notices {
-		if notice.Kind == "recovery" && strings.Contains(notice.Summary, "Recovery") {
-			recoveryNotices++
-		}
-	}
-	if recoveryNotices != 1 {
-		t.Fatalf("recovery digest Notice count = %d, want one: %#v", recoveryNotices, notices)
-	}
-	if adapter.CallCount("agent.start") != 2 {
-		t.Fatalf("recovery started %d agents, want one Worker and one Lead: %#v", adapter.CallCount("agent.start"), adapter.Calls)
-	}
-	var workerArgs []string
-	for _, call := range adapter.Calls {
-		if call.Method == "agent.start" && strings.Contains(call.Params["name"].(string), "-t1-") {
-			workerArgs, _ = call.Params["args"].([]string)
-		}
-	}
-	skillRoots, err := filepath.Glob(filepath.Join(home, "projects", "shop", "launch-skills", "*"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	registered := false
-	for index := 0; index+1 < len(workerArgs); index++ {
-		if workerArgs[index] == "--plugin-dir" {
-			for _, root := range skillRoots {
-				if workerArgs[index+1] == root {
-					if _, err := os.Stat(filepath.Join(root, "skills", "posse-deslop", "SKILL.md")); err == nil {
-						registered = true
-					}
-				}
-			}
-		}
-	}
-	if !registered {
-		t.Fatalf("Worker recovery omitted its frozen launch-skill plugin: args=%#v skillRoots=%q", workerArgs, skillRoots)
-	}
-}
-
-type recoveryOrderingAdapter struct {
-	*herdr.Fake
-	snapshots []herdr.Snapshot
-	next      int
-}
-
-func (adapter *recoveryOrderingAdapter) Snapshot(context.Context) (herdr.Snapshot, error) {
-	index := adapter.next
-	if index >= len(adapter.snapshots) {
-		index = len(adapter.snapshots) - 1
-	} else {
-		adapter.next++
-	}
-	return adapter.snapshots[index], nil
 }

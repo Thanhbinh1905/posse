@@ -114,7 +114,7 @@ func TestTaskPreferenceRefusalsHaveNoTaskEffects(t *testing.T) {
 			if err != nil || len(tasks) != 0 {
 				t.Fatalf("refusal created Tasks: %#v %v", tasks, err)
 			}
-			intents, err := f.db.Intents(context.Background(), f.project.ID)
+			intents, err := f.db.Actions(context.Background(), f.project.ID)
 			if err != nil || len(intents) != 0 {
 				t.Fatalf("refusal created intents: %#v %v", intents, err)
 			}

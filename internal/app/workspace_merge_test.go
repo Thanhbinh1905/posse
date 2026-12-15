@@ -598,24 +598,11 @@ func TestWorkspacePullRequestMemberMergesWhenMerged(t *testing.T) {
 	if err := f.service.autoTeardownMergedTasks(ctx, f.db, f.project, f.config()); err != nil {
 		t.Fatal(err)
 	}
-	if f.state() != store.StateTornDown {
-		t.Fatalf("workspace PR did not tear down: %s", f.state())
+	if f.state() != store.StateMerged {
+		t.Fatalf("close of a workspace Task with late member work did not stop at merged: %s", f.state())
 	}
-	if content := gitTest(t, worker, "show", "refs/heads/"+f.task.Branch+"-orphan:untracked-follow-up.txt"); content != "Member Orphan\n" {
-		t.Fatalf("Member Orphan missing: %q", content)
-	}
-	decisions, err := f.db.Decisions(ctx, f.project.ID, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	orphans := 0
-	for _, d := range decisions {
-		if d.Kind == "orphan" {
-			orphans++
-		}
-	}
-	if orphans != 1 {
-		t.Fatalf("Member Orphan Decisions=%d: %#v", orphans, decisions)
+	if content, err := os.ReadFile(orphanPath); err != nil || string(content) != "Member Orphan\n" {
+		t.Fatalf("late member work was lost: %q %v", content, err)
 	}
 }
 

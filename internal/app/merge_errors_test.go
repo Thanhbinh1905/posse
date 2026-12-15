@@ -130,7 +130,7 @@ func TestPRMergeExecuteRaceWithQueuedTargetSyncNamesTheInstruction(t *testing.T)
 	// The Worker reopened the Task and cleared its gated head after this Merge
 	// command had read it in merging.
 	stale.GatedSHA = ""
-	err = fixture.service.mergePullRequest(&axi.Context{Context: context.Background()}, fixture.db, fixture.project, config.Config{Defaults: config.Defaults{RequireCurrentTarget: true}}, stale, "merge it", store.Intent{})
+	err = fixture.service.mergePullRequest(&axi.Context{Context: context.Background()}, fixture.db, fixture.project, config.Config{Defaults: config.Defaults{RequireCurrentTarget: true}}, stale, "merge it", store.Action{})
 	var failure *axi.Error
 	if !errors.As(err, &failure) || failure.Code != "pr_branch_behind" || !strings.Contains(failure.Message, "Posse queued the Worker an instruction to merge origin/main") || strings.Contains(failure.Message, "no recorded pull request") {
 		t.Fatalf("racing Merge error = %#v (%v)", failure, err)
@@ -154,7 +154,7 @@ func TestPRMergeExecuteRaceWithTaskReopenIsRetryable(t *testing.T) {
 		t.Fatal(err)
 	}
 	stale.GatedSHA = ""
-	err = fixture.service.mergePullRequest(&axi.Context{Context: context.Background()}, fixture.db, fixture.project, config.Config{}, stale, "merge it", store.Intent{})
+	err = fixture.service.mergePullRequest(&axi.Context{Context: context.Background()}, fixture.db, fixture.project, config.Config{}, stale, "merge it", store.Action{})
 	var failure *axi.Error
 	if !errors.As(err, &failure) || failure.Code != "task_state_changed" || !failure.Retryable || !strings.Contains(failure.Message, "t1") {
 		t.Fatalf("reopened Task Merge error = %#v (%v)", failure, err)

@@ -1240,41 +1240,6 @@ func (q *Queries) PRBodyMarkersByTask(ctx context.Context, taskID int64) ([]PRBo
 	return items, nil
 }
 
-const pendingGroupRecoveryTaskIDs = `-- name: PendingGroupRecoveryTaskIDs :many
-SELECT r.task_id FROM tasks t INDEXED BY tasks_project_state_idx
-JOIN task_recovery r ON r.task_id=t.id
-WHERE t.project_id=? AND t.state<>'failed' AND r.status IN ('pending','running') AND r.generation LIKE '%/group/%' AND r.next_attempt_at<=?
-ORDER BY t.seq
-`
-
-type PendingGroupRecoveryTaskIDsParams struct {
-	ProjectID     int64
-	NextAttemptAt int64
-}
-
-func (q *Queries) PendingGroupRecoveryTaskIDs(ctx context.Context, arg PendingGroupRecoveryTaskIDsParams) ([]int64, error) {
-	rows, err := q.db.QueryContext(ctx, pendingGroupRecoveryTaskIDs, arg.ProjectID, arg.NextAttemptAt)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []int64{}
-	for rows.Next() {
-		var task_id int64
-		if err := rows.Scan(&task_id); err != nil {
-			return nil, err
-		}
-		items = append(items, task_id)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const projectByID = `-- name: ProjectByID :one
 SELECT id, name, root, default_branch, herdr_workspace_id, lead_pane_id, lead_label, lead_absent_since, status, created_at, last_activity_at, lead_launches, kind, down_at, project_uuid FROM projects WHERE id = ?
 `

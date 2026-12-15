@@ -138,10 +138,10 @@ func TestWorkerAdmittedStatusDoesNotRecoverOrExposeSibling(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.db.StartIntent(ctx, fixture.project.ID, siblingID, "start", "done:task.create", "{}", 999999); err != nil {
+	if err := fixture.db.StartAction(ctx, fixture.project.ID, siblingID, "start", "done:task.create", "{}", 999999); err != nil {
 		t.Fatal(err)
 	}
-	before, err := fixture.db.Intents(ctx, fixture.project.ID)
+	before, err := fixture.db.Actions(ctx, fixture.project.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +169,7 @@ func TestWorkerAdmittedStatusDoesNotRecoverOrExposeSibling(t *testing.T) {
 	if output, err := command.CombinedOutput(); err == nil || !strings.Contains(string(output), "only its own status") {
 		t.Fatalf("Worker selected sibling: %v %s", err, output)
 	}
-	after, err := fixture.db.Intents(ctx, fixture.project.ID)
+	after, err := fixture.db.Actions(ctx, fixture.project.ID)
 	if err != nil || !reflect.DeepEqual(before, after) {
 		t.Fatalf("status recovered or cleaned sibling: %#v %v", after, err)
 	}

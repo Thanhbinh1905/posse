@@ -2,13 +2,11 @@ package runtime
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -216,43 +214,6 @@ func reconcileWorkDeferred(ctx context.Context) error {
 	return nil
 }
 
-func taskTeardownInProgress(ctx context.Context, db *store.DB, task store.Task) (bool, error) {
-	intent, err := db.IntentByTask(ctx, task.ID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	return intent.Command == "teardown", err
-}
-
-func executorStoppedIntentionally(ctx context.Context, db *store.DB, task store.Task) (bool, error) {
-	operation, found, err := db.LatestTaskExecutorPolicy(ctx, task.ID)
-	if err != nil || !found {
-		return false, err
-	}
-	if operation.Subject != "suspend" && operation.Subject != "release" {
-		return false, nil
-	}
-	if operation.Outcome == "pending" || operation.Outcome == "failed" {
-		intent, err := db.IntentByTask(ctx, task.ID)
-		if store.IsNotFound(err) {
-			return false, nil
-		}
-		if err != nil {
-			return false, err
-		}
-		step := strings.TrimPrefix(intent.Step, "resuming:")
-		if intent.Command != "pr-release" || step != "in_progress:executor.stop" && step != "done:executor.stop" && step != "in_progress:sandbox.release" && step != "done:sandbox.release" {
-			return false, nil
-		}
-	} else if operation.Outcome != "succeeded" {
-		return false, nil
-	}
-	if operation.Baseline != "" {
-		return operation.Baseline == strconv.Itoa(task.Launches), nil
-	}
-	return task.Launches <= 1, nil
-}
-
 func reconcileTask(ctx context.Context, db *store.DB, project store.Project, task store.Task, snapshot herdr.Snapshot, now time.Time, idleAfter time.Duration, usageRecorder func(context.Context, store.Task) error) ([]store.Notice, error) {
 	var notices []store.Notice
 	waitingHeavy := heavy.IsWaitingTask(filepath.Dir(db.Path), project.Name, taskID(task.Seq), task.ContainmentMarker)
@@ -285,15 +246,7 @@ func reconcileTask(ctx context.Context, db *store.DB, project store.Project, tas
 			}
 		}
 		if task.State == store.StateDone || task.State == store.StateMerging {
-			teardownInProgress, err := taskTeardownInProgress(ctx, db, task)
-			if err != nil || teardownInProgress {
-				return nil, err
-			}
-			stoppedIntentionally, err := executorStoppedIntentionally(ctx, db, task)
-			if err != nil || stoppedIntentionally {
-				return nil, err
-			}
-			return nil, db.CreateWorkerExitedNotice(ctx, task, now)
+			return nil, nil
 		}
 		groupedWorker := !project.IsWorkspace() && project.HerdrWorkspaceID != "" && task.HerdrWorkspaceID != ""
 		restartPending := task.AgentServerStartedAt != "" && snapshot.ServerStartedAt != "" && task.AgentServerStartedAt != snapshot.ServerStartedAt
@@ -332,15 +285,7 @@ func reconcileTask(ctx context.Context, db *store.DB, project store.Project, tas
 		resumePending := hasRecordedSession(task.AgentSession) && task.AgentServerStartedAt != "" && snapshot.ServerStartedAt != "" && task.AgentServerStartedAt != snapshot.ServerStartedAt
 		if !resumePending && now.Sub(time.UnixMilli(absentSince)) >= AgentAbsentGrace {
 			if task.State == store.StateDone || task.State == store.StateMerging {
-				teardownInProgress, err := taskTeardownInProgress(ctx, db, task)
-				if err != nil || teardownInProgress {
-					return nil, err
-				}
-				stoppedIntentionally, err := executorStoppedIntentionally(ctx, db, task)
-				if err != nil || stoppedIntentionally {
-					return nil, err
-				}
-				return nil, db.CreateWorkerExitedNotice(ctx, task, now)
+				return nil, nil
 			}
 			err := markLost(ctx, db, task, "Worker has been absent for two minutes", now, &notices)
 			return notices, err

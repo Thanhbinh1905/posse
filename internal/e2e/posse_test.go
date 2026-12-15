@@ -19,8 +19,8 @@ import (
 
 	"github.com/thanhbinh1905/posse/internal/app"
 	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/daemon"
 	"github.com/thanhbinh1905/posse/internal/herdr"
-	posseRuntime "github.com/thanhbinh1905/posse/internal/runtime"
 	setupassets "github.com/thanhbinh1905/posse/internal/setup"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
@@ -750,9 +750,11 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 			}
 		}
 	}
+	if err := daemon.Stop(context.Background(), home); err != nil {
+		t.Fatal(err)
+	}
+	// The daemon that up starts resumes the interrupted close on its first pass.
 	runPosse(t, posseBinary, repo, leadEnv, "up", "--all")
-	// The restarted Lead's next command resumes interrupted intents.
-	runPosse(t, posseBinary, repo, leadEnv, "list")
 	if !waitForCondition(30*time.Second, func() bool {
 		observer, openErr := store.OpenReadOnly(home)
 		if openErr != nil {
@@ -1104,7 +1106,7 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if intents, intentErr := db.Intents(context.Background(), project.ID); intentErr != nil || len(intents) != 0 {
+	if intents, intentErr := db.Actions(context.Background(), project.ID); intentErr != nil || len(intents) != 0 {
 		t.Fatalf("successful start left unfinished command intents: %#v, %v", intents, intentErr)
 	}
 	if thirdTask.SandboxID == 0 || thirdTask.WorktreePath == "" || thirdTask.Branch == "" {
@@ -1132,10 +1134,8 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 	}
 	workerArgsBefore, _ := os.ReadFile(workerArgsLog)
 	leadArgsBefore, _ := os.ReadFile(leadArgsLog)
-	leadPromptsBefore, _ := os.ReadFile(leadLog)
 	workerStartsBefore := strings.Count(string(workerArgsBefore), "start ")
 	leadStartsBefore := strings.Count(string(leadArgsBefore), "start ")
-	leadPromptCountBefore := strings.Count(string(leadPromptsBefore), "items: run posse inbox")
 	if _, err := client.Call(context.Background(), "pane.focus", map[string]any{"pane_id": recoveryCaller.RootPane.PaneID}); err != nil {
 		t.Fatalf("could not leave the Lead pane unfocused before startup recovery: %v", err)
 	}
@@ -1149,13 +1149,6 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 		return current.ServerStartedAt != ""
 	}) {
 		t.Fatalf("isolated Herdr server generation was not observed: %#v", beforeRestart.ServerStartedAt)
-	}
-	leadAlreadyLiveBeforeRestart := false
-	for _, pane := range beforeRestart.Panes {
-		if pane.Label == project.LeadLabel && pane.Agent != "" && pane.AgentStatus != "exited" && pane.AgentStatus != "stopped" {
-			leadAlreadyLiveBeforeRestart = true
-			break
-		}
 	}
 	killServer(t, server)
 	startServer(t, client)
@@ -1199,210 +1192,22 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 	if leadArgsHeld, _ := os.ReadFile(leadArgsLog); strings.Count(string(leadArgsHeld), "start ") != leadStartsBefore {
 		t.Fatalf("Herdr startup relaunched the Lead before the User restored: %s", leadArgsHeld)
 	}
-	restoreOutput := runPosse(t, posseBinary, repo, leadEnv, "up", "--all")
-	var restoredTornDownPane *herdr.Pane
-	for index := range afterRestart.Panes {
-		pane := &afterRestart.Panes[index]
-		if pane.Label == secondTask.PaneLabel && pane.CWD == sandboxPath {
-			restoredTornDownPane = pane
-			break
-		}
-	}
-	if restoredTornDownPane != nil {
-		restoredAgent := ""
-		for _, agent := range afterRestart.Agents {
-			if agent.PaneID == restoredTornDownPane.PaneID {
-				restoredAgent = agent.Name
-				break
-			}
-		}
-		if secondTask.State != store.StateTornDown || restoredTornDownPane.Agent != "" || restoredAgent != "" {
-			t.Fatalf("Herdr restored an occupied pane from a torn-down Task: task=%#v pane=%#v agent=%q snapshot=%#v", secondTask, restoredTornDownPane, restoredAgent, afterRestart)
-		}
-		raw, processErr := client.Call(context.Background(), "pane.process_info", map[string]any{"pane_id": restoredTornDownPane.PaneID})
-		var processResult struct {
-			ProcessInfo struct {
-				ShellPID               int `json:"shell_pid"`
-				ForegroundProcessGroup int `json:"foreground_process_group_id"`
-			} `json:"process_info"`
-		}
-		if processErr != nil || json.Unmarshal(raw, &processResult) != nil || processResult.ProcessInfo.ShellPID <= 1 || processResult.ProcessInfo.ForegroundProcessGroup != processResult.ProcessInfo.ShellPID {
-			t.Fatalf("Herdr restored a torn-down Task pane with an unverified foreground process: pane=%#v processInfo=%s err=%v", restoredTornDownPane, raw, processErr)
-		}
-		var recoveryState store.TaskRecovery
-		if !waitForCondition(15*time.Second, func() bool {
-			recoveryDB, openErr := store.OpenReadOnly(home)
-			if openErr != nil {
-				return false
-			}
-			defer recoveryDB.Close()
-			var recoveryErr error
-			recoveryState, recoveryErr = recoveryDB.TaskRecovery(context.Background(), thirdTask.ID)
-			return recoveryErr == nil && recoveryState.Status == "pending" && recoveryState.Attempts > 0 && strings.HasPrefix(recoveryState.LastError, "another Herdr workspace already holds this Sandbox")
-		}) {
-			t.Fatalf("restore did not fail closed on the restored torn-down Task workspace: %#v; up --all=%s", recoveryState, restoreOutput)
-		}
-		if _, err := client.Call(context.Background(), "pane.close", map[string]any{"pane_id": restoredTornDownPane.PaneID}); err != nil {
-			t.Fatalf("remove the fixture's restored torn-down Task shell after confirming recovery refused it: %v", err)
-		}
-		if !waitForCondition(5*time.Second, func() bool {
-			snapshot, snapshotErr := client.Snapshot(context.Background())
-			if snapshotErr != nil {
-				return false
-			}
-			for _, workspace := range snapshot.Workspaces {
-				if workspace.Worktree.CheckoutPath == sandboxPath || workspace.Root == sandboxPath {
-					return false
-				}
-			}
-			return true
-		}) {
-			t.Fatal("fixture cleanup did not remove the restored torn-down Task workspace")
-		}
-		if !waitForCondition(15*time.Second, func() bool {
-			recoveryDB, openErr := store.OpenReadOnly(home)
-			if openErr != nil {
-				return false
-			}
-			defer recoveryDB.Close()
-			recovery, recoveryErr := recoveryDB.TaskRecovery(context.Background(), thirdTask.ID)
-			return recoveryErr == nil && recovery.NextAttemptAt <= time.Now().UnixMilli()
-		}) {
-			t.Fatal("restore retry backoff did not elapse after the stale fixture workspace was removed")
-		}
-		if output := runPosse(t, posseBinary, repo, leadEnv, "up", "--all"); !strings.Contains(output, "state: restored") {
-			t.Fatalf("repeated restore after removing the fixture's stale shell did not restore the Worker and Lead: %s", output)
-		}
-		if leadAlreadyLiveBeforeRestart {
-			recoveryDB, openErr := store.Open(home)
-			if openErr != nil {
-				t.Fatal(openErr)
-			}
-			project, err = recoveryDB.ProjectByName(context.Background(), "shop")
-			_ = recoveryDB.Close()
-			if err != nil {
-				t.Fatal(err)
-			}
-			watchEnv = setEnv(watchEnv, "HERDR_PANE_ID", project.LeadPaneID)
-			watchEnv = setEnv(watchEnv, "HERDR_WORKSPACE_ID", project.HerdrWorkspaceID)
-			if output := runPosse(t, posseBinary, repo, watchEnv, "inbox", "--wait"); !strings.Contains(output, "recovery-worker") {
-				t.Fatalf("live Lead's inbox did not deliver the deferred recovery Notice: %s", output)
-			}
-		}
-	}
-	recoveryOutput := "posse up --all: " + restoreOutput
-	if !waitForCondition(30*time.Second, func() bool {
-		recoveryDB, openErr := store.OpenReadOnly(home)
-		if openErr != nil {
-			return false
-		}
-		defer recoveryDB.Close()
-		generation, generationErr := recoveryDB.ProjectServerStartedAt(context.Background(), project.ID)
-		if generationErr != nil {
-			return false
-		}
-		currentTask, taskErr := recoveryDB.Task(context.Background(), project.ID, "t3")
-		if taskErr != nil {
-			return false
-		}
-		notices, noticesErr := recoveryDB.Notices(context.Background(), project.ID, false)
-		if noticesErr != nil {
-			return false
-		}
-		recoveryNotices := 0
-		for _, notice := range notices {
-			if notice.Kind == "recovery" && strings.Contains(notice.Summary, "recovery-worker") {
-				recoveryNotices++
-			}
-		}
-		workerArgsNow, _ := os.ReadFile(workerArgsLog)
-		leadArgsNow, _ := os.ReadFile(leadArgsLog)
-		leadPromptsNow, _ := os.ReadFile(leadLog)
-		leadRestarted := strings.Count(string(leadArgsNow), "start ") > leadStartsBefore && strings.Count(string(leadPromptsNow), "items: run posse inbox") > leadPromptCountBefore
-		return generation == afterRestart.ServerStartedAt &&
-			currentTask.State == store.StateWorking && currentTask.Launches > thirdTask.Launches && currentTask.AgentName != thirdTask.AgentName &&
-			currentTask.SandboxID == thirdTask.SandboxID && currentTask.WorktreePath == thirdTask.WorktreePath && currentTask.Branch == thirdTask.Branch &&
-			recoveryNotices == 1 && strings.Count(string(workerArgsNow), "start ") > workerStartsBefore &&
-			(leadAlreadyLiveBeforeRestart || leadRestarted)
-	}) {
-		debugDB, debugErr := store.Open(home)
-		var intents []store.Intent
-		var recovery store.ProjectRecovery
-		var generation string
-		var task store.Task
-		var taskRecovery store.TaskRecovery
-		var transitions string
-		if debugErr == nil {
-			intents, debugErr = debugDB.Intents(context.Background(), project.ID)
-			recovery, _ = debugDB.ProjectRecovery(context.Background(), project.ID)
-			generation, _ = debugDB.ProjectServerStartedAt(context.Background(), project.ID)
-			task, _ = debugDB.Task(context.Background(), project.ID, "t3")
-			taskRecovery, _ = debugDB.TaskRecovery(context.Background(), task.ID)
-			transitions = taskTransitions(debugDB, task.ID)
-			_ = debugDB.Close()
-		}
-		var panes []herdr.Pane
-		if current, snapshotErr := client.Snapshot(context.Background()); snapshotErr == nil {
-			panes = current.Panes
-		}
-		pluginLogs, pluginLogsErr := client.Run(context.Background(), "plugin", "log", "list", "--plugin", "posse.herdr")
-		t.Fatalf("restore did not finish: generation=%q want=%q recovery=%#v task=%#v taskRecovery=%#v transitions=%s panes=%#v intents=%#v dbErr=%v pluginLogs=%s pluginLogsErr=%v", generation, afterRestart.ServerStartedAt, recovery, task, taskRecovery, transitions, panes, intents, debugErr, pluginLogs, pluginLogsErr)
+	runPosse(t, posseBinary, repo, leadEnv, "up", "--all")
+	if workerArgsAfter, _ := os.ReadFile(workerArgsLog); strings.Count(string(workerArgsAfter), "start ") != workerStartsBefore {
+		t.Fatal("up relaunched a Worker without a relaunch action")
 	}
 	db, err = store.Open(home)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Reproduce a plugin event that read the old server snapshot before recovery
-	// but finishes reconciliation after the new server's recovery completes.
-	if _, err := posseRuntime.ReconcileSnapshot(context.Background(), db, project.ID, beforeRestart, time.Now()); err != nil {
-		t.Fatalf("reconcile delayed pre-restart event: %v", err)
-	}
-	recovered, err := db.Task(context.Background(), project.ID, "t3")
-	if err != nil || recovered.State != store.StateWorking || recovered.SandboxID != thirdTask.SandboxID || recovered.WorktreePath != thirdTask.WorktreePath || recovered.Branch != thirdTask.Branch || recovered.AgentName == thirdTask.AgentName {
-		transitions, _ := db.TaskTransitions(context.Background(), recovered.ID, 10)
-		reconcileSnapshot, snapshotErr := client.Snapshot(context.Background())
-		pluginLogs, pluginLogsErr := client.Run(context.Background(), "plugin", "log", "list", "--plugin", "posse.herdr")
-		t.Fatalf("Worker was not relaunched on its original Sandbox and branch: before=%#v after=%#v transitions=%#v snapshot=%#v snapshotErr=%v recovery=%s err=%v pluginLogs=%s pluginLogsErr=%v", thirdTask, recovered, transitions, reconcileSnapshot, snapshotErr, recoveryOutput, err, pluginLogs, pluginLogsErr)
-	}
-	var recoverySnapshot herdr.Snapshot
-	if !waitForCondition(5*time.Second, func() bool {
-		snapshot, err := client.Snapshot(context.Background())
-		if err != nil {
-			return false
-		}
-		recoverySnapshot = snapshot
-		for _, pane := range snapshot.Panes {
-			if pane.PaneID == recovered.PaneID && pane.WorkspaceID == recovered.HerdrWorkspaceID {
-				return true
-			}
-		}
-		return false
-	}) {
-		t.Fatalf("recovered Worker pane %s did not appear in Herdr: before=%#v after=%#v recovered=%#v", recovered.PaneID, beforeRestart.Panes, recoverySnapshot.Panes, recovered)
-	}
-	// Herdr renumbers pane ids on restore; recovery re-records the Lead found by its label.
 	project, err = db.ProjectByName(context.Background(), "shop")
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertLeadSidebarPresentation(t, client, project.HerdrWorkspaceID, project.LeadPaneID, "Lead:shop")
-	assertWorkerSidebarPresentation(t, client, recovered, recovered.ShortName+"-t"+strconv.Itoa(recovered.Seq))
-	if _, err := db.ProjectServerStartedAt(context.Background(), project.ID); err != nil {
-		t.Fatal(err)
-	}
-	notices, err := db.Notices(context.Background(), project.ID, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	recoveryNotices := 0
-	for _, notice := range notices {
-		if notice.Kind == "recovery" && strings.Contains(notice.Summary, "recovery-worker") {
-			recoveryNotices++
-		}
-	}
-	if recoveryNotices != 1 {
-		t.Fatalf("recovery digest Notice count = %d, want one: %#v; recovery=%s", recoveryNotices, notices, recoveryOutput)
-	}
+	db.Close()
+	leadEnv = setEnv(leadEnv, "HERDR_PANE_ID", project.LeadPaneID)
+	leadEnv = setEnv(leadEnv, "HERDR_WORKSPACE_ID", project.HerdrWorkspaceID)
+	runPosse(t, posseBinary, repo, leadEnv, "relaunch", "t3")
 	recoveredLaunchSnapshot, err := os.ReadFile(thirdLaunchPath)
 	normalizeTurnToken := func(contents []byte) []byte {
 		lines := strings.Split(string(contents), "\n")
@@ -1416,21 +1221,9 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 	if err != nil || !bytes.Equal(normalizeTurnToken(recoveredLaunchSnapshot), normalizeTurnToken(thirdLaunchSnapshot)) || strings.Contains(string(recoveredLaunchSnapshot), "Updated User worker instructions") || strings.Contains(string(recoveredLaunchSnapshot), "Updated Project worker instructions") {
 		t.Fatalf("Worker preferences snapshot changed during relaunch beyond its turn token: before=%q after=%q err=%v", thirdLaunchSnapshot, recoveredLaunchSnapshot, err)
 	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
 	workerArgsAfter, _ := os.ReadFile(workerArgsLog)
-	workerStartsAfter := strings.Count(string(workerArgsAfter), "start ")
-	if workerStartsAfter <= workerStartsBefore || !hasArgPair(strings.Fields(string(workerArgsAfter)), "--model", "sonnet") || !hasArgPair(strings.Fields(string(workerArgsAfter)), "--effort", "high") {
-		t.Fatalf("recovered Worker did not start with its Profile arguments: before=%q after=%q", workerArgsBefore, workerArgsAfter)
-	}
-	leadArgsAfter, _ := os.ReadFile(leadArgsLog)
-	if !leadAlreadyLiveBeforeRestart && (strings.Count(string(leadArgsAfter), "start ") <= leadStartsBefore || !strings.Contains(string(leadArgsAfter), "lead.md")) {
-		t.Fatalf("Lead was not restarted with its instruction file: before=%q after=%q", leadArgsBefore, leadArgsAfter)
-	}
-	leadPromptsAfter, _ := os.ReadFile(leadLog)
-	if !leadAlreadyLiveBeforeRestart && strings.Count(string(leadPromptsAfter), "items: run posse inbox") <= leadPromptCountBefore {
-		t.Fatalf("restarted Lead did not receive the recovery Notice: before=%q after=%q", leadPromptsBefore, leadPromptsAfter)
+	if strings.Count(string(workerArgsAfter), "start ") <= workerStartsBefore || !hasArgPair(strings.Fields(string(workerArgsAfter)), "--model", "sonnet") || !hasArgPair(strings.Fields(string(workerArgsAfter)), "--effort", "high") {
+		t.Fatalf("relaunched Worker did not start with its Profile arguments: before=%q after=%q", workerArgsBefore, workerArgsAfter)
 	}
 
 	// A missing Worker becomes lost, then an approved discard removes its scratch and branch.
@@ -1714,25 +1507,6 @@ func fixtureArrayItemStyle(original []byte, open int) (string, string, string, b
 		newline = "\r\n"
 	}
 	return itemIndent, memberIndent[len(itemIndent):], newline, true
-}
-
-// taskTransitions renders a Task's state history for failure messages.
-func taskTransitions(db *store.DB, taskID int64) string {
-	rows, err := db.QueryContext(context.Background(), `SELECT from_state, to_state, source, note, at FROM transitions WHERE task_id=? ORDER BY id`, taskID)
-	if err != nil {
-		return err.Error()
-	}
-	defer rows.Close()
-	var lines []string
-	for rows.Next() {
-		var from, to, source, note string
-		var at int64
-		if err := rows.Scan(&from, &to, &source, &note, &at); err != nil {
-			return err.Error()
-		}
-		lines = append(lines, fmt.Sprintf("%d %s->%s by %s: %s", at, from, to, source, note))
-	}
-	return strings.Join(lines, "; ")
 }
 
 // The Lead's visible workspace label must not replace its canonical pane label.

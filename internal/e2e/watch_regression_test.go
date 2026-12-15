@@ -245,12 +245,12 @@ func TestPassiveWatchLeavesCommandBoundaryIntentsForNormalRecovery(t *testing.T)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := f.db.StartIntent(ctx, f.project.ID, taskID, command, "started", `{}`, 2147483000+sequence); err != nil {
+		if err := f.db.StartAction(ctx, f.project.ID, taskID, command, "started", `{}`, 2147483000+sequence); err != nil {
 			t.Fatal(err)
 		}
 	}
 	time.Sleep(3 * time.Second)
-	intents, err := f.db.Intents(ctx, f.project.ID)
+	intents, err := f.db.Actions(ctx, f.project.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

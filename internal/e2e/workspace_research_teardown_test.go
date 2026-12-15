@@ -334,47 +334,9 @@ esac
 						t.Fatalf("Member source %s after recovery = %q, want %q: %v", name, got, want, err)
 					}
 				}
-				failureNotices, err := db.Notices(context.Background(), project.ID, false)
-				if err != nil {
-					t.Fatal(err)
-				}
-				foundFailure := false
-				for _, notice := range failureNotices {
-					if notice.TaskID == task.ID && notice.Kind == "teardown_incomplete" && strings.Contains(notice.Summary, "acquisition baseline") {
-						foundFailure = true
-						break
-					}
-				}
-				if !foundFailure {
-					t.Fatalf("missing-baseline refusal did not record an teardown_incomplete Notice: %#v", failureNotices)
-				}
-				incompleteBeforeApply := 0
-				for _, notice := range failureNotices {
-					if notice.TaskID == task.ID && notice.Kind == "teardown_incomplete" {
-						incompleteBeforeApply++
-					}
-				}
-				decisions, err := db.Decisions(context.Background(), project.ID, true)
-				if err != nil {
-					t.Fatal(err)
-				}
-				var repairDiscardID int64
-				for _, decision := range decisions {
-					if decision.TaskID == task.ID && decision.Kind == "orphan" && strings.Join(decision.Options, ",") == "repair,discard" {
-						repairDiscardID = decision.ID
-						break
-					}
-				}
-				if repairDiscardID == 0 {
-					t.Fatalf("missing-baseline refusal did not raise repair/discard Decision: %#v", decisions)
-				}
-				answer := exec.Command(binary, "decide", fmt.Sprint(repairDiscardID), "discard", "--user-approved", "User approved discarding the unsaved Report attachments")
-				answer.Dir, answer.Env = workspace, leadEnv
-				if output, err := answer.CombinedOutput(); err != nil {
-					t.Fatalf("answer orphan discard: %v\n%s", err, output)
-				}
+				const discardQuote = "User approved discarding the unsaved Report attachments"
 				crashAt := "teardown:after:approval.record"
-				apply := exec.Command(binary, "apply", fmt.Sprint(repairDiscardID))
+				apply := exec.Command(binary, "close", test.taskID, "--discard", "--user-approved", discardQuote)
 				apply.Dir, apply.Env = workspace, setEnv(leadEnv, "POSSE_INTENT_CRASH_AT", crashAt)
 				output, err = apply.CombinedOutput()
 				if exit, ok := err.(*exec.ExitError); !ok {
@@ -382,10 +344,10 @@ esac
 				} else {
 					assertCrashExit(t, exit.ExitCode(), string(output), crashAt)
 				}
-				// The background Watch can claim the crashed intent first. Retry
-				// only its documented transient conflict, not a discard refusal.
+				// The daemon can claim the crashed action first. Retry only its
+				// documented transient conflict, not a discard refusal.
 				settled, _ := waitForEvent(t, func() bool {
-					apply = exec.Command(binary, "apply", fmt.Sprint(repairDiscardID))
+					apply = exec.Command(binary, "close", test.taskID, "--discard", "--user-approved", discardQuote)
 					apply.Dir, apply.Env = workspace, leadEnv
 					output, err = apply.CombinedOutput()
 					return err == nil || !strings.Contains(string(output), `"intent_active"`)
@@ -415,29 +377,12 @@ esac
 				if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*),MAX(user_quote),MAX(branch_sha) FROM approvals WHERE task_id=? AND action='discard'`, task.ID).Scan(&approvals, &quote, &branchSHA); err != nil {
 					t.Fatal(err)
 				}
-				if approvals != 1 || quote != "User approved discarding the unsaved Report attachments" || branchSHA == "" {
+				if approvals != 1 || quote != discardQuote || branchSHA == "" {
 					t.Fatalf("discard approval = count %d, quote %q, branch %q", approvals, quote, branchSHA)
 				}
 				bundlePaths, err := filepath.Glob(filepath.Join(root, "posse", "projects", "stack", "tasks", test.taskID, "discard", "*.bundle"))
 				if err != nil || len(bundlePaths) == 0 {
 					t.Fatalf("approved discard bundle paths = %v, %v", bundlePaths, err)
-				}
-				appliedDecision, err := db.Decision(context.Background(), project.ID, repairDiscardID)
-				if err != nil || appliedDecision.ObsoleteAt == 0 {
-					t.Fatalf("applied orphan Decision is not obsolete: %#v %v", appliedDecision, err)
-				}
-				afterNotices, err := db.Notices(context.Background(), project.ID, false)
-				if err != nil {
-					t.Fatal(err)
-				}
-				incompleteAfterApply := 0
-				for _, notice := range afterNotices {
-					if notice.TaskID == task.ID && notice.Kind == "teardown_incomplete" {
-						incompleteAfterApply++
-					}
-				}
-				if incompleteAfterApply != incompleteBeforeApply {
-					t.Fatalf("discard created %d new teardown_incomplete Notices", incompleteAfterApply-incompleteBeforeApply)
 				}
 			}
 			inboxOutput := runPosse(t, binary, workspace, leadEnv, "inbox")

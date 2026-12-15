@@ -195,10 +195,10 @@ func TestMergeWaitsForRepositorySyncBeforeAcquiringGitResources(t *testing.T) {
 		t.Fatal(err)
 	}
 	fixture.task.State = store.StateMerging
-	if err := fixture.db.StartIntent(context.Background(), fixture.project.ID, fixture.task.ID, "merge", "merge", `{}`, os.Getpid()); err != nil {
+	if err := fixture.db.StartAction(context.Background(), fixture.project.ID, fixture.task.ID, "merge", "merge", `{}`, os.Getpid()); err != nil {
 		t.Fatal(err)
 	}
-	intent, err := fixture.db.IntentByTask(context.Background(), fixture.task.ID)
+	intent, err := fixture.db.ActionByTask(context.Background(), fixture.task.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,7 +244,7 @@ func TestMergeWaitsForRepositorySyncBeforeAcquiringGitResources(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("merge did not continue after repository sync released its lock")
 	}
-	if err := fixture.db.FinishIntent(context.Background(), intent.ID, os.Getpid()); err != nil {
+	if err := fixture.db.FinishAction(context.Background(), intent.ID, os.Getpid()); err != nil {
 		t.Fatal(err)
 	}
 }

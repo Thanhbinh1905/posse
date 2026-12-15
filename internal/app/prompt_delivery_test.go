@@ -438,42 +438,6 @@ func TestFocusedStartSubmitsLaunchPromptWithoutRetryNotice(t *testing.T) {
 	}
 }
 
-func TestFailedAgentStartCanRelaunchOnSameSandbox(t *testing.T) {
-	fixture := newStartFixture(t)
-	fixture.fake.Errors["agent.start"] = stalled()
-	if code, output := fixture.start(t); code != 1 {
-		t.Fatalf("start: %d %s", code, output)
-	}
-	before, _ := fixture.onlyTask(t)
-	fixture.fake.Errors["agent.start"] = nil
-	if before.State != store.StateFailed || before.SandboxID == 0 {
-		t.Fatalf("failed launch lost its Sandbox: %#v", before)
-	}
-	db, err := store.Open(fixture.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	cfg, err := config.Load(fixture.home, fixture.project.Name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	fixture.fake.SnapshotValue = herdr.Snapshot{Panes: []herdr.Pane{{PaneID: "w1:p1", WorkspaceID: "w1", Label: "posse:shop:lead", Agent: "claude", AgentStatus: "idle"}}}
-	project, err := db.ProjectByID(context.Background(), fixture.project.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	result, err := fixture.service.relaunchTask(context.Background(), db, fixture.home, project, cfg, before, "")
-	if err != nil {
-		t.Fatalf("relaunch failed Task: %v", err)
-	}
-	after, err := db.TaskByID(context.Background(), fixture.project.ID, before.ID)
-	if err != nil || after.State != store.StateWorking || after.SandboxID != before.SandboxID || after.WorktreePath != before.WorktreePath || result.Pane == "" {
-		t.Fatalf("relaunch did not keep the Task Sandbox: before=%#v after=%#v result=%#v err=%v", before, after, result, err)
-	}
-	requireInterventions(t, fixture.home, fixture.project.ID, store.InterventionRelaunch, "lead")
-}
-
 func TestStartWaitsForNewSandboxShellBeforeStartingAgent(t *testing.T) {
 	fixture := newStartFixture(t)
 	fixture.fake.ErrorQueue["agent.start"] = []error{paneBusy(), paneBusy(), nil}

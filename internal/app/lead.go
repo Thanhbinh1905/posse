@@ -443,12 +443,6 @@ func (s *Service) upCore(ctx *axi.Context, parsed upArgs) (returnErr error) {
 			return err
 		}
 		snapshot = runtimeResult.Snapshot
-		if err := s.reconcileTaskPanes(ctx.Context, db, project, snapshot); err != nil {
-			return err
-		}
-		if err := s.reconcileIntentsMode(ctx.Context, db, project, cfg, snapshot, true, false); err != nil {
-			return err
-		}
 		project, err = db.ProjectByID(ctx.Context, project.ID)
 		if err != nil {
 			return err

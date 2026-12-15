@@ -23,10 +23,10 @@ func TestConcurrentCLIReportsTeardownInProgressInsteadOfMerged(t *testing.T) {
 	if err := f.db.Transition(ctx, f.task.ID, store.StateMerging, store.StateMerged, "cli", "merged"); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.db.StartIntent(ctx, f.project.ID, f.task.ID, "teardown", "sandbox.stop", "{}", os.Getpid()); err != nil {
+	if err := f.db.StartAction(ctx, f.project.ID, f.task.ID, "teardown", "sandbox.stop", "{}", os.Getpid()); err != nil {
 		t.Fatal(err)
 	}
-	intent, err := f.db.IntentByTask(ctx, f.task.ID)
+	intent, err := f.db.ActionByTask(ctx, f.task.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +35,7 @@ func TestConcurrentCLIReportsTeardownInProgressInsteadOfMerged(t *testing.T) {
 	if err := waitForActiveTeardowns(limited, f.db, f.project.ID); err == nil || !strings.Contains(err.Error(), "Teardown is in progress") {
 		t.Fatalf("half-torn-down Task was presented as merged: %v", err)
 	}
-	if err := f.db.FinishIntent(ctx, intent.ID, intent.ProcessID); err != nil {
+	if err := f.db.FinishAction(ctx, intent.ID, intent.ProcessID); err != nil {
 		t.Fatal(err)
 	}
 	if err := waitForActiveTeardowns(ctx, f.db, f.project.ID); err != nil {
@@ -58,7 +58,7 @@ func TestWatchMaintenanceTreatsActiveTeardownAsRoutine(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = owner.Process.Kill(); _ = owner.Wait() }()
-	if err := f.db.StartIntent(ctx, f.project.ID, f.task.ID, "teardown", "sandbox.stop", "{}", owner.Process.Pid); err != nil {
+	if err := f.db.StartAction(ctx, f.project.ID, f.task.ID, "teardown", "sandbox.stop", "{}", owner.Process.Pid); err != nil {
 		t.Fatal(err)
 	}
 	previous := teardownWaitTimeout
@@ -88,7 +88,7 @@ func TestTeardownCompletesSettledIntentOfLiveOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = owner.Process.Kill(); _ = owner.Wait() }()
-	if err := fixture.db.StartIntent(ctx, fixture.project.ID, task.ID, "teardown", "done:task.torn_down", `{"discard":false}`, owner.Process.Pid); err != nil {
+	if err := fixture.db.StartAction(ctx, fixture.project.ID, task.ID, "teardown", "done:task.torn_down", `{"discard":false}`, owner.Process.Pid); err != nil {
 		t.Fatal(err)
 	}
 	if err := fixture.db.Transition(ctx, task.ID, store.StateMerged, store.StateTornDown, "cli", "Task Sandbox released after completion"); err != nil {
@@ -98,7 +98,7 @@ func TestTeardownCompletesSettledIntentOfLiveOwner(t *testing.T) {
 	if err != nil || !result.AlreadyTornDown {
 		t.Fatalf("Teardown of a settled intent = %#v, %v", result, err)
 	}
-	if intent, err := fixture.db.IntentByTask(ctx, task.ID); !store.IsNotFound(err) {
+	if intent, err := fixture.db.ActionByTask(ctx, task.ID); !store.IsNotFound(err) {
 		t.Fatalf("settled Teardown intent stayed active: %#v, %v", intent, err)
 	}
 }
@@ -111,7 +111,7 @@ func TestTeardownCommandCompletesSettledIntentOfTornDownTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = owner.Process.Kill(); _ = owner.Wait() }()
-	if err := fixture.db.StartIntent(ctx, fixture.project.ID, task.ID, "teardown", "done:task.torn_down", `{"discard":false}`, owner.Process.Pid); err != nil {
+	if err := fixture.db.StartAction(ctx, fixture.project.ID, task.ID, "teardown", "done:task.torn_down", `{"discard":false}`, owner.Process.Pid); err != nil {
 		t.Fatal(err)
 	}
 	if err := fixture.db.Transition(ctx, task.ID, store.StateMerged, store.StateTornDown, "cli", "Task Sandbox released after completion"); err != nil {
@@ -120,7 +120,7 @@ func TestTeardownCommandCompletesSettledIntentOfTornDownTask(t *testing.T) {
 	if code, output, stderr := fixture.run("teardown", "t1"); code != 0 || !strings.Contains(output, "already_torn_down") {
 		t.Fatalf("teardown of a torn-down Task = %d %s %s", code, output, stderr)
 	}
-	if intent, err := fixture.db.IntentByTask(ctx, task.ID); !store.IsNotFound(err) {
+	if intent, err := fixture.db.ActionByTask(ctx, task.ID); !store.IsNotFound(err) {
 		t.Fatalf("settled Teardown intent stayed active: %#v, %v", intent, err)
 	}
 }
@@ -198,7 +198,7 @@ func TestConcurrentSameProcessTeardownsSerialize(t *testing.T) {
 	if err != nil || current.State != store.StateTornDown {
 		t.Fatalf("Task after concurrent Teardowns = %s, %v", current.State, err)
 	}
-	if intent, err := fixture.db.IntentByTask(ctx, task.ID); !store.IsNotFound(err) {
+	if intent, err := fixture.db.ActionByTask(ctx, task.ID); !store.IsNotFound(err) {
 		t.Fatalf("Teardown intent stayed active: %#v, %v", intent, err)
 	}
 }
@@ -223,7 +223,7 @@ func TestTaskCommandIgnoresAnotherTasksTeardown(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = owner.Process.Kill(); _ = owner.Wait() }()
-	if err := f.db.StartIntent(ctx, f.project.ID, otherID, "teardown", "sandbox.stop", "{}", owner.Process.Pid); err != nil {
+	if err := f.db.StartAction(ctx, f.project.ID, otherID, "teardown", "sandbox.stop", "{}", owner.Process.Pid); err != nil {
 		t.Fatal(err)
 	}
 	previous := teardownWaitTimeout

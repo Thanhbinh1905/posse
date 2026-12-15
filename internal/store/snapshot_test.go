@@ -599,7 +599,7 @@ func TestRebuildRestoresPRWatchFailureStreakAndClearsIntentRuntimeForeignKeys(t 
 	if _, err := db.ExecContext(ctx, `INSERT INTO mounts(project_id,n,path,state,task_id) VALUES(?,1,?,'held',?)`, project.ID, filepath.Join(home, "sandbox"), taskID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO intents(project_id,task_id,command,step,updated_at) VALUES(?,?,'start','done:task.create',1)`, project.ID, taskID); err != nil {
+	if _, err := db.ExecContext(ctx, `INSERT INTO actions(project_id,task_id,command,step,updated_at) VALUES(?,?,'start','done:task.create',1)`, project.ID, taskID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.ExecContext(ctx, `INSERT INTO project_runtime(project_id,server_started_at) VALUES(?,'generation-1')`, project.ID); err != nil {

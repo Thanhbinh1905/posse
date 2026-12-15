@@ -546,7 +546,7 @@ func (fixture *quotaFixture) waitNotice(t *testing.T, kind string) store.Notice 
 		screen, _ := (posseRuntime.SystemProgress{}).ReadPane(context.Background(), herdr.NewWithEnv("herdr", fixture.base.env), task.PaneID, 60)
 		notices, _ := fixture.base.db.Notices(context.Background(), fixture.base.project.ID, false)
 		ingest, _ := os.ReadFile(filepath.Join(fixture.base.root, "ingest.log"))
-		intents, _ := fixture.base.db.Intents(context.Background(), fixture.base.project.ID)
+		intents, _ := fixture.base.db.Actions(context.Background(), fixture.base.project.ID)
 		signals, _ := fixture.base.db.TaskSignals(context.Background(), task.ID, 30)
 		t.Fatalf("no %s Notice: state=%s launches=%d intents=%#v signals=%#v notices=%#v screen=%q ingest=%s", kind, task.State, task.Launches, intents, signals, notices, screen, ingest)
 	}

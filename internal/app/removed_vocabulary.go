@@ -31,8 +31,6 @@ func removedFlag(command, name string) string {
 	switch {
 	case command == "merge" && name == "merge":
 		return "execute"
-	case name == "from-leftover":
-		return "from-orphan"
 	}
 	return ""
 }

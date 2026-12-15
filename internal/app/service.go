@@ -170,7 +170,7 @@ func (s *Service) commands() *axi.Command {
 		{Name: "apply", Usage: "$ apply <decision>", Summary: "Carry out an answered Decision action.", Handler: s.applyDecision},
 		{Name: "dispatch", Usage: "$ dispatch --brief <file> [--name <short>] [--profile <name>]", Summary: "Preview Dispatch Rule, Profile and Task Name selection.", Handler: s.dispatch},
 		{Name: "stats", Usage: "$ stats [--days n]", Summary: "Show Task cost and token percentiles overall, by Task type and Profile, plus each Profile's landed rate and relaunches.", Handler: s.stats},
-		{Name: "start", Usage: "$ start <brief.md> [--name <short>] [--profile p] [--from-orphan <decision>] [--user-approved <quote>] [--queue]", Summary: "Start a Worker from a Brief with an optional display name. Positional paths and `--brief <file>` are accepted. `--user-approved` scopes consent to explicit Brief preferences; `--queue` admits it durably until prerequisites and capacity permit dispatch.", Handler: s.spawn},
+		{Name: "start", Usage: "$ start <brief.md> [--name <short>] [--profile p] [--user-approved <quote>] [--queue]", Summary: "Start a Worker from a Brief with an optional display name. Positional paths and `--brief <file>` are accepted. `--user-approved` scopes consent to explicit Brief preferences; `--queue` admits it durably until prerequisites and capacity permit dispatch.", Handler: s.spawn},
 		{Name: "task", Summary: "Manage an admitted Task.", Subcommands: []*axi.Command{
 			{Name: "add-member", Usage: "$ task add-member <task> <repo> --user-approved <quote> [--base <ref>] [--target <ref>]", Summary: "Add a Project Member to a running workspace Change Task with recorded User approval.", Handler: s.taskAddMember},
 			removedCommand("task amend", "scope amendments were removed", "Start a new Task for the added scope"),
@@ -206,6 +206,7 @@ func (s *Service) commands() *axi.Command {
 			{Name: "cancel", Usage: "$ research cancel <attempt> | research cancel --harness <harness> --key <key>", Summary: "Cancel a registered or running child by attempt id or idempotency key; later output is not accepted.", Handler: s.researchCancel},
 		}},
 		{Name: "sync", Summary: "Fast-forward the Project's default branch from origin when safe.", Handler: s.sync},
+		{Name: "close", Summary: "Close a finished Task or discard with recorded User approval.", Handler: s.teardown},
 		{Name: "teardown", Summary: "Teardown finished Tasks or cancel Sandbox work with User approval and verified Worker shutdown.", Handler: s.teardown},
 		{Name: "inbox", Usage: "$ inbox [--wait]", Summary: "Claim and print new Notices for the Lead; --wait blocks until one exists.", Handler: s.inbox},
 		removedCommand("watch", "the Lead reads Notices with `posse inbox`", "Run `posse inbox --wait` as a background command"),
@@ -408,156 +409,48 @@ func (s *Service) projectByName(ctx context.Context, db *store.DB, name string) 
 	return project, err
 }
 
-// reconcileProject handles a real Herdr restart or group close before
-// proceeding with a generation-mismatched snapshot. A delayed event from the
-// old server instead retries against the current server, without rolling pane
-// ids backward. Only userStart (`posse up`) restores the stopped agents; other
-// callers record the episode, get errRecoveryHeld and must not reconcile the
-// stale panes (ADR 0035).
 func (s *Service) reconcileProject(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, userStart bool) (runtime.RunResult, error) {
-	// No snapshot taken during a recovery claim is a complete project view.
 	if err := waitProjectRecovery(ctx, db, project); err != nil {
 		return runtime.RunResult{}, err
 	}
 	if err := db.MigrateTaskPlanInputsBatch(ctx); err != nil {
 		return runtime.RunResult{}, err
 	}
-	if !project.IsWorkspace() {
-		if snapshot, err := s.snapshot(ctx); err == nil {
-			if tasks, err := db.LiveTasks(ctx, project.ID); err == nil && workerGroupClosed(snapshot, project, tasks) {
-				if !userStart {
-					return runtime.RunResult{}, s.holdRestore(ctx, db, project, snapshot.ServerStartedAt+"/group/"+project.HerdrWorkspaceID+"/"+project.LeadPaneID)
-				}
-				home, err := s.homePath()
-				if err != nil {
-					return runtime.RunResult{}, err
-				}
-				if _, err := s.recoverProject(ctx, db, home, project); err != nil {
-					if !userStart || !errors.Is(err, errRecoveryDeferred) {
-						return runtime.RunResult{}, fmt.Errorf("recover Project %s after Herdr group close: %w", project.Name, err)
-					}
-					// Keep the Lead startup moving; userStart settles interrupted
-					// relaunch intents after reconciling the current snapshot.
-				}
-				// Concurrent workspace.closed hooks wait for the recovery owner;
-				// a partial snapshot would mark still-restoring Workers lost.
-				if err := waitProjectRecovery(ctx, db, project); err != nil {
-					return runtime.RunResult{}, err
-				}
-				// `posse up` holds the Lead start claim, so recovery leaves the
-				// Lead to it and the Lead is still missing here.
-				if !userStart {
-					fresh, err := s.snapshot(ctx)
-					if err != nil {
-						return runtime.RunResult{}, err
-					}
-					current, err := db.ProjectByID(ctx, project.ID)
-					if err != nil {
-						return runtime.RunResult{}, err
-					}
-					currentTasks, err := db.LiveTasks(ctx, project.ID)
-					if err != nil {
-						return runtime.RunResult{}, err
-					}
-					if workerGroupClosed(fresh, current, currentTasks) {
-						return runtime.RunResult{}, fmt.Errorf("lead still missing after Herdr group recovery for %s", project.Name)
-					}
-				}
-			}
-		}
-	}
-	usageRecorder := taskUsageRecorder(db, cfg)
-	run := func() (runtime.RunResult, error) {
-		result, err := runtime.Run(ctx, db, s.Herdr, project.ID, duration(cfg.Defaults.StallAfter), duration(cfg.Defaults.IdleAfter), time.Now(), s.Progress, usageRecorder)
-		if err == nil && !result.GenerationMismatch {
-			err = observeLeadAgent(ctx, db, project, result.Snapshot)
-		}
-		return result, err
-	}
-	result, err := run()
+	result, err := runtime.Run(ctx, db, s.Herdr, project.ID, duration(cfg.Defaults.StallAfter), duration(cfg.Defaults.IdleAfter), time.Now(), s.Progress, taskUsageRecorder(db, cfg))
 	if err != nil {
 		return result, err
 	}
-	if !result.GenerationMismatch {
-		if userStart {
-			pendingGroupRecovery, err := pendingGroupRecoveryDue(ctx, db, project.ID)
-			if err != nil {
-				return result, err
-			}
-			if pendingGroupRecovery {
-				home, err := s.homePath()
-				if err != nil {
-					return result, err
-				}
-				if _, err := s.recoverProject(ctx, db, home, project); err != nil {
-					return result, fmt.Errorf("recover Project %s after group recovery backoff: %w", project.Name, err)
-				}
-				result, err = run()
-				if err != nil {
-					return result, err
-				}
-				if result.GenerationMismatch {
-					return result, fmt.Errorf("project %s Herdr generation changed during recovery; retry reconcile", project.Name)
-				}
-			}
-		}
-		if err := s.appendQuotaNotices(ctx, db, project, cfg, &result); err != nil {
-			return result, err
-		}
-		return result, s.retryPendingLaunches(ctx, db, project, cfg, result.Snapshot)
-	}
-	current, err := s.snapshot(ctx)
-	if err != nil {
-		return result, err
-	}
-	recorded, err := db.ProjectServerStartedAt(ctx, project.ID)
-	if err != nil {
-		return result, err
-	}
-	deferredRecovery := false
-	if current.ServerStartedAt != "" && recorded != "" && current.ServerStartedAt != recorded {
-		adopted, err := s.adoptCurrentGeneration(ctx, db, project, current)
-		if err != nil {
-			return result, err
+	if result.GenerationMismatch && !userStart {
+		adopted, adoptErr := s.adoptCurrentGeneration(ctx, db, project, result.Snapshot)
+		if adoptErr != nil {
+			return result, adoptErr
 		}
 		if !adopted {
-			if !userStart {
-				if err := markHeldIdleWorkersInterrupted(ctx, db, project, current); err != nil {
-					return result, err
-				}
-				return result, s.holdRestore(ctx, db, project, current.ServerStartedAt)
-			}
-			home, err := s.homePath()
-			if err != nil {
+			if err := markHeldIdleWorkersInterrupted(ctx, db, project, result.Snapshot); err != nil {
 				return result, err
 			}
-			if _, err := s.recoverProject(ctx, db, home, project); err != nil {
-				if !errors.Is(err, errRecoveryDeferred) {
-					return result, fmt.Errorf("recover Project %s after Herdr restart: %w", project.Name, err)
-				}
-				// Start the Lead while the interrupted Worker waits for its retry
-				// backoff. Up settles explicit relaunch intents after reconciliation.
-				deferredRecovery = true
-			}
+			return result, s.holdRestore(ctx, db, project, result.Snapshot.ServerStartedAt)
 		}
+		result, err = runtime.Run(ctx, db, s.Herdr, project.ID, duration(cfg.Defaults.StallAfter), duration(cfg.Defaults.IdleAfter), time.Now(), s.Progress, taskUsageRecorder(db, cfg))
 	}
-	result, err = run()
-	if err == nil && result.GenerationMismatch && !(userStart && deferredRecovery) {
-		return result, fmt.Errorf("project %s Herdr generation changed during recovery; retry reconcile", project.Name)
-	}
-	if err != nil {
-		return result, err
-	}
-	if !result.GenerationMismatch {
-		if err := s.appendQuotaNotices(ctx, db, project, cfg, &result); err != nil {
+	if result.GenerationMismatch && userStart {
+		if err := db.SetProjectServerStartedAt(ctx, project.ID, result.Snapshot.ServerStartedAt); err != nil {
 			return result, err
 		}
+		result, err = runtime.Run(ctx, db, s.Herdr, project.ID, duration(cfg.Defaults.StallAfter), duration(cfg.Defaults.IdleAfter), time.Now(), s.Progress, taskUsageRecorder(db, cfg))
 	}
-	return result, s.retryPendingLaunches(ctx, db, project, cfg, result.Snapshot)
+	if err == nil {
+		err = observeLeadAgent(ctx, db, project, result.Snapshot)
+	}
+	if err == nil {
+		err = s.appendQuotaNotices(ctx, db, project, cfg, &result)
+	}
+	if err == nil {
+		err = s.retryPendingLaunches(ctx, db, project, cfg, result.Snapshot)
+	}
+	return result, err
 }
 
-// appendQuotaNotices handles Workers whose quota ran out. A Project that is
-// down starts no Workers.
 func (s *Service) appendQuotaNotices(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, result *runtime.RunResult) error {
 	if project.IsDown() {
 		return nil
@@ -633,12 +526,6 @@ func leadAgentStarted(project store.Project, snapshot herdr.Snapshot) bool {
 
 func (s *Service) prepareProjectMode(ctx context.Context, db *store.DB, project store.Project, allowRecovery, pollRepositories bool) (config.Config, error) {
 	return s.prepareProjectModeWithRecoveryPolicy(ctx, db, project, allowRecovery, pollRepositories, true)
-}
-
-// prepareProjectLocalRecovery reconciles durable local state without invoking
-// forge CLIs or refreshing repositories before the Lead is running.
-func (s *Service) prepareProjectLocalRecovery(ctx context.Context, db *store.DB, project store.Project) (config.Config, error) {
-	return s.prepareProjectModeWithRecoveryPolicy(ctx, db, project, false, false, false)
 }
 
 func (s *Service) prepareProjectWithoutMessageDelivery(ctx context.Context, db *store.DB, project store.Project) (config.Config, error) {
@@ -748,7 +635,6 @@ func (s *Service) prepareProjectWithOptions(ctx context.Context, db *store.DB, p
 	}
 	herdrReady := false
 	var skipped error
-	allowNetworkRecovery := options.allowRecovery
 	usageRecorder := taskUsageRecorder(db, cfg)
 	if s.Herdr != nil {
 		if err := s.Herdr.CheckProtocol(ctx); err != nil {
@@ -815,16 +701,7 @@ func (s *Service) prepareProjectWithOptions(ctx context.Context, db *store.DB, p
 				skipped = runErr
 			} else {
 				herdrReady = true
-				allowNetworkRecovery = allowNetworkRecovery || options.allowRunningLeadNetworkRecovery && leadAgentStarted(project, result.Snapshot)
-				if err := s.reconcileTaskPanes(ctx, db, project, result.Snapshot); err != nil {
-					return cfg, err
-				}
 				if options.watchObservation {
-					if leadAgentStarted(project, result.Snapshot) {
-						if err := s.reconcileWatchIntents(ctx, db, project); err != nil {
-							return cfg, err
-						}
-					}
 					count, err := s.refillQueuedTasks(ctx, db, project, cfg, true)
 					if options.admitted != nil {
 						*options.admitted = err == nil || count > 0
@@ -832,8 +709,6 @@ func (s *Service) prepareProjectWithOptions(ctx context.Context, db *store.DB, p
 					if err != nil {
 						return cfg, err
 					}
-				} else if err := s.reconcileIntentsMode(ctx, db, project, cfg, result.Snapshot, options.allowRecovery, allowNetworkRecovery); err != nil {
-					return cfg, err
 				}
 				fresh, err := db.ProjectByID(ctx, project.ID)
 				if err != nil {

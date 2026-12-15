@@ -183,7 +183,7 @@ func claimResourceLeaseTx(ctx context.Context, tx *writeTx, request ResourceLeas
 	queries := dbgen.New(tx)
 	if request.IntentID != 0 {
 		var intentExists bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM intents WHERE id=?)`, request.IntentID).Scan(&intentExists); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM actions WHERE id=?)`, request.IntentID).Scan(&intentExists); err != nil {
 			return ResourceLease{}, false, err
 		}
 		if !intentExists {

@@ -15,6 +15,9 @@ func prepareSupportedHomeAtVersion(t *testing.T, db *DB, version int64) {
 	ctx := context.Background()
 	for _, statement := range []string{
 		`DROP VIEW IF EXISTS current_verdicts`,
+		`ALTER TABLE events DROP COLUMN action_id`,
+		`ALTER TABLE events DROP COLUMN applied_at`,
+		`DROP TABLE actions`,
 		`DROP TRIGGER IF EXISTS clear_task_dependency_wait`,
 		`DROP TABLE IF EXISTS task_dependency_waits`,
 		`DROP TABLE IF EXISTS snapshot_refresh_required`,

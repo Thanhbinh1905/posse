@@ -342,8 +342,9 @@ func TestInterruptedQueuedStartIsCleanedUp(t *testing.T) {
 	crash := exec.Command(f.binary, "list")
 	crash.Dir, crash.Env = f.repo, setEnv(f.leadEnv, "POSSE_INTENT_CRASH_AT", "start:after:pane.record")
 	_, _ = crash.CombinedOutput()
-	list := runPosse(t, f.binary, f.repo, f.leadEnv, "list")
+	startFixtureDaemon(t, f.binary, f.repo, f.leadEnv)
 	f.waitState(t, "t2", store.StateFailed)
+	list := runPosse(t, f.binary, f.repo, f.leadEnv, "list")
 	crashed := f.task(t, "t2")
 	if crashed.PaneID == "" || crashed.Launches != 0 {
 		t.Fatalf("start did not crash after opening its pane: %#v", crashed)

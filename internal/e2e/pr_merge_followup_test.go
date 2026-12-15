@@ -51,32 +51,38 @@ func TestMergedPRHasExactlyOneVisibleTeardownReason(t *testing.T) {
 	}
 	merge := f.mergeOnLocalOrigin(t, candidate, "t1")
 	f.writeGraphQL(t, "pr1", "MERGED", "SUCCESS", "APPROVED", "MERGEABLE", merge, candidate.GatedSHA)
-	for i := 0; i < 2; i++ {
-		showAfterActiveTeardown(t, f, "t1")
+	reasons := func() int {
+		notices, err := f.db.Notices(context.Background(), f.project.ID, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		count := 0
+		for _, n := range notices {
+			if n.TaskID == candidate.ID && n.Kind == "posse_error" {
+				count++
+			}
+		}
+		return count
+	}
+	if !waitForCondition(60*time.Second, func() bool {
+		runPosse(t, f.binary, f.repo, f.leadEnv, "show", "t1")
+		return reasons() > 0
+	}) {
+		t.Fatalf("merged PR with untracked work raised no posse_error: %#v", f.mustTask(t, "t1"))
+	}
+	runPosse(t, f.binary, f.repo, f.leadEnv, "show", "t1")
+	if got := reasons(); got != 1 {
+		t.Fatalf("merged PR has %d visible close failure reasons, want one", got)
 	}
 	task := f.mustTask(t, "t1")
-	if task.State != store.StateTornDown || task.MergedRef != merge {
-		t.Fatalf("merged PR not torn down: %#v", task)
+	if task.State != store.StateMerged || task.MergedRef != merge {
+		t.Fatalf("merged PR with untracked work left merged state: %#v", task)
+	}
+	if content, err := os.ReadFile(filepath.Join(candidate.WorktreePath, "untracked.txt")); err != nil || string(content) != "orphan" {
+		t.Fatalf("untracked work was lost: %q %v", content, err)
 	}
 	assertNoValidationFixRound(t, f, "t1", "gate")
 	assertNoValidationFixRound(t, f, "t1", "freshness")
-	notices, err := f.db.Notices(context.Background(), f.project.ID, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	reasons := 0
-	for _, n := range notices {
-		if n.TaskID == task.ID && n.Kind == "teardown_incomplete" {
-			reasons++
-		}
-	}
-	if reasons != 0 {
-		t.Fatalf("torn-down PR still has %d teardown failure reasons", reasons)
-	}
-	decisions, err := f.db.Decisions(context.Background(), f.project.ID, true)
-	if err != nil || len(decisions) != 1 || decisions[0].Kind != "orphan" {
-		t.Fatalf("Orphan Decision: %#v %v", decisions, err)
-	}
 }
 
 func assertNoValidationFixRound(t *testing.T, f *prLifecycleFixture, taskID, kind string) {

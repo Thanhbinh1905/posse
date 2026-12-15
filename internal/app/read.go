@@ -760,23 +760,6 @@ func (s *Service) show(ctx *axi.Context, args []string) error {
 			view["review_disputes"] = disputes
 		}
 	}
-	adoptions, err := db.TaskAdoptions(ctx.Context, task.ID)
-	if err != nil {
-		return err
-	}
-	for _, a := range adoptions {
-		otherID := a.SourceTaskID
-		key := "adopted_from"
-		if a.SourceTaskID == task.ID {
-			otherID = a.TaskID
-			key = "adopted_by"
-		}
-		other, err := db.TaskByID(ctx.Context, project.ID, otherID)
-		if err != nil {
-			return err
-		}
-		view[key] = map[string]any{"task": taskIDString(other.Seq), "pr_url": a.PRURL, "head_sha": a.HeadSHA}
-	}
 	view["agent"] = task.AgentStatus
 	if task.AgentStatus == "" {
 		view["events"] = "partial"
@@ -883,13 +866,6 @@ func (s *Service) show(ctx *axi.Context, args []string) error {
 	}
 	if err := taskSkillUseView(ctx.Context, db, home, project, task, plan, view); err != nil {
 		return err
-	}
-	recovery, err := db.TaskRecovery(ctx.Context, task.ID)
-	if err != nil {
-		return err
-	}
-	if recovery.Status != "" {
-		view["recovery"] = recovery
 	}
 	modelEpisode, err := db.TaskModelErrorEpisode(ctx.Context, task.ID)
 	if err != nil {

@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -109,13 +110,9 @@ func TestResearchNoticeAcknowledgementTearsDownUnbornRepository(t *testing.T) {
 			t.Cleanup(func() { _ = os.Chmod(scratchParent, 0o700) })
 			runPosse(t, f.binary, f.repo, f.leadEnv, "inbox")
 			if !waitForCondition(30*time.Second, func() bool {
-				notices, err := db.Notices(context.Background(), f.projectID, true)
-				for _, notice := range notices {
-					if notice.TaskID == task.ID && notice.Kind == "teardown_incomplete" {
-						return true
-					}
-				}
-				return err != nil
+				var attempted bool
+				err := db.QueryRowContext(context.Background(), `SELECT EXISTS(SELECT 1 FROM actions WHERE task_id=? AND kind='close')`, task.ID).Scan(&attempted)
+				return attempted || err != nil
 			}) {
 				t.Fatalf("seen task_done of %s did not attempt Teardown", taskID)
 			}
@@ -127,7 +124,15 @@ func TestResearchNoticeAcknowledgementTearsDownUnbornRepository(t *testing.T) {
 			if err := os.Chmod(scratchParent, 0o700); err != nil {
 				t.Fatal(err)
 			}
-			if output := runPosse(t, f.binary, f.repo, f.leadEnv, "teardown", taskID); !strings.Contains(output, "torn-down") {
+			var output []byte
+			// The daemon may be retrying the automatic close; retry only its
+			// documented transient conflict.
+			if !waitForCondition(30*time.Second, func() bool {
+				command := exec.Command(f.binary, "teardown", taskID)
+				command.Dir, command.Env = f.repo, f.leadEnv
+				output, _ = command.CombinedOutput()
+				return !strings.Contains(string(output), `"intent_active"`)
+			}) || !strings.Contains(string(output), "torn-down") {
 				t.Fatalf("retry teardown %s: %s", taskID, output)
 			}
 		} else {

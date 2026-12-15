@@ -10,12 +10,14 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/daemon"
+	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
@@ -53,6 +55,7 @@ func (s *Service) runDaemon(ctx *axi.Context, args []string) error {
 		fmt.Fprintf(ctx.ErrOut, time.Now().Format(time.RFC3339)+" "+format+"\n", values...)
 	}
 	states := map[int64]*watchPassState{}
+	startResumed := map[int64]bool{}
 	err = daemon.Run(runCtx, home, func(passContext context.Context, requested bool) (bool, error) {
 		projects, err := db.Projects(passContext)
 		if err != nil {
@@ -62,6 +65,34 @@ func (s *Service) runDaemon(ctx *axi.Context, args []string) error {
 		for _, project := range projects {
 			if !projectUp(project) {
 				continue
+			}
+			if err := db.ApplyActionEvents(passContext, project.ID); err != nil {
+				logf("apply action events: %v", err)
+			}
+			before := time.Now().Add(-2 * time.Minute).UnixMilli()
+			if !startResumed[project.ID] {
+				before = time.Now().UnixMilli()
+			}
+			actions, actionErr := db.Actions(passContext, project.ID)
+			if actionErr != nil {
+				logf("read actions: %v", actionErr)
+			}
+			if slices.ContainsFunc(actions, func(action store.Action) bool { return action.UpdatedAt <= before && !intentProcessAlive(action) }) {
+				cfg, err := config.Load(home, project.Name)
+				var snapshot herdr.Snapshot
+				if err == nil {
+					snapshot, err = s.snapshot(passContext)
+				}
+				leadStarted := leadAgentStarted(project, snapshot)
+				if err == nil {
+					err = s.resumeActions(passContext, db, project, cfg, snapshot, true, leadStarted, before)
+				}
+				if err != nil {
+					logf("resume actions: %v", err)
+				}
+				startResumed[project.ID] = startResumed[project.ID] || err == nil && leadStarted
+			} else if actionErr == nil {
+				startResumed[project.ID] = true
 			}
 			state := states[project.ID]
 			if state == nil {

@@ -19,7 +19,7 @@ func discardedTaskRefNoLongerNeeded(ctx context.Context, db *store.DB, selected 
 	if current.State == store.StateTornDown {
 		return true, nil
 	}
-	intent, err := db.IntentByTask(ctx, selected.ID)
+	intent, err := db.ActionByTask(ctx, selected.ID)
 	if store.IsNotFound(err) {
 		return false, nil
 	}

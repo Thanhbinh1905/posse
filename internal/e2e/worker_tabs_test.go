@@ -590,7 +590,7 @@ func testConfinedWorkerCommands(t *testing.T, workspace bool) {
 			return false
 		}
 		defer db.Close()
-		_, err = db.IntentByTask(context.Background(), task.ID)
+		_, err = db.ActionByTask(context.Background(), task.ID)
 		return store.IsNotFound(err)
 	}) {
 		t.Fatal("Task launch intent did not finish before the Worker commands")

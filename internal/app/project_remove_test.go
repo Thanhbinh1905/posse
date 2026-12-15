@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -49,6 +50,9 @@ func TestProjectRemoveDeletesEveryProjectReference(t *testing.T) {
 		if _, ok := references[table]; !ok {
 			t.Fatalf("SQLite foreign-key metadata did not identify %s as a Project reference", table)
 		}
+	}
+	if err := db.StartAction(ctx, anchor.ID, taskID, "start", "started", "{}", os.Getpid()); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := db.ExecContext(ctx, `INSERT INTO mounts(project_id, n, path, state, task_id, acquired_at, released_at) VALUES(?, 1, ?, 'released', ?, 0, 0)`, anchor.ID, filepath.Join(root, "anchor-sandbox"), taskID); err != nil {
 		t.Fatal(err)

@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/atomicfile"
+	"github.com/thanhbinh1905/posse/internal/daemon"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
@@ -669,7 +670,7 @@ func TestMergeQueuePromotesOneBehindPRPerLanding(t *testing.T) {
 			`SELECT t.seq,o.state,o.head_sha,json_extract(o.checks,'$.state'),o.observed_at FROM pr_observations o JOIN tasks t ON t.id=o.task_id WHERE o.id IN (SELECT MAX(id) FROM pr_observations GROUP BY task_id)`,
 			`SELECT t.seq,s.verb,s.at FROM signals s JOIN tasks t ON t.id=s.task_id ORDER BY s.id`,
 			`SELECT COALESCE(t.seq,0),n.kind,n.summary,n.created_at FROM notices n LEFT JOIN tasks t ON t.id=n.task_id ORDER BY n.id`,
-			`SELECT COALESCE(t.seq,0),i.command,i.step,i.updated_at FROM intents i LEFT JOIN tasks t ON t.id=i.task_id ORDER BY i.id`,
+			`SELECT COALESCE(t.seq,0),i.command,i.step,i.updated_at FROM actions i LEFT JOIN tasks t ON t.id=i.task_id ORDER BY i.id`,
 		} {
 			rows, err := fixture.db.QueryContext(context.Background(), query)
 			if err != nil {
@@ -1195,14 +1196,8 @@ func TestWorkerExitedDoneTaskWithOpenPRCanBeDiscarded(t *testing.T) {
 	if current.State != store.StateDone || current.PRURL != prURL {
 		t.Fatalf("fixture did not retain a done Task with its open PR: %#v", current)
 	}
-	decisions, err := fixture.db.Decisions(context.Background(), fixture.project.ID, true)
-	if err != nil || len(decisions) != 1 || decisions[0].Kind != "worker_exited" || !slices.Contains(decisions[0].Options, "discard") {
-		t.Fatalf("worker-exited discard Decision = %#v, %v", decisions, err)
-	}
 	const quote = "User approved discarding the completed Task with its open PR"
-	decisionID := strconv.FormatInt(decisions[0].ID, 10)
-	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "decide", decisionID, "discard", "--user-approved", quote)
-	output := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "apply", decisionID)
+	output := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "close", "t1", "--discard", "--user-approved", quote)
 	if !strings.Contains(output, "torn-down") {
 		t.Fatalf("worker-exited discard did not tear down the done Task: %s", output)
 	}
@@ -1564,7 +1559,7 @@ func TestClosedPRDiscardRechecksForgeStateBeforeTeardown(t *testing.T) {
 	}
 }
 
-func TestMergedPRSnapshotsUnmergedFollowUp(t *testing.T) {
+func TestMergedPRCloseKeepsUnmergedFollowUp(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []string{"uncommitted", "committed"} {
 		t.Run(mode, func(t *testing.T) {
@@ -1592,39 +1587,26 @@ func TestMergedPRSnapshotsUnmergedFollowUp(t *testing.T) {
 				gitTest(t, f.env, candidate.WorktreePath, "commit", "-m", "unmerged follow-up")
 			}
 			f.writeGraphQL(t, "pr1", "MERGED", "SUCCESS", "APPROVED", "MERGEABLE", merge, candidate.GatedSHA)
-			showAfterActiveTeardown(t, f, "t1")
-			if task := f.mustTask(t, "t1"); task.State != store.StateTornDown || task.MergedRef != merge {
-				notices, _ := f.db.Notices(context.Background(), f.project.ID, false)
-				t.Fatalf("merged Task did not release its Worker: %#v notices=%#v", task, notices)
-			}
-			assertSandboxUnlocked(t, f.env, f.repo, candidate.WorktreePath)
-			f.requireNotice(t, "t1", "pr_merged")
-			if content := gitTest(t, f.env, f.repo, "show", "refs/heads/posse/t1-orphan:follow-up-work.txt"); content != "unmerged work\n" {
-				t.Fatalf("Orphan did not preserve %s work: %q", mode, content)
-			}
-			decisions, err := f.db.Decisions(context.Background(), f.project.ID, true)
-			if err != nil || len(decisions) != 1 || decisions[0].Kind != "orphan" {
-				t.Fatalf("Orphan Decision: %#v %v", decisions, err)
-			}
 			if mode == "committed" {
-				// A squash merge has a different commit ID from the old Task.
-				// The next PR must contain only the unmerged follow-up diff.
-				if _, err := f.db.AnswerDecision(context.Background(), f.project.ID, decisions[0].ID, "open-task", "Open a follow-up Task"); err != nil {
-					t.Fatal(err)
+				showAfterActiveTeardown(t, f, "t1")
+				if task := f.mustTask(t, "t1"); task.State != store.StateTornDown || task.MergedRef != merge {
+					t.Fatalf("merged Task did not release its Worker: %#v", task)
 				}
-				runPosse(t, f.binary, f.repo, f.leadEnv, "apply", strconv.FormatInt(decisions[0].ID, 10))
-				gitTest(t, f.env, f.repo, "fetch", "origin")
-				gitTest(t, f.env, f.repo, "merge", "--ff-only", "origin/main")
-				followup := filepath.Join(f.root, "orphan-next.md")
-				if err := os.WriteFile(followup, []byte("---\ntype: change\ntitle: From Orphan\ndone_when: follow-up change exists\n---\nKeep only the follow-up.\n"), 0o600); err != nil {
-					t.Fatal(err)
+				assertSandboxUnlocked(t, f.env, f.repo, candidate.WorktreePath)
+				mirror := filepath.Join(f.home, "mirrors", f.project.Name, f.project.Name+".git")
+				if content := gitTest(t, f.env, mirror, "show", "refs/heads/posse/t1:follow-up-work.txt"); content != "unmerged work\n" {
+					t.Fatalf("Task branch did not keep committed work: %q", content)
 				}
-				runPosse(t, f.binary, f.repo, f.leadEnv, "start", "--brief", followup, "--name", "from-orphan", "--from-orphan", strconv.FormatInt(decisions[0].ID, 10))
-				next := f.mustTask(t, "t2")
-				diff := gitTest(t, f.env, next.WorktreePath, "diff", "--name-only", "origin/main...HEAD")
-				if strings.Contains(diff, "e2e-worker-t1.txt") || !strings.Contains(diff, "follow-up-work.txt") {
-					t.Fatalf("new PR includes old squash-merged work or loses the Orphan: %q", diff)
-				}
+				return
+			}
+			command := exec.Command(f.binary, "show", "t1")
+			command.Dir, command.Env = f.repo, f.leadEnv
+			output, _ := command.CombinedOutput()
+			if task := f.mustTask(t, "t1"); task.State != store.StateMerged || task.MergedRef != merge {
+				t.Fatalf("close discarded unmerged %s work: %#v\n%s", mode, task, output)
+			}
+			if content, err := os.ReadFile(work); err != nil || string(content) != "unmerged work\n" {
+				t.Fatalf("unmerged %s work was lost: %q %v", mode, content, err)
 			}
 		})
 	}
@@ -2075,7 +2057,7 @@ func TestUpDefersInterruptedOpenPRRecoveryUntilLeadStarts(t *testing.T) {
 	}
 	if !waitForCondition(20*time.Second, func() bool {
 		current := fixture.mustTask(t, "t1")
-		_, intentErr := fixture.db.IntentByTask(context.Background(), current.ID)
+		_, intentErr := fixture.db.ActionByTask(context.Background(), current.ID)
 		return current.PRURL == "https://github.com/acme/shop/pull/17" && store.IsNotFound(intentErr)
 	}) {
 		t.Fatalf("Watch did not recover the deferred PR intent after Lead startup: %#v", fixture.mustTask(t, "t1"))
@@ -2131,9 +2113,11 @@ func TestPRCreateCrashRecoveryAdoptsOpenPullRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	fixture.writeGraphQL(t, "pr1", "OPEN", "PENDING", "REVIEW_REQUIRED", "MERGEABLE", "", task.GatedSHA)
+	if err := daemon.Stop(context.Background(), fixture.home); err != nil {
+		t.Fatal(err)
+	}
+	startFixtureDaemon(t, fixture.binary, fixture.repo, fixture.leadEnv)
 	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "show", "t1")
-	// The Herdr hook can claim this intent concurrently with show. Wait for its
-	// state, URL and Notice to commit before checking the recovered result.
 	if !waitForCondition(30*time.Second, func() bool {
 		task := fixture.mustTask(t, "t1")
 		if task.State != store.StateMerging || task.PRURL != "https://github.com/acme/shop/pull/17" {

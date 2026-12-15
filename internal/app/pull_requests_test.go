@@ -399,7 +399,7 @@ func TestSendToMergeRefusesWhileMergeIntentRuns(t *testing.T) {
 	if code, output, errOutput := fixture.run("merge", "t1"); code != 0 {
 		t.Fatalf("PR merge exit=%d output=%s error=%s", code, output, errOutput)
 	}
-	if err := fixture.db.StartIntent(context.Background(), fixture.project.ID, fixture.task.ID, "merge --execute", "merge", `{}`, os.Getpid()); err != nil {
+	if err := fixture.db.StartAction(context.Background(), fixture.project.ID, fixture.task.ID, "merge --execute", "merge", `{}`, os.Getpid()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -527,7 +527,7 @@ func TestGreenhouseMergeUsesPullRequestLifecycle(t *testing.T) {
 	if err != nil || !strings.Contains(string(log), "pr merge") || !strings.Contains(string(log), "--match-head-commit "+fixture.headSHA) {
 		t.Fatalf("Greenhouse Task did not use forge merge pinned to gated head: %q, %v", log, err)
 	}
-	if intent, err := fixture.db.IntentByTask(ctx, fixture.task.ID); err == nil {
+	if intent, err := fixture.db.ActionByTask(ctx, fixture.task.ID); err == nil {
 		t.Fatalf("Greenhouse PR merge left its merge intent active: %+v", intent)
 	} else if !store.IsNotFound(err) {
 		t.Fatal(err)
@@ -628,7 +628,7 @@ func TestAlreadyMergedPRDoesNotRecordUnauthorizedMergeApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	var output bytes.Buffer
-	err = fixture.service.mergePullRequest(&axi.Context{Context: ctx, Out: &output}, fixture.db, fixture.project, staleConfig, task, "", store.Intent{})
+	err = fixture.service.mergePullRequest(&axi.Context{Context: ctx, Out: &output}, fixture.db, fixture.project, staleConfig, task, "", store.Action{})
 	var failure *axi.Error
 	if !errors.As(err, &failure) || failure.Code != "merge_approval_required" {
 		t.Fatalf("already-merged PR without live authority or User quote = %v, want merge_approval_required", err)
@@ -638,7 +638,7 @@ func TestAlreadyMergedPRDoesNotRecordUnauthorizedMergeApproval(t *testing.T) {
 		t.Fatalf("unauthorized external merge was recorded as authorized: approvals=%d err=%v", approvals, err)
 	}
 	quote := "User approved the already-merged PR"
-	if err := fixture.service.mergePullRequest(&axi.Context{Context: ctx, Out: &output}, fixture.db, fixture.project, staleConfig, task, quote, store.Intent{}); err != nil {
+	if err := fixture.service.mergePullRequest(&axi.Context{Context: ctx, Out: &output}, fixture.db, fixture.project, staleConfig, task, quote, store.Action{}); err != nil {
 		t.Fatalf("reconcile already-merged PR with User approval: %v", err)
 	}
 	var actor, recordedQuote string
@@ -1817,11 +1817,11 @@ func TestMergeReadinessWithdrawnWhenGatedPRTurnsRedOrMoves(t *testing.T) {
 }
 
 func TestPullRequestHeadMismatchHintMatchesCaller(t *testing.T) {
-	publish := strings.Join(pullRequestHeadMismatch(store.Intent{Command: "publish"}, "aaa", "bbb").(*axi.Error).Help, " ")
+	publish := strings.Join(pullRequestHeadMismatch(store.Action{Command: "publish"}, "aaa", "bbb").(*axi.Error).Help, " ")
 	if !strings.Contains(publish, "re-run `posse publish`") || strings.Contains(publish, "posse merge") {
 		t.Fatalf("publish hint does not match a Worker: %s", publish)
 	}
-	merge := strings.Join(pullRequestHeadMismatch(store.Intent{Command: "merge"}, "aaa", "bbb").(*axi.Error).Help, " ")
+	merge := strings.Join(pullRequestHeadMismatch(store.Action{Command: "merge"}, "aaa", "bbb").(*axi.Error).Help, " ")
 	if !strings.Contains(merge, "Re-run `posse merge`") {
 		t.Fatalf("merge hint changed: %s", merge)
 	}

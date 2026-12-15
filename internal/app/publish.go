@@ -93,19 +93,6 @@ func remoteBranchHead(ctx context.Context, root, ref string) (string, error) {
 	return "", nil
 }
 
-func taskBranchHead(ctx context.Context, worktree, branch string) (string, error) {
-	head, err := gitOutput(ctx, worktree, "rev-parse", "refs/heads/"+branch)
-	if err == nil {
-		return head, nil
-	}
-	current, currentErr := gitOutput(ctx, worktree, "symbolic-ref", "--quiet", "--short", "HEAD")
-	_, refErr := gitOutput(ctx, worktree, "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
-	if currentErr == nil && current == branch && refErr != nil {
-		return "", nil
-	}
-	return "", err
-}
-
 // publish is the only supported direct delivery path for a normal PR-mode Worker.
 // It never accepts a branch, remote, refspec, or merge option from the caller.
 func (s *Service) publish(out *axi.Context, args []string) (returnErr error) {
@@ -254,12 +241,12 @@ func (s *Service) publish(out *axi.Context, args []string) (returnErr error) {
 	if err := validateForgeMergeMethod(forge, cfg); err != nil {
 		return err
 	}
-	intent, err := s.startTaskIntent(out.Context, db, project.ID, task.ID, "publish")
+	intent, err := s.startTaskAction(out.Context, db, project.ID, task.ID, "publish")
 	if err != nil {
 		return axi.Failure("intent_active", "Task already has an unfinished command", true, err.Error())
 	}
 	defer func() {
-		if err := db.FinishIntent(out.Context, intent.ID, intent.ProcessID); returnErr == nil && err != nil {
+		if err := db.FinishAction(out.Context, intent.ID, intent.ProcessID); returnErr == nil && err != nil {
 			returnErr = err
 		}
 	}()

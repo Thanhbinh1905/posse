@@ -236,17 +236,17 @@ func TestConcurrentTeardownRaisesNoFalseReason(t *testing.T) {
 	fake := f.service.Herdr.(*herdr.Fake)
 	fake.SnapshotValue = herdr.Snapshot{Panes: fake.SnapshotValue.Panes[:1]}
 	// Another live posse process (this test process) is mid-Teardown.
-	if err := f.db.StartIntent(ctx, f.project.ID, f.task.ID, "teardown", "panes.close", `{"discard":false}`, os.Getppid()); err != nil {
+	if err := f.db.StartAction(ctx, f.project.ID, f.task.ID, "teardown", "panes.close", `{"discard":false}`, os.Getppid()); err != nil {
 		t.Fatal(err)
 	}
-	intent, err := f.db.IntentByTask(ctx, f.task.ID)
+	intent, err := f.db.ActionByTask(ctx, f.task.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := f.service.autoTeardownMergedTasks(ctx, f.db, f.project, cfg); err != nil {
 		t.Fatal(err)
 	}
-	_ = f.db.FinishIntent(ctx, intent.ID, intent.ProcessID)
+	_ = f.db.FinishAction(ctx, intent.ID, intent.ProcessID)
 	if err := f.service.autoTeardownMergedTasks(ctx, f.db, f.project, cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -361,24 +361,10 @@ func TestWorkspaceTeardownKeepsNonPRMemberWork(t *testing.T) {
 	if err := f.service.autoTeardownMergedTasks(ctx, f.db, f.project, f.config()); err != nil {
 		t.Fatal(err)
 	}
-	if f.state() != store.StateTornDown {
-		t.Fatalf("state=%s", f.state())
+	if f.state() != store.StateMerged {
+		t.Fatalf("close with late member work did not stop at merged: state=%s", f.state())
 	}
-	tool := filepath.Join(f.workspace, "e2e-tool")
-	content := gitTest(t, tool, "show", "refs/heads/"+f.task.Branch+"-orphan:follow-up-edit.txt")
-	if content != "Worker work\n" {
-		t.Fatalf("uncommitted Member Orphan was not saved: %q", content)
+	if content, err := os.ReadFile(unsaved); err != nil || string(content) != "Worker work\n" {
+		t.Fatalf("late member work was lost: %q %v", content, err)
 	}
-	decisions, err := f.db.Decisions(ctx, f.project.ID, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	found := false
-	for _, d := range decisions {
-		found = found || d.Kind == "orphan" && strings.Contains(d.Origin, "e2e-tool")
-	}
-	if !found {
-		t.Fatalf("Member Orphan has no Decision: %#v", decisions)
-	}
-	_ = unsaved
 }

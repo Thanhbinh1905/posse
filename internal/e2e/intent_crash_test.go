@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/thanhbinh1905/posse/internal/daemon"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
@@ -43,7 +44,7 @@ func TestFailedMergeIntentDoesNotPoisonNextCLICommand(t *testing.T) {
 		t.Fatalf("list failed after the Merge command returned: code=%d output=%s", code, output)
 	}
 	if err := fixture.openDB(t, func(db *store.DB) error {
-		if _, err := db.IntentByTask(context.Background(), fixture.taskDBID); !store.IsNotFound(err) {
+		if _, err := db.ActionByTask(context.Background(), fixture.taskDBID); !store.IsNotFound(err) {
 			return fmt.Errorf("failed Merge left an intent: %v", err)
 		}
 		task, err := db.TaskByID(context.Background(), fixture.project.ID, fixture.taskDBID)
@@ -177,8 +178,8 @@ func TestLocalMergeReportsConcurrentTeardownOutcomeExactlyOnce(t *testing.T) {
 
 			var task store.Task
 			var sandbox store.Sandbox
-			var mergedCount, tornDownCount, approvalCount, intentCount, incompleteCount int
-			var intents []store.Intent
+			var mergedCount, tornDownCount, approvalCount, intentCount int
+			var intents []store.Action
 			var notices []store.Notice
 			if err := fixture.openDB(t, func(db *store.DB) error {
 				var err error
@@ -200,12 +201,11 @@ func TestLocalMergeReportsConcurrentTeardownOutcomeExactlyOnce(t *testing.T) {
 				 (SELECT COUNT(*) FROM transitions WHERE task_id=? AND to_state='merged'),
 				 (SELECT COUNT(*) FROM transitions WHERE task_id=? AND to_state='torn-down'),
 				 (SELECT COUNT(*) FROM approvals WHERE task_id=? AND action='merge'),
-				 (SELECT COUNT(*) FROM intents WHERE task_id=?),
-				 (SELECT COUNT(*) FROM notices WHERE task_id=? AND kind='teardown_incomplete')`
-				if err := db.QueryRowContext(context.Background(), query, task.ID, task.ID, task.ID, task.ID, task.ID).Scan(&mergedCount, &tornDownCount, &approvalCount, &intentCount, &incompleteCount); err != nil {
+				 (SELECT COUNT(*) FROM actions WHERE state='pending' AND task_id=?)`
+				if err := db.QueryRowContext(context.Background(), query, task.ID, task.ID, task.ID, task.ID).Scan(&mergedCount, &tornDownCount, &approvalCount, &intentCount); err != nil {
 					return err
 				}
-				intents, err = db.Intents(context.Background(), fixture.project.ID)
+				intents, err = db.Actions(context.Background(), fixture.project.ID)
 				if err != nil {
 					return err
 				}
@@ -214,12 +214,12 @@ func TestLocalMergeReportsConcurrentTeardownOutcomeExactlyOnce(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			wantState, wantSandbox, wantTornDown, wantIncomplete := store.StateTornDown, "idle", 1, 0
+			wantState, wantSandbox, wantTornDown := store.StateTornDown, "idle", 1
 			if scenario.failTeardown {
-				wantState, wantSandbox, wantTornDown, wantIncomplete = store.StateMerged, "held", 0, 1
+				wantState, wantSandbox, wantTornDown = store.StateMerged, "held", 0
 			}
-			if task.State != wantState || sandbox.State != wantSandbox || mergedCount != 1 || tornDownCount != wantTornDown || approvalCount != 1 || intentCount != 0 || incompleteCount != wantIncomplete {
-				t.Fatalf("unexpected exactly-once outcome: state=%s sandbox=%s merged=%d torn-down=%d approvals=%d intents=%d incomplete=%d rows=%#v notices=%#v watch PIDs=%v merge output=%s", task.State, sandbox.State, mergedCount, tornDownCount, approvalCount, intentCount, incompleteCount, intents, notices, watchPIDs(fixture.root), mergeOutput.String())
+			if task.State != wantState || sandbox.State != wantSandbox || mergedCount != 1 || tornDownCount != wantTornDown || approvalCount != 1 || intentCount != 0 {
+				t.Fatalf("unexpected exactly-once outcome: state=%s sandbox=%s merged=%d torn-down=%d approvals=%d pending actions=%d rows=%#v notices=%#v watch PIDs=%v merge output=%s", task.State, sandbox.State, mergedCount, tornDownCount, approvalCount, intentCount, intents, notices, watchPIDs(fixture.root), mergeOutput.String())
 			}
 		})
 	}
@@ -267,7 +267,7 @@ func TestStartCrashImmediatelyAfterTaskCreationIsRecovered(t *testing.T) {
 		t.Fatalf("list failed while recovering the interrupted start: code=%d output=%s", code, output)
 	}
 	if err := fixture.openDB(t, func(db *store.DB) error {
-		intents, err := db.Intents(context.Background(), fixture.project.ID)
+		intents, err := db.Actions(context.Background(), fixture.project.ID)
 		if err != nil {
 			return err
 		}
@@ -531,6 +531,7 @@ func TestRealCLIIntentCrashMatrix(t *testing.T) {
 				code, output := fixture.run(t, crashAt, "relaunch", taskID)
 				assertCrashExit(t, code, output, crashAt)
 			}
+			fixture.resumeActions(t)
 			code, output := fixture.run(t, "", "list")
 			if code != 0 {
 				t.Fatalf("list failed after recovery: code=%d output=%s", code, output)
@@ -601,7 +602,7 @@ func TestRealCLIIntentCrashMatrix(t *testing.T) {
 				}
 			}
 			if err := fixture.openDB(t, func(db *store.DB) error {
-				intents, err := db.Intents(context.Background(), fixture.project.ID)
+				intents, err := db.Actions(context.Background(), fixture.project.ID)
 				if err != nil {
 					return err
 				}
@@ -678,12 +679,12 @@ func TestRealCLIIntentCrashMatrix(t *testing.T) {
 					if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM approvals WHERE task_id=? AND action='discard'`, fixture.taskDBID).Scan(&approvals); err != nil {
 						return err
 					}
-					if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM notices WHERE project_id=? AND task_id=? AND kind='intent_stuck'`, fixture.project.ID, fixture.taskDBID).Scan(&notices); err != nil {
+					if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM notices WHERE project_id=? AND task_id=? AND kind='posse_error'`, fixture.project.ID, fixture.taskDBID).Scan(&notices); err != nil {
 						return err
 					}
 					wantApprovals, wantNotices := 1, 0
 					if approvals != wantApprovals || notices != wantNotices {
-						return fmt.Errorf("discard crash at %s/%s left %d approvals and %d intent_stuck Notices, want %d and %d", item.phase, item.step, approvals, notices, wantApprovals, wantNotices)
+						return fmt.Errorf("discard crash at %s/%s left %d approvals and %d posse_error Notices, want %d and %d", item.phase, item.step, approvals, notices, wantApprovals, wantNotices)
 					}
 					var sandboxState string
 					if err := db.QueryRowContext(context.Background(), `SELECT state FROM mounts WHERE path=?`, filepath.Join(fixture.home, "pool", fixture.project.Name, "sandbox-1")).Scan(&sandboxState); err != nil {
@@ -877,6 +878,27 @@ func (f *intentProjectFixture) run(t *testing.T, crashAt string, args ...string)
 		}
 	}
 	return code, string(output)
+}
+
+func (f *intentProjectFixture) resumeActions(t *testing.T) {
+	t.Helper()
+	if err := daemon.Stop(context.Background(), f.home); err != nil {
+		t.Fatal(err)
+	}
+	command := exec.Command(f.harness.binary, "_daemon")
+	command.Dir, command.Env = f.repo, f.env
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waitForCondition(30*time.Second, func() bool {
+		pending := 1
+		_ = f.openDB(t, func(db *store.DB) error {
+			return db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM actions WHERE state='pending'`).Scan(&pending)
+		})
+		return pending == 0
+	})
+	_ = command.Process.Kill()
+	_ = command.Wait()
 }
 
 func (f *intentProjectFixture) openDB(t *testing.T, check func(*store.DB) error) error {

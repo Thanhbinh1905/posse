@@ -104,7 +104,7 @@ func (s *Service) deliverQueuedMessagesWithConfig(ctx context.Context, db *store
 // look idle before the relaunch prompt is typed, and a message typed then would
 // interleave with that prompt.
 func relaunchInProgress(ctx context.Context, db *store.DB, taskID int64) (bool, error) {
-	intent, err := db.IntentByTask(ctx, taskID)
+	intent, err := db.ActionByTask(ctx, taskID)
 	if store.IsNotFound(err) {
 		return false, nil
 	}

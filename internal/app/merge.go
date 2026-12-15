@@ -4,9 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -190,12 +188,12 @@ func (s *Service) merge(ctx *axi.Context, args []string) (returnErr error) {
 			return axi.Failure("merge_approval_required", mergeKind+" needs User approval", false, "Pass `--user-approved \"<User's words>\"` after the User approves")
 		}
 	}
-	var prMergeIntent *store.Intent
+	var prMergeIntent *store.Action
 	if parsed.Bool("execute") && !project.IsWorkspace() && deliveredByPullRequest(task.MergeMode) {
-		var prIntent store.Intent
+		var prIntent store.Action
 		intentErr := retryBusy(ctx.Context, commandContentionAttempts, commandContentionDelay, func() error {
 			var err error
-			prIntent, err = s.startTaskIntentAtStep(ctx.Context, db, project.ID, task.ID, "merge --execute", "in_progress:pr.merge")
+			prIntent, err = s.startTaskActionWithInitialStep(ctx.Context, db, project.ID, task.ID, "merge --execute", marshalJSON(map[string]any{"user_quote": parsed.Flags["user-approved"]}), "in_progress:pr.merge")
 			return err
 		})
 		if intentErr != nil {
@@ -203,7 +201,7 @@ func (s *Service) merge(ctx *axi.Context, args []string) (returnErr error) {
 		}
 		prMergeIntent = &prIntent
 		defer func() {
-			if finishErr := db.FinishIntent(ctx.Context, prIntent.ID, prIntent.ProcessID); returnErr == nil && finishErr != nil {
+			if finishErr := db.FinishAction(ctx.Context, prIntent.ID, prIntent.ProcessID); returnErr == nil && finishErr != nil {
 				returnErr = finishErr
 			}
 		}()
@@ -241,7 +239,7 @@ func (s *Service) merge(ctx *axi.Context, args []string) (returnErr error) {
 	if project.IsWorkspace() {
 		return s.mergeWorkspace(ctx, db, project, cfg, task, parsed.Bool("execute"), strings.TrimSpace(parsed.Flags["user-approved"]))
 	}
-	var intent store.Intent
+	var intent store.Action
 	hasIntent := false
 	startMergeIntent := func() error {
 		if hasIntent {
@@ -249,7 +247,7 @@ func (s *Service) merge(ctx *axi.Context, args []string) (returnErr error) {
 		}
 		intentErr := retryBusy(ctx.Context, commandContentionAttempts, commandContentionDelay, func() error {
 			var err error
-			intent, err = s.startTaskIntent(ctx.Context, db, project.ID, task.ID, "merge --execute")
+			intent, err = s.startTaskAction(ctx.Context, db, project.ID, task.ID, "merge --execute")
 			return err
 		})
 		if intentErr == nil {
@@ -261,13 +259,13 @@ func (s *Service) merge(ctx *axi.Context, args []string) (returnErr error) {
 		if !hasIntent {
 			return action()
 		}
-		return s.runIntentStep(ctx.Context, db, intent, step, action)
+		return s.runActionStep(ctx.Context, db, intent, step, action)
 	}
 	finishMergeIntent := func() error {
 		if !hasIntent {
 			return nil
 		}
-		if err := db.FinishIntent(ctx.Context, intent.ID, intent.ProcessID); err != nil {
+		if err := db.FinishAction(ctx.Context, intent.ID, intent.ProcessID); err != nil {
 			return err
 		}
 		hasIntent = false
@@ -410,7 +408,7 @@ func (s *Service) merge(ctx *axi.Context, args []string) (returnErr error) {
 	}
 	task.State = store.StateMerged
 	if shouldAutoTeardownMerged(cfg) {
-		crashIntentAt("merge", "after", "teardown.ready")
+		crashActionAt("merge", "after", "teardown.ready")
 		result, completedElsewhere, err := s.teardownMergedTask(ctx.Context, db, project, cfg, task)
 		if err != nil {
 			return err
@@ -457,7 +455,7 @@ func (s *Service) teardownMergedTask(ctx context.Context, db *store.DB, project 
 	return result, false, activeError
 }
 
-func settleFailedMergeIntent(ctx context.Context, db *store.DB, project store.Project, task store.Task, intent store.Intent) error {
+func settleFailedMergeIntent(ctx context.Context, db *store.DB, project store.Project, task store.Task, intent store.Action) error {
 	current, err := db.TaskByID(ctx, project.ID, task.ID)
 	if err != nil {
 		return err
@@ -467,7 +465,7 @@ func settleFailedMergeIntent(ctx context.Context, db *store.DB, project store.Pr
 			if err := db.ReconcileResourceLeasesForIntent(ctx, intent.ID, "verified no local merge effect is pending"); err != nil {
 				return err
 			}
-			return db.FinishIntent(ctx, intent.ID, intent.ProcessID)
+			return db.FinishAction(ctx, intent.ID, intent.ProcessID)
 		}
 		merged := false
 		if current.GatedSHA != "" {
@@ -497,7 +495,7 @@ func settleFailedMergeIntent(ctx context.Context, db *store.DB, project store.Pr
 	if err := db.ReconcileResourceLeasesForIntent(ctx, intent.ID, "re-read the target ref and settled the interrupted local Merge"); err != nil {
 		return err
 	}
-	return db.FinishIntent(ctx, intent.ID, intent.ProcessID)
+	return db.FinishAction(ctx, intent.ID, intent.ProcessID)
 }
 
 func mergeLocal(ctx context.Context, project store.Project, task store.Task) error {
@@ -599,7 +597,7 @@ func (s *Service) teardown(ctx *axi.Context, args []string) error {
 		}
 	}
 	if task.State == store.StateTornDown {
-		if _, err := s.finishSettledTeardownIntent(ctx.Context, db, project.ID, task.ID); err != nil {
+		if _, err := s.finishSettledTeardownAction(ctx.Context, db, project.ID, task.ID); err != nil {
 			return err
 		}
 		dependants, err := s.holdQueuedDependants(ctx.Context, db, project, task)
@@ -718,33 +716,11 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 		return result, err
 	}
 	defer release()
-	var intent store.Intent
+	var intent store.Action
 	payload := marshalJSON(map[string]any{"discard": discardable, "user_quote": quote, "keep_branch": keepBranch, "keep_pull_requests": option.keepPullRequests})
-	if discardable {
-		err = withSandboxStateLock(ctx, db, func() error {
-			prior, lookupErr := db.IntentByTask(ctx, task.ID)
-			if lookupErr == nil && prior.Command == "pr-release" && strings.TrimPrefix(prior.Step, "resuming:") == "started" && !intentProcessAlive(prior) {
-				claimed, claimErr := db.ClaimIntent(ctx, prior.ID, prior.ProcessID, os.Getpid(), "resuming:"+prior.Step)
-				if claimErr != nil {
-					return claimErr
-				}
-				if claimed {
-					if finishErr := db.FinishIntent(ctx, prior.ID, os.Getpid()); finishErr != nil {
-						return finishErr
-					}
-				}
-			} else if lookupErr != nil && !store.IsNotFound(lookupErr) {
-				return lookupErr
-			}
-			var startErr error
-			intent, startErr = s.startTaskIntentWithPayloadLockedAtStep(ctx, db, project.ID, task.ID, "teardown", payload, "started")
-			return startErr
-		})
-	} else {
-		intent, err = s.startTaskIntentWithPayload(ctx, db, project.ID, task.ID, "teardown", payload)
-	}
+	intent, err = s.startTaskActionWithPayload(ctx, db, project.ID, task.ID, "teardown", payload)
 	if err != nil {
-		settled, settleErr := s.finishSettledTeardownIntent(ctx, db, project.ID, task.ID)
+		settled, settleErr := s.finishSettledTeardownAction(ctx, db, project.ID, task.ID)
 		if settleErr != nil {
 			return result, settleErr
 		}
@@ -759,7 +735,11 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 		if intentFinished {
 			return
 		}
-		if finishErr := db.FinishIntent(context.WithoutCancel(ctx), intent.ID, intent.ProcessID); finishErr != nil {
+		if returnErr != nil {
+			returnErr = errors.Join(returnErr, db.FailAction(context.WithoutCancel(ctx), intent, returnErr))
+			return
+		}
+		if finishErr := db.FinishAction(context.WithoutCancel(ctx), intent.ID, intent.ProcessID); finishErr != nil {
 			returnErr = errors.Join(returnErr, fmt.Errorf("finish Teardown intent: %w", finishErr))
 		}
 	}()
@@ -859,7 +839,7 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 		// The User quote is already durable in the intent. Stop before recording
 		// the branch tip: interruption can finish a commit, which must be
 		// captured and discarded at its final SHA.
-		if err := s.runIntentStep(ctx, db, intent, "worker.stop", stopTask); err != nil {
+		if err := s.runActionStep(ctx, db, intent, "worker.stop", stopTask); err != nil {
 			return result, s.teardownDiscardIncomplete(ctx, db, project, task, "Worker stop", err)
 		}
 		// A shutdown handler can emit a final Signal. Accept its new unmerged
@@ -886,27 +866,27 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 				return result, shaErr
 			}
 		}
-		if err := s.runIntentStep(ctx, db, intent, "approval.record", func() error {
-			_, err := db.RecordDiscardApprovalForIntent(ctx, intent.ID, intent.ProcessID, task.ID, quote, branchSHA)
+		if err := s.runActionStep(ctx, db, intent, "approval.record", func() error {
+			_, err := db.RecordDiscardApprovalForAction(ctx, intent.ID, intent.ProcessID, task.ID, quote, branchSHA)
 			return err
 		}); err != nil {
 			return result, err
 		}
 	}
 	if discardable {
-		if err := s.runIntentStep(ctx, db, intent, "discard.capture", func() error {
+		if err := s.runActionStep(ctx, db, intent, "discard.capture", func() error {
 			return s.captureDiscardTips(ctx, db, home, project, task)
 		}); err != nil {
 			return result, s.teardownIncomplete(ctx, db, project, task, "discard tip capture", err)
 		}
 	}
 	if !discardable {
-		if err := s.runIntentStep(ctx, db, intent, "process.stop", stopTask); err != nil {
+		if err := s.runActionStep(ctx, db, intent, "process.stop", stopTask); err != nil {
 			return result, s.teardownIncomplete(ctx, db, project, task, "Task process shutdown", err)
 		}
 	}
 	var paneResult teardownPanes
-	err = s.runIntentStep(ctx, db, intent, "panes.close", func() error {
+	err = s.runActionStep(ctx, db, intent, "panes.close", func() error {
 		if err := s.closeTaskWorkspaces(ctx, task, panePlan); err != nil {
 			return err
 		}
@@ -929,64 +909,13 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 		}
 		return result, s.teardownIncomplete(ctx, db, project, task, "pane closure", err)
 	}
-	if sandboxHeld && task.State == store.StateMerged && !discardable && (deliveredByPullRequest(task.MergeMode) || project.IsWorkspace()) {
-		if err := s.runIntentStep(ctx, db, intent, "orphan.snapshot", func() error {
-			if !project.IsWorkspace() {
-				return snapshotPROrphan(ctx, db, project, task)
-			}
-			members, err := workspaceMembers(ctx, db, project, task)
-			if err != nil {
-				return err
-			}
-			requested := map[string]bool{}
-			for _, member := range members {
-				requested[member.repo.Repo] = true
-				if member.repo.State == store.TaskRepoMerged && member.repo.PRURL != "" {
-					observation, err := db.LatestMemberPRObservation(ctx, task.ID, member.repo.Repo)
-					if err != nil {
-						return err
-					}
-					if err := snapshotPROrphanFromObservation(ctx, db, member.project, member.task, observation, member.repo.Repo); err != nil {
-						return err
-					}
-				} else if err := snapshotUnmergedMemberWork(ctx, db, member.project, member.task, member.repo.Repo); err != nil {
-					return err
-				}
-			}
-			// An unrequested Member may still have a detached worktree in a
-			// reused Sandbox. Its non-ignored edits belong to this Worker too.
-			targets, err := workspaceSandboxTargets(ctx, db, project)
-			if err != nil {
-				return err
-			}
-			for _, target := range targets {
-				if requested[target.Name] {
-					continue
-				}
-				memberTask := task
-				memberTask.WorktreePath = filepath.Join(task.WorktreePath, target.Path)
-				if _, err := os.Stat(filepath.Join(memberTask.WorktreePath, ".git")); os.IsNotExist(err) {
-					continue
-				} else if err != nil {
-					return err
-				}
-				memberProject := project
-				memberProject.Root, memberProject.DefaultBranch = target.Root, target.DefaultBranch
-				if err := snapshotUnmergedMemberWork(ctx, db, memberProject, memberTask, target.Name); err != nil {
-					return err
-				}
-			}
-			return nil
-		}); err != nil {
-			_, decisionErr := db.RaiseDecision(ctx, store.DecisionRequest{ProjectID: project.ID, TaskID: task.ID, Kind: "orphan", Origin: "orphan:unrecoverable:" + strconv.FormatInt(task.ID, 10), Question: "The merged PR Orphan could not be snapshotted. Repair the Sandbox and retry Teardown, or approve discarding its unsaved work?", Options: []string{"repair", "discard"}})
-			if decisionErr != nil {
-				return result, errors.Join(err, decisionErr)
-			}
-			return result, s.teardownIncomplete(ctx, db, project, task, "Orphan snapshot", err)
+	if sandboxHeld && task.State == store.StateMerged && !discardable {
+		if err := s.checkClosedWork(ctx, db, project, task); err != nil {
+			return result, err
 		}
 	}
 	if task.State == store.StateReported && !discardable && (sandboxHeld || task.Type == "research") {
-		if err := s.runIntentStep(ctx, db, intent, "report.attachments", func() error {
+		if err := s.runActionStep(ctx, db, intent, "report.attachments", func() error {
 			home, err := s.homePath()
 			if err != nil {
 				return err
@@ -1014,7 +943,7 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 			return result, s.teardownIncomplete(ctx, db, project, task, "Report attachment preservation", err)
 		}
 	}
-	if err := s.runIntentStep(ctx, db, intent, "scratch.remove", func() error {
+	if err := s.runActionStep(ctx, db, intent, "scratch.remove", func() error {
 		return withSandboxStateLock(ctx, db, func() error {
 			if err := removeTaskScratch(home, project, task); err != nil {
 				return err
@@ -1024,7 +953,7 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 	}); err != nil {
 		return result, s.teardownIncomplete(ctx, db, project, task, "Task scratch removal", err)
 	}
-	err = s.runIntentStep(ctx, db, intent, "sandbox.release", func() error {
+	err = s.runActionStep(ctx, db, intent, "sandbox.release", func() error {
 		latestPanes, paneErr := s.verifyTaskPanesClosed(ctx, project, task, panePlan)
 		if paneErr != nil {
 			return paneErr
@@ -1052,7 +981,7 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 	}
 	result.Panes = paneResult
 	if project.IsWorkspace() {
-		err = s.runIntentStep(ctx, db, intent, "branch.remove", func() error {
+		err = s.runActionStep(ctx, db, intent, "branch.remove", func() error {
 			if keepBranch {
 				return nil
 			}
@@ -1075,7 +1004,7 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 		}
 	} else if discardable {
 		if task.Branch != "" {
-			err = s.runIntentStep(ctx, db, intent, "branch.remove", func() error {
+			err = s.runActionStep(ctx, db, intent, "branch.remove", func() error {
 				if keepBranch {
 					return nil
 				}
@@ -1099,7 +1028,7 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 		}
 	} else {
 		if task.Branch != "" {
-			err = s.runIntentStep(ctx, db, intent, "branch.remove", func() error {
+			err = s.runActionStep(ctx, db, intent, "branch.remove", func() error {
 				if keepBranch {
 					return nil
 				}
@@ -1207,7 +1136,7 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 	if err := db.AbandonSubmittingMessagesForTeardown(ctx, task.ID); err != nil {
 		return result, s.teardownIncomplete(ctx, db, project, task, "message terminalization", err)
 	}
-	err = s.runIntentStep(ctx, db, intent, "task.torn_down", func() error {
+	err = s.runActionStep(ctx, db, intent, "task.torn_down", func() error {
 		if discardable {
 			return db.TransitionAfterApproval(ctx, task.ID, task.State, store.StateTornDown, "user", "Task Sandbox discarded with User approval", "discard")
 		}
@@ -1243,7 +1172,7 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 		return result, err
 	}
 	// Another Teardown may already have completed this settled intent.
-	if err := db.FinishIntent(ctx, intent.ID, intent.ProcessID); err != nil && !errors.Is(err, store.ErrIntentOwned) {
+	if err := db.FinishAction(ctx, intent.ID, intent.ProcessID); err != nil && !errors.Is(err, store.ErrActionOwned) {
 		return result, err
 	}
 	intentFinished = true
