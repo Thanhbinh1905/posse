@@ -17,6 +17,7 @@ import (
 	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/confine"
 	"github.com/thanhbinh1905/posse/internal/heavy"
+	"github.com/thanhbinh1905/posse/internal/prepare"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
@@ -248,6 +249,7 @@ func workerConfinementEnvironment(home, sandbox, scratch, taskHome, kind, mode s
 	if err != nil {
 		return nil, err
 	}
+	requestedSandbox := sandbox
 	for _, directory := range []*string{&sandbox, &scratch, &taskHome} {
 		resolved, err := realDirectoryWithoutSymlink(*directory)
 		if err != nil {
@@ -308,6 +310,13 @@ func workerConfinementEnvironment(home, sandbox, scratch, taskHome, kind, mode s
 	protectedPaths, err := buildHarnessConfig(layout, layout.userDir(userHome), userHome, configDir, stateDir)
 	if err != nil {
 		return nil, err
+	}
+	// The private Claude config outlives relaunches, so every launch trusts
+	// the Sandbox there, also by the resolved path Claude checks.
+	if kind == "claude" {
+		if err := prepare.ClaudeTrustConfig(filepath.Join(stateDir, layout.envKey, ".claude.json"), requestedSandbox); err != nil {
+			return nil, err
+		}
 	}
 	if err := checkProtectedOutsideWritable(append(protectedPaths, configDir), writable); err != nil {
 		return nil, err

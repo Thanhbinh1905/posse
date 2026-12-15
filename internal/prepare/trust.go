@@ -27,10 +27,13 @@ func ClaudeTrust(worktreePath, projectRoot string, repository ...string) error {
 		return fmt.Errorf("refuse Claude trust registration: %w", err)
 	}
 	trusted := []string{worktreePath}
-	// Claude Code trusts a worktree through its repository, the mirror for a
-	// Task, and looks that repository up by its symlink-resolved path.
-	if resolved, err := filepath.EvalSymlinks(gitRoot); err == nil {
-		trusted = append(trusted, resolved)
+	// Claude Code checks the symlink-resolved working directory, and trusts a
+	// worktree through its repository, the mirror for a Task, by that
+	// repository's symlink-resolved path.
+	for _, path := range []string{worktreePath, gitRoot} {
+		if resolved, err := filepath.EvalSymlinks(path); err == nil {
+			trusted = append(trusted, resolved)
+		}
 	}
 	return registerClaudeTrust(projectRoot, trusted...)
 }
@@ -43,14 +46,26 @@ func ClaudeTrustWorkspace(sandboxPath, workspaceRoot string, members map[string]
 			return fmt.Errorf("refuse Claude trust registration for %s: %w", worktree, err)
 		}
 	}
-	if resolvedSandbox, err := filepath.EvalSymlinks(sandboxPath); err != nil {
+	resolvedSandbox, err := filepath.EvalSymlinks(sandboxPath)
+	if err != nil {
 		return err
-	} else if resolvedRoot, err := filepath.EvalSymlinks(workspaceRoot); err != nil {
+	}
+	if resolvedRoot, err := filepath.EvalSymlinks(workspaceRoot); err != nil {
 		return err
 	} else if filepath.Clean(resolvedSandbox) == filepath.Clean(resolvedRoot) {
 		return fmt.Errorf("refuse Claude trust registration: the Sandbox cannot be the workspace root")
 	}
-	return registerClaudeTrust(workspaceRoot, sandboxPath)
+	return registerClaudeTrust(workspaceRoot, sandboxPath, resolvedSandbox)
+}
+
+// ClaudeTrustConfig trusts sandboxPath and its symlink-resolved path in the
+// Claude config file at storePath, such as a Worker's private copy.
+func ClaudeTrustConfig(storePath, sandboxPath string) error {
+	resolved, err := filepath.EvalSymlinks(sandboxPath)
+	if err != nil {
+		return err
+	}
+	return updateClaudeTrust(storePath, sandboxPath, resolved)
 }
 
 func registerClaudeTrust(projectRoot string, trustedPaths ...string) error {
@@ -58,6 +73,10 @@ func registerClaudeTrust(projectRoot string, trustedPaths ...string) error {
 	if err != nil {
 		return err
 	}
+	return updateClaudeTrust(storePath, projectRoot, trustedPaths...)
+}
+
+func updateClaudeTrust(storePath, projectRoot string, trustedPaths ...string) error {
 	for attempt := 0; attempt < 3; attempt++ {
 		original, root, mode, err := readClaudeStoreFile(storePath)
 		if err != nil {
