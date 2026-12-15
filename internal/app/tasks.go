@@ -1621,7 +1621,7 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 			}
 		}
 	}
-	noticeKind := map[string]string{"blocked": "task_dependency_wait", "needs-decision": "needs_decision", "failed": "task_failed", "done": "task_done"}[verb]
+	noticeKind := map[string]string{"blocked": "task_dependency_wait", "needs-decision": "worker_question", "failed": "task_failed", "done": "task_done"}[verb]
 	if workerResumed {
 		noticeKind = "worker_resumed"
 		data["reason"] = note
