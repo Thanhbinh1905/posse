@@ -17,7 +17,7 @@
 1364 internal/e2e/intent_crash_test.go
 1054 internal/e2e/notice_signal_accuracy_test.go
 2264 internal/e2e/posse_test.go
-2936 internal/e2e/pr_lifecycle_test.go
+2952 internal/e2e/pr_lifecycle_test.go
 1130 internal/e2e/watch_regression_test.go
 1421 internal/e2e/worker_tabs_test.go
 1819 internal/store/snapshot.go
