@@ -23,6 +23,19 @@ import (
 // single repository registers after one confirmation too.
 func TestWorkspaceProjectRegistersStartsAndMergesAcrossMembers(t *testing.T) {
 	t.Parallel()
+	runWorkspaceProject(t, "change")
+}
+
+func TestWorkspacePnpmInstallAndRootGuard(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("pnpm"); err != nil {
+		t.Skip("pnpm not installed")
+	}
+	runWorkspaceProject(t, "pnpm")
+}
+
+func runWorkspaceProject(t *testing.T, mode string) {
+	t.Helper()
 	root := newFixtureRoot(t, herdr.TestRootName())
 	binDir := filepath.Join(root, "bin")
 	if err := os.MkdirAll(binDir, 0o700); err != nil {
@@ -101,6 +114,21 @@ case "$PWD/" in
         for member in $(sed -n 's/^- ` + "`" + `\([^/]*\)\/` + "`" + `.*/\1/p' "$launch"); do
           (cd "$member" && printf 'change\n' > worker-change.txt && git add worker-change.txt && git commit -qm "worker change in $member") >> "$POSSE_E2E_WORKER_LOG" 2>&1
         done
+        if [ "$mode" = pnpm ]; then
+          (
+            set -e
+            cd backend
+            printf 'node_modules/\n' > .gitignore
+            printf '{}\n' > package.json
+            printf 'store-dir=../.pnpm-store\n' > .npmrc
+            pnpm install --offline --ignore-scripts
+            git add package.json pnpm-lock.yaml .npmrc .gitignore
+            git commit -qm 'Install member dependencies'
+          ) >> "$POSSE_E2E_WORKER_LOG" 2>&1 || exit 1
+          printf 'unexpected\n' > stray.txt
+          posse signal done 'Root edit' >> "$POSSE_E2E_WORKER_LOG" 2>&1 && exit 1
+          rm stray.txt
+        fi
         # posse moves the Task to working only after it confirms the prompt arrived.
         tries=0
         until posse signal done "Changed every listed member" >> "$POSSE_E2E_WORKER_LOG" 2>&1; do
@@ -256,7 +284,7 @@ esac
 	if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: Span backend and worker\ndone_when: both members have a commit\nrepos: [backend, worker]\n---\nChange both members.\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "worker-mode"), []byte("change\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "worker-mode"), []byte(mode+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if output := runPosse(t, posseBinary, filepath.Join(workspace, "worker"), leadEnv, "start", "--name", "span-backend-worker", "--brief", brief); !strings.Contains(output, "task: t1") {
@@ -269,6 +297,16 @@ esac
 	}) {
 		log, _ := os.ReadFile(workerLog)
 		t.Fatalf("Worker did not finish: state=%s log=%s", task.State, log)
+	}
+	if mode == "pnpm" {
+		log, _ := os.ReadFile(workerLog)
+		if !strings.Contains(string(log), "stray.txt") {
+			t.Fatalf("root refusal did not name stray.txt: %s", log)
+		}
+		if _, err := os.Stat(filepath.Join(task.WorktreePath, ".pnpm-store")); !os.IsNotExist(err) {
+			t.Fatalf("expected no workspace pnpm store, got %v", err)
+		}
+		return
 	}
 	snapshot, err := client.Snapshot(context.Background())
 	if err != nil {

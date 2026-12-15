@@ -55,7 +55,7 @@ func (s *Service) raiseNoticeDecisions(ctx context.Context, db *store.DB, projec
 		through = notices[len(notices)-1].ID
 	}
 	for _, notice := range notices {
-		if notice.TaskID == 0 || !oneOfString(notice.Kind, "merge_ready", "task_failed", "task_exited", "task_done", "needs_decision", "task_quota", "budget_exceeded") {
+		if notice.TaskID == 0 || !oneOfString(notice.Kind, "merge_ready", "task_failed", "task_exited", "task_done", "task_quota", "budget_exceeded") {
 			continue
 		}
 		task, err := db.TaskByID(ctx, project.ID, notice.TaskID)
