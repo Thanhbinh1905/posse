@@ -42,12 +42,6 @@ The User-facing CLI is limited to commands the User invokes directly. The Lead a
 | `posse signal` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
 | `posse publish` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
 | `posse retitle` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
-| `posse pr` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
-| `posse pr inspect` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
-| `posse pr reply` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
-| `posse pr refresh` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
-| `posse pr rerun` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
-| `posse pr release` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
 | `posse brief` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
 | `posse status` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |
 | `posse send` | agent-only | A Lead, Worker or integration runs it to inspect or operate Posse state. |

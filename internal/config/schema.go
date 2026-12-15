@@ -61,7 +61,6 @@ var keySpecs = []KeySpec{
 	{Key: "defaults.target_branch", Type: TypeString, Default: "", Meaning: "Default PR/MR target branch for Change Tasks; empty uses each repository's default branch."},
 	{Key: repositoryForgeKey, Type: TypeString, Allowed: []string{"auto", "github", "gitlab"}, Default: "auto", Meaning: "Override forge detection for a workspace Member or a single-repository Project (use its Project name)."},
 	{Key: "defaults.merge_method", Type: TypeString, Allowed: []string{"squash", "merge", "rebase"}, Default: "squash", Meaning: "Merge method used for pull requests."},
-	{Key: "defaults.require_current_target", Type: TypeBoolean, Default: false, Meaning: "Require a PR/MR head to contain the current target tip before final CI evidence and Merge, asking behind Workers to merge the target through a per-target merge queue (ADR 0019, ADR 0031); when false, a green, mergeable PR merges while behind and only conflicts ask the Worker to merge the target.", UserOnly: true},
 	{Key: "defaults.pr_poll", Type: TypeDuration, Default: "2m", Meaning: "Minimum interval between pull request and Project checkout polls."},
 	{Key: "defaults.delete_branch_on_merge", Type: TypeBoolean, Default: true, Meaning: "Delete a merged Task branch locally and, for PR/MR delivery, on origin at the exact merged head; false keeps both. Frozen at admission."},
 	{Key: "repositories.<member>.delete_branch_on_merge", Type: TypeBoolean, Meaning: "Override defaults.delete_branch_on_merge for this workspace Member."},

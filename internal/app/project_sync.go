@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -679,4 +680,125 @@ func reconcileStaleSyncLease(ctx context.Context, db *store.DB, repository, owne
 		}
 	}
 	return db.ReconcileResourceLease(ctx, lease.ID, lease.CustodyToken, "reacquired the repository sync flock and re-read the Git checkout/ref")
+}
+
+func taskTargetBranch(project store.Project, task store.Task) string {
+	return defaultValue(task.TargetBranch, project.DefaultBranch)
+}
+
+func verifyFastForward(ctx context.Context, project store.Project, task store.Task) error {
+	if task.WorktreePath == "" || task.Branch == "" {
+		return axi.Failure("merge_refused", "Task has no worktree or branch", false)
+	}
+	targetRef, err := taskTargetRef(ctx, project, task)
+	if err != nil {
+		return axi.Failure("target_branch_unavailable", "could not inspect Task target branch "+taskTargetBranch(project, task), true, err.Error())
+	}
+	unborn := taskTargetBranch(project, task) == project.DefaultBranch && defaultBranchUnborn(ctx, projectRepoTarget(project))
+	repository := taskRepositoryRoot(project, task)
+	if repository != project.Root && !unborn {
+		if _, err := gitFetch(ctx, repository, project.Root, targetRef); err != nil {
+			return err
+		}
+		targetRef, err = gitOutput(ctx, project.Root, "rev-parse", targetRef)
+		if err != nil {
+			return err
+		}
+	}
+	if _, err := gitOutput(ctx, repository, "merge-base", "--is-ancestor", targetRef, "refs/heads/"+task.Branch); err != nil && !unborn {
+		branch := taskTargetBranch(project, task)
+		return axi.Failure("needs_rebase", "Task branch is not a fast-forward of target branch "+branch, false, "Rebase the Task branch on origin/"+branch+" and signal done again")
+	}
+	status, err := gitStatusOutput(ctx, task.WorktreePath, "--porcelain")
+	if err != nil {
+		return err
+	}
+	if status != "" {
+		return axi.Failure("merge_refused", "Task worktree is not clean", false, "Commit or discard the remaining changes, then signal done again")
+	}
+	return nil
+}
+
+func taskTargetRef(ctx context.Context, project store.Project, task store.Task) (string, error) {
+	branch := taskTargetBranch(project, task)
+	localRef := "refs/heads/" + branch
+	if branch == project.DefaultBranch {
+		return localRef, nil
+	}
+	if _, err := gitOutput(ctx, project.Root, "remote", "get-url", "origin"); err != nil {
+		if _, err := gitOutput(ctx, project.Root, "rev-parse", "--verify", localRef+"^{commit}"); err != nil {
+			return "", err
+		}
+		return localRef, nil
+	}
+	remoteRef := "refs/remotes/origin/" + branch
+	if _, err := gitFetch(ctx, project.Root, "origin", branch+":"+remoteRef); err != nil {
+		return "", err
+	}
+	return remoteRef, nil
+}
+
+func mergedTaskTargetRef(ctx context.Context, project store.Project, task store.Task) (string, error) {
+	if taskRepositoryRoot(project, task) != project.Root {
+		ref, err := taskTargetRef(ctx, project, task)
+		if err != nil {
+			return "", err
+		}
+		return gitOutput(ctx, project.Root, "rev-parse", ref)
+	}
+	if task.MergeMode != "local" {
+		return taskTargetRef(ctx, project, task)
+	}
+	branch := taskTargetBranch(project, task)
+	refs := []string{"refs/heads/" + branch, "refs/remotes/origin/" + branch}
+	taskRef := "refs/heads/" + task.Branch
+	taskTipErr := error(nil)
+	if task.Branch != "" {
+		_, taskTipErr = gitOutput(ctx, project.Root, "rev-parse", "--verify", "--quiet", taskRef+"^{commit}")
+		if taskTipErr != nil && !gitRefMissing(taskTipErr) {
+			return "", taskTipErr
+		}
+	}
+	firstExisting := ""
+	for _, ref := range refs {
+		if _, err := gitOutput(ctx, project.Root, "rev-parse", "--verify", "--quiet", ref+"^{commit}"); err != nil {
+			if gitRefMissing(err) {
+				continue
+			}
+			return "", err
+		}
+		if firstExisting == "" {
+			firstExisting = ref
+		}
+		if taskTipErr != nil || task.Branch == "" {
+			continue
+		}
+		if _, err := gitOutput(ctx, project.Root, "merge-base", "--is-ancestor", taskRef, ref); err == nil {
+			return ref, nil
+		} else {
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+				return "", err
+			}
+		}
+	}
+	if firstExisting != "" {
+		return firstExisting, nil
+	}
+	return "", axi.Failure("target_branch_missing", "Task target branch is missing", false, branch)
+}
+
+func ensureLocalTaskTarget(ctx context.Context, project store.Project, task store.Task) error {
+	branch := taskTargetBranch(project, task)
+	if branch == project.DefaultBranch {
+		return nil
+	}
+	if _, err := gitOutput(ctx, project.Root, "remote", "get-url", "origin"); err != nil {
+		if _, err := gitOutput(ctx, project.Root, "rev-parse", "--verify", "refs/heads/"+branch+"^{commit}"); err != nil {
+			return err
+		}
+		return nil
+	}
+	_, err := gitFetch(ctx, project.Root, "origin", branch+":refs/heads/"+branch)
+	return err
 }

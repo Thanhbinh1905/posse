@@ -144,15 +144,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
 done
 `
 
-func acquireSandbox(ctx context.Context, db *store.DB, project store.Project, task store.Task, home, clean string, setup []string) (store.Sandbox, error) {
-	return acquireSandboxWithBranch(ctx, db, project, task, home, clean, setup, false)
-}
-
-func acquireSandboxForExistingBranch(ctx context.Context, db *store.DB, project store.Project, task store.Task, home, clean string, setup []string) (store.Sandbox, error) {
-	return acquireSandboxWithBranch(ctx, db, project, task, home, clean, setup, true)
-}
-
-func acquireSandboxWithBranch(ctx context.Context, db *store.DB, project store.Project, task store.Task, home, _ string, setup []string, existing bool) (store.Sandbox, error) {
+func acquireSandbox(ctx context.Context, db *store.DB, project store.Project, task store.Task, home, _ string, setup []string) (store.Sandbox, error) {
 	if task.SandboxID != 0 {
 		return db.SandboxByTask(ctx, task.ID)
 	}
@@ -174,9 +166,7 @@ func acquireSandboxWithBranch(ctx context.Context, db *store.DB, project store.P
 		return sandbox, err
 	}
 	args := []string{"worktree", "add"}
-	if existing {
-		args = append(args, path, task.Branch)
-	} else if defaultBranchUnborn(ctx, projectRepoTarget(project)) {
+	if defaultBranchUnborn(ctx, projectRepoTarget(project)) {
 		args = append(args, "--orphan", "-b", task.Branch, path)
 	} else {
 		baseRef := task.BaseRef

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/config"
@@ -291,4 +293,120 @@ func appendAdmittedSkillArgs(kind string, args []string, skills posseLaunchSkill
 func selectedLaunchSettings(launch taskplan.Launch) taskplan.Input {
 	data, _ := json.Marshal(launch)
 	return taskplan.Select("launch-settings", "effective launch configuration", data)
+}
+
+func branchSelection(scalar string, byRepo map[string]string, repo string) (string, bool) {
+	if branch, ok := byRepo[repo]; ok {
+		return branch, true
+	}
+	return scalar, scalar != ""
+}
+
+func configTargetBranch(cfg config.Config, repo string, defaultBranch string) (string, bool) {
+	branch := defaultValue(cfg.Repositories[repo].TargetBranch, cfg.Defaults.TargetBranch)
+	return defaultValue(branch, defaultBranch), branch != ""
+}
+
+func validateBranchMapMembers(field string, branches map[string]string, requested []string) error {
+	for name := range branches {
+		if !slices.Contains(requested, name) {
+			return axi.Failure("brief_invalid", fmt.Sprintf("%s names member %s that this Task does not include", field, name), false, "Add the member to `repos:` or remove it from the branch map")
+		}
+	}
+	return nil
+}
+
+func selectedBranchRef(ctx context.Context, root, branch, field string) (string, error) {
+	branch = strings.TrimSpace(branch)
+	if branch == "" {
+		return "", axi.Failure("brief_invalid", field+" branch cannot be empty", false)
+	}
+	if _, err := gitOutput(ctx, root, "check-ref-format", "refs/heads/"+branch); err != nil {
+		return "", axi.Failure("brief_invalid", fmt.Sprintf("%s branch %q is not a valid Git branch name", field, branch), false, err.Error())
+	}
+	if _, err := gitOutput(ctx, root, "remote", "get-url", "origin"); err == nil {
+		ref := "refs/heads/" + branch
+		output, err := gitOutput(ctx, root, "ls-remote", "--heads", "origin", ref)
+		if err != nil {
+			return "", axi.Failure("brief_invalid", "could not validate "+field+" branch "+branch+" on origin", true, err.Error())
+		}
+		found := false
+		for _, line := range strings.Split(output, "\n") {
+			fields := strings.Fields(line)
+			if len(fields) == 2 && fields[1] == ref {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return "", axi.Failure("brief_invalid", fmt.Sprintf("%s branch %q does not exist on origin", field, branch), false, "Push the branch to origin or choose an existing branch")
+		}
+		// Admission is read-only. Sandbox acquisition fetches a selected base
+		// only after all choices have been admitted.
+		return "refs/remotes/origin/" + branch, nil
+	}
+	localRef := "refs/heads/" + branch
+	if _, err := gitOutput(ctx, root, "rev-parse", "--verify", localRef+"^{commit}"); err != nil {
+		return "", axi.Failure("brief_invalid", fmt.Sprintf("%s branch %q does not exist", field, branch), false, "Create the branch locally or choose an existing branch")
+	}
+	return localRef, nil
+}
+
+func targetBranchForTask(cfg config.Config, brief dispatch.Brief, repo string, defaultBranch string) (string, bool) {
+
+	if branch, ok := branchSelection(brief.Target, brief.TargetByRepo, repo); ok {
+		return branch, true
+	}
+	return configTargetBranch(cfg, repo, defaultBranch)
+}
+
+func baseFromTarget(cfg config.Config, brief dispatch.Brief, repo string, defaultBranch string) bool {
+	if brief.Type != "change" {
+		return false
+	}
+	if _, explicit := branchSelection(brief.Base, brief.BaseByRepo, repo); explicit {
+		return false
+	}
+	target, selected := targetBranchForTask(cfg, brief, repo, defaultBranch)
+	return selected && target != defaultBranch
+}
+
+func pinsBase(cfg config.Config, brief dispatch.Brief, repo string, defaultBranch string) bool {
+
+	_, explicit := branchSelection(brief.Base, brief.BaseByRepo, repo)
+	return !hasLandedPrerequisite(brief.After) && (explicit || baseFromTarget(cfg, brief, repo, defaultBranch))
+}
+
+func startPlanFields(cfg config.Config, project store.Project, brief dispatch.Brief, plan taskplan.Plan) axi.Object {
+	var fields axi.Object
+	warnings := briefSkillWarnings(cfg, brief.Type, brief.Title+"\n"+brief.Body)
+	if brief.Type == "change" {
+		branches, branchWarnings := startBranchPlan(project, plan)
+		fields = append(fields, axi.Field{Key: "branches", Value: branches})
+		warnings = append(warnings, branchWarnings...)
+	}
+	if len(warnings) > 0 {
+		fields = append(fields, axi.Field{Key: "warnings", Value: warnings})
+	}
+	return fields
+}
+
+func startBranchPlan(project store.Project, plan taskplan.Plan) ([]axi.Object, []any) {
+	type branchPlan struct{ repo, base, commit, target string }
+	selected := []branchPlan{{project.Name, plan.Execution.Base, plan.Execution.BaseCommit, plan.Execution.Target}}
+	if project.IsWorkspace() {
+		selected = selected[:0]
+		for _, member := range plan.Execution.Members {
+			selected = append(selected, branchPlan{member.Name, member.Base, member.BaseCommit, member.Target})
+		}
+	}
+	rows, warnings := []axi.Object{}, []any{}
+	for _, branch := range selected {
+		base := strings.TrimPrefix(strings.TrimPrefix(branch.base, "refs/remotes/origin/"), "refs/heads/")
+		rows = append(rows, axi.Object{{Key: "repo", Value: branch.repo}, {Key: "base", Value: base}, {Key: "base_commit", Value: branch.commit}, {Key: "target", Value: branch.target}})
+		if base != branch.target {
+			warnings = append(warnings, fmt.Sprintf("%s: base %s differs from target %s", branch.repo, base, branch.target))
+		}
+	}
+	return rows, warnings
 }

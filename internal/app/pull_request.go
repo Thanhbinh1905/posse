@@ -134,9 +134,6 @@ func (s *Service) preparePullRequestMerge(out *axi.Context, db *store.DB, projec
 	}()
 	if merge {
 		if task.State != store.StateDone && task.State != store.StateMerging {
-			if err := workingPRBehindFailure(ctx, db, project, cfg, task); err != nil {
-				return err
-			}
 			return axi.Failure("merge_refused", "Task must be done or merging before Merge", false)
 		}
 		plan, err := task.AdmittedPlan()
@@ -149,11 +146,6 @@ func (s *Service) preparePullRequestMerge(out *axi.Context, db *store.DB, projec
 		}
 		if !mergeAuthorityAtAction(task, plan, liveConfig) && userQuote == "" {
 			return axi.Failure("merge_approval_required", "pull request merge needs User approval", false, "Pass `--user-approved \"<User's words>\"` after the User approves")
-		}
-	}
-	if task.State == store.StateMerging && task.GatedSHA != "" {
-		if err := s.requirePRTargetFresh(ctx, db, project, cfg, task, "", task.MergeMode, task.GatedSHA); err != nil {
-			return err
 		}
 	}
 	if task.State == store.StateDone {
@@ -222,9 +214,6 @@ func (s *Service) preparePullRequestMerge(out *axi.Context, db *store.DB, projec
 				return err
 			}
 		}
-		if err := s.requirePRTargetFresh(ctx, db, project, cfg, task, "", task.MergeMode, gatedSHA); err != nil {
-			return err
-		}
 		if err := db.SetTaskGatedSHA(ctx, task.ID, gatedSHA); err != nil {
 			return err
 		}
@@ -240,12 +229,6 @@ func (s *Service) preparePullRequestMerge(out *axi.Context, db *store.DB, projec
 				}
 				return axi.Failure("branch_moved", "Task branch moved after its merge head was recorded", false, "Run `posse merge "+taskIDString(task.Seq)+"` again")
 			}
-		}
-		if err := s.requirePRTargetFresh(ctx, db, project, cfg, task, "", task.MergeMode, gatedSHA); err != nil {
-			if clearErr := db.ClearTaskGatedSHA(ctx, task.ID); clearErr != nil {
-				return errors.Join(err, clearErr)
-			}
-			return err
 		}
 		if err := requireNoChangesRequested(ctx, db, task); err != nil {
 			return err
@@ -319,24 +302,11 @@ func (s *Service) preparePullRequestMerge(out *axi.Context, db *store.DB, projec
 	return s.mergePullRequest(out, db, project, cfg, task, userQuote, *mergeIntent)
 }
 
-// findOrCreatePullRequest opens or reuses the Task's PR/MR and records it as
-// a delivery stewarded by the Lead.
 func (s *Service) findOrCreatePullRequest(ctx context.Context, db *store.DB, project store.Project, task store.Task, intent store.Action, forge repositoryForge, member string, description publishDescription, previousRemoteHead string) (string, bool, error) {
-	var prURL string
-	var opened bool
-	var err error
 	if forge.Kind == "gitlab" {
-		prURL, opened, err = s.findOrCreateGitLabMR(ctx, db, project, task, intent, forge, member, description, previousRemoteHead)
-	} else {
-		prURL, opened, err = s.findOrCreateGitHubPullRequest(ctx, db, project, task, intent, forge, member, description, previousRemoteHead)
+		return s.findOrCreateGitLabMR(ctx, db, project, task, intent, forge, member, description, previousRemoteHead)
 	}
-	if err != nil {
-		return prURL, opened, err
-	}
-	if _, err := db.EnsureDelivery(ctx, task.ID, member, prURL, "publish"); err != nil {
-		return prURL, opened, err
-	}
-	return prURL, opened, nil
+	return s.findOrCreateGitHubPullRequest(ctx, db, project, task, intent, forge, member, description, previousRemoteHead)
 }
 
 func (s *Service) findOrCreateGitHubPullRequest(ctx context.Context, db *store.DB, project store.Project, task store.Task, intent store.Action, forge repositoryForge, member string, description publishDescription, previousRemoteHead string) (prURL string, opened bool, resultErr error) {
@@ -669,9 +639,6 @@ func (s *Service) mergePullRequest(out *axi.Context, db *store.DB, project store
 		task, _ = db.TaskByID(ctx, project.ID, task.ID)
 	}
 	if task.GatedSHA == "" || task.PRURL == "" {
-		if err := pendingTargetSyncFailure(ctx, db, project, task); err != nil {
-			return err
-		}
 		if task.State != store.StateMerging {
 			return taskStateChangedFailure(task)
 		}
@@ -776,22 +743,7 @@ func (s *Service) mergePullRequest(out *axi.Context, db *store.DB, project store
 		return err
 	}
 	defer mergeLock.Close()
-	if err := s.requirePRTargetFresh(ctx, db, project, cfg, task, "", task.MergeMode, task.GatedSHA); err != nil {
-		return err
-	}
-	if err := requireGreenObservation(ctx, db, task); err != nil {
-		return err
-	}
-	// Recheck under the merge lock: the forge head is pinned by the merge
-	// command, so the newest observation and the selected evidence must name
-	// that same gated head immediately before the effect.
-	if err := requireGreenObservation(ctx, db, task); err != nil {
-		return err
-	}
 	if err := requireNoChangesRequested(ctx, db, task); err != nil {
-		return err
-	}
-	if err := s.requirePRTargetFresh(ctx, db, project, cfg, task, "", task.MergeMode, task.GatedSHA); err != nil {
 		return err
 	}
 	if err := requireGreenObservation(ctx, db, task); err != nil {
@@ -819,9 +771,6 @@ func (s *Service) mergePullRequest(out *axi.Context, db *store.DB, project store
 		}
 		_, mergeErr := runOutputStep(ctx, db, intent, "pr.merge", forge.Root, "glab", args...)
 		if mergeErr != nil && !strings.Contains(strings.ToLower(mergeErr.Error()), "already been merged") {
-			if refreshErr := s.refreshAfterPRMergeRefusal(ctx, db, project, cfg, task, "", mergeErr); refreshErr != nil {
-				return refreshErr
-			}
 			return axi.Failure("pr_merge_failed", "GitLab did not merge the merge request", true, mergeErr.Error())
 		}
 		confirmed, confirmErr := s.reconcileMergedPullRequest(ctx, db, project, task, forge, number)
@@ -848,9 +797,6 @@ func (s *Service) mergePullRequest(out *axi.Context, db *store.DB, project store
 		}
 		_, mergeErr := runOutputStep(ctx, db, intent, "pr.merge", project.Root, "gh", args...)
 		if mergeErr != nil && !strings.Contains(strings.ToLower(mergeErr.Error()), "already merged") {
-			if refreshErr := s.refreshAfterPRMergeRefusal(ctx, db, project, cfg, task, "", mergeErr); refreshErr != nil {
-				return refreshErr
-			}
 			return axi.Failure("pr_merge_failed", "GitHub did not merge the pull request", true, mergeErr.Error())
 		}
 		confirmed, confirmErr := s.reconcileMergedPullRequest(ctx, db, project, task, forge, number)
@@ -1224,13 +1170,7 @@ func (s *Service) pollProjectPullRequestsWithMergedCallback(ctx context.Context,
 	if project.IsWorkspace() {
 		return s.pollWorkspacePullRequestsAndNotify(ctx, db, project, cfg, force, onWorkspaceTaskMerged)
 	}
-	targetMoved := false
-	if err := s.pollProjectPullRequestsPass(ctx, db, project, cfg, force, &targetMoved, nil); err != nil || !targetMoved {
-		return err
-	}
-	// An open PR whose target advanced during the forge query may have merged
-	// or fallen behind. Query again now rather than at the next poll.
-	return s.pollProjectPullRequestsPass(ctx, db, project, cfg, true, nil, nil)
+	return s.pollProjectPullRequestsPass(ctx, db, project, cfg, force, nil)
 }
 
 var errProjectPollClaimHeld = errors.New("project poll claim remained held")
@@ -1253,12 +1193,9 @@ func (s *Service) refreshProjectPullRequests(ctx context.Context, db *store.DB, 
 		return s.pollProjectPullRequests(ctx, db, project, cfg, true)
 	}
 	for {
-		targetMoved, contended := false, false
-		if err := s.pollProjectPullRequestsPass(ctx, db, project, cfg, true, &targetMoved, &contended); err != nil {
+		contended := false
+		if err := s.pollProjectPullRequestsPass(ctx, db, project, cfg, true, &contended); err != nil {
 			return err
-		}
-		if targetMoved {
-			return s.pollProjectPullRequestsPass(ctx, db, project, cfg, true, nil, nil)
 		}
 		if !contended {
 			return nil
@@ -1314,10 +1251,7 @@ func (s *Service) reconcileCachedMergeReadiness(ctx context.Context, db *store.D
 	return nil
 }
 
-// pollProjectPullRequestsPass observes every watched PR once. It sets
-// targetMoved when an open PR's target advanced during the forge query, and
-// contended when another poller held the claim so nothing was observed.
-func (s *Service) pollProjectPullRequestsPass(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, force bool, targetMoved, contended *bool) error {
+func (s *Service) pollProjectPullRequestsPass(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, force bool, contended *bool) error {
 	now := time.Now()
 	interval := parseDurationOr(cfg.Defaults.PRPoll, 2*time.Minute)
 	claim, err := db.ClaimPRPoll(ctx, project.ID, now, interval, force)
@@ -1334,9 +1268,6 @@ func (s *Service) pollProjectPullRequestsPass(ctx context.Context, db *store.DB,
 		return nil
 	}
 	defer releaseProjectPRPollWithRetry(db, project.ID, claim)
-	if err := s.processPendingStackedTargetChanges(ctx, db, project, cfg, ""); err != nil {
-		return err
-	}
 	tasks, err := db.Tasks(ctx, project.ID, false)
 	if err != nil {
 		return err
@@ -1367,26 +1298,7 @@ func (s *Service) pollProjectPullRequestsPass(ctx context.Context, db *store.DB,
 	failedTasks := make(map[int64]error)
 	staleBeforeQuery := make(map[int64]bool)
 	discardedRefTasks := make(map[int64]bool)
-	// One tip per target branch, fetched before the forge query. An OPEN
-	// observation is behind only if it lacks this tip: a tip fetched after
-	// the query may already contain this PR's own merge.
-	targetTips := make(map[string]prTargetFreshness)
 	for _, task := range watched {
-		var targetTip prTargetFreshness
-		requireCurrentTarget := cfg.Defaults.RequireCurrentTarget
-		if requireCurrentTarget {
-			branch := taskTargetBranch(project, task)
-			fetched := false
-			if targetTip, fetched = targetTips[branch]; !fetched {
-				var fetchErr error
-				if targetTip, fetchErr = fetchPRTargetTip(ctx, taskRepositoryRoot(project, task), branch); fetchErr != nil {
-					failedTasks[task.ID] = fetchErr
-					staleBeforeQuery[task.ID] = true
-					continue
-				}
-				targetTips[branch] = targetTip
-			}
-		}
 		headSHA := task.GatedSHA
 		if headSHA == "" && task.WorktreePath != "" && task.Branch != "" {
 			sandboxAvailable, err := taskSandboxAvailable(ctx, db, task)
@@ -1417,20 +1329,6 @@ func (s *Service) pollProjectPullRequestsPass(ctx context.Context, db *store.DB,
 		if headSHA == "" {
 			staleBeforeQuery[task.ID] = true
 			continue
-		}
-		if !requireCurrentTarget {
-			continue
-		}
-		freshness, freshnessErr := targetTip.of(ctx, taskRepositoryRoot(project, task), headSHA)
-		if freshnessErr != nil {
-			failedTasks[task.ID] = freshnessErr
-			staleBeforeQuery[task.ID] = true
-			continue
-		}
-		if !freshness.Fresh {
-			// The target may have advanced because this PR just merged. Defer
-			// queuing a sync instruction until GraphQL confirms the PR is open.
-			staleBeforeQuery[task.ID] = true
 		}
 	}
 	forge, forgeErr := forgeForRepository(ctx, project.Root, cfg, "")
@@ -1554,15 +1452,6 @@ func (s *Service) pollProjectPullRequestsPass(ctx context.Context, db *store.DB,
 		hasBefore  bool
 	}
 	observations := make([]pendingObservation, 0, len(targets))
-	type behindPR struct {
-		task      store.Task
-		freshness prTargetFreshness
-		headSHA   string
-	}
-	behind := []behindPR{}
-	moved := false
-	// Without the current-target rule, conflicting PRs bypass the queue.
-	conflicts := []behindPR{}
 	for _, task := range watched {
 		if discardedRefTasks[task.ID] {
 			continue
@@ -1611,42 +1500,7 @@ func (s *Service) pollProjectPullRequestsPass(ctx context.Context, db *store.DB,
 			continue
 		}
 		ciFailures := failures
-		requireCurrentTarget := cfg.Defaults.RequireCurrentTarget
-		if observation.State == "OPEN" && (requireCurrentTarget || observation.Mergeable == "CONFLICTING" || observation.Mergeable == "BEHIND") {
-			freshness, freshnessErr := inspectPRTargetFreshness(ctx, taskRepositoryRoot(project, task), taskTargetBranch(project, task), observation.HeadSHA)
-			var beforeQuery prTargetFreshness
-			if freshnessErr == nil && !freshness.Fresh && requireCurrentTarget {
-				beforeQuery, freshnessErr = targetTips[freshness.Branch].of(ctx, taskRepositoryRoot(project, task), observation.HeadSHA)
-			}
-			if freshnessErr != nil {
-				if recordErr := recordPRTaskWatchFailure(ctx, db, project, task, freshnessErr, now); recordErr != nil {
-					return recordErr
-				}
-				continue
-			}
-			if !freshness.Fresh && !requireCurrentTarget && (observation.Mergeable == "CONFLICTING" || observation.Mergeable == "BEHIND") {
-				conflicts = append(conflicts, behindPR{task: task, freshness: freshness, headSHA: observation.HeadSHA})
-			} else if !freshness.Fresh {
-				// A target that advanced only during the query may hold this
-				// PR's own merge; a later query observes it merged or behind.
-				if beforeQuery.Fresh {
-					moved = true
-				} else {
-					// Enter every behind Task before promoting, so the head follows
-					// done Signal order rather than poll order.
-					if err := db.EnterMergeQueue(ctx, task.ID, "", freshness.Branch, now.UnixMilli()); err != nil {
-						return err
-					}
-					behind = append(behind, behindPR{task: task, freshness: freshness, headSHA: observation.HeadSHA})
-				}
-				observation.Checks = stalePRChecks()
-				failures = nil
-			}
-		}
 		if observation.State == "MERGED" {
-			if err := db.DequeueMergeQueue(ctx, task.ID, "", "merged", now.UnixMilli()); err != nil {
-				return err
-			}
 			verified, verifyErr := db.WasVerifiedPRHead(ctx, task.ID, task.PRURL, observation.HeadSHA)
 			if verifyErr != nil {
 				return verifyErr
@@ -1685,26 +1539,7 @@ func (s *Service) pollProjectPullRequestsPass(ctx context.Context, db *store.DB,
 		if forge.Kind != "gitlab" && pull.checksRunning() {
 			ciFailures = nil
 		}
-		if len(ciFailures) > 0 {
-			// A red head leaves the queue so it cannot block the next entry.
-			if err := db.DequeueMergeQueue(ctx, task.ID, "", "checks_failed", now.UnixMilli()); err != nil {
-				return err
-			}
-		}
 		observations = append(observations, pendingObservation{task: task, current: observation, failures: failures, ciFailures: ciFailures, previous: previous, hasBefore: hasPrevious})
-	}
-	if targetMoved != nil {
-		*targetMoved = moved
-	}
-	// A pass that saw a target move cannot order its queue: a deferred PR
-	// may belong ahead of the PRs it saw behind. The next pass promotes.
-	if moved {
-		behind = nil
-	}
-	for _, pending := range behind {
-		if _, err := s.queuePRTargetSyncInstruction(ctx, db, pending.task, "", pending.freshness, pending.headSHA); err != nil {
-			return err
-		}
 	}
 	for _, observed := range observations {
 		observed.current = preserveMergeRequest(observed.current, observed.previous, observed.hasBefore)
@@ -1769,23 +1604,7 @@ func (s *Service) pollProjectPullRequestsPass(ctx context.Context, db *store.DB,
 			}
 		}
 	}
-	for _, pending := range conflicts {
-		if err := s.queueConflictTargetSyncInstruction(ctx, db, pending.task, "", pending.freshness, pending.headSHA); err != nil {
-			return err
-		}
-	}
 	if err := s.retrySpecReadyChecks(ctx, db, project, cfg, now); err != nil {
-		return err
-	}
-	for _, observed := range observations {
-		if observed.current.State != "MERGED" {
-			continue
-		}
-		if err := s.enqueueStackedTargetChanges(ctx, db, project, observed.task, "", taskTargetBranch(project, observed.task)); err != nil {
-			return err
-		}
-	}
-	if err := s.processPendingStackedTargetChanges(ctx, db, project, cfg, ""); err != nil {
 		return err
 	}
 	return nil

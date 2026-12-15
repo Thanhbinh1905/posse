@@ -2400,46 +2400,6 @@ WHERE EXISTS (
 	return result.LastInsertId()
 }
 
-// QueueMessageOnceAfter queues a message once for the current completion. A
-// later done Signal permits a retry, while repeated watcher ticks do not spam
-// the Worker with the same outstanding freshness instruction.
-func (db *DB) QueueMessageOnceAfter(ctx context.Context, taskID int64, body string, waitForIdle bool, after int64) (int64, bool, error) {
-	result, err := db.ExecContext(ctx, `INSERT INTO messages(task_id, body, created_at, status, wait_for_idle)
-SELECT ?, ?, ?, 'queued', ?
-WHERE EXISTS (
-    SELECT 1 FROM tasks WHERE id=? AND (
-        state IN ('spawning', 'working', 'needs-decision', 'blocked', 'stalled')
-        OR type='change' AND state IN ('done', 'merging')
-    )
-) AND NOT EXISTS (
-    SELECT 1 FROM messages WHERE task_id=? AND body=? AND created_at>? AND status IN ('queued', 'claimed', 'interrupting', 'submitting', 'delivered')
-)`, taskID, body, time.Now().UnixMilli(), waitForIdle, taskID, taskID, body, after)
-	if err != nil {
-		return 0, false, err
-	}
-	count, err := result.RowsAffected()
-	if err != nil {
-		return 0, false, err
-	}
-	if count == 1 {
-		id, err := result.LastInsertId()
-		return id, true, err
-	}
-	var eligible, exists bool
-	if err := db.QueryRowContext(ctx, `SELECT
-EXISTS(SELECT 1 FROM tasks WHERE id=? AND (
-    state IN ('spawning', 'working', 'needs-decision', 'blocked', 'stalled')
-    OR type='change' AND state IN ('done', 'merging')
-)),
-EXISTS(SELECT 1 FROM messages WHERE task_id=? AND body=? AND created_at>? AND status IN ('queued', 'claimed', 'interrupting', 'submitting', 'delivered'))`, taskID, taskID, body, after).Scan(&eligible, &exists); err != nil {
-		return 0, false, err
-	}
-	if !eligible && !exists {
-		return 0, false, ErrStateRace
-	}
-	return 0, false, nil
-}
-
 type Message struct {
 	ID          int64
 	TaskID      int64
@@ -2517,88 +2477,6 @@ func (db *DB) WithdrawQueuedMessage(ctx context.Context, messageID int64) (Messa
 	}
 	message, err := db.MessageByID(ctx, messageID)
 	return message, count == 1, err
-}
-
-// WithdrawQueuedFreshnessInstructionsForHead withdraws the undelivered
-// target-refresh instructions issued for head, which already contains the
-// target, and reports how many it withdrew.
-func (db *DB) WithdrawQueuedFreshnessInstructionsForHead(ctx context.Context, taskID int64, head string) (int64, error) {
-	result, err := db.ExecContext(ctx, `UPDATE messages SET status='withdrawn' WHERE status='queued' AND id IN (
-SELECT r.message_id FROM validation_fix_rounds r WHERE r.ship_task_id=? AND r.kind='freshness' AND r.expected_base_head=?
-AND NOT EXISTS (SELECT 1 FROM validation_fix_rounds other WHERE other.message_id=r.message_id AND other.kind!='freshness'))`, taskID, head)
-	if err != nil {
-		return 0, err
-	}
-	count, err := result.RowsAffected()
-	if err != nil || count == 0 {
-		return count, err
-	}
-	return count, db.PersistTask(ctx, taskID)
-}
-
-func (db *DB) WithdrawQueuedFreshnessInstructions(ctx context.Context, taskID int64) ([]Message, []Message, error) {
-	tx, err := db.beginTxWithRetry(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer tx.Rollback()
-	blockerRows, err := tx.QueryContext(ctx, `SELECT m.id,m.task_id,m.body,m.created_at,COALESCE(m.delivered_at,0),m.status,m.wait_for_idle
-FROM messages m WHERE m.task_id=? AND m.status IN ('queued','claimed','interrupting')
-AND (NOT EXISTS (SELECT 1 FROM validation_fix_rounds r WHERE r.message_id=m.id)
-OR m.status IN ('claimed','interrupting')) ORDER BY m.id`, taskID)
-	if err != nil {
-		return nil, nil, err
-	}
-	var blockers []Message
-	for blockerRows.Next() {
-		var message Message
-		if err := blockerRows.Scan(&message.ID, &message.TaskID, &message.Body, &message.CreatedAt, &message.DeliveredAt, &message.Status, &message.WaitForIdle); err != nil {
-			blockerRows.Close()
-			return nil, nil, err
-		}
-		blockers = append(blockers, message)
-	}
-	if err := blockerRows.Close(); err != nil {
-		return nil, nil, err
-	}
-	if len(blockers) > 0 {
-		return nil, blockers, nil
-	}
-	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT m.id,m.task_id,m.body,m.created_at,COALESCE(m.delivered_at,0),m.status,m.wait_for_idle
-FROM messages m JOIN validation_fix_rounds r ON r.message_id=m.id
-WHERE r.ship_task_id=? AND r.kind='freshness' AND m.status IN ('queued','withdrawn')
-AND NOT EXISTS (SELECT 1 FROM validation_fix_rounds other WHERE other.message_id=m.id AND other.kind!='freshness') ORDER BY m.id`, taskID)
-	if err != nil {
-		return nil, nil, err
-	}
-	var messages []Message
-	for rows.Next() {
-		var message Message
-		if err := rows.Scan(&message.ID, &message.TaskID, &message.Body, &message.CreatedAt, &message.DeliveredAt, &message.Status, &message.WaitForIdle); err != nil {
-			rows.Close()
-			return nil, nil, err
-		}
-		messages = append(messages, message)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, nil, err
-	}
-	for _, message := range messages {
-		if message.Status == "queued" {
-			if _, err := tx.ExecContext(ctx, `UPDATE messages SET status='withdrawn' WHERE id=? AND status='queued'`, message.ID); err != nil {
-				return nil, nil, err
-			}
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, nil, err
-	}
-	if len(messages) > 0 {
-		if err := db.PersistTask(ctx, taskID); err != nil {
-			return nil, nil, err
-		}
-	}
-	return messages, nil, nil
 }
 
 // DeliverUndeliverableMessages marks the messages a failed or lost Worker never

@@ -55,7 +55,7 @@ func (s *Service) resumeActions(ctx context.Context, db *store.DB, project store
 			return err
 		}
 		switch action.Command {
-		case "interrupt", "pr-release":
+		case "interrupt":
 			err = db.FinishAction(ctx, action.ID, action.ProcessID)
 		case "start":
 			err = s.recoverStartAction(ctx, db, project, cfg, task, action, snapshot)

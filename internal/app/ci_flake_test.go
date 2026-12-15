@@ -128,10 +128,6 @@ func TestPRWatchRerunsUntouchedFlakyTestOnceInsteadOfQueueingTheWorker(t *testin
 	if err != nil || len(reruns) != 1 || reruns[0].Outcome != "failed" {
 		t.Fatalf("rerun after a second failure = %#v err=%v, want outcome failed", reruns, err)
 	}
-
-	if code, output, errOutput := f.run("pr", "inspect", "t1"); code != 0 || !strings.Contains(output, "reruns") || !strings.Contains(output, "TestFlaky") || !strings.Contains(output, "flake") || !strings.Contains(output, "failed") {
-		t.Fatalf("pr inspect exit=%d output=%s error=%s, want the flake rerun with its test and outcome", code, output, errOutput)
-	}
 }
 
 func TestOmitRerunShardAggregatesRequiresEveryFailedShard(t *testing.T) {
@@ -296,25 +292,6 @@ func TestParseGoTestFailures(t *testing.T) {
 	}
 	if !parseGoTestFailures("FAIL\texample.com/m/pkg [build failed]").BuildFailed {
 		t.Fatal("a build failure was not detected")
-	}
-}
-
-func TestStewardRerunIsRecordedWithTestsAndOutcome(t *testing.T) {
-	f := newFlakeFixture(t)
-	f.freeze(t, "168h")
-	f.setGraphQLState(t, "OPEN", "FAILURE", "REVIEW_REQUIRED", "MERGEABLE", "", f.headSHA)
-	f.poll(t)
-	if code, output, errOutput := f.run("pr", "rerun", "t1", "--run", "123"); code != 0 {
-		t.Fatalf("pr rerun exit=%d output=%s error=%s", code, output, errOutput)
-	}
-	f.setGraphQLState(t, "OPEN", "SUCCESS", "REVIEW_REQUIRED", "MERGEABLE", "", f.headSHA)
-	f.poll(t)
-	reruns, err := f.db.CIReruns(context.Background(), f.task.ID, "", "https://github.com/acme/shop/pull/17", 10)
-	if err != nil || len(reruns) != 1 || reruns[0].Reason != "steward" || reruns[0].Outcome != "passed" || strings.Join(reruns[0].Tests, ",") != "TestFlaky" {
-		t.Fatalf("recorded steward reruns = %#v err=%v, want one passed rerun of TestFlaky", reruns, err)
-	}
-	if code, output, errOutput := f.run("pr", "inspect", "t1"); code != 0 || !strings.Contains(output, "steward") || !strings.Contains(output, "TestFlaky") || !strings.Contains(output, "passed") {
-		t.Fatalf("pr inspect exit=%d output=%s error=%s, want the steward rerun with its test and outcome", code, output, errOutput)
 	}
 }
 

@@ -22,9 +22,6 @@ type CITestFailure struct {
 	ObservedAt int64
 }
 
-// CIRerun is one rerun of a failed CI check. Reason is cancelled, flake or
-// steward; Outcome is pending until a completed observation of the same head
-// shows whether the check failed again.
 type CIRerun struct {
 	ID          int64
 	ProjectID   int64
@@ -78,7 +75,7 @@ func (db *DB) RecordCIRerun(ctx context.Context, rerun CIRerun) (id int64, inser
 	if rerun.ProjectID < 1 || rerun.TaskID < 1 || strings.TrimSpace(rerun.PRURL) == "" || !validCommitSHA(rerun.HeadSHA) || strings.TrimSpace(rerun.CheckName) == "" {
 		return 0, false, fmt.Errorf("invalid CI rerun record")
 	}
-	if rerun.Reason != "cancelled" && rerun.Reason != "flake" && rerun.Reason != "steward" {
+	if rerun.Reason != "cancelled" && rerun.Reason != "flake" {
 		return 0, false, fmt.Errorf("invalid CI rerun reason %q", rerun.Reason)
 	}
 	tests := rerun.Tests

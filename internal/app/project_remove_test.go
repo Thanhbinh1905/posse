@@ -301,11 +301,6 @@ func seedProjectReference(t *testing.T, db *store.DB, table string, foreignKeys 
 	if table == "ci_reruns" {
 		values["reason"] = "flake"
 	}
-	if table == "task_target_changes" {
-		values["status"] = "pending"
-		values["from_branch"] = "posse/lower"
-		values["to_branch"] = "main"
-	}
 	if action, ok := values["action"]; ok && action == "set" {
 		for _, column := range columns {
 			if column.name == "value" {

@@ -13,70 +13,7 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
-func TestPRMergeBehindTargetReportsQueuedTargetSyncInstruction(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
-	fixture.requireCurrentTarget(t)
-	fixture.setGraphQLState(t, "OPEN", "SUCCESS", "APPROVED", "MERGEABLE", "", fixture.headSHA)
-	if code, output, stderr := fixture.run("merge", "t1"); code != 0 {
-		t.Fatalf("prepare Merge: exit=%d output=%s error=%s", code, output, stderr)
-	}
-	targetTip := fixture.advanceTarget(t, false, true)
-	code, output, stderr := fixture.run("merge", "t1", "--execute", "--user-approved", "merge it")
-	if code == 0 || !strings.Contains(output, "pr_branch_behind") || !strings.Contains(output, targetTip) || !strings.Contains(output, "Posse queued the Worker an instruction to merge origin/main") || !strings.Contains(output, "do not send a duplicate") {
-		t.Fatalf("behind PR did not report the queued merge-target instruction: exit=%d output=%s error=%s", code, output, stderr)
-	}
-	// Later runs see the reopened Task without a gated head; they must still
-	// explain the queued instruction instead of a generic state refusal.
-	for attempt := 0; attempt < 2; attempt++ {
-		code, output, stderr = fixture.run("merge", "t1", "--execute", "--user-approved", "merge it")
-		if code == 0 || !strings.Contains(output, "pr_branch_behind") || !strings.Contains(output, targetTip) || !strings.Contains(output, "Posse queued the Worker an instruction") || strings.Contains(output, "must be done or merging") {
-			t.Fatalf("retry %d after the queued instruction was misleading: exit=%d output=%s error=%s", attempt, code, output, stderr)
-		}
-	}
-	var instructions int
-	if err := fixture.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM messages WHERE task_id=? AND body LIKE '%missing current target commit%'`, fixture.task.ID).Scan(&instructions); err != nil || instructions != 1 {
-		t.Fatalf("merge-target instructions = %d, %v; want one", instructions, err)
-	}
-}
-
-func TestPRMergeRefusalForBehindTargetQueuesWorkerRefresh(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
-	fixture.requireCurrentTarget(t)
-	ctx := context.Background()
-	prURL := "https://github.com/acme/shop/pull/17"
-	if err := fixture.db.UpdateTaskMerge(ctx, fixture.task.ID, prURL, ""); err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.db.SetTaskGatedSHA(ctx, fixture.task.ID, fixture.headSHA); err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.db.Transition(ctx, fixture.task.ID, store.StateDone, store.StateMerging, "cli", "PR ready"); err != nil {
-		t.Fatal(err)
-	}
-	fixture.setGHHead(t, fixture.headSHA)
-	fixture.setGraphQLState(t, "OPEN", "SUCCESS", "APPROVED", "MERGEABLE", "", fixture.headSHA)
-	observation := store.PRObservation{ProjectID: fixture.project.ID, TaskID: fixture.task.ID, PRURL: prURL, HeadSHA: fixture.headSHA, State: "OPEN", Checks: marshalJSON(checkSnapshot{State: "SUCCESS"}), Review: "APPROVED", Mergeable: "MERGEABLE"}
-	if _, err := fixture.db.RecordPRObservation(ctx, observation, store.PRObservationEffect{}, fixture.task); err != nil {
-		t.Fatal(err)
-	}
-	targetTip := fixture.advanceTarget(t, false, false)
-	t.Setenv("POSSE_TEST_GH_MERGE_ADVANCE_SHA", targetTip)
-	t.Setenv("POSSE_TEST_GH_MERGE_ERROR", "Pull request is not mergeable: the base branch was modified. Review and resolve the conflicts, then try again.")
-	code, output, stderr := fixture.run("merge", "t1", "--execute", "--user-approved", "merge it")
-	if code == 0 || !strings.Contains(output, "pr_branch_behind") || !strings.Contains(output, targetTip) || !strings.Contains(output, "Posse queued the Worker an instruction") {
-		t.Fatalf("behind-target merge refusal did not queue refresh: exit=%d output=%s error=%s", code, output, stderr)
-	}
-	task, err := fixture.db.Task(context.Background(), fixture.project.ID, "t1")
-	if err != nil || task.State != store.StateWorking || task.GatedSHA != "" {
-		t.Fatalf("Task after behind-target refusal = %+v, %v; want working with no gated head", task, err)
-	}
-	var instructions int
-	if err := fixture.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM messages WHERE task_id=? AND body LIKE '%missing current target commit%'`, fixture.task.ID).Scan(&instructions); err != nil || instructions != 1 {
-		t.Fatalf("refresh instructions = %d, %v; want one", instructions, err)
-	}
-}
-
-func TestPRMergeBaseBranchModifiedRefusalDoesNotRefreshWhenTargetRuleIsDisabled(t *testing.T) {
+func TestPRMergePreservesGatedHeadWhenForgeRefusesBaseChange(t *testing.T) {
 	fixture := newPRMergeFixture(t, "pr", store.StateDone)
 	ctx := context.Background()
 	prURL := "https://github.com/acme/shop/pull/17"
@@ -99,41 +36,12 @@ func TestPRMergeBaseBranchModifiedRefusalDoesNotRefreshWhenTargetRuleIsDisabled(
 	t.Setenv("POSSE_TEST_GH_MERGE_ADVANCE_SHA", targetTip)
 	t.Setenv("POSSE_TEST_GH_MERGE_ERROR", "Pull request is not mergeable: the base branch was modified. Review and resolve the conflicts, then try again.")
 	code, output, stderr := fixture.run("merge", "t1", "--execute", "--user-approved", "merge it")
-	if code == 0 || !strings.Contains(output, "pr_merge_failed") || strings.Contains(output, "pr_branch_behind") {
-		t.Fatalf("base-branch-modified refusal bypassed target policy: exit=%d output=%s error=%s", code, output, stderr)
+	if code == 0 || !strings.Contains(output, "pr_merge_failed") {
+		t.Fatalf("expected forge refusal for modified base branch: exit=%d output=%s error=%s", code, output, stderr)
 	}
 	task, err := fixture.db.Task(ctx, fixture.project.ID, "t1")
 	if err != nil || task.State != store.StateMerging || task.GatedSHA != fixture.headSHA {
 		t.Fatalf("Task after unrelated merge refusal = %+v, %v; want gated merging state", task, err)
-	}
-	var instructions int
-	if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM messages WHERE task_id=? AND body LIKE '%missing current target commit%'`, fixture.task.ID).Scan(&instructions); err != nil || instructions != 0 {
-		t.Fatalf("refresh instructions = %d, %v; want none", instructions, err)
-	}
-}
-
-func TestPRMergeExecuteRaceWithQueuedTargetSyncNamesTheInstruction(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
-	fixture.requireCurrentTarget(t)
-	fixture.setGraphQLState(t, "OPEN", "SUCCESS", "APPROVED", "MERGEABLE", "", fixture.headSHA)
-	if code, output, stderr := fixture.run("merge", "t1"); code != 0 {
-		t.Fatalf("prepare Merge: exit=%d output=%s error=%s", code, output, stderr)
-	}
-	stale, err := fixture.db.Task(context.Background(), fixture.project.ID, "t1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	fixture.advanceTarget(t, false, true)
-	if code, output, _ := fixture.run("merge", "t1", "--execute", "--user-approved", "merge it"); code == 0 || !strings.Contains(output, "pr_branch_behind") {
-		t.Fatalf("behind PR was not refused: %s", output)
-	}
-	// The Worker reopened the Task and cleared its gated head after this Merge
-	// command had read it in merging.
-	stale.GatedSHA = ""
-	err = fixture.service.mergePullRequest(&axi.Context{Context: context.Background()}, fixture.db, fixture.project, config.Config{Defaults: config.Defaults{RequireCurrentTarget: true}}, stale, "merge it", store.Action{})
-	var failure *axi.Error
-	if !errors.As(err, &failure) || failure.Code != "pr_branch_behind" || !strings.Contains(failure.Message, "Posse queued the Worker an instruction to merge origin/main") || strings.Contains(failure.Message, "no recorded pull request") {
-		t.Fatalf("racing Merge error = %#v (%v)", failure, err)
 	}
 }
 

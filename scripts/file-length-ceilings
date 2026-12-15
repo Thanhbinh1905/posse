@@ -1,7 +1,6 @@
 1503 internal/app/merge.go
 1048 internal/app/ops.go
 1712 internal/app/pool.go
-1159 internal/app/pr_stewardship_test.go
 2315 internal/app/pull_request.go
 2508 internal/app/pull_request_watch_test.go
 1834 internal/app/pull_requests_test.go

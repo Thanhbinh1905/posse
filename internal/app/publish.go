@@ -147,24 +147,8 @@ func (s *Service) publish(out *axi.Context, args []string) (returnErr error) {
 		}
 		repoFilter = parsed.Flags["repo"]
 	}
-	if err := s.processPendingStackedTargetChanges(out.Context, db, project, cfg, repoFilter); err != nil {
-		return err
-	}
-	task, err = db.TaskByID(out.Context, project.ID, task.ID)
-	if err != nil {
-		return err
-	}
 	if err := refuseMergedTaskPullRequest(out.Context, db, project, cfg, task, repoFilter); err != nil {
 		return err
-	}
-	changes, err := db.TaskTargetChanges(out.Context, task.ID)
-	if err != nil {
-		return err
-	}
-	for _, change := range changes {
-		if change.Repo == repoFilter && change.Status != "complete" {
-			return axi.Failure("stack_retarget_incomplete", "stacked PR/MR target change is "+change.Status+": "+change.Error, change.Status == "pending", "Resolve the stacked PR/MR target change before publishing again")
-		}
 	}
 	if task.Type != "change" || (task.State != store.StateWorking && task.State != store.StateStalled) || task.WorktreePath == "" || task.Branch == "" {
 		return axi.Failure("publish_refused", "only an eligible PR-mode Change Task with its own Task branch can publish", false)
@@ -224,15 +208,6 @@ func (s *Service) publish(out *axi.Context, args []string) (returnErr error) {
 	}
 	if err := refuseAgentAttribution(out.Context, task.WorktreePath, sha, task); err != nil {
 		return err
-	}
-	if parsed.Bool("refresh") {
-		freshness, err := inspectPRTargetFreshness(out.Context, taskRepositoryRoot(project, task), taskTargetBranch(project, task), sha)
-		if err != nil {
-			return err
-		}
-		if !freshness.Fresh {
-			return prBranchBehindFailure(task.Seq, sha, freshness, targetSync{})
-		}
 	}
 	forge, err := forgeForRepository(out.Context, project.Root, cfg, parsed.Flags["repo"])
 	if err != nil {

@@ -43,15 +43,7 @@ func (s *Service) startTaskActionWithInitialStep(ctx context.Context, db *store.
 			return err
 		}
 		if err == nil && (prior.Command == command || !intentProcessAlive(prior)) {
-			if prior.Command == command || prior.Command != "pr-release" || strings.TrimPrefix(prior.Step, "resuming:") != "started" {
-				return fmt.Errorf("%w: %s at %s", store.ErrActionOwned, prior.Command, prior.Step)
-			}
-			if claimed, err := db.ClaimAction(ctx, prior.ID, prior.ProcessID, os.Getpid(), prior.Step); err != nil || !claimed {
-				return errors.Join(err, store.ErrActionOwned)
-			}
-			if err := db.FinishAction(ctx, prior.ID, os.Getpid()); err != nil {
-				return err
-			}
+			return fmt.Errorf("%w: %s at %s", store.ErrActionOwned, prior.Command, prior.Step)
 		}
 		if err := db.StartAction(ctx, projectID, taskID, command, step, payload, os.Getpid()); err != nil {
 			return err

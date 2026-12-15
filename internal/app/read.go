@@ -73,7 +73,6 @@ type activeTaskSummary struct {
 	State         string `json:"state"`
 	Agent         string `json:"agent,omitempty"`
 	AgentMismatch string `json:"agent_mismatch,omitempty"`
-	MergeQueue    string `json:"merge_queue,omitempty"`
 }
 
 type taskSummary struct {
@@ -86,7 +85,6 @@ type taskSummary struct {
 	Name                  string       `json:"name"`
 	PRState               string       `json:"pr_state,omitempty"`
 	PRURL                 string       `json:"pr_url,omitempty"`
-	Queue                 string       `json:"merge_queue,omitempty"`
 	WorkerWorkspaceLayout string       `json:"worker_workspace_layout,omitempty"`
 	Profile               string       `json:"profile,omitempty"`
 	Branch                string       `json:"branch,omitempty"`
@@ -206,10 +204,6 @@ func (s *Service) printProjectHome(ctx *axi.Context, db *store.DB, project store
 	if err != nil {
 		return err
 	}
-	queuePlaces, err := db.MergeQueuePlaces(ctx.Context, project.ID)
-	if err != nil {
-		return err
-	}
 	home, err := s.homePath()
 	if err != nil {
 		return err
@@ -232,7 +226,7 @@ func (s *Service) printProjectHome(ctx *axi.Context, db *store.DB, project store
 		}
 	}
 	for _, task := range tasks {
-		row := taskSummary{ID: taskIDString(task.Seq), Type: task.Type, State: string(task.State), Title: task.Title, Name: taskDisplayName(task), Queue: mergeQueueLabel(queuePlaces[task.ID])}
+		row := taskSummary{ID: taskIDString(task.Seq), Type: task.Type, State: string(task.State), Title: task.Title, Name: taskDisplayName(task)}
 		row.Agent = task.AgentStatus
 		if workerSnapshot != nil && liveWorkerState(task.State) {
 			if pane, found := findTaskPane(workerSnapshot.Panes, task); found && isLegacyWorkerWorkspace(*workerSnapshot, project, task, pane) {
@@ -308,7 +302,7 @@ func (s *Service) printProjectHome(ctx *axi.Context, db *store.DB, project store
 				row.Agent = task.AgentStatus
 				attention = append(attention, row)
 			} else {
-				row := activeTaskSummary{ID: taskIDString(task.Seq), Name: taskDisplayName(task), State: string(task.State), MergeQueue: mergeQueueLabel(queuePlaces[task.ID])}
+				row := activeTaskSummary{ID: taskIDString(task.Seq), Name: taskDisplayName(task), State: string(task.State)}
 				row.Agent = task.AgentStatus
 				active = append(active, row)
 			}
@@ -507,10 +501,6 @@ func (s *Service) ls(ctx *axi.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	queuePlaces, err := db.MergeQueuePlaces(ctx.Context, project.ID)
-	if err != nil {
-		return err
-	}
 	rows := make([]taskSummary, 0, len(tasks))
 	var herdrSnapshot *herdr.Snapshot
 	if s.Herdr != nil {
@@ -519,7 +509,7 @@ func (s *Service) ls(ctx *axi.Context, args []string) error {
 		}
 	}
 	for _, task := range tasks {
-		row := taskSummary{ID: taskIDString(task.Seq), Type: task.Type, State: string(task.State), Title: task.Title, Name: taskDisplayName(task), Queue: mergeQueueLabel(queuePlaces[task.ID]), Profile: task.Profile, Usage: taskUsage(ctx.Context, db, task, cfg)}
+		row := taskSummary{ID: taskIDString(task.Seq), Type: task.Type, State: string(task.State), Title: task.Title, Name: taskDisplayName(task), Profile: task.Profile, Usage: taskUsage(ctx.Context, db, task, cfg)}
 		row.Agent = task.AgentStatus
 		if herdrSnapshot != nil && liveWorkerState(task.State) {
 			if pane, found := findTaskPane(herdrSnapshot.Panes, task); found && isLegacyWorkerWorkspace(*herdrSnapshot, project, task, pane) {
@@ -902,11 +892,6 @@ func (s *Service) show(ctx *axi.Context, args []string) error {
 			return err
 		}
 		view["pr"] = pr
-	}
-	if queue, err := mergeQueueView(ctx.Context, db, task); err != nil {
-		return err
-	} else if len(queue) > 0 {
-		view["merge_queue"] = queue
 	}
 	if project.IsWorkspace() {
 		repos, err := db.TaskRepos(ctx.Context, task.ID)

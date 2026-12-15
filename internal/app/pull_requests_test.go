@@ -31,27 +31,6 @@ func TestPublishMapsDeadlineAfterStaleHeadToRetryableLagTimeout(t *testing.T) {
 	}
 }
 
-func TestPRMergeRefusesStaleHeadBeforeGate(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
-	gateMarker := filepath.Join(fixture.root, "gate-ran")
-	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte("[defaults]\ndelivery = \"pr\"\nmerge_method = \"squash\"\nauto_teardown = \"never\"\ngate = [\"touch "+gateMarker+"\"]\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	fixture.requireCurrentTarget(t)
-	targetTip := fixture.advanceTarget(t, false, true)
-	code, output, stderr := fixture.run("merge", "t1")
-	if code == 0 || !strings.Contains(output, "pr_branch_behind") || !strings.Contains(output, targetTip) {
-		t.Fatalf("stale PR did not refuse before its Gate: exit=%d output=%s error=%s", code, output, stderr)
-	}
-	if _, err := os.Stat(gateMarker); !os.IsNotExist(err) {
-		t.Fatalf("Gate ran for a branch that was already behind origin/main: %v", err)
-	}
-	task, err := fixture.db.Task(context.Background(), fixture.project.ID, "t1")
-	if err != nil || task.State != store.StateDone || task.GatedSHA != "" {
-		t.Fatalf("stale branch acquired final Gate evidence: task=%#v err=%v", task, err)
-	}
-}
-
 func TestMergeRefusesLiveNoMistakesTask(t *testing.T) {
 	fixture := newLegacyNoMistakesFixture(t, store.StateDone)
 	if err := fixture.db.UpdateTaskMerge(context.Background(), fixture.task.ID, "https://github.com/acme/shop/pull/17", ""); err != nil {
@@ -211,26 +190,6 @@ func TestPublishAcceptsProseFieldsFromFilesAndStdin(t *testing.T) {
 			t.Fatalf("publish body lost stdin summary: %s", log)
 		}
 	})
-}
-
-func TestPublishRefreshOnBehindBranchExplainsTargetMerge(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
-	if code, output, stderr := fixture.run("publish", "Initial publication"); code != 0 {
-		t.Fatalf("initial publish: code=%d output=%s stderr=%s", code, output, stderr)
-	}
-	if err := fixture.db.UpdateTaskMerge(context.Background(), fixture.task.ID, "https://github.com/acme/shop/pull/17", ""); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(fixture.repo, "target-update.txt"), []byte("target update\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	gitTest(t, fixture.repo, "add", "target-update.txt")
-	gitTest(t, fixture.repo, "commit", "-m", "advance target")
-	gitTest(t, fixture.repo, "push", "origin", "main")
-	code, output, stderr := fixture.run("publish", "--refresh", "Refreshed publication")
-	if code == 0 || !strings.Contains(output+stderr, "Merge origin/main into the Task branch") {
-		t.Fatalf("refresh did not tell the Worker to merge the behind target: code=%d output=%s stderr=%s", code, output, stderr)
-	}
 }
 
 func TestPublishWithoutOptionalBodyFieldsWritesDefaults(t *testing.T) {
@@ -454,37 +413,6 @@ func TestPRMergeIgnoresLegacyFailingGateAndOpensPR(t *testing.T) {
 	ghLog, readErr := os.ReadFile(fixture.ghLog)
 	if code != 0 || err != nil || task.State != store.StateMerging || task.GatedSHA == "" || task.PRURL == "" || noticeErr != nil || countNoticeKind(notices, "gate_failed") != 0 || remotePRRefs == "" || readErr != nil || !strings.Contains(string(ghLog), "pr create") {
 		t.Fatalf("legacy Gate blocked or altered PR delivery: exit=%d output=%s task=%#v notices=%#v refs=%q gh=%q errors=%v/%v/%v", code, output, task, notices, remotePRRefs, ghLog, err, noticeErr, readErr)
-	}
-}
-
-func TestGreenhouseMergeRefusesStaleTarget(t *testing.T) {
-	fixture := newPRMergeFixture(t, "greenhouse", store.StateDone)
-	ctx := context.Background()
-	url := "https://github.com/acme/shop/pull/17"
-	if err := fixture.db.UpdateTaskMerge(ctx, fixture.task.ID, url, ""); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fixture.db.AddSignal(ctx, fixture.task.ID, "done", "Greenhouse pipeline passed", map[string]any{
-		"greenhouse_run_id": "run-1", "greenhouse_pending_head": fixture.headSHA, "pr_url": url,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	gitTest(t, fixture.worktree, "push", "origin", "posse/t1:refs/heads/posse/t1")
-	fixture.pushGreenhouseCandidate(t)
-	fixture.requireCurrentTarget(t)
-	targetTip := fixture.advanceTarget(t, false, true)
-
-	code, output, stderr := fixture.run("merge", "t1")
-	if code == 0 || !strings.Contains(output, "pr_branch_behind") || !strings.Contains(output, targetTip) {
-		t.Fatalf("stale Greenhouse PR did not refuse before merge: exit=%d output=%s error=%s", code, output, stderr)
-	}
-	task, err := fixture.db.Task(ctx, fixture.project.ID, "t1")
-	if err != nil || task.State != store.StateDone || task.GatedSHA != "" {
-		t.Fatalf("stale Greenhouse PR acquired merge evidence: task=%#v err=%v", task, err)
-	}
-	log, err := os.ReadFile(fixture.ghLog)
-	if err != nil || strings.Contains(string(log), "pr merge") {
-		t.Fatalf("stale Greenhouse PR reached forge merge: %q, %v", log, err)
 	}
 }
 
@@ -1530,24 +1458,6 @@ func removeFixtureTaskPane(fixture *prMergeFixture) {
 		adapter.mu.Lock()
 		adapter.snapshot = remove(adapter.snapshot)
 		adapter.mu.Unlock()
-	}
-}
-
-// requireCurrentTarget enables ADR 0019's current-target rule, which is off
-// by default, in the fixture's User config.
-func (fixture *prMergeFixture) requireCurrentTarget(t *testing.T) {
-	t.Helper()
-	path := filepath.Join(fixture.home, "config.toml")
-	content, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	updated := strings.Replace(string(content), "[defaults]\n", "[defaults]\nrequire_current_target = true\n", 1)
-	if updated == string(content) {
-		t.Fatalf("fixture config has no [defaults] table: %s", content)
-	}
-	if err := os.WriteFile(path, []byte(updated), 0o600); err != nil {
-		t.Fatal(err)
 	}
 }
 
