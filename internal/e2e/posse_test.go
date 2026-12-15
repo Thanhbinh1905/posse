@@ -1193,12 +1193,13 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 		t.Fatalf("Herdr startup relaunched the Lead before the User restored: %s", leadArgsHeld)
 	}
 	runPosse(t, posseBinary, repo, leadEnv, "up", "--all")
-	if workerArgsAfter, _ := os.ReadFile(workerArgsLog); strings.Count(string(workerArgsAfter), "start ") != workerStartsBefore {
-		t.Fatal("up relaunched a Worker without a relaunch action")
-	}
 	db, err = store.Open(home)
 	if err != nil {
 		t.Fatal(err)
+	}
+	var relaunches int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM actions WHERE task_id=? AND kind='relaunch' AND state='done'`, thirdTask.ID).Scan(&relaunches); err != nil || relaunches != 1 {
+		t.Fatalf("up --all completed %d relaunch actions for t3, want one: %v", relaunches, err)
 	}
 	project, err = db.ProjectByName(context.Background(), "shop")
 	if err != nil {
@@ -1207,7 +1208,6 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 	db.Close()
 	leadEnv = setEnv(leadEnv, "HERDR_PANE_ID", project.LeadPaneID)
 	leadEnv = setEnv(leadEnv, "HERDR_WORKSPACE_ID", project.HerdrWorkspaceID)
-	runPosse(t, posseBinary, repo, leadEnv, "relaunch", "t3")
 	recoveredLaunchSnapshot, err := os.ReadFile(thirdLaunchPath)
 	normalizeTurnToken := func(contents []byte) []byte {
 		lines := strings.Split(string(contents), "\n")
@@ -1222,7 +1222,7 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 		t.Fatalf("Worker preferences snapshot changed during relaunch beyond its turn token: before=%q after=%q err=%v", thirdLaunchSnapshot, recoveredLaunchSnapshot, err)
 	}
 	workerArgsAfter, _ := os.ReadFile(workerArgsLog)
-	if strings.Count(string(workerArgsAfter), "start ") <= workerStartsBefore || !hasArgPair(strings.Fields(string(workerArgsAfter)), "--model", "sonnet") || !hasArgPair(strings.Fields(string(workerArgsAfter)), "--effort", "high") {
+	if strings.Count(string(workerArgsAfter), "start ") != workerStartsBefore+1 || !hasArgPair(strings.Fields(string(workerArgsAfter)), "--model", "sonnet") || !hasArgPair(strings.Fields(string(workerArgsAfter)), "--effort", "high") {
 		t.Fatalf("relaunched Worker did not start with its Profile arguments: before=%q after=%q", workerArgsBefore, workerArgsAfter)
 	}
 
