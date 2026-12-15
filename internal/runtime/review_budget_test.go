@@ -25,7 +25,7 @@ func TestReviewRunHonorsReconcileBudgetUnderGenerationWriteContention(t *testing
 		Panes:           []herdr.Pane{{PaneID: task.PaneID, Label: task.PaneLabel, Agent: "claude", AgentStatus: "working"}},
 	}
 	started := time.Now()
-	_, err = Run(context.Background(), db, fake, project.ID, 0, 0, time.Now(), nil)
+	_, err = Run(context.Background(), db, fake, project.ID, time.Now())
 	elapsed := time.Since(started)
 	t.Logf("Run elapsed=%s budget=%s busy=%t deadline=%t error=%v", elapsed, ReconcileBudget, store.IsBusy(err), errors.Is(err, context.DeadlineExceeded), err)
 	if elapsed > ReconcileBudget+250*time.Millisecond {

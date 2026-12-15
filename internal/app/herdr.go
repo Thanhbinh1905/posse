@@ -538,12 +538,17 @@ func (s *Service) stopPaneAgent(ctx context.Context, paneID string, expectedAgen
 		}
 		return s.clearStoppedPaneAgentAuthority(ctx, paneID, kind)
 	}
+	// The launch's exit report runs in its own foreground group after the
+	// agent exits, so only a group that outlasts the grace is a replacement.
+	exited := false
 	for _, step := range []struct {
 		signal syscall.Signal
 		grace  time.Duration
 	}{{syscall.SIGTERM, agentStopGrace}, {syscall.SIGKILL, agentKillGrace}} {
-		if err := syscall.Kill(-group, step.signal); err != nil && err != syscall.ESRCH {
-			return fmt.Errorf("signal agent process group %d: %w", group, err)
+		if !exited {
+			if err := syscall.Kill(-group, step.signal); err != nil && err != syscall.ESRCH {
+				return fmt.Errorf("signal agent process group %d: %w", group, err)
+			}
 		}
 		deadline := time.Now().Add(step.grace)
 		for time.Now().Before(deadline) {
@@ -558,20 +563,20 @@ func (s *Service) stopPaneAgent(ctx context.Context, paneID string, expectedAgen
 				if err != nil {
 					return err
 				}
-				if current != 0 {
-					return agentStopPaneChanged(paneID)
+				if current == 0 {
+					return s.clearStoppedPaneAgentAuthority(ctx, paneID, kind)
 				}
-				return s.clearStoppedPaneAgentAuthority(ctx, paneID, kind)
 			}
-			if current != group {
-				return agentStopPaneChanged(paneID)
-			}
+			exited = exited || current != group
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
 			case <-time.After(100 * time.Millisecond):
 			}
 		}
+	}
+	if exited {
+		return agentStopPaneChanged(paneID)
 	}
 	return axi.Failure("agent_stop_failed", fmt.Sprintf("the agent in pane %s did not exit", paneID), true, "Close the pane, then retry")
 }

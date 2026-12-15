@@ -67,7 +67,7 @@ func (s *Service) retryPendingLaunches(ctx context.Context, db *store.DB, projec
 			}
 		}
 		if time.Since(time.UnixMilli(task.CreatedAt)) >= launchDeliveryTimeout {
-			if err := createNoticeOnce(ctx, db, store.Notice{ProjectID: project.ID, TaskID: task.ID, Kind: "spawn_waiting", Summary: task.Title + " is waiting for its launch Brief to be delivered", DataJSON: `{}`}); err != nil {
+			if _, err := db.RaiseNotice(ctx, store.Notice{ProjectID: project.ID, TaskID: task.ID, Kind: "task_stuck", Summary: task.Title + " is waiting for its launch Brief to be delivered", DataJSON: `{"posture":"launch_undelivered"}`, CreatedAt: currentTime()}, fmt.Sprintf("launch_undelivered:%d", task.Launches)); err != nil {
 				return err
 			}
 		}
@@ -354,7 +354,7 @@ func (s *Service) admitQueuedTask(ctx context.Context, db *store.DB, home string
 			return false, err
 		}
 		summary := fmt.Sprintf("Queued Task %s cannot start because %s is unavailable; repair the User shell PATH or install the harness, then Watch will retry", taskIDString(queued.Seq), command)
-		if err := createNoticeOnce(ctx, db, store.Notice{ProjectID: project.ID, TaskID: queued.ID, Kind: "queued_harness_unavailable", Summary: summary, DataJSON: `{}`}); err != nil {
+		if _, err := db.RaiseNotice(ctx, store.Notice{ProjectID: project.ID, TaskID: queued.ID, Kind: "task_stuck", Summary: summary, DataJSON: `{"posture":"harness_unavailable"}`, CreatedAt: currentTime()}, "harness_unavailable:"+command); err != nil {
 			return false, err
 		}
 		return false, nil

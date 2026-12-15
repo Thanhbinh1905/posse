@@ -36,7 +36,7 @@ func TestResumedWorkerCannotMergeOrRaiseMergeReady(t *testing.T) {
 	if err := f.db.RecordHarnessEvent(ctx, "pi", "agent_settled", "turn_end", "", "", "", snapshot.Panes[0].PaneID, `{}`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := runtime.ReconcileSnapshot(ctx, f.db, f.project.ID, snapshot, now); err != nil {
+	if err := runtime.ReconcileSnapshot(ctx, f.db, f.project.ID, snapshot, now); err != nil {
 		t.Fatal(err)
 	}
 	// The new turn changes the Task repository, so it reopens the Task.
@@ -47,7 +47,7 @@ func TestResumedWorkerCannotMergeOrRaiseMergeReady(t *testing.T) {
 	if err := f.db.RecordHarnessEvent(ctx, "pi", "agent_start", "turn_start", "", "", "", snapshot.Panes[0].PaneID, `{}`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := runtime.ReconcileSnapshot(ctx, f.db, f.project.ID, snapshot, now.Add(time.Second)); err != nil {
+	if err := runtime.ReconcileSnapshot(ctx, f.db, f.project.ID, snapshot, now.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	task, err := f.db.Task(ctx, f.project.ID, "t1")

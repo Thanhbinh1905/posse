@@ -316,7 +316,7 @@ func TestWorkingSignalReopensOwnCompletedTaskWithReason(t *testing.T) {
 						}
 						now := time.Now()
 						for _, status := range []string{"working", "idle", "working"} {
-							if _, err := db.ObserveCompletedWorker(ctx, observed, task.PaneID, "generation", status, now); err != nil {
+							if _, err := db.ObserveCompletedWorkerState(ctx, observed, task.PaneID, "generation", status, store.RepositoryFingerprints{}, now); err != nil {
 								db.Close()
 								t.Fatalf("watcher observation %s: %v", status, err)
 							}
@@ -434,9 +434,9 @@ func TestWorkingSignalRefusesWhilePullRequestMergeIsInFlight(t *testing.T) {
 	}
 	now := time.Now()
 	for _, status := range []string{"working", "idle", "working"} {
-		if notice, err := db.ObserveCompletedWorker(ctx, observed, task.PaneID, "generation", status, now); err != nil || notice != nil {
+		if resumed, err := db.ObserveCompletedWorkerState(ctx, observed, task.PaneID, "generation", status, store.RepositoryFingerprints{}, now); err != nil || resumed {
 			db.Close()
-			t.Fatalf("watcher reopened Task during in-flight merge at %s: notice=%#v err=%v", status, notice, err)
+			t.Fatalf("watcher reopened Task during in-flight merge at %s: resumed=%v err=%v", status, resumed, err)
 		}
 		now = now.Add(time.Second)
 	}

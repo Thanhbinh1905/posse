@@ -58,15 +58,12 @@ func TestT283DirectPaneWorkReopensCompletedChange(t *testing.T) {
 			if working.GatedSHA != "" || working.PRURL != before.PRURL || working.Branch != before.Branch {
 				t.Fatalf("reopen lost PR/branch or retained gate: %#v", working)
 			}
-			var transitions, notices int
+			var transitions int
 			if err := fixture.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM transitions WHERE task_id=? AND from_state=? AND to_state='working' AND source='watcher'`, before.ID, state).Scan(&transitions); err != nil {
 				t.Fatal(err)
 			}
-			if err := fixture.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM notices WHERE task_id=? AND kind='worker_resumed'`, before.ID).Scan(&notices); err != nil {
-				t.Fatal(err)
-			}
-			if transitions != 1 || notices != 1 {
-				t.Fatalf("transitions=%d Notices=%d, want one of each", transitions, notices)
+			if transitions != 1 {
+				t.Fatalf("transitions=%d, want one", transitions)
 			}
 			command := exec.Command(fixture.binary, "merge", "t2")
 			command.Dir, command.Env = fixture.repo, fixture.leadEnv

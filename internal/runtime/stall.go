@@ -12,104 +12,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/thanhbinh1905/posse/internal/execgroup"
-	"github.com/thanhbinh1905/posse/internal/heavy"
 	"github.com/thanhbinh1905/posse/internal/herdr"
-	"github.com/thanhbinh1905/posse/internal/store"
 )
-
-func EvaluateStalls(ctx context.Context, db *store.DB, adapter herdr.Adapter, projectID int64, stallAfter time.Duration, now time.Time, progress ProgressSource) ([]store.Notice, error) {
-	snapshot, err := adapter.Snapshot(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return evaluateStallsSnapshot(ctx, db, adapter, projectID, snapshot, stallAfter, now, progress)
-}
-
-func evaluateStallsSnapshot(ctx context.Context, db *store.DB, adapter herdr.Adapter, projectID int64, snapshot herdr.Snapshot, stallAfter time.Duration, now time.Time, progress ProgressSource) ([]store.Notice, error) {
-	if progress == nil {
-		progress = SystemProgress{}
-	}
-	if now.IsZero() {
-		now = time.Now()
-	}
-	project, err := db.ProjectByID(ctx, projectID)
-	if err != nil {
-		return nil, err
-	}
-	tasks, err := db.StallTasks(ctx, projectID)
-	if err != nil {
-		return nil, err
-	}
-	var notices []store.Notice
-	var failures []error
-	for _, task := range tasks {
-		if heavy.IsWaiting(filepath.Dir(db.Path), project.Name, taskID(task.Seq)) {
-			continue
-		}
-		if err := reconcileWorkDeferred(ctx); err != nil {
-			return notices, errors.Join(append(failures, err)...)
-		}
-		if task.AgentStatus == "idle" || task.AgentStatus == "waiting" || task.AgentStatus == store.AgentStatusNoAgent {
-			if err := db.UpdateProgress(ctx, task.ID, "", "", 0); err != nil {
-				failures = append(failures, err)
-			}
-			continue
-		}
-		directoryWorktree := project.IsDirectory()
-		if project.IsWorkspace() {
-			members, err := db.TaskRepos(ctx, task.ID)
-			if err != nil {
-				failures = append(failures, fmt.Errorf("read Worker member repositories %s: %w", taskID(task.Seq), err))
-				continue
-			}
-			directoryWorktree = len(members) == 0
-		}
-		worktree, err := progress.WorktreeFingerprint(ctx, task.WorktreePath, directoryWorktree)
-		if err != nil {
-			failures = append(failures, fmt.Errorf("read Worker worktree %s: %w", taskID(task.Seq), err))
-			continue
-		}
-		worktreeHash := digest(worktree)
-		changed := task.LastProgressAt == 0 || task.LastWorktreeHash != worktreeHash
-		if task.State == store.StateStalled {
-			if changed {
-				if err := db.Transition(ctx, task.ID, store.StateStalled, store.StateWorking, "cli", "Worker worktree changed"); err != nil {
-					if !errors.Is(err, store.ErrStateRace) {
-						failures = append(failures, err)
-					}
-				}
-			}
-			continue
-		}
-		if changed {
-			if err := db.UpdateProgress(ctx, task.ID, "", worktreeHash, now.UnixMilli()); err != nil {
-				failures = append(failures, err)
-			}
-			continue
-		}
-		lastActivity := max(task.LastProgressAt, task.AgentStatusSince)
-		if now.Sub(time.UnixMilli(lastActivity)) < stallAfter {
-			continue
-		}
-		if err := db.Transition(ctx, task.ID, store.StateWorking, store.StateStalled, "cli", "Worker worktree unchanged for "+stallAfter.String()); err != nil {
-			if errors.Is(err, store.ErrStateRace) {
-				continue
-			}
-			failures = append(failures, err)
-			continue
-		}
-		notice, err := createNotice(ctx, db, task.ProjectID, task.ID, "stalled", task.Title+" appears stalled", now)
-		if err != nil {
-			failures = append(failures, err)
-		} else {
-			notices = append(notices, notice)
-		}
-	}
-	return notices, errors.Join(failures...)
-}
 
 func (SystemProgress) ReadScreen(ctx context.Context, adapter herdr.Adapter, paneID string) (string, error) {
 	return readPane(ctx, adapter, map[string]any{"pane_id": paneID, "source": "visible"})
@@ -277,9 +183,4 @@ func repositoryFingerprint(ctx context.Context, path string) (string, error) {
 		return "", fmt.Errorf("git status: %w: %s", err, strings.TrimSpace(string(status)))
 	}
 	return strings.TrimSpace(string(head)) + "\n" + string(status), nil
-}
-
-func digest(value string) string {
-	sum := sha256.Sum256([]byte(value))
-	return hex.EncodeToString(sum[:])
 }

@@ -44,7 +44,7 @@ func TestTaskOutputContract(t *testing.T) {
 			}
 			state, kind, reason := store.StateFailed, "task_failed", "build failed"
 			if task.Seq == 4 {
-				state, kind, reason = store.StateLost, "task_lost", "pane unavailable"
+				state, kind, reason = store.StateLost, "task_exited", "pane unavailable"
 			}
 			source := "worker"
 			if task.Seq == 4 {

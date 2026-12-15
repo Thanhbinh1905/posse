@@ -35,10 +35,11 @@ func TestDeadlineBoundedWritesRestoreBusyTimeout(t *testing.T) {
 			return db.Transition(ctx, taskID, StateSpawning, StateWorking, "cli", "started")
 		}},
 		{"generated exec", func(ctx context.Context) error {
-			return db.UpdateProgress(ctx, taskID, "output", "worktree", time.Now().UnixMilli())
+			return db.UpdateProgress(ctx, taskID, "worktree", time.Now().UnixMilli())
 		}},
 		{"direct exec", func(ctx context.Context) error {
-			return db.CreateWorkerExitedNotice(ctx, Task{ID: taskID, ProjectID: project.ID, Title: "Bounded"}, time.Now())
+			_, err := db.RaiseNotice(ctx, Notice{ProjectID: project.ID, TaskID: taskID, Kind: "task_stuck", Summary: "Bounded", DataJSON: "{}"}, "bounded")
+			return err
 		}},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {

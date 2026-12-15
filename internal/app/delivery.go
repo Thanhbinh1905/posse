@@ -407,15 +407,13 @@ func (s *Service) submitClaimedMessage(ctx context.Context, db *store.DB, task s
 	return true, "", nil
 }
 
+// recordWorkerLost records the lost state; the pane's exit event raises the
+// Notice, and an exit after done raises none.
 func recordWorkerLost(ctx context.Context, db *store.DB, task store.Task, reason string) error {
 	if task.State == store.StateDone || task.State == store.StateMerging {
-		return db.CreateWorkerExitedNotice(ctx, task, time.Now())
+		return nil
 	}
-	transitioned, err := db.TransitionLostUnlessTeardownIntent(ctx, task.ID, task.State, "cli", reason)
-	if err != nil || !transitioned {
-		return err
-	}
-	_, err = db.CreateNotice(ctx, store.Notice{ProjectID: task.ProjectID, TaskID: task.ID, Kind: "task_lost", Summary: task.Title + " lost its Worker"})
+	_, err := db.TransitionLostUnlessTeardownIntent(ctx, task.ID, task.State, "cli", reason)
 	return err
 }
 

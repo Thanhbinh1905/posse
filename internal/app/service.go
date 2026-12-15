@@ -416,7 +416,7 @@ func (s *Service) reconcileProject(ctx context.Context, db *store.DB, project st
 	if err := db.MigrateTaskPlanInputsBatch(ctx); err != nil {
 		return runtime.RunResult{}, err
 	}
-	result, err := runtime.Run(ctx, db, s.Herdr, project.ID, duration(cfg.Defaults.StallAfter), duration(cfg.Defaults.IdleAfter), time.Now(), s.Progress, taskUsageRecorder(db, cfg))
+	result, err := runtime.Run(ctx, db, s.Herdr, project.ID, time.Now(), taskUsageRecorder(db, cfg))
 	if err != nil {
 		return result, err
 	}
@@ -426,38 +426,23 @@ func (s *Service) reconcileProject(ctx context.Context, db *store.DB, project st
 			return result, adoptErr
 		}
 		if !adopted {
-			if err := markHeldIdleWorkersInterrupted(ctx, db, project, result.Snapshot); err != nil {
-				return result, err
-			}
 			return result, s.holdRestore(ctx, db, project, result.Snapshot.ServerStartedAt)
 		}
-		result, err = runtime.Run(ctx, db, s.Herdr, project.ID, duration(cfg.Defaults.StallAfter), duration(cfg.Defaults.IdleAfter), time.Now(), s.Progress, taskUsageRecorder(db, cfg))
+		result, err = runtime.Run(ctx, db, s.Herdr, project.ID, time.Now(), taskUsageRecorder(db, cfg))
 	}
 	if result.GenerationMismatch && userStart {
 		if err := db.SetProjectServerStartedAt(ctx, project.ID, result.Snapshot.ServerStartedAt); err != nil {
 			return result, err
 		}
-		result, err = runtime.Run(ctx, db, s.Herdr, project.ID, duration(cfg.Defaults.StallAfter), duration(cfg.Defaults.IdleAfter), time.Now(), s.Progress, taskUsageRecorder(db, cfg))
+		result, err = runtime.Run(ctx, db, s.Herdr, project.ID, time.Now(), taskUsageRecorder(db, cfg))
 	}
 	if err == nil {
 		err = observeLeadAgent(ctx, db, project, result.Snapshot)
 	}
 	if err == nil {
-		err = s.appendQuotaNotices(ctx, db, project, cfg, &result)
-	}
-	if err == nil {
 		err = s.retryPendingLaunches(ctx, db, project, cfg, result.Snapshot)
 	}
 	return result, err
-}
-
-func (s *Service) appendQuotaNotices(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, result *runtime.RunResult) error {
-	if project.IsDown() {
-		return nil
-	}
-	notices, err := s.handleQuotaExhaustion(ctx, db, project, cfg, result.Snapshot)
-	result.Notices = append(result.Notices, notices...)
-	return err
 }
 
 // projectRecoveryWait bounds how long a command waits for another process's
@@ -655,32 +640,26 @@ func (s *Service) prepareProjectWithOptions(ctx context.Context, db *store.DB, p
 				if claim.OwnerPID != 0 && processAlive(claim.OwnerPID) {
 					runErr = fmt.Errorf("%w: process %d is recovering the Project", errRecoveryDeferred, claim.OwnerPID)
 				} else {
-					result, runErr = runtime.Run(ctx, db, s.Herdr, project.ID, duration(cfg.Defaults.StallAfter), duration(cfg.Defaults.IdleAfter), time.Now(), s.Progress, usageRecorder)
+					result, runErr = runtime.Run(ctx, db, s.Herdr, project.ID, time.Now(), usageRecorder)
 					if runErr == nil && result.GenerationMismatch {
 						adopted, err := s.adoptCurrentGeneration(ctx, db, project, result.Snapshot)
 						if err != nil {
 							return cfg, err
 						}
 						if adopted {
-							result, runErr = runtime.Run(ctx, db, s.Herdr, project.ID, duration(cfg.Defaults.StallAfter), duration(cfg.Defaults.IdleAfter), time.Now(), s.Progress, usageRecorder)
+							result, runErr = runtime.Run(ctx, db, s.Herdr, project.ID, time.Now(), usageRecorder)
 						}
 					}
 					if runErr == nil && result.GenerationMismatch {
-						if err := markHeldIdleWorkersInterrupted(ctx, db, project, result.Snapshot); err != nil {
-							return cfg, err
-						}
 						runErr = heldGenerationError(ctx, db, project, result.Snapshot)
 					}
 					if runErr == nil {
 						runErr = observeLeadAgent(ctx, db, project, result.Snapshot)
 					}
-					// A Worker stuck at its quota message may emit no further
-					// events, and the Lead may share its exhausted account, so
-					// the Watch's pass relaunches it with its fallback.
-					if runErr == nil && options.watchObservation {
-						runErr = s.appendQuotaNotices(ctx, db, project, cfg, &result)
-					}
 				}
+			}
+			if runErr == nil && options.watchObservation && !project.IsDown() {
+				runErr = s.raisePostureNotices(ctx, db, project, cfg)
 			}
 			if runErr != nil {
 				// A held Project keeps its recorded panes for `posse up`. Pure

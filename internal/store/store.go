@@ -401,8 +401,6 @@ func missingMigrationVersions(ctx context.Context, provider *goose.Provider) ([]
 
 type State string
 
-const WorkerInterruptedTransitionNote = "Worker turn was interrupted by a Herdr restart"
-
 const (
 	StateQueued        State = "queued"
 	StateSpawning      State = "spawning"
@@ -2125,9 +2123,6 @@ func (db *DB) recordWorkerSignal(ctx context.Context, task Task, verb, note stri
 			return "", err
 		}
 		current = next
-		if err := blockModelErrorEpisodeTx(ctx, tx, task.ID, "Task transitioned to "+string(next)+" before automatic continue submission", time.Now().UnixMilli()); err != nil {
-			return "", err
-		}
 	}
 	if verb == "done" && task.Type == "change" && !inPlace {
 		var taskType, paneID, server string
@@ -2959,14 +2954,6 @@ func (db *DB) Notices(ctx context.Context, projectID int64, openOnly bool) ([]No
 	return notices, nil
 }
 
-// HasWorkerIdleNotice reports whether the idle episode that began at idleSince
-// in this launch already raised its worker_idle Notice.
-func (db *DB) HasWorkerIdleNotice(ctx context.Context, projectID, taskID int64, launch int, idleSince int64) (bool, error) {
-	var found int
-	err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM notices WHERE project_id=? AND task_id=? AND kind='worker_idle' AND json_extract(data_json,'$.launch')=? AND json_extract(data_json,'$.idle_since')=?)`, projectID, taskID, launch, idleSince).Scan(&found)
-	return found != 0, err
-}
-
 func noticeFromDB(id, projectID, taskID int64, kind, summary, dataJSON string, createdAt, deliveredAt, ackedAt int64) Notice {
 	return Notice{ID: id, ProjectID: projectID, TaskID: taskID, Kind: kind, Summary: summary, DataJSON: dataJSON, CreatedAt: createdAt, DeliveredAt: deliveredAt, AckedAt: ackedAt}
 }
@@ -3230,18 +3217,6 @@ func (db *DB) LiveTasks(ctx context.Context, projectID int64) ([]Task, error) {
 	return tasks, nil
 }
 
-func (db *DB) StallTasks(ctx context.Context, projectID int64) ([]Task, error) {
-	rows, err := db.queries.StallTasks(ctx, projectID)
-	if err != nil {
-		return nil, err
-	}
-	tasks := make([]Task, 0, len(rows))
-	for _, row := range rows {
-		tasks = append(tasks, Task{ID: row.ID, ProjectID: row.ProjectID, Seq: int(row.Seq), Title: row.Title, State: State(row.State), PaneID: row.PaneID, PaneLabel: row.PaneLabel, WorktreePath: row.WorktreePath, LastOutputHash: row.LastOutputHash, LastWorktreeHash: row.LastWorktreeHash, LastProgressAt: row.LastProgressAt, AgentStatus: row.AgentStatus, AgentStatusSince: row.AgentStatusSince})
-	}
-	return tasks, nil
-}
-
 func (db *DB) taskFromLiveDB(row dbgen.LiveTasksRow) Task {
 	task := Task{
 		ID: row.ID, ProjectID: row.ProjectID, Seq: int(row.Seq), Type: row.Type, ReviewsTaskID: nullableInt64(row.ReviewsTaskID),
@@ -3482,8 +3457,8 @@ func (db *DB) ParkProjectIfIdle(ctx context.Context, project Project, now time.T
 	return true, nil
 }
 
-func (db *DB) UpdateProgress(ctx context.Context, taskID int64, outputHash, worktreeHash string, at int64) error {
-	if err := db.queries.UpdateProgress(ctx, dbgen.UpdateProgressParams{LastOutputHash: outputHash, LastWorktreeHash: worktreeHash, LastProgressAt: at, UpdatedAt: at, ID: taskID}); err != nil {
+func (db *DB) UpdateProgress(ctx context.Context, taskID int64, worktreeHash string, at int64) error {
+	if err := db.queries.UpdateProgress(ctx, dbgen.UpdateProgressParams{LastWorktreeHash: worktreeHash, LastProgressAt: at, UpdatedAt: at, ID: taskID}); err != nil {
 		return err
 	}
 	return db.persistTaskRow(ctx, taskID)
@@ -3562,96 +3537,6 @@ func (db *DB) CreateNoticeIfNoneOpen(ctx context.Context, notice Notice) (bool, 
 		return false, err
 	}
 	return true, db.PersistProject(ctx, notice.ProjectID)
-}
-
-func (db *DB) InterruptWorker(ctx context.Context, task Task, generation string, now time.Time) (Notice, error) {
-	dataJSON, err := json.Marshal(struct {
-		Launch          int    `json:"launch"`
-		HerdrGeneration string `json:"herdr_generation"`
-	}{Launch: task.Launches, HerdrGeneration: generation})
-	if err != nil {
-		return Notice{}, err
-	}
-	if now.IsZero() {
-		now = time.Now()
-	}
-	tx, err := db.beginTxWithRetry(ctx)
-	if err != nil {
-		return Notice{}, err
-	}
-	defer tx.Rollback()
-	if err := transitionTx(ctx, db.queries.WithTx(tx.Tx), task.ID, StateWorking, StateStalled, "cli", WorkerInterruptedTransitionNote); err != nil {
-		return Notice{}, err
-	}
-	summary := task.Title + " was interrupted by the Herdr restart"
-	result, err := tx.ExecContext(ctx, `INSERT INTO notices(project_id,task_id,kind,summary,data_json,created_at)
-		VALUES(?,?,'worker_interrupted',?,?,?)`, task.ProjectID, task.ID, summary, string(dataJSON), now.UnixMilli())
-	if err != nil {
-		return Notice{}, err
-	}
-	id, err := result.LastInsertId()
-	if err != nil {
-		return Notice{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return Notice{}, err
-	}
-	if err := db.PersistTask(ctx, task.ID); err != nil {
-		return Notice{}, err
-	}
-	if err := db.PersistProject(ctx, task.ProjectID); err != nil {
-		return Notice{}, err
-	}
-	return Notice{ID: id, ProjectID: task.ProjectID, TaskID: task.ID, Kind: "worker_interrupted", Summary: summary, DataJSON: string(dataJSON), CreatedAt: now.UnixMilli()}, nil
-}
-
-func (db *DB) EnsureWorkerInterruptedNotice(ctx context.Context, task Task, generation string, now time.Time) error {
-	dataJSON, err := json.Marshal(struct {
-		Launch          int    `json:"launch"`
-		HerdrGeneration string `json:"herdr_generation"`
-	}{Launch: task.Launches, HerdrGeneration: generation})
-	if err != nil {
-		return err
-	}
-	if now.IsZero() {
-		now = time.Now()
-	}
-	tx, err := db.beginTxWithRetry(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	result, err := tx.ExecContext(ctx, `INSERT INTO notices(project_id,task_id,kind,summary,data_json,created_at)
-		SELECT ?,?,'worker_interrupted',?,?,?
-		WHERE NOT EXISTS (SELECT 1 FROM notices WHERE task_id=? AND kind='worker_interrupted' AND json_extract(data_json,'$.launch')=?)`,
-		task.ProjectID, task.ID, task.Title+" was interrupted by the Herdr restart", string(dataJSON), now.UnixMilli(), task.ID, task.Launches)
-	if err != nil {
-		return err
-	}
-	created, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	if created > 0 {
-		return db.PersistProject(ctx, task.ProjectID)
-	}
-	return nil
-}
-
-func (db *DB) CreateWorkerExitedNotice(ctx context.Context, task Task, now time.Time) error {
-	dataJSON, err := json.Marshal(struct {
-		TaskLaunches int `json:"task_launches"`
-	}{TaskLaunches: task.Launches})
-	if err != nil {
-		return err
-	}
-	if _, err := db.ExecContext(ctx, `INSERT OR IGNORE INTO notices(project_id, task_id, kind, summary, data_json, created_at) VALUES (?, ?, 'worker_exited', ?, ?, ?)`, task.ProjectID, task.ID, task.Title+" Worker exited after signaling done", string(dataJSON), now.UnixMilli()); err != nil {
-		return err
-	}
-	return db.PersistProject(ctx, task.ProjectID)
 }
 
 func IsNotFound(err error) bool { return errors.Is(err, sql.ErrNoRows) }

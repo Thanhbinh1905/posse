@@ -72,9 +72,12 @@ func contractWrite(t *testing.T, path, content string, mode os.FileMode) {
 func (f *contractFixture) command(t *testing.T, cwd string, env []string, args ...string) (string, error) {
 	t.Helper()
 	cmd := exec.Command(f.binary, args...)
-	cmd.Dir, cmd.Env = cwd, env
-	out, err := cmd.CombinedOutput()
-	return string(out), err
+	var stdout, stderr strings.Builder
+	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = cwd, env, &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		return stdout.String() + stderr.String(), err
+	}
+	return stdout.String(), nil
 }
 
 func (f *contractFixture) ok(t *testing.T, cwd string, env []string, args ...string) string {

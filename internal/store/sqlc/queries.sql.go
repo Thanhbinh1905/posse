@@ -2084,65 +2084,6 @@ func (q *Queries) SpawningLaunchTasks(ctx context.Context, projectID int64) ([]S
 	return items, nil
 }
 
-const stallTasks = `-- name: StallTasks :many
-SELECT id, project_id, seq, title, state, pane_id, pane_label, worktree_path, last_output_hash, last_worktree_hash, last_progress_at, agent_status, agent_status_since
-FROM tasks INDEXED BY tasks_project_state_idx
-WHERE project_id = ? AND state IN ('working', 'stalled') ORDER BY seq
-`
-
-type StallTasksRow struct {
-	ID               int64
-	ProjectID        int64
-	Seq              int64
-	Title            string
-	State            string
-	PaneID           string
-	PaneLabel        string
-	WorktreePath     string
-	LastOutputHash   string
-	LastWorktreeHash string
-	LastProgressAt   int64
-	AgentStatus      string
-	AgentStatusSince int64
-}
-
-func (q *Queries) StallTasks(ctx context.Context, projectID int64) ([]StallTasksRow, error) {
-	rows, err := q.db.QueryContext(ctx, stallTasks, projectID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []StallTasksRow{}
-	for rows.Next() {
-		var i StallTasksRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.ProjectID,
-			&i.Seq,
-			&i.Title,
-			&i.State,
-			&i.PaneID,
-			&i.PaneLabel,
-			&i.WorktreePath,
-			&i.LastOutputHash,
-			&i.LastWorktreeHash,
-			&i.LastProgressAt,
-			&i.AgentStatus,
-			&i.AgentStatusSince,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const task = `-- name: Task :one
 SELECT id, project_id, seq, type, reviews_task_id, title, state, profile, dispatch_rule, landing_mode, autonomy_review, autonomy_land, branch, base_ref, worktree_path, herdr_workspace_id, pane_id, pane_label, agent_name, agent_session, pr_url, landed_ref, last_output_hash, last_worktree_hash, last_progress_at, agent_absent_since, created_at, updated_at, mount_id, launches, gated_sha, agent_server_started_at, idle_since, short_name, agent_session_kind, target_branch, pr_title, plan_json, report_kind, report_digest, report_manifest_json, containment_mode, containment_path, containment_marker, pane_shell_identity, agent_status, agent_status_since, workflow_run_id, plan_revision, queue_priority FROM tasks
 WHERE project_id = ?1 AND (
@@ -2780,12 +2721,11 @@ func (q *Queries) TouchProjectForTask(ctx context.Context, arg TouchProjectForTa
 }
 
 const updateProgress = `-- name: UpdateProgress :exec
-UPDATE tasks SET last_output_hash = ?, last_worktree_hash = ?, last_progress_at = ?, updated_at = ?
+UPDATE tasks SET last_worktree_hash = ?, last_progress_at = ?, updated_at = ?
 WHERE id = ? AND state = 'working'
 `
 
 type UpdateProgressParams struct {
-	LastOutputHash   string
 	LastWorktreeHash string
 	LastProgressAt   int64
 	UpdatedAt        int64
@@ -2794,7 +2734,6 @@ type UpdateProgressParams struct {
 
 func (q *Queries) UpdateProgress(ctx context.Context, arg UpdateProgressParams) error {
 	_, err := q.db.ExecContext(ctx, updateProgress,
-		arg.LastOutputHash,
 		arg.LastWorktreeHash,
 		arg.LastProgressAt,
 		arg.UpdatedAt,

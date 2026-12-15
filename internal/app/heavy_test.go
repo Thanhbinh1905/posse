@@ -20,6 +20,7 @@ func TestHeavyCommandRequiresSeparator(t *testing.T) {
 func TestHeavyStatusCommandNamesHolderPID(t *testing.T) {
 	runtimeDir := t.TempDir()
 	t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
+	t.Setenv("POSSE_HEAVY_LOCK_DIR", "")
 	lockDir := filepath.Join(runtimeDir, "posse", "heavy")
 	if err := os.MkdirAll(lockDir, 0o700); err != nil {
 		t.Fatal(err)

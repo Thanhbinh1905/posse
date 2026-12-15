@@ -52,7 +52,7 @@ func TestRunDefersRemainingTasksWhenBudgetSpent(t *testing.T) {
 	}
 	defer writer.Rollback()
 	started := time.Now()
-	_, err = Run(ctx, db, fake, project.ID, 0, 0, time.Now(), nil)
+	_, err = Run(ctx, db, fake, project.ID, time.Now())
 	t.Logf("contended Run took %s: %v", time.Since(started), err)
 	if !store.IsBusy(err) {
 		t.Fatalf("Run error = %v, want typed contention", err)
@@ -65,7 +65,7 @@ func TestRunDefersRemainingTasksWhenBudgetSpent(t *testing.T) {
 	}
 	// The deadline limits new work, not when in-flight writes return under load.
 	for pass := 0; pass < 4; pass++ {
-		if _, err := Run(ctx, db, fake, project.ID, 0, 0, time.Now(), nil); err != nil && !store.IsOnlyBusy(err) {
+		if _, err := Run(ctx, db, fake, project.ID, time.Now()); err != nil && !store.IsOnlyBusy(err) {
 			t.Fatal(err)
 		}
 		var updatedAt int64
@@ -112,7 +112,7 @@ func TestRunRetryDefersRemainingTasksWhenBudgetSpent(t *testing.T) {
 
 		const remainingBudget = store.ObservationWriteBusyTimeout / 2
 		slowSnapshot := budgetSnapshot{Fake: fake, delay: ReconcileBudget - remainingBudget}
-		if _, err := Run(ctx, db, slowSnapshot, project.ID, 0, 0, time.Now(), nil); !store.IsOnlyBusy(err) {
+		if _, err := Run(ctx, db, slowSnapshot, project.ID, time.Now()); !store.IsOnlyBusy(err) {
 			t.Fatalf("initial pass error = %v, want typed deferral", err)
 		}
 		assertObserved()
@@ -126,7 +126,7 @@ func TestRunRetryDefersRemainingTasksWhenBudgetSpent(t *testing.T) {
 			}
 			return nil
 		}
-		_, err := Run(ctx, db, retrySnapshot, project.ID, 0, 0, time.Now(), nil, recordUsage)
+		_, err := Run(ctx, db, retrySnapshot, project.ID, time.Now(), recordUsage)
 		if !slices.Equal(admitted, []int{1}) {
 			t.Fatalf("retry admitted Tasks %v, want only t1 before deferring; Run error: %v", admitted, err)
 		}
@@ -135,7 +135,7 @@ func TestRunRetryDefersRemainingTasksWhenBudgetSpent(t *testing.T) {
 		}
 		assertObserved(1)
 
-		if _, err := Run(ctx, db, fake, project.ID, 0, 0, time.Now(), nil); err != nil {
+		if _, err := Run(ctx, db, fake, project.ID, time.Now()); err != nil {
 			t.Fatalf("next pass error = %v, want nil", err)
 		}
 		assertObserved(1, 2)
@@ -151,7 +151,7 @@ func TestRunBoundsMissingPaneTransition(t *testing.T) {
 	}
 	defer writer.Rollback()
 	started := time.Now()
-	_, err = Run(context.Background(), db, herdr.NewFake(), project.ID, 0, 0, time.Now(), nil)
+	_, err = Run(context.Background(), db, herdr.NewFake(), project.ID, time.Now())
 	if !store.IsBusy(err) {
 		t.Fatalf("Run error = %v, want typed contention", err)
 	}

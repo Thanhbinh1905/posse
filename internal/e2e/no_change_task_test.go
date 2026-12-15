@@ -63,7 +63,7 @@ func TestNoChangeTaskFinishesAndTearsDownWithoutDiscard(t *testing.T) {
 	if err := db.StartAction(t.Context(), f.projectID, task.ID, "teardown", "panes.close", `{}`, intentPID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := posseruntime.ReconcileSnapshot(t.Context(), db, f.projectID, herdr.Snapshot{}, time.Now()); err != nil {
+	if err := posseruntime.ReconcileSnapshot(t.Context(), db, f.projectID, herdr.Snapshot{}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	notices, err := db.Notices(t.Context(), f.projectID, false)
@@ -71,8 +71,8 @@ func TestNoChangeTaskFinishesAndTearsDownWithoutDiscard(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, notice := range notices {
-		if notice.TaskID == task.ID && notice.Kind == "worker_exited" {
-			t.Fatalf("deliberate teardown raised worker_exited Notice: %#v", notice)
+		if notice.TaskID == task.ID && notice.Kind == "task_exited" {
+			t.Fatalf("deliberate teardown raised task_exited Notice: %#v", notice)
 		}
 	}
 	intent, err := db.ActionByTask(t.Context(), task.ID)
@@ -104,8 +104,8 @@ func TestNoChangeTaskFinishesAndTearsDownWithoutDiscard(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, notice := range notices {
-		if notice.TaskID == task.ID && notice.Kind == "worker_exited" {
-			t.Fatalf("deliberate teardown raised worker_exited Notice: %#v", notice)
+		if notice.TaskID == task.ID && notice.Kind == "task_exited" {
+			t.Fatalf("deliberate teardown raised task_exited Notice: %#v", notice)
 		}
 	}
 	decisions, err := db.Decisions(t.Context(), project.ID, true)

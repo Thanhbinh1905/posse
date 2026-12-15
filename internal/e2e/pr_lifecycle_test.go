@@ -1083,8 +1083,8 @@ released:
 		t.Fatal(err)
 	}
 	for _, notice := range notices {
-		if notice.TaskID == task.ID && notice.Kind == "worker_exited" {
-			t.Fatalf("intentional release raised worker_exited Notice: %#v", notice)
+		if notice.TaskID == task.ID && notice.Kind == "task_exited" {
+			t.Fatalf("intentional release raised task_exited Notice: %#v", notice)
 		}
 	}
 	decisions, err := fixture.db.Decisions(context.Background(), fixture.project.ID, true)
@@ -1154,8 +1154,8 @@ func TestInterruptedPRReleaseDoesNotRaiseWorkerExited(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, notice := range notices {
-		if notice.TaskID == task.ID && notice.Kind == "worker_exited" {
-			t.Fatalf("interrupted then completed release raised worker_exited Notice: %#v", notice)
+		if notice.TaskID == task.ID && notice.Kind == "task_exited" {
+			t.Fatalf("interrupted then completed release raised task_exited Notice: %#v", notice)
 		}
 	}
 	decisions, err := fixture.db.Decisions(context.Background(), fixture.project.ID, true)

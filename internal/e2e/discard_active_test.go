@@ -152,7 +152,7 @@ esac
 	}
 	workerExited := 0
 	for _, notice := range notices {
-		if notice.Kind == "worker_exited" && notice.TaskID == task.ID {
+		if notice.Kind == "task_exited" && notice.TaskID == task.ID {
 			workerExited++
 		}
 	}
@@ -316,18 +316,14 @@ done
 		if err != nil {
 			t.Fatal(err)
 		}
-		var transitions, notices int
+		var transitions int
 		if err := db.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM transitions WHERE task_id=? AND from_state='done' AND to_state='working' AND source='watcher'`, task.ID).Scan(&transitions); err != nil {
 			_ = db.Close()
 			t.Fatal(err)
 		}
-		if err := db.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM notices WHERE task_id=? AND kind='worker_resumed'`, task.ID).Scan(&notices); err != nil {
-			_ = db.Close()
-			t.Fatal(err)
-		}
 		_ = db.Close()
-		if transitions != 1 || notices != 1 {
-			t.Fatalf("done Worker reopening recorded %d transitions and %d Notices, want one of each", transitions, notices)
+		if transitions != 1 {
+			t.Fatalf("done Worker reopening recorded %d transitions, want one", transitions)
 		}
 	}
 	for _, args := range [][]string{{"teardown", "t1"}, {"teardown", "t1", "--discard"}, {"teardown", "t1", "--discard", "--user-approved", " "}} {

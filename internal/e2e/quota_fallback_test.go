@@ -21,40 +21,22 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
-const e2ePiErrorHelpLine = "If this looks like a pi bug, /bug sends a report to the developers."
-
-// quotaScreens is what each supported harness renders when its account can no
-// longer serve requests. The Claude line is the one that stalled Workers for
-// about two hours on 2026-10-25.
-var quotaScreens = map[string]string{
-	"claude":   "⏺ You've hit your session limit · resets 7pm\n\n────────────────────────────────────────\n> \n────────────────────────────────────────\n  ? for shortcuts\n",
-	"codex":    "■ You've hit your usage limit. Upgrade to Pro (https://openai.com/chatgpt/pricing) or try again in 2 hours 13 minutes.\n\n› Implement {feature}\n\n  100% context left · ? for shortcuts\n",
-	"pi":       " Error: You have hit your ChatGPT usage limit (plus plan). Try again in ~158 min.\n" + e2ePiErrorHelpLine + "\n\n~/work\n↑1.2k ↓3.4k 1.0%/272k (auto)   (openai-codex) gpt-5.5\n",
-	"opencode": "  Error: You exceeded your current quota, please check your plan and billing details.\n\n  ┃  Ask anything...\n  ctrl+p commands\n",
+// quotaEvents is the usage_limit hook event each harness with one sends when
+// its account can no longer serve requests: source, name and payload.
+var quotaEvents = map[string][3]string{
+	"claude":   {"claude", "StopFailure", `{"error":"rate_limit","last_assistant_message":"You've hit your session limit · resets 7pm"}`},
+	"pi":       {"pi", "agent_end", `{"messages":[{"role":"assistant","stopReason":"error","errorMessage":"You have hit your ChatGPT usage limit (plus plan). Try again in ~158 min."}]}`},
+	"opencode": {"opencode", "session.status", `{"properties":{"status":{"type":"retry","message":"You exceeded your current quota, please check your plan and billing details."}}}`},
 }
-
-// claudeAutoContinueScreen is the usage-limit screen Claude Code renders when it
-// plans to continue by itself, captured in #574.
-const claudeAutoContinueScreen = "  ⎿  You've hit your session limit · resets 1:30pm (Asia/Bangkok)\n● Usage limit reached · continuing automatically at 1:30pm · esc to cancel\n\n  ⚠ Usage limit reached · limit resets 1:30pm\n    Continuing shortly · esc to cancel\n\n────────────────────────────────────────\n> \n────────────────────────────────────────\n  ? for shortcuts\n"
 
 func TestClaudeSessionLimitFallsBackToAnotherProfile(t *testing.T) {
 	t.Parallel()
 	runQuotaFallback(t, "claude", "quota-primary", "codex", "You've hit your session limit · resets 7pm", "7pm")
 }
 
-func TestClaudeAutoContinueScreenFallsBackToAnotherProfile(t *testing.T) {
-	t.Parallel()
-	runQuotaFallback(t, "claude", "quota-autocontinue", "codex", "Usage limit reached · limit resets 1:30pm", "1:30pm")
-}
-
-func TestCodexUsageLimitFallsBackToAnotherProfile(t *testing.T) {
-	t.Parallel()
-	runQuotaFallback(t, "codex", "quota-primary", "claude", "You've hit your usage limit. Upgrade to Pro (https://openai.com/chatgpt/pricing) or try again in 2 hours 13 minutes.", "in 2 hours 13 minutes")
-}
-
 func TestPiUsageLimitFallsBackToAnotherProfile(t *testing.T) {
 	t.Parallel()
-	runQuotaFallback(t, "pi", "quota-primary", "claude", "You have hit your ChatGPT usage limit (plus plan). Try again in ~158 min.", "in ~158 min")
+	runQuotaFallback(t, "pi", "quota-primary", "claude", "You have hit your ChatGPT usage limit (plus plan). Try again in ~158 min.", "~158 min")
 }
 
 func TestRealPiModelCooldownFallsBackThroughWatch(t *testing.T) {
@@ -109,17 +91,9 @@ func TestRealPiModelCooldownFallsBackThroughWatch(t *testing.T) {
 	if !waitForCondition(30*time.Second, func() bool { return requests.Load() >= 1 }) {
 		t.Fatal("real Pi did not call the local 429 endpoint")
 	}
-	var screen string
-	if !waitForCondition(30*time.Second, func() bool {
-		screen, _ = (posseRuntime.SystemProgress{}).ReadScreen(context.Background(), client, task.PaneID)
-		return strings.Contains(screen, "usage_limit_reached") && strings.Contains(screen, "Retry failed after 3 attempts:")
-	}) {
-		t.Fatalf("real Pi did not render the quota error and retry line: requests=%d screen=%q", requests.Load(), screen)
-	}
-	t.Logf("real Pi quota pane after %d provider requests:\n%s", requests.Load(), screen)
-	notice := waitForQuotaNotice(t, base, "quota_fallback", 30*time.Second, screen, client, task)
+	notice := waitForQuotaNotice(t, base, task, func(data map[string]any) bool { return data["fallback"] == "backup" })
 	if !strings.Contains(notice.Summary, "relaunched with fallback Profile backup") {
-		t.Fatalf("quota_fallback notice = %#v", notice)
+		t.Fatalf("task_quota notice = %#v", notice)
 	}
 	current := base.mustTask(t, "t1")
 	if current.Launches != 2 || current.Profile != "backup" || current.State != store.StateWorking {
@@ -134,18 +108,18 @@ func TestRealPiModelCooldownFallsBackThroughWatch(t *testing.T) {
 	if !waitForCondition(30*time.Second, func() bool { return requests.Load() >= 5 }) {
 		t.Fatal("second real Pi did not call the local 429 endpoint")
 	}
-	noFallbackNotice := waitForQuotaNotice(t, base, "quota_exhausted", 30*time.Second, "", client, withoutFallback)
+	noFallbackNotice := waitForQuotaNotice(t, base, withoutFallback, func(data map[string]any) bool { return data["fallback"] == "" })
 	var data map[string]any
 	if err := json.Unmarshal([]byte(noFallbackNotice.DataJSON), &data); err != nil {
 		t.Fatal(err)
 	}
 	line, _ := data["line"].(string)
-	if data["resets"] != "1h40m3s" || data["fallback"] != "" || !strings.Contains(noFallbackNotice.Summary, "1h40m3s") || !strings.Contains(line, "Retry failed after 3 attempts:") {
-		t.Fatalf("quota_exhausted notice = %#v data=%#v", noFallbackNotice, data)
+	if data["resets"] != "1h40m3s" || !strings.Contains(noFallbackNotice.Summary, "1h40m3s") || !strings.Contains(line, "usage_limit_reached") {
+		t.Fatalf("task_quota notice = %#v data=%#v", noFallbackNotice, data)
 	}
 	for _, notice := range noticesForTask(t, base, withoutFallback.ID) {
-		if notice.Kind == "worker_idle" {
-			t.Fatalf("real Pi quota raised worker_idle instead of quota_exhausted: %#v", notice)
+		if notice.Kind == "task_stuck" {
+			t.Fatalf("real Pi quota raised task_stuck besides task_quota: %#v", notice)
 		}
 	}
 }
@@ -165,26 +139,22 @@ func noticesForTask(t *testing.T, base *prLifecycleFixture, taskID int64) []stor
 	return selected
 }
 
-func waitForQuotaNotice(t *testing.T, base *prLifecycleFixture, kind string, timeout time.Duration, screen string, client *herdr.Client, task store.Task) store.Notice {
+func waitForQuotaNotice(t *testing.T, base *prLifecycleFixture, task store.Task, match func(map[string]any) bool) store.Notice {
 	t.Helper()
 	var found store.Notice
-	if waitForCondition(timeout, func() bool {
-		notices, err := base.db.Notices(context.Background(), base.project.ID, false)
-		if err != nil {
-			return false
-		}
-		for _, notice := range notices {
-			if notice.Kind == kind {
+	if waitForCondition(60*time.Second, func() bool {
+		for _, notice := range noticesForTask(t, base, task.ID) {
+			var data map[string]any
+			if notice.Kind == "task_quota" && json.Unmarshal([]byte(notice.DataJSON), &data) == nil && match(data) {
 				found = notice
 				return true
 			}
 		}
-		screen, _ = (posseRuntime.SystemProgress{}).ReadScreen(context.Background(), client, task.PaneID)
 		return false
 	}) {
 		return found
 	}
-	t.Fatalf("no %s Notice: state=%s launches=%d screen=%q", kind, task.State, task.Launches, screen)
+	t.Fatalf("no task_quota Notice for %s: %#v", task.Title, noticesForTask(t, base, task.ID))
 	return store.Notice{}
 }
 
@@ -202,10 +172,10 @@ func TestClaudeQuotaFallbackPreparesSandboxBeforeRelaunch(t *testing.T) {
 		t.Fatal(err)
 	}
 	fixture.emitQuota(t, 1)
-	fixture.waitNotice(t, "quota_fallback")
+	fixture.waitNotice(t, "task_quota")
 	fixture.waitLog(t, "backup claude "+filepath.Clean(task.WorktreePath)+" found work")
 	current := fixture.base.mustTask(t, "t1")
-	if current.Launches != 2 || current.Profile != "backup" || current.State != store.StateWorking || fixture.hasNotice(t, "quota_exhausted") {
+	if current.Launches != 2 || current.Profile != "backup" || current.State != store.StateWorking {
 		t.Fatalf("fallback did not prepare the Sandbox before launch: launches=%d profile=%q state=%q", current.Launches, current.Profile, current.State)
 	}
 }
@@ -224,11 +194,11 @@ func runQuotaFallback(t *testing.T, primaryKind, primaryModel, backupKind, line,
 		{"profiles.primary.fallback", "backup"},
 	})
 	task := fixture.start(t)
-	notice := fixture.waitNotice(t, "quota_fallback")
+	notice := fixture.waitNotice(t, "task_quota")
 
 	relaunched := fixture.base.mustTask(t, "t1")
 	if relaunched.Launches != 2 || relaunched.Profile != "backup" || relaunched.State != store.StateWorking {
-		t.Fatalf("fallback relaunch: launches=%d profile=%q state=%q, want 2 backup working", relaunched.Launches, relaunched.Profile, relaunched.State)
+		t.Fatalf("fallback relaunch: launches=%d profile=%q state=%q, want 2 backup working: %s", relaunched.Launches, relaunched.Profile, relaunched.State, notice.Summary)
 	}
 	if relaunched.WorktreePath != task.WorktreePath || relaunched.SandboxID != task.SandboxID || relaunched.Branch != task.Branch {
 		t.Fatalf("fallback moved the Task: sandbox %d %q branch %q -> %d %q %q", task.SandboxID, task.WorktreePath, task.Branch, relaunched.SandboxID, relaunched.WorktreePath, relaunched.Branch)
@@ -247,34 +217,27 @@ func runQuotaFallback(t *testing.T, primaryKind, primaryModel, backupKind, line,
 		wantLimit = "resetting"
 	}
 	if data["line"] != line || data["resets"] != resets || data["limit"] != wantLimit || data["profile"] != "primary" || data["fallback"] != "backup" || data["agent"] != primaryKind {
-		t.Fatalf("quota_fallback data = %#v, want line=%q resets=%q limit=%q", data, line, resets, wantLimit)
+		t.Fatalf("task_quota data = %#v, want line=%q resets=%q limit=%q", data, line, resets, wantLimit)
 	}
 	if !strings.Contains(notice.Summary, "relaunched with fallback Profile backup in the same Sandbox") {
-		t.Fatalf("quota_fallback summary = %q", notice.Summary)
+		t.Fatalf("task_quota summary = %q", notice.Summary)
 	}
 	decisions, err := fixture.base.db.Decisions(context.Background(), fixture.base.project.ID, true)
 	if err != nil || len(decisions) != 0 {
 		t.Fatalf("a fallback must not ask the User: decisions=%#v err=%v", decisions, err)
 	}
-	show := runPosse(t, fixture.base.binary, fixture.base.repo, fixture.base.leadEnv, "show", "--full", "t1")
-	for _, want := range []string{"quota_exhausted", "quota_fallback"} {
-		if !strings.Contains(show, want) {
-			t.Fatalf("posse show --full omits %s: %s", want, show)
-		}
-	}
-	// The relaunched Worker's screen still holds the old quota message above
-	// the relaunch prompt; it must not trigger a second fallback.
-	time.Sleep(2 * time.Second)
-	runPosse(t, fixture.base.binary, fixture.base.repo, fixture.base.leadEnv)
+	// The relaunch starts a new launch; the first launch's usage_limit event
+	// must not trigger a second fallback.
+	runWatchPass(t, fixture.base.binary, fixture.base.repo, fixture.base.leadEnv)
+	runWatchPass(t, fixture.base.binary, fixture.base.repo, fixture.base.leadEnv)
 	if current := fixture.base.mustTask(t, "t1"); current.Launches != 2 {
-		t.Fatalf("stale quota screen relaunched the fallback Worker again: launches=%d", current.Launches)
+		t.Fatalf("the old usage limit relaunched the fallback Worker again: launches=%d", current.Launches)
 	}
 }
 
-func TestQuotaWhileHerdrReportsWorkingFallsBackOnceStalled(t *testing.T) {
+func TestQuotaWithoutTurnEndFallsBack(t *testing.T) {
 	t.Parallel()
 	fixture := newQuotaFixture(t, [][2]string{
-		{"defaults.stall_after", "1s"},
 		{"profiles.primary.kind", "claude"},
 		{"profiles.primary.model", "quota-silent"},
 		{"profiles.backup.kind", "codex"},
@@ -283,34 +246,15 @@ func TestQuotaWhileHerdrReportsWorkingFallsBackOnceStalled(t *testing.T) {
 	})
 	task := fixture.start(t)
 	// No turn-end event arrives, and the Lead may share the exhausted account;
-	// the Project Watch's periodic pass alone must notice the quota screen.
+	// the daemon alone must act on the usage_limit event.
 	ensureFixtureDaemon(t, fixture.base.binary, fixture.base.repo, fixture.base.leadEnv)
-	if !waitForCondition(60*time.Second, func() bool { return fixture.hasNotice(t, "quota_fallback") }) {
+	if !waitForCondition(60*time.Second, func() bool { return fixture.hasNotice(t, "task_quota") }) {
 		current := fixture.base.mustTask(t, "t1")
 		t.Fatalf("a Worker stuck at its quota message while reported working never fell back: state=%s launches=%d", current.State, current.Launches)
 	}
 	fixture.waitLog(t, "backup codex "+filepath.Clean(task.WorktreePath)+" found work")
 	if current := fixture.base.mustTask(t, "t1"); current.Launches != 2 || current.Profile != "backup" || current.State != store.StateWorking {
 		t.Fatalf("fallback relaunch: launches=%d profile=%q state=%q", current.Launches, current.Profile, current.State)
-	}
-}
-
-func TestQuotaMessageThenAgentExitFallsBack(t *testing.T) {
-	t.Parallel()
-	fixture := newQuotaFixture(t, [][2]string{
-		{"profiles.primary.kind", "codex"},
-		{"profiles.primary.model", "quota-exit"},
-		{"profiles.backup.kind", "claude"},
-		{"profiles.backup.model", "quota-backup"},
-		{"profiles.primary.fallback", "backup"},
-	})
-	task := fixture.start(t)
-	ensureFixtureDaemon(t, fixture.base.binary, fixture.base.repo, fixture.base.leadEnv)
-	fixture.waitNotice(t, "quota_fallback")
-	fixture.waitLog(t, "backup claude "+filepath.Clean(task.WorktreePath)+" found work")
-	current := fixture.base.mustTask(t, "t1")
-	if current.Launches != 2 || current.Profile != "backup" || current.State != store.StateWorking || fixture.hasNotice(t, "task_lost") {
-		t.Fatalf("an agent that exited at its quota was not relaunched with its fallback: launches=%d profile=%q state=%q", current.Launches, current.Profile, current.State)
 	}
 }
 
@@ -325,19 +269,24 @@ func TestQuotaExhaustionWithoutFallbackRaisesDecision(t *testing.T) {
 		{"profiles.primary.fallback", "backup"},
 	})
 	task := fixture.start(t)
-	fixture.waitNotice(t, "quota_fallback")
-	// The fallback Claude Worker starts below the first launch's quota
-	// message; that stale message must not count against it.
+	fixture.waitNotice(t, "task_quota")
+	// The first launch's usage_limit event must not count against the
+	// fallback launch.
 	for range 3 {
-		runPosse(t, fixture.base.binary, fixture.base.repo, fixture.base.leadEnv)
+		runWatchPass(t, fixture.base.binary, fixture.base.repo, fixture.base.leadEnv)
 	}
-	if current := fixture.base.mustTask(t, "t1"); current.Launches != 2 || fixture.hasNotice(t, "quota_exhausted") {
-		t.Fatalf("stale quota screen was attributed to the fallback launch: launches=%d", current.Launches)
+	if current := fixture.base.mustTask(t, "t1"); current.Launches != 2 || fixture.noticeCount(t, "task_quota") != 1 {
+		t.Fatalf("the first launch's usage limit was attributed to the fallback launch: launches=%d", current.Launches)
 	}
 	fixture.emitQuota(t, 2)
-	notice := fixture.waitNotice(t, "quota_exhausted")
+	if !waitForCondition(60*time.Second, func() bool { return fixture.noticeCount(t, "task_quota") == 2 }) {
+		t.Fatal("the fallback launch's usage limit raised no task_quota Notice")
+	}
+	notice := fixture.waitNotice(t, "task_quota")
+	notices := noticesForTask(t, fixture.base, task.ID)
+	notice = notices[len(notices)-1]
 	if !strings.Contains(notice.Summary, "Profile backup hit a usage limit that resets 7pm") || !strings.Contains(notice.Summary, "it has no fallback Profile") {
-		t.Fatalf("quota_exhausted summary = %q", notice.Summary)
+		t.Fatalf("task_quota summary = %q", notice.Summary)
 	}
 
 	var decision store.Decision
@@ -394,10 +343,15 @@ func newQuotaFixture(t *testing.T, settings [][2]string) *quotaFixture {
 	for _, setting := range append([][2]string{{"defaults.delivery", "local"}, {"defaults.auto_teardown", "never"}}, settings...) {
 		runPosse(t, base.binary, base.repo, base.env, "config", "set", setting[0], setting[1])
 	}
-	for kind, screen := range quotaScreens {
-		// A launch whose Profile model is quota-primary, quota-silent or
-		// quota-exit does some work, then prints its harness's quota screen. Any other launch
-		// records whether that work is still in its Sandbox.
+	for _, kind := range []string{"claude", "codex", "pi", "opencode"} {
+		// Codex sends no usage_limit event, so it only runs as a backup.
+		event, ok := quotaEvents[kind]
+		if !ok {
+			event = [3]string{"codex", "Stop", "{}"}
+		}
+		// A launch whose Profile model is quota-primary or quota-silent does
+		// some work, then sends its harness's usage_limit event. Any other
+		// launch records whether that work is still in its Sandbox.
 		script := fmt.Sprintf(`#!/bin/sh
 set -eu
 if [ "${1:-}" = "--version" ]; then echo '%[1]s 1.0.0'; exit 0; fi
@@ -420,32 +374,14 @@ case "$*" in
 esac
 report working
 case " $* " in
-  *" quota-primary "*|*" quota-silent "*|*" quota-exit "*|*" quota-autocontinue "*|*" quota-background "*)
+  *" quota-primary "*|*" quota-silent "*)
     printf 'work before the quota ran out\n' > quota-work.txt
     printf 'primary %[1]s %%s\n' "$PWD" >> "$POSSE_TEST_ROOT/quota.log"
     attempt=$(grep -c '^primary ' "$POSSE_TEST_ROOT/quota.log")
     while [ ! -e "$POSSE_TEST_ROOT/emit-quota-$attempt" ]; do sleep 0.02; done
-    case " $* " in
-      *" quota-background "*)
-        printf 'Background command completed\nYou\047ve hit your weekly limit · resets Nov 7, 4am (Asia/Bangkok)\n'
-        report blocked
-        while IFS= read -r line; do :; done
-        exit 0
-        ;;
-      *" quota-autocontinue "*) printf '%%s' %[3]s ;;
-      *) printf '%%s' %[2]s ;;
-    esac
-    # A quota-silent harness never reports the end of its turn, so Herdr keeps
-    # showing it working, as Claude did during the 2026-10-25 stall.
-    case " $* " in *" quota-silent "*) continue_silently=1 ;; *) continue_silently=0 ;; esac
-    if [ "$continue_silently" = 1 ]; then while IFS= read -r line; do :; done; exit 0; fi
-    # A quota-exit harness quits after its message once Herdr has detected it,
-    # as a real agent would, leaving the shell behind.
-    case " $* " in *" quota-exit "*) i=0; while herdr agent get "$HERDR_PANE_ID" 2>/dev/null | grep -q '"launch_pending":true' && [ $i -lt 1000 ]; do sleep 0.02; i=$((i+1)); done; herdr pane release-agent "$HERDR_PANE_ID" --source posse.fake --agent %[1]s >/dev/null 2>&1; exit 0 ;; esac
-    report idle
-    # Herdr runs plugin hooks outside the Worker's process group.
-    "$POSSE_E2E_POSSE_BIN" _event claude Stop '{}' >> "$POSSE_TEST_ROOT/ingest.log" 2>&1
-    setsid env -u POSSE_TASK_ID "$POSSE_E2E_POSSE_BIN" list >> "$POSSE_TEST_ROOT/ingest.log" 2>&1 </dev/null &
+    # A quota-silent harness never reports the end of its turn.
+    case " $* " in *" quota-silent "*) ;; *) report idle ;; esac
+    "$POSSE_E2E_POSSE_BIN" _event %[2]s %[3]s %[4]s >> "$POSSE_TEST_ROOT/ingest.log" 2>&1
     ;;
   *)
     if [ -f quota-work.txt ]; then found='found work'; else found='missing work'; fi
@@ -454,7 +390,7 @@ case " $* " in
     ;;
 esac
 while IFS= read -r line; do :; done
-`, kind, shellQuote(screen), shellQuote(claudeAutoContinueScreen))
+`, kind, event[0], event[1], shellQuote(event[2]))
 		if err := os.WriteFile(filepath.Join(base.root, "bin", kind), []byte(script), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -481,9 +417,9 @@ func (fixture *quotaFixture) startWithoutEmittingQuota(t *testing.T) store.Task 
 	return fixture.base.mustTask(t, "t1")
 }
 
-// emitQuota lets the quota-primary launch numbered attempt print its quota
-// screen once Posse records that launch as working, as a real harness would
-// only exhaust its quota mid-turn.
+// emitQuota lets the quota-primary launch numbered attempt send its
+// usage_limit event once Posse records that launch as working, as a real
+// harness would only exhaust its quota mid-turn.
 func (fixture *quotaFixture) emitQuota(t *testing.T, attempt int) {
 	t.Helper()
 	if !waitForCondition(45*time.Second, func() bool {
@@ -524,6 +460,17 @@ func (fixture *quotaFixture) hasNotice(t *testing.T, kind string) bool {
 		}
 	}
 	return false
+}
+
+func (fixture *quotaFixture) noticeCount(t *testing.T, kind string) int {
+	t.Helper()
+	count := 0
+	for _, notice := range noticesForTask(t, fixture.base, fixture.base.mustTask(t, "t1").ID) {
+		if notice.Kind == kind {
+			count++
+		}
+	}
+	return count
 }
 
 func (fixture *quotaFixture) waitNotice(t *testing.T, kind string) store.Notice {
