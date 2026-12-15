@@ -262,9 +262,10 @@ func TestStartCrashImmediatelyAfterTaskCreationIsRecovered(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	fixture.resumeActions(t)
 	code, output = fixture.run(t, "", "list")
 	if code != 0 {
-		t.Fatalf("list failed while recovering the interrupted start: code=%d output=%s", code, output)
+		t.Fatalf("list failed after recovering the interrupted start: code=%d output=%s", code, output)
 	}
 	if err := fixture.openDB(t, func(db *store.DB) error {
 		intents, err := db.Actions(context.Background(), fixture.project.ID)
