@@ -26,16 +26,8 @@ func ClaudeTrust(worktreePath, projectRoot string, repository ...string) error {
 	if err := validateLinkedWorktree(worktreePath, gitRoot); err != nil {
 		return fmt.Errorf("refuse Claude trust registration: %w", err)
 	}
-	trusted := []string{worktreePath}
-	// Claude Code checks the symlink-resolved working directory, and trusts a
-	// worktree through its repository, the mirror for a Task, by that
-	// repository's symlink-resolved path.
-	for _, path := range []string{worktreePath, gitRoot} {
-		if resolved, err := filepath.EvalSymlinks(path); err == nil {
-			trusted = append(trusted, resolved)
-		}
-	}
-	return registerClaudeTrust(projectRoot, trusted...)
+	// Claude Code trusts a worktree through its repository, the mirror for a Task.
+	return registerClaudeTrust(projectRoot, worktreePath, gitRoot)
 }
 
 // ClaudeTrustWorkspace trusts a workspace Sandbox folder like the workspace root it
@@ -46,26 +38,14 @@ func ClaudeTrustWorkspace(sandboxPath, workspaceRoot string, members map[string]
 			return fmt.Errorf("refuse Claude trust registration for %s: %w", worktree, err)
 		}
 	}
-	resolvedSandbox, err := filepath.EvalSymlinks(sandboxPath)
-	if err != nil {
+	if resolvedSandbox, err := filepath.EvalSymlinks(sandboxPath); err != nil {
 		return err
-	}
-	if resolvedRoot, err := filepath.EvalSymlinks(workspaceRoot); err != nil {
+	} else if resolvedRoot, err := filepath.EvalSymlinks(workspaceRoot); err != nil {
 		return err
 	} else if filepath.Clean(resolvedSandbox) == filepath.Clean(resolvedRoot) {
 		return fmt.Errorf("refuse Claude trust registration: the Sandbox cannot be the workspace root")
 	}
-	return registerClaudeTrust(workspaceRoot, sandboxPath, resolvedSandbox)
-}
-
-// ClaudeTrustConfig trusts sandboxPath and its symlink-resolved path in the
-// Claude config file at storePath, such as a Worker's private copy.
-func ClaudeTrustConfig(storePath, sandboxPath string) error {
-	resolved, err := filepath.EvalSymlinks(sandboxPath)
-	if err != nil {
-		return err
-	}
-	return updateClaudeTrust(storePath, sandboxPath, resolved)
+	return registerClaudeTrust(workspaceRoot, sandboxPath)
 }
 
 func registerClaudeTrust(projectRoot string, trustedPaths ...string) error {
@@ -73,10 +53,17 @@ func registerClaudeTrust(projectRoot string, trustedPaths ...string) error {
 	if err != nil {
 		return err
 	}
-	return updateClaudeTrust(storePath, projectRoot, trustedPaths...)
+	return ClaudeTrustConfig(storePath, projectRoot, trustedPaths...)
 }
 
-func updateClaudeTrust(storePath, projectRoot string, trustedPaths ...string) error {
+// ClaudeTrustConfig trusts projectRoot and trustedPaths in the Claude config at
+// storePath, each trusted path also by the symlink-resolved path Claude checks.
+func ClaudeTrustConfig(storePath, projectRoot string, trustedPaths ...string) error {
+	for _, path := range trustedPaths {
+		if resolved, err := filepath.EvalSymlinks(path); err == nil {
+			trustedPaths = append(trustedPaths, resolved)
+		}
+	}
 	for attempt := 0; attempt < 3; attempt++ {
 		original, root, mode, err := readClaudeStoreFile(storePath)
 		if err != nil {
@@ -291,7 +278,7 @@ func readClaudeStoreFile(path string) ([]byte, map[string]json.RawMessage, fs.Fi
 	contents, err := os.ReadFile(path)
 	mode := fs.FileMode(0o600)
 	if os.IsNotExist(err) {
-		contents = nil
+		contents = []byte{}
 	} else if err != nil {
 		return nil, nil, 0, err
 	} else if info, statErr := os.Stat(path); statErr != nil {
@@ -339,34 +326,11 @@ func rejectNonregular(path string) error {
 }
 
 func atomicWrite(path string, contents []byte, mode os.FileMode) error {
-	directory := filepath.Dir(path)
-	if err := os.MkdirAll(directory, 0o700); err != nil {
-		return err
-	}
-	temp, err := os.CreateTemp(directory, ".posse-prepare-*")
-	if err != nil {
-		return err
-	}
-	tempPath := temp.Name()
-	defer os.Remove(tempPath)
-	if err := temp.Chmod(mode); err != nil {
-		_ = temp.Close()
-		return err
-	}
-	if _, err := temp.Write(contents); err != nil {
-		_ = temp.Close()
-		return err
-	}
-	if err := temp.Sync(); err != nil {
-		_ = temp.Close()
-		return err
-	}
-	if err := temp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tempPath, path)
+	return atomicWriteIfUnchanged(path, contents, mode, nil)
 }
 
+// atomicWriteIfUnchanged replaces path unless its contents differ from a
+// non-nil original.
 func atomicWriteIfUnchanged(path string, contents []byte, mode os.FileMode, original []byte) error {
 	directory := filepath.Dir(path)
 	if err := os.MkdirAll(directory, 0o700); err != nil {
@@ -393,14 +357,14 @@ func atomicWriteIfUnchanged(path string, contents []byte, mode os.FileMode, orig
 	if err := temp.Close(); err != nil {
 		return err
 	}
-	current, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		current = nil
-	} else if err != nil {
-		return err
-	}
-	if !bytes.Equal(current, original) {
-		return errClaudeStoreChanged
+	if original != nil {
+		current, err := os.ReadFile(path)
+		if err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		if !bytes.Equal(current, original) {
+			return errClaudeStoreChanged
+		}
 	}
 	return os.Rename(tempPath, path)
 }

@@ -308,15 +308,11 @@ func workerConfinementEnvironment(home, sandbox, scratch, taskHome, kind, mode s
 		return nil, err
 	}
 	protectedPaths, err := buildHarnessConfig(layout, layout.userDir(userHome), userHome, configDir, stateDir)
+	if err == nil && kind == "claude" { // the private Claude config outlives relaunches
+		err = prepare.ClaudeTrustConfig(filepath.Join(stateDir, layout.envKey, ".claude.json"), requestedSandbox, requestedSandbox)
+	}
 	if err != nil {
 		return nil, err
-	}
-	// The private Claude config outlives relaunches, so every launch trusts
-	// the Sandbox there, also by the resolved path Claude checks.
-	if kind == "claude" {
-		if err := prepare.ClaudeTrustConfig(filepath.Join(stateDir, layout.envKey, ".claude.json"), requestedSandbox); err != nil {
-			return nil, err
-		}
 	}
 	if err := checkProtectedOutsideWritable(append(protectedPaths, configDir), writable); err != nil {
 		return nil, err
