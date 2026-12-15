@@ -101,7 +101,7 @@ func (s *Service) dispatchNoticeCommand(ctx context.Context, db *store.DB, proje
 
 func noticeNeedsUser(notice store.Notice, mergeAutonomy string) bool {
 	switch notice.Kind {
-	case "needs_decision", "message_delivery_uncertain", "maintenance_failing",
+	case "needs_decision", "worker_question", "message_delivery_uncertain", "maintenance_failing",
 		"task_failed", "task_exited", "task_stuck", "task_approval_wait", "task_quota", "pr_closed",
 		"pr_merged_ungated", "review_policy_violation", "head_discontinuity",
 		"task_done", "pr_merged", "merge_readiness_withdrawn":

@@ -73,6 +73,10 @@ func (s *Service) workerLaunchEnvironment(home, sandbox, scratch, taskHome, kind
 	for key, value := range confined {
 		env[key] = value
 	}
+	// pnpm switched from npm_config_* to pnpm_config_* in v11.
+	storeDir := filepath.Join(home, "cache", kind, "pnpm-store")
+	env["npm_config_store_dir"] = storeDir
+	env["pnpm_config_store_dir"] = storeDir
 	project := filepath.Base(filepath.Dir(filepath.Dir(taskHome)))
 	return eventEnvironment(home, project, filepath.Base(taskHome), filepath.Join(taskHome, "events"), kind, env)
 }

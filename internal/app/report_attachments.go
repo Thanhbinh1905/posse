@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -641,8 +640,20 @@ func validateWorkspaceRootContext(ctx context.Context, db *store.DB, home string
 	if err != nil {
 		return err
 	}
-	if !maps.Equal(actual, baseline.Files) {
-		return fmt.Errorf("shared workspace-root files changed; this Task's root context is read-only")
+	var changed []string
+	for path, state := range actual {
+		if before, ok := baseline.Files[path]; !ok || before != state {
+			changed = append(changed, path)
+		}
+	}
+	for path := range baseline.Files {
+		if _, ok := actual[path]; !ok {
+			changed = append(changed, path)
+		}
+	}
+	if len(changed) > 0 {
+		sort.Strings(changed)
+		return fmt.Errorf("shared workspace-root files changed: %q; this Task's root context is read-only", changed)
 	}
 	if rootContext == "read-only" {
 		return verifyWorkspaceRootReadOnly(task.WorktreePath, members)

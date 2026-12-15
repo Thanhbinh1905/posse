@@ -180,6 +180,42 @@ func (s *Service) taskPaneProcesses(ctx context.Context, project store.Project, 
 	return panes, nil
 }
 
+// A failed launch can leave an incomplete command in the interactive shell.
+// Pin that shell before rechecking ownership. Herdr removes its pane on exit.
+func (s *Service) stopLaunchShell(ctx context.Context, task store.Task) error {
+	info, err := s.sandboxPaneProcessInfo(ctx, task.PaneID)
+	if err != nil {
+		return err
+	}
+	if info.ForegroundProcessGroup != info.ShellPID {
+		return agentStopPaneChanged(task.PaneID)
+	}
+	shell, err := openSandboxProcessHandle(info.ShellPID)
+	if err != nil {
+		return err
+	}
+	defer shell.Close()
+	snapshot, err := s.snapshot(ctx)
+	if err != nil {
+		return err
+	}
+	pane, found := paneByID(snapshot.Panes, task.PaneID)
+	if !found || pane.Agent != "" || pane.WorkspaceID != task.HerdrWorkspaceID ||
+		task.PaneLabel == "" || pane.Label != task.PaneLabel || !samePath(pane.CWD, task.WorktreePath) {
+		return agentStopPaneChanged(task.PaneID)
+	}
+	current, err := s.sandboxPaneProcessInfo(ctx, task.PaneID)
+	if err != nil {
+		return err
+	}
+	name, _, _ := foregroundProcess(current, shell.PID())
+	if current.ShellPID != shell.PID() || current.ForegroundProcessGroup != shell.PID() ||
+		!slices.Contains([]string{"sh", "bash", "dash", "zsh", "ksh", "fish"}, strings.TrimPrefix(name, "-")) {
+		return agentStopPaneChanged(task.PaneID)
+	}
+	return shell.Signal(syscall.SIGHUP)
+}
+
 func stopPaneProcessGroups(info paneProcessInfo) error {
 	groups := []int{info.ShellPID}
 	if info.ForegroundProcessGroup > 1 && info.ForegroundProcessGroup != info.ShellPID {
