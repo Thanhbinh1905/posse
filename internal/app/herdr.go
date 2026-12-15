@@ -73,22 +73,12 @@ func (s *Service) typeIntoBefore(ctx context.Context, paneID, method string, par
 }
 
 func (s *Service) verifyWorkerForeground(ctx context.Context, paneID, agent string) error {
-	raw, err := s.herdrCall(ctx, "pane.process_info", map[string]any{"pane_id": paneID})
+	info, err := s.sandboxPaneProcessInfo(ctx, paneID)
 	if err != nil {
 		return axi.Failure("worker_exited", "Worker process is not available in its pane", false, err.Error())
 	}
-	var response struct {
-		ProcessInfo paneProcessInfo `json:"process_info"`
-	}
-	if err := json.Unmarshal(raw, &response); err != nil {
-		return err
-	}
-	info := response.ProcessInfo
-	if info.PaneID != paneID || info.ShellPID <= 1 || info.ForegroundProcessGroup <= 1 {
-		return axi.Failure("worker_exited", "Worker process is not the pane's foreground process", false, "Run `posse relaunch <task>` to restart the Worker")
-	}
 	name, _, found := foregroundProcess(info, info.ForegroundProcessGroup)
-	if !found || !processRunsAgent(name, info.ForegroundProcesses, info.ForegroundProcessGroup, agent) {
+	if info.ForegroundProcessGroup <= 1 || !found || !processRunsAgent(name, info.ForegroundProcesses, info.ForegroundProcessGroup, agent) {
 		return axi.Failure("worker_exited", "Worker process is not the pane's foreground process", false, "Run `posse relaunch <task>` to restart the Worker")
 	}
 	if _, _, err := store.ProcessIdentityForPID(info.ForegroundProcessGroup); err != nil {
@@ -179,12 +169,8 @@ func (s *Service) paneShellName(ctx context.Context, paneID string) string {
 	if err != nil {
 		return ""
 	}
-	for _, process := range info.ForegroundProcesses {
-		if process.PID == info.ShellPID {
-			return process.Name
-		}
-	}
-	return ""
+	name, _, _ := foregroundProcess(info, info.ShellPID)
+	return name
 }
 
 var shellFunctionName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
@@ -651,21 +637,12 @@ func (s *Service) clearStoppedPaneAgentAuthority(ctx context.Context, paneID, ex
 // paneAgentGroup returns the pane's foreground process group when it is not
 // the pane's shell, and 0 when the shell is in the foreground.
 func (s *Service) paneAgentGroup(ctx context.Context, paneID string) (int, error) {
-	raw, err := s.herdrCall(ctx, "pane.process_info", map[string]any{"pane_id": paneID})
+	info, err := s.paneProcesses(ctx, paneID)
 	if err != nil {
 		return 0, err
 	}
-	var result struct {
-		ProcessInfo struct {
-			ForegroundProcessGroupID int `json:"foreground_process_group_id"`
-			ShellPID                 int `json:"shell_pid"`
-		} `json:"process_info"`
-	}
-	if err := json.Unmarshal(raw, &result); err != nil {
-		return 0, fmt.Errorf("decode pane process info: %w", err)
-	}
-	group := result.ProcessInfo.ForegroundProcessGroupID
-	if group <= 1 || group == result.ProcessInfo.ShellPID {
+	group := info.ForegroundProcessGroup
+	if group <= 1 || group == info.ShellPID {
 		return 0, nil
 	}
 	return group, nil

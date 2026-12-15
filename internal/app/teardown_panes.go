@@ -188,22 +188,11 @@ func (s *Service) requireNoLiveTaskAgent(ctx context.Context, project store.Proj
 		if !ownsTaskPane(snapshot, project, task, tabs, pane) {
 			continue
 		}
-		raw, err := s.herdrCall(ctx, "pane.process_info", map[string]any{"pane_id": pane.PaneID})
+		info, err := s.sandboxPaneProcessInfo(ctx, pane.PaneID)
 		if err != nil {
 			return axi.Failure("discard_agent_identity_unavailable", "cannot verify the Task pane's foreground process", true, err.Error(), identityHelp)
 		}
-		var info struct {
-			ProcessInfo struct {
-				PaneID                 string `json:"pane_id"`
-				ShellPID               int    `json:"shell_pid"`
-				ForegroundProcessGroup int    `json:"foreground_process_group_id"`
-			} `json:"process_info"`
-		}
-		if err := json.Unmarshal(raw, &info); err != nil || info.ProcessInfo.PaneID != pane.PaneID || info.ProcessInfo.ShellPID <= 1 {
-			return axi.Failure("discard_agent_identity_unavailable", "Herdr did not return a valid process identity for the Task pane", true, pane.PaneID, identityHelp)
-		}
-		foreground := info.ProcessInfo.ForegroundProcessGroup
-		if foreground > 1 && foreground != info.ProcessInfo.ShellPID {
+		if foreground := info.ForegroundProcessGroup; foreground > 1 && foreground != info.ShellPID {
 			if pane.Agent != "" {
 				return axi.Failure("discard_live_agent", "refusing to discard a Task while its Worker agent is still running", false, "Interrupted discard recovery will not retarget a live Worker. Inspect it, then run `posse teardown "+taskIDString(task.Seq)+" --discard --user-approved \"<User's words>\"` to stop it")
 			}
@@ -214,6 +203,14 @@ func (s *Service) requireNoLiveTaskAgent(ctx context.Context, project store.Proj
 }
 
 func (s *Service) sandboxPaneProcessInfo(ctx context.Context, paneID string) (paneProcessInfo, error) {
+	info, err := s.paneProcesses(ctx, paneID)
+	if err == nil && (info.PaneID != paneID || info.ShellPID <= 1) {
+		return paneProcessInfo{}, fmt.Errorf("herdr did not return a valid process identity")
+	}
+	return info, err
+}
+
+func (s *Service) paneProcesses(ctx context.Context, paneID string) (paneProcessInfo, error) {
 	raw, err := s.herdrCall(ctx, "pane.process_info", map[string]any{"pane_id": paneID})
 	if err != nil {
 		return paneProcessInfo{}, err
@@ -221,13 +218,8 @@ func (s *Service) sandboxPaneProcessInfo(ctx context.Context, paneID string) (pa
 	var response struct {
 		ProcessInfo paneProcessInfo `json:"process_info"`
 	}
-	if err := json.Unmarshal(raw, &response); err != nil {
-		return paneProcessInfo{}, err
-	}
-	if response.ProcessInfo.PaneID != paneID || response.ProcessInfo.ShellPID <= 1 {
-		return paneProcessInfo{}, fmt.Errorf("herdr did not return a valid process identity")
-	}
-	return response.ProcessInfo, nil
+	err = json.Unmarshal(raw, &response)
+	return response.ProcessInfo, err
 }
 
 func foregroundProcess(info paneProcessInfo, foreground int) (name, cwd string, found bool) {
@@ -237,15 +229,6 @@ func foregroundProcess(info paneProcessInfo, foreground int) (name, cwd string, 
 		}
 	}
 	return "", "", false
-}
-
-func snapshotPane(snapshot herdr.Snapshot, paneID string) (herdr.Pane, bool) {
-	for _, pane := range snapshot.Panes {
-		if pane.PaneID == paneID {
-			return pane, true
-		}
-	}
-	return herdr.Pane{}, false
 }
 
 // waitTaskPanesGone verifies Herdr removed the Task's panes, allowing it a
@@ -396,7 +379,7 @@ func (s *Service) verifyTaskPanesClosed(ctx context.Context, project store.Proje
 		}
 	}
 	for paneID := range plan.paneIDs {
-		if _, found := snapshotPane(snapshot, paneID); !found {
+		if _, found := paneByID(snapshot.Panes, paneID); !found {
 			result.Closed = append(result.Closed, paneID)
 		}
 	}
