@@ -746,6 +746,8 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 		}
 	}
 	runPosse(t, posseBinary, repo, leadEnv, "up", "--all")
+	// The restarted Lead's next command resumes interrupted intents.
+	runPosse(t, posseBinary, repo, leadEnv, "list")
 	if !waitForCondition(30*time.Second, func() bool {
 		observer, openErr := store.OpenReadOnly(home)
 		if openErr != nil {

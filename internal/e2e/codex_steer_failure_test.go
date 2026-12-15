@@ -32,6 +32,7 @@ func testCodexSteerFailureNotice(t *testing.T, late bool) {
             os.unlink(finish)
             os.write(1, b"\x1b]0;Codex\x07\r\n\r\n\xe2\x80\xba Ask Codex to do anything\r\n")
             subprocess.run(["herdr", "pane", "release-agent", pane, "--source", "posse.test", "--agent", "codex"], check=True, stdout=subprocess.DEVNULL)
+            subprocess.run([os.environ["POSSE_E2E_POSSE_BIN"], "_event", "codex", "Stop", "{}"], check=True, stdout=subprocess.DEVNULL)
         if not select.select([fd], [], [], 0.05)[0]:
             continue
         value = os.read(fd, 1)`, 1)

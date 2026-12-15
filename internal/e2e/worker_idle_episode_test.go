@@ -29,9 +29,7 @@ func TestWorkerIdleNoticeIsRaisedOncePerIdleEpisode(t *testing.T) {
 	if err := f.db.Transition(ctx, taskID, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
 		t.Fatal(err)
 	}
-	snapshot := func(status string) herdr.Snapshot {
-		return herdr.Snapshot{Panes: []herdr.Pane{{PaneID: workerPane, WorkspaceID: workspaceID, Label: "posse:shop:t1", Agent: "claude", AgentStatus: status}}}
-	}
+	snapshot := herdr.Snapshot{Panes: []herdr.Pane{{PaneID: workerPane, WorkspaceID: workspaceID, Label: "posse:shop:t1", Agent: "claude"}}}
 	idleNotices := func() int {
 		notices, err := f.db.Notices(ctx, f.project.ID, false)
 		if err != nil {
@@ -46,21 +44,29 @@ func TestWorkerIdleNoticeIsRaisedOncePerIdleEpisode(t *testing.T) {
 		return count
 	}
 	now := time.Now().Truncate(time.Millisecond)
-	reconcile := func(status string, at time.Duration) {
+	hook := func(event string) {
 		t.Helper()
-		if _, err := runtime.ReconcileSnapshot(ctx, f.db, f.project.ID, snapshot(status), now.Add(at), time.Minute); err != nil {
+		workerEnv := setEnv(setEnv(f.env, "POSSE_PROJECT", f.project.Name), "POSSE_TASK", "t1")
+		runPosse(t, f.binary, f.repo, workerEnv, "_event", "claude", event, "{}")
+	}
+	reconcile := func(at time.Duration) {
+		t.Helper()
+		if _, err := runtime.ReconcileSnapshot(ctx, f.db, f.project.ID, snapshot, now.Add(at), time.Minute); err != nil {
 			t.Fatal(err)
 		}
 	}
+	hook("Stop")
 	for _, at := range []time.Duration{0, time.Minute, 2 * time.Minute, 3 * time.Minute} {
-		reconcile("idle", at)
+		reconcile(at)
 	}
 	if got := idleNotices(); got != 1 {
 		t.Fatalf("first idle episode raised %d worker_idle Notices, want 1", got)
 	}
-	reconcile("working", 4*time.Minute)
+	hook("UserPromptSubmit")
+	reconcile(4 * time.Minute)
+	hook("Stop")
 	for _, at := range []time.Duration{5 * time.Minute, 6 * time.Minute, 7 * time.Minute, 8 * time.Minute} {
-		reconcile("idle", at)
+		reconcile(at)
 	}
 	if got := idleNotices(); got != 2 {
 		t.Fatalf("after a second idle episode in the same launch there are %d worker_idle Notices, want 2", got)
