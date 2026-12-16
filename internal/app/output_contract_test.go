@@ -50,6 +50,9 @@ func TestTaskOutputContract(t *testing.T) {
 				}
 			} else {
 				kind, summary = "task_exited", "pane unavailable"
+				if _, err := db.ExecContext(ctx, `UPDATE tasks SET agent_absent_since=1 WHERE id=?`, id); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if _, err := db.CreateNotice(ctx, store.Notice{ProjectID: project.ID, TaskID: id, Kind: kind, Summary: summary}); err != nil {
 				t.Fatal(err)

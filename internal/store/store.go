@@ -1621,6 +1621,9 @@ func (db *DB) Declare(ctx context.Context, task Task, d Declaration) (int64, err
 			return 0, err
 		}
 	}
+	if _, err := tx.ExecContext(ctx, `UPDATE tasks SET updated_at=? WHERE id=?`, now, task.ID); err != nil {
+		return 0, err
+	}
 	if pr, _ := d.Data["pr_url"].(string); pr != "" {
 		if _, err := tx.ExecContext(ctx, `UPDATE tasks SET pr_url=? WHERE id=?`, pr, task.ID); err != nil {
 			return 0, err
