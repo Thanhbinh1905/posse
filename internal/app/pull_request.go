@@ -15,7 +15,6 @@ import (
 
 	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/config"
-	"github.com/thanhbinh1905/posse/internal/runtime"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
@@ -1122,43 +1121,6 @@ func (s *Service) retrySpecReadyChecks(ctx context.Context, db *store.DB, projec
 func reviewGateRefusal(err error) bool {
 	var failure *axi.Error
 	return errors.As(err, &failure) && !failure.Retryable
-}
-
-// refreshFailedObservedPRChecks re-polls the forge when the stored observation
-// of this head shows failed checks. A rerun replaces the failed check runs with
-// pending ones, and the stored observation lags the poll interval. Poll errors
-// fall back to the stored observation.
-func (s *Service) refreshFailedObservedPRChecks(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, taskID int64, repo, prURL, headSHA string) {
-	if rejectFailedObservedPRChecks(ctx, db, taskID, repo, prURL, headSHA) == nil {
-		return
-	}
-	pollCtx, cancel := context.WithTimeout(ctx, runtime.ReconcileBudget)
-	defer cancel()
-	_ = s.pollProjectPullRequests(pollCtx, db, project, cfg, true)
-}
-
-func rejectFailedObservedPRChecks(ctx context.Context, db *store.DB, taskID int64, repo, prURL, headSHA string) error {
-	var observation store.PRObservation
-	var err error
-	if repo == "" {
-		observation, err = db.LatestPRObservation(ctx, taskID)
-	} else {
-		observation, err = db.LatestMemberPRObservation(ctx, taskID, repo)
-	}
-	if err != nil {
-		if store.IsNotFound(err) {
-			return nil
-		}
-		return err
-	}
-	if observation.PRURL != prURL || observation.HeadSHA != headSHA {
-		return nil
-	}
-	checks := decodeChecks(observation.Checks)
-	if checks.State == "FAILURE" || len(checks.Failures) > 0 {
-		return axi.Failure("checks_failed", "current pull request head has failed required checks", false, "Fix the failed checks and publish the current head before signalling done")
-	}
-	return nil
 }
 
 func pullRequestDisplay(ctx context.Context, db *store.DB, task store.Task) (map[string]any, string, error) {

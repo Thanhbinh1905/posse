@@ -1,5 +1,5 @@
 1304 internal/app/merge.go
-1204 internal/app/pull_request.go
+1166 internal/app/pull_request.go
 1383 internal/app/pull_request_watch_test.go
 1593 internal/app/pull_requests_test.go
 1207 internal/app/read.go
