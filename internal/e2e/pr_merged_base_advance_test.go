@@ -9,8 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/thanhbinh1905/posse/internal/store"
 )
 
 func TestMergedPRSettlesAfterTargetAdvancesPastPublishedHead(t *testing.T) {
@@ -51,7 +49,7 @@ func TestMergedPRSettlesAfterTargetAdvancesPastPublishedHead(t *testing.T) {
 	}
 	gitTest(t, f.env, task.WorktreePath, "fetch", "origin", target+":refs/remotes/origin/"+target)
 	f.writeGraphQL(t, "pr1", "MERGED", "SUCCESS", "APPROVED", "MERGEABLE", mergedHead, task.GatedSHA)
-	if err := f.db.Transition(context.Background(), task.ID, store.StateMerging, store.StateDone, "cli", "external merge observation delayed"); err != nil {
+	if err := declareForTest(context.Background(), f.db, task.ID, "done"); err != nil {
 		t.Fatal(err)
 	}
 	command := exec.Command(f.binary, "teardown", "t1")
@@ -70,7 +68,7 @@ func TestMergedPRSettlesAfterTargetAdvancesPastPublishedHead(t *testing.T) {
 		t.Fatalf("discard disagreed with the settled Task state: %v\n%s", err, output)
 	}
 	settled := f.mustTask(t, "t1")
-	if settled.State != store.StateMerged && settled.State != store.StateTornDown {
+	if legacyState(settled) != stateMerged && legacyState(settled) != stateTornDown {
 		t.Fatalf("externally merged PR did not settle on the next poll: state=%s", settled.State)
 	}
 	if settled.MergedRef != mergedHead {

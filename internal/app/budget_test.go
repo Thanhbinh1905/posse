@@ -161,7 +161,7 @@ func TestBudgetCrossingsRaiseOneNoticeAndDecisionPerScopeWithoutStoppingWorker(t
 		t.Fatalf("usage across launches = %d, %v", summed, err)
 	}
 	task, err := db.Task(ctx, f.project.ID, "t1")
-	if err != nil || task.State != store.StateWorking {
+	if err != nil || task.State != store.StateActive {
 		t.Fatalf("budget crossing stopped Worker: task=%#v err=%v", task, err)
 	}
 }
@@ -174,11 +174,11 @@ func TestBudgetDecisionsExpireWithTheirWorkerAndPeriod(t *testing.T) {
 		launches   bool
 	}{
 		{name: "worker relaunch", origin: func() string { return "budget:task:1" }, launches: true},
-		{name: "task completion", origin: func() string { return "budget:task:1" }, transition: store.StateDone},
+		{name: "task completion", origin: func() string { return "budget:task:1" }, transition: stateDone},
 		{name: "daily period rollover", origin: func() string { return "budget:daily:" + time.Now().AddDate(0, 0, -1).Format(time.DateOnly) }},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			f := newPRMergeFixture(t, "local", store.StateWorking)
+			f := newPRMergeFixture(t, "local", stateWorking)
 			defer f.db.Close()
 			ctx := context.Background()
 			decision, err := f.db.RaiseDecision(ctx, store.DecisionRequest{
@@ -194,7 +194,7 @@ func TestBudgetDecisionsExpireWithTheirWorkerAndPeriod(t *testing.T) {
 				}
 			}
 			if test.transition != "" {
-				if err := f.db.Transition(ctx, f.task.ID, store.StateWorking, test.transition, "worker", "finished"); err != nil {
+				if err := declareForTest(ctx, f.db, f.task.ID, string(test.transition)); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -216,7 +216,7 @@ func TestBudgetDecisionsExpireWithTheirWorkerAndPeriod(t *testing.T) {
 func TestBudgetDecisionAnswersApplyWithoutStoppingTheWorker(t *testing.T) {
 	for _, option := range []string{"continue", "interrupt"} {
 		t.Run(option, func(t *testing.T) {
-			f := newPRMergeFixture(t, "local", store.StateWorking)
+			f := newPRMergeFixture(t, "local", stateWorking)
 			defer f.db.Close()
 			ctx := context.Background()
 			decision, err := f.db.RaiseDecision(ctx, store.DecisionRequest{
@@ -252,7 +252,7 @@ func TestBudgetDecisionAnswersApplyWithoutStoppingTheWorker(t *testing.T) {
 				t.Fatalf("apply %s: %s %s", option, output, stderr)
 			}
 			task, err := f.db.Task(ctx, f.project.ID, "t1")
-			if err != nil || task.State != store.StateWorking {
+			if err != nil || legacyState(task) != stateWorking {
 				t.Fatalf("%s changed Worker state: task=%#v err=%v", option, task, err)
 			}
 			for _, call := range fake.Calls {
@@ -298,7 +298,7 @@ func TestStaleBudgetInterruptCannotApplyAfterItsScopeChanges(t *testing.T) {
 			}
 		}},
 		{name: "task completion", stale: func(t *testing.T, f *prMergeFixture, _ int64) {
-			if err := f.db.Transition(context.Background(), f.task.ID, store.StateWorking, store.StateDone, "worker", "finished"); err != nil {
+			if err := declareForTest(context.Background(), f.db, f.task.ID, "done"); err != nil {
 				t.Fatal(err)
 			}
 		}},
@@ -310,7 +310,7 @@ func TestStaleBudgetInterruptCannotApplyAfterItsScopeChanges(t *testing.T) {
 		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			f := newPRMergeFixture(t, "local", store.StateWorking)
+			f := newPRMergeFixture(t, "local", stateWorking)
 			defer f.db.Close()
 			ctx := context.Background()
 			decision, err := f.db.RaiseDecision(ctx, store.DecisionRequest{
@@ -485,7 +485,7 @@ func TestBudgetEvaluationSkipsFinishedTasks(t *testing.T) {
 	if err := os.WriteFile(sessionPath, []byte(`{"type":"message","message":{"role":"assistant","usage":{"input":50,"output":20,"cacheRead":10,"cacheWrite":5}}}`+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, `UPDATE tasks SET agent_session=?,agent_session_kind='pi',state='torn-down' WHERE project_id=? AND seq=1`, `{"session_id":"finished"}`, f.project.ID); err != nil {
+	if _, err := db.ExecContext(ctx, `UPDATE tasks SET agent_session=?,agent_session_kind='pi',state='closed',close_reason='discarded' WHERE project_id=? AND seq=1`, `{"session_id":"finished"}`, f.project.ID); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := config.Load(f.home, f.project.Name)

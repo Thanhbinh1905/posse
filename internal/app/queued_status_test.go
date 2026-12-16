@@ -26,7 +26,7 @@ func TestQueueProfileRevisesOnlyQueuedLaunchPlan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	predecessorID, err := db.CreateTask(context.Background(), fixture.project.ID, store.Task{Seq: 1, Type: "change", Title: "Slot holder", ShortName: "slot-holder", State: store.StateSpawning})
+	predecessorID, err := db.CreateTask(context.Background(), fixture.project.ID, store.Task{Seq: 1, Type: "change", Title: "Slot holder", ShortName: "slot-holder", State: store.StateActive})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,8 +107,8 @@ func TestQueueProfileRevisesOnlyQueuedLaunchPlan(t *testing.T) {
 	for _, transition := range []struct {
 		from, to store.State
 		actor    string
-	}{{store.StateSpawning, store.StateWorking, "cli"}, {store.StateWorking, store.StateDone, "worker"}, {store.StateDone, store.StateMerging, "cli"}, {store.StateMerging, store.StateMerged, "cli"}} {
-		if err := db.Transition(context.Background(), predecessorID, transition.from, transition.to, transition.actor, "fixture prerequisite completed"); err != nil {
+	}{{stateSpawning, stateWorking, "cli"}, {stateWorking, stateDone, "worker"}, {stateDone, stateMerging, "cli"}, {stateMerging, stateMerged, "cli"}} {
+		if err := declareForTest(context.Background(), db, predecessorID, string(transition.to)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -125,7 +125,7 @@ func TestQueueProfileRevisesOnlyQueuedLaunchPlan(t *testing.T) {
 		t.Fatalf("admit revised Task after restart: %v", err)
 	}
 	started, err := db.Task(context.Background(), fixture.project.ID, "t2")
-	if err != nil || started.State != store.StateWorking || started.Profile != "fast" {
+	if err != nil || legacyState(started) != stateWorking || started.Profile != "fast" {
 		t.Fatalf("revised Profile was not admitted: task=%#v err=%v", started, err)
 	}
 	startedWithFrozenArgs := false
@@ -156,7 +156,7 @@ func TestStatusMakesNoNetworkCallPerQueuedTask(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.CreateTask(context.Background(), fixture.project.ID, store.Task{Seq: 1, Type: "change", Title: "Current Worker", ShortName: "current-worker", State: store.StateSpawning}); err != nil {
+	if _, err := db.CreateTask(context.Background(), fixture.project.ID, store.Task{Seq: 1, Type: "change", Title: "Current Worker", ShortName: "current-worker", State: store.StateActive}); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -277,7 +277,7 @@ func TestOnlyWatchRechecksADeclinedQueuedTask(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 1, Type: "change", Title: "Current Worker", ShortName: "current-worker", State: store.StateSpawning}); err != nil {
+	if _, err := db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 1, Type: "change", Title: "Current Worker", ShortName: "current-worker", State: store.StateActive}); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {

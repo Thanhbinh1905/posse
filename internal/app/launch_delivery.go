@@ -53,10 +53,10 @@ func (s *Service) retryPendingLaunches(ctx context.Context, db *store.DB, projec
 		if found && pane.Agent != "" && pane.AgentStatus != "blocked" && !pane.Focused && snapshot.FocusedPaneID != pane.PaneID {
 			err := s.deliverLaunchPrompt(ctx, pane.PaneID, "Read "+launchPath+" and follow it.")
 			if err == nil {
-				if err := s.refreshWorkerDisplay(ctx, db, project, task.ID, taskKind(cfg, task)); err != nil {
+				if err := db.RecordTaskEvent(ctx, task, "worked"); err != nil {
 					return err
 				}
-				if err := db.Transition(ctx, task.ID, store.StateSpawning, store.StateWorking, "cli", "Delivered the queued launch Brief"); err != nil && err != store.ErrStateRace {
+				if err := s.refreshWorkerDisplay(ctx, db, project, task.ID, taskKind(cfg, task)); err != nil {
 					return err
 				}
 				continue
@@ -213,10 +213,10 @@ func (s *Service) refillQueuedTasks(ctx context.Context, db *store.DB, project s
 					if taskErr != nil {
 						return admitted, taskErr
 					}
-					if predecessor.State != store.StateFailed && predecessor.State != store.StateLost && predecessor.State != store.StateTornDown {
+					if predecessor.State != store.StateClosed && predecessor.Declared != "fail" {
 						continue
 					}
-					if predecessor.State == store.StateTornDown {
+					if predecessor.State == store.StateClosed {
 						decisions, decisionsErr := db.Decisions(ctx, project.ID, false)
 						if decisionsErr != nil {
 							return admitted, decisionsErr

@@ -52,7 +52,7 @@ func TestTaskAddMemberCLIRefusesRepositoryProject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fixture.db.ExecContext(ctx, `UPDATE tasks SET state='working' WHERE id=?`, taskID); err != nil {
+	if err := declareForTest(ctx, fixture.db, taskID, "working"); err != nil {
 		t.Fatal(err)
 	}
 	t.Chdir(repoRoot)
@@ -197,7 +197,10 @@ func admitRunningWorkspacePlan(t *testing.T, fixture *workspaceMergeFixture) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fixture.db.ExecContext(ctx, `UPDATE tasks SET state='working',plan_json=? WHERE id=?`, encoded, fixture.task.ID); err != nil {
+	if _, err := fixture.db.ExecContext(ctx, `UPDATE tasks SET state='active',plan_json=? WHERE id=?`, encoded, fixture.task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.db.ExecContext(ctx, `DELETE FROM signals WHERE task_id=?`, fixture.task.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := fixture.db.ExecContext(ctx, `INSERT INTO task_plan_revisions(task_id,revision,plan_json) VALUES(?,1,?)`, fixture.task.ID, encoded); err != nil {

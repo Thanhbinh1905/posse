@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/taskplan"
@@ -140,7 +139,7 @@ func (db *DB) ReviseTaskPlans(ctx context.Context, revisions []TaskPlanRevision)
 				return err
 			}
 		}
-		result, err := tx.ExecContext(ctx, `UPDATE tasks SET plan_json=?, profile=?, dispatch_rule=?, workflow_run_id=?, plan_revision=?, gated_sha=CASE WHEN state='merging' THEN gated_sha ELSE '' END, updated_at=? WHERE id=? AND plan_json=? AND launches=? AND state=?`,
+		result, err := tx.ExecContext(ctx, `UPDATE tasks SET plan_json=?, profile=?, dispatch_rule=?, workflow_run_id=?, plan_revision=?, gated_sha=CASE WHEN EXISTS(SELECT 1 FROM tasks t WHERE t.id=tasks.id AND (`+mergingSQL+`)) THEN gated_sha ELSE '' END, updated_at=? WHERE id=? AND plan_json=? AND launches=? AND state=?`,
 			data, plan.Launch.ProfileName, plan.Launch.DispatchRule, storedWorkflowRunID(data), storedPlanRevision(data), time.Now().UnixMilli(), task.ID, task.PlanJSON, task.Launches, task.State)
 		if err != nil {
 			return err
@@ -153,7 +152,7 @@ func (db *DB) ReviseTaskPlans(ctx context.Context, revisions []TaskPlanRevision)
 		if _, err := tx.ExecContext(ctx, `INSERT INTO task_plan_revisions(task_id,revision,plan_json) VALUES(?,?,?)`, task.ID, plan.Revision, data); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE task_repos SET gated_sha='' WHERE task_id=? AND EXISTS(SELECT 1 FROM tasks WHERE id=? AND state<>'merging')`, task.ID, task.ID); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE task_repos SET gated_sha='' WHERE task_id=? AND NOT EXISTS(SELECT 1 FROM tasks t WHERE t.id=? AND (`+mergingSQL+`))`, task.ID, task.ID); err != nil {
 			return err
 		}
 		if revision.Repo != nil {
@@ -170,21 +169,11 @@ func (db *DB) ReviseTaskPlans(ctx context.Context, revisions []TaskPlanRevision)
 				reviewRelevant = true
 			}
 		}
-		invalidateReview := reviewRelevant && task.State != StateMerging
+		invalidateReview := reviewRelevant && !task.Merging
 		if invalidateReview {
 			if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO branch_author_invalidated_verdicts(task_id,change_task_id,invalidated_at) SELECT v.task_id,t.reviews_task_id,? FROM review_verdicts v JOIN tasks t ON t.id=v.task_id WHERE t.reviews_task_id=?`, time.Now().UnixMilli(), task.ID); err != nil {
 				return err
 			}
-		}
-		note := fmt.Sprintf("Execution plan revised from %d to %d; changed fields: %s; prior revision evidence invalidated", revision.Previous.Revision, plan.Revision, strings.Join(changedFields, ", "))
-		if invalidateReview {
-			note += "; Review evidence invalidated because review-relevant fields changed"
-		}
-		if task.State == StateMerging {
-			note = fmt.Sprintf("Execution plan revised from %d to %d; changed fields: %s; merge gate retained", revision.Previous.Revision, plan.Revision, strings.Join(changedFields, ", "))
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO transitions(task_id,from_state,to_state,source,note,at) VALUES(?,?,?,?,?,?)`, task.ID, task.State, task.State, "lead", note, time.Now().UnixMilli()); err != nil {
-			return err
 		}
 	}
 	if err := tx.Commit(); err != nil {

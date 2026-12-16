@@ -17,9 +17,9 @@ func TestContractResearchReport(t *testing.T) {
 	const findings = "# Research result\n\nThe CLI preserves the core loop.\n"
 	contractWrite(t, report, findings, 0600)
 	f.done(t, task, "--report", report)
-	f.state(t, "t1", "reported")
+	f.state(t, "t1", "done")
 	f.ok(t, f.repo, f.leadEnv, "teardown", "t1")
-	task = f.state(t, "t1", "torn-down")
+	task = f.state(t, "t1", "reported")
 	if task.PR != "" || task.Branch != "" {
 		t.Fatalf("Research acquired delivery identity: %+v", task)
 	}
@@ -46,7 +46,7 @@ func TestContractReviewVerdictBlocksMerge(t *testing.T) {
 	report := filepath.Join(review.Worktree, "review.md")
 	contractWrite(t, report, "Changes requested: validate the operation.\n", 0600)
 	f.done(t, review, "--report", report, "--verdict", "changes_requested")
-	f.state(t, "t2", "reported")
+	f.state(t, "t2", "done")
 	var view struct {
 		Verdict struct {
 			Verdict string `json:"verdict"`
@@ -65,14 +65,14 @@ func TestContractReviewVerdictBlocksMerge(t *testing.T) {
 	report = filepath.Join(pass.Worktree, "review.md")
 	contractWrite(t, report, "The previous finding was a false positive. Pass.\n", 0600)
 	f.done(t, pass, "--report", report, "--verdict", "pass")
-	f.state(t, "t3", "reported")
+	f.state(t, "t3", "done")
 	contractDecode(t, f.ok(t, f.repo, f.leadEnv, "show", "t3", "--full"), &view)
 	if view.Verdict.Verdict != "pass" {
 		t.Fatalf("later pass not recorded: %+v", view)
 	}
 	f.ok(t, f.repo, f.leadEnv, "merge", "t1")
 	f.ok(t, f.repo, f.leadEnv, "merge", "t1", "--execute", "--user-approved", "Merge the passing review revision")
-	f.state(t, "t1", "torn-down")
+	f.state(t, "t1", "merged")
 	if got := f.head(t, f.repo, "main"); got != head {
 		t.Fatalf("pass landed %s, want %s", got, head)
 	}

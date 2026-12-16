@@ -143,7 +143,7 @@ func watchedPullRequests(ctx context.Context, db *store.DB, project store.Projec
 	}
 	var watched []watchedPR
 	for _, task := range tasks {
-		if task.State == store.StateMerged {
+		if task.Merged() {
 			continue
 		}
 		if !project.IsWorkspace() {
@@ -363,8 +363,6 @@ func prObservationEffect(project store.Project, task store.Task, current store.P
 			extra["declared_head"] = task.GatedSHA
 		}
 		addNotice("pr_merged", task.Title+": pull request merged", extra)
-		effect.TransitionTo = store.StateMerged
-		effect.TransitionNote = "Pull request merged at " + current.MergeCommit
 		effect.MergedRef = current.MergeCommit
 	case "CLOSED":
 		addNotice("pr_closed", task.Title+": pull request closed without merging", nil)
@@ -385,7 +383,7 @@ func prObservationEffect(project store.Project, task store.Task, current store.P
 			addNotice("pr_conflict", task.Title+": pull request is behind its target under strict branch protection", nil)
 		}
 		ready := checks.State == "SUCCESS" && current.Review != "CHANGES_REQUESTED" && current.Review != "REVIEW_REQUIRED" && current.Mergeable == "MERGEABLE"
-		if ready && !checks.MergeRequested && (task.GatedSHA == "" || task.GatedSHA == current.HeadSHA) && (task.State == store.StateDone || task.State == store.StateMerging) {
+		if ready && !checks.MergeRequested && (task.GatedSHA == "" || task.GatedSHA == current.HeadSHA) && task.Done() {
 			addNotice("merge_ready", task.Title+": pull request checks are ready to merge head "+shortSHA(current.HeadSHA), nil)
 		}
 	}

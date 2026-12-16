@@ -97,14 +97,5 @@ type Task struct {
 	WorkflowRunID        string
 	PlanRevision         int64
 	QueuePriority        int64
-}
-
-type Transition struct {
-	ID        int64
-	TaskID    int64
-	FromState string
-	ToState   string
-	Source    string
-	Note      string
-	At        int64
+	CloseReason          string
 }

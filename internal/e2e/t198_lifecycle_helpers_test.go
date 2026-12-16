@@ -150,7 +150,7 @@ func finishTeardownOwnershipLifecycle(t *testing.T, mode, binary, repo, home, ro
 	}
 
 	current, err := db.Task(context.Background(), project.ID, "t1")
-	if err != nil || current.State != store.StateTornDown {
+	if err != nil || legacyState(current) != stateTornDown {
 		t.Fatalf("terminal Task=%#v err=%v", current, err)
 	}
 	if _, err := os.Stat(scratch); !os.IsNotExist(err) {

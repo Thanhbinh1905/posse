@@ -6,7 +6,7 @@ import (
 )
 
 // PostureRow holds the stored facts of one active Task that postures read.
-// Events count from the Task's latest launch or relaunch.
+// Events and the declaration count from the Task's latest launch or relaunch.
 type PostureRow struct {
 	Task
 	TurnID, TurnAt            int64
@@ -23,8 +23,10 @@ func (db *DB) PostureRows(ctx context.Context, projectID int64) ([]PostureRow, e
 	rows, err := db.QueryContext(ctx, `WITH active AS (
  SELECT t.id, t.seq, t.title, t.state, t.launches, t.worktree_path, t.last_worktree_hash, t.last_progress_at,
  COALESCE((SELECT MAX(a.created_at) FROM actions a WHERE a.task_id=t.id AND a.kind IN ('launch','relaunch')), 0) AS launched_at
- FROM tasks t WHERE t.project_id=? AND t.state IN ('working','stalled') AND t.launches>0)
+ FROM tasks t WHERE t.project_id=? AND t.state='active' AND t.launches>0)
 SELECT t.id, t.seq, t.title, t.state, t.launches, t.worktree_path, t.last_worktree_hash, t.last_progress_at,
+ COALESCE((SELECT s.verb FROM signals s WHERE s.id=(SELECT MAX(id) FROM signals WHERE task_id=t.id AND verb IN ('done','ask','fail'))
+  AND s.at>t.launched_at AND s.at>COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id=t.id),0)),''),
  COALESCE(b.id,0), COALESCE(b.kind,''), COALESCE(b.received_at,0), COALESCE(b.data_json,''),
  COALESCE(l.id,0), COALESCE(l.kind,''), COALESCE(l.received_at,0),
  CASE WHEN l.kind='approval_wait' THEN (SELECT MIN(e.id) FROM events e WHERE e.task_id=t.id AND e.kind='approval_wait'
@@ -46,7 +48,7 @@ LEFT JOIN events u ON u.id=(SELECT e.id FROM events e WHERE e.task_id=t.id AND e
 	for rows.Next() {
 		row := PostureRow{Task: Task{ProjectID: projectID}}
 		var state string
-		if err := rows.Scan(&row.ID, &row.Seq, &row.Title, &state, &row.Launches, &row.WorktreePath, &row.LastWorktreeHash, &row.LastProgressAt,
+		if err := rows.Scan(&row.ID, &row.Seq, &row.Title, &state, &row.Launches, &row.WorktreePath, &row.LastWorktreeHash, &row.LastProgressAt, &row.Declared,
 			&row.TurnID, &row.Turn, &row.TurnAt, &row.TurnData, &row.LastID, &row.Last, &row.LastAt, &row.ApprovalID,
 			&row.LimitID, &row.LimitSource, &row.LimitData, &row.Exited, &row.Pending, &row.Decision); err != nil {
 			return nil, err

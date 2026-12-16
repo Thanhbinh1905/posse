@@ -101,7 +101,7 @@ func TestConcurrentStartsDoNotReportSandboxMissingDuringCheckout(t *testing.T) {
 	}
 	firstDone := false
 	for _, task := range []string{"t1", "t2", "t3", "t4"} {
-		f.waitState(t, task, store.StateWorking)
+		f.waitState(t, task, stateWorking)
 		if task == "t1" {
 			firstDone = true
 		}

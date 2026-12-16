@@ -33,17 +33,14 @@ func seedProductionHistory(t *testing.T, f *prLifecycleFixture) {
 	for i := range historicalTasks {
 		seq := 1000 + i
 		at := start + int64(i)*60_000
-		result, err := tx.ExecContext(ctx, `INSERT INTO tasks(project_id,seq,type,title,state,landing_mode,branch,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)`,
-			f.project.ID, seq, "change", fmt.Sprintf("Historical Task %d", seq), "torn-down", "pr", fmt.Sprintf("posse/t%d", seq), at, at)
+		result, err := tx.ExecContext(ctx, `INSERT INTO tasks(project_id,seq,type,title,state,close_reason,landing_mode,branch,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)`,
+			f.project.ID, seq, "change", fmt.Sprintf("Historical Task %d", seq), "closed", "merged", "pr", fmt.Sprintf("posse/t%d", seq), at, at)
 		if err != nil {
 			t.Fatalf("seed historical Task: %v", err)
 		}
 		taskID, _ := result.LastInsertId()
-		for step, state := range []string{"spawning", "working", "done", "merging", "torn-down"} {
-			exec(`INSERT INTO transitions(task_id,from_state,to_state,source,note,at) VALUES(?,?,?,?,?,?)`, taskID, "queued", state, "cli", "historical", at+int64(step))
-		}
 		for signal := range 6 {
-			exec(`INSERT INTO signals(task_id,verb,note,at) VALUES(?,?,?,?)`, taskID, "working", fmt.Sprintf("historical progress %d", signal), at+int64(signal))
+			exec(`INSERT INTO signals(task_id,verb,note,at) VALUES(?,?,?,?)`, taskID, "ask", fmt.Sprintf("historical progress %d", signal), at+int64(signal))
 		}
 		exec(`INSERT INTO pr_observations(project_id,task_id,pr_url,head_sha,state,checks,observed_at) VALUES(?,?,?,?,?,?,?)`,
 			f.project.ID, taskID, fmt.Sprintf("https://github.com/acme/shop/pull/%d", seq), fmt.Sprintf("%040d", seq), "OPEN", "SUCCESS", at)

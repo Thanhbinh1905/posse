@@ -51,10 +51,23 @@ func workspaceMembers(ctx context.Context, db *store.DB, project store.Project, 
 	return members, nil
 }
 
+func workspaceMergeOpen(members []memberMerge) bool {
+	opened := false
+	for _, member := range members {
+		switch member.repo.State {
+		case store.TaskRepoOpen:
+			return false
+		case store.TaskRepoMerge, store.TaskRepoGated:
+			opened = true
+		}
+	}
+	return opened
+}
+
 func (s *Service) mergeWorkspace(out *axi.Context, db *store.DB, project store.Project, cfg config.Config, task store.Task, merge bool, quote string) (returnErr error) {
 	ctx := out.Context
-	if task.State != store.StateDone && task.State != store.StateMerging {
-		return axi.Failure("merge_refused", "Task must be done or merging before Merge", false, "Run `posse show "+taskIDString(task.Seq)+"` to inspect its state")
+	if !task.Done() {
+		return axi.Failure("merge_refused", "Task needs a current done before Merge", false, "Run `posse show "+taskIDString(task.Seq)+"` to inspect its state")
 	}
 	plan, err := task.AdmittedPlan()
 	if err != nil {
@@ -89,11 +102,10 @@ func (s *Service) mergeWorkspace(out *axi.Context, db *store.DB, project store.P
 			returnErr = finishErr
 		}
 	}()
-	if task.State == store.StateDone {
+	if !workspaceMergeOpen(members) {
 		if err := s.openWorkspaceMerge(ctx, db, project, cfg, task, intent, members); err != nil {
 			return err
 		}
-		task.State = store.StateMerging
 		if members, err = workspaceMembers(ctx, db, project, task); err != nil {
 			return err
 		}
@@ -128,7 +140,13 @@ func (s *Service) mergeWorkspace(out *axi.Context, db *store.DB, project store.P
 	if err != nil {
 		return err
 	}
-	result := axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: string(current.State)}, {Key: "repos", Value: rows}}
+	state := string(current.State)
+	if current.Merged() {
+		state = "merged"
+	} else if current.Merging {
+		state = "merging"
+	}
+	result := axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: state}, {Key: "repos", Value: rows}}
 	if merged {
 		if _, err := s.syncProjectRoot(ctx, db, project, cfg, true); err != nil {
 			return err
@@ -269,10 +287,6 @@ func (s *Service) openWorkspaceMerge(ctx context.Context, db *store.DB, project 
 	if err := requireNoChangesRequested(ctx, db, task); err != nil {
 		return err
 	}
-	note := "Every changed member has a recorded merge head or an open pull request"
-	if err := db.Transition(ctx, task.ID, store.StateDone, store.StateMerging, "cli", note); err != nil {
-		return err
-	}
 	if len(localReady) > 0 {
 		if _, err := db.CreateNotice(ctx, store.Notice{ProjectID: project.ID, TaskID: task.ID, Kind: "merge_ready", Summary: s.unusedRoleSkillsSummary(ctx, db, project, task, task.Title+": "+strings.Join(localHeads, ", ")+" ready to merge locally"), DataJSON: marshalJSON(map[string]any{"repos": localReady, "head_shas": localHeadSHAs})}); err != nil {
 			return err
@@ -296,7 +310,7 @@ func (s *Service) mergeWorkspaceMembers(ctx context.Context, db *store.DB, proje
 				return memberFailure(repo.Repo, err)
 			}
 			if latest != repo.GatedSHA {
-				if err := s.reopenWorkspaceTask(ctx, db, task, repo, "Task branch in "+repo.Repo+" moved after its merge head was recorded"); err != nil {
+				if err := s.reopenWorkspaceTask(ctx, db, repo); err != nil {
 					return err
 				}
 				return axi.Failure("branch_moved", repo.Repo+": Task branch moved after its merge head was recorded", false, "Run `posse merge "+taskIDString(task.Seq)+"` again")
@@ -394,7 +408,7 @@ func (s *Service) mergeMemberPullRequest(ctx context.Context, db *store.DB, proj
 		}
 	}
 	if headSHA != repo.GatedSHA {
-		if err := s.reopenWorkspaceTask(ctx, db, task, repo, "Pull request head in "+repo.Repo+" moved after its merge head was recorded"); err != nil {
+		if err := s.reopenWorkspaceTask(ctx, db, repo); err != nil {
 			return err
 		}
 		return axi.Failure("branch_moved", repo.Repo+": pull request head moved after its merge head was recorded", false, "Run `posse merge "+taskIDString(task.Seq)+"` again")
@@ -484,25 +498,15 @@ func (s *Service) reconcileGitLabMergedMember(ctx context.Context, db *store.DB,
 
 // reopenWorkspaceTask sends a merging Task back to done when one member's branch
 // moved, so the next `posse merge` records that member's current head again.
-func (s *Service) reopenWorkspaceTask(ctx context.Context, db *store.DB, task store.Task, repo store.TaskRepo, note string) error {
+func (s *Service) reopenWorkspaceTask(ctx context.Context, db *store.DB, repo store.TaskRepo) error {
 	repo.State, repo.GatedSHA = store.TaskRepoOpen, ""
-	if err := db.UpdateTaskRepo(ctx, repo); err != nil {
-		return err
-	}
-	current, err := db.TaskByID(ctx, task.ProjectID, task.ID)
-	if err != nil {
-		return err
-	}
-	if current.State != store.StateMerging {
-		return nil
-	}
-	return db.Transition(ctx, task.ID, store.StateMerging, store.StateDone, "cli", note)
+	return db.UpdateTaskRepo(ctx, repo)
 }
 
 // recoverWorkspaceMergeAction settles a workspace Merge that was interrupted: a
 // gated local member whose commit already reached its frozen target is merged.
 func (s *Service) recoverWorkspaceMergeAction(ctx context.Context, db *store.DB, project store.Project, task store.Task, action store.Action) error {
-	if task.State == store.StateMerged || task.State == store.StateTornDown {
+	if task.Merged() || task.State == store.StateClosed {
 		return db.FinishAction(ctx, action.ID, action.ProcessID)
 	}
 	var payload struct {

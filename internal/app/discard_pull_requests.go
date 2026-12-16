@@ -24,7 +24,7 @@ func (s *Service) discardPullRequests(ctx context.Context, db *store.DB, project
 	// A merged Task's recorded PR is already authoritative. The only approved
 	// discard path from merged is the unrecoverable-Orphan Decision, which
 	// must dispose of local unsaved work without treating the merged PR as open.
-	if task.State == store.StateMerged {
+	if task.Merged() {
 		return nil, nil
 	}
 	if !project.IsWorkspace() {
@@ -226,7 +226,7 @@ func verifyDiscardPRStillRecorded(ctx context.Context, db *store.DB, request dis
 		return err
 	}
 	if current.State != request.task.State {
-		if current.State == store.StateMerged {
+		if current.Merged() {
 			return discardMergedPullRequest(request)
 		}
 		return axi.Failure("pr_discard_raced", "Task state changed while verifying its recorded pull request; discard keeps the Sandbox held", true)

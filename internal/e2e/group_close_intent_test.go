@@ -11,8 +11,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/thanhbinh1905/posse/internal/store"
 )
 
 // pauseCommand holds a real CLI process after a durable intent step. Only the
@@ -74,7 +72,7 @@ func TestGroupCloseDuringStartRecoversLeadAndSandbox(t *testing.T) {
 	}
 	output, err := pauseCommand(t, f, "start:after:pane.record", func() { closeWorkerGroup(t, f) }, "start", "--brief", brief, "--name", "group-start")
 	if err == nil {
-		if !strings.Contains(output, "state: working") {
+		if !strings.Contains(output, "state: active") {
 			t.Fatalf("start succeeded without a working Task: %s", output)
 		}
 	} else if !strings.Contains(output, `"pane_not_found"`) || !strings.Contains(output, ",true,") || !strings.Contains(output, "posse up --all") {
@@ -82,7 +80,7 @@ func TestGroupCloseDuringStartRecoversLeadAndSandbox(t *testing.T) {
 	}
 	restoreWorkerGroup(t, f)
 	task := f.task(t, "t1")
-	if task.State != store.StateWorking && task.State != store.StateFailed && task.State != store.StateLost {
+	if legacyState(task) != stateWorking && legacyState(task) != stateFailed && legacyState(task) != stateLost {
 		t.Fatalf("interrupted start left Task in unexpected state %s", task.State)
 	}
 	if task.SandboxID != 0 {
@@ -90,7 +88,7 @@ func TestGroupCloseDuringStartRecoversLeadAndSandbox(t *testing.T) {
 		if !strings.Contains(worktrees, "worktree "+task.WorktreePath+"\n") {
 			t.Fatalf("held Worker Sandbox lost its worktree: %s", worktrees)
 		}
-	} else if task.State == store.StateWorking {
+	} else if legacyState(task) == stateWorking {
 		t.Fatal("working Task lost its Sandbox")
 	}
 	// Recovery can move the Lead to a different workspace. Close that
@@ -125,10 +123,10 @@ func TestGroupCloseDuringRelaunchRestoresLeadAndWorker(t *testing.T) {
 	if after.SandboxID != before.SandboxID {
 		t.Fatalf("relaunch lost held Sandbox: before=%#v after=%#v", before, after)
 	}
-	if after.State != store.StateWorking && after.State != store.StateFailed && after.State != store.StateLost {
+	if legacyState(after) != stateWorking && legacyState(after) != stateFailed && legacyState(after) != stateLost {
 		t.Fatalf("interrupted relaunch left Task in unexpected state %s", after.State)
 	}
-	if after.State == store.StateFailed || after.State == store.StateLost {
+	if legacyState(after) == stateFailed || legacyState(after) == stateLost {
 		lead, found := findLeadInSnapshot(f.snapshot(t))
 		if !found {
 			t.Fatal("recovered Lead pane missing")
@@ -138,7 +136,7 @@ func TestGroupCloseDuringRelaunchRestoresLeadAndWorker(t *testing.T) {
 		leadEnv = setEnv(leadEnv, "HERDR_TAB_ID", lead.TabID)
 		runPosse(t, f.binary, f.repo, leadEnv, "relaunch", "t1")
 	}
-	f.waitState(t, "t1", store.StateWorking)
+	f.waitState(t, "t1", stateWorking)
 }
 
 func TestGroupCloseDuringTeardownRestoresSurvivingWorker(t *testing.T) {
@@ -162,7 +160,7 @@ func TestGroupCloseDuringTeardownRestoresSurvivingWorker(t *testing.T) {
 		t.Fatalf("teardown after group close: %s %v", output, err)
 	}
 	restoreWorkerGroup(t, f)
-	if state := f.task(t, "t1").State; state != store.StateTornDown {
+	if state := legacyState(f.task(t, "t1")); state != stateTornDown {
 		t.Fatalf("teardown state = %s", state)
 	}
 	assertSandboxUnlocked(t, f.env, f.repo, first.WorktreePath)

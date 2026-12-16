@@ -85,17 +85,6 @@ WHERE task_id = ? AND repo = ? AND marker_token = ? AND (pr_url = '' OR pr_url =
 -- name: CountApproval :one
 SELECT COUNT(*) FROM approvals WHERE task_id = ? AND action = ?;
 
--- name: UpdateTaskState :execresult
-UPDATE tasks SET state = ?, updated_at = ?,
-    last_output_hash = CASE WHEN ? = 'working' THEN '' ELSE last_output_hash END,
-    last_worktree_hash = CASE WHEN ? = 'working' THEN '' ELSE last_worktree_hash END,
-    last_progress_at = CASE WHEN ? = 'working' THEN 0 ELSE last_progress_at END
-WHERE id = ? AND state = ?;
-
--- name: InsertTransition :exec
-INSERT INTO transitions(task_id, from_state, to_state, source, note, at)
-VALUES (?, ?, ?, ?, ?, ?);
-
 -- name: TouchProjectForTask :exec
 UPDATE projects SET last_activity_at = ? WHERE projects.id = (SELECT project_id FROM tasks WHERE tasks.id = ?);
 
@@ -148,9 +137,17 @@ SELECT COALESCE(MAX(seq), 0) + 1 FROM tasks WHERE project_id = ?;
 
 -- name: ActiveWorkerCount :one
 SELECT COUNT(*) FROM tasks
-WHERE tasks.project_id = sqlc.arg(project_id) AND tasks.id != sqlc.arg(excluded_task_id) AND (
-  state IN ('spawning', 'working', 'needs-decision', 'blocked', 'stalled')
-  OR type = 'change' AND state IN ('done', 'merging') AND (
+WHERE tasks.project_id = sqlc.arg(project_id) AND tasks.id != sqlc.arg(excluded_task_id) AND state = 'active' AND landed_ref = '' AND (
+  COALESCE((
+    SELECT s.verb FROM signals s WHERE s.id = (SELECT MAX(id) FROM signals WHERE task_id = tasks.id AND verb IN ('done', 'ask', 'fail'))
+      AND s.at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id = tasks.id AND kind IN ('launch', 'relaunch')), 0)
+      AND s.at > COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id = tasks.id), 0)
+  ), '') IN ('', 'ask')
+  OR type = 'change' AND COALESCE((
+    SELECT s.verb FROM signals s WHERE s.id = (SELECT MAX(id) FROM signals WHERE task_id = tasks.id AND verb IN ('done', 'ask', 'fail'))
+      AND s.at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id = tasks.id AND kind IN ('launch', 'relaunch')), 0)
+      AND s.at > COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id = tasks.id), 0)
+  ), '') = 'done' AND (
     (pane_id != '' AND agent_absent_since = 0) OR EXISTS (
       SELECT 1 FROM mounts WHERE mounts.task_id = tasks.id AND mounts.state IN ('held', 'releasing')
     )
@@ -207,13 +204,10 @@ UPDATE tasks SET launches = launches + 1, updated_at = ? WHERE id = ? RETURNING 
 UPDATE projects SET lead_launches = lead_launches + 1 WHERE id = ? RETURNING lead_launches;
 
 -- name: SetTaskGatedSHA :exec
-UPDATE tasks SET gated_sha = ?, updated_at = ? WHERE id = ? AND state = 'done';
+UPDATE tasks SET gated_sha = ?, updated_at = ? WHERE id = ? AND state = 'active';
 
 -- name: ClearTaskGatedSHA :exec
-UPDATE tasks SET gated_sha = '', updated_at = ? WHERE id = ? AND state = 'done';
-
--- name: ClearGatedSHAMergeToDone :exec
-UPDATE tasks SET gated_sha = '' WHERE id = ? AND state = 'done';
+UPDATE tasks SET gated_sha = '', updated_at = ? WHERE id = ? AND state = 'active';
 
 -- name: TaskGatedSHA :one
 SELECT gated_sha FROM tasks WHERE id = ?;
@@ -233,10 +227,6 @@ INSERT INTO signals(task_id, verb, note, data_json, at) VALUES (?, ?, ?, ?, ?);
 
 -- name: TaskSignals :many
 SELECT id, task_id, verb, note, data_json, at FROM signals
-WHERE task_id = ? ORDER BY id DESC LIMIT ?;
-
--- name: TaskTransitions :many
-SELECT id, task_id, from_state, to_state, source, note, at FROM transitions
 WHERE task_id = ? ORDER BY id DESC LIMIT ?;
 
 -- name: QueueMessage :execresult
@@ -289,15 +279,19 @@ WHERE project_id = ? AND id = ?;
 
 -- name: TaskByPane :one
 SELECT * FROM tasks
-WHERE pane_id = ? AND state != 'torn-down' ORDER BY id DESC LIMIT 1;
+WHERE pane_id = ? AND state != 'closed' ORDER BY id DESC LIMIT 1;
 
 -- name: TaskByWorktree :one
 SELECT * FROM tasks
-WHERE worktree_path = ? AND state != 'torn-down' ORDER BY id DESC LIMIT 1;
+WHERE worktree_path = ? AND state != 'closed' ORDER BY id DESC LIMIT 1;
 
 -- name: Tasks :many
 SELECT * FROM tasks INDEXED BY tasks_project_state_idx
-WHERE project_id = ? AND state NOT IN ('merged', 'reported', 'torn-down') ORDER BY seq;
+WHERE tasks.project_id = ? AND tasks.state <> 'closed' AND tasks.landed_ref = '' AND NOT (tasks.type <> 'change' AND COALESCE((
+  SELECT s.verb FROM signals s WHERE s.id = (SELECT MAX(id) FROM signals WHERE task_id = tasks.id AND verb IN ('done', 'ask', 'fail'))
+    AND s.at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id = tasks.id AND kind IN ('launch', 'relaunch')), 0)
+    AND s.at > COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id = tasks.id), 0)
+), '') = 'done') ORDER BY tasks.seq;
 
 -- name: AllTasks :many
 SELECT * FROM tasks WHERE project_id = ? ORDER BY seq;
@@ -318,20 +312,24 @@ SELECT EXISTS(SELECT 1 FROM tasks INDEXED BY tasks_project_seq_idx WHERE project
 
 -- name: OpenTaskSummaries :many
 SELECT id, project_id, seq, title, short_name, state
-FROM tasks INDEXED BY tasks_project_state_idx WHERE project_id=? AND state NOT IN ('merged','reported','torn-down') ORDER BY seq;
+FROM tasks INDEXED BY tasks_project_state_idx WHERE project_id=? AND state <> 'closed' ORDER BY seq;
 
 -- name: SpawningLaunchTasks :many
-SELECT id, project_id, seq, state, profile, dispatch_rule, pane_id, pane_label, plan_revision,
-       EXISTS(SELECT 1 FROM task_plan_revisions WHERE task_id=tasks.id) AS has_admitted_plan
-FROM tasks INDEXED BY tasks_project_state_idx WHERE project_id=? AND state='spawning' ORDER BY seq;
+SELECT t.id, t.project_id, t.seq, t.state, t.profile, t.dispatch_rule, t.pane_id, t.pane_label, t.plan_revision,
+       EXISTS(SELECT 1 FROM task_plan_revisions WHERE task_id=t.id) AS has_admitted_plan
+FROM tasks t INDEXED BY tasks_project_state_idx WHERE t.project_id=? AND t.state='active' AND t.pane_id<>''
+  AND EXISTS(SELECT 1 FROM events d WHERE d.task_id=t.id AND d.kind='launch_deferred'
+    AND d.received_at >= COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id=t.id AND kind IN ('launch','relaunch')),0)
+    AND NOT EXISTS(SELECT 1 FROM events w WHERE w.task_id=t.id AND w.kind IN ('worked','turn_start') AND w.id > d.id))
+ORDER BY t.seq;
 
 -- name: MergedTaskCandidates :many
 SELECT id, project_id, seq, title, state, landing_mode, pr_url
-FROM tasks INDEXED BY tasks_project_state_idx WHERE project_id=? AND state='merged' ORDER BY seq;
+FROM tasks INDEXED BY tasks_project_state_idx WHERE project_id=? AND state='active' AND landed_ref<>'' ORDER BY seq;
 
 -- name: QueuedMessageTaskIDs :many
 SELECT t.id FROM tasks t JOIN messages m ON m.task_id=t.id
-WHERE t.project_id=? AND m.status='queued' AND t.state NOT IN ('failed','lost') AND (t.state<>'done' OR t.type='change')
+WHERE t.project_id=? AND m.status='queued' AND t.state='active'
 GROUP BY t.id ORDER BY t.seq;
 
 -- name: QueuedTaskIDs :many
@@ -345,7 +343,11 @@ WHERE tasks.project_id=? AND tasks.id=? AND tasks.state='queued';
 SELECT id, project_id, seq, type, reviews_task_id, title, state, profile, dispatch_rule, landing_mode, autonomy_review, autonomy_land, branch, base_ref, worktree_path, herdr_workspace_id, pane_id, pane_label, agent_name, agent_session, pr_url, landed_ref, last_output_hash, last_worktree_hash, last_progress_at, agent_absent_since, created_at, updated_at, mount_id, launches, gated_sha, agent_server_started_at, idle_since, short_name, agent_session_kind, target_branch, pr_title, '' AS plan_json, report_kind, report_digest, report_manifest_json, containment_mode, containment_path, containment_marker, pane_shell_identity, agent_status, agent_status_since, plan_revision,
        EXISTS(SELECT 1 FROM task_plan_revisions WHERE task_id=tasks.id) AS has_admitted_plan
 FROM tasks INDEXED BY tasks_project_state_idx
-WHERE project_id = ? AND state IN ('spawning', 'working', 'needs-decision', 'blocked', 'stalled', 'done', 'merging') ORDER BY seq;
+WHERE project_id = ? AND state = 'active' AND landed_ref = '' AND COALESCE((
+  SELECT CASE WHEN s.verb = 'done' AND tasks.type = 'change' THEN '' ELSE s.verb END FROM signals s WHERE s.id = (SELECT MAX(id) FROM signals WHERE task_id = tasks.id AND verb IN ('done', 'ask', 'fail'))
+    AND s.at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id = tasks.id AND kind IN ('launch', 'relaunch')), 0)
+    AND s.at > COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id = tasks.id), 0)
+), '') NOT IN ('done', 'fail') ORDER BY seq;
 
 -- name: UpdateTaskObservation :exec
 UPDATE tasks SET pane_id = ?, herdr_workspace_id = ?, agent_session = ?, agent_session_kind = ?, agent_absent_since = ?, agent_server_started_at = ?, idle_since = ?,
@@ -371,15 +373,11 @@ WHERE id = sqlc.arg(project_id)
 
 -- name: UpdateProgress :exec
 UPDATE tasks SET last_worktree_hash = ?, last_progress_at = ?, updated_at = ?
-WHERE id = ? AND state = 'working';
+WHERE id = ? AND state = 'active';
 
 -- name: ResetProgress :exec
 UPDATE tasks SET last_output_hash = '', last_worktree_hash = '', last_progress_at = 0, updated_at = ?
-WHERE id = ? AND state = 'working';
-
--- name: ResetTaskProgress :exec
-UPDATE tasks SET last_output_hash = '', last_worktree_hash = '', last_progress_at = 0, idle_since = 0, updated_at = ?
-WHERE id = ? AND state = 'working';
+WHERE id = ? AND state = 'active';
 
 -- name: InsertNotice :execresult
 INSERT INTO notices(project_id, task_id, kind, summary, data_json, created_at, delivered_at, acked_at)

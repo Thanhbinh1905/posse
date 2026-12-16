@@ -465,12 +465,12 @@ func samePRObservation(left, right PRObservation) bool {
 	return left.ProjectID == right.ProjectID && left.TaskID == right.TaskID && left.PRURL == right.PRURL && left.HeadSHA == right.HeadSHA && left.State == right.State && left.Checks == right.Checks && left.Review == right.Review && left.Mergeable == right.Mergeable && left.MergeCommit == right.MergeCommit
 }
 
-func filterMergeReadyNoticesTx(ctx context.Context, tx *writeTx, projectID, taskID int64, repo string, taskState State, notices []Notice) ([]Notice, error) {
+func filterMergeReadyNoticesTx(ctx context.Context, tx *writeTx, projectID, taskID int64, repo string, done bool, notices []Notice) ([]Notice, error) {
 	if len(notices) == 0 {
 		return nil, nil
 	}
 	var transitionID, transitionAt int64
-	err := tx.QueryRowContext(ctx, `SELECT id,at FROM transitions WHERE task_id=? AND to_state='done' ORDER BY id DESC LIMIT 1`, taskID).Scan(&transitionID, &transitionAt)
+	err := tx.QueryRowContext(ctx, `SELECT id,at FROM signals WHERE task_id=? AND verb='done' ORDER BY id DESC LIMIT 1`, taskID).Scan(&transitionID, &transitionAt)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
@@ -480,7 +480,7 @@ func filterMergeReadyNoticesTx(ctx context.Context, tx *writeTx, projectID, task
 			filtered = append(filtered, notice)
 			continue
 		}
-		if taskState != StateDone && taskState != StateMerging {
+		if !done {
 			continue
 		}
 		data := map[string]any{}

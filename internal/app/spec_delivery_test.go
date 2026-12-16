@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/thanhbinh1905/posse/internal/config"
-	"github.com/thanhbinh1905/posse/internal/store"
 )
 
 func TestMergedTicketRaisesSpecReadyToDeliverOnce(t *testing.T) {
@@ -21,7 +20,7 @@ func TestMergedTicketRaisesSpecReadyToDeliverOnce(t *testing.T) {
 		{name: "another sub-issue open", subIssues: `[[{"number":11,"state":"open"},{"number":12,"state":"open"}]]`, want: 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			fixture := newPRMergeFixture(t, "pr", store.StateDone)
+			fixture := newPRMergeFixture(t, "pr", stateDone)
 			ctx := context.Background()
 			brief := "---\ntype: change\ntitle: Ticketed change\ndone_when: commit exists\nticket: 12\n---\nIntent\n"
 			if err := os.WriteFile(filepath.Join(fixture.home, "projects", "shop", "tasks", "t1", "brief.md"), []byte(brief), 0o600); err != nil {
@@ -57,7 +56,7 @@ func TestMergedTicketRaisesSpecReadyToDeliverOnce(t *testing.T) {
 }
 
 func TestFailedSpecReadyCheckRetriesOnLaterPolls(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
+	fixture := newPRMergeFixture(t, "pr", stateDone)
 	ctx := context.Background()
 	brief := "---\ntype: change\ntitle: Ticketed change\ndone_when: commit exists\nticket: 12\n---\nIntent\n"
 	if err := os.WriteFile(filepath.Join(fixture.home, "projects", "shop", "tasks", "t1", "brief.md"), []byte(brief), 0o600); err != nil {
@@ -98,9 +97,9 @@ func TestFailedSpecReadyCheckRetriesOnLaterPolls(t *testing.T) {
 }
 
 func TestSpecReadyRetrySkipsMergedTaskWithoutPullRequest(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
+	fixture := newPRMergeFixture(t, "pr", stateDone)
 	ctx := context.Background()
-	if err := fixture.db.Transition(ctx, fixture.task.ID, store.StateDone, store.StateMerged, "cli", "merged locally"); err != nil {
+	if err := declareForTest(ctx, fixture.db, fixture.task.ID, "merged"); err != nil {
 		t.Fatal(err)
 	}
 	if err := fixture.db.UpdateTaskMerge(ctx, fixture.task.ID, "", ""); err != nil {

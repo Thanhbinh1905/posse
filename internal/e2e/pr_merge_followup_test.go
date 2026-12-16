@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/herdr"
-	"github.com/thanhbinh1905/posse/internal/store"
 )
 
 func TestWatchRuntimeDiscoversAndTearsDownMergedPR(t *testing.T) {
@@ -29,7 +28,7 @@ func TestWatchRuntimeDiscoversAndTearsDownMergedPR(t *testing.T) {
 	merge := f.mergeOnLocalOrigin(t, candidate, "t1")
 	f.writeGraphQL(t, "pr1", "MERGED", "SUCCESS", "APPROVED", "MERGEABLE", merge, candidate.GatedSHA)
 	// No Lead command drives this reconcile. The hidden Project Watch observes the merge.
-	f.waitTaskState(t, "t1", store.StateTornDown)
+	f.waitTaskState(t, "t1", stateTornDown)
 	assertNoValidationFixRound(t, f, "t1", "gate")
 	f.requireNotice(t, "t1", "pr_merged")
 }
@@ -74,7 +73,7 @@ func TestMergedPRHasExactlyOneVisibleTeardownReason(t *testing.T) {
 		t.Fatalf("merged PR has %d visible close failure reasons, want one", got)
 	}
 	task := f.mustTask(t, "t1")
-	if task.State != store.StateMerged || task.MergedRef != merge {
+	if legacyState(task) != stateMerged || task.MergedRef != merge {
 		t.Fatalf("merged PR with untracked work left merged state: %#v", task)
 	}
 	if content, err := os.ReadFile(filepath.Join(candidate.WorktreePath, "untracked.txt")); err != nil || string(content) != "orphan" {
@@ -129,7 +128,7 @@ func TestMergeInterruptsFollowUpAndReleasesWorker(t *testing.T) {
 		t.Fatal(err)
 	}
 	runPosse(t, f.binary, f.repo, f.leadEnv, "send", "t1", "Handle the follow-up.")
-	if got := f.mustTask(t, "t1"); got.State != store.StateWorking {
+	if got := f.mustTask(t, "t1"); legacyState(got) != stateWorking {
 		t.Fatalf("follow-up state: %s", got.State)
 	}
 	merge := f.mergeOnLocalOrigin(t, candidate, "t1")
@@ -140,9 +139,9 @@ func TestMergeInterruptsFollowUpAndReleasesWorker(t *testing.T) {
 	if err == nil || !strings.Contains(string(output), "pr_merged") {
 		t.Fatalf("send did not refresh the merged PR: %s %v", output, err)
 	}
-	f.waitTaskState(t, "t1", store.StateTornDown)
+	f.waitTaskState(t, "t1", stateTornDown)
 	task := f.mustTask(t, "t1")
-	if task.State != store.StateTornDown || task.MergedRef != merge {
+	if legacyState(task) != stateTornDown || task.MergedRef != merge {
 		t.Fatalf("merge left Worker open: state=%s ref=%s", task.State, task.MergedRef)
 	}
 	sandboxes, err := f.db.Sandboxes(context.Background(), f.project.ID)

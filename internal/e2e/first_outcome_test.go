@@ -185,11 +185,11 @@ done
 		t.Fatalf("dispatch: %s", output)
 	}
 	output = runPosse(t, binary, repo, leadEnv, "start", "--brief", brief, "--name", "first-change")
-	if !strings.Contains(output, "working") {
+	if !strings.Contains(output, "state: active") {
 		t.Fatalf("start: %s", output)
 	}
 	task, err := db.Task(context.Background(), project.ID, "t1")
-	if err != nil || task.State != store.StateWorking || !strings.Contains(task.Profile, "claude") {
+	if err != nil || legacyState(task) != stateWorking || !strings.Contains(task.Profile, "claude") {
 		t.Fatalf("implicit Task: %#v %v", task, err)
 	}
 	launchPath := filepath.Join(root, "posse", "projects", "shop", "tasks", "t1", "launch.md")
@@ -204,17 +204,8 @@ done
 	runPosse(t, binary, repo, env, "preferences", "set", "worker", "--file", workerPreferences, "--project", "shop")
 	runPosse(t, binary, repo, leadEnv, "relaunch", "t1")
 	afterUpdate, err := os.ReadFile(launchPath)
-	normalizeTurnToken := func(contents []byte) string {
-		lines := strings.Split(string(contents), "\n")
-		for index := range lines {
-			if strings.HasPrefix(lines[index], "Current Worker turn token: ") {
-				lines[index] = "Current Worker turn token: <current>"
-			}
-		}
-		return strings.Join(lines, "\n")
-	}
-	if err != nil || normalizeTurnToken(afterUpdate) != normalizeTurnToken(launchSnapshot) || !strings.Contains(string(launchSnapshot), "Current Worker turn token: `launch:1`") || !strings.Contains(string(afterUpdate), "Current Worker turn token: `launch:2`") || strings.Contains(string(afterUpdate), updatedWorkerPreferences) {
-		t.Fatalf("relaunch changed the admitted Worker snapshot beyond its turn token: before=%q after=%q err=%v", launchSnapshot, afterUpdate, err)
+	if err != nil || string(afterUpdate) != string(launchSnapshot) || strings.Contains(string(afterUpdate), updatedWorkerPreferences) {
+		t.Fatalf("relaunch changed the admitted Worker snapshot: before=%q after=%q err=%v", launchSnapshot, afterUpdate, err)
 	}
 	for _, path := range []string{filepath.Join(root, "posse", "config.toml"), filepath.Join(root, "posse", "projects", "shop", "config.toml")} {
 		content, err := os.ReadFile(path)

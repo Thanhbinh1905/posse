@@ -555,7 +555,7 @@ func TestProjectScanKeepsDirectoryProjectWithUnfinishedLegacyTasks(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.CreateTask(context.Background(), project.ID, store.Task{Seq: 1, Type: "change", Title: "legacy in-place edit", State: store.StateSpawning, WorktreePath: dir}); err != nil {
+	if _, err := db.CreateTask(context.Background(), project.ID, store.Task{Seq: 1, Type: "change", Title: "legacy in-place edit", State: store.StateActive, WorktreePath: dir}); err != nil {
 		t.Fatal(err)
 	}
 	gitTest(t, dir, "init", "-b", "main")

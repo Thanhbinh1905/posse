@@ -14,7 +14,7 @@ import (
 )
 
 func TestPRMergePreservesGatedHeadWhenForgeRefusesBaseChange(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
+	fixture := newPRMergeFixture(t, "pr", stateDone)
 	ctx := context.Background()
 	prURL := "https://github.com/acme/shop/pull/17"
 	if err := fixture.db.UpdateTaskMerge(ctx, fixture.task.ID, prURL, ""); err != nil {
@@ -23,7 +23,7 @@ func TestPRMergePreservesGatedHeadWhenForgeRefusesBaseChange(t *testing.T) {
 	if err := fixture.db.SetTaskGatedSHA(ctx, fixture.task.ID, fixture.headSHA); err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.db.Transition(ctx, fixture.task.ID, store.StateDone, store.StateMerging, "cli", "PR ready"); err != nil {
+	if err := declareForTest(ctx, fixture.db, fixture.task.ID, "merging"); err != nil {
 		t.Fatal(err)
 	}
 	fixture.setGHHead(t, fixture.headSHA)
@@ -40,13 +40,13 @@ func TestPRMergePreservesGatedHeadWhenForgeRefusesBaseChange(t *testing.T) {
 		t.Fatalf("expected forge refusal for modified base branch: exit=%d output=%s error=%s", code, output, stderr)
 	}
 	task, err := fixture.db.Task(ctx, fixture.project.ID, "t1")
-	if err != nil || task.State != store.StateMerging || task.GatedSHA != fixture.headSHA {
+	if err != nil || legacyState(task) != stateMerging || task.GatedSHA != fixture.headSHA {
 		t.Fatalf("Task after unrelated merge refusal = %+v, %v; want gated merging state", task, err)
 	}
 }
 
 func TestPRMergeExecuteRaceWithTaskReopenIsRetryable(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
+	fixture := newPRMergeFixture(t, "pr", stateDone)
 	fixture.setGraphQLState(t, "OPEN", "SUCCESS", "APPROVED", "MERGEABLE", "", fixture.headSHA)
 	if code, output, stderr := fixture.run("merge", "t1"); code != 0 {
 		t.Fatalf("prepare Merge: exit=%d output=%s error=%s", code, output, stderr)
@@ -55,7 +55,7 @@ func TestPRMergeExecuteRaceWithTaskReopenIsRetryable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.db.Transition(context.Background(), stale.ID, store.StateMerging, store.StateWorking, "lead", "Lead submitted an instruction"); err != nil {
+	if err := declareForTest(context.Background(), fixture.db, stale.ID, "working"); err != nil {
 		t.Fatal(err)
 	}
 	if err := fixture.db.ClearTaskGatedSHA(context.Background(), stale.ID); err != nil {
@@ -71,7 +71,7 @@ func TestPRMergeExecuteRaceWithTaskReopenIsRetryable(t *testing.T) {
 
 func TestStructureTaskStateRaceNamesPublicTaskID(t *testing.T) {
 	task := store.Task{ID: 379, Seq: 346}
-	raced := fmt.Errorf("%w: Task 379 is not in %q", store.ErrStateRace, store.StateDone)
+	raced := fmt.Errorf("%w: Task 379 is not in %q", store.ErrStateRace, stateDone)
 	var failure *axi.Error
 	if err := structureTaskStateRace(raced, task); !errors.As(err, &failure) || failure.Code != "task_state_changed" || !failure.Retryable || !strings.Contains(failure.Message, "t346") || strings.Contains(failure.Message, "379") {
 		t.Fatalf("state race = %#v (%v)", failure, err)
@@ -90,7 +90,7 @@ func TestStructureTaskStateRaceNamesPublicTaskID(t *testing.T) {
 }
 
 func TestPRWatchChecksFailedWaitsForRunAndNamesEveryFailedShard(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
+	fixture := newPRMergeFixture(t, "pr", stateDone)
 	ctx := context.Background()
 	if err := fixture.db.UpdateTaskMerge(ctx, fixture.task.ID, "https://github.com/acme/shop/pull/17", ""); err != nil {
 		t.Fatal(err)

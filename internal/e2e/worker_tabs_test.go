@@ -44,7 +44,7 @@ func TestListHoldsRestartUntilUpAll(t *testing.T) {
 		t.Fatalf("Herdr generation did not change: %q", newGeneration)
 	}
 	runPosse(t, fixture.binary, fixture.repo, fixture.env, "list")
-	if current := fixture.task(t, "t1"); current.Launches != before.Launches || current.State != store.StateWorking {
+	if current := fixture.task(t, "t1"); current.Launches != before.Launches || legacyState(current) != stateWorking {
 		t.Fatalf("list relaunched or changed the Worker after a Herdr restart: before=%#v after=%#v", before, current)
 	}
 	if _, found := findLeadInSnapshot(fixture.snapshot(t)); found {
@@ -122,7 +122,7 @@ func TestTaskNamesBranchesAndLegacyRecoveryRemainIndependent(t *testing.T) {
 	}
 	legacyID, err := db.CreateTask(ctx, project.ID, store.Task{Seq: 1, Type: "change", Title: "Legacy localized title", ShortName: "legacy-display", Branch: "posse/legacy-display"})
 	if err == nil {
-		err = db.Transition(ctx, legacyID, store.StateSpawning, store.StateFailed, "cli", "historical Task fixture")
+		err = declareForTest(ctx, db, legacyID, "failed")
 	}
 	if closeErr := db.Close(); err == nil {
 		err = closeErr
@@ -162,7 +162,7 @@ func TestTaskNamesBranchesAndLegacyRecoveryRemainIndependent(t *testing.T) {
 			t.Fatalf("start output omitted %q: %s", expected, start)
 		}
 	}
-	f.waitState(t, "t2", store.StateWorking)
+	f.waitState(t, "t2", stateWorking)
 	current := f.task(t, "t2")
 	if current.ShortName != "task" || current.Branch != "posse/t2" || strings.TrimSpace(gitTest(t, f.env, current.WorktreePath, "branch", "--show-current")) != current.Branch {
 		t.Fatalf("localized title did not keep its generated display name separate from the Task branch: %#v", current)
@@ -214,7 +214,7 @@ func TestFocusedWorkerLaunch(t *testing.T) {
 	if err := command.Wait(); err != nil {
 		t.Fatalf("focused start: %v: %s", err, output.String())
 	}
-	if task := f.task(t, "t1"); task.State != store.StateWorking || task.SandboxID == 0 {
+	if task := f.task(t, "t1"); legacyState(task) != stateWorking || task.SandboxID == 0 {
 		t.Fatalf("focused Worker did not reach working with its Sandbox: %#v output=%s", task, output.String())
 	}
 	prompts, err := os.ReadFile(filepath.Join(f.root, "focused-launch-prompts"))
@@ -225,7 +225,7 @@ func TestFocusedWorkerLaunch(t *testing.T) {
 		t.Fatal(err)
 	}
 	runPosse(t, f.binary, f.repo, f.env, "list")
-	if task := f.task(t, "t1"); task.State != store.StateWorking {
+	if task := f.task(t, "t1"); legacyState(task) != stateWorking {
 		t.Fatalf("focus reconciliation changed launch state: task=%#v output=%s", task, output.String())
 	}
 	if task := f.task(t, "t1"); task.SandboxID == 0 || task.PaneID != paneID {
@@ -334,9 +334,15 @@ func TestLegacyWorkerTabsAfterWorktreeUpgrade(t *testing.T) {
 	if taskErr != nil {
 		t.Fatal(taskErr)
 	}
-	fixture.reconcileUntilState(t, "t3", store.StateLost)
+	if !waitForCondition(60*time.Second, func() bool {
+		runPosseAllowFailure(fixture, fixture.repo, fixture.leadEnv, "list")
+		absent := fixture.task(t, "t3").AgentAbsentSince
+		return absent != 0 && time.Since(time.UnixMilli(absent)) >= 2*time.Minute
+	}) {
+		t.Fatalf("t3 was not observed absent past its grace period: %#v", fixture.task(t, "t3"))
+	}
 	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "relaunch", "t3")
-	fixture.waitState(t, "t3", store.StateWorking)
+	fixture.waitState(t, "t3", stateWorking)
 	relaunched := fixture.moveWorkerToLegacyTab(t, fixture.task(t, "t3"))
 	snapshot = fixture.snapshot(t)
 	fixture.assertUserLayout(t, snapshot)
@@ -347,7 +353,7 @@ func TestLegacyWorkerTabsAfterWorktreeUpgrade(t *testing.T) {
 	killServer(t, fixture.server)
 	fixture.server = startServer(t, client)
 	output = runPosse(t, fixture.binary, fixture.repo, fixture.env, "up", "--all")
-	fixture.waitState(t, "t3", store.StateWorking)
+	fixture.waitState(t, "t3", stateWorking)
 	recovered := fixture.task(t, "t3")
 	if recovered.Launches <= relaunched.Launches {
 		t.Fatalf("recovery did not relaunch the Worker: before=%d after=%d output=%s", relaunched.Launches, recovered.Launches, output)
@@ -400,7 +406,7 @@ func TestLegacyWorkerTabsAfterWorktreeUpgrade(t *testing.T) {
 	}
 	runPosse(t, fixture.binary, fixture.repo, fixture.env, "list")
 	current := fixture.task(t, "t4")
-	if current.PaneID != movedPane.MoveResult.Pane.PaneID || current.HerdrWorkspaceID != movedPane.MoveResult.Pane.WorkspaceID || current.State != store.StateWorking {
+	if current.PaneID != movedPane.MoveResult.Pane.PaneID || current.HerdrWorkspaceID != movedPane.MoveResult.Pane.WorkspaceID || legacyState(current) != stateWorking {
 		t.Fatalf("reconcile did not follow the legacy Worker into its workspace: %#v moved=%#v", current, movedPane.MoveResult.Pane)
 	}
 	fixture.assertWorkerLabels(t, fixture.snapshot(t), current)
@@ -481,7 +487,7 @@ func TestWorkerOwnTaskReadsFromHarnessAndNestedCommands(t *testing.T) {
 		if output := runPosse(t, f.binary, f.repo, f.leadEnv, args...); !strings.Contains(output, id) {
 			t.Fatalf("start %s Worker: %s", kind, output)
 		}
-		f.waitState(t, id, store.StateWorking)
+		f.waitState(t, id, stateWorking)
 		var results []byte
 		if !waitForCondition(30*time.Second, func() bool {
 			var err error
@@ -576,7 +582,7 @@ func testConfinedWorkerCommands(t *testing.T, workspace bool) {
 			t.Fatal(err)
 		}
 		runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "start", "--brief", brief, "--name", "confine-workspace")
-		fixture.waitState(t, "t1", store.StateWorking)
+		fixture.waitState(t, "t1", stateWorking)
 		task = fixture.task(t, "t1")
 	} else {
 		task = fixture.start(t, "t1", "Confine nested writes", "confine-nested-writes")
@@ -855,14 +861,13 @@ HEREDOC' >"$TMPDIR/heredoc.log" 2>&1 && grep -qx 'heredoc body' "$TMPDIR/heredoc
           if posse publish $publish_args --refresh "Refresh confinement check" --verify "nested child confinement E2E -> passed" --proof "Worker refresh E2E" --risk "Risk: low\nRollback: close the fixture PR" >"$TMPDIR/refresh.log" 2>&1 && [ "$(git --git-dir="$(cat "$POSSE_TEST_ROOT/posse-test-remote")" rev-parse refs/heads/posse/t1)" = "$(git rev-parse HEAD)" ]; then printf 'publish refresh ok\n'; else printf 'publish refresh failed: '; cat "$TMPDIR/refresh.log"; fi
         else printf 'refresh commit failed: '; cat "$TMPDIR/refresh-commit.log"; fi
         sleep 1
-        if posse signal working "confinement E2E" >"$TMPDIR/signal.log" 2>&1; then printf 'signal ok\n'; else printf 'signal failed: '; cat "$TMPDIR/signal.log"; fi
-        turn=$(sed -n 's/^turn_token: "\(.*\)"$/\1/p' "$TMPDIR/signal.log")
-        if posse brief >"$TMPDIR/brief-turn.log" 2>&1 && [ -n "$turn" ] && grep -q "Current Worker turn token: .$turn." "$TMPDIR/brief-turn.log"; then printf 'brief turn ok\n'; else printf 'brief turn failed: '; cat "$TMPDIR/brief-turn.log"; fi
+        if posse signal ask "confinement E2E" >"$TMPDIR/signal.log" 2>&1; then printf 'signal ok\n'; else printf 'signal failed: '; cat "$TMPDIR/signal.log"; fi
+        if posse brief >"$TMPDIR/brief-turn.log" 2>&1; then printf 'brief turn ok\n'; else printf 'brief turn failed: '; cat "$TMPDIR/brief-turn.log"; fi
         cat "$TMPDIR/show.log" "$TMPDIR/brief.log" "$TMPDIR/heavy.log" "$TMPDIR/skill-use.log" "$TMPDIR/skill-hook.log" "$TMPDIR/publish.log" "$TMPDIR/refresh.log" "$TMPDIR/signal.log" "$TMPDIR/brief-turn.log" > "$TMPDIR/posse-output"
       } > "$TMPDIR/posse-commands"
       done_pr_args=
       if [ -z "$publish_args" ]; then done_pr_args="--pr https://github.com/acme/shop/pull/17"; fi
-      if [ -n "$turn" ] && posse signal done "confined refresh complete" $done_pr_args --turn "$turn" >"$TMPDIR/signal-done.log" 2>&1; then printf 'signal done ok\n' >> "$TMPDIR/posse-commands"; else printf 'signal done failed\n' >> "$TMPDIR/posse-commands"; fi
+      if posse signal done "confined refresh complete" $done_pr_args >"$TMPDIR/signal-done.log" 2>&1; then printf 'signal done ok\n' >> "$TMPDIR/posse-commands"; else printf 'signal done failed\n' >> "$TMPDIR/posse-commands"; fi
       cat "$TMPDIR/signal-done.log" >> "$TMPDIR/posse-output"
       : > "$TMPDIR/signal-done-complete"
     fi
@@ -1084,7 +1089,7 @@ func (f *workerTabsFixture) start(t *testing.T, taskID, title, name string) stor
 	if output := runPosse(t, f.binary, f.repo, f.leadEnv, "start", "--brief", brief, "--name", name); !strings.Contains(output, taskID) {
 		t.Fatalf("start did not return %s: %s", taskID, output)
 	}
-	f.waitState(t, taskID, store.StateWorking)
+	f.waitState(t, taskID, stateWorking)
 	return f.task(t, taskID)
 }
 
@@ -1116,7 +1121,7 @@ func (f *workerTabsFixture) waitState(t *testing.T, taskID string, want store.St
 			return false
 		}
 		task = current
-		return task.State == want
+		return legacyState(task) == want
 	}, func() string { return taskStateUnreachable(taskID, task, want) }); !ok {
 		t.Fatalf("%s did not reach %s: %s: %#v", taskID, want, reason, f.task(t, taskID))
 	}
@@ -1141,7 +1146,7 @@ func (f *workerTabsFixture) reconcileUntilState(t *testing.T, taskID string, wan
 		}
 		defer db.Close()
 		task, err := db.Task(context.Background(), f.projectID, taskID)
-		return err == nil && task.State == want
+		return err == nil && legacyState(task) == want
 	}) {
 		t.Fatalf("%s did not reach %s after repeated reconcile: %#v\nlast list: %s", taskID, want, f.task(t, taskID), lastList)
 	}
@@ -1159,7 +1164,7 @@ func (f *workerTabsFixture) fail(t *testing.T, taskID string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(context.Background(), task.ID, task.State, store.StateFailed, "worker", "test Worker failed"); err != nil {
+	if err := declareForTest(context.Background(), db, task.ID, "failed"); err != nil {
 		t.Fatal(err)
 	}
 }

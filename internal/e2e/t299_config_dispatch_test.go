@@ -113,7 +113,7 @@ esac
 	}
 	if !waitForCondition(10*time.Second, func() bool {
 		task, err := fixture.db.Task(context.Background(), fixture.project.ID, "t1")
-		return err == nil && task.State == "failed"
+		return err == nil && legacyState(task) == stateFailed
 	}) {
 		t.Fatalf("first Worker attempt did not fail; task=%#v", fixture.mustTask(t, "t1"))
 	}

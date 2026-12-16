@@ -74,7 +74,7 @@ func Test014TaskSnapshotRebuildPreservesMergeAuthorityAndSandbox(t *testing.T) {
 	if task.MergeMode != "pr" || task.AutonomyMerge != "ask" || task.SandboxID != 17 || task.MergedRef != "0123456789abcdef0123456789abcdef01234567" {
 		t.Fatalf("silent loss of 0.14 persisted fields after recover --rebuild: %#v", task)
 	}
-	if task.ID != 41 || task.ProjectID != f.project.ID || task.Type != "change" || task.State != store.StateDone || task.Title != `User said "Rider must land"` || task.WorktreePath != legacyPath || task.PRURL != "https://github.com/acme/shop/pull/17" {
+	if task.ID != 41 || task.ProjectID != f.project.ID || task.Type != "change" || task.Declared != "done" || task.Title != `User said "Rider must land"` || task.WorktreePath != legacyPath || task.PRURL != "https://github.com/acme/shop/pull/17" {
 		t.Fatalf("recovery changed Task identity or evidence: %#v", task)
 	}
 	sandbox, err := f.db.SandboxByTask(context.Background(), task.ID)

@@ -47,7 +47,7 @@ type usageSample struct {
 
 type statsTask struct {
 	profile    string
-	state      store.State
+	finished   bool
 	landed     bool
 	doneSecs   int64 // -1 when the Task never reached done
 	tokens     int64
@@ -55,12 +55,8 @@ type statsTask struct {
 	relaunches int
 }
 
-func taskFinished(state store.State) bool {
-	switch state {
-	case store.StateMerged, store.StateReported, store.StateFailed, store.StateLost, store.StateTornDown:
-		return true
-	}
-	return false
+func taskFinished(task store.Task) bool {
+	return task.State == store.StateClosed || task.Merged() || reportedTask(task) || task.Declared == "fail"
 }
 
 // aggregateProfileStats groups Task facts by Profile, ordered by Profile name.
@@ -78,7 +74,7 @@ func aggregateProfileStats(tasks []statsTask) []ProfileStats {
 		}
 		stats.Tasks++
 		stats.Relaunches += task.relaunches
-		if task.landed || taskFinished(task.state) {
+		if task.landed || task.finished {
 			stats.Finished++
 		}
 		if task.landed {
@@ -142,8 +138,8 @@ func projectProfileStats(ctx context.Context, db *store.DB, project store.Projec
 			continue
 		}
 		history := histories[task.ID]
-		row := statsTask{profile: task.Profile, state: task.State, doneSecs: -1, relaunches: max(task.Launches-1, 0)}
-		row.landed = history.Landed || task.MergedRef != "" || task.State == store.StateMerged || task.State == store.StateReported
+		row := statsTask{profile: task.Profile, finished: taskFinished(task), doneSecs: -1, relaunches: max(task.Launches-1, 0)}
+		row.landed = history.Landed || task.Merged() || reportedTask(task)
 		if history.FirstDoneAt > 0 && history.FirstDoneAt >= task.CreatedAt {
 			row.doneSecs = (history.FirstDoneAt - task.CreatedAt) / 1000
 		}

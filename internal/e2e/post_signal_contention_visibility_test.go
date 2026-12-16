@@ -24,7 +24,7 @@ func TestPostSignalMixedContentionAndPersistentFailureIsVisible(t *testing.T) {
 	if _, err := f.db.ExecContext(context.Background(), `CREATE TRIGGER review_nontransient BEFORE UPDATE OF pane_id ON tasks WHEN OLD.seq=8 BEGIN SELECT RAISE(ABORT, 'non-transient review constraint failure'); END`); err != nil {
 		t.Fatal(err)
 	}
-	output, done := startPostSignalContention(t, f, task, env, marker, "failed")
+	output, done := startPostSignalContention(t, f, task, env, marker, "fail")
 	writer, err := store.OpenAt(filepath.Join(f.home, "posse.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -64,7 +64,7 @@ func TestPostSignalMixedContentionAndPersistentFailureIsVisible(t *testing.T) {
 		t.Fatalf("Worker should see persistent maintenance failure without transient contention details: %s", output.String())
 	}
 	stored, err := f.db.TaskByID(context.Background(), f.project.ID, task.ID)
-	if err != nil || stored.State != store.StateFailed {
+	if err != nil || legacyState(stored) != stateFailed {
 		t.Fatalf("committed Signal state was not retained: %#v %v", stored, err)
 	}
 }
@@ -176,7 +176,7 @@ func newPostSignalContentionFixtureWithLead(t *testing.T, liveLead bool) (*prLif
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := f.db.Transition(ctx, id, store.StateSpawning, store.StateWorking, "cli", "ready"); err != nil {
+		if err := declareForTest(ctx, f.db, id, "working"); err != nil {
 			t.Fatal(err)
 		}
 		if seq == 1 {

@@ -35,7 +35,7 @@ func TestApprovedWorkingDiscardResumesAfterCrash(t *testing.T) {
 					t.Fatalf("cancellation missed crash boundary: %v %s", err, output)
 				}
 				outputText := runPosse(t, f.binary, f.repo, f.leadEnv, "teardown", "t1", "--discard", "--user-approved", "destroy t3 now")
-				if current := f.task(t, "t1"); current.State != store.StateTornDown {
+				if current := f.task(t, "t1"); legacyState(current) != stateTornDown {
 					t.Fatalf("cancellation did not resume: %#v output=%s", current, outputText)
 				}
 				f.assertGone(t, f.snapshot(t), task.PaneID)

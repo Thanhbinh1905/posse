@@ -124,7 +124,7 @@ func (db *DB) RecordTaskBudgetUsage(ctx context.Context, projectID, taskID int64
 	if err == sql.ErrNoRows {
 		dayTokens = 0
 		var startedAt int64
-		if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT at FROM transitions WHERE task_id=? AND to_state IN ('spawning','working') ORDER BY id DESC LIMIT 1),(SELECT created_at FROM tasks WHERE id=?),0)`, taskID, taskID).Scan(&startedAt); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id=? AND kind IN ('launch','relaunch')),(SELECT created_at FROM tasks WHERE id=?),0)`, taskID, taskID).Scan(&startedAt); err != nil {
 			return 0, 0, err
 		}
 		if startedAt > 0 && time.UnixMilli(startedAt).In(time.Local).Format(time.DateOnly) == localDay {

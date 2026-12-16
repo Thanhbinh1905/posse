@@ -105,7 +105,7 @@ func TestConcurrentMessageDeliveryClaimsBeforePrompt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, taskID, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "working"); err != nil {
 		t.Fatal(err)
 	}
 	messageID, err := db.QueueMessage(ctx, taskID, "Please check the tests", false)
@@ -169,7 +169,7 @@ func TestMessageDeliveryDoesNotDuplicateAfterOwnerCrash(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, taskID, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "working"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.QueueMessage(ctx, taskID, "Do not duplicate this instruction", false); err != nil {
@@ -238,7 +238,7 @@ func TestMessageClaimDoesNotRetryAfterAmbiguousPromptError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, taskID, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "working"); err != nil {
 		t.Fatal(err)
 	}
 	messageID, err := db.QueueMessage(ctx, taskID, "Please check the tests", false)
@@ -300,7 +300,7 @@ func TestSteeredQueuedMessageUncertaintyDoesNotReplayOrOvertakeWaitForIdleHead(t
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, taskID, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "working"); err != nil {
 		t.Fatal(err)
 	}
 	waitID, err := db.QueueMessage(ctx, taskID, "Wait until the current turn ends", true)

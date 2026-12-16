@@ -92,7 +92,7 @@ func TestWatchAdoptsGenerationWhenEveryPaneIsLive(t *testing.T) {
 	}) {
 		t.Fatalf("Watch did not adopt generation %q and deliver the queued instruction", current)
 	}
-	if task := f.task(t, "t1"); task.State != store.StateWorking || task.AgentStatus != "idle" {
+	if task := f.task(t, "t1"); legacyState(task) != stateWorking || task.AgentStatus != "idle" {
 		t.Fatalf("native turn end lost during adoption: state=%s agent=%q", task.State, task.AgentStatus)
 	}
 	lead, found := findLeadInSnapshot(f.snapshot(t))
@@ -123,7 +123,7 @@ func TestUpAllKeepsLiveLeadAndAdoptsGeneration(t *testing.T) {
 	if !found || lead.PaneID != f.leadPaneID || lead.AgentStatus != "idle" {
 		t.Fatalf("up --all did not keep the live Lead: %#v", f.snapshot(t).Panes)
 	}
-	if task := f.task(t, "t1"); task.State != store.StateWorking || task.Launches != 1 {
+	if task := f.task(t, "t1"); legacyState(task) != stateWorking || task.Launches != 1 {
 		t.Fatalf("up --all relaunched live Worker t1: %#v", task)
 	}
 }

@@ -126,8 +126,8 @@ func TestWatchKeepsHealthyMemberWorkWhenOtherForgeAndFetchStall(t *testing.T) {
 		for _, transition := range []struct {
 			from, to store.State
 			source   string
-		}{{store.StateSpawning, store.StateWorking, "cli"}, {store.StateWorking, store.StateDone, "worker"}, {store.StateDone, store.StateMerging, "cli"}} {
-			if err := db.Transition(context.Background(), taskID, transition.from, transition.to, transition.source, "E2E fixture"); err != nil {
+		}{{stateSpawning, stateWorking, "cli"}, {stateWorking, stateDone, "worker"}, {stateDone, stateMerging, "cli"}} {
+			if err := declareForTest(context.Background(), db, taskID, string(transition.to)); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -159,7 +159,7 @@ func TestWatchKeepsHealthyMemberWorkWhenOtherForgeAndFetchStall(t *testing.T) {
 	goodURL := "https://github.com/acme/good/pull/2"
 	good, goodHead := createMergeTask(2, members[1], goodURL, true)
 	createMergeTask(1, members[0], "https://vpn-t181.invalid/acme/offline/pull/1", false)
-	if err := db.Transition(context.Background(), preMerged.ID, store.StateMerging, store.StateMerged, "cli", "fixture already merged"); err != nil {
+	if err := declareForTest(context.Background(), db, preMerged.ID, "merged"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.ExecContext(context.Background(), `UPDATE tasks SET landed_ref=? WHERE id=?`, preMergedHead, preMerged.ID); err != nil {
@@ -284,7 +284,7 @@ func TestWatchKeepsHealthyMemberWorkWhenOtherForgeAndFetchStall(t *testing.T) {
 		observation, observationErr := db.LatestMemberPRObservation(context.Background(), good.ID, "good")
 		t.Fatalf("healthy Member's initial OPEN observation was not recorded during offline stalls: %#v, %v", observation, observationErr)
 	}
-	if task, err := db.TaskByID(context.Background(), project.ID, good.ID); err != nil || task.State != store.StateMerging {
+	if task, err := db.TaskByID(context.Background(), project.ID, good.ID); err != nil || legacyState(task) != stateMerging {
 		t.Fatalf("healthy Task changed state before its PR merged: %#v, %v", task, err)
 	}
 	writer, err := db.BeginTx(context.Background(), nil)
@@ -315,7 +315,7 @@ func TestWatchKeepsHealthyMemberWorkWhenOtherForgeAndFetchStall(t *testing.T) {
 		watch, watchErr := db.ProjectRepoWatchState(context.Background(), project.ID, "offline")
 		merged, mergedErr := db.TaskByID(context.Background(), project.ID, preMerged.ID)
 		healthy, healthyErr := db.TaskByID(context.Background(), project.ID, good.ID)
-		return observationErr == nil && observation.State == "MERGED" && watchErr == nil && watch.CheckoutCheckedAt == 0 && mergedErr == nil && merged.State == store.StateTornDown && healthyErr == nil && healthy.State == store.StateTornDown
+		return observationErr == nil && observation.State == "MERGED" && watchErr == nil && watch.CheckoutCheckedAt == 0 && mergedErr == nil && legacyState(merged) == stateTornDown && healthyErr == nil && legacyState(healthy) == stateTornDown
 	}) {
 		observation, observationErr := db.LatestMemberPRObservation(context.Background(), good.ID, "good")
 		watch, watchErr := db.ProjectRepoWatchState(context.Background(), project.ID, "offline")
@@ -333,7 +333,7 @@ func TestWatchKeepsHealthyMemberWorkWhenOtherForgeAndFetchStall(t *testing.T) {
 		t.Fatalf("healthy Member PR observation = %#v, %v", observation, err)
 	}
 	currentGood, err := db.TaskByID(context.Background(), project.ID, good.ID)
-	if err != nil || currentGood.State != store.StateTornDown {
+	if err != nil || legacyState(currentGood) != stateTornDown {
 		t.Fatalf("healthy merged Member Task was not auto-torn down during the offline forge stall: %#v, %v", currentGood, err)
 	}
 	goodWatch, err := db.ProjectRepoWatchState(context.Background(), project.ID, "good")

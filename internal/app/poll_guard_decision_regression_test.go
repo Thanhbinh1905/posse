@@ -12,7 +12,7 @@ import (
 )
 
 func TestInvalidURLDecisionIsIndependentPerTask(t *testing.T) {
-	f := newPRMergeFixture(t, "pr", store.StateDone)
+	f := newPRMergeFixture(t, "pr", stateDone)
 	defer f.db.Close()
 	ctx := context.Background()
 	url := "https://github.com/acme/shop/issues/17"
@@ -31,7 +31,7 @@ func TestInvalidURLDecisionIsIndependentPerTask(t *testing.T) {
 	if _, err := f.db.AnswerDecision(ctx, f.project.ID, decisions[0].ID, "reopen-relaunch", "Use a PR URL"); err != nil {
 		t.Fatal(err)
 	}
-	secondID, err := f.db.CreateTask(ctx, f.project.ID, store.Task{Seq: 2, Type: "change", Title: "second", State: store.StateSpawning, MergeMode: "pr", Branch: "posse/second", BaseRef: "main"})
+	secondID, err := f.db.CreateTask(ctx, f.project.ID, store.Task{Seq: 2, Type: "change", Title: "second", State: store.StateActive, MergeMode: "pr", Branch: "posse/second", BaseRef: "main"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestInvalidURLDecisionIsIndependentPerTask(t *testing.T) {
 }
 
 func TestConcurrentWatchsClaimOnePRPollPerInterval(t *testing.T) {
-	f := newPRMergeFixture(t, "pr", store.StateDone)
+	f := newPRMergeFixture(t, "pr", stateDone)
 	defer f.db.Close()
 	ctx := context.Background()
 	if err := f.db.UpdateTaskMerge(ctx, f.task.ID, "https://github.com/acme/shop/pull/17", ""); err != nil {

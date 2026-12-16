@@ -71,6 +71,7 @@ type activeTaskSummary struct {
 	ID            string `json:"id"`
 	Name          string `json:"name"`
 	State         string `json:"state"`
+	Declared      string `json:"declared,omitempty"`
 	Agent         string `json:"agent,omitempty"`
 	AgentMismatch string `json:"agent_mismatch,omitempty"`
 }
@@ -79,6 +80,9 @@ type taskSummary struct {
 	ID                    string       `json:"id"`
 	Type                  string       `json:"type"`
 	State                 string       `json:"state"`
+	Declared              string       `json:"declared,omitempty"`
+	CloseReason           string       `json:"close_reason,omitempty"`
+	DoneRefused           string       `json:"done_refused,omitempty"`
 	Agent                 string       `json:"agent,omitempty"`
 	AgentMismatch         string       `json:"agent_mismatch,omitempty"`
 	Title                 string       `json:"title"`
@@ -226,9 +230,9 @@ func (s *Service) printProjectHome(ctx *axi.Context, db *store.DB, project store
 		}
 	}
 	for _, task := range tasks {
-		row := taskSummary{ID: taskIDString(task.Seq), Type: task.Type, State: string(task.State), Title: task.Title, Name: taskDisplayName(task)}
+		row := taskSummary{ID: taskIDString(task.Seq), Type: task.Type, State: string(task.State), Declared: task.Declared, CloseReason: task.CloseReason, DoneRefused: task.DoneRefused, Title: task.Title, Name: taskDisplayName(task)}
 		row.Agent = task.AgentStatus
-		if workerSnapshot != nil && liveWorkerState(task.State) {
+		if workerSnapshot != nil && task.State == store.StateActive {
 			if pane, found := findTaskPane(workerSnapshot.Panes, task); found && isLegacyWorkerWorkspace(*workerSnapshot, project, task, pane) {
 				row.WorkerWorkspaceLayout = "legacy-worktree-open"
 			}
@@ -298,11 +302,11 @@ func (s *Service) printProjectHome(ctx *axi.Context, db *store.DB, project store
 				if idle, ok := idleSlots[task.ID]; ok {
 					reason = idle
 				}
-				row := taskSummary{ID: taskIDString(task.Seq), Name: taskDisplayName(task), State: string(task.State), Reason: reason, Decisions: decisions[task.ID]}
+				row := taskSummary{ID: taskIDString(task.Seq), Name: taskDisplayName(task), State: string(task.State), Declared: task.Declared, Reason: reason, Decisions: decisions[task.ID]}
 				row.Agent = task.AgentStatus
 				attention = append(attention, row)
 			} else {
-				row := activeTaskSummary{ID: taskIDString(task.Seq), Name: taskDisplayName(task), State: string(task.State)}
+				row := activeTaskSummary{ID: taskIDString(task.Seq), Name: taskDisplayName(task), State: string(task.State), Declared: task.Declared}
 				row.Agent = task.AgentStatus
 				active = append(active, row)
 			}
@@ -363,13 +367,13 @@ func summarizeHomeProject(ctx context.Context, project store.Project, cfg config
 func homeHelp(project store.Project, tasks []store.Task, notices []store.Notice) []any {
 	var show, merge, recovery string
 	for _, task := range tasks {
-		if show == "" && (task.State == store.StateNeedsDecision || task.State == store.StateBlocked) {
+		if show == "" && task.Declared == "ask" {
 			show = taskCLIName(task)
 		}
 		if recovery == "" && taskNeedsUser(task) {
 			recovery = taskCLIName(task)
 		}
-		if merge == "" && task.Type == "change" && (task.State == store.StateDone || task.State == store.StateMerging) {
+		if merge == "" && task.Type == "change" && task.Done() {
 			merge = taskCLIName(task)
 		}
 	}
@@ -429,7 +433,7 @@ func summarizeProject(ctx context.Context, project store.Project, cfg config.Con
 	}
 	rows := make([]activeTaskSummary, 0, len(tasks))
 	for _, task := range tasks {
-		row := activeTaskSummary{ID: project.Name + "/" + taskIDString(task.Seq), Name: taskDisplayName(task), State: string(task.State)}
+		row := activeTaskSummary{ID: project.Name + "/" + taskIDString(task.Seq), Name: taskDisplayName(task), State: string(task.State), Declared: task.Declared}
 		row.Agent = task.AgentStatus
 		rows = append(rows, row)
 	}
@@ -509,14 +513,14 @@ func (s *Service) ls(ctx *axi.Context, args []string) error {
 		}
 	}
 	for _, task := range tasks {
-		row := taskSummary{ID: taskIDString(task.Seq), Type: task.Type, State: string(task.State), Title: task.Title, Name: taskDisplayName(task), Profile: task.Profile, Usage: taskUsage(ctx.Context, db, task, cfg)}
+		row := taskSummary{ID: taskIDString(task.Seq), Type: task.Type, State: string(task.State), Declared: task.Declared, CloseReason: task.CloseReason, DoneRefused: task.DoneRefused, Title: task.Title, Name: taskDisplayName(task), Profile: task.Profile, Usage: taskUsage(ctx.Context, db, task, cfg)}
 		row.Agent = task.AgentStatus
-		if herdrSnapshot != nil && liveWorkerState(task.State) {
+		if herdrSnapshot != nil && task.State == store.StateActive {
 			if pane, found := findTaskPane(herdrSnapshot.Panes, task); found && isLegacyWorkerWorkspace(*herdrSnapshot, project, task, pane) {
 				row.WorkerWorkspaceLayout = "legacy-worktree-open"
 			}
 		}
-		if taskNeedsUser(task) {
+		if task.State == store.StateActive && (task.Declared == "" || task.Declared == "fail") {
 			row.Reason, err = taskFailureReason(ctx.Context, db, task)
 			if err != nil {
 				return err
@@ -603,12 +607,6 @@ func addTaskDetails(ctx context.Context, db *store.DB, home string, project stor
 	}
 	if task.State == store.StateQueued {
 		reason, err := queuedTaskWaitReason(ctx, db, project, task, cfg, false)
-		if err != nil {
-			return err
-		}
-		row.WaitReason = reason
-	} else if task.State == store.StateBlocked {
-		reason, err := db.TaskDependencyWait(ctx, task.ID)
 		if err != nil {
 			return err
 		}
@@ -734,6 +732,11 @@ func (s *Service) show(ctx *axi.Context, args []string) error {
 	}
 	id := taskIDString(task.Seq)
 	view := map[string]any{"id": id, "type": task.Type, "state": string(task.State), "title": task.Title, "name": taskDisplayName(task), "profile": task.Profile, "usage": taskUsage(ctx.Context, db, task, cfg)}
+	for key, value := range map[string]string{"declared": task.Declared, "close_reason": task.CloseReason, "done_refused": task.DoneRefused} {
+		if value != "" {
+			view[key] = value
+		}
+	}
 	if parsed.Bool("full") {
 		decisions, err := db.ListDecisions(ctx.Context, project.ID, false)
 		if err != nil {
@@ -856,15 +859,6 @@ func (s *Service) show(ctx *axi.Context, args []string) error {
 	if err := taskSkillUseView(ctx.Context, db, home, project, task, plan, view); err != nil {
 		return err
 	}
-	if task.State == store.StateBlocked {
-		waitingOn, err := db.TaskDependencyWait(ctx.Context, task.ID)
-		if err != nil {
-			return err
-		}
-		if waitingOn != "" {
-			view["wait_reason"] = waitingOn
-		}
-	}
 	issues, refs, err := taskIssueReferences(home, project, task)
 	if err != nil {
 		return err
@@ -949,10 +943,10 @@ func (s *Service) show(ctx *axi.Context, args []string) error {
 			rows = append(rows, row)
 		}
 		view["undelivered_messages"] = rows
-		switch task.State {
-		case store.StateFailed, store.StateLost:
+		switch {
+		case taskNeedsUser(task):
 			help = append(help, "Relaunch with `posse relaunch "+commandName+"`; the relaunched Worker receives each undeliverable instruction in its relaunch prompt")
-		case store.StateReported, store.StateMerged, store.StateTornDown:
+		case task.State == store.StateClosed || task.Merged() || reportedTask(task):
 			help = append(help, "Create a new Change Task, then resend each undeliverable instruction with `posse send <task> <message>`")
 		default:
 			if hasUndeliverableMessages {
@@ -966,7 +960,7 @@ func (s *Service) show(ctx *axi.Context, args []string) error {
 			help = append(help, "Undeliverable and withdrawn messages are history, not pending deliveries; they do not block new sends when this Task accepts instructions")
 		}
 	}
-	if task.Type == "change" && task.State == store.StateDone {
+	if task.Type == "change" && task.Done() && !task.Merged() {
 		noChange := false
 		if !project.IsWorkspace() {
 			work, err := s.unmergedWork(ctx.Context, project, task)
@@ -981,7 +975,7 @@ func (s *Service) show(ctx *axi.Context, args []string) error {
 			help = append(help, "Run `posse merge "+commandName+"` to record the merge head and check delivery readiness")
 		}
 	}
-	if task.State == store.StateNeedsDecision || task.State == store.StateBlocked && view["wait_reason"] == nil {
+	if task.Declared == "ask" {
 		help = append(help, "Run `posse send "+commandName+" <message>` to answer or steer this Worker")
 	}
 	if parsed.Bool("full") {
@@ -1004,12 +998,7 @@ func (s *Service) show(ctx *axi.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		transitions, err := db.TaskTransitions(ctx.Context, task.ID, 10)
-		if err != nil {
-			return err
-		}
 		view["signals"] = taskSignalRows(task, signals)
-		view["transitions"] = taskTransitionRows(task, transitions)
 		view["profile"] = task.Profile
 		view["launches"] = task.Launches
 		launchIdentities, err := db.TaskLaunchIdentities(ctx.Context, task.ID)
@@ -1106,7 +1095,7 @@ func planWithTextInputs(plan *taskplan.Plan) (any, error) {
 }
 
 func taskNeedsUser(task store.Task) bool {
-	return task.State == store.StateFailed || task.State == store.StateLost
+	return task.State == store.StateActive && task.Declared == "fail"
 }
 
 // taskWaitsOnUser reports whether needs_you lists the Task: it failed, was
@@ -1114,7 +1103,7 @@ func taskNeedsUser(task store.Task) bool {
 // while another Task waits for one.
 func taskWaitsOnUser(task store.Task, decisions map[int64][]int64, idleSlots map[int64]string) bool {
 	_, idle := idleSlots[task.ID]
-	return taskNeedsUser(task) || task.State == store.StateNeedsDecision || len(decisions[task.ID]) > 0 || idle
+	return taskNeedsUser(task) || task.Declared == "ask" || len(decisions[task.ID]) > 0 || idle
 }
 
 // idleSlotReasons maps each Task that holds a Pool slot with nothing pending,
@@ -1154,7 +1143,11 @@ func pendingDecisionsByTask(ctx context.Context, db *store.DB, projectID int64) 
 
 func taskFailureReason(ctx context.Context, db *store.DB, task store.Task) (string, error) {
 	var reason string
-	err := db.QueryRowContext(ctx, `SELECT note FROM transitions WHERE task_id=? AND to_state=? AND from_state<>to_state ORDER BY id DESC LIMIT 1`, task.ID, task.State).Scan(&reason)
+	query, arg := `SELECT note FROM signals WHERE task_id=? AND verb=? ORDER BY id DESC LIMIT 1`, any(task.Declared)
+	if task.Declared == "" {
+		query, arg = `SELECT summary FROM notices WHERE task_id=? AND kind=? AND created_at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id=notices.task_id AND kind IN ('launch','relaunch')),0) ORDER BY id DESC LIMIT 1`, "task_exited"
+	}
+	err := db.QueryRowContext(ctx, query, task.ID, arg).Scan(&reason)
 	if err != nil && err != sql.ErrNoRows {
 		return "", err
 	}
@@ -1167,23 +1160,6 @@ func taskSignalRows(task store.Task, signals []store.Signal) []any {
 		rows = append(rows, map[string]any{"id": signal.ID, "task_id": taskIDString(task.Seq), "verb": signal.Verb, "note": signal.Note, "data_json": signal.DataJSON, "at": signal.At})
 	}
 	return rows
-}
-
-func taskTransitionRows(task store.Task, transitions []store.TransitionRecord) []any {
-	rows := make([]any, 0, len(transitions))
-	for _, transition := range transitions {
-		rows = append(rows, map[string]any{"id": transition.ID, "task_id": taskIDString(task.Seq), "from": transition.From, "to": transition.To, "source": transition.Source, "note": transition.Note, "at": transition.At})
-	}
-	return rows
-}
-
-func liveWorkerState(state store.State) bool {
-	switch state {
-	case store.StateSpawning, store.StateWorking, store.StateNeedsDecision, store.StateBlocked, store.StateStalled, store.StateDone, store.StateMerging:
-		return true
-	default:
-		return false
-	}
 }
 
 func taskDisplayName(task store.Task) string {

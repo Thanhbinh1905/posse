@@ -97,7 +97,7 @@ func t205PRBodyMarkerCases(t *testing.T) {
 			if strings.Contains(calls, `"edit"`) || strings.Contains(calls, `"PUT"`) || strings.Contains(calls, `"create"`) {
 				t.Fatalf("duplicate-marker conflict mutated the forge: %s", calls)
 			}
-			if f.mustTask(t, "t1").State != store.StateWorking {
+			if legacyState(f.mustTask(t, "t1")) != stateWorking {
 				t.Fatal("marker conflict changed Task state")
 			}
 
@@ -190,7 +190,7 @@ func t208SnapshotRebuildCases(t *testing.T) {
 				t.Fatalf("missing stored token was not a retryable effect-free error: %v %s", publishErr, publishOutput)
 			}
 			t205AssertNoForgeMutation(t, calls)
-			if f.mustTask(t, "t1").State != store.StateWorking {
+			if legacyState(f.mustTask(t, "t1")) != stateWorking {
 				t.Fatal("missing-marker refusal changed Task state")
 			}
 			intents, err := f.db.Actions(context.Background(), f.project.ID)

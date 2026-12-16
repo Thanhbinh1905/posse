@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/app"
+	"github.com/thanhbinh1905/posse/internal/store"
 )
 
 // reviewIdentityFixture exercises review admission through the real CLI and an
@@ -83,18 +84,17 @@ func startReviewIdentityTask(t *testing.T, fixture *prLifecycleFixture, title, p
 	if reviewOf != "" {
 		text += "review_of: " + reviewOf + "\n"
 		// Review admission pins a completed Change revision.
-		result, err := fixture.db.ExecContext(context.Background(), `UPDATE tasks SET state='done' WHERE seq=? AND type='change' AND state='working'`, strings.TrimPrefix(reviewOf, "t"))
+		author, err := fixture.db.Task(context.Background(), fixture.project.ID, reviewOf)
 		if err != nil {
 			t.Fatal(err)
 		}
-		changed, err := result.RowsAffected()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if changed != 0 {
+		if author.Type == "change" && author.State == store.StateActive && !author.Done() {
+			if err := declareForTest(context.Background(), fixture.db, author.ID, "done"); err != nil {
+				t.Fatal(err)
+			}
 			// Restore only the working author temporarily completed by this helper.
 			defer func() {
-				_, _ = fixture.db.ExecContext(context.Background(), `UPDATE tasks SET state='working' WHERE seq=? AND type='change' AND state='done'`, strings.TrimPrefix(reviewOf, "t"))
+				_, _ = fixture.db.ExecContext(context.Background(), `DELETE FROM signals WHERE id=(SELECT MAX(id) FROM signals WHERE task_id=?)`, author.ID)
 			}()
 		}
 	}
@@ -183,7 +183,7 @@ func TestFinishedReviewTaskReleasesIgnoredCacheAndMount(t *testing.T) {
 	if exit, ok := crashErr.(*exec.ExitError); !ok || exit.ExitCode() != 86 {
 		t.Fatalf("Teardown interruption after Report attachment save = %v, want exit 86; output:\n%s", crashErr, crashOutput)
 	}
-	if current, err := fixture.db.Task(context.Background(), fixture.project.ID, "t2"); err != nil || string(current.State) != "reported" {
+	if current, err := fixture.db.Task(context.Background(), fixture.project.ID, "t2"); err != nil || legacyState(current) != stateReported {
 		t.Fatalf("Review Task state after interrupted Teardown = %q, %v", current.State, err)
 	}
 	sandboxAfterCrash, err := fixture.db.SandboxByTask(context.Background(), review.ID)
@@ -197,7 +197,7 @@ func TestFinishedReviewTaskReleasesIgnoredCacheAndMount(t *testing.T) {
 		t.Fatalf("retry finished Review Task Teardown: %s", output)
 	}
 	finished, err := fixture.db.Task(context.Background(), fixture.project.ID, "t2")
-	if err != nil || string(finished.State) != "torn-down" {
+	if err != nil || legacyState(finished) != stateTornDown {
 		t.Fatalf("Review Task state after Teardown = %q, %v", finished.State, err)
 	}
 	sandboxes, err := fixture.db.Sandboxes(context.Background(), fixture.project.ID)
@@ -255,7 +255,7 @@ func TestReviewAttachmentConflictCanBeDiscardedWithApproval(t *testing.T) {
 		t.Fatalf("Teardown did not stop at the existing saved-file conflict: code=%d output=%s", code, output)
 	}
 	current, err := fixture.db.Task(context.Background(), fixture.project.ID, "t2")
-	if err != nil || string(current.State) != "reported" {
+	if err != nil || legacyState(current) != stateReported {
 		t.Fatalf("Review Task changed state after attachment conflict: %q %v", current.State, err)
 	}
 	sandbox, err := fixture.db.SandboxByTask(context.Background(), review.ID)
@@ -267,7 +267,7 @@ func TestReviewAttachmentConflictCanBeDiscardedWithApproval(t *testing.T) {
 		t.Fatalf("User-approved discard: %s", output)
 	}
 	current, err = fixture.db.Task(context.Background(), fixture.project.ID, "t2")
-	if err != nil || string(current.State) != "torn-down" {
+	if err != nil || legacyState(current) != stateTornDown {
 		t.Fatalf("Review Task after approved discard = %q %v", current.State, err)
 	}
 	sandboxes, err := fixture.db.Sandboxes(context.Background(), fixture.project.ID)

@@ -8,8 +8,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/thanhbinh1905/posse/internal/store"
 )
 
 // posse, posse list and posse show label the agent status that harness hooks
@@ -42,7 +40,7 @@ while IFS= read -r line; do :; done
 	if output := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "start", "--brief", brief, "--name", "observed-agent"); !strings.Contains(output, "t1") {
 		t.Fatalf("start did not return t1: %s", output)
 	}
-	fixture.waitTaskState(t, "t1", store.StateWorking)
+	fixture.waitTaskState(t, "t1", stateWorking)
 	hookEnv := setEnv(setEnv(fixture.env, "POSSE_PROJECT", fixture.project.Name), "POSSE_TASK", "t1")
 	hook := func(event string) {
 		runPosse(t, fixture.binary, fixture.repo, hookEnv, "_event", "claude", event, "{}")
@@ -64,7 +62,7 @@ while IFS= read -r line; do :; done
 		if list := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "list", "--json"); !strings.Contains(list, `"agent":"`+status+`"`) && !strings.Contains(list, `"agent": "`+status+`"`) {
 			t.Errorf("%s: posse list --json lacks agent %q: %s", step, status, list)
 		}
-		if state := fixture.mustTask(t, "t1").State; state != store.StateWorking {
+		if state := legacyState(fixture.mustTask(t, "t1")); state != stateWorking {
 			t.Fatalf("%s: Task state = %s; want working", step, state)
 		}
 	}

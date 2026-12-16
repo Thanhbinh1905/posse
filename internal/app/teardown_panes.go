@@ -617,11 +617,10 @@ func (s *Service) teardownIncomplete(ctx context.Context, db *store.DB, project 
 	if store.IsOnlyBusy(cause) {
 		return teardownContention(cause)
 	}
-	retryable := !errors.Is(cause, store.ErrInvalidApprovedDiscardTransition)
-	help := []string{}
+	help, retryable := []string{}, true
 	var structured *axi.Error
 	if errors.As(cause, &structured) {
-		retryable = retryable && structured.Retryable
+		retryable = structured.Retryable
 		help = append(help, structured.Help...)
 	}
 	help = append(help, "Repair the failed "+step+" step, then retry `posse teardown "+taskIDString(task.Seq)+"`")

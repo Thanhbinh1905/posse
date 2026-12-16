@@ -24,14 +24,14 @@ func budgetRunFixture(t *testing.T, taskCount int) (*store.DB, store.Project, *h
 		if seq > 1 {
 			task.Seq = seq
 			task.ID = 0
-			task.State = store.StateSpawning
+			task.State = store.StateActive
 			task.PaneID = fmt.Sprintf("w1:p%d", seq)
 			task.PaneLabel = fmt.Sprintf("posse:shop:t%d", seq)
 			id, err := db.CreateTask(ctx, project.ID, task)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := db.Transition(ctx, id, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
+			if err := declareForTest(ctx, db, id, "working"); err != nil {
 				t.Fatal(err)
 			}
 		}

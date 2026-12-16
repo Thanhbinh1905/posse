@@ -29,7 +29,7 @@ func (s *Service) raisePostureNotices(ctx context.Context, db *store.DB, project
 		// An unreadable worktree leaves the last change time in place.
 		_ = s.refreshWorktreeChange(ctx, db, project, &row, now)
 		facts := task.Facts{
-			Active: true, Decision: row.Decision, Pending: row.Pending, Exited: row.Exited, UsageLimit: row.LimitID != 0,
+			Active: true, Reported: row.Declared != "", Done: row.Done(), Decision: row.Decision, Pending: row.Pending, Exited: row.Exited, UsageLimit: row.LimitID != 0,
 			Turn: row.Turn, TurnAt: time.UnixMilli(row.TurnAt), Background: row.Turn == "turn_end" && harness.Background(row.TurnData),
 			Last: row.Last, LastAt: time.UnixMilli(row.LastAt), WorktreeChangedAt: time.UnixMilli(row.LastProgressAt),
 			StallAfter: duration(cfg.Defaults.StallAfter), IdleAfter: duration(cfg.Defaults.IdleAfter),

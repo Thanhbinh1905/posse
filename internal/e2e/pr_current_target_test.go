@@ -73,7 +73,7 @@ func TestPRMergeDistinguishesCleanAndProtectedBehindPRs(t *testing.T) {
 	fixture.requireNotice(t, "t3", "pr_conflict")
 
 	// The clean-but-behind PR stays merging with no instruction and merges.
-	if current := fixture.mustTask(t, "t2"); current.State != store.StateMerging {
+	if current := fixture.mustTask(t, "t2"); legacyState(current) != stateMerging {
 		t.Fatalf("clean-but-behind t2 left merging: %s", current.State)
 	}
 	if output := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "merge", "t2", "--execute"); !strings.Contains(output, "merging") {

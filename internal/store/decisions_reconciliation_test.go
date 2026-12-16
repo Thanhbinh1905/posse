@@ -21,7 +21,7 @@ func TestDecisionsReconcileAfterTaskTeardown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, taskID, StateQueued, StateTornDown, "cli", "released"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "torn-down"); err != nil {
 		t.Fatal(err)
 	}
 	d, err := db.RaiseDecision(ctx, DecisionRequest{ProjectID: project.ID, TaskID: taskID, Origin: "late-question", Kind: "worker_question", Question: "Continue?", Options: []string{"yes", "no"}})
@@ -68,7 +68,7 @@ func TestTornDownTaskDecisionsCannotBeAnsweredDirectly(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := db.Transition(ctx, taskID, StateQueued, StateTornDown, "cli", "released"); err != nil {
+			if err := declareForTest(ctx, db, taskID, "torn-down"); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := db.AnswerDecision(ctx, project.ID, decision.ID, "yes", "Continue"); err == nil {
@@ -101,7 +101,7 @@ func TestUnrecoverableOrphanDecisionIsObsoletedAfterTeardown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, taskID, StateQueued, StateTornDown, "cli", "released"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "torn-down"); err != nil {
 		t.Fatal(err)
 	}
 	pending, err := db.Decisions(ctx, project.ID, true)
@@ -140,14 +140,14 @@ func TestTeardownDependantsDecisionObsoletedWhenNoneRemainQueued(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, parent, StateQueued, StateTornDown, "cli", "released"); err != nil {
+	if err := declareForTest(ctx, db, parent, "torn-down"); err != nil {
 		t.Fatal(err)
 	}
 	pending, err := db.Decisions(ctx, project.ID, true)
 	if err != nil || len(pending) != 1 || pending[0].ID != d.ID {
 		t.Fatalf("Decision disappeared while a named dependant remained queued: %#v %v", pending, err)
 	}
-	if err := db.Transition(ctx, dependent, StateQueued, StateTornDown, "cli", "released"); err != nil {
+	if err := declareForTest(ctx, db, dependent, "torn-down"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.ObsoleteResolvedDecisions(ctx, project.ID); err != nil {
@@ -182,10 +182,10 @@ func TestTeardownDependantsDecisionCannotBeAnsweredAfterDependantsLeaveQueued(t 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, parent, StateQueued, StateTornDown, "cli", "released"); err != nil {
+	if err := declareForTest(ctx, db, parent, "torn-down"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, dependent, StateQueued, StateTornDown, "cli", "released"); err != nil {
+	if err := declareForTest(ctx, db, dependent, "torn-down"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.AnswerDecision(ctx, project.ID, decision.ID, "cascade", "Discard the dependant"); err == nil {

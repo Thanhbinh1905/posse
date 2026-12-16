@@ -151,7 +151,7 @@ func runStoreLoadAtWorkerLimit(t *testing.T, withHistory bool) {
 		go func(worker stressWorker) {
 			defer group.Done()
 			for round := range rounds {
-				run(worker.cwd, worker.env, "signal", "working", fmt.Sprintf("load round %d", round))
+				run(worker.cwd, worker.env, "_event", "claude", "UserPromptSubmit", fmt.Sprintf(`{"prompt":"load round %d"}`, round))
 				run(worker.cwd, worker.env, "brief")
 				if worker.seq == publisher.seq {
 					run(worker.cwd, worker.env, "publish", fmt.Sprintf("Store load round %d", round))

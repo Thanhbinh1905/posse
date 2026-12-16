@@ -7,8 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/thanhbinh1905/posse/internal/store"
 )
 
 func TestWorkspaceSendRefusesRefreshedMergedMemberPR(t *testing.T) {
@@ -40,7 +38,7 @@ func TestWorkspaceSendRefusesRefreshedMergedMemberPR(t *testing.T) {
 	if code := f.run("send", "t1", "Add another fix"); code == 0 || !strings.Contains(f.out.String(), "pr_merged") {
 		t.Fatalf("send did not refuse a refreshed merged Member PR: code=%d output=%s", code, f.out.String())
 	}
-	if state := f.state(); state != store.StateMerged && state != store.StateTornDown {
+	if state := f.state(); state != stateMerged && state != stateTornDown {
 		t.Fatalf("merged Member was not Merged: %s", state)
 	}
 }

@@ -138,7 +138,7 @@ func TestObservationWorkloadDiscoversForgeResultsWithoutModelTurns(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.db.Transition(ctx, taskID, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(ctx, f.db, taskID, "working"); err != nil {
 		t.Fatal(err)
 	}
 	headOne, headTwo := prepareObservedTaskHeads(t, f, taskID)
@@ -291,7 +291,7 @@ func TestObservationWorkloadCountersAreDeterministic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.db.Transition(ctx, taskID, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(ctx, f.db, taskID, "working"); err != nil {
 		t.Fatal(err)
 	}
 	headOne, headTwo := prepareObservedTaskHeads(t, f, taskID)

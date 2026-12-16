@@ -42,9 +42,10 @@ func TestNoChangeTaskFinishesAndTearsDownWithoutDiscard(t *testing.T) {
 	task := f.start(t, "t1", "Already satisfied", "already-satisfied")
 	workerEnv := workerSignalEnv(f, task)
 
-	runPosseExpectingFailure(t, f, task.WorktreePath, workerEnv, "--no-change", "signal", "done", "Already fixed on main")
-	runPosse(t, f.binary, task.WorktreePath, workerEnv, "signal", "done", "--no-change", "Focused test passes on main: go test ./... -> ok")
-	if done := f.task(t, "t1"); done.State != store.StateDone {
+	if output := runPosse(t, f.binary, task.WorktreePath, workerEnv, "signal", "done", "Focused test passes on main: go test ./... -> ok"); !strings.Contains(output, "no_commits") {
+		t.Fatalf("done with no commits lacks the no_commits fact: %s", output)
+	}
+	if done := f.task(t, "t1"); legacyState(done) != stateDone {
 		t.Fatalf("no-change done Signal left Task in %s", done.State)
 	}
 	late := filepath.Join(task.WorktreePath, "late.txt")
@@ -89,7 +90,7 @@ func TestNoChangeTaskFinishesAndTearsDownWithoutDiscard(t *testing.T) {
 	if !strings.Contains(output, "torn-down") {
 		t.Fatalf("teardown without --discard did not tear down the no-change Task: %s", output)
 	}
-	if torn := f.task(t, "t1"); torn.State != store.StateTornDown {
+	if torn := f.task(t, "t1"); legacyState(torn) != stateTornDown {
 		t.Fatalf("teardown left Task in %s", torn.State)
 	}
 	runPosse(t, f.binary, f.repo, f.leadEnv, "list")
@@ -139,30 +140,27 @@ func TestTeardownStillRefusesUnapprovedUnmergedWork(t *testing.T) {
 				}
 				gitTest(t, f.env, task.WorktreePath, "add", "work.txt")
 				gitTest(t, f.env, task.WorktreePath, "commit", "-m", "work")
-				runPosseExpectingFailure(t, f, task.WorktreePath, workerEnv, "signal_invalid", "signal", "done", "--no-change", "claims no change")
 				command := exec.Command(f.binary, "signal", "done", "Work complete")
 				command.Dir, command.Env = task.WorktreePath, workerEnv
-				if out, err := command.CombinedOutput(); err != nil || strings.Contains(string(out), "--no-change") {
-					t.Fatalf("committed work must keep commit guidance: err=%v output=%s", err, out)
+				if out, err := command.CombinedOutput(); err != nil || strings.Contains(string(out), "no_commits") {
+					t.Fatalf("done with committed work: err=%v output=%s", err, out)
 				}
 			case "dirty":
 				if err := os.WriteFile(filepath.Join(task.WorktreePath, "README.md"), []byte("edited\n"), 0o600); err != nil {
 					t.Fatal(err)
 				}
-				runPosseExpectingFailure(t, f, task.WorktreePath, workerEnv, "signal_invalid", "signal", "done", "--no-change", "claims no change")
 				command := exec.Command(f.binary, "signal", "done", "Dirty")
 				command.Dir, command.Env = task.WorktreePath, workerEnv
-				if out, err := command.CombinedOutput(); err == nil || strings.Contains(string(out), "posse signal done <note> --no-change") {
-					t.Fatalf("dirty worktree must keep commit guidance: err=%v output=%s", err, out)
+				if out, err := command.CombinedOutput(); err != nil || !strings.Contains(string(out), "uncommitted_changes") {
+					t.Fatalf("done on a dirty worktree lacks the uncommitted_changes fact: err=%v output=%s", err, out)
 				}
 			case "untracked":
 				if err := os.WriteFile(file, []byte("work\n"), 0o600); err != nil {
 					t.Fatal(err)
 				}
-				runPosseExpectingFailure(t, f, task.WorktreePath, workerEnv, "signal_invalid", "signal", "done", "--no-change", "claims no change")
 			}
 			runPosseExpectingFailure(t, f, f.repo, f.leadEnv, "teardown_refused", "teardown", "t1")
-			if current := f.task(t, "t1"); current.State == store.StateTornDown {
+			if current := f.task(t, "t1"); legacyState(current) == stateTornDown {
 				t.Fatalf("teardown without approval tore down a Task with unmerged work")
 			}
 			f.assertAlive(t, f.snapshot(t), task.PaneID)
@@ -184,10 +182,10 @@ func TestNoChangeDoneTaskDirectsMergeToTeardown(t *testing.T) {
 				t.Fatal(err)
 			}
 			runPosse(t, f.binary, f.repo, f.leadEnv, "start", "--brief", brief, "--name", "no-change-"+mode, "--user-approved", "test selects the delivery mode")
-			f.waitState(t, "t1", store.StateWorking)
+			f.waitState(t, "t1", stateWorking)
 			task := f.task(t, "t1")
 			runPosse(t, f.binary, task.WorktreePath, workerSignalEnv(f, task), "signal", "done", "--no-change", "Already fixed on main")
-			if done := f.task(t, "t1"); done.State != store.StateDone {
+			if done := f.task(t, "t1"); legacyState(done) != stateDone {
 				t.Fatalf("no-change done Signal left Task in %s", done.State)
 			}
 			if show := runPosse(t, f.binary, f.repo, f.leadEnv, "show", "t1"); strings.Contains(show, "posse merge t1") || !strings.Contains(show, "posse teardown t1") {

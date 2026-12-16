@@ -44,7 +44,7 @@ func (s *Service) acceptReport(ctx *axi.Context, args []string) error {
 	if task.Type != "research" || task.ReportKind != "spec" && task.ReportKind != "tickets" {
 		return axi.Failure("report_acceptance_not_required", "only a Research Task marked report_kind spec or tickets uses Report acceptance", false)
 	}
-	if task.State != store.StateTornDown {
+	if task.State != store.StateClosed {
 		return axi.Failure("report_bundle_not_finalized", "acceptance requires the Report bundle finalized by Teardown", false, "Run `posse teardown "+taskIDString(task.Seq)+"` to preserve and seal the Report first")
 	}
 	if err := verifyReportBundle(home, project, task); err != nil {

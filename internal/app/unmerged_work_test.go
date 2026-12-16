@@ -12,7 +12,7 @@ import (
 )
 
 func TestTeardownAllowsLocalBranchAlreadyContainedInTargetE2E(t *testing.T) {
-	fixture := newPRMergeFixture(t, "local", store.StateDone)
+	fixture := newPRMergeFixture(t, "local", stateDone)
 	attachPRFixtureSandbox(t, fixture)
 	gitTest(t, fixture.repo, "branch", "release", "main")
 	target := filepath.Join(fixture.root, "target")
@@ -28,7 +28,7 @@ func TestTeardownAllowsLocalBranchAlreadyContainedInTargetE2E(t *testing.T) {
 		t.Fatalf("plain teardown of a local branch already in its target = %d, output=%s stderr=%s", code, output, stderr)
 	}
 	updated, err := fixture.db.TaskByID(context.Background(), fixture.project.ID, fixture.task.ID)
-	if err != nil || updated.State != store.StateTornDown {
+	if err != nil || updated.State != store.StateClosed {
 		t.Fatalf("Task after plain teardown = %#v, %v", updated, err)
 	}
 	tip, authorized, err := fixture.db.TaskBranchRemovalAuthorization(context.Background(), fixture.project.ID, fixture.task.ID, "refs/heads/posse/t1")
@@ -38,7 +38,7 @@ func TestTeardownAllowsLocalBranchAlreadyContainedInTargetE2E(t *testing.T) {
 }
 
 func TestTeardownAllowsLocalBranchAlreadyContainedInRemoteTargetE2E(t *testing.T) {
-	fixture := newPRMergeFixture(t, "local", store.StateDone)
+	fixture := newPRMergeFixture(t, "local", stateDone)
 	attachPRFixtureSandbox(t, fixture)
 	gitTest(t, fixture.repo, "branch", "release", "main")
 	gitTest(t, fixture.repo, "push", "origin", "posse/t1:refs/heads/release")
@@ -58,7 +58,7 @@ func TestTeardownAllowsLocalBranchAlreadyContainedInRemoteTargetE2E(t *testing.T
 }
 
 func TestTeardownDoesNotDeleteBranchWhenAuthorizationCannotPersist(t *testing.T) {
-	fixture := newPRMergeFixture(t, "local", store.StateDone)
+	fixture := newPRMergeFixture(t, "local", stateDone)
 	defer fixture.db.Close()
 	attachPRFixtureSandbox(t, fixture)
 	gitTest(t, fixture.repo, "branch", "release", "main")
@@ -135,7 +135,7 @@ func TestTeardownCLIRefusesBranchTipChangedAfterRemovalAuthorization(t *testing.
 func prepareBranchRemovalRetry(t *testing.T) (*prMergeFixture, store.Action, string) {
 	t.Helper()
 	ctx := context.Background()
-	fixture := newPRMergeFixture(t, "local", store.StateWorking)
+	fixture := newPRMergeFixture(t, "local", stateWorking)
 	attachPRFixtureSandbox(t, fixture)
 	sandbox, err := fixture.db.SandboxByTask(ctx, fixture.task.ID)
 	if err != nil {
@@ -190,7 +190,7 @@ func recordBranchRemovalAuthorization(t *testing.T, fixture *prMergeFixture, int
 
 func TestTeardownCLIResumesInterruptedSandboxRelease(t *testing.T) {
 	ctx := context.Background()
-	fixture := newPRMergeFixture(t, "local", store.StateWorking)
+	fixture := newPRMergeFixture(t, "local", stateWorking)
 	defer fixture.db.Close()
 	attachPRFixtureSandbox(t, fixture)
 	sandbox, err := fixture.db.SandboxByTask(ctx, fixture.task.ID)
@@ -241,7 +241,7 @@ func TestTeardownCLIResumesInterruptedSandboxRelease(t *testing.T) {
 	removeFixtureTaskPane(fixture)
 	code, output, stderr := fixture.run("teardown", "t1")
 	updated, err := fixture.db.TaskByID(ctx, fixture.project.ID, fixture.task.ID)
-	if code != 0 || err != nil || updated.State != store.StateTornDown {
+	if code != 0 || err != nil || updated.State != store.StateClosed {
 		t.Fatalf("teardown did not resume releasing Sandbox: code=%d output=%s stderr=%s Task=%#v err=%v", code, output, stderr, updated, err)
 	}
 	released, err := fixture.db.Sandboxes(ctx, fixture.project.ID)
@@ -252,7 +252,7 @@ func TestTeardownCLIResumesInterruptedSandboxRelease(t *testing.T) {
 
 func TestTeardownCLIRefusesMissingTaskBranchWithoutRemovalEvidence(t *testing.T) {
 	ctx := context.Background()
-	fixture := newPRMergeFixture(t, "local", store.StateWorking)
+	fixture := newPRMergeFixture(t, "local", stateWorking)
 	defer fixture.db.Close()
 	attachPRFixtureSandbox(t, fixture)
 	var err error
@@ -316,7 +316,7 @@ func TestTeardownCLIRefusesMissingTaskBranchWithoutRemovalEvidence(t *testing.T)
 }
 
 func TestTeardownCLIRefusesAmbiguousSandboxOwnership(t *testing.T) {
-	fixture := newPRMergeFixture(t, "local", store.StateDone)
+	fixture := newPRMergeFixture(t, "local", stateDone)
 	defer fixture.db.Close()
 	attachPRFixtureSandbox(t, fixture)
 	task, err := fixture.db.TaskByID(context.Background(), fixture.project.ID, fixture.task.ID)
@@ -343,7 +343,7 @@ func TestTeardownCLIRefusesAmbiguousSandboxOwnership(t *testing.T) {
 func TestTeardownCLIRefusesTaskCommitsAndDirtyWork(t *testing.T) {
 	for _, scenario := range []string{"commit", "dirty"} {
 		t.Run(scenario, func(t *testing.T) {
-			fixture := newPRMergeFixture(t, "local", store.StateDone)
+			fixture := newPRMergeFixture(t, "local", stateDone)
 			defer fixture.db.Close()
 			attachPRFixtureSandbox(t, fixture)
 			if scenario == "commit" {
@@ -356,7 +356,7 @@ func TestTeardownCLIRefusesTaskCommitsAndDirtyWork(t *testing.T) {
 				t.Fatalf("teardown accepted %s Task work: code=%d output=%s stderr=%s", scenario, code, output, stderr)
 			}
 			task, err := fixture.db.TaskByID(context.Background(), fixture.project.ID, fixture.task.ID)
-			if err != nil || task.State != store.StateDone {
+			if err != nil || legacyState(task) != stateDone {
 				t.Fatalf("Task after refusal = %s, %v", task.State, err)
 			}
 		})
@@ -397,10 +397,10 @@ func TestMergedLocalTaskHasNoUnmergedWork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, taskID, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "working"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, taskID, store.StateWorking, store.StateDone, "worker", "finished"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "done"); err != nil {
 		t.Fatal(err)
 	}
 	task, err := db.Task(ctx, project.ID, "t1")
@@ -446,14 +446,14 @@ func TestNoChangeSignalAndTeardownUseOriginWhenLocalDefaultBranchIsBehind(t *tes
 		t.Fatal(err)
 	}
 	taskID, err := db.CreateTask(ctx, project.ID, store.Task{
-		Seq: 1, Type: "change", Title: "Already satisfied", State: store.StateSpawning,
+		Seq: 1, Type: "change", Title: "Already satisfied", State: store.StateActive,
 		MergeMode: "local", Branch: "posse/t1", BaseRef: "main", WorktreePath: sandbox,
 		HerdrWorkspaceID: "w2", PaneID: "w2:p1", PaneLabel: "posse:shop:t1",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, taskID, store.StateSpawning, store.StateWorking, "cli", "Worker started"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "working"); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("HERDR_PANE_ID", "w2:p1")
@@ -466,7 +466,7 @@ func TestNoChangeSignalAndTeardownUseOriginWhenLocalDefaultBranchIsBehind(t *tes
 		t.Fatalf("no-change Signal failed: code=%d output=%s", code, output.String())
 	}
 	task, err := db.Task(ctx, project.ID, "t1")
-	if err != nil || task.State != store.StateDone {
+	if err != nil || legacyState(task) != stateDone {
 		t.Fatalf("no-change Signal left Task in %s: %v", task.State, err)
 	}
 	if work, err := testService(home, nil).unmergedWork(ctx, project, task); err != nil || work != "" {

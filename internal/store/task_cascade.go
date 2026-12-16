@@ -14,7 +14,6 @@ func (db *DB) CascadeTeardownQueued(ctx context.Context, tasks []Task, note stri
 		return nil, err
 	}
 	defer tx.Rollback()
-	queries := db.queries.WithTx(tx.Tx)
 	dependencies := make(map[int64][]string, len(tasks))
 	refs := make(map[int64]string, len(tasks))
 	for _, task := range tasks {
@@ -53,7 +52,7 @@ func (db *DB) CascadeTeardownQueued(ctx context.Context, tasks []Task, note stri
 			blockedRefs[refs[task.ID]] = true
 			continue
 		}
-		if err := transitionTx(ctx, queries, task.ID, StateQueued, StateTornDown, "cli", note); err != nil {
+		if err := setStateTx(ctx, tx, task.ID, StateQueued, StateClosed, ClosedDiscarded); err != nil {
 			if errors.Is(err, ErrStateRace) {
 				raced = append(raced, task.ID)
 				blockedRefs[refs[task.ID]] = true

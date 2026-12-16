@@ -140,10 +140,10 @@ func seedRetryableForgeWatchFixture(t *testing.T, f *prLifecycleFixture) (*prLif
 		from, to store.State
 		source   string
 	}{
-		{store.StateSpawning, store.StateWorking, "cli"},
-		{store.StateWorking, store.StateFailed, "worker"},
+		{stateSpawning, stateWorking, "cli"},
+		{stateWorking, stateFailed, "worker"},
 	} {
-		if err := f.db.Transition(ctx, taskID, transition.from, transition.to, transition.source, "test"); err != nil {
+		if err := declareForTest(ctx, f.db, taskID, string(transition.to)); err != nil {
 			t.Fatal(err)
 		}
 	}

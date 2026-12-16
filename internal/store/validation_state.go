@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 )
@@ -43,15 +42,6 @@ type QueueValidationFixResult struct {
 	Coalesced  bool
 }
 
-// ValidationContinuitySnapshot binds a done Signal to the current fix rounds.
-type ValidationContinuitySnapshot struct {
-	Heads         []string
-	LatestRoundID int64
-}
-
-// ErrValidationHeadsChanged means a new fix instruction arrived after continuity was checked.
-var ErrValidationHeadsChanged = errors.New("validation fix instructions changed while recording done")
-
 // QueueValidationFixInstruction records a fix round and queues or extends the
 // unsent validation message for the same head in one transaction.
 func (db *DB) QueueValidationFixInstruction(ctx context.Context, taskID int64, kind, expectedBaseHead, dedupeKey, body string) (QueueValidationFixResult, error) {
@@ -81,7 +71,7 @@ func (db *DB) queueValidationFixInstruction(ctx context.Context, taskID int64, k
 	if err := tx.QueryRowContext(ctx, `SELECT state,type FROM tasks WHERE id=?`, taskID).Scan(&state, &taskType); err != nil {
 		return QueueValidationFixResult{}, err
 	}
-	if taskType != "change" || !taskAcceptsInstruction(State(state), taskType) {
+	if taskType != "change" || State(state) != StateActive {
 		return QueueValidationFixResult{}, ErrStateRace
 	}
 
@@ -224,50 +214,4 @@ func unmarshalValidationMemberHeads(encoded string) ([]ValidationFixMemberHead, 
 		return nil, nil
 	}
 	return members, nil
-}
-
-// ValidationContinuitySnapshot returns the heads named by automatic
-// instructions issued since the Change Task's most recent done Signal, together
-// with a revision that detects additional rounds on an already-known head.
-func (db *DB) ValidationContinuitySnapshot(ctx context.Context, taskID int64) (ValidationContinuitySnapshot, error) {
-	return validationContinuitySnapshot(ctx, db, taskID)
-}
-
-// ValidationExpectedBaseHeads returns the unique expected heads for callers
-// that do not need to bind a done Signal to the current round revision.
-func (db *DB) ValidationExpectedBaseHeads(ctx context.Context, taskID int64) ([]string, error) {
-	snapshot, err := db.ValidationContinuitySnapshot(ctx, taskID)
-	return snapshot.Heads, err
-}
-
-type validationRows interface {
-	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
-}
-
-func validationContinuitySnapshot(ctx context.Context, queryer validationRows, taskID int64) (ValidationContinuitySnapshot, error) {
-	var snapshot ValidationContinuitySnapshot
-	rows, err := queryer.QueryContext(ctx, `SELECT r.id,r.expected_base_head FROM validation_fix_rounds r JOIN messages m ON m.id=r.message_id WHERE r.ship_task_id=? AND m.status IN ('queued','claimed','interrupting','submitting','delivered') AND m.created_at>COALESCE((SELECT MAX(at) FROM signals WHERE task_id=? AND verb='done'),0) ORDER BY r.id`, taskID, taskID)
-	if err != nil {
-		return snapshot, err
-	}
-	defer rows.Close()
-	seen := map[string]bool{}
-	for rows.Next() {
-		var id int64
-		var head string
-		if err := rows.Scan(&id, &head); err != nil {
-			return snapshot, err
-		}
-		snapshot.LatestRoundID = max(snapshot.LatestRoundID, id)
-		if !seen[head] {
-			seen[head] = true
-			snapshot.Heads = append(snapshot.Heads, head)
-		}
-	}
-	slices.Sort(snapshot.Heads)
-	return snapshot, rows.Err()
-}
-
-func sameValidationSnapshot(left, right ValidationContinuitySnapshot) bool {
-	return left.LatestRoundID == right.LatestRoundID && slices.Equal(left.Heads, right.Heads)
 }

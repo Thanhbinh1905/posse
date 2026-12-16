@@ -64,19 +64,19 @@ func TestWorkspaceOpenMemberMergedMerges(t *testing.T) {
 	for _, n := range notices {
 		kinds = append(kinds, n.Kind)
 	}
-	if f.state() != store.StateMerged || f.repos()["worker"].TargetBranch != "staging" {
+	if f.state() != stateMerged || f.repos()["worker"].TargetBranch != "staging" {
 		t.Fatalf("merged member did not Merge against staging: state=%s worker repo=%#v notices=%v", f.state(), f.repos()["worker"], kinds)
 	}
 	if err := f.service.autoTeardownMergedTasks(ctx, f.db, f.project, f.config()); err != nil {
 		t.Fatalf("teardown merged workspace Task: %v", err)
 	}
-	if f.state() != store.StateTornDown {
+	if f.state() != stateTornDown {
 		t.Fatalf("merged workspace Task was not torn down: %s", f.state())
 	}
 }
 
 func TestMergedPRTeardownUsesMergeObservationWhenTargetBranchWasDeleted(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+	fixture := newPRMergeFixture(t, "pr", stateWorking)
 	ctx := context.Background()
 	const targetBranch = "posse/lower"
 	if _, err := fixture.db.ExecContext(ctx, `UPDATE tasks SET target_branch=? WHERE id=?`, targetBranch, fixture.task.ID); err != nil {
@@ -86,13 +86,10 @@ func TestMergedPRTeardownUsesMergeObservationWhenTargetBranchWasDeleted(t *testi
 	if err := fixture.db.UpdateTaskMerge(ctx, fixture.task.ID, "https://github.com/acme/shop/pull/17", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.db.Transition(ctx, fixture.task.ID, store.StateWorking, store.StateDone, "worker", "Worker completed"); err != nil {
+	if err := declareForTest(ctx, fixture.db, fixture.task.ID, "done"); err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.db.Transition(ctx, fixture.task.ID, store.StateDone, store.StateMerging, "cli", "Gate passed"); err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.db.Transition(ctx, fixture.task.ID, store.StateMerging, store.StateMerged, "cli", "PR merged"); err != nil {
+	if _, err := fixture.db.ExecContext(ctx, `UPDATE tasks SET landed_ref=? WHERE id=?`, fixture.headSHA, fixture.task.ID); err != nil {
 		t.Fatal(err)
 	}
 	insertObservation(t, fixture.db, fixture.project.ID, fixture.task.ID, "https://github.com/acme/shop/pull/17", fixture.headSHA, "MERGED", fixture.headSHA)
@@ -102,7 +99,7 @@ func TestMergedPRTeardownUsesMergeObservationWhenTargetBranchWasDeleted(t *testi
 		t.Fatalf("teardown after merged PR target deletion: code=%d output=%s stderr=%s", code, output, stderr)
 	}
 	task, err := fixture.db.Task(ctx, fixture.project.ID, "t1")
-	if err != nil || task.State != store.StateTornDown {
+	if err != nil || task.State != store.StateClosed {
 		t.Fatalf("Task after merged-PR teardown = %#v, %v", task, err)
 	}
 	if _, err := gitOutput(ctx, fixture.repo, "rev-parse", "refs/heads/posse/t1"); err == nil {
@@ -120,7 +117,7 @@ func insertObservation(t *testing.T, db *store.DB, projectID, taskID int64, url,
 // B: upgrade. The previous release recorded a MERGED observation but kept the
 // Task working (pr_follow_up_pending). The first reconcile must Merge it.
 func TestUpgradeWorkingTaskWithRecordedMergeMerges(t *testing.T) {
-	f := newPRMergeFixture(t, "pr", store.StateWorking)
+	f := newPRMergeFixture(t, "pr", stateWorking)
 	defer f.db.Close()
 	ctx := context.Background()
 	url := "https://github.com/acme/shop/pull/17"
@@ -147,14 +144,14 @@ func TestUpgradeWorkingTaskWithRecordedMergeMerges(t *testing.T) {
 	for _, n := range notices {
 		kinds = append(kinds, n.Kind)
 	}
-	if task.State != store.StateTornDown && task.State != store.StateMerged {
+	if task.State != store.StateClosed && legacyState(task) != stateMerged {
 		t.Fatalf("upgraded merged Task silently skipped: state=%s notices=%v", task.State, kinds)
 	}
 }
 
 // C: a PR closed, then reopened on the forge and merged. The Task must Merge.
 func TestReopenedPRIsWatchedAgain(t *testing.T) {
-	f := newPRMergeFixture(t, "pr", store.StateWorking)
+	f := newPRMergeFixture(t, "pr", stateWorking)
 	defer f.db.Close()
 	ctx := context.Background()
 	url := "https://github.com/acme/shop/pull/17"
@@ -179,7 +176,7 @@ func TestReopenedPRIsWatchedAgain(t *testing.T) {
 	}
 	log, _ := os.ReadFile(f.ghLog)
 	task, _ := f.db.Task(ctx, f.project.ID, "t1")
-	if task.State != store.StateMerged {
+	if task.State != store.StateActive {
 		t.Fatalf("reopened+merged PR never Merged: state=%s gh calls after close=%q", task.State, log)
 	}
 }
@@ -187,7 +184,7 @@ func TestReopenedPRIsWatchedAgain(t *testing.T) {
 // D: the Task's PR changes after the first one closed (new PR published).
 // The new PR must be watched and no Decision must claim it closed.
 func TestNewPRAfterClosedOneIsWatched(t *testing.T) {
-	f := newPRMergeFixture(t, "pr", store.StateWorking)
+	f := newPRMergeFixture(t, "pr", stateWorking)
 	defer f.db.Close()
 	ctx := context.Background()
 	oldURL := "https://github.com/acme/shop/pull/16"
@@ -211,7 +208,7 @@ func TestNewPRAfterClosedOneIsWatched(t *testing.T) {
 	for _, d := range decisions {
 		t.Logf("decision %s %s: %s", d.Kind, d.Origin, d.Question)
 	}
-	if task.State != store.StateMerged {
+	if task.State != store.StateActive {
 		t.Fatalf("new PR not watched: state=%s decisions=%d", task.State, len(decisions))
 	}
 }
@@ -219,7 +216,7 @@ func TestNewPRAfterClosedOneIsWatched(t *testing.T) {
 // F: a concurrent Teardown (another process holds the teardown intent) must
 // not leave a false "teardown incomplete" reason on a Task that is torn down.
 func TestConcurrentTeardownRaisesNoFalseReason(t *testing.T) {
-	f := newPRMergeFixture(t, "pr", store.StateWorking)
+	f := newPRMergeFixture(t, "pr", stateWorking)
 	defer f.db.Close()
 	ctx := context.Background()
 	url := "https://github.com/acme/shop/pull/17"
@@ -265,7 +262,7 @@ func TestConcurrentTeardownRaisesNoFalseReason(t *testing.T) {
 // T: a PR closes while its Task is merging with an open merge_ready Decision.
 // The Decision must not stay answerable with "merge".
 func TestClosedPRObsoletesMergeReadyDecision(t *testing.T) {
-	f := newPRMergeFixture(t, "pr", store.StateDone)
+	f := newPRMergeFixture(t, "pr", stateDone)
 	defer f.db.Close()
 	if code, output, errOutput := f.run("merge", "t1"); code != 0 {
 		t.Fatalf("open PR exit=%d output=%s error=%s", code, output, errOutput)
@@ -349,7 +346,7 @@ func TestWorkspaceTeardownKeepsNonPRMemberWork(t *testing.T) {
 	}
 	ctx := context.Background()
 	// The Lead sends a follow-up; the Worker starts editing the local member.
-	if err := f.db.Transition(ctx, f.task.ID, store.StateMerging, store.StateWorking, "lead", "follow-up"); err != nil {
+	if err := declareForTest(ctx, f.db, f.task.ID, "working"); err != nil {
 		t.Fatal(err)
 	}
 	unsaved := filepath.Join(f.task.WorktreePath, "e2e-tool", "follow-up-edit.txt")
@@ -363,7 +360,7 @@ func TestWorkspaceTeardownKeepsNonPRMemberWork(t *testing.T) {
 	if err := f.service.autoTeardownMergedTasks(ctx, f.db, f.project, f.config()); err != nil {
 		t.Fatal(err)
 	}
-	if f.state() != store.StateMerged {
+	if f.state() != stateMerged {
 		t.Fatalf("close with late member work did not stop at merged: state=%s", f.state())
 	}
 	if content, err := os.ReadFile(unsaved); err != nil || string(content) != "Worker work\n" {

@@ -45,7 +45,7 @@ func waitForTeardowns(ctx context.Context, db *store.DB, projectID int64, covers
 			if err != nil {
 				return err
 			}
-			if task.State == store.StateMerged {
+			if task.Merged() {
 				active = true
 				break
 			}

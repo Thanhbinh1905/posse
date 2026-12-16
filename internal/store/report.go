@@ -33,7 +33,7 @@ type ReportAcceptance struct {
 	AcceptedAt   int64  `toml:"accepted_at" json:"accepted_at"`
 }
 
-type reportReviewInput struct {
+type ReportReviewInput struct {
 	ReportTaskID int64
 	ReportDigest string
 	Verdict      string
@@ -52,7 +52,7 @@ func (db *DB) RecordReportBundle(ctx context.Context, taskID int64, digest, mani
 	if err := tx.QueryRowContext(ctx, `SELECT type,state,report_digest,report_manifest_json FROM tasks WHERE id=?`, taskID).Scan(&taskType, &state, &currentDigest, &currentManifest); err != nil {
 		return err
 	}
-	if taskType != "research" || State(state) != StateReported && State(state) != StateTornDown {
+	if taskType != "research" || State(state) == StateQueued {
 		return fmt.Errorf("report bundle can only be finalized for a reported Research Task")
 	}
 	if currentDigest != "" {
@@ -64,8 +64,8 @@ func (db *DB) RecordReportBundle(ctx context.Context, taskID int64, digest, mani
 		}
 		return db.PersistTask(ctx, taskID)
 	}
-	if State(state) != StateReported {
-		return fmt.Errorf("cannot finalize a Report bundle for a Research Task without a reported result")
+	if State(state) != StateActive {
+		return fmt.Errorf("cannot finalize a Report bundle for a closed Research Task")
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE tasks SET report_digest=?,report_manifest_json=?,updated_at=? WHERE id=? AND report_digest=''`, digest, manifestJSON, time.Now().UnixMilli(), taskID); err != nil {
 		return err
@@ -105,7 +105,7 @@ func recordReportReviewTx(ctx context.Context, tx *writeTx, reportTaskID, review
 	if err := tx.QueryRowContext(ctx, `SELECT project_id,type,state,report_digest,report_manifest_json,launches FROM tasks WHERE id=?`, reportTaskID).Scan(&reportProjectID, &reportType, &reportState, &currentDigest, &manifest, &reportLaunches); err != nil {
 		return ReportReview{}, err
 	}
-	if reportType != "research" || State(reportState) != StateTornDown || currentDigest == "" || manifest == "" || currentDigest != digest {
+	if reportType != "research" || State(reportState) != StateClosed || currentDigest == "" || manifest == "" || currentDigest != digest {
 		return ReportReview{}, fmt.Errorf("report review must target the current finalized bundle of a torn-down Research Task")
 	}
 	var reviewerType, reviewerState string
@@ -115,7 +115,7 @@ func recordReportReviewTx(ctx context.Context, tx *writeTx, reportTaskID, review
 	if err := tx.QueryRowContext(ctx, `SELECT project_id,type,state,reviews_task_id,launches FROM tasks WHERE id=?`, reviewTaskID).Scan(&reviewerProjectID, &reviewerType, &reviewerState, &reviewsTaskID, &reviewerLaunches); err != nil {
 		return ReportReview{}, err
 	}
-	if reviewerProjectID != reportProjectID || reviewerType != "review" || !reviewsTaskID.Valid || reviewsTaskID.Int64 != reportTaskID || State(reviewerState) != StateReported && State(reviewerState) != StateTornDown {
+	if reviewerProjectID != reportProjectID || reviewerType != "review" || !reviewsTaskID.Valid || reviewsTaskID.Int64 != reportTaskID || State(reviewerState) == StateQueued {
 		return ReportReview{}, fmt.Errorf("report review requires a completed Review Task linked to the Report Task")
 	}
 	identities, err := taskLaunchIdentitiesTx(ctx, tx.Tx, reportTaskID)
@@ -208,7 +208,7 @@ func (db *DB) AcceptReport(ctx context.Context, reportTaskID int64, digest, reco
 	if taskType != "research" || reportKind != "spec" && reportKind != "tickets" {
 		return ReportAcceptance{}, fmt.Errorf("only Research Reports marked report_kind spec or tickets require acceptance")
 	}
-	if State(taskState) != StateTornDown || currentDigest == "" || currentDigest != digest || manifest == "" || reportManifestDigest(manifest) != currentDigest {
+	if State(taskState) != StateClosed || currentDigest == "" || currentDigest != digest || manifest == "" || reportManifestDigest(manifest) != currentDigest {
 		return ReportAcceptance{}, fmt.Errorf("acceptance requires the current finalized Report bundle of a torn-down Research Task")
 	}
 	var existing ReportAcceptance
@@ -285,7 +285,7 @@ func requireIndependentReportPass(ctx context.Context, tx *sql.Tx, reportTaskID,
 		if err := tx.QueryRowContext(ctx, `SELECT project_id,type,state,reviews_task_id,launches FROM tasks WHERE id=?`, candidate.taskID).Scan(&reviewerProjectID, &taskType, &state, &linkedTask, &launches); err != nil {
 			continue
 		}
-		if reviewerProjectID != reportProjectID || taskType != "review" || !linkedTask.Valid || linkedTask.Int64 != reportTaskID || State(state) != StateReported && State(state) != StateTornDown || candidate.launch != launches {
+		if reviewerProjectID != reportProjectID || taskType != "review" || !linkedTask.Valid || linkedTask.Int64 != reportTaskID || State(state) == StateQueued || candidate.launch != launches {
 			continue
 		}
 		reviewers, err := taskLaunchIdentitiesTx(ctx, tx, candidate.taskID)

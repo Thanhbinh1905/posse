@@ -52,7 +52,7 @@ func BudgetDecisionStaleReason(decision Decision, task Task, localDay string) st
 	if task.Launches != decision.TaskLaunches {
 		return "Worker launch changed"
 	}
-	if !oneOfState(task.State, StateSpawning, StateWorking, StateStalled, StateBlocked, StateNeedsDecision) {
+	if task.State != StateActive || task.Done() {
 		return "Task left its working state"
 	}
 	if day, ok := strings.CutPrefix(decision.Origin, "budget:daily:"); ok {
@@ -228,7 +228,7 @@ func (db *DB) ObsoletePendingOrphanDecision(ctx context.Context, id int64) error
 func (db *DB) ObsoleteAppliedOrphanDecision(ctx context.Context, id int64) error {
 	result, err := db.ExecContext(ctx, `UPDATE decisions SET obsolete_at=?,obsolete_reason='Unrecoverable Orphan resolved during Teardown'
 		WHERE id=? AND kind='orphan' AND origin LIKE 'orphan:unrecoverable:%' AND answer='discard' AND answered_at>0 AND obsolete_at=0
-		AND EXISTS(SELECT 1 FROM tasks WHERE tasks.id=decisions.task_id AND tasks.state='torn-down')`, time.Now().UnixMilli(), id)
+		AND EXISTS(SELECT 1 FROM tasks WHERE tasks.id=decisions.task_id AND tasks.state='closed')`, time.Now().UnixMilli(), id)
 	if err != nil {
 		return err
 	}
@@ -353,7 +353,7 @@ const decisionSourceNoticesQuery = `SELECT n.id,n.project_id,COALESCE(n.task_id,
 		UNION
 		SELECT n.id,n.project_id,COALESCE(n.task_id,0),n.kind,n.summary,n.data_json,n.created_at,COALESCE(n.delivered_at,0),COALESCE(n.acked_at,0)
 		FROM tasks t INDEXED BY tasks_project_state_idx JOIN notices n INDEXED BY notices_task_kind_idx ON n.task_id=t.id AND n.kind='merge_ready'
-		WHERE t.project_id=? AND n.project_id=t.project_id AND t.state IN ('done','merging')
+		WHERE t.project_id=? AND n.project_id=t.project_id AND t.state='active' AND ` + currentDoneSQL + `
 		AND (t.autonomy_land<>'auto' OR EXISTS(
 			SELECT 1 FROM task_plan_revisions r, json_each(CASE WHEN json_valid(r.plan_json) THEN r.plan_json ELSE '{}' END,'$.grants') g
 			WHERE r.task_id=t.id AND r.revision=t.plan_revision
@@ -399,34 +399,34 @@ func (db *DB) AdvanceDecisionNoticeCursor(ctx context.Context, projectID, id int
 	return db.PersistProject(ctx, projectID)
 }
 
-const resolvedDecisionPredicate = `
-		(d.kind NOT IN ('orphan','teardown_dependants') AND t.state='torn-down')
+var resolvedDecisionPredicate = `
+		(d.kind NOT IN ('orphan','teardown_dependants') AND t.state='closed')
 		OR (d.kind='teardown_dependants' AND NOT EXISTS(
 			SELECT 1 FROM tasks dependant WHERE dependant.project_id=d.project_id AND dependant.state='queued'
 			AND INSTR(','||SUBSTR(d.origin, INSTR(d.origin, ':')+INSTR(SUBSTR(d.origin, INSTR(d.origin, ':')+1), ':')+1)||',', ',t'||dependant.seq||',')>0
 		))
-		OR (d.kind='merge_ready' AND (t.state NOT IN ('done','merging') OR (t.landing_mode IN ('pr','greenhouse') AND NOT EXISTS(
+		OR (d.kind='merge_ready' AND (t.landed_ref<>'' OR NOT ` + currentDoneSQL + ` OR (t.landing_mode IN ('pr','greenhouse') AND NOT EXISTS(
 			SELECT 1 FROM pr_observations p WHERE p.task_id=t.id AND p.pr_url=t.pr_url
 			AND p.id=(SELECT MAX(id) FROM pr_observations WHERE task_id=t.id AND pr_url=t.pr_url)
 			AND p.state='OPEN' AND p.head_sha=t.gated_sha AND json_extract(p.checks,'$.state')='SUCCESS'
 			AND p.review NOT IN ('CHANGES_REQUESTED','REVIEW_REQUIRED') AND p.mergeable='MERGEABLE'))))
-		OR (d.kind='recovery' AND (t.state NOT IN ('failed','lost') OR t.launches<>d.task_launches))
-		OR (d.kind='worker_exited' AND (t.state NOT IN ('done','merging') OR t.launches<>d.task_launches))
+		OR (d.kind='recovery' AND (t.state<>'active' OR ` + currentDoneSQL + ` OR t.launches<>d.task_launches))
+		OR (d.kind='worker_exited' AND (NOT ` + currentDoneSQL + ` OR t.launches<>d.task_launches))
 		OR (d.kind='dependency' AND (t.state<>'queued' OR EXISTS(
 			SELECT 1 FROM tasks p WHERE p.project_id=d.project_id
 			AND substr(d.origin,1,length('dependency:t'||t.seq||':t'||p.seq||':'))='dependency:t'||t.seq||':t'||p.seq||':'
-			AND p.state NOT IN ('failed','lost','torn-down')
+			AND p.state<>'closed' AND ` + strings.ReplaceAll(currentDeclarationSQL, "t.id", "p.id") + `<>'fail'
 		)))
-		OR (d.kind='quota' AND (t.state NOT IN ('working','stalled','blocked','needs-decision') OR t.launches<>d.task_launches))
-		OR (d.kind='budget' AND (t.state NOT IN ('spawning','working','stalled','blocked','needs-decision') OR t.launches<>d.task_launches
+		OR (d.kind='quota' AND (t.state<>'active' OR t.launches<>d.task_launches))
+		OR (d.kind='budget' AND (t.state<>'active' OR ` + currentDoneSQL + ` OR t.launches<>d.task_launches
 			OR (d.origin LIKE 'budget:daily:%' AND substr(d.origin,14)<>date('now','localtime'))
 			OR (d.origin NOT LIKE 'budget:daily:%' AND d.origin<>'budget:task:'||t.id)))
 		OR (d.kind='pr_closed' AND (
-			(d.origin LIKE 'pr_closed:invalid:%' AND (t.state='torn-down' OR d.origin<>'pr_closed:invalid:'||t.id||':'||t.pr_url))
-			OR (d.origin NOT LIKE 'pr_closed:invalid:%' AND (t.state='torn-down'
+			(d.origin LIKE 'pr_closed:invalid:%' AND (t.state='closed' OR d.origin<>'pr_closed:invalid:'||t.id||':'||t.pr_url))
+			OR (d.origin NOT LIKE 'pr_closed:invalid:%' AND (t.state='closed'
 				OR (t.pr_url<>substr(d.origin,11) AND NOT EXISTS(SELECT 1 FROM task_repos r WHERE r.task_id=t.id AND r.pr_url=substr(d.origin,11)))
 				OR (SELECT state FROM pr_observations WHERE task_id=t.id AND pr_url=substr(d.origin,11) ORDER BY id DESC LIMIT 1)<>'CLOSED'))))
-		OR (d.kind='orphan' AND d.origin LIKE 'orphan:unrecoverable:%' AND t.state='torn-down')`
+		OR (d.kind='orphan' AND d.origin LIKE 'orphan:unrecoverable:%' AND t.state='closed')`
 
 func (db *DB) ObsoleteDependencyDecision(ctx context.Context, taskID int64, taskRef, predecessorRef string) error {
 	prefix := "dependency:" + taskRef + ":" + predecessorRef + ":"
@@ -468,15 +468,15 @@ func (db *DB) ObsoleteTaskDecisions(ctx context.Context, taskID int64) error {
 // resolved. Answered Decisions are otherwise retained.
 func (db *DB) ObsoleteResolvedDecisions(ctx context.Context, projectID int64) error {
 	result, err := db.ExecContext(ctx, `UPDATE decisions AS d SET obsolete_at=?,obsolete_reason=CASE d.kind
-		WHEN 'merge_ready' THEN CASE WHEN EXISTS(SELECT 1 FROM tasks WHERE id=d.task_id AND state NOT IN ('done','merging')) THEN 'Task left merge-ready state' ELSE 'PR is no longer ready to merge' END
+		WHEN 'merge_ready' THEN CASE WHEN EXISTS(SELECT 1 FROM tasks t WHERE t.id=d.task_id AND (t.landed_ref<>'' OR NOT `+currentDoneSQL+`)) THEN 'Task left merge-ready state' ELSE 'PR is no longer ready to merge' END
 		WHEN 'worker_exited' THEN 'Task reopened or Worker launch changed'
 		WHEN 'pr_closed' THEN 'Closed PR was reopened, replaced or Task discarded'
 		WHEN 'orphan' THEN 'Unrecoverable Orphan resolved during Teardown'
-		WHEN 'quota' THEN 'Worker relaunched or Task left its working states'
+		WHEN 'quota' THEN 'Worker relaunched or Task closed'
 		WHEN 'budget' THEN 'Budget Decision no longer applies to this Worker launch, Task state or Project day'
 		WHEN 'dependency' THEN 'Queued Task or prerequisite state changed'
 		WHEN 'teardown_dependants' THEN 'No named dependants remain queued'
-		ELSE CASE WHEN EXISTS(SELECT 1 FROM tasks WHERE id=d.task_id AND state='torn-down') THEN 'Task was torn down' ELSE 'Task no longer failed or lost' END END
+		ELSE CASE WHEN EXISTS(SELECT 1 FROM tasks WHERE id=d.task_id AND state='closed') THEN 'Task was torn down' ELSE 'Task declared done or relaunched' END END
 		WHERE d.project_id=? AND d.answered_at=0 AND d.obsolete_at=0
 		AND d.kind<>'workflow_stage' AND (d.kind<>'orphan' OR d.origin LIKE 'orphan:unrecoverable:%')
 		AND EXISTS(SELECT 1 FROM tasks t WHERE t.id=d.task_id AND (`+resolvedDecisionPredicate+`))`, time.Now().UnixMilli(), projectID)
@@ -493,10 +493,11 @@ func (db *DB) ObsoleteResolvedDecisions(ctx context.Context, projectID int64) er
 func decisionObsoleteReason(ctx context.Context, tx *writeTx, decision Decision) (string, error) {
 	var state State
 	var launches int
-	if err := tx.QueryRowContext(ctx, `SELECT state,launches FROM tasks WHERE id=? AND project_id=?`, decision.TaskID, decision.ProjectID).Scan(&state, &launches); err != nil {
+	var done bool
+	if err := tx.QueryRowContext(ctx, `SELECT state,launches,`+currentDoneSQL+` FROM tasks t WHERE id=? AND project_id=?`, decision.TaskID, decision.ProjectID).Scan(&state, &launches, &done); err != nil {
 		return "", err
 	}
-	if decision.Kind != "orphan" && decision.Kind != "teardown_dependants" && state == StateTornDown {
+	if decision.Kind != "orphan" && decision.Kind != "teardown_dependants" && state == StateClosed {
 		return "Task was torn down", nil
 	}
 	if decision.Kind != "merge_ready" && decision.Kind != "recovery" && decision.Kind != "worker_exited" && decision.Kind != "pr_closed" && decision.Kind != "orphan" && decision.Kind != "review_cap" && decision.Kind != "quota" && decision.Kind != "budget" && decision.Kind != "dependency" && decision.Kind != "teardown_dependants" {
@@ -504,18 +505,18 @@ func decisionObsoleteReason(ctx context.Context, tx *writeTx, decision Decision)
 	}
 	if decision.Kind == "merge_ready" {
 		var ready bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks t WHERE t.id=? AND t.state IN ('done','merging') AND (t.landing_mode<>'pr' OR EXISTS(SELECT 1 FROM pr_observations p WHERE p.task_id=t.id AND p.pr_url=t.pr_url AND p.id=(SELECT MAX(id) FROM pr_observations WHERE task_id=t.id AND pr_url=t.pr_url) AND p.state='OPEN' AND p.head_sha=t.gated_sha AND json_extract(p.checks,'$.state')='SUCCESS' AND p.review NOT IN ('CHANGES_REQUESTED','REVIEW_REQUIRED') AND p.mergeable='MERGEABLE')))`, decision.TaskID).Scan(&ready); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks t WHERE t.id=? AND t.landed_ref='' AND `+currentDoneSQL+` AND (t.landing_mode<>'pr' OR EXISTS(SELECT 1 FROM pr_observations p WHERE p.task_id=t.id AND p.pr_url=t.pr_url AND p.id=(SELECT MAX(id) FROM pr_observations WHERE task_id=t.id AND pr_url=t.pr_url) AND p.state='OPEN' AND p.head_sha=t.gated_sha AND json_extract(p.checks,'$.state')='SUCCESS' AND p.review NOT IN ('CHANGES_REQUESTED','REVIEW_REQUIRED') AND p.mergeable='MERGEABLE')))`, decision.TaskID).Scan(&ready); err != nil {
 			return "", err
 		}
-		if state != StateDone && state != StateMerging {
+		if !done {
 			return "Task left merge-ready state", nil
 		}
 		if !ready {
 			return "PR is no longer ready to merge", nil
 		}
 	}
-	if decision.Kind == "recovery" && (state != StateFailed && state != StateLost || launches != decision.TaskLaunches) {
-		return "Task no longer failed or lost", nil
+	if decision.Kind == "recovery" && (state != StateActive || done || launches != decision.TaskLaunches) {
+		return "Task declared done or relaunched", nil
 	}
 	if decision.Kind == "teardown_dependants" {
 		parts := strings.Split(decision.Origin, ":")
@@ -536,22 +537,26 @@ func decisionObsoleteReason(ctx context.Context, tx *writeTx, decision Decision)
 			return "", nil
 		}
 		predecessorSeq := mustTaskSequence(parts[2])
-		var predecessorState State
-		if err := tx.QueryRowContext(ctx, `SELECT state FROM tasks WHERE project_id=? AND seq=?`, decision.ProjectID, predecessorSeq).Scan(&predecessorState); err != nil {
+		var blocked bool
+		if err := tx.QueryRowContext(ctx, `SELECT t.state='closed' OR `+currentDeclarationSQL+`='fail' FROM tasks t WHERE t.project_id=? AND t.seq=?`, decision.ProjectID, predecessorSeq).Scan(&blocked); err != nil {
 			return "", err
 		}
-		if predecessorState != StateFailed && predecessorState != StateLost && predecessorState != StateTornDown {
-			return "Prerequisite is no longer failed, lost or torn down", nil
+		if !blocked {
+			return "Prerequisite is no longer failed or closed", nil
 		}
 	}
-	if decision.Kind == "worker_exited" && (state != StateDone && state != StateMerging || launches != decision.TaskLaunches) {
+	if decision.Kind == "worker_exited" && (!done || launches != decision.TaskLaunches) {
 		return "Task reopened or Worker launch changed", nil
 	}
-	if decision.Kind == "quota" && (!QuotaDecisionState(state) || launches != decision.TaskLaunches) {
-		return "Worker relaunched or Task left its working states", nil
+	if decision.Kind == "quota" && (state != StateActive || launches != decision.TaskLaunches) {
+		return "Worker relaunched or Task closed", nil
 	}
 	if decision.Kind == "budget" {
-		return BudgetDecisionStaleReason(decision, Task{ID: decision.TaskID, State: state, Launches: launches}, time.Now().Format(time.DateOnly)), nil
+		task := Task{ID: decision.TaskID, State: state, Launches: launches}
+		if done {
+			task.Declared = "done"
+		}
+		return BudgetDecisionStaleReason(decision, task, time.Now().Format(time.DateOnly)), nil
 	}
 	if decision.Kind == "pr_closed" {
 		var owned bool
@@ -564,11 +569,11 @@ func decisionObsoleteReason(ctx context.Context, tx *writeTx, decision Decision)
 		if err := tx.QueryRowContext(ctx, `SELECT (t.pr_url=? OR EXISTS(SELECT 1 FROM task_repos r WHERE r.task_id=t.id AND r.pr_url=?)), COALESCE((SELECT state FROM pr_observations WHERE task_id=t.id AND pr_url=? ORDER BY id DESC LIMIT 1),'') FROM tasks t WHERE t.id=?`, url, url, url, decision.TaskID).Scan(&owned, &latest); err != nil {
 			return "", err
 		}
-		if state == StateTornDown || !owned || (latest != "CLOSED" && !invalid) {
+		if state == StateClosed || !owned || (latest != "CLOSED" && !invalid) {
 			return "Closed PR was reopened, replaced or Task discarded", nil
 		}
 	}
-	if decision.Kind == "orphan" && strings.HasPrefix(decision.Origin, "orphan:unrecoverable:") && state == StateTornDown {
+	if decision.Kind == "orphan" && strings.HasPrefix(decision.Origin, "orphan:unrecoverable:") && state == StateClosed {
 		return "Unrecoverable Orphan resolved during Teardown", nil
 	}
 	return "", nil

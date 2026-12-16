@@ -1,12 +1,9 @@
 package store
 
 import (
-	"errors"
-	"reflect"
 	"strings"
 	"sync"
 	"testing"
-	"time"
 )
 
 func TestValidationInsertOnlyRowsRejectUpdates(t *testing.T) {
@@ -121,10 +118,6 @@ func TestQueueValidationFixCoalescesKindsForOneHead(t *testing.T) {
 	if messageCount != 1 || roundCount != 2 || !strings.Contains(body, "Gate command failed") || !strings.Contains(body, "CI check failed") {
 		t.Fatalf("coalesced message count=%d rounds=%d body=%q", messageCount, roundCount, body)
 	}
-	heads, err := f.db.ValidationExpectedBaseHeads(f.ctx, f.change)
-	if err != nil || !reflect.DeepEqual(heads, []string{reviewShaA}) {
-		t.Fatalf("expected heads = %v, %v", heads, err)
-	}
 
 	other, err := f.db.QueueValidationFixInstruction(f.ctx, f.change, "ci", reviewShaB, "ci:integration", "Another head failed")
 	if err != nil || !other.Queued || other.Coalesced || other.MessageID == gate.MessageID {
@@ -177,44 +170,5 @@ func TestConcurrentValidationFixesForOneHeadShareAQueuedMessage(t *testing.T) {
 	}
 	if messageCount != 1 || roundCount != 2 || coalesced != 1 {
 		t.Fatalf("concurrent coalescing: messages=%d rounds=%d coalesced=%d", messageCount, roundCount, coalesced)
-	}
-}
-
-func TestDoneSignalBindsValidationHeadsCheckedByCaller(t *testing.T) {
-	f := newReviewVerdictFixture(t, []ReviewTarget{{Repository: "shop", Commit: reviewShaA}})
-	if err := f.db.Transition(f.ctx, f.change, StateSpawning, StateWorking, "cli", "started"); err != nil {
-		t.Fatal(err)
-	}
-	queued, err := f.db.QueueValidationFixInstruction(f.ctx, f.change, "gate", reviewShaA, "gate:continuity", "Fix the Gate")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.db.ExecContext(f.ctx, `UPDATE messages SET status='delivered',delivered_at=? WHERE id=?`, time.Now().UnixMilli(), queued.MessageID); err != nil {
-		t.Fatal(err)
-	}
-	task := f.task(t, f.change)
-	checked, err := f.db.ValidationContinuitySnapshot(f.ctx, f.change)
-	if err != nil || !reflect.DeepEqual(checked.Heads, []string{reviewShaA}) {
-		t.Fatalf("checked heads = %v, %v", checked.Heads, err)
-	}
-	second, err := f.db.QueueValidationFixInstruction(f.ctx, f.change, "ci", reviewShaA, "ci:later", "Fix the CI check")
-	if err != nil || !second.Queued || second.Coalesced {
-		t.Fatalf("queue later same-head fix = %#v, %v", second, err)
-	}
-	if _, err := f.db.ExecContext(f.ctx, `UPDATE messages SET status='delivered',delivered_at=created_at WHERE id=?`, second.MessageID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.db.RecordWorkerSignalWithValidation(f.ctx, task, "done", "Finished", nil, "task_done", checked); !errors.Is(err, ErrValidationHeadsChanged) {
-		t.Fatalf("done with stale continuity revision error = %v", err)
-	}
-	snapshot, err := f.db.ValidationContinuitySnapshot(f.ctx, f.change)
-	if err != nil || !reflect.DeepEqual(snapshot.Heads, []string{reviewShaA}) || snapshot.LatestRoundID == checked.LatestRoundID {
-		t.Fatalf("current continuity snapshot = %#v, checked %#v, err=%v", snapshot, checked, err)
-	}
-	if state, err := f.db.RecordWorkerSignalWithValidation(f.ctx, task, "done", "Finished", nil, "task_done", snapshot); err != nil || state != StateDone {
-		t.Fatalf("done with checked head state=%s err=%v", state, err)
-	}
-	if heads, err := f.db.ValidationExpectedBaseHeads(f.ctx, f.change); err != nil || len(heads) != 0 {
-		t.Fatalf("completed instruction remained active: heads=%v err=%v", heads, err)
 	}
 }

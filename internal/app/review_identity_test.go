@@ -257,7 +257,7 @@ func assertReviewLaunch(t *testing.T, fixture startFixture, kind, profile, model
 
 func TestReviewRelaunchRejectsProfileResumeOverrideBeforeHerdr(t *testing.T) {
 	ctx := context.Background()
-	fixture := newRelaunchFixture(t, store.StateLost)
+	fixture := newRelaunchFixture(t, stateLost)
 	if _, err := fixture.db.NextTaskLaunchWithIdentity(ctx, fixture.task.ID, "deep", "sonnet", true); err != nil {
 		t.Fatal(err)
 	}
@@ -278,10 +278,10 @@ func TestReviewRelaunchRejectsProfileResumeOverrideBeforeHerdr(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.db.Transition(ctx, reviewID, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(ctx, fixture.db, reviewID, "working"); err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.db.Transition(ctx, reviewID, store.StateWorking, store.StateLost, "cli", "test relaunch"); err != nil {
+	if err := declareForTest(ctx, fixture.db, reviewID, "lost"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := fixture.db.ExecContext(ctx, `INSERT INTO mounts(project_id,n,path,state,task_id) VALUES(?,2,?,'held',?)`, fixture.project.ID, sandboxPath, reviewID); err != nil {
@@ -337,7 +337,7 @@ func seedReviewAuthor(t *testing.T, fixture startFixture) {
 		t.Fatal(err)
 	}
 	// Review admission pins a completed Change revision.
-	if _, err := db.ExecContext(ctx, `UPDATE tasks SET state='done' WHERE id=?`, authorID); err != nil {
+	if err := declareForTest(ctx, db, authorID, "done"); err != nil {
 		t.Fatal(err)
 	}
 }

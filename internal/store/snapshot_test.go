@@ -175,7 +175,7 @@ func TestTaskSnapshotsRebuildStateAndDailyBackupRetention(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, taskID, StateSpawning, StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "working"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.UpdateTaskContainment(ctx, taskID, "marker", "", "task-marker-snapshot"); err != nil {
@@ -186,7 +186,7 @@ func TestTaskSnapshotsRebuildStateAndDailyBackupRetention(t *testing.T) {
 	}
 	snapshotPath := db.TaskSnapshotPath(project.Name, 1)
 	snapshot, err := os.ReadFile(snapshotPath)
-	if err != nil || !strings.Contains(string(snapshot), `state = "working"`) || !strings.Contains(string(snapshot), `pane_shell_identity = "dev:inode:123"`) {
+	if err != nil || !strings.Contains(string(snapshot), `state = "active"`) || !strings.Contains(string(snapshot), `pane_shell_identity = "dev:inode:123"`) {
 		t.Fatalf("atomic Task snapshot = %s, %v", snapshot, err)
 	}
 	backupDir := filepath.Join(home, "backup")
@@ -207,7 +207,7 @@ func TestTaskSnapshotsRebuildStateAndDailyBackupRetention(t *testing.T) {
 	if err != nil || len(backups) != 7 {
 		t.Fatalf("backup retention kept %d files: %v (%v)", len(backups), backups, err)
 	}
-	if _, err := db.ExecContext(ctx, `UPDATE tasks SET state='failed' WHERE id=?`, taskID); err != nil {
+	if err := declareForTest(ctx, db, taskID, "failed"); err != nil {
 		t.Fatal(err)
 	}
 	count, err := db.RebuildFromSnapshots(ctx, home)
@@ -215,7 +215,7 @@ func TestTaskSnapshotsRebuildStateAndDailyBackupRetention(t *testing.T) {
 		t.Fatalf("rebuild count = %d, %v", count, err)
 	}
 	rebuilt, err := db.Task(ctx, project.ID, "t1")
-	if err != nil || rebuilt.State != StateWorking || rebuilt.AgentSession != `{"session_id":"pi-session"}` || rebuilt.AgentSessionKind != "pi" || rebuilt.ContainmentMode != "marker" || rebuilt.ContainmentMarker != "task-marker-snapshot" || rebuilt.PaneShellIdentity != "dev:inode:123" {
+	if err != nil || rebuilt.State != StateActive || rebuilt.AgentSession != `{"session_id":"pi-session"}` || rebuilt.AgentSessionKind != "pi" || rebuilt.ContainmentMode != "marker" || rebuilt.ContainmentMarker != "task-marker-snapshot" || rebuilt.PaneShellIdentity != "dev:inode:123" {
 		t.Fatalf("rebuilt task lost its session owner: %#v, %v", rebuilt, err)
 	}
 	if err := db.Close(); err != nil {
@@ -396,16 +396,10 @@ func TestTaskLaunchIdentitiesPersistAndRebuildWithoutLosingProfileChanges(t *tes
 	if !reflect.DeepEqual(snapshot.LaunchIdentities, want) {
 		t.Fatalf("snapshot launch identities = %#v, want %#v", snapshot.LaunchIdentities, want)
 	}
-	if snapshot.WorkerTurnToken != "launch:2" {
-		t.Fatalf("snapshot Worker turn token = %q, want launch:2", snapshot.WorkerTurnToken)
-	}
 	if _, err := db.ExecContext(ctx, `UPDATE tasks SET profile='damaged',launches=0 WHERE id=?`, taskID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.ExecContext(ctx, `DELETE FROM task_launch_identities`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.ExecContext(ctx, `DELETE FROM task_turn_tokens`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.RebuildFromSnapshots(ctx, home); err != nil {
@@ -418,10 +412,6 @@ func TestTaskLaunchIdentitiesPersistAndRebuildWithoutLosingProfileChanges(t *tes
 	rebuiltIdentities, err := db.TaskLaunchIdentities(ctx, taskID)
 	if err != nil || !reflect.DeepEqual(rebuiltIdentities, want) {
 		t.Fatalf("rebuilt launch identities = %#v, %v; want %#v", rebuiltIdentities, err, want)
-	}
-	rebuiltTurn, err := db.TaskTurnToken(ctx, taskID)
-	if err != nil || rebuiltTurn != "launch:2" {
-		t.Fatalf("rebuilt Worker turn token = %q, %v; want launch:2", rebuiltTurn, err)
 	}
 }
 
@@ -475,11 +465,17 @@ func TestRebuildCreatesVACUUMBackupBeforeReplacingState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, `UPDATE tasks SET state='failed' WHERE id=?`, taskID); err != nil {
+	if err := declareForTest(ctx, db, taskID, "failed"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.PersistTask(ctx, taskID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.RebuildFromSnapshots(ctx, home); err != nil {
 		t.Fatal(err)
+	}
+	if rebuilt, err := db.TaskByID(ctx, project.ID, taskID); err != nil || rebuilt.Declared != "fail" {
+		t.Fatalf("rebuilt Task declared %q, %v; want fail", rebuilt.Declared, err)
 	}
 	backups, err := filepath.Glob(filepath.Join(home, "backup", "posse-before-rebuild-*.db"))
 	if err != nil || len(backups) != 1 {
@@ -491,7 +487,7 @@ func TestRebuildCreatesVACUUMBackupBeforeReplacingState(t *testing.T) {
 	}
 	defer backup.Close()
 	var priorState string
-	if err := backup.QueryRowContext(ctx, `SELECT state FROM tasks WHERE id=?`, taskID).Scan(&priorState); err != nil || priorState != "failed" {
+	if err := backup.QueryRowContext(ctx, `SELECT state FROM tasks WHERE id=?`, taskID).Scan(&priorState); err != nil || priorState != "active" {
 		t.Fatalf("backup state = %q, %v; want pre-rebuild failed state", priorState, err)
 	}
 }

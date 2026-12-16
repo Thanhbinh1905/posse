@@ -14,7 +14,6 @@ import (
 	"github.com/thanhbinh1905/posse/internal/daemon"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/runtime"
-	"github.com/thanhbinh1905/posse/internal/store"
 )
 
 func TestInterruptedStartRelaunchUsesFreshPane(t *testing.T) {
@@ -72,12 +71,12 @@ func TestInterruptedStartRelaunchUsesFreshPane(t *testing.T) {
 		t.Fatal(err)
 	}
 	startFixtureDaemon(t, f.binary, f.repo, f.env)
-	f.waitState(t, "t1", store.StateFailed)
+	f.waitState(t, "t1", stateFailed)
 	if output, err := runPosseAllowFailure(f, f.repo, f.leadEnv, "relaunch", "t1"); err != nil {
 		screen, _ := (runtime.SystemProgress{}).ReadPane(ctx, f.client, f.task(t, "t1").PaneID, 12)
 		t.Fatalf("relaunch: %v %s\n%s", err, output, screen)
 	}
-	f.waitState(t, "t1", store.StateWorking)
+	f.waitState(t, "t1", stateWorking)
 	task := f.task(t, "t1")
 	snapshot := f.snapshot(t)
 	f.assertGone(t, snapshot, old)

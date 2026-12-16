@@ -216,7 +216,7 @@ func (s *Service) finishSettledTeardownAction(ctx context.Context, db *store.DB,
 		return false, nil
 	}
 	task, err := db.TaskByID(ctx, projectID, taskID)
-	if err != nil || task.State != store.StateTornDown {
+	if err != nil || task.State != store.StateClosed {
 		return false, err
 	}
 	if err := db.ObsoleteTaskDecisions(ctx, task.ID); err != nil {

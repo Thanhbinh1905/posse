@@ -118,7 +118,7 @@ func TestPublishRefreshesReusedPRMetadata(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(fixture.root, "signal-gates", "t1"), []byte("release\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	fixture.waitTaskState(t, "t1", store.StateDone)
+	fixture.waitTaskState(t, "t1", stateDone)
 	if err := fixture.db.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -272,7 +272,7 @@ func TestPRMergeLifecycleAndExternalMerge(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(fixture.fixGate, "t1"), []byte("continue\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	fixture.waitTaskState(t, "t1", store.StateDone)
+	fixture.waitTaskState(t, "t1", stateDone)
 	for range 3 {
 		runWatchPass(t, fixture.binary, fixture.repo, fixture.leadEnv)
 	}
@@ -310,7 +310,7 @@ func TestPRMergeLifecycleAndExternalMerge(t *testing.T) {
 	fixture.writeGraphQL(t, "pr1", "MERGED", "SUCCESS", "APPROVED", "MERGEABLE", mergeOne, first.GatedSHA)
 	showAfterActiveTeardown(t, fixture, "t1")
 	first = fixture.mustTask(t, "t1")
-	if first.State != store.StateTornDown || first.MergedRef != mergeOne {
+	if legacyState(first) != stateTornDown || first.MergedRef != mergeOne {
 		t.Fatalf("merged PR did not merge and auto-teardown: %#v, merge=%s", first, mergeOne)
 	}
 	if got := strings.TrimSpace(gitTest(t, fixture.env, fixture.repo, "rev-parse", "refs/heads/staging")); got != mergeOne {
@@ -347,14 +347,14 @@ func TestPRMergeLifecycleAndExternalMerge(t *testing.T) {
 	time.Sleep(5 * time.Millisecond)
 	offlineEnv := setEnv(fixture.leadEnv, "HERDR_SOCKET_PATH", filepath.Join(fixture.root, "offline-herdr.sock"))
 	runPosse(t, fixture.binary, fixture.repo, offlineEnv, "show", "t2")
-	fixture.waitTaskState(t, "t2", store.StateMerged)
+	fixture.waitTaskState(t, "t2", stateMerged)
 	second = fixture.mustTask(t, "t2")
-	if second.State != store.StateMerged || second.MergedRef != mergeTwo {
+	if legacyState(second) != stateMerged || second.MergedRef != mergeTwo {
 		t.Fatalf("merge observed without Herdr did not leave the Task merged: %#v, merge=%s", second, mergeTwo)
 	}
 	showAfterActiveTeardown(t, fixture, "t2")
 	second = fixture.mustTask(t, "t2")
-	if second.State != store.StateTornDown || second.MergedRef != mergeTwo {
+	if legacyState(second) != stateTornDown || second.MergedRef != mergeTwo {
 		t.Fatalf("external PR merge was not observed and torn down: %#v, merge=%s", second, mergeTwo)
 	}
 	if got := strings.TrimSpace(gitTest(t, fixture.env, fixture.repo, "rev-parse", "refs/heads/main")); got != mergeTwo {
@@ -534,7 +534,7 @@ func TestExternalMergeDuringFollowUpWithMovedTaskBranch(t *testing.T) {
 		t.Fatal(err)
 	}
 	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "send", "t1", "Handle the follow-up.")
-	if current := fixture.mustTask(t, "t1"); current.State != store.StateWorking || current.GatedSHA != "" || current.PRURL != candidate.PRURL {
+	if current := fixture.mustTask(t, "t1"); legacyState(current) != stateWorking || current.GatedSHA != "" || current.PRURL != candidate.PRURL {
 		t.Fatalf("follow-up did not return to working: %#v", current)
 	}
 	merge := fixture.mergeOnLocalOrigin(t, candidate, "t1")
@@ -559,7 +559,7 @@ func TestExternalMergeDuringFollowUpWithMovedTaskBranch(t *testing.T) {
 	if verified, err := fixture.db.WasVerifiedPRHead(context.Background(), current.ID, current.PRURL, movedTip); err != nil || verified {
 		t.Fatalf("moved local tip was recorded as verified PR head: %v %v", verified, err)
 	}
-	if current.State != store.StateTornDown || current.MergedRef != merge {
+	if legacyState(current) != stateTornDown || current.MergedRef != merge {
 		status, _ := gitCommand(fixture.env, candidate.WorktreePath, "status", "--porcelain", "--untracked-files=all", "--ignored")
 		diff, diffErr := gitCommand(fixture.env, candidate.WorktreePath, "diff", "--quiet", merge, "HEAD")
 		t.Fatalf("externally merged PR was not Merged during follow-up: %#v status=%q diff=%q err=%v", current, status, diff, diffErr)
@@ -622,7 +622,7 @@ func TestPRPollPartialGraphQLFailureDoesNotStarveMergedWorker(t *testing.T) {
 		t.Fatal(err)
 	}
 	badID, err := fixture.db.CreateTask(context.Background(), fixture.project.ID, store.Task{
-		Seq: 2, Type: "change", Title: "inaccessible old PR", State: store.StateSpawning,
+		Seq: 2, Type: "change", Title: "inaccessible old PR", State: store.StateActive,
 		MergeMode: "pr", Branch: "posse/old-pr", BaseRef: "main", HerdrWorkspaceID: fixture.project.HerdrWorkspaceID,
 		PaneID: badWorker.RootPane.PaneID, PaneLabel: badWorkerLabel, AgentName: "claude",
 	})
@@ -630,15 +630,14 @@ func TestPRPollPartialGraphQLFailureDoesNotStarveMergedWorker(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, transition := range []struct{ from, to store.State }{
-		{store.StateSpawning, store.StateWorking}, {store.StateWorking, store.StateDone}, {store.StateDone, store.StateMerging},
+		{stateSpawning, stateWorking}, {stateWorking, stateDone}, {stateDone, stateMerging},
 	} {
-		source := "cli"
-		if transition.to == store.StateDone {
-			source = "worker"
-		}
-		if err := fixture.db.Transition(context.Background(), badID, transition.from, transition.to, source, "old PR"); err != nil {
+		if err := declareForTest(context.Background(), fixture.db, badID, string(transition.to)); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE tasks SET gated_sha='gated' WHERE id=?`, badID); err != nil {
+		t.Fatal(err)
 	}
 	merge := fixture.mergeOnLocalOrigin(t, valid, "t1")
 	fixture.writeGraphQL(t, "pr1", "MERGED", "SUCCESS", "APPROVED", "MERGEABLE", merge, valid.GatedSHA)
@@ -678,7 +677,7 @@ func TestPRPollPartialGraphQLFailureDoesNotStarveMergedWorker(t *testing.T) {
 			runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, command...)
 		}
 		merged := fixture.mustTask(t, "t1")
-		if merged.State != store.StateTornDown || merged.MergedRef != merge {
+		if legacyState(merged) != stateTornDown || merged.MergedRef != merge {
 			t.Fatalf("%v missed valid merge or safe teardown: %#v", command, merged)
 		}
 		sandboxes, err := fixture.db.Sandboxes(context.Background(), fixture.project.ID)
@@ -714,7 +713,7 @@ func TestPRPollPartialGraphQLFailureDoesNotStarveMergedWorker(t *testing.T) {
 			t.Fatalf("target-specific failure blocked healthy project polling: %#v, %v", watch, err)
 		}
 		bad := fixture.mustTask(t, "t2")
-		if bad.State != store.StateMerging {
+		if legacyState(bad) != stateMerging {
 			t.Fatalf("bad PR was changed despite failed observation: %#v", bad)
 		}
 	}
@@ -769,7 +768,7 @@ func TestWorkerExitedDoneTaskWithOpenPRCanBeDiscarded(t *testing.T) {
 	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "list")
 
 	current := fixture.mustTask(t, "t1")
-	if current.State != store.StateDone || current.PRURL != prURL {
+	if legacyState(current) != stateDone || current.PRURL != prURL {
 		t.Fatalf("fixture did not retain a done Task with its open PR: %#v", current)
 	}
 	const quote = "User approved discarding the completed Task with its open PR"
@@ -777,7 +776,7 @@ func TestWorkerExitedDoneTaskWithOpenPRCanBeDiscarded(t *testing.T) {
 	if !strings.Contains(output, "torn-down") {
 		t.Fatalf("worker-exited discard did not tear down the done Task: %s", output)
 	}
-	if current := fixture.mustTask(t, "t1"); current.State != store.StateTornDown || current.PRURL != prURL {
+	if current := fixture.mustTask(t, "t1"); legacyState(current) != stateTornDown || current.PRURL != prURL {
 		t.Fatalf("discard did not preserve the Task's PR history: %#v", current)
 	}
 	if _, err := os.Stat(fixture.ghPRClosed); err != nil {
@@ -806,7 +805,7 @@ func TestApprovedDiscardClosesAndVerifiesRecordedPR(t *testing.T) {
 	if !strings.Contains(output, "torn-down") {
 		t.Fatalf("approved discard did not complete after closing the PR: %s", output)
 	}
-	if current := fixture.mustTask(t, "t1"); current.State != store.StateTornDown || current.PRURL != task.PRURL {
+	if current := fixture.mustTask(t, "t1"); legacyState(current) != stateTornDown || current.PRURL != task.PRURL {
 		t.Fatalf("discard did not preserve Task state and PR history: %#v", current)
 	}
 	if _, err := os.Stat(fixture.ghPRClosed); err != nil {
@@ -881,7 +880,7 @@ func TestWatchCloseObservationDuringDiscardTeardownIsObsoleted(t *testing.T) {
 	if err := command.Wait(); err != nil {
 		t.Fatalf("discard lost the close/Teardown race: %v output=%s", err, output.String())
 	}
-	if current := fixture.mustTask(t, "t1"); current.State != store.StateTornDown {
+	if current := fixture.mustTask(t, "t1"); legacyState(current) != stateTornDown {
 		t.Fatalf("concurrent Watch observation changed approved discard custody: %#v", current)
 	}
 	decisions, err = fixture.db.Decisions(context.Background(), fixture.project.ID, true)
@@ -900,7 +899,7 @@ func TestMergeReadyNoticeWhileTaskIsDoneRaisesDecision(t *testing.T) {
 	fixture := newPRLifecycleFixture(t)
 	defer fixture.db.Close()
 	task := prepareDiscardPRTask(t, fixture)
-	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE tasks SET state='done' WHERE id=?`, task.ID); err != nil {
+	if err := declareForTest(context.Background(), fixture.db, task.ID, "done"); err != nil {
 		t.Fatal(err)
 	}
 	fixture.writeGraphQL(t, "pr1", "OPEN", "SUCCESS", "APPROVED", "MERGEABLE", "", task.GatedSHA)
@@ -974,7 +973,7 @@ func TestMergeReadyDecisionCanDiscardUnmergedPR(t *testing.T) {
 	const quote = "User approved discarding the ready but unmerged PR"
 	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "decide", strconv.FormatInt(decisions[0].ID, 10), "discard", "--user-approved", quote)
 	output = runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "apply", strconv.FormatInt(decisions[0].ID, 10))
-	if !strings.Contains(output, "torn-down") || fixture.mustTask(t, "t1").State != store.StateTornDown {
+	if !strings.Contains(output, "torn-down") || legacyState(fixture.mustTask(t, "t1")) != stateTornDown {
 		t.Fatalf("merge_ready discard did not complete Teardown: %s task=%#v", output, fixture.mustTask(t, "t1"))
 	}
 	if _, err := os.Stat(fixture.ghPRClosed); err != nil {
@@ -999,7 +998,7 @@ func TestApprovedDiscardKeepsSandboxHeldWhenPRCloseFails(t *testing.T) {
 	}
 	current := fixture.mustTask(t, "t1")
 	sandbox, sandboxErr := fixture.db.SandboxByTask(context.Background(), task.ID)
-	if current.State != store.StateMerging || sandboxErr != nil || sandbox.State != "held" {
+	if legacyState(current) != stateMerging || sandboxErr != nil || sandbox.State != "held" {
 		t.Fatalf("failed PR close changed Task custody: task=%#v sandbox=%#v err=%v", current, sandbox, sandboxErr)
 	}
 	if _, err := os.Stat(fixture.ghPRClosed); !errors.Is(err, os.ErrNotExist) {
@@ -1033,7 +1032,7 @@ func TestApprovedDiscardRefusesMergedPR(t *testing.T) {
 	}
 	current := fixture.mustTask(t, "t1")
 	sandbox, sandboxErr := fixture.db.SandboxByTask(context.Background(), task.ID)
-	if current.State != store.StateMerging || sandboxErr != nil || sandbox.State != "held" {
+	if legacyState(current) != stateMerging || sandboxErr != nil || sandbox.State != "held" {
 		t.Fatalf("merged-PR refusal changed Task custody: task=%#v sandbox=%#v err=%v", current, sandbox, sandboxErr)
 	}
 	if _, err := os.Stat(fixture.ghPRClosed); !errors.Is(err, os.ErrNotExist) {
@@ -1058,7 +1057,7 @@ func prepareDiscardPRTask(t *testing.T, fixture *prLifecycleFixture) store.Task 
 	fixture.startAndComplete(t, brief, "t1")
 	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "merge", "t1")
 	task := fixture.mustTask(t, "t1")
-	if task.State != store.StateMerging || task.PRURL == "" || task.GatedSHA == "" {
+	if legacyState(task) != stateMerging || task.PRURL == "" || task.GatedSHA == "" {
 		t.Fatalf("fixture did not open a recorded PR: %#v", task)
 	}
 	fixture.exitWorker(t, "t1")
@@ -1079,10 +1078,10 @@ func TestClosedPRDiscardRechecksForgeStateBeforeTeardown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.db.Transition(ctx, taskID, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(ctx, fixture.db, taskID, "working"); err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.db.Transition(ctx, taskID, store.StateWorking, store.StateLost, "cli", "Worker exited"); err != nil {
+	if err := declareForTest(ctx, fixture.db, taskID, "lost"); err != nil {
 		t.Fatal(err)
 	}
 	const prURL = "https://github.com/acme/shop/pull/17"
@@ -1114,8 +1113,8 @@ func TestClosedPRDiscardRechecksForgeStateBeforeTeardown(t *testing.T) {
 	if err == nil || !strings.Contains(string(output), "decision_refused") || !strings.Contains(string(output), "no longer verified closed") {
 		t.Fatalf("reopened PR was not refused before discard: err=%v output=%s", err, output)
 	}
-	if task := fixture.mustTask(t, "t1"); task.State != store.StateLost {
-		t.Fatalf("reopened PR refusal changed Task state to %s", task.State)
+	if task := fixture.mustTask(t, "t1"); task.State != store.StateActive || task.Declared != "" {
+		t.Fatalf("reopened PR refusal changed Task state to %s %q", task.State, task.Declared)
 	}
 	var approvals int
 	if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM approvals WHERE task_id=? AND action='discard'`, taskID).Scan(&approvals); err != nil || approvals != 0 {
@@ -1127,7 +1126,7 @@ func TestClosedPRDiscardRechecksForgeStateBeforeTeardown(t *testing.T) {
 	if !strings.Contains(string(output), "torn-down") {
 		t.Fatalf("verified closed PR discard did not complete: %s", output)
 	}
-	if task := fixture.mustTask(t, "t1"); task.State != store.StateTornDown {
+	if task := fixture.mustTask(t, "t1"); legacyState(task) != stateTornDown {
 		t.Fatalf("verified closed PR discard left Task in %s", task.State)
 	}
 	if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM approvals WHERE task_id=? AND action='discard' AND user_quote=?`, taskID, quote).Scan(&approvals); err != nil || approvals != 1 {
@@ -1165,7 +1164,7 @@ func TestMergedPRCloseKeepsUnmergedFollowUp(t *testing.T) {
 			f.writeGraphQL(t, "pr1", "MERGED", "SUCCESS", "APPROVED", "MERGEABLE", merge, candidate.GatedSHA)
 			if mode == "committed" {
 				showAfterActiveTeardown(t, f, "t1")
-				if task := f.mustTask(t, "t1"); task.State != store.StateTornDown || task.MergedRef != merge {
+				if task := f.mustTask(t, "t1"); legacyState(task) != stateTornDown || task.MergedRef != merge {
 					t.Fatalf("merged Task did not release its Worker: %#v", task)
 				}
 				assertSandboxUnlocked(t, f.env, f.repo, candidate.WorktreePath)
@@ -1178,7 +1177,7 @@ func TestMergedPRCloseKeepsUnmergedFollowUp(t *testing.T) {
 			command := exec.Command(f.binary, "show", "t1")
 			command.Dir, command.Env = f.repo, f.leadEnv
 			output, _ := command.CombinedOutput()
-			if task := f.mustTask(t, "t1"); task.State != store.StateMerged || task.MergedRef != merge {
+			if task := f.mustTask(t, "t1"); legacyState(task) != stateMerged || task.MergedRef != merge {
 				t.Fatalf("close discarded unmerged %s work: %#v\n%s", mode, task, output)
 			}
 			if content, err := os.ReadFile(work); err != nil || string(content) != "unmerged work\n" {
@@ -1211,7 +1210,7 @@ func TestMergedPRWithIgnoredArtifactStillMerges(t *testing.T) {
 	merge := f.mergeOnLocalOrigin(t, candidate, "t1")
 	f.writeGraphQL(t, "pr1", "MERGED", "SUCCESS", "APPROVED", "MERGEABLE", merge, candidate.GatedSHA)
 	showAfterActiveTeardown(t, f, "t1")
-	if task := f.mustTask(t, "t1"); task.State != store.StateTornDown || task.MergedRef != merge {
+	if task := f.mustTask(t, "t1"); legacyState(task) != stateTornDown || task.MergedRef != merge {
 		t.Fatalf("ignored artifact blocked normal merging: %#v", task)
 	}
 }
@@ -1238,7 +1237,7 @@ func TestMergedPRAutoTearsDownEvenWhenAutoTeardownIsNever(t *testing.T) {
 	merge := f.mergeOnLocalOrigin(t, candidate, "t1")
 	f.writeGraphQL(t, "pr1", "MERGED", "SUCCESS", "APPROVED", "MERGEABLE", merge, candidate.GatedSHA)
 	showAfterActiveTeardown(t, f, "t1")
-	if task := f.mustTask(t, "t1"); task.State != store.StateTornDown {
+	if task := f.mustTask(t, "t1"); legacyState(task) != stateTornDown {
 		t.Fatalf("merged PR did not tear down despite auto_teardown=never: %#v", task)
 	}
 	f.requireNotice(t, "t1", "pr_merged")
@@ -1274,21 +1273,21 @@ func TestPRMergeAcceptsFollowUpBeforeFailureNotice(t *testing.T) {
 		t.Fatalf("follow-up send before a failure Notice was not delivered: %s", output)
 	}
 	working := fixture.mustTask(t, "t1")
-	if working.State != store.StateWorking || working.GatedSHA != "" || working.PRURL != candidate.PRURL || published.PRURL != candidate.PRURL {
+	if legacyState(working) != stateWorking || working.GatedSHA != "" || working.PRURL != candidate.PRURL || published.PRURL != candidate.PRURL {
 		t.Fatalf("follow-up did not return the same PR Task to working and clear its gate: published=%#v merging=%#v working=%#v", published, candidate, working)
 	}
 
 	if err := os.WriteFile(filepath.Join(fixture.fixGate, "t1"), []byte("continue\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	fixture.waitTaskState(t, "t1", store.StateDone)
+	fixture.waitTaskState(t, "t1", stateDone)
 	completed := fixture.mustTask(t, "t1")
 	fixture.writeGraphQL(t, "pr1", "OPEN", "PENDING", "REVIEW_REQUIRED", "MERGEABLE", "", strings.TrimSpace(gitTest(t, fixture.env, fixture.remote, "rev-parse", "refs/heads/posse/t1")))
 	if output := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "merge", "t1"); !strings.Contains(output, "merging") {
 		t.Fatalf("follow-up could not be re-gated: %s", output)
 	}
 	remerged := fixture.mustTask(t, "t1")
-	if reMergedState := remerged.State; reMergedState != store.StateMerging || remerged.GatedSHA == "" || remerged.PRURL != candidate.PRURL || completed.State != store.StateDone {
+	if reMergedState := legacyState(remerged); reMergedState != stateMerging || remerged.GatedSHA == "" || remerged.PRURL != candidate.PRURL || legacyState(completed) != stateDone {
 		t.Fatalf("Task did not return to merging after the follow-up: completed=%#v relanded=%#v", completed, remerged)
 	}
 }
@@ -1395,7 +1394,7 @@ func TestWorkerPublishRetriesLaggingOpenPRHead(t *testing.T) {
 		t.Fatal(err)
 	}
 	finished := waitForCondition(30*time.Second, func() bool {
-		if fixture.mustTask(t, "t1").State == store.StateDone {
+		if legacyState(fixture.mustTask(t, "t1")) == stateDone {
 			return true
 		}
 		log, _ := os.ReadFile(filepath.Join(fixture.root, "worker-delivery.log"))
@@ -1405,7 +1404,7 @@ func TestWorkerPublishRetriesLaggingOpenPRHead(t *testing.T) {
 		log, _ := os.ReadFile(filepath.Join(fixture.root, "worker-delivery.log"))
 		t.Fatalf("Worker did not finish or report publish failure: %s", log)
 	}
-	if current := fixture.mustTask(t, "t1"); current.State != store.StateDone {
+	if current := fixture.mustTask(t, "t1"); legacyState(current) != stateDone {
 		log, _ := os.ReadFile(filepath.Join(fixture.root, "worker-delivery.log"))
 		t.Fatalf("publish rejected the temporarily stale PR head: task=%#v Worker delivery=%s", current, log)
 	}
@@ -1696,7 +1695,7 @@ func TestPRCreateCrashRecoveryAdoptsOpenPullRequest(t *testing.T) {
 	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "show", "t1")
 	if !waitForCondition(30*time.Second, func() bool {
 		task := fixture.mustTask(t, "t1")
-		if task.State != store.StateMerging || task.PRURL != "https://github.com/acme/shop/pull/17" {
+		if legacyState(task) != stateMerging || task.PRURL != "https://github.com/acme/shop/pull/17" {
 			return false
 		}
 		notices, err := fixture.db.Notices(context.Background(), fixture.project.ID, false)
@@ -1916,13 +1915,13 @@ $body" ;; esac
       git commit -m "fix worker change $task_id" >/dev/null || true
       while [ ! -e "$POSSE_E2E_FIX_GATE/$task_id" ]; do sleep 0.02; done
       "$POSSE_E2E_POSSE_BIN" publish "Worker fixed $task_id" >> "$POSSE_TEST_ROOT/worker-delivery.log" 2>&1
-      turn_token=$(printf '%s\n' "$instruction" | sed -n 's/.*| turn \([^]]*\)].*/\1/p')
-      if [ -z "$turn_token" ]; then
+      case "$instruction" in *'Lead -> Worker '*) lead_message=seen ;; *) lead_message= ;; esac
+      if [ -z "$lead_message" ]; then
         # Direct pane input carries no token; Posse's reopen instruction follows.
         turn idle
         continue
       fi
-      "$POSSE_E2E_POSSE_BIN" signal done "Worker fixed $task_id" --pr "$pr_url" --turn "$turn_token" >> "$POSSE_TEST_ROOT/worker-delivery.log" 2>&1
+      "$POSSE_E2E_POSSE_BIN" signal done "Worker fixed $task_id" --pr "$pr_url" >> "$POSSE_TEST_ROOT/worker-delivery.log" 2>&1
       turn idle
     done
     ;;
@@ -2333,7 +2332,7 @@ func (fixture *prLifecycleFixture) startAndComplete(t *testing.T, brief, taskID 
 	if err := os.WriteFile(filepath.Join(fixture.root, "signal-gates", taskID), []byte("release\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	fixture.waitTaskState(t, taskID, store.StateDone)
+	fixture.waitTaskState(t, taskID, stateDone)
 	// The done Signal is persisted before the fake Worker's final Herdr status
 	// update completes. Wait so teardown tests do not race that Sandbox child.
 	idleMarker := filepath.Join(fixture.root, "worker-idle-"+taskID)
@@ -2392,7 +2391,7 @@ func (fixture *prLifecycleFixture) startAndCommitLegacy(t *testing.T, brief, tas
 	if _, err := fixture.db.AddSignal(context.Background(), task.ID, "done", "Legacy Worker committed "+taskID, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.db.Transition(context.Background(), task.ID, store.StateWorking, store.StateDone, "worker", "Legacy Worker committed "+taskID); err != nil {
+	if err := declareForTest(context.Background(), fixture.db, task.ID, "done"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -2410,7 +2409,7 @@ func (fixture *prLifecycleFixture) waitTaskState(t *testing.T, taskID string, wa
 	t.Helper()
 	if !waitForCondition(30*time.Second, func() bool {
 		task, err := fixture.db.Task(context.Background(), fixture.project.ID, taskID)
-		return err == nil && task.State == want
+		return err == nil && legacyState(task) == want
 	}) {
 		task, _ := fixture.db.Task(context.Background(), fixture.project.ID, taskID)
 		log, _ := os.ReadFile(filepath.Join(fixture.root, "worker-delivery.log"))

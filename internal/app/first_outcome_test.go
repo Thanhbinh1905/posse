@@ -507,7 +507,7 @@ func TestRelaunchPreservesUnpublishedCommit(t *testing.T) {
 	outcomeCLI(t, f.service, 0, "relaunch", "t1")
 
 	relaunched, err := f.db.Task(context.Background(), f.project.ID, "t1")
-	if err != nil || relaunched.State != store.StateWorking || relaunched.WorktreePath != task.WorktreePath {
+	if err != nil || legacyState(relaunched) != stateWorking || relaunched.WorktreePath != task.WorktreePath {
 		t.Fatalf("relaunch did not keep the Task checkout: %#v, %v", relaunched, err)
 	}
 	if got, err := gitOutput(context.Background(), task.WorktreePath, "rev-parse", "HEAD"); err != nil || got != head {
@@ -532,7 +532,7 @@ func TestFirstOutcomeImplicitStartRelaunchAndRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if task.Profile != "implicit:pi" || task.DispatchRule != "implicit: lead kind" || task.State != store.StateWorking {
+	if task.Profile != "implicit:pi" || task.DispatchRule != "implicit: lead kind" || legacyState(task) != stateWorking {
 		t.Fatalf("Task: %#v", task)
 	}
 	// Changing the Lead and adding rules must not change the already resolved Worker.
@@ -540,7 +540,7 @@ func TestFirstOutcomeImplicitStartRelaunchAndRecovery(t *testing.T) {
 	outcomeCLI(t, f.service, 0, "config", "set", "profiles.routing.kind", "codex")
 	outcomeCLI(t, f.service, 0, "config", "set", "dispatch", "[{type='change', use='routing'}]")
 	output = outcomeCLI(t, f.service, 0, "relaunch", "t1")
-	if !strings.Contains(output, "working") {
+	if !strings.Contains(output, "state: active") {
 		t.Fatal(output)
 	}
 	// Recover a missing Worker pane using the same persisted implicit kind.

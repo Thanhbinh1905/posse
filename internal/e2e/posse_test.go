@@ -125,17 +125,17 @@ func TestPosseSpawnNoticeMergeTeardownAndRecovery(t *testing.T) {
 	    git add "e2e-worker-$task_id.txt" || { echo 'git add failed' >> "$POSSE_E2E_WORKER_LOG"; exit 0; }
 	    # A relaunched Worker finds its change already committed and keeps running like a real agent.
 	    git diff --cached --quiet || git commit -m "worker change $task_id" >> "$POSSE_E2E_WORKER_LOG" 2>&1 || { echo 'git commit failed' >> "$POSSE_E2E_WORKER_LOG"; exit 0; }
-	    turn_token=
+	    lead_message=
 	    while [ ! -e "$POSSE_E2E_SIGNAL_GATE/$task_id" ]; do sleep 0.05; done
 	    if [ "$task_id" = t1 ]; then
-	      while [ -z "$turn_token" ]; do
+	      while [ -z "$lead_message" ]; do
 	        IFS= read -r line || break
 	        printf '%s\n' "$line" >> "$POSSE_E2E_WORKER_LOG"
-	        case "$line" in *'| turn '*) turn_token=$(printf '%s\n' "$line" | sed -n 's/.*| turn \([^]]*\)].*/\1/p') ;; esac
+	        case "$line" in *'Lead -> Worker '*) lead_message=seen ;; esac
 	      done
 	    fi
-	    if [ -n "$turn_token" ]; then
-	      posse signal done 'E2E worker committed the change' --turn "$turn_token" >> "$POSSE_E2E_WORKER_LOG" 2>&1 || { echo 'posse signal failed' >> "$POSSE_E2E_WORKER_LOG"; exit 0; }
+	    if [ -n "$lead_message" ]; then
+	      posse signal done 'E2E worker committed the change' >> "$POSSE_E2E_WORKER_LOG" 2>&1 || { echo 'posse signal failed' >> "$POSSE_E2E_WORKER_LOG"; exit 0; }
 	    else
 	      posse signal done 'E2E worker committed the change' >> "$POSSE_E2E_WORKER_LOG" 2>&1 || { echo 'posse signal failed' >> "$POSSE_E2E_WORKER_LOG"; exit 0; }
 	    fi
@@ -143,16 +143,16 @@ func TestPosseSpawnNoticeMergeTeardownAndRecovery(t *testing.T) {
 	      while [ ! -e "$POSSE_E2E_SIGNAL_GATE/$task_id-idle" ]; do sleep 0.05; done
 	    fi
 	    herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent claude --state idle >/dev/null 2>&1 &
-	    turn_token=
+	    lead_message=
 	    while IFS= read -r line; do
 	      printf '%s\n' "$line" >> "$POSSE_E2E_WORKER_LOG"
-	      case "$line" in *'| turn '*) turn_token=$(printf '%s\n' "$line" | sed -n 's/.*| turn \([^]]*\)].*/\1/p') ;; esac
+	      case "$line" in *'Lead -> Worker '*) lead_message=seen ;; esac
 	      case "$line" in
 	        *'Queue after the current turn'*)
 	          herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent claude --state working >/dev/null 2>&1
 	          while [ ! -e "$POSSE_E2E_SIGNAL_GATE/$task_id-queued" ]; do sleep 0.05; done
-	          if [ -n "$turn_token" ]; then
-	            posse signal done 'E2E worker committed the change' --turn "$turn_token" >> "$POSSE_E2E_WORKER_LOG" 2>&1
+	          if [ -n "$lead_message" ]; then
+	            posse signal done 'E2E worker committed the change' >> "$POSSE_E2E_WORKER_LOG" 2>&1
 	          else
 	            posse signal done 'E2E worker committed the change' >> "$POSSE_E2E_WORKER_LOG" 2>&1
 	          fi
@@ -455,7 +455,7 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 		}
 		defer pending.Close()
 		task, taskErr := pending.Task(context.Background(), setupProject.ID, "t1")
-		return taskErr == nil && task.State == store.StateWorking
+		return taskErr == nil && legacyState(task) == stateWorking
 	}) {
 		t.Fatal("Worker was not working before mid-turn send")
 	}
@@ -521,7 +521,7 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 	}
 	completed := waitForCondition(60*time.Second, func() bool {
 		task, taskErr := db.Task(context.Background(), project.ID, "t1")
-		return taskErr == nil && task.State == store.StateDone
+		return taskErr == nil && legacyState(task) == stateDone
 	})
 	if !completed {
 		task, _ := db.Task(context.Background(), project.ID, "t1")
@@ -534,7 +534,7 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if task.State != store.StateDone || task.WorktreePath == "" {
+	if legacyState(task) != stateDone || task.WorktreePath == "" {
 		t.Fatalf("Worker Signal did not complete its Task: %#v", task)
 	}
 	generatedLaunch, err := os.ReadFile(filepath.Join(home, "projects", "shop", "tasks", "t1", "launch.md"))
@@ -682,7 +682,7 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 		defer pending.Close()
 		current, err := pending.Task(context.Background(), project.ID, "t1")
 		contents, readErr := os.ReadFile(workerLog)
-		return err == nil && readErr == nil && strings.Count(string(contents), "signal: done") >= 2 && current.State == store.StateDone
+		return err == nil && readErr == nil && strings.Count(string(contents), "signal: done") >= 2 && legacyState(current) == stateDone
 	}) {
 		contents, _ := os.ReadFile(workerLog)
 		t.Fatalf("Worker did not finish the queued instruction: log=%q", contents)
@@ -762,7 +762,7 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 		}
 		defer observer.Close()
 		current, taskErr := observer.Task(context.Background(), project.ID, "t1")
-		if taskErr != nil || current.State != store.StateTornDown {
+		if taskErr != nil || legacyState(current) != stateTornDown {
 			return false
 		}
 		_, scratchErr := os.Stat(filepath.Join(home, "scratch", "shop", "t1"))
@@ -887,7 +887,7 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 	}
 	if !waitForCondition(60*time.Second, func() bool {
 		current, taskErr := db.Task(context.Background(), project.ID, "t2")
-		return taskErr == nil && current.State == store.StateDone
+		return taskErr == nil && legacyState(current) == stateDone
 	}) {
 		current, _ := db.Task(context.Background(), project.ID, "t2")
 		worker, _ := os.ReadFile(workerLog)
@@ -911,7 +911,7 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 		t.Fatal(err)
 	}
 	secondTask, err = db.Task(context.Background(), project.ID, "t2")
-	if err != nil || secondTask.State != store.StateTornDown {
+	if err != nil || legacyState(secondTask) != stateTornDown {
 		t.Fatalf("merge --execute did not auto-teardown the merged Task: %#v, %v", secondTask, err)
 	}
 	postTeardownSnapshot, snapshotErr := client.Snapshot(context.Background())
@@ -1209,17 +1209,8 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 	leadEnv = setEnv(leadEnv, "HERDR_PANE_ID", project.LeadPaneID)
 	leadEnv = setEnv(leadEnv, "HERDR_WORKSPACE_ID", project.HerdrWorkspaceID)
 	recoveredLaunchSnapshot, err := os.ReadFile(thirdLaunchPath)
-	normalizeTurnToken := func(contents []byte) []byte {
-		lines := strings.Split(string(contents), "\n")
-		for index := range lines {
-			if strings.HasPrefix(lines[index], "Current Worker turn token: ") {
-				lines[index] = "Current Worker turn token: <current>"
-			}
-		}
-		return []byte(strings.Join(lines, "\n"))
-	}
-	if err != nil || !bytes.Equal(normalizeTurnToken(recoveredLaunchSnapshot), normalizeTurnToken(thirdLaunchSnapshot)) || strings.Contains(string(recoveredLaunchSnapshot), "Updated User worker instructions") || strings.Contains(string(recoveredLaunchSnapshot), "Updated Project worker instructions") {
-		t.Fatalf("Worker preferences snapshot changed during relaunch beyond its turn token: before=%q after=%q err=%v", thirdLaunchSnapshot, recoveredLaunchSnapshot, err)
+	if err != nil || !bytes.Equal(recoveredLaunchSnapshot, thirdLaunchSnapshot) || strings.Contains(string(recoveredLaunchSnapshot), "Updated User worker instructions") || strings.Contains(string(recoveredLaunchSnapshot), "Updated Project worker instructions") {
+		t.Fatalf("Worker preferences snapshot changed during relaunch: before=%q after=%q err=%v", thirdLaunchSnapshot, recoveredLaunchSnapshot, err)
 	}
 	workerArgsAfter, _ := os.ReadFile(workerArgsLog)
 	if strings.Count(string(workerArgsAfter), "start ") != workerStartsBefore+1 || !hasArgPair(strings.Fields(string(workerArgsAfter)), "--model", "sonnet") || !hasArgPair(strings.Fields(string(workerArgsAfter)), "--effort", "high") {
@@ -1295,7 +1286,7 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 		t.Fatal(err)
 	}
 	dead, err := db.Task(context.Background(), project.ID, "t4")
-	if err != nil || dead.State != store.StateWorking || dead.AgentAbsentSince == 0 {
+	if err != nil || legacyState(dead) != stateWorking || dead.AgentAbsentSince == 0 {
 		t.Fatalf("missing Worker did not enter the absence grace period: %#v, %v", dead, err)
 	}
 	// Advance the isolated Task's observation past the two-minute grace rather than waiting in real time.
@@ -1311,7 +1302,7 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 		t.Fatal(err)
 	}
 	dead, err = db.Task(context.Background(), project.ID, "t4")
-	if err != nil || dead.State != store.StateLost || dead.WorktreePath != lostTask.WorktreePath {
+	if err != nil || dead.State != store.StateActive || dead.AgentAbsentSince == 0 || time.Since(time.UnixMilli(dead.AgentAbsentSince)) < 2*time.Minute || dead.WorktreePath != lostTask.WorktreePath {
 		t.Fatalf("missing Worker did not become lost safely: %#v, %v", dead, err)
 	}
 	discardTip := strings.TrimSpace(gitTest(t, env, dead.WorktreePath, "rev-parse", "refs/heads/"+dead.Branch))

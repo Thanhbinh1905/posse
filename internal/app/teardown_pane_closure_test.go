@@ -7,11 +7,10 @@ import (
 
 	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/herdr"
-	"github.com/thanhbinh1905/posse/internal/store"
 )
 
 func TestTeardownRefusesSurvivingPaneWithoutConditionalClose(t *testing.T) {
-	fixture := newPRMergeFixture(t, "local", store.StateWorking)
+	fixture := newPRMergeFixture(t, "local", stateWorking)
 	fake := herdr.NewFake()
 	fake.SnapshotValue = herdr.Snapshot{Panes: []herdr.Pane{
 		{PaneID: "w1:p1", WorkspaceID: "w1", Label: fixture.project.LeadLabel, Agent: "claude"},

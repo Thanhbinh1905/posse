@@ -40,8 +40,8 @@ func TestSeenTaskDoneAutoTeardownsReportedTaskOnlyForFinishedPolicy(t *testing.T
 			for _, transition := range []struct {
 				from, to store.State
 				source   string
-			}{{store.StateSpawning, store.StateWorking, "cli"}, {store.StateWorking, store.StateDone, "worker"}, {store.StateDone, store.StateReported, "cli"}} {
-				if err := db.Transition(ctx, taskID, transition.from, transition.to, transition.source, "state fixture"); err != nil {
+			}{{stateSpawning, stateWorking, "cli"}, {stateWorking, stateDone, "worker"}, {stateDone, stateReported, "cli"}} {
+				if err := declareForTest(ctx, db, taskID, string(transition.to)); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -71,10 +71,10 @@ func TestSeenTaskDoneAutoTeardownsReportedTaskOnlyForFinishedPolicy(t *testing.T
 				t.Fatal(err)
 			}
 			if policy == "finished" {
-				if task.State != store.StateTornDown {
+				if task.State != store.StateClosed {
 					t.Fatalf("finished policy did not auto-teardown the reported Task: state=%s", task.State)
 				}
-			} else if task.State != store.StateReported {
+			} else if legacyState(task) != stateReported {
 				t.Fatalf("%s policy auto-torn down a reported Task: state=%s", policy, task.State)
 			}
 		})

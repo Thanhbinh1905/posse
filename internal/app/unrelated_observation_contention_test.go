@@ -20,7 +20,7 @@ import (
 )
 
 func TestSignalCommitsBeforeUnrelatedPreparationFailure(t *testing.T) {
-	fixture := newPRMergeFixture(t, "local", store.StateWorking)
+	fixture := newPRMergeFixture(t, "local", stateWorking)
 	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE tasks SET type='research' WHERE id=?`, fixture.task.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -35,13 +35,13 @@ func TestSignalCommitsBeforeUnrelatedPreparationFailure(t *testing.T) {
 		t.Fatalf("unrelated preparation rejected Signal: exit=%d output=%s stderr=%s", code, out, errOut)
 	}
 	updated, err := fixture.db.TaskByID(context.Background(), fixture.project.ID, fixture.task.ID)
-	if err != nil || updated.State != store.StateReported {
+	if err != nil || updated.State != store.StateActive {
 		t.Fatalf("Signal did not commit: state=%s error=%v", updated.State, err)
 	}
 }
 
 func TestSignalOwnTransactionContentionIsRetryable(t *testing.T) {
-	fixture := newPRMergeFixture(t, "local", store.StateWorking)
+	fixture := newPRMergeFixture(t, "local", stateWorking)
 	t.Setenv("HERDR_PANE_ID", fixture.task.PaneID)
 	t.Setenv(workerHomeEnv, fixture.home)
 	writer, err := fixture.db.BeginTx(context.Background(), nil)
@@ -52,13 +52,13 @@ func TestSignalOwnTransactionContentionIsRetryable(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	var out, errOut bytes.Buffer
-	err = fixture.service.signal(&axi.Context{Context: ctx, Out: &out, ErrOut: &errOut}, []string{"working", "Still working"})
+	err = fixture.service.signal(&axi.Context{Context: ctx, Out: &out, ErrOut: &errOut}, []string{"ask", "Still working"})
 	var failure *axi.Error
 	if !errors.As(err, &failure) || failure.Code != "store_busy" || !failure.Retryable {
 		t.Fatalf("Signal contention = %v, want retryable store_busy", err)
 	}
 	task, err := fixture.db.TaskByID(context.Background(), fixture.project.ID, fixture.task.ID)
-	if err != nil || task.State != store.StateWorking {
+	if err != nil || legacyState(task) != stateWorking {
 		t.Fatalf("uncommitted Signal changed state: %s, %v", task.State, err)
 	}
 	signals, err := fixture.db.TaskSignals(context.Background(), fixture.task.ID, 10)
@@ -68,7 +68,7 @@ func TestSignalOwnTransactionContentionIsRetryable(t *testing.T) {
 }
 
 func TestWatchRemainsArmedDuringObservationContention(t *testing.T) {
-	fixture := newPRMergeFixture(t, "local", store.StateWorking)
+	fixture := newPRMergeFixture(t, "local", stateWorking)
 	fake := fixture.service.Herdr.(*herdr.Fake)
 	for i := range fake.SnapshotValue.Panes {
 		if fake.SnapshotValue.Panes[i].PaneID != fixture.task.PaneID {
@@ -99,7 +99,7 @@ func TestWatchRemainsArmedDuringObservationContention(t *testing.T) {
 }
 
 func TestShowDefersTaskStateRaceDuringObservation(t *testing.T) {
-	fixture := newPRMergeFixture(t, "local", store.StateWorking)
+	fixture := newPRMergeFixture(t, "local", stateWorking)
 	fixture.service.Herdr.(*herdr.Fake).Errors["session.snapshot"] = store.ErrStateRace
 
 	code, output, errOut := fixture.run("show", "t1")
@@ -109,7 +109,7 @@ func TestShowDefersTaskStateRaceDuringObservation(t *testing.T) {
 }
 
 func TestForegroundReconcileContentionWarnsThatStateMayBeStale(t *testing.T) {
-	fixture := newPRMergeFixture(t, "local", store.StateWorking)
+	fixture := newPRMergeFixture(t, "local", stateWorking)
 	fixture.service.Herdr.(*herdr.Fake).Errors["session.snapshot"] = store.ErrBusy
 	code, output, errOut := fixture.run("list", "--json")
 	if code != 0 || !strings.Contains(output, "tasks") || !strings.Contains(errOut, "reconciliation was deferred due to database contention") || !strings.Contains(errOut, "may be stale") {
@@ -118,7 +118,7 @@ func TestForegroundReconcileContentionWarnsThatStateMayBeStale(t *testing.T) {
 }
 
 func TestListShowsDurableViewDuringObservationContention(t *testing.T) {
-	fixture := newPRMergeFixture(t, "local", store.StateWorking)
+	fixture := newPRMergeFixture(t, "local", stateWorking)
 	writer, err := store.OpenAt(filepath.Join(fixture.home, "posse.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -160,7 +160,7 @@ func TestReadCommandsDeferTaskObservationContention(t *testing.T) {
 	}
 	for _, command := range commands {
 		t.Run(command.name, func(t *testing.T) {
-			fixture := newPRMergeFixture(t, "local", store.StateWorking)
+			fixture := newPRMergeFixture(t, "local", stateWorking)
 			project, err := fixture.db.ProjectByID(context.Background(), fixture.project.ID)
 			if err != nil {
 				t.Fatal(err)
@@ -198,7 +198,7 @@ func TestReadCommandsDeferTaskObservationContention(t *testing.T) {
 }
 
 func TestSignalDoneSurvivesOtherTasksObservationContention(t *testing.T) {
-	fixture := newPRMergeFixture(t, "local", store.StateWorking)
+	fixture := newPRMergeFixture(t, "local", stateWorking)
 	ctx := context.Background()
 	if _, err := fixture.db.ExecContext(ctx, `UPDATE tasks SET type='research', landing_mode='local', updated_at=1 WHERE id=?`, fixture.task.ID); err != nil {
 		t.Fatal(err)
@@ -216,7 +216,7 @@ func TestSignalDoneSurvivesOtherTasksObservationContention(t *testing.T) {
 	for seq := 2; seq <= taskCount; seq++ {
 		worktree := filepath.Join(fixture.root, fmt.Sprintf("task-%d", seq))
 		gitTest(t, fixture.root, "init", "--quiet", worktree)
-		result, err := tx.ExecContext(ctx, `INSERT INTO tasks(project_id,seq,type,title,state,landing_mode,worktree_path,pane_id,pane_label,herdr_workspace_id,created_at,updated_at) VALUES(?,?,?,?,'working',?,?,?,?,?,1,1)`,
+		result, err := tx.ExecContext(ctx, `INSERT INTO tasks(project_id,seq,type,title,state,landing_mode,worktree_path,pane_id,pane_label,herdr_workspace_id,created_at,updated_at) VALUES(?,?,?,?,'active',?,?,?,?,?,1,1)`,
 			fixture.project.ID, seq, "research", fmt.Sprintf("Review %d", seq), "local",
 			worktree, "w3:p1",
 			fmt.Sprintf("posse:shop:t%d", seq), "w3")
@@ -227,7 +227,7 @@ func TestSignalDoneSurvivesOtherTasksObservationContention(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO transitions(task_id,from_state,to_state,source,note,at) VALUES(?,'spawning','working','cli','started',1)`, taskID); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO events(received_at,source,name,kind,task_id,data_json) VALUES(1,'test','test','turn_start',?,'{}')`, taskID); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -329,7 +329,7 @@ func TestSignalDoneSurvivesOtherTasksObservationContention(t *testing.T) {
 	// The writer observes Task 1 changing before it blocks unrelated writes.
 	// That change must already be the Signal, not a preparation observation.
 	whileLocked, err := fixture.db.TaskByID(ctx, fixture.project.ID, fixture.task.ID)
-	if err != nil || whileLocked.State != store.StateReported {
+	if err != nil || legacyState(whileLocked) != stateReported {
 		t.Errorf("Task 1 transition had not committed before unrelated reconciliation: state=%s err=%v", whileLocked.State, err)
 	}
 	result := <-commandDone
@@ -345,7 +345,7 @@ func TestSignalDoneSurvivesOtherTasksObservationContention(t *testing.T) {
 	}
 
 	updated, err := fixture.db.TaskByID(ctx, fixture.project.ID, fixture.task.ID)
-	if err != nil || updated.State != store.StateReported {
+	if err != nil || updated.State != store.StateActive {
 		t.Fatalf("Task 1 Signal state = %q, %v; want reported", updated.State, err)
 	}
 	var lastObservationAt int64
@@ -374,7 +374,7 @@ func TestSignalDoneSurvivesOtherTasksObservationContention(t *testing.T) {
 }
 
 func TestSignalSaysDeferredMaintenanceNeedsNoAction(t *testing.T) {
-	fixture := newPRMergeFixture(t, "local", store.StateWorking)
+	fixture := newPRMergeFixture(t, "local", stateWorking)
 	if _, err := ensureRepositoryMirror(context.Background(), fixture.home, fixture.project, fixture.project.DefaultBranch); err != nil {
 		t.Fatal(err)
 	}
@@ -394,7 +394,7 @@ func TestSignalSaysDeferredMaintenanceNeedsNoAction(t *testing.T) {
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 
-	code, out, errOut := fixture.run("signal", "working", "Still working")
+	code, out, errOut := fixture.run("signal", "ask", "Still working")
 	if code != 0 {
 		t.Fatalf("Signal failed: exit=%d output=%s stderr=%s", code, out, errOut)
 	}
@@ -406,7 +406,7 @@ func TestSignalSaysDeferredMaintenanceNeedsNoAction(t *testing.T) {
 func TestReadCommandRecordsDeliveryDuringLaterContention(t *testing.T) {
 	for _, kind := range []string{"message"} {
 		t.Run(kind, func(t *testing.T) {
-			fixture := newPRMergeFixture(t, "local", store.StateWorking)
+			fixture := newPRMergeFixture(t, "local", stateWorking)
 			ctx := context.Background()
 			project, err := fixture.db.ProjectByID(ctx, fixture.project.ID)
 			if err != nil {

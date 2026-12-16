@@ -219,28 +219,18 @@ func quotedSkillNames(skills []string) string {
 	return strings.Join(quoted, ", ")
 }
 
-func roleSkillsUnusedFailure(skills []string) *axi.Error {
-	return axi.Failure(
-		"role_skills_unused",
-		"configured role skills have 0 recorded uses: "+quotedSkillNames(skills),
-		false,
-		"Invoke each skill at its step, then retry; `posse brief` lists the steps",
-	)
+func withoutDiffSkills(skills []string, noCommits bool) []string {
+	if !noCommits {
+		return skills
+	}
+	return slices.DeleteFunc(skills, func(name string) bool { return roleSkillSteps[name].diffTriggered })
 }
 
-// requireRoleSkillsUsed refuses while a configured role skill has 0 uses.
-func requireRoleSkillsUsed(ctx context.Context, db *store.DB, home string, project store.Project, task store.Task, noChange bool) error {
-	unused, err := unusedRoleSkills(ctx, db, home, project, task)
-	if err != nil {
-		return err
-	}
-	if noChange {
-		unused = slices.DeleteFunc(unused, func(name string) bool { return roleSkillSteps[name].diffTriggered })
-	}
-	if len(unused) > 0 {
-		return roleSkillsUnusedFailure(unused)
-	}
-	return nil
+// skillUsesKnown is false when the Task has configured skills whose use its
+// harness cannot report.
+func skillUsesKnown(home string, project store.Project, task store.Task) bool {
+	plan, err := task.AdmittedPlan()
+	return err != nil || len(planRoleSkills(plan)) == 0 || skillUsesRecorded(plan, skillUseRecordingInstalled(home, project.Name, task.Seq))
 }
 
 // withUnusedRoleSkills appends the skills with 0 recorded uses to a Lead

@@ -28,7 +28,7 @@ func TestT229RecreatedDatabaseProjectIDCollision(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.db.Transition(ctx, originalTaskID, store.StateSpawning, store.StateFailed, "cli", "fixture snapshot"); err != nil {
+	if err := declareForTest(ctx, f.db, originalTaskID, "failed"); err != nil {
 		t.Fatal(err)
 	}
 	// This test deletes the database to set up an identity collision. Stop
@@ -199,7 +199,7 @@ func TestT229SignalSnapshotFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if after.State != store.StateFailed || len(signals) != 1 {
+	if legacyState(after) != stateFailed || len(signals) != 1 {
 		t.Fatalf("fixture did not commit the failed Signal: state=%s signals=%+v", after.State, signals)
 	}
 	if signalErr != nil {

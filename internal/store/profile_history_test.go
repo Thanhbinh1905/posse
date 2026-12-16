@@ -20,10 +20,10 @@ func TestTaskHistoriesSummarizeTransitions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, id, StateSpawning, StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(ctx, db, id, "working"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, id, StateWorking, StateDone, "worker", "done"); err != nil {
+	if err := declareForTest(ctx, db, id, "done"); err != nil {
 		t.Fatal(err)
 	}
 	histories, err := db.TaskHistories(ctx, project.ID, 0)

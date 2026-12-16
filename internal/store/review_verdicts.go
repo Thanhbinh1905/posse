@@ -22,7 +22,6 @@ var (
 	// verdict can qualify for it.
 	ErrReviewTargetUnbound = errors.New("review task has no bound target")
 	ErrReviewVerdictType   = errors.New("verdicts are valid only for Review Tasks")
-	ErrReviewVerdictFound  = errors.New("review verdict already recorded")
 )
 
 // ReviewTarget pins one repository of a completed Change candidate to a commit.
@@ -204,7 +203,7 @@ func recordReviewVerdictTx(ctx context.Context, tx *writeTx, taskID, signalID in
 		return err
 	}
 	if existing != 0 {
-		return ErrReviewVerdictFound
+		return nil
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO review_verdicts(task_id,signal_id,verdict,report_sha256,targets_json,launch_number,profile_name,configured_model,model_known,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)`,
 		taskID, signalID, input.Verdict, input.ReportSHA256, string(encoded), reviewer.LaunchNumber, reviewer.Profile, reviewer.ConfiguredModel, modelKnown, time.Now().UnixMilli())

@@ -47,8 +47,8 @@ func TestWorkspaceMaintenanceContinuesAfterMemberForgeDiscoveryFailure(t *testin
 		if err := f.db.SetTaskGatedSHA(ctx, task.ID, head); err != nil {
 			t.Fatal(err)
 		}
-		if task.State == store.StateDone {
-			if err := f.db.Transition(ctx, task.ID, store.StateDone, store.StateMerging, "cli", "PR published"); err != nil {
+		if legacyState(task) == stateDone {
+			if err := declareForTest(ctx, f.db, task.ID, "merging"); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -101,8 +101,8 @@ func TestWorkspaceMaintenanceContinuesAfterMemberForgeDiscoveryFailure(t *testin
 	for _, transition := range []struct {
 		from, to store.State
 		source   string
-	}{{store.StateSpawning, store.StateWorking, "cli"}, {store.StateWorking, store.StateDone, "worker"}, {store.StateDone, store.StateMerging, "cli"}} {
-		if err := f.db.Transition(ctx, goodID, transition.from, transition.to, transition.source, "fixture"); err != nil {
+	}{{stateSpawning, stateWorking, "cli"}, {stateWorking, stateDone, "worker"}, {stateDone, stateMerging, "cli"}} {
+		if err := declareForTest(ctx, f.db, goodID, string(transition.to)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -150,7 +150,7 @@ func TestWorkspaceMaintenanceContinuesAfterMemberForgeDiscoveryFailure(t *testin
 		f.service.maintenanceMu.Lock()
 		maintenancePending := len(f.service.maintenance) != 0
 		f.service.maintenanceMu.Unlock()
-		if observationErr == nil && observation.State == "MERGED" && taskErr == nil && goodTask.State == store.StateTornDown && backendErr == nil && backend.CheckoutCheckedAt > 0 && workerErr == nil && worker.CheckoutCheckedAt > 0 && watchFailureErr == nil && backendFailure != "" && !maintenancePending {
+		if observationErr == nil && observation.State == "MERGED" && taskErr == nil && goodTask.State == store.StateClosed && backendErr == nil && backend.CheckoutCheckedAt > 0 && workerErr == nil && worker.CheckoutCheckedAt > 0 && watchFailureErr == nil && backendFailure != "" && !maintenancePending {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -160,7 +160,7 @@ func TestWorkspaceMaintenanceContinuesAfterMemberForgeDiscoveryFailure(t *testin
 		t.Fatalf("healthy Member PR was not observed: %#v, %v", observation, err)
 	}
 	goodTask, err = f.db.TaskByID(ctx, f.project.ID, goodID)
-	if err != nil || goodTask.State != store.StateTornDown {
+	if err != nil || goodTask.State != store.StateClosed {
 		t.Fatalf("healthy merged Task was not auto-torn down: %#v, %v", goodTask, err)
 	}
 	for _, name := range []string{"backend", "worker"} {

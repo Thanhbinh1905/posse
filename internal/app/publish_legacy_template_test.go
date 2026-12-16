@@ -7,8 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/thanhbinh1905/posse/internal/store"
 )
 
 func TestT203LegacyHumanSectionsAppendWithoutDataLoss(t *testing.T) {
@@ -91,7 +89,7 @@ func TestT203LegacyHumanSectionsAppendWithoutDataLoss(t *testing.T) {
 						t.Errorf("refreshed title=%q want %q", title, "Updated E2E title")
 					}
 					task, err := fixture.db.Task(context.Background(), fixture.project.ID, "t1")
-					if err != nil || task.State != store.StateWorking {
+					if err != nil || legacyState(task) != stateWorking {
 						t.Fatalf("refresh changed Task state: %#v %v", task, err)
 					}
 				})
@@ -101,7 +99,7 @@ func TestT203LegacyHumanSectionsAppendWithoutDataLoss(t *testing.T) {
 }
 
 func TestPublishRefreshKeepsOmittedDescriptionFields(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+	fixture := newPRMergeFixture(t, "pr", stateWorking)
 	fixture.setGHHead(t, fixture.headSHA)
 	initialRisk := "Risk: low\nRollback: revert this PR\n\n## Risk Details\n\nNested risk details.\n\n<!-- posse: authored risk note -->\nRisk comment."
 	initialProof := "Initial proof\n\n## Details\n\nNested proof details.\n\n<!-- posse: authored note -->\nProof comment."
@@ -145,9 +143,9 @@ func t201LegacyFixture(t *testing.T, forge string) (*prMergeFixture, string) {
 	t.Helper()
 	var fixture *prMergeFixture
 	if forge == "gitlab" {
-		fixture = gitlabFixture(t, store.StateWorking)
+		fixture = gitlabFixture(t, stateWorking)
 	} else {
-		fixture = newPRMergeFixture(t, "pr", store.StateWorking)
+		fixture = newPRMergeFixture(t, "pr", stateWorking)
 	}
 	_, body, err := prDetails(context.Background(), fixture.db, fixture.project, fixture.task, fixture.service.homePath, "", "First summary", "first tests -> pass", "first proof", "Risk: first\nRollback: first")
 	if err != nil {

@@ -82,11 +82,11 @@ func (f noMistakesRemovalFixture) createLegacyNoMistakesTask(t *testing.T, state
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, err := db.CreateTask(ctx, project.ID, store.Task{Seq: 1, Type: "change", Title: "Admitted under no-mistakes", State: store.StateSpawning, MergeMode: "no-mistakes", Branch: "posse/t1", BaseRef: "main", AutonomyMerge: "ask"})
+	id, err := db.CreateTask(ctx, project.ID, store.Task{Seq: 1, Type: "change", Title: "Admitted under no-mistakes", State: store.StateActive, MergeMode: "no-mistakes", Branch: "posse/t1", BaseRef: "main", AutonomyMerge: "ask"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, `UPDATE tasks SET state=? WHERE id=?`, string(state), id); err != nil {
+	if err := declareForTest(ctx, db, id, string(state)); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.PersistTask(ctx, id); err != nil {
@@ -140,7 +140,7 @@ func TestNoMistakesConfigNamesFileKeyAndReplacement(t *testing.T) {
 // a frozen no-mistakes plan, even with --force; finished history does not block.
 func TestUpdateRefusesWhileALiveTaskHasANoMistakesPlan(t *testing.T) {
 	f := newNoMistakesRemovalFixture(t)
-	f.createLegacyNoMistakesTask(t, store.StateWorking)
+	f.createLegacyNoMistakesTask(t, stateWorking)
 	release := makeUpdateTestRelease(t, f.binary, "v99.0.0")
 	proxyURL, certPath := startUpdateReleaseProxy(t, release)
 	for key, value := range map[string]string{"HTTPS_PROXY": proxyURL, "https_proxy": proxyURL, "NO_PROXY": "localhost,127.0.0.1,::1", "no_proxy": "localhost,127.0.0.1,::1", "SSL_CERT_FILE": certPath} {
@@ -179,7 +179,7 @@ func TestUpdateRefusesWhileALiveTaskHasANoMistakesPlan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(context.Background(), `UPDATE tasks SET state='merged'`); err != nil {
+	if _, err := db.ExecContext(context.Background(), `UPDATE tasks SET landed_ref='merged'`); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -194,7 +194,7 @@ func TestUpdateRefusesWhileALiveTaskHasANoMistakesPlan(t *testing.T) {
 // the database is rebuilt from Task snapshots.
 func TestStoredNoMistakesReceiptsSurviveSnapshotRebuild(t *testing.T) {
 	f := newNoMistakesRemovalFixture(t)
-	f.createLegacyNoMistakesTask(t, store.StateMerged)
+	f.createLegacyNoMistakesTask(t, stateMerged)
 	receiptSHA := strings.Repeat("d", 64)
 	db, err := store.Open(f.home)
 	if err != nil {

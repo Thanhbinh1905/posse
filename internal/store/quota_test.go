@@ -20,7 +20,7 @@ func TestQuotaExhaustionIsClaimedOncePerLaunch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, taskID, StateSpawning, StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "working"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.ExecContext(ctx, `UPDATE tasks SET launches=1 WHERE id=?`, taskID); err != nil {
@@ -93,7 +93,7 @@ func TestQuotaDecisionBecomesObsoleteWhenTheWorkerIsRelaunched(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, taskID, StateSpawning, StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "working"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.ExecContext(ctx, `UPDATE tasks SET launches=1 WHERE id=?`, taskID); err != nil {
@@ -131,7 +131,7 @@ func TestQuotaExhaustionOfALaunchWaitsForTheEarlierLaunchHandler(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, taskID, StateSpawning, StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "working"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.ExecContext(ctx, `UPDATE tasks SET launches=1 WHERE id=?`, taskID); err != nil {

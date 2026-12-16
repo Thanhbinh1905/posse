@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"debug/buildinfo"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -56,7 +57,17 @@ func (s *Service) runDaemon(ctx *axi.Context, args []string) error {
 	}
 	states := map[int64]*watchPassState{}
 	startResumed := map[int64]bool{}
+	var schemaErr error
 	err = daemon.Run(runCtx, home, func(passContext context.Context, requested bool) (bool, error) {
+		// A newer posse applied migrations this build lacks: exit non-zero so
+		// the unit restarts the daemon on the installed binary.
+		if unknown, err := db.UnknownMigrations(passContext); err != nil {
+			logf("read applied migrations: %v", err)
+		} else if len(unknown) > 0 {
+			schemaErr = fmt.Errorf("database has migrations %v unknown to this daemon", unknown)
+			stop()
+			return false, schemaErr
+		}
 		projects, err := db.Projects(passContext)
 		if err != nil {
 			return true, err
@@ -124,7 +135,7 @@ func (s *Service) runDaemon(ctx *axi.Context, args []string) error {
 	if !s.stopWatchMaintenance(4 * time.Second) {
 		logf("Watch maintenance shutdown timed out; unfinished poll claims will expire")
 	}
-	return err
+	return errors.Join(err, schemaErr)
 }
 
 // posseExecutable reports whether path is Posse's CLI, so a test binary

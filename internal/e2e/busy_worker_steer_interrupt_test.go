@@ -84,8 +84,8 @@ func TestBusyPiSteerPastQueuedMessageAndInterruptE2E(t *testing.T) {
 	}) {
 		t.Fatal("fake Pi Worker did not become busy and unfocused")
 	}
-	if task.State == store.StateWorking {
-		if err := fixture.db.Transition(context.Background(), task.ID, store.StateWorking, store.StateDone, "worker", "E2E PR refresh setup"); err != nil {
+	if legacyState(task) == stateWorking {
+		if err := declareForTest(context.Background(), fixture.db, task.ID, "done"); err != nil {
 			t.Fatal(err)
 		}
 		task = fixture.mustTask(t, "t1")
@@ -460,7 +460,7 @@ func TestBuiltInInterruptKeysVerifyStoppedWorkerForEachKindE2E(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := fixture.db.Transition(context.Background(), taskID, store.StateSpawning, store.StateWorking, "cli", "fake Worker started"); err != nil {
+		if err := declareForTest(context.Background(), fixture.db, taskID, "working"); err != nil {
 			t.Fatal(err)
 		}
 		task, err := fixture.db.Task(context.Background(), fixture.project.ID, "t"+strconv.Itoa(seq))

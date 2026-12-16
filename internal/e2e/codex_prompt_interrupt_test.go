@@ -7,8 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/thanhbinh1905/posse/internal/store"
 )
 
 func TestCodexLaunchSuppressesUpdatePromptAndInterruptRefuses(t *testing.T) {
@@ -43,7 +41,7 @@ while IFS= read -r line; do :; done
 		t.Fatal(err)
 	}
 	task := fixture.start(t, "t1", "Codex update prompt", "codex-update-prompt")
-	if task.State != store.StateWorking {
+	if legacyState(task) != stateWorking {
 		t.Fatalf("Codex Task state = %s, want working", task.State)
 	}
 	args, err := os.ReadFile(argsLog)
@@ -58,7 +56,7 @@ while IFS= read -r line; do :; done
 	if err == nil || !strings.Contains(output, "Codex does not support verified turn interruption") {
 		t.Fatalf("posse send --interrupt output=%s err=%v; want a clear refusal", output, err)
 	}
-	if task := fixture.task(t, "t1"); task.State != store.StateWorking {
+	if task := fixture.task(t, "t1"); legacyState(task) != stateWorking {
 		t.Fatalf("Codex Task changed state after refused interrupt: %s", task.State)
 	}
 

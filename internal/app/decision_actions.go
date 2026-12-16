@@ -55,7 +55,7 @@ func (s *Service) applyDecision(out *axi.Context, args []string) error {
 	}
 	switch decision.Kind {
 	case "teardown_dependants":
-		if task.State != store.StateTornDown {
+		if task.State != store.StateClosed {
 			return axi.Failure("decision_refused", "teardown dependant Decision no longer applies", false)
 		}
 		if decision.Answer == "re-point" && !strings.HasPrefix(decision.AnswerReason, "to=") {
@@ -71,7 +71,7 @@ func (s *Service) applyDecision(out *axi.Context, args []string) error {
 		}
 		switch decision.Answer {
 		case "cancel":
-			if err := db.Transition(out.Context, task.ID, store.StateQueued, store.StateTornDown, "cli", "Canceled before Worker dispatch"); err != nil {
+			if err := db.CloseTask(out.Context, task.ID, store.ClosedDiscarded); err != nil {
 				return err
 			}
 			return out.Print(axi.Object{{Key: "decision", Value: id}, {Key: "state", Value: "torn-down"}})
@@ -103,7 +103,7 @@ func (s *Service) applyDecision(out *axi.Context, args []string) error {
 			return axi.Failure("decision_refused", "unknown dependency Decision answer", false)
 		}
 	case "merge_ready":
-		if decision.Answer == "discard" && task.State == store.StateTornDown {
+		if decision.Answer == "discard" && task.State == store.StateClosed {
 			return out.Print(axi.Object{{Key: "decision", Value: id}, {Key: "state", Value: "torn-down"}})
 		}
 		if decision.Answer != "discard" {
@@ -113,7 +113,7 @@ func (s *Service) applyDecision(out *axi.Context, args []string) error {
 			}
 			return out.Print(axi.Object{{Key: "decision", Value: id}, {Key: "state", Value: state}, {Key: "help", Value: []any{"Run `posse merge " + taskIDString(task.Seq) + " --execute` to Merge this Task, or answer `discard` to tear it down"}}})
 		}
-		if !canDiscardFromDecision(decision.Kind, task.State) || task.Launches != decision.TaskLaunches {
+		if !canDiscardFromDecision(decision.Kind, task) || task.Launches != decision.TaskLaunches {
 			return axi.Failure("decision_refused", "merge-ready Decision no longer applies to this Task state or Worker launch", false)
 		}
 		if _, err := s.teardownTask(out.Context, db, project, cfg, task, true, decision.UserQuote); err != nil {
@@ -121,10 +121,10 @@ func (s *Service) applyDecision(out *axi.Context, args []string) error {
 		}
 		return out.Print(axi.Object{{Key: "decision", Value: id}, {Key: "state", Value: "torn-down"}})
 	case "worker_exited":
-		if decision.Answer == "discard" && task.State == store.StateTornDown {
+		if decision.Answer == "discard" && task.State == store.StateClosed {
 			return out.Print(axi.Object{{Key: "decision", Value: id}, {Key: "state", Value: "torn-down"}})
 		}
-		if task.Launches != decision.TaskLaunches || (task.State != store.StateDone && task.State != store.StateMerging) {
+		if task.Launches != decision.TaskLaunches || !task.Done() {
 			return axi.Failure("decision_refused", "worker-exited Decision no longer applies to this Task state or Worker launch", false)
 		}
 		if decision.Answer == "relaunch" {
@@ -141,7 +141,7 @@ func (s *Service) applyDecision(out *axi.Context, args []string) error {
 		}
 	case "recovery":
 		if decision.Answer == "relaunch" {
-			if task.State == store.StateWorking || task.State == store.StateTornDown {
+			if task.State == store.StateClosed {
 				return out.Print(axi.Object{{Key: "decision", Value: id}, {Key: "state", Value: string(task.State)}})
 			}
 			if _, err := s.relaunchTask(out.Context, db, home, project, cfg, task, ""); err != nil {
@@ -157,7 +157,7 @@ func (s *Service) applyDecision(out *axi.Context, args []string) error {
 			if plan == nil || plan.Execution.Mode != "in-place" {
 				return axi.Failure("decision_refused", "preserve is available only for in-place recovery", false)
 			}
-			if task.State == store.StateTornDown {
+			if task.State == store.StateClosed {
 				return out.Print(axi.Object{{Key: "decision", Value: id}, {Key: "state", Value: "torn-down"}})
 			}
 			if _, err := s.teardownTask(out.Context, db, project, cfg, task, false, decision.UserQuote); err != nil {
@@ -166,10 +166,10 @@ func (s *Service) applyDecision(out *axi.Context, args []string) error {
 			return out.Print(axi.Object{{Key: "decision", Value: id}, {Key: "state", Value: "torn-down"}, {Key: "source_preserved", Value: true}})
 		}
 		if decision.Answer == "discard" {
-			if task.State == store.StateTornDown {
+			if task.State == store.StateClosed {
 				return out.Print(axi.Object{{Key: "decision", Value: id}, {Key: "state", Value: "torn-down"}})
 			}
-			if !canDiscardFromDecision(decision.Kind, task.State) {
+			if !canDiscardFromDecision(decision.Kind, task) {
 				return axi.Failure("decision_refused", "recovery Decision cannot discard a Task in state "+string(task.State), false)
 			}
 			if _, err := s.teardownTask(out.Context, db, project, cfg, task, true, decision.UserQuote); err != nil {
@@ -191,10 +191,10 @@ func (s *Service) applyDecision(out *axi.Context, args []string) error {
 			return axi.Failure("decision_refused", "unknown budget Decision answer", false)
 		}
 	case "quota":
-		if decision.Answer == "discard" && task.State == store.StateTornDown {
+		if decision.Answer == "discard" && task.State == store.StateClosed {
 			return out.Print(axi.Object{{Key: "decision", Value: id}, {Key: "state", Value: "torn-down"}})
 		}
-		if task.Launches != decision.TaskLaunches || !store.QuotaDecisionState(task.State) {
+		if task.Launches != decision.TaskLaunches || task.State != store.StateActive {
 			return axi.Failure("decision_refused", "quota Decision no longer applies to this Task state or Worker launch", false)
 		}
 		switch decision.Answer {
@@ -222,7 +222,7 @@ func (s *Service) applyDecision(out *axi.Context, args []string) error {
 				return err
 			}
 		}
-		if target.State == store.StateTornDown || target.State == store.StateMerged {
+		if target.State == store.StateClosed || target.Merged() {
 			return axi.Failure("decision_refused", "review target is already finished", false)
 		}
 		// The answer authorizes sharing the findings, not merging a Change Task.
@@ -241,14 +241,14 @@ func (s *Service) applyDecision(out *axi.Context, args []string) error {
 			if decision.Answer == "repair" {
 				return out.Print(axi.Object{{Key: "decision", Value: id}, {Key: "help", Value: []any{"Repair the Sandbox, then run `posse teardown " + taskIDString(task.Seq) + "` to retry Teardown"}}})
 			}
-			if task.State == store.StateTornDown {
+			if task.State == store.StateClosed {
 				if err := db.ObsoleteAppliedOrphanDecision(out.Context, decision.ID); err != nil {
 					return err
 				}
 				return out.Print(axi.Object{{Key: "decision", Value: id}, {Key: "state", Value: "torn-down"}})
 			}
-			if !store.IsApprovedDiscardSourceState(task.State) {
-				return axi.Failure("decision_refused", "Task cannot be discarded in state "+string(task.State), false)
+			if task.Merged() {
+				return axi.Failure("decision_refused", "a merged Task cannot be discarded", false)
 			}
 			if _, err := s.teardownTask(out.Context, db, project, cfg, task, true, decision.UserQuote); err != nil {
 				return err
@@ -261,7 +261,7 @@ func (s *Service) applyDecision(out *axi.Context, args []string) error {
 		return axi.Failure("decision_refused", "branch Orphan Decisions were removed", false)
 	case "pr_closed":
 		if decision.Answer == "discard" {
-			if task.State == store.StateTornDown {
+			if task.State == store.StateClosed {
 				return out.Print(axi.Object{{Key: "decision", Value: id}, {Key: "state", Value: "torn-down"}})
 			}
 			if !strings.HasPrefix(decision.Origin, "pr_closed:invalid:") {
@@ -272,7 +272,7 @@ func (s *Service) applyDecision(out *axi.Context, args []string) error {
 				if err != nil {
 					return err
 				}
-				if task.State == store.StateMerged || task.State == store.StateTornDown {
+				if task.Merged() || task.State == store.StateClosed {
 					return axi.Failure("decision_refused", "Task has merged; use normal Teardown so unmerged work is preserved", false)
 				}
 				url := closedPRDecisionURL(decision.Origin)
@@ -309,7 +309,7 @@ func (s *Service) applyDecision(out *axi.Context, args []string) error {
 			if err := s.requireNoLiveTaskAgent(out.Context, project, task); err != nil {
 				return err
 			}
-			if !canDiscardFromDecision(decision.Kind, task.State) {
+			if !canDiscardFromDecision(decision.Kind, task) {
 				return axi.Failure("decision_refused", "closed-PR Decision cannot discard a Task in state "+string(task.State), false)
 			}
 			if _, err := s.teardownTask(out.Context, db, project, cfg, task, true, decision.UserQuote); err != nil {
@@ -365,13 +365,7 @@ func (s *Service) applyDecision(out *axi.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		if task.State == store.StateMerging || task.State == store.StateDone {
-			if err := db.Transition(out.Context, task.ID, task.State, store.StateWorking, "lead", "User chose to reopen and relaunch"); err != nil {
-				return err
-			}
-			task.State = store.StateWorking
-		}
-		if task.State == store.StateMerged || task.State == store.StateTornDown {
+		if task.Merged() || task.State == store.StateClosed {
 			return out.Print(axi.Object{{Key: "decision", Value: id}, {Key: "state", Value: string(task.State)}})
 		}
 		relaunched, err := s.relaunchTask(out.Context, db, home, project, cfg, task, "")
@@ -388,23 +382,19 @@ func (s *Service) applyDecision(out *axi.Context, args []string) error {
 	return axi.Failure("decision_refused", "this Decision has no apply action", false)
 }
 
-func canDiscardFromDecision(kind string, state store.State) bool {
-	if !store.IsApprovedDiscardSourceState(state) {
+func canDiscardFromDecision(kind string, task store.Task) bool {
+	if task.State != store.StateActive || task.Merged() {
 		return false
 	}
 	switch kind {
 	case "recovery":
-		return state == store.StateFailed || state == store.StateLost
-	case "worker_exited":
-		return state == store.StateDone || state == store.StateMerging
-	case "merge_ready":
-		return state == store.StateDone || state == store.StateMerging
+		return !task.Done()
+	case "worker_exited", "merge_ready":
+		return task.Done()
 	case "pr_closed":
-		return state != store.StateReported && state != store.StateMerged
-	case "orphan":
+		return !reportedTask(task)
+	case "orphan", "quota":
 		return true
-	case "quota":
-		return store.QuotaDecisionState(state)
 	default:
 		return false
 	}

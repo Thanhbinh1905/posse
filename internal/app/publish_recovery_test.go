@@ -8,12 +8,10 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/thanhbinh1905/posse/internal/store"
 )
 
 func TestPublishDuringProjectRecoveryReturnsRetryableError(t *testing.T) {
-	f := newPRMergeFixture(t, "pr", store.StateWorking)
+	f := newPRMergeFixture(t, "pr", stateWorking)
 	ctx := context.Background()
 	claimed, _, err := f.db.ClaimProjectRecovery(ctx, f.project.ID, "gen-1", os.Getppid(), time.Now().Unix(), 0)
 	if err != nil || !claimed {

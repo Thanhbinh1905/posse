@@ -25,7 +25,7 @@ func TestWorkspaceMergeReadyNoticeRepeatsOnlyForNewCompletion(t *testing.T) {
 		from, to State
 		source   string
 	}{{StateSpawning, StateWorking, "cli"}, {StateWorking, StateDone, "worker"}} {
-		if err := db.Transition(ctx, taskID, transition.from, transition.to, transition.source, "initial completion"); err != nil {
+		if err := declareForTest(ctx, db, taskID, string(transition.to)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -44,10 +44,10 @@ func TestWorkspaceMergeReadyNoticeRepeatsOnlyForNewCompletion(t *testing.T) {
 	if accepted, err := record(); err != nil || !accepted {
 		t.Fatalf("first ready observation accepted=%t err=%v, want accepted", accepted, err)
 	}
-	if err := db.Transition(ctx, taskID, StateDone, StateWorking, "lead", "follow-up started"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "working"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, taskID, StateWorking, StateDone, "worker", "follow-up completed"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "done"); err != nil {
 		t.Fatal(err)
 	}
 	if accepted, err := record(); err != nil || !accepted {
@@ -97,7 +97,7 @@ func TestMemberPRObservationRejectsPollStartedBeforeMergeRequest(t *testing.T) {
 		from, to State
 		source   string
 	}{{StateSpawning, StateWorking, "cli"}, {StateWorking, StateDone, "worker"}, {StateDone, StateMerging, "cli"}} {
-		if err := db.Transition(ctx, taskID, transition.from, transition.to, transition.source, "merge lifecycle"); err != nil {
+		if err := declareForTest(ctx, db, taskID, string(transition.to)); err != nil {
 			t.Fatal(err)
 		}
 	}

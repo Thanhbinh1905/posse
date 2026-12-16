@@ -13,7 +13,7 @@ import (
 )
 
 func TestSeenReportedReviewTeardownPreservesSandboxAttachments(t *testing.T) {
-	f := newPRMergeFixture(t, "local", store.StateDone)
+	f := newPRMergeFixture(t, "local", stateDone)
 	defer f.db.Close()
 	ctx := context.Background()
 	attachPRFixtureSandbox(t, f)
@@ -24,7 +24,7 @@ func TestSeenReportedReviewTeardownPreservesSandboxAttachments(t *testing.T) {
 	if _, err := f.db.ExecContext(ctx, `UPDATE tasks SET type='review' WHERE id=?`, f.task.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.db.Transition(ctx, f.task.ID, store.StateDone, store.StateReported, "cli", "report saved"); err != nil {
+	if err := declareForTest(ctx, f.db, f.task.ID, "reported"); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte("[defaults]\ndelivery = \"local\"\nauto_teardown = \"finished\"\n[pool]\nclean = \"pristine\"\n"), 0600); err != nil {
@@ -67,7 +67,7 @@ func TestSeenReportedReviewTeardownPreservesSandboxAttachments(t *testing.T) {
 		t.Fatalf("inbox: %s %s", out, stderr)
 	}
 	code, out, stderr := f.watchPass()
-	if current, err := f.db.TaskByID(ctx, f.project.ID, f.task.ID); err != nil || current.State != store.StateTornDown {
+	if current, err := f.db.TaskByID(ctx, f.project.ID, f.task.ID); err != nil || current.State != store.StateClosed {
 		notices, _ := f.db.Notices(ctx, f.project.ID, true)
 		if !strings.Contains(fmt.Sprint(notices), "herdr_conditional_close_unavailable") {
 			t.Fatalf("Teardown of the seen report failed for an unexpected reason: %d %s %s %#v", code, out, stderr, notices)
@@ -95,7 +95,7 @@ func TestSeenReportedReviewTeardownPreservesSandboxAttachments(t *testing.T) {
 }
 
 func TestResearchDoneSignalCopiesExplicitIgnoredAttachments(t *testing.T) {
-	f := newPRMergeFixture(t, "local", store.StateWorking)
+	f := newPRMergeFixture(t, "local", stateWorking)
 	defer f.db.Close()
 	ctx := context.Background()
 	if _, err := f.db.ExecContext(ctx, `UPDATE tasks SET type='research' WHERE id=?`, f.task.ID); err != nil {
@@ -148,7 +148,7 @@ func TestResearchDoneSignalCopiesExplicitIgnoredAttachments(t *testing.T) {
 }
 
 func TestResearchDoneSignalDoesNotSavePartialAttachmentSet(t *testing.T) {
-	f := newPRMergeFixture(t, "local", store.StateWorking)
+	f := newPRMergeFixture(t, "local", stateWorking)
 	defer f.db.Close()
 	if _, err := f.db.ExecContext(context.Background(), `UPDATE tasks SET type='research' WHERE id=?`, f.task.ID); err != nil {
 		t.Fatal(err)
@@ -175,7 +175,7 @@ func TestResearchDoneSignalDoesNotSavePartialAttachmentSet(t *testing.T) {
 }
 
 func TestClosedPRInvalidObservationSupersedesClosedDecision(t *testing.T) {
-	f := newPRMergeFixture(t, "pr", store.StateDone)
+	f := newPRMergeFixture(t, "pr", stateDone)
 	defer f.db.Close()
 	ctx := context.Background()
 	if err := f.db.UpdateTaskMerge(ctx, f.task.ID, "https://github.com/acme/shop/pull/41", ""); err != nil {

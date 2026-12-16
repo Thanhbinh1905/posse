@@ -192,13 +192,8 @@ func moveCorruptDatabaseAside(path string) (string, error) {
 	return backup, nil
 }
 
-func recoverableTaskState(state store.State) bool {
-	switch state {
-	case store.StateWorking, store.StateNeedsDecision, store.StateBlocked, store.StateStalled, store.StateLost, store.StateFailed:
-		return true
-	default:
-		return false
-	}
+func recoverableTask(task store.Task) bool {
+	return task.State == store.StateActive && !task.Done()
 }
 
 func (s *Service) ensureRecoveryWorkspace(ctx context.Context, db *store.DB, project store.Project, snapshot herdr.Snapshot) (store.Project, error) {

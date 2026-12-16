@@ -135,14 +135,14 @@ func deliveredMessageReason(pane herdr.Pane, compacting bool) string {
 func canSteerPane(task store.Task, pane herdr.Pane, snapshot herdr.Snapshot, cfg config.Config, allowFocused bool) bool {
 	focused := pane.Focused || snapshot.FocusedPaneID == pane.PaneID
 	return pane.AgentStatus == "working" && (allowFocused || !focused) &&
-		task.State != store.StateBlocked && pane.Agent != "" && cfg.Kinds[pane.Agent].Steer
+		pane.Agent != "" && cfg.Kinds[pane.Agent].Steer
 }
 
 func queuedMessageReason(task store.Task, message store.Message, pane herdr.Pane, snapshot herdr.Snapshot, cfg config.Config, allowFocused bool) string {
 	if !allowFocused && (pane.Focused || snapshot.FocusedPaneID == pane.PaneID) {
 		return "focused"
 	}
-	if task.State == store.StateBlocked || pane.AgentStatus == "blocked" {
+	if pane.AgentStatus == "blocked" {
 		return "blocked"
 	}
 	if pane.Agent == "" {
@@ -383,7 +383,7 @@ func (s *Service) submitClaimedMessage(ctx context.Context, db *store.DB, task s
 		}
 		if failure, ok := err.(*axi.Error); ok {
 			if failure.Code == "worker_exited" {
-				return false, "worker_exited", errors.Join(rollbackErr, recordWorkerLost(ctx, db, task, failure.Message))
+				return false, "worker_exited", rollbackErr
 			}
 			switch failure.Code {
 			case "pane_focused":
@@ -405,16 +405,6 @@ func (s *Service) submitClaimedMessage(ctx context.Context, db *store.DB, task s
 		return true, "", err
 	}
 	return true, "", nil
-}
-
-// recordWorkerLost records the lost state; the pane's exit event raises the
-// Notice, and an exit after done raises none.
-func recordWorkerLost(ctx context.Context, db *store.DB, task store.Task, reason string) error {
-	if task.State == store.StateDone || task.State == store.StateMerging {
-		return nil
-	}
-	_, err := db.TransitionLostUnlessTeardownIntent(ctx, task.ID, task.State, "cli", reason)
-	return err
 }
 
 var (

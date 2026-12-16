@@ -42,10 +42,10 @@ func TestProjectHomeUsesCompactRowAndStateDerivedHelp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, taskID, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "working"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, taskID, store.StateWorking, store.StateDone, "worker", "finished"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "done"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.CreateNotice(ctx, store.Notice{ProjectID: project.ID, TaskID: taskID, Kind: "task_done", Summary: "Ready to merge", DataJSON: `{}`}); err != nil {
@@ -116,7 +116,7 @@ func TestProjectHomeUsesCompactRowAndStateDerivedHelp(t *testing.T) {
 	}
 }
 
-func TestShowIncludesSignalsAndTransitionsOnlyWithFull(t *testing.T) {
+func TestShowIncludesSignalsOnlyWithFull(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
 	repo := filepath.Join(root, "repo")
@@ -134,10 +134,10 @@ func TestShowIncludesSignalsAndTransitionsOnlyWithFull(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, taskID, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "working"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, taskID, store.StateWorking, store.StateDone, "worker", "finished"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "done"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.ChangeTaskProfile(ctx, taskID, "deep", "fast"); err != nil {
@@ -187,14 +187,11 @@ func TestShowIncludesSignalsAndTransitionsOnlyWithFull(t *testing.T) {
 	if _, exists := full["signals"]; !exists {
 		t.Fatal("show --full omitted Signals")
 	}
-	if _, exists := full["transitions"]; !exists {
-		t.Fatal("show --full omitted transitions")
-	}
 }
 
 func TestShowMarksUndeliverableAndWithdrawnMessagesAsHistory(t *testing.T) {
 	ctx := context.Background()
-	fixture := newRelaunchFixture(t, store.StateDone)
+	fixture := newRelaunchFixture(t, stateDone)
 	for index, status := range []string{"undeliverable", "withdrawn"} {
 		if _, err := fixture.db.ExecContext(ctx, `INSERT INTO messages(task_id,body,created_at,status) VALUES(?,?,?,?)`, fixture.task.ID, status+" instruction", fixture.task.CreatedAt+int64(index)+1, status); err != nil {
 			t.Fatal(err)
@@ -282,7 +279,7 @@ func TestPeekReadsPaneIdAfterLabelReconciliation(t *testing.T) {
 }
 
 func TestFullJSONHomeCarriesBoardFields(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
+	fixture := newPRMergeFixture(t, "pr", stateDone)
 	ctx := context.Background()
 	brief := "---\ntype: change\ntitle: E2E Brief title\ndone_when: commit exists\nticket: 571\n---\nDo the work.\n\n## Intent\nUser's words: \"one view\"\n\n## Notes\nNot intent.\n"
 	if err := os.WriteFile(filepath.Join(fixture.home, "projects", "shop", "tasks", "t1", "brief.md"), []byte(brief), 0o600); err != nil {

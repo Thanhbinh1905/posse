@@ -119,7 +119,7 @@ func maintainTornDownTasks(ctx context.Context, db *store.DB, home string, proje
 		return err
 	}
 	for _, task := range tasks {
-		if task.State != store.StateTornDown {
+		if task.State != store.StateClosed {
 			continue
 		}
 		if !swept {

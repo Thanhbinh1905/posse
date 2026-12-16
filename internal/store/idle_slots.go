@@ -16,7 +16,7 @@ func (db *DB) IdleSlotTasks(ctx context.Context, projectID int64, idleFor time.D
 	}
 	rows, err := db.QueryContext(ctx, `
 SELECT tasks.id FROM tasks
-WHERE tasks.project_id=? AND tasks.type='change' AND tasks.state IN ('done','merging')
+WHERE tasks.project_id=? AND tasks.type='change' AND tasks.state='active' AND EXISTS(SELECT 1 FROM tasks t WHERE t.id=tasks.id AND `+currentDoneSQL+`)
 AND NOT EXISTS (SELECT 1 FROM notices WHERE notices.task_id=tasks.id AND notices.acked_at IS NULL)
 AND NOT EXISTS (SELECT 1 FROM decisions WHERE decisions.task_id=tasks.id AND decisions.kind<>'workflow_stage' AND decisions.answered_at=0)
 AND NOT EXISTS (SELECT 1 FROM messages WHERE messages.task_id=tasks.id AND messages.status IN ('queued','claimed','interrupting','submitting'))
@@ -31,7 +31,7 @@ AND NOT (
   )
 )
 AND MAX(
-  COALESCE((SELECT MAX(at) FROM transitions WHERE task_id=tasks.id),0),
+  COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id=tasks.id),0),
   COALESCE((SELECT MAX(at) FROM signals WHERE task_id=tasks.id),0),
   COALESCE((SELECT MAX(created_at) FROM messages WHERE task_id=tasks.id),0),
   COALESCE((SELECT MAX(created_at) FROM notices WHERE task_id=tasks.id),0),

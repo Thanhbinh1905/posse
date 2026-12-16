@@ -7,8 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/thanhbinh1905/posse/internal/store"
 )
 
 // TestMergedPRTeardownDeletesRemoteBranch answers the forge read the way gh
@@ -35,7 +33,7 @@ func TestMergedPRTeardownDeletesRemoteBranch(t *testing.T) {
 	merge := f.mergeOnLocalOrigin(t, candidate, "t1")
 	f.writeGraphQL(t, "pr1", "MERGED", "SUCCESS", "APPROVED", "MERGEABLE", merge, candidate.GatedSHA)
 	showAfterActiveTeardown(t, f, "t1")
-	if task := f.mustTask(t, "t1"); task.State != store.StateTornDown {
+	if task := f.mustTask(t, "t1"); legacyState(task) != stateTornDown {
 		t.Fatalf("merged PR did not tear down: %#v", task)
 	}
 	if remote := strings.TrimSpace(gitTest(t, f.env, f.remote, "for-each-ref", "refs/heads/"+candidate.Branch)); remote != "" {
@@ -63,7 +61,7 @@ func TestMergedPRTeardownKeepsBranchesWhenDeleteBranchOnMergeIsOff(t *testing.T)
 	merge := f.mergeOnLocalOrigin(t, candidate, "t1")
 	f.writeGraphQL(t, "pr1", "MERGED", "SUCCESS", "APPROVED", "MERGEABLE", merge, candidate.GatedSHA)
 	showAfterActiveTeardown(t, f, "t1")
-	if task := f.mustTask(t, "t1"); task.State != store.StateTornDown {
+	if task := f.mustTask(t, "t1"); legacyState(task) != stateTornDown {
 		t.Fatalf("merged PR did not tear down: %#v", task)
 	}
 	ref := "refs/heads/" + candidate.Branch

@@ -82,10 +82,10 @@ func TestIdentityDoesNotAffectWorkerArtifactsOrSidebar(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, task.ID, store.StateSpawning, store.StateWorking, "cli", "Worker started"); err != nil {
+	if err := declareForTest(ctx, db, task.ID, "working"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, task.ID, store.StateWorking, store.StateDone, "worker", "Finished the requested change"); err != nil {
+	if err := declareForTest(ctx, db, task.ID, "done"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.CreateNotice(ctx, store.Notice{ProjectID: project.ID, TaskID: task.ID, Kind: "task_done", Summary: "Stable output is ready", DataJSON: `{}`}); err != nil {

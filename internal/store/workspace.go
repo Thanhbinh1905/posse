@@ -136,7 +136,7 @@ func (db *DB) ConvertDirectoryProject(ctx context.Context, projectID int64, kind
 	}
 	defer tx.Rollback()
 	var unfinished bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks WHERE project_id=? AND state NOT IN ('merged', 'reported', 'torn-down'))`, projectID).Scan(&unfinished); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks t WHERE t.project_id=? AND t.state<>'closed' AND t.landed_ref='' AND NOT (t.type<>'change' AND `+currentDoneSQL+`))`, projectID).Scan(&unfinished); err != nil {
 		return err
 	}
 	if unfinished {
@@ -328,14 +328,15 @@ func (db *DB) RecordMemberPRObservation(ctx context.Context, repo string, observ
 		}
 		return false, err
 	}
-	var task Task
-	if err := tx.QueryRowContext(ctx, `SELECT state,type FROM tasks WHERE id=? AND project_id=?`, observation.TaskID, observation.ProjectID).Scan(&task.State, &task.Type); err != nil {
+	var taskType string
+	var done bool
+	if err := tx.QueryRowContext(ctx, `SELECT type, `+currentDoneSQL+` FROM tasks t WHERE id=? AND project_id=?`, observation.TaskID, observation.ProjectID).Scan(&taskType, &done); err != nil {
 		return false, err
 	}
 	if currentPRURL != observation.PRURL || currentRepoState == TaskRepoMerged {
 		return false, nil
 	}
-	changed, err := recordPRObservationTx(ctx, tx, repo, observation, effect.Notices, task, effect.WorkerMessage)
+	changed, err := recordPRObservationTx(ctx, tx, repo, observation, effect.Notices, taskType, done, effect.WorkerMessage)
 	if err != nil {
 		return false, err
 	}
@@ -350,7 +351,7 @@ func (db *DB) RecordMemberPRObservation(ctx context.Context, repo string, observ
 		if err != nil {
 			return false, err
 		}
-		if _, err = settleWorkspaceTaskTx(ctx, db, tx, observation.TaskID, effect.RepoState == TaskRepoOpen, "Pull request for "+repo+" closed without merging"); err != nil {
+		if _, err = settleWorkspaceTaskTx(ctx, tx, observation.TaskID, effect.RepoState == TaskRepoOpen); err != nil {
 			return false, err
 		}
 		changed = true
@@ -372,7 +373,7 @@ func (db *DB) SettleWorkspaceTask(ctx context.Context, taskID int64) (bool, erro
 		return false, err
 	}
 	defer tx.Rollback()
-	moved, err := settleWorkspaceTaskTx(ctx, db, tx, taskID, false, "")
+	moved, err := settleWorkspaceTaskTx(ctx, tx, taskID, false)
 	if err != nil {
 		return false, err
 	}
@@ -385,16 +386,17 @@ func (db *DB) SettleWorkspaceTask(ctx context.Context, taskID int64) (bool, erro
 	return false, nil
 }
 
-func settleWorkspaceTaskTx(ctx context.Context, db *DB, tx *writeTx, taskID int64, reopen bool, reopenNote string) (bool, error) {
+func settleWorkspaceTaskTx(ctx context.Context, tx *writeTx, taskID int64, reopen bool) (bool, error) {
 	var state State
-	if err := tx.QueryRowContext(ctx, `SELECT state FROM tasks WHERE id=?`, taskID).Scan(&state); err != nil {
+	var landedRef string
+	if err := tx.QueryRowContext(ctx, `SELECT state,landed_ref FROM tasks WHERE id=?`, taskID).Scan(&state, &landedRef); err != nil {
 		return false, err
 	}
-	if state == StateMerged || state == StateTornDown || state == StateReported {
+	if landedRef != "" || state == StateClosed {
 		return false, nil
 	}
 	if reopen {
-		return true, transitionTx(ctx, db.queries.WithTx(tx.Tx), taskID, StateMerging, StateDone, "cli", reopenNote)
+		return true, nil
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT repo, state, landed_ref FROM task_repos WHERE task_id=? ORDER BY repo`, taskID)
 	if err != nil {
@@ -423,9 +425,6 @@ func settleWorkspaceTaskTx(ctx context.Context, db *DB, tx *writeTx, taskID int6
 	if len(merged) == 0 {
 		return false, nil
 	}
-	note := "Every member Merged: " + strings.Join(merged, ", ")
-	if _, err := tx.ExecContext(ctx, `UPDATE tasks SET landed_ref=?, updated_at=? WHERE id=?`, strings.Join(merged, ","), time.Now().UnixMilli(), taskID); err != nil {
-		return false, err
-	}
-	return true, transitionTx(ctx, db.queries.WithTx(tx.Tx), taskID, state, StateMerged, "cli", note)
+	_, err = tx.ExecContext(ctx, `UPDATE tasks SET landed_ref=?, updated_at=? WHERE id=?`, strings.Join(merged, ","), time.Now().UnixMilli(), taskID)
+	return true, err
 }

@@ -293,7 +293,7 @@ esac
 	var task store.Task
 	if !waitForCondition(60*time.Second, func() bool {
 		task, err = db.Task(context.Background(), project.ID, "t1")
-		return err == nil && task.State == store.StateDone
+		return err == nil && legacyState(task) == stateDone
 	}) {
 		log, _ := os.ReadFile(workerLog)
 		t.Fatalf("Worker did not finish: state=%s log=%s", task.State, log)
@@ -401,7 +401,7 @@ esac
 		}
 	}
 	task, err = db.Task(context.Background(), project.ID, "t1")
-	if err != nil || task.State != store.StateTornDown {
+	if err != nil || legacyState(task) != stateTornDown {
 		t.Fatalf("Task after Merge = %s, %v", task.State, err)
 	}
 
@@ -426,7 +426,7 @@ esac
 	var mixedTask store.Task
 	if !waitForCondition(60*time.Second, func() bool {
 		mixedTask, err = db.Task(context.Background(), project.ID, "t2")
-		return err == nil && mixedTask.State == store.StateReported
+		return err == nil && legacyState(mixedTask) == stateReported
 	}) {
 		log, _ := os.ReadFile(workerLog)
 		t.Fatalf("mixed-member Research did not finish: state=%s log=%s", mixedTask.State, log)
@@ -459,7 +459,7 @@ esac
 	var rootTask store.Task
 	if !waitForCondition(60*time.Second, func() bool {
 		rootTask, err = db.Task(context.Background(), project.ID, "t3")
-		return err == nil && rootTask.State == store.StateReported
+		return err == nil && legacyState(rootTask) == stateReported
 	}) {
 		log, _ := os.ReadFile(workerLog)
 		t.Fatalf("root-only Research did not finish: state=%s log=%s", rootTask.State, log)
@@ -495,7 +495,7 @@ esac
 		t.Fatalf("active root-only Research did not start: %s", log)
 	}
 	activeTask, err := db.Task(context.Background(), project.ID, "t4")
-	if err != nil || activeTask.State != store.StateWorking {
+	if err != nil || legacyState(activeTask) != stateWorking {
 		t.Fatalf("active root-only Research state = %s, %v", activeTask.State, err)
 	}
 	if repos, err := db.TaskRepos(context.Background(), activeTask.ID); err != nil || len(repos) != 0 {
@@ -515,7 +515,7 @@ esac
 	} {
 		runPosse(t, posseBinary, workspace, leadEnv, args...)
 		current, err := db.Task(context.Background(), project.ID, "t4")
-		if err != nil || current.State != store.StateWorking {
+		if err != nil || legacyState(current) != stateWorking {
 			t.Fatalf("Lead command %v left active root-only Research in %s: %v", args, current.State, err)
 		}
 	}
@@ -531,10 +531,9 @@ esac
 	discardOutput, discardErr := discard.CombinedOutput()
 	if discardErr != nil || !strings.Contains(string(discardOutput), "state: torn-down") {
 		current, taskErr := db.Task(context.Background(), project.ID, "t4")
-		transitions, transitionErr := db.TaskTransitions(context.Background(), activeTask.ID, 20)
-		t.Fatalf("discard active root-only Research: err=%v output=%s current=%#v taskErr=%v transitions=%#v transitionErr=%v", discardErr, discardOutput, current, taskErr, transitions, transitionErr)
+		t.Fatalf("discard active root-only Research: err=%v output=%s current=%#v taskErr=%v", discardErr, discardOutput, current, taskErr)
 	}
-	if current, err := db.Task(context.Background(), project.ID, "t4"); err != nil || current.State != store.StateTornDown {
+	if current, err := db.Task(context.Background(), project.ID, "t4"); err != nil || legacyState(current) != stateTornDown {
 		t.Fatalf("active root-only Research after discard = %s, %v", current.State, err)
 	}
 	log, _ := os.ReadFile(workerLog)

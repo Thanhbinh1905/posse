@@ -146,13 +146,13 @@ func TestGroupCloseHoldsUntilUp(t *testing.T) {
 	}
 	runPosse(t, f.binary, f.repo, f.env, "list")
 	f.assertLeadStaysGone(t, "after a group close")
-	if task := f.task(t, "t1"); task.State != store.StateWorking {
+	if task := f.task(t, "t1"); legacyState(task) != stateWorking {
 		t.Fatalf("held restore changed the Worker's state to %s", task.State)
 	}
 
 	workspace := f.upInNewWorkspace(t)
 	runPosse(t, f.binary, f.repo, f.userPaneEnv(workspace), "relaunch", "t1")
-	f.waitState(t, "t1", store.StateWorking)
+	f.waitState(t, "t1", stateWorking)
 	task := f.task(t, "t1")
 	if !waitForCondition(20*time.Second, func() bool {
 		for _, pane := range f.snapshot(t).Panes {
@@ -178,7 +178,7 @@ func TestDownExecuteFromLeadShutsEverythingDown(t *testing.T) {
 	runPosseExpectingFailure(t, f.workerTabsFixture, f.repo, f.leadEnv, "down_approval_required", "down", "--execute")
 
 	plan := runPosse(t, f.binary, f.repo, f.leadEnv, "down", "--plan")
-	for _, want := range []string{"t1,working,Holds the slot", "t2,queued,Queued worker", "work_lost", "kept_decisions", "--execute --user-approved"} {
+	for _, want := range []string{"t1,active,Holds the slot", "t2,queued,Queued worker", "work_lost", "kept_decisions", "--execute --user-approved"} {
 		if !strings.Contains(plan, want) {
 			t.Fatalf("down --plan did not show %q: %s", want, plan)
 		}
@@ -186,7 +186,7 @@ func TestDownExecuteFromLeadShutsEverythingDown(t *testing.T) {
 	if project := f.project(t); project.IsDown() {
 		t.Fatal("down --plan marked the Project down")
 	}
-	if first, second := f.task(t, "t1"), f.task(t, "t2"); first.State != store.StateWorking || second.State != store.StateQueued {
+	if first, second := f.task(t, "t1"), f.task(t, "t2"); legacyState(first) != stateWorking || second.State != store.StateQueued {
 		t.Fatalf("down --plan changed Task states: t1=%s t2=%s", first.State, second.State)
 	}
 	if _, found := findLeadInSnapshot(f.snapshot(t)); !found || len(watchPIDs(f.root)) == 0 {
@@ -202,7 +202,7 @@ func TestDownExecuteFromLeadShutsEverythingDown(t *testing.T) {
 		t.Fatalf("down --execute did not record the Project down: %#v", project)
 	}
 	for _, id := range []string{"t1", "t2"} {
-		if task := f.task(t, id); task.State != store.StateTornDown {
+		if task := f.task(t, id); legacyState(task) != stateTornDown {
 			t.Fatalf("down --execute left %s in %s", id, task.State)
 		}
 	}
@@ -241,10 +241,13 @@ func TestDownExecuteRefusesMergingTaskAndWorkers(t *testing.T) {
 	for _, step := range []struct {
 		from, to store.State
 		source   string
-	}{{store.StateWorking, store.StateDone, "worker"}, {store.StateDone, store.StateMerging, "cli"}} {
-		if err := db.Transition(context.Background(), task.ID, step.from, step.to, step.source, "fixture merging"); err != nil {
+	}{{stateWorking, stateDone, "worker"}, {stateDone, stateMerging, "cli"}} {
+		if err := declareForTest(context.Background(), db, task.ID, string(step.to)); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if _, err := db.ExecContext(context.Background(), `UPDATE tasks SET gated_sha='gated' WHERE id=?`, task.ID); err != nil {
+		t.Fatal(err)
 	}
 	_ = db.Close()
 	if plan := runPosse(t, f.binary, f.repo, f.leadEnv, "down", "--plan"); !strings.Contains(plan, "refuses while t1 is merging") {
@@ -254,7 +257,7 @@ func TestDownExecuteRefusesMergingTaskAndWorkers(t *testing.T) {
 	if project := f.project(t); project.IsDown() {
 		t.Fatal("a refused down --execute marked the Project down")
 	}
-	if current := f.task(t, "t1"); current.State != store.StateMerging {
+	if current := f.task(t, "t1"); legacyState(current) != stateMerging {
 		t.Fatalf("a refused down --execute changed t1 to %s", current.State)
 	}
 	if _, found := findLeadInSnapshot(f.snapshot(t)); !found {

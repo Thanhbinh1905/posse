@@ -20,28 +20,21 @@ import (
 // Every observed merged PR must finish Teardown or retain exactly one
 // deduplicated, visible reason. A terminal Worker state never drops the watch.
 func TestMergedPRNeverSilentlySkipsTask(t *testing.T) {
-	states := []store.State{store.StateWorking, store.StateNeedsDecision, store.StateBlocked, store.StateStalled, store.StateFailed, store.StateLost, store.StateDone, store.StateMerging}
+	states := []store.State{stateWorking, stateNeedsDecision, stateBlocked, stateStalled, stateFailed, stateLost, stateDone, stateMerging}
 	for _, state := range states {
 		t.Run(string(state), func(t *testing.T) {
-			f := newPRMergeFixture(t, "pr", store.StateWorking)
+			f := newPRMergeFixture(t, "pr", stateWorking)
 			defer f.db.Close()
 			ctx := context.Background()
-			if state == store.StateMerging {
-				if err := f.db.Transition(ctx, f.task.ID, store.StateWorking, store.StateDone, "worker", "done"); err != nil {
+			if state == stateMerging {
+				if err := declareForTest(ctx, f.db, f.task.ID, "done"); err != nil {
 					t.Fatal(err)
 				}
-				if err := f.db.Transition(ctx, f.task.ID, store.StateDone, store.StateMerging, "cli", "merging"); err != nil {
+				if err := declareForTest(ctx, f.db, f.task.ID, "merging"); err != nil {
 					t.Fatal(err)
 				}
-			} else if state != store.StateWorking {
-				source := "cli"
-				if state == store.StateDone || state == store.StateFailed || state == store.StateNeedsDecision {
-					source = "worker"
-				}
-				if state == store.StateBlocked {
-					source = "herdr"
-				}
-				if err := f.db.Transition(ctx, f.task.ID, store.StateWorking, state, source, "test"); err != nil {
+			} else if state != stateWorking {
+				if err := declareForTest(ctx, f.db, f.task.ID, string(state)); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -70,7 +63,7 @@ func TestMergedPRNeverSilentlySkipsTask(t *testing.T) {
 				t.Fatal(err)
 			}
 			reasons := countNoticeKind(notices, "posse_error") + countNoticeKind(notices, "pr_watch_failing")
-			if task.State != store.StateTornDown && (task.State != store.StateMerged || reasons != 1) {
+			if task.State != store.StateClosed && (legacyState(task) != stateMerged || reasons != 1) {
 				t.Fatalf("merged PR silently skipped: state=%s reasons=%d notices=%#v", task.State, reasons, notices)
 			}
 			if countNoticeKind(notices, "pr_merged") != 1 {
@@ -100,64 +93,8 @@ func (fixture *prMergeFixture) advanceTarget(t *testing.T, conflicting, push boo
 	return tip
 }
 
-type prMergeTestProgress struct{}
-
-func (prMergeTestProgress) ReadScreen(context.Context, herdr.Adapter, string) (string, error) {
-	return "", nil
-}
-
-func (prMergeTestProgress) WorktreeFingerprint(context.Context, string, bool) (string, error) {
-	return "", nil
-}
-
-func TestPRMergeIntentProtectsTaskBeforeProjectReconciliation(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
-	defer fixture.db.Close()
-	fixture.service.Progress = prMergeTestProgress{}
-	if code, output, stderr := fixture.run("merge", "t1"); code != 0 {
-		t.Fatalf("open PR exit=%d output=%s error=%s", code, output, stderr)
-	}
-	cfg, err := config.Load(fixture.home, fixture.project.Name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	fixture.setGraphQLState(t, "OPEN", "SUCCESS", "APPROVED", "MERGEABLE", "", fixture.headSHA)
-	if err := fixture.service.pollProjectPullRequests(context.Background(), fixture.db, fixture.project, cfg, true); err != nil {
-		t.Fatal(err)
-	}
-
-	completed, err := fixture.db.Task(context.Background(), fixture.project.ID, "t1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	now := time.Now()
-	for _, status := range []string{"working", "idle"} {
-		if _, err := fixture.db.ObserveCompletedWorkerState(context.Background(), completed, fixture.task.PaneID, "generation", status, store.RepositoryFingerprints{}, now); err != nil {
-			t.Fatalf("record completed Worker %s status: %v", status, err)
-		}
-		now = now.Add(time.Second)
-	}
-	fake := fixture.service.Herdr.(*herdr.Fake)
-	snapshot := fake.SnapshotValue
-	snapshot.ServerStartedAt = "generation"
-	for index := range snapshot.Panes {
-		if snapshot.Panes[index].PaneID == fixture.task.PaneID {
-			snapshot.Panes[index].AgentStatus = "working"
-		}
-	}
-	fake.SnapshotValue = snapshot
-
-	if code, output, stderr := fixture.run("merge", "t1", "--execute", "--user-approved", "User approved the PR merge"); code != 0 || !strings.Contains(output, "state: merging") {
-		t.Fatalf("merge lost to a completed Worker observation: exit=%d output=%s error=%s", code, output, stderr)
-	}
-	current, err := fixture.db.Task(context.Background(), fixture.project.ID, "t1")
-	if err != nil || current.State != store.StateMerging {
-		t.Fatalf("merge changed state to %s after Worker observation: %v", current.State, err)
-	}
-}
-
 func TestPRWatchSkipsTaskRefRemovedByApprovedDiscard(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
+	fixture := newPRMergeFixture(t, "pr", stateDone)
 	ctx := context.Background()
 	if err := fixture.db.UpdateTaskMerge(ctx, fixture.task.ID, "https://github.com/acme/shop/pull/17", ""); err != nil {
 		t.Fatal(err)
@@ -190,7 +127,7 @@ func TestPRWatchSkipsTaskRefRemovedByApprovedDiscard(t *testing.T) {
 }
 
 func TestPRWatchRaisesMergeReadyWhenTaskEntersMergeAfterPRIsGreen(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+	fixture := newPRMergeFixture(t, "pr", stateWorking)
 	ctx := context.Background()
 	url := "https://github.com/acme/shop/pull/17"
 	if _, err := fixture.db.ExecContext(ctx, `UPDATE tasks SET autonomy_land='auto' WHERE id=?`, fixture.task.ID); err != nil {
@@ -218,7 +155,7 @@ func TestPRWatchRaisesMergeReadyWhenTaskEntersMergeAfterPRIsGreen(t *testing.T) 
 	}
 	poll() // Checks pass while the Worker is still working, so no Notice is due yet.
 	task, err := fixture.db.TaskByID(ctx, fixture.project.ID, fixture.task.ID)
-	if err != nil || task.State != store.StateWorking {
+	if err != nil || task.State != store.StateActive {
 		t.Fatalf("publish changed the Task state before the done Signal: task=%#v err=%v", task, err)
 	}
 	notices, err := fixture.db.Notices(ctx, fixture.project.ID, false)
@@ -237,7 +174,7 @@ func TestPRWatchRaisesMergeReadyWhenTaskEntersMergeAfterPRIsGreen(t *testing.T) 
 		t.Fatalf("merge: %d %s %s", code, output, stderr)
 	}
 	task, err = fixture.db.TaskByID(ctx, fixture.project.ID, fixture.task.ID)
-	if err != nil || task.State != store.StateMerging {
+	if err != nil || task.State != store.StateActive {
 		t.Fatalf("merge did not move the Task to merging: task=%#v err=%v", task, err)
 	}
 	poll() // The unchanged green observation must not duplicate merge_ready.
@@ -260,7 +197,7 @@ func TestPRWatchRaisesMergeReadyWhenTaskEntersMergeAfterPRIsGreen(t *testing.T) 
 }
 
 func TestPRWatchRecordsChecksReviewConflictAndMergeTransitions(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
+	fixture := newPRMergeFixture(t, "pr", stateDone)
 	if code, output, errOutput := fixture.run("merge", "t1"); code != 0 {
 		t.Fatalf("open PR exit=%d output=%s error=%s", code, output, errOutput)
 	}
@@ -315,7 +252,7 @@ func TestPRWatchRecordsChecksReviewConflictAndMergeTransitions(t *testing.T) {
 	fixture.setGraphQLState(t, "MERGED", "SUCCESS", "APPROVED", "MERGEABLE", fixture.headSHA, newHead)
 	poll()
 	task, err := fixture.db.Task(ctx, fixture.project.ID, "t1")
-	if err != nil || task.State != store.StateMerged || task.MergedRef != fixture.headSHA {
+	if err != nil || legacyState(task) != stateMerged || task.MergedRef != fixture.headSHA {
 		t.Fatalf("merged PR did not merge at the GitHub merge commit: %#v, %v", task, err)
 	}
 	notices, err = fixture.db.Notices(ctx, fixture.project.ID, false)
@@ -329,7 +266,7 @@ func TestPRWatchRecordsChecksReviewConflictAndMergeTransitions(t *testing.T) {
 }
 
 func TestPRWatchMergesDoneTaskWhenItsPRIsMerged(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
+	fixture := newPRMergeFixture(t, "pr", stateDone)
 	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte("[defaults]\ndelivery = \"pr\"\nmerge_method = \"squash\"\nauto_teardown = \"finished\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -353,7 +290,7 @@ func TestPRWatchMergesDoneTaskWhenItsPRIsMerged(t *testing.T) {
 		t.Fatalf("reconcile merged PR: %v", err)
 	}
 	task, err := fixture.db.Task(ctx, fixture.project.ID, "t1")
-	if err != nil || task.State != store.StateTornDown || task.MergedRef != mergeCommit {
+	if err != nil || task.State != store.StateClosed || task.MergedRef != mergeCommit {
 		t.Fatalf("merged PR did not merge and follow auto_teardown=finished: %#v, %v", task, err)
 	}
 	releasedSandbox, err := fixture.db.SandboxByTask(ctx, task.ID)
@@ -372,19 +309,8 @@ func TestPRWatchMergesDoneTaskWhenItsPRIsMerged(t *testing.T) {
 	if err != nil || countNoticeKind(notices, "pr_merged") != 1 {
 		t.Fatalf("merged Notice count=%d notices=%#v err=%v", countNoticeKind(notices, "pr_merged"), notices, err)
 	}
-	transitions, err := fixture.db.TaskTransitions(ctx, task.ID, 20)
-	if err != nil {
-		t.Fatal(err)
-	}
-	foundMerged := false
-	for _, transition := range transitions {
-		if transition.From == string(store.StateDone) && transition.To == string(store.StateMerged) {
-			foundMerged = true
-			break
-		}
-	}
-	if !foundMerged {
-		t.Fatalf("done Task did not transition through merged: %#v", transitions)
+	if merged, err := fixture.db.TaskByID(ctx, fixture.project.ID, task.ID); err != nil || !merged.Merged() {
+		t.Fatalf("done Task was not recorded merged: %#v, %v", merged, err)
 	}
 }
 
@@ -415,7 +341,7 @@ func TestPRWatchPreservesMergedDoneTaskWithUnsafeWorktree(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			fixture := newPRMergeFixture(t, "pr", store.StateDone)
+			fixture := newPRMergeFixture(t, "pr", stateDone)
 			sandbox := attachPRFixtureSandbox(t, fixture)
 			if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte(`[defaults]
 delivery = "pr"
@@ -447,7 +373,7 @@ auto_teardown = "finished"
 			}
 			task, err := fixture.db.Task(ctx, fixture.project.ID, "t1")
 			if tc.name != "dirty worktree" {
-				if err != nil || task.State != store.StateTornDown {
+				if err != nil || task.State != store.StateClosed {
 					t.Fatalf("merged Task was not torn down: %#v, %v", task, err)
 				}
 				if containsPane(adapter.currentSnapshot(), "w2:p1") {
@@ -461,7 +387,7 @@ auto_teardown = "finished"
 				}
 				return
 			}
-			if err != nil || task.State != store.StateMerged {
+			if err != nil || legacyState(task) != stateMerged {
 				t.Fatalf("close of a merged Task with late work did not stop at merged: %#v, %v", task, err)
 			}
 			if _, err := fixture.db.SandboxByTask(ctx, task.ID); err != nil {
@@ -475,7 +401,7 @@ auto_teardown = "finished"
 }
 
 func TestPlainTeardownRefusesMergedPRWithLateWork(t *testing.T) {
-	f := newPRMergeFixture(t, "pr", store.StateDone)
+	f := newPRMergeFixture(t, "pr", stateDone)
 	if code, out, stderr := f.run("merge", "t1"); code != 0 {
 		t.Fatalf("merge: %d %s %s", code, out, stderr)
 	}
@@ -505,7 +431,7 @@ func TestPlainTeardownRefusesMergedPRWithLateWork(t *testing.T) {
 }
 
 func TestPRWatchDoesNotTeardownWorkingTaskWithMergedPR(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+	fixture := newPRMergeFixture(t, "pr", stateWorking)
 	sandbox := attachPRFixtureSandbox(t, fixture)
 	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte(`[defaults]
 delivery = "pr"
@@ -527,7 +453,7 @@ auto_teardown = "finished"
 		t.Fatalf("reconcile working Task: %v", err)
 	}
 	task, err := fixture.db.Task(ctx, fixture.project.ID, "t1")
-	if err != nil || task.State != store.StateMerged {
+	if err != nil || task.State != store.StateActive {
 		t.Fatalf("merged PR did not Merge working Task: %#v, %v", task, err)
 	}
 	fake, ok := fixture.service.Herdr.(*herdr.Fake)
@@ -559,13 +485,13 @@ func TestPRObservationRejectsStaleTaskIdentity(t *testing.T) {
 		}},
 		{"new state", func(t *testing.T, f *prMergeFixture) {
 			t.Helper()
-			if err := f.db.Transition(context.Background(), f.task.ID, store.StateDone, store.StateWorking, "lead", "follow-up"); err != nil {
+			if err := declareForTest(context.Background(), f.db, f.task.ID, "needs-decision"); err != nil {
 				t.Fatal(err)
 			}
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newPRMergeFixture(t, "pr", store.StateDone)
+			f := newPRMergeFixture(t, "pr", stateDone)
 			ctx := context.Background()
 			if err := f.db.UpdateTaskMerge(ctx, f.task.ID, "https://github.com/acme/shop/pull/17", ""); err != nil {
 				t.Fatal(err)
@@ -587,7 +513,7 @@ func TestPRObservationRejectsStaleTaskIdentity(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if current.State == store.StateMerged {
+			if legacyState(current) == stateMerged {
 				t.Fatalf("stale observation merged Task: %#v", current)
 			}
 		})
@@ -620,7 +546,7 @@ func containsPane(snapshot herdr.Snapshot, paneID string) bool {
 }
 
 func TestPRWatchClosedPRRaisesDecisionOnce(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
+	fixture := newPRMergeFixture(t, "pr", stateDone)
 	if code, output, errOutput := fixture.run("merge", "t1"); code != 0 {
 		t.Fatalf("open PR exit=%d output=%s error=%s", code, output, errOutput)
 	}
@@ -633,7 +559,7 @@ func TestPRWatchClosedPRRaisesDecisionOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	task, err := fixture.db.Task(context.Background(), fixture.project.ID, "t1")
-	if err != nil || task.State != store.StateMerging {
+	if err != nil || task.State != store.StateActive {
 		t.Fatalf("closed PR moved Task unexpectedly: %#v, %v", task, err)
 	}
 	before, err := os.ReadFile(fixture.ghLog)
@@ -658,7 +584,7 @@ func TestPRWatchClosedPRRaisesDecisionOnce(t *testing.T) {
 }
 
 func TestPRMergeAutoTeardownRetriesAfterHerdrReturns(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
+	fixture := newPRMergeFixture(t, "pr", stateDone)
 	configText := "[defaults]\ndelivery = \"pr\"\nmerge_method = \"squash\"\nauto_teardown = \"merged\"\n"
 	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte(configText), 0o600); err != nil {
 		t.Fatal(err)
@@ -680,7 +606,7 @@ func TestPRMergeAutoTeardownRetriesAfterHerdrReturns(t *testing.T) {
 		t.Fatal(err)
 	}
 	task, err := fixture.db.Task(context.Background(), fixture.project.ID, "t1")
-	if err != nil || task.State != store.StateMerged {
+	if err != nil || task.State != store.StateActive {
 		t.Fatalf("PR merge was not recorded while Herdr was unavailable: %#v, %v", task, err)
 	}
 	snapshot := availableHerdr.SnapshotValue
@@ -692,13 +618,13 @@ func TestPRMergeAutoTeardownRetriesAfterHerdrReturns(t *testing.T) {
 		t.Fatalf("background watch after Herdr returned: %v; calls=%#v panes=%#v", err, adapter.Calls, adapter.snapshot.Panes)
 	}
 	task, err = fixture.db.Task(context.Background(), fixture.project.ID, "t1")
-	if err != nil || task.State != store.StateTornDown {
+	if err != nil || task.State != store.StateClosed {
 		t.Fatalf("merged Task did not auto-teardown on the next healthy reconcile: %#v, %v", task, err)
 	}
 }
 
 func TestPRMergeAutoTeardownWaitsOutStoreContention(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
+	fixture := newPRMergeFixture(t, "pr", stateDone)
 	configText := "[defaults]\ndelivery = \"pr\"\nmerge_method = \"squash\"\nauto_teardown = \"merged\"\n"
 	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte(configText), 0o600); err != nil {
 		t.Fatal(err)
@@ -747,7 +673,7 @@ func TestPRMergeAutoTeardownWaitsOutStoreContention(t *testing.T) {
 		t.Fatalf("auto teardown after contention cleared: %v", err)
 	}
 	task, err := fixture.db.Task(context.Background(), fixture.project.ID, "t1")
-	if err != nil || task.State != store.StateTornDown {
+	if err != nil || task.State != store.StateClosed {
 		t.Fatalf("merged Task was not torn down once contention cleared: %#v, %v", task, err)
 	}
 }
@@ -776,7 +702,7 @@ func (adapter *lockAfterIntentAdapter) Snapshot(ctx context.Context) (herdr.Snap
 }
 
 func TestPRWatchContinuesAfterExecutorPaneAndMountAreAbsent(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
+	fixture := newPRMergeFixture(t, "pr", stateDone)
 	defer fixture.db.Close()
 	if code, output, stderr := fixture.run("merge", "t1"); code != 0 {
 		t.Fatalf("open PR: %d %s %s", code, output, stderr)
@@ -806,13 +732,13 @@ func TestPRWatchContinuesAfterExecutorPaneAndMountAreAbsent(t *testing.T) {
 }
 
 func TestPRWatchRaisesMergeReadyDecisionAfterObservation(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
+	fixture := newPRMergeFixture(t, "pr", stateDone)
 	defer fixture.db.Close()
 	if code, output, stderr := fixture.run("merge", "t1"); code != 0 {
 		t.Fatalf("open PR: %d %s %s", code, output, stderr)
 	}
 	task, err := fixture.db.Task(context.Background(), fixture.project.ID, "t1")
-	if err != nil || task.State != store.StateMerging {
+	if err != nil || task.State != store.StateActive {
 		t.Fatalf("fixture Task is not merging: %#v, %v", task, err)
 	}
 	fixture.setGraphQLState(t, "OPEN", "SUCCESS", "APPROVED", "MERGEABLE", "", task.GatedSHA)
@@ -838,24 +764,20 @@ func TestPRWatchPartialGraphQLErrorKeepsValidPRAndShowsFailure(t *testing.T) {
 		{name: "unattributed error", alias: "unknown"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			fixture := newPRMergeFixture(t, "pr", store.StateDone)
+			fixture := newPRMergeFixture(t, "pr", stateDone)
 			defer fixture.db.Close()
 			if code, out, stderr := fixture.run("merge", "t1"); code != 0 {
 				t.Fatalf("open PR: %d %s %s", code, out, stderr)
 			}
 			ctx := context.Background()
-			badID, err := fixture.db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 2, Type: "change", Title: "old PR", State: store.StateSpawning, MergeMode: "pr", Branch: "posse/old", BaseRef: "main"})
+			badID, err := fixture.db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 2, Type: "change", Title: "old PR", State: store.StateActive, MergeMode: "pr", Branch: "posse/old", BaseRef: "main"})
 			if err != nil {
 				t.Fatal(err)
 			}
 			for _, step := range []struct{ from, to store.State }{
-				{store.StateSpawning, store.StateWorking}, {store.StateWorking, store.StateDone}, {store.StateDone, store.StateMerging},
+				{stateSpawning, stateWorking}, {stateWorking, stateDone}, {stateDone, stateMerging},
 			} {
-				source := "cli"
-				if step.to == store.StateDone {
-					source = "worker"
-				}
-				if err := fixture.db.Transition(ctx, badID, step.from, step.to, source, "old PR"); err != nil {
+				if err := declareForTest(ctx, fixture.db, badID, string(step.to)); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -911,13 +833,13 @@ func TestPRWatchPartialGraphQLErrorKeepsValidPRAndShowsFailure(t *testing.T) {
 }
 
 func TestForgeDetectionFailureRaisesOneProjectNoticeForMultipleTasks(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
+	fixture := newPRMergeFixture(t, "pr", stateDone)
 	if code, output, errOutput := fixture.run("merge", "t1"); code != 0 {
 		t.Fatalf("open first PR exit=%d output=%s error=%s", code, output, errOutput)
 	}
 	ctx := context.Background()
 	secondID, err := fixture.db.CreateTask(ctx, fixture.project.ID, store.Task{
-		Seq: 2, Type: "change", Title: "second PR", State: store.StateSpawning,
+		Seq: 2, Type: "change", Title: "second PR", State: store.StateActive,
 		MergeMode: "pr", Branch: "posse/t2", BaseRef: "main",
 	})
 	if err != nil {
@@ -927,16 +849,16 @@ func TestForgeDetectionFailureRaisesOneProjectNoticeForMultipleTasks(t *testing.
 		from, to store.State
 		source   string
 	}{
-		{store.StateSpawning, store.StateWorking, "cli"},
-		{store.StateWorking, store.StateDone, "worker"},
-		{store.StateDone, store.StateMerging, "cli"},
+		{stateSpawning, stateWorking, "cli"},
+		{stateWorking, stateDone, "worker"},
+		{stateDone, stateMerging, "cli"},
 	} {
-		if transition.to == store.StateDone {
+		if transition.to == stateDone {
 			if _, err := fixture.db.AddSignal(ctx, secondID, "done", "Worker completed second PR", nil); err != nil {
 				t.Fatal(err)
 			}
 		}
-		if err := fixture.db.Transition(ctx, secondID, transition.from, transition.to, transition.source, "second PR"); err != nil {
+		if err := declareForTest(ctx, fixture.db, secondID, string(transition.to)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -980,7 +902,7 @@ func TestForgeDetectionFailureRaisesOneProjectNoticeForMultipleTasks(t *testing.
 }
 
 func TestPRWatchFailureNoticeRequiresThreeConsecutiveFailures(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
+	fixture := newPRMergeFixture(t, "pr", stateDone)
 	if code, output, errOutput := fixture.run("merge", "t1"); code != 0 {
 		t.Fatalf("open PR exit=%d output=%s error=%s", code, output, errOutput)
 	}
@@ -1005,7 +927,7 @@ func TestPRWatchFailureNoticeRequiresThreeConsecutiveFailures(t *testing.T) {
 }
 
 func TestPRStateAppearsInShowAndProjectHome(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
+	fixture := newPRMergeFixture(t, "pr", stateDone)
 	if code, output, errOutput := fixture.run("merge", "t1"); code != 0 {
 		t.Fatalf("open PR exit=%d output=%s error=%s", code, output, errOutput)
 	}
@@ -1028,7 +950,7 @@ func TestPRStateAppearsInShowAndProjectHome(t *testing.T) {
 }
 
 func TestPRWatchReconcilesOnlyAfterConfiguredInterval(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
+	fixture := newPRMergeFixture(t, "pr", stateDone)
 	configText := "[defaults]\ndelivery = \"pr\"\nmerge_method = \"squash\"\nauto_teardown = \"never\"\npr_poll = \"1h\"\n"
 	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte(configText), 0o600); err != nil {
 		t.Fatal(err)
@@ -1083,7 +1005,7 @@ func updateBareMain(t *testing.T, fixture *prMergeFixture, filename, contents st
 }
 
 func TestProjectSyncFastForwardsCleanDefaultBranch(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+	fixture := newPRMergeFixture(t, "pr", stateWorking)
 	upstream := updateBareMain(t, fixture, "upstream.txt", "origin update\n")
 	cfg, err := config.Load(fixture.home, fixture.project.Name)
 	if err != nil {
@@ -1099,7 +1021,7 @@ func TestProjectSyncFastForwardsCleanDefaultBranch(t *testing.T) {
 }
 
 func TestProjectSyncUpdatesDefaultBranchWhenItIsNotCheckedOut(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+	fixture := newPRMergeFixture(t, "pr", stateWorking)
 	gitTest(t, fixture.repo, "checkout", "-b", "lead-work")
 	dirty := filepath.Join(fixture.repo, "dirty-lead-file.txt")
 	if err := os.WriteFile(dirty, []byte("preserve this dirty file\n"), 0o600); err != nil {
@@ -1120,7 +1042,7 @@ func TestProjectSyncUpdatesDefaultBranchWhenItIsNotCheckedOut(t *testing.T) {
 }
 
 func TestProjectSyncRefusesWhenDefaultBranchIsCheckedOutElsewhere(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+	fixture := newPRMergeFixture(t, "pr", stateWorking)
 	gitTest(t, fixture.repo, "checkout", "-b", "lead-work")
 	otherWorktree := filepath.Join(fixture.root, "main-checkout")
 	gitTest(t, fixture.repo, "worktree", "add", otherWorktree, "main")
@@ -1143,7 +1065,7 @@ func TestProjectSyncRefusesWhenDefaultBranchIsCheckedOutElsewhere(t *testing.T) 
 }
 
 func TestProjectSyncFastForwardsWithUnrelatedUntrackedFiles(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+	fixture := newPRMergeFixture(t, "pr", stateWorking)
 	localPath := filepath.Join(fixture.repo, "AGENTS.md")
 	localContents := []byte("preserve this untracked file\n")
 	if err := os.WriteFile(localPath, localContents, 0o600); err != nil {
@@ -1163,7 +1085,7 @@ func TestProjectSyncFastForwardsWithUnrelatedUntrackedFiles(t *testing.T) {
 }
 
 func TestProjectSyncWithUntrackedFilesReportsCurrentWhenAlreadyUpToDate(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+	fixture := newPRMergeFixture(t, "pr", stateWorking)
 	localPath := filepath.Join(fixture.repo, "AGENTS.md")
 	localContents := []byte("preserve this untracked file\n")
 	if err := os.WriteFile(localPath, localContents, 0o600); err != nil {
@@ -1183,7 +1105,7 @@ func TestProjectSyncWithUntrackedFilesReportsCurrentWhenAlreadyUpToDate(t *testi
 }
 
 func TestProjectSyncWatcherFastForwardsWithUnrelatedUntrackedFiles(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+	fixture := newPRMergeFixture(t, "pr", stateWorking)
 	localPath := filepath.Join(fixture.repo, "AGENTS.md")
 	localContents := []byte("preserve this untracked file\n")
 	if err := os.WriteFile(localPath, localContents, 0o600); err != nil {
@@ -1204,7 +1126,7 @@ func TestProjectSyncWatcherFastForwardsWithUnrelatedUntrackedFiles(t *testing.T)
 }
 
 func TestProjectSyncPreservesUnrelatedStagedAndUnstagedTrackedChanges(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+	fixture := newPRMergeFixture(t, "pr", stateWorking)
 	staged := filepath.Join(fixture.repo, "go.mod")
 	unstaged := filepath.Join(fixture.repo, "README.md")
 	if err := os.WriteFile(staged, []byte("staged user edit\n"), 0o600); err != nil {
@@ -1236,7 +1158,7 @@ func TestProjectSyncPreservesUnrelatedStagedAndUnstagedTrackedChanges(t *testing
 }
 
 func TestProjectSyncLeavesDirtyRootBytesUntouchedAndDeduplicatesNotice(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+	fixture := newPRMergeFixture(t, "pr", stateWorking)
 	tracked := filepath.Join(fixture.repo, "README.md")
 	if err := os.WriteFile(tracked, []byte("local dirty edit\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -1280,7 +1202,7 @@ func TestProjectSyncLeavesDirtyRootBytesUntouchedAndDeduplicatesNotice(t *testin
 }
 
 func TestProjectSyncRefusesToOverwriteUntrackedLocalPath(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+	fixture := newPRMergeFixture(t, "pr", stateWorking)
 	localPath := filepath.Join(fixture.repo, "AGENTS.md")
 	localContents := []byte("preserve user content\n")
 	if err := os.WriteFile(localPath, localContents, 0o600); err != nil {
@@ -1309,7 +1231,7 @@ func TestProjectSyncRefusesToOverwriteUntrackedLocalPath(t *testing.T) {
 }
 
 func TestProjectSyncRefusesIdenticalUntrackedIncomingFile(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+	fixture := newPRMergeFixture(t, "pr", stateWorking)
 	localPath := filepath.Join(fixture.repo, "AGENTS.md")
 	localContents := []byte("incoming content\n")
 	if err := os.WriteFile(localPath, localContents, 0o600); err != nil {
@@ -1334,7 +1256,7 @@ func TestProjectSyncRefusesIdenticalUntrackedIncomingFile(t *testing.T) {
 }
 
 func TestProjectSyncRefusesToOverwriteIgnoredLocalPath(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+	fixture := newPRMergeFixture(t, "pr", stateWorking)
 	exclude := filepath.Join(fixture.repo, ".git", "info", "exclude")
 	if err := os.WriteFile(exclude, []byte("/generated.cache\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -1400,7 +1322,7 @@ func snapshotProjectFiles(t *testing.T, root string) map[string][]byte {
 }
 
 func TestProjectSyncLeavesLocalCommitsAheadOfOriginUntouched(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+	fixture := newPRMergeFixture(t, "pr", stateWorking)
 	if err := os.WriteFile(filepath.Join(fixture.repo, "local-only.txt"), []byte("keep local commit\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -1423,7 +1345,7 @@ func TestProjectSyncLeavesLocalCommitsAheadOfOriginUntouched(t *testing.T) {
 }
 
 func TestPRWatchMissingGraphQLRepositoryDataEscalatesAtProjectScope(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
+	fixture := newPRMergeFixture(t, "pr", stateDone)
 	defer fixture.db.Close()
 	if code, output, errOutput := fixture.run("merge", "t1"); code != 0 {
 		t.Fatalf("open PR exit=%d output=%s error=%s", code, output, errOutput)

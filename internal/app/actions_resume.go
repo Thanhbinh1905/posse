@@ -90,7 +90,7 @@ func (s *Service) resumeActions(ctx context.Context, db *store.DB, project store
 		case workspaceMergeAction:
 			err = s.recoverWorkspaceMergeAction(ctx, db, project, task, action)
 		case "teardown":
-			if task.State == store.StateTornDown {
+			if task.State == store.StateClosed {
 				var settled bool
 				if settled, err = s.finishSettledTeardownAction(ctx, db, project.ID, task.ID); err == nil && !settled {
 					err = db.FinishAction(ctx, action.ID, action.ProcessID)
@@ -99,8 +99,8 @@ func (s *Service) resumeActions(ctx context.Context, db *store.DB, project store
 			}
 			var payload discardActionPayload
 			if err = json.Unmarshal([]byte(action.PayloadJSON), &payload); err == nil {
-				if !payload.Discard && task.State != store.StateMerged && task.State != store.StateReported && task.State != store.StateDone && task.State != store.StateTornDown {
-					err = fmt.Errorf("close recovery refused Task in state %s", task.State)
+				if !payload.Discard && !task.Merged() && !task.Done() {
+					err = fmt.Errorf("close recovery refused Task %s without a current done", taskIDString(task.Seq))
 					break
 				}
 				_, err = s.teardownTask(ctx, db, project, cfg, task, payload.Discard, payload.UserQuote, teardownOptions{keepPullRequests: payload.KeepPullRequests})
@@ -141,11 +141,6 @@ func (s *Service) recoverOpenPullRequestAction(ctx context.Context, db *store.DB
 	if err := db.UpdateTaskMerge(ctx, task.ID, prURL, ""); err != nil {
 		return err
 	}
-	if task.State == store.StateDone {
-		if err := db.Transition(ctx, task.ID, store.StateDone, store.StateMerging, "cli", "Recovered the open pull request for the gated Task branch"); err != nil {
-			return err
-		}
-	}
 	if err := createPROpenedNotice(ctx, db, project, task, prURL, task.GatedSHA, task.Title+": pull request opened"); err != nil {
 		return err
 	}
@@ -153,7 +148,7 @@ func (s *Service) recoverOpenPullRequestAction(ctx context.Context, db *store.DB
 }
 
 func (s *Service) recoverStartAction(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, task store.Task, intent store.Action, snapshot herdr.Snapshot) error {
-	if task.State != store.StateSpawning {
+	if task.State != store.StateActive {
 		return db.FinishAction(ctx, intent.ID, intent.ProcessID)
 	}
 	// The caller's snapshot can predate the start that was just interrupted;
@@ -189,6 +184,10 @@ func (s *Service) recoverStartAction(ctx context.Context, db *store.DB, project 
 		if err := s.deliverLaunchPrompt(ctx, pane.PaneID, "Read "+launchPath+" and follow it."); err != nil {
 			var focused *axi.Error
 			if errors.As(err, &focused) && focused.Code == "pane_focused" {
+				task.PaneID = pane.PaneID
+				if err := db.RecordTaskEvent(ctx, task, "launch_deferred"); err != nil {
+					return err
+				}
 				return db.FinishAction(ctx, intent.ID, intent.ProcessID)
 			}
 			if failErr := s.failSpawn(ctx, db, project, task.ID, task.Title, "interrupted start could not resume its Worker: "+err.Error()); failErr != nil {
@@ -198,9 +197,6 @@ func (s *Service) recoverStartAction(ctx context.Context, db *store.DB, project 
 		}
 	}
 	if err := s.refreshWorkerDisplay(ctx, db, project, task.ID, taskKind(cfg, task)); err != nil {
-		return err
-	}
-	if err := db.Transition(ctx, task.ID, store.StateSpawning, store.StateWorking, "cli", "Recovered an interrupted start after the Worker started"); err != nil && err != store.ErrStateRace {
 		return err
 	}
 	s.relabelProjectTabs(ctx, db, project)
@@ -214,7 +210,7 @@ func (s *Service) recoverMergeAction(ctx context.Context, db *store.DB, project 
 		}
 		return db.FinishAction(ctx, intent.ID, intent.ProcessID)
 	}
-	if task.State == store.StateTornDown || task.State == store.StateMerged {
+	if task.State == store.StateClosed || task.Merged() {
 		return finish("verified Task is already terminal")
 	}
 	if deliveredByPullRequest(task.MergeMode) {
@@ -230,11 +226,8 @@ func (s *Service) recoverMergeAction(ctx context.Context, db *store.DB, project 
 		}
 		return s.merge(&axi.Context{Context: ctx, Out: io.Discard, ErrOut: io.Discard}, args)
 	}
-	if task.State == store.StateDone {
-		return finish("verified Task is done and no local merge is pending")
-	}
-	if task.State != store.StateMerging {
-		return finish("verified Task is not in local merging state")
+	if task.GatedSHA == "" {
+		return finish("verified Task has no recorded local merge head")
 	}
 
 	merged := false
@@ -244,9 +237,6 @@ func (s *Service) recoverMergeAction(ctx context.Context, db *store.DB, project 
 		merged = err == nil
 	}
 	if !merged {
-		if err := db.Transition(ctx, task.ID, store.StateMerging, store.StateDone, "cli", "Interrupted Merge did not complete its merge"); err != nil {
-			return err
-		}
 		if err := db.ClearTaskGatedSHA(ctx, task.ID); err != nil {
 			return err
 		}
@@ -259,10 +249,6 @@ func (s *Service) recoverMergeAction(ctx context.Context, db *store.DB, project 
 	if err := db.UpdateTaskMerge(ctx, task.ID, task.PRURL, mergedRef); err != nil {
 		return err
 	}
-	if err := db.Transition(ctx, task.ID, store.StateMerging, store.StateMerged, "cli", "Local fast-forward completed at "+mergedRef); err != nil {
-		return err
-	}
-	task.State = store.StateMerged
 	task.MergedRef = mergedRef
 	if err := finish("re-read target ref and recorded the interrupted local merge as merged"); err != nil {
 		return err

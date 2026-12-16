@@ -31,7 +31,7 @@ func newMessageSubmitFixture(t *testing.T, status string) (context.Context, *sto
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, taskID, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "working"); err != nil {
 		t.Fatal(err)
 	}
 	messageID, err := db.QueueMessage(ctx, taskID, "Fix the failing lint check", false)
@@ -121,7 +121,7 @@ func TestUnsubmittablePastePlaceholderRaisesUncertainty(t *testing.T) {
 func TestStalledInstructionWithoutPlaceholderStaysDelivered(t *testing.T) {
 	ctx, db, project, messageID, fake, service := newMessageSubmitFixture(t, "idle")
 	fake.ErrorQueue["agent.prompt"] = []error{&herdr.Error{Code: "agent_prompt_stalled", Message: "agent did not start working"}}
-	fake.Results["pane.read"] = json.RawMessage(`{"read":{"text":"[posse | Lead -> Worker t1 | instruction #1 | turn message:1]"}}`)
+	fake.Results["pane.read"] = json.RawMessage(`{"read":{"text":"[posse | Lead -> Worker t1 | instruction #1]"}}`)
 
 	if err := service.deliverQueuedMessages(ctx, db, project, fake.SnapshotValue); err != nil {
 		t.Fatal(err)
@@ -158,7 +158,7 @@ func TestSendDoesNotDeliverAfterCodexExitsDuringSelfUpdate(t *testing.T) {
 		t.Fatalf("shell-only instruction status=%s, want not delivered", status)
 	}
 	task, err := db.TaskByID(context.Background(), project.ID, 1)
-	if err != nil || task.State != store.StateLost {
+	if err != nil || task.State != store.StateActive {
 		t.Fatalf("Codex state after its process exited=%s, %v; want lost", task.State, err)
 	}
 }

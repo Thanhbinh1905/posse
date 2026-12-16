@@ -27,7 +27,7 @@ func TestWorkspaceMirrorsPublishTwoMembers(t *testing.T) {
 	brief := filepath.Join(f.root, "workspace-mirror.md")
 	contractWrite(t, brief, "---\ntype: change\ntitle: Change two members\nrepos: [api, web]\ndone_when: both member PRs are open\n---\nChange both members.\n", 0600)
 	runPosse(t, f.binary, f.repo, f.leadEnv, "start", "--brief", brief, "--name", "two-members")
-	f.waitState(t, "t1", store.StateWorking)
+	f.waitState(t, "t1", stateWorking)
 	task := f.task(t, "t1")
 	worker := setEnv(f.env, "HERDR_ENV", "1")
 	worker = setEnv(worker, "HERDR_PANE_ID", task.PaneID)

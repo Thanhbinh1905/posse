@@ -82,7 +82,7 @@ func TestAdmittedPublishUsesSelectedBriefInsteadOfMutableCopy(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(fixture.root, "signal-gates", "t1"), []byte("release\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	fixture.waitTaskState(t, "t1", store.StateDone)
+	fixture.waitTaskState(t, "t1", stateDone)
 	calls := readTestFile(t, fixture.ghLog)
 	if !strings.Contains(calls, "Closes #12") || !strings.Contains(calls, "Refs #18") || strings.Contains(calls, "Closes #999") || strings.Contains(calls, "Refs #998") {
 		t.Fatalf("publish followed mutable Brief instead of admitted inputs: %s", calls)

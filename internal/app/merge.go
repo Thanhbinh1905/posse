@@ -147,14 +147,14 @@ func (s *Service) merge(ctx *axi.Context, args []string) (returnErr error) {
 	if usesRemovedReviewLoop(task) {
 		return reviewLoopRemoved(task)
 	}
-	if parsed.Bool("execute") && task.State == store.StateMerged {
+	if parsed.Bool("execute") && task.Merged() {
 		fields := axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: string(task.State)}, {Key: "result", Value: "Task is already merged"}}
 		if task.MergedRef != "" {
 			fields = append(fields, axi.Field{Key: "merged_ref", Value: task.MergedRef})
 		}
 		return ctx.Print(fields)
 	}
-	if task.State == store.StateDone && !project.IsWorkspace() {
+	if task.Done() && !project.IsWorkspace() {
 		if sandboxAvailable || !deliveredByPullRequest(task.MergeMode) {
 			work, err := s.unmergedWork(ctx.Context, project, task)
 			if err != nil {
@@ -166,8 +166,8 @@ func (s *Service) merge(ctx *axi.Context, args []string) (returnErr error) {
 		}
 	}
 	if parsed.Bool("execute") {
-		if task.State != store.StateDone && task.State != store.StateMerging {
-			return axi.Failure("merge_refused", "Task must be done or merging before Merge", false)
+		if !task.Done() {
+			return axi.Failure("merge_refused", "Task needs a current done before Merge", false)
 		}
 		liveConfig, configErr := config.Load(home, project.Name)
 		if configErr != nil {
@@ -212,7 +212,7 @@ func (s *Service) merge(ctx *axi.Context, args []string) (returnErr error) {
 	if err != nil {
 		return err
 	}
-	if task.State == store.StateMerged || task.State == store.StateTornDown && task.MergedRef != "" {
+	if task.Merged() {
 		fields := axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: string(task.State)}, {Key: "result", Value: "Task is already merged"}}
 		if task.MergedRef != "" {
 			fields = append(fields, axi.Field{Key: "merged_ref", Value: task.MergedRef})
@@ -279,15 +279,15 @@ func (s *Service) merge(ctx *axi.Context, args []string) (returnErr error) {
 		return axi.Failure("merge_refused", "unknown Merge Mode "+task.MergeMode, false)
 	}
 	if parsed.Bool("execute") {
-		if task.State != store.StateDone && task.State != store.StateMerging {
-			return axi.Failure("merge_refused", "Task must be done or merging before Merge", false)
+		if !task.Done() {
+			return axi.Failure("merge_refused", "Task needs a current done before Merge", false)
 		}
 		quote := strings.TrimSpace(parsed.Flags["user-approved"])
 		if !mergeAuthorityAtAction(task, plan, cfg) && quote == "" {
 			return axi.Failure("merge_approval_required", "local merge needs User approval", false, "Pass `--user-approved \"<User's words>\"` after the User approves")
 		}
 	}
-	if task.State == store.StateDone {
+	if task.Done() && task.GatedSHA == "" {
 		if err := verifyFastForward(ctx.Context, project, task); err != nil {
 			return err
 		}
@@ -307,27 +307,21 @@ func (s *Service) merge(ctx *axi.Context, args []string) (returnErr error) {
 		if err := requireNoChangesRequested(ctx.Context, db, task); err != nil {
 			return err
 		}
-		if err := runMergeStep("task.merging", func() error {
-			return db.Transition(ctx.Context, task.ID, store.StateDone, store.StateMerging, "cli", "Local fast-forward is ready")
-		}); err != nil {
-			return err
-		}
 		if err := runMergeStep("notice.create", func() error {
 			_, noticeErr := db.CreateNotice(ctx.Context, store.Notice{ProjectID: project.ID, TaskID: task.ID, Kind: "merge_ready", Summary: s.unusedRoleSkillsSummary(ctx.Context, db, project, task, task.Title+" is ready to merge head "+shortSHA(task.GatedSHA)+" locally"), DataJSON: marshalJSON(map[string]any{"head_sha": task.GatedSHA})})
 			return noticeErr
 		}); err != nil {
 			return err
 		}
-		task.State = store.StateMerging
 		if !parsed.Bool("execute") {
 			if err := s.regenerateProjects(ctx.Context, db); err != nil {
 				return err
 			}
-			return ctx.Print(axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: "merging"}, {Key: "gated_sha", Value: task.GatedSHA}, {Key: "help", Value: []any{"Run `posse merge " + taskIDString(task.Seq) + " --execute --user-approved \"<User's words>\"` to merge"}}})
+			return ctx.Print(axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "gated_sha", Value: task.GatedSHA}, {Key: "help", Value: []any{"Run `posse merge " + taskIDString(task.Seq) + " --execute --user-approved \"<User's words>\"` to merge"}}})
 		}
 	}
-	if task.State != store.StateMerging {
-		return axi.Failure("merge_refused", "Task must be done or merging before Merge", false, "Run `posse show "+taskIDString(task.Seq)+"` to inspect its state")
+	if !task.Done() {
+		return axi.Failure("merge_refused", "Task needs a current done before Merge", false, "Run `posse show "+taskIDString(task.Seq)+"` to inspect its state")
 	}
 	if !parsed.Bool("execute") {
 		return axi.Failure("merge_state_invalid", "Task is already waiting for its local merge", false, "Run `posse merge "+taskIDString(task.Seq)+" --execute`")
@@ -346,7 +340,7 @@ func (s *Service) merge(ctx *axi.Context, args []string) (returnErr error) {
 		}
 	}
 	if task.GatedSHA == "" || latestSHA != task.GatedSHA {
-		if err := db.Transition(ctx.Context, task.ID, store.StateMerging, store.StateDone, "cli", "Task branch moved after its merge head was recorded"); err != nil {
+		if err := db.ClearTaskGatedSHA(ctx.Context, task.ID); err != nil {
 			return err
 		}
 		if err := finishMergeIntent(); err != nil {
@@ -388,18 +382,13 @@ func (s *Service) merge(ctx *axi.Context, args []string) (returnErr error) {
 	if err := runMergeStep("merged_ref.record", func() error { return db.UpdateTaskMerge(ctx.Context, task.ID, task.PRURL, mergedRef) }); err != nil {
 		return err
 	}
-	if err := runMergeStep("task.merged", func() error {
-		return db.Transition(ctx.Context, task.ID, store.StateMerging, store.StateMerged, "cli", "Local fast-forward completed at "+mergedRef)
-	}); err != nil {
-		return err
-	}
 	if err := finishMergeIntent(); err != nil {
 		return err
 	}
 	if _, err := s.syncProjectRoot(ctx.Context, db, project, cfg, true); err != nil {
 		return err
 	}
-	task.State = store.StateMerged
+	task.MergedRef = mergedRef
 	if shouldAutoTeardownMerged(cfg) {
 		crashActionAt("merge", "after", "teardown.ready")
 		result, completedElsewhere, err := s.teardownMergedTask(ctx.Context, db, project, cfg, task)
@@ -423,7 +412,7 @@ func (s *Service) teardownMergedTask(ctx context.Context, db *store.DB, project 
 	if err != nil {
 		return teardownResult{}, false, err
 	}
-	if current.State == store.StateTornDown {
+	if current.State == store.StateClosed {
 		return teardownResult{AlreadyTornDown: true}, true, nil
 	}
 	result, err := s.teardownTask(ctx, db, project, cfg, current, false, "")
@@ -442,7 +431,7 @@ func (s *Service) teardownMergedTask(ctx context.Context, db *store.DB, project 
 	if err != nil {
 		return result, false, err
 	}
-	if current.State == store.StateTornDown {
+	if current.State == store.StateClosed {
 		return teardownResult{AlreadyTornDown: true}, true, nil
 	}
 	return result, false, activeError
@@ -453,7 +442,7 @@ func settleFailedMergeIntent(ctx context.Context, db *store.DB, project store.Pr
 	if err != nil {
 		return err
 	}
-	if current.State == store.StateMerging {
+	if current.Merging && current.MergedRef == "" {
 		if deliveredByPullRequest(current.MergeMode) {
 			if err := db.ReconcileResourceLeasesForIntent(ctx, intent.ID, "verified no local merge effect is pending"); err != nil {
 				return err
@@ -473,13 +462,7 @@ func settleFailedMergeIntent(ctx context.Context, db *store.DB, project store.Pr
 			if err := db.UpdateTaskMerge(ctx, current.ID, current.PRURL, mergedRef); err != nil {
 				return err
 			}
-			if err := db.Transition(ctx, current.ID, store.StateMerging, store.StateMerged, "cli", "Local fast-forward completed at "+mergedRef); err != nil {
-				return err
-			}
 		} else {
-			if err := db.Transition(ctx, current.ID, store.StateMerging, store.StateDone, "cli", "Interrupted Merge did not complete its merge"); err != nil {
-				return err
-			}
 			if err := db.ClearTaskGatedSHA(ctx, current.ID); err != nil {
 				return err
 			}
@@ -564,7 +547,7 @@ func (s *Service) teardown(ctx *axi.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if task.State == store.StateDone {
+	if task.Done() && !task.Merging {
 		needsPRPoll := task.PRURL != ""
 		if project.IsWorkspace() {
 			repos, err := db.TaskRepos(ctx.Context, task.ID)
@@ -589,7 +572,7 @@ func (s *Service) teardown(ctx *axi.Context, args []string) error {
 			}
 		}
 	}
-	if task.State == store.StateTornDown {
+	if task.State == store.StateClosed {
 		if _, err := s.finishSettledTeardownAction(ctx.Context, db, project.ID, task.ID); err != nil {
 			return err
 		}
@@ -604,7 +587,7 @@ func (s *Service) teardown(ctx *axi.Context, args []string) error {
 		return ctx.Print(fields)
 	}
 	if task.State == store.StateQueued {
-		if err := db.Transition(ctx.Context, task.ID, store.StateQueued, store.StateTornDown, "cli", "Canceled before Worker dispatch"); err != nil {
+		if err := db.CloseTask(ctx.Context, task.ID, store.ClosedDiscarded); err != nil {
 			return err
 		}
 		dependants, err := s.holdQueuedDependants(ctx.Context, db, project, task)
@@ -631,8 +614,8 @@ func (s *Service) teardown(ctx *axi.Context, args []string) error {
 	}
 	inPlace := plan != nil && plan.Execution.Mode == "in-place"
 	quote := parsed.Flags["user-approved"]
-	if inPlace && !parsed.Bool("discard") && (task.State == store.StateFailed || task.State == store.StateLost) && strings.TrimSpace(quote) == "" {
-		return axi.Failure("decision_required", "failed or lost in-place work requires a User choice to relaunch or preserve", false, "Answer the recovery Decision with `preserve`, or pass `--user-approved \"<User's words>\"` to preserve and stop it")
+	if inPlace && !parsed.Bool("discard") && !task.Done() && strings.TrimSpace(quote) == "" {
+		return axi.Failure("decision_required", "in-place work without a current done requires a User choice to relaunch or preserve", false, "Answer the recovery Decision with `preserve`, or pass `--user-approved \"<User's words>\"` to preserve and stop it")
 	}
 	if parsed.Bool("discard") {
 		if inPlace {
@@ -641,8 +624,8 @@ func (s *Service) teardown(ctx *axi.Context, args []string) error {
 		if strings.TrimSpace(quote) == "" {
 			return axi.Failure("teardown_refused", "discard requires a recorded User approval quote", false, "Pass `--discard --user-approved \"<User's words>\"`")
 		}
-		if !store.IsApprovedDiscardSourceState(task.State) || task.State == store.StateMerged {
-			return axi.Failure("teardown_refused", "Task in state "+string(task.State)+" cannot be discarded directly", false)
+		if task.Merged() {
+			return axi.Failure("teardown_refused", "a merged Task cannot be discarded", false)
 		}
 		result, err := s.teardownTask(ctx.Context, db, project, cfg, task, true, quote, teardownOptions{keepBranch: parsed.Bool("keep-branch")})
 		if err != nil {
@@ -650,32 +633,21 @@ func (s *Service) teardown(ctx *axi.Context, args []string) error {
 		}
 		return ctx.Print(withTeardownDetails(axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: "torn-down"}, {Key: "closed_panes", Value: result.Panes.Closed}, {Key: "foreign_panes", Value: result.Panes.Foreign}, {Key: "branch_removed", Value: result.BranchRemoved}, {Key: "remote_branch_removed", Value: result.RemoteBranchRemoved}}, result))
 	}
-	reviewEnded := task.Type == "review" && (task.State == store.StateFailed || task.State == store.StateLost)
-	if !inPlace && !reviewEnded && store.IsApprovedDiscardSourceState(task.State) && task.State != store.StateReported && task.State != store.StateMerged {
-		work := "a live Worker needs a User-approved cancellation"
-		if task.State == store.StateDone {
-			work = ""
-		} else if task.State == store.StateFailed {
-			empty, err := s.failedStartEmpty(ctx.Context, db, project, task)
-			if err != nil {
-				return err
-			}
-			if empty {
-				work = ""
-			}
+	if !inPlace && !task.Merged() && !task.Done() && !(task.Type == "review" && (task.Declared == "fail" || task.AgentStatus == store.AgentStatusNoPane || task.AgentStatus == store.AgentStatusNoAgent)) {
+		empty, err := s.failedStartEmpty(ctx.Context, db, project, task)
+		if err != nil {
+			return err
 		}
-		if work != "" {
-			return axi.Failure("teardown_refused", "unmerged work requires --discard and User approval", false, work, "Pass `--discard --user-approved \"<User's words>\"`")
+		if !empty {
+			return axi.Failure("teardown_refused", "unmerged work requires --discard and User approval", false, "a live Worker needs a User-approved cancellation", "Pass `--discard --user-approved \"<User's words>\"`")
 		}
-	} else if !inPlace && !reviewEnded && task.State != store.StateMerged && task.State != store.StateReported {
-		return axi.Failure("teardown_refused", "Task in state "+string(task.State)+" cannot be torn down", false)
 	}
 	cfg, err = s.prepareTaskProject(ctx.Context, db, project, task.ID)
 	if err != nil {
 		return err
 	}
 	preserveQuote := ""
-	if inPlace && (task.State == store.StateFailed || task.State == store.StateLost) {
+	if inPlace && !task.Done() {
 		preserveQuote = quote
 	}
 	result, err := s.teardownTask(ctx.Context, db, project, cfg, task, false, preserveQuote, teardownOptions{keepBranch: parsed.Bool("keep-branch")})
@@ -683,6 +655,10 @@ func (s *Service) teardown(ctx *axi.Context, args []string) error {
 		return err
 	}
 	return ctx.Print(withTeardownDetails(axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: "torn-down"}, {Key: "closed_panes", Value: result.Panes.Closed}, {Key: "foreign_panes", Value: result.Panes.Foreign}, {Key: "branch_removed", Value: result.BranchRemoved}, {Key: "remote_branch_removed", Value: result.RemoteBranchRemoved}}, result))
+}
+
+func reportedTask(task store.Task) bool {
+	return task.Type != "change" && task.Done()
 }
 
 type teardownOptions struct {
@@ -700,8 +676,8 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 		if strings.TrimSpace(quote) == "" {
 			return result, axi.Failure("teardown_refused", "discard requires a recorded User approval quote", false, "Pass `--discard --user-approved \"<User's words>\"`")
 		}
-		if !store.IsApprovedDiscardSourceState(task.State) {
-			return result, axi.Failure("teardown_refused", "Task in state "+string(task.State)+" cannot be discarded", false)
+		if task.Merged() {
+			return result, axi.Failure("teardown_refused", "a merged Task cannot be discarded", false)
 		}
 	}
 	release, err := s.holdTaskTeardown(ctx, db, task.ID)
@@ -740,7 +716,7 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 	if err != nil {
 		return result, err
 	}
-	if current.State == store.StateTornDown {
+	if current.State == store.StateClosed {
 		result.AlreadyTornDown = true
 		return result, nil
 	}
@@ -759,11 +735,11 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 	if discardable && inPlace {
 		return result, axi.Failure("teardown_refused", "in-place source changes cannot be discarded or rolled back", false)
 	}
-	if discardable && !store.IsApprovedDiscardSourceState(task.State) {
-		return result, axi.Failure("teardown_refused", "Task in state "+string(task.State)+" cannot be discarded", false)
+	if discardable && task.Merged() {
+		return result, axi.Failure("teardown_refused", "a merged Task cannot be discarded", false)
 	}
 	var sandboxHeld bool
-	if !discardable && !inPlace && task.State == store.StateDone {
+	if !discardable && !inPlace && task.Type == "change" && task.Done() && !task.Merged() {
 		err = withSandboxStateLock(ctx, db, func() error {
 			var err error
 			sandboxHeld, err = taskSandboxHeldBy(ctx, db, task)
@@ -842,7 +818,7 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 		if err != nil {
 			return result, err
 		}
-		if stoppedTask.State == store.StateMerged && task.State != store.StateMerged || !store.IsApprovedDiscardSourceState(stoppedTask.State) || stoppedTask.Launches != task.Launches || stoppedTask.AgentName != task.AgentName || stoppedTask.WorktreePath != task.WorktreePath || stoppedTask.PaneID != task.PaneID || stoppedTask.PRURL != task.PRURL {
+		if stoppedTask.Merged() || stoppedTask.State != store.StateActive || stoppedTask.Launches != task.Launches || stoppedTask.AgentName != task.AgentName || stoppedTask.WorktreePath != task.WorktreePath || stoppedTask.PaneID != task.PaneID || stoppedTask.PRURL != task.PRURL {
 			return result, discardIdentityRefused("Task changed launch, PR identity or custody during Worker shutdown")
 		}
 		task = stoppedTask
@@ -902,12 +878,12 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 		}
 		return result, s.teardownIncomplete(ctx, db, project, task, "pane closure", err)
 	}
-	if sandboxHeld && task.State == store.StateMerged && !discardable {
+	if sandboxHeld && task.Merged() && !discardable {
 		if err := s.checkClosedWork(ctx, db, project, task); err != nil {
 			return result, err
 		}
 	}
-	if task.State == store.StateReported && !discardable && (sandboxHeld || task.Type == "research") {
+	if reportedTask(task) && !discardable && (sandboxHeld || task.Type == "research") {
 		if err := s.runActionStep(ctx, db, intent, "report.attachments", func() error {
 			home, err := s.homePath()
 			if err != nil {
@@ -1050,7 +1026,7 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 				ref := "refs/heads/" + task.Branch
 				if sha, revErr := gitOutput(ctx, taskRepositoryRoot(project, task), "rev-parse", ref); revErr == nil {
 					merged := false
-					if task.State == store.StateMerged && deliveredByPullRequest(task.MergeMode) {
+					if task.Merged() && deliveredByPullRequest(task.MergeMode) {
 						observation, observationErr := db.LatestPRObservation(ctx, task.ID)
 						if observationErr != nil && !store.IsNotFound(observationErr) {
 							return observationErr
@@ -1086,7 +1062,7 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 			}
 		}
 	}
-	if !discardable && !keepBranch && task.State == store.StateMerged {
+	if !discardable && !keepBranch && task.Merged() {
 		if project.IsWorkspace() {
 			members, memberErr := workspaceMembers(ctx, db, project, task)
 			if memberErr != nil {
@@ -1130,26 +1106,17 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 		return result, s.teardownIncomplete(ctx, db, project, task, "message terminalization", err)
 	}
 	err = s.runActionStep(ctx, db, intent, "task.torn_down", func() error {
-		if discardable {
-			return db.TransitionAfterApproval(ctx, task.ID, task.State, store.StateTornDown, "user", "Task Sandbox discarded with User approval", "discard")
+		switch {
+		case discardable:
+			return db.CloseTask(ctx, task.ID, store.ClosedDiscarded)
+		case inPlace && strings.TrimSpace(quote) != "":
+			return db.CloseTaskDiscarded(ctx, task.ID, quote)
+		case task.Merged():
+			return db.CloseTask(ctx, task.ID, store.ClosedMerged)
+		case reportedTask(task) || inPlace && task.Done():
+			return db.CloseTask(ctx, task.ID, store.ClosedReported)
 		}
-		if inPlace && strings.TrimSpace(quote) != "" && (task.State == store.StateFailed || task.State == store.StateLost) {
-			return db.TransitionInPlacePreserved(ctx, task, task.State, "in-place source preserved after User chose to stop recovery", quote)
-		}
-		if task.Type == "review" && (task.State == store.StateFailed || task.State == store.StateLost) {
-			return db.TransitionEndedReview(ctx, task.ID, task.State, "Review Task Sandbox released after it ended")
-		}
-		if !inPlace && task.State == store.StateDone {
-			return db.TransitionWithoutUnmergedWork(ctx, task.ID, task.State, "Task Sandbox released with no unmerged work")
-		}
-		if !inPlace && task.State == store.StateFailed {
-			return db.TransitionNeverStarted(ctx, task.ID, "Task Sandbox released; its Worker never received the Brief")
-		}
-		note := "Task Sandbox released after completion"
-		if inPlace {
-			note = "in-place Task stopped after preserving source and releasing path leases"
-		}
-		return db.Transition(ctx, task.ID, task.State, store.StateTornDown, "cli", note)
+		return db.CloseTask(ctx, task.ID, store.ClosedDiscarded)
 	})
 	if err != nil {
 		return result, s.teardownIncomplete(ctx, db, project, task, "Task state update", err)

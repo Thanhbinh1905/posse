@@ -155,7 +155,7 @@ func leadPending(ctx context.Context, db *store.DB, home string, project store.P
 	}
 	waiting := []string{}
 	for _, task := range tasks {
-		if task.State == store.StateNeedsDecision {
+		if task.Declared == "ask" {
 			waiting = append(waiting, taskIDString(task.Seq))
 		}
 	}

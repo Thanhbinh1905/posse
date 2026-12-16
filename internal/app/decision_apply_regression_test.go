@@ -15,7 +15,7 @@ import (
 )
 
 func TestTeardownObsoletesOpenDecisionsAndHidesThemFromListing(t *testing.T) {
-	f := newPRMergeFixture(t, "local", store.StateDone)
+	f := newPRMergeFixture(t, "local", stateDone)
 	defer f.db.Close()
 	ctx := context.Background()
 	decision, err := f.db.RaiseDecision(ctx, store.DecisionRequest{
@@ -60,7 +60,7 @@ func TestTeardownObsoletesOpenDecisionsAndHidesThemFromListing(t *testing.T) {
 }
 
 func TestApplyRecoveryRelaunchesAnsweredTask(t *testing.T) {
-	f := newRelaunchFixture(t, store.StateFailed)
+	f := newRelaunchFixture(t, stateFailed)
 	ctx := context.Background()
 	t.Chdir(f.project.Root)
 	decision, err := f.db.RaiseDecision(ctx, store.DecisionRequest{ProjectID: f.project.ID, TaskID: f.task.ID, Origin: "notice:failed", Kind: "recovery", Question: "Relaunch or discard?", Options: []string{"relaunch", "discard"}})
@@ -77,17 +77,17 @@ func TestApplyRecoveryRelaunchesAnsweredTask(t *testing.T) {
 		t.Fatalf("apply relaunch: %s", output.String())
 	}
 	task, err := f.db.Task(ctx, f.project.ID, "t1")
-	if err != nil || task.State != store.StateWorking {
+	if err != nil || legacyState(task) != stateWorking {
 		t.Fatalf("relaunch: %#v %v", task, err)
 	}
 }
 
 func TestApplyRecoveryDiscardWithPrunedSandbox(t *testing.T) {
-	f := newPRMergeFixture(t, "local", store.StateWorking)
+	f := newPRMergeFixture(t, "local", stateWorking)
 	defer f.db.Close()
 	ctx := context.Background()
 	attachPRFixtureSandbox(t, f)
-	if err := f.db.Transition(ctx, f.task.ID, store.StateWorking, store.StateFailed, "worker", "failed"); err != nil {
+	if err := declareForTest(ctx, f.db, f.task.ID, "failed"); err != nil {
 		t.Fatal(err)
 	}
 	decision, err := f.db.RaiseDecision(ctx, store.DecisionRequest{ProjectID: f.project.ID, TaskID: f.task.ID, Origin: "notice:failed", Kind: "recovery", Question: "Relaunch or discard?", Options: []string{"relaunch", "discard"}})
@@ -111,7 +111,7 @@ func TestApplyRecoveryDiscardWithPrunedSandbox(t *testing.T) {
 		t.Fatalf("apply discard: %s %s", out, stderr)
 	}
 	task, err := f.db.Task(ctx, f.project.ID, "t1")
-	if err != nil || task.State != store.StateTornDown {
+	if err != nil || task.State != store.StateClosed {
 		t.Fatalf("Task not torn down: %#v %v", task, err)
 	}
 }
@@ -119,20 +119,20 @@ func TestApplyRecoveryDiscardWithPrunedSandbox(t *testing.T) {
 func TestApplyAnsweredReviewChoices(t *testing.T) {
 	for _, choice := range []string{"accept", "request-changes", "ignore"} {
 		t.Run(choice, func(t *testing.T) {
-			f := newPRMergeFixture(t, "local", store.StateWorking)
+			f := newPRMergeFixture(t, "local", stateWorking)
 			defer f.db.Close()
 			ctx := context.Background()
 			reviewID, err := f.db.CreateTask(ctx, f.project.ID, store.Task{Seq: 2, Type: "review", ReviewsTaskID: f.task.ID, Title: "Review", MergeMode: "local"})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := f.db.Transition(ctx, reviewID, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
+			if err := declareForTest(ctx, f.db, reviewID, "working"); err != nil {
 				t.Fatal(err)
 			}
-			if err := f.db.Transition(ctx, reviewID, store.StateWorking, store.StateDone, "worker", "done"); err != nil {
+			if err := declareForTest(ctx, f.db, reviewID, "done"); err != nil {
 				t.Fatal(err)
 			}
-			if err := f.db.Transition(ctx, reviewID, store.StateDone, store.StateReported, "cli", "reported"); err != nil {
+			if err := declareForTest(ctx, f.db, reviewID, "reported"); err != nil {
 				t.Fatal(err)
 			}
 			decision, err := f.db.RaiseDecision(ctx, store.DecisionRequest{ProjectID: f.project.ID, TaskID: reviewID, Kind: "review", Origin: "notice:review", Question: "Handle findings?", Options: []string{"accept", "request-changes", "ignore"}})
@@ -164,10 +164,10 @@ func TestApplyAnsweredReviewChoices(t *testing.T) {
 }
 
 func TestApplyFindingsReviewAnswerQueuesWorker(t *testing.T) {
-	f := newPRMergeFixture(t, "local", store.StateWorking)
+	f := newPRMergeFixture(t, "local", stateWorking)
 	defer f.db.Close()
 	ctx := context.Background()
-	if err := f.db.Transition(ctx, f.task.ID, store.StateWorking, store.StateNeedsDecision, "worker", "findings"); err != nil {
+	if err := declareForTest(ctx, f.db, f.task.ID, "needs-decision"); err != nil {
 		t.Fatal(err)
 	}
 	decision, err := f.db.RaiseDecision(ctx, store.DecisionRequest{ProjectID: f.project.ID, TaskID: f.task.ID, Kind: "review", Origin: "notice:findings", Question: "Handle findings?", Options: []string{"accept", "request-changes", "ignore"}})
@@ -188,14 +188,14 @@ func TestApplyFindingsReviewAnswerQueuesWorker(t *testing.T) {
 }
 
 func TestReportedTeardownFailureKeepsFilesAndRaisesDecision(t *testing.T) {
-	f := newPRMergeFixture(t, "local", store.StateDone)
+	f := newPRMergeFixture(t, "local", stateDone)
 	defer f.db.Close()
 	ctx := context.Background()
 	attachPRFixtureSandbox(t, f)
 	if _, err := f.db.ExecContext(ctx, `UPDATE tasks SET type='research' WHERE id=?`, f.task.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.db.Transition(ctx, f.task.ID, store.StateDone, store.StateReported, "cli", "report saved"); err != nil {
+	if err := declareForTest(ctx, f.db, f.task.ID, "reported"); err != nil {
 		t.Fatal(err)
 	}
 	// The saved report already contains a different attachment at the same path.

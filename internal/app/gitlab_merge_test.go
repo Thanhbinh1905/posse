@@ -16,7 +16,7 @@ import (
 
 func gitlabFixture(t *testing.T, states ...store.State) *prMergeFixture {
 	t.Helper()
-	state := store.StateDone
+	state := stateDone
 	if len(states) > 0 {
 		state = states[0]
 	}
@@ -138,7 +138,7 @@ func (f *prMergeFixture) setGitLabState(t *testing.T, state, mergeable, pipeline
 }
 
 func TestGitLabPublishRefusesExistingMRToDifferentFrozenTarget(t *testing.T) {
-	f := gitlabFixture(t, store.StateWorking)
+	f := gitlabFixture(t, stateWorking)
 	const prURL = "https://git.example.com/group/sub/shop/-/merge_requests/105"
 	if _, err := f.db.ExecContext(context.Background(), `UPDATE tasks SET target_branch='main' WHERE id=?`, f.task.ID); err != nil {
 		t.Fatal(err)
@@ -178,7 +178,7 @@ func TestGitLabPublishRefusesExistingMRToDifferentFrozenTarget(t *testing.T) {
 }
 
 func TestGitLabWorkerPublishesAndLeadMerges(t *testing.T) {
-	f := gitlabFixture(t, store.StateWorking)
+	f := gitlabFixture(t, stateWorking)
 	briefPath := filepath.Join(f.home, "projects", "shop", "tasks", "t1", "brief.md")
 	brief := "---\ntype: change\ntitle: E2E Brief title\ndone_when: commit exists\nissues: [12]\nrefs: [14]\n---\nE2E intent\n"
 	if err := os.WriteFile(briefPath, []byte(brief), 0o600); err != nil {
@@ -195,7 +195,7 @@ func TestGitLabWorkerPublishesAndLeadMerges(t *testing.T) {
 		t.Fatalf("merge MR: %d %s %s", code, out, e)
 	}
 	task, err := f.db.Task(context.Background(), f.project.ID, "t1")
-	if err != nil || task.State != store.StateMerging || task.GatedSHA != f.headSHA {
+	if err != nil || legacyState(task) != stateMerging || task.GatedSHA != f.headSHA {
 		t.Fatalf("MR not watched: %+v %v", task, err)
 	}
 	log, _ := os.ReadFile(f.ghLog)
@@ -209,7 +209,7 @@ func TestGitLabWorkerPublishesAndLeadMerges(t *testing.T) {
 }
 
 func TestGitLabPublishAddsIssueLinksToAnExistingMergeRequest(t *testing.T) {
-	f := gitlabFixture(t, store.StateWorking)
+	f := gitlabFixture(t, stateWorking)
 	briefPath := filepath.Join(f.home, "projects", "shop", "tasks", "t1", "brief.md")
 	brief := "---\ntype: change\ntitle: E2E Brief title\ndone_when: commit exists\nissues: [12]\nrefs: [14]\n---\nE2E intent\n"
 	if err := os.WriteFile(briefPath, []byte(brief), 0o600); err != nil {
@@ -239,7 +239,7 @@ func TestGitLabPublishAddsIssueLinksToAnExistingMergeRequest(t *testing.T) {
 }
 
 func TestGitLabRepublishRefreshesCurrentMetadata(t *testing.T) {
-	f := gitlabFixture(t, store.StateWorking)
+	f := gitlabFixture(t, stateWorking)
 	briefPath := filepath.Join(f.home, "projects", "shop", "tasks", "t1", "brief.md")
 	brief := "---\ntype: change\ntitle: E2E Brief title\ndone_when: commit exists\nticket: 12\nrefs: [14]\n---\nE2E intent\n"
 	if err := os.WriteFile(briefPath, []byte(brief), 0o600); err != nil {
@@ -315,7 +315,7 @@ func TestGitLabRepublishRefreshesCurrentMetadata(t *testing.T) {
 }
 
 func TestGitLabWorkerRejectsForkAndRebaseBeforePublishing(t *testing.T) {
-	f := gitlabFixture(t, store.StateWorking)
+	f := gitlabFixture(t, stateWorking)
 	if err := os.WriteFile(filepath.Join(f.home, "projects", "shop", "config.toml"), []byte("[defaults]\nforge = \"gitlab\"\nmerge_method = \"rebase\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -335,13 +335,10 @@ func TestGitLabWorkerRejectsForkAndRebaseBeforePublishing(t *testing.T) {
 	if code, out, _ := f.run("publish", "Worker summary"); code != 1 || !strings.Contains(out, "pr_head_mismatch") {
 		t.Fatalf("fork publish: %d %s", code, out)
 	}
-	if code, out, _ := f.run("signal", "done", "Worker summary", "--pr", "https://git.example.com/group/sub/shop/-/merge_requests/17"); code != 1 || !strings.Contains(out, "pr_head_mismatch") {
-		t.Fatalf("fork signal: %d %s", code, out)
-	}
 }
 
 func TestGitLabWatchRecognizesMergeDuringFollowUp(t *testing.T) {
-	f := gitlabFixture(t, store.StateWorking)
+	f := gitlabFixture(t, stateWorking)
 	ctx := context.Background()
 	url := "https://git.example.com/group/sub/shop/-/merge_requests/17"
 	if code, out, stderr := f.run("publish", "Worker summary"); code != 0 {
@@ -358,7 +355,7 @@ func TestGitLabWatchRecognizesMergeDuringFollowUp(t *testing.T) {
 		}
 	}
 	task, err := f.db.Task(ctx, f.project.ID, "t1")
-	if err != nil || task.State != store.StateMerged || task.MergedRef == "" {
+	if err != nil || legacyState(task) != stateMerged || task.MergedRef == "" {
 		t.Fatalf("merged MR did not Merge the active Task: %#v %v", task, err)
 	}
 	notices, err := f.db.Notices(ctx, f.project.ID, false)
@@ -368,7 +365,7 @@ func TestGitLabWatchRecognizesMergeDuringFollowUp(t *testing.T) {
 }
 
 func TestGitLabMRDescriptionMatchesGitHubPRBody(t *testing.T) {
-	f := gitlabFixture(t, store.StateWorking)
+	f := gitlabFixture(t, stateWorking)
 	summary := "Worker completion summary"
 	verification := "go test ./internal/app -> pass"
 	proof := "```text\ngo test ./internal/app\nPASS\n```"
@@ -396,7 +393,7 @@ func TestGitLabMRDescriptionMatchesGitHubPRBody(t *testing.T) {
 
 func TestGitLabMergeAndWatchLifecycle(t *testing.T) {
 	t.Setenv("POSSE_TEST_GLAB_BASE_BRANCH", "staging")
-	f := gitlabFixture(t, store.StateWorking)
+	f := gitlabFixture(t, stateWorking)
 	sandbox := attachPRFixtureSandbox(t, f)
 	gitTest(t, f.repo, "branch", "staging", "main")
 	gitTest(t, f.repo, "push", "origin", "staging")
@@ -435,7 +432,7 @@ auto_teardown = "finished"
 		t.Fatalf("merge: %d %s %s", code, output, stderr)
 	}
 	task, err := f.db.Task(context.Background(), f.project.ID, "t1")
-	if err != nil || task.PRURL != "https://git.example.com/group/sub/shop/-/merge_requests/17" || task.State != store.StateMerging {
+	if err != nil || task.PRURL != "https://git.example.com/group/sub/shop/-/merge_requests/17" || legacyState(task) != stateMerging {
 		t.Fatalf("task: %+v %v", task, err)
 	}
 	if got := strings.TrimSpace(gitTest(t, f.remote, "rev-parse", "refs/heads/posse/t1")); got != task.GatedSHA {
@@ -474,7 +471,7 @@ auto_teardown = "finished"
 	}
 	task, err = f.db.Task(context.Background(), f.project.ID, "t1")
 	observation, observationErr := f.db.LatestPRObservation(context.Background(), f.task.ID)
-	if err != nil || observationErr != nil || task.State != store.StateMerging || !decodeChecks(observation.Checks).MergeRequested {
+	if err != nil || observationErr != nil || legacyState(task) != stateMerging || !decodeChecks(observation.Checks).MergeRequested {
 		t.Fatalf("delayed forge confirmation was not retained: task=%+v observation=%+v errors=%v/%v", task, observation, err, observationErr)
 	}
 	logBeforeRetry, err := os.ReadFile(f.ghLog)
@@ -496,7 +493,7 @@ auto_teardown = "finished"
 		t.Fatal(err)
 	}
 	notices, err = f.db.Notices(context.Background(), f.project.ID, false)
-	if err != nil || task.State != store.StateMerging || countNoticeKind(notices, "pr_merged") != 0 || countNoticeKind(notices, "merge_ready") != 1 {
+	if err != nil || legacyState(task) != stateMerging || countNoticeKind(notices, "pr_merged") != 0 || countNoticeKind(notices, "merge_ready") != 1 {
 		t.Fatalf("delayed OPEN poll changed merge state or Notice: task=%+v notices=%+v err=%v", task, notices, err)
 	}
 	f.setGitLabState(t, "merged", "mergeable", "success", task.GatedSHA)
@@ -508,7 +505,7 @@ auto_teardown = "finished"
 		t.Fatal(err)
 	}
 	notices, err = f.db.Notices(context.Background(), f.project.ID, false)
-	if err != nil || task.State != store.StateMerged || countNoticeKind(notices, "pr_merged") != 1 || countNoticeKind(notices, "merge_ready") != 1 {
+	if err != nil || legacyState(task) != stateMerged || countNoticeKind(notices, "pr_merged") != 1 || countNoticeKind(notices, "merge_ready") != 1 {
 		t.Fatalf("merge Notices after forge confirmation = %+v err=%v, want merged and one pr_merged Notice", notices, err)
 	}
 	logBeforeMergedRetry, err := os.ReadFile(f.ghLog)
@@ -532,7 +529,7 @@ auto_teardown = "finished"
 		t.Fatal(err)
 	}
 	task, err = f.db.Task(context.Background(), f.project.ID, "t1")
-	if err != nil || task.State != store.StateMerged || task.TargetBranch != "staging" {
+	if err != nil || legacyState(task) != stateMerged || task.TargetBranch != "staging" {
 		t.Fatalf("merged task: %+v %v", task, err)
 	}
 	fake, ok := f.service.Herdr.(*herdr.Fake)
@@ -551,7 +548,7 @@ auto_teardown = "finished"
 		t.Fatalf("teardown merged MR: %v", err)
 	}
 	task, err = f.db.Task(context.Background(), f.project.ID, "t1")
-	if err != nil || task.State != store.StateTornDown || task.TargetBranch != "staging" {
+	if err != nil || task.State != store.StateClosed || task.TargetBranch != "staging" {
 		notices, _ := f.db.Notices(context.Background(), f.project.ID, false)
 		t.Fatalf("non-default target MR teardown = %+v, notices=%+v, err=%v", task, notices, err)
 	}
@@ -625,7 +622,7 @@ func TestGitLabClosedAndChangedHead(t *testing.T) {
 		t.Fatal(err)
 	}
 	task, err := f.db.Task(context.Background(), f.project.ID, "t1")
-	if err != nil || task.State != store.StateMerging {
+	if err != nil || legacyState(task) != stateMerging {
 		t.Fatalf("closed MR: %+v %v", task, err)
 	}
 	decisions, err := f.db.Decisions(context.Background(), f.project.ID, true)
@@ -772,7 +769,7 @@ func TestGitLabMergeMethodsAndFastForwardObservation(t *testing.T) {
 					t.Fatal(err)
 				}
 				task, err := f.db.Task(context.Background(), f.project.ID, "t1")
-				if err != nil || task.State != store.StateMerged || task.MergedRef != f.headSHA {
+				if err != nil || legacyState(task) != stateMerged || task.MergedRef != f.headSHA {
 					t.Fatalf("fast-forward MR: %+v %v", task, err)
 				}
 			}
@@ -810,7 +807,7 @@ func TestGitLabRefusesRebaseWithoutChangingPushedBranch(t *testing.T) {
 	if err != nil || strings.Contains(string(log), "mr merge ") {
 		t.Fatalf("attempted server rebase: %q %v", log, err)
 	}
-	if task, err := f.db.Task(context.Background(), f.project.ID, "t1"); err != nil || task.State != store.StateMerging {
+	if task, err := f.db.Task(context.Background(), f.project.ID, "t1"); err != nil || legacyState(task) != stateMerging {
 		t.Fatalf("rebase refusal changed merging state: %+v %v", task, err)
 	}
 }

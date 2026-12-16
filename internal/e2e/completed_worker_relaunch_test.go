@@ -19,7 +19,7 @@ import (
 // relaunch refused both states.
 func TestCompletedTaskWithoutPaneRelaunchesAndReceivesQueuedMessage(t *testing.T) {
 	t.Parallel()
-	for _, state := range []store.State{store.StateDone, store.StateMerging} {
+	for _, state := range []store.State{stateDone, stateMerging} {
 		t.Run(string(state), func(t *testing.T) {
 			fixture := newPRLifecycleFixtureWithManualWatchOwner(t)
 			defer fixture.db.Close()
@@ -29,17 +29,17 @@ func TestCompletedTaskWithoutPaneRelaunchesAndReceivesQueuedMessage(t *testing.T
 			}
 			completed := fixture.startAndComplete(t, brief, "t1")
 			fixture.writeGraphQL(t, "pr1", "OPEN", "PENDING", "REVIEW_REQUIRED", "MERGEABLE", "", strings.TrimSpace(gitTest(t, fixture.env, fixture.remote, "rev-parse", completed.Branch)))
-			if state == store.StateMerging {
+			if state == stateMerging {
 				runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "merge", "t1")
 			}
 			before := fixture.mustTask(t, "t1")
-			if before.State != state {
+			if legacyState(before) != state {
 				t.Fatalf("t1 state = %s, want %s", before.State, state)
 			}
 
 			// The relaunched Worker reads its prompt without changing the
-			// repository. Each Lead instruction gets a fresh done Signal with
-			// the envelope's turn token.
+			// repository and declares done again, as relaunch.md asks. Each Lead
+			// instruction gets a fresh done Signal.
 			relaunched := `#!/bin/sh
 set -eu
 report() { herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent claude --state "$1" >/dev/null 2>&1; }
@@ -48,17 +48,18 @@ report idle
 IFS= read -r prompt || exit 0
 report working
 printf '%s\n' "$prompt" >> "$log"
+"$POSSE_E2E_POSSE_BIN" signal done "Work is still complete" --pr https://github.com/acme/shop/pull/17 >> "$log" 2>&1
 report idle
 : > "$POSSE_TEST_ROOT/relaunch-turn-ended-$(git rev-parse HEAD)"
 while IFS= read -r line; do
   printf '%s\n' "$line" >> "$log"
-  turn_token=$(printf '%s\n' "$line" | sed -n 's/.*| turn \([^]]*\)].*/\1/p')
-  [ -n "$turn_token" ] || continue
+  case "$line" in *'Lead -> Worker '*) lead_message=seen ;; *) lead_message= ;; esac
+  [ -n "$lead_message" ] || continue
   report working
   IFS= read -r body || body=
   printf '%s\n' "$body" >> "$log"
   "$POSSE_E2E_POSSE_BIN" publish "Follow-up applied" >> "$log" 2>&1
-  "$POSSE_E2E_POSSE_BIN" signal done "Follow-up applied" --pr https://github.com/acme/shop/pull/17 --turn "$turn_token" >> "$log" 2>&1
+  "$POSSE_E2E_POSSE_BIN" signal done "Follow-up applied" --pr https://github.com/acme/shop/pull/17 >> "$log" 2>&1
   report idle
 done
 `
@@ -89,8 +90,8 @@ done
 			relaunch := func() string {
 				t.Helper()
 				output := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "relaunch", "t1")
-				if !strings.Contains(output, "state: "+string(state)) {
-					t.Fatalf("relaunch did not report the kept state %s: %s", state, output)
+				if !strings.Contains(output, "state: active") {
+					t.Fatalf("relaunch did not report the active Task: %s", output)
 				}
 				return output
 			}
@@ -99,7 +100,7 @@ done
 				return string(log)
 			}
 
-			// A relaunch alone keeps the Task's state, gate and Sandbox.
+			// A relaunch keeps the gate and Sandbox; the Worker's new done restores the state.
 			killPane(before.PaneID)
 			relaunch()
 			head := strings.TrimSpace(gitTest(t, fixture.env, before.WorktreePath, "rev-parse", "HEAD"))
@@ -112,7 +113,7 @@ done
 			time.Sleep(3 * time.Second)
 			runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "show", "t1")
 			first := fixture.mustTask(t, "t1")
-			if first.State != state || first.WorktreePath != before.WorktreePath || first.Branch != before.Branch || first.GatedSHA != before.GatedSHA || first.PRURL != before.PRURL || first.Launches != before.Launches+1 || first.PaneID == before.PaneID {
+			if legacyState(first) != state || first.WorktreePath != before.WorktreePath || first.Branch != before.Branch || first.GatedSHA != before.GatedSHA || first.PRURL != before.PRURL || first.Launches != before.Launches+1 || first.PaneID == before.PaneID {
 				t.Fatalf("relaunch changed the completed Task: before=%#v after=%#v", before, first)
 			}
 			if !strings.Contains(workerLog(), "relaunch.md") {
@@ -146,15 +147,15 @@ done
 			}) {
 				t.Fatalf("follow-up status = %q; want delivered after Worker received it; log: %s", status, workerLog())
 			}
-			fixture.waitTaskState(t, "t1", store.StateDone)
+			fixture.waitTaskState(t, "t1", stateDone)
 			var discontinuities int
 			if err := fixture.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM notices WHERE task_id=? AND kind='head_discontinuity'`, before.ID).Scan(&discontinuities); err != nil || discontinuities != 0 {
 				t.Fatalf("head_discontinuity Notices = %d, %v; log: %s", discontinuities, err, workerLog())
 			}
-			if state == store.StateMerging {
+			if state == stateMerging {
 				fixture.writeGraphQL(t, "pr1", "OPEN", "PENDING", "REVIEW_REQUIRED", "MERGEABLE", "", nextHead)
 				runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "merge", "t1")
-				if current := fixture.mustTask(t, "t1"); current.State != store.StateMerging || current.GatedSHA != nextHead {
+				if current := fixture.mustTask(t, "t1"); legacyState(current) != stateMerging || current.GatedSHA != nextHead {
 					t.Fatalf("Merge after relaunch gated %q in state %s; want %s merging", current.GatedSHA, current.State, nextHead)
 				}
 			}

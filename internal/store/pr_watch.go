@@ -13,17 +13,15 @@ import (
 // while the Task is done or merging; a working Worker learns of the failure
 // when its done Signal is refused.
 type PRObservationEffect struct {
-	Notices        []Notice
-	TransitionTo   State
-	TransitionNote string
-	MergedRef      string
-	WorkerMessage  string
+	Notices       []Notice
+	MergedRef     string
+	WorkerMessage string
 }
 
 // RecordPRObservation stores the observation of a Task's pull request in
-// place, its once-keyed Notices and its transition in one transaction. A poll
-// whose Task changed PR, head or state while the forge request was in flight
-// changes nothing.
+// place, its once-keyed Notices and its landing in one transaction. A poll
+// whose Task changed PR, head, state or current done while the forge request
+// was in flight changes nothing.
 func (db *DB) RecordPRObservation(ctx context.Context, observation PRObservation, effect PRObservationEffect, expected Task) (bool, error) {
 	tx, err := db.beginObservationTx(ctx, observation.ProjectID)
 	if err != nil {
@@ -31,32 +29,28 @@ func (db *DB) RecordPRObservation(ctx context.Context, observation PRObservation
 	}
 	defer tx.Rollback()
 	var current Task
-	if err := tx.QueryRowContext(ctx, `SELECT state, type, pr_url, gated_sha FROM tasks WHERE id=? AND project_id=?`, observation.TaskID, observation.ProjectID).Scan(&current.State, &current.Type, &current.PRURL, &current.GatedSHA); err != nil {
+	var done bool
+	if err := tx.QueryRowContext(ctx, `SELECT state, type, pr_url, gated_sha, landed_ref, `+currentDoneSQL+` FROM tasks t WHERE id=? AND project_id=?`, observation.TaskID, observation.ProjectID).Scan(&current.State, &current.Type, &current.PRURL, &current.GatedSHA, &current.MergedRef, &done); err != nil {
 		return false, err
 	}
-	if current.PRURL != observation.PRURL || current.State != expected.State || current.GatedSHA != expected.GatedSHA || current.PRURL != expected.PRURL {
+	if current.PRURL != observation.PRURL || current.State != expected.State || done != expected.Done() || current.GatedSHA != expected.GatedSHA || current.PRURL != expected.PRURL {
 		return false, nil
 	}
-	changed, err := recordPRObservationTx(ctx, tx, "", observation, effect.Notices, current, effect.WorkerMessage)
+	changed, err := recordPRObservationTx(ctx, tx, "", observation, effect.Notices, current.Type, done, effect.WorkerMessage)
 	if err != nil {
 		return false, err
 	}
-	transitioned := false
-	if effect.TransitionTo != "" && transitions[current.State][effect.TransitionTo] && (effect.TransitionTo == StateMerged || current.State == StateMerging) {
-		if effect.MergedRef != "" {
-			if _, err := tx.ExecContext(ctx, `UPDATE tasks SET landed_ref=?, updated_at=? WHERE id=?`, effect.MergedRef, time.Now().UnixMilli(), observation.TaskID); err != nil {
-				return false, err
-			}
-		}
-		if err := transitionTx(ctx, db.queries.WithTx(tx.Tx), observation.TaskID, current.State, effect.TransitionTo, "cli", effect.TransitionNote); err != nil {
+	landed := false
+	if effect.MergedRef != "" && current.State == StateActive && current.MergedRef == "" {
+		if _, err := tx.ExecContext(ctx, `UPDATE tasks SET landed_ref=?, updated_at=? WHERE id=?`, effect.MergedRef, time.Now().UnixMilli(), observation.TaskID); err != nil {
 			return false, err
 		}
-		transitioned = true
+		landed = true
 	}
 	if err := tx.Commit(); err != nil {
 		return false, err
 	}
-	if transitioned || changed {
+	if landed || changed {
 		return true, db.PersistTask(ctx, observation.TaskID)
 	}
 	return false, nil
@@ -78,7 +72,7 @@ func (db *DB) beginObservationTx(ctx context.Context, projectID int64) (*writeTx
 // recordPRObservationTx updates the delivery's single observation row and
 // inserts each Notice once per kind, PR and head. It reports whether the row
 // or any Notice changed.
-func recordPRObservationTx(ctx context.Context, tx *writeTx, repo string, observation PRObservation, notices []Notice, task Task, message string) (bool, error) {
+func recordPRObservationTx(ctx context.Context, tx *writeTx, repo string, observation PRObservation, notices []Notice, taskType string, done bool, message string) (bool, error) {
 	var previous PRObservation
 	err := tx.QueryRowContext(ctx, `SELECT id, project_id, task_id, pr_url, head_sha, state, checks, review, mergeable, merge_commit, observed_at FROM pr_observations WHERE task_id=? AND repo=?`, observation.TaskID, repo).
 		Scan(&previous.ID, &previous.ProjectID, &previous.TaskID, &previous.PRURL, &previous.HeadSHA, &previous.State, &previous.Checks, &previous.Review, &previous.Mergeable, &previous.MergeCommit, &previous.ObservedAt)
@@ -101,7 +95,7 @@ ON CONFLICT(task_id, repo) DO UPDATE SET pr_url=excluded.pr_url, head_sha=exclud
 	if mergeRequested {
 		notices = filterNotices(notices, "merge_ready")
 	}
-	notices, err = filterMergeReadyNoticesTx(ctx, tx, observation.ProjectID, observation.TaskID, repo, task.State, notices)
+	notices, err = filterMergeReadyNoticesTx(ctx, tx, observation.ProjectID, observation.TaskID, repo, done, notices)
 	if err != nil {
 		return false, err
 	}
@@ -119,7 +113,7 @@ ON CONFLICT(task_id, repo) DO UPDATE SET pr_url=excluded.pr_url, head_sha=exclud
 			return false, err
 		}
 		changed = true
-		if notice.Kind == "pr_checks_failed" && message != "" && task.Type == "change" && (task.State == StateDone || task.State == StateMerging) {
+		if notice.Kind == "pr_checks_failed" && message != "" && taskType == "change" && done {
 			if _, err := tx.ExecContext(ctx, `INSERT INTO messages(task_id, body, created_at, status, wait_for_idle) VALUES (?, ?, ?, 'queued', 1)`, observation.TaskID, message, time.Now().UnixMilli()); err != nil {
 				return false, err
 			}

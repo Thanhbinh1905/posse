@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -150,7 +151,7 @@ func (s *Service) publish(out *axi.Context, args []string) (returnErr error) {
 	if err := refuseMergedTaskPullRequest(out.Context, db, project, cfg, task, repoFilter); err != nil {
 		return err
 	}
-	if task.Type != "change" || (task.State != store.StateWorking && task.State != store.StateStalled) || task.WorktreePath == "" || task.Branch == "" {
+	if task.Type != "change" || task.State != store.StateActive || task.Merging || task.WorktreePath == "" || task.Branch == "" {
 		return axi.Failure("publish_refused", "only an eligible PR-mode Change Task with its own Task branch can publish", false)
 	}
 	cwd, err := currentDir()
@@ -188,7 +189,7 @@ func (s *Service) publish(out *axi.Context, args []string) (returnErr error) {
 			return axi.Failure("publish_refused", "publish must run at the Task Sandbox", false)
 		}
 	}
-	if err := validateChangeSignal(out.Context, task); err != nil {
+	if err := validatePublishable(out.Context, task); err != nil {
 		return axi.Failure("publish_refused", err.Error(), false)
 	}
 	branch, err := gitOutput(out.Context, task.WorktreePath, "symbolic-ref", "HEAD")
@@ -313,53 +314,6 @@ func gitAncestor(ctx context.Context, root, ancestor, descendant string) bool {
 	return err == nil
 }
 
-// A workspace Signal must account for every changed PR-mode member, not just
-// one URL in the Task row. Local and unchanged members need no PR.
-func (s *Service) validateWorkspacePublishedPRs(ctx context.Context, db *store.DB, project store.Project, task store.Task, cfg config.Config) error {
-	members, err := workspaceMembers(ctx, db, project, task)
-	if err != nil {
-		return err
-	}
-	for _, member := range members {
-		if member.repo.MergeMode != "pr" {
-			continue
-		}
-		baseRef := member.repo.BaseRef
-		if baseRef == member.project.DefaultBranch {
-			baseRef, err = defaultBranchBase(ctx, member.project)
-			if err != nil {
-				return memberFailure(member.repo.Repo, err)
-			}
-		}
-		ahead, err := commitsAhead(ctx, member.repo.WorktreePath, baseRef, "refs/heads/"+task.Branch)
-		if err != nil {
-			return memberFailure(member.repo.Repo, err)
-		}
-		if ahead == 0 {
-			continue
-		}
-		if member.repo.PRURL == "" {
-			return axi.Failure("signal_invalid", member.repo.Repo+": publish its PR before signalling done", false, "Run `posse publish --repo "+member.repo.Repo+" \"<summary>\" [--verify \"<command> -> <result>\"] [--proof \"<markdown>\"] [--risk \"<markdown>\"]`")
-		}
-		sha, err := gitOutput(ctx, member.repo.WorktreePath, "rev-parse", "refs/heads/"+task.Branch)
-		if err != nil {
-			return memberFailure(member.repo.Repo, err)
-		}
-		forge, err := forgeForRepository(ctx, member.target.Root, cfg, member.repo.Repo)
-		if err != nil {
-			return prefixFailure(member.repo.Repo, err)
-		}
-		if err := validateWorkerPullRequest(ctx, member.project, member.task, forge, member.repo.PRURL, sha); err != nil {
-			return prefixFailure(member.repo.Repo, err)
-		}
-		s.refreshFailedObservedPRChecks(ctx, db, project, cfg, task.ID, member.repo.Repo, member.repo.PRURL, sha)
-		if err := rejectFailedObservedPRChecks(ctx, db, task.ID, member.repo.Repo, member.repo.PRURL, sha); err != nil {
-			return prefixFailure(member.repo.Repo, err)
-		}
-	}
-	return nil
-}
-
 // Check the remote branch as well as the forge's source repository, branch,
 // target, URL, state and head. A matching commit from a fork is not sufficient.
 func validateWorkerPullRequest(ctx context.Context, project store.Project, task store.Task, forge repositoryForge, prURL, sha string) error {
@@ -469,4 +423,26 @@ func pushFailureHelp(ctx context.Context, worktree string, pushErr error) []stri
 		return append(help, "git has no credential helper for https://github.com; configure one such as `gh auth setup-git`")
 	}
 	return append(help, fmt.Sprintf("git credential helper %q returned no credentials; run `gh auth status` and `printf 'protocol=https\\nhost=github.com\\n\\n' | git credential fill` in this pane, then retry `posse publish`", helper))
+}
+
+func validatePublishable(ctx context.Context, task store.Task) error {
+	if task.WorktreePath == "" || task.BaseRef == "" {
+		return fmt.Errorf("change Task has no worktree or base ref")
+	}
+	count, err := commitsAheadOfBase(ctx, task.WorktreePath, task.BaseRef)
+	if err != nil {
+		return err
+	}
+	ahead, err := strconv.Atoi(count)
+	if err != nil || ahead < 1 {
+		return fmt.Errorf("branch has no commits ahead of %s", task.BaseRef)
+	}
+	status, err := gitStatusOutput(ctx, task.WorktreePath, "--porcelain")
+	if err != nil {
+		return err
+	}
+	if status != "" {
+		return fmt.Errorf("worktree is not clean")
+	}
+	return nil
 }

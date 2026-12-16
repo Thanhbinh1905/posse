@@ -37,7 +37,7 @@ func TestSignalAcceptsProseFromFileAndStdin(t *testing.T) {
 			if err := os.WriteFile(path, []byte(want), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			args := []string{"signal", "working", "--note-file", path}
+			args := []string{"signal", "ask", "--note-file", path}
 			if input == "stdin" {
 				args[3] = "-"
 				old := os.Stdin
@@ -52,7 +52,7 @@ func TestSignalAcceptsProseFromFileAndStdin(t *testing.T) {
 				os.Stdin = r
 				t.Cleanup(func() { os.Stdin = old; r.Close() })
 			}
-			if code, output := runCLI(t, service, args...); code != 0 || !strings.Contains(output, "signal: working") {
+			if code, output := runCLI(t, service, args...); code != 0 || !strings.Contains(output, "signal: ask") {
 				t.Fatalf("signal failed: code=%d output=%s", code, output)
 			}
 			db, err = store.Open(fixture.home)

@@ -429,13 +429,8 @@ func executionResourceSummary(ctx context.Context, db *store.DB, projectID int64
 	}
 	activeTaskIDs := make(map[int64]bool, len(tasks))
 	for _, task := range tasks {
-		switch task.State {
-		case store.StateSpawning, store.StateWorking, store.StateNeedsDecision, store.StateBlocked, store.StateStalled:
+		if task.State == store.StateActive && !task.Merged() && task.Declared != "fail" && (task.Type == "change" || !task.Done()) {
 			activeTaskIDs[task.ID] = true
-		case store.StateDone, store.StateMerging:
-			if task.Type == "change" {
-				activeTaskIDs[task.ID] = true
-			}
 		}
 	}
 	sandboxes, err := db.Sandboxes(ctx, projectID)

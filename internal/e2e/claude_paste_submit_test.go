@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/herdr"
-	"github.com/thanhbinh1905/posse/internal/store"
 )
 
 // Reproduce #436: Claude Code collapses a multi-line Posse instruction into a
@@ -73,7 +72,7 @@ func TestClaudePastePlaceholderInstructionIsSubmitted(t *testing.T) {
 	}
 	waitForInput(instruction)
 	waitDelivered(instruction)
-	fixture.waitTaskState(t, "t1", store.StateDone)
+	fixture.waitTaskState(t, "t1", stateDone)
 	task = fixture.mustTask(t, "t1")
 	client := herdr.NewWithEnv("herdr", fixture.env)
 	if !waitForCondition(10*time.Second, func() bool {

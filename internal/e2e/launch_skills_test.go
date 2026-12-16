@@ -205,7 +205,7 @@ while [ ! -e "$POSSE_E2E_RELEASE" ]; do sleep 0.05; done
 				command := exec.Command(binary, "start", "--brief", brief, "--name", name)
 				command.Dir, command.Env = repo, leadEnv
 				output, startErr := command.CombinedOutput()
-				if startErr != nil || !strings.Contains(string(output), "working") {
+				if startErr != nil || !strings.Contains(string(output), "state: active") {
 					snapshot, _ := client.Snapshot(context.Background())
 					reportLog, _ := os.ReadFile(filepath.Join(root, "report-agent.log"))
 					argsLog, _ := os.ReadFile(capture)

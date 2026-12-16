@@ -24,19 +24,22 @@ func TestIdleSlotTasksRespectsPRReviewReadiness(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			readyID, _, err := db.CreateTaskWithSequence(ctx, project.ID, project.Name, Task{Type: "change", Title: "Ready", ShortName: "ready", State: StateSpawning, MergeMode: test.mode}, func(int) (bool, error) { return false, nil })
+			readyID, _, err := db.CreateTaskWithSequence(ctx, project.ID, project.Name, Task{Type: "change", Title: "Ready", ShortName: "ready", State: StateActive, MergeMode: test.mode}, func(int) (bool, error) { return false, nil })
 			if err != nil {
 				t.Fatal(err)
 			}
-			queuedID, _, err := db.CreateTaskWithSequence(ctx, project.ID, project.Name, Task{Type: "change", Title: "Queued", ShortName: "queued", State: StateSpawning}, func(int) (bool, error) { return false, nil })
+			queuedID, _, err := db.CreateTaskWithSequence(ctx, project.ID, project.Name, Task{Type: "change", Title: "Queued", ShortName: "queued", State: StateActive}, func(int) (bool, error) { return false, nil })
 			if err != nil {
 				t.Fatal(err)
 			}
 			prURL, head := "https://github.com/acme/shop/pull/1", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-			if _, err := db.ExecContext(ctx, `UPDATE tasks SET state='done',landing_mode=?,pr_url=?,gated_sha=?,created_at=1 WHERE id=?`, test.mode, prURL, head, readyID); err != nil {
+			if _, err := db.ExecContext(ctx, `UPDATE tasks SET landing_mode=?,pr_url=?,gated_sha=?,created_at=1 WHERE id=?`, test.mode, prURL, head, readyID); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := db.ExecContext(ctx, `UPDATE transitions SET at=1 WHERE task_id=?`, readyID); err != nil {
+			if err := declareForTest(ctx, db, readyID, "done"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.ExecContext(ctx, `UPDATE signals SET at=1 WHERE task_id=?`, readyID); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := db.ExecContext(ctx, `UPDATE tasks SET state='queued' WHERE id=?`, queuedID); err != nil {

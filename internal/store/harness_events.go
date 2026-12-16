@@ -22,6 +22,13 @@ func OpenEventStore(home string) (*DB, error) {
 	return &DB{DB: database, Path: path}, nil
 }
 
+// RecordTaskEvent records a Posse event for the Task: launch_deferred when a
+// focused pane held back its launch Brief, worked once Posse delivered it.
+func (db *DB) RecordTaskEvent(ctx context.Context, task Task, kind string) error {
+	_, err := db.ExecContext(ctx, `INSERT INTO events(received_at,source,name,kind,project_id,task_id,pane_id,data_json) VALUES(?,'posse',?,?,?,?,?,'{}')`, time.Now().UnixMilli(), kind, kind, task.ProjectID, task.ID, task.PaneID)
+	return err
+}
+
 func (db *DB) RecordHarnessEvent(ctx context.Context, source, name, kind, skill, project, task, pane, payload string) error {
 	var projectID, taskID sql.NullInt64
 	_ = db.QueryRowContext(ctx, `SELECT id FROM projects WHERE name=?`, project).Scan(&projectID)

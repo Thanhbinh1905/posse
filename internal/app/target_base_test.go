@@ -88,13 +88,13 @@ func TestLandedPrerequisiteAllowsExplicitExistingFeatureBase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, predecessorID, store.StateSpawning, store.StateWorking, "cli", "fixture Worker started"); err != nil {
+	if err := declareForTest(ctx, db, predecessorID, "working"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, predecessorID, store.StateWorking, store.StateDone, "worker", "fixture Worker completed"); err != nil {
+	if err := declareForTest(ctx, db, predecessorID, "done"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, predecessorID, store.StateDone, store.StateMerged, "cli", "fixture prerequisite landed"); err != nil {
+	if err := declareForTest(ctx, db, predecessorID, "merged"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -146,7 +146,7 @@ func TestQueuedFeatureBaseAndPrerequisiteSurviveStoreRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, predecessorID, store.StateSpawning, store.StateWorking, "cli", "fixture Worker started"); err != nil {
+	if err := declareForTest(ctx, db, predecessorID, "working"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -191,8 +191,8 @@ func TestQueuedFeatureBaseAndPrerequisiteSurviveStoreRestart(t *testing.T) {
 	for _, transition := range []struct {
 		from, to store.State
 		source   string
-	}{{store.StateWorking, store.StateDone, "worker"}, {store.StateDone, store.StateMerged, "cli"}} {
-		if err := db.Transition(ctx, predecessorID, transition.from, transition.to, transition.source, "fixture prerequisite landed"); err != nil {
+	}{{stateWorking, stateDone, "worker"}, {stateDone, stateMerged, "cli"}} {
+		if err := declareForTest(ctx, db, predecessorID, string(transition.to)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -225,7 +225,7 @@ func TestQueuedFeatureBaseAndPrerequisiteSurviveStoreRestart(t *testing.T) {
 		t.Fatalf("reconcile queued feature-base Task after restart: %v", err)
 	}
 	started, err := db.Task(ctx, f.project.ID, "t2")
-	if err != nil || started.State != store.StateWorking || started.Branch != store.TaskBranchName(queued.Seq) || started.SandboxID == 0 {
+	if err != nil || legacyState(started) != stateWorking || started.Branch != store.TaskBranchName(queued.Seq) || started.SandboxID == 0 {
 		t.Fatalf("queued dependent did not launch after restart: task=%+v err=%v", started, err)
 	}
 	if got := strings.TrimSpace(gitTest(t, started.WorktreePath, "rev-parse", "HEAD")); got != latestFeature {
@@ -255,8 +255,8 @@ func TestMissingExplicitBaseRefusesLandedDependencyBeforeEffects(t *testing.T) {
 	for _, transition := range []struct {
 		from, to store.State
 		source   string
-	}{{store.StateSpawning, store.StateWorking, "cli"}, {store.StateWorking, store.StateDone, "worker"}, {store.StateDone, store.StateMerged, "cli"}} {
-		if err := db.Transition(ctx, predecessorID, transition.from, transition.to, transition.source, "fixture prerequisite landed"); err != nil {
+	}{{stateSpawning, stateWorking, "cli"}, {stateWorking, stateDone, "worker"}, {stateDone, stateMerged, "cli"}} {
+		if err := declareForTest(ctx, db, predecessorID, string(transition.to)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -357,7 +357,7 @@ func TestWorkspaceLandedPrerequisiteAllowsExplicitMemberBase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, predecessorID, store.StateSpawning, store.StateWorking, "cli", "fixture prerequisite started"); err != nil {
+	if err := declareForTest(ctx, db, predecessorID, "working"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.CreateTaskRepos(ctx, predecessorID, []store.TaskRepo{{Repo: "worker", TargetBranch: "staging", MergeMode: "local"}}); err != nil {
@@ -403,8 +403,8 @@ func TestWorkspaceLandedPrerequisiteAllowsExplicitMemberBase(t *testing.T) {
 	for _, transition := range []struct {
 		from, to store.State
 		source   string
-	}{{store.StateWorking, store.StateDone, "worker"}, {store.StateDone, store.StateMerged, "cli"}} {
-		if err := db.Transition(ctx, predecessorID, transition.from, transition.to, transition.source, "fixture prerequisite landed"); err != nil {
+	}{{stateWorking, stateDone, "worker"}, {stateDone, stateMerged, "cli"}} {
+		if err := declareForTest(ctx, db, predecessorID, string(transition.to)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -429,7 +429,7 @@ func TestWorkspaceLandedPrerequisiteAllowsExplicitMemberBase(t *testing.T) {
 		t.Fatalf("reconcile queued workspace Task after restart: %v", err)
 	}
 	started, err := db.Task(ctx, project.ID, "t2")
-	if err != nil || started.State != store.StateWorking || started.SandboxID == 0 {
+	if err != nil || legacyState(started) != stateWorking || started.SandboxID == 0 {
 		t.Fatalf("queued workspace Task did not launch: task=%+v err=%v", started, err)
 	}
 	repos, err := db.TaskRepos(ctx, started.ID)
