@@ -16,7 +16,7 @@ func TestWorkspaceSendRefusesRefreshedMergedMemberPR(t *testing.T) {
 	bin := filepath.Join(f.root, "bin")
 	_ = os.MkdirAll(bin, 0o700)
 	viewPath := filepath.Join(f.root, "gh-view.json")
-	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\nif [ \"$1 $2\" = 'pr view' ]; then cat \"$POSSE_TEST_GH_VIEW\"; else exit 90; fi\n"), 0o700); err != nil {
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\ncase \"$1 $2\" in\n  'pr view') cat \"$POSSE_TEST_GH_VIEW\" ;;\n  'api graphql') "+fakeGraphQLFromViews(`"$POSSE_TEST_GH_VIEW"`)+" ;;\n  *) exit 90 ;;\nesac\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))

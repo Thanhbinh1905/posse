@@ -454,6 +454,13 @@ auto_teardown = "finished"
 			t.Fatalf("missing %s: %+v", kind, notices)
 		}
 	}
+	// The failed pipeline queues the Worker's fix message. This test follows
+	// the merge path on the same head, so the message is dropped undelivered.
+	if result, err := f.db.ExecContext(context.Background(), `DELETE FROM messages WHERE task_id=? AND status='queued' AND body LIKE ?`, task.ID, "Required checks failed on `"+task.GatedSHA+"`%"); err != nil {
+		t.Fatal(err)
+	} else if rows, _ := result.RowsAffected(); rows != 1 {
+		t.Fatalf("failed pipeline queued %d Worker fix messages, want 1", rows)
+	}
 	f.setGitLabState(t, "opened", "mergeable", "success", task.GatedSHA)
 	if err := f.pollGitLab(t); err != nil {
 		t.Fatal(err)

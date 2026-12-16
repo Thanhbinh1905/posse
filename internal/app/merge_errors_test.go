@@ -89,13 +89,12 @@ func TestStructureTaskStateRaceNamesPublicTaskID(t *testing.T) {
 	}
 }
 
-func TestPRWatchCIFixWaitsForRunAndNamesEveryFailedShard(t *testing.T) {
+func TestPRWatchChecksFailedWaitsForRunAndNamesEveryFailedShard(t *testing.T) {
 	fixture := newPRMergeFixture(t, "pr", store.StateDone)
 	ctx := context.Background()
 	if err := fixture.db.UpdateTaskMerge(ctx, fixture.task.ID, "https://github.com/acme/shop/pull/17", ""); err != nil {
 		t.Fatal(err)
 	}
-	freezeCILoop(t, fixture, 3, 0)
 	cfg, err := config.Load(fixture.home, fixture.project.Name)
 	if err != nil {
 		t.Fatal(err)
@@ -119,108 +118,37 @@ func TestPRWatchCIFixWaitsForRunAndNamesEveryFailedShard(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	countRounds := func() int {
+	counts := func() (notices, messages int) {
 		t.Helper()
-		var rounds int
-		if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM validation_fix_rounds WHERE ship_task_id=? AND kind='ci'`, fixture.task.ID).Scan(&rounds); err != nil {
+		if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM notices WHERE task_id=? AND kind='pr_checks_failed'`, fixture.task.ID).Scan(&notices); err != nil {
 			t.Fatal(err)
 		}
-		return rounds
+		if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM messages WHERE task_id=?`, fixture.task.ID).Scan(&messages); err != nil {
+			t.Fatal(err)
+		}
+		return notices, messages
 	}
 
 	// GitHub already rolls up to FAILURE while the other shards still run.
 	writeRollup(shard(1, "COMPLETED", "FAILURE"), shard(2, "IN_PROGRESS", ""), shard(3, "QUEUED", ""), shard(4, "IN_PROGRESS", ""))
 	poll()
-	if rounds := countRounds(); rounds != 0 {
-		t.Fatalf("CI fix round queued before the run settled: %d", rounds)
+	if notices, messages := counts(); notices != 0 || messages != 0 {
+		t.Fatalf("failed checks reported before the run settled: notices=%d messages=%d", notices, messages)
 	}
 
 	writeRollup(shard(1, "COMPLETED", "FAILURE"), shard(2, "COMPLETED", "FAILURE"), shard(3, "COMPLETED", "FAILURE"), shard(4, "COMPLETED", "FAILURE"))
 	poll()
-	if rounds := countRounds(); rounds != 1 {
-		t.Fatalf("CI fix rounds after the run settled = %d, want 1", rounds)
+	poll()
+	if notices, messages := counts(); notices != 1 || messages != 1 {
+		t.Fatalf("settled run: notices=%d messages=%d, want one of each", notices, messages)
 	}
 	var body string
-	if err := fixture.db.QueryRowContext(ctx, `SELECT body FROM messages WHERE task_id=? AND status='queued'`, fixture.task.ID).Scan(&body); err != nil {
+	if err := fixture.db.QueryRowContext(ctx, `SELECT body FROM messages WHERE task_id=?`, fixture.task.ID).Scan(&body); err != nil {
 		t.Fatal(err)
 	}
 	for n := 1; n <= 4; n++ {
-		if !strings.Contains(body, fmt.Sprintf("- Check: e2e shard %d", n)) {
-			t.Errorf("CI fix instruction omitted e2e shard %d: %s", n, body)
+		if !strings.Contains(body, fmt.Sprintf("`e2e shard %d`", n)) {
+			t.Errorf("fix message omitted e2e shard %d: %s", n, body)
 		}
-	}
-	var summary string
-	if err := fixture.db.QueryRowContext(ctx, `SELECT summary FROM notices WHERE task_id=? AND kind='ci_fix_queued'`, fixture.task.ID).Scan(&summary); err != nil || !strings.Contains(summary, "e2e shard 1, e2e shard 2, e2e shard 3, e2e shard 4") {
-		t.Fatalf("ci_fix_queued summary = %q, %v", summary, err)
-	}
-}
-
-func TestPRWatchRaisesOneChecksFailedNoticePerRunAndHead(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
-	ctx := context.Background()
-	if err := fixture.db.UpdateTaskMerge(ctx, fixture.task.ID, "https://github.com/acme/shop/pull/17", ""); err != nil {
-		t.Fatal(err)
-	}
-	freezeCILoop(t, fixture, 3, 0)
-	cfg, err := config.Load(fixture.home, fixture.project.Name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const shards = 4
-	writeRun := func(failed int, running bool) {
-		t.Helper()
-		nodes := []map[string]any{}
-		for n := 1; n <= shards; n++ {
-			status, conclusion := "COMPLETED", "SUCCESS"
-			switch {
-			case n <= failed:
-				conclusion = "FAILURE"
-			case running:
-				status, conclusion = "IN_PROGRESS", ""
-			}
-			nodes = append(nodes, map[string]any{"__typename": "CheckRun", "name": fmt.Sprintf("e2e shard %d", n), "status": status, "conclusion": conclusion, "detailsUrl": fmt.Sprintf("https://checks.example/shard-%d", n)})
-		}
-		response := map[string]any{"data": map[string]any{"repo1": map[string]any{"pr1": map[string]any{
-			"url": "https://github.com/acme/shop/pull/17", "state": "OPEN", "headRefOid": fixture.headSHA, "baseRefName": "main", "mergeable": "MERGEABLE", "reviewDecision": "REVIEW_REQUIRED",
-			"mergeCommit": map[string]any{"oid": ""}, "statusCheckRollup": map[string]any{"state": "FAILURE", "contexts": map[string]any{"nodes": nodes}},
-		}}}}
-		if err := os.WriteFile(fixture.ghState, []byte(marshalJSON(response)), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	poll := func() {
-		t.Helper()
-		if err := fixture.service.pollProjectPullRequests(ctx, fixture.db, fixture.project, cfg, true); err != nil {
-			t.Fatal(err)
-		}
-	}
-	noticeCount := func() int {
-		t.Helper()
-		notices, err := fixture.db.Notices(ctx, fixture.project.ID, false)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return countNoticeKind(notices, "pr_checks_failed")
-	}
-
-	for failed := 1; failed < shards; failed++ {
-		writeRun(failed, true)
-		poll()
-		if got := noticeCount(); got != 1 {
-			t.Fatalf("pr_checks_failed Notices with %d of %d jobs failed and the run still going = %d, want 1", failed, shards, got)
-		}
-	}
-
-	// The last job passes, so the settled list equals the last quiet poll's
-	// list while the first Notice named only one shard.
-	writeRun(shards-1, false)
-	poll()
-	if got := noticeCount(); got != 2 {
-		t.Fatalf("pr_checks_failed Notices after the run completed = %d, want the first plus one update", got)
-	}
-	writeRun(shards-1, false)
-	poll()
-	if got := noticeCount(); got != 2 {
-		t.Fatalf("pr_checks_failed Notices after an unchanged poll = %d, want 2", got)
 	}
 }

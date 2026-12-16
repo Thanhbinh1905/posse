@@ -36,7 +36,6 @@ func TestClaudePastePlaceholderInstructionIsSubmitted(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(fixture.root, "bin", "claude"), append([]byte("#!"+python+"\n"), source...), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	runPosse(t, fixture.binary, fixture.repo, fixture.env, "config", "set", "ci_loop.max_fix_rounds", "2")
 	brief := filepath.Join(fixture.root, "change.md")
 	if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: Paste placeholder change\ndone_when: committed change exists\n---\nCreate a committed change.\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -102,19 +101,8 @@ func TestClaudePastePlaceholderInstructionIsSubmitted(t *testing.T) {
 	}
 	fixture.writeGraphQL(t, "pr1", "OPEN", "FAILURE", "REVIEW_REQUIRED", "MERGEABLE", "", gated)
 	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "show", "t1")
-	if !waitForCondition(20*time.Second, func() bool {
-		notices, err := fixture.db.Notices(context.Background(), fixture.project.ID, false)
-		for _, notice := range notices {
-			if err == nil && notice.TaskID == task.ID && notice.Kind == "ci_fix_queued" {
-				return true
-			}
-		}
-		return false
-	}) {
-		t.Fatal("failed CI observation did not queue a fix round")
-	}
-	waitForInput("Required CI checks failed")
-	waitDelivered("Required CI checks failed")
+	waitForInput("Required checks failed on")
+	waitDelivered("Required checks failed on")
 	swallowed, err := os.ReadFile(swallowedLog)
 	if err != nil || strings.Count(string(swallowed), "[Pasted text #") < 2 {
 		t.Fatalf("fake Claude did not swallow the first Enter of both instructions: %q err=%v", swallowed, err)

@@ -129,7 +129,7 @@ esac
 	if f.state() != store.StateMerged || f.repos()["worker"].State != store.TaskRepoMerged || f.repos()["e2e-tool"].State != store.TaskRepoMerged {
 		t.Fatalf("successful member merges were not reconciled: %s %#v", f.state(), f.repos())
 	}
-	if err := f.service.pollWorkspacePullRequests(context.Background(), f.db, f.project, f.config(), true); err != nil {
+	if err := f.service.pollProjectPullRequests(context.Background(), f.db, f.project, f.config(), true); err != nil {
 		t.Fatal(err)
 	}
 	notices, err := f.db.Notices(context.Background(), f.project.ID, true)
@@ -143,7 +143,7 @@ esac
 	}
 	gitTest(t, memberWorktree, "push", "origin", "HEAD:refs/heads/staging")
 	writeMR("merged", "success")
-	if err := f.service.pollWorkspacePullRequests(context.Background(), f.db, f.project, f.config(), true); err != nil {
+	if err := f.service.pollProjectPullRequests(context.Background(), f.db, f.project, f.config(), true); err != nil {
 		t.Fatal(err)
 	}
 	if f.state() != store.StateMerged || f.repos()["worker"].MergedRef != head || f.repos()["worker"].TargetBranch != "staging" {
@@ -169,9 +169,8 @@ esac
 }
 
 // clouddbv1 t24 (#720): the Member's MR head was rewritten outside `posse
-// publish`, so the squash-merged source head is neither the gated head nor on
-// the Member's Task branch. Posse keeps the guard, raises one Notice instead of
-// a pr_watch_failing streak, and settles once the head is on the Task branch.
+// publish` before the forge squash-merged it. The Task merges, and its one
+// pr_merged Notice names the declared head.
 func TestWorkspaceGitLabSquashMergeOfUngatedHeadRaisesOneNotice(t *testing.T) {
 	f := newWorkspaceMergeFixture(t, "[defaults]\ndelivery = \"pr\"\nauto_teardown = \"never\"\n\n[repositories.worker]\nforge = \"gitlab\"\n", []string{"worker"}, []string{"worker"})
 	ctx := context.Background()
@@ -222,7 +221,7 @@ esac
 	t.Setenv("POSSE_TEST_GLAB_STATE", state)
 
 	for range 4 {
-		if err := f.service.pollWorkspacePullRequests(ctx, f.db, f.project, f.config(), true); err != nil {
+		if err := f.service.pollProjectPullRequests(ctx, f.db, f.project, f.config(), true); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -230,34 +229,26 @@ esac
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f.state() != store.StateMerging || countNoticeKind(notices, "pr_watch_failing") != 0 || countNoticeKind(notices, "pr_merged_ungated") != 1 {
-		t.Fatalf("ungated squash merge: state=%s notices=%+v", f.state(), notices)
+	if f.state() != store.StateMerged || f.repos()["worker"].State != store.TaskRepoMerged || countNoticeKind(notices, "pr_watch_failing") != 0 || countNoticeKind(notices, "pr_merged") != 1 {
+		t.Fatalf("ungated squash merge: state=%s repos=%#v notices=%+v", f.state(), f.repos(), notices)
 	}
 	for _, notice := range notices {
-		if notice.Kind != "pr_merged_ungated" {
+		if notice.Kind != "pr_merged" {
 			continue
 		}
 		var data map[string]any
 		if err := json.Unmarshal([]byte(notice.DataJSON), &data); err != nil {
 			t.Fatal(err)
 		}
-		if data["repo"] != "worker" || data["gated_head"] != gated || data["merged_head"] != rewritten || data["trees"] != "match" || !strings.Contains(notice.Summary, "reset --keep "+rewritten) || !strings.Contains(notice.Summary, "leaves the Task merging") {
-			t.Fatalf("pr_merged_ungated Notice = %+v", notice)
+		if data["repo"] != "worker" || data["merged_head_differs"] != true || data["declared_head"] != gated || data["head_sha"] != rewritten {
+			t.Fatalf("pr_merged Notice = %+v", notice)
 		}
-	}
-
-	gitTest(t, memberWorktree, "reset", "--keep", rewritten)
-	if err := f.service.pollWorkspacePullRequests(ctx, f.db, f.project, f.config(), true); err != nil {
-		t.Fatal(err)
-	}
-	if f.state() != store.StateMerged || f.repos()["worker"].State != store.TaskRepoMerged {
-		t.Fatalf("recovered Member did not settle: state=%s repos=%#v", f.state(), f.repos())
 	}
 }
 
 // clouddbv1 t24 (#721): the Member's open MR head was rewritten outside `posse
 // publish` after the gate. Green checks on that head never make it merge-ready.
-func TestWorkspaceGitLabOpenMRAtUngatedHeadRaisesHeadDiscontinuity(t *testing.T) {
+func TestWorkspaceGitLabOpenMRAtUngatedHeadIsNotMergeReady(t *testing.T) {
 	f := newWorkspaceMergeFixture(t, "[defaults]\ndelivery = \"pr\"\nauto_teardown = \"never\"\n\n[repositories.worker]\nforge = \"gitlab\"\n", []string{"worker"}, []string{"worker"})
 	ctx := context.Background()
 	bin := filepath.Join(f.root, "bin")
@@ -310,7 +301,7 @@ esac
 	t.Setenv("POSSE_TEST_GLAB_STATE", state)
 
 	for range 2 {
-		if err := f.service.pollWorkspacePullRequests(ctx, f.db, f.project, f.config(), true); err != nil {
+		if err := f.service.pollProjectPullRequests(ctx, f.db, f.project, f.config(), true); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -318,20 +309,8 @@ esac
 	if err != nil {
 		t.Fatal(err)
 	}
-	if countNoticeKind(notices, "merge_ready") != 0 || countNoticeKind(notices, "head_discontinuity") != 1 {
+	if countNoticeKind(notices, "merge_ready") != 0 {
 		t.Fatalf("ungated green MR head: notices=%+v", notices)
-	}
-	for _, notice := range notices {
-		if notice.Kind != "head_discontinuity" {
-			continue
-		}
-		var data map[string]any
-		if err := json.Unmarshal([]byte(notice.DataJSON), &data); err != nil {
-			t.Fatal(err)
-		}
-		if data["repo"] != "worker" || data["gated_head"] != gated || data["pr_head"] != rewritten || !strings.Contains(notice.Summary, gated) || !strings.Contains(notice.Summary, rewritten) || !strings.Contains(notice.Summary, "posse publish --rewrite --user-approved") {
-			t.Fatalf("head_discontinuity Notice = %+v", notice)
-		}
 	}
 	if code := f.run("merge", "t1", "--execute", "--user-approved", "merge it"); code != 1 {
 		t.Fatalf("merge of an ungated Member head exit=%d output=%s", code, f.out.String())

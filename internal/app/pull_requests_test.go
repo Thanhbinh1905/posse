@@ -16,7 +16,6 @@ import (
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
-	"github.com/thanhbinh1905/posse/internal/taskplan"
 )
 
 func TestPublishMapsDeadlineAfterStaleHeadToRetryableLagTimeout(t *testing.T) {
@@ -1255,46 +1254,6 @@ func (fixture *prMergeFixture) pushGreenhouseCandidate(t *testing.T) {
 	gitTest(t, fixture.worktree, "push", "origin", "posse/t1:refs/heads/greenhouse/run-1")
 }
 
-func freezeCILoop(t *testing.T, fixture *prMergeFixture, maxFixRounds, rerunCancelled int) {
-	freezeCILoopWithReview(t, fixture, maxFixRounds, rerunCancelled, "none")
-}
-
-func freezeCILoopWithReview(t *testing.T, fixture *prMergeFixture, maxFixRounds, rerunCancelled int, review string) {
-	t.Helper()
-	freezeCILoopConfig(t, fixture, config.CILoop{MaxFixRounds: maxFixRounds, RerunCancelled: rerunCancelled}, review)
-}
-
-func freezeCILoopConfig(t *testing.T, fixture *prMergeFixture, ci config.CILoop, review string) {
-	t.Helper()
-	brief := []byte("---\ntype: change\ntitle: CI loop test\ndone_when: checks are resolved\n---\n## Intent\nUser words (verbatim): \"Retain this exact request.\"\nGoal: keep the request.\nLead assumptions: none.\n")
-	plan := resolveLegacyReviewPlan(t, taskplan.Request{
-		Brief:     taskplan.Select("brief", "change.md", brief),
-		Execution: taskplan.Execution{Scope: "repo", Base: "main", Target: "main"},
-		Launch:    taskplan.Launch{ProfileName: "author", Profile: config.Profile{Kind: "claude"}},
-		Delivery:  "pr", Autonomy: config.Autonomy{Review: "ask", Merge: "ask"},
-		Paths: taskplan.Paths{Scratch: filepath.Join(fixture.home, "scratch", "shop", "t1"), Output: filepath.Join(fixture.home, "projects", "shop", "tasks", "t1")},
-		ValidationLoops: &taskplan.ValidationLoops{
-			Review: taskplan.ReviewLoop{Enabled: true, MaxRounds: 3, BlockAt: "P1"},
-			CI:     ci,
-		},
-	}, review)
-	encoded, err := plan.Encode()
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx := context.Background()
-	if _, err := fixture.db.ExecContext(ctx, `UPDATE tasks SET plan_json=?,gated_sha=? WHERE id=?`, encoded, fixture.headSHA, fixture.task.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fixture.db.ExecContext(ctx, `INSERT INTO task_plan_revisions(task_id,revision,plan_json) VALUES(?,1,?)`, fixture.task.ID, encoded); err != nil {
-		t.Fatal(err)
-	}
-	fixture.task, err = fixture.db.TaskByID(ctx, fixture.project.ID, fixture.task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestDeleteMergedRemoteBranchRequiresCurrentMergedPRHead(t *testing.T) {
 	for _, scenario := range []string{"merged", "legacy-gh", "advanced", "open", "closed"} {
 		t.Run(scenario, func(t *testing.T) {
@@ -1691,36 +1650,13 @@ func TestGreenhouseMergeReadinessRequiresExactGatedHeadAndGreenCI(t *testing.T) 
 		"green moved head": {PRURL: "https://github.com/acme/shop/pull/1", HeadSHA: "next", State: "OPEN", Checks: `{"state":"SUCCESS"}`, Review: "APPROVED", Mergeable: "MERGEABLE"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			effect := prObservationEffect(project, task, current, nil, store.PRObservation{}, false)
+			effect := prObservationEffect(project, task, current)
 			ready := false
 			for _, notice := range effect.Notices {
 				ready = ready || notice.Kind == "merge_ready"
 			}
 			if ready != (name == "green gated head") {
 				t.Fatalf("merge_ready = %v for observation %+v", ready, current)
-			}
-		})
-	}
-}
-
-func TestMergeReadinessWithdrawnWhenGatedPRTurnsRedOrMoves(t *testing.T) {
-	project := store.Project{ID: 4, Name: "shop"}
-	task := store.Task{ID: 9, Seq: 1, Title: "Delivery", State: store.StateDone, MergeMode: "greenhouse", GatedSHA: "gated"}
-	previous := store.PRObservation{HeadSHA: "gated", Checks: `{"state":"SUCCESS"}`, Review: "APPROVED", Mergeable: "MERGEABLE"}
-	for name, current := range map[string]store.PRObservation{
-		"red":   {PRURL: "https://github.com/acme/shop/pull/1", HeadSHA: "gated", State: "OPEN", Checks: `{"state":"FAILURE"}`, Review: "APPROVED", Mergeable: "MERGEABLE"},
-		"moved": {PRURL: "https://github.com/acme/shop/pull/1", HeadSHA: "next", State: "OPEN", Checks: `{"state":"SUCCESS"}`, Review: "APPROVED", Mergeable: "MERGEABLE"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			effect := prObservationEffect(project, task, current, nil, previous, true)
-			count := 0
-			for _, notice := range effect.Notices {
-				if notice.Kind == "merge_readiness_withdrawn" {
-					count++
-				}
-			}
-			if count != 1 {
-				t.Fatalf("merge readiness withdrawal notices = %d, notices=%+v", count, effect.Notices)
 			}
 		})
 	}

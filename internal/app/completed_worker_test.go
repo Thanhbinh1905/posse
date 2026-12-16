@@ -55,7 +55,7 @@ func TestResumedWorkerCannotMergeOrRaiseMergeReady(t *testing.T) {
 		t.Fatalf("Worker not reopened: %#v %v", task, err)
 	}
 	observation := store.PRObservation{ProjectID: f.project.ID, TaskID: task.ID, PRURL: task.PRURL, HeadSHA: f.headSHA, State: "OPEN", Checks: `{"state":"SUCCESS"}`, Review: "APPROVED", Mergeable: "MERGEABLE", ObservedAt: now.UnixMilli()}
-	effect := prObservationEffect(f.project, task, observation, nil, store.PRObservation{}, false)
+	effect := prObservationEffect(f.project, task, observation)
 	if _, err := f.db.RecordPRObservation(ctx, observation, effect, task); err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestPRReadinessRequiresCompletedTask(t *testing.T) {
 	for _, state := range []store.State{store.StateWorking, store.StateBlocked, store.StateStalled, store.StateNeedsDecision, store.StateFailed, store.StateLost, store.StateDone, store.StateMerging} {
 		task := store.Task{State: state}
 		observed := store.PRObservation{State: "OPEN", Checks: `{"state":"SUCCESS"}`, Review: "APPROVED", Mergeable: "MERGEABLE"}
-		effect := prObservationEffect(store.Project{}, task, observed, nil, store.PRObservation{}, false)
+		effect := prObservationEffect(store.Project{}, task, observed)
 		ready := false
 		for _, notice := range effect.Notices {
 			if notice.Kind == "merge_ready" {

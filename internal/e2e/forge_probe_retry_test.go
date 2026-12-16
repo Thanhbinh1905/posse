@@ -33,7 +33,6 @@ func TestWatchKeepsWatchingAfterRetryableForgeProbeTimeout(t *testing.T) {
 	}) {
 		t.Fatal("the daemon did not retry the forge probe on the next pass")
 	}
-	taskID := retryableWatchTaskID(t, f.db, f.project.ID)
 	notices, err := f.db.Notices(ctx, f.project.ID, false)
 	if err != nil {
 		t.Fatal(err)
@@ -45,7 +44,7 @@ func TestWatchKeepsWatchingAfterRetryableForgeProbeTimeout(t *testing.T) {
 	}
 	if !waitForCondition(6*time.Second, func() bool {
 		state, err := f.db.ProjectWatchState(ctx, f.project.ID)
-		return err == nil && state.PRConsecutiveFailures == 0 && prTaskWatchFailureCount(t, f.db, taskID) == 0
+		return err == nil && state.PRConsecutiveFailures == 0
 	}) {
 		t.Fatal("successful forge observation did not reset the failure streak")
 	}
@@ -72,7 +71,6 @@ func TestWatchReportsPersistentForgeProbeFailureAfterThreePolls(t *testing.T) {
 		t.Fatal(err)
 	}
 	startFixtureDaemon(t, f.binary, f.repo, f.env)
-	taskID := retryableWatchTaskID(t, f.db, f.project.ID)
 	for failure := 1; failure <= 3; failure++ {
 		wantCalls := failure
 		if !waitForCondition(8*time.Second, func() bool {
@@ -110,31 +108,10 @@ func TestWatchReportsPersistentForgeProbeFailureAfterThreePolls(t *testing.T) {
 	}) {
 		t.Fatal("the daemon did not raise the persistent forge failure Notice")
 	}
-	if failures := prTaskWatchFailureCount(t, f.db, taskID); failures != 0 {
-		t.Fatalf("host-level forge failure incremented a Task streak: %d", failures)
-	}
 	state, err := f.db.ProjectWatchState(context.Background(), f.project.ID)
 	if err != nil || state.PRConsecutiveFailures != 3 {
 		t.Fatalf("Project forge failure streak = %#v, %v; want three", state, err)
 	}
-}
-
-func retryableWatchTaskID(t *testing.T, db *store.DB, projectID int64) int64 {
-	t.Helper()
-	var taskID int64
-	if err := db.QueryRowContext(context.Background(), `SELECT id FROM tasks WHERE project_id=? AND title='Retry forge probe'`, projectID).Scan(&taskID); err != nil {
-		t.Fatal(err)
-	}
-	return taskID
-}
-
-func prTaskWatchFailureCount(t *testing.T, db *store.DB, taskID int64) int {
-	t.Helper()
-	var failures int
-	if err := db.QueryRowContext(context.Background(), `SELECT COALESCE((SELECT consecutive_failures FROM pr_task_watch_failures WHERE task_id=? AND repo=''), 0)`, taskID).Scan(&failures); err != nil {
-		t.Fatal(err)
-	}
-	return failures
 }
 
 func newRetryableForgeWatchFixture(t *testing.T) (*prLifecycleFixture, string) {

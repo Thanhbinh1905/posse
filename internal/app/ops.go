@@ -67,64 +67,65 @@ func (s *Service) recordMemberWatchFailure(ctx context.Context, db *store.DB, pr
 	return errors.Join(writeErr, noticeErr)
 }
 
+// startWorkspacePRPolls polls each member repository in its own maintenance
+// goroutine, so a stalled forge of one member never holds back another.
 func (s *Service) startWorkspacePRPolls(ctx context.Context, db *store.DB, project store.Project, cfg config.Config) error {
-	now := time.Now()
-	projectClaim, err := db.ClaimPRPoll(ctx, project.ID, now, parseDurationOr(cfg.Defaults.PRPoll, 2*time.Minute), false)
-	if err != nil || projectClaim == "" {
-		return err
-	}
-	defer releaseProjectPRPollWithRetry(db, project.ID, projectClaim)
-	targets, err := projectTargets(ctx, db, project)
+	watched, err := watchedPullRequests(ctx, db, project)
 	if err != nil {
 		return err
 	}
 	interval := parseDurationOr(cfg.Defaults.PRPoll, 2*time.Minute)
-	var failures []error
-	for _, target := range targets {
-		repo := target.Name
+	for _, group := range groupPullRequests(watched) {
+		repo := group[0].repo
 		key := fmt.Sprintf("pr:%d:%s", project.ID, repo)
-		memberCtx, started := s.beginMaintenanceContext(key, ctx)
+		if !s.prPollDue(key, interval) {
+			continue
+		}
+		groupCtx, started := s.beginMaintenanceContext(key, ctx)
 		if !started {
 			continue
 		}
-		token, err := db.ClaimMemberPRPoll(memberCtx, project.ID, repo, now, interval, false)
-		if err != nil {
-			s.endMaintenance(key)
-			if errors.Is(err, context.Canceled) {
-				continue
-			}
-			memberErr := fmt.Errorf("member %s PR polling claim: %w", repo, err)
-			_ = db.RecordMemberWatchError(context.Background(), project.ID, repo, memberPRPollPhase, truncate(normalizeCommandError(memberErr).Error(), 240), now.UnixMilli())
-			failures = append(failures, memberErr)
-			continue
-		}
-		if token == "" {
-			s.endMaintenance(key)
-			continue
-		}
-		go func(repo, key, token string, memberCtx context.Context) {
+		go func() {
 			defer s.endMaintenance(key)
-			mergedMember := false
-			onMerged := func() {
-				mergedMember = true
+			merged := false
+			_, failures := s.pollPullRequestGroup(groupCtx, db, project, cfg, group, time.Now(), func(repo string) {
+				merged = true
 				s.startMergedMemberSync(ctx, db, project, repo)
+			})
+			if len(failures) > 0 {
+				_ = db.RecordMemberWatchError(context.Background(), project.ID, repo, memberPRPollPhase, truncate(strings.Join(failures, "; "), 240), time.Now().UnixMilli())
+			} else {
+				_ = db.ClearMemberWatchError(context.Background(), project.ID, repo, memberPRPollPhase)
 			}
-			pollErr := s.pollWorkspacePullRequestsForRepo(memberCtx, db, project, cfg, false, onMerged, repo, false, false, token)
-			if deliveryErr := s.deliverQueuedMessagesAfterPRPoll(memberCtx, db, project); deliveryErr != nil {
-				pollErr = errors.Join(pollErr, deliveryErr)
-			}
-			if decisionErr := s.raiseNoticeDecisions(memberCtx, db, project); decisionErr != nil {
+			pollErr := s.deliverQueuedMessagesAfterPRPoll(groupCtx, db, project)
+			if decisionErr := s.raiseNoticeDecisions(groupCtx, db, project); decisionErr != nil {
 				pollErr = errors.Join(pollErr, fmt.Errorf("PR watch Decisions: %w", decisionErr))
 			}
-			if mergedMember {
+			if merged {
 				s.startMergedTaskTeardown(ctx, db, project, cfg)
 			}
 			if pollErr != nil && !errors.Is(pollErr, context.Canceled) {
-				_ = s.recordMemberWatchFailure(context.Background(), db, project, repo, "PR polling", pollErr)
+				_ = s.recordWatchMaintenanceFailure(context.Background(), db, project, pollErr)
 			}
-		}(repo, key, token, memberCtx)
+		}()
 	}
-	return errors.Join(failures...)
+	return nil
+}
+
+// prPollDue reports whether key last started a poll at least interval ago,
+// and records this start when it did.
+func (s *Service) prPollDue(key string, interval time.Duration) bool {
+	s.maintenanceMu.Lock()
+	defer s.maintenanceMu.Unlock()
+	now := time.Now()
+	if last, found := s.prPolledAt[key]; found && now.Sub(last) < interval {
+		return false
+	}
+	if s.prPolledAt == nil {
+		s.prPolledAt = map[string]time.Time{}
+	}
+	s.prPolledAt[key] = now
+	return true
 }
 
 func (s *Service) startWorkspaceCheckoutSync(ctx context.Context, db *store.DB, project store.Project, cfg config.Config) error {
@@ -262,15 +263,9 @@ func (s *Service) maintainProjectWatch(ctx context.Context, db *store.DB, projec
 		return errors.Join(failures...)
 	}
 	var failures []error
-	mergedTasks := make(chan struct{}, 1)
 	pollResult := make(chan error, 1)
 	go func() {
-		pollResult <- s.pollProjectPullRequestsWithMergedCallback(ctx, db, project, cfg, false, func() {
-			select {
-			case mergedTasks <- struct{}{}:
-			default:
-			}
-		})
+		pollResult <- s.pollProjectPullRequests(ctx, db, project, cfg, false)
 	}()
 	checkoutResult := make(chan error, 1)
 	go func() {
@@ -289,8 +284,6 @@ func (s *Service) maintainProjectWatch(ctx context.Context, db *store.DB, projec
 	pollPending, checkoutPending := true, true
 	for pollPending || checkoutPending {
 		select {
-		case <-mergedTasks:
-			runTeardown()
 		case err := <-pollResult:
 			pollPending = false
 			pollResult = nil
@@ -307,11 +300,6 @@ func (s *Service) maintainProjectWatch(ctx context.Context, db *store.DB, projec
 				failures = append(failures, err)
 			}
 		}
-	}
-	select {
-	case <-mergedTasks:
-		runTeardown()
-	default:
 	}
 	if s.Herdr != nil {
 		// A Teardown still running after the bounded wait is routine after a

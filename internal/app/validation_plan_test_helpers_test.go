@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/thanhbinh1905/posse/internal/config"
@@ -49,19 +48,5 @@ func installValidationPlanForReview(t *testing.T, fixture *prMergeFixture, revie
 	}
 	if _, err := fixture.db.ExecContext(ctx, `INSERT INTO task_plan_revisions(task_id,revision,plan_json) VALUES(?,1,?)`, fixture.task.ID, encoded); err != nil {
 		t.Fatal(err)
-	}
-}
-
-func seedHistoricalValidationFixRounds(t *testing.T, fixture *prMergeFixture, count int) {
-	t.Helper()
-	ctx := context.Background()
-	for i := 0; i < count; i++ {
-		head := strings.Repeat("0", 39) + string(rune('1'+i))
-		if _, err := fixture.db.QueueValidationFixInstruction(ctx, fixture.task.ID, "review", head, "historical-review-"+head, "Historical Review repair"); err != nil {
-			t.Fatalf("seed historical repair %d: %v", i+1, err)
-		}
-	}
-	if _, err := fixture.db.ExecContext(ctx, `UPDATE messages SET status='delivered' WHERE task_id=?`, fixture.task.ID); err != nil {
-		t.Fatalf("mark historical repair messages delivered: %v", err)
 	}
 }

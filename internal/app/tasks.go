@@ -1861,11 +1861,11 @@ func (s *Service) send(ctx *axi.Context, args []string) (returnErr error) {
 			cancelPoll()
 			if !timedOut && pollErr == nil {
 				_ = s.autoTeardownMergedTasks(ctx.Context, db, project, cfg)
-				if refreshed, refreshErr := db.TaskByID(ctx.Context, project.ID, task.ID); refreshErr == nil {
-					task = refreshed
-					if task.State == store.StateMerged || task.State == store.StateTornDown {
-						return axi.Failure("pr_merged", "pull request merged; Task Merged before the message could be sent", false)
-					}
+			}
+			if refreshed, refreshErr := db.TaskByID(ctx.Context, project.ID, task.ID); refreshErr == nil {
+				task = refreshed
+				if task.State == store.StateMerged || task.State == store.StateTornDown {
+					return axi.Failure("pr_merged", "pull request merged; Task Merged before the message could be sent", false)
 				}
 			}
 		}

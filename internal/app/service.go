@@ -39,12 +39,12 @@ type Service struct {
 	maintenanceMu        sync.Mutex
 	maintenance          map[string]bool
 	maintenanceCancels   map[string]context.CancelFunc
+	prPolledAt           map[string]time.Time
 	maintenanceWG        sync.WaitGroup
 	teardownMu           sync.Mutex
 	teardowns            map[string]chan struct{}
 	taskContainmentSetup func(context.Context, store.Task, string) error
 	checkQueuedBranch    func(context.Context, *store.DB, store.Project, string, []taskMember) error
-	waitForPRPollRetry   func(context.Context) error
 	// DetachQueuedLaunch runs each queued Task start in its own session. The
 	// posse binary sets it; unit tests keep the start in-process.
 	DetachQueuedLaunch bool
@@ -56,7 +56,6 @@ type Service struct {
 func New(home string, adapter herdr.Adapter) *Service {
 	return &Service{
 		Home: home, Herdr: adapter, Progress: runtime.SystemProgress{}, herdrContext: insideHerdr,
-		waitForPRPollRetry: waitForPRPollRetry,
 		removeSandbox: func(ctx context.Context, root, path string) error {
 			_, err := gitOutput(ctx, root, "worktree", "remove", path)
 			return err
