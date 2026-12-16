@@ -18,12 +18,15 @@ import (
 type contractFixture struct{ *prLifecycleFixture }
 
 type contractTask struct {
-	ID       string `json:"id"`
-	State    string `json:"state"`
-	Worktree string `json:"worktree_path"`
-	Pane     string `json:"pane_id"`
-	Branch   string `json:"branch"`
-	PR       string `json:"pr_url"`
+	ID          string `json:"id"`
+	State       string `json:"state"`
+	Declared    string `json:"declared"`
+	CloseReason string `json:"close_reason"`
+	DoneRefused string `json:"done_refused"`
+	Worktree    string `json:"worktree_path"`
+	Pane        string `json:"pane_id"`
+	Branch      string `json:"branch"`
+	PR          string `json:"pr_url"`
 }
 
 func newContractFixture(t *testing.T, mode string) *contractFixture {
@@ -172,14 +175,19 @@ func (f *contractFixture) commit(t *testing.T, task contractTask, name string) s
 
 func (f *contractFixture) done(t *testing.T, task contractTask, args ...string) {
 	t.Helper()
-	f.ok(t, task.Worktree, f.workerEnv(t, task), append([]string{"signal", "done", "Contract result", "--turn", "launch:1"}, args...)...)
+	f.ok(t, task.Worktree, f.workerEnv(t, task), append([]string{"signal", "done", "Contract result"}, args...)...)
 	f.idle(t, task)
 }
 
+// state waits until the Task is closed with reason want, or active with the
+// current declaration want.
 func (f *contractFixture) state(t *testing.T, id, want string) contractTask {
 	t.Helper()
 	var task contractTask
-	if !waitForCondition(15*time.Second, func() bool { task = f.show(t, id); return task.State == want }) {
+	if !waitForCondition(15*time.Second, func() bool {
+		task = f.show(t, id)
+		return task.State == "closed" && task.CloseReason == want || task.State == "active" && task.Declared == want
+	}) {
 		t.Fatalf("%s: want state %s, got %+v", id, want, task)
 	}
 	return task
@@ -228,7 +236,7 @@ func (f *contractFixture) landPR(t *testing.T, task contractTask, head string) {
 	// The forge fake records requests; emulate its accepted fast-forward in the bare origin.
 	gitTest(t, f.env, f.remote, "update-ref", "refs/heads/main", head)
 	f.forge(t, "MERGED", head, head)
-	f.state(t, task.ID, "torn-down")
+	f.state(t, task.ID, "merged")
 	if got := f.head(t, f.repo, "main"); got != head {
 		t.Fatalf("landed %s, want done head %s", got, head)
 	}

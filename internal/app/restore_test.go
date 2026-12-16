@@ -64,7 +64,7 @@ func restartedSnapshot(project store.Project) herdr.Snapshot {
 func TestHeldRestoreRefreshesHerdrAgentRows(t *testing.T) {
 	ctx := context.Background()
 	home, db, project := restoreFixture(t)
-	if _, err := db.CreateTask(ctx, project.ID, store.Task{Seq: 1, Type: "change", Title: "Worker", ShortName: "worker", State: store.StateSpawning, Branch: "posse/t1", PaneID: "w2:p1", PaneLabel: "posse:shop:t1", HerdrWorkspaceID: "w2"}); err != nil {
+	if _, err := db.CreateTask(ctx, project.ID, store.Task{Seq: 1, Type: "change", Title: "Worker", ShortName: "worker", State: store.StateActive, Branch: "posse/t1", PaneID: "w2:p1", PaneLabel: "posse:shop:t1", HerdrWorkspaceID: "w2"}); err != nil {
 		t.Fatal(err)
 	}
 	fake := herdr.NewFake()
@@ -412,7 +412,7 @@ func adoptionFixture(t *testing.T) (string, *store.DB, store.Project, *herdr.Fak
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, taskID, store.StateSpawning, store.StateWorking, "cli", "Worker started"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "working"); err != nil {
 		t.Fatal(err)
 	}
 	fake := herdr.NewFake()
@@ -492,7 +492,7 @@ func TestWatchAdoptsGenerationWhenEveryPaneIsLive(t *testing.T) {
 		t.Fatalf("native turn end produced pending Notices = %#v, %v", pending, err)
 	}
 	updated, err := db.Task(ctx, project.ID, "t1")
-	if err != nil || updated.AgentStatus != "idle" || updated.State != store.StateWorking {
+	if err != nil || updated.AgentStatus != "idle" || legacyState(updated) != stateWorking {
 		t.Fatalf("native turn end lost during adoption: %#v, %v", updated, err)
 	}
 	if count := fake.CallCount("agent.start") + fake.CallCount("agent.stop"); count != 0 {

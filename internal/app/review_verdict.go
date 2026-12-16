@@ -64,7 +64,7 @@ func changeCandidateTargets(ctx context.Context, db *store.DB, project store.Pro
 // reviewableChange refuses a Change Task that has not completed. Only a completed
 // candidate has a revision that can be pinned.
 func reviewableChange(change store.Task) error {
-	if change.State != store.StateDone && change.State != store.StateMerging {
+	if !change.Done() {
 		return axi.Failure("review_target_incomplete", fmt.Sprintf("Change Task %s is %s; a Review Task targets a completed Change revision", taskIDString(change.Seq), change.State), false, "Wait until the Change Task is done, then dispatch the Review")
 	}
 	return nil
@@ -77,33 +77,6 @@ func fileSHA256(path string) (string, error) {
 	}
 	sum := sha256.Sum256(contents)
 	return hex.EncodeToString(sum[:]), nil
-}
-
-// verifyReviewerSawTargets checks that the Reviewer's own checkout contains
-// every bound commit, so a verdict cannot be recorded for a revision the
-// Reviewer's worktree never held.
-func verifyReviewerSawTargets(ctx context.Context, db *store.DB, project store.Project, review store.Task, targets []store.ReviewTarget) error {
-	roots := map[string]string{project.Name: review.WorktreePath}
-	if project.IsWorkspace() {
-		repos, err := db.TaskRepos(ctx, review.ID)
-		if err != nil {
-			return err
-		}
-		roots = map[string]string{}
-		for _, repo := range repos {
-			roots[repo.Repo] = repo.WorktreePath
-		}
-	}
-	for _, target := range targets {
-		root := roots[target.Repository]
-		if root == "" {
-			return fmt.Errorf("the Review worktree has no checkout of %s", target.Repository)
-		}
-		if _, err := gitOutput(ctx, root, "merge-base", "--is-ancestor", target.Commit, "HEAD"); err != nil {
-			return fmt.Errorf("the Review worktree does not contain the bound commit %s of %s", shortSHA(target.Commit), target.Repository)
-		}
-	}
-	return nil
 }
 
 func shortSHA(sha string) string {

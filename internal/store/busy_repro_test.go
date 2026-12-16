@@ -182,9 +182,6 @@ func TestConcurrentWritesNeverReturnBusy(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := db.Transition(ctx, id, StateSpawning, StateWorking, "cli", "agent ready"); err != nil {
-			t.Fatal(err)
-		}
 		task, err := db.TaskByID(ctx, project.ID, id)
 		if err != nil {
 			t.Fatal(err)
@@ -241,8 +238,7 @@ func TestConcurrentWritesNeverReturnBusy(t *testing.T) {
 			go func() {
 				defer wg.Done()
 				for i := 0; i < iterations; i++ {
-					// Exercises the same read-then-write pattern posse signal uses.
-					_, err := db.RecordWorkerSignal(ctx, task, "working", "progress", nil, "")
+					err := db.RecordHarnessEvent(ctx, "claude", "UserPromptSubmit", "turn_start", "", project.Name, fmt.Sprintf("t%d", task.Seq), "", "{}")
 					recordErr(err)
 				}
 			}()
@@ -302,9 +298,6 @@ func TestTwoProjectsConcurrentSignalsQueueAdmissionsAndStatusReadsConverge(t *te
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := db.Transition(ctx, taskID, StateSpawning, StateWorking, "cli", "fixture Worker started"); err != nil {
-				t.Fatal(err)
-			}
 			task, err := db.TaskByID(ctx, project.ID, taskID)
 			if err != nil {
 				t.Fatal(err)
@@ -339,7 +332,7 @@ func TestTwoProjectsConcurrentSignalsQueueAdmissionsAndStatusReadsConverge(t *te
 				defer wg.Done()
 				<-start
 				for signal := 0; signal < 5; signal++ {
-					if _, err := db.RecordWorkerSignal(ctx, task, "working", fmt.Sprintf("signal-%d-%d", task.ID, signal), nil, ""); err != nil {
+					if _, err := db.Declare(ctx, task, Declaration{Verb: "ask", Note: fmt.Sprintf("signal-%d-%d", task.ID, signal)}); err != nil {
 						errorsCh <- err
 						return
 					}
@@ -425,7 +418,7 @@ func TestTwoProjectsConcurrentSignalsQueueAdmissionsAndStatusReadsConverge(t *te
 			}
 			for _, task := range active[projectIndex] {
 				current, err := db.TaskByID(ctx, project.ID, task.ID)
-				if err != nil || current.State != StateWorking {
+				if err != nil || current.State != StateActive {
 					t.Fatalf("active Task %d state=%s err=%v", task.ID, current.State, err)
 				}
 				signals, err := db.TaskSignals(ctx, task.ID, 100)

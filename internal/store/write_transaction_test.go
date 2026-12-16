@@ -32,7 +32,7 @@ func TestDeadlineBoundedWritesRestoreBusyTimeout(t *testing.T) {
 		write func(context.Context) error
 	}{
 		{"transaction", func(ctx context.Context) error {
-			return db.Transition(ctx, taskID, StateSpawning, StateWorking, "cli", "started")
+			return declareForTest(ctx, db, taskID, "working")
 		}},
 		{"generated exec", func(ctx context.Context) error {
 			return db.UpdateProgress(ctx, taskID, "worktree", time.Now().UnixMilli())

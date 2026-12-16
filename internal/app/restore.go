@@ -35,7 +35,7 @@ func (s *Service) holdRestore(ctx context.Context, db *store.DB, project store.P
 	workers := []string{}
 	workerRelaunches := []string{}
 	for _, task := range tasks {
-		if recoverableTaskState(task.State) {
+		if recoverableTask(task) {
 			workers = append(workers, taskDisplayName(task))
 			workerRelaunches = append(workerRelaunches, "`posse relaunch "+taskIDString(task.Seq)+"`")
 		}
@@ -80,7 +80,7 @@ func (s *Service) adoptCurrentGeneration(ctx context.Context, db *store.DB, proj
 		return false, err
 	}
 	for _, task := range tasks {
-		if task.State == store.StateFailed || !recoverableTaskState(task.State) {
+		if task.Declared == "fail" || !recoverableTask(task) {
 			continue
 		}
 		pane, found := findAppPane(snapshot.Panes, task.PaneID, task.PaneLabel)
@@ -357,7 +357,7 @@ func (s *Service) restoreWorkers(ctx context.Context, db *store.DB, home string,
 		if err != nil {
 			return err
 		}
-		if task.State == store.StateFailed || !recoverableTaskState(task.State) {
+		if task.Declared == "fail" || !recoverableTask(task) {
 			continue
 		}
 		pane, found := findTaskPane(snapshot.Panes, task)

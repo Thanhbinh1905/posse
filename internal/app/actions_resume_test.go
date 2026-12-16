@@ -55,7 +55,7 @@ func TestInterruptedStartWithoutPaneFailsAndReleasesSandbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	task, err := db.TaskByID(ctx, project.ID, taskID)
-	if err != nil || task.State != store.StateFailed || task.SandboxID != 0 {
+	if err != nil || legacyState(task) != stateFailed || task.SandboxID != 0 {
 		t.Fatalf("interrupted start state and Sandbox = %#v, %v", task, err)
 	}
 	sandboxes, err := db.Sandboxes(ctx, project.ID)
@@ -147,8 +147,8 @@ use = "claude"
 					t.Fatal(err)
 				}
 				if focused {
-					if task.State != store.StateSpawning || fake.CallCount("agent.prompt") != 0 {
-						t.Fatalf("focused interrupted start silently advanced: state=%s prompts=%d", task.State, fake.CallCount("agent.prompt"))
+					if fake.CallCount("agent.prompt") != 0 {
+						t.Fatalf("focused interrupted start silently advanced: prompts=%d", fake.CallCount("agent.prompt"))
 					}
 					pane.Focused = false
 					fake.SnapshotValue.FocusedPaneID = "w2:p2"
@@ -161,7 +161,7 @@ use = "claude"
 						t.Fatal(err)
 					}
 				}
-				if task.State != store.StateWorking || fake.CallCount("agent.prompt") != 1 {
+				if legacyState(task) != stateWorking || fake.CallCount("agent.prompt") != 1 {
 					t.Fatalf("interrupted %s start did not deliver exactly one launch prompt: state=%s prompts=%d", kind, task.State, fake.CallCount("agent.prompt"))
 				}
 				for _, call := range fake.Calls {
@@ -212,15 +212,15 @@ func TestInterruptedMergeIntentFinishesOrUndoesFromRepositoryState(t *testing.T)
 			for _, transition := range []struct {
 				from, to store.State
 				source   string
-			}{{store.StateSpawning, store.StateWorking, "cli"}, {store.StateWorking, store.StateDone, "worker"}} {
-				if err := db.Transition(ctx, taskID, transition.from, transition.to, transition.source, "fixture"); err != nil {
+			}{{stateSpawning, stateWorking, "cli"}, {stateWorking, stateDone, "worker"}} {
+				if err := declareForTest(ctx, db, taskID, string(transition.to)); err != nil {
 					t.Fatal(err)
 				}
 			}
 			if err := db.SetTaskGatedSHA(ctx, taskID, gatedSHA); err != nil {
 				t.Fatal(err)
 			}
-			if err := db.Transition(ctx, taskID, store.StateDone, store.StateMerging, "cli", "gate passed"); err != nil {
+			if err := declareForTest(ctx, db, taskID, "merging"); err != nil {
 				t.Fatal(err)
 			}
 			if err := db.StartAction(ctx, project.ID, taskID, "merge --execute", "done:merge", `{}`, deadIntentProcessID); err != nil {
@@ -238,10 +238,10 @@ func TestInterruptedMergeIntentFinishesOrUndoesFromRepositoryState(t *testing.T)
 				t.Fatal(err)
 			}
 			if merged {
-				if task.State != store.StateMerged || task.MergedRef == "" {
+				if legacyState(task) != stateMerged || task.MergedRef == "" {
 					t.Fatalf("merged recovery state = %#v", task)
 				}
-			} else if task.State != store.StateDone || task.GatedSHA != "" {
+			} else if legacyState(task) != stateDone || task.GatedSHA != "" {
 				t.Fatalf("unmerged recovery did not undo merging: %#v", task)
 			}
 			if _, err := db.ActionByTask(ctx, taskID); !store.IsNotFound(err) {
@@ -277,8 +277,8 @@ func TestInterruptedTeardownObsoletesDecisionsAfterTaskCheckpoint(t *testing.T) 
 	for _, transition := range []struct {
 		from, to store.State
 		source   string
-	}{{store.StateSpawning, store.StateWorking, "cli"}, {store.StateWorking, store.StateDone, "worker"}, {store.StateDone, store.StateMerging, "cli"}, {store.StateMerging, store.StateMerged, "cli"}, {store.StateMerged, store.StateTornDown, "cli"}} {
-		if err := db.Transition(ctx, taskID, transition.from, transition.to, transition.source, "fixture"); err != nil {
+	}{{stateSpawning, stateWorking, "cli"}, {stateWorking, stateDone, "worker"}, {stateDone, stateMerging, "cli"}, {stateMerging, stateMerged, "cli"}, {stateMerged, stateTornDown, "cli"}} {
+		if err := declareForTest(ctx, db, taskID, string(transition.to)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -326,8 +326,8 @@ func TestInterruptedTeardownRerunsThroughSandboxRelease(t *testing.T) {
 	for _, transition := range []struct {
 		from, to store.State
 		source   string
-	}{{store.StateSpawning, store.StateWorking, "cli"}, {store.StateWorking, store.StateDone, "worker"}, {store.StateDone, store.StateMerging, "cli"}, {store.StateMerging, store.StateMerged, "cli"}} {
-		if err := db.Transition(ctx, taskID, transition.from, transition.to, transition.source, "fixture"); err != nil {
+	}{{stateSpawning, stateWorking, "cli"}, {stateWorking, stateDone, "worker"}, {stateDone, stateMerging, "cli"}, {stateMerging, stateMerged, "cli"}} {
+		if err := declareForTest(ctx, db, taskID, string(transition.to)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -348,7 +348,7 @@ func TestInterruptedTeardownRerunsThroughSandboxRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	task, err := db.TaskByID(ctx, project.ID, taskID)
-	if err != nil || task.State != store.StateTornDown || task.SandboxID != 0 {
+	if err != nil || task.State != store.StateClosed || task.SandboxID != 0 {
 		t.Fatalf("interrupted teardown state = %#v, %v", task, err)
 	}
 	sandboxes, err := db.Sandboxes(ctx, project.ID)
@@ -387,12 +387,12 @@ func TestStartupTeardownRecoveryDoesNotFetchWhileReleasingSandbox(t *testing.T) 
 		from, to store.State
 		source   string
 	}{
-		{store.StateSpawning, store.StateWorking, "cli"},
-		{store.StateWorking, store.StateDone, "worker"},
-		{store.StateDone, store.StateMerging, "cli"},
-		{store.StateMerging, store.StateMerged, "cli"},
+		{stateSpawning, stateWorking, "cli"},
+		{stateWorking, stateDone, "worker"},
+		{stateDone, stateMerging, "cli"},
+		{stateMerging, stateMerged, "cli"},
 	} {
-		if err := db.Transition(ctx, taskID, transition.from, transition.to, transition.source, "fixture"); err != nil {
+		if err := declareForTest(ctx, db, taskID, string(transition.to)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -431,7 +431,7 @@ func TestStartupTeardownRecoveryDoesNotFetchWhileReleasingSandbox(t *testing.T) 
 		t.Fatal(err)
 	}
 	task, err := db.TaskByID(ctx, project.ID, taskID)
-	if err != nil || task.State != store.StateTornDown || task.SandboxID != 0 {
+	if err != nil || task.State != store.StateClosed || task.SandboxID != 0 {
 		t.Fatalf("startup recovery Task = %#v, %v", task, err)
 	}
 	sandboxes, err := db.Sandboxes(ctx, project.ID)
@@ -468,10 +468,10 @@ func TestInterruptedCompletionTeardownCannotReleaseFailedTaskSandbox(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, taskID, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "working"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, taskID, store.StateWorking, store.StateFailed, "worker", "failed"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "failed"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.ExecContext(ctx, `INSERT INTO mounts(project_id,n,path,state,task_id) VALUES(?,1,?,'held',?)`, project.ID, sandboxPath, taskID); err != nil {
@@ -495,7 +495,7 @@ func TestInterruptedCompletionTeardownCannotReleaseFailedTaskSandbox(t *testing.
 		t.Fatalf("recovery released a failed Task without discard approval: %#v, %v", sandboxes, err)
 	}
 	task, err := db.TaskByID(ctx, project.ID, taskID)
-	if err != nil || task.State != store.StateFailed || task.SandboxID == 0 {
+	if err != nil || legacyState(task) != stateFailed || task.SandboxID == 0 {
 		t.Fatalf("recovery changed the failed Task without discard approval: %#v, %v", task, err)
 	}
 }

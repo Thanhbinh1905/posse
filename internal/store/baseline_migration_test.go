@@ -13,6 +13,14 @@ import (
 func prepareSupportedHomeAtVersion(t *testing.T, db *DB, version int64) {
 	t.Helper()
 	ctx := context.Background()
+	threeStates, err := migrationFiles.ReadFile("migrations/20261216090000_three_task_states.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, down, _ := strings.Cut(string(threeStates), "-- +goose Down")
+	if _, err := db.ExecContext(ctx, "DROP VIEW IF EXISTS current_verdicts;"+down); err != nil {
+		t.Fatal(err)
+	}
 	for _, statement := range []string{
 		`DROP VIEW IF EXISTS current_verdicts`,
 		`ALTER TABLE events DROP COLUMN action_id`,

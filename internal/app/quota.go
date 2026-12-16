@@ -23,7 +23,7 @@ func (q quotaExhaustion) limit() string {
 }
 
 func (s *Service) handleTaskQuotaExhaustion(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, task store.Task, quota quotaExhaustion) (*store.Notice, error) {
-	if task.Launches < 1 || !store.QuotaDecisionState(task.State) || task.State == store.StateNeedsDecision {
+	if task.Launches < 1 || task.State != store.StateActive || task.Declared == "ask" {
 		return nil, nil
 	}
 	kind := taskKind(cfg, task)

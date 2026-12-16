@@ -26,7 +26,7 @@ func TestMergeReadyDecisionIsObsoletedWhenLatestPRObservationIsStale(t *testing.
 		from, to State
 		source   string
 	}{{StateSpawning, StateWorking, "cli"}, {StateWorking, StateDone, "worker"}, {StateDone, StateMerging, "cli"}} {
-		if err := db.Transition(ctx, taskID, transition.from, transition.to, transition.source, "fixture"); err != nil {
+		if err := declareForTest(ctx, db, taskID, string(transition.to)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -96,7 +96,7 @@ func TestPendingDecisionsExcludeReopenedOrReplacedClosedPRsWithoutWrites(t *test
 				from, to State
 				source   string
 			}{{StateSpawning, StateWorking, "cli"}, {StateWorking, StateDone, "worker"}, {StateDone, StateMerging, "cli"}} {
-				if err := db.Transition(ctx, taskID, transition.from, transition.to, transition.source, "fixture"); err != nil {
+				if err := declareForTest(ctx, db, taskID, string(transition.to)); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -159,17 +159,17 @@ func TestDependencyDecisionObsoletesWhenPrerequisiteIsRelaunched(t *testing.T) {
 	if _, err := db.ExecContext(ctx, `UPDATE tasks SET state='queued' WHERE id=?`, dependentID); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, predecessorID, StateSpawning, StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(ctx, db, predecessorID, "working"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, predecessorID, StateWorking, StateFailed, "worker", "failed"); err != nil {
+	if err := declareForTest(ctx, db, predecessorID, "failed"); err != nil {
 		t.Fatal(err)
 	}
 	decision, err := db.RaiseDecision(ctx, DecisionRequest{ProjectID: project.ID, TaskID: dependentID, Origin: "dependency:t2:t1:landed", Kind: "dependency", Question: "Prerequisite failed", Options: []string{"cancel", "drop-prerequisite-and-run"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, predecessorID, StateFailed, StateWorking, "cli", "relaunched"); err != nil {
+	if err := declareForTest(ctx, db, predecessorID, "working"); err != nil {
 		t.Fatal(err)
 	}
 	pending, err := db.PendingDecisions(ctx, project.ID)
@@ -208,10 +208,10 @@ func TestAnswerRefusesResolvedSituationEvenBeforeReconciliation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, taskID, StateSpawning, StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "working"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, taskID, StateWorking, StateFailed, "worker", "failed"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "failed"); err != nil {
 		t.Fatal(err)
 	}
 	question := DecisionRequest{ProjectID: project.ID, TaskID: taskID, Origin: "incident-1", Kind: "recovery", Question: "Relaunch?", Options: []string{"relaunch", "discard"}}
@@ -219,7 +219,7 @@ func TestAnswerRefusesResolvedSituationEvenBeforeReconciliation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, taskID, StateFailed, StateWorking, "cli", "relaunched"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "done"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.AnswerDecision(ctx, project.ID, d.ID, "discard", "Discard it"); err == nil {
@@ -239,7 +239,7 @@ func TestAnswerRefusesResolvedSituationEvenBeforeReconciliation(t *testing.T) {
 	}
 	// The next launch can fail before a reconcile pass sees the working
 	// state. Its previous Decision still belongs to the earlier launch.
-	if err := db.Transition(ctx, taskID, StateWorking, StateFailed, "worker", "failed again"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "failed"); err != nil {
 		t.Fatal(err)
 	}
 	current, err := db.RaiseDecision(ctx, DecisionRequest{ProjectID: project.ID, TaskID: taskID, Origin: "incident-2", Kind: "recovery", Question: "Retry again?", Options: []string{"relaunch", "discard"}})

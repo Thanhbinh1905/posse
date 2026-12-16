@@ -161,7 +161,7 @@ func TestActionDaemonResumesClose(t *testing.T) {
 	defer db.Close()
 	if !waitForCondition(20*time.Second, func() bool {
 		var complete bool
-		err := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM tasks t JOIN actions a ON a.task_id=t.id WHERE t.seq=1 AND t.state='torn-down' AND a.kind='close' AND a.state='done')`).Scan(&complete)
+		err := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM tasks t JOIN actions a ON a.task_id=t.id WHERE t.seq=1 AND t.state='closed' AND a.kind='close' AND a.state='done')`).Scan(&complete)
 		return err == nil && complete
 	}) {
 		t.Fatalf("restarted daemon did not finish close: %s", readTestFile(t, filepath.Join(f.root, "daemon-proof.log")))

@@ -48,7 +48,7 @@ func TestWorkspaceClosedMemberRaisesDecisionWithoutReopeningTask(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if f.state() != store.StateMerging || f.repos()["worker"].State != store.TaskRepoMerge {
+	if f.state() != stateMerging || f.repos()["worker"].State != store.TaskRepoMerge {
 		t.Fatalf("closed Member changed Task: %s %#v", f.state(), f.repos())
 	}
 	decisions, err := f.db.Decisions(ctx, f.project.ID, true)

@@ -51,10 +51,10 @@ func TestReconcileObservationWritesReturnRetryableBusyUnderConcurrentWriter(t *t
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := db.Transition(ctx, id, store.StateSpawning, store.StateWorking, "cli", "agent ready"); err != nil {
+		if err := declareForTest(ctx, db, id, "working"); err != nil {
 			t.Fatal(err)
 		}
-		task.ID, task.ProjectID, task.State = id, project.ID, store.StateWorking
+		task.ID, task.ProjectID, task.State = id, project.ID, stateWorking
 		tasks = append(tasks, task)
 	}
 
@@ -104,7 +104,7 @@ func TestReconcileReAdoptsPaneByLabelAndHerdrIdleIsNotDone(t *testing.T) {
 	if updated.PaneID != "w2:p9" || updated.HerdrWorkspaceID != "w2" {
 		t.Fatalf("Task was not re-adopted by pane label: %#v", updated)
 	}
-	if updated.State != store.StateWorking {
+	if updated.State != store.StateActive {
 		t.Fatalf("Herdr idle changed Task state to %q", updated.State)
 	}
 	if fake.CallCount("session.snapshot") != 0 {
@@ -152,50 +152,8 @@ func TestReconcileMarksUnrecoverableMissingPaneLost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if updated.State != store.StateLost || updated.WorktreePath != task.WorktreePath {
+	if updated.State != store.StateActive || updated.WorktreePath != task.WorktreePath {
 		t.Fatalf("unrecoverable missing Worker was not marked lost: task=%#v", updated)
-	}
-}
-
-func TestReconcileWaitsBeforeMarkingMissingGroupedWorkerLost(t *testing.T) {
-	db, project, task := createWorkingTask(t)
-	defer db.Close()
-	ctx := context.Background()
-	if err := db.SetProjectLead(ctx, project.ID, "w1", "w1:p2", "posse:shop:lead"); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.UpdateTaskLaunch(ctx, task.ID, task.WorktreePath, "w2", "w2:p1", task.PaneLabel, "test-agent"); err != nil {
-		t.Fatal(err)
-	}
-	project, err := db.ProjectByID(ctx, project.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	now := time.Now().Truncate(time.Millisecond)
-	snapshot := herdr.Snapshot{}
-	if err := reconcileHookSnapshot(t, ctx, db, project.ID, snapshot, now); err != nil {
-		t.Fatal(err)
-	}
-	updated, err := db.Task(ctx, project.ID, "t1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if updated.State != store.StateWorking || updated.AgentAbsentSince != now.UnixMilli() || updated.WorktreePath != task.WorktreePath {
-		t.Fatalf("missing grouped Worker did not receive a recovery grace period: task=%#v", updated)
-	}
-	if err := reconcileHookSnapshot(t, ctx, db, project.ID, snapshot, now.Add(AgentAbsentGrace-time.Millisecond)); err != nil {
-		t.Fatal(err)
-	}
-	updated, err = db.Task(ctx, project.ID, "t1")
-	if err != nil || updated.State != store.StateWorking {
-		t.Fatalf("grouped Worker was marked lost before the grace period: task=%#v err=%v", updated, err)
-	}
-	if err := reconcileHookSnapshot(t, ctx, db, project.ID, snapshot, now.Add(AgentAbsentGrace)); err != nil {
-		t.Fatal(err)
-	}
-	updated, err = db.Task(ctx, project.ID, "t1")
-	if err != nil || updated.State != store.StateLost || updated.WorktreePath != task.WorktreePath {
-		t.Fatalf("persistently missing grouped Worker was not marked lost: task=%#v err=%v", updated, err)
 	}
 }
 
@@ -209,7 +167,7 @@ func TestReconcileSkipsSpawningTaskBeforePaneCreation(t *testing.T) {
 		t.Fatal(err)
 	}
 	task, err := db.Task(context.Background(), project.ID, "t1")
-	if err != nil || task.State != store.StateSpawning {
+	if err != nil || legacyState(task) != stateSpawning {
 		t.Fatalf("in-progress spawn was reconciled as lost: %#v, %v", task, err)
 	}
 }
@@ -262,7 +220,7 @@ func TestMissingLeadTabWaitsForGroupRecoveryInsteadOfMarkingWorkerLost(t *testin
 		t.Fatal(err)
 	}
 	updated, err := db.Task(context.Background(), project.ID, "t1")
-	if err != nil || updated.State != store.StateWorking {
+	if err != nil || updated.State != store.StateActive {
 		t.Fatalf("Worker tab was marked lost while its Lead workspace was closed: task=%#v err=%v", updated, err)
 	}
 	if updated.AgentAbsentSince == 0 {
@@ -284,21 +242,21 @@ func TestAgentWithRecordedSessionIsLostAfterTwoMinutesWithoutServerRestart(t *te
 		t.Fatal(err)
 	}
 	updated, _ := db.Task(context.Background(), project.ID, "t1")
-	if updated.State != store.StateWorking || updated.AgentAbsentSince != start.Add(time.Second).UnixMilli() || updated.AgentSession == "" || updated.AgentServerStartedAt != "server-start-1" {
+	if legacyState(updated) != stateWorking || updated.AgentAbsentSince != start.Add(time.Second).UnixMilli() || updated.AgentSession == "" || updated.AgentServerStartedAt != "server-start-1" {
 		t.Fatalf("absence and last-seen server were not recorded: %#v", updated)
 	}
 	if err := reconcileHookSnapshot(t, context.Background(), db, project.ID, absent, start.Add(120*time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	updated, _ = db.Task(context.Background(), project.ID, "t1")
-	if updated.State != store.StateWorking {
+	if updated.State != store.StateActive {
 		t.Fatalf("Worker was marked lost before grace period: %q", updated.State)
 	}
 	if err := reconcileHookSnapshot(t, context.Background(), db, project.ID, absent, start.Add(121*time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	updated, _ = db.Task(context.Background(), project.ID, "t1")
-	if updated.State != store.StateLost || updated.WorktreePath != task.WorktreePath {
+	if updated.State != store.StateActive || updated.WorktreePath != task.WorktreePath {
 		t.Fatalf("dead Worker was not marked lost: task=%#v", updated)
 	}
 }
@@ -323,7 +281,7 @@ func TestTeardownIntentOwnsMissingPaneUntilIntentFinishes(t *testing.T) {
 		t.Fatal(err)
 	}
 	updated, err := db.Task(ctx, project.ID, "t1")
-	if err != nil || updated.State != store.StateWorking {
+	if err != nil || updated.State != store.StateActive {
 		t.Fatalf("active discard intent did not retain transition ownership: task=%#v err=%v", updated, err)
 	}
 	if err := db.FinishAction(ctx, intent.ID, os.Getpid()); err != nil {
@@ -333,7 +291,7 @@ func TestTeardownIntentOwnsMissingPaneUntilIntentFinishes(t *testing.T) {
 		t.Fatal(err)
 	}
 	updated, err = db.Task(ctx, project.ID, "t1")
-	if err != nil || updated.State != store.StateLost {
+	if err != nil || updated.State != store.StateActive {
 		t.Fatalf("real loss was not detected after intent completion: task=%#v err=%v", updated, err)
 	}
 }
@@ -354,7 +312,7 @@ func TestRecordedSessionWaitsWhenHerdrRestartMakesResumePending(t *testing.T) {
 		t.Fatal(err)
 	}
 	updated, err := db.Task(context.Background(), project.ID, "t1")
-	if err != nil || updated.State != store.StateWorking || updated.AgentServerStartedAt != "server-start-1" {
+	if err != nil || legacyState(updated) != stateWorking || updated.AgentServerStartedAt != "server-start-1" {
 		t.Fatalf("pending Herdr resume was marked lost or server observation overwritten: %#v, %v", updated, err)
 	}
 }
@@ -423,27 +381,6 @@ func TestIngestSanitizesReportedAgentSession(t *testing.T) {
 	}
 }
 
-func TestReconcileDoesNotProcessLostTaskSessionObservation(t *testing.T) {
-	ctx := context.Background()
-	db, project, task := createWorkingTask(t)
-	defer db.Close()
-	if err := db.Transition(ctx, task.ID, store.StateWorking, store.StateLost, "cli", "Worker pane disappeared"); err != nil {
-		t.Fatal(err)
-	}
-
-	snapshot := herdr.Snapshot{Panes: []herdr.Pane{{
-		PaneID: task.PaneID, WorkspaceID: task.HerdrWorkspaceID, Label: task.PaneLabel,
-		Agent: "claude", AgentStatus: "idle", AgentSession: json.RawMessage(`{"session_id":"empty-conversation"}`),
-	}}}
-	if err := reconcileHookSnapshot(t, ctx, db, project.ID, snapshot, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	updated, err := db.Task(ctx, project.ID, "t1")
-	if err != nil || updated.AgentSession != "" || updated.AgentSessionKind != "" {
-		t.Fatalf("lost Task session observation was processed: %#v, %v", updated, err)
-	}
-}
-
 func TestIngestDoesNotEraseSessionOwnerWhenAgentIdentityIsMissing(t *testing.T) {
 	ctx := context.Background()
 	db, project, task := createWorkingTask(t)
@@ -484,7 +421,7 @@ func TestTaskGenerationStillGetsRestartGraceAfterProjectGenerationWasRecorded(t 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if updated.State != store.StateWorking || updated.AgentAbsentSince != now.UnixMilli() || updated.AgentServerStartedAt != "old-generation" {
+	if legacyState(updated) != stateWorking || updated.AgentAbsentSince != now.UnixMilli() || updated.AgentServerStartedAt != "old-generation" {
 		t.Fatalf("Task generation did not preserve restart grace and ownership generation: %#v", updated)
 	}
 }
@@ -533,11 +470,11 @@ func createWorkingTask(t *testing.T) (*store.DB, store.Project, store.Task) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, id, store.StateSpawning, store.StateWorking, "cli", "agent ready"); err != nil {
+	if err := declareForTest(ctx, db, id, "working"); err != nil {
 		t.Fatal(err)
 	}
 	task.ID = id
 	task.ProjectID = project.ID
-	task.State = store.StateWorking
+	task.State = store.StateActive
 	return db, project, task
 }

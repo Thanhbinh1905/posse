@@ -266,40 +266,21 @@ esac
 	mergeEnv = setEnv(mergeEnv, "POSSE_TEST_REMOTE", remote)
 	mergeEnv = setEnv(mergeEnv, "PATH", filepath.Join(f.root, "bin")+string(os.PathListSeparator)+filepath.Dir(pi)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	prURL := delivery["pr_url"].(string)
-	turn := greenhouseTaskTurn(t, f, task.ID)
-	if output, err := runBinaryAllowFailure(f.binary, task.WorktreePath, workerEnv, "signal", "done", "Greenhouse run passed", "--greenhouse-run", runID, "--turn", turn); err == nil || !strings.Contains(output, "flag_removed") || !strings.Contains(output, "--pr <url>") {
-		t.Fatalf("removed --greenhouse-run did not name --pr: err=%v output=%s", err, output)
-	}
-	if output, err := runBinaryAllowFailure(f.binary, task.WorktreePath, workerEnv, "signal", "done", "Greenhouse run passed", "--pr", prURL, "--turn", turn); err == nil || !strings.Contains(output, "git push origin HEAD:refs/heads/<task-branch>") {
-		t.Fatalf("missing Task branch did not explain the required handback push: err=%v output=%s", err, output)
+	if output, err := runBinaryAllowFailure(f.binary, task.WorktreePath, workerEnv, "signal", "done", "Greenhouse run passed", "--greenhouse-run", runID); err == nil {
+		t.Fatalf("removed --greenhouse-run was accepted: %s", output)
 	}
 	gitTest(t, greenhouseEnv, task.WorktreePath, "push", "origin", branch)
 	if pushed := strings.TrimSpace(gitTest(t, f.env, remote, "--git-dir", remote, "rev-parse", "refs/heads/"+branch)); pushed != actualHead {
 		t.Fatalf("published Task branch head=%s, want repaired candidate %s", pushed, actualHead)
 	}
-
-	turn = greenhouseTaskTurn(t, f, task.ID)
-	if output, err := runBinaryAllowFailure(f.binary, task.WorktreePath, workerEnv, "signal", "done", "Greenhouse run passed", "--turn", turn); err == nil || !strings.Contains(output, "--pr") {
-		t.Fatalf("Posse accepted a Greenhouse done Signal without its PR: err=%v output=%s", err, output)
+	if output, err := runBinaryAllowFailure(f.binary, task.WorktreePath, workerEnv, "signal", "done", "Greenhouse run passed"); err != nil || !strings.Contains(output, "no_pr") {
+		t.Fatalf("Greenhouse done without its PR lacks the no_pr fact: err=%v output=%s", err, output)
 	}
-	turn = greenhouseTaskTurn(t, f, task.ID)
-	if output, err := runBinaryAllowFailure(f.binary, task.WorktreePath, workerEnv, "signal", "done", "Greenhouse run passed", "--pr", "https://github.com/acme/shop/pull/18", "--turn", turn); err == nil {
-		t.Fatalf("Posse accepted a forged PR URL: %s", output)
-	}
-	if err := os.WriteFile(filepath.Join(f.root, "greenhouse-pr-moved"), []byte(strings.Repeat("f", 40)+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	turn = greenhouseTaskTurn(t, f, task.ID)
-	if output, err := runBinaryAllowFailure(f.binary, task.WorktreePath, workerEnv, "signal", "done", "Greenhouse run passed", "--pr", prURL, "--turn", turn); err == nil || !strings.Contains(output, "pr_head_mismatch") {
-		t.Fatalf("Posse accepted a PR with a forged head: err=%v output=%s", err, output)
-	}
-	_ = os.Remove(filepath.Join(f.root, "greenhouse-pr-moved"))
-	turn = greenhouseTaskTurn(t, f, task.ID)
-	if output, err := runBinaryAllowFailure(f.binary, task.WorktreePath, workerEnv, "signal", "done", "Greenhouse run passed", "--pr", prURL, "--turn", turn); err != nil {
+	if output, err := runBinaryAllowFailure(f.binary, task.WorktreePath, workerEnv, "signal", "done", "Greenhouse run passed", "--pr", prURL); err != nil {
 		t.Fatalf("Posse rejected the Greenhouse PR at repaired head %s: %v", actualHead, output)
 	}
 	done := f.task(t, "t1")
-	if done.State != store.StateDone || done.GatedSHA != actualHead || done.PRURL != "https://github.com/acme/shop/pull/17" {
+	if legacyState(done) != stateDone || done.GatedSHA != actualHead || done.PRURL != "https://github.com/acme/shop/pull/17" {
 		t.Fatalf("verified done Signal did not gate the exact Greenhouse delivery: %+v", done)
 	}
 	if _, err := f.client.Run(context.Background(), "pane", "report-agent", done.PaneID, "--source", "posse.fake", "--agent", "claude", "--state", "idle"); err != nil {
@@ -377,20 +358,6 @@ esac
 	if merged := gitTest(t, f.env, remote, "--git-dir", remote, "rev-parse", "refs/heads/main"); strings.TrimSpace(merged) != actualHead {
 		t.Fatalf("bare remote main=%s after merge, want gated head %s", strings.TrimSpace(merged), actualHead)
 	}
-}
-
-func greenhouseTaskTurn(t *testing.T, f *workerTabsFixture, taskID int64) string {
-	t.Helper()
-	db, err := store.OpenReadOnly(f.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	turn, err := db.TaskTurnToken(context.Background(), taskID)
-	db.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return turn
 }
 
 func greenhouseAXI(t *testing.T, binary, dir string, env []string, request map[string]any) map[string]any {

@@ -167,7 +167,7 @@ done
 	if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: First change\ndone_when: change verified\n---\nMake a change.\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if output := runPosse(t, binary, repo, leadEnv, "start", "--brief", brief, "--name", "first-change"); !strings.Contains(output, "working") {
+	if output := runPosse(t, binary, repo, leadEnv, "start", "--brief", brief, "--name", "first-change"); !strings.Contains(output, "state: active") {
 		t.Fatalf("start: %s", output)
 	}
 	if _, err := os.Stat(filepath.Join(data, "projects", "shop", "tasks", "t1", "launch.md")); err != nil {

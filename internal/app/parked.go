@@ -11,7 +11,7 @@ const projectParkGrace = time.Hour
 
 func projectHasActiveWorker(tasks []store.Task) bool {
 	for _, task := range tasks {
-		if task.State == store.StateSpawning || task.State == store.StateWorking || task.State == store.StateBlocked || task.State == store.StateStalled || task.AgentStatus == "working" {
+		if task.State == store.StateActive && task.Declared == "" && !task.Merged() || task.AgentStatus == "working" {
 			return true
 		}
 	}

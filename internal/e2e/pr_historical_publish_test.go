@@ -9,8 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/thanhbinh1905/posse/internal/store"
 )
 
 func TestHistoricalMultiIssuePublishKeepsClosingLinks(t *testing.T) {
@@ -55,7 +53,7 @@ func TestHistoricalMultiIssuePublishKeepsClosingLinks(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(fixture.root, "signal-gates", "t1"), []byte("release\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	fixture.waitTaskState(t, "t1", store.StateDone)
+	fixture.waitTaskState(t, "t1", stateDone)
 	if after, err := os.ReadFile(stored); err != nil || !bytes.Equal(after, []byte(historical)) {
 		t.Fatalf("historical Brief was rewritten: %s %v", after, err)
 	}

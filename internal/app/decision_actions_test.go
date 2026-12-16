@@ -16,35 +16,38 @@ import (
 )
 
 func TestDiscardDecisionEligibilityIsScopedByKind(t *testing.T) {
+	working := store.Task{Type: "change", State: store.StateActive}
+	done := store.Task{Type: "change", State: store.StateActive, Declared: "done"}
+	reported := store.Task{Type: "research", State: store.StateActive, Declared: "done"}
+	merged := store.Task{Type: "change", State: store.StateActive, Declared: "done", MergedRef: "abc"}
+	closed := store.Task{Type: "change", State: store.StateClosed, CloseReason: store.ClosedDiscarded}
 	for _, test := range []struct {
-		kind  string
-		state store.State
-		want  bool
+		kind string
+		name string
+		task store.Task
+		want bool
 	}{
-		{kind: "recovery", state: store.StateFailed, want: true},
-		{kind: "recovery", state: store.StateReported},
-		{kind: "recovery", state: store.StateMerged},
-		{kind: "worker_exited", state: store.StateDone, want: true},
-		{kind: "worker_exited", state: store.StateReported},
-		{kind: "merge_ready", state: store.StateDone, want: true},
-		{kind: "merge_ready", state: store.StateMerging, want: true},
-		{kind: "merge_ready", state: store.StateMerged},
-		{kind: "pr_closed", state: store.StateFailed, want: true},
-		{kind: "pr_closed", state: store.StateReported},
-		{kind: "pr_closed", state: store.StateMerged},
-		{kind: "orphan", state: store.StateReported, want: true},
-		{kind: "orphan", state: store.StateMerged, want: true},
+		{"recovery", "working", working, true},
+		{"recovery", "done", done, false},
+		{"worker_exited", "done", done, true},
+		{"worker_exited", "working", working, false},
+		{"merge_ready", "done", done, true},
+		{"merge_ready", "merged", merged, false},
+		{"pr_closed", "working", working, true},
+		{"pr_closed", "reported", reported, false},
+		{"orphan", "working", working, true},
+		{"orphan", "closed", closed, false},
 	} {
-		t.Run(test.kind+"/"+string(test.state), func(t *testing.T) {
-			if got := canDiscardFromDecision(test.kind, test.state); got != test.want {
-				t.Fatalf("canDiscardFromDecision(%q, %q) = %t, want %t", test.kind, test.state, got, test.want)
+		t.Run(test.kind+"/"+test.name, func(t *testing.T) {
+			if got := canDiscardFromDecision(test.kind, test.task); got != test.want {
+				t.Fatalf("canDiscardFromDecision(%q, %s) = %t, want %t", test.kind, test.name, got, test.want)
 			}
 		})
 	}
 }
 
 func TestAnsweredClosedPRDecisionNamesTeardownForLiveWorker(t *testing.T) {
-	f := newPRMergeFixture(t, "pr", store.StateDone)
+	f := newPRMergeFixture(t, "pr", stateDone)
 	defer f.db.Close()
 	ctx := context.Background()
 	attachPRFixtureSandbox(t, f)
@@ -87,7 +90,7 @@ func TestAnsweredClosedPRDecisionNamesTeardownForLiveWorker(t *testing.T) {
 		t.Fatalf("apply did not explain how to complete discard with a live Worker: %d %s %s", code, out, stderr)
 	}
 	task, err := f.db.Task(ctx, f.project.ID, "t1")
-	if err != nil || task.State != store.StateMerging {
+	if err != nil || legacyState(task) != stateMerging {
 		t.Fatalf("refused apply changed Task: %#v %v", task, err)
 	}
 }
@@ -104,11 +107,11 @@ func markPRFixtureWorkerExited(fake *herdr.Fake) {
 }
 
 func TestApprovedDiscardRequiresQuoteBeforeDestructiveWork(t *testing.T) {
-	f := newPRMergeFixture(t, "local", store.StateFailed)
+	f := newPRMergeFixture(t, "local", stateFailed)
 	defer f.db.Close()
 	ctx := context.Background()
 	sandbox := attachPRFixtureSandbox(t, f)
-	if err := f.db.Transition(ctx, f.task.ID, store.StateWorking, store.StateFailed, "worker", "Worker failed"); err != nil {
+	if err := declareForTest(ctx, f.db, f.task.ID, "failed"); err != nil {
 		t.Fatal(err)
 	}
 	task, err := f.db.Task(ctx, f.project.ID, "t1")
@@ -126,7 +129,7 @@ func TestApprovedDiscardRequiresQuoteBeforeDestructiveWork(t *testing.T) {
 		t.Fatalf("missing-quote discard refusal = %#v, want non-retryable teardown_refused", err)
 	}
 	current, err := f.db.Task(ctx, f.project.ID, "t1")
-	if err != nil || current.State != store.StateFailed {
+	if err != nil || legacyState(current) != stateFailed {
 		t.Fatalf("Task after refusal = %#v, %v", current, err)
 	}
 	currentSandbox, err := f.db.SandboxByTask(ctx, f.task.ID)
@@ -153,7 +156,7 @@ func TestApprovedDiscardRequiresQuoteBeforeDestructiveWork(t *testing.T) {
 }
 
 func TestTeardownDiscardIncompletePreservesNonRetryableStepError(t *testing.T) {
-	f := newPRMergeFixture(t, "local", store.StateWorking)
+	f := newPRMergeFixture(t, "local", store.StateActive)
 	defer f.db.Close()
 	cause := axi.Failure("discard_live_agent", "another Worker owns the pane", false, "Preserve the other Worker")
 	err := f.service.teardownDiscardIncomplete(context.Background(), f.db, f.project, f.task, "pane closure", cause)
@@ -167,7 +170,7 @@ func TestTeardownDiscardIncompletePreservesNonRetryableStepError(t *testing.T) {
 }
 
 func TestTeardownIncompletePreservesNonRetryableStepError(t *testing.T) {
-	f := newPRMergeFixture(t, "local", store.StateWorking)
+	f := newPRMergeFixture(t, "local", store.StateActive)
 	defer f.db.Close()
 	cause := axi.Failure("ownership_refused", "the pane belongs to another Worker", false, "Preserve the other Worker")
 	err := f.service.teardownIncomplete(context.Background(), f.db, f.project, f.task, "pane inspection", cause)
@@ -177,15 +180,5 @@ func TestTeardownIncompletePreservesNonRetryableStepError(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(commandError.Help, " "), "pane inspection") {
 		t.Fatalf("non-retryable teardown error did not name its blocking step: %#v", commandError.Help)
-	}
-}
-
-func TestTeardownIncompleteDeterministicRefusalIsNotRetryable(t *testing.T) {
-	f := newPRMergeFixture(t, "local", store.StateWorking)
-	defer f.db.Close()
-	err := f.service.teardownIncomplete(context.Background(), f.db, f.project, f.task, "Task state update", store.ErrInvalidApprovedDiscardTransition)
-	commandError, ok := err.(*axi.Error)
-	if !ok || commandError.Code != "teardown_incomplete" || commandError.Retryable {
-		t.Fatalf("deterministic incomplete refusal = %#v, want non-retryable teardown_incomplete", err)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/store"
@@ -39,21 +40,18 @@ func TestTaskOutputContract(t *testing.T) {
 			t.Fatal(err)
 		}
 		if task.Seq >= 3 {
-			if err := db.Transition(ctx, id, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
+			if err := declareForTest(ctx, db, id, "working"); err != nil {
 				t.Fatal(err)
 			}
-			state, kind, reason := store.StateFailed, "task_failed", "build failed"
-			if task.Seq == 4 {
-				state, kind, reason = store.StateLost, "task_exited", "pane unavailable"
+			kind, summary := "task_failed", task.Title+" lost its Worker"
+			if task.Seq == 3 {
+				if _, err := db.ExecContext(ctx, `INSERT INTO signals(task_id,verb,note,at) VALUES(?,'fail','build failed',?)`, id, time.Now().UnixMilli()); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				kind, summary = "task_exited", "pane unavailable"
 			}
-			source := "worker"
-			if task.Seq == 4 {
-				source = "cli"
-			}
-			if err := db.Transition(ctx, id, store.StateWorking, state, source, reason); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := db.CreateNotice(ctx, store.Notice{ProjectID: project.ID, TaskID: id, Kind: kind, Summary: task.Title + " lost its Worker"}); err != nil {
+			if _, err := db.CreateNotice(ctx, store.Notice{ProjectID: project.ID, TaskID: id, Kind: kind, Summary: summary}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -101,13 +99,13 @@ func TestTaskOutputContract(t *testing.T) {
 				t.Errorf("recovery Decision: %s", text)
 			}
 		case "show t3 --full":
-			records := result["transitions"].([]any)
+			records := result["signals"].([]any)
 			row := records[0].(map[string]any)
 			if _, ok := row["task_id"]; !ok {
-				t.Errorf("transition keys: %s", text)
+				t.Errorf("signal keys: %s", text)
 			}
 			if _, ok := row["at"].(string); !ok {
-				t.Errorf("transition time: %s", text)
+				t.Errorf("signal time: %s", text)
 			}
 		case "":
 			if rows, ok := result["needs_you"].([]any); !ok || len(rows) != 2 {
@@ -125,11 +123,11 @@ func TestTaskOutputContract(t *testing.T) {
 	}
 	defer observer.Close()
 	for _, want := range []struct {
-		id    string
-		state store.State
-	}{{"t3", store.StateFailed}, {"t4", store.StateLost}} {
+		id       string
+		declared string
+	}{{"t3", "fail"}, {"t4", ""}} {
 		persisted, err := observer.Task(ctx, project.ID, want.id)
-		if err != nil || persisted.State != want.state {
+		if err != nil || persisted.State != store.StateActive || persisted.Declared != want.declared {
 			t.Errorf("automatic discard or state change: %s %#v %v", want.id, persisted, err)
 		}
 	}

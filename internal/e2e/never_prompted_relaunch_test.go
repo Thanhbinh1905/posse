@@ -67,7 +67,7 @@ esac
 	if output, err := runPosseAllowFailure(f, f.repo, f.leadEnv, "start", "--brief", brief, "--name", "undelivered-brief"); err == nil {
 		t.Fatalf("start delivered a dropped prompt: %s", output)
 	}
-	f.reconcileUntilState(t, "t1", store.StateFailed)
+	f.reconcileUntilState(t, "t1", stateFailed)
 	if err := os.Remove(filepath.Join(f.root, "drop-prompts")); err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +97,7 @@ esac
 		args, _ := os.ReadFile(filepath.Join(f.root, "worker-args.log"))
 		t.Fatalf("apply relaunch: %v\n%s\nWorker launches:\n%s", err, output, args)
 	}
-	f.waitState(t, "t1", store.StateWorking)
+	f.waitState(t, "t1", stateWorking)
 
 	args, err := os.ReadFile(filepath.Join(f.root, "worker-args.log"))
 	if err != nil {
@@ -144,7 +144,7 @@ esac
 	if output, err := runPosseAllowFailure(f, f.repo, f.leadEnv, "start", "--brief", brief, "--name", "exited-agent"); err == nil {
 		t.Fatalf("start succeeded although the agent exited before its Brief: %s", output)
 	}
-	f.reconcileUntilState(t, "t1", store.StateFailed)
+	f.reconcileUntilState(t, "t1", stateFailed)
 	runPosse(t, f.binary, f.repo, f.leadEnv, "teardown", "t1")
-	f.waitState(t, "t1", store.StateTornDown)
+	f.waitState(t, "t1", stateTornDown)
 }

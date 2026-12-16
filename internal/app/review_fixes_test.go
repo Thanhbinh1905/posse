@@ -26,7 +26,7 @@ func forcePushBareMain(t *testing.T, fixture *prMergeFixture) string {
 }
 
 func TestReviewForcePushedOriginIsRefusedOnCheckedOutDefault(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+	fixture := newPRMergeFixture(t, "pr", stateWorking)
 	before := strings.TrimSpace(gitTest(t, fixture.repo, "rev-parse", "refs/heads/main"))
 	forcePushBareMain(t, fixture)
 	cfg, _ := config.Load(fixture.home, fixture.project.Name)
@@ -39,7 +39,7 @@ func TestReviewForcePushedOriginIsRefusedOnCheckedOutDefault(t *testing.T) {
 }
 
 func TestReviewForcePushedOriginIsRefusedWhenDefaultNotCheckedOut(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+	fixture := newPRMergeFixture(t, "pr", stateWorking)
 	gitTest(t, fixture.repo, "checkout", "-b", "feature")
 	before := strings.TrimSpace(gitTest(t, fixture.repo, "rev-parse", "refs/heads/main"))
 	forcePushBareMain(t, fixture)
@@ -53,7 +53,7 @@ func TestReviewForcePushedOriginIsRefusedWhenDefaultNotCheckedOut(t *testing.T) 
 }
 
 func TestReviewNoOriginDoesNothing(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+	fixture := newPRMergeFixture(t, "pr", stateWorking)
 	gitTest(t, fixture.repo, "remote", "remove", "origin")
 	cfg, _ := config.Load(fixture.home, fixture.project.Name)
 	result, err := fixture.service.syncProjectRoot(context.Background(), fixture.db, fixture.project, cfg, true)
@@ -67,20 +67,20 @@ func TestReviewNoOriginDoesNothing(t *testing.T) {
 
 // Two watched PRs in different repositories wedge prepareProject.
 func TestReviewCrossRepoPRsWedgeReconcile(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
+	fixture := newPRMergeFixture(t, "pr", stateDone)
 	if code, out, e := fixture.run("merge", "t1"); code != 0 {
 		t.Fatalf("merge %s %s", out, e)
 	}
 	ctx := context.Background()
-	id, err := fixture.db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 2, Type: "change", Title: "other", State: store.StateSpawning, MergeMode: "pr", Branch: "posse/t2", BaseRef: "main", AutonomyMerge: "ask"})
+	id, err := fixture.db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 2, Type: "change", Title: "other", State: store.StateActive, MergeMode: "pr", Branch: "posse/t2", BaseRef: "main", AutonomyMerge: "ask"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = fixture.db.Transition(ctx, id, store.StateSpawning, store.StateWorking, "cli", "x")
-	_ = fixture.db.Transition(ctx, id, store.StateWorking, store.StateDone, "cli", "x")
+	_ = declareForTest(ctx, fixture.db, id, "working")
+	_ = declareForTest(ctx, fixture.db, id, "done")
 	_ = fixture.db.UpdateTaskMerge(ctx, id, "https://github.com/other/fork/pull/3", "")
-	_ = fixture.db.Transition(ctx, id, store.StateDone, store.StateMerging, "cli", "x")
-	_, _ = fixture.db.ExecContext(ctx, `UPDATE tasks SET state='merging', pr_url='https://github.com/other/fork/pull/3' WHERE id=?`, id)
+	_ = declareForTest(ctx, fixture.db, id, "merging")
+	_, _ = fixture.db.ExecContext(ctx, `UPDATE tasks SET pr_url='https://github.com/other/fork/pull/3' WHERE id=?`, id)
 	cfg, _ := config.Load(fixture.home, fixture.project.Name)
 	for attempt := 0; attempt < 3; attempt++ {
 		if err := fixture.service.pollProjectPullRequests(ctx, fixture.db, fixture.project, cfg, true); err != nil {
@@ -103,11 +103,11 @@ func TestReviewCrossRepoPRsWedgeReconcile(t *testing.T) {
 	_, _ = fixture.db.ExecContext(ctx, `UPDATE tasks SET pane_id='w3:p1', herdr_workspace_id='w3', pane_label='posse:shop:t2' WHERE id=?`, id)
 	worktree3 := filepath.Join(fixture.root, "sandbox-t3")
 	gitTest(t, fixture.repo, "worktree", "add", "-b", "posse/t3", worktree3, "refs/heads/main")
-	task3, err := fixture.db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 3, Type: "change", Title: "working task", State: store.StateSpawning, MergeMode: "pr", Branch: "posse/t3", BaseRef: "main", WorktreePath: worktree3, HerdrWorkspaceID: "w4", PaneID: "w4:p1", PaneLabel: "posse:shop:t3"})
+	task3, err := fixture.db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 3, Type: "change", Title: "working task", State: store.StateActive, MergeMode: "pr", Branch: "posse/t3", BaseRef: "main", WorktreePath: worktree3, HerdrWorkspaceID: "w4", PaneID: "w4:p1", PaneLabel: "posse:shop:t3"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.db.Transition(ctx, task3, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(ctx, fixture.db, task3, "working"); err != nil {
 		t.Fatal(err)
 	}
 	fake.SnapshotValue.Panes = append(fake.SnapshotValue.Panes, herdr.Pane{PaneID: "w4:p1", WorkspaceID: "w4", Label: "posse:shop:t3", CWD: worktree3, Agent: "claude", AgentStatus: "working"})
@@ -124,7 +124,7 @@ func TestReviewCrossRepoPRsWedgeReconcile(t *testing.T) {
 	fixture.test.Chdir(worktree3)
 	cli := fixture.service.CLI()
 	cli.Out, cli.ErrOut = &fixture.output, &fixture.errOut
-	if code := cli.Run([]string{"signal", "working", "Still making progress"}); code != 0 {
+	if code := cli.Run([]string{"signal", "ask", "Still making progress"}); code != 0 {
 		t.Fatalf("signal was blocked by another Task's PR watch failure: exit=%d output=%s error=%s", code, fixture.output.String(), fixture.errOut.String())
 	}
 	fixture.test.Chdir(fixture.repo)
@@ -135,7 +135,7 @@ func TestReviewCrossRepoPRsWedgeReconcile(t *testing.T) {
 
 // A merged Task whose auto teardown fails wedges every reconcile.
 func TestReviewAutoTeardownFailureWedgesReconcile(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
+	fixture := newPRMergeFixture(t, "pr", stateDone)
 	mount, err := fixture.db.ExecContext(context.Background(), `INSERT INTO mounts(project_id,n,path,state,task_id) VALUES(?,1,?,'held',?)`, fixture.project.ID, fixture.worktree, fixture.task.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -160,11 +160,11 @@ func TestReviewAutoTeardownFailureWedgesReconcile(t *testing.T) {
 	fixture.setGraphQLState(t, "MERGED", "SUCCESS", "APPROVED", "MERGEABLE", fixture.headSHA, fixture.headSHA)
 	worktree2 := filepath.Join(fixture.root, "sandbox-t2")
 	gitTest(t, fixture.repo, "worktree", "add", "-b", "posse/t2", worktree2, "refs/heads/main")
-	task2, err := fixture.db.CreateTask(context.Background(), fixture.project.ID, store.Task{Seq: 2, Type: "change", Title: "other", State: store.StateSpawning, MergeMode: "pr", Branch: "posse/t2", BaseRef: "main", WorktreePath: worktree2, HerdrWorkspaceID: "w3", PaneID: "w3:p1", PaneLabel: "posse:shop:t2"})
+	task2, err := fixture.db.CreateTask(context.Background(), fixture.project.ID, store.Task{Seq: 2, Type: "change", Title: "other", State: store.StateActive, MergeMode: "pr", Branch: "posse/t2", BaseRef: "main", WorktreePath: worktree2, HerdrWorkspaceID: "w3", PaneID: "w3:p1", PaneLabel: "posse:shop:t2"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.db.Transition(context.Background(), task2, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(context.Background(), fixture.db, task2, "working"); err != nil {
 		t.Fatal(err)
 	}
 	fake.SnapshotValue.Panes = append(fake.SnapshotValue.Panes, herdr.Pane{PaneID: "w3:p1", WorkspaceID: "w3", Label: "posse:shop:t2", CWD: worktree2, Agent: "claude", AgentStatus: "working"})
@@ -224,7 +224,7 @@ func TestReviewAutoTeardownFailureWedgesReconcile(t *testing.T) {
 	fixture.test.Chdir(worktree2)
 	cli := fixture.service.CLI()
 	cli.Out, cli.ErrOut = &fixture.output, &fixture.errOut
-	if code := cli.Run([]string{"signal", "working", "Task two still works"}); code != 0 {
+	if code := cli.Run([]string{"signal", "ask", "Task two still works"}); code != 0 {
 		t.Fatalf("signal was blocked by another Task's teardown failure: exit=%d output=%s error=%s", code, fixture.output.String(), fixture.errOut.String())
 	}
 	fixture.test.Chdir(fixture.repo)
@@ -243,7 +243,7 @@ func TestReviewAutoTeardownFailureWedgesReconcile(t *testing.T) {
 		t.Fatalf("Watch did not retry Teardown after the pane disappeared: %d %s %s", code, output, errOutput)
 	}
 	completed, err := fixture.db.TaskByID(context.Background(), fixture.project.ID, fixture.task.ID)
-	if err != nil || completed.State != store.StateTornDown {
+	if err != nil || completed.State != store.StateClosed {
 		t.Fatalf("Watch did not finish Teardown after the blocker cleared: task=%#v err=%v", completed, err)
 	}
 	var sandboxState string
@@ -254,7 +254,7 @@ func TestReviewAutoTeardownFailureWedgesReconcile(t *testing.T) {
 
 // A hanging gh stalls every reconciling command.
 func TestReviewHangingGHStallsShow(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
+	fixture := newPRMergeFixture(t, "pr", stateDone)
 	if code, out, e := fixture.run("merge", "t1"); code != 0 {
 		t.Fatalf("merge %s %s", out, e)
 	}
@@ -274,7 +274,7 @@ func TestReviewHangingGHStallsShow(t *testing.T) {
 
 // Closed PR -> done -> merge again: task is stuck in merging with no Notice.
 func TestReviewRemergeAfterClosedPR(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
+	fixture := newPRMergeFixture(t, "pr", stateDone)
 	if code, out, e := fixture.run("merge", "t1"); code != 0 {
 		t.Fatalf("merge %s %s", out, e)
 	}
@@ -296,13 +296,13 @@ func TestReviewRemergeAfterClosedPR(t *testing.T) {
 		t.Fatal(err)
 	}
 	decisions, decisionErr := fixture.db.Decisions(ctx, fixture.project.ID, true)
-	if task.State != store.StateMerging || task.PRURL != "https://github.com/acme/shop/pull/17" || observations != 1 || countNoticeKind(notices, "pr_closed") != 1 || decisionErr != nil || len(decisions) != 1 || decisions[0].Kind != "pr_closed" {
+	if legacyState(task) != stateMerging || task.PRURL != "https://github.com/acme/shop/pull/17" || observations != 1 || countNoticeKind(notices, "pr_closed") != 1 || decisionErr != nil || len(decisions) != 1 || decisions[0].Kind != "pr_closed" {
 		t.Fatalf("closed PR did not raise a stable Decision: task=%#v notices=%#v decisions=%#v err=%v", task, notices, decisions, decisionErr)
 	}
 }
 
 func TestReviewMergedConflictBranchPush(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
+	fixture := newPRMergeFixture(t, "pr", stateDone)
 	if code, out, e := fixture.run("merge", "t1"); code != 0 {
 		t.Fatalf("merge %s %s", out, e)
 	}
@@ -310,7 +310,7 @@ func TestReviewMergedConflictBranchPush(t *testing.T) {
 	gitTest(t, fixture.worktree, "fetch", "origin")
 	gitTest(t, fixture.worktree, "merge", "--no-edit", "origin/main")
 	ctx := context.Background()
-	_ = fixture.db.Transition(ctx, fixture.task.ID, store.StateMerging, store.StateWorking, "lead", "fix")
+	_ = declareForTest(ctx, fixture.db, fixture.task.ID, "working")
 	_ = fixture.db.ClearTaskGatedSHA(ctx, fixture.task.ID)
 	newHead := strings.TrimSpace(gitTest(t, fixture.worktree, "rev-parse", "HEAD"))
 	fixture.setGHHead(t, newHead)
@@ -330,7 +330,7 @@ func TestReviewMergedConflictBranchPush(t *testing.T) {
 }
 
 func TestReviewInterruptedPRCreateIsAdoptedOnReconcile(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
+	fixture := newPRMergeFixture(t, "pr", stateDone)
 	ctx := context.Background()
 	if err := fixture.db.SetTaskGatedSHA(ctx, fixture.task.ID, fixture.headSHA); err != nil {
 		t.Fatal(err)
@@ -351,7 +351,7 @@ func TestReviewInterruptedPRCreateIsAdoptedOnReconcile(t *testing.T) {
 		t.Fatal(err)
 	}
 	task, err := fixture.db.Task(ctx, fixture.project.ID, "t1")
-	if err != nil || task.State != store.StateMerging || task.PRURL != "https://github.com/acme/shop/pull/18" {
+	if err != nil || legacyState(task) != stateMerging || task.PRURL != "https://github.com/acme/shop/pull/18" {
 		t.Fatalf("interrupted PR create was not adopted: task=%#v err=%v", task, err)
 	}
 	intents, err := fixture.db.Actions(ctx, fixture.project.ID)
@@ -363,7 +363,7 @@ func TestReviewInterruptedPRCreateIsAdoptedOnReconcile(t *testing.T) {
 func TestInspectionDefersOpenPRRecoveryUntilLeadIsLive(t *testing.T) {
 	for _, status := range []string{"stopped", "exited"} {
 		t.Run(status, func(t *testing.T) {
-			fixture := newPRMergeFixture(t, "pr", store.StateDone)
+			fixture := newPRMergeFixture(t, "pr", stateDone)
 			ctx := context.Background()
 			if err := fixture.db.SetTaskGatedSHA(ctx, fixture.task.ID, fixture.headSHA); err != nil {
 				t.Fatal(err)
@@ -389,7 +389,7 @@ func TestInspectionDefersOpenPRRecoveryUntilLeadIsLive(t *testing.T) {
 
 func TestReviewReconcileFailuresDoNotBlockCommandSurface(t *testing.T) {
 	t.Run("checkout sync", func(t *testing.T) {
-		fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+		fixture := newPRMergeFixture(t, "pr", stateWorking)
 		workerRoot := addReviewWorkingTask(t, fixture, 2)
 		offlineRemote := fixture.remote + ".offline"
 		if err := os.Rename(fixture.remote, offlineRemote); err != nil {
@@ -408,7 +408,7 @@ func TestReviewReconcileFailuresDoNotBlockCommandSurface(t *testing.T) {
 	})
 
 	t.Run("interrupted intent", func(t *testing.T) {
-		fixture := newPRMergeFixture(t, "pr", store.StateDone)
+		fixture := newPRMergeFixture(t, "pr", stateDone)
 		workerRoot := addReviewWorkingTask(t, fixture, 2)
 		ctx := context.Background()
 		if err := fixture.db.SetTaskGatedSHA(ctx, fixture.task.ID, fixture.headSHA); err != nil {
@@ -437,7 +437,7 @@ func TestReviewReconcileFailuresDoNotBlockCommandSurface(t *testing.T) {
 	})
 
 	t.Run("Herdr snapshot unavailable", func(t *testing.T) {
-		fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+		fixture := newPRMergeFixture(t, "pr", stateWorking)
 		workerRoot := addReviewWorkingTask(t, fixture, 2)
 		fake := fixture.service.Herdr.(*herdr.Fake)
 		fake.Errors["session.snapshot"] = &herdr.Error{Code: "herdr_unavailable", Message: "simulated snapshot outage"}
@@ -448,7 +448,7 @@ func TestReviewReconcileFailuresDoNotBlockCommandSurface(t *testing.T) {
 	})
 
 	t.Run("timed out gh", func(t *testing.T) {
-		fixture := newPRMergeFixture(t, "pr", store.StateDone)
+		fixture := newPRMergeFixture(t, "pr", stateDone)
 		workerRoot := addReviewWorkingTask(t, fixture, 2)
 		if code, output, errOutput := fixture.run("merge", "t1"); code != 0 {
 			t.Fatalf("open PR exit=%d output=%s error=%s", code, output, errOutput)
@@ -472,14 +472,14 @@ func addReviewWorkingTask(t *testing.T, fixture *prMergeFixture, sequence int) s
 	branch := fmt.Sprintf("posse/t%d", sequence)
 	gitTest(t, fixture.repo, "worktree", "add", "-b", branch, worktree, "refs/heads/main")
 	taskID, err := fixture.db.CreateTask(context.Background(), fixture.project.ID, store.Task{
-		Seq: sequence, Type: "change", Title: "working task", State: store.StateSpawning, MergeMode: "pr", Branch: branch,
+		Seq: sequence, Type: "change", Title: "working task", State: store.StateActive, MergeMode: "pr", Branch: branch,
 		BaseRef: "main", WorktreePath: worktree, HerdrWorkspaceID: fmt.Sprintf("w%d", sequence+1),
 		PaneID: fmt.Sprintf("w%d:p1", sequence+1), PaneLabel: fmt.Sprintf("posse:shop:t%d", sequence),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.db.Transition(context.Background(), taskID, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(context.Background(), fixture.db, taskID, "working"); err != nil {
 		t.Fatal(err)
 	}
 	fake := fixture.service.Herdr.(*herdr.Fake)
@@ -507,7 +507,7 @@ func assertReviewCommandSurface(t *testing.T, fixture *prMergeFixture, workerRoo
 	fixture.test.Chdir(workerRoot)
 	cli := fixture.service.CLI()
 	cli.Out, cli.ErrOut = &fixture.output, &fixture.errOut
-	if code := cli.Run([]string{"signal", "working", "still making progress"}); code != 0 {
+	if code := cli.Run([]string{"signal", "ask", "still making progress"}); code != 0 {
 		t.Fatalf("signal failed during reconciliation: exit=%d output=%s error=%s", code, fixture.output.String(), fixture.errOut.String())
 	}
 	fixture.test.Chdir(fixture.repo)

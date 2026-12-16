@@ -117,7 +117,7 @@ func currentTaskBaseRef(ctx context.Context, project store.Project, task store.T
 	}
 }
 
-// failedStartEmpty reports whether a failed Task never reached working and its
+// failedStartEmpty reports whether a Task never began a turn and its
 // held Sandbox proves empty, so Teardown can release it without a discard.
 func (s *Service) failedStartEmpty(ctx context.Context, db *store.DB, project store.Project, task store.Task) (bool, error) {
 	neverStarted, err := taskNeverStarted(ctx, db, task)

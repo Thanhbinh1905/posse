@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/confine"
-	"github.com/thanhbinh1905/posse/internal/store"
 )
 
 // The User switches Claude accounts and approves resuming the old account's
@@ -74,7 +73,7 @@ func TestRelaunchAfterClaudeAccountSwitch(t *testing.T) {
 		t.Fatalf("relaunch after the account switch failed: %v\n%s", err, output)
 	}
 	current := fixture.mustTask(t, "t1")
-	if current.State != store.StateWorking || current.Launches != initial.Launches+1 {
+	if legacyState(current) != stateWorking || current.Launches != initial.Launches+1 {
 		t.Fatalf("relaunch: state=%s launches %d -> %d, want working and one more launch\n%s", current.State, initial.Launches, current.Launches, output)
 	}
 }

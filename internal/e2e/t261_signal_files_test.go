@@ -90,7 +90,7 @@ func TestSignalFilesAcceptOwnTaskScratchAndRejectOtherRoots(t *testing.T) {
 	if output := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "start", "--brief", researchBrief, "--name", "research-signals"); !strings.Contains(output, "t3") {
 		t.Fatalf("Research start did not return t3: %s", output)
 	}
-	fixture.waitState(t, "t3", store.StateWorking)
+	fixture.waitState(t, "t3", stateWorking)
 	research := fixture.task(t, "t3")
 	researchScratch := filepath.Join(fixture.home, "scratch", "shop", "t3")
 	if err := os.WriteFile(filepath.Join(changeScratch, "foreign-report.md"), []byte("foreign report\n"), 0o600); err != nil {
@@ -132,12 +132,12 @@ func TestSignalFilesAcceptOwnTaskScratchAndRejectOtherRoots(t *testing.T) {
 	}) {
 		t.Fatal("accepted report file was not copied into the Task record")
 	}
-	fixture.waitState(t, "t3", store.StateReported)
+	fixture.waitState(t, "t3", stateReported)
 
 	// Keep the own-scratch done Report coverage as well as the subdirectory
 	// cwd-relative Report case above. Reports belong to Research/Review.
 	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "start", "--brief", researchBrief, "--name", "research-scratch-report")
-	fixture.waitState(t, "t4", store.StateWorking)
+	fixture.waitState(t, "t4", stateWorking)
 	scratchResearch := fixture.task(t, "t4")
 	report := filepath.Join(fixture.home, "scratch", "shop", "t4", "report.md")
 	if err := os.WriteFile(report, []byte("Scratch report\n"), 0o600); err != nil {
@@ -146,7 +146,7 @@ func TestSignalFilesAcceptOwnTaskScratchAndRejectOtherRoots(t *testing.T) {
 	if code, output := runSignal(scratchResearch, "signal", "done", "Research complete", "--report", report); code != 0 {
 		t.Fatalf("own Task scratch done --report failed: code=%d output=%s", code, output)
 	}
-	fixture.waitState(t, "t4", store.StateReported)
+	fixture.waitState(t, "t4", stateReported)
 	if contents, err := os.ReadFile(filepath.Join(fixture.home, "projects", "shop", "tasks", "t4", "report.md")); err != nil || string(contents) != "Scratch report\n" {
 		t.Fatalf("own Task scratch done Report was not copied: %q %v", contents, err)
 	}

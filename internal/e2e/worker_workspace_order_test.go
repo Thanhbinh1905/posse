@@ -58,7 +58,7 @@ func TestWorkerWorkspaceOrderGroupsTwoProjectsAndRelaunchesOnRealHerdr(t *testin
 				return false
 			}
 			task, err = db.Task(context.Background(), project.ID, taskID)
-			return err == nil && task.State == store.StateWorking
+			return err == nil && legacyState(task) == stateWorking
 		}) {
 			t.Fatalf("%s Worker did not start: %s", name, output)
 		}
@@ -154,7 +154,7 @@ func TestWorkerWorkspaceOrderGroupsTwoProjectsAndRelaunchesOnRealHerdr(t *testin
 	f.fail(t, "t1")
 	f.exitWorker(t, "t1")
 	runPosse(t, f.binary, f.repo, f.leadEnv, "relaunch", "t1")
-	f.waitState(t, "t1", store.StateWorking)
+	f.waitState(t, "t1", stateWorking)
 	shopFirst = f.task(t, "t1")
 	assertBlocks(f.snapshot(t))
 

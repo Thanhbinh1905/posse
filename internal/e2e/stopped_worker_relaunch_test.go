@@ -8,8 +8,6 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
-
-	"github.com/thanhbinh1905/posse/internal/store"
 )
 
 func TestStoppedWorkerPaneCanBeRelaunched(t *testing.T) {
@@ -47,7 +45,7 @@ func TestStoppedWorkerPaneCanBeRelaunched(t *testing.T) {
 					t.Fatalf("relaunch %d/%d failed: %v\n%s", attempt, attempts, err, output)
 				}
 				current := fixture.mustTask(t, "t1")
-				if current.ID != initial.ID || current.Launches != initial.Launches+attempt || current.State != store.StateWorking || current.PaneLabel != initial.PaneLabel || current.WorktreePath != initial.WorktreePath || current.SandboxID != initial.SandboxID || current.Branch != initial.Branch || current.HerdrWorkspaceID != initial.HerdrWorkspaceID {
+				if current.ID != initial.ID || current.Launches != initial.Launches+attempt || legacyState(current) != stateWorking || current.PaneLabel != initial.PaneLabel || current.WorktreePath != initial.WorktreePath || current.SandboxID != initial.SandboxID || current.Branch != initial.Branch || current.HerdrWorkspaceID != initial.HerdrWorkspaceID {
 					t.Fatalf("relaunch %d/%d changed Task or Sandbox identity: initial=%#v current=%#v output=%s", attempt, attempts, initial, current, output)
 				}
 				t.Logf("relaunch %d/%d completed in %s", attempt, attempts, time.Since(started))

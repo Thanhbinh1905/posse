@@ -177,12 +177,12 @@ while IFS= read -r line; do :; done
 	leadEnv = setEnv(leadEnv, "HERDR_PANE_ID", project.LeadPaneID)
 	leadEnv = setEnv(leadEnv, "HERDR_WORKSPACE_ID", project.HerdrWorkspaceID)
 	brief := filepath.Join(root, "brief.md")
-	taskType, expected := "research", store.StateReported
+	taskType, expected := "research", stateReported
 	if strings.HasPrefix(mode, "local-") {
-		taskType, expected = "change", store.StateDone
+		taskType, expected = "change", stateDone
 	}
 	if mode == "failed-discard-ordering" {
-		taskType, expected = "change", store.StateFailed
+		taskType, expected = "change", stateFailed
 	}
 	os.WriteFile(brief, []byte("---\ntype: "+taskType+"\ntitle: Scratch release probe\ndone_when: Report retained and scratch removed\n---\nWrite evidence.\n"), 0600)
 	startEnv := leadEnv
@@ -190,7 +190,7 @@ while IFS= read -r line; do :; done
 	if mode == "failed-discard-ordering" {
 		// Force the CI ordering: the Worker finishes its work while Start has
 		// not yet transitioned the Task out of spawning.
-		startEnv = setEnv(startEnv, "POSSE_INTENT_PAUSE_AT", "start:before:task.working")
+		startEnv = setEnv(startEnv, "POSSE_INTENT_PAUSE_AT", "start:before:pane.metadata")
 		startEnv = setEnv(startEnv, "POSSE_INTENT_PAUSE_FILE", pauseMarker)
 	}
 	startCtx, cancelStart := context.WithCancel(context.Background())
@@ -262,8 +262,8 @@ while IFS= read -r line; do :; done
 			t.Fatalf("Start did not pause before its working transition: %s", reason)
 		}
 		spawning, err := db.Task(context.Background(), project.ID, "t1")
-		if err != nil || spawning.State != store.StateSpawning {
-			t.Fatalf("paused Worker Task = %#v, %v; want spawning", spawning, err)
+		if err != nil || spawning.State != store.StateActive || spawning.Declared != "" {
+			t.Fatalf("paused Worker Task = %#v, %v; want active without a declaration", spawning, err)
 		}
 		if _, err := os.Stat(filepath.Join(root, "signal.log")); !os.IsNotExist(err) {
 			t.Fatalf("Worker attempted to signal before working: %v", err)
@@ -285,7 +285,7 @@ while IFS= read -r line; do :; done
 	if startErr != nil {
 		t.Fatalf("Start failed: %v %s", startErr, startOutput.String())
 	}
-	if current, err := db.Task(context.Background(), project.ID, "t1"); err != nil || current.State != store.StateWorking {
+	if current, err := db.Task(context.Background(), project.ID, "t1"); err != nil || legacyState(current) != stateWorking {
 		t.Fatalf("Worker Task did not reach working before its Signal: %#v %v", current, err)
 	}
 	if err := os.WriteFile(filepath.Join(root, "task-working"), []byte("working\n"), 0o600); err != nil {
@@ -294,7 +294,7 @@ while IFS= read -r line; do :; done
 	var task store.Task
 	if ok, reason := waitForEvent(t, func() bool {
 		task, err = db.Task(context.Background(), project.ID, "t1")
-		return err == nil && task.State == expected
+		return err == nil && legacyState(task) == expected
 	}, taskEnded); !ok {
 		signal, _ := os.ReadFile(filepath.Join(root, "signal.log"))
 		log, _ := os.ReadFile(filepath.Join(root, "worker-test.log"))
@@ -334,8 +334,8 @@ while IFS= read -r line; do :; done
 		for _, transition := range []struct {
 			from, to store.State
 			source   string
-		}{{store.StateSpawning, store.StateWorking, "cli"}, {store.StateWorking, store.StateDone, "worker"}, {store.StateDone, store.StateReported, "cli"}} {
-			if err := db.Transition(context.Background(), otherID, transition.from, transition.to, transition.source, "isolated other Task fixture"); err != nil {
+		}{{stateSpawning, stateWorking, "cli"}, {stateWorking, stateDone, "worker"}, {stateDone, stateReported, "cli"}} {
+			if err := declareForTest(context.Background(), db, otherID, string(transition.to)); err != nil {
 				current, readErr := db.TaskByID(context.Background(), project.ID, otherID)
 				t.Fatalf("transition unrelated Task %s -> %s failed: %v; current=%#v lookup=%v", transition.from, transition.to, err, current, readErr)
 			}

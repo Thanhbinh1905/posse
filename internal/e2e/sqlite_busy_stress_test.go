@@ -57,7 +57,7 @@ func TestConcurrentWatchSignalsAndLeadCommandsNeverReturnStoreBusy(t *testing.T)
 		var group sync.WaitGroup
 		for _, worker := range workers {
 			note := "concurrent store stress " + time.Now().Format(time.RFC3339Nano)
-			args := []string{"signal", "working", note}
+			args := []string{"signal", "ask", note}
 			group.Add(1)
 			go func(worker stressWorker, args []string) {
 				defer group.Done()
@@ -96,7 +96,7 @@ func TestConcurrentWatchSignalsAndLeadCommandsNeverReturnStoreBusy(t *testing.T)
 			t.Fatalf("Task %d recorded %d Signals under load, want %d", worker.taskID, len(signals), iterations)
 		}
 		for _, signal := range signals {
-			if signal.Verb != "working" {
+			if signal.Verb != "ask" {
 				t.Fatalf("Task %d recorded unexpected Signal: %#v", worker.taskID, signal)
 			}
 		}
@@ -161,7 +161,7 @@ func createStressWorkers(t *testing.T, f *prLifecycleFixture, workerCount int, b
 			t.Fatalf("acquire isolated Worker %d Sandbox: %v", seq, err)
 		}
 		gitTest(t, f.env, f.repo, "worktree", "add", "-b", branch, sandbox.Path, "main")
-		if err := f.db.Transition(ctx, taskID, store.StateSpawning, store.StateWorking, "cli", "Worker ready"); err != nil {
+		if err := declareForTest(ctx, f.db, taskID, "working"); err != nil {
 			t.Fatalf("start isolated Worker %d Task: %v", seq, err)
 		}
 		workerEnv := setEnv(f.env, "HERDR_ENV", "1")

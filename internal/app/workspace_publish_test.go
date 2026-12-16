@@ -24,7 +24,7 @@ func TestWorkspaceWorkerPublishesOnlyItsPRMemberAndLeadGates(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	if err := f.db.Transition(ctx, f.task.ID, store.StateDone, store.StateWorking, "lead", "publish test"); err != nil {
+	if err := declareForTest(ctx, f.db, f.task.ID, "working"); err != nil {
 		t.Fatal(err)
 	}
 	origin := filepath.Join(f.workspace, "worker")
@@ -64,8 +64,8 @@ esac
 	if code := f.run("publish", "--repo", "e2e-tool", "Worker summary"); code == 0 {
 		t.Fatalf("local member published: %s", f.out.String())
 	}
-	if code := f.run("signal", "done", "Worker summary"); code == 0 {
-		t.Fatalf("unpublished PR member accepted: %s", f.out.String())
+	if code := f.run("signal", "done", "Worker summary"); code != 0 || !strings.Contains(f.out.String(), "no_pr") {
+		t.Fatalf("done without the member PR lacks no_pr: %d %s", code, f.out.String())
 	}
 	if code := f.run("publish", "--repo", "worker", "Worker summary"); code != 0 || !strings.Contains(f.out.String(), url) {
 		t.Fatalf("publish: %d %s task=%#v state=%s", code, f.out.String(), f.task, f.state())
@@ -86,11 +86,6 @@ esac
 	if err != nil || strings.Count(string(calls), "pr create") != 1 || !strings.Contains(string(calls), "--base staging") {
 		t.Fatalf("workspace PR target or duplicate-free republish failed: %s (%v)", calls, err)
 	}
-	t.Setenv("POSSE_TEST_GH_SOURCE", "another/worker")
-	if code := f.run("signal", "done", "Worker summary"); code == 0 || !strings.Contains(f.out.String(), "pr_head_mismatch") {
-		t.Fatalf("accepted a fork PR for the member: %d %s", code, f.out.String())
-	}
-	t.Setenv("POSSE_TEST_GH_SOURCE", "acme/worker")
 	if code := f.run("signal", "done", "Worker summary"); code != 0 {
 		t.Fatalf("done: %d %s", code, f.out.String())
 	}
@@ -100,7 +95,7 @@ esac
 	if code := f.run("merge", "t1"); code == 0 || !strings.Contains(f.out.String(), "pr_head_mismatch") {
 		t.Fatalf("Merge accepted a fork PR: %d %s", code, f.out.String())
 	}
-	if f.state() != store.StateDone {
+	if f.state() != stateDone {
 		t.Fatalf("invalid PR passed Gate: %s", f.state())
 	}
 	t.Setenv("POSSE_TEST_GH_SOURCE", "acme/worker")
@@ -108,7 +103,7 @@ esac
 		t.Fatalf("merge: %d %s", code, f.out.String())
 	}
 	repos := f.repos()
-	if repos["worker"].State != store.TaskRepoMerge || repos["worker"].PRURL != url || repos["e2e-tool"].State != store.TaskRepoGated || f.state() != store.StateMerging {
+	if repos["worker"].State != store.TaskRepoMerge || repos["worker"].PRURL != url || repos["e2e-tool"].State != store.TaskRepoGated || f.state() != stateMerging {
 		t.Fatalf("Merge changed the member states: %#v / %s", repos, f.state())
 	}
 	calls, err = os.ReadFile(log)

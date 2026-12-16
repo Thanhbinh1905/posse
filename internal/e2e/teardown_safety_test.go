@@ -5,7 +5,10 @@ package e2e
 import (
 	"bytes"
 	"context"
+	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
@@ -45,10 +48,21 @@ func markTaskReported(t *testing.T, f *workerTabsFixture, task store.Task) {
 	}
 	defer db.Close()
 	ctx := context.Background()
-	if err := db.Transition(ctx, task.ID, store.StateWorking, store.StateDone, "worker", "E2E marks the completed Worker done"); err != nil {
+	if _, err := db.ExecContext(ctx, `UPDATE tasks SET type='research' WHERE id=?`, task.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, task.ID, store.StateDone, store.StateReported, "cli", "E2E records the completed Worker report"); err != nil {
+	project, err := db.ProjectByID(ctx, task.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	artifacts := filepath.Join(f.home, "projects", project.Name, "tasks", fmt.Sprintf("t%d", task.Seq))
+	if err := os.MkdirAll(artifacts, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(artifacts, "report.md"), []byte("Report.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := declareForTest(ctx, db, task.ID, "reported"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -127,7 +141,7 @@ func TestDiscardTeardownIntentWinsAgainstLostDetector(t *testing.T) {
 	if listErr != nil {
 		t.Fatalf("concurrent posse list: %v\n%s", listErr, listOutput)
 	}
-	if current := f.task(t, "t1"); current.State != store.StateWorking {
+	if current := f.task(t, "t1"); legacyState(current) != stateWorking {
 		t.Fatalf("lost detector changed Task state during admitted discard: %s", current.State)
 	}
 	db, err = store.Open(f.home)
@@ -164,7 +178,7 @@ func TestDiscardTeardownIntentWinsAgainstLostDetector(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("discard did not finish after releasing the pane-close boundary")
 	}
-	if current := f.task(t, "t1"); current.State != store.StateTornDown {
+	if current := f.task(t, "t1"); legacyState(current) != stateTornDown {
 		t.Fatalf("Task state after discard = %s", current.State)
 	}
 }
@@ -185,7 +199,7 @@ func TestTeardownStopsRetainedShellByVerifiedIdentity(t *testing.T) {
 	if !waitForCondition(5*time.Second, func() bool { return syscall.Kill(shellPID, 0) != nil }) {
 		t.Fatalf("retained Worker shell PID %d survived Teardown", shellPID)
 	}
-	if taskAfter := f.task(t, "t1"); taskAfter.State != store.StateTornDown {
+	if taskAfter := f.task(t, "t1"); legacyState(taskAfter) != stateTornDown {
 		t.Fatalf("Task state after Teardown = %s", taskAfter.State)
 	}
 	paneAlive := false

@@ -22,7 +22,7 @@ func TestContractI2DiscardPreservesUnmergedWork(t *testing.T) {
 		t.Fatalf("refused discard lost %s", head)
 	}
 	f.ok(t, f.repo, f.leadEnv, "teardown", "t1", "--discard", "--user-approved", "Discard this change but preserve its work")
-	f.state(t, "t1", "torn-down")
+	f.state(t, "t1", "discarded")
 	bundles, err := filepath.Glob(filepath.Join(f.home, "projects", "shop", "tasks", "t1", "discard", "*.bundle"))
 	if err != nil || len(bundles) != 1 {
 		t.Fatalf("recoverable bundles: %v (%v)", bundles, err)
@@ -91,9 +91,14 @@ func TestContractI4ConfiguredSkillRequired(t *testing.T) {
 	task := f.start(t, "t1", "change", "")
 	f.commit(t, task, "skill.txt")
 	env := f.workerEnv(t, task)
-	f.refused(t, task.Worktree, env, "signal", "done", "Finished without skill", "--turn", "launch:1")
-	if state := f.show(t, "t1").State; state == "done" {
-		t.Fatal("unused configured skill admitted done")
+	if out, err := f.command(t, task.Worktree, env, "signal", "done", "Finished without skill"); err == nil || !strings.Contains(out, "skills_unused") {
+		t.Fatalf("done with an unused configured skill was not refused with skills_unused: err=%v\n%s", err, out)
+	}
+	if task := f.show(t, "t1"); task.Declared == "done" || !strings.Contains(task.DoneRefused, "posse-unslop") {
+		t.Fatalf("refused done is not shown with its unused skill: %+v", task)
+	}
+	if status := f.ok(t, task.Worktree, env, "status"); !strings.Contains(status, "done_refused: posse-unslop") {
+		t.Fatalf("posse status does not show the refused done:\n%s", status)
 	}
 	f.ok(t, task.Worktree, env, "_event", "pi", "tool_call", `{"toolName":"read","input":{"path":"/skills/posse-unslop/SKILL.md"}}`)
 	f.done(t, task)

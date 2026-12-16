@@ -199,7 +199,7 @@ func (s *Service) validateDownRequest(ctx context.Context, db *store.DB, execute
 	}
 	var blocking []string
 	for _, task := range tasks {
-		if !execute || task.State == store.StateMerging {
+		if !execute || task.Merging {
 			blocking = append(blocking, taskIDString(task.Seq)+" ("+string(task.State)+")")
 		}
 	}
@@ -228,7 +228,7 @@ func (s *Service) teardownTasksForDown(ctx context.Context, db *store.DB, projec
 		if task.State != store.StateQueued {
 			continue
 		}
-		if err := db.Transition(ctx, task.ID, store.StateQueued, store.StateTornDown, "cli", "Canceled by posse down"); err != nil {
+		if err := db.CloseTask(ctx, task.ID, store.ClosedDiscarded); err != nil {
 			return nil, err
 		}
 		tornDown = append(tornDown, taskIDString(task.Seq))
@@ -242,10 +242,10 @@ func (s *Service) teardownTasksForDown(ctx context.Context, db *store.DB, projec
 		if err != nil {
 			return nil, err
 		}
-		if task.State == store.StateTornDown || listed.State == store.StateQueued {
+		if task.State == store.StateClosed || listed.State == store.StateQueued {
 			continue
 		}
-		if task.State == store.StateMerging {
+		if task.Merging {
 			return nil, axi.Failure("tasks_merging", "Task "+taskIDString(task.Seq)+" started merging during posse down", false, "Wait for the merge to finish, then run `posse down --plan` again")
 		}
 		plan, planErr := task.AdmittedPlan()
@@ -253,9 +253,9 @@ func (s *Service) teardownTasksForDown(ctx context.Context, db *store.DB, projec
 			return nil, admittedPlanFailure(planErr)
 		}
 		inPlace := plan != nil && plan.Execution.Mode == "in-place"
-		discard := !inPlace && task.State != store.StateMerged && task.State != store.StateReported
+		discard := !inPlace && !task.Merged() && !reportedTask(task)
 		taskQuote := ""
-		if discard || inPlace && (task.State == store.StateFailed || task.State == store.StateLost) {
+		if discard || inPlace && !task.Done() {
 			taskQuote = quote
 		}
 		if _, err := s.teardownTask(ctx, db, project, cfg, task, discard, taskQuote, teardownOptions{keepPullRequests: true}); err != nil {
@@ -287,12 +287,12 @@ func (s *Service) downPlan(ctx *axi.Context) error {
 	}
 	taskRows, lost, kept, merging := []any{}, []any{}, []any{}, []string{}
 	for _, task := range tasks {
-		if task.State == store.StateTornDown {
+		if task.State == store.StateClosed {
 			continue
 		}
 		id := taskIDString(task.Seq)
 		taskRows = append(taskRows, axi.Object{{Key: "task", Value: id}, {Key: "state", Value: string(task.State)}, {Key: "title", Value: task.Title}})
-		if task.State == store.StateMerging {
+		if task.Merging {
 			merging = append(merging, id)
 		}
 		if task.PRURL != "" {
@@ -302,7 +302,7 @@ func (s *Service) downPlan(ctx *axi.Context) error {
 		if planErr != nil {
 			return admittedPlanFailure(planErr)
 		}
-		if task.State == store.StateQueued || task.State == store.StateMerged || task.State == store.StateReported || plan != nil && plan.Execution.Mode == "in-place" {
+		if task.State == store.StateQueued || task.Merged() || reportedTask(task) || plan != nil && plan.Execution.Mode == "in-place" {
 			continue
 		}
 		work, err := s.unmergedWork(ctx.Context, project, task)

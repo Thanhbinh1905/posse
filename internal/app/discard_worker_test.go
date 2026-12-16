@@ -7,11 +7,10 @@ import (
 
 	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/config"
-	"github.com/thanhbinh1905/posse/internal/store"
 )
 
 func TestApprovedDiscardRefusesWorkerChangedBeforeIntent(t *testing.T) {
-	f := newPRMergeFixture(t, "local", store.StateWorking)
+	f := newPRMergeFixture(t, "local", stateWorking)
 	attachPRFixtureSandbox(t, f)
 	ctx := context.Background()
 	original, err := f.db.TaskByID(ctx, f.project.ID, f.task.ID)

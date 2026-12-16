@@ -584,39 +584,6 @@ func copyEntry(source, target string, d fs.DirEntry) error {
 	}
 }
 
-// validateWorkspaceChangeSignal checks a workspace Change Task before it may report
-// done: every requested member is clean and at least one has commits.
-func validateWorkspaceChangeSignal(ctx context.Context, db *store.DB, task store.Task) error {
-	repos, err := db.TaskRepos(ctx, task.ID)
-	if err != nil {
-		return err
-	}
-	if len(repos) == 0 {
-		return fmt.Errorf("workspace Task has no member repositories")
-	}
-	changed := 0
-	for _, repo := range repos {
-		status, err := gitStatusOutput(ctx, repo.WorktreePath, "--porcelain")
-		if err != nil {
-			return fmt.Errorf("%s: %w", repo.Repo, err)
-		}
-		if status != "" {
-			return fmt.Errorf("%s: worktree has uncommitted changes", repo.Repo)
-		}
-		ahead, err := commitsAhead(ctx, repo.WorktreePath, repo.BaseRef, "refs/heads/"+task.Branch)
-		if err != nil {
-			return fmt.Errorf("%s: %w", repo.Repo, err)
-		}
-		if ahead > 0 {
-			changed++
-		}
-	}
-	if changed == 0 {
-		return fmt.Errorf("no member has commits on %s", task.Branch)
-	}
-	return nil
-}
-
 func commitsAhead(ctx context.Context, worktree, base, head string) (int, error) {
 	count, err := gitOutput(ctx, worktree, "rev-list", "--count", base+".."+head)
 	if err != nil {

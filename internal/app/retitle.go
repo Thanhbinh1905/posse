@@ -45,7 +45,7 @@ func (s *Service) retitle(ctx *axi.Context, args []string) error {
 	if task.Type != "change" || task.MergeMode != "pr" {
 		return axi.Failure("retitle_refused", "only PR-mode Change Tasks can have a publish title", false)
 	}
-	if task.State == store.StateMerged || task.State == store.StateReported || task.State == store.StateTornDown {
+	if task.Merged() || reportedTask(task) || task.State == store.StateClosed {
 		return axi.Failure("retitle_refused", "a completed Task cannot be retitled", false, "Retitle an open PR before the Task Merges")
 	}
 	if task.PRTitle != title {

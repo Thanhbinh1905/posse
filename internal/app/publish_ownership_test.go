@@ -14,16 +14,16 @@ func TestPublishAdoptsOnlyThisTasksOpenPullRequest(t *testing.T) {
 	const prURL = "https://github.com/acme/shop/pull/17"
 	for _, scenario := range []string{"discarded Task owner", "unknown owner", "own token"} {
 		t.Run(scenario, func(t *testing.T) {
-			fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+			fixture := newPRMergeFixture(t, "pr", stateWorking)
 			ctx := context.Background()
 			var token string
 			switch scenario {
 			case "discarded Task owner":
-				otherID, err := fixture.db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 2, Type: "change", Title: "E2E PR title", State: store.StateSpawning, MergeMode: "pr", Branch: "posse/t2"})
+				otherID, err := fixture.db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 2, Type: "change", Title: "E2E PR title", State: store.StateActive, MergeMode: "pr", Branch: "posse/t2"})
 				if err != nil {
 					t.Fatal(err)
 				}
-				if _, err := fixture.db.ExecContext(ctx, `UPDATE tasks SET state=? WHERE id=?`, store.StateTornDown, otherID); err != nil {
+				if err := declareForTest(ctx, fixture.db, otherID, string(stateTornDown)); err != nil {
 					t.Fatal(err)
 				}
 				if token, err = fixture.db.EnsurePRBodyMarker(ctx, otherID, "", prURL); err != nil {
@@ -60,7 +60,7 @@ func TestPublishAdoptsOnlyThisTasksOpenPullRequest(t *testing.T) {
 			if code == 0 || !strings.Contains(output+stderr, "pr_owner_mismatch") {
 				t.Fatalf("publish adopted a PR of another Task: code=%d output=%s stderr=%s", code, output, stderr)
 			}
-			if scenario == "discarded Task owner" && !strings.Contains(output+stderr, "shop t2 (torn-down)") {
+			if scenario == "discarded Task owner" && !strings.Contains(output+stderr, "shop t2 (closed)") {
 				t.Fatalf("refusal does not name the owning Task: %s %s", output, stderr)
 			}
 			if strings.Contains(calls, "pr edit") || strings.Contains(calls, "pr create") {

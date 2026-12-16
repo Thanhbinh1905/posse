@@ -76,7 +76,7 @@ use = "claude"
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.CreateTask(context.Background(), fixture.project.ID, store.Task{Seq: 1, Type: "change", Title: "Current Worker", ShortName: "current-worker", State: store.StateSpawning}); err != nil {
+	if _, err := db.CreateTask(context.Background(), fixture.project.ID, store.Task{Seq: 1, Type: "change", Title: "Current Worker", ShortName: "current-worker", State: store.StateActive}); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -133,7 +133,7 @@ func TestTicketBlockerCheckPreventsDispatchAndFailsClosed(t *testing.T) {
 }
 
 func TestDispatchWarnsForMissingAndClosedLinkedIssues(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+	fixture := newPRMergeFixture(t, "pr", stateWorking)
 	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte("[defaults]\ndelivery = \"pr\"\nmerge_method = \"squash\"\nauto_teardown = \"never\"\n\n[profiles.deep]\nkind = \"claude\"\n\n[dispatch.default]\nuse = \"deep\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +154,7 @@ func TestDispatchWarnsForMissingAndClosedLinkedIssues(t *testing.T) {
 }
 
 func TestDispatchRejectsMultipleClosingIssues(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+	fixture := newPRMergeFixture(t, "pr", stateWorking)
 	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte("[defaults]\ndelivery = \"pr\"\nmerge_method = \"squash\"\nauto_teardown = \"never\"\n\n[profiles.deep]\nkind = \"claude\"\n\n[dispatch.default]\nuse = \"deep\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +170,7 @@ func TestDispatchRejectsMultipleClosingIssues(t *testing.T) {
 }
 
 func TestShowAndFullListDisplayIssueLinks(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+	fixture := newPRMergeFixture(t, "pr", stateWorking)
 	briefPath := filepath.Join(fixture.home, "projects", "shop", "tasks", "t1", "brief.md")
 	brief := "---\ntype: change\ntitle: E2E Brief title\ndone_when: commit exists\nissues: [12, 16]\nrefs: [18]\n---\nE2E intent\n"
 	if err := os.WriteFile(briefPath, []byte(brief), 0o600); err != nil {

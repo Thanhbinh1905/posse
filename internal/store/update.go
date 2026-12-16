@@ -146,8 +146,9 @@ func (db *DB) PendingIdleMigrations(ctx context.Context) ([]int64, error) {
 
 // RefuseLiveMigration is also called before installing a downloaded build so
 // refusal never leaves the installed binary pointing at a migration it cannot run.
-// liveTaskStates lists the Task states an update must not strand.
-const liveTaskStates = `('spawning','working','needs-decision','blocked','stalled','done','merging')`
+// liveTaskStates lists the Task states an update must not strand, before
+// and after the three-state migration.
+const liveTaskStates = `('active','spawning','working','needs-decision','blocked','stalled','done','merging')`
 
 // LiveNoMistakesTasks lists live Tasks, as "<project> t<seq>", whose frozen
 // plan selects the removed no-mistakes Merge Mode or review policy.
@@ -160,7 +161,7 @@ func (db *DB) LiveNoMistakesTasks(ctx context.Context) ([]string, error) {
 	if hasPlans {
 		planUse = `(CASE WHEN json_valid(t.plan_json) THEN json_extract(t.plan_json,'$.review')='no-mistakes' OR EXISTS(SELECT 1 FROM json_each(t.plan_json,'$.execution.members') m WHERE json_extract(m.value,'$.review')='no-mistakes') ELSE 0 END)`
 	}
-	rows, err := db.QueryContext(ctx, `SELECT p.name, t.seq FROM tasks t JOIN projects p ON p.id=t.project_id WHERE t.state IN `+liveTaskStates+` AND (t.landing_mode='no-mistakes' OR `+planUse+`) ORDER BY p.name, t.seq`)
+	rows, err := db.QueryContext(ctx, `SELECT p.name, t.seq FROM tasks t JOIN projects p ON p.id=t.project_id WHERE t.state IN `+liveTaskStates+` AND t.landed_ref='' AND (t.landing_mode='no-mistakes' OR `+planUse+`) ORDER BY p.name, t.seq`)
 	if err != nil {
 		return nil, err
 	}
@@ -182,7 +183,7 @@ func (db *DB) RefuseLiveMigration(ctx context.Context, pending []int64, force bo
 		return nil
 	}
 	var count int
-	err := db.QueryRowContext(ctx, `SELECT count(*) FROM tasks WHERE state IN `+liveTaskStates).Scan(&count)
+	err := db.QueryRowContext(ctx, `SELECT count(*) FROM tasks WHERE state IN `+liveTaskStates+` AND landed_ref=''`).Scan(&count)
 	if err != nil {
 		return err
 	}

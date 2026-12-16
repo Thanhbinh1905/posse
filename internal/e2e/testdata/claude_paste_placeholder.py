@@ -71,7 +71,7 @@ def handle(text):
         report("idle")
         open(os.path.join(root, "worker-idle-" + task_id), "w").close()
         return
-    match = re.search(r"\| turn ([^\]]+)\]", text)
+    match = re.search(r"\[posse \| Lead -> Worker ", text)
     if "Required CI checks failed" in text:
         with open("e2e-fix-%s.txt" % task_id, "w") as change:
             change.write("fix change %s\n" % task_id)
@@ -79,7 +79,7 @@ def handle(text):
         subprocess.run(["git", "commit", "-q", "-m", "fix worker change " + task_id], check=True)
         run(posse, "publish", "Worker fixed " + task_id)
     if match:
-        run(posse, "signal", "done", "Worker handled instruction", "--pr", pr_url, "--turn", match.group(1))
+        run(posse, "signal", "done", "Worker handled instruction", "--pr", pr_url)
     report("idle")
 
 

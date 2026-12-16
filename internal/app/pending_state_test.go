@@ -25,12 +25,12 @@ func pendingFixture(t *testing.T) (string, store.Project, store.Decision) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := db.Transition(ctx, id, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
+		if err := declareForTest(ctx, db, id, "working"); err != nil {
 			t.Fatal(err)
 		}
 		ids[seq] = id
 	}
-	if err := db.Transition(ctx, ids[1], store.StateWorking, store.StateNeedsDecision, "worker", "Which schema wins?"); err != nil {
+	if _, err := db.AddSignal(ctx, ids[1], "ask", "Which schema wins?", nil); err != nil {
 		t.Fatal(err)
 	}
 	decision, err := db.RaiseDecision(ctx, store.DecisionRequest{ProjectID: project.ID, TaskID: ids[2], Origin: "test:2", Kind: "worker_question", Question: "Spec or code?", Options: []string{"spec", "code"}})
@@ -68,7 +68,7 @@ func TestNeedsYouListsPendingDecisionsAndNeedsDecisionTasks(t *testing.T) {
 		t.Fatalf("needs_you = %v, want t1 and t2", result["needs_you"])
 	}
 	first, second := rows[0].(map[string]any), rows[1].(map[string]any)
-	if first["id"] != "t1" || first["state"] != "needs-decision" || first["reason"] != "Which schema wins?" {
+	if first["id"] != "t1" || first["declared"] != "ask" || first["reason"] != "Which schema wins?" {
 		t.Fatalf("needs-decision Task row = %v", first)
 	}
 	decisions, _ := second["decisions"].([]any)
@@ -97,14 +97,14 @@ func TestPendingBlocksExcludeResolvedDecisionsWithoutWrites(t *testing.T) {
 	}
 	defer db.Close()
 	ctx := context.Background()
-	if _, err := db.ExecContext(ctx, `UPDATE tasks SET state='failed' WHERE project_id=? AND seq=2`, project.ID); err != nil {
+	if err := declareForTest(ctx, db, 2, "failed"); err != nil {
 		t.Fatal(err)
 	}
 	staleDecision, err := db.RaiseDecision(ctx, store.DecisionRequest{ProjectID: project.ID, TaskID: 2, Origin: "test:resolved", Kind: "recovery", Question: "Relaunch?", Options: []string{"relaunch", "discard"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, `UPDATE tasks SET state='done' WHERE project_id=? AND seq=2`, project.ID); err != nil {
+	if err := declareForTest(ctx, db, 2, "done"); err != nil {
 		t.Fatal(err)
 	}
 	var obsoleteAt int64
@@ -219,17 +219,17 @@ func TestNeedsYouListsIdleSlotHolderWhileAnotherTaskWaits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, held, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(ctx, db, held, "working"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, held, store.StateWorking, store.StateDone, "worker", "committed"); err != nil {
+	if err := declareForTest(ctx, db, held, "done"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.CreateTask(ctx, project.ID, store.Task{Seq: 2, Type: "change", Title: "Waiting", State: store.StateQueued, MergeMode: "local"}); err != nil {
 		t.Fatal(err)
 	}
 	long := time.Now().Add(-3 * time.Hour).UnixMilli()
-	for _, statement := range []string{`UPDATE transitions SET at=?`, `UPDATE tasks SET created_at=?`} {
+	for _, statement := range []string{`UPDATE signals SET at=?`, `UPDATE tasks SET created_at=?`} {
 		if _, err := db.ExecContext(ctx, statement, long); err != nil {
 			t.Fatal(err)
 		}

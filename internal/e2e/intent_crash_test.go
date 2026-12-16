@@ -28,7 +28,7 @@ func TestFailedMergeIntentDoesNotPoisonNextCLICommand(t *testing.T) {
 	t.Parallel()
 	harness := newIntentCLIHarness(t)
 	fixture := harness.newProject(t, "merge-failure")
-	taskID, err := fixture.addChangeTask(t, store.StateDone)
+	taskID, err := fixture.addChangeTask(t, stateDone)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +51,7 @@ func TestFailedMergeIntentDoesNotPoisonNextCLICommand(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if task.State != store.StateDone {
+		if legacyState(task) != stateDone {
 			return fmt.Errorf("failed Merge left Task in %s, want done", task.State)
 		}
 		return nil
@@ -72,7 +72,7 @@ func TestLocalMergeReportsConcurrentTeardownOutcomeExactlyOnce(t *testing.T) {
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			fixture := harness.newProject(t, strings.ReplaceAll(scenario.name, " ", "-"))
-			taskID, err := fixture.addChangeTask(t, store.StateDone)
+			taskID, err := fixture.addChangeTask(t, stateDone)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -198,8 +198,8 @@ func TestLocalMergeReportsConcurrentTeardownOutcomeExactlyOnce(t *testing.T) {
 					}
 				}
 				query := `SELECT
-				 (SELECT COUNT(*) FROM transitions WHERE task_id=? AND to_state='merged'),
-				 (SELECT COUNT(*) FROM transitions WHERE task_id=? AND to_state='torn-down'),
+				 (SELECT COUNT(*) FROM tasks WHERE id=? AND (landed_ref<>'' OR close_reason='merged')),
+				 (SELECT COUNT(*) FROM tasks WHERE id=? AND state='closed'),
 				 (SELECT COUNT(*) FROM approvals WHERE task_id=? AND action='merge'),
 				 (SELECT COUNT(*) FROM actions WHERE state='pending' AND task_id=?)`
 				if err := db.QueryRowContext(context.Background(), query, task.ID, task.ID, task.ID, task.ID).Scan(&mergedCount, &tornDownCount, &approvalCount, &intentCount); err != nil {
@@ -214,11 +214,11 @@ func TestLocalMergeReportsConcurrentTeardownOutcomeExactlyOnce(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			wantState, wantSandbox, wantTornDown := store.StateTornDown, "idle", 1
+			wantState, wantSandbox, wantTornDown := stateTornDown, "idle", 1
 			if scenario.failTeardown {
-				wantState, wantSandbox, wantTornDown = store.StateMerged, "held", 0
+				wantState, wantSandbox, wantTornDown = stateMerged, "held", 0
 			}
-			if task.State != wantState || sandbox.State != wantSandbox || mergedCount != 1 || tornDownCount != wantTornDown || approvalCount != 1 || intentCount != 0 {
+			if legacyState(task) != wantState || sandbox.State != wantSandbox || mergedCount != 1 || tornDownCount != wantTornDown || approvalCount != 1 || intentCount != 0 {
 				t.Fatalf("unexpected exactly-once outcome: state=%s sandbox=%s merged=%d torn-down=%d approvals=%d pending actions=%d rows=%#v notices=%#v watch PIDs=%v merge output=%s", task.State, sandbox.State, mergedCount, tornDownCount, approvalCount, intentCount, intents, notices, watchPIDs(fixture.root), mergeOutput.String())
 			}
 		})
@@ -279,7 +279,7 @@ func TestStartCrashImmediatelyAfterTaskCreationIsRecovered(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if task.State != store.StateFailed {
+		if legacyState(task) != stateFailed {
 			return fmt.Errorf("start recovery left Task in %s, want failed", task.State)
 		}
 		if task.PlanJSON != admittedJSON {
@@ -295,7 +295,7 @@ func TestConcurrentRestoresDoNotDoubleRelaunch(t *testing.T) {
 	t.Parallel()
 	harness := newIntentCLIHarness(t)
 	fixture := harness.newProject(t, "concurrent-recovery")
-	_, err := fixture.addChangeTask(t, store.StateWorking)
+	_, err := fixture.addChangeTask(t, stateWorking)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -431,16 +431,16 @@ func TestRealCLIIntentCrashMatrix(t *testing.T) {
 		{command: "start", step: "task.create", phase: "before"},
 		{command: "start", step: "task.create", phase: "after"},
 	}
-	for _, step := range []string{"scratch.create", "sandbox.acquire", "pane.open", "pane.record", "scratch.environment", "repository.prepare", "agent.sequence", "agent.record", "pane.label", "agent.start", "brief.write", "launch.write", "agent.prompt", "pane.metadata", "task.working"} {
+	for _, step := range []string{"scratch.create", "sandbox.acquire", "pane.open", "pane.record", "scratch.environment", "repository.prepare", "agent.sequence", "agent.record", "pane.label", "agent.start", "brief.write", "launch.write", "agent.prompt", "pane.metadata"} {
 		steps = append(steps, crashPoint{"start", step, "before"}, crashPoint{"start", step, "after"})
 	}
-	for _, step := range []string{"gate.record", "task.merging", "notice.create", "approval.record", "merge", "merged_ref.record", "task.merged"} {
+	for _, step := range []string{"gate.record", "notice.create", "approval.record", "merge", "merged_ref.record"} {
 		steps = append(steps, crashPoint{"merge --execute", step, "before"}, crashPoint{"merge --execute", step, "after"})
 	}
 	for _, step := range []string{"approval.record", "discard.capture", "panes.close", "scratch.remove", "sandbox.release", "branch.remove", "task.torn_down"} {
 		steps = append(steps, crashPoint{"teardown", step, "before"}, crashPoint{"teardown", step, "after"})
 	}
-	for _, step := range []string{"git.inspect", "pane.open", "agent.stop", "pane.label", "scratch.environment", "agent.sequence", "agent.record", "pane.metadata", "agent.start", "relaunch.write", "agent.prompt", "task.working", "task.progress"} {
+	for _, step := range []string{"git.inspect", "pane.open", "agent.stop", "pane.label", "scratch.environment", "agent.sequence", "agent.record", "pane.metadata", "agent.start", "relaunch.write", "agent.prompt", "task.progress"} {
 		steps = append(steps, crashPoint{"relaunch", step, "before"}, crashPoint{"relaunch", step, "after"})
 	}
 	for _, item := range steps {
@@ -465,7 +465,7 @@ func TestRealCLIIntentCrashMatrix(t *testing.T) {
 				code, output := fixture.run(t, crashAt, args...)
 				assertCrashExit(t, code, output, crashAt)
 			case "merge --execute":
-				taskID, err = fixture.addChangeTask(t, store.StateDone)
+				taskID, err = fixture.addChangeTask(t, stateDone)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -475,9 +475,9 @@ func TestRealCLIIntentCrashMatrix(t *testing.T) {
 				code, output := fixture.run(t, crashAt, "merge", taskID, "--execute", "--user-approved", "User approved the test merge")
 				assertCrashExit(t, code, output, crashAt)
 			case "teardown":
-				state := store.StateFailed
+				state := stateFailed
 				if item.step == "scratch.remove" {
-					state = store.StateLost
+					state = stateLost
 				}
 				taskID, err = fixture.addChangeTask(t, state)
 				if err != nil {
@@ -515,9 +515,9 @@ func TestRealCLIIntentCrashMatrix(t *testing.T) {
 					}
 				}
 			case "relaunch":
-				initialState := store.StateLost
+				initialState := stateLost
 				if item.step == "task.progress" {
-					initialState = store.StateWorking
+					initialState = stateWorking
 				}
 				taskID, err = fixture.addChangeTask(t, initialState)
 				if err != nil {
@@ -564,14 +564,14 @@ func TestRealCLIIntentCrashMatrix(t *testing.T) {
 				if err := fixture.openDB(t, func(db *store.DB) error {
 					task, err := db.Task(context.Background(), fixture.project.ID, taskID)
 					if store.IsNotFound(err) {
-						task.State = store.StateFailed
+						task.State = stateFailed
 					} else if err != nil {
 						return err
 					}
 					// An interrupted spawn may leave a shell that was never bound
 					// during ownership proof. In that case, retain its pane and Sandbox
 					// rather than signal it based on CWD discovery alone.
-					if task.State == store.StateFailed && len(orphans) != 0 {
+					if legacyState(task) == stateFailed && len(orphans) != 0 {
 						if len(orphans) != 1 || orphans[0].Label != task.PaneLabel {
 							return fmt.Errorf("failed start left unexpected Worker panes: %#v", orphans)
 						}
@@ -594,7 +594,7 @@ func TestRealCLIIntentCrashMatrix(t *testing.T) {
 							return fmt.Errorf("failed start retained pane %s without its shell process", orphans[0].PaneID)
 						}
 					}
-					if task.State == store.StateWorking && (len(orphans) != 1 || orphans[0].Label != task.PaneLabel) {
+					if legacyState(task) == stateWorking && (len(orphans) != 1 || orphans[0].Label != task.PaneLabel) {
 						return fmt.Errorf("working start has panes %#v, want its one labeled Worker pane", orphans)
 					}
 					return nil
@@ -625,30 +625,30 @@ func TestRealCLIIntentCrashMatrix(t *testing.T) {
 				}
 				switch item.command {
 				case "start":
-					if task.State != store.StateFailed && task.State != store.StateWorking {
+					if legacyState(task) != stateFailed && legacyState(task) != stateWorking {
 						return fmt.Errorf("start recovery left Task in %s", task.State)
 					}
 				case "merge --execute":
-					mergeCompleted := item.step == "merge" && item.phase == "after" || item.step == "merged_ref.record" || item.step == "task.merged"
-					wantState := store.StateDone
+					mergeCompleted := item.step == "merge" && item.phase == "after" || item.step == "merged_ref.record"
+					wantState := stateDone
 					if mergeCompleted {
-						wantState = store.StateMerged
+						wantState = stateMerged
 					}
-					if task.State != wantState {
-						return fmt.Errorf("Merge crash at %s/%s recovered Task to %s, want %s", item.phase, item.step, task.State, wantState)
+					if legacyState(task) != wantState {
+						return fmt.Errorf("Merge crash at %s/%s recovered Task to %s, want %s", item.phase, item.step, legacyState(task), wantState)
 					}
 					if mergeCompleted && task.MergedRef != branchSHA || !mergeCompleted && task.MergedRef != "" {
 						return fmt.Errorf("Merge crash at %s/%s recovered merged ref %q, merge completed=%v branch=%q", item.phase, item.step, task.MergedRef, mergeCompleted, branchSHA)
 					}
 				case "teardown":
-					if task.State != store.StateTornDown {
+					if legacyState(task) != stateTornDown {
 						return fmt.Errorf("discard crash at %s/%s recovered Task to %s, want torn-down", item.phase, item.step, task.State)
 					}
 				case "relaunch":
-					if task.State != store.StateLost && task.State != store.StateWorking {
+					if legacyState(task) != stateLost && legacyState(task) != stateWorking {
 						return fmt.Errorf("relaunch recovery left Task in %s", task.State)
 					}
-					if item.step == "task.working" && item.phase == "after" && task.Launches != 1 {
+					if item.step == "task.progress" && item.phase == "after" && task.Launches != 1 {
 						return fmt.Errorf("completed relaunch started %d launches, want one", task.Launches)
 					}
 				}
@@ -657,7 +657,7 @@ func TestRealCLIIntentCrashMatrix(t *testing.T) {
 				t.Fatalf("list output: %s\n%s", output, err)
 			}
 			if item.command == "merge --execute" {
-				mergeCompleted := item.step == "merge" && item.phase == "after" || item.step == "merged_ref.record" || item.step == "task.merged"
+				mergeCompleted := item.step == "merge" && item.phase == "after" || item.step == "merged_ref.record"
 				wantDefaultSHA := defaultSHA
 				if mergeCompleted {
 					wantDefaultSHA = branchSHA
@@ -842,16 +842,16 @@ func (f *intentProjectFixture) addChangeTask(t *testing.T, state store.State) (s
 		_, err = db.AcquireSandbox(ctx, f.project.ID, taskID, filepath.Dir(sandboxPath))
 	}
 	if err == nil {
-		err = db.Transition(ctx, taskID, store.StateSpawning, store.StateWorking, "cli", "started")
+		err = declareForTest(ctx, db, taskID, "working")
 	}
-	if err == nil && state == store.StateDone {
-		err = db.Transition(ctx, taskID, store.StateWorking, store.StateDone, "worker", "Worker completed")
+	if err == nil && state == stateDone {
+		err = declareForTest(ctx, db, taskID, "done")
 	}
-	if err == nil && state == store.StateFailed {
-		err = db.Transition(ctx, taskID, store.StateWorking, store.StateFailed, "worker", "Worker failed")
+	if err == nil && state == stateFailed {
+		err = declareForTest(ctx, db, taskID, "failed")
 	}
-	if err == nil && state == store.StateLost {
-		err = db.Transition(ctx, taskID, store.StateWorking, store.StateLost, "cli", "Worker disappeared")
+	if err == nil && state == stateLost {
+		err = declareForTest(ctx, db, taskID, "lost")
 	}
 	if closeErr := db.Close(); err == nil {
 		err = closeErr

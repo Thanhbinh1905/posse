@@ -68,7 +68,7 @@ func TestWorkspaceProjectWorkerUsesOrderedSubworkspaceAndTeardown(t *testing.T) 
 		}
 		defer db.Close()
 		task, err = db.Task(context.Background(), workspaceProject.ID, "t1")
-		return err == nil && task.State == store.StateWorking
+		return err == nil && legacyState(task) == stateWorking
 	}) {
 		t.Fatalf("Workspace Project Worker did not start: %s", output)
 	}
@@ -128,7 +128,7 @@ func TestWorkspaceProjectWorkerUsesOrderedSubworkspaceAndTeardown(t *testing.T) 
 		}
 		defer db.Close()
 		secondTask, err = db.Task(context.Background(), workspaceProject.ID, "t2")
-		return err == nil && secondTask.State == store.StateWorking
+		return err == nil && legacyState(secondTask) == stateWorking
 	}) {
 		t.Fatalf("second Workspace Project Worker did not start: %s", output)
 	}
@@ -161,7 +161,7 @@ func TestWorkspaceProjectWorkerUsesOrderedSubworkspaceAndTeardown(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(context.Background(), task.ID, store.StateWorking, store.StateFailed, "worker", "relaunch test"); err != nil {
+	if err := declareForTest(context.Background(), db, task.ID, "failed"); err != nil {
 		_ = db.Close()
 		t.Fatal(err)
 	}
@@ -179,7 +179,7 @@ func TestWorkspaceProjectWorkerUsesOrderedSubworkspaceAndTeardown(t *testing.T) 
 		}
 		defer db.Close()
 		current, err := db.Task(context.Background(), workspaceProject.ID, "t1")
-		if err != nil || current.State != store.StateWorking {
+		if err != nil || legacyState(current) != stateWorking {
 			return false
 		}
 		task = current
@@ -199,11 +199,11 @@ func TestWorkspaceProjectWorkerUsesOrderedSubworkspaceAndTeardown(t *testing.T) 
 		}
 		defer db.Close()
 		task, err = db.Task(context.Background(), workspaceProject.ID, "t1")
-		if err != nil || task.State != store.StateWorking {
+		if err != nil || legacyState(task) != stateWorking {
 			return false
 		}
 		secondTask, err = db.Task(context.Background(), workspaceProject.ID, "t2")
-		return err == nil && secondTask.State == store.StateWorking
+		return err == nil && legacyState(secondTask) == stateWorking
 	}) {
 		t.Fatalf("Workspace Project Workers did not restore after Herdr restart: t1=%#v t2=%#v", task, secondTask)
 	}

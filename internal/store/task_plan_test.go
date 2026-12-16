@@ -70,6 +70,11 @@ func TestLiveTasksDoesNotLoadLargePlanInputs(t *testing.T) {
 		)`,
 		`CREATE INDEX tasks_project_state_idx ON tasks(project_id,state,seq)`,
 		`CREATE TABLE task_plan_revisions (task_id INTEGER NOT NULL)`,
+		`CREATE TABLE signals (id INTEGER PRIMARY KEY, task_id INTEGER, verb TEXT, at INTEGER)`,
+		`CREATE TABLE actions (task_id INTEGER, kind TEXT, state TEXT, created_at INTEGER)`,
+		`CREATE TABLE messages (task_id INTEGER, delivered_at INTEGER)`,
+		`CREATE TABLE events (id INTEGER PRIMARY KEY, task_id INTEGER, kind TEXT, received_at INTEGER, data_json TEXT)`,
+		`CREATE TABLE task_repos (task_id INTEGER, state TEXT)`,
 	} {
 		if _, err := db.ExecContext(ctx, statement); err != nil {
 			t.Fatal(err)
@@ -77,7 +82,7 @@ func TestLiveTasksDoesNotLoadLargePlanInputs(t *testing.T) {
 	}
 	inlineInput := strings.Repeat("A", largePlanInputSize)
 	legacyPlan := fmt.Sprintf(`{"inputs":[{"role":"review-round-file","bytes":"%s"},{"role":"review-round-file","bytes":"%s"}]}`, inlineInput, inlineInput)
-	if _, err := db.ExecContext(ctx, `INSERT INTO tasks(id,project_id,seq,state,plan_json) VALUES(1,7,1,'working',?)`, legacyPlan); err != nil {
+	if _, err := db.ExecContext(ctx, `INSERT INTO tasks(id,project_id,seq,state,plan_json) VALUES(1,7,1,'active',?)`, legacyPlan); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.ExecContext(ctx, `INSERT INTO task_plan_revisions(task_id) VALUES(1)`); err != nil {
@@ -221,7 +226,7 @@ func TestPlanInputMigrationExternalizesExistingRowsIdempotently(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	taskID, err := db.CreateTask(ctx, project.ID, Task{Seq: 1, Type: "change", Profile: "deep", MergeMode: "local", State: StateSpawning, PlanJSON: initial})
+	taskID, err := db.CreateTask(ctx, project.ID, Task{Seq: 1, Type: "change", Profile: "deep", MergeMode: "local", State: StateActive, PlanJSON: initial})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -425,9 +430,6 @@ func TestExplicitPlanRevisionInvalidatesEvidenceAndSurvivesRebuild(t *testing.T)
 	if _, err := db.NextTaskLaunchWithIdentity(ctx, id, "deep", "", false); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, id, StateSpawning, StateWorking, "cli", "started"); err != nil {
-		t.Fatal(err)
-	}
 	if err := db.CreateTaskRepos(ctx, id, []TaskRepo{{Repo: "api", MergeMode: "local"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -452,10 +454,6 @@ func TestExplicitPlanRevisionInvalidatesEvidenceAndSurvivesRebuild(t *testing.T)
 	}
 	if err := db.ReviseTaskPlan(ctx, task, revision); !errors.Is(err, ErrStateRace) {
 		t.Fatalf("stale revision accepted: %v", err)
-	}
-	transitions, err := db.TaskTransitions(ctx, id, 10)
-	if err != nil || len(transitions) == 0 || !strings.Contains(transitions[0].Note, "changed fields: launch") {
-		t.Fatalf("plan revision did not report changed fields to the Lead: %#v, %v", transitions, err)
 	}
 	if _, err := db.NextTaskLaunchWithIdentity(ctx, id, "next", "new-model", true); err != nil {
 		t.Fatal(err)
@@ -605,7 +603,7 @@ func TestDependencyPlanRevisionRejectsCycleThroughLandedRethinkSuccessor(t *test
 		from, to State
 		source   string
 	}{{StateSpawning, StateWorking, "cli"}, {StateWorking, StateDone, "worker"}, {StateDone, StateMerging, "cli"}, {StateMerging, StateMerged, "cli"}} {
-		if err := db.Transition(ctx, successorID, transition.from, transition.to, transition.source, "fixture successor landed"); err != nil {
+		if err := declareForTest(ctx, db, successorID, string(transition.to)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -725,7 +723,7 @@ func TestDependencyPlanRevisionRequiresQueuedTaskAndValidPrerequisites(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	if claimed && (updated.State != StateSpawning || updated.PlanRevision != revision.Revision || updated.Profile != dependentPlan.Launch.ProfileName) {
+	if claimed && (updated.State != StateActive || updated.PlanRevision != revision.Revision || updated.Profile != dependentPlan.Launch.ProfileName) {
 		t.Fatalf("launch winner has inconsistent plan state: %+v", updated)
 	}
 	if !claimed && (updated.State != StateQueued || updated.PlanRevision != revisedAgain.Revision || updated.Profile != "fast") {
@@ -774,7 +772,7 @@ func TestReviseTaskPlansRollsBackEveryRevisionWhenOneTaskRaces(t *testing.T) {
 		revisions = append(revisions, TaskPlanRevision{Task: task, Plan: revision})
 		tasks = append(tasks, task)
 	}
-	if err := db.Transition(ctx, tasks[1].ID, StateQueued, StateTornDown, "cli", "raced plan revision"); err != nil {
+	if err := declareForTest(ctx, db, tasks[1].ID, "torn-down"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.ReviseTaskPlans(ctx, revisions); !errors.Is(err, ErrStateRace) {
@@ -808,13 +806,13 @@ func TestPlanRevisionPreservesMergeGateForMergingTask(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, id, StateSpawning, StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(ctx, db, id, "working"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, id, StateWorking, StateDone, "worker", "ready"); err != nil {
+	if err := declareForTest(ctx, db, id, "done"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, id, StateDone, StateMerging, "cli", "merge started"); err != nil {
+	if err := declareForTest(ctx, db, id, "merging"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.CreateTaskRepos(ctx, id, []TaskRepo{{Repo: "api", MergeMode: "local"}}); err != nil {
@@ -840,7 +838,7 @@ func TestPlanRevisionPreservesMergeGateForMergingTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	updated, err := db.TaskByID(ctx, project.ID, id)
-	if err != nil || updated.State != StateMerging || updated.GatedSHA != "gated-head" {
+	if err != nil || updated.State != StateActive || updated.GatedSHA != "gated-head" {
 		t.Fatalf("revised merging Task = state %s gated_sha %q, err=%v", updated.State, updated.GatedSHA, err)
 	}
 	repos, err := db.TaskRepos(ctx, id)

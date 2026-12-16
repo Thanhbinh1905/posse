@@ -46,7 +46,7 @@ func newReviewVerdictFixture(t *testing.T, targets []ReviewTarget) reviewVerdict
 	if _, err := db.NextTaskLaunchWithIdentity(ctx, review, "reviewer", "model-b", true); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, review, StateSpawning, StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(ctx, db, review, "working"); err != nil {
 		t.Fatal(err)
 	}
 	return reviewVerdictFixture{ctx: ctx, home: home, db: db, change: change, review: review}
@@ -77,9 +77,9 @@ func (f reviewVerdictFixture) signalCount(t *testing.T, id int64) int {
 func TestReviewVerdictPersistsWithSignalAndReviewerIdentity(t *testing.T) {
 	targets := []ReviewTarget{{Repository: "shop", Commit: reviewShaA}}
 	f := newReviewVerdictFixture(t, targets)
-	state, err := f.db.RecordWorkerSignalWithVerdict(f.ctx, f.task(t, f.review), "done", "reviewed", map[string]string{}, "task_done", &ReviewVerdictInput{Verdict: ReviewPass, ReportSHA256: reportHash})
-	if err != nil || state != StateReported {
-		t.Fatalf("state=%s err=%v", state, err)
+	_, err := f.db.Declare(f.ctx, f.task(t, f.review), Declaration{Verb: "done", Note: "reviewed", Verdict: &ReviewVerdictInput{Verdict: ReviewPass, ReportSHA256: reportHash}})
+	if err != nil || !f.task(t, f.review).Done() {
+		t.Fatalf("declare: %v", err)
 	}
 	verdict, err := f.db.ReviewVerdict(f.ctx, f.review)
 	if err != nil {
@@ -95,36 +95,33 @@ func TestReviewVerdictPersistsWithSignalAndReviewerIdentity(t *testing.T) {
 
 func TestReviewVerdictRefusalLeavesNoSignalAndKeepsTaskWorking(t *testing.T) {
 	f := newReviewVerdictFixture(t, nil)
-	_, err := f.db.RecordWorkerSignalWithVerdict(f.ctx, f.task(t, f.review), "done", "reviewed", map[string]string{}, "task_done", &ReviewVerdictInput{Verdict: ReviewPass, ReportSHA256: reportHash})
+	_, err := f.db.Declare(f.ctx, f.task(t, f.review), Declaration{Verb: "done", Note: "reviewed", Verdict: &ReviewVerdictInput{Verdict: ReviewPass, ReportSHA256: reportHash}})
 	if !errors.Is(err, ErrReviewTargetUnbound) {
 		t.Fatalf("unbound review error = %v", err)
 	}
-	if got := f.task(t, f.review).State; got != StateWorking || f.signalCount(t, f.review) != 0 {
-		t.Fatalf("refused verdict left state=%s signals=%d", got, f.signalCount(t, f.review))
+	if got := f.task(t, f.review).Declared; got != "" || f.signalCount(t, f.review) != 0 {
+		t.Fatalf("refused verdict left declaration=%q signals=%d", got, f.signalCount(t, f.review))
 	}
 	for _, input := range []ReviewVerdictInput{{Verdict: "approve", ReportSHA256: reportHash}, {Verdict: ReviewPass, ReportSHA256: "short"}} {
-		if _, err := f.db.RecordWorkerSignalWithVerdict(f.ctx, f.task(t, f.review), "done", "x", map[string]string{}, "task_done", &input); err == nil {
+		if _, err := f.db.Declare(f.ctx, f.task(t, f.review), Declaration{Verb: "done", Note: "x", Verdict: &input}); err == nil {
 			t.Fatalf("malformed verdict %#v was recorded", input)
 		}
 	}
-	if _, err := f.db.RecordWorkerSignalWithVerdict(f.ctx, f.task(t, f.review), "failed", "x", map[string]string{}, "task_failed", &ReviewVerdictInput{Verdict: ReviewPass, ReportSHA256: reportHash}); err == nil {
+	if _, err := f.db.Declare(f.ctx, f.task(t, f.review), Declaration{Verb: "fail", Note: "x", Verdict: &ReviewVerdictInput{Verdict: ReviewPass, ReportSHA256: reportHash}}); err == nil {
 		t.Fatal("verdict on a non-done Signal was accepted")
 	}
-	if f.signalCount(t, f.review) != 0 || f.task(t, f.review).State != StateWorking {
+	if f.signalCount(t, f.review) != 0 || f.task(t, f.review).Declared != "" {
 		t.Fatal("malformed verdicts changed the Task")
 	}
 }
 
 func TestReviewVerdictRefusedForNonReviewTasks(t *testing.T) {
 	f := newReviewVerdictFixture(t, []ReviewTarget{{Repository: "shop", Commit: reviewShaA}})
-	if err := f.db.Transition(f.ctx, f.change, StateSpawning, StateWorking, "cli", "started"); err != nil {
-		t.Fatal(err)
-	}
-	_, err := f.db.RecordWorkerSignalWithVerdict(f.ctx, f.task(t, f.change), "done", "x", map[string]string{}, "task_done", &ReviewVerdictInput{Verdict: ReviewPass, ReportSHA256: reportHash})
+	_, err := f.db.Declare(f.ctx, f.task(t, f.change), Declaration{Verb: "done", Note: "x", Verdict: &ReviewVerdictInput{Verdict: ReviewPass, ReportSHA256: reportHash}})
 	if !errors.Is(err, ErrReviewVerdictType) {
 		t.Fatalf("change verdict error = %v", err)
 	}
-	if f.task(t, f.change).State != StateWorking || f.signalCount(t, f.change) != 0 {
+	if f.task(t, f.change).Declared != "" || f.signalCount(t, f.change) != 0 {
 		t.Fatal("refused change verdict was partially recorded")
 	}
 	if _, err := f.db.CreateTask(f.ctx, f.task(t, f.change).ProjectID, Task{Seq: 3, Type: "research", Title: "Research", ReviewTargets: []ReviewTarget{{Repository: "shop", Commit: reviewShaA}}}); !errors.Is(err, ErrReviewVerdictType) {
@@ -135,14 +132,14 @@ func TestReviewVerdictRefusedForNonReviewTasks(t *testing.T) {
 func TestReviewVerdictDuplicateCompletionKeepsFirstVerdict(t *testing.T) {
 	f := newReviewVerdictFixture(t, []ReviewTarget{{Repository: "shop", Commit: reviewShaA}})
 	task := f.task(t, f.review)
-	if _, err := f.db.RecordWorkerSignalWithVerdict(f.ctx, task, "done", "first", map[string]string{}, "task_done", &ReviewVerdictInput{Verdict: ReviewChangesRequested, ReportSHA256: reportHash}); err != nil {
+	if _, err := f.db.Declare(f.ctx, task, Declaration{Verb: "done", Note: "first", Verdict: &ReviewVerdictInput{Verdict: ReviewChangesRequested, ReportSHA256: reportHash}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.db.RecordWorkerSignalWithVerdict(f.ctx, task, "done", "second", map[string]string{}, "task_done", &ReviewVerdictInput{Verdict: ReviewPass, ReportSHA256: reportHash}); err == nil {
-		t.Fatal("duplicate completion was recorded")
+	if _, err := f.db.Declare(f.ctx, task, Declaration{Verb: "done", Note: "second", Verdict: &ReviewVerdictInput{Verdict: ReviewPass, ReportSHA256: reportHash}}); err != nil {
+		t.Fatal(err)
 	}
 	verdict, err := f.db.ReviewVerdict(f.ctx, f.review)
-	if err != nil || verdict.Verdict != ReviewChangesRequested || f.signalCount(t, f.review) != 1 {
+	if err != nil || verdict.Verdict != ReviewChangesRequested || f.signalCount(t, f.review) != 2 {
 		t.Fatalf("verdict=%#v signals=%d err=%v", verdict, f.signalCount(t, f.review), err)
 	}
 	if _, err := f.db.ExecContext(f.ctx, `INSERT INTO review_verdicts(task_id,signal_id,verdict,report_sha256,targets_json,launch_number,profile_name,configured_model,model_known,created_at) VALUES(?,1,'pass',?,'[]',1,'p','m',1,0)`, f.review, reportHash); err == nil {
@@ -152,7 +149,7 @@ func TestReviewVerdictDuplicateCompletionKeepsFirstVerdict(t *testing.T) {
 
 func TestReviewTargetsAndVerdictsAreImmutable(t *testing.T) {
 	f := newReviewVerdictFixture(t, []ReviewTarget{{Repository: "shop", Commit: reviewShaA}})
-	if _, err := f.db.RecordWorkerSignalWithVerdict(f.ctx, f.task(t, f.review), "done", "x", map[string]string{}, "task_done", &ReviewVerdictInput{Verdict: ReviewPass, ReportSHA256: reportHash}); err != nil {
+	if _, err := f.db.Declare(f.ctx, f.task(t, f.review), Declaration{Verb: "done", Note: "x", Verdict: &ReviewVerdictInput{Verdict: ReviewPass, ReportSHA256: reportHash}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.db.ExecContext(f.ctx, `UPDATE review_targets SET commit_sha=? WHERE task_id=?`, reviewShaB, f.review); err == nil || !strings.Contains(err.Error(), "immutable") {
@@ -166,7 +163,7 @@ func TestReviewTargetsAndVerdictsAreImmutable(t *testing.T) {
 func TestReviewTargetsAndVerdictSurviveRebuild(t *testing.T) {
 	targets := []ReviewTarget{{Repository: "shop", Commit: reviewShaA}}
 	f := newReviewVerdictFixture(t, targets)
-	if _, err := f.db.RecordWorkerSignalWithVerdict(f.ctx, f.task(t, f.review), "done", "x", map[string]string{}, "task_done", &ReviewVerdictInput{Verdict: ReviewPass, ReportSHA256: reportHash}); err != nil {
+	if _, err := f.db.Declare(f.ctx, f.task(t, f.review), Declaration{Verb: "done", Note: "x", Verdict: &ReviewVerdictInput{Verdict: ReviewPass, ReportSHA256: reportHash}}); err != nil {
 		t.Fatal(err)
 	}
 	before, err := f.db.ReviewVerdict(f.ctx, f.review)

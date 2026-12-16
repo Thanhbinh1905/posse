@@ -19,7 +19,7 @@ func TestRestorePreservesLateFailedSignal(t *testing.T) {
 	t.Parallel()
 	h := newIntentCLIHarness(t)
 	f := h.newProject(t, "late-failed")
-	if _, err := f.addChangeTask(t, store.StateWorking); err != nil {
+	if _, err := f.addChangeTask(t, stateWorking); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.attachTaskPane(t, "t1", true); err != nil {
@@ -46,7 +46,7 @@ func TestRestorePreservesLateFailedSignal(t *testing.T) {
 	go func() { done <- command.Wait() }()
 	waitForRecoveryRequest(t, h.session.requests, "agent.prompt")
 	if err := f.openDB(t, func(db *store.DB) error {
-		return db.Transition(context.Background(), f.taskDBID, store.StateWorking, store.StateFailed, "worker", "Worker failed during recovery")
+		return declareForTest(context.Background(), db, f.taskDBID, "failed")
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +61,7 @@ func TestRestorePreservesLateFailedSignal(t *testing.T) {
 	}
 	if err := f.openDB(t, func(db *store.DB) error {
 		task, err := db.Task(context.Background(), f.project.ID, "t1")
-		if err == nil && task.State != store.StateFailed {
+		if err == nil && legacyState(task) != stateFailed {
 			return fmt.Errorf("restore revived a failed Worker: %s", task.State)
 		}
 		return err
@@ -74,7 +74,7 @@ func TestExplicitRelaunchSettlesPendingRecovery(t *testing.T) {
 	t.Parallel()
 	h := newIntentCLIHarness(t)
 	f := h.newProject(t, "explicit-pending")
-	if _, err := f.addChangeTask(t, store.StateWorking); err != nil {
+	if _, err := f.addChangeTask(t, stateWorking); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.attachTaskPane(t, "t1", true); err != nil {

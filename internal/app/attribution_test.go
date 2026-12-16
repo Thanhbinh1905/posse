@@ -49,7 +49,7 @@ func TestClaudeLaunchesDisableAttributionUnlessProfileKeepsIt(t *testing.T) {
 }
 
 func TestPublishRefusesAgentAttributionTrailerBeforePush(t *testing.T) {
-	f := newPRMergeFixture(t, "pr", store.StateWorking)
+	f := newPRMergeFixture(t, "pr", stateWorking)
 	if err := os.WriteFile(filepath.Join(f.worktree, "agent.txt"), []byte("agent\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}

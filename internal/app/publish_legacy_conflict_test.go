@@ -5,8 +5,6 @@ import (
 	"os"
 	"strings"
 	"testing"
-
-	"github.com/thanhbinh1905/posse/internal/store"
 )
 
 func TestT199LegacyHumanEditIsPreservedOnRefresh(t *testing.T) {
@@ -44,7 +42,7 @@ func TestT199LegacyHumanEditIsPreservedOnRefresh(t *testing.T) {
 				t.Fatalf("refresh did not append the current managed block: %s", updated)
 			}
 			task, err := fixture.db.Task(context.Background(), fixture.project.ID, "t1")
-			if err != nil || task.State != store.StateWorking {
+			if err != nil || legacyState(task) != stateWorking {
 				t.Fatalf("publish changed Task state: %#v %v", task, err)
 			}
 		})

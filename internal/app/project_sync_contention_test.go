@@ -18,7 +18,7 @@ import (
 )
 
 func TestLocalFetchContentionDoesNotInventRootBehindNotice(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+	fixture := newPRMergeFixture(t, "pr", stateWorking)
 	previousBudget := fetchLockWaitBudget
 	fetchLockWaitBudget = 100 * time.Millisecond
 	t.Cleanup(func() { fetchLockWaitBudget = previousBudget })
@@ -45,7 +45,7 @@ func TestLocalFetchContentionDoesNotInventRootBehindNotice(t *testing.T) {
 }
 
 func TestPollOnlyWatchDefersFetchLockContentionWithoutNotice(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+	fixture := newPRMergeFixture(t, "pr", stateWorking)
 	project, err := fixture.db.ProjectByID(context.Background(), fixture.project.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -82,7 +82,7 @@ func TestPollOnlyWatchDefersFetchLockContentionWithoutNotice(t *testing.T) {
 }
 
 func TestWatchDefersPureContentionButNotMixedFailures(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+	fixture := newPRMergeFixture(t, "pr", stateWorking)
 	var diagnostics bytes.Buffer
 	ctx := &axi.Context{Context: context.Background(), ErrOut: &diagnostics}
 	lastFailures := map[string]string{}
@@ -115,7 +115,7 @@ func TestWatchDefersPureContentionButNotMixedFailures(t *testing.T) {
 }
 
 func TestRepositorySyncSkipsAnOverlappingSameTarget(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+	fixture := newPRMergeFixture(t, "pr", stateWorking)
 	target := repoTarget{Root: fixture.repo, DefaultBranch: fixture.project.DefaultBranch}
 	key := repositorySyncKey(fixture.project, target)
 	if !fixture.service.beginMaintenance(key) {
@@ -129,7 +129,7 @@ func TestRepositorySyncSkipsAnOverlappingSameTarget(t *testing.T) {
 }
 
 func TestRepositorySyncSkipsWhenLocalRootWriterOwnsThePath(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+	fixture := newPRMergeFixture(t, "pr", stateWorking)
 	lease, err := fixture.db.AcquireResourceLease(context.Background(), store.ResourceLeaseRequest{
 		ResourceType: store.ResourcePath, ScopePath: fixture.repo, OwnerProjectID: fixture.project.ID,
 		Owner: "local root writer", SourceKey: "test-local-root-writer",
@@ -146,7 +146,7 @@ func TestRepositorySyncSkipsWhenLocalRootWriterOwnsThePath(t *testing.T) {
 }
 
 func TestRepositorySyncSkipsAnInterprocessOverlap(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+	fixture := newPRMergeFixture(t, "pr", stateWorking)
 	owner, err := acquireRepositorySyncLock(context.Background(), fixture.repo)
 	if err != nil {
 		t.Fatal(err)
@@ -166,7 +166,7 @@ func TestRepositorySyncSkipsAnInterprocessOverlap(t *testing.T) {
 }
 
 func TestForcedRepositorySyncWaitsForTheLockHolder(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+	fixture := newPRMergeFixture(t, "pr", stateWorking)
 	owner, err := acquireRepositorySyncLock(context.Background(), fixture.repo)
 	if err != nil {
 		t.Fatal(err)
@@ -190,11 +190,15 @@ func TestForcedRepositorySyncWaitsForTheLockHolder(t *testing.T) {
 }
 
 func TestMergeWaitsForRepositorySyncBeforeAcquiringGitResources(t *testing.T) {
-	fixture := newPRMergeFixture(t, "local", store.StateDone)
-	if err := fixture.db.Transition(context.Background(), fixture.task.ID, store.StateDone, store.StateMerging, "cli", "ready to merge"); err != nil {
+	fixture := newPRMergeFixture(t, "local", stateDone)
+	if err := declareForTest(context.Background(), fixture.db, fixture.task.ID, "merging"); err != nil {
 		t.Fatal(err)
 	}
-	fixture.task.State = store.StateMerging
+	task, err := fixture.db.TaskByID(context.Background(), fixture.project.ID, fixture.task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture.task = task
 	if err := fixture.db.StartAction(context.Background(), fixture.project.ID, fixture.task.ID, "merge", "merge", `{}`, os.Getpid()); err != nil {
 		t.Fatal(err)
 	}
@@ -252,7 +256,7 @@ func TestMergeWaitsForRepositorySyncBeforeAcquiringGitResources(t *testing.T) {
 // One persistent configuration error fails both Watch phases on every pass.
 // The alternating summaries must raise one Notice per phase, not one per pass.
 func TestWatchFailureInBothPhasesRaisesOneNoticePerPhase(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+	fixture := newPRMergeFixture(t, "pr", stateWorking)
 	ctx := &axi.Context{Context: context.Background(), ErrOut: &bytes.Buffer{}}
 	lastFailures := map[string]string{}
 	persistent := errors.New("config.toml: defaults.review: legacy review policy")
@@ -270,7 +274,7 @@ func TestWatchFailureInBothPhasesRaisesOneNoticePerPhase(t *testing.T) {
 }
 
 func TestRetryableMaintenanceLockTimeoutDoesNotRaiseWatchFailure(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+	fixture := newPRMergeFixture(t, "pr", stateWorking)
 	err := fmt.Errorf("project reclaimer lock: %w", &fileLockWaitError{path: "/home/posse/cache/project-reclaimer.lock"})
 	if err := fixture.service.recordWatchMaintenanceFailure(context.Background(), fixture.db, fixture.project, err); err != nil {
 		t.Fatal(err)
@@ -285,7 +289,7 @@ func TestRetryableMaintenanceLockTimeoutDoesNotRaiseWatchFailure(t *testing.T) {
 }
 
 func TestWatchContentionLineNamesItsCause(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+	fixture := newPRMergeFixture(t, "pr", stateWorking)
 	for _, test := range []struct {
 		name string
 		err  error

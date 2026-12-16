@@ -8,12 +8,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/thanhbinh1905/posse/internal/store"
 )
 
 func TestEnsureDiscardArtifactDirectoryRejectsSymlinkedProjectRoot(t *testing.T) {
-	fixture := newPRMergeFixture(t, "local", store.StateWorking)
+	fixture := newPRMergeFixture(t, "local", stateWorking)
 	defer fixture.db.Close()
 	outside := filepath.Join(fixture.root, "outside-discard-root")
 	if err := os.MkdirAll(outside, 0o700); err != nil {
@@ -46,7 +44,7 @@ func TestEnsureDiscardArtifactDirectoryRejectsSymlinkedProjectRoot(t *testing.T)
 }
 
 func TestDiscardCaptureRemovesTemporaryGitRefOnBundleFailure(t *testing.T) {
-	fixture := newPRMergeFixture(t, "local", store.StateWorking)
+	fixture := newPRMergeFixture(t, "local", stateWorking)
 	ctx := context.Background()
 	attachPRFixtureSandbox(t, fixture)
 	commit := strings.TrimSpace(gitTest(t, fixture.repo, "rev-parse", "refs/heads/posse/t1"))
@@ -89,7 +87,7 @@ exec %q -C "$repo" "$@"
 }
 
 func TestCaptureApprovedDiscardTipAsRetainedGitBundle(t *testing.T) {
-	fixture := newPRMergeFixture(t, "local", store.StateWorking)
+	fixture := newPRMergeFixture(t, "local", stateWorking)
 	ctx := context.Background()
 	attachPRFixtureSandbox(t, fixture)
 	commit := strings.TrimSpace(gitTest(t, fixture.repo, "rev-parse", "refs/heads/posse/t1"))

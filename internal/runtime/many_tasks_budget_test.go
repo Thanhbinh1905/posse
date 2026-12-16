@@ -24,7 +24,7 @@ func TestReviewRunBudgetWithManyContendedTasks(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := db.Transition(ctx, id, store.StateSpawning, store.StateWorking, "cli", "agent ready"); err != nil {
+		if err := declareForTest(ctx, db, id, "working"); err != nil {
 			t.Fatal(err)
 		}
 		panes = append(panes, herdr.Pane{PaneID: paneID, WorkspaceID: "w1", Label: label, Agent: "claude", AgentStatus: "idle"})
@@ -63,7 +63,7 @@ func TestRunPrioritizesDeferredTaskObservations(t *testing.T) {
 		if seq > 1 {
 			task.ID = 0
 			task.Seq = seq
-			task.State = store.StateSpawning
+			task.State = store.StateActive
 			task.PaneID = fmt.Sprintf("w1:p%d", seq)
 			task.PaneLabel = fmt.Sprintf("posse:shop:t%d", seq)
 			task.WorktreePath = t.TempDir()
@@ -71,7 +71,7 @@ func TestRunPrioritizesDeferredTaskObservations(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := db.Transition(ctx, id, store.StateSpawning, store.StateWorking, "cli", "agent ready"); err != nil {
+			if err := declareForTest(ctx, db, id, "working"); err != nil {
 				t.Fatal(err)
 			}
 		}

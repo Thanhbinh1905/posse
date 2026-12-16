@@ -10,8 +10,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/thanhbinh1905/posse/internal/store"
 )
 
 // A /bin/sh pane reads input in canonical mode, where the tty discards a line
@@ -86,7 +84,7 @@ func TestWorkerLaunchLongerThanTTYLineFailsInFishPane(t *testing.T) {
 	if err == nil || !strings.Contains(string(output), "launch_shell_unsupported") {
 		t.Fatalf("start in a fish pane = %v, want launch_shell_unsupported:\n%s", err, output)
 	}
-	if task := fixture.mustTask(t, "t1"); task.State != store.StateFailed {
+	if task := fixture.mustTask(t, "t1"); legacyState(task) != stateFailed {
 		t.Fatalf("Task state = %s, want failed", task.State)
 	}
 }

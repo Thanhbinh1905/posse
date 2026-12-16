@@ -79,12 +79,12 @@ The durable record that the User accepted one exact publication-bound Report dig
 _Avoid_: Signal, acknowledgement, Autonomy
 
 **Signal**:
-A Worker's own declaration of where its Task stands, such as done, needs-decision or failed.
+A Worker's own declaration of where its Task stands: done, ask or fail.
 _Avoid_: Status, report, event
 
 **Decision**:
 A question the User answers once, with the answer and its authority recorded.
-_Avoid_: Approval (for the question itself), prompt, needs-decision (that is a Signal to the Lead)
+_Avoid_: Approval (for the question itself), prompt, ask (that is a Signal to the Lead)
 
 **Brief**:
 The written contract a Task starts from: its type, what done means, and how it Merges.

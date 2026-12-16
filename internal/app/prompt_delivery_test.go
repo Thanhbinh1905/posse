@@ -326,7 +326,7 @@ func TestSupportedLaunchKindsDeliverBriefWithoutWaitingForFocus(t *testing.T) {
 					fixture.fake.SnapshotValue.Panes = append(fixture.fake.SnapshotValue.Panes, herdr.Pane{PaneID: "w1:p2", WorkspaceID: "w1", TabID: "w1:t2", Label: "posse:shop:t1", Agent: kind, AgentStatus: "working", Focused: true})
 				}
 			}
-			if code, output := fixture.start(t); code != 0 || !strings.Contains(output, "state: working") {
+			if code, output := fixture.start(t); code != 0 || !strings.Contains(output, "state: active") {
 				t.Fatalf("%s launch: %d %s", kind, code, output)
 			}
 			openingPrompt := kind == "codex" || kind == "opencode"
@@ -369,7 +369,7 @@ func TestStartFocusedDuringLaunchCompletesWithTypedPrompt(t *testing.T) {
 	}
 	code, output := fixture.start(t)
 	task, notices := fixture.onlyTask(t)
-	if code != 0 || task.State != store.StateWorking || len(notices) != 0 || fixture.fake.CallCount("agent.prompt") != 1 {
+	if code != 0 || legacyState(task) != stateWorking || len(notices) != 0 || fixture.fake.CallCount("agent.prompt") != 1 {
 		t.Fatalf("focused start code=%d output=%s task=%#v notices=%#v prompts=%d", code, output, task, notices, fixture.fake.CallCount("agent.prompt"))
 	}
 }
@@ -406,7 +406,7 @@ func TestFocusedLaunchNeedsNoFocusRetryOrNotice(t *testing.T) {
 		}
 	}
 	task, notices := fixture.onlyTask(t)
-	if task.State != store.StateWorking || len(notices) != 0 || fixture.fake.CallCount("agent.prompt") != 1 {
+	if task.State != store.StateActive || len(notices) != 0 || fixture.fake.CallCount("agent.prompt") != 1 {
 		t.Fatalf("focused launch task=%#v notices=%#v prompts=%d", task, notices, fixture.fake.CallCount("agent.prompt"))
 	}
 	fixture.fake.SnapshotValue.FocusedPaneID = "w1:p1"
@@ -416,7 +416,7 @@ func TestFocusedLaunchNeedsNoFocusRetryOrNotice(t *testing.T) {
 		t.Fatal(err)
 	}
 	task, _ = fixture.onlyTask(t)
-	if task.State != store.StateWorking || fixture.fake.CallCount("agent.prompt") != 1 {
+	if legacyState(task) != stateWorking || fixture.fake.CallCount("agent.prompt") != 1 {
 		t.Fatalf("focus reconciliation changed launch task=%#v prompts=%d", task, fixture.fake.CallCount("agent.prompt"))
 	}
 }
@@ -429,11 +429,11 @@ func TestFocusedStartSubmitsLaunchPromptWithoutRetryNotice(t *testing.T) {
 			fixture.fake.SnapshotValue.Panes = append(fixture.fake.SnapshotValue.Panes, herdr.Pane{PaneID: "w1:p2", WorkspaceID: "w1", Label: "posse:shop:t1", Agent: "claude", AgentStatus: "idle", Focused: true})
 		}
 	}
-	if code, output := fixture.start(t); code != 0 || !strings.Contains(output, "state: working") {
+	if code, output := fixture.start(t); code != 0 || !strings.Contains(output, "state: active") {
 		t.Fatalf("focused launch code=%d output=%s", code, output)
 	}
 	task, notices := fixture.onlyTask(t)
-	if task.State != store.StateWorking || len(notices) != 0 || fixture.fake.CallCount("agent.prompt") != 1 {
+	if task.State != store.StateActive || len(notices) != 0 || fixture.fake.CallCount("agent.prompt") != 1 {
 		t.Fatalf("Task after focused typed launch = %#v notices=%#v prompts=%d", task, notices, fixture.fake.CallCount("agent.prompt"))
 	}
 }
@@ -441,13 +441,13 @@ func TestFocusedStartSubmitsLaunchPromptWithoutRetryNotice(t *testing.T) {
 func TestStartWaitsForNewSandboxShellBeforeStartingAgent(t *testing.T) {
 	fixture := newStartFixture(t)
 	fixture.fake.ErrorQueue["agent.start"] = []error{paneBusy(), paneBusy(), nil}
-	if code, output := fixture.start(t); code != 0 || !strings.Contains(output, "state: working") {
+	if code, output := fixture.start(t); code != 0 || !strings.Contains(output, "state: active") {
 		t.Fatalf("start into a starting shell code=%d output=%s", code, output)
 	}
 	if got := fixture.fake.CallCount("agent.start"); got != 3 {
 		t.Fatalf("agent.start calls = %d, want 3", got)
 	}
-	if task, _ := fixture.onlyTask(t); task.State != store.StateWorking {
+	if task, _ := fixture.onlyTask(t); legacyState(task) != stateWorking {
 		t.Fatalf("Task after the shell became available = %#v", task)
 	}
 }
@@ -462,7 +462,7 @@ func TestStartFailsTaskWhenNewSandboxShellNeverBecomesAvailable(t *testing.T) {
 		t.Fatalf("agent.start calls = %d, want retries", got)
 	}
 	task, notices := fixture.onlyTask(t)
-	if task.State != store.StateFailed || task.SandboxID == 0 {
+	if legacyState(task) != stateFailed || task.SandboxID == 0 {
 		t.Fatalf("Task after a persistently busy pane lost its relaunchable Sandbox = %#v", task)
 	}
 	if len(notices) != 1 || notices[0].Kind != "task_failed" {

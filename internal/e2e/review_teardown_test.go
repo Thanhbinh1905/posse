@@ -13,8 +13,17 @@ import (
 
 func endReviewIdentityTask(t *testing.T, fixture *prLifecycleFixture, taskID, state string) {
 	t.Helper()
-	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE tasks SET state=? WHERE seq=? AND state='working'`, state, strings.TrimPrefix(taskID, "t")); err != nil {
+	task, err := fixture.db.Task(context.Background(), fixture.project.ID, taskID)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if err := declareForTest(context.Background(), fixture.db, task.ID, state); err != nil {
+		t.Fatal(err)
+	}
+	if state == "lost" {
+		if _, err := fixture.db.ExecContext(context.Background(), `UPDATE tasks SET agent_status=? WHERE id=?`, "no_pane", task.ID); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -47,7 +56,7 @@ func TestEndedReviewTaskTeardownPreservesFindingsAndReport(t *testing.T) {
 				t.Fatalf("teardown of %s Review Task without --discard: code=%d %s", state, code, output)
 			}
 			task, err := fixture.db.Task(context.Background(), fixture.project.ID, "t2")
-			if err != nil || string(task.State) != "torn-down" {
+			if err != nil || legacyState(task) != "torn-down" {
 				t.Fatalf("%s Review Task state after teardown = %q, %v", state, task.State, err)
 			}
 			for name, want := range artifacts {
@@ -119,7 +128,7 @@ func TestFailedChangeTaskTeardownStillRequiresDiscard(t *testing.T) {
 		t.Fatalf("teardown of failed Change Task without --discard: code=%d %s", code, output)
 	}
 	task, err := fixture.db.Task(context.Background(), fixture.project.ID, "t1")
-	if err != nil || string(task.State) != "failed" {
+	if err != nil || legacyState(task) != "failed" {
 		t.Fatalf("failed Change Task state after refused teardown = %q, %v", task.State, err)
 	}
 }

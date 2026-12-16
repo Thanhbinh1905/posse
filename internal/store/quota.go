@@ -26,17 +26,6 @@ type QuotaExhaustion struct {
 
 const quotaExhaustionColumns = `SELECT task_id,launch,agent,profile,line,resets,status,fallback,detail,owner_pid,observed_at,updated_at FROM quota_exhaustions`
 
-// QuotaDecisionState reports the Task states in which a Worker can still sit
-// at its harness's quota message.
-func QuotaDecisionState(state State) bool {
-	switch state {
-	case StateWorking, StateStalled, StateBlocked, StateNeedsDecision:
-		return true
-	default:
-		return false
-	}
-}
-
 // TaskQuotaExhaustion returns the record for one launch, or ErrNotFound.
 func (db *DB) TaskQuotaExhaustion(ctx context.Context, taskID int64, launch int) (QuotaExhaustion, error) {
 	return scanQuotaExhaustion(db.QueryRowContext(ctx, quotaExhaustionColumns+` WHERE task_id=? AND launch=?`, taskID, launch))
@@ -79,7 +68,7 @@ func (db *DB) ClaimQuotaExhaustion(ctx context.Context, record QuotaExhaustion, 
 	if err := tx.QueryRowContext(ctx, `SELECT state,launches FROM tasks WHERE id=?`, record.TaskID).Scan(&state, &launches); err != nil {
 		return false, err
 	}
-	if launches != record.Launch || !QuotaDecisionState(state) || state == StateNeedsDecision {
+	if launches != record.Launch || state != StateActive {
 		return false, tx.Commit()
 	}
 	// An earlier launch's handler that is still relaunching owns the pane; its

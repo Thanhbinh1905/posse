@@ -46,7 +46,7 @@ func (s *Service) taskAddMember(ctx *axi.Context, args []string) error {
 	if task.Type != "change" {
 		return axi.Failure("task_not_change", "only a workspace Change Task can add a Member", false)
 	}
-	if task.State != store.StateWorking {
+	if task.State != store.StateActive || task.Done() {
 		return axi.Failure("task_not_running", "Task must be running to add a Member", false)
 	}
 	plan, err := task.AdmittedPlan()
@@ -135,7 +135,7 @@ func (s *Service) taskAddMember(ctx *axi.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		if latest.State != store.StateWorking || latest.PlanJSON != task.PlanJSON {
+		if latest.State != store.StateActive || latest.Done() || latest.PlanJSON != task.PlanJSON {
 			return axi.Failure("task_changed", "Task state or admitted plan changed while adding the Member", true)
 		}
 		if err := validateWorkspaceSandboxMemberPath(task.WorktreePath, member.Path); err != nil {

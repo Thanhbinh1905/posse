@@ -43,7 +43,7 @@ func TestInterruptReportsRefusalReasons(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := db.Transition(ctx, taskID, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
+			if err := declareForTest(ctx, db, taskID, "working"); err != nil {
 				t.Fatal(err)
 			}
 			if err := db.Close(); err != nil {

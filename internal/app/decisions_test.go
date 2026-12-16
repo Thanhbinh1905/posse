@@ -16,7 +16,7 @@ import (
 )
 
 func TestMergeReadyNoticeRaisesDecisionWhileTaskIsDone(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
+	fixture := newPRMergeFixture(t, "pr", stateDone)
 	ctx := context.Background()
 	fixture.task.PRURL = "https://github.com/acme/shop/pull/17"
 	fixture.task.GatedSHA = fixture.headSHA
@@ -72,7 +72,7 @@ func TestMergeReadyNoticeRaisesDecisionWhileTaskIsDone(t *testing.T) {
 }
 
 func TestMergeReadyNoticeRaisesDecisionForBriefCappedTask(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
+	fixture := newPRMergeFixture(t, "pr", stateDone)
 	ctx := context.Background()
 	fixture.task.PRURL = "https://github.com/acme/shop/pull/17"
 	fixture.task.GatedSHA = fixture.headSHA
@@ -149,7 +149,7 @@ func TestAskAndDecideThroughCLIWithUserOnlyBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(context.Background(), id, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(context.Background(), db, id, "working"); err != nil {
 		t.Fatal(err)
 	}
 	service := testService(home, herdr.NewFake())
@@ -232,33 +232,36 @@ func TestNoticeSourcesRaiseDecisionsOnce(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := db.Transition(ctx, id, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
+		if err := declareForTest(ctx, db, id, "working"); err != nil {
 			t.Fatal(err)
 		}
-		if state == store.StateLost {
-			if err := db.Transition(ctx, id, store.StateWorking, state, "cli", "lost"); err != nil {
+		if state == stateLost {
+			if err := declareForTest(ctx, db, id, string(state)); err != nil {
 				t.Fatal(err)
 			}
-		} else if state == store.StateFailed {
-			if err := db.Transition(ctx, id, store.StateWorking, state, "worker", "failed"); err != nil {
+			if _, err := db.ExecContext(ctx, `UPDATE tasks SET agent_absent_since=1 WHERE id=?`, id); err != nil {
 				t.Fatal(err)
 			}
-		} else if state == store.StateDone {
-			if err := db.Transition(ctx, id, store.StateWorking, state, "worker", "done"); err != nil {
+		} else if state == stateFailed {
+			if err := declareForTest(ctx, db, id, string(state)); err != nil {
 				t.Fatal(err)
 			}
-		} else if state == store.StateMerging {
-			if err := db.Transition(ctx, id, store.StateWorking, store.StateDone, "worker", "done"); err != nil {
+		} else if state == stateDone {
+			if err := declareForTest(ctx, db, id, string(state)); err != nil {
 				t.Fatal(err)
 			}
-			if err := db.Transition(ctx, id, store.StateDone, state, "cli", "merging"); err != nil {
+		} else if state == stateMerging {
+			if err := declareForTest(ctx, db, id, "done"); err != nil {
 				t.Fatal(err)
 			}
-		} else if state == store.StateReported {
-			if err := db.Transition(ctx, id, store.StateWorking, store.StateDone, "worker", "done"); err != nil {
+			if err := declareForTest(ctx, db, id, string(state)); err != nil {
 				t.Fatal(err)
 			}
-			if err := db.Transition(ctx, id, store.StateDone, state, "cli", "reported"); err != nil {
+		} else if state == stateReported {
+			if err := declareForTest(ctx, db, id, "done"); err != nil {
+				t.Fatal(err)
+			}
+			if err := declareForTest(ctx, db, id, string(state)); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -268,12 +271,12 @@ func TestNoticeSourcesRaiseDecisionsOnce(t *testing.T) {
 		}
 		return task
 	}
-	change := create(1, "change", store.StateMerging, 0)
-	lost := create(2, "change", store.StateLost, 0)
-	failed := create(3, "change", store.StateFailed, 0)
-	review := create(4, "review", store.StateReported, change.ID)
-	findings := create(5, "change", store.StateWorking, 0)
-	if err := db.Transition(ctx, findings.ID, store.StateWorking, store.StateNeedsDecision, "worker", "Review findings"); err != nil {
+	change := create(1, "change", stateMerging, 0)
+	lost := create(2, "change", stateLost, 0)
+	failed := create(3, "change", stateFailed, 0)
+	review := create(4, "review", stateReported, change.ID)
+	findings := create(5, "change", stateWorking, 0)
+	if err := declareForTest(ctx, db, findings.ID, "needs-decision"); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(home, "projects", project.Name, "tasks", "t5", "findings.toon")
@@ -330,14 +333,11 @@ func TestNoticeSourcesRaiseDecisionsOnce(t *testing.T) {
 	if err != nil || len(unseen) != 0 {
 		t.Fatalf("rescanned evaluated Notices: %#v %v", unseen, err)
 	}
-	if err := db.Transition(ctx, change.ID, store.StateMerging, store.StateMerged, "cli", "merged"); err != nil {
+	if err := declareForTest(ctx, db, change.ID, "merged"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, lost.ID, store.StateLost, store.StateWorking, "cli", "relaunched"); err != nil {
+	if _, err := db.ExecContext(ctx, `UPDATE tasks SET launches=launches+1 WHERE id=?`, lost.ID); err != nil {
 		t.Fatal(err)
-	}
-	if err := db.Transition(ctx, failed.ID, store.StateFailed, store.StateTornDown, "user", "discarded"); err == nil {
-		t.Fatal("discard without approval unexpectedly succeeded")
 	}
 	if err := service.raiseNoticeDecisions(ctx, db, project); err != nil {
 		t.Fatal(err)
@@ -347,7 +347,7 @@ func TestNoticeSourcesRaiseDecisionsOnce(t *testing.T) {
 		t.Fatalf("resolved Decisions stayed pending: %#v %v", pending, err)
 	}
 	all, err := db.Decisions(ctx, project.ID, false)
-	if err != nil || all[0].ObsoleteReason != "Task left merge-ready state" || all[1].ObsoleteReason != "Task no longer failed or lost" || all[0].Answer != "" {
+	if err != nil || all[0].ObsoleteReason != "Task left merge-ready state" || all[1].ObsoleteReason != "Task declared done or relaunched" || all[0].Answer != "" {
 		t.Fatalf("resolved Decisions were not marked obsolete: %#v %v", all, err)
 	}
 	// Repeated failure Notices still produce at most one pending recovery
@@ -364,7 +364,7 @@ func TestNoticeSourcesRaiseDecisionsOnce(t *testing.T) {
 	if err != nil || len(pending) != 2 {
 		t.Fatalf("repeated failure duplicated pending recovery Decision: %#v %v", pending, err)
 	}
-	if err := db.TransitionWithApproval(ctx, failed.ID, store.StateFailed, store.StateTornDown, "user", "discarded", "discard", "User requested discard"); err != nil {
+	if err := db.CloseTaskDiscarded(ctx, failed.ID, "User requested discard"); err != nil {
 		t.Fatal(err)
 	}
 	if err := service.raiseNoticeDecisions(ctx, db, project); err != nil {

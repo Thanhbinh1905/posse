@@ -3,8 +3,6 @@ package app
 import (
 	"strings"
 	"testing"
-
-	"github.com/thanhbinh1905/posse/internal/store"
 )
 
 func TestSummarizeTaskUsage(t *testing.T) {
@@ -23,12 +21,12 @@ func TestStatsHelpUsesRequestedWindow(t *testing.T) {
 
 func TestAggregateProfileStats(t *testing.T) {
 	tasks := []statsTask{
-		{profile: "deep", state: store.StateMerged, landed: true, doneSecs: 600, tokens: 1000, tokensSeen: true, relaunches: 1},
-		{profile: "deep", state: store.StateMerged, landed: true, doneSecs: 1200, tokens: 3000, tokensSeen: true},
-		{profile: "deep", state: store.StateMerged, landed: true, doneSecs: -1},
-		{profile: "deep", state: store.StateFailed, doneSecs: -1, relaunches: 2},
-		{profile: "deep", state: store.StateWorking, doneSecs: -1},
-		{profile: "fast", state: store.StateWorking, doneSecs: -1},
+		{profile: "deep", finished: true, landed: true, doneSecs: 600, tokens: 1000, tokensSeen: true, relaunches: 1},
+		{profile: "deep", finished: true, landed: true, doneSecs: 1200, tokens: 3000, tokensSeen: true},
+		{profile: "deep", finished: true, landed: true, doneSecs: -1},
+		{profile: "deep", finished: true, doneSecs: -1, relaunches: 2},
+		{profile: "deep", doneSecs: -1},
+		{profile: "fast", doneSecs: -1},
 	}
 	got := aggregateProfileStats(tasks)
 	if len(got) != 2 || got[0].Profile != "deep" || got[1].Profile != "fast" {

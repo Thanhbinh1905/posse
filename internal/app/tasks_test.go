@@ -340,7 +340,7 @@ use = "claude"
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.CreateTask(context.Background(), fixture.project.ID, store.Task{Seq: 1, Type: "change", Title: "Existing Worker", ShortName: "existing-worker", State: store.StateSpawning, MergeMode: "local"}); err != nil {
+	if _, err := db.CreateTask(context.Background(), fixture.project.ID, store.Task{Seq: 1, Type: "change", Title: "Existing Worker", ShortName: "existing-worker", State: store.StateActive, MergeMode: "local"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -392,7 +392,7 @@ use = "claude"
 	}
 	defer db.Close()
 	canceled, err := db.TaskByID(context.Background(), fixture.project.ID, queued.ID)
-	if err != nil || canceled.State != store.StateTornDown || canceled.Branch != "" || canceled.WorktreePath != "" {
+	if err != nil || canceled.State != store.StateClosed || canceled.Branch != "" || canceled.WorktreePath != "" {
 		t.Fatalf("queued Task cancellation state=%+v err=%v", canceled, err)
 	}
 	if fixture.fake.CallCount("tab.create") != 0 || fixture.fake.CallCount("agent.start") != 0 {
@@ -414,7 +414,7 @@ func TestConcurrentQueuedLaunchAndListTolerateAgentRegistrationRace(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	activeID, err := db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 1, Type: "change", Title: "Current Worker", ShortName: "current-worker", State: store.StateSpawning})
+	activeID, err := db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 1, Type: "change", Title: "Current Worker", ShortName: "current-worker", State: store.StateActive})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -436,7 +436,7 @@ func TestConcurrentQueuedLaunchAndListTolerateAgentRegistrationRace(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, activeID, store.StateSpawning, store.StateFailed, "cli", "fixture Worker finished"); err != nil {
+	if err := declareForTest(ctx, db, activeID, "failed"); err != nil {
 		t.Fatal(err)
 	}
 	firstAtBranchCheck := make(chan struct{})
@@ -528,7 +528,7 @@ func TestConcurrentQueuedLaunchAndListTolerateAgentRegistrationRace(t *testing.T
 		t.Fatalf("concurrent launch exit=%d launch.log=%q err=%v", launchExit, launchLog, err)
 	}
 	started, err := db.TaskByID(ctx, fixture.project.ID, queued.ID)
-	if err != nil || started.State != store.StateWorking || fixture.fake.CallCount("workspace.create") != 1 {
+	if err != nil || legacyState(started) != stateWorking || fixture.fake.CallCount("workspace.create") != 1 {
 		t.Fatalf("concurrent launches started task=%+v worktree.open=%d err=%v", started, fixture.fake.CallCount("worktree.open"), err)
 	}
 	var declines int
@@ -570,7 +570,7 @@ func TestQueuedTaskWaitsForHarnessAndResumesAfterPathRepair(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	activeID, err := db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 1, Type: "change", Title: "Current Worker", ShortName: "current-worker", State: store.StateSpawning})
+	activeID, err := db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 1, Type: "change", Title: "Current Worker", ShortName: "current-worker", State: store.StateActive})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -596,7 +596,7 @@ func TestQueuedTaskWaitsForHarnessAndResumesAfterPathRepair(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, activeID, store.StateSpawning, store.StateFailed, "cli", "fixture Worker finished"); err != nil {
+	if err := declareForTest(ctx, db, activeID, "failed"); err != nil {
 		t.Fatal(err)
 	}
 	userBin := filepath.Join(t.TempDir(), "installed")
@@ -639,7 +639,7 @@ func TestQueuedTaskWaitsForHarnessAndResumesAfterPathRepair(t *testing.T) {
 		t.Fatal(err)
 	}
 	resumed, err := db.TaskByID(ctx, fixture.project.ID, queued.ID)
-	if err != nil || resumed.State != store.StateWorking || resumed.PaneID == "" {
+	if err != nil || legacyState(resumed) != stateWorking || resumed.PaneID == "" {
 		t.Fatalf("queue did not resume after User PATH repair: task=%+v err=%v", resumed, err)
 	}
 	pathExported := false
@@ -665,7 +665,7 @@ func TestQueuedTaskRefillsAfterRestartWithFrozenAdmission(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	activeID, err := db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 1, Type: "change", Title: "Current Worker", ShortName: "current-worker", State: store.StateSpawning})
+	activeID, err := db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 1, Type: "change", Title: "Current Worker", ShortName: "current-worker", State: store.StateActive})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -699,7 +699,7 @@ func TestQueuedTaskRefillsAfterRestartWithFrozenAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if err := db.Transition(ctx, activeID, store.StateSpawning, store.StateFailed, "cli", "fixture Worker finished"); err != nil {
+	if err := declareForTest(ctx, db, activeID, "failed"); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := config.Load(fixture.home, fixture.project.Name)
@@ -715,7 +715,7 @@ func TestQueuedTaskRefillsAfterRestartWithFrozenAdmission(t *testing.T) {
 		t.Fatalf("refill queued Task: %v", err)
 	}
 	started, err := db.Task(ctx, fixture.project.ID, "t2")
-	if err != nil || started.State != store.StateWorking || started.Branch != store.TaskBranchName(queued.Seq) || started.PaneID == "" || started.SandboxID == 0 {
+	if err != nil || legacyState(started) != stateWorking || started.Branch != store.TaskBranchName(queued.Seq) || started.PaneID == "" || started.SandboxID == 0 {
 		t.Fatalf("queued Task was not launched through its admitted identity: task=%+v err=%v", started, err)
 	}
 	if got, err := db.ActiveWorkerCount(ctx, fixture.project.ID); err != nil || got != 1 {
@@ -752,7 +752,7 @@ func TestStartWaitsOnTypedLandedPrerequisiteWithoutAllocatingResources(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(context.Background(), predecessorID, store.StateSpawning, store.StateWorking, "cli", "fixture Worker started"); err != nil {
+	if err := declareForTest(context.Background(), db, predecessorID, "working"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -800,18 +800,17 @@ Implement after the prerequisite.
 	if code := cli.Run([]string{"--json", "--full"}); code != 0 {
 		t.Fatalf("home exit=%d output=%s", code, output.String())
 	}
-	// The lost predecessor raised a dependency Decision, so t2 waits on the User.
 	var home struct {
-		NeedsYou []struct {
+		Tasks []struct {
 			ID         string   `json:"id"`
 			After      []string `json:"after"`
 			WaitReason string   `json:"wait_reason"`
-		} `json:"needs_you"`
+		} `json:"tasks"`
 	}
 	if err := json.Unmarshal(output.Bytes(), &home); err != nil {
 		t.Fatalf("decode home: %v: %s", err, output.String())
 	}
-	if len(home.NeedsYou) != 2 || home.NeedsYou[1].ID != "t2" || strings.Join(home.NeedsYou[1].After, ",") != "t1:landed" || !strings.HasPrefix(home.NeedsYou[1].WaitReason, "waiting for t1:landed") {
+	if len(home.Tasks) != 2 || home.Tasks[1].ID != "t2" || strings.Join(home.Tasks[1].After, ",") != "t1:landed" || !strings.HasPrefix(home.Tasks[1].WaitReason, "waiting for t1:landed") {
 		t.Fatalf("home omitted the prerequisite or its wait reason: %s", output.String())
 	}
 }
@@ -830,8 +829,8 @@ func TestTeardownPredecessorHoldsQueuedDependantsForOneDecision(t *testing.T) {
 	for _, transition := range []struct {
 		from, to store.State
 		source   string
-	}{{store.StateSpawning, store.StateWorking, "cli"}, {store.StateWorking, store.StateDone, "worker"}} {
-		if err := db.Transition(ctx, predecessorID, transition.from, transition.to, transition.source, "fixture"); err != nil {
+	}{{stateSpawning, stateWorking, "cli"}, {stateWorking, stateDone, "worker"}} {
+		if err := declareForTest(ctx, db, predecessorID, string(transition.to)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -937,8 +936,8 @@ func TestTeardownPredecessorDependantsCanBeRepointed(t *testing.T) {
 	for _, transition := range []struct {
 		from, to store.State
 		source   string
-	}{{store.StateSpawning, store.StateWorking, "cli"}, {store.StateWorking, store.StateDone, "worker"}} {
-		if err := db.Transition(ctx, predecessorID, transition.from, transition.to, transition.source, "fixture"); err != nil {
+	}{{stateSpawning, stateWorking, "cli"}, {stateWorking, stateDone, "worker"}} {
+		if err := declareForTest(ctx, db, predecessorID, string(transition.to)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -949,8 +948,8 @@ func TestTeardownPredecessorDependantsCanBeRepointed(t *testing.T) {
 	for _, transition := range []struct {
 		from, to store.State
 		source   string
-	}{{store.StateSpawning, store.StateWorking, "cli"}} {
-		if err := db.Transition(ctx, replacementID, transition.from, transition.to, transition.source, "fixture"); err != nil {
+	}{{stateSpawning, stateWorking, "cli"}} {
+		if err := declareForTest(ctx, db, replacementID, string(transition.to)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1029,12 +1028,12 @@ func TestTeardownRepointDoesNotPartiallyReviseDependants(t *testing.T) {
 			for _, transition := range []struct {
 				from, to store.State
 				source   string
-			}{{store.StateSpawning, store.StateWorking, "cli"}, {store.StateWorking, store.StateDone, "worker"}} {
-				if err := db.Transition(ctx, id, transition.from, transition.to, transition.source, "fixture"); err != nil {
+			}{{stateSpawning, stateWorking, "cli"}, {stateWorking, stateDone, "worker"}} {
+				if err := declareForTest(ctx, db, id, string(transition.to)); err != nil {
 					t.Fatal(err)
 				}
 			}
-		} else if err := db.Transition(ctx, id, store.StateSpawning, store.StateWorking, "cli", "fixture Worker started"); err != nil {
+		} else if err := declareForTest(ctx, db, id, "working"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1129,10 +1128,10 @@ func TestFailedPrerequisiteDecisionCanDropEdgeAndRunQueuedTask(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, predecessorID, store.StateSpawning, store.StateWorking, "cli", "fixture Worker started"); err != nil {
+	if err := declareForTest(ctx, db, predecessorID, "working"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, predecessorID, store.StateWorking, store.StateFailed, "worker", "fixture failed"); err != nil {
+	if err := declareForTest(ctx, db, predecessorID, "failed"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -1194,7 +1193,7 @@ Wait for the prerequisite.
 	defer db.Close()
 	updated, err := db.Task(ctx, fixture.project.ID, "t2")
 	plan, planErr := updated.AdmittedPlan()
-	if err != nil || planErr != nil || updated.State != store.StateWorking || len(plan.Dependencies) != 0 || plan.Revision != 2 {
+	if err != nil || planErr != nil || legacyState(updated) != stateWorking || len(plan.Dependencies) != 0 || plan.Revision != 2 {
 		t.Fatalf("applied dependency Decision did not revise and dispatch Task: task=%+v plan=%+v err=%v planErr=%v output=%s", updated, plan, err, planErr, output.String())
 	}
 }
@@ -1210,10 +1209,10 @@ func TestFailedPrerequisiteCanRaiseAnotherDecisionAfterRelaunchAndFailure(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, predecessorID, store.StateSpawning, store.StateWorking, "cli", "fixture Worker started"); err != nil {
+	if err := declareForTest(ctx, db, predecessorID, "working"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, predecessorID, store.StateWorking, store.StateFailed, "worker", "fixture failed"); err != nil {
+	if err := declareForTest(ctx, db, predecessorID, "failed"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.ExecContext(ctx, `UPDATE tasks SET launches=1 WHERE id=?`, predecessorID); err != nil {
@@ -1254,7 +1253,7 @@ Wait for the prerequisite.
 	if err != nil || len(first) != 1 || first[0].Kind != "dependency" {
 		t.Fatalf("first dependency Decision=%#v err=%v", first, err)
 	}
-	if err := db.Transition(ctx, predecessorID, store.StateFailed, store.StateWorking, "cli", "relaunched"); err != nil {
+	if err := declareForTest(ctx, db, predecessorID, "working"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.ExecContext(ctx, `UPDATE tasks SET launches=2 WHERE id=?`, predecessorID); err != nil {
@@ -1263,7 +1262,7 @@ Wait for the prerequisite.
 	if _, err := db.Decisions(ctx, fixture.project.ID, false); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, predecessorID, store.StateWorking, store.StateFailed, "worker", "failed after relaunch"); err != nil {
+	if err := declareForTest(ctx, db, predecessorID, "failed"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := fixture.service.refillQueuedTasks(ctx, db, fixture.project, cfg, false); err != nil {
@@ -1289,7 +1288,7 @@ func TestStartRejectsWrongTypedPrerequisiteAtomically(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(context.Background(), predecessorID, store.StateSpawning, store.StateWorking, "cli", "fixture Worker started"); err != nil {
+	if err := declareForTest(context.Background(), db, predecessorID, "working"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -1457,7 +1456,7 @@ func TestStartReportsSandboxSetupFailureAndReleasesSandbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	tasks, err := db.Tasks(ctx, project.ID, true)
-	if err != nil || len(tasks) != 1 || tasks[0].State != store.StateFailed || tasks[0].SandboxID != 0 || tasks[0].ShortName != "setup-failure" || tasks[0].Branch != "posse/t1" {
+	if err != nil || len(tasks) != 1 || legacyState(tasks[0]) != stateFailed || tasks[0].SandboxID != 0 || tasks[0].ShortName != "setup-failure" || tasks[0].Branch != "posse/t1" {
 		t.Fatalf("failed setup Task = %#v, %v", tasks, err)
 	}
 	output.Reset()
@@ -1529,10 +1528,10 @@ func TestRelaunchResumesLegacySessionWithFullProfileArgumentsInSameSandbox(t *te
 			t.Fatal(err)
 		}
 	}
-	if err := db.Transition(ctx, taskID, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "working"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, taskID, store.StateWorking, store.StateLost, "cli", "lost"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "lost"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.ExecContext(ctx, `INSERT INTO mounts(project_id,n,path,state,task_id) VALUES(?,1,?,'held',?)`, project.ID, sandbox, taskID); err != nil {
@@ -1579,7 +1578,7 @@ func TestRelaunchResumesLegacySessionWithFullProfileArgumentsInSameSandbox(t *te
 		t.Fatalf("relaunch accepted an unknown Profile: code=%d output=%s", code, output.String())
 	}
 	output.Reset()
-	if code := cli.Run([]string{"relaunch", "t1", "--profile", "fast"}); code != 0 || !strings.Contains(output.String(), "working") {
+	if code := cli.Run([]string{"relaunch", "t1", "--profile", "fast"}); code != 0 || !strings.Contains(output.String(), "state: active") {
 		t.Fatalf("relaunch failed: code=%d output=%s", code, output.String())
 	}
 	if _, err := os.Stat(indexLock); !os.IsNotExist(err) {
@@ -1630,10 +1629,9 @@ func TestRelaunchResumesLegacySessionWithFullProfileArgumentsInSameSandbox(t *te
 	if err != nil || !strings.Contains(string(relaunchText), "Re-read `launch.md`") || !strings.Contains(string(relaunchText), "posse signal") || !strings.Contains(string(relaunchText), "first instruction") || !strings.Contains(string(relaunchText), "later instruction supersedes the first") {
 		t.Fatalf("relaunch instructions were not written: %q, %v", relaunchText, err)
 	}
-	// The queued instruction became undeliverable when the Task was lost, so
-	// the relaunch hands it to the new Worker in order.
-	first, queued, later := strings.Index(string(relaunchText), "first instruction"), strings.Index(string(relaunchText), "queued instruction"), strings.Index(string(relaunchText), "later instruction supersedes the first")
-	if first > queued || queued > later || strings.Contains(string(relaunchText), "before the Brief") || !strings.Contains(string(relaunchText), "Later messages supersede earlier ones") {
+	// A queued instruction stays queued for normal delivery to the new Worker.
+	first, later := strings.Index(string(relaunchText), "first instruction"), strings.Index(string(relaunchText), "later instruction supersedes the first")
+	if first > later || strings.Contains(string(relaunchText), "queued instruction") || strings.Contains(string(relaunchText), "before the Brief") || !strings.Contains(string(relaunchText), "Later messages supersede earlier ones") {
 		t.Fatalf("relaunch Lead messages were not ordered and filtered correctly: %q", relaunchText)
 	}
 	observer, err := store.Open(home)
@@ -1642,18 +1640,8 @@ func TestRelaunchResumesLegacySessionWithFullProfileArgumentsInSameSandbox(t *te
 	}
 	defer observer.Close()
 	updated, err := observer.Task(ctx, project.ID, "t1")
-	if err != nil || updated.State != store.StateWorking || updated.WorktreePath != sandbox || updated.HerdrWorkspaceID != "w4" || updated.PaneID != "w4:p2" || updated.Profile != "fast" || updated.DispatchRule != "relaunch --profile fast" {
+	if err != nil || legacyState(updated) != stateWorking || updated.WorktreePath != sandbox || updated.HerdrWorkspaceID != "w4" || updated.PaneID != "w4:p2" || updated.Profile != "fast" || updated.DispatchRule != "relaunch --profile fast" {
 		t.Fatalf("relaunch changed Task Sandbox/state incorrectly: %#v, %v", updated, err)
-	}
-	transitions, err := observer.TaskTransitions(ctx, taskID, 10)
-	profileChangeRecorded := false
-	for _, transition := range transitions {
-		if transition.Note == "Profile changed from deep to fast" && transition.From == transition.To {
-			profileChangeRecorded = true
-		}
-	}
-	if err != nil || !profileChangeRecorded {
-		t.Fatalf("Profile change history = %#v, %v", transitions, err)
 	}
 	t.Setenv("CODEX_HOME", filepath.Join(root, "codex-home"))
 	cfg, err := config.Load(home, project.Name)
@@ -1700,14 +1688,6 @@ func TestRelaunchResumesLegacySessionWithFullProfileArgumentsInSameSandbox(t *te
 	if err != nil || updated.Profile != "codex-fast" || updated.DispatchRule != "relaunch --profile codex-fast" {
 		t.Fatalf("kind-changing relaunch did not update the Task Profile: %#v, %v", updated, err)
 	}
-	transitions, err = observer.TaskTransitions(ctx, taskID, 10)
-	foundProfileChanges := map[string]bool{}
-	for _, transition := range transitions {
-		foundProfileChanges[transition.Note] = true
-	}
-	if err != nil || !foundProfileChanges["Profile changed from deep to fast"] || !foundProfileChanges["Profile changed from fast to codex-fast"] {
-		t.Fatalf("Profile history lost a change: %#v, %v", transitions, err)
-	}
 	if err := observer.StartAction(ctx, project.ID, taskID, "relaunch", "done:agent.start", `{}`, deadIntentProcessID); err != nil {
 		t.Fatal(err)
 	}
@@ -1719,7 +1699,7 @@ func TestRelaunchResumesLegacySessionWithFullProfileArgumentsInSameSandbox(t *te
 		t.Fatalf("interrupted relaunch did not recover: %v", err)
 	}
 	updated, err = observer.Task(ctx, project.ID, "t1")
-	if err != nil || updated.State != store.StateWorking || updated.WorktreePath != sandbox || updated.Launches != 3 {
+	if err != nil || legacyState(updated) != stateWorking || updated.WorktreePath != sandbox || updated.Launches != 3 {
 		t.Fatalf("recovered relaunch changed Task Sandbox/state incorrectly: %#v, %v", updated, err)
 	}
 	launchIdentities, err := observer.TaskLaunchIdentities(ctx, taskID)
@@ -1791,10 +1771,10 @@ func newRelaunchFixture(t *testing.T, initial store.State) relaunchFixture {
 	}
 	taskID, err := db.CreateTask(ctx, project.ID, store.Task{Seq: 1, Type: "change", Title: "Resume attention state", Profile: "deep", MergeMode: "local", Branch: "posse/t1", BaseRef: "main", WorktreePath: sandboxPath, HerdrWorkspaceID: "w1", PaneID: "w1:p1", PaneLabel: "posse:shop:t1", AgentName: "posse-shop-t1-1"})
 	if err == nil {
-		err = db.Transition(ctx, taskID, store.StateSpawning, store.StateWorking, "cli", "started")
+		err = declareForTest(ctx, db, taskID, "working")
 	}
-	if err == nil {
-		_, err = db.ExecContext(ctx, `UPDATE tasks SET state=? WHERE id=?`, string(initial), taskID)
+	if err == nil && initial != stateWorking {
+		err = declareForTest(ctx, db, taskID, string(initial))
 	}
 	if err == nil {
 		_, err = db.ExecContext(ctx, `INSERT INTO mounts(project_id,n,path,state,task_id) VALUES(?,1,?,'held',?)`, project.ID, sandboxPath, taskID)
@@ -1821,7 +1801,7 @@ func newRelaunchFixture(t *testing.T, initial store.State) relaunchFixture {
 }
 
 func TestRelaunchMigratesLegacyWorktreeWorkspace(t *testing.T) {
-	fixture := newRelaunchFixture(t, store.StateLost)
+	fixture := newRelaunchFixture(t, stateLost)
 	ctx := context.Background()
 	if err := fixture.db.SetProjectLead(ctx, fixture.project.ID, "lead", "lead:p1", "posse:shop:lead"); err != nil {
 		t.Fatal(err)
@@ -1876,26 +1856,26 @@ func TestRelaunchMigratesLegacyWorktreeWorkspace(t *testing.T) {
 }
 
 func TestRelaunchDoneChangeKeepsStateAndWaitsForLead(t *testing.T) {
-	fixture := newRelaunchFixture(t, store.StateDone)
+	fixture := newRelaunchFixture(t, stateDone)
 	t.Chdir(filepath.Join(filepath.Dir(fixture.home), "repo"))
 	var output bytes.Buffer
 	cli := fixture.service.CLI()
 	cli.Out, cli.ErrOut = &output, &output
-	if code := cli.Run([]string{"relaunch", "t1"}); code != 0 || !strings.Contains(output.String(), "state: done") {
+	if code := cli.Run([]string{"relaunch", "t1"}); code != 0 || !strings.Contains(output.String(), "state: active") {
 		t.Fatalf("done Change relaunch: code=%d output=%s", code, output.String())
 	}
 	task, err := fixture.db.TaskByID(context.Background(), fixture.project.ID, fixture.task.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if task.State != store.StateDone || task.Launches != fixture.task.Launches+1 {
-		t.Fatalf("relaunched done Change = state %s launches %d; want done with one more launch", task.State, task.Launches)
+	if task.Declared != "" || task.Launches != fixture.task.Launches+1 {
+		t.Fatalf("relaunched done Change = declared %q launches %d; want a stale done with one more launch", task.Declared, task.Launches)
 	}
 	relaunch, err := os.ReadFile(filepath.Join(fixture.home, "projects", fixture.project.Name, "tasks", "t1", "relaunch.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(relaunch), "reached state done") || !strings.Contains(string(relaunch), "Wait for Lead instructions") {
+	if !strings.Contains(string(relaunch), "declare done again") || !strings.Contains(string(relaunch), "wait for Lead instructions") {
 		t.Fatalf("relaunch.md does not tell the Worker to wait: %s", relaunch)
 	}
 }
@@ -1926,7 +1906,7 @@ func TestCodexWorkerSkillInjectionPreservesDeveloperInstructions(t *testing.T) {
 	})
 
 	t.Run("relaunch", func(t *testing.T) {
-		f := newRelaunchFixture(t, store.StateLost)
+		f := newRelaunchFixture(t, stateLost)
 		codexHome := filepath.Join(filepath.Dir(f.home), "codex-home")
 		writeCodexInstructionsFixture(t, codexHome, globalRule)
 		writeCodexWorkerProfileFixture(t, f.home, "deep", profileRule, false, false)
@@ -2057,7 +2037,7 @@ func TestCodexWorkerSkillInjectionPreservesRawDeveloperInstructions(t *testing.T
 	})
 
 	t.Run("relaunch", func(t *testing.T) {
-		f := newRelaunchFixture(t, store.StateLost)
+		f := newRelaunchFixture(t, stateLost)
 		codexHome := filepath.Join(filepath.Dir(f.home), "codex-home")
 		writeCodexInstructionsFixture(t, codexHome, globalRule)
 		writeCodexWorkerProfileFixture(t, f.home, "deep", profileRule, false, true)
@@ -2078,7 +2058,7 @@ func TestCodexWorkerSkillInjectionPreservesRawDeveloperInstructions(t *testing.T
 }
 
 func TestRelaunchRecoversNeedsDecisionAndBlockedWorkers(t *testing.T) {
-	for _, initial := range []store.State{store.StateNeedsDecision, store.StateBlocked} {
+	for _, initial := range []store.State{stateNeedsDecision, stateBlocked} {
 		t.Run(string(initial), func(t *testing.T) {
 			ctx := context.Background()
 			fixture := newRelaunchFixture(t, initial)
@@ -2086,7 +2066,7 @@ func TestRelaunchRecoversNeedsDecisionAndBlockedWorkers(t *testing.T) {
 				t.Fatalf("relaunch %s Worker: %v", initial, err)
 			}
 			updated, err := fixture.db.TaskByID(ctx, fixture.project.ID, fixture.task.ID)
-			if err != nil || updated.State != store.StateWorking || updated.SandboxID == 0 || updated.Launches != 1 {
+			if err != nil || legacyState(updated) != stateWorking || updated.SandboxID == 0 || updated.Launches != 1 {
 				t.Fatalf("relaunch lost Task state or Sandbox: %#v, %v", updated, err)
 			}
 		})
@@ -2095,14 +2075,14 @@ func TestRelaunchRecoversNeedsDecisionAndBlockedWorkers(t *testing.T) {
 
 func TestRelaunchRecoversTaskMarkedLostWhileRelaunching(t *testing.T) {
 	ctx := context.Background()
-	fixture := newRelaunchFixture(t, store.StateWorking)
+	fixture := newRelaunchFixture(t, stateWorking)
 	marked := false
 	fixture.fake.BeforeCall = func(method string) {
 		if method != "agent.start" || marked {
 			return
 		}
 		marked = true
-		if err := fixture.db.Transition(ctx, fixture.task.ID, store.StateWorking, store.StateLost, "cli", "Worker pane and label are absent from the Herdr snapshot"); err != nil {
+		if err := declareForTest(ctx, fixture.db, fixture.task.ID, "lost"); err != nil {
 			t.Errorf("mark Task lost during relaunch: %v", err)
 		}
 	}
@@ -2110,7 +2090,7 @@ func TestRelaunchRecoversTaskMarkedLostWhileRelaunching(t *testing.T) {
 		t.Fatalf("relaunch: %v", err)
 	}
 	updated, err := fixture.db.TaskByID(ctx, fixture.project.ID, fixture.task.ID)
-	if err != nil || !marked || updated.State != store.StateWorking {
+	if err != nil || !marked || legacyState(updated) != stateWorking {
 		t.Fatalf("relaunch left a Task marked lost mid-relaunch in %q (marked=%v, err=%v)", updated.State, marked, err)
 	}
 }
@@ -2371,7 +2351,7 @@ func TestFailSpawnRaisesTaskFailedNoticeForLead(t *testing.T) {
 		t.Fatalf("spawn failure did not raise one task_failed Notice for the Lead inbox: %#v, %v", open, err)
 	}
 	task, err := db.Task(ctx, project.ID, "t1")
-	if err != nil || task.State != store.StateFailed {
+	if err != nil || legacyState(task) != stateFailed {
 		t.Fatalf("spawn Task state = %#v, %v", task, err)
 	}
 }
@@ -2387,7 +2367,7 @@ func TestDoneChangeTaskKeepsWorkerSlotAgainstQueuedRefill(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	changeID, err := db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 1, Type: "change", Title: "Current Worker", ShortName: "current-worker", State: store.StateSpawning})
+	changeID, err := db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 1, Type: "change", Title: "Current Worker", ShortName: "current-worker", State: store.StateActive})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2410,10 +2390,10 @@ func TestDoneChangeTaskKeepsWorkerSlotAgainstQueuedRefill(t *testing.T) {
 		from, to store.State
 		source   string
 	}{
-		{store.StateSpawning, store.StateWorking, "cli"},
-		{store.StateWorking, store.StateDone, "worker"},
+		{stateSpawning, stateWorking, "cli"},
+		{stateWorking, stateDone, "worker"},
 	} {
-		if err := db.Transition(ctx, changeID, step.from, step.to, step.source, "fixture"); err != nil {
+		if err := declareForTest(ctx, db, changeID, string(step.to)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -2443,13 +2423,13 @@ func TestDoneChangeTaskKeepsWorkerSlotAgainstQueuedRefill(t *testing.T) {
 		t.Fatalf("follow-up exceeded max_workers: active=%d err=%v", got, err)
 	}
 	// Releasing the Worker frees the slot for the queued Task.
-	if err := db.Transition(ctx, changeID, store.StateWorking, store.StateFailed, "worker", "fixture Worker exited"); err != nil {
+	if err := declareForTest(ctx, db, changeID, "failed"); err != nil {
 		t.Fatal(err)
 	}
 	if err := service.retryPendingLaunches(ctx, db, project, cfg, fixture.fake.SnapshotValue); err != nil {
 		t.Fatalf("refill after teardown: %v", err)
 	}
-	if started, err := db.Task(ctx, fixture.project.ID, "t2"); err != nil || started.State != store.StateWorking {
+	if started, err := db.Task(ctx, fixture.project.ID, "t2"); err != nil || legacyState(started) != stateWorking {
 		t.Fatalf("queued Task did not start after the Worker exited: task=%+v err=%v", started, err)
 	}
 }
@@ -2480,10 +2460,10 @@ func TestTornDownFailedPrerequisiteKeepsAdmissionPassWorking(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, predecessorID, store.StateSpawning, store.StateWorking, "cli", "fixture Worker started"); err != nil {
+	if err := declareForTest(ctx, db, predecessorID, "working"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, predecessorID, store.StateWorking, store.StateFailed, "worker", "fixture failed"); err != nil {
+	if err := declareForTest(ctx, db, predecessorID, "failed"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -2531,7 +2511,7 @@ func TestTornDownFailedPrerequisiteKeepsAdmissionPassWorking(t *testing.T) {
 	}
 	defer db.Close()
 	dependentTask, err := db.Task(ctx, fixture.project.ID, "t2")
-	if err != nil || dependentTask.State != store.StateTornDown {
+	if err != nil || dependentTask.State != store.StateClosed {
 		t.Fatalf("cascade did not tear down the queued dependant: task=%+v err=%v", dependentTask, err)
 	}
 	run("list")
@@ -2548,10 +2528,10 @@ func TestTeardownCascadeRaceKeepsDependantDecisions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, predecessorID, store.StateSpawning, store.StateWorking, "cli", "fixture Worker started"); err != nil {
+	if err := declareForTest(ctx, db, predecessorID, "working"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, predecessorID, store.StateWorking, store.StateFailed, "worker", "fixture failed"); err != nil {
+	if err := declareForTest(ctx, db, predecessorID, "failed"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -2623,10 +2603,10 @@ func TestTeardownCascadeIncludesTransitiveQueuedDependants(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, predecessorID, store.StateSpawning, store.StateWorking, "cli", "fixture Worker started"); err != nil {
+	if err := declareForTest(ctx, db, predecessorID, "working"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, predecessorID, store.StateWorking, store.StateFailed, "worker", "fixture failed"); err != nil {
+	if err := declareForTest(ctx, db, predecessorID, "failed"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -2677,7 +2657,7 @@ func TestTeardownCascadeIncludesTransitiveQueuedDependants(t *testing.T) {
 	defer db.Close()
 	for _, ref := range []string{"t2", "t3"} {
 		task, err := db.Task(ctx, fixture.project.ID, ref)
-		if err != nil || task.State != store.StateTornDown {
+		if err != nil || task.State != store.StateClosed {
 			t.Fatalf("cascade did not tear down %s: task=%+v err=%v", ref, task, err)
 		}
 	}
@@ -2694,10 +2674,10 @@ func TestTearingDownQueuedTaskObsoletesItsOpenDecisions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, predecessorID, store.StateSpawning, store.StateWorking, "cli", "fixture Worker started"); err != nil {
+	if err := declareForTest(ctx, db, predecessorID, "working"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, predecessorID, store.StateWorking, store.StateFailed, "worker", "fixture failed"); err != nil {
+	if err := declareForTest(ctx, db, predecessorID, "failed"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -2729,51 +2709,6 @@ func TestTearingDownQueuedTaskObsoletesItsOpenDecisions(t *testing.T) {
 	}
 }
 
-func TestQueuedInstructionsPendingFailureNamesBlockingMessages(t *testing.T) {
-	ctx := context.Background()
-	db, err := store.OpenAt(filepath.Join(t.TempDir(), "posse.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	project, err := db.CreateProject(ctx, "shop", "/repo", "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-	taskID, err := db.CreateTask(ctx, project.ID, store.Task{Seq: 1, Type: "research", Title: "Investigate", MergeMode: "local"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	first, err := db.QueueMessage(ctx, taskID, "Apply the first change\nsecond line", true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	second, err := db.QueueMessage(ctx, taskID, "Nudge", true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	task, err := db.Task(ctx, project.ID, "t1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var failure *axi.Error
-	if !errors.As(queuedInstructionsPendingFailure(ctx, db, task, time.Now().Add(12*time.Minute)), &failure) {
-		t.Fatal("refusal is not an axi.Error")
-	}
-	text := failure.Error()
-	for _, want := range []string{fmt.Sprintf("message %d, 12m old: Apply the first change", first), fmt.Sprintf("message %d, 12m old: Nudge", second)} {
-		if !strings.Contains(text, want) {
-			t.Fatalf("refusal %q does not contain %q", text, want)
-		}
-	}
-	if len(failure.Help) != 1 || !strings.Contains(failure.Help[0], "after this turn ends") {
-		t.Fatalf("help = %v; want the arrival after this turn ends", failure.Help)
-	}
-	if strings.Contains(text, "second line") {
-		t.Fatalf("refusal %q includes more than the first line", text)
-	}
-}
-
 func TestTearingDownLandedPrerequisiteDoesNotRaiseDependantsDecision(t *testing.T) {
 	fixture := newStartFixture(t)
 	ctx := context.Background()
@@ -2785,16 +2720,16 @@ func TestTearingDownLandedPrerequisiteDoesNotRaiseDependantsDecision(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, predecessorID, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(ctx, db, predecessorID, "working"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, predecessorID, store.StateWorking, store.StateDone, "worker", "done"); err != nil {
+	if err := declareForTest(ctx, db, predecessorID, "done"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, predecessorID, store.StateDone, store.StateMerging, "cli", "merge started"); err != nil {
+	if err := declareForTest(ctx, db, predecessorID, "merging"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, predecessorID, store.StateMerging, store.StateMerged, "cli", "merged"); err != nil {
+	if err := declareForTest(ctx, db, predecessorID, "merged"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.UpdateTaskMerge(ctx, predecessorID, "", "landed-sha"); err != nil {

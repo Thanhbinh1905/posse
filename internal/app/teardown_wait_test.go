@@ -14,13 +14,13 @@ import (
 )
 
 func TestConcurrentCLIReportsTeardownInProgressInsteadOfMerged(t *testing.T) {
-	f := newPRMergeFixture(t, "pr", store.StateDone)
+	f := newPRMergeFixture(t, "pr", stateDone)
 	defer f.db.Close()
 	ctx := context.Background()
-	if err := f.db.Transition(ctx, f.task.ID, store.StateDone, store.StateMerging, "cli", "PR ready"); err != nil {
+	if err := declareForTest(ctx, f.db, f.task.ID, "merging"); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.db.Transition(ctx, f.task.ID, store.StateMerging, store.StateMerged, "cli", "merged"); err != nil {
+	if err := declareForTest(ctx, f.db, f.task.ID, "merged"); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.db.StartAction(ctx, f.project.ID, f.task.ID, "teardown", "sandbox.stop", "{}", os.Getpid()); err != nil {
@@ -44,13 +44,13 @@ func TestConcurrentCLIReportsTeardownInProgressInsteadOfMerged(t *testing.T) {
 }
 
 func TestWatchMaintenanceTreatsActiveTeardownAsRoutine(t *testing.T) {
-	f := newPRMergeFixture(t, "pr", store.StateDone)
+	f := newPRMergeFixture(t, "pr", stateDone)
 	defer f.db.Close()
 	ctx := context.Background()
-	if err := f.db.Transition(ctx, f.task.ID, store.StateDone, store.StateMerging, "cli", "PR ready"); err != nil {
+	if err := declareForTest(ctx, f.db, f.task.ID, "merging"); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.db.Transition(ctx, f.task.ID, store.StateMerging, store.StateMerged, "cli", "merged"); err != nil {
+	if err := declareForTest(ctx, f.db, f.task.ID, "merged"); err != nil {
 		t.Fatal(err)
 	}
 	owner := exec.Command("sleep", "30")
@@ -91,7 +91,7 @@ func TestTeardownCompletesSettledIntentOfLiveOwner(t *testing.T) {
 	if err := fixture.db.StartAction(ctx, fixture.project.ID, task.ID, "teardown", "done:task.torn_down", `{"discard":false}`, owner.Process.Pid); err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.db.Transition(ctx, task.ID, store.StateMerged, store.StateTornDown, "cli", "Task Sandbox released after completion"); err != nil {
+	if err := declareForTest(ctx, fixture.db, task.ID, "torn-down"); err != nil {
 		t.Fatal(err)
 	}
 	result, err := fixture.service.teardownTask(ctx, fixture.db, fixture.project, cfg, task, false, "")
@@ -114,7 +114,7 @@ func TestTeardownCommandCompletesSettledIntentOfTornDownTask(t *testing.T) {
 	if err := fixture.db.StartAction(ctx, fixture.project.ID, task.ID, "teardown", "done:task.torn_down", `{"discard":false}`, owner.Process.Pid); err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.db.Transition(ctx, task.ID, store.StateMerged, store.StateTornDown, "cli", "Task Sandbox released after completion"); err != nil {
+	if err := declareForTest(ctx, fixture.db, task.ID, "torn-down"); err != nil {
 		t.Fatal(err)
 	}
 	if code, output, stderr := fixture.run("teardown", "t1"); code != 0 || !strings.Contains(output, "already_torn_down") {
@@ -195,7 +195,7 @@ func TestConcurrentSameProcessTeardownsSerialize(t *testing.T) {
 		}
 	}
 	current, err := fixture.db.TaskByID(ctx, fixture.project.ID, task.ID)
-	if err != nil || current.State != store.StateTornDown {
+	if err != nil || current.State != store.StateClosed {
 		t.Fatalf("Task after concurrent Teardowns = %s, %v", current.State, err)
 	}
 	if intent, err := fixture.db.ActionByTask(ctx, task.ID); !store.IsNotFound(err) {
@@ -204,17 +204,17 @@ func TestConcurrentSameProcessTeardownsSerialize(t *testing.T) {
 }
 
 func TestTaskCommandIgnoresAnotherTasksTeardown(t *testing.T) {
-	f := newPRMergeFixture(t, "pr", store.StateDone)
+	f := newPRMergeFixture(t, "pr", stateDone)
 	ctx := context.Background()
-	otherID, err := f.db.CreateTask(ctx, f.project.ID, store.Task{Seq: 2, Type: "change", Title: "Other Task", State: store.StateSpawning, MergeMode: "local"})
+	otherID, err := f.db.CreateTask(ctx, f.project.ID, store.Task{Seq: 2, Type: "change", Title: "Other Task", State: store.StateActive, MergeMode: "local"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, step := range []struct {
 		from, to store.State
 		source   string
-	}{{store.StateSpawning, store.StateWorking, "cli"}, {store.StateWorking, store.StateDone, "worker"}, {store.StateDone, store.StateMerging, "cli"}, {store.StateMerging, store.StateMerged, "cli"}} {
-		if err := f.db.Transition(ctx, otherID, step.from, step.to, step.source, "fixture"); err != nil {
+	}{{stateSpawning, stateWorking, "cli"}, {stateWorking, stateDone, "worker"}, {stateDone, stateMerging, "cli"}, {stateMerging, stateMerged, "cli"}} {
+		if err := declareForTest(ctx, f.db, otherID, string(step.to)); err != nil {
 			t.Fatal(err)
 		}
 	}

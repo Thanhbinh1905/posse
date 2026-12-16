@@ -9,8 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/thanhbinh1905/posse/internal/store"
 )
 
 // An agent that exits before its Brief is delivered fails the start with a
@@ -35,7 +33,7 @@ func TestStartAgentExitBeforeBriefIsRelaunchable(t *testing.T) {
 		t.Fatalf("start succeeded although the agent exited before its Brief:\n%s", output)
 	}
 	failed := fixture.mustTask(t, "t1")
-	if failed.State != store.StateFailed {
+	if legacyState(failed) != stateFailed {
 		t.Fatalf("Task state = %s, want failed", failed.State)
 	}
 	notices, err := fixture.db.Notices(context.Background(), fixture.project.ID, false)
@@ -57,7 +55,7 @@ func TestStartAgentExitBeforeBriefIsRelaunchable(t *testing.T) {
 		t.Fatalf("relaunch: %s", output)
 	}
 	relaunched := fixture.mustTask(t, "t1")
-	if relaunched.State != store.StateWorking || relaunched.PaneID == failed.PaneID {
+	if legacyState(relaunched) != stateWorking || relaunched.PaneID == failed.PaneID {
 		t.Fatalf("relaunch: state=%s pane %s -> %s, want working in a fresh pane", relaunched.State, failed.PaneID, relaunched.PaneID)
 	}
 	decisions, err := fixture.db.Decisions(context.Background(), fixture.project.ID, true)

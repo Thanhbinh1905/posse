@@ -203,7 +203,7 @@ func newPublicationReportFixture(t *testing.T, reportKind string) publicationRep
 	if err := finalizeReportBundle(ctx, db, home, project, task); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, taskID, store.StateReported, store.StateTornDown, "cli", "Sandbox released"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "torn-down"); err != nil {
 		t.Fatal(err)
 	}
 	task, err = db.TaskByID(ctx, project.ID, taskID)
@@ -231,18 +231,8 @@ func addPublicationReportReview(t *testing.T, fixture publicationReportFixture) 
 
 func transitionAppTaskToReported(t *testing.T, ctx context.Context, db *store.DB, projectID, taskID int64) {
 	t.Helper()
-	for _, state := range []store.State{store.StateWorking, store.StateDone, store.StateReported} {
-		task, err := db.TaskByID(ctx, projectID, taskID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		source := "worker"
-		if state == store.StateWorking || state == store.StateReported {
-			source = "cli"
-		}
-		if err := db.Transition(ctx, taskID, task.State, state, source, "fixture"); err != nil {
-			t.Fatal(err)
-		}
+	if err := declareForTest(ctx, db, taskID, "reported"); err != nil {
+		t.Fatal(err)
 	}
 }
 

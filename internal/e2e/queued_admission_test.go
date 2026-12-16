@@ -88,7 +88,7 @@ func TestQueuedTaskAdmittedAtFreedSlotStarts(t *testing.T) {
 	f := newQueuedAdmissionFixture(t)
 	f.freeSlot(t)
 	runPosse(t, f.binary, f.repo, f.leadEnv, "list")
-	f.waitState(t, "t2", store.StateWorking)
+	f.waitState(t, "t2", stateWorking)
 	if task := f.task(t, "t2"); task.Launches != 1 || task.PaneID == "" {
 		t.Fatalf("admitted Task did not launch its Worker: %#v", task)
 	}
@@ -133,7 +133,7 @@ func TestQueuedTaskCanReviseProfileBeforeAdmission(t *testing.T) {
 	}
 	f.freeSlot(t)
 	runPosse(t, f.binary, f.repo, f.leadEnv, "list")
-	f.waitState(t, "t2", store.StateWorking)
+	f.waitState(t, "t2", stateWorking)
 	f.fail(t, "t2")
 	f.exitWorker(t, "t2")
 	runPosse(t, f.binary, f.repo, f.leadEnv, "teardown", "t2", "--discard", "--user-approved", "User approved the queued admission test")
@@ -142,7 +142,7 @@ func TestQueuedTaskCanReviseProfileBeforeAdmission(t *testing.T) {
 		t.Fatalf("clear unmet prerequisite: %s", output)
 	}
 	runPosse(t, f.binary, f.repo, f.leadEnv, "list")
-	f.waitState(t, "t3", store.StateWorking)
+	f.waitState(t, "t3", stateWorking)
 	runPosseExpectingFailure(t, f.workerTabsFixture, f.repo, f.leadEnv, "task_not_queued", "queue", "profile", "t3", "--profile", "deep")
 	launched, err := f.task(t, "t3").AdmittedPlan()
 	if err != nil || launched.Launch.ProfileName != "fast" {
@@ -188,7 +188,7 @@ func TestMovedQueuedTaskIsAdmittedFirst(t *testing.T) {
 	runPosseExpectingFailure(t, f.workerTabsFixture, f.repo, f.leadEnv, "queued", "queue", "move", "t1")
 	f.freeSlot(t)
 	runPosse(t, f.binary, f.repo, f.leadEnv, "list")
-	f.waitState(t, "t3", store.StateWorking)
+	f.waitState(t, "t3", stateWorking)
 	if task := f.task(t, "t2"); task.State != store.StateQueued {
 		t.Fatalf("moving t3 changed relative order: t2 state=%s", task.State)
 	}
@@ -204,7 +204,7 @@ func TestQueuedTaskAdmittedByOneWatchPoll(t *testing.T) {
 	if task := f.task(t, "t2"); task.State == store.StateQueued {
 		t.Fatalf("one watch poll left t2 queued with a free Worker slot: %#v", task.State)
 	}
-	f.waitState(t, "t2", store.StateWorking)
+	f.waitState(t, "t2", stateWorking)
 }
 
 // TestHeldProjectWatchPollNamesTheGenerationBlocker records a Herdr generation
@@ -278,7 +278,7 @@ func TestQueuedTaskStartSurvivesKilledCaller(t *testing.T) {
 	if !waitForCondition(30*time.Second, func() bool { _, err := os.Stat(marker); return err == nil }) {
 		t.Fatalf("queued start never reached its pause: %s", output.String())
 	}
-	if task := f.task(t, "t2"); task.State != store.StateSpawning || task.PaneID == "" {
+	if task := f.task(t, "t2"); task.State != store.StateActive || task.Declared != "" || task.PaneID == "" {
 		t.Fatalf("t2 was not mid-start: %#v", task)
 	}
 	// The User interrupting the Lead kills the foreground command's group.
@@ -289,10 +289,20 @@ func TestQueuedTaskStartSurvivesKilledCaller(t *testing.T) {
 	if err := os.WriteFile(marker+".continue", nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	f.waitState(t, "t2", store.StateWorking)
-	if task := f.task(t, "t2"); task.Launches != 1 {
-		t.Fatalf("detached start did not launch the Worker: %#v", task)
+	started := func() bool {
+		task := f.task(t, "t2")
+		db, err := store.OpenReadOnly(f.home)
+		if err != nil {
+			return false
+		}
+		defer db.Close()
+		_, err = db.ActionByTask(context.Background(), task.ID)
+		return task.Launches == 1 && store.IsNotFound(err)
 	}
+	if !waitForCondition(60*time.Second, started) {
+		t.Fatalf("detached start did not launch the Worker: %#v", f.task(t, "t2"))
+	}
+	f.waitState(t, "t2", stateWorking)
 }
 
 // TestInterruptedQueuedStartIsCleanedUp crashes the start right after Posse
@@ -306,7 +316,7 @@ func TestInterruptedQueuedStartIsCleanedUp(t *testing.T) {
 	crash.Dir, crash.Env = f.repo, setEnv(f.leadEnv, "POSSE_INTENT_CRASH_AT", "start:after:pane.record")
 	_, _ = crash.CombinedOutput()
 	startFixtureDaemon(t, f.binary, f.repo, f.leadEnv)
-	f.waitState(t, "t2", store.StateFailed)
+	f.waitState(t, "t2", stateFailed)
 	list := runPosse(t, f.binary, f.repo, f.leadEnv, "list")
 	crashed := f.task(t, "t2")
 	if crashed.PaneID == "" || crashed.Launches != 0 {

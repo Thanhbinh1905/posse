@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/thanhbinh1905/posse/internal/confine"
-	"github.com/thanhbinh1905/posse/internal/store"
 )
 
 // Claude Code checks folder trust for the symlink-resolved working directory,
@@ -44,7 +43,7 @@ esac
 		if shown, readErr := os.ReadFile(filepath.Join(f.home, "scratch", "shop", "t1", "trust-dialogs")); readErr == nil || err != nil {
 			t.Fatalf("%s stopped on the trust dialog for %q: %v: %s", args[0], shown, err, output)
 		}
-		f.waitState(t, "t1", store.StateWorking)
+		f.waitState(t, "t1", stateWorking)
 	}
 	launch("start", "--brief", brief, "--name", "symlinked-tasks")
 	resolved := `"` + mustEvalSymlinks(t, f.task(t, "t1").WorktreePath) + `"`

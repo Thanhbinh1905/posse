@@ -30,7 +30,7 @@ func TestResearchReportExcludesFilesChangedOnMainAfterSandboxBase(t *testing.T) 
 	if output := runPosse(t, f.binary, f.repo, f.leadEnv, "start", "--brief", brief, "--name", "research"); !strings.Contains(output, "t1") {
 		t.Fatalf("research start: %s", output)
 	}
-	f.waitState(t, "t1", store.StateWorking)
+	f.waitState(t, "t1", stateWorking)
 	task := f.task(t, "t1")
 	if err := os.WriteFile(filepath.Join(f.repo, "source.txt"), []byte("commit B\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -81,13 +81,13 @@ func TestResearchNoticeAcknowledgementTearsDownUnbornRepository(t *testing.T) {
 		if output := runPosse(t, f.binary, f.repo, f.leadEnv, "start", "--brief", researchBrief, "--name", name); !strings.Contains(output, taskID) {
 			t.Fatalf("start %s: %s", taskID, output)
 		}
-		f.waitState(t, taskID, store.StateWorking)
+		f.waitState(t, taskID, stateWorking)
 		task := f.task(t, taskID)
 		if err := os.WriteFile(filepath.Join(task.WorktreePath, "report.md"), []byte(taskID+" reviewed the empty Project.\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		runPosse(t, f.binary, task.WorktreePath, workerSignalEnv(f, task), "signal", "done", "Report ready", "--report", "report.md")
-		f.waitState(t, taskID, store.StateReported)
+		f.waitState(t, taskID, stateReported)
 		notices, err := db.Notices(context.Background(), f.projectID, false)
 		if err != nil {
 			t.Fatal(err)
@@ -116,7 +116,7 @@ func TestResearchNoticeAcknowledgementTearsDownUnbornRepository(t *testing.T) {
 			}) {
 				t.Fatalf("seen task_done of %s did not attempt Teardown", taskID)
 			}
-			f.waitState(t, taskID, store.StateReported)
+			f.waitState(t, taskID, stateReported)
 			sandbox, err := db.SandboxByTask(context.Background(), task.ID)
 			if err != nil || sandbox.State != "held" {
 				t.Fatalf("failed teardown did not preserve the held Sandbox: %#v %v", sandbox, err)
@@ -140,7 +140,7 @@ func TestResearchNoticeAcknowledgementTearsDownUnbornRepository(t *testing.T) {
 				t.Fatalf("inbox did not print the task_done Notice of %s: %s", taskID, output)
 			}
 		}
-		f.waitState(t, taskID, store.StateTornDown)
+		f.waitState(t, taskID, stateTornDown)
 		if _, err := gitCommand(f.env, f.repo, "rev-parse", "--verify", "refs/heads/main^{commit}"); err == nil {
 			t.Fatalf("%s teardown created a commit on unborn main", taskID)
 		}
@@ -188,7 +188,7 @@ func TestNewFolderLandsFirstCommitWithoutGitSetup(t *testing.T) {
 	if output := runPosse(t, f.binary, f.repo, f.leadEnv, "start", "--brief", researchBrief, "--name", "survey"); !strings.Contains(output, "t1") {
 		t.Fatalf("research start: %s", output)
 	}
-	f.waitState(t, "t1", store.StateWorking)
+	f.waitState(t, "t1", stateWorking)
 	research := f.task(t, "t1")
 	if err := os.WriteFile(filepath.Join(research.WorktreePath, "report.md"), []byte("The Project is empty.\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -235,7 +235,7 @@ func TestNewFolderLandsFirstCommitWithoutGitSetup(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, task := range tasks {
-		if task.State == store.StateFailed || task.Seq > 2 {
+		if legacyState(task) == stateFailed || task.Seq > 2 {
 			t.Fatalf("the refused start left Task t%d in %s", task.Seq, task.State)
 		}
 	}

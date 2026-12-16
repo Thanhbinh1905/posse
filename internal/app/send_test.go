@@ -138,14 +138,14 @@ func TestSendDeliveryPolicy(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := db.Transition(ctx, id, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
+			if err := declareForTest(ctx, db, id, "working"); err != nil {
 				t.Fatal(err)
 			}
 			if tc.status == "blocked" {
 				recordNativeEvent(t, db, "w2:p1", "approval_wait")
 			}
 			if tc.blockedTask {
-				if err := db.Transition(ctx, id, store.StateWorking, store.StateBlocked, "herdr", "blocked"); err != nil {
+				if err := declareForTest(ctx, db, id, "blocked"); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -204,7 +204,7 @@ func TestSendDeliveryPolicy(t *testing.T) {
 				delete(fake.Results, "agent.explain")
 				fake.Results["pane.read"] = []byte(`{"text":"worker output"}`)
 				if tc.blockedTask {
-					if err := db.Transition(ctx, id, store.StateBlocked, store.StateWorking, "herdr", "unblocked"); err != nil {
+					if err := declareForTest(ctx, db, id, "working"); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -260,7 +260,7 @@ func TestSendInterruptPromptErrorsRemainUncertainAndDoNotAdvanceQueue(t *testing
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := db.Transition(ctx, taskID, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
+			if err := declareForTest(ctx, db, taskID, "working"); err != nil {
 				t.Fatal(err)
 			}
 			olderID, err := db.QueueMessage(ctx, taskID, "Older queued follow-up", true)
@@ -370,7 +370,7 @@ func TestPiInterruptUsesOnlyVisibleCompactionIndicator(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := db.Transition(ctx, taskID, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
+			if err := declareForTest(ctx, db, taskID, "working"); err != nil {
 				t.Fatal(err)
 			}
 			if err := db.Close(); err != nil {
@@ -429,7 +429,7 @@ func TestInterruptReservationRenewalPreventsBackgroundOvertake(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, taskID, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "working"); err != nil {
 		t.Fatal(err)
 	}
 	olderID, err := db.QueueMessage(ctx, taskID, "Older queued instruction", false)
@@ -525,7 +525,7 @@ func TestActiveSubmissionLeaseRefreshPreventsConcurrentDelivery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, taskID, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "working"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -637,7 +637,7 @@ func TestSendHandlesConcurrentDeliveryOfQueuedMessage(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := db.Transition(ctx, taskID, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
+			if err := declareForTest(ctx, db, taskID, "working"); err != nil {
 				t.Fatal(err)
 			}
 			if err := db.Close(); err != nil {
@@ -737,7 +737,7 @@ func TestSendReturnsTypedErrorForSQLiteStorageFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, taskID, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "working"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -813,7 +813,7 @@ func TestSendSteersPastQueuedHeadDuringPiAutoCompaction(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := db.Transition(ctx, taskID, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
+			if err := declareForTest(ctx, db, taskID, "working"); err != nil {
 				t.Fatal(err)
 			}
 			headID, err := db.QueueMessage(ctx, taskID, "wait for the current turn", tc.headWaitForIdle)
@@ -899,10 +899,10 @@ func TestSendToDoneTaskRaisesIdleNoticeWithBackgroundChild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, taskID, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "working"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, taskID, store.StateWorking, store.StateDone, "worker", "done"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "done"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.SetTaskGatedSHA(ctx, taskID, "gated-sha"); err != nil {
@@ -948,7 +948,7 @@ func TestSendToDoneTaskRaisesIdleNoticeWithBackgroundChild(t *testing.T) {
 	}
 	defer db.Close()
 	task, err := db.Task(ctx, project.ID, "t1")
-	if err != nil || task.State != store.StateWorking {
+	if err != nil || legacyState(task) != stateWorking {
 		t.Fatalf("message delivery did not reopen the Task: %#v, %v", task, err)
 	}
 	var status, body string
@@ -1019,7 +1019,7 @@ func TestSendFileStoresInstructionInTaskDirectory(t *testing.T) {
 	}
 	id, err := db.CreateTask(ctx, project.ID, store.Task{Seq: 1, Type: "change", Title: "Fix", MergeMode: "local", PaneID: "w2:p1", PaneLabel: "posse:shop:t1", HerdrWorkspaceID: "w2", WorktreePath: repo})
 	if err == nil {
-		err = db.Transition(ctx, id, store.StateSpawning, store.StateWorking, "cli", "started")
+		err = declareForTest(ctx, db, id, "working")
 	}
 	if closeErr := db.Close(); err == nil {
 		err = closeErr
@@ -1107,7 +1107,7 @@ func TestSendInterruptRefusesCodex(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, taskID, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "working"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -1148,7 +1148,7 @@ func TestSendInterruptRetriesAbortWhenHarnessStartsQueuedTurn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, taskID, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "working"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -1199,7 +1199,7 @@ func TestSendInterruptReportsInstructionsTheAbortedTurnLeftUnfinished(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, taskID, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "working"); err != nil {
 		t.Fatal(err)
 	}
 	deliver := func(body string, at int64) int64 {
@@ -1288,7 +1288,7 @@ func TestSendInterruptDoesNotRereportInstructionsAnEarlierNoticeNamed(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, taskID, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "working"); err != nil {
 		t.Fatal(err)
 	}
 	id, err := db.QueueMessage(ctx, taskID, "Run the slow suite", false)

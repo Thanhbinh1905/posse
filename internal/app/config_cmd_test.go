@@ -253,11 +253,11 @@ func TestConfigUserOnlyBoundaryForPaneRoles(t *testing.T) {
 	if err := db.SetProjectLead(context.Background(), project.ID, "w1", "w1:p1", "posse:shop:lead"); err != nil {
 		t.Fatal(err)
 	}
-	workerID, err := db.CreateTask(context.Background(), project.ID, store.Task{Seq: 1, Type: "research", Title: "Config", State: store.StateSpawning, MergeMode: "local", PaneID: "w1:p2"})
+	workerID, err := db.CreateTask(context.Background(), project.ID, store.Task{Seq: 1, Type: "research", Title: "Config", State: store.StateActive, MergeMode: "local", PaneID: "w1:p2"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(context.Background(), workerID, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(context.Background(), db, workerID, "working"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -304,7 +304,7 @@ func TestConfigUserOnlyApprovalIsRecordedForLeadOnly(t *testing.T) {
 	if err := db.SetProjectLead(context.Background(), project.ID, "w1", "w1:p1", "posse:shop:lead"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.CreateTask(context.Background(), project.ID, store.Task{Seq: 1, Type: "research", Title: "Config", State: store.StateSpawning, MergeMode: "local", PaneID: "w1:p2"}); err != nil {
+	if _, err := db.CreateTask(context.Background(), project.ID, store.Task{Seq: 1, Type: "research", Title: "Config", State: store.StateActive, MergeMode: "local", PaneID: "w1:p2"}); err != nil {
 		t.Fatal(err)
 	}
 	service := testService(home, herdr.NewFake())
@@ -490,7 +490,7 @@ func TestReadAndSignalContinueWhenHerdrIsDown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(context.Background(), taskID, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(context.Background(), db, taskID, "working"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -518,7 +518,7 @@ func TestReadAndSignalContinueWhenHerdrIsDown(t *testing.T) {
 	}
 	defer db.Close()
 	task, err := db.Task(context.Background(), project.ID, "t1")
-	if err != nil || task.State != store.StateNeedsDecision {
+	if err != nil || legacyState(task) != stateNeedsDecision {
 		t.Fatalf("offline Signal did not persist state: %#v, %v", task, err)
 	}
 	notices, err := db.Notices(context.Background(), project.ID, true)
@@ -568,7 +568,7 @@ func TestContextPrintsOnlyForRecordedPane(t *testing.T) {
 	if code := cli.Run([]string{"_context"}); code != 0 {
 		t.Fatalf("Worker context failed: %s", errorsOut)
 	}
-	if got, want := output.String(), "role: worker\nproject: shop\ntask: t1\nstate: spawning\nnext: Run `posse brief` to read your launch Brief and continue\n"; got != want {
+	if got, want := output.String(), "role: worker\nproject: shop\ntask: t1\nstate: active\nnext: Run `posse brief` to read your launch Brief and continue\n"; got != want {
 		t.Fatalf("Worker context = %q, want %q", got, want)
 	}
 	output.Reset()
@@ -724,7 +724,7 @@ func TestRecoverRebuildIsUserOnlyAndFindsOrphanedSandboxes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(context.Background(), taskID, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(context.Background(), db, taskID, "working"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -755,11 +755,11 @@ func TestRecoverRebuildIsUserOnlyAndFindsOrphanedSandboxes(t *testing.T) {
 		t.Fatalf("rebuilt projects = %#v, %v", projects, err)
 	}
 	original, err := db.Task(context.Background(), project.ID, "t1")
-	if err != nil || original.State != store.StateWorking {
+	if err != nil || original.State != store.StateActive || original.Declared != "" {
 		t.Fatalf("snapshot Task was not restored: %#v, %v", original, err)
 	}
 	orphan, err := db.Task(context.Background(), project.ID, "t2")
-	if err != nil || orphan.State != store.StateLost || orphan.Branch != "posse/t2" || filepath.Clean(orphan.WorktreePath) != filepath.Clean(worktree) {
+	if err != nil || orphan.State != store.StateActive || orphan.Branch != "posse/t2" || filepath.Clean(orphan.WorktreePath) != filepath.Clean(worktree) {
 		t.Fatalf("orphaned Sandbox was not recovered: %#v, %v", orphan, err)
 	}
 }

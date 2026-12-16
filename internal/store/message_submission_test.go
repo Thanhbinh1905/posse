@@ -27,10 +27,10 @@ func TestMessageSubmissionAndTaskReopenAreAtomic(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := db.Transition(ctx, id, StateSpawning, StateWorking, "cli", "started"); err != nil {
+			if err := declareForTest(ctx, db, id, "working"); err != nil {
 				t.Fatal(err)
 			}
-			if err := db.Transition(ctx, id, StateWorking, StateDone, "worker", "done"); err != nil {
+			if err := declareForTest(ctx, db, id, "done"); err != nil {
 				t.Fatal(err)
 			}
 			if err := db.SetTaskGatedSHA(ctx, id, "previous-head"); err != nil {
@@ -44,7 +44,7 @@ func TestMessageSubmissionAndTaskReopenAreAtomic(t *testing.T) {
 				t.Fatalf("claim=%t err=%v", claimed, err)
 			}
 			if failTransition {
-				if _, err := db.ExecContext(ctx, `CREATE TRIGGER reject_reopen BEFORE UPDATE OF state ON tasks BEGIN SELECT RAISE(ABORT,'reject reopen'); END`); err != nil {
+				if _, err := db.ExecContext(ctx, `CREATE TRIGGER reject_reopen BEFORE UPDATE OF gated_sha ON tasks BEGIN SELECT RAISE(ABORT,'reject reopen'); END`); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -61,10 +61,10 @@ func TestMessageSubmissionAndTaskReopenAreAtomic(t *testing.T) {
 				t.Fatal(err)
 			}
 			if failTransition {
-				if task.State != StateDone || task.GatedSHA != "previous-head" || message.Status != "claimed" {
+				if task.State != StateActive || task.GatedSHA != "previous-head" || message.Status != "claimed" {
 					t.Fatalf("failed submission partially committed: task=%#v message=%#v", task, message)
 				}
-			} else if task.State != StateWorking || task.GatedSHA != "" || message.Status != "submitting" {
+			} else if task.State != StateActive || task.GatedSHA != "" || message.Status != "submitting" {
 				t.Fatalf("submission did not authorize immediate Signal: task=%#v message=%#v", task, message)
 			}
 		})
@@ -86,7 +86,7 @@ func TestMessageClaimIsExclusivePerTask(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, taskID, StateSpawning, StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "working"); err != nil {
 		t.Fatal(err)
 	}
 	firstID, err := db.QueueMessage(ctx, taskID, "first", false)
@@ -122,7 +122,7 @@ func TestConcurrentMessageClaimsRemainExclusive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, taskID, StateSpawning, StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "working"); err != nil {
 		t.Fatal(err)
 	}
 	firstID, err := db.QueueMessage(ctx, taskID, "first", false)
@@ -170,7 +170,7 @@ func TestExpiredUncertainSubmissionAllowsFreshClaimsWithoutReplayingOriginal(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, taskID, StateSpawning, StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "working"); err != nil {
 		t.Fatal(err)
 	}
 	at := time.Now().UnixMilli()
@@ -235,7 +235,7 @@ func TestRejectedInterruptRedirectStaysAheadOfQueuedMessages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, taskID, StateSpawning, StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "working"); err != nil {
 		t.Fatal(err)
 	}
 	queuedID, err := db.QueueMessage(ctx, taskID, "older queue item", true)
@@ -281,7 +281,7 @@ func TestInterruptReservationExpiresWithoutReplayingRedirect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, taskID, StateSpawning, StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "working"); err != nil {
 		t.Fatal(err)
 	}
 	queuedID, err := db.QueueMessage(ctx, taskID, "wait for idle", true)

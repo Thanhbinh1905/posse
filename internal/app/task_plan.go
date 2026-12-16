@@ -203,6 +203,12 @@ func (s *Service) status(ctx *axi.Context, args []string) error {
 		return err
 	}
 	output := axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: string(task.State)}, {Key: "admission", Value: admission}, {Key: "launches", Value: task.Launches}}
+	if task.Declared != "" {
+		output = append(output, axi.Field{Key: "declared", Value: task.Declared})
+	}
+	if task.DoneRefused != "" {
+		output = append(output, axi.Field{Key: "done_refused", Value: task.DoneRefused})
+	}
 	if heavy.IsWaiting(home, project.Name, taskIDString(task.Seq)) {
 		output = append(output, axi.Field{Key: "waiting", Value: "heavy slot"}, axi.Field{Key: "holders", Value: heavy.HolderSummary()})
 	}

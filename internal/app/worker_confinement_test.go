@@ -662,14 +662,14 @@ func TestWorkerConfinementAllowsSignalCLIArtifacts(t *testing.T) {
 			if variant.name == "needs-decision findings" {
 				taskType = "change"
 			}
-			taskID, err := db.CreateTask(ctx, project.ID, store.Task{Seq: 1, Type: taskType, Title: "Signal confinement", State: store.StateSpawning, MergeMode: "local", Branch: "posse/t1", BaseRef: "main", WorktreePath: f.sandbox, HerdrWorkspaceID: "w2", PaneID: "w2:p1", PaneLabel: "posse:shop:t1"})
+			taskID, err := db.CreateTask(ctx, project.ID, store.Task{Seq: 1, Type: taskType, Title: "Signal confinement", State: store.StateActive, MergeMode: "local", Branch: "posse/t1", BaseRef: "main", WorktreePath: f.sandbox, HerdrWorkspaceID: "w2", PaneID: "w2:p1", PaneLabel: "posse:shop:t1"})
 			if err != nil {
 				t.Fatal(err)
 			}
 			if _, err := db.NextTaskLaunchWithIdentity(ctx, taskID, "worker", "test", true); err != nil {
 				t.Fatal(err)
 			}
-			if err := db.Transition(ctx, taskID, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
+			if err := declareForTest(ctx, db, taskID, "working"); err != nil {
 				t.Fatal(err)
 			}
 			for _, input := range []struct{ name, contents string }{{"findings.md", "task findings\n"}, {"report.md", "Task report\n"}, {"evidence.txt", "attachment\n"}} {

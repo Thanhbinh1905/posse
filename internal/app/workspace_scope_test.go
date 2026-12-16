@@ -107,63 +107,6 @@ func TestWorkspaceTaskAcquiresOnlySelectedMemberDespiteUnrelatedProblems(t *test
 	}
 }
 
-func TestWorkspaceResearchCanSelectOnlyBoundedReadOnlyRootContext(t *testing.T) {
-	f := newWorkspaceMergeFixture(t, localWorkspaceConfig, []string{"worker"}, []string{"worker"})
-	ctx := context.Background()
-	brief := dispatch.Brief{Type: "research", RootContext: "read-only"}
-	members, _, err := f.service.planTaskMembers(ctx, f.db, f.project, f.config(), brief, nil)
-	if err != nil || len(members) != 0 {
-		t.Fatalf("root-only Research members = %#v, %v", members, err)
-	}
-	taskID, _, err := createTaskWithSequence(ctx, f.db, f.project, f.home, store.Task{Type: "research", Title: "Inspect shared context", ShortName: "inspect-shared-context", MergeMode: "local"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	task, err := f.db.TaskByID(ctx, f.project.ID, taskID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.service.acquireWorkspaceSandbox(ctx, f.db, f.project, task, members, f.home, "warm", nil, "read-only"); err != nil {
-		t.Fatalf("acquire root-only Research Sandbox: %v", err)
-	}
-	task, err = f.db.TaskByID(ctx, f.project.ID, taskID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = makeSandboxTreeWritable(task.WorktreePath) })
-	rootFile := filepath.Join(task.WorktreePath, "CLAUDE.md")
-	info, err := os.Stat(rootFile)
-	if err != nil || info.Mode().Perm()&0o222 != 0 {
-		t.Fatalf("root context is not read-only: mode=%v err=%v", info, err)
-	}
-	if contents, err := os.ReadFile(rootFile); err != nil || string(contents) != "how the repos fit together\n" {
-		t.Fatalf("read root context: contents=%q err=%v", contents, err)
-	}
-	for _, member := range []string{"backend", "worker", "e2e-tool"} {
-		if _, err := os.Stat(filepath.Join(task.WorktreePath, member, ".git")); !os.IsNotExist(err) {
-			t.Fatalf("root-only Research received editable Member %s: %v", member, err)
-		}
-	}
-	if err := validateWorkspaceRootContext(ctx, f.db, f.home, f.project, task, "read-only"); err != nil {
-		t.Fatalf("unchanged root context rejected: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(task.WorktreePath, "unexpected.txt"), []byte("write\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := validateWorkspaceRootContext(ctx, f.db, f.home, f.project, task, "read-only"); err == nil || !strings.Contains(err.Error(), "read-only") {
-		t.Fatalf("changed root context accepted: %v", err)
-	}
-	if err := os.Remove(rootFile); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(filepath.Join(task.WorktreePath, "unexpected-empty-directory"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := validateWorkspaceRootContext(ctx, f.db, f.home, f.project, task, "read-only"); err == nil || !strings.Contains(err.Error(), "read-only") {
-		t.Fatalf("new directory in shared root accepted: %v", err)
-	}
-}
-
 func TestWorkspaceScopedCleanupPreservesDirtyUnselectedMember(t *testing.T) {
 	f := newWorkspaceMergeFixture(t, localWorkspaceConfig, []string{"backend"}, []string{"backend"})
 	ctx := context.Background()

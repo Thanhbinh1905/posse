@@ -62,15 +62,14 @@ func (s *Service) raiseNoticeDecisions(ctx context.Context, db *store.DB, projec
 		if err != nil {
 			return err
 		}
-		// The exit event can be applied before the pass records the lost
-		// state; hold the cursor so the next pass raises the recovery.
-		if notice.Kind == "task_exited" && task.State == store.StateWorking && time.Since(time.UnixMilli(notice.CreatedAt)) < 5*time.Minute {
+		exitedAbsent := notice.Kind == "task_exited" && task.State == store.StateActive && !task.Done() && task.AgentAbsentSince != 0
+		if notice.Kind == "task_exited" && task.State == store.StateActive && !task.Done() && task.AgentAbsentSince == 0 && time.Since(time.UnixMilli(notice.CreatedAt)) < 5*time.Minute {
 			through = min(through, notice.ID-1)
 			continue
 		}
 		request := store.DecisionRequest{ProjectID: project.ID, TaskID: task.ID, Origin: fmt.Sprintf("notice:%d", notice.ID)}
 		switch {
-		case notice.Kind == "merge_ready" && (task.State == store.StateDone || task.State == store.StateMerging):
+		case notice.Kind == "merge_ready" && task.Done():
 			plan, err := task.AdmittedPlan()
 			if err != nil {
 				return admittedPlanFailure(err)
@@ -84,7 +83,7 @@ func (s *Service) raiseNoticeDecisions(ctx context.Context, db *store.DB, projec
 			request.Kind = "merge_ready"
 			request.Question = "Merge " + task.Title + "? " + notice.Summary
 			request.Options = []string{"merge", "wait", "discard"}
-		case (notice.Kind == "task_failed" || notice.Kind == "task_exited") && (task.State == store.StateFailed || task.State == store.StateLost):
+		case notice.Kind == "task_failed" && task.State == store.StateActive && task.Declared == "fail" || exitedAbsent:
 			request.Kind = "recovery"
 			reason, err := taskFailureReason(ctx, db, task)
 			if err != nil {
@@ -125,7 +124,7 @@ func (s *Service) raiseNoticeDecisions(ctx context.Context, db *store.DB, projec
 				request.Question = fmt.Sprintf("Task %s exceeded its token budget (%d of %d tokens). Continue this Task or interrupt it?", taskIDString(task.Seq), data.Usage, data.Limit)
 			}
 			request.Options = []string{"continue", "interrupt"}
-		case notice.Kind == "task_quota" && store.QuotaDecisionState(task.State):
+		case notice.Kind == "task_quota" && task.State == store.StateActive:
 			question, ok, err := quotaDecisionQuestion(task, notice)
 			if err != nil {
 				return err
@@ -190,8 +189,8 @@ func (s *Service) ask(ctx *axi.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if task.State == store.StateTornDown {
-		return axi.Failure("ask_refused", "Task is torn down", false)
+	if task.State == store.StateClosed {
+		return axi.Failure("ask_refused", "Task is closed", false)
 	}
 	request := store.DecisionRequest{ProjectID: project.ID, TaskID: task.ID, Origin: "lead:" + strconv.FormatInt(task.ID, 10) + ":" + strconv.FormatInt(time.Now().UnixNano(), 10), Kind: "worker_question", Question: positionals[1], Options: options}
 	decision, err := db.RaiseDecision(ctx.Context, request)

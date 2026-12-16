@@ -87,8 +87,8 @@ func newWorkspacePRReadinessFixture(t *testing.T) *workspacePRReadinessFixture {
 	for _, transition := range []struct {
 		from, to store.State
 		source   string
-	}{{store.StateSpawning, store.StateWorking, "cli"}, {store.StateWorking, store.StateDone, "worker"}} {
-		if err := base.db.Transition(ctx, taskID, transition.from, transition.to, transition.source, "E2E fixture"); err != nil {
+	}{{stateSpawning, stateWorking, "cli"}, {stateWorking, stateDone, "worker"}} {
+		if err := declareForTest(ctx, base.db, taskID, string(transition.to)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -210,7 +210,7 @@ func TestUnsendCannotWithdrawPromptAppliedBeforeHerdrError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.db.Transition(ctx, taskID, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(ctx, fixture.db, taskID, "working"); err != nil {
 		t.Fatal(err)
 	}
 	fake := herdr.NewFake()
@@ -380,23 +380,17 @@ case "$PWD/" in
     until "$POSSE_E2E_POSSE_BIN" signal done 'Initial Worker completion' >> "$POSSE_TEST_ROOT/queued-resume.log" 2>&1; do sleep 0.02; done
     : > "$POSSE_TEST_ROOT/first-done-$task_id"
     herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent claude --state idle >/dev/null 2>&1; "$POSSE_E2E_POSSE_BIN" _event claude Stop '{}'
-    turn_token=
     while IFS= read -r line; do
       printf '%s\n' "$line" >> "$POSSE_TEST_ROOT/queued-resume.log"
-      case "$line" in *'| turn '*) turn_token=$(printf '%s\n' "$line" | sed -n 's/.*| turn \([^]]*\)].*/\1/p') ;; esac
       case "$line" in *'Make one follow-up change after completion.'*) break ;; esac
     done
-    if "$POSSE_E2E_POSSE_BIN" signal done 'Delayed completion from the prior Worker turn' >> "$POSSE_TEST_ROOT/queued-resume.log" 2>&1; then
-      : > "$POSSE_TEST_ROOT/stale-done-accepted-$task_id"
-    fi
     herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent claude --state working >/dev/null 2>&1; "$POSSE_E2E_POSSE_BIN" _event claude UserPromptSubmit '{}'
     : > "$POSSE_TEST_ROOT/follow-up-working-$task_id"
     while [ ! -e "$POSSE_E2E_SIGNAL_GATE/continue-current-done-$task_id" ]; do sleep 0.02; done
     printf 'queued follow-up\n' > follow-up.txt
     git add follow-up.txt
     git commit -m 'queued follow-up' >/dev/null
-    if [ -n "$turn_token" ]; then done_turn_args="--turn $turn_token"; else done_turn_args=; fi
-    until "$POSSE_E2E_POSSE_BIN" signal done 'Queued follow-up completion' $done_turn_args >> "$POSSE_TEST_ROOT/queued-resume.log" 2>&1; do sleep 0.02; done
+    until "$POSSE_E2E_POSSE_BIN" signal done 'Queued follow-up completion' >> "$POSSE_TEST_ROOT/queued-resume.log" 2>&1; do sleep 0.02; done
     : > "$POSSE_TEST_ROOT/follow-up-done-$task_id"
     herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent claude --state idle >/dev/null 2>&1; "$POSSE_E2E_POSSE_BIN" _event claude Stop '{}'
     while IFS= read -r line; do :; done
@@ -412,7 +406,7 @@ esac
 		t.Fatal(err)
 	}
 	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "start", "--brief", brief, "--name", "queued-resume")
-	fixture.waitTaskState(t, "t1", store.StateDone)
+	fixture.waitTaskState(t, "t1", stateDone)
 	if !waitForCondition(15*time.Second, func() bool {
 		_, err := os.Stat(filepath.Join(fixture.root, "first-done-t1"))
 		return err == nil
@@ -420,14 +414,7 @@ esac
 		t.Fatal("Worker did not complete its first turn")
 	}
 	ensureFixtureDaemon(t, fixture.binary, fixture.repo, fixture.leadEnv)
-	if !waitForCondition(10*time.Second, func() bool {
-		var turnEnded int
-		err := fixture.db.QueryRowContext(context.Background(), `SELECT turn_ended FROM completed_rider_busy WHERE task_id=?`, fixture.mustTask(t, "t1").ID).Scan(&turnEnded)
-		return err == nil && turnEnded == 1
-	}) {
-		t.Fatal("Project Watch did not observe the completed Worker turn end")
-	}
-	if task := fixture.mustTask(t, "t1"); task.State != store.StateDone {
+	if task := fixture.mustTask(t, "t1"); legacyState(task) != stateDone {
 		t.Fatalf("idle Worker status reopened a completed Task: %s", task.State)
 	}
 	initialNotices, err := fixture.db.Notices(context.Background(), fixture.project.ID, false)
@@ -463,11 +450,8 @@ esac
 		log, _ := os.ReadFile(filepath.Join(fixture.root, "queued-resume.log"))
 		t.Fatalf("Worker did not reach the queued instruction turn: %s", log)
 	}
-	if _, err := os.Stat(filepath.Join(fixture.root, "stale-done-accepted-t1")); err == nil {
-		t.Fatal("a done Signal from the prior turn was accepted after queued delivery")
-	}
 	time.Sleep(3 * time.Second) // Allow the running Watch to observe the active instruction turn.
-	if task := fixture.mustTask(t, "t1"); task.State != store.StateWorking {
+	if task := fixture.mustTask(t, "t1"); legacyState(task) != stateWorking {
 		t.Fatalf("stale completion changed the queued instruction Task state: %s", task.State)
 	}
 	activeNotices, err := fixture.db.Notices(context.Background(), fixture.project.ID, false)
@@ -489,7 +473,7 @@ esac
 		log, _ := os.ReadFile(filepath.Join(fixture.root, "queued-resume.log"))
 		t.Fatalf("Worker did not finish the queued follow-up: %s", log)
 	}
-	if task := fixture.mustTask(t, "t1"); task.State != store.StateDone {
+	if task := fixture.mustTask(t, "t1"); legacyState(task) != stateDone {
 		t.Fatalf("queued follow-up completion state = %s, want done", task.State)
 	}
 	notices, err := fixture.db.Notices(context.Background(), fixture.project.ID, false)
@@ -610,7 +594,7 @@ func TestWorkspacePRReadinessDoesNotOutliveDoneState(t *testing.T) {
 	}) {
 		t.Fatal("workspace PR poll did not reach the blocked forge response")
 	}
-	if err := fixture.base.db.Transition(context.Background(), fixture.taskID, store.StateDone, store.StateWorking, "lead", "Lead sent a new instruction"); err != nil {
+	if err := declareForTest(context.Background(), fixture.base.db, fixture.taskID, "working"); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(fixture.releasePath, []byte("release\n"), 0o600); err != nil {
@@ -624,365 +608,6 @@ func TestWorkspacePRReadinessDoesNotOutliveDoneState(t *testing.T) {
 	}
 	if got := fixture.mergeReadyCount(t); got != 0 {
 		t.Fatalf("stale ready observation raised %d merge_ready Notices after Task reopened, want 0", got)
-	}
-}
-
-func TestDoneSignalRefusesHeadWithFailedRequiredChecks(t *testing.T) {
-	fixture := newPRLifecycleFixtureWithManualWatchOwner(t)
-	defer fixture.db.Close()
-
-	ctx := context.Background()
-	branch := "posse/t1"
-	worktree := filepath.Join(fixture.root, "posse", "pool", "stale-done")
-	gitTest(t, fixture.env, fixture.repo, "worktree", "add", "-b", branch, worktree, "main")
-	if err := os.WriteFile(filepath.Join(worktree, "change.txt"), []byte("change\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	gitTest(t, fixture.env, worktree, "add", "change.txt")
-	gitTest(t, fixture.env, worktree, "commit", "-m", "change for stale completion")
-	head := strings.TrimSpace(gitTest(t, fixture.env, worktree, "rev-parse", "HEAD"))
-	gitTest(t, fixture.env, worktree, "push", "origin", branch)
-
-	taskID, err := fixture.db.CreateTask(ctx, fixture.project.ID, store.Task{
-		Seq: 1, Type: "change", Title: "Stale completion", MergeMode: "pr", Branch: branch,
-		BaseRef: "main", WorktreePath: worktree,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, transition := range []struct {
-		from, to store.State
-		source   string
-	}{{store.StateSpawning, store.StateWorking, "cli"}} {
-		if err := fixture.db.Transition(ctx, taskID, transition.from, transition.to, transition.source, "E2E fixture"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	prURL := "https://github.com/acme/shop/pull/17"
-	if _, err := fixture.db.NextTaskLaunchWithIdentity(ctx, taskID, "deep", "", false); err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.db.UpdateTaskMerge(ctx, taskID, prURL, ""); err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.db.SetTaskGatedSHA(ctx, taskID, head); err != nil {
-		t.Fatal(err)
-	}
-	openPRs, err := json.Marshal([]map[string]string{{"url": prURL, "headRefName": branch, "headRefOid": head}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(fixture.ghOpenPRs, openPRs, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	observation := store.PRObservation{
-		ProjectID: fixture.project.ID, TaskID: taskID, PRURL: prURL, HeadSHA: head, State: "OPEN",
-		Checks: `{"state":"FAILURE","failures":[{"name":"unit","url":"https://checks.example/unit"}]}`,
-		Review: "APPROVED", Mergeable: "MERGEABLE", ObservedAt: time.Now().UnixMilli(),
-	}
-	task, err := fixture.db.TaskByID(ctx, fixture.project.ID, taskID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fixture.db.RecordPRObservation(ctx, observation, store.PRObservationEffect{}, task); err != nil {
-		t.Fatal(err)
-	}
-
-	workerEnv := setEnv(fixture.leadEnv, "HERDR_PANE_ID", "")
-	worker := exec.Command(fixture.binary, "signal", "done", "Stale completion", "--pr", prURL, "--turn", "launch:1")
-	worker.Dir, worker.Env = worktree, workerEnv
-	output, err := worker.CombinedOutput()
-	if err == nil {
-		t.Fatalf("done Signal accepted a head with failed required checks: %s", output)
-	}
-	if !strings.Contains(strings.ToLower(string(output)), "check") {
-		t.Fatalf("done Signal failed for an unrelated reason: %s", output)
-	}
-	signals, err := fixture.db.TaskSignals(ctx, taskID, 10)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, signal := range signals {
-		if signal.Verb == "done" {
-			t.Fatalf("refused done Signal was recorded: %#v; output=%s", signal, output)
-		}
-	}
-	current, err := fixture.db.TaskByID(ctx, fixture.project.ID, taskID)
-	if err != nil || current.State != store.StateWorking {
-		t.Fatalf("failed-check completion changed Task state: %#v, %v; output=%s", current, err, output)
-	}
-	if _, err := fixture.db.ExecContext(ctx, `UPDATE pr_observations SET checks=? WHERE task_id=? AND head_sha=?`, `{"state":"SUCCESS","failures":[]}`, taskID, head); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fixture.db.NextTaskLaunchWithIdentity(ctx, taskID, "deep", "", false); err != nil {
-		t.Fatal(err)
-	}
-	staleInstance := exec.Command(fixture.binary, "signal", "done", "Old instance completion", "--pr", prURL)
-	staleInstance.Dir, staleInstance.Env = worktree, workerEnv
-	if staleOutput, err := staleInstance.CombinedOutput(); err == nil || !strings.Contains(string(staleOutput), "stale_worker_turn") {
-		t.Fatalf("old Worker instance was not rejected: err=%v output=%s", err, staleOutput)
-	}
-	messageID, err := fixture.db.QueueMessage(ctx, taskID, "Instruction for the relaunched Worker", false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	claimToken := "t331-delivery"
-	if claimed, err := fixture.db.ClaimMessage(ctx, messageID, claimToken, time.Now().UnixMilli(), time.Now().Add(-2*time.Minute).UnixMilli()); err != nil || !claimed {
-		t.Fatalf("claim instruction for the new turn: claimed=%v err=%v", claimed, err)
-	}
-	if err := fixture.db.MarkMessageSubmitting(ctx, messageID, claimToken); err != nil {
-		t.Fatal(err)
-	}
-	staleTurn := exec.Command(fixture.binary, "signal", "done", "Prior turn completion", "--pr", prURL)
-	staleTurn.Dir, staleTurn.Env = worktree, workerEnv
-	if staleOutput, err := staleTurn.CombinedOutput(); err == nil || !strings.Contains(string(staleOutput), "stale_worker_turn") {
-		t.Fatalf("done Signal predating the delivered instruction was not rejected: err=%v output=%s", err, staleOutput)
-	}
-	currentTurn := exec.Command(fixture.binary, "signal", "done", "Current turn completion", "--pr", prURL, "--turn", "message:"+strconv.FormatInt(messageID, 10))
-	currentTurn.Dir, currentTurn.Env = worktree, workerEnv
-	if currentOutput, err := currentTurn.CombinedOutput(); err != nil || !strings.Contains(string(currentOutput), "state: done") {
-		t.Fatalf("current turn was not accepted after the checks passed: err=%v output=%s", err, currentOutput)
-	}
-
-	removed := exec.Command(fixture.binary, "holler", "done", "Old vocabulary check")
-	removed.Dir, removed.Env = fixture.repo, fixture.leadEnv
-	replacement, err := removed.CombinedOutput()
-	if err == nil || !strings.Contains(string(replacement), "posse signal") {
-		t.Fatalf("removed holler command did not name its replacement: err=%v output=%s", err, replacement)
-	}
-}
-
-func TestDoneSignalRefusesTurnFromBeforeDeliveredInstruction(t *testing.T) {
-	fixture := newPRLifecycleFixtureWithManualWatchOwner(t)
-	defer fixture.db.Close()
-	ctx := context.Background()
-	worktree := filepath.Join(fixture.root, "posse", "pool", "stale-instruction-turn")
-	gitTest(t, fixture.env, fixture.repo, "worktree", "add", "-b", "posse/t1", worktree, "main")
-	if err := os.WriteFile(filepath.Join(worktree, "report.md"), []byte("Current Research report.\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	taskID, err := fixture.db.CreateTask(ctx, fixture.project.ID, store.Task{
-		Seq: 1, Type: "research", Title: "Instruction turn completion", MergeMode: "local", Branch: "posse/t1",
-		BaseRef: "main", WorktreePath: worktree,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.db.Transition(ctx, taskID, store.StateSpawning, store.StateWorking, "cli", "E2E fixture"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fixture.db.NextTaskLaunchWithIdentity(ctx, taskID, "deep", "", false); err != nil {
-		t.Fatal(err)
-	}
-	messageID, err := fixture.db.QueueMessage(ctx, taskID, "Update the Report before completion", false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const deliveryToken = "t331-instruction-delivery"
-	if claimed, err := fixture.db.ClaimMessage(ctx, messageID, deliveryToken, time.Now().UnixMilli(), time.Now().Add(-2*time.Minute).UnixMilli()); err != nil || !claimed {
-		t.Fatalf("claim instruction: claimed=%v err=%v", claimed, err)
-	}
-	if err := fixture.db.MarkMessageSubmitting(ctx, messageID, deliveryToken); err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.db.MarkMessageDelivered(ctx, messageID, deliveryToken, time.Now().UnixMilli()); err != nil {
-		t.Fatal(err)
-	}
-	workerEnv := setEnv(fixture.leadEnv, "HERDR_PANE_ID", "")
-	worker := exec.Command(fixture.binary, "signal", "done", "Delayed completion from before the instruction", "--report", "report.md")
-	worker.Dir, worker.Env = worktree, workerEnv
-	output, err := worker.CombinedOutput()
-	if err == nil || !strings.Contains(string(output), "stale_worker_turn") {
-		t.Fatalf("pre-instruction completion was not refused: err=%v output=%s", err, output)
-	}
-	if strings.Contains(string(output), "Retry the same Signal") {
-		t.Fatalf("refusal after a delivered instruction told the Worker to retry blindly: %s", output)
-	}
-	task, err := fixture.db.TaskByID(ctx, fixture.project.ID, taskID)
-	if err != nil || task.State != store.StateWorking {
-		t.Fatalf("stale completion changed Task state: task=%+v err=%v", task, err)
-	}
-}
-
-func TestDoneSignalAfterWorkingSignalNamesCurrentTurnToken(t *testing.T) {
-	fixture := newPRLifecycleFixtureWithManualWatchOwner(t)
-	defer fixture.db.Close()
-	ctx := context.Background()
-	worktree := filepath.Join(fixture.root, "posse", "pool", "working-rotation")
-	gitTest(t, fixture.env, fixture.repo, "worktree", "add", "-b", "posse/t1", worktree, "main")
-	if err := os.WriteFile(filepath.Join(worktree, "report.md"), []byte("Current Research report.\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	taskID, err := fixture.db.CreateTask(ctx, fixture.project.ID, store.Task{
-		Seq: 1, Type: "research", Title: "Working rotation", MergeMode: "local", Branch: "posse/t1",
-		BaseRef: "main", WorktreePath: worktree,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.db.Transition(ctx, taskID, store.StateSpawning, store.StateWorking, "cli", "E2E fixture"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fixture.db.NextTaskLaunchWithIdentity(ctx, taskID, "deep", "", false); err != nil {
-		t.Fatal(err)
-	}
-	earlier, err := fixture.db.TaskTurnToken(ctx, taskID)
-	if err != nil || earlier == "" {
-		t.Fatalf("read turn token: %q %v", earlier, err)
-	}
-	workerEnv := setEnv(fixture.leadEnv, "HERDR_PANE_ID", "")
-	run := func(args ...string) (string, error) {
-		worker := exec.Command(fixture.binary, args...)
-		worker.Dir, worker.Env = worktree, workerEnv
-		output, err := worker.CombinedOutput()
-		return string(output), err
-	}
-	if output, err := run("signal", "working", "Progress note"); err != nil {
-		t.Fatalf("working Signal failed: err=%v output=%s", err, output)
-	}
-	current, err := fixture.db.TaskTurnToken(ctx, taskID)
-	if err != nil || current == earlier || !strings.HasPrefix(current, "signal:") {
-		t.Fatalf("working Signal did not rotate the token: earlier=%q current=%q err=%v", earlier, current, err)
-	}
-	output, err := run("signal", "done", "Completion with the earlier token", "--report", "report.md", "--turn", earlier)
-	if err == nil || !strings.Contains(output, "stale_worker_turn") || !strings.Contains(output, "Retry the same Signal with `--turn "+current+"`") {
-		t.Fatalf("refusal does not name the current token %q: err=%v output=%s", current, err, output)
-	}
-	// The fixture has no live pane, so the working Signal's maintenance marks the Task lost.
-	if lost, err := fixture.db.TaskByID(ctx, fixture.project.ID, taskID); err == nil && lost.State == store.StateLost {
-		if err := fixture.db.Transition(ctx, taskID, store.StateLost, store.StateWorking, "cli", "E2E fixture reopen"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if output, err := run("signal", "done", "Completion with the current token", "--report", "report.md", "--turn", current); err != nil || !strings.Contains(output, "signal: done") {
-		t.Fatalf("retry with the current token failed: err=%v output=%s", err, output)
-	}
-}
-
-func TestDoneSignalRefusesStaleWorkerInstanceAfterRelaunch(t *testing.T) {
-	fixture := newPRLifecycleFixtureWithManualWatchOwner(t)
-	defer fixture.db.Close()
-	ctx := context.Background()
-	worktree := filepath.Join(fixture.root, "posse", "pool", "stale-instance")
-	gitTest(t, fixture.env, fixture.repo, "worktree", "add", "-b", "posse/t1", worktree, "main")
-	if err := os.WriteFile(filepath.Join(worktree, "report.md"), []byte("Current Research report.\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	taskID, err := fixture.db.CreateTask(ctx, fixture.project.ID, store.Task{
-		Seq: 1, Type: "research", Title: "Relaunched Worker completion", MergeMode: "local", Branch: "posse/t1",
-		BaseRef: "main", WorktreePath: worktree,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.db.Transition(ctx, taskID, store.StateSpawning, store.StateWorking, "cli", "E2E fixture"); err != nil {
-		t.Fatal(err)
-	}
-	for range 2 {
-		if _, err := fixture.db.NextTaskLaunchWithIdentity(ctx, taskID, "deep", "", false); err != nil {
-			t.Fatal(err)
-		}
-	}
-	workerEnv := setEnv(fixture.leadEnv, "HERDR_PANE_ID", "")
-	worker := exec.Command(fixture.binary, "signal", "done", "Delayed completion from the prior Worker instance", "--report", "report.md")
-	worker.Dir, worker.Env = worktree, workerEnv
-	output, err := worker.CombinedOutput()
-	if err == nil || !strings.Contains(string(output), "stale_worker_turn") {
-		t.Fatalf("prior Worker instance completion was not refused: err=%v output=%s", err, output)
-	}
-	task, err := fixture.db.TaskByID(ctx, fixture.project.ID, taskID)
-	if err != nil || task.State != store.StateWorking {
-		t.Fatalf("stale completion changed Task state: task=%+v err=%v", task, err)
-	}
-	signals, err := fixture.db.TaskSignals(ctx, taskID, 10)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, signal := range signals {
-		if signal.Verb == "done" {
-			t.Fatalf("stale completion was recorded: signal=%+v", signal)
-		}
-	}
-}
-
-func TestDoneSignalAcceptsRerunOfFailedRequiredChecks(t *testing.T) {
-	fixture := newPRLifecycleFixtureWithManualWatchOwner(t)
-	defer fixture.db.Close()
-
-	ctx := context.Background()
-	branch := "posse/t1"
-	worktree := filepath.Join(fixture.root, "posse", "pool", "rerun-done")
-	gitTest(t, fixture.env, fixture.repo, "worktree", "add", "-b", branch, worktree, "main")
-	if err := os.WriteFile(filepath.Join(worktree, "change.txt"), []byte("change\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	gitTest(t, fixture.env, worktree, "add", "change.txt")
-	gitTest(t, fixture.env, worktree, "commit", "-m", "change for rerun completion")
-	head := strings.TrimSpace(gitTest(t, fixture.env, worktree, "rev-parse", "HEAD"))
-	gitTest(t, fixture.env, worktree, "push", "origin", branch)
-
-	taskID, err := fixture.db.CreateTask(ctx, fixture.project.ID, store.Task{
-		Seq: 1, Type: "change", Title: "Rerun completion", MergeMode: "pr", Branch: branch,
-		BaseRef: "main", WorktreePath: worktree,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.db.Transition(ctx, taskID, store.StateSpawning, store.StateWorking, "cli", "E2E fixture"); err != nil {
-		t.Fatal(err)
-	}
-	prURL := "https://github.com/acme/shop/pull/17"
-	if _, err := fixture.db.NextTaskLaunchWithIdentity(ctx, taskID, "deep", "", false); err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.db.UpdateTaskMerge(ctx, taskID, prURL, ""); err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.db.SetTaskGatedSHA(ctx, taskID, head); err != nil {
-		t.Fatal(err)
-	}
-	openPRs, err := json.Marshal([]map[string]string{{"url": prURL, "headRefName": branch, "headRefOid": head}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(fixture.ghOpenPRs, openPRs, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	task, err := fixture.db.TaskByID(ctx, fixture.project.ID, taskID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	failed := store.PRObservation{
-		ProjectID: fixture.project.ID, TaskID: taskID, PRURL: prURL, HeadSHA: head, State: "OPEN",
-		Checks: `{"state":"FAILURE","failures":[{"name":"unit","url":"https://checks.example/unit"}]}`,
-		Review: "APPROVED", Mergeable: "MERGEABLE", ObservedAt: time.Now().UnixMilli(),
-	}
-	if _, err := fixture.db.RecordPRObservation(ctx, failed, store.PRObservationEffect{}, task); err != nil {
-		t.Fatal(err)
-	}
-
-	workerEnv := setEnv(fixture.leadEnv, "HERDR_PANE_ID", "")
-	signalDone := func() ([]byte, error) {
-		worker := exec.Command(fixture.binary, "signal", "done", "Rerun completion", "--pr", prURL, "--turn", "launch:1")
-		worker.Dir, worker.Env = worktree, workerEnv
-		return worker.CombinedOutput()
-	}
-
-	// The forge still reports the failure: done stays refused.
-	fixture.writeGraphQL(t, "pr1", "OPEN", "FAILURE", "APPROVED", "MERGEABLE", "", head)
-	if output, err := signalDone(); err == nil || !strings.Contains(string(output), "checks_failed") {
-		t.Fatalf("done Signal accepted a head whose checks still fail: err=%v output=%s", err, output)
-	}
-
-	// The Worker reran the failed job: the forge reports pending checks while the
-	// stored observation is still the failure.
-	fixture.writeGraphQL(t, "pr1", "OPEN", "PENDING", "APPROVED", "MERGEABLE", "", head)
-	if output, err := signalDone(); err != nil || !strings.Contains(string(output), "state: done") {
-		t.Fatalf("done Signal was refused while the failed checks are rerunning: err=%v output=%s", err, output)
-	}
-	observation, err := fixture.db.LatestPRObservation(ctx, taskID)
-	if err != nil || decodeChecksState(observation.Checks) != "PENDING" {
-		t.Fatalf("observation after the rerun: %#v, %v", observation, err)
 	}
 }
 

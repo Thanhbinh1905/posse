@@ -223,7 +223,7 @@ esac
 			if err := prepareLegacyWorkspaceResearch(t, db, project, workspace, env, root, current, test.unrequestedMember); err != nil {
 				t.Fatal(err)
 			}
-			if task, ok, reason := waitForTaskState(t, db, project.ID, test.taskID, store.StateReported); !ok {
+			if task, ok, reason := waitForTaskState(t, db, project.ID, test.taskID, stateReported); !ok {
 				t.Fatalf("Research did not report: %s: %#v", reason, task)
 			}
 			task, err := db.Task(context.Background(), project.ID, test.taskID)
@@ -310,7 +310,7 @@ esac
 					t.Fatalf("recovered Teardown without baseline = %v, want preservation refusal; output:\n%s", teardownErr, output)
 				}
 				current, err := db.Task(context.Background(), project.ID, test.taskID)
-				if err != nil || current.State != store.StateReported {
+				if err != nil || legacyState(current) != stateReported {
 					t.Fatalf("Task after missing-baseline refusal = %#v, %v", current, err)
 				}
 				sandbox, err := db.SandboxByTask(context.Background(), task.ID)
@@ -356,7 +356,7 @@ esac
 					t.Fatalf("retry apply after interrupted Report discard: %v\n%s", err, output)
 				}
 				current, err = db.Task(context.Background(), project.ID, test.taskID)
-				if err != nil || current.State != store.StateTornDown {
+				if err != nil || legacyState(current) != stateTornDown {
 					t.Fatalf("discarded Task state = %#v, %v", current, err)
 				}
 				sandboxes, err := db.Sandboxes(context.Background(), project.ID)
@@ -386,7 +386,7 @@ esac
 				}
 			}
 			inboxOutput := runPosse(t, binary, workspace, leadEnv, "inbox")
-			if current, ok, reason := waitForTaskState(t, db, project.ID, test.taskID, store.StateTornDown); !ok {
+			if current, ok, reason := waitForTaskState(t, db, project.ID, test.taskID, stateTornDown); !ok {
 				sandboxes, _ := db.Sandboxes(context.Background(), project.ID)
 				t.Fatalf("a seen task_done Notice %s did not complete Teardown: %s: inbox=%s task=%#v sandboxes=%#v", noticeID, reason, inboxOutput, current, sandboxes)
 			}
@@ -521,7 +521,7 @@ esac
 		if err := prepareLegacyWorkspaceResearch(t, db, project, workspace, env, root, current, false); err != nil {
 			t.Fatal(err)
 		}
-		if current, ok, reason := waitForTaskState(t, db, project.ID, "t7", store.StateReported); !ok {
+		if current, ok, reason := waitForTaskState(t, db, project.ID, "t7", stateReported); !ok {
 			t.Fatalf("Research t7 did not report: %s: %#v", reason, current)
 		}
 
@@ -560,7 +560,7 @@ esac
 		if err := prepareLegacyWorkspaceResearch(t, db, project, workspace, env, root, current, false); err != nil {
 			t.Fatal(err)
 		}
-		if current, ok, reason := waitForTaskState(t, db, project.ID, "t8", store.StateReported); !ok {
+		if current, ok, reason := waitForTaskState(t, db, project.ID, "t8", stateReported); !ok {
 			t.Fatalf("successor Research t8 did not report: %s: %#v", reason, current)
 		}
 		second, err := db.Task(context.Background(), project.ID, "t8")
@@ -650,7 +650,7 @@ esac
 		if err := prepareLegacyWorkspaceResearch(t, db, project, workspace, env, root, task, false); err != nil {
 			t.Fatal(err)
 		}
-		if current, ok, reason := waitForTaskState(t, db, project.ID, "t9", store.StateReported); !ok {
+		if current, ok, reason := waitForTaskState(t, db, project.ID, "t9", stateReported); !ok {
 			t.Fatalf("repair-baseline Research did not report: %s: %#v", reason, current)
 		}
 		task, err = db.Task(context.Background(), project.ID, "t9")
@@ -671,7 +671,7 @@ esac
 		if err == nil || !strings.Contains(string(output), "acquisition baseline") {
 			t.Fatalf("missing-baseline Teardown = %v, want preservation refusal; output:\n%s", err, output)
 		}
-		if current, err := db.Task(context.Background(), project.ID, "t9"); err != nil || current.State != store.StateReported {
+		if current, err := db.Task(context.Background(), project.ID, "t9"); err != nil || legacyState(current) != stateReported {
 			t.Fatalf("Task after missing-baseline refusal = %#v, %v", current, err)
 		}
 		if err := os.WriteFile(baselinePath, baseline, 0o600); err != nil {
@@ -692,7 +692,7 @@ esac
 			t.Fatalf("repair-baseline Task has no task_done Notice: %#v", notices)
 		}
 		runPosse(t, binary, workspace, leadEnv, "inbox")
-		if current, ok, reason := waitForTaskState(t, db, project.ID, "t9", store.StateTornDown); !ok {
+		if current, ok, reason := waitForTaskState(t, db, project.ID, "t9", stateTornDown); !ok {
 			t.Fatalf("restored baseline did not allow Teardown retry: %s: %#v", reason, current)
 		}
 		savedDir := filepath.Join(root, "posse", "projects", "stack", "tasks", "t9")
@@ -746,7 +746,7 @@ esac
 	}
 	// This synthetic reviewer has no live pane. Seed its final evidence state
 	// atomically so the background Watch cannot reconcile an unbound working Task.
-	if _, err := db.ExecContext(context.Background(), `UPDATE tasks SET state='reported' WHERE id=?`, reviewerID); err != nil {
+	if err := declareForTest(context.Background(), db, reviewerID, "reported"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.PersistTask(context.Background(), reviewerID); err != nil {

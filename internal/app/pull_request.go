@@ -49,8 +49,13 @@ func (s *Service) preparePullRequestMerge(out *axi.Context, db *store.DB, projec
 		}
 	}
 	var openIntent store.Action
-	openIntentActive := false
+	openIntentActive, gating := false, false
 	defer func() {
+		if gating && returnErr != nil {
+			if clearErr := db.ClearTaskGatedSHA(ctx, task.ID); clearErr != nil {
+				returnErr = errors.Join(returnErr, clearErr)
+			}
+		}
 		if openIntentActive {
 			if finishErr := db.FinishAction(ctx, openIntent.ID, openIntent.ProcessID); returnErr == nil && finishErr != nil {
 				returnErr = finishErr
@@ -58,8 +63,8 @@ func (s *Service) preparePullRequestMerge(out *axi.Context, db *store.DB, projec
 		}
 	}()
 	if merge {
-		if task.State != store.StateDone && task.State != store.StateMerging {
-			return axi.Failure("merge_refused", "Task must be done or merging before Merge", false)
+		if !task.Done() {
+			return axi.Failure("merge_refused", "Task needs a current done before Merge", false)
 		}
 		plan, err := task.AdmittedPlan()
 		if err != nil {
@@ -73,7 +78,7 @@ func (s *Service) preparePullRequestMerge(out *axi.Context, db *store.DB, projec
 			return axi.Failure("merge_approval_required", "pull request merge needs User approval", false, "Pass `--user-approved \"<User's words>\"` after the User approves")
 		}
 	}
-	if task.State == store.StateDone {
+	if task.GatedSHA == "" {
 		// Legacy completions without a Worker-reported PR may reopen a
 		// closed PR at Merge. Worker-reported URLs must never be silently
 		// replaced by a PR that the Worker did not validate.
@@ -142,16 +147,13 @@ func (s *Service) preparePullRequestMerge(out *axi.Context, db *store.DB, projec
 		if err := db.SetTaskGatedSHA(ctx, task.ID, gatedSHA); err != nil {
 			return err
 		}
-		task.GatedSHA = gatedSHA
+		task.GatedSHA, gating = gatedSHA, true
 		if sandboxAvailable {
 			currentSHA, err := gitOutput(ctx, task.WorktreePath, "rev-parse", "refs/heads/"+task.Branch)
 			if err != nil {
 				return err
 			}
 			if currentSHA != gatedSHA {
-				if err := db.ClearTaskGatedSHA(ctx, task.ID); err != nil {
-					return err
-				}
 				return axi.Failure("branch_moved", "Task branch moved after its merge head was recorded", false, "Run `posse merge "+taskIDString(task.Seq)+"` again")
 			}
 		}
@@ -199,9 +201,7 @@ func (s *Service) preparePullRequestMerge(out *axi.Context, db *store.DB, projec
 		if err := db.UpdateTaskMerge(ctx, task.ID, task.PRURL, ""); err != nil {
 			return err
 		}
-		if err := db.Transition(ctx, task.ID, store.StateDone, store.StateMerging, "cli", "Pull request is open for review"); err != nil {
-			return err
-		}
+		gating = false
 		if openedURL != "" {
 			if err := createPROpenedNotice(ctx, db, project, task, openedURL, task.GatedSHA, task.Title+": pull request opened"); err != nil {
 				return err
@@ -213,10 +213,9 @@ func (s *Service) preparePullRequestMerge(out *axi.Context, db *store.DB, projec
 			}
 			openIntentActive = false
 		}
-		task.State = store.StateMerging
 	}
-	if task.State != store.StateMerging {
-		return axi.Failure("merge_refused", "Task must be done or merging before Merge", false, "Run `posse show "+taskIDString(task.Seq)+"` to inspect its state")
+	if !task.Done() || task.GatedSHA == "" {
+		return axi.Failure("merge_refused", "Task needs a current done and a recorded merge head before Merge", false, "Run `posse show "+taskIDString(task.Seq)+"` to inspect its state")
 	}
 	if !merge {
 		return ctxPrintMerge(out, task, "Posse watches this pull request and raises a Notice when it changes")
@@ -564,7 +563,7 @@ func (s *Service) mergePullRequest(out *axi.Context, db *store.DB, project store
 		task, _ = db.TaskByID(ctx, project.ID, task.ID)
 	}
 	if task.GatedSHA == "" || task.PRURL == "" {
-		if task.State != store.StateMerging {
+		if !task.Done() {
 			return taskStateChangedFailure(task)
 		}
 		return axi.Failure("merge_refused", "Task has no recorded pull request or gated commit", false)
@@ -655,9 +654,6 @@ func (s *Service) mergePullRequest(out *axi.Context, db *store.DB, project store
 		}
 	}
 	if head.HeadRefOID != task.GatedSHA {
-		if err := db.Transition(ctx, task.ID, store.StateMerging, store.StateDone, "cli", "Pull request head moved after its merge head was recorded"); err != nil {
-			return err
-		}
 		if err := db.ClearTaskGatedSHA(ctx, task.ID); err != nil {
 			return err
 		}
@@ -1087,10 +1083,11 @@ func validatePullRequestOrigin(ctx context.Context, root, value string) error {
 }
 
 func (s *Service) retrySpecReadyChecks(ctx context.Context, db *store.DB, project store.Project, cfg config.Config) error {
-	merged, err := db.TasksInState(ctx, project.ID, store.StateMerged)
+	active, err := db.TasksInState(ctx, project.ID, store.StateActive)
 	if err != nil {
 		return err
 	}
+	merged := slices.DeleteFunc(active, func(task store.Task) bool { return !task.Merged() })
 	var forge repositoryForge
 	var forgeErr error
 	var failures []error

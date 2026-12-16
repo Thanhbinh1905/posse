@@ -121,10 +121,10 @@ func TestDependencyDecisionQuestionFollowsPrerequisiteStateUntilAnswered(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, predecessorID, StateSpawning, StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(ctx, db, predecessorID, "working"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, predecessorID, StateWorking, StateFailed, "worker", "failed"); err != nil {
+	if err := declareForTest(ctx, db, predecessorID, "failed"); err != nil {
 		t.Fatal(err)
 	}
 	id, err := db.CreateTask(ctx, project.ID, Task{Seq: 2, Type: "change", Title: "B", MergeMode: "local"})

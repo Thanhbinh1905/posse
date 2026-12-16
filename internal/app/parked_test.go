@@ -24,8 +24,8 @@ func TestProjectParksOnlyAfterMissingLeadGraceWithNoActiveWorkers(t *testing.T) 
 		wantParked bool
 	}{
 		{name: "during grace", now: started.Add(grace - time.Millisecond)},
-		{name: "active Worker", now: started.Add(grace), tasks: []store.Task{{State: store.StateWorking}}},
-		{name: "grace elapsed", now: started.Add(grace), tasks: []store.Task{{State: store.StateDone}}, wantParked: true},
+		{name: "active Worker", now: started.Add(grace), tasks: []store.Task{{State: store.StateActive}}},
+		{name: "grace elapsed", now: started.Add(grace), tasks: []store.Task{{State: store.StateActive, Declared: "done"}}, wantParked: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			if got := projectReadyToPark(project, test.tasks, test.now, grace); got != test.wantParked {
@@ -43,14 +43,14 @@ func TestWatchParksAbandonedProjectWithoutChangingTasksOrNotices(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	taskID, err := db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 1, Type: "change", Title: "Saved work", State: store.StateSpawning, PaneID: "w1:p2", PaneLabel: "posse:shop:t1", HerdrWorkspaceID: "w1"})
+	taskID, err := db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 1, Type: "change", Title: "Saved work", State: store.StateActive, PaneID: "w1:p2", PaneLabel: "posse:shop:t1", HerdrWorkspaceID: "w1"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, taskID, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "working"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, taskID, store.StateWorking, store.StateDone, "worker", "completed"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "done"); err != nil {
 		t.Fatal(err)
 	}
 	noticeID, err := db.CreateNotice(ctx, store.Notice{ProjectID: fixture.project.ID, TaskID: taskID, Kind: "task_done", Summary: "Saved work is ready"})
@@ -73,7 +73,7 @@ func TestWatchParksAbandonedProjectWithoutChangingTasksOrNotices(t *testing.T) {
 		t.Fatalf("Project after Watch = %+v, %v; want parked", parked, err)
 	}
 	task, err := db.Task(ctx, fixture.project.ID, "t1")
-	if err != nil || task.State != store.StateDone {
+	if err != nil || legacyState(task) != stateDone {
 		t.Fatalf("saved Task = %+v, %v; want unchanged done Task", task, err)
 	}
 	notices, err := db.Notices(ctx, fixture.project.ID, false)
@@ -99,11 +99,11 @@ func TestWatchDoesNotParkWhenWorkerIsWorking(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	taskID, err := db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 1, Type: "change", Title: "Active work", State: store.StateSpawning, PaneID: "w1:p2", PaneLabel: "posse:shop:t1", HerdrWorkspaceID: "w1"})
+	taskID, err := db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 1, Type: "change", Title: "Active work", State: store.StateActive, PaneID: "w1:p2", PaneLabel: "posse:shop:t1", HerdrWorkspaceID: "w1"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, taskID, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "working"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.ExecContext(ctx, `UPDATE projects SET lead_absent_since=? WHERE id=?`, time.Now().Add(-projectParkGrace-time.Minute).UnixMilli(), fixture.project.ID); err != nil {

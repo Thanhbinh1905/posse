@@ -19,7 +19,7 @@ import (
 )
 
 func TestLocalMergeRefusesOverlappingRootWriterBeforeChangingTargetRef(t *testing.T) {
-	fixture := newPRMergeFixture(t, "local", store.StateDone)
+	fixture := newPRMergeFixture(t, "local", stateDone)
 	before := strings.TrimSpace(gitTest(t, fixture.repo, "rev-parse", "refs/heads/main"))
 	lease, err := fixture.db.AcquireResourceLease(context.Background(), store.ResourceLeaseRequest{
 		ResourceType: store.ResourcePath, ScopePath: fixture.repo, OwnerProjectID: fixture.project.ID,
@@ -65,7 +65,7 @@ func TestMergeAuthorityUsesCurrentGrantAndOnlyRestrictsExplicitBriefCaps(t *test
 }
 
 func TestLocalMergeRevocationAppliesToLegacyTaskAtActionTime(t *testing.T) {
-	fixture := newPRMergeFixture(t, "local", store.StateDone)
+	fixture := newPRMergeFixture(t, "local", stateDone)
 	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE tasks SET autonomy_land='auto' WHERE id=?`, fixture.task.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -122,10 +122,10 @@ func TestLocalMergeRequiresApprovalAndTeardownAudits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(context.Background(), taskID, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(context.Background(), db, taskID, "working"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(context.Background(), taskID, store.StateWorking, store.StateDone, "worker", "Worker Signal"); err != nil {
+	if err := declareForTest(context.Background(), db, taskID, "done"); err != nil {
 		t.Fatal(err)
 	}
 	baseFake := herdr.NewFake()
@@ -148,7 +148,7 @@ func TestLocalMergeRequiresApprovalAndTeardownAudits(t *testing.T) {
 	}
 	output.Reset()
 	task, err := db.Task(context.Background(), project.ID, "t1")
-	if err != nil || task.State != store.StateDone {
+	if err != nil || legacyState(task) != stateDone {
 		t.Fatalf("task state changed before merge approval = %q, %v", task.State, err)
 	}
 	if notices, err := db.Notices(context.Background(), project.ID, false); err != nil || len(notices) != 0 {
@@ -196,14 +196,14 @@ func TestLocalMergeRequiresApprovalAndTeardownAudits(t *testing.T) {
 		t.Fatal("Teardown closed the User's pane")
 	}
 	task, err = db.Task(context.Background(), project.ID, "t1")
-	if err != nil || task.State != store.StateTornDown {
+	if err != nil || task.State != store.StateClosed {
 		t.Fatalf("teardown state = %q, %v", task.State, err)
 	}
 	var mergeApprovals, tornTransitions int
 	if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM approvals WHERE task_id=? AND action='merge'`, taskID).Scan(&mergeApprovals); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM transitions WHERE task_id=? AND to_state='torn-down'`, taskID).Scan(&tornTransitions); err != nil {
+	if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM tasks WHERE id=? AND state='closed'`, taskID).Scan(&tornTransitions); err != nil {
 		t.Fatal(err)
 	}
 	if mergeApprovals != 1 || tornTransitions != 1 {
@@ -213,7 +213,7 @@ func TestLocalMergeRequiresApprovalAndTeardownAudits(t *testing.T) {
 
 func newMergedLocalTeardownFixture(t *testing.T) (*prMergeFixture, store.Task, config.Config) {
 	t.Helper()
-	fixture := newPRMergeFixture(t, "local", store.StateDone)
+	fixture := newPRMergeFixture(t, "local", stateDone)
 	t.Cleanup(func() { _ = fixture.db.Close() })
 	attachPRFixtureSandbox(t, fixture)
 	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte(`[defaults]
@@ -224,10 +224,10 @@ auto_teardown = "finished"
 	}
 	gitTest(t, fixture.repo, "merge", "--ff-only", "refs/heads/posse/t1")
 	ctx := context.Background()
-	if err := fixture.db.Transition(ctx, fixture.task.ID, store.StateDone, store.StateMerging, "cli", "gate passed"); err != nil {
+	if err := declareForTest(ctx, fixture.db, fixture.task.ID, "merging"); err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.db.Transition(ctx, fixture.task.ID, store.StateMerging, store.StateMerged, "cli", "merged"); err != nil {
+	if err := declareForTest(ctx, fixture.db, fixture.task.ID, "merged"); err != nil {
 		t.Fatal(err)
 	}
 	task, err := fixture.db.TaskByID(ctx, fixture.project.ID, fixture.task.ID)
@@ -257,7 +257,7 @@ func TestMergeTreatsConcurrentAutoTeardownAsSuccess(t *testing.T) {
 	finishDone := make(chan error, 1)
 	go func() {
 		<-release
-		if err := fixture.db.Transition(ctx, task.ID, store.StateMerged, store.StateTornDown, "cli", "automatic teardown completed"); err != nil {
+		if err := declareForTest(ctx, fixture.db, task.ID, "torn-down"); err != nil {
 			finishDone <- err
 			return
 		}
@@ -290,7 +290,7 @@ func TestMergeTreatsConcurrentAutoTeardownAsSuccess(t *testing.T) {
 		t.Fatalf("concurrent local Merge Teardown = completedElsewhere %v, err %v", outcome.completedElsewhere, outcome.err)
 	}
 	merged, err := fixture.db.TaskByID(ctx, fixture.project.ID, task.ID)
-	if err != nil || merged.State != store.StateTornDown {
+	if err != nil || merged.State != store.StateClosed {
 		t.Fatalf("Task after concurrent Teardown = %#v, %v", merged, err)
 	}
 }
@@ -333,10 +333,10 @@ func TestMergeReturnsErrorWhenConcurrentTeardownFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	var tornDown int
-	if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM transitions WHERE task_id=? AND to_state='torn-down'`, task.ID).Scan(&tornDown); err != nil {
+	if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM tasks WHERE id=? AND state='closed'`, task.ID).Scan(&tornDown); err != nil {
 		t.Fatal(err)
 	}
-	if got.err == nil || got.completedElsewhere || current.State != store.StateMerged || sandbox.State != "held" || tornDown != 0 {
+	if got.err == nil || got.completedElsewhere || legacyState(current) != stateMerged || sandbox.State != "held" || tornDown != 0 {
 		t.Fatalf("failed competing Teardown result=%#v state=%s Sandbox=%s torn-down transitions=%d", got, current.State, sandbox.State, tornDown)
 	}
 }
@@ -379,10 +379,10 @@ func TestMergeAcceptsTeardownCompletedBeforeClaim(t *testing.T) {
 		}
 	}
 	var tornDown int
-	if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM transitions WHERE task_id=? AND to_state='torn-down'`, task.ID).Scan(&tornDown); err != nil {
+	if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM tasks WHERE id=? AND state='closed'`, task.ID).Scan(&tornDown); err != nil {
 		t.Fatal(err)
 	}
-	if mergeErr != nil || !completedElsewhere || current.State != store.StateTornDown || sandbox.State != "idle" || tornDown != 1 {
+	if mergeErr != nil || !completedElsewhere || current.State != store.StateClosed || sandbox.State != "idle" || tornDown != 1 {
 		t.Fatalf("completed competing Teardown result=%v err=%v state=%s Sandbox=%s torn-down transitions=%d", completedElsewhere, mergeErr, current.State, sandbox.State, tornDown)
 	}
 }
@@ -426,8 +426,8 @@ func TestLocalMergeRefusesBranchMovedAfterGate(t *testing.T) {
 	for _, step := range []struct {
 		from, to store.State
 		source   string
-	}{{store.StateSpawning, store.StateWorking, "cli"}, {store.StateWorking, store.StateDone, "worker"}} {
-		if err := db.Transition(context.Background(), taskID, step.from, step.to, step.source, "test"); err != nil {
+	}{{stateSpawning, stateWorking, "cli"}, {stateWorking, stateDone, "worker"}} {
+		if err := declareForTest(context.Background(), db, taskID, string(step.to)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -446,7 +446,7 @@ func TestLocalMergeRefusesBranchMovedAfterGate(t *testing.T) {
 		t.Fatalf("gate command exit = %d; output=%s error=%s", code, output.String(), errorsOut.String())
 	}
 	task, err := db.Task(context.Background(), project.ID, "t1")
-	if err != nil || task.State != store.StateMerging || task.GatedSHA != gatedSHA {
+	if err != nil || legacyState(task) != stateMerging || task.GatedSHA != gatedSHA {
 		t.Fatalf("gated Task = %#v, %v", task, err)
 	}
 	if err := os.WriteFile(filepath.Join(worktree, "after-gate.txt"), []byte("moved\n"), 0o600); err != nil {
@@ -459,7 +459,7 @@ func TestLocalMergeRefusesBranchMovedAfterGate(t *testing.T) {
 		t.Fatalf("moved branch merge exit=%d output=%s error=%s", code, output.String(), errorsOut.String())
 	}
 	task, err = db.Task(context.Background(), project.ID, "t1")
-	if err != nil || task.State != store.StateDone || task.GatedSHA != "" {
+	if err != nil || legacyState(task) != stateDone || task.GatedSHA != "" {
 		t.Fatalf("moved branch did not return Task to re-gate state: %#v, %v", task, err)
 	}
 	if _, err := gitOutput(context.Background(), repo, "cat-file", "-e", "main:after-gate.txt"); err == nil {
@@ -513,7 +513,7 @@ func TestTeardownChecksReAdoptedWorkspaceAgainstSandboxBeforeClosing(t *testing.
 	if _, err := db.ExecContext(ctx, `UPDATE tasks SET mount_id=(SELECT id FROM mounts WHERE task_id=?) WHERE id=?`, taskID, taskID); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, taskID, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "working"); err != nil {
 		t.Fatal(err)
 	}
 	workerPane := herdr.Pane{PaneID: "w3:p1", WorkspaceID: "w3", TabID: "w3:t1", Label: "posse:shop:t1", Agent: "claude", AgentStatus: "working"}
@@ -528,13 +528,13 @@ func TestTeardownChecksReAdoptedWorkspaceAgainstSandboxBeforeClosing(t *testing.
 	if err != nil || adopted.HerdrWorkspaceID != "w3" || adopted.PaneID != "w3:p1" {
 		t.Fatalf("Task was not re-adopted from its label: %#v, %v", adopted, err)
 	}
-	if err := db.Transition(ctx, taskID, store.StateWorking, store.StateDone, "worker", "finished"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "done"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, taskID, store.StateDone, store.StateMerging, "cli", "gate passed"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "merging"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, taskID, store.StateMerging, store.StateMerged, "cli", "merged"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "merged"); err != nil {
 		t.Fatal(err)
 	}
 	fake := &changingSnapshotAdapter{Fake: herdr.NewFake()}
@@ -562,7 +562,7 @@ func TestTeardownChecksReAdoptedWorkspaceAgainstSandboxBeforeClosing(t *testing.
 		t.Fatalf("teardown issued an unconditional close RPC: %#v", fake.Calls)
 	}
 	updated, err := db.Task(ctx, project.ID, "t1")
-	if err != nil || updated.State != store.StateTornDown || updated.HerdrWorkspaceID != "w3" {
+	if err != nil || updated.State != store.StateClosed || updated.HerdrWorkspaceID != "w3" {
 		t.Fatalf("moved workspace teardown state: %#v, %v", updated, err)
 	}
 	sandboxes, err := db.Sandboxes(ctx, project.ID)

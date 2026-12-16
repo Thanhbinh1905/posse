@@ -65,7 +65,7 @@ func TestWorkspaceTeardownSettlesMergedMemberPRAfterTargetAdvances(t *testing.T)
 	}
 	task, err := f.base.db.TaskByID(context.Background(), f.project.ID, f.taskID)
 	members, membersErr := f.base.db.TaskRepos(context.Background(), f.taskID)
-	if err != nil || task.State != store.StateMerged {
+	if err != nil || legacyState(task) != stateMerged {
 		t.Fatalf("workspace Task after discard reconciliation = %#v, %v; Members=%#v (%v)", task, err, members, membersErr)
 	}
 	teardown := exec.Command(f.base.binary, "teardown", "t1")
@@ -75,7 +75,7 @@ func TestWorkspaceTeardownSettlesMergedMemberPRAfterTargetAdvances(t *testing.T)
 		t.Fatalf("workspace teardown refused the externally merged Member PR: %v\n%s", teardownErr, teardownOutput)
 	}
 	task, err = f.base.db.TaskByID(context.Background(), f.project.ID, f.taskID)
-	if err != nil || task.State != store.StateTornDown {
+	if err != nil || legacyState(task) != stateTornDown {
 		t.Fatalf("workspace Task after teardown = %#v, %v", task, err)
 	}
 	member, err := f.base.db.TaskRepos(context.Background(), f.taskID)

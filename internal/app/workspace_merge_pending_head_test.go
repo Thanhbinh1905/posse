@@ -22,7 +22,7 @@ func TestWorkspaceGitLabMergePendingRejectsMovedLiveHead(t *testing.T) {
 	if _, err := f.db.ExecContext(ctx, `UPDATE task_repos SET landing_mode='pr',state=?,gated_sha=?,pr_url=?,target_branch='main' WHERE task_id=? AND repo='worker'`, store.TaskRepoMerge, head, prURL, f.task.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.db.Transition(ctx, f.task.ID, store.StateDone, store.StateMerging, "cli", "merge requested"); err != nil {
+	if err := declareForTest(ctx, f.db, f.task.ID, "merging"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.db.RecordMemberPRObservation(ctx, "worker", store.PRObservation{
@@ -91,7 +91,7 @@ func TestWorkspaceGitLabMergePendingRejectsMovedLiveHead(t *testing.T) {
 		t.Fatalf("merge with moved live member head = %v; want branch_moved", err)
 	}
 	current, err := f.db.TaskByID(ctx, f.project.ID, f.task.ID)
-	if err != nil || current.State != store.StateDone {
+	if err != nil || !current.Done() {
 		t.Fatalf("moved member head did not reopen Task: task=%+v err=%v", current, err)
 	}
 	observation, err = f.db.LatestMemberPRObservation(ctx, f.task.ID, "worker")

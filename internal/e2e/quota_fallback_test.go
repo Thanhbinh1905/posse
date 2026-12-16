@@ -96,7 +96,7 @@ func TestRealPiModelCooldownFallsBackThroughWatch(t *testing.T) {
 		t.Fatalf("task_quota notice = %#v", notice)
 	}
 	current := base.mustTask(t, "t1")
-	if current.Launches != 2 || current.Profile != "backup" || current.State != store.StateWorking {
+	if current.Launches != 2 || current.Profile != "backup" || legacyState(current) != stateWorking {
 		t.Fatalf("fallback relaunch: launches=%d profile=%q state=%q", current.Launches, current.Profile, current.State)
 	}
 
@@ -175,7 +175,7 @@ func TestClaudeQuotaFallbackPreparesSandboxBeforeRelaunch(t *testing.T) {
 	fixture.waitNotice(t, "task_quota")
 	fixture.waitLog(t, "backup claude "+filepath.Clean(task.WorktreePath)+" found work")
 	current := fixture.base.mustTask(t, "t1")
-	if current.Launches != 2 || current.Profile != "backup" || current.State != store.StateWorking {
+	if current.Launches != 2 || current.Profile != "backup" || legacyState(current) != stateWorking {
 		t.Fatalf("fallback did not prepare the Sandbox before launch: launches=%d profile=%q state=%q", current.Launches, current.Profile, current.State)
 	}
 }
@@ -197,7 +197,7 @@ func runQuotaFallback(t *testing.T, primaryKind, primaryModel, backupKind, line,
 	notice := fixture.waitNotice(t, "task_quota")
 
 	relaunched := fixture.base.mustTask(t, "t1")
-	if relaunched.Launches != 2 || relaunched.Profile != "backup" || relaunched.State != store.StateWorking {
+	if relaunched.Launches != 2 || relaunched.Profile != "backup" || legacyState(relaunched) != stateWorking {
 		t.Fatalf("fallback relaunch: launches=%d profile=%q state=%q, want 2 backup working: %s", relaunched.Launches, relaunched.Profile, relaunched.State, notice.Summary)
 	}
 	if relaunched.WorktreePath != task.WorktreePath || relaunched.SandboxID != task.SandboxID || relaunched.Branch != task.Branch {
@@ -253,7 +253,7 @@ func TestQuotaWithoutTurnEndFallsBack(t *testing.T) {
 		t.Fatalf("a Worker stuck at its quota message while reported working never fell back: state=%s launches=%d", current.State, current.Launches)
 	}
 	fixture.waitLog(t, "backup codex "+filepath.Clean(task.WorktreePath)+" found work")
-	if current := fixture.base.mustTask(t, "t1"); current.Launches != 2 || current.Profile != "backup" || current.State != store.StateWorking {
+	if current := fixture.base.mustTask(t, "t1"); current.Launches != 2 || current.Profile != "backup" || legacyState(current) != stateWorking {
 		t.Fatalf("fallback relaunch: launches=%d profile=%q state=%q", current.Launches, current.Profile, current.State)
 	}
 }
@@ -425,7 +425,7 @@ func (fixture *quotaFixture) emitQuota(t *testing.T, attempt int) {
 	if !waitForCondition(45*time.Second, func() bool {
 		contents, _ := os.ReadFile(fixture.log)
 		task, err := fixture.base.db.Task(context.Background(), fixture.base.project.ID, "t1")
-		return err == nil && task.State == store.StateWorking && task.Launches == attempt && strings.Count(string(contents), "primary ") >= attempt
+		return err == nil && legacyState(task) == stateWorking && task.Launches == attempt && strings.Count(string(contents), "primary ") >= attempt
 	}) {
 		contents, _ := os.ReadFile(fixture.log)
 		task, _ := fixture.base.db.Task(context.Background(), fixture.base.project.ID, "t1")

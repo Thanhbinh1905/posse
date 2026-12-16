@@ -27,7 +27,7 @@ func (db *DB) ApplyActionEvents(ctx context.Context, projectID int64) error {
  json_object('event_id',e.id,'task_launches',t.launches),?
  FROM events e JOIN tasks t ON t.id=e.task_id
  WHERE e.project_id=? AND e.applied_at=0 AND e.kind IN ('exit','pane_exit') AND e.action_id IS NULL
- AND e.pane_id=t.pane_id AND t.state NOT IN ('done','merging','merged','reported','torn-down')
+ AND e.pane_id=t.pane_id AND t.state='active' AND t.landed_ref='' AND NOT `+currentDoneSQL+`
  AND NOT EXISTS(SELECT 1 FROM notices n WHERE n.task_id=t.id AND n.kind='task_exited'
  AND json_extract(n.data_json,'$.task_launches')=t.launches)
  AND e.id=(SELECT MIN(first.id) FROM events first WHERE first.task_id=e.task_id AND first.pane_id=e.pane_id

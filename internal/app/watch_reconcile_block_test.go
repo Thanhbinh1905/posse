@@ -148,7 +148,7 @@ func TestQueuedTaskWaitReasonNamesTheRealBlocker(t *testing.T) {
 		t.Fatalf("held free-slot wait_reason = %q", got)
 	}
 	for seq := 3; seq <= 4; seq++ {
-		if _, err := db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: seq, Type: "change", Title: "Busy", ShortName: "busy", State: store.StateSpawning}); err != nil {
+		if _, err := db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: seq, Type: "change", Title: "Busy", ShortName: "busy", State: store.StateActive}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -172,7 +172,7 @@ func TestWatchRefillFailingAfterFirstAdmissionRecordsNoReconcileBlock(t *testing
 	t.Cleanup(func() { _ = db.Close() })
 	var active []int64
 	for seq := 1; seq <= 2; seq++ {
-		id, err := db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: seq, Type: "change", Title: "Busy", ShortName: "busy", State: store.StateSpawning})
+		id, err := db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: seq, Type: "change", Title: "Busy", ShortName: "busy", State: store.StateActive})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -187,7 +187,7 @@ func TestWatchRefillFailingAfterFirstAdmissionRecordsNoReconcileBlock(t *testing
 		}
 	}
 	for _, id := range active {
-		if err := db.Transition(ctx, id, store.StateSpawning, store.StateFailed, "cli", "fixture Worker finished"); err != nil {
+		if err := declareForTest(ctx, db, id, "failed"); err != nil {
 			t.Fatal(err)
 		}
 	}

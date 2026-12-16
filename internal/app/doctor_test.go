@@ -106,10 +106,10 @@ func TestExecutionResourceSummarySeparatesActiveNativeAndParkedCounts(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, parkedID, store.StateSpawning, store.StateWorking, "cli", "fixture start"); err != nil {
+	if err := declareForTest(ctx, db, parkedID, "working"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, parkedID, store.StateWorking, store.StateFailed, "worker", "fixture failed"); err != nil {
+	if err := declareForTest(ctx, db, parkedID, "failed"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.AcquireSandbox(ctx, project.ID, parkedID, filepath.Join(home, "pool", "shop")); err != nil {

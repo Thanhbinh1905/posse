@@ -70,7 +70,7 @@ func (s *Service) deliverQueuedMessagesWithConfig(ctx context.Context, db *store
 		if err != nil {
 			return err
 		}
-		if (task.State == store.StateDone && task.Type != "change") || task.State == store.StateFailed || task.State == store.StateLost {
+		if reportedTask(task) || task.Declared == "fail" {
 			continue
 		}
 		pane, found := findAppPane(snapshot.Panes, task.PaneID, task.PaneLabel)

@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/herdr"
-	"github.com/thanhbinh1905/posse/internal/store"
 )
 
 func TestRelaunchHandsUndeliverableMessagesToReplacementWorker(t *testing.T) {
@@ -48,7 +47,7 @@ esac
 	if output := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "start", "--brief", brief, "--name", "relaunched-message-help"); !strings.Contains(output, "t1") {
 		t.Fatalf("start did not return t1: %s", output)
 	}
-	fixture.waitTaskState(t, "t1", store.StateWorking)
+	fixture.waitTaskState(t, "t1", stateWorking)
 	task := fixture.mustTask(t, "t1")
 	waitForRelaunchHelpAgentStatus(t, fixture, task.PaneID, "working")
 
@@ -58,7 +57,7 @@ esac
 	if err := os.WriteFile(gate, []byte("failed\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	fixture.waitTaskState(t, "t1", store.StateFailed)
+	fixture.waitTaskState(t, "t1", stateFailed)
 	oldMessage, err := fixture.db.MessageByID(context.Background(), oldMessageID)
 	if err != nil || oldMessage.Status != "undeliverable" {
 		t.Fatalf("pre-relaunch message = %#v, %v; want undeliverable", oldMessage, err)
@@ -67,10 +66,10 @@ esac
 	if err := os.WriteFile(gate, []byte("ready\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if output := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "relaunch", "t1"); !strings.Contains(output, "working") {
+	if output := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "relaunch", "t1"); !strings.Contains(output, "state: active") {
 		t.Fatalf("relaunch did not resume the Research: %s", output)
 	}
-	fixture.waitTaskState(t, "t1", store.StateWorking)
+	fixture.waitTaskState(t, "t1", stateWorking)
 	task = fixture.mustTask(t, "t1")
 	waitForRelaunchHelpAgentStatus(t, fixture, task.PaneID, "idle")
 

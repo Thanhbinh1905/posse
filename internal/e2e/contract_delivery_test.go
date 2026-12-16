@@ -5,6 +5,7 @@ package e2e
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -18,7 +19,7 @@ func TestContractCoreLoopLocal(t *testing.T) {
 	f.ok(t, f.repo, f.leadEnv, "merge", "t1")
 	f.refused(t, f.repo, f.leadEnv, "merge", "t1", "--execute")
 	f.ok(t, f.repo, f.leadEnv, "merge", "t1", "--execute", "--user-approved", "Merge this local change")
-	f.state(t, "t1", "torn-down")
+	f.state(t, "t1", "merged")
 	if got := f.head(t, f.repo, "main"); got != head {
 		t.Fatalf("landed %s, want done head %s", got, head)
 	}
@@ -56,6 +57,9 @@ func TestContractCoreLoopPR(t *testing.T) {
 	f := newContractFixture(t, "pr")
 	task := f.start(t, "t1", "change", "")
 	head := f.commit(t, task, "pr.txt")
+	if out := f.ok(t, task.Worktree, f.workerEnv(t, task), "signal", "done", "Before publish"); !strings.Contains(out, "no_pr") {
+		t.Fatalf("done without a PR lacks the no_pr fact:\n%s", out)
+	}
 	f.publish(t, task)
 	f.done(t, task, "--pr", "https://github.com/acme/shop/pull/17")
 	task = f.state(t, "t1", "done")

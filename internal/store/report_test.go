@@ -42,7 +42,7 @@ func TestReportAcceptanceRequiresCurrentIndependentPassAndSurvivesRebuild(t *tes
 	if _, err := db.AcceptReport(ctx, reportID, digest, "user", ""); err == nil || !strings.Contains(err.Error(), "torn-down") {
 		t.Fatalf("reported Research was accepted before Teardown: %v", err)
 	}
-	if err := db.Transition(ctx, reportID, StateReported, StateTornDown, "cli", "Sandbox released"); err != nil {
+	if err := declareForTest(ctx, db, reportID, "torn-down"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.AcceptReport(ctx, reportID, digest, "lead", "User approves"); !errors.Is(err, ErrIndependentReportRequired) {
@@ -111,7 +111,7 @@ func TestReportAcceptanceRequiresCurrentIndependentPassAndSurvivesRebuild(t *tes
 		t.Fatalf("rebuild from Task snapshots: %v", err)
 	}
 	rebuilt, err := db.TaskByID(ctx, project.ID, reportID)
-	if err != nil || rebuilt.ReportDigest != digest || rebuilt.ReportKind != "spec" || rebuilt.ReportManifestJSON != manifest || rebuilt.State != StateTornDown {
+	if err != nil || rebuilt.ReportDigest != digest || rebuilt.ReportKind != "spec" || rebuilt.ReportManifestJSON != manifest || rebuilt.State != StateClosed {
 		t.Fatalf("rebuilt Report Task = %#v, err=%v", rebuilt, err)
 	}
 	reviews, err := db.ReportReviewsForTask(ctx, reportID)
@@ -152,7 +152,7 @@ func TestReportAcceptanceAcceptsSameModelPassFromSeparateSession(t *testing.T) {
 	if err := db.RecordReportBundle(ctx, reportID, digest, manifest); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, reportID, StateReported, StateTornDown, "cli", "Sandbox released"); err != nil {
+	if err := declareForTest(ctx, db, reportID, "torn-down"); err != nil {
 		t.Fatal(err)
 	}
 	reviewID, err := db.CreateTask(ctx, project.ID, Task{Seq: 2, Type: "review", ReviewsTaskID: reportID, Title: "Same-model review", Profile: "author"})
@@ -177,17 +177,7 @@ func TestReportAcceptanceAcceptsSameModelPassFromSeparateSession(t *testing.T) {
 
 func transitionTaskToReported(t *testing.T, ctx context.Context, db *DB, taskID int64) {
 	t.Helper()
-	for _, state := range []State{StateWorking, StateDone, StateReported} {
-		current, err := db.TaskByID(ctx, 1, taskID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		source := "worker"
-		if state == StateWorking || state == StateReported {
-			source = "cli"
-		}
-		if err := db.Transition(ctx, taskID, current.State, state, source, "fixture"); err != nil {
-			t.Fatal(err)
-		}
+	if err := declareForTest(ctx, db, taskID, "reported"); err != nil {
+		t.Fatal(err)
 	}
 }

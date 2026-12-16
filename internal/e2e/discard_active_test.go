@@ -5,7 +5,6 @@ package e2e
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -62,7 +61,7 @@ esac
 		t.Fatalf("Worker completion Signal: %v\n%s", err, output)
 	}
 	before := f.task(t, "t1")
-	if before.State != store.StateDone {
+	if legacyState(before) != stateDone {
 		t.Fatalf("Worker Signal left Task in %s", before.State)
 	}
 	branchTip := strings.TrimSpace(gitTest(t, f.env, task.WorktreePath, "rev-parse", "refs/heads/"+task.Branch))
@@ -137,7 +136,7 @@ esac
 	// The restored Lead's next command reconciles the vanished done Worker.
 	runPosse(t, f.binary, f.repo, f.leadEnv, "list")
 	current := f.task(t, "t1")
-	if current.State != store.StateDone || current.Launches != before.Launches {
+	if legacyState(current) != stateDone || current.Launches != before.Launches {
 		t.Fatalf("vanished done Worker changed state or relaunched: before=%#v after=%#v", before, current)
 	}
 
@@ -176,7 +175,7 @@ esac
 	if !strings.Contains(output, "torn-down") {
 		t.Fatalf("approved discard did not report teardown: %s", output)
 	}
-	if current := f.task(t, "t1"); current.State != store.StateTornDown {
+	if current := f.task(t, "t1"); legacyState(current) != stateTornDown {
 		t.Fatalf("approved discard left Task in %s", current.State)
 	}
 
@@ -184,14 +183,9 @@ esac
 	if err != nil {
 		t.Fatal(err)
 	}
-	transitions, err := db.TaskTransitions(context.Background(), task.ID, 20)
-	if err != nil {
+	if closed, err := db.Task(context.Background(), f.projectID, "t1"); err != nil || closed.CloseReason != store.ClosedDiscarded {
 		_ = db.Close()
-		t.Fatal(err)
-	}
-	if len(transitions) < 2 || transitions[0].From != string(store.StateDone) || transitions[0].To != string(store.StateTornDown) || transitions[0].Source != "user" {
-		_ = db.Close()
-		t.Fatalf("latest discard transition = %#v, want direct done -> torn-down from user", transitions)
+		t.Fatalf("discarded Task = %#v, %v; want close_reason discarded", closed, err)
 	}
 	var approvals int
 	var quote, approvedTip string
@@ -228,32 +222,21 @@ esac
 	}
 	f.assertAlive(t, f.snapshot(t), lead.PaneID)
 
-	beforeRepeat := transitions[0].ID
-	runPosse(t, f.binary, f.repo, f.leadEnv, "teardown", "t1")
-	db, err = store.OpenReadOnly(f.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	afterRepeat, err := db.TaskTransitions(context.Background(), task.ID, 20)
-	if err == nil && (len(afterRepeat) == 0 || afterRepeat[0].ID != beforeRepeat) {
-		err = fmt.Errorf("repeat teardown recorded another transition: %#v", afterRepeat)
-	}
-	_ = db.Close()
-	if err != nil {
-		t.Fatal(err)
+	if output := runPosse(t, f.binary, f.repo, f.leadEnv, "teardown", "t1"); !strings.Contains(output, "already_torn_down: true") {
+		t.Fatalf("repeat teardown did not report the closed Task: %s", output)
 	}
 }
 
 func TestApprovedDiscardStopsWorkingWorker(t *testing.T) {
 	t.Parallel()
-	for _, state := range []store.State{store.StateWorking, store.StateNeedsDecision} {
+	for _, state := range []store.State{stateWorking, stateNeedsDecision} {
 		t.Run(string(state), func(t *testing.T) { testApprovedDiscardStopsWorker(t, state) })
 	}
 }
 
 func TestApprovedDiscardStopsReopenedDoneWorker(t *testing.T) {
 	t.Parallel()
-	testApprovedDiscardStopsWorker(t, store.StateDone)
+	testApprovedDiscardStopsWorker(t, stateDone)
 }
 
 func testApprovedDiscardStopsWorker(t *testing.T, state store.State) {
@@ -266,10 +249,6 @@ herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent claude --st
 posse _event claude UserPromptSubmit '{}'
 while :; do
   IFS= read -r line || :
-  if [ "$line" = 'Resume cancelled Task' ]; then
-    herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent claude --state working >/dev/null 2>&1
-    posse _event claude UserPromptSubmit '{}'
-  fi
 done
 `
 	if err := os.WriteFile(filepath.Join(f.root, "bin", "claude"), []byte(agent), 0o700); err != nil {
@@ -279,10 +258,10 @@ done
 	pid := foregroundPID(t, f, task.PaneID)
 	workerEnv := setEnv(f.env, "HERDR_ENV", "1")
 	workerEnv = setEnv(workerEnv, "HERDR_PANE_ID", task.PaneID)
-	if state == store.StateNeedsDecision {
+	if state == stateNeedsDecision {
 		runPosse(t, f.binary, task.WorktreePath, workerEnv, "signal", "needs-decision", "Should this Task be cancelled?")
 	}
-	if state == store.StateDone {
+	if state == stateDone {
 		if err := os.WriteFile(filepath.Join(task.WorktreePath, "completed-change.txt"), []byte("completed Worker work\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -290,40 +269,8 @@ done
 		gitTest(t, f.env, task.WorktreePath, "commit", "-m", "complete Worker change")
 		runPosse(t, f.binary, task.WorktreePath, setEnv(setEnv(workerEnv, "POSSE_PROJECT", "shop"), "POSSE_TASK", "t1"), "_event", "claude", "Stop", "{}")
 		runPosse(t, f.binary, task.WorktreePath, workerEnv, "signal", "done", "Worker work is complete")
-		if completed := f.task(t, "t1"); completed.State != store.StateDone {
+		if completed := f.task(t, "t1"); legacyState(completed) != stateDone {
 			t.Fatalf("Worker completion left Task in %s", completed.State)
-		}
-		// Direct User input, not posse send or a working Signal, must reopen
-		// this Change Task before the Lead cancels that same Worker instance.
-		if _, err := f.client.Run(t.Context(), "pane", "run", task.PaneID, "Resume cancelled Task"); err != nil {
-			t.Fatal(err)
-		}
-		// The resumed turn changes the repository, which is what reopens the Task (#443).
-		if err := os.WriteFile(filepath.Join(task.WorktreePath, "resumed-change.txt"), []byte("resumed Worker work\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if !waitForCondition(30*time.Second, func() bool {
-			runPosse(t, f.binary, f.repo, f.leadEnv, "show", "t1")
-			return f.task(t, "t1").State == store.StateWorking
-		}) {
-			t.Fatalf("resumed done Worker left Task in %s", f.task(t, "t1").State)
-		}
-		reopened := f.task(t, "t1")
-		if reopened.Launches != task.Launches || reopened.AgentName != task.AgentName || reopened.PaneID != task.PaneID || reopened.Branch != task.Branch || reopened.PRURL != task.PRURL || foregroundPID(t, f, task.PaneID) != pid {
-			t.Fatalf("watcher reopening changed the Worker instance or custody: before=%#v after=%#v", task, reopened)
-		}
-		db, err := store.OpenReadOnly(f.home)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var transitions int
-		if err := db.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM transitions WHERE task_id=? AND from_state='done' AND to_state='working' AND source='watcher'`, task.ID).Scan(&transitions); err != nil {
-			_ = db.Close()
-			t.Fatal(err)
-		}
-		_ = db.Close()
-		if transitions != 1 {
-			t.Fatalf("done Worker reopening recorded %d transitions, want one", transitions)
 		}
 	}
 	for _, args := range [][]string{{"teardown", "t1"}, {"teardown", "t1", "--discard"}, {"teardown", "t1", "--discard", "--user-approved", " "}} {
@@ -346,7 +293,7 @@ done
 	if err != nil || !strings.Contains(string(output), "torn-down") {
 		t.Fatalf("approved cancellation did not stop and discard the working Worker: err=%v output=%s", err, output)
 	}
-	if current := f.task(t, "t1"); current.State != store.StateTornDown {
+	if current := f.task(t, "t1"); legacyState(current) != stateTornDown {
 		t.Fatalf("approved cancellation left Task in %s", current.State)
 	}
 	db, err := store.OpenReadOnly(f.home)

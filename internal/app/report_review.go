@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 
 	"github.com/thanhbinh1905/posse/internal/store"
 	"github.com/thanhbinh1905/posse/internal/taskplan"
@@ -69,26 +68,6 @@ func reportReviewPlanInputs(home string, project store.Project, report store.Tas
 	return inputs, nil
 }
 
-func reportReviewTargetFromPlan(plan *taskplan.Plan, reportTaskID int64) (*reportReviewTarget, error) {
-	if plan == nil || plan.ReviewOf != reportTaskID {
-		return nil, nil
-	}
-	for _, input := range plan.Inputs {
-		if input.Role != "report-review-target" {
-			continue
-		}
-		var target reportReviewTarget
-		if err := json.Unmarshal(input.Bytes, &target); err != nil {
-			return nil, fmt.Errorf("decode frozen Report review target: %w", err)
-		}
-		if target.ReportTaskID != reportTaskID || target.ReportDigest == "" || target.ManifestJSON == "" || reportDigest([]byte(target.ManifestJSON)) != target.ReportDigest {
-			return nil, fmt.Errorf("frozen Report review target is invalid")
-		}
-		return &target, nil
-	}
-	return nil, nil
-}
-
 func reportReviewInstructions(target reportReviewTarget) string {
 	return fmt.Sprintf("\n\nReview target: publication-bound Report Task t%d.\nReport bundle digest (SHA-256 of the exact manifest bytes): %s\nThe sealed Report, manifest and attachments are provided under {{review_dir}}/; attachments are under attachments/. Review these files only; do not edit them. The target binding is frozen in {{review_dir}}/report-target.json.\n", target.ReportTaskID, target.ReportDigest)
 }
@@ -102,11 +81,4 @@ func isReportReviewTask(ctx context.Context, db *store.DB, task store.Task) (boo
 		return false, err
 	}
 	return report.Type == "research" && (report.ReportKind == "spec" || report.ReportKind == "tickets"), nil
-}
-
-func validateReportReviewTarget(target reportReviewTarget, report store.Task) error {
-	if target.ReportTaskID != report.ID || target.ReportDigest != report.ReportDigest || target.ManifestJSON != report.ReportManifestJSON || strings.TrimSpace(target.ManifestJSON) == "" {
-		return fmt.Errorf("the publication-bound Report changed after Review admission")
-	}
-	return nil
 }

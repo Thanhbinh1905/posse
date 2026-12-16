@@ -36,19 +36,14 @@ func finishShowAfterTeardown(t *testing.T, f *prLifecycleFixture, taskID string,
 	t.Helper()
 	if err != nil && !strings.Contains(string(output), `"teardown_in_progress"`) {
 		task, taskErr := f.db.Task(context.Background(), f.project.ID, taskID)
-		stateRaceDuringTeardown := strings.Contains(string(output), "Task state changed concurrently") && taskErr == nil && (task.State == store.StateMerged || task.State == store.StateTornDown)
+		stateRaceDuringTeardown := strings.Contains(string(output), "Task state changed concurrently") && taskErr == nil && (legacyState(task) == stateMerged || legacyState(task) == stateTornDown)
 		if !stateRaceDuringTeardown {
-			var transitions []store.TransitionRecord
-			var transitionsErr error
-			if taskErr == nil {
-				transitions, transitionsErr = f.db.TaskTransitions(context.Background(), task.ID, 20)
-			}
-			return "", fmt.Errorf("posse show %s: %w\n%s\nTask=%#v (%v)\nTransitions=%#v (%v)", taskID, err, output, task, taskErr, transitions, transitionsErr)
+			return "", fmt.Errorf("posse show %s: %w\n%s\nTask=%#v (%v)", taskID, err, output, task, taskErr)
 		}
 	}
 	if !waitForCondition(30*time.Second, func() bool {
 		task, taskErr := f.db.Task(context.Background(), f.project.ID, taskID)
-		return taskErr == nil && task.State == store.StateTornDown
+		return taskErr == nil && legacyState(task) == stateTornDown
 	}) {
 		task, taskErr := f.db.Task(context.Background(), f.project.ID, taskID)
 		notices, noticeErr := f.db.Notices(context.Background(), f.project.ID, false)
@@ -132,7 +127,7 @@ func TestShowWaitsForDeferredTeardown(t *testing.T) {
 	case <-time.After(35 * time.Second):
 		t.Fatal("Teardown waiter did not finish after releasing the fixture poll")
 	}
-	if task := f.mustTask(t, "t1"); task.State != store.StateTornDown {
+	if task := f.mustTask(t, "t1"); legacyState(task) != stateTornDown {
 		t.Fatalf("deferred Teardown did not complete: %#v", task)
 	}
 }
@@ -215,7 +210,7 @@ func TestWorkerMappingIsStoppedBeforeRelease(t *testing.T) {
 	f.writeGraphQL(t, "pr1", "MERGED", "SUCCESS", "APPROVED", "MERGEABLE", merged, task.GatedSHA)
 	showAfterActiveTeardown(t, f, "t1")
 	task = f.mustTask(t, "t1")
-	if task.State != store.StateTornDown {
+	if legacyState(task) != stateTornDown {
 		t.Fatalf("actual Worker did not finish Teardown: %#v", task)
 	}
 	if _, err := os.Stat(scratch); !os.IsNotExist(err) {

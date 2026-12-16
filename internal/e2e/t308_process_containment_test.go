@@ -158,7 +158,7 @@ while True:
 	if err != nil || strings.TrimSpace(string(state)) != "not-found" {
 		t.Fatalf("Task scope %s after Teardown: LoadState=%q err=%v", scope, state, err)
 	}
-	if current := f.task(t, "t1"); current.State != store.StateTornDown {
+	if current := f.task(t, "t1"); legacyState(current) != stateTornDown {
 		t.Fatalf("Task after Teardown = %s", current.State)
 	}
 }

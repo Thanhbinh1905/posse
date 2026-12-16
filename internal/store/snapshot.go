@@ -73,11 +73,9 @@ type ApprovalSnapshot struct {
 }
 
 type TaskSnapshot struct {
-	Version          int     `toml:"version"`
-	Project          Project `toml:"project"`
-	Task             Task    `toml:"task"`
-	WorkerTurnToken  string  `toml:"worker_turn_token,omitempty"`
-	DependencyTaskID int64   `toml:"dependency_task_id,omitempty"`
+	Version int     `toml:"version"`
+	Project Project `toml:"project"`
+	Task    Task    `toml:"task"`
 	// LaunchIdentities retain the configured author and reviewer identity for
 	// every recorded Task launch. Missing numbers are left missing so rebuilds
 	// can report legacy or interrupted history as unknown rather than infer it.
@@ -511,25 +509,13 @@ func (db *DB) persistTask(ctx context.Context, taskID int64, persistProject bool
 	if err != nil {
 		return err
 	}
-	turnToken, err := db.TaskTurnToken(ctx, taskID)
-	if err != nil {
-		return err
-	}
 	if admitted != nil {
 		if len(plans) < admitted.Revision {
 			return fmt.Errorf("missing plan revision history for Task %d", taskID)
 		}
 		plans = plans[:admitted.Revision]
 	}
-	var dependencyID int64
-	if task.State == StateBlocked {
-		wait, err := db.dependencyWait(ctx, taskID)
-		if err != nil {
-			return err
-		}
-		dependencyID = wait.id
-	}
-	snapshot := TaskSnapshot{Version: 1, Project: project, Task: task, WorkerTurnToken: turnToken, DependencyTaskID: dependencyID, LaunchIdentities: identities, Approvals: approvals, InvalidatedReviewVerdicts: invalidatedReviewVerdicts, ReportReviews: reportReviews, ReportAcceptance: reportAcceptance, PRBodyMarkers: markers, PlanRevisions: plans, BudgetUsage: budgetUsage, BudgetCrossings: budgetCrossings, LaunchUsage: launchUsage}
+	snapshot := TaskSnapshot{Version: 1, Project: project, Task: task, LaunchIdentities: identities, Approvals: approvals, InvalidatedReviewVerdicts: invalidatedReviewVerdicts, ReportReviews: reportReviews, ReportAcceptance: reportAcceptance, PRBodyMarkers: markers, PlanRevisions: plans, BudgetUsage: budgetUsage, BudgetCrossings: budgetCrossings, LaunchUsage: launchUsage}
 	if task.Type == "review" {
 		if snapshot.ReviewTargets, err = db.ReviewTargets(ctx, taskID); err != nil {
 			return err
@@ -1323,7 +1309,7 @@ func recoverBranchSnapshots(ctx context.Context, project Project, known map[stri
 		}
 		path := worktrees[branch]
 		maxID++
-		task := Task{ID: maxID, ProjectID: project.ID, Seq: sequence, Type: "recovered", Title: "Recovered branch " + branch, State: StateLost, MergeMode: "local", AutonomyReview: "ask", AutonomyMerge: "ask", Branch: branch, BaseRef: project.DefaultBranch, WorktreePath: path, CreatedAt: time.Now().UnixMilli(), UpdatedAt: time.Now().UnixMilli()}
+		task := Task{ID: maxID, ProjectID: project.ID, Seq: sequence, Type: "recovered", Title: "Recovered branch " + branch, State: StateActive, MergeMode: "local", AutonomyReview: "ask", AutonomyMerge: "ask", Branch: branch, BaseRef: project.DefaultBranch, WorktreePath: path, CreatedAt: time.Now().UnixMilli(), UpdatedAt: time.Now().UnixMilli()}
 		recovered = append(recovered, TaskSnapshot{Version: 1, Project: project, Task: task})
 	}
 	return recovered, nil
@@ -1348,7 +1334,7 @@ func (db *DB) rebuild(ctx context.Context, snapshots []TaskSnapshot, projects ma
 	if _, err := tx.ExecContext(ctx, `DROP TRIGGER IF EXISTS greenhouse_review_requests_no_delete`); err != nil {
 		return err
 	}
-	for _, table := range []string{"task_review_usage", "greenhouse_review_requests", "task_launch_usage", "provider_finding_events", "fix_round_provider_findings", "provider_findings", "provider_finding_patterns", "review_cap_grants", "approvals", "events", "messages", "notices", "decision_evidence", "decisions", "decision_notice_cursors", "report_acceptances", "report_reviews", "signals", "completed_rider_busy", "transitions", "actions", "resource_leases", "mounts", "project_runtime", "lead_start_claims", "validation_stage_results", "validation_candidates", "validation_fix_rounds", "branch_author_invalidated_verdicts", "branch_authorship", "review_dispositions", "review_carries", "review_finding_events", "review_findings", "review_patterns", "review_rounds", "review_receipts", "review_verdicts", "review_targets", "task_launch_identities", "task_plan_revisions", "pr_body_markers", "task_repos", "project_repos", "repo_watch_state", "pr_observations", "project_watch_state"} {
+	for _, table := range []string{"task_review_usage", "greenhouse_review_requests", "task_launch_usage", "provider_finding_events", "fix_round_provider_findings", "provider_findings", "provider_finding_patterns", "review_cap_grants", "approvals", "events", "messages", "notices", "decision_evidence", "decisions", "decision_notice_cursors", "report_acceptances", "report_reviews", "signals", "actions", "resource_leases", "mounts", "project_runtime", "lead_start_claims", "validation_stage_results", "validation_candidates", "validation_fix_rounds", "branch_author_invalidated_verdicts", "branch_authorship", "review_dispositions", "review_carries", "review_finding_events", "review_findings", "review_patterns", "review_rounds", "review_receipts", "review_verdicts", "review_targets", "task_launch_identities", "task_plan_revisions", "pr_body_markers", "task_repos", "project_repos", "repo_watch_state", "pr_observations", "project_watch_state"} {
 		if _, err := tx.ExecContext(ctx, "DELETE FROM "+table); err != nil {
 			return err
 		}
@@ -1391,15 +1377,6 @@ func (db *DB) rebuild(ctx context.Context, snapshots []TaskSnapshot, projects ma
 	}
 	for _, snapshot := range snapshots {
 		task := snapshot.Task
-		if snapshot.DependencyTaskID != 0 {
-			dependency, found := snapshotTasks[snapshot.DependencyTaskID]
-			if task.State != StateBlocked || !found || task.ProjectID != dependency.Task.ProjectID || dependency.Task.Type != "change" || task.ID == dependency.Task.ID {
-				return fmt.Errorf("invalid dependency wait in snapshot for t%d", task.Seq)
-			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO task_dependency_waits(task_id,dependency_id) VALUES(?,?)`, task.ID, dependency.Task.ID); err != nil {
-				return err
-			}
-		}
 		if task.PlanJSON != "" {
 			task.PlanJSON, err = db.externalizePlanJSON(task.PlanJSON)
 			if err != nil {
@@ -1417,9 +1394,16 @@ func (db *DB) rebuild(ctx context.Context, snapshots []TaskSnapshot, projects ma
 		if task.ReviewsTaskID != 0 {
 			reviewed = task.ReviewsTaskID
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO tasks(id,project_id,seq,type,reviews_task_id,title,pr_title,short_name,state,profile,dispatch_rule,landing_mode,autonomy_review,autonomy_land,branch,base_ref,target_branch,worktree_path,herdr_workspace_id,pane_id,pane_label,agent_name,agent_session,agent_session_kind,pr_url,landed_ref,last_output_hash,last_worktree_hash,last_progress_at,agent_absent_since,idle_since,agent_status,agent_status_since,launches,gated_sha,created_at,updated_at,mount_id,plan_json,report_kind,report_digest,report_manifest_json,containment_mode,containment_path,containment_marker,pane_shell_identity,workflow_run_id,plan_revision,queue_priority) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-			task.ID, task.ProjectID, task.Seq, task.Type, reviewed, task.Title, task.PRTitle, task.ShortName, task.State, task.Profile, task.DispatchRule, task.MergeMode, task.AutonomyReview, task.AutonomyMerge, task.Branch, task.BaseRef, task.TargetBranch, task.WorktreePath, task.HerdrWorkspaceID, task.PaneID, task.PaneLabel, task.AgentName, task.AgentSession, task.AgentSessionKind, task.PRURL, task.MergedRef, task.LastOutputHash, task.LastWorktreeHash, task.LastProgressAt, task.AgentAbsentSince, task.IdleSince, task.AgentStatus, task.AgentStatusSince, task.Launches, task.GatedSHA, task.CreatedAt, task.UpdatedAt, nullableID(task.SandboxID), task.PlanJSON, task.ReportKind, task.ReportDigest, task.ReportManifestJSON, task.ContainmentMode, task.ContainmentPath, task.ContainmentMarker, task.PaneShellIdentity, storedWorkflowRunID(task.PlanJSON), storedPlanRevision(task.PlanJSON), task.QueuePriority); err != nil {
+		var declared string
+		task.State, task.CloseReason, declared = snapshotState(task)
+		if _, err := tx.ExecContext(ctx, `INSERT INTO tasks(id,project_id,seq,type,reviews_task_id,title,pr_title,short_name,state,close_reason,profile,dispatch_rule,landing_mode,autonomy_review,autonomy_land,branch,base_ref,target_branch,worktree_path,herdr_workspace_id,pane_id,pane_label,agent_name,agent_session,agent_session_kind,pr_url,landed_ref,last_output_hash,last_worktree_hash,last_progress_at,agent_absent_since,idle_since,agent_status,agent_status_since,launches,gated_sha,created_at,updated_at,mount_id,plan_json,report_kind,report_digest,report_manifest_json,containment_mode,containment_path,containment_marker,pane_shell_identity,workflow_run_id,plan_revision,queue_priority) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			task.ID, task.ProjectID, task.Seq, task.Type, reviewed, task.Title, task.PRTitle, task.ShortName, task.State, task.CloseReason, task.Profile, task.DispatchRule, task.MergeMode, task.AutonomyReview, task.AutonomyMerge, task.Branch, task.BaseRef, task.TargetBranch, task.WorktreePath, task.HerdrWorkspaceID, task.PaneID, task.PaneLabel, task.AgentName, task.AgentSession, task.AgentSessionKind, task.PRURL, task.MergedRef, task.LastOutputHash, task.LastWorktreeHash, task.LastProgressAt, task.AgentAbsentSince, task.IdleSince, task.AgentStatus, task.AgentStatusSince, task.Launches, task.GatedSHA, task.CreatedAt, task.UpdatedAt, nullableID(task.SandboxID), task.PlanJSON, task.ReportKind, task.ReportDigest, task.ReportManifestJSON, task.ContainmentMode, task.ContainmentPath, task.ContainmentMarker, task.PaneShellIdentity, storedWorkflowRunID(task.PlanJSON), storedPlanRevision(task.PlanJSON), task.QueuePriority); err != nil {
 			return err
+		}
+		if declared != "" {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO signals(task_id,verb,at) VALUES(?,?,?)`, task.ID, declared, time.Now().UnixMilli()); err != nil {
+				return err
+			}
 		}
 		for _, usage := range snapshot.LaunchUsage {
 			if usage.TaskID != 0 && usage.TaskID != task.ID || usage.Launch < 1 || usage.Launch > max(task.Launches, 1) || usage.SessionID == "" || usage.SessionKind == "" || usage.Input < 0 || usage.Output < 0 || usage.CacheRead < 0 || usage.CacheWrite < 0 || usage.CostUSD != nil && (*usage.CostUSD < 0 || math.IsNaN(*usage.CostUSD) || math.IsInf(*usage.CostUSD, 0)) {
@@ -1546,14 +1530,6 @@ func (db *DB) rebuild(ctx context.Context, snapshots []TaskSnapshot, projects ma
 				return fmt.Errorf("rebuild t%d validation fix round: %w", task.Seq, err)
 			}
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO transitions(task_id,from_state,to_state,source,note,at) VALUES(?,?,?,?,?,?)`, task.ID, "", task.State, "cli", "Rebuilt from atomic Task snapshot", task.UpdatedAt); err != nil {
-			return err
-		}
-		if snapshot.WorkerTurnToken != "" {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO task_turn_tokens(task_id,token,updated_at) VALUES(?,?,?)`, task.ID, snapshot.WorkerTurnToken, task.UpdatedAt); err != nil {
-				return err
-			}
-		}
 		for _, review := range snapshot.ReportReviews {
 			reviewerSnapshot, exists := snapshotTasks[review.ReviewTaskID]
 			if review.ReportTaskID != task.ID || task.Type != "research" || review.ID < 1 || review.ReviewTaskID < 1 || review.ReportDigest == "" || review.ReportDigest != task.ReportDigest || review.ReviewerLaunch < 1 || review.RecordedAt == 0 || review.Verdict != "pass" && review.Verdict != "changes_requested" && review.Verdict != "inconclusive" {
@@ -1568,7 +1544,7 @@ func (db *DB) rebuild(ctx context.Context, snapshots []TaskSnapshot, projects ma
 		}
 		if acceptance := snapshot.ReportAcceptance; acceptance != nil {
 			validSource := acceptance.RecordedBy == "user" && acceptance.Provenance == "user-command" || acceptance.RecordedBy == "lead" && acceptance.Provenance == "lead-quote" && strings.TrimSpace(acceptance.UserQuote) != ""
-			if acceptance.ReportTaskID != task.ID || task.Type != "research" || task.ReportKind != "spec" && task.ReportKind != "tickets" || task.State != StateTornDown || acceptance.ReportDigest == "" || acceptance.ReportDigest != task.ReportDigest || task.ReportManifestJSON == "" || acceptance.AcceptedBy != "user" || !validSource || acceptance.AcceptedAt == 0 {
+			if acceptance.ReportTaskID != task.ID || task.Type != "research" || task.ReportKind != "spec" && task.ReportKind != "tickets" || task.State != StateClosed || acceptance.ReportDigest == "" || acceptance.ReportDigest != task.ReportDigest || task.ReportManifestJSON == "" || acceptance.AcceptedBy != "user" || !validSource || acceptance.AcceptedAt == 0 {
 				return fmt.Errorf("invalid Report acceptance in snapshot for t%d", task.Seq)
 			}
 			if _, err := tx.ExecContext(ctx, `INSERT INTO report_acceptances(report_task_id,report_digest,accepted_by,recorded_by,provenance,user_quote,accepted_at) VALUES(?,?,?,?,?,?,?)`, task.ID, acceptance.ReportDigest, acceptance.AcceptedBy, acceptance.RecordedBy, acceptance.Provenance, acceptance.UserQuote, acceptance.AcceptedAt); err != nil {
@@ -1647,4 +1623,21 @@ func nullableText(value string) any {
 		return nil
 	}
 	return value
+}
+
+// snapshotState maps a state written before the three-state model.
+func snapshotState(task Task) (State, string, string) {
+	switch task.State {
+	case StateQueued, StateActive:
+		return task.State, "", task.Declared
+	case StateClosed:
+		return task.State, task.CloseReason, ""
+	case "torn-down":
+		if task.MergedRef != "" {
+			return StateClosed, ClosedMerged, ""
+		}
+		return StateClosed, ClosedDiscarded, ""
+	default:
+		return StateActive, "", map[State]string{"done": "done", "merging": "done", "reported": "done", "needs-decision": "ask", "failed": "fail"}[task.State]
+	}
 }

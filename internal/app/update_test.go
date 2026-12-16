@@ -105,7 +105,7 @@ func TestUpdatePreflightRefusesLiveNoMistakesPlans(t *testing.T) {
 		}, true},
 		{"live no-mistakes review", func(t *testing.T, f *reviewVerdictFixture) { freezeReviewPolicy(t, f, "no-mistakes", 5) }, true},
 		{"merged no-mistakes history", func(t *testing.T, f *reviewVerdictFixture) {
-			if _, err := f.db.ExecContext(context.Background(), `UPDATE tasks SET landing_mode='no-mistakes', state='merged' WHERE id=?`, f.task.ID); err != nil {
+			if _, err := f.db.ExecContext(context.Background(), `UPDATE tasks SET landing_mode='no-mistakes', landed_ref='merged' WHERE id=?`, f.task.ID); err != nil {
 				t.Fatal(err)
 			}
 		}, false},
@@ -310,7 +310,7 @@ func TestUpdateNeverInstallsInsideWorkerTurn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.CreateTask(context.Background(), project.ID, store.Task{Seq: 1, Type: "research", Title: "Check update", State: store.StateSpawning, MergeMode: "local", PaneID: "w1:p2"}); err != nil {
+	if _, err := db.CreateTask(context.Background(), project.ID, store.Task{Seq: 1, Type: "research", Title: "Check update", State: store.StateActive, MergeMode: "local", PaneID: "w1:p2"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -578,7 +578,7 @@ func TestIdleMigrationRefusesLiveTasksUnlessForced(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, id, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(ctx, db, id, "working"); err != nil {
 		t.Fatal(err)
 	}
 	err = db.RefuseLiveMigration(ctx, []int64{42}, false)

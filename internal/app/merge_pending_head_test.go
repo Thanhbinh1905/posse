@@ -14,13 +14,13 @@ import (
 )
 
 func TestGitLabMergePendingRejectsMovedLiveHead(t *testing.T) {
-	f := gitlabFixture(t, store.StateDone)
+	f := gitlabFixture(t, stateDone)
 	const prURL = "https://git.example.com/group/sub/shop/-/merge_requests/17"
 	ctx := context.Background()
 	if _, err := f.db.ExecContext(ctx, `UPDATE tasks SET pr_url=?,gated_sha=? WHERE id=?`, prURL, f.headSHA, f.task.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.db.Transition(ctx, f.task.ID, store.StateDone, store.StateMerging, "cli", "merge requested"); err != nil {
+	if err := declareForTest(ctx, f.db, f.task.ID, "merging"); err != nil {
 		t.Fatal(err)
 	}
 	task, err := f.db.TaskByID(ctx, f.project.ID, f.task.ID)
@@ -71,7 +71,7 @@ func TestGitLabMergePendingRejectsMovedLiveHead(t *testing.T) {
 		t.Fatalf("merge with moved live head = %v; want branch_moved", err)
 	}
 	task, err = f.db.Task(ctx, f.project.ID, "t1")
-	if err != nil || task.State != store.StateDone || task.GatedSHA != "" {
+	if err != nil || !task.Done() || task.GatedSHA != "" {
 		t.Fatalf("moved head did not reopen Task for gating: task=%+v err=%v", task, err)
 	}
 	observation, err = f.db.LatestPRObservation(ctx, f.task.ID)

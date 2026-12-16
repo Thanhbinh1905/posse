@@ -14,7 +14,6 @@ import (
 )
 
 const ReconcileBudget = store.ObservationWriteBudget
-const AgentAbsentGrace = 2 * time.Minute
 
 type RunResult struct {
 	Snapshot           herdr.Snapshot
@@ -32,7 +31,6 @@ func Run(ctx context.Context, db *store.DB, adapter herdr.Adapter, projectID int
 	budgetCtx, cancel := context.WithTimeout(ctx, ReconcileBudget)
 	defer cancel()
 	defer func() { returnedErr = reconcileError(returnedErr) }()
-	baselines := captureTurnEndBaselines(budgetCtx, db, projectID)
 	snapshot, err := adapter.Snapshot(budgetCtx)
 	if err != nil {
 		return RunResult{}, err
@@ -64,7 +62,7 @@ func Run(ctx context.Context, db *store.DB, adapter herdr.Adapter, projectID int
 	if len(usageRecorders) > 0 {
 		usageRecorder = usageRecorders[0]
 	}
-	err = reconcileSnapshot(withTurnEndBaselines(budgetCtx, baselines), db, projectID, snapshot, now, usageRecorder)
+	err = reconcileSnapshot(budgetCtx, db, projectID, snapshot, now, usageRecorder)
 	return result, errors.Join(returnedErr, err)
 }
 
@@ -176,7 +174,7 @@ func reconcileWorkDeferred(ctx context.Context) error {
 }
 
 func reconcileTask(ctx context.Context, db *store.DB, project store.Project, task store.Task, snapshot herdr.Snapshot, now time.Time, usageRecorder func(context.Context, store.Task) error) error {
-	if task.State == store.StateSpawning && task.PaneID == "" {
+	if task.PaneID == "" {
 		return nil
 	}
 	observationFailure := func(err error) error {
@@ -186,34 +184,15 @@ func reconcileTask(ctx context.Context, db *store.DB, project store.Project, tas
 		return fmt.Errorf("update observation: %w", err)
 	}
 	pane, found := findPane(snapshot.Panes, task.PaneID, task.PaneLabel)
-	status := task.AgentStatus
-	current := func() (string, error) { return repositoryFingerprint(ctx, task.WorktreePath) }
-	fingerprints := store.RepositoryFingerprints{TurnEnd: turnEndFingerprint(ctx, task, current), Current: current}
-	resumed, err := db.ObserveCompletedWorkerState(ctx, task, pane.PaneID, snapshot.ServerStartedAt, status, fingerprints, now)
-	if err != nil {
-		return observationFailure(err)
-	}
-	if resumed {
-		task.State = store.StateWorking
-		task.IdleSince = 0
-	}
 	if !found {
 		if usageRecorder != nil {
 			if err := usageRecorder(ctx, task); err != nil {
 				return err
 			}
 		}
-		if task.State == store.StateDone || task.State == store.StateMerging {
-			return nil
-		}
-		groupedWorker := !project.IsWorkspace() && project.HerdrWorkspaceID != "" && task.HerdrWorkspaceID != ""
-		restartPending := task.AgentServerStartedAt != "" && snapshot.ServerStartedAt != "" && task.AgentServerStartedAt != snapshot.ServerStartedAt
 		absentSince := task.AgentAbsentSince
 		if absentSince == 0 {
 			absentSince = now.UnixMilli()
-		}
-		if (!groupedWorker && !restartPending) || now.Sub(time.UnixMilli(absentSince)) >= AgentAbsentGrace {
-			return markLost(ctx, db, task, "Worker pane and label are absent from the Herdr snapshot")
 		}
 		observation := task.Observation()
 		observation.AgentSession = sessionref.Sanitize("", task.AgentSession)
@@ -239,13 +218,6 @@ func reconcileTask(ctx context.Context, db *store.DB, project store.Project, tas
 		if absentSince == 0 {
 			absentSince = now.UnixMilli()
 		}
-		resumePending := hasRecordedSession(task.AgentSession) && task.AgentServerStartedAt != "" && snapshot.ServerStartedAt != "" && task.AgentServerStartedAt != snapshot.ServerStartedAt
-		if !resumePending && now.Sub(time.UnixMilli(absentSince)) >= AgentAbsentGrace {
-			if task.State == store.StateDone || task.State == store.StateMerging {
-				return nil
-			}
-			return markLost(ctx, db, task, "Worker has been absent for two minutes")
-		}
 	} else {
 		absentSince = 0
 	}
@@ -265,21 +237,7 @@ func reconcileTask(ctx context.Context, db *store.DB, project store.Project, tas
 			return err
 		}
 	}
-	if err := db.UpdateTaskObservation(ctx, task.ID, observation); err != nil {
-		return observationFailure(err)
-	}
-	if task.State == store.StateBlocked {
-		hadDependency, err := db.ReconcileDependencyWait(ctx, task.ID)
-		if err != nil {
-			return err
-		}
-		if !hadDependency && (task.AgentStatus == "working" || task.AgentStatus == "idle") && agentPresent {
-			if err := db.Transition(ctx, task.ID, store.StateBlocked, store.StateWorking, "herdr", "Harness resumed"); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
+	return observationFailure(db.UpdateTaskObservation(ctx, task.ID, observation))
 }
 
 // agentStatusSince keeps the time Posse first observed status while it holds.
@@ -308,18 +266,8 @@ func reconcileLeadObservation(ctx context.Context, db *store.DB, project store.P
 	return db.UpdateProjectObservation(ctx, project, paneID, workspaceID, absentSince)
 }
 
-func hasRecordedSession(session string) bool {
-	return sessionref.Sanitize("", session) != ""
-}
-
 func findPane(panes []herdr.Pane, paneID, label string) (herdr.Pane, bool) {
 	return herdr.FindPane(panes, paneID, label)
-}
-
-// markLost records the lost state; the exit event raises the Notice.
-func markLost(ctx context.Context, db *store.DB, task store.Task, reason string) error {
-	_, err := db.TransitionLostUnlessTeardownIntent(ctx, task.ID, task.State, "cli", reason)
-	return err
 }
 
 func isStateRace(err error) bool {

@@ -30,7 +30,7 @@ type seededStatsTask struct {
 }
 
 // seedStatsHistory inserts finished Tasks with backdated creation times and
-// transitions, plus a recorded Claude session for those with tokens.
+// done Signals, plus a recorded Claude session for those with tokens.
 func seedStatsHistory(t *testing.T, f *workerTabsFixture, claudeDir string, tasks []seededStatsTask) {
 	t.Helper()
 	ctx := context.Background()
@@ -63,20 +63,16 @@ func seedStatsHistory(t *testing.T, f *workerTabsFixture, claudeDir string, task
 		if seed.landed {
 			landedRef = "abc123"
 		}
-		if _, err := db.ExecContext(ctx, `UPDATE tasks SET state=?, created_at=?, landed_ref=?, launches=? WHERE id=?`, string(seed.state), created.UnixMilli(), landedRef, seed.relaunches+1, id); err != nil {
+		if _, err := db.ExecContext(ctx, `UPDATE tasks SET created_at=?, landed_ref=?, launches=? WHERE id=?`, created.UnixMilli(), landedRef, seed.relaunches+1, id); err != nil {
 			t.Fatal(err)
 		}
-		insert := func(from, to store.State, note string, at time.Time) {
-			if _, err := db.ExecContext(ctx, `INSERT INTO transitions(task_id,from_state,to_state,source,note,at) VALUES(?,?,?,?,?,?)`, id, string(from), string(to), "cli", note, at.UnixMilli()); err != nil {
+		if err := declareForTest(ctx, db, id, string(seed.state)); err != nil {
+			t.Fatal(err)
+		}
+		if seed.doneAfter > 0 {
+			if _, err := db.ExecContext(ctx, `INSERT INTO signals(task_id,verb,note,at) VALUES(?,'done','seeded done',?)`, id, created.Add(seed.doneAfter).UnixMilli()); err != nil {
 				t.Fatal(err)
 			}
-		}
-		insert(store.StateSpawning, store.StateWorking, "seeded start", created)
-		if seed.doneAfter > 0 {
-			insert(store.StateWorking, store.StateDone, "seeded done", created.Add(seed.doneAfter))
-		}
-		if seed.landed {
-			insert(store.StateDone, store.StateMerged, "seeded merge", created.Add(seed.doneAfter+time.Minute))
 		}
 	}
 }
@@ -128,7 +124,7 @@ kind = "pi"
 	if output := runPosse(t, f.binary, f.repo, env, "start", "--brief", brief, "--name", "usage", "--profile", "claude"); !strings.Contains(output, "t1") {
 		t.Fatalf("start did not return t1: %s", output)
 	}
-	f.waitState(t, "t1", store.StateWorking)
+	f.waitState(t, "t1", stateWorking)
 	task, err := db.Task(ctx, f.projectID, "t1")
 	if err != nil {
 		t.Fatal(err)
@@ -142,7 +138,7 @@ kind = "pi"
 		}
 		workerEnv := setEnv(env, "HERDR_PANE_ID", task.PaneID)
 		workerEnv = setEnv(workerEnv, "POSSE_WORKER_HOME", f.home)
-		output := runPosse(t, f.binary, task.WorktreePath, workerEnv, "signal", "working", "capture usage")
+		output := runPosse(t, f.binary, task.WorktreePath, workerEnv, "signal", "ask", "capture usage")
 		total, err := db.TaskUsageTotal(ctx, task.ID)
 		if err != nil || !total.Known {
 			t.Fatalf("Signal did not record %s usage: total=%+v err=%v output=%s", kind, total, err, output)
@@ -244,11 +240,11 @@ func TestStatsReportProfileHistoryAndDispatchShowsItWithoutChangingRules(t *test
 	before, _ := runPosseAllowFailure(f, f.repo, env, "dispatch", "--brief", brief, "--json")
 
 	seedStatsHistory(t, f, claudeDir, []seededStatsTask{
-		{seq: 11, profile: "deep", state: store.StateMerged, ageDays: 5, doneAfter: 10 * time.Minute, landed: true, tokens: 1000},
-		{seq: 12, profile: "deep", state: store.StateMerged, ageDays: 6, doneAfter: 20 * time.Minute, landed: true, tokens: 3000, relaunches: 1},
-		{seq: 13, profile: "deep", state: store.StateFailed, ageDays: 7, relaunches: 1},
-		{seq: 14, profile: "deep", state: store.StateMerged, ageDays: 45, doneAfter: time.Minute, landed: true, tokens: 900000},
-		{seq: 15, profile: "fast", state: store.StateMerged, ageDays: 2, doneAfter: 5 * time.Minute, landed: true},
+		{seq: 11, profile: "deep", state: stateMerged, ageDays: 5, doneAfter: 10 * time.Minute, landed: true, tokens: 1000},
+		{seq: 12, profile: "deep", state: stateMerged, ageDays: 6, doneAfter: 20 * time.Minute, landed: true, tokens: 3000, relaunches: 1},
+		{seq: 13, profile: "deep", state: stateFailed, ageDays: 7, relaunches: 1},
+		{seq: 14, profile: "deep", state: stateMerged, ageDays: 45, doneAfter: time.Minute, landed: true, tokens: 900000},
+		{seq: 15, profile: "fast", state: stateMerged, ageDays: 2, doneAfter: 5 * time.Minute, landed: true},
 	})
 
 	stats := jsonProfileStats(t, runPosse(t, f.binary, f.repo, env, "stats", "--json"))

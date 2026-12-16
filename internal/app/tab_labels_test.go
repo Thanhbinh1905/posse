@@ -26,8 +26,8 @@ func TestRelabelProjectTabsUsesHerdrOrderAndLeavesUserTabsAlone(t *testing.T) {
 	project.LeadPaneID = "p1"
 	project.LeadLabel = "posse:shop:lead"
 	for _, task := range []store.Task{
-		{Seq: 1, Type: "change", Title: "First worker", ShortName: "first-worker", State: store.StateSpawning, MergeMode: "local", HerdrWorkspaceID: "w1", PaneID: "p4", PaneLabel: "posse:shop:t1"},
-		{Seq: 2, Type: "change", Title: "Second worker", ShortName: "second-worker", State: store.StateSpawning, MergeMode: "local", HerdrWorkspaceID: "w1", PaneID: "p3", PaneLabel: "posse:shop:t2"},
+		{Seq: 1, Type: "change", Title: "First worker", ShortName: "first-worker", State: store.StateActive, MergeMode: "local", HerdrWorkspaceID: "w1", PaneID: "p4", PaneLabel: "posse:shop:t1"},
+		{Seq: 2, Type: "change", Title: "Second worker", ShortName: "second-worker", State: store.StateActive, MergeMode: "local", HerdrWorkspaceID: "w1", PaneID: "p3", PaneLabel: "posse:shop:t2"},
 	} {
 		if _, err := db.CreateTask(ctx, project.ID, task); err != nil {
 			t.Fatal(err)
@@ -137,7 +137,7 @@ func TestRelabelProjectTabsLogsFailuresAndContinues(t *testing.T) {
 	}
 	project.LeadPaneID = "p1"
 	project.LeadLabel = "posse:shop:lead"
-	if _, err := db.CreateTask(ctx, project.ID, store.Task{Seq: 1, Type: "change", Title: "First worker", ShortName: "first-worker", State: store.StateSpawning, MergeMode: "local", WorktreePath: t.TempDir(), HerdrWorkspaceID: "w1", PaneID: "p2", PaneLabel: "posse:shop:t1"}); err != nil {
+	if _, err := db.CreateTask(ctx, project.ID, store.Task{Seq: 1, Type: "change", Title: "First worker", ShortName: "first-worker", State: store.StateActive, MergeMode: "local", WorktreePath: t.TempDir(), HerdrWorkspaceID: "w1", PaneID: "p2", PaneLabel: "posse:shop:t1"}); err != nil {
 		t.Fatal(err)
 	}
 	fake := herdr.NewFake()

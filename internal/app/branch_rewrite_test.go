@@ -8,8 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/thanhbinh1905/posse/internal/store"
 )
 
 const rewriteQuote = "approve hết nhé"
@@ -18,7 +16,7 @@ const rewriteQuote = "approve hết nhé"
 // for the published head and delivers a fix instruction bound to that head.
 func newPublishedRewriteFixture(t *testing.T) *prMergeFixture {
 	t.Helper()
-	f := newPRMergeFixture(t, "pr", store.StateWorking)
+	f := newPRMergeFixture(t, "pr", stateWorking)
 	installValidationPlanForReview(t, f, "quick")
 	if code, output, stderr := f.run("publish", "Worker completion summary"); code != 0 {
 		t.Fatalf("first publish: %d %s %s", code, output, stderr)

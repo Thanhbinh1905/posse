@@ -31,7 +31,7 @@ func TestPublishMapsDeadlineAfterStaleHeadToRetryableLagTimeout(t *testing.T) {
 }
 
 func TestMergeRefusesLiveNoMistakesTask(t *testing.T) {
-	fixture := newLegacyNoMistakesFixture(t, store.StateDone)
+	fixture := newLegacyNoMistakesFixture(t, stateDone)
 	if err := fixture.db.UpdateTaskMerge(context.Background(), fixture.task.ID, "https://github.com/acme/shop/pull/17", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -40,13 +40,13 @@ func TestMergeRefusesLiveNoMistakesTask(t *testing.T) {
 		t.Fatalf("Merge accepted a live no-mistakes Task: exit=%d output=%s error=%s", code, output, stderr)
 	}
 	task, err := fixture.db.Task(context.Background(), fixture.project.ID, "t1")
-	if err != nil || task.State != store.StateDone || task.GatedSHA != "" {
+	if err != nil || task.State != store.StateActive || task.GatedSHA != "" {
 		t.Fatalf("refused no-mistakes Task acquired merging evidence: task=%#v err=%v", task, err)
 	}
 }
 
 func TestPRMergePushesGatedBranchAndOpensPullRequest(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
+	fixture := newPRMergeFixture(t, "pr", stateDone)
 	fixture.setGraphQLState(t, "OPEN", "PENDING", "REVIEW_REQUIRED", "MERGEABLE", "", fixture.task.GatedSHA)
 
 	code, output, errOutput := fixture.run("merge", "t1")
@@ -55,7 +55,7 @@ func TestPRMergePushesGatedBranchAndOpensPullRequest(t *testing.T) {
 	}
 
 	task, err := fixture.db.Task(context.Background(), fixture.project.ID, "t1")
-	if err != nil || task.State != store.StateMerging || task.GatedSHA == "" || task.PRURL != "https://github.com/acme/shop/pull/17" {
+	if err != nil || legacyState(task) != stateMerging || task.GatedSHA == "" || task.PRURL != "https://github.com/acme/shop/pull/17" {
 		t.Fatalf("PR Task was not recorded in merging: %#v, %v", task, err)
 	}
 	if got := strings.TrimSpace(gitTest(t, fixture.remote, "show-ref", "--hash", "refs/heads/posse/t1")); got != task.GatedSHA {
@@ -80,7 +80,7 @@ func TestPRMergePushesGatedBranchAndOpensPullRequest(t *testing.T) {
 }
 
 func TestPRDescriptionChangesUseRemoteDefaultBranchWhenLocalDefaultIsBehind(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+	fixture := newPRMergeFixture(t, "pr", stateWorking)
 	localBase := strings.TrimSpace(gitTest(t, fixture.repo, "rev-parse", "main"))
 	gitTest(t, fixture.repo, "checkout", "--detach", localBase)
 	gitTest(t, fixture.repo, "commit", "--allow-empty", "-m", "upstream change")
@@ -105,7 +105,7 @@ func TestPRDescriptionChangesUseRemoteDefaultBranchWhenLocalDefaultIsBehind(t *t
 }
 
 func TestPublishWritesSevenSectionPullRequestBody(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+	fixture := newPRMergeFixture(t, "pr", stateWorking)
 	brief := "---\ntype: change\ntitle: E2E Brief title\ndone_when: commit exists\nissues: [12]\nrefs: [14]\n---\nE2E intent\n"
 	briefPath := filepath.Join(fixture.home, "projects", "shop", "tasks", "t1", "brief.md")
 	if err := os.WriteFile(briefPath, []byte(brief), 0o600); err != nil {
@@ -144,7 +144,7 @@ func TestPublishWritesSevenSectionPullRequestBody(t *testing.T) {
 
 func TestPublishAcceptsProseFieldsFromFilesAndStdin(t *testing.T) {
 	t.Run("files", func(t *testing.T) {
-		fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+		fixture := newPRMergeFixture(t, "pr", stateWorking)
 		values := map[string]string{"summary": "Summary with `$literal`", "verify": "test command -> passed", "proof": "Markdown `proof`", "risk": "Risk: low\nRollback: revert"}
 		args := []string{"publish"}
 		for field, flag := range map[string]string{"summary": "summary-file", "verify": "verify-file", "proof": "proof-file", "risk": "risk-file"} {
@@ -166,7 +166,7 @@ func TestPublishAcceptsProseFieldsFromFilesAndStdin(t *testing.T) {
 		}
 	})
 	t.Run("stdin", func(t *testing.T) {
-		fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+		fixture := newPRMergeFixture(t, "pr", stateWorking)
 		old := os.Stdin
 		r, w, err := os.Pipe()
 		if err != nil {
@@ -192,7 +192,7 @@ func TestPublishAcceptsProseFieldsFromFilesAndStdin(t *testing.T) {
 }
 
 func TestPublishWithoutOptionalBodyFieldsWritesDefaults(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+	fixture := newPRMergeFixture(t, "pr", stateWorking)
 	if code, output, stderr := fixture.run("publish", "Worker completion summary"); code != 0 {
 		t.Fatalf("publish: %d %s %s", code, output, stderr)
 	}
@@ -214,7 +214,7 @@ func TestPublishWithoutOptionalBodyFieldsWritesDefaults(t *testing.T) {
 }
 
 func TestPublishWritesClosingAndReferenceKeywordsToPullRequestBody(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+	fixture := newPRMergeFixture(t, "pr", stateWorking)
 	brief := "---\ntype: change\ntitle: E2E Brief title\ndone_when: commit exists\nticket: 12\nrefs: [18]\n---\nE2E intent\n"
 	briefPath := filepath.Join(fixture.home, "projects", "shop", "tasks", "t1", "brief.md")
 	if err := os.WriteFile(briefPath, []byte(brief), 0o600); err != nil {
@@ -238,7 +238,7 @@ func TestPublishWritesClosingAndReferenceKeywordsToPullRequestBody(t *testing.T)
 }
 
 func TestPublishAddsIssueLinksWhenReusingAnExistingPullRequest(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+	fixture := newPRMergeFixture(t, "pr", stateWorking)
 	briefPath := filepath.Join(fixture.home, "projects", "shop", "tasks", "t1", "brief.md")
 	brief := "---\ntype: change\ntitle: E2E Brief title\ndone_when: commit exists\nissues: [12]\nrefs: [14]\n---\nE2E intent\n"
 	if err := os.WriteFile(briefPath, []byte(brief), 0o600); err != nil {
@@ -273,7 +273,7 @@ func TestPublishAddsIssueLinksWhenReusingAnExistingPullRequest(t *testing.T) {
 }
 
 func TestSendToMergeWithoutFailureNoticeReturnsToWorking(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
+	fixture := newPRMergeFixture(t, "pr", stateDone)
 	if code, output, errOutput := fixture.run("merge", "t1"); code != 0 {
 		t.Fatalf("PR merge exit=%d output=%s error=%s", code, output, errOutput)
 	}
@@ -289,7 +289,7 @@ func TestSendToMergeWithoutFailureNoticeReturnsToWorking(t *testing.T) {
 		}
 	}
 	before, err := fixture.db.Task(ctx, fixture.project.ID, "t1")
-	if err != nil || before.State != store.StateMerging || before.GatedSHA == "" {
+	if err != nil || legacyState(before) != stateMerging || before.GatedSHA == "" {
 		t.Fatalf("PR Task was not gated before follow-up send: %#v, %v", before, err)
 	}
 
@@ -298,15 +298,18 @@ func TestSendToMergeWithoutFailureNoticeReturnsToWorking(t *testing.T) {
 		t.Fatalf("merging follow-up send exit=%d output=%s error=%s", code, output, errOutput)
 	}
 	after, err := fixture.db.Task(ctx, fixture.project.ID, "t1")
-	if err != nil || after.State != store.StateWorking || after.GatedSHA != "" || after.PRURL != before.PRURL {
+	if err != nil || legacyState(after) != stateWorking || after.GatedSHA != "" || after.PRURL != before.PRURL {
 		t.Fatalf("merging follow-up did not return the same PR Task to working and clear its gated SHA: before=%#v after=%#v err=%v", before, after, err)
 	}
 }
 
 func TestSendResearchFollowUpNamesResearchAndPriorReport(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateReported)
+	fixture := newPRMergeFixture(t, "pr", stateReported)
 	defer fixture.db.Close()
-	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE tasks SET type='research',state='reported' WHERE id=?`, fixture.task.ID); err != nil {
+	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE tasks SET type='research' WHERE id=?`, fixture.task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := declareForTest(context.Background(), fixture.db, fixture.task.ID, "reported"); err != nil {
 		t.Fatal(err)
 	}
 	reportPath := filepath.Join(fixture.home, "projects", fixture.project.Name, "tasks", "t1", "report.md")
@@ -329,23 +332,23 @@ func TestSendRefusesTerminalTasksWithNextSteps(t *testing.T) {
 		taskType string
 		next     string
 	}{
-		{name: "merged", state: store.StateMerged, taskType: "change", next: "Create a new Change Task"},
-		{name: "torn-down", state: store.StateTornDown, taskType: "change", next: "Create a new Change Task"},
-		{name: "failed", state: store.StateFailed, taskType: "change", next: "posse relaunch t1"},
-		{name: "lost", state: store.StateLost, taskType: "change", next: "posse relaunch t1"},
-		{name: "failed research", state: store.StateFailed, taskType: "research", next: "posse relaunch t1"},
-		{name: "lost research", state: store.StateLost, taskType: "research", next: "posse relaunch t1"},
-		{name: "reported", state: store.StateReported, taskType: "research", next: "Research Task"},
-		{name: "done non-change", state: store.StateDone, taskType: "research", next: "Research Task"},
+		{name: "merged", state: stateMerged, taskType: "change", next: "Create a new Change Task"},
+		{name: "torn-down", state: stateTornDown, taskType: "change", next: "Create a new Change Task"},
+		{name: "failed", state: stateFailed, taskType: "change", next: "posse relaunch t1"},
+		{name: "failed research", state: stateFailed, taskType: "research", next: "posse relaunch t1"},
+		{name: "done non-change", state: stateDone, taskType: "research", next: "Research Task"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			fixture := newPRMergeFixture(t, "pr", store.StateDone)
-			if _, err := fixture.db.ExecContext(context.Background(), `UPDATE tasks SET state=?,type=? WHERE id=?`, tc.state, tc.taskType, fixture.task.ID); err != nil {
+			fixture := newPRMergeFixture(t, "pr", stateDone)
+			if _, err := fixture.db.ExecContext(context.Background(), `UPDATE tasks SET type=? WHERE id=?`, tc.taskType, fixture.task.ID); err != nil {
+				t.Fatal(err)
+			}
+			if err := declareForTest(context.Background(), fixture.db, fixture.task.ID, string(tc.state)); err != nil {
 				t.Fatal(err)
 			}
 			code, output, errOutput := fixture.run("send", "t1", "Follow up")
-			if code != 1 || !strings.Contains(output, "message_refused") || !strings.Contains(output, "state "+string(tc.state)) || !strings.Contains(output, tc.next) {
+			if code != 1 || !strings.Contains(output, "message_refused") || !strings.Contains(output, tc.next) {
 				t.Fatalf("send refusal for %s exit=%d output=%s error=%s", tc.state, code, output, errOutput)
 			}
 		})
@@ -353,7 +356,7 @@ func TestSendRefusesTerminalTasksWithNextSteps(t *testing.T) {
 }
 
 func TestSendToMergeRefusesWhileMergeIntentRuns(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
+	fixture := newPRMergeFixture(t, "pr", stateDone)
 	if code, output, errOutput := fixture.run("merge", "t1"); code != 0 {
 		t.Fatalf("PR merge exit=%d output=%s error=%s", code, output, errOutput)
 	}
@@ -370,13 +373,13 @@ func TestSendToMergeRefusesWhileMergeIntentRuns(t *testing.T) {
 	if queryErr := fixture.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM messages WHERE task_id=?`, fixture.task.ID).Scan(&queued); queryErr != nil {
 		t.Fatal(queryErr)
 	}
-	if err != nil || task.State != store.StateMerging || task.GatedSHA == "" || queued != 0 {
+	if err != nil || legacyState(task) != stateMerging || task.GatedSHA == "" || queued != 0 {
 		t.Fatalf("send interrupted or queued work during merge: task=%#v queued=%d err=%v", task, queued, err)
 	}
 }
 
 func TestPRMergeRequiresCleanSandboxAndDoesNotRunLegacyGates(t *testing.T) {
-	dirty := newPRMergeFixture(t, "pr", store.StateDone)
+	dirty := newPRMergeFixture(t, "pr", stateDone)
 	if err := os.WriteFile(filepath.Join(dirty.worktree, "uncommitted.txt"), []byte("uncommitted\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -387,7 +390,7 @@ func TestPRMergeRequiresCleanSandboxAndDoesNotRunLegacyGates(t *testing.T) {
 		t.Fatalf("dirty Sandbox was pushed to origin: %v", err)
 	}
 
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
+	fixture := newPRMergeFixture(t, "pr", stateDone)
 	configText := "[defaults]\ndelivery = \"pr\"\nmerge_method = \"squash\"\nauto_teardown = \"never\"\ngate = [\"touch " + filepath.Join(fixture.root, "gate-ran") + "\"]\n"
 	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte(configText), 0o600); err != nil {
 		t.Fatal(err)
@@ -401,7 +404,7 @@ func TestPRMergeRequiresCleanSandboxAndDoesNotRunLegacyGates(t *testing.T) {
 }
 
 func TestPRMergeIgnoresLegacyFailingGateAndOpensPR(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
+	fixture := newPRMergeFixture(t, "pr", stateDone)
 	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte("[defaults]\ndelivery = \"pr\"\nmerge_method = \"squash\"\nauto_teardown = \"never\"\ngate = [\"exit 1\"]\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -410,13 +413,13 @@ func TestPRMergeIgnoresLegacyFailingGateAndOpensPR(t *testing.T) {
 	notices, noticeErr := fixture.db.Notices(context.Background(), fixture.project.ID, false)
 	remotePRRefs := strings.TrimSpace(gitTest(t, fixture.remote, "for-each-ref", "--format=%(refname)", "refs/heads/posse/"))
 	ghLog, readErr := os.ReadFile(fixture.ghLog)
-	if code != 0 || err != nil || task.State != store.StateMerging || task.GatedSHA == "" || task.PRURL == "" || noticeErr != nil || countNoticeKind(notices, "gate_failed") != 0 || remotePRRefs == "" || readErr != nil || !strings.Contains(string(ghLog), "pr create") {
+	if code != 0 || err != nil || legacyState(task) != stateMerging || task.GatedSHA == "" || task.PRURL == "" || noticeErr != nil || countNoticeKind(notices, "gate_failed") != 0 || remotePRRefs == "" || readErr != nil || !strings.Contains(string(ghLog), "pr create") {
 		t.Fatalf("legacy Gate blocked or altered PR delivery: exit=%d output=%s task=%#v notices=%#v refs=%q gh=%q errors=%v/%v/%v", code, output, task, notices, remotePRRefs, ghLog, err, noticeErr, readErr)
 	}
 }
 
 func TestGreenhouseMergeUsesPullRequestLifecycle(t *testing.T) {
-	fixture := newPRMergeFixture(t, "greenhouse", store.StateDone)
+	fixture := newPRMergeFixture(t, "greenhouse", stateDone)
 	ctx := context.Background()
 	url := "https://github.com/acme/shop/pull/17"
 	if err := fixture.db.UpdateTaskMerge(ctx, fixture.task.ID, url, ""); err != nil {
@@ -430,7 +433,7 @@ func TestGreenhouseMergeUsesPullRequestLifecycle(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.db.Transition(ctx, fixture.task.ID, store.StateDone, store.StateMerging, "cli", "Greenhouse PR ready"); err != nil {
+	if err := declareForTest(ctx, fixture.db, fixture.task.ID, "merging"); err != nil {
 		t.Fatal(err)
 	}
 	gitTest(t, fixture.worktree, "push", "origin", "posse/t1:refs/heads/posse/t1")
@@ -462,7 +465,7 @@ func TestGreenhouseMergeUsesPullRequestLifecycle(t *testing.T) {
 }
 
 func TestPreparePullRequestMergeUsesLiveAuthorityPrecheck(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
+	fixture := newPRMergeFixture(t, "pr", stateDone)
 	ctx := context.Background()
 	staleConfig, err := config.Load(fixture.home, fixture.project.Name)
 	if err != nil {
@@ -472,8 +475,10 @@ func TestPreparePullRequestMergeUsesLiveAuthorityPrecheck(t *testing.T) {
 	if err := os.WriteFile(configPath, []byte("[autonomy]\nmerge = \"auto\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	task := fixture.task
-	task.State = store.StateMerging
+	task, err := fixture.db.TaskByID(ctx, fixture.project.ID, fixture.task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	task.AutonomyMerge = "auto"
 	err = fixture.service.preparePullRequestMerge(&axi.Context{Context: ctx, Out: &bytes.Buffer{}}, fixture.db, fixture.project, staleConfig, task, true, "", nil)
 	var failure *axi.Error
@@ -483,7 +488,7 @@ func TestPreparePullRequestMergeUsesLiveAuthorityPrecheck(t *testing.T) {
 }
 
 func TestPRMergeUsesPRTitleInsteadOfItsSingleCommitMessage(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
+	fixture := newPRMergeFixture(t, "pr", stateDone)
 	if err := fixture.db.SetTaskPRTitle(context.Background(), fixture.task.ID, "fix: E2E PR title"); err != nil {
 		t.Fatal(err)
 	}
@@ -517,7 +522,7 @@ func TestPRMergeUsesPRTitleInsteadOfItsSingleCommitMessage(t *testing.T) {
 }
 
 func TestAlreadyMergedPRDoesNotRecordUnauthorizedMergeApproval(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
+	fixture := newPRMergeFixture(t, "pr", stateDone)
 	ctx := context.Background()
 	if code, output, stderr := fixture.run("merge", "t1"); code != 0 {
 		t.Fatalf("prepare PR merge: %d %s %s", code, output, stderr)
@@ -575,7 +580,7 @@ func TestAlreadyMergedPRDoesNotRecordUnauthorizedMergeApproval(t *testing.T) {
 }
 
 func TestPRMergeRequiresGreenObservationForGatedHead(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
+	fixture := newPRMergeFixture(t, "pr", stateDone)
 	if code, output, errOutput := fixture.run("merge", "t1"); code != 0 {
 		t.Fatalf("open PR exit=%d output=%s error=%s", code, output, errOutput)
 	}
@@ -648,7 +653,7 @@ func TestPRMergeRequiresGreenObservationForGatedHead(t *testing.T) {
 }
 
 func TestPRMergeReturnsTaskToDoneWhenRemoteHeadMoved(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
+	fixture := newPRMergeFixture(t, "pr", stateDone)
 	if code, output, errOutput := fixture.run("merge", "t1"); code != 0 {
 		t.Fatalf("open PR exit=%d output=%s error=%s", code, output, errOutput)
 	}
@@ -661,7 +666,7 @@ func TestPRMergeReturnsTaskToDoneWhenRemoteHeadMoved(t *testing.T) {
 
 	code, output, _ := fixture.run("merge", "t1", "--execute", "--user-approved", "User approved this PR")
 	task, err := fixture.db.Task(context.Background(), fixture.project.ID, "t1")
-	if code != 1 || !strings.Contains(output, "branch_moved") || err != nil || task.State != store.StateDone || task.GatedSHA != "" {
+	if code != 1 || !strings.Contains(output, "branch_moved") || err != nil || legacyState(task) != stateDone || task.GatedSHA != "" {
 		t.Fatalf("moved PR head did not return Task to done: exit=%d output=%s task=%#v err=%v", code, output, task, err)
 	}
 	log, err := os.ReadFile(fixture.ghLog)
@@ -670,20 +675,8 @@ func TestPRMergeReturnsTaskToDoneWhenRemoteHeadMoved(t *testing.T) {
 	}
 }
 
-func TestNoMistakesDoneSignalIsRefused(t *testing.T) {
-	fixture := newLegacyNoMistakesFixture(t, store.StateWorking)
-	code, output, errOutput := fixture.run("signal", "done", "Worker completion summary", "--pr", "https://github.com/acme/shop/pull/17")
-	if code == 0 || !strings.Contains(output, "no_mistakes_removed") {
-		t.Fatalf("no-mistakes done Signal was accepted: exit=%d output=%s error=%s", code, output, errOutput)
-	}
-	task, err := fixture.db.Task(context.Background(), fixture.project.ID, "t1")
-	if err != nil || task.State != store.StateWorking || task.PRURL != "" {
-		t.Fatalf("refused no-mistakes Signal changed the Task: %#v, %v", task, err)
-	}
-}
-
 func TestTeardownRemovesExactMergedNoMistakesBranch(t *testing.T) {
-	fixture := newLegacyNoMistakesFixture(t, store.StateWorking)
+	fixture := newLegacyNoMistakesFixture(t, stateWorking)
 	ctx := context.Background()
 
 	sandboxBase := filepath.Join(fixture.home, "pool", fixture.project.Name)
@@ -699,7 +692,7 @@ func TestTeardownRemovesExactMergedNoMistakesBranch(t *testing.T) {
 		t.Fatal(err)
 	}
 	gitTest(t, fixture.repo, "commit", "-m", "squash merge no-mistakes PR")
-	if _, err := fixture.db.ExecContext(ctx, `UPDATE tasks SET state='merged' WHERE id=?`, fixture.task.ID); err != nil {
+	if err := declareForTest(ctx, fixture.db, fixture.task.ID, "merged"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := fixture.db.ExecContext(ctx, `INSERT INTO pr_observations(project_id,task_id,pr_url,head_sha,state,observed_at) VALUES(?,?,?,?,?,?)`, fixture.project.ID, fixture.task.ID, "", fixture.headSHA, "MERGED", 1); err != nil {
@@ -724,7 +717,7 @@ func TestTeardownRemovesExactMergedNoMistakesBranch(t *testing.T) {
 }
 
 func TestTeardownPreservesAdvancedMergedNoMistakesBranch(t *testing.T) {
-	fixture := newLegacyNoMistakesFixture(t, store.StateWorking)
+	fixture := newLegacyNoMistakesFixture(t, stateWorking)
 	ctx := context.Background()
 
 	sandboxBase := filepath.Join(fixture.home, "pool", fixture.project.Name)
@@ -743,7 +736,7 @@ func TestTeardownPreservesAdvancedMergedNoMistakesBranch(t *testing.T) {
 	gitTest(t, sandbox.Path, "commit", "-m", "follow-up after merged no-mistakes PR")
 	advancedSHA := strings.TrimSpace(gitTest(t, sandbox.Path, "rev-parse", "HEAD"))
 	gitTest(t, fixture.repo, "cherry-pick", fixture.headSHA)
-	if _, err := fixture.db.ExecContext(ctx, `UPDATE tasks SET state='merged' WHERE id=?`, fixture.task.ID); err != nil {
+	if err := declareForTest(ctx, fixture.db, fixture.task.ID, "merged"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := fixture.db.ExecContext(ctx, `INSERT INTO pr_observations(project_id,task_id,pr_url,head_sha,state,observed_at) VALUES(?,?,?,?,?,?)`, fixture.project.ID, fixture.task.ID, "", fixture.headSHA, "MERGED", 1); err != nil {
@@ -767,7 +760,7 @@ func TestTeardownPreservesAdvancedMergedNoMistakesBranch(t *testing.T) {
 }
 
 func TestPRMergeDoesNotWriteBranchTrackingConfig(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateDone)
+	fixture := newPRMergeFixture(t, "pr", stateDone)
 	if code, output, errOutput := fixture.run("merge", "t1"); code != 0 {
 		t.Fatalf("PR merge exit=%d output=%s error=%s", code, output, errOutput)
 	}
@@ -781,7 +774,7 @@ func TestPRMergeDoesNotWriteBranchTrackingConfig(t *testing.T) {
 }
 
 func TestPublishRefusesExistingPRToDifferentFrozenTarget(t *testing.T) {
-	f := newPRMergeFixture(t, "pr", store.StateWorking)
+	f := newPRMergeFixture(t, "pr", stateWorking)
 	if err := os.WriteFile(filepath.Join(f.home, "projects", "shop", "config.toml"), []byte("[defaults]\ndelivery = \"pr\"\ntarget_branch = \"staging\"\nmerge_method = \"squash\"\nauto_teardown = \"never\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -806,7 +799,7 @@ func TestPublishRefusesExistingPRToDifferentFrozenTarget(t *testing.T) {
 }
 
 func TestWorkerPublishesPRToFrozenNonDefaultTarget(t *testing.T) {
-	f := newPRMergeFixture(t, "pr", store.StateWorking)
+	f := newPRMergeFixture(t, "pr", stateWorking)
 	sandbox := attachPRFixtureSandbox(t, f)
 	gitTest(t, f.repo, "branch", "staging", "main")
 	gitTest(t, f.repo, "push", "origin", "staging")
@@ -854,7 +847,7 @@ func TestWorkerPublishesPRToFrozenNonDefaultTarget(t *testing.T) {
 		t.Fatalf("watch PR on frozen target: %v", err)
 	}
 	task, err := f.db.Task(context.Background(), f.project.ID, "t1")
-	if err != nil || task.TargetBranch != "staging" || task.State != store.StateMerging {
+	if err != nil || task.TargetBranch != "staging" || legacyState(task) != stateMerging {
 		t.Fatalf("frozen target or merging state changed: %+v %v", task, err)
 	}
 	if code, output, stderr := f.run("merge", "t1", "--execute", "--user-approved", "User approved the PR"); code != 0 {
@@ -878,7 +871,7 @@ func TestWorkerPublishesPRToFrozenNonDefaultTarget(t *testing.T) {
 		t.Fatalf("teardown merged Task: %v", err)
 	}
 	task, err = f.db.Task(context.Background(), f.project.ID, "t1")
-	if err != nil || task.State != store.StateTornDown || task.TargetBranch != "staging" {
+	if err != nil || task.State != store.StateClosed || task.TargetBranch != "staging" {
 		notices, _ := f.db.Notices(context.Background(), f.project.ID, false)
 		t.Fatalf("non-default target Task teardown = %+v, notices=%+v, panes=%+v calls=%+v, err=%v", task, notices, adapter.currentSnapshot().Panes, fake.Calls, err)
 	}
@@ -888,7 +881,7 @@ func TestWorkerPublishesPRToFrozenNonDefaultTarget(t *testing.T) {
 }
 
 func TestWorkerPublishesSignalsAndLeadGatesWatchesAndMerges(t *testing.T) {
-	f := newPRMergeFixture(t, "pr", store.StateWorking)
+	f := newPRMergeFixture(t, "pr", stateWorking)
 	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte("[defaults]\ndelivery = \"pr\"\nmerge_method = \"squash\"\nauto_teardown = \"never\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -899,9 +892,6 @@ func TestWorkerPublishesSignalsAndLeadGatesWatchesAndMerges(t *testing.T) {
 	if got := strings.TrimSpace(gitTest(t, f.remote, "rev-parse", "refs/heads/posse/t1")); got != f.headSHA {
 		t.Fatalf("published %s instead of %s", got, f.headSHA)
 	}
-	if code, output, _ := f.run("signal", "done", "Worker completion summary"); code != 1 || !strings.Contains(output, "requires --pr") {
-		t.Fatalf("missing URL: %d %s", code, output)
-	}
 	if code, output, stderr := f.run("signal", "done", "Worker completion summary", "--pr", url); code != 0 {
 		t.Fatalf("done: %d %s %s", code, output, stderr)
 	}
@@ -909,7 +899,7 @@ func TestWorkerPublishesSignalsAndLeadGatesWatchesAndMerges(t *testing.T) {
 		t.Fatalf("merge: %d %s %s", code, output, stderr)
 	}
 	task, err := f.db.Task(context.Background(), f.project.ID, "t1")
-	if err != nil || task.State != store.StateMerging || task.PRURL != url || task.GatedSHA != f.headSHA {
+	if err != nil || legacyState(task) != stateMerging || task.PRURL != url || task.GatedSHA != f.headSHA {
 		t.Fatalf("not watching published PR: %+v %v", task, err)
 	}
 	log, _ := os.ReadFile(f.ghLog)
@@ -945,7 +935,7 @@ func TestWorkerPublishesSignalsAndLeadGatesWatchesAndMerges(t *testing.T) {
 }
 
 func TestWorkerPublishAdoptsExistingPR(t *testing.T) {
-	f := newPRMergeFixture(t, "pr", store.StateWorking)
+	f := newPRMergeFixture(t, "pr", stateWorking)
 	gitTest(t, f.worktree, "push", "origin", "refs/heads/posse/t1:refs/heads/posse/t1")
 	if err := os.WriteFile(f.ghOpenPRs, []byte(`[{"url":"https://github.com/acme/shop/pull/17","headRefName":"posse/t1","headRefOid":"`+f.headSHA+`"}]`), 0o600); err != nil {
 		t.Fatal(err)
@@ -960,7 +950,7 @@ func TestWorkerPublishAdoptsExistingPR(t *testing.T) {
 }
 
 func TestWorkerPublishReportsUnexpectedPRHeadMismatch(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+	fixture := newPRMergeFixture(t, "pr", stateWorking)
 	gitTest(t, fixture.worktree, "push", "origin", "refs/heads/posse/t1:refs/heads/posse/t1")
 	if err := os.WriteFile(filepath.Join(fixture.worktree, "follow-up.txt"), []byte("follow-up\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -991,7 +981,7 @@ func TestWorkerPublishReportsUnexpectedPRHeadMismatch(t *testing.T) {
 }
 
 func TestWorkerDoneAcceptsMergedPRAfterSourceBranchDeletion(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+	fixture := newPRMergeFixture(t, "pr", stateWorking)
 	sandbox := attachPRFixtureSandbox(t, fixture)
 	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte(`[defaults]
 delivery = "pr"
@@ -1012,7 +1002,7 @@ auto_teardown = "finished"
 		t.Fatalf("done after merged PR source deletion: %d %s %s", code, output, stderr)
 	}
 	task, err := fixture.db.Task(context.Background(), fixture.project.ID, "t1")
-	if err != nil || task.State != store.StateDone || task.PRURL != "https://github.com/acme/shop/pull/17" {
+	if err != nil || legacyState(task) != stateDone || task.PRURL != "https://github.com/acme/shop/pull/17" {
 		t.Fatalf("done Signal was not recorded: %#v, %v", task, err)
 	}
 	cfg, err := config.Load(fixture.home, fixture.project.Name)
@@ -1035,7 +1025,7 @@ auto_teardown = "finished"
 		t.Fatalf("reconcile merged PR after done Signal: %v", err)
 	}
 	task, err = fixture.db.Task(context.Background(), fixture.project.ID, "t1")
-	if err != nil || task.State != store.StateTornDown || task.MergedRef != mergeCommit {
+	if err != nil || task.State != store.StateClosed || task.MergedRef != mergeCommit {
 		t.Fatalf("merged PR did not merge and teardown: %#v, %v", task, err)
 	}
 	releasedSandbox, err := fixture.db.SandboxByTask(context.Background(), task.ID)
@@ -1052,79 +1042,8 @@ auto_teardown = "finished"
 	}
 }
 
-func TestWorkerDoneRejectsUnsafeMergedPRAfterSourceBranchDeletion(t *testing.T) {
-	for _, tc := range []struct {
-		name, state, source, branch, base, head, dirty, want string
-	}{
-		{name: "open PR", state: "OPEN", want: "pr_head_mismatch"},
-		{name: "fork source", state: "MERGED", source: "other/shop", want: "pr_head_mismatch"},
-		{name: "wrong task branch", state: "MERGED", branch: "posse/other", want: "pr_head_mismatch"},
-		{name: "wrong target branch", state: "MERGED", base: "develop", want: "pr_head_mismatch"},
-		{name: "mismatched PR head", state: "MERGED", head: strings.Repeat("f", 40), want: "pr_head_mismatch"},
-		{name: "dirty worktree", state: "MERGED", dirty: "late change", want: "signal_invalid"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			fixture := newPRMergeFixture(t, "pr", store.StateWorking)
-			if code, output, stderr := fixture.run("publish", "Worker completion summary"); code != 0 {
-				t.Fatalf("publish: %d %s %s", code, output, stderr)
-			}
-			gitTest(t, fixture.worktree, "push", "origin", "--delete", "posse/t1")
-			t.Setenv("POSSE_TEST_GH_VIEW_STATE", tc.state)
-			if tc.source != "" {
-				t.Setenv("POSSE_TEST_GH_SOURCE", tc.source)
-			}
-			if tc.branch != "" {
-				t.Setenv("POSSE_TEST_GH_HEAD_BRANCH", tc.branch)
-			}
-			if tc.base != "" {
-				t.Setenv("POSSE_TEST_GH_BASE_BRANCH", tc.base)
-			}
-			if tc.head != "" {
-				fixture.setGHHead(t, tc.head)
-			}
-			if tc.dirty != "" {
-				if err := os.WriteFile(filepath.Join(fixture.worktree, "late-change.txt"), []byte(tc.dirty), 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}
-
-			code, output, _ := fixture.run("signal", "done", "Worker completion summary", "--pr", "https://github.com/acme/shop/pull/17")
-			task, err := fixture.db.Task(context.Background(), fixture.project.ID, "t1")
-			if code != 1 || !strings.Contains(output, tc.want) || err != nil || task.State != store.StateWorking || task.PRURL != "" {
-				t.Fatalf("unsafe PR accepted: %d %s %+v %v", code, output, task, err)
-			}
-		})
-	}
-}
-
-func TestWorkerDoneRejectsForeignOrMovedPR(t *testing.T) {
-	for _, tc := range []struct{ name, url, source, head, want string }{
-		{"foreign URL", "https://github.com/other/shop/pull/17", "acme/shop", "", "pr_url_invalid"},
-		{"fork source", "https://github.com/acme/shop/pull/17", "other/shop", "", "pr_head_mismatch"},
-		{"moved head", "https://github.com/acme/shop/pull/17", "acme/shop", strings.Repeat("f", 40), "pr_head_mismatch"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := newPRMergeFixture(t, "pr", store.StateWorking)
-			if code, output, _ := f.run("publish", "Worker completion summary"); code != 0 {
-				t.Fatalf("publish: %d %s", code, output)
-			}
-			if tc.source != "" {
-				t.Setenv("POSSE_TEST_GH_SOURCE", tc.source)
-			}
-			if tc.head != "" {
-				f.setGHHead(t, tc.head)
-			}
-			code, output, _ := f.run("signal", "done", "Worker completion summary", "--pr", tc.url)
-			task, err := f.db.Task(context.Background(), f.project.ID, "t1")
-			if code != 1 || !strings.Contains(output, tc.want) || err != nil || task.State != store.StateWorking || task.PRURL != "" {
-				t.Fatalf("invalid PR accepted: %d %s %+v %v", code, output, task, err)
-			}
-		})
-	}
-}
-
 func TestClosedWorkerPRMustBeReplacedBeforeRemerge(t *testing.T) {
-	f := newPRMergeFixture(t, "pr", store.StateWorking)
+	f := newPRMergeFixture(t, "pr", stateWorking)
 	url := "https://github.com/acme/shop/pull/17"
 	if code, out, _ := f.run("publish", "Worker completion summary"); code != 0 {
 		t.Fatalf("publish: %d %s", code, out)
@@ -1148,7 +1067,7 @@ func TestClosedWorkerPRMustBeReplacedBeforeRemerge(t *testing.T) {
 		t.Fatalf("relied on closed Worker PR: %d %s", code, out)
 	}
 	task, _ := f.db.Task(context.Background(), f.project.ID, "t1")
-	if task.PRURL != url || task.State != store.StateMerging {
+	if task.PRURL != url || legacyState(task) != stateMerging {
 		t.Fatalf("discarded closed PR URL: %+v", task)
 	}
 }
@@ -1158,9 +1077,9 @@ func TestWorkerPublishRestrictedToPRModeAndOwnBranch(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			var f *prMergeFixture
 			if mode == "no-mistakes" {
-				f = newLegacyNoMistakesFixture(t, store.StateWorking)
+				f = newLegacyNoMistakesFixture(t, stateWorking)
 			} else {
-				f = newPRMergeFixture(t, mode, store.StateWorking)
+				f = newPRMergeFixture(t, mode, stateWorking)
 			}
 			if code, output, _ := f.run("publish", "Worker completion summary"); code != 1 || !strings.Contains(output, "publish_refused") {
 				t.Fatalf("unexpected publish: %d %s", code, output)
@@ -1170,7 +1089,7 @@ func TestWorkerPublishRestrictedToPRModeAndOwnBranch(t *testing.T) {
 			}
 		})
 	}
-	f := newPRMergeFixture(t, "pr", store.StateWorking)
+	f := newPRMergeFixture(t, "pr", stateWorking)
 	gitTest(t, f.worktree, "checkout", "--detach")
 	if code, output, _ := f.run("publish", "Worker completion summary"); code != 1 || !strings.Contains(output, "publish_refused") {
 		t.Fatalf("published detached HEAD: %d %s", code, output)
@@ -1178,7 +1097,7 @@ func TestWorkerPublishRestrictedToPRModeAndOwnBranch(t *testing.T) {
 }
 
 func TestLeadDoesNotGateMovedWorkerPR(t *testing.T) {
-	f := newPRMergeFixture(t, "pr", store.StateWorking)
+	f := newPRMergeFixture(t, "pr", stateWorking)
 	if code, output, _ := f.run("publish", "Worker completion summary"); code != 0 {
 		t.Fatalf("publish: %d %s", code, output)
 	}
@@ -1190,13 +1109,13 @@ func TestLeadDoesNotGateMovedWorkerPR(t *testing.T) {
 		t.Fatalf("gated moved PR: %d %s", code, output)
 	}
 	task, _ := f.db.Task(context.Background(), f.project.ID, "t1")
-	if task.State != store.StateDone || task.GatedSHA != "" {
+	if legacyState(task) != stateDone || task.GatedSHA != "" {
 		t.Fatalf("moved PR reached merging: %+v", task)
 	}
 }
 
 func TestUpRefusesNoMistakesConfigWithItsReplacement(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+	fixture := newPRMergeFixture(t, "pr", stateWorking)
 	configPath := filepath.Join(fixture.home, "config.toml")
 	if err := os.WriteFile(configPath, []byte("[defaults]\ndelivery = \"no-mistakes\"\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -1209,7 +1128,7 @@ func TestUpRefusesNoMistakesConfigWithItsReplacement(t *testing.T) {
 }
 
 func TestLeadInstructionsExplainPRAndCheckoutNoticeActions(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+	fixture := newPRMergeFixture(t, "pr", stateWorking)
 	code, output, errOutput := fixture.run("lead")
 	if code != 0 {
 		t.Fatalf("lead instructions exit=%d output=%s error=%s", code, output, errOutput)
@@ -1257,7 +1176,7 @@ func (fixture *prMergeFixture) pushGreenhouseCandidate(t *testing.T) {
 func TestDeleteMergedRemoteBranchRequiresCurrentMergedPRHead(t *testing.T) {
 	for _, scenario := range []string{"merged", "legacy-gh", "advanced", "open", "closed"} {
 		t.Run(scenario, func(t *testing.T) {
-			fixture := newPRMergeFixture(t, "pr", store.StateDone)
+			fixture := newPRMergeFixture(t, "pr", stateDone)
 			fixture.task.PRURL = "https://github.com/acme/shop/pull/17"
 			gitTest(t, fixture.root, "--git-dir", fixture.remote, "symbolic-ref", "HEAD", "refs/heads/main")
 			gitTest(t, fixture.worktree, "push", "origin", "refs/heads/posse/t1:refs/heads/posse/t1")
@@ -1354,18 +1273,18 @@ func newPRMergeFixture(t *testing.T, mode string, state store.State) *prMergeFix
 	if err := db.SetProjectLead(context.Background(), project.ID, "w1", "w1:p1", "posse:shop:lead"); err != nil {
 		t.Fatal(err)
 	}
-	taskID, err := db.CreateTask(context.Background(), project.ID, store.Task{Seq: 1, Type: "change", Title: "E2E PR title", State: store.StateSpawning, MergeMode: mode, Branch: "posse/t1", BaseRef: "main", WorktreePath: worktree, HerdrWorkspaceID: "w2", PaneID: "w2:p1", PaneLabel: "posse:shop:t1", AutonomyMerge: "ask"})
+	taskID, err := db.CreateTask(context.Background(), project.ID, store.Task{Seq: 1, Type: "change", Title: "E2E PR title", State: store.StateActive, MergeMode: mode, Branch: "posse/t1", BaseRef: "main", WorktreePath: worktree, HerdrWorkspaceID: "w2", PaneID: "w2:p1", PaneLabel: "posse:shop:t1", AutonomyMerge: "ask"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(context.Background(), taskID, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(context.Background(), db, taskID, "working"); err != nil {
 		t.Fatal(err)
 	}
-	if state == store.StateDone {
+	if state == stateDone {
 		if _, err := db.AddSignal(context.Background(), taskID, "done", "Worker completion summary", nil); err != nil {
 			t.Fatal(err)
 		}
-		if err := db.Transition(context.Background(), taskID, store.StateWorking, store.StateDone, "worker", "Worker completion summary"); err != nil {
+		if err := declareForTest(context.Background(), db, taskID, "done"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1643,7 +1562,7 @@ func (fixture *prMergeFixture) run(args ...string) (int, string, string) {
 
 func TestGreenhouseMergeReadinessRequiresExactGatedHeadAndGreenCI(t *testing.T) {
 	project := store.Project{ID: 4, Name: "shop"}
-	task := store.Task{ID: 9, Seq: 1, Title: "Delivery", State: store.StateDone, MergeMode: "greenhouse", GatedSHA: "gated"}
+	task := store.Task{ID: 9, Seq: 1, Title: "Delivery", State: store.StateActive, Declared: "done", MergeMode: "greenhouse", GatedSHA: "gated"}
 	for name, current := range map[string]store.PRObservation{
 		"green gated head": {PRURL: "https://github.com/acme/shop/pull/1", HeadSHA: "gated", State: "OPEN", Checks: `{"state":"SUCCESS"}`, Review: "APPROVED", Mergeable: "MERGEABLE"},
 		"red gated head":   {PRURL: "https://github.com/acme/shop/pull/1", HeadSHA: "gated", State: "OPEN", Checks: `{"state":"FAILURE"}`, Review: "APPROVED", Mergeable: "MERGEABLE"},

@@ -75,14 +75,14 @@ func waitForTaskState(t *testing.T, db *store.DB, projectID int64, ref string, w
 			return false
 		}
 		task = current
-		return current.State == want
+		return legacyState(current) == want
 	}, func() string { return taskStateUnreachable(ref, task, want) })
 	return task, ok, reason
 }
 
 func taskStateUnreachable(ref string, task store.Task, want store.State) string {
-	if task.State != want && slices.Contains([]store.State{store.StateFailed, store.StateLost, store.StateStalled, store.StateTornDown}, task.State) {
-		return fmt.Sprintf("Task %s reached %s", ref, task.State)
+	if legacyState(task) != want && slices.Contains([]store.State{stateFailed, stateLost, stateStalled, stateTornDown}, legacyState(task)) {
+		return fmt.Sprintf("Task %s reached %s", ref, legacyState(task))
 	}
 	return ""
 }

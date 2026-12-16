@@ -42,7 +42,7 @@ func TestSelectedBranchRefValidatesOriginBranchWithoutEffects(t *testing.T) {
 }
 
 func TestSyncTaskTargetFastForwardsTheFrozenNonDefaultBranch(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", store.StateWorking)
+	fixture := newPRMergeFixture(t, "pr", stateWorking)
 	baseSHA := strings.TrimSpace(gitTest(t, fixture.repo, "rev-parse", "refs/heads/main"))
 	gitTest(t, fixture.repo, "branch", "staging", "main")
 	gitTest(t, fixture.repo, "push", "origin", "staging")

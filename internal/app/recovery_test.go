@@ -94,7 +94,7 @@ func TestRecoverRebuildWithHeldSandboxAndAcknowledgedDecisionNotices(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, changeID, store.StateSpawning, store.StateWorking, "cli", "Worker started"); err != nil {
+	if err := declareForTest(ctx, db, changeID, "working"); err != nil {
 		t.Fatal(err)
 	}
 	sandbox, err := db.AcquireSandbox(ctx, project.ID, changeID, filepath.Join(home, "pool", "shop"))
@@ -107,7 +107,7 @@ func TestRecoverRebuildWithHeldSandboxAndAcknowledgedDecisionNotices(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, researchID, store.StateSpawning, store.StateWorking, "cli", "Worker started"); err != nil {
+	if err := declareForTest(ctx, db, researchID, "working"); err != nil {
 		t.Fatal(err)
 	}
 	reportPath := filepath.Join(home, "projects", project.Name, "tasks", "t2", "report.md")
@@ -118,9 +118,8 @@ func TestRecoverRebuildWithHeldSandboxAndAcknowledgedDecisionNotices(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	state, err := db.RecordWorkerSignal(ctx, research, "done", "Report ready", nil, "task_done")
-	if err != nil || state != store.StateReported {
-		t.Fatalf("Research done Signal state = %q, %v", state, err)
+	if _, err := db.Declare(ctx, research, store.Declaration{Verb: "done", Note: "Report ready"}); err != nil {
+		t.Fatal(err)
 	}
 	decision, err := db.RaiseDecision(ctx, store.DecisionRequest{
 		ProjectID: project.ID, TaskID: changeID, Origin: "recover-rebuild-e2e", Kind: "worker_question",
@@ -199,7 +198,7 @@ func TestRecoverRebuildWithHeldSandboxAndAcknowledgedDecisionNotices(t *testing.
 			t.Fatalf("rebuilt held Sandbox = %#v, %v", restoredSandbox, err)
 		}
 		restoredResearch, err := rebuilt.Task(ctx, project.ID, "t2")
-		if err != nil || restoredResearch.State != store.StateReported {
+		if err != nil || legacyState(restoredResearch) != stateReported {
 			t.Fatalf("rebuilt Research = %#v, %v", restoredResearch, err)
 		}
 		if _, err := os.Stat(reportPath); err != nil {
@@ -581,6 +580,8 @@ func (a *promptExitAdapter) Call(ctx context.Context, method string, params map[
 	return result, err
 }
 
+type shellAfterInterruptAdapter struct{ *herdr.Fake }
+
 func (a *promptExitAdapter) Snapshot(ctx context.Context) (herdr.Snapshot, error) {
 	snapshot, err := a.Fake.Snapshot(ctx)
 	if err != nil || !a.exited {
@@ -592,8 +593,6 @@ func (a *promptExitAdapter) Snapshot(ctx context.Context) (herdr.Snapshot, error
 	}
 	return snapshot, nil
 }
-
-type shellAfterInterruptAdapter struct{ *herdr.Fake }
 
 func (a shellAfterInterruptAdapter) Snapshot(context.Context) (herdr.Snapshot, error) {
 	snapshot := a.SnapshotValue

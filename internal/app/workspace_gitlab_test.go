@@ -82,7 +82,7 @@ esac
 		}
 	}
 	writeMR("opened", "running")
-	if err := f.db.Transition(context.Background(), f.task.ID, store.StateDone, store.StateWorking, "lead", "workspace publish test"); err != nil {
+	if err := declareForTest(context.Background(), f.db, f.task.ID, "working"); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("POSSE_WORKER_HOME", f.home)
@@ -126,7 +126,7 @@ esac
 	if code := f.run("merge", "t1", "--execute", "--user-approved", "merge both"); code != 0 {
 		t.Fatalf("merge members: %d %s", code, f.out.String())
 	}
-	if f.state() != store.StateMerged || f.repos()["worker"].State != store.TaskRepoMerged || f.repos()["e2e-tool"].State != store.TaskRepoMerged {
+	if f.state() != stateMerged || f.repos()["worker"].State != store.TaskRepoMerged || f.repos()["e2e-tool"].State != store.TaskRepoMerged {
 		t.Fatalf("successful member merges were not reconciled: %s %#v", f.state(), f.repos())
 	}
 	if err := f.service.pollProjectPullRequests(context.Background(), f.db, f.project, f.config(), true); err != nil {
@@ -146,7 +146,7 @@ esac
 	if err := f.service.pollProjectPullRequests(context.Background(), f.db, f.project, f.config(), true); err != nil {
 		t.Fatal(err)
 	}
-	if f.state() != store.StateMerged || f.repos()["worker"].MergedRef != head || f.repos()["worker"].TargetBranch != "staging" {
+	if f.state() != stateMerged || f.repos()["worker"].MergedRef != head || f.repos()["worker"].TargetBranch != "staging" {
 		t.Fatalf("merged MR not Merged against staging: %s %#v", f.state(), f.repos())
 	}
 	fake.SnapshotValue.Agents = []herdr.Agent{{Name: "posse-stack-t1-1", PaneID: "w2:p1"}}
@@ -158,7 +158,7 @@ esac
 	if err := f.service.autoTeardownMergedTasks(context.Background(), f.db, f.project, f.config()); err != nil {
 		t.Fatalf("teardown merged workspace Task: %v", err)
 	}
-	if f.state() != store.StateTornDown {
+	if f.state() != stateTornDown {
 		notices, _ := f.db.Notices(context.Background(), f.project.ID, false)
 		t.Fatalf("merged workspace Task was not torn down: state=%s notices=%+v", f.state(), notices)
 	}
@@ -207,7 +207,7 @@ esac
 	if err := f.db.UpdateTaskRepo(ctx, repo); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.db.Transition(ctx, f.task.ID, store.StateDone, store.StateMerging, "cli", "merge t24 shape"); err != nil {
+	if err := declareForTest(ctx, f.db, f.task.ID, "merging"); err != nil {
 		t.Fatal(err)
 	}
 	mr, err := json.Marshal(map[string]any{"web_url": repo.PRURL, "state": "merged", "sha": rewritten, "source_branch": f.task.Branch, "target_branch": "main", "source_project_id": 7, "target_project_id": 7, "squash_commit_sha": squash})
@@ -229,7 +229,7 @@ esac
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f.state() != store.StateMerged || f.repos()["worker"].State != store.TaskRepoMerged || countNoticeKind(notices, "pr_watch_failing") != 0 || countNoticeKind(notices, "pr_merged") != 1 {
+	if f.state() != stateMerged || f.repos()["worker"].State != store.TaskRepoMerged || countNoticeKind(notices, "pr_watch_failing") != 0 || countNoticeKind(notices, "pr_merged") != 1 {
 		t.Fatalf("ungated squash merge: state=%s repos=%#v notices=%+v", f.state(), f.repos(), notices)
 	}
 	for _, notice := range notices {
@@ -287,7 +287,7 @@ esac
 	if err := f.db.UpdateTaskRepo(ctx, repo); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.db.Transition(ctx, f.task.ID, store.StateDone, store.StateMerging, "cli", "merge t24 shape"); err != nil {
+	if err := declareForTest(ctx, f.db, f.task.ID, "merging"); err != nil {
 		t.Fatal(err)
 	}
 	mr, err := json.Marshal(map[string]any{"web_url": repo.PRURL, "state": "opened", "sha": rewritten, "source_branch": f.task.Branch, "target_branch": "main", "source_project_id": 7, "target_project_id": 7, "detailed_merge_status": "mergeable", "head_pipeline": map[string]any{"status": "success"}})

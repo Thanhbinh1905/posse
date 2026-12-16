@@ -317,7 +317,7 @@ func taskForPath(ctx context.Context, db *store.DB, dir string) (store.Task, err
 				return store.Task{}, err
 			}
 			for _, task := range tasks {
-				if task.ID > match.ID && task.State != store.StateTornDown && task.WorktreePath != "" && samePath(task.WorktreePath, top) {
+				if task.ID > match.ID && task.State != store.StateClosed && task.WorktreePath != "" && samePath(task.WorktreePath, top) {
 					match = task
 				}
 			}

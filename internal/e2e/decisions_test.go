@@ -18,7 +18,7 @@ func TestDecisionCLIFromLeadAndUserShellDeliversAnswerToLead(t *testing.T) {
 	if code, output := f.run(t, "", "_watch-pass"); code != 0 {
 		t.Fatalf("initial daemon pass: %d %s", code, output)
 	}
-	taskID, err := f.addChangeTask(t, store.StateFailed)
+	taskID, err := f.addChangeTask(t, stateFailed)
 	if err != nil {
 		t.Fatal(err)
 	}

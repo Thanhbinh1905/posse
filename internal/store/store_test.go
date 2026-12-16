@@ -29,7 +29,7 @@ func TestTaskDependencyReadinessRequiresSealedReportAndExplicitAcceptance(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, `UPDATE tasks SET state='reported',report_digest='sealed-digest' WHERE id=?`, reportID); err != nil {
+	if _, err := db.ExecContext(ctx, `UPDATE tasks SET state='closed',close_reason='reported',report_digest='sealed-digest' WHERE id=?`, reportID); err != nil {
 		t.Fatal(err)
 	}
 	accepted := []dispatch.Dependency{{TaskID: "t1", Milestone: "accepted"}}
@@ -74,7 +74,7 @@ func TestQueuedTaskClaimIsAtomicCapacityBoundAndSingleUse(t *testing.T) {
 	if err != nil || claimed {
 		t.Fatalf("queued Task claimed while capacity was full: claimed=%v err=%v", claimed, err)
 	}
-	if err := db.Transition(ctx, activeID, StateSpawning, StateFailed, "cli", "fixture Worker failed"); err != nil {
+	if err := declareForTest(ctx, db, activeID, "failed"); err != nil {
 		t.Fatal(err)
 	}
 	var wg sync.WaitGroup
@@ -108,7 +108,7 @@ func TestQueuedTaskClaimIsAtomicCapacityBoundAndSingleUse(t *testing.T) {
 		t.Fatalf("concurrent claim winners=%d, want exactly one", claims)
 	}
 	task, err := db.TaskByID(ctx, project.ID, queuedID)
-	if err != nil || task.State != StateSpawning || task.Branch != TaskBranchName(queuedSeq) {
+	if err != nil || task.State != StateActive || task.Branch != TaskBranchName(queuedSeq) {
 		t.Fatalf("claim did not atomically set Task state and branch: task=%+v err=%v", task, err)
 	}
 	intent, err := db.ActionByTask(ctx, queuedID)
@@ -158,7 +158,7 @@ func TestQueuedTaskIsDurableAndResourceFree(t *testing.T) {
 	if err != nil || count != 0 {
 		t.Fatalf("queued Task consumes a Worker slot: count=%d err=%v", count, err)
 	}
-	if err := db.Transition(ctx, id, StateQueued, StateSpawning, "cli", "slot available"); err != nil {
+	if err := declareForTest(ctx, db, id, "spawning"); err != nil {
 		t.Fatalf("queued Task cannot be dispatched: %v", err)
 	}
 }
@@ -183,251 +183,6 @@ func TestPreexistingQueuedMessagesRetainWaitForIdle(t *testing.T) {
 	message, err := db.OldestQueuedMessage(context.Background(), id)
 	if err != nil || !message.WaitForIdle {
 		t.Fatalf("legacy message=%#v err=%v", message, err)
-	}
-}
-
-func TestStateTransitionsAreCompareAndSetAndAudited(t *testing.T) {
-	db, err := OpenAt(filepath.Join(t.TempDir(), "posse.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	ctx := context.Background()
-	project, err := db.CreateProject(ctx, "shop", "/repo", "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-	id, err := db.CreateTask(ctx, project.ID, Task{Seq: 1, Type: "change", Title: "Fix", MergeMode: "local", AutonomyReview: "ask", AutonomyMerge: "ask"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Transition(ctx, id, StateSpawning, StateWorking, "cli", "agent ready"); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Transition(ctx, id, StateWorking, StateDone, "herdr", "agent went idle"); err == nil {
-		t.Fatal("Herdr source was allowed to mark a Task done")
-	}
-	if err := db.Transition(ctx, id, StateWorking, StateDone, "worker", "Signal done"); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Transition(ctx, id, StateWorking, StateFailed, "worker", "stale state"); err == nil {
-		t.Fatal("compare-and-set accepted an obsolete state")
-	}
-	var count int
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM transitions WHERE task_id=?`, id).Scan(&count); err != nil {
-		t.Fatal(err)
-	}
-	if count != 3 {
-		t.Fatalf("transition audit rows = %d, want initial + two successful transitions", count)
-	}
-	transitions, err := db.TaskTransitions(ctx, id, 10)
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantSources := []string{"worker", "cli", "cli"}
-	for index, transition := range transitions {
-		if transition.Source != wantSources[index] {
-			t.Errorf("transition %d source = %q, want %q", index, transition.Source, wantSources[index])
-		}
-	}
-}
-
-func TestApprovedDiscardSourceStatesUseOnePredicate(t *testing.T) {
-	ctx := context.Background()
-	db, err := OpenAt(filepath.Join(t.TempDir(), "posse.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	project, err := db.CreateProject(ctx, "shop", t.TempDir(), "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-	allowed := []State{StateSpawning, StateWorking, StateNeedsDecision, StateBlocked, StateStalled, StateDone, StateMerging, StateFailed, StateLost, StateReported, StateMerged}
-	for index, state := range allowed {
-		t.Run(string(state), func(t *testing.T) {
-			if !IsApprovedDiscardSourceState(state) {
-				t.Fatalf("%s is not an approved-discard source", state)
-			}
-			if err := validateTransitionSource(state, StateTornDown, "user"); err != nil {
-				t.Fatalf("approved transition source rejected for %s: %v", state, err)
-			}
-			id, err := db.CreateTask(ctx, project.ID, Task{Seq: index + 1, Type: "research", Title: string(state), MergeMode: "local"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if state != StateSpawning {
-				if err := db.Transition(ctx, id, StateSpawning, StateWorking, "cli", "started"); err != nil {
-					t.Fatal(err)
-				}
-			}
-			switch state {
-			case StateSpawning, StateWorking:
-			case StateNeedsDecision:
-				err = db.Transition(ctx, id, StateWorking, state, "worker", "needs decision")
-			case StateBlocked:
-				err = db.Transition(ctx, id, StateWorking, state, "herdr", "blocked")
-			case StateDone:
-				err = db.Transition(ctx, id, StateWorking, state, "worker", "done")
-			case StateMerging:
-				if err = db.Transition(ctx, id, StateWorking, StateDone, "worker", "done"); err == nil {
-					err = db.Transition(ctx, id, StateDone, state, "cli", "merging")
-				}
-			case StateFailed:
-				err = db.Transition(ctx, id, StateWorking, state, "worker", "failed")
-			case StateLost:
-				err = db.Transition(ctx, id, StateWorking, state, "cli", "lost")
-			case StateStalled:
-				err = db.Transition(ctx, id, StateWorking, state, "cli", "stalled")
-			case StateReported:
-				if err = db.Transition(ctx, id, StateWorking, StateDone, "worker", "done"); err == nil {
-					err = db.Transition(ctx, id, StateDone, state, "cli", "reported")
-				}
-			case StateMerged:
-				if err = db.Transition(ctx, id, StateWorking, StateDone, "worker", "done"); err == nil {
-					err = db.Transition(ctx, id, StateDone, StateMerging, "cli", "merging")
-				}
-				if err == nil {
-					err = db.Transition(ctx, id, StateMerging, state, "cli", "merged")
-				}
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			if state == StateReported || state == StateMerged {
-				if err := validateTransitionSource(state, StateTornDown, "cli"); err != nil {
-					t.Fatalf("ordinary completion source rejected for %s: %v", state, err)
-				}
-			} else if err := validateTransitionSource(state, StateTornDown, "cli"); err == nil {
-				t.Fatalf("ordinary teardown source accepted from unmerged %s", state)
-			}
-			if err := db.Transition(ctx, id, state, StateTornDown, "user", "discarded without recording approval"); err == nil {
-				t.Fatalf("Transition bypassed approval from %s", state)
-			}
-			if err := db.RecordApproval(ctx, id, "discard", "User approved discard"); err != nil {
-				t.Fatal(err)
-			}
-			if err := db.TransitionWithApproval(ctx, id, state, StateTornDown, "user", "discarded", "merge", "User approved discard"); !errors.Is(err, ErrInvalidApprovedDiscardTransition) {
-				t.Fatalf("TransitionWithApproval accepted non-discard action from %s: %v", state, err)
-			}
-			if err := db.TransitionAfterApproval(ctx, id, state, StateTornDown, "user", "discarded", "merge"); !errors.Is(err, ErrInvalidApprovedDiscardTransition) {
-				t.Fatalf("TransitionAfterApproval accepted non-discard action from %s: %v", state, err)
-			}
-			if err := db.TransitionAfterApproval(ctx, id, state, StateTornDown, "user", "discarded", "discard"); err != nil {
-				t.Fatalf("approved transition from %s: %v", state, err)
-			}
-		})
-	}
-
-	for _, state := range []State{StateTornDown} {
-		t.Run("refused_"+string(state), func(t *testing.T) {
-			if IsApprovedDiscardSourceState(state) {
-				t.Fatalf("%s unexpectedly qualifies for approved discard", state)
-			}
-			if err := validateTransitionSource(state, StateTornDown, "user"); err == nil {
-				t.Fatalf("approved transition source accepted from %s", state)
-			}
-			if err := db.TransitionAfterApproval(ctx, 0, state, StateTornDown, "user", "discarded", "discard"); !errors.Is(err, ErrInvalidApprovedDiscardTransition) {
-				t.Fatalf("TransitionAfterApproval(%s) = %v, want deterministic refusal", state, err)
-			}
-			if err := db.TransitionWithApproval(ctx, 0, state, StateTornDown, "user", "discarded", "discard", "User approved discard"); !errors.Is(err, ErrInvalidApprovedDiscardTransition) {
-				t.Fatalf("TransitionWithApproval(%s) = %v, want deterministic refusal", state, err)
-			}
-		})
-	}
-}
-
-func TestTerminalTaskTransitionsMakeQueuedMessagesUndeliverable(t *testing.T) {
-	ctx := context.Background()
-	db, err := OpenAt(filepath.Join(t.TempDir(), "posse.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	project, err := db.CreateProject(ctx, "shop", "/repo", "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	tests := []struct {
-		name     string
-		taskType string
-		followUp string
-		finish   func(int64) error
-	}{
-		{name: "reported", taskType: "research", followUp: "Create a new Change Task", finish: func(id int64) error {
-			if err := db.Transition(ctx, id, StateWorking, StateDone, "worker", "done"); err != nil {
-				return err
-			}
-			return db.Transition(ctx, id, StateDone, StateReported, "cli", "report copied")
-		}},
-		{name: "failed", taskType: "change", followUp: "posse relaunch t2", finish: func(id int64) error {
-			return db.Transition(ctx, id, StateWorking, StateFailed, "worker", "failed")
-		}},
-		{name: "lost", taskType: "change", followUp: "posse relaunch t3", finish: func(id int64) error {
-			return db.Transition(ctx, id, StateWorking, StateLost, "cli", "Worker disappeared")
-		}},
-		{name: "merged", taskType: "change", followUp: "Create a new Change Task", finish: func(id int64) error {
-			if err := db.Transition(ctx, id, StateWorking, StateDone, "worker", "done"); err != nil {
-				return err
-			}
-			if err := db.Transition(ctx, id, StateDone, StateMerging, "cli", "Gate passed"); err != nil {
-				return err
-			}
-			return db.Transition(ctx, id, StateMerging, StateMerged, "cli", "merged")
-		}},
-		{name: "torn-down", taskType: "change", followUp: "Create a new Change Task", finish: func(id int64) error {
-			if err := db.Transition(ctx, id, StateWorking, StateStalled, "cli", "Worker stalled"); err != nil {
-				return err
-			}
-			return db.TransitionWithApproval(ctx, id, StateStalled, StateTornDown, "user", "discard", "discard", "User approved discard")
-		}},
-	}
-
-	for index, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			id, err := db.CreateTask(ctx, project.ID, Task{Seq: index + 1, Type: test.taskType, Title: test.name, MergeMode: "local"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := db.Transition(ctx, id, StateSpawning, StateWorking, "cli", "Worker ready"); err != nil {
-				t.Fatal(err)
-			}
-			messageID, err := db.QueueMessage(ctx, id, "queued before "+test.name, true)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := test.finish(id); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := db.QueueMessage(ctx, id, "too late", true); !errors.Is(err, ErrStateRace) {
-				t.Fatalf("terminal Task accepted another queued message: %v", err)
-			}
-			message, err := db.MessageByID(ctx, messageID)
-			if err != nil || message.Status != "undeliverable" {
-				t.Fatalf("message after %s transition = %#v, %v", test.name, message, err)
-			}
-			messages, err := db.UndeliveredTaskMessages(ctx, id)
-			if err != nil || len(messages) != 1 || messages[0].ID != messageID {
-				t.Fatalf("showable undelivered messages = %#v, %v", messages, err)
-			}
-			notices, err := db.Notices(ctx, project.ID, false)
-			if err != nil {
-				t.Fatal(err)
-			}
-			found := 0
-			for _, notice := range notices {
-				if notice.TaskID == id && notice.Kind == "queued_message_undeliverable" {
-					found++
-					if !strings.Contains(notice.Summary, "#"+fmt.Sprint(messageID)) || !strings.Contains(notice.Summary, test.followUp) {
-						t.Fatalf("queued-message Notice lacks its ID or supported follow-up: %#v", notice)
-					}
-				}
-			}
-			if found != 1 {
-				t.Fatalf("queued-message Notices = %d, want one naming message #%d: %#v", found, messageID, notices)
-			}
-		})
 	}
 }
 
@@ -661,77 +416,22 @@ func TestUnmergedTeardownRequiresRecordedUserApproval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, step := range []struct {
-		from, to State
-		source   string
-	}{{StateSpawning, StateWorking, "cli"}, {StateWorking, StateFailed, "worker"}} {
-		if err := db.Transition(ctx, id, step.from, step.to, step.source, "test"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := db.Transition(ctx, id, StateFailed, StateTornDown, "user", "discard"); err == nil {
-		t.Fatal("unmerged Task was torn down without an approval record")
-	}
-	if err := db.TransitionWithApproval(ctx, id, StateFailed, StateTornDown, "user", "discard", "discard", "Please discard this failed Task"); err != nil {
+	if err := declareForTest(ctx, db, id, "failed"); err != nil {
 		t.Fatal(err)
 	}
-	var approvals, transitions int
+	if err := db.CloseTaskDiscarded(ctx, id, ""); err == nil {
+		t.Fatal("unmerged Task was closed without an approval record")
+	}
+	if err := db.CloseTaskDiscarded(ctx, id, "Please discard this failed Task"); err != nil {
+		t.Fatal(err)
+	}
+	var approvals int
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM approvals WHERE task_id=?`, id).Scan(&approvals); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM transitions WHERE task_id=? AND to_state='torn-down'`, id).Scan(&transitions); err != nil {
-		t.Fatal(err)
-	}
-	if approvals != 1 || transitions != 1 {
-		t.Fatalf("approval and transition counts = %d, %d", approvals, transitions)
-	}
-}
-
-func TestSignalFromStalledReturnsToWorkingBeforeApplyingTheSignal(t *testing.T) {
-	db, err := OpenAt(filepath.Join(t.TempDir(), "posse.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	ctx := context.Background()
-	project, err := db.CreateProject(ctx, "shop", "/repo", "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-	id, err := db.CreateTask(ctx, project.ID, Task{Seq: 1, Type: "change", Title: "Fix", MergeMode: "local"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Transition(ctx, id, StateSpawning, StateWorking, "cli", "started"); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Transition(ctx, id, StateWorking, StateStalled, "cli", "stall detected"); err != nil {
-		t.Fatal(err)
-	}
-	task, err := db.Task(ctx, project.ID, "t1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	state, err := db.RecordWorkerSignal(ctx, task, "needs-decision", "Need the User's answer", nil, "needs_decision")
-	if err != nil || state != StateNeedsDecision {
-		t.Fatalf("stalled Signal result = %q, %v", state, err)
-	}
-	transitions, err := db.TaskTransitions(ctx, id, 10)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(transitions) < 2 || transitions[0].From != string(StateWorking) || transitions[0].To != string(StateNeedsDecision) || transitions[0].Source != "worker" || transitions[1].From != string(StateStalled) || transitions[1].To != string(StateWorking) || transitions[1].Source != "worker" {
-		t.Fatalf("stalled Signal transition order = %#v", transitions)
-	}
-	var signals, notices int
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM signals WHERE task_id=?`, id).Scan(&signals); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM notices WHERE task_id=? AND kind='needs_decision'`, id).Scan(&notices); err != nil {
-		t.Fatal(err)
-	}
-	if signals != 1 || notices != 1 {
-		t.Fatalf("stalled Signal transaction rows: signals=%d notices=%d", signals, notices)
+	task, err := db.TaskByID(ctx, project.ID, id)
+	if err != nil || approvals != 1 || task.State != StateClosed || task.CloseReason != ClosedDiscarded {
+		t.Fatalf("approvals=%d task=%s/%s err=%v", approvals, task.State, task.CloseReason, err)
 	}
 }
 
@@ -756,19 +456,19 @@ func TestTaskLookupUsesCanonicalPublicIDAndExcludesTornDownPane(t *testing.T) {
 	if task, err := db.Task(ctx, project.ID, "t5"); err != nil || task.ID != id {
 		t.Fatalf("canonical Task id did not resolve: %#v, %v", task, err)
 	}
-	if err := db.Transition(ctx, id, StateSpawning, StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(ctx, db, id, "working"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, id, StateWorking, StateDone, "worker", "done"); err != nil {
+	if err := declareForTest(ctx, db, id, "done"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, id, StateDone, StateMerging, "cli", "gate passed"); err != nil {
+	if err := declareForTest(ctx, db, id, "merging"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, id, StateMerging, StateMerged, "cli", "merged"); err != nil {
+	if err := declareForTest(ctx, db, id, "merged"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, id, StateMerged, StateTornDown, "cli", "released"); err != nil {
+	if err := declareForTest(ctx, db, id, "torn-down"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.TaskByPane(ctx, "w2:p5"); !IsNotFound(err) {
@@ -791,9 +491,6 @@ func TestWorkerSignalAndNoticeRollBackTogether(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, taskID, StateSpawning, StateWorking, "cli", "started"); err != nil {
-		t.Fatal(err)
-	}
 	task, err := db.Task(ctx, project.ID, "t1")
 	if err != nil {
 		t.Fatal(err)
@@ -801,25 +498,24 @@ func TestWorkerSignalAndNoticeRollBackTogether(t *testing.T) {
 	if _, err := db.ExecContext(ctx, `CREATE TRIGGER reject_task_done_notice BEFORE INSERT ON notices WHEN NEW.kind='task_done' BEGIN SELECT RAISE(ABORT,'test failure'); END`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.RecordWorkerSignal(ctx, task, "done", "committed", nil, "task_done"); err == nil {
+	if _, err := db.Declare(ctx, task, Declaration{Verb: "done", Note: "committed"}); err == nil {
 		t.Fatal("Signal committed despite Notice failure")
 	}
 	updated, err := db.Task(ctx, project.ID, "t1")
-	if err != nil || updated.State != StateWorking {
+	if err != nil || updated.Declared != "" {
 		t.Fatalf("failed Signal changed Task state: %#v, %v", updated, err)
 	}
-	var signals, notices, transitions int
+	var signals, notices int
 	for query, destination := range map[string]*int{
-		`SELECT COUNT(*) FROM signals WHERE task_id=?`:     &signals,
-		`SELECT COUNT(*) FROM notices WHERE task_id=?`:     &notices,
-		`SELECT COUNT(*) FROM transitions WHERE task_id=?`: &transitions,
+		`SELECT COUNT(*) FROM signals WHERE task_id=?`: &signals,
+		`SELECT COUNT(*) FROM notices WHERE task_id=?`: &notices,
 	} {
 		if err := db.QueryRowContext(ctx, query, taskID).Scan(destination); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if signals != 0 || notices != 0 || transitions != 2 {
-		t.Fatalf("failed Signal left partial records: signals=%d notices=%d transitions=%d", signals, notices, transitions)
+	if signals != 0 || notices != 0 {
+		t.Fatalf("failed Signal left partial records: signals=%d notices=%d", signals, notices)
 	}
 }
 
@@ -1095,14 +791,14 @@ func TestActiveWorkerCountReleasesDoneChangeWithoutSandbox(t *testing.T) {
 		if firstID == 0 {
 			firstID = id
 		}
-		if err := db.Transition(ctx, id, StateSpawning, StateWorking, "cli", "started"); err != nil {
+		if err := declareForTest(ctx, db, id, "working"); err != nil {
 			t.Fatal(err)
 		}
-		if err := db.Transition(ctx, id, StateWorking, StateDone, "worker", "done"); err != nil {
+		if err := declareForTest(ctx, db, id, "done"); err != nil {
 			t.Fatal(err)
 		}
 		if state == StateMerging {
-			if err := db.Transition(ctx, id, StateDone, StateMerging, "cli", "merging"); err != nil {
+			if err := declareForTest(ctx, db, id, "merging"); err != nil {
 				t.Fatal(err)
 			}
 		}

@@ -89,13 +89,10 @@ func newWorkspaceMergeFixture(t *testing.T, config string, repos []string, chang
 		gitTest(t, worktree, "add", "change.txt")
 		gitTest(t, worktree, "commit", "-m", "change "+name)
 	}
-	if err := db.Transition(ctx, taskID, store.StateSpawning, store.StateWorking, "cli", "started"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "working"); err != nil {
 		t.Fatal(err)
 	}
-	if err := validateWorkspaceChangeSignal(ctx, db, fixture.task); err != nil {
-		t.Fatalf("done Signal refused: %v", err)
-	}
-	if _, err := db.RecordWorkerSignal(ctx, fixture.task, "done", "changed "+strings.Join(changed, " and "), map[string]string{}, "task_done"); err != nil {
+	if _, err := db.Declare(ctx, fixture.task, store.Declaration{Verb: "done", Note: "changed " + strings.Join(changed, " and ")}); err != nil {
 		t.Fatal(err)
 	}
 	briefPath := filepath.Join(fixture.home, "projects", "stack", "tasks", "t1", "brief.md")
@@ -138,7 +135,7 @@ func (f *workspaceMergeFixture) state() store.State {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	return task.State
+	return legacyState(task)
 }
 
 const localWorkspaceConfig = "[defaults]\ndelivery = \"local\"\nauto_teardown = \"never\"\n"
@@ -147,12 +144,12 @@ func TestWorkspacePRPollAndDiscardSkipMemberlessResearch(t *testing.T) {
 	f := newWorkspaceMergeFixture(t, localWorkspaceConfig, []string{"worker"}, []string{"worker"})
 	ctx := context.Background()
 	researchID, err := f.db.CreateTask(ctx, f.project.ID, store.Task{
-		Seq: 2, Type: "research", Title: "Root-only Research", State: store.StateSpawning,
+		Seq: 2, Type: "research", Title: "Root-only Research", State: store.StateActive,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.db.Transition(ctx, researchID, store.StateSpawning, store.StateWorking, "cli", "fixture Worker started"); err != nil {
+	if err := declareForTest(ctx, f.db, researchID, "working"); err != nil {
 		t.Fatal(err)
 	}
 	research, err := f.db.TaskByID(ctx, f.project.ID, researchID)
@@ -167,7 +164,7 @@ func TestWorkspacePRPollAndDiscardSkipMemberlessResearch(t *testing.T) {
 	if err != nil || len(requests) != 0 {
 		t.Fatalf("memberless Research discard PRs = %#v, %v; want no PRs and no error", requests, err)
 	}
-	if err := f.db.Transition(ctx, research.ID, store.StateWorking, store.StateDone, "worker", "fixture completed"); err != nil {
+	if err := declareForTest(ctx, f.db, research.ID, "done"); err != nil {
 		t.Fatal(err)
 	}
 	research, err = f.db.TaskByID(ctx, f.project.ID, researchID)
@@ -331,17 +328,6 @@ func TestWorkspaceSandboxMirrorsSharedFilesAndRequestedMembers(t *testing.T) {
 	}
 }
 
-func TestWorkspaceChangeSignalRefusesChangesOutsideRequestedMembers(t *testing.T) {
-	f := newWorkspaceMergeFixture(t, localWorkspaceConfig, []string{"worker"}, []string{"worker"})
-	ctx := context.Background()
-	if err := os.WriteFile(filepath.Join(f.task.WorktreePath, "worker", "stray.txt"), []byte("stray\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := validateWorkspaceChangeSignal(ctx, f.db, f.task); err == nil || !strings.Contains(err.Error(), "worker: worktree has uncommitted changes") {
-		t.Fatalf("err = %v", err)
-	}
-}
-
 func TestWorkspaceMergeRechecksAuthorityAfterConfigRevocation(t *testing.T) {
 	f := newWorkspaceMergeFixture(t, localWorkspaceConfig, []string{"worker"}, []string{"worker"})
 	configPath := filepath.Join(f.home, "projects", f.project.Name, "config.toml")
@@ -405,7 +391,7 @@ func TestWorkspaceMergeAcceptsGrantAddedAfterCallerConfigLoad(t *testing.T) {
 	if err != nil {
 		t.Fatalf("workspace merge with live auto grant: %v", err)
 	}
-	if f.state() != store.StateMerged {
+	if f.state() != stateMerged {
 		t.Fatalf("workspace state = %s, want merged", f.state())
 	}
 }
@@ -419,7 +405,7 @@ func TestWorkspaceLocalMergeMergesEveryChangedMember(t *testing.T) {
 	if repos["backend"].State != store.TaskRepoGated || repos["e2e-tool"].State != store.TaskRepoGated || repos["worker"].State != store.TaskRepoUnchanged {
 		t.Fatalf("members after merge = %#v", repos)
 	}
-	if f.state() != store.StateMerging {
+	if f.state() != stateMerging {
 		t.Fatalf("state = %s", f.state())
 	}
 	if code := f.run("merge", "t1", "--execute"); code == 0 || !strings.Contains(f.out.String(), "merge_approval_required") {
@@ -435,7 +421,7 @@ func TestWorkspaceLocalMergeMergesEveryChangedMember(t *testing.T) {
 	if code := f.run("merge", "t1", "--execute", "--user-approved", "merge both"); code != 0 || !strings.Contains(f.out.String(), gated["backend"]) || !strings.Contains(f.out.String(), gated["e2e-tool"]) {
 		t.Fatalf("merge --execute does not name every merged head: %d\n%s", code, f.out.String())
 	}
-	if f.state() != store.StateMerged {
+	if f.state() != stateMerged {
 		t.Fatalf("state = %s\n%s", f.state(), f.out.String())
 	}
 	for _, member := range []string{"backend", "e2e-tool"} {
@@ -482,7 +468,7 @@ func TestWorkspaceMergeRefusesMovedMemberBranch(t *testing.T) {
 	if code := f.run("merge", "t1", "--execute", "--user-approved", "go"); code == 0 || !strings.Contains(f.out.String(), "worker: Task branch moved") {
 		t.Fatalf("merge after move: %d\n%s", code, f.out.String())
 	}
-	if f.state() != store.StateDone || f.repos()["worker"].State != store.TaskRepoOpen {
+	if f.state() != stateDone || f.repos()["worker"].State != store.TaskRepoOpen {
 		t.Fatalf("state = %s repos = %#v", f.state(), f.repos())
 	}
 }
@@ -534,18 +520,18 @@ func TestWorkspacePullRequestMemberMergesWhenMerged(t *testing.T) {
 	if code := f.run("merge", "t1", "--execute", "--user-approved", "change it"); code != 0 {
 		t.Fatalf("merge --execute: %d\n%s", code, f.out.String())
 	}
-	if f.state() != store.StateMerging || f.repos()["e2e-tool"].State != store.TaskRepoMerged {
+	if f.state() != stateMerging || f.repos()["e2e-tool"].State != store.TaskRepoMerged {
 		t.Fatalf("after merge state = %s repos = %#v", f.state(), f.repos())
 	}
 	writeView("MERGED", head)
 	ctx := context.Background()
-	if err := f.db.Transition(ctx, f.task.ID, store.StateMerging, store.StateWorking, "lead", "follow-up after PR opened"); err != nil {
+	if err := declareForTest(ctx, f.db, f.task.ID, "working"); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.service.pollProjectPullRequests(ctx, f.db, f.project, f.config(), true); err != nil {
 		t.Fatal(err)
 	}
-	if f.state() != store.StateMerged || f.repos()["worker"].MergedRef != head {
+	if f.state() != stateMerged || f.repos()["worker"].MergedRef != head {
 		t.Fatalf("after PR merge state = %s repos = %#v", f.state(), f.repos())
 	}
 	notices, err := f.db.Notices(ctx, f.project.ID, true)
@@ -569,7 +555,7 @@ func TestWorkspacePullRequestMemberMergesWhenMerged(t *testing.T) {
 	if err := f.service.autoTeardownMergedTasks(ctx, f.db, f.project, f.config()); err != nil {
 		t.Fatal(err)
 	}
-	if f.state() != store.StateMerged {
+	if f.state() != stateMerged {
 		t.Fatalf("close of a workspace Task with late member work did not stop at merged: %s", f.state())
 	}
 	if content, err := os.ReadFile(orphanPath); err != nil || string(content) != "Member Orphan\n" {

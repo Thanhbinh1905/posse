@@ -38,7 +38,10 @@ func newMaintenanceHistoryFixture(t *testing.T) maintenanceHistoryFixture {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := db.ExecContext(ctx, `UPDATE tasks SET state=?,launches=1 WHERE id=?`, string(state), id); err != nil {
+		if _, err := db.ExecContext(ctx, `UPDATE tasks SET launches=1 WHERE id=?`, id); err != nil {
+			t.Fatal(err)
+		}
+		if err := declareForTest(ctx, db, id, string(state)); err != nil {
 			t.Fatal(err)
 		}
 		return id
@@ -140,11 +143,9 @@ func TestMaintenanceTaskLookupsReturnOnlyMatchingTasks(t *testing.T) {
 	ctx := context.Background()
 	f := newMaintenanceHistoryFixture(t)
 
-	for state, want := range map[State]int64{StateMerged: f.merged, StateSpawning: f.spawning} {
-		tasks, err := f.db.TasksInState(ctx, f.project.ID, state)
-		if err != nil || len(tasks) != 1 || tasks[0].ID != want {
-			t.Fatalf("%s Tasks = %#v, %v; want Task %d", state, tasks, err, want)
-		}
+	active, err := f.db.TasksInState(ctx, f.project.ID, StateActive)
+	if err != nil || len(active) != 4 || active[2].ID != f.merged || active[3].ID != f.spawning {
+		t.Fatalf("active Tasks = %#v, %v; want the 4 live Tasks ending with %d and %d", active, err, f.merged, f.spawning)
 	}
 
 	tasks, err := f.db.TasksWithPaneLabels(ctx, f.project.ID, []string{"posse:shop:t102", "posse:other:t1"})

@@ -118,10 +118,10 @@ func TestTeardownDiscardCommandRequiresApprovalBeforeDestructiveEffects(t *testi
 	if _, err := db.ExecContext(ctx, `UPDATE tasks SET mount_id=(SELECT id FROM mounts WHERE task_id=?) WHERE id=?`, taskID, taskID); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, taskID, store.StateSpawning, store.StateWorking, "cli", "test Worker started"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "working"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Transition(ctx, taskID, store.StateWorking, store.StateFailed, "worker", "test Worker failed"); err != nil {
+	if err := declareForTest(ctx, db, taskID, "failed"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -140,7 +140,7 @@ func TestTeardownDiscardCommandRequiresApprovalBeforeDestructiveEffects(t *testi
 	}
 	defer db.Close()
 	task, err := db.Task(ctx, project.ID, "t1")
-	if err != nil || task.State != store.StateFailed {
+	if err != nil || legacyState(task) != stateFailed {
 		t.Fatalf("refused discard changed Task state: %#v, %v", task, err)
 	}
 	sandboxes, err := db.Sandboxes(ctx, project.ID)
@@ -151,7 +151,7 @@ func TestTeardownDiscardCommandRequiresApprovalBeforeDestructiveEffects(t *testi
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM approvals WHERE task_id=? AND action='discard'`, taskID).Scan(&approvals); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM transitions WHERE task_id=? AND to_state='torn-down'`, taskID).Scan(&tornDown); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM tasks WHERE id=? AND state='closed'`, taskID).Scan(&tornDown); err != nil {
 		t.Fatal(err)
 	}
 	gotSHA := strings.TrimSpace(gitTest(t, repo, "rev-parse", "refs/heads/posse/t1"))

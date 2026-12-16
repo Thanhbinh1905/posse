@@ -62,7 +62,7 @@ func TestFailedStartDecisionRelaunchAcquiresFreshSandbox(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if task.State != store.StateFailed {
+	if legacyState(task) != stateFailed {
 		t.Fatalf("Task state = %s, want failed", task.State)
 	}
 	decision := recoveryDecision(t, f)
@@ -85,7 +85,7 @@ func TestFailedStartDecisionRelaunchAcquiresFreshSandbox(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if after.State != store.StateWorking || after.Launches != 1 || after.PaneID == "" || sandbox.State != "held" || after.WorktreePath != sandbox.Path {
+		if legacyState(after) != stateWorking || after.Launches != 1 || after.PaneID == "" || sandbox.State != "held" || after.WorktreePath != sandbox.Path {
 			t.Errorf("relaunched Task = state %s launches %d pane %q worktree %q sandbox %#v", after.State, after.Launches, after.PaneID, after.WorktreePath, sandbox)
 		}
 		intents, err := db.Actions(context.Background(), f.project.ID)
@@ -106,7 +106,7 @@ func TestFailedStartDecisionRelaunchAcquiresFreshSandbox(t *testing.T) {
 func TestFailedTaskWithPriorWorkAndNoSandboxCannotRelaunch(t *testing.T) {
 	h := newIntentCLIHarness(t)
 	f := h.newProject(t, "prior-work-no-sandbox")
-	if _, err := f.addChangeTask(t, store.StateFailed); err != nil {
+	if _, err := f.addChangeTask(t, stateFailed); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.openDB(t, func(db *store.DB) error {

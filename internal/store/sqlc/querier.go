@@ -20,7 +20,6 @@ type Querier interface {
 	BindPRBodyMarker(ctx context.Context, arg BindPRBodyMarkerParams) (sql.Result, error)
 	BreakSandbox(ctx context.Context, arg BreakSandboxParams) error
 	ClearDownProjectLead(ctx context.Context, id int64) error
-	ClearGatedSHAMergeToDone(ctx context.Context, id int64) error
 	ClearProjectLead(ctx context.Context, id int64) error
 	ClearTaskGatedSHA(ctx context.Context, arg ClearTaskGatedSHAParams) error
 	CountApproval(ctx context.Context, arg CountApprovalParams) (int64, error)
@@ -37,7 +36,6 @@ type Querier interface {
 	InsertSandbox(ctx context.Context, arg InsertSandboxParams) (sql.Result, error)
 	InsertSignal(ctx context.Context, arg InsertSignalParams) (sql.Result, error)
 	InsertTask(ctx context.Context, arg InsertTaskParams) (sql.Result, error)
-	InsertTransition(ctx context.Context, arg InsertTransitionParams) error
 	LeadStartClaim(ctx context.Context, projectID int64) (LeadStartClaimRow, error)
 	LiveTasks(ctx context.Context, projectID int64) ([]LiveTasksRow, error)
 	MarkMessageDelivered(ctx context.Context, arg MarkMessageDeliveredParams) error
@@ -67,7 +65,6 @@ type Querier interface {
 	ReleaseLeadStart(ctx context.Context, arg ReleaseLeadStartParams) error
 	ReleaseSandbox(ctx context.Context, arg ReleaseSandboxParams) error
 	ResetProgress(ctx context.Context, arg ResetProgressParams) error
-	ResetTaskProgress(ctx context.Context, arg ResetTaskProgressParams) error
 	ResourceLeaseBySource(ctx context.Context, sourceKey string) (ResourceLeaseBySourceRow, error)
 	ResourceLeasesByIntent(ctx context.Context, intentID int64) ([]ResourceLeasesByIntentRow, error)
 	ResourceLeasesByProject(ctx context.Context, ownerProjectID int64) ([]ResourceLeasesByProjectRow, error)
@@ -90,7 +87,6 @@ type Querier interface {
 	TaskGatedSHA(ctx context.Context, id int64) (string, error)
 	TaskSignals(ctx context.Context, arg TaskSignalsParams) ([]Signal, error)
 	TaskStateBySeq(ctx context.Context, arg TaskStateBySeqParams) (TaskStateBySeqRow, error)
-	TaskTransitions(ctx context.Context, arg TaskTransitionsParams) ([]Transition, error)
 	Tasks(ctx context.Context, projectID int64) ([]Task, error)
 	TasksInState(ctx context.Context, arg TasksInStateParams) ([]Task, error)
 	TasksWithPaneLabels(ctx context.Context, arg TasksWithPaneLabelsParams) ([]TasksWithPaneLabelsRow, error)
@@ -101,7 +97,6 @@ type Querier interface {
 	UpdateTaskMerge(ctx context.Context, arg UpdateTaskMergeParams) error
 	UpdateTaskObservation(ctx context.Context, arg UpdateTaskObservationParams) error
 	UpdateTaskSandbox(ctx context.Context, arg UpdateTaskSandboxParams) error
-	UpdateTaskState(ctx context.Context, arg UpdateTaskStateParams) (sql.Result, error)
 	UpdateTaskWorkspace(ctx context.Context, arg UpdateTaskWorkspaceParams) error
 	UpsertPRBodyMarker(ctx context.Context, arg UpsertPRBodyMarkerParams) error
 }

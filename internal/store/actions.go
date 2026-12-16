@@ -46,7 +46,7 @@ func (db *DB) StartAction(ctx context.Context, projectID, taskID int64, command,
 	if err := tx.QueryRowContext(ctx, `SELECT state FROM tasks WHERE id=? AND project_id=?`, taskID, projectID).Scan(&state); err != nil {
 		return err
 	}
-	if state == StateTornDown && command != "teardown" {
+	if state == StateClosed && command != "teardown" {
 		return ErrStateRace
 	}
 	bootID, startTime, _ := ProcessIdentityForPID(processID)
