@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	pathpkg "path"
 	"path/filepath"
@@ -78,21 +77,9 @@ func buildReportBundleManifest(root string, task store.Task) (reportBundleManife
 		return reportBundleManifest{}, nil, fmt.Errorf("report bundle path is not a directory")
 	}
 	manifest := reportBundleManifest{Version: 1, Task: taskIDString(task.Seq), Files: []reportBundleFile{}}
-	err = filepath.WalkDir(root, func(filePath string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if filePath == root || entry.IsDir() {
-			return nil
-		}
-		relative, err := filepath.Rel(root, filePath)
-		if err != nil {
-			return err
-		}
-		if relative == reportBundleManifestName || relative == "brief.md" || relative == "launch.md" || relative == "relaunch.md" || relative == "findings.toon" || relative == "task.toml" {
-			return nil
-		}
-		portable := filepath.ToSlash(relative)
+	foundReport := false
+	err = walkReportFiles(root, func(filePath, portable string) error {
+		foundReport = foundReport || portable == "report.md"
 		if !safeReportBundlePath(portable) {
 			return fmt.Errorf("unsafe Report attachment path %q", portable)
 		}
@@ -123,13 +110,6 @@ func buildReportBundleManifest(root string, task store.Task) (reportBundleManife
 		return reportBundleManifest{}, nil, err
 	}
 	sort.Slice(manifest.Files, func(i, j int) bool { return manifest.Files[i].Path < manifest.Files[j].Path })
-	foundReport := false
-	for _, file := range manifest.Files {
-		if file.Path == "report.md" {
-			foundReport = true
-			break
-		}
-	}
 	if !foundReport {
 		return reportBundleManifest{}, nil, fmt.Errorf("report bundle is missing report.md")
 	}

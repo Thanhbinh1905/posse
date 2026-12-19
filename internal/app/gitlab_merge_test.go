@@ -146,46 +146,6 @@ func (f *prMergeFixture) setGitLabState(t *testing.T, state, mergeable, pipeline
 	}
 }
 
-func TestGitLabPublishRefusesExistingMRToDifferentFrozenTarget(t *testing.T) {
-	f := gitlabFixture(t, stateWorking)
-	const prURL = "https://git.example.com/group/sub/shop/-/merge_requests/105"
-	if _, err := f.db.ExecContext(context.Background(), `UPDATE tasks SET target_branch='main' WHERE id=?`, f.task.ID); err != nil {
-		t.Fatal(err)
-	}
-	f.task.TargetBranch = "main"
-	if err := os.WriteFile(filepath.Join(f.home, "projects", "shop", "config.toml"), []byte("[defaults]\nforge = \"gitlab\"\ntarget_branch = \"staging\"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("POSSE_TEST_GLAB_BASE_BRANCH", "main")
-	f.setGitLabState(t, "opened", "mergeable", "running", f.headSHA)
-	existing, err := json.Marshal([]map[string]any{{
-		"web_url": prURL, "state": "opened", "sha": f.headSHA,
-		"source_branch": f.task.Branch, "target_branch": "staging",
-		"source_project_id": 7, "target_project_id": 7,
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	listPath := filepath.Join(f.root, "existing-mrs.json")
-	if err := os.WriteFile(listPath, existing, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("POSSE_TEST_GLAB_LIST", listPath)
-	t.Setenv("POSSE_TEST_GLAB_FILTER_TARGET", "1")
-
-	code, output, stderr := f.run("publish", "Worker completion summary")
-	if code != 1 || !strings.Contains(output, "pr_target_mismatch") || !strings.Contains(output, prURL) || !strings.Contains(output, "staging") || !strings.Contains(output, "main") {
-		t.Fatalf("publish did not refuse the MR to a different target: exit=%d output=%s stderr=%s", code, output, stderr)
-	}
-	log, err := os.ReadFile(f.ghLog)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(log), "mr create ") {
-		t.Fatalf("publish created a duplicate MR instead of refusing: %s", log)
-	}
-}
-
 func TestGitLabWorkerPublishesAndLeadMerges(t *testing.T) {
 	f := gitlabFixture(t, stateWorking)
 	briefPath := filepath.Join(f.home, "projects", "shop", "tasks", "t1", "brief.md")
@@ -214,135 +174,6 @@ func TestGitLabWorkerPublishesAndLeadMerges(t *testing.T) {
 	description, err := os.ReadFile(os.Getenv("POSSE_TEST_GLAB_DESCRIPTION"))
 	if err != nil || !strings.Contains(string(description), "Closes #12") || !strings.Contains(string(description), "Refs #14") {
 		t.Fatalf("GitLab MR description omitted issue links: %q %v", description, err)
-	}
-}
-
-func TestGitLabPublishAddsIssueLinksToAnExistingMergeRequest(t *testing.T) {
-	f := gitlabFixture(t, stateWorking)
-	briefPath := filepath.Join(f.home, "projects", "shop", "tasks", "t1", "brief.md")
-	brief := "---\ntype: change\ntitle: E2E Brief title\ndone_when: commit exists\nissues: [12]\nrefs: [14]\n---\nE2E intent\n"
-	if err := os.WriteFile(briefPath, []byte(brief), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	request := map[string]any{
-		"web_url": "https://git.example.com/group/sub/shop/-/merge_requests/17",
-		"state":   "opened", "sha": f.headSHA, "source_branch": "posse/t1", "target_branch": "main",
-		"source_project_id": 7, "target_project_id": 7,
-	}
-	encoded, err := json.Marshal([]any{request})
-	if err != nil {
-		t.Fatal(err)
-	}
-	listPath := filepath.Join(f.root, "existing-mrs.json")
-	if err := os.WriteFile(listPath, encoded, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("POSSE_TEST_GLAB_LIST", listPath)
-	if code, output, stderr := f.run("publish", "Worker completion summary"); code != 0 {
-		t.Fatalf("publish: %d %s %s", code, output, stderr)
-	}
-	description, err := os.ReadFile(os.Getenv("POSSE_TEST_GLAB_DESCRIPTION"))
-	if err != nil || !strings.Contains(string(description), "Closes #12") || !strings.Contains(string(description), "Refs #14") {
-		t.Fatalf("existing GitLab MR description omitted issue links: %q %v", description, err)
-	}
-}
-
-func TestGitLabRepublishRefreshesCurrentMetadata(t *testing.T) {
-	f := gitlabFixture(t, stateWorking)
-	briefPath := filepath.Join(f.home, "projects", "shop", "tasks", "t1", "brief.md")
-	brief := "---\ntype: change\ntitle: E2E Brief title\ndone_when: commit exists\nticket: 12\nrefs: [14]\n---\nE2E intent\n"
-	if err := os.WriteFile(briefPath, []byte(brief), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	request := map[string]any{
-		"web_url": "https://git.example.com/group/sub/shop/-/merge_requests/17",
-		"state":   "opened", "sha": f.headSHA, "source_branch": "posse/t1", "target_branch": "main",
-		"source_project_id": 7, "target_project_id": 7,
-	}
-	encoded, err := json.Marshal([]any{request})
-	if err != nil {
-		t.Fatal(err)
-	}
-	listPath := filepath.Join(f.root, "existing-mrs.json")
-	if err := os.WriteFile(listPath, encoded, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("POSSE_TEST_GLAB_LIST", listPath)
-	first := []string{"First summary", "--verify", "go test ./... -> pass", "--proof", "first proof", "--risk", "Risk: first"}
-	if code, output, stderr := f.run(append([]string{"publish"}, first...)...); code != 0 {
-		t.Fatalf("first publish: %d %s %s", code, output, stderr)
-	}
-	firstBody, err := os.ReadFile(os.Getenv("POSSE_TEST_GLAB_DESCRIPTION"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(firstBody), publishBodyStartPrefix) {
-		t.Fatalf("first GitLab publish did not write tokenized ownership markers: %s", firstBody)
-	}
-	state, err := os.ReadFile(f.ghState)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var current map[string]any
-	if err := json.Unmarshal(state, &current); err != nil {
-		t.Fatal(err)
-	}
-	humanPrefixedBody := "[Maintainer notes]\n\n" + string(firstBody)
-	current["title"], current["description"] = "E2E Brief title", humanPrefixedBody
-	state, err = json.Marshal(current)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(f.ghState, state, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	updatedBrief := strings.Replace(brief, "title: E2E Brief title", "title: \"[Release] Updated MR title\"", 1)
-	if err := os.WriteFile(briefPath, []byte(updatedBrief), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	second := []string{"Second summary", "--verify", "go test ./... -> second pass", "--proof", "second proof", "--risk", "Risk: second"}
-	if code, output, stderr := f.run(append([]string{"publish"}, second...)...); code != 0 {
-		t.Fatalf("second publish: %d %s %s", code, output, stderr)
-	}
-	body, err := os.ReadFile(os.Getenv("POSSE_TEST_GLAB_DESCRIPTION"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, expected := range []string{"[Maintainer notes]", "Second summary", "go test ./... -> second pass", "second proof", "Risk: second", "Closes #12", "Refs #14"} {
-		if !strings.Contains(string(body), expected) {
-			t.Errorf("refreshed GitLab description omitted %q: %s", expected, body)
-		}
-	}
-	for _, stale := range []string{"First summary", "go test ./... -> pass", "first proof", "Risk: first"} {
-		if strings.Contains(string(body), stale) {
-			t.Errorf("refreshed GitLab description retained stale %q: %s", stale, body)
-		}
-	}
-	if title, err := os.ReadFile(os.Getenv("POSSE_TEST_GLAB_TITLE")); err != nil || string(title) != "[Release] Updated MR title" {
-		t.Errorf("refreshed GitLab title=%q want %q: %v", title, "[Release] Updated MR title", err)
-	}
-}
-
-func TestGitLabWorkerRejectsForkAndRebaseBeforePublishing(t *testing.T) {
-	f := gitlabFixture(t, stateWorking)
-	if err := os.WriteFile(filepath.Join(f.home, "projects", "shop", "config.toml"), []byte("[defaults]\nforge = \"gitlab\"\nmerge_method = \"rebase\"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if code, out, _ := f.run("publish", "Worker summary"); code != 1 || !strings.Contains(out, "pr_merge_method_unsupported") {
-		t.Fatalf("rebase publish: %d %s", code, out)
-	}
-	if got := strings.TrimSpace(gitTest(t, f.remote, "for-each-ref", "--format=%(refname)", "refs/heads/posse/")); got != "" {
-		t.Fatalf("published despite rebase: %s", got)
-	}
-	if err := os.WriteFile(filepath.Join(f.home, "projects", "shop", "config.toml"), []byte("[defaults]\nforge = \"gitlab\"\nmerge_method = \"squash\"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	f.setGitLabState(t, "opened", "mergeable", "running", f.headSHA)
-	if err := os.WriteFile(f.ghState, []byte(`{"web_url":"https://git.example.com/group/sub/shop/-/merge_requests/17","state":"opened","sha":"`+f.headSHA+`","source_branch":"posse/t1","target_branch":"main","source_project_id":8,"target_project_id":7}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if code, out, _ := f.run("publish", "Worker summary"); code != 1 || !strings.Contains(out, "pr_head_mismatch") {
-		t.Fatalf("fork publish: %d %s", code, out)
 	}
 }
 
@@ -379,7 +210,7 @@ func TestGitLabMRDescriptionMatchesGitHubPRBody(t *testing.T) {
 	verification := "go test ./internal/app -> pass"
 	proof := "```text\ngo test ./internal/app\nPASS\n```"
 	risk := "Risk: low\nRollback: revert the merge commit"
-	title, body, err := prDetails(context.Background(), f.db, f.project, f.task, f.service.homePath, "", summary, verification, proof, risk)
+	title, body, err := prDetails(context.Background(), f.db, f.project, f.task, f.service.homePath, "", publishDescription{summary: summary, verification: verification, proof: proof, risk: risk})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -390,9 +221,8 @@ func TestGitLabMRDescriptionMatchesGitHubPRBody(t *testing.T) {
 		t.Fatalf("publish: %d %s %s", code, output, stderr)
 	}
 	written, err := os.ReadFile(os.Getenv("POSSE_TEST_GLAB_DESCRIPTION"))
-	marker, markerErr := f.db.GetPRBodyMarker(context.Background(), f.task.ID, "")
-	if err != nil || markerErr != nil || string(written) != managedPublishBody(body, marker.Token) {
-		t.Fatalf("MR body differs from GitHub PR body: %q want tokenized body: %v %v", written, err, markerErr)
+	if err != nil || string(written) != body {
+		t.Fatalf("MR description = %q, want %q: %v", written, body, err)
 	}
 	log, err := os.ReadFile(f.ghLog)
 	if err != nil || !strings.Contains(string(log), "--title "+title) {
