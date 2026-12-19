@@ -61,7 +61,7 @@ func (s *Service) recordMergeAuthority(ctx context.Context, db *store.DB, projec
 		configKey, configValue = "autonomy.yolo", "true"
 	}
 	observed := fmt.Sprintf(`{"key":%q,"value":%q,"source":%q}`, configKey, configValue, strings.Join(sources[configKey], ","))
-	return db.RecordMergeAuthority(ctx, task.ID, project.ID, quote, actor, mergeAuthoritySource(task, plan, cfg), configKey, configValue, observed)
+	return db.RecordMergeAuthority(ctx, task.ID, quote, actor, mergeAuthoritySource(task, plan, cfg), observed)
 }
 
 func mergeAuthoritySource(task store.Task, plan *store.Plan, live config.Config) string {

@@ -69,7 +69,7 @@ func TestCallerRecognizesRegisteredNativeChildrenAndUnboundAgents(t *testing.T) 
 					t.Fatalf("registered Lead child: %s", output)
 				}
 				var recorded string
-				if err := db.QueryRowContext(ctx, "SELECT user_quote FROM config_approvals ORDER BY id DESC LIMIT 1").Scan(&recorded); err != nil || recorded != quote {
+				if err := db.QueryRowContext(ctx, "SELECT json_extract(data_json,'$.user_quote') FROM events WHERE kind='config_set' ORDER BY id DESC LIMIT 1").Scan(&recorded); err != nil || recorded != quote {
 					t.Fatalf("recorded=%q err=%v", recorded, err)
 				}
 			}
@@ -129,7 +129,7 @@ func TestPermissionTemplateConsentCoversSetAndUnsetBeforeWriting(t *testing.T) {
 		t.Fatalf("refused commands wrote config: %v", err)
 	}
 	var count int
-	if err := db.QueryRowContext(context.Background(), "SELECT COUNT(*) FROM config_approvals").Scan(&count); err != nil || count != 0 {
+	if err := db.QueryRowContext(context.Background(), "SELECT COUNT(*) FROM events WHERE kind='config_set'").Scan(&count); err != nil || count != 0 {
 		t.Fatalf("refusal created approvals: %d %v", count, err)
 	}
 }

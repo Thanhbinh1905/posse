@@ -97,8 +97,8 @@ func safeMergedPRWorktree(ctx context.Context, db *store.DB, project store.Proje
 		return false, nil
 	}
 	if branchSHA != observation.HeadSHA {
-		verified, err := db.WasVerifiedPRHead(ctx, task.ID, observation.PRURL, observation.HeadSHA)
-		if err != nil || !verified {
+		heads, err := declaredHeads(ctx, db, task)
+		if err != nil || heads[""] != observation.HeadSHA {
 			return false, err
 		}
 		if observation.MergeCommit == observation.HeadSHA {

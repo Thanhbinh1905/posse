@@ -20,21 +20,17 @@ type Querier interface {
 	ClearDownProjectLead(ctx context.Context, id int64) error
 	ClearProjectLead(ctx context.Context, id int64) error
 	ClearTaskGatedSHA(ctx context.Context, arg ClearTaskGatedSHAParams) error
-	CountApproval(ctx context.Context, arg CountApprovalParams) (int64, error)
 	CountResourceLeasesByIntent(ctx context.Context, intentID int64) (int64, error)
 	DeleteResourceLease(ctx context.Context, arg DeleteResourceLeaseParams) (sql.Result, error)
 	DeleteResourceLeaseBySandbox(ctx context.Context, mountID sql.NullInt64) error
 	DeleteResourceLeasesByIntent(ctx context.Context, intentID int64) error
 	DeleteSandbox(ctx context.Context, arg DeleteSandboxParams) (sql.Result, error)
-	InsertApproval(ctx context.Context, arg InsertApprovalParams) error
-	InsertLeadStartClaim(ctx context.Context, arg InsertLeadStartClaimParams) (sql.Result, error)
 	InsertNotice(ctx context.Context, arg InsertNoticeParams) (sql.Result, error)
 	InsertProject(ctx context.Context, arg InsertProjectParams) (sql.Result, error)
 	InsertResourceLease(ctx context.Context, arg InsertResourceLeaseParams) (sql.Result, error)
 	InsertSandbox(ctx context.Context, arg InsertSandboxParams) (sql.Result, error)
 	InsertSignal(ctx context.Context, arg InsertSignalParams) (sql.Result, error)
 	InsertTask(ctx context.Context, arg InsertTaskParams) (sql.Result, error)
-	LeadStartClaim(ctx context.Context, projectID int64) (LeadStartClaimRow, error)
 	LiveTasks(ctx context.Context, projectID int64) ([]LiveTasksRow, error)
 	MarkMessageDelivered(ctx context.Context, arg MarkMessageDeliveredParams) error
 	MarkProjectDown(ctx context.Context, arg MarkProjectDownParams) error
@@ -57,8 +53,6 @@ type Querier interface {
 	QueueMessage(ctx context.Context, arg QueueMessageParams) (sql.Result, error)
 	QueuedMessageTaskIDs(ctx context.Context, projectID int64) ([]int64, error)
 	QueuedTaskIDs(ctx context.Context, projectID int64) ([]int64, error)
-	ReclaimLeadStartClaim(ctx context.Context, arg ReclaimLeadStartClaimParams) (sql.Result, error)
-	ReleaseLeadStart(ctx context.Context, arg ReleaseLeadStartParams) error
 	ReleaseSandbox(ctx context.Context, arg ReleaseSandboxParams) error
 	ResetProgress(ctx context.Context, arg ResetProgressParams) error
 	ResourceLeaseBySource(ctx context.Context, sourceKey string) (ResourceLeaseBySourceRow, error)

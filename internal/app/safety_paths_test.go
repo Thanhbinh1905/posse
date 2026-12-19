@@ -148,7 +148,7 @@ func TestTeardownDiscardCommandRequiresApprovalBeforeDestructiveEffects(t *testi
 		t.Fatalf("refused discard changed Sandbox ownership: %#v, %v", sandboxes, err)
 	}
 	var approvals, tornDown int
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM approvals WHERE task_id=? AND action='discard'`, taskID).Scan(&approvals); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM decisions WHERE origin LIKE 'authority:%' AND answer='approve' AND task_id=? AND kind='discard'`, taskID).Scan(&approvals); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM tasks WHERE id=? AND state='closed'`, taskID).Scan(&tornDown); err != nil {

@@ -190,7 +190,7 @@ func TestLocalMergeReportsConcurrentTeardownOutcomeExactlyOnce(t *testing.T) {
 				query := `SELECT
 				 (SELECT COUNT(*) FROM tasks WHERE id=? AND (landed_ref<>'' OR close_reason='merged')),
 				 (SELECT COUNT(*) FROM tasks WHERE id=? AND state='closed'),
-				 (SELECT COUNT(*) FROM approvals WHERE task_id=? AND action='merge'),
+				 (SELECT COUNT(*) FROM decisions WHERE origin LIKE 'authority:%' AND answer='approve' AND task_id=? AND kind='merge'),
 				 (SELECT COUNT(*) FROM actions WHERE state='pending' AND task_id=?)`
 				if err := db.QueryRowContext(context.Background(), query, task.ID, task.ID, task.ID, task.ID).Scan(&mergedCount, &tornDownCount, &approvalCount, &intentCount); err != nil {
 					return err
@@ -490,7 +490,7 @@ func TestRealCLIIntentCrashMatrix(t *testing.T) {
 				if item.step == "sandbox.release" && item.phase == "after" {
 					if err := fixture.openDB(t, func(db *store.DB) error {
 						var savedSHA string
-						if err := db.QueryRowContext(context.Background(), `SELECT branch_sha FROM approvals WHERE task_id=? AND action='discard' ORDER BY at DESC,id DESC LIMIT 1`, fixture.taskDBID).Scan(&savedSHA); err != nil {
+						if err := db.QueryRowContext(context.Background(), `SELECT json_extract(answer_reason,'$.branch_sha') FROM decisions WHERE origin LIKE 'authority:%' AND answer='approve' AND task_id=? AND kind='discard' ORDER BY answered_at DESC,id DESC LIMIT 1`, fixture.taskDBID).Scan(&savedSHA); err != nil {
 							return err
 						}
 						if savedSHA != branchSHA {
@@ -652,7 +652,7 @@ func TestRealCLIIntentCrashMatrix(t *testing.T) {
 				}
 				if err := fixture.openDB(t, func(db *store.DB) error {
 					var approvals, notices int
-					if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM approvals WHERE task_id=? AND action='discard'`, fixture.taskDBID).Scan(&approvals); err != nil {
+					if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM decisions WHERE origin LIKE 'authority:%' AND answer='approve' AND task_id=? AND kind='discard'`, fixture.taskDBID).Scan(&approvals); err != nil {
 						return err
 					}
 					if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM notices WHERE project_id=? AND task_id=? AND kind='posse_error'`, fixture.project.ID, fixture.taskDBID).Scan(&notices); err != nil {

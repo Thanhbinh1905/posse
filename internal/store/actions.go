@@ -159,7 +159,7 @@ func (db *DB) RecordDiscardApprovalForAction(ctx context.Context, intentID int64
 		}
 		return approvedSHA, nil
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO approvals(task_id,action,user_quote,branch_sha,at) VALUES(?,'discard',?,?,?)`, taskID, quote, branchSHA, time.Now().UnixMilli()); err != nil {
+	if _, err := tx.ExecContext(ctx, recordAuthoritySQL, "discard", quote, "user", branchSHA, "", "", time.Now().UnixMilli(), taskID); err != nil {
 		return "", err
 	}
 	payload["discard_approval_recorded"] = json.RawMessage("true")

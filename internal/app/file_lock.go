@@ -31,6 +31,14 @@ func (e *fileLockWaitError) Error() string {
 
 func (e *fileLockWaitError) Unwrap() error { return store.ErrBusy }
 
+func acquireLeadLock(ctx context.Context, home, project string) (*os.File, error) {
+	dir := filepath.Join(home, "projects", project)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return nil, err
+	}
+	return acquireFileLockWithin(ctx, filepath.Join(dir, "lead.lock"), 0)
+}
+
 func acquireAdmissionLock(ctx context.Context, projectHome string) (*os.File, error) {
 	if err := os.MkdirAll(projectHome, 0o700); err != nil {
 		return nil, err

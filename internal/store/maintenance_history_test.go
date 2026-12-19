@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -70,70 +69,7 @@ func newMaintenanceHistoryFixture(t *testing.T) maintenanceHistoryFixture {
 	f.merged = create(102, StateMerged, "posse:shop:t102")
 	f.spawning = create(103, StateSpawning, "")
 	// A long-running Project has evaluated all of these for Decisions.
-	if err := db.AdvanceDecisionNoticeCursor(ctx, project.ID, f.reviewCapNotice); err != nil {
-		t.Fatal(err)
-	}
 	return f
-}
-
-func noticeIDs(notices []Notice) []int64 {
-	ids := make([]int64, 0, len(notices))
-	for _, notice := range notices {
-		ids = append(ids, notice.ID)
-	}
-	return ids
-}
-
-// Decision reconciliation runs on every command. Its Notice lookups must
-// return only live Tasks' Notices and read them through index ranges, so their
-// cost does not grow with torn-down Tasks or evaluated Notices (#486).
-func TestDecisionNoticeLookupsSkipProjectHistory(t *testing.T) {
-	ctx := context.Background()
-	f := newMaintenanceHistoryFixture(t)
-
-	sources, err := f.db.DecisionSourceNotices(ctx, f.project.ID)
-	if err != nil || len(sources) != 1 || sources[0].ID != f.mergeReadyNotice {
-		t.Fatalf("decision source Notices = %v, %v; want only live merge_ready %d", noticeIDs(sources), err, f.mergeReadyNotice)
-	}
-
-	// A new Notice past the cursor is still a decision source.
-	fresh, err := f.db.CreateNotice(ctx, Notice{ProjectID: f.project.ID, Kind: "task_done", Summary: "fresh"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	sources, err = f.db.DecisionSourceNotices(ctx, f.project.ID)
-	if err != nil || len(sources) != 2 || sources[0].ID != f.mergeReadyNotice || sources[1].ID != fresh {
-		t.Fatalf("decision source Notices = %v, %v; want [%d %d]", noticeIDs(sources), err, f.mergeReadyNotice, fresh)
-	}
-
-	for name, query := range map[string]string{
-		"DecisionSourceNotices": decisionSourceNoticesQuery,
-	} {
-		rows, err := f.db.QueryContext(ctx, "EXPLAIN QUERY PLAN "+query, f.project.ID, f.project.ID, f.project.ID)
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		var plan []string
-		for rows.Next() {
-			var id, parent, unused int
-			var detail string
-			if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
-				t.Fatal(err)
-			}
-			plan = append(plan, detail)
-		}
-		if err := rows.Err(); err != nil {
-			t.Fatal(err)
-		}
-		if err := rows.Close(); err != nil {
-			t.Fatal(err)
-		}
-		for _, step := range plan {
-			if (strings.HasPrefix(step, "SCAN ") && !strings.HasPrefix(step, "SCAN g VIRTUAL TABLE")) || strings.HasSuffix(step, "notices_project_id_idx (project_id=?)") {
-				t.Fatalf("%s walks Project history: %q in plan\n%s", name, step, strings.Join(plan, "\n"))
-			}
-		}
-	}
 }
 
 func TestMaintenanceTaskLookupsReturnOnlyMatchingTasks(t *testing.T) {

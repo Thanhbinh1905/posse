@@ -77,19 +77,13 @@ func (s *Service) retryPendingLaunches(ctx context.Context, db *store.DB, projec
 // refillQueuedTasks reuses the admitted plan and the normal spawn-intent
 // launcher. ClaimQueuedTask reserves both capacity and the Task branch
 // atomically before the launcher can allocate scratch, a Sandbox or a pane.
-const queuedDeclineRecheck = 2 * time.Minute
-
 // refillQueuedTasks admits queued Tasks into free Worker slots. It returns how
 // many left the queue, also when a later admission fails. Admission checks
 // read the forge and origin, so other callers check at most one Task per free
-// slot and skip declined Tasks, which only the Watch checks again.
+// slot. Watch retries branch conflicts.
 func (s *Service) refillQueuedTasks(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, watch bool) (int, error) {
 	admitted := 0
 	home, err := s.homePath()
-	if err != nil {
-		return admitted, err
-	}
-	declines, err := db.QueuedTaskDeclines(ctx, project.ID)
 	if err != nil {
 		return admitted, err
 	}
@@ -117,28 +111,14 @@ func (s *Service) refillQueuedTasks(ctx context.Context, db *store.DB, project s
 			if attempted[taskID] {
 				continue
 			}
-			decline, declined := declines[taskID]
-			if declined && strings.HasPrefix(decline.Reason, "required harness unavailable:") {
-				queued, err := db.TaskByID(ctx, project.ID, taskID)
+			if !watch {
+				blocked, err := db.NoticeOnceExists(ctx, taskID, "task_stuck", "branch_conflict")
 				if err != nil {
 					return admitted, err
 				}
-				plan, err := queued.AdmittedPlan()
-				if err != nil {
-					return admitted, admittedPlanFailure(err)
+				if blocked {
+					continue
 				}
-				if plan != nil {
-					if _, err := lookPathOutsidePrivateHomes(agentCLIName(plan.Launch.Profile.Kind), home); err == nil {
-						if err := db.ClearQueuedTaskDecline(ctx, taskID); err != nil {
-							return admitted, err
-						}
-						delete(declines, taskID)
-						declined = false
-					}
-				}
-			}
-			if declined && (!watch || time.Since(decline.CheckedAt) < queuedDeclineRecheck) {
-				continue
 			}
 			queued, err := db.TaskByID(ctx, project.ID, taskID)
 			if err != nil {
@@ -259,10 +239,6 @@ func frozenLaunchConfig(cfg config.Config, plan *store.Plan) (config.Config, dis
 func (s *Service) admitQueuedTask(ctx context.Context, db *store.DB, home string, project store.Project, cfg config.Config, queued store.Task, plan *store.Plan, inline bool) (bool, error) {
 	command := agentCLIName(plan.Launch.Profile.Kind)
 	if _, err := lookPathOutsidePrivateHomes(command, home); err != nil {
-		reason := fmt.Sprintf("required harness unavailable: %s is not installed on the recorded User shell PATH or service PATH", command)
-		if err := db.RecordQueuedTaskDecline(ctx, queued.ID, reason); err != nil {
-			return false, err
-		}
 		summary := fmt.Sprintf("Queued Task %s cannot start because %s is unavailable; repair the User shell PATH or install the harness, then Watch will retry", taskIDString(queued.Seq), command)
 		if _, err := db.RaiseNotice(ctx, store.Notice{ProjectID: project.ID, TaskID: queued.ID, Kind: "task_stuck", Summary: summary, DataJSON: `{"posture":"harness_unavailable"}`, CreatedAt: currentTime()}, "harness_unavailable:"+command); err != nil {
 			return false, err
@@ -288,18 +264,8 @@ func (s *Service) admitQueuedTask(ctx context.Context, db *store.DB, home string
 	}
 	if err := checkBranch(ctx, db, project, branch, members); err != nil {
 		if errors.Is(err, store.ErrTaskBranchExists) || cli.Is(err, "sandbox_exists") {
-			current, lookupErr := db.TaskByID(ctx, project.ID, queued.ID)
-			if lookupErr != nil {
-				return false, lookupErr
-			}
-			if current.State != store.StateQueued {
-				return false, nil
-			}
-			return false, db.RecordQueuedTaskDecline(ctx, queued.ID, err.Error())
+			return false, db.CreateNoticeOnce(ctx, store.Notice{ProjectID: project.ID, TaskID: queued.ID, Kind: "task_stuck", Summary: err.Error(), DataJSON: `{"posture":"branch_conflict"}`, CreatedAt: currentTime()}, "branch_conflict")
 		}
-		return false, err
-	}
-	if err := db.ClearQueuedTaskDecline(ctx, queued.ID); err != nil {
 		return false, err
 	}
 	if !inline && s.DetachQueuedLaunch {

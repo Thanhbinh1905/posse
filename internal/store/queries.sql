@@ -1,7 +1,3 @@
--- name: InsertApproval :exec
-INSERT INTO approvals(task_id, action, user_quote, at)
-VALUES (?, ?, ?, ?);
-
 -- name: ResourceLeasesByScope :many
 SELECT id, resource_type, scope_root, scope_path, owner_project_id,
        COALESCE(owner_task_id, 0), owner, source_key, custody_token, intent_id,
@@ -63,9 +59,6 @@ WHERE m.state != 'idle' ORDER BY m.project_id, m.n;
 -- name: ResourceSandboxLeases :many
 SELECT id, mount_id FROM resource_leases WHERE mount_id IS NOT NULL ORDER BY id;
 
--- name: CountApproval :one
-SELECT COUNT(*) FROM approvals WHERE task_id = ? AND action = ?;
-
 -- name: TouchProjectForTask :exec
 UPDATE projects SET last_activity_at = ? WHERE projects.id = (SELECT project_id FROM tasks WHERE tasks.id = ?);
 
@@ -95,20 +88,6 @@ UPDATE projects SET down_at = ? WHERE id = ?;
 
 -- name: ClearDownProjectLead :exec
 UPDATE projects SET lead_pane_id = '', lead_label = '', lead_absent_since = 0 WHERE id = ? AND down_at != 0;
-
--- name: InsertLeadStartClaim :execresult
-INSERT INTO lead_start_claims(project_id, claimed_at, holder, pid) VALUES (?, ?, ?, ?)
-ON CONFLICT(project_id) DO NOTHING;
-
--- name: ReclaimLeadStartClaim :execresult
-UPDATE lead_start_claims SET claimed_at = ?, holder = ?, pid = ?
-WHERE project_id = ? AND claimed_at = ? AND holder = ? AND pid = ?;
-
--- name: LeadStartClaim :one
-SELECT claimed_at, holder, pid FROM lead_start_claims WHERE project_id = ?;
-
--- name: ReleaseLeadStart :exec
-DELETE FROM lead_start_claims WHERE project_id = ? AND holder = ? AND pid = ?;
 
 -- name: MoveProject :exec
 UPDATE projects SET root = ?, default_branch = ?, status = 'active', last_activity_at = ? WHERE id = ?;

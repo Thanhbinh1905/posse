@@ -275,7 +275,7 @@ func TestPermissionTemplatesRequireConsentThroughCLI(t *testing.T) {
 		t.Fatalf("registered Lead child: %v %s", err, output)
 	}
 	var recorded string
-	if err := f.db.QueryRowContext(context.Background(), "SELECT user_quote FROM config_approvals ORDER BY id DESC LIMIT 1").Scan(&recorded); err != nil || recorded != quote {
+	if err := f.db.QueryRowContext(context.Background(), "SELECT json_extract(data_json,'$.user_quote') FROM events WHERE kind='config_set' ORDER BY id DESC LIMIT 1").Scan(&recorded); err != nil || recorded != quote {
 		t.Fatalf("child consent record=%q err=%v", recorded, err)
 	}
 	unbound := exec.Command(f.binary, "config", "set", "sandbox.setup", "[]", "--project", "shop", "--user-approved", "claimed consent")

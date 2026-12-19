@@ -91,9 +91,6 @@ func (s *Service) pollPullRequests(ctx context.Context, db *store.DB, project st
 			failures = append(failures, err.Error())
 		}
 	}
-	if err := s.retrySpecReadyChecks(ctx, db, project, cfg); err != nil {
-		failures = append(failures, err.Error())
-	}
 	if err := s.raiseMergeReady(ctx, db, project); err != nil {
 		failures = append(failures, err.Error())
 	}

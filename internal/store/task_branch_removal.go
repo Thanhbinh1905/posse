@@ -6,8 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 )
+
+const branchTipSQL = `SELECT json_extract(payload_json,'$.branch_tip') FROM actions WHERE project_id=? AND task_id=? AND command='teardown' AND json_extract(payload_json,'$.branch_ref')=? ORDER BY id DESC LIMIT 1`
 
 var ErrTaskBranchRemovalTipChanged = errors.New("Task branch changed since safe removal was authorized")
 
@@ -29,7 +30,7 @@ func (db *DB) AuthorizeTaskBranchRemoval(ctx context.Context, projectID, taskID,
 		return fmt.Errorf("branch removal requires its active Teardown branch.remove step")
 	}
 	var recordedTip string
-	err = tx.QueryRowContext(ctx, `SELECT tip FROM task_branch_removal_authorizations WHERE project_id=? AND task_id=? AND ref=?`, projectID, taskID, ref).Scan(&recordedTip)
+	err = tx.QueryRowContext(ctx, branchTipSQL, projectID, taskID, ref).Scan(&recordedTip)
 	if err == nil {
 		if recordedTip != tip {
 			return ErrTaskBranchRemovalTipChanged
@@ -39,7 +40,7 @@ func (db *DB) AuthorizeTaskBranchRemoval(ctx context.Context, projectID, taskID,
 	if !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO task_branch_removal_authorizations(project_id,task_id,intent_id,ref,tip,authorized_at) VALUES(?,?,?,?,?,?)`, projectID, taskID, intentID, ref, tip, time.Now().UnixMilli()); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE actions SET payload_json=json_set(payload_json,'$.branch_ref',?,'$.branch_tip',?) WHERE id=?`, ref, tip, intentID); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -47,7 +48,7 @@ func (db *DB) AuthorizeTaskBranchRemoval(ctx context.Context, projectID, taskID,
 
 func (db *DB) TaskBranchRemovalAuthorization(ctx context.Context, projectID, taskID int64, ref string) (string, bool, error) {
 	var tip string
-	err := db.QueryRowContext(ctx, `SELECT tip FROM task_branch_removal_authorizations WHERE project_id=? AND task_id=? AND ref=?`, projectID, taskID, ref).Scan(&tip)
+	err := db.QueryRowContext(ctx, branchTipSQL, projectID, taskID, ref).Scan(&tip)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
 	}

@@ -338,7 +338,7 @@ func TestPreferencesSetWritesUserAndProjectLayersWithoutQuote(t *testing.T) {
 	}
 	defer db.Close()
 	var approvals int
-	if err := db.QueryRowContext(context.Background(), `SELECT count(*) FROM config_approvals`).Scan(&approvals); err != nil || approvals != 0 {
+	if err := db.QueryRowContext(context.Background(), `SELECT count(*) FROM events WHERE kind='config_set'`).Scan(&approvals); err != nil || approvals != 0 {
 		t.Fatalf("User-shell preferences writes recorded %d approvals, err=%v", approvals, err)
 	}
 }
@@ -377,7 +377,7 @@ func TestPreferencesSetRequiresAndRecordsLeadConsent(t *testing.T) {
 	}
 	defer db.Close()
 	var key, action, value, recordedQuote string
-	if err := db.QueryRowContext(context.Background(), `SELECT key,action,value,user_quote FROM config_approvals WHERE project_id=?`, f.project.ID).Scan(&key, &action, &value, &recordedQuote); err != nil {
+	if err := db.QueryRowContext(context.Background(), `SELECT json_extract(data_json,'$.key'),json_extract(data_json,'$.action'),json_extract(data_json,'$.value'),json_extract(data_json,'$.user_quote') FROM events WHERE kind='config_set' AND project_id=?`, f.project.ID).Scan(&key, &action, &value, &recordedQuote); err != nil {
 		t.Fatal(err)
 	}
 	if key != "preferences.lead" || action != "set" || value != target || recordedQuote != quote {
