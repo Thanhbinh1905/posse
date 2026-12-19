@@ -846,11 +846,6 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 			if err != nil {
 				return err
 			}
-			if sandboxHeld {
-				if err := preserveReportAttachments(ctx, db, home, project, task); err != nil {
-					return err
-				}
-			}
 			if task.Type == "research" {
 				if !sandboxHeld && task.ReportDigest == "" {
 					if task.WorktreePath != "" {
@@ -956,7 +951,7 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 				}
 				if task.Type == "review" || task.Type == "research" {
 					return withSandboxStateLock(ctx, db, func() error {
-						return s.removeResearchReviewBranch(ctx, db, home, project, task)
+						return removeReportBranch(ctx, db, home, project, task)
 					})
 				}
 				if !plan.DeletesBranchOnMerge("") {

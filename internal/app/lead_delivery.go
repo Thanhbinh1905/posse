@@ -168,10 +168,6 @@ func (s *Service) prepareLeadLaunch(home string, project store.Project, cfg conf
 	}
 	if kind == "claude" {
 		launch.Args = append(launch.Args, "--plugin-dir", skills.ClaudePluginDir)
-		launch.Args, err = appendResearchLaunchArgs(context.Background(), home, project, cfg, kind, launch.Args)
-		if err != nil {
-			return leadLaunch{}, err
-		}
 		launch.Args = prependAttributionArgs(kind, cfg.Profiles[cfg.Lead.Profiles[kind]], launch.Args)
 	}
 	if kind == "opencode" && noticeDelivery(kindConfig) == config.NoticeDeliveryOpenCodePlugin {

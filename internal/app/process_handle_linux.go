@@ -5,9 +5,6 @@ package app
 import (
 	"errors"
 	"fmt"
-	"os"
-	"strconv"
-	"strings"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -80,20 +77,4 @@ func (handle *sandboxProcessHandle) Close() error {
 	err := unix.Close(handle.fd)
 	handle.fd = -1
 	return err
-}
-
-func sandboxProcessGroupID(pid int) (int, error) {
-	stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
-	if err != nil {
-		return 0, err
-	}
-	fields := strings.Fields(string(stat)[strings.LastIndexByte(string(stat), ')')+1:])
-	if len(fields) < 3 {
-		return 0, fmt.Errorf("process stat for PID %d has no process group", pid)
-	}
-	group, err := strconv.Atoi(fields[2])
-	if err != nil || group <= 0 {
-		return 0, fmt.Errorf("invalid process group for PID %d", pid)
-	}
-	return group, nil
 }

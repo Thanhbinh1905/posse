@@ -8,7 +8,7 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
-func (s *Service) removeResearchReviewBranch(ctx context.Context, db *store.DB, home string, project store.Project, task store.Task) error {
+func removeReportBranch(ctx context.Context, db *store.DB, home string, project store.Project, task store.Task) error {
 	project.Root = taskRepositoryRoot(project, task)
 	if task.Branch == "" {
 		return nil

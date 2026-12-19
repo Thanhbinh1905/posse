@@ -68,24 +68,6 @@ type Pool struct {
 	KeepIdle int      `toml:"keep_idle" json:"keep_idle"`
 }
 
-// Research bounds tracked native research children (ADR 0029).
-type Research struct {
-	Native         string `toml:"native" json:"native"`
-	MaxActive      int    `toml:"max_active" json:"max_active"`
-	MaxResultBytes int    `toml:"max_result_bytes" json:"max_result_bytes"`
-	MaxOutputBytes int    `toml:"max_output_bytes" json:"max_output_bytes"`
-	Timeout        string `toml:"timeout" json:"timeout"`
-}
-
-// Research modes: tracked admits read-only children through Posse; off leaves
-// harness children unmanaged and refuses `posse research start`.
-const (
-	ResearchTracked = "tracked"
-	ResearchOff     = "off"
-)
-
-var DefaultResearch = Research{Native: ResearchTracked, MaxActive: 2, MaxResultBytes: 256 << 10, MaxOutputBytes: 8 << 20, Timeout: "30m"}
-
 type Retention struct {
 	TaskArtifacts string `toml:"task_artifacts" json:"task_artifacts"`
 }
@@ -222,7 +204,6 @@ type Config struct {
 	CILoop              CILoop                `toml:"ci_loop" json:"ci_loop"`
 	Pool                Pool                  `toml:"pool" json:"pool"`
 	Retention           Retention             `toml:"retention" json:"retention"`
-	Research            Research              `toml:"research" json:"research"`
 	WorkerGoCache       WorkerGoCache         `toml:"worker_go_cache" json:"worker_go_cache"`
 	Sandbox             Sandbox               `toml:"sandbox" json:"sandbox"`
 	Up                  Up                    `toml:"up" json:"up"`
@@ -461,7 +442,7 @@ func removeLegacyGateSettings(path string, values map[string]any) []string {
 			}
 		}
 	}
-	for _, key := range []string{"gate_loop", "budget"} {
+	for _, key := range []string{"gate_loop", "budget", "research"} {
 		if _, found := values[key]; found {
 			delete(values, key)
 			warnings = append(warnings, fmt.Sprintf("%s: %s was removed and is ignored", path, key))
@@ -745,7 +726,6 @@ func defaultMap() map[string]any {
 		},
 		"pool":            map[string]any{"clean": "warm", "setup": []string{}, "keep_idle": 4},
 		"retention":       map[string]any{"task_artifacts": "2160h"},
-		"research":        map[string]any{"native": DefaultResearch.Native, "max_active": DefaultResearch.MaxActive, "max_result_bytes": DefaultResearch.MaxResultBytes, "max_output_bytes": DefaultResearch.MaxOutputBytes, "timeout": DefaultResearch.Timeout},
 		"worker_go_cache": map[string]any{"max_size": DefaultWorkerGoCache.MaxSize, "min_age": DefaultWorkerGoCache.MinAge, "interval": DefaultWorkerGoCache.Interval},
 		"sandbox":         map[string]any{"confine": "auto"},
 		"ci_loop":         map[string]any{"max_fix_rounds": 3, "rerun_cancelled": 1, "flake_window": "168h"},
@@ -790,12 +770,6 @@ func (c *Config) normalizeBuiltins() {
 	}
 	if c.Retention.TaskArtifacts == "" {
 		c.Retention.TaskArtifacts = "2160h"
-	}
-	if c.Research.Native == "" {
-		c.Research.Native = DefaultResearch.Native
-	}
-	if c.Research.Timeout == "" {
-		c.Research.Timeout = DefaultResearch.Timeout
 	}
 	if c.WorkerGoCache.MaxSize == "" {
 		c.WorkerGoCache.MaxSize = DefaultWorkerGoCache.MaxSize
@@ -845,23 +819,8 @@ func (c Config) ValidationIssues(projectFile bool) []error {
 	if !oneOf(c.Defaults.DispatchInheritance, "kind", "lead_profile") {
 		add("defaults.dispatch_inheritance", "must be kind or lead_profile")
 	}
-	if !oneOf(c.Research.Native, ResearchTracked, ResearchOff) {
-		add("research.native", "must be tracked or off")
-	}
 	if c.Knowledge.BudgetBytes < 1 {
 		add("knowledge.budget_bytes", "must be positive")
-	}
-	if c.Research.MaxActive < 1 {
-		add("research.max_active", "must be positive")
-	}
-	if c.Research.MaxResultBytes < 1 {
-		add("research.max_result_bytes", "must be positive")
-	}
-	if c.Research.MaxOutputBytes < c.Research.MaxResultBytes {
-		add("research.max_output_bytes", "must be at least research.max_result_bytes")
-	}
-	if timeout, err := time.ParseDuration(c.Research.Timeout); err != nil || timeout <= 0 {
-		add("research.timeout", "must be a positive duration")
 	}
 	if c.Defaults.RecoveryAttempts < 1 {
 		add("defaults.recovery_attempts", "must be positive")
