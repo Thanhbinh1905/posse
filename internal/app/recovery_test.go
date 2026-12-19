@@ -277,7 +277,7 @@ func (a shellAfterInterruptAdapter) Snapshot(context.Context) (herdr.Snapshot, e
 	return snapshot, nil
 }
 
-func TestUpAllContinuesAcrossProjectsAndRecordsGeneration(t *testing.T) {
+func TestUpAllContinuesAcrossProjects(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
 	alphaRoot, betaRoot := filepath.Join(root, "alpha"), filepath.Join(root, "beta")
@@ -300,12 +300,6 @@ func TestUpAllContinuesAcrossProjectsAndRecordsGeneration(t *testing.T) {
 		if err := db.SetProjectLead(ctx, project.ID, "w-"+project.Name, "w-"+project.Name+":p1", "posse:"+project.Name+":lead"); err != nil {
 			t.Fatal(err)
 		}
-	}
-	if err := db.RememberProjectServerStartedAt(ctx, alpha.ID, "old-generation"); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.RememberProjectServerStartedAt(ctx, beta.ID, "new-generation"); err != nil {
-		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
@@ -333,20 +327,5 @@ func TestUpAllContinuesAcrossProjectsAndRecordsGeneration(t *testing.T) {
 	}
 	if adapter.CallCount("agent.start") != 0 {
 		t.Fatalf("up --all restarted beta's running Lead: %#v", adapter.Calls)
-	}
-	db, err = store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	for _, project := range []store.Project{alpha, beta} {
-		generation, err := db.ProjectServerStartedAt(ctx, project.ID)
-		want := "new-generation"
-		if project.ID == alpha.ID {
-			want = "old-generation" // Invalid config must leave recovery pending.
-		}
-		if err != nil || generation != want {
-			t.Fatalf("Project %s generation = %q, want %q: %v", project.Name, generation, want, err)
-		}
 	}
 }

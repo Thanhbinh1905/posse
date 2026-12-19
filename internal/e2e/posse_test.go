@@ -281,7 +281,7 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 		t.Fatalf("setup did not link the isolated plugin: %s", output)
 	}
 	plugin, err := os.ReadFile(filepath.Join(root, "posse", "plugin", "herdr-plugin.toml"))
-	if err != nil || !strings.Contains(string(plugin), `id = "posse.herdr"`) || !strings.Contains(string(plugin), stableBinary) || !strings.Contains(string(plugin), `"_herdr_started"`) {
+	if err != nil || !strings.Contains(string(plugin), `id = "posse.herdr"`) || !strings.Contains(string(plugin), stableBinary) {
 		t.Fatalf("embedded plugin manifest is incomplete: %s, %v", plugin, err)
 	}
 	for _, fixture := range []struct {
@@ -1126,28 +1126,6 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 		return current.ServerStartedAt != "" && current.ServerStartedAt != beforeRestart.ServerStartedAt
 	}) {
 		t.Fatalf("Herdr restart generation did not change: before=%q after=%q", beforeRestart.ServerStartedAt, afterRestart.ServerStartedAt)
-	}
-	// The startup hook only records the restart; nothing relaunches until the
-	// User restores (ADR 0035).
-	if !waitForCondition(30*time.Second, func() bool {
-		noticeDB, openErr := store.OpenReadOnly(home)
-		if openErr != nil {
-			return false
-		}
-		defer noticeDB.Close()
-		notices, noticesErr := noticeDB.Notices(context.Background(), project.ID, false)
-		if noticesErr != nil {
-			return false
-		}
-		for _, notice := range notices {
-			if notice.Kind == "restore_needed" && strings.Contains(notice.Summary, "recovery-worker") && strings.Contains(notice.Summary, "posse up --all") {
-				return true
-			}
-		}
-		return false
-	}) {
-		pluginLogs, _ := client.Run(context.Background(), "plugin", "log", "list", "--plugin", "posse.herdr")
-		t.Fatalf("Herdr startup did not raise a restore_needed Notice: pluginLogs=%s", pluginLogs)
 	}
 	time.Sleep(3 * time.Second)
 	if workerArgsHeld, _ := os.ReadFile(workerArgsLog); strings.Count(string(workerArgsHeld), "start ") != workerStartsBefore {

@@ -1,7 +1,6 @@
 package app
 
 import (
-	"errors"
 	"fmt"
 	"time"
 
@@ -11,6 +10,8 @@ import (
 
 // watchPassState carries one Project's pass memory from one pass to the next.
 type watchPassState struct {
+	blockedSince    int64
+	blockRaised     bool
 	lastFailures    map[string]string
 	nextIdlePass    time.Time
 	promptedThrough int64
@@ -34,11 +35,11 @@ func (s *Service) watchProjectPass(ctx *axi.Context, db *store.DB, project store
 	if ctx.Context.Err() != nil {
 		return true, ctx.Context.Err()
 	}
-	trackWatchReconcileBlock(ctx, db, fresh, blocked)
+	trackWatchReconcileBlock(ctx, db, fresh, state, blocked)
 	if observed, readErr := db.ProjectByID(ctx.Context, project.ID); readErr == nil && observed.IsParked() {
 		return false, nil
 	}
-	if err != nil && !errors.Is(err, errRecoveryHeld) && !errors.Is(err, errRecoveryDeferred) && !isHerdrUnavailable(err) {
+	if err != nil && !isHerdrUnavailable(err) {
 		fmt.Fprintf(ctx.ErrOut, "Watch reconciliation failed for %s: %v\n", project.Name, err)
 		recordWatchFailure(ctx, db, project.ID, state.lastFailures, "reconcile", err)
 	}

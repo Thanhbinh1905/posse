@@ -511,12 +511,7 @@ func TestPRPollPartialGraphQLFailureDoesNotStarveMergedWorker(t *testing.T) {
 			return false
 		}) {
 			calls, _ := os.ReadFile(fixture.ghLog)
-			watch, _ := fixture.db.ProjectWatchState(context.Background(), fixture.project.ID)
-			t.Fatalf("%v: invalid PR raised no pr_closed Notice: notices=%#v watch=%#v ghCalls=%q", command, notices, watch, calls)
-		}
-		watch, err := fixture.db.ProjectWatchState(context.Background(), fixture.project.ID)
-		if err != nil || watch.PRConsecutiveFailures != 0 {
-			t.Fatalf("target-specific failure blocked healthy project polling: %#v, %v", watch, err)
+			t.Fatalf("%v: invalid PR raised no pr_closed Notice: notices=%#v ghCalls=%q", command, notices, calls)
 		}
 		bad := fixture.mustTask(t, "t2")
 		if legacyState(bad) != stateMerging {

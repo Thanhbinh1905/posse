@@ -16,6 +16,3 @@ command = [{{POSSE_BINARY}}, "_event", "herdr", "pane.closed"]
 [[events]]
 on = "workspace.closed"
 command = [{{POSSE_BINARY}}, "_event", "herdr", "workspace.closed"]
-
-[[startup]]
-command = [{{POSSE_BINARY}}, "_herdr_started"]

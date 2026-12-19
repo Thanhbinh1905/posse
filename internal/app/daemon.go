@@ -139,7 +139,7 @@ func (s *Service) runDaemon(ctx *axi.Context, args []string) error {
 	}, logf)
 	stop()
 	if !s.stopWatchMaintenance(4 * time.Second) {
-		logf("Watch maintenance shutdown timed out; unfinished poll claims will expire")
+		logf("Watch maintenance shutdown timed out")
 	}
 	return err
 }

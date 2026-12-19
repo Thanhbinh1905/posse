@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing/fstest"
 	"time"
 
@@ -28,6 +29,7 @@ import (
 var migrationFiles embed.FS
 
 type DB struct {
+	watches sync.Map
 	*sql.DB
 	Path    string
 	queries *dbgen.Queries
@@ -1835,21 +1837,6 @@ func (db *DB) ReleaseExpiredDeliveryClaims(ctx context.Context, before int64) er
 	}
 	_, err := db.ExecContext(ctx, `UPDATE messages SET status='withdrawn',claim_token='',claimed_at=0 WHERE status='interrupting' AND claimed_at>0 AND claimed_at<=?`, before)
 	return err
-}
-
-// AckUndeliveredNotices quietly handles undelivered Notices of one kind that
-// no longer need the Lead, such as restore_needed after a restore.
-func (db *DB) AckUndeliveredNotices(ctx context.Context, projectID int64, kind string, at int64) (int64, error) {
-	result, err := db.ExecContext(ctx, `UPDATE notices SET acked_at=?
-		WHERE project_id=? AND kind=? AND acked_at IS NULL AND claimed_at=0`, at, projectID, kind)
-	if err != nil {
-		return 0, err
-	}
-	count, err := result.RowsAffected()
-	if err != nil || count == 0 {
-		return count, err
-	}
-	return count, nil
 }
 
 func (db *DB) ProjectByRoot(ctx context.Context, root string) (Project, error) {
