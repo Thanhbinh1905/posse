@@ -137,7 +137,7 @@ func (s *Service) commands() *axi.Command {
 		{Name: "heavy", Usage: "$ heavy --status | heavy [--class cpu|reviewer] -- <command>", Summary: "Run a command after acquiring a machine-wide slot, or list current holders.", Handler: s.heavyCommand},
 		{Name: "decide", Usage: "$ decide <decision> <answer> [--quote <text>]", Summary: "Answer a merge, discard or question Decision.", Handler: s.decide},
 		{Name: "start", Usage: "$ start <brief.md> [--name <short>] [--profile p] [--user-approved <quote>] [--queue]", Summary: "Start a Worker from a Brief with an optional display name. Positional paths and `--brief <file>` are accepted. `--user-approved` scopes consent to explicit Brief preferences; `--queue` admits it durably until prerequisites and capacity permit dispatch.", Handler: s.spawn},
-		{Name: "signal", Usage: "$ signal <done|ask|fail> <note>|--note-file <path|-> [--pr <url>] [--verdict <verdict>] [--findings <file>] [--report <file>] [--attach <file-or-directory>]...", Summary: "Declare a Worker's done, ask or fail; done records facts such as no_pr and is refused only while a configured skill has no recorded use. --attach is for Research or Review done Signals; Change evidence belongs in publish --proof-file.", Handler: s.signal},
+		{Name: "signal", Usage: "$ signal <done|ask|fail> <note>|--note-file <path|-> [--pr <url>] [--verdict <verdict>] [--findings <file>] [--report <file>] [--file <file-or-directory>]...", Summary: "Declare a Worker's done, ask or fail; done records facts such as no_pr and is refused only while a configured skill has no recorded use. --file is for Research or Review done Signals; Change evidence belongs in publish --proof-file.", Handler: s.signal},
 		{Name: "publish", Usage: "$ publish [--repo <member>] [--rewrite --user-approved <User's words>] [<summary>|--summary-file <path|->] [--verify <command -> result>]... [--verify-file <path|->]... [--proof <markdown>]... [--proof-file <path|->]... [--risk <markdown>]... [--risk-file <path|->]...", Summary: "Publish this PR-mode Change Task. Reuse leaves the existing title and body unchanged. Repeated --verify, --proof and --risk values are retained in order. Risk must state how to roll back, for example a `Rollback: <how to revert>` line.", Handler: s.publish},
 		{Name: "brief", Summary: "Reprint this Worker's launch Brief.", Handler: s.brief},
 		{Name: "status", Usage: "$ status [<task>] [--full] | status --all | status --context", Summary: "Inspect Tasks and Decisions, one Task in full, or this Worker's admitted plan.", Handler: s.status},
@@ -172,11 +172,6 @@ func (s *Service) commands() *axi.Command {
 		{Name: "_pi-lead", Summary: "Write the Pi Lead Notice receiver of this binary and print its path; without --launched, only in a Pi Lead pane whose Notices use the Pi extension.", Hidden: true, Handler: s.piLead},
 		{Name: "_adapter", Hidden: true, Subcommands: []*axi.Command{
 			{Name: "dashboard", Hidden: true, MachineJSON: true, Handler: s.adapterDashboard},
-			{Name: "research", Hidden: true, Subcommands: []*axi.Command{
-				{Name: "start", Hidden: true, MachineJSON: true, Handler: s.legacyAdapterResearch(s.researchStart)},
-				{Name: "wait", Hidden: true, MachineJSON: true, Handler: s.legacyAdapterResearch(s.researchWait)},
-				{Name: "cancel", Hidden: true, MachineJSON: true, Handler: s.legacyAdapterResearch(s.researchCancel)},
-			}},
 		}},
 	}
 	return root

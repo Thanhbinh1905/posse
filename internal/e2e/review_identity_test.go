@@ -175,7 +175,7 @@ func TestFinishedReviewTaskReleasesIgnoredCacheAndMount(t *testing.T) {
 	if err := os.WriteFile(reportPath, []byte("Review passed.\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	signalReviewPolicyTask(t, fixture, review, "--report", reportPath, "--verdict", "pass")
+	signalReviewPolicyTask(t, fixture, review, "--report", reportPath, "--file", docPath, "--verdict", "pass")
 	command := exec.Command(fixture.binary, "close", "t2")
 	command.Dir = fixture.repo
 	command.Env = setEnv(fixture.leadEnv, "POSSE_INTENT_CRASH_AT", "teardown:after:report.attachments")
@@ -215,73 +215,6 @@ func TestFinishedReviewTaskReleasesIgnoredCacheAndMount(t *testing.T) {
 	savedDocPath := filepath.Join(fixture.home, "projects", fixture.project.Name, "tasks", "t2", "docs", "spec.md")
 	if contents, err := os.ReadFile(savedDocPath); err != nil || string(contents) != "review evidence attachment\n" {
 		t.Fatalf("Teardown did not preserve the Report attachment: %q %v", contents, err)
-	}
-}
-
-func TestReviewAttachmentConflictCanBeDiscardedWithApproval(t *testing.T) {
-	t.Parallel()
-	fixture := reviewIdentityFixture(t)
-	if code, output := startReviewIdentityTask(t, fixture, "Conflict author", "author", ""); code != 0 {
-		t.Fatalf("start author Task: %s", output)
-	}
-	if code, output := startReviewIdentityTask(t, fixture, "Conflict review", "reviewer", "t1"); code != 0 {
-		t.Fatalf("start Review Task: %s", output)
-	}
-	review, err := fixture.db.Task(context.Background(), fixture.project.ID, "t2")
-	if err != nil {
-		t.Fatal(err)
-	}
-	docPath := filepath.Join(review.WorktreePath, "docs", "spec.md")
-	if err := os.MkdirAll(filepath.Dir(docPath), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(docPath, []byte("unsaved Review attachment\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	conflictPath := filepath.Join(fixture.home, "projects", fixture.project.Name, "tasks", "t2", "docs", "spec.md")
-	if err := os.MkdirAll(filepath.Dir(conflictPath), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(conflictPath, []byte("previous partial attachment\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	reportPath := filepath.Join(review.WorktreePath, "report.md")
-	if err := os.WriteFile(reportPath, []byte("Review passed.\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	signalReviewPolicyTask(t, fixture, review, "--report", reportPath, "--verdict", "pass")
-	code, output := runReviewIdentityCLI(t, fixture, "close", "t2")
-	if code != 1 || !strings.Contains(output, "discard_needs_quote") || !strings.Contains(output, "conflicts with an existing saved file") {
-		t.Fatalf("Teardown did not stop at the existing saved-file conflict: code=%d output=%s", code, output)
-	}
-	current, err := fixture.db.Task(context.Background(), fixture.project.ID, "t2")
-	if err != nil || legacyState(current) != stateReported {
-		t.Fatalf("Review Task changed state after attachment conflict: %q %v", current.State, err)
-	}
-	sandbox, err := fixture.db.SandboxByTask(context.Background(), review.ID)
-	if err != nil || sandbox.State != "held" || sandbox.TaskID != review.ID {
-		t.Fatalf("attachment conflict released the Review Mount: %#v %v", sandbox, err)
-	}
-	quote := "User approved discarding the conflicting Review attachment"
-	if code, output := runReviewIdentityCLI(t, fixture, "close", "t2", "--discard", "--user-approved", quote); code != 0 {
-		t.Fatalf("User-approved discard: %s", output)
-	}
-	current, err = fixture.db.Task(context.Background(), fixture.project.ID, "t2")
-	if err != nil || legacyState(current) != stateTornDown {
-		t.Fatalf("Review Task after approved discard = %q %v", current.State, err)
-	}
-	sandboxes, err := fixture.db.Sandboxes(context.Background(), fixture.project.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	released := false
-	for _, candidate := range sandboxes {
-		if candidate.ID == review.SandboxID && candidate.State == "idle" && candidate.TaskID == 0 {
-			released = true
-		}
-	}
-	if !released {
-		t.Fatalf("approved discard did not release Review Mount %d: %#v", review.SandboxID, sandboxes)
 	}
 }
 

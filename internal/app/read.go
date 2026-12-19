@@ -767,11 +767,6 @@ func (s *Service) taskStatus(ctx *axi.Context, args []string) error {
 			view["reason"] = reason
 		}
 	}
-	if children, err := taskResearchViews(ctx.Context, db, task); err != nil {
-		return err
-	} else if len(children) > 0 {
-		view["research_children"] = children
-	}
 	if task.Type == "research" {
 		view["report_digest"] = task.ReportDigest
 		if task.ReportKind != "" {
@@ -1120,11 +1115,6 @@ func taskDisplayName(task store.Task) string {
 }
 
 func taskCLIName(task store.Task) string { return taskIDString(task.Seq) }
-
-func firstLine(text string) string {
-	line, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
-	return line
-}
 
 func truncate(value string, limit int) string {
 	if len(value) <= limit {

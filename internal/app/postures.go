@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"slices"
@@ -86,7 +87,7 @@ func (s *Service) refreshWorktreeChange(ctx context.Context, db *store.DB, proje
 	if err != nil {
 		return err
 	}
-	if hash := digestText(state); hash != row.LastWorktreeHash {
+	if hash := fmt.Sprintf("%x", sha256.Sum256([]byte(state))); hash != row.LastWorktreeHash {
 		row.LastWorktreeHash, row.LastProgressAt = hash, now.UnixMilli()
 		return db.UpdateProgress(ctx, row.ID, hash, row.LastProgressAt)
 	}

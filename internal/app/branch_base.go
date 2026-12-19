@@ -134,16 +134,6 @@ func commitsAheadOfBase(ctx context.Context, worktree, base string) (string, err
 	return gitOutput(ctx, worktree, "rev-list", "--count", "HEAD")
 }
 
-// revisionOrEmptyTree returns rev, or the empty tree while rev names a branch
-// with no commit yet, so a diff before the first commit lists every file.
-func revisionOrEmptyTree(ctx context.Context, dir, rev string) (string, error) {
-	_, err := gitOutput(ctx, dir, "rev-parse", "--verify", "--quiet", rev+"^{commit}")
-	if err == nil || !gitRefMissing(err) {
-		return rev, err
-	}
-	return gitOutput(ctx, dir, "hash-object", "-t", "tree", "/dev/null")
-}
-
 // gitRefMissing reports whether `git rev-parse --verify --quiet` failed only
 // because the revision does not exist.
 func gitRefMissing(err error) bool {

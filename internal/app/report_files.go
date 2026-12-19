@@ -1,0 +1,194 @@
+package app
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/thanhbinh1905/posse/internal/store"
+)
+
+func isGitMetadataPath(path string) bool {
+	for _, component := range strings.Split(filepath.ToSlash(path), "/") {
+		if component == ".git" {
+			return true
+		}
+	}
+	return false
+}
+
+func isWorkspaceControlPath(path string) bool {
+	return oneOfString(path, "report.md", "brief.md", "launch.md", "relaunch.md", "findings.toon")
+}
+
+func workspaceRelativePathWithin(root, path string) bool {
+	relative, err := filepath.Rel(root, path)
+	return err == nil && relative != ".." && !filepath.IsAbs(relative) && !strings.HasPrefix(relative, ".."+string(os.PathSeparator))
+}
+
+func safeAttachmentDestination(root, path string) error {
+	for parent := filepath.Dir(path); parent != root && parent != filepath.Dir(root); parent = filepath.Dir(parent) {
+		info, err := os.Lstat(parent)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("report attachment directory %q is not a directory", parent)
+		}
+	}
+	return nil
+}
+
+const explicitAttachmentMaxBytes = 10 << 20
+
+func saveExplicitAttachments(task store.Task, home string, project store.Project, supplied []string) error {
+	worktree, err := filepath.Abs(task.WorktreePath)
+	if err != nil {
+		return err
+	}
+	scratch, err := validatedTaskScratchRoot(home, project, task)
+	if err != nil {
+		return fmt.Errorf("invalid Task scratch directory: %w", err)
+	}
+	destination := filepath.Join(home, "projects", project.Name, "tasks", taskIDString(task.Seq))
+	type attachmentCopy struct {
+		target   string
+		contents []byte
+	}
+	var copies []attachmentCopy
+	var totalBytes int64
+	targets := map[string]bool{}
+	for _, suppliedPath := range supplied {
+		path, err := filepath.Abs(suppliedPath)
+		if err != nil {
+			return err
+		}
+		root, prefix := "", ""
+		for _, candidate := range []struct{ path, prefix string }{{worktree, ""}, {scratch, "scratch"}} {
+			if workspaceRelativePathWithin(candidate.path, path) {
+				root, prefix = candidate.path, candidate.prefix
+				break
+			}
+		}
+		if root == "" {
+			return fmt.Errorf("attachment must stay inside the Worker's worktree (Sandbox) or this Task's scratch directory")
+		}
+		relative, err := filepath.Rel(root, path)
+		if err != nil || relative == "." || isGitMetadataPath(relative) {
+			return fmt.Errorf("invalid attachment %q", suppliedPath)
+		}
+		err = filepath.WalkDir(path, func(source string, entry os.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if entry.IsDir() {
+				return nil
+			}
+			name, err := filepath.Rel(path, source)
+			if err != nil {
+				return err
+			}
+			attachmentPath := filepath.Join(relative, name)
+			if isGitMetadataPath(attachmentPath) {
+				return fmt.Errorf("attachment %q contains reserved Git metadata", source)
+			}
+			if isWorkspaceControlPath(attachmentPath) || attachmentPath == reportBundleManifestName || prefix == "" && taskMetadataPath(attachmentPath) {
+				return fmt.Errorf("invalid attachment %q", source)
+			}
+			name = filepath.Join(prefix, attachmentPath)
+			resolvedSource, err := filepath.EvalSymlinks(source)
+			if err != nil || !workspaceRelativePathWithin(root, resolvedSource) {
+				return fmt.Errorf("attachment must stay inside the Worker's worktree (Sandbox) or this Task's scratch directory")
+			}
+			info, err := os.Stat(resolvedSource)
+			if err != nil || !info.Mode().IsRegular() {
+				return fmt.Errorf("attachment %q is not a regular file", source)
+			}
+			if info.Size() > explicitAttachmentMaxBytes-totalBytes {
+				return fmt.Errorf("attachments exceed the %d-byte size limit", explicitAttachmentMaxBytes)
+			}
+			totalBytes += info.Size()
+			target := filepath.Join(destination, name)
+			if err := safeAttachmentDestination(destination, target); err != nil {
+				return err
+			}
+			if targets[target] {
+				return fmt.Errorf("attachment %q conflicts with another supplied attachment", name)
+			}
+			if _, err := os.Lstat(target); err == nil {
+				return fmt.Errorf("attachment %q conflicts with an existing saved file", name)
+			} else if !os.IsNotExist(err) {
+				return err
+			}
+			contents, err := os.ReadFile(resolvedSource)
+			if err != nil {
+				return err
+			}
+			copies = append(copies, attachmentCopy{target: target, contents: contents})
+			targets[target] = true
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+	var written []string
+	for _, copy := range copies {
+		if err := writeFile(copy.target, copy.contents); err != nil {
+			for _, path := range written {
+				if removeErr := os.Remove(path); removeErr != nil && !os.IsNotExist(removeErr) {
+					err = errors.Join(err, removeErr)
+				}
+			}
+			return err
+		}
+		written = append(written, copy.target)
+	}
+	return nil
+}
+
+func walkReportFiles(root string, visit func(path, relative string) error) error {
+	return filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || path == root {
+			return err
+		}
+		relative, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		metadata := taskMetadataPath(relative)
+		if metadata && entry.IsDir() {
+			return filepath.SkipDir
+		}
+		if metadata || entry.IsDir() {
+			return nil
+		}
+		return visit(path, filepath.ToSlash(relative))
+	})
+}
+
+func taskMetadataPath(name string) bool {
+	first, _, _ := strings.Cut(filepath.ToSlash(name), "/")
+	return oneOfString(first, "harness-home", "events", "inputs", "agent-launch.sh", skillUseMarker, legacySkillHookMarker,
+		"brief.md", "launch.md", "relaunch.md", "findings.toon", "findings.json", "task.toml", "task.toml.lock", reportBundleManifestName)
+}
+
+func reportAttachments(home string, project store.Project, task store.Task) ([]string, error) {
+	root := filepath.Join(home, "projects", project.Name, "tasks", taskIDString(task.Seq))
+	var paths []string
+	err := walkReportFiles(root, func(_, relative string) error {
+		if relative != "report.md" {
+			paths = append(paths, relative)
+		}
+		return nil
+	})
+	if os.IsNotExist(err) {
+		return []string{}, nil
+	}
+	return paths, err
+}

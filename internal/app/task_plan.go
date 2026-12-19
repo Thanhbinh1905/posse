@@ -219,11 +219,6 @@ func (s *Service) status(ctx *axi.Context, args []string) error {
 	if heavy.IsWaiting(home, project.Name, taskIDString(task.Seq)) {
 		output = append(output, axi.Field{Key: "waiting", Value: "heavy slot"}, axi.Field{Key: "holders", Value: heavy.HolderSummary()})
 	}
-	if children, err := taskResearchViews(ctx.Context, db, task); err != nil {
-		return err
-	} else if len(children) > 0 {
-		output = append(output, axi.Field{Key: "research_children", Value: children})
-	}
 	return ctx.Print(append(output, axi.Field{Key: "plan", Value: plan}))
 }
 
