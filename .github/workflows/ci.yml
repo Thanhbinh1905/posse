@@ -1,5 +1,6 @@
 # Two tiers. A pull request runs the gate in scripts/preflight.sh, one job per
-# step, and must finish within 5 minutes. A push to main runs the full suite.
+# step or E2E shard, and must finish within 5 minutes. A push to main runs the
+# full suite.
 # Pull requests, including forks, run only on GitHub-hosted runners.
 # No job receives repository secrets or write permissions.
 name: CI
@@ -69,27 +70,116 @@ jobs:
         if: ${{ github.event_name == 'push' }}
         run: go test -race -count=1 -timeout=60m ./...
 
-  e2e:
+  e2e-select:
+    if: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      count: ${{ steps.select.outputs.count }}
+      shards: ${{ steps.select.outputs.shards }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          fetch-depth: 2
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - id: select
+        name: Select the E2E tests this change touches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: python3 scripts/e2e-select.py select --base HEAD^1 --github-output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
+
+  e2e-shard:
+    needs: e2e-select
+    if: ${{ needs.e2e-select.outputs.count != '0' }}
+    name: e2e shard ${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.e2e-select.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
           persist-credentials: false
       - uses: ./.github/actions/go
         with:
           cache: e2e
       - uses: ./.github/actions/herdr
       - uses: ./.github/actions/systemd-user
-      - name: Run the contract suite
+      - name: Run the selected E2E tests
+        env:
+          RUN: ${{ matrix.run }}
+        run: go test -tags=e2e,perf -parallel=4 -count=1 -v -timeout=15m -run "$RUN" ./internal/e2e
+
+  # The required e2e check: on a pull request it passes when every selected
+  # shard passed; on a push to main it runs every E2E test.
+  e2e:
+    needs: [e2e-select, e2e-shard]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - name: Require the selected E2E shards to pass
         if: ${{ github.event_name == 'pull_request' }}
-        run: scripts/preflight.sh contract
+        env:
+          SELECT: ${{ needs.e2e-select.result }}
+          SHARDS: ${{ needs.e2e-shard.result }}
+          COUNT: ${{ needs.e2e-select.outputs.count }}
+        run: |
+          echo "selection: $SELECT, $COUNT tests; shards: $SHARDS"
+          [ "$SELECT" = success ] || exit 1
+          [ "$SHARDS" = success ] || { [ "$COUNT" = 0 ] && [ "$SHARDS" = skipped ]; }
+      - if: ${{ github.event_name == 'push' }}
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - if: ${{ github.event_name == 'push' }}
+        uses: ./.github/actions/go
+        with:
+          cache: e2e
+      - if: ${{ github.event_name == 'push' }}
+        uses: ./.github/actions/herdr
+      - if: ${{ github.event_name == 'push' }}
+        uses: ./.github/actions/systemd-user
       - name: Run every E2E test and the command CPU budgets
         if: ${{ github.event_name == 'push' }}
         run: |
           echo "Runner CPUs: $(nproc)"
           go test -tags=e2e,perf -parallel=4 -count=1 -v -timeout=2h ./internal/e2e
+
+  # Runs every E2E test again, each in its own process with coverage on, and
+  # uploads which test executed which lines. Test results here do not gate;
+  # the e2e job does.
+  e2e-map:
+    if: ${{ github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/go
+        with:
+          cache: e2e-map
+      - uses: ./.github/actions/herdr
+      - uses: ./.github/actions/systemd-user
+      - name: Build the E2E coverage map
+        run: python3 scripts/e2e-select.py map --out "$RUNNER_TEMP/e2e-map.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: e2e-map-${{ github.sha }}
+          path: ${{ runner.temp }}/e2e-map.json
+          if-no-files-found: error
 
   installer:
     runs-on: ubuntu-latest

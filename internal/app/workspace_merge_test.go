@@ -4,13 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/dispatch"
 	"github.com/thanhbinh1905/posse/internal/herdr"
@@ -130,6 +128,20 @@ func (f *workspaceMergeFixture) repos() map[string]store.TaskRepo {
 	return byName
 }
 
+// publishMember records the member PR that `posse publish --repo` opens, then
+// polls it as the PR watch does.
+func (f *workspaceMergeFixture) publishMember(name, url string) {
+	f.t.Helper()
+	repo := f.repos()[name]
+	repo.PRURL = url
+	if err := f.db.UpdateTaskRepo(context.Background(), repo); err != nil {
+		f.t.Fatal(err)
+	}
+	if err := f.service.pollProjectPullRequests(context.Background(), f.db, f.project, f.config(), true); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
 func (f *workspaceMergeFixture) state() store.State {
 	task, err := f.db.TaskByID(context.Background(), f.project.ID, f.task.ID)
 	if err != nil {
@@ -163,41 +175,6 @@ func TestWorkspacePRPollAndDiscardSkipMemberlessResearch(t *testing.T) {
 	requests, err := f.service.discardPullRequests(ctx, f.db, f.project, research)
 	if err != nil || len(requests) != 0 {
 		t.Fatalf("memberless Research discard PRs = %#v, %v; want no PRs and no error", requests, err)
-	}
-	if err := declareForTest(ctx, f.db, research.ID, "done"); err != nil {
-		t.Fatal(err)
-	}
-	research, err = f.db.TaskByID(ctx, f.project.ID, researchID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = f.service.mergeWorkspace(&axi.Context{Context: ctx}, f.db, f.project, f.config(), research, false, "")
-	var refusal *axi.Error
-	if !errors.As(err, &refusal) || refusal.Code != "merge_refused" {
-		t.Fatalf("Merge with no selected Members error = %v, want merge_refused", err)
-	}
-}
-
-func TestWorkspacePRMergeChecksOriginForBehindMember(t *testing.T) {
-	f := newWorkspaceMergeFixture(t, "[defaults]\ndelivery = \"pr\"\nauto_teardown = \"never\"\n", []string{"worker"}, []string{"worker"})
-	ctx := context.Background()
-	workerRoot := filepath.Join(f.workspace, "worker")
-	advanceTree := filepath.Join(f.root, "worker-target-advance")
-	gitTest(t, workerRoot, "worktree", "add", "-b", "target-advance", advanceTree, "refs/heads/main")
-	if err := os.WriteFile(filepath.Join(advanceTree, "target-only.txt"), []byte("target update\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	gitTest(t, advanceTree, "add", "target-only.txt")
-	gitTest(t, advanceTree, "commit", "-m", "advance target")
-	gitTest(t, advanceTree, "push", "origin", "HEAD:refs/heads/main")
-
-	f.run("merge", "t1")
-	if output := f.out.String(); !strings.Contains(output, "pr_origin_invalid") {
-		t.Fatalf("behind workspace Member did not reach origin validation: %s", output)
-	}
-	var queued int
-	if err := f.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM messages WHERE task_id=? AND status='queued'`, f.task.ID).Scan(&queued); err != nil || queued != 0 {
-		t.Fatalf("behind workspace Member got merge-target instructions: queued=%d err=%v", queued, err)
 	}
 }
 
@@ -328,74 +305,6 @@ func TestWorkspaceSandboxMirrorsSharedFilesAndRequestedMembers(t *testing.T) {
 	}
 }
 
-func TestWorkspaceMergeRechecksAuthorityAfterConfigRevocation(t *testing.T) {
-	f := newWorkspaceMergeFixture(t, localWorkspaceConfig, []string{"worker"}, []string{"worker"})
-	configPath := filepath.Join(f.home, "projects", f.project.Name, "config.toml")
-	if err := os.MkdirAll(filepath.Dir(configPath), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(configPath, []byte("[autonomy]\nmerge = \"auto\"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.db.ExecContext(context.Background(), `UPDATE tasks SET autonomy_land='auto' WHERE id=?`, f.task.ID); err != nil {
-		t.Fatal(err)
-	}
-	if code := f.run("merge", "t1"); code != 0 {
-		t.Fatalf("open workspace merge: %d\n%s", code, f.out.String())
-	}
-	staleConfig := f.config()
-	if staleConfig.Autonomy.Merge != "auto" {
-		t.Fatalf("fixture merge authority = %q, want auto", staleConfig.Autonomy.Merge)
-	}
-	if err := os.WriteFile(configPath, []byte("[autonomy]\nmerge = \"ask\"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	task, err := f.db.TaskByID(context.Background(), f.project.ID, f.task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	before := strings.TrimSpace(gitTest(t, filepath.Join(f.workspace, "worker"), "rev-parse", "refs/heads/main"))
-	err = f.service.mergeWorkspace(&axi.Context{Context: context.Background(), Out: &bytes.Buffer{}}, f.db, f.project, staleConfig, task, true, "")
-	var failure *axi.Error
-	if !errors.As(err, &failure) || failure.Code != "merge_approval_required" {
-		t.Fatalf("workspace merge after grant revocation = %v, want merge_approval_required", err)
-	}
-	after := strings.TrimSpace(gitTest(t, filepath.Join(f.workspace, "worker"), "rev-parse", "refs/heads/main"))
-	if after != before {
-		t.Fatalf("target ref moved after grant revocation: before %s, after %s", before, after)
-	}
-	var approvals int
-	if err := f.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM approvals WHERE task_id=? AND action='merge'`, f.task.ID).Scan(&approvals); err != nil || approvals != 0 {
-		t.Fatalf("recorded merge authority after grant revocation: count=%d err=%v", approvals, err)
-	}
-}
-
-func TestWorkspaceMergeAcceptsGrantAddedAfterCallerConfigLoad(t *testing.T) {
-	f := newWorkspaceMergeFixture(t, localWorkspaceConfig, []string{"worker"}, []string{"worker"})
-	staleConfig := f.config()
-	configPath := filepath.Join(f.home, "projects", f.project.Name, "config.toml")
-	if err := os.MkdirAll(filepath.Dir(configPath), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(configPath, []byte("[autonomy]\nmerge = \"auto\"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.db.ExecContext(context.Background(), `UPDATE tasks SET autonomy_land='auto' WHERE id=?`, f.task.ID); err != nil {
-		t.Fatal(err)
-	}
-	task, err := f.db.TaskByID(context.Background(), f.project.ID, f.task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = f.service.mergeWorkspace(&axi.Context{Context: context.Background(), Out: &bytes.Buffer{}}, f.db, f.project, staleConfig, task, true, "")
-	if err != nil {
-		t.Fatalf("workspace merge with live auto grant: %v", err)
-	}
-	if f.state() != stateMerged {
-		t.Fatalf("workspace state = %s, want merged", f.state())
-	}
-}
-
 func TestWorkspaceLocalMergeMergesEveryChangedMember(t *testing.T) {
 	f := newWorkspaceMergeFixture(t, localWorkspaceConfig, []string{"backend", "worker", "e2e-tool"}, []string{"backend", "e2e-tool"})
 	if code := f.run("merge", "t1"); code != 0 {
@@ -407,6 +316,9 @@ func TestWorkspaceLocalMergeMergesEveryChangedMember(t *testing.T) {
 	}
 	if f.state() != stateMerging {
 		t.Fatalf("state = %s", f.state())
+	}
+	if err := f.service.raiseMergeReady(context.Background(), f.db, f.project); err != nil {
+		t.Fatal(err)
 	}
 	if code := f.run("merge", "t1", "--execute"); code == 0 || !strings.Contains(f.out.String(), "merge_approval_required") {
 		t.Fatalf("merge without approval: %d\n%s", code, f.out.String())
@@ -465,11 +377,12 @@ func TestWorkspaceMergeRefusesMovedMemberBranch(t *testing.T) {
 	}
 	gitTest(t, worker, "add", "late.txt")
 	gitTest(t, worker, "commit", "-m", "late")
-	if code := f.run("merge", "t1", "--execute", "--user-approved", "go"); code == 0 || !strings.Contains(f.out.String(), "worker: Task branch moved") {
+	// Members merge in Brief order; the moved one stops the action as partial.
+	if code := f.run("merge", "t1", "--execute", "--user-approved", "go"); code != 0 || !strings.Contains(f.out.String(), "outcome: partial") || !strings.Contains(f.out.String(), "blocked_member: worker") {
 		t.Fatalf("merge after move: %d\n%s", code, f.out.String())
 	}
-	if f.state() != stateDone || f.repos()["worker"].State != store.TaskRepoOpen {
-		t.Fatalf("state = %s repos = %#v", f.state(), f.repos())
+	if repos := f.repos(); repos["backend"].State != store.TaskRepoMerged || repos["worker"].State != store.TaskRepoGated {
+		t.Fatalf("state = %s repos = %#v", f.state(), repos)
 	}
 }
 
@@ -510,11 +423,12 @@ func TestWorkspacePullRequestMemberMergesWhenMerged(t *testing.T) {
 		}
 	}
 	writeView("OPEN", "")
+	f.publishMember("worker", "https://github.com/acme/worker/pull/7")
 	if code := f.run("merge", "t1"); code != 0 {
 		t.Fatalf("merge: %d\n%s", code, f.out.String())
 	}
 	repos := f.repos()
-	if repos["worker"].State != store.TaskRepoMerge || repos["worker"].PRURL != "https://github.com/acme/worker/pull/7" || repos["e2e-tool"].State != store.TaskRepoGated {
+	if repos["worker"].State != store.TaskRepoGated || repos["worker"].PRURL != "https://github.com/acme/worker/pull/7" || repos["e2e-tool"].State != store.TaskRepoGated {
 		t.Fatalf("members = %#v\n%s", repos, f.out.String())
 	}
 	if code := f.run("merge", "t1", "--execute", "--user-approved", "change it"); code != 0 {
@@ -545,7 +459,7 @@ func TestWorkspacePullRequestMemberMergesWhenMerged(t *testing.T) {
 		}
 	}
 	joined := strings.Join(kinds, "|")
-	if !strings.Contains(joined, "pr_opened:worker: Span members") || !strings.Contains(joined, "pr_merged:worker: Span members") {
+	if !strings.Contains(joined, "pr_merged:worker: Span members") {
 		t.Fatalf("PR Notices do not name the member: %s", joined)
 	}
 	orphanPath := filepath.Join(f.task.WorktreePath, "worker", "untracked-follow-up.txt")
@@ -613,17 +527,9 @@ func TestWorkspaceMergeShowAndPRInspectNameEachMemberGatedHead(t *testing.T) {
 	if err := os.WriteFile(state, view, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if code := f.run("merge", "t1"); code != 0 {
-		t.Fatalf("merge: %d\n%s", code, f.out.String())
-	}
-	if gated := f.repos()["worker"].GatedSHA; gated != head {
-		t.Fatalf("gated head = %q, want %q", gated, head)
-	}
-	if err := f.service.pollProjectPullRequests(context.Background(), f.db, f.project, f.config(), true); err != nil {
-		t.Fatal(err)
-	}
-	if code := f.run("merge", "t1"); code != 0 || !strings.Contains(string(decodeCLIJSON(t, f.out.String())), `"gated_sha":"`+head+`"`) || !strings.Contains(string(decodeCLIJSON(t, f.out.String())), `"pr_head":"`+head+`"`) {
-		t.Fatalf("merge does not name the gated and PR heads: %d\n%s", code, f.out.String())
+	f.publishMember("worker", "https://github.com/acme/worker/pull/7")
+	if code := f.run("merge", "t1"); code != 0 || !strings.Contains(string(decodeCLIJSON(t, f.out.String())), `"gated_sha":"`+head+`"`) {
+		t.Fatalf("merge does not name the gated head: %d\n%s", code, f.out.String())
 	}
 	if code := f.run("show", "t1"); code != 0 || !strings.Contains(string(decodeCLIJSON(t, f.out.String())), `"gated_sha":"`+head+`"`) || !strings.Contains(string(decodeCLIJSON(t, f.out.String())), `"pr_head":"`+head+`"`) {
 		t.Fatalf("show does not name the gated and PR heads: %d\n%s", code, f.out.String())

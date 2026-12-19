@@ -2,13 +2,11 @@ package app
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"strings"
 	"testing"
 
-	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
@@ -29,7 +27,11 @@ func TestPRMergePreservesGatedHeadWhenForgeRefusesBaseChange(t *testing.T) {
 	fixture.setGHHead(t, fixture.headSHA)
 	fixture.setGraphQLState(t, "OPEN", "SUCCESS", "APPROVED", "MERGEABLE", "", fixture.headSHA)
 	observation := store.PRObservation{ProjectID: fixture.project.ID, TaskID: fixture.task.ID, PRURL: prURL, HeadSHA: fixture.headSHA, State: "OPEN", Checks: marshalJSON(checkSnapshot{State: "SUCCESS"}), Review: "APPROVED", Mergeable: "MERGEABLE"}
-	if _, err := fixture.db.RecordPRObservation(ctx, observation, store.PRObservationEffect{}, fixture.task); err != nil {
+	current, err := fixture.db.TaskByID(ctx, fixture.project.ID, fixture.task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.db.RecordPRObservation(ctx, observation, store.PRObservationEffect{}, current); err != nil {
 		t.Fatal(err)
 	}
 	targetTip := fixture.advanceTarget(t, false, false)
@@ -42,50 +44,6 @@ func TestPRMergePreservesGatedHeadWhenForgeRefusesBaseChange(t *testing.T) {
 	task, err := fixture.db.Task(ctx, fixture.project.ID, "t1")
 	if err != nil || legacyState(task) != stateMerging || task.GatedSHA != fixture.headSHA {
 		t.Fatalf("Task after unrelated merge refusal = %+v, %v; want gated merging state", task, err)
-	}
-}
-
-func TestPRMergeExecuteRaceWithTaskReopenIsRetryable(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", stateDone)
-	fixture.setGraphQLState(t, "OPEN", "SUCCESS", "APPROVED", "MERGEABLE", "", fixture.headSHA)
-	if code, output, stderr := fixture.run("merge", "t1"); code != 0 {
-		t.Fatalf("prepare Merge: exit=%d output=%s error=%s", code, output, stderr)
-	}
-	stale, err := fixture.db.Task(context.Background(), fixture.project.ID, "t1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := declareForTest(context.Background(), fixture.db, stale.ID, "working"); err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.db.ClearTaskGatedSHA(context.Background(), stale.ID); err != nil {
-		t.Fatal(err)
-	}
-	stale.GatedSHA = ""
-	err = fixture.service.mergePullRequest(&axi.Context{Context: context.Background()}, fixture.db, fixture.project, config.Config{}, stale, "merge it", store.Action{})
-	var failure *axi.Error
-	if !errors.As(err, &failure) || failure.Code != "task_state_changed" || !failure.Retryable || !strings.Contains(failure.Message, "t1") {
-		t.Fatalf("reopened Task Merge error = %#v (%v)", failure, err)
-	}
-}
-
-func TestStructureTaskStateRaceNamesPublicTaskID(t *testing.T) {
-	task := store.Task{ID: 379, Seq: 346}
-	raced := fmt.Errorf("%w: Task 379 is not in %q", store.ErrStateRace, stateDone)
-	var failure *axi.Error
-	if err := structureTaskStateRace(raced, task); !errors.As(err, &failure) || failure.Code != "task_state_changed" || !failure.Retryable || !strings.Contains(failure.Message, "t346") || strings.Contains(failure.Message, "379") {
-		t.Fatalf("state race = %#v (%v)", failure, err)
-	}
-	refused := axi.Failure("merge_refused", "kept", false)
-	if err := structureTaskStateRace(refused, task); err != refused {
-		t.Fatalf("structured failure was replaced: %v", err)
-	}
-	other := errors.New("disk full")
-	if err := structureTaskStateRace(other, task); err != other {
-		t.Fatalf("unrelated error was replaced: %v", err)
-	}
-	if err := structureTaskStateRace(nil, task); err != nil {
-		t.Fatalf("nil error became %v", err)
 	}
 }
 

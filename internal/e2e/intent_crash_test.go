@@ -434,9 +434,7 @@ func TestRealCLIIntentCrashMatrix(t *testing.T) {
 	for _, step := range []string{"scratch.create", "sandbox.acquire", "pane.open", "pane.record", "scratch.environment", "repository.prepare", "agent.sequence", "agent.record", "pane.label", "agent.start", "brief.write", "launch.write", "agent.prompt", "pane.metadata"} {
 		steps = append(steps, crashPoint{"start", step, "before"}, crashPoint{"start", step, "after"})
 	}
-	for _, step := range []string{"gate.record", "notice.create", "approval.record", "merge", "merged_ref.record"} {
-		steps = append(steps, crashPoint{"merge --execute", step, "before"}, crashPoint{"merge --execute", step, "after"})
-	}
+	steps = append(steps, crashPoint{"merge", "merge", "before"}, crashPoint{"merge", "merge", "after"}, crashPoint{"merge", "merged_ref.record", "after"})
 	for _, step := range []string{"approval.record", "discard.capture", "panes.close", "scratch.remove", "sandbox.release", "branch.remove", "task.torn_down"} {
 		steps = append(steps, crashPoint{"teardown", step, "before"}, crashPoint{"teardown", step, "after"})
 	}
@@ -451,7 +449,7 @@ func TestRealCLIIntentCrashMatrix(t *testing.T) {
 			workspaceCreates := harness.session.workspaceCreates
 			harness.session.mu.Unlock()
 			var taskID string
-			var branchSHA, defaultSHA string
+			var branchSHA string
 			var err error
 			switch item.command {
 			case "start":
@@ -464,13 +462,12 @@ func TestRealCLIIntentCrashMatrix(t *testing.T) {
 				crashAt := item.command + ":" + item.phase + ":" + item.step
 				code, output := fixture.run(t, crashAt, args...)
 				assertCrashExit(t, code, output, crashAt)
-			case "merge --execute":
+			case "merge":
 				taskID, err = fixture.addChangeTask(t, stateDone)
 				if err != nil {
 					t.Fatal(err)
 				}
 				branchSHA = strings.TrimSpace(gitTest(t, fixture.harness.baseEnv, fixture.repo, "rev-parse", "refs/heads/posse/t1"))
-				defaultSHA = strings.TrimSpace(gitTest(t, fixture.harness.baseEnv, fixture.repo, "rev-parse", "refs/heads/main"))
 				crashAt := item.command + ":" + item.phase + ":" + item.step
 				code, output := fixture.run(t, crashAt, "merge", taskID, "--execute", "--user-approved", "User approved the test merge")
 				assertCrashExit(t, code, output, crashAt)
@@ -628,17 +625,10 @@ func TestRealCLIIntentCrashMatrix(t *testing.T) {
 					if legacyState(task) != stateFailed && legacyState(task) != stateWorking {
 						return fmt.Errorf("start recovery left Task in %s", task.State)
 					}
-				case "merge --execute":
-					mergeCompleted := item.step == "merge" && item.phase == "after" || item.step == "merged_ref.record"
-					wantState := stateDone
-					if mergeCompleted {
-						wantState = stateMerged
-					}
-					if legacyState(task) != wantState {
-						return fmt.Errorf("Merge crash at %s/%s recovered Task to %s, want %s", item.phase, item.step, legacyState(task), wantState)
-					}
-					if mergeCompleted && task.MergedRef != branchSHA || !mergeCompleted && task.MergedRef != "" {
-						return fmt.Errorf("Merge crash at %s/%s recovered merged ref %q, merge completed=%v branch=%q", item.phase, item.step, task.MergedRef, mergeCompleted, branchSHA)
+				case "merge":
+					// Recovery runs the interrupted merge again from the start.
+					if legacyState(task) != stateMerged || task.MergedRef != branchSHA {
+						return fmt.Errorf("Merge crash at %s/%s recovered Task to %s with merged ref %q, want merged at %s", item.phase, item.step, legacyState(task), task.MergedRef, branchSHA)
 					}
 				case "teardown":
 					if legacyState(task) != stateTornDown {
@@ -656,14 +646,9 @@ func TestRealCLIIntentCrashMatrix(t *testing.T) {
 			}); err != nil {
 				t.Fatalf("list output: %s\n%s", output, err)
 			}
-			if item.command == "merge --execute" {
-				mergeCompleted := item.step == "merge" && item.phase == "after" || item.step == "merged_ref.record"
-				wantDefaultSHA := defaultSHA
-				if mergeCompleted {
-					wantDefaultSHA = branchSHA
-				}
-				if got := strings.TrimSpace(gitTest(t, fixture.harness.baseEnv, fixture.repo, "rev-parse", "refs/heads/main")); got != wantDefaultSHA {
-					t.Fatalf("Merge crash at %s/%s left default branch at %s, want %s", item.phase, item.step, got, wantDefaultSHA)
+			if item.command == "merge" {
+				if got := strings.TrimSpace(gitTest(t, fixture.harness.baseEnv, fixture.repo, "rev-parse", "refs/heads/main")); got != branchSHA {
+					t.Fatalf("Merge crash at %s/%s left default branch at %s, want %s", item.phase, item.step, got, branchSHA)
 				}
 			}
 			if item.command == "teardown" {

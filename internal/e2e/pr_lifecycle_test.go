@@ -20,111 +20,9 @@ import (
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/atomicfile"
-	"github.com/thanhbinh1905/posse/internal/daemon"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
-
-func TestPublishRefreshesReusedPRMetadata(t *testing.T) {
-	t.Parallel()
-	fixture := newPRLifecycleFixture(t)
-	brief := filepath.Join(fixture.root, "change.md")
-	initialBrief := "---\ntype: change\ntitle: PR lifecycle change\ndone_when: committed change exists\n---\nCreate a committed change for the PR refresh E2E.\n"
-	if err := os.WriteFile(brief, []byte(initialBrief), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	output := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "start", "--brief", brief, "--name", "pr-lifecycle-change")
-	if !strings.Contains(output, "t1") {
-		t.Fatalf("start did not return t1: %s", output)
-	}
-	task := fixture.mustTask(t, "t1")
-	if !waitForCondition(15*time.Second, func() bool {
-		count := strings.TrimSpace(gitTest(t, fixture.env, task.WorktreePath, "rev-list", "--count", task.BaseRef+".."+task.Branch))
-		return count == "1"
-	}) {
-		t.Fatal("Worker did not commit its change before publish")
-	}
-	workerEnv := setEnv(fixture.leadEnv, "HERDR_PANE_ID", task.PaneID)
-	workerEnv = setEnv(workerEnv, "HERDR_WORKSPACE_ID", task.HerdrWorkspaceID)
-	workerEnv = setEnv(workerEnv, "POSSE_WORKER_HOME", fixture.home)
-	publish := func(env []string, args ...string) string {
-		t.Helper()
-		command := exec.Command(fixture.binary, append([]string{"publish"}, args...)...)
-		command.Dir, command.Env = task.WorktreePath, env
-		output, err := command.CombinedOutput()
-		if err != nil {
-			t.Fatalf("posse publish %v: %v\n%s", args, err, output)
-		}
-		return string(output)
-	}
-	first := []string{"First summary", "--verify", "go test ./... -> pass", "--proof", "first proof", "--risk", "Risk: first\nRollback: first rollback"}
-	publish(workerEnv, first...)
-	legacyBody := stripManagedPublishedMarkers(readTestFile(t, fixture.ghBody))
-	if err := os.WriteFile(fixture.ghBody, []byte("Maintainer note before.\n\n"+legacyBody+"\n\n## Maintainer notes\n\nKeep this paragraph.\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "retitle", "t1", "feat: Updated PR title")
-	second := []string{"Second summary", "--verify", "go test ./... -> second pass", "--proof", "second proof", "--risk", "Risk: second\nRollback: second rollback"}
-	beforeConflict := readTestFile(t, fixture.ghBody)
-	conflict := exec.Command(fixture.binary, append([]string{"publish"}, second...)...)
-	conflict.Dir, conflict.Env = task.WorktreePath, workerEnv
-	conflictOutput, conflictErr := conflict.CombinedOutput()
-	if conflictErr == nil || !strings.Contains(string(conflictOutput), "pr_body_conflict") {
-		t.Fatalf("legacy metadata refresh did not require --refresh: %v\n%s", conflictErr, conflictOutput)
-	}
-	if afterConflict := readTestFile(t, fixture.ghBody); afterConflict != beforeConflict {
-		t.Fatalf("conflicting legacy PR was changed without explicit refresh: %s", afterConflict)
-	}
-	callsAfterConflict := readTestFile(t, fixture.ghLog)
-	if strings.Count(callsAfterConflict, "pr create") != 1 || strings.Contains(callsAfterConflict, "pr edit") {
-		t.Fatalf("legacy conflict created or edited a PR: %s", callsAfterConflict)
-	}
-	second = append([]string{"--refresh"}, second...)
-	interruptedEnv := setEnv(workerEnv, "POSSE_TEST_GH_KILL_AFTER_EDIT", "1")
-	interrupted := exec.Command(fixture.binary, append([]string{"publish"}, second...)...)
-	interrupted.Dir, interrupted.Env = task.WorktreePath, interruptedEnv
-	if output, err := interrupted.CombinedOutput(); err == nil {
-		t.Fatalf("fake forge interruption did not terminate publish after applying its update: %s", output)
-	}
-	if !strings.Contains(readTestFile(t, fixture.ghBody), "Second summary") {
-		t.Fatal("fake forge interruption happened before the metadata update")
-	}
-	publish(workerEnv, second...)
-	body := readTestFile(t, fixture.ghBody)
-	if !strings.HasPrefix(body, beforeConflict) {
-		t.Fatalf("legacy PR description changed before the appended managed section: %s", body)
-	}
-	managed := managedPublishedSection(body)
-	if managed == "" {
-		t.Fatalf("re-published PR has no managed section: %s", body)
-	}
-	for _, expected := range []string{"Second summary", "go test ./... -> second pass", "second proof", "Risk: second", "Rollback: second rollback", "Maintainer note before.", "Keep this paragraph."} {
-		if !strings.Contains(body, expected) {
-			t.Errorf("re-published PR body omitted %q: %s", expected, body)
-		}
-	}
-	for _, stale := range []string{"First summary", "go test ./... -> pass", "first proof", "Risk: first", "first rollback"} {
-		if strings.Contains(managed, stale) {
-			t.Errorf("re-published managed section retained stale %q: %s", stale, managed)
-		}
-	}
-	if title := readTestFile(t, fixture.ghTitle); title != "feat: Updated PR title" {
-		t.Errorf("re-published PR title=%q want %q", title, "feat: Updated PR title")
-	}
-	calls := readTestFile(t, fixture.ghLog)
-	if strings.Count(calls, "pr create") != 1 || strings.Count(calls, "pr edit") != 1 {
-		t.Errorf("interrupted refresh was not idempotently adopted: %s", calls)
-	}
-	if err := os.WriteFile(filepath.Join(fixture.root, "signal-gates", "t1"), []byte("release\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	fixture.waitTaskState(t, "t1", stateDone)
-	if err := fixture.db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	t205PRBodyMarkerCases(t)
-	t208SnapshotRebuildCases(t)
-}
 
 func readTestFile(t *testing.T, path string) string {
 	t.Helper()
@@ -133,92 +31,6 @@ func readTestFile(t *testing.T, path string) string {
 		t.Fatal(err)
 	}
 	return string(contents)
-}
-
-func managedPublishedSection(body string) string {
-	const startPrefix = "<!-- posse:publish:start:"
-	start := strings.Index(body, startPrefix)
-	if start < 0 {
-		return ""
-	}
-	lineEnd := strings.IndexByte(body[start:], '\n')
-	if lineEnd < 0 {
-		return ""
-	}
-	marker := strings.TrimSuffix(body[start:start+lineEnd], "\r")
-	token := strings.TrimSuffix(strings.TrimPrefix(marker, startPrefix), " -->")
-	if token == "" {
-		return ""
-	}
-	endMarker := "<!-- posse:publish:end:" + token + " -->"
-	end := strings.Index(body[start+lineEnd:], endMarker)
-	if end < 0 {
-		return ""
-	}
-	end += start + lineEnd
-	return body[start : end+len(endMarker)]
-}
-
-func stripManagedPublishedMarkers(body string) string {
-	section := managedPublishedSection(body)
-	if section == "" {
-		return body
-	}
-	lineEnd := strings.IndexByte(section, '\n')
-	marker := strings.TrimSuffix(section[:lineEnd], "\r")
-	const startPrefix = "<!-- posse:publish:start:"
-	const endPrefix = "<!-- posse:publish:end:"
-	token := strings.TrimSuffix(strings.TrimPrefix(marker, startPrefix), " -->")
-	startMarker, endMarker := marker, endPrefix+token+" -->"
-	body = strings.Replace(body, startMarker+"\n", "", 1)
-	return strings.Replace(body, endMarker, "", 1)
-}
-
-func TestNativeTicketBlockersFailClosedBeforeWorkerDispatchE2E(t *testing.T) {
-	t.Parallel()
-	fixture := newPRLifecycleFixture(t)
-	defer fixture.db.Close()
-	if err := os.WriteFile(filepath.Join(fixture.root, "gh-blockers.json"), []byte(`[[{"number":27,"state":"open","repository_url":"https://api.github.com/repos/acme/shop","html_url":"https://github.com/acme/shop/issues/27"}]]`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	brief := filepath.Join(fixture.root, "ticket.md")
-	if err := os.WriteFile(brief, []byte(`---
-type: change
-title: Blocked ticket
-done_when: blocker is closed
-ticket: 12
----
-Do not dispatch while blocked.
-`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	command := exec.Command(fixture.binary, "start", "--brief", brief)
-	command.Dir, command.Env = fixture.repo, fixture.leadEnv
-	output, err := command.CombinedOutput()
-	if err == nil || !strings.Contains(string(output), `"ticket_blocked"`) {
-		t.Fatalf("open native blocker did not prevent dispatch: err=%v output=%s", err, output)
-	}
-	if err := os.WriteFile(filepath.Join(fixture.root, "gh-blocker-fail"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	command = exec.Command(fixture.binary, "start", "--brief", brief)
-	command.Dir, command.Env = fixture.repo, fixture.leadEnv
-	output, err = command.CombinedOutput()
-	if err == nil || !strings.Contains(string(output), `"ticket_blockers_unavailable"`) {
-		t.Fatalf("unavailable native blocker endpoint did not fail closed: err=%v output=%s", err, output)
-	}
-	tasks, err := fixture.db.Tasks(context.Background(), fixture.project.ID, true)
-	if err != nil || len(tasks) != 0 {
-		t.Fatalf("blocked ticket allocated a Task: tasks=%#v err=%v", tasks, err)
-	}
-	sandboxes, err := fixture.db.Sandboxes(context.Background(), fixture.project.ID)
-	if err != nil || len(sandboxes) != 0 {
-		t.Fatalf("blocked ticket allocated a Sandbox: sandboxes=%#v err=%v", sandboxes, err)
-	}
-	log := string(readTestFile(t, fixture.ghLog))
-	if !strings.Contains(log, "dependencies/blocked_by") {
-		t.Fatalf("fake forge did not receive native blocker query: %s", log)
-	}
 }
 
 func TestPRMergeLifecycleAndExternalMerge(t *testing.T) {
@@ -1366,287 +1178,6 @@ func TestMergeReadyBeforeMergeDoesNotRaiseLatePROpened(t *testing.T) {
 	}
 }
 
-func TestWorkerPublishRetriesLaggingOpenPRHead(t *testing.T) {
-	t.Parallel()
-	fixture := newPRLifecycleFixture(t)
-	defer fixture.db.Close()
-	brief := filepath.Join(fixture.root, "publish-follow-up.md")
-	if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: PR follow-up\ndone_when: committed change exists\n---\nExercise a stale PR head immediately after a push.\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	task := fixture.startAndComplete(t, brief, "t1")
-	oldHead := strings.TrimSpace(gitTest(t, fixture.env, task.WorktreePath, "rev-parse", task.Branch))
-	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "merge", "t1")
-	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "send", "t1", "Add the publish consistency follow-up.")
-	if !waitForCondition(30*time.Second, func() bool {
-		current := strings.TrimSpace(gitTest(t, fixture.env, task.WorktreePath, "rev-parse", task.Branch))
-		return current != oldHead
-	}) {
-		t.Fatal("follow-up Worker did not commit a new Task head")
-	}
-	if err := os.WriteFile(filepath.Join(fixture.root, "gh-list-stale-head"), []byte(oldHead), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(fixture.root, "gh-list-stale-head-duration-ms"), []byte("3500"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(fixture.fixGate, "t1"), []byte("continue\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	finished := waitForCondition(30*time.Second, func() bool {
-		if legacyState(fixture.mustTask(t, "t1")) == stateDone {
-			return true
-		}
-		log, _ := os.ReadFile(filepath.Join(fixture.root, "worker-delivery.log"))
-		return strings.Contains(string(log), "branch_moved") || strings.Contains(string(log), "pr_list_failed")
-	})
-	if !finished {
-		log, _ := os.ReadFile(filepath.Join(fixture.root, "worker-delivery.log"))
-		t.Fatalf("Worker did not finish or report publish failure: %s", log)
-	}
-	if current := fixture.mustTask(t, "t1"); legacyState(current) != stateDone {
-		log, _ := os.ReadFile(filepath.Join(fixture.root, "worker-delivery.log"))
-		t.Fatalf("publish rejected the temporarily stale PR head: task=%#v Worker delivery=%s", current, log)
-	}
-	startedText, err := os.ReadFile(filepath.Join(fixture.root, "gh-list-stale-head-started"))
-	if err != nil {
-		t.Fatalf("fake forge never began reporting its stale head: %v", err)
-	}
-	startedMillis, err := strconv.ParseInt(strings.TrimSpace(string(startedText)), 10, 64)
-	if err != nil {
-		t.Fatalf("invalid fake forge lag start time %q: %v", startedText, err)
-	}
-	if elapsed := time.Since(time.UnixMilli(startedMillis)); elapsed < 3500*time.Millisecond {
-		t.Fatalf("fake forge lag lasted only %s; expected at least 3.5s", elapsed)
-	}
-	newHead := strings.TrimSpace(gitTest(t, fixture.env, task.WorktreePath, "rev-parse", task.Branch))
-	remoteHead := strings.TrimSpace(gitTest(t, fixture.env, fixture.remote, "rev-parse", "refs/heads/"+task.Branch))
-	if newHead == oldHead || remoteHead != newHead {
-		t.Fatalf("publish did not push the new Task head: local=%s old=%s remote=%s", newHead, oldHead, remoteHead)
-	}
-	notices, err := fixture.db.Notices(context.Background(), fixture.project.ID, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	openedHeads := map[string]int{}
-	for _, notice := range notices {
-		if notice.TaskID != task.ID || notice.Kind != "pr_opened" {
-			continue
-		}
-		var data struct {
-			Head string `json:"head_sha"`
-		}
-		if err := json.Unmarshal([]byte(notice.DataJSON), &data); err != nil {
-			t.Fatal(err)
-		}
-		openedHeads[data.Head]++
-	}
-	if len(openedHeads) != 2 || openedHeads[oldHead] != 1 || openedHeads[newHead] != 1 {
-		t.Fatalf("expected one pr_opened Notice per published head, got %#v", openedHeads)
-	}
-	calls, err := os.ReadFile(fixture.ghLog)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Count(string(calls), "pr list") < 5 {
-		t.Fatalf("publish did not re-read stale PR heads before the update: %s", calls)
-	}
-	if strings.Count(string(calls), "pr edit") != 1 {
-		t.Fatalf("publish should refresh PR metadata exactly once after the head catches up: %s", calls)
-	}
-}
-
-func TestWorkerPublishDistinguishesMovedHeadFromLagTimeout(t *testing.T) {
-	t.Parallel()
-	fixture := newPRLifecycleFixture(t)
-	defer fixture.db.Close()
-	brief := filepath.Join(fixture.root, "publish-head-race.md")
-	if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: PR lifecycle change\ndone_when: committed change exists\n---\nExercise unexpected-head and timeout outcomes during publish.\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	task := fixture.startAndComplete(t, brief, "t1")
-	oldHead := strings.TrimSpace(gitTest(t, fixture.env, task.WorktreePath, "rev-parse", task.Branch))
-	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "merge", "t1")
-	if err := os.WriteFile(filepath.Join(fixture.root, "pause-fix-commit"), []byte("hold\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "send", "t1", "Add the publish consistency follow-up.")
-	if err := os.WriteFile(filepath.Join(task.WorktreePath, "unexpected-follow-up.txt"), []byte("unexpected follow-up\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	gitTest(t, fixture.env, task.WorktreePath, "add", "unexpected-follow-up.txt")
-	gitTest(t, fixture.env, task.WorktreePath, "commit", "-m", "unexpected follow-up")
-	if err := os.WriteFile(filepath.Join(fixture.root, "gh-list-stale-head"), []byte(strings.Repeat("f", 40)), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(fixture.root, "gh-list-stale-head-duration-ms"), []byte("31000"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	workerEnv := setEnv(fixture.leadEnv, "HERDR_PANE_ID", task.PaneID)
-	workerEnv = setEnv(workerEnv, "HERDR_WORKSPACE_ID", task.HerdrWorkspaceID)
-	workerEnv = setEnv(workerEnv, "POSSE_WORKER_HOME", fixture.home)
-	command := exec.Command(fixture.binary, "publish", "Worker unexpected-head follow-up")
-	command.Dir, command.Env = task.WorktreePath, workerEnv
-	output, err := command.CombinedOutput()
-	if err == nil || !strings.Contains(string(output), `"branch_moved"`) || !strings.Contains(string(output), `,false,`) {
-		t.Fatalf("unexpected forge head did not fail non-retryable branch_moved: err=%v output=%s", err, output)
-	}
-	pushedHead := strings.TrimSpace(gitTest(t, fixture.env, fixture.remote, "rev-parse", "refs/heads/"+task.Branch))
-	if pushedHead == oldHead {
-		t.Fatalf("follow-up head was not pushed: remote=%s old=%s", pushedHead, oldHead)
-	}
-	localHead := strings.TrimSpace(gitTest(t, fixture.env, task.WorktreePath, "rev-parse", task.Branch))
-	if pushedHead != localHead {
-		t.Fatalf("publish did not push before rejecting the unexpected head: remote=%s local=%s", pushedHead, localHead)
-	}
-
-	if err := os.WriteFile(filepath.Join(task.WorktreePath, "timeout-follow-up.txt"), []byte("timeout follow-up\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	gitTest(t, fixture.env, task.WorktreePath, "add", "timeout-follow-up.txt")
-	gitTest(t, fixture.env, task.WorktreePath, "commit", "-m", "timeout follow-up")
-	expectedHead := strings.TrimSpace(gitTest(t, fixture.env, task.WorktreePath, "rev-parse", "HEAD"))
-	if err := os.WriteFile(filepath.Join(fixture.root, "gh-list-stale-head"), []byte(oldHead), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(filepath.Join(fixture.root, "gh-list-stale-head-started")); err != nil && !errors.Is(err, os.ErrNotExist) {
-		t.Fatal(err)
-	}
-	command = exec.Command(fixture.binary, "publish", "Worker timeout follow-up")
-	command.Dir, command.Env = task.WorktreePath, workerEnv
-	started := time.Now()
-	output, err = command.CombinedOutput()
-	if err == nil || !strings.Contains(string(output), `"pr_head_lag_timeout"`) || !strings.Contains(string(output), `,true,`) || !strings.Contains(string(output), "forge has not caught up") {
-		t.Fatalf("stale forge head did not produce an accurately worded retryable timeout: err=%v output=%s", err, output)
-	}
-	if elapsed := time.Since(started); elapsed < 28*time.Second || elapsed > 40*time.Second {
-		t.Fatalf("publish timeout took %s, expected about 30s", elapsed)
-	}
-	calls, err := os.ReadFile(fixture.ghLog)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(calls), "pr edit") {
-		t.Fatalf("publish edited PR metadata before the forge head caught up: %s", calls)
-	}
-	command = exec.Command(fixture.binary, "publish", "Worker timeout follow-up")
-	command.Dir, command.Env = task.WorktreePath, workerEnv
-	output, err = command.CombinedOutput()
-	if err != nil || !strings.Contains(string(output), "https://github.com/acme/shop/pull/17") {
-		t.Fatalf("retry after forge catch-up did not publish successfully: err=%v output=%s", err, output)
-	}
-	calls, err = os.ReadFile(fixture.ghLog)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Count(string(calls), "pr edit") != 1 {
-		t.Fatalf("retry should edit PR metadata exactly once after the head catches up: %s", calls)
-	}
-	if got := strings.TrimSpace(gitTest(t, fixture.env, fixture.remote, "rev-parse", "refs/heads/"+task.Branch)); got != expectedHead {
-		t.Fatalf("timeout publish did not push the expected Task head: got=%s want=%s", got, expectedHead)
-	}
-}
-
-func TestUpDefersInterruptedOpenPRRecoveryUntilLeadStarts(t *testing.T) {
-	t.Parallel()
-	fixture := newPRLifecycleFixture(t)
-	defer fixture.db.Close()
-	client := herdr.NewWithEnv("herdr", fixture.env)
-	brief := filepath.Join(fixture.root, "deferred-pr-recovery.md")
-	if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: PR create recovery\ndone_when: committed change exists\n---\nExercise deferred recovery of an interrupted PR creation.\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	fixture.startAndCommitLegacy(t, brief, "t1")
-
-	// Keep the independent watch from racing the injected interrupted intent.
-	stopBackgroundWatch(t, fixture)
-
-	crashEnv := setEnv(fixture.leadEnv, "POSSE_INTENT_CRASH_AT", "merge --open-pr:after:pr.create")
-	command := exec.Command(fixture.binary, "merge", "t1")
-	command.Dir, command.Env = fixture.repo, crashEnv
-	output, err := command.CombinedOutput()
-	var exitErr *exec.ExitError
-	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 86 {
-		t.Fatalf("Merge did not crash at the injected post-create boundary: err=%v output=%s", err, output)
-	}
-	task := fixture.mustTask(t, "t1")
-	openPRs, err := json.Marshal([]map[string]string{{
-		"url": "https://github.com/acme/shop/pull/17", "headRefName": task.Branch, "headRefOid": task.GatedSHA,
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(fixture.ghOpenPRs, openPRs, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(filepath.Join(fixture.root, "gh.log")); err != nil {
-		t.Fatal(err)
-	}
-
-	binDir := filepath.Join(fixture.root, "bin")
-	ghPath := filepath.Join(binDir, "gh")
-	if err := os.Rename(ghPath, filepath.Join(binDir, "gh-real")); err != nil {
-		t.Fatal(err)
-	}
-	ghWrapper := "#!/bin/sh\nprintf '%s %s\\n' \"${HERDR_PANE_ID:-none}\" \"$*\" >> \"$POSSE_TEST_GH_LOG\"\nif [ \"$1 $2\" = 'pr list' ] && [ -e \"$POSSE_TEST_ROOT/slow-recovery\" ] && [ ! -e \"$POSSE_TEST_ROOT/lead-started\" ]; then\n  : > \"$POSSE_TEST_ROOT/pr-list-before-lead\"\n  sleep 30\nfi\nexec \"$POSSE_TEST_ROOT/bin/gh-real\" \"$@\"\n"
-	if err := os.WriteFile(ghPath, []byte(ghWrapper), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	claudePath := filepath.Join(binDir, "claude")
-	if err := os.Rename(claudePath, filepath.Join(binDir, "claude-real")); err != nil {
-		t.Fatal(err)
-	}
-	claudeWrapper := "#!/bin/sh\nprintf '%s\\n' \"$(date +%s%N)\" > \"$POSSE_TEST_ROOT/lead-started\"\nexec \"$POSSE_TEST_ROOT/bin/claude-real\" \"$@\"\n"
-	if err := os.WriteFile(claudePath, []byte(claudeWrapper), 0o700); err != nil {
-		t.Fatal(err)
-	}
-
-	newLead, err := createTab(client, fixture.project.HerdrWorkspaceID, fixture.repo, "replacement-shell")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if oldTab := envValue(fixture.leadEnv, "HERDR_TAB_ID"); oldTab != "" {
-		if _, err := client.Call(context.Background(), "tab.close", map[string]any{"tab_id": oldTab}); err != nil {
-			t.Fatalf("close old fixture Lead tab: %v", err)
-		}
-	}
-	if err := os.WriteFile(filepath.Join(fixture.root, "slow-recovery"), []byte("delay"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	startupStarted := time.Now()
-	if _, err := client.Run(context.Background(), "pane", "run", newLead.RootPane.PaneID, "posse up --name shop --yes"); err != nil {
-		t.Fatalf("start Lead from replacement shell: %v", err)
-	}
-	if !waitForCondition(8*time.Second, func() bool {
-		_, err := os.Stat(filepath.Join(fixture.root, "lead-started"))
-		return err == nil
-	}) {
-		screen, _ := client.Run(context.Background(), "pane", "read", newLead.RootPane.PaneID, "--lines", "60")
-		t.Fatalf("Lead did not start promptly with an interrupted PR intent:\n%s", screen)
-	}
-	if elapsed := time.Since(startupStarted); elapsed > 5*time.Second {
-		t.Fatalf("Lead startup took %s with deferred PR recovery, want under 5s", elapsed)
-	}
-	if _, err := os.Stat(filepath.Join(fixture.root, "pr-list-before-lead")); err == nil {
-		t.Fatal("forge PR lookup ran before the Lead agent started")
-	}
-	if !waitForCondition(20*time.Second, func() bool {
-		current := fixture.mustTask(t, "t1")
-		_, intentErr := fixture.db.ActionByTask(context.Background(), current.ID)
-		return current.PRURL == "https://github.com/acme/shop/pull/17" && store.IsNotFound(intentErr)
-	}) {
-		t.Fatalf("Watch did not recover the deferred PR intent after Lead startup: %#v", fixture.mustTask(t, "t1"))
-	}
-	ghLog, err := os.ReadFile(fixture.ghLog)
-	if err != nil || !strings.Contains(string(ghLog), "pr list") {
-		t.Fatalf("deferred recovery did not run its forge lookup after startup: %s %v", ghLog, err)
-	}
-
-	if _, err := client.Run(context.Background(), "pane", "send-keys", newLead.RootPane.PaneID, "ctrl+c"); err != nil {
-		t.Errorf("stop replacement Lead agent: %v", err)
-	}
-}
-
 func envValue(values []string, key string) string {
 	for _, value := range values {
 		name, content, found := strings.Cut(value, "=")
@@ -1655,73 +1186,6 @@ func envValue(values []string, key string) string {
 		}
 	}
 	return ""
-}
-
-func TestPRCreateCrashRecoveryAdoptsOpenPullRequest(t *testing.T) {
-	t.Parallel()
-	fixture := newPRLifecycleFixture(t)
-	brief := filepath.Join(fixture.root, "crash-change.md")
-	if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: PR create recovery\ndone_when: committed change exists\n---\nExercise adoption of a PR created before Posse persisted its URL.\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	// Simulate a Task completed before Workers published their own PRs.
-	// The compatibility path still lets Merge recover a create interrupted
-	// after the forge accepted it but before Posse persisted its URL.
-	fixture.startAndCommitLegacy(t, brief, "t1")
-	crashEnv := setEnv(fixture.leadEnv, "POSSE_INTENT_CRASH_AT", "merge --open-pr:after:pr.create")
-	command := exec.Command(fixture.binary, "merge", "t1")
-	command.Dir = fixture.repo
-	command.Env = crashEnv
-	output, err := command.CombinedOutput()
-	var exitErr *exec.ExitError
-	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 86 {
-		t.Fatalf("Merge did not crash at the injected post-create boundary: err=%v output=%s", err, output)
-	}
-	task := fixture.mustTask(t, "t1")
-	openPRs, err := json.Marshal([]map[string]string{{
-		"url": "https://github.com/acme/shop/pull/17", "headRefName": task.Branch, "headRefOid": task.GatedSHA,
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(fixture.ghOpenPRs, openPRs, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	fixture.writeGraphQL(t, "pr1", "OPEN", "PENDING", "REVIEW_REQUIRED", "MERGEABLE", "", task.GatedSHA)
-	if err := daemon.Stop(context.Background(), fixture.home); err != nil {
-		t.Fatal(err)
-	}
-	startFixtureDaemon(t, fixture.binary, fixture.repo, fixture.leadEnv)
-	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "show", "t1")
-	if !waitForCondition(30*time.Second, func() bool {
-		task := fixture.mustTask(t, "t1")
-		if legacyState(task) != stateMerging || task.PRURL != "https://github.com/acme/shop/pull/17" {
-			return false
-		}
-		notices, err := fixture.db.Notices(context.Background(), fixture.project.ID, false)
-		if err != nil {
-			return false
-		}
-		for _, notice := range notices {
-			if notice.TaskID == task.ID && notice.Kind == "pr_opened" {
-				return true
-			}
-		}
-		return false
-	}) {
-		t.Fatalf("open PR was not fully adopted after the create crash: task=%#v", fixture.mustTask(t, "t1"))
-	}
-	calls, err := os.ReadFile(fixture.ghLog)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Count(string(calls), "pr create") != 1 || strings.Count(string(calls), "pr list") < 2 {
-		t.Fatalf("unexpected lookup/create recovery calls: %s", calls)
-	}
-	fixture.requireNotice(t, "t1", "pr_opened")
-	if err := fixture.db.Close(); err != nil {
-		t.Fatal(err)
-	}
 }
 
 type prLifecycleFixture struct {
@@ -1800,8 +1264,6 @@ func newPRLifecycleInfrastructure(t *testing.T, liveLead, slowLoginShell, manual
 	env = setEnv(env, "POSSE_E2E_POSSE_BIN", filepath.Join(binDir, "posse"))
 	env = setEnv(env, "POSSE_TEST_GH_LOG", filepath.Join(root, "gh.log"))
 	env = setEnv(env, "POSSE_TEST_GH_STATE", filepath.Join(root, "gh-state.json"))
-	env = setEnv(env, "POSSE_TEST_GH_BLOCKERS", filepath.Join(root, "gh-blockers.json"))
-	env = setEnv(env, "POSSE_TEST_GH_BLOCKER_FAIL", filepath.Join(root, "gh-blocker-fail"))
 	env = setEnv(env, "POSSE_TEST_GH_OPEN_PRS", filepath.Join(root, "gh-open-prs.json"))
 	env = setEnv(env, "POSSE_TEST_GH_MERGE", filepath.Join(root, "gh-merge-called"))
 	env = setEnv(env, "POSSE_TEST_GH_BODY", filepath.Join(root, "gh-body.md"))
@@ -1942,30 +1404,12 @@ printf '%s\n' "$*" >> "$POSSE_TEST_GH_LOG"
 if [ -e "$POSSE_TEST_ROOT/gh-outage" ]; then printf 'could not connect to api.github.com\n' >&2; exit 1; fi
 case "$1 $2" in
   "api graphql") cat "$POSSE_TEST_GH_STATE"; if [ -e "$POSSE_TEST_ROOT/gh-exit-nonzero" ]; then exit 1; fi ;;
-  "api --hostname")
-    case "$*" in *'dependencies/blocked_by'*)
-      if [ -e "$POSSE_TEST_GH_BLOCKER_FAIL" ]; then printf 'permission denied\\n' >&2; exit 1; fi
-      cat "$POSSE_TEST_GH_BLOCKERS" ;;
-    *) exit 90 ;;
-    esac ;; 
   "pr list")
     branch=$(printf '%s\n' "$*" | sed -n 's/.*--head \(posse\/t[0-9][0-9]*\).*/\1/p')
     if [ -z "$branch" ]; then exit 90; fi
     number=$((16 + ${branch#posse/t}))
     if grep -q "/pull/$number" "$POSSE_TEST_GH_OPEN_PRS"; then
-      if [ -f "$POSSE_TEST_ROOT/gh-list-stale-head" ]; then
-        if [ ! -f "$POSSE_TEST_ROOT/gh-list-stale-head-started" ]; then date +%s%3N > "$POSSE_TEST_ROOT/gh-list-stale-head-started"; fi
-        now=$(date +%s%3N)
-        started=$(cat "$POSSE_TEST_ROOT/gh-list-stale-head-started")
-        duration=$(cat "$POSSE_TEST_ROOT/gh-list-stale-head-duration-ms")
-        if [ "$((now - started))" -lt "$duration" ]; then
-          head=$(cat "$POSSE_TEST_ROOT/gh-list-stale-head")
-        else
-          head=$(git --git-dir="$POSSE_TEST_REMOTE" rev-parse "refs/heads/$branch")
-        fi
-      else
         head=$(git --git-dir="$POSSE_TEST_REMOTE" rev-parse "refs/heads/$branch")
-      fi
       printf '[{"url":"https://github.com/acme/shop/pull/%s","headRefName":"%s","headRefOid":"%s"}]\n' "$number" "$branch" "$head"
     else
       printf '[]\n'
@@ -2024,7 +1468,7 @@ open(sys.argv[1],"w").write(json.dumps(run))' "$POSSE_TEST_ROOT/gh-run-$run.json
     # An ambiguous rerun starts the run but loses the response.
     if [ -e "$POSSE_TEST_ROOT/gh-rerun-ambiguous" ]; then printf 'connection reset\n' >&2; exit 1; fi
     printf 'Requested rerun\n' ;;
-  "pr view")
+  "pr view") echo 'hint: Use gh event listen to watch for updates' >&2
     case "$*" in
       *'--json comments'*) if [ -e "$POSSE_TEST_ROOT/gh-comments.json" ]; then python3 -c 'import json,sys; print(json.dumps({"comments":json.load(open(sys.argv[1]))}))' "$POSSE_TEST_ROOT/gh-comments.json"; else printf '{"comments":[]}\n'; fi ;;
       *'--json title,body'*) python3 -c 'import json,sys; print(json.dumps({"title":open(sys.argv[1]).read(),"body":open(sys.argv[2]).read()}))' "$POSSE_TEST_GH_TITLE" "$POSSE_TEST_GH_BODY" ;;
@@ -2066,11 +1510,6 @@ esac
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(root, "gh-open-prs.json"), []byte("[]\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	// Ticketed Task tests get a complete empty native blocker response by
-	// default; specific blocker tests replace this fixture explicitly.
-	if err := os.WriteFile(filepath.Join(root, "gh-blockers.json"), []byte("[]\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(root, "gh-state.json"), []byte(`{"data":{"repo1":{}}}`), 0o600); err != nil {
@@ -2372,28 +1811,6 @@ func (fixture *prLifecycleFixture) runStartWithStoreBusyRetry(t *testing.T, brie
 	}
 	t.Fatalf("posse start stayed retryable store_busy after %d attempts: %v\n%s", maxAttempts, err, output)
 	return ""
-}
-
-func (fixture *prLifecycleFixture) startAndCommitLegacy(t *testing.T, brief, taskID string) {
-	t.Helper()
-	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "start", "--brief", brief, "--name", "pr-create-recovery")
-	if !waitForCondition(30*time.Second, func() bool {
-		task := fixture.mustTask(t, taskID)
-		if task.WorktreePath == "" {
-			return false
-		}
-		output, err := exec.Command("git", "-C", task.WorktreePath, "rev-list", "--count", task.BaseRef+".."+task.Branch).CombinedOutput()
-		return err == nil && strings.TrimSpace(string(output)) == "1"
-	}) {
-		t.Fatal("legacy Worker did not commit its change")
-	}
-	task := fixture.mustTask(t, taskID)
-	if _, err := fixture.db.AddSignal(context.Background(), task.ID, "done", "Legacy Worker committed "+taskID, nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := declareForTest(context.Background(), fixture.db, task.ID, "done"); err != nil {
-		t.Fatal(err)
-	}
 }
 
 func (fixture *prLifecycleFixture) mustTask(t *testing.T, taskID string) store.Task {

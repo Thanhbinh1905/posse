@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/config"
@@ -213,131 +212,39 @@ type gitlabMergeRequest struct {
 	} `json:"head_pipeline"`
 }
 
-func (s *Service) findOrCreateGitLabMR(ctx context.Context, db *store.DB, project store.Project, task store.Task, intent store.Action, forge repositoryForge, member string, description publishDescription, previousRemoteHead string) (string, bool, error) {
+func (s *Service) findOrCreateGitLabMR(ctx context.Context, db *store.DB, project store.Project, task store.Task, intent store.Action, forge repositoryForge, member string, description publishDescription) (string, bool, error) {
 	endpoint := "projects/" + url.PathEscape(forge.Path) + "/merge_requests?state=opened&source_branch=" + url.QueryEscape(task.Branch) + "&per_page=100"
-	pollCtx, cancel := context.WithTimeout(ctx, openPullRequestHeadTimeout)
-	defer cancel()
-	foundOpenMR, lastHeadLagging := false, false
-	var lastHead string
-	delay := openPullRequestHeadInitialWait
-	for {
-		output, err := runOutputStep(pollCtx, db, intent, "pr.lookup", forge.Root, "glab", "api", "--hostname", forge.Host, endpoint)
-		if err != nil {
-			if pollCtx.Err() != nil {
-				if ctx.Err() != nil {
-					return "", false, ctx.Err()
-				}
-				if foundOpenMR && lastHeadLagging {
-					return "", false, pullRequestHeadLagTimeout(lastHead, task.GatedSHA)
-				}
-				if foundOpenMR {
-					return "", false, pullRequestHeadMismatch(intent, lastHead, task.GatedSHA)
-				}
-			}
-			return "", false, axi.Failure("pr_list_failed", "could not list GitLab merge requests", true, err.Error())
-		}
-		var existing []gitlabMergeRequest
-		if err := json.Unmarshal([]byte(output), &existing); err != nil {
-			return "", false, err
-		}
-		matched := false
-		for _, mr := range existing {
-			if mr.SourceBranch != task.Branch || mr.SourceProjectID == 0 || mr.SourceProjectID != mr.TargetProjectID {
-				continue // A fork's branch (or an unidentified source) is not this Project's Worker branch.
-			}
-			if mr.TargetBranch != taskTargetBranch(project, task) {
-				return "", false, pullRequestTargetMismatch(mr.WebURL, mr.TargetBranch, taskTargetBranch(project, task))
-			}
-			matched = true
-			foundOpenMR = true
-			lastHead = mr.SHA
-			if mr.SHA == task.GatedSHA {
-				if _, err := forgeReference(mr.WebURL, forge); err != nil {
-					return "", false, err
-				}
-				if err := validateWorkerPullRequest(ctx, project, task, forge, mr.WebURL, task.GatedSHA); err != nil {
-					return "", false, err
-				}
-				if description.summary != "" {
-					if err := s.refreshExistingPullRequest(ctx, db, intent, project, task, forge, mr.WebURL, member, description); err != nil {
-						return "", false, err
-					}
-				}
-				return mr.WebURL, false, nil
-			}
-			lastHeadLagging = previousRemoteHead != "" && mr.SHA == previousRemoteHead
-			if lastHeadLagging && intent.Command == "publish" {
-				if _, err := db.WasPublishPrePushHead(pollCtx, task.ID, member, mr.WebURL, mr.SHA); err != nil {
-					return "", false, err
-				}
-			}
-			if !lastHeadLagging && previousRemoteHead != "" {
-				lastHeadLagging, err = db.WasVerifiedPRHead(pollCtx, task.ID, mr.WebURL, mr.SHA)
-				if err != nil {
-					return "", false, err
-				}
-			}
-			if !lastHeadLagging && intent.Command == "publish" {
-				lastHeadLagging, err = db.WasPublishPrePushHead(pollCtx, task.ID, member, mr.WebURL, mr.SHA)
-				if err != nil {
-					return "", false, err
-				}
-			}
-			if !lastHeadLagging {
-				return "", false, pullRequestHeadMismatch(intent, mr.SHA, task.GatedSHA)
-			}
-			break
-		}
-		if !matched {
-			if !foundOpenMR {
-				break
-			}
-			lastHeadLagging = false
-		}
-		timer := time.NewTimer(delay)
-		select {
-		case <-timer.C:
-		case <-pollCtx.Done():
-			timer.Stop()
-			if ctx.Err() != nil {
-				return "", false, ctx.Err()
-			}
-			if foundOpenMR && lastHeadLagging {
-				return "", false, pullRequestHeadLagTimeout(lastHead, task.GatedSHA)
-			}
-			if foundOpenMR {
-				return "", false, pullRequestHeadMismatch(intent, lastHead, task.GatedSHA)
-			}
-			return "", false, axi.Failure("pr_list_failed", "timed out while looking for an existing GitLab merge request", true)
-		}
-		if delay < openPullRequestHeadMaxWait {
-			delay *= 2
-			if delay > openPullRequestHeadMaxWait {
-				delay = openPullRequestHeadMaxWait
-			}
-		}
+	output, err := runOutputStep(ctx, db, intent, "pr.lookup", forge.Root, "glab", "api", "--hostname", forge.Host, endpoint)
+	if err != nil {
+		return "", false, axi.Failure("gh_failed", "glab api "+endpoint, true, err.Error())
 	}
-	token, err := db.EnsurePRBodyMarker(ctx, task.ID, member, "")
+	var existing []gitlabMergeRequest
+	if err := json.Unmarshal([]byte(output), &existing); err != nil {
+		return "", false, axi.Failure("gh_failed", "glab api returned invalid data", true, err.Error())
+	}
+	for _, mr := range existing {
+		if mr.SourceBranch != task.Branch || mr.SourceProjectID == 0 || mr.SourceProjectID != mr.TargetProjectID {
+			continue
+		}
+		if mr.TargetBranch != taskTargetBranch(project, task) {
+			continue
+		}
+		return mr.WebURL, false, nil
+	}
+	title, body, err := prDetails(ctx, db, project, task, s.homePath, member, description)
 	if err != nil {
 		return "", false, err
 	}
-	title, body, err := prDetails(ctx, db, project, task, s.homePath, member, description.summary, description.verification, description.proof, description.risk)
+	created, err := runOutputStep(ctx, db, intent, "pr.create", forge.Root, "glab", "mr", "create", "--repo", "https://"+forge.Host+"/"+forge.Path, "--source-branch", task.Branch, "--target-branch", taskTargetBranch(project, task), "--title", title, "--description", body, "--yes")
 	if err != nil {
-		return "", false, err
-	}
-	created, err := runOutputStep(ctx, db, intent, "pr.create", forge.Root, "glab", "mr", "create", "--repo", "https://"+forge.Host+"/"+forge.Path, "--source-branch", task.Branch, "--target-branch", taskTargetBranch(project, task), "--title", title, "--description", managedPublishBody(body, token), "--yes")
-	if err != nil {
-		return "", false, axi.Failure("pr_create_failed", "could not create GitLab merge request", true, err.Error())
+		return "", false, axi.Failure("gh_failed", "glab mr create failed", true, err.Error())
 	}
 	for _, line := range strings.Fields(created) {
 		if _, err := forgeReference(line, forge); err == nil {
-			if err := db.BindPRBodyMarker(ctx, task.ID, member, line, token); err != nil {
-				return "", false, err
-			}
 			return line, true, nil
 		}
 	}
-	return "", false, axi.Failure("pr_create_failed", "glab returned no merge request URL", true, created)
+	return "", false, axi.Failure("gh_failed", "glab returned no merge request URL", true, created)
 }
 
 func gitlabMergedCommit(mr gitlabMergeRequest) string {

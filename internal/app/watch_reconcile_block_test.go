@@ -131,7 +131,7 @@ func TestQueuedTaskWaitReasonNamesTheRealBlocker(t *testing.T) {
 	}
 	reason := func() string {
 		t.Helper()
-		reason, err := queuedTaskWaitReason(ctx, db, fixture.project, queued, cfg, true)
+		reason, err := queuedTaskWaitReason(ctx, db, fixture.project, queued, cfg)
 		if err != nil {
 			t.Fatal(err)
 		}
