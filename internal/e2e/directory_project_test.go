@@ -81,7 +81,7 @@ func TestDirectoryProjectCLIRefusalsAndEvolution(t *testing.T) {
 	if output := runPosse(t, f.binary, alias, f.leadEnv, "up", "--all"); !strings.Contains(output, "shop") {
 		t.Fatalf("resume: %s", output)
 	}
-	if output := runPosse(t, f.binary, alias, f.leadEnv, "up", "--instructions"); !strings.Contains(output, "execution: none") || !strings.Contains(output, "no isolation or rollback") {
+	if output := runPosse(t, f.binary, alias, f.leadEnv, "up", "--instructions"); !strings.Contains(output, "execution: none") {
 		t.Fatalf("lead: %s", output)
 	}
 	if tasks, err := db.Tasks(context.Background(), f.projectID, true); err != nil || len(tasks) != 0 {

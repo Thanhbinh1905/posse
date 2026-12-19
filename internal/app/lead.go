@@ -103,8 +103,7 @@ func (s *Service) leadInstructions(ctx *axi.Context) error {
 	if err != nil {
 		return err
 	}
-	caller := s.configCaller(ctx.Context, db)
-	composed, err := composeLeadInstructionsMode(home, project, cfg, kind, gaps, caller.role == "lead" && caller.projectID == project.ID)
+	instructions, err := renderLeadInstructions(home, project, cfg, kind)
 	if err != nil {
 		return err
 	}
@@ -112,27 +111,17 @@ func (s *Service) leadInstructions(ctx *axi.Context) error {
 	if err != nil {
 		return err
 	}
-	help := "Continue the Lead conversation with the User. For code changes, follow the runtime obligations in these instructions and use `posse start`."
+	help := "Continue the Lead conversation with the User. For code changes, write a Brief and use `posse start`."
 	if project.IsDirectory() {
-		help = "Continue the Lead conversation with the User. This Directory Project supports exploration and planning only; follow the runtime obligations in these instructions."
+		help = "Continue the Lead conversation with the User. This Directory Project supports exploration and planning only."
 	}
 	result := axi.Object{
 		{Key: "capabilities", Value: projectCapabilities(project.Kind)},
-		{Key: "instructions", Value: composed.Text},
-		{Key: "lowkey", Value: composed.Lowkey},
-		{Key: "reporting_rule", Value: composed.ReportingRule},
-		{Key: "identity", Value: composed.Identity},
-		{Key: "language_rule", Value: composed.LanguageRule},
+		{Key: "instructions", Value: instructions},
 		{Key: "pending", Value: pending},
 		{Key: "help", Value: []any{help}},
 	}
-	if err := ctx.Print(withReadiness(result, gaps)); err != nil {
-		return err
-	}
-	if composed.HandoffLoaded {
-		return s.archiveStartedLeadHandoff(ctx.Context, home, project)
-	}
-	return nil
+	return ctx.Print(withReadiness(result, gaps))
 }
 
 // leadPending is what a restarted Lead must pick up: pending Decision IDs,
@@ -551,7 +540,7 @@ func (s *Service) upCore(ctx *axi.Context, parsed upArgs) (returnErr error) {
 	if err != nil {
 		return err
 	}
-	launch, err := s.prepareLeadLaunch(home, project, cfg, kind, gaps)
+	launch, err := s.prepareLeadLaunch(home, project, cfg, kind)
 	if err != nil {
 		return err
 	}
@@ -588,7 +577,7 @@ func (s *Service) upCore(ctx *axi.Context, parsed upArgs) (returnErr error) {
 	s.pendingLead = &leadExecPlan{
 		ProjectID: project.ID, PaneID: leadPane.PaneID, WorkspaceID: callerWorkspaceID,
 		AgentName: agentName, Kind: kind, Binary: binary, Args: launch.Args, Env: launch.Env,
-		NeedsPrompt: launch.TypedPrompt != "", HandoffLoaded: launch.HandoffLoaded,
+		NeedsPrompt: launch.TypedPrompt != "",
 	}
 	result := axi.Object{
 		{Key: "project", Value: project.Name},

@@ -14,9 +14,8 @@
 # and maps, *Notice/*NoticeKind constants, addNotice/createNotice helpers, kind/
 # summary assignments, model-error markers and SQL notice inserts. Dynamic kinds
 # from external input are not inferred. Unlike #1618 this is not live DB history.
-# Lead words: whitespace-separated words in all Go string literals (excluding
-# imports/comments) in lead_instructions.go plus lead-guidance.md. Escape sequences
-# separating words count as whitespace. Includes all conditional instruction paths.
+# Lead words: whitespace-separated words in internal/project/assets/lead.md,
+# before the wake paragraph, preferences and knowledge are filled in.
 # Tokens per Change Task: median of input, output, cache read and cache write
 # tokens in task_launch_usage over the last 20 landed Change Tasks of the posse
 # Project in $POSSE_HOME/posse.db. Report only; Tasks without usage rows are
@@ -211,28 +210,7 @@ notices=$(git -C . ls-files -z --cached --others --exclude-standard '*.go' 'inte
       if (sql && line !~ /INSERT (OR IGNORE )?INTO notices/ && line ~ /`/) sql=0
     }' | sort -u | wc -l | tr -d ' ')
 
-words=$({
-  awk '
-    /^import \(/ { imports=1; next }
-    imports && /^\)/ { imports=0; next }
-    imports || /^[[:space:]]*\/\// { next }
-    {
-      for (i=1; i<=length($0); i++) {
-        c=substr($0,i,1)
-        if (quoted) {
-          if (c == "\\" && quoted == "\"") {
-            c=substr($0,++i,1)
-            if (c ~ /[nrt]/) printf " "; else printf "%s", c
-          } else if (c == quoted) { quoted=""; printf " " }
-          else printf "%s", c
-        } else if (c == "\"" || c == "`") quoted=c
-        else if (c == "/" && substr($0,i+1,1) == "/") break
-      }
-      printf "\n"
-    }
-  ' internal/app/lead_instructions.go
-  cat internal/setup/assets/lead-guidance.md
-} | wc -w | tr -d ' ')
+words=$(wc -w < internal/project/assets/lead.md | tr -d ' ')
 
 printf 'production_go_lines: %s target <= 42000\n' "$production"
 printf 'test_go_lines: %s target <= 35000\n' "$test_lines"

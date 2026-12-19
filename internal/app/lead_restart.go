@@ -185,11 +185,7 @@ func (s *Service) restartLead(ctx context.Context, db *store.DB, home string, pr
 	if _, err := s.herdrCall(ctx, "pane.report_metadata", leadDisplayMetadata(project, current.PaneID, "", kind)); err != nil {
 		return err
 	}
-	gaps, err := s.readiness(ctx, db, project, cfg)
-	if err != nil {
-		return err
-	}
-	leadStart, err := s.prepareLeadLaunch(home, project, cfg, kind, gaps)
+	leadStart, err := s.prepareLeadLaunch(home, project, cfg, kind)
 	if err != nil {
 		return err
 	}
@@ -219,11 +215,6 @@ func (s *Service) restartLead(ctx context.Context, db *store.DB, home string, pr
 	s.relabelProjectTabs(ctx, db, project)
 	if leadStart.TypedPrompt != "" {
 		if err := s.deliverLaunchPrompt(ctx, current.PaneID, leadStart.TypedPrompt); err != nil {
-			return err
-		}
-	}
-	if leadStart.HandoffLoaded {
-		if err := s.archiveStartedLeadHandoff(ctx, home, project); err != nil {
 			return err
 		}
 	}

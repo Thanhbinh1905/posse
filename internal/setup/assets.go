@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-//go:embed assets/herdr-plugin.toml assets/lead-guidance.md skills
+//go:embed assets/herdr-plugin.toml skills
 var files embed.FS
 
 func PluginManifest(binary, version string) ([]byte, error) {
@@ -24,10 +24,6 @@ func PluginManifest(binary, version string) ([]byte, error) {
 	return []byte(contents), nil
 }
 
-func LeadGuidance() ([]byte, error) {
-	return files.ReadFile("assets/lead-guidance.md")
-}
-
 var skillNames = []string{"posse", "posse-setup", "posse-down", "posse-update", "posse-whats-next", "posse-catch-up", "posse-enlighten-me", "posse-research", "posse-brainstorming", "posse-sharpen", "posse-spec", "posse-arena", "posse-tickets", "posse-triage", "posse-build", "posse-board", "posse-deslop", "posse-no-comments", "posse-technical-writing", "posse-unslop", "posse-diagnose", "posse-better-each-day"}
 
 func SkillNames() []string {
@@ -40,34 +36,6 @@ var platformSkillNames = []string{"posse", "posse-setup", "posse-down", "posse-u
 // rest are workflow skills loaded only through the [skills] config.
 func PlatformSkillNames() []string {
 	return append([]string(nil), platformSkillNames...)
-}
-
-// IntakeSkill is a Lead skill the User's plain words trigger.
-type IntakeSkill struct {
-	Name    string
-	Trigger string
-}
-
-var intakeSkills = []IntakeSkill{
-	{"posse-whats-next", "what's next"},
-	{"posse-catch-up", "catch up"},
-	{"posse-enlighten-me", "explain"},
-	{"posse-research", "research"},
-	{"posse-brainstorming", "brainstorm"},
-	{"posse-sharpen", "lock an idea"},
-	{"posse-spec", "write a spec"},
-	{"posse-arena", "compare designs for a large one-way door"},
-	{"posse-tickets", "break a spec into tickets"},
-	{"posse-triage", "triage open issues"},
-	{"posse-build", "build approved tickets"},
-	{"posse-board", "open the board"},
-	{"posse-diagnose", "something broken"},
-	{"posse-better-each-day", "what should improve"},
-}
-
-// IntakeSkills lists the embedded Intake skills in routing order.
-func IntakeSkills() []IntakeSkill {
-	return append([]IntakeSkill(nil), intakeSkills...)
 }
 
 // RecommendedSkills is the embedded workflow skill set for each [skills] role.

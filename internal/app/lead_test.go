@@ -640,7 +640,6 @@ func TestFinalizeLeadRenamesDetectedAgentAndDeliversFallbackInstructions(t *test
 	fake.SnapshotValue = herdr.Snapshot{FocusedPaneID: "w1:p1", Panes: []herdr.Pane{{PaneID: "w1:p1", WorkspaceID: "w1", Agent: "claude", AgentStatus: "idle", Focused: true}}}
 	fake.ErrorQueue["agent.prompt"] = []error{stalled(), nil}
 	service := testService(home, fake)
-	pendingHandoff := writeTestHandoff(t, home, project, "Initial startup must retain the prompt-only handoff.\n")
 	cfg, err := config.Load(home, project.Name)
 	if err != nil {
 		t.Fatal(err)
@@ -652,7 +651,7 @@ func TestFinalizeLeadRenamesDetectedAgentAndDeliversFallbackInstructions(t *test
 	}
 	plan := leadExecPlan{
 		ProjectID: project.ID, PaneID: "w1:p1", WorkspaceID: "w1", AgentName: "posse-shop-lead-1",
-		Kind: "custom", NeedsPrompt: launch.TypedPrompt != "", HandoffLoaded: launch.HandoffLoaded,
+		Kind: "custom", NeedsPrompt: launch.TypedPrompt != "",
 	}
 	payload, err := json.Marshal(plan)
 	if err != nil {
@@ -674,9 +673,6 @@ func TestFinalizeLeadRenamesDetectedAgentAndDeliversFallbackInstructions(t *test
 	// The focused calling pane still gets the prompt, resent after one dropped submission.
 	if !renamed || prompts != 2 {
 		t.Fatalf("finalizer did not track and initialize the Lead: %#v", fake.Calls)
-	}
-	if _, err := os.Stat(pendingHandoff); err != nil {
-		t.Fatalf("initial prompt-only startup consumed the handoff before posse lead returned it: %v", err)
 	}
 }
 
@@ -717,7 +713,7 @@ func TestLeadInstructionsReportNoticesProactivelyByKind(t *testing.T) {
 			if code := cli.Run([]string{"up", "--instructions"}); code != 0 {
 				t.Fatalf("posse lead failed: %s", output.String())
 			}
-			for _, phrase := range []string{"When Posse delivers a Notice", "Run `posse`", "handle every Notice", "tell the User the outcome in your own words without waiting to be asked", "supervise Workers", "--name <name>", "nothing needs acknowledging", "The optional Brief fields `ticket:` and `refs:` are available for forge issue links", "`ticket:` names the one issue a Change Task closes", "`issues: [<one issue>]` is accepted as the same ticket", "`refs:` adds non-closing references", "qualify the ticket and each reference with its member name as `member#number`", "ticket: worker#12", "posse send <task> --interrupt <message>", "delivers the redirect before queued messages"} {
+			for _, phrase := range []string{"Posse wakes you with Notices", "tell the User the outcome in plain words", "posse start <brief.md> --name", "`ticket`", "`refs`", "posse send tN [--interrupt] <text>"} {
 				if !strings.Contains(output.String(), phrase) {
 					t.Fatalf("Lead instructions omitted %q: %s", phrase, output.String())
 				}

@@ -39,11 +39,11 @@ func composeShopLead(t *testing.T, f preferenceSetFixture) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	composed, err := composeLeadInstructions(f.home, f.project, cfg, "codex", nil)
+	instructions, err := renderLeadInstructions(f.home, f.project, cfg, "codex")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return composed.Text
+	return instructions
 }
 
 func TestKnowledgeIsEmptyByDefaultAndDisabledExplicitly(t *testing.T) {
@@ -116,11 +116,10 @@ func TestKnowledgeLoadsWithProvenanceAndNoAuthority(t *testing.T) {
 	text := composeShopLead(t, f)
 	preference := strings.Index(text, "Lead preference marker")
 	knowledge := strings.Index(text, "## User and Project knowledge")
-	obligations := strings.Index(text, "## Runtime obligations")
-	if preference < 0 || knowledge <= preference || obligations <= knowledge {
-		t.Fatalf("knowledge is not between preferences and runtime obligations:\n%s", text)
+	if preference < 0 || knowledge <= preference {
+		t.Fatalf("knowledge does not follow preferences:\n%s", text)
 	}
-	section := text[knowledge:obligations]
+	section := text[knowledge:]
 	for _, want := range []string{
 		"### stack (Project shop; source: ref:docs/spec.md; verified: " + nowDate() + ")",
 		"Project stack marker",
@@ -139,11 +138,6 @@ func TestKnowledgeLoadsWithProvenanceAndNoAuthority(t *testing.T) {
 	for _, unwanted := range []string{"User layer stack marker", "Release steps marker", "Hook marker"} {
 		if strings.Contains(section, unwanted) {
 			t.Errorf("knowledge section loaded %q:\n%s", unwanted, section)
-		}
-	}
-	for _, boundary := range []string{"Only the User answers merge and discard Decisions", "Never Merge or discard unmerged work without the required User approval", "Never edit repository AGENTS or CLAUDE files"} {
-		if !strings.Contains(text[obligations:], boundary) {
-			t.Errorf("runtime obligations lost %q", boundary)
 		}
 	}
 	cfg, err := config.Load(f.home, "shop")

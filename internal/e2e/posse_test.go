@@ -387,6 +387,9 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 	if err != nil || !strings.Contains(string(leadPromptFile), "User lead marker") || !strings.Contains(string(leadPromptFile), "Project lead marker") {
 		t.Fatalf("Lead startup instructions omitted its layered preferences: %s, %v", leadPromptFile, err)
 	}
+	if !strings.HasPrefix(string(leadPromptFile), "# Posse Lead\n\nYou are the Lead of Project shop.") || !strings.Contains(string(leadPromptFile), "Keep exactly one `posse inbox --wait` running") {
+		t.Fatalf("Lead started without the shipped Lead file: %s", leadPromptFile)
+	}
 	if err := os.WriteFile(filepath.Join(home, "projects", "shop", "playbook", "lead.md"), []byte("Updated Project lead marker.\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}

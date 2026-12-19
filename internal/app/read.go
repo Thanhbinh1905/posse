@@ -23,18 +23,16 @@ import (
 )
 
 type projectSummary struct {
-	Name          string              `json:"name"`
-	Mode          string              `json:"mode"`
-	Autonomy      string              `json:"autonomy"`
-	Lead          string              `json:"lead"`
-	Watch         string              `json:"watch"`
-	OpenTasks     int                 `json:"open_tasks"`
-	Tasks         []activeTaskSummary `json:"tasks,omitempty"`
-	OpenNotices   int                 `json:"open_notices"`
-	Lowkey        bool                `json:"lowkey"`
-	ReportingRule string              `json:"reporting_rule"`
-	Error         string              `json:"error,omitempty"`
-	Reason        string              `json:"reason,omitempty"`
+	Name        string              `json:"name"`
+	Mode        string              `json:"mode"`
+	Autonomy    string              `json:"autonomy"`
+	Lead        string              `json:"lead"`
+	Watch       string              `json:"watch"`
+	OpenTasks   int                 `json:"open_tasks"`
+	Tasks       []activeTaskSummary `json:"tasks,omitempty"`
+	OpenNotices int                 `json:"open_notices"`
+	Error       string              `json:"error,omitempty"`
+	Reason      string              `json:"reason,omitempty"`
 }
 
 func (s *Service) leadStatus(ctx context.Context, project store.Project) string {
@@ -319,16 +317,11 @@ func (s *Service) printProjectHome(ctx *axi.Context, db *store.DB, project store
 		result = append(result, axi.Field{Key: "project_state", Value: "parked"}, axi.Field{Key: "reason", Value: projectParkReason()})
 	}
 	update, _ := s.availableUpdate(ctx.Context, db, &project)
-	rule := reportingRule(cfg.Lowkey.Lead)
-	if !ctx.JSON && !full {
-		rule = shortReportingRule(cfg.Lowkey.Lead)
-	}
 	gaps, err := s.readiness(ctx.Context, db, project, cfg)
 	if err != nil {
 		return err
 	}
 	result = withReadiness(result, gaps)
-	result = append(result, axi.Field{Key: "lowkey", Value: cfg.Lowkey.Lead}, axi.Field{Key: "reporting_rule", Value: rule})
 	if ctx.JSON || full {
 		result = append(result, axi.Field{Key: "help", Value: help})
 		return ctx.Print(addUpdateHelp(result, update))
@@ -406,13 +399,6 @@ func homeHelp(project store.Project, tasks []store.Task, notices []store.Notice)
 	return help
 }
 
-func shortReportingRule(lowkey bool) string {
-	if lowkey {
-		return "Report only decisions and completed outcomes; ack routine Notices silently."
-	}
-	return "Report every Notice and ack it."
-}
-
 func summarizeProject(ctx context.Context, project store.Project, cfg config.Config, tasks []store.Task, noticeCount int, leadStatus string) projectSummary {
 	autonomy := cfg.Autonomy
 	if autonomy.Review == "" {
@@ -431,7 +417,7 @@ func summarizeProject(ctx context.Context, project store.Project, cfg config.Con
 		row.Agent = task.AgentStatus
 		rows = append(rows, row)
 	}
-	summary := projectSummary{Name: project.Name, Mode: projectMergeMode(ctx, project, cfg), Autonomy: "review=" + autonomy.Review + " merge=" + autonomy.Merge, Lead: lead, OpenTasks: len(tasks), Tasks: rows, OpenNotices: noticeCount, Lowkey: cfg.Lowkey.Lead, ReportingRule: shortReportingRule(cfg.Lowkey.Lead)}
+	summary := projectSummary{Name: project.Name, Mode: projectMergeMode(ctx, project, cfg), Autonomy: "review=" + autonomy.Review + " merge=" + autonomy.Merge, Lead: lead, OpenTasks: len(tasks), Tasks: rows, OpenNotices: noticeCount}
 	if project.IsParked() {
 		summary.Reason = projectParkReason()
 	}

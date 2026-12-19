@@ -38,37 +38,6 @@ const (
 // nothing is typed into the pane.
 const codexOpeningPrompt = "Run `posse` and give the User a short status of the Project."
 
-// noPollRule forbids spending turns on waiting; each polling turn resends the
-// Lead's whole context.
-const noPollRule = "Never poll with sleep or repeated `posse status` calls to wait for Workers, CI or PRs."
-
-const lowkeyReportingRule = "Lowkey mode on: message the User only about needs-decision, message_delivery_uncertain, maintenance_failing, merge_ready when autonomy.merge=ask, merge_readiness_withdrawn, failed/lost, task_exited, task_stuck, task_approval_wait, task_quota, pr_closed, pr_merged_ungated, review_policy_violation, head_discontinuity, persistent pr_watch_failing/root_fetch_failing, and completed outcomes (done after review, pr_merged). Handle routine Notices (pr_opened, quota_fallback, working notes, pr_watch_recovered, root_fetch_recovered, first pr_watch_failing, restarts) silently. Never answer a needs-decision Notice for the User. Use `posse status <task>` if the Notice lacks detail."
-
-const normalReportingRule = "Lowkey mode off: handle every Notice and tell the User the outcome in your own words without waiting to be asked. Posse runs configured `notify.command` with JSON User-actionable Notices on stdin."
-
-func reportingRule(lowkey bool) string {
-	if lowkey {
-		return lowkeyReportingRule + " Posse runs configured `notify.command` with JSON User-actionable Notices on stdin."
-	}
-	return normalReportingRule
-}
-
-func noticeRule(delivery, kind string) string {
-	fallback := " If Posse types `[posse] <n> items: run posse inbox`, run `posse inbox` and handle what it prints. " + noPollRule
-	switch delivery {
-	case config.NoticeDeliveryWatch:
-		return "Keep exactly one `posse inbox --wait` running as a background command without a timeout. When it completes, read its output: it holds new Notices. Handle them, then start the next `posse inbox --wait` in the background and end your turn." + fallback
-	case config.NoticeDeliveryCodexQueue:
-		return "Posse queues each batch of Notices into this conversation as a `[posse] Notices:` message, also while your pane is focused or the User is typing. Do not run `posse inbox --wait`." + fallback + " End your turn and let that message wake you."
-	case config.NoticeDeliveryPiExtension:
-		return "The Pi extension forwards each batch of Notices into this conversation as a Posse Notice message. Do not run `posse inbox --wait`." + fallback + " End your turn and let that message wake you."
-	case config.NoticeDeliveryOpenCodePlugin:
-		return "The OpenCode plugin forwards each batch of Notices into this conversation once the session is idle. Do not run `posse inbox --wait`." + fallback + " End your turn and let that message wake you."
-	default:
-		return "Run `posse inbox` before you answer the User so waiting Notices are not missed." + fallback + " End your turn and let that prompt wake you."
-	}
-}
-
 // workerWaitRules tells a Worker how to wait on long commands and PRs.
 func workerWaitRules(kind config.Kind) string {
 	rules := "\n\nWaiting:\n"
@@ -97,10 +66,9 @@ func noticeDelivery(kind config.Kind) string {
 // that cannot receive instructions as a system prompt, the prompt to type once
 // it is ready.
 type leadLaunch struct {
-	Args          []string
-	Env           map[string]string
-	TypedPrompt   string
-	HandoffLoaded bool
+	Args        []string
+	Env         map[string]string
+	TypedPrompt string
 	// StartsBusy is true when Args carry the agent's first prompt, so the
 	// agent is working as soon as it launches.
 	StartsBusy bool
@@ -115,17 +83,12 @@ func (s *Service) waitLeadStarted(ctx context.Context, paneID string, launch lea
 	return s.waitAgentReady(ctx, paneID)
 }
 
-func (s *Service) prepareLeadLaunch(home string, project store.Project, cfg config.Config, kind string, readiness ...[]readinessGap) (leadLaunch, error) {
+func (s *Service) prepareLeadLaunch(home string, project store.Project, cfg config.Config, kind string) (leadLaunch, error) {
 	kindConfig := cfg.Kinds[kind]
-	var gaps []readinessGap
-	if len(readiness) > 0 {
-		gaps = readiness[0]
-	}
-	composed, err := composeLeadInstructionsMode(home, project, cfg, kind, gaps, true)
+	instructions, err := renderLeadInstructions(home, project, cfg, kind)
 	if err != nil {
 		return leadLaunch{}, err
 	}
-	instructions := composed.Text
 	var skills posseLaunchSkills
 	if kind == "claude" || kind == "codex" || kind == "pi" {
 		skills, err = freezePosseLaunchSkills(home, project.Name, project.Root, cfg, "lead")
@@ -145,8 +108,7 @@ func (s *Service) prepareLeadLaunch(home string, project store.Project, cfg conf
 		return leadLaunch{}, err
 	}
 	launch := leadLaunch{
-		Args:          make([]string, 0, len(kindConfig.AutoApproveArgs)+len(kindConfig.LeadArgs)+len(kindConfig.SystemPromptArgs)+2),
-		HandoffLoaded: composed.HandoffLoaded && len(kindConfig.SystemPromptArgs) > 0,
+		Args: make([]string, 0, len(kindConfig.AutoApproveArgs)+len(kindConfig.LeadArgs)+len(kindConfig.SystemPromptArgs)+2),
 	}
 	if kindConfig.LeadAutoApprove {
 		launch.Args = append(launch.Args, kindConfig.AutoApproveArgs...)
