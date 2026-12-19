@@ -18,5 +18,5 @@ func (db *DB) CreateUpdateNoticeOnce(ctx context.Context, projectID int64, versi
 	if err != nil || created == 0 {
 		return err
 	}
-	return db.PersistProject(ctx, projectID)
+	return nil
 }

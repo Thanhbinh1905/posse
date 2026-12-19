@@ -75,22 +75,6 @@ func heartbeatTime(path string) time.Time {
 	return info.ModTime()
 }
 
-func acquireStoreFileLock(ctx context.Context, path, purpose string) (*os.File, error) {
-	return acquireStoreFileLockMode(ctx, path, purpose, unix.LOCK_EX)
-}
-
-func acquireStoreFileLockShared(ctx context.Context, path, purpose string) (*os.File, error) {
-	return acquireStoreFileLockMode(ctx, path, purpose, unix.LOCK_SH)
-}
-
-func acquireSnapshotDeferralLock(ctx context.Context, databasePath string) (*os.File, error) {
-	return acquireStoreFileLockShared(ctx, databasePath, "snapshot deferral")
-}
-
-func acquireSnapshotRefreshLock(ctx context.Context, databasePath string) (*os.File, error) {
-	return acquireStoreFileLock(ctx, databasePath, "snapshot refresh")
-}
-
 // OpenLockFile opens path for flock, creating it when missing. A confined
 // Worker may not write the file, so an existing lock file it cannot open for
 // writing is opened read-only; flock does not need write access.
@@ -106,13 +90,13 @@ func OpenLockFile(path string) (*os.File, error) {
 	return file, err
 }
 
-func acquireStoreFileLockMode(ctx context.Context, path, purpose string, mode int) (*os.File, error) {
+func acquireStoreFileLock(ctx context.Context, path, purpose string) (*os.File, error) {
 	file, err := OpenLockFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("open %s lock: %w", purpose, err)
 	}
 	for {
-		err := unix.Flock(int(file.Fd()), mode|unix.LOCK_NB)
+		err := unix.Flock(int(file.Fd()), unix.LOCK_EX|unix.LOCK_NB)
 		if err == nil {
 			return file, nil
 		}

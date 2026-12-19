@@ -116,25 +116,16 @@ func (db *DB) claimResourceLease(ctx context.Context, request ResourceLeaseReque
 		return ResourceLease{}, err
 	}
 	defer tx.Rollback()
-	lease, inserted, err := claimResourceLeaseTx(ctx, tx, request, token, ensure, pid, bootID, startTime, now)
+	lease, err := claimResourceLeaseTx(ctx, tx, request, token, ensure, pid, bootID, startTime, now)
 	if err != nil {
 		return ResourceLease{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return ResourceLease{}, err
 	}
-	if !inserted {
-		return lease, nil
-	}
-	if err := db.PersistProject(ctx, request.OwnerProjectID); err != nil {
-		return lease, err
-	}
 	return lease, nil
 }
 
-// AcquireResourceLeases claims every request in one transaction: either all
-// leases are recorded or none is. Each affected Project snapshot is rewritten
-// once, after the commit.
 func (db *DB) AcquireResourceLeases(ctx context.Context, requests []ResourceLeaseRequest) ([]ResourceLease, error) {
 	for _, request := range requests {
 		if err := validateResourceLeaseRequest(request); err != nil {
@@ -162,7 +153,7 @@ func (db *DB) AcquireResourceLeases(ctx context.Context, requests []ResourceLeas
 	defer tx.Rollback()
 	leases := make([]ResourceLease, 0, len(requests))
 	for i, request := range requests {
-		lease, _, err := claimResourceLeaseTx(ctx, tx, request, tokens[i], false, pid, bootID, startTime, now)
+		lease, err := claimResourceLeaseTx(ctx, tx, request, tokens[i], false, pid, bootID, startTime, now)
 		if err != nil {
 			return nil, err
 		}
@@ -171,43 +162,38 @@ func (db *DB) AcquireResourceLeases(ctx context.Context, requests []ResourceLeas
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	if err := db.persistProjects(ctx, resourceLeaseProjects(leases)); err != nil {
-		return leases, err
-	}
 	return leases, nil
 }
 
-// claimResourceLeaseTx records one lease inside tx. inserted is false when ensure
-// matched an existing identical lease.
-func claimResourceLeaseTx(ctx context.Context, tx *writeTx, request ResourceLeaseRequest, token string, ensure bool, pid int, bootID, startTime string, now int64) (lease ResourceLease, inserted bool, err error) {
+func claimResourceLeaseTx(ctx context.Context, tx *writeTx, request ResourceLeaseRequest, token string, ensure bool, pid int, bootID, startTime string, now int64) (lease ResourceLease, err error) {
 	queries := dbgen.New(tx)
 	if request.IntentID != 0 {
 		var intentExists bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM actions WHERE id=?)`, request.IntentID).Scan(&intentExists); err != nil {
-			return ResourceLease{}, false, err
+			return ResourceLease{}, err
 		}
 		if !intentExists {
-			return ResourceLease{}, false, ErrStateRace
+			return ResourceLease{}, ErrStateRace
 		}
 	}
 	if existing, lookupErr := queries.ResourceLeaseBySource(ctx, request.SourceKey); lookupErr == nil {
 		lease := resourceLeaseFromSource(existing)
 		if !ensure || !sameSandboxResourceLease(lease, request) {
-			return ResourceLease{}, false, &ResourceLeaseConflict{Lease: lease}
+			return ResourceLease{}, &ResourceLeaseConflict{Lease: lease}
 		}
-		return lease, false, nil
+		return lease, nil
 	} else if !IsNotFound(lookupErr) {
-		return ResourceLease{}, false, lookupErr
+		return ResourceLease{}, lookupErr
 	}
 
 	conflicts, err := queries.ResourceLeasesByScope(ctx, dbgen.ResourceLeasesByScopeParams{ResourceType: request.ResourceType, ScopeRoot: request.ScopeRoot})
 	if err != nil {
-		return ResourceLease{}, false, err
+		return ResourceLease{}, err
 	}
 	for _, current := range conflicts {
 		lease := resourceLeaseFromScope(current)
 		if resourceScopesOverlap(request.ScopePath, lease.ScopePath) {
-			return ResourceLease{}, false, &ResourceLeaseConflict{Lease: lease}
+			return ResourceLease{}, &ResourceLeaseConflict{Lease: lease}
 		}
 	}
 	result, err := queries.InsertResourceLease(ctx, dbgen.InsertResourceLeaseParams{
@@ -218,40 +204,18 @@ func claimResourceLeaseTx(ctx context.Context, tx *writeTx, request ResourceLeas
 		OwnerStartTime: startTime, Custody: ResourceCustodyHeld, AcquiredAt: now,
 	})
 	if err != nil {
-		return ResourceLease{}, false, err
+		return ResourceLease{}, err
 	}
 	id, err := result.LastInsertId()
 	if err != nil {
-		return ResourceLease{}, false, err
+		return ResourceLease{}, err
 	}
 	return ResourceLease{
 		ID: id, ResourceType: request.ResourceType, ScopeRoot: request.ScopeRoot, ScopePath: request.ScopePath,
 		OwnerProjectID: request.OwnerProjectID, OwnerTaskID: request.OwnerTaskID, Owner: request.Owner,
 		SourceKey: request.SourceKey, CustodyToken: token, IntentID: request.IntentID, SandboxID: request.SandboxID,
 		OwnerPID: pid, OwnerBootID: bootID, OwnerStartTime: startTime, Custody: ResourceCustodyHeld, AcquiredAt: now,
-	}, true, nil
-}
-
-func resourceLeaseProjects(leases []ResourceLease) []int64 {
-	var projects []int64
-	seen := map[int64]bool{}
-	for _, lease := range leases {
-		if !seen[lease.OwnerProjectID] {
-			seen[lease.OwnerProjectID] = true
-			projects = append(projects, lease.OwnerProjectID)
-		}
-	}
-	return projects
-}
-
-func (db *DB) persistProjects(ctx context.Context, projects []int64) error {
-	var persistErr error
-	for _, projectID := range projects {
-		if err := db.PersistProject(ctx, projectID); err != nil {
-			persistErr = errors.Join(persistErr, err)
-		}
-	}
-	return persistErr
+	}, nil
 }
 
 func sameSandboxResourceLease(lease ResourceLease, request ResourceLeaseRequest) bool {
@@ -293,9 +257,6 @@ func newResourceLeaseToken() (string, error) {
 	return hex.EncodeToString(bytes[:]), nil
 }
 
-// ReleaseResourceLeases deletes every lease in one transaction and rewrites each
-// affected Project snapshot once. A lease whose custody token no longer matches
-// fails the whole release with ErrStateRace and leaves all leases in place.
 func (db *DB) ReleaseResourceLeases(ctx context.Context, leases []ResourceLease) error {
 	if len(leases) == 0 {
 		return nil
@@ -311,7 +272,6 @@ func (db *DB) ReleaseResourceLeases(ctx context.Context, leases []ResourceLease)
 	}
 	defer tx.Rollback()
 	queries := dbgen.New(tx)
-	projects := make([]int64, 0, len(leases))
 	for index := len(leases) - 1; index >= 0; index-- {
 		lease := leases[index]
 		result, err := queries.DeleteResourceLease(ctx, dbgen.DeleteResourceLeaseParams{ID: lease.ID, CustodyToken: lease.CustodyToken})
@@ -325,33 +285,13 @@ func (db *DB) ReleaseResourceLeases(ctx context.Context, leases []ResourceLease)
 		if count != 1 {
 			return ErrStateRace
 		}
-		projects = append(projects, lease.OwnerProjectID)
 	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	return db.persistProjects(ctx, dedupeInt64(projects))
-}
-
-func dedupeInt64(values []int64) []int64 {
-	var out []int64
-	seen := map[int64]bool{}
-	for _, v := range values {
-		if !seen[v] {
-			seen[v] = true
-			out = append(out, v)
-		}
-	}
-	return out
+	return tx.Commit()
 }
 
 func (db *DB) ReleaseResourceLease(ctx context.Context, id int64, token string) error {
 	if id < 1 || token == "" {
 		return fmt.Errorf("resource lease id and custody token are required")
-	}
-	lease, err := db.resourceLeaseByID(ctx, id)
-	if err != nil {
-		return err
 	}
 	result, err := db.queries.DeleteResourceLease(ctx, dbgen.DeleteResourceLeaseParams{ID: id, CustodyToken: token})
 	if err != nil {
@@ -364,7 +304,7 @@ func (db *DB) ReleaseResourceLease(ctx context.Context, id int64, token string) 
 	if count != 1 {
 		return ErrStateRace
 	}
-	return db.PersistProject(ctx, lease.OwnerProjectID)
+	return nil
 }
 
 // ReconcileResourceLease releases a durable claim only after its caller has
@@ -407,10 +347,7 @@ func (db *DB) ReconcileResourceLease(ctx context.Context, id int64, token, recon
 	if changed != 1 {
 		return ErrStateRace
 	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	return db.PersistProject(ctx, lease.OwnerProjectID)
+	return tx.Commit()
 }
 
 func (db *DB) ReconcileResourceLeasesForIntent(ctx context.Context, intentID int64, evidence string) error {
@@ -430,7 +367,6 @@ func (db *DB) ReconcileResourceLeasesForIntent(ctx context.Context, intentID int
 	}
 	defer tx.Rollback()
 	queries := dbgen.New(tx)
-	projects := make(map[int64]bool)
 	for _, row := range rows {
 		if _, err := queries.MarkResourceLeaseForRecovery(ctx, dbgen.MarkResourceLeaseForRecoveryParams{ID: row.ID, CustodyToken: row.CustodyToken}); err != nil {
 			return err
@@ -446,17 +382,8 @@ func (db *DB) ReconcileResourceLeasesForIntent(ctx context.Context, intentID int
 		if changed != 1 {
 			return ErrStateRace
 		}
-		projects[row.OwnerProjectID] = true
 	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	for projectID := range projects {
-		if err := db.PersistProject(ctx, projectID); err != nil {
-			return err
-		}
-	}
-	return nil
+	return tx.Commit()
 }
 
 func (db *DB) ResourceLeasesByIntent(ctx context.Context, intentID int64) ([]ResourceLease, error) {

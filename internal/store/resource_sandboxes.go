@@ -59,29 +59,7 @@ func (db *DB) ReleaseSandboxResourceLease(ctx context.Context, sandboxID int64) 
 	if err != nil && err != sql.ErrNoRows {
 		return err
 	}
-	lease, leaseErr := db.resourceLeaseBySandbox(ctx, sandboxID)
-	if leaseErr == nil {
-		projectID = lease.OwnerProjectID
-	} else if leaseErr != sql.ErrNoRows {
-		return leaseErr
-	}
-	if err := db.queries.DeleteResourceLeaseBySandbox(ctx, sql.NullInt64{Int64: sandboxID, Valid: true}); err != nil {
-		return err
-	}
-	if projectID != 0 {
-		return db.PersistProject(ctx, projectID)
-	}
-	return nil
-}
-
-func (db *DB) resourceLeaseBySandbox(ctx context.Context, sandboxID int64) (ResourceLease, error) {
-	var lease ResourceLease
-	err := db.QueryRowContext(ctx, `SELECT id,resource_type,scope_root,scope_path,owner_project_id,COALESCE(owner_task_id,0),owner,source_key,custody_token,intent_id,COALESCE(mount_id,0),owner_pid,owner_boot_id,owner_start_time,custody,acquired_at FROM resource_leases WHERE mount_id=?`, sandboxID).Scan(
-		&lease.ID, &lease.ResourceType, &lease.ScopeRoot, &lease.ScopePath, &lease.OwnerProjectID, &lease.OwnerTaskID,
-		&lease.Owner, &lease.SourceKey, &lease.CustodyToken, &lease.IntentID, &lease.SandboxID, &lease.OwnerPID,
-		&lease.OwnerBootID, &lease.OwnerStartTime, &lease.Custody, &lease.AcquiredAt,
-	)
-	return lease, err
+	return db.queries.DeleteResourceLeaseBySandbox(ctx, sql.NullInt64{Int64: sandboxID, Valid: true})
 }
 
 func (db *DB) releaseSandboxLeaseTx(ctx context.Context, tx *writeTx, sandboxID int64) error {

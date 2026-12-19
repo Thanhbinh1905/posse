@@ -10,10 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 
-	"github.com/BurntSushi/toml"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/dispatch"
 	"github.com/thanhbinh1905/posse/internal/store/sqlc"
@@ -270,23 +268,9 @@ func TestTaskCreationAtomicallyStoresAdmittedPlanAndRevision(t *testing.T) {
 	if intents, err := db.Actions(ctx, project.ID); err != nil || len(intents) != 1 {
 		t.Fatalf("creation lost intent: %#v %v", intents, err)
 	}
-	// The first atomic snapshot must contain the plan even if no launch files or
-	// execution resources have been written when the process crashes.
-	recoveredDB, err := OpenAt(filepath.Join(home, "rebuilt.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer recoveredDB.Close()
-	if count, err := recoveredDB.RebuildFromSnapshots(ctx, home); err != nil || count != 1 {
-		t.Fatalf("fresh-database rebuild count=%d err=%v", count, err)
-	}
-	rebuilt, err := recoveredDB.TaskByID(ctx, project.ID, taskID)
-	if err != nil || rebuilt.PlanJSON != task.PlanJSON {
-		t.Fatalf("rebuild changed admission: %#v %v", rebuilt, err)
-	}
 }
 
-func TestExplicitPlanRevisionInvalidatesEvidenceAndSurvivesRebuild(t *testing.T) {
+func TestExplicitPlanRevisionInvalidatesEvidence(t *testing.T) {
 	ctx := context.Background()
 	home := t.TempDir()
 	db, err := Open(home)
@@ -343,21 +327,9 @@ func TestExplicitPlanRevisionInvalidatesEvidenceAndSurvivesRebuild(t *testing.T)
 	if err != nil || len(repos) != 1 || repos[0].GatedSHA != "" {
 		t.Fatalf("revision did not invalidate Member evidence: %#v %v", repos, err)
 	}
-	recoveredDB, err := OpenAt(filepath.Join(home, "rebuilt.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer recoveredDB.Close()
-	if count, err := recoveredDB.RebuildFromSnapshots(ctx, home); err != nil || count != 1 {
-		t.Fatalf("fresh-database rebuild count=%d err=%v", count, err)
-	}
-	after, err := recoveredDB.TaskByID(ctx, project.ID, id)
-	if err != nil || task.PlanJSON != after.PlanJSON {
-		t.Fatalf("rebuild changed admitted plan: %v", err)
-	}
-	identities, err := recoveredDB.TaskLaunchIdentities(ctx, id)
+	identities, err := db.TaskLaunchIdentities(ctx, id)
 	if err != nil || len(identities) != 2 || identities[0].ModelKnown || identities[0].ConfiguredModel != "" || identities[0].PlanRevision != 1 || identities[1].PlanRevision != 2 {
-		t.Fatalf("rebuild inferred unknown identity or lost revisions: %#v %v", identities, err)
+		t.Fatalf("revision inferred unknown identity or lost revisions: %#v %v", identities, err)
 	}
 }
 
@@ -643,118 +615,5 @@ func TestPlanRevisionPreservesMergeGateForMergingTask(t *testing.T) {
 	repos, err := db.TaskRepos(ctx, id)
 	if err != nil || len(repos) != 1 || repos[0].GatedSHA != "member-gate" {
 		t.Fatalf("revised merging Task Member gates = %#v, err=%v", repos, err)
-	}
-}
-
-func TestConcurrentSnapshotsKeepAdmittedPlanAndHistoryCoherent(t *testing.T) {
-	ctx := context.Background()
-	home := t.TempDir()
-	db, err := Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	project, err := db.CreateProject(ctx, "shop", filepath.Join(home, "repo"), "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-	plan := admittedStorePlan(t, home).Bind("t1")
-	data, _ := plan.Encode()
-	id, err := db.CreateTask(ctx, project.ID, Task{Seq: 1, Type: "change", Profile: "deep", MergeMode: "local", PlanJSON: data})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var writers sync.WaitGroup
-	errorsFound := make(chan error, 4)
-	for writer := 0; writer < 4; writer++ {
-		writers.Go(func() {
-			for range 12 {
-				if err := db.PersistTask(ctx, id); err != nil {
-					errorsFound <- err
-					return
-				}
-				contents, err := os.ReadFile(db.TaskSnapshotPath(project.Name, 1))
-				if err != nil {
-					errorsFound <- err
-					return
-				}
-				var snapshot TaskSnapshot
-				if _, err := toml.Decode(string(contents), &snapshot); err != nil {
-					errorsFound <- err
-					return
-				}
-				captured, err := snapshot.Task.AdmittedPlan()
-				if err != nil {
-					errorsFound <- err
-					return
-				}
-				if captured == nil || captured.Launch.ProfileName != snapshot.Task.Profile {
-					errorsFound <- fmt.Errorf("incoherent admitted snapshot")
-					return
-				}
-			}
-		})
-	}
-	for range 8 {
-		task, err := db.TaskByID(ctx, project.ID, id)
-		if err != nil {
-			t.Fatal(err)
-		}
-		current, err := task.AdmittedPlan()
-		if err != nil {
-			t.Fatal(err)
-		}
-		next, err := current.Reconfigure(current.Launch)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := db.ReviseTaskPlan(ctx, task, next); err != nil {
-			t.Fatal(err)
-		}
-	}
-	writers.Wait()
-	close(errorsFound)
-	for err := range errorsFound {
-		t.Error(err)
-	}
-	if _, err := db.RebuildFromSnapshots(ctx, home); err != nil {
-		t.Fatal(err)
-	}
-	task, err := db.TaskByID(ctx, project.ID, id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	latest, err := task.AdmittedPlan()
-	if err != nil || latest == nil || latest.Revision != 9 {
-		t.Fatalf("concurrent snapshot overwrote admission: %#v %v", latest, err)
-	}
-}
-
-func TestHistoricalTaskRemainsLegacyAfterRebuild(t *testing.T) {
-	ctx := context.Background()
-	home := t.TempDir()
-	db, err := Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	project, err := db.CreateProject(ctx, "shop", filepath.Join(home, "repo"), "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-	id, err := db.CreateTask(ctx, project.ID, Task{Seq: 1, Type: "change", Profile: "old"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.RebuildFromSnapshots(ctx, home); err != nil {
-		t.Fatal(err)
-	}
-	task, err := db.TaskByID(ctx, project.ID, id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	plan, err := task.AdmittedPlan()
-	if err != nil || plan != nil {
-		t.Fatalf("legacy Task was silently admitted: %#v %v", plan, err)
 	}
 }

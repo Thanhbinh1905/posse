@@ -36,7 +36,7 @@ func (db *DB) CreatePROpenedNoticeOnce(ctx context.Context, projectID, taskID in
 	if err != nil || rows == 0 {
 		return rows > 0, err
 	}
-	return true, db.PersistProject(ctx, projectID)
+	return true, nil
 }
 
 func (db *DB) WasVerifiedPRHead(ctx context.Context, taskID int64, url, sha string) (bool, error) {
@@ -97,5 +97,5 @@ func (db *DB) CreateSpecReadyNoticeOnce(ctx context.Context, projectID, taskID i
 	if err != nil || rows == 0 {
 		return rows > 0, err
 	}
-	return true, db.PersistProject(ctx, projectID)
+	return true, nil
 }

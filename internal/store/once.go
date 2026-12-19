@@ -17,16 +17,10 @@ AND NOT EXISTS(SELECT 1 FROM messages WHERE task_id=? AND body=?)`, taskID, body
 // CreateNoticeOnce inserts the Notice unless the Task already has one of its
 // kind with this once_key.
 func (db *DB) CreateNoticeOnce(ctx context.Context, notice Notice, key string) error {
-	result, err := db.ExecContext(ctx, `INSERT INTO notices(project_id,task_id,kind,summary,data_json,created_at) SELECT ?,?,?,?,json_set(?,'$.once_key',?),?
+	_, err := db.ExecContext(ctx, `INSERT INTO notices(project_id,task_id,kind,summary,data_json,created_at) SELECT ?,?,?,?,json_set(?,'$.once_key',?),?
 WHERE NOT EXISTS(SELECT 1 FROM notices WHERE task_id=? AND kind=? AND json_extract(data_json,'$.once_key')=?)`,
 		notice.ProjectID, notice.TaskID, notice.Kind, notice.Summary, notice.DataJSON, key, notice.CreatedAt, notice.TaskID, notice.Kind, key)
-	if err != nil {
-		return err
-	}
-	if created, err := result.RowsAffected(); err != nil || created == 0 {
-		return err
-	}
-	return db.PersistProject(ctx, notice.ProjectID)
+	return err
 }
 
 func (db *DB) NoticeOnceExists(ctx context.Context, taskID int64, kind, key string) (bool, error) {
