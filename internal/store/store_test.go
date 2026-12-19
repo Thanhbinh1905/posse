@@ -9,46 +9,7 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/thanhbinh1905/posse/internal/dispatch"
 )
-
-func TestTaskDependencyReadinessRequiresSealedReportAndExplicitAcceptance(t *testing.T) {
-	ctx := context.Background()
-	db, err := Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	project, err := db.CreateProject(ctx, "shop", t.TempDir(), "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-	reportID, err := db.CreateTask(ctx, project.ID, Task{Seq: 1, Type: "research", Title: "Ticket Report", ReportKind: "tickets"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.ExecContext(ctx, `UPDATE tasks SET state='closed',close_reason='reported',report_digest='sealed-digest' WHERE id=?`, reportID); err != nil {
-		t.Fatal(err)
-	}
-	accepted := []dispatch.Dependency{{TaskID: "t1", Milestone: "accepted"}}
-	unmet, err := db.UnmetTaskDependencies(ctx, project.ID, accepted)
-	if err != nil || len(unmet) != 1 {
-		t.Fatalf("unaccepted Report prerequisite was treated as ready: unmet=%v err=%v", unmet, err)
-	}
-	reported := []dispatch.Dependency{{TaskID: "t1", Milestone: "reported"}}
-	unmet, err = db.UnmetTaskDependencies(ctx, project.ID, reported)
-	if err != nil || len(unmet) != 0 {
-		t.Fatalf("sealed reported prerequisite remained unmet: unmet=%v err=%v", unmet, err)
-	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO report_acceptances(report_task_id,report_digest,accepted_by,recorded_by,provenance,user_quote,accepted_at) VALUES(?,'sealed-digest','user','user','user-command','',1)`, reportID); err != nil {
-		t.Fatal(err)
-	}
-	unmet, err = db.UnmetTaskDependencies(ctx, project.ID, accepted)
-	if err != nil || len(unmet) != 0 {
-		t.Fatalf("explicitly accepted Report prerequisite remained unmet: unmet=%v err=%v", unmet, err)
-	}
-}
 
 func TestQueuedTaskClaimIsAtomicCapacityBoundAndSingleUse(t *testing.T) {
 	ctx := context.Background()
@@ -150,7 +111,7 @@ func TestQueuedTaskIsDurableAndResourceFree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if task.Seq != seq || task.State != StateQueued || task.Branch != "" || task.WorktreePath != "" || task.SandboxID != 0 || task.PaneID != "" {
+	if task.Seq != seq || task.State != StateQueued || task.Branch != "" || task.WorktreePath != "" || task.PaneID != "" {
 		t.Fatalf("queued Task is not durable and resource-free: %+v", task)
 	}
 	count, err := db.ActiveWorkerCount(ctx, project.ID)
@@ -778,18 +739,11 @@ func TestActiveWorkerCountReleasesDoneChangeWithoutSandbox(t *testing.T) {
 	if _, err := db.ExecContext(ctx, `UPDATE tasks SET pane_id='' WHERE id=?`, firstID); err != nil {
 		t.Fatal(err)
 	}
-	sandbox, err := db.AcquireSandbox(ctx, project.ID, firstID, t.TempDir())
-	if err != nil {
+	if err := db.SetTaskWorktree(ctx, firstID, t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
 	if count, err := db.ActiveWorkerCount(ctx, project.ID); err != nil || count != 1 {
 		t.Fatalf("done Change with a held Sandbox must hold a slot: count=%d err=%v", count, err)
-	}
-	if err := db.BeginSandboxRelease(ctx, sandbox.ID, firstID); err != nil {
-		t.Fatal(err)
-	}
-	if count, err := db.ActiveWorkerCount(ctx, project.ID); err != nil || count != 1 {
-		t.Fatalf("done Change must hold its slot until Sandbox release finishes: count=%d err=%v", count, err)
 	}
 	start := func() error {
 		_, _, err := db.CreateTaskWithSequenceAndIntentWithinLimit(ctx, project.ID, project.Name, Task{Type: "change", Title: "Next", ShortName: "next"}, "start", os.Getpid(), 1, func(int) (bool, error) { return false, nil })
@@ -798,7 +752,7 @@ func TestActiveWorkerCountReleasesDoneChangeWithoutSandbox(t *testing.T) {
 	if err := start(); !errors.Is(err, ErrWorkerLimit) {
 		t.Fatalf("ordinary start did not respect the slot held during release: %v", err)
 	}
-	if err := db.FinishSandboxRelease(ctx, sandbox.ID, firstID); err != nil {
+	if err := db.SetTaskWorktree(ctx, firstID, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := start(); err != nil {

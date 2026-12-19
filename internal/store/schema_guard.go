@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"os"
 	"path"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -299,28 +298,4 @@ func (db *DB) appliedMigrations(ctx context.Context) (map[int64]bool, error) {
 		applied[version] = true
 	}
 	return applied, rows.Err()
-}
-
-// UnknownMigrations lists applied migrations this build does not know, which
-// a newer posse build applied while this process ran.
-func (db *DB) UnknownMigrations(ctx context.Context) ([]int64, error) {
-	sources, err := loadEmbeddedMigrations()
-	if err != nil {
-		return nil, err
-	}
-	applied, err := db.appliedMigrations(ctx)
-	if err != nil {
-		return nil, err
-	}
-	for _, source := range sources {
-		delete(applied, source.version)
-	}
-	var unknown []int64
-	for version := range applied {
-		if _, legacy := supportedLegacyMigrationChecksums[version]; !legacy {
-			unknown = append(unknown, version)
-		}
-	}
-	slices.Sort(unknown)
-	return unknown, nil
 }

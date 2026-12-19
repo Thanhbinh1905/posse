@@ -14,7 +14,6 @@ import (
 
 	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/config"
-	"github.com/thanhbinh1905/posse/internal/execution"
 	"github.com/thanhbinh1905/posse/internal/store"
 	"golang.org/x/sys/unix"
 )
@@ -139,13 +138,13 @@ func (s *Service) syncProjectRepos(ctx context.Context, db *store.DB, project st
 // syncRepository fast-forwards one repository. A periodic sync skips at once
 // while another process holds the sync lock; a forced sync after a merge waits
 // for that holder, which may be a merge rather than a sync.
-func (s *Service) syncRepository(ctx context.Context, db *store.DB, project store.Project, target repoTarget, now time.Time, force bool) (result projectSyncResult, returnErr error) {
+func (s *Service) syncRepository(ctx context.Context, db *store.DB, project store.Project, target repoTarget, now time.Time, force bool) (projectSyncResult, error) {
 	key := repositorySyncKey(project, target)
 	if !s.beginMaintenance(key) {
 		return projectSyncResult{Status: "skipped", Reason: "repository sync already running"}, nil
 	}
 	defer s.endMaintenance(key)
-	result = projectSyncResult{Status: "current"}
+	result := projectSyncResult{Status: "current"}
 	branchLabel := "default branch"
 	if target.DefaultBranch != project.DefaultBranch {
 		branchLabel = "target branch " + target.DefaultBranch
@@ -169,55 +168,7 @@ func (s *Service) syncRepository(ctx context.Context, db *store.DB, project stor
 	}
 	defer lock.Close()
 	defer func() { _ = unix.Flock(int(lock.Fd()), unix.LOCK_UN) }()
-	manager := execution.NewManager(db)
-	if err := manager.EnsureSandboxLeases(ctx); err != nil {
-		if reason, ok := resourceConflictReason(err); ok {
-			return result, cli.Fail("worker_limit", reason).WithRetry(true)
-		}
-		return result, err
-	}
-	canonicalRoot, err := execution.CanonicalPath(target.Root)
-	if err != nil {
-		return result, err
-	}
-	commonDir, err := execution.RepositoryCommonDir(ctx, target.Root)
-	if err != nil {
-		return result, err
-	}
-	owner := "Posse sync " + project.Name
-	pathSource := fmt.Sprintf("sync:%d:path:%s", project.ID, canonicalRoot)
-	localRef := "refs/heads/" + target.DefaultBranch
 	remoteRef := "refs/remotes/origin/" + target.DefaultBranch
-	localSource := fmt.Sprintf("sync:%d:git:%s:%s", project.ID, commonDir, localRef)
-	remoteSource := fmt.Sprintf("sync:%d:git:%s:%s", project.ID, commonDir, remoteRef)
-	for _, item := range []struct{ source, resourceType, ref string }{
-		{pathSource, store.ResourcePath, ""},
-		{localSource, store.ResourceGitRef, localRef},
-		{remoteSource, store.ResourceGitRef, remoteRef},
-	} {
-		if err := reconcileStaleSyncLease(ctx, db, target.Root, owner, item.source, item.resourceType, item.ref); err != nil {
-			if reason, ok := resourceConflictReason(err); ok {
-				return projectSyncResult{Status: "skipped", Reason: reason}, nil
-			}
-			return result, err
-		}
-	}
-	leases, err := manager.AcquireAll(ctx, []execution.LeaseRequest{
-		{Path: target.Root, Request: store.ResourceLeaseRequest{OwnerProjectID: project.ID, Owner: owner, SourceKey: pathSource}},
-		{Repository: target.Root, Ref: localRef, Request: store.ResourceLeaseRequest{OwnerProjectID: project.ID, Owner: owner, SourceKey: localSource}},
-		{Repository: target.Root, Ref: remoteRef, Request: store.ResourceLeaseRequest{OwnerProjectID: project.ID, Owner: owner, SourceKey: remoteSource}},
-	})
-	if err != nil {
-		if reason, ok := resourceConflictReason(err); ok {
-			return projectSyncResult{Status: "skipped", Reason: reason}, nil
-		}
-		return result, err
-	}
-	defer func() {
-		if err := manager.ReleaseAll(context.Background(), leases); err != nil {
-			returnErr = errors.Join(returnErr, err)
-		}
-	}()
 	if _, err := gitFetch(ctx, target.Root, "--no-tags", "origin", "+"+target.DefaultBranch+":"+remoteRef); err != nil {
 		// A failed fetch says nothing about whether origin is ahead. Let local
 		// contention retry without adding to the persistent failure streak.
@@ -591,35 +542,6 @@ func worktreeHasBranch(output, branch string) bool {
 		}
 	}
 	return false
-}
-
-// reconcileStaleSyncLease is called only after this process acquired the
-// repository sync flock. It re-reads Git state before releasing the previous
-// sync's durable claim, so an expired process is never silently stolen.
-func reconcileStaleSyncLease(ctx context.Context, db *store.DB, repository, owner, source, resourceType, ref string) error {
-	lease, err := db.ResourceLeaseBySource(ctx, source)
-	if store.IsNotFound(err) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if lease.Owner != owner {
-		return &store.ResourceLeaseConflict{Lease: lease}
-	}
-	if resourceType == store.ResourcePath {
-		if _, err := gitOutput(ctx, repository, "rev-parse", "--verify", "HEAD"); err != nil {
-			return fmt.Errorf("reconcile interrupted sync checkout custody: %w", err)
-		}
-		if _, err := gitStatusOutput(ctx, repository, "--porcelain"); err != nil {
-			return fmt.Errorf("reconcile interrupted sync worktree custody: %w", err)
-		}
-	} else {
-		if _, err := gitOutput(ctx, repository, "for-each-ref", "--format=%(refname)", ref); err != nil {
-			return fmt.Errorf("reconcile interrupted sync ref custody for %s: %w", ref, err)
-		}
-	}
-	return db.ReconcileResourceLease(ctx, lease.ID, lease.CustodyToken, "reacquired the repository sync flock and re-read the Git checkout/ref")
 }
 
 func taskTargetBranch(project store.Project, task store.Task) string {

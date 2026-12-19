@@ -11,7 +11,6 @@ import (
 
 func TestApprovedDiscardRefusesWorkerChangedBeforeIntent(t *testing.T) {
 	f := newPRMergeFixture(t, "local", stateWorking)
-	attachPRFixtureSandbox(t, f)
 	ctx := context.Background()
 	original, err := f.db.TaskByID(ctx, f.project.ID, f.task.ID)
 	if err != nil {
@@ -25,8 +24,8 @@ func TestApprovedDiscardRefusesWorkerChangedBeforeIntent(t *testing.T) {
 	if !errors.As(err, &refusal) || refusal.Code != "ownership_uncertain" {
 		t.Fatalf("stale cancellation did not refuse relaunch: %v", err)
 	}
-	sandbox, err := f.db.SandboxByTask(ctx, original.ID)
-	if err != nil || sandbox.State != "held" {
+	sandbox, err := f.db.TaskByID(ctx, f.project.ID, original.ID)
+	if err != nil || sandbox.WorktreePath != original.WorktreePath {
 		t.Fatalf("stale cancellation changed custody: %#v %v", sandbox, err)
 	}
 	var approvals int

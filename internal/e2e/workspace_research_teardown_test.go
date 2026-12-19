@@ -178,7 +178,7 @@ esac
 	}
 	runPosse(t, binary, workspace, leadEnv, "config", "set", "profiles.deep.model", "model-author")
 
-	sandboxIDs := map[int64]bool{}
+	sandboxPaths := map[string]bool{}
 	var firstReportDigest string
 	for _, test := range []struct {
 		taskID, title, name string
@@ -225,10 +225,10 @@ esac
 			if err != nil {
 				t.Fatal(err)
 			}
-			if sandboxIDs[task.SandboxID] {
-				t.Fatalf("Research reused Sandbox %d instead of acquiring a distinct Task Sandbox", task.SandboxID)
+			if sandboxPaths[task.WorktreePath] {
+				t.Fatalf("Research reused Sandbox %q instead of acquiring a distinct Task Sandbox", task.WorktreePath)
 			}
-			sandboxIDs[task.SandboxID] = true
+			sandboxPaths[task.WorktreePath] = true
 			if test.updateProject {
 				for path, contents := range map[string]string{"root-evidence.txt": "root evidence\n", "workspace-note.txt": "updated workspace context\n"} {
 					if err := os.WriteFile(filepath.Join(workspace, path), []byte(contents), 0o600); err != nil {
@@ -253,21 +253,7 @@ esac
 			inboxOutput := runPosse(t, binary, workspace, leadEnv, "inbox")
 			runPosse(t, binary, workspace, leadEnv, "close", test.taskID)
 			if current, ok, reason := waitForTaskState(t, db, project.ID, test.taskID, stateTornDown); !ok {
-				sandboxes, _ := db.Sandboxes(context.Background(), project.ID)
-				t.Fatalf("close after task_done Notice %s did not complete Teardown: %s: inbox=%s task=%#v sandboxes=%#v", noticeID, reason, inboxOutput, current, sandboxes)
-			}
-			sandboxes, err := db.Sandboxes(context.Background(), project.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			sandboxIdle := false
-			for _, sandbox := range sandboxes {
-				if sandbox.ID == task.SandboxID && sandbox.State == "idle" {
-					sandboxIdle = true
-				}
-			}
-			if !sandboxIdle {
-				t.Fatalf("Sandbox %d was not released: %#v", task.SandboxID, sandboxes)
+				t.Fatalf("close after task_done Notice %s did not complete Teardown: %s: inbox=%s task=%#v", noticeID, reason, inboxOutput, current)
 			}
 			artifacts := []string{"report.md"}
 			artifacts = append(artifacts, "root-evidence.txt", "workspace-note.txt")
@@ -393,10 +379,6 @@ esac
 		if commandErr == nil || !strings.Contains(string(failure), "teardown_incomplete") {
 			t.Fatalf("teardown did not expose the injected scratch cleanup failure: err=%v output=%s", commandErr, failure)
 		}
-		sandbox, err := db.SandboxByTask(context.Background(), first.ID)
-		if err != nil || sandbox.ID != first.SandboxID || sandbox.TaskID != first.ID || sandbox.State != "held" {
-			t.Fatalf("Sandbox became reusable before scratch cleanup completed: sandbox=%#v err=%v", sandbox, err)
-		}
 
 		brief = filepath.Join(root, "t8.md")
 		contents = "---\ntype: research\ntitle: scratch-successor\ndone_when: report and member evidence are preserved\nrepos: [backend]\n---\nInspect the backend member and attach evidence.\n"
@@ -418,7 +400,7 @@ esac
 		if err != nil {
 			t.Fatal(err)
 		}
-		if second.SandboxID == first.SandboxID {
+		if second.WorktreePath == first.WorktreePath {
 			t.Fatalf("successor Worker reused t7's Sandbox before its cleanup completed: t7=%#v t8=%#v", first, second)
 		}
 		foreignFile := filepath.Join(second.WorktreePath, "t8-only.txt")

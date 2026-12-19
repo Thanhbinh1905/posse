@@ -16,14 +16,7 @@ import (
 // releaseTaskSandbox removes a Task's checkout and releases its Sandbox. A
 // mirror Task loses its worktrees and its whole Task directory.
 func (s *Service) releaseTaskSandbox(ctx context.Context, db *store.DB, project store.Project, task store.Task, clean string, approvedDiscard bool) error {
-	sandbox, err := db.SandboxByTask(ctx, task.ID)
-	if store.IsNotFound(err) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if sandbox.TaskID != task.ID || sandbox.State != "held" && sandbox.State != "releasing" {
+	if task.WorktreePath == "" {
 		return nil
 	}
 	if project.IsWorkspace() && taskRepositoryRoot(project, task) != project.Root {
@@ -39,32 +32,23 @@ func (s *Service) releaseTaskSandbox(ctx context.Context, db *store.DB, project 
 				return err
 			}
 		}
-		if err := removeTree(filepath.Dir(sandbox.Path)); err != nil {
+		if err := removeTree(filepath.Dir(task.WorktreePath)); err != nil {
 			return err
 		}
 	} else if project.IsWorkspace() {
-		if sandbox.State == "held" {
-			if err := releaseWorkspaceSandbox(ctx, db, project, sandbox, clean, s.removeSandbox); err != nil {
-				if breakErr := breakSandbox(ctx, db, project, task, sandbox, "Sandbox could not be reset during release", err); breakErr != nil {
-					return errors.Join(err, breakErr)
-				}
-				if approvedDiscard {
-					return nil
-				}
-				return err
+		if err := releaseWorkspaceSandbox(ctx, db, project, task, clean, s.removeSandbox); err != nil {
+			if breakErr := reportBrokenSandbox(ctx, db, project, task, err); breakErr != nil {
+				return errors.Join(err, breakErr)
 			}
+			if approvedDiscard {
+				return nil
+			}
+			return err
 		}
-	} else if err := removeTaskWorktree(ctx, project, task, sandbox.Path); err != nil {
+	} else if err := removeTaskWorktree(ctx, project, task, task.WorktreePath); err != nil {
 		return err
 	}
-	return withSandboxStateLock(ctx, db, func() error {
-		if sandbox.State == "held" {
-			if err := db.BeginSandboxRelease(ctx, sandbox.ID, task.ID); err != nil {
-				return err
-			}
-		}
-		return db.FinishSandboxRelease(ctx, sandbox.ID, task.ID)
-	})
+	return nil
 }
 
 func removeTaskWorktree(ctx context.Context, project store.Project, task store.Task, path string) error {

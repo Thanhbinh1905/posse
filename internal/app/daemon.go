@@ -5,12 +5,12 @@ import (
 	"crypto/sha256"
 	"debug/buildinfo"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"syscall"
 	"time"
@@ -26,6 +26,19 @@ const idlePassInterval = time.Minute
 
 // daemonProcess is true inside `posse _daemon`.
 var daemonProcess bool
+var executablePath, _ = os.Executable()
+var executableChanged = watchFile(executablePath)
+
+func watchFile(path string) func() bool {
+	original, _ := os.Stat(path)
+	if path == executablePath && runtime.GOOS == "linux" {
+		original, _ = os.Stat("/proc/self/exe")
+	}
+	return func() bool {
+		current, err := os.Stat(path)
+		return err != nil || !os.SameFile(original, current)
+	}
+}
 
 // runDaemon is `posse _daemon`: one process per Posse home that runs the
 // Watch pass of every Project that is up, and exits once none is.
@@ -44,9 +57,9 @@ func (s *Service) runDaemon(ctx *axi.Context, args []string) error {
 	defer lock.Close()
 	daemonProcess = true
 	runCtx, stop := signal.NotifyContext(ctx.Context, syscall.SIGTERM, syscall.SIGINT)
-	defer stop()
 	db, _, err := s.openDB()
 	if err != nil {
+		stop()
 		return err
 	}
 	defer db.Close()
@@ -57,17 +70,9 @@ func (s *Service) runDaemon(ctx *axi.Context, args []string) error {
 	}
 	states := map[int64]*watchPassState{}
 	startResumed := map[int64]bool{}
-	var schemaErr error
-	err = daemon.Run(runCtx, home, func(passContext context.Context, requested bool) (bool, error) {
-		// A newer posse applied migrations this build lacks: exit non-zero so
-		// the unit restarts the daemon on the installed binary.
-		if unknown, err := db.UnknownMigrations(passContext); err != nil {
-			logf("read applied migrations: %v", err)
-		} else if len(unknown) > 0 {
-			schemaErr = fmt.Errorf("database has migrations %v unknown to this daemon", unknown)
-			stop()
-			return false, schemaErr
-		}
+	databaseChanged := watchFile(db.Path)
+	changed := func() bool { return executableChanged() || databaseChanged() }
+	err = daemon.Run(runCtx, home, changed, func(passContext context.Context, requested bool) (bool, error) {
 		projects, err := db.Projects(passContext)
 		if err != nil {
 			return true, err
@@ -132,10 +137,11 @@ func (s *Service) runDaemon(ctx *axi.Context, args []string) error {
 		}
 		return up, nil
 	}, logf)
+	stop()
 	if !s.stopWatchMaintenance(4 * time.Second) {
 		logf("Watch maintenance shutdown timed out")
 	}
-	return errors.Join(err, schemaErr)
+	return err
 }
 
 // posseExecutable reports whether path is Posse's CLI, so a test binary
@@ -152,14 +158,10 @@ func (s *Service) startDaemon(ctx context.Context, db *store.DB) error {
 	if err != nil {
 		return err
 	}
-	binary, err := os.Executable()
-	if err != nil || !posseExecutable(binary) {
+	if up, err := anyProjectUp(ctx, db); err != nil || !up || !posseExecutable(executablePath) {
 		return err
 	}
-	if up, err := anyProjectUp(ctx, db); err != nil || !up {
-		return err
-	}
-	return daemon.Start(ctx, home, binary)
+	return daemon.Start(ctx, home, executablePath)
 }
 
 // startDaemonAfterSetup runs when setup installs, as `posse update` does

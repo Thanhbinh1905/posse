@@ -145,8 +145,20 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 		}
 		if verdictGiven {
 			data["verdict"] = verdict
-			if err := s.bindVerdict(ctx.Context, db, home, project, task, verdict, &declaration); err != nil {
-				return err
+			if task.Type == "review" && task.ReviewsTaskID != 0 {
+				reviewed, err := db.TaskByID(ctx.Context, task.ProjectID, task.ReviewsTaskID)
+				if err != nil {
+					return err
+				}
+				if reviewed.Type == "change" {
+					digest, err := fileSHA256(filepath.Join(taskDir, "report.md"))
+					if err != nil {
+						return fmt.Errorf("a Review verdict needs the Report: %w", err)
+					}
+					declaration.Verdict = &store.ReviewVerdictInput{Verdict: verdict, ReportSHA256: digest}
+				} else {
+					data["report_digest"] = reviewed.ReportDigest
+				}
 			}
 		}
 	}
@@ -244,36 +256,4 @@ func (s *Service) doneFacts(ctx context.Context, db *store.DB, project store.Pro
 		add("no_commits")
 	}
 	return facts, heads, noCommits, nil
-}
-
-// bindVerdict attaches a Review verdict to the revision or Report the Review
-// Task was started for, when it has one.
-func (s *Service) bindVerdict(ctx context.Context, db *store.DB, home string, project store.Project, task store.Task, verdict string, declaration *store.Declaration) error {
-	if task.Type != "review" {
-		return nil
-	}
-	if task.ReviewsTaskID != 0 {
-		if isReport, err := isReportReviewTask(ctx, db, task); err != nil {
-			return err
-		} else if isReport {
-			report, err := db.TaskByID(ctx, task.ProjectID, task.ReviewsTaskID)
-			if err != nil {
-				return err
-			}
-			if report.ReportDigest != "" {
-				declaration.ReportReview = &store.ReportReviewInput{ReportTaskID: report.ID, ReportDigest: report.ReportDigest, Verdict: verdict}
-			}
-			return nil
-		}
-	}
-	targets, err := db.ReviewTargets(ctx, task.ID)
-	if err != nil || len(targets) == 0 {
-		return err
-	}
-	digest, err := fileSHA256(filepath.Join(home, "projects", project.Name, "tasks", taskIDString(task.Seq), "report.md"))
-	if err != nil {
-		return fmt.Errorf("a Review verdict needs the Report: %w", err)
-	}
-	declaration.Verdict = &store.ReviewVerdictInput{Verdict: verdict, ReportSHA256: digest}
-	return nil
 }

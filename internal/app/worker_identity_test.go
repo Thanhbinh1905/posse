@@ -51,9 +51,6 @@ func newWorkerFixture(t *testing.T) workerFixture {
 	if err := declareForTest(ctx, db, taskID, "working"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO mounts(project_id,n,path,state,task_id,acquired_at,released_at) VALUES(?,?,?,?,?,0,0)`, project.ID, 1, sandbox, "held", taskID); err != nil {
-		t.Fatal(err)
-	}
 	return workerFixture{root: root, repo: repo, home: home, sandbox: sandbox, project: project}
 }
 

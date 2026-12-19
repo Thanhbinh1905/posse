@@ -60,26 +60,6 @@ func (f queuedAdmissionFixture) freeSlot(t *testing.T) {
 	}
 }
 
-func (f queuedAdmissionFixture) heldSandboxes(t *testing.T, taskID int64) int {
-	t.Helper()
-	db, err := store.OpenReadOnly(f.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	sandboxes, err := db.Sandboxes(context.Background(), f.projectID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	held := 0
-	for _, sandbox := range sandboxes {
-		if sandbox.TaskID == taskID && sandbox.State == "held" {
-			held++
-		}
-	}
-	return held
-}
-
 // TestQueuedTaskAdmittedAtFreedSlotStarts queues a Task at capacity, frees the
 // slot by Teardown and expects the next command to admit and start it.
 func TestQueuedTaskAdmittedAtFreedSlotStarts(t *testing.T) {
@@ -184,8 +164,8 @@ func TestInterruptedQueuedStartIsCleanedUp(t *testing.T) {
 			t.Fatalf("pane %s Posse opened is still open", pane.PaneID)
 		}
 	}
-	if held := f.heldSandboxes(t, crashed.ID); held != 0 {
-		t.Fatalf("failed start still holds %d Sandbox(es)", held)
+	if crashed.WorktreePath != "" {
+		t.Fatalf("failed start retained %q", crashed.WorktreePath)
 	}
 }
 

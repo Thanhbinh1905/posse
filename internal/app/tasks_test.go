@@ -105,12 +105,6 @@ func TestStartRejectsUnbornWorkspaceMemberBeforeAdmissionOnOldGit(t *testing.T) 
 	if tasks, err := db.Tasks(context.Background(), project.ID, true); err != nil || len(tasks) != 0 {
 		t.Fatalf("unsupported Git created Tasks: %#v, %v", tasks, err)
 	}
-	if sandboxes, err := db.Sandboxes(context.Background(), project.ID); err != nil || len(sandboxes) != 0 {
-		t.Fatalf("unsupported Git acquired Sandboxes: %#v, %v", sandboxes, err)
-	}
-	if leases, err := db.ResourceLeases(context.Background(), project.ID); err != nil || len(leases) != 0 {
-		t.Fatalf("unsupported Git acquired resource leases: %#v, %v", leases, err)
-	}
 }
 
 func TestWorkspaceWorkerBriefQualifiesTicketWithMember(t *testing.T) {
@@ -358,7 +352,7 @@ default = "claude"
 		t.Fatalf("Tasks=%#v err=%v", tasks, err)
 	}
 	queued := tasks[1]
-	if queued.State != store.StateQueued || queued.Branch != "" || queued.WorktreePath != "" || queued.SandboxID != 0 || queued.PaneID != "" {
+	if queued.State != store.StateQueued || queued.Branch != "" || queued.WorktreePath != "" || queued.PaneID != "" {
 		t.Fatalf("queued Task allocated resources: %+v", queued)
 	}
 	plan, err := queued.AdmittedPlan()
@@ -610,7 +604,7 @@ func TestQueuedTaskWaitsForHarnessAndResumesAfterPathRepair(t *testing.T) {
 		}
 	}
 	waiting, err := db.TaskByID(ctx, fixture.project.ID, queued.ID)
-	if err != nil || waiting.State != store.StateQueued || waiting.PaneID != "" || waiting.SandboxID != 0 {
+	if err != nil || waiting.State != store.StateQueued || waiting.PaneID != "" || waiting.WorktreePath != "" {
 		t.Fatalf("missing harness changed queued Task resources: task=%+v err=%v", waiting, err)
 	}
 	declines, err := db.QueuedTaskDeclines(ctx, fixture.project.ID)
@@ -679,7 +673,7 @@ func TestQueuedTaskRefillsAfterRestartWithFrozenAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	queued, err := db.Task(ctx, fixture.project.ID, "t2")
-	if err != nil || queued.State != store.StateQueued || queued.Branch != "" || queued.PaneID != "" || queued.SandboxID != 0 {
+	if err != nil || queued.State != store.StateQueued || queued.Branch != "" || queued.PaneID != "" || queued.WorktreePath != "" {
 		t.Fatalf("queued Task is not durably resource-free before restart: task=%+v err=%v", queued, err)
 	}
 	if err := db.Close(); err != nil {
@@ -711,7 +705,7 @@ func TestQueuedTaskRefillsAfterRestartWithFrozenAdmission(t *testing.T) {
 		t.Fatalf("refill queued Task: %v", err)
 	}
 	started, err := db.Task(ctx, fixture.project.ID, "t2")
-	if err != nil || legacyState(started) != stateWorking || started.Branch != store.TaskBranchName(queued.Seq) || started.PaneID == "" || started.SandboxID == 0 {
+	if err != nil || legacyState(started) != stateWorking || started.Branch != store.TaskBranchName(queued.Seq) || started.PaneID == "" || started.WorktreePath == "" {
 		t.Fatalf("queued Task was not launched through its admitted identity: task=%+v err=%v", started, err)
 	}
 	if got, err := db.ActiveWorkerCount(ctx, fixture.project.ID); err != nil || got != 1 {
@@ -873,10 +867,6 @@ func TestStartRejectsTaskBoundBranchCollisionBeforeTaskCreation(t *testing.T) {
 	if err != nil || len(tasks) != 0 {
 		t.Fatalf("branch collision allocated a Task: %#v, %v", tasks, err)
 	}
-	sandboxes, err := db.Sandboxes(context.Background(), fixture.project.ID)
-	if err != nil || len(sandboxes) != 0 {
-		t.Fatalf("branch collision acquired a Sandbox: %#v, %v", sandboxes, err)
-	}
 }
 
 func TestStartRejectsGreenhouseRepositoryHazardBeforeAllocatingResources(t *testing.T) {
@@ -989,7 +979,7 @@ func TestStartReportsSandboxSetupFailureAndReleasesSandbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	tasks, err := db.Tasks(ctx, project.ID, true)
-	if err != nil || len(tasks) != 1 || legacyState(tasks[0]) != stateFailed || tasks[0].SandboxID != 0 || tasks[0].ShortName != "setup-failure" || tasks[0].Branch != "posse/t1" {
+	if err != nil || len(tasks) != 1 || legacyState(tasks[0]) != stateFailed || tasks[0].WorktreePath != "" || tasks[0].ShortName != "setup-failure" || tasks[0].Branch != "posse/t1" {
 		t.Fatalf("failed setup Task = %#v, %v", tasks, err)
 	}
 	output.Reset()
@@ -1002,10 +992,6 @@ func TestStartReportsSandboxSetupFailureAndReleasesSandbox(t *testing.T) {
 	}
 	if tasks, err := db.Tasks(ctx, project.ID, true); err != nil || len(tasks) != 3 || tasks[0].ShortName != "setup-failure" || tasks[1].ShortName != "opaque" || tasks[2].ShortName != "setup-failure" || tasks[0].Branch != "posse/t1" || tasks[1].Branch != "posse/t2" || tasks[2].Branch != "posse/t3" {
 		t.Fatalf("repeated titles did not get independent display names and Task branches: %#v, %v", tasks, err)
-	}
-	sandboxes, err := db.Sandboxes(ctx, project.ID)
-	if err != nil || len(sandboxes) != 3 || sandboxes[0].State != "idle" || sandboxes[0].TaskID != 0 || sandboxes[1].State != "idle" || sandboxes[1].TaskID != 0 || sandboxes[2].State != "idle" || sandboxes[2].TaskID != 0 {
-		t.Fatalf("Sandboxes after setup failure = %#v, %v", sandboxes, err)
 	}
 }
 
@@ -1065,12 +1051,6 @@ func TestRelaunchResumesLegacySessionWithFullProfileArgumentsInSameSandbox(t *te
 		t.Fatal(err)
 	}
 	if err := declareForTest(ctx, db, taskID, "lost"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO mounts(project_id,n,path,state,task_id) VALUES(?,1,?,'held',?)`, project.ID, sandbox, taskID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.ExecContext(ctx, `UPDATE tasks SET mount_id=(SELECT id FROM mounts WHERE task_id=?) WHERE id=?`, taskID, taskID); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -1306,12 +1286,6 @@ func newRelaunchFixture(t *testing.T, initial store.State) relaunchFixture {
 	}
 	if err == nil && initial != stateWorking {
 		err = declareForTest(ctx, db, taskID, string(initial))
-	}
-	if err == nil {
-		_, err = db.ExecContext(ctx, `INSERT INTO mounts(project_id,n,path,state,task_id) VALUES(?,1,?,'held',?)`, project.ID, sandboxPath, taskID)
-	}
-	if err == nil {
-		_, err = db.ExecContext(ctx, `UPDATE tasks SET mount_id=(SELECT id FROM mounts WHERE task_id=?) WHERE id=?`, taskID, taskID)
 	}
 	if err != nil {
 		t.Fatal(err)
@@ -1597,7 +1571,7 @@ func TestRelaunchRecoversNeedsDecisionAndBlockedWorkers(t *testing.T) {
 				t.Fatalf("relaunch %s Worker: %v", initial, err)
 			}
 			updated, err := fixture.db.TaskByID(ctx, fixture.project.ID, fixture.task.ID)
-			if err != nil || legacyState(updated) != stateWorking || updated.SandboxID == 0 || updated.Launches != 1 {
+			if err != nil || legacyState(updated) != stateWorking || updated.WorktreePath == "" || updated.Launches != 1 {
 				t.Fatalf("relaunch lost Task state or Sandbox: %#v, %v", updated, err)
 			}
 		})

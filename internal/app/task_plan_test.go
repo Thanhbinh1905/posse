@@ -46,10 +46,6 @@ func TestUnsupportedBriefsRefuseBeforePreparationOrResourceAllocation(t *testing
 			if err != nil || len(tasks) != 0 {
 				t.Fatalf("refusal allocated Task: %#v %v", tasks, err)
 			}
-			sandboxes, err := db.Sandboxes(context.Background(), f.project.ID)
-			if err != nil || len(sandboxes) != 0 {
-				t.Fatalf("refusal allocated Sandbox: %#v %v", sandboxes, err)
-			}
 			intents, err := db.Actions(context.Background(), f.project.ID)
 			if err != nil || len(intents) != 0 {
 				t.Fatalf("refusal allocated intent: %#v %v", intents, err)

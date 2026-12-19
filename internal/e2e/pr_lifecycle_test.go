@@ -491,10 +491,6 @@ func TestPRPollPartialGraphQLFailureDoesNotStarveMergedWorker(t *testing.T) {
 		if legacyState(merged) != stateTornDown || merged.MergedRef != merge {
 			t.Fatalf("%v missed valid merge or safe teardown: %#v", command, merged)
 		}
-		sandboxes, err := fixture.db.Sandboxes(context.Background(), fixture.project.ID)
-		if err != nil || len(sandboxes) != 1 || sandboxes[0].TaskID != 0 || sandboxes[0].State != "idle" {
-			t.Fatalf("merged Worker still holds its Sandbox: %#v, %v", sandboxes, err)
-		}
 		fixture.requireNotice(t, "t1", "pr_merged")
 		// Watch can claim a poll before the old URL is exposed, then read
 		// only pr1, and a pass can find the poll claimed by a foreground
@@ -591,8 +587,8 @@ func TestWorkerExitedDoneTaskWithOpenPRCanBeDiscarded(t *testing.T) {
 	if err != nil || observation.State != "CLOSED" || observation.PRURL != prURL {
 		t.Fatalf("discard did not retain a verified PR closure observation: %#v %v", observation, err)
 	}
-	if _, err := fixture.db.SandboxByTask(context.Background(), task.ID); !store.IsNotFound(err) {
-		t.Fatalf("discard did not release the completed Task's Sandbox: %v", err)
+	if _, err := os.Stat(task.WorktreePath); !os.IsNotExist(err) {
+		t.Fatalf("Sandbox survived teardown: %v", err)
 	}
 }
 
@@ -624,8 +620,8 @@ func TestApprovedDiscardClosesAndVerifiesRecordedPR(t *testing.T) {
 	if err != nil || observation.State != "CLOSED" || observation.PRURL != task.PRURL {
 		t.Fatalf("discard did not preserve the verified closure observation: %#v %v", observation, err)
 	}
-	if _, err := fixture.db.SandboxByTask(context.Background(), task.ID); !store.IsNotFound(err) {
-		t.Fatalf("verified discard did not release the Sandbox: %v", err)
+	if _, err := os.Stat(task.WorktreePath); !os.IsNotExist(err) {
+		t.Fatalf("Sandbox survived teardown: %v", err)
 	}
 }
 
@@ -801,9 +797,8 @@ func TestApprovedDiscardKeepsSandboxHeldWhenPRCloseFails(t *testing.T) {
 		t.Fatalf("failed forge close did not refuse discard: err=%v output=%s", err, output)
 	}
 	current := fixture.mustTask(t, "t1")
-	sandbox, sandboxErr := fixture.db.SandboxByTask(context.Background(), task.ID)
-	if legacyState(current) != stateMerging || sandboxErr != nil || sandbox.State != "held" {
-		t.Fatalf("failed PR close changed Task custody: task=%#v sandbox=%#v err=%v", current, sandbox, sandboxErr)
+	if legacyState(current) != stateMerging || current.WorktreePath != task.WorktreePath {
+		t.Fatalf("failed PR close changed Task custody: task=%#v", current)
 	}
 	if _, err := os.Stat(fixture.ghPRClosed); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("failed close unexpectedly changed forge state: %v", err)
@@ -833,9 +828,8 @@ func TestApprovedDiscardRefusesMergedPR(t *testing.T) {
 	output, err := command.CombinedOutput()
 	requireFailureCode(t, err != nil, string(output), "pr_state_changed")
 	current := fixture.mustTask(t, "t1")
-	sandbox, sandboxErr := fixture.db.SandboxByTask(context.Background(), task.ID)
-	if legacyState(current) != stateMerging || sandboxErr != nil || sandbox.State != "held" {
-		t.Fatalf("merged-PR refusal changed Task custody: task=%#v sandbox=%#v err=%v", current, sandbox, sandboxErr)
+	if legacyState(current) != stateMerging || current.WorktreePath != task.WorktreePath {
+		t.Fatalf("merged-PR refusal changed Task custody: task=%#v", current)
 	}
 	if _, err := os.Stat(fixture.ghPRClosed); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("merged PR was sent a close request: %v", err)

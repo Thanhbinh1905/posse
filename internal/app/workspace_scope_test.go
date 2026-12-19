@@ -147,7 +147,7 @@ func TestWorkspaceScopedCleanupPreservesDirtyUnselectedMember(t *testing.T) {
 		t.Fatal(err)
 	}
 	workerTarget := taskMember{repoTarget: repoTarget{Name: "worker", Root: filepath.Join(f.workspace, "worker"), DefaultBranch: "main"}, Path: "worker"}
-	workerPath := filepath.Join(sandbox.Path, workerTarget.Path)
+	workerPath := filepath.Join(sandbox, workerTarget.Path)
 	if err := addMemberWorktree(ctx, workerTarget.repoTarget, workerPath); err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +155,8 @@ func TestWorkspaceScopedCleanupPreservesDirtyUnselectedMember(t *testing.T) {
 	if err := os.WriteFile(dirtyPath, []byte("unselected work\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := releaseWorkspaceSandbox(ctx, f.db, f.project, sandbox, "warm", f.service.removeSandbox); err == nil {
+	task.WorktreePath = sandbox
+	if err := releaseWorkspaceSandbox(ctx, f.db, f.project, task, "warm", f.service.removeSandbox); err == nil {
 		t.Fatal("cleanup reset or removed a dirty unselected Member")
 	}
 	if contents, err := os.ReadFile(dirtyPath); err != nil || string(contents) != "unselected work\n" {

@@ -270,7 +270,6 @@ func TestPRWatchMergesDoneTaskWhenItsPRIsMerged(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	sandbox := attachPRFixtureSandbox(t, fixture)
 	prURL := "https://github.com/acme/shop/pull/17"
 	if err := fixture.db.UpdateTaskMerge(ctx, fixture.task.ID, prURL, ""); err != nil {
 		t.Fatal(err)
@@ -292,13 +291,8 @@ func TestPRWatchMergesDoneTaskWhenItsPRIsMerged(t *testing.T) {
 	if err != nil || task.State != store.StateClosed || task.MergedRef != mergeCommit {
 		t.Fatalf("merged PR did not merge and follow auto_teardown=finished: %#v, %v", task, err)
 	}
-	releasedSandbox, err := fixture.db.SandboxByTask(ctx, task.ID)
-	if err == nil {
-		t.Fatalf("auto-teardown left Sandbox held: %#v", releasedSandbox)
-	}
-	sandboxes, err := fixture.db.Sandboxes(ctx, fixture.project.ID)
-	if err != nil || len(sandboxes) != 1 || sandboxes[0].ID != sandbox.ID || sandboxes[0].State != "idle" || sandboxes[0].TaskID != 0 {
-		t.Fatalf("safe merged Task Sandbox was not released: %#v, %v", sandboxes, err)
+	if _, err := os.Stat(fixture.worktree); !os.IsNotExist(err) {
+		t.Fatalf("worktree not removed: %v", err)
 	}
 	observation, err := fixture.db.LatestPRObservation(ctx, task.ID)
 	if err != nil || observation.State != "MERGED" || observation.MergeCommit != mergeCommit {
@@ -341,7 +335,6 @@ func TestPRWatchPreservesMergedDoneTaskWithUnsafeWorktree(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fixture := newPRMergeFixture(t, "pr", stateDone)
-			sandbox := attachPRFixtureSandbox(t, fixture)
 			if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte(`delivery = "pr"
 merge_method = "squash"
 [defaults]
@@ -378,8 +371,8 @@ auto_teardown = "finished"
 				if containsPane(adapter.currentSnapshot(), "w2:p1") {
 					t.Fatal("merged Worker pane remained open")
 				}
-				if held, err := fixture.db.SandboxByTask(ctx, task.ID); err == nil {
-					t.Fatalf("Sandbox %d remained held: %#v", sandbox.ID, held)
+				if _, err := os.Stat(fixture.worktree); !os.IsNotExist(err) {
+					t.Fatalf("worktree not removed: %v", err)
 				}
 				if commit := gitTest(t, fixture.repo, "log", "-1", "--format=%s", "refs/heads/"+task.Branch); !strings.Contains(commit, "unreviewed follow-up") {
 					t.Fatalf("Task branch lost committed work: %q", commit)
@@ -388,9 +381,6 @@ auto_teardown = "finished"
 			}
 			if err != nil || legacyState(task) != stateMerged {
 				t.Fatalf("close of a merged Task with late work did not stop at merged: %#v, %v", task, err)
-			}
-			if _, err := fixture.db.SandboxByTask(ctx, task.ID); err != nil {
-				t.Fatalf("Sandbox %d holding late work was released: %v", sandbox.ID, err)
 			}
 			if content, err := os.ReadFile(filepath.Join(fixture.worktree, "late-change.txt")); err != nil || string(content) != "preserve me\n" {
 				t.Fatalf("late untracked work was lost: %q %v", content, err)
@@ -431,7 +421,6 @@ func TestPlainTeardownRefusesMergedPRWithLateWork(t *testing.T) {
 
 func TestPRWatchDoesNotTeardownWorkingTaskWithMergedPR(t *testing.T) {
 	fixture := newPRMergeFixture(t, "pr", stateWorking)
-	sandbox := attachPRFixtureSandbox(t, fixture)
 	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte(`delivery = "pr"
 merge_method = "squash"
 [defaults]
@@ -459,9 +448,8 @@ auto_teardown = "finished"
 	if !ok || !containsPane(fake.SnapshotValue, "w2:p1") {
 		t.Fatal("working Task Worker pane was closed")
 	}
-	preservedSandbox, err := fixture.db.SandboxByTask(ctx, task.ID)
-	if err != nil || preservedSandbox.ID != sandbox.ID || preservedSandbox.State != "held" {
-		t.Fatalf("working Task Sandbox was not preserved: %#v, %v", preservedSandbox, err)
+	if _, err := os.Stat(fixture.worktree); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -517,22 +505,6 @@ func TestPRObservationRejectsStaleTaskIdentity(t *testing.T) {
 			}
 		})
 	}
-}
-
-func attachPRFixtureSandbox(t *testing.T, fixture *prMergeFixture) store.Sandbox {
-	t.Helper()
-	ctx := context.Background()
-	if _, err := fixture.db.ExecContext(ctx, `INSERT INTO mounts(project_id,n,path,state) VALUES(?,1,?,'idle')`, fixture.project.ID, fixture.worktree); err != nil {
-		t.Fatal(err)
-	}
-	sandbox, err := fixture.db.AcquireSandbox(ctx, fixture.project.ID, fixture.task.ID, filepath.Join(fixture.root, "pool"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if sandbox.Path != fixture.worktree || sandbox.State != "held" || sandbox.TaskID != fixture.task.ID {
-		t.Fatalf("fixture Sandbox is not attached to the Task worktree: %#v", sandbox)
-	}
-	return sandbox
 }
 
 func containsPane(snapshot herdr.Snapshot, paneID string) bool {
@@ -700,7 +672,7 @@ func (adapter *lockAfterIntentAdapter) Snapshot(ctx context.Context) (herdr.Snap
 	return adapter.Fake.Snapshot(ctx)
 }
 
-func TestPRWatchContinuesAfterExecutorPaneAndMountAreAbsent(t *testing.T) {
+func TestPRWatchContinuesAfterExecutorPaneIsAbsent(t *testing.T) {
 	fixture := newPRMergeFixture(t, "pr", stateDone)
 	defer fixture.db.Close()
 	if code, output, stderr := fixture.run("merge", "t1"); code != 0 {
@@ -708,14 +680,6 @@ func TestPRWatchContinuesAfterExecutorPaneAndMountAreAbsent(t *testing.T) {
 	}
 	removeFixtureTaskPane(fixture)
 	fixture.service.Herdr = nil
-	var mounts int
-	if err := fixture.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM mounts WHERE task_id=?`, fixture.task.ID).Scan(&mounts); err != nil {
-		t.Fatal(err)
-	}
-	if mounts != 0 {
-		t.Fatalf("fixture retained %d Task mounts", mounts)
-	}
-
 	cfg, err := config.Load(fixture.home, fixture.project.Name)
 	if err != nil {
 		t.Fatal(err)
