@@ -90,7 +90,7 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 	if err != nil {
 		return configError(err)
 	}
-	if _, err := recordTaskUsage(ctx.Context, db, task, cfg); err != nil {
+	if err := recordTaskUsage(ctx.Context, db, task, cfg); err != nil {
 		return err
 	}
 	data := map[string]any{}

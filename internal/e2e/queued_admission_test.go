@@ -137,6 +137,23 @@ func TestQueuedTaskCanReviseProfileBeforeAdmission(t *testing.T) {
 	f.fail(t, "t2")
 	f.exitWorker(t, "t2")
 	runPosse(t, f.binary, f.repo, f.leadEnv, "teardown", "t2", "--discard", "--user-approved", "User approved the queued admission test")
+	for range 2 {
+		runWatchPass(t, f.binary, f.repo, f.leadEnv)
+	}
+	db, err := store.OpenReadOnly(f.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var stuck int
+	var summary string
+	if err := db.QueryRow(`SELECT count(*),coalesce(max(summary),'') FROM notices WHERE task_id=? AND kind='task_stuck'`, revised.ID).Scan(&stuck, &summary); err != nil {
+		t.Fatal(err)
+	}
+	if stuck != 1 || !strings.Contains(summary, "t1") {
+		t.Fatalf("discarded prerequisite raised %d task_stuck Notices: %s", stuck, summary)
+	}
+	t.Logf("t3 task_stuck: %s", summary)
 	output := runPosse(t, f.binary, f.repo, f.leadEnv, "queue", "prerequisites", "t3", "--clear")
 	if !strings.Contains(output, "t3") {
 		t.Fatalf("clear unmet prerequisite: %s", output)

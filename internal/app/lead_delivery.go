@@ -16,8 +16,11 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
+//go:embed lead_pi_loader.ts
+var leadPiLoader string
+
 //go:embed lead_pi_extension.ts
-var leadPiExtension string
+var leadPiReceiver string
 
 //go:embed lead_opencode_plugin.js
 var leadOpenCodePlugin string
@@ -39,7 +42,7 @@ const codexOpeningPrompt = "Run `posse` and give the User a short status of the 
 // Lead's whole context.
 const noPollRule = "Never poll with sleep, `posse peek`, `posse list` or repeated `posse` calls to wait for Workers, CI or PRs; use `posse peek` only to inspect a specific concern."
 
-const lowkeyReportingRule = "Lowkey mode on: message the User only about needs-decision, message_delivery_uncertain, maintenance_failing, merge_ready when autonomy.merge=ask, merge_readiness_withdrawn, failed/lost, task_exited, task_stuck, task_approval_wait, task_quota without a fallback relaunch, budget_exceeded, pr_closed, pr_merged_ungated, review_policy_violation, head_discontinuity, persistent pr_watch_failing/root_fetch_failing, and completed outcomes (done after review, pr_merged). Handle routine Notices (pr_opened, task_quota with a fallback relaunch, working notes, pr_watch_recovered, root_fetch_recovered, first pr_watch_failing, restarts) silently. Never answer a needs-decision Notice for the User. Use `posse show <task>` if the Notice lacks detail."
+const lowkeyReportingRule = "Lowkey mode on: message the User only about needs-decision, message_delivery_uncertain, maintenance_failing, merge_ready when autonomy.merge=ask, merge_readiness_withdrawn, failed/lost, task_exited, task_stuck, task_approval_wait, task_quota, pr_closed, pr_merged_ungated, review_policy_violation, head_discontinuity, persistent pr_watch_failing/root_fetch_failing, and completed outcomes (done after review, pr_merged). Handle routine Notices (pr_opened, quota_fallback, working notes, pr_watch_recovered, root_fetch_recovered, first pr_watch_failing, restarts) silently. Never answer a needs-decision Notice for the User. Use `posse show <task>` if the Notice lacks detail."
 
 const normalReportingRule = "Lowkey mode off: handle every Notice and tell the User the outcome in your own words without waiting to be asked. Posse runs configured `notify.command` with JSON User-actionable Notices on stdin."
 
@@ -273,42 +276,87 @@ func (s *Service) writeLeadPiExtension(home string, project store.Project) (stri
 	return path, writeFile(path, contents)
 }
 
-// The global copy is the one `posse setup` installs for every Pi start.
+// The global copy is the one `posse setup` installs for every Pi start. The
+// loader changes only with the executable, never with the Posse version.
 func renderLeadPiExtension(executable string, global bool) ([]byte, error) {
 	quoted, err := json.Marshal(executable)
 	if err != nil {
 		return nil, err
 	}
-	contents := strings.Replace(leadPiExtension, `"posse"; // POSSE_EXECUTABLE`, string(quoted)+";", 1)
+	contents := strings.Replace(leadPiLoader, `"posse"; // POSSE_EXECUTABLE`, string(quoted)+";", 1)
 	if global {
 		contents = strings.Replace(contents, `false; // POSSE_GLOBAL_COPY`, "true;", 1)
 	}
 	return []byte(contents), nil
 }
 
-// piLead succeeds only in the recorded Lead pane of a Project whose Pi Lead
-// receives Notices through the Pi extension. The global extension copy runs
-// only where it does.
+// piLead writes this binary's Notice receiver for the Pi Lead loader. Without
+// --launched it does so only in the recorded Lead pane of a Project whose Pi
+// Lead uses the Pi extension, so the global loader runs only there.
 func (s *Service) piLead(ctx *axi.Context, args []string) error {
 	notLead := axi.Failure("not_pi_lead", "this pane is not a Pi Lead that uses the Pi extension", false)
-	paneID := os.Getenv("HERDR_PANE_ID")
-	if len(args) != 0 || paneID == "" {
+	launched := len(args) == 1 && args[0] == "--launched"
+	if len(args) != 0 && !launched {
 		return notLead
 	}
 	home, err := s.homePath()
 	if err != nil {
 		return notLead
 	}
+	if !launched && !s.inPiLeadPane(ctx.Context, home) {
+		return notLead
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("locate posse executable for the pi receiver: %w", err)
+	}
+	quoted, err := json.Marshal(executable)
+	if err != nil {
+		return err
+	}
+	refreshPiLeadLoader(home)
+	receiver := filepath.Join(home, "lead-pi-receiver.ts")
+	if err := writeFile(receiver, []byte(strings.Replace(leadPiReceiver, `"posse"; // POSSE_EXECUTABLE`, string(quoted)+";", 1))); err != nil {
+		return err
+	}
+	return ctx.Print(axi.Object{{Key: "receiver", Value: receiver}})
+}
+
+func (s *Service) inPiLeadPane(ctx context.Context, home string) bool {
+	paneID := os.Getenv("HERDR_PANE_ID")
+	if paneID == "" {
+		return false
+	}
 	db, err := store.OpenReadOnly(home)
 	if err != nil {
-		return notLead
+		return false
 	}
 	defer db.Close()
-	project, err := db.ProjectByLeadPane(ctx.Context, paneID)
+	project, err := db.ProjectByLeadPane(ctx, paneID)
 	if err != nil || project.IsDown() || s.leadNoticeDelivery(project, "pi") != config.NoticeDeliveryPiExtension {
-		return notLead
+		return false
 	}
-	return nil
+	lead, err := db.ProjectLeadAgent(ctx, project.ID)
+	return err == nil && lead.Kind == "pi"
+}
+
+// refreshPiLeadLoader replaces the global copy that an older `posse setup`
+// installed, unless the User changed it, so an upgrade needs no setup run.
+func refreshPiLeadLoader(home string) {
+	manifestPath := filepath.Join(home, setupManifestName)
+	manifest, found, err := readSetupManifest(manifestPath)
+	if err != nil || !found || manifest.PiLeadPath == "" || manifest.Binary == "" {
+		return
+	}
+	contents, err := renderLeadPiExtension(manifest.Binary, true)
+	if err != nil || fileHash(contents) == manifest.PiLeadHash {
+		return
+	}
+	if _, err := installManagedFile(manifest.PiLeadPath, contents, manifest.PiLeadHash, 0o600); err != nil {
+		return
+	}
+	manifest.PiLeadHash = fileHash(contents)
+	_ = writeSetupManifest(manifestPath, manifest)
 }
 
 func (s *Service) writeLeadOpenCodePlugin(home string, project store.Project) (string, error) {

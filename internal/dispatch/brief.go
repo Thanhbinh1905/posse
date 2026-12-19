@@ -19,7 +19,6 @@ type Brief struct {
 	Paths     []string
 	// Review keeps the removed review field of a stored Brief.
 	Review         string
-	BudgetTokens   int64
 	Base           string
 	BaseByRepo     map[string]string
 	Target         string
@@ -195,7 +194,10 @@ func parseBriefText(contents string, allowHistoricalMultiIssue, stored bool) (Br
 			}
 			continue
 		}
-		if !oneOf(key, "type", "title", "done_when", "delivery", "execution", "paths", "review", "budget_tokens", "base", "target", "review_of", "adopt", "report_kind", "autonomy", "repos", "inputs", "root_context", "ticket", "issues", "refs", "after") {
+		if stored && key == "budget_tokens" {
+			continue
+		}
+		if !oneOf(key, "type", "title", "done_when", "delivery", "execution", "paths", "review", "base", "target", "review_of", "adopt", "report_kind", "autonomy", "repos", "inputs", "root_context", "ticket", "issues", "refs", "after") {
 			return Brief{}, &BriefError{Field: key, Reason: "unknown Brief field"}
 		}
 		if _, exists := values[key]; exists {
@@ -229,13 +231,6 @@ func parseBriefText(contents string, allowHistoricalMultiIssue, stored bool) (Br
 			return Brief{}, err
 		}
 		brief.After = dependencies
-	}
-	if raw, found := values["budget_tokens"]; found {
-		limit, err := strconv.ParseInt(unquote(raw), 10, 64)
-		if err != nil || limit < 1 {
-			return Brief{}, &BriefError{Field: "budget_tokens", Reason: "must be a positive integer"}
-		}
-		brief.BudgetTokens = limit
 	}
 	if raw, found := values["paths"]; found {
 		paths, err := parsePaths(raw)
