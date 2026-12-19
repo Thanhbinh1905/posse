@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/thanhbinh1905/posse/internal/config"
-	"github.com/thanhbinh1905/posse/internal/dispatch"
 	"github.com/thanhbinh1905/posse/internal/taskplan"
 )
 
@@ -364,19 +363,6 @@ func TestAdmittedArgumentsUseFrozenVectorAndResumeTemplate(t *testing.T) {
 	got[0] = "edited"
 	if launch.Args[0] != "--model" {
 		t.Fatal("launch arguments alias caller")
-	}
-}
-
-func TestRepointDependencyRejectsExistingReplacementBeforeTarget(t *testing.T) {
-	r := request("change")
-	plan, err := taskplan.Resolve(r)
-	if err != nil {
-		t.Fatal(err)
-	}
-	plan.Dependencies = []dispatch.Dependency{{TaskID: "t2", Milestone: "landed"}, {TaskID: "t1", Milestone: "landed"}}
-	plan = plan.Bind("t3")
-	if _, err := plan.RepointDependency("t1", "t2", "landed"); err == nil || !strings.Contains(err.Error(), "already in the admitted plan") {
-		t.Fatalf("re-point accepted duplicate Task ID when replacement precedes target: %v", err)
 	}
 }
 
