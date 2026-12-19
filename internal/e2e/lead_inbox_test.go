@@ -332,4 +332,54 @@ func testLeadInbox(t *testing.T, harness inboxLeadHarness) {
 	if copies := log.copies("idle-marker") + log.copies("daemon-restart-marker"); copies != 2 {
 		t.Fatalf("Notices seen before the Lead restart reached the Lead %d times in total, want 2", copies)
 	}
+	if harness.kind == "pi" {
+		resumePiLeadAfterUpgrade(t, client, root, env, home, project, log, raise)
+	}
+}
+
+// staleReceiver is a Notice receiver an older posse wrote: it runs a command
+// the current binary removed, so it never delivers.
+const staleReceiver = `// @ts-nocheck
+import { spawn } from "node:child_process";
+export default function (pi) {
+	pi.on("session_start", () => {
+		const child = spawn("posse", ["watch", "--quiet-routine", "--handoff", "--destination", "pi:stale", "--continue-fresh"], { stdio: ["ignore", "pipe", "ignore"] });
+		child.stdout.on("data", (chunk) => pi.sendMessage({ customType: "posse-notices", content: String(chunk), display: true }, { triggerTurn: true, deliverAs: "followUp" }));
+	});
+}
+`
+
+// resumePiLeadAfterUpgrade leaves a receiver of an older posse on disk, as a
+// replaced binary does, then resumes the Lead as a bare pi in its pane, which
+// loads only the copy `posse setup` installed. A `pi -p` child that inherits
+// the Lead pane must not activate that copy.
+func resumePiLeadAfterUpgrade(t *testing.T, client *herdr.Client, root string, env []string, home string, project store.Project, log *modelLog, raise func(string)) {
+	t.Helper()
+	receiver := filepath.Join(home, "lead-pi-receiver.ts")
+	if err := os.WriteFile(receiver, []byte(staleReceiver), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	probe := exec.Command("pi", "-p", "probe", "--provider", "local", "--model", "test")
+	probe.Dir, probe.Env = filepath.Join(root, "repo"), setEnv(env, "HERDR_PANE_ID", project.LeadPaneID)
+	if output, err := probe.CombinedOutput(); err != nil {
+		t.Fatalf("pi -p in the Lead pane environment: %v\n%s", err, output)
+	}
+	if contents, err := os.ReadFile(receiver); err != nil || string(contents) != staleReceiver {
+		t.Fatalf("a pi -p child of the Lead pane activated the global Lead extension: err=%v", err)
+	}
+	if _, err := client.Run(context.Background(), "pane", "run", project.LeadPaneID, "/quit"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(3 * time.Second)
+	if _, err := client.Run(context.Background(), "pane", "run", project.LeadPaneID, "pi --provider local --model test"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(8 * time.Second)
+	raise("resumed-marker")
+	// A bare pi has no Posse events extension, so no turn marks the batch
+	// seen; the test checks that the receiver delivered it.
+	if !waitForCondition(90*time.Second, func() bool { return log.copies("resumed-marker") > 0 }) {
+		screen, _ := client.Run(context.Background(), "pane", "read", project.LeadPaneID)
+		t.Fatalf("the resumed pi Lead did not receive resumed-marker:\n%s\nlast model request: %s", screen, log.last())
+	}
 }

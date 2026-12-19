@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -211,6 +212,22 @@ func TestLeadLaunchByKind(t *testing.T) {
 		t.Fatal(err)
 	}
 	quoted, _ := json.Marshal(executable)
+	for _, part := range []string{"const posse = " + string(quoted) + ";", `["_pi-lead", "--launched"]`} {
+		if !strings.Contains(string(contents), part) {
+			t.Fatalf("pi extension does not load this posse binary's receiver: missing %q\n%s", part, contents)
+		}
+	}
+	var printed bytes.Buffer
+	if err := service.piLead(&axi.Context{Context: context.Background(), Out: &printed}, []string{"--launched"}); err != nil {
+		t.Fatal(err)
+	}
+	receiver := filepath.Join(home, "lead-pi-receiver.ts")
+	if !strings.HasPrefix(printed.String(), "receiver: "+receiver+"\n") {
+		t.Fatalf("_pi-lead --launched printed %q, want the receiver %s", printed.String(), receiver)
+	}
+	if contents, err = os.ReadFile(receiver); err != nil {
+		t.Fatal(err)
+	}
 	for _, part := range []string{"const posse = " + string(quoted) + ";", `["inbox", "--wait"]`, "content: output", `customType: "posse-notices"`, `triggerTurn: true`} {
 		if !strings.Contains(string(contents), part) {
 			t.Fatalf("pi extension does not run this posse binary's inbox wait: missing %q\n%s", part, contents)

@@ -230,7 +230,7 @@ func (s *Service) commands() *axi.Command {
 		{Name: "_watch-pass", Summary: "Ask the Posse daemon for one Watch pass and wait for it to finish.", Hidden: true, Handler: s.watchPass},
 		{Name: "_daemon", Summary: "Run the Posse daemon of this home.", Hidden: true, Handler: s.runDaemon},
 		{Name: "_context", Summary: "Print Lead or Worker context inside a posse pane.", Hidden: true, Handler: s.context},
-		{Name: "_pi-lead", Summary: "Succeed only in a Pi Lead pane whose Notices use the Pi extension.", Hidden: true, Handler: s.piLead},
+		{Name: "_pi-lead", Summary: "Write the Pi Lead Notice receiver of this binary and print its path; without --launched, only in a Pi Lead pane whose Notices use the Pi extension.", Hidden: true, Handler: s.piLead},
 		{Name: "_adapter", Hidden: true, Subcommands: []*axi.Command{
 			{Name: "dashboard", Hidden: true, MachineJSON: true, Handler: s.adapterDashboard},
 			{Name: "research", Hidden: true, Subcommands: []*axi.Command{
