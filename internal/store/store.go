@@ -652,21 +652,19 @@ type Task struct {
 	// recorded merge head.
 	Merging bool `toml:"-"`
 	// DoneRefused holds the skills of a refused done newer than any declaration.
-	DoneRefused    string `toml:"-"`
-	Profile        string `toml:"profile"`
-	DispatchRule   string `toml:"dispatch_rule"`
-	PlanJSON       string `toml:"plan_json,omitempty"`
-	MergeMode      string `toml:"landing_mode"`
-	AutonomyReview string `toml:"autonomy_review"`
-	AutonomyMerge  string `toml:"autonomy_land"`
-	Branch         string `toml:"branch"`
-	BaseRef        string `toml:"base_ref"`
-	TargetBranch   string `toml:"target_branch"`
-	WorktreePath   string `toml:"worktree_path"`
-	SandboxID      int64  `toml:"mount_id"`
-	Launches       int    `toml:"launches"`
-	// ReviewTargets is read only when a Review Task is created; the store keeps
-	// the bound commits in review_targets.
+	DoneRefused          string         `toml:"-"`
+	Profile              string         `toml:"profile"`
+	DispatchRule         string         `toml:"dispatch_rule"`
+	PlanJSON             string         `toml:"plan_json,omitempty"`
+	MergeMode            string         `toml:"landing_mode"`
+	AutonomyReview       string         `toml:"autonomy_review"`
+	AutonomyMerge        string         `toml:"autonomy_land"`
+	Branch               string         `toml:"branch"`
+	BaseRef              string         `toml:"base_ref"`
+	TargetBranch         string         `toml:"target_branch"`
+	WorktreePath         string         `toml:"worktree_path"`
+	SandboxID            int64          `toml:"mount_id"`
+	Launches             int            `toml:"launches"`
 	ReviewTargets        []ReviewTarget `toml:"-"`
 	GatedSHA             string         `toml:"gated_sha"`
 	HerdrWorkspaceID     string         `toml:"herdr_workspace_id"`
@@ -887,9 +885,9 @@ func validateTaskDependenciesTx(ctx context.Context, tx *sql.Tx, projectID int64
 			return fmt.Errorf("Task prerequisite %s is duplicated", dependency.TaskID)
 		}
 		seen[predecessorSequence] = true
-		var predecessorType, reportKind string
+		var predecessorType string
 		var predecessorState State
-		err := tx.QueryRowContext(ctx, `SELECT type,state,report_kind FROM tasks WHERE project_id=? AND seq=?`, projectID, predecessorSequence).Scan(&predecessorType, &predecessorState, &reportKind)
+		err := tx.QueryRowContext(ctx, `SELECT type,state FROM tasks WHERE project_id=? AND seq=?`, projectID, predecessorSequence).Scan(&predecessorType, &predecessorState)
 		if err != nil {
 			return fmt.Errorf("unknown Task prerequisite %s", dependency.TaskID)
 		}
@@ -897,10 +895,6 @@ func validateTaskDependenciesTx(ctx context.Context, tx *sql.Tx, projectID int64
 		case "reported":
 			if predecessorType != "research" && predecessorType != "review" {
 				return fmt.Errorf("reported prerequisite %s must be a Research or Review Task", dependency.TaskID)
-			}
-		case "accepted":
-			if predecessorType != "research" || reportKind != "spec" && reportKind != "tickets" {
-				return fmt.Errorf("accepted prerequisite %s must be a publication-bound Research Task", dependency.TaskID)
 			}
 		case "landed":
 			if predecessorType != "change" {
@@ -964,7 +958,6 @@ func (db *DB) TaskDependencyStatus(ctx context.Context, projectID int64, depende
 		var ready bool
 		err := db.QueryRowContext(ctx, `SELECT state, CASE ?
 			WHEN 'reported' THEN report_digest<>''
-			WHEN 'accepted' THEN EXISTS(SELECT 1 FROM report_acceptances WHERE report_task_id=tasks.id)
 			WHEN 'landed' THEN landed_ref<>'' ELSE 0 END
 			FROM tasks WHERE project_id=? AND seq=?`, dependency.Milestone, projectID, mustTaskSequence(dependency.TaskID)).Scan(&state, &ready)
 		if err != nil {
@@ -1349,15 +1342,13 @@ func (db *DB) AddSignal(ctx context.Context, taskID int64, verb, note string, da
 	return result.LastInsertId()
 }
 
-// Declaration is a Worker's done, ask or fail. ReportReview binds a Review
-// Task's verdict to the Report it read.
+// Declaration is a Worker's done, ask or fail.
 type Declaration struct {
-	Verb         string
-	Note         string
-	Summary      string
-	Data         map[string]any
-	Verdict      *ReviewVerdictInput
-	ReportReview *ReportReviewInput
+	Verb    string
+	Note    string
+	Summary string
+	Data    map[string]any
+	Verdict *ReviewVerdictInput
 }
 
 // Declare records a Worker declaration and its Lead inbox row in one
@@ -1366,6 +1357,11 @@ func (db *DB) Declare(ctx context.Context, task Task, d Declaration) (int64, err
 	kind := map[string]string{"done": "task_done", "ask": "task_question", "fail": "task_failed"}[d.Verb]
 	if kind == "" {
 		return 0, fmt.Errorf("unknown declaration %q", d.Verb)
+	}
+	if d.Verdict != nil {
+		if err := db.bindReview(ctx, task, &d); err != nil {
+			return 0, err
+		}
 	}
 	encoded, err := json.Marshal(d.Data)
 	if err != nil {
@@ -1384,16 +1380,6 @@ func (db *DB) Declare(ctx context.Context, task Task, d Declaration) (int64, err
 	id, err := result.LastInsertId()
 	if err != nil {
 		return 0, err
-	}
-	if d.Verdict != nil {
-		if err := recordReviewVerdictTx(ctx, tx, task.ID, id, *d.Verdict); err != nil {
-			return 0, err
-		}
-	}
-	if d.ReportReview != nil {
-		if _, err := recordReportReviewTx(ctx, tx, d.ReportReview.ReportTaskID, task.ID, d.ReportReview.ReportDigest, d.ReportReview.Verdict); err != nil {
-			return 0, err
-		}
 	}
 	pr, _ := d.Data["pr_url"].(string)
 	head, _ := d.Data["gated_head"].(string)

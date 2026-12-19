@@ -423,7 +423,7 @@ func parseDependencies(raw string) ([]Dependency, error) {
 	text := strings.TrimSpace(raw)
 	if strings.HasPrefix(text, "[") {
 		if !strings.HasSuffix(text, "]") {
-			return nil, &BriefError{Field: "after", Reason: "must be a comma-separated list such as [t12:landed, t14:accepted]"}
+			return nil, &BriefError{Field: "after", Reason: "must be a comma-separated list such as [t12:landed, t14:reported]"}
 		}
 		text = strings.TrimSpace(text[1 : len(text)-1])
 	}
@@ -435,8 +435,8 @@ func parseDependencies(raw string) ([]Dependency, error) {
 			continue
 		}
 		taskID, milestone, found := strings.Cut(value, ":")
-		if !found || !taskIDPattern.MatchString(taskID) || !oneOf(milestone, "reported", "accepted", "landed") {
-			return nil, &BriefError{Field: "after", Reason: fmt.Sprintf("%q must be a Task ID followed by reported, accepted or landed", value)}
+		if !found || !taskIDPattern.MatchString(taskID) || !oneOf(milestone, "reported", "landed") {
+			return nil, &BriefError{Field: "after", Reason: fmt.Sprintf("%q must be a Task ID followed by reported or landed", value)}
 		}
 		if seen[taskID] {
 			return nil, &BriefError{Field: "after", Reason: taskID + " is listed more than once"}
