@@ -125,16 +125,16 @@ func (f *workspacePRReadinessFixture) writeView(t *testing.T, head, review strin
 	}
 }
 
-// poll runs one Watch pass and waits for its Member PR poll, which runs
-// apart from the pass.
 func (f *workspacePRReadinessFixture) poll(t *testing.T) []byte {
 	t.Helper()
 	started := time.Now().UnixMilli()
 	output := []byte(runWatchPass(t, f.base.binary, f.workspace, f.leadEnv))
-	waitForCondition(10*time.Second, func() bool {
+	if !waitForCondition(10*time.Second, func() bool {
 		observation, err := f.base.db.LatestMemberPRObservation(context.Background(), f.taskID, "member")
-		return err == nil && observation.ObservedAt >= started
-	})
+		return err == nil && observation.ObservedAt >= started && (observation.Review != "APPROVED" || f.mergeReadyCount(t) > 0)
+	}) {
+		t.Errorf("timed out waiting for member PR observation and readiness; watch=%s", output)
+	}
 	return output
 }
 
