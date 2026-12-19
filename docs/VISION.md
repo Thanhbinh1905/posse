@@ -22,7 +22,7 @@ These are the only refusals.
 
 ## Each PR removes more production lines than it adds
 
-Production lines are the non-test `.go` lines in Git, generated code included. Test lines are the `_test.go` lines. CI runs `scripts/rebuild-metrics.sh --check`, which fails when production lines exceed `scripts/production-lines-ceiling` or test lines exceed `scripts/test-lines-ceiling`. A PR sets each ceiling to the count it leaves, so both only go down. A PR that deletes code deletes that code's tests too. The #1618 targets are 42,000 production lines and 35,000 test lines.
+Production lines are the non-test `.go` lines in Git, generated code included. Test lines are the `_test.go` lines. CI runs `scripts/rebuild-metrics.sh --check HEAD^1` on the PR merge commit. Neither count may exceed its value on main. Leave `scripts/production-lines-ceiling` and `scripts/test-lines-ceiling` unchanged unless the Brief permits growth. In that case, raise only the corresponding ceiling. The exception applies to that PR alone. A PR that deletes code deletes that code's tests too. The #1618 targets are 42,000 production lines and 35,000 test lines.
 
 ## Prove a change on the real user path
 
