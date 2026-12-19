@@ -71,7 +71,7 @@ func TestConcurrentUpStartsAtMostOneLead(t *testing.T) {
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	configText := "[lead]\nkind = \"claude\"\n\n[lead.profiles]\nclaude = \"reviewer\"\n\n[kinds.claude]\nsystem_prompt_args = [\"--append-system-prompt-file\", \"{file}\"]\nmodel_args = [\"--model={model}\"]\neffort_args = [\"--effort\", \"{effort}\"]\n\n[profiles.reviewer]\nkind = \"claude\"\nmodel = \"opus\"\neffort = \"high\"\nargs = [\"--profile-extra\"]\n"
+	configText := "[lead]\nharness = \"claude\"\n[harness.claude]\nargs = [\"--profile-extra\",\"--model=opus\",\"--effort\",\"high\"]\n"
 	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(configText), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +148,7 @@ func TestConcurrentUpStartsAtMostOneLead(t *testing.T) {
 	if err != nil || len(skillRoots) != 1 {
 		t.Fatalf("skill snapshot roots = %q, %v", skillRoots, err)
 	}
-	wantArgs := []string{"--settings", claudeNoAttributionSettings, "--dangerously-skip-permissions", "--append-system-prompt-file", filepath.Join(home, "projects", "shop", "lead.md"), "--plugin-dir", skillRoots[0], "--profile-extra", "--model=opus", "--effort", "high"}
+	wantArgs := []string{"--settings", claudeNoAttributionSettings, "--dangerously-skip-permissions", "--profile-extra", "--model=opus", "--effort", "high", "--append-system-prompt-file", filepath.Join(home, "projects", "shop", "lead.md"), "--plugin-dir", skillRoots[0]}
 	if service.pendingLead == nil || service.pendingLead.PaneID != "w1:p1" || !equalStrings(withoutEventArgs(service.pendingLead.Args), wantArgs) {
 		t.Fatalf("pending Lead launch = %#v, want pane w1:p1 and args %#v", service.pendingLead, wantArgs)
 	}
@@ -258,7 +258,7 @@ func TestUpFocusesBusyLeadWithoutStartingAnotherAgent(t *testing.T) {
 }
 
 func TestUpSchedulesProfileLeadPromptWithoutSystemPromptWhenNoticesArePending(t *testing.T) {
-	installFakeLeadAgents(t, "claude")
+	installFakeLeadAgents(t, "cursor-agent")
 	ctx := context.Background()
 	root := t.TempDir()
 	repo := filepath.Join(root, "repo")
@@ -267,7 +267,7 @@ func TestUpSchedulesProfileLeadPromptWithoutSystemPromptWhenNoticesArePending(t 
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	configText := "[lead]\nkind = \"claude\"\n\n[lead.profiles]\nclaude = \"lead-profile\"\n\n[kinds.claude]\nsystem_prompt_args = []\nmodel_args = [\"--model\", \"{model}\"]\n\n[profiles.lead-profile]\nkind = \"claude\"\nmodel = \"sonnet\"\nargs = [\"--profile-arg\"]\n"
+	configText := "[lead]\nharness = \"cursor\"\n[harness.cursor]\nargs = [\"--profile-arg\",\"--model\",\"sonnet\"]\n"
 	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(configText), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -298,11 +298,7 @@ func TestUpSchedulesProfileLeadPromptWithoutSystemPromptWhenNoticesArePending(t 
 	if code := cli.Run([]string{"up", "--name", "shop"}); code != 0 {
 		t.Fatalf("up failed: code=%d output=%s", code, output.String())
 	}
-	skillRoots, err := filepath.Glob(filepath.Join(home, "projects", "shop", "launch-skills", "*"))
-	if err != nil || len(skillRoots) != 1 {
-		t.Fatalf("skill snapshot roots = %q, %v", skillRoots, err)
-	}
-	if service.pendingLead == nil || !service.pendingLead.NeedsPrompt || !equalStrings(withoutEventArgs(service.pendingLead.Args), []string{"--settings", claudeNoAttributionSettings, "--dangerously-skip-permissions", "--plugin-dir", skillRoots[0], "--profile-arg", "--model", "sonnet"}) {
+	if service.pendingLead == nil || !service.pendingLead.NeedsPrompt || !equalStrings(withoutEventArgs(service.pendingLead.Args), []string{"--profile-arg", "--model", "sonnet"}) {
 		t.Fatalf("profile Lead startup did not preserve its arguments and prompt requirement: %#v", service.pendingLead)
 	}
 	if fake.CallCount("agent.prompt") != 0 {
@@ -399,7 +395,7 @@ func TestUpReplaceStopsOldLeadAndUsesSelectedKindWithConfiguredAutoApproval(t *t
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	configText := "[lead]\nkind = \"claude\"\n\n[lead.profiles]\ncodex = \"lead-codex\"\n\n[kinds.codex]\nsystem_prompt_args = [\"--system-prompt-file\", \"{file}\"]\nauto_approve_args = [\"--bypass\"]\n\n[profiles.lead-codex]\nkind = \"codex\"\nargs = [\"--lead-profile\"]\n"
+	configText := "[lead]\nharness = \"claude\"\n[harness.codex]\nargs = [\"--lead-profile\"]\n"
 	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(configText), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -451,7 +447,7 @@ func TestUpReplaceStopsOldLeadAndUsesSelectedKindWithConfiguredAutoApproval(t *t
 	if indices[0] < 0 || indices[1] <= indices[0] {
 		t.Fatalf("replacement did not stop the old Lead before starting a new one: %#v", fake.Calls)
 	}
-	if service.pendingLead == nil || service.pendingLead.Kind != "codex" || service.pendingLead.PaneID != "w1:p1" || service.pendingLead.NeedsPrompt || !equalStrings(withoutEventArgs(service.pendingLead.Args), []string{"--bypass", "--sandbox", "danger-full-access", "--system-prompt-file", filepath.Join(home, "projects", "shop", "lead.md"), "--lead-profile", codexOpeningPrompt}) {
+	if service.pendingLead == nil || service.pendingLead.Kind != "codex" || service.pendingLead.PaneID != "w1:p1" || service.pendingLead.NeedsPrompt || !strings.HasPrefix(strings.Join(withoutEventArgs(service.pendingLead.Args), " "), "--dangerously-bypass-approvals-and-sandbox --lead-profile -c developer_instructions=") || service.pendingLead.Args[len(service.pendingLead.Args)-1] != codexOpeningPrompt {
 		t.Fatalf("replacement kind/args/pane = %#v", service.pendingLead)
 	}
 }

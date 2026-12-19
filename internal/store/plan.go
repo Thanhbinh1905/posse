@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/dispatch"
@@ -475,21 +476,13 @@ func (p Plan) Validate() error {
 		if p.Type != "change" {
 			return invalid("validation loops are only valid for Change Tasks")
 		}
-		settings := []struct {
-			key   string
-			value any
-		}{
-			{"ci_loop.max_fix_rounds", p.ValidationLoops.CI.MaxFixRounds},
-			{"ci_loop.rerun_cancelled", p.ValidationLoops.CI.RerunCancelled},
+		ci := p.ValidationLoops.CI
+		if ci.MaxFixRounds < 0 || ci.RerunCancelled < 0 {
+			return invalid("CI loop counts cannot be negative")
 		}
-		for _, setting := range settings {
-			if err := config.ValidateSetting(setting.key, setting.value, false); err != nil {
-				return invalid(err.Error())
-			}
-		}
-		if window := p.ValidationLoops.CI.FlakeWindow; window != "" {
-			if err := config.ValidateSetting("ci_loop.flake_window", window, false); err != nil {
-				return invalid(err.Error())
+		if ci.FlakeWindow != "" {
+			if window, err := time.ParseDuration(ci.FlakeWindow); err != nil || window < 0 {
+				return invalid("ci_loop.flake_window must be a non-negative duration")
 			}
 		}
 	}

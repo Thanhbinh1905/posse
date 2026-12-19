@@ -170,22 +170,22 @@ func TestObservationWorkloadDiscoversForgeResultsWithoutModelTurns(t *testing.T)
 		t.Fatalf("new head produced %d checks Notices, want exactly two: %#v", len(failures), failures)
 	}
 
-	// With a realistic interval, extra producers add no forge calls inside it.
-	configPath := filepath.Join(f.home, "config.toml")
-	shortInterval, err := os.ReadFile(configPath)
-	if err != nil {
-		t.Fatal(err)
+	if !waitForCondition(5*time.Second, func() bool {
+		res, err := f.db.ExecContext(ctx, `UPDATE project_watch_state SET pr_polled_at=? WHERE project_id=? AND pr_poll_claim_until=0`, time.Now().Add(time.Hour).UnixMilli(), f.project.ID)
+		if err != nil {
+			return false
+		}
+		n, _ := res.RowsAffected()
+		return n == 1
+	}) {
+		t.Fatal("could not defer the next poll")
 	}
-	if err := os.WriteFile(configPath, []byte(strings.Replace(string(shortInterval), `pr_poll = "1ms"`, `pr_poll = "1h"`, 1)), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(300 * time.Millisecond) // let an in-flight short-interval poll finish
 	settled := forgeCalls(t, f)
 	workload.runWatchs(t, f, 2, time.Second)
 	if got := forgeCalls(t, f); got != settled {
 		t.Fatalf("producers polled inside a one-hour interval: before=%d after=%d", settled, got)
 	}
-	if err := os.WriteFile(configPath, shortInterval, 0o600); err != nil {
+	if _, err := f.db.RecordPRPoll(ctx, f.project.ID, 0, ""); err != nil {
 		t.Fatal(err)
 	}
 

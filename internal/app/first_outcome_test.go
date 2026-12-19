@@ -92,7 +92,7 @@ func TestFirstOutcomeUpKindSelection(t *testing.T) {
 		{name: "several", manifests: `{"agents":[{"kind":"pi"},{"kind":"codex"}]}`, code: 1},
 		{name: "flag wins", manifests: `{"agents":[{"kind":"pi"},{"kind":"codex"}]}`, flag: "--pi", kind: "pi", source: "flag"},
 		{name: "none", manifests: `{"agents":[]}`, code: 1},
-		{name: "configured wins", manifests: `{"agents":[{"kind":"pi"},{"kind":"codex"}]}`, kind: "pi", source: "lead.kind"},
+		{name: "configured wins", manifests: `{"agents":[{"kind":"pi"},{"kind":"codex"}]}`, kind: "pi", source: "lead.harness"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFirstOutcomeFixture(t)
@@ -102,7 +102,7 @@ func TestFirstOutcomeUpKindSelection(t *testing.T) {
 				setupFollowupAgentPath(t, "pi", "codex")
 			}
 			if tc.name == "configured wins" {
-				outcomeCLI(t, f.service, 0, "config", "set", "lead.kind", "pi")
+				outcomeCLI(t, f.service, 0, "config", "set", "lead.harness", "pi")
 			}
 			before, _ := os.ReadFile(filepath.Join(f.home, "config.toml"))
 			f.fake.Results["server.agent_manifests"] = json.RawMessage(tc.manifests)
@@ -147,7 +147,7 @@ func TestFirstOutcomeUpKindSelection(t *testing.T) {
 func TestFirstOutcomeConfiguredCursorUsesMappedCLI(t *testing.T) {
 	f := newFirstOutcomeFixture(t)
 	setupFollowupAgentPath(t, "cursor-agent")
-	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte("[kinds.cursor]\nnotice_delivery='prompt'\n"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte("[harness.cursor]\nargs=[]\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	f.fake.Results["server.agent_manifests"] = json.RawMessage(`{}`)
@@ -175,7 +175,7 @@ func TestFirstOutcomeUpRefusesNoMistakesConfigWithItsReplacement(t *testing.T) {
 	t.Setenv("HERDR_PANE_ID", "w1:p1")
 	t.Setenv("HERDR_WORKSPACE_ID", "w1")
 	output := outcomeCLI(t, f.service, 1, "up", "--pi", "--json")
-	for _, want := range []string{"config_invalid", projectConfig + ": defaults.delivery: no-mistakes was removed; use pr", "posse config set defaults.delivery pr --project " + f.project.Name} {
+	for _, want := range []string{"config_invalid", projectConfig + ": defaults.delivery: no-mistakes was removed; use pr", "posse config set delivery pr --project " + f.project.Name} {
 		if !strings.Contains(output, want) {
 			t.Fatalf("up omitted %q: %s", want, output)
 		}
@@ -184,7 +184,7 @@ func TestFirstOutcomeUpRefusesNoMistakesConfigWithItsReplacement(t *testing.T) {
 
 func TestFirstOutcomeDispatchAndStartWarnOnBriefSkillsTheRoleDoesNotLoad(t *testing.T) {
 	f := newFirstOutcomeFixture(t)
-	outcomeCLI(t, f.service, 0, "config", "set", "defaults.delivery", "local", "--project", "shop")
+	outcomeCLI(t, f.service, 0, "config", "set", "delivery", "local", "--project", "shop")
 	outcomeCLI(t, f.service, 0, "config", "set", "skills.change", `["posse-deslop"]`)
 	if err := os.WriteFile(f.brief, []byte("---\ntype: change\ntitle: First outcome\ndone_when: verified\n---\nFollow the `posse-research` skill, then `posse-deslop`, `posse-better-each-day` and `posse-launch-skills`. Repeat: posse-research.\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -210,7 +210,7 @@ func TestFirstOutcomeDispatchAndStartWarnOnBriefSkillsTheRoleDoesNotLoad(t *test
 
 func TestRelaunchPreservesUnpublishedCommit(t *testing.T) {
 	f := newFirstOutcomeFixture(t)
-	outcomeCLI(t, f.service, 0, "config", "set", "defaults.delivery", "local", "--project", "shop")
+	outcomeCLI(t, f.service, 0, "config", "set", "delivery", "local", "--project", "shop")
 	f.fake.BeforeCall = func(method string) {
 		if method == "agent.start" && len(f.fake.SnapshotValue.Panes) == 1 {
 			f.fake.SnapshotValue.Panes = append(f.fake.SnapshotValue.Panes, herdr.Pane{PaneID: "fake:child:p1", WorkspaceID: "fake:child", Label: "posse:shop:t1", Agent: "pi", AgentStatus: "working"})
@@ -245,7 +245,7 @@ func TestRelaunchPreservesUnpublishedCommit(t *testing.T) {
 func TestFirstOutcomeImplicitStartRelaunchAndRecovery(t *testing.T) {
 	f := newFirstOutcomeFixture(t)
 	// This fixture has no origin, so Change delivery must be local.
-	outcomeCLI(t, f.service, 0, "config", "set", "defaults.delivery", "local", "--project", "shop")
+	outcomeCLI(t, f.service, 0, "config", "set", "delivery", "local", "--project", "shop")
 	f.fake.BeforeCall = func(method string) {
 		if method == "agent.start" && len(f.fake.SnapshotValue.Panes) == 1 {
 			f.fake.SnapshotValue.Panes = append(f.fake.SnapshotValue.Panes, herdr.Pane{PaneID: "fake:child:p1", WorkspaceID: "fake:child", Label: "posse:shop:t1", Agent: "pi", AgentStatus: "working"})
@@ -263,9 +263,9 @@ func TestFirstOutcomeImplicitStartRelaunchAndRecovery(t *testing.T) {
 		t.Fatalf("Task: %#v", task)
 	}
 	// Changing the Lead and adding rules must not change the already resolved Worker.
-	outcomeCLI(t, f.service, 0, "config", "set", "lead.kind", "codex")
-	outcomeCLI(t, f.service, 0, "config", "set", "profiles.routing.kind", "codex")
-	outcomeCLI(t, f.service, 0, "config", "set", "dispatch", "[{type='change', use='routing'}]")
+	outcomeCLI(t, f.service, 0, "config", "set", "lead.harness", "codex")
+	outcomeCLI(t, f.service, 0, "config", "set", "profiles.routing.harness", "codex")
+	outcomeCLI(t, f.service, 0, "config", "set", "dispatch_rules", "[{type='change', use='routing'}]")
 	output = outcomeCLI(t, f.service, 0, "relaunch", "t1")
 	if !strings.Contains(output, "state: active") {
 		t.Fatal(output)
@@ -292,7 +292,7 @@ func TestFirstOutcomeImplicitStartRelaunchAndRecovery(t *testing.T) {
 	if updated.Profile != task.Profile || updated.DispatchRule != task.DispatchRule || updated.WorktreePath != task.WorktreePath {
 		t.Fatalf("resolution changed: %#v", updated)
 	}
-	outcomeCLI(t, f.service, 0, "config", "set", "profiles.named.kind", "codex")
+	outcomeCLI(t, f.service, 0, "config", "set", "profiles.named.harness", "codex")
 	outcomeCLI(t, f.service, 0, "relaunch", "t1", "--profile", "named")
 	updated, err = f.db.Task(context.Background(), f.project.ID, "t1")
 	if err != nil || updated.Profile != "named" {
@@ -350,8 +350,8 @@ func TestFirstOutcomeReadinessRecomputed(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(f.root, "gh-ready"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	outcomeCLI(t, f.service, 0, "config", "set", "defaults.merge_method", "merge", "--project", "shop")
-	outcomeCLI(t, f.service, 0, "config", "set", "autonomy.yolo", "true", "--project", "shop", "--user-approved", "Grant standing fixture Autonomy")
+	outcomeCLI(t, f.service, 0, "config", "set", "merge_method", "merge", "--project", "shop")
+	outcomeCLI(t, f.service, 0, "config", "set", "autonomy.merge", "auto", "--project", "shop", "--user-approved", "Grant standing fixture Autonomy")
 	cfg, err := config.Load(f.home, "shop")
 	if err != nil {
 		t.Fatal(err)
@@ -360,10 +360,9 @@ func TestFirstOutcomeReadinessRecomputed(t *testing.T) {
 		t.Fatal(err)
 	}
 	check([]string{"machine_setup"}, []string{"forge_auth", "autonomy_ask"})
-	outcomeCLI(t, f.service, 0, "config", "set", "repositories.shop.forge", "gitlab", "--project", "shop")
-	gitTest(t, f.repo, "remote", "set-url", "origin", "https://gitlab.example.com/group/project.git")
+	gitTest(t, f.repo, "remote", "set-url", "origin", "https://gitlab.com/group/project.git")
 	output := outcomeCLI(t, f.service, 0, "--json")
-	if !strings.Contains(output, "gitlab.example.com") || !strings.Contains(output, "unknown") {
+	if !strings.Contains(output, "gitlab.com") || !strings.Contains(output, "unknown") {
 		t.Fatal(output)
 	}
 	if err := os.WriteFile(filepath.Join(f.root, "glab-ready"), nil, 0600); err != nil {
@@ -373,7 +372,7 @@ func TestFirstOutcomeReadinessRecomputed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := cachedForgeProbe(context.Background(), f.repo, "gitlab.example.com", cfg, "gitlab"); err != nil {
+	if _, err := cachedForgeProbe(context.Background(), f.repo, "gitlab.com", cfg, "gitlab"); err != nil {
 		t.Fatal(err)
 	}
 	check([]string{"machine_setup"}, []string{"forge_auth"})
@@ -387,7 +386,7 @@ func TestFirstOutcomeReadinessRecomputed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := cachedForgeProbe(context.Background(), f.repo, "gitlab.example.com", cfg, "gitlab"); err != nil {
+	if _, err := cachedForgeProbe(context.Background(), f.repo, "gitlab.com", cfg, "gitlab"); err != nil {
 		t.Fatal(err)
 	}
 	output = outcomeCLI(t, f.service, 0, "--json")
@@ -428,13 +427,13 @@ func TestFirstOutcomeInstructionsAndOptionalSetupAgree(t *testing.T) {
 		}
 	}
 	for _, language := range []string{"en", "vi"} {
-		outcomeCLI(t, f.service, 0, "config", "set", "identity.lead.language", language)
+		outcomeCLI(t, f.service, 0, "config", "set", "identity.language", language)
 		output = outcomeCLI(t, f.service, 0, "up", "--instructions")
 		if !strings.Contains(output, "explicitly configured language: "+language) {
 			t.Fatal(output)
 		}
 	}
-	outcomeCLI(t, f.service, 0, "config", "unset", "identity.lead.language")
+	outcomeCLI(t, f.service, 0, "config", "unset", "identity.language")
 	if output = outcomeCLI(t, f.service, 0, "up", "--instructions"); !strings.Contains(output, "language they write in") {
 		t.Fatal(output)
 	}

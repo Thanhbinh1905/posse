@@ -35,7 +35,7 @@ func TestLiveSilentTurnEndNudge(t *testing.T) {
 				t.Skip(source + " not installed")
 			}
 			f := newContractFixture(t, "local")
-			for _, setting := range [][2]string{{"defaults.stall_after", "1h"}, {"defaults.idle_after", "2s"}} {
+			for _, setting := range [][2]string{{"stall_after", "1h"}, {"idle_after", "2s"}} {
 				f.ok(t, f.repo, f.env, "config", "set", setting[0], setting[1])
 			}
 			task := f.start(t, "t1", "change", "")

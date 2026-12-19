@@ -28,16 +28,15 @@ func reviewIdentityFixture(t *testing.T) *prLifecycleFixture {
 	fixture := newPRLifecycleFixture(t)
 	t.Cleanup(func() { _ = fixture.db.Close() })
 	for _, setting := range [][2]string{
-		{"defaults.delivery", "local"},
-		{"defaults.auto_teardown", "never"},
-		{"defaults.max_workers", "20"},
-		{"profiles.author.kind", "claude"},
+		{"delivery", "local"},
+		{"max_workers", "20"},
+		{"profiles.author.harness", "claude"},
 		{"profiles.author.model", "model-a"},
-		{"profiles.author-b.kind", "claude"},
+		{"profiles.author-b.harness", "claude"},
 		{"profiles.author-b.model", "model-b"},
-		{"profiles.reviewer.kind", "claude"},
+		{"profiles.reviewer.harness", "claude"},
 		{"profiles.reviewer.model", "model-c"},
-		{"profiles.same-model.kind", "claude"},
+		{"profiles.same-model.harness", "claude"},
 		{"profiles.same-model.model", "model-a"},
 	} {
 		runPosse(t, fixture.binary, fixture.repo, fixture.env, "config", "set", setting[0], setting[1])
@@ -249,7 +248,7 @@ func TestReviewRejectsAttachedSessionSelectors(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			fixture := reviewIdentityFixture(t)
 			if test.kind != "claude" {
-				runPosse(t, fixture.binary, fixture.repo, fixture.env, "config", "set", "profiles.reviewer.kind", test.kind)
+				runPosse(t, fixture.binary, fixture.repo, fixture.env, "config", "set", "profiles.reviewer.harness", test.kind)
 			}
 			if code, output := startReviewIdentityTask(t, fixture, "Author candidate", "author", ""); code != 0 {
 				t.Fatalf("author spawn: code=%d %s", code, output)
@@ -268,56 +267,6 @@ func TestReviewRejectsAttachedSessionSelectors(t *testing.T) {
 	}
 }
 
-func TestReviewResumeTemplateRejectsSecondSessionSelector(t *testing.T) {
-	t.Parallel()
-	fixture := reviewIdentityFixture(t)
-	stopBackgroundWatch(t, fixture)
-	const authorSession = "99e0a111-1ad9-4010-a1a1-1e2944973bce"
-	if code, output := startReviewIdentityTask(t, fixture, "Author candidate", "author", ""); code != 0 {
-		t.Fatalf("author spawn: code=%d %s", code, output)
-	}
-	if code, output := startReviewIdentityTask(t, fixture, "Independent review", "reviewer", "t1"); code != 0 {
-		t.Fatalf("initial independent review: code=%d %s", code, output)
-	}
-	review := fixture.mustTask(t, "t2")
-	waitForReviewIdentityAgent(t, fixture, review.PaneID)
-	if _, err := fixture.db.ExecContext(context.Background(), "UPDATE tasks SET agent_session=?,agent_session_kind='claude' WHERE id=?", `{"session_id":"review-session"}`, review.ID); err != nil {
-		t.Fatal(err)
-	}
-	resumeArgs, _ := json.Marshal([]string{"--resume", "{session}", "-r" + authorSession})
-	runPosse(t, fixture.binary, fixture.repo, fixture.env, "config", "set", "kinds.claude.resume_args", string(resumeArgs))
-	code, output := runReviewIdentityCLI(t, fixture, "relaunch", "t2", "--profile", "reviewer")
-	if code != 1 || !strings.Contains(output, "brief_invalid") {
-		after, taskErr := fixture.db.TaskByID(context.Background(), fixture.project.ID, review.ID)
-		args, _ := os.ReadFile(filepath.Join(fixture.root, "review-identity-args.log"))
-		config, _ := os.ReadFile(filepath.Join(fixture.home, "config.toml"))
-		t.Fatalf("expected review independence refusal, got code=%d\n%s\nTask before=%#v after=%#v (%v)\nlaunch args=%s\nconfig=%s", code, output, review, after, taskErr, args, config)
-	}
-}
-
-func TestAuthorRelaunchResumeModelOverrideIsRecordedUnknown(t *testing.T) {
-	t.Parallel()
-	fixture := reviewIdentityFixture(t)
-	stopBackgroundWatch(t, fixture)
-	if code, output := startReviewIdentityTask(t, fixture, "Author candidate", "author", ""); code != 0 {
-		t.Fatalf("author spawn: code=%d %s", code, output)
-	}
-	author := fixture.mustTask(t, "t1")
-	waitForReviewIdentityAgent(t, fixture, author.PaneID)
-	if _, err := fixture.db.ExecContext(context.Background(), "UPDATE tasks SET agent_session=?,agent_session_kind='claude' WHERE id=?", `{"session_id":"author-session"}`, author.ID); err != nil {
-		t.Fatal(err)
-	}
-	resumeArgs, _ := json.Marshal([]string{"--resume", "{session}", "--model", "model-b"})
-	runPosse(t, fixture.binary, fixture.repo, fixture.env, "config", "set", "kinds.claude.resume_args", string(resumeArgs))
-	if code, output := runReviewIdentityCLI(t, fixture, "relaunch", "t1", "--profile", "author"); code != 0 {
-		t.Fatalf("author relaunch: code=%d %s", code, output)
-	}
-	identities, err := fixture.db.TaskLaunchIdentities(context.Background(), author.ID)
-	if err != nil || len(identities) != 2 || identities[1].ModelKnown {
-		t.Fatalf("author relaunch identity = %#v, err=%v; want launch 2 model unknown", identities, err)
-	}
-}
-
 func setReviewIdentityProfileArgs(t *testing.T, fixture *prLifecycleFixture, profile string, args []string) {
 	t.Helper()
 	if args == nil {
@@ -330,63 +279,11 @@ func setReviewIdentityProfileArgs(t *testing.T, fixture *prLifecycleFixture, pro
 	runPosse(t, fixture.binary, fixture.repo, fixture.env, "config", "set", "profiles."+profile+".args", string(encoded))
 }
 
-func TestReviewRejectsCaseVariantCodexModelKeysAtSpawnAndRelaunch(t *testing.T) {
-	t.Parallel()
-	for _, test := range []struct {
-		name string
-		args string
-	}{
-		{name: "separated mixed-case key", args: `["-c","Model=\"{model}\""]`},
-		{name: "attached uppercase key", args: `["-cMODEL=\"{model}\""]`},
-		{name: "long equals mixed-case key", args: `["--config=mOdEl=\"{model}\""]`},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			fixture := reviewIdentityFixture(t)
-			runPosse(t, fixture.binary, fixture.repo, fixture.env, "config", "set", "profiles.author.kind", "codex")
-			runPosse(t, fixture.binary, fixture.repo, fixture.env, "config", "set", "kinds.codex.model_args", `["-m","{model}"]`)
-			if code, output := startReviewIdentityTask(t, fixture, "Author candidate", "author", ""); code != 0 {
-				t.Fatalf("author spawn: code=%d %s", code, output)
-			}
-			runPosse(t, fixture.binary, fixture.repo, fixture.env, "config", "set", "profiles.reviewer.kind", "codex")
-			runPosse(t, fixture.binary, fixture.repo, fixture.env, "config", "set", "profiles.reviewer.model", "model-c")
-			runPosse(t, fixture.binary, fixture.repo, fixture.env, "config", "set", "kinds.codex.model_args", test.args)
-
-			code, output := startReviewIdentityTask(t, fixture, "Case-variant spawn", "reviewer", "t1")
-			requireReviewIdentityRefusal(t, code, output)
-			tasks, err := fixture.db.Tasks(context.Background(), fixture.project.ID, true)
-			if err != nil || len(tasks) != 1 {
-				t.Fatalf("refused spawn allocated a Review Task: tasks=%d err=%v", len(tasks), err)
-			}
-
-			runPosse(t, fixture.binary, fixture.repo, fixture.env, "config", "set", "kinds.codex.model_args", `["-c","model=\"{model}\""]`)
-			runPosse(t, fixture.binary, fixture.repo, fixture.env, "config", "set", "kinds.codex.effort_args", `["-c","model_reasoning_effort={effort}"]`)
-			runPosse(t, fixture.binary, fixture.repo, fixture.env, "config", "set", "profiles.reviewer.effort", "high")
-			if code, output := startReviewIdentityTask(t, fixture, "Independent reviewer", "reviewer", "t1"); code != 0 {
-				t.Fatalf("valid Codex Review spawn: code=%d %s", code, output)
-			}
-			reviewer := fixture.mustTask(t, "t2")
-			before, err := fixture.db.TaskLaunchIdentities(context.Background(), reviewer.ID)
-			if err != nil || len(before) != 1 || !before[0].ModelKnown || before[0].ConfiguredModel != "model-c" {
-				t.Fatalf("initial Review launch identities = %#v, err=%v", before, err)
-			}
-
-			runPosse(t, fixture.binary, fixture.repo, fixture.env, "config", "set", "kinds.codex.model_args", test.args)
-			code, output = runReviewIdentityCLI(t, fixture, "relaunch", "t2", "--profile", "reviewer")
-			requireReviewIdentityRefusal(t, code, output)
-			after, err := fixture.db.TaskLaunchIdentities(context.Background(), reviewer.ID)
-			if err != nil || len(after) != len(before) {
-				t.Fatalf("refused relaunch recorded another launch: before=%#v after=%#v err=%v", before, after, err)
-			}
-		})
-	}
-}
-
 func TestReviewRejectsCodexProfileSelectorAtSpawnAndRelaunch(t *testing.T) {
 	t.Parallel()
 	fixture := reviewIdentityFixture(t)
-	runPosse(t, fixture.binary, fixture.repo, fixture.env, "config", "set", "profiles.author.kind", "codex")
-	runPosse(t, fixture.binary, fixture.repo, fixture.env, "config", "set", "profiles.reviewer.kind", "codex")
-	runPosse(t, fixture.binary, fixture.repo, fixture.env, "config", "set", "kinds.codex.model_args", `["-m","{model}"]`)
+	runPosse(t, fixture.binary, fixture.repo, fixture.env, "config", "set", "profiles.author.harness", "codex")
+	runPosse(t, fixture.binary, fixture.repo, fixture.env, "config", "set", "profiles.reviewer.harness", "codex")
 	if code, output := startReviewIdentityTask(t, fixture, "Author candidate", "author", ""); code != 0 {
 		t.Fatalf("author spawn: code=%d %s", code, output)
 	}
@@ -405,7 +302,7 @@ func TestReviewRejectsCodexProfileSelectorAtSpawnAndRelaunch(t *testing.T) {
 	}
 
 	runPosse(t, fixture.binary, fixture.repo, fixture.env, "config", "set", "profiles.reviewer.model", `"<profile>"`)
-	runPosse(t, fixture.binary, fixture.repo, fixture.env, "config", "set", "kinds.codex.model_args", `["-palt"]`)
+	runPosse(t, fixture.binary, fixture.repo, fixture.env, "config", "set", "profiles.reviewer.args", `["-palt"]`)
 	code, output := startReviewIdentityTask(t, fixture, "Profile-marker spawn", "reviewer", "t1")
 	if code != 1 || !strings.Contains(output, "brief_invalid") {
 		t.Errorf("Review spawn with unresolved Codex profile selector was admitted: code=%d\n%s", code, output)

@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/thanhbinh1905/posse/internal/store"
 )
@@ -66,12 +65,9 @@ func TestResearchReportExcludesFilesChangedOnMainAfterSandboxBase(t *testing.T) 
 	}
 }
 
-func TestResearchNoticeAcknowledgementTearsDownUnbornRepository(t *testing.T) {
+func TestResearchCloseTearsDownUnbornRepository(t *testing.T) {
 	t.Parallel()
 	f := newWorkerTabsFixtureWithOptions(t, workerTabsOptions{emptyFolder: true, prepareFolder: func(repo string, env []string) { gitTest(t, env, repo, "init", "-b", "main") }})
-	if err := os.WriteFile(filepath.Join(f.home, "projects", "shop", "config.toml"), []byte("[defaults]\nauto_teardown = \"finished\"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	researchBrief := filepath.Join(f.root, "research.md")
 	if err := os.WriteFile(researchBrief, []byte("---\ntype: research\ntitle: Survey the empty Project\ndone_when: report.md is complete\n---\nWrite a concise Report.\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -114,12 +110,10 @@ func TestResearchNoticeAcknowledgementTearsDownUnbornRepository(t *testing.T) {
 			}
 			t.Cleanup(func() { _ = os.Chmod(scratchParent, 0o700) })
 			runPosse(t, f.binary, f.repo, f.leadEnv, "inbox")
-			if !waitForCondition(30*time.Second, func() bool {
-				var attempted bool
-				err := db.QueryRowContext(context.Background(), `SELECT EXISTS(SELECT 1 FROM actions WHERE task_id=? AND kind='close')`, task.ID).Scan(&attempted)
-				return attempted || err != nil
-			}) {
-				t.Fatalf("seen task_done of %s did not attempt Teardown", taskID)
+			command := exec.Command(f.binary, "close", taskID)
+			command.Dir, command.Env = f.repo, f.leadEnv
+			if output, err := command.CombinedOutput(); err == nil {
+				t.Fatalf("close with unwritable scratch succeeded: %s", output)
 			}
 			f.waitState(t, taskID, stateReported)
 			sandbox, err := db.SandboxByTask(context.Background(), task.ID)
@@ -129,22 +123,12 @@ func TestResearchNoticeAcknowledgementTearsDownUnbornRepository(t *testing.T) {
 			if err := os.Chmod(scratchParent, 0o700); err != nil {
 				t.Fatal(err)
 			}
-			var output []byte
-			// The daemon may be retrying the automatic close; retry only its
-			// documented transient conflict.
-			if !waitForCondition(30*time.Second, func() bool {
-				command := exec.Command(f.binary, "close", taskID)
-				command.Dir, command.Env = f.repo, f.leadEnv
-				output, _ = command.CombinedOutput()
-				return !strings.Contains(string(output), `"intent_active"`)
-			}) || !strings.Contains(string(output), "torn-down") {
-				t.Fatalf("retry teardown %s: %s", taskID, output)
-			}
 		} else {
 			if output := runPosse(t, f.binary, f.repo, f.leadEnv, "inbox"); !strings.Contains(output, "Report ready") {
 				t.Fatalf("inbox did not print the task_done Notice of %s: %s", taskID, output)
 			}
 		}
+		runPosse(t, f.binary, f.repo, f.leadEnv, "close", taskID)
 		f.waitState(t, taskID, stateTornDown)
 		if _, err := gitCommand(f.env, f.repo, "rev-parse", "--verify", "refs/heads/main^{commit}"); err == nil {
 			t.Fatalf("%s teardown created a commit on unborn main", taskID)

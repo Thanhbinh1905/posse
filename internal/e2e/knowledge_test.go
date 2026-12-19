@@ -82,14 +82,12 @@ func TestKnowledgeOptInLoadsForLeadAndWorker(t *testing.T) {
 		}
 	}
 
-	runPosse(t, f.binary, f.repo, f.env, "config", "set", "knowledge.budget_bytes", "700", "--project", "shop")
-	big := writeBody("big.md", strings.Repeat("x", 400)+"\n")
+	big := writeBody("big.md", strings.Repeat("x", 8192)+"\n")
 	code, output = runReviewIdentityCLI(t, f, "config", "set", "knowledge", "big", "--file", big, "--source", "user")
 	requireFailureCode(t, code == 1, output, "knowledge_invalid")
 	if code, output := runReviewIdentityCLI(t, f, "config", "unset", "knowledge", "manual", "--reason", "covered by shards"); code != 0 {
 		t.Fatalf("archive: %d %s", code, output)
 	}
-	runPosse(t, f.binary, f.repo, f.env, "config", "unset", "knowledge.budget_bytes", "--project", "shop")
 
 	if code, output := startReviewIdentityTask(t, f, "Knowledge worker", "author", ""); code != 0 {
 		t.Fatalf("start Worker: %d %s", code, output)

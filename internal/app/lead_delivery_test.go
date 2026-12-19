@@ -216,37 +216,6 @@ func TestLeadLaunchByKind(t *testing.T) {
 	}
 }
 
-func TestLeadLaunchAutoApprovalCanBeDisabledPerKind(t *testing.T) {
-	home := t.TempDir()
-	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("[kinds.claude]\nlead_auto_approve = false\n\n[kinds.codex]\nlead_auto_approve = false\n\n[kinds.opencode]\nlead_auto_approve = false\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	service := testService(home, nil)
-	cfg, err := config.Load(home, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	for _, kind := range []string{"claude", "codex", "opencode"} {
-		t.Run(kind, func(t *testing.T) {
-			if cfg.Kinds[kind].LeadAutoApprove {
-				t.Fatalf("%s lead_auto_approve = true after config opt-out", kind)
-			}
-			launch, err := service.prepareLeadLaunch(home, store.Project{Name: "shop"}, cfg, kind)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, arg := range cfg.Kinds[kind].AutoApproveArgs {
-				for _, launchArg := range launch.Args {
-					if launchArg == arg {
-						t.Fatalf("Lead auto-approve argument %q remained after opt-out: %#v", arg, launch.Args)
-					}
-				}
-			}
-		})
-	}
-}
-
 func TestLeadLaunchDoesNotDuplicateProfileAutoApproveArgs(t *testing.T) {
 	home := t.TempDir()
 	service := testService(home, nil)

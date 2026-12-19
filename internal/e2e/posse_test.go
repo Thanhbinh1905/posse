@@ -664,10 +664,16 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 	if contents, err := os.ReadFile(filepath.Join(workerScratch, "go-test-t1")); err != nil || string(contents) != "go test used Task scratch" {
 		t.Fatalf("Worker go test did not use its Posse scratch: %q %v", contents, err)
 	}
-	if output := runPosse(t, posseBinary, repo, leadEnv, "merge", "t1", "--execute", "--user-approved", "User approved the local merge"); !strings.Contains(output, "merged") {
-		t.Fatalf("local merge failed: %s", output)
-	}
 	runPosse(t, posseBinary, repo, leadEnv, "inbox")
+	leadArgsBeforeTeardownRestart, _ := os.ReadFile(leadArgsLog)
+	crashEnv := setEnv(leadEnv, "POSSE_INTENT_CRASH_AT", "teardown:before:scratch.remove")
+	crash := exec.Command(posseBinary, "merge", "t1", "--execute", "--user-approved", "User approved the local merge")
+	crash.Dir, crash.Env = repo, crashEnv
+	crashOutput, crashErr := crash.CombinedOutput()
+	crashExit, crashed := crashErr.(*exec.ExitError)
+	if !crashed || crashExit.ExitCode() != 86 {
+		t.Fatalf("Teardown did not stop at scratch removal: exit=%v output=%s", crashErr, crashOutput)
+	}
 	if got, err := gitCommand(env, repo, "show", "main:e2e-worker-t1.txt"); err != nil || strings.TrimSpace(got) != "worker change t1" {
 		t.Fatalf("Worker change was not merged: %q %v", got, err)
 	}
@@ -683,15 +689,6 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 	}
 	if err := os.WriteFile(filepath.Join(sandboxPath, "node_modules", "marker"), []byte("keep me\n"), 0o600); err != nil {
 		t.Fatal(err)
-	}
-	leadArgsBeforeTeardownRestart, _ := os.ReadFile(leadArgsLog)
-	crashEnv := setEnv(leadEnv, "POSSE_INTENT_CRASH_AT", "teardown:before:scratch.remove")
-	crash := exec.Command(posseBinary, "close", "t1")
-	crash.Dir, crash.Env = repo, crashEnv
-	crashOutput, crashErr := crash.CombinedOutput()
-	crashExit, crashed := crashErr.(*exec.ExitError)
-	if !crashed || crashExit.ExitCode() != 86 {
-		t.Fatalf("Teardown did not stop at scratch removal: exit=%v output=%s", crashErr, crashOutput)
 	}
 	if _, err := os.Stat(filepath.Join(home, "scratch", "shop", "t1")); err != nil {
 		t.Fatalf("pre-restart crash unexpectedly removed Task scratch: %v", err)
@@ -869,9 +866,6 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 	}
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
-	}
-	if output := runPosse(t, posseBinary, repo, env, "config", "set", "defaults.auto_teardown", "finished", "--project", "shop"); !strings.Contains(output, "finished") {
-		t.Fatalf("could not enable automatic Teardown for the E2E merging case: %s", output)
 	}
 	if output := runPosse(t, posseBinary, repo, leadEnv, "merge", "t2", "--execute", "--user-approved", "User approved the second local merge"); !strings.Contains(output, "merged") {
 		t.Fatalf("second local merge failed: %s", output)

@@ -11,7 +11,7 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
-func TestSeenTaskDoneAutoTeardownsReportedTaskOnlyForFinishedPolicy(t *testing.T) {
+func TestSeenReportedTaskStaysOpenRegardlessOfLegacyPolicy(t *testing.T) {
 	for _, policy := range []string{"finished", "merged", "never"} {
 		t.Run(policy, func(t *testing.T) {
 			ctx := context.Background()
@@ -70,11 +70,7 @@ func TestSeenTaskDoneAutoTeardownsReportedTaskOnlyForFinishedPolicy(t *testing.T
 			if err != nil {
 				t.Fatal(err)
 			}
-			if policy == "finished" {
-				if task.State != store.StateClosed {
-					t.Fatalf("finished policy did not auto-teardown the reported Task: state=%s", task.State)
-				}
-			} else if legacyState(task) != stateReported {
+			if legacyState(task) != stateReported {
 				t.Fatalf("%s policy auto-torn down a reported Task: state=%s", policy, task.State)
 			}
 		})

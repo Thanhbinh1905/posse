@@ -129,6 +129,8 @@ func TestLocalMergeRequiresApprovalAndTeardownAudits(t *testing.T) {
 		t.Fatalf("merge without approval created Notices = %#v, %v", notices, err)
 	}
 
+	fake.autoClosePaneID = "w2:p1"
+	fake.autoCloseAfterSnapshot = fake.snapshotsSeen + 2
 	if code := cli.Run([]string{"merge", "t1", "--execute", "--user-approved", "User approved this merge"}); code != 0 {
 		t.Fatalf("approved local merge exit = %d; output=%s error=%s", code, output.String(), errorsOut.String())
 	}
@@ -147,13 +149,6 @@ func TestLocalMergeRequiresApprovalAndTeardownAudits(t *testing.T) {
 		t.Fatalf("merged_ref does not name refs/heads/main %s: %s", mainSHA, output.String())
 	}
 
-	output.Reset()
-	gitTest(t, repo, "worktree", "remove", worktree)
-	fake.autoClosePaneID = "w2:p1"
-	fake.autoCloseAfterSnapshot = fake.snapshotsSeen + 2 // The plan sees the pane; Herdr removes it with its exited shell.
-	if code := cli.Run([]string{"close", "t1"}); code != 0 {
-		t.Fatalf("merged teardown exit = %d; output=%s error=%s", code, output.String(), errorsOut.String())
-	}
 	if fake.CallCount("worktree.remove") != 0 {
 		t.Fatal("teardown must keep the Sandbox instead of asking Herdr to remove it")
 	}

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -34,7 +35,6 @@ type Defaults struct {
 	DispatchInheritance string `toml:"dispatch_inheritance" json:"dispatch_inheritance"`
 	StallAfter          string `toml:"stall_after" json:"stall_after"`
 	IdleAfter           string `toml:"idle_after" json:"idle_after"`
-	AutoTeardown        string `toml:"auto_teardown" json:"auto_teardown"`
 	RecoveryAttempts    int    `toml:"recovery_attempts" json:"recovery_attempts"`
 	RecoveryBackoff     string `toml:"recovery_backoff" json:"recovery_backoff"`
 	Delivery            string `toml:"delivery" json:"delivery"`
@@ -234,16 +234,9 @@ func (e *InvalidError) Error() string {
 
 func (e *InvalidError) Unwrap() error { return e.Cause }
 
-func Load(home, projectName string) (Config, error) {
-	return loadConfig(home, projectName, true)
-}
+func LoadReadOnly(home, projectName string) (Config, error) { return Load(home, projectName) }
 
-func LoadReadOnly(home, projectName string) (Config, error) {
-	return loadConfig(home, projectName, false)
-}
-
-// ValidateAll checks every stored User and Project config without writing
-// vocabulary migrations or markers.
+// ValidateAll checks every stored User and Project config.
 func ValidateAll(home string) error {
 	if home == "" {
 		var err error
@@ -252,7 +245,7 @@ func ValidateAll(home string) error {
 			return err
 		}
 	}
-	if _, err := loadConfig(home, "", false); err != nil {
+	if _, err := Load(home, ""); err != nil {
 		return err
 	}
 	entries, err := os.ReadDir(filepath.Join(home, "projects"))
@@ -280,7 +273,7 @@ func ValidateAll(home string) error {
 		} else if err != nil {
 			return err
 		}
-		if _, err := loadConfig(home, entry.Name(), false); err != nil {
+		if _, err := Load(home, entry.Name()); err != nil {
 			return err
 		}
 	}
@@ -288,7 +281,7 @@ func ValidateAll(home string) error {
 }
 
 // ValidationIssues reports every detectable issue in the global config and the
-// selected Project config without writing vocabulary migrations or markers.
+// selected Project config.
 func ValidationIssues(home, projectName string) []error {
 	if home == "" {
 		var err error
@@ -297,46 +290,8 @@ func ValidationIssues(home, projectName string) []error {
 			return []error{err}
 		}
 	}
-	globalPath := filepath.Join(home, "config.toml")
-	global, globalErr := readConfigMap(globalPath, false)
-	issues := []error{}
-	if globalErr != nil {
-		issues = append(issues, globalErr)
-		global = map[string]any{}
-	}
-	removeLegacyGateSettings(globalPath, global)
-	if _, found := global["autonomy"]; found {
-		issues = append(issues, &InvalidError{File: globalPath, Key: "autonomy", Reason: "autonomy is valid only in a Project config"})
-	}
-	issues = append(issues, SchemaValidationErrors(globalPath, global, false)...)
-
-	projectPath := ""
-	var project map[string]any
-	var projectErr error
-	if projectName != "" {
-		projectPath = filepath.Join(home, "projects", projectName, "config.toml")
-		project, projectErr = readConfigMap(projectPath, false)
-		if projectErr != nil {
-			issues = append(issues, projectErr)
-			project = map[string]any{}
-		}
-		removeLegacyGateSettings(projectPath, project)
-		for _, table := range userConfigOnlyTables {
-			if _, found := project[table]; found {
-				issues = append(issues, &InvalidError{File: projectPath, Key: table, Reason: userConfigOnlyReason(table)})
-			}
-		}
-		issues = append(issues, SchemaValidationErrors(projectPath, project, true)...)
-	}
-	if globalErr == nil && projectErr == nil {
-		cfg, err := configFromMaps(globalPath, global, projectPath, project, projectName)
-		if err != nil {
-			issues = append(issues, err)
-		} else {
-			issues = append(issues, cfg.ValidationIssues(projectName != "")...)
-		}
-	}
-	return uniqueValidationErrors(issues)
+	_, issues := loadConfig(home, projectName)
+	return issues
 }
 
 func uniqueValidationErrors(issues []error) []error {
@@ -356,7 +311,7 @@ func uniqueValidationErrors(issues []error) []error {
 	return unique
 }
 
-func loadConfig(home, projectName string, migrate bool) (Config, error) {
+func Load(home, projectName string) (Config, error) {
 	if home == "" {
 		var err error
 		home, err = DefaultHome()
@@ -364,181 +319,46 @@ func loadConfig(home, projectName string, migrate bool) (Config, error) {
 			return Config{}, err
 		}
 	}
-	globalPath := filepath.Join(home, "config.toml")
-	global, err := readConfigMap(globalPath, migrate)
-	if err != nil {
-		return Config{}, err
-	}
-	warnings := removeLegacyGateSettings(globalPath, global)
-	warnings = append(warnings, removeDeprecatedSettings(globalPath, global)...)
-	warnings = append(warnings, legacyForgeWarnings(globalPath, "", global)...)
-	warnings = append(warnings, deliveryReportWarnings(globalPath)...)
-	if _, found := global["autonomy"]; found {
-		return Config{}, &InvalidError{File: globalPath, Key: "autonomy", Reason: "autonomy is valid only in a Project config"}
-	}
-	if err := ValidateSchemaMap(globalPath, global, false); err != nil {
-		return Config{}, err
-	}
-	projectPath := ""
-	var project map[string]any
-	if projectName != "" {
-		projectPath = filepath.Join(home, "projects", projectName, "config.toml")
-		project, err = readConfigMap(projectPath, migrate)
-		if err != nil {
-			return Config{}, err
-		}
-		warnings = append(warnings, removeLegacyGateSettings(projectPath, project)...)
-		warnings = append(warnings, removeDeprecatedSettings(projectPath, project)...)
-		warnings = append(warnings, legacyForgeWarnings(projectPath, projectName, project)...)
-		warnings = append(warnings, deliveryReportWarnings(projectPath)...)
-		for _, table := range userConfigOnlyTables {
-			if _, found := project[table]; found {
-				return Config{}, &InvalidError{File: projectPath, Key: table, Reason: userConfigOnlyReason(table)}
-			}
-		}
-		if err := ValidateSchemaMap(projectPath, project, true); err != nil {
-			return Config{}, err
-		}
-	}
-	cfg, err := configFromMaps(globalPath, global, projectPath, project, projectName)
-	if err != nil {
-		return Config{}, err
-	}
-	cfg.Warnings = append(warnings, cfg.Warnings...)
-	if err := cfg.Validate(projectName != ""); err != nil {
-		return Config{}, err
+	cfg, issues := loadConfig(home, projectName)
+	if len(issues) > 0 {
+		return Config{}, issues[0]
 	}
 	return cfg, nil
 }
 
-// autoRecoverRemoved explains defaults.auto_recover: Posse never restarts
-// agents on its own (ADR 0035), so a config that sets it fails to load.
-const autoRecoverRemoved = "was removed: Posse no longer restarts agents automatically. Delete the key; run `posse up --all` to restore Projects after a Herdr restart"
-
-func removeLegacyGateSettings(path string, values map[string]any) []string {
-	warnings := []string{}
-	if _, found := values["gate"]; found {
-		delete(values, "gate")
-		warnings = append(warnings, fmt.Sprintf("%s: gate was removed and is ignored", path))
+func loadConfig(home, projectName string) (Config, []error) {
+	globalPath := ConfigPath(home, "")
+	global, removed, issues := readSettings(globalPath, false)
+	var project map[string]any
+	projectPath := ""
+	if projectName != "" {
+		projectPath = ConfigPath(home, projectName)
+		values, ignored, errs := readSettings(projectPath, true)
+		project = values
+		removed = append(removed, ignored...)
+		issues = append(issues, errs...)
 	}
-	if defaults, ok := values["defaults"].(map[string]any); ok {
-		if _, found := defaults["gate"]; found {
-			delete(defaults, "gate")
-			warnings = append(warnings, fmt.Sprintf("%s: defaults.gate was removed and is ignored; PR delivery uses forge CI, local delivery has no automated verification", path))
-		}
+	cfg, err := configFromMaps(globalPath, global, projectPath, project, projectName)
+	if err != nil {
+		return Config{}, append(issues, err)
 	}
-	if repositories, ok := values["repositories"].(map[string]any); ok {
-		for name, raw := range repositories {
-			if repository, ok := raw.(map[string]any); ok {
-				if _, found := repository["gate"]; found {
-					delete(repository, "gate")
-					warnings = append(warnings, fmt.Sprintf("%s: repositories.%s.gate was removed and is ignored", path, name))
-				}
-			}
-		}
+	if len(removed) > 0 {
+		slices.Sort(removed)
+		cfg.Warnings = append(cfg.Warnings, "ignored removed config keys: "+strings.Join(slices.Compact(removed), ", "))
 	}
-	for _, key := range []string{"gate_loop", "budget", "research", "lowkey"} {
-		if _, found := values[key]; found {
-			delete(values, key)
-			warnings = append(warnings, fmt.Sprintf("%s: %s was removed and is ignored", path, key))
-		}
-	}
-	if loop, ok := values["review_loop"].(map[string]any); ok {
-		if profile, _ := loop["profile"].(string); profile != "" {
-			warnings = append(warnings, fmt.Sprintf("%s: review_loop.profile is ignored. It %s", path, reviewLoopKeyRemoved("review_loop.profile")))
-		}
-	}
-	for _, key := range []string{"review_loop", "review_parallel", "full_pipeline", "pipeline"} {
-		if _, found := values[key]; found {
-			delete(values, key)
-			warnings = append(warnings, fmt.Sprintf("%s: %s is ignored. It %s", path, key, reviewLoopKeyRemoved(key)))
-		}
-	}
-	if repositories, ok := values["repositories"].(map[string]any); ok {
-		for name, raw := range repositories {
-			if repository, ok := raw.(map[string]any); ok {
-				if _, found := repository["candidate_files"]; found {
-					delete(repository, "candidate_files")
-					warnings = append(warnings, fmt.Sprintf("%s: repositories.%s.candidate_files is ignored. It %s", path, name, reviewLoopKeyRemoved("candidate_files")))
-				}
-			}
-		}
-	}
-	return warnings
-}
-
-// reviewLoopKeyRemoved explains a key removed with the built-in Review Loop
-// and private candidates, or returns "" for any other key.
-func reviewLoopKeyRemoved(key string) string {
-	switch {
-	case key == "review_loop.profile":
-		return "was removed; use a [[dispatch]] rule with type = \"review\""
-	case key == "review_loop" || strings.HasPrefix(key, "review_loop.") || key == "review_parallel":
-		return "was removed with the built-in Review Loop; nothing replaces it"
-	case key == "full_pipeline" || strings.HasPrefix(key, "full_pipeline.") || key == "pipeline" || strings.HasPrefix(key, "pipeline.") ||
-		key == "candidate_files" || strings.HasPrefix(key, "repositories.") && strings.HasSuffix(key, ".candidate_files"):
-		return "was removed with private candidates; Greenhouse delivery runs in the Task Sandbox"
-	}
-	return ""
-}
-
-func removeDeprecatedSettings(path string, values map[string]any) []string {
-	identity, ok := values["identity"].(map[string]any)
-	if !ok {
-		return nil
-	}
-	worker, ok := identity["worker"].(map[string]any)
-	if !ok {
-		return nil
-	}
-	if _, found := worker["display_prefix"]; !found {
-		return nil
-	}
-	delete(worker, "display_prefix")
-	if len(worker) == 0 {
-		delete(identity, "worker")
-	}
-	return []string{fmt.Sprintf("%s: identity.worker.display_prefix was removed and is ignored as deprecated", path)}
-}
-
-func legacyForgeWarnings(path, projectName string, values map[string]any) []string {
-	var warnings []string
-	warn := func(key string, value any) {
-		guidance := "To use auto-detection, remove this entry. To keep an explicit forge, first set " + repositoryForgeKey + " for each affected repository."
-		if value == "auto" {
-			guidance = "Remove this entry once any inherited explicit defaults.forge has been migrated."
-		}
-		warnings = append(warnings, fmt.Sprintf("%s: %s was removed from the public schema but is still honored for compatibility. %s", path, key, guidance))
-	}
-	if defaults, ok := values["defaults"].(map[string]any); ok {
-		if value, found := defaults["forge"]; found {
-			warn(legacyForgeKey, value)
-		}
-	}
-	if value, found := values["forge"]; projectName != "" && found {
-		warn("forge", value)
-	}
-	return warnings
+	return cfg, uniqueValidationErrors(append(issues, cfg.ValidationIssues(projectName != "")...))
 }
 
 func configFromMaps(globalPath string, global map[string]any, projectPath string, project map[string]any, projectName string) (Config, error) {
-	globalRules, globalDefault := extractDispatch(global)
-	merged := mergeMaps(defaultMap(), global)
-	projectRuleCount, defaultSource := 0, "global"
-	if projectName != "" {
-		projectRules, projectDefault := extractDispatch(project)
-		project = applyProjectScalars(project)
-		merged = mergeMaps(merged, project)
-		merged["dispatch_rules"] = append(projectRules, globalRules...)
-		projectRuleCount = len(projectRules)
-		if projectDefault != "" {
-			globalDefault, defaultSource = projectDefault, "project"
-		}
-	} else {
-		merged["dispatch_rules"] = globalRules
-	}
-	if globalDefault != "" {
-		merged["dispatch_default"] = map[string]any{"use": globalDefault}
+	globalRules, _ := tableEntries(global["dispatch_rules"])
+	projectRules, _ := tableEntries(project["dispatch_rules"])
+	projectRuleCount := len(projectRules)
+	merged := mergeMaps(defaultMap(), runtimeValues(global))
+	merged = mergeMaps(merged, runtimeValues(project))
+	merged["dispatch_rules"] = append(projectRules, globalRules...)
+	defaultSource := "global"
+	if _, ok := project["dispatch.default"]; ok {
+		defaultSource = "project"
 	}
 	var buffer bytes.Buffer
 	if err := toml.NewEncoder(&buffer).Encode(merged); err != nil {
@@ -574,101 +394,12 @@ func configFromMaps(globalPath string, global map[string]any, projectPath string
 	}
 	cfg.normalizeBuiltins()
 	cfg.ignoreRemovedSkills()
-	if cfg.Autonomy.Yolo {
-		cfg.Autonomy.Review = "lead"
-		cfg.Autonomy.Merge = "auto"
-	}
 	return cfg, nil
 }
 
 func hasLeadLanguage(values map[string]any) bool {
-	identity, _ := values["identity"].(map[string]any)
-	lead, _ := identity["lead"].(map[string]any)
-	_, found := lead["language"]
+	_, found := values["identity.language"]
 	return found
-}
-
-func readConfigMap(path string, migrate bool) (map[string]any, error) {
-	if migrate {
-		if err := migrateVocabularyFile(path); err != nil {
-			return nil, err
-		}
-	}
-	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return map[string]any{}, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var decoded map[string]any
-	if _, err := toml.Decode(string(data), &decoded); err != nil {
-		return nil, &InvalidError{File: path, Key: tomlErrorKey(err), Cause: err}
-	}
-	if decoded == nil {
-		decoded = map[string]any{}
-	}
-	if !migrate {
-		version, err := vocabularyVersion(data, path)
-		if err != nil {
-			return nil, err
-		}
-		if version == 0 {
-			if _, err := migrateVocabularyMap(decoded, ""); err != nil {
-				return nil, &InvalidError{File: path, Key: "config", Cause: err}
-			}
-		}
-		if version < 3 {
-			migrateDelivery(decoded)
-		}
-	}
-	return decoded, nil
-}
-
-func extractDispatch(values map[string]any) ([]any, string) {
-	raw, found := values["dispatch"]
-	if !found {
-		return nil, ""
-	}
-	delete(values, "dispatch")
-	entries, _ := raw.([]map[string]any)
-	var rules []any
-	defaultProfile := ""
-	if table, ok := raw.(map[string]any); ok {
-		if fallback, ok := table["default"].(map[string]any); ok {
-			defaultProfile, _ = fallback["use"].(string)
-		}
-		return rules, defaultProfile
-	}
-	for _, entry := range entries {
-		if fallback, ok := entry["default"].(map[string]any); ok {
-			if use, ok := fallback["use"].(string); ok {
-				defaultProfile = use
-			}
-			delete(entry, "default")
-		}
-		if len(entry) > 0 {
-			rules = append(rules, entry)
-		}
-	}
-	return rules, defaultProfile
-}
-
-func applyProjectScalars(project map[string]any) map[string]any {
-	defaults, ok := project["defaults"].(map[string]any)
-	if !ok {
-		defaults = map[string]any{}
-	}
-	for _, key := range []string{"max_workers", "stall_after", "idle_after", "auto_teardown", "delivery", "merge_method", "forge", "pr_poll"} {
-		if value, found := project[key]; found {
-			defaults[key] = value
-			delete(project, key)
-		}
-	}
-	if len(defaults) > 0 {
-		project["defaults"] = defaults
-	}
-	return project
 }
 
 func mergeMaps(base, override map[string]any) map[string]any {
@@ -714,6 +445,8 @@ func clone(value any) any {
 	}
 }
 
+var defaultPRPoll = "2m"
+
 func defaultMap() map[string]any {
 	return map[string]any{
 		"identity": map[string]any{
@@ -728,8 +461,8 @@ func defaultMap() map[string]any {
 		"notify":          map[string]any{"command": ""},
 		"knowledge":       map[string]any{"enabled": true, "budget_bytes": DefaultKnowledgeBudgetBytes},
 		"defaults": map[string]any{
-			"max_workers": 4, "dispatch_inheritance": "kind", "stall_after": "20m", "idle_after": "3m", "auto_teardown": "finished", "recovery_attempts": 3, "recovery_backoff": "5s", "delivery": "greenhouse",
-			"merge_method": "squash", "pr_poll": "2m",
+			"max_workers": 4, "dispatch_inheritance": "kind", "stall_after": "20m", "idle_after": "3m", "recovery_attempts": 3, "recovery_backoff": "5s", "delivery": "greenhouse",
+			"merge_method": "squash", "pr_poll": defaultPRPoll,
 			"delete_branch_on_merge": true,
 		},
 		"kinds": map[string]any{
@@ -831,9 +564,6 @@ func (c Config) ValidationIssues(projectFile bool) []error {
 	if prPoll, err := time.ParseDuration(c.Defaults.PRPoll); err != nil || prPoll <= 0 {
 		add("defaults.pr_poll", "must be a positive duration")
 	}
-	if !oneOf(c.Defaults.AutoTeardown, "finished", "merged", "never") {
-		add("defaults.auto_teardown", "must be one of finished, merged, never")
-	}
 	if err := ValidateDelivery(c.Defaults.Delivery); err != nil {
 		addErr("defaults.delivery", err)
 	}
@@ -865,27 +595,27 @@ func (c Config) ValidationIssues(projectFile bool) []error {
 	}
 	if c.DispatchDefault.Use != "" {
 		if _, ok := c.Profiles[c.DispatchDefault.Use]; !ok {
-			add("dispatch.default.use", "references unknown Profile "+c.DispatchDefault.Use)
+			add("dispatch.default", "references unknown Profile "+c.DispatchDefault.Use)
 		}
 	}
 	for i, rule := range c.Dispatch {
 		if rule.Type != "" && !oneOf(rule.Type, "change", "research", "review") {
-			add(fmt.Sprintf("dispatch[%d].type", i), "must be change, research or review")
+			add(fmt.Sprintf("dispatch_rules[%d].type", i), "must be change, research or review")
 		}
 		names := rule.ProfileNames()
 		if len(names) == 0 {
-			add(fmt.Sprintf("dispatch[%d].use", i), "must name a Profile or a nonempty list of Profiles")
+			add(fmt.Sprintf("dispatch_rules[%d].use", i), "must name a Profile or a nonempty list of Profiles")
 		}
 		for _, name := range names {
 			if _, ok := c.Profiles[name]; !ok {
-				add(fmt.Sprintf("dispatch[%d].use", i), "references unknown Profile "+name)
+				add(fmt.Sprintf("dispatch_rules[%d].use", i), "references unknown Profile "+name)
 			}
 		}
 	}
 	for _, name := range sortedMapKeys(c.Profiles) {
 		profile := c.Profiles[name]
 		if profile.Kind == "" {
-			add("profiles."+name+".kind", "must name a Worker kind")
+			add("profiles."+name+".harness", "must name a Worker kind")
 			continue
 		}
 		kind := c.Kinds[profile.Kind]

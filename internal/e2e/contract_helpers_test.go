@@ -56,9 +56,9 @@ done
 `
 	contractWrite(t, filepath.Join(f.root, "bin", "claude"), script, 0700)
 	for _, setting := range [][2]string{
-		{"defaults.delivery", mode}, {"defaults.max_workers", "8"},
-		{"profiles.author.kind", "claude"}, {"profiles.author.model", "model-a"},
-		{"profiles.reviewer.kind", "claude"}, {"profiles.reviewer.model", "model-b"},
+		{"delivery", mode}, {"max_workers", "8"},
+		{"profiles.author.harness", "claude"}, {"profiles.author.model", "model-a"},
+		{"profiles.reviewer.harness", "claude"}, {"profiles.reviewer.model", "model-b"},
 	} {
 		f.ok(t, f.repo, f.env, "config", "set", setting[0], setting[1])
 	}

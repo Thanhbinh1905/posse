@@ -48,7 +48,7 @@ func TestIdleFullscreenClaudeWorkerKeepsItsViewDuringAutomaticReads(t *testing.T
 	if _, err := client.Run(context.Background(), "integration", "install", "claude"); err != nil {
 		t.Fatal(err)
 	}
-	runPosse(t, base.binary, base.repo, base.env, "config", "set", "profiles.deep.kind", "claude")
+	runPosse(t, base.binary, base.repo, base.env, "config", "set", "profiles.deep.harness", "claude")
 	runPosse(t, base.binary, base.repo, base.env, "config", "set", "profiles.deep.model", "claude-sonnet-4-6")
 	brief := filepath.Join(base.root, "idle-scroll.md")
 	if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: Idle scroll\ndone_when: view kept\n---\nSay hello.\n"), 0600); err != nil {

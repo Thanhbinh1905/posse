@@ -27,18 +27,8 @@ auto_teardown = "never"
 max_workers = 4
 [profiles.claude]
 kind = "claude"
-[profiles.claude.prices]
-input_per_million = 1.0
-output_per_million = 1.0
-cache_read_per_million = 1.0
-cache_write_per_million = 1.0
 [profiles.codex]
 kind = "codex"
-[profiles.codex.prices]
-input_per_million = 1.0
-output_per_million = 1.0
-cache_read_per_million = 1.0
-cache_write_per_million = 1.0
 [profiles.pi]
 kind = "pi"
 `
@@ -88,7 +78,7 @@ kind = "pi"
 		t.Fatal(err)
 	}
 	total, err := db.TaskUsageTotal(ctx, task.ID)
-	if err != nil || !total.Known || !total.KnownCost || total.Input != 60 || total.Output != 6 || total.CacheRead != 3 || total.CacheWrite != 3 || total.CostUSD == nil || *total.CostUSD != 0.010038 {
+	if err != nil || !total.Known || total.KnownCost || total.Input != 60 || total.Output != 6 || total.CacheRead != 3 || total.CacheWrite != 3 || total.CostUSD != nil {
 		t.Fatalf("Task usage after relaunches = %+v, err=%v", total, err)
 	}
 }

@@ -50,7 +50,10 @@ func TestFirstOutcomeWorkspaceReadinessUsesEffectiveMemberPolicies(t *testing.T)
 		}
 	}
 	check(false)
-	outcomeCLI(t, f.service, 0, "config", "set", "repositories.backend.delivery", "pr", "--project", "stack")
+	gitTest(t, filepath.Join(workspace, "backend"), "remote", "add", "origin", "https://github.com/example/backend.git")
+	if _, err := f.db.ExecContext(context.Background(), `UPDATE project_repos SET origin_host='github.com' WHERE project_id=? AND name='backend'`, project.ID); err != nil {
+		t.Fatal(err)
+	}
 	check(true)
 	check(true)
 	// Removed/missing Members do not produce a stale gap.

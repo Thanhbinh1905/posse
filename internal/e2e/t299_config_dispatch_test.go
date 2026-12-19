@@ -19,36 +19,25 @@ func TestB05ConfigDispatchAndFrozenRelaunch(t *testing.T) {
 	fixture := reviewIdentityFixture(t)
 	defer fixture.db.Close()
 
-	if code, output := runB05CLI(t, fixture, fixture.env, "config", "set", "pool.keep_idle", "0"); code != 0 {
-		t.Fatalf("keep_idle=0 was rejected: code=%d\n%s", code, output)
-	}
-	if code, output := runB05CLI(t, fixture, fixture.env, "config", "set", "defaults.max_workers", "0"); code == 0 || !strings.Contains(output, "defaults.max_workers") {
+	if code, output := runB05CLI(t, fixture, fixture.env, "config", "set", "max_workers", "0"); code == 0 || !strings.Contains(output, "max_workers") {
 		t.Fatalf("non-positive execution budget was not rejected: code=%d\n%s", code, output)
-	}
-	if code, output := runB05CLI(t, fixture, fixture.env, "config", "unset", "dispatch.default.use"); code != 0 {
-		t.Fatalf("clear fixture Dispatch default: code=%d\n%s", code, output)
 	}
 	configOutput := runPosse(t, fixture.binary, fixture.repo, fixture.env, "config", "show", "--effective", "--json")
 	var effective struct {
 		Effective struct {
-			Defaults struct {
-				MaxWorkers int `json:"max_workers"`
-			} `json:"defaults"`
-			Pool struct {
-				KeepIdle int `json:"keep_idle"`
-			} `json:"pool"`
+			MaxWorkers int `json:"max_workers"`
 		} `json:"effective"`
 	}
 	if err := json.Unmarshal([]byte(configOutput), &effective); err != nil {
 		t.Fatalf("decode effective config: %v\n%s", err, configOutput)
 	}
-	if effective.Effective.Pool.KeepIdle != 0 || effective.Effective.Defaults.MaxWorkers != 20 {
-		t.Fatalf("effective capacity config = %#v, want keep_idle=0 and positive max_workers=20", effective.Effective)
+	if effective.Effective.MaxWorkers != 20 {
+		t.Fatalf("effective capacity config = %#v, want max_workers=20", effective.Effective)
 	}
 
 	for _, setting := range [][2]string{
 		{"profiles.author.effort", "high"},
-		{"lead.profiles.claude", "author"},
+		{"dispatch.default", "author"},
 	} {
 		if code, output := runB05CLI(t, fixture, fixture.env, "config", "set", setting[0], setting[1]); code != 0 {
 			t.Fatalf("set %s: code=%d\n%s", setting[0], code, output)
@@ -58,12 +47,6 @@ func TestB05ConfigDispatchAndFrozenRelaunch(t *testing.T) {
 	if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: Frozen launch contract\ndone_when: relaunch preserves the admitted Profile\n---\nExercise the admitted launch.\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if code, output := runB05CLI(t, fixture, fixture.env, "config", "set", "defaults.dispatch_inheritance", "lead_profile"); code != 0 {
-		t.Fatalf("select Lead Profile inheritance: code=%d\n%s", code, output)
-	}
-
-	// Force the first Worker attempt to fail itself, so relaunch exercises the
-	// Task's frozen plan after the current kind is disabled for new dispatch.
 	agent := `#!/bin/sh
 set -eu
 printf '%s\t%s\n' "$PWD" "$*" >> "$POSSE_TEST_ROOT/b05-agent-args.log"
@@ -94,7 +77,7 @@ esac
 	}
 	startCode, startOutput := runB05CLI(t, fixture, fixture.leadEnv, "start", "--brief", brief, "--name", "frozen-launch-contract", "--json")
 	if startCode != 0 {
-		t.Fatalf("start with inherited Lead Profile: code=%d\n%s", startCode, startOutput)
+		t.Fatalf("start with the default Profile: code=%d\n%s", startCode, startOutput)
 	}
 	var startResult b05DispatchResult
 	if err := json.Unmarshal([]byte(startOutput), &startResult); err != nil || startResult.Profile != "author" || startResult.Model != "model-a" || startResult.Effort != "high" || !startResult.ModelKnown {
@@ -110,33 +93,9 @@ esac
 		t.Fatalf("first Worker attempt did not fail; task=%#v", fixture.mustTask(t, "t1"))
 	}
 
-	if code, output := runB05CLI(t, fixture, fixture.env, "config", "set", "kinds.claude.disabled", "true"); code != 0 {
-		t.Fatalf("disable Claude for new dispatch: code=%d\n%s", code, output)
-	}
-	disabledBrief := filepath.Join(fixture.root, "b05-disabled-brief.md")
-	if err := os.WriteFile(disabledBrief, []byte("---\ntype: change\ntitle: Disabled dispatch\ndone_when: disabled kind is refused\n---\nThis must not allocate resources.\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	for _, args := range [][]string{
-		{"start", "--brief", disabledBrief, "--name", "disabled-dispatch"},
-	} {
-		code, output := runB05CLI(t, fixture, fixture.leadEnv, args...)
-		requireFailureCode(t, code != 0, output, "config_invalid")
-	}
-	tasks, err := fixture.db.Tasks(context.Background(), fixture.project.ID, true)
-	if err != nil || len(tasks) != 1 {
-		t.Fatalf("disabled dispatch allocated a Task: tasks=%#v err=%v", tasks, err)
-	}
-	sandboxes, err := fixture.db.Sandboxes(context.Background(), fixture.project.ID)
-	if err != nil || len(sandboxes) != 1 {
-		t.Fatalf("disabled dispatch allocated a Sandbox: sandboxes=%#v err=%v", sandboxes, err)
-	}
-	if starts, err := os.ReadFile(filepath.Join(fixture.root, "b05-agent-starts")); err != nil || strings.TrimSpace(string(starts)) != "1" {
-		t.Fatalf("disabled dispatch started a Worker: starts=%q err=%v", starts, err)
-	}
-
+	runPosse(t, fixture.binary, fixture.repo, fixture.env, "config", "set", "profiles.author.model", "new-model")
 	if code, output := runB05CLI(t, fixture, fixture.leadEnv, "relaunch", "t1"); code != 0 {
-		t.Fatalf("frozen Task could not relaunch after kind disable: code=%d\n%s", code, output)
+		t.Fatalf("frozen Task could not relaunch after a model change: code=%d\n%s", code, output)
 	}
 	if !waitForCondition(10*time.Second, func() bool {
 		starts, err := os.ReadFile(filepath.Join(fixture.root, "b05-agent-starts"))

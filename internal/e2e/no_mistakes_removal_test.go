@@ -104,8 +104,7 @@ func TestNoMistakesConfigNamesFileKeyAndReplacement(t *testing.T) {
 	for _, tc := range []struct {
 		config, key, replacement string
 	}{
-		{"[defaults]\nmerge_mode = 'no-mistakes'\n", "defaults.delivery", "pr"},
-		{"[repositories.api]\nmerge_mode = 'no-mistakes'\n", "repositories.api.delivery", "pr"},
+		{"delivery = 'no-mistakes'\n", "delivery", "pr"},
 	} {
 		t.Run(tc.key, func(t *testing.T) {
 			if err := os.WriteFile(path, []byte(tc.config), 0o600); err != nil {
@@ -119,7 +118,7 @@ func TestNoMistakesConfigNamesFileKeyAndReplacement(t *testing.T) {
 					t.Fatalf("posse %s did not name the file, key and replacement: %d %s", strings.Join(args, " "), code, output)
 				}
 			}
-			if data, err := os.ReadFile(path); err != nil || !strings.Contains(string(data), `delivery = "no-mistakes"`) {
+			if data, err := os.ReadFile(path); err != nil || string(data) != tc.config {
 				t.Fatalf("refusal changed the selected value: %q %v", data, err)
 			}
 			if code, output := f.run(t, "config", "set", tc.key, "no-mistakes"); code != 1 || !strings.Contains(output, "config_invalid") {

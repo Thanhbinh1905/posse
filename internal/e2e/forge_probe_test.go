@@ -102,33 +102,6 @@ func newMultiMemberForgeFixture(t *testing.T) multiMemberForgeFixture {
 	return multiMemberForgeFixture{binDir: binDir, binary: binary, home: home, workspace: workspace, logPath: logPath, env: env}
 }
 
-func TestForgeConfigVisibility(t *testing.T) {
-	f := newMultiMemberForgeFixture(t)
-	run := func(args ...string) string {
-		t.Helper()
-		return runPosse(t, f.binary, f.workspace, f.env, args...)
-	}
-	for _, all := range [][]string{nil, {"--all"}} {
-		output := run(append([]string{"config", "schema"}, all...)...)
-		if strings.Contains(output, "defaults.forge") {
-			t.Fatalf("removed defaults.forge is still in config schema (flags %v)", all)
-		}
-		if visible := strings.Contains(output, "repositories.<repository>.forge"); visible != (len(all) > 0) {
-			t.Fatalf("repository forge override visibility = %v with flags %v", visible, all)
-		}
-	}
-	run("config", "set", "repositories.api.forge", "gitlab", "--project", "clouddbv1")
-	for _, effective := range [][]string{nil, {"--effective"}} {
-		args := append([]string{"config", "show", "--project", "clouddbv1", "--json"}, effective...)
-		for _, all := range [][]string{nil, {"--all"}} {
-			output := run(append(args, all...)...)
-			if visible := strings.Contains(output, `"forge"`) || strings.Contains(output, "repositories.api.forge"); visible != (len(all) > 0) {
-				t.Fatalf("repository forge override visibility = %v with flags %v %v: %s", visible, effective, all, output)
-			}
-		}
-	}
-}
-
 func TestForgeReadinessUsesCacheInMultiMemberWorkspace(t *testing.T) {
 	f := newMultiMemberForgeFixture(t)
 	binary, workspace, env, logPath := f.binary, f.workspace, f.env, f.logPath

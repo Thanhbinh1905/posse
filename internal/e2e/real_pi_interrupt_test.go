@@ -60,7 +60,7 @@ func TestRealPiInterruptStopsBusyTurnE2E(t *testing.T) {
 	if _, err := client.Run(context.Background(), "integration", "install", "pi"); err != nil {
 		t.Fatalf("install Pi integration in isolated Herdr: %v", err)
 	}
-	runPosse(t, fixture.binary, fixture.repo, fixture.env, "config", "set", "profiles.deep.kind", "pi")
+	runPosse(t, fixture.binary, fixture.repo, fixture.env, "config", "set", "profiles.deep.harness", "pi")
 	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "config", "set", "profiles.deep.model", "test")
 	runPosse(t, fixture.binary, fixture.repo, fixture.env, "config", "set", "profiles.deep.args", `["--provider", "t265-local", "--no-skills", "--no-prompt-templates"]`)
 	brief := filepath.Join(fixture.root, "real-pi-interrupt.md")

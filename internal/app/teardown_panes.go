@@ -57,17 +57,6 @@ type paneProcessInfo struct {
 	ForegroundProcesses    []paneForegroundProcess `json:"foreground_processes"`
 }
 
-func autoTeardownMode(cfg config.Config) string {
-	if cfg.Defaults.AutoTeardown == "" {
-		return "finished"
-	}
-	return cfg.Defaults.AutoTeardown
-}
-
-func shouldAutoTeardownMerged(cfg config.Config) bool {
-	return autoTeardownMode(cfg) == "finished" || autoTeardownMode(cfg) == "merged"
-}
-
 func (s *Service) autoTeardownMergedTasks(ctx context.Context, db *store.DB, project store.Project, cfg config.Config) error {
 	if s.Herdr == nil {
 		return nil
@@ -76,31 +65,11 @@ func (s *Service) autoTeardownMergedTasks(ctx context.Context, db *store.DB, pro
 	if err != nil {
 		return err
 	}
-	if autoTeardownMode(cfg) == "finished" {
-		reported, err := db.SeenReportedTasks(ctx, project.ID)
-		if err != nil {
-			return err
-		}
-		tasks = append(tasks, reported...)
-	}
 	for _, task := range tasks {
 		if action, err := db.ActionByTask(ctx, task.ID); err == nil && intentProcessAlive(action) {
 			continue
 		} else if err != nil && !store.IsNotFound(err) {
 			return err
-		}
-		mergedPR := deliveredByPullRequest(task.MergeMode)
-		if project.IsWorkspace() {
-			repos, err := db.TaskRepos(ctx, task.ID)
-			if err != nil {
-				return err
-			}
-			for _, repo := range repos {
-				mergedPR = mergedPR || (repo.PRURL != "" && repo.State == store.TaskRepoMerged)
-			}
-		}
-		if !shouldAutoTeardownMerged(cfg) && !mergedPR {
-			continue
 		}
 		_, _ = s.teardownTask(ctx, db, project, cfg, task, false, "")
 	}

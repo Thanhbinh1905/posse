@@ -24,9 +24,9 @@ func TestFocusedRelaunchProfileSwitchDoesNotResumeAnotherHarnessSession(t *testi
 		t.Fatalf("install Pi integration in isolated Herdr: %v", err)
 	}
 	for _, setting := range [][2]string{
-		{"profiles.reviewer.kind", "pi"},
+		{"profiles.reviewer.harness", "pi"},
 		{"profiles.reviewer.model", "pi-model"},
-		{"profiles.claude-opus.kind", "claude"},
+		{"profiles.claude-opus.harness", "claude"},
 		{"profiles.claude-opus.model", "opus"},
 	} {
 		runPosse(t, fixture.binary, fixture.repo, fixture.env, "config", "set", setting[0], setting[1])

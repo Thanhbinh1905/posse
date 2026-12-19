@@ -48,7 +48,7 @@ func TestWorkspaceFetchTimeoutNoticeCoalescesAndResets(t *testing.T) {
 	if _, err := herdr.WriteIsolatedConfig(root); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "posse", "config.toml"), []byte("[defaults]\ndelivery = \"pr\"\npr_poll = \"1ms\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "posse", "config.toml"), []byte("[defaults]\ndelivery = \"pr\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -117,7 +117,7 @@ func TestWorkspaceFetchTimeoutNoticeCoalescesAndResets(t *testing.T) {
 	}
 
 	binary := filepath.Join(binDir, "posse")
-	build := exec.Command("go", "build", "-o", binary, "./cmd/posse")
+	build := exec.Command("go", "build", "-ldflags", fastPRPoll, "-o", binary, "./cmd/posse")
 	build.Dir, build.Env = moduleRoot(t), env
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build posse: %v\n%s", err, output)

@@ -13,7 +13,7 @@ import (
 // events sent with `posse _event`, and a long idle run raises none.
 func TestPostureNotices(t *testing.T) {
 	f := newContractFixture(t, "local")
-	for _, setting := range [][2]string{{"defaults.stall_after", "4s"}, {"defaults.idle_after", "2s"}} {
+	for _, setting := range [][2]string{{"stall_after", "4s"}, {"idle_after", "2s"}} {
 		f.ok(t, f.repo, f.env, "config", "set", setting[0], setting[1])
 	}
 	db, err := store.Open(f.home)

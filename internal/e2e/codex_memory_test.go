@@ -154,7 +154,7 @@ func TestCodexMemoryCannotReopenCompletedAuthorDuringReview(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(f.root, "bin", "codex"), []byte("#!/bin/sh\nexec "+shellQuote(codex)+" \"$@\"\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	runPosse(t, f.binary, f.repo, f.env, "config", "set", "profiles.author.kind", "codex")
+	runPosse(t, f.binary, f.repo, f.env, "config", "set", "profiles.author.harness", "codex")
 	runPosse(t, f.binary, f.repo, f.env, "config", "set", "profiles.author.model", "gpt-5")
 	if code, out := startReviewIdentityTask(t, f, "Memory author", "author", ""); code != 0 {
 		t.Fatalf("start: %s", out)

@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func TestEffectiveSourcesFollowAliasesOverridesAndDerivedGrants(t *testing.T) {
+func TestEffectiveSourcesFollowAliasesOverridesAndMergeGrants(t *testing.T) {
 	home := t.TempDir()
 	global := ConfigPath(home, "")
 	project := ConfigPath(home, "shop")
@@ -17,7 +17,7 @@ func TestEffectiveSourcesFollowAliasesOverridesAndDerivedGrants(t *testing.T) {
 	if err := os.WriteFile(global, []byte("[defaults]\ndelivery='local'\nmerge_method='merge'\n[profiles.claude]\nkind='claude'\n[[dispatch]]\ntype='change'\nuse='claude'\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(project, []byte("delivery='pr'\n[autonomy]\nyolo=true\n[[dispatch]]\ntype='research'\nuse='claude'\n"), 0o600); err != nil {
+	if err := os.WriteFile(project, []byte("delivery='pr'\n[autonomy]\nmerge='auto'\n[[dispatch]]\ntype='research'\nuse='claude'\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := Load(home, "shop")
@@ -29,9 +29,8 @@ func TestEffectiveSourcesFollowAliasesOverridesAndDerivedGrants(t *testing.T) {
 		t.Fatal(err)
 	}
 	for key, want := range map[string][]string{
-		"defaults.delivery": {project}, "defaults.merge_method": {global}, "defaults.max_workers": {"built-in default"},
-		"defaults.dispatch_inheritance": {"built-in default"}, "kinds.claude.disabled": {"built-in default"},
-		"autonomy.review": {project}, "autonomy.merge": {project}, "dispatch": {project, global},
+		"delivery": {project}, "merge_method": {global}, "max_workers": {"built-in default"},
+		"autonomy.merge": {project}, "dispatch_rules": {project, global},
 	} {
 		if !reflect.DeepEqual(sources[key], want) {
 			t.Errorf("%s sources=%v want %v", key, sources[key], want)

@@ -13,9 +13,6 @@ import (
 )
 
 func ReadFile(path string) (map[string]any, []byte, error) {
-	if err := migrateVocabularyFile(path); err != nil {
-		return nil, nil, err
-	}
 	contents, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
 		return map[string]any{}, nil, nil
@@ -31,18 +28,11 @@ func ReadFile(path string) (map[string]any, []byte, error) {
 }
 
 func SetFile(path, key, text string, projectFile bool) (any, error) {
-	schemaKey := key
-	if projectFile {
-		schemaKey = CanonicalProjectKey(schemaKey)
-	}
-	spec, ok := Lookup(schemaKey)
+	spec, ok := Lookup(key)
 	if !ok {
 		return nil, &InvalidError{File: path, Key: key, Reason: unknownKeyReason(key)}
 	}
-	if reason := userConfigOnlyReason(schemaKey); projectFile && reason != "" {
-		return nil, &InvalidError{File: path, Key: key, Reason: reason}
-	}
-	value, literal, err := parseSetting(schemaKey, spec, text, projectFile)
+	value, literal, err := parseSetting(key, spec, text, projectFile)
 	if err != nil {
 		var migration *MigrationError
 		if errors.As(err, &migration) {
@@ -50,11 +40,11 @@ func SetFile(path, key, text string, projectFile bool) (any, error) {
 		}
 		return nil, &InvalidError{File: path, Key: key, Reason: err.Error()}
 	}
-	original, err := readFileForEdit(path)
+	_, original, err := ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	fileKey := projectEditKey(string(original), key, projectFile)
+	fileKey := storedKey(string(original), key)
 	updated, err := replaceTOMLValue(string(original), fileKey, literal)
 	if err != nil {
 		return nil, err
@@ -66,18 +56,14 @@ func SetFile(path, key, text string, projectFile bool) (any, error) {
 }
 
 func UnsetFile(path, key string, projectFile bool) error {
-	schemaKey := key
-	if projectFile {
-		schemaKey = CanonicalProjectKey(schemaKey)
-	}
-	if _, ok := Lookup(schemaKey); !ok && !IsDeprecatedKey(schemaKey) {
+	if _, ok := Lookup(key); !ok {
 		return &InvalidError{File: path, Key: key, Reason: unknownKeyReason(key)}
 	}
-	original, err := readFileForEdit(path)
+	_, original, err := ReadFile(path)
 	if err != nil {
 		return err
 	}
-	fileKey := projectEditKey(string(original), key, projectFile)
+	fileKey := storedKey(string(original), key)
 	updated, found, err := removeTOMLValue(string(original), fileKey)
 	if err != nil {
 		return err
@@ -88,39 +74,16 @@ func UnsetFile(path, key string, projectFile bool) error {
 	return atomicfile.Write(path, []byte(updated), filePerm(path))
 }
 
-func readFileForEdit(path string) ([]byte, error) {
-	_, original, err := ReadFile(path)
-	if err == nil {
-		return original, nil
-	}
-	var invalid *InvalidError
-	if !errors.As(err, &invalid) {
-		return nil, err
-	}
-	original, readErr := os.ReadFile(path)
-	if readErr != nil {
-		return nil, readErr
-	}
-	var decoded map[string]any
-	if _, decodeErr := toml.Decode(string(original), &decoded); decodeErr != nil {
-		return nil, &InvalidError{File: path, Key: tomlErrorKey(decodeErr), Cause: decodeErr}
-	}
-	if err := preserveVocabularyBackup(path, original); err != nil {
-		return nil, err
-	}
-	return original, nil
-}
-
-func projectEditKey(contents, key string, projectFile bool) string {
-	if !projectFile {
-		return key
-	}
-	field := strings.TrimPrefix(key, "defaults.")
-	if !isProjectScalarAlias(field) {
-		return key
-	}
-	if _, found := findAssignment(contents, "", field); found {
-		return field
+func storedKey(contents, key string) string {
+	spec, _ := Lookup(key)
+	for _, candidate := range []string{key, spec.legacyName(key)} {
+		section, field := "", candidate
+		if i := strings.LastIndexByte(candidate, '.'); i >= 0 {
+			section, field = candidate[:i], candidate[i+1:]
+		}
+		if _, ok := findAssignment(contents, section, field); ok {
+			return candidate
+		}
 	}
 	return key
 }
@@ -167,12 +130,6 @@ func encodeSettingValue(key string, kind ValueType, value any) (string, error) {
 			return "", fmt.Errorf("value must be %s", kind)
 		}
 		return strconv.FormatInt(integer, 10), nil
-	case TypeNumber:
-		number, ok := numericValue(value)
-		if !ok {
-			return "", fmt.Errorf("value must be %s", kind)
-		}
-		return strconv.FormatFloat(number, 'f', -1, 64), nil
 	case TypeBoolean:
 		boolean, ok := value.(bool)
 		if !ok {
@@ -294,9 +251,6 @@ func tableEntries(value any) ([]map[string]any, bool) {
 }
 
 func replaceTOMLValue(contents, key, literal string) (string, error) {
-	if key == "dispatch" {
-		return replaceDispatch(contents, literal)
-	}
 	section, field := "", key
 	if parts := strings.Split(key, "."); len(parts) > 1 {
 		section, field = strings.Join(parts[:len(parts)-1], "."), parts[len(parts)-1]
@@ -304,14 +258,13 @@ func replaceTOMLValue(contents, key, literal string) (string, error) {
 	if match, ok := findAssignment(contents, section, field); ok {
 		return contents[:match.valueStart] + literal + contents[match.valueEnd:], nil
 	}
+	if key == "dispatch.default" && strings.Contains(contents, "[[dispatch]]") {
+		section, field = "dispatch.default", "use"
+	}
 	return insertAssignment(contents, section, field, literal), nil
 }
 
 func removeTOMLValue(contents, key string) (string, bool, error) {
-	if key == "dispatch" {
-		updated, found := removeDispatch(contents)
-		return updated, found, nil
-	}
 	section, field := "", key
 	if parts := strings.Split(key, "."); len(parts) > 1 {
 		section, field = strings.Join(parts[:len(parts)-1], "."), parts[len(parts)-1]
@@ -351,10 +304,10 @@ func findAssignment(contents, wantedSection, wantedField string) (assignmentSpan
 		line := strings.TrimSpace(strings.TrimSuffix(contents[offset:fullEnd], "\n"))
 		if next, ok := parseTableHeader(line); ok {
 			section = next
-		} else if section == wantedSection {
+		} else {
 			if equal := strings.IndexByte(line, '='); equal > 0 {
 				field := strings.TrimSpace(line[:equal])
-				if field == wantedField {
+				if strings.TrimPrefix(section+"."+field, ".") == strings.TrimPrefix(wantedSection+"."+wantedField, ".") {
 					valueStart := offset + strings.Index(contents[offset:fullEnd], "=") + 1
 					for valueStart < fullEnd && (contents[valueStart] == ' ' || contents[valueStart] == '\t') {
 						valueStart++
@@ -551,89 +504,6 @@ func tableRange(contents, wanted string) (int, int, bool) {
 		return start, end, true
 	}
 	return 0, 0, false
-}
-
-func replaceDispatch(contents, literal string) (string, error) {
-	var document map[string]any
-	if _, err := toml.Decode("dispatch = "+literal, &document); err != nil {
-		return "", fmt.Errorf("dispatch must be an array of tables")
-	}
-	entries := []map[string]any{}
-	switch value := document["dispatch"].(type) {
-	case []map[string]any:
-		entries = value
-	case []any:
-		for _, item := range value {
-			if table, ok := item.(map[string]any); ok {
-				entries = append(entries, table)
-			}
-		}
-	}
-	without, _ := removeDispatch(contents)
-	var output strings.Builder
-	output.WriteString(without)
-	if output.Len() > 0 && !strings.HasSuffix(without, "\n\n") {
-		if !strings.HasSuffix(without, "\n") {
-			output.WriteByte('\n')
-		}
-		output.WriteByte('\n')
-	}
-	for _, entry := range entries {
-		if fallback, ok := entry["default"].(map[string]any); ok {
-			if use, ok := fallback["use"].(string); ok {
-				fmt.Fprintf(&output, "[dispatch.default]\nuse = %s\n\n", strconv.Quote(use))
-			}
-			delete(entry, "default")
-		}
-		if len(entry) == 0 {
-			continue
-		}
-		output.WriteString("[[dispatch]]\n")
-		for _, key := range []string{"type", "when", "use"} {
-			if value, ok := entry[key].(string); ok {
-				fmt.Fprintf(&output, "%s = %s\n", key, strconv.Quote(value))
-			} else if key == "use" {
-				names := (Rule{Use: entry[key]}).ProfileNames()
-				quoted := make([]string, len(names))
-				for i, name := range names {
-					quoted[i] = strconv.Quote(name)
-				}
-				fmt.Fprintf(&output, "use = [%s]\n", strings.Join(quoted, ", "))
-			}
-		}
-		output.WriteByte('\n')
-	}
-	return output.String(), nil
-}
-
-func removeDispatch(contents string) (string, bool) {
-	var output strings.Builder
-	removed, inDispatch := false, false
-	for offset := 0; offset < len(contents); {
-		lineEnd := strings.IndexByte(contents[offset:], '\n')
-		fullEnd := len(contents)
-		if lineEnd >= 0 {
-			fullEnd = offset + lineEnd + 1
-		}
-		line := strings.TrimSpace(strings.TrimSuffix(contents[offset:fullEnd], "\n"))
-		if section, ok := parseTableHeader(line); ok {
-			inDispatch = section == "dispatch" || strings.HasPrefix(section, "dispatch.")
-			if inDispatch {
-				removed = true
-			} else {
-				output.WriteString(contents[offset:fullEnd])
-			}
-		} else if !inDispatch {
-			output.WriteString(contents[offset:fullEnd])
-		} else {
-			removed = true
-		}
-		if fullEnd == len(contents) {
-			break
-		}
-		offset = fullEnd
-	}
-	return output.String(), removed
 }
 
 func ConfigPath(home, project string) string {

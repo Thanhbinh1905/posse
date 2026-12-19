@@ -16,7 +16,7 @@ func TestPosseSetupSkillNamesOnlySchemaKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	keyPattern := regexp.MustCompile(`^(identity|lead|defaults|pool|kinds|profiles|dispatch|autonomy)(\.[a-z_<>*]+)*$`)
+	keyPattern := regexp.MustCompile(`^(identity|lead|sandbox|harness|profiles|dispatch|autonomy)(\.[a-z_<>*]+)*$`)
 	// A bare field name such as `gate` is not a key; config set refuses it.
 	fieldNames := map[string]bool{}
 	allowedValues := map[string]bool{}
@@ -57,7 +57,7 @@ func TestPosseSetupSkillNamesOnlySchemaKeys(t *testing.T) {
 		}
 		checked[key] = true
 	}
-	for _, key := range []string{"pool.setup", "kinds.<kind>.lead_auto_approve", "autonomy.review", "autonomy.merge", "autonomy.yolo"} {
+	for _, key := range []string{"sandbox.setup", "harness.<kind>.args", "autonomy.merge"} {
 		if !checked[key] {
 			t.Errorf("skill no longer names User-only key %s", key)
 		}

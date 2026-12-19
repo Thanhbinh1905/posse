@@ -42,7 +42,7 @@ func runWorkspaceProject(t *testing.T, mode string) {
 		t.Fatal(err)
 	}
 	posseBinary := filepath.Join(binDir, "posse")
-	build := exec.Command("go", "build", "-o", posseBinary, "./cmd/posse")
+	build := exec.Command("go", "build", "-ldflags", fastPRPoll, "-o", posseBinary, "./cmd/posse")
 	build.Dir = moduleRoot(t)
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build posse: %v\n%s", err, output)
@@ -401,7 +401,7 @@ esac
 	if err := os.MkdirAll(filepath.Dir(projectConfig), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(projectConfig, []byte("[repositories.backend]\ndelivery = \"pr\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(projectConfig, []byte("delivery = \"pr\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	gitTest(t, env, filepath.Join(workspace, "worker"), "branch", "posse/inspect-mixed-scope")
@@ -466,7 +466,7 @@ esac
 		}
 	}
 	projectConfig = filepath.Join(root, "posse", "projects", "stack", "config.toml")
-	if err := os.WriteFile(projectConfig, []byte("[defaults]\npr_poll = \"1ms\"\n"), 0o600); err != nil {
+	if err := os.Remove(projectConfig); err != nil {
 		t.Fatal(err)
 	}
 	activeBrief := filepath.Join(root, "active-root-research.md")

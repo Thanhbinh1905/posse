@@ -426,7 +426,6 @@ func (s *Service) recordMemberMerge(ctx context.Context, db *store.DB, task stor
 
 func (s *Service) finishMerge(out *axi.Context, db *store.DB, project store.Project, cfg config.Config, task store.Task, members []mergeMember) error {
 	ctx := out.Context
-	id := taskIDString(task.Seq)
 	if project.IsWorkspace() {
 		if _, err := db.SettleWorkspaceTask(ctx, task.ID); err != nil {
 			return err
@@ -443,12 +442,6 @@ func (s *Service) finishMerge(out *axi.Context, db *store.DB, project store.Proj
 		return err
 	}
 	result := s.mergeResult(current, members, "merged", "", nil, "")
-	if !shouldAutoTeardownMerged(cfg) {
-		if err := s.regenerateProjects(ctx, db); err != nil {
-			return err
-		}
-		return out.Print(append(result, axi.Field{Key: "help", Value: []any{"Run `posse close " + id + "` to release the Sandbox"}}))
-	}
 	crashActionAt("merge", "after", "teardown.ready")
 	teardown, completedElsewhere, err := s.teardownMergedTask(ctx, db, project, cfg, current)
 	if err != nil {

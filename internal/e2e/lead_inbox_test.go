@@ -87,7 +87,7 @@ func responsesModel(t *testing.T, log *modelLog) *httptest.Server {
 type inboxLeadHarness struct {
 	kind string
 	// prepare writes the harness's isolated configuration, starts its fake
-	// model and returns the environment and Lead profile lines.
+	// model and returns the environment and Lead arguments.
 	prepare func(t *testing.T, root string, env []string, log *modelLog) ([]string, string)
 }
 
@@ -105,7 +105,7 @@ var inboxLeadHarnesses = []inboxLeadHarness{
 				t.Fatal(err)
 			}
 		}
-		return env, "model = \"test\"\nargs = [\"--provider\", \"local\"]\n"
+		return env, "args = [\"--provider\", \"local\", \"--model\", \"test\"]\n"
 	}},
 	{kind: "claude", prepare: func(t *testing.T, root string, env []string, log *modelLog) ([]string, string) {
 		var calls int
@@ -157,7 +157,7 @@ var inboxLeadHarnesses = []inboxLeadHarness{
 		for key, value := range map[string]string{"ANTHROPIC_BASE_URL": model.URL, "ANTHROPIC_API_KEY": "local-test-only", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"} {
 			env = setEnv(env, key, value)
 		}
-		return env, "model = \"claude-sonnet-4-6\"\n"
+		return env, "args = [\"--model\", \"claude-sonnet-4-6\"]\n"
 	}},
 	{kind: "codex", prepare: func(t *testing.T, root string, env []string, log *modelLog) ([]string, string) {
 		model := responsesModel(t, log)
@@ -165,7 +165,7 @@ var inboxLeadHarnesses = []inboxLeadHarness{
 		if err := os.WriteFile(filepath.Join(root, "codex", "config.toml"), []byte(config), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		return env, "model = \"gpt-test\"\n"
+		return env, "args = [\"--sandbox\", \"danger-full-access\", \"-m\", \"gpt-test\"]\n"
 	}},
 	{kind: "opencode", prepare: func(t *testing.T, root string, env []string, log *modelLog) ([]string, string) {
 		model := claudeLocalModel(t, func(_ int, body string) []map[string]any {
@@ -187,7 +187,7 @@ var inboxLeadHarnesses = []inboxLeadHarness{
 		if output, err := install.CombinedOutput(); err != nil {
 			t.Fatalf("OpenCode dependencies: %s: %v", output, err)
 		}
-		return setEnv(env, "OPENCODE_CONFIG_CONTENT", string(config)), "model = \"local/test\"\n"
+		return setEnv(env, "OPENCODE_CONFIG_CONTENT", string(config)), "args = [\"--model\", \"local/test\"]\n"
 	}},
 }
 
@@ -225,7 +225,7 @@ func testLeadInbox(t *testing.T, harness inboxLeadHarness) {
 	env = setEnv(env, "PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	log := &modelLog{}
 	env, profile := harness.prepare(t, root, env, log)
-	config := fmt.Sprintf("[lead]\nkind = %q\n\n[lead.profiles]\n%s = \"lead\"\n\n[profiles.lead]\nkind = %q\n%s\n[defaults]\ndelivery = \"local\"\n", harness.kind, harness.kind, harness.kind, profile)
+	config := fmt.Sprintf("delivery = \"local\"\n[lead]\nharness = %q\n[harness.%s]\n%s\n", harness.kind, harness.kind, profile)
 	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(config), 0o600); err != nil {
 		t.Fatal(err)
 	}

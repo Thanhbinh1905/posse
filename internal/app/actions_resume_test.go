@@ -238,7 +238,7 @@ func TestInterruptedMergeIntentFinishesOrUndoesFromRepositoryState(t *testing.T)
 				t.Fatal(err)
 			}
 			// An interrupted merge runs again from the start.
-			if legacyState(task) != stateMerged || task.MergedRef == "" {
+			if task.State != store.StateClosed || task.MergedRef == "" {
 				t.Fatalf("recovered merge state = %#v", task)
 			}
 			if _, err := db.ActionByTask(ctx, taskID); !store.IsNotFound(err) {

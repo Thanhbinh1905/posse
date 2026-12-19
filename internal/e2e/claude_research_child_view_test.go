@@ -72,7 +72,7 @@ func TestClaudeWorkerMessageSkipsOpenResearchChildView(t *testing.T) {
 	if _, err := client.Run(context.Background(), "integration", "install", "claude"); err != nil {
 		t.Fatal(err)
 	}
-	runPosse(t, f.binary, f.repo, f.env, "config", "set", "profiles.deep.kind", "claude")
+	runPosse(t, f.binary, f.repo, f.env, "config", "set", "profiles.deep.harness", "claude")
 	runPosse(t, f.binary, f.repo, f.env, "config", "set", "profiles.deep.model", "claude-sonnet-4-6")
 	brief := filepath.Join(f.root, "child-view.md")
 	if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: Research child view\ndone_when: Lead messages reach the Worker\n---\nStart one research child.\n"), 0o600); err != nil {

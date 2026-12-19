@@ -39,18 +39,8 @@ func projectReadiness(cfg config.Config, checks []doctorCheck) []readinessGap {
 			if cfg.Defaults.Delivery == "" {
 				continue // Machine-only diagnostics have no Project authority.
 			}
-			var actions []string
-			var keys []string
-			if cfg.Autonomy.Review == "" || cfg.Autonomy.Review == "ask" {
-				actions = append(actions, "decide review findings")
-				keys = append(keys, "autonomy.review")
-			}
 			if cfg.Autonomy.Merge == "" || cfg.Autonomy.Merge == "ask" {
-				actions = append(actions, "Merge (merge)")
-				keys = append(keys, "autonomy.merge")
-			}
-			if len(actions) > 0 {
-				gaps = append(gaps, readinessGap{Code: code, Consequence: "The Lead must ask before it may " + strings.Join(actions, " or ") + ".", Key: strings.Join(keys, ", "), UserOnly: true, Fix: "Keep ask unless this request needs more authority. Record one-off approvals separately; change standing Autonomy only with the User's explicit grant.", Informational: true})
+				gaps = append(gaps, readinessGap{Code: code, Consequence: "The Lead must ask before it may Merge.", Key: "autonomy.merge", UserOnly: true, Fix: "Keep ask unless this request needs more authority. Record one-off approvals separately; change standing Autonomy only with the User's explicit grant.", Informational: true})
 			}
 			continue
 		}

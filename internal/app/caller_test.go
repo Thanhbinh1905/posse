@@ -52,7 +52,7 @@ func TestCallerRecognizesRegisteredNativeChildrenAndUnboundAgents(t *testing.T) 
 			if got := service.configCallerRole(ctx, db); got != tc.role {
 				t.Fatalf("role=%s want %s", got, tc.role)
 			}
-			code, output := runCLI(t, service, "config", "set", "kinds.claude.prepare", "claude-trust", "--project", "shop")
+			code, output := runCLI(t, service, "config", "set", "harness.claude.args", "[]", "--project", "shop")
 			if tc.role == "user" {
 				if code != 0 {
 					t.Fatal(output)
@@ -64,7 +64,7 @@ func TestCallerRecognizesRegisteredNativeChildrenAndUnboundAgents(t *testing.T) 
 			}
 			if tc.role == "lead" {
 				quote := "  Prepare trusted directories for Claude.  "
-				code, output = runCLI(t, service, "config", "set", "kinds.claude.prepare", "claude-trust", "--user-approved", quote)
+				code, output = runCLI(t, service, "config", "set", "harness.claude.args", "[]", "--user-approved", quote)
 				if code != 0 {
 					t.Fatalf("registered Lead child: %s", output)
 				}
@@ -77,7 +77,7 @@ func TestCallerRecognizesRegisteredNativeChildrenAndUnboundAgents(t *testing.T) 
 	}
 	procRoot = fakeProc(t, repo, nil)
 	t.Setenv("HERDR_PANE_ID", "foreign:p1")
-	code, output := runCLI(t, service, "config", "set", "kinds.claude.prepare", "claude-trust", "--project", "shop", "--user-approved", "claimed consent")
+	code, output := runCLI(t, service, "config", "set", "harness.claude.args", "[]", "--project", "shop", "--user-approved", "claimed consent")
 	if code != 1 || !strings.Contains(output, "user_only") {
 		t.Fatalf("unbound pane was treated as a User: %s", output)
 	}
@@ -117,7 +117,7 @@ func TestPermissionTemplateConsentCoversSetAndUnsetBeforeWriting(t *testing.T) {
 	t.Chdir(repo)
 	t.Setenv("HERDR_PANE_ID", "w1:p1")
 	service := testService(home, herdr.NewFake())
-	for _, key := range []string{"kinds.claude.auto_approve_args", "kinds.claude.model_args", "kinds.claude.effort_args", "kinds.claude.resume_args", "kinds.claude.system_prompt_args", "kinds.claude.lead_args", "kinds.claude.prepare", "profiles.deep.args", "profiles.deep.kind"} {
+	for _, key := range []string{"harness.claude.args", "profiles.deep.args", "profiles.deep.harness"} {
 		for _, args := range [][]string{{"config", "set", key, "[]", "--project", "shop"}, {"config", "unset", key, "--project", "shop"}} {
 			code, output := runCLI(t, service, args...)
 			if code != 1 || !strings.Contains(output, "user_only") {
