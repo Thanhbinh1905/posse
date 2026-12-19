@@ -53,7 +53,7 @@ while IFS= read -r line; do :; done
 	}
 	expectEvery := func(step, status string) {
 		t.Helper()
-		for _, args := range [][]string{nil, {"--full"}, {"status"}, {"show", "t1"}} {
+		for _, args := range [][]string{nil, {"--full"}, {"status"}, {"status", "t1"}} {
 			output := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, args...)
 			if !strings.Contains(output, "observed-agent") || !strings.Contains(output, "agent: "+status) && !strings.Contains(output, ","+status) {
 				t.Errorf("%s: posse %v omitted agent %q:\n%s", step, args, status, output)

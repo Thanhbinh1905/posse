@@ -111,7 +111,7 @@ func TestNoMistakesConfigNamesFileKeyAndReplacement(t *testing.T) {
 			if err := os.WriteFile(path, []byte(tc.config), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			for _, args := range [][]string{{"config", "show", "--effective"}, {"list"}} {
+			for _, args := range [][]string{{"config", "show", "--effective"}, {"status"}} {
 				code, output := f.run(t, args...)
 				if code != 1 || !strings.Contains(output, "config_migration_required") ||
 					!strings.Contains(output, path+": "+tc.key+": no-mistakes was removed; use "+tc.replacement) ||
