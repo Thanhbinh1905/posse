@@ -567,12 +567,6 @@ func (c Config) ValidationIssues(projectFile bool) []error {
 	if err := ValidateDelivery(c.Defaults.Delivery); err != nil {
 		addErr("delivery", err)
 	}
-	for _, name := range sortedMapKeys(c.Repositories) {
-		repo := c.Repositories[name]
-		if !oneOf(repo.Forge, "", "auto", "github", "gitlab") {
-			add("repositories."+name+".forge", "must be auto, github or gitlab")
-		}
-	}
 	if !oneOf(c.Defaults.MergeMethod, "squash", "merge", "rebase") {
 		add("merge_method", "must be squash, merge or rebase")
 	}

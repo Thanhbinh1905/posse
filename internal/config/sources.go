@@ -5,7 +5,10 @@ import "strings"
 func IsDeprecatedKey(key string) bool {
 	root, _, _ := strings.Cut(key, ".")
 	switch root {
-	case "lowkey", "review", "review_provider", "merge_mode", "landing_mode", "auto_teardown", "auto_unsaddle", "pr_poll", "forge", "gate", "gate_loop", "budget", "review_loop", "review_parallel", "pipeline", "full_pipeline", "workflows", "repositories", "research", "ci_loop", "worker_go_cache", "up", "pool", "remuda", "kinds":
+	case "repositories":
+		_, current := Lookup(key)
+		return !current
+	case "lowkey", "review", "review_provider", "merge_mode", "landing_mode", "auto_teardown", "auto_unsaddle", "pr_poll", "forge", "gate", "gate_loop", "budget", "review_loop", "review_parallel", "pipeline", "full_pipeline", "workflows", "research", "ci_loop", "worker_go_cache", "up", "pool", "remuda", "kinds":
 		return true
 	}
 	for _, prefix := range []string{"identity.worker.", "lead.profiles.", "defaults.review."} {

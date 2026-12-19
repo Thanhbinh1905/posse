@@ -48,6 +48,10 @@ var keySpecs = []KeySpec{
 	{Key: "target_branch", Type: TypeString, Default: "", Meaning: "Default PR/MR target branch for Change Tasks; empty uses each repository's default branch."},
 	{Key: "merge_method", Type: TypeString, Allowed: []string{"squash", "merge", "rebase"}, Default: "squash", Meaning: "Merge method used for pull requests."},
 	{Key: "delete_branch_on_merge", Type: TypeBoolean, Default: true, Meaning: "Delete a merged Task branch locally and, for PR/MR delivery, on origin at the exact merged head; false keeps both. Frozen at admission."},
+	{Key: "repositories.<member>.forge", Type: TypeString, Allowed: []string{"auto", "github", "gitlab"}, Default: "auto", Meaning: "Detect the Workspace Member's forge or select it explicitly."},
+	{Key: "repositories.<member>.target_branch", Type: TypeString, Default: "", Meaning: "Override the PR/MR target branch for this Workspace Member."},
+	{Key: "repositories.<member>.delivery", Type: TypeString, Allowed: []string{"greenhouse", "pr", "local"}, Meaning: "Override delivery for this Workspace Member. Members use pr for greenhouse."},
+	{Key: "repositories.<member>.delete_branch_on_merge", Type: TypeBoolean, Meaning: "Override delete_branch_on_merge for this Workspace Member."},
 	{Key: "sandbox.setup", Type: TypeStringArray, Default: []string{}, Meaning: "Commands run in a Sandbox after it is acquired.", UserOnly: true},
 	{Key: "retention", Type: TypeDuration, Default: "2160h", Meaning: "How long Teardown keeps Reports, saved Task attachments and approved discard-tip bundles; the Project Watch reclaims expired artifacts hourly, and `posse pool prune --yes` applies cleanup immediately."},
 	{Key: "harness.<kind>.args", Type: TypeStringArray, Default: map[string][]string{"codex": {"--sandbox", "danger-full-access"}}, Meaning: "Arguments every Lead of this kind gets so it can run posse commands; codex's default sandbox cannot write the posse home. Approvals are unchanged.", UserOnly: true},
@@ -113,10 +117,8 @@ func ValidateSetting(key string, value any, projectFile bool) error {
 		return fmt.Errorf("%s must be %s", key, spec.Type)
 	}
 	if text, ok := value.(string); ok {
-		if key == "delivery" {
-			if err := ValidateDelivery(text); err != nil {
-				return err
-			}
+		if key == "delivery" || spec.Key == "repositories.<member>.delivery" {
+			return ValidateDelivery(text)
 		}
 		if len(spec.Allowed) > 0 && !oneOf(text, spec.Allowed...) {
 			return fmt.Errorf("%s must be one of %s", key, strings.Join(spec.Allowed, ", "))
