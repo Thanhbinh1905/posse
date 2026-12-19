@@ -4,10 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 
 	"github.com/thanhbinh1905/posse/internal/cli"
+	"github.com/thanhbinh1905/posse/internal/daemon"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
@@ -17,6 +17,17 @@ import (
 // that has one, unless the User forces it.
 func (s *Service) MigrationGate(path string, pending []int64, forced bool) error {
 	home := filepath.Dir(path)
+	if executableChanged() {
+		return errors.New("posse was replaced; retry with the installed binary")
+	}
+	if err := s.allowMigration(home, pending, forced); err != nil || daemonProcess {
+		return err
+	}
+	// The replacement takes daemon.lock before waiting for our migration lock.
+	return daemon.Replace(context.Background(), home, executablePath)
+}
+
+func (s *Service) allowMigration(home string, pending []int64, forced bool) error {
 	if s.workerCaller(context.Background(), home) {
 		return &store.SchemaError{Code: "migration_refused", Message: fmt.Sprintf("a Worker cannot migrate the posse home %s (pending migrations %v)", home, pending),
 			Help: "Retry after the Lead or the User runs any posse command, which migrates the database"}
@@ -48,12 +59,8 @@ func (s *Service) MigrationGate(path string, pending []int64, forced bool) error
 	if err != nil || !found || manifest.Binary == "" {
 		return nil
 	}
-	self, err := os.Executable()
-	if err != nil {
-		return fmt.Errorf("cannot tell which posse build is running: %w", err)
-	}
-	if !samePath(self, manifest.Binary) {
-		return fmt.Errorf("only the installed posse (%s) migrates %s; this is %s (pending migrations %v)", manifest.Binary, home, self, pending)
+	if !samePath(executablePath, manifest.Binary) {
+		return fmt.Errorf("only the installed posse (%s) migrates %s; this is %s (pending migrations %v)", manifest.Binary, home, executablePath, pending)
 	}
 	return nil
 }

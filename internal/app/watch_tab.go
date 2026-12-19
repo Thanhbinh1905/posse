@@ -40,7 +40,7 @@ func recordWatchFailure(ctx *axi.Context, db *store.DB, projectID int64, lastFai
 		visible = err
 	}
 	summary := "Watch " + phase + " failed: " + truncate(visible.Error(), 240)
-	if summary != lastFailures[phase] {
+	if summary != lastFailures[phase] && !(daemonProcess && executableChanged()) {
 		_, _ = db.CreateNotice(ctx.Context, store.Notice{ProjectID: projectID, Kind: "pr_watch_failing", Summary: summary, DataJSON: `{}`})
 		lastFailures[phase] = summary
 	}
