@@ -6,12 +6,12 @@ import (
 	"testing"
 
 	"github.com/thanhbinh1905/posse/internal/config"
-	"github.com/thanhbinh1905/posse/internal/taskplan"
+	"github.com/thanhbinh1905/posse/internal/store"
 )
 
-func resolveLegacyReviewPlan(t *testing.T, request taskplan.Request, review string) taskplan.Plan {
+func resolveLegacyReviewPlan(t *testing.T, request store.Request, review string) store.Plan {
 	t.Helper()
-	plan, err := taskplan.Resolve(request)
+	plan, err := store.Resolve(request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -21,23 +21,20 @@ func resolveLegacyReviewPlan(t *testing.T, request taskplan.Request, review stri
 
 func freezeReviewPolicy(t *testing.T, f *reviewVerdictFixture, policy string, version int) {
 	t.Helper()
-	plan := resolveLegacyReviewPlan(t, taskplan.Request{
-		Brief:     taskplan.Select("brief", "change.md", []byte("---\ntype: change\ntitle: Candidate\ndone_when: checked\n---\n")),
-		Execution: taskplan.Execution{Scope: "repo", Base: "main", Target: "main"},
-		Launch:    taskplan.Launch{ProfileName: "author", Profile: config.Profile{Kind: "claude"}},
+	plan := resolveLegacyReviewPlan(t, store.Request{
+		Brief:     store.Select("brief", "change.md", []byte("---\ntype: change\ntitle: Candidate\ndone_when: checked\n---\n")),
+		Execution: store.Execution{Scope: "repo", Base: "main", Target: "main"},
+		Launch:    store.Launch{ProfileName: "author", Profile: config.Profile{Kind: "claude"}},
 		Delivery:  "local", Autonomy: config.Autonomy{Review: "lead", Merge: "auto"},
-		Paths: taskplan.Paths{Scratch: filepath.Join(f.home, "scratch", "shop", "t1"), Output: filepath.Join(f.home, "projects", "shop", "tasks", "t1")},
+		Paths: store.Paths{Scratch: filepath.Join(f.home, "scratch", "shop", "t1"), Output: filepath.Join(f.home, "projects", "shop", "tasks", "t1")},
 	}, policy)
 	plan.Version = version
-	plan.Preferences = append(plan.Preferences, taskplan.Preference{Name: "review", Value: policy, Source: "defaults.review"})
+	plan.Preferences = append(plan.Preferences, store.Preference{Name: "review", Value: policy, Source: "defaults.review"})
 	data, err := plan.Encode()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.db.ExecContext(context.Background(), `UPDATE tasks SET plan_json=? WHERE id=?`, data, f.task.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.db.ExecContext(context.Background(), `INSERT INTO task_plan_revisions(task_id,revision,plan_json) VALUES(?,1,?)`, f.task.ID, data); err != nil {
 		t.Fatal(err)
 	}
 	f.task.PlanJSON = data

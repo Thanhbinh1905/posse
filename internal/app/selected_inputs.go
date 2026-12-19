@@ -14,14 +14,13 @@ import (
 
 	"github.com/thanhbinh1905/posse/internal/dispatch"
 	"github.com/thanhbinh1905/posse/internal/store"
-	"github.com/thanhbinh1905/posse/internal/taskplan"
 )
 
 const maxSelectedInputSize = 1 << 20
 const maxSelectedInputsSize = 8 << 20
 
-func freezeSelectedInputs(project store.Project, members []taskMember, selections []dispatch.InputSelection) ([]taskplan.Input, error) {
-	var result []taskplan.Input
+func freezeSelectedInputs(project store.Project, members []taskMember, selections []dispatch.InputSelection) ([]store.Input, error) {
+	var result []store.Input
 	total := 0
 	for _, selection := range selections {
 		root, relative := project.Root, selection.Path
@@ -78,7 +77,7 @@ func freezeSelectedInputs(project store.Project, members []taskMember, selection
 			return nil, fmt.Errorf("selected inputs exceed the 1 MiB per-file or 8 MiB total limit")
 		}
 		total += len(data)
-		input := taskplan.Select("selected-input", selection.Path, data)
+		input := store.Select("selected-input", selection.Path, data)
 		input.Use = selection.Use
 		result = append(result, input)
 	}
@@ -180,7 +179,7 @@ func selectedInputIgnored(root, relative string, memberInput, workspace bool) (b
 	return false, err
 }
 
-func writeSelectedInputFiles(taskHome string, inputs []taskplan.Input) error {
+func writeSelectedInputFiles(taskHome string, inputs []store.Input) error {
 	selected := false
 	for _, input := range inputs {
 		selected = selected || input.Role == "selected-input"
@@ -224,7 +223,7 @@ func writeSelectedInputFiles(taskHome string, inputs []taskplan.Input) error {
 	return nil
 }
 
-func selectedInputProtocol(taskHome string, inputs []taskplan.Input) string {
+func selectedInputProtocol(taskHome string, inputs []store.Input) string {
 	var text strings.Builder
 	for _, input := range inputs {
 		if input.Role != "selected-input" {

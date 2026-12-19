@@ -9,7 +9,6 @@ import (
 	"sort"
 
 	"github.com/thanhbinh1905/posse/internal/store"
-	"github.com/thanhbinh1905/posse/internal/taskplan"
 )
 
 type reportReviewTarget struct {
@@ -18,7 +17,7 @@ type reportReviewTarget struct {
 	ManifestJSON string `json:"manifest_json"`
 }
 
-func reportReviewPlanInputs(home string, project store.Project, report store.Task) ([]taskplan.Input, error) {
+func reportReviewPlanInputs(home string, project store.Project, report store.Task) ([]store.Input, error) {
 	if err := verifyReportBundle(home, project, report); err != nil {
 		return nil, err
 	}
@@ -60,11 +59,11 @@ func reportReviewPlanInputs(home string, project store.Project, report store.Tas
 		paths = append(paths, path)
 	}
 	sort.Strings(paths)
-	inputs := make([]taskplan.Input, 0, len(files)+1)
+	inputs := make([]store.Input, 0, len(files)+1)
 	for _, path := range paths {
-		inputs = append(inputs, taskplan.Select("review-round-file", path, files[path]))
+		inputs = append(inputs, store.Select("review-round-file", path, files[path]))
 	}
-	inputs = append(inputs, taskplan.Select("report-review-target", taskIDString(report.Seq), encoded))
+	inputs = append(inputs, store.Select("report-review-target", taskIDString(report.Seq), encoded))
 	return inputs, nil
 }
 

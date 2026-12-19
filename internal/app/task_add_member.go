@@ -9,7 +9,6 @@ import (
 	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/dispatch"
 	"github.com/thanhbinh1905/posse/internal/store"
-	"github.com/thanhbinh1905/posse/internal/taskplan"
 )
 
 func (s *Service) taskAddMember(ctx *axi.Context, args []string) error {
@@ -122,7 +121,7 @@ func (s *Service) taskAddMember(ctx *axi.Context, args []string) error {
 		return axi.Failure("member_invalid", "member "+repoName+" has no origin and cannot use PR delivery", false)
 	}
 	deleteBranch := cfg.MemberDeleteBranchOnMerge(repoName)
-	selected := taskplan.Member{Name: repoName, Path: repo.Path, Base: member.BaseRef, Target: member.TargetBranch, Delivery: member.MergeMode, DeleteBranchOnMerge: &deleteBranch}
+	selected := store.Member{Name: repoName, Path: repo.Path, Base: member.BaseRef, Target: member.TargetBranch, Delivery: member.MergeMode, DeleteBranchOnMerge: &deleteBranch}
 	if pinsBase(cfg, brief, repo.Name, repo.DefaultBranch) {
 		if selected.BaseCommit, err = selectedBaseCommit(ctx.Context, root, member.BaseRef); err != nil {
 			return err
@@ -170,10 +169,10 @@ func (s *Service) taskAddMember(ctx *axi.Context, args []string) error {
 			return axi.Failure("member_checkout_failed", "could not add "+repoName+" to the Task Sandbox", false, err.Error())
 		}
 		revised := *plan
-		revised.Execution.Members = append(append([]taskplan.Member(nil), plan.Execution.Members...), selected)
+		revised.Execution.Members = append(append([]store.Member(nil), plan.Execution.Members...), selected)
 		revised.Revision++
 		revised.PreviousSHA256 = plan.SHA256()
-		revised.MemberAdmissions = append(append([]taskplan.MemberAdmission(nil), plan.MemberAdmissions...), taskplan.MemberAdmission{
+		revised.MemberAdmissions = append(append([]store.MemberAdmission(nil), plan.MemberAdmissions...), store.MemberAdmission{
 			Repository: repoName, Scope: "member:" + repoName, Quote: quote, Actor: "lead", Source: "task add-member --user-approved",
 		})
 		if err := db.ReviseTaskPlanWithRepo(ctx.Context, task, revised, store.TaskRepo{Repo: repoName, WorktreePath: sandboxMemberPath, BaseRef: base, TargetBranch: member.TargetBranch, MergeMode: member.MergeMode}); err != nil {
@@ -191,7 +190,7 @@ func (s *Service) taskAddMember(ctx *axi.Context, args []string) error {
 	return s.send(ctx, []string{taskIDString(task.Seq), instruction})
 }
 
-func admittedChangeBrief(plan *taskplan.Plan) (dispatch.Brief, error) {
+func admittedChangeBrief(plan *store.Plan) (dispatch.Brief, error) {
 	for _, input := range plan.Inputs {
 		if input.Role != "brief" {
 			continue

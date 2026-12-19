@@ -20,7 +20,6 @@ import (
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
-	"github.com/thanhbinh1905/posse/internal/taskplan"
 	"github.com/thanhbinh1905/posse/internal/usage"
 )
 
@@ -1026,7 +1025,7 @@ func noticeTaskName(ctx context.Context, db *store.DB, projectID, id int64) stri
 
 // planWithTextInputs renders each frozen input as text so `show --full` is
 // readable; input bytes that are not valid UTF-8 stay base64 under bytes_base64.
-func planWithTextInputs(plan *taskplan.Plan) (any, error) {
+func planWithTextInputs(plan *store.Plan) (any, error) {
 	encoded, err := json.Marshal(plan)
 	if err != nil {
 		return nil, err

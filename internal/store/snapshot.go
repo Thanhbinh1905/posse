@@ -25,7 +25,6 @@ import (
 	"github.com/thanhbinh1905/posse/internal/confine"
 	"github.com/thanhbinh1905/posse/internal/execgroup"
 	dbgen "github.com/thanhbinh1905/posse/internal/store/sqlc"
-	"github.com/thanhbinh1905/posse/internal/taskplan"
 )
 
 func (db *DB) approvalSnapshots(ctx context.Context, taskID int64) ([]ApprovalSnapshot, error) {
@@ -85,10 +84,9 @@ type TaskSnapshot struct {
 	ReportReviews             []ReportReview       `toml:"report_reviews,omitempty"`
 	ReportAcceptance          *ReportAcceptance    `toml:"report_acceptance,omitempty"`
 	// Members and TaskRepos are set for a workspace Project only.
-	Members       []ProjectRepo     `toml:"members,omitempty"`
-	TaskRepos     []TaskRepo        `toml:"task_repos,omitempty"`
-	PlanRevisions []string          `toml:"plan_revisions,omitempty"`
-	LaunchUsage   []TaskLaunchUsage `toml:"launch_usage,omitempty"`
+	Members     []ProjectRepo     `toml:"members,omitempty"`
+	TaskRepos   []TaskRepo        `toml:"task_repos,omitempty"`
+	LaunchUsage []TaskLaunchUsage `toml:"launch_usage,omitempty"`
 	// ReviewTargets and ReviewVerdict are set for a Review Task only.
 	ReviewTargets []ReviewTarget `toml:"review_targets,omitempty"`
 	ReviewVerdict *ReviewVerdict `toml:"review_verdict,omitempty"`
@@ -464,21 +462,11 @@ func (db *DB) persistTask(ctx context.Context, taskID int64, persistProject bool
 	if err != nil {
 		return err
 	}
-	plans, err := db.TaskPlanRevisions(ctx, taskID)
-	if err != nil {
-		return err
-	}
 	launchUsage, err := db.TaskLaunchUsages(ctx, taskID)
 	if err != nil {
 		return err
 	}
-	if admitted != nil {
-		if len(plans) < admitted.Revision {
-			return fmt.Errorf("missing plan revision history for Task %d", taskID)
-		}
-		plans = plans[:admitted.Revision]
-	}
-	snapshot := TaskSnapshot{Version: 1, Project: project, Task: task, LaunchIdentities: identities, Approvals: approvals, InvalidatedReviewVerdicts: invalidatedReviewVerdicts, ReportReviews: reportReviews, ReportAcceptance: reportAcceptance, PlanRevisions: plans, LaunchUsage: launchUsage}
+	snapshot := TaskSnapshot{Version: 1, Project: project, Task: task, LaunchIdentities: identities, Approvals: approvals, InvalidatedReviewVerdicts: invalidatedReviewVerdicts, ReportReviews: reportReviews, ReportAcceptance: reportAcceptance, LaunchUsage: launchUsage}
 	if task.Type == "review" {
 		if snapshot.ReviewTargets, err = db.ReviewTargets(ctx, taskID); err != nil {
 			return err
@@ -1297,7 +1285,7 @@ func (db *DB) rebuild(ctx context.Context, snapshots []TaskSnapshot, projects ma
 	if _, err := tx.ExecContext(ctx, `DROP TRIGGER IF EXISTS greenhouse_review_requests_no_delete`); err != nil {
 		return err
 	}
-	for _, table := range []string{"task_review_usage", "greenhouse_review_requests", "task_launch_usage", "provider_finding_events", "fix_round_provider_findings", "provider_findings", "provider_finding_patterns", "review_cap_grants", "approvals", "events", "messages", "notices", "decision_evidence", "decisions", "decision_notice_cursors", "report_acceptances", "report_reviews", "signals", "actions", "resource_leases", "mounts", "project_runtime", "lead_start_claims", "validation_stage_results", "validation_candidates", "validation_fix_rounds", "branch_author_invalidated_verdicts", "branch_authorship", "review_dispositions", "review_carries", "review_finding_events", "review_findings", "review_patterns", "review_rounds", "review_receipts", "review_verdicts", "review_targets", "task_launch_identities", "task_plan_revisions", "task_repos", "project_repos", "repo_watch_state", "pr_observations", "project_watch_state"} {
+	for _, table := range []string{"task_review_usage", "greenhouse_review_requests", "task_launch_usage", "provider_finding_events", "fix_round_provider_findings", "provider_findings", "provider_finding_patterns", "review_cap_grants", "approvals", "events", "messages", "notices", "decision_evidence", "decisions", "decision_notice_cursors", "report_acceptances", "report_reviews", "signals", "actions", "resource_leases", "mounts", "project_runtime", "lead_start_claims", "validation_stage_results", "validation_candidates", "validation_fix_rounds", "branch_author_invalidated_verdicts", "branch_authorship", "review_dispositions", "review_carries", "review_finding_events", "review_findings", "review_patterns", "review_rounds", "review_receipts", "review_verdicts", "review_targets", "task_launch_identities", "task_repos", "project_repos", "repo_watch_state", "pr_observations", "project_watch_state"} {
 		if _, err := tx.ExecContext(ctx, "DELETE FROM "+table); err != nil {
 			return err
 		}
@@ -1345,7 +1333,7 @@ func (db *DB) rebuild(ctx context.Context, snapshots []TaskSnapshot, projects ma
 			if err != nil {
 				return err
 			}
-			db.attachPlanLoader(&task, true)
+			db.attachPlanLoader(&task)
 		}
 		if task.ReportKind != "" && (task.Type != "research" || task.ReportKind != "spec" && task.ReportKind != "tickets") {
 			return fmt.Errorf("invalid Report kind in snapshot for t%d", task.Seq)
@@ -1393,32 +1381,8 @@ func (db *DB) rebuild(ctx context.Context, snapshots []TaskSnapshot, projects ma
 				return err
 			}
 		}
-		var previous *taskplan.Plan
-		for index, data := range snapshot.PlanRevisions {
-			plan, err := db.loadAdmittedPlan(task.ID, data, index+1)
-			if err != nil {
-				return fmt.Errorf("rebuild t%d plan: %w", task.Seq, err)
-			}
-			if plan.Revision != index+1 || index == 0 && plan.PreviousSHA256 != "" || previous != nil && plan.PreviousSHA256 != previous.SHA256() {
-				return fmt.Errorf("invalid execution plan revision history for t%d", task.Seq)
-			}
-			storedData, err := db.externalizePlanJSON(data)
-			if err != nil {
-				return err
-			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO task_plan_revisions(task_id,revision,plan_json) VALUES(?,?,?)`, task.ID, plan.Revision, storedData); err != nil {
-				return err
-			}
-			previous = plan
-		}
-		if task.PlanJSON != "" || previous != nil {
-			plan, err := task.AdmittedPlan()
-			if err != nil {
-				return err
-			}
-			if plan == nil || previous == nil || plan.SHA256() != previous.SHA256() {
-				return fmt.Errorf("execution plan history does not match t%d", task.Seq)
-			}
+		if _, err := task.AdmittedPlan(); err != nil {
+			return fmt.Errorf("rebuild t%d: %w", task.Seq, err)
 		}
 		for _, identity := range snapshot.LaunchIdentities {
 			if identity.TaskID != 0 && identity.TaskID != task.ID {
