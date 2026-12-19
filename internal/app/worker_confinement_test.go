@@ -808,7 +808,7 @@ func TestConfinedWorkerAcquiresEveryLockFile(t *testing.T) {
 		filepath.Join(commonDir, "posse-sync.lock"),
 	}
 	child := exec.Command(os.Args[0], "-test.run=^TestConfinedLockChild$")
-	child.Env = append(os.Environ(), "TMPDIR="+f.scratch, "POSSE_TEST_LOCK_POLICY="+string(policy), "POSSE_TEST_LOCK_PATHS="+strings.Join(locks, "\n"))
+	child.Env = append(os.Environ(), confine.MarkerEnv+"=", workerHomeEnv+"=", "POSSE_TASK_ID=", "TMPDIR="+f.scratch, "POSSE_TEST_LOCK_POLICY="+string(policy), "POSSE_TEST_LOCK_PATHS="+strings.Join(locks, "\n"))
 	if output, err := child.CombinedOutput(); err != nil {
 		t.Fatalf("confined Worker could not take every Posse lock: %v\n%s", err, output)
 	}
