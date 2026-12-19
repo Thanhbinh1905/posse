@@ -280,6 +280,7 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 		// not a mutable feature/release branch. The plan retains its name.
 		task.BaseRef = plan.Execution.BaseCommit
 	}
+	task.SkillsJSON = marshalJSON(planRoleSkills(&plan))
 	task.PlanJSON, err = plan.Encode()
 	if err != nil {
 		return admittedPlanFailure(err)
@@ -450,7 +451,7 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 	launch := 0
 	err = s.runActionStep(ctx.Context, db, intent, "agent.sequence", func() error {
 		var launchErr error
-		launch, launchErr = db.NextTaskLaunchWithIdentity(ctx.Context, taskID, resolution.Profile, launchIdentity.ConfiguredModel, launchIdentity.ModelKnown)
+		launch, launchErr = db.RecordLaunch(ctx.Context, taskID, resolution.Resolved.Kind, launchIdentity)
 		return launchErr
 	})
 	if err != nil {
@@ -2057,7 +2058,7 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 	}
 	if err := track("agent.sequence", func() error {
 		var launchErr error
-		launch, launchErr = db.NextTaskLaunchWithIdentity(ctx, task.ID, profileName, launchIdentity.ConfiguredModel, launchIdentity.ModelKnown)
+		launch, launchErr = db.RecordLaunch(ctx, task.ID, profile.Kind, launchIdentity)
 		return launchErr
 	}); err != nil {
 		return failure(err)

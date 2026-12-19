@@ -327,10 +327,6 @@ func TestExplicitPlanRevisionInvalidatesEvidence(t *testing.T) {
 	if err != nil || len(repos) != 1 || repos[0].GatedSHA != "" {
 		t.Fatalf("revision did not invalidate Member evidence: %#v %v", repos, err)
 	}
-	identities, err := db.TaskLaunchIdentities(ctx, id)
-	if err != nil || len(identities) != 2 || identities[0].ModelKnown || identities[0].ConfiguredModel != "" || identities[0].PlanRevision != 1 || identities[1].PlanRevision != 2 {
-		t.Fatalf("revision inferred unknown identity or lost revisions: %#v %v", identities, err)
-	}
 }
 
 func TestDependencyPlanRevisionRejectsCycleThroughLandedRethinkSuccessor(t *testing.T) {

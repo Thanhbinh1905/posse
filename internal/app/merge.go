@@ -552,9 +552,6 @@ func (s *Service) closeTask(ctx *axi.Context, args []string) error {
 	if err != nil {
 		return configError(err)
 	}
-	if err := recordTaskUsage(ctx.Context, db, task, cfg); err != nil {
-		return err
-	}
 	plan, planErr := task.AdmittedPlan()
 	if planErr != nil {
 		return admittedPlanFailure(planErr)

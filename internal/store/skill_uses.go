@@ -2,20 +2,11 @@ package store
 
 import (
 	"context"
-	"time"
 )
-
-// RecordTaskSkillUse counts one invocation of skill by the Worker of a Task.
-func (db *DB) RecordTaskSkillUse(ctx context.Context, taskID int64, skill string) error {
-	now := time.Now().UnixMilli()
-	_, err := db.ExecContext(ctx, `INSERT INTO task_skill_uses(task_id, skill, uses, first_at, last_at) VALUES (?,?,1,?,?)
-		ON CONFLICT(task_id, skill) DO UPDATE SET uses=uses+1, last_at=excluded.last_at`, taskID, skill, now, now)
-	return err
-}
 
 // TaskSkillUses maps each skill the Worker of a Task invoked to its count.
 func (db *DB) TaskSkillUses(ctx context.Context, taskID int64) (map[string]int, error) {
-	rows, err := db.QueryContext(ctx, `SELECT skill, uses FROM task_skill_uses WHERE task_id=?`, taskID)
+	rows, err := db.QueryContext(ctx, `SELECT json_extract(data_json,'$.skill'), count(*) FROM events WHERE task_id=? AND kind='skill' AND json_extract(data_json,'$.skill') IS NOT NULL GROUP BY 1`, taskID)
 	if err != nil {
 		return nil, err
 	}

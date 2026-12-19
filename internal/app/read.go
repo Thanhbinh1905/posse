@@ -20,7 +20,6 @@ import (
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
-	"github.com/thanhbinh1905/posse/internal/usage"
 )
 
 type projectSummary struct {
@@ -74,34 +73,35 @@ type activeTaskSummary struct {
 }
 
 type taskSummary struct {
-	ID                    string       `json:"id"`
-	Type                  string       `json:"type"`
-	State                 string       `json:"state"`
-	Declared              string       `json:"declared,omitempty"`
-	CloseReason           string       `json:"close_reason,omitempty"`
-	DoneRefused           string       `json:"done_refused,omitempty"`
-	Agent                 string       `json:"agent,omitempty"`
-	AgentMismatch         string       `json:"agent_mismatch,omitempty"`
-	Title                 string       `json:"title"`
-	Name                  string       `json:"name"`
-	PRState               string       `json:"pr_state,omitempty"`
-	PRURL                 string       `json:"pr_url,omitempty"`
-	WorkerWorkspaceLayout string       `json:"worker_workspace_layout,omitempty"`
-	Profile               string       `json:"profile,omitempty"`
-	Branch                string       `json:"branch,omitempty"`
-	Reason                string       `json:"reason,omitempty"`
-	Decisions             []int64      `json:"decisions,omitempty"`
-	Issues                []string     `json:"issues,omitempty"`
-	Refs                  []string     `json:"refs,omitempty"`
-	CreatedAt             string       `json:"created_at,omitempty"`
-	Age                   string       `json:"age,omitempty"`
-	After                 []string     `json:"after,omitempty"`
-	WaitReason            string       `json:"wait_reason,omitempty"`
-	Ticket                string       `json:"ticket,omitempty"`
-	CI                    string       `json:"ci,omitempty"`
-	Intent                string       `json:"intent,omitempty"`
-	LastSignal            string       `json:"last_signal,omitempty"`
-	Usage                 usage.Counts `json:"usage"`
+	ID                    string   `json:"id"`
+	Type                  string   `json:"type"`
+	State                 string   `json:"state"`
+	Declared              string   `json:"declared,omitempty"`
+	CloseReason           string   `json:"close_reason,omitempty"`
+	DoneRefused           string   `json:"done_refused,omitempty"`
+	Agent                 string   `json:"agent,omitempty"`
+	AgentMismatch         string   `json:"agent_mismatch,omitempty"`
+	Title                 string   `json:"title"`
+	Name                  string   `json:"name"`
+	PRState               string   `json:"pr_state,omitempty"`
+	PRURL                 string   `json:"pr_url,omitempty"`
+	WorkerWorkspaceLayout string   `json:"worker_workspace_layout,omitempty"`
+	Profile               string   `json:"profile,omitempty"`
+	Harness               string   `json:"harness"`
+	Model                 string   `json:"model"`
+	Branch                string   `json:"branch,omitempty"`
+	Reason                string   `json:"reason,omitempty"`
+	Decisions             []int64  `json:"decisions,omitempty"`
+	Issues                []string `json:"issues,omitempty"`
+	Refs                  []string `json:"refs,omitempty"`
+	CreatedAt             string   `json:"created_at,omitempty"`
+	Age                   string   `json:"age,omitempty"`
+	After                 []string `json:"after,omitempty"`
+	WaitReason            string   `json:"wait_reason,omitempty"`
+	Ticket                string   `json:"ticket,omitempty"`
+	CI                    string   `json:"ci,omitempty"`
+	Intent                string   `json:"intent,omitempty"`
+	LastSignal            string   `json:"last_signal,omitempty"`
 }
 
 type noticeSummary struct {
@@ -487,7 +487,7 @@ func (s *Service) projectStatus(ctx *axi.Context, parsed parsedArgs) error {
 		}
 	}
 	for _, task := range tasks {
-		row := taskSummary{ID: taskIDString(task.Seq), Type: task.Type, State: string(task.State), Declared: task.Declared, CloseReason: task.CloseReason, DoneRefused: task.DoneRefused, Title: task.Title, Name: taskDisplayName(task), Profile: task.Profile, Usage: taskUsage(ctx.Context, db, task, cfg)}
+		row := taskSummary{ID: taskIDString(task.Seq), Type: task.Type, State: string(task.State), Declared: task.Declared, CloseReason: task.CloseReason, DoneRefused: task.DoneRefused, Title: task.Title, Name: taskDisplayName(task), Profile: task.Profile, Harness: task.Harness, Model: task.Model}
 		row.Agent = task.AgentStatus
 		if herdrSnapshot != nil && task.State == store.StateActive {
 			if pane, found := findTaskPane(herdrSnapshot.Panes, task); found && isLegacyWorkerWorkspace(*herdrSnapshot, project, task, pane) {
@@ -555,7 +555,7 @@ func queuedTaskWaitReason(ctx context.Context, db *store.DB, project store.Proje
 		}
 	}
 	if plan != nil {
-		command := agentCLIName(plan.Launch.Profile.Kind)
+		command := agentCLIName(task.Harness)
 		if _, err := lookPathOutsidePrivateHomes(command, filepath.Dir(db.Path)); err != nil {
 			return fmt.Sprintf("waiting for required harness unavailable: %s is not installed on the recorded User shell PATH or service PATH", command), nil
 		}
@@ -641,26 +641,6 @@ func briefSection(body, heading string) string {
 	return strings.TrimSpace(strings.Join(section, "\n"))
 }
 
-func sessionTaskUsage(task store.Task, cfg config.Config) usage.Counts {
-	kind := task.AgentSessionKind
-	if kind == "" {
-		if plan, err := task.AdmittedPlan(); err == nil && plan != nil {
-			kind = plan.Launch.Profile.Kind
-		} else if profile, ok := cfg.Profiles[task.Profile]; ok {
-			kind = profile.Kind
-		}
-	}
-	return usage.Read(kind, agentSessionID(kind, task.AgentSession), task.WorktreePath)
-}
-
-func taskUsage(ctx context.Context, db *store.DB, task store.Task, cfg config.Config) usage.Counts {
-	total, err := db.TaskUsageTotal(ctx, task.ID)
-	if err != nil || !total.Known {
-		return sessionTaskUsage(task, cfg)
-	}
-	return usage.Counts{Input: total.Input, Output: total.Output, CacheRead: total.CacheRead, CacheWrite: total.CacheWrite, CostUSD: total.CostUSD, CostKnown: total.KnownCost, Known: true}
-}
-
 func (s *Service) taskStatus(ctx *axi.Context, args []string) error {
 	parsed, err := parseArgs("status", args, map[string]flagSpec{"all": {boolean: true}, "full": {boolean: true}})
 	if err != nil {
@@ -713,7 +693,7 @@ func (s *Service) taskStatus(ctx *axi.Context, args []string) error {
 		}
 	}
 	id := taskIDString(task.Seq)
-	view := map[string]any{"id": id, "type": task.Type, "state": string(task.State), "title": task.Title, "name": taskDisplayName(task), "profile": task.Profile, "usage": taskUsage(ctx.Context, db, task, cfg)}
+	view := map[string]any{"id": id, "type": task.Type, "state": string(task.State), "title": task.Title, "name": taskDisplayName(task), "profile": task.Profile, "harness": task.Harness, "model": task.Model}
 	for key, value := range map[string]string{"declared": task.Declared, "close_reason": task.CloseReason, "done_refused": task.DoneRefused} {
 		if value != "" {
 			view[key] = value
@@ -789,7 +769,7 @@ func (s *Service) taskStatus(ctx *axi.Context, args []string) error {
 			return err
 		}
 	}
-	if err := taskSkillUseView(ctx.Context, db, home, project, task, plan, view); err != nil {
+	if err := taskSkillUseView(ctx.Context, db, home, project, task, view); err != nil {
 		return err
 	}
 	issues, refs, err := taskIssueReferences(home, project, task)

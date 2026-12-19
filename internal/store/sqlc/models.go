@@ -89,6 +89,7 @@ type Task struct {
 	CloseReason          string
 	MembersJson          sql.NullString
 	AfterJson            sql.NullString
-	Harness              sql.NullString
-	Model                sql.NullString
+	Harness              string
+	Model                string
+	SkillsJson           string
 }

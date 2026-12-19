@@ -16,10 +16,6 @@
 # from external input are not inferred. Unlike #1618 this is not live DB history.
 # Lead words: whitespace-separated words in internal/project/assets/lead.md,
 # before the wake paragraph, preferences and knowledge are filled in.
-# Tokens per Change Task: median of input, output, cache read and cache write
-# tokens in task_launch_usage over the last 20 landed Change Tasks of the posse
-# Project in $POSSE_HOME/posse.db. Report only; Tasks without usage rows are
-# left out and counted.
 # Targets are from #1618. Production's 42000 goal is stricter than its 60000 floor.
 # --check [<base>] also fails on a Go file, test or generated, over 1000 lines
 # unless scripts/file-length-ceilings records a higher ceiling for it. Given a
@@ -220,29 +216,3 @@ printf 'failure_codes: %s target <= 60\n' "$failures"
 printf 'sql_tables: %s target <= 15\n' "$tables"
 printf 'notice_kinds: %s target <= 15\n' "$notices"
 printf 'lead_instruction_words: %s target <= 1000\n' "$words"
-
-python3 -I - "${POSSE_HOME:-$HOME/.posse}/posse.db" <<'EOF'
-import pathlib
-import sqlite3
-import statistics
-import sys
-
-try:
-    db = sqlite3.connect(pathlib.Path(sys.argv[1]).resolve().as_uri() + "?mode=ro", uri=True)
-    rows = db.execute("""
-        SELECT (SELECT SUM(input_tokens + output_tokens + cache_read_tokens + cache_write_tokens)
-                FROM task_launch_usage WHERE task_id = t.id)
-        FROM tasks t
-        JOIN projects p ON p.id = t.project_id
-        JOIN transitions m ON m.task_id = t.id AND m.to_state = 'merged'
-        WHERE p.name = 'posse' AND t.type = 'change'
-        GROUP BY t.id
-        ORDER BY MAX(m.at) DESC
-        LIMIT 20""").fetchall()
-except sqlite3.Error as error:
-    print(f"median_tokens_per_change_task: unknown ({error})")
-    sys.exit()
-known = [tokens for (tokens,) in rows if tokens is not None]
-median = round(statistics.median(known)) if known else "unknown"
-print(f"median_tokens_per_change_task: {median} ({len(known)} of the last {len(rows)} landed Change Tasks have usage)")
-EOF

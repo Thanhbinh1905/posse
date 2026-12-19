@@ -11,7 +11,6 @@ import (
 
 	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/cli"
-	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/runtime"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
@@ -85,13 +84,6 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 	}
 	project, err := db.ProjectByID(ctx.Context, task.ProjectID)
 	if err != nil {
-		return err
-	}
-	cfg, err := config.Load(home, project.Name)
-	if err != nil {
-		return configError(err)
-	}
-	if err := recordTaskUsage(ctx.Context, db, task, cfg); err != nil {
 		return err
 	}
 	data := map[string]any{}

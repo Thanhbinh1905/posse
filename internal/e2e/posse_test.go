@@ -1921,3 +1921,18 @@ func moduleRoot(t *testing.T) string {
 	}
 	return root
 }
+func runPosseAllowFailure(f *workerTabsFixture, dir string, env []string, args ...string) (string, error) {
+	cli := app.New("", nil).CLI()
+	actualArgs, agentOnly, changed := normalizeE2ECLIArgs(cli.Root, args)
+	command := exec.Command(f.binary, actualArgs...)
+	command.Dir, command.Env = dir, env
+	output, err := command.CombinedOutput()
+	if agentOnly && changed {
+		if value, decodeErr := axi.DecodeCLIOutput(string(output)); decodeErr == nil {
+			if encoded, marshalErr := json.Marshal(value); marshalErr == nil {
+				output = encoded
+			}
+		}
+	}
+	return string(output), err
+}

@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -39,7 +40,7 @@ func planRoleSkills(plan *store.Plan) []string {
 		return nil
 	}
 	platform := setupassets.PlatformSkillNames()
-	var names []string
+	names := []string{}
 	for _, input := range plan.Inputs {
 		if input.Role == "skill" && !slices.Contains(platform, input.Source) {
 			names = append(names, input.Source)
@@ -164,15 +165,39 @@ func roleSkillChecklist(skills []string, step string, uses map[string]int, recor
 	return checks
 }
 
+func configuredSkills(task store.Task) ([]string, error) {
+	var names []string
+	if task.SkillsJSON != "" {
+		if err := json.Unmarshal([]byte(task.SkillsJSON), &names); err != nil {
+			return nil, err
+		}
+	}
+	return names, nil
+}
+
+func applicableSkills(task store.Task) ([]string, error) {
+	names, err := configuredSkills(task)
+	if err != nil || len(names) == 0 {
+		return nil, err
+	}
+	var members []store.Member
+	if task.MembersJSON != "" {
+		if err := json.Unmarshal([]byte(task.MembersJSON), &members); err != nil {
+			return nil, err
+		}
+	}
+	return taskRoleSkills(task, names, members...), nil
+}
+
 // unusedRoleSkills lists the configured role skills with 0 recorded uses.
 // It returns nil when Posse does not record uses for the Task: they are
 // unknown there, not zero.
 func unusedRoleSkills(ctx context.Context, db *store.DB, home string, project store.Project, task store.Task) ([]string, error) {
-	plan, err := task.AdmittedPlan()
-	if err != nil || plan == nil {
+	skills, err := applicableSkills(task)
+	if err != nil || len(skills) == 0 {
 		return nil, err
 	}
-	if !skillUsesRecorded(plan, skillUseRecordingInstalled(home, project.Name, task.Seq)) {
+	if !skillUsesRecorded(task.Harness, skillUseRecordingInstalled(home, project.Name, task.Seq)) {
 		return nil, nil
 	}
 	uses, err := db.TaskSkillUses(ctx, task.ID)
@@ -180,7 +205,7 @@ func unusedRoleSkills(ctx context.Context, db *store.DB, home string, project st
 		return nil, err
 	}
 	var unused []string
-	for _, name := range taskRoleSkills(task, planRoleSkills(plan), plan.Execution.Members...) {
+	for _, name := range skills {
 		if uses[name] == 0 {
 			unused = append(unused, name)
 		}
@@ -220,8 +245,8 @@ func withoutDiffSkills(skills []string, noCommits bool) []string {
 // skillUsesKnown is false when the Task has configured skills whose use its
 // harness cannot report.
 func skillUsesKnown(home string, project store.Project, task store.Task) bool {
-	plan, err := task.AdmittedPlan()
-	return err != nil || len(planRoleSkills(plan)) == 0 || skillUsesRecorded(plan, skillUseRecordingInstalled(home, project.Name, task.Seq))
+	skills, err := configuredSkills(task)
+	return err == nil && len(skills) == 0 || skillUsesRecorded(task.Harness, skillUseRecordingInstalled(home, project.Name, task.Seq))
 }
 
 // withUnusedRoleSkills appends the skills with 0 recorded uses to a Lead
@@ -233,23 +258,23 @@ func withUnusedRoleSkills(summary string, unused []string) string {
 	return summary + "; role skills with 0 recorded uses: " + quotedSkillNames(unused)
 }
 
-func skillUsesRecorded(plan *store.Plan, recordingInstalled bool) bool {
-	return plan != nil && recordingInstalled && (plan.Launch.Profile.Kind == "claude" || plan.Launch.Profile.Kind == "pi" || plan.Launch.Profile.Kind == "codex" || plan.Launch.Profile.Kind == "opencode")
+func skillUsesRecorded(harness string, recordingInstalled bool) bool {
+	return recordingInstalled && (harness == "claude" || harness == "pi" || harness == "codex" || harness == "opencode")
 }
 
 // taskSkillChecklist is the `skill_checklist` field of publish and done
 // output. It returns nil when no loaded role skill applies to step.
 func taskSkillChecklist(ctx context.Context, db *store.DB, home string, project store.Project, task store.Task, step string) ([]axi.Field, error) {
-	plan, err := task.AdmittedPlan()
-	if err != nil || plan == nil {
+	skills, err := applicableSkills(task)
+	if err != nil || len(skills) == 0 {
 		return nil, err
 	}
 	uses, err := db.TaskSkillUses(ctx, task.ID)
 	if err != nil {
 		return nil, err
 	}
-	usesRecorded := skillUsesRecorded(plan, skillUseRecordingInstalled(home, project.Name, task.Seq)) || len(uses) > 0
-	checks := roleSkillChecklist(taskRoleSkills(task, planRoleSkills(plan), plan.Execution.Members...), step, uses, usesRecorded)
+	usesRecorded := skillUsesRecorded(task.Harness, skillUseRecordingInstalled(home, project.Name, task.Seq)) || len(uses) > 0
+	checks := roleSkillChecklist(skills, step, uses, usesRecorded)
 	if len(checks) == 0 {
 		return nil, nil
 	}
@@ -261,16 +286,16 @@ func taskSkillChecklist(ctx context.Context, db *store.DB, home string, project 
 }
 
 // taskSkillUseView reports how often the Worker invoked each role skill.
-func taskSkillUseView(ctx context.Context, db *store.DB, home string, project store.Project, task store.Task, plan *store.Plan, view map[string]any) error {
-	skills := planRoleSkills(plan)
-	if len(skills) == 0 {
-		return nil
+func taskSkillUseView(ctx context.Context, db *store.DB, home string, project store.Project, task store.Task, view map[string]any) error {
+	skills, err := configuredSkills(task)
+	if err != nil || len(skills) == 0 {
+		return err
 	}
 	uses, err := db.TaskSkillUses(ctx, task.ID)
 	if err != nil {
 		return err
 	}
-	if len(uses) == 0 && !skillUsesRecorded(plan, skillUseRecordingInstalled(home, project.Name, task.Seq)) {
+	if len(uses) == 0 && !skillUsesRecorded(task.Harness, skillUseRecordingInstalled(home, project.Name, task.Seq)) {
 		view["skill_uses_recorded_by"] = "skills_unverified: no harness skill events recorded"
 		return nil
 	}

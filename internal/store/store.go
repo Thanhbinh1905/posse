@@ -566,7 +566,7 @@ func (db *DB) TaskEverWorked(ctx context.Context, taskID int64) (bool, error) {
 }
 
 func (db *DB) CreateTask(ctx context.Context, projectID int64, task Task) (int64, error) {
-	planJSON, err := db.bindTaskPlan(task, task.Seq)
+	planJSON, err := db.bindTaskPlan(&task, task.Seq)
 	if err != nil {
 		return 0, err
 	}
@@ -585,7 +585,7 @@ func (db *DB) CreateTask(ctx context.Context, projectID int64, task Task) (int64
 	queries := db.queries.WithTx(tx.Tx)
 	result, err := queries.InsertTask(ctx, dbgen.InsertTaskParams{
 		ProjectID: projectID, Seq: int64(task.Seq), Type: task.Type, ReviewsTaskID: nullableID(task.ReviewsTaskID),
-		Title: task.Title, PrTitle: task.PRTitle, ShortName: task.ShortName, State: string(task.State), Profile: task.Profile, DispatchRule: task.DispatchRule,
+		Title: task.Title, PrTitle: task.PRTitle, ShortName: task.ShortName, State: string(task.State), Profile: task.Profile, Harness: task.Harness, Model: task.Model, SkillsJson: task.SkillsJSON, DispatchRule: task.DispatchRule,
 		MergeMode: task.MergeMode, AutonomyReview: task.AutonomyReview, AutonomyMerge: task.AutonomyMerge,
 		Branch: task.Branch, BaseRef: task.BaseRef, TargetBranch: task.TargetBranch, WorktreePath: task.WorktreePath,
 		HerdrWorkspaceID: task.HerdrWorkspaceID, PaneID: task.PaneID, PaneLabel: task.PaneLabel,
@@ -656,6 +656,10 @@ type Task struct {
 	// DoneRefused holds the skills of a refused done newer than any declaration.
 	DoneRefused          string         `toml:"-"`
 	Profile              string         `toml:"profile"`
+	Harness              string         `toml:"harness"`
+	Model                string         `toml:"model"`
+	SkillsJSON           string         `toml:"-"`
+	MembersJSON          string         `toml:"-"`
 	DispatchRule         string         `toml:"dispatch_rule"`
 	PlanJSON             string         `toml:"plan_json,omitempty"`
 	MergeMode            string         `toml:"landing_mode"`
@@ -800,7 +804,7 @@ func (db *DB) createTaskWithSequence(ctx context.Context, projectID int64, proje
 			return 0, 0, ErrTaskBranchExists
 		}
 	}
-	planJSON, err := db.bindTaskPlan(task, seq)
+	planJSON, err := db.bindTaskPlan(&task, seq)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -816,11 +820,11 @@ func (db *DB) createTaskWithSequence(ctx context.Context, projectID int64, proje
 	if task.State == StateQueued && task.Branch != "" {
 		return 0, 0, fmt.Errorf("queued Task cannot have a branch")
 	}
-	err = tx.QueryRowContext(ctx, `INSERT INTO tasks(project_id,seq,type,reviews_task_id,title,short_name,state,profile,dispatch_rule,landing_mode,autonomy_review,autonomy_land,branch,base_ref,target_branch,worktree_path,pane_label,created_at,updated_at,plan_json,report_kind,workflow_run_id,plan_revision)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'posse:' || ? || ':t' || ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+	err = tx.QueryRowContext(ctx, `INSERT INTO tasks(project_id,seq,type,reviews_task_id,title,short_name,state,profile,dispatch_rule,landing_mode,autonomy_review,autonomy_land,branch,base_ref,target_branch,worktree_path,pane_label,created_at,updated_at,plan_json,report_kind,workflow_run_id,plan_revision,harness,model,skills_json)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'posse:' || ? || ':t' || ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
 		projectID, seq, task.Type, nullableID(task.ReviewsTaskID), task.Title, task.ShortName, string(task.State), task.Profile, task.DispatchRule,
 		task.MergeMode, task.AutonomyReview, task.AutonomyMerge, task.Branch, task.BaseRef, task.TargetBranch, task.WorktreePath,
-		projectName, seq, now, now, planJSON, task.ReportKind, "", storedPlanRevision(planJSON)).Scan(&id)
+		projectName, seq, now, now, planJSON, task.ReportKind, "", storedPlanRevision(planJSON), task.Harness, task.Model, task.SkillsJSON).Scan(&id)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -1024,6 +1028,10 @@ func (db *DB) NextTaskLaunch(ctx context.Context, taskID int64) (int, error) {
 // false when the configured model is absent or an override prevents Posse from
 // identifying the effective configured value.
 func (db *DB) NextTaskLaunchWithIdentity(ctx context.Context, taskID int64, profile, configuredModel string, modelKnown bool) (int, error) {
+	return db.RecordLaunch(ctx, taskID, "", TaskLaunchIdentity{Profile: profile, ConfiguredModel: configuredModel, ModelKnown: modelKnown})
+}
+
+func (db *DB) RecordLaunch(ctx context.Context, taskID int64, harness string, identity TaskLaunchIdentity) (int, error) {
 	tx, err := db.beginTxWithRetry(ctx)
 	if err != nil {
 		return 0, err
@@ -1031,13 +1039,19 @@ func (db *DB) NextTaskLaunchWithIdentity(ctx context.Context, taskID int64, prof
 	defer tx.Rollback()
 	now := time.Now().UnixMilli()
 	var launches int
-	if err := tx.QueryRowContext(ctx, `UPDATE tasks SET launches=launches+1,updated_at=? WHERE id=? RETURNING launches`, now, taskID).Scan(&launches); err != nil {
+	var revision int
+	model := identity.ConfiguredModel
+	if !identity.ModelKnown {
+		model = ""
+	}
+	if err := tx.QueryRowContext(ctx, `UPDATE tasks SET launches=launches+1,
+ profile=coalesce(nullif(profile,''),?),harness=coalesce(nullif(?,''),harness),model=?,updated_at=?
+ WHERE id=? RETURNING launches,plan_revision,harness`, identity.Profile, harness, model, now, taskID).Scan(&launches, &revision, &harness); err != nil {
 		return 0, err
 	}
-	if modelKnown && strings.TrimSpace(configuredModel) == "" {
-		modelKnown = false
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO task_launch_identities(task_id,launch_number,profile_name,configured_model,model_known,plan_revision) SELECT id,?,?,?,?,plan_revision FROM tasks WHERE id=?`, launches, profile, configuredModel, modelKnown, taskID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE actions SET payload_json=json_set(payload_json,'$.launch',
+ json_object('number',?,'profile',?,'harness',?,'model',?,'known',?,'revision',?))
+ WHERE task_id=? AND state='pending' AND kind IN ('launch','relaunch')`, launches, identity.Profile, harness, identity.ConfiguredModel, identity.ModelKnown, revision, taskID); err != nil {
 		return 0, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -1050,7 +1064,7 @@ func (db *DB) NextTaskLaunchWithIdentity(ctx context.Context, taskID int64, prof
 // for each launch. Missing rows remain visible through the caller's comparison
 // of these rows with Task.Launches; they are not reconstructed from current config.
 func (db *DB) TaskLaunchIdentities(ctx context.Context, taskID int64) ([]TaskLaunchIdentity, error) {
-	rows, err := db.QueryContext(ctx, `SELECT task_id,launch_number,profile_name,configured_model,model_known,plan_revision FROM task_launch_identities WHERE task_id=? ORDER BY launch_number`, taskID)
+	rows, err := db.QueryContext(ctx, `SELECT task_id, payload_json->>'$.launch.number',payload_json->>'$.launch.profile', payload_json->>'$.launch.model', payload_json->>'$.launch.known',payload_json->>'$.launch.revision' FROM actions WHERE task_id=? AND kind IN ('launch','relaunch') AND json_type(payload_json,'$.launch')='object' ORDER BY id`, taskID)
 	if err != nil {
 		return nil, err
 	}
@@ -1982,7 +1996,7 @@ func (db *DB) SpawningLaunchTasks(ctx context.Context, projectID int64) ([]Task,
 	}
 	tasks := make([]Task, 0, len(rows))
 	for _, row := range rows {
-		task := Task{ID: row.ID, ProjectID: row.ProjectID, Seq: int(row.Seq), State: State(row.State), Profile: row.Profile, DispatchRule: row.DispatchRule, PaneID: row.PaneID, PaneLabel: row.PaneLabel, PlanRevision: int(row.PlanRevision)}
+		task := Task{ID: row.ID, ProjectID: row.ProjectID, Seq: int(row.Seq), State: State(row.State), Profile: row.Profile, Harness: row.Harness, Model: row.Model, SkillsJSON: row.SkillsJson, DispatchRule: row.DispatchRule, PaneID: row.PaneID, PaneLabel: row.PaneLabel, PlanRevision: int(row.PlanRevision)}
 		db.attachPlanLoader(&task)
 		tasks = append(tasks, task)
 	}
@@ -2059,7 +2073,7 @@ func (db *DB) LiveTasks(ctx context.Context, projectID int64) ([]Task, error) {
 func (db *DB) taskFromLiveDB(row dbgen.LiveTasksRow) Task {
 	task := Task{
 		ID: row.ID, ProjectID: row.ProjectID, Seq: int(row.Seq), Type: row.Type, ReviewsTaskID: nullableInt64(row.ReviewsTaskID),
-		Title: row.Title, PRTitle: row.PrTitle, ShortName: row.ShortName, State: State(row.State), Profile: row.Profile, DispatchRule: row.DispatchRule,
+		Title: row.Title, PRTitle: row.PrTitle, ShortName: row.ShortName, State: State(row.State), MembersJSON: row.MembersJson.String, Profile: row.Profile, Harness: row.Harness, Model: row.Model, SkillsJSON: row.SkillsJson, DispatchRule: row.DispatchRule,
 		MergeMode: row.MergeMode, AutonomyReview: row.AutonomyReview, AutonomyMerge: row.AutonomyMerge, Branch: row.Branch, BaseRef: row.BaseRef,
 		TargetBranch: row.TargetBranch, WorktreePath: row.WorktreePath, Launches: int(row.Launches), GatedSHA: row.GatedSha,
 		HerdrWorkspaceID: row.HerdrWorkspaceID, PaneID: row.PaneID, PaneLabel: row.PaneLabel, AgentName: row.AgentName, AgentSession: row.AgentSession,
@@ -2087,7 +2101,7 @@ func (db *DB) taskFromDB(row dbgen.Task) Task {
 		reviewsTaskID = row.ReviewsTaskID.Int64
 	}
 	task := Task{ID: row.ID, ProjectID: row.ProjectID, Seq: int(row.Seq), Type: row.Type, ReviewsTaskID: reviewsTaskID,
-		Title: row.Title, PRTitle: row.PrTitle, ShortName: row.ShortName, State: State(row.State), CloseReason: row.CloseReason, Profile: row.Profile, DispatchRule: row.DispatchRule, PlanJSON: row.PlanJson, PlanRevision: int(row.PlanRevision),
+		Title: row.Title, PRTitle: row.PrTitle, ShortName: row.ShortName, State: State(row.State), CloseReason: row.CloseReason, Profile: row.Profile, Harness: row.Harness, Model: row.Model, SkillsJSON: row.SkillsJson, DispatchRule: row.DispatchRule, MembersJSON: row.MembersJson.String, PlanJSON: row.PlanJson, PlanRevision: int(row.PlanRevision),
 		MergeMode: row.MergeMode, AutonomyReview: row.AutonomyReview, AutonomyMerge: row.AutonomyMerge,
 		Branch: row.Branch, BaseRef: row.BaseRef, TargetBranch: row.TargetBranch, WorktreePath: row.WorktreePath, Launches: int(row.Launches), GatedSHA: row.GatedSha,
 		HerdrWorkspaceID: row.HerdrWorkspaceID, PaneID: row.PaneID, PaneLabel: row.PaneLabel,

@@ -23,11 +23,15 @@ func (t Task) AdmittedPlan() (*Plan, error) {
 	return &plan, nil
 }
 
-func (db *DB) bindTaskPlan(task Task, sequence int) (string, error) {
+func (db *DB) bindTaskPlan(task *Task, sequence int) (string, error) {
+	if task.SkillsJSON == "" {
+		task.SkillsJSON = "[]"
+	}
 	plan, err := task.AdmittedPlan()
 	if err != nil || plan == nil {
 		return "", err
 	}
+	task.Profile, task.Harness, task.Model = plan.Launch.ProfileName, plan.Launch.Profile.Kind, plan.Launch.ConfiguredModel
 	if plan.Revision != 1 || plan.PreviousSHA256 != "" {
 		return "", fmt.Errorf("new Task requires execution plan revision 1")
 	}
@@ -109,8 +113,8 @@ func (db *DB) ReviseTaskPlans(ctx context.Context, revisions []TaskPlanRevision)
 				return err
 			}
 		}
-		result, err := tx.ExecContext(ctx, `UPDATE tasks SET plan_json=?, profile=?, dispatch_rule=?, workflow_run_id=?, plan_revision=?, gated_sha=CASE WHEN EXISTS(SELECT 1 FROM tasks t WHERE t.id=tasks.id AND (`+mergingSQL+`)) THEN gated_sha ELSE '' END, updated_at=? WHERE id=? AND plan_json=? AND launches=? AND state=?`,
-			data, plan.Launch.ProfileName, plan.Launch.DispatchRule, storedWorkflowRunID(data), storedPlanRevision(data), time.Now().UnixMilli(), task.ID, task.PlanJSON, task.Launches, task.State)
+		result, err := tx.ExecContext(ctx, `UPDATE tasks SET plan_json=?, profile=?, harness=?,model=?,dispatch_rule=?, workflow_run_id=?, plan_revision=?, gated_sha=CASE WHEN EXISTS(SELECT 1 FROM tasks t WHERE t.id=tasks.id AND (`+mergingSQL+`)) THEN gated_sha ELSE '' END, updated_at=? WHERE id=? AND plan_json=? AND launches=? AND state=?`,
+			data, plan.Launch.ProfileName, plan.Launch.Profile.Kind, plan.Launch.ConfiguredModel, plan.Launch.DispatchRule, storedWorkflowRunID(data), storedPlanRevision(data), time.Now().UnixMilli(), task.ID, task.PlanJSON, task.Launches, task.State)
 		if err != nil {
 			return err
 		}
