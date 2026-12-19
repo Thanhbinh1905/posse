@@ -48,13 +48,12 @@ class MetricsReportTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             subprocess.run(["git", "init", "-q", directory], check=True)
-            for path in ("scripts", "internal/app", "internal/store/migrations", "internal/setup/assets", "bin"):
+            for path in ("scripts", "internal/store/migrations", "internal/project/assets", "bin"):
                 (root / path).mkdir(parents=True)
             shutil.copy(ROOT / "scripts/rebuild-metrics.sh", root / "scripts")
             (root / "bin/go").write_text('#!/bin/sh\ncase "$*" in\n*--help) printf "commands:\\n  up  Start\\n  down Stop\\n";;\n*) printf "keys[1]:\\n    key: example\\n";;\nesac\n')
             (root / "bin/go").chmod(0o755)
-            (root / "internal/app/lead_instructions.go").write_text('package app\n// "not words"\nconst rule = "hello\\nworld"\n')
-            (root / "internal/setup/assets/lead-guidance.md").write_text("three more words\n")
+            (root / "internal/project/assets/lead.md").write_text("five words in the file\n")
             (root / "internal/store/migrations/001.sql").write_text('-- +goose Up\nCREATE TABLE first (id int);\nALTER TABLE first RENAME TO second;\nCREATE TABLE dropped (id int);\nDROP TABLE dropped;\n-- +goose Down\nCREATE TABLE excluded (id int);\n')
             (root / "source.go").write_text('''package example
 axi.Failure("direct", "message", false)

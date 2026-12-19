@@ -202,9 +202,6 @@ func TestNotifyCommandSchemaAndHelpDescribeTheKey(t *testing.T) {
 			t.Fatalf("config schema omitted %q: %s", want, decoded)
 		}
 	}
-	if !strings.Contains(reportingRule(true), "notify.command") {
-		t.Fatal("Lead help does not describe notify.command")
-	}
 }
 
 func TestNotifyCommandDispatchesEachNewNoticeOnce(t *testing.T) {

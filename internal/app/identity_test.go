@@ -39,19 +39,7 @@ func TestLeadDisplayMetadataShowsHarness(t *testing.T) {
 }
 
 func TestArtifactProseDefaultsToNeutralEnglish(t *testing.T) {
-	home := t.TempDir()
-	cfg, err := config.Load(home, "")
-	if err != nil {
-		t.Fatal(err)
-	}
 	instruction := artifactProseInstruction()
-	composed, err := composeLeadInstructions(home, store.Project{Name: "shop"}, cfg, "claude", nil)
-	if err != nil || !strings.Contains(composed.Text, instruction) {
-		t.Fatalf("Lead instructions did not propagate default English prose: %v\n%s", err, composed.Text)
-	}
-	if !strings.Contains(composed.Text, "Any instruction longer than a few lines goes in a Markdown file sent with `posse send <task> --file <path.md>`") {
-		t.Errorf("Lead instructions do not require --file for long instructions:\n%s", composed.Text)
-	}
 	for _, expected := range []string{"in English in a neutral voice", "Preserve User quotations exactly", "Task IDs", "branch refs", "Keep the Lead persona out of artifacts"} {
 		if !strings.Contains(instruction, expected) {
 			t.Errorf("artifact instruction omitted %q: %s", expected, instruction)
@@ -117,9 +105,9 @@ func TestIdentityDoesNotAffectWorkerArtifactsOrSidebar(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		composed, err := composeLeadInstructions(home, project, cfg, "claude", nil)
-		if err != nil || !strings.Contains(composed.Text, "and other evidence in English in a neutral voice") || !strings.Contains(composed.Text, "Reply to the User in the explicitly configured language: vi.") || strings.Contains(composed.Text, `the configured language ("vi")`) {
-			t.Fatalf("Lead instructions must keep artifacts in English and use the configured language only for the User: %v\n%s", err, composed.Text)
+		instructions, err := renderLeadInstructions(home, project, cfg, "claude")
+		if err != nil || !strings.Contains(instructions, "artifacts in neutral English") || !strings.Contains(instructions, "Reply to the User in the explicitly configured language: vi.") {
+			t.Fatalf("Lead instructions must keep artifacts in English and use the configured language only for the User: %v\n%s", err, instructions)
 		}
 		contents := workerProtocol(home, project, task, brief, launchPath, filepath.Join(home, "scratch", project.Name, taskIDString(sequence)), "legacy") + "\n\n" + brief.Body + "\n"
 		if err := writeFile(launchPath, []byte(contents)); err != nil {

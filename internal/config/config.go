@@ -176,10 +176,6 @@ func (c Config) MemberDeleteBranchOnMerge(name string) bool {
 	return c.Defaults.DeleteBranchOnMerge
 }
 
-type Lowkey struct {
-	Lead bool `toml:"lead" json:"lead"`
-}
-
 type Notify struct {
 	Command string `toml:"command" json:"command"`
 }
@@ -194,7 +190,6 @@ const DefaultKnowledgeBudgetBytes = 8192
 
 type Config struct {
 	Repositories        map[string]Repository `toml:"repositories" json:"repositories"`
-	Lowkey              Lowkey                `toml:"lowkey" json:"lowkey"`
 	Notify              Notify                `toml:"notify" json:"notify"`
 	Knowledge           Knowledge             `toml:"knowledge" json:"knowledge"`
 	Skills              Skills                `toml:"skills" json:"skills"`
@@ -442,7 +437,7 @@ func removeLegacyGateSettings(path string, values map[string]any) []string {
 			}
 		}
 	}
-	for _, key := range []string{"gate_loop", "budget", "research"} {
+	for _, key := range []string{"gate_loop", "budget", "research", "lowkey"} {
 		if _, found := values[key]; found {
 			delete(values, key)
 			warnings = append(warnings, fmt.Sprintf("%s: %s was removed and is ignored", path, key))
@@ -730,7 +725,6 @@ func defaultMap() map[string]any {
 		"sandbox":         map[string]any{"confine": "auto"},
 		"ci_loop":         map[string]any{"max_fix_rounds": 3, "rerun_cancelled": 1, "flake_window": "168h"},
 		"lead":            map[string]any{"kind": "", "profiles": map[string]any{}},
-		"lowkey":          map[string]any{"lead": false},
 		"notify":          map[string]any{"command": ""},
 		"knowledge":       map[string]any{"enabled": true, "budget_bytes": DefaultKnowledgeBudgetBytes},
 		"defaults": map[string]any{
