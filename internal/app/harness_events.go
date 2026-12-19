@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"time"
@@ -48,6 +49,13 @@ func (s *Service) RunEvent(input io.Reader, args []string) int {
 	defer db.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	_ = db.RecordHarnessEvent(ctx, source, name, kind, skill, os.Getenv("POSSE_PROJECT"), os.Getenv("POSSE_TASK"), pane, string(raw))
+	project, task := os.Getenv("POSSE_PROJECT"), os.Getenv("POSSE_TASK")
+	if nudge := harness.Nudge(source, name, raw); kind == "turn_end" && task != "" && nudge != "" {
+		if claimed, _ := db.ClaimNudge(ctx, source, name, project, task, pane, string(raw)); claimed {
+			fmt.Print(nudge)
+			return 0
+		}
+	}
+	_ = db.RecordHarnessEvent(ctx, source, name, kind, skill, project, task, pane, string(raw))
 	return 0
 }

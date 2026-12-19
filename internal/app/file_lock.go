@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/store"
@@ -29,6 +30,13 @@ func (e *fileLockWaitError) Error() string {
 }
 
 func (e *fileLockWaitError) Unwrap() error { return store.ErrBusy }
+
+func acquireAdmissionLock(ctx context.Context, projectHome string) (*os.File, error) {
+	if err := os.MkdirAll(projectHome, 0o700); err != nil {
+		return nil, err
+	}
+	return acquireFileLock(ctx, filepath.Join(projectHome, "admission.lock"))
+}
 
 // A live but stopped holder cannot release its flock. Bound acquisition even
 // when the command has no deadline; never unlink or steal an owned lock file.

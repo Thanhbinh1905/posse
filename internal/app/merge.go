@@ -15,14 +15,13 @@ import (
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/execution"
 	"github.com/thanhbinh1905/posse/internal/store"
-	"github.com/thanhbinh1905/posse/internal/taskplan"
 )
 
 const mergeAction = "merge"
 
 var errMergeDeferred = errors.New("branch is behind its target or conflicts")
 
-func mergeAuthorityAtAction(task store.Task, plan *taskplan.Plan, live config.Config) bool {
+func mergeAuthorityAtAction(task store.Task, plan *store.Plan, live config.Config) bool {
 	current := live.Autonomy.Merge
 	if current == "" {
 		current = "ask"
@@ -45,7 +44,7 @@ func mergeAuthorityAtAction(task store.Task, plan *taskplan.Plan, live config.Co
 	return task.AutonomyMerge == "auto" && current == "auto"
 }
 
-func (s *Service) recordMergeAuthority(ctx context.Context, db *store.DB, project store.Project, task store.Task, plan *taskplan.Plan, cfg config.Config, quote string) error {
+func (s *Service) recordMergeAuthority(ctx context.Context, db *store.DB, project store.Project, task store.Task, plan *store.Plan, cfg config.Config, quote string) error {
 	actor := s.configCaller(ctx, db).role
 	if strings.TrimSpace(quote) != "" {
 		actor = "user"
@@ -64,7 +63,7 @@ func (s *Service) recordMergeAuthority(ctx context.Context, db *store.DB, projec
 	return db.RecordMergeAuthority(ctx, task.ID, project.ID, quote, actor, mergeAuthoritySource(task, plan, cfg), configKey, configValue, observed)
 }
 
-func mergeAuthoritySource(task store.Task, plan *taskplan.Plan, live config.Config) string {
+func mergeAuthoritySource(task store.Task, plan *store.Plan, live config.Config) string {
 	if plan != nil {
 		for _, grant := range plan.Grants {
 			if grant.Name == "autonomy.merge" {

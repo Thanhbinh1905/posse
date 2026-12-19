@@ -40,8 +40,5 @@ func (db *DB) acquireSandbox(ctx context.Context, projectID, taskID int64, baseP
 	if err := tx.Commit(); err != nil {
 		return Sandbox{}, err
 	}
-	if err := db.PersistTask(ctx, taskID); err != nil {
-		return Sandbox{}, err
-	}
 	return sandbox, nil
 }

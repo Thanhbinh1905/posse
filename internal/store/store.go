@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"embed"
 	"encoding/json"
@@ -16,14 +15,12 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"testing/fstest"
 	"time"
 
 	"github.com/pressly/goose/v3"
 	"github.com/thanhbinh1905/posse/internal/dispatch"
 	dbgen "github.com/thanhbinh1905/posse/internal/store/sqlc"
-	"github.com/thanhbinh1905/posse/internal/taskplan"
 	"modernc.org/sqlite"
 )
 
@@ -32,26 +29,8 @@ var migrationFiles embed.FS
 
 type DB struct {
 	*sql.DB
-	Path                 string
-	queries              *dbgen.Queries
-	planCacheMu          sync.Mutex
-	planCache            map[taskPlanCacheKey]cachedTaskPlan
-	planCacheBytes       int64
-	snapshotDeferralMu   sync.Mutex
-	snapshotDeferralLock *os.File
-	snapshotCaptured     func(kind string)
-}
-
-func (db *DB) Close() error {
-	db.snapshotDeferralMu.Lock()
-	defer db.snapshotDeferralMu.Unlock()
-	err := db.DB.Close()
-	lock := db.snapshotDeferralLock
-	db.snapshotDeferralLock = nil
-	if lock != nil {
-		err = errors.Join(err, lock.Close())
-	}
-	return err
+	Path    string
+	queries *dbgen.Queries
 }
 
 var ErrNotFound = sql.ErrNoRows
@@ -308,7 +287,7 @@ func (db *DB) MigrateIfNeeded(ctx context.Context) (migrationErr error) {
 			phases = append(phases, []string{"migrations"})
 		}
 	}
-	for phaseIndex, phaseDirs := range phases {
+	for _, phaseDirs := range phases {
 		migrations := fstest.MapFS{}
 		for _, dir := range phaseDirs {
 			entries, err := fs.ReadDir(migrationFiles, dir)
@@ -364,14 +343,6 @@ func (db *DB) MigrateIfNeeded(ctx context.Context) (migrationErr error) {
 		}
 		if !appliedPhase {
 			return fmt.Errorf("migrate database after concurrent access: %w", lastErr)
-		}
-		if runUpgrades && !hasBaseline && phaseIndex == 0 {
-			if _, err := db.ExecContext(ctx, `INSERT OR IGNORE INTO task_plan_input_migration(id,completed) VALUES(1,0)`); err != nil {
-				return err
-			}
-			if err := db.migrateTaskPlanInputsWhileLocked(ctx); err != nil {
-				return err
-			}
 		}
 	}
 	return db.recordChecksums(ctx, activeSources)
@@ -474,9 +445,6 @@ func (db *DB) ClaimQueuedTask(ctx context.Context, projectID, taskID int64, expe
 	if err := tx.Commit(); err != nil {
 		return false, err
 	}
-	if err := db.PersistTask(ctx, taskID); err != nil {
-		return false, err
-	}
 	return true, nil
 }
 
@@ -490,10 +458,7 @@ func (db *DB) CloseTask(ctx context.Context, taskID int64, reason string) error 
 	if err := closeTx(ctx, tx, taskID, reason); err != nil {
 		return err
 	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	return db.PersistTask(ctx, taskID)
+	return tx.Commit()
 }
 
 // CloseTaskDiscarded closes a Task as discarded after a recorded User quote (I2).
@@ -520,10 +485,7 @@ func (db *DB) CloseTaskDiscarded(ctx context.Context, taskID int64, quote string
 	if err := closeTx(ctx, tx, taskID, ClosedDiscarded); err != nil {
 		return err
 	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	return db.PersistTask(ctx, taskID)
+	return tx.Commit()
 }
 
 func closeTx(ctx context.Context, tx *writeTx, taskID int64, reason string) error {
@@ -560,7 +522,7 @@ func (db *DB) RecordMergeAuthority(ctx context.Context, taskID, projectID int64,
 		VALUES(?,'merge',?,?,?, ?, (SELECT id FROM config_approvals WHERE project_id=? AND key=? AND action='set' AND value=? ORDER BY id DESC LIMIT 1),?)`, taskID, quote, time.Now().UnixMilli(), actor, grantSource, projectID, configKey, configValue, observedConfig); err != nil {
 		return err
 	}
-	return db.PersistTask(ctx, taskID)
+	return nil
 }
 
 func (db *DB) RecordApproval(ctx context.Context, taskID int64, action, quote string) error {
@@ -643,11 +605,6 @@ func (db *DB) CreateTask(ctx context.Context, projectID int64, task Task) (int64
 	if err != nil {
 		return 0, err
 	}
-	if planJSON != "" {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO task_plan_revisions(task_id,revision,plan_json) VALUES(?,1,?)`, id, planJSON); err != nil {
-			return 0, err
-		}
-	}
 	if len(task.ReviewTargets) != 0 {
 		if task.Type != "review" {
 			return 0, ErrReviewVerdictType
@@ -657,9 +614,6 @@ func (db *DB) CreateTask(ctx context.Context, projectID int64, task Task) (int64
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return 0, err
-	}
-	if err := db.PersistTask(ctx, id); err != nil {
 		return 0, err
 	}
 	return id, nil
@@ -682,11 +636,9 @@ type TaskLaunchIdentity struct {
 }
 
 type Task struct {
-	planLoader               func(string, int) (*taskplan.Plan, error) `toml:"-"`
-	planJSONFingerprint      [32]byte                                  `toml:"-"`
-	planJSONFingerprintValid bool                                      `toml:"-"`
-	PlanRevision             int                                       `toml:"-"`
-	QueuePriority            int64                                     `toml:"queue_priority,omitempty"`
+	planLoader    func(string, int) (*Plan, error) `toml:"-"`
+	PlanRevision  int                              `toml:"-"`
+	QueuePriority int64                            `toml:"queue_priority,omitempty"`
 
 	ID            int64  `toml:"id"`
 	ProjectID     int64  `toml:"project_id"`
@@ -890,11 +842,6 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'posse:' || ? || ':t' ||
 	if err != nil {
 		return 0, 0, err
 	}
-	if planJSON != "" {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO task_plan_revisions(task_id,revision,plan_json) VALUES(?,1,?)`, id, planJSON); err != nil {
-			return 0, 0, err
-		}
-	}
 	if len(task.ReviewTargets) != 0 {
 		if task.Type != "review" {
 			return 0, 0, ErrReviewVerdictType
@@ -911,9 +858,6 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'posse:' || ? || ':t' ||
 	if err := tx.Commit(); err != nil {
 		return 0, 0, err
 	}
-	if err := db.PersistTask(ctx, id); err != nil {
-		return 0, 0, err
-	}
 	return id, seq, nil
 }
 
@@ -921,7 +865,7 @@ func validateTaskDependenciesTx(ctx context.Context, tx *sql.Tx, projectID int64
 	if planJSON == "" {
 		return nil
 	}
-	plan, err := taskplan.Decode(planJSON)
+	plan, err := Decode(planJSON)
 	if err != nil {
 		return err
 	}
@@ -997,18 +941,15 @@ func taskDependencyPathTx(ctx context.Context, tx *sql.Tx, projectID int64, from
 		return false, nil
 	}
 	seen[fromSequence] = true
-	var planJSON string
-	if err := tx.QueryRowContext(ctx, `SELECT plan_json FROM tasks WHERE project_id=? AND seq=?`, projectID, fromSequence).Scan(&planJSON); err != nil {
+	var after string
+	if err := tx.QueryRowContext(ctx, `SELECT coalesce(after_json,'[]') FROM tasks WHERE project_id=? AND seq=?`, projectID, fromSequence).Scan(&after); err != nil {
 		return false, err
 	}
-	if planJSON == "" {
-		return false, nil
-	}
-	plan, err := taskplan.Decode(planJSON)
-	if err != nil {
+	var dependencies []dispatch.Dependency
+	if err := json.Unmarshal([]byte(after), &dependencies); err != nil {
 		return false, err
 	}
-	for _, dependency := range plan.Dependencies {
+	for _, dependency := range dependencies {
 		path, err := taskDependencyPathTx(ctx, tx, projectID, mustTaskSequence(dependency.TaskID), targetSequence, seen)
 		if err != nil || path {
 			return path, err
@@ -1071,11 +1012,9 @@ func (db *DB) BeginSandboxRelease(ctx context.Context, sandboxID, taskID int64) 
 	if count != 1 {
 		return ErrStateRace
 	}
-	return db.PersistProject(ctx, projectID)
+	return nil
 }
 
-// FinishSandboxRelease is retryable after a crash. A failed Task snapshot write
-// may follow the committed idle transition; callers must never relock it.
 func (db *DB) FinishSandboxRelease(ctx context.Context, sandboxID, taskID int64) error {
 	tx, err := db.beginTxWithRetry(ctx)
 	if err != nil {
@@ -1108,31 +1047,25 @@ func (db *DB) FinishSandboxRelease(ctx context.Context, sandboxID, taskID int64)
 	if err := db.releaseSandboxLeaseTx(ctx, tx, sandboxID); err != nil {
 		return err
 	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	return db.PersistTask(ctx, taskID)
+	return tx.Commit()
 }
 
 func (db *DB) UpdateTaskSandboxPath(ctx context.Context, taskID, sandboxID int64, path string) error {
 	if _, err := db.ExecContext(ctx, `UPDATE tasks SET mount_id=NULLIF(?,0),worktree_path=?,updated_at=? WHERE id=?`, sandboxID, path, time.Now().UnixMilli(), taskID); err != nil {
 		return err
 	}
-	return db.PersistTask(ctx, taskID)
+	return nil
 }
 
 func (db *DB) UpdateTaskWorkspace(ctx context.Context, taskID int64, workspaceID, paneID string) error {
-	if err := db.queries.UpdateTaskWorkspace(ctx, dbgen.UpdateTaskWorkspaceParams{HerdrWorkspaceID: workspaceID, PaneID: paneID, UpdatedAt: time.Now().UnixMilli(), ID: taskID}); err != nil {
-		return err
-	}
-	return db.PersistTask(ctx, taskID)
+	return db.queries.UpdateTaskWorkspace(ctx, dbgen.UpdateTaskWorkspaceParams{HerdrWorkspaceID: workspaceID, PaneID: paneID, UpdatedAt: time.Now().UnixMilli(), ID: taskID})
 }
 
 func (db *DB) UpdateTaskAgentServerGeneration(ctx context.Context, taskID int64, generation string) error {
 	if _, err := db.ExecContext(ctx, `UPDATE tasks SET agent_server_started_at=?,updated_at=? WHERE id=?`, generation, time.Now().UnixMilli(), taskID); err != nil {
 		return err
 	}
-	return db.PersistTask(ctx, taskID)
+	return nil
 }
 
 func (db *DB) BreakSandbox(ctx context.Context, sandboxID, taskID int64) error {
@@ -1168,10 +1101,7 @@ func (db *DB) BreakSandbox(ctx context.Context, sandboxID, taskID int64) error {
 	if err := db.releaseSandboxLeaseTx(ctx, tx, sandboxID); err != nil {
 		return err
 	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	return db.PersistTask(ctx, taskID)
+	return tx.Commit()
 }
 
 func (db *DB) Sandboxes(ctx context.Context, projectID int64) ([]Sandbox, error) {
@@ -1201,7 +1131,7 @@ func (db *DB) SetTaskGatedSHA(ctx context.Context, taskID int64, sha string) err
 	if _, err := db.ExecContext(ctx, `UPDATE tasks SET gated_sha=?,updated_at=? WHERE id=? AND state='active'`, sha, time.Now().UnixMilli(), taskID); err != nil {
 		return err
 	}
-	return db.PersistTask(ctx, taskID)
+	return nil
 }
 
 type Project struct {
@@ -1254,7 +1184,7 @@ func (db *DB) NextTaskLaunchWithIdentity(ctx context.Context, taskID int64, prof
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
-	return launches, db.PersistTask(ctx, taskID)
+	return launches, nil
 }
 
 // TaskLaunchIdentities returns the configured Profile and model values recorded
@@ -1285,14 +1215,14 @@ func (db *DB) NextLeadLaunch(ctx context.Context, projectID int64) (int, error) 
 	if err != nil {
 		return 0, err
 	}
-	return launches, db.PersistProject(ctx, projectID)
+	return launches, nil
 }
 
 func (db *DB) ClearLead(ctx context.Context, projectID int64) error {
 	if _, err := db.ExecContext(ctx, `UPDATE projects SET lead_pane_id='',lead_label='',lead_absent_since=0 WHERE id=?`, projectID); err != nil {
 		return err
 	}
-	return db.PersistProject(ctx, projectID)
+	return nil
 }
 
 func (db *DB) CreateProject(ctx context.Context, name, root, defaultBranch string) (Project, error) {
@@ -1310,9 +1240,6 @@ func (db *DB) CreateProject(ctx context.Context, name, root, defaultBranch strin
 		return Project{}, err
 	}
 	project := Project{ID: id, UUID: uuid, Name: name, Root: root, DefaultBranch: defaultBranch, Kind: ProjectKindRepo, Status: "active", CreatedAt: now, LastActivityAt: now}
-	if err := db.PersistProject(ctx, id); err != nil {
-		return Project{}, err
-	}
 	return project, nil
 }
 
@@ -1323,32 +1250,23 @@ func (p Project) IsDown() bool { return p.DownAt != 0 }
 func (p Project) IsParked() bool { return p.Status == "parked" }
 
 func (db *DB) MarkProjectDown(ctx context.Context, projectID int64) error {
-	if err := db.queries.MarkProjectDown(ctx, dbgen.MarkProjectDownParams{DownAt: time.Now().UnixMilli(), ID: projectID}); err != nil {
-		return err
-	}
-	return db.PersistProject(ctx, projectID)
+	return db.queries.MarkProjectDown(ctx, dbgen.MarkProjectDownParams{DownAt: time.Now().UnixMilli(), ID: projectID})
 }
 
 // ClearDownProjectLead forgets the stopped Lead pane of a down Project.
 func (db *DB) ClearDownProjectLead(ctx context.Context, projectID int64) error {
-	if err := db.queries.ClearDownProjectLead(ctx, projectID); err != nil {
-		return err
-	}
-	return db.PersistProject(ctx, projectID)
+	return db.queries.ClearDownProjectLead(ctx, projectID)
 }
 
 func (db *DB) SetProjectLead(ctx context.Context, projectID int64, workspaceID, paneID, label string) error {
-	if err := db.queries.SetProjectLead(ctx, dbgen.SetProjectLeadParams{HerdrWorkspaceID: workspaceID, LeadPaneID: paneID, LeadLabel: label, LastActivityAt: time.Now().UnixMilli(), ID: projectID}); err != nil {
-		return err
-	}
-	return db.PersistProject(ctx, projectID)
+	return db.queries.SetProjectLead(ctx, dbgen.SetProjectLeadParams{HerdrWorkspaceID: workspaceID, LeadPaneID: paneID, LeadLabel: label, LastActivityAt: time.Now().UnixMilli(), ID: projectID})
 }
 
 func (db *DB) SetProjectWorkspace(ctx context.Context, projectID int64, workspaceID string) error {
 	if _, err := db.ExecContext(ctx, `UPDATE projects SET herdr_workspace_id=?,lead_pane_id='',lead_label='',lead_absent_since=0 WHERE id=?`, workspaceID, projectID); err != nil {
 		return err
 	}
-	return db.PersistProject(ctx, projectID)
+	return nil
 }
 
 type LeadStartClaim struct {
@@ -1426,46 +1344,7 @@ func processAlive(pid int) bool {
 }
 
 func (db *DB) MoveProject(ctx context.Context, projectID int64, newRoot, defaultBranch string) error {
-	lock, err := db.projectSnapshotLock(ctx, projectID, true)
-	if err != nil {
-		return err
-	}
-	defer lock.Close()
-	if err := db.queries.MoveProject(ctx, dbgen.MoveProjectParams{Root: newRoot, DefaultBranch: defaultBranch, LastActivityAt: time.Now().UnixMilli(), ID: projectID}); err != nil {
-		return err
-	}
-	if err := db.persistProject(ctx, projectID, true); err != nil {
-		return err
-	}
-	if err := lock.Close(); err != nil {
-		return err
-	}
-	rows, err := db.QueryContext(ctx, `SELECT id FROM tasks WHERE project_id=? ORDER BY id`, projectID)
-	if err != nil {
-		return err
-	}
-	var taskIDs []int64
-	for rows.Next() {
-		var taskID int64
-		if err := rows.Scan(&taskID); err != nil {
-			_ = rows.Close()
-			return err
-		}
-		taskIDs = append(taskIDs, taskID)
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return err
-	}
-	if err := rows.Close(); err != nil {
-		return err
-	}
-	for _, taskID := range taskIDs {
-		if err := db.persistTask(ctx, taskID, false); err != nil {
-			return err
-		}
-	}
-	return nil
+	return db.queries.MoveProject(ctx, dbgen.MoveProjectParams{Root: newRoot, DefaultBranch: defaultBranch, LastActivityAt: time.Now().UnixMilli(), ID: projectID})
 }
 
 func (db *DB) NextTaskSeq(ctx context.Context, projectID int64) (int, error) {
@@ -1487,10 +1366,7 @@ func activeWorkerCount(ctx context.Context, q *dbgen.Queries, projectID, exclude
 }
 
 func (db *DB) UpdateTaskLaunch(ctx context.Context, taskID int64, worktreePath, workspaceID, paneID, paneLabel, agentName string) error {
-	if err := db.queries.UpdateTaskLaunch(ctx, dbgen.UpdateTaskLaunchParams{WorktreePath: worktreePath, HerdrWorkspaceID: workspaceID, PaneID: paneID, PaneLabel: paneLabel, AgentName: agentName, UpdatedAt: time.Now().UnixMilli(), ID: taskID}); err != nil {
-		return err
-	}
-	return db.PersistTask(ctx, taskID)
+	return db.queries.UpdateTaskLaunch(ctx, dbgen.UpdateTaskLaunchParams{WorktreePath: worktreePath, HerdrWorkspaceID: workspaceID, PaneID: paneID, PaneLabel: paneLabel, AgentName: agentName, UpdatedAt: time.Now().UnixMilli(), ID: taskID})
 }
 
 func (db *DB) ChangeTaskProfile(ctx context.Context, taskID int64, oldProfile, newProfile string) error {
@@ -1515,17 +1391,11 @@ func (db *DB) ChangeTaskProfile(ctx context.Context, taskID int64, oldProfile, n
 	if _, err := tx.ExecContext(ctx, `UPDATE projects SET last_activity_at=? WHERE id=(SELECT project_id FROM tasks WHERE id=?)`, now, taskID); err != nil {
 		return err
 	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	return db.PersistTask(ctx, taskID)
+	return tx.Commit()
 }
 
 func (db *DB) UpdateTaskMerge(ctx context.Context, taskID int64, prURL, mergedRef string) error {
-	if err := db.queries.UpdateTaskMerge(ctx, dbgen.UpdateTaskMergeParams{PrUrl: prURL, MergedRef: mergedRef, UpdatedAt: time.Now().UnixMilli(), ID: taskID}); err != nil {
-		return err
-	}
-	return db.PersistTask(ctx, taskID)
+	return db.queries.UpdateTaskMerge(ctx, dbgen.UpdateTaskMergeParams{PrUrl: prURL, MergedRef: mergedRef, UpdatedAt: time.Now().UnixMilli(), ID: taskID})
 }
 
 func (db *DB) SetTaskPRTitle(ctx context.Context, taskID int64, title string) error {
@@ -1540,7 +1410,7 @@ func (db *DB) SetTaskPRTitle(ctx context.Context, taskID int64, title string) er
 	if rows != 1 {
 		return ErrNotFound
 	}
-	return db.PersistTask(ctx, taskID)
+	return nil
 }
 
 func (db *DB) AddSignal(ctx context.Context, taskID int64, verb, note string, data any) (int64, error) {
@@ -1627,14 +1497,6 @@ func (db *DB) Declare(ctx context.Context, task Task, d Declaration) (int64, err
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, err
-	}
-	if err := db.PersistTask(ctx, task.ID); err != nil {
-		log.Printf("posse: %s committed for Task %d, but recovery snapshot refresh failed: %v", d.Verb, task.ID, err)
-	}
-	if d.ReportReview != nil {
-		if err := db.PersistTask(ctx, d.ReportReview.ReportTaskID); err != nil {
-			log.Printf("posse: Report review committed for Task %d, but recovery snapshot refresh failed: %v", d.ReportReview.ReportTaskID, err)
-		}
 	}
 	return id, nil
 }
@@ -2031,7 +1893,7 @@ WHERE t.project_id=? AND t.id=? AND m.id=? AND m.status='submitting'`, summary, 
 	if err != nil || created != 1 {
 		return created == 1, err
 	}
-	return true, db.PersistProject(ctx, projectID)
+	return true, nil
 }
 
 func (db *DB) MarkMessageDelivered(ctx context.Context, messageID int64, token string, at int64) error {
@@ -2082,10 +1944,7 @@ func (db *DB) MarkMessageSubmitting(ctx context.Context, messageID int64, token 
 			return err
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	return db.PersistTask(ctx, taskID)
+	return tx.Commit()
 }
 
 func (db *DB) RollbackMessageClaim(ctx context.Context, messageID int64, token string) error {
@@ -2113,14 +1972,7 @@ func (db *DB) MarkClaimedMessageDelivered(ctx context.Context, messageID int64, 
 	if _, err := tx.ExecContext(ctx, `UPDATE notices SET acked_at=COALESCE(acked_at,?) WHERE kind='message_delivery_uncertain' AND json_extract(data_json,'$.message_id')=?`, at, messageID); err != nil {
 		return err
 	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	var projectID int64
-	if err := db.QueryRowContext(ctx, `SELECT project_id FROM tasks WHERE id=(SELECT task_id FROM messages WHERE id=?)`, messageID).Scan(&projectID); err != nil {
-		return err
-	}
-	return db.PersistProject(ctx, projectID)
+	return tx.Commit()
 }
 
 func (db *DB) OpenNoticeCount(ctx context.Context, projectID int64) (int64, error) {
@@ -2175,7 +2027,7 @@ func (db *DB) AckUndeliveredNotices(ctx context.Context, projectID int64, kind s
 	if err != nil || count == 0 {
 		return count, err
 	}
-	return count, db.PersistProject(ctx, projectID)
+	return count, nil
 }
 
 func (db *DB) ProjectByRoot(ctx context.Context, root string) (Project, error) {
@@ -2343,13 +2195,7 @@ func (t Task) Done() bool { return t.Declared == "done" }
 func (t Task) Merged() bool { return t.MergedRef != "" || t.CloseReason == ClosedMerged }
 
 func (db *DB) Tasks(ctx context.Context, projectID int64, includeFinished bool) ([]Task, error) {
-	var rows []dbgen.Task
-	var err error
-	if includeFinished {
-		rows, err = db.queries.AllTasks(ctx, projectID)
-	} else {
-		rows, err = db.queries.Tasks(ctx, projectID)
-	}
+	rows, err := db.queries.Tasks(ctx, dbgen.TasksParams{ProjectID: projectID, IncludeFinished: includeFinished})
 	if err != nil {
 		return nil, err
 	}
@@ -2404,7 +2250,7 @@ func (db *DB) SpawningLaunchTasks(ctx context.Context, projectID int64) ([]Task,
 	tasks := make([]Task, 0, len(rows))
 	for _, row := range rows {
 		task := Task{ID: row.ID, ProjectID: row.ProjectID, Seq: int(row.Seq), State: State(row.State), Profile: row.Profile, DispatchRule: row.DispatchRule, PaneID: row.PaneID, PaneLabel: row.PaneLabel, PlanRevision: int(row.PlanRevision)}
-		db.attachPlanLoader(&task, row.HasAdmittedPlan)
+		db.attachPlanLoader(&task)
 		tasks = append(tasks, task)
 	}
 	return tasks, nil
@@ -2454,7 +2300,7 @@ func (db *DB) MoveQueuedTaskToFront(ctx context.Context, projectID, taskID int64
 		}
 		return fmt.Errorf("Task t%d is %s, not queued", task.Seq, task.State)
 	}
-	return db.PersistTask(ctx, taskID)
+	return nil
 }
 
 func (db *DB) ProjectNeedsPass(ctx context.Context, projectID int64) (bool, error) {
@@ -2491,7 +2337,7 @@ func (db *DB) taskFromLiveDB(row dbgen.LiveTasksRow) Task {
 		ReportManifestJSON: row.ReportManifestJson, ContainmentMode: row.ContainmentMode, ContainmentPath: row.ContainmentPath,
 		ContainmentMarker: row.ContainmentMarker, PaneShellIdentity: row.PaneShellIdentity,
 	}
-	db.attachPlanLoader(&task, row.HasAdmittedPlan)
+	db.attachPlanLoader(&task)
 	return task
 }
 
@@ -2522,20 +2368,21 @@ func (db *DB) taskFromDB(row dbgen.Task) Task {
 		ReportKind: row.ReportKind, ReportDigest: row.ReportDigest, ReportManifestJSON: row.ReportManifestJson,
 		ContainmentMode: row.ContainmentMode, ContainmentPath: row.ContainmentPath, ContainmentMarker: row.ContainmentMarker,
 		PaneShellIdentity: row.PaneShellIdentity, QueuePriority: row.QueuePriority}
-	db.attachPlanLoader(&task, false)
+	db.attachPlanLoader(&task)
 	return task
 }
 
-func (db *DB) attachPlanLoader(task *Task, hasPlan bool) {
-	if task.PlanJSON == "" && task.PlanRevision < 1 && !hasPlan {
+func (db *DB) attachPlanLoader(task *Task) {
+	if task.PlanJSON == "" && task.PlanRevision < 1 {
 		return
 	}
-	if task.PlanJSON != "" {
-		task.planJSONFingerprint = sha256.Sum256([]byte(task.PlanJSON))
-		task.planJSONFingerprintValid = true
-	}
-	task.planLoader = func(data string, revision int) (*taskplan.Plan, error) {
-		return db.loadAdmittedPlan(task.ID, data, revision)
+	task.planLoader = func(data string, revision int) (*Plan, error) {
+		if data == "" {
+			if err := db.QueryRow(`SELECT plan_json FROM tasks WHERE id=? AND plan_revision=?`, task.ID, revision).Scan(&data); err != nil {
+				return nil, err
+			}
+		}
+		return db.loadAdmittedPlan(data)
 	}
 }
 
@@ -2543,10 +2390,7 @@ func (db *DB) UpdateTaskPaneShellIdentity(ctx context.Context, taskID int64, ide
 	if identity == "" {
 		return fmt.Errorf("Task pane shell identity cannot be empty")
 	}
-	if err := db.queries.SetTaskPaneShellIdentity(ctx, dbgen.SetTaskPaneShellIdentityParams{PaneShellIdentity: identity, UpdatedAt: time.Now().UnixMilli(), ID: taskID}); err != nil {
-		return err
-	}
-	return db.PersistTask(ctx, taskID)
+	return db.queries.SetTaskPaneShellIdentity(ctx, dbgen.SetTaskPaneShellIdentityParams{PaneShellIdentity: identity, UpdatedAt: time.Now().UnixMilli(), ID: taskID})
 }
 
 func (db *DB) UpdateTaskContainment(ctx context.Context, taskID int64, mode, path, marker string) error {
@@ -2556,10 +2400,7 @@ func (db *DB) UpdateTaskContainment(ctx context.Context, taskID int64, mode, pat
 	if marker == "" {
 		return fmt.Errorf("Task containment requires a process marker")
 	}
-	if err := db.queries.SetTaskContainment(ctx, dbgen.SetTaskContainmentParams{ContainmentMode: mode, ContainmentPath: path, ContainmentMarker: marker, UpdatedAt: time.Now().UnixMilli(), ID: taskID}); err != nil {
-		return err
-	}
-	return db.PersistTask(ctx, taskID)
+	return db.queries.SetTaskContainment(ctx, dbgen.SetTaskContainmentParams{ContainmentMode: mode, ContainmentPath: path, ContainmentMarker: marker, UpdatedAt: time.Now().UnixMilli(), ID: taskID})
 }
 
 // TaskObservation is what reconcile last recorded about a Task's pane and
@@ -2605,21 +2446,12 @@ func (db *DB) UpdateTaskObservation(ctx context.Context, taskID int64, observati
 		return fmt.Errorf("check Task observation: %w", err)
 	}
 	if unchanged {
-		// A prior database update may have committed before its snapshot write failed.
-		return db.persistTaskRow(ctx, taskID)
+		return nil
 	}
 	if err := db.writeTaskObservation(ctx, taskID, observation, time.Now().UnixMilli()); err != nil {
 		return fmt.Errorf("write Task observation: %w", err)
 	}
-	return db.persistTaskRow(ctx, taskID)
-}
-
-// persistTaskRow refreshes only the Task snapshot after a write confined to
-// the Task row. The Project snapshot holds no Task rows, and rebuilding it
-// reads every open Notice, so per-Task observation writes leave it to
-// PersistProject callers.
-func (db *DB) persistTaskRow(ctx context.Context, taskID int64) error {
-	return db.persistTask(ctx, taskID, false)
+	return nil
 }
 
 func (db *DB) writeTaskObservation(ctx context.Context, taskID int64, o TaskObservation, updatedAt int64) error {
@@ -2659,10 +2491,7 @@ func (db *DB) UpdateProjectObservation(ctx context.Context, project Project, pan
 	if err != nil || unchanged {
 		return err
 	}
-	if err := db.writeProjectObservation(ctx, project, paneID, workspaceID, absentSince); err != nil {
-		return err
-	}
-	return db.PersistProject(ctx, project.ID)
+	return db.writeProjectObservation(ctx, project, paneID, workspaceID, absentSince)
 }
 
 func (db *DB) writeProjectObservation(ctx context.Context, project Project, paneID, workspaceID string, absentSince int64) error {
@@ -2695,7 +2524,7 @@ func (db *DB) UpdateProjectStatus(ctx context.Context, projectID int64, status s
 	if _, err := db.ExecContext(ctx, `UPDATE projects SET status=? WHERE id=?`, status, projectID); err != nil {
 		return err
 	}
-	return db.PersistProject(ctx, projectID)
+	return nil
 }
 
 func (db *DB) ParkProjectIfIdle(ctx context.Context, project Project, now time.Time, grace time.Duration) (bool, error) {
@@ -2711,24 +2540,15 @@ func (db *DB) ParkProjectIfIdle(ctx context.Context, project Project, now time.T
 	if err != nil || changed == 0 {
 		return false, err
 	}
-	if err := db.PersistProject(ctx, project.ID); err != nil {
-		return false, err
-	}
 	return true, nil
 }
 
 func (db *DB) UpdateProgress(ctx context.Context, taskID int64, worktreeHash string, at int64) error {
-	if err := db.queries.UpdateProgress(ctx, dbgen.UpdateProgressParams{LastWorktreeHash: worktreeHash, LastProgressAt: at, UpdatedAt: at, ID: taskID}); err != nil {
-		return err
-	}
-	return db.persistTaskRow(ctx, taskID)
+	return db.queries.UpdateProgress(ctx, dbgen.UpdateProgressParams{LastWorktreeHash: worktreeHash, LastProgressAt: at, UpdatedAt: at, ID: taskID})
 }
 
 func (db *DB) ResetProgress(ctx context.Context, taskID int64) error {
-	if err := db.queries.ResetProgress(ctx, dbgen.ResetProgressParams{UpdatedAt: time.Now().UnixMilli(), ID: taskID}); err != nil {
-		return err
-	}
-	return db.persistTaskRow(ctx, taskID)
+	return db.queries.ResetProgress(ctx, dbgen.ResetProgressParams{UpdatedAt: time.Now().UnixMilli(), ID: taskID})
 }
 
 type Notice struct {
@@ -2764,9 +2584,6 @@ func (db *DB) CreateNotice(ctx context.Context, notice Notice) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	if err := db.PersistProject(ctx, notice.ProjectID); err != nil {
-		return 0, err
-	}
 	return id, nil
 }
 
@@ -2789,7 +2606,7 @@ func (db *DB) CreateNoticeIfNoneOpen(ctx context.Context, notice Notice) (bool, 
 	if err != nil || changed == 0 {
 		return false, err
 	}
-	return true, db.PersistProject(ctx, notice.ProjectID)
+	return true, nil
 }
 
 func IsNotFound(err error) bool { return errors.Is(err, sql.ErrNoRows) }
@@ -2807,10 +2624,6 @@ func (db *DB) ProjectContents(ctx context.Context, projectID int64) (tasks, sand
 // its Project-level rows, in one transaction. A Project with either is refused
 // with ErrProjectNotEmpty, so no Task history or worktree is ever dropped.
 func (db *DB) DeleteEmptyProject(ctx context.Context, projectID int64) error {
-	var projectName string
-	if err := db.QueryRowContext(ctx, `SELECT name FROM projects WHERE id=?`, projectID).Scan(&projectName); err != nil {
-		return err
-	}
 	tx, err := db.beginTxWithRetry(ctx)
 	if err != nil {
 		return err
@@ -2836,9 +2649,6 @@ func (db *DB) DeleteEmptyProject(ctx context.Context, projectID int64) error {
 		return sql.ErrNoRows
 	}
 	if err := projectReferenceConstraint(tx.Commit()); err != nil {
-		return err
-	}
-	if err := os.Remove(db.ProjectSnapshotPath(projectName)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	return nil

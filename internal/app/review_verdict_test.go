@@ -145,7 +145,7 @@ func TestReviewVerdictRefusedForMalformedSignals(t *testing.T) {
 	}
 }
 
-func TestReviewVerdictDuplicateCompletionAndTeardownRebuild(t *testing.T) {
+func TestReviewVerdictDuplicateCompletionAndTeardown(t *testing.T) {
 	f := newReviewVerdictFixture(t)
 	ctx := context.Background()
 	if code, out := f.signal(t, f.review.PaneID, "done", "first", "--report", "report.md", "--verdict", "pass"); code != 0 {
@@ -162,12 +162,6 @@ func TestReviewVerdictDuplicateCompletionAndTeardownRebuild(t *testing.T) {
 	}
 	if _, ok := f.pass(t); !ok {
 		t.Fatal("Teardown removed the current pass")
-	}
-	if count, err := f.db.RebuildFromSnapshots(ctx, f.home); err != nil || count != 2 {
-		t.Fatalf("rebuild = %d, %v", count, err)
-	}
-	if _, ok := f.pass(t); !ok {
-		t.Fatal("rebuild lost the current pass")
 	}
 }
 

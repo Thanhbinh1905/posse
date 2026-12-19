@@ -2,12 +2,9 @@ package store
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
-
-	"github.com/BurntSushi/toml"
 )
 
 func TestRememberProjectServerStartedAtKeepsTheFirstGeneration(t *testing.T) {
@@ -177,14 +174,6 @@ func TestUnchangedTaskObservationDoesNotWaitForWriter(t *testing.T) {
 	var updatedAt int64
 	if err := db.QueryRowContext(ctx, `SELECT updated_at FROM tasks WHERE id=?`, taskID).Scan(&updatedAt); err != nil || updatedAt != 1 {
 		t.Fatalf("unchanged Task observation changed updated_at to %d: %v", updatedAt, err)
-	}
-	snapshotData, err := os.ReadFile(db.TaskSnapshotPath(project.Name, 1))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var snapshot TaskSnapshot
-	if _, err := toml.Decode(string(snapshotData), &snapshot); err != nil || snapshot.Task.UpdatedAt != 1 {
-		t.Fatalf("unchanged Task observation did not refresh the recovery snapshot: updated_at=%d error=%v", snapshot.Task.UpdatedAt, err)
 	}
 }
 

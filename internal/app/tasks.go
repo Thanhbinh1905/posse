@@ -23,7 +23,6 @@ import (
 	"github.com/thanhbinh1905/posse/internal/runtime"
 	"github.com/thanhbinh1905/posse/internal/sessionref"
 	"github.com/thanhbinh1905/posse/internal/store"
-	"github.com/thanhbinh1905/posse/internal/taskplan"
 )
 
 func (s *Service) dispatch(ctx *axi.Context, args []string) error {
@@ -205,7 +204,7 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 	if err != nil {
 		return profileError(err)
 	}
-	var choice *taskplan.UserChoice
+	var choice *store.UserChoice
 	if quote, supplied := parsed.Flags["user-approved"]; supplied {
 		if strings.TrimSpace(quote) == "" {
 			return axi.Failure("user_only", "a scoped User choice requires a non-blank quote", false)
@@ -214,10 +213,10 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 		if role != "lead" && role != "user" {
 			return axi.Failure("user_only", "only the User or registered Lead may record a Task preference choice", false)
 		}
-		if len(taskplan.PreferenceFields(brief)) == 0 {
+		if len(store.PreferenceFields(brief)) == 0 {
 			return axi.Failure("user_choice_unused", "the Brief selects no delivery, base, target, execution or paths preference", false, "Drop --user-approved and retry")
 		}
-		choice = &taskplan.UserChoice{Quote: quote, Actor: role, Source: "start --user-approved"}
+		choice = &store.UserChoice{Quote: quote, Actor: role, Source: "start --user-approved"}
 	}
 	tightening := brief
 	if project.IsWorkspace() {
@@ -329,7 +328,7 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 			return err
 		}
 	}
-	admissionLock, err := acquireFileLock(ctx.Context, filepath.Join(home, "projects", project.Name, "admission.lock"))
+	admissionLock, err := acquireAdmissionLock(ctx.Context, filepath.Join(home, "projects", project.Name))
 	if err != nil {
 		return err
 	}
@@ -370,7 +369,7 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 		}
 		plan.Inputs = append(plan.Inputs, reportInputs...)
 		briefInput := plan.Inputs[0]
-		briefInput = taskplan.Select("brief", briefInput.Source, append(append([]byte(nil), briefInput.Bytes...), []byte(reportReviewInstructions(*reportReview))...))
+		briefInput = store.Select("brief", briefInput.Source, append(append([]byte(nil), briefInput.Bytes...), []byte(reportReviewInstructions(*reportReview))...))
 		plan.Inputs[0] = briefInput
 	}
 	plan.Dependencies = append([]dispatch.Dependency(nil), brief.After...)
@@ -454,7 +453,7 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 	return s.launchAdmittedTask(ctx, db, home, project, cfg, task, taskID, sequence, intent, plan, brief, briefData, resolution, mode, name, members, true)
 }
 
-func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string, project store.Project, cfg config.Config, task store.Task, taskID int64, sequence int, intent store.Action, plan taskplan.Plan, brief dispatch.Brief, briefData []byte, resolution dispatch.Resolution, mode, name string, members []taskMember, report bool) error {
+func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string, project store.Project, cfg config.Config, task store.Task, taskID int64, sequence int, intent store.Action, plan store.Plan, brief dispatch.Brief, briefData []byte, resolution dispatch.Resolution, mode, name string, members []taskMember, report bool) error {
 	if err := workerConfinementRequired(cfg.Sandbox.Confine); err != nil {
 		_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, err.Error())
 		return err
@@ -949,7 +948,7 @@ func nextTaskSequence(ctx context.Context, db *store.DB, project store.Project, 
 }
 
 // A sequence is an internal identity, independent of Git branch names.
-// Historical Task folders prevent reuse after the database is rebuilt.
+// Historical Task folders prevent reuse after restoring a database backup.
 func taskSequenceOccupied(_ context.Context, _ *store.DB, project store.Project, home string) func(int) (bool, error) {
 	return func(sequence int) (bool, error) {
 		path := filepath.Join(home, "projects", project.Name, "tasks", taskIDString(sequence))
@@ -2078,7 +2077,7 @@ func (s *Service) relaunchTask(ctx context.Context, db *store.DB, home string, p
 	return result, err
 }
 
-func relaunchNeedsPlanRevision(plan, revision *taskplan.Plan) bool {
+func relaunchNeedsPlanRevision(plan, revision *store.Plan) bool {
 	return plan != nil && revision != nil && len(revision.ChangedFields(*plan)) > 0
 }
 
@@ -2111,7 +2110,7 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 	if plan != nil {
 		profileName, profile, kindConfig, ok = plan.Launch.ProfileName, plan.Launch.Profile, plan.Launch.Kind, true
 	}
-	var revision *taskplan.Plan
+	var revision *store.Plan
 	if requestedProfile != "" {
 		resolution, err := dispatch.Resolve(cfg, task.Type, requestedProfile)
 		if err != nil {
@@ -2577,7 +2576,7 @@ func taskKind(cfg config.Config, task store.Task) string {
 }
 
 func workerAgentArgs(profile config.Profile, kind config.Kind, session string) []string {
-	return taskplan.Arguments(profile, kind, session)
+	return store.Arguments(profile, kind, session)
 }
 
 func launchIdentityFields(resolution dispatch.Resolution, kinds map[string]config.Kind) []axi.Field {
@@ -2860,7 +2859,7 @@ func taskNeverStarted(ctx context.Context, db *store.DB, task store.Task) (bool,
 
 // relaunchNeverStarted repeats the start of a failed Task whose Sandbox was
 // released: it acquires a fresh Sandbox and launches the frozen Brief again.
-func (s *Service) relaunchNeverStarted(ctx context.Context, db *store.DB, home string, project store.Project, task store.Task, plan *taskplan.Plan, revision *taskplan.Plan) (relaunchResult, error) {
+func (s *Service) relaunchNeverStarted(ctx context.Context, db *store.DB, home string, project store.Project, task store.Task, plan *store.Plan, revision *store.Plan) (relaunchResult, error) {
 	failure := func(err error) (relaunchResult, error) { return relaunchResult{}, err }
 	cfg, err := config.Load(home, project.Name)
 	if err != nil {

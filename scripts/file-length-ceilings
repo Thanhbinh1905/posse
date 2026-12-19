@@ -12,7 +12,5 @@
 1988 internal/e2e/posse_test.go
 2523 internal/e2e/pr_lifecycle_test.go
 1420 internal/e2e/worker_tabs_test.go
-1643 internal/store/snapshot.go
-1190 internal/store/snapshot_test.go
 2894 internal/store/sqlc/queries.sql.go
 2848 internal/store/store.go

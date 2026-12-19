@@ -17,7 +17,6 @@ import (
 	"github.com/thanhbinh1905/posse/internal/dispatch"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
-	"github.com/thanhbinh1905/posse/internal/taskplan"
 )
 
 const launchDeliveryTimeout = 2 * time.Minute
@@ -196,7 +195,7 @@ func (s *Service) refillQueuedTasks(ctx context.Context, db *store.DB, project s
 }
 
 // frozenTaskBrief returns the Brief bytes admitted with the Task plan.
-func frozenTaskBrief(task store.Task, plan *taskplan.Plan) ([]byte, dispatch.Brief, error) {
+func frozenTaskBrief(task store.Task, plan *store.Plan) ([]byte, dispatch.Brief, error) {
 	var briefBytes []byte
 	for _, input := range plan.Inputs {
 		if input.Role == "brief" {
@@ -216,7 +215,7 @@ func frozenTaskBrief(task store.Task, plan *taskplan.Plan) ([]byte, dispatch.Bri
 
 // frozenTaskMembers maps the Members admitted with a Workspace Task plan back
 // to the currently registered repositories.
-func frozenTaskMembers(project store.Project, task store.Task, plan *taskplan.Plan, targets []repoTarget) ([]taskMember, error) {
+func frozenTaskMembers(project store.Project, task store.Task, plan *store.Plan, targets []repoTarget) ([]taskMember, error) {
 	members := make([]taskMember, 0, len(plan.Execution.Members))
 	if !project.IsWorkspace() {
 		return members, nil
@@ -237,7 +236,7 @@ func frozenTaskMembers(project store.Project, task store.Task, plan *taskplan.Pl
 
 // frozenLaunchConfig overlays the admitted Profile, kind and Pool onto cfg so a
 // launch never depends on config edited after admission.
-func frozenLaunchConfig(cfg config.Config, plan *taskplan.Plan) (config.Config, dispatch.Resolution) {
+func frozenLaunchConfig(cfg config.Config, plan *store.Plan) (config.Config, dispatch.Resolution) {
 	frozen := cfg
 	frozen.Kinds = make(map[string]config.Kind, len(cfg.Kinds)+1)
 	for name, kind := range cfg.Kinds {
@@ -257,7 +256,7 @@ func frozenLaunchConfig(cfg config.Config, plan *taskplan.Plan) (config.Config, 
 // command is killed with its caller, so with DetachQueuedLaunch the launch runs
 // in its own session and the caller only waits for it; an interrupted start
 // would otherwise leave a Sandbox and a pane without a Worker.
-func (s *Service) admitQueuedTask(ctx context.Context, db *store.DB, home string, project store.Project, cfg config.Config, queued store.Task, plan *taskplan.Plan, inline bool) (bool, error) {
+func (s *Service) admitQueuedTask(ctx context.Context, db *store.DB, home string, project store.Project, cfg config.Config, queued store.Task, plan *store.Plan, inline bool) (bool, error) {
 	command := agentCLIName(plan.Launch.Profile.Kind)
 	if _, err := lookPathOutsidePrivateHomes(command, home); err != nil {
 		reason := fmt.Sprintf("required harness unavailable: %s is not installed on the recorded User shell PATH or service PATH", command)

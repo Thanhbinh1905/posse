@@ -196,7 +196,7 @@ func newPublicationReportFixture(t *testing.T, reportKind string) publicationRep
 	}
 	artifactRoot := filepath.Join(home, "projects", project.Name, "tasks", "t1")
 	for path, contents := range map[string]string{"report.md": "Publication Report\n", "evidence.md": "Supporting evidence\n"} {
-		if err := os.WriteFile(filepath.Join(artifactRoot, path), []byte(contents), 0o600); err != nil {
+		if err := writeFile(filepath.Join(artifactRoot, path), []byte(contents)); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -43,7 +43,7 @@ func TestSkillsAddProjectPreservesExplicitRoleOverrides(t *testing.T) {
 			if err := db.Close(); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(config.ConfigPath(home, "shop"), []byte(test.projectConfig), 0o600); err != nil {
+			if err := writeFile(config.ConfigPath(home, "shop"), []byte(test.projectConfig)); err != nil {
 				t.Fatal(err)
 			}
 			code, output := runCLI(t, service, "skills", "add", "--project", "shop", "posse-no-comments")

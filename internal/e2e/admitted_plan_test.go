@@ -13,7 +13,6 @@ import (
 	"testing"
 
 	"github.com/thanhbinh1905/posse/internal/store"
-	"github.com/thanhbinh1905/posse/internal/taskplan"
 )
 
 func TestAdmittedPlanFreezesRelaunchConfiguration(t *testing.T) {
@@ -52,15 +51,6 @@ func TestAdmittedPlanFreezesRelaunchConfiguration(t *testing.T) {
 	identities, err = fixture.db.TaskLaunchIdentities(context.Background(), task.ID)
 	if err != nil || len(identities) != 3 || identities[0].PlanRevision != 1 || identities[1].PlanRevision != 1 || identities[2].PlanRevision != 2 {
 		t.Fatalf("launch revision binding lost: %#v %v", identities, err)
-	}
-	before, err := fixture.db.TaskPlanRevisions(context.Background(), task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	runPosse(t, fixture.binary, fixture.repo, fixture.env, "recover", "--rebuild")
-	after, err := fixture.db.TaskPlanRevisions(context.Background(), task.ID)
-	if err != nil || !reflect.DeepEqual(before, after) {
-		t.Fatalf("rebuild changed frozen history: %#v %v", after, err)
 	}
 }
 
@@ -105,16 +95,13 @@ func TestFrozenPre1332BriefRemainsReadableByCLI(t *testing.T) {
 		t.Fatalf("load admitted plan: %v", err)
 	}
 	pre1332 := strings.Replace(original, "committed change exists", "Fix issue #1044", 1)
-	plan.Inputs[0] = taskplan.Select("brief", plan.Inputs[0].Source, []byte(pre1332))
+	plan.Inputs[0] = store.Select("brief", plan.Inputs[0].Source, []byte(pre1332))
 	plan.AdmittedSHA256 = ""
 	encoded, err := json.Marshal(plan)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE tasks SET plan_json=? WHERE id=?`, string(encoded), task.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE task_plan_revisions SET plan_json=? WHERE task_id=? AND revision=?`, string(encoded), task.ID, plan.Revision); err != nil {
 		t.Fatal(err)
 	}
 	for _, args := range [][]string{{}, {"list"}, {"show", "t1"}} {
@@ -154,14 +141,14 @@ func TestWorkerAdmittedStatusDoesNotRecoverOrExposeSibling(t *testing.T) {
 	}
 	output := runPosse(t, fixture.binary, own.WorktreePath, workerEnv, "status", "--json")
 	var view struct {
-		Task      string        `json:"task"`
-		Admission string        `json:"admission"`
-		Plan      taskplan.Plan `json:"plan"`
+		Task      string     `json:"task"`
+		Admission string     `json:"admission"`
+		Plan      store.Plan `json:"plan"`
 	}
 	if err := json.Unmarshal([]byte(output), &view); err != nil {
 		t.Fatal(err)
 	}
-	if view.Task != "t1" || view.Admission != "admitted" || view.Plan.Version != taskplan.Version || strings.Contains(output, "sibling-profile") {
+	if view.Task != "t1" || view.Admission != "admitted" || view.Plan.Version != store.Version || strings.Contains(output, "sibling-profile") {
 		t.Fatalf("status exposed sibling or lost admission: %s", output)
 	}
 	command := exec.Command(fixture.binary, "status", "t2")

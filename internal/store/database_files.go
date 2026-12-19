@@ -1,0 +1,108 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/thanhbinh1905/posse/internal/confine"
+	dbgen "github.com/thanhbinh1905/posse/internal/store/sqlc"
+)
+
+func OpenReadOnly(home string) (*DB, error) {
+	if home == "" {
+		return nil, fmt.Errorf("POSSE_HOME is empty")
+	}
+	path := filepath.Join(home, "posse.db")
+	if _, err := os.Stat(path); err != nil {
+		return nil, err
+	}
+	fileURL := (&url.URL{Scheme: "file", Path: path}).String()
+	database, err := sql.Open("sqlite", fileURL+"?mode=ro&_pragma=busy_timeout(100)")
+	if err != nil {
+		return nil, err
+	}
+	database.SetMaxOpenConns(1)
+	database.SetMaxIdleConns(1)
+	if err := database.Ping(); err != nil {
+		_ = database.Close()
+		return nil, err
+	}
+	return &DB{DB: database, Path: path, queries: dbgen.New(database)}, nil
+}
+
+// ConfinedHome reports whether this process runs under a Worker confinement
+// policy that keeps home read-only apart from its database files.
+func ConfinedHome(home string) bool {
+	marker := os.Getenv(confine.MarkerEnv)
+	if marker == "" || home == "" {
+		return false
+	}
+	return resolvedPath(marker) == resolvedPath(home)
+}
+
+func resolvedPath(path string) string {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
+	}
+	return filepath.Clean(path)
+}
+
+func (db *DB) BackupDaily(now time.Time) error {
+	directory := filepath.Join(filepath.Dir(db.Path), "backup")
+	if err := os.MkdirAll(directory, 0o700); err != nil {
+		return err
+	}
+	backup := filepath.Join(directory, "posse-"+now.Format("2006-01-02")+".db")
+	if _, err := os.Stat(backup); errors.Is(err, os.ErrNotExist) {
+		lockPath := filepath.Join(directory, ".backup.lock")
+		lock, lockErr := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if errors.Is(lockErr, os.ErrExist) {
+			if info, statErr := os.Stat(lockPath); statErr == nil && now.Sub(info.ModTime()) > time.Hour {
+				if removeErr := os.Remove(lockPath); removeErr == nil || errors.Is(removeErr, os.ErrNotExist) {
+					lock, lockErr = os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+				}
+			}
+			if errors.Is(lockErr, os.ErrExist) {
+				return nil
+			}
+		}
+		if lockErr != nil {
+			return lockErr
+		}
+		_ = lock.Close()
+		defer os.Remove(lockPath)
+		if _, err := os.Stat(backup); errors.Is(err, os.ErrNotExist) {
+			quoted := strings.ReplaceAll(backup, "'", "''")
+			if _, err := db.ExecContext(context.Background(), "VACUUM INTO '"+quoted+"'"); err != nil {
+				_ = os.Remove(backup)
+				return fmt.Errorf("create daily database backup: %w", err)
+			}
+			if err := os.Chmod(backup, 0o600); err != nil {
+				return err
+			}
+		}
+	} else if err != nil {
+		return err
+	}
+	entries, err := filepath.Glob(filepath.Join(directory, "posse-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].db"))
+	if err != nil {
+		return err
+	}
+	sort.Sort(sort.Reverse(sort.StringSlice(entries)))
+	if len(entries) > 7 {
+		for _, stale := range entries[7:] {
+			if err := os.Remove(stale); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+		}
+	}
+	return nil
+}
