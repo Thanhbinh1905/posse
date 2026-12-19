@@ -7,7 +7,7 @@ import (
 	"os/exec"
 	"strings"
 
-	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
@@ -25,7 +25,7 @@ func selectedBaseCommit(ctx context.Context, root, ref string) (string, error) {
 				return fields[0], nil
 			}
 		}
-		return "", axi.Failure("brief_invalid", "selected base branch disappeared from origin", true)
+		return "", cli.Fail("brief_invalid", "selected base branch disappeared from origin").WithRetry(true)
 	}
 	return gitOutput(ctx, root, "rev-parse", "--verify", ref+"^{commit}")
 }
@@ -65,7 +65,7 @@ func taskCheckoutBase(ctx context.Context, root string, task store.Task, member,
 			}
 		}
 		if _, err := gitOutput(ctx, root, "cat-file", "-e", commit+"^{commit}"); err != nil {
-			return "", axi.Failure("plan_base_unavailable", "the admitted base commit is no longer available", false, "Restore the selected commit; Posse will not substitute today's branch tip")
+			return "", cli.Fail("git_failed", "the admitted base commit is no longer available", "Restore the selected commit; Posse will not substitute today's branch tip")
 		}
 	}
 	return commit, nil
@@ -103,8 +103,7 @@ func defaultBranchBase(ctx context.Context, project store.Project) (string, erro
 	if defaultBranchUnborn(ctx, projectRepoTarget(project)) {
 		return project.DefaultBranch, nil
 	}
-	return "", axi.Failure("default_branch_missing", fmt.Sprintf("Project %s has no branch %s to start Tasks from", project.Name, project.DefaultBranch), false,
-		"Create it in "+project.Root+" with `git branch "+project.DefaultBranch+" <commit>`, then retry")
+	return "", cli.Fail("git_failed", fmt.Sprintf("Project %s has no branch %s to start Tasks from", project.Name, project.DefaultBranch), "Create it in "+project.Root+" with `git branch "+project.DefaultBranch+" <commit>`, then retry")
 }
 
 // commitsAheadOfBase counts the commits on HEAD that base lacks. While base is

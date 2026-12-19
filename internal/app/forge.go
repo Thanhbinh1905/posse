@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
@@ -33,7 +33,7 @@ func resolveForgeForRepositoryWithCache(ctx context.Context, root string, cfg co
 	}
 	host, path, err := remoteRepository(remote)
 	if err != nil {
-		return repositoryForge{}, nil, axi.Failure("pr_origin_invalid", err.Error(), false)
+		return repositoryForge{}, nil, cli.Fail("git_failed", err.Error())
 	}
 	forge := repositoryForge{Host: host, Path: path, Root: root}
 	mode := repositoryForgeMode(cfg, member, host)
@@ -96,27 +96,20 @@ func detectRepositoryForge(probe forgeProbeOutcome, cfg config.Config, member, h
 	override := "Set `" + key + "` to github or gitlab in " + scope + "."
 	switch {
 	case probe.GitLabAuthenticated && probe.GitHubAuthenticated:
-		return "", axi.Failure("pr_forge_ambiguous", "origin host is authenticated with both gh and glab: "+host+"; choose a forge with "+key, false, override)
+		return "", cli.Fail("gh_failed", "origin host is authenticated with both gh and glab: "+host+"; choose a forge with "+key, override)
 	case probe.GitLabAuthenticated:
 		return "gitlab", nil
 	case probe.GitHubAuthenticated:
 		return "github", nil
 	case probe.anyTimedOut():
-		return "", axi.Failure("pr_forge_probe_timeout", "forge CLI timed out for host "+host+"; override detection with "+key, true, "Check forge CLI connectivity and authentication for this host.", override)
+		return "", cli.Fail("gh_failed", "forge CLI timed out for host "+host+"; override detection with "+key, "Check forge CLI connectivity and authentication for this host.", override).WithRetry(true)
 	default:
-		return "", axi.Failure("pr_forge_unknown", "origin host has no configured forge: "+host+"; set "+key+" or authenticate gh or glab for this host", false, "Authenticate gh or glab for "+host+", or select the forge explicitly.", override)
+		return "", cli.Fail("gh_failed", "origin host has no configured forge: "+host+"; set "+key+" or authenticate gh or glab for this host", "Authenticate gh or glab for "+host+", or select the forge explicitly.", override)
 	}
 }
 
 func forgeProbeTimeoutError(host string) error {
-	return axi.Failure("pr_forge_probe_timeout", "forge CLI timed out for host "+host, true, "Check forge CLI connectivity and authentication for this host")
-}
-
-func validateForgeMergeMethod(forge repositoryForge, cfg config.Config) error {
-	if forge.Kind == "gitlab" && cfg.Defaults.MergeMethod == "rebase" {
-		return axi.Failure("pr_merge_method_unsupported", "GitLab cannot use defaults.merge_method = rebase for pushed Task branches", false, "Set defaults.merge_method to squash or merge for this Project")
-	}
-	return nil
+	return cli.Fail("gh_failed", "forge CLI timed out for host "+host, "Check forge CLI connectivity and authentication for this host").WithRetry(true)
 }
 
 func remoteRepository(value string) (string, string, error) {
@@ -212,11 +205,11 @@ func (s *Service) findOrCreateGitLabMR(ctx context.Context, db *store.DB, projec
 	endpoint := "projects/" + url.PathEscape(forge.Path) + "/merge_requests?state=opened&source_branch=" + url.QueryEscape(task.Branch) + "&per_page=100"
 	output, err := runOutputStep(ctx, db, intent, "pr.lookup", forge.Root, "glab", "api", "--hostname", forge.Host, endpoint)
 	if err != nil {
-		return "", false, axi.Failure("gh_failed", "glab api "+endpoint, true, err.Error())
+		return "", false, cli.Fail("gh_failed", "glab api "+endpoint+": "+err.Error()).WithRetry(true)
 	}
 	var existing []gitlabMergeRequest
 	if err := json.Unmarshal([]byte(output), &existing); err != nil {
-		return "", false, axi.Failure("gh_failed", "glab api returned invalid data", true, err.Error())
+		return "", false, cli.Fail("gh_failed", "glab api returned invalid data: "+err.Error()).WithRetry(true)
 	}
 	for _, mr := range existing {
 		if mr.SourceBranch != task.Branch || mr.SourceProjectID == 0 || mr.SourceProjectID != mr.TargetProjectID {
@@ -233,14 +226,14 @@ func (s *Service) findOrCreateGitLabMR(ctx context.Context, db *store.DB, projec
 	}
 	created, err := runOutputStep(ctx, db, intent, "pr.create", forge.Root, "glab", "mr", "create", "--repo", "https://"+forge.Host+"/"+forge.Path, "--source-branch", task.Branch, "--target-branch", taskTargetBranch(project, task), "--title", title, "--description", body, "--yes")
 	if err != nil {
-		return "", false, axi.Failure("gh_failed", "glab mr create failed", true, err.Error())
+		return "", false, cli.Fail("gh_failed", "glab mr create failed: "+err.Error()).WithRetry(true)
 	}
 	for _, line := range strings.Fields(created) {
 		if _, err := forgeReference(line, forge); err == nil {
 			return line, true, nil
 		}
 	}
-	return "", false, axi.Failure("gh_failed", "glab returned no merge request URL", true, created)
+	return "", false, cli.Fail("gh_failed", "glab returned no merge request URL", created).WithRetry(true)
 }
 
 func gitlabMergedCommit(mr gitlabMergeRequest) string {

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 )
 
 // Marks shared with install.sh, which indents these lines under its own steps.
@@ -28,7 +29,7 @@ func printHumanSetup(out io.Writer, run setupRun, err error) {
 	if err != nil {
 		var structured *axi.Error
 		if !errors.As(err, &structured) {
-			structured = axi.Failure("internal_error", err.Error(), false)
+			structured = cli.Fail("internal_error", err.Error())
 		}
 		fmt.Fprintf(out, "%s  %s\n", humanFailed, structured.Message)
 		for _, help := range structured.Help {

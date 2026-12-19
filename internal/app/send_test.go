@@ -905,7 +905,7 @@ func TestSendRefusesQueuedTaskNamingItsState(t *testing.T) {
 		cli.Out = &output
 		code := cli.Run(args)
 		text := output.String()
-		if code == 0 || !strings.Contains(text, "message_refused") || !strings.Contains(text, "queued") || strings.Contains(text, "stopped accepting") || !strings.Contains(text, "posse close t1") {
+		if code == 0 || !strings.Contains(text, "message_not_ready") || !strings.Contains(text, "queued") || strings.Contains(text, "stopped accepting") || !strings.Contains(text, "posse close t1") {
 			t.Fatalf("%v: code=%d output=%s", args, code, text)
 		}
 	}

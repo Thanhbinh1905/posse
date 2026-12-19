@@ -265,7 +265,7 @@ func TestSetupUnsafeBinaryKeepsStructuredCodeAndHelp(t *testing.T) {
 	if err := json.Unmarshal(output.Bytes(), &failure); err != nil {
 		t.Fatalf("setup error is not structured JSON: %s stderr=%s err=%v", output, errorsOut, err)
 	}
-	if failure.Code != "setup_binary_unsafe" || len(failure.Help) != 1 || failure.Help[0] != "Install to `~/.local/bin/posse` or pass `--binary <path>` with a stable executable" {
+	if failure.Code != "setup_failed" || len(failure.Help) != 1 || failure.Help[0] != "Install to `~/.local/bin/posse` or pass `--binary <path>` with a stable executable" {
 		t.Fatalf("unsafe binary error lost its domain code or action: %#v", failure)
 	}
 }

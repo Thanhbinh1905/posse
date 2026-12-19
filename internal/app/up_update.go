@@ -11,6 +11,7 @@ import (
 
 	"github.com/mattn/go-isatty"
 	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 )
 
 // up offers a release before upCore can register a Project or start a Lead.
@@ -46,8 +47,7 @@ func (s *Service) up(ctx *axi.Context, args []string) error {
 		_, _ = fmt.Fprintln(ctx.ErrOut, "A newer posse release is available. "+updateInstallHelp+".")
 		return nil
 	}
-	var structured *axi.Error
-	if errors.As(err, &structured) {
+	if structured, ok := errors.AsType[*axi.Error](err); ok {
 		updated := *structured
 		updated.Help = append(append([]string(nil), structured.Help...), updateInstallHelp)
 		return &updated
@@ -57,8 +57,7 @@ func (s *Service) up(ctx *axi.Context, args []string) error {
 
 func (s *Service) upAndStartDaemon(ctx *axi.Context, args upArgs) error {
 	upErr := s.upCore(ctx, args)
-	var structured *axi.Error
-	if upErr != nil && (!errors.As(upErr, &structured) || structured.Code != "lead_running") {
+	if upErr != nil && !cli.Is(upErr, "lead_exists") {
 		return upErr
 	}
 	db, _, err := s.openDB()
@@ -114,7 +113,7 @@ func (s *Service) offerUpUpdate(ctx *axi.Context, args []string) (bool, error) {
 	if err := reexec(installed.binary, argv, os.Environ()); err != nil {
 		return true, fmt.Errorf("re-exec updated posse: %w", err)
 	}
-	return true, axi.Failure("update_reexec_returned", "updated posse unexpectedly returned without starting up", false)
+	return true, cli.Fail("update_failed", "updated posse unexpectedly returned without starting up")
 }
 
 func terminalUpdateConfirm(out io.Writer, question string) (bool, bool, error) {

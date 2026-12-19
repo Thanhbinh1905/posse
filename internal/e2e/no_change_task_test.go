@@ -15,6 +15,13 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
+func requireFailureCode(t *testing.T, failed bool, output, want string) {
+	t.Helper()
+	if !failed || !strings.Contains(output, want) {
+		t.Fatalf("want failure containing %q, got failed=%t output=%s", want, failed, output)
+	}
+}
+
 func runPosseExpectingFailure(t *testing.T, f *workerTabsFixture, dir string, env []string, want string, args ...string) {
 	t.Helper()
 	command := exec.Command(f.binary, args...)
@@ -52,7 +59,7 @@ func TestNoChangeTaskFinishesAndTearsDownWithoutDiscard(t *testing.T) {
 	if err := os.WriteFile(late, []byte("late edit\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	runPosseExpectingFailure(t, f, f.repo, f.leadEnv, "teardown_refused", "close", "t1")
+	runPosseExpectingFailure(t, f, f.repo, f.leadEnv, "work_unmerged", "close", "t1")
 	if err := os.Remove(late); err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +166,7 @@ func TestTeardownStillRefusesUnapprovedUnmergedWork(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			runPosseExpectingFailure(t, f, f.repo, f.leadEnv, "teardown_refused", "close", "t1")
+			runPosseExpectingFailure(t, f, f.repo, f.leadEnv, "work_unmerged", "close", "t1")
 			if current := f.task(t, "t1"); legacyState(current) == stateTornDown {
 				t.Fatalf("teardown without approval tore down a Task with unmerged work")
 			}

@@ -327,7 +327,7 @@ esac
 	if err := os.WriteFile(filepath.Join(f.root, "greenhouse-pr-moved"), []byte(strings.Repeat("f", 40)+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if output, err := runBinaryAllowFailure(f.binary, f.repo, mergeEnv, "merge", "t1", "--execute", "--user-approved", "Merge the reviewed and green PR"); err == nil || !strings.Contains(output, "branch_moved") {
+	if output, err := runBinaryAllowFailure(f.binary, f.repo, mergeEnv, "merge", "t1", "--execute", "--user-approved", "Merge the reviewed and green PR"); err == nil || !strings.Contains(output, "merge_head_mismatch") {
 		t.Fatalf("Posse did not reject the moved PR head: err=%v output=%s", err, output)
 	}
 	_ = os.Remove(filepath.Join(f.root, "greenhouse-pr-moved"))
@@ -335,7 +335,7 @@ esac
 		t.Fatal(err)
 	}
 	runWatchPass(t, f.binary, f.repo, watchEnv)
-	if output, err := runBinaryAllowFailure(f.binary, f.repo, mergeEnv, "merge", "t1", "--execute", "--user-approved", "Merge the reviewed and green PR"); err == nil || !strings.Contains(output, "checks_not_green") {
+	if output, err := runBinaryAllowFailure(f.binary, f.repo, mergeEnv, "merge", "t1", "--execute", "--user-approved", "Merge the reviewed and green PR"); err == nil || !strings.Contains(output, "merge_checks_not_green") {
 		t.Fatalf("Posse did not reject failing PR checks: err=%v output=%s", err, output)
 	}
 	_ = os.Remove(filepath.Join(f.root, "greenhouse-checks-red"))

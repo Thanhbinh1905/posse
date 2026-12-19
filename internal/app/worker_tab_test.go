@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
@@ -132,7 +133,7 @@ func TestTeardownAcceptsTaskPaneRemovedBeforeVerification(t *testing.T) {
 	if adapter.CallCount("pane.close") != 0 || adapter.CallCount("tab.close") != 0 || adapter.CallCount("workspace.close") != 0 {
 		t.Fatalf("Teardown issued an unconditional close RPC: %#v", adapter.Calls)
 	}
-	if !missingPaneError(&herdr.Error{Code: "tab_not_found"}) || !missingPaneError(axi.Failure("tab_not_found", "gone", false)) {
+	if !missingPaneError(&herdr.Error{Code: "tab_not_found"}) || !missingPaneError(cli.Fail("pane_not_found", "gone")) {
 		t.Fatal("tab_not_found is not treated as already closed")
 	}
 }
@@ -367,14 +368,14 @@ func TestOpenWorkerTabRejectsAnOccupiedSandboxWorkspace(t *testing.T) {
 	service := testService(t.TempDir(), adapter)
 	_, err := service.openWorkerTab(context.Background(), nil, t.TempDir(), project, task, task.WorktreePath, "claude")
 	var cliErr *axi.Error
-	if !errors.As(err, &cliErr) || cliErr.Code != "worker_workspace_occupied" || !strings.Contains(cliErr.Message, "legacy:p1") || adapter.CallCount("worktree.open") != 0 {
+	if !errors.As(err, &cliErr) || cliErr.Code != "ownership_uncertain" || !strings.Contains(cliErr.Message, "legacy:p1") || adapter.CallCount("worktree.open") != 0 {
 		t.Fatalf("openWorkerTab with an occupied legacy workspace = %v, calls %#v", err, adapter.Calls)
 	}
 
 	adapter.snapshot.Workspaces = append(adapter.snapshot.Workspaces, herdr.Workspace{WorkspaceID: "foreign", Label: "notes"})
 	adapter.snapshot.Panes = append(adapter.snapshot.Panes, herdr.Pane{PaneID: "foreign:p1", WorkspaceID: "foreign", CWD: task.WorktreePath})
 	_, err = service.openWorkerTab(context.Background(), nil, t.TempDir(), project, task, task.WorktreePath, "claude")
-	if !errors.As(err, &cliErr) || cliErr.Code != "worker_workspace_occupied" || adapter.CallCount("worktree.open") != 0 {
+	if !errors.As(err, &cliErr) || cliErr.Code != "ownership_uncertain" || adapter.CallCount("worktree.open") != 0 {
 		t.Fatalf("openWorkerTab with a foreign Sandbox cwd = %v, calls %#v", err, adapter.Calls)
 	}
 

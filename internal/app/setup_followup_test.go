@@ -112,7 +112,7 @@ func TestStartAndDispatchExplainMissingDefaultWithUnmatchedConfiguredRules(t *te
 			if code := cli.Run(args); code != 1 {
 				t.Fatalf("%s exit=%d output=%s stderr=%s", command, code, output, errorsOut)
 			}
-			for _, want := range []string{"profile_required", "posse config set dispatch.default.use <profile>", "/posse-setup"} {
+			for _, want := range []string{"config_invalid", "posse config set dispatch.default.use <profile>", "/posse-setup"} {
 				if !strings.Contains(output.String(), want) {
 					t.Errorf("%s output omitted %q: %s", command, want, output)
 				}

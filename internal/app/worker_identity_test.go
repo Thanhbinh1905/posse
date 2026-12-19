@@ -106,6 +106,13 @@ func normalizeAgentCLIArgs(root *axi.Command, args []string) ([]string, bool, bo
 	return actualArgs, true, changed
 }
 
+func requireFailureCode(t *testing.T, failed bool, output, want string, stderr ...string) {
+	t.Helper()
+	if !failed || !strings.Contains(output, want) {
+		t.Fatalf("want failure containing %q, got failed=%t output=%s stderr=%v", want, failed, output, stderr)
+	}
+}
+
 func runCLI(t *testing.T, service *Service, args ...string) (int, string) {
 	t.Helper()
 	var output bytes.Buffer

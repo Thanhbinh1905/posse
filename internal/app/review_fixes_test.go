@@ -287,9 +287,7 @@ func TestReviewRemergeAfterClosedPR(t *testing.T) {
 	t.Setenv("POSSE_TEST_GH_URL", "https://github.com/acme/shop/pull/18")
 	t.Setenv("POSSE_TEST_GH_VIEW_STATE", "CLOSED")
 	code, out, e := fixture.run("merge", "t1", "--execute", "--user-approved", "merge it")
-	if code == 0 || !strings.Contains(out, "pr_closed") {
-		t.Fatalf("closed PR was re-merged without a Decision: output=%s error=%s", out, e)
-	}
+	requireFailureCode(t, code != 0, out, "pr_state_changed", e)
 	task, _ := fixture.db.Task(ctx, fixture.project.ID, "t1")
 	notices, _ := fixture.db.Notices(ctx, fixture.project.ID, false)
 	var observations int

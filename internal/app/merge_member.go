@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/store"
 	"golang.org/x/sys/unix"
@@ -24,31 +25,31 @@ func (s *Service) mergeMember(ctx context.Context, db *store.DB, cfg config.Conf
 		return mergeLocalMember(ctx, m)
 	}
 	if m.task.PRURL == "" {
-		return "", axi.Failure("merge_refused", m.label()+"no pull request was declared at done", false, "Ask the Worker to publish its PR and signal done with `--pr <url>`")
+		return "", cli.Fail("merge_not_current", m.label()+"no pull request was declared at done", "Ask the Worker to publish its PR and signal done with `--pr <url>`")
 	}
 	forge, err := forgeForRepository(ctx, m.project.Root, cfg, m.name)
 	if err != nil {
 		return "", err
 	}
-	if err := validateForgeMergeMethod(forge, cfg); err != nil {
-		return "", err
+	if forge.Kind == "gitlab" && cfg.Defaults.MergeMethod == "rebase" {
+		return "", cli.Fail("gh_failed", "GitLab cannot use defaults.merge_method = rebase for pushed Task branches", "Set defaults.merge_method to squash or merge for this Project")
 	}
 	number, err := forgeReference(m.task.PRURL, forge)
 	if err != nil {
-		return "", axi.Failure("pr_url_invalid", m.label()+err.Error(), false)
+		return "", cli.Fail("usage", m.label()+err.Error())
 	}
 	state, head, title, err := viewPullRequest(ctx, forge, m.project.Root, m.task.PRURL, number)
 	if err != nil {
-		return "", axi.Failure("pr_view_failed", m.label()+"could not read the pull request head", true, err.Error())
+		return "", cli.Fail("gh_failed", m.label()+"could not read the pull request head: "+err.Error()).WithRetry(true)
 	}
 	switch strings.ToUpper(state) {
 	case "MERGED":
 		return "", nil
 	case "CLOSED":
-		return "", axi.Failure("pr_closed", m.label()+"the pull request was closed without merging", false)
+		return "", cli.Fail("pr_state_changed", m.label()+"the pull request was closed without merging")
 	}
 	if head != m.head {
-		return "", axi.Failure("branch_moved", m.label()+"pull request head "+shortSHA(head)+" is not the head "+shortSHA(m.head)+" declared at done", false, "Ask the Worker to signal done again at the head it wants merged")
+		return "", cli.Fail("merge_head_mismatch", m.label()+"pull request head "+shortSHA(head)+" is not the head "+shortSHA(m.head)+" declared at done")
 	}
 	observation, err := memberObservation(ctx, db, task, m)
 	if err != nil {
@@ -58,11 +59,11 @@ func (s *Service) mergeMember(ctx context.Context, db *store.DB, cfg config.Conf
 		return "", errMergeDeferred
 	}
 	if !observationReady(observation, m.task.PRURL, m.head) {
-		return "", axi.Failure("checks_not_green", m.label()+"required checks are not green at the declared head "+shortSHA(m.head), false, "Wait for `merge_ready` before retrying")
+		return "", cli.Fail("merge_checks_not_green", m.label()+"required checks are not green at the declared head "+shortSHA(m.head))
 	}
 	if m.task.MergeMode == "greenhouse" {
 		if err := greenhouseCIReady(ctx, s.Home, m.task.WorktreePath, m.head); err != nil {
-			return "", axi.Failure("greenhouse_not_ready", m.label()+err.Error(), false, "Wait for the Worker's Greenhouse run to reach ci-ready at the declared head")
+			return "", cli.Fail("gh_failed", m.label()+err.Error(), "Wait for the Worker's Greenhouse run to reach ci-ready at the declared head")
 		}
 	}
 	method := defaultValue(cfg.Defaults.MergeMethod, "squash")
@@ -80,7 +81,7 @@ func (s *Service) mergeMember(ctx context.Context, db *store.DB, cfg config.Conf
 		}
 	}
 	if output, err := commandOutputArgs(ctx, m.project.Root, command, mergeArgs...); err != nil && !strings.Contains(strings.ToLower(output), "already") {
-		return "", axi.Failure("pr_merge_failed", m.label()+"the forge did not merge the pull request", true, strings.TrimSpace(output+" "+err.Error()))
+		return "", cli.Fail("gh_failed", m.label()+"the forge did not merge the pull request: "+strings.TrimSpace(output+" "+err.Error())).WithRetry(true)
 	}
 	return "", nil
 }
@@ -162,7 +163,7 @@ func greenhouseCIReady(ctx context.Context, home, worktree, head string) error {
 func mergeLocalMember(ctx context.Context, m mergeMember) (string, error) {
 	root := m.project.Root
 	if tip, err := gitOutput(ctx, m.mirror, "rev-parse", "refs/heads/"+m.task.Branch); err == nil && tip != m.head {
-		return "", axi.Failure("branch_moved", m.label()+"Task branch "+shortSHA(tip)+" is not the head "+shortSHA(m.head)+" declared at done", false, "Ask the Worker to signal done again at the head it wants merged")
+		return "", cli.Fail("merge_head_mismatch", m.label()+"Task branch "+shortSHA(tip)+" is not the head "+shortSHA(m.head)+" declared at done")
 	}
 	lock, err := acquireRepositorySyncLock(ctx, root)
 	if err != nil {
@@ -180,7 +181,7 @@ func mergeLocalMember(ctx context.Context, m mergeMember) (string, error) {
 	target := taskTargetBranch(m.project, m.task)
 	targetRef := "refs/heads/" + target
 	if err := ensureLocalTaskTarget(ctx, m.project, m.task); err != nil {
-		return "", axi.Failure("target_branch_unavailable", m.label()+"could not update target branch "+target, true, err.Error())
+		return "", cli.Fail("git_failed", m.label()+"could not update target branch "+target+": "+err.Error()).WithRetry(true)
 	}
 	old, _ := gitOutput(ctx, root, "rev-parse", "--verify", "--quiet", targetRef)
 	if old != "" && gitAncestor(ctx, root, m.head, old) {
@@ -196,14 +197,14 @@ func mergeLocalMember(ctx context.Context, m mergeMember) (string, error) {
 			return "", err
 		}
 		if branch != target {
-			return "", axi.Failure("merge_target_busy", m.label()+"target branch "+target+" is checked out in another worktree", false, "Switch the Project checkout to "+target+" and retry")
+			return "", cli.Fail("merge_target_busy", m.label()+"target branch "+target+" is checked out in another worktree", "Switch the Project checkout to "+target+" and retry")
 		}
 		reason, err := rootGitIntegrationBlockReason(ctx, root, targetRef, m.head)
 		if err != nil {
 			return "", err
 		}
 		if reason != "" {
-			return "", axi.Failure("merge_target_busy", m.label()+reason, false, "Commit or move the local changes in the Project checkout, then retry")
+			return "", cli.Fail("merge_target_busy", m.label()+reason, "Commit or move the local changes in the Project checkout, then retry")
 		}
 		if _, err := gitOutput(ctx, root, "merge", "--no-edit", m.head); err != nil {
 			_, _ = gitOutput(ctx, root, "merge", "--abort")
@@ -219,7 +220,7 @@ func mergeLocalMember(ctx context.Context, m mergeMember) (string, error) {
 		}
 	}
 	if _, err := gitOutput(ctx, root, "update-ref", targetRef, next, old); err != nil {
-		return "", axi.Failure("merge_target_busy", m.label()+"target branch "+target+" moved during the merge", true, err.Error())
+		return "", cli.Fail("merge_target_busy", m.label()+"target branch "+target+" moved during the merge: "+err.Error()).WithRetry(true)
 	}
 	return next, nil
 }

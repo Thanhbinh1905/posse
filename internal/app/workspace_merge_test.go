@@ -320,9 +320,7 @@ func TestWorkspaceLocalMergeMergesEveryChangedMember(t *testing.T) {
 	if err := f.service.raiseMergeReady(context.Background(), f.db, f.project); err != nil {
 		t.Fatal(err)
 	}
-	if code := f.run("merge", "t1", "--execute"); code == 0 || !strings.Contains(f.out.String(), "merge_approval_required") {
-		t.Fatalf("merge without approval: %d\n%s", code, f.out.String())
-	}
+	requireFailureCode(t, f.run("merge", "t1", "--execute") != 0, f.out.String(), "merge_needs_approval")
 	gated := map[string]string{}
 	for _, member := range []string{"backend", "e2e-tool"} {
 		gated[member] = repos[member].GatedSHA

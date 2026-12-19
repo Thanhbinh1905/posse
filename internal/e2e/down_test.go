@@ -126,7 +126,7 @@ func TestDownRefusesRunningTasks(t *testing.T) {
 	command := exec.Command(f.binary, "down")
 	command.Dir, command.Env = f.repo, f.userPaneEnv(f.userBefore)
 	output, err := command.CombinedOutput()
-	if err == nil || !strings.Contains(string(output), "tasks_open") || !strings.Contains(string(output), "t1") {
+	if err == nil || !strings.Contains(string(output), "worker_limit") || !strings.Contains(string(output), "t1") {
 		t.Fatalf("down did not refuse a running Task: %v %s", err, output)
 	}
 	if project := f.project(t); project.IsDown() {
@@ -175,7 +175,7 @@ func TestDownExecuteFromLeadShutsEverythingDown(t *testing.T) {
 	t.Parallel()
 	f := queueBehindSlot(t, newWorkerTabsFixture(t))
 	runPosseExpectingFailure(t, f.workerTabsFixture, f.repo, f.leadEnv, "user_only", "down")
-	runPosseExpectingFailure(t, f.workerTabsFixture, f.repo, f.leadEnv, "down_approval_required", "down", "--execute")
+	runPosseExpectingFailure(t, f.workerTabsFixture, f.repo, f.leadEnv, "user_only", "down", "--execute")
 
 	plan := runPosse(t, f.binary, f.repo, f.leadEnv, "down", "--plan")
 	for _, want := range []string{"t1,active,Holds the slot", "t2,queued,Queued worker", "work_lost", "kept_decisions", "--execute --user-approved"} {
@@ -253,7 +253,7 @@ func TestDownExecuteRefusesMergingTaskAndWorkers(t *testing.T) {
 	if plan := runPosse(t, f.binary, f.repo, f.leadEnv, "down", "--plan"); !strings.Contains(plan, "refuses while t1 is merging") {
 		t.Fatalf("down --plan did not warn about the merging Task: %s", plan)
 	}
-	runPosseExpectingFailure(t, f, f.repo, f.leadEnv, "tasks_merging", "down", "--execute", "--user-approved", "ok")
+	runPosseExpectingFailure(t, f, f.repo, f.leadEnv, "worker_limit", "down", "--execute", "--user-approved", "ok")
 	if project := f.project(t); project.IsDown() {
 		t.Fatal("a refused down --execute marked the Project down")
 	}

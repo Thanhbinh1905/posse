@@ -61,7 +61,7 @@ func TestSignalFilesAcceptOwnTaskScratchAndRejectOtherRoots(t *testing.T) {
 		t.Helper()
 		code, output := runSignal(task, "signal", "needs-decision", "Need review", flag, path)
 		taskScratch := filepath.Join(fixture.home, "scratch", "shop", "t"+strconv.Itoa(task.Seq))
-		if code == 0 || !strings.Contains(output, "signal_invalid") || !strings.Contains(output, "Signal files must be inside") || !strings.Contains(output, task.WorktreePath) || !strings.Contains(output, taskScratch) {
+		if code == 0 || !strings.Contains(output, "usage") || !strings.Contains(output, "Signal files must be inside") || !strings.Contains(output, task.WorktreePath) || !strings.Contains(output, taskScratch) {
 			t.Fatalf("foreign %s path was not refused with both allowed locations: code=%d output=%s", flag, code, output)
 		}
 	}
@@ -101,7 +101,7 @@ func TestSignalFilesAcceptOwnTaskScratchAndRejectOtherRoots(t *testing.T) {
 	}
 	for _, path := range []string{filepath.Join(changeScratch, "foreign-report.md"), filepath.Join(researchScratch, "report-symlink.md"), outside} {
 		code, output := runSignal(research, "signal", "done", "Research complete", "--report", path)
-		if code == 0 || !strings.Contains(output, "signal_invalid") || !strings.Contains(output, research.WorktreePath) || !strings.Contains(output, researchScratch) {
+		if code == 0 || !strings.Contains(output, "usage") || !strings.Contains(output, research.WorktreePath) || !strings.Contains(output, researchScratch) {
 			t.Fatalf("foreign --report path was not refused with both allowed locations: code=%d output=%s", code, output)
 		}
 	}

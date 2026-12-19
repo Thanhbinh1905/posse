@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
@@ -36,7 +37,7 @@ func (s *Service) down(ctx *axi.Context, args []string) error {
 		return axi.Usage("--user-approved requires --execute")
 	}
 	if execute && strings.TrimSpace(quote) == "" {
-		return axi.Failure("down_approval_required", "posse down --execute discards unmerged work and needs User approval", false, "Show `posse down --plan` to the User, then pass `--user-approved \"<User's words>\"`")
+		return cli.Fail("user_only", "posse down --execute discards unmerged work and needs User approval", "Show `posse down --plan` to the User, then pass `--user-approved \"<User's words>\"`")
 	}
 	db, home, err := s.openDBForDown(ctx.Context)
 	if err != nil {
@@ -152,7 +153,7 @@ func (s *Service) downTarget(ctx context.Context, db *store.DB) (store.Project, 
 	}
 	actor := s.configCaller(ctx, db)
 	if actor.role == "worker" || actor.role == "agent" {
-		return store.Project{}, caller{}, axi.Failure("user_only", "posse down cannot run from a Worker or agent context", false, "Run `posse down` from a User shell in the Project folder")
+		return store.Project{}, caller{}, cli.Fail("user_only", "posse down cannot run from a Worker or agent context", "Run `posse down` from a User shell in the Project folder")
 	}
 	if task, taskErr := taskForPath(ctx, db, dir); taskErr == nil {
 		plan, planErr := task.AdmittedPlan()
@@ -160,7 +161,7 @@ func (s *Service) downTarget(ctx context.Context, db *store.DB) (store.Project, 
 			return store.Project{}, caller{}, admittedPlanFailure(planErr)
 		}
 		if plan == nil || plan.Execution.Mode != "in-place" {
-			return store.Project{}, caller{}, axi.Failure("user_only", "posse down cannot run inside a Worker Sandbox", false, "Run `posse down` in the Project folder")
+			return store.Project{}, caller{}, cli.Fail("user_only", "posse down cannot run inside a Worker Sandbox", "Run `posse down` in the Project folder")
 		}
 	} else if !store.IsNotFound(taskErr) {
 		return store.Project{}, caller{}, taskErr
@@ -170,7 +171,7 @@ func (s *Service) downTarget(ctx context.Context, db *store.DB) (store.Project, 
 		return store.Project{}, caller{}, err
 	}
 	if !registered {
-		return store.Project{}, caller{}, axi.Failure("project_unknown", "this folder is not registered as a Project", false, "Run `posse down` in a registered Project folder; `posse` lists them")
+		return store.Project{}, caller{}, cli.Fail("project_not_found", "this folder is not registered as a Project", "Run `posse down` in a registered Project folder; `posse` lists them")
 	}
 	if actor.paneID == "" {
 		actor.paneID = os.Getenv("HERDR_PANE_ID")
@@ -186,10 +187,10 @@ func (s *Service) validateDownRequest(ctx context.Context, db *store.DB, execute
 	request := downRequest{project: project, callerPaneID: actor.paneID}
 	if actor.role == "lead" && s.recordedLeadIsLive(ctx, actor.paneID) {
 		if !execute {
-			return downRequest{}, axi.Failure("user_only", "posse down can only be run by the User", false, "Exit the Lead agent, or run `posse down` from another shell in the Project folder")
+			return downRequest{}, cli.Fail("user_only", "posse down can only be run by the User", "Exit the Lead agent, or run `posse down` from another shell in the Project folder")
 		}
 		if actor.projectID != project.ID {
-			return downRequest{}, axi.Failure("user_only", "a Lead can only stop its own Project", false)
+			return downRequest{}, cli.Fail("user_only", "a Lead can only stop its own Project")
 		}
 		request.liveLead = true
 	}
@@ -204,13 +205,13 @@ func (s *Service) validateDownRequest(ctx context.Context, db *store.DB, execute
 		}
 	}
 	if len(blocking) > 0 && execute {
-		return downRequest{}, axi.Failure("tasks_merging", fmt.Sprintf("Project %s has Tasks merging: %s", project.Name, strings.Join(blocking, ", ")), false, "Wait for the merge to finish, then run `posse down --plan` again")
+		return downRequest{}, cli.Fail("worker_limit", fmt.Sprintf("Project %s has Tasks merging: %s", project.Name, strings.Join(blocking, ", ")), "Wait for the merge to finish, then run `posse down --plan` again")
 	}
 	if len(blocking) > 0 {
-		return downRequest{}, axi.Failure("tasks_open", fmt.Sprintf("Project %s still has running Tasks: %s", project.Name, strings.Join(blocking, ", ")), false, "Finish or teardown them first; `posse status` shows them")
+		return downRequest{}, cli.Fail("worker_limit", fmt.Sprintf("Project %s still has running Tasks: %s", project.Name, strings.Join(blocking, ", ")), "Finish or teardown them first; `posse status` shows them")
 	}
 	if s.Herdr == nil {
-		return downRequest{}, axi.Failure("herdr_unavailable", "Herdr adapter is not configured", true)
+		return downRequest{}, cli.Fail("herdr_unavailable", "").WithRetry(true)
 	}
 	return request, nil
 }
@@ -246,7 +247,7 @@ func (s *Service) teardownTasksForDown(ctx context.Context, db *store.DB, projec
 			continue
 		}
 		if task.Merging {
-			return nil, axi.Failure("tasks_merging", "Task "+taskIDString(task.Seq)+" started merging during posse down", false, "Wait for the merge to finish, then run `posse down --plan` again")
+			return nil, cli.Fail("worker_limit", "Task "+taskIDString(task.Seq)+" started merging during posse down", "Wait for the merge to finish, then run `posse down --plan` again")
 		}
 		plan, planErr := task.AdmittedPlan()
 		if planErr != nil {

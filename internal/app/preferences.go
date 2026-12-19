@@ -10,6 +10,7 @@ import (
 
 	"github.com/thanhbinh1905/posse/internal/atomicfile"
 	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
@@ -347,17 +348,17 @@ func (s *Service) preferenceApprovalProject(ctx context.Context, db *store.DB, p
 	case "user":
 		return 0, nil
 	case "worker":
-		return 0, axi.Failure("worker_forbidden", "Workers cannot write preferences", false)
+		return 0, cli.Fail("lead_only", "Workers cannot write preferences")
 	case "lead":
 		if strings.TrimSpace(quote) == "" {
-			return 0, axi.Failure("user_only", "writing preferences from the Lead requires the User's approval", false, "Pass `--user-approved \"<User's words>\"` after the User approves")
+			return 0, cli.Fail("user_only", "writing preferences from the Lead requires the User's approval", "Pass `--user-approved \"<User's words>\"` after the User approves")
 		}
 		if projectName != "" {
 			return project.ID, nil
 		}
 		return s.configCaller(ctx, db).projectID, nil
 	default:
-		return 0, axi.Failure("user_only", "only the User can write preferences", false)
+		return 0, cli.Fail("user_only", "only the User can write preferences")
 	}
 }
 
@@ -434,15 +435,15 @@ func (s *Service) preferencesMove(ctx *axi.Context, args []string) error {
 	legacyInfo, err := os.Lstat(legacyPath)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return axi.Failure("preference_legacy_missing", "no legacy preferences file exists at "+legacyPath, false, "Run `posse config show preferences --path "+role+"` to inspect the available files")
+			return cli.Fail("knowledge_invalid", "no legacy preferences file exists at "+legacyPath, "Run `posse config show preferences --path "+role+"` to inspect the available files")
 		}
 		return err
 	}
 	if !legacyInfo.Mode().IsRegular() {
-		return axi.Failure("preference_legacy_not_regular", "legacy preferences must be a regular file to move: "+legacyPath, false, "Copy its reviewed contents to the canonical preferences path with `posse config set preferences`")
+		return cli.Fail("knowledge_invalid", "legacy preferences must be a regular file to move: "+legacyPath, "Copy its reviewed contents to the canonical preferences path with `posse config set preferences`")
 	}
 	if _, err := os.Lstat(targetPath); err == nil {
-		return axi.Failure("preference_destination_exists", "refusing to overwrite preferences at "+targetPath, false, "Review both files, combine their contents with `posse config set preferences`, then remove the legacy file only after confirming the merged preferences")
+		return cli.Fail("knowledge_invalid", "refusing to overwrite preferences at "+targetPath, "Review both files, combine their contents with `posse config set preferences`, then remove the legacy file only after confirming the merged preferences")
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}

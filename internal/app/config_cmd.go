@@ -9,6 +9,7 @@ import (
 
 	"github.com/thanhbinh1905/posse/internal/atomicfile"
 	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/dispatch"
 	"github.com/thanhbinh1905/posse/internal/store"
@@ -205,7 +206,7 @@ func (s *Service) requireUserApproval(ctx context.Context, db *store.DB, key, pr
 		return 0, nil
 	}
 	if role != "lead" || strings.TrimSpace(quote) == "" {
-		return 0, axi.Failure("user_only", key+" requires the User's approval", false, "Pass `--user-approved \"<User's words>\"` from the Lead pane or run this command from the User's shell")
+		return 0, cli.Fail("user_only", key+" requires the User's approval", "Pass `--user-approved \"<User's words>\"` from the Lead pane or run this command from the User's shell")
 	}
 	if projectName != "" {
 		project, err := s.projectByName(ctx, db, projectName)
@@ -232,7 +233,7 @@ func (s *Service) validateConfigEdit(home, projectName string, priorIssues []err
 
 func (s *Service) requireConfigCaller(ctx context.Context, db *store.DB) error {
 	if s.configCallerRole(ctx, db) == "worker" {
-		return axi.Failure("lead_only", "this command is reserved for the Lead or User", false)
+		return cli.Fail("lead_only", "this command is reserved for the Lead or User")
 	}
 	return nil
 }
@@ -295,16 +296,4 @@ func effectiveDispatchRules(cfg config.Config) []any {
 		})
 	}
 	return rows
-}
-
-func configFailure(err error) error {
-	var migration *config.MigrationError
-	if errors.As(err, &migration) {
-		return configError(err)
-	}
-	var invalid *config.InvalidError
-	if errors.As(err, &invalid) {
-		return axi.Failure("config_invalid", err.Error(), false, "Run `posse config show --effective` to inspect configuration")
-	}
-	return err
 }

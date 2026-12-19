@@ -198,7 +198,7 @@ func TestPreferencesMoveIsExplicitAndNeverOverwrites(t *testing.T) {
 	output = runPreferenceSetCLI(t, f.service, 1, "config", "set", "preferences", "--move", "lead")
 	legacyContents, legacyErr := os.ReadFile(legacy)
 	canonicalContents, canonicalErr := os.ReadFile(canonical)
-	if !strings.Contains(output, "preference_destination_exists") || legacyErr != nil || string(legacyContents) != "Second legacy file.\n" || canonicalErr != nil || string(canonicalContents) != "Existing canonical preferences.\n" {
+	if !strings.Contains(output, "knowledge_invalid") || legacyErr != nil || string(legacyContents) != "Second legacy file.\n" || canonicalErr != nil || string(canonicalContents) != "Existing canonical preferences.\n" {
 		t.Fatalf("move overwrote one of the existing files: legacy=%q/%v canonical=%q/%v output=%s", legacyContents, legacyErr, canonicalContents, canonicalErr, output)
 	}
 }
@@ -397,7 +397,7 @@ func TestPreferenceContentKeepsExistingLeadInstructionLimit(t *testing.T) {
 		t.Fatalf("preferences content below the existing Lead startup budget was refused: %v", err)
 	}
 	writePreferenceFile(t, home, "playbook/lead.md", strings.Repeat("x", leadInstructionMaxBytes))
-	if _, err := service.prepareLeadLaunch(home, store.Project{Name: "shop"}, cfg, "pi"); err == nil || !strings.Contains(err.Error(), "lead_instructions_too_large") && !strings.Contains(err.Error(), "Lead instructions exceed") {
+	if _, err := service.prepareLeadLaunch(home, store.Project{Name: "shop"}, cfg, "pi"); err == nil || !strings.Contains(err.Error(), "config_invalid") && !strings.Contains(err.Error(), "Lead instructions exceed") {
 		t.Fatalf("preferences content above the existing Lead startup budget was not refused: %v", err)
 	}
 }

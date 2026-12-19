@@ -14,7 +14,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/confine"
 	"github.com/thanhbinh1905/posse/internal/heavy"
 	"github.com/thanhbinh1905/posse/internal/prepare"
@@ -49,7 +49,7 @@ func workerConfinementRequired(mode string) error {
 		return nil
 	}
 	if _, err := confine.ABI(); err != nil {
-		return confinementRefused(err.Error())
+		return cli.Fail("landlock_unavailable", err.Error())
 	}
 	return nil
 }
@@ -238,14 +238,14 @@ func inUserDir(name string) func(string, string) string {
 func workerConfinementEnvironment(home, sandbox, scratch, taskHome, kind, mode string, projectID int64, gitRepositories []workerGitRepository) (map[string]string, error) {
 	if _, err := confine.ABI(); err != nil {
 		if mode == "strict" {
-			return nil, confinementRefused(err.Error())
+			return nil, cli.Fail("landlock_unavailable", err.Error())
 		}
 		return nil, nil
 	}
 	layout, ok := harnessLayouts[kind]
 	if !ok {
 		if mode == "strict" {
-			return nil, confinementRefused("Posse has no confinement layout for " + kind + " Workers")
+			return nil, cli.Fail("landlock_unavailable", "Posse has no confinement layout for "+kind+" Workers")
 		}
 		return nil, nil
 	}
@@ -469,10 +469,6 @@ func copySessionTree(source, target string) error {
 
 // confinementRefused reports a Worker launch that sandbox.confine = strict
 // refuses because Posse cannot confine it.
-func confinementRefused(reason string) error {
-	return axi.Failure("worker_confinement_unavailable", reason+"; sandbox.confine = strict refuses an unconfined Worker", false, "Use a Linux kernel with Landlock ABI 3 or later, or set sandbox.confine = auto to run it unconfined")
-}
-
 // ensureGoModuleCache returns the shared Go module cache, creating it when Go
 // reports a default location that does not exist yet.
 func ensureGoModuleCache() (string, error) {

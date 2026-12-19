@@ -12,6 +12,7 @@ import (
 
 	"github.com/thanhbinh1905/posse/internal/atomicfile"
 	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
@@ -431,10 +432,10 @@ func (s *Service) showKnowledgeEntry(ctx *axi.Context, home string, scope knowle
 		}
 	}
 	if found == nil {
-		return axi.Failure("knowledge_not_found", "no active knowledge entry "+id+" in "+preferenceScope(scope.target), false, "Run `posse config show knowledge"+projectOption(scope.project)+"` to list entries")
+		return cli.Fail("knowledge_invalid", "no active knowledge entry "+id+" in "+preferenceScope(scope.target), "Run `posse config show knowledge"+projectOption(scope.project)+"` to list entries")
 	}
 	if found.Err != nil {
-		return axi.Failure("knowledge_invalid", fmt.Sprintf("knowledge entry %s is invalid: %v", found.Path, found.Err), false, "Rewrite it with `posse config set knowledge` or archive it")
+		return cli.Fail("knowledge_invalid", fmt.Sprintf("knowledge entry %s is invalid: %v", found.Path, found.Err), "Rewrite it with `posse config set knowledge` or archive it")
 	}
 	return ctx.Print(axi.Object{
 		{Key: "scope", Value: preferenceScope(scope.project)},
@@ -469,7 +470,7 @@ func (s *Service) knowledgeSet(ctx *axi.Context, args []string) error {
 		return axi.Usage("--verified must be a YYYY-MM-DD date")
 	}
 	if err := validateKnowledgeSourceSyntax(entry.Source); err != nil {
-		return axi.Failure("knowledge_source_invalid", err.Error(), false, "Use --source user, report:<task> or ref:<reference>")
+		return cli.Fail("knowledge_invalid", err.Error(), "Use --source user, report:<task> or ref:<reference>")
 	}
 	body, err := os.ReadFile(parsed.Flags["file"])
 	if err != nil {
@@ -506,8 +507,7 @@ func (s *Service) knowledgeSet(ctx *axi.Context, args []string) error {
 		return err
 	}
 	if afterBudget.Over() && afterBudget.Max() > beforeBudget.Max() {
-		return axi.Failure("knowledge_over_budget", fmt.Sprintf("writing %s would make startup knowledge and preferences %d bytes, above the %d-byte knowledge.budget_bytes", entry.ID, afterBudget.Max(), limit), false,
-			"Curate first: consolidate entries, archive stale or low-use ones with `posse config unset knowledge <id> --reason <why>`, or pass --when to load this entry on demand; preferences count toward the budget but are never evicted")
+		return cli.Fail("knowledge_invalid", fmt.Sprintf("writing %s would make startup knowledge and preferences %d bytes, above the %d-byte knowledge.budget_bytes", entry.ID, afterBudget.Max(), limit), "Curate first: consolidate entries, archive stale or low-use ones with `posse config unset knowledge <id> --reason <why>`, or pass --when to load this entry on demand; preferences count toward the budget but are never evicted")
 	}
 	if err := atomicfile.Write(entry.Path, contents, 0o600); err != nil {
 		return fmt.Errorf("write knowledge %s: %w", entry.Path, err)
@@ -559,11 +559,11 @@ func requireKnowledgeReport(home string, target store.Project, source string) er
 		projectName = target.Name
 	}
 	if projectName == "" {
-		return axi.Failure("knowledge_source_invalid", "a User knowledge entry must name the Report's Project as report:<project>/<task>", false)
+		return cli.Fail("knowledge_invalid", "a User knowledge entry must name the Report's Project as report:<project>/<task>")
 	}
 	report := filepath.Join(home, "projects", projectName, "tasks", match[2], "report.md")
 	if info, err := os.Stat(report); err != nil || !info.Mode().IsRegular() {
-		return axi.Failure("knowledge_report_missing", "no Report exists at "+report, false, "Point knowledge at an existing Task Report; Posse does not copy Task or PR state into knowledge")
+		return cli.Fail("knowledge_invalid", "no Report exists at "+report, "Point knowledge at an existing Task Report; Posse does not copy Task or PR state into knowledge")
 	}
 	return nil
 }
@@ -576,7 +576,7 @@ func (s *Service) authorizeKnowledgeWrite(ctx *axi.Context, command string, flag
 	role := s.configCallerRole(ctx.Context, db)
 	db.Close()
 	if role == "worker" {
-		return knowledgeScope{}, "", axi.Failure("worker_forbidden", "Workers cannot write knowledge", false, "Report the fact to the Lead in your Signal or Report")
+		return knowledgeScope{}, "", cli.Fail("lead_only", "Workers cannot write knowledge", "Report the fact to the Lead in your Signal or Report")
 	}
 	scope, home, err := s.resolveKnowledgeScope(ctx, command, flags)
 	if err != nil {
@@ -588,7 +588,7 @@ func (s *Service) authorizeKnowledgeWrite(ctx *axi.Context, command string, flag
 			enableCommand += " --project " + scope.project.Name
 		}
 		enableCommand += ` --user-approved "<User's words>"`
-		return knowledgeScope{}, "", axi.Failure("knowledge_disabled", "knowledge is disabled for "+preferenceScope(scope.project), false, "Enable knowledge with `"+enableCommand+"` after explicit User approval")
+		return knowledgeScope{}, "", cli.Fail("knowledge_invalid", "knowledge is disabled for "+preferenceScope(scope.project), "Enable knowledge with `"+enableCommand+"` after explicit User approval")
 	}
 	return scope, home, nil
 }
@@ -615,7 +615,7 @@ func (s *Service) knowledgeArchive(ctx *axi.Context, args []string) error {
 	source := filepath.Join(dir, id+".md")
 	data, err := os.ReadFile(source)
 	if errors.Is(err, os.ErrNotExist) {
-		return axi.Failure("knowledge_not_found", "no active knowledge entry "+id+" in "+preferenceScope(scope.target), false, "Run `posse config show knowledge"+projectOption(scope.project)+"` to list entries")
+		return cli.Fail("knowledge_invalid", "no active knowledge entry "+id+" in "+preferenceScope(scope.target), "Run `posse config show knowledge"+projectOption(scope.project)+"` to list entries")
 	}
 	if err != nil {
 		return err

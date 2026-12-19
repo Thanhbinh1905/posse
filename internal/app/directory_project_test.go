@@ -95,9 +95,7 @@ func TestDirectoryProjectRefusesExecutionWithoutCreatingTasks(t *testing.T) {
 		{"start", "--brief", brief, "--name", "edit-ideas"},
 		{"start", "--brief", brief, "--name", "edit-ideas", "--queue"},
 	} {
-		if code := harness.run(args...); code == 0 || !strings.Contains(harness.out.String(), "execution_unavailable") {
-			t.Fatalf("%v was not refused as execution_unavailable: %d\n%s", args, code, harness.out.String())
-		}
+		requireFailureCode(t, harness.run(args...) != 0, harness.out.String(), "not_in_project")
 	}
 	if code := harness.run("start", "--brief", inPlace, "--name", "edit-ideas", "--user-approved", "edit it in place"); code == 0 || !strings.Contains(harness.out.String(), "in-place execution was removed") {
 		t.Fatalf("in-place start was not refused: %d\n%s", code, harness.out.String())
@@ -115,7 +113,7 @@ func TestDirectoryProjectRefusesExecutionWithoutCreatingTasks(t *testing.T) {
 		}()
 	}
 	for range 4 {
-		if output := <-results; !strings.Contains(output, "execution_unavailable") {
+		if output := <-results; !strings.Contains(output, "not_in_project") {
 			t.Fatalf("a concurrent start was not refused: %s", output)
 		}
 	}
@@ -154,7 +152,7 @@ func TestDirectoryProjectRefusesLegacyWorkerPublication(t *testing.T) {
 	t.Setenv("HERDR_PANE_ID", "w2:p1")
 	t.Chdir(fixture.sandbox)
 	service := testService(fixture.home, nil)
-	if code, output := runCLI(t, service, "publish", "Legacy publication"); code == 0 || !strings.Contains(output, "execution_unavailable") {
+	if code, output := runCLI(t, service, "publish", "Legacy publication"); code == 0 || !strings.Contains(output, "not_in_project") {
 		t.Fatalf("Directory Worker publication: code=%d output=%s", code, output)
 	}
 }

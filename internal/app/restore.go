@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/sessionref"
@@ -177,10 +178,10 @@ func (s *Service) restoreAll(ctx *axi.Context) error {
 	defer db.Close()
 	actor := s.configCaller(ctx.Context, db)
 	if actor.role == "worker" {
-		return axi.Failure("lead_only", "posse up --all cannot run from a Worker pane", false, "Run `posse up --all` from a User or Lead shell")
+		return cli.Fail("lead_only", "posse up --all cannot run from a Worker pane", "Run `posse up --all` from a User or Lead shell")
 	}
 	if s.Herdr == nil {
-		return axi.Failure("herdr_unavailable", "Herdr adapter is not configured", true)
+		return cli.Fail("herdr_unavailable", "").WithRetry(true)
 	}
 	if err := s.Herdr.CheckProtocol(ctx.Context); err != nil {
 		return herdrError(err)
@@ -220,8 +221,7 @@ func (s *Service) restoreAll(ctx *axi.Context) error {
 		err := s.restoreProject(ctx.Context, db, home, project)
 		// Herdr cannot start an agent in the pane running this command;
 		// `posse up` there replaces the shell with the Lead instead.
-		var failure *axi.Error
-		if errors.As(err, &failure) && failure.Code == "agent_pane_busy" && actor.role == "lead" && actor.projectID == project.ID && actor.paneID == project.LeadPaneID {
+		if cli.Is(err, "agent_pane_busy") && actor.role == "lead" && actor.projectID == project.ID && actor.paneID == project.LeadPaneID {
 			failed = append(failed, map[string]any{"project": project.Name, "error": "posse up --all runs in the Lead pane " + project.LeadPaneID + ", so Herdr cannot start the Lead there"})
 			help = append(help, "Run `posse up` in the Lead pane of "+project.Name+" to start its Lead, or run `posse up --all` from another pane")
 			inLeadPane++

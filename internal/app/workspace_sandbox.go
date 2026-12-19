@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/dispatch"
 	"github.com/thanhbinh1905/posse/internal/store"
@@ -44,13 +44,13 @@ func (s *Service) planTaskMembers(ctx context.Context, db *store.DB, project sto
 func (s *Service) planTaskMembersWithChoice(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, brief dispatch.Brief, reviewed *store.Task, userChoice bool) ([]taskMember, string, error) {
 	if !project.IsWorkspace() {
 		if brief.RootContext != "" {
-			return nil, "", axi.Failure("brief_invalid", "root_context: is valid only in a workspace Project", false, "Remove `root_context:` from the Brief")
+			return nil, "", cli.Fail("brief_invalid", "root_context: is valid only in a workspace Project", "Remove `root_context:` from the Brief")
 		}
 		if len(brief.Repos) > 0 {
-			return nil, "", axi.Failure("brief_invalid", "repos: is valid only in a workspace Project", false, "Remove `repos:` from the Brief")
+			return nil, "", cli.Fail("brief_invalid", "repos: is valid only in a workspace Project", "Remove `repos:` from the Brief")
 		}
 		if len(brief.BaseByRepo) > 0 || len(brief.TargetByRepo) > 0 {
-			return nil, "", axi.Failure("brief_invalid", "base and target member maps are valid only in a workspace Project", false, "Use a scalar `base:` or `target:` branch in a repository Project")
+			return nil, "", cli.Fail("brief_invalid", "base and target member maps are valid only in a workspace Project", "Use a scalar `base:` or `target:` branch in a repository Project")
 		}
 		return nil, "", nil
 	}
@@ -71,12 +71,12 @@ func (s *Service) planTaskMembersWithChoice(ctx context.Context, db *store.DB, p
 				found = found || repo.Repo == name
 			}
 			if !found {
-				return nil, "", axi.Failure("brief_invalid", "the reviewed Task does not touch member "+name, false, "List only members of "+taskIDString(reviewed.Seq)+" in `repos:`")
+				return nil, "", cli.Fail("brief_invalid", "the reviewed Task does not touch member "+name, "List only members of "+taskIDString(reviewed.Seq)+" in `repos:`")
 			}
 		}
 	}
 	if len(requested) == 0 && brief.Type == "change" {
-		return nil, "", axi.Failure("brief_invalid", "a Change Brief in a workspace Project must list the members it changes in `repos:`", false, "Add `repos: [<member>, ...]` to the Brief frontmatter; `posse --full` lists members")
+		return nil, "", cli.Fail("brief_invalid", "a Change Brief in a workspace Project must list the members it changes in `repos:`", "Add `repos: [<member>, ...]` to the Brief frontmatter; `posse --full` lists members")
 	}
 	if err := validateBranchMapMembers("base", brief.BaseByRepo, requested); err != nil {
 		return nil, "", err
@@ -97,7 +97,7 @@ func (s *Service) planTaskMembersWithChoice(ctx context.Context, db *store.DB, p
 	for _, name := range requested {
 		repo, found := byName[name]
 		if !found || repo.Status != store.RepoActive {
-			return nil, "", axi.Failure("brief_invalid", fmt.Sprintf("repos: %s is not a member of Project %s", name, project.Name), false, "Run `posse --full` to list members")
+			return nil, "", cli.Fail("brief_invalid", fmt.Sprintf("repos: %s is not a member of Project %s", name, project.Name), "Run `posse --full` to list members")
 		}
 		member := taskMember{repoTarget: repoTarget{Name: repo.Name, Root: filepath.Join(project.Root, repo.Path), DefaultBranch: repo.DefaultBranch}, Path: repo.Path}
 		remote := originHost(ctx, member.Root)
@@ -105,12 +105,12 @@ func (s *Service) planTaskMembersWithChoice(ctx context.Context, db *store.DB, p
 		if brief.Delivery != "" {
 			mergeMode := workspaceDeliveryMode(brief.Delivery)
 			if !userChoice && mergeRank[mergeMode] < mergeRank[member.MergeMode] {
-				return nil, "", axi.Failure("brief_invalid", fmt.Sprintf("delivery %s would loosen member %s from %s", brief.Delivery, name, member.MergeMode), false, "Remove delivery or tighten it")
+				return nil, "", cli.Fail("brief_invalid", fmt.Sprintf("delivery %s would loosen member %s from %s", brief.Delivery, name, member.MergeMode), "Remove delivery or tighten it")
 			}
 			member.MergeMode = mergeMode
 		}
 		if member.MergeMode == "pr" && remote == "" {
-			return nil, "", axi.Failure("brief_invalid", "member "+name+" has no origin and can only Merge locally", false, "Remove delivery from the Brief")
+			return nil, "", cli.Fail("brief_invalid", "member "+name+" has no origin and can only Merge locally", "Remove delivery from the Brief")
 		}
 		member.BaseRef = memberBaseRef(member.repoTarget, remote != "")
 		members = append(members, member)
@@ -196,7 +196,7 @@ func (s *Service) acquireWorkspaceSandbox(ctx context.Context, db *store.DB, pro
 	}
 	for _, command := range setup {
 		if output, err := commandOutput(ctx, path, command); err != nil {
-			return sandbox, axi.Failure("sandbox_setup_failed", fmt.Sprintf("setup %q failed: %s", command, truncate(strings.TrimSpace(output), 1200)), false, "Fix the setup command, then retry the Task")
+			return sandbox, cli.Fail("sandbox_setup_failed", fmt.Sprintf("setup %q failed: %s", command, truncate(strings.TrimSpace(output), 1200)), "Fix the setup command, then retry the Task")
 		}
 	}
 	if rootContext == "read-only" {
@@ -451,13 +451,13 @@ func copySharedFilesWithMode(root, sandboxPath string, reserved map[string]bool,
 			}
 		}
 		if readOnly && d.Type()&fs.ModeSymlink != 0 {
-			return axi.Failure("sandbox_root_context_unsafe", fmt.Sprintf("read-only workspace root context contains symlink %s", rel), false, "Remove the symlink or omit root_context from the Brief")
+			return cli.Fail("sandbox_setup_failed", fmt.Sprintf("read-only workspace root context contains symlink %s", rel), "Remove the symlink or omit root_context from the Brief")
 		}
 		if readOnly && !d.IsDir() && !d.Type().IsRegular() {
-			return axi.Failure("sandbox_root_context_unsafe", fmt.Sprintf("read-only workspace root context contains unsupported file type %s", rel), false, "Remove the special file or omit root_context from the Brief")
+			return cli.Fail("sandbox_setup_failed", fmt.Sprintf("read-only workspace root context contains unsupported file type %s", rel), "Remove the special file or omit root_context from the Brief")
 		}
 		if readOnly && len(entries) >= sharedEntriesLimit {
-			return axi.Failure("sandbox_shared_too_large", fmt.Sprintf("the shared workspace context contains more than %d entries", sharedEntriesLimit), false, "Reduce the selected shared-root context")
+			return cli.Fail("sandbox_setup_failed", fmt.Sprintf("the shared workspace context contains more than %d entries", sharedEntriesLimit), "Reduce the selected shared-root context")
 		}
 		var size int64
 		if d.Type().IsRegular() {
@@ -480,7 +480,7 @@ func copySharedFilesWithMode(root, sandboxPath string, reserved map[string]bool,
 		for index := 0; index < len(entries) && index < 3; index++ {
 			largest = append(largest, entries[index].rel+" ("+strconv.FormatInt(entries[index].size>>20, 10)+" MiB)")
 		}
-		return axi.Failure("sandbox_shared_too_large", fmt.Sprintf("the shared workspace files add up to %d MiB, over the %d MiB a Sandbox copies", total>>20, sharedFilesLimit>>20), false, "Move large files out of "+root+"; the largest are "+strings.Join(largest, ", "))
+		return cli.Fail("sandbox_setup_failed", fmt.Sprintf("the shared workspace files add up to %d MiB, over the %d MiB a Sandbox copies", total>>20, sharedFilesLimit>>20), "Move large files out of "+root+"; the largest are "+strings.Join(largest, ", "))
 	}
 	for _, item := range entries {
 		if err := copyEntry(filepath.Join(root, item.rel), filepath.Join(sandboxPath, item.rel), item.dir); err != nil {
@@ -517,12 +517,12 @@ func makeWorkspaceSharedFilesReadOnly(sandboxPath string, reserved map[string]bo
 			}
 			total += info.Size()
 			if total > sharedFilesLimit {
-				return axi.Failure("sandbox_shared_too_large", fmt.Sprintf("the read-only workspace context exceeds %d MiB after setup", sharedFilesLimit>>20), false, "Reduce shared-root context or setup output")
+				return cli.Fail("sandbox_setup_failed", fmt.Sprintf("the read-only workspace context exceeds %d MiB after setup", sharedFilesLimit>>20), "Reduce shared-root context or setup output")
 			}
 		}
 		if entry.IsDir() || entry.Type().IsRegular() {
 			if len(paths) >= sharedEntriesLimit {
-				return axi.Failure("sandbox_shared_too_large", fmt.Sprintf("the read-only workspace context exceeds %d entries after setup", sharedEntriesLimit), false, "Reduce shared-root context or setup output")
+				return cli.Fail("sandbox_setup_failed", fmt.Sprintf("the read-only workspace context exceeds %d entries after setup", sharedEntriesLimit), "Reduce shared-root context or setup output")
 			}
 			paths = append(paths, path)
 		}
