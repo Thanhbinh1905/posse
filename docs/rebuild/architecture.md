@@ -450,7 +450,7 @@ Files hold only file-shaped content: Briefs, Reports and kept files, `config.tom
 
 ## 10. Surface
 
-**Commands (18).**
+**Commands.** `posse --help` lists 18 commands. The last three rows below are hidden integration commands and do not count toward those 18.
 
 | Audience | Command | Purpose |
 |---|---|---|
@@ -469,9 +469,12 @@ Files hold only file-shaped content: Briefs, Reports and kept files, `config.tom
 | Worker | `posse brief` | Print the Brief and the Worker protocol |
 | Worker | `posse signal done\|ask\|fail` | Declarations (section 2) |
 | Worker | `posse publish` | Push and open or reuse the PR (`pr` delivery) |
-| Hidden | `posse _event <source> <name>` | Hook, plugin and Herdr entry point |
-| Hidden | `posse _daemon` | The daemon |
-| Hidden | `posse _confine <spec> <command>` | Landlock, then exec |
+| Integration | `posse _event <source> <name>` | Hook, plugin and Herdr entry point |
+| Integration | `posse _daemon` | The daemon |
+| Integration | `posse _confine <spec> <command>` | Landlock, then exec |
+| Hidden | `posse _home [--set <path>]` | `install.sh` reads or saves the Posse data directory |
+| Hidden | `posse _update-preflight` | `posse update` checks the downloaded binary before installation |
+| Hidden | `posse _pi-lead --launched` | The Pi Lead loader gets the path to the Notice receiver |
 
 Every agent-facing command prints TOON only. Human output exists only on `up`, `down` and `update`.
 
@@ -531,7 +534,7 @@ Every agent-facing command prints TOON only. Human output exists only on `up`, `
 | Package | Owns | Replaces | Budget |
 |---|---|---|---|
 | `cmd/posse` | `main` | `cmd/posse` | 100 |
-| `internal/cli` | 18 commands, arguments, human output of `up`, `down` and `update`, failure registry | `service.go`, `args.go`, `read.go`, `human_output.go`, `stats.go`, removed-vocabulary shims | 2,300 |
+| `internal/cli` | 18 commands listed in help, hidden integrations, arguments, human output of `up`, `down` and `update`, failure registry | `service.go`, `args.go`, `read.go`, `human_output.go`, `stats.go`, removed-vocabulary shims | 2,300 |
 | `internal/project` | `up`, `down`, `update` and the cutover, Project registry, preferences, knowledge, skill installation | `setup*`, `update*`, `doctor*`, `project_*`, `knowledge*`, `preferences*`, `skills*`, `lead*`, `internal/setup` | 3,800 |
 | `internal/daemon` | lock, unit, ticker, inbox, Lead wake, message delivery, Notice rules | watch fleet, Notice delivery, `ingest*`, `handoff*` | 3,000 |
 | `internal/delivery` | publish, PR watch, merge (I1, I5), refresh, local merge, Greenhouse reader, members | `pull_request*`, `pr_*`, `merge*`, `publish*`, `forge*`, `workspace_merge*`, `internal/greenhouse` | 5,500 |
