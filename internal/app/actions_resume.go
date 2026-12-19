@@ -42,6 +42,15 @@ func (s *Service) resumeActions(ctx context.Context, db *store.DB, project store
 		if intentProcessAlive(action) || !allowLaunch && (action.Command == "start" || action.Command == "relaunch") || !allowNetwork && action.Command == "merge --open-pr" {
 			continue
 		}
+		if !allowNetwork && action.Command == mergeAction {
+			task, err := db.TaskByID(ctx, project.ID, action.TaskID)
+			if err != nil {
+				return err
+			}
+			if project.IsWorkspace() || task.MergeMode != "local" {
+				continue
+			}
+		}
 		claimed, err := db.ClaimAction(ctx, action.ID, action.ProcessID, os.Getpid(), action.Step)
 		if err != nil {
 			return err
@@ -83,12 +92,8 @@ func (s *Service) resumeActions(ctx context.Context, db *store.DB, project store
 			} else {
 				_, err = s.relaunchTask(ctx, db, home, project, cfg, task, payload.Profile)
 			}
-		case "merge --open-pr":
-			err = s.recoverOpenPullRequestAction(ctx, db, project, task, action)
-		case "merge --execute":
-			err = s.recoverMergeAction(ctx, db, project, cfg, task, action)
-		case workspaceMergeAction:
-			err = s.recoverWorkspaceMergeAction(ctx, db, project, task, action)
+		case mergeAction, "merge --open-pr", "merge --execute", "merge --workspace":
+			err = s.recoverMergeAction(ctx, db, project, task, action)
 		case "teardown":
 			if task.State == store.StateClosed {
 				var settled bool
@@ -115,36 +120,6 @@ func (s *Service) resumeActions(ctx context.Context, db *store.DB, project store
 		}
 	}
 	return nil
-}
-
-func (s *Service) recoverOpenPullRequestAction(ctx context.Context, db *store.DB, project store.Project, task store.Task, intent store.Action) error {
-	if task.MergeMode != "pr" || task.GatedSHA == "" || task.Branch == "" {
-		return db.FinishAction(ctx, intent.ID, intent.ProcessID)
-	}
-	output, err := runOutputStep(ctx, db, intent, "pr.recover_lookup", project.Root, "gh", "pr", "list", "--state", "open", "--base", taskTargetBranch(project, task), "--head", task.Branch, "--json", "url,headRefName,headRefOid", "--limit", "5")
-	if err != nil {
-		return err
-	}
-	prURL, head, found, err := openPullRequestForBranch(output, task.Branch)
-	if err != nil {
-		return err
-	}
-	if !found {
-		return db.FinishAction(ctx, intent.ID, intent.ProcessID)
-	}
-	if head != task.GatedSHA {
-		return pullRequestHeadMismatch(intent, head, task.GatedSHA)
-	}
-	if err := validatePullRequestOrigin(ctx, project.Root, prURL); err != nil {
-		return err
-	}
-	if err := db.UpdateTaskMerge(ctx, task.ID, prURL, ""); err != nil {
-		return err
-	}
-	if err := createPROpenedNotice(ctx, db, project, task, prURL, task.GatedSHA, task.Title+": pull request opened"); err != nil {
-		return err
-	}
-	return db.FinishAction(ctx, intent.ID, intent.ProcessID)
 }
 
 func (s *Service) recoverStartAction(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, task store.Task, intent store.Action, snapshot herdr.Snapshot) error {
@@ -203,59 +178,21 @@ func (s *Service) recoverStartAction(ctx context.Context, db *store.DB, project 
 	return db.FinishAction(ctx, intent.ID, intent.ProcessID)
 }
 
-func (s *Service) recoverMergeAction(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, task store.Task, intent store.Action) error {
-	finish := func(evidence string) error {
-		if err := db.ReconcileResourceLeasesForIntent(ctx, intent.ID, evidence); err != nil {
+// recoverMergeAction runs an interrupted merge again; its checks and merges
+// are idempotent. Rows of the commands it replaced end, and the Lead runs
+// `posse merge` again.
+func (s *Service) recoverMergeAction(ctx context.Context, db *store.DB, project store.Project, task store.Task, action store.Action) error {
+	if action.Command != mergeAction || task.State == store.StateClosed || task.Merged() || !task.Done() {
+		if err := db.ReconcileResourceLeasesForIntent(ctx, action.ID, "the merge it guarded is no longer resumed"); err != nil {
 			return err
 		}
-		return db.FinishAction(ctx, intent.ID, intent.ProcessID)
+		return db.FinishAction(ctx, action.ID, action.ProcessID)
 	}
-	if task.State == store.StateClosed || task.Merged() {
-		return finish("verified Task is already terminal")
+	var payload struct {
+		Quote string `json:"user_quote"`
 	}
-	if deliveredByPullRequest(task.MergeMode) {
-		var payload struct {
-			Quote string `json:"user_quote"`
-		}
-		if err := json.Unmarshal([]byte(intent.PayloadJSON), &payload); err != nil {
-			return err
-		}
-		args := []string{taskIDString(task.Seq), "--execute"}
-		if payload.Quote != "" {
-			args = append(args, "--user-approved", payload.Quote)
-		}
-		return s.merge(&axi.Context{Context: ctx, Out: io.Discard, ErrOut: io.Discard}, args)
-	}
-	if task.GatedSHA == "" {
-		return finish("verified Task has no recorded local merge head")
-	}
-
-	merged := false
-	if task.GatedSHA != "" {
-		targetRef := "refs/heads/" + taskTargetBranch(project, task)
-		_, err := gitOutput(ctx, project.Root, "merge-base", "--is-ancestor", task.GatedSHA, targetRef)
-		merged = err == nil
-	}
-	if !merged {
-		if err := db.ClearTaskGatedSHA(ctx, task.ID); err != nil {
-			return err
-		}
-		return finish("re-read target ref and confirmed the interrupted local merge did not merge")
-	}
-	mergedRef, err := gitOutput(ctx, project.Root, "rev-parse", "refs/heads/"+taskTargetBranch(project, task))
-	if err != nil {
+	if err := json.Unmarshal([]byte(action.PayloadJSON), &payload); err != nil {
 		return err
 	}
-	if err := db.UpdateTaskMerge(ctx, task.ID, task.PRURL, mergedRef); err != nil {
-		return err
-	}
-	task.MergedRef = mergedRef
-	if err := finish("re-read target ref and recorded the interrupted local merge as merged"); err != nil {
-		return err
-	}
-	if shouldAutoTeardownMerged(cfg) {
-		_, err = s.teardownTask(ctx, db, project, cfg, task, false, "")
-		return err
-	}
-	return nil
+	return s.mergeTask(&axi.Context{Context: ctx, Out: io.Discard, ErrOut: io.Discard}, db, project, task, true, payload.Quote)
 }

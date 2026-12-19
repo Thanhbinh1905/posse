@@ -2,9 +2,11 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -16,12 +18,9 @@ import (
 	"github.com/thanhbinh1905/posse/internal/taskplan"
 )
 
-func mergeIntentFailure(err error) error {
-	if store.IsOnlyBusy(err) {
-		return axi.Failure("store_busy", "the store was busy while recording the merge intent", true, "Retry the command after the store is available")
-	}
-	return axi.Failure("intent_active", "Task already has an unfinished command", true, err.Error())
-}
+const mergeAction = "merge"
+
+var errMergeDeferred = errors.New("branch is behind its target or conflicts")
 
 func mergeAuthorityAtAction(task store.Task, plan *taskplan.Plan, live config.Config) bool {
 	current := live.Autonomy.Merge
@@ -82,24 +81,106 @@ func mergeAuthoritySource(task store.Task, plan *taskplan.Plan, live config.Conf
 	return "current Project config"
 }
 
-// taskStateChangedFailure reports a normal race with another Task state change
-// by public Task ID; the caller can inspect the Task and retry.
-func taskStateChangedFailure(task store.Task) error {
-	id := taskIDString(task.Seq)
-	return axi.Failure("task_state_changed", "Task "+id+" changed state while the command ran", true, "Run `posse show "+id+"` to inspect its state, then retry")
+// mergeMember is one repository of a Task's delivery: the Task itself in a
+// repository Project, or one member of a workspace Task. project and task are
+// seen as that member, so the repository helpers apply unchanged.
+type mergeMember struct {
+	name    string
+	project store.Project
+	task    store.Task
+	repo    *store.TaskRepo
+	mirror  string
+	head    string
+	changed bool
 }
 
-// structureTaskStateRace replaces an unstructured store state race, which names
-// the database row, with the typed retryable failure for the public Task ID.
-func structureTaskStateRace(err error, task store.Task) error {
-	var structured *axi.Error
-	if err == nil || errors.As(err, &structured) || !isOnlyStateRace(err) {
-		return err
+func (m mergeMember) label() string {
+	if m.name == "" {
+		return ""
 	}
-	return taskStateChangedFailure(task)
+	return m.name + ": "
 }
 
-func (s *Service) merge(ctx *axi.Context, args []string) (returnErr error) {
+func (m mergeMember) merged() bool { return m.repo != nil && m.repo.State == store.TaskRepoMerged }
+
+// declaredHeads returns the heads of the latest done, keyed by member name ("" in
+// a repository Project).
+func declaredHeads(ctx context.Context, db *store.DB, task store.Task) (map[string]string, error) {
+	signals, err := db.TaskSignals(ctx, task.ID, 50)
+	if err != nil {
+		return nil, err
+	}
+	for _, signal := range signals {
+		if signal.Verb != "done" {
+			continue
+		}
+		var data struct {
+			Heads map[string]string `json:"heads"`
+		}
+		_ = json.Unmarshal([]byte(signal.DataJSON), &data)
+		return data.Heads, nil
+	}
+	return nil, nil
+}
+
+func (s *Service) mergeMembers(ctx context.Context, db *store.DB, project store.Project, task store.Task) ([]mergeMember, error) {
+	heads, err := declaredHeads(ctx, db, task)
+	if err != nil {
+		return nil, err
+	}
+	var members []mergeMember
+	if project.IsWorkspace() {
+		views, err := workspaceMembers(ctx, db, project, task)
+		if err != nil {
+			return nil, err
+		}
+		if plan, err := task.AdmittedPlan(); err == nil && plan != nil {
+			order := map[string]int{}
+			for index, member := range plan.Execution.Members {
+				order[member.Name] = index + 1
+			}
+			slices.SortStableFunc(views, func(a, b memberMerge) int { return order[a.repo.Repo] - order[b.repo.Repo] })
+		}
+		for _, view := range views {
+			repo := view.repo
+			members = append(members, mergeMember{name: repo.Repo, project: view.project, task: view.task, repo: &repo, mirror: view.target.Root})
+		}
+	} else {
+		members = []mergeMember{{project: project, task: task, mirror: taskRepositoryRoot(project, task)}}
+	}
+	for index := range members {
+		m := &members[index]
+		m.head = heads[m.name]
+		if m.head == "" && m.repo != nil {
+			m.head = m.repo.GatedSHA
+		} else if m.head == "" && !project.IsWorkspace() {
+			m.head = task.GatedSHA
+		}
+		if m.head == "" && m.task.Branch != "" {
+			m.head, _ = gitOutput(ctx, m.mirror, "rev-parse", "refs/heads/"+m.task.Branch)
+		}
+		if m.merged() {
+			m.changed = true
+			continue
+		}
+		if m.head == "" {
+			continue
+		}
+		base := m.task.BaseRef
+		ahead, err := commitsAhead(ctx, m.mirror, base, m.head)
+		if err != nil && m.task.WorktreePath != "" {
+			ahead, err = commitsAhead(ctx, m.task.WorktreePath, base, m.head)
+		}
+		// A gated head stays changed after its target absorbed it, so an
+		// interrupted merge that already landed is recorded on its rerun.
+		gated := m.repo != nil && (m.repo.State == store.TaskRepoGated || m.repo.State == store.TaskRepoMerge) && m.repo.GatedSHA == m.head ||
+			m.repo == nil && task.GatedSHA != "" && task.GatedSHA == m.head
+		m.changed = err != nil || ahead > 0 || gated
+	}
+	return members, nil
+}
+
+func (s *Service) merge(ctx *axi.Context, args []string) error {
 	parsed, err := parseArgs("merge", args, map[string]flagSpec{"execute": {boolean: true}, "user-approved": {}})
 	if err != nil {
 		return err
@@ -107,7 +188,8 @@ func (s *Service) merge(ctx *axi.Context, args []string) (returnErr error) {
 	if len(parsed.Positionals) != 1 {
 		return axi.Usage("merge requires one Task id")
 	}
-	db, home, err := s.openDB()
+	execute, quote := parsed.Bool("execute"), strings.TrimSpace(parsed.Flags["user-approved"])
+	db, _, err := s.openDB()
 	if err != nil {
 		return err
 	}
@@ -126,20 +208,20 @@ func (s *Service) merge(ctx *axi.Context, args []string) (returnErr error) {
 	if err != nil {
 		return err
 	}
-	defer func() { returnErr = structureTaskStateRace(returnErr, task) }()
-	plan, planErr := task.AdmittedPlan()
-	if planErr != nil {
-		return admittedPlanFailure(planErr)
+	return s.mergeTask(ctx, db, project, task, execute, quote)
+}
+
+func (s *Service) mergeTask(ctx *axi.Context, db *store.DB, project store.Project, task store.Task, execute bool, quote string) (returnErr error) {
+	id := taskIDString(task.Seq)
+	plan, err := task.AdmittedPlan()
+	if err != nil {
+		return admittedPlanFailure(err)
 	}
 	if plan != nil && plan.Execution.Mode == "in-place" {
-		return axi.Failure("merge_refused", "in-place Tasks never use Merge", false, "Inspect the recorded source changes with `posse show "+taskIDString(task.Seq)+"`")
+		return axi.Failure("merge_refused", "in-place Tasks never use Merge", false, "Inspect the recorded source changes with `posse show "+id+"`")
 	}
 	if task.Type != "change" {
 		return axi.Failure("merge_refused", "only Change Tasks can be Merged", false)
-	}
-	sandboxAvailable, err := taskSandboxAvailable(ctx.Context, db, task)
-	if err != nil {
-		return err
 	}
 	if usesRemovedNoMistakes(task) {
 		return noMistakesRemoved(task)
@@ -147,263 +229,232 @@ func (s *Service) merge(ctx *axi.Context, args []string) (returnErr error) {
 	if usesRemovedReviewLoop(task) {
 		return reviewLoopRemoved(task)
 	}
-	if parsed.Bool("execute") && task.Merged() {
-		fields := axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: string(task.State)}, {Key: "result", Value: "Task is already merged"}}
-		if task.MergedRef != "" {
-			fields = append(fields, axi.Field{Key: "merged_ref", Value: task.MergedRef})
-		}
-		return ctx.Print(fields)
-	}
-	if task.Done() && !project.IsWorkspace() {
-		if sandboxAvailable || !deliveredByPullRequest(task.MergeMode) {
-			work, err := s.unmergedWork(ctx.Context, project, task)
-			if err != nil {
-				return err
-			}
-			if work == "" {
-				return axi.Failure("merge_refused", "Task has no change to deliver", false, "Run `posse teardown "+taskIDString(task.Seq)+"` to finish it")
-			}
-		}
-	}
-	if parsed.Bool("execute") {
-		if !task.Done() {
-			return axi.Failure("merge_refused", "Task needs a current done before Merge", false)
-		}
-		liveConfig, configErr := config.Load(home, project.Name)
-		if configErr != nil {
-			return configFailure(configErr)
-		}
-		if !mergeAuthorityAtAction(task, plan, liveConfig) && strings.TrimSpace(parsed.Flags["user-approved"]) == "" {
-			mergeKind := "local merge"
-			if deliveredByPullRequest(task.MergeMode) {
-				mergeKind = "pull request merge"
-			}
-			return axi.Failure("merge_approval_required", mergeKind+" needs User approval", false, "Pass `--user-approved \"<User's words>\"` after the User approves")
-		}
-	}
-	var prMergeIntent *store.Action
-	if parsed.Bool("execute") && !project.IsWorkspace() && deliveredByPullRequest(task.MergeMode) {
-		var prIntent store.Action
-		intentErr := retryBusy(ctx.Context, commandContentionAttempts, commandContentionDelay, func() error {
-			var err error
-			prIntent, err = s.startTaskActionWithInitialStep(ctx.Context, db, project.ID, task.ID, "merge --execute", marshalJSON(map[string]any{"user_quote": parsed.Flags["user-approved"]}), "in_progress:pr.merge")
-			return err
-		})
-		if intentErr != nil {
-			return mergeIntentFailure(intentErr)
-		}
-		prMergeIntent = &prIntent
-		defer func() {
-			if finishErr := db.FinishAction(ctx.Context, prIntent.ID, prIntent.ProcessID); returnErr == nil && finishErr != nil {
-				returnErr = finishErr
-			}
-		}()
-	}
-	var cfg config.Config
-	err = retryBusy(ctx.Context, commandContentionAttempts, commandContentionDelay, func() error {
-		var prepareErr error
-		cfg, prepareErr = s.prepareTaskProject(ctx.Context, db, project, task.ID)
-		return prepareErr
-	})
-	if err != nil {
-		return err
-	}
-	task, err = s.currentTask(ctx.Context, db, project, parsed.Positionals[0])
-	if err != nil {
-		return err
-	}
 	if task.Merged() {
-		fields := axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: string(task.State)}, {Key: "result", Value: "Task is already merged"}}
-		if task.MergedRef != "" {
-			fields = append(fields, axi.Field{Key: "merged_ref", Value: task.MergedRef})
-		}
-		return ctx.Print(fields)
-	}
-	if task.Type != "change" {
-		return axi.Failure("merge_refused", "only Change Tasks can be Merged", false)
-	}
-	if !project.IsWorkspace() && deliveredByPullRequest(task.MergeMode) {
-		// Pull request evidence binds to the gated forge head, not the Sandbox tip.
-		return s.preparePullRequestMerge(ctx, db, project, cfg, task, parsed.Bool("execute"), strings.TrimSpace(parsed.Flags["user-approved"]), prMergeIntent)
-	}
-	if err := requireNoChangesRequested(ctx.Context, db, task); err != nil {
-		return err
-	}
-	if project.IsWorkspace() {
-		return s.mergeWorkspace(ctx, db, project, cfg, task, parsed.Bool("execute"), strings.TrimSpace(parsed.Flags["user-approved"]))
-	}
-	var intent store.Action
-	hasIntent := false
-	startMergeIntent := func() error {
-		if hasIntent {
-			return nil
-		}
-		intentErr := retryBusy(ctx.Context, commandContentionAttempts, commandContentionDelay, func() error {
-			var err error
-			intent, err = s.startTaskAction(ctx.Context, db, project.ID, task.ID, "merge --execute")
-			return err
-		})
-		if intentErr == nil {
-			hasIntent = true
-		}
-		return intentErr
-	}
-	runMergeStep := func(step string, action func() error) error {
-		if !hasIntent {
-			return action()
-		}
-		return s.runActionStep(ctx.Context, db, intent, step, action)
-	}
-	finishMergeIntent := func() error {
-		if !hasIntent {
-			return nil
-		}
-		if err := db.FinishAction(ctx.Context, intent.ID, intent.ProcessID); err != nil {
-			return err
-		}
-		hasIntent = false
-		return nil
-	}
-	defer func() {
-		if !hasIntent {
-			return
-		}
-		if err := settleFailedMergeIntent(ctx.Context, db, project, task, intent); err != nil {
-			if returnErr == nil {
-				returnErr = err
-			}
-		}
-		hasIntent = false
-	}()
-	if task.MergeMode != "local" {
-		return axi.Failure("merge_refused", "unknown Merge Mode "+task.MergeMode, false)
-	}
-	if parsed.Bool("execute") {
-		if !task.Done() {
-			return axi.Failure("merge_refused", "Task needs a current done before Merge", false)
-		}
-		quote := strings.TrimSpace(parsed.Flags["user-approved"])
-		if !mergeAuthorityAtAction(task, plan, cfg) && quote == "" {
-			return axi.Failure("merge_approval_required", "local merge needs User approval", false, "Pass `--user-approved \"<User's words>\"` after the User approves")
-		}
-	}
-	if task.Done() && task.GatedSHA == "" {
-		if err := verifyFastForward(ctx.Context, project, task); err != nil {
-			return err
-		}
-		gatedSHA, err := gitOutput(ctx.Context, task.WorktreePath, "rev-parse", "refs/heads/"+task.Branch)
-		if err != nil {
-			return err
-		}
-		if parsed.Bool("execute") {
-			if err := startMergeIntent(); err != nil {
-				return mergeIntentFailure(err)
-			}
-		}
-		if err := runMergeStep("gate.record", func() error { return db.SetTaskGatedSHA(ctx.Context, task.ID, gatedSHA) }); err != nil {
-			return err
-		}
-		task.GatedSHA = gatedSHA
-		if err := requireNoChangesRequested(ctx.Context, db, task); err != nil {
-			return err
-		}
-		if err := runMergeStep("notice.create", func() error {
-			_, noticeErr := db.CreateNotice(ctx.Context, store.Notice{ProjectID: project.ID, TaskID: task.ID, Kind: "merge_ready", Summary: s.unusedRoleSkillsSummary(ctx.Context, db, project, task, task.Title+" is ready to merge head "+shortSHA(task.GatedSHA)+" locally"), DataJSON: marshalJSON(map[string]any{"head_sha": task.GatedSHA})})
-			return noticeErr
-		}); err != nil {
-			return err
-		}
-		if !parsed.Bool("execute") {
-			if err := s.regenerateProjects(ctx.Context, db); err != nil {
-				return err
-			}
-			return ctx.Print(axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "gated_sha", Value: task.GatedSHA}, {Key: "help", Value: []any{"Run `posse merge " + taskIDString(task.Seq) + " --execute --user-approved \"<User's words>\"` to merge"}}})
-		}
+		return ctx.Print(axi.Object{{Key: "task", Value: id}, {Key: "state", Value: "merged"}, {Key: "merged_ref", Value: task.MergedRef}, {Key: "result", Value: "Task is already merged"}})
 	}
 	if !task.Done() {
-		return axi.Failure("merge_refused", "Task needs a current done before Merge", false, "Run `posse show "+taskIDString(task.Seq)+"` to inspect its state")
+		return axi.Failure("merge_refused", "Task needs a current done before Merge", false, "Run `posse show "+id+"` to inspect its state")
 	}
-	if !parsed.Bool("execute") {
-		return axi.Failure("merge_state_invalid", "Task is already waiting for its local merge", false, "Run `posse merge "+taskIDString(task.Seq)+" --execute`")
-	}
-	if err := startMergeIntent(); err != nil {
-		return mergeIntentFailure(err)
-	}
-	latestSHA, err := gitOutput(ctx.Context, task.WorktreePath, "rev-parse", "refs/heads/"+task.Branch)
-	if err != nil {
-		return err
-	}
-	if task.GatedSHA == "" {
-		task, err = db.TaskByID(ctx.Context, project.ID, task.ID)
-		if err != nil {
-			return err
-		}
-	}
-	if task.GatedSHA == "" || latestSHA != task.GatedSHA {
-		if err := db.ClearTaskGatedSHA(ctx.Context, task.ID); err != nil {
-			return err
-		}
-		if err := finishMergeIntent(); err != nil {
-			return err
-		}
-		return axi.Failure("branch_moved", "Task branch moved after its merge head was recorded", false, "Run `posse merge "+taskIDString(task.Seq)+"` again")
-	}
-	quote := strings.TrimSpace(parsed.Flags["user-approved"])
-	cfg, err = config.LoadReadOnly(home, project.Name)
+	cfg, err := config.LoadReadOnly(s.Home, project.Name)
 	if err != nil {
 		return configFailure(err)
 	}
-	if !mergeAuthorityAtAction(task, plan, cfg) && quote == "" {
-		return axi.Failure("merge_approval_required", "local merge needs User approval", false, "Pass `--user-approved \"<User's words>\"` after the User approves")
+	if execute && !mergeAuthorityAtAction(task, plan, cfg) && quote == "" {
+		return axi.Failure("merge_approval_required", "Merge needs User approval", false, "Pass `--user-approved \"<User's words>\"` after the User approves")
 	}
-	if err := runMergeStep("approval.record", func() error { return s.recordMergeAuthority(ctx.Context, db, project, task, plan, cfg, quote) }); err != nil {
-		return err
-	}
-	if err := runMergeStep("merge", func() error {
-		pathScope, err := localMergePathScope(ctx.Context, project, task)
-		if err != nil {
-			return err
-		}
-		targetRef := "refs/heads/" + taskTargetBranch(project, task)
-		return withIntentGitResources(ctx.Context, db, project, task, intent.ID, project.Root, []string{targetRef}, pathScope,
-			func() error {
-				if err := requireNoChangesRequested(ctx.Context, db, task); err != nil {
-					return err
-				}
-				return mergeLocal(ctx.Context, project, task)
-			})
-	}); err != nil {
-		return err
-	}
-	mergedRef, err := gitOutput(ctx.Context, project.Root, "rev-parse", "refs/heads/"+taskTargetBranch(project, task))
+	members, err := s.mergeMembers(ctx.Context, db, project, task)
 	if err != nil {
 		return err
 	}
-	if err := runMergeStep("merged_ref.record", func() error { return db.UpdateTaskMerge(ctx.Context, task.ID, task.PRURL, mergedRef) }); err != nil {
-		return err
+	if !slices.ContainsFunc(members, func(m mergeMember) bool { return m.changed }) {
+		return axi.Failure("merge_refused", "Task has no change to deliver", false, "Run `posse teardown "+id+"` to finish it")
 	}
-	if err := finishMergeIntent(); err != nil {
-		return err
-	}
-	if _, err := s.syncProjectRoot(ctx.Context, db, project, cfg, true); err != nil {
-		return err
-	}
-	task.MergedRef = mergedRef
-	if shouldAutoTeardownMerged(cfg) {
-		crashActionAt("merge", "after", "teardown.ready")
-		result, completedElsewhere, err := s.teardownMergedTask(ctx.Context, db, project, cfg, task)
-		if err != nil {
+	if !execute {
+		if err := s.recordGatedHeads(ctx.Context, db, task, members); err != nil {
 			return err
 		}
-		if completedElsewhere {
-			return ctx.Print(axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: "merged"}, {Key: "merged_head", Value: task.GatedSHA}, {Key: "teardown", Value: "torn-down"}, {Key: "help", Value: []any{"The Task Report remains in its Project record"}}})
-		}
-		return ctx.Print(withTeardownDetails(axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: "merged"}, {Key: "merged_head", Value: task.GatedSHA}, {Key: "teardown", Value: "torn-down"}, {Key: "closed_panes", Value: result.Panes.Closed}, {Key: "foreign_panes", Value: result.Panes.Foreign}, {Key: "branch_removed", Value: result.BranchRemoved}, {Key: "remote_branch_removed", Value: result.RemoteBranchRemoved}, {Key: "help", Value: []any{"The Task Report remains in its Project record"}}}, result))
+		return ctx.Print(s.mergeResult(task, members, "merging", "", nil, "Run `posse merge "+id+" --execute` after `merge_ready`"))
 	}
-	if err := s.regenerateProjects(ctx.Context, db); err != nil {
+	action, err := s.startTaskActionWithPayload(ctx.Context, db, project.ID, task.ID, mergeAction, marshalJSON(map[string]any{"user_quote": quote}))
+	if err != nil {
+		if store.IsOnlyBusy(err) {
+			return axi.Failure("store_busy", "the store was busy while recording the merge action", true, "Retry the command after the store is available")
+		}
+		return axi.Failure("intent_active", "Task already has an unfinished command", true, err.Error())
+	}
+	actionOpen := true
+	end := func(finish func(context.Context, int64, int) error) error {
+		actionOpen = false
+		return finish(ctx.Context, action.ID, action.ProcessID)
+	}
+	defer func() {
+		if actionOpen {
+			if err := db.RefuseAction(ctx.Context, action.ID, action.ProcessID); returnErr == nil {
+				returnErr = err
+			}
+		}
+	}()
+	if err := s.recordGatedHeads(ctx.Context, db, task, members); err != nil {
 		return err
 	}
-	return ctx.Print(axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: "merged"}, {Key: "merged_head", Value: task.GatedSHA}, {Key: "merged_ref", Value: mergedRef}, {Key: "help", Value: []any{"Run `posse teardown " + taskIDString(task.Seq) + "` to release the Sandbox"}}})
+	authorized := false
+	authorize := func() error {
+		if authorized {
+			return nil
+		}
+		authorized = true
+		return s.recordMergeAuthority(ctx.Context, db, project, task, plan, cfg, quote)
+	}
+	blocked := func(m mergeMember, cause error) error {
+		reason := "refused"
+		var failure *axi.Error
+		switch {
+		case errors.Is(cause, errMergeDeferred):
+			reason = "behind_or_conflict"
+		case errors.As(cause, &failure) && failure.Code == "merge_target_busy":
+			reason = "root_dirty"
+		case errors.As(cause, &failure):
+			reason = failure.Code
+		}
+		_, err := db.CreateNotice(ctx.Context, store.Notice{ProjectID: project.ID, TaskID: task.ID, Kind: "merge_blocked",
+			Summary:  task.Title + ": " + m.label() + "merge blocked: " + cause.Error(),
+			DataJSON: marshalJSON(map[string]any{"action_id": action.ID, "reason": reason, "repo": m.name})})
+		return err
+	}
+	if err := requireNoChangesRequested(ctx.Context, db, task); err != nil {
+		return errors.Join(err, blocked(mergeMember{}, err))
+	}
+	merged := 0
+	for index := range members {
+		m := &members[index]
+		if m.merged() {
+			merged++
+		}
+		if !m.changed || m.merged() {
+			continue
+		}
+		crashActionAt(mergeAction, "before", "merge")
+		mergedRef, mergeErr := s.mergeMember(ctx.Context, db, cfg, task, *m)
+		if mergeErr == nil {
+			crashActionAt(mergeAction, "after", "merge")
+			mergeErr = s.recordMemberMerge(ctx.Context, db, task, m, mergedRef)
+			crashActionAt(mergeAction, "after", "merged_ref.record")
+		}
+		if mergeErr == nil {
+			mergeErr = authorize()
+		}
+		if mergeErr == nil {
+			merged++
+			continue
+		}
+		if err := blocked(*m, mergeErr); err != nil {
+			return errors.Join(mergeErr, err)
+		}
+		help := "Run `posse merge " + id + " --execute` again after the blocking reason clears"
+		switch {
+		case errors.Is(mergeErr, errMergeDeferred):
+			if err := s.queueRefresh(ctx.Context, db, task, *m); err != nil {
+				return err
+			}
+			outcome := "deferred"
+			if merged > 0 {
+				outcome = "partial"
+			}
+			if err := end(db.FinishAction); err != nil {
+				return err
+			}
+			return ctx.Print(s.mergeResult(task, members, outcome, m.name, mergeErr, "The Worker was asked to update its branch; run `posse merge "+id+" --execute` after its next done"))
+		case merged > 0:
+			if err := end(db.PartialAction); err != nil {
+				return err
+			}
+			return ctx.Print(s.mergeResult(task, members, "partial", m.name, mergeErr, help))
+		}
+		if m.repo == nil {
+			gated := task.GatedSHA
+			var failure *axi.Error
+			if errors.As(mergeErr, &failure) && failure.Code == "branch_moved" {
+				gated = ""
+			}
+			if err := db.SetTaskGatedSHA(ctx.Context, task.ID, gated); err != nil {
+				return errors.Join(mergeErr, err)
+			}
+		}
+		return mergeErr
+	}
+	if err := authorize(); err != nil {
+		return err
+	}
+	if err := end(db.FinishAction); err != nil {
+		return err
+	}
+	return s.finishMerge(ctx, db, project, cfg, task, members)
+}
+
+func (s *Service) recordGatedHeads(ctx context.Context, db *store.DB, task store.Task, members []mergeMember) error {
+	for _, m := range members {
+		if m.repo == nil {
+			if m.head != task.GatedSHA {
+				if err := db.SetTaskGatedSHA(ctx, task.ID, m.head); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		if m.merged() || m.repo.State == store.TaskRepoMerge {
+			continue
+		}
+		repo := *m.repo
+		repo.State, repo.GatedSHA = store.TaskRepoGated, m.head
+		if !m.changed {
+			repo.State, repo.GatedSHA = store.TaskRepoUnchanged, ""
+		}
+		if repo != *m.repo {
+			if err := db.UpdateTaskRepo(ctx, repo); err != nil {
+				return err
+			}
+			*m.repo = repo
+		}
+	}
+	return nil
+}
+
+// recordMemberMerge stores a merged local member, or a forge merge the watch
+// still has to confirm.
+func (s *Service) recordMemberMerge(ctx context.Context, db *store.DB, task store.Task, m *mergeMember, mergedRef string) error {
+	if m.repo == nil {
+		if m.task.MergeMode == "local" {
+			return db.UpdateTaskMerge(ctx, task.ID, task.PRURL, mergedRef)
+		}
+		return nil
+	}
+	repo := *m.repo
+	repo.GatedSHA, repo.State = m.head, store.TaskRepoMerge
+	if m.task.MergeMode == "local" {
+		repo.State, repo.MergedRef = store.TaskRepoMerged, mergedRef
+	}
+	if err := db.UpdateTaskRepo(ctx, repo); err != nil {
+		return err
+	}
+	*m.repo = repo
+	return nil
+}
+
+func (s *Service) finishMerge(out *axi.Context, db *store.DB, project store.Project, cfg config.Config, task store.Task, members []mergeMember) error {
+	ctx := out.Context
+	id := taskIDString(task.Seq)
+	if project.IsWorkspace() {
+		if _, err := db.SettleWorkspaceTask(ctx, task.ID); err != nil {
+			return err
+		}
+	}
+	current, err := db.TaskByID(ctx, project.ID, task.ID)
+	if err != nil {
+		return err
+	}
+	if !current.Merged() {
+		return out.Print(s.mergeResult(current, members, "merging", "", nil, "Posse raises a Notice when the forge reports the merge"))
+	}
+	if _, err := s.syncProjectRoot(ctx, db, project, cfg, true); err != nil {
+		return err
+	}
+	result := s.mergeResult(current, members, "merged", "", nil, "")
+	if !shouldAutoTeardownMerged(cfg) {
+		if err := s.regenerateProjects(ctx, db); err != nil {
+			return err
+		}
+		return out.Print(append(result, axi.Field{Key: "help", Value: []any{"Run `posse teardown " + id + "` to release the Sandbox"}}))
+	}
+	crashActionAt("merge", "after", "teardown.ready")
+	teardown, completedElsewhere, err := s.teardownMergedTask(ctx, db, project, cfg, current)
+	if err != nil {
+		return err
+	}
+	result = append(result, axi.Field{Key: "teardown", Value: "torn-down"})
+	if !completedElsewhere {
+		result = withTeardownDetails(append(result, axi.Field{Key: "closed_panes", Value: teardown.Panes.Closed}, axi.Field{Key: "branch_removed", Value: teardown.BranchRemoved}, axi.Field{Key: "remote_branch_removed", Value: teardown.RemoteBranchRemoved}), teardown)
+	}
+	return out.Print(append(result, axi.Field{Key: "help", Value: []any{"The Task Report remains in its Project record"}}))
 }
 
 // teardownMergedTask reports success only after the Task reaches torn-down.
@@ -435,92 +486,6 @@ func (s *Service) teardownMergedTask(ctx context.Context, db *store.DB, project 
 		return teardownResult{AlreadyTornDown: true}, true, nil
 	}
 	return result, false, activeError
-}
-
-func settleFailedMergeIntent(ctx context.Context, db *store.DB, project store.Project, task store.Task, intent store.Action) error {
-	current, err := db.TaskByID(ctx, project.ID, task.ID)
-	if err != nil {
-		return err
-	}
-	if current.Merging && current.MergedRef == "" {
-		if deliveredByPullRequest(current.MergeMode) {
-			if err := db.ReconcileResourceLeasesForIntent(ctx, intent.ID, "verified no local merge effect is pending"); err != nil {
-				return err
-			}
-			return db.FinishAction(ctx, intent.ID, intent.ProcessID)
-		}
-		merged := false
-		if current.GatedSHA != "" {
-			_, mergeErr := gitOutput(ctx, project.Root, "merge-base", "--is-ancestor", current.GatedSHA, "refs/heads/"+taskTargetBranch(project, current))
-			merged = mergeErr == nil
-		}
-		if merged {
-			mergedRef, err := gitOutput(ctx, project.Root, "rev-parse", "refs/heads/"+taskTargetBranch(project, current))
-			if err != nil {
-				return err
-			}
-			if err := db.UpdateTaskMerge(ctx, current.ID, current.PRURL, mergedRef); err != nil {
-				return err
-			}
-		} else {
-			if err := db.ClearTaskGatedSHA(ctx, current.ID); err != nil {
-				return err
-			}
-		}
-	}
-	if err := db.ReconcileResourceLeasesForIntent(ctx, intent.ID, "re-read the target ref and settled the interrupted local Merge"); err != nil {
-		return err
-	}
-	return db.FinishAction(ctx, intent.ID, intent.ProcessID)
-}
-
-func mergeLocal(ctx context.Context, project store.Project, task store.Task) error {
-	if repository := taskRepositoryRoot(project, task); repository != project.Root {
-		if _, err := gitFetch(ctx, project.Root, repository, task.GatedSHA); err != nil {
-			return err
-		}
-	}
-	targetBranch := taskTargetBranch(project, task)
-	targetRef := "refs/heads/" + targetBranch
-	worktrees, err := gitOutput(ctx, project.Root, "worktree", "list", "--porcelain")
-	if err != nil {
-		return err
-	}
-	checkedOut := worktreeHasBranch(worktrees, targetBranch)
-	if checkedOut {
-		branch, err := gitOutput(ctx, project.Root, "branch", "--show-current")
-		if err != nil {
-			return err
-		}
-		if branch != targetBranch {
-			return axi.Failure("merge_target_busy", "target branch is checked out in a different worktree", false, "Switch the Project checkout to "+targetBranch+" and retry")
-		}
-		reason, err := rootGitIntegrationBlockReason(ctx, project.Root, targetRef, task.GatedSHA)
-		if err != nil {
-			return err
-		}
-		if reason != "" {
-			return axi.Failure("merge_target_busy", reason, false, "Resolve the path collision or unmerged index, preserve unrelated work, then retry")
-		}
-		if _, err := gitOutput(ctx, project.Root, "merge", "--ff-only", task.GatedSHA); err != nil {
-			return axi.Failure("needs_rebase", "local fast-forward merge failed", false, err.Error())
-		}
-		return nil
-	}
-	if targetBranch != project.DefaultBranch {
-		if err := ensureLocalTaskTarget(ctx, project, task); err != nil {
-			return axi.Failure("needs_rebase", "could not update target branch "+targetBranch, false, err.Error())
-		}
-	}
-	output, err := gitFetch(ctx, project.Root, ".", task.GatedSHA+":"+targetRef)
-	if err != nil {
-		details := strings.TrimSpace(output)
-		if details == "" {
-			details = strings.TrimSpace(err.Error())
-		}
-		return axi.Failure("needs_rebase", "local fast-forward update failed", false, details)
-	}
-	return nil
 }
 
 func (s *Service) teardown(ctx *axi.Context, args []string) error {

@@ -94,7 +94,7 @@ build() {
 
 # changed_packages prints the package of every file changed since the base:
 # the nearest directory, upward, that holds Go files. internal/e2e is left to
-# the contract step and the full suite on main.
+# the e2e step and the full suite on main.
 changed_packages() {
   { git diff --name-only --no-renames "$base"; git ls-files --others --exclude-standard; } |
     while IFS= read -r path; do
@@ -119,18 +119,29 @@ test_changed() {
   printf '%s\n' "$packages" | xargs go test -count=1 -timeout=30m || fail "tests of changed packages failed"
 }
 
-contract() {
-  step "contract suite"
-  go test -tags=e2e -parallel=4 -count=1 -v -run '^TestContract' ./internal/e2e || fail "contract suite failed"
+# e2e runs the E2E tests that execute the code changed since the base, chosen
+# by scripts/e2e-select.py from main's coverage map; CI splits them into shards.
+e2e() {
+  step "selected E2E tests"
+  pattern_file=$(mktemp)
+  if ! python3 scripts/e2e-select.py select --base "$base" --run-pattern "$pattern_file"; then
+    rm -f "$pattern_file"
+    fail "E2E selection failed"
+    return
+  fi
+  pattern=$(cat "$pattern_file")
+  rm -f "$pattern_file"
+  [ -n "$pattern" ] || return 0
+  go test -tags=e2e,perf -parallel=4 -count=1 -timeout=2h -run "$pattern" ./internal/e2e || fail "selected E2E tests failed"
 }
 
 case "${1-}" in
   lint) lint ;;
   build) build ;;
   test) test_changed ;;
-  contract) contract ;;
-  '') lint; build; test_changed; contract ;;
-  *) echo 'usage: scripts/preflight.sh [lint|build|test|contract]' >&2; exit 2 ;;
+  e2e) e2e ;;
+  '') lint; build; test_changed; e2e ;;
+  *) echo 'usage: scripts/preflight.sh [lint|build|test|e2e]' >&2; exit 2 ;;
 esac
 
 if [ "$failed" -ne 0 ]; then

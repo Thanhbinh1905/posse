@@ -1207,19 +1207,6 @@ func (db *DB) SetTaskGatedSHA(ctx context.Context, taskID int64, sha string) err
 	return db.PersistTask(ctx, taskID)
 }
 
-// ClearTaskGatedSHA forgets the recorded merge head, for the Task and for
-// each workspace member not already merging through a pull request.
-func (db *DB) ClearTaskGatedSHA(ctx context.Context, taskID int64) error {
-	now := time.Now().UnixMilli()
-	if _, err := db.ExecContext(ctx, `UPDATE tasks SET gated_sha='',updated_at=? WHERE id=?`, now, taskID); err != nil {
-		return err
-	}
-	if _, err := db.ExecContext(ctx, `UPDATE task_repos SET state='open',gated_sha='',updated_at=? WHERE task_id=? AND state IN ('gated','unchanged')`, now, taskID); err != nil {
-		return err
-	}
-	return db.PersistTask(ctx, taskID)
-}
-
 type Project struct {
 	ID               int64  `toml:"id"`
 	UUID             string `toml:"uuid" json:"-"`

@@ -399,6 +399,10 @@ func (db *DB) AdvanceDecisionNoticeCursor(ctx context.Context, projectID, id int
 	return db.PersistProject(ctx, projectID)
 }
 
+// declaredHeadSQL is the head a repository Task's latest done declared, or its
+// gated head when that done recorded none.
+const declaredHeadSQL = `COALESCE(json_extract((SELECT data_json FROM signals WHERE task_id=t.id AND verb='done' ORDER BY id DESC LIMIT 1),'$.heads.""'),t.gated_sha)`
+
 var resolvedDecisionPredicate = `
 		(d.kind NOT IN ('orphan','teardown_dependants') AND t.state='closed')
 		OR (d.kind='teardown_dependants' AND NOT EXISTS(
@@ -408,7 +412,7 @@ var resolvedDecisionPredicate = `
 		OR (d.kind='merge_ready' AND (t.landed_ref<>'' OR NOT ` + currentDoneSQL + ` OR (t.landing_mode IN ('pr','greenhouse') AND NOT EXISTS(
 			SELECT 1 FROM pr_observations p WHERE p.task_id=t.id AND p.pr_url=t.pr_url
 			AND p.id=(SELECT MAX(id) FROM pr_observations WHERE task_id=t.id AND pr_url=t.pr_url)
-			AND p.state='OPEN' AND p.head_sha=t.gated_sha AND json_extract(p.checks,'$.state')='SUCCESS'
+			AND p.state='OPEN' AND p.head_sha=` + declaredHeadSQL + ` AND json_extract(p.checks,'$.state')='SUCCESS'
 			AND p.review NOT IN ('CHANGES_REQUESTED','REVIEW_REQUIRED') AND p.mergeable='MERGEABLE'))))
 		OR (d.kind='recovery' AND (t.state<>'active' OR ` + currentDoneSQL + ` OR t.launches<>d.task_launches))
 		OR (d.kind='worker_exited' AND (NOT ` + currentDoneSQL + ` OR t.launches<>d.task_launches))
@@ -505,7 +509,7 @@ func decisionObsoleteReason(ctx context.Context, tx *writeTx, decision Decision)
 	}
 	if decision.Kind == "merge_ready" {
 		var ready bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks t WHERE t.id=? AND t.landed_ref='' AND `+currentDoneSQL+` AND (t.landing_mode<>'pr' OR EXISTS(SELECT 1 FROM pr_observations p WHERE p.task_id=t.id AND p.pr_url=t.pr_url AND p.id=(SELECT MAX(id) FROM pr_observations WHERE task_id=t.id AND pr_url=t.pr_url) AND p.state='OPEN' AND p.head_sha=t.gated_sha AND json_extract(p.checks,'$.state')='SUCCESS' AND p.review NOT IN ('CHANGES_REQUESTED','REVIEW_REQUIRED') AND p.mergeable='MERGEABLE')))`, decision.TaskID).Scan(&ready); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks t WHERE t.id=? AND t.landed_ref='' AND `+currentDoneSQL+` AND (t.landing_mode<>'pr' OR EXISTS(SELECT 1 FROM pr_observations p WHERE p.task_id=t.id AND p.pr_url=t.pr_url AND p.id=(SELECT MAX(id) FROM pr_observations WHERE task_id=t.id AND pr_url=t.pr_url) AND p.state='OPEN' AND p.head_sha=`+declaredHeadSQL+` AND json_extract(p.checks,'$.state')='SUCCESS' AND p.review NOT IN ('CHANGES_REQUESTED','REVIEW_REQUIRED') AND p.mergeable='MERGEABLE')))`, decision.TaskID).Scan(&ready); err != nil {
 			return "", err
 		}
 		if !done {

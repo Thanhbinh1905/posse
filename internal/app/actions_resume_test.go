@@ -223,7 +223,7 @@ func TestInterruptedMergeIntentFinishesOrUndoesFromRepositoryState(t *testing.T)
 			if err := declareForTest(ctx, db, taskID, "merging"); err != nil {
 				t.Fatal(err)
 			}
-			if err := db.StartAction(ctx, project.ID, taskID, "merge --execute", "done:merge", `{}`, deadIntentProcessID); err != nil {
+			if err := db.StartAction(ctx, project.ID, taskID, "merge", "started", `{"user_quote":"merge it"}`, deadIntentProcessID); err != nil {
 				t.Fatal(err)
 			}
 			cfg, err := config.Load(home, project.Name)
@@ -237,12 +237,9 @@ func TestInterruptedMergeIntentFinishesOrUndoesFromRepositoryState(t *testing.T)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if merged {
-				if legacyState(task) != stateMerged || task.MergedRef == "" {
-					t.Fatalf("merged recovery state = %#v", task)
-				}
-			} else if legacyState(task) != stateDone || task.GatedSHA != "" {
-				t.Fatalf("unmerged recovery did not undo merging: %#v", task)
+			// An interrupted merge runs again from the start.
+			if legacyState(task) != stateMerged || task.MergedRef == "" {
+				t.Fatalf("recovered merge state = %#v", task)
 			}
 			if _, err := db.ActionByTask(ctx, taskID); !store.IsNotFound(err) {
 				t.Fatalf("merge intent remains after recovery: %v", err)

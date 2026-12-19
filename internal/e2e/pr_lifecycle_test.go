@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/atomicfile"
-	"github.com/thanhbinh1905/posse/internal/daemon"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
@@ -1547,106 +1546,6 @@ func TestWorkerPublishDistinguishesMovedHeadFromLagTimeout(t *testing.T) {
 	}
 }
 
-func TestUpDefersInterruptedOpenPRRecoveryUntilLeadStarts(t *testing.T) {
-	t.Parallel()
-	fixture := newPRLifecycleFixture(t)
-	defer fixture.db.Close()
-	client := herdr.NewWithEnv("herdr", fixture.env)
-	brief := filepath.Join(fixture.root, "deferred-pr-recovery.md")
-	if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: PR create recovery\ndone_when: committed change exists\n---\nExercise deferred recovery of an interrupted PR creation.\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	fixture.startAndCommitLegacy(t, brief, "t1")
-
-	// Keep the independent watch from racing the injected interrupted intent.
-	stopBackgroundWatch(t, fixture)
-
-	crashEnv := setEnv(fixture.leadEnv, "POSSE_INTENT_CRASH_AT", "merge --open-pr:after:pr.create")
-	command := exec.Command(fixture.binary, "merge", "t1")
-	command.Dir, command.Env = fixture.repo, crashEnv
-	output, err := command.CombinedOutput()
-	var exitErr *exec.ExitError
-	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 86 {
-		t.Fatalf("Merge did not crash at the injected post-create boundary: err=%v output=%s", err, output)
-	}
-	task := fixture.mustTask(t, "t1")
-	openPRs, err := json.Marshal([]map[string]string{{
-		"url": "https://github.com/acme/shop/pull/17", "headRefName": task.Branch, "headRefOid": task.GatedSHA,
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(fixture.ghOpenPRs, openPRs, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(filepath.Join(fixture.root, "gh.log")); err != nil {
-		t.Fatal(err)
-	}
-
-	binDir := filepath.Join(fixture.root, "bin")
-	ghPath := filepath.Join(binDir, "gh")
-	if err := os.Rename(ghPath, filepath.Join(binDir, "gh-real")); err != nil {
-		t.Fatal(err)
-	}
-	ghWrapper := "#!/bin/sh\nprintf '%s %s\\n' \"${HERDR_PANE_ID:-none}\" \"$*\" >> \"$POSSE_TEST_GH_LOG\"\nif [ \"$1 $2\" = 'pr list' ] && [ -e \"$POSSE_TEST_ROOT/slow-recovery\" ] && [ ! -e \"$POSSE_TEST_ROOT/lead-started\" ]; then\n  : > \"$POSSE_TEST_ROOT/pr-list-before-lead\"\n  sleep 30\nfi\nexec \"$POSSE_TEST_ROOT/bin/gh-real\" \"$@\"\n"
-	if err := os.WriteFile(ghPath, []byte(ghWrapper), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	claudePath := filepath.Join(binDir, "claude")
-	if err := os.Rename(claudePath, filepath.Join(binDir, "claude-real")); err != nil {
-		t.Fatal(err)
-	}
-	claudeWrapper := "#!/bin/sh\nprintf '%s\\n' \"$(date +%s%N)\" > \"$POSSE_TEST_ROOT/lead-started\"\nexec \"$POSSE_TEST_ROOT/bin/claude-real\" \"$@\"\n"
-	if err := os.WriteFile(claudePath, []byte(claudeWrapper), 0o700); err != nil {
-		t.Fatal(err)
-	}
-
-	newLead, err := createTab(client, fixture.project.HerdrWorkspaceID, fixture.repo, "replacement-shell")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if oldTab := envValue(fixture.leadEnv, "HERDR_TAB_ID"); oldTab != "" {
-		if _, err := client.Call(context.Background(), "tab.close", map[string]any{"tab_id": oldTab}); err != nil {
-			t.Fatalf("close old fixture Lead tab: %v", err)
-		}
-	}
-	if err := os.WriteFile(filepath.Join(fixture.root, "slow-recovery"), []byte("delay"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	startupStarted := time.Now()
-	if _, err := client.Run(context.Background(), "pane", "run", newLead.RootPane.PaneID, "posse up --name shop --yes"); err != nil {
-		t.Fatalf("start Lead from replacement shell: %v", err)
-	}
-	if !waitForCondition(8*time.Second, func() bool {
-		_, err := os.Stat(filepath.Join(fixture.root, "lead-started"))
-		return err == nil
-	}) {
-		screen, _ := client.Run(context.Background(), "pane", "read", newLead.RootPane.PaneID, "--lines", "60")
-		t.Fatalf("Lead did not start promptly with an interrupted PR intent:\n%s", screen)
-	}
-	if elapsed := time.Since(startupStarted); elapsed > 5*time.Second {
-		t.Fatalf("Lead startup took %s with deferred PR recovery, want under 5s", elapsed)
-	}
-	if _, err := os.Stat(filepath.Join(fixture.root, "pr-list-before-lead")); err == nil {
-		t.Fatal("forge PR lookup ran before the Lead agent started")
-	}
-	if !waitForCondition(20*time.Second, func() bool {
-		current := fixture.mustTask(t, "t1")
-		_, intentErr := fixture.db.ActionByTask(context.Background(), current.ID)
-		return current.PRURL == "https://github.com/acme/shop/pull/17" && store.IsNotFound(intentErr)
-	}) {
-		t.Fatalf("Watch did not recover the deferred PR intent after Lead startup: %#v", fixture.mustTask(t, "t1"))
-	}
-	ghLog, err := os.ReadFile(fixture.ghLog)
-	if err != nil || !strings.Contains(string(ghLog), "pr list") {
-		t.Fatalf("deferred recovery did not run its forge lookup after startup: %s %v", ghLog, err)
-	}
-
-	if _, err := client.Run(context.Background(), "pane", "send-keys", newLead.RootPane.PaneID, "ctrl+c"); err != nil {
-		t.Errorf("stop replacement Lead agent: %v", err)
-	}
-}
-
 func envValue(values []string, key string) string {
 	for _, value := range values {
 		name, content, found := strings.Cut(value, "=")
@@ -1655,73 +1554,6 @@ func envValue(values []string, key string) string {
 		}
 	}
 	return ""
-}
-
-func TestPRCreateCrashRecoveryAdoptsOpenPullRequest(t *testing.T) {
-	t.Parallel()
-	fixture := newPRLifecycleFixture(t)
-	brief := filepath.Join(fixture.root, "crash-change.md")
-	if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: PR create recovery\ndone_when: committed change exists\n---\nExercise adoption of a PR created before Posse persisted its URL.\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	// Simulate a Task completed before Workers published their own PRs.
-	// The compatibility path still lets Merge recover a create interrupted
-	// after the forge accepted it but before Posse persisted its URL.
-	fixture.startAndCommitLegacy(t, brief, "t1")
-	crashEnv := setEnv(fixture.leadEnv, "POSSE_INTENT_CRASH_AT", "merge --open-pr:after:pr.create")
-	command := exec.Command(fixture.binary, "merge", "t1")
-	command.Dir = fixture.repo
-	command.Env = crashEnv
-	output, err := command.CombinedOutput()
-	var exitErr *exec.ExitError
-	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 86 {
-		t.Fatalf("Merge did not crash at the injected post-create boundary: err=%v output=%s", err, output)
-	}
-	task := fixture.mustTask(t, "t1")
-	openPRs, err := json.Marshal([]map[string]string{{
-		"url": "https://github.com/acme/shop/pull/17", "headRefName": task.Branch, "headRefOid": task.GatedSHA,
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(fixture.ghOpenPRs, openPRs, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	fixture.writeGraphQL(t, "pr1", "OPEN", "PENDING", "REVIEW_REQUIRED", "MERGEABLE", "", task.GatedSHA)
-	if err := daemon.Stop(context.Background(), fixture.home); err != nil {
-		t.Fatal(err)
-	}
-	startFixtureDaemon(t, fixture.binary, fixture.repo, fixture.leadEnv)
-	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "show", "t1")
-	if !waitForCondition(30*time.Second, func() bool {
-		task := fixture.mustTask(t, "t1")
-		if legacyState(task) != stateMerging || task.PRURL != "https://github.com/acme/shop/pull/17" {
-			return false
-		}
-		notices, err := fixture.db.Notices(context.Background(), fixture.project.ID, false)
-		if err != nil {
-			return false
-		}
-		for _, notice := range notices {
-			if notice.TaskID == task.ID && notice.Kind == "pr_opened" {
-				return true
-			}
-		}
-		return false
-	}) {
-		t.Fatalf("open PR was not fully adopted after the create crash: task=%#v", fixture.mustTask(t, "t1"))
-	}
-	calls, err := os.ReadFile(fixture.ghLog)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Count(string(calls), "pr create") != 1 || strings.Count(string(calls), "pr list") < 2 {
-		t.Fatalf("unexpected lookup/create recovery calls: %s", calls)
-	}
-	fixture.requireNotice(t, "t1", "pr_opened")
-	if err := fixture.db.Close(); err != nil {
-		t.Fatal(err)
-	}
 }
 
 type prLifecycleFixture struct {
@@ -2024,7 +1856,7 @@ open(sys.argv[1],"w").write(json.dumps(run))' "$POSSE_TEST_ROOT/gh-run-$run.json
     # An ambiguous rerun starts the run but loses the response.
     if [ -e "$POSSE_TEST_ROOT/gh-rerun-ambiguous" ]; then printf 'connection reset\n' >&2; exit 1; fi
     printf 'Requested rerun\n' ;;
-  "pr view")
+  "pr view") echo 'hint: Use gh event listen to watch for updates' >&2
     case "$*" in
       *'--json comments'*) if [ -e "$POSSE_TEST_ROOT/gh-comments.json" ]; then python3 -c 'import json,sys; print(json.dumps({"comments":json.load(open(sys.argv[1]))}))' "$POSSE_TEST_ROOT/gh-comments.json"; else printf '{"comments":[]}\n'; fi ;;
       *'--json title,body'*) python3 -c 'import json,sys; print(json.dumps({"title":open(sys.argv[1]).read(),"body":open(sys.argv[2]).read()}))' "$POSSE_TEST_GH_TITLE" "$POSSE_TEST_GH_BODY" ;;
@@ -2372,28 +2204,6 @@ func (fixture *prLifecycleFixture) runStartWithStoreBusyRetry(t *testing.T, brie
 	}
 	t.Fatalf("posse start stayed retryable store_busy after %d attempts: %v\n%s", maxAttempts, err, output)
 	return ""
-}
-
-func (fixture *prLifecycleFixture) startAndCommitLegacy(t *testing.T, brief, taskID string) {
-	t.Helper()
-	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "start", "--brief", brief, "--name", "pr-create-recovery")
-	if !waitForCondition(30*time.Second, func() bool {
-		task := fixture.mustTask(t, taskID)
-		if task.WorktreePath == "" {
-			return false
-		}
-		output, err := exec.Command("git", "-C", task.WorktreePath, "rev-list", "--count", task.BaseRef+".."+task.Branch).CombinedOutput()
-		return err == nil && strings.TrimSpace(string(output)) == "1"
-	}) {
-		t.Fatal("legacy Worker did not commit its change")
-	}
-	task := fixture.mustTask(t, taskID)
-	if _, err := fixture.db.AddSignal(context.Background(), task.ID, "done", "Legacy Worker committed "+taskID, nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := declareForTest(context.Background(), fixture.db, task.ID, "done"); err != nil {
-		t.Fatal(err)
-	}
 }
 
 func (fixture *prLifecycleFixture) mustTask(t *testing.T, taskID string) store.Task {

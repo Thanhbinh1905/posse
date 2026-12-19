@@ -115,19 +115,22 @@ esac
 	t.Setenv("PWD", f.workspace)
 	f.service.Herdr = fake
 	if code := f.run("merge", "t1"); code != 0 {
-		t.Fatalf("open MR: %d %s", code, f.out.String())
+		t.Fatalf("merge: %d %s", code, f.out.String())
 	}
-	if f.repos()["worker"].State != store.TaskRepoMerge {
-		t.Fatalf("worker MR not open: %#v", f.repos())
+	if f.repos()["worker"].State != store.TaskRepoGated {
+		t.Fatalf("worker MR not gated: %#v", f.repos())
+	}
+	writeMR("opened", "success")
+	if err := f.service.pollProjectPullRequests(context.Background(), f.db, f.project, f.config(), true); err != nil {
+		t.Fatal(err)
 	}
 	t.Setenv("POSSE_TEST_GLAB_MERGE_CONFIRMS", "1")
-	t.Setenv("POSSE_TEST_GLAB_MERGE_ALREADY", "1")
-	t.Setenv("POSSE_TEST_GLAB_MERGE_COMMIT", "")
+	t.Setenv("POSSE_TEST_GLAB_MERGE_COMMIT", head)
 	if code := f.run("merge", "t1", "--execute", "--user-approved", "merge both"); code != 0 {
 		t.Fatalf("merge members: %d %s", code, f.out.String())
 	}
-	if f.state() != stateMerged || f.repos()["worker"].State != store.TaskRepoMerged || f.repos()["e2e-tool"].State != store.TaskRepoMerged {
-		t.Fatalf("successful member merges were not reconciled: %s %#v", f.state(), f.repos())
+	if f.repos()["worker"].State != store.TaskRepoMerge || f.repos()["e2e-tool"].State != store.TaskRepoMerged {
+		t.Fatalf("member merges were not recorded: %s %#v", f.state(), f.repos())
 	}
 	if err := f.service.pollProjectPullRequests(context.Background(), f.db, f.project, f.config(), true); err != nil {
 		t.Fatal(err)
@@ -135,11 +138,6 @@ esac
 	notices, err := f.db.Notices(context.Background(), f.project.ID, true)
 	if err != nil || countNoticeKind(notices, "pr_merged") != 1 {
 		t.Fatalf("post-merge Notices = %#v err=%v, want one pr_merged Notice", notices, err)
-	}
-	for _, notice := range notices {
-		if notice.Kind == "merge_ready" && strings.Contains(notice.Summary, "worker") {
-			t.Fatalf("successful GitLab merge raised merge_ready for worker: %+v", notice)
-		}
 	}
 	gitTest(t, memberWorktree, "push", "origin", "HEAD:refs/heads/staging")
 	writeMR("merged", "success")
