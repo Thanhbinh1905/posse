@@ -521,10 +521,6 @@ func TestConcurrentQueuedLaunchAndListTolerateAgentRegistrationRace(t *testing.T
 	if err != nil || legacyState(started) != stateWorking || fixture.fake.CallCount("workspace.create") != 1 {
 		t.Fatalf("concurrent launches started task=%+v worktree.open=%d err=%v", started, fixture.fake.CallCount("worktree.open"), err)
 	}
-	var declines int
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM queued_task_declines WHERE task_id=?`, queued.ID).Scan(&declines); err != nil || declines != 0 {
-		t.Fatalf("losing launch recorded %d queued declines, err=%v", declines, err)
-	}
 	notices, err := db.Notices(ctx, fixture.project.ID, false)
 	if err != nil || countNoticeKind(notices, "pr_watch_failing") != 0 {
 		t.Fatalf("losing launch Notices=%#v err=%v", notices, err)
@@ -606,10 +602,6 @@ func TestQueuedTaskWaitsForHarnessAndResumesAfterPathRepair(t *testing.T) {
 	waiting, err := db.TaskByID(ctx, fixture.project.ID, queued.ID)
 	if err != nil || waiting.State != store.StateQueued || waiting.PaneID != "" || waiting.WorktreePath != "" {
 		t.Fatalf("missing harness changed queued Task resources: task=%+v err=%v", waiting, err)
-	}
-	declines, err := db.QueuedTaskDeclines(ctx, fixture.project.ID)
-	if err != nil || len(declines) != 1 || !strings.Contains(declines[queued.ID].Reason, "claude") {
-		t.Fatalf("harness wait declines=%+v err=%v", declines, err)
 	}
 	notices, err := db.Notices(ctx, fixture.project.ID, false)
 	if err != nil || countNoticeKind(notices, "task_stuck") != 1 {

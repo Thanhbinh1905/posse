@@ -9,9 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
@@ -130,90 +128,4 @@ func (s networkShims) take(t *testing.T) []string {
 		return strings.Split(network, "\n")
 	}
 	return nil
-}
-
-func TestOnlyWatchRechecksADeclinedQueuedTask(t *testing.T) {
-	ctx := context.Background()
-	fixture := newStartFixture(t)
-	gitTest(t, fixture.repo, "remote", "add", "origin", "https://github.com/acme/shop.git")
-	configText := "max_workers = 1\ndelivery = \"local\"\n\n[profiles.claude]\nharness = \"claude\"\n\n[dispatch]\ndefault = \"claude\"\n"
-	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte(configText), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	shims := installNetworkShims(t)
-	db, err := store.Open(fixture.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 1, Type: "change", Title: "Current Worker", ShortName: "current-worker", State: store.StateActive}); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	brief := filepath.Join(t.TempDir(), "ticket.md")
-	if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: Ticketed queue\ndone_when: branch becomes available\nticket: 12\n---\nQueued work.\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	output := &bytes.Buffer{}
-	cli := fixture.service.CLI()
-	cli.Out, cli.ErrOut = output, output
-	if code := cli.Run([]string{"start", "--brief", brief, "--queue"}); code != 0 {
-		t.Fatalf("queue exit=%d output=%s", code, output.String())
-	}
-	if err := os.WriteFile(shims.conflict, []byte("occupied"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte(strings.Replace(configText, "max_workers = 1", "max_workers = 2", 1)), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := config.Load(fixture.home, fixture.project.Name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	db, err = store.Open(fixture.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	queued, err := db.Task(ctx, fixture.project.ID, "t2")
-	if err != nil {
-		t.Fatal(err)
-	}
-	refill := func(watch bool) store.State {
-		t.Helper()
-		shims.take(t)
-		if _, err := fixture.service.refillQueuedTasks(ctx, db, fixture.project, cfg, watch); err != nil {
-			t.Fatal(err)
-		}
-		task, err := db.TaskByID(ctx, fixture.project.ID, queued.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return task.State
-	}
-
-	if state := refill(false); state != store.StateQueued || len(shims.take(t)) != 1 {
-		t.Fatalf("first refill: state=%s, want one branch check that declines the queued Task", state)
-	}
-	if reason, err := db.QueuedTaskDeclineReason(ctx, queued.ID); err != nil || !strings.Contains(reason, "already exists or was used") {
-		t.Fatalf("recorded decline=%q err=%v", reason, err)
-	}
-	if state := refill(false); state != store.StateQueued || len(shims.take(t)) != 0 {
-		t.Fatalf("status refill re-checked a declined Task: state=%s", state)
-	}
-	if state := refill(true); state != store.StateQueued || len(shims.take(t)) != 0 {
-		t.Fatalf("Watch refill re-checked a decline younger than %s: state=%s", queuedDeclineRecheck, state)
-	}
-	stale := time.Now().Add(-queuedDeclineRecheck)
-	if _, err := db.ExecContext(ctx, `UPDATE queued_task_declines SET checked_at=? WHERE task_id=?`, stale.UnixMilli(), queued.ID); err != nil {
-		t.Fatal(err)
-	}
-	if state := refill(true); state != store.StateQueued || len(shims.take(t)) != 1 {
-		t.Fatalf("Watch refill did not re-check a decline older than %s: state=%s", queuedDeclineRecheck, state)
-	}
-	declines, err := db.QueuedTaskDeclines(ctx, fixture.project.ID)
-	if err != nil || !declines[queued.ID].CheckedAt.After(stale) {
-		t.Fatalf("Watch re-check did not refresh the decline: %+v err=%v", declines, err)
-	}
 }

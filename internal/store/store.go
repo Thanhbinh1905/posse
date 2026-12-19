@@ -470,12 +470,12 @@ func (db *DB) CloseTaskDiscarded(ctx context.Context, taskID int64, quote string
 	}
 	defer tx.Rollback()
 	if strings.TrimSpace(quote) != "" {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO approvals(task_id,action,user_quote,at) VALUES(?,'discard',?,?)`, taskID, quote, time.Now().UnixMilli()); err != nil {
+		if _, err := tx.ExecContext(ctx, recordAuthoritySQL, "discard", quote, "user", "", "", "", time.Now().UnixMilli(), taskID); err != nil {
 			return err
 		}
 	} else {
 		var approved bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM approvals WHERE task_id=? AND action='discard')`, taskID).Scan(&approved); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM decisions WHERE task_id=? AND kind='discard' AND origin LIKE 'authority:%' AND answer='approve')`, taskID).Scan(&approved); err != nil {
 			return err
 		}
 		if !approved {
@@ -514,47 +514,41 @@ func setStateTx(ctx context.Context, tx *writeTx, taskID int64, expected, next S
 	return err
 }
 
-func (db *DB) RecordMergeAuthority(ctx context.Context, taskID, projectID int64, quote, actor, grantSource, configKey, configValue, observedConfig string) error {
+const recordAuthoritySQL = `INSERT INTO decisions(project_id,task_id,task_launches,origin,kind,question,options_json,answer,user_quote,answer_actor,answer_reason,created_at,answered_at)
+ SELECT project_id,id,launches,'authority:'||hex(randomblob(16)),?1,?1||' '||title||'?', '["approve"]','approve',?2,?3,
+ json_object('branch_sha',?4,'grant_source',?5,'observed_config',?6),?7,?7 FROM tasks WHERE id=?8`
+
+func (db *DB) RecordMergeAuthority(ctx context.Context, taskID int64, quote, actor, grantSource, observedConfig string) error {
 	if actor != "user" && actor != "lead" {
 		return fmt.Errorf("invalid merge authority actor %q", actor)
 	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO approvals(task_id,action,user_quote,at,actor,grant_source,config_approval_id,observed_config)
-		VALUES(?,'merge',?,?,?, ?, (SELECT id FROM config_approvals WHERE project_id=? AND key=? AND action='set' AND value=? ORDER BY id DESC LIMIT 1),?)`, taskID, quote, time.Now().UnixMilli(), actor, grantSource, projectID, configKey, configValue, observedConfig); err != nil {
-		return err
-	}
-	return nil
-}
-
-func (db *DB) RecordApproval(ctx context.Context, taskID int64, action, quote string) error {
-	if strings.TrimSpace(quote) == "" {
-		return fmt.Errorf("user approval quote is required")
-	}
-	return db.queries.InsertApproval(ctx, dbgen.InsertApprovalParams{TaskID: taskID, Action: action, UserQuote: quote, At: time.Now().UnixMilli()})
+	_, err := db.ExecContext(ctx, recordAuthoritySQL, "merge", quote, actor, "", grantSource, observedConfig, time.Now().UnixMilli(), taskID)
+	return err
 }
 
 func (db *DB) RecordApprovalWithBranch(ctx context.Context, taskID int64, action, quote, branchSHA string) error {
 	if strings.TrimSpace(quote) == "" {
 		return fmt.Errorf("user approval quote is required")
 	}
-	_, err := db.ExecContext(ctx, `INSERT INTO approvals(task_id,action,user_quote,branch_sha,at) VALUES(?,?,?,?,?)`, taskID, action, quote, branchSHA, time.Now().UnixMilli())
+	_, err := db.ExecContext(ctx, recordAuthoritySQL, action, quote, "user", branchSHA, "", "", time.Now().UnixMilli(), taskID)
 	return err
 }
 
 func (db *DB) LatestApprovalBranchSHA(ctx context.Context, taskID int64, action string) (string, error) {
 	var branchSHA string
-	err := db.QueryRowContext(ctx, `SELECT branch_sha FROM approvals WHERE task_id=? AND action=? ORDER BY at DESC,id DESC LIMIT 1`, taskID, action).Scan(&branchSHA)
+	err := db.QueryRowContext(ctx, `SELECT json_extract(answer_reason,'$.branch_sha') FROM decisions WHERE origin LIKE 'authority:%' AND answer='approve' AND task_id=? AND kind=? ORDER BY answered_at DESC,id DESC LIMIT 1`, taskID, action).Scan(&branchSHA)
 	return branchSHA, err
 }
 
 func (db *DB) HasApproval(ctx context.Context, taskID int64, action string) (bool, error) {
 	var count int
-	err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM approvals WHERE task_id=? AND action=?`, taskID, action).Scan(&count)
+	err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM decisions WHERE origin LIKE 'authority:%' AND answer='approve' AND task_id=? AND kind=?`, taskID, action).Scan(&count)
 	return count > 0, err
 }
 
 func (db *DB) LatestApprovalQuote(ctx context.Context, taskID int64, action string) (string, error) {
 	var quote string
-	err := db.QueryRowContext(ctx, `SELECT user_quote FROM approvals WHERE task_id=? AND action=? ORDER BY at DESC,id DESC LIMIT 1`, taskID, action).Scan(&quote)
+	err := db.QueryRowContext(ctx, `SELECT user_quote FROM decisions WHERE origin LIKE 'authority:%' AND answer='approve' AND task_id=? AND kind=? ORDER BY answered_at DESC,id DESC LIMIT 1`, taskID, action).Scan(&quote)
 	return quote, err
 }
 
@@ -1130,80 +1124,6 @@ func (db *DB) SetProjectWorkspace(ctx context.Context, projectID int64, workspac
 		return err
 	}
 	return nil
-}
-
-type LeadStartClaim struct {
-	ClaimedAt int64
-	Holder    string
-	PID       int64
-}
-
-func (db *DB) ClaimLeadStart(ctx context.Context, projectID int64, now, staleBefore int64, holder string, pid int) (bool, error) {
-	result, err := db.queries.InsertLeadStartClaim(ctx, dbgen.InsertLeadStartClaimParams{ProjectID: projectID, ClaimedAt: now, Holder: holder, Pid: int64(pid)})
-	if err != nil {
-		return false, retryableContention(err)
-	}
-	rows, err := result.RowsAffected()
-	if err != nil || rows == 1 {
-		return rows == 1, err
-	}
-	claim, err := db.queries.LeadStartClaim(ctx, projectID)
-	if err != nil {
-		return false, retryableContention(err)
-	}
-	if claim.ClaimedAt > staleBefore && processAlive(int(claim.Pid)) {
-		return false, nil
-	}
-	result, err = db.queries.ReclaimLeadStartClaim(ctx, dbgen.ReclaimLeadStartClaimParams{
-		ClaimedAt: now, Holder: holder, Pid: int64(pid), ProjectID: projectID,
-		ClaimedAt_2: claim.ClaimedAt, Holder_2: claim.Holder, Pid_2: claim.Pid,
-	})
-	if err != nil {
-		return false, retryableContention(err)
-	}
-	rows, err = result.RowsAffected()
-	return rows == 1, err
-}
-
-func (db *DB) LeadStartClaim(ctx context.Context, projectID int64) (LeadStartClaim, error) {
-	claim, err := db.queries.LeadStartClaim(ctx, projectID)
-	return LeadStartClaim{ClaimedAt: claim.ClaimedAt, Holder: claim.Holder, PID: claim.Pid}, err
-}
-
-func (db *DB) ReleaseLeadStart(ctx context.Context, projectID int64, holder string, pid int) error {
-	var err error
-	for attempt := 0; attempt < 4; attempt++ {
-		err = retryableContention(db.queries.ReleaseLeadStart(ctx, dbgen.ReleaseLeadStartParams{ProjectID: projectID, Holder: holder, Pid: int64(pid)}))
-		if !errors.Is(err, ErrBusy) {
-			return err
-		}
-		if attempt == 3 {
-			break
-		}
-		timer := time.NewTimer(time.Duration(attempt+1) * 100 * time.Millisecond)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return errors.Join(err, ctx.Err())
-		case <-timer.C:
-		}
-	}
-	return fmt.Errorf("release Lead start claim after retries: %w", err)
-}
-
-func processAlive(pid int) bool {
-	if pid <= 0 {
-		return false
-	}
-	if _, err := os.Stat(filepath.Join("/proc", strconv.Itoa(pid))); err == nil || !os.IsNotExist(err) {
-		return true
-	}
-	// On systems without procfs, retain the time-based lease rather than
-	// risking reclaiming a live process's claim.
-	if _, err := os.Stat("/proc"); os.IsNotExist(err) {
-		return true
-	}
-	return false
 }
 
 func (db *DB) MoveProject(ctx context.Context, projectID int64, newRoot, defaultBranch string) error {

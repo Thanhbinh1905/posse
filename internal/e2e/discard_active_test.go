@@ -189,7 +189,7 @@ esac
 	}
 	var approvals int
 	var quote, approvedTip string
-	if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*),MAX(user_quote),MAX(branch_sha) FROM approvals WHERE task_id=? AND action='discard'`, task.ID).Scan(&approvals, &quote, &approvedTip); err != nil {
+	if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*),MAX(user_quote),MAX(json_extract(answer_reason,'$.branch_sha')) FROM decisions WHERE origin LIKE 'authority:%' AND answer='approve' AND task_id=? AND kind='discard'`, task.ID).Scan(&approvals, &quote, &approvedTip); err != nil {
 		_ = db.Close()
 		t.Fatal(err)
 	}
@@ -294,7 +294,7 @@ done
 	}
 	var approvals int
 	var quote, approvedTip string
-	if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*),MAX(user_quote),MAX(branch_sha) FROM approvals WHERE task_id=? AND action='discard'`, task.ID).Scan(&approvals, &quote, &approvedTip); err != nil {
+	if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*),MAX(user_quote),MAX(json_extract(answer_reason,'$.branch_sha')) FROM decisions WHERE origin LIKE 'authority:%' AND answer='approve' AND task_id=? AND kind='discard'`, task.ID).Scan(&approvals, &quote, &approvedTip); err != nil {
 		_ = db.Close()
 		t.Fatal(err)
 	}

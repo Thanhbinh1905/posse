@@ -9,7 +9,6 @@ import (
 
 	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/cli"
-	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
@@ -17,68 +16,7 @@ func (s *Service) raiseNoticeDecisions(ctx context.Context, db *store.DB, projec
 	if err := s.raiseMergeReady(ctx, db, project); err != nil {
 		return err
 	}
-	if err := db.ObsoleteResolvedDecisions(ctx, project.ID); err != nil {
-		return err
-	}
-	notices, err := db.DecisionSourceNotices(ctx, project.ID)
-	if err != nil {
-		return err
-	}
-	cfg, err := config.LoadReadOnly(s.Home, project.Name)
-	if err != nil {
-		return configError(err)
-	}
-	pending, err := db.Decisions(ctx, project.ID, false)
-	if err != nil {
-		return err
-	}
-	for _, decision := range pending {
-		if decision.Kind != "merge" {
-			continue
-		}
-		task, err := db.TaskByID(ctx, project.ID, decision.TaskID)
-		if err != nil {
-			return err
-		}
-		plan, err := task.AdmittedPlan()
-		if err != nil {
-			return admittedPlanFailure(err)
-		}
-		if mergeAuthorityAtAction(task, plan, cfg) {
-			if err := db.ObsoletePendingMergeReadyDecisions(ctx, task.ID, store.MergeGrantDecisionObsoleteReason); err != nil {
-				return err
-			}
-		}
-	}
-	through := int64(0)
-	for _, notice := range notices {
-		through = notice.ID
-		if notice.TaskID == 0 || notice.Kind != "merge_ready" {
-			continue
-		}
-		task, err := db.TaskByID(ctx, project.ID, notice.TaskID)
-		if err != nil {
-			return err
-		}
-		plan, err := task.AdmittedPlan()
-		if err != nil {
-			return admittedPlanFailure(err)
-		}
-		if !task.Done() || mergeAuthorityAtAction(task, plan, cfg) {
-			continue
-		}
-		origin := fmt.Sprintf("notice:%d", notice.ID)
-		if err := db.ReviveMergeReadyDecision(ctx, project.ID, origin); err != nil {
-			return err
-		}
-		if _, err := db.RaiseDecision(ctx, store.DecisionRequest{ProjectID: project.ID, TaskID: task.ID, Origin: origin, Kind: "merge", Question: "Merge " + task.Title + "? " + notice.Summary, Options: []string{"approve", "decline"}}); err != nil {
-			return err
-		}
-	}
-	if through > 0 {
-		return db.AdvanceDecisionNoticeCursor(ctx, project.ID, through)
-	}
-	return nil
+	return db.ObsoleteResolvedDecisions(ctx, project.ID)
 }
 
 func raiseDiscardDecision(ctx context.Context, db *store.DB, project store.Project, task store.Task, work string) error {

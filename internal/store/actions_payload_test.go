@@ -85,7 +85,7 @@ func TestDiscardApprovalForIntentPinsFirstBranchTip(t *testing.T) {
 	}
 	var count int
 	var savedQuote, savedTip string
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*),MAX(user_quote),MAX(branch_sha) FROM approvals WHERE task_id=? AND action='discard'`, taskID).Scan(&count, &savedQuote, &savedTip); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*),MAX(user_quote),MAX(json_extract(answer_reason,'$.branch_sha')) FROM decisions WHERE origin LIKE 'authority:%' AND answer='approve' AND task_id=? AND kind='discard'`, taskID).Scan(&count, &savedQuote, &savedTip); err != nil {
 		t.Fatal(err)
 	}
 	if count != 1 || savedQuote != quote || savedTip != "approved-tip" {

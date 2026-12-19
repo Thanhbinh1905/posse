@@ -4,19 +4,17 @@ package e2e
 
 import (
 	"bytes"
-	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/thanhbinh1905/posse/internal/store"
+	"golang.org/x/sys/unix"
 )
 
-func TestUpReportsRestoreLeadStartClaim(t *testing.T) {
+func TestUpRefusesConcurrentRestore(t *testing.T) {
 	f := newWorkerTabsFixture(t)
 	t.Cleanup(func() {
 		_ = os.Remove(filepath.Join(f.root, "hold-lead-start"))
@@ -53,17 +51,15 @@ func TestUpReportsRestoreLeadStartClaim(t *testing.T) {
 		}
 	})
 
-	var claim store.LeadStartClaim
 	if !waitForCondition(30*time.Second, func() bool {
-		db, err := store.OpenReadOnly(f.home)
+		file, err := os.Open(filepath.Join(f.home, "projects", "shop", "lead.lock"))
 		if err != nil {
 			return false
 		}
-		defer db.Close()
-		claim, err = db.LeadStartClaim(context.Background(), f.projectID)
-		return err == nil && claim.Holder == "restore"
+		defer file.Close()
+		return unix.Flock(int(file.Fd()), unix.LOCK_EX|unix.LOCK_NB) == unix.EWOULDBLOCK
 	}) {
-		t.Fatalf("restore did not acquire the Lead start claim: %+v", claim)
+		t.Fatal("restore did not lock Lead startup")
 	}
 
 	for _, args := range [][]string{{"up", "--name", "shop"}, {"up", "--name", "shop", "--replace"}} {
@@ -72,11 +68,6 @@ func TestUpReportsRestoreLeadStartClaim(t *testing.T) {
 		output, runErr := command.CombinedOutput()
 		if runErr == nil || !strings.Contains(string(output), `"lead_starting"`) {
 			t.Fatalf("posse %s was not refused by an active restore: err=%v output=%s", strings.Join(args, " "), runErr, output)
-		}
-		for _, want := range []string{"restore", "pid " + strconv.FormatInt(claim.PID, 10), "claimed at", "claim expires at", "(in "} {
-			if !strings.Contains(string(output), want) {
-				t.Errorf("posse %s claim refusal omitted %q: %s", strings.Join(args, " "), want, output)
-			}
 		}
 	}
 	if err := os.Remove(hold); err != nil {

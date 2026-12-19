@@ -332,6 +332,15 @@ func (s *Service) reconcileProject(ctx context.Context, db *store.DB, project st
 		return runtime.RunResult{}, err
 	}
 	result, err := runtime.Run(ctx, db, s.Herdr, project.ID, time.Now(), taskUsageRecorder(db, cfg))
+	if userStart && store.IsOnlyBusy(err) {
+		observeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		err = retryBusy(observeCtx, 25, commandContentionDelay, func() error {
+			var runErr error
+			result, runErr = runtime.Run(observeCtx, db, s.Herdr, project.ID, time.Now(), taskUsageRecorder(db, cfg))
+			return runErr
+		})
+		cancel()
+	}
 	if err != nil {
 		return result, err
 	}

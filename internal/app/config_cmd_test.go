@@ -288,7 +288,7 @@ func TestConfigUserOnlyApprovalIsRecordedForLeadOnly(t *testing.T) {
 	run(0, "", "config", "set", "autonomy.merge", "auto", "--project", "shop", "--user-approved", quote)
 	var projectID int64
 	var key, action, value, recordedQuote string
-	if err := db.QueryRowContext(context.Background(), `SELECT project_id,key,action,value,user_quote FROM config_approvals ORDER BY id DESC LIMIT 1`).Scan(&projectID, &key, &action, &value, &recordedQuote); err != nil {
+	if err := db.QueryRowContext(context.Background(), `SELECT project_id,json_extract(data_json,'$.key'),json_extract(data_json,'$.action'),json_extract(data_json,'$.value'),json_extract(data_json,'$.user_quote') FROM events WHERE kind='config_set' ORDER BY id DESC LIMIT 1`).Scan(&projectID, &key, &action, &value, &recordedQuote); err != nil {
 		t.Fatal(err)
 	}
 	if projectID != project.ID || key != "autonomy.merge" || action != "set" || value != "auto" || recordedQuote != quote {
@@ -296,19 +296,19 @@ func TestConfigUserOnlyApprovalIsRecordedForLeadOnly(t *testing.T) {
 	}
 	run(0, "", "config", "unset", "autonomy.merge", "--project", "shop", "--user-approved", "  unset  ")
 	var unsetValue *string
-	if err := db.QueryRowContext(context.Background(), `SELECT project_id,key,action,value,user_quote FROM config_approvals ORDER BY id DESC LIMIT 1`).Scan(&projectID, &key, &action, &unsetValue, &recordedQuote); err != nil {
+	if err := db.QueryRowContext(context.Background(), `SELECT project_id,json_extract(data_json,'$.key'),json_extract(data_json,'$.action'),json_extract(data_json,'$.value'),json_extract(data_json,'$.user_quote') FROM events WHERE kind='config_set' ORDER BY id DESC LIMIT 1`).Scan(&projectID, &key, &action, &unsetValue, &recordedQuote); err != nil {
 		t.Fatal(err)
 	}
 	if projectID != project.ID || key != "autonomy.merge" || action != "unset" || unsetValue != nil || recordedQuote != "  unset  " {
 		t.Fatalf("recorded unset approval = %d %q %q %v %q", projectID, key, action, unsetValue, recordedQuote)
 	}
 	var count int
-	if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM config_approvals`).Scan(&count); err != nil || count != 2 {
+	if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM events WHERE kind='config_set'`).Scan(&count); err != nil || count != 2 {
 		t.Fatalf("Lead approval count = %d, %v", count, err)
 	}
 	run(1, "config_invalid", "config", "set", "autonomy.merge", "not-a-mode", "--project", "shop", "--user-approved", quote)
 	run(0, "", "config", "set", "notify.command", `"true"`, "--user-approved", quote)
-	if err := db.QueryRowContext(context.Background(), `SELECT project_id,key,action,value,user_quote FROM config_approvals ORDER BY id DESC LIMIT 1`).Scan(&projectID, &key, &action, &value, &recordedQuote); err != nil {
+	if err := db.QueryRowContext(context.Background(), `SELECT project_id,json_extract(data_json,'$.key'),json_extract(data_json,'$.action'),json_extract(data_json,'$.value'),json_extract(data_json,'$.user_quote') FROM events WHERE kind='config_set' ORDER BY id DESC LIMIT 1`).Scan(&projectID, &key, &action, &value, &recordedQuote); err != nil {
 		t.Fatal(err)
 	}
 	if projectID != project.ID || key != "notify.command" || action != "set" || value != `"true"` || recordedQuote != quote {
@@ -320,14 +320,14 @@ func TestConfigUserOnlyApprovalIsRecordedForLeadOnly(t *testing.T) {
 	run(1, "config_invalid", "config", "unset", "defaults.gate")
 	run(1, "config_invalid", "config", "set", "gate", `['make check']`)
 	run(1, "config_invalid", "config", "unset", "gate")
-	if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM config_approvals`).Scan(&count); err != nil || count != 3 {
+	if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM events WHERE kind='config_set'`).Scan(&count); err != nil || count != 3 {
 		t.Fatalf("unexpected approval count = %d, %v", count, err)
 	}
 	before, err := os.ReadFile(projectPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(context.Background(), `CREATE TRIGGER reject_config_approval BEFORE INSERT ON config_approvals BEGIN SELECT RAISE(ABORT, 'approval blocked'); END`); err != nil {
+	if _, err := db.ExecContext(context.Background(), `CREATE TRIGGER reject_config_approval BEFORE INSERT ON events WHEN NEW.kind='config_set' BEGIN SELECT RAISE(ABORT, 'approval blocked'); END`); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("HERDR_PANE_ID", "w1:p1")

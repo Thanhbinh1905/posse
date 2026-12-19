@@ -141,7 +141,7 @@ func TestLocalMergeRequiresApprovalAndTeardownAudits(t *testing.T) {
 		t.Fatalf("merged file = %q", got)
 	}
 	var actor, grantSource, recordedQuote, observedConfig string
-	if err := db.QueryRowContext(context.Background(), `SELECT actor,grant_source,user_quote,observed_config FROM approvals WHERE task_id=? AND action='merge' ORDER BY id DESC LIMIT 1`, taskID).Scan(&actor, &grantSource, &recordedQuote, &observedConfig); err != nil || actor != "user" || grantSource == "" || recordedQuote != "User approved this merge" || observedConfig == "" {
+	if err := db.QueryRowContext(context.Background(), `SELECT answer_actor,json_extract(answer_reason,'$.grant_source'),user_quote,json_extract(answer_reason,'$.observed_config') FROM decisions WHERE origin LIKE 'authority:%' AND answer='approve' AND task_id=? AND kind='merge' ORDER BY id DESC LIMIT 1`, taskID).Scan(&actor, &grantSource, &recordedQuote, &observedConfig); err != nil || actor != "user" || grantSource == "" || recordedQuote != "User approved this merge" || observedConfig == "" {
 		t.Fatalf("merge audit = actor %q source %q quote %q observed %q err %v", actor, grantSource, recordedQuote, observedConfig, err)
 	}
 	mainSHA := strings.TrimSpace(gitTest(t, repo, "rev-parse", "refs/heads/main"))
@@ -169,7 +169,7 @@ func TestLocalMergeRequiresApprovalAndTeardownAudits(t *testing.T) {
 		t.Fatalf("teardown state = %q, %v", task.State, err)
 	}
 	var mergeApprovals, tornTransitions int
-	if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM approvals WHERE task_id=? AND action='merge'`, taskID).Scan(&mergeApprovals); err != nil {
+	if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM decisions WHERE origin LIKE 'authority:%' AND answer='approve' AND task_id=? AND kind='merge'`, taskID).Scan(&mergeApprovals); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM tasks WHERE id=? AND state='closed'`, taskID).Scan(&tornTransitions); err != nil {
@@ -417,7 +417,7 @@ func TestLocalMergeRefusesBranchMovedAfterGate(t *testing.T) {
 		t.Fatal("branch moved after Gate was merged")
 	}
 	var approvalCount int
-	if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM approvals WHERE task_id=? AND action='merge'`, taskID).Scan(&approvalCount); err != nil {
+	if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM decisions WHERE origin LIKE 'authority:%' AND answer='approve' AND task_id=? AND kind='merge'`, taskID).Scan(&approvalCount); err != nil {
 		t.Fatal(err)
 	}
 	if approvalCount != 0 {

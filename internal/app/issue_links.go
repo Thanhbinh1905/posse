@@ -4,17 +4,11 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 
 	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/dispatch"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
-
-func issueNotFound(output string, err error) bool {
-	message := strings.ToLower(output + " " + err.Error())
-	return strings.Contains(message, "not found") || strings.Contains(message, "could not resolve to an issue") || strings.Contains(message, "404")
-}
 
 func taskIssueReferences(home string, project store.Project, task store.Task) ([]string, []string, error) {
 	brief, err := readTaskBrief(home, project, task)

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -553,12 +554,18 @@ func queuedTaskWaitReason(ctx context.Context, db *store.DB, project store.Proje
 			return "waiting for " + strings.Join(unmet, ", "), nil
 		}
 	}
-	blockerReason, err := db.QueuedTaskDeclineReason(ctx, task.ID)
-	if err != nil {
+	if plan != nil {
+		command := agentCLIName(plan.Launch.Profile.Kind)
+		if _, err := lookPathOutsidePrivateHomes(command, filepath.Dir(db.Path)); err != nil {
+			return fmt.Sprintf("waiting for required harness unavailable: %s is not installed on the recorded User shell PATH or service PATH", command), nil
+		}
+	}
+	var conflict string
+	if err := db.QueryRowContext(ctx, `SELECT COALESCE((SELECT summary FROM notices WHERE task_id=? AND kind='task_stuck' AND json_extract(data_json,'$.once_key')='branch_conflict' LIMIT 1),'')`, task.ID).Scan(&conflict); err != nil {
 		return "", err
 	}
-	if blockerReason != "" {
-		return "waiting for " + blockerReason, nil
+	if conflict != "" {
+		return "waiting for " + conflict, nil
 	}
 	active, err := db.ActiveWorkerCount(ctx, project.ID)
 	if err != nil {

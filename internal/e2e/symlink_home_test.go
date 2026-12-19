@@ -69,7 +69,7 @@ func TestSymlinkHomePublish(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	verified, err := db.WasVerifiedTaskHead(context.Background(), task.ID, want)
+	verified, err := db.WasPublishedHead(context.Background(), task.ID, "", want)
 	if err != nil || !verified {
 		t.Fatalf("publication did not record the verified head: %v, %v", verified, err)
 	}
