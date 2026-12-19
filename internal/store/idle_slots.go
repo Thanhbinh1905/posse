@@ -32,7 +32,7 @@ AND NOT (
 )
 AND MAX(
   COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id=tasks.id),0),
-  COALESCE((SELECT MAX(at) FROM signals WHERE task_id=tasks.id),0),
+  COALESCE((SELECT MAX(received_at) FROM events WHERE task_id=tasks.id AND kind IN ('done','ask','fail')),0),
   COALESCE((SELECT MAX(created_at) FROM messages WHERE task_id=tasks.id),0),
   COALESCE((SELECT MAX(created_at) FROM notices WHERE task_id=tasks.id),0),
   tasks.created_at

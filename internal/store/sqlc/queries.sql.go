@@ -14,14 +14,14 @@ const activeWorkerCount = `-- name: ActiveWorkerCount :one
 SELECT COUNT(*) FROM tasks
 WHERE tasks.project_id = ?1 AND tasks.id != ?2 AND state = 'active' AND landed_ref = '' AND (
   COALESCE((
-    SELECT s.verb FROM signals s WHERE s.id = (SELECT MAX(id) FROM signals WHERE task_id = tasks.id AND verb IN ('done', 'ask', 'fail'))
-      AND s.at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id = tasks.id AND kind IN ('launch', 'relaunch')), 0)
-      AND s.at > COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id = tasks.id), 0)
+    SELECT s.kind FROM events s WHERE s.id = (SELECT MAX(id) FROM events WHERE task_id = tasks.id AND kind IN ('done', 'ask', 'fail'))
+      AND s.received_at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id = tasks.id AND kind IN ('launch', 'relaunch')), 0)
+      AND s.received_at > COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id = tasks.id), 0)
   ), '') IN ('', 'ask')
   OR type = 'change' AND COALESCE((
-    SELECT s.verb FROM signals s WHERE s.id = (SELECT MAX(id) FROM signals WHERE task_id = tasks.id AND verb IN ('done', 'ask', 'fail'))
-      AND s.at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id = tasks.id AND kind IN ('launch', 'relaunch')), 0)
-      AND s.at > COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id = tasks.id), 0)
+    SELECT s.kind FROM events s WHERE s.id = (SELECT MAX(id) FROM events WHERE task_id = tasks.id AND kind IN ('done', 'ask', 'fail'))
+      AND s.received_at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id = tasks.id AND kind IN ('launch', 'relaunch')), 0)
+      AND s.received_at > COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id = tasks.id), 0)
   ), '') = 'done' AND (
     (pane_id != '' AND agent_absent_since = 0) OR worktree_path != ''
   )
@@ -160,28 +160,6 @@ func (q *Queries) InsertProject(ctx context.Context, arg InsertProjectParams) (s
 	)
 }
 
-const insertSignal = `-- name: InsertSignal :execresult
-INSERT INTO signals(task_id, verb, note, data_json, at) VALUES (?, ?, ?, ?, ?)
-`
-
-type InsertSignalParams struct {
-	TaskID   int64
-	Verb     string
-	Note     string
-	DataJson string
-	At       int64
-}
-
-func (q *Queries) InsertSignal(ctx context.Context, arg InsertSignalParams) (sql.Result, error) {
-	return q.db.ExecContext(ctx, insertSignal,
-		arg.TaskID,
-		arg.Verb,
-		arg.Note,
-		arg.DataJson,
-		arg.At,
-	)
-}
-
 const insertTask = `-- name: InsertTask :execresult
 INSERT INTO tasks(
     project_id, seq, type, reviews_task_id, title, pr_title, short_name, state, profile, dispatch_rule,
@@ -285,9 +263,9 @@ const liveTasks = `-- name: LiveTasks :many
 SELECT id, project_id, seq, type, reviews_task_id, title, state, profile, harness, model, skills_json, dispatch_rule, landing_mode, autonomy_review, autonomy_land, branch, base_ref, worktree_path, herdr_workspace_id, pane_id, pane_label, agent_name, agent_session, pr_url, landed_ref, last_output_hash, last_worktree_hash, last_progress_at, agent_absent_since, created_at, updated_at, launches, gated_sha, agent_server_started_at, idle_since, short_name, agent_session_kind, target_branch, pr_title, '' AS plan_json, report_kind, report_digest, report_manifest_json, containment_mode, containment_path, containment_marker, pane_shell_identity, agent_status, agent_status_since, plan_revision
 FROM tasks INDEXED BY tasks_project_state_idx
 WHERE project_id = ? AND state = 'active' AND landed_ref = '' AND COALESCE((
-  SELECT CASE WHEN s.verb = 'done' AND tasks.type = 'change' THEN '' ELSE s.verb END FROM signals s WHERE s.id = (SELECT MAX(id) FROM signals WHERE task_id = tasks.id AND verb IN ('done', 'ask', 'fail'))
-    AND s.at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id = tasks.id AND kind IN ('launch', 'relaunch')), 0)
-    AND s.at > COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id = tasks.id), 0)
+  SELECT CASE WHEN s.kind = 'done' AND tasks.type = 'change' THEN '' ELSE s.kind END FROM events s WHERE s.id = (SELECT MAX(id) FROM events WHERE task_id = tasks.id AND kind IN ('done', 'ask', 'fail'))
+    AND s.received_at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id = tasks.id AND kind IN ('launch', 'relaunch')), 0)
+    AND s.received_at > COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id = tasks.id), 0)
 ), '') NOT IN ('done', 'fail') ORDER BY seq
 `
 
@@ -1460,27 +1438,35 @@ func (q *Queries) TaskGatedSHA(ctx context.Context, id int64) (string, error) {
 }
 
 const taskSignals = `-- name: TaskSignals :many
-SELECT id, task_id, verb, note, data_json, at FROM signals
-WHERE task_id = ? ORDER BY id DESC LIMIT ?
+SELECT id, kind AS verb, CAST(COALESCE(json_extract(data_json, '$.note'), '') AS TEXT) AS note,
+       CAST(json_remove(data_json, '$.note') AS TEXT) AS data_json, received_at AS at FROM events
+WHERE task_id = ? AND kind IN ('done', 'ask', 'fail') ORDER BY id DESC LIMIT ?
 `
 
 type TaskSignalsParams struct {
-	TaskID int64
+	TaskID sql.NullInt64
 	Limit  int64
 }
 
-func (q *Queries) TaskSignals(ctx context.Context, arg TaskSignalsParams) ([]Signal, error) {
+type TaskSignalsRow struct {
+	ID       int64
+	Verb     string
+	Note     string
+	DataJson string
+	At       int64
+}
+
+func (q *Queries) TaskSignals(ctx context.Context, arg TaskSignalsParams) ([]TaskSignalsRow, error) {
 	rows, err := q.db.QueryContext(ctx, taskSignals, arg.TaskID, arg.Limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []Signal{}
+	items := []TaskSignalsRow{}
 	for rows.Next() {
-		var i Signal
+		var i TaskSignalsRow
 		if err := rows.Scan(
 			&i.ID,
-			&i.TaskID,
 			&i.Verb,
 			&i.Note,
 			&i.DataJson,
@@ -1530,9 +1516,9 @@ func (q *Queries) TaskStateBySeq(ctx context.Context, arg TaskStateBySeqParams) 
 const tasks = `-- name: Tasks :many
 SELECT id, project_id, seq, type, reviews_task_id, title, state, profile, dispatch_rule, landing_mode, autonomy_review, autonomy_land, branch, base_ref, worktree_path, herdr_workspace_id, pane_id, pane_label, agent_name, agent_session, pr_url, landed_ref, last_output_hash, last_worktree_hash, last_progress_at, agent_absent_since, created_at, updated_at, mount_id, launches, gated_sha, agent_server_started_at, idle_since, short_name, agent_session_kind, target_branch, pr_title, plan_json, report_kind, report_digest, report_manifest_json, containment_mode, containment_path, containment_marker, pane_shell_identity, agent_status, agent_status_since, workflow_run_id, plan_revision, queue_priority, close_reason, members_json, after_json, harness, model, skills_json FROM tasks INDEXED BY tasks_project_state_idx
 WHERE tasks.project_id = ? AND (?2 OR (tasks.state <> 'closed' AND tasks.landed_ref = '' AND NOT (tasks.type <> 'change' AND COALESCE((
-  SELECT s.verb FROM signals s WHERE s.id = (SELECT MAX(id) FROM signals WHERE task_id = tasks.id AND verb IN ('done', 'ask', 'fail'))
-    AND s.at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id = tasks.id AND kind IN ('launch', 'relaunch')), 0)
-    AND s.at > COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id = tasks.id), 0)
+  SELECT s.kind FROM events s WHERE s.id = (SELECT MAX(id) FROM events WHERE task_id = tasks.id AND kind IN ('done', 'ask', 'fail'))
+    AND s.received_at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id = tasks.id AND kind IN ('launch', 'relaunch')), 0)
+    AND s.received_at > COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id = tasks.id), 0)
 ), '') = 'done'))) ORDER BY tasks.seq
 `
 

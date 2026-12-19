@@ -38,14 +38,14 @@ SELECT COALESCE(MAX(seq), 0) + 1 FROM tasks WHERE project_id = ?;
 SELECT COUNT(*) FROM tasks
 WHERE tasks.project_id = sqlc.arg(project_id) AND tasks.id != sqlc.arg(excluded_task_id) AND state = 'active' AND landed_ref = '' AND (
   COALESCE((
-    SELECT s.verb FROM signals s WHERE s.id = (SELECT MAX(id) FROM signals WHERE task_id = tasks.id AND verb IN ('done', 'ask', 'fail'))
-      AND s.at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id = tasks.id AND kind IN ('launch', 'relaunch')), 0)
-      AND s.at > COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id = tasks.id), 0)
+    SELECT s.kind FROM events s WHERE s.id = (SELECT MAX(id) FROM events WHERE task_id = tasks.id AND kind IN ('done', 'ask', 'fail'))
+      AND s.received_at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id = tasks.id AND kind IN ('launch', 'relaunch')), 0)
+      AND s.received_at > COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id = tasks.id), 0)
   ), '') IN ('', 'ask')
   OR type = 'change' AND COALESCE((
-    SELECT s.verb FROM signals s WHERE s.id = (SELECT MAX(id) FROM signals WHERE task_id = tasks.id AND verb IN ('done', 'ask', 'fail'))
-      AND s.at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id = tasks.id AND kind IN ('launch', 'relaunch')), 0)
-      AND s.at > COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id = tasks.id), 0)
+    SELECT s.kind FROM events s WHERE s.id = (SELECT MAX(id) FROM events WHERE task_id = tasks.id AND kind IN ('done', 'ask', 'fail'))
+      AND s.received_at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id = tasks.id AND kind IN ('launch', 'relaunch')), 0)
+      AND s.received_at > COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id = tasks.id), 0)
   ), '') = 'done' AND (
     (pane_id != '' AND agent_absent_since = 0) OR worktree_path != ''
   )
@@ -88,12 +88,10 @@ UPDATE tasks SET pr_url = ?, landed_ref = ?, updated_at = ? WHERE id = ?;
 -- name: SetTaskPRTitle :execresult
 UPDATE tasks SET pr_title = ?, updated_at = ? WHERE id = ?;
 
--- name: InsertSignal :execresult
-INSERT INTO signals(task_id, verb, note, data_json, at) VALUES (?, ?, ?, ?, ?);
-
 -- name: TaskSignals :many
-SELECT id, task_id, verb, note, data_json, at FROM signals
-WHERE task_id = ? ORDER BY id DESC LIMIT ?;
+SELECT id, kind AS verb, CAST(COALESCE(json_extract(data_json, '$.note'), '') AS TEXT) AS note,
+       CAST(json_remove(data_json, '$.note') AS TEXT) AS data_json, received_at AS at FROM events
+WHERE task_id = ? AND kind IN ('done', 'ask', 'fail') ORDER BY id DESC LIMIT ?;
 
 -- name: QueueMessage :execresult
 INSERT INTO messages(task_id, body, created_at, status) VALUES (?, ?, ?, 'queued');
@@ -159,9 +157,9 @@ WHERE worktree_path = ? AND state != 'closed' ORDER BY id DESC LIMIT 1;
 -- name: Tasks :many
 SELECT * FROM tasks INDEXED BY tasks_project_state_idx
 WHERE tasks.project_id = ? AND (sqlc.arg(include_finished) OR (tasks.state <> 'closed' AND tasks.landed_ref = '' AND NOT (tasks.type <> 'change' AND COALESCE((
-  SELECT s.verb FROM signals s WHERE s.id = (SELECT MAX(id) FROM signals WHERE task_id = tasks.id AND verb IN ('done', 'ask', 'fail'))
-    AND s.at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id = tasks.id AND kind IN ('launch', 'relaunch')), 0)
-    AND s.at > COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id = tasks.id), 0)
+  SELECT s.kind FROM events s WHERE s.id = (SELECT MAX(id) FROM events WHERE task_id = tasks.id AND kind IN ('done', 'ask', 'fail'))
+    AND s.received_at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id = tasks.id AND kind IN ('launch', 'relaunch')), 0)
+    AND s.received_at > COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id = tasks.id), 0)
 ), '') = 'done'))) ORDER BY tasks.seq;
 
 -- name: TasksInState :many
@@ -210,9 +208,9 @@ WHERE tasks.project_id=? AND tasks.id=? AND tasks.state='queued';
 SELECT id, project_id, seq, type, reviews_task_id, title, state, profile, harness, model, skills_json, dispatch_rule, landing_mode, autonomy_review, autonomy_land, branch, base_ref, worktree_path, herdr_workspace_id, pane_id, pane_label, agent_name, agent_session, pr_url, landed_ref, last_output_hash, last_worktree_hash, last_progress_at, agent_absent_since, created_at, updated_at, launches, gated_sha, agent_server_started_at, idle_since, short_name, agent_session_kind, target_branch, pr_title, '' AS plan_json, report_kind, report_digest, report_manifest_json, containment_mode, containment_path, containment_marker, pane_shell_identity, agent_status, agent_status_since, plan_revision
 FROM tasks INDEXED BY tasks_project_state_idx
 WHERE project_id = ? AND state = 'active' AND landed_ref = '' AND COALESCE((
-  SELECT CASE WHEN s.verb = 'done' AND tasks.type = 'change' THEN '' ELSE s.verb END FROM signals s WHERE s.id = (SELECT MAX(id) FROM signals WHERE task_id = tasks.id AND verb IN ('done', 'ask', 'fail'))
-    AND s.at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id = tasks.id AND kind IN ('launch', 'relaunch')), 0)
-    AND s.at > COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id = tasks.id), 0)
+  SELECT CASE WHEN s.kind = 'done' AND tasks.type = 'change' THEN '' ELSE s.kind END FROM events s WHERE s.id = (SELECT MAX(id) FROM events WHERE task_id = tasks.id AND kind IN ('done', 'ask', 'fail'))
+    AND s.received_at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id = tasks.id AND kind IN ('launch', 'relaunch')), 0)
+    AND s.received_at > COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id = tasks.id), 0)
 ), '') NOT IN ('done', 'fail') ORDER BY seq;
 
 -- name: UpdateTaskObservation :exec

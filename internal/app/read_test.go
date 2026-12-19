@@ -252,9 +252,7 @@ func TestFullJSONHomeCarriesBoardFields(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := fixture.db.AddSignal(ctx, fixture.task.ID, "working", "rebased on main", nil); err != nil {
-		t.Fatal(err)
-	}
+	seedDeclaration(t, fixture.db, fixture.task.ID, "done", "rebased on main", nil)
 	task, err := fixture.db.TaskByID(ctx, fixture.project.ID, fixture.task.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -290,7 +288,7 @@ func TestFullJSONHomeCarriesBoardFields(t *testing.T) {
 		"intent":      "User's words: \"one view\"",
 		"pr_state":    "OPEN",
 		"pr_url":      task.PRURL,
-		"last_signal": "working: rebased on main",
+		"last_signal": "done: rebased on main",
 	}
 	for key, value := range want {
 		if row[key] != value {

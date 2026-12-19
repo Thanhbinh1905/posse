@@ -26,15 +26,6 @@ type Project struct {
 	ProjectUuid      string
 }
 
-type Signal struct {
-	ID       int64
-	TaskID   int64
-	Verb     string
-	Note     string
-	DataJson string
-	At       int64
-}
-
 type Task struct {
 	ID                   int64
 	ProjectID            int64

@@ -560,7 +560,7 @@ func (db *DB) LatestApprovalQuote(ctx context.Context, taskID int64, action stri
 // declared anything. The fail Posse records for a failed start does not count.
 func (db *DB) TaskEverWorked(ctx context.Context, taskID int64) (bool, error) {
 	var worked bool
-	err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM events WHERE task_id=? AND kind IN ('turn_start','worked')) OR EXISTS(SELECT 1 FROM signals WHERE task_id=? AND COALESCE(json_extract(data_json,'$.source'),'')<>'start')`, taskID, taskID).Scan(&worked)
+	err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM events WHERE task_id=? AND (kind IN ('turn_start','worked','ask','done') OR (kind='fail' AND COALESCE(json_extract(data_json,'$.source'),'')<>'start')))`, taskID).Scan(&worked)
 	return worked, err
 }
 
@@ -1174,22 +1174,6 @@ func (db *DB) SetTaskPRTitle(ctx context.Context, taskID int64, title string) er
 	return nil
 }
 
-func (db *DB) AddSignal(ctx context.Context, taskID int64, verb, note string, data any) (int64, error) {
-	dataJSON := "{}"
-	if data != nil {
-		encoded, err := json.Marshal(data)
-		if err != nil {
-			return 0, err
-		}
-		dataJSON = string(encoded)
-	}
-	result, err := db.queries.InsertSignal(ctx, dbgen.InsertSignalParams{TaskID: taskID, Verb: verb, Note: note, DataJson: dataJSON, At: time.Now().UnixMilli()})
-	if err != nil {
-		return 0, err
-	}
-	return result.LastInsertId()
-}
-
 // Declaration is a Worker's done, ask or fail.
 type Declaration struct {
 	Verb    string
@@ -1221,7 +1205,8 @@ func (db *DB) Declare(ctx context.Context, task Task, d Declaration) (int64, err
 	}
 	defer tx.Rollback()
 	now := time.Now().UnixMilli()
-	result, err := tx.ExecContext(ctx, `INSERT INTO signals(task_id,verb,note,data_json,at) VALUES(?,?,?,?,?)`, task.ID, d.Verb, d.Note, string(encoded), now)
+	result, err := tx.ExecContext(ctx, `INSERT INTO events(project_id,task_id,source,kind,data_json,received_at)
+ VALUES(?,?,'task',?,json_set(COALESCE(NULLIF(?,'null'),'{}'),'$.note',?),?)`, task.ProjectID, task.ID, d.Verb, string(encoded), d.Note, now)
 	if err != nil {
 		return 0, err
 	}
@@ -1237,6 +1222,17 @@ func (db *DB) Declare(ctx context.Context, task Task, d Declaration) (int64, err
 	summary := d.Summary
 	if summary == "" {
 		summary = d.Note
+	}
+	if d.Verb == "fail" {
+		reason := fmt.Sprintf(" can no longer be delivered because t%d declared fail. Relaunch with `posse relaunch t%d`; the relaunched Worker receives them in its relaunch prompt.", task.Seq, task.Seq)
+		if _, err := tx.ExecContext(ctx, `INSERT INTO notices(project_id,task_id,kind,summary,data_json,created_at)
+ SELECT ?,?, 'queued_message_undeliverable', 'Queued messages ' || group_concat('#' || id, ', ' ORDER BY id) || ?, '{}', ?
+ FROM messages WHERE task_id=? AND status IN ('queued','claimed') HAVING COUNT(*)>0`, task.ProjectID, task.ID, reason, now, task.ID); err != nil {
+			return 0, err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE messages SET status='undeliverable',claim_token='',claimed_at=0 WHERE task_id=? AND status IN ('queued','claimed')`, task.ID); err != nil {
+			return 0, err
+		}
 	}
 	if d.Verb == "ask" {
 		question, err := raiseDecisionTx(ctx, tx, DecisionRequest{ProjectID: task.ProjectID, TaskID: task.ID, Origin: fmt.Sprintf("signal:%d", id), Kind: "question", Question: d.Note})
@@ -1258,13 +1254,13 @@ func (db *DB) TaskSignals(ctx context.Context, taskID int64, limit int) ([]Signa
 	if limit <= 0 {
 		limit = 10
 	}
-	rows, err := db.queries.TaskSignals(ctx, dbgen.TaskSignalsParams{TaskID: taskID, Limit: int64(limit)})
+	rows, err := db.queries.TaskSignals(ctx, dbgen.TaskSignalsParams{TaskID: nullableID(taskID), Limit: int64(limit)})
 	if err != nil {
 		return nil, err
 	}
 	signals := make([]Signal, 0, len(rows))
 	for _, row := range rows {
-		signals = append(signals, Signal{ID: row.ID, TaskID: row.TaskID, Verb: row.Verb, Note: row.Note, DataJSON: row.DataJson, At: row.At})
+		signals = append(signals, Signal{ID: row.ID, TaskID: taskID, Verb: row.Verb, Note: row.Note, DataJSON: row.DataJson, At: row.At})
 	}
 	return signals, nil
 }
@@ -1299,7 +1295,7 @@ FROM messages WHERE task_id=? AND status='delivered' AND created_at>=? ORDER BY 
 func (db *DB) UnfinishedTaskMessages(ctx context.Context, taskID int64) ([]Message, error) {
 	rows, err := db.QueryContext(ctx, `SELECT id, task_id, body, created_at, COALESCE(delivered_at, 0), status, wait_for_idle
 FROM messages WHERE task_id=? AND status='delivered'
-  AND delivered_at > COALESCE((SELECT MAX(at) FROM signals WHERE task_id=? AND verb IN ('done','ask','fail')), 0)
+  AND delivered_at > COALESCE((SELECT MAX(received_at) FROM events WHERE task_id=? AND kind IN ('done','ask','fail')), 0)
   AND id NOT IN (
     SELECT json_extract(item.value, '$.message_id') FROM notices, json_each(notices.data_json, '$.messages') AS item
     WHERE notices.task_id=? AND notices.kind='instruction_aborted')
@@ -1876,14 +1872,14 @@ func (db *DB) loadFacts(ctx context.Context, tasks []Task) error {
 	if err != nil {
 		return err
 	}
-	rows, err := db.QueryContext(ctx, `SELECT t.id, COALESCE(s.verb,''), `+mergingSQL+`,
+	rows, err := db.QueryContext(ctx, `SELECT t.id, COALESCE(s.kind,''), `+mergingSQL+`,
 		COALESCE((SELECT group_concat(j.value, ', ') FROM events e, json_each(e.data_json, '$.skills') j
 			WHERE e.id=(SELECT MAX(id) FROM events WHERE task_id=t.id AND kind='done_refused')
-			AND e.received_at > COALESCE((SELECT MAX(at) FROM signals WHERE task_id=t.id AND verb IN ('done','ask','fail')),0)
+			AND e.received_at > COALESCE((SELECT MAX(received_at) FROM events WHERE task_id=t.id AND kind IN ('done','ask','fail')),0)
 			AND e.received_at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id=t.id AND kind IN ('launch','relaunch')),0)),'')
-		FROM tasks t LEFT JOIN signals s ON s.id=(SELECT id FROM signals WHERE task_id=t.id AND verb IN ('done','ask','fail') ORDER BY id DESC LIMIT 1)
-			AND s.at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id=t.id AND kind IN ('launch','relaunch')),0)
-			AND s.at > COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id=t.id),0)
+		FROM tasks t LEFT JOIN events s ON s.id=(SELECT id FROM events WHERE task_id=t.id AND kind IN ('done','ask','fail') ORDER BY id DESC LIMIT 1)
+			AND s.received_at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id=t.id AND kind IN ('launch','relaunch')),0)
+			AND s.received_at > COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id=t.id),0)
 		WHERE t.id IN (SELECT value FROM json_each(?))`, string(encoded))
 	if err != nil {
 		return err
@@ -1901,9 +1897,9 @@ func (db *DB) loadFacts(ctx context.Context, tasks []Task) error {
 	return rows.Err()
 }
 
-const currentDeclarationSQL = `COALESCE((SELECT s.verb FROM signals s WHERE s.id=(SELECT MAX(id) FROM signals WHERE task_id=t.id AND verb IN ('done','ask','fail'))
-	AND s.at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id=t.id AND kind IN ('launch','relaunch')),0)
-	AND s.at > COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id=t.id),0)),'')`
+const currentDeclarationSQL = `COALESCE((SELECT s.kind FROM events s WHERE s.id=(SELECT MAX(id) FROM events WHERE task_id=t.id AND kind IN ('done','ask','fail'))
+	AND s.received_at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id=t.id AND kind IN ('launch','relaunch')),0)
+	AND s.received_at > COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id=t.id),0)),'')`
 
 const currentDoneSQL = currentDeclarationSQL + `='done'`
 

@@ -45,7 +45,7 @@ func TestTaskOutputContract(t *testing.T) {
 			}
 			kind, summary := "task_failed", task.Title+" lost its Worker"
 			if task.Seq == 3 {
-				if _, err := db.ExecContext(ctx, `INSERT INTO signals(task_id,verb,note,at) VALUES(?,'fail','build failed',?)`, id, time.Now().UnixMilli()); err != nil {
+				if _, err := db.ExecContext(ctx, `INSERT INTO events(task_id,kind,data_json,received_at) VALUES(?,'fail',json_object('note','build failed'),?)`, id, time.Now().UnixMilli()); err != nil {
 					t.Fatal(err)
 				}
 			} else {

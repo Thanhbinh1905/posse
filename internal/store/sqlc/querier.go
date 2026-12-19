@@ -19,7 +19,6 @@ type Querier interface {
 	ClearTaskGatedSHA(ctx context.Context, arg ClearTaskGatedSHAParams) error
 	InsertNotice(ctx context.Context, arg InsertNoticeParams) (sql.Result, error)
 	InsertProject(ctx context.Context, arg InsertProjectParams) (sql.Result, error)
-	InsertSignal(ctx context.Context, arg InsertSignalParams) (sql.Result, error)
 	InsertTask(ctx context.Context, arg InsertTaskParams) (sql.Result, error)
 	LiveTasks(ctx context.Context, projectID int64) ([]LiveTasksRow, error)
 	MarkMessageDelivered(ctx context.Context, arg MarkMessageDeliveredParams) error
@@ -55,7 +54,7 @@ type Querier interface {
 	TaskByWorktree(ctx context.Context, worktreePath string) (Task, error)
 	TaskExistsBySeq(ctx context.Context, arg TaskExistsBySeqParams) (bool, error)
 	TaskGatedSHA(ctx context.Context, id int64) (string, error)
-	TaskSignals(ctx context.Context, arg TaskSignalsParams) ([]Signal, error)
+	TaskSignals(ctx context.Context, arg TaskSignalsParams) ([]TaskSignalsRow, error)
 	TaskStateBySeq(ctx context.Context, arg TaskStateBySeqParams) (TaskStateBySeqRow, error)
 	Tasks(ctx context.Context, arg TasksParams) ([]Task, error)
 	TasksInState(ctx context.Context, arg TasksInStateParams) ([]Task, error)

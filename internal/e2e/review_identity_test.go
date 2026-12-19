@@ -93,7 +93,7 @@ func startReviewIdentityTask(t *testing.T, fixture *prLifecycleFixture, title, p
 			}
 			// Restore only the working author temporarily completed by this helper.
 			defer func() {
-				_, _ = fixture.db.ExecContext(context.Background(), `DELETE FROM signals WHERE id=(SELECT MAX(id) FROM signals WHERE task_id=?)`, author.ID)
+				_, _ = fixture.db.ExecContext(context.Background(), `DELETE FROM events WHERE id=(SELECT MAX(id) FROM events WHERE task_id=? AND kind='done')`, author.ID)
 			}()
 		}
 	}
