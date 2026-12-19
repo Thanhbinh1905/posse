@@ -35,6 +35,7 @@ func (s *Service) inbox(ctx *axi.Context, args []string) error {
 		return err
 	}
 	defer db.Close()
+	databaseChanged := watchFile(db.Path)
 	project, err := s.projectForCWD(ctx.Context, db)
 	if err != nil {
 		return err
@@ -43,6 +44,9 @@ func (s *Service) inbox(ctx *axi.Context, args []string) error {
 		return err
 	}
 	for {
+		if wait && databaseChanged() {
+			return cli.Fail("database_changed", "posse.db was replaced", "Run `posse inbox --wait` again").WithRetry(true)
+		}
 		notices, err := db.ClaimInbox(ctx.Context, project.ID, "lead", !wait)
 		if err != nil && !store.IsBusy(err) {
 			return err
