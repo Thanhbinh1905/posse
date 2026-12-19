@@ -204,7 +204,7 @@ func (s *Service) acquireWorkspaceSandbox(ctx context.Context, db *store.DB, pro
 			return sandbox, err
 		}
 	}
-	return sandbox, writeWorkspaceRootBaseline(ctx, home, project, task, path, targets, rootContext)
+	return sandbox, nil
 }
 
 func addWorkspaceMember(ctx context.Context, home string, project store.Project, task store.Task, member taskMember, path string) (string, error) {
@@ -590,4 +590,8 @@ func commitsAhead(ctx context.Context, worktree, base, head string) (int, error)
 		return 0, err
 	}
 	return strconv.Atoi(count)
+}
+
+func safeWorkspaceRootPath(path string) bool {
+	return path != "" && path != "." && path != ".." && !filepath.IsAbs(path) && filepath.Clean(path) == path && !strings.HasPrefix(path, ".."+string(os.PathSeparator))
 }
