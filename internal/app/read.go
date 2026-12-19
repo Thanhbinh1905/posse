@@ -772,20 +772,6 @@ func (s *Service) taskStatus(ctx *axi.Context, args []string) error {
 		if task.ReportKind != "" {
 			view["report_kind"] = task.ReportKind
 		}
-		reviews, err := db.ReportReviewsForTask(ctx.Context, task.ID)
-		if err != nil {
-			return err
-		}
-		if len(reviews) > 0 {
-			view["report_reviews"] = reviews
-		}
-		acceptance, err := db.ReportAcceptanceForTask(ctx.Context, task.ID)
-		if err != nil {
-			return err
-		}
-		if acceptance != nil {
-			view["report_acceptance"] = acceptance
-		}
 	}
 	if task.Type == "review" {
 		if verdict, err := db.ReviewVerdict(ctx.Context, task.ID); err == nil {
