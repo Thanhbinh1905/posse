@@ -88,21 +88,26 @@ func TestPostureNotices(t *testing.T) {
 	waitOne(claudeLimit, "task_quota")
 	waitOne(piLimit, "task_quota")
 	waitOne(exited, "task_exited")
+	waitOne(background, "task_stuck")
 	// Later passes add nothing: one Notice per fact, and a usage limit or an
 	// exit is not also reported as stuck.
 	passes(4)
 	for _, want := range []struct {
 		task contractTask
 		kind string
-	}{{stalled, "task_stuck"}, {idle, "task_stuck"}, {approval, "task_approval_wait"}, {claudeLimit, "task_quota"}, {piLimit, "task_quota"}, {exited, "task_exited"}} {
+	}{{stalled, "task_stuck"}, {idle, "task_stuck"}, {approval, "task_approval_wait"}, {claudeLimit, "task_quota"}, {piLimit, "task_quota"}, {exited, "task_exited"}, {background, "task_stuck"}} {
 		if got := count(want.task, want.kind); got != 1 {
 			t.Errorf("%s: %d %s Notices, want 1", want.task.ID, got, want.kind)
 		}
 	}
-	for _, task := range []contractTask{claudeLimit, piLimit, exited, approval, background} {
+	for _, task := range []contractTask{claudeLimit, piLimit, exited, approval} {
 		if got := count(task, "task_stuck"); got != 0 {
 			t.Errorf("%s: %d task_stuck Notices, want 0", task.ID, got)
 		}
+	}
+	var posture string
+	if err := db.QueryRow(`SELECT json_extract(n.data_json,'$.posture') FROM notices n JOIN tasks t ON t.id=n.task_id WHERE t.seq=7 AND n.kind='task_stuck'`).Scan(&posture); err != nil || posture != "stalled" {
+		t.Errorf("t7: task_stuck posture %q (%v), want stalled", posture, err)
 	}
 	var line string
 	if err := db.QueryRow(`SELECT n.summary FROM notices n JOIN tasks t ON t.id=n.task_id WHERE t.seq=5 AND n.kind='task_quota'`).Scan(&line); err != nil {
@@ -110,8 +115,7 @@ func TestPostureNotices(t *testing.T) {
 	}
 	t.Logf("t5 task_quota: %s", line)
 
-	// Two hours on: the Worker that waits for its background shell and every
-	// Task whose fact was already raised stay quiet.
+	// Two hours on: every Task whose fact was already raised stays quiet.
 	var before int64
 	if err := db.QueryRow(`SELECT COALESCE(MAX(id),0) FROM notices`).Scan(&before); err != nil {
 		t.Fatal(err)
