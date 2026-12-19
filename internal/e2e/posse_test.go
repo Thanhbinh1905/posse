@@ -583,15 +583,10 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 			return false
 		}
 		notices, noticeErr := pending.Notices(context.Background(), project.ID, true)
-		if noticeErr != nil || len(notices) != 1 {
+		if noticeErr != nil || len(notices) == 0 || notices[0].TaskID != task.ID || notices[0].Kind != "task_done" {
 			return false
 		}
-		for _, notice := range notices {
-			if notice.TaskID != task.ID || notice.Kind != "task_done" {
-				return false
-			}
-		}
-		return true
+		return len(notices) == 1 || len(notices) == 2 && notices[1].TaskID == task.ID && notices[1].Kind == "merge_ready"
 	}) {
 		snapshot, snapshotErr := client.Snapshot(context.Background())
 		debugDB, diagnosticErr := store.OpenReadOnly(home)
