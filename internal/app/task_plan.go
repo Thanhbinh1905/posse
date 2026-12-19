@@ -2,7 +2,7 @@ package app
 
 import (
 	"context"
-	"encoding/json"
+
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,7 +16,7 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
-func frozenLaunch(resolution dispatch.Resolution, kinds map[string]config.Kind) (store.Launch, error) {
+func resolveLaunch(resolution dispatch.Resolution, kinds map[string]config.Kind) (store.Launch, error) {
 	kind, ok := kinds[resolution.Resolved.Kind]
 	if !ok {
 		return store.Launch{}, cli.Fail("config_invalid", "Task Profile uses unknown agent kind "+resolution.Resolved.Kind)
@@ -43,7 +43,7 @@ func resolveTaskPlan(ctx context.Context, home string, project store.Project, cf
 	if project.IsDirectory() {
 		return store.Plan{}, executionUnavailable(project)
 	}
-	launch, err := frozenLaunch(resolution, cfg.Kinds)
+	launch, err := resolveLaunch(resolution, cfg.Kinds)
 	if err != nil {
 		return store.Plan{}, err
 	}
@@ -62,8 +62,6 @@ func resolveTaskPlan(ctx context.Context, home string, project store.Project, cf
 	}
 	for _, member := range members {
 		selected := store.Member{Name: member.Name, Path: member.Path, Base: member.BaseRef, Target: defaultValue(member.TargetBranch, member.DefaultBranch), Delivery: member.MergeMode}
-		deleteBranch := cfg.MemberDeleteBranchOnMerge(member.Name)
-		selected.DeleteBranchOnMerge = &deleteBranch
 		if pinsBase(cfg, brief, member.Name, member.DefaultBranch) {
 			selected.BaseCommit, err = selectedBaseCommit(ctx, member.Root, member.BaseRef)
 			if err != nil {
@@ -76,7 +74,7 @@ func resolveTaskPlan(ctx context.Context, home string, project store.Project, cf
 	if err != nil {
 		return store.Plan{}, err
 	}
-	inputs := []store.Input{selectedLaunchSettings(launch)}
+	var inputs []store.Input
 	selectedInputs, err := freezeSelectedInputs(project, members, brief.Inputs)
 	if err != nil {
 		return store.Plan{}, fmt.Errorf("selected Brief input: %w", err)
@@ -241,40 +239,34 @@ func selectedSkillInputs(cfg config.Config, taskType, kind string) ([]store.Inpu
 	return inputs, nil
 }
 
-// selectReconfiguredLaunchInputs keeps the skills frozen at admission; a plan
-// that had none, because its old kind loads no skills, selects them now.
 func selectReconfiguredLaunchInputs(plan store.Plan, cfg config.Config) (store.Plan, error) {
-	inputs := []store.Input{}
-	var frozenSkills []store.Input
+	kind := plan.Launch.Profile.Kind
+	var inputs []store.Input
+	hasSkills := false
 	for _, input := range plan.Inputs {
 		switch input.Role {
-		case "skill", "skill-asset":
-			frozenSkills = append(frozenSkills, input)
-		case "launch-settings", "codex-developer-instructions":
-		default:
-			inputs = append(inputs, input)
-		}
-	}
-	inputs = append(inputs, selectedLaunchSettings(plan.Launch))
-	selected, err := selectedSkillInputs(cfg, plan.Type, plan.Launch.Profile.Kind)
-	if err != nil {
-		return store.Plan{}, err
-	}
-	loadsSkills := false
-	for _, input := range selected {
-		if input.Role == "skill" || input.Role == "skill-asset" {
-			loadsSkills = true
-			if len(frozenSkills) > 0 {
-				continue
-			}
+		case "launch-settings", "execution-settings", "codex-developer-instructions":
+			continue
+		case "skill":
+			hasSkills = true
 		}
 		inputs = append(inputs, input)
 	}
-	if loadsSkills {
-		inputs = append(inputs, frozenSkills...)
+	if !hasSkills {
+		selected, err := selectedSkillInputs(cfg, plan.Type, kind)
+		if err != nil {
+			return store.Plan{}, err
+		}
+		inputs = append(inputs, selected...)
+	} else if kind == "codex" {
+		instructions, err := codexConfigDeveloperInstructions()
+		if err != nil {
+			return store.Plan{}, err
+		}
+		inputs = append(inputs, store.Select("codex-developer-instructions", "Codex config: developer_instructions", []byte(instructions)))
 	}
 	plan.Inputs = inputs
-	return plan, plan.Validate()
+	return plan, nil
 }
 
 func appendAdmittedSkillArgs(kind string, args []string, skills posseLaunchSkills, plan *store.Plan) ([]string, error) {
@@ -287,13 +279,6 @@ func appendAdmittedSkillArgs(kind string, args []string, skills posseLaunchSkill
 		return nil, fmt.Errorf("admitted plan has no selected Codex developer instructions")
 	}
 	return appendPosseSkillLaunchArgs(kind, args, skills)
-}
-
-// selectedLaunchSettings snapshots normalized fields consumed by the launch,
-// never unrelated Profiles, credentials or forge comments.
-func selectedLaunchSettings(launch store.Launch) store.Input {
-	data, _ := json.Marshal(launch)
-	return store.Select("launch-settings", "effective launch configuration", data)
 }
 
 func branchSelection(scalar string, byRepo map[string]string, repo string) (string, bool) {

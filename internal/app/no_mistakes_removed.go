@@ -13,7 +13,7 @@ func usesRemovedNoMistakes(task store.Task) bool {
 	if task.MergeMode == config.NoMistakes {
 		return true
 	}
-	plan, err := task.AdmittedPlan()
+	plan, err := task.AdmittedBrief()
 	if err != nil || plan == nil {
 		return false
 	}
@@ -43,7 +43,7 @@ func deliveredByPullRequest(mode string) bool {
 // usesRemovedReviewLoop reports a Task admitted with the removed built-in
 // Review Loop: review quick or full-pipeline, for the Task or a Member.
 func usesRemovedReviewLoop(task store.Task) bool {
-	plan, err := task.AdmittedPlan()
+	plan, err := task.AdmittedBrief()
 	if err != nil || plan == nil {
 		return false
 	}

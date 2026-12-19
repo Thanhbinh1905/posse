@@ -28,27 +28,6 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
-func TestRelaunchPlanRevisionRequiresEffectiveChanges(t *testing.T) {
-	admitted := &store.Plan{Launch: store.Launch{ProfileName: "reviewer"}}
-	unchanged := *admitted
-	if relaunchNeedsPlanRevision(admitted, &unchanged) {
-		t.Fatal("unchanged resolved launch requested a plan revision")
-	}
-	changedLaunch := *admitted
-	changedLaunch.Launch.Profile.Model = "model-b"
-	if !relaunchNeedsPlanRevision(admitted, &changedLaunch) {
-		t.Fatal("changed resolved launch did not request a plan revision")
-	}
-	changedReview := *admitted
-	changedReview.Review = "full-pipeline"
-	if !relaunchNeedsPlanRevision(admitted, &changedReview) {
-		t.Fatal("review policy change did not request a plan revision")
-	}
-	if relaunchNeedsPlanRevision(nil, &changedLaunch) {
-		t.Fatal("legacy Task without an admitted plan requested a plan revision")
-	}
-}
-
 func TestStartRejectsUnbornWorkspaceMemberBeforeAdmissionOnOldGit(t *testing.T) {
 	fixture := newStartFixture(t)
 	root := t.TempDir()
@@ -633,94 +612,6 @@ func TestQueuedTaskWaitsForHarnessAndResumesAfterPathRepair(t *testing.T) {
 	}
 	if !pathExported {
 		t.Fatalf("queued Worker did not receive the repaired installed harness PATH: %#v", fixture.fake.Calls)
-	}
-}
-
-func TestQueuedTaskRefillsAfterRestartWithFrozenAdmission(t *testing.T) {
-	marker := forbidQuotaCollection(t)
-	fixture := newStartFixture(t)
-	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte("max_workers = 1\ndelivery = \"local\"\n\n[profiles.claude]\nharness = \"claude\"\n\n[dispatch]\ndefault = \"claude\"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	ctx := context.Background()
-	db, err := store.Open(fixture.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	activeID, err := db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 1, Type: "change", Title: "Current Worker", ShortName: "current-worker", State: store.StateActive})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	output := &bytes.Buffer{}
-	cli := fixture.service.CLI()
-	cli.Out, cli.ErrOut = output, output
-	if code := cli.Run([]string{"start", "--brief", fixture.brief, "--name", "refill-probe", "--queue"}); code != 0 {
-		t.Fatalf("queue admission exit=%d output=%s", code, output.String())
-	}
-	db, err = store.Open(fixture.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	queued, err := db.Task(ctx, fixture.project.ID, "t2")
-	if err != nil || queued.State != store.StateQueued || queued.Branch != "" || queued.PaneID != "" || queued.WorktreePath != "" {
-		t.Fatalf("queued Task is not durably resource-free before restart: task=%+v err=%v", queued, err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	assertNoQuotaCollection(t, marker)
-	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte("max_workers=1\ndelivery='local'\n[profiles.claude]\nharness='codex'\nmodel='changed-after-admission'\nfallback='other'\n[profiles.other]\nharness='pi'\n[dispatch]\ndefault='other'\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	// Reopen the store as a cold recovery would, then release the old Worker.
-	db, err = store.Open(fixture.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if err := declareForTest(ctx, db, activeID, "failed"); err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := config.Load(fixture.home, fixture.project.Name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	service := testService(fixture.home, fixture.fake)
-	project, err := db.ProjectByID(ctx, fixture.project.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := service.retryPendingLaunches(ctx, db, project, cfg, fixture.fake.SnapshotValue); err != nil {
-		t.Fatalf("refill queued Task: %v", err)
-	}
-	started, err := db.Task(ctx, fixture.project.ID, "t2")
-	if err != nil || legacyState(started) != stateWorking || started.Branch != store.TaskBranchName(queued.Seq) || started.PaneID == "" || started.WorktreePath == "" {
-		t.Fatalf("queued Task was not launched through its admitted identity: task=%+v err=%v", started, err)
-	}
-	if got, err := db.ActiveWorkerCount(ctx, fixture.project.ID); err != nil || got != 1 {
-		t.Fatalf("refill exceeded max_workers: active=%d err=%v", got, err)
-	}
-	if started.Profile != "claude" || !strings.Contains(started.PlanJSON, `"kind":"claude"`) || strings.Contains(started.PlanJSON, "changed-after-admission") {
-		t.Fatalf("queued launch changed frozen identity: task=%+v", started)
-	}
-	assertNoQuotaCollection(t, marker)
-	notices, err := db.Notices(ctx, fixture.project.ID, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, notice := range notices {
-		if notice.Kind == "quota_advice" {
-			t.Fatalf("queued launch emitted quota advice: %+v", notice)
-		}
-	}
-	if tasks, err := db.Tasks(ctx, fixture.project.ID, true); err != nil || len(tasks) != 2 || tasks[1].ID != queued.ID {
-		t.Fatalf("refill recreated rather than resumed queued Task: tasks=%#v err=%v", tasks, err)
-	}
-	if _, err := db.ActionByTask(ctx, queued.ID); !store.IsNotFound(err) {
-		t.Fatalf("successful refill left a start intent behind: %v", err)
 	}
 }
 

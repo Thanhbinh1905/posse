@@ -26,7 +26,7 @@ type ProgressSource interface {
 
 type SystemProgress struct{}
 
-func Run(ctx context.Context, db *store.DB, adapter herdr.Adapter, projectID int64, now time.Time, usageRecorders ...func(context.Context, store.Task) error) (result RunResult, returnedErr error) {
+func Run(ctx context.Context, db *store.DB, adapter herdr.Adapter, projectID int64, now time.Time, observeTasks ...func(context.Context, store.Task) error) (result RunResult, returnedErr error) {
 	budgetCtx, cancel := context.WithTimeout(ctx, ReconcileBudget)
 	defer cancel()
 	defer func() { returnedErr = reconcileError(returnedErr) }()
@@ -41,18 +41,18 @@ func Run(ctx context.Context, db *store.DB, adapter herdr.Adapter, projectID int
 	if err := reconcileWorkDeferred(budgetCtx); err != nil {
 		return result, err
 	}
-	var usageRecorder func(context.Context, store.Task) error
-	if len(usageRecorders) > 0 {
-		usageRecorder = usageRecorders[0]
+	var observeTask func(context.Context, store.Task) error
+	if len(observeTasks) > 0 {
+		observeTask = observeTasks[0]
 	}
-	return result, reconcileSnapshot(budgetCtx, db, projectID, snapshot, now, usageRecorder)
+	return result, reconcileSnapshot(budgetCtx, db, projectID, snapshot, now, observeTask)
 }
 
 func ReconcileSnapshot(ctx context.Context, db *store.DB, projectID int64, snapshot herdr.Snapshot, now time.Time) error {
 	return reconcileSnapshot(ctx, db, projectID, snapshot, now, nil)
 }
 
-func reconcileSnapshot(ctx context.Context, db *store.DB, projectID int64, snapshot herdr.Snapshot, now time.Time, usageRecorder func(context.Context, store.Task) error) (returnedErr error) {
+func reconcileSnapshot(ctx context.Context, db *store.DB, projectID int64, snapshot herdr.Snapshot, now time.Time, observeTask func(context.Context, store.Task) error) (returnedErr error) {
 	defer func() { returnedErr = reconcileError(returnedErr) }()
 	ctx, cancelBudget := context.WithTimeout(ctx, ReconcileBudget)
 	defer cancelBudget()
@@ -88,7 +88,13 @@ func reconcileSnapshot(ctx context.Context, db *store.DB, projectID int64, snaps
 		// Each admitted Task gets a fresh short context. Never start work with
 		// an expired pass context, or give it a budget beyond the pass deadline.
 		taskCtx, cancel := context.WithTimeout(ctx, ReconcileBudget)
-		err := reconcileTask(taskCtx, db, project, task, snapshot, now, usageRecorder)
+		var err error
+		if observeTask != nil {
+			err = observeTask(taskCtx, task)
+		}
+		if err == nil {
+			err = reconcileTask(taskCtx, db, project, task, snapshot, now)
+		}
 		cancel()
 		if err != nil && !isStateRace(err) {
 			failures = append(failures, fmt.Errorf("reconcile Task %s: %w", taskID(task.Seq), err))
@@ -132,7 +138,7 @@ func reconcileWorkDeferred(ctx context.Context) error {
 	return nil
 }
 
-func reconcileTask(ctx context.Context, db *store.DB, project store.Project, task store.Task, snapshot herdr.Snapshot, now time.Time, usageRecorder func(context.Context, store.Task) error) error {
+func reconcileTask(ctx context.Context, db *store.DB, project store.Project, task store.Task, snapshot herdr.Snapshot, now time.Time) error {
 	if task.PaneID == "" {
 		return nil
 	}
@@ -144,11 +150,6 @@ func reconcileTask(ctx context.Context, db *store.DB, project store.Project, tas
 	}
 	pane, found := findPane(snapshot.Panes, task.PaneID, task.PaneLabel)
 	if !found {
-		if usageRecorder != nil {
-			if err := usageRecorder(ctx, task); err != nil {
-				return err
-			}
-		}
 		absentSince := task.AgentAbsentSince
 		if absentSince == 0 {
 			absentSince = now.UnixMilli()
@@ -189,13 +190,6 @@ func reconcileTask(ctx context.Context, db *store.DB, project store.Project, tas
 		AgentAbsentSince: absentSince, AgentServerStartedAt: serverStartedAt,
 	}
 	observation.AgentStatus, observation.AgentStatusSince = task.AgentStatus, task.AgentStatusSince
-	if usageRecorder != nil {
-		observedTask := task
-		observedTask.AgentSession, observedTask.AgentSessionKind = observation.AgentSession, observation.AgentSessionKind
-		if err := usageRecorder(ctx, observedTask); err != nil {
-			return err
-		}
-	}
 	return observationFailure(db.UpdateTaskObservation(ctx, task.ID, observation))
 }
 

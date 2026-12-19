@@ -35,7 +35,7 @@ func taskIssueReferences(home string, project store.Project, task store.Task) ([
 
 func readTaskBrief(home string, project store.Project, task store.Task) (dispatch.Brief, error) {
 	path := filepath.Join(home, "projects", project.Name, "tasks", taskIDString(task.Seq), "brief.md")
-	plan, err := task.AdmittedPlan()
+	plan, err := task.AdmittedBrief()
 	if err != nil {
 		return dispatch.Brief{}, admittedPlanFailure(err)
 	}

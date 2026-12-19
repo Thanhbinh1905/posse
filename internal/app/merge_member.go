@@ -316,11 +316,7 @@ func (s *Service) raiseMergeReady(ctx context.Context, db *store.DB, project sto
 		if len(members) == 1 && members[0].repo == nil {
 			data["head_sha"] = members[0].head
 		}
-		plan, err := task.AdmittedPlan()
-		if err != nil {
-			return admittedPlanFailure(err)
-		}
-		if err := db.RecordMergeReady(ctx, store.Notice{ProjectID: project.ID, TaskID: task.ID, Summary: summary, DataJSON: marshalJSON(data), CreatedAt: time.Now().UnixMilli()}, key, task.Title, mergeAuthorityAtAction(task, plan, cfg)); err != nil {
+		if err := db.RecordMergeReady(ctx, store.Notice{ProjectID: project.ID, TaskID: task.ID, Summary: summary, DataJSON: marshalJSON(data), CreatedAt: time.Now().UnixMilli()}, key, task.Title, cfg.Autonomy.Merge == "auto"); err != nil {
 			return err
 		}
 	}

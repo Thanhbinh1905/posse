@@ -336,7 +336,7 @@ func pullRequestDisplay(ctx context.Context, db *store.DB, task store.Task) (map
 		if observed != "" {
 			return strings.ToLower(observed)
 		}
-		plan, err := task.AdmittedPlan()
+		plan, err := task.AdmittedBrief()
 		if err == nil && plan != nil && plan.Review == "none" {
 			return "none"
 		}

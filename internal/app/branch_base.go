@@ -31,7 +31,7 @@ func selectedBaseCommit(ctx context.Context, root, ref string) (string, error) {
 }
 
 func taskCheckoutBase(ctx context.Context, root string, task store.Task, member, fallback string) (string, error) {
-	plan, err := task.AdmittedPlan()
+	plan, err := task.AdmittedBrief()
 	if err != nil || plan == nil {
 		return fallback, err
 	}

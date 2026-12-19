@@ -7,8 +7,8 @@ INSERT INTO tasks(
     landing_mode, autonomy_review, autonomy_land, branch, base_ref, target_branch, worktree_path,
     herdr_workspace_id, pane_id, pane_label, agent_name, agent_session, agent_session_kind, pr_url,
     landed_ref, last_output_hash, last_worktree_hash, last_progress_at,
-    agent_absent_since, idle_since, created_at, updated_at, plan_json, report_kind,
-    containment_mode, containment_path, containment_marker, pane_shell_identity, workflow_run_id, plan_revision
+    agent_absent_since, idle_since, created_at, updated_at, report_kind,
+    containment_mode, containment_path, containment_marker, pane_shell_identity, harness, model, skills_json
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: InsertProject :execresult
@@ -183,7 +183,7 @@ SELECT id, project_id, seq, title, short_name, state
 FROM tasks INDEXED BY tasks_project_state_idx WHERE project_id=? AND state <> 'closed' ORDER BY seq;
 
 -- name: SpawningLaunchTasks :many
-SELECT t.id, t.project_id, t.seq, t.state, t.profile, t.dispatch_rule, t.pane_id, t.pane_label, t.plan_revision
+SELECT t.id, t.project_id, t.seq, t.state, t.profile, t.harness, t.model, t.skills_json, t.dispatch_rule, t.pane_id, t.pane_label, t.plan_revision
 FROM tasks t INDEXED BY tasks_project_state_idx WHERE t.project_id=? AND t.state='active' AND t.pane_id<>''
   AND EXISTS(SELECT 1 FROM events d WHERE d.task_id=t.id AND d.kind='launch_deferred'
     AND d.received_at >= COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id=t.id AND kind IN ('launch','relaunch')),0)
@@ -207,7 +207,7 @@ UPDATE tasks SET queue_priority=(SELECT COALESCE(MIN(queued.queue_priority), 0)-
 WHERE tasks.project_id=? AND tasks.id=? AND tasks.state='queued';
 
 -- name: LiveTasks :many
-SELECT id, project_id, seq, type, reviews_task_id, title, state, profile, dispatch_rule, landing_mode, autonomy_review, autonomy_land, branch, base_ref, worktree_path, herdr_workspace_id, pane_id, pane_label, agent_name, agent_session, pr_url, landed_ref, last_output_hash, last_worktree_hash, last_progress_at, agent_absent_since, created_at, updated_at, launches, gated_sha, agent_server_started_at, idle_since, short_name, agent_session_kind, target_branch, pr_title, '' AS plan_json, report_kind, report_digest, report_manifest_json, containment_mode, containment_path, containment_marker, pane_shell_identity, agent_status, agent_status_since, plan_revision
+SELECT id, project_id, seq, type, reviews_task_id, title, state, profile, harness, model, skills_json, dispatch_rule, landing_mode, autonomy_review, autonomy_land, branch, base_ref, worktree_path, herdr_workspace_id, pane_id, pane_label, agent_name, agent_session, pr_url, landed_ref, last_output_hash, last_worktree_hash, last_progress_at, agent_absent_since, created_at, updated_at, launches, gated_sha, agent_server_started_at, idle_since, short_name, agent_session_kind, target_branch, pr_title, '' AS plan_json, report_kind, report_digest, report_manifest_json, containment_mode, containment_path, containment_marker, pane_shell_identity, agent_status, agent_status_since, plan_revision
 FROM tasks INDEXED BY tasks_project_state_idx
 WHERE project_id = ? AND state = 'active' AND landed_ref = '' AND COALESCE((
   SELECT CASE WHEN s.verb = 'done' AND tasks.type = 'change' THEN '' ELSE s.verb END FROM signals s WHERE s.id = (SELECT MAX(id) FROM signals WHERE task_id = tasks.id AND verb IN ('done', 'ask', 'fail'))

@@ -327,12 +327,12 @@ func (s *Service) projectByName(ctx context.Context, db *store.DB, name string) 
 }
 
 func (s *Service) reconcileProject(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, userStart bool) (runtime.RunResult, error) {
-	result, err := runtime.Run(ctx, db, s.Herdr, project.ID, time.Now(), taskUsageRecorder(db, cfg))
+	result, err := runtime.Run(ctx, db, s.Herdr, project.ID, time.Now())
 	if userStart && store.IsOnlyBusy(err) {
 		observeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		err = retryBusy(observeCtx, 25, commandContentionDelay, func() error {
 			var runErr error
-			result, runErr = runtime.Run(observeCtx, db, s.Herdr, project.ID, time.Now(), taskUsageRecorder(db, cfg))
+			result, runErr = runtime.Run(observeCtx, db, s.Herdr, project.ID, time.Now())
 			return runErr
 		})
 		cancel()
@@ -487,7 +487,6 @@ func (s *Service) prepareProjectWithOptions(ctx context.Context, db *store.DB, p
 	}
 	herdrReady := false
 	var skipped error
-	usageRecorder := taskUsageRecorder(db, cfg)
 	if s.Herdr != nil {
 		if err := s.Herdr.CheckProtocol(ctx); err != nil {
 			if !isHerdrUnavailable(err) {
@@ -500,7 +499,7 @@ func (s *Service) prepareProjectWithOptions(ctx context.Context, db *store.DB, p
 			if options.allowRecovery {
 				result, runErr = s.reconcileProject(ctx, db, project, cfg, false)
 			} else {
-				result, runErr = runtime.Run(ctx, db, s.Herdr, project.ID, time.Now(), usageRecorder)
+				result, runErr = runtime.Run(ctx, db, s.Herdr, project.ID, time.Now())
 				if runErr == nil {
 					runErr = observeLeadAgent(ctx, db, project, result.Snapshot)
 				}
@@ -568,9 +567,6 @@ func (s *Service) prepareProjectWithOptions(ctx context.Context, db *store.DB, p
 		if err := s.pollProjectPullRequests(ctx, db, project, cfg, false); err != nil {
 			return cfg, err
 		}
-	}
-	if err := recordProjectUsage(ctx, db, project, cfg); err != nil {
-		return cfg, err
 	}
 	if err := s.raiseNoticeDecisions(ctx, db, project); err != nil {
 		return cfg, err

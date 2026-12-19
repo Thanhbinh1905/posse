@@ -156,7 +156,7 @@ func (s *Service) downTarget(ctx context.Context, db *store.DB) (store.Project, 
 		return store.Project{}, caller{}, cli.Fail("user_only", "posse down cannot run from a Worker or agent context", "Run `posse down` from a User shell in the Project folder")
 	}
 	if task, taskErr := taskForPath(ctx, db, dir); taskErr == nil {
-		plan, planErr := task.AdmittedPlan()
+		plan, planErr := task.AdmittedBrief()
 		if planErr != nil {
 			return store.Project{}, caller{}, admittedPlanFailure(planErr)
 		}
@@ -249,7 +249,7 @@ func (s *Service) teardownTasksForDown(ctx context.Context, db *store.DB, projec
 		if task.Merging {
 			return nil, cli.Fail("worker_limit", "Task "+taskIDString(task.Seq)+" started merging during posse down", "Wait for the merge to finish, then run `posse down --plan` again")
 		}
-		plan, planErr := task.AdmittedPlan()
+		plan, planErr := task.AdmittedBrief()
 		if planErr != nil {
 			return nil, admittedPlanFailure(planErr)
 		}
@@ -299,7 +299,7 @@ func (s *Service) downPlan(ctx *axi.Context) error {
 		if task.PRURL != "" {
 			kept = append(kept, axi.Object{{Key: "task", Value: id}, {Key: "branch", Value: task.Branch}, {Key: "pr", Value: task.PRURL}})
 		}
-		plan, planErr := task.AdmittedPlan()
+		plan, planErr := task.AdmittedBrief()
 		if planErr != nil {
 			return admittedPlanFailure(planErr)
 		}

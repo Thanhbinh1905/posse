@@ -83,11 +83,7 @@ func (db *DB) bindReview(ctx context.Context, task Task, d *Declaration) error {
 	if len(targets) == 0 {
 		return ErrReviewTargetUnbound
 	}
-	var reviewer TaskLaunchIdentity
-	err = db.QueryRowContext(ctx, `SELECT task_id,launch_number,profile_name,configured_model,model_known FROM task_launch_identities WHERE task_id=? AND launch_number=?`, task.ID, task.Launches).Scan(&reviewer.TaskID, &reviewer.LaunchNumber, &reviewer.Profile, &reviewer.ConfiguredModel, &reviewer.ModelKnown)
-	if err != nil {
-		return err
-	}
+	reviewer := TaskLaunchIdentity{TaskID: task.ID, LaunchNumber: task.Launches, Profile: task.Profile, ConfiguredModel: task.Model, ModelKnown: task.Model != ""}
 	if d.Data == nil {
 		d.Data = make(map[string]any)
 	}

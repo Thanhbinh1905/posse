@@ -281,7 +281,7 @@ func (s *Service) upCore(ctx *axi.Context, parsed upArgs) (returnErr error) {
 		return cli.Fail("lead_only", "posse up cannot run from a Worker pane", "Run `posse up` from a User or Lead shell in the Project folder")
 	}
 	if task, taskErr := taskForPath(ctx.Context, db, dir); taskErr == nil {
-		plan, planErr := task.AdmittedPlan()
+		plan, planErr := task.AdmittedBrief()
 		if planErr != nil {
 			return admittedPlanFailure(planErr)
 		}

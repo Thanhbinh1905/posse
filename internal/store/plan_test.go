@@ -3,7 +3,6 @@ package store_test
 import (
 	"bytes"
 	"encoding/json"
-	"reflect"
 	"strings"
 	"testing"
 
@@ -363,49 +362,5 @@ func TestAdmittedArgumentsUseFrozenVectorAndResumeTemplate(t *testing.T) {
 	got[0] = "edited"
 	if launch.Args[0] != "--model" {
 		t.Fatal("launch arguments alias caller")
-	}
-}
-
-func TestReconfigurationExtendsPlanWithoutReconstructingUnknownIdentity(t *testing.T) {
-	r := request("change")
-	r.Launch.ModelKnown, r.Launch.ConfiguredModel = false, ""
-	plan, err := store.Resolve(r)
-	if err != nil {
-		t.Fatal(err)
-	}
-	nextLaunch := plan.Launch
-	nextLaunch.Profile.Model = "next-model"
-	nextLaunch.ConfiguredModel, nextLaunch.ModelKnown = "next-model", true
-	next, err := plan.Reconfigure(nextLaunch)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if next.Revision != 2 || next.PreviousSHA256 != plan.SHA256() || next.SHA256() == plan.SHA256() || plan.Launch.ModelKnown || plan.Launch.ConfiguredModel != "" || !bytes.Equal(next.Inputs[0].Bytes, plan.Inputs[0].Bytes) {
-		t.Fatalf("revision or unknown history changed: before=%#v after=%#v", plan, next)
-	}
-	if fields := next.ChangedFields(plan); !reflect.DeepEqual(fields, []string{"launch"}) {
-		t.Fatalf("changed plan fields = %v, want [launch]", fields)
-	}
-}
-
-func TestDeletesBranchOnMergeUsesFrozenValues(t *testing.T) {
-	var legacy *store.Plan
-	if !legacy.DeletesBranchOnMerge("") {
-		t.Fatal("a Task without an admitted plan must keep deleting merged branches")
-	}
-	off := false
-	r := request("change")
-	r.Execution.Scope = "workspace"
-	r.Execution.Members = []store.Member{{Name: "api", Path: "api", Base: "main", Target: "main", Delivery: "pr", DeleteBranchOnMerge: &off}, {Name: "web", Path: "web", Base: "main", Target: "main", Delivery: "pr"}}
-	r.DeleteBranchOnMerge = true
-	plan, err := store.Resolve(r)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if plan.DeletesBranchOnMerge("api") || !plan.DeletesBranchOnMerge("web") || !plan.DeletesBranchOnMerge("") {
-		t.Fatalf("api=%v web=%v project=%v", plan.DeletesBranchOnMerge("api"), plan.DeletesBranchOnMerge("web"), plan.DeletesBranchOnMerge(""))
-	}
-	if older := (store.Plan{}); !older.DeletesBranchOnMerge("") {
-		t.Fatal("plans admitted before delete_branch_on_merge existed must delete")
 	}
 }

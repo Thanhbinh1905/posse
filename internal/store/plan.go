@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
-	"reflect"
-	"slices"
 	"strings"
 	"time"
 
@@ -205,21 +203,6 @@ type Plan struct {
 	DeleteBranchOnMerge *bool `json:"delete_branch_on_merge,omitempty"`
 }
 
-// DeletesBranchOnMerge reports the frozen delete_branch_on_merge of a workspace
-// Member, or of the Project when member is empty. Plans admitted before the
-// setting existed delete, as Posse did then.
-func (p *Plan) DeletesBranchOnMerge(member string) bool {
-	if p == nil {
-		return true
-	}
-	for _, selected := range p.Execution.Members {
-		if member != "" && selected.Name == member && selected.DeleteBranchOnMerge != nil {
-			return *selected.DeleteBranchOnMerge
-		}
-	}
-	return p.DeleteBranchOnMerge == nil || *p.DeleteBranchOnMerge
-}
-
 type Request struct {
 	Brief               Input
 	Inputs              []Input
@@ -317,31 +300,11 @@ func Resolve(r Request) (Plan, error) {
 	if p.Execution.Mode == "" {
 		p.Execution.Mode = "sandbox"
 	}
-	// Snapshot interpreted configuration fields consumed by the contract, not
-	// entire TOML files, other Profiles or unrelated forge content.
-	settings, err := json.Marshal(struct {
-		Execution           Execution        `json:"execution"`
-		Delivery            string           `json:"delivery"`
-		Grants              []Grant          `json:"grants"`
-		ValidationLoops     *ValidationLoops `json:"validation_loops,omitempty"`
-		MergeMethod         string           `json:"merge_method"`
-		ProseLanguage       string           `json:"prose_language"`
-		Pool                config.Pool      `json:"pool"`
-		DeleteBranchOnMerge *bool            `json:"delete_branch_on_merge,omitempty"`
-	}{p.Execution, p.Delivery, p.Grants, p.ValidationLoops, p.MergeMethod, p.ProseLanguage, p.Pool, p.DeleteBranchOnMerge})
-	if err != nil {
-		return Plan{}, err
+	for i := range p.Inputs {
+		p.Inputs[i].Bytes = append([]byte(nil), p.Inputs[i].Bytes...)
 	}
-	p.Inputs = append(p.Inputs, Select("execution-settings", source, settings))
-	if err := p.Validate(); err != nil {
-		return Plan{}, err
-	}
-	// Detach slices and maps from mutable configuration owned by the caller.
-	data, err := json.Marshal(p)
-	if err != nil {
-		return Plan{}, err
-	}
-	return Decode(string(data))
+	p.Launch.Profile.Args = append([]string(nil), r.Launch.Profile.Args...)
+	return p, p.Validate()
 }
 
 func (p Plan) Validate() error {
@@ -525,7 +488,7 @@ func (p Plan) Validate() error {
 		}
 		grants[grant.Name] = grant.Value
 	}
-	if len(grants) != 2 || grants["autonomy.review"] != "ask" && grants["autonomy.review"] != "lead" || grants["autonomy.merge"] != "ask" && grants["autonomy.merge"] != "auto" {
+	if len(grants) > 0 && (len(grants) != 2 || grants["autonomy.review"] != "ask" && grants["autonomy.review"] != "lead" || grants["autonomy.merge"] != "ask" && grants["autonomy.merge"] != "auto") {
 		return invalid("unsupported autonomy grant")
 	}
 	selectedInputs := make([]Input, 0)
@@ -632,26 +595,6 @@ func (p Plan) Encode() (string, error) {
 	return string(data), err
 }
 
-func (p Plan) ChangedFields(previous Plan) []string {
-	currentValue, previousValue := reflect.ValueOf(p), reflect.ValueOf(previous)
-	typeOfPlan := currentValue.Type()
-	var fields []string
-	for index := 0; index < currentValue.NumField(); index++ {
-		field := typeOfPlan.Field(index)
-		if !field.IsExported() || field.Name == "Revision" || field.Name == "PreviousSHA256" || field.Name == "AdmittedSHA256" {
-			continue
-		}
-		if !reflect.DeepEqual(currentValue.Field(index).Interface(), previousValue.Field(index).Interface()) {
-			name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
-			if name == "" {
-				name = field.Name
-			}
-			fields = append(fields, name)
-		}
-	}
-	return fields
-}
-
 func (p Plan) SHA256() string {
 	if p.AdmittedSHA256 != "" {
 		return p.AdmittedSHA256
@@ -676,46 +619,6 @@ func (p Plan) Bind(taskID string) Plan {
 	return p
 }
 
-// WithDependencies replaces the declared prerequisites as an explicit plan revision.
-func (p Plan) WithDependencies(dependencies []dispatch.Dependency) (Plan, error) {
-	if err := p.Validate(); err != nil {
-		return Plan{}, err
-	}
-	if slices.Equal(p.Dependencies, dependencies) {
-		return Plan{}, fmt.Errorf("prerequisites are unchanged")
-	}
-	p.PreviousSHA256 = p.SHA256()
-	p.AdmittedSHA256 = ""
-	p.legacyJSON = ""
-	p.Revision++
-	p.Dependencies = append([]dispatch.Dependency(nil), dependencies...)
-	data, err := p.Encode()
-	if err != nil {
-		return Plan{}, err
-	}
-	return Decode(data)
-}
-
-// Reconfigure changes launch settings explicitly while retaining the admitted
-// contract. Evidence from earlier revisions cannot attest the new revision.
-func (p Plan) Reconfigure(launch Launch) (Plan, error) {
-	if err := p.Validate(); err != nil {
-		return Plan{}, err
-	}
-	p.PreviousSHA256 = p.SHA256()
-	p.AdmittedSHA256 = ""
-	p.legacyJSON = ""
-	p.Revision++
-	p.Launch = launch
-	data, err := p.Encode()
-	if err != nil {
-		return Plan{}, err
-	}
-	return Decode(data)
-}
-
-// Arguments reuses the admitted vector, adding only this launch's recorded
-// session through the frozen resume template.
 func (launch Launch) Arguments(session string) []string {
 	args := append([]string{}, launch.Args...)
 	if session != "" {

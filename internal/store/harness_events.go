@@ -41,6 +41,10 @@ func (db *DB) RecordHarnessEvent(ctx context.Context, source, name, kind, skill,
 		}
 	}
 	now := time.Now().UnixMilli()
+	if kind == "skill" {
+		data, _ := json.Marshal(map[string]string{"skill": skill})
+		payload = string(data)
+	}
 	result, err := db.ExecContext(ctx, `INSERT INTO events(received_at,source,name,kind,project_id,task_id,pane_id,data_json) VALUES(?,?,?,?,?,?,?,?)`, now, source, name, kind, projectID, taskID, pane, payload)
 	if err != nil || !projectID.Valid {
 		return err
@@ -63,9 +67,6 @@ func (db *DB) RecordHarnessEvent(ctx context.Context, source, name, kind, skill,
 			return db.ReleaseInbox(ctx, projectID.Int64, source+":"+start.SessionID)
 		}
 		return nil
-	}
-	if kind == "skill" {
-		return db.RecordTaskSkillUse(ctx, taskID.Int64, skill)
 	}
 	status := map[string]string{"turn_start": "working", "turn_end": "idle", "approval_wait": "waiting", "exit": "no_agent"}[kind]
 	if status != "" {

@@ -64,8 +64,12 @@ func TestTaskPreferencesRequireScopedUserChoice(t *testing.T) {
 	}
 	task := f.mustTask(t, "t1")
 	plan, err := task.AdmittedPlan()
-	if err != nil || plan == nil || plan.Delivery != "local" || !strings.Contains(task.PlanJSON, quote) {
-		t.Fatalf("choice/provenance lost: %s %v", task.PlanJSON, err)
+	if err != nil || plan == nil || plan.Delivery != "local" {
+		t.Fatalf("delivery choice lost: %v %v", plan, err)
+	}
+	var recorded string
+	if err := f.db.QueryRowContext(context.Background(), `SELECT user_quote FROM decisions WHERE task_id=? AND kind='start' AND answer='approve'`, task.ID).Scan(&recorded); err != nil || recorded != quote {
+		t.Fatalf("start approval = %q, %v", recorded, err)
 	}
 	if task.AutonomyMerge != "ask" || task.AutonomyReview != "ask" {
 		t.Fatalf("preference escalated grants: %#v", task)
@@ -172,7 +176,7 @@ func TestAuthorizedFeatureBranchChoiceKeepsDefaultAndSurvivesRestart(t *testing.
 		t.Fatalf("relaunch: %d %s", code, output)
 	}
 	restarted := f.mustTask(t, "t1")
-	if restarted.PlanJSON != task.PlanJSON || restarted.TargetBranch != "release/next" || gitTest(t, f.env, f.repo, "rev-parse", "main") != main || strings.TrimSpace(gitTest(t, f.env, f.repo, "branch", "--show-current")) != "main" {
+	if restarted.TargetBranch != "release/next" || gitTest(t, f.env, f.repo, "rev-parse", "main") != main || strings.TrimSpace(gitTest(t, f.env, f.repo, "branch", "--show-current")) != "main" {
 		t.Fatal("restart changed selected plan or Project default branch")
 	}
 	preview := runPosse(t, f.binary, f.repo, f.env, "config", "show", "--project", "shop", "--effective", "--json")
