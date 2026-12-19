@@ -37,29 +37,6 @@ func TestAgentSessionIDReadsHerdrSessionValue(t *testing.T) {
 	}
 }
 
-func TestLeadComposerRetainsWorkspaceAndAnsweredDecisionGuidance(t *testing.T) {
-	home := t.TempDir()
-	cfg, err := config.Load(home, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	composed, err := composeLeadInstructions(home, store.Project{Name: "workspace", Kind: store.ProjectKindWorkspace}, cfg, "codex", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, rule := range []string{
-		"Read shared workspace-root files such as CLAUDE.md and docs/",
-		"One Project has one Lead in one Herdr workspace",
-		"Refuse to start or adopt another Project's Lead",
-		"Tell the User to open a new Herdr workspace at that Project's root and run `posse up` there",
-		"Never answer a merge or discard yourself",
-	} {
-		if !strings.Contains(composed.Text, rule) {
-			t.Errorf("composed Lead instructions omitted %q", rule)
-		}
-	}
-}
-
 func TestBuiltInLeadInstructionsStayWithinBudget(t *testing.T) {
 	home := t.TempDir()
 	service := testService(home, nil)
@@ -105,9 +82,6 @@ func TestBuiltInLeadInstructionsStayWithinBudget(t *testing.T) {
 				if size := len(injected); size > leadInstructionMaxBytes {
 					t.Fatalf("%s instructions = %d bytes, over the %d-byte budget", kind, size, leadInstructionMaxBytes)
 				}
-				if gotWorkspace := strings.Contains(injected, workspaceRule); gotWorkspace != project.IsWorkspace() {
-					t.Fatalf("workspace suffix present = %t, want %t", gotWorkspace, project.IsWorkspace())
-				}
 			})
 		}
 	}
@@ -122,7 +96,7 @@ func TestPrepareLeadLaunchRejectsOversizedIdentity(t *testing.T) {
 	}
 	cfg.Identity.Lead.Persona = strings.Repeat("x", leadInstructionMaxBytes)
 	project := store.Project{Name: "shop"}
-	composed, err := composeLeadInstructions(home, project, cfg, "codex", nil)
+	instructions, err := renderLeadInstructions(home, project, cfg, "codex")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +104,7 @@ func TestPrepareLeadLaunchRejectsOversizedIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	actualSize := len(composed.Text + "\n\n## Posse skills\n\n" + skills.CodexInstructions)
+	actualSize := len(instructions + "\n\n## Posse skills\n\n" + skills.CodexInstructions)
 
 	launch, err := service.prepareLeadLaunch(home, project, cfg, "codex")
 	if err == nil {
@@ -189,10 +163,10 @@ func TestLeadLaunchByKind(t *testing.T) {
 	}
 
 	codex := launch("codex")
-	if len(codex.Args) != 6 || !equalStrings(codex.Args[:4], []string{"--dangerously-bypass-approvals-and-sandbox", "--sandbox", "danger-full-access", "-c"}) || !strings.HasPrefix(codex.Args[4], "developer_instructions=\"# Posse Lead instructions\\n\\nYou are the Lead for Project shop.") || !strings.Contains(codex.Args[4], filepath.Join(skillRoots[0], "skills", "{name}", "SKILL.md")) || strings.Contains(codex.Args[4], "\n") || codex.Args[5] != codexOpeningPrompt || codex.TypedPrompt != "" {
+	if len(codex.Args) != 6 || !equalStrings(codex.Args[:4], []string{"--dangerously-bypass-approvals-and-sandbox", "--sandbox", "danger-full-access", "-c"}) || !strings.HasPrefix(codex.Args[4], "developer_instructions=\"# Posse Lead\\n\\nYou are the Lead of Project shop.") || !strings.Contains(codex.Args[4], filepath.Join(skillRoots[0], "skills", "{name}", "SKILL.md")) || strings.Contains(codex.Args[4], "\n") || codex.Args[5] != codexOpeningPrompt || codex.TypedPrompt != "" {
 		t.Fatalf("codex launch = %#v", codex)
 	}
-	for _, rule := range []string{"Posse queues each batch of Notices", noPollRule, "End your turn and let that message wake you."} {
+	for _, rule := range []string{"Posse queues each batch of Notices", "Never poll", "end your turn and let that message wake you."} {
 		if !strings.Contains(codex.Args[4], rule) {
 			t.Fatalf("codex instructions omitted %q: %s", rule, codex.Args[4])
 		}
@@ -526,21 +500,6 @@ func TestIdentityTextLabelsSetFieldsOnly(t *testing.T) {
 	}
 }
 
-func TestNoticeRulesForbidPollingForEveryDelivery(t *testing.T) {
-	for delivery, wake := range map[string]string{
-		config.NoticeDeliveryWatch:          "start the next `posse inbox --wait` in the background and end your turn.",
-		config.NoticeDeliveryCodexQueue:     "End your turn and let that message wake you.",
-		config.NoticeDeliveryPiExtension:    "End your turn and let that message wake you.",
-		config.NoticeDeliveryOpenCodePlugin: "End your turn and let that message wake you.",
-		config.NoticeDeliveryPrompt:         "End your turn and let that prompt wake you.",
-	} {
-		rule := noticeRule(delivery, "claude")
-		if !strings.Contains(rule, noPollRule) || !strings.Contains(rule, wake) {
-			t.Errorf("%s Notice rule = %q", delivery, rule)
-		}
-	}
-}
-
 func TestWorkerWaitRulesByKind(t *testing.T) {
 	background := workerWaitRules(config.Kind{BackgroundCommands: true})
 	foreground := workerWaitRules(config.Kind{})
@@ -564,11 +523,11 @@ func TestLeadInstructionsAndChecksFailedNoticeAgreeOnFixOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	composed, err := composeLeadInstructions(home, store.Project{Name: "shop"}, cfg, "codex", nil)
+	instructions, err := renderLeadInstructions(home, store.Project{Name: "shop"}, cfg, "codex")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if phrase := "Posse sends the Worker of a done or merging Task one fix message per head"; !strings.Contains(composed.Text, phrase) {
+	if phrase := "Posse already sent the Worker the failure"; !strings.Contains(instructions, phrase) {
 		t.Errorf("Lead instructions omitted %q", phrase)
 	}
 	checks := `{"state":"FAILURE","failures":[{"name":"unit"}]}`
@@ -576,46 +535,5 @@ func TestLeadInstructionsAndChecksFailedNoticeAgreeOnFixOwner(t *testing.T) {
 		store.PRObservation{State: "OPEN", HeadSHA: "abc", PRURL: "https://github.com/acme/shop/pull/1", Checks: checks})
 	if len(effect.Notices) != 1 || effect.Notices[0].Kind != "pr_checks_failed" || !strings.Contains(effect.WorkerMessage, "Required checks failed on `abc`") {
 		t.Fatalf("pr delivery did not pair pr_checks_failed with one Worker message: %#v", effect)
-	}
-}
-
-func TestLeadIntakeLineListsOnlyLoadedLeadSkills(t *testing.T) {
-	for _, test := range []struct {
-		name, skills string
-		listed       []string
-		omitted      []string
-	}{
-		{name: "empty lead role", skills: "[skills]\nlead = []\n", listed: []string{"`posse-better-each-day` (what should improve)"}, omitted: []string{"posse-whats-next", "posse-deslop", "something broken"}},
-		{name: "configured lead role", skills: "[skills]\nlead = [\"posse-diagnose\", \"posse-catch-up\"]\n", listed: []string{"`posse-catch-up` (catch up)", "`posse-diagnose` (something broken)", "`posse-better-each-day`"}, omitted: []string{"posse-whats-next", "posse-spec"}},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			home := t.TempDir()
-			if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(test.skills), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			cfg, err := config.Load(home, "")
-			if err != nil {
-				t.Fatal(err)
-			}
-			composed, err := composeLeadInstructions(home, store.Project{Name: "shop"}, cfg, "codex", nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			_, line, found := strings.Cut(composed.Text, "When the User's words match a loaded Intake skill")
-			if !found {
-				t.Fatalf("Lead instructions have no intake line: %s", composed.Text)
-			}
-			line, _, _ = strings.Cut(line, "\n")
-			for _, want := range test.listed {
-				if !strings.Contains(line, want) {
-					t.Errorf("intake line %q omits %q", line, want)
-				}
-			}
-			for _, unwanted := range test.omitted {
-				if strings.Contains(line, unwanted) {
-					t.Errorf("intake line %q names unloaded %q", line, unwanted)
-				}
-			}
-		})
 	}
 }

@@ -135,13 +135,6 @@ func TestFirstOutcomeUpKindSelection(t *testing.T) {
 						t.Fatalf("up missing %s: %s", code, output)
 					}
 				}
-				instructions, err := os.ReadFile(filepath.Join(f.home, "projects", "shop", "lead.md"))
-				if err != nil {
-					t.Fatal(err)
-				}
-				if !strings.Contains(string(instructions), "autonomy_ask") {
-					t.Fatalf("startup readiness absent: %s", instructions)
-				}
 			}
 			after, _ := os.ReadFile(filepath.Join(f.home, "config.toml"))
 			if !bytes.Equal(before, after) {
@@ -406,7 +399,7 @@ func TestFirstOutcomeReadinessRecomputed(t *testing.T) {
 func TestFirstOutcomeInstructionsAndOptionalSetupAgree(t *testing.T) {
 	f := newFirstOutcomeFixture(t)
 	output := outcomeCLI(t, f.service, 0, "up", "--instructions")
-	for _, rule := range []string{"Default workflow guidance", "lightest workflow", "one Change Brief and dispatch it directly", "Research Tasks, specifications, tickets and separate review Tasks are optional", "consequential questions", "Investigate repository facts before asking the User", "runtime obligations", "explicit User approval", "--user-approved", "one-off permission never becomes standing Autonomy", "deliverable", "verification", "permitted effects", "return conditions", "setup and personalization optional", "at most once", "language they write in", "lowkey", "posse config set preferences <lead|worker> --file <file>", "Workers cannot write preferences"} {
+	for _, rule := range []string{"lightest workflow", "a clear request is one Change Brief", "--user-approved", "language they write in", "posse config set preferences lead|worker"} {
 		if !strings.Contains(output, rule) {
 			t.Fatalf("Lead missing %q: %s", rule, output)
 		}
@@ -420,17 +413,16 @@ func TestFirstOutcomeInstructionsAndOptionalSetupAgree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	composed, err := composeLeadInstructions(f.home, f.project, cfg, "pi", nil)
+	text, err := renderLeadInstructions(f.home, f.project, cfg, "pi")
 	if err != nil {
 		t.Fatal(err)
 	}
-	text := composed.Text
 	for _, personalProfile := range []string{"pi-luna", "pi-sol", "claude-sonnet", "claude-opus", "codex-sol"} {
 		if strings.Contains(text, personalProfile) {
 			t.Fatalf("Lead system prompt hard-coded personal Profile %q: %s", personalProfile, text)
 		}
 	}
-	for _, rule := range []string{"Runtime obligations", leadLanguageRule(cfg)} {
+	for _, rule := range []string{"## Never", leadLanguageRule(cfg)} {
 		if !strings.Contains(text, rule) {
 			t.Fatalf("system prompt omitted rule: %s", rule)
 		}

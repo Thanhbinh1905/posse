@@ -152,7 +152,7 @@ done
 	if leadResult.Instructions != string(startupInstructions) {
 		t.Fatalf("startup and posse lead instructions differ:\nstartup:\n%s\nlead:\n%s", startupInstructions, leadResult.Instructions)
 	}
-	for _, want := range []string{"one Change Brief and dispatch it directly", "Research Tasks, specifications, tickets and separate review Tasks are optional", "## Runtime obligations", "Never edit the Project repository", "Posse runs Tasks only in Git repositories and Workspaces", "A folder without Git is a Directory Project that supports the Lead conversation only", "This is a status update, not another approval step"} {
+	for _, want := range []string{"# Posse Lead", "a clear request is one Change Brief", "## Refusals", "## Never"} {
 		if !strings.Contains(leadResult.Instructions, want) {
 			t.Fatalf("composed instructions omit %q: %s", want, leadResult.Instructions)
 		}
@@ -167,8 +167,8 @@ done
 	if err := json.Unmarshal([]byte(leadOutput), &leadResult); err != nil {
 		t.Fatalf("decode updated posse lead instructions: %v\n%s", err, leadOutput)
 	}
-	if !strings.Contains(leadResult.Instructions, preferenceText) || !strings.Contains(leadResult.Instructions, "## Runtime obligations") || !strings.Contains(leadResult.Instructions, "Never edit the Project repository") {
-		t.Fatalf("Project preferences did not affect guidance while retaining runtime obligations: %s", leadResult.Instructions)
+	if !strings.Contains(leadResult.Instructions, preferenceText) || !strings.Contains(leadResult.Instructions, "## Never") {
+		t.Fatalf("Project preferences did not follow the Lead file: %s", leadResult.Instructions)
 	}
 	workerPreferences := filepath.Join(root, "worker-preferences.md")
 	const originalWorkerPreferences = "Original Worker preferences.\n"

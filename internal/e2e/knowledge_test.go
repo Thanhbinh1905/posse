@@ -68,7 +68,7 @@ func TestKnowledgeOptInLoadsForLeadAndWorker(t *testing.T) {
 		t.Fatalf("live PR state was accepted as knowledge: %d %s", code, output)
 	}
 	text := leadInstructions()
-	section := text[strings.Index(text, "## User and Project knowledge"):strings.Index(text, "## Runtime obligations")]
+	section := text[strings.Index(text, "## User and Project knowledge"):]
 	for _, want := range []string{"Manual knowledge marker", "### shards (Project shop; source: ref:scripts/e2e-shards.txt; verified: ", "- `release` (Project shop, ", "when cutting a release", "cannot answer Decisions"} {
 		if !strings.Contains(section, want) {
 			t.Fatalf("Lead knowledge section omits %q:\n%s", want, section)
