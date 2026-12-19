@@ -445,6 +445,8 @@ func clone(value any) any {
 	}
 }
 
+var defaultPRPoll = "2m"
+
 func defaultMap() map[string]any {
 	return map[string]any{
 		"identity": map[string]any{
@@ -460,7 +462,7 @@ func defaultMap() map[string]any {
 		"knowledge":       map[string]any{"enabled": true, "budget_bytes": DefaultKnowledgeBudgetBytes},
 		"defaults": map[string]any{
 			"max_workers": 4, "dispatch_inheritance": "kind", "stall_after": "20m", "idle_after": "3m", "recovery_attempts": 3, "recovery_backoff": "5s", "delivery": "greenhouse",
-			"merge_method": "squash", "pr_poll": "2m",
+			"merge_method": "squash", "pr_poll": defaultPRPoll,
 			"delete_branch_on_merge": true,
 		},
 		"kinds": map[string]any{

@@ -531,7 +531,7 @@ func TestPRPollPartialGraphQLFailureDoesNotStarveMergedWorker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The fixture sets pr_poll=1ms. Its live Watch may legitimately poll
+	// The fixture polls every millisecond. Its live Watch may legitimately poll
 	// between these CLI calls, so an exact count races the background watch.
 	if polls := strings.Count(string(afterPolls), "api graphql") - strings.Count(string(beforePolls), "api graphql"); polls < 3 {
 		t.Fatalf("expected at least one poll per CLI restart, got %d", polls)
@@ -1136,6 +1136,8 @@ type prLifecycleFixture struct {
 	project     store.Project
 }
 
+const fastPRPoll = "-X github.com/thanhbinh1905/posse/internal/config.defaultPRPoll=1ms"
+
 func newPRLifecycleFixture(t *testing.T) *prLifecycleFixture {
 	return newPRLifecycleFixtureWithLeadAndShell(t, false, false)
 }
@@ -1255,7 +1257,7 @@ func newPRLifecycleInfrastructure(t *testing.T, liveLead, slowLoginShell, manual
 
 	module := moduleRoot(t)
 	binary := filepath.Join(binDir, "posse")
-	build := exec.Command("go", "build", "-o", binary, "./cmd/posse")
+	build := exec.Command("go", "build", "-ldflags", fastPRPoll, "-o", binary, "./cmd/posse")
 	build.Dir = module
 	build.Env = env // isolatedE2EEnv shares the parent Go caches.
 	if output, err := build.CombinedOutput(); err != nil {
@@ -1444,7 +1446,7 @@ esac
 
 	home := filepath.Join(root, "posse")
 	// Lifecycle tests exercise explicit Lead instructions; CI auto-fixes have fake-forge coverage elsewhere.
-	configText := "[lead]\nkind = \"claude\"\n\n[defaults]\ndelivery = \"pr\"\nauto_teardown = \"finished\"\npr_poll = \"1ms\"\n\n[ci_loop]\nmax_fix_rounds = 0\nrerun_cancelled = 0\n\n[profiles.deep]\nkind = \"claude\"\n\n[dispatch.default]\nuse = \"deep\"\n"
+	configText := "[lead]\nkind = \"claude\"\n\n[defaults]\ndelivery = \"pr\"\n\n[profiles.deep]\nkind = \"claude\"\n\n[dispatch.default]\nuse = \"deep\"\n"
 	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(configText), 0o600); err != nil {
 		t.Fatal(err)
 	}

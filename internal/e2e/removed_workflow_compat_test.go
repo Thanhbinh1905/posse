@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-func TestHistoricalWorkflowRunHomeStillOpensAndNewConfigIsRejected(t *testing.T) {
+func TestHistoricalWorkflowRunHomeStillOpensAndRemovedConfigWarns(t *testing.T) {
 	fixture := newPRLifecycleFixture(t)
 	defer fixture.db.Close()
 
@@ -50,11 +50,11 @@ stages = [{ name = "Build", frame = "implement", gate = "user", task_type = "cha
 `), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	command := exec.Command(fixture.binary, "start", "--brief", brief, "--name", "config-check")
+	command := exec.Command(fixture.binary, "config", "show", "--project", fixture.project.Name)
 	command.Dir, command.Env = fixture.repo, fixture.leadEnv
 	outputBytes, showErr := command.CombinedOutput()
 	output := string(outputBytes)
-	if showErr == nil || !strings.Contains(output, "staged workflows were removed") || !strings.Contains(output, "ADR 0026") {
-		t.Fatalf("staged workflow config was not refused with removal note: %s", output)
+	if showErr != nil || !strings.Contains(output, "ignored removed config keys: workflows.feature.stages") {
+		t.Fatalf("staged workflow config did not produce a warning: %s", output)
 	}
 }

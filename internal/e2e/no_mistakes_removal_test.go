@@ -118,7 +118,7 @@ func TestNoMistakesConfigNamesFileKeyAndReplacement(t *testing.T) {
 					t.Fatalf("posse %s did not name the file, key and replacement: %d %s", strings.Join(args, " "), code, output)
 				}
 			}
-			if data, err := os.ReadFile(path); err != nil || !strings.Contains(string(data), `delivery = "no-mistakes"`) {
+			if data, err := os.ReadFile(path); err != nil || string(data) != tc.config {
 				t.Fatalf("refusal changed the selected value: %q %v", data, err)
 			}
 			if code, output := f.run(t, "config", "set", tc.key, "no-mistakes"); code != 1 || !strings.Contains(output, "config_invalid") {

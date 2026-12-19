@@ -664,6 +664,7 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 	if contents, err := os.ReadFile(filepath.Join(workerScratch, "go-test-t1")); err != nil || string(contents) != "go test used Task scratch" {
 		t.Fatalf("Worker go test did not use its Posse scratch: %q %v", contents, err)
 	}
+	runPosse(t, posseBinary, repo, leadEnv, "inbox")
 	leadArgsBeforeTeardownRestart, _ := os.ReadFile(leadArgsLog)
 	crashEnv := setEnv(leadEnv, "POSSE_INTENT_CRASH_AT", "teardown:before:scratch.remove")
 	crash := exec.Command(posseBinary, "merge", "t1", "--execute", "--user-approved", "User approved the local merge")
