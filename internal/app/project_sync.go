@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/execution"
 	"github.com/thanhbinh1905/posse/internal/store"
@@ -171,7 +171,10 @@ func (s *Service) syncRepository(ctx context.Context, db *store.DB, project stor
 	defer func() { _ = unix.Flock(int(lock.Fd()), unix.LOCK_UN) }()
 	manager := execution.NewManager(db)
 	if err := manager.EnsureSandboxLeases(ctx); err != nil {
-		return result, resourceLeaseError(err)
+		if reason, ok := resourceConflictReason(err); ok {
+			return result, cli.Fail("worker_limit", reason).WithRetry(true)
+		}
+		return result, err
 	}
 	canonicalRoot, err := execution.CanonicalPath(target.Root)
 	if err != nil {
@@ -689,7 +692,7 @@ func mergedTaskTargetRef(ctx context.Context, project store.Project, task store.
 	if firstExisting != "" {
 		return firstExisting, nil
 	}
-	return "", axi.Failure("target_branch_missing", "Task target branch is missing", false, branch)
+	return "", cli.Fail("git_failed", "Task target branch is missing: "+branch)
 }
 
 func ensureLocalTaskTarget(ctx context.Context, project store.Project, task store.Task) error {

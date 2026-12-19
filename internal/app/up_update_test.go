@@ -226,7 +226,7 @@ func TestUpUpdateMigrationRefusalDoesNotRegisterOrReplaceBinary(t *testing.T) {
 	userShellUpdatePane(t, service)
 	service.updateConfirm = func(io.Writer, string) (bool, bool, error) { return true, true, nil }
 	code, output := runCLI(t, service, "up")
-	if code != 1 || !strings.Contains(output, "migration_refused") || !strings.Contains(output, "live Tasks") {
+	if code != 1 || !strings.Contains(output, "migration_failed") || !strings.Contains(output, "live Tasks") {
 		t.Fatalf("up: %d %s", code, output)
 	}
 	if data, err := os.ReadFile(binary); err != nil || string(data) != "old executable" {

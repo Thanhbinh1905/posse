@@ -127,9 +127,7 @@ func runReviewIdentityCLI(t *testing.T, fixture *prLifecycleFixture, args ...str
 
 func requireReviewIdentityRefusal(t *testing.T, code int, output string) {
 	t.Helper()
-	if code != 1 || !strings.Contains(output, "review_identity_ineligible") {
-		t.Fatalf("expected review independence refusal, got code=%d\n%s", code, output)
-	}
+	requireFailureCode(t, code == 1, output, "brief_invalid")
 }
 
 func TestFinishedReviewTaskReleasesIgnoredCacheAndMount(t *testing.T) {
@@ -289,7 +287,7 @@ func TestReviewResumeTemplateRejectsSecondSessionSelector(t *testing.T) {
 	resumeArgs, _ := json.Marshal([]string{"--resume", "{session}", "-r" + authorSession})
 	runPosse(t, fixture.binary, fixture.repo, fixture.env, "config", "set", "kinds.claude.resume_args", string(resumeArgs))
 	code, output := runReviewIdentityCLI(t, fixture, "relaunch", "t2", "--profile", "reviewer")
-	if code != 1 || !strings.Contains(output, "review_identity_ineligible") {
+	if code != 1 || !strings.Contains(output, "brief_invalid") {
 		after, taskErr := fixture.db.TaskByID(context.Background(), fixture.project.ID, review.ID)
 		args, _ := os.ReadFile(filepath.Join(fixture.root, "review-identity-args.log"))
 		config, _ := os.ReadFile(filepath.Join(fixture.home, "config.toml"))
@@ -409,7 +407,7 @@ func TestReviewRejectsCodexProfileSelectorAtSpawnAndRelaunch(t *testing.T) {
 	runPosse(t, fixture.binary, fixture.repo, fixture.env, "config", "set", "profiles.reviewer.model", `"<profile>"`)
 	runPosse(t, fixture.binary, fixture.repo, fixture.env, "config", "set", "kinds.codex.model_args", `["-palt"]`)
 	code, output := startReviewIdentityTask(t, fixture, "Profile-marker spawn", "reviewer", "t1")
-	if code != 1 || !strings.Contains(output, "review_identity_ineligible") {
+	if code != 1 || !strings.Contains(output, "brief_invalid") {
 		t.Errorf("Review spawn with unresolved Codex profile selector was admitted: code=%d\n%s", code, output)
 	}
 	tasks, err := fixture.db.Tasks(context.Background(), fixture.project.ID, true)
@@ -423,7 +421,7 @@ func TestReviewRejectsCodexProfileSelectorAtSpawnAndRelaunch(t *testing.T) {
 		t.Fatalf("reviewer launch identities before relaunch = %#v, err=%v", before, err)
 	}
 	code, output = runReviewIdentityCLI(t, fixture, "relaunch", "t2", "--profile", "reviewer")
-	if code != 1 || !strings.Contains(output, "review_identity_ineligible") {
+	if code != 1 || !strings.Contains(output, "brief_invalid") {
 		t.Errorf("Review relaunch with unresolved Codex profile selector was admitted: code=%d\n%s", code, output)
 	}
 	after, err := fixture.db.TaskLaunchIdentities(context.Background(), reviewer.ID)

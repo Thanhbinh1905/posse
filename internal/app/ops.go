@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/execgroup"
 	"github.com/thanhbinh1905/posse/internal/store"
@@ -297,7 +298,7 @@ func (s *Service) maintainProjectWatch(ctx context.Context, db *store.DB, projec
 	if s.Herdr != nil {
 		// A Teardown still running after the bounded wait is routine after a
 		// merge; the next poll observes its outcome, so it is not a failure.
-		if err := waitForActiveTeardowns(ctx, db, project.ID); err != nil && !isTeardownInProgress(err) {
+		if err := waitForActiveTeardowns(ctx, db, project.ID); err != nil && !cli.Is(err, "teardown_in_progress") {
 			failures = append(failures, fmt.Errorf("active Task Teardown: %w", err))
 		}
 	}

@@ -15,7 +15,7 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
-	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/config"
 	setupassets "github.com/thanhbinh1905/posse/internal/setup"
 	"github.com/thanhbinh1905/posse/internal/store"
@@ -48,7 +48,7 @@ func roleSkillInputs(cfg config.Config, role string) ([]store.Input, error) {
 	}
 	configured, err := cfg.RoleSkills(role)
 	if err != nil {
-		return nil, axi.Failure("config_invalid", "skills."+role+": "+err.Error(), false)
+		return nil, cli.Fail("config_invalid", "skills."+role+": "+err.Error())
 	}
 	var inputs []store.Input
 	for _, source := range append(sources, configured...) {

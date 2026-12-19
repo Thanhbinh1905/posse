@@ -192,7 +192,7 @@ func TestReviewAdmissionRefusesIncompleteChangeAndPinsCompletedRevision(t *testi
 	if err := declareForTest(context.Background(), db, authorID, "working"); err != nil {
 		t.Fatal(err)
 	}
-	if code, out := run(); code == 0 || !strings.Contains(out, "review_target_incomplete") {
+	if code, out := run(); code == 0 || !strings.Contains(out, "brief_invalid") {
 		t.Fatalf("review of a working Change: %d %s", code, out)
 	}
 	if err := declareForTest(context.Background(), db, authorID, "done"); err != nil {

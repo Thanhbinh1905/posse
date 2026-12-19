@@ -27,7 +27,7 @@ func TestStartRefusesGreenhouseDeliveryWithoutGreenhouse(t *testing.T) {
 	}
 	gitTest(t, f.repo, "remote", "add", "origin", "https://github.com/acme/shop.git")
 	code, output := f.start(t)
-	if code != 1 || !strings.Contains(output, "greenhouse_missing") || !strings.Contains(output, "go install github.com/Thanhbinh1905/greenhouse/cmd/greenhouse@latest") {
+	if code != 1 || !strings.Contains(output, "gh_failed") || !strings.Contains(output, "go install github.com/Thanhbinh1905/greenhouse/cmd/greenhouse@latest") {
 		t.Fatalf("greenhouse delivery without Greenhouse was not refused with the install command: code=%d %s", code, output)
 	}
 	if len(f.fake.Calls) != 0 {

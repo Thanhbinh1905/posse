@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"golang.org/x/sys/unix"
 	"golang.org/x/term"
 
@@ -137,7 +138,7 @@ func (s *Service) setup(ctx *axi.Context, args []string) error {
 	manifestPath := filepath.Join(home, setupManifestName)
 	manifest, found, err := readSetupManifest(manifestPath)
 	if err != nil {
-		return axi.Failure("setup_manifest_invalid", err.Error(), false, "Inspect or restore "+manifestPath)
+		return cli.Fail("setup_failed", err.Error(), "Inspect or restore "+manifestPath)
 	}
 	if parsed.Bool("uninstall") {
 		return s.uninstallSetup(ctx, home, manifestPath, manifest, found)
@@ -210,7 +211,9 @@ func (s *Service) setup(ctx *axi.Context, args []string) error {
 			}
 		}
 		if parsed.Bool("exit-code") && setupPending(run.plan) {
-			return &axi.Error{Code: "setup_pending", Message: "setup has changes to apply", ExitCode: setupPendingExitCode, Reported: true}
+			pending := cli.Fail("setup_pending", "")
+			pending.ExitCode, pending.Reported = setupPendingExitCode, true
+			return pending
 		}
 		return nil
 	}
@@ -229,7 +232,7 @@ func (s *Service) runSetup(ctx context.Context, home, manifestPath string, manif
 		return run, err
 	}
 	if s.Herdr == nil {
-		return run, axi.Failure("herdr_unavailable", "Herdr adapter is not configured", true)
+		return run, cli.Fail("herdr_unavailable", "").WithRetry(true)
 	}
 	run.inspection, err = s.inspectSetup(ctx, home)
 	if err != nil {
@@ -262,10 +265,10 @@ func (s *Service) runSetup(ctx context.Context, home, manifestPath string, manif
 	}
 	run.prerequisites = setupPrerequisites(run.inspection)
 	if setupPrerequisiteMissing(run.prerequisites, "git") {
-		return run, axi.Failure("setup_prerequisite_missing", "git is required for posse", false)
+		return run, cli.Fail("setup_failed", "git is required for posse")
 	}
 	if setupPrerequisiteMissing(run.prerequisites, "herdr") {
-		return run, axi.Failure("setup_prerequisite_missing", "herdr is required for posse", false)
+		return run, cli.Fail("setup_failed", "herdr is required for posse")
 	}
 	if !apply && !human {
 		return run, nil
@@ -302,11 +305,11 @@ func (s *Service) runSetup(ctx context.Context, home, manifestPath string, manif
 func (s *Service) inspectSetup(ctx context.Context, home string) (setupInspection, error) {
 	_, versionErr := runHerdrCLI(s.Herdr, ctx, "--version")
 	if versionErr != nil {
-		return setupInspection{}, axi.Failure("herdr_version_failed", "could not determine Herdr version", true, versionErr.Error())
+		return setupInspection{}, cli.Fail("herdr_unavailable", "could not determine Herdr version: "+versionErr.Error()).WithRetry(true)
 	}
 	pluginData, err := runHerdrCLI(s.Herdr, ctx, "plugin", "list", "--json")
 	if err != nil {
-		return setupInspection{}, axi.Failure("plugin_list_failed", "could not list Herdr plugins", true, err.Error())
+		return setupInspection{}, cli.Fail("setup_failed", "could not list Herdr plugins: "+err.Error()).WithRetry(true)
 	}
 	status, err := integrationStatus(s.Herdr, ctx)
 	if err != nil {
@@ -724,13 +727,13 @@ func validateSetupPlan(plan []map[string]any) error {
 	for _, row := range plan {
 		action, _ := row["action"].(string)
 		if action == "conflict" {
-			return axi.Failure("setup_path_conflict", "setup would overwrite an unmanaged path", false, fmt.Sprint(row["target"]), "Move that path aside, then rerun `posse update --integrations`")
+			return cli.Fail("setup_failed", "setup would overwrite an unmanaged path", fmt.Sprint(row["target"]), "Move that path aside, then rerun `posse update --integrations`")
 		}
 		if action == "invalid" {
 			if row["step"] == "session_start_hook" {
-				return axi.Failure("setup_hook_invalid", "cannot safely merge "+sessionStartHook.Event+" hook into "+fmt.Sprint(row["target"]), false, fmt.Sprint(row["error"]))
+				return cli.Fail("setup_failed", "cannot safely merge "+sessionStartHook.Event+" hook into "+fmt.Sprint(row["target"])+": "+fmt.Sprint(row["error"]))
 			}
-			return axi.Failure("setup_path_invalid", "setup found an invalid target", false, fmt.Sprint(row["target"]), fmt.Sprint(row["error"]))
+			return cli.Fail("setup_failed", "setup found an invalid target: "+fmt.Sprint(row["target"])+": "+fmt.Sprint(row["error"]))
 		}
 	}
 	return nil
@@ -924,7 +927,7 @@ func (s *Service) applySetup(ctx context.Context, home, manifestPath string, man
 		status := state.Integrations[kind]
 		if integrationNeedsRepair(status) {
 			if _, err := runHerdrCLI(s.Herdr, ctx, "integration", "install", kind); err != nil {
-				return changed, axi.Failure("integration_repair_failed", "could not repair Herdr integration "+kind, true, err.Error())
+				return changed, cli.Fail("setup_failed", "could not repair Herdr integration "+kind+": "+err.Error()).WithRetry(true)
 			}
 			changed = append(changed, "integration_repair:"+kind)
 			continue
@@ -933,7 +936,7 @@ func (s *Service) applySetup(ctx context.Context, home, manifestPath string, man
 			continue
 		}
 		if _, err := runHerdrCLI(s.Herdr, ctx, "integration", "install", kind); err != nil {
-			return changed, axi.Failure("integration_install_failed", "could not install Herdr integration "+kind, true, err.Error())
+			return changed, cli.Fail("setup_failed", "could not install Herdr integration "+kind+": "+err.Error()).WithRetry(true)
 		}
 		manifest.Integrations = appendUnique(manifest.Integrations, kind)
 		if err := writeSetupManifest(manifestPath, manifest); err != nil {
@@ -952,7 +955,7 @@ func (s *Service) applySetup(ctx context.Context, home, manifestPath string, man
 	}
 	pluginMade, err := installManagedFile(pluginPath, pluginContent, priorPluginHash, 0o600)
 	if err != nil {
-		return changed, axi.Failure("setup_path_conflict", "cannot install the embedded Herdr plugin", false, err.Error())
+		return changed, cli.Fail("setup_failed", "cannot install the embedded Herdr plugin: "+err.Error())
 	}
 	manifest.PluginPath, manifest.PluginHash = pluginPath, fileHash(pluginContent)
 	manifest.PluginFileMade = manifest.PluginFileMade || pluginMade
@@ -965,13 +968,13 @@ func (s *Service) applySetup(ctx context.Context, home, manifestPath string, man
 	pluginPathMatches := samePathAfterEval(state.PluginPath, pluginPath)
 	if !pluginPathMatches || !state.PluginPresent || pluginMade {
 		if manifest.PluginLinked && state.PluginPath != "" && !pluginPathMatches {
-			return changed, axi.Failure("setup_plugin_conflict", "the posse plugin link changed after setup", false, state.PluginPath)
+			return changed, cli.Fail("setup_failed", "the posse plugin link changed after setup: "+state.PluginPath)
 		}
 		if !manifest.PluginLinked && state.PluginPresent {
 			manifest.PreviousPluginPath = state.PluginPath
 		}
 		if _, err := runHerdrCLI(s.Herdr, ctx, "plugin", "link", pluginPath); err != nil {
-			return changed, axi.Failure("plugin_link_failed", "could not link the posse plugin into Herdr", true, err.Error())
+			return changed, cli.Fail("setup_failed", "could not link the posse plugin into Herdr: "+err.Error()).WithRetry(true)
 		}
 		manifest.PluginLinked = true
 		if err := writeSetupManifest(manifestPath, manifest); err != nil {
@@ -1025,7 +1028,7 @@ func (s *Service) applySetup(ctx context.Context, home, manifestPath string, man
 		for _, name := range setupassets.SkillNames() {
 			record, skillChanged, err := installSkill(name, agentsDir, claudeDir, version, previousSkill(manifest.Skills, name))
 			if err != nil {
-				return changed, axi.Failure("setup_path_conflict", "cannot install skill "+name, false, err.Error())
+				return changed, cli.Fail("setup_failed", "cannot install skill "+name+": "+err.Error())
 			}
 			manifest.Skills = replaceSkillRecord(manifest.Skills, record)
 			if skillChanged {
@@ -1068,7 +1071,7 @@ func (s *Service) applySetup(ctx context.Context, home, manifestPath string, man
 				changed = append(changed, map[string]any{"code": "setup_hook_symlink", "target": path, "resolved_target": blocked.Path, "snippet": blocked.Snippet})
 				continue
 			}
-			return changed, axi.Failure("setup_hook_invalid", "cannot merge "+spec.Event+" hook into "+path, false, err.Error())
+			return changed, cli.Fail("setup_failed", "cannot merge "+spec.Event+" hook into "+path+": "+err.Error())
 		}
 		record.Version = version
 		if didChange || previous.HookMade || previous.CreatedGroup {
@@ -1113,7 +1116,7 @@ func (s *Service) applySetup(ctx context.Context, home, manifestPath string, man
 		manifest.PiLeadDirs = appendUniqueStrings(manifest.PiLeadDirs, createdDirs...)
 		made, err := installManagedFile(path, contents, manifest.PiLeadHash, 0o600)
 		if err != nil {
-			return changed, axi.Failure("setup_path_conflict", "cannot install the pi Lead extension", false, err.Error())
+			return changed, cli.Fail("setup_failed", "cannot install the pi Lead extension: "+err.Error())
 		}
 		manifest.PiLeadPath, manifest.PiLeadHash = path, fileHash(contents)
 		if made {
@@ -1142,18 +1145,18 @@ func (s *Service) uninstallSetup(ctx *axi.Context, home, manifestPath string, ma
 	}
 	var removed []any
 	if manifest.PluginLinked && s.Herdr == nil {
-		return axi.Failure("herdr_unavailable", "Herdr adapter is not configured", true)
+		return cli.Fail("herdr_unavailable", "").WithRetry(true)
 	}
 	if len(manifest.Integrations) > 0 && s.Herdr == nil {
-		return axi.Failure("herdr_unavailable", "Herdr adapter is not configured", true)
+		return cli.Fail("herdr_unavailable", "").WithRetry(true)
 	}
 	if manifest.PluginLinked {
 		if manifest.PreviousPluginPath != "" {
 			if _, err := runHerdrCLI(s.Herdr, ctx.Context, "plugin", "link", manifest.PreviousPluginPath); err != nil {
-				return axi.Failure("plugin_link_failed", "could not restore the previous Herdr plugin link", true, err.Error())
+				return cli.Fail("setup_failed", "could not restore the previous Herdr plugin link: "+err.Error()).WithRetry(true)
 			}
 		} else if _, err := runHerdrCLI(s.Herdr, ctx.Context, "plugin", "uninstall", possePluginID); err != nil {
-			return axi.Failure("plugin_unlink_failed", "could not unlink the posse plugin from Herdr", true, err.Error())
+			return cli.Fail("setup_failed", "could not unlink the posse plugin from Herdr: "+err.Error()).WithRetry(true)
 		}
 		removed = append(removed, "plugin_link")
 		manifest.PluginLinked = false
@@ -1165,7 +1168,7 @@ func (s *Service) uninstallSetup(ctx *axi.Context, home, manifestPath string, ma
 	for len(manifest.Integrations) > 0 {
 		kind := manifest.Integrations[0]
 		if _, err := runHerdrCLI(s.Herdr, ctx.Context, "integration", "uninstall", kind); err != nil {
-			return axi.Failure("integration_uninstall_failed", "could not uninstall Herdr integration "+kind, true, err.Error())
+			return cli.Fail("setup_failed", "could not uninstall Herdr integration "+kind+": "+err.Error()).WithRetry(true)
 		}
 		removed = append(removed, "integration:"+kind)
 		manifest.Integrations = append([]string(nil), manifest.Integrations[1:]...)
@@ -1321,7 +1324,7 @@ func resolveSetupBinary(explicit string) (string, error) {
 }
 
 func unsafeSetupBinary(path string) error {
-	return axi.Failure("setup_binary_unsafe", "setup binary "+path+" resolves to a temporary or store path", false, "Install to `~/.local/bin/posse` or pass `--binary <path>` with a stable executable")
+	return cli.Fail("setup_failed", "setup binary "+path+" resolves to a temporary or store path", "Install to `~/.local/bin/posse` or pass `--binary <path>` with a stable executable")
 }
 
 func isUnsafeSetupBinaryPath(path string) bool {
@@ -1402,7 +1405,7 @@ func validateSetupMutationScope() error {
 		return nil
 	}
 	if _, err := herdr.ValidateIsolatedEnvironment(os.Environ()); err != nil {
-		return axi.Failure("unsafe_test_environment", err.Error(), false)
+		return cli.Fail("internal_error", err.Error())
 	}
 	return nil
 }
@@ -1421,7 +1424,7 @@ func runHerdrCLI(adapter herdr.Adapter, ctx context.Context, args ...string) ([]
 func integrationStatus(adapter herdr.Adapter, ctx context.Context) (map[string]string, error) {
 	output, err := runHerdrCLI(adapter, ctx, "integration", "status")
 	if err != nil {
-		return nil, axi.Failure("integration_status_failed", "could not read Herdr integration status", true, err.Error())
+		return nil, cli.Fail("setup_failed", "could not read Herdr integration status: "+err.Error()).WithRetry(true)
 	}
 	status := map[string]string{}
 	for _, line := range strings.Split(string(output), "\n") {

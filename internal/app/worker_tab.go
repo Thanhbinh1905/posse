@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
@@ -53,7 +53,7 @@ func isLegacyWorkerWorkspace(snapshot herdr.Snapshot, project store.Project, tas
 }
 
 func sandboxOccupied(holder string) error {
-	return axi.Failure("worker_workspace_occupied", "another Herdr workspace already holds this Sandbox: "+holder, false, "Inspect the Sandbox's open panes before retrying")
+	return cli.Fail("ownership_uncertain", "another Herdr workspace already holds this Sandbox: "+holder, "Inspect the Sandbox's open panes before retrying")
 }
 
 func workspaceMatchesTaskPath(snapshot herdr.Snapshot, workspace herdr.Workspace, task store.Task, path string) bool {
@@ -81,7 +81,7 @@ func (s *Service) openWorkerTab(ctx context.Context, db *store.DB, home string, 
 	}
 	workspaceID, found := leadWorkspace(snapshot, project)
 	if !found {
-		return openedTab{}, axi.Failure("lead_missing", "the Lead's Herdr workspace is not open", false, "Run `posse up` to restart the Lead, then retry")
+		return openedTab{}, cli.Fail("lead_missing", "the Lead's Herdr workspace is not open", "Run `posse up` to restart the Lead, then retry")
 	}
 	reuseWorkerWorkspace := false
 	for _, workspace := range snapshot.Workspaces {
@@ -143,14 +143,14 @@ func (s *Service) openWorkerTab(ctx context.Context, db *store.DB, home string, 
 		} `json:"root_pane"`
 	}
 	if err := json.Unmarshal(raw, &result); err != nil || result.RootPane.PaneID == "" {
-		return openedTab{}, axi.Failure("herdr_invalid_response", "Herdr did not return the Worker's pane", true)
+		return openedTab{}, cli.Fail("herdr_unavailable", "Herdr did not return the Worker's pane").WithRetry(true)
 	}
 	if result.AlreadyOpen {
-		return openedTab{}, axi.Failure("worker_tab_occupied", "the Worker tab was opened before Posse could label its pane", false, "Inspect the Sandbox's open panes before retrying")
+		return openedTab{}, cli.Fail("ownership_uncertain", "the Worker tab was opened before Posse could label its pane", "Inspect the Sandbox's open panes before retrying")
 	}
 	if !reuseWorkerWorkspace {
 		if result.AlreadyOpen || result.Workspace.WorkspaceID == "" || result.Workspace.WorkspaceID == project.HerdrWorkspaceID {
-			return openedTab{}, axi.Failure("worker_workspace_occupied", "Herdr did not create a new Worker workspace", false, "Inspect the Sandbox's open panes before retrying")
+			return openedTab{}, cli.Fail("ownership_uncertain", "Herdr did not create a new Worker workspace", "Inspect the Sandbox's open panes before retrying")
 		}
 		workspaceID = result.Workspace.WorkspaceID
 	}

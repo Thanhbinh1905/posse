@@ -304,7 +304,7 @@ func TestReviewRelaunchRejectsProfileResumeOverrideBeforeHerdr(t *testing.T) {
 	fixture.fake.SnapshotValue.Panes = append(fixture.fake.SnapshotValue.Panes, herdr.Pane{PaneID: reviewer.PaneID, WorkspaceID: reviewer.HerdrWorkspaceID, Label: reviewer.PaneLabel, Agent: "claude", AgentStatus: "working"})
 	_, err = fixture.service.relaunchTask(ctx, fixture.db, fixture.home, fixture.project, cfg, reviewer, "")
 	var refusal *axi.Error
-	if !errors.As(err, &refusal) || refusal.Code != "review_identity_ineligible" || !strings.Contains(refusal.Message, "session selector") {
+	if !errors.As(err, &refusal) || refusal.Code != "brief_invalid" || !strings.Contains(refusal.Message, "session selector") {
 		t.Fatalf("Review relaunch with author session override was not refused: %v", err)
 	}
 	if len(fixture.fake.Calls) != 0 {

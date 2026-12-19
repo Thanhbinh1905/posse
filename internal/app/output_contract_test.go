@@ -154,7 +154,7 @@ func TestTaskOutputContract(t *testing.T) {
 	if code := cli.Run([]string{"status", "duplicate"}); code != 1 {
 		t.Fatalf("ambiguous name accepted: %d %s", code, output.String())
 	}
-	if !strings.Contains(output.String(), `"task_ambiguous"`) || !strings.Contains(output.String(), "t1") || !strings.Contains(output.String(), "t2") {
+	if !strings.Contains(output.String(), `"task_not_found"`) || !strings.Contains(output.String(), "t1") || !strings.Contains(output.String(), "t2") {
 		t.Errorf("ambiguous: %s", output.String())
 	}
 	output.Reset()

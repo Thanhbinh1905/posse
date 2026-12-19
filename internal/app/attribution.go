@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
@@ -77,11 +77,11 @@ func refuseAgentAttribution(ctx context.Context, worktree, head string, task sto
 		}
 	}
 	if resolved == 0 {
-		return axi.Failure("attribution_check_failed", "could not resolve the Task base to check commits for agent attribution trailers", false, strings.Join(bases, ", "))
+		return cli.Fail("git_failed", "could not resolve the Task base to check commits for agent attribution trailers", strings.Join(bases, ", "))
 	}
 	output, err := gitOutputRaw(ctx, worktree, args...)
 	if err != nil {
-		return axi.Failure("attribution_check_failed", "could not read Task commit trailers before push", true, err.Error())
+		return cli.Fail("git_failed", "could not read Task commit trailers before push: "+err.Error()).WithRetry(true)
 	}
 	var found []string
 	for _, record := range strings.Split(output, "\x1e") {
@@ -99,5 +99,5 @@ func refuseAgentAttribution(ctx context.Context, worktree, head string, task sto
 		return nil
 	}
 	help := append([]string{"Reword each listed commit without the trailer, then retry", "Set `attribution = true` on the Task's Profile to allow agent attribution"}, found...)
-	return axi.Failure("agent_attribution_refused", fmt.Sprintf("refusing to push: %d Task commit trailer(s) attribute an agent", len(found)), false, help...)
+	return cli.Fail("publish_invalid", fmt.Sprintf("refusing to push: %d Task commit trailer(s) attribute an agent", len(found)), help...)
 }

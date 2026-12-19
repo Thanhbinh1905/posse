@@ -78,7 +78,7 @@ func TestKnowledgeIsEmptyByDefaultAndDisabledExplicitly(t *testing.T) {
 	}
 	body := writeKnowledgeBody(t, f.root, "New fact.\n")
 	output = runPreferenceSetCLI(t, f.service, 1, "config", "set", "knowledge", "fact", "--file", body, "--source", "user")
-	if !strings.Contains(output, "knowledge_disabled") || !strings.Contains(output, "--project shop --user-approved") || fileExists(filepath.Join(f.home, "projects", "shop", "knowledge", "fact.md")) {
+	if !strings.Contains(output, "knowledge_invalid") || !strings.Contains(output, "--project shop --user-approved") || fileExists(filepath.Join(f.home, "projects", "shop", "knowledge", "fact.md")) {
 		t.Fatalf("disabled knowledge accepted a write: %s", output)
 	}
 	if fileExists(filepath.Join(f.home, "knowledge")) {
@@ -176,7 +176,7 @@ func TestKnowledgeBudgetRefusesGrowthUntilCurated(t *testing.T) {
 	runPreferenceSetCLI(t, f.service, 0, "config", "set", "knowledge", "first", "--file", first, "--source", "user")
 	second := writeKnowledgeBody(t, f.root, strings.Repeat("b", 250)+"\n")
 	output := runPreferenceSetCLI(t, f.service, 1, "config", "set", "knowledge", "second", "--file", second, "--source", "user")
-	if !strings.Contains(output, "knowledge_over_budget") || !strings.Contains(output, "preferences count toward the budget but are never evicted") {
+	if !strings.Contains(output, "knowledge_invalid") || !strings.Contains(output, "preferences count toward the budget but are never evicted") {
 		t.Fatalf("over-budget write was not refused with curation help: %s", output)
 	}
 	if fileExists(filepath.Join(f.home, "projects", "shop", "knowledge", "second.md")) {
@@ -204,7 +204,7 @@ func TestKnowledgeBudgetRefusesGrowthUntilCurated(t *testing.T) {
 	// Preferences alone over budget block knowledge growth but are kept.
 	writePreferenceFile(t, f.home, "projects/shop/preferences/lead.md", strings.Repeat("p", 1400)+"\n")
 	output = runPreferenceSetCLI(t, f.service, 1, "config", "set", "knowledge", "third", "--file", first, "--source", "user")
-	if !strings.Contains(output, "knowledge_over_budget") {
+	if !strings.Contains(output, "knowledge_invalid") {
 		t.Fatalf("preferences did not count toward the budget: %s", output)
 	}
 	if !strings.Contains(composeShopLead(t, f), strings.Repeat("p", 1400)) {
@@ -219,12 +219,12 @@ func TestKnowledgeSourcesPointToReportsNotLiveState(t *testing.T) {
 	body := writeKnowledgeBody(t, f.root, "Outcome summary.\n")
 	for _, source := range []string{"task:t3", "pr:12", "t3", "ref:", "report:3"} {
 		output := runPreferenceSetCLI(t, f.service, 1, "config", "set", "knowledge", "outcome", "--file", body, "--source", source)
-		if !strings.Contains(output, "knowledge_source_invalid") {
+		if !strings.Contains(output, "knowledge_invalid") {
 			t.Fatalf("source %q was not refused: %s", source, output)
 		}
 	}
 	output := runPreferenceSetCLI(t, f.service, 1, "config", "set", "knowledge", "outcome", "--file", body, "--source", "report:t3")
-	if !strings.Contains(output, "knowledge_report_missing") {
+	if !strings.Contains(output, "knowledge_invalid") {
 		t.Fatalf("missing Report was accepted: %s", output)
 	}
 	output = runPreferenceSetCLI(t, f.service, 1, "config", "set", "knowledge", "outcome", "--file", body, "--source", "report:t3", "--user")

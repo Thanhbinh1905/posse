@@ -1,7 +1,7 @@
 package app
 
 import (
-	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
@@ -29,9 +29,7 @@ func launchHistoryComplete(task store.Task, identities []store.TaskLaunchIdentit
 // reviewSessionFailure refuses a Review launch whose arguments could resume an
 // existing agent session instead of starting the Review Task's own.
 func reviewSessionFailure(profile, refusal string) error {
-	return axi.Failure("review_identity_ineligible", refusal, false,
-		"Review launch configuration refused for Profile "+profile+": "+refusal,
-		"A Review Task runs in its own fresh agent session; remove session selectors and unclassified options from the Profile and kind arguments")
+	return cli.Fail("brief_invalid", refusal, "Review launch configuration refused for Profile "+profile+": "+refusal, "A Review Task runs in its own fresh agent session; remove session selectors and unclassified options from the Profile and kind arguments")
 }
 
 func identityViews(identities []store.TaskLaunchIdentity) []any {

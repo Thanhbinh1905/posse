@@ -120,7 +120,7 @@ func TestFailedTaskWithPriorWorkAndNoSandboxCannotRelaunch(t *testing.T) {
 	}
 	requireNoDecision(t, f)
 	code, out := f.run(t, "", "relaunch", "t1")
-	if code == 0 || !strings.Contains(out, "relaunch_sandbox_missing") || !strings.Contains(out, "prior work") {
+	if code == 0 || !strings.Contains(out, "worker_exited") || !strings.Contains(out, "prior work") {
 		t.Fatalf("relaunch should refuse with a clear error: %d %s", code, out)
 	}
 }

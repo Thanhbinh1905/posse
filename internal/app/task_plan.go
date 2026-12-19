@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/dispatch"
 	"github.com/thanhbinh1905/posse/internal/heavy"
@@ -19,7 +20,7 @@ import (
 func frozenLaunch(resolution dispatch.Resolution, kinds map[string]config.Kind) (store.Launch, error) {
 	kind, ok := kinds[resolution.Resolved.Kind]
 	if !ok {
-		return store.Launch{}, axi.Failure("config_invalid", "Task Profile uses unknown agent kind "+resolution.Resolved.Kind, false)
+		return store.Launch{}, cli.Fail("config_invalid", "Task Profile uses unknown agent kind "+resolution.Resolved.Kind)
 	}
 	// Lead-only launch and delivery settings are not inputs to a Worker contract.
 	kind = config.Kind{AutoApproveArgs: kind.AutoApproveArgs, ModelArgs: kind.ModelArgs, EffortArgs: kind.EffortArgs, ResumeArgs: kind.ResumeArgs,
@@ -189,7 +190,7 @@ func (s *Service) status(ctx *axi.Context, args []string) error {
 		if store.IsBusy(err) {
 			return err
 		}
-		return axi.Failure("worker_task_unknown", "cannot find this Worker's Task", false, "Run `posse status` from the Worker's pane or Sandbox")
+		return cli.Fail("not_in_task", "cannot find this Worker's Task", "Run `posse status` from the Worker's pane or Sandbox")
 	}
 	if len(args) != 0 {
 		if args[0] != taskIDString(task.Seq) {
@@ -224,9 +225,9 @@ func (s *Service) status(ctx *axi.Context, args []string) error {
 
 func admittedPlanFailure(err error) error {
 	if _, ok := err.(*dispatch.BriefError); ok {
-		return axi.Failure("brief_invalid", err.Error(), false)
+		return cli.Fail("brief_invalid", err.Error())
 	}
-	return axi.Failure("plan_invalid", fmt.Sprintf("Task execution plan refused: %v", err), false)
+	return cli.Fail("usage", fmt.Sprintf("Task execution plan refused: %v", err))
 }
 
 func selectedSkillInputs(cfg config.Config, taskType, kind string) ([]store.Input, error) {
@@ -318,7 +319,7 @@ func configTargetBranch(cfg config.Config, repo string, defaultBranch string) (s
 func validateBranchMapMembers(field string, branches map[string]string, requested []string) error {
 	for name := range branches {
 		if !slices.Contains(requested, name) {
-			return axi.Failure("brief_invalid", fmt.Sprintf("%s names member %s that this Task does not include", field, name), false, "Add the member to `repos:` or remove it from the branch map")
+			return cli.Fail("brief_invalid", fmt.Sprintf("%s names member %s that this Task does not include", field, name), "Add the member to `repos:` or remove it from the branch map")
 		}
 	}
 	return nil
@@ -327,16 +328,16 @@ func validateBranchMapMembers(field string, branches map[string]string, requeste
 func selectedBranchRef(ctx context.Context, root, branch, field string) (string, error) {
 	branch = strings.TrimSpace(branch)
 	if branch == "" {
-		return "", axi.Failure("brief_invalid", field+" branch cannot be empty", false)
+		return "", cli.Fail("brief_invalid", field+" branch cannot be empty")
 	}
 	if _, err := gitOutput(ctx, root, "check-ref-format", "refs/heads/"+branch); err != nil {
-		return "", axi.Failure("brief_invalid", fmt.Sprintf("%s branch %q is not a valid Git branch name", field, branch), false, err.Error())
+		return "", cli.Fail("brief_invalid", fmt.Sprintf("%s branch %q is not a valid Git branch name", field, branch)+": "+err.Error())
 	}
 	if _, err := gitOutput(ctx, root, "remote", "get-url", "origin"); err == nil {
 		ref := "refs/heads/" + branch
 		output, err := gitOutput(ctx, root, "ls-remote", "--heads", "origin", ref)
 		if err != nil {
-			return "", axi.Failure("brief_invalid", "could not validate "+field+" branch "+branch+" on origin", true, err.Error())
+			return "", cli.Fail("brief_invalid", "could not validate "+field+" branch "+branch+" on origin: "+err.Error()).WithRetry(true)
 		}
 		found := false
 		for _, line := range strings.Split(output, "\n") {
@@ -347,7 +348,7 @@ func selectedBranchRef(ctx context.Context, root, branch, field string) (string,
 			}
 		}
 		if !found {
-			return "", axi.Failure("brief_invalid", fmt.Sprintf("%s branch %q does not exist on origin", field, branch), false, "Push the branch to origin or choose an existing branch")
+			return "", cli.Fail("brief_invalid", fmt.Sprintf("%s branch %q does not exist on origin", field, branch), "Push the branch to origin or choose an existing branch")
 		}
 		// Admission is read-only. Sandbox acquisition fetches a selected base
 		// only after all choices have been admitted.
@@ -355,7 +356,7 @@ func selectedBranchRef(ctx context.Context, root, branch, field string) (string,
 	}
 	localRef := "refs/heads/" + branch
 	if _, err := gitOutput(ctx, root, "rev-parse", "--verify", localRef+"^{commit}"); err != nil {
-		return "", axi.Failure("brief_invalid", fmt.Sprintf("%s branch %q does not exist", field, branch), false, "Create the branch locally or choose an existing branch")
+		return "", cli.Fail("brief_invalid", fmt.Sprintf("%s branch %q does not exist", field, branch), "Create the branch locally or choose an existing branch")
 	}
 	return localRef, nil
 }

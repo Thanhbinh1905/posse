@@ -203,7 +203,7 @@ func TestUpRequiresLeadKindAndListsAvailableKinds(t *testing.T) {
 	if code := cli.Run([]string{"up", "--name", "shop"}); code == 0 {
 		t.Fatalf("up selected an implicit Lead kind: %s", output.String())
 	}
-	for _, want := range []string{"lead_kind_required", "claude", "codex"} {
+	for _, want := range []string{"config_invalid", "claude", "codex"} {
 		if !strings.Contains(output.String(), want) {
 			t.Errorf("up error %q does not include %q", output.String(), want)
 		}
@@ -249,7 +249,7 @@ func TestUpFocusesBusyLeadWithoutStartingAnotherAgent(t *testing.T) {
 	var output bytes.Buffer
 	cli := service.CLI()
 	cli.Out = &output
-	if code := cli.Run([]string{"up", "--name", "shop"}); code != 1 || !strings.Contains(output.String(), "lead_running") || !strings.Contains(output.String(), "claude") || !strings.Contains(output.String(), "w1:p2") {
+	if code := cli.Run([]string{"up", "--name", "shop"}); code != 1 || !strings.Contains(output.String(), "lead_exists") || !strings.Contains(output.String(), "claude") || !strings.Contains(output.String(), "w1:p2") {
 		t.Fatalf("up did not refuse the running Lead with its kind and pane: code=%d output=%s", code, output.String())
 	}
 	if fake.CallCount("agent.focus") != 0 || fake.CallCount("agent.start") != 0 || fake.CallCount("tab.create") != 0 || fake.CallCount("agent.get") != 0 {
@@ -506,7 +506,7 @@ func TestUpReplaceUsesLeadOwnershipInsteadOfStalePaneIDAndClearsLiveDuplicateLab
 	service := testService(home, &shellAfterLeadExitAdapter{Fake: fake})
 	cli := service.CLI()
 	cli.Out, cli.ErrOut = output, output
-	if code := cli.Run([]string{"up", "--name", "shop"}); code != 1 || !strings.Contains(output.String(), "lead_running") || !strings.Contains(output.String(), "claude") {
+	if code := cli.Run([]string{"up", "--name", "shop"}); code != 1 || !strings.Contains(output.String(), "lead_exists") || !strings.Contains(output.String(), "claude") {
 		t.Fatalf("named Lead agent without pane metadata was not identified: code=%d output=%s", code, output.String())
 	}
 	fake.Calls = nil

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
@@ -90,13 +90,13 @@ func (s *Service) closeAndVerifyDiscardPullRequests(ctx context.Context, db *sto
 			continue
 		case "OPEN":
 		default:
-			return axi.Failure("pr_close_failed", "forge returned an unsupported pull request state", true, before.State)
+			return cli.Fail("gh_failed", "forge returned an unsupported pull request state: "+before.State).WithRetry(true)
 		}
 
 		closeOutput, closeErr := closeRecordedPullRequest(ctx, request, cfg)
 		verified, verifyErr := s.inspectDiscardPullRequest(ctx, request, cfg)
 		if verifyErr != nil {
-			return axi.Failure("pr_close_failed", "could not verify the recorded pull request after its close request", true, strings.TrimSpace(closeOutput), errorText(closeErr), verifyErr.Error())
+			return cli.Fail("gh_failed", "could not verify the recorded pull request after its close request: "+strings.TrimSpace(closeOutput+" "+errorText(closeErr)+" "+verifyErr.Error())).WithRetry(true)
 		}
 		switch verified.State {
 		case "CLOSED":
@@ -106,9 +106,9 @@ func (s *Service) closeAndVerifyDiscardPullRequests(ctx context.Context, db *sto
 		case "MERGED":
 			return discardMergedPullRequest(request)
 		case "OPEN":
-			return axi.Failure("pr_close_failed", "forge left the recorded pull request open; discard keeps the Sandbox held", true, strings.TrimSpace(closeOutput), errorText(closeErr))
+			return cli.Fail("gh_failed", "forge left the recorded pull request open; discard keeps the Sandbox held: "+strings.TrimSpace(closeOutput+" "+errorText(closeErr))).WithRetry(true)
 		default:
-			return axi.Failure("pr_close_failed", "forge returned an unsupported pull request state after close", true, verified.State, strings.TrimSpace(closeOutput), errorText(closeErr))
+			return cli.Fail("gh_failed", "forge returned an unsupported pull request state after close: "+strings.TrimSpace(verified.State+" "+closeOutput+" "+errorText(closeErr))).WithRetry(true)
 		}
 		if err := verifyDiscardPRStillRecorded(ctx, db, request); err != nil {
 			return err
@@ -124,7 +124,7 @@ func (s *Service) inspectDiscardPullRequest(ctx context.Context, request discard
 	}
 	number, err := forgeReference(request.url, forge)
 	if err != nil {
-		return store.PRObservation{}, axi.Failure("pr_url_invalid", "recorded pull request URL does not match the configured forge repository", false, err.Error())
+		return store.PRObservation{}, cli.Fail("gh_failed", "recorded pull request URL does not match the configured forge repository: "+err.Error())
 	}
 	observation := store.PRObservation{
 		ProjectID:  request.task.ProjectID,
@@ -135,22 +135,22 @@ func (s *Service) inspectDiscardPullRequest(ctx context.Context, request discard
 	if forge.Kind == "gitlab" {
 		mr, err := gitlabMR(ctx, forge, number)
 		if err != nil {
-			return store.PRObservation{}, axi.Failure("pr_view_failed", "could not verify the recorded merge request", true, err.Error())
+			return store.PRObservation{}, cli.Fail("gh_failed", "could not verify the recorded merge request: "+err.Error()).WithRetry(true)
 		}
 		if mr.WebURL != request.url {
-			return store.PRObservation{}, axi.Failure("pr_url_invalid", "forge returned a different URL for the recorded merge request", false, mr.WebURL)
+			return store.PRObservation{}, cli.Fail("gh_failed", "forge returned a different URL for the recorded merge request: "+mr.WebURL)
 		}
 		observation.HeadSHA = mr.SHA
 		observation.State = map[string]string{"opened": "OPEN", "merged": "MERGED", "closed": "CLOSED"}[strings.ToLower(mr.State)]
 		if observation.State == "" {
-			return store.PRObservation{}, axi.Failure("pr_view_failed", "forge returned an unknown merge request state", true, mr.State)
+			return store.PRObservation{}, cli.Fail("gh_failed", "forge returned an unknown merge request state: "+mr.State).WithRetry(true)
 		}
 		return observation, nil
 	}
 
 	output, err := commandOutputArgs(ctx, request.project.Root, "gh", "pr", "view", request.url, "--json", "url,state,headRefOid")
 	if err != nil {
-		return store.PRObservation{}, axi.Failure("pr_view_failed", "could not verify the recorded pull request", true, strings.TrimSpace(output))
+		return store.PRObservation{}, cli.Fail("gh_failed", "could not verify the recorded pull request: "+strings.TrimSpace(output)).WithRetry(true)
 	}
 	var pull struct {
 		URL        string `json:"url"`
@@ -158,15 +158,15 @@ func (s *Service) inspectDiscardPullRequest(ctx context.Context, request discard
 		HeadRefOID string `json:"headRefOid"`
 	}
 	if err := json.Unmarshal([]byte(output), &pull); err != nil {
-		return store.PRObservation{}, axi.Failure("pr_view_failed", "forge returned invalid pull request data", true, err.Error())
+		return store.PRObservation{}, cli.Fail("gh_failed", "forge returned invalid pull request data: "+err.Error()).WithRetry(true)
 	}
 	if pull.URL != request.url {
-		return store.PRObservation{}, axi.Failure("pr_url_invalid", "forge returned a different URL for the recorded pull request", false, pull.URL)
+		return store.PRObservation{}, cli.Fail("gh_failed", "forge returned a different URL for the recorded pull request: "+pull.URL)
 	}
 	observation.HeadSHA = pull.HeadRefOID
 	observation.State = strings.ToUpper(pull.State)
 	if observation.State != "OPEN" && observation.State != "CLOSED" && observation.State != "MERGED" {
-		return store.PRObservation{}, axi.Failure("pr_view_failed", "forge returned an unknown pull request state", true, pull.State)
+		return store.PRObservation{}, cli.Fail("gh_failed", "forge returned an unknown pull request state: "+pull.State).WithRetry(true)
 	}
 	return observation, nil
 }
@@ -178,7 +178,7 @@ func closeRecordedPullRequest(ctx context.Context, request discardPullRequest, c
 	}
 	number, err := forgeReference(request.url, forge)
 	if err != nil {
-		return "", axi.Failure("pr_url_invalid", "recorded pull request URL does not match the configured forge repository", false, err.Error())
+		return "", cli.Fail("gh_failed", "recorded pull request URL does not match the configured forge repository: "+err.Error())
 	}
 	if forge.Kind == "gitlab" {
 		return commandOutputArgs(ctx, request.project.Root, "glab", "mr", "close", strconv.Itoa(number), "--repo", "https://"+forge.Host+"/"+forge.Path)
@@ -229,11 +229,11 @@ func verifyDiscardPRStillRecorded(ctx context.Context, db *store.DB, request dis
 		if current.Merged() {
 			return discardMergedPullRequest(request)
 		}
-		return axi.Failure("pr_discard_raced", "Task state changed while verifying its recorded pull request; discard keeps the Sandbox held", true)
+		return cli.Fail("pr_state_changed", "Task state changed while verifying its recorded pull request; discard keeps the Sandbox held").WithRetry(true)
 	}
 	if request.repo == "" {
 		if current.PRURL != request.url || current.GatedSHA != request.task.GatedSHA {
-			return axi.Failure("pr_discard_raced", "recorded pull request changed while discard was in progress; discard keeps the Sandbox held", true)
+			return cli.Fail("pr_state_changed", "recorded pull request changed while discard was in progress; discard keeps the Sandbox held").WithRetry(true)
 		}
 		return nil
 	}
@@ -244,16 +244,16 @@ func verifyDiscardPRStillRecorded(ctx context.Context, db *store.DB, request dis
 	for _, repo := range repos {
 		if repo.Repo == request.repo {
 			if repo.PRURL != request.url || repo.GatedSHA != request.task.GatedSHA {
-				return axi.Failure("pr_discard_raced", "recorded Member pull request changed while discard was in progress; discard keeps the Sandbox held", true)
+				return cli.Fail("pr_state_changed", "recorded Member pull request changed while discard was in progress; discard keeps the Sandbox held").WithRetry(true)
 			}
 			return nil
 		}
 	}
-	return axi.Failure("pr_discard_raced", "recorded Member pull request disappeared while discard was in progress; discard keeps the Sandbox held", true)
+	return cli.Fail("pr_state_changed", "recorded Member pull request disappeared while discard was in progress; discard keeps the Sandbox held").WithRetry(true)
 }
 
 func discardMergedPullRequest(request discardPullRequest) error {
-	return axi.Failure("pr_merged", "recorded pull request has merged; approved discard was refused", false, request.url, fmt.Sprintf("Run `posse status %s` to inspect its Merge state", taskIDString(request.task.Seq)))
+	return cli.Fail("pr_state_changed", "recorded pull request has merged; approved discard was refused", request.url, fmt.Sprintf("Run `posse status %s` to inspect its Merge state", taskIDString(request.task.Seq)))
 }
 
 func errorText(err error) string {

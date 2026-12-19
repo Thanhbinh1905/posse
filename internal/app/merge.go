@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/execution"
 	"github.com/thanhbinh1905/posse/internal/store"
@@ -217,10 +218,10 @@ func (s *Service) mergeTask(ctx *axi.Context, db *store.DB, project store.Projec
 		return admittedPlanFailure(err)
 	}
 	if plan != nil && plan.Execution.Mode == "in-place" {
-		return axi.Failure("merge_refused", "in-place Tasks never use Merge", false, "Inspect the recorded source changes with `posse status "+id+"`")
+		return cli.Fail("usage", "in-place Tasks never use Merge", "Inspect the recorded source changes with `posse status "+id+"`")
 	}
 	if task.Type != "change" {
-		return axi.Failure("merge_refused", "only Change Tasks can be Merged", false)
+		return cli.Fail("usage", "only Change Tasks can be Merged")
 	}
 	if usesRemovedNoMistakes(task) {
 		return noMistakesRemoved(task)
@@ -232,7 +233,7 @@ func (s *Service) mergeTask(ctx *axi.Context, db *store.DB, project store.Projec
 		return ctx.Print(axi.Object{{Key: "task", Value: id}, {Key: "state", Value: "merged"}, {Key: "merged_ref", Value: task.MergedRef}, {Key: "result", Value: "Task is already merged"}})
 	}
 	if !task.Done() {
-		return axi.Failure("merge_refused", "Task needs a current done before Merge", false, "Run `posse status "+id+"` to inspect its state")
+		return cli.Fail("merge_not_current", "", "Run `posse status "+id+"` to inspect its state")
 	}
 	if execute && quote == "" {
 		if quote, err = db.ApprovedMergeQuote(ctx.Context, task.ID); err != nil {
@@ -241,17 +242,17 @@ func (s *Service) mergeTask(ctx *axi.Context, db *store.DB, project store.Projec
 	}
 	cfg, err := config.LoadReadOnly(s.Home, project.Name)
 	if err != nil {
-		return configFailure(err)
+		return configError(err)
 	}
 	if execute && !mergeAuthorityAtAction(task, plan, cfg) && quote == "" {
-		return axi.Failure("merge_approval_required", "Merge needs User approval", false, "Pass `--user-approved \"<User's words>\"` after the User approves")
+		return cli.Fail("merge_needs_approval", "")
 	}
 	members, err := s.mergeMembers(ctx.Context, db, project, task)
 	if err != nil {
 		return err
 	}
 	if !slices.ContainsFunc(members, func(m mergeMember) bool { return m.changed }) {
-		return axi.Failure("merge_refused", "Task has no change to deliver", false, "Run `posse close "+id+"` to finish it")
+		return cli.Fail("usage", "Task has no change to deliver", "Run `posse close "+id+"` to finish it")
 	}
 	if !execute {
 		if err := s.recordGatedHeads(ctx.Context, db, task, members); err != nil {
@@ -262,9 +263,9 @@ func (s *Service) mergeTask(ctx *axi.Context, db *store.DB, project store.Projec
 	action, err := s.startTaskActionWithPayload(ctx.Context, db, project.ID, task.ID, mergeAction, marshalJSON(map[string]any{"user_quote": quote}))
 	if err != nil {
 		if store.IsOnlyBusy(err) {
-			return axi.Failure("store_busy", "the store was busy while recording the merge action", true, "Retry the command after the store is available")
+			return cli.Fail("store_busy", "the store was busy while recording the merge action").WithRetry(true)
 		}
-		return axi.Failure("intent_active", "Task already has an unfinished command", true, err.Error())
+		return cli.Fail("intent_active", "Task already has an unfinished command: "+err.Error()).WithRetry(true)
 	}
 	actionOpen := true
 	end := func(finish func(context.Context, int64, int) error) error {
@@ -356,8 +357,7 @@ func (s *Service) mergeTask(ctx *axi.Context, db *store.DB, project store.Projec
 		}
 		if m.repo == nil {
 			gated := task.GatedSHA
-			var failure *axi.Error
-			if errors.As(mergeErr, &failure) && failure.Code == "branch_moved" {
+			if cli.Is(mergeErr, "merge_head_mismatch") {
 				gated = ""
 			}
 			if err := db.SetTaskGatedSHA(ctx.Context, task.ID, gated); err != nil {
@@ -474,8 +474,7 @@ func (s *Service) teardownMergedTask(ctx context.Context, db *store.DB, project 
 	if err == nil {
 		return result, result.AlreadyTornDown, nil
 	}
-	var commandError *axi.Error
-	if !errors.As(err, &commandError) || commandError.Code != "intent_active" {
+	if !cli.Is(err, "intent_active") {
 		return result, false, err
 	}
 	activeError := err
@@ -573,11 +572,11 @@ func (s *Service) closeTask(ctx *axi.Context, args []string) error {
 		quote = parsed.Flags["user-approved"]
 	}
 	if inPlace && !parsed.Bool("discard") && !task.Done() && strings.TrimSpace(quote) == "" {
-		return axi.Failure("decision_required", "in-place work without a current done requires a User choice to relaunch or preserve", false, "Run `posse relaunch "+taskIDString(task.Seq)+"`, or pass `--quote \"<User's words>\"` to preserve and stop it")
+		return cli.Fail("user_only", "in-place work without a current done requires a User choice to relaunch or preserve", "Run `posse relaunch "+taskIDString(task.Seq)+"`, or pass `--quote \"<User's words>\"` to preserve and stop it")
 	}
 	if parsed.Bool("discard") {
 		if inPlace {
-			return axi.Failure("teardown_refused", "in-place source changes cannot be discarded or rolled back", false, "Run `posse close <task>` to stop the Worker and preserve its output")
+			return cli.Fail("work_unmerged", "in-place source changes cannot be discarded or rolled back", "Run `posse close <task>` to stop the Worker and preserve its output")
 		}
 		if strings.TrimSpace(quote) == "" {
 			work, err := s.unmergedWork(ctx.Context, project, task)
@@ -598,7 +597,7 @@ func (s *Service) closeTask(ctx *axi.Context, args []string) error {
 			return err
 		}
 		if !empty {
-			return axi.Failure("teardown_refused", "unmerged work requires --discard and User approval", false, "a live Worker needs a User-approved cancellation", "Pass `--discard --quote \"<User's words>\"`")
+			return cli.Fail("work_unmerged", "unmerged work requires --discard and User approval", "a live Worker needs a User-approved cancellation", "Pass `--discard --quote \"<User's words>\"`")
 		}
 	}
 	cfg, err = s.prepareTaskProject(ctx.Context, db, project, task.ID)
@@ -633,7 +632,7 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 	keepBranch := option.keepBranch
 	if discardable {
 		if strings.TrimSpace(quote) == "" {
-			return result, axi.Failure("teardown_refused", "discard requires a recorded User approval quote", false, "Pass `--discard --quote \"<User's words>\"`")
+			return result, cli.Fail("discard_needs_quote", "discard requires a recorded User approval quote", "Pass `--discard --quote \"<User's words>\"`")
 		}
 	}
 	release, err := s.holdTaskTeardown(ctx, db, task.ID)
@@ -653,7 +652,7 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 			result.AlreadyTornDown = true
 			return result, nil
 		}
-		return result, axi.Failure("intent_active", "Task already has an unfinished command", true, err.Error())
+		return result, cli.Fail("intent_active", "Task already has an unfinished command: "+err.Error()).WithRetry(true)
 	}
 	intentFinished := false
 	defer func() {
@@ -689,7 +688,7 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 	}
 	inPlace := plan != nil && plan.Execution.Mode == "in-place"
 	if discardable && inPlace {
-		return result, axi.Failure("teardown_refused", "in-place source changes cannot be discarded or rolled back", false)
+		return result, cli.Fail("work_unmerged", "in-place source changes cannot be discarded or rolled back")
 	}
 	var sandboxHeld bool
 	if !discardable && !inPlace && task.Type == "change" && task.Done() && !task.Merged() {
@@ -721,7 +720,7 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 				return err
 			}
 			if work != "" {
-				return axi.Failure("teardown_refused", "unmerged work requires --discard and User approval", false, work)
+				return cli.Fail("work_unmerged", "unmerged work requires --discard and User approval", work)
 			}
 			return nil
 		})

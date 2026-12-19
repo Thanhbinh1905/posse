@@ -32,7 +32,7 @@ func TestFolderCLIStartupShapes(t *testing.T) {
 					}
 				}
 			}})
-			runPosseExpectingFailure(t, f, f.repo, f.leadEnv, "lead_running", "up", "--yes")
+			runPosseExpectingFailure(t, f, f.repo, f.leadEnv, "lead_exists", "up", "--yes")
 			if _, err := os.Lstat(filepath.Join(f.repo, ".git")); !os.IsNotExist(err) {
 				t.Fatalf("root metadata: %v", err)
 			}
@@ -72,7 +72,7 @@ func TestDirectoryProjectCLIRefusalsAndEvolution(t *testing.T) {
 			{"start", "--brief", brief, "--name", "edit", "--queue"},
 			{"merge", "t1", "--execute"},
 		} {
-			runPosseExpectingFailure(t, f, cwd, f.leadEnv, "execution_unavailable", args...)
+			runPosseExpectingFailure(t, f, cwd, f.leadEnv, "not_in_project", args...)
 		}
 	}
 	for _, args := range [][]string{{"publish", "No execution"}, {"review", "start", "t1"}} {
@@ -104,5 +104,5 @@ func TestDirectoryProjectCLIRefusalsAndEvolution(t *testing.T) {
 	f.leadEnv = setEnv(f.leadEnv, "HERDR_PANE_ID", lead.PaneID)
 	f.leadEnv = setEnv(f.leadEnv, "HERDR_TAB_ID", lead.TabID)
 	f.leadEnv = setEnv(f.leadEnv, "HERDR_WORKSPACE_ID", lead.WorkspaceID)
-	runPosseExpectingFailure(t, f, alias, f.leadEnv, "execution_unavailable", "start", "--brief", brief)
+	runPosseExpectingFailure(t, f, alias, f.leadEnv, "not_in_project", "start", "--brief", brief)
 }

@@ -352,9 +352,7 @@ func TestTeardownCLIRefusesTaskCommitsAndDirtyWork(t *testing.T) {
 				t.Fatal(err)
 			}
 			code, output, stderr := fixture.run("close", "t1")
-			if code == 0 || !strings.Contains(output+stderr, "teardown_refused") {
-				t.Fatalf("teardown accepted %s Task work: code=%d output=%s stderr=%s", scenario, code, output, stderr)
-			}
+			requireFailureCode(t, code != 0, output+stderr, "work_unmerged")
 			task, err := fixture.db.TaskByID(context.Background(), fixture.project.ID, fixture.task.ID)
 			if err != nil || legacyState(task) != stateDone {
 				t.Fatalf("Task after refusal = %s, %v", task.State, err)

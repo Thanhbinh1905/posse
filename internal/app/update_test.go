@@ -120,7 +120,7 @@ func TestUpdatePreflightRefusesLiveNoMistakesPlans(t *testing.T) {
 			if refused := code != 0; refused != tc.refused {
 				t.Fatalf("preflight refused=%v, want %v: %s", refused, tc.refused, output)
 			}
-			if tc.refused && (!strings.Contains(output, "no_mistakes_tasks_live") || !strings.Contains(output, "shop t1") || !strings.Contains(output, "posse close <task> --discard")) {
+			if tc.refused && (!strings.Contains(output, "migration_failed") || !strings.Contains(output, "shop t1") || !strings.Contains(output, "posse close <task> --discard")) {
 				t.Fatalf("refusal does not name the live Task and its remedy: %s", output)
 			}
 		})
@@ -192,7 +192,7 @@ func TestUpdateAlreadyCurrentPointsToSetup(t *testing.T) {
 	service.Version = "0.2.0"
 	service.updateURL = url
 	code, output := runCLI(t, service, "update")
-	if code != 1 || !strings.Contains(output, "already_current") || !strings.Contains(output, "posse update --integrations") {
+	if code != 1 || !strings.Contains(output, "update_failed") || !strings.Contains(output, "posse update --integrations") {
 		t.Fatalf("already-current update omitted setup recovery: code=%d output=%s", code, output)
 	}
 }
@@ -236,9 +236,7 @@ func TestUpdateNeverInstallsInsideLeadTurn(t *testing.T) {
 	service.Version = "0.1.0"
 	service.updateURL = url
 	code, output := runCLI(t, service, "update")
-	if code != 1 || !strings.Contains(output, "update_from_turn") {
-		t.Fatalf("update in Lead turn: %d %s", code, output)
-	}
+	requireFailureCode(t, code == 1, output, "update_failed")
 }
 
 func TestUpdateFromUserShellPaneReachesReleaseVerification(t *testing.T) {
@@ -257,9 +255,7 @@ func TestUpdateFromUserShellPaneReachesReleaseVerification(t *testing.T) {
 	service.Version = "0.1.0"
 	service.updateURL = url
 	code, output := runCLI(t, service, "update")
-	if code != 1 || !strings.Contains(output, "checksum_mismatch") {
-		t.Fatalf("User shell pane update: %d %s", code, output)
-	}
+	requireFailureCode(t, code == 1, output, "update_failed")
 }
 
 func TestUpdateRejectsAgentAndUnverifiedHerdrPanes(t *testing.T) {
@@ -267,22 +263,21 @@ func TestUpdateRejectsAgentAndUnverifiedHerdrPanes(t *testing.T) {
 	defer server.Close()
 	for _, testCase := range []struct {
 		name string
-		code string
 		set  func(*testing.T, *Service)
 	}{
-		{"agent pane", "update_from_turn", func(_ *testing.T, service *Service) {
+		{"agent pane", func(_ *testing.T, service *Service) {
 			service.Herdr.(*herdr.Fake).SnapshotValue.Panes[0].Agent = "codex"
 		}},
-		{"stale pane", "update_pane_unknown", func(_ *testing.T, service *Service) {
+		{"stale pane", func(_ *testing.T, service *Service) {
 			service.Herdr.(*herdr.Fake).SnapshotValue.Panes = nil
 		}},
-		{"missing pane ID", "update_pane_unknown", func(t *testing.T, _ *Service) {
+		{"missing pane ID", func(t *testing.T, _ *Service) {
 			t.Setenv("HERDR_PANE_ID", "")
 		}},
-		{"Herdr unavailable", "update_pane_unknown", func(_ *testing.T, service *Service) {
+		{"Herdr unavailable", func(_ *testing.T, service *Service) {
 			service.Herdr.(*herdr.Fake).Errors["session.snapshot"] = fmt.Errorf("server unavailable")
 		}},
-		{"inherited another pane", "update_pane_unknown", func(t *testing.T, _ *Service) {
+		{"inherited another pane", func(t *testing.T, _ *Service) {
 			procRoot = fakeProc(t, "/", []string{"HERDR_PANE_ID=w1:p1"})
 		}},
 	} {
@@ -293,9 +288,7 @@ func TestUpdateRejectsAgentAndUnverifiedHerdrPanes(t *testing.T) {
 			service.updateURL = url
 			testCase.set(t, service)
 			code, output := runCLI(t, service, "update")
-			if code != 1 || !strings.Contains(output, testCase.code) {
-				t.Fatalf("update from %s: %d %s", testCase.name, code, output)
-			}
+			requireFailureCode(t, code == 1, output, "update_failed")
 		})
 	}
 }
@@ -319,9 +312,7 @@ func TestUpdateNeverInstallsInsideWorkerTurn(t *testing.T) {
 	service := testService(home, nil)
 	userShellUpdatePane(t, service)
 	code, output := runCLI(t, service, "update")
-	if code != 1 || !strings.Contains(output, "worker_forbidden") {
-		t.Fatalf("update from Worker pane: %d %s", code, output)
-	}
+	requireFailureCode(t, code == 1, output, "lead_only")
 }
 
 func TestUpdateCheckWorksInAgentPane(t *testing.T) {
@@ -447,9 +438,7 @@ func TestUpdateRefusesChecksumMismatchBeforeBackupOrInstall(t *testing.T) {
 	service.Version = "0.1.0"
 	service.updateURL = url
 	code, output := runCLI(t, service, "update")
-	if code != 1 || !strings.Contains(output, "checksum_mismatch") {
-		t.Fatalf("update mismatch: %d %s", code, output)
-	}
+	requireFailureCode(t, code == 1, output, "update_failed")
 	if _, err := os.Stat(filepath.Join(home, "backup")); !os.IsNotExist(err) {
 		t.Fatalf("mismatch created backup: %v", err)
 	}

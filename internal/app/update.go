@@ -23,6 +23,7 @@ import (
 
 	"github.com/thanhbinh1905/posse/internal/atomicfile"
 	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/daemon"
 	"github.com/thanhbinh1905/posse/internal/store"
@@ -164,18 +165,17 @@ func (s *Service) update(ctx *axi.Context, args []string) error {
 			return err
 		}
 		if s.currentVersion() == "dev" {
-			return axi.Failure("dev_build", "a dev build cannot update to a release that may predate its configuration", false,
-				"Build and install the desired source revision instead", "Run `posse up` in a Project folder to start the daemon without replacing its Lead", "Use `posse update --check` to inspect the latest release")
+			return cli.Fail("update_failed", "a dev build cannot update to a release that may predate its configuration", "Build and install the desired source revision instead", "Run `posse up` in a Project folder to start the daemon without replacing its Lead", "Use `posse update --check` to inspect the latest release")
 		}
 	}
 	release, err := s.fetchRelease(ctx.Context, tag)
 	if err != nil {
-		return axi.Failure("release_unavailable", err.Error(), true, "Retry when GitHub is reachable")
+		return cli.Fail("update_failed", err.Error(), "Retry when GitHub is reachable").WithRetry(true)
 	}
 	if parsed.Bool("check") {
 		if tag == "" {
 			if err := writeUpdateCache(home, updateCache{Checked: time.Now(), Release: release}); err != nil {
-				return axi.Failure("update_cache_failed", "could not save the release check: "+err.Error(), true, "Retry `posse update --check`")
+				return cli.Fail("update_failed", "could not save the release check: "+err.Error(), "Retry `posse update --check`").WithRetry(true)
 			}
 		}
 		if ctx.Human {
@@ -184,7 +184,7 @@ func (s *Service) update(ctx *axi.Context, args []string) error {
 		return ctx.Print(axi.Object{{Key: "update", Value: axi.Row{{Key: "current", Value: s.currentVersion()}, {Key: "latest", Value: release.Tag}}}, {Key: "changelog", Value: release.Body}, {Key: "help", Value: []any{updateInstallHelp}}})
 	}
 	if tag == "" && !newerVersion(s.currentVersion(), release.Tag) {
-		return axi.Failure("already_current", "no newer release is available", false, "Run `posse update --integrations` to finish or repair integration setup", "Use `posse update --version vX.Y.Z` to select a release")
+		return cli.Fail("update_failed", "no newer release is available", "Run `posse update --integrations` to finish or repair integration setup", "Use `posse update --version vX.Y.Z` to select a release")
 	}
 	var installed updateInstallResult
 	if err := s.installRelease(ctx.Context, release, parsed.Bool("force"), &installed); err != nil {
@@ -202,40 +202,40 @@ func (s *Service) update(ctx *axi.Context, args []string) error {
 
 func (s *Service) requireUserUpdateCaller(ctx context.Context, home string) error {
 	if os.Getenv(workerHomeEnv) != "" || s.workerCaller(ctx, home) {
-		return axi.Failure("worker_forbidden", "a Worker cannot update its own posse home", false)
+		return cli.Fail("lead_only", "a Worker cannot update its own posse home")
 	}
 	if s.herdrContext == nil || !s.herdrContext() {
 		return nil
 	}
 	paneID := os.Getenv("HERDR_PANE_ID")
 	if paneID == "" {
-		return axi.Failure("update_pane_unknown", "posse cannot identify this Herdr pane", false, updateInstallHelp)
+		return cli.Fail("update_failed", "posse cannot identify this Herdr pane", updateInstallHelp)
 	}
 	for _, ancestor := range processAncestors(procRoot, os.Getpid()) {
 		if inherited := ancestor.env["HERDR_PANE_ID"]; inherited != "" && inherited != paneID {
-			return axi.Failure("update_pane_unknown", "this process inherited a different Herdr pane", false, updateInstallHelp)
+			return cli.Fail("update_failed", "this process inherited a different Herdr pane", updateInstallHelp)
 		}
 	}
 	db, err := store.OpenReadOnly(home)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return axi.Failure("update_pane_unknown", "posse cannot verify the pane's role", false, updateInstallHelp)
+		return cli.Fail("update_failed", "posse cannot verify the pane's role", updateInstallHelp)
 	}
 	if db != nil {
 		defer db.Close()
 		if _, err := db.TaskByPane(ctx, paneID); err == nil {
-			return axi.Failure("update_from_turn", "a Worker pane cannot install a Posse update", false, updateInstallHelp)
+			return cli.Fail("update_failed", "a Worker pane cannot install a Posse update", updateInstallHelp)
 		} else if !store.IsNotFound(err) {
-			return axi.Failure("update_pane_unknown", "posse cannot verify the pane's role", false, updateInstallHelp)
+			return cli.Fail("update_failed", "posse cannot verify the pane's role", updateInstallHelp)
 		}
 		if _, err := db.ProjectByLeadPane(ctx, paneID); err == nil {
-			return axi.Failure("update_from_turn", "a Lead pane cannot install a Posse update", false, updateInstallHelp)
+			return cli.Fail("update_failed", "a Lead pane cannot install a Posse update", updateInstallHelp)
 		} else if !store.IsNotFound(err) {
-			return axi.Failure("update_pane_unknown", "posse cannot verify the pane's role", false, updateInstallHelp)
+			return cli.Fail("update_failed", "posse cannot verify the pane's role", updateInstallHelp)
 		}
 	}
 	snapshot, err := s.snapshot(ctx)
 	if err != nil {
-		return axi.Failure("update_pane_unknown", "posse cannot inspect this Herdr pane", false, updateInstallHelp)
+		return cli.Fail("update_failed", "posse cannot inspect this Herdr pane", updateInstallHelp)
 	}
 	for _, pane := range snapshot.Panes {
 		if pane.PaneID != paneID {
@@ -244,11 +244,11 @@ func (s *Service) requireUserUpdateCaller(ctx context.Context, home string) erro
 		// Herdr sets agent_status to "unknown" on plain shell panes, so only
 		// a detected agent marks an agent pane.
 		if pane.Agent != "" {
-			return axi.Failure("update_from_turn", "an agent pane cannot install a Posse update", false, updateInstallHelp)
+			return cli.Fail("update_failed", "an agent pane cannot install a Posse update", updateInstallHelp)
 		}
 		return nil
 	}
-	return axi.Failure("update_pane_unknown", "this Herdr pane no longer exists", false, updateInstallHelp)
+	return cli.Fail("update_failed", "this Herdr pane no longer exists", updateInstallHelp)
 }
 
 // installRelease is called only after explicit consent, either by `update` or
@@ -295,7 +295,7 @@ func (s *Service) installRelease(ctx context.Context, release githubRelease, for
 		}
 	}
 	if archiveURL == "" || checksumsURL == "" {
-		return axi.Failure("release_assets_missing", "release lacks archive or checksums.txt for this platform", false)
+		return cli.Fail("update_failed", "release lacks archive or checksums.txt for this platform")
 	}
 	archive, err := s.downloadAsset(ctx, archiveURL, 200<<20)
 	if err != nil {
@@ -315,7 +315,7 @@ func (s *Service) installRelease(ctx context.Context, release githubRelease, for
 		}
 	}
 	if !verified {
-		return axi.Failure("checksum_mismatch", "release archive SHA-256 does not match checksums.txt", false, "Do not install this archive")
+		return cli.Fail("update_failed", "release archive SHA-256 does not match checksums.txt", "Do not install this archive")
 	}
 	binary, err := extractPosse(archive)
 	if err != nil {
@@ -349,23 +349,18 @@ func (s *Service) installRelease(ctx context.Context, release githubRelease, for
 	}
 	preflightOutput, err := preflight.CombinedOutput()
 	if err != nil {
-		var failure struct {
-			Code      string   `json:"code"`
-			Message   string   `json:"message"`
-			Retryable bool     `json:"retryable"`
-			Help      []string `json:"help"`
-		}
+		var failure cli.Error
 		if decodeCLIOutputInto(preflightOutput, &failure) == nil && failure.Code != "" {
-			return axi.Failure(failure.Code, failure.Message, failure.Retryable, failure.Help...)
+			return cli.Fail("migration_failed", failure.Message, failure.Help...).WithRetry(failure.Retryable)
 		}
-		return axi.Failure("migration_refused", strings.TrimSpace(string(preflightOutput)), false, "Finish live Tasks or retry with `posse update --force`")
+		return cli.Fail("migration_failed", strings.TrimSpace(string(preflightOutput)), "Finish live Tasks or retry with `posse update --force`")
 	}
 	var preflightResult struct {
 		ConfigRepair *updateConfigRepair `json:"config_repair"`
 	}
 	if len(bytes.TrimSpace(preflightOutput)) > 0 {
 		if err := decodeCLIOutputInto(preflightOutput, &preflightResult); err != nil {
-			return axi.Failure("update_preflight_invalid", "target binary returned an invalid preflight result", false, strings.TrimSpace(string(preflightOutput)))
+			return cli.Fail("update_failed", "target binary returned an invalid preflight result: "+strings.TrimSpace(string(preflightOutput)))
 		}
 	}
 	backup := ""
@@ -414,7 +409,7 @@ func (s *Service) installRelease(ctx context.Context, release githubRelease, for
 	// Setup, run below with the new binary, starts the daemon again.
 	if err := daemon.Stop(ctx, home); err != nil {
 		_ = os.Remove(binaryBackup)
-		return axi.Failure("daemon_stop_failed", err.Error(), true, "Retry the update")
+		return cli.Fail("update_failed", err.Error(), "Retry the update").WithRetry(true)
 	}
 	if err := os.Rename(temp.Name(), destination); err != nil {
 		if binaryBackup != "" {
@@ -425,22 +420,18 @@ func (s *Service) installRelease(ctx context.Context, release githubRelease, for
 	if preflightResult.ConfigRepair != nil {
 		installed.binary, installed.backup = destination, backup
 		repair := preflightResult.ConfigRepair
-		return axi.Failure("config_repair_required", fmt.Sprintf("installed %s; setup was skipped until configuration is repaired: %s", release.Tag, repair.Message), false, repair.Help...)
+		return cli.Fail("config_invalid", fmt.Sprintf("installed %s; setup was skipped until configuration is repaired: %s", release.Tag, repair.Message), repair.Help...)
 	}
 	output, err := s.runUpdateSetup(ctx, destination, home, force)
 	if err != nil {
-		var failure struct {
-			Code    string   `json:"code"`
-			Message string   `json:"message"`
-			Help    []string `json:"help"`
-		}
-		if decodeCLIOutputInto(output, &failure) == nil && (failure.Code == "config_invalid" || failure.Code == "config_migration_required") {
+		var failure cli.Error
+		if decodeCLIOutputInto(output, &failure) == nil && failure.Code == "config_invalid" {
 			if _, repairable := configRepairForError(config.ValidateAll(home)); repairable {
 				help := append([]string(nil), failure.Help...)
 				if err := os.Remove(binaryBackup); err != nil && !errors.Is(err, os.ErrNotExist) {
 					help = append(help, "Previous binary backup remains at "+binaryBackup+": "+err.Error())
 				}
-				return axi.Failure("config_repair_required", fmt.Sprintf("installed %s; setup could not complete until configuration is repaired: %s", release.Tag, failure.Message), false, help...)
+				return cli.Fail("config_invalid", fmt.Sprintf("installed %s; setup could not complete until configuration is repaired: %s", release.Tag, failure.Message), help...)
 			}
 		}
 		afterMigrationState, stateErr := store.ReadMigrationState(ctx, home)
@@ -453,12 +444,12 @@ func (s *Service) installRelease(ctx context.Context, release githubRelease, for
 			if stateErr != nil {
 				message = "setup failed; database migration state could not be verified, so the new binary remains installed: " + stateErr.Error()
 			}
-			return axi.Failure("setup_failed", fmt.Sprintf("%s: %s", message, strings.TrimSpace(string(output))), false, help...)
+			return cli.Fail("setup_failed", fmt.Sprintf("%s: %s", message, strings.TrimSpace(string(output))), help...)
 		}
 		if rollbackErr := os.Rename(binaryBackup, destination); rollbackErr != nil {
-			return axi.Failure("setup_failed", fmt.Sprintf("setup failed and the previous binary could not be restored: %s", strings.TrimSpace(string(output))), false, "Restore the previous binary from "+binaryBackup, rollbackErr.Error())
+			return cli.Fail("setup_failed", fmt.Sprintf("setup failed and the previous binary could not be restored: %s", strings.TrimSpace(string(output))), "Restore the previous binary from "+binaryBackup, rollbackErr.Error())
 		}
-		return axi.Failure("setup_failed", fmt.Sprintf("setup failed before any database migrations were written; the previous binary was restored: %s", strings.TrimSpace(string(output))), false, "Resolve the setup failure and retry `posse update`")
+		return cli.Fail("setup_failed", fmt.Sprintf("setup failed before any database migrations were written; the previous binary was restored: %s", strings.TrimSpace(string(output))), "Resolve the setup failure and retry `posse update`")
 	}
 	if err := os.Remove(binaryBackup); err != nil && !errors.Is(err, os.ErrNotExist) {
 		installed.backupWarning = "could not remove previous binary backup " + binaryBackup + ": " + err.Error()
@@ -595,7 +586,7 @@ func (s *Service) updatePreflight(ctx *axi.Context, args []string) error {
 		return err
 	}
 	if s.workerCaller(ctx.Context, home) {
-		return axi.Failure("worker_forbidden", "a Worker cannot update its home", false)
+		return cli.Fail("lead_only", "a Worker cannot update its home")
 	}
 	var repair *updateConfigRepair
 	if err := config.ValidateAll(home); err != nil {
@@ -627,8 +618,7 @@ func (s *Service) updatePreflight(ctx *axi.Context, args []string) error {
 		return err
 	}
 	if len(noMistakesTasks) > 0 {
-		return axi.Failure("no_mistakes_tasks_live", fmt.Sprintf("this release removed no-mistakes; %d live Task(s) still have a frozen no-mistakes plan: %s", len(noMistakesTasks), strings.Join(noMistakesTasks, ", ")), false,
-			"Finish or merge them on the current release, or cancel each with `posse close <task> --discard --user-approved \"<User's words>\"`, then retry `posse update`")
+		return cli.Fail("migration_failed", fmt.Sprintf("this release removed no-mistakes; %d live Task(s) still have a frozen no-mistakes plan: %s", len(noMistakesTasks), strings.Join(noMistakesTasks, ", ")), "Finish or merge them on the current release, or cancel each with `posse close <task> --discard --user-approved \"<User's words>\"`, then retry `posse update`")
 	}
 	return printUpdateConfigRepair(ctx, repair)
 }

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
@@ -234,10 +235,10 @@ func refuseForeignLeadWorkspaceWithCommand(snapshot herdr.Snapshot, project stor
 		}
 		other := strings.TrimSuffix(strings.TrimPrefix(pane.Label, "posse:"), ":lead")
 		if pane.PaneID == callerPaneID {
-			return axi.Failure("lead_workspace_conflict", fmt.Sprintf("cannot start Project %s from Project %s's Lead pane in Herdr workspace %s. %s", project.Name, other, pane.WorkspaceID, recovery), false, recovery)
+			return cli.Fail("lead_workspace_conflict", fmt.Sprintf("cannot start Project %s from Project %s's Lead pane in Herdr workspace %s. %s", project.Name, other, pane.WorkspaceID, recovery), recovery)
 		}
 		if pane.WorkspaceID == workspaceID {
-			return axi.Failure("lead_workspace_conflict", fmt.Sprintf("Herdr workspace %s contains the Lead pane for Project %s. %s", workspaceID, other, recovery), false, recovery)
+			return cli.Fail("lead_workspace_conflict", fmt.Sprintf("Herdr workspace %s contains the Lead pane for Project %s. %s", workspaceID, other, recovery), recovery)
 		}
 	}
 	return nil
@@ -265,7 +266,7 @@ func (s *Service) upCore(ctx *axi.Context, parsed upArgs) (returnErr error) {
 		return s.restoreAll(ctx)
 	}
 	if s.herdrContext == nil || !s.herdrContext() {
-		return axi.Failure("not_in_herdr", "posse up must run from a Herdr pane", false, "Open a shell pane in Herdr and run `posse up`")
+		return cli.Fail("herdr_unavailable", "posse up must run from a Herdr pane", "Open a shell pane in Herdr and run `posse up`")
 	}
 	db, home, err := s.openDB()
 	if err != nil {
@@ -278,7 +279,7 @@ func (s *Service) upCore(ctx *axi.Context, parsed upArgs) (returnErr error) {
 	}
 	actor := s.configCaller(ctx.Context, db)
 	if actor.role == "worker" {
-		return axi.Failure("lead_only", "posse up cannot run from a Worker pane", false, "Run `posse up` from a User or Lead shell in the Project folder")
+		return cli.Fail("lead_only", "posse up cannot run from a Worker pane", "Run `posse up` from a User or Lead shell in the Project folder")
 	}
 	if task, taskErr := taskForPath(ctx.Context, db, dir); taskErr == nil {
 		plan, planErr := task.AdmittedPlan()
@@ -286,7 +287,7 @@ func (s *Service) upCore(ctx *axi.Context, parsed upArgs) (returnErr error) {
 			return admittedPlanFailure(planErr)
 		}
 		if plan == nil || plan.Execution.Mode != "in-place" {
-			return axi.Failure("lead_only", "posse up cannot run inside a Worker Sandbox", false, "Run `posse up` in the Project folder")
+			return cli.Fail("lead_only", "posse up cannot run inside a Worker Sandbox", "Run `posse up` in the Project folder")
 		}
 	} else if !store.IsNotFound(taskErr) {
 		return taskErr
@@ -299,7 +300,7 @@ func (s *Service) upCore(ctx *axi.Context, parsed upArgs) (returnErr error) {
 	name := parsed.Name
 	if registered {
 		if name != "" && project.Name != projectName(name) {
-			return axi.Failure("project_name_conflict", fmt.Sprintf("this folder is already registered as Project %q", project.Name), false, "Use its existing name")
+			return cli.Fail("usage", fmt.Sprintf("this folder is already registered as Project %q", project.Name), "Use its existing name")
 		}
 		name = project.Name
 	} else {
@@ -336,17 +337,16 @@ func (s *Service) upCore(ctx *axi.Context, parsed upArgs) (returnErr error) {
 	if kind == "" {
 		available := s.availableLeadKinds(ctx.Context, cfg)
 		if len(available) != 1 {
-			return axi.Failure("lead_kind_required", "choose a Lead agent kind", false,
-				"Pass `posse up --<kind>` or set `lead.kind`. Available kinds: "+strings.Join(available, ", "))
+			return cli.Fail("config_invalid", "choose a Lead agent kind", "Pass `posse up --<kind>` or set `lead.kind`. Available kinds: "+strings.Join(available, ", "))
 		}
 		kind = available[0]
 		kindSource = "only available kind"
 	}
 	if _, kindFound := cfg.Kinds[kind]; !kindFound {
-		return axi.Failure("agent_kind_unknown", "unknown Lead agent kind "+kind, false, "Choose a configured kind from `posse config show --effective`")
+		return cli.Fail("config_invalid", "unknown Lead agent kind "+kind, "Choose a configured kind from `posse config show --effective`")
 	}
 	if s.Herdr == nil {
-		return axi.Failure("herdr_unavailable", "Herdr adapter is not configured", true)
+		return cli.Fail("herdr_unavailable", "").WithRetry(true)
 	}
 	if err := s.Herdr.CheckProtocol(ctx.Context); err != nil {
 		return herdrError(err)
@@ -360,7 +360,7 @@ func (s *Service) upCore(ctx *axi.Context, parsed upArgs) (returnErr error) {
 			return err
 		}
 		if _, lookupErr := db.ProjectByName(ctx.Context, name); lookupErr == nil {
-			return axi.Failure("name_taken", fmt.Sprintf("Project name %q is already in use", name), false, "Retry with `posse up --name <different-name>`")
+			return cli.Fail("usage", fmt.Sprintf("Project name %q is already in use", name), "Retry with `posse up --name <different-name>`")
 		} else if !store.IsNotFound(lookupErr) {
 			return lookupErr
 		}
@@ -394,7 +394,7 @@ func (s *Service) upCore(ctx *axi.Context, parsed upArgs) (returnErr error) {
 			remaining = 0
 		}
 		message := fmt.Sprintf("Project %s Lead start is held by %s (pid %d), claimed at %s; claim expires at %s (in %s)", project.Name, claim.Holder, claim.PID, time.UnixMilli(claim.ClaimedAt).Format(time.RFC3339), expiresAt.Format(time.RFC3339), remaining)
-		return axi.Failure("lead_starting", message, true, "Wait for the current Lead start to finish, then run `posse up` again")
+		return cli.Fail("lead_starting", message).WithRetry(true)
 	}
 	defer func() {
 		releaseCtx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
@@ -458,7 +458,7 @@ func (s *Service) upCore(ctx *axi.Context, parsed upArgs) (returnErr error) {
 	callerPaneID := os.Getenv("HERDR_PANE_ID")
 	callerWorkspaceID := os.Getenv("HERDR_WORKSPACE_ID")
 	if callerPaneID == "" || callerWorkspaceID == "" {
-		return axi.Failure("not_in_herdr", "Herdr did not provide the caller pane and workspace ids", false, "Run `posse up` from a Herdr-managed shell pane")
+		return cli.Fail("herdr_unavailable", "Herdr did not provide the caller pane and workspace ids", "Run `posse up` from a Herdr-managed shell pane")
 	}
 	var callerPane *herdr.Pane
 	for _, pane := range snapshot.Panes {
@@ -469,7 +469,7 @@ func (s *Service) upCore(ctx *axi.Context, parsed upArgs) (returnErr error) {
 		}
 	}
 	if callerPane == nil {
-		return axi.Failure("not_in_herdr", "the caller pane is not present in the Herdr session snapshot", false, "Retry `posse up` from an active Herdr shell pane")
+		return cli.Fail("herdr_unavailable", "the caller pane is not present in the Herdr session snapshot", "Retry `posse up` from an active Herdr shell pane")
 	}
 	label := "posse:" + name + ":lead"
 	leadAgentPanes := make(map[string]herdr.Agent)
@@ -504,7 +504,7 @@ func (s *Service) upCore(ctx *axi.Context, parsed upArgs) (returnErr error) {
 		}
 	}
 	if liveLead != nil && !parsed.Replace {
-		return axi.Failure("lead_running", fmt.Sprintf("Project %s already has a %s Lead running in pane %s", project.Name, liveLead.Agent, liveLead.PaneID), false, "Pass `--replace` to stop and replace it")
+		return cli.Fail("lead_exists", fmt.Sprintf("Project %s already has a %s Lead running in pane %s", project.Name, liveLead.Agent, liveLead.PaneID), "Pass `--replace` to stop and replace it")
 	}
 	replacedLeadPaneID := ""
 	if parsed.Replace && liveLead != nil {
@@ -572,7 +572,7 @@ func (s *Service) upCore(ctx *axi.Context, parsed upArgs) (returnErr error) {
 	}
 	binary, err := directAgentCommand(kind)
 	if err != nil {
-		return axi.Failure("agent_kind_unknown", "could not start Lead agent "+kind, false, err.Error())
+		return cli.Fail("config_invalid", "could not start Lead agent "+kind+": "+err.Error())
 	}
 	s.pendingLead = &leadExecPlan{
 		ProjectID: project.ID, PaneID: leadPane.PaneID, WorkspaceID: callerWorkspaceID,

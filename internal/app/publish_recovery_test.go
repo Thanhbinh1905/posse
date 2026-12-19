@@ -22,7 +22,7 @@ func TestPublishDuringProjectRecoveryReturnsRetryableError(t *testing.T) {
 	t.Cleanup(func() { projectRecoveryWait = previous })
 
 	code, output, stderr := f.run("publish", "Worker completion summary")
-	if code != 1 || strings.Contains(output, "internal_error") || !strings.Contains(output, "project_recovery_running") || !strings.Contains(output, "\"project_recovery_running\",\"project recovery is still running for shop\",true") {
+	if code != 1 || strings.Contains(output, "internal_error") || !strings.Contains(output, "worker_limit") || !strings.Contains(output, "\"worker_limit\",\"project recovery is still running for shop\",true") {
 		t.Fatalf("publish during recovery: %d %s %s", code, output, stderr)
 	}
 	if got := strings.TrimSpace(gitTest(t, f.remote, "for-each-ref", "--format=%(refname)", "refs/heads/posse/")); got != "" {

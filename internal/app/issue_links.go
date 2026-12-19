@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/dispatch"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
@@ -56,7 +56,7 @@ func readTaskBrief(home string, project store.Project, task store.Task) (dispatc
 	}
 	brief, err := dispatch.ParseHistoricalBriefText(string(contents))
 	if err != nil {
-		return dispatch.Brief{}, axi.Failure("brief_invalid", "could not parse the Task Brief", false, err.Error())
+		return dispatch.Brief{}, cli.Fail("brief_invalid", "could not parse the Task Brief: "+err.Error())
 	}
 	return brief, nil
 }

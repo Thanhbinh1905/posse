@@ -15,7 +15,7 @@ func TestStartRefusesMissingDefaultBranchBeforeAdmission(t *testing.T) {
 	gitTest(t, f.repo, "checkout", "-q", "-b", "other")
 	gitTest(t, f.repo, "branch", "-D", "main")
 	output := outcomeCLI(t, f.service, 1, "start", "--brief", f.brief, "--name", "no-main")
-	if !strings.Contains(output, "default_branch_missing") || !strings.Contains(output, "git branch main <commit>") {
+	if !strings.Contains(output, "git_failed") || !strings.Contains(output, "git branch main <commit>") {
 		t.Fatalf("start did not name the missing default branch and its fix: %s", output)
 	}
 	tasks, err := f.db.Tasks(context.Background(), f.project.ID, true)
@@ -44,7 +44,7 @@ func TestStartUsesFreshOriginDefaultBranchWhenProjectCheckoutIsBehind(t *testing
 	gitTest(t, advance, "commit", "-q", "-m", "advance origin main")
 	gitTest(t, advance, "push", "-q", "origin", "HEAD:main")
 	output := outcomeCLI(t, f.service, 0, "start", "--brief", f.brief, "--name", "fresh-origin")
-	if strings.Contains(output, "default_branch_missing") {
+	if strings.Contains(output, "git_failed") {
 		t.Fatalf("start refused the fresh origin default branch: %s", output)
 	}
 	tasks, err := f.db.Tasks(context.Background(), f.project.ID, true)
@@ -71,7 +71,7 @@ func TestStartUsesLocalDefaultBranchWhenItIsAheadOfOrigin(t *testing.T) {
 	gitTest(t, f.repo, "add", "local-advance.txt")
 	gitTest(t, f.repo, "commit", "-q", "-m", "advance local main")
 	output := outcomeCLI(t, f.service, 0, "start", "--brief", f.brief, "--name", "local-ahead")
-	if strings.Contains(output, "default_branch_missing") {
+	if strings.Contains(output, "git_failed") {
 		t.Fatalf("start refused the local default branch: %s", output)
 	}
 	tasks, err := f.db.Tasks(context.Background(), f.project.ID, true)
@@ -96,7 +96,7 @@ func TestStartAcceptsOriginOnlyDefaultBranch(t *testing.T) {
 	gitTest(t, f.repo, "checkout", "-q", "-b", "other")
 	gitTest(t, f.repo, "branch", "-D", "main")
 	output := outcomeCLI(t, f.service, 0, "start", "--brief", f.brief, "--name", "origin-main")
-	if strings.Contains(output, "default_branch_missing") {
+	if strings.Contains(output, "git_failed") {
 		t.Fatalf("start refused an origin-only default branch: %s", output)
 	}
 	tasks, err := f.db.Tasks(context.Background(), f.project.ID, true)

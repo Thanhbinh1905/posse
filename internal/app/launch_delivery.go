@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/dispatch"
 	"github.com/thanhbinh1905/posse/internal/herdr"
@@ -60,8 +61,7 @@ func (s *Service) retryPendingLaunches(ctx context.Context, db *store.DB, projec
 				}
 				continue
 			}
-			var failure *axi.Error
-			if !errors.As(err, &failure) || failure.Code != "pane_focused" && failure.Code != "agent_blocked" {
+			if !cli.Is(err, "pane_focused", "agent_blocked") {
 				return err
 			}
 		}
@@ -287,8 +287,7 @@ func (s *Service) admitQueuedTask(ctx context.Context, db *store.DB, home string
 		checkBranch = taskBranchAvailableForBranch
 	}
 	if err := checkBranch(ctx, db, project, branch, members); err != nil {
-		var failure *axi.Error
-		if errors.Is(err, store.ErrTaskBranchExists) || errors.As(err, &failure) && failure.Code == "branch_exists" {
+		if errors.Is(err, store.ErrTaskBranchExists) || cli.Is(err, "sandbox_exists") {
 			current, lookupErr := db.TaskByID(ctx, project.ID, queued.ID)
 			if lookupErr != nil {
 				return false, lookupErr

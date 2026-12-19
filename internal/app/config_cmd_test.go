@@ -413,7 +413,7 @@ func TestConfigSetRefusesNoMistakesWithItsReplacement(t *testing.T) {
 		errorsOut.Reset()
 		code := cli.Run([]string{"config", "set", key, "no-mistakes", "--project", "shop"})
 		text := output.String() + errorsOut.String()
-		if code != 1 || !strings.Contains(text, "config_migration_required") || !strings.Contains(text, key+": no-mistakes was removed; use "+replacement) ||
+		if code != 1 || !strings.Contains(text, "config_invalid") || !strings.Contains(text, key+": no-mistakes was removed; use "+replacement) ||
 			!strings.Contains(text, "posse config set "+key+" "+replacement+" --project shop") {
 			t.Fatalf("config set %s no-mistakes: code=%d output=%s", key, code, text)
 		}
@@ -708,7 +708,7 @@ func TestConfigSetUpProjectsIsUserOnlyAndNamesRegisteredProjects(t *testing.T) {
 		t.Fatalf("Lead set up.projects without the User's approval: code=%d output=%s", code, output)
 	}
 	t.Setenv("HERDR_PANE_ID", "")
-	if code, output := runCLI(t, service, "config", "set", "up.projects", `["shop", "ghost"]`); code != 1 || !strings.Contains(output, "project_unknown") || !strings.Contains(output, "ghost") {
+	if code, output := runCLI(t, service, "config", "set", "up.projects", `["shop", "ghost"]`); code != 1 || !strings.Contains(output, "project_not_found") || !strings.Contains(output, "ghost") {
 		t.Fatalf("up.projects accepted an unknown Project: code=%d output=%s", code, output)
 	}
 	if _, err := os.Stat(globalPath); !os.IsNotExist(err) {
