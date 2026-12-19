@@ -193,24 +193,12 @@ esac
 		_ = db.Close()
 		t.Fatal(err)
 	}
-	sandboxes, err := db.Sandboxes(context.Background(), f.projectID)
-	if err != nil {
-		_ = db.Close()
-		t.Fatal(err)
-	}
-	var releasedSandbox store.Sandbox
-	for _, candidate := range sandboxes {
-		if candidate.ID == task.SandboxID {
-			releasedSandbox = candidate
-			break
-		}
-	}
 	_ = db.Close()
 	if approvals != 1 || quote != "User approved discarding this completed Task" || approvedTip != branchTip {
 		t.Fatalf("discard approval = %d, quote %q, tip %q; want one verbatim approval of %s", approvals, quote, approvedTip, branchTip)
 	}
-	if releasedSandbox.ID == 0 || releasedSandbox.State == "held" || releasedSandbox.TaskID != 0 {
-		t.Fatalf("discard did not release Sandbox %d: %#v", task.SandboxID, releasedSandbox)
+	if _, err := os.Stat(task.WorktreePath); !os.IsNotExist(err) {
+		t.Fatalf("Sandbox survived teardown: %v", err)
 	}
 	bundles, err := filepath.Glob(filepath.Join(f.home, "projects", "shop", "tasks", "t1", "discard", "*.bundle"))
 	if err != nil || len(bundles) != 1 {
@@ -304,11 +292,6 @@ done
 	if err != nil {
 		t.Fatal(err)
 	}
-	sandboxes, err := db.Sandboxes(context.Background(), f.projectID)
-	if err != nil {
-		_ = db.Close()
-		t.Fatal(err)
-	}
 	var approvals int
 	var quote, approvedTip string
 	if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*),MAX(user_quote),MAX(json_extract(answer_reason,'$.branch_sha')) FROM decisions WHERE origin LIKE 'authority:%' AND answer='approve' AND task_id=? AND kind='discard'`, task.ID).Scan(&approvals, &quote, &approvedTip); err != nil {
@@ -316,10 +299,8 @@ done
 		t.Fatal(err)
 	}
 	_ = db.Close()
-	for _, sandbox := range sandboxes {
-		if sandbox.ID == task.SandboxID && (sandbox.State == "held" || sandbox.TaskID != 0) {
-			t.Fatalf("cancellation kept the Sandbox held: %#v", sandbox)
-		}
+	if _, err := os.Stat(task.WorktreePath); !os.IsNotExist(err) {
+		t.Fatalf("Sandbox survived teardown: %v", err)
 	}
 	if approvals != 1 || quote != "destroy t3 now" {
 		t.Fatalf("cancellation approvals = %d, quote %q", approvals, quote)

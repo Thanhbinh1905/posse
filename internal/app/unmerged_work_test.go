@@ -13,7 +13,6 @@ import (
 
 func TestTeardownAllowsLocalBranchAlreadyContainedInTargetE2E(t *testing.T) {
 	fixture := newPRMergeFixture(t, "local", stateDone)
-	attachPRFixtureSandbox(t, fixture)
 	gitTest(t, fixture.repo, "branch", "release", "main")
 	target := filepath.Join(fixture.root, "target")
 	gitTest(t, fixture.repo, "worktree", "add", target, "release")
@@ -39,7 +38,6 @@ func TestTeardownAllowsLocalBranchAlreadyContainedInTargetE2E(t *testing.T) {
 
 func TestTeardownAllowsLocalBranchAlreadyContainedInRemoteTargetE2E(t *testing.T) {
 	fixture := newPRMergeFixture(t, "local", stateDone)
-	attachPRFixtureSandbox(t, fixture)
 	gitTest(t, fixture.repo, "branch", "release", "main")
 	gitTest(t, fixture.repo, "push", "origin", "posse/t1:refs/heads/release")
 	gitTest(t, fixture.repo, "fetch", "origin", "refs/heads/release:refs/remotes/origin/release")
@@ -60,7 +58,6 @@ func TestTeardownAllowsLocalBranchAlreadyContainedInRemoteTargetE2E(t *testing.T
 func TestTeardownDoesNotDeleteBranchWhenAuthorizationCannotPersist(t *testing.T) {
 	fixture := newPRMergeFixture(t, "local", stateDone)
 	defer fixture.db.Close()
-	attachPRFixtureSandbox(t, fixture)
 	gitTest(t, fixture.repo, "branch", "release", "main")
 	target := filepath.Join(fixture.root, "target")
 	gitTest(t, fixture.repo, "worktree", "add", target, "release")
@@ -136,18 +133,6 @@ func prepareBranchRemovalRetry(t *testing.T) (*prMergeFixture, store.Action, str
 	t.Helper()
 	ctx := context.Background()
 	fixture := newPRMergeFixture(t, "local", stateWorking)
-	attachPRFixtureSandbox(t, fixture)
-	sandbox, err := fixture.db.SandboxByTask(ctx, fixture.task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.db.UpdateTaskSandboxPath(ctx, fixture.task.ID, sandbox.ID, sandbox.Path); err != nil {
-		t.Fatal(err)
-	}
-	fixture.task, err = fixture.db.TaskByID(ctx, fixture.project.ID, fixture.task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
 	gitTest(t, fixture.worktree, "reset", "--hard", "main")
 	gitTest(t, fixture.repo, "update-ref", "refs/heads/posse/t1", "refs/heads/main")
 	previousPaneID, hadPaneID := os.LookupEnv("HERDR_PANE_ID")
@@ -160,7 +145,8 @@ func prepareBranchRemovalRetry(t *testing.T) (*prMergeFixture, store.Action, str
 	} else if err := os.Unsetenv("HERDR_PANE_ID"); err != nil {
 		t.Fatal(err)
 	}
-	fixture.task, err = fixture.db.TaskByID(ctx, fixture.project.ID, fixture.task.ID)
+	task, err := fixture.db.TaskByID(ctx, fixture.project.ID, fixture.task.ID)
+	fixture.task = task
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,89 +174,15 @@ func recordBranchRemovalAuthorization(t *testing.T, fixture *prMergeFixture, int
 	}
 }
 
-func TestTeardownCLIResumesInterruptedSandboxRelease(t *testing.T) {
-	ctx := context.Background()
-	fixture := newPRMergeFixture(t, "local", stateWorking)
-	defer fixture.db.Close()
-	attachPRFixtureSandbox(t, fixture)
-	sandbox, err := fixture.db.SandboxByTask(ctx, fixture.task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.db.UpdateTaskSandboxPath(ctx, fixture.task.ID, sandbox.ID, sandbox.Path); err != nil {
-		t.Fatal(err)
-	}
-	fixture.task, err = fixture.db.TaskByID(ctx, fixture.project.ID, fixture.task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	gitTest(t, fixture.worktree, "reset", "--hard", "main")
-	gitTest(t, fixture.repo, "update-ref", "refs/heads/posse/t1", "refs/heads/main")
-	previousPaneID, hadPaneID := os.LookupEnv("HERDR_PANE_ID")
-	t.Setenv("HERDR_PANE_ID", fixture.task.PaneID)
-	if code, output, stderr := fixture.run("signal", "done", "No change needed", "--no-change"); code != 0 {
-		t.Fatalf("record no-change done Signal: %d %s %s", code, output, stderr)
-	}
-	if hadPaneID {
-		t.Setenv("HERDR_PANE_ID", previousPaneID)
-	} else if err := os.Unsetenv("HERDR_PANE_ID"); err != nil {
-		t.Fatal(err)
-	}
-	fixture.task, err = fixture.db.TaskByID(ctx, fixture.project.ID, fixture.task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := resetWorktree(ctx, sandbox.Path, projectRepoTarget(fixture.project), "warm", false); err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.db.BeginSandboxRelease(ctx, sandbox.ID, fixture.task.ID); err != nil {
-		t.Fatal(err)
-	}
-	fixture.task, err = fixture.db.TaskByID(ctx, fixture.project.ID, fixture.task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pending, err := taskSandboxReleasePending(ctx, fixture.db, fixture.project.ID, fixture.task)
-	if err != nil || !pending {
-		t.Fatalf("Task in interrupted release state = pending %t, err %v", pending, err)
-	}
-	completed, err := taskSandboxReleaseComplete(ctx, fixture.db, fixture.project.ID, fixture.task)
-	if err != nil || completed {
-		t.Fatalf("pending release reported completed = %t, err %v", completed, err)
-	}
-	removeFixtureTaskPane(fixture)
-	code, output, stderr := fixture.run("close", "t1")
-	updated, err := fixture.db.TaskByID(ctx, fixture.project.ID, fixture.task.ID)
-	if code != 0 || err != nil || updated.State != store.StateClosed {
-		t.Fatalf("teardown did not resume releasing Sandbox: code=%d output=%s stderr=%s Task=%#v err=%v", code, output, stderr, updated, err)
-	}
-	released, err := fixture.db.Sandboxes(ctx, fixture.project.ID)
-	if err != nil || len(released) != 1 || released[0].State != "idle" || released[0].TaskID != 0 {
-		t.Fatalf("Sandbox after interrupted release = %#v, %v", released, err)
-	}
-}
-
 func TestTeardownCLIRefusesMissingTaskBranchWithoutRemovalEvidence(t *testing.T) {
 	ctx := context.Background()
 	fixture := newPRMergeFixture(t, "local", stateWorking)
 	defer fixture.db.Close()
-	attachPRFixtureSandbox(t, fixture)
 	var err error
 	fixture.task, err = fixture.db.TaskByID(ctx, fixture.project.ID, fixture.task.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sandbox, err := fixture.db.SandboxByTask(ctx, fixture.task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.db.UpdateTaskSandboxPath(ctx, fixture.task.ID, sandbox.ID, sandbox.Path); err != nil {
-		t.Fatal(err)
-	}
-	fixture.task, err = fixture.db.TaskByID(ctx, fixture.project.ID, fixture.task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
 	gitTest(t, fixture.worktree, "reset", "--hard", "main")
 	gitTest(t, fixture.repo, "update-ref", "refs/heads/posse/t1", "refs/heads/main")
 	previousPaneID, hadPaneID := os.LookupEnv("HERDR_PANE_ID")
@@ -287,22 +199,8 @@ func TestTeardownCLIRefusesMissingTaskBranchWithoutRemovalEvidence(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := resetWorktree(ctx, sandbox.Path, projectRepoTarget(fixture.project), "warm", false); err != nil {
+	if err := fixture.service.releaseTaskSandbox(ctx, fixture.db, fixture.project, fixture.task, "warm", false); err != nil {
 		t.Fatal(err)
-	}
-	if err := fixture.db.BeginSandboxRelease(ctx, sandbox.ID, fixture.task.ID); err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.db.FinishSandboxRelease(ctx, sandbox.ID, fixture.task.ID); err != nil {
-		t.Fatal(err)
-	}
-	fixture.task, err = fixture.db.TaskByID(ctx, fixture.project.ID, fixture.task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	completed, err := taskSandboxReleaseComplete(ctx, fixture.db, fixture.project.ID, fixture.task)
-	if err != nil || !completed {
-		t.Fatalf("Task release state = completed %t, err %v", completed, err)
 	}
 	gitTest(t, fixture.repo, "branch", "-D", fixture.task.Branch)
 	code, output, stderr := fixture.run("close", "t1")
@@ -315,37 +213,11 @@ func TestTeardownCLIRefusesMissingTaskBranchWithoutRemovalEvidence(t *testing.T)
 	}
 }
 
-func TestTeardownCLIRefusesAmbiguousSandboxOwnership(t *testing.T) {
-	fixture := newPRMergeFixture(t, "local", stateDone)
-	defer fixture.db.Close()
-	attachPRFixtureSandbox(t, fixture)
-	task, err := fixture.db.TaskByID(context.Background(), fixture.project.ID, fixture.task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	fixture.task = task
-	sandbox, err := fixture.db.SandboxByTask(context.Background(), fixture.task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.db.UpdateTaskSandboxPath(context.Background(), fixture.task.ID, sandbox.ID, sandbox.Path); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE mounts SET state='broken',task_id=NULL,released_at=acquired_at+1 WHERE id=?`, sandbox.ID); err != nil {
-		t.Fatal(err)
-	}
-	code, output, stderr := fixture.run("close", "t1")
-	if code == 0 || !strings.Contains(output+stderr, "Task Sandbox ownership is ambiguous") {
-		t.Fatalf("teardown accepted ambiguous Sandbox ownership: code=%d output=%s stderr=%s", code, output, stderr)
-	}
-}
-
 func TestTeardownCLIRefusesTaskCommitsAndDirtyWork(t *testing.T) {
 	for _, scenario := range []string{"commit", "dirty"} {
 		t.Run(scenario, func(t *testing.T) {
 			fixture := newPRMergeFixture(t, "local", stateDone)
 			defer fixture.db.Close()
-			attachPRFixtureSandbox(t, fixture)
 			if scenario == "commit" {
 				gitTest(t, fixture.worktree, "commit", "--allow-empty", "-m", "unmerged Task work")
 			} else if err := os.WriteFile(filepath.Join(fixture.worktree, "dirty.txt"), []byte("uncommitted Task work\n"), 0o600); err != nil {

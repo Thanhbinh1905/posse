@@ -379,13 +379,12 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 		return cli.Fail("worker_limit", "Worker limit was reached during spawn")
 	}
 	kind := taskKind(cfg, task)
-	var sandbox store.Sandbox
 	err = s.runActionStep(ctx.Context, db, intent, "sandbox.acquire", func() error {
 		var acquireErr error
 		if project.IsWorkspace() {
-			sandbox, acquireErr = s.acquireWorkspaceSandbox(ctx.Context, db, project, task, members, home, cfg.Pool.Clean, cfg.Pool.Setup, plan.Execution.RootContext)
+			task.WorktreePath, acquireErr = s.acquireWorkspaceSandbox(ctx.Context, db, project, task, members, home, cfg.Pool.Clean, cfg.Pool.Setup, plan.Execution.RootContext)
 		} else {
-			sandbox, acquireErr = acquireSandbox(ctx.Context, db, project, task, home, cfg.Pool.Clean, cfg.Pool.Setup)
+			task.WorktreePath, acquireErr = acquireSandbox(ctx.Context, db, project, task, home, cfg.Pool.Clean, cfg.Pool.Setup)
 		}
 		return acquireErr
 	})
@@ -393,12 +392,10 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 		_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, err.Error())
 		return err
 	}
-	task.SandboxID = sandbox.ID
-	task.WorktreePath = sandbox.Path
 	var opened openedTab
 	err = s.runActionStep(ctx.Context, db, intent, "pane.open", func() error {
 		var callErr error
-		opened, callErr = s.openWorkerTab(ctx.Context, db, home, project, task, sandbox.Path, kind)
+		opened, callErr = s.openWorkerTab(ctx.Context, db, home, project, task, task.WorktreePath, kind)
 		return callErr
 	})
 	if err != nil {
@@ -429,7 +426,7 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 		return err
 	}
 	s.relabelProjectTabs(ctx.Context, db, project)
-	worktreePath := filepath.Clean(sandbox.Path)
+	worktreePath := filepath.Clean(task.WorktreePath)
 	if kindConfig, ok := cfg.Kinds[resolution.Resolved.Kind]; ok {
 		prepareErr := s.runActionStep(ctx.Context, db, intent, "repository.prepare", func() error {
 			if project.IsWorkspace() && kindConfig.Prepare == "claude-trust" {
@@ -960,6 +957,8 @@ func (s *Service) failSpawn(ctx context.Context, db *store.DB, project store.Pro
 			cfg, _ := config.Load(home, project.Name)
 			if releaseErr := s.releaseTaskSandbox(ctx, db, project, task, cfg.Pool.Clean, false); releaseErr != nil {
 				reason += "; Sandbox release failed: " + releaseErr.Error()
+			} else if err := db.SetTaskWorktree(ctx, task.ID, ""); err != nil {
+				reason += "; clearing Sandbox path failed: " + err.Error()
 			}
 		}
 	}
@@ -1759,7 +1758,7 @@ type relaunchResult struct {
 }
 
 func (s *Service) relaunchTask(ctx context.Context, db *store.DB, home string, project store.Project, cfg config.Config, task store.Task, requestedProfile string) (relaunchResult, error) {
-	result, err := s.relaunchTaskAttempt(ctx, db, home, project, cfg, task, requestedProfile, false)
+	result, err := s.relaunchTaskAttempt(ctx, db, home, project, cfg, task, requestedProfile, false, 0)
 	return result, err
 }
 
@@ -1767,7 +1766,7 @@ func relaunchNeedsPlanRevision(plan, revision *store.Plan) bool {
 	return plan != nil && revision != nil && len(revision.ChangedFields(*plan)) > 0
 }
 
-func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home string, project store.Project, cfg config.Config, task store.Task, requestedProfile string, automatic bool) (relaunchResult, error) {
+func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home string, project store.Project, cfg config.Config, task store.Task, requestedProfile string, automatic bool, limitID int64) (relaunchResult, error) {
 	failure := func(err error) (relaunchResult, error) { return relaunchResult{}, err }
 	if err := workerConfinementRequired(cfg.Sandbox.Confine); err != nil {
 		return failure(err)
@@ -1775,6 +1774,9 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 	current, err := db.TaskByID(ctx, project.ID, task.ID)
 	if err != nil {
 		return failure(err)
+	}
+	if limitID != 0 && current.Launches != task.Launches {
+		return failure(store.ErrStateRace)
 	}
 	task = current
 	// A completed Change Task keeps its state, so only an explicit relaunch
@@ -1886,19 +1888,21 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 	if plan != nil && plan.Execution.Mode == "in-place" {
 		return failure(cli.Fail("usage", "in-place execution was removed; this legacy Task cannot be relaunched", "Existing in-place Tasks remain readable and can be torn down"))
 	}
-	sandbox, sandboxErr := db.SandboxByTask(ctx, task.ID)
-	if sandboxErr != nil || sandbox.State != "held" || sandbox.TaskID != task.ID {
+	if task.WorktreePath == "" {
 		if neverStarted && plan != nil {
 			return s.relaunchNeverStarted(ctx, db, home, project, task, plan, revision)
 		}
-		return failure(cli.Fail("worker_exited", "Task Sandbox is not held and the Task has prior work, so it cannot be relaunched", "Inspect the Task and its Pool Sandbox, or discard the Task"))
+		return failure(cli.Fail("worker_exited", "Task has prior work but no recorded Sandbox, so it cannot be relaunched", "Inspect the Task or discard it"))
 	}
-	if task.WorktreePath == "" || task.Branch == "" {
+	if task.Branch == "" {
 		return failure(cli.Fail("worker_exited", "Task has no recorded Sandbox or branch"))
 	}
 	launch := task.Launches + 1
-	payload := marshalJSON(map[string]any{"previous_launch": task.Launches, "profile": requestedProfile})
-	intent, err := s.startTaskActionWithPayload(ctx, db, project.ID, task.ID, "relaunch", payload)
+	payload := map[string]any{"previous_launch": task.Launches, "profile": requestedProfile}
+	if limitID != 0 {
+		payload["usage_limit"] = limitID
+	}
+	intent, err := s.startTaskActionWithInitialStep(ctx, db, project.ID, task.ID, "relaunch", marshalJSON(payload), "started", limitID)
 	if err != nil {
 		return failure(cli.Fail("intent_active", "Task already has an unfinished command: "+err.Error()).WithRetry(true))
 	}

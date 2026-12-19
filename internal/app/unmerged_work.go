@@ -124,8 +124,7 @@ func (s *Service) failedStartEmpty(ctx context.Context, db *store.DB, project st
 	if err != nil || !neverStarted {
 		return false, err
 	}
-	sandbox, err := db.SandboxByTask(ctx, task.ID)
-	if err != nil || sandbox.State != "held" || sandbox.TaskID != task.ID {
+	if task.WorktreePath == "" {
 		return false, nil
 	}
 	work, err := s.unmergedWork(ctx, project, task)

@@ -6,8 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/thanhbinh1905/posse/internal/store"
 )
 
 func TestReleaseWorkspaceSandboxResetsSubmoduleGitlinkDrift(t *testing.T) {
@@ -41,7 +39,7 @@ func TestReleaseWorkspaceSandboxResetsSubmoduleGitlinkDrift(t *testing.T) {
 	if err := os.WriteFile(unsaved, []byte("keep\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := releaseWorkspaceSandbox(ctx, f.db, f.project, store.Sandbox{Path: f.task.WorktreePath, TaskID: f.task.ID}, "warm", f.service.removeSandbox); err == nil || !strings.Contains(err.Error(), "vendor/sub") {
+	if err := releaseWorkspaceSandbox(ctx, f.db, f.project, f.task, "warm", f.service.removeSandbox); err == nil || !strings.Contains(err.Error(), "vendor/sub") {
 		t.Fatalf("release error = %v, want unsaved submodule path vendor/sub", err)
 	}
 	if err := os.Remove(unsaved); err != nil {
@@ -57,7 +55,7 @@ func TestReleaseWorkspaceSandboxResetsSubmoduleGitlinkDrift(t *testing.T) {
 	}
 	want := strings.TrimSpace(gitTest(t, memberRoot, "rev-parse", "HEAD:vendor/sub"))
 
-	if err := releaseWorkspaceSandbox(ctx, f.db, f.project, store.Sandbox{Path: f.task.WorktreePath, TaskID: f.task.ID}, "warm", f.service.removeSandbox); err != nil {
+	if err := releaseWorkspaceSandbox(ctx, f.db, f.project, f.task, "warm", f.service.removeSandbox); err != nil {
 		t.Fatal(err)
 	}
 	got := strings.TrimSpace(gitTest(t, worktree, "-C", "vendor/sub", "rev-parse", "HEAD"))

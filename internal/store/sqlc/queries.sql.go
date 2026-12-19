@@ -10,23 +10,6 @@ import (
 	"database/sql"
 )
 
-const acquireIdleSandbox = `-- name: AcquireIdleSandbox :execresult
-UPDATE mounts SET state = 'held', task_id = ?, acquired_at = ?, released_at = 0
-WHERE mounts.id = (
-  SELECT candidate.id FROM mounts candidate WHERE candidate.project_id = ? AND candidate.state = 'idle' ORDER BY candidate.n LIMIT 1
-) AND mounts.state = 'idle'
-`
-
-type AcquireIdleSandboxParams struct {
-	TaskID     sql.NullInt64
-	AcquiredAt int64
-	ProjectID  int64
-}
-
-func (q *Queries) AcquireIdleSandbox(ctx context.Context, arg AcquireIdleSandboxParams) (sql.Result, error) {
-	return q.db.ExecContext(ctx, acquireIdleSandbox, arg.TaskID, arg.AcquiredAt, arg.ProjectID)
-}
-
 const activeWorkerCount = `-- name: ActiveWorkerCount :one
 SELECT COUNT(*) FROM tasks
 WHERE tasks.project_id = ?1 AND tasks.id != ?2 AND state = 'active' AND landed_ref = '' AND (
@@ -40,9 +23,7 @@ WHERE tasks.project_id = ?1 AND tasks.id != ?2 AND state = 'active' AND landed_r
       AND s.at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id = tasks.id AND kind IN ('launch', 'relaunch')), 0)
       AND s.at > COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id = tasks.id), 0)
   ), '') = 'done' AND (
-    (pane_id != '' AND agent_absent_since = 0) OR EXISTS (
-      SELECT 1 FROM mounts WHERE mounts.task_id = tasks.id AND mounts.state IN ('held', 'releasing')
-    )
+    (pane_id != '' AND agent_absent_since = 0) OR worktree_path != ''
   )
 )
 `
@@ -57,72 +38,6 @@ func (q *Queries) ActiveWorkerCount(ctx context.Context, arg ActiveWorkerCountPa
 	var count int64
 	err := row.Scan(&count)
 	return count, err
-}
-
-const allResourceLeases = `-- name: AllResourceLeases :many
-SELECT id, resource_type, scope_root, scope_path, owner_project_id,
-       COALESCE(owner_task_id, 0), owner, source_key, custody_token, intent_id,
-       COALESCE(mount_id, 0), owner_pid, owner_boot_id, owner_start_time, custody, acquired_at
-FROM resource_leases ORDER BY id
-`
-
-type AllResourceLeasesRow struct {
-	ID             int64
-	ResourceType   string
-	ScopeRoot      string
-	ScopePath      string
-	OwnerProjectID int64
-	OwnerTaskID    int64
-	Owner          string
-	SourceKey      string
-	CustodyToken   string
-	IntentID       int64
-	SandboxID      int64
-	OwnerPid       int64
-	OwnerBootID    string
-	OwnerStartTime string
-	Custody        string
-	AcquiredAt     int64
-}
-
-func (q *Queries) AllResourceLeases(ctx context.Context) ([]AllResourceLeasesRow, error) {
-	rows, err := q.db.QueryContext(ctx, allResourceLeases)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []AllResourceLeasesRow{}
-	for rows.Next() {
-		var i AllResourceLeasesRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.ResourceType,
-			&i.ScopeRoot,
-			&i.ScopePath,
-			&i.OwnerProjectID,
-			&i.OwnerTaskID,
-			&i.Owner,
-			&i.SourceKey,
-			&i.CustodyToken,
-			&i.IntentID,
-			&i.SandboxID,
-			&i.OwnerPid,
-			&i.OwnerBootID,
-			&i.OwnerStartTime,
-			&i.Custody,
-			&i.AcquiredAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const allocateLeadLaunch = `-- name: AllocateLeadLaunch :one
@@ -163,20 +78,6 @@ func (q *Queries) AllocateTaskSequence(ctx context.Context, projectID int64) (in
 	return column_1, err
 }
 
-const breakSandbox = `-- name: BreakSandbox :exec
-UPDATE mounts SET state = 'broken', task_id = NULL, released_at = ? WHERE id = ?
-`
-
-type BreakSandboxParams struct {
-	ReleasedAt int64
-	ID         int64
-}
-
-func (q *Queries) BreakSandbox(ctx context.Context, arg BreakSandboxParams) error {
-	_, err := q.db.ExecContext(ctx, breakSandbox, arg.ReleasedAt, arg.ID)
-	return err
-}
-
 const clearDownProjectLead = `-- name: ClearDownProjectLead :exec
 UPDATE projects SET lead_pane_id = '', lead_label = '', lead_absent_since = 0 WHERE id = ? AND down_at != 0
 `
@@ -207,61 +108,6 @@ type ClearTaskGatedSHAParams struct {
 func (q *Queries) ClearTaskGatedSHA(ctx context.Context, arg ClearTaskGatedSHAParams) error {
 	_, err := q.db.ExecContext(ctx, clearTaskGatedSHA, arg.UpdatedAt, arg.ID)
 	return err
-}
-
-const countResourceLeasesByIntent = `-- name: CountResourceLeasesByIntent :one
-SELECT COUNT(*) FROM resource_leases WHERE intent_id = ?
-`
-
-func (q *Queries) CountResourceLeasesByIntent(ctx context.Context, intentID int64) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countResourceLeasesByIntent, intentID)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
-const deleteResourceLease = `-- name: DeleteResourceLease :execresult
-DELETE FROM resource_leases WHERE id = ? AND custody_token = ?
-`
-
-type DeleteResourceLeaseParams struct {
-	ID           int64
-	CustodyToken string
-}
-
-func (q *Queries) DeleteResourceLease(ctx context.Context, arg DeleteResourceLeaseParams) (sql.Result, error) {
-	return q.db.ExecContext(ctx, deleteResourceLease, arg.ID, arg.CustodyToken)
-}
-
-const deleteResourceLeaseBySandbox = `-- name: DeleteResourceLeaseBySandbox :exec
-DELETE FROM resource_leases WHERE mount_id = ?
-`
-
-func (q *Queries) DeleteResourceLeaseBySandbox(ctx context.Context, mountID sql.NullInt64) error {
-	_, err := q.db.ExecContext(ctx, deleteResourceLeaseBySandbox, mountID)
-	return err
-}
-
-const deleteResourceLeasesByIntent = `-- name: DeleteResourceLeasesByIntent :exec
-DELETE FROM resource_leases WHERE intent_id = ?
-`
-
-func (q *Queries) DeleteResourceLeasesByIntent(ctx context.Context, intentID int64) error {
-	_, err := q.db.ExecContext(ctx, deleteResourceLeasesByIntent, intentID)
-	return err
-}
-
-const deleteSandbox = `-- name: DeleteSandbox :execresult
-DELETE FROM mounts WHERE id = ? AND project_id = ? AND state IN ('idle', 'broken')
-`
-
-type DeleteSandboxParams struct {
-	ID        int64
-	ProjectID int64
-}
-
-func (q *Queries) DeleteSandbox(ctx context.Context, arg DeleteSandboxParams) (sql.Result, error) {
-	return q.db.ExecContext(ctx, deleteSandbox, arg.ID, arg.ProjectID)
 }
 
 const insertNotice = `-- name: InsertNotice :execresult
@@ -311,76 +157,6 @@ func (q *Queries) InsertProject(ctx context.Context, arg InsertProjectParams) (s
 		arg.CreatedAt,
 		arg.LastActivityAt,
 		arg.ProjectUuid,
-	)
-}
-
-const insertResourceLease = `-- name: InsertResourceLease :execresult
-INSERT INTO resource_leases(resource_type, scope_root, scope_path, owner_project_id,
-    owner_task_id, owner, source_key, custody_token, intent_id, mount_id,
-    owner_pid, owner_boot_id, owner_start_time, custody, acquired_at)
-VALUES (?, ?, ?, ?, NULLIF(?, 0), ?, ?, ?, ?, NULLIF(?, 0), ?, ?, ?, ?, ?)
-`
-
-type InsertResourceLeaseParams struct {
-	ResourceType   string
-	ScopeRoot      string
-	ScopePath      string
-	OwnerProjectID int64
-	NULLIF         interface{}
-	Owner          string
-	SourceKey      string
-	CustodyToken   string
-	IntentID       int64
-	NULLIF_2       interface{}
-	OwnerPid       int64
-	OwnerBootID    string
-	OwnerStartTime string
-	Custody        string
-	AcquiredAt     int64
-}
-
-func (q *Queries) InsertResourceLease(ctx context.Context, arg InsertResourceLeaseParams) (sql.Result, error) {
-	return q.db.ExecContext(ctx, insertResourceLease,
-		arg.ResourceType,
-		arg.ScopeRoot,
-		arg.ScopePath,
-		arg.OwnerProjectID,
-		arg.NULLIF,
-		arg.Owner,
-		arg.SourceKey,
-		arg.CustodyToken,
-		arg.IntentID,
-		arg.NULLIF_2,
-		arg.OwnerPid,
-		arg.OwnerBootID,
-		arg.OwnerStartTime,
-		arg.Custody,
-		arg.AcquiredAt,
-	)
-}
-
-const insertSandbox = `-- name: InsertSandbox :execresult
-INSERT INTO mounts(project_id, n, path, state, task_id, acquired_at, released_at)
-VALUES (?, ?, ?, ?, ?, ?, 0)
-`
-
-type InsertSandboxParams struct {
-	ProjectID  int64
-	N          int64
-	Path       string
-	State      string
-	TaskID     sql.NullInt64
-	AcquiredAt int64
-}
-
-func (q *Queries) InsertSandbox(ctx context.Context, arg InsertSandboxParams) (sql.Result, error) {
-	return q.db.ExecContext(ctx, insertSandbox,
-		arg.ProjectID,
-		arg.N,
-		arg.Path,
-		arg.State,
-		arg.TaskID,
-		arg.AcquiredAt,
 	)
 }
 
@@ -506,7 +282,7 @@ func (q *Queries) InsertTask(ctx context.Context, arg InsertTaskParams) (sql.Res
 }
 
 const liveTasks = `-- name: LiveTasks :many
-SELECT id, project_id, seq, type, reviews_task_id, title, state, profile, dispatch_rule, landing_mode, autonomy_review, autonomy_land, branch, base_ref, worktree_path, herdr_workspace_id, pane_id, pane_label, agent_name, agent_session, pr_url, landed_ref, last_output_hash, last_worktree_hash, last_progress_at, agent_absent_since, created_at, updated_at, mount_id, launches, gated_sha, agent_server_started_at, idle_since, short_name, agent_session_kind, target_branch, pr_title, '' AS plan_json, report_kind, report_digest, report_manifest_json, containment_mode, containment_path, containment_marker, pane_shell_identity, agent_status, agent_status_since, plan_revision
+SELECT id, project_id, seq, type, reviews_task_id, title, state, profile, dispatch_rule, landing_mode, autonomy_review, autonomy_land, branch, base_ref, worktree_path, herdr_workspace_id, pane_id, pane_label, agent_name, agent_session, pr_url, landed_ref, last_output_hash, last_worktree_hash, last_progress_at, agent_absent_since, created_at, updated_at, launches, gated_sha, agent_server_started_at, idle_since, short_name, agent_session_kind, target_branch, pr_title, '' AS plan_json, report_kind, report_digest, report_manifest_json, containment_mode, containment_path, containment_marker, pane_shell_identity, agent_status, agent_status_since, plan_revision
 FROM tasks INDEXED BY tasks_project_state_idx
 WHERE project_id = ? AND state = 'active' AND landed_ref = '' AND COALESCE((
   SELECT CASE WHEN s.verb = 'done' AND tasks.type = 'change' THEN '' ELSE s.verb END FROM signals s WHERE s.id = (SELECT MAX(id) FROM signals WHERE task_id = tasks.id AND verb IN ('done', 'ask', 'fail'))
@@ -544,7 +320,6 @@ type LiveTasksRow struct {
 	AgentAbsentSince     int64
 	CreatedAt            int64
 	UpdatedAt            int64
-	SandboxID            sql.NullInt64
 	Launches             int64
 	GatedSha             string
 	AgentServerStartedAt string
@@ -604,7 +379,6 @@ func (q *Queries) LiveTasks(ctx context.Context, projectID int64) ([]LiveTasksRo
 			&i.AgentAbsentSince,
 			&i.CreatedAt,
 			&i.UpdatedAt,
-			&i.SandboxID,
 			&i.Launches,
 			&i.GatedSha,
 			&i.AgentServerStartedAt,
@@ -664,19 +438,6 @@ type MarkProjectDownParams struct {
 func (q *Queries) MarkProjectDown(ctx context.Context, arg MarkProjectDownParams) error {
 	_, err := q.db.ExecContext(ctx, markProjectDown, arg.DownAt, arg.ID)
 	return err
-}
-
-const markResourceLeaseForRecovery = `-- name: MarkResourceLeaseForRecovery :execresult
-UPDATE resource_leases SET custody = 'recovery' WHERE id = ? AND custody_token = ? AND custody = 'held'
-`
-
-type MarkResourceLeaseForRecoveryParams struct {
-	ID           int64
-	CustodyToken string
-}
-
-func (q *Queries) MarkResourceLeaseForRecovery(ctx context.Context, arg MarkResourceLeaseForRecoveryParams) (sql.Result, error) {
-	return q.db.ExecContext(ctx, markResourceLeaseForRecovery, arg.ID, arg.CustodyToken)
 }
 
 const mergedTaskCandidates = `-- name: MergedTaskCandidates :many
@@ -763,17 +524,6 @@ func (q *Queries) MoveQueuedTaskToFront(ctx context.Context, arg MoveQueuedTaskT
 		return 0, err
 	}
 	return result.RowsAffected()
-}
-
-const nextSandboxNumber = `-- name: NextSandboxNumber :one
-SELECT COALESCE(MAX(n), 0) + 1 FROM mounts WHERE project_id = ?
-`
-
-func (q *Queries) NextSandboxNumber(ctx context.Context, projectID int64) (int64, error) {
-	row := q.db.QueryRowContext(ctx, nextSandboxNumber, projectID)
-	var column_1 int64
-	err := row.Scan(&column_1)
-	return column_1, err
 }
 
 const nextTaskSeq = `-- name: NextTaskSeq :one
@@ -1193,21 +943,6 @@ func (q *Queries) QueuedTaskIDs(ctx context.Context, projectID int64) ([]int64, 
 	return items, nil
 }
 
-const releaseSandbox = `-- name: ReleaseSandbox :exec
-UPDATE mounts SET state = 'idle', task_id = NULL, released_at = ? WHERE id = ? AND task_id = ? AND state = 'held'
-`
-
-type ReleaseSandboxParams struct {
-	ReleasedAt int64
-	ID         int64
-	TaskID     sql.NullInt64
-}
-
-func (q *Queries) ReleaseSandbox(ctx context.Context, arg ReleaseSandboxParams) error {
-	_, err := q.db.ExecContext(ctx, releaseSandbox, arg.ReleasedAt, arg.ID, arg.TaskID)
-	return err
-}
-
 const resetProgress = `-- name: ResetProgress :exec
 UPDATE tasks SET last_output_hash = '', last_worktree_hash = '', last_progress_at = 0, updated_at = ?
 WHERE id = ? AND state = 'active'
@@ -1223,388 +958,25 @@ func (q *Queries) ResetProgress(ctx context.Context, arg ResetProgressParams) er
 	return err
 }
 
-const resourceLeaseBySource = `-- name: ResourceLeaseBySource :one
-SELECT id, resource_type, scope_root, scope_path, owner_project_id,
-       COALESCE(owner_task_id, 0), owner, source_key, custody_token, intent_id,
-       COALESCE(mount_id, 0), owner_pid, owner_boot_id, owner_start_time, custody, acquired_at
-FROM resource_leases WHERE source_key = ?
+const sandboxPaths = `-- name: SandboxPaths :many
+SELECT t.worktree_path FROM tasks t JOIN projects p ON p.id = t.project_id
+WHERE t.state != 'closed' AND t.worktree_path != '' AND t.worktree_path != p.root
+ORDER BY t.id DESC
 `
 
-type ResourceLeaseBySourceRow struct {
-	ID             int64
-	ResourceType   string
-	ScopeRoot      string
-	ScopePath      string
-	OwnerProjectID int64
-	OwnerTaskID    int64
-	Owner          string
-	SourceKey      string
-	CustodyToken   string
-	IntentID       int64
-	SandboxID      int64
-	OwnerPid       int64
-	OwnerBootID    string
-	OwnerStartTime string
-	Custody        string
-	AcquiredAt     int64
-}
-
-func (q *Queries) ResourceLeaseBySource(ctx context.Context, sourceKey string) (ResourceLeaseBySourceRow, error) {
-	row := q.db.QueryRowContext(ctx, resourceLeaseBySource, sourceKey)
-	var i ResourceLeaseBySourceRow
-	err := row.Scan(
-		&i.ID,
-		&i.ResourceType,
-		&i.ScopeRoot,
-		&i.ScopePath,
-		&i.OwnerProjectID,
-		&i.OwnerTaskID,
-		&i.Owner,
-		&i.SourceKey,
-		&i.CustodyToken,
-		&i.IntentID,
-		&i.SandboxID,
-		&i.OwnerPid,
-		&i.OwnerBootID,
-		&i.OwnerStartTime,
-		&i.Custody,
-		&i.AcquiredAt,
-	)
-	return i, err
-}
-
-const resourceLeasesByIntent = `-- name: ResourceLeasesByIntent :many
-SELECT id, resource_type, scope_root, scope_path, owner_project_id,
-       COALESCE(owner_task_id, 0), owner, source_key, custody_token, intent_id,
-       COALESCE(mount_id, 0), owner_pid, owner_boot_id, owner_start_time, custody, acquired_at
-FROM resource_leases WHERE intent_id = ? ORDER BY id
-`
-
-type ResourceLeasesByIntentRow struct {
-	ID             int64
-	ResourceType   string
-	ScopeRoot      string
-	ScopePath      string
-	OwnerProjectID int64
-	OwnerTaskID    int64
-	Owner          string
-	SourceKey      string
-	CustodyToken   string
-	IntentID       int64
-	SandboxID      int64
-	OwnerPid       int64
-	OwnerBootID    string
-	OwnerStartTime string
-	Custody        string
-	AcquiredAt     int64
-}
-
-func (q *Queries) ResourceLeasesByIntent(ctx context.Context, intentID int64) ([]ResourceLeasesByIntentRow, error) {
-	rows, err := q.db.QueryContext(ctx, resourceLeasesByIntent, intentID)
+func (q *Queries) SandboxPaths(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, sandboxPaths)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ResourceLeasesByIntentRow{}
+	items := []string{}
 	for rows.Next() {
-		var i ResourceLeasesByIntentRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.ResourceType,
-			&i.ScopeRoot,
-			&i.ScopePath,
-			&i.OwnerProjectID,
-			&i.OwnerTaskID,
-			&i.Owner,
-			&i.SourceKey,
-			&i.CustodyToken,
-			&i.IntentID,
-			&i.SandboxID,
-			&i.OwnerPid,
-			&i.OwnerBootID,
-			&i.OwnerStartTime,
-			&i.Custody,
-			&i.AcquiredAt,
-		); err != nil {
+		var worktree_path string
+		if err := rows.Scan(&worktree_path); err != nil {
 			return nil, err
 		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const resourceLeasesByProject = `-- name: ResourceLeasesByProject :many
-SELECT id, resource_type, scope_root, scope_path, owner_project_id,
-       COALESCE(owner_task_id, 0), owner, source_key, custody_token, intent_id,
-       COALESCE(mount_id, 0), owner_pid, owner_boot_id, owner_start_time, custody, acquired_at
-FROM resource_leases WHERE owner_project_id = ? ORDER BY id
-`
-
-type ResourceLeasesByProjectRow struct {
-	ID             int64
-	ResourceType   string
-	ScopeRoot      string
-	ScopePath      string
-	OwnerProjectID int64
-	OwnerTaskID    int64
-	Owner          string
-	SourceKey      string
-	CustodyToken   string
-	IntentID       int64
-	SandboxID      int64
-	OwnerPid       int64
-	OwnerBootID    string
-	OwnerStartTime string
-	Custody        string
-	AcquiredAt     int64
-}
-
-func (q *Queries) ResourceLeasesByProject(ctx context.Context, ownerProjectID int64) ([]ResourceLeasesByProjectRow, error) {
-	rows, err := q.db.QueryContext(ctx, resourceLeasesByProject, ownerProjectID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ResourceLeasesByProjectRow{}
-	for rows.Next() {
-		var i ResourceLeasesByProjectRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.ResourceType,
-			&i.ScopeRoot,
-			&i.ScopePath,
-			&i.OwnerProjectID,
-			&i.OwnerTaskID,
-			&i.Owner,
-			&i.SourceKey,
-			&i.CustodyToken,
-			&i.IntentID,
-			&i.SandboxID,
-			&i.OwnerPid,
-			&i.OwnerBootID,
-			&i.OwnerStartTime,
-			&i.Custody,
-			&i.AcquiredAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const resourceLeasesByScope = `-- name: ResourceLeasesByScope :many
-SELECT id, resource_type, scope_root, scope_path, owner_project_id,
-       COALESCE(owner_task_id, 0), owner, source_key, custody_token, intent_id,
-       COALESCE(mount_id, 0), owner_pid, owner_boot_id, owner_start_time, custody, acquired_at
-FROM resource_leases WHERE resource_type = ? AND scope_root = ? ORDER BY id
-`
-
-type ResourceLeasesByScopeParams struct {
-	ResourceType string
-	ScopeRoot    string
-}
-
-type ResourceLeasesByScopeRow struct {
-	ID             int64
-	ResourceType   string
-	ScopeRoot      string
-	ScopePath      string
-	OwnerProjectID int64
-	OwnerTaskID    int64
-	Owner          string
-	SourceKey      string
-	CustodyToken   string
-	IntentID       int64
-	SandboxID      int64
-	OwnerPid       int64
-	OwnerBootID    string
-	OwnerStartTime string
-	Custody        string
-	AcquiredAt     int64
-}
-
-func (q *Queries) ResourceLeasesByScope(ctx context.Context, arg ResourceLeasesByScopeParams) ([]ResourceLeasesByScopeRow, error) {
-	rows, err := q.db.QueryContext(ctx, resourceLeasesByScope, arg.ResourceType, arg.ScopeRoot)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ResourceLeasesByScopeRow{}
-	for rows.Next() {
-		var i ResourceLeasesByScopeRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.ResourceType,
-			&i.ScopeRoot,
-			&i.ScopePath,
-			&i.OwnerProjectID,
-			&i.OwnerTaskID,
-			&i.Owner,
-			&i.SourceKey,
-			&i.CustodyToken,
-			&i.IntentID,
-			&i.SandboxID,
-			&i.OwnerPid,
-			&i.OwnerBootID,
-			&i.OwnerStartTime,
-			&i.Custody,
-			&i.AcquiredAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const resourceSandboxLeases = `-- name: ResourceSandboxLeases :many
-SELECT id, mount_id FROM resource_leases WHERE mount_id IS NOT NULL ORDER BY id
-`
-
-type ResourceSandboxLeasesRow struct {
-	ID        int64
-	SandboxID sql.NullInt64
-}
-
-func (q *Queries) ResourceSandboxLeases(ctx context.Context) ([]ResourceSandboxLeasesRow, error) {
-	rows, err := q.db.QueryContext(ctx, resourceSandboxLeases)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ResourceSandboxLeasesRow{}
-	for rows.Next() {
-		var i ResourceSandboxLeasesRow
-		if err := rows.Scan(&i.ID, &i.SandboxID); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const sandboxByTask = `-- name: SandboxByTask :one
-SELECT id, project_id, n, path, state, task_id, acquired_at, released_at FROM mounts WHERE task_id = ?
-`
-
-func (q *Queries) SandboxByTask(ctx context.Context, taskID sql.NullInt64) (Sandbox, error) {
-	row := q.db.QueryRowContext(ctx, sandboxByTask, taskID)
-	var i Sandbox
-	err := row.Scan(
-		&i.ID,
-		&i.ProjectID,
-		&i.N,
-		&i.Path,
-		&i.State,
-		&i.TaskID,
-		&i.AcquiredAt,
-		&i.ReleasedAt,
-	)
-	return i, err
-}
-
-const sandboxResourceOwners = `-- name: SandboxResourceOwners :many
-SELECT m.id, m.project_id, p.name, m.n, m.path, m.state,
-       COALESCE(m.task_id, 0), COALESCE(t.seq, 0)
-FROM mounts m JOIN projects p ON p.id = m.project_id
-LEFT JOIN tasks t ON t.id = m.task_id
-WHERE m.state != 'idle' ORDER BY m.project_id, m.n
-`
-
-type SandboxResourceOwnersRow struct {
-	ID        int64
-	ProjectID int64
-	Name      string
-	N         int64
-	Path      string
-	State     string
-	TaskID    int64
-	Seq       int64
-}
-
-func (q *Queries) SandboxResourceOwners(ctx context.Context) ([]SandboxResourceOwnersRow, error) {
-	rows, err := q.db.QueryContext(ctx, sandboxResourceOwners)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []SandboxResourceOwnersRow{}
-	for rows.Next() {
-		var i SandboxResourceOwnersRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.ProjectID,
-			&i.Name,
-			&i.N,
-			&i.Path,
-			&i.State,
-			&i.TaskID,
-			&i.Seq,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const sandboxes = `-- name: Sandboxes :many
-SELECT id, project_id, n, path, state, task_id, acquired_at, released_at FROM mounts WHERE project_id = ? ORDER BY n
-`
-
-func (q *Queries) Sandboxes(ctx context.Context, projectID int64) ([]Sandbox, error) {
-	rows, err := q.db.QueryContext(ctx, sandboxes, projectID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []Sandbox{}
-	for rows.Next() {
-		var i Sandbox
-		if err := rows.Scan(
-			&i.ID,
-			&i.ProjectID,
-			&i.N,
-			&i.Path,
-			&i.State,
-			&i.TaskID,
-			&i.AcquiredAt,
-			&i.ReleasedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
+		items = append(items, worktree_path)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -2557,27 +1929,6 @@ func (q *Queries) UpdateTaskObservation(ctx context.Context, arg UpdateTaskObser
 		arg.IdleSince_2,
 		arg.AgentStatus_2,
 		arg.AgentStatusSince_2,
-	)
-	return err
-}
-
-const updateTaskSandbox = `-- name: UpdateTaskSandbox :exec
-UPDATE tasks SET mount_id = ?, worktree_path = ?, updated_at = ? WHERE id = ?
-`
-
-type UpdateTaskSandboxParams struct {
-	SandboxID    sql.NullInt64
-	WorktreePath string
-	UpdatedAt    int64
-	ID           int64
-}
-
-func (q *Queries) UpdateTaskSandbox(ctx context.Context, arg UpdateTaskSandboxParams) error {
-	_, err := q.db.ExecContext(ctx, updateTaskSandbox,
-		arg.SandboxID,
-		arg.WorktreePath,
-		arg.UpdatedAt,
-		arg.ID,
 	)
 	return err
 }

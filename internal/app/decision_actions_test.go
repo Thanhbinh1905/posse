@@ -28,7 +28,6 @@ func TestApprovedDiscardRequiresQuoteBeforeDestructiveWork(t *testing.T) {
 	f := newPRMergeFixture(t, "local", stateFailed)
 	defer f.db.Close()
 	ctx := context.Background()
-	sandbox := attachPRFixtureSandbox(t, f)
 	if err := declareForTest(ctx, f.db, f.task.ID, "failed"); err != nil {
 		t.Fatal(err)
 	}
@@ -50,8 +49,8 @@ func TestApprovedDiscardRequiresQuoteBeforeDestructiveWork(t *testing.T) {
 	if err != nil || legacyState(current) != stateFailed {
 		t.Fatalf("Task after refusal = %#v, %v", current, err)
 	}
-	currentSandbox, err := f.db.SandboxByTask(ctx, f.task.ID)
-	if err != nil || currentSandbox.ID != sandbox.ID || currentSandbox.State != "held" {
+	currentSandbox, err := f.db.TaskByID(ctx, f.project.ID, f.task.ID)
+	if err != nil || currentSandbox.WorktreePath != f.worktree {
 		t.Fatalf("Sandbox after refusal = %#v, %v", currentSandbox, err)
 	}
 	if _, err := os.Stat(f.worktree); err != nil {

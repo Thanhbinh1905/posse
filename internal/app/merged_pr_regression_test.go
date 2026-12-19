@@ -82,7 +82,6 @@ func TestMergedPRTeardownUsesMergeObservationWhenTargetBranchWasDeleted(t *testi
 	if _, err := fixture.db.ExecContext(ctx, `UPDATE tasks SET target_branch=? WHERE id=?`, targetBranch, fixture.task.ID); err != nil {
 		t.Fatal(err)
 	}
-	attachPRFixtureSandbox(t, fixture)
 	if err := fixture.db.UpdateTaskMerge(ctx, fixture.task.ID, "https://github.com/acme/shop/pull/17", ""); err != nil {
 		t.Fatal(err)
 	}

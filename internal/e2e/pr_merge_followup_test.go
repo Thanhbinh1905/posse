@@ -142,11 +142,7 @@ func TestMergeInterruptsFollowUpAndReleasesWorker(t *testing.T) {
 	if legacyState(task) != stateTornDown || task.MergedRef != merge {
 		t.Fatalf("merge left Worker open: state=%s ref=%s", task.State, task.MergedRef)
 	}
-	sandboxes, err := f.db.Sandboxes(context.Background(), f.project.ID)
-	if err != nil || len(sandboxes) != 1 || sandboxes[0].TaskID != 0 {
-		t.Fatalf("Sandbox retained: %#v %v", sandboxes, err)
-	}
-	assertSandboxUnlocked(t, f.env, f.repo, sandboxes[0].Path)
+	assertSandboxUnlocked(t, f.env, f.repo, candidate.WorktreePath)
 	f.requireNotice(t, "t1", "pr_merged")
 	if log, err := os.ReadFile(f.ghLog); err != nil || strings.Contains(string(log), "pr merge") {
 		t.Fatalf("watcher merged PR: %s %v", log, err)

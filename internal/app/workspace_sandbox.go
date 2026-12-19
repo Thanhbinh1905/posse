@@ -160,18 +160,17 @@ func memberBaseRef(target repoTarget, hasOrigin bool) string {
 	return "refs/heads/" + target.DefaultBranch
 }
 
-func (s *Service) acquireWorkspaceSandbox(ctx context.Context, db *store.DB, project store.Project, task store.Task, members []taskMember, home string, _ string, setup []string, rootContext string) (store.Sandbox, error) {
+func (s *Service) acquireWorkspaceSandbox(ctx context.Context, db *store.DB, project store.Project, task store.Task, members []taskMember, home string, _ string, setup []string, rootContext string) (string, error) {
 	path := filepath.Join(home, "tasks", project.Name, taskIDString(task.Seq), project.Name)
-	sandbox, err := db.CreateTaskSandbox(ctx, project.ID, task.ID, path)
-	if err != nil {
-		return sandbox, err
+	if err := db.SetTaskWorktree(ctx, task.ID, path); err != nil {
+		return path, err
 	}
 	if err := os.MkdirAll(path, 0o700); err != nil {
-		return sandbox, err
+		return path, err
 	}
 	targets, err := workspaceSandboxTargets(ctx, db, project)
 	if err != nil {
-		return sandbox, err
+		return path, err
 	}
 	reserved := map[string]bool{}
 	for _, target := range targets {
@@ -179,7 +178,7 @@ func (s *Service) acquireWorkspaceSandbox(ctx context.Context, db *store.DB, pro
 	}
 	if rootContext == "" || rootContext == "legacy" || rootContext == "read-only" {
 		if err := copySharedFilesWithMode(project.Root, path, reserved, rootContext == "read-only"); err != nil {
-			return sandbox, err
+			return path, err
 		}
 	}
 	rows := make([]store.TaskRepo, 0, len(members))
@@ -187,24 +186,24 @@ func (s *Service) acquireWorkspaceSandbox(ctx context.Context, db *store.DB, pro
 		worktree := filepath.Join(path, member.Path)
 		base, err := addWorkspaceMember(ctx, home, project, task, member, worktree)
 		if err != nil {
-			return sandbox, err
+			return path, err
 		}
 		rows = append(rows, store.TaskRepo{Repo: member.Name, WorktreePath: worktree, BaseRef: base, TargetBranch: member.TargetBranch, MergeMode: member.MergeMode})
 	}
 	if err := db.CreateTaskRepos(ctx, task.ID, rows); err != nil {
-		return sandbox, err
+		return path, err
 	}
 	for _, command := range setup {
 		if output, err := commandOutput(ctx, path, command); err != nil {
-			return sandbox, cli.Fail("sandbox_setup_failed", fmt.Sprintf("setup %q failed: %s", command, truncate(strings.TrimSpace(output), 1200)), "Fix the setup command, then retry the Task")
+			return path, cli.Fail("sandbox_setup_failed", fmt.Sprintf("setup %q failed: %s", command, truncate(strings.TrimSpace(output), 1200)), "Fix the setup command, then retry the Task")
 		}
 	}
 	if rootContext == "read-only" {
 		if err := makeWorkspaceSharedFilesReadOnly(path, reserved); err != nil {
-			return sandbox, err
+			return path, err
 		}
 	}
-	return sandbox, nil
+	return path, nil
 }
 
 func addWorkspaceMember(ctx context.Context, home string, project store.Project, task store.Task, member taskMember, path string) (string, error) {
@@ -332,15 +331,11 @@ func addMemberWorktree(ctx context.Context, target repoTarget, worktree string) 
 
 // releaseWorkspaceSandbox preserves pre-scope cleanup for legacy plans. New scoped
 // Tasks reset selected Members and remove clean legacy extras without resetting them.
-func releaseWorkspaceSandbox(ctx context.Context, db *store.DB, project store.Project, sandbox store.Sandbox, clean string, removeSandbox func(context.Context, string, string) error) error {
-	if err := validateWorkspaceSandboxRoot(sandbox.Path); err != nil {
+func releaseWorkspaceSandbox(ctx context.Context, db *store.DB, project store.Project, task store.Task, clean string, removeSandbox func(context.Context, string, string) error) error {
+	if err := validateWorkspaceSandboxRoot(task.WorktreePath); err != nil {
 		return err
 	}
 	targets, err := workspaceSandboxTargets(ctx, db, project)
-	if err != nil {
-		return err
-	}
-	task, err := db.TaskByID(ctx, project.ID, sandbox.TaskID)
 	if err != nil {
 		return err
 	}
@@ -349,7 +344,7 @@ func releaseWorkspaceSandbox(ctx context.Context, db *store.DB, project store.Pr
 		return err
 	}
 	legacyScope := plan == nil || plan.Execution.RootContext == ""
-	taskRepos, err := db.TaskRepos(ctx, sandbox.TaskID)
+	taskRepos, err := db.TaskRepos(ctx, task.ID)
 	if err != nil {
 		return err
 	}
@@ -360,10 +355,10 @@ func releaseWorkspaceSandbox(ctx context.Context, db *store.DB, project store.Pr
 	reserved := map[string]bool{}
 	for _, target := range targets {
 		reserved[target.Path] = true
-		if err := validateWorkspaceSandboxMemberPath(sandbox.Path, target.Path); err != nil {
+		if err := validateWorkspaceSandboxMemberPath(task.WorktreePath, target.Path); err != nil {
 			return fmt.Errorf("unsafe Member %s Sandbox path: %w", target.Name, err)
 		}
-		worktree := filepath.Join(sandbox.Path, target.Path)
+		worktree := filepath.Join(task.WorktreePath, target.Path)
 		present, err := workspaceSandboxWorktreePresent(worktree)
 		if err != nil {
 			return fmt.Errorf("inspect Member %s worktree: %w", target.Name, err)
@@ -400,7 +395,7 @@ func releaseWorkspaceSandbox(ctx context.Context, db *store.DB, project store.Pr
 			return fmt.Errorf("drain legacy Member %s worktree: %w", target.Name, err)
 		}
 	}
-	return removeSharedCopies(sandbox.Path, reserved)
+	return removeSharedCopies(task.WorktreePath, reserved)
 }
 
 // removeSharedCopies deletes everything in a workspace Sandbox except member worktrees.

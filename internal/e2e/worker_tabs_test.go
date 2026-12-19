@@ -194,7 +194,7 @@ func TestFocusedWorkerLaunch(t *testing.T) {
 	if err := command.Wait(); err != nil {
 		t.Fatalf("focused start: %v: %s", err, output.String())
 	}
-	if task := f.task(t, "t1"); legacyState(task) != stateWorking || task.SandboxID == 0 {
+	if task := f.task(t, "t1"); legacyState(task) != stateWorking || task.WorktreePath == "" {
 		t.Fatalf("focused Worker did not reach working with its Sandbox: %#v output=%s", task, output.String())
 	}
 	prompts, err := os.ReadFile(filepath.Join(f.root, "focused-launch-prompts"))
@@ -208,7 +208,7 @@ func TestFocusedWorkerLaunch(t *testing.T) {
 	if task := f.task(t, "t1"); legacyState(task) != stateWorking {
 		t.Fatalf("focus reconciliation changed launch state: task=%#v output=%s", task, output.String())
 	}
-	if task := f.task(t, "t1"); task.SandboxID == 0 || task.PaneID != paneID {
+	if task := f.task(t, "t1"); task.WorktreePath == "" || task.PaneID != paneID {
 		t.Fatalf("queued launch did not use the same Sandbox and pane: %#v", task)
 	}
 }

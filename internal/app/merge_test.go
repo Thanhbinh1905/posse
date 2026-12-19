@@ -184,7 +184,6 @@ func newMergedLocalTeardownFixture(t *testing.T) (*prMergeFixture, store.Task, c
 	t.Helper()
 	fixture := newPRMergeFixture(t, "local", stateDone)
 	t.Cleanup(func() { _ = fixture.db.Close() })
-	attachPRFixtureSandbox(t, fixture)
 	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte(`delivery = "local"
 [defaults]
 auto_teardown = "finished"
@@ -297,16 +296,12 @@ func TestMergeReturnsErrorWhenConcurrentTeardownFails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sandbox, err := fixture.db.SandboxByTask(ctx, task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
 	var tornDown int
 	if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM tasks WHERE id=? AND state='closed'`, task.ID).Scan(&tornDown); err != nil {
 		t.Fatal(err)
 	}
-	if got.err == nil || got.completedElsewhere || legacyState(current) != stateMerged || sandbox.State != "held" || tornDown != 0 {
-		t.Fatalf("failed competing Teardown result=%#v state=%s Sandbox=%s torn-down transitions=%d", got, current.State, sandbox.State, tornDown)
+	if got.err == nil || got.completedElsewhere || legacyState(current) != stateMerged || current.WorktreePath != fixture.worktree || tornDown != 0 {
+		t.Fatalf("failed competing Teardown result=%#v state=%s torn-down transitions=%d", got, current.State, tornDown)
 	}
 }
 
@@ -336,23 +331,12 @@ func TestMergeAcceptsTeardownCompletedBeforeClaim(t *testing.T) {
 	if readErr != nil {
 		t.Fatal(readErr)
 	}
-	sandboxes, err := fixture.db.Sandboxes(ctx, fixture.project.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var sandbox store.Sandbox
-	for _, candidate := range sandboxes {
-		if candidate.ID == task.SandboxID {
-			sandbox = candidate
-			break
-		}
-	}
 	var tornDown int
 	if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM tasks WHERE id=? AND state='closed'`, task.ID).Scan(&tornDown); err != nil {
 		t.Fatal(err)
 	}
-	if mergeErr != nil || !completedElsewhere || current.State != store.StateClosed || sandbox.State != "idle" || tornDown != 1 {
-		t.Fatalf("completed competing Teardown result=%v err=%v state=%s Sandbox=%s torn-down transitions=%d", completedElsewhere, mergeErr, current.State, sandbox.State, tornDown)
+	if mergeErr != nil || !completedElsewhere || current.State != store.StateClosed || tornDown != 1 {
+		t.Fatalf("completed competing Teardown result=%v err=%v state=%s torn-down transitions=%d", completedElsewhere, mergeErr, current.State, tornDown)
 	}
 }
 
@@ -474,12 +458,6 @@ func TestTeardownChecksReAdoptedWorkspaceAgainstSandboxBeforeClosing(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO mounts(project_id,n,path,state,task_id) VALUES(?,1,?,'held',?)`, project.ID, worktree, taskID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.ExecContext(ctx, `UPDATE tasks SET mount_id=(SELECT id FROM mounts WHERE task_id=?) WHERE id=?`, taskID, taskID); err != nil {
-		t.Fatal(err)
-	}
 	if err := declareForTest(ctx, db, taskID, "working"); err != nil {
 		t.Fatal(err)
 	}
@@ -531,10 +509,6 @@ func TestTeardownChecksReAdoptedWorkspaceAgainstSandboxBeforeClosing(t *testing.
 	updated, err := db.Task(ctx, project.ID, "t1")
 	if err != nil || updated.State != store.StateClosed || updated.HerdrWorkspaceID != "w3" {
 		t.Fatalf("moved workspace teardown state: %#v, %v", updated, err)
-	}
-	sandboxes, err := db.Sandboxes(ctx, project.ID)
-	if err != nil || len(sandboxes) != 1 || sandboxes[0].State != "idle" {
-		t.Fatalf("moved workspace teardown did not release its Sandbox: %#v, %v", sandboxes, err)
 	}
 }
 

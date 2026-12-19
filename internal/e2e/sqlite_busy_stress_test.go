@@ -156,11 +156,12 @@ func createStressWorkers(t *testing.T, f *prLifecycleFixture, workerCount int, b
 		if err != nil {
 			t.Fatalf("create isolated Worker %d Task: %v", seq, err)
 		}
-		sandbox, err := f.db.AcquireSandbox(ctx, f.project.ID, taskID, filepath.Join(f.root, "posse", "pool"))
-		if err != nil {
+		path := filepath.Join(f.root, "posse", "pool", fmt.Sprintf("t%d", seq))
+		if err := f.db.SetTaskWorktree(ctx, taskID, path); err != nil {
+
 			t.Fatalf("acquire isolated Worker %d Sandbox: %v", seq, err)
 		}
-		gitTest(t, f.env, f.repo, "worktree", "add", "-b", branch, sandbox.Path, "main")
+		gitTest(t, f.env, f.repo, "worktree", "add", "-b", branch, path, "main")
 		if err := declareForTest(ctx, f.db, taskID, "working"); err != nil {
 			t.Fatalf("start isolated Worker %d Task: %v", seq, err)
 		}
@@ -174,7 +175,7 @@ func createStressWorkers(t *testing.T, f *prLifecycleFixture, workerCount int, b
 		if _, err := client.Run(ctx, "pane", "report-agent", worker.RootPane.PaneID, "--source", "posse.fake", "--agent", "claude", "--state", "working"); err != nil {
 			t.Fatalf("mark isolated Worker %d working: %v", seq, err)
 		}
-		workers = append(workers, stressWorker{taskID: taskID, seq: seq, cwd: sandbox.Path, env: workerEnv})
+		workers = append(workers, stressWorker{taskID: taskID, seq: seq, cwd: path, env: workerEnv})
 	}
 	return workers
 }

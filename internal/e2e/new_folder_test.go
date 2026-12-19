@@ -116,9 +116,8 @@ func TestResearchCloseTearsDownUnbornRepository(t *testing.T) {
 				t.Fatalf("close with unwritable scratch succeeded: %s", output)
 			}
 			f.waitState(t, taskID, stateReported)
-			sandbox, err := db.SandboxByTask(context.Background(), task.ID)
-			if err != nil || sandbox.State != "held" {
-				t.Fatalf("failed teardown did not preserve the held Sandbox: %#v %v", sandbox, err)
+			if _, err := os.Stat(task.WorktreePath); err != nil {
+				t.Fatal(err)
 			}
 			if err := os.Chmod(scratchParent, 0o700); err != nil {
 				t.Fatal(err)
@@ -213,15 +212,6 @@ func TestNewFolderLandsFirstCommitWithoutGitSetup(t *testing.T) {
 	for _, task := range tasks {
 		if legacyState(task) == stateFailed || task.Seq > 2 {
 			t.Fatalf("the refused start left Task t%d in %s", task.Seq, task.State)
-		}
-	}
-	sandboxes, err := db.Sandboxes(context.Background(), f.projectID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, sandbox := range sandboxes {
-		if sandbox.State == "broken" {
-			t.Fatalf("sandbox-%d is broken", sandbox.Number)
 		}
 	}
 }

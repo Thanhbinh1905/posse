@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"slices"
 	"strconv"
@@ -14,7 +15,6 @@ import (
 	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/config"
-	"github.com/thanhbinh1905/posse/internal/execution"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
@@ -683,31 +683,22 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 	if discardable && inPlace {
 		return result, cli.Fail("work_unmerged", "in-place source changes cannot be discarded or rolled back")
 	}
-	var sandboxHeld bool
+	sandboxHeld := task.WorktreePath != ""
+	if sandboxHeld {
+		if _, statErr := os.Lstat(task.WorktreePath); errors.Is(statErr, os.ErrNotExist) {
+			sandboxHeld = false
+		} else if statErr != nil {
+			return result, statErr
+		}
+	}
 	if !discardable && !inPlace && task.Type == "change" && task.Done() && !task.Merged() {
 		err = withSandboxStateLock(ctx, db, func() error {
 			var err error
-			sandboxHeld, err = taskSandboxHeldBy(ctx, db, task)
-			if err != nil {
-				return err
-			}
 			work := ""
 			if sandboxHeld {
 				work, err = s.unmergedWork(ctx, project, task)
 			} else {
-				var released bool
-				released, err = taskSandboxReleaseComplete(ctx, db, project.ID, task)
-				if err == nil && released {
-					work, err = releasedTaskWork(ctx, db, project, task)
-				} else if err == nil {
-					var pending bool
-					pending, err = taskSandboxReleasePending(ctx, db, project.ID, task)
-					if err == nil && pending {
-						work, err = releasedTaskWork(ctx, db, project, task)
-					} else if err == nil {
-						work = "Task Sandbox ownership is ambiguous"
-					}
-				}
+				work, err = releasedTaskWork(ctx, db, project, task)
 			}
 			if err != nil {
 				return err
@@ -717,8 +708,6 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 			}
 			return nil
 		})
-	} else {
-		sandboxHeld, err = taskSandboxHeldBy(ctx, db, task)
 	}
 	if err != nil {
 		return result, err
@@ -869,19 +858,7 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 		}
 		paneResult = latestPanes
 		if inPlace {
-			leases, err := db.ResourceLeases(ctx, project.ID)
-			if err != nil {
-				return err
-			}
-			manager := execution.NewManager(db)
-			prefix := fmt.Sprintf("in-place:%d:", task.ID)
-			for _, lease := range leases {
-				if lease.OwnerTaskID == task.ID && strings.HasPrefix(lease.SourceKey, prefix) {
-					if err := manager.Reconcile(ctx, lease, "Legacy Directory Task was stopped and its source was preserved"); err != nil {
-						return err
-					}
-				}
-			}
+			return nil
 		}
 		return s.releaseTaskSandbox(ctx, db, project, task, cfg.Pool.Clean, discardable)
 	})
@@ -1082,48 +1059,6 @@ func withTeardownDetails(fields axi.Object, result teardownResult) axi.Object {
 	return fields
 }
 
-func taskSandboxReleaseComplete(ctx context.Context, db *store.DB, projectID int64, task store.Task) (bool, error) {
-	if task.SandboxID == 0 && task.WorktreePath == "" {
-		return false, nil
-	}
-	sandboxes, err := db.Sandboxes(ctx, projectID)
-	if err != nil {
-		return false, err
-	}
-	for _, sandbox := range sandboxes {
-		if task.SandboxID != 0 && sandbox.ID != task.SandboxID || task.SandboxID == 0 && sandbox.Path != task.WorktreePath {
-			continue
-		}
-		if sandbox.ProjectID != projectID {
-			return false, nil
-		}
-		if sandbox.State == "held" && sandbox.TaskID != task.ID {
-			return task.SandboxID == 0, nil
-		}
-		if sandbox.ReleasedAt == 0 {
-			return false, nil
-		}
-		return sandbox.State == "idle" && sandbox.TaskID == 0, nil
-	}
-	return false, nil
-}
-
-func taskSandboxReleasePending(ctx context.Context, db *store.DB, projectID int64, task store.Task) (bool, error) {
-	if task.SandboxID == 0 {
-		return false, nil
-	}
-	sandboxes, err := db.Sandboxes(ctx, projectID)
-	if err != nil {
-		return false, err
-	}
-	for _, sandbox := range sandboxes {
-		if sandbox.ID == task.SandboxID {
-			return sandbox.ProjectID == projectID && sandbox.State == "releasing" && sandbox.TaskID == task.ID, nil
-		}
-	}
-	return false, nil
-}
-
 func releasedTaskWork(ctx context.Context, db *store.DB, project store.Project, task store.Task) (string, error) {
 	project.Root = taskRepositoryRoot(project, task)
 	if project.IsWorkspace() || task.Type != "change" || task.PRURL != "" {
@@ -1211,25 +1146,6 @@ func removeTaskBranch(ctx context.Context, db *store.DB, project store.Project, 
 	}
 	_, err = gitOutput(ctx, project.Root, "update-ref", "-d", ref, tip)
 	return err == nil, err
-}
-
-func taskSandboxHeldBy(ctx context.Context, db *store.DB, task store.Task) (bool, error) {
-	sandbox, err := db.SandboxByTask(ctx, task.ID)
-	if store.IsNotFound(err) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return sandbox.ID == task.SandboxID && sandbox.TaskID == task.ID && sandbox.State == "held", nil
-}
-
-func taskSandboxAvailable(ctx context.Context, db *store.DB, task store.Task) (bool, error) {
-	held, err := taskSandboxHeldBy(ctx, db, task)
-	if err != nil || held {
-		return held, err
-	}
-	return task.SandboxID == 0, nil
 }
 
 func isMissingGitRef(err error) bool {

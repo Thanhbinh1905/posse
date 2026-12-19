@@ -118,10 +118,6 @@ func TestTaskPreferenceRefusalsHaveNoTaskEffects(t *testing.T) {
 			if err != nil || len(intents) != 0 {
 				t.Fatalf("refusal created intents: %#v %v", intents, err)
 			}
-			sandboxes, err := f.db.Sandboxes(context.Background(), f.project.ID)
-			if err != nil || len(sandboxes) != 0 {
-				t.Fatalf("refusal allocated Sandboxes: %#v %v", sandboxes, err)
-			}
 			if got := gitTest(t, f.env, f.repo, "for-each-ref", "--format=%(refname) %(objectname)"); got != branches {
 				t.Fatalf("refusal changed Git refs: %s", got)
 			}

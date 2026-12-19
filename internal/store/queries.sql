@@ -1,64 +1,3 @@
--- name: ResourceLeasesByScope :many
-SELECT id, resource_type, scope_root, scope_path, owner_project_id,
-       COALESCE(owner_task_id, 0), owner, source_key, custody_token, intent_id,
-       COALESCE(mount_id, 0), owner_pid, owner_boot_id, owner_start_time, custody, acquired_at
-FROM resource_leases WHERE resource_type = ? AND scope_root = ? ORDER BY id;
-
--- name: ResourceLeaseBySource :one
-SELECT id, resource_type, scope_root, scope_path, owner_project_id,
-       COALESCE(owner_task_id, 0), owner, source_key, custody_token, intent_id,
-       COALESCE(mount_id, 0), owner_pid, owner_boot_id, owner_start_time, custody, acquired_at
-FROM resource_leases WHERE source_key = ?;
-
--- name: ResourceLeasesByProject :many
-SELECT id, resource_type, scope_root, scope_path, owner_project_id,
-       COALESCE(owner_task_id, 0), owner, source_key, custody_token, intent_id,
-       COALESCE(mount_id, 0), owner_pid, owner_boot_id, owner_start_time, custody, acquired_at
-FROM resource_leases WHERE owner_project_id = ? ORDER BY id;
-
--- name: AllResourceLeases :many
-SELECT id, resource_type, scope_root, scope_path, owner_project_id,
-       COALESCE(owner_task_id, 0), owner, source_key, custody_token, intent_id,
-       COALESCE(mount_id, 0), owner_pid, owner_boot_id, owner_start_time, custody, acquired_at
-FROM resource_leases ORDER BY id;
-
--- name: ResourceLeasesByIntent :many
-SELECT id, resource_type, scope_root, scope_path, owner_project_id,
-       COALESCE(owner_task_id, 0), owner, source_key, custody_token, intent_id,
-       COALESCE(mount_id, 0), owner_pid, owner_boot_id, owner_start_time, custody, acquired_at
-FROM resource_leases WHERE intent_id = ? ORDER BY id;
-
--- name: CountResourceLeasesByIntent :one
-SELECT COUNT(*) FROM resource_leases WHERE intent_id = ?;
-
--- name: InsertResourceLease :execresult
-INSERT INTO resource_leases(resource_type, scope_root, scope_path, owner_project_id,
-    owner_task_id, owner, source_key, custody_token, intent_id, mount_id,
-    owner_pid, owner_boot_id, owner_start_time, custody, acquired_at)
-VALUES (?, ?, ?, ?, NULLIF(?, 0), ?, ?, ?, ?, NULLIF(?, 0), ?, ?, ?, ?, ?);
-
--- name: DeleteResourceLease :execresult
-DELETE FROM resource_leases WHERE id = ? AND custody_token = ?;
-
--- name: DeleteResourceLeasesByIntent :exec
-DELETE FROM resource_leases WHERE intent_id = ?;
-
--- name: DeleteResourceLeaseBySandbox :exec
-DELETE FROM resource_leases WHERE mount_id = ?;
-
--- name: MarkResourceLeaseForRecovery :execresult
-UPDATE resource_leases SET custody = 'recovery' WHERE id = ? AND custody_token = ? AND custody = 'held';
-
--- name: SandboxResourceOwners :many
-SELECT m.id, m.project_id, p.name, m.n, m.path, m.state,
-       COALESCE(m.task_id, 0), COALESCE(t.seq, 0)
-FROM mounts m JOIN projects p ON p.id = m.project_id
-LEFT JOIN tasks t ON t.id = m.task_id
-WHERE m.state != 'idle' ORDER BY m.project_id, m.n;
-
--- name: ResourceSandboxLeases :many
-SELECT id, mount_id FROM resource_leases WHERE mount_id IS NOT NULL ORDER BY id;
-
 -- name: TouchProjectForTask :exec
 UPDATE projects SET last_activity_at = ? WHERE projects.id = (SELECT project_id FROM tasks WHERE tasks.id = ?);
 
@@ -108,45 +47,12 @@ WHERE tasks.project_id = sqlc.arg(project_id) AND tasks.id != sqlc.arg(excluded_
       AND s.at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id = tasks.id AND kind IN ('launch', 'relaunch')), 0)
       AND s.at > COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id = tasks.id), 0)
   ), '') = 'done' AND (
-    (pane_id != '' AND agent_absent_since = 0) OR EXISTS (
-      SELECT 1 FROM mounts WHERE mounts.task_id = tasks.id AND mounts.state IN ('held', 'releasing')
-    )
+    (pane_id != '' AND agent_absent_since = 0) OR worktree_path != ''
   )
 );
 
 -- name: AllocateTaskSequence :one
 SELECT COALESCE(MAX(seq), 0) + 1 FROM tasks WHERE project_id = ?;
-
--- name: AcquireIdleSandbox :execresult
-UPDATE mounts SET state = 'held', task_id = ?, acquired_at = ?, released_at = 0
-WHERE mounts.id = (
-  SELECT candidate.id FROM mounts candidate WHERE candidate.project_id = ? AND candidate.state = 'idle' ORDER BY candidate.n LIMIT 1
-) AND mounts.state = 'idle';
-
--- name: NextSandboxNumber :one
-SELECT COALESCE(MAX(n), 0) + 1 FROM mounts WHERE project_id = ?;
-
--- name: InsertSandbox :execresult
-INSERT INTO mounts(project_id, n, path, state, task_id, acquired_at, released_at)
-VALUES (?, ?, ?, ?, ?, ?, 0);
-
--- name: SandboxByTask :one
-SELECT * FROM mounts WHERE task_id = ?;
-
--- name: Sandboxes :many
-SELECT * FROM mounts WHERE project_id = ? ORDER BY n;
-
--- name: ReleaseSandbox :exec
-UPDATE mounts SET state = 'idle', task_id = NULL, released_at = ? WHERE id = ? AND task_id = ? AND state = 'held';
-
--- name: BreakSandbox :exec
-UPDATE mounts SET state = 'broken', task_id = NULL, released_at = ? WHERE id = ?;
-
--- name: DeleteSandbox :execresult
-DELETE FROM mounts WHERE id = ? AND project_id = ? AND state IN ('idle', 'broken');
-
--- name: UpdateTaskSandbox :exec
-UPDATE tasks SET mount_id = ?, worktree_path = ?, updated_at = ? WHERE id = ?;
 
 -- name: UpdateTaskWorkspace :exec
 UPDATE tasks SET herdr_workspace_id = ?, pane_id = ?, pane_shell_identity = '', updated_at = ? WHERE id = ?;
@@ -241,6 +147,11 @@ WHERE project_id = ? AND id = ?;
 SELECT * FROM tasks
 WHERE pane_id = ? AND state != 'closed' ORDER BY id DESC LIMIT 1;
 
+-- name: SandboxPaths :many
+SELECT t.worktree_path FROM tasks t JOIN projects p ON p.id = t.project_id
+WHERE t.state != 'closed' AND t.worktree_path != '' AND t.worktree_path != p.root
+ORDER BY t.id DESC;
+
 -- name: TaskByWorktree :one
 SELECT * FROM tasks
 WHERE worktree_path = ? AND state != 'closed' ORDER BY id DESC LIMIT 1;
@@ -296,7 +207,7 @@ UPDATE tasks SET queue_priority=(SELECT COALESCE(MIN(queued.queue_priority), 0)-
 WHERE tasks.project_id=? AND tasks.id=? AND tasks.state='queued';
 
 -- name: LiveTasks :many
-SELECT id, project_id, seq, type, reviews_task_id, title, state, profile, dispatch_rule, landing_mode, autonomy_review, autonomy_land, branch, base_ref, worktree_path, herdr_workspace_id, pane_id, pane_label, agent_name, agent_session, pr_url, landed_ref, last_output_hash, last_worktree_hash, last_progress_at, agent_absent_since, created_at, updated_at, mount_id, launches, gated_sha, agent_server_started_at, idle_since, short_name, agent_session_kind, target_branch, pr_title, '' AS plan_json, report_kind, report_digest, report_manifest_json, containment_mode, containment_path, containment_marker, pane_shell_identity, agent_status, agent_status_since, plan_revision
+SELECT id, project_id, seq, type, reviews_task_id, title, state, profile, dispatch_rule, landing_mode, autonomy_review, autonomy_land, branch, base_ref, worktree_path, herdr_workspace_id, pane_id, pane_label, agent_name, agent_session, pr_url, landed_ref, last_output_hash, last_worktree_hash, last_progress_at, agent_absent_since, created_at, updated_at, launches, gated_sha, agent_server_started_at, idle_since, short_name, agent_session_kind, target_branch, pr_title, '' AS plan_json, report_kind, report_digest, report_manifest_json, containment_mode, containment_path, containment_marker, pane_shell_identity, agent_status, agent_status_since, plan_revision
 FROM tasks INDEXED BY tasks_project_state_idx
 WHERE project_id = ? AND state = 'active' AND landed_ref = '' AND COALESCE((
   SELECT CASE WHEN s.verb = 'done' AND tasks.type = 'change' THEN '' ELSE s.verb END FROM signals s WHERE s.id = (SELECT MAX(id) FROM signals WHERE task_id = tasks.id AND verb IN ('done', 'ask', 'fail'))

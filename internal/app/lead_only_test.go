@@ -40,7 +40,7 @@ func TestLeadOnlyCommandsRequireRecordedLeadPaneAndProjectCheckout(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO mounts(project_id,n,path,state) VALUES(?,1,?,'held')`, project.ID, sandboxPath); err != nil {
+	if _, err := db.CreateTask(ctx, project.ID, store.Task{Seq: 1, Type: "change", Title: "Work", MergeMode: "local", WorktreePath: sandboxPath}); err != nil {
 		t.Fatal(err)
 	}
 	service := testService(home, nil)
@@ -133,7 +133,7 @@ func TestLeadOnlyRejectsSandboxSymlinksAndAnyHerdrEnvironment(t *testing.T) {
 	if err := db.SetProjectLead(ctx, project.ID, "w1", "w1:p1", "posse:shop:lead"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO mounts(project_id,n,path,state) VALUES(?,1,?,'held')`, project.ID, worktree); err != nil {
+	if _, err := db.CreateTask(ctx, project.ID, store.Task{Seq: 1, Type: "change", Title: "Work", MergeMode: "local", WorktreePath: worktree}); err != nil {
 		t.Fatal(err)
 	}
 	service := testService(home, nil)

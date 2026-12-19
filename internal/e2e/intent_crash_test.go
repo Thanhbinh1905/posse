@@ -167,7 +167,6 @@ func TestLocalMergeReportsConcurrentTeardownOutcomeExactlyOnce(t *testing.T) {
 			}
 
 			var task store.Task
-			var sandbox store.Sandbox
 			var mergedCount, tornDownCount, approvalCount, intentCount int
 			var intents []store.Action
 			var notices []store.Notice
@@ -176,16 +175,6 @@ func TestLocalMergeReportsConcurrentTeardownOutcomeExactlyOnce(t *testing.T) {
 				task, err = db.Task(context.Background(), fixture.project.ID, taskID)
 				if err != nil {
 					return err
-				}
-				sandboxes, err := db.Sandboxes(context.Background(), fixture.project.ID)
-				if err != nil {
-					return err
-				}
-				for _, candidate := range sandboxes {
-					if candidate.Path == task.WorktreePath {
-						sandbox = candidate
-						break
-					}
 				}
 				query := `SELECT
 				 (SELECT COUNT(*) FROM tasks WHERE id=? AND (landed_ref<>'' OR close_reason='merged')),
@@ -204,12 +193,12 @@ func TestLocalMergeReportsConcurrentTeardownOutcomeExactlyOnce(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			wantState, wantSandbox, wantTornDown := stateTornDown, "idle", 1
+			wantState, wantTornDown := stateTornDown, 1
 			if scenario.failTeardown {
-				wantState, wantSandbox, wantTornDown = stateMerged, "held", 0
+				wantState, wantTornDown = stateMerged, 0
 			}
-			if legacyState(task) != wantState || sandbox.State != wantSandbox || mergedCount != 1 || tornDownCount != wantTornDown || approvalCount != 1 || intentCount != 0 {
-				t.Fatalf("unexpected exactly-once outcome: state=%s sandbox=%s merged=%d torn-down=%d approvals=%d pending actions=%d rows=%#v notices=%#v watch PIDs=%v merge output=%s", task.State, sandbox.State, mergedCount, tornDownCount, approvalCount, intentCount, intents, notices, watchPIDs(fixture.root), mergeOutput.String())
+			if legacyState(task) != wantState || mergedCount != 1 || tornDownCount != wantTornDown || approvalCount != 1 || intentCount != 0 {
+				t.Fatalf("unexpected exactly-once outcome: state=%s merged=%d torn-down=%d approvals=%d pending actions=%d rows=%#v notices=%#v watch PIDs=%v merge output=%s", task.State, mergedCount, tornDownCount, approvalCount, intentCount, intents, notices, watchPIDs(fixture.root), mergeOutput.String())
 			}
 		})
 	}
@@ -241,13 +230,6 @@ func TestStartCrashImmediatelyAfterTaskCreationIsRecovered(t *testing.T) {
 			return fmt.Errorf("crash lost admitted plan: %#v", plan)
 		}
 		admittedJSON = task.PlanJSON
-		sandboxes, err := db.Sandboxes(context.Background(), fixture.project.ID)
-		if err != nil {
-			return err
-		}
-		if len(sandboxes) != 0 {
-			return fmt.Errorf("task-create crash allocated Sandboxes: %#v", sandboxes)
-		}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -562,16 +544,8 @@ func TestRealCLIIntentCrashMatrix(t *testing.T) {
 						if len(orphans) != 1 || orphans[0].Label != task.PaneLabel {
 							return fmt.Errorf("failed start left unexpected Worker panes: %#v", orphans)
 						}
-						sandboxes, sandboxErr := db.Sandboxes(context.Background(), fixture.project.ID)
-						if sandboxErr != nil {
-							return sandboxErr
-						}
-						held := false
-						for _, sandbox := range sandboxes {
-							held = held || sandbox.ID == task.SandboxID && sandbox.TaskID == task.ID && sandbox.State == "held"
-						}
-						if !held {
-							return fmt.Errorf("failed start left pane without retaining its Sandbox: %#v", sandboxes)
+						if _, err := os.Stat(task.WorktreePath); err != nil {
+							return fmt.Errorf("failed start left pane without its Sandbox: %w", err)
 						}
 						fixture.harness.session.mu.Lock()
 						shell := fixture.harness.session.shells[orphans[0].PaneID]
@@ -661,14 +635,6 @@ func TestRealCLIIntentCrashMatrix(t *testing.T) {
 					wantApprovals, wantNotices := 1, 0
 					if approvals != wantApprovals || notices != wantNotices {
 						return fmt.Errorf("discard crash at %s/%s left %d approvals and %d posse_error Notices, want %d and %d", item.phase, item.step, approvals, notices, wantApprovals, wantNotices)
-					}
-					var sandboxState string
-					if err := db.QueryRowContext(context.Background(), `SELECT state FROM mounts WHERE path=?`, filepath.Join(fixture.home, "pool", fixture.project.Name, "sandbox-1")).Scan(&sandboxState); err != nil {
-						return err
-					}
-					wantSandboxState := "idle"
-					if sandboxState != wantSandboxState {
-						return fmt.Errorf("discard crash at %s/%s left Sandbox %s, want %s", item.phase, item.step, sandboxState, wantSandboxState)
 					}
 					return nil
 				}); err != nil {
@@ -810,12 +776,6 @@ func (f *intentProjectFixture) addChangeTask(t *testing.T, state store.State) (s
 		return "", err
 	}
 	taskID, err := db.CreateTask(ctx, f.project.ID, store.Task{Seq: 1, Type: "change", Title: "Crash test", Profile: "deep", MergeMode: "local", Branch: "posse/t1", BaseRef: "main", WorktreePath: sandboxPath, PaneLabel: "posse:" + f.project.Name + ":t1", AutonomyMerge: "ask"})
-	if err == nil {
-		_, err = db.ExecContext(ctx, `INSERT INTO mounts(project_id,n,path,state) VALUES(?,1,?,'idle')`, f.project.ID, sandboxPath)
-	}
-	if err == nil {
-		_, err = db.AcquireSandbox(ctx, f.project.ID, taskID, filepath.Dir(sandboxPath))
-	}
 	if err == nil {
 		err = declareForTest(ctx, db, taskID, "working")
 	}

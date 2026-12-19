@@ -257,14 +257,8 @@ func submodulesHaveNoUnsavedWork(ctx context.Context, path string) error {
 	return err
 }
 
-func breakSandbox(ctx context.Context, db *store.DB, project store.Project, task store.Task, sandbox store.Sandbox, reason string, cause error) error {
-	if sandbox.State != "held" || sandbox.TaskID != task.ID {
-		return store.ErrStateRace
-	}
-	if err := withSandboxStateLock(ctx, db, func() error { return db.BreakSandbox(ctx, sandbox.ID, task.ID) }); err != nil {
-		return err
-	}
-	summary := fmt.Sprintf("sandbox-%d: %s", sandbox.Number, reason)
+func reportBrokenSandbox(ctx context.Context, db *store.DB, project store.Project, task store.Task, cause error) error {
+	summary := task.WorktreePath + ": Sandbox could not be reset during release"
 	if cause != nil {
 		summary += ": " + truncate(strings.TrimSpace(cause.Error()), 400)
 	}

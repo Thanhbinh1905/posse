@@ -57,7 +57,6 @@ func TestReportedTeardownFailureKeepsFilesAndRaisesDecision(t *testing.T) {
 	f := newPRMergeFixture(t, "local", stateDone)
 	defer f.db.Close()
 	ctx := context.Background()
-	attachPRFixtureSandbox(t, f)
 	if _, err := f.db.ExecContext(ctx, `UPDATE tasks SET type='research' WHERE id=?`, f.task.ID); err != nil {
 		t.Fatal(err)
 	}

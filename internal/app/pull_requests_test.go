@@ -474,15 +474,6 @@ func TestTeardownRemovesExactMergedNoMistakesBranch(t *testing.T) {
 	fixture := newLegacyNoMistakesFixture(t, stateWorking)
 	ctx := context.Background()
 
-	sandboxBase := filepath.Join(fixture.home, "pool", fixture.project.Name)
-	if err := os.MkdirAll(sandboxBase, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	sandbox, err := fixture.db.AcquireSandbox(ctx, fixture.project.ID, fixture.task.ID, sandboxBase)
-	if err != nil {
-		t.Fatal(err)
-	}
-	gitTest(t, fixture.repo, "worktree", "move", fixture.worktree, sandbox.Path)
 	if _, err := gitOutput(ctx, fixture.repo, "merge", "--squash", fixture.task.Branch); err != nil {
 		t.Fatal(err)
 	}
@@ -515,21 +506,12 @@ func TestTeardownPreservesAdvancedMergedNoMistakesBranch(t *testing.T) {
 	fixture := newLegacyNoMistakesFixture(t, stateWorking)
 	ctx := context.Background()
 
-	sandboxBase := filepath.Join(fixture.home, "pool", fixture.project.Name)
-	if err := os.MkdirAll(sandboxBase, 0o700); err != nil {
+	if err := os.WriteFile(filepath.Join(fixture.worktree, "follow-up.txt"), []byte("follow-up after merged head\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	sandbox, err := fixture.db.AcquireSandbox(ctx, fixture.project.ID, fixture.task.ID, sandboxBase)
-	if err != nil {
-		t.Fatal(err)
-	}
-	gitTest(t, fixture.repo, "worktree", "move", fixture.worktree, sandbox.Path)
-	if err := os.WriteFile(filepath.Join(sandbox.Path, "follow-up.txt"), []byte("follow-up after merged head\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	gitTest(t, sandbox.Path, "add", "follow-up.txt")
-	gitTest(t, sandbox.Path, "commit", "-m", "follow-up after merged no-mistakes PR")
-	advancedSHA := strings.TrimSpace(gitTest(t, sandbox.Path, "rev-parse", "HEAD"))
+	gitTest(t, fixture.worktree, "add", "follow-up.txt")
+	gitTest(t, fixture.worktree, "commit", "-m", "follow-up after merged no-mistakes PR")
+	advancedSHA := strings.TrimSpace(gitTest(t, fixture.worktree, "rev-parse", "HEAD"))
 	gitTest(t, fixture.repo, "cherry-pick", fixture.headSHA)
 	if err := declareForTest(ctx, fixture.db, fixture.task.ID, "merged"); err != nil {
 		t.Fatal(err)
@@ -570,7 +552,6 @@ func TestPRMergeDoesNotWriteBranchTrackingConfig(t *testing.T) {
 
 func TestWorkerPublishesPRToFrozenNonDefaultTarget(t *testing.T) {
 	f := newPRMergeFixture(t, "pr", stateWorking)
-	sandbox := attachPRFixtureSandbox(t, f)
 	gitTest(t, f.repo, "branch", "staging", "main")
 	gitTest(t, f.repo, "push", "origin", "staging")
 	if _, err := f.db.ExecContext(context.Background(), `UPDATE tasks SET target_branch='staging' WHERE id=?`, f.task.ID); err != nil {
@@ -645,8 +626,8 @@ func TestWorkerPublishesPRToFrozenNonDefaultTarget(t *testing.T) {
 		notices, _ := f.db.Notices(context.Background(), f.project.ID, false)
 		t.Fatalf("non-default target Task teardown = %+v, notices=%+v, panes=%+v calls=%+v, err=%v", task, notices, adapter.currentSnapshot().Panes, fake.Calls, err)
 	}
-	if _, err := f.db.SandboxByTask(context.Background(), task.ID); err == nil || sandbox.ID == 0 {
-		t.Fatalf("Task sandbox was not released: sandbox=%+v err=%v", sandbox, err)
+	if _, err := os.Stat(f.worktree); !os.IsNotExist(err) {
+		t.Fatalf("worktree not removed: %v", err)
 	}
 }
 
@@ -720,7 +701,6 @@ func TestWorkerPublishAdoptsExistingPR(t *testing.T) {
 
 func TestWorkerDoneAcceptsMergedPRAfterSourceBranchDeletion(t *testing.T) {
 	fixture := newPRMergeFixture(t, "pr", stateWorking)
-	sandbox := attachPRFixtureSandbox(t, fixture)
 	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte(`delivery = "pr"
 merge_method = "squash"
 [defaults]
@@ -766,13 +746,8 @@ auto_teardown = "finished"
 	if err != nil || task.State != store.StateClosed || task.MergedRef != mergeCommit {
 		t.Fatalf("merged PR did not merge and teardown: %#v, %v", task, err)
 	}
-	releasedSandbox, err := fixture.db.SandboxByTask(context.Background(), task.ID)
-	if err == nil {
-		t.Fatalf("auto-teardown left Sandbox held: %#v", releasedSandbox)
-	}
-	sandboxes, err := fixture.db.Sandboxes(context.Background(), fixture.project.ID)
-	if err != nil || len(sandboxes) != 1 || sandboxes[0].ID != sandbox.ID || sandboxes[0].State != "idle" || sandboxes[0].TaskID != 0 {
-		t.Fatalf("safe merged Task Sandbox was not released: %#v, %v", sandboxes, err)
+	if _, err := os.Stat(fixture.worktree); !os.IsNotExist(err) {
+		t.Fatalf("worktree not removed: %v", err)
 	}
 	observation, err := fixture.db.LatestPRObservation(context.Background(), task.ID)
 	if err != nil || observation.State != "MERGED" || observation.MergeCommit != mergeCommit {
