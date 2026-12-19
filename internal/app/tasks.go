@@ -2909,13 +2909,3 @@ func (s *Service) relaunchNeverStarted(ctx context.Context, db *store.DB, home s
 	}
 	return relaunchResult{Worker: task.AgentName, Pane: task.PaneID}, nil
 }
-
-// taskRelaunchable reports whether relaunch can carry out a recovery answer:
-// the Task still holds its Sandbox, or it never started and can acquire one.
-func taskRelaunchable(ctx context.Context, db *store.DB, task store.Task) (bool, error) {
-	sandbox, err := db.SandboxByTask(ctx, task.ID)
-	if err == nil && sandbox.State == "held" && sandbox.TaskID == task.ID {
-		return true, nil
-	}
-	return taskNeverStarted(ctx, db, task)
-}

@@ -1475,22 +1475,21 @@ func (db *DB) Declare(ctx context.Context, task Task, d Declaration) (int64, err
 			return 0, err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE tasks SET updated_at=? WHERE id=?`, now, task.ID); err != nil {
+	pr, _ := d.Data["pr_url"].(string)
+	head, _ := d.Data["gated_head"].(string)
+	if _, err := tx.ExecContext(ctx, `UPDATE tasks SET updated_at=?, pr_url=COALESCE(NULLIF(?,''),pr_url), gated_sha=COALESCE(NULLIF(?,''),gated_sha) WHERE id=?`, now, pr, head, task.ID); err != nil {
 		return 0, err
-	}
-	if pr, _ := d.Data["pr_url"].(string); pr != "" {
-		if _, err := tx.ExecContext(ctx, `UPDATE tasks SET pr_url=? WHERE id=?`, pr, task.ID); err != nil {
-			return 0, err
-		}
-	}
-	if head, _ := d.Data["gated_head"].(string); head != "" {
-		if _, err := tx.ExecContext(ctx, `UPDATE tasks SET gated_sha=? WHERE id=?`, head, task.ID); err != nil {
-			return 0, err
-		}
 	}
 	summary := d.Summary
 	if summary == "" {
 		summary = d.Note
+	}
+	if d.Verb == "ask" {
+		question, err := raiseDecisionTx(ctx, tx, DecisionRequest{ProjectID: task.ProjectID, TaskID: task.ID, Origin: fmt.Sprintf("signal:%d", id), Kind: "question", Question: d.Note})
+		if err != nil {
+			return 0, err
+		}
+		summary += fmt.Sprintf(" (Decision #%d)", question.ID)
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO notices(project_id,task_id,kind,summary,data_json,created_at) VALUES(?,?,?,?,?,?)`, task.ProjectID, task.ID, kind, summary, string(encoded), now); err != nil {
 		return 0, err

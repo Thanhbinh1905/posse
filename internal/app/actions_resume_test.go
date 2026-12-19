@@ -267,7 +267,7 @@ func TestInterruptedTeardownObsoletesDecisionsAfterTaskCheckpoint(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	decision, err := db.RaiseDecision(ctx, store.DecisionRequest{ProjectID: project.ID, TaskID: taskID, Kind: "worker_question", Origin: "lead:question", Question: "Continue?", Options: []string{"yes", "no"}})
+	decision, err := db.RaiseDecision(ctx, store.DecisionRequest{ProjectID: project.ID, TaskID: taskID, Kind: "question", Origin: "lead:question", Question: "Continue?", Options: []string{"yes", "no"}})
 	if err != nil {
 		t.Fatal(err)
 	}

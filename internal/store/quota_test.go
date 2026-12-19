@@ -78,44 +78,6 @@ func TestQuotaExhaustionIsClaimedOncePerLaunch(t *testing.T) {
 	}
 }
 
-func TestQuotaDecisionBecomesObsoleteWhenTheWorkerIsRelaunched(t *testing.T) {
-	ctx := context.Background()
-	db, err := Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	project, err := db.CreateProject(ctx, "shop", t.TempDir(), "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-	taskID, err := db.CreateTask(ctx, project.ID, Task{Seq: 1, Type: "change", Title: "Quota", MergeMode: "local"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := declareForTest(ctx, db, taskID, "working"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.ExecContext(ctx, `UPDATE tasks SET launches=1 WHERE id=?`, taskID); err != nil {
-		t.Fatal(err)
-	}
-	decision, err := db.RaiseDecision(ctx, DecisionRequest{ProjectID: project.ID, TaskID: taskID, Origin: "notice:1", Kind: "quota", Question: "Relaunch or discard?", Options: []string{"relaunch", "discard"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	pending, err := db.Decisions(ctx, project.ID, true)
-	if err != nil || len(pending) != 1 {
-		t.Fatalf("pending = %#v, %v", pending, err)
-	}
-	if _, err := db.ExecContext(ctx, `UPDATE tasks SET launches=2 WHERE id=?`, taskID); err != nil {
-		t.Fatal(err)
-	}
-	pending, err = db.Decisions(ctx, project.ID, true)
-	if err != nil || len(pending) != 0 {
-		t.Fatalf("pending after relaunch = %#v, %v; want decision %d obsolete", pending, err, decision.ID)
-	}
-}
-
 func TestQuotaExhaustionOfALaunchWaitsForTheEarlierLaunchHandler(t *testing.T) {
 	ctx := context.Background()
 	db, err := Open(t.TempDir())

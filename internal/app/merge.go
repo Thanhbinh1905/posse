@@ -234,6 +234,11 @@ func (s *Service) mergeTask(ctx *axi.Context, db *store.DB, project store.Projec
 	if !task.Done() {
 		return axi.Failure("merge_refused", "Task needs a current done before Merge", false, "Run `posse show "+id+"` to inspect its state")
 	}
+	if execute && quote == "" {
+		if quote, err = db.ApprovedMergeQuote(ctx.Context, task.ID); err != nil {
+			return err
+		}
+	}
 	cfg, err := config.LoadReadOnly(s.Home, project.Name)
 	if err != nil {
 		return configFailure(err)
@@ -565,17 +570,18 @@ func (s *Service) teardown(ctx *axi.Context, args []string) error {
 	inPlace := plan != nil && plan.Execution.Mode == "in-place"
 	quote := parsed.Flags["user-approved"]
 	if inPlace && !parsed.Bool("discard") && !task.Done() && strings.TrimSpace(quote) == "" {
-		return axi.Failure("decision_required", "in-place work without a current done requires a User choice to relaunch or preserve", false, "Answer the recovery Decision with `preserve`, or pass `--user-approved \"<User's words>\"` to preserve and stop it")
+		return axi.Failure("decision_required", "in-place work without a current done requires a User choice to relaunch or preserve", false, "Run `posse relaunch "+taskIDString(task.Seq)+"`, or pass `--user-approved \"<User's words>\"` to preserve and stop it")
 	}
 	if parsed.Bool("discard") {
 		if inPlace {
 			return axi.Failure("teardown_refused", "in-place source changes cannot be discarded or rolled back", false, "Run `posse teardown <task>` to stop the Worker and preserve its output")
 		}
 		if strings.TrimSpace(quote) == "" {
-			return axi.Failure("teardown_refused", "discard requires a recorded User approval quote", false, "Pass `--discard --user-approved \"<User's words>\"`")
-		}
-		if task.Merged() {
-			return axi.Failure("teardown_refused", "a merged Task cannot be discarded", false)
+			work, err := s.unmergedWork(ctx.Context, project, task)
+			if err != nil {
+				return err
+			}
+			return raiseDiscardDecision(ctx.Context, db, project, task, work)
 		}
 		result, err := s.teardownTask(ctx.Context, db, project, cfg, task, true, quote, teardownOptions{keepBranch: parsed.Bool("keep-branch")})
 		if err != nil {
@@ -625,9 +631,6 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 	if discardable {
 		if strings.TrimSpace(quote) == "" {
 			return result, axi.Failure("teardown_refused", "discard requires a recorded User approval quote", false, "Pass `--discard --user-approved \"<User's words>\"`")
-		}
-		if task.Merged() {
-			return result, axi.Failure("teardown_refused", "a merged Task cannot be discarded", false)
 		}
 	}
 	release, err := s.holdTaskTeardown(ctx, db, task.ID)
@@ -684,9 +687,6 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 	inPlace := plan != nil && plan.Execution.Mode == "in-place"
 	if discardable && inPlace {
 		return result, axi.Failure("teardown_refused", "in-place source changes cannot be discarded or rolled back", false)
-	}
-	if discardable && task.Merged() {
-		return result, axi.Failure("teardown_refused", "a merged Task cannot be discarded", false)
 	}
 	var sandboxHeld bool
 	if !discardable && !inPlace && task.Type == "change" && task.Done() && !task.Merged() {
@@ -768,7 +768,7 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 		if err != nil {
 			return result, err
 		}
-		if stoppedTask.Merged() || stoppedTask.State != store.StateActive || stoppedTask.Launches != task.Launches || stoppedTask.AgentName != task.AgentName || stoppedTask.WorktreePath != task.WorktreePath || stoppedTask.PaneID != task.PaneID || stoppedTask.PRURL != task.PRURL {
+		if stoppedTask.Merged() != task.Merged() || stoppedTask.State != store.StateActive || stoppedTask.Launches != task.Launches || stoppedTask.AgentName != task.AgentName || stoppedTask.WorktreePath != task.WorktreePath || stoppedTask.PaneID != task.PaneID || stoppedTask.PRURL != task.PRURL {
 			return result, discardIdentityRefused("Task changed launch, PR identity or custody during Worker shutdown")
 		}
 		task = stoppedTask
@@ -830,6 +830,10 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 	}
 	if sandboxHeld && task.Merged() && !discardable {
 		if err := s.checkClosedWork(ctx, db, project, task); err != nil {
+			var leftover leftoverWork
+			if errors.As(err, &leftover) {
+				return result, raiseDiscardDecision(ctx, db, project, task, "It merged, but "+string(leftover))
+			}
 			return result, err
 		}
 	}
@@ -855,11 +859,7 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 			}
 			return nil
 		}); err != nil {
-			_, decisionErr := db.RaiseDecision(ctx, store.DecisionRequest{ProjectID: project.ID, TaskID: task.ID, Kind: "orphan", Origin: "orphan:unrecoverable:" + strconv.FormatInt(task.ID, 10), Question: "Report attachments could not be preserved. Repair the Sandbox and retry Teardown, or approve discarding the unsaved attachments?", Options: []string{"repair", "discard"}})
-			if decisionErr != nil {
-				return result, errors.Join(err, decisionErr)
-			}
-			return result, s.teardownIncomplete(ctx, db, project, task, "Report attachment preservation", err)
+			return result, raiseDiscardDecision(ctx, db, project, task, "Its Report attachments could not be kept ("+err.Error()+"); repairing the Sandbox and retrying the close keeps them")
 		}
 	}
 	if err := s.runActionStep(ctx, db, intent, "scratch.remove", func() error {
@@ -1057,7 +1057,7 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 	}
 	err = s.runActionStep(ctx, db, intent, "task.torn_down", func() error {
 		switch {
-		case discardable:
+		case discardable && !task.Merged():
 			return db.CloseTask(ctx, task.ID, store.ClosedDiscarded)
 		case inPlace && strings.TrimSpace(quote) != "":
 			return db.CloseTaskDiscarded(ctx, task.ID, quote)

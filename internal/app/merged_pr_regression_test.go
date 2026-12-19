@@ -292,8 +292,8 @@ func TestClosedPRObsoletesMergeReadyDecision(t *testing.T) {
 	}
 	for _, d := range decisions {
 		t.Logf("pending decision %s: %s %v", d.Kind, d.Question, d.Options)
-		if d.Kind == "merge_ready" {
-			t.Errorf("merge_ready Decision still pending after the PR closed")
+		if d.Kind == "merge" {
+			t.Errorf("merge Decision still pending after the PR closed")
 		}
 	}
 }

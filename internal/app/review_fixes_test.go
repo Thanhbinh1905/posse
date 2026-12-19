@@ -297,8 +297,8 @@ func TestReviewRemergeAfterClosedPR(t *testing.T) {
 		t.Fatal(err)
 	}
 	decisions, decisionErr := fixture.db.Decisions(ctx, fixture.project.ID, true)
-	if legacyState(task) != stateMerging || task.PRURL != "https://github.com/acme/shop/pull/17" || observations != 1 || countNoticeKind(notices, "pr_closed") != 1 || decisionErr != nil || len(decisions) != 1 || decisions[0].Kind != "pr_closed" {
-		t.Fatalf("closed PR did not raise a stable Decision: task=%#v notices=%#v decisions=%#v err=%v", task, notices, decisions, decisionErr)
+	if legacyState(task) != stateMerging || task.PRURL != "https://github.com/acme/shop/pull/17" || observations != 1 || countNoticeKind(notices, "pr_closed") != 1 || decisionErr != nil || len(decisions) != 0 {
+		t.Fatalf("closed PR did not keep a stable Notice: task=%#v notices=%#v decisions=%#v err=%v", task, notices, decisions, decisionErr)
 	}
 }
 

@@ -2,20 +2,16 @@ package app
 
 import (
 	"context"
-	"encoding/json"
+	"crypto/sha256"
 	"fmt"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
-// raiseNoticeDecisions reconciles persisted Notices into idempotent Decisions.
-// It also catches Notices written in the same transaction as a Worker Signal or
-// pull request observation, including after a crash before delivery.
 func (s *Service) raiseNoticeDecisions(ctx context.Context, db *store.DB, project store.Project) error {
 	if err := s.raiseMergeReady(ctx, db, project); err != nil {
 		return err
@@ -36,7 +32,7 @@ func (s *Service) raiseNoticeDecisions(ctx context.Context, db *store.DB, projec
 		return err
 	}
 	for _, decision := range pending {
-		if decision.Kind != "merge_ready" {
+		if decision.Kind != "merge" {
 			continue
 		}
 		task, err := db.TaskByID(ctx, project.ID, decision.TaskID)
@@ -54,79 +50,28 @@ func (s *Service) raiseNoticeDecisions(ctx context.Context, db *store.DB, projec
 		}
 	}
 	through := int64(0)
-	if len(notices) > 0 {
-		through = notices[len(notices)-1].ID
-	}
 	for _, notice := range notices {
-		if notice.TaskID == 0 || !oneOfString(notice.Kind, "merge_ready", "task_failed", "task_exited", "task_done", "task_quota") {
+		through = notice.ID
+		if notice.TaskID == 0 || notice.Kind != "merge_ready" {
 			continue
 		}
 		task, err := db.TaskByID(ctx, project.ID, notice.TaskID)
 		if err != nil {
 			return err
 		}
-		exitedAbsent := notice.Kind == "task_exited" && task.State == store.StateActive && !task.Done() && task.AgentAbsentSince != 0
-		if notice.Kind == "task_exited" && task.State == store.StateActive && !task.Done() && task.AgentAbsentSince == 0 && time.Since(time.UnixMilli(notice.CreatedAt)) < 5*time.Minute {
-			through = min(through, notice.ID-1)
+		plan, err := task.AdmittedPlan()
+		if err != nil {
+			return admittedPlanFailure(err)
+		}
+		if !task.Done() || mergeAuthorityAtAction(task, plan, cfg) {
 			continue
 		}
-		request := store.DecisionRequest{ProjectID: project.ID, TaskID: task.ID, Origin: fmt.Sprintf("notice:%d", notice.ID)}
-		switch {
-		case notice.Kind == "merge_ready" && task.Done():
-			plan, err := task.AdmittedPlan()
-			if err != nil {
-				return admittedPlanFailure(err)
-			}
-			if mergeAuthorityAtAction(task, plan, cfg) {
-				continue
-			}
-			if err := db.ReviveMergeReadyDecision(ctx, project.ID, request.Origin); err != nil {
-				return err
-			}
-			request.Kind = "merge_ready"
-			request.Question = "Merge " + task.Title + "? " + notice.Summary
-			request.Options = []string{"merge", "wait", "discard"}
-		case notice.Kind == "task_failed" && task.State == store.StateActive && task.Declared == "fail" || exitedAbsent:
-			request.Kind = "recovery"
-			reason, err := taskFailureReason(ctx, db, task)
-			if err != nil {
-				return err
-			}
-			plan, err := task.AdmittedPlan()
-			if err != nil {
-				return admittedPlanFailure(err)
-			}
-			if plan != nil && plan.Execution.Mode == "in-place" {
-				request.Question = "Relaunch or preserve and stop " + taskIDString(task.Seq) + " (" + taskDisplayName(task) + ")? " + reason
-				request.Options = []string{"relaunch", "preserve"}
-			} else if relaunchable, err := taskRelaunchable(ctx, db, task); err != nil {
-				return err
-			} else if relaunchable {
-				request.Question = "Relaunch or discard " + taskIDString(task.Seq) + " (" + taskDisplayName(task) + ")? " + reason
-				request.Options = []string{"relaunch", "discard"}
-			} else {
-				request.Question = "Discard " + taskIDString(task.Seq) + " (" + taskDisplayName(task) + ")? Its Sandbox is gone and the Task has prior work, so it cannot be relaunched. " + reason
-				request.Options = []string{"discard"}
-			}
-		case notice.Kind == "task_quota" && task.State == store.StateActive:
-			question, ok, err := quotaDecisionQuestion(task, notice)
-			if err != nil {
-				return err
-			}
-			if ok {
-				request.Kind = "quota"
-				request.Question = question
-				request.Options = []string{"relaunch", "discard"}
-			}
-		case notice.Kind == "task_done" && task.Type == "review" && task.ReviewsTaskID != 0 && task.AutonomyReview != "lead":
-			request.Kind = "review"
-			request.Question = "How should the Review Task findings for " + task.Title + " be handled? " + notice.Summary
-			request.Options = []string{"accept", "request-changes", "ignore"}
+		origin := fmt.Sprintf("notice:%d", notice.ID)
+		if err := db.ReviveMergeReadyDecision(ctx, project.ID, origin); err != nil {
+			return err
 		}
-		if request.Question != "" {
-			if _, err := db.RaiseDecision(ctx, request); err != nil {
-				return err
-			}
+		if _, err := db.RaiseDecision(ctx, store.DecisionRequest{ProjectID: project.ID, TaskID: task.ID, Origin: origin, Kind: "merge", Question: "Merge " + task.Title + "? " + notice.Summary, Options: []string{"approve", "decline"}}); err != nil {
+			return err
 		}
 	}
 	if through > 0 {
@@ -135,53 +80,19 @@ func (s *Service) raiseNoticeDecisions(ctx context.Context, db *store.DB, projec
 	return nil
 }
 
-func (s *Service) ask(ctx *axi.Context, args []string) error {
-	// --option is repeatable; the generic flag parser keeps only the last value.
-	var options []string
-	var positionals []string
-	for i := 0; i < len(args); i++ {
-		if args[i] == "--option" {
-			if i+1 == len(args) || strings.HasPrefix(args[i+1], "--") {
-				return axi.Usage("--option requires a value")
-			}
-			i++
-			options = append(options, args[i])
-		} else if value, ok := strings.CutPrefix(args[i], "--option="); ok {
-			options = append(options, value)
-		} else if strings.HasPrefix(args[i], "--") {
-			return axi.Usage("unknown ask flag " + args[i])
-		} else {
-			positionals = append(positionals, args[i])
-		}
+func raiseDiscardDecision(ctx context.Context, db *store.DB, project store.Project, task store.Task, work string) error {
+	if work == "" {
+		work = "it holds no unmerged work"
 	}
-	if len(positionals) != 2 || len(options) < 2 {
-		return axi.Usage("ask requires <task> <question> and at least two --option values")
-	}
-	db, _, err := s.openDB()
+	question := "Discard " + taskIDString(task.Seq) + " (" + taskDisplayName(task) + ")? " + strings.ToUpper(work[:1]) + work[1:] + ". Approve the discard, or keep the work and start a new Task from its branch."
+	decision, err := db.RaiseDecision(ctx, store.DecisionRequest{ProjectID: project.ID, TaskID: task.ID, Origin: fmt.Sprintf("discard:%d:%x", task.ID, sha256.Sum256([]byte(question))), Kind: "discard", Question: question, Options: []string{"approve", "keep"}})
 	if err != nil {
 		return err
 	}
-	defer db.Close()
-	project, err := s.projectForCWD(ctx.Context, db)
-	if err != nil {
+	if _, err := db.RaiseNotice(ctx, store.Notice{ProjectID: project.ID, TaskID: task.ID, Kind: "discard_ready", Summary: fmt.Sprintf("Decision #%d: %s", decision.ID, question), DataJSON: marshalJSON(map[string]any{"decision_id": decision.ID}), CreatedAt: currentTime()}, strconv.FormatInt(decision.ID, 10)); err != nil {
 		return err
 	}
-	if err := s.requireLead(ctx.Context, db, project); err != nil {
-		return err
-	}
-	task, err := s.currentTask(ctx.Context, db, project, positionals[0])
-	if err != nil {
-		return err
-	}
-	if task.State == store.StateClosed {
-		return axi.Failure("ask_refused", "Task is closed", false)
-	}
-	request := store.DecisionRequest{ProjectID: project.ID, TaskID: task.ID, Origin: "lead:" + strconv.FormatInt(task.ID, 10) + ":" + strconv.FormatInt(time.Now().UnixNano(), 10), Kind: "worker_question", Question: positionals[1], Options: options}
-	decision, err := db.RaiseDecision(ctx.Context, request)
-	if err != nil {
-		return axi.Usage(err.Error())
-	}
-	return ctx.Print(axi.Object{{Key: "decision", Value: decisionOutput(ctx.Context, db, project.ID, decision)}, {Key: "help", Value: []any{"Ask the User to choose an option; record their answer with `posse decide <decision> <option> --user-approved \"<User's words>\"`"}}})
+	return axi.Failure("discard_needs_quote", question, false, fmt.Sprintf("Ask the User, then run `posse decide %d approve --user-approved \"<User's words>\"`", decision.ID))
 }
 
 func (s *Service) decisions(ctx *axi.Context, args []string) error {
@@ -215,19 +126,17 @@ func (s *Service) decisions(ctx *axi.Context, args []string) error {
 	for _, item := range items {
 		rows = append(rows, decisionOutput(ctx.Context, db, project.ID, item))
 	}
-	help := "Run `posse decide <decision> <option> --user-approved \"<User's words>\"` to answer a Decision"
+	help := "Answer a merge or discard Decision with `posse decide <decision> approve --user-approved \"<User's words>\"`, and a question with `posse decide <decision> \"<answer>\"`"
 	return ctx.Print(axi.Object{{Key: "decisions", Value: rows}, {Key: "help", Value: []any{help}}})
 }
 
 func decisionOutput(ctx context.Context, db *store.DB, projectID int64, d store.Decision) map[string]any {
-	output := map[string]any{
-		"id": d.ID, "project_id": d.ProjectID, "task_id": noticeTaskID(ctx, db, projectID, d.TaskID),
-		"origin": d.Origin, "question": d.Question, "options": d.Options,
-		"answer": d.Answer, "user_quote": d.UserQuote, "answer_actor": d.AnswerActor, "answer_reason": d.AnswerReason, "created_at": d.CreatedAt,
-		"answered_at": d.AnsweredAt, "kind": d.Kind, "task_launches": d.TaskLaunches,
+	return map[string]any{
+		"id": d.ID, "kind": d.Kind, "task_id": noticeTaskID(ctx, db, projectID, d.TaskID),
+		"question": d.Question, "options": d.Options, "answer": d.Answer, "user_quote": d.UserQuote,
+		"answer_actor": d.AnswerActor, "created_at": d.CreatedAt, "answered_at": d.AnsweredAt,
 		"obsolete_at": d.ObsoleteAt, "obsolete_reason": d.ObsoleteReason,
 	}
-	return output
 }
 
 func (s *Service) requireLeadOrUser(ctx context.Context, db *store.DB, project store.Project) error {
@@ -252,11 +161,15 @@ func (s *Service) decide(ctx *axi.Context, args []string) error {
 		}
 	}
 	if len(parsed.Positionals) != 2 {
-		return axi.Usage("decide requires <decision> <option>")
+		return axi.Usage("decide requires <decision> <answer>")
 	}
 	id, err := strconv.ParseInt(parsed.Positionals[0], 10, 64)
 	if err != nil || id < 1 {
 		return axi.Usage("Decision id must be a positive number")
+	}
+	answer, quote := parsed.Positionals[1], parsed.Flags["user-approved"]
+	if trimmed := strings.TrimSpace(quote); strings.HasPrefix(trimmed, "<") && strings.HasSuffix(trimmed, ">") {
+		return axi.Failure("user_approval_placeholder", "--user-approved requires the User's actual words, not a placeholder", false)
 	}
 	db, _, err := s.openDB()
 	if err != nil {
@@ -270,47 +183,45 @@ func (s *Service) decide(ctx *axi.Context, args []string) error {
 	if err := s.requireLeadOrUser(ctx.Context, db, project); err != nil {
 		return err
 	}
-	quote := parsed.Flags["user-approved"]
-	trimmedQuote := strings.TrimSpace(quote)
-	if len(trimmedQuote) >= 2 && strings.HasPrefix(trimmedQuote, "<") && strings.HasSuffix(trimmedQuote, ">") {
-		return axi.Failure("user_approval_placeholder", "--user-approved requires the User's actual words, not a placeholder", false)
-	}
-	role := s.configCallerRole(ctx.Context, db)
-	if role == "lead" && strings.TrimSpace(quote) == "" {
-		return axi.Failure("user_only", "only the User answers a Decision; the Lead must quote the User", false, "Pass `--user-approved \"<User's words>\"` after the User answers")
-	}
-	if quote == "" {
-		quote = parsed.Positionals[1]
-	} // User's own shell input is their quote.
-	decision, err := db.AnswerDecision(ctx.Context, project.ID, id, parsed.Positionals[1], quote)
-	if store.IsNotFound(err) {
+	before, err := db.Decision(ctx.Context, project.ID, id)
+	if err != nil {
 		return axi.Failure("decision_unknown", "Decision not found in this Project", false, "Run `posse decisions` to list pending Decisions")
 	}
+	actor := "user"
+	if s.configCallerRole(ctx.Context, db) == "lead" && strings.TrimSpace(quote) == "" {
+		if before.Kind != "question" {
+			return axi.Failure("user_only", "only the User answers a "+before.Kind+" Decision; the Lead must quote the User", false, "Pass `--user-approved \"<User's words>\"` after the User answers")
+		}
+		actor = "lead"
+	} else if quote == "" {
+		quote = answer // The User's own shell input is their quote.
+	}
+	decision, err := db.AnswerDecision(ctx.Context, project.ID, id, answer, actor, quote)
 	if err != nil {
 		return axi.Failure("decision_refused", err.Error(), false, "Run `posse decisions` to inspect valid options")
 	}
-	return ctx.Print(axi.Object{{Key: "decision", Value: decisionOutput(ctx.Context, db, project.ID, decision)}, {Key: "help", Value: []any{"The Lead will receive a Notice to carry out the chosen action"}}})
-}
-
-// quotaDecisionQuestion asks only about the launch that ran out of quota; a
-// later relaunch already answered it.
-func quotaDecisionQuestion(task store.Task, notice store.Notice) (string, bool, error) {
-	var data struct {
-		Launch int    `json:"launch"`
-		Resets string `json:"resets"`
+	task, err := db.TaskByID(ctx.Context, project.ID, decision.TaskID)
+	if err != nil {
+		return err
 	}
-	if err := json.Unmarshal([]byte(notice.DataJSON), &data); err != nil {
-		return "", false, err
+	help := "The answer is recorded"
+	switch {
+	case decision.Kind == "question":
+		help = "The answer is queued to " + taskIDString(task.Seq)
+	case decision.Kind == "merge" && answer == "approve":
+		help = "Run `posse merge " + taskIDString(task.Seq) + " --execute`; the approval covers the current done only"
+	case decision.Kind == "discard" && answer == "approve":
+		cfg, err := s.prepareTaskProject(ctx.Context, db, project, task.ID)
+		if err != nil {
+			return err
+		}
+		if task, err = db.TaskByID(ctx.Context, project.ID, task.ID); err != nil {
+			return err
+		}
+		if _, err := s.teardownTask(ctx.Context, db, project, cfg, task, true, decision.UserQuote); err != nil {
+			return err
+		}
+		help = taskIDString(task.Seq) + " is closed; its discarded work is kept in a bundle"
 	}
-	if data.Launch != task.Launches {
-		return "", false, nil
-	}
-	ref := taskIDString(task.Seq)
-	question := ref + " (" + taskDisplayName(task) + ") cannot continue: " + strings.TrimPrefix(notice.Summary, task.Title+": ") + ". "
-	if data.Resets != "" {
-		question += "Relaunch with the same Profile once the limit resets " + data.Resets + ", or discard the Task? "
-	} else {
-		question += "Relaunch with the same Profile once its quota is restored, or discard the Task? "
-	}
-	return question + "The Lead can instead run `posse relaunch " + ref + " --profile <name>` to continue now with another Profile.", true, nil
+	return ctx.Print(axi.Object{{Key: "decision", Value: decisionOutput(ctx.Context, db, project.ID, decision)}, {Key: "help", Value: []any{help}}})
 }

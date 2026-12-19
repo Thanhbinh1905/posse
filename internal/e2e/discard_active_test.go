@@ -273,10 +273,14 @@ done
 			t.Fatalf("Worker completion left Task in %s", completed.State)
 		}
 	}
-	for _, args := range [][]string{{"teardown", "t1"}, {"teardown", "t1", "--discard"}, {"teardown", "t1", "--discard", "--user-approved", " "}} {
+	for _, refusal := range []struct {
+		args []string
+		code string
+	}{{[]string{"teardown", "t1"}, "teardown_refused"}, {[]string{"teardown", "t1", "--discard"}, "discard_needs_quote"}, {[]string{"teardown", "t1", "--discard", "--user-approved", " "}, "discard_needs_quote"}} {
+		args := refusal.args
 		command := exec.Command(f.binary, args...)
 		command.Dir, command.Env = f.repo, f.leadEnv
-		if output, err := command.CombinedOutput(); err == nil || !strings.Contains(string(output), "teardown_refused") {
+		if output, err := command.CombinedOutput(); err == nil || !strings.Contains(string(output), refusal.code) {
 			t.Fatalf("unapproved cancellation was not refused: args=%v err=%v output=%s", args, err, output)
 		}
 		f.assertAlive(t, f.snapshot(t), task.PaneID)

@@ -33,7 +33,7 @@ func pendingFixture(t *testing.T) (string, store.Project, store.Decision) {
 	if _, err := db.AddSignal(ctx, ids[1], "ask", "Which schema wins?", nil); err != nil {
 		t.Fatal(err)
 	}
-	decision, err := db.RaiseDecision(ctx, store.DecisionRequest{ProjectID: project.ID, TaskID: ids[2], Origin: "test:2", Kind: "worker_question", Question: "Spec or code?", Options: []string{"spec", "code"}})
+	decision, err := db.RaiseDecision(ctx, store.DecisionRequest{ProjectID: project.ID, TaskID: ids[2], Origin: "test:2", Kind: "question", Question: "Spec or code?", Options: []string{"spec", "code"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +100,7 @@ func TestPendingBlocksExcludeResolvedDecisionsWithoutWrites(t *testing.T) {
 	if err := declareForTest(ctx, db, 2, "failed"); err != nil {
 		t.Fatal(err)
 	}
-	staleDecision, err := db.RaiseDecision(ctx, store.DecisionRequest{ProjectID: project.ID, TaskID: 2, Origin: "test:resolved", Kind: "recovery", Question: "Relaunch?", Options: []string{"relaunch", "discard"}})
+	staleDecision, err := db.RaiseDecision(ctx, store.DecisionRequest{ProjectID: project.ID, TaskID: 2, Origin: "signal:resolved", Kind: "question", Question: "Relaunch?"})
 	if err != nil {
 		t.Fatal(err)
 	}

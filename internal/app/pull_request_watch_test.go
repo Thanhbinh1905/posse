@@ -545,7 +545,7 @@ func containsPane(snapshot herdr.Snapshot, paneID string) bool {
 	return false
 }
 
-func TestPRWatchClosedPRRaisesDecisionOnce(t *testing.T) {
+func TestPRWatchClosedPRRaisesNoticeOnce(t *testing.T) {
 	fixture := newPRMergeFixture(t, "pr", stateDone)
 	if code, output, errOutput := fixture.run("merge", "t1"); code != 0 {
 		t.Fatalf("open PR exit=%d output=%s error=%s", code, output, errOutput)
@@ -578,8 +578,8 @@ func TestPRWatchClosedPRRaisesDecisionOnce(t *testing.T) {
 		t.Fatalf("closed Notice count=%d notices=%#v err=%v", countNoticeKind(notices, "pr_closed"), notices, err)
 	}
 	decisions, err := fixture.db.Decisions(context.Background(), fixture.project.ID, true)
-	if err != nil || len(decisions) != 1 || decisions[0].Kind != "pr_closed" || decisions[0].Origin != "pr_closed:"+task.PRURL {
-		t.Fatalf("closed PR Decision: %#v %v", decisions, err)
+	if err != nil || len(decisions) != 0 {
+		t.Fatalf("closed PR raised Decisions: %#v %v", decisions, err)
 	}
 }
 
@@ -752,9 +752,9 @@ pr_poll = "1ms"
 		t.Fatalf("maintain Project Watch: %v", err)
 	}
 	decisions, err := fixture.db.Decisions(context.Background(), fixture.project.ID, true)
-	if err != nil || len(decisions) != 1 || decisions[0].Kind != "merge_ready" {
+	if err != nil || len(decisions) != 1 || decisions[0].Kind != "merge" {
 		notices, _ := fixture.db.Notices(context.Background(), fixture.project.ID, true)
-		t.Fatalf("PR Watch did not raise the merge_ready Decision in the polling cycle: decisions=%#v, notices=%#v, err=%v", decisions, notices, err)
+		t.Fatalf("PR Watch did not raise the merge Decision in the polling cycle: decisions=%#v, notices=%#v, err=%v", decisions, notices, err)
 	}
 }
 

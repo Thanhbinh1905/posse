@@ -12,7 +12,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -500,25 +499,24 @@ func TestPRPollPartialGraphQLFailureDoesNotStarveMergedWorker(t *testing.T) {
 		// Watch can claim a poll before the old URL is exposed, then read
 		// only pr1, and a pass can find the poll claimed by a foreground
 		// command. Allow a few more Watch passes before checking the invalid
-		// PR Decision; it must still be raised, not skipped.
-		var decisions []store.Decision
+		// PR Notice; it must still be raised, not skipped.
+		var notices []store.Notice
 		if !waitForWatchPasses(t, fixture.binary, fixture.repo, fixture.leadEnv, 3, func() bool {
 			var err error
-			decisions, err = fixture.db.Decisions(context.Background(), fixture.project.ID, true)
+			notices, err = fixture.db.Notices(context.Background(), fixture.project.ID, false)
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, decision := range decisions {
-				if decision.TaskID == badID && decision.Kind == "pr_closed" {
+			for _, notice := range notices {
+				if notice.TaskID == badID && notice.Kind == "pr_closed" {
 					return true
 				}
 			}
 			return false
 		}) {
 			calls, _ := os.ReadFile(fixture.ghLog)
-			notices, _ := fixture.db.Notices(context.Background(), fixture.project.ID, false)
 			watch, _ := fixture.db.ProjectWatchState(context.Background(), fixture.project.ID)
-			t.Fatalf("%v: invalid PR has no User Decision: decisions=%#v notices=%#v watch=%#v ghCalls=%q", command, decisions, notices, watch, calls)
+			t.Fatalf("%v: invalid PR raised no pr_closed Notice: notices=%#v watch=%#v ghCalls=%q", command, notices, watch, calls)
 		}
 		watch, err := fixture.db.ProjectWatchState(context.Background(), fixture.project.ID)
 		if err != nil || watch.PRConsecutiveFailures != 0 {
@@ -674,17 +672,7 @@ func TestWatchCloseObservationDuringDiscardTeardownIsObsoleted(t *testing.T) {
 	fixture.writeGraphQL(t, "pr1", "CLOSED", "PENDING", "REVIEW_REQUIRED", "MERGEABLE", "", task.GatedSHA)
 	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "show", "t1")
 	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "show", "t1")
-	decisions, err := fixture.db.Decisions(context.Background(), fixture.project.ID, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	foundClosedDecision := false
-	for _, decision := range decisions {
-		foundClosedDecision = foundClosedDecision || decision.TaskID == task.ID && decision.Kind == "pr_closed"
-	}
-	if !foundClosedDecision {
-		t.Fatalf("concurrent Watch observation did not raise pr_closed: %#v", decisions)
-	}
+	fixture.requireNotice(t, "t1", "pr_closed")
 	if err := os.WriteFile(closeRelease, []byte("release\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -695,14 +683,9 @@ func TestWatchCloseObservationDuringDiscardTeardownIsObsoleted(t *testing.T) {
 	if current := fixture.mustTask(t, "t1"); legacyState(current) != stateTornDown {
 		t.Fatalf("concurrent Watch observation changed approved discard custody: %#v", current)
 	}
-	decisions, err = fixture.db.Decisions(context.Background(), fixture.project.ID, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, decision := range decisions {
-		if decision.TaskID == task.ID {
-			t.Fatalf("closed-PR Decision remained pending after discard Teardown: %#v", decision)
-		}
+	decisions, err := fixture.db.Decisions(context.Background(), fixture.project.ID, true)
+	if err != nil || len(decisions) != 0 {
+		t.Fatalf("Decisions pending after discard Teardown: %#v %v", decisions, err)
 	}
 }
 
@@ -718,8 +701,8 @@ func TestMergeReadyNoticeWhileTaskIsDoneRaisesDecision(t *testing.T) {
 	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "show", "t1")
 	fixture.requireNotice(t, "t1", "merge_ready")
 	decisions, err := fixture.db.Decisions(context.Background(), fixture.project.ID, true)
-	if err != nil || len(decisions) != 1 || decisions[0].Kind != "merge_ready" {
-		t.Fatalf("merge_ready Decision was not raised while the Task remained done: %#v, %v", decisions, err)
+	if err != nil || len(decisions) != 1 || decisions[0].Kind != "merge" {
+		t.Fatalf("merge Decision was not raised while the Task remained done: %#v, %v", decisions, err)
 	}
 }
 
@@ -761,12 +744,14 @@ func TestMergeReadyDecisionBackfillsAfterDeferredReconciliation(t *testing.T) {
 	}
 	output = []byte(runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "decisions"))
 	decisions, err := fixture.db.Decisions(context.Background(), fixture.project.ID, true)
-	if err != nil || len(decisions) != 1 || decisions[0].Kind != "merge_ready" {
-		t.Fatalf("merge_ready Decision was not recovered after deferred reconciliation: decisions=%#v err=%v output=%s", decisions, err, output)
+	if err != nil || len(decisions) != 1 || decisions[0].Kind != "merge" {
+		t.Fatalf("merge Decision was not recovered after deferred reconciliation: decisions=%#v err=%v output=%s", decisions, err, output)
 	}
 }
 
-func TestMergeReadyDecisionCanDiscardUnmergedPR(t *testing.T) {
+// A discard without the User's words raises a discard Decision; answering it
+// with their quote closes the Task, its PR and keeps the work in a bundle.
+func TestDiscardDecisionApprovedWithQuoteClosesUnmergedPR(t *testing.T) {
 	t.Parallel()
 	fixture := newPRLifecycleFixture(t)
 	defer fixture.db.Close()
@@ -774,22 +759,34 @@ func TestMergeReadyDecisionCanDiscardUnmergedPR(t *testing.T) {
 	fixture.writeGraphQL(t, "pr1", "OPEN", "SUCCESS", "APPROVED", "MERGEABLE", "", task.GatedSHA)
 	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "show", "t1")
 	fixture.requireNotice(t, "t1", "merge_ready")
-	output := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "decisions")
-	if !strings.Contains(output, "discard") {
-		t.Fatalf("merge_ready Decision omitted discard: %s", output)
+	command := exec.Command(fixture.binary, "teardown", "t1", "--discard")
+	command.Dir, command.Env = fixture.repo, fixture.leadEnv
+	if output, err := command.CombinedOutput(); err == nil || !strings.Contains(string(output), "discard_needs_quote") {
+		t.Fatalf("discard without a quote did not ask the User: err=%v output=%s", err, output)
 	}
+	fixture.requireNotice(t, "t1", "discard_ready")
+	output := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "decisions")
+	t.Logf("posse decisions:\n%s", output)
 	decisions, err := fixture.db.Decisions(context.Background(), fixture.project.ID, true)
-	if err != nil || len(decisions) != 1 || decisions[0].Kind != "merge_ready" || !slices.Contains(decisions[0].Options, "discard") {
-		t.Fatalf("merge_ready Decision = %#v, %v", decisions, err)
+	if err != nil || len(decisions) != 2 || decisions[0].Kind != "merge" || decisions[1].Kind != "discard" || strings.Join(decisions[1].Options, ",") != "approve,keep" {
+		t.Fatalf("pending Decisions = %#v, %v; want merge then discard", decisions, err)
+	}
+	if legacyState(fixture.mustTask(t, "t1")) == stateTornDown {
+		t.Fatal("discard ran before the User answered")
 	}
 	const quote = "User approved discarding the ready but unmerged PR"
-	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "decide", strconv.FormatInt(decisions[0].ID, 10), "discard", "--user-approved", quote)
-	output = runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "apply", strconv.FormatInt(decisions[0].ID, 10))
-	if !strings.Contains(output, "torn-down") || legacyState(fixture.mustTask(t, "t1")) != stateTornDown {
-		t.Fatalf("merge_ready discard did not complete Teardown: %s task=%#v", output, fixture.mustTask(t, "t1"))
+	output = runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "decide", strconv.FormatInt(decisions[1].ID, 10), "approve", "--user-approved", quote)
+	if current := fixture.mustTask(t, "t1"); legacyState(current) != stateTornDown || current.CloseReason != store.ClosedDiscarded {
+		t.Fatalf("approved discard did not close the Task: %s task=%#v", output, current)
 	}
 	if _, err := os.Stat(fixture.ghPRClosed); err != nil {
-		t.Fatalf("merge_ready discard did not close the recorded PR: %v", err)
+		t.Fatalf("approved discard did not close the recorded PR: %v", err)
+	}
+	if approved, err := fixture.db.HasApproval(context.Background(), task.ID, "discard"); err != nil || !approved {
+		t.Fatalf("discard approval with the User's quote was not recorded: %v %v", approved, err)
+	}
+	if pending, err := fixture.db.Decisions(context.Background(), fixture.project.ID, true); err != nil || len(pending) != 0 {
+		t.Fatalf("Decisions pending after the discard: %#v %v", pending, err)
 	}
 }
 
@@ -875,75 +872,6 @@ func prepareDiscardPRTask(t *testing.T, fixture *prLifecycleFixture) store.Task 
 	fixture.exitWorker(t, "t1")
 	stopBackgroundWatch(t, fixture)
 	return task
-}
-
-func TestClosedPRDiscardRechecksForgeStateBeforeTeardown(t *testing.T) {
-	t.Parallel()
-	fixture := newPRLifecycleFixtureWithManualWatchOwner(t)
-	defer fixture.db.Close()
-	ctx := context.Background()
-	gitTest(t, fixture.env, fixture.repo, "branch", "posse/t1")
-	gitTest(t, fixture.env, fixture.repo, "push", "origin", "posse/t1")
-	taskID, err := fixture.db.CreateTask(ctx, fixture.project.ID, store.Task{
-		Seq: 1, Type: "change", Title: "Closed PR discard", ShortName: "closed-pr-discard", MergeMode: "pr", Branch: "posse/t1",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := declareForTest(ctx, fixture.db, taskID, "working"); err != nil {
-		t.Fatal(err)
-	}
-	if err := declareForTest(ctx, fixture.db, taskID, "lost"); err != nil {
-		t.Fatal(err)
-	}
-	const prURL = "https://github.com/acme/shop/pull/17"
-	if err := fixture.db.UpdateTaskMerge(ctx, taskID, prURL, ""); err != nil {
-		t.Fatal(err)
-	}
-	fixture.writeGraphQL(t, "pr1", "OPEN", "PENDING", "REVIEW_REQUIRED", "MERGEABLE", "", "head-open")
-	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "show", "t1")
-	decisions, err := fixture.db.Decisions(ctx, fixture.project.ID, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(decisions) != 0 {
-		t.Fatalf("open PR unexpectedly created a close Decision: %#v", decisions)
-	}
-	fixture.writeGraphQL(t, "pr1", "CLOSED", "PENDING", "REVIEW_REQUIRED", "MERGEABLE", "", "head-closed")
-	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "show", "t1")
-	decisions, err = fixture.db.Decisions(ctx, fixture.project.ID, true)
-	if err != nil || len(decisions) != 1 || decisions[0].Kind != "pr_closed" || decisions[0].TaskID != taskID {
-		t.Fatalf("closed PR Decision = %#v, %v", decisions, err)
-	}
-	const quote = "User approved discarding the closed, unmerged Task"
-	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "decide", strconv.FormatInt(decisions[0].ID, 10), "discard", "--user-approved", quote)
-
-	fixture.writeGraphQL(t, "pr1", "OPEN", "PENDING", "REVIEW_REQUIRED", "MERGEABLE", "", "head-reopened")
-	command := exec.Command(fixture.binary, "apply", strconv.FormatInt(decisions[0].ID, 10))
-	command.Dir, command.Env = fixture.repo, fixture.leadEnv
-	output, err := command.CombinedOutput()
-	if err == nil || !strings.Contains(string(output), "decision_refused") || !strings.Contains(string(output), "no longer verified closed") {
-		t.Fatalf("reopened PR was not refused before discard: err=%v output=%s", err, output)
-	}
-	if task := fixture.mustTask(t, "t1"); task.State != store.StateActive || task.Declared != "" {
-		t.Fatalf("reopened PR refusal changed Task state to %s %q", task.State, task.Declared)
-	}
-	var approvals int
-	if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM approvals WHERE task_id=? AND action='discard'`, taskID).Scan(&approvals); err != nil || approvals != 0 {
-		t.Fatalf("reopened PR refusal recorded %d approvals: %v", approvals, err)
-	}
-
-	fixture.writeGraphQL(t, "pr1", "CLOSED", "PENDING", "REVIEW_REQUIRED", "MERGEABLE", "", "head-closed")
-	output = []byte(runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "apply", strconv.FormatInt(decisions[0].ID, 10)))
-	if !strings.Contains(string(output), "torn-down") {
-		t.Fatalf("verified closed PR discard did not complete: %s", output)
-	}
-	if task := fixture.mustTask(t, "t1"); legacyState(task) != stateTornDown {
-		t.Fatalf("verified closed PR discard left Task in %s", task.State)
-	}
-	if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM approvals WHERE task_id=? AND action='discard' AND user_quote=?`, taskID, quote).Scan(&approvals); err != nil || approvals != 1 {
-		t.Fatalf("verified closed PR discard approval count = %d, %v", approvals, err)
-	}
 }
 
 func TestMergedPRCloseKeepsUnmergedFollowUp(t *testing.T) {

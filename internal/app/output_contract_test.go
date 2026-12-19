@@ -98,8 +98,8 @@ func TestTaskOutputContract(t *testing.T) {
 			}
 		case "decisions":
 			decisions := result["decisions"].([]any)
-			if len(decisions) != 2 || decisions[0].(map[string]any)["task_id"] != "t3" || !strings.Contains(decisions[0].(map[string]any)["question"].(string), "build failed") || decisions[1].(map[string]any)["task_id"] != "t4" || !strings.Contains(decisions[1].(map[string]any)["question"].(string), "pane unavailable") {
-				t.Errorf("recovery Decision: %s", text)
+			if len(decisions) != 0 {
+				t.Errorf("failed and lost Tasks raised Decisions: %s", text)
 			}
 		case "show t3 --full":
 			records := result["signals"].([]any)

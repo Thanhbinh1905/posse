@@ -131,7 +131,7 @@ func TestTeardownDiscardCommandRequiresApprovalBeforeDestructiveEffects(t *testi
 	var output bytes.Buffer
 	cli := testService(home, nil).CLI()
 	cli.Out = &output
-	if code := cli.Run([]string{"teardown", "t1", "--discard"}); code != 1 || !strings.Contains(output.String(), "teardown_refused") {
+	if code := cli.Run([]string{"teardown", "t1", "--discard"}); code != 1 || !strings.Contains(output.String(), "discard_needs_quote") {
 		t.Fatalf("discard without recorded approval was not refused: code=%d output=%s", code, output.String())
 	}
 	db, err = store.Open(home)

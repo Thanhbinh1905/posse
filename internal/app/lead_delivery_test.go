@@ -53,8 +53,7 @@ func TestLeadComposerRetainsWorkspaceAndAnsweredDecisionGuidance(t *testing.T) {
 		"Refuse to start or adopt another Project's Lead",
 		"Tell the User to open a new Herdr workspace at that Project's root and run `posse up` there",
 		"posse project scan` after the User adds or removes a repository",
-		"posse apply <decision>` to relaunch or discard",
-		"Never perform these actions before the User answers",
+		"Never answer a merge or discard yourself",
 	} {
 		if !strings.Contains(composed.Text, rule) {
 			t.Errorf("composed Lead instructions omitted %q", rule)

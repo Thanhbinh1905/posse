@@ -36,8 +36,8 @@ func TestMergeReadyNoticeRaisesDecisionWhileTaskIsDone(t *testing.T) {
 		}
 	}
 	decisions, err := fixture.db.Decisions(ctx, fixture.project.ID, true)
-	if err != nil || len(decisions) != 1 || decisions[0].Kind != "merge_ready" {
-		t.Fatalf("merge_ready Decision = %#v, %v", decisions, err)
+	if err != nil || len(decisions) != 1 || decisions[0].Kind != "merge" {
+		t.Fatalf("merge Decision = %#v, %v", decisions, err)
 	}
 	if err := os.WriteFile(filepath.Join(fixture.home, "projects", "shop", "config.toml"), []byte("[autonomy]\nmerge = \"auto\"\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -119,12 +119,12 @@ func TestMergeReadyNoticeRaisesDecisionForBriefCappedTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	decisions, err := fixture.db.Decisions(ctx, fixture.project.ID, true)
-	if err != nil || len(decisions) != 1 || decisions[0].Kind != "merge_ready" {
-		t.Fatalf("brief-capped merge_ready Decision = %#v, %v", decisions, err)
+	if err != nil || len(decisions) != 1 || decisions[0].Kind != "merge" {
+		t.Fatalf("brief-capped merge Decision = %#v, %v", decisions, err)
 	}
 }
 
-func TestAskAndDecideThroughCLIWithUserOnlyBoundary(t *testing.T) {
+func TestDecideThroughCLIWithUserOnlyBoundary(t *testing.T) {
 	root := t.TempDir()
 	repo := filepath.Join(root, "repo")
 	initRepo(t, repo)
@@ -165,44 +165,39 @@ func TestAskAndDecideThroughCLIWithUserOnlyBoundary(t *testing.T) {
 		}
 		return result
 	}
-	if got := run(0, "ask", "t1", "Should we retry?", "--option", "retry", "--option=wait"); !strings.Contains(got, "Should we retry?") {
+	raise := func(origin string) string {
+		t.Helper()
+		decision, err := db.RaiseDecision(context.Background(), store.DecisionRequest{ProjectID: project.ID, TaskID: id, Origin: origin, Kind: "discard", Question: "Discard t1?", Options: []string{"approve", "keep"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprint(decision.ID)
+	}
+	decisionID := raise("discard:1")
+	if got := run(1, "decide", decisionID, "keep"); !strings.Contains(got, "user_only") {
 		t.Fatal(got)
 	}
-	items, err := db.Decisions(context.Background(), project.ID, true)
-	if err != nil || len(items) != 1 {
-		t.Fatalf("Decisions: %#v %v", items, err)
-	}
-	decisionID := fmt.Sprint(items[0].ID)
-	if got := run(1, "decide", decisionID, "retry"); !strings.Contains(got, "user_only") {
+	if got := run(1, "decide", decisionID, "wrong", "--user-approved", "User says keep"); !strings.Contains(got, "decision_refused") {
 		t.Fatal(got)
 	}
-	if got := run(1, "decide", decisionID, "wrong", "--user-approved", "User says retry"); !strings.Contains(got, "decision_refused") {
+	if got := run(1, "decide", decisionID, "keep", "--user-approved", "<User's words>"); !strings.Contains(got, "user_approval_placeholder") {
 		t.Fatal(got)
 	}
-	if got := run(1, "decide", decisionID, "retry", "--user-approved", "<User's words>"); !strings.Contains(got, "user_approval_placeholder") {
+	if got := run(0, "decide", decisionID, "keep", "--user-approved", "User says keep"); !strings.Contains(got, "User says keep") {
 		t.Fatal(got)
 	}
-	if got := run(0, "decide", decisionID, "retry", "--user-approved", "User says retry"); !strings.Contains(got, "User says retry") {
+	if got := run(1, "decide", decisionID, "approve", "--user-approved", "User changed mind"); !strings.Contains(got, "already answered") {
 		t.Fatal(got)
 	}
-	if got := run(1, "decide", decisionID, "wait", "--user-approved", "User changed mind"); !strings.Contains(got, "already answered") {
-		t.Fatal(got)
-	}
-	if got := run(0, "decisions", "--all"); !strings.Contains(got, "User says retry") {
+	if got := run(0, "decisions", "--all"); !strings.Contains(got, "User says keep") {
 		t.Fatal(got)
 	}
 	if got := run(0, "decisions"); !strings.Contains(got, "decisions: []") {
 		t.Fatal(got)
 	}
-	if got := run(0, "ask", "t1", "One more?", "--option", "yes", "--option", "no"); !strings.Contains(got, "One more?") {
-		t.Fatal(got)
-	}
+	shellID := raise("discard:2")
 	t.Setenv("HERDR_PANE_ID", "")
-	items, err = db.Decisions(context.Background(), project.ID, true)
-	if err != nil || len(items) != 1 {
-		t.Fatalf("pending: %#v %v", items, err)
-	}
-	if got := run(0, "decide", fmt.Sprint(items[0].ID), "yes"); !strings.Contains(got, "yes") {
+	if got := run(0, "decide", shellID, "keep"); !strings.Contains(got, "user_quote: keep") {
 		t.Fatal(got)
 	}
 }
@@ -308,20 +303,8 @@ func TestNoticeSourcesRaiseDecisionsOnce(t *testing.T) {
 		}
 	}
 	items, err := db.Decisions(ctx, project.ID, true)
-	// A Worker's needs_decision Notice with findings raises no Decision itself.
-	if err != nil || len(items) != 4 {
-		t.Fatalf("raised Decisions: %#v %v", items, err)
-	}
-	// Neither Task holds a Sandbox and both ran before, so relaunch is not offered.
-	want := [][]string{{"merge", "wait", "discard"}, {"discard"}, {"discard"}, {"accept", "request-changes", "ignore"}}
-	wantKinds := []string{"merge_ready", "recovery", "recovery", "review"}
-	for i, d := range items {
-		if d.Kind != wantKinds[i] || !strings.HasPrefix(d.Origin, "notice:") {
-			t.Fatalf("Decision origin or kind not recorded explicitly: %#v", d)
-		}
-		if strings.Join(d.Options, ",") != strings.Join(want[i], ",") {
-			t.Fatalf("options for %s: %#v", d.Origin, d.Options)
-		}
+	if err != nil || len(items) != 1 || items[0].Kind != "merge" || items[0].TaskID != change.ID || !strings.HasPrefix(items[0].Origin, "notice:") || strings.Join(items[0].Options, ",") != "approve,decline" {
+		t.Fatalf("only merge_ready raises a Decision: %#v %v", items, err)
 	}
 	// All five Notices were evaluated, including the non-Decision kinds. A
 	// second pass must not fetch historical Notices or load their Tasks.
@@ -332,42 +315,11 @@ func TestNoticeSourcesRaiseDecisionsOnce(t *testing.T) {
 	if err := declareForTest(ctx, db, change.ID, "merged"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, `UPDATE tasks SET launches=launches+1 WHERE id=?`, lost.ID); err != nil {
-		t.Fatal(err)
-	}
 	if err := service.raiseNoticeDecisions(ctx, db, project); err != nil {
 		t.Fatal(err)
-	}
-	pending, err := db.Decisions(ctx, project.ID, true)
-	if err != nil || len(pending) != 2 {
-		t.Fatalf("resolved Decisions stayed pending: %#v %v", pending, err)
 	}
 	all, err := db.Decisions(ctx, project.ID, false)
-	if err != nil || all[0].ObsoleteReason != "Task left merge-ready state" || all[1].ObsoleteReason != "Task declared done or relaunched" || all[0].Answer != "" {
-		t.Fatalf("resolved Decisions were not marked obsolete: %#v %v", all, err)
-	}
-	// Repeated failure Notices still produce at most one pending recovery
-	// Decision for this Task.
-	for i := 0; i < 2; i++ {
-		if _, err := db.CreateNotice(ctx, store.Notice{ProjectID: project.ID, TaskID: failed.ID, Kind: "task_failed", Summary: "Repeated failure"}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := service.raiseNoticeDecisions(ctx, db, project); err != nil {
-		t.Fatal(err)
-	}
-	pending, err = db.Decisions(ctx, project.ID, true)
-	if err != nil || len(pending) != 2 {
-		t.Fatalf("repeated failure duplicated pending recovery Decision: %#v %v", pending, err)
-	}
-	if err := db.CloseTaskDiscarded(ctx, failed.ID, "User requested discard"); err != nil {
-		t.Fatal(err)
-	}
-	if err := service.raiseNoticeDecisions(ctx, db, project); err != nil {
-		t.Fatal(err)
-	}
-	pending, err = db.Decisions(ctx, project.ID, true)
-	if err != nil || len(pending) != 1 || pending[0].Kind != "review" || pending[0].TaskID != review.ID {
-		t.Fatalf("unexpected pending Decisions after teardown: %#v %v", pending, err)
+	if err != nil || len(all) != 1 || all[0].ObsoleteReason != "Task left merge-ready state" || all[0].Answer != "" {
+		t.Fatalf("resolved Decision was not marked obsolete: %#v %v", all, err)
 	}
 }

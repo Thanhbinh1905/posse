@@ -8,48 +8,7 @@ import (
 	"testing"
 
 	"github.com/thanhbinh1905/posse/internal/config"
-	"github.com/thanhbinh1905/posse/internal/store"
 )
-
-func TestInvalidURLDecisionIsIndependentPerTask(t *testing.T) {
-	f := newPRMergeFixture(t, "pr", stateDone)
-	defer f.db.Close()
-	ctx := context.Background()
-	url := "https://github.com/acme/shop/issues/17"
-	first := f.task
-	first.PRURL = url
-	if err := f.db.UpdateTaskMerge(ctx, first.ID, url, ""); err != nil {
-		t.Fatal(err)
-	}
-	if err := raiseInvalidPRDecision(ctx, f.db, f.project, first); err != nil {
-		t.Fatal(err)
-	}
-	decisions, err := f.db.Decisions(ctx, f.project.ID, true)
-	if err != nil || len(decisions) != 1 {
-		t.Fatalf("first Decision: %#v %v", decisions, err)
-	}
-	if _, err := f.db.AnswerDecision(ctx, f.project.ID, decisions[0].ID, "reopen-relaunch", "Use a PR URL"); err != nil {
-		t.Fatal(err)
-	}
-	secondID, err := f.db.CreateTask(ctx, f.project.ID, store.Task{Seq: 2, Type: "change", Title: "second", State: store.StateActive, MergeMode: "pr", Branch: "posse/second", BaseRef: "main"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := f.db.UpdateTaskMerge(ctx, secondID, url, ""); err != nil {
-		t.Fatal(err)
-	}
-	second, err := f.db.TaskByID(ctx, f.project.ID, secondID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := raiseInvalidPRDecision(ctx, f.db, f.project, second); err != nil {
-		t.Fatal(err)
-	}
-	all, err := f.db.Decisions(ctx, f.project.ID, false)
-	if err != nil || len(all) != 2 {
-		t.Fatalf("second Task received no Decision: %#v %v", all, err)
-	}
-}
 
 func TestConcurrentWatchsClaimOnePRPollPerInterval(t *testing.T) {
 	f := newPRMergeFixture(t, "pr", stateDone)

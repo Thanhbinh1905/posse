@@ -141,17 +141,7 @@ func (db *DB) RecordDiscardApprovalForAction(ctx context.Context, intentID int64
 		return "", fmt.Errorf("discard approval does not match the User quote recorded in its intent")
 	}
 	if strings.TrimSpace(quote) == "" {
-		var decisionID int64
-		if err := json.Unmarshal(payload["review_cap_decision"], &decisionID); err != nil || decisionID == 0 {
-			return "", fmt.Errorf("discard requires User approval or delegated Review-cap authority")
-		}
-		var authorized bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM decisions WHERE id=? AND task_id=? AND kind='review_cap' AND answer='discard' AND answer_actor='lead' AND answer_reason<>'' AND user_quote='')`, decisionID, taskID).Scan(&authorized); err != nil {
-			return "", err
-		}
-		if !authorized {
-			return "", fmt.Errorf("invalid delegated discard Decision")
-		}
+		return "", fmt.Errorf("discard requires User approval")
 	}
 	var recorded bool
 	if raw := payload["discard_approval_recorded"]; len(raw) > 0 {

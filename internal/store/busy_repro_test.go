@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -398,7 +399,7 @@ func TestTwoProjectsConcurrentSignalsQueueAdmissionsAndStatusReadsConverge(t *te
 					decisions.Add(1)
 					go func(taskID int64) {
 						defer decisions.Done()
-						_, err := db.RaiseDecision(ctx, DecisionRequest{ProjectID: project.ID, TaskID: taskID, Origin: "worker_question:stress", Kind: "worker_question", Question: "Resolve the queued prerequisite", Options: []string{"cancel", "continue"}})
+						_, err := db.RaiseDecision(ctx, DecisionRequest{ProjectID: project.ID, TaskID: taskID, Origin: "discard:stress", Kind: "discard", Question: "Discard the queued Task?", Options: []string{"approve", "keep"}})
 						if err != nil {
 							decisionErrors <- err
 						}
@@ -411,7 +412,8 @@ func TestTwoProjectsConcurrentSignalsQueueAdmissionsAndStatusReadsConverge(t *te
 						t.Fatalf("concurrent Decision admission: %v", err)
 					}
 				}
-				pending, err := db.Decisions(ctx, project.ID, false)
+				all, err := db.Decisions(ctx, project.ID, false)
+				pending := slices.DeleteFunc(all, func(decision Decision) bool { return decision.Kind != "discard" })
 				if err != nil || len(pending) != 1 || pending[0].TaskID != queuedIDs[0] {
 					t.Fatalf("Project %s pending Decisions=%#v err=%v, want one for queued Task %d", project.Name, pending, err, queuedIDs[0])
 				}

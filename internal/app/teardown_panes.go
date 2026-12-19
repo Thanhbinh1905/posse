@@ -167,40 +167,6 @@ func safeMergedPRWorktree(ctx context.Context, db *store.DB, project store.Proje
 	return true, nil
 }
 
-// requireNoLiveTaskAgent refuses approved discard while a Task-owned pane has
-// a foreground process. Interrupted discard recovery requires Worker exit;
-// a fresh approved teardown stops the Task's processes.
-func (s *Service) requireNoLiveTaskAgent(ctx context.Context, project store.Project, task store.Task) error {
-	const identityHelp = "Inspect the Worker with `posse peek`, then retry `posse teardown <task> --discard --user-approved \"<User's words>\"` to stop it"
-	if s.Herdr == nil {
-		return axi.Failure("discard_agent_identity_unavailable", "cannot verify whether the Task has a live agent", true, identityHelp)
-	}
-	snapshot, err := s.snapshot(ctx)
-	if err != nil {
-		return axi.Failure("discard_agent_identity_unavailable", "cannot verify whether the Task has a live agent", true, err.Error(), identityHelp)
-	}
-	tabs := taskTabs(snapshot, project, task)
-	for _, pane := range snapshot.Panes {
-		if pane.Label == task.PaneLabel && pane.Agent != "" && !ownsTaskPane(snapshot, project, task, tabs, pane) {
-			return axi.Failure("discard_agent_identity_unavailable", "cannot verify that the Task-labeled pane belongs to this Worker", true, pane.PaneID, identityHelp)
-		}
-		if !ownsTaskPane(snapshot, project, task, tabs, pane) {
-			continue
-		}
-		info, err := s.sandboxPaneProcessInfo(ctx, pane.PaneID)
-		if err != nil {
-			return axi.Failure("discard_agent_identity_unavailable", "cannot verify the Task pane's foreground process", true, err.Error(), identityHelp)
-		}
-		if foreground := info.ForegroundProcessGroup; foreground > 1 && foreground != info.ShellPID {
-			if pane.Agent != "" {
-				return axi.Failure("discard_live_agent", "refusing to discard a Task while its Worker agent is still running", false, "Interrupted discard recovery will not retarget a live Worker. Inspect it, then run `posse teardown "+taskIDString(task.Seq)+" --discard --user-approved \"<User's words>\"` to stop it")
-			}
-			return axi.Failure("discard_agent_identity_unavailable", "cannot verify that the Task pane's non-shell foreground process has exited", true, pane.PaneID, identityHelp)
-		}
-	}
-	return nil
-}
-
 func (s *Service) sandboxPaneProcessInfo(ctx context.Context, paneID string) (paneProcessInfo, error) {
 	info, err := s.paneProcesses(ctx, paneID)
 	if err == nil && (info.PaneID != paneID || info.ShellPID <= 1) {

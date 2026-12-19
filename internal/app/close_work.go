@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 
@@ -120,5 +119,9 @@ func closedWorkLanded(ctx context.Context, db *store.DB, project store.Project, 
 	if member != "" {
 		path = member
 	}
-	return fmt.Errorf("unmerged work in %s requires an approved discard", path)
+	return leftoverWork("unmerged work remains in " + path)
 }
+
+type leftoverWork string
+
+func (w leftoverWork) Error() string { return string(w) + " and requires an approved discard" }

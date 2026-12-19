@@ -173,32 +173,3 @@ func TestResearchDoneSignalDoesNotSavePartialAttachmentSet(t *testing.T) {
 		t.Fatalf("earlier attachment remained after the Signal was refused: %v", err)
 	}
 }
-
-func TestClosedPRInvalidObservationSupersedesClosedDecision(t *testing.T) {
-	f := newPRMergeFixture(t, "pr", stateDone)
-	defer f.db.Close()
-	ctx := context.Background()
-	if err := f.db.UpdateTaskMerge(ctx, f.task.ID, "https://github.com/acme/shop/pull/41", ""); err != nil {
-		t.Fatal(err)
-	}
-	task, err := f.db.Task(ctx, f.project.ID, "t1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.db.RecordPRObservation(ctx, store.PRObservation{ProjectID: f.project.ID, TaskID: task.ID, PRURL: task.PRURL, State: "CLOSED", HeadSHA: f.headSHA}, store.PRObservationEffect{}, task); err != nil {
-		t.Fatal(err)
-	}
-	if err := raiseClosedPRDecision(ctx, f.db, f.project, task, task.PRURL); err != nil {
-		t.Fatal(err)
-	}
-	if err := raiseInvalidPRDecision(ctx, f.db, f.project, task); err != nil {
-		t.Fatal(err)
-	}
-	if err := raiseClosedPRDecision(ctx, f.db, f.project, task, task.PRURL); err != nil {
-		t.Fatal(err)
-	}
-	pending, err := f.db.Decisions(ctx, f.project.ID, true)
-	if err != nil || len(pending) != 1 || !strings.Contains(pending[0].Origin, "invalid:") {
-		t.Fatalf("conflicting PR Decisions: %#v %v", pending, err)
-	}
-}
