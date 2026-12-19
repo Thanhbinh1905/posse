@@ -107,7 +107,7 @@ func TestSkillsBadEntryErrorNamesTheFileThatHoldsTheKey(t *testing.T) {
 func TestWriteRecommendedSkillsAppendsTheBlockOnce(t *testing.T) {
 	home := t.TempDir()
 	path := filepath.Join(home, "config.toml")
-	original := "# keep this comment\n[defaults]\nmax_workers = 3\n"
+	original := "# keep this comment\nmax_workers = 3\n"
 	writeConfig(t, path, original)
 	written, err := WriteRecommendedSkills(path)
 	if err != nil || !written {
@@ -147,7 +147,7 @@ func TestConfiguredSkillsDistinguishesAbsentAndEmptyRoles(t *testing.T) {
 
 func TestAddSkillsKeepsCommentsAndExistingEntries(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
-	writeConfig(t, path, "# my config\n[defaults]\nmax_workers = 3 # keep\n\n[skills]\n# mine\nchange = [\"~/x\", \"posse-unslop\"]\n")
+	writeConfig(t, path, "# my config\nmax_workers = 3 # keep\n\n[skills]\n# mine\nchange = [\"~/x\", \"posse-unslop\"]\n")
 	added, err := AddSkills(path, map[string][]string{"change": {"posse-unslop", "posse-deslop"}, "review": {"posse-review"}})
 	if err != nil {
 		t.Fatal(err)

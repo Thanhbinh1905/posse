@@ -15,7 +15,7 @@ func TestReleaseWorkspaceSandboxResetsSubmoduleGitlinkDrift(t *testing.T) {
 	t.Setenv("GIT_CONFIG_COUNT", "1")
 	t.Setenv("GIT_CONFIG_KEY_0", "protocol.file.allow")
 	t.Setenv("GIT_CONFIG_VALUE_0", "always")
-	f := newWorkspaceMergeFixture(t, "[defaults]\ndelivery = \"local\"\n", []string{"worker"}, []string{"worker"})
+	f := newWorkspaceMergeFixture(t, "delivery = \"local\"\n", []string{"worker"}, []string{"worker"})
 	memberRoot := filepath.Join(f.workspace, "worker")
 	submodule := filepath.Join(f.root, "submodule")
 	submoduleRemote := filepath.Join(f.root, "submodule.git")

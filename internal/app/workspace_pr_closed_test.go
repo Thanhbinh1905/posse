@@ -11,7 +11,7 @@ import (
 )
 
 func TestWorkspaceClosedMemberRaisesNoticeWithoutReopeningTask(t *testing.T) {
-	f := newWorkspaceMergeFixture(t, "[defaults]\ndelivery = \"pr\"\nauto_teardown = \"never\"\n[repositories.worker]\nforge = \"github\"\n", []string{"worker", "e2e-tool"}, []string{"worker", "e2e-tool"})
+	f := newWorkspaceMergeFixture(t, "delivery = \"pr\"\n[defaults]\nauto_teardown = \"never\"\n[repositories.worker]\nforge = \"github\"\n", []string{"worker", "e2e-tool"}, []string{"worker", "e2e-tool"})
 	bin := filepath.Join(f.root, "bin")
 	if err := os.MkdirAll(bin, 0o700); err != nil {
 		t.Fatal(err)

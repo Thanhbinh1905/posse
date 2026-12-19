@@ -124,7 +124,7 @@ func newRetryableForgeWatchFixture(t *testing.T) (*prLifecycleFixture, string) {
 func seedRetryableForgeWatchFixture(t *testing.T, f *prLifecycleFixture) (*prLifecycleFixture, string) {
 	t.Helper()
 	ctx := context.Background()
-	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte("[defaults]\ndelivery = \"pr\"\nforge = \"auto\"\nauto_teardown = \"never\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte("delivery = \"pr\"\n[defaults]\nforge = \"auto\"\nauto_teardown = \"never\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	gitTest(t, f.env, f.repo, "remote", "set-url", "origin", "https://git.paas.vn/acme/shop.git")

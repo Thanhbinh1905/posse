@@ -27,7 +27,7 @@ func TestPRMergeDistinguishesCleanAndProtectedBehindPRs(t *testing.T) {
 	t.Parallel()
 	fixture := newPRLifecycleFixture(t)
 	defer fixture.db.Close()
-	writePRLifecycleProjectConfig(t, fixture, "[autonomy]\nland = \"auto\"\n")
+	writePRLifecycleProjectConfig(t, fixture, "[autonomy]\nmerge = \"auto\"\n")
 	ids := []string{"t1", "t2", "t3"}
 	for _, id := range ids {
 		brief := filepath.Join(fixture.root, "behind-"+id+".md")

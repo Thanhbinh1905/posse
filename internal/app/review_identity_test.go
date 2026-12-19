@@ -266,7 +266,7 @@ func TestReviewRelaunchRejectsProfileResumeOverrideBeforeHerdr(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	configText = append(configText, []byte("[profiles.reviewer]\nkind = \"claude\"\nmodel = \"opus\"\nargs = [\"--resume\", \"author-session\"]\n")...)
+	configText = append(configText, []byte("[profiles.reviewer]\nharness = \"claude\"\nmodel = \"opus\"\nargs = [\"--resume\", \"author-session\"]\n")...)
 	if err := os.WriteFile(configPath, configText, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -314,7 +314,7 @@ func TestReviewRelaunchRejectsProfileResumeOverrideBeforeHerdr(t *testing.T) {
 
 func configureReviewIdentityFixture(t *testing.T, fixture startFixture, reviewerProfile string) {
 	t.Helper()
-	configText := "[defaults]\ndelivery = \"local\"\n\n[profiles.author]\nkind = \"claude\"\nmodel = \"model-a\"\n\n" + reviewerProfile + "\n[dispatch.default]\nuse = \"author\"\n"
+	configText := "delivery = \"local\"\n\n[profiles.author]\nharness = \"claude\"\nmodel = \"model-a\"\n\n" + reviewerProfile + "\n[dispatch]\ndefault = \"author\"\n"
 	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte(configText), 0o600); err != nil {
 		t.Fatal(err)
 	}

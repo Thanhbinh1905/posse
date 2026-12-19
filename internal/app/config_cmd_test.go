@@ -16,7 +16,7 @@ import (
 
 func TestConfigRollbackPreservesOriginalMode(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
-	original := []byte("[defaults]\nmax_workers = 4\n")
+	original := []byte("max_workers = 4\n")
 	if err := os.WriteFile(path, original, 0o640); err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestConfigUnsetRejectsNewSemanticErrorAlongsideExistingError(t *testing.T) 
 	initRepo(t, repo)
 	home := filepath.Join(root, "posse")
 	path := filepath.Join(home, "config.toml")
-	original := []byte("[profiles.fast]\nharness = 'claude'\nmodel = 'model-1'\n[dispatch.default]\nuse = 'missing'\n")
+	original := []byte("[profiles.fast]\nharness = 'claude'\nmodel = 'model-1'\n[dispatch]\ndefault = 'missing'\n")
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func TestConfigSetRejectsNewErrorAlongsideTwoExistingErrors(t *testing.T) {
 	initRepo(t, repo)
 	home := filepath.Join(root, "posse")
 	path := filepath.Join(home, "config.toml")
-	original := []byte("[defaults]\ndelivery = 'quick'\nmax_workers = -1\n")
+	original := []byte("delivery = 'quick'\nmax_workers = -1\n")
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +129,7 @@ func TestConfigEditsCanRepairMultipleInvalidSettings(t *testing.T) {
 			if err := os.MkdirAll(home, 0o700); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(path, []byte("[defaults]\ndelivery = 'quick'\nmax_workers = -1\n"), 0o600); err != nil {
+			if err := os.WriteFile(path, []byte("delivery = 'quick'\nmax_workers = -1\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			service := testService(home, herdr.NewFake())
@@ -607,7 +607,7 @@ func TestContextDoesNotCallRecordedButMissingLeadLive(t *testing.T) {
 
 func TestConfigShowEffectiveListsDispatchRulesWithSourceAndPrecedence(t *testing.T) {
 	f := newStartFixture(t)
-	global := "[profiles.img]\nkind = \"claude\"\n[profiles.deep]\nkind = \"claude\"\n[[dispatch]]\nwhen = \"Task requires generating images\"\nuse = \"img\"\n[dispatch.default]\nuse = \"deep\"\n"
+	global := "[profiles.img]\nharness = \"claude\"\n[profiles.deep]\nharness = \"claude\"\n[[dispatch_rules]]\nwhen = \"Task requires generating images\"\nuse = \"img\"\n[dispatch]\ndefault = \"deep\"\n"
 	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte(global), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -615,7 +615,7 @@ func TestConfigShowEffectiveListsDispatchRulesWithSourceAndPrecedence(t *testing
 	if err := os.MkdirAll(filepath.Dir(project), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(project, []byte("[[dispatch]]\ntype = \"change\"\nuse = \"deep\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(project, []byte("[[dispatch_rules]]\ntype = \"change\"\nuse = \"deep\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	code, output := runCLI(t, f.service, "config", "show", "--effective", "--project", f.project.Name, "--json")

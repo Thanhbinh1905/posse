@@ -54,7 +54,7 @@ func TestUpdateDevBuildRefusesDowngrade(t *testing.T) {
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("[defaults]\ndelivery = \"pr\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("delivery = \"pr\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	env = setEnv(env, "HTTPS_PROXY", "http://127.0.0.1:1")

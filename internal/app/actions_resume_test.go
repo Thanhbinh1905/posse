@@ -84,13 +84,13 @@ func TestInterruptedClaudeAndPiStartsDeliverBriefOrStaySpawningWhenFocused(t *te
 					t.Fatal(err)
 				}
 				if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(`[profiles.claude]
-kind = "claude"
+harness = "claude"
 
 [profiles.pi]
-kind = "pi"
+harness = "pi"
 
-[dispatch.default]
-use = "claude"
+[dispatch]
+default = "claude"
 `), 0o600); err != nil {
 					t.Fatal(err)
 				}

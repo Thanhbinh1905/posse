@@ -168,14 +168,14 @@ func TestFirstOutcomeUpRefusesNoMistakesConfigWithItsReplacement(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(projectConfig), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(projectConfig, []byte("[defaults]\ndelivery='no-mistakes'\n"), 0600); err != nil {
+	if err := os.WriteFile(projectConfig, []byte("delivery='no-mistakes'\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("HERDR_ENV", "1")
 	t.Setenv("HERDR_PANE_ID", "w1:p1")
 	t.Setenv("HERDR_WORKSPACE_ID", "w1")
 	output := outcomeCLI(t, f.service, 1, "up", "--pi", "--json")
-	for _, want := range []string{"config_invalid", projectConfig + ": defaults.delivery: no-mistakes was removed; use pr", "posse config set delivery pr --project " + f.project.Name} {
+	for _, want := range []string{"config_invalid", projectConfig + ": delivery: no-mistakes was removed; use pr", "posse config set delivery pr --project " + f.project.Name} {
 		if !strings.Contains(output, want) {
 			t.Fatalf("up omitted %q: %s", want, output)
 		}

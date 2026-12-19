@@ -132,7 +132,7 @@ func TestWorkerStatusReadsOnlyOwnAdmittedStateWithoutMaintenance(t *testing.T) {
 
 func TestAdmittedBriefAndPreferencesDoNotFollowMutableCopies(t *testing.T) {
 	f := newStartFixture(t)
-	configText := "[identity.lead]\nlanguage = \"vi\"\n\n[defaults]\ndelivery = \"local\"\n\n[profiles.claude]\nkind = \"claude\"\n\n[dispatch.default]\nuse = \"claude\"\n"
+	configText := "delivery = \"local\"\n[identity]\nlanguage = \"vi\"\n\n\n[profiles.claude]\nharness = \"claude\"\n\n[dispatch]\ndefault = \"claude\"\n"
 	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte(configText), 0o600); err != nil {
 		t.Fatal(err)
 	}

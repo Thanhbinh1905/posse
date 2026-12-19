@@ -8,14 +8,14 @@ import (
 
 func TestSetFilePreservesUntouchedBytes(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
-	original := "# user header\n[defaults]\n# workers comment\nmax_workers = 4 # keep inline comment\nstall_after = \"20m\" # keep this exact\n\n[identity.lead]\nname = \"Guide\"\n"
+	original := "# user header\n# workers comment\nmax_workers = 4 # keep inline comment\nstall_after = \"20m\" # keep this exact\n\n[identity]\nname = \"Guide\"\n"
 	if err := os.WriteFile(path, []byte(original), 0o640); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := SetFile(path, "max_workers", "8", false); err != nil {
 		t.Fatal(err)
 	}
-	want := "# user header\n[defaults]\n# workers comment\nmax_workers = 8 # keep inline comment\nstall_after = \"20m\" # keep this exact\n\n[identity.lead]\nname = \"Guide\"\n"
+	want := "# user header\n# workers comment\nmax_workers = 8 # keep inline comment\nstall_after = \"20m\" # keep this exact\n\n[identity]\nname = \"Guide\"\n"
 	got, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -34,7 +34,7 @@ func TestSetFilePreservesUntouchedBytes(t *testing.T) {
 
 func TestSetFileRejectsTOMLTableInjection(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
-	original := "[defaults]\nmax_workers = 4\n"
+	original := "max_workers = 4\n"
 	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
 		t.Fatal(err)
 	}

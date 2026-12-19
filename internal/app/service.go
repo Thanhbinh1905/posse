@@ -827,7 +827,7 @@ func configError(err error) error {
 }
 
 func configRepairHelp(invalid *config.InvalidError) []string {
-	if _, ok := config.Lookup(config.PublicKey(invalid.Key)); !ok {
+	if _, ok := config.Lookup(invalid.Key); !ok {
 		return []string{"Edit the named config file and retry"}
 	}
 	scope := ""
@@ -835,7 +835,7 @@ func configRepairHelp(invalid *config.InvalidError) []string {
 	if filepath.Base(filepath.Dir(projectDir)) == "projects" {
 		scope = " --project " + filepath.Base(projectDir)
 	}
-	key := config.PublicKey(invalid.Key)
+	key := invalid.Key
 	if migration, ok := errors.AsType[*config.MigrationError](invalid); ok {
 		return []string{"Run `posse config set " + key + " " + migration.Replacement + scope + "` in " + invalid.File, "Posse never changes config for this migration", "Run `posse update --integrations` after the config is valid"}
 	}

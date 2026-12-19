@@ -143,7 +143,7 @@ func TestResearchAndReviewWorkerProtocolsKeepAttachmentListingWithLead(t *testin
 
 func TestWorkerAgentArgsWithoutConfiguredArgumentsMarshalAsEmptyArray(t *testing.T) {
 	home := t.TempDir()
-	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("[profiles.pi]\nkind = \"pi\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("[profiles.pi]\nharness = \"pi\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := config.Load(home, "")
@@ -320,15 +320,14 @@ func TestStartQueueAdmitsWithoutAllocatingResourcesAtCapacity(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(preferences, "worker.md"), []byte("Admission-time Worker guidance."), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	configText := `[defaults]
-max_workers = 1
+	configText := `max_workers = 1
 delivery = "local"
 
 [profiles.claude]
-kind = "claude"
+harness = "claude"
 
-[dispatch.default]
-use = "claude"
+[dispatch]
+default = "claude"
 `
 	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte(configText), 0o600); err != nil {
 		t.Fatal(err)
@@ -403,7 +402,7 @@ func TestConcurrentQueuedLaunchAndListTolerateAgentRegistrationRace(t *testing.T
 		&herdr.Error{Code: "agent_not_ready", Message: "agent w1:p1 is not an active named agent"},
 		nil,
 	}
-	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte("[defaults]\nmax_workers = 1\ndelivery = \"local\"\n\n[profiles.claude]\nkind = \"claude\"\n\n[dispatch.default]\nuse = \"claude\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte("max_workers = 1\ndelivery = \"local\"\n\n[profiles.claude]\nharness = \"claude\"\n\n[dispatch]\ndefault = \"claude\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
@@ -559,7 +558,7 @@ func TestQueuedTaskWaitsForHarnessAndResumesAfterPathRepair(t *testing.T) {
 		}
 	}
 	ctx := context.Background()
-	configText := "[defaults]\nmax_workers = 1\ndelivery = \"local\"\n\n[profiles.claude]\nkind = \"claude\"\n\n[dispatch.default]\nuse = \"claude\"\n"
+	configText := "max_workers = 1\ndelivery = \"local\"\n\n[profiles.claude]\nharness = \"claude\"\n\n[dispatch]\ndefault = \"claude\"\n"
 	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte(configText), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -654,7 +653,7 @@ func TestQueuedTaskWaitsForHarnessAndResumesAfterPathRepair(t *testing.T) {
 func TestQueuedTaskRefillsAfterRestartWithFrozenAdmission(t *testing.T) {
 	marker := forbidQuotaCollection(t)
 	fixture := newStartFixture(t)
-	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte("[defaults]\nmax_workers = 1\ndelivery = \"local\"\n\n[profiles.claude]\nkind = \"claude\"\n\n[dispatch.default]\nuse = \"claude\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte("max_workers = 1\ndelivery = \"local\"\n\n[profiles.claude]\nharness = \"claude\"\n\n[dispatch]\ndefault = \"claude\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
@@ -687,7 +686,7 @@ func TestQueuedTaskRefillsAfterRestartWithFrozenAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertNoQuotaCollection(t, marker)
-	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte("[defaults]\nmax_workers=1\ndelivery='local'\n[profiles.claude]\nkind='codex'\nmodel='changed-after-admission'\nfallback='other'\n[profiles.other]\nkind='pi'\n[dispatch.default]\nuse='other'\n"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte("max_workers=1\ndelivery='local'\n[profiles.claude]\nharness='codex'\nmodel='changed-after-admission'\nfallback='other'\n[profiles.other]\nharness='pi'\n[dispatch]\ndefault='other'\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	// Reopen the store as a cold recovery would, then release the old Worker.
@@ -945,11 +944,11 @@ func TestStartReportsSandboxSetupFailureAndReleasesSandbox(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(home, "projects", "shop"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	globalConfig := "[defaults]\ndelivery = \"local\"\n\n[profiles.fast]\nkind = \"claude\"\n\n[dispatch.default]\nuse = \"fast\"\n"
+	globalConfig := "delivery = \"local\"\n\n[profiles.fast]\nharness = \"claude\"\n\n[dispatch]\ndefault = \"fast\"\n"
 	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(globalConfig), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(home, "projects", "shop", "config.toml"), []byte("[pool]\nsetup = [\"false\"]\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(home, "projects", "shop", "config.toml"), []byte("[sandbox]\nsetup = [\"false\"]\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	briefPath := filepath.Join(root, "brief.md")
@@ -1021,7 +1020,7 @@ func TestRelaunchResumesLegacySessionWithFullProfileArgumentsInSameSandbox(t *te
 	if err := os.MkdirAll(filepath.Join(home, "projects", "shop", "tasks", "t1"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	configText := "[profiles.deep]\nkind = \"claude\"\nmodel = \"opus\"\neffort = \"high\"\nargs = [\"--profile-arg\"]\n\n[profiles.fast]\nkind = \"claude\"\nmodel = \"sonnet\"\neffort = \"low\"\nargs = [\"--fast-arg\"]\n\n[profiles.codex-fast]\nkind = \"codex\"\nmodel = \"gpt-5\"\neffort = \"high\"\n"
+	configText := "[profiles.deep]\nharness = \"claude\"\nmodel = \"opus\"\neffort = \"high\"\nargs = [\"--profile-arg\"]\n\n[profiles.fast]\nharness = \"claude\"\nmodel = \"sonnet\"\neffort = \"low\"\nargs = [\"--fast-arg\"]\n\n[profiles.codex-fast]\nharness = \"codex\"\nmodel = \"gpt-5\"\neffort = \"high\"\n"
 	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(configText), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -1288,7 +1287,7 @@ func newRelaunchFixture(t *testing.T, initial store.State) relaunchFixture {
 	if err := os.WriteFile(filepath.Join(taskHome, "launch.md"), []byte("# Worker protocol\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	configText := "[kinds.claude]\n\n[profiles.deep]\nkind = \"claude\"\nmodel = \"sonnet\"\n\n"
+	configText := "[kinds.claude]\n\n[profiles.deep]\nharness = \"claude\"\nmodel = \"sonnet\"\n\n"
 	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(configText), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -1478,9 +1477,9 @@ func writeCodexWorkerProfileFixture(t *testing.T, home, name, instructions strin
 	if err != nil {
 		t.Fatal(err)
 	}
-	configText := "[defaults]\ndelivery = \"local\"\n\n[profiles." + name + "]\nkind = \"codex\"\nmodel = \"gpt-5\"\neffort = \"high\"\nargs = " + string(profileArgs) + "\n"
+	configText := "delivery = \"local\"\n\n[profiles." + name + "]\nharness = \"codex\"\nmodel = \"gpt-5\"\neffort = \"high\"\nargs = " + string(profileArgs) + "\n"
 	if dispatchDefault {
-		configText += "\n[dispatch.default]\nuse = \"" + name + "\"\n"
+		configText += "\n[dispatch]\ndefault = \"" + name + "\"\n"
 	}
 	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(configText), 0o600); err != nil {
 		t.Fatal(err)
@@ -1890,7 +1889,7 @@ func TestFailSpawnRaisesTaskFailedNoticeForLead(t *testing.T) {
 
 func TestDoneChangeTaskKeepsWorkerSlotAgainstQueuedRefill(t *testing.T) {
 	fixture := newStartFixture(t)
-	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte("[defaults]\nmax_workers = 1\ndelivery = \"local\"\n\n[profiles.claude]\nkind = \"claude\"\n\n[dispatch.default]\nuse = \"claude\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte("max_workers = 1\ndelivery = \"local\"\n\n[profiles.claude]\nharness = \"claude\"\n\n[dispatch]\ndefault = \"claude\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()

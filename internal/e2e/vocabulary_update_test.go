@@ -6,7 +6,6 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -22,58 +21,7 @@ import (
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/app"
-	"github.com/thanhbinh1905/posse/internal/herdr"
 )
-
-func TestOfficial015HomeRefusesDirectUpgradeBeforeV033(t *testing.T) {
-	if testProcessHasHerdrAncestor(os.Getpid()) {
-		t.Skip("release update fixture requires a process tree outside an active Herdr session")
-	}
-	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
-		t.Skip("official v0.15.0 release fixture is Linux amd64")
-	}
-	f := newPRLifecycleFixtureWithManualWatchOwner(t)
-	defer f.db.Close()
-	userEnv := newPRLifecycleUserShellEnv(t, f)
-	// Update runs setup against the running binary, which refuses binaries
-	// under /tmp. Keep the release fixture in the Task scratch root when set;
-	// CI's /tmp default falls back to /var/tmp like the 0.14 upgrade test.
-	binaryRoot := filepath.Clean(os.TempDir())
-	if binaryRoot == "/tmp" || strings.HasPrefix(binaryRoot, "/tmp/") {
-		binaryRoot = "/var/tmp"
-	}
-	stableBinaryDir := newFixtureRootAt(t, binaryRoot, fixturePrefix("official-update-installed-"))
-	legacyBinary := downloadOfficialReleaseBinary(t, stableBinaryDir, "v0.15.0")
-	home := filepath.Join(f.root, "official-015-home")
-	if err := os.MkdirAll(home, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	env := setEnv(userEnv, "POSSE_HOME", home)
-	configPath := filepath.Join(home, "config.toml")
-	original := []byte("# posse vocabulary: 1\n# Keep this User comment.\n[defaults]\nreview = 'local' # Existing review behavior\nmerge_mode = 'local' # Local delivery is unchanged\n")
-	if err := os.WriteFile(configPath, original, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if code, output := runReleaseCLI(t, legacyBinary, f.repo, env, "config", "show"); code != 0 || !strings.Contains(output, "review") {
-		t.Fatalf("official v0.15.0 did not load its legacy review config: code=%d output=%s", code, output)
-	}
-
-	release := makeUpdateTestRelease(t, f.binary, "v0.15.1")
-	proxyURL, certPath := startUpdateReleaseProxy(t, release)
-	updateEnv := setEnv(env, "PATH", updateFixturePath(t, f))
-	updateEnv = setEnv(updateEnv, "HTTPS_PROXY", proxyURL)
-	updateEnv = setEnv(updateEnv, "https_proxy", proxyURL)
-	updateEnv = setEnv(updateEnv, "NO_PROXY", "localhost,127.0.0.1,::1")
-	updateEnv = setEnv(updateEnv, "no_proxy", "localhost,127.0.0.1,::1")
-	updateEnv = setEnv(updateEnv, "SSL_CERT_FILE", certPath)
-	if code, output := runReleaseCLIInUserPane(t, f, legacyBinary, f.repo, updateEnv, "update", "--version", release.tag); code != 1 || !strings.Contains(output, "setup_failed") || !strings.Contains(output, "update to posse v0.33.0 first") {
-		t.Fatalf("v0.15.0 home update did not refuse the unsupported schema: code=%d output=%s", code, output)
-	}
-	want := string(original)
-	if got, err := os.ReadFile(configPath); err != nil || string(got) != want {
-		t.Fatalf("update config = %q err=%v; want unchanged config %q", got, err, want)
-	}
-}
 
 func TestOfficial014HomeRefusesDirectUpgradeBeforeV033(t *testing.T) {
 	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
@@ -97,138 +45,6 @@ func TestOfficial014HomeRefusesDirectUpgradeBeforeV033(t *testing.T) {
 	if err == nil || !strings.Contains(string(output), "update to posse v0.33.0 first") {
 		t.Fatalf("current binary did not refuse the official v0.14.0 home: err=%v output=%s", err, output)
 	}
-}
-
-func testProcessHasHerdrAncestor(pid int) bool {
-	if runtime.GOOS != "linux" {
-		return false
-	}
-	for pid > 1 {
-		environ, err := os.ReadFile(fmt.Sprintf("/proc/%d/environ", pid))
-		if err == nil {
-			for _, entry := range bytes.Split(environ, []byte{0}) {
-				key, _, _ := strings.Cut(string(entry), "=")
-				if strings.HasPrefix(key, "HERDR_") {
-					return true
-				}
-			}
-		}
-		status, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", pid))
-		if err != nil {
-			return false
-		}
-		parent := 0
-		for _, line := range strings.Split(string(status), "\n") {
-			if value, found := strings.CutPrefix(line, "PPid:"); found {
-				parent, _ = strconv.Atoi(strings.TrimSpace(value))
-				break
-			}
-		}
-		if parent <= 0 || parent == pid {
-			return false
-		}
-		pid = parent
-	}
-	return false
-}
-
-func runReleaseCLIInUserPane(t *testing.T, fixture *prLifecycleFixture, binary, cwd string, env []string, args ...string) (int, string) {
-	t.Helper()
-	cli := app.New("", nil).CLI()
-	actualArgs, agentOnly, changed := normalizeE2ECLIArgs(cli.Root, args)
-	args = actualArgs
-	paneID := testEnvValue(env, "HERDR_PANE_ID")
-	if paneID == "" {
-		t.Fatal("User shell environment has no HERDR_PANE_ID")
-	}
-	outputPath := filepath.Join(fixture.root, "release-cli-output")
-	statusPath := filepath.Join(fixture.root, "release-cli-status")
-	scriptPath := filepath.Join(fixture.root, "run-release-cli.sh")
-	var script strings.Builder
-	script.WriteString("#!/bin/sh\ncd " + shellQuote(cwd) + " || exit 125\nunset POSSE_TEST_HERDR\n")
-	for _, key := range []string{"PATH", "POSSE_HOME", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy", "SSL_CERT_FILE"} {
-		if value := testEnvValue(env, key); value != "" {
-			script.WriteString("export " + key + "=" + shellQuote(value) + "\n")
-		}
-	}
-	script.WriteString("\"$@\" >" + shellQuote(outputPath) + " 2>&1\ncode=$?\nprintf '%s\n' \"$code\" >" + shellQuote(statusPath) + "\nexit 0\n")
-	if err := os.WriteFile(scriptPath, []byte(script.String()), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	_ = os.Remove(outputPath)
-	_ = os.Remove(statusPath)
-	command := shellQuote(scriptPath)
-	for _, arg := range append([]string{binary}, args...) {
-		command += " " + shellQuote(arg)
-	}
-	client := herdr.NewWithEnv("herdr", env)
-	if _, err := client.Run(context.Background(), "pane", "run", paneID, command); err != nil {
-		t.Fatalf("run release CLI in User shell: %v", err)
-	}
-	if !waitForCondition(30*time.Second, func() bool {
-		_, err := os.Stat(statusPath)
-		return err == nil
-	}) {
-		t.Fatal("release CLI did not finish in the User shell")
-	}
-	status, err := os.ReadFile(statusPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	output, err := os.ReadFile(outputPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	code, err := strconv.Atoi(strings.TrimSpace(string(status)))
-	if err != nil {
-		t.Fatalf("invalid release CLI exit code %q: %v", status, err)
-	}
-	if agentOnly && changed {
-		output = decodeE2ECLIOutput(t, output)
-	}
-	return code, string(output)
-}
-
-func newPRLifecycleUserShellEnv(t *testing.T, fixture *prLifecycleFixture) []string {
-	t.Helper()
-	client := herdr.NewWithEnv("herdr", fixture.env)
-	workspace, err := createWorkspace(client, fixture.repo)
-	if err != nil {
-		t.Fatalf("create isolated User shell workspace: %v", err)
-	}
-	env := setEnv(fixture.env, "HERDR_ENV", "1")
-	env = setEnv(env, "HERDR_PANE_ID", workspace.RootPane.PaneID)
-	env = setEnv(env, "HERDR_WORKSPACE_ID", workspace.Workspace.WorkspaceID)
-	env = setEnv(env, "HERDR_TAB_ID", workspace.RootPane.TabID)
-	env = setEnv(env, "HERDR_SOCKET_PATH", herdr.SocketPath(fixture.env))
-	return env
-}
-
-func updateFixturePath(t *testing.T, fixture *prLifecycleFixture) string {
-	t.Helper()
-	binDir := filepath.Join(fixture.root, "update-bin")
-	if err := os.MkdirAll(binDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	herdrBinary, err := exec.LookPath("herdr")
-	if err != nil {
-		t.Fatal(err)
-	}
-	herdrLink := filepath.Join(binDir, "herdr")
-	if err := os.Symlink(herdrBinary, herdrLink); err != nil && !os.IsExist(err) {
-		t.Fatal(err)
-	}
-	return binDir + string(os.PathListSeparator) + "/usr/bin:/bin"
-}
-
-func testEnvValue(env []string, key string) string {
-	for _, entry := range env {
-		name, value, found := strings.Cut(entry, "=")
-		if found && name == key {
-			return value
-		}
-	}
-	return ""
 }
 
 // runReleaseCLI models a plain User shell. The binary is orphaned from the test

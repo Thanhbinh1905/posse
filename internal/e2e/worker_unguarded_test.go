@@ -2,13 +2,9 @@
 
 package e2e
 
-// unguardedWorkerCommands runs inside the confined fake harness of
-// testConfinedWorkerCommands. Each command was refused by the removed Worker
-// guard. A hook left by an older release still pipes it to `posse _guard`.
 const unguardedWorkerCommands = `
       unguarded() {
-        printf '{"tool_name":"Bash","tool_input":{"command":"%s"}}' "$2" > "$TMPDIR/hook.json"
-        if posse _guard < "$TMPDIR/hook.json" >"$TMPDIR/unguarded.log" 2>&1 && sh -c "$2" >>"$TMPDIR/unguarded.log" 2>&1; then
+        if sh -c "$2" >"$TMPDIR/unguarded.log" 2>&1; then
           printf '%s ran\n' "$1" >> "$TMPDIR/confinement-result"
         else
           printf '%s refused: ' "$1" >> "$TMPDIR/confinement-result"

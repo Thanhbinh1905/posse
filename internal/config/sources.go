@@ -2,34 +2,6 @@ package config
 
 import "strings"
 
-func (spec KeySpec) legacyName(key string) string {
-	if spec.legacy == "" {
-		return key
-	}
-	if strings.Contains(spec.legacy, "<") {
-		return strings.Replace(spec.legacy, strings.Split(spec.legacy, ".")[1], strings.Split(key, ".")[1], 1)
-	}
-	return spec.legacy
-}
-
-func PublicKey(key string) string {
-	switch key {
-	case "autonomy.land":
-		return "autonomy.merge"
-	case "remuda.setup":
-		return "sandbox.setup"
-	}
-	for _, spec := range keySpecs {
-		if spec.legacy != "" && schemaKeyMatches(spec.legacy, key) {
-			if strings.Contains(spec.Key, "<") {
-				return strings.Replace(spec.Key, strings.Split(spec.Key, ".")[1], strings.Split(key, ".")[1], 1)
-			}
-			return spec.Key
-		}
-	}
-	return key
-}
-
 func IsDeprecatedKey(key string) bool {
 	root, _, _ := strings.Cut(key, ".")
 	switch root {
@@ -42,18 +14,15 @@ func IsDeprecatedKey(key string) bool {
 		}
 	}
 	switch key {
+	case "identity.lead.name", "identity.lead.persona", "identity.lead.language", "identity.lead.address_user", "lead.kind", "autonomy.land", "retention.task_artifacts", "dispatch", "dispatch.default.use":
+		return true
+	case "defaults.max_workers", "defaults.stall_after", "defaults.idle_after", "defaults.delivery", "defaults.target_branch", "defaults.merge_method", "defaults.delete_branch_on_merge":
+		return true
 	case "knowledge.budget_bytes", "sandbox.confine", "autonomy.yolo", "autonomy.review", "defaults.dispatch_inheritance", "defaults.auto_teardown", "defaults.auto_unsaddle", "defaults.auto_recover", "defaults.recovery_attempts", "defaults.recovery_backoff", "defaults.pr_poll", "defaults.forge", "defaults.gate", "defaults.review", "defaults.review_provider", "defaults.merge_mode", "defaults.landing_mode":
 		return true
 	}
 	parts := strings.SplitN(key, ".", 4)
-	return len(parts) >= 3 && parts[0] == "profiles" && (parts[2] == "attribution" || parts[2] == "prices")
-}
-
-func unknownKeyReason(key string) string {
-	if name := PublicKey(key); name != key {
-		return "use " + name
-	}
-	return "unknown configuration key"
+	return len(parts) >= 3 && parts[0] == "profiles" && (parts[2] == "kind" || parts[2] == "attribution" || parts[2] == "prices")
 }
 
 func flatten(table map[string]any, prefix string, out map[string]any) {
@@ -73,39 +42,52 @@ func readSettings(path string, project bool) (map[string]any, []string, []error)
 		return nil, nil, []error{err}
 	}
 	flat := map[string]any{}
-	if rules, ok := tableEntries(raw["dispatch"]); ok {
-		delete(raw, "dispatch")
-		for _, rule := range rules {
-			if fallback, ok := rule["default"].(map[string]any); ok {
-				flatten(fallback, "dispatch.default.", flat)
-				delete(rule, "default")
-			}
-		}
-		flat["dispatch"] = rules
-	}
 	flatten(raw, "", flat)
 	values := map[string]any{}
 	var ignored []string
 	var issues []error
-	for _, old := range sortedMapKeys(flat) {
-		key := PublicKey(old)
-		if _, wins := flat[key]; wins && key != old {
-			continue
-		}
+	for _, key := range sortedMapKeys(flat) {
 		if IsDeprecatedKey(key) {
-			ignored = append(ignored, strings.NewReplacer("\n", `\n`, "\r", `\r`).Replace(old))
+			ignored = append(ignored, strings.NewReplacer("\n", `\n`, "\r", `\r`).Replace(key))
 			continue
 		}
-		if err := ValidateSetting(key, flat[old], project); err != nil {
+		if err := ValidateSetting(key, flat[key], project); err != nil {
 			if key == "autonomy.merge" && !project {
-				old = "autonomy"
+				key = "autonomy"
 			}
-			issues = append(issues, settingIssue(path, old, err))
+			issues = append(issues, settingIssue(path, key, err))
 			continue
 		}
-		values[key] = flat[old]
+		values[key] = flat[key]
 	}
 	return values, ignored, issues
+}
+
+func runtimePath(key string) string {
+	switch key {
+	case "lead.harness":
+		return "lead.kind"
+	case "max_workers", "stall_after", "idle_after", "delivery", "target_branch", "merge_method", "delete_branch_on_merge":
+		return "defaults." + key
+	case "sandbox.setup":
+		return "pool.setup"
+	case "retention":
+		return "retention.task_artifacts"
+	case "dispatch.default":
+		return "dispatch_default.use"
+	}
+	root, rest, _ := strings.Cut(key, ".")
+	switch root {
+	case "identity":
+		return "identity.lead." + rest
+	case "harness":
+		return "kinds." + strings.TrimSuffix(rest, ".args") + ".lead_args"
+	case "profiles":
+		if profile, ok := strings.CutSuffix(key, ".harness"); ok {
+			return profile + ".kind"
+		}
+	}
+	return key
 }
 
 func runtimeValues(values map[string]any) map[string]any {
@@ -114,11 +96,7 @@ func runtimeValues(values map[string]any) map[string]any {
 		if key == "dispatch_rules" {
 			continue
 		}
-		spec, _ := Lookup(key)
-		path := spec.legacyName(key)
-		if key == "dispatch.default" {
-			path = "dispatch_default.use"
-		}
+		path := runtimePath(key)
 		table := out
 		for {
 			head, tail, more := strings.Cut(path, ".")

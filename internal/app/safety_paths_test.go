@@ -31,7 +31,7 @@ func TestStartRejectsEachLooserContractBeforeCreatingTask(t *testing.T) {
 			if err := os.MkdirAll(home, 0o700); err != nil {
 				t.Fatal(err)
 			}
-			globalConfig := "[defaults]\ndelivery = \"pr\"\nmax_workers = 4\n\n[profiles.deep]\nkind = \"claude\"\n\n[dispatch.default]\nuse = \"deep\"\n"
+			globalConfig := "delivery = \"pr\"\nmax_workers = 4\n\n[profiles.deep]\nharness = \"claude\"\n\n[dispatch]\ndefault = \"deep\"\n"
 			if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(globalConfig), 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -39,7 +39,7 @@ func TestStartRejectsEachLooserContractBeforeCreatingTask(t *testing.T) {
 			if err := os.MkdirAll(filepath.Dir(projectConfig), 0o700); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(projectConfig, []byte("[autonomy]\nland = \"ask\"\n"), 0o600); err != nil {
+			if err := os.WriteFile(projectConfig, []byte("[autonomy]\nmerge = \"ask\"\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			db, err := store.Open(home)

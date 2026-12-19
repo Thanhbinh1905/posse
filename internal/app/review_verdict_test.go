@@ -167,7 +167,7 @@ func TestReviewVerdictDuplicateCompletionAndTeardown(t *testing.T) {
 
 func TestReviewAdmissionRefusesIncompleteChangeAndPinsCompletedRevision(t *testing.T) {
 	fixture := newStartFixture(t)
-	configureReviewIdentityFixture(t, fixture, "[profiles.reviewer]\nkind = \"pi\"\nmodel = \"model-b\"\n")
+	configureReviewIdentityFixture(t, fixture, "[profiles.reviewer]\nharness = \"pi\"\nmodel = \"model-b\"\n")
 	seedReviewAuthor(t, fixture)
 	brief := filepath.Join(filepath.Dir(fixture.brief), "review-brief.md")
 	if err := os.WriteFile(brief, []byte("---\ntype: review\ntitle: Review launch identity\ndone_when: the author change is independently reviewed\nreview_of: t1\n---\nReview the candidate.\n"), 0o600); err != nil {

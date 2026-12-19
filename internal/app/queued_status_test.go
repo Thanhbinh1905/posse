@@ -18,7 +18,7 @@ import (
 func TestStatusMakesNoNetworkCallPerQueuedTask(t *testing.T) {
 	fixture := newStartFixture(t)
 	gitTest(t, fixture.repo, "remote", "add", "origin", "https://github.com/acme/shop.git")
-	configText := "[defaults]\nmax_workers = 1\ndelivery = \"local\"\n\n[profiles.claude]\nkind = \"claude\"\n\n[dispatch.default]\nuse = \"claude\"\n"
+	configText := "max_workers = 1\ndelivery = \"local\"\n\n[profiles.claude]\nharness = \"claude\"\n\n[dispatch]\ndefault = \"claude\"\n"
 	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte(configText), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +136,7 @@ func TestOnlyWatchRechecksADeclinedQueuedTask(t *testing.T) {
 	ctx := context.Background()
 	fixture := newStartFixture(t)
 	gitTest(t, fixture.repo, "remote", "add", "origin", "https://github.com/acme/shop.git")
-	configText := "[defaults]\nmax_workers = 1\ndelivery = \"local\"\n\n[profiles.claude]\nkind = \"claude\"\n\n[dispatch.default]\nuse = \"claude\"\n"
+	configText := "max_workers = 1\ndelivery = \"local\"\n\n[profiles.claude]\nharness = \"claude\"\n\n[dispatch]\ndefault = \"claude\"\n"
 	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte(configText), 0o600); err != nil {
 		t.Fatal(err)
 	}

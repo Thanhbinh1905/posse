@@ -12,7 +12,7 @@ const greenhouseInstallCommand = "go install github.com/Thanhbinh1905/greenhouse
 
 func requireGreenhouseInstalled(home string) error {
 	if _, err := greenhouseBinary(home); err != nil {
-		return cli.Fail("gh_failed", "delivery = greenhouse needs Greenhouse: "+err.Error(), "Install it with `"+greenhouseInstallCommand+"`", "Or choose another delivery with `posse config set defaults.delivery pr`")
+		return cli.Fail("gh_failed", "delivery = greenhouse needs Greenhouse: "+err.Error(), "Install it with `"+greenhouseInstallCommand+"`", "Or choose another delivery with `posse config set delivery pr`")
 	}
 	return nil
 }

@@ -24,8 +24,7 @@ func TestWorkspaceTaskFreezesMemberTargetAndStartsFromBriefBase(t *testing.T) {
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	configText := `[defaults]
-delivery = "local"
+	configText := `delivery = "local"
 target_branch = "staging"
 `
 	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(configText), 0o600); err != nil {

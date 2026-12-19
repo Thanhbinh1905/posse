@@ -267,7 +267,7 @@ func TestPRWatchRecordsChecksReviewConflictAndMergeTransitions(t *testing.T) {
 
 func TestPRWatchMergesDoneTaskWhenItsPRIsMerged(t *testing.T) {
 	fixture := newPRMergeFixture(t, "pr", stateDone)
-	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte("[defaults]\ndelivery = \"pr\"\nmerge_method = \"squash\"\nauto_teardown = \"finished\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte("delivery = \"pr\"\nmerge_method = \"squash\"\n[defaults]\nauto_teardown = \"finished\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
@@ -343,9 +343,9 @@ func TestPRWatchPreservesMergedDoneTaskWithUnsafeWorktree(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			fixture := newPRMergeFixture(t, "pr", stateDone)
 			sandbox := attachPRFixtureSandbox(t, fixture)
-			if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte(`[defaults]
-delivery = "pr"
+			if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte(`delivery = "pr"
 merge_method = "squash"
+[defaults]
 auto_teardown = "finished"
 `), 0o600); err != nil {
 				t.Fatal(err)
@@ -433,9 +433,9 @@ func TestPlainTeardownRefusesMergedPRWithLateWork(t *testing.T) {
 func TestPRWatchDoesNotTeardownWorkingTaskWithMergedPR(t *testing.T) {
 	fixture := newPRMergeFixture(t, "pr", stateWorking)
 	sandbox := attachPRFixtureSandbox(t, fixture)
-	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte(`[defaults]
-delivery = "pr"
+	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte(`delivery = "pr"
 merge_method = "squash"
+[defaults]
 auto_teardown = "finished"
 `), 0o600); err != nil {
 		t.Fatal(err)
@@ -585,7 +585,7 @@ func TestPRWatchClosedPRRaisesNoticeOnce(t *testing.T) {
 
 func TestPRMergeAutoTeardownRetriesAfterHerdrReturns(t *testing.T) {
 	fixture := newPRMergeFixture(t, "pr", stateDone)
-	configText := "[defaults]\ndelivery = \"pr\"\nmerge_method = \"squash\"\nauto_teardown = \"merged\"\n"
+	configText := "delivery = \"pr\"\nmerge_method = \"squash\"\n[defaults]\nauto_teardown = \"merged\"\n"
 	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte(configText), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -625,7 +625,7 @@ func TestPRMergeAutoTeardownRetriesAfterHerdrReturns(t *testing.T) {
 
 func TestPRMergeAutoTeardownWaitsOutStoreContention(t *testing.T) {
 	fixture := newPRMergeFixture(t, "pr", stateDone)
-	configText := "[defaults]\ndelivery = \"pr\"\nmerge_method = \"squash\"\nauto_teardown = \"merged\"\n"
+	configText := "delivery = \"pr\"\nmerge_method = \"squash\"\n[defaults]\nauto_teardown = \"merged\"\n"
 	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte(configText), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -951,7 +951,7 @@ func TestPRStateAppearsInShowAndProjectHome(t *testing.T) {
 
 func TestPRWatchReconcilesOnlyAfterConfiguredInterval(t *testing.T) {
 	fixture := newPRMergeFixture(t, "pr", stateDone)
-	configText := "[defaults]\ndelivery = \"pr\"\nmerge_method = \"squash\"\nauto_teardown = \"never\"\npr_poll = \"1h\"\n"
+	configText := "delivery = \"pr\"\nmerge_method = \"squash\"\n[defaults]\nauto_teardown = \"never\"\npr_poll = \"1h\"\n"
 	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte(configText), 0o600); err != nil {
 		t.Fatal(err)
 	}

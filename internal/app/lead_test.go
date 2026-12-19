@@ -27,7 +27,7 @@ func TestUpRefusesWorkspaceWithAnotherProjectsLead(t *testing.T) {
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("[lead]\nkind = \"claude\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("[lead]\nharness = \"claude\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	db, err := store.Open(home)
@@ -219,7 +219,7 @@ func TestUpFocusesBusyLeadWithoutStartingAnotherAgent(t *testing.T) {
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("[lead]\nkind = \"claude\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("[lead]\nharness = \"claude\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	db, err := store.Open(home)
@@ -316,7 +316,7 @@ func TestUpClearsReplacedDeadLeadLabelAndIncrementsLaunchName(t *testing.T) {
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	configText := "[lead]\nkind = \"claude\"\n\n[kinds.claude]\nsystem_prompt_args = [\"--append-system-prompt-file\", \"{file}\"]\n"
+	configText := "[lead]\nharness = \"claude\"\n\n[kinds.claude]\nsystem_prompt_args = [\"--append-system-prompt-file\", \"{file}\"]\n"
 	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(configText), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -462,7 +462,7 @@ func TestUpReplaceUsesLeadOwnershipInsteadOfStalePaneIDAndClearsLiveDuplicateLab
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("[lead]\nkind = \"claude\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("[lead]\nharness = \"claude\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	db, err := store.Open(home)
@@ -615,7 +615,7 @@ func TestFinalizeLeadRenamesDetectedAgentAndDeliversFallbackInstructions(t *test
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("[lead]\nkind = \"claude\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("[lead]\nharness = \"claude\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	db, err := store.Open(home)
@@ -692,7 +692,7 @@ func TestLeadInstructionsReportNoticesProactivelyByKind(t *testing.T) {
 			if err := os.MkdirAll(home, 0o700); err != nil {
 				t.Fatal(err)
 			}
-			configText := "[lead]\nkind = \"" + kind + "\"\n\n[kinds." + kind + "]\n"
+			configText := "[lead]\nharness = \"" + kind + "\"\n\n[kinds." + kind + "]\n"
 			if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(configText), 0o600); err != nil {
 				t.Fatal(err)
 			}
