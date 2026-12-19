@@ -186,29 +186,3 @@ func TestUpdateRefusesWhileALiveTaskHasANoMistakesPlan(t *testing.T) {
 		t.Fatalf("merged no-mistakes history blocked the update: %d %s", code, output)
 	}
 }
-
-func TestStoredNoMistakesReceiptsRemainVisible(t *testing.T) {
-	f := newNoMistakesRemovalFixture(t)
-	f.createLegacyNoMistakesTask(t, stateMerged)
-	receiptSHA := strings.Repeat("d", 64)
-	db, err := store.Open(f.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx := context.Background()
-	if _, err := db.ExecContext(ctx, `INSERT INTO review_receipts(task_id,repository,run_id,head_sha,review_status,reviewer_profile,reviewer_model,report_sha256,receipt_sha256,observed_at) SELECT id,'github.com/acme/shop','01RUN',?,'passed','nm-reviewer','model-r',?,?,10 FROM tasks WHERE seq=1`,
-		strings.Repeat("a", 40), strings.Repeat("ab", 32), receiptSHA); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	requireReceipt := func(stage string) {
-		t.Helper()
-		code, output := f.run(t, "show", "t1", "--json")
-		if code != 0 || !strings.Contains(output, "review_receipts") || !strings.Contains(output, receiptSHA) || !strings.Contains(output, "nm-reviewer") {
-			t.Fatalf("%s: show omits the stored receipt: %d %s", stage, code, output)
-		}
-	}
-	requireReceipt("stored database")
-}

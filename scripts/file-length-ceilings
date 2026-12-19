@@ -1,7 +1,7 @@
 1269 internal/app/merge.go
 1382 internal/app/pull_request_watch_test.go
 1423 internal/app/pull_requests_test.go
-1207 internal/app/read.go
+1168 internal/app/read.go
 1357 internal/app/send_test.go
 1010 internal/app/service.go
 2492 internal/app/setup.go
@@ -13,4 +13,4 @@
 2523 internal/e2e/pr_lifecycle_test.go
 1420 internal/e2e/worker_tabs_test.go
 2894 internal/store/sqlc/queries.sql.go
-2848 internal/store/store.go
+2621 internal/store/store.go
