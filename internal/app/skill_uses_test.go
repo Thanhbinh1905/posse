@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/thanhbinh1905/posse/internal/store"
-	"github.com/thanhbinh1905/posse/internal/taskplan"
 )
 
 func TestTaskRoleSkillsRequireCodeCleanupOnlyWhenChangeTaskChanged(t *testing.T) {
@@ -40,7 +39,7 @@ func TestTaskRoleSkillsRequireCodeCleanupOnlyWhenChangeTaskChanged(t *testing.T)
 	if got := taskRoleSkills(change, skills); strings.Join(got, ",") != "posse-technical-writing" {
 		t.Fatalf("docs-only Change Task skills = %v, want report skill only", got)
 	}
-	plan := &taskplan.Plan{Inputs: []taskplan.Input{{Role: "skill", Source: "posse-deslop"}, {Role: "skill", Source: "posse-no-comments"}, {Role: "skill", Source: "posse-technical-writing"}}}
+	plan := &store.Plan{Inputs: []store.Input{{Role: "skill", Source: "posse-deslop"}, {Role: "skill", Source: "posse-no-comments"}, {Role: "skill", Source: "posse-technical-writing"}}}
 	if got := roleSkillProtocol(plan, change); strings.Contains(got, "posse-deslop") || strings.Contains(got, "posse-no-comments") || !strings.Contains(got, "posse-technical-writing") {
 		t.Fatalf("docs-only Change launch protocol = %q", got)
 	}
@@ -76,7 +75,7 @@ func TestTaskRoleSkillsRequireCodeCleanupOnlyWhenChangeTaskChanged(t *testing.T)
 	workspaceChange := store.Task{Type: "change", WorktreePath: workspace}
 	workspacePlan := *plan
 	workspacePlan.Execution.Scope = "workspace"
-	workspacePlan.Execution.Members = []taskplan.Member{{Name: "member", Path: "member", Base: "main"}}
+	workspacePlan.Execution.Members = []store.Member{{Name: "member", Path: "member", Base: "main"}}
 	if got := roleSkillProtocol(&workspacePlan, workspaceChange); !strings.Contains(got, "posse-deslop") || !strings.Contains(got, "posse-no-comments") {
 		t.Fatalf("clean workspace Change launch omitted code skills = %q", got)
 	}

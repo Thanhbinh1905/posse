@@ -11,7 +11,6 @@ import (
 
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/store"
-	"github.com/thanhbinh1905/posse/internal/taskplan"
 )
 
 func enableKnowledge(t *testing.T, home string, budget int) {
@@ -261,7 +260,7 @@ func TestWorkerKnowledgeIsFrozenAtAdmission(t *testing.T) {
 		t.Fatalf("admitted knowledge = %#v, %v", inputs, err)
 	}
 	writePreferenceFile(t, f.home, "projects/shop/knowledge/shared.md", "---\nsource: user\nverified: 2026-10-03\nload: always\n---\nEdited after admission.\n")
-	plan := &taskplan.Plan{Inputs: inputs}
+	plan := &store.Plan{Inputs: inputs}
 	launch := appendKnowledgeInstructions("protocol", project, planKnowledge(plan))
 	if !strings.Contains(launch, "Workspace shared marker") || strings.Contains(launch, "Edited after admission") || strings.Contains(launch, "User shared marker") {
 		t.Fatalf("Worker launch did not use the admitted knowledge snapshot:\n%s", launch)

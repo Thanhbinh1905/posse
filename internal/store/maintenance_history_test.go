@@ -65,9 +65,6 @@ func newMaintenanceHistoryFixture(t *testing.T) maintenanceHistoryFixture {
 	if _, err := db.ExecContext(ctx, `UPDATE tasks SET autonomy_land='auto',plan_revision=1,plan_json=? WHERE id=?`, `{"grants":[{"name":"autonomy.merge","value":"ask","source":"brief: brief.md"}]}`, done); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO task_plan_revisions(task_id,revision,plan_json) VALUES(?,1,?)`, done, `{"grants":[{"name":"autonomy.merge","value":"ask","source":"brief: brief.md"}]}`); err != nil {
-		t.Fatal(err)
-	}
 	f.workerExitedNotice = notice(done, "worker_exited")
 	f.reviewCapNotice = notice(create(101, StateWorking, ""), "review_cap_reached")
 	f.merged = create(102, StateMerged, "posse:shop:t102")

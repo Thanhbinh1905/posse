@@ -1,6 +1,4 @@
-// Package taskplan resolves the supported Brief contract into a versioned,
-// self-contained execution plan. It performs no I/O and infers no provider identity.
-package taskplan
+package store
 
 import (
 	"crypto/sha256"

@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"embed"
 	"encoding/json"
@@ -16,14 +15,12 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"testing/fstest"
 	"time"
 
 	"github.com/pressly/goose/v3"
 	"github.com/thanhbinh1905/posse/internal/dispatch"
 	dbgen "github.com/thanhbinh1905/posse/internal/store/sqlc"
-	"github.com/thanhbinh1905/posse/internal/taskplan"
 	"modernc.org/sqlite"
 )
 
@@ -32,11 +29,8 @@ var migrationFiles embed.FS
 
 type DB struct {
 	*sql.DB
-	Path           string
-	queries        *dbgen.Queries
-	planCacheMu    sync.Mutex
-	planCache      map[taskPlanCacheKey]cachedTaskPlan
-	planCacheBytes int64
+	Path    string
+	queries *dbgen.Queries
 }
 
 var ErrNotFound = sql.ErrNoRows
@@ -293,7 +287,7 @@ func (db *DB) MigrateIfNeeded(ctx context.Context) (migrationErr error) {
 			phases = append(phases, []string{"migrations"})
 		}
 	}
-	for phaseIndex, phaseDirs := range phases {
+	for _, phaseDirs := range phases {
 		migrations := fstest.MapFS{}
 		for _, dir := range phaseDirs {
 			entries, err := fs.ReadDir(migrationFiles, dir)
@@ -349,14 +343,6 @@ func (db *DB) MigrateIfNeeded(ctx context.Context) (migrationErr error) {
 		}
 		if !appliedPhase {
 			return fmt.Errorf("migrate database after concurrent access: %w", lastErr)
-		}
-		if runUpgrades && !hasBaseline && phaseIndex == 0 {
-			if _, err := db.ExecContext(ctx, `INSERT OR IGNORE INTO task_plan_input_migration(id,completed) VALUES(1,0)`); err != nil {
-				return err
-			}
-			if err := db.migrateTaskPlanInputsWhileLocked(ctx); err != nil {
-				return err
-			}
 		}
 	}
 	return db.recordChecksums(ctx, activeSources)
@@ -619,11 +605,6 @@ func (db *DB) CreateTask(ctx context.Context, projectID int64, task Task) (int64
 	if err != nil {
 		return 0, err
 	}
-	if planJSON != "" {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO task_plan_revisions(task_id,revision,plan_json) VALUES(?,1,?)`, id, planJSON); err != nil {
-			return 0, err
-		}
-	}
 	if len(task.ReviewTargets) != 0 {
 		if task.Type != "review" {
 			return 0, ErrReviewVerdictType
@@ -655,11 +636,9 @@ type TaskLaunchIdentity struct {
 }
 
 type Task struct {
-	planLoader               func(string, int) (*taskplan.Plan, error) `toml:"-"`
-	planJSONFingerprint      [32]byte                                  `toml:"-"`
-	planJSONFingerprintValid bool                                      `toml:"-"`
-	PlanRevision             int                                       `toml:"-"`
-	QueuePriority            int64                                     `toml:"queue_priority,omitempty"`
+	planLoader    func(string, int) (*Plan, error) `toml:"-"`
+	PlanRevision  int                              `toml:"-"`
+	QueuePriority int64                            `toml:"queue_priority,omitempty"`
 
 	ID            int64  `toml:"id"`
 	ProjectID     int64  `toml:"project_id"`
@@ -863,11 +842,6 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'posse:' || ? || ':t' ||
 	if err != nil {
 		return 0, 0, err
 	}
-	if planJSON != "" {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO task_plan_revisions(task_id,revision,plan_json) VALUES(?,1,?)`, id, planJSON); err != nil {
-			return 0, 0, err
-		}
-	}
 	if len(task.ReviewTargets) != 0 {
 		if task.Type != "review" {
 			return 0, 0, ErrReviewVerdictType
@@ -891,7 +865,7 @@ func validateTaskDependenciesTx(ctx context.Context, tx *sql.Tx, projectID int64
 	if planJSON == "" {
 		return nil
 	}
-	plan, err := taskplan.Decode(planJSON)
+	plan, err := Decode(planJSON)
 	if err != nil {
 		return err
 	}
@@ -967,18 +941,15 @@ func taskDependencyPathTx(ctx context.Context, tx *sql.Tx, projectID int64, from
 		return false, nil
 	}
 	seen[fromSequence] = true
-	var planJSON string
-	if err := tx.QueryRowContext(ctx, `SELECT plan_json FROM tasks WHERE project_id=? AND seq=?`, projectID, fromSequence).Scan(&planJSON); err != nil {
+	var after string
+	if err := tx.QueryRowContext(ctx, `SELECT coalesce(after_json,'[]') FROM tasks WHERE project_id=? AND seq=?`, projectID, fromSequence).Scan(&after); err != nil {
 		return false, err
 	}
-	if planJSON == "" {
-		return false, nil
-	}
-	plan, err := taskplan.Decode(planJSON)
-	if err != nil {
+	var dependencies []dispatch.Dependency
+	if err := json.Unmarshal([]byte(after), &dependencies); err != nil {
 		return false, err
 	}
-	for _, dependency := range plan.Dependencies {
+	for _, dependency := range dependencies {
 		path, err := taskDependencyPathTx(ctx, tx, projectID, mustTaskSequence(dependency.TaskID), targetSequence, seen)
 		if err != nil || path {
 			return path, err
@@ -2224,13 +2195,7 @@ func (t Task) Done() bool { return t.Declared == "done" }
 func (t Task) Merged() bool { return t.MergedRef != "" || t.CloseReason == ClosedMerged }
 
 func (db *DB) Tasks(ctx context.Context, projectID int64, includeFinished bool) ([]Task, error) {
-	var rows []dbgen.Task
-	var err error
-	if includeFinished {
-		rows, err = db.queries.AllTasks(ctx, projectID)
-	} else {
-		rows, err = db.queries.Tasks(ctx, projectID)
-	}
+	rows, err := db.queries.Tasks(ctx, dbgen.TasksParams{ProjectID: projectID, IncludeFinished: includeFinished})
 	if err != nil {
 		return nil, err
 	}
@@ -2285,7 +2250,7 @@ func (db *DB) SpawningLaunchTasks(ctx context.Context, projectID int64) ([]Task,
 	tasks := make([]Task, 0, len(rows))
 	for _, row := range rows {
 		task := Task{ID: row.ID, ProjectID: row.ProjectID, Seq: int(row.Seq), State: State(row.State), Profile: row.Profile, DispatchRule: row.DispatchRule, PaneID: row.PaneID, PaneLabel: row.PaneLabel, PlanRevision: int(row.PlanRevision)}
-		db.attachPlanLoader(&task, row.HasAdmittedPlan)
+		db.attachPlanLoader(&task)
 		tasks = append(tasks, task)
 	}
 	return tasks, nil
@@ -2372,7 +2337,7 @@ func (db *DB) taskFromLiveDB(row dbgen.LiveTasksRow) Task {
 		ReportManifestJSON: row.ReportManifestJson, ContainmentMode: row.ContainmentMode, ContainmentPath: row.ContainmentPath,
 		ContainmentMarker: row.ContainmentMarker, PaneShellIdentity: row.PaneShellIdentity,
 	}
-	db.attachPlanLoader(&task, row.HasAdmittedPlan)
+	db.attachPlanLoader(&task)
 	return task
 }
 
@@ -2403,20 +2368,21 @@ func (db *DB) taskFromDB(row dbgen.Task) Task {
 		ReportKind: row.ReportKind, ReportDigest: row.ReportDigest, ReportManifestJSON: row.ReportManifestJson,
 		ContainmentMode: row.ContainmentMode, ContainmentPath: row.ContainmentPath, ContainmentMarker: row.ContainmentMarker,
 		PaneShellIdentity: row.PaneShellIdentity, QueuePriority: row.QueuePriority}
-	db.attachPlanLoader(&task, false)
+	db.attachPlanLoader(&task)
 	return task
 }
 
-func (db *DB) attachPlanLoader(task *Task, hasPlan bool) {
-	if task.PlanJSON == "" && task.PlanRevision < 1 && !hasPlan {
+func (db *DB) attachPlanLoader(task *Task) {
+	if task.PlanJSON == "" && task.PlanRevision < 1 {
 		return
 	}
-	if task.PlanJSON != "" {
-		task.planJSONFingerprint = sha256.Sum256([]byte(task.PlanJSON))
-		task.planJSONFingerprintValid = true
-	}
-	task.planLoader = func(data string, revision int) (*taskplan.Plan, error) {
-		return db.loadAdmittedPlan(task.ID, data, revision)
+	task.planLoader = func(data string, revision int) (*Plan, error) {
+		if data == "" {
+			if err := db.QueryRow(`SELECT plan_json FROM tasks WHERE id=? AND plan_revision=?`, task.ID, revision).Scan(&data); err != nil {
+				return nil, err
+			}
+		}
+		return db.loadAdmittedPlan(data)
 	}
 }
 
