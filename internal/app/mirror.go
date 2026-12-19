@@ -51,7 +51,10 @@ func prepareSandboxForKind(kind config.Kind, sandboxPath, projectRoot string, re
 }
 
 func (s *Service) syncTaskRepositories(ctx context.Context, db *store.DB, project store.Project, cfg config.Config) error {
-	if !project.IsWorkspace() && !project.IsDirectory() {
+	if project.IsWorkspace() {
+		return nil
+	}
+	if !project.IsDirectory() {
 		if _, err := os.Stat(repositoryMirror(filepath.Dir(db.Path), project)); os.IsNotExist(err) {
 			return nil
 		}

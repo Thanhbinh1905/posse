@@ -220,7 +220,7 @@ func (s *Service) restoreWorkers(ctx context.Context, db *store.DB, home string,
 			continue
 		}
 		pane, found := findTaskPane(snapshot.Panes, task)
-		if found && paneAgentRunning(pane) {
+		if found && paneAgentRunning(pane) && (task.AgentServerStartedAt == snapshot.ServerStartedAt || task.AgentServerStartedAt == "") {
 			continue
 		}
 		if _, err := s.relaunchTaskAttempt(ctx, db, home, project, cfg, task, "", true); err != nil {

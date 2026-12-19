@@ -176,19 +176,25 @@ func TestObservationWorkloadDiscoversForgeResultsWithoutModelTurns(t *testing.T)
 		t.Fatal(err)
 	}
 	workload.runWatchs(t, f, 2, 3*time.Second)
-	outageNotices := observationNotices(t, f, "pr_watch_failing")
-	if len(outageNotices) > 1 {
-		t.Fatalf("outage raised %d pr_watch_failing Notices, want at most one; notices=%#v", len(outageNotices), outageNotices)
+	waitForDaemonNotice := func(kind string) {
+		t.Helper()
+		var count int
+		waitForCondition(15*time.Second, func() bool {
+			count = len(observationNotices(t, f, kind))
+			return count > 0
+		})
+		if count != 1 {
+			t.Fatalf("daemon created %d %s Notices, want one", count, kind)
+		}
 	}
+	waitForDaemonNotice("pr_watch_failing")
 	if err := os.Remove(filepath.Join(f.root, "gh-exit-nonzero")); err != nil {
 		t.Fatal(err)
 	}
 	workload.runWatchs(t, f, 1, 2*time.Second)
+	waitForDaemonNotice("pr_watch_recovered")
 	if got := len(observationNotices(t, f, "pr_checks_failed")); got != 2 {
 		t.Fatalf("outage recovery repeated observed facts: %d checks Notices, want 2", got)
-	}
-	if got := len(observationNotices(t, f, "pr_watch_recovered")); got != 1 {
-		t.Fatalf("successful poll created %d PR recovery Notices, want one", got)
 	}
 
 	// The actionable wake is one inbox batch; reading it leaves nothing for
