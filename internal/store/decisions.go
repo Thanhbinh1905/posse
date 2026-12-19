@@ -119,6 +119,15 @@ func (db *DB) RaiseDecision(ctx context.Context, request DecisionRequest) (Decis
 		return Decision{}, err
 	}
 	if request.Kind == "recovery" {
+		var stale bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM notices n JOIN tasks t ON t.id=n.task_id
+			WHERE n.task_id=? AND n.kind='task_exited' AND 'notice:'||n.id=?
+			AND json_extract(n.data_json,'$.task_launches')<>t.launches)`, request.TaskID, request.Origin).Scan(&stale); err != nil {
+			return Decision{}, err
+		}
+		if stale {
+			return Decision{}, nil
+		}
 		var existingID int64
 		err := tx.QueryRowContext(ctx, `SELECT id FROM decisions WHERE task_id=? AND kind='recovery' AND answered_at=0 AND obsolete_at=0`, request.TaskID).Scan(&existingID)
 		if err == nil {
