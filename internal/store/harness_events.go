@@ -73,3 +73,25 @@ func (db *DB) RecordHarnessEvent(ctx context.Context, source, name, kind, skill,
 	}
 	return err
 }
+
+// ClaimNudge allows one nudge per silent stretch, which starts at the latest
+// done, ask or fail, delivered message or launch.
+func (db *DB) ClaimNudge(ctx context.Context, source, name, project, task, pane, payload string) (bool, error) {
+	result, err := db.ExecContext(ctx, `INSERT INTO events(received_at,source,name,kind,project_id,task_id,pane_id,data_json)
+ SELECT ?,?,?,'nudge',t.project_id,t.id,?,? FROM tasks t JOIN projects p ON p.id=t.project_id
+ WHERE p.name=? AND t.seq=? AND t.state='active' AND `+currentDeclarationSQL+`=''
+ AND NOT EXISTS(SELECT 1 FROM events e WHERE e.task_id=t.id AND e.kind='nudge' AND e.received_at>MAX(
+  COALESCE((SELECT MAX(at) FROM signals WHERE task_id=t.id AND verb IN ('done','ask','fail')),0),
+  COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id=t.id),0),
+  COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id=t.id AND kind IN ('launch','relaunch')),0)))
+ AND NOT EXISTS(SELECT 1 FROM messages WHERE task_id=t.id AND status='queued')
+ AND NOT EXISTS(SELECT 1 FROM actions WHERE task_id=t.id AND kind='interrupt' AND state='pending')
+ AND NOT EXISTS(SELECT 1 FROM events e WHERE e.task_id=t.id AND e.kind='usage_limit'
+  AND e.id>(SELECT COALESCE(MAX(s.id),0) FROM events s WHERE s.task_id=t.id AND s.kind='turn_start'))`,
+		time.Now().UnixMilli(), source, name, pane, payload, project, strings.TrimPrefix(task, "t"))
+	if err != nil {
+		return false, err
+	}
+	count, err := result.RowsAffected()
+	return count == 1, err
+}
