@@ -14,7 +14,6 @@ import (
 // Repeating the same origin returns the original Decision, even after it is answered.
 type DecisionRequest struct {
 	ProjectID int64
-	NoticeID  int64
 	TaskID    int64
 	Origin    string
 	Kind      string
@@ -122,7 +121,8 @@ func (db *DB) RaiseDecision(ctx context.Context, request DecisionRequest) (Decis
 	if request.Kind == "recovery" {
 		var stale bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM notices n JOIN tasks t ON t.id=n.task_id
-			WHERE n.id=? AND t.id=? AND n.kind='task_exited' AND json_extract(n.data_json,'$.task_launches')<>t.launches)`, request.NoticeID, request.TaskID).Scan(&stale); err != nil {
+			WHERE n.task_id=? AND n.kind='task_exited' AND 'notice:'||n.id=?
+			AND json_extract(n.data_json,'$.task_launches')<>t.launches)`, request.TaskID, request.Origin).Scan(&stale); err != nil {
 			return Decision{}, err
 		}
 		if stale {

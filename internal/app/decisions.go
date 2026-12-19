@@ -70,7 +70,7 @@ func (s *Service) raiseNoticeDecisions(ctx context.Context, db *store.DB, projec
 			through = min(through, notice.ID-1)
 			continue
 		}
-		request := store.DecisionRequest{ProjectID: project.ID, TaskID: task.ID, Origin: fmt.Sprintf("notice:%d", notice.ID), NoticeID: notice.ID}
+		request := store.DecisionRequest{ProjectID: project.ID, TaskID: task.ID, Origin: fmt.Sprintf("notice:%d", notice.ID)}
 		switch {
 		case notice.Kind == "merge_ready" && task.Done():
 			plan, err := task.AdmittedPlan()
