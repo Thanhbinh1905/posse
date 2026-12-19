@@ -92,7 +92,7 @@ case "$PWD/" in
     while [ ! -f "$POSSE_TEST_ROOT/worker-exit" ]; do sleep 0.02; done
     exit 0;;
    local-*) posse signal done 'Change fixture completed' > "$POSSE_TEST_ROOT/signal.log" 2>&1;;
-   *) posse signal done 'Review fixture completed' --report report.md > "$POSSE_TEST_ROOT/signal.log" 2>&1;;
+   *) posse signal done 'Review fixture completed' --report report.md --file evidence.txt > "$POSSE_TEST_ROOT/signal.log" 2>&1;;
   esac
   printf 'complete\n' > "$POSSE_TEST_ROOT/signal-finished"
   ;;

@@ -148,7 +148,7 @@ func TestConcurrentUpStartsAtMostOneLead(t *testing.T) {
 	if err != nil || len(skillRoots) != 1 {
 		t.Fatalf("skill snapshot roots = %q, %v", skillRoots, err)
 	}
-	wantArgs := []string{"--settings", claudeNoAttributionSettings, "--dangerously-skip-permissions", "--profile-extra", "--model=opus", "--effort", "high", "--append-system-prompt-file", filepath.Join(home, "projects", "shop", "lead.md"), "--plugin-dir", skillRoots[0], "--plugin-dir", filepath.Join(home, "projects", "shop", "claude-research")}
+	wantArgs := []string{"--settings", claudeNoAttributionSettings, "--dangerously-skip-permissions", "--profile-extra", "--model=opus", "--effort", "high", "--append-system-prompt-file", filepath.Join(home, "projects", "shop", "lead.md"), "--plugin-dir", skillRoots[0]}
 	if service.pendingLead == nil || service.pendingLead.PaneID != "w1:p1" || !equalStrings(withoutEventArgs(service.pendingLead.Args), wantArgs) {
 		t.Fatalf("pending Lead launch = %#v, want pane w1:p1 and args %#v", service.pendingLead, wantArgs)
 	}
