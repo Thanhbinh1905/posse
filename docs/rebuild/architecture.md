@@ -478,13 +478,14 @@ Files hold only file-shaped content: Briefs, Reports and kept files, `config.tom
 
 Every agent-facing command prints TOON only. Human output exists only on `up`, `down` and `update`.
 
-**Config keys (29).** Keys under `profiles.<name>` and `harness.<kind>` count once per key name.
+**Config keys (33).** Keys under `profiles.<name>`, `harness.<kind>` and `repositories.<member>` count once per key name.
 
 | Area | Keys |
 |---|---|
 | Lead | `lead.harness`, `identity.name`, `identity.persona`, `identity.language`, `identity.address_user`, `notify.command`, `knowledge.enabled` |
 | Skills (I4) | `skills.lead`, `skills.change`, `skills.review`, `skills.research` |
 | Delivery | `delivery`, `target_branch`, `merge_method`, `delete_branch_on_merge`, `autonomy.merge` |
+| Workspace Members | `repositories.<member>.forge`, `.target_branch`, `.delivery`, `.delete_branch_on_merge` |
 | Workers | `max_workers`, `stall_after`, `idle_after`, `sandbox.setup`, `retention` |
 | Profiles | `profiles.<name>.harness`, `.model`, `.effort`, `.args`, `.fallback` |
 | Dispatch and harnesses | `dispatch_rules`, `dispatch.default`, `harness.<kind>.args` |
