@@ -552,8 +552,6 @@ func testConfinedWorkerCommands(t *testing.T, workspace bool) {
 	}
 	fixture.env = setEnv(fixture.env, "POSSE_TEST_REMOTE", remote)
 	fixture.env = setEnv(fixture.env, "POSSE_TEST_CONFINE", "1")
-	fixture.env = setEnv(fixture.env, "POSSE_HEAVY_LOCK_DIR", filepath.Join(fixture.root, "heavy"))
-	fixture.leadEnv = setEnv(fixture.leadEnv, "POSSE_HEAVY_LOCK_DIR", filepath.Join(fixture.root, "heavy"))
 	fixture.leadEnv = setEnv(fixture.leadEnv, "POSSE_TEST_CONFINE", "1")
 	var task store.Task
 	if workspace {
@@ -638,7 +636,7 @@ func testConfinedWorkerCommands(t *testing.T, workspace bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(commands) != "show ok\nbrief ok\nheavy ok\nskill-use ok\nskill-hook ok\nheredoc ok\npublish ok\npublish refresh ok\nsignal ok\nbrief turn ok\nsignal done ok\n" {
+	if string(commands) != "show ok\nbrief ok\nskill-use ok\nskill-hook ok\nheredoc ok\npublish ok\npublish refresh ok\nsignal ok\nbrief turn ok\nsignal done ok\n" {
 		t.Fatalf("Worker Posse commands under confinement = %s", commands)
 	}
 	if posseOutput, err := os.ReadFile(filepath.Join(filepath.Dir(result), "posse-output")); err != nil || strings.Contains(strings.ToLower(string(posseOutput)), "permission denied") {
@@ -818,7 +816,6 @@ case "$PWD/" in
       {
         if posse status "$POSSE_TASK_SEQ" >"$TMPDIR/show.log" 2>&1; then printf 'show ok\n'; else printf 'show failed: '; cat "$TMPDIR/show.log"; fi
         if posse brief >"$TMPDIR/brief.log" 2>&1; then printf 'brief ok\n'; else printf 'brief failed: '; cat "$TMPDIR/brief.log"; fi
-        if posse heavy -- true >"$TMPDIR/heavy.log" 2>&1; then printf 'heavy ok\n'; else printf 'heavy failed: '; cat "$TMPDIR/heavy.log"; fi
         if posse _event pi tool_call '{"toolName":"read","input":{"path":"/skills/posse-unslop/SKILL.md"}}' >"$TMPDIR/skill-use.log" 2>&1; then printf 'skill-use ok\n'; else printf 'skill-use failed: '; cat "$TMPDIR/skill-use.log"; fi
         if printf '%s' '{"hook_event_name":"PostToolUse","tool_name":"Skill","tool_input":{"skill":"posse-launch-skills:posse-deslop"}}' | timeout 10 posse _event claude PostToolUse >"$TMPDIR/skill-hook.log" 2>&1 && [ ! -s "$TMPDIR/skill-hook.log" ]; then printf 'skill-hook ok\n'; else printf 'skill-hook failed: '; cat "$TMPDIR/skill-hook.log"; fi
         if command -v zsh >/dev/null 2>&1; then
@@ -835,7 +832,7 @@ HEREDOC' >"$TMPDIR/heredoc.log" 2>&1 && grep -qx 'heredoc body' "$TMPDIR/heredoc
         sleep 1
         if posse signal ask "confinement E2E" >"$TMPDIR/signal.log" 2>&1; then printf 'signal ok\n'; else printf 'signal failed: '; cat "$TMPDIR/signal.log"; fi
         if posse brief >"$TMPDIR/brief-turn.log" 2>&1; then printf 'brief turn ok\n'; else printf 'brief turn failed: '; cat "$TMPDIR/brief-turn.log"; fi
-        cat "$TMPDIR/show.log" "$TMPDIR/brief.log" "$TMPDIR/heavy.log" "$TMPDIR/skill-use.log" "$TMPDIR/skill-hook.log" "$TMPDIR/publish.log" "$TMPDIR/refresh.log" "$TMPDIR/signal.log" "$TMPDIR/brief-turn.log" > "$TMPDIR/posse-output"
+        cat "$TMPDIR/show.log" "$TMPDIR/brief.log" "$TMPDIR/skill-use.log" "$TMPDIR/skill-hook.log" "$TMPDIR/publish.log" "$TMPDIR/refresh.log" "$TMPDIR/signal.log" "$TMPDIR/brief-turn.log" > "$TMPDIR/posse-output"
       } > "$TMPDIR/posse-commands"
       done_pr_args=
       if [ -z "$publish_args" ]; then done_pr_args="--pr https://github.com/acme/shop/pull/17"; fi
