@@ -328,7 +328,7 @@ esac
 	if err := os.WriteFile(filepath.Join(f.root, "greenhouse-pr-moved"), []byte(strings.Repeat("f", 40)+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if output, err := runBinaryAllowFailure(f.binary, f.repo, mergeEnv, "merge", "t1", "--execute", "--user-approved", "Merge the reviewed and green PR"); err == nil || !strings.Contains(output, "pr_head_mismatch") {
+	if output, err := runBinaryAllowFailure(f.binary, f.repo, mergeEnv, "merge", "t1", "--execute", "--user-approved", "Merge the reviewed and green PR"); err == nil || !strings.Contains(output, "branch_moved") {
 		t.Fatalf("Posse did not reject the moved PR head: err=%v output=%s", err, output)
 	}
 	_ = os.Remove(filepath.Join(f.root, "greenhouse-pr-moved"))

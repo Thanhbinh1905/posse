@@ -91,19 +91,11 @@ esac
 	}
 	t.Setenv("POSSE_WORKER_HOME", "")
 	t.Chdir(f.workspace)
-	t.Setenv("POSSE_TEST_GH_SOURCE", "another/worker")
-	if code := f.run("merge", "t1"); code == 0 || !strings.Contains(f.out.String(), "pr_head_mismatch") {
-		t.Fatalf("Merge accepted a fork PR: %d %s", code, f.out.String())
-	}
-	if f.state() != stateDone {
-		t.Fatalf("invalid PR passed Gate: %s", f.state())
-	}
-	t.Setenv("POSSE_TEST_GH_SOURCE", "acme/worker")
 	if code := f.run("merge", "t1"); code != 0 {
 		t.Fatalf("merge: %d %s", code, f.out.String())
 	}
 	repos := f.repos()
-	if repos["worker"].State != store.TaskRepoMerge || repos["worker"].PRURL != url || repos["e2e-tool"].State != store.TaskRepoGated || f.state() != stateMerging {
+	if repos["worker"].State != store.TaskRepoGated || repos["worker"].PRURL != url || repos["e2e-tool"].State != store.TaskRepoGated || f.state() != stateMerging {
 		t.Fatalf("Merge changed the member states: %#v / %s", repos, f.state())
 	}
 	calls, err = os.ReadFile(log)

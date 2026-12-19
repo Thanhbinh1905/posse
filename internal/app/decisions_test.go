@@ -30,9 +30,6 @@ func TestMergeReadyNoticeRaisesDecisionWhileTaskIsDone(t *testing.T) {
 	}, store.PRObservationEffect{}, fixture.task); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fixture.db.CreateNotice(ctx, store.Notice{ProjectID: fixture.project.ID, TaskID: fixture.task.ID, Kind: "merge_ready", Summary: "PR checks are ready"}); err != nil {
-		t.Fatal(err)
-	}
 	service := testService(fixture.home, herdr.NewFake())
 	for range 2 {
 		if err := service.raiseNoticeDecisions(ctx, fixture.db, fixture.project); err != nil {
@@ -108,17 +105,20 @@ func TestMergeReadyNoticeRaisesDecisionForBriefCappedTask(t *testing.T) {
 	}, store.PRObservationEffect{}, fixture.task); err != nil {
 		t.Fatal(err)
 	}
-	noticeID, err := fixture.db.CreateNotice(ctx, store.Notice{ProjectID: fixture.project.ID, TaskID: fixture.task.ID, Kind: "merge_ready", Summary: "PR checks are ready"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.db.AdvanceDecisionNoticeCursor(ctx, fixture.project.ID, noticeID); err != nil {
-		t.Fatal(err)
-	}
 	if err := os.WriteFile(filepath.Join(fixture.home, "projects", "shop", "config.toml"), []byte("[autonomy]\nmerge = \"auto\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	service := testService(fixture.home, herdr.NewFake())
+	if err := service.raiseMergeReady(ctx, fixture.db, fixture.project); err != nil {
+		t.Fatal(err)
+	}
+	notices, err := fixture.db.Notices(ctx, fixture.project.ID, false)
+	if err != nil || countNoticeKind(notices, "merge_ready") != 1 {
+		t.Fatalf("merge_ready Notices = %#v, %v", notices, err)
+	}
+	if err := fixture.db.AdvanceDecisionNoticeCursor(ctx, fixture.project.ID, notices[len(notices)-1].ID); err != nil {
+		t.Fatal(err)
+	}
 	if err := service.raiseNoticeDecisions(ctx, fixture.db, fixture.project); err != nil {
 		t.Fatal(err)
 	}

@@ -268,3 +268,8 @@ func (db *DB) endAction(ctx context.Context, intentID int64, processID int, stat
 func isUniqueConstraint(err error) bool {
 	return strings.Contains(err.Error(), "UNIQUE constraint failed") || strings.Contains(err.Error(), "PRIMARY KEY constraint failed")
 }
+
+// PartialAction ends a merge action that merged some members but not all.
+func (db *DB) PartialAction(ctx context.Context, intentID int64, processID int) error {
+	return db.endAction(ctx, intentID, processID, "partial")
+}

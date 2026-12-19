@@ -52,7 +52,7 @@ func TestWorkspaceTeardownSettlesMergedMemberPRAfterTargetAdvances(t *testing.T)
 	mergeBeforePoll := exec.Command(f.base.binary, "merge", "t1")
 	mergeBeforePoll.Dir, mergeBeforePoll.Env = f.workspace, f.leadEnv
 	mergeOutput, mergeErr := mergeBeforePoll.CombinedOutput()
-	if mergeErr == nil || !strings.Contains(strings.ToLower(string(mergeOutput)), "no member") {
+	if mergeErr == nil || !strings.Contains(string(mergeOutput), "no change to deliver") {
 		t.Fatalf("merge did not reproduce the no-member-change refusal: err=%v\n%s", mergeErr, mergeOutput)
 	}
 	writeMergedMemberView()

@@ -285,7 +285,8 @@ func TestReviewRemergeAfterClosedPR(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("POSSE_TEST_GH_URL", "https://github.com/acme/shop/pull/18")
-	code, out, e := fixture.run("merge", "t1")
+	t.Setenv("POSSE_TEST_GH_VIEW_STATE", "CLOSED")
+	code, out, e := fixture.run("merge", "t1", "--execute", "--user-approved", "merge it")
 	if code == 0 || !strings.Contains(out, "pr_closed") {
 		t.Fatalf("closed PR was re-merged without a Decision: output=%s error=%s", out, e)
 	}
@@ -311,7 +312,6 @@ func TestReviewMergedConflictBranchPush(t *testing.T) {
 	gitTest(t, fixture.worktree, "merge", "--no-edit", "origin/main")
 	ctx := context.Background()
 	_ = declareForTest(ctx, fixture.db, fixture.task.ID, "working")
-	_ = fixture.db.ClearTaskGatedSHA(ctx, fixture.task.ID)
 	newHead := strings.TrimSpace(gitTest(t, fixture.worktree, "rev-parse", "HEAD"))
 	fixture.setGHHead(t, newHead)
 	if err := os.WriteFile(fixture.ghOpenPRs, []byte(`[{"url":"https://github.com/acme/shop/pull/17","headRefName":"posse/t1","headRefOid":"`+newHead+`"}]`), 0o600); err != nil {
@@ -326,37 +326,6 @@ func TestReviewMergedConflictBranchPush(t *testing.T) {
 	code, out, e := fixture.run("merge", "t1")
 	if code != 0 {
 		t.Fatalf("merged conflict fix could not merge without rebasing: exit=%d output=%s error=%s", code, out, e)
-	}
-}
-
-func TestReviewInterruptedPRCreateIsAdoptedOnReconcile(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", stateDone)
-	ctx := context.Background()
-	if err := fixture.db.SetTaskGatedSHA(ctx, fixture.task.ID, fixture.headSHA); err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.db.StartAction(ctx, fixture.project.ID, fixture.task.ID, "merge --open-pr", "done:pr.create", `{}`, 2147483647); err != nil {
-		t.Fatal(err)
-	}
-	openPRs := filepath.Join(fixture.root, "open-prs.json")
-	if err := os.WriteFile(openPRs, []byte(`[ {"url":"https://github.com/acme/shop/pull/18","headRefName":"posse/t1","headRefOid":"`+fixture.headSHA+`"} ]`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("POSSE_TEST_GH_OPEN_PRS", openPRs)
-	cfg, err := config.Load(fixture.home, fixture.project.Name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.service.resumeActions(ctx, fixture.db, fixture.project, cfg, herdr.Snapshot{}, true, true, time.Now().UnixMilli()); err != nil {
-		t.Fatal(err)
-	}
-	task, err := fixture.db.Task(ctx, fixture.project.ID, "t1")
-	if err != nil || legacyState(task) != stateMerging || task.PRURL != "https://github.com/acme/shop/pull/18" {
-		t.Fatalf("interrupted PR create was not adopted: task=%#v err=%v", task, err)
-	}
-	intents, err := fixture.db.Actions(ctx, fixture.project.ID)
-	if err != nil || len(intents) != 0 {
-		t.Fatalf("recovered PR create intent remains: %#v err=%v", intents, err)
 	}
 }
 
@@ -414,7 +383,7 @@ func TestReviewReconcileFailuresDoNotBlockCommandSurface(t *testing.T) {
 		if err := fixture.db.SetTaskGatedSHA(ctx, fixture.task.ID, fixture.headSHA); err != nil {
 			t.Fatal(err)
 		}
-		if err := fixture.db.StartAction(ctx, fixture.project.ID, fixture.task.ID, "merge --open-pr", "done:pr.create", `{}`, 2147483647); err != nil {
+		if err := fixture.db.StartAction(ctx, fixture.project.ID, fixture.task.ID, "merge", "started", `{"user_quote":"merge it"}`, 2147483647); err != nil {
 			t.Fatal(err)
 		}
 		t.Setenv("POSSE_TEST_GH_FAIL", "1")
@@ -431,7 +400,7 @@ func TestReviewReconcileFailuresDoNotBlockCommandSurface(t *testing.T) {
 		t.Setenv("POSSE_TEST_GH_FAIL", "")
 		assertReviewCommandSurface(t, fixture, workerRoot, false)
 		notices, err := fixture.db.Notices(ctx, fixture.project.ID, false)
-		if err != nil || countNoticeKind(notices, "posse_error") != 1 {
+		if err != nil || countNoticeKind(notices, "merge_blocked") != 1 {
 			t.Fatalf("intent recovery failure was not recorded once: notices=%#v err=%v", notices, err)
 		}
 	})

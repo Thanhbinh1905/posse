@@ -38,6 +38,7 @@ func TestWorkspaceClosedMemberRaisesNoticeWithoutReopeningTask(t *testing.T) {
 		}
 	}
 	writeView("OPEN")
+	f.publishMember("worker", url)
 	if code := f.run("merge", "t1"); code != 0 {
 		t.Fatalf("merge: %s", f.out.String())
 	}
@@ -48,7 +49,7 @@ func TestWorkspaceClosedMemberRaisesNoticeWithoutReopeningTask(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if f.state() != stateMerging || f.repos()["worker"].State != store.TaskRepoMerge {
+	if f.state() != stateMerging || f.repos()["worker"].State != store.TaskRepoGated {
 		t.Fatalf("closed Member changed Task: %s %#v", f.state(), f.repos())
 	}
 	decisions, err := f.db.Decisions(ctx, f.project.ID, true)

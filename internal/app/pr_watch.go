@@ -44,10 +44,9 @@ type failedCheck struct {
 }
 
 type checkSnapshot struct {
-	State          string        `json:"state"`
-	Running        bool          `json:"running,omitempty"`
-	MergeRequested bool          `json:"merge_requested,omitempty"`
-	Failures       []failedCheck `json:"failures"`
+	State    string        `json:"state"`
+	Running  bool          `json:"running,omitempty"`
+	Failures []failedCheck `json:"failures"`
 }
 
 // watchedPR is one open delivery: a repository Project's Task, or one member
@@ -93,6 +92,9 @@ func (s *Service) pollPullRequests(ctx context.Context, db *store.DB, project st
 		}
 	}
 	if err := s.retrySpecReadyChecks(ctx, db, project, cfg); err != nil {
+		failures = append(failures, err.Error())
+	}
+	if err := s.raiseMergeReady(ctx, db, project); err != nil {
 		failures = append(failures, err.Error())
 	}
 	_, err = db.RecordPRPoll(ctx, project.ID, now.UnixMilli(), truncate(strings.Join(failures, "; "), 300))
@@ -383,10 +385,6 @@ func prObservationEffect(project store.Project, task store.Task, current store.P
 		} else if current.Mergeable == "BEHIND" {
 			addNotice("pr_conflict", task.Title+": pull request is behind its target under strict branch protection", nil)
 		}
-		ready := checks.State == "SUCCESS" && current.Review != "CHANGES_REQUESTED" && current.Review != "REVIEW_REQUIRED" && current.Mergeable == "MERGEABLE"
-		if ready && !checks.MergeRequested && (task.GatedSHA == "" || task.GatedSHA == current.HeadSHA) && task.Done() {
-			addNotice("merge_ready", task.Title+": pull request checks are ready to merge head "+shortSHA(current.HeadSHA), nil)
-		}
 	}
 	return effect
 }
@@ -395,19 +393,6 @@ func prObservationEffect(project store.Project, task store.Task, current store.P
 // merged a delivery.
 func (s *Service) applyPRObservation(ctx context.Context, db *store.DB, project store.Project, pr watchedPR, observation store.PRObservation, onMemberMerged func(repo string)) (bool, error) {
 	effect := prObservationEffect(project, pr.task, observation)
-	for index, notice := range effect.Notices {
-		if notice.Kind != "merge_ready" {
-			continue
-		}
-		if err := requireNoChangesRequested(ctx, db, pr.task); err != nil {
-			if !reviewGateRefusal(err) {
-				return false, err
-			}
-			effect.Notices = append(effect.Notices[:index], effect.Notices[index+1:]...)
-		}
-		break
-	}
-	s.annotateMergeReadyNotices(ctx, db, project, pr.task, effect.Notices)
 	var recorded bool
 	var err error
 	if pr.repo == "" {

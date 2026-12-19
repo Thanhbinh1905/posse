@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"time"
 )
@@ -82,32 +81,19 @@ func recordPRObservationTx(ctx context.Context, tx *writeTx, repo string, observ
 	if previous.PRURL == observation.PRURL && observation.ObservedAt < previous.ObservedAt {
 		return false, nil
 	}
-	mergeRequested, err := preserveMergeRequestedObservation(previous, &observation)
-	if err != nil {
-		return false, err
-	}
 	changed := !samePRObservation(previous, observation)
 	if _, err := tx.ExecContext(ctx, `INSERT INTO pr_observations(project_id, task_id, repo, pr_url, head_sha, state, checks, review, mergeable, merge_commit, observed_at, confirmed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(task_id, repo) DO UPDATE SET pr_url=excluded.pr_url, head_sha=excluded.head_sha, state=excluded.state, checks=excluded.checks, review=excluded.review, mergeable=excluded.mergeable, merge_commit=excluded.merge_commit, observed_at=excluded.observed_at, confirmed_at=excluded.confirmed_at`,
 		observation.ProjectID, observation.TaskID, repo, observation.PRURL, observation.HeadSHA, observation.State, observation.Checks, observation.Review, observation.Mergeable, observation.MergeCommit, observation.ObservedAt, observation.ObservedAt); err != nil {
 		return false, err
 	}
-	if mergeRequested {
-		notices = filterNotices(notices, "merge_ready")
-	}
-	notices, err = filterMergeReadyNoticesTx(ctx, tx, observation.ProjectID, observation.TaskID, repo, done, notices)
-	if err != nil {
-		return false, err
-	}
 	for _, notice := range notices {
-		if notice.Kind != "merge_ready" {
-			var exists bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM notices WHERE task_id=? AND kind=? AND json_extract(data_json,'$.url')=? AND COALESCE(json_extract(data_json,'$.head_sha'),'')=? AND COALESCE(json_extract(data_json,'$.repo'),'')=?)`, observation.TaskID, notice.Kind, observation.PRURL, observation.HeadSHA, repo).Scan(&exists); err != nil {
-				return false, err
-			}
-			if exists {
-				continue
-			}
+		var exists bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM notices WHERE task_id=? AND kind=? AND json_extract(data_json,'$.url')=? AND COALESCE(json_extract(data_json,'$.head_sha'),'')=? AND COALESCE(json_extract(data_json,'$.repo'),'')=?)`, observation.TaskID, notice.Kind, observation.PRURL, observation.HeadSHA, repo).Scan(&exists); err != nil {
+			return false, err
+		}
+		if exists {
+			continue
 		}
 		if err := insertNoticeTx(ctx, tx, notice); err != nil {
 			return false, err
@@ -120,39 +106,4 @@ ON CONFLICT(task_id, repo) DO UPDATE SET pr_url=excluded.pr_url, head_sha=exclud
 		}
 	}
 	return changed, nil
-}
-
-func filterNotices(notices []Notice, kind string) []Notice {
-	filtered := make([]Notice, 0, len(notices))
-	for _, notice := range notices {
-		if notice.Kind != kind {
-			filtered = append(filtered, notice)
-		}
-	}
-	return filtered
-}
-
-func preserveMergeRequestedObservation(previous PRObservation, current *PRObservation) (bool, error) {
-	if current.State != "OPEN" || previous.PRURL != current.PRURL || previous.HeadSHA != current.HeadSHA {
-		return false, nil
-	}
-	var previousChecks map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(previous.Checks), &previousChecks); err != nil {
-		return false, nil
-	}
-	var requested bool
-	if err := json.Unmarshal(previousChecks["merge_requested"], &requested); err != nil || !requested {
-		return false, nil
-	}
-	var currentChecks map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(current.Checks), &currentChecks); err != nil || currentChecks == nil {
-		return false, errors.New("invalid PR checks while preserving a merge request")
-	}
-	currentChecks["merge_requested"] = json.RawMessage("true")
-	encoded, err := json.Marshal(currentChecks)
-	if err != nil {
-		return false, err
-	}
-	current.Checks = string(encoded)
-	return true, nil
 }
