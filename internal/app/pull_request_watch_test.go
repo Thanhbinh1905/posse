@@ -955,16 +955,15 @@ func TestPRWatchReconcilesOnlyAfterConfiguredInterval(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte(configText), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if code, output, errOutput := fixture.run("merge", "t1"); code != 0 {
-		t.Fatalf("open PR exit=%d output=%s error=%s", code, output, errOutput)
+	if _, err := fixture.db.RecordPRPoll(context.Background(), fixture.project.ID, time.Now().UnixMilli(), ""); err != nil {
+		t.Fatal(err)
 	}
 	fixture.setGraphQLState(t, "OPEN", "FAILURE", "REVIEW_REQUIRED", "MERGEABLE", "", fixture.headSHA)
 	if code, output, errOutput := fixture.run("show", "t1"); code != 0 {
 		t.Fatalf("show before the poll interval exit=%d output=%s error=%s", code, output, errOutput)
 	}
-	log, err := os.ReadFile(fixture.ghLog)
-	if err != nil || strings.Contains(string(log), "api graphql") {
-		t.Fatalf("PR was polled before defaults.pr_poll: %q, %v", log, err)
+	if log, _ := os.ReadFile(fixture.ghLog); strings.Contains(string(log), "api graphql") {
+		t.Fatalf("PR was polled before defaults.pr_poll: %q", log)
 	}
 	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE project_watch_state SET pr_polled_at=? WHERE project_id=?`, time.Now().Add(-2*time.Hour).UnixMilli(), fixture.project.ID); err != nil {
 		t.Fatal(err)
@@ -972,7 +971,7 @@ func TestPRWatchReconcilesOnlyAfterConfiguredInterval(t *testing.T) {
 	if err := fixture.service.maintainProjectWatch(context.Background(), fixture.db, fixture.project); err != nil {
 		t.Fatalf("Watch poll after the configured interval: %v", err)
 	}
-	log, err = os.ReadFile(fixture.ghLog)
+	log, err := os.ReadFile(fixture.ghLog)
 	observation, observationErr := fixture.db.LatestPRObservation(context.Background(), fixture.task.ID)
 	if err != nil || strings.Count(string(log), "api graphql") != 1 || observationErr != nil || decodeChecks(observation.Checks).State != "FAILURE" {
 		t.Fatalf("stale PR poll was not reconciled: log=%q observation=%#v errors=%v/%v", log, observation, err, observationErr)

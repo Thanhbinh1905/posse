@@ -203,14 +203,6 @@ func (s *Service) unusedRoleSkillsSummary(ctx context.Context, db *store.DB, pro
 	return withUnusedRoleSkills(summary, unused)
 }
 
-func (s *Service) annotateMergeReadyNotices(ctx context.Context, db *store.DB, project store.Project, task store.Task, notices []store.Notice) {
-	for i := range notices {
-		if notices[i].Kind == "merge_ready" {
-			notices[i].Summary = s.unusedRoleSkillsSummary(ctx, db, project, task, notices[i].Summary)
-		}
-	}
-}
-
 func quotedSkillNames(skills []string) string {
 	quoted := make([]string, len(skills))
 	for i, name := range skills {
