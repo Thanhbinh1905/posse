@@ -182,9 +182,6 @@ func (s *Service) recoverStartAction(ctx context.Context, db *store.DB, project 
 // `posse merge` again.
 func (s *Service) recoverMergeAction(ctx context.Context, db *store.DB, project store.Project, task store.Task, action store.Action) error {
 	if action.Command != mergeAction || task.State == store.StateClosed || task.Merged() || !task.Done() {
-		if err := db.ReconcileResourceLeasesForIntent(ctx, action.ID, "the merge it guarded is no longer resumed"); err != nil {
-			return err
-		}
 		return db.FinishAction(ctx, action.ID, action.ProcessID)
 	}
 	var payload struct {

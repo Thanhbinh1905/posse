@@ -37,10 +37,7 @@ func TestInterruptedStartWithoutPaneFailsAndReleasesSandbox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO mounts(project_id,n,path,state,task_id) VALUES(?,1,?,'held',?)`, project.ID, sandboxPath, taskID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.ExecContext(ctx, `UPDATE tasks SET mount_id=(SELECT id FROM mounts WHERE task_id=?),created_at=? WHERE id=?`, taskID, time.Now().Add(-6*time.Minute).UnixMilli(), taskID); err != nil {
+	if _, err := db.ExecContext(ctx, `UPDATE tasks SET created_at=? WHERE id=?`, time.Now().Add(-6*time.Minute).UnixMilli(), taskID); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.StartAction(ctx, project.ID, taskID, "start", "done:sandbox.acquire", `{}`, deadIntentProcessID); err != nil {
@@ -55,12 +52,8 @@ func TestInterruptedStartWithoutPaneFailsAndReleasesSandbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	task, err := db.TaskByID(ctx, project.ID, taskID)
-	if err != nil || legacyState(task) != stateFailed || task.SandboxID != 0 {
+	if err != nil || legacyState(task) != stateFailed || task.WorktreePath != "" {
 		t.Fatalf("interrupted start state and Sandbox = %#v, %v", task, err)
-	}
-	sandboxes, err := db.Sandboxes(ctx, project.ID)
-	if err != nil || len(sandboxes) != 1 || sandboxes[0].State != "idle" || sandboxes[0].TaskID != 0 {
-		t.Fatalf("Sandbox after interrupted start = %#v, %v", sandboxes, err)
 	}
 	if _, err := db.ActionByTask(ctx, taskID); !store.IsNotFound(err) {
 		t.Fatalf("start intent remains after recovery: %v", err)
@@ -328,12 +321,6 @@ func TestInterruptedTeardownRerunsThroughSandboxRelease(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO mounts(project_id,n,path,state,task_id) VALUES(?,1,?,'held',?)`, project.ID, sandboxPath, taskID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.ExecContext(ctx, `UPDATE tasks SET mount_id=(SELECT id FROM mounts WHERE task_id=?) WHERE id=?`, taskID, taskID); err != nil {
-		t.Fatal(err)
-	}
 	if err := db.StartAction(ctx, project.ID, taskID, "teardown", "done:panes.close", `{}`, deadIntentProcessID); err != nil {
 		t.Fatal(err)
 	}
@@ -345,12 +332,8 @@ func TestInterruptedTeardownRerunsThroughSandboxRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	task, err := db.TaskByID(ctx, project.ID, taskID)
-	if err != nil || task.State != store.StateClosed || task.SandboxID != 0 {
+	if err != nil || task.State != store.StateClosed {
 		t.Fatalf("interrupted teardown state = %#v, %v", task, err)
-	}
-	sandboxes, err := db.Sandboxes(ctx, project.ID)
-	if err != nil || len(sandboxes) != 1 || sandboxes[0].State != "idle" || sandboxes[0].TaskID != 0 {
-		t.Fatalf("Sandbox after interrupted teardown = %#v, %v", sandboxes, err)
 	}
 	if _, err := db.ActionByTask(ctx, taskID); !store.IsNotFound(err) {
 		t.Fatalf("teardown intent remains after recovery: %v", err)
@@ -393,12 +376,6 @@ func TestStartupTeardownRecoveryDoesNotFetchWhileReleasingSandbox(t *testing.T) 
 			t.Fatal(err)
 		}
 	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO mounts(project_id,n,path,state,task_id) VALUES(?,1,?,'held',?)`, project.ID, sandboxPath, taskID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.ExecContext(ctx, `UPDATE tasks SET mount_id=(SELECT id FROM mounts WHERE task_id=?) WHERE id=?`, taskID, taskID); err != nil {
-		t.Fatal(err)
-	}
 	if err := db.StartAction(ctx, project.ID, taskID, "teardown", "done:panes.close", `{}`, deadIntentProcessID); err != nil {
 		t.Fatal(err)
 	}
@@ -428,12 +405,8 @@ func TestStartupTeardownRecoveryDoesNotFetchWhileReleasingSandbox(t *testing.T) 
 		t.Fatal(err)
 	}
 	task, err := db.TaskByID(ctx, project.ID, taskID)
-	if err != nil || task.State != store.StateClosed || task.SandboxID != 0 {
+	if err != nil || task.State != store.StateClosed {
 		t.Fatalf("startup recovery Task = %#v, %v", task, err)
-	}
-	sandboxes, err := db.Sandboxes(ctx, project.ID)
-	if err != nil || len(sandboxes) != 1 || sandboxes[0].State != "idle" || sandboxes[0].TaskID != 0 {
-		t.Fatalf("startup recovery Sandbox = %#v, %v", sandboxes, err)
 	}
 	if _, err := os.Stat(fetchLog); !os.IsNotExist(err) {
 		contents, _ := os.ReadFile(fetchLog)
@@ -471,12 +444,6 @@ func TestInterruptedCompletionTeardownCannotReleaseFailedTaskSandbox(t *testing.
 	if err := declareForTest(ctx, db, taskID, "failed"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO mounts(project_id,n,path,state,task_id) VALUES(?,1,?,'held',?)`, project.ID, sandboxPath, taskID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.ExecContext(ctx, `UPDATE tasks SET mount_id=(SELECT id FROM mounts WHERE task_id=?) WHERE id=?`, taskID, taskID); err != nil {
-		t.Fatal(err)
-	}
 	if err := db.StartAction(ctx, project.ID, taskID, "teardown", "done:panes.close", `{}`, deadIntentProcessID); err != nil {
 		t.Fatal(err)
 	}
@@ -487,12 +454,8 @@ func TestInterruptedCompletionTeardownCannotReleaseFailedTaskSandbox(t *testing.
 	if err := testService(home, nil).resumeActions(ctx, db, project, cfg, herdr.Snapshot{}, true, true, time.Now().UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
-	sandboxes, err := db.Sandboxes(ctx, project.ID)
-	if err != nil || len(sandboxes) != 1 || sandboxes[0].State != "held" || sandboxes[0].TaskID != taskID {
-		t.Fatalf("recovery released a failed Task without discard approval: %#v, %v", sandboxes, err)
-	}
 	task, err := db.TaskByID(ctx, project.ID, taskID)
-	if err != nil || legacyState(task) != stateFailed || task.SandboxID == 0 {
+	if err != nil || legacyState(task) != stateFailed || task.WorktreePath == "" {
 		t.Fatalf("recovery changed the failed Task without discard approval: %#v, %v", task, err)
 	}
 }

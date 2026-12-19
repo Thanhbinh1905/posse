@@ -26,17 +26,6 @@ type Project struct {
 	ProjectUuid      string
 }
 
-type Sandbox struct {
-	ID         int64
-	ProjectID  int64
-	N          int64
-	Path       string
-	State      string
-	TaskID     sql.NullInt64
-	AcquiredAt int64
-	ReleasedAt int64
-}
-
 type Signal struct {
 	ID       int64
 	TaskID   int64

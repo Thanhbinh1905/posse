@@ -163,7 +163,7 @@ func TestQueuedFeatureBaseAndPrerequisiteSurviveStoreRestart(t *testing.T) {
 			t.Fatal(err)
 		}
 		plan, err := task.AdmittedPlan()
-		if err != nil || plan == nil || task.State != store.StateQueued || task.Branch != "" || task.WorktreePath != "" || task.SandboxID != 0 || plan.Execution.BaseCommit != "" || len(plan.Dependencies) != 1 || plan.Dependencies[0].TaskID != "t1" {
+		if err != nil || plan == nil || task.State != store.StateQueued || task.Branch != "" || task.WorktreePath != "" || plan.Execution.BaseCommit != "" || len(plan.Dependencies) != 1 || plan.Dependencies[0].TaskID != "t1" {
 			t.Fatalf("queued plan lost its feature base or prerequisite: task=%+v plan=%#v err=%v", task, plan, err)
 		}
 	}
@@ -216,7 +216,7 @@ func TestQueuedFeatureBaseAndPrerequisiteSurviveStoreRestart(t *testing.T) {
 		t.Fatalf("reconcile queued feature-base Task after restart: %v", err)
 	}
 	started, err := db.Task(ctx, f.project.ID, "t2")
-	if err != nil || legacyState(started) != stateWorking || started.Branch != store.TaskBranchName(queued.Seq) || started.SandboxID == 0 {
+	if err != nil || legacyState(started) != stateWorking || started.Branch != store.TaskBranchName(queued.Seq) || started.WorktreePath == "" {
 		t.Fatalf("queued dependent did not launch after restart: task=%+v err=%v", started, err)
 	}
 	if got := strings.TrimSpace(gitTest(t, started.WorktreePath, "rev-parse", "HEAD")); got != latestFeature {
@@ -272,9 +272,6 @@ func TestMissingExplicitBaseRefusesLandedDependencyBeforeEffects(t *testing.T) {
 	defer db.Close()
 	if tasks, err := db.Tasks(ctx, f.project.ID, true); err != nil || len(tasks) != 1 {
 		t.Fatalf("invalid base left Tasks %#v (%v)", tasks, err)
-	}
-	if sandboxes, err := db.Sandboxes(ctx, f.project.ID); err != nil || len(sandboxes) != 0 {
-		t.Fatalf("invalid base acquired Sandboxes %#v (%v)", sandboxes, err)
 	}
 	if branches := strings.TrimSpace(gitTest(t, f.repo, "branch", "--list", "posse/t2")); branches != "" {
 		t.Fatalf("invalid base claimed a Task branch: %q", branches)
@@ -384,7 +381,7 @@ func TestWorkspaceLandedPrerequisiteAllowsExplicitMemberBase(t *testing.T) {
 		t.Fatal(err)
 	}
 	queued, err := db.Task(ctx, project.ID, "t2")
-	if err != nil || queued.State != store.StateQueued || queued.Branch != "" || queued.WorktreePath != "" || queued.SandboxID != 0 {
+	if err != nil || queued.State != store.StateQueued || queued.Branch != "" || queued.WorktreePath != "" {
 		t.Fatalf("workspace Task was not queued without resources: task=%+v err=%v", queued, err)
 	}
 	plan, err := queued.AdmittedPlan()
@@ -420,7 +417,7 @@ func TestWorkspaceLandedPrerequisiteAllowsExplicitMemberBase(t *testing.T) {
 		t.Fatalf("reconcile queued workspace Task after restart: %v", err)
 	}
 	started, err := db.Task(ctx, project.ID, "t2")
-	if err != nil || legacyState(started) != stateWorking || started.SandboxID == 0 {
+	if err != nil || legacyState(started) != stateWorking || started.WorktreePath == "" {
 		t.Fatalf("queued workspace Task did not launch: task=%+v err=%v", started, err)
 	}
 	repos, err := db.TaskRepos(ctx, started.ID)

@@ -200,8 +200,8 @@ func runQuotaFallback(t *testing.T, primaryKind, primaryModel, backupKind, line,
 	if relaunched.Launches != 2 || relaunched.Profile != "backup" || legacyState(relaunched) != stateWorking {
 		t.Fatalf("fallback relaunch: launches=%d profile=%q state=%q, want 2 backup working: %s", relaunched.Launches, relaunched.Profile, relaunched.State, notice.Summary)
 	}
-	if relaunched.WorktreePath != task.WorktreePath || relaunched.SandboxID != task.SandboxID || relaunched.Branch != task.Branch {
-		t.Fatalf("fallback moved the Task: sandbox %d %q branch %q -> %d %q %q", task.SandboxID, task.WorktreePath, task.Branch, relaunched.SandboxID, relaunched.WorktreePath, relaunched.Branch)
+	if relaunched.WorktreePath != task.WorktreePath || relaunched.Branch != task.Branch {
+		t.Fatalf("fallback moved the Task: sandbox %q branch %q -> %q %q", task.WorktreePath, task.Branch, relaunched.WorktreePath, relaunched.Branch)
 	}
 	fixture.waitLog(t, "backup "+backupKind+" "+filepath.Clean(task.WorktreePath)+" found work")
 	if work, err := os.ReadFile(filepath.Join(task.WorktreePath, "quota-work.txt")); err != nil || string(work) != "work before the quota ran out\n" {

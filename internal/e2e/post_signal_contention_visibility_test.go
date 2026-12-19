@@ -180,11 +180,12 @@ func newPostSignalContentionFixtureWithLead(t *testing.T, liveLead bool) (*prLif
 			t.Fatal(err)
 		}
 		if seq == 1 {
-			sandbox, err := f.db.AcquireSandbox(ctx, f.project.ID, id, filepath.Join(f.home, "pool"))
-			if err != nil {
+			path := filepath.Join(f.home, "pool", "review-a29")
+			if err := f.db.SetTaskWorktree(ctx, id, path); err != nil {
+
 				t.Fatal(err)
 			}
-			gitTest(t, f.env, f.repo, "worktree", "add", "-b", "posse/review-a29", sandbox.Path, "main")
+			gitTest(t, f.env, f.repo, "worktree", "add", "-b", "posse/review-a29", path, "main")
 			first, err = f.db.TaskByID(ctx, f.project.ID, id)
 			if err != nil {
 				t.Fatal(err)

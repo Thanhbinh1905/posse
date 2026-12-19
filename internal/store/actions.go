@@ -10,12 +10,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	dbgen "github.com/thanhbinh1905/posse/internal/store/sqlc"
 )
 
 var ErrActionOwned = errors.New("task already has an active action")
-var ErrResourceLeaseHeld = errors.New("resource leases still require custody reconciliation")
 
 type Action struct {
 	ID               int64
@@ -233,19 +230,7 @@ func (db *DB) RefuseAction(ctx context.Context, intentID int64, processID int) e
 }
 
 func (db *DB) endAction(ctx context.Context, intentID int64, processID int, state string) error {
-	tx, err := db.beginTxWithRetry(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	leases, err := dbgen.New(tx).CountResourceLeasesByIntent(ctx, intentID)
-	if err != nil {
-		return err
-	}
-	if leases > 0 {
-		return ErrResourceLeaseHeld
-	}
-	result, err := tx.ExecContext(ctx, `UPDATE actions SET state=?,finished_at=? WHERE id=? AND owner_pid=? AND state='pending'`, state, time.Now().UnixMilli(), intentID, processID)
+	result, err := db.ExecContext(ctx, `UPDATE actions SET state=?,finished_at=? WHERE id=? AND owner_pid=? AND state='pending'`, state, time.Now().UnixMilli(), intentID, processID)
 	if err != nil {
 		return err
 	}
@@ -256,7 +241,7 @@ func (db *DB) endAction(ctx context.Context, intentID int64, processID int, stat
 	if changed != 1 {
 		return ErrActionOwned
 	}
-	return tx.Commit()
+	return nil
 }
 
 func isUniqueConstraint(err error) bool {

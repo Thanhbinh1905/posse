@@ -284,12 +284,6 @@ func TestReviewRelaunchRejectsProfileResumeOverrideBeforeHerdr(t *testing.T) {
 	if err := declareForTest(ctx, fixture.db, reviewID, "lost"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fixture.db.ExecContext(ctx, `INSERT INTO mounts(project_id,n,path,state,task_id) VALUES(?,2,?,'held',?)`, fixture.project.ID, sandboxPath, reviewID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fixture.db.ExecContext(ctx, `UPDATE tasks SET mount_id=(SELECT id FROM mounts WHERE task_id=?) WHERE id=?`, reviewID, reviewID); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := fixture.db.NextTaskLaunchWithIdentity(ctx, reviewID, "reviewer", "opus", true); err != nil {
 		t.Fatal(err)
 	}

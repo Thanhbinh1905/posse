@@ -669,7 +669,6 @@ type Task struct {
 	BaseRef        string `toml:"base_ref"`
 	TargetBranch   string `toml:"target_branch"`
 	WorktreePath   string `toml:"worktree_path"`
-	SandboxID      int64  `toml:"mount_id"`
 	Launches       int    `toml:"launches"`
 	// ReviewTargets is read only when a Review Task is created; the store keeps
 	// the bound commits in review_targets.
@@ -700,17 +699,6 @@ type Task struct {
 	ContainmentMode      string         `toml:"containment_mode,omitempty"`
 	ContainmentPath      string         `toml:"containment_path,omitempty"`
 	ContainmentMarker    string         `toml:"containment_marker,omitempty"`
-}
-
-type Sandbox struct {
-	ID         int64
-	ProjectID  int64
-	Number     int
-	Path       string
-	State      string
-	TaskID     int64
-	AcquiredAt int64
-	ReleasedAt int64
 }
 
 func (db *DB) CreateTaskWithSequence(ctx context.Context, projectID int64, projectName string, task Task, occupied func(int) (bool, error)) (int64, int, error) {
@@ -993,68 +981,9 @@ func mustTaskSequence(taskID string) int {
 	return sequence
 }
 
-// BeginSandboxRelease records that the checkout has been reset and no longer
-// contains Task work. Its Git lock may now be removed without ever exposing
-// an unlocked checkout that the database still describes as held.
-func (db *DB) BeginSandboxRelease(ctx context.Context, sandboxID, taskID int64) error {
-	var projectID int64
-	if err := db.QueryRowContext(ctx, `SELECT project_id FROM mounts WHERE id=? AND task_id=? AND state='held'`, sandboxID, taskID).Scan(&projectID); err != nil {
-		return err
-	}
-	result, err := db.ExecContext(ctx, `UPDATE mounts SET state='releasing' WHERE id=? AND task_id=? AND state='held'`, sandboxID, taskID)
-	if err != nil {
-		return err
-	}
-	count, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if count != 1 {
-		return ErrStateRace
-	}
-	return nil
-}
-
-func (db *DB) FinishSandboxRelease(ctx context.Context, sandboxID, taskID int64) error {
-	tx, err := db.beginTxWithRetry(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	now := time.Now().UnixMilli()
-	result, err := tx.ExecContext(ctx, `UPDATE mounts SET state='idle',task_id=NULL,released_at=? WHERE id=? AND task_id=? AND state='releasing'`, now, sandboxID, taskID)
-	if err != nil {
-		return err
-	}
-	count, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if count != 1 {
-		return ErrStateRace
-	}
-	result, err = tx.ExecContext(ctx, `UPDATE tasks SET mount_id=NULL,updated_at=? WHERE id=? AND mount_id=?`, now, taskID, sandboxID)
-	if err != nil {
-		return err
-	}
-	count, err = result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if count != 1 {
-		return ErrStateRace
-	}
-	if err := db.releaseSandboxLeaseTx(ctx, tx, sandboxID); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
-func (db *DB) UpdateTaskSandboxPath(ctx context.Context, taskID, sandboxID int64, path string) error {
-	if _, err := db.ExecContext(ctx, `UPDATE tasks SET mount_id=NULLIF(?,0),worktree_path=?,updated_at=? WHERE id=?`, sandboxID, path, time.Now().UnixMilli(), taskID); err != nil {
-		return err
-	}
-	return nil
+func (db *DB) SetTaskWorktree(ctx context.Context, taskID int64, path string) error {
+	_, err := db.ExecContext(ctx, `UPDATE tasks SET worktree_path=?,updated_at=? WHERE id=?`, path, time.Now().UnixMilli(), taskID)
+	return err
 }
 
 func (db *DB) UpdateTaskWorkspace(ctx context.Context, taskID int64, workspaceID, paneID string) error {
@@ -1066,65 +995,6 @@ func (db *DB) UpdateTaskAgentServerGeneration(ctx context.Context, taskID int64,
 		return err
 	}
 	return nil
-}
-
-func (db *DB) BreakSandbox(ctx context.Context, sandboxID, taskID int64) error {
-	tx, err := db.beginTxWithRetry(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	now := time.Now().UnixMilli()
-	result, err := tx.ExecContext(ctx, `UPDATE mounts SET state='broken',task_id=NULL,released_at=? WHERE id=? AND task_id=? AND state='held'`, now, sandboxID, taskID)
-	if err != nil {
-		return err
-	}
-	count, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if count != 1 {
-		return ErrStateRace
-	}
-	result, err = tx.ExecContext(ctx, `UPDATE tasks SET mount_id=NULL,updated_at=? WHERE id=? AND mount_id=?`, now, taskID, sandboxID)
-	if err != nil {
-		return err
-	}
-	count, err = result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if count != 1 {
-		return ErrStateRace
-	}
-	// A quarantined Sandbox holds no resource lease; only a Task-owned Sandbox does.
-	if err := db.releaseSandboxLeaseTx(ctx, tx, sandboxID); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
-func (db *DB) Sandboxes(ctx context.Context, projectID int64) ([]Sandbox, error) {
-	rows, err := db.QueryContext(ctx, `SELECT id,project_id,n,path,state,COALESCE(task_id,0),acquired_at,released_at FROM mounts WHERE project_id=? ORDER BY n`, projectID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	sandboxes := []Sandbox{}
-	for rows.Next() {
-		var sandbox Sandbox
-		if err := rows.Scan(&sandbox.ID, &sandbox.ProjectID, &sandbox.Number, &sandbox.Path, &sandbox.State, &sandbox.TaskID, &sandbox.AcquiredAt, &sandbox.ReleasedAt); err != nil {
-			return nil, err
-		}
-		sandboxes = append(sandboxes, sandbox)
-	}
-	return sandboxes, rows.Err()
-}
-
-func (db *DB) SandboxByTask(ctx context.Context, taskID int64) (Sandbox, error) {
-	var sandbox Sandbox
-	err := db.QueryRowContext(ctx, `SELECT id,project_id,n,path,state,COALESCE(task_id,0),acquired_at,released_at FROM mounts WHERE task_id=?`, taskID).Scan(&sandbox.ID, &sandbox.ProjectID, &sandbox.Number, &sandbox.Path, &sandbox.State, &sandbox.TaskID, &sandbox.AcquiredAt, &sandbox.ReleasedAt)
-	return sandbox, err
 }
 
 func (db *DB) SetTaskGatedSHA(ctx context.Context, taskID int64, sha string) error {
@@ -2090,6 +1960,10 @@ func (db *DB) TaskByPane(ctx context.Context, paneID string) (Task, error) {
 	return db.taskWithFacts(ctx, row, err)
 }
 
+func (db *DB) SandboxPaths(ctx context.Context) ([]string, error) {
+	return db.queries.SandboxPaths(ctx)
+}
+
 func (db *DB) TaskByWorktree(ctx context.Context, path string) (Task, error) {
 	row, err := db.queries.TaskByWorktree(ctx, path)
 	return db.taskWithFacts(ctx, row, err)
@@ -2294,7 +2168,7 @@ func (db *DB) taskFromLiveDB(row dbgen.LiveTasksRow) Task {
 		ID: row.ID, ProjectID: row.ProjectID, Seq: int(row.Seq), Type: row.Type, ReviewsTaskID: nullableInt64(row.ReviewsTaskID),
 		Title: row.Title, PRTitle: row.PrTitle, ShortName: row.ShortName, State: State(row.State), Profile: row.Profile, DispatchRule: row.DispatchRule,
 		MergeMode: row.MergeMode, AutonomyReview: row.AutonomyReview, AutonomyMerge: row.AutonomyMerge, Branch: row.Branch, BaseRef: row.BaseRef,
-		TargetBranch: row.TargetBranch, WorktreePath: row.WorktreePath, SandboxID: nullableInt64(row.SandboxID), Launches: int(row.Launches), GatedSHA: row.GatedSha,
+		TargetBranch: row.TargetBranch, WorktreePath: row.WorktreePath, Launches: int(row.Launches), GatedSHA: row.GatedSha,
 		HerdrWorkspaceID: row.HerdrWorkspaceID, PaneID: row.PaneID, PaneLabel: row.PaneLabel, AgentName: row.AgentName, AgentSession: row.AgentSession,
 		AgentSessionKind: row.AgentSessionKind, AgentAbsentSince: row.AgentAbsentSince, IdleSince: row.IdleSince, AgentStatus: row.AgentStatus,
 		AgentStatusSince: row.AgentStatusSince, AgentServerStartedAt: row.AgentServerStartedAt, PRURL: row.PrUrl, MergedRef: row.MergedRef,
@@ -2319,14 +2193,10 @@ func (db *DB) taskFromDB(row dbgen.Task) Task {
 	if row.ReviewsTaskID.Valid {
 		reviewsTaskID = row.ReviewsTaskID.Int64
 	}
-	sandboxID := int64(0)
-	if row.SandboxID.Valid {
-		sandboxID = row.SandboxID.Int64
-	}
 	task := Task{ID: row.ID, ProjectID: row.ProjectID, Seq: int(row.Seq), Type: row.Type, ReviewsTaskID: reviewsTaskID,
 		Title: row.Title, PRTitle: row.PrTitle, ShortName: row.ShortName, State: State(row.State), CloseReason: row.CloseReason, Profile: row.Profile, DispatchRule: row.DispatchRule, PlanJSON: row.PlanJson, PlanRevision: int(row.PlanRevision),
 		MergeMode: row.MergeMode, AutonomyReview: row.AutonomyReview, AutonomyMerge: row.AutonomyMerge,
-		Branch: row.Branch, BaseRef: row.BaseRef, TargetBranch: row.TargetBranch, WorktreePath: row.WorktreePath, SandboxID: sandboxID, Launches: int(row.Launches), GatedSHA: row.GatedSha,
+		Branch: row.Branch, BaseRef: row.BaseRef, TargetBranch: row.TargetBranch, WorktreePath: row.WorktreePath, Launches: int(row.Launches), GatedSHA: row.GatedSha,
 		HerdrWorkspaceID: row.HerdrWorkspaceID, PaneID: row.PaneID, PaneLabel: row.PaneLabel,
 		AgentName: row.AgentName, AgentSession: row.AgentSession, AgentSessionKind: row.AgentSessionKind, AgentAbsentSince: row.AgentAbsentSince, IdleSince: row.IdleSince, AgentStatus: row.AgentStatus, AgentStatusSince: row.AgentStatusSince, AgentServerStartedAt: row.AgentServerStartedAt,
 		PRURL: row.PrUrl, MergedRef: row.MergedRef, LastOutputHash: row.LastOutputHash,
@@ -2577,29 +2447,19 @@ func (db *DB) CreateNoticeIfNoneOpen(ctx context.Context, notice Notice) (bool, 
 
 func IsNotFound(err error) bool { return errors.Is(err, sql.ErrNoRows) }
 
-// ErrProjectNotEmpty reports a Project that still has Tasks or Sandboxes.
-var ErrProjectNotEmpty = errors.New("project has Tasks or Sandboxes")
+var ErrProjectNotEmpty = errors.New("project has Tasks")
 
-// ProjectContents counts a Project's Tasks (of any state) and Sandboxes.
-func (db *DB) ProjectContents(ctx context.Context, projectID int64) (tasks, sandboxes int, err error) {
-	err = db.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM tasks WHERE project_id=?), (SELECT COUNT(*) FROM mounts WHERE project_id=?)`, projectID, projectID).Scan(&tasks, &sandboxes)
-	return tasks, sandboxes, err
-}
-
-// DeleteEmptyProject removes a Project that never had a Task or a Sandbox, with
-// its Project-level rows, in one transaction. A Project with either is refused
-// with ErrProjectNotEmpty, so no Task history or worktree is ever dropped.
 func (db *DB) DeleteEmptyProject(ctx context.Context, projectID int64) error {
 	tx, err := db.beginTxWithRetry(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	var tasks, sandboxes int
-	if err := tx.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM tasks WHERE project_id=?), (SELECT COUNT(*) FROM mounts WHERE project_id=?)`, projectID, projectID).Scan(&tasks, &sandboxes); err != nil {
+	var tasks int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM tasks WHERE project_id=?`, projectID).Scan(&tasks); err != nil {
 		return err
 	}
-	if tasks != 0 || sandboxes != 0 {
+	if tasks != 0 {
 		return ErrProjectNotEmpty
 	}
 	if err := deleteProjectReferences(ctx, tx, projectID); err != nil {

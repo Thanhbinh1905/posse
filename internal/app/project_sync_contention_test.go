@@ -127,23 +127,6 @@ func TestRepositorySyncSkipsAnOverlappingSameTarget(t *testing.T) {
 	}
 }
 
-func TestRepositorySyncSkipsWhenLocalRootWriterOwnsThePath(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", stateWorking)
-	lease, err := fixture.db.AcquireResourceLease(context.Background(), store.ResourceLeaseRequest{
-		ResourceType: store.ResourcePath, ScopePath: fixture.repo, OwnerProjectID: fixture.project.ID,
-		Owner: "local root writer", SourceKey: "test-local-root-writer",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = fixture.db.ReleaseResourceLease(context.Background(), lease.ID, lease.CustodyToken) }()
-	target := repoTarget{Root: fixture.repo, DefaultBranch: fixture.project.DefaultBranch}
-	result, err := fixture.service.syncRepository(context.Background(), fixture.db, fixture.project, target, time.Now(), false)
-	if err != nil || result.Status != "skipped" || !strings.Contains(result.Reason, "local root writer") {
-		t.Fatalf("sync with an overlapping root writer = %+v, %v; want a named lease refusal", result, err)
-	}
-}
-
 func TestRepositorySyncSkipsAnInterprocessOverlap(t *testing.T) {
 	fixture := newPRMergeFixture(t, "pr", stateWorking)
 	owner, err := acquireRepositorySyncLock(context.Background(), fixture.repo)

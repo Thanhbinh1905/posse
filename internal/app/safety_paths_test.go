@@ -69,15 +69,12 @@ func TestStartRejectsEachLooserContractBeforeCreatingTask(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer db.Close()
-			var tasks, sandboxes int
+			var tasks int
 			if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM tasks`).Scan(&tasks); err != nil {
 				t.Fatal(err)
 			}
-			if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM mounts`).Scan(&sandboxes); err != nil {
-				t.Fatal(err)
-			}
-			if tasks != 0 || sandboxes != 0 {
-				t.Fatalf("refused start created side effects: tasks=%d sandboxes=%d", tasks, sandboxes)
+			if tasks != 0 {
+				t.Fatalf("refused start created %d tasks", tasks)
 			}
 		})
 	}
@@ -112,12 +109,6 @@ func TestTeardownDiscardCommandRequiresApprovalBeforeDestructiveEffects(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO mounts(project_id,n,path,state,task_id) VALUES(?,1,?,'held',?)`, project.ID, sandboxPath, taskID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.ExecContext(ctx, `UPDATE tasks SET mount_id=(SELECT id FROM mounts WHERE task_id=?) WHERE id=?`, taskID, taskID); err != nil {
-		t.Fatal(err)
-	}
 	if err := declareForTest(ctx, db, taskID, "working"); err != nil {
 		t.Fatal(err)
 	}
@@ -142,10 +133,6 @@ func TestTeardownDiscardCommandRequiresApprovalBeforeDestructiveEffects(t *testi
 	task, err := db.Task(ctx, project.ID, "t1")
 	if err != nil || legacyState(task) != stateFailed {
 		t.Fatalf("refused discard changed Task state: %#v, %v", task, err)
-	}
-	sandboxes, err := db.Sandboxes(ctx, project.ID)
-	if err != nil || len(sandboxes) != 1 || sandboxes[0].State != "held" || sandboxes[0].TaskID != taskID {
-		t.Fatalf("refused discard changed Sandbox ownership: %#v, %v", sandboxes, err)
 	}
 	var approvals, tornDown int
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM approvals WHERE task_id=? AND action='discard'`, taskID).Scan(&approvals); err != nil {

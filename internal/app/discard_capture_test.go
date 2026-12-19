@@ -46,7 +46,6 @@ func TestEnsureDiscardArtifactDirectoryRejectsSymlinkedProjectRoot(t *testing.T)
 func TestDiscardCaptureRemovesTemporaryGitRefOnBundleFailure(t *testing.T) {
 	fixture := newPRMergeFixture(t, "local", stateWorking)
 	ctx := context.Background()
-	attachPRFixtureSandbox(t, fixture)
 	commit := strings.TrimSpace(gitTest(t, fixture.repo, "rev-parse", "refs/heads/posse/t1"))
 	base := strings.TrimSpace(gitTest(t, fixture.repo, "merge-base", commit, "main"))
 	artifactDir, err := ensureDiscardArtifactDirectory(fixture.home, fixture.project, fixture.task)
@@ -89,7 +88,6 @@ exec %q -C "$repo" "$@"
 func TestCaptureApprovedDiscardTipAsRetainedGitBundle(t *testing.T) {
 	fixture := newPRMergeFixture(t, "local", stateWorking)
 	ctx := context.Background()
-	attachPRFixtureSandbox(t, fixture)
 	commit := strings.TrimSpace(gitTest(t, fixture.repo, "rev-parse", "refs/heads/posse/t1"))
 	if err := fixture.db.RecordApprovalWithBranch(ctx, fixture.task.ID, "discard", "approved discard", commit); err != nil {
 		t.Fatal(err)

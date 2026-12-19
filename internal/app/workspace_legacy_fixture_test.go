@@ -10,10 +10,6 @@ import (
 
 func (f *workspaceMergeFixture) acquireLegacySandbox(ctx context.Context, task store.Task, members []taskMember) error {
 	path := filepath.Join(f.home, "pool", f.project.Name, taskIDString(task.Seq))
-	sandbox, err := f.db.CreateTaskSandbox(ctx, f.project.ID, task.ID, path)
-	if err != nil {
-		return err
-	}
 	if err := os.MkdirAll(path, 0700); err != nil {
 		return err
 	}
@@ -39,5 +35,5 @@ func (f *workspaceMergeFixture) acquireLegacySandbox(ctx context.Context, task s
 	if err := f.db.CreateTaskRepos(ctx, task.ID, rows); err != nil {
 		return err
 	}
-	return f.db.UpdateTaskSandboxPath(ctx, task.ID, sandbox.ID, path)
+	return f.db.SetTaskWorktree(ctx, task.ID, path)
 }

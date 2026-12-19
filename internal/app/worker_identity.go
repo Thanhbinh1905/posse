@@ -77,20 +77,7 @@ func cwdInsideSandbox(ctx context.Context, db *store.DB) bool {
 }
 
 func homeSandboxes(ctx context.Context, db *store.DB) []string {
-	projects, err := db.Projects(ctx)
-	if err != nil {
-		return nil
-	}
-	paths := []string{}
-	for _, project := range projects {
-		sandboxes, err := db.Sandboxes(ctx, project.ID)
-		if err != nil {
-			continue
-		}
-		for _, sandbox := range sandboxes {
-			paths = append(paths, sandbox.Path)
-		}
-	}
+	paths, _ := db.SandboxPaths(ctx)
 	return paths
 }
 
