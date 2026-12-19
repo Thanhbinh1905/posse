@@ -10,7 +10,6 @@ import (
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
-	"github.com/thanhbinh1905/posse/internal/taskplan"
 )
 
 func TestTaskAddMemberCLIRefusesNonRunningTask(t *testing.T) {
@@ -183,12 +182,12 @@ func admitRunningWorkspacePlan(t *testing.T, fixture *workspaceMergeFixture) {
 	t.Helper()
 	ctx := context.Background()
 	brief := []byte("---\ntype: change\ntitle: Span members\ndone_when: members changed\nrepos: [worker]\n---\nChange the member.\n")
-	plan, err := taskplan.Resolve(taskplan.Request{
-		Brief:     taskplan.Select("brief", "workspace.md", brief),
-		Execution: taskplan.Execution{Scope: "workspace", Members: []taskplan.Member{{Name: "worker", Path: "worker", Base: "refs/heads/main", Target: "main", Delivery: "local", Review: "none", ReviewSource: "defaults.review"}}},
-		Launch:    taskplan.Launch{ProfileName: "author", Profile: config.Profile{Kind: "claude"}},
+	plan, err := store.Resolve(store.Request{
+		Brief:     store.Select("brief", "workspace.md", brief),
+		Execution: store.Execution{Scope: "workspace", Members: []store.Member{{Name: "worker", Path: "worker", Base: "refs/heads/main", Target: "main", Delivery: "local", Review: "none", ReviewSource: "defaults.review"}}},
+		Launch:    store.Launch{ProfileName: "author", Profile: config.Profile{Kind: "claude"}},
 		Delivery:  "local", Autonomy: config.Autonomy{Review: "ask", Merge: "ask"},
-		Paths: taskplan.Paths{Scratch: filepath.Join(fixture.home, "scratch", "stack", "t1"), Output: filepath.Join(fixture.home, "projects", "stack", "tasks", "t1")},
+		Paths: store.Paths{Scratch: filepath.Join(fixture.home, "scratch", "stack", "t1"), Output: filepath.Join(fixture.home, "projects", "stack", "tasks", "t1")},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -201,9 +200,6 @@ func admitRunningWorkspacePlan(t *testing.T, fixture *workspaceMergeFixture) {
 		t.Fatal(err)
 	}
 	if _, err := fixture.db.ExecContext(ctx, `DELETE FROM signals WHERE task_id=?`, fixture.task.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fixture.db.ExecContext(ctx, `INSERT INTO task_plan_revisions(task_id,revision,plan_json) VALUES(?,1,?)`, fixture.task.ID, encoded); err != nil {
 		t.Fatal(err)
 	}
 }

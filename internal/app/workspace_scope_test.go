@@ -10,7 +10,6 @@ import (
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/dispatch"
 	"github.com/thanhbinh1905/posse/internal/store"
-	"github.com/thanhbinh1905/posse/internal/taskplan"
 )
 
 func TestWorkspaceGreenhouseBriefUsesPRDeliveryForMembers(t *testing.T) {
@@ -28,16 +27,16 @@ func TestWorkspaceGreenhouseBriefUsesPRDeliveryForMembers(t *testing.T) {
 	if delivery != "pr" || len(members) != 1 || members[0].MergeMode != "pr" {
 		t.Fatalf("workspace Greenhouse delivery = %q and members = %+v, want PR delivery", delivery, members)
 	}
-	plan, err := taskplan.Resolve(taskplan.Request{
-		Brief: taskplan.Select("brief", "brief.md", briefData),
-		Execution: taskplan.Execution{Mode: "sandbox", Scope: "workspace", Members: []taskplan.Member{{
+	plan, err := store.Resolve(store.Request{
+		Brief: store.Select("brief", "brief.md", briefData),
+		Execution: store.Execution{Mode: "sandbox", Scope: "workspace", Members: []store.Member{{
 			Name: members[0].Name, Path: members[0].Path, Base: members[0].BaseRef,
 			Target: members[0].DefaultBranch, Delivery: "greenhouse",
 		}}},
-		Launch:   taskplan.Launch{ProfileName: "test", Profile: config.Profile{Kind: "pi"}},
+		Launch:   store.Launch{ProfileName: "test", Profile: config.Profile{Kind: "pi"}},
 		Delivery: "greenhouse",
 		Autonomy: config.Autonomy{Review: "ask", Merge: "ask"},
-		Paths:    taskplan.Paths{Scratch: filepath.Join(f.home, "scratch", "stack", "t1"), Output: filepath.Join(f.home, "projects", "stack", "tasks", "t1")},
+		Paths:    store.Paths{Scratch: filepath.Join(f.home, "scratch", "stack", "t1"), Output: filepath.Join(f.home, "projects", "stack", "tasks", "t1")},
 	})
 	if err != nil {
 		t.Fatalf("resolve Greenhouse workspace plan: %v", err)
@@ -123,14 +122,14 @@ func TestWorkspaceScopedCleanupPreservesDirtyUnselectedMember(t *testing.T) {
 		t.Fatal(err)
 	}
 	briefBytes := []byte("---\ntype: change\ntitle: Scoped cleanup\ndone_when: cleanup is safe\nrepos: [backend]\n---\n")
-	plan, err := taskplan.Resolve(taskplan.Request{
-		Brief: taskplan.Select("brief", "brief.md", briefBytes),
-		Execution: taskplan.Execution{Mode: "sandbox", Scope: "workspace", Members: []taskplan.Member{{
+	plan, err := store.Resolve(store.Request{
+		Brief: store.Select("brief", "brief.md", briefBytes),
+		Execution: store.Execution{Mode: "sandbox", Scope: "workspace", Members: []store.Member{{
 			Name: "backend", Path: "backend", Base: members[0].BaseRef, Target: "main", Delivery: "local",
 		}}},
-		Launch:   taskplan.Launch{ProfileName: "test", Profile: config.Profile{Kind: "pi"}},
+		Launch:   store.Launch{ProfileName: "test", Profile: config.Profile{Kind: "pi"}},
 		Delivery: "local", Autonomy: config.Autonomy{Review: "ask", Merge: "ask"},
-		Paths: taskplan.Paths{Scratch: filepath.Join(f.home, "scratch", "stack", "{task}"), Output: filepath.Join(f.home, "projects", "stack", "tasks", "{task}")},
+		Paths: store.Paths{Scratch: filepath.Join(f.home, "scratch", "stack", "{task}"), Output: filepath.Join(f.home, "projects", "stack", "tasks", "{task}")},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -141,9 +140,6 @@ func TestWorkspaceScopedCleanupPreservesDirtyUnselectedMember(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := f.db.ExecContext(ctx, `UPDATE tasks SET plan_json=? WHERE id=?`, task.PlanJSON, task.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.db.ExecContext(ctx, `INSERT INTO task_plan_revisions(task_id,revision,plan_json) VALUES(?,?,?)`, task.ID, plan.Revision, task.PlanJSON); err != nil {
 		t.Fatal(err)
 	}
 	sandbox, err := f.service.acquireWorkspaceSandbox(ctx, f.db, f.project, task, members, f.home, "warm", nil, "none")

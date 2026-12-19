@@ -1,4 +1,4 @@
-package taskplan
+package store
 
 // ScopeAmendment is a scope addition recorded by the removed `posse task amend`.
 // Admitted plans keep it so their digests stay unchanged.

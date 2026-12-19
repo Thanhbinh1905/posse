@@ -98,4 +98,8 @@ type Task struct {
 	PlanRevision         int64
 	QueuePriority        int64
 	CloseReason          string
+	MembersJson          sql.NullString
+	AfterJson            sql.NullString
+	Harness              sql.NullString
+	Model                sql.NullString
 }
