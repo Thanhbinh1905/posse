@@ -268,16 +268,13 @@ func TestNotifyCommandDispatchesEachNewNoticeOnce(t *testing.T) {
 		payloads[0][0].ID != firstID || payloads[1][0].ID != secondID {
 		t.Fatalf("notification payloads = %#v, want Notice ids %d and %d exactly once", payloads, firstID, secondID)
 	}
-	if _, err := db.RebuildFromSnapshots(context.Background(), home); err != nil {
-		t.Fatal(err)
-	}
 	notices, err := db.Notices(context.Background(), project.ID, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	claimed, err := db.ClaimNoticeCommandNotifications(context.Background(), project.ID, notices, currentTime())
 	if err != nil || len(claimed) != 0 {
-		t.Fatalf("command notification state after snapshot rebuild = %#v, %v", claimed, err)
+		t.Fatalf("command notification state = %#v, %v", claimed, err)
 	}
 }
 

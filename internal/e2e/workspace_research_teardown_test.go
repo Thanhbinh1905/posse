@@ -749,9 +749,6 @@ esac
 	if err := declareForTest(context.Background(), db, reviewerID, "reported"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.PersistTask(context.Background(), reviewerID); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := db.RecordReportReview(context.Background(), reportTask.ID, reviewerID, firstReportDigest, "pass"); err != nil {
 		t.Fatalf("record independent Report review: %v", err)
 	}
@@ -761,16 +758,13 @@ esac
 	if err != nil || !strings.Contains(string(output), "provenance: lead-quote") || !strings.Contains(string(output), "User explicitly accepts this exact spec") {
 		t.Fatalf("Lead acceptance with quoted User approval: err=%v output=%s", err, output)
 	}
-	if _, err := db.RebuildFromSnapshots(context.Background(), filepath.Join(root, "posse")); err != nil {
-		t.Fatalf("rebuild Report and acceptance from snapshots: %v", err)
+	storedReport, err := db.Task(context.Background(), project.ID, "t1")
+	if err != nil || storedReport.ReportDigest != firstReportDigest || storedReport.ReportKind != "spec" {
+		t.Fatalf("stored Report Task = %#v, err=%v", storedReport, err)
 	}
-	rebuiltReport, err := db.Task(context.Background(), project.ID, "t1")
-	if err != nil || rebuiltReport.ReportDigest != firstReportDigest || rebuiltReport.ReportKind != "spec" {
-		t.Fatalf("rebuilt Report Task = %#v, err=%v", rebuiltReport, err)
+	storedAcceptance, err := db.ReportAcceptanceForTask(context.Background(), reportTask.ID)
+	if err != nil || storedAcceptance == nil || storedAcceptance.ReportDigest != firstReportDigest || storedAcceptance.UserQuote != "User explicitly accepts this exact spec" {
+		t.Fatalf("stored Report acceptance = %#v, err=%v", storedAcceptance, err)
 	}
-	rebuiltAcceptance, err := db.ReportAcceptanceForTask(context.Background(), reportTask.ID)
-	if err != nil || rebuiltAcceptance == nil || rebuiltAcceptance.ReportDigest != firstReportDigest || rebuiltAcceptance.UserQuote != "User explicitly accepts this exact spec" {
-		t.Fatalf("rebuilt Report acceptance = %#v, err=%v", rebuiltAcceptance, err)
-	}
-	assertE2EReportBundle(t, filepath.Join(root, "posse", "projects", "stack", "tasks", "t1"), rebuiltReport)
+	assertE2EReportBundle(t, filepath.Join(root, "posse", "projects", "stack", "tasks", "t1"), storedReport)
 }

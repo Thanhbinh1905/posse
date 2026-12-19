@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/thanhbinh1905/posse/internal/store"
@@ -26,7 +25,7 @@ func assertE2EReportBundle(t *testing.T, root string, task store.Task) {
 		t.Fatalf("Task Report digest = %q, manifest digest = %q", task.ReportDigest, got)
 	}
 	if string(manifestBytes) != task.ReportManifestJSON {
-		t.Fatal("Task snapshot manifest bytes differ from report-manifest.json")
+		t.Fatal("Stored Task manifest bytes differ from report-manifest.json")
 	}
 	var manifest struct {
 		Version int    `json:"version"`
@@ -58,12 +57,5 @@ func assertE2EReportBundle(t *testing.T, root string, task store.Task) {
 	}
 	if !reportFound {
 		t.Fatal("Report manifest omitted report.md")
-	}
-	snapshot, err := os.ReadFile(filepath.Join(root, "task.toml"))
-	if err != nil {
-		t.Fatalf("read Task snapshot: %v", err)
-	}
-	if !strings.Contains(string(snapshot), `report_digest = "`+task.ReportDigest+`"`) || !strings.Contains(string(snapshot), `report_kind = "spec"`) {
-		t.Fatalf("Task snapshot omitted Report metadata:\n%s", snapshot)
 	}
 }

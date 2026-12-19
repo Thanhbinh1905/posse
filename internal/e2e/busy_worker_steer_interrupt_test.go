@@ -51,9 +51,6 @@ func TestBusyPiSteerPastQueuedMessageAndInterruptE2E(t *testing.T) {
 	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE tasks SET pr_url=?,landing_mode='pr',gated_sha=? WHERE id=?`, prURL, head, task.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.db.PersistTask(context.Background(), task.ID); err != nil {
-		t.Fatal(err)
-	}
 	task = fixture.mustTask(t, "t1")
 	blockedForge := filepath.Join(fixture.root, "blocked-pr-refresh")
 	releaseForge := filepath.Join(fixture.root, "release-pr-refresh")

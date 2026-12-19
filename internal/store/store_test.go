@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -233,7 +232,7 @@ func TestOpenAtAppliesGooseMigrations(t *testing.T) {
 	}
 }
 
-func TestTaskShortNamePersistsThroughDatabaseAndSnapshot(t *testing.T) {
+func TestTaskShortNamePersistsThroughDatabase(t *testing.T) {
 	db, err := OpenAt(filepath.Join(t.TempDir(), "posse.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -251,10 +250,6 @@ func TestTaskShortNamePersistsThroughDatabaseAndSnapshot(t *testing.T) {
 	task, err := db.TaskByID(ctx, project.ID, id)
 	if err != nil || task.ShortName != "worker-tree" || task.TargetBranch != "staging" {
 		t.Fatalf("Task short name or target branch = %q / %q, %v", task.ShortName, task.TargetBranch, err)
-	}
-	data, err := os.ReadFile(db.TaskSnapshotPath(project.Name, task.Seq))
-	if err != nil || !strings.Contains(string(data), "short_name = \"worker-tree\"") || !strings.Contains(string(data), "target_branch = \"staging\"") {
-		t.Fatalf("Task snapshot short name or target branch missing: %q, %v", data, err)
 	}
 }
 

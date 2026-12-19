@@ -4,34 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
 )
-
-// ValidationFixRound records one queued automatic validation instruction.
-type ValidationFixRound struct {
-	ID               int64  `toml:"id"`
-	ChangeTaskID     int64  `toml:"ship_task_id"`
-	Kind             string `toml:"kind"`
-	Seq              int    `toml:"seq"`
-	ExpectedBaseHead string `toml:"expected_base_head"`
-	DedupeKey        string `toml:"dedupe_key"`
-	MessageID        int64  `toml:"message_id"`
-	CreatedAt        int64  `toml:"created_at"`
-	// MemberHeads is set on historical workspace Review fix rounds.
-	MemberHeads []ValidationFixMemberHead `toml:"member_heads,omitempty"`
-}
-
-// ValidationFixMemberHead is one workspace Member's expected head in a
-// historical Review fix instruction.
-type ValidationFixMemberHead struct {
-	Repository       string `json:"repository" toml:"repository"`
-	ExpectedBaseHead string `json:"expected_base_head" toml:"expected_base_head"`
-	CandidateID      int64  `json:"candidate_id,omitempty" toml:"candidate_id,omitempty"`
-}
 
 // QueueValidationFixResult describes whether an automatic instruction was added.
 type QueueValidationFixResult struct {
@@ -142,9 +119,6 @@ func (db *DB) queueValidationFixInstruction(ctx context.Context, taskID int64, k
 	if err := tx.Commit(); err != nil {
 		return QueueValidationFixResult{}, err
 	}
-	if err := db.PersistTask(ctx, taskID); err != nil {
-		return QueueValidationFixResult{}, err
-	}
 	return QueueValidationFixResult{MessageID: messageID, Seq: seq, RoundsUsed: roundsUsed + 1, Queued: true, Coalesced: coalesced}, nil
 }
 
@@ -158,60 +132,4 @@ func (db *DB) OutstandingValidationFixHead(ctx context.Context, taskID int64, ki
 		return "", nil
 	}
 	return head, err
-}
-
-func (db *DB) validationFixRoundsForTask(ctx context.Context, taskID int64) ([]ValidationFixRound, error) {
-	var rounds []ValidationFixRound
-	rows, err := db.QueryContext(ctx, `SELECT id,ship_task_id,kind,seq,expected_base_head,dedupe_key,message_id,created_at,member_heads_json FROM validation_fix_rounds WHERE ship_task_id=? ORDER BY kind,seq`, taskID)
-	if err != nil {
-		return nil, err
-	}
-	for rows.Next() {
-		var value ValidationFixRound
-		var memberHeads string
-		if err := rows.Scan(&value.ID, &value.ChangeTaskID, &value.Kind, &value.Seq, &value.ExpectedBaseHead, &value.DedupeKey, &value.MessageID, &value.CreatedAt, &memberHeads); err != nil {
-			_ = rows.Close()
-			return nil, err
-		}
-		if value.MemberHeads, err = unmarshalValidationMemberHeads(memberHeads); err != nil {
-			_ = rows.Close()
-			return nil, err
-		}
-		rounds = append(rounds, value)
-	}
-	if err := closeSnapshotRows(rows); err != nil {
-		return nil, err
-	}
-
-	return rounds, nil
-}
-
-func closeSnapshotRows(rows *sql.Rows) error {
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return err
-	}
-	if err := rows.Close(); err != nil {
-		return fmt.Errorf("close validation snapshot rows: %w", err)
-	}
-	return nil
-}
-
-func marshalValidationMemberHeads(members []ValidationFixMemberHead) (string, error) {
-	if len(members) == 0 {
-		return "[]", nil
-	}
-	encoded, err := json.Marshal(members)
-	return string(encoded), err
-}
-
-func unmarshalValidationMemberHeads(encoded string) ([]ValidationFixMemberHead, error) {
-	var members []ValidationFixMemberHead
-	if err := json.Unmarshal([]byte(encoded), &members); err != nil {
-		return nil, fmt.Errorf("invalid validation fix Member heads: %w", err)
-	}
-	if len(members) == 0 {
-		return nil, nil
-	}
-	return members, nil
 }

@@ -84,9 +84,6 @@ func (db *DB) CreateDirectoryProject(ctx context.Context, name, root string) (Pr
 		return Project{}, err
 	}
 	project := Project{ID: id, UUID: uuid, Name: name, Root: root, Kind: ProjectKindDirectory, Status: "active", CreatedAt: now, LastActivityAt: now}
-	if err := db.PersistProject(ctx, id); err != nil {
-		return Project{}, err
-	}
 	return project, nil
 }
 
@@ -119,9 +116,6 @@ func (db *DB) CreateWorkspaceProject(ctx context.Context, name, root string, rep
 		return Project{}, err
 	}
 	project := Project{ID: id, UUID: uuid, Name: name, Root: root, Kind: ProjectKindWorkspace, Status: "active", CreatedAt: now, LastActivityAt: now}
-	if err := db.PersistProject(ctx, id); err != nil {
-		return Project{}, err
-	}
 	return project, nil
 }
 
@@ -157,10 +151,7 @@ func (db *DB) ConvertDirectoryProject(ctx context.Context, projectID int64, kind
 			return err
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	return db.PersistProject(ctx, projectID)
+	return tx.Commit()
 }
 
 // ProjectRepos lists a Project's members by name, including missing ones.
@@ -219,10 +210,7 @@ ON CONFLICT(project_id, name) DO UPDATE SET path=excluded.path, default_branch=e
 			return err
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	return db.PersistProject(ctx, projectID)
+	return tx.Commit()
 }
 
 // CreateTaskRepos records the members a workspace Task touches.
@@ -239,10 +227,7 @@ ON CONFLICT(task_id, repo) DO UPDATE SET worktree_path=excluded.worktree_path, b
 			return err
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	return db.PersistTask(ctx, taskID)
+	return tx.Commit()
 }
 
 func (db *DB) TaskRepos(ctx context.Context, taskID int64) ([]TaskRepo, error) {
@@ -271,7 +256,7 @@ func (db *DB) UpdateTaskRepo(ctx context.Context, repo TaskRepo) error {
 	if changed, _ := result.RowsAffected(); changed != 1 {
 		return sql.ErrNoRows
 	}
-	return db.PersistTask(ctx, repo.TaskID)
+	return nil
 }
 
 func (db *DB) ProjectRepoWatchState(ctx context.Context, projectID int64, repo string) (RepoWatchState, error) {
@@ -362,7 +347,7 @@ func (db *DB) RecordMemberPRObservation(ctx context.Context, repo string, observ
 	if !changed {
 		return false, nil
 	}
-	return true, db.PersistTask(ctx, observation.TaskID)
+	return true, nil
 }
 
 // SettleWorkspaceTask moves a merging workspace Task to merged once every changed
@@ -381,7 +366,7 @@ func (db *DB) SettleWorkspaceTask(ctx context.Context, taskID int64) (bool, erro
 		return false, err
 	}
 	if moved {
-		return true, db.PersistTask(ctx, taskID)
+		return true, nil
 	}
 	return false, nil
 }

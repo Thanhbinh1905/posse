@@ -69,7 +69,7 @@ type LeaseRequest struct {
 }
 
 // AcquireAll claims every resource in one transaction so a command either holds
-// all of its leases or none, and persists the Project snapshot once.
+// all of its leases or none.
 func (m *Manager) AcquireAll(ctx context.Context, requests []LeaseRequest) ([]store.ResourceLease, error) {
 	if err := m.EnsureSandboxLeases(ctx); err != nil {
 		return nil, err
