@@ -120,7 +120,7 @@ func resolveTaskPlan(ctx context.Context, home string, project store.Project, cf
 		Paths:           store.Paths{Scratch: filepath.Join(root, "scratch", project.Name, "{task}"), Output: filepath.Join(root, "projects", project.Name, "tasks", "{task}")},
 		ValidationLoops: &store.ValidationLoops{CI: cfg.CILoop},
 		MergeMethod:     cfg.Defaults.MergeMethod, Pool: config.Pool{Clean: cfg.Pool.Clean, Setup: cfg.Pool.Setup},
-		DeleteBranchOnMerge: cfg.Defaults.DeleteBranchOnMerge, TaskBudgetTokens: cfg.Budget.TaskTokens})
+		DeleteBranchOnMerge: cfg.Defaults.DeleteBranchOnMerge})
 }
 
 // Restore files absent after a crash from the admitted inputs, never from

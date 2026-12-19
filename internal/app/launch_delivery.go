@@ -154,59 +154,18 @@ func (s *Service) refillQueuedTasks(ctx context.Context, db *store.DB, project s
 			if plan == nil {
 				continue
 			}
-			unmet, err := db.UnmetTaskDependencies(ctx, project.ID, plan.Dependencies)
+			unmet, closed, err := db.TaskDependencyStatus(ctx, project.ID, plan.Dependencies)
 			if err != nil {
 				return admitted, err
 			}
 			if len(unmet) > 0 {
-				for _, dependency := range plan.Dependencies {
-					predecessor, taskErr := db.Task(ctx, project.ID, dependency.TaskID)
-					if taskErr != nil {
-						return admitted, taskErr
-					}
-					if predecessor.State != store.StateClosed && predecessor.Declared != "fail" {
-						continue
-					}
-					if predecessor.State == store.StateClosed {
-						decisions, decisionsErr := db.Decisions(ctx, project.ID, false)
-						if decisionsErr != nil {
-							return admitted, decisionsErr
-						}
-						covered := false
-						for _, decision := range decisions {
-							parts := strings.Split(decision.Origin, ":")
-							if decision.Kind != "teardown_dependants" || decision.TaskID != predecessor.ID || decision.ObsoleteAt != 0 || len(parts) != 3 {
-								continue
-							}
-							for _, dependantRef := range strings.Split(parts[2], ",") {
-								if dependantRef == taskIDString(queued.Seq) {
-									covered = true
-									break
-								}
-							}
-							if covered {
-								break
-							}
-						}
-						if covered {
-							continue
-						}
-					}
-					ready, readyErr := db.UnmetTaskDependencies(ctx, project.ID, []dispatch.Dependency{dependency})
-					if readyErr != nil {
-						return admitted, readyErr
-					}
-					if len(ready) == 0 {
-						continue
-					}
-					origin := fmt.Sprintf("dependency:%s:%s:%s:launch-%d", taskIDString(queued.Seq), dependency.TaskID, dependency.Milestone, predecessor.Launches)
-					_, decisionErr := db.RaiseDecision(ctx, store.DecisionRequest{
-						ProjectID: project.ID, TaskID: queued.ID, Origin: origin, Kind: "dependency",
-						Question: fmt.Sprintf("Prerequisite %s for queued Task %s is %s and cannot satisfy %s. Cancel the queued Task, or drop this prerequisite and run it?", dependency.TaskID, taskIDString(queued.Seq), predecessor.State, dependency.Milestone),
-						Options:  []string{"cancel", "drop-prerequisite-and-run"},
-					})
-					if decisionErr != nil {
-						return admitted, decisionErr
+				if len(closed) > 0 {
+					ref := taskIDString(queued.Seq)
+					notice := store.Notice{ProjectID: project.ID, TaskID: queued.ID, Kind: "task_stuck", CreatedAt: currentTime(),
+						Summary:  fmt.Sprintf("%s cannot start. A Task closed before meeting the prerequisite: %s. Run `posse queue prerequisites %s --after <task:milestone>` or use `--clear`.", ref, strings.Join(closed, ", "), ref),
+						DataJSON: marshalJSON(map[string]any{"posture": "dependency_closed", "prerequisites": closed})}
+					if _, err := db.RaiseNotice(ctx, notice, "dependency_closed:"+strings.Join(closed, ",")); err != nil {
+						return admitted, err
 					}
 				}
 				continue

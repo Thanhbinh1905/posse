@@ -208,11 +208,6 @@ type Knowledge struct {
 	BudgetBytes int  `toml:"budget_bytes" json:"budget_bytes"`
 }
 
-type Budget struct {
-	DailyTokens int64 `toml:"daily_tokens" json:"daily_tokens"`
-	TaskTokens  int64 `toml:"task_tokens" json:"task_tokens"`
-}
-
 const DefaultKnowledgeBudgetBytes = 8192
 
 type Config struct {
@@ -220,7 +215,6 @@ type Config struct {
 	Lowkey              Lowkey                `toml:"lowkey" json:"lowkey"`
 	Notify              Notify                `toml:"notify" json:"notify"`
 	Knowledge           Knowledge             `toml:"knowledge" json:"knowledge"`
-	Budget              Budget                `toml:"budget" json:"budget"`
 	Skills              Skills                `toml:"skills" json:"skills"`
 	Identity            Identity              `toml:"identity" json:"identity"`
 	Lead                Lead                  `toml:"lead" json:"lead"`
@@ -467,9 +461,11 @@ func removeLegacyGateSettings(path string, values map[string]any) []string {
 			}
 		}
 	}
-	if _, found := values["gate_loop"]; found {
-		delete(values, "gate_loop")
-		warnings = append(warnings, fmt.Sprintf("%s: gate_loop was removed and is ignored", path))
+	for _, key := range []string{"gate_loop", "budget"} {
+		if _, found := values[key]; found {
+			delete(values, key)
+			warnings = append(warnings, fmt.Sprintf("%s: %s was removed and is ignored", path, key))
+		}
 	}
 	if loop, ok := values["review_loop"].(map[string]any); ok {
 		if profile, _ := loop["profile"].(string); profile != "" {

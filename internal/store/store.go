@@ -990,36 +990,33 @@ func taskDependencyPathTx(ctx context.Context, tx *sql.Tx, projectID int64, from
 }
 
 func (db *DB) UnmetTaskDependencies(ctx context.Context, projectID int64, dependencies []dispatch.Dependency) ([]string, error) {
-	unmet := make([]string, 0)
+	unmet, _, err := db.TaskDependencyStatus(ctx, projectID, dependencies)
+	return unmet, err
+}
+
+func (db *DB) TaskDependencyStatus(ctx context.Context, projectID int64, dependencies []dispatch.Dependency) (unmet, closed []string, err error) {
+	unmet = make([]string, 0)
 	for _, dependency := range dependencies {
-		var predecessorID int64
 		var state State
-		var mergedRef, reportDigest string
-		if err := db.QueryRowContext(ctx, `SELECT id,state,landed_ref,report_digest FROM tasks WHERE project_id=? AND seq=?`, projectID, mustTaskSequence(dependency.TaskID)).Scan(&predecessorID, &state, &mergedRef, &reportDigest); err != nil {
-			return nil, fmt.Errorf("unknown Task prerequisite %s", dependency.TaskID)
-		}
-		ready := false
-		switch dependency.Milestone {
-		case "reported":
-			ready = reportDigest != ""
-		case "accepted":
-			var accepted bool
-			if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM report_acceptances WHERE report_task_id=?)`, predecessorID).Scan(&accepted); err != nil {
-				return nil, err
-			}
-			ready = accepted
-		case "landed":
-			ready = mergedRef != ""
+		var ready bool
+		err := db.QueryRowContext(ctx, `SELECT state, CASE ?
+			WHEN 'reported' THEN report_digest<>''
+			WHEN 'accepted' THEN EXISTS(SELECT 1 FROM report_acceptances WHERE report_task_id=tasks.id)
+			WHEN 'landed' THEN landed_ref<>'' ELSE 0 END
+			FROM tasks WHERE project_id=? AND seq=?`, dependency.Milestone, projectID, mustTaskSequence(dependency.TaskID)).Scan(&state, &ready)
+		if err != nil {
+			return nil, nil, fmt.Errorf("read Task prerequisite %s: %w", dependency.TaskID, err)
 		}
 		if !ready {
 			reason := dependency.TaskID + ":" + dependency.Milestone
 			if state == StateClosed {
+				closed = append(closed, reason)
 				reason += " (predecessor closed)"
 			}
 			unmet = append(unmet, reason)
 		}
 	}
-	return unmet, nil
+	return unmet, closed, nil
 }
 
 func mustTaskSequence(taskID string) int {
