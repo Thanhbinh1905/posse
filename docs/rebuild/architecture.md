@@ -304,7 +304,7 @@ An idle home (no active Task, no open PR) does steps 1 and 2 only, one indexed S
 - **Fresh worktree.** `git worktree add` from the mirror puts each Task in `<home>/tasks/<project>/t<seq>/<member>/`. Nothing is reused. A Workspace Task gets one worktree per member it selects, each from its own mirror. The Worker never writes the User's repository: its refs, `packed-refs` and index stay untouched.
 - **Task directory.** `<home>/tasks/<project>/t<seq>/` holds the worktrees, `harness/` (the harness's own state: `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `PI_CODING_AGENT_DIR`, OpenCode data), and `tmp/` (`TMPDIR`).
 - **Kept files.** `<home>/projects/<project>/tasks/t<seq>/` holds `brief.md`, `report.md`, the files the Worker listed, and `discard.bundle` if any. The daemon deletes a bundle after `retention` (default 90 days); its discard carried a User quote (I2).
-- **Landlock is the only confinement.** `posse _confine` applies Landlock and then executes the harness. Writable paths: the Task directory, the Task's kept-files directory, the mirrors the Task uses, `<home>/cache/`, the heavy-slot lock directory, the `posse.db` files, `/dev/null`, `/dev/tty`, `/dev/ptmx` and `/dev/pts`. Everything stays readable, and the network is open. Posse has no command guard. A push to the Task branch is harmless, because I1 merges only the declared head.
+- **Landlock is the only confinement.** `posse _confine` applies Landlock and then executes the harness. Writable paths: the Task directory, the Task's kept-files directory, the mirrors the Task uses, `<home>/cache/`, the `posse.db` files, `/dev/null`, `/dev/tty`, `/dev/ptmx` and `/dev/pts`. Everything stays readable, and the network is open. Posse has no command guard. A push to the Task branch is harmless, because I1 merges only the declared head.
 - **Push hook.** Each mirror gets a `pre-push` hook that Posse writes, about 30 lines, shared by every worktree of that mirror. It refuses a push to the member's target branch or default branch. It guards against accidents, not intent: `git push --no-verify` bypasses it, and the Worker can write the mirror. Forge branch protection is the real control. `posse up` prints one warning line when the default branch is unprotected and the forge can report it.
 - **One scope per Task.** The pane command is `systemd-run --user --scope --unit posse-<sha(home)[:12]>-<project>-t<seq> --collect -- posse _confine <spec> <harness> <args>`. Close runs `systemctl --user stop` on that unit, so every process the Worker started dies with it, daemons included. Without a user manager, Posse kills the pane's process group instead.
 - **Shared caches.** Caches are shared per harness: `<home>/cache/<harness>/` for `XDG_CACHE_HOME`, `npm_config_cache`, `UV_CACHE_DIR` and plugin downloads, and `<home>/cache/go-build` for `GOCACHE`. The daemon trims each cache to a fixed cap (10 GB for Go, 2 GB per harness) by deleting the oldest files.
@@ -450,7 +450,7 @@ Files hold only file-shaped content: Briefs, Reports and kept files, `config.tom
 
 ## 10. Surface
 
-**Commands (19).**
+**Commands (18).**
 
 | Audience | Command | Purpose |
 |---|---|---|
@@ -469,7 +469,6 @@ Files hold only file-shaped content: Briefs, Reports and kept files, `config.tom
 | Worker | `posse brief` | Print the Brief and the Worker protocol |
 | Worker | `posse signal done\|ask\|fail` | Declarations (section 2) |
 | Worker | `posse publish` | Push and open or reuse the PR (`pr` delivery) |
-| Worker | `posse heavy -- <command>` | Run a heavy command in a machine-wide slot |
 | Hidden | `posse _event <source> <name>` | Hook, plugin and Herdr entry point |
 | Hidden | `posse _daemon` | The daemon |
 | Hidden | `posse _confine <spec> <command>` | Landlock, then exec |
@@ -532,7 +531,7 @@ Removed, with what replaces them: `attach` and `lead` (`up`), `list` and `show` 
 | Package | Owns | Replaces | Budget |
 |---|---|---|---|
 | `cmd/posse` | `main` | `cmd/posse` | 100 |
-| `internal/cli` | 19 commands, arguments, human output of `up`, `down` and `update`, failure registry | `service.go`, `args.go`, `read.go`, `human_output.go`, `stats.go`, removed-vocabulary shims | 2,300 |
+| `internal/cli` | 18 commands, arguments, human output of `up`, `down` and `update`, failure registry | `service.go`, `args.go`, `read.go`, `human_output.go`, `stats.go`, removed-vocabulary shims | 2,300 |
 | `internal/project` | `up`, `down`, `update` and the cutover, Project registry, preferences, knowledge, skill installation | `setup*`, `update*`, `doctor*`, `project_*`, `knowledge*`, `preferences*`, `skills*`, `lead*`, `internal/setup` | 3,800 |
 | `internal/daemon` | lock, unit, ticker, inbox, Lead wake, message delivery, Notice rules | watch fleet, Notice delivery, `ingest*`, `handoff*` | 3,000 |
 | `internal/delivery` | publish, PR watch, merge (I1, I5), refresh, local merge, Greenhouse reader, members | `pull_request*`, `pr_*`, `merge*`, `publish*`, `forge*`, `workspace_merge*`, `internal/greenhouse` | 5,500 |
@@ -546,8 +545,8 @@ Removed, with what replaces them: `attach` and `lead` (`up`), `list` and `show` 
 | `internal/config` | 29 keys, TOML load, set and unset | `internal/config` (3,846), `config_cmd.go` | 2,000 |
 | `internal/store` | schema, migrations, sqlc queries, transactions | `internal/store` (26,000) | 7,000 |
 | `internal/axi` | TOON encoding | `internal/axi` (1,229) | 1,000 |
-| `internal/heavy`, `internal/fsutil` | heavy slots, atomic writes | `internal/heavy`, `internal/atomicfile` | 800 |
-| **Total** | | | **41,900** |
+| `internal/fsutil` | atomic writes | `internal/atomicfile` | 100 |
+| **Total** | | | **41,200** |
 
 The #1618 module budgets add up to 27,800 lines. This layout gives each module about 1.5 times its budget, for edge cases learned in production, and stays under 42,000.
 
@@ -656,7 +655,7 @@ Each slice is one Worker and one PR against `main`. Line figures are production 
 
 **W5.1 Nineteen commands.** Depends on W4a.4 and W4b.3. Removes about 4,000, adds 300 or fewer.
 - Rebuild the command table as section 10 lists it. Delete the removed commands and `removed_vocabulary.go`.
-- Done when `posse --help` lists the 19 commands and the W0 core loop passes.
+- Done when `posse --help` lists the 18 commands and the W0 core loop passes.
 
 **W5.2 Twenty-nine config keys.** Depends on W5.1. Removes about 2,000, adds 100 or fewer.
 - Reduce the schema to section 10's keys, with one warning for removed keys.
@@ -671,7 +670,7 @@ Each slice is one Worker and one PR against `main`. Line figures are production 
 - Done when a Research Task's close keeps `report.md` and its listed files, and nothing else.
 
 **W5.5 Lead instructions of 1,000 words or fewer.** Depends on W5.1. Removes about 1,000, adds 100 or fewer.
-- Write `lead.md` per section 10 and shorten the `posse` platform skill to match the 19 commands. Delete the `lead_instructions.go` composition and the lowkey and handoff paths.
+- Write `lead.md` per section 10 and shorten the `posse` platform skill to match the 18 commands. Delete the `lead_instructions.go` composition and the lowkey and handoff paths.
 - Done when the Lead file has 1,000 words or fewer and the Lead E2E runs a Task from Brief to merge with it.
 
 **W5.6 Architecture doc as the record.** Depends on W5.5. Removes 0 Go lines.

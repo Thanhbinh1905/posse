@@ -43,7 +43,7 @@ A test may be quarantined only while an open GitHub issue assigned to a named ow
 On Linux with a systemd user manager, run this from the repo root:
 
 ```sh
-posse heavy -- systemd-run --user --scope -p TasksMax=400 -p MemoryMax=6G \
+systemd-run --user --scope -p TasksMax=400 -p MemoryMax=6G \
   env GOMAXPROCS=4 go test -race -p 2 -parallel 2 -count=1 -timeout 35m ./...
 ```
 

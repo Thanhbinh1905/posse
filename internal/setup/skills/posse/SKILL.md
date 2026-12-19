@@ -34,7 +34,6 @@ The step is done when you follow `posse up --instructions` or `posse brief`, or 
 | Worker | `posse brief` | Print the Brief and the Worker protocol |
 | Worker | `posse signal done\|ask\|fail` | Declare the outcome |
 | Worker | `posse publish` | Push and open or reuse the PR |
-| Worker | `posse heavy -- <command>` | Run a heavy command in a machine-wide slot |
 
 `posse down` and `posse update` are the User's. A Lead may run `posse update --check`, which only reads.
 

@@ -13,7 +13,6 @@ import (
 	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/dispatch"
-	"github.com/thanhbinh1905/posse/internal/heavy"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
@@ -206,19 +205,12 @@ func (s *Service) status(ctx *axi.Context, args []string) error {
 	if plan != nil {
 		admission = "admitted"
 	}
-	project, err := db.ProjectByID(ctx.Context, task.ProjectID)
-	if err != nil {
-		return err
-	}
 	output := axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: string(task.State)}, {Key: "admission", Value: admission}, {Key: "launches", Value: task.Launches}}
 	if task.Declared != "" {
 		output = append(output, axi.Field{Key: "declared", Value: task.Declared})
 	}
 	if task.DoneRefused != "" {
 		output = append(output, axi.Field{Key: "done_refused", Value: task.DoneRefused})
-	}
-	if heavy.IsWaiting(home, project.Name, taskIDString(task.Seq)) {
-		output = append(output, axi.Field{Key: "waiting", Value: "heavy slot"}, axi.Field{Key: "holders", Value: heavy.HolderSummary()})
 	}
 	return ctx.Print(append(output, axi.Field{Key: "plan", Value: plan}))
 }

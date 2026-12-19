@@ -16,7 +16,6 @@ import (
 
 	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/confine"
-	"github.com/thanhbinh1905/posse/internal/heavy"
 	"github.com/thanhbinh1905/posse/internal/prepare"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
@@ -110,7 +109,7 @@ func unconfinedWorkerEnvironment(home, taskHome string) map[string]string {
 		}
 	}
 	env := map[string]string{"PATH": effectiveUserShellPath(home, strings.Join(path, string(os.PathListSeparator)))}
-	keys := []string{"XDG_CACHE_HOME", "npm_config_cache", "GOMODCACHE", heavy.LockDirEnv}
+	keys := []string{"XDG_CACHE_HOME", "npm_config_cache", "GOMODCACHE"}
 	for _, layout := range harnessLayouts {
 		keys = append(keys, layout.envKey)
 	}
@@ -282,14 +281,7 @@ func workerConfinementEnvironment(home, sandbox, scratch, taskHome, kind, mode s
 	if err != nil {
 		return nil, err
 	}
-	heavyDir := heavy.LockDirectory()
-	if err := os.MkdirAll(heavyDir, 0o700); err != nil {
-		return nil, fmt.Errorf("create heavy command lock directory: %w", err)
-	}
-	if heavyDir, err = realDirectoryWithoutSymlink(heavyDir); err != nil {
-		return nil, err
-	}
-	writable := []string{sandbox, scratch, filepath.Join(taskHome, "scratch"), stateDir, cache, harnessCache, modCache, heavyDir}
+	writable := []string{sandbox, scratch, filepath.Join(taskHome, "scratch"), stateDir, cache, harnessCache, modCache}
 	gitWritable, err := workerGitMetadataDirectories(gitRepositories)
 	if err != nil {
 		return nil, err
@@ -355,7 +347,6 @@ func workerConfinementEnvironment(home, sandbox, scratch, taskHome, kind, mode s
 		"GOTELEMETRY":      "off",
 		"GOCACHE":          cache,
 		"GOMODCACHE":       modCache,
-		heavy.LockDirEnv:   heavyDir,
 	}
 	for key, value := range workerGitConfigEnvironment() {
 		env[key] = value
