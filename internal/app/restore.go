@@ -189,6 +189,7 @@ func (s *Service) restoreAll(ctx *axi.Context) error {
 	if err != nil {
 		return configError(err)
 	}
+	warnConfig(ctx, cfg)
 	projects, err := db.Projects(ctx.Context)
 	if err != nil {
 		return err

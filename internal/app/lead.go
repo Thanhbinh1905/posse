@@ -262,6 +262,12 @@ func refuseForeignLeadForProject(snapshot herdr.Snapshot, project store.Project,
 	return refuseForeignLeadWorkspace(snapshot, project, callerPaneID, workspaceID)
 }
 
+func warnConfig(ctx *axi.Context, cfg config.Config) {
+	if len(cfg.Warnings) > 0 {
+		_, _ = fmt.Fprintln(ctx.ErrOut, "Warning:", strings.Join(cfg.Warnings, "; "))
+	}
+}
+
 func (s *Service) upCore(ctx *axi.Context, parsed upArgs) (returnErr error) {
 	if parsed.All {
 		if parsed.Kind != "" || parsed.Name != "" || parsed.Replace || parsed.Yes {
@@ -321,6 +327,7 @@ func (s *Service) upCore(ctx *axi.Context, parsed upArgs) (returnErr error) {
 	if err != nil {
 		return configError(err)
 	}
+	warnConfig(ctx, cfg)
 	kind := parsed.Kind
 	kindSource := "flag"
 	recorded := store.LeadAgent{}
