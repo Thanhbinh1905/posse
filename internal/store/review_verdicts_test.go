@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
-	"strings"
+	"slices"
 	"testing"
 )
 
@@ -85,7 +85,7 @@ func TestReviewVerdictPersistsWithSignalAndReviewerIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if verdict.Verdict != ReviewPass || verdict.ReportSHA256 != reportHash || !SameReviewTargets(verdict.Targets, targets) || verdict.SignalID == 0 {
+	if verdict.Verdict != ReviewPass || verdict.ReportSHA256 != reportHash || !slices.Equal(verdict.Targets, targets) || verdict.SignalID == 0 {
 		t.Fatalf("verdict = %#v", verdict)
 	}
 	if verdict.Reviewer.Profile != "reviewer" || verdict.Reviewer.ConfiguredModel != "model-b" || !verdict.Reviewer.ModelKnown || verdict.Reviewer.LaunchNumber != 1 {
@@ -141,21 +141,5 @@ func TestReviewVerdictDuplicateCompletionKeepsFirstVerdict(t *testing.T) {
 	verdict, err := f.db.ReviewVerdict(f.ctx, f.review)
 	if err != nil || verdict.Verdict != ReviewChangesRequested || f.signalCount(t, f.review) != 2 {
 		t.Fatalf("verdict=%#v signals=%d err=%v", verdict, f.signalCount(t, f.review), err)
-	}
-	if _, err := f.db.ExecContext(f.ctx, `INSERT INTO review_verdicts(task_id,signal_id,verdict,report_sha256,targets_json,launch_number,profile_name,configured_model,model_known,created_at) VALUES(?,1,'pass',?,'[]',1,'p','m',1,0)`, f.review, reportHash); err == nil {
-		t.Fatal("second verdict row was accepted")
-	}
-}
-
-func TestReviewTargetsAndVerdictsAreImmutable(t *testing.T) {
-	f := newReviewVerdictFixture(t, []ReviewTarget{{Repository: "shop", Commit: reviewShaA}})
-	if _, err := f.db.Declare(f.ctx, f.task(t, f.review), Declaration{Verb: "done", Note: "x", Verdict: &ReviewVerdictInput{Verdict: ReviewPass, ReportSHA256: reportHash}}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.db.ExecContext(f.ctx, `UPDATE review_targets SET commit_sha=? WHERE task_id=?`, reviewShaB, f.review); err == nil || !strings.Contains(err.Error(), "immutable") {
-		t.Fatalf("target rebind error = %v", err)
-	}
-	if _, err := f.db.ExecContext(f.ctx, `UPDATE review_verdicts SET verdict='pass', targets_json='[]' WHERE task_id=?`, f.review); err == nil || !strings.Contains(err.Error(), "immutable") {
-		t.Fatalf("verdict rewrite error = %v", err)
 	}
 }

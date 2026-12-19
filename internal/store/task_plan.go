@@ -39,7 +39,7 @@ func (db *DB) bindTaskPlan(task Task, sequence int) (string, error) {
 }
 
 // ReviseTaskPlan compares the admitted revision before recording an explicit
-// plan change. It invalidates review evidence when review-relevant fields change.
+// plan change.
 func (db *DB) ReviseTaskPlan(ctx context.Context, task Task, plan Plan) error {
 	return db.reviseTaskPlan(ctx, task, plan, nil)
 }
@@ -125,20 +125,6 @@ func (db *DB) ReviseTaskPlans(ctx context.Context, revisions []TaskPlanRevision)
 		if revision.Repo != nil {
 			repo := revision.Repo
 			if _, err := tx.ExecContext(ctx, `INSERT INTO task_repos(task_id,repo,worktree_path,base_ref,target_branch,landing_mode,state,updated_at) VALUES(?,?,?,?,?,?,'open',?)`, task.ID, repo.Repo, repo.WorktreePath, repo.BaseRef, repo.TargetBranch, repo.MergeMode, time.Now().UnixMilli()); err != nil {
-				return err
-			}
-		}
-		changedFields := plan.ChangedFields(revision.Previous)
-		reviewRelevant := false
-		for _, field := range changedFields {
-			switch field {
-			case "review", "validation_loops", "inputs", "execution", "preferences", "grants", "user_choice", "member_admissions", "scope_amendments":
-				reviewRelevant = true
-			}
-		}
-		invalidateReview := reviewRelevant && !task.Merging
-		if invalidateReview {
-			if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO branch_author_invalidated_verdicts(task_id,change_task_id,invalidated_at) SELECT v.task_id,t.reviews_task_id,? FROM review_verdicts v JOIN tasks t ON t.id=v.task_id WHERE t.reviews_task_id=?`, time.Now().UnixMilli(), task.ID); err != nil {
 				return err
 			}
 		}

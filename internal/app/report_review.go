@@ -1,7 +1,6 @@
 package app
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -69,15 +68,4 @@ func reportReviewPlanInputs(home string, project store.Project, report store.Tas
 
 func reportReviewInstructions(target reportReviewTarget) string {
 	return fmt.Sprintf("\n\nReview target: publication-bound Report Task t%d.\nReport bundle digest (SHA-256 of the exact manifest bytes): %s\nThe sealed Report, manifest and attachments are provided under {{review_dir}}/; attachments are under attachments/. Review these files only; do not edit them. The target binding is frozen in {{review_dir}}/report-target.json.\n", target.ReportTaskID, target.ReportDigest)
-}
-
-func isReportReviewTask(ctx context.Context, db *store.DB, task store.Task) (bool, error) {
-	if task.Type != "review" || task.ReviewsTaskID == 0 {
-		return false, nil
-	}
-	report, err := db.TaskByID(ctx, task.ProjectID, task.ReviewsTaskID)
-	if err != nil {
-		return false, err
-	}
-	return report.Type == "research" && (report.ReportKind == "spec" || report.ReportKind == "tickets"), nil
 }

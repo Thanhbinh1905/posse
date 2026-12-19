@@ -54,16 +54,24 @@ func Lock(home string) (*os.File, error) {
 
 // Running returns the PID of the daemon holding the lock of home, or 0.
 func Running(home string) int {
+	pid, _ := holder(home)
+	return pid
+}
+
+func holder(home string) (int, error) {
 	file, err := os.Open(lockPath(home))
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
 	if err != nil {
-		return 0
+		return 0, err
 	}
 	defer file.Close()
 	lock := syscall.Flock_t{Type: syscall.F_WRLCK, Whence: io.SeekStart}
 	if err := syscall.FcntlFlock(file.Fd(), syscall.F_GETLK, &lock); err != nil || lock.Type == syscall.F_UNLCK {
-		return 0
+		return 0, err
 	}
-	return int(lock.Pid)
+	return int(lock.Pid), nil
 }
 
 func systemdAvailable(ctx context.Context) bool {
@@ -83,7 +91,7 @@ func Start(ctx context.Context, home, binary string) error {
 	env := environment(os.Environ(), home)
 	if systemdAvailable(ctx) {
 		unit := Unit(home)
-		args := []string{"--user", "--quiet", "--collect", "--unit", unit, "-p", "Restart=on-failure", "-p", "RestartSec=5s", "-p", "WorkingDirectory=" + home}
+		args := []string{"--user", "--quiet", "--collect", "--unit", unit, "-p", "Restart=on-failure", "-p", "RestartSec=100ms", "-p", "WorkingDirectory=" + home}
 		for _, entry := range env {
 			args = append(args, "--setenv="+entry)
 		}
@@ -111,21 +119,25 @@ func Start(ctx context.Context, home, binary string) error {
 	return waitUntil(ctx, startTimeout, func() bool { return Running(home) > 0 }, "the Posse daemon did not take its lock")
 }
 
-// Stop ends the running daemon of home and waits for its lock to free.
-func Stop(ctx context.Context, home string) error {
-	pid := Running(home)
-	if pid < 1 {
-		return nil
+func Stop(ctx context.Context, home string) error { return Replace(ctx, home, "") }
+
+// Replace stops the lock holder and starts its replacement only if one ran.
+func Replace(ctx context.Context, home, binary string) error {
+	pid, err := holder(home)
+	if err != nil || pid == 0 {
+		return err
 	}
 	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
 		return fmt.Errorf("stop Posse daemon %d: %w", pid, err)
 	}
-	return WaitStopped(ctx, home)
-}
-
-// WaitStopped waits until no daemon of home holds its lock.
-func WaitStopped(ctx context.Context, home string) error {
-	return waitUntil(ctx, stopTimeout, func() bool { return Running(home) == 0 }, "the Posse daemon is still running")
+	err = waitUntil(ctx, stopTimeout, func() bool {
+		pid, err := holder(home)
+		return err == nil && pid == 0
+	}, "the Posse daemon is still running")
+	if err != nil || binary == "" {
+		return err
+	}
+	return Start(ctx, home, binary)
 }
 
 func waitUntil(ctx context.Context, limit time.Duration, done func() bool, failure string) error {
@@ -161,12 +173,21 @@ func environment(parent []string, home string) []string {
 
 // Run calls pass once per Interval, and at once with requested set when
 // RequestPass asks, until pass reports that no Project is up or ctx ends. A
-// pass never overlaps the next. Run returns nil in both cases.
-func Run(ctx context.Context, home string, pass func(ctx context.Context, requested bool) (bool, error), logf func(string, ...any)) error {
+// changed file ends the loop with an error so systemd restarts the unit.
+func Run(ctx context.Context, home string, changed func() bool, pass func(ctx context.Context, requested bool) (bool, error), logf func(string, ...any)) error {
 	request := filepath.Join(home, passRequest)
 	served := readToken(request)
-	for {
+	var next time.Time
+	for !changed() {
 		token := readToken(request)
+		if token == served && time.Now().Before(next) {
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-time.After(100 * time.Millisecond):
+				continue
+			}
+		}
 		up, err := pass(ctx, token != served)
 		if ctx.Err() != nil {
 			return nil
@@ -183,21 +204,9 @@ func Run(ctx context.Context, home string, pass func(ctx context.Context, reques
 		if !up {
 			return nil
 		}
-		next := time.After(Interval)
-	wait:
-		for {
-			select {
-			case <-ctx.Done():
-				return nil
-			case <-next:
-				break wait
-			case <-time.After(100 * time.Millisecond):
-				if readToken(request) != served {
-					break wait
-				}
-			}
-		}
+		next = time.Now().Add(Interval)
 	}
+	return errors.New("posse executable or database was replaced")
 }
 
 func readToken(path string) string {
