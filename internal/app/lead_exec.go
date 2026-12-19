@@ -151,7 +151,7 @@ func (s *Service) finalizeLead(args []string) error {
 		return err
 	}
 	if plan.NeedsPrompt {
-		if err := s.deliverLeadPrompt(ctx, plan.PaneID, "Run `posse lead` and follow it."); err != nil {
+		if err := s.deliverLeadPrompt(ctx, plan.PaneID, "Run `posse up --instructions` and follow it."); err != nil {
 			return err
 		}
 	}

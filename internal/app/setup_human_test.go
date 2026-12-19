@@ -35,7 +35,7 @@ func runHumanSetup(t *testing.T, service *Service, args ...string) (string, int)
 	output := &bytes.Buffer{}
 	cli := service.CLI()
 	cli.Out, cli.ErrOut = output, output
-	code := cli.Run(append([]string{"setup", "--human", "--binary", "/usr/bin/true"}, args...))
+	code := cli.Run(append([]string{"update", "--integrations", "--human", "--binary", "/usr/bin/true"}, args...))
 	return output.String(), code
 }
 
@@ -150,7 +150,7 @@ func TestHumanSetupPreviewFailsReadablyOnConflict(t *testing.T) {
 		t.Fatalf("human preview accepted an unmanaged skill path:\n%s", output)
 	}
 	assertNoTOON(t, output)
-	if !strings.Contains(output, "✗  setup would overwrite an unmanaged path\n") || !strings.Contains(output, "rerun `posse setup`") {
+	if !strings.Contains(output, "✗  setup would overwrite an unmanaged path\n") || !strings.Contains(output, "rerun `posse update --integrations`") {
 		t.Fatalf("human conflict output is not readable:\n%s", output)
 	}
 }
@@ -160,7 +160,7 @@ func TestSetupCheckExitCodeKeepsAgentOutput(t *testing.T) {
 	output := &bytes.Buffer{}
 	cli := service.CLI()
 	cli.Out, cli.ErrOut = output, output
-	if code := cli.Run([]string{"setup", "--check", "--exit-code", "--binary", "/usr/bin/true"}); code != setupPendingExitCode {
+	if code := cli.Run([]string{"update", "--integrations", "--check", "--exit-code", "--binary", "/usr/bin/true"}); code != setupPendingExitCode {
 		t.Fatalf("setup --check --exit-code exit=%d, want %d: %s", code, setupPendingExitCode, output)
 	}
 	if !strings.Contains(output.String(), "{step,target,action,note}:") || strings.Contains(output.String(), "error{") {
@@ -169,13 +169,13 @@ func TestSetupCheckExitCodeKeepsAgentOutput(t *testing.T) {
 	output.Reset()
 	cli = service.CLI()
 	cli.Out, cli.ErrOut = output, output
-	if code := cli.Run([]string{"setup", "--check", "--binary", "/usr/bin/true"}); code != 0 {
+	if code := cli.Run([]string{"update", "--integrations", "--check", "--binary", "/usr/bin/true"}); code != 0 {
 		t.Fatalf("setup --check without --exit-code exit=%d: %s", code, output)
 	}
 	output.Reset()
 	cli = service.CLI()
 	cli.Out, cli.ErrOut = output, output
-	if code := cli.Run([]string{"setup", "--exit-code", "--binary", "/usr/bin/true"}); code != 2 {
+	if code := cli.Run([]string{"update", "--integrations", "--exit-code", "--binary", "/usr/bin/true"}); code != 2 {
 		t.Fatalf("setup --exit-code without --check exit=%d: %s", code, output)
 	}
 }

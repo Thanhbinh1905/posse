@@ -111,7 +111,7 @@ func TestFreezePosseLaunchSkillsBuildsExactHarnessInputs(t *testing.T) {
 			t.Fatal(err)
 		}
 		if name == "posse" {
-			for _, phrase := range []string{"posse preferences set lead|worker", "posse knowledge set", "harness-private memory", "knowledge.enabled", "--project <current-project>"} {
+			for _, phrase := range []string{"posse config set preferences lead|worker", "posse config set knowledge", "harness-private memory", "knowledge.enabled", "--project <current-project>"} {
 				if !strings.Contains(string(want), phrase) {
 					t.Errorf("embedded posse skill omits durable-input guidance %q: %s", phrase, want)
 				}

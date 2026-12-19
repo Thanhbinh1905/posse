@@ -20,7 +20,7 @@ func TestApprovedLeadPreferencesMove(t *testing.T) {
 				f := newPRLifecycleFixtureWithLead(t, true)
 				defer f.db.Close()
 				root, cwd := f.home, f.root
-				args := []string{"preferences", "move", role}
+				args := []string{"config", "set", "preferences", "--move", role}
 				if scope == "project" {
 					cwd = f.repo
 					root = filepath.Join(root, "projects", "shop")
@@ -64,7 +64,7 @@ func TestApprovedLeadPreferencesMove(t *testing.T) {
 		target := filepath.Join(root, "preferences", "worker.md")
 		writeMoveFixtureFile(t, legacy, []byte("legacy bytes\n"))
 		writeMoveFixtureFile(t, target, []byte("canonical bytes\n"))
-		output, err := runLeadPreferenceMove(f, f.repo, "preferences", "move", "worker", "--project", "shop", "--user-approved", quote)
+		output, err := runLeadPreferenceMove(f, f.repo, "config", "set", "preferences", "--move", "worker", "--project", "shop", "--user-approved", quote)
 		if err == nil || !strings.Contains(string(output), "preference_destination_exists") {
 			t.Fatalf("existing destination was not refused: err=%v output=%s", err, output)
 		}
@@ -86,7 +86,7 @@ func TestApprovedLeadPreferencesMove(t *testing.T) {
 		if _, err := f.db.ExecContext(context.Background(), `CREATE TRIGGER reject_preference_move BEFORE INSERT ON config_approvals WHEN NEW.action='move' BEGIN SELECT RAISE(ABORT, 'approval blocked'); END`); err != nil {
 			t.Fatal(err)
 		}
-		output, err := runLeadPreferenceMove(f, f.repo, "preferences", "move", "lead", "--project", "shop", "--user-approved", quote)
+		output, err := runLeadPreferenceMove(f, f.repo, "config", "set", "preferences", "--move", "lead", "--project", "shop", "--user-approved", quote)
 		if err == nil || !strings.Contains(string(output), "approval blocked") {
 			t.Fatalf("injected approval failure was not returned: err=%v output=%s", err, output)
 		}

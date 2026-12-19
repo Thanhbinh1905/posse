@@ -186,20 +186,6 @@ func anyProjectUp(ctx context.Context, db *store.DB) (bool, error) {
 	return false, err
 }
 
-// daemonCheck is the doctor check of the daemon: it must run while a
-// Project is up.
-func daemonCheck(home string, projects []store.Project) (string, string, string, string) {
-	if pid := daemon.Running(home); pid > 0 {
-		return "daemon", "ok", fmt.Sprintf("pid=%d unit=%s", pid, daemon.Unit(home)), ""
-	}
-	for _, project := range projects {
-		if projectUp(project) {
-			return "daemon", "warn", "not running while Project " + project.Name + " is up", "Run `posse up` in the Project folder"
-		}
-	}
-	return "daemon", "ok", "not running; no Project is up", ""
-}
-
 // stopDaemonAfterLastDown stops the daemon once no Project is up, so
 // `posse down` of the last Project leaves no posse process behind.
 func (s *Service) stopDaemonAfterLastDown(ctx context.Context, db *store.DB, home string) error {

@@ -3,18 +3,15 @@
 package e2e
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/thanhbinh1905/posse/internal/app"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
@@ -174,188 +171,6 @@ func TestWorkspaceMergeReadyNoticeIsDeduplicatedPerHeadAndCompletion(t *testing.
 		t.Fatalf("same member head and completion created %d merge_ready Notices after observations changed and returned to ready, want 1", got)
 	}
 
-}
-
-type promptAcceptedThenRejectedAdapter struct {
-	*herdr.Fake
-	accepted []string
-}
-
-func (a *promptAcceptedThenRejectedAdapter) Call(ctx context.Context, method string, params map[string]any) (json.RawMessage, error) {
-	result, err := a.Fake.Call(ctx, method, params)
-	if err != nil {
-		return result, err
-	}
-	if method == "agent.prompt" {
-		if text, ok := params["text"].(string); ok {
-			a.accepted = append(a.accepted, text)
-		}
-		return nil, &herdr.Error{Code: "agent_not_ready", Message: "Pi reported not ready after applying the prompt"}
-	}
-	return result, nil
-}
-
-func TestUnsendCannotWithdrawPromptAppliedBeforeHerdrError(t *testing.T) {
-	fixture := newPRLifecycleFixtureWithManualWatchOwner(t)
-	defer fixture.db.Close()
-	ctx := context.Background()
-	const leadPane, workerPane, workspaceID = "w2:lead", "w2:p1", "w2"
-	if err := fixture.db.SetProjectLead(ctx, fixture.project.ID, workspaceID, leadPane, "posse:shop:lead"); err != nil {
-		t.Fatal(err)
-	}
-	taskID, err := fixture.db.CreateTask(ctx, fixture.project.ID, store.Task{
-		Seq: 1, Type: "change", Title: "Pi delivery status", MergeMode: "local", PaneID: workerPane,
-		PaneLabel: "posse:shop:t1", HerdrWorkspaceID: workspaceID, WorktreePath: fixture.repo,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := declareForTest(ctx, fixture.db, taskID, "working"); err != nil {
-		t.Fatal(err)
-	}
-	fake := herdr.NewFake()
-	fake.SnapshotValue = herdr.Snapshot{
-		Panes: []herdr.Pane{
-			{PaneID: leadPane, WorkspaceID: workspaceID, Label: "posse:shop:lead"},
-			{PaneID: workerPane, WorkspaceID: workspaceID, Label: "posse:shop:t1", Agent: "pi", AgentStatus: "idle"},
-		},
-		FocusedPaneID: leadPane,
-	}
-	fake.Results["agent.explain"] = []byte(`{"explain":{"state":"ready","screen_detection_skipped":false}}`)
-	adapter := &promptAcceptedThenRejectedAdapter{Fake: fake}
-	service := app.New(fixture.home, adapter)
-	t.Chdir(fixture.repo)
-	var originalHerdrEnv []string
-	for _, entry := range os.Environ() {
-		key, _, ok := strings.Cut(entry, "=")
-		if ok && strings.HasPrefix(key, "HERDR_") {
-			originalHerdrEnv = append(originalHerdrEnv, entry)
-			if err := os.Unsetenv(key); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	if err := os.Setenv("HERDR_PANE_ID", leadPane); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Setenv("HERDR_WORKSPACE_ID", workspaceID); err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		for _, entry := range os.Environ() {
-			key, _, ok := strings.Cut(entry, "=")
-			if ok && strings.HasPrefix(key, "HERDR_") {
-				_ = os.Unsetenv(key)
-			}
-		}
-		for _, entry := range originalHerdrEnv {
-			key, value, ok := strings.Cut(entry, "=")
-			if ok {
-				_ = os.Setenv(key, value)
-			}
-		}
-	}()
-
-	var sendOutput bytes.Buffer
-	cli := service.CLI()
-	cli.Out, cli.ErrOut = &sendOutput, &sendOutput
-	sendCode := cli.Run([]string{"send", "t1", "TLS trust instruction"})
-	var messageID int64
-	if err := fixture.db.QueryRowContext(ctx, `SELECT id FROM messages WHERE task_id=?`, taskID).Scan(&messageID); err != nil {
-		t.Fatal(err)
-	}
-	message, err := fixture.db.MessageByID(ctx, messageID)
-	if err != nil || (message.Status != "submitting" && message.Status != "queued") || len(adapter.accepted) != 1 || !strings.Contains(adapter.accepted[0], "TLS trust instruction") {
-		t.Fatalf("Worker-applied prompt status=%+v accepted=%q err=%v", message, adapter.accepted, err)
-	}
-
-	var unsendOutput bytes.Buffer
-	cli = service.CLI()
-	cli.Out, cli.ErrOut = &unsendOutput, &unsendOutput
-	if code := cli.Run([]string{"unsend", strconv.FormatInt(messageID, 10)}); code == 0 || !strings.Contains(unsendOutput.String(), "message_not_queued") || strings.Contains(unsendOutput.String(), "state: withdrawn") {
-		t.Fatalf("unsend reported the applied prompt as withdrawn: exit=%d output=%s; original send exit=%d output=%s", code, unsendOutput.String(), sendCode, sendOutput.String())
-	}
-	if sendCode == 0 || !strings.Contains(sendOutput.String(), "message_delivery_uncertain") {
-		t.Fatalf("post-submit Herdr error was not treated as uncertain: exit=%d output=%s", sendCode, sendOutput.String())
-	}
-	message, err = fixture.db.MessageByID(ctx, messageID)
-	if err != nil || message.Status != "submitting" {
-		t.Fatalf("unsend changed the applied prompt status to %+v: %v", message, err)
-	}
-}
-
-func TestUnsendRaceNeverReportsWithdrawnAfterDelivery(t *testing.T) {
-	fixture := newPRLifecycleFixture(t)
-	defer fixture.db.Close()
-	client := herdr.NewWithEnv("herdr", fixture.env)
-	if err := os.MkdirAll(filepath.Join(fixture.root, "pi", "extensions"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := client.Run(context.Background(), "integration", "install", "pi"); err != nil {
-		t.Fatalf("install Pi integration: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(filepath.Dir(fixture.binary), "pi"), []byte(fakeBusyHarness), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	runPosse(t, fixture.binary, fixture.repo, fixture.env, "config", "set", "profiles.deep.kind", "pi")
-	brief := filepath.Join(fixture.root, "unsend-race.md")
-	if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: Unsend delivery race\ndone_when: racing withdrawal does not lie\n---\nWait for a follow-up.\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "start", "--brief", brief, "--name", "unsend-race")
-	task := fixture.mustTask(t, "t1")
-	if !waitForCondition(15*time.Second, func() bool {
-		snapshot, err := client.Snapshot(context.Background())
-		if err != nil {
-			return false
-		}
-		for _, pane := range snapshot.Panes {
-			if pane.PaneID == task.PaneID {
-				return pane.Agent == "pi" && pane.AgentStatus == "working" && !pane.Focused
-			}
-		}
-		return false
-	}) {
-		t.Fatal("Pi Worker did not become ready before the withdrawal race")
-	}
-	messageID, err := fixture.db.QueueMessage(context.Background(), task.ID, "Race withdrawal against delivery", false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := client.Run(context.Background(), "pane", "report-agent", task.PaneID, "--source", "posse.e2e", "--agent", "pi", "--state", "idle"); err != nil {
-		t.Fatalf("start delivery before withdrawal: %v", err)
-	}
-	if !waitForCondition(10*time.Second, func() bool {
-		message, err := fixture.db.MessageByID(context.Background(), messageID)
-		return err == nil && (message.Status == "submitting" || message.Status == "delivered")
-	}) {
-		message, _ := fixture.db.MessageByID(context.Background(), messageID)
-		t.Fatalf("delivery did not reach its irreversible boundary: %#v", message)
-	}
-	unsend := exec.Command(fixture.binary, "unsend", strconv.FormatInt(messageID, 10))
-	unsend.Dir, unsend.Env = fixture.repo, fixture.leadEnv
-	output, unsendErr := unsend.CombinedOutput()
-	if unsendErr == nil || !strings.Contains(string(output), "message_not_queued") || strings.Contains(string(output), "state: withdrawn") {
-		t.Fatalf("unsend did not refuse a message whose delivery had started: err=%v output=%s", unsendErr, output)
-	}
-	if !waitForCondition(10*time.Second, func() bool {
-		message, err := fixture.db.MessageByID(context.Background(), messageID)
-		return err == nil && message.Status == "delivered"
-	}) {
-		message, _ := fixture.db.MessageByID(context.Background(), messageID)
-		t.Fatalf("in-flight message did not reach delivered status: %#v", message)
-	}
-	message, err := fixture.db.MessageByID(context.Background(), messageID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	input, err := os.ReadFile(filepath.Join(fixture.root, "fake-agent-input.log"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if message.Status != "delivered" || !strings.Contains(string(input), "Race withdrawal against delivery") {
-		t.Fatalf("Worker applied a message that Posse did not mark delivered: status=%s output=%s input=%s", message.Status, output, input)
-	}
 }
 
 func TestQueuedDeliveryAfterDoneDoesNotLookLikeExternalResume(t *testing.T) {
@@ -573,11 +388,11 @@ func TestQueuedSendIsBoundedAndShowsQueueAge(t *testing.T) {
 	if err != nil || len(messages) != 1 || messages[0].Status != "queued" {
 		t.Fatalf("queued message = %+v, %v", messages, err)
 	}
-	show := exec.Command(fixture.base.binary, "show", "t1")
+	show := exec.Command(fixture.base.binary, "status", "t1")
 	show.Dir, show.Env = fixture.workspace, fixture.leadEnv
 	showOutput, err := show.CombinedOutput()
 	if err != nil || !strings.Contains(string(showOutput), "queued_for") {
-		t.Fatalf("posse show omitted queue age: err=%v output=%s", err, showOutput)
+		t.Fatalf("posse status omitted queue age: err=%v output=%s", err, showOutput)
 	}
 }
 

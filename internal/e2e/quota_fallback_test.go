@@ -294,7 +294,7 @@ func TestQuotaExhaustionWithoutFallbackRaisesNoticeOnly(t *testing.T) {
 	}
 
 	// Only the Notice reaches the Lead; nothing asks the User.
-	runPosse(t, fixture.base.binary, fixture.base.repo, fixture.base.leadEnv, "decisions")
+	runPosse(t, fixture.base.binary, fixture.base.repo, fixture.base.leadEnv, "status")
 	if decisions, err := fixture.base.db.Decisions(context.Background(), fixture.base.project.ID, true); err != nil || len(decisions) != 0 {
 		t.Fatalf("quota exhaustion raised Decisions %#v %v", decisions, err)
 	}

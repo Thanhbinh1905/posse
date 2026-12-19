@@ -31,13 +31,13 @@ func TestLeadInstructionsRouteDurableUserInput(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, phrase := range []string{"posse preferences set <lead|worker>", "harness-private memory"} {
+			for _, phrase := range []string{"posse config set preferences <lead|worker>", "harness-private memory"} {
 				if !strings.Contains(result.Text, phrase) {
 					t.Errorf("Lead instructions with knowledge %s omitted %q", map[bool]string{true: "enabled", false: "disabled"}[enabled], phrase)
 				}
 			}
-			if enabled && !strings.Contains(result.Text, "posse knowledge set <id>") {
-				t.Error("enabled Lead instructions omitted posse knowledge set")
+			if enabled && !strings.Contains(result.Text, "posse config set knowledge <id>") {
+				t.Error("enabled Lead instructions omitted posse config set knowledge")
 			}
 			if !enabled && !strings.Contains(result.Text, `posse config set knowledge.enabled true --project shop --user-approved "<User's words>"`) {
 				t.Error("disabled Lead instructions did not offer a scoped, approved enable command")

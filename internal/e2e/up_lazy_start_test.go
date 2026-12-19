@@ -235,10 +235,6 @@ func TestUpStartsRegisteredWorkspaceWithoutRepositoryOrForgeCalls(t *testing.T) 
 		state, _ := db.ProjectRepoWatchState(context.Background(), project.ID, "offline")
 		t.Fatalf("Watch did not record the offline Member's checkout status: %+v", state)
 	}
-	show := runPosse(t, binary, workspaceRoot, env, "project", "show", "stack")
-	if !strings.Contains(show, "fetch_failed") || !strings.Contains(show, "could not fetch origin") {
-		t.Fatalf("Project show did not expose the background per-Member checkout status: %s", show)
-	}
 	notices, err := db.Notices(context.Background(), project.ID, false)
 	if err != nil {
 		t.Fatal(err)

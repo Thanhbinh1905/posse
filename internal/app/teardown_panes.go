@@ -588,7 +588,7 @@ func (s *Service) teardownIncomplete(ctx context.Context, db *store.DB, project 
 		retryable = structured.Retryable
 		help = append(help, structured.Help...)
 	}
-	help = append(help, "Repair the failed "+step+" step, then retry `posse teardown "+taskIDString(task.Seq)+"`")
+	help = append(help, "Repair the failed "+step+" step, then retry `posse close "+taskIDString(task.Seq)+"`")
 	return axi.Failure("teardown_incomplete", cause.Error(), retryable, help...)
 }
 
@@ -601,5 +601,5 @@ func (s *Service) teardownDiscardIncomplete(ctx context.Context, db *store.DB, p
 	if errors.As(cause, &structured) {
 		retryable = structured.Retryable
 	}
-	return axi.Failure("teardown_incomplete", cause.Error(), retryable, "Repair the failed "+step+" step, then retry `posse teardown "+taskIDString(task.Seq)+" --discard --user-approved \"<User's original words>\"`")
+	return axi.Failure("teardown_incomplete", cause.Error(), retryable, "Repair the failed "+step+" step, then retry `posse close "+taskIDString(task.Seq)+" --discard --user-approved \"<User's original words>\"`")
 }

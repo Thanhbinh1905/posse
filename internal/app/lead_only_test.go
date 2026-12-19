@@ -94,7 +94,7 @@ func TestLeadInstructionsCheckRoleAndConfigSetKeepsShellSettingsUserOnly(t *test
 	var output bytes.Buffer
 	cli := service.CLI()
 	cli.Out = &output
-	if code := cli.Run([]string{"lead"}); code != 1 || !strings.Contains(output.String(), "lead_only") {
+	if code := cli.Run([]string{"up", "--instructions"}); code != 1 || !strings.Contains(output.String(), "lead_only") {
 		t.Fatalf("Lead instructions bypassed pane check: code=%d output=%s", code, output.String())
 	}
 	t.Setenv("HERDR_PANE_ID", "w1:p1")

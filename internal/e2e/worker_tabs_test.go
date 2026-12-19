@@ -43,7 +43,7 @@ func TestListHoldsRestartUntilUpAll(t *testing.T) {
 	if newGeneration == oldGeneration {
 		t.Fatalf("Herdr generation did not change: %q", newGeneration)
 	}
-	runPosse(t, fixture.binary, fixture.repo, fixture.env, "list")
+	runPosse(t, fixture.binary, fixture.repo, fixture.env, "status")
 	if current := fixture.task(t, "t1"); current.Launches != before.Launches || legacyState(current) != stateWorking {
 		t.Fatalf("list relaunched or changed the Worker after a Herdr restart: before=%#v after=%#v", before, current)
 	}
@@ -130,7 +130,7 @@ func TestTaskNamesAndBranchesRemainIndependent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	legacyShow := runPosse(t, f.binary, f.repo, f.leadEnv, "show", "t1", "--full")
+	legacyShow := runPosse(t, f.binary, f.repo, f.leadEnv, "status", "t1", "--full")
 	for _, expected := range []string{"legacy-display", "posse/legacy-display"} {
 		if !strings.Contains(legacyShow, expected) {
 			t.Fatalf("show omitted historical Task value %q: %s", expected, legacyShow)
@@ -140,10 +140,6 @@ func TestTaskNamesAndBranchesRemainIndependent(t *testing.T) {
 	brief := filepath.Join(f.root, "localized-brief.md")
 	if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: 東京の修正\ndone_when: the test tears it down\n---\nWait.\n"), 0o600); err != nil {
 		t.Fatal(err)
-	}
-	dispatch := runPosse(t, f.binary, f.repo, f.leadEnv, "dispatch", "--brief", brief)
-	if !strings.Contains(dispatch, "name: task") {
-		t.Fatalf("dispatch did not generate a safe name for a localized title: %s", dispatch)
 	}
 	start := runPosse(t, f.binary, f.repo, f.leadEnv, "start", "--brief", brief)
 	for _, expected := range []string{"task: t2", "name: task", "branch: posse/t2"} {
@@ -156,7 +152,7 @@ func TestTaskNamesAndBranchesRemainIndependent(t *testing.T) {
 	if current.ShortName != "task" || current.Branch != "posse/t2" || strings.TrimSpace(gitTest(t, f.env, current.WorktreePath, "branch", "--show-current")) != current.Branch {
 		t.Fatalf("localized title did not keep its generated display name separate from the Task branch: %#v", current)
 	}
-	currentShow := runPosse(t, f.binary, f.repo, f.leadEnv, "show", "t2")
+	currentShow := runPosse(t, f.binary, f.repo, f.leadEnv, "status", "t2")
 	if !strings.Contains(currentShow, "name: task") {
 		t.Fatalf("show omitted generated Task Name: %s", currentShow)
 	}
@@ -208,7 +204,7 @@ func TestFocusedWorkerLaunch(t *testing.T) {
 	if _, err := f.client.Call(context.Background(), "pane.focus", map[string]any{"pane_id": f.leadPaneID}); err != nil {
 		t.Fatal(err)
 	}
-	runPosse(t, f.binary, f.repo, f.env, "list")
+	runPosse(t, f.binary, f.repo, f.env, "status")
 	if task := f.task(t, "t1"); legacyState(task) != stateWorking {
 		t.Fatalf("focus reconciliation changed launch state: task=%#v output=%s", task, output.String())
 	}
@@ -247,7 +243,7 @@ func TestLegacyWorkerTabsAfterWorktreeUpgrade(t *testing.T) {
 	if _, err := client.Call(context.Background(), "pane.close", map[string]any{"pane_id": first.PaneID}); err != nil {
 		t.Fatalf("close the exited Task pane without closing its foreign split: %v", err)
 	}
-	output := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "teardown", "t1", "--discard", "--user-approved", "User approved the tab teardown test")
+	output := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "close", "t1", "--discard", "--quote", "User approved the tab teardown test")
 	if !strings.Contains(output, "torn-down") {
 		t.Fatalf("approved discard after closing the exited pane failed: %s", output)
 	}
@@ -272,7 +268,7 @@ func TestLegacyWorkerTabsAfterWorktreeUpgrade(t *testing.T) {
 		t.Fatalf("close the fixture-owned split in the second Sandbox: %v", err)
 	}
 	focusedBeforeTeardown := fixture.snapshot(t).FocusedPaneID
-	output = runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "teardown", "t2", "--discard", "--user-approved", "User approved the focused tab teardown test")
+	output = runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "close", "t2", "--discard", "--quote", "User approved the focused tab teardown test")
 	if !strings.Contains(output, "torn-down") {
 		t.Fatalf("approved discard after closing the exited tab failed: %s", output)
 	}
@@ -319,7 +315,7 @@ func TestLegacyWorkerTabsAfterWorktreeUpgrade(t *testing.T) {
 		t.Fatal(taskErr)
 	}
 	if !waitForCondition(60*time.Second, func() bool {
-		runPosseAllowFailure(fixture, fixture.repo, fixture.leadEnv, "list")
+		runPosseAllowFailure(fixture, fixture.repo, fixture.leadEnv, "status")
 		absent := fixture.task(t, "t3").AgentAbsentSince
 		return absent != 0 && time.Since(time.UnixMilli(absent)) >= 2*time.Minute
 	}) {
@@ -388,7 +384,7 @@ func TestLegacyWorkerTabsAfterWorktreeUpgrade(t *testing.T) {
 	if err := json.Unmarshal(moved, &movedPane); err != nil || movedPane.MoveResult.Pane.PaneID == "" || movedPane.MoveResult.Pane.WorkspaceID == fixture.leadWorkspaceID {
 		t.Fatalf("could not move the legacy Worker into its own workspace: %s %v", moved, err)
 	}
-	runPosse(t, fixture.binary, fixture.repo, fixture.env, "list")
+	runPosse(t, fixture.binary, fixture.repo, fixture.env, "status")
 	current := fixture.task(t, "t4")
 	if current.PaneID != movedPane.MoveResult.Pane.PaneID || current.HerdrWorkspaceID != movedPane.MoveResult.Pane.WorkspaceID || legacyState(current) != stateWorking {
 		t.Fatalf("reconcile did not follow the legacy Worker into its workspace: %#v moved=%#v", current, movedPane.MoveResult.Pane)
@@ -399,7 +395,7 @@ func TestLegacyWorkerTabsAfterWorktreeUpgrade(t *testing.T) {
 	if _, err := client.Call(context.Background(), "workspace.close", map[string]any{"workspace_id": movedPane.MoveResult.Pane.WorkspaceID}); err != nil {
 		t.Fatalf("close the exited legacy Worker workspace: %v", err)
 	}
-	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "teardown", "t4", "--discard", "--user-approved", "User approved the legacy teardown test")
+	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "close", "t4", "--discard", "--quote", "User approved the legacy teardown test")
 	snapshot = fixture.snapshot(t)
 	fixture.assertGone(t, snapshot, movedPane.MoveResult.Pane.PaneID)
 	for _, workspace := range snapshot.Workspaces {
@@ -820,7 +816,7 @@ case "$PWD/" in
       herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent "$agent_kind" --state working >/dev/null 2>&1
       sleep 1
       {
-        if posse show "$POSSE_TASK_SEQ" >"$TMPDIR/show.log" 2>&1; then printf 'show ok\n'; else printf 'show failed: '; cat "$TMPDIR/show.log"; fi
+        if posse status "$POSSE_TASK_SEQ" >"$TMPDIR/show.log" 2>&1; then printf 'show ok\n'; else printf 'show failed: '; cat "$TMPDIR/show.log"; fi
         if posse brief >"$TMPDIR/brief.log" 2>&1; then printf 'brief ok\n'; else printf 'brief failed: '; cat "$TMPDIR/brief.log"; fi
         if posse heavy -- true >"$TMPDIR/heavy.log" 2>&1; then printf 'heavy ok\n'; else printf 'heavy failed: '; cat "$TMPDIR/heavy.log"; fi
         if posse _event pi tool_call '{"toolName":"read","input":{"path":"/skills/posse-unslop/SKILL.md"}}' >"$TMPDIR/skill-use.log" 2>&1; then printf 'skill-use ok\n'; else printf 'skill-use failed: '; cat "$TMPDIR/skill-use.log"; fi
@@ -855,11 +851,11 @@ HEREDOC' >"$TMPDIR/heredoc.log" 2>&1 && grep -qx 'heredoc body' "$TMPDIR/heredoc
       printf '%s\n' "$POSSE_WORKER_HOME" > "$POSSE_TEST_ROOT/worker-home"
       index=0
       {
-        if posse show "$task_id" > "$POSSE_TEST_ROOT/own-task-output-$index" 2>&1; then printf 'ok\n'; else printf 'fail\n'; fi
+        if posse status "$task_id" > "$POSSE_TEST_ROOT/own-task-output-$index" 2>&1; then printf 'ok\n'; else printf 'fail\n'; fi
         index=$((index + 1))
-        if (posse show "$task_id") > "$POSSE_TEST_ROOT/own-task-output-$index" 2>&1; then printf 'ok\n'; else printf 'fail\n'; fi
+        if (posse status "$task_id") > "$POSSE_TEST_ROOT/own-task-output-$index" 2>&1; then printf 'ok\n'; else printf 'fail\n'; fi
         index=$((index + 1))
-        if timeout 10 posse show "$task_id" > "$POSSE_TEST_ROOT/own-task-output-$index" 2>&1; then printf 'ok\n'; else printf 'fail\n'; fi
+        if timeout 10 posse status "$task_id" > "$POSSE_TEST_ROOT/own-task-output-$index" 2>&1; then printf 'ok\n'; else printf 'fail\n'; fi
       } > "$POSSE_TEST_ROOT/own-task-results"
     fi
     if [ -f "$POSSE_TEST_ROOT/launch-detached-server" ]; then
@@ -1103,7 +1099,7 @@ func (f *workerTabsFixture) waitState(t *testing.T, taskID string, want store.St
 	}
 }
 
-// reconcileUntilState re-runs `posse list` until the Task reaches want. A single
+// reconcileUntilState re-runs `posse status` until the Task reaches want. A single
 // `list` is a best-effort reconcile: under load it can defer within its pass
 // budget, or snapshot a pane Herdr has not yet dropped, and exit 0 with the
 // Task unchanged. Nothing else reconciles in this fixture, so one pass is not
@@ -1112,7 +1108,7 @@ func (f *workerTabsFixture) reconcileUntilState(t *testing.T, taskID string, wan
 	t.Helper()
 	var lastList string
 	if !waitForCondition(60*time.Second, func() bool {
-		command := exec.Command(f.binary, "list")
+		command := exec.Command(f.binary, "status")
 		command.Dir, command.Env = f.repo, f.leadEnv
 		output, err := command.CombinedOutput()
 		lastList = fmt.Sprintf("%s (err=%v)", output, err)

@@ -104,7 +104,7 @@ func TestFrozenPre1332BriefRemainsReadableByCLI(t *testing.T) {
 	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE tasks SET plan_json=? WHERE id=?`, string(encoded), task.ID); err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range [][]string{{}, {"list"}, {"show", "t1"}} {
+	for _, args := range [][]string{{}, {"status"}, {"status", "t1"}} {
 		command := exec.Command(fixture.binary, args...)
 		command.Dir, command.Env = fixture.repo, fixture.leadEnv
 		if output, err := command.CombinedOutput(); err != nil {

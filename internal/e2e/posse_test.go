@@ -25,34 +25,6 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
-func TestPosseRejectsRemovedDirectoryExecution(t *testing.T) {
-	t.Parallel()
-	root := newFixtureRoot(t, herdr.TestRootName())
-	binDir := filepath.Join(root, "bin")
-	if err := os.MkdirAll(binDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	binary := filepath.Join(binDir, "posse")
-	build := exec.Command("go", "build", "-o", binary, "./cmd/posse")
-	build.Dir = moduleRoot(t)
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build posse: %v\n%s", err, output)
-	}
-	env := isolatedE2EEnv(t, root)
-	directory := filepath.Join(root, "plain")
-	if err := os.MkdirAll(directory, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	command := exec.Command(binary, "project", "add", "--directory")
-	command.Dir, command.Env = directory, env
-	output, err := command.CombinedOutput()
-	if err == nil || !strings.Contains(string(output), "project_directory_removed") || !strings.Contains(string(output), "registers a folder without Git as a Directory Project automatically") {
-		t.Fatalf("directory registration refusal: err=%v output=%s", err, output)
-	}
-	if _, err := os.Lstat(filepath.Join(directory, ".git")); !os.IsNotExist(err) {
-		t.Fatalf("refused legacy flag created Git metadata: %v", err)
-	}
-}
 func TestPosseSpawnNoticeMergeTeardownAndRecovery(t *testing.T) {
 	t.Parallel()
 	root := newFixtureRoot(t, herdr.TestRootName())
@@ -305,7 +277,7 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 		t.Fatal(err)
 	}
 	pluginPath := filepath.Join(root, "posse", "plugin", "herdr-plugin.toml")
-	if output := runPosse(t, posseBinary, repoRoot, env, "setup", "--binary", stableBinary); !strings.Contains(output, "plugin,"+pluginPath) || !strings.Contains(output, "Codex will ask once to trust the new hook") {
+	if output := runPosse(t, posseBinary, repoRoot, env, "update", "--integrations", "--binary", stableBinary); !strings.Contains(output, "plugin,"+pluginPath) || !strings.Contains(output, "Codex will ask once to trust the new hook") {
 		t.Fatalf("setup did not link the isolated plugin: %s", output)
 	}
 	plugin, err := os.ReadFile(filepath.Join(root, "posse", "plugin", "herdr-plugin.toml"))
@@ -340,10 +312,10 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 			t.Fatalf("default setup linked global skill %s: %v", name, err)
 		}
 	}
-	if output := runPosse(t, posseBinary, repoRoot, env, "setup", "--binary", stableBinary, "--check"); !strings.Contains(output, "{step,target,action,note}:") || strings.Contains(output, "needs_apply") {
+	if output := runPosse(t, posseBinary, repoRoot, env, "update", "--integrations", "--binary", stableBinary, "--check"); !strings.Contains(output, "{step,target,action,note}:") || strings.Contains(output, "needs_apply") {
 		t.Fatalf("setup check did not return a single action-bearing plan: %s", output)
 	}
-	if output := runPosse(t, posseBinary, repoRoot, env, "setup", "--binary", stableBinary); !strings.Contains(output, "changed: []") {
+	if output := runPosse(t, posseBinary, repoRoot, env, "update", "--integrations", "--binary", stableBinary); !strings.Contains(output, "changed: []") {
 		t.Fatalf("second setup run was not idempotent: %s", output)
 	}
 	callerEnv := append([]string(nil), env...)
@@ -405,7 +377,7 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 	runPosse(t, posseBinary, repo, leadHookEnv, "_event", "claude", "UserPromptSubmit", "{}")
 	runPosse(t, posseBinary, repo, leadHookEnv, "_event", "claude", "Stop", "{}")
 	runPosse(t, posseBinary, repo, leadHookEnv, "_event", "claude", "UserPromptSubmit", "{}")
-	leadInstructions := runPosse(t, posseBinary, repo, leadEnv, "lead")
+	leadInstructions := runPosse(t, posseBinary, repo, leadEnv, "up", "--instructions")
 	userLeadIndex := strings.Index(leadInstructions, "User lead marker")
 	projectLeadIndex := strings.Index(leadInstructions, "Project lead marker")
 	if userLeadIndex < 0 || projectLeadIndex <= userLeadIndex {
@@ -418,15 +390,15 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, "projects", "shop", "playbook", "lead.md"), []byte("Updated Project lead marker.\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	updatedLeadInstructions := runPosse(t, posseBinary, repo, leadEnv, "lead")
+	updatedLeadInstructions := runPosse(t, posseBinary, repo, leadEnv, "up", "--instructions")
 	if !strings.Contains(updatedLeadInstructions, "Updated Project lead marker") || strings.Contains(updatedLeadInstructions, "Project lead marker: apply") {
 		t.Fatalf("posse lead did not reload the current preferences: %s", updatedLeadInstructions)
 	}
-	playbookOutput := runPosse(t, posseBinary, repo, leadEnv, "preferences", "show")
+	playbookOutput := runPosse(t, posseBinary, repo, leadEnv, "config", "show", "preferences")
 	if !strings.Contains(playbookOutput, "User worker marker") || !strings.Contains(playbookOutput, "Project worker marker") || strings.Index(playbookOutput, "User worker marker") >= strings.Index(playbookOutput, "Project worker marker") {
 		t.Fatalf("preferences show omitted or misordered effective sources: %s", playbookOutput)
 	}
-	pathOutput := runPosse(t, posseBinary, repo, leadEnv, "preferences", "path", "worker")
+	pathOutput := runPosse(t, posseBinary, repo, leadEnv, "config", "show", "preferences", "--path", "worker")
 	if !strings.Contains(pathOutput, filepath.Join(home, "playbook", "worker.md")) || !strings.Contains(pathOutput, filepath.Join(home, "projects", "shop", "playbook", "worker.md")) {
 		t.Fatalf("preferences path omitted its User or Project source: %s", pathOutput)
 	}
@@ -711,7 +683,7 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 	}
 	leadArgsBeforeTeardownRestart, _ := os.ReadFile(leadArgsLog)
 	crashEnv := setEnv(leadEnv, "POSSE_INTENT_CRASH_AT", "teardown:before:scratch.remove")
-	crash := exec.Command(posseBinary, "teardown", "t1")
+	crash := exec.Command(posseBinary, "close", "t1")
 	crash.Dir, crash.Env = repo, crashEnv
 	crashOutput, crashErr := crash.CombinedOutput()
 	crashExit, crashed := crashErr.(*exec.ExitError)
@@ -1048,7 +1020,7 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 	runPosse(t, posseBinary, repo, leadHookEnv, "_event", "claude", "UserPromptSubmit", "{}")
 	runPosse(t, posseBinary, repo, leadHookEnv, "_event", "claude", "Stop", "{}")
 	focusedEnv := setEnv(env, "HERDR_PLUGIN_EVENT_JSON", fmt.Sprintf(`{"event":"pane_focused","data":{"pane_id":%q}}`, project.LeadPaneID))
-	runPosse(t, posseBinary, repo, focusedEnv, "list")
+	runPosse(t, posseBinary, repo, focusedEnv, "status")
 	currentLog, _ := os.ReadFile(leadLog)
 	if strings.Count(string(currentLog), "items: run posse inbox") != previousPromptCount {
 		t.Fatalf("focused Lead received unexpected typed input: %q", currentLog)
@@ -1275,7 +1247,7 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 	if _, err := client.Call(context.Background(), "tab.close", map[string]any{"tab_id": lostTabID}); err != nil {
 		t.Fatalf("close lost-discard Worker tab: %v", err)
 	}
-	runPosse(t, posseBinary, repo, leadEnv, "list")
+	runPosse(t, posseBinary, repo, leadEnv, "status")
 	db, err = store.Open(home)
 	if err != nil {
 		t.Fatal(err)
@@ -1291,7 +1263,7 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	runPosse(t, posseBinary, repo, leadEnv, "list")
+	runPosse(t, posseBinary, repo, leadEnv, "status")
 	db, err = store.Open(home)
 	if err != nil {
 		t.Fatal(err)
@@ -1314,7 +1286,7 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if output := runPosse(t, posseBinary, repo, leadEnv, "teardown", "t4", "--discard", "--user-approved", "User approved discard of the lost Worker"); !strings.Contains(output, "torn-down") {
+	if output := runPosse(t, posseBinary, repo, leadEnv, "close", "t4", "--discard", "--quote", "User approved discard of the lost Worker"); !strings.Contains(output, "torn-down") {
 		t.Fatalf("approved lost-Task discard failed: %s", output)
 	}
 	if _, err := os.Stat(lostScratch); !os.IsNotExist(err) {
@@ -1347,7 +1319,7 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 		t.Fatalf("approved lost-Task discard kept branch %s: %s", dead.Branch, output)
 	}
 	assertNewWorkerSleepsStopped(t, sleepPIDs, sleepPIDsBeforeLostTask)
-	if output := runPosse(t, posseBinary, repoRoot, env, "setup", "--uninstall"); !strings.Contains(output, "uninstalled") {
+	if output := runPosse(t, posseBinary, repoRoot, env, "update", "--integrations", "--uninstall"); !strings.Contains(output, "uninstalled") {
 		t.Fatalf("isolated setup uninstall failed: %s", output)
 	}
 	for _, fixture := range []struct {

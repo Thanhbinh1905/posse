@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -10,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/execgroup"
 	"github.com/thanhbinh1905/posse/internal/store"
@@ -310,105 +308,6 @@ func (s *Service) maintainProjectWatch(ctx context.Context, db *store.DB, projec
 	return errors.Join(failures...)
 }
 
-func (s *Service) projectShow(ctx *axi.Context, args []string) error {
-	if len(args) > 1 {
-		return axi.Usage("project show takes at most one Project name")
-	}
-	db, _, err := s.openDB()
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	var project store.Project
-	if len(args) == 1 {
-		project, err = s.projectByName(ctx.Context, db, args[0])
-	} else {
-		project, err = s.projectForCWD(ctx.Context, db)
-	}
-	if err != nil {
-		return err
-	}
-	var cfg config.Config
-	if project.IsWorkspace() {
-		cfg, err = s.prepareProjectObservation(store.WithDeferrableWrites(ctx.Context), db, project)
-	} else {
-		cfg, err = s.prepareProjectInspection(store.WithDeferrableWrites(ctx.Context), db, project)
-	}
-	err = deferObservationContention(ctx, err, "Project observations were deferred; showing the last recorded state.")
-	if err != nil {
-		return err
-	}
-	if project.IsWorkspace() {
-		repos, err := s.projectRepoRows(ctx.Context, db, project, cfg)
-		if err != nil {
-			return err
-		}
-		return ctx.Print(axi.Object{{Key: "project", Value: project.Name}, {Key: "kind", Value: project.Kind}, {Key: "root", Value: project.Root}, {Key: "status", Value: project.Status}, {Key: "capabilities", Value: projectCapabilities(project.Kind)}, {Key: "repos", Value: repos}, {Key: "nested_repositories", Value: discoverNestedRepositories(ctx.Context, project.Root).object()}, {Key: "autonomy", Value: map[string]any{"review": defaultValue(cfg.Autonomy.Review, "ask"), "merge": defaultValue(cfg.Autonomy.Merge, "ask")}}, {Key: "lead", Value: s.leadStatus(ctx.Context, project)}, {Key: "help", Value: []any{"Run `posse config set repositories.<repo>.delivery pr --project " + project.Name + "` to change one member's delivery", "Run `posse config set repositories.<repo>.target_branch <branch> --project " + project.Name + "` to set one member's PR/MR target", "Run `posse project scan` after adding or removing a member repository"}}})
-	}
-	if project.IsDirectory() {
-		return ctx.Print(axi.Object{{Key: "project", Value: project.Name}, {Key: "kind", Value: project.Kind}, {Key: "root", Value: project.Root}, {Key: "status", Value: project.Status}, {Key: "capabilities", Value: projectCapabilities(project.Kind)}, {Key: "nested_repositories", Value: discoverNestedRepositories(ctx.Context, project.Root).object()}, {Key: "autonomy", Value: map[string]any{"review": defaultValue(cfg.Autonomy.Review, "ask"), "merge": defaultValue(cfg.Autonomy.Merge, "ask")}}, {Key: "lead", Value: s.leadStatus(ctx.Context, project)}, {Key: "help", Value: []any{"This Directory Project supports exploration and planning only; Posse runs no Tasks here", "After explicit User approval, run `posse project init --user-approved \"<User's words>\"` to enable Tasks, or add repositories inside it and run `posse project scan`"}}})
-	}
-	targetBranch, _ := configTargetBranch(cfg, "", project.DefaultBranch)
-	return ctx.Print(axi.Object{{Key: "project", Value: project.Name}, {Key: "root", Value: project.Root}, {Key: "default_branch", Value: project.DefaultBranch}, {Key: "target_branch", Value: targetBranch}, {Key: "status", Value: project.Status}, {Key: "capabilities", Value: projectCapabilities(project.Kind)}, {Key: "delivery", Value: projectMergeMode(ctx.Context, project, cfg)}, {Key: "autonomy", Value: map[string]any{"review": defaultValue(cfg.Autonomy.Review, "ask"), "merge": defaultValue(cfg.Autonomy.Merge, "ask")}}, {Key: "lead", Value: s.leadStatus(ctx.Context, project)}, {Key: "help", Value: []any{"Run `posse config set defaults.delivery \"local\" --project " + project.Name + "` to update Project settings", "Run `posse config set defaults.target_branch <branch> --project " + project.Name + "` to change the PR/MR target"}}})
-}
-
-func (s *Service) projectMove(ctx *axi.Context, args []string) error {
-	if len(args) != 2 {
-		return axi.Usage("project move requires <name> <new-root>")
-	}
-	db, _, err := s.openDB()
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	project, err := s.projectByName(ctx.Context, db, args[0])
-	if err != nil {
-		return err
-	}
-	if err := s.requireLead(ctx.Context, db, project); err != nil {
-		return err
-	}
-	newRoot, err := resolveProjectPath(args[1])
-	if err != nil {
-		return axi.Failure("project_move_invalid", "new Project path does not exist", false, err.Error())
-	}
-	if existing, lookupErr := db.ProjectByRoot(ctx.Context, newRoot); lookupErr == nil && existing.ID != project.ID {
-		return axi.Failure("project_root_taken", "another Project already uses the new root", false)
-	}
-	if project.IsWorkspace() {
-		if _, err := gitTop(ctx.Context, newRoot); err == nil {
-			return axi.Failure("project_move_invalid", "a workspace Project root cannot be inside a Git repository", false, "Pass the workspace folder that holds the member repositories")
-		}
-		if err := db.MoveProject(ctx.Context, project.ID, newRoot, ""); err != nil {
-			return err
-		}
-		project.Root = newRoot
-		result, err := s.rescanWorkspace(ctx.Context, db, project)
-		if err != nil {
-			return err
-		}
-		if err := s.regenerateProjects(ctx.Context, db); err != nil {
-			return err
-		}
-		return ctx.Print(axi.Object{{Key: "project", Value: project.Name}, {Key: "root", Value: newRoot}, {Key: "added", Value: result.Added}, {Key: "missing", Value: result.Missing}, {Key: "help", Value: []any{"Run `posse project show` to inspect its members"}}})
-	}
-	actualRoot, err := gitTop(ctx.Context, newRoot)
-	if err != nil || actualRoot != newRoot {
-		return axi.Failure("project_move_invalid", "new path must be the top-level Git checkout", false, "Pass the repository root")
-	}
-	branch, err := defaultBranch(ctx.Context, newRoot)
-	if err != nil {
-		return err
-	}
-	if err := db.MoveProject(ctx.Context, project.ID, newRoot, branch); err != nil {
-		return err
-	}
-	if err := s.regenerateProjects(ctx.Context, db); err != nil {
-		return err
-	}
-	return ctx.Print(axi.Object{{Key: "project", Value: project.Name}, {Key: "root", Value: newRoot}, {Key: "default_branch", Value: branch}, {Key: "help", Value: []any{"Run `posse` from the moved checkout to inspect the Project"}}})
-}
-
 func (s *Service) regenerateProjects(ctx context.Context, db *store.DB) error {
 	home, err := s.homePath()
 	if err != nil || store.ConfinedHome(home) {
@@ -461,14 +360,6 @@ func (s *Service) regenerateProjects(ctx context.Context, db *store.DB) error {
 		fmt.Fprintf(&out, "- Last activity: %s\n\n", time.UnixMilli(project.LastActivityAt).Local().Format(time.RFC3339))
 	}
 	return writeFile(filepath.Join(home, "projects.md"), []byte(out.String()))
-}
-
-func jsonRaw(data []byte) any {
-	var value any
-	if err := json.Unmarshal(data, &value); err != nil {
-		return string(data)
-	}
-	return value
 }
 
 func commandOutput(ctx context.Context, cwd string, command string) (string, error) {

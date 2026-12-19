@@ -99,42 +99,6 @@ func preferenceContentBytes(sources []preferenceSource) int {
 	return total
 }
 
-func preferenceSizeWarnings(home string, projects []store.Project) []doctorCheck {
-	if len(projects) == 0 {
-		projects = []store.Project{{}}
-	}
-	checks := []doctorCheck{}
-	for _, project := range projects {
-		scope := project.Name
-		if scope == "" {
-			scope = "User"
-		}
-		for _, role := range []string{"lead", "worker"} {
-			sources, err := preferenceSources(home, project, role)
-			if err != nil {
-				checks = append(checks, doctorCheck{
-					Name: "preferences " + scope + " " + role, Status: "warn", Detail: err.Error(),
-					Action: "Check the preferences file permissions and run `posse preferences show`",
-				})
-				continue
-			}
-			size := preferenceContentBytes(sources)
-			if size > preferenceWarningBytes {
-				action := "Run `posse preferences show` to inspect the sources"
-				if project.Name != "" {
-					action = "Run `posse preferences show --project " + project.Name + "` to inspect the sources"
-				}
-				checks = append(checks, doctorCheck{
-					Name: "preferences " + scope + " " + role, Status: "warn",
-					Detail: fmt.Sprintf("effective preferences content is %d bytes; review instructions above approximately %d bytes", size, preferenceWarningBytes),
-					Action: action,
-				})
-			}
-		}
-	}
-	return checks
-}
-
 func appendPreferenceInstructions(builtIn, role string, sources []preferenceSource) string {
 	custom := renderedPreferences(sources)
 	if custom == "" {
@@ -190,11 +154,14 @@ func (s *Service) optionalPreferenceProject(ctx *axi.Context, projectName string
 }
 
 func (s *Service) preferencesShow(ctx *axi.Context, args []string) error {
+	if len(args) > 0 && args[0] == "--path" {
+		return s.showPreferencePaths(ctx, args[1:])
+	}
 	return s.showPreferences(ctx, args)
 }
 
 func (s *Service) showPreferences(ctx *axi.Context, args []string) error {
-	command := "preferences show"
+	command := "config show preferences"
 	parsed, err := parseArgs(command, args, map[string]flagSpec{"project": {}})
 	if err != nil {
 		return err
@@ -232,7 +199,7 @@ func (s *Service) showPreferences(ctx *axi.Context, args []string) error {
 			row = append(row, axi.Field{Key: "warning", Value: fmt.Sprintf("effective preferences are %d bytes; review instructions above approximately %d bytes", bytes, preferenceWarningBytes)})
 		}
 		if hasLegacyPreferences(sources) {
-			warnings = append(warnings, fmt.Sprintf("Legacy playbook paths for %s are still loaded. Use `posse preferences move %s` to move the legacy file when the new destination is absent.", role, role))
+			warnings = append(warnings, fmt.Sprintf("Legacy playbook paths for %s are still loaded. Use `posse config set preferences --move %s` to move the legacy file when the new destination is absent.", role, role))
 		}
 		roles = append(roles, row)
 	}
@@ -242,16 +209,19 @@ func (s *Service) showPreferences(ctx *axi.Context, args []string) error {
 		{Key: "scope", Value: scope},
 		{Key: rolesKey, Value: roles},
 		{Key: "warnings", Value: warnings},
-		{Key: "help", Value: []any{"Run `posse preferences path lead|worker` to locate source files"}},
+		{Key: "help", Value: []any{"Run `posse config show preferences --path lead|worker` to locate source files"}},
 	})
 }
 
 func (s *Service) preferencesSet(ctx *axi.Context, args []string) error {
+	if len(args) > 0 && args[0] == "--move" {
+		return s.preferencesMove(ctx, args[1:])
+	}
 	return s.setPreferences(ctx, args)
 }
 
 func (s *Service) setPreferences(ctx *axi.Context, args []string) error {
-	command := "preferences set"
+	command := "config set preferences"
 	parsed, err := parseArgs(command, args, map[string]flagSpec{"file": {}, "project": {}, "user-approved": {}})
 	if err != nil {
 		return err
@@ -303,9 +273,9 @@ func (s *Service) setPreferences(ctx *axi.Context, args []string) error {
 	}
 	warnings := []any{}
 	if fileExists(legacyPath) {
-		warnings = append(warnings, fmt.Sprintf("Legacy preferences remain loaded from %s. Inspect both files with `posse preferences show`; because the canonical destination now exists, combine their contents manually and remove the legacy file only after confirming the merged preferences.", legacyPath))
+		warnings = append(warnings, fmt.Sprintf("Legacy preferences remain loaded from %s. Inspect both files with `posse config show preferences`; because the canonical destination now exists, combine their contents manually and remove the legacy file only after confirming the merged preferences.", legacyPath))
 	}
-	help := "Run `posse preferences show"
+	help := "Run `posse config show preferences"
 	if project.Name != "" {
 		help += " --project " + project.Name
 	}
@@ -391,12 +361,8 @@ func (s *Service) preferenceApprovalProject(ctx context.Context, db *store.DB, p
 	}
 }
 
-func (s *Service) preferencesPath(ctx *axi.Context, args []string) error {
-	return s.showPreferencePaths(ctx, args)
-}
-
 func (s *Service) showPreferencePaths(ctx *axi.Context, args []string) error {
-	command := "preferences path"
+	command := "config show preferences --path"
 	parsed, err := parseArgs(command, args, map[string]flagSpec{"project": {}})
 	if err != nil {
 		return err
@@ -435,17 +401,17 @@ func (s *Service) showPreferencePaths(ctx *axi.Context, args []string) error {
 		{Key: "role", Value: parsed.Positionals[0]},
 		{Key: "sources", Value: rows},
 		{Key: "warnings", Value: warnings},
-		{Key: "help", Value: []any{"Run `posse preferences show` to inspect effective instructions and source headers"}},
+		{Key: "help", Value: []any{"Run `posse config show preferences` to inspect effective instructions and source headers"}},
 	})
 }
 
 func (s *Service) preferencesMove(ctx *axi.Context, args []string) error {
-	parsed, err := parseArgs("preferences move", args, map[string]flagSpec{"project": {}, "user-approved": {}})
+	parsed, err := parseArgs("config set preferences --move", args, map[string]flagSpec{"project": {}, "user-approved": {}})
 	if err != nil {
 		return err
 	}
 	if len(parsed.Positionals) != 1 || (parsed.Positionals[0] != "lead" && parsed.Positionals[0] != "worker") {
-		return axi.Usage("preferences move requires lead|worker")
+		return axi.Usage("config set preferences --move requires lead|worker")
 	}
 	role := parsed.Positionals[0]
 	db, home, err := s.openDB()
@@ -468,15 +434,15 @@ func (s *Service) preferencesMove(ctx *axi.Context, args []string) error {
 	legacyInfo, err := os.Lstat(legacyPath)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return axi.Failure("preference_legacy_missing", "no legacy preferences file exists at "+legacyPath, false, "Run `posse preferences path "+role+"` to inspect the available files")
+			return axi.Failure("preference_legacy_missing", "no legacy preferences file exists at "+legacyPath, false, "Run `posse config show preferences --path "+role+"` to inspect the available files")
 		}
 		return err
 	}
 	if !legacyInfo.Mode().IsRegular() {
-		return axi.Failure("preference_legacy_not_regular", "legacy preferences must be a regular file to move: "+legacyPath, false, "Copy its reviewed contents to the canonical preferences path with `posse preferences set`")
+		return axi.Failure("preference_legacy_not_regular", "legacy preferences must be a regular file to move: "+legacyPath, false, "Copy its reviewed contents to the canonical preferences path with `posse config set preferences`")
 	}
 	if _, err := os.Lstat(targetPath); err == nil {
-		return axi.Failure("preference_destination_exists", "refusing to overwrite preferences at "+targetPath, false, "Review both files, combine their contents with `posse preferences set`, then remove the legacy file only after confirming the merged preferences")
+		return axi.Failure("preference_destination_exists", "refusing to overwrite preferences at "+targetPath, false, "Review both files, combine their contents with `posse config set preferences`, then remove the legacy file only after confirming the merged preferences")
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -510,7 +476,7 @@ func (s *Service) preferencesMove(ctx *axi.Context, args []string) error {
 		{Key: "from", Value: legacyPath},
 		{Key: "to", Value: targetPath},
 		{Key: "approval_recorded", Value: approvalProjectID != 0},
-		{Key: "help", Value: []any{"Run `posse preferences show" + projectOption(project) + "` to inspect the result"}},
+		{Key: "help", Value: []any{"Run `posse config show preferences" + projectOption(project) + "` to inspect the result"}},
 	})
 }
 

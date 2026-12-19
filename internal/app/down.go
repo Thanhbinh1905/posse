@@ -207,7 +207,7 @@ func (s *Service) validateDownRequest(ctx context.Context, db *store.DB, execute
 		return downRequest{}, axi.Failure("tasks_merging", fmt.Sprintf("Project %s has Tasks merging: %s", project.Name, strings.Join(blocking, ", ")), false, "Wait for the merge to finish, then run `posse down --plan` again")
 	}
 	if len(blocking) > 0 {
-		return downRequest{}, axi.Failure("tasks_open", fmt.Sprintf("Project %s still has running Tasks: %s", project.Name, strings.Join(blocking, ", ")), false, "Finish or teardown them first; `posse list` shows them")
+		return downRequest{}, axi.Failure("tasks_open", fmt.Sprintf("Project %s still has running Tasks: %s", project.Name, strings.Join(blocking, ", ")), false, "Finish or teardown them first; `posse status` shows them")
 	}
 	if s.Herdr == nil {
 		return downRequest{}, axi.Failure("herdr_unavailable", "Herdr adapter is not configured", true)

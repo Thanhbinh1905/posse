@@ -162,7 +162,7 @@ func (s *Service) refillQueuedTasks(ctx context.Context, db *store.DB, project s
 				if len(closed) > 0 {
 					ref := taskIDString(queued.Seq)
 					notice := store.Notice{ProjectID: project.ID, TaskID: queued.ID, Kind: "task_stuck", CreatedAt: currentTime(),
-						Summary:  fmt.Sprintf("%s cannot start. A Task closed before meeting the prerequisite: %s. Run `posse queue prerequisites %s --after <task:milestone>` or use `--clear`.", ref, strings.Join(closed, ", "), ref),
+						Summary:  fmt.Sprintf("%s cannot start. A Task closed before meeting the prerequisite: %s. Close %s and start a new Task with the correct prerequisites.", ref, strings.Join(closed, ", "), ref),
 						DataJSON: marshalJSON(map[string]any{"posture": "dependency_closed", "prerequisites": closed})}
 					if _, err := db.RaiseNotice(ctx, notice, "dependency_closed:"+strings.Join(closed, ",")); err != nil {
 						return admitted, err

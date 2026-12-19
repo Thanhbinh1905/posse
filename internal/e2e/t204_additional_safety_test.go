@@ -22,7 +22,7 @@ import (
 // outcome, not just the foreground CLI's exit status.
 func showAfterActiveTeardown(t *testing.T, f *prLifecycleFixture, taskID string) string {
 	t.Helper()
-	command := exec.Command(f.binary, "show", taskID)
+	command := exec.Command(f.binary, "status", taskID)
 	command.Dir, command.Env = f.repo, f.leadEnv
 	output, err := command.CombinedOutput()
 	result, err := finishShowAfterTeardown(t, f, taskID, output, err)
@@ -38,7 +38,7 @@ func finishShowAfterTeardown(t *testing.T, f *prLifecycleFixture, taskID string,
 		task, taskErr := f.db.Task(context.Background(), f.project.ID, taskID)
 		stateRaceDuringTeardown := strings.Contains(string(output), "Task state changed concurrently") && taskErr == nil && (legacyState(task) == stateMerged || legacyState(task) == stateTornDown)
 		if !stateRaceDuringTeardown {
-			return "", fmt.Errorf("posse show %s: %w\n%s\nTask=%#v (%v)", taskID, err, output, task, taskErr)
+			return "", fmt.Errorf("posse status %s: %w\n%s\nTask=%#v (%v)", taskID, err, output, task, taskErr)
 		}
 	}
 	if !waitForCondition(30*time.Second, func() bool {
@@ -49,11 +49,11 @@ func finishShowAfterTeardown(t *testing.T, f *prLifecycleFixture, taskID string,
 		notices, noticeErr := f.db.Notices(context.Background(), f.project.ID, false)
 		return "", fmt.Errorf("Task %s Teardown did not finish: task=%#v taskErr=%v Notices=%#v noticeErr=%v show=%s", taskID, task, taskErr, notices, noticeErr, output)
 	}
-	command := exec.Command(f.binary, "show", taskID)
+	command := exec.Command(f.binary, "status", taskID)
 	command.Dir, command.Env = f.repo, f.leadEnv
 	result, err := command.CombinedOutput()
 	if err != nil {
-		return "", fmt.Errorf("posse show %s after Teardown: %w\n%s", taskID, err, result)
+		return "", fmt.Errorf("posse status %s after Teardown: %w\n%s", taskID, err, result)
 	}
 	return string(result), nil
 }
@@ -97,7 +97,7 @@ func TestShowWaitsForDeferredTeardown(t *testing.T) {
 	if _, err := client.Run(ctx, "pane", "report-agent", task.PaneID, "--source", "posse.fake", "--agent", "claude", "--state", "idle", "--agent-session-id", "7f78f9b4-a44b-4c86-844b-6cb5c0dc9d4a"); err != nil {
 		t.Fatal(err)
 	}
-	command := exec.Command(f.binary, "show", "t1")
+	command := exec.Command(f.binary, "status", "t1")
 	command.Dir, command.Env = f.repo, f.leadEnv
 	output, showErr := command.CombinedOutput()
 	if showErr != nil || !strings.Contains(string(output), "observations were deferred") {

@@ -109,7 +109,7 @@ func TestPRMergeLifecycleAndExternalMerge(t *testing.T) {
 	// assertions below, rather than racing an independent in-flight poll.
 	stopBackgroundWatch(t, fixture)
 	fixture.writeGraphQL(t, "pr1", "OPEN", "SUCCESS", "APPROVED", "MERGEABLE", "", first.GatedSHA)
-	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "show", "t1")
+	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "status", "t1")
 	fixture.requireNotice(t, "t1", "merge_ready")
 	if output := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "merge", "t1", "--execute", "--user-approved", "User approved the PR merge"); !strings.Contains(output, "merging") {
 		t.Fatalf("approved PR merge did not call GitHub: %s", output)
@@ -157,7 +157,7 @@ func TestPRMergeLifecycleAndExternalMerge(t *testing.T) {
 	fixture.writeGraphQL(t, "pr2", "MERGED", "SUCCESS", "APPROVED", "MERGEABLE", mergeTwo, second.GatedSHA)
 	time.Sleep(5 * time.Millisecond)
 	offlineEnv := setEnv(fixture.leadEnv, "HERDR_SOCKET_PATH", filepath.Join(fixture.root, "offline-herdr.sock"))
-	runPosse(t, fixture.binary, fixture.repo, offlineEnv, "show", "t2")
+	runPosse(t, fixture.binary, fixture.repo, offlineEnv, "status", "t2")
 	fixture.waitTaskState(t, "t2", stateMerged)
 	second = fixture.mustTask(t, "t2")
 	if legacyState(second) != stateMerged || second.MergedRef != mergeTwo {
@@ -247,7 +247,7 @@ func TestExpiredQueuedMessageCrashRaisesNotice(t *testing.T) {
 		t.Fatalf("queued instruction changed before the controlled delivery owner: status=%q err=%v", queuedStatus, err)
 	}
 
-	owner := exec.Command(fixture.binary, "list")
+	owner := exec.Command(fixture.binary, "status")
 	owner.Dir = fixture.repo
 	owner.Env = setEnv(fixture.leadEnv, "POSSE_INTENT_CRASH_AT", "send:before:message.prompt")
 	output, err := owner.CombinedOutput()
@@ -277,16 +277,16 @@ func TestExpiredQueuedMessageCrashRaisesNotice(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 3 {
-		runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "list")
+		runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "status")
 	}
-	show := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "--json", "show", "t1", "--full")
+	show := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "--json", "status", "t1", "--full")
 	for _, expected := range []string{"uncertain_messages", strconv.FormatInt(messageID, 10), body} {
 		if !strings.Contains(show, expected) {
 			t.Fatalf("Task inspection omitted uncertain instruction %q: %s", expected, show)
 		}
 	}
 	watch := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "inbox")
-	for _, expected := range []string{"message_delivery_uncertain", "#" + strconv.FormatInt(messageID, 10), body, "posse peek t1", "posse show t1 --full"} {
+	for _, expected := range []string{"message_delivery_uncertain", "#" + strconv.FormatInt(messageID, 10), body, "posse status t1 --full"} {
 		if !strings.Contains(watch, expected) {
 			t.Fatalf("inbox omitted actionable uncertainty %q: %s", expected, watch)
 		}
@@ -383,7 +383,7 @@ func TestExternalMergeDuringFollowUpWithMovedTaskBranch(t *testing.T) {
 		t.Fatalf("merged PR identity changed: %#v", current)
 	}
 	for i := 0; i < 2; i++ {
-		runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "show", "t1")
+		runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "status", "t1")
 	}
 	// A new CLI process opens the same database after the first observation.
 	calls, err := os.ReadFile(fixture.ghLog)
@@ -480,9 +480,9 @@ func TestPRPollPartialGraphQLFailureDoesNotStarveMergedWorker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, command := range [][]string{{"show", "t1"}, {"show", "t1"}, {"list"}} {
+	for _, command := range [][]string{{"status", "t1"}, {"status"}} {
 		time.Sleep(5 * time.Millisecond)
-		if command[0] == "show" {
+		if len(command) == 2 {
 			showAfterActiveTeardown(t, fixture, "t1")
 		} else {
 			runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, command...)
@@ -575,7 +575,7 @@ func TestWorkerExitedDoneTaskWithOpenPRCanBeDiscarded(t *testing.T) {
 		t.Fatalf("remove exited Worker pane before observation: %v", err)
 	}
 	stopBackgroundWatch(t, fixture)
-	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "list")
+	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "status")
 
 	current := fixture.mustTask(t, "t1")
 	if legacyState(current) != stateDone || current.PRURL != prURL {
@@ -611,7 +611,7 @@ func TestApprovedDiscardClosesAndVerifiesRecordedPR(t *testing.T) {
 		t.Fatalf("close the exited Task pane before discard: %v", err)
 	}
 
-	output := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "teardown", "t1", "--discard", "--user-approved", "User approved discarding this Task")
+	output := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "close", "t1", "--discard", "--quote", "User approved discarding this Task")
 	if !strings.Contains(output, "torn-down") {
 		t.Fatalf("approved discard did not complete after closing the PR: %s", output)
 	}
@@ -645,7 +645,7 @@ func TestWatchCloseObservationDuringDiscardTeardownIsObsoleted(t *testing.T) {
 	}
 	closeStarted := filepath.Join(fixture.root, "gh-close-started")
 	closeRelease := filepath.Join(fixture.root, "gh-close-release")
-	command := exec.Command(fixture.binary, "teardown", "t1", "--discard", "--user-approved", "User approved discarding this Task")
+	command := exec.Command(fixture.binary, "close", "t1", "--discard", "--quote", "User approved discarding this Task")
 	command.Dir = fixture.repo
 	command.Env = setEnv(fixture.leadEnv, "POSSE_TEST_GH_CLOSE_STARTED", closeStarted)
 	command.Env = setEnv(command.Env, "POSSE_TEST_GH_CLOSE_RELEASE", closeRelease)
@@ -670,8 +670,8 @@ func TestWatchCloseObservationDuringDiscardTeardownIsObsoleted(t *testing.T) {
 	// This concurrent observation is the Watch side of the close/Teardown
 	// race: it records the now-closed PR and raises its normal follow-up.
 	fixture.writeGraphQL(t, "pr1", "CLOSED", "PENDING", "REVIEW_REQUIRED", "MERGEABLE", "", task.GatedSHA)
-	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "show", "t1")
-	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "show", "t1")
+	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "status", "t1")
+	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "status", "t1")
 	fixture.requireNotice(t, "t1", "pr_closed")
 	if err := os.WriteFile(closeRelease, []byte("release\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -698,7 +698,7 @@ func TestMergeReadyNoticeWhileTaskIsDoneRaisesDecision(t *testing.T) {
 		t.Fatal(err)
 	}
 	fixture.writeGraphQL(t, "pr1", "OPEN", "SUCCESS", "APPROVED", "MERGEABLE", "", task.GatedSHA)
-	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "show", "t1")
+	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "status", "t1")
 	fixture.requireNotice(t, "t1", "merge_ready")
 	decisions, err := fixture.db.Decisions(context.Background(), fixture.project.ID, true)
 	if err != nil || len(decisions) != 1 || decisions[0].Kind != "merge" {
@@ -720,7 +720,7 @@ func TestMergeReadyDecisionBackfillsAfterDeferredReconciliation(t *testing.T) {
 		_ = writer.Rollback()
 		t.Fatal(err)
 	}
-	command := exec.Command(fixture.binary, "show", "t1")
+	command := exec.Command(fixture.binary, "status", "t1")
 	command.Dir, command.Env = fixture.repo, fixture.leadEnv
 	output, commandErr := command.CombinedOutput()
 	if err := writer.Rollback(); err != nil {
@@ -729,7 +729,7 @@ func TestMergeReadyDecisionBackfillsAfterDeferredReconciliation(t *testing.T) {
 	if commandErr != nil || !strings.Contains(string(output), "Project observations were deferred") {
 		t.Fatalf("store contention did not defer reconciliation: err=%v output=%s", commandErr, output)
 	}
-	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "show", "t1")
+	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "status", "t1")
 	var noticeID int64
 	if err := fixture.db.QueryRowContext(context.Background(), `SELECT id FROM notices WHERE task_id=? AND kind='merge_ready' ORDER BY id DESC LIMIT 1`, task.ID).Scan(&noticeID); err != nil {
 		t.Fatalf("PR watch did not persist merge_ready while Task was merging: %v", err)
@@ -742,7 +742,7 @@ func TestMergeReadyDecisionBackfillsAfterDeferredReconciliation(t *testing.T) {
 	if err := fixture.db.AdvanceDecisionNoticeCursor(context.Background(), fixture.project.ID, noticeID); err != nil {
 		t.Fatal(err)
 	}
-	output = []byte(runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "decisions"))
+	output = []byte(runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "status"))
 	decisions, err := fixture.db.Decisions(context.Background(), fixture.project.ID, true)
 	if err != nil || len(decisions) != 1 || decisions[0].Kind != "merge" {
 		t.Fatalf("merge Decision was not recovered after deferred reconciliation: decisions=%#v err=%v output=%s", decisions, err, output)
@@ -757,16 +757,16 @@ func TestDiscardDecisionApprovedWithQuoteClosesUnmergedPR(t *testing.T) {
 	defer fixture.db.Close()
 	task := prepareDiscardPRTask(t, fixture)
 	fixture.writeGraphQL(t, "pr1", "OPEN", "SUCCESS", "APPROVED", "MERGEABLE", "", task.GatedSHA)
-	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "show", "t1")
+	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "status", "t1")
 	fixture.requireNotice(t, "t1", "merge_ready")
-	command := exec.Command(fixture.binary, "teardown", "t1", "--discard")
+	command := exec.Command(fixture.binary, "close", "t1", "--discard")
 	command.Dir, command.Env = fixture.repo, fixture.leadEnv
 	if output, err := command.CombinedOutput(); err == nil || !strings.Contains(string(output), "discard_needs_quote") {
 		t.Fatalf("discard without a quote did not ask the User: err=%v output=%s", err, output)
 	}
 	fixture.requireNotice(t, "t1", "discard_ready")
-	output := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "decisions")
-	t.Logf("posse decisions:\n%s", output)
+	output := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "status")
+	t.Logf("posse status:\n%s", output)
 	decisions, err := fixture.db.Decisions(context.Background(), fixture.project.ID, true)
 	if err != nil || len(decisions) != 2 || decisions[0].Kind != "merge" || decisions[1].Kind != "discard" || strings.Join(decisions[1].Options, ",") != "approve,keep" {
 		t.Fatalf("pending Decisions = %#v, %v; want merge then discard", decisions, err)
@@ -799,7 +799,7 @@ func TestApprovedDiscardKeepsSandboxHeldWhenPRCloseFails(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	command := exec.Command(fixture.binary, "teardown", "t1", "--discard", "--user-approved", "User approved discarding this Task")
+	command := exec.Command(fixture.binary, "close", "t1", "--discard", "--quote", "User approved discarding this Task")
 	command.Dir, command.Env = fixture.repo, fixture.leadEnv
 	output, err := command.CombinedOutput()
 	if err == nil || !strings.Contains(string(output), "teardown_incomplete") || !strings.Contains(string(output), "keeps the Sandbox held") {
@@ -833,7 +833,7 @@ func TestApprovedDiscardRefusesMergedPR(t *testing.T) {
 	task := prepareDiscardPRTask(t, fixture)
 	fixture.writeGraphQL(t, "pr1", "MERGED", "SUCCESS", "APPROVED", "MERGEABLE", "merge-sha", task.GatedSHA)
 
-	command := exec.Command(fixture.binary, "teardown", "t1", "--discard", "--user-approved", "User approved discarding this Task")
+	command := exec.Command(fixture.binary, "close", "t1", "--discard", "--quote", "User approved discarding this Task")
 	command.Dir, command.Env = fixture.repo, fixture.leadEnv
 	output, err := command.CombinedOutput()
 	if err == nil || !strings.Contains(string(output), "pr_merged") {
@@ -914,7 +914,7 @@ func TestMergedPRCloseKeepsUnmergedFollowUp(t *testing.T) {
 				}
 				return
 			}
-			command := exec.Command(f.binary, "show", "t1")
+			command := exec.Command(f.binary, "status", "t1")
 			command.Dir, command.Env = f.repo, f.leadEnv
 			output, _ := command.CombinedOutput()
 			if task := f.mustTask(t, "t1"); legacyState(task) != stateMerged || task.MergedRef != merge {
@@ -1762,7 +1762,7 @@ func (fixture *prLifecycleFixture) waitTaskState(t *testing.T, taskID string, wa
 	}
 }
 
-// showUntilGreen runs `posse show` until the newest observation of the Task
+// showUntilGreen runs `posse status` until the newest observation of the Task
 // records green checks at head. A poll skips silently while the live watch
 // holds the Project's poll claim, and that in-flight poll may have read the
 // forge before the fixture changed, so one show does not guarantee an
@@ -1771,7 +1771,7 @@ func (fixture *prLifecycleFixture) showUntilGreen(t *testing.T, taskID, head str
 	t.Helper()
 	task := fixture.mustTask(t, taskID)
 	if !waitForCondition(30*time.Second, func() bool {
-		runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "show", taskID)
+		runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "status", taskID)
 		observation, err := fixture.db.LatestPRObservation(context.Background(), task.ID)
 		return err == nil && observation.HeadSHA == head && decodeChecksState(observation.Checks) == "SUCCESS" && observation.Mergeable == "MERGEABLE"
 	}) {

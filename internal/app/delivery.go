@@ -80,7 +80,7 @@ func (s *Service) raiseExpiredMessageDeliveryNotices(ctx context.Context, db *st
 func (s *Service) createMessageDeliveryUncertainNotice(ctx context.Context, db *store.DB, projectID int64, taskSeq int, message store.Message) (bool, error) {
 	task := taskIDString(taskSeq)
 	preview := clipRunes(strings.Join(strings.Fields(message.Body), " "), 48)
-	summary := fmt.Sprintf("Message #%d for %s may not have reached the Worker. Inspect with `posse peek %s` and `posse show %s --full`; send a replacement only if absent. Instruction: %q", message.ID, task, task, task, preview)
+	summary := fmt.Sprintf("Message #%d for %s may not have reached the Worker. Inspect with `posse status %s --full`; send a replacement only if absent. Instruction: %q", message.ID, task, task, preview)
 	created, err := db.CreateMessageDeliveryUncertainNotice(ctx, projectID, message.TaskID, message.ID, summary, message.Body)
 	return created, err
 }

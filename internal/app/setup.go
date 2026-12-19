@@ -110,15 +110,15 @@ func (s *Service) setup(ctx *axi.Context, args []string) error {
 	for _, arg := range args {
 		flag := strings.SplitN(arg, "=", 2)[0]
 		if flag == "--sidebar-layout" || flag == "--no-sidebar-layout" {
-			return axi.Usage(flag + " was removed; posse setup no longer configures the Herdr Agents sidebar")
+			return axi.Usage(flag + " was removed; posse update --integrations no longer configures the Herdr Agents sidebar")
 		}
 	}
-	parsed, err := parseArgs("setup", args, map[string]flagSpec{"check": {boolean: true}, "uninstall": {boolean: true}, "human": {boolean: true}, "exit-code": {boolean: true}, "recommended-skills": {boolean: true}, "no-recommended-skills": {boolean: true}, "global-skills": {boolean: true}, "remove-global-skills": {boolean: true}, "binary": {}})
+	parsed, err := parseArgs("update --integrations", args, map[string]flagSpec{"check": {boolean: true}, "uninstall": {boolean: true}, "human": {boolean: true}, "exit-code": {boolean: true}, "recommended-skills": {boolean: true}, "no-recommended-skills": {boolean: true}, "global-skills": {boolean: true}, "remove-global-skills": {boolean: true}, "binary": {}})
 	if err != nil {
 		return err
 	}
 	if len(parsed.Positionals) != 0 || parsed.Bool("check") && parsed.Bool("uninstall") || parsed.Bool("global-skills") && parsed.Bool("remove-global-skills") || parsed.Bool("uninstall") && (parsed.Bool("global-skills") || parsed.Bool("remove-global-skills")) {
-		return axi.Usage("setup accepts either --check or --uninstall and at most one of --global-skills or --remove-global-skills")
+		return axi.Usage("update --integrations accepts either --check or --uninstall and at most one of --global-skills or --remove-global-skills")
 	}
 	human := parsed.Bool("human")
 	if human && (parsed.Bool("uninstall") || ctx.JSON) {
@@ -128,7 +128,7 @@ func (s *Service) setup(ctx *axi.Context, args []string) error {
 		return axi.Usage("recommended skills flags apply only when installing setup, and not together")
 	}
 	if parsed.Bool("exit-code") && !parsed.Bool("check") {
-		return axi.Usage("--exit-code applies only to setup --check")
+		return axi.Usage("--exit-code applies only to update --integrations --check")
 	}
 	home, err := s.homePath()
 	if err != nil {
@@ -181,7 +181,7 @@ func (s *Service) setup(ctx *axi.Context, args []string) error {
 	if err == nil && run.applied && recommendedSkillsOffered(run.plan) && !parsed.Bool("no-recommended-skills") {
 		confirmed := parsed.Bool("recommended-skills")
 		if !confirmed && !human && setupInputIsTerminal() {
-			fmt.Fprint(ctx.Out, "Install the recommended workflow skills for every role into your config? Choose individually with `posse skills add` [y/N] ")
+			fmt.Fprint(ctx.Out, "Install the recommended workflow skills for every role into your config? [y/N] ")
 			answer, _ := bufio.NewReader(os.Stdin).ReadString('\n')
 			confirmed = strings.EqualFold(strings.TrimSpace(answer), "y")
 		}
@@ -205,7 +205,7 @@ func (s *Service) setup(ctx *axi.Context, args []string) error {
 	plan := renderSetupPlan(run.plan)
 	if !run.applied {
 		if !human {
-			if err := ctx.Print(axi.Object{{Key: "plan", Value: plan}, {Key: "prerequisites", Value: run.prerequisites}, {Key: "available_agent_kinds", Value: run.inspection.AvailableKinds}, {Key: "changed", Value: []any{}}, {Key: "help", Value: []any{"Codex will ask once to trust the new hook", "Global skills are optional: use `posse setup --global-skills` to install them", "Run `posse setup` to apply this plan"}}}); err != nil {
+			if err := ctx.Print(axi.Object{{Key: "plan", Value: plan}, {Key: "prerequisites", Value: run.prerequisites}, {Key: "available_agent_kinds", Value: run.inspection.AvailableKinds}, {Key: "changed", Value: []any{}}, {Key: "help", Value: []any{"Codex will ask once to trust the new hook", "Global skills are optional: use `posse update --integrations --global-skills` to install them", "Run `posse update --integrations` to apply this plan"}}}); err != nil {
 				return err
 			}
 		}
@@ -217,7 +217,7 @@ func (s *Service) setup(ctx *axi.Context, args []string) error {
 	if human {
 		return nil
 	}
-	return ctx.Print(axi.Object{{Key: "plan", Value: plan}, {Key: "prerequisites", Value: run.prerequisites}, {Key: "available_agent_kinds", Value: run.inspection.AvailableKinds}, {Key: "changed", Value: run.changed}, {Key: "manifest", Value: run.manifestPath}, {Key: "help", Value: []any{"Codex will ask once to trust the new hook", "Global skills are optional: use `posse setup --global-skills` to install them", "Run `posse doctor` to verify the installed hooks and integrations"}}})
+	return ctx.Print(axi.Object{{Key: "plan", Value: plan}, {Key: "prerequisites", Value: run.prerequisites}, {Key: "available_agent_kinds", Value: run.inspection.AvailableKinds}, {Key: "changed", Value: run.changed}, {Key: "manifest", Value: run.manifestPath}, {Key: "help", Value: []any{"Codex will ask once to trust the new hook", "Global skills are optional: use `posse update --integrations --global-skills` to install them", "Run `posse update --integrations --check` to verify the installed hooks and integrations"}}})
 }
 
 // runSetup inspects the machine and, when apply is set, applies the plan. A
@@ -497,7 +497,7 @@ func recommendedSkillsOfferRow(home string, plan []map[string]any, noRecommended
 			return row, true
 		}
 		row["action"] = "keep"
-		row["status"] = fmt.Sprintf("%d recommended skills are not in config; run `posse skills add` to pick them", missing)
+		row["status"] = fmt.Sprintf("%d recommended skills are not in config; run `posse update --integrations --recommended-skills` to install them", missing)
 	}
 	return row, true
 }
@@ -534,13 +534,13 @@ func skillSetupPlanRow(name, version string, dirs setupDirs, records []setupSkil
 	if mode == "" {
 		if skillRecordHasUnmodifiedOwnedParts(previous) {
 			row["action"] = "offer_removal"
-			row["note"] = "optional removal: run `posse setup --remove-global-skills`"
+			row["note"] = "optional removal: run `posse update --integrations --remove-global-skills`"
 		} else if recordExists {
 			row["action"] = "preserve"
 			row["note"] = "modified or foreign skill files are preserved"
 		} else {
 			row["action"] = "offer_global"
-			row["note"] = "optional global install: run `posse setup --global-skills`"
+			row["note"] = "optional global install: run `posse update --integrations --global-skills`"
 		}
 		return row
 	}
@@ -724,7 +724,7 @@ func validateSetupPlan(plan []map[string]any) error {
 	for _, row := range plan {
 		action, _ := row["action"].(string)
 		if action == "conflict" {
-			return axi.Failure("setup_path_conflict", "setup would overwrite an unmanaged path", false, fmt.Sprint(row["target"]), "Move that path aside, then rerun `posse setup`")
+			return axi.Failure("setup_path_conflict", "setup would overwrite an unmanaged path", false, fmt.Sprint(row["target"]), "Move that path aside, then rerun `posse update --integrations`")
 		}
 		if action == "invalid" {
 			if row["step"] == "session_start_hook" {
@@ -2393,40 +2393,6 @@ func removeCreatedDirs(paths []string) {
 	for _, path := range unique {
 		_ = os.Remove(path)
 	}
-}
-
-func jsonHasFailure(data []byte) bool {
-	var decoded any
-	if json.Unmarshal(data, &decoded) != nil {
-		return strings.Contains(strings.ToLower(string(data)), "error") || strings.Contains(strings.ToLower(string(data)), "failed")
-	}
-	var walk func(any) bool
-	walk = func(value any) bool {
-		switch item := value.(type) {
-		case map[string]any:
-			for key, nested := range item {
-				if key == "error" && nested != nil && nested != "" {
-					return true
-				}
-				if key == "status" {
-					if text, ok := nested.(string); ok && (text == "failed" || text == "error") {
-						return true
-					}
-				}
-				if walk(nested) {
-					return true
-				}
-			}
-		case []any:
-			for _, nested := range item {
-				if walk(nested) {
-					return true
-				}
-			}
-		}
-		return false
-	}
-	return walk(decoded)
 }
 
 type setupHookTarget struct {

@@ -58,7 +58,7 @@ func (w *observationWorkload) runWatchs(t *testing.T, f *prLifecycleFixture, cou
 		go func() {
 			defer wait.Done()
 			for time.Now().Before(deadline) {
-				command := exec.Command(f.binary, "list")
+				command := exec.Command(f.binary, "status")
 				command.Dir, command.Env = f.repo, f.leadEnv
 				if output, err := command.CombinedOutput(); err != nil {
 					t.Errorf("foreground producer: %v\n%s", err, output)
@@ -299,7 +299,7 @@ func TestObservationWorkloadCountersAreDeterministic(t *testing.T) {
 	produce := func(times int) {
 		for i := 0; i < times; i++ {
 			before := forgeCalls(t, f)
-			command := exec.Command(f.binary, "list")
+			command := exec.Command(f.binary, "status")
 			command.Dir, command.Env = f.repo, f.leadEnv
 			if output, err := command.CombinedOutput(); err != nil {
 				t.Fatalf("producer: %v\n%s", err, output)

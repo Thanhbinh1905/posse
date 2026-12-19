@@ -18,10 +18,10 @@ You are the User's setup assistant. The User decides every value; you recommend,
 
 The installer normally applies machine setup already; this step verifies it.
 
-1. Run `posse setup --check`. If required setup is complete, move on to global config. Global skills are not installed by default; ask whether the User wants ordinary agent sessions to know Posse, and only after a yes run `posse setup --global-skills`.
-2. Otherwise (for example, installed with `--no-setup`), tell the User in plain words what the remaining rows will install or change, and with their go-ahead run `posse setup`. If setup or `posse doctor` finds unchanged Posse-owned global skills, offer `posse setup --remove-global-skills`; never remove them without the User's explicit command.
+1. Run `posse update --integrations --check`. If required setup is complete, move on to global config. Global skills are not installed by default; ask whether the User wants ordinary agent sessions to know Posse, and only after a yes run `posse update --integrations --global-skills`.
+2. Otherwise (for example, installed with `--no-setup`), tell the User in plain words what the remaining rows will install or change, and with their go-ahead run `posse update --integrations`. If the check finds unchanged Posse-owned global skills, offer `posse update --integrations --remove-global-skills`; never remove them without the User's explicit command.
 
-Done when `posse setup --check` reports nothing left to change.
+Done when `posse update --integrations --check` reports nothing left to change.
 
 ## 2. Global config
 
@@ -39,19 +39,19 @@ Done when every topic has either a written value or the User's explicit "keep th
 
 Ask which Git repositories or Workspace folder the User wants Posse to manage. A folder without Git can host a Directory Project Lead for exploration and planning, but Posse runs no Tasks there. A Workspace Project lets one Task change several Members. For each Project, from its root:
 
-1. Run `posse project add` for a repository or Workspace (add `--name` if the User wants a different name, or on `name_taken`). Show the User the detected Members; for a Workspace, ask whether any Member should Merge differently and set `repositories.<repo>.delivery` with `--project`.
+1. Run `posse up` for a repository or Workspace (add `--name` if the User wants a different name, or on `name_taken`). Show the User the detected Members; for a Workspace, ask whether any Member should Merge differently and set `repositories.<repo>.delivery` with `--project`.
 2. Ask about the Project-level keys, each with `--project <name>`: for every Project, `defaults.max_workers` and a Project-specific `lead.kind` if different. Also ask about `defaults.delivery` and `pool.setup` (user-only: commands that prepare a fresh Sandbox, such as installing dependencies). Explain the three delivery modes: `greenhouse` (default) needs Greenhouse installed and lets the Worker run its pipeline, `pr` uses forge CI at `gated_sha`, and `local` leaves checking to the User. These are separate from the three Task types: Change, Research, and Review.
 3. **Autonomy last, as its own question.** Explain what each grant lets the Lead do without asking (`autonomy.review lead`: decide review findings; `autonomy.merge auto`: merge; `autonomy.yolo true`: both). Recommend keeping `ask`. Autonomy is user-only and valid only with `--project`, so apply the User-only rule above after their explicit yes to a standing grant. Outside a Lead pane, for example, give them `! posse config set autonomy.review lead --project shop`. Keep one-off permissions separate from standing Autonomy. For one Task's lighter delivery, put the explicit `delivery:` choice in its Brief and pass the User's exact words through `posse start --user-approved`; this does not authorize merging, discarding, executable settings or broader Autonomy.
 4. If a config command fails with `config_migration_required` for `no-mistakes`, show the User the replacement it names (`pr`) and apply it only after they agree.
 
 Done when every Project the User named is registered and each of its keys has a written value or an explicit "keep the default".
 
-A standing rule about how to work belongs in concise Lead or Worker preferences with `posse preferences set <lead|worker> --file <file> --project <name>`; a Lead must include the User's explicit quote with `--user-approved`. Preferences change workflow advice, not runtime obligations or authority. Legacy preference files remain readable; move old content explicitly with `posse preferences move`. Removed commands fail with an error naming their replacement.
+A standing rule about how to work belongs in concise Lead or Worker preferences with `posse config set preferences <lead|worker> --file <file> --project <name>`; a Lead must include the User's explicit quote with `--user-approved`. Preferences change workflow advice, not runtime obligations or authority. Legacy preference files remain readable; move old content explicitly with `posse config set preferences --move`.
 
-A verified durable Project fact belongs in Posse knowledge, not harness-private memory. Knowledge is enabled by default; the Lead records entries with `posse knowledge set <id> --file <file> --source <user|report:<task>|ref:<reference>>` and inspects them with `posse knowledge show`. If the User states a durable fact while knowledge is disabled, offer to enable the User-only `knowledge.enabled` key. `knowledge.budget_bytes` bounds startup size. Knowledge is reference context with provenance, not authority.
+A verified durable Project fact belongs in Posse knowledge, not harness-private memory. Knowledge is enabled by default; the Lead records entries with `posse config set knowledge <id> --file <file> --source <user|report:<task>|ref:<reference>>` and inspects them with `posse config show knowledge`. If the User states a durable fact while knowledge is disabled, offer to enable the User-only `knowledge.enabled` key. `knowledge.budget_bytes` bounds startup size. Knowledge is reference context with provenance, not authority.
 
 ## 4. Verify
 
-Run `posse doctor`. For GitLab Projects, confirm `glab auth status --hostname <host>` succeeds on each host. Fix each failing check you can fix through the CLI; explain the rest to the User.
+Run `posse update --integrations --check`. For GitLab Projects, confirm `glab auth status --hostname <host>` succeeds on each host. Fix each failing check you can fix through the CLI; explain the rest to the User.
 
-Done when `posse doctor` is clean or the User has acknowledged every remaining item. Then tell the User how to start: open a Herdr pane in the repository or workspace folder and run `posse up`.
+Done when `posse update --integrations --check` is clean or the User has acknowledged every remaining item. Then tell the User how to start: open a Herdr pane in the repository or workspace folder and run `posse up`.

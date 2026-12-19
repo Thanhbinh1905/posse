@@ -52,7 +52,7 @@ func TestEndedReviewTaskTeardownPreservesFindingsAndReport(t *testing.T) {
 				}
 			}
 			endReviewIdentityTask(t, fixture, "t2", state)
-			if code, output := runReviewIdentityCLI(t, fixture, "teardown", "t2"); code != 0 || !strings.Contains(output, "torn-down") {
+			if code, output := runReviewIdentityCLI(t, fixture, "close", "t2"); code != 0 || !strings.Contains(output, "torn-down") {
 				t.Fatalf("teardown of %s Review Task without --discard: code=%d %s", state, code, output)
 			}
 			task, err := fixture.db.Task(context.Background(), fixture.project.ID, "t2")
@@ -98,7 +98,7 @@ func TestTeardownReclaimsScratchWorktreesReviewBranchAndSubmittingMessage(t *tes
 		t.Fatal(err)
 	}
 	endReviewIdentityTask(t, fixture, "t2", "failed")
-	if code, output := runReviewIdentityCLI(t, fixture, "teardown", "t2"); code != 0 {
+	if code, output := runReviewIdentityCLI(t, fixture, "close", "t2"); code != 0 {
 		t.Fatalf("teardown Task with private resources: code=%d %s", code, output)
 	}
 	if _, err := os.Stat(scratch); !os.IsNotExist(err) {
@@ -124,7 +124,7 @@ func TestFailedChangeTaskTeardownStillRequiresDiscard(t *testing.T) {
 		t.Fatalf("start author Task: %s", output)
 	}
 	endReviewIdentityTask(t, fixture, "t1", "failed")
-	if code, output := runReviewIdentityCLI(t, fixture, "teardown", "t1"); code == 0 || !strings.Contains(output, "teardown_refused") {
+	if code, output := runReviewIdentityCLI(t, fixture, "close", "t1"); code == 0 || !strings.Contains(output, "teardown_refused") {
 		t.Fatalf("teardown of failed Change Task without --discard: code=%d %s", code, output)
 	}
 	task, err := fixture.db.Task(context.Background(), fixture.project.ID, "t1")

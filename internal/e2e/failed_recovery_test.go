@@ -25,7 +25,7 @@ func TestRestorePreservesLateFailedSignal(t *testing.T) {
 	if err := f.attachTaskPane(t, "t1", true); err != nil {
 		t.Fatal(err)
 	}
-	if code, out := f.run(t, "", "list"); code != 0 {
+	if code, out := f.run(t, "", "status"); code != 0 {
 		t.Fatalf("setup: %d %s", code, out)
 	}
 	gate := make(chan struct{})
@@ -80,7 +80,7 @@ func TestExplicitRelaunchSettlesPendingRecovery(t *testing.T) {
 	if err := f.attachTaskPane(t, "t1", true); err != nil {
 		t.Fatal(err)
 	}
-	if code, out := f.run(t, "", "list"); code != 0 {
+	if code, out := f.run(t, "", "status"); code != 0 {
 		t.Fatalf("setup: %d %s", code, out)
 	}
 	h.session.mu.Lock()

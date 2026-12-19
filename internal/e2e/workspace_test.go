@@ -216,7 +216,7 @@ esac
 	if _, err := client.Run(context.Background(), "integration", "install", "claude"); err != nil {
 		t.Fatal(err)
 	}
-	runPosse(t, posseBinary, moduleRoot(t), env, "setup", "--binary", stableBinary)
+	runPosse(t, posseBinary, moduleRoot(t), env, "update", "--integrations", "--binary", stableBinary)
 
 	answerUp := func(dir, name string) workspaceResult {
 		t.Helper()
@@ -368,14 +368,6 @@ esac
 			t.Fatalf("Sandbox must not contain %s: %v", absent, err)
 		}
 	}
-	diff := runPosse(t, posseBinary, workspace, leadEnv, "diff", "t1")
-	if !strings.Contains(diff, "Member: backend") || !strings.Contains(diff, "Member: worker") || !strings.Contains(diff, "worker-change.txt") {
-		t.Fatalf("Workspace Task diff omitted a Member: %s", diff)
-	}
-	stat := runPosse(t, posseBinary, workspace, leadEnv, "diff", "t1", "--stat")
-	if !strings.Contains(stat, "Member: backend") || !strings.Contains(stat, "Member: worker") || strings.Contains(stat, "diff --git") {
-		t.Fatalf("Workspace Task diff --stat: %s", stat)
-	}
 	if output := runPosse(t, posseBinary, workspace, leadEnv, "merge", "t1"); !strings.Contains(output, "state: merging") || !strings.Contains(output, "backend,local,gated") || !strings.Contains(output, "worker,local,gated") {
 		t.Fatalf("merge: %s", output)
 	}
@@ -510,7 +502,7 @@ esac
 	time.Sleep(10 * time.Millisecond)
 	for _, args := range [][]string{
 		{},
-		{"peek", "t4"},
+		{"status", "t4"},
 		{"send", "t4", "Queue a note for the active Research", "--queue"},
 	} {
 		runPosse(t, posseBinary, workspace, leadEnv, args...)
@@ -526,7 +518,7 @@ esac
 	}) {
 		t.Fatal("workspace PR polling did not complete after the root-only Research started")
 	}
-	discard := exec.Command(posseBinary, "teardown", "t4", "--discard", "--user-approved", "User approved discarding the active root-only Research")
+	discard := exec.Command(posseBinary, "close", "t4", "--discard", "--quote", "User approved discarding the active root-only Research")
 	discard.Dir, discard.Env = workspace, leadEnv
 	discardOutput, discardErr := discard.CombinedOutput()
 	if discardErr != nil || !strings.Contains(string(discardOutput), "state: torn-down") {

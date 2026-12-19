@@ -68,7 +68,7 @@ func TestConcurrentStartsDoNotReportSandboxMissingDuringCheckout(t *testing.T) {
 
 	// Reconcile explicitly while the first start owns a claimed Sandbox but
 	// Git has not materialized the checkout metadata.
-	runPosse(t, f.binary, f.repo, f.leadEnv, "list")
+	runPosse(t, f.binary, f.repo, f.leadEnv, "status")
 
 	// Run three more real CLI starts in parallel with the held checkout.
 	for index := 2; index <= 4; index++ {

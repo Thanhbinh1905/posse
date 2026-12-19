@@ -141,6 +141,6 @@ esac
 		t.Fatalf("start succeeded although the agent exited before its Brief: %s", output)
 	}
 	f.reconcileUntilState(t, "t1", stateFailed)
-	runPosse(t, f.binary, f.repo, f.leadEnv, "teardown", "t1")
+	runPosse(t, f.binary, f.repo, f.leadEnv, "close", "t1")
 	f.waitState(t, "t1", stateTornDown)
 }

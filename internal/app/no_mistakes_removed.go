@@ -31,7 +31,7 @@ func usesRemovedNoMistakes(task store.Task) bool {
 func noMistakesRemoved(task store.Task) error {
 	id := taskIDString(task.Seq)
 	return axi.Failure("no_mistakes_removed", "Task "+id+" was admitted with the removed no-mistakes Merge Mode or review policy; this release cannot deliver, review or merge it", false,
-		"Cancel it with `posse teardown "+id+" --discard --user-approved \"<User's words>\"`, then start a replacement Task under pr delivery with full-pipeline, quick or none review",
+		"Cancel it with `posse close "+id+" --discard --user-approved \"<User's words>\"`, then start a replacement Task under pr delivery with full-pipeline, quick or none review",
 		"To finish it unchanged instead, reinstall the previous Posse release; `posse update` refuses this release while such a Task is live")
 }
 
@@ -64,6 +64,6 @@ func usesRemovedReviewLoop(task store.Task) bool {
 func reviewLoopRemoved(task store.Task) error {
 	id := taskIDString(task.Seq)
 	return axi.Failure("review_loop_removed", "Task "+id+" was admitted with the removed built-in Review Loop; this release cannot deliver, review or merge it", false,
-		"Cancel it with `posse teardown "+id+" --discard --user-approved \"<User's words>\"`, then start a replacement Task",
+		"Cancel it with `posse close "+id+" --discard --user-approved \"<User's words>\"`, then start a replacement Task",
 		"To finish it unchanged instead, reinstall the previous Posse release")
 }

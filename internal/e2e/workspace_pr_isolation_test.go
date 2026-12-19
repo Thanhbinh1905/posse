@@ -390,12 +390,6 @@ func TestWatchKeepsHealthyMemberWorkWhenOtherForgeAndFetchStall(t *testing.T) {
 	if !failedPhases["offline"]["pr_poll"] || !failedPhases["offline"]["checkout_sync"] {
 		t.Fatalf("offline Member maintenance errors were not retained by phase: %#v", memberErrors)
 	}
-	show := runPosse(t, binary, workspace, env, "project", "show", "stack")
-	for _, expected := range []string{"offline", "maintenance_errors", "pr_poll", "checkout_sync"} {
-		if !strings.Contains(show, expected) {
-			t.Fatalf("Project show omitted Member maintenance error %q: %s", expected, show)
-		}
-	}
 	stopLiveWatchRuntime(t, root)
 	t.Logf("while offline PR query and git fetch remained stalled and SQLite writes were contended, the healthy Member observation and merged-Task Teardown completed; offline failure phases remained visible")
 }

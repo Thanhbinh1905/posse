@@ -70,7 +70,7 @@ var keySpecs = []KeySpec{
 	{Key: "pool.clean", Type: TypeString, Allowed: []string{"warm", "pristine"}, Default: "warm", Meaning: "Whether released Sandboxes keep ignored files."},
 	{Key: "pool.setup", Type: TypeStringArray, Default: []string{}, Meaning: "Commands run in a Sandbox after it is acquired.", UserOnly: true},
 	{Key: "pool.keep_idle", Type: TypeInteger, Default: 4, Meaning: "Idle Sandboxes kept for each Project."},
-	{Key: "research.native", Type: TypeString, Allowed: []string{ResearchTracked, ResearchOff}, Default: ResearchTracked, Meaning: "Native research children: tracked admits only registered read-only children through hooks and `posse research`; off leaves harness children unmanaged and refuses `posse research start`.", UserOnly: true},
+	{Key: "research.native", Type: TypeString, Allowed: []string{ResearchTracked, ResearchOff}, Default: ResearchTracked, Meaning: "Native research children: tracked admits only registered read-only children through hooks; off leaves harness children unmanaged.", UserOnly: true},
 	{Key: "research.max_active", Type: TypeInteger, Default: 2, Meaning: "Maximum registered or running research children per parent (the Lead or one Task)."},
 	{Key: "research.max_result_bytes", Type: TypeInteger, Default: 262144, Meaning: "Largest research result kept; longer results are truncated and marked."},
 	{Key: "research.max_output_bytes", Type: TypeInteger, Default: 8388608, Meaning: "Largest event stream a process-launched research child may write before Posse stops it."},

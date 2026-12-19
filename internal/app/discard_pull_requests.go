@@ -253,7 +253,7 @@ func verifyDiscardPRStillRecorded(ctx context.Context, db *store.DB, request dis
 }
 
 func discardMergedPullRequest(request discardPullRequest) error {
-	return axi.Failure("pr_merged", "recorded pull request has merged; approved discard was refused", false, request.url, fmt.Sprintf("Run `posse show %s` to inspect its Merge state", taskIDString(request.task.Seq)))
+	return axi.Failure("pr_merged", "recorded pull request has merged; approved discard was refused", false, request.url, fmt.Sprintf("Run `posse status %s` to inspect its Merge state", taskIDString(request.task.Seq)))
 }
 
 func errorText(err error) string {

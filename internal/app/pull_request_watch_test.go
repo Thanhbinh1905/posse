@@ -422,7 +422,7 @@ func TestPlainTeardownRefusesMergedPRWithLateWork(t *testing.T) {
 	if err := os.WriteFile(work, []byte("keep\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if code, _, _ := f.run("teardown", "t1"); code == 0 {
+	if code, _, _ := f.run("close", "t1"); code == 0 {
 		t.Fatal("Teardown succeeded without verifying the pane closed")
 	}
 	if content, err := os.ReadFile(work); err != nil || string(content) != "keep\n" {
@@ -939,7 +939,7 @@ func TestPRStateAppearsInShowAndProjectHome(t *testing.T) {
 	if err := fixture.service.pollProjectPullRequests(context.Background(), fixture.db, fixture.project, cfg, true); err != nil {
 		t.Fatal(err)
 	}
-	code, show, errOutput := fixture.run("show", "t1")
+	code, show, errOutput := fixture.run("status", "t1")
 	if code != 0 || !strings.Contains(show, "pr:") || !strings.Contains(show, "https://github.com/acme/shop/pull/17") || !strings.Contains(show, "pending") {
 		t.Fatalf("show omitted PR status: exit=%d output=%s error=%s", code, show, errOutput)
 	}
@@ -959,7 +959,7 @@ func TestPRWatchReconcilesOnlyAfterConfiguredInterval(t *testing.T) {
 		t.Fatal(err)
 	}
 	fixture.setGraphQLState(t, "OPEN", "FAILURE", "REVIEW_REQUIRED", "MERGEABLE", "", fixture.headSHA)
-	if code, output, errOutput := fixture.run("show", "t1"); code != 0 {
+	if code, output, errOutput := fixture.run("status", "t1"); code != 0 {
 		t.Fatalf("show before the poll interval exit=%d output=%s error=%s", code, output, errOutput)
 	}
 	if log, _ := os.ReadFile(fixture.ghLog); strings.Contains(string(log), "api graphql") {
@@ -1060,26 +1060,6 @@ func TestProjectSyncRefusesWhenDefaultBranchIsCheckedOutElsewhere(t *testing.T) 
 	notices, err := fixture.db.Notices(context.Background(), fixture.project.ID, false)
 	if err != nil || countNoticeKind(notices, "root_behind") != 1 {
 		t.Fatalf("blocked sync did not create one root_behind Notice: %#v, %v", notices, err)
-	}
-}
-
-func TestProjectSyncFastForwardsWithUnrelatedUntrackedFiles(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", stateWorking)
-	localPath := filepath.Join(fixture.repo, "AGENTS.md")
-	localContents := []byte("preserve this untracked file\n")
-	if err := os.WriteFile(localPath, localContents, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	upstream := updateBareMain(t, fixture, "upstream.txt", "origin update\n")
-	code, output, errOutput := fixture.run("sync")
-	if code != 0 || !strings.Contains(output, "updated") {
-		t.Fatalf("posse sync did not fast-forward with unrelated untracked files: exit=%d output=%s error=%s", code, output, errOutput)
-	}
-	if got := strings.TrimSpace(gitTest(t, fixture.repo, "rev-parse", "HEAD")); got != upstream {
-		t.Fatalf("posse sync left the branch at %s, want %s", got, upstream)
-	}
-	if contents, err := os.ReadFile(localPath); err != nil || !bytes.Equal(contents, localContents) {
-		t.Fatalf("sync changed unrelated untracked bytes: %q, %v", contents, err)
 	}
 }
 
@@ -1184,19 +1164,6 @@ func TestProjectSyncLeavesDirtyRootBytesUntouchedAndDeduplicatesNotice(t *testin
 	notices, err := fixture.db.Notices(context.Background(), fixture.project.ID, false)
 	if err != nil || countNoticeKind(notices, "root_behind") != 1 || !strings.Contains(notices[0].Summary, "README.md") {
 		t.Fatalf("root_behind Notice did not name the tracked blocker: notices=%#v err=%v", notices, err)
-	}
-	if err := os.WriteFile(tracked, []byte("test\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(untracked); err != nil {
-		t.Fatal(err)
-	}
-	code, output, errOutput := fixture.run("sync")
-	if code != 0 || !strings.Contains(output, "updated") {
-		t.Fatalf("explicit sync did not retry after the root was cleaned: exit=%d output=%s error=%s", code, output, errOutput)
-	}
-	if contents, err := os.ReadFile(tracked); err != nil || string(contents) != "origin update\n" {
-		t.Fatalf("explicit sync did not fast-forward the root after cleanup: contents=%q err=%v", contents, err)
 	}
 }
 

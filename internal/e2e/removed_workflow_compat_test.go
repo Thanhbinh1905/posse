@@ -27,7 +27,7 @@ func TestHistoricalWorkflowRunHomeStillOpensAndNewConfigIsRejected(t *testing.T)
 	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE tasks SET plan_json=json_set(plan_json,'$.version',9,'$.workflow',json(?)),workflow_run_id='w1' WHERE project_id=? AND seq=1`, workflow, fixture.project.ID); err != nil {
 		t.Fatal(err)
 	}
-	if output := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "show", "t1", "--full"); !strings.Contains(output, "Legacy workflow task") {
+	if output := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "status", "t1", "--full"); !strings.Contains(output, "Legacy workflow task") {
 		t.Fatalf("open home with a historical staged-workflow plan: %s", output)
 	}
 	var taskID int64
@@ -37,7 +37,7 @@ func TestHistoricalWorkflowRunHomeStillOpensAndNewConfigIsRejected(t *testing.T)
 	if _, err := fixture.db.ExecContext(context.Background(), `INSERT INTO decisions(project_id,task_id,origin,question,options_json,answer,kind,created_at,answered_at) VALUES(?,?,'workflow-stage:legacy','Historical workflow stage','["advance"]','advance','workflow_stage',1,1)`, fixture.project.ID, taskID); err != nil {
 		t.Fatal(err)
 	}
-	if output := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "decisions", "--all"); strings.Contains(output, "Historical workflow stage") {
+	if output := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "status", "--all"); strings.Contains(output, "Historical workflow stage") {
 		t.Fatalf("removed workflow Decision is still exposed: %s", output)
 	}
 

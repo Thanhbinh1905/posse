@@ -189,10 +189,7 @@ func TestDecideThroughCLIWithUserOnlyBoundary(t *testing.T) {
 	if got := run(1, "decide", decisionID, "approve", "--user-approved", "User changed mind"); !strings.Contains(got, "already answered") {
 		t.Fatal(got)
 	}
-	if got := run(0, "decisions", "--all"); !strings.Contains(got, "User says keep") {
-		t.Fatal(got)
-	}
-	if got := run(0, "decisions"); !strings.Contains(got, "decisions: []") {
+	if got := run(0, "status"); !strings.Contains(got, "decisions: []") {
 		t.Fatal(got)
 	}
 	shellID := raise("discard:2")

@@ -111,7 +111,7 @@ done
 				t.Fatalf("relaunched Worker did not finish its prompt turn: %s", workerLog())
 			}
 			time.Sleep(3 * time.Second)
-			runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "show", "t1")
+			runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "status", "t1")
 			first := fixture.mustTask(t, "t1")
 			if legacyState(first) != state || first.WorktreePath != before.WorktreePath || first.Branch != before.Branch || first.GatedSHA != before.GatedSHA || first.PRURL != before.PRURL || first.Launches != before.Launches+1 || first.PaneID == before.PaneID {
 				t.Fatalf("relaunch changed the completed Task: before=%#v after=%#v", before, first)
@@ -134,10 +134,10 @@ done
 
 			relaunch()
 			if !waitForCondition(20*time.Second, func() bool {
-				runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "show", "t1")
+				runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "status", "t1")
 				return strings.Contains(workerLog(), followUp)
 			}) {
-				show := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "peek", "t1")
+				show := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "status", "t1")
 				t.Fatalf("queued follow-up never reached the relaunched Worker: %s\nshow: %s", workerLog(), show)
 			}
 			var status string

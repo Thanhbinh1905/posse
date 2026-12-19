@@ -9,5 +9,5 @@ type discardActionPayload struct {
 }
 
 func discardIdentityRefused(reason string) error {
-	return axi.Failure("discard_agent_identity_unavailable", reason, true, "Inspect `posse peek <task>` and preserve any replacement or unrelated work", "Retry `posse teardown <task> --discard --user-approved \"<User's original words>\"` only after verifying Worker ownership")
+	return axi.Failure("discard_agent_identity_unavailable", reason, true, "Inspect `posse status <task>` and preserve any replacement or unrelated work", "Retry `posse close <task> --discard --user-approved \"<User's original words>\"` only after verifying Worker ownership")
 }

@@ -27,7 +27,7 @@ func TestT357ReproMergeUnderWriter(t *testing.T) {
 	}
 	task := f.mustTask(t, "t1")
 	f.writeGraphQL(t, "pr1", "OPEN", "SUCCESS", "APPROVED", "MERGEABLE", "", task.GatedSHA)
-	runPosse(t, f.binary, f.repo, f.leadEnv, "show", "t1")
+	runPosse(t, f.binary, f.repo, f.leadEnv, "status", "t1")
 	writer, err := f.db.BeginTx(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)

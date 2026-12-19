@@ -13,7 +13,7 @@ import (
 
 // MigrationGate is store.MigrationGate for the posse binary. A Worker never
 // migrates the posse home it belongs to, even when forced. Otherwise only the
-// installed posse (the binary recorded by `posse setup`) migrates a home
+// installed posse (the binary recorded by `posse update --integrations`) migrates a home
 // that has one, unless the User forces it.
 func (s *Service) MigrationGate(path string, pending []int64, forced bool) error {
 	home := filepath.Dir(path)

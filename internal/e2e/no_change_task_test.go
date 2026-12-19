@@ -52,7 +52,7 @@ func TestNoChangeTaskFinishesAndTearsDownWithoutDiscard(t *testing.T) {
 	if err := os.WriteFile(late, []byte("late edit\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	runPosseExpectingFailure(t, f, f.repo, f.leadEnv, "teardown_refused", "teardown", "t1")
+	runPosseExpectingFailure(t, f, f.repo, f.leadEnv, "teardown_refused", "close", "t1")
 	if err := os.Remove(late); err != nil {
 		t.Fatal(err)
 	}
@@ -86,14 +86,14 @@ func TestNoChangeTaskFinishesAndTearsDownWithoutDiscard(t *testing.T) {
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	output := runPosse(t, f.binary, f.repo, f.leadEnv, "teardown", "t1")
+	output := runPosse(t, f.binary, f.repo, f.leadEnv, "close", "t1")
 	if !strings.Contains(output, "torn-down") {
 		t.Fatalf("teardown without --discard did not tear down the no-change Task: %s", output)
 	}
 	if torn := f.task(t, "t1"); legacyState(torn) != stateTornDown {
 		t.Fatalf("teardown left Task in %s", torn.State)
 	}
-	runPosse(t, f.binary, f.repo, f.leadEnv, "list")
+	runPosse(t, f.binary, f.repo, f.leadEnv, "status")
 	db, err = store.Open(f.home)
 	if err != nil {
 		t.Fatal(err)
@@ -159,7 +159,7 @@ func TestTeardownStillRefusesUnapprovedUnmergedWork(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			runPosseExpectingFailure(t, f, f.repo, f.leadEnv, "teardown_refused", "teardown", "t1")
+			runPosseExpectingFailure(t, f, f.repo, f.leadEnv, "teardown_refused", "close", "t1")
 			if current := f.task(t, "t1"); legacyState(current) == stateTornDown {
 				t.Fatalf("teardown without approval tore down a Task with unmerged work")
 			}
@@ -188,11 +188,11 @@ func TestNoChangeDoneTaskDirectsMergeToTeardown(t *testing.T) {
 			if done := f.task(t, "t1"); legacyState(done) != stateDone {
 				t.Fatalf("no-change done Signal left Task in %s", done.State)
 			}
-			if show := runPosse(t, f.binary, f.repo, f.leadEnv, "show", "t1"); strings.Contains(show, "posse merge t1") || !strings.Contains(show, "posse teardown t1") {
+			if show := runPosse(t, f.binary, f.repo, f.leadEnv, "status", "t1"); strings.Contains(show, "posse merge t1") || !strings.Contains(show, "posse close t1") {
 				t.Fatalf("show must direct a no-change Task to teardown: %s", show)
 			}
-			runPosseExpectingFailure(t, f, f.repo, f.leadEnv, "posse teardown t1", "merge", "t1", "--execute", "--user-approved", "test")
-			if out := runPosse(t, f.binary, f.repo, f.leadEnv, "teardown", "t1"); !strings.Contains(out, "torn-down") {
+			runPosseExpectingFailure(t, f, f.repo, f.leadEnv, "posse close t1", "merge", "t1", "--execute", "--user-approved", "test")
+			if out := runPosse(t, f.binary, f.repo, f.leadEnv, "close", "t1"); !strings.Contains(out, "torn-down") {
 				t.Fatalf("teardown did not finish the no-change Task: %s", out)
 			}
 		})

@@ -10,13 +10,13 @@ Lead skill, except the capture line below. A Worker follows its Brief and adds t
 ## Capture (cheap, immediately)
 
 - **Worker:** when Posse or a skill got in the way, end the done Signal note with one `friction: <what happened, what you expected>` line. When a skill caused it, write `friction: [skill <name>] <what happened, what you expected>`.
-- **Lead:** append one dated line to the draft `<drafts>/better-each-day.md`, with status line `in-progress` (`<drafts>` is the `pending.drafts` path that `posse lead` prints):
+- **Lead:** append one dated line to the draft `<drafts>/better-each-day.md`, with status line `in-progress` (`<drafts>` is the `pending.drafts` path that `posse up --instructions` prints):
   - when the User corrects you: the correction in the User's words and what you did before it;
   - when a skill misfires: the skill, and whether it triggered when it should not have or did not trigger when it should have.
 
 ## Consolidate (when the User asks, or at the end of a day)
 
-1. **Collect** since the last consolidation: the `friction:` lines from done Signal notes (`posse show <task>`), the lines in the draft, and Posse errors seen in this session.
+1. **Collect** since the last consolidation: the `friction:` lines from done Signal notes (`posse status <task>`), the lines in the draft, and Posse errors seen in this session.
    Done when every item has its evidence: Task, quote or error code.
 2. **Sort each item:**
    - **Posse bug or missing workflow:** one occurrence with evidence is enough. Search open and closed issues in Thanhbinh1905/posse for a duplicate; comment on a match with the new evidence, otherwise file an issue with what happened, what was expected, impact and repro.

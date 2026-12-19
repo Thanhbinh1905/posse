@@ -133,10 +133,10 @@ func TestResearchAndReviewWorkerProtocolsKeepAttachmentListingWithLead(t *testin
 	for _, taskType := range []string{"research", "review"} {
 		t.Run(taskType, func(t *testing.T) {
 			protocol := workerProtocol("/posse", project, store.Task{Seq: 7, Type: taskType}, brief, "/brief.md", "/scratch", "")
-			if !strings.Contains(protocol, "The Lead can list saved attachments with `posse show <task>`") {
+			if !strings.Contains(protocol, "The Lead can list saved attachments with `posse status <task>`") {
 				t.Fatalf("%s protocol omitted Lead attachment guidance: %s", taskType, protocol)
 			}
-			if strings.Contains(protocol, "`posse show <task>` lists saved attachments") {
+			if strings.Contains(protocol, "`posse status <task>` lists saved attachments") {
 				t.Fatalf("%s protocol still instructs Worker to run the forbidden command: %s", taskType, protocol)
 			}
 		})
@@ -382,7 +382,7 @@ use = "claude"
 		t.Fatal(err)
 	}
 	output.Reset()
-	if code := cli.Run([]string{"teardown", taskIDString(queued.Seq)}); code != 0 {
+	if code := cli.Run([]string{"close", taskIDString(queued.Seq)}); code != 0 {
 		t.Fatalf("cancel queued Task exit=%d output=%s", code, output.String())
 	}
 	db, err = store.OpenReadOnly(fixture.home)
@@ -507,10 +507,10 @@ func TestConcurrentQueuedLaunchAndListTolerateAgentRegistrationRace(t *testing.T
 	listOutput := &bytes.Buffer{}
 	listCLI := fixture.service.CLI()
 	listCLI.Out, listCLI.ErrOut = listOutput, listOutput
-	listExit := listCLI.Run([]string{"list"})
+	listExit := listCLI.Run([]string{"status"})
 	close(releasePrompt)
 	if listExit != 0 {
-		t.Fatalf("concurrent posse list exit=%d output=%s", listExit, listOutput.String())
+		t.Fatalf("concurrent posse status exit=%d output=%s", listExit, listOutput.String())
 	}
 	close(releaseSecond)
 	launchExit := 0
@@ -792,7 +792,7 @@ Implement after the prerequisite.
 		t.Fatalf("unmet dependencies=%v err=%v predecessor=%d", unmet, err, predecessorID)
 	}
 	output.Reset()
-	if code := cli.Run([]string{"show", "t2"}); code != 0 || !strings.Contains(output.String(), "waiting for t1:landed") {
+	if code := cli.Run([]string{"status", "t2"}); code != 0 || !strings.Contains(output.String(), "waiting for t1:landed") {
 		t.Fatalf("queued Task wait is not inspectable: code=%d output=%s", code, output.String())
 	}
 	output.Reset()

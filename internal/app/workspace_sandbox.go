@@ -76,7 +76,7 @@ func (s *Service) planTaskMembersWithChoice(ctx context.Context, db *store.DB, p
 		}
 	}
 	if len(requested) == 0 && brief.Type == "change" {
-		return nil, "", axi.Failure("brief_invalid", "a Change Brief in a workspace Project must list the members it changes in `repos:`", false, "Add `repos: [<member>, ...]` to the Brief frontmatter; `posse project show` lists members")
+		return nil, "", axi.Failure("brief_invalid", "a Change Brief in a workspace Project must list the members it changes in `repos:`", false, "Add `repos: [<member>, ...]` to the Brief frontmatter; `posse --full` lists members")
 	}
 	if err := validateBranchMapMembers("base", brief.BaseByRepo, requested); err != nil {
 		return nil, "", err
@@ -97,7 +97,7 @@ func (s *Service) planTaskMembersWithChoice(ctx context.Context, db *store.DB, p
 	for _, name := range requested {
 		repo, found := byName[name]
 		if !found || repo.Status != store.RepoActive {
-			return nil, "", axi.Failure("brief_invalid", fmt.Sprintf("repos: %s is not a member of Project %s", name, project.Name), false, "Run `posse project show` to list members, or `posse project scan` after adding one")
+			return nil, "", axi.Failure("brief_invalid", fmt.Sprintf("repos: %s is not a member of Project %s", name, project.Name), false, "Run `posse --full` to list members")
 		}
 		member := taskMember{repoTarget: repoTarget{Name: repo.Name, Root: filepath.Join(project.Root, repo.Path), DefaultBranch: repo.DefaultBranch}, Path: repo.Path}
 		remote := originHost(ctx, member.Root)

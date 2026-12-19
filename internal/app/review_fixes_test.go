@@ -60,7 +60,7 @@ func TestReviewNoOriginDoesNothing(t *testing.T) {
 	if err != nil || result.Status != "no_origin" {
 		t.Fatalf("%+v %v", result, err)
 	}
-	if code, out, e := fixture.run("show", "t1"); code != 0 {
+	if code, out, e := fixture.run("status", "t1"); code != 0 {
 		t.Fatalf("show failed without origin: %s %s", out, e)
 	}
 }
@@ -111,7 +111,7 @@ func TestReviewCrossRepoPRsWedgeReconcile(t *testing.T) {
 		t.Fatal(err)
 	}
 	fake.SnapshotValue.Panes = append(fake.SnapshotValue.Panes, herdr.Pane{PaneID: "w4:p1", WorkspaceID: "w4", Label: "posse:shop:t3", CWD: worktree3, Agent: "claude", AgentStatus: "working"})
-	for _, args := range [][]string{{"show", "t1"}, {}, {"list"}} {
+	for _, args := range [][]string{{"status", "t1"}, {}, {"status"}} {
 		if _, err := fixture.db.ExecContext(ctx, `UPDATE project_watch_state SET pr_polled_at=0`); err != nil {
 			t.Fatal(err)
 		}
@@ -178,7 +178,7 @@ func TestReviewAutoTeardownFailureWedgesReconcile(t *testing.T) {
 		}
 		return count
 	}
-	for i, args := range [][]string{{"show", "t1"}, {}, {"list"}, {"show", "t1"}} {
+	for i, args := range [][]string{{"status", "t1"}, {}, {"status"}, {"status", "t1"}} {
 		if i == 0 {
 			_, _ = fixture.db.ExecContext(context.Background(), `UPDATE project_watch_state SET pr_polled_at=0`)
 		}
@@ -206,7 +206,7 @@ func TestReviewAutoTeardownFailureWedgesReconcile(t *testing.T) {
 	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE project_watch_state SET pr_polled_at=0`); err != nil {
 		t.Fatal(err)
 	}
-	if code, output, errOutput := fixture.run("show", "t1"); code != 0 {
+	if code, output, errOutput := fixture.run("status", "t1"); code != 0 {
 		t.Fatalf("Watch retry after Notice acknowledgement failed: %d %s %s", code, output, errOutput)
 	}
 	notices, err = fixture.db.Notices(context.Background(), fixture.project.ID, false)
@@ -266,7 +266,7 @@ func TestReviewHangingGHStallsShow(t *testing.T) {
 	previousTimeout := externalCommandTimeout
 	externalCommandTimeout = 10 * time.Millisecond
 	t.Cleanup(func() { externalCommandTimeout = previousTimeout })
-	code, out, errOutput := fixture.run("show", "t1")
+	code, out, errOutput := fixture.run("status", "t1")
 	if code != 0 {
 		t.Fatalf("reconciling show was blocked by hanging gh: output=%s error=%s", out, errOutput)
 	}
@@ -462,7 +462,7 @@ func addReviewWorkingTask(t *testing.T, fixture *prMergeFixture, sequence int) s
 
 func assertReviewCommandSurface(t *testing.T, fixture *prMergeFixture, workerRoot string, forcePRPoll bool) {
 	t.Helper()
-	for _, args := range [][]string{{}, {"list"}, {"show", "t1"}} {
+	for _, args := range [][]string{{}, {"status"}, {"status", "t1"}} {
 		if forcePRPoll {
 			if _, err := fixture.db.ExecContext(context.Background(), `UPDATE project_watch_state SET pr_polled_at=0`); err != nil {
 				t.Fatal(err)

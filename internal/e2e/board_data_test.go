@@ -70,7 +70,7 @@ func TestBoardDataReachesFullJSONAndSkillSnapshots(t *testing.T) {
 	if data, err := os.ReadFile(frozen[0]); err != nil || string(data) != "<html>" {
 		t.Fatalf("frozen asset = %q, %v", data, err)
 	}
-	if !strings.Contains(runPosse(t, f.binary, f.repo, f.leadEnv, "show", "t1", "--full"), "board/assets/board.html") {
+	if !strings.Contains(runPosse(t, f.binary, f.repo, f.leadEnv, "status", "t1", "--full"), "board/assets/board.html") {
 		t.Fatal("t1 plan does not record the frozen skill asset")
 	}
 }

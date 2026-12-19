@@ -16,6 +16,9 @@ import (
 // up offers a release before upCore can register a Project or start a Lead.
 // An existing Agent's turn is never allowed to install from inside its pane.
 func (s *Service) up(ctx *axi.Context, args []string) error {
+	if len(args) == 1 && args[0] == "--instructions" {
+		return s.leadInstructions(ctx)
+	}
 	parsed, err := parseUpArgs(args)
 	if err != nil {
 		return err

@@ -40,9 +40,9 @@ const codexOpeningPrompt = "Run `posse` and give the User a short status of the 
 
 // noPollRule forbids spending turns on waiting; each polling turn resends the
 // Lead's whole context.
-const noPollRule = "Never poll with sleep, `posse peek`, `posse list` or repeated `posse` calls to wait for Workers, CI or PRs; use `posse peek` only to inspect a specific concern."
+const noPollRule = "Never poll with sleep or repeated `posse status` calls to wait for Workers, CI or PRs."
 
-const lowkeyReportingRule = "Lowkey mode on: message the User only about needs-decision, message_delivery_uncertain, maintenance_failing, merge_ready when autonomy.merge=ask, merge_readiness_withdrawn, failed/lost, task_exited, task_stuck, task_approval_wait, task_quota, pr_closed, pr_merged_ungated, review_policy_violation, head_discontinuity, persistent pr_watch_failing/root_fetch_failing, and completed outcomes (done after review, pr_merged). Handle routine Notices (pr_opened, quota_fallback, working notes, pr_watch_recovered, root_fetch_recovered, first pr_watch_failing, restarts) silently. Never answer a needs-decision Notice for the User. Use `posse show <task>` if the Notice lacks detail."
+const lowkeyReportingRule = "Lowkey mode on: message the User only about needs-decision, message_delivery_uncertain, maintenance_failing, merge_ready when autonomy.merge=ask, merge_readiness_withdrawn, failed/lost, task_exited, task_stuck, task_approval_wait, task_quota, pr_closed, pr_merged_ungated, review_policy_violation, head_discontinuity, persistent pr_watch_failing/root_fetch_failing, and completed outcomes (done after review, pr_merged). Handle routine Notices (pr_opened, quota_fallback, working notes, pr_watch_recovered, root_fetch_recovered, first pr_watch_failing, restarts) silently. Never answer a needs-decision Notice for the User. Use `posse status <task>` if the Notice lacks detail."
 
 const normalReportingRule = "Lowkey mode off: handle every Notice and tell the User the outcome in your own words without waiting to be asked. Posse runs configured `notify.command` with JSON User-actionable Notices on stdin."
 
@@ -222,12 +222,12 @@ func (s *Service) prepareLeadLaunch(home string, project store.Project, cfg conf
 		// creates the session required by the plugin's session API delivery.
 		opening := codexOpeningPrompt
 		if launch.Env == nil {
-			opening = "Run `posse lead` and follow it."
+			opening = "Run `posse up --instructions` and follow it."
 		}
 		launch.Args = append(launch.Args, "--prompt", opening)
 		launch.StartsBusy = true
 	} else if len(kindConfig.SystemPromptArgs) == 0 {
-		launch.TypedPrompt = "Run `posse lead` and follow it."
+		launch.TypedPrompt = "Run `posse up --instructions` and follow it."
 	} else if noticeDelivery(kindConfig) == config.NoticeDeliveryCodexQueue {
 		launch.Args = append(launch.Args, codexOpeningPrompt)
 		launch.StartsBusy = true
@@ -276,7 +276,7 @@ func (s *Service) writeLeadPiExtension(home string, project store.Project) (stri
 	return path, writeFile(path, contents)
 }
 
-// The global copy is the one `posse setup` installs for every Pi start. The
+// The global copy is the one `posse update --integrations` installs for every Pi start. The
 // loader changes only with the executable, never with the Posse version.
 func renderLeadPiExtension(executable string, global bool) ([]byte, error) {
 	quoted, err := json.Marshal(executable)
@@ -340,7 +340,7 @@ func (s *Service) inPiLeadPane(ctx context.Context, home string) bool {
 	return err == nil && lead.Kind == "pi"
 }
 
-// refreshPiLeadLoader replaces the global copy that an older `posse setup`
+// refreshPiLeadLoader replaces the global copy that an older `posse update --integrations`
 // installed, unless the User changed it, so an upgrade needs no setup run.
 func refreshPiLeadLoader(home string) {
 	manifestPath := filepath.Join(home, setupManifestName)

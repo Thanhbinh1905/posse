@@ -66,7 +66,7 @@ func TestRestartLeadPromptsWhenProfileArgsExistWithoutSystemPromptArg(t *testing
 	}
 	found, restartedWithBypass := false, false
 	for _, call := range fake.Calls {
-		if call.Method == "agent.prompt" && call.Params["target"] == "w1:p1" && strings.Contains(call.Params["text"].(string), "posse lead") {
+		if call.Method == "agent.prompt" && call.Params["target"] == "w1:p1" && strings.Contains(call.Params["text"].(string), "posse up --instructions") {
 			found = true
 		}
 		if call.Method == "agent.start" {

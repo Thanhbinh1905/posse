@@ -181,7 +181,7 @@ func (s *Service) admitClaudeChild(ctx context.Context, db *store.DB, home strin
 	}
 	registered, created, err := db.CreateResearchAttempt(ctx, attempt, cfg.Research.MaxActive)
 	if errors.Is(err, store.ErrResearchBudget) {
-		refusalGuidance = "The limit applies to Explore agents too; wait for a child to finish or cancel one with `posse research cancel`."
+		refusalGuidance = "The limit applies to Explore agents too; wait for a child to finish."
 		return refuse(err.Error())
 	}
 	if err != nil {
@@ -259,7 +259,7 @@ func (s *Service) reopenClaudeChild(ctx context.Context, db *store.DB, home stri
 		return "", err
 	}
 	if active >= cfg.Research.MaxActive {
-		return fmt.Sprintf("research budget of %d active children is used; wait for a child to finish or cancel one with `posse research cancel`", cfg.Research.MaxActive), nil
+		return fmt.Sprintf("research budget of %d active children is used; wait for a child to finish", cfg.Research.MaxActive), nil
 	}
 	note := "resumed after completion"
 	if _, err := db.UpdateResearchAttempt(ctx, attempt.ID, []string{string(research.Completed)}, store.ResearchChange{State: researchState(research.Running), Note: &note}); err != nil && !errors.Is(err, store.ErrStateRace) {
@@ -557,7 +557,7 @@ func claudeHookVersion(ctx context.Context, home string, parent researchParent) 
 
 // appendResearchLaunchArgs installs the research hooks for a Claude Lead or
 // Worker when research.native is tracked. Other harnesses launch research
-// children through `posse research start`, which needs no launch arguments.
+// children through the legacy adapter, which needs no launch arguments.
 func appendResearchLaunchArgs(ctx context.Context, home string, project store.Project, cfg config.Config, kind string, args []string) ([]string, error) {
 	if kind != string(research.Claude) || cfg.Research.Native != config.ResearchTracked {
 		return args, nil

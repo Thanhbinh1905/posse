@@ -39,7 +39,7 @@ func TestFailedMergeIntentDoesNotPoisonNextCLICommand(t *testing.T) {
 	if code == 0 || !strings.Contains(output, "merge_target_busy") {
 		t.Fatalf("merge with an uncommitted Project edit = %d, %s", code, output)
 	}
-	code, output = fixture.run(t, "", "list")
+	code, output = fixture.run(t, "", "status")
 	if code != 0 {
 		t.Fatalf("list failed after the Merge command returned: code=%d output=%s", code, output)
 	}
@@ -140,7 +140,7 @@ func TestLocalMergeReportsConcurrentTeardownOutcomeExactlyOnce(t *testing.T) {
 				otherEnv := setEnv(fixture.env, "POSSE_WATCH_TOKEN", "e2e-manual-owner")
 				otherEnv = setEnv(otherEnv, "POSSE_INTENT_PAUSE_AT", "teardown:after:panes.close")
 				otherEnv = setEnv(otherEnv, "POSSE_INTENT_PAUSE_FILE", otherMarker)
-				otherOutput, otherDone := startCLI(otherEnv, "list")
+				otherOutput, otherDone := startCLI(otherEnv, "status")
 				waitMarker(otherMarker, otherOutput)
 				continueAt(mergeMarker)
 				time.Sleep(time.Second)
@@ -158,7 +158,7 @@ func TestLocalMergeReportsConcurrentTeardownOutcomeExactlyOnce(t *testing.T) {
 				}
 				mergeErr = waitCLI("local Merge", mergeDone, mergeOutput)
 			} else {
-				if code, output := fixture.run(t, "", "list"); code != 0 {
+				if code, output := fixture.run(t, "", "status"); code != 0 {
 					t.Fatalf("automatic Teardown failed: code=%d output=%s", code, output)
 				}
 				continueAt(mergeMarker)
@@ -263,7 +263,7 @@ func TestStartCrashImmediatelyAfterTaskCreationIsRecovered(t *testing.T) {
 		t.Fatal(err)
 	}
 	fixture.resumeActions(t)
-	code, output = fixture.run(t, "", "list")
+	code, output = fixture.run(t, "", "status")
 	if code != 0 {
 		t.Fatalf("list failed after recovering the interrupted start: code=%d output=%s", code, output)
 	}
@@ -302,7 +302,7 @@ func TestConcurrentRestoresDoNotDoubleRelaunch(t *testing.T) {
 	if err := fixture.attachTaskPane(t, "t1", true); err != nil {
 		t.Fatal(err)
 	}
-	if code, output := fixture.run(t, "", "list"); code != 0 {
+	if code, output := fixture.run(t, "", "status"); code != 0 {
 		t.Fatalf("initial reconcile failed: code=%d output=%s", code, output)
 	}
 	var before store.Task
@@ -369,7 +369,7 @@ requestsDrained:
 			t.Fatalf("%s did not finish after the recovery barrier opened: %s", result.label, result.out.String())
 		}
 	}
-	if code, output := fixture.run(t, "", "list"); code != 0 {
+	if code, output := fixture.run(t, "", "status"); code != 0 {
 		t.Fatalf("post-recovery reconcile failed: code=%d output=%s", code, output)
 	}
 	var after store.Task
@@ -495,7 +495,7 @@ func TestRealCLIIntentCrashMatrix(t *testing.T) {
 					t.Fatalf("close the exited fixture Task pane before discard: %v", err)
 				}
 				crashAt := item.command + ":" + item.phase + ":" + item.step
-				code, output := fixture.run(t, crashAt, "teardown", taskID, "--discard", "--user-approved", "User approved discard")
+				code, output := fixture.run(t, crashAt, "close", taskID, "--discard", "--quote", "User approved discard")
 				assertCrashExit(t, code, output, crashAt)
 				if item.step == "sandbox.release" && item.phase == "after" {
 					if err := fixture.openDB(t, func(db *store.DB) error {
@@ -530,7 +530,7 @@ func TestRealCLIIntentCrashMatrix(t *testing.T) {
 				assertCrashExit(t, code, output, crashAt)
 			}
 			fixture.resumeActions(t)
-			code, output := fixture.run(t, "", "list")
+			code, output := fixture.run(t, "", "status")
 			if code != 0 {
 				t.Fatalf("list failed after recovery: code=%d output=%s", code, output)
 			}

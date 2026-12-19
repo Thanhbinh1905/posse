@@ -78,7 +78,7 @@ func TestTaskOutputContract(t *testing.T) {
 		}
 		return result
 	}
-	for _, args := range [][]string{{}, {"--full"}, {"list"}, {"list", "--all"}, {"show", "t3"}, {"show", "t3", "--full"}, {"decisions"}, {"project", "show"}, {"config", "schema"}, {"config", "show", "--effective"}} {
+	for _, args := range [][]string{{}, {"--full"}, {"status"}, {"status", "--all"}, {"status", "t3"}, {"status", "t3", "--full"}, {"config", "schema"}, {"config", "show", "--effective"}} {
 		result := run(args...)
 		text, _ := json.Marshal(result)
 		if matched := regexp.MustCompile(`"[A-Z][A-Za-z]*"\s*:`).Find(text); matched != nil {
@@ -88,7 +88,7 @@ func TestTaskOutputContract(t *testing.T) {
 			t.Errorf("%v: raw timestamp %s", args, text)
 		}
 		switch strings.Join(args, " ") {
-		case "list":
+		case "status":
 			rows := result["tasks"].([]any)
 			if rows[0].(map[string]any)["id"] != "t1" || rows[0].(map[string]any)["name"] != "duplicate" {
 				t.Errorf("list ids: %s", text)
@@ -96,12 +96,11 @@ func TestTaskOutputContract(t *testing.T) {
 			if rows[2].(map[string]any)["reason"] != "build failed" || rows[3].(map[string]any)["reason"] != "pane unavailable" {
 				t.Errorf("list reason: %s", text)
 			}
-		case "decisions":
 			decisions := result["decisions"].([]any)
 			if len(decisions) != 0 {
 				t.Errorf("failed and lost Tasks raised Decisions: %s", text)
 			}
-		case "show t3 --full":
+		case "status t3 --full":
 			records := result["signals"].([]any)
 			row := records[0].(map[string]any)
 			if _, ok := row["task_id"]; !ok {
@@ -142,7 +141,7 @@ func TestTaskOutputContract(t *testing.T) {
 		t.Errorf("projects.md Task ID: %s, %v", projectsMD, err)
 	}
 	t.Chdir(root)
-	for _, args := range [][]string{{}, {"list", "--all"}} {
+	for _, args := range [][]string{{}, {"status", "--all"}} {
 		result := run(args...)
 		projects := result["projects"].([]any)
 		tasks := projects[0].(map[string]any)["tasks"].([]any)
@@ -152,14 +151,14 @@ func TestTaskOutputContract(t *testing.T) {
 	}
 	t.Chdir(repo)
 	output.Reset()
-	if code := cli.Run([]string{"show", "duplicate"}); code != 1 {
+	if code := cli.Run([]string{"status", "duplicate"}); code != 1 {
 		t.Fatalf("ambiguous name accepted: %d %s", code, output.String())
 	}
 	if !strings.Contains(output.String(), `"task_ambiguous"`) || !strings.Contains(output.String(), "t1") || !strings.Contains(output.String(), "t2") {
 		t.Errorf("ambiguous: %s", output.String())
 	}
 	output.Reset()
-	if code := cli.Run([]string{"show", "t1"}); code != 0 {
+	if code := cli.Run([]string{"status", "t1"}); code != 0 {
 		t.Errorf("ID not accepted: %d %s", code, output.String())
 	}
 }
@@ -236,50 +235,5 @@ func TestEveryCommandUsesSharedOutputFormat(t *testing.T) {
 		if code := cli.Run(args); code != 0 || strings.Contains(output.String(), "TaskID") || strings.Contains(output.String(), "TransitionAt") || !strings.Contains(output.String(), "task_id") || !strings.Contains(output.String(), "transition_at") || strings.Contains(output.String(), "1735689600000") {
 			t.Errorf("%v: code=%d output=%s", args, code, output.String())
 		}
-	}
-}
-
-func TestDispatchPreviewNameOnProfileRequired(t *testing.T) {
-	root := t.TempDir()
-	repo := filepath.Join(root, "repo")
-	initRepo(t, repo)
-	home := filepath.Join(root, "home")
-	config := "[profiles.one]\nkind = \"pi\"\n[profiles.two]\nkind = \"pi\"\n[[dispatch]]\ntype = \"change\"\nuse = \"one\"\n[[dispatch]]\ntype = \"change\"\nuse = \"two\"\n"
-	if err := os.MkdirAll(home, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(config), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	brief := filepath.Join(root, "brief.md")
-	if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: Fix unstable tests\ndone_when: Tests pass\n---\nRepair.\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := db.CreateProject(context.Background(), "shop", repo, "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	_ = project
-	t.Chdir(repo)
-	var output bytes.Buffer
-	cli := testService(home, nil).CLI()
-	cli.Out, cli.ErrOut = &output, &output
-	if code := cli.Run([]string{"dispatch", "--brief", brief}); code != 1 || !strings.Contains(output.String(), "fix-unstable-tests") {
-		t.Errorf("dispatch needs Profile and Task Name: %d %s", code, output.String())
-	}
-	output.Reset()
-	if code := cli.Run([]string{"dispatch", "--brief", brief, "--profile", "one"}); code != 0 || !strings.Contains(output.String(), "fix-unstable-tests") || !strings.Contains(output.String(), "posse start --brief") {
-		t.Errorf("dispatch override: %d %s", code, output.String())
-	}
-	output.Reset()
-	if code := cli.Run([]string{"dispatch", "--brief", brief, "--name", "custom-label", "--profile", "one"}); code != 0 || !strings.Contains(output.String(), "name: custom-label") || !strings.Contains(output.String(), "--name custom-label") {
-		t.Errorf("dispatch custom display name: %d %s", code, output.String())
 	}
 }

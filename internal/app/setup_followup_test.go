@@ -2,7 +2,7 @@ package app
 
 import (
 	"bytes"
-	"encoding/json"
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +11,7 @@ import (
 
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/herdr"
+	"github.com/thanhbinh1905/posse/internal/store"
 )
 
 func TestFreshSetupLeavesLeadAndProfilesImplicit(t *testing.T) {
@@ -45,7 +46,7 @@ func TestFreshSetupLeavesLeadAndProfilesImplicit(t *testing.T) {
 			setupOutput := &bytes.Buffer{}
 			cli := service.CLI()
 			cli.Out, cli.ErrOut = setupOutput, setupOutput
-			if code := cli.Run([]string{"setup", "--binary", "/usr/bin/true"}); code != 0 {
+			if code := cli.Run([]string{"update", "--integrations", "--binary", "/usr/bin/true"}); code != 0 {
 				t.Fatalf("fresh setup exit=%d output=%s", code, setupOutput)
 			}
 
@@ -65,37 +66,11 @@ func TestFreshSetupLeavesLeadAndProfilesImplicit(t *testing.T) {
 			projectOutput := &bytes.Buffer{}
 			cli.Out, cli.ErrOut = projectOutput, projectOutput
 			t.Chdir(repo)
-			if code := cli.Run([]string{"project", "add", "--name", "fresh"}); code != 0 {
-				t.Fatalf("register Project exit=%d output=%s", code, projectOutput)
-			}
 			t.Setenv("HERDR_ENV", "1")
 			t.Setenv("HERDR_PANE_ID", "w1:p1")
 			t.Setenv("HERDR_WORKSPACE_ID", "w1")
-			if code := cli.Run([]string{"up", "--" + testCase.leadKind}); code != 0 {
+			if code := cli.Run([]string{"up", "--name", "fresh", "--yes", "--" + testCase.leadKind}); code != 0 {
 				t.Fatalf("start explicit Lead: %s", projectOutput)
-			}
-			adapter.SnapshotValue.Panes[0].Agent = testCase.leadKind
-			adapter.SnapshotValue.Panes[0].Label = "posse:fresh:lead"
-			briefPath := filepath.Join(root, "change-brief.md")
-			brief := "---\ntype: change\ntitle: First run\ndone_when: dispatch resolves the implicit Profile\n---\nRun the first Worker.\n"
-			if err := os.WriteFile(briefPath, []byte(brief), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			dispatchOutput, dispatchErrors := &bytes.Buffer{}, &bytes.Buffer{}
-			cli = service.CLI()
-			cli.Out, cli.ErrOut = dispatchOutput, dispatchErrors
-			if code := cli.Run([]string{"dispatch", "--brief", briefPath}); code != 0 {
-				t.Fatalf("dispatch exit=%d output=%s stderr=%s", code, dispatchOutput, dispatchErrors)
-			}
-			var result struct {
-				Profile      string `json:"profile"`
-				DispatchRule string `json:"dispatch_rule"`
-			}
-			if err := json.Unmarshal(decodeCLIJSON(t, dispatchOutput.String()), &result); err != nil {
-				t.Fatalf("dispatch output is not JSON: %s: %v", dispatchOutput, err)
-			}
-			if result.Profile != "implicit:"+testCase.leadKind || result.DispatchRule != "implicit: lead kind" {
-				t.Fatalf("fresh change dispatch = %#v, want implicit Profile of %q", result, testCase.leadKind)
 			}
 		})
 	}
@@ -107,13 +82,15 @@ func TestStartAndDispatchExplainMissingDefaultWithUnmatchedConfiguredRules(t *te
 	initRepo(t, repo)
 	home := filepath.Join(root, "posse-home")
 	service := testService(home, nil)
-	t.Chdir(repo)
-	projectOutput := &bytes.Buffer{}
-	cli := service.CLI()
-	cli.Out, cli.ErrOut = projectOutput, projectOutput
-	if code := cli.Run([]string{"project", "add", "--name", "missing-default"}); code != 0 {
-		t.Fatalf("register Project exit=%d output=%s", code, projectOutput)
+	db, err := store.Open(home)
+	if err != nil {
+		t.Fatal(err)
 	}
+	defer db.Close()
+	if _, err := db.CreateProject(context.Background(), "missing-default", repo, "main"); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(repo)
 	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("[profiles.review]\nkind='claude'\n[[dispatch]]\ntype='review'\nuse='review'\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +100,7 @@ func TestStartAndDispatchExplainMissingDefaultWithUnmatchedConfiguredRules(t *te
 		t.Fatal(err)
 	}
 
-	for _, command := range []string{"dispatch", "start"} {
+	for _, command := range []string{"start"} {
 		t.Run(command, func(t *testing.T) {
 			output, errorsOut := &bytes.Buffer{}, &bytes.Buffer{}
 			cli := service.CLI()

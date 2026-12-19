@@ -21,12 +21,10 @@ func TestConversationHandoffMovesAcrossLeadHarnessOnce(t *testing.T) {
 	client := herdr.NewWithEnv("herdr", fixture.env)
 	const note = "Open question: should this workflow remain optional?\nNext: compare the User's answer with ADR 0027.\n"
 	const piStarted = "POSSE_TEST_PI_STARTED"
-	source := filepath.Join(fixture.root, "handoff.md")
-	if err := os.WriteFile(source, []byte(note), 0o600); err != nil {
+	source := filepath.Join(fixture.home, "projects", "shop", "handoff.md")
+	header := "<!-- posse-handoff\nwritten_at: 2026-01-01T00:00:00Z\nharness: \"claude\"\nsession: \"test-session\"\ngeneration: 1\n-->\n\n"
+	if err := os.WriteFile(source, []byte(header+note), 0o600); err != nil {
 		t.Fatal(err)
-	}
-	if output := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "handoff", "write", "--file", source); !strings.Contains(output, "state: written") {
-		t.Fatalf("handoff write failed: %s", output)
 	}
 
 	pi := filepath.Join(fixture.root, "bin", "pi")

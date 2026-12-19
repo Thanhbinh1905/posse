@@ -95,41 +95,6 @@ func raiseDiscardDecision(ctx context.Context, db *store.DB, project store.Proje
 	return axi.Failure("discard_needs_quote", question, false, fmt.Sprintf("Ask the User, then run `posse decide %d approve --user-approved \"<User's words>\"`", decision.ID))
 }
 
-func (s *Service) decisions(ctx *axi.Context, args []string) error {
-	parsed, err := parseArgs("decisions", args, map[string]flagSpec{"all": {boolean: true}})
-	if err != nil {
-		return err
-	}
-	if len(parsed.Positionals) != 0 {
-		return axi.Usage("decisions takes no positional arguments")
-	}
-	db, _, err := s.openDB()
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	project, err := s.projectForCWD(ctx.Context, db)
-	if err != nil {
-		return err
-	}
-	if err := s.requireLeadOrUser(ctx.Context, db, project); err != nil {
-		return err
-	}
-	if err := s.raiseNoticeDecisions(ctx.Context, db, project); err != nil {
-		return err
-	}
-	items, err := db.Decisions(ctx.Context, project.ID, !parsed.Bool("all"))
-	if err != nil {
-		return err
-	}
-	rows := make([]any, 0, len(items))
-	for _, item := range items {
-		rows = append(rows, decisionOutput(ctx.Context, db, project.ID, item))
-	}
-	help := "Answer a merge or discard Decision with `posse decide <decision> approve --user-approved \"<User's words>\"`, and a question with `posse decide <decision> \"<answer>\"`"
-	return ctx.Print(axi.Object{{Key: "decisions", Value: rows}, {Key: "help", Value: []any{help}}})
-}
-
 func decisionOutput(ctx context.Context, db *store.DB, projectID int64, d store.Decision) map[string]any {
 	return map[string]any{
 		"id": d.ID, "kind": d.Kind, "task_id": noticeTaskID(ctx, db, projectID, d.TaskID),
@@ -151,7 +116,7 @@ func (s *Service) requireLeadOrUser(ctx context.Context, db *store.DB, project s
 }
 
 func (s *Service) decide(ctx *axi.Context, args []string) error {
-	parsed, err := parseArgs("decide", args, map[string]flagSpec{"user-approved": {}, "lead-reason": {}, "head": {}, "recover": {boolean: true}})
+	parsed, err := parseArgs("decide", args, map[string]flagSpec{"quote": {}, "user-approved": {}, "lead-reason": {}, "head": {}, "recover": {boolean: true}})
 	if err != nil {
 		return err
 	}
@@ -167,7 +132,10 @@ func (s *Service) decide(ctx *axi.Context, args []string) error {
 	if err != nil || id < 1 {
 		return axi.Usage("Decision id must be a positive number")
 	}
-	answer, quote := parsed.Positionals[1], parsed.Flags["user-approved"]
+	answer, quote := parsed.Positionals[1], parsed.Flags["quote"]
+	if quote == "" {
+		quote = parsed.Flags["user-approved"]
+	}
 	if trimmed := strings.TrimSpace(quote); strings.HasPrefix(trimmed, "<") && strings.HasSuffix(trimmed, ">") {
 		return axi.Failure("user_approval_placeholder", "--user-approved requires the User's actual words, not a placeholder", false)
 	}
@@ -185,7 +153,7 @@ func (s *Service) decide(ctx *axi.Context, args []string) error {
 	}
 	before, err := db.Decision(ctx.Context, project.ID, id)
 	if err != nil {
-		return axi.Failure("decision_unknown", "Decision not found in this Project", false, "Run `posse decisions` to list pending Decisions")
+		return axi.Failure("decision_unknown", "Decision not found in this Project", false, "Run `posse status` to list pending Decisions")
 	}
 	actor := "user"
 	if s.configCallerRole(ctx.Context, db) == "lead" && strings.TrimSpace(quote) == "" {
@@ -198,7 +166,7 @@ func (s *Service) decide(ctx *axi.Context, args []string) error {
 	}
 	decision, err := db.AnswerDecision(ctx.Context, project.ID, id, answer, actor, quote)
 	if err != nil {
-		return axi.Failure("decision_refused", err.Error(), false, "Run `posse decisions` to inspect valid options")
+		return axi.Failure("decision_refused", err.Error(), false, "Run `posse status` to inspect valid options")
 	}
 	task, err := db.TaskByID(ctx.Context, project.ID, decision.TaskID)
 	if err != nil {

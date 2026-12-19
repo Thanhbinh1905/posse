@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -15,132 +14,6 @@ import (
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
-
-func TestQueueProfileRevisesOnlyQueuedLaunchPlan(t *testing.T) {
-	fixture := newStartFixture(t)
-	configText := "[defaults]\nmax_workers = 1\ndelivery = \"local\"\n\n[profiles.deep]\nkind = \"claude\"\n\n[profiles.fast]\nkind = \"claude\"\nmodel = \"fast-model\"\n\n[profiles.other]\nkind = \"pi\"\n\n[dispatch.default]\nuse = \"deep\"\n"
-	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte(configText), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	db, err := store.Open(fixture.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	predecessorID, err := db.CreateTask(context.Background(), fixture.project.ID, store.Task{Seq: 1, Type: "change", Title: "Slot holder", ShortName: "slot-holder", State: store.StateActive})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	output := &bytes.Buffer{}
-	cli := fixture.service.CLI()
-	cli.Out, cli.ErrOut = output, output
-	if err := os.WriteFile(fixture.brief, []byte("---\ntype: change\ntitle: Queued task\ndone_when: checked\nafter: t1:landed\n---\nWait.\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if code := cli.Run([]string{"start", "--brief", fixture.brief, "--queue"}); code != 0 {
-		t.Fatalf("queue Task exit=%d output=%s", code, output.String())
-	}
-	db, err = store.Open(fixture.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	before, err := db.Task(context.Background(), fixture.project.ID, "t2")
-	if err != nil {
-		t.Fatal(err)
-	}
-	beforePlan, err := before.AdmittedPlan()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	output.Reset()
-	if code := cli.Run([]string{"queue", "profile", "t2", "--profile", "fast"}); code != 0 {
-		t.Fatalf("revise queued Profile exit=%d output=%s", code, output.String())
-	}
-	db, err = store.Open(fixture.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	task, err := db.Task(context.Background(), fixture.project.ID, "t2")
-	if err != nil {
-		t.Fatal(err)
-	}
-	plan, err := task.AdmittedPlan()
-	if err != nil || task.State != store.StateQueued || task.PlanRevision != 2 || plan.Launch.ProfileName != "fast" || plan.Launch.Profile.Model != "fast-model" {
-		t.Fatalf("revised queued plan = task:%#v plan:%#v err:%v", task, plan, err)
-	}
-	if plan.Review != beforePlan.Review || !reflect.DeepEqual(plan.Grants, beforePlan.Grants) || plan.Launch.DispatchRule != "--profile fast" || !reflect.DeepEqual(plan.Dependencies, beforePlan.Dependencies) {
-		t.Fatalf("profile revision changed policy, provenance, or prerequisite: before=%#v after=%#v", beforePlan, plan)
-	}
-	output.Reset()
-	if code := cli.Run([]string{"queue", "profile", "t2", "--profile", "missing"}); code == 0 || !strings.Contains(output.String(), "profile_unknown") {
-		t.Fatalf("unknown Profile exit=%d output=%s", code, output.String())
-	}
-	output.Reset()
-	if code := cli.Run([]string{"queue", "profile", "t2", "--profile", "other"}); code == 0 || !strings.Contains(output.String(), "profile_policy_mismatch") {
-		t.Fatalf("incompatible Profile exit=%d output=%s", code, output.String())
-	}
-	unchanged, err := db.Task(context.Background(), fixture.project.ID, "t2")
-	if err != nil {
-		t.Fatal(err)
-	}
-	unchangedPlan, err := unchanged.AdmittedPlan()
-	if err != nil || unchanged.PlanRevision != task.PlanRevision || unchangedPlan.Launch.ProfileName != "fast" {
-		t.Fatalf("failed revision changed plan = task:%#v plan:%#v err:%v", unchanged, unchangedPlan, err)
-	}
-	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte(strings.Replace(configText, "model = \"fast-model\"", "model = \"live-model\"", 1)), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	db, err = store.Open(fixture.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	for _, transition := range []struct {
-		from, to store.State
-		actor    string
-	}{{stateSpawning, stateWorking, "cli"}, {stateWorking, stateDone, "worker"}, {stateDone, stateMerging, "cli"}, {stateMerging, stateMerged, "cli"}} {
-		if err := declareForTest(context.Background(), db, predecessorID, string(transition.to)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	cfg, err := config.Load(fixture.home, fixture.project.Name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := db.ProjectByID(context.Background(), fixture.project.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	service := testService(fixture.home, fixture.fake)
-	if err := service.retryPendingLaunches(context.Background(), db, project, cfg, fixture.fake.SnapshotValue); err != nil {
-		t.Fatalf("admit revised Task after restart: %v", err)
-	}
-	started, err := db.Task(context.Background(), fixture.project.ID, "t2")
-	if err != nil || legacyState(started) != stateWorking || started.Profile != "fast" {
-		t.Fatalf("revised Profile was not admitted: task=%#v err=%v", started, err)
-	}
-	startedWithFrozenArgs := false
-	for _, call := range fixture.fake.Calls {
-		if call.Method == "agent.start" && call.Params["kind"] == "claude" {
-			args, _ := call.Params["args"].([]string)
-			if containsArgPair(args, "--model", "fast-model") && !containsArgPair(args, "--model", "live-model") {
-				startedWithFrozenArgs = true
-			}
-		}
-	}
-	if !startedWithFrozenArgs {
-		t.Fatalf("fake-Herdr did not start the revised frozen Profile: %#v", fixture.fake.Calls)
-	}
-}
 
 func TestStatusMakesNoNetworkCallPerQueuedTask(t *testing.T) {
 	fixture := newStartFixture(t)
@@ -190,7 +63,7 @@ func TestStatusMakesNoNetworkCallPerQueuedTask(t *testing.T) {
 		return shims.take(t)
 	}
 
-	for _, args := range [][]string{{}, {"list"}} {
+	for _, args := range [][]string{{}, {"status"}} {
 		if network := run(args...); len(network) != 0 {
 			t.Errorf("posse %v with no free Worker slot made %d network calls:\n%s", args, len(network), strings.Join(network, "\n"))
 		}
@@ -202,13 +75,13 @@ func TestStatusMakesNoNetworkCallPerQueuedTask(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte(strings.Replace(configText, "max_workers = 1", "max_workers = 2", 1)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range [][]string{{}, {}, {"list"}, {}, {"list"}} {
+	for _, args := range [][]string{{}, {}, {"status"}, {}, {"status"}} {
 		if network := run(args...); len(network) > 1 {
 			t.Errorf("posse %v with one free Worker slot made %d network calls, want at most 1:\n%s", args, len(network), strings.Join(network, "\n"))
 		}
 	}
 	if declined := strings.Count(output.String(), "already exists or was used"); declined < 4 {
-		t.Errorf("posse list showed %d recorded branch conflicts, want at least 4:\n%s", declined, output.String())
+		t.Errorf("posse status showed %d recorded branch conflicts, want at least 4:\n%s", declined, output.String())
 	}
 }
 

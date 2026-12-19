@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
@@ -60,7 +59,7 @@ func TestBrokenProjectDoesNotBlockHomeListOrProjectsRegeneration(t *testing.T) {
 	}
 
 	output.Reset()
-	if code := cli.Run([]string{"list", "--all"}); code != 0 {
+	if code := cli.Run([]string{"status", "--all"}); code != 0 {
 		t.Fatalf("list --all failed on a broken Project: code=%d output=%s", code, output.String())
 	}
 	var result struct {
@@ -87,43 +86,5 @@ func TestBrokenProjectDoesNotBlockHomeListOrProjectsRegeneration(t *testing.T) {
 	}
 	if !strings.Contains(string(generated), "## broken") || !strings.Contains(string(generated), "## good") || !strings.Contains(string(generated), "defaults.delivery") {
 		t.Fatalf("projects.md omitted a Project or its config error: %s", generated)
-	}
-}
-
-func TestProjectShowSeparatesRepositoryStatusFromLeadLiveness(t *testing.T) {
-	ctx := context.Background()
-	root := t.TempDir()
-	repo := filepath.Join(root, "repo")
-	initRepo(t, repo)
-	home := filepath.Join(root, "posse")
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := db.CreateProject(ctx, "shop", repo, "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.SetProjectLead(ctx, project.ID, "w1", "w1:p2", "posse:shop:lead"); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	t.Chdir(repo)
-	fake := herdr.NewFake()
-	fake.SnapshotValue = herdr.Snapshot{Panes: []herdr.Pane{{PaneID: "w1:p2", WorkspaceID: "w1", Label: "posse:shop:lead", Agent: "claude", AgentStatus: "working"}}}
-	var output bytes.Buffer
-	cli := testService(home, fake).CLI()
-	cli.Out = &output
-	if code := cli.Run([]string{"project", "show"}); code != 0 {
-		t.Fatalf("project show failed: code=%d output=%s", code, output.String())
-	}
-	var result map[string]any
-	if err := json.Unmarshal(decodeCLIJSON(t, output.String()), &result); err != nil {
-		t.Fatalf("decode project show: %v: %s", err, output.String())
-	}
-	if result["status"] != "active" || result["lead"] != "working" || result["target_branch"] != "main" {
-		t.Fatalf("Project repository status and Lead liveness were conflated: %#v", result)
 	}
 }

@@ -1,97 +1,15 @@
 package app
 
 import (
-	"context"
-	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
-	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/dispatch"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
-
-func (s *Service) checkBriefIssues(ctx context.Context, cfg config.Config, brief dispatch.Brief, targets []repoTarget) []any {
-	byName := make(map[string]repoTarget, len(targets))
-	for _, target := range targets {
-		byName[target.Name] = target
-	}
-	forgeByName := make(map[string]repositoryForge)
-	forgeErrors := make(map[string]error)
-	forgeChecked := make(map[string]bool)
-	warnings := make([]any, 0)
-	for _, list := range []struct {
-		refs []dispatch.IssueRef
-	}{{issueReferences(brief)}, {brief.Refs}} {
-		for _, ref := range list.refs {
-			key := ref.Repository
-			target, found := byName[key]
-			if !found {
-				warnings = append(warnings, "could not verify issue "+ref.String()+": repository is unavailable")
-				continue
-			}
-			forge := forgeByName[key]
-			if !forgeChecked[key] {
-				forgeChecked[key] = true
-				var err error
-				forge, err = forgeForRepository(ctx, target.Root, cfg, target.Name)
-				if err != nil {
-					forgeErrors[key] = err
-				} else {
-					forgeByName[key] = forge
-				}
-			}
-			if err := forgeErrors[key]; err != nil {
-				warnings = append(warnings, "could not verify issue "+ref.String()+": "+truncate(err.Error(), 180))
-				continue
-			}
-			state, output, err := issueState(ctx, forge, ref.Number)
-			if err != nil {
-				if issueNotFound(output, err) {
-					warnings = append(warnings, "issue "+ref.String()+" does not exist")
-				} else {
-					warnings = append(warnings, "could not verify issue "+ref.String()+": "+truncate(strings.TrimSpace(output+" "+err.Error()), 180))
-				}
-				continue
-			}
-			if strings.EqualFold(state, "closed") {
-				warnings = append(warnings, "issue "+ref.String()+" is already closed")
-			}
-		}
-	}
-	return warnings
-}
-
-func issueState(ctx context.Context, forge repositoryForge, number int) (string, string, error) {
-	if forge.Kind == "gitlab" {
-		output, err := gitlabAPI(ctx, forge, "issues/"+strconv.Itoa(number))
-		if err != nil {
-			return "", output, err
-		}
-		var issue struct {
-			State string `json:"state"`
-		}
-		if err := json.Unmarshal([]byte(output), &issue); err != nil || issue.State == "" {
-			return "", output, fmt.Errorf("glab returned invalid issue data")
-		}
-		return issue.State, output, nil
-	}
-	output, err := commandOutputArgs(ctx, forge.Root, "gh", "issue", "view", strconv.Itoa(number), "--repo", forge.Host+"/"+forge.Path, "--json", "state")
-	if err != nil {
-		return "", output, err
-	}
-	var issue struct {
-		State string `json:"state"`
-	}
-	if err := json.Unmarshal([]byte(output), &issue); err != nil || issue.State == "" {
-		return "", output, fmt.Errorf("gh returned invalid issue data")
-	}
-	return issue.State, output, nil
-}
 
 func issueNotFound(output string, err error) bool {
 	message := strings.ToLower(output + " " + err.Error())

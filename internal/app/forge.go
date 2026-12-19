@@ -26,10 +26,6 @@ func resolveForgeForRepository(ctx context.Context, root string, cfg config.Conf
 	return resolveForgeForRepositoryWithCache(ctx, root, cfg, member, true)
 }
 
-func resolveForgeForRepositoryFresh(ctx context.Context, root string, cfg config.Config, member string) (repositoryForge, *forgeProbeOutcome, error) {
-	return resolveForgeForRepositoryWithCache(ctx, root, cfg, member, false)
-}
-
 func resolveForgeForRepositoryWithCache(ctx context.Context, root string, cfg config.Config, member string, useCache bool) (repositoryForge, *forgeProbeOutcome, error) {
 	remote, err := gitOutput(ctx, root, "config", "--get", "remote.origin.url")
 	if err != nil {

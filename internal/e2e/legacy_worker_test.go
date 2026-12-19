@@ -45,7 +45,7 @@ func (f *workerTabsFixture) moveWorkerToLegacyTab(t *testing.T, task store.Task)
 	}
 	id := fmt.Sprintf("t%d", task.Seq)
 	if !waitForCondition(10*time.Second, func() bool {
-		runPosse(t, f.binary, f.repo, f.env, "list")
+		runPosse(t, f.binary, f.repo, f.env, "status")
 		current := f.task(t, id)
 		return current.PaneID == moved.MoveResult.Pane.PaneID
 	}) {

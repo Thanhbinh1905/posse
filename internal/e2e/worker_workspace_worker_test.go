@@ -223,7 +223,7 @@ func TestWorkspaceProjectWorkerUsesOrderedSubworkspaceAndTeardown(t *testing.T) 
 	leadEnv = setEnv(leadEnv, "HERDR_PANE_ID", workspaceProject.LeadPaneID)
 	leadEnv = setEnv(leadEnv, "HERDR_WORKSPACE_ID", workspaceProject.HerdrWorkspaceID)
 	assertGroupedOrder()
-	runPosse(t, f.binary, workspaceRoot, leadEnv, "teardown", "t1", "--discard", "--user-approved", "User approved the Workspace Project child teardown test")
+	runPosse(t, f.binary, workspaceRoot, leadEnv, "close", "t1", "--discard", "--quote", "User approved the Workspace Project child teardown test")
 	for _, workspace := range f.snapshot(t).Workspaces {
 		if workspace.WorkspaceID == originalWorkspaceID {
 			t.Fatalf("Workspace Project teardown left sub-workspace open: %#v", workspace)

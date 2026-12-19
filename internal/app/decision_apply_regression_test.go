@@ -31,7 +31,7 @@ func TestTeardownObsoletesOpenDecisionsAndHidesThemFromListing(t *testing.T) {
 	}
 	markPRFixtureWorkerExited(f.service.Herdr.(*herdr.Fake))
 	removeFixtureTaskPane(f)
-	if code, out, stderr := f.run("teardown", "t1", "--discard", "--user-approved", "Stop this Task"); code != 0 {
+	if code, out, stderr := f.run("close", "t1", "--discard", "--quote", "Stop this Task"); code != 0 {
 		t.Fatalf("teardown: %s %s", out, stderr)
 	}
 	tip, authorized, err := f.db.TaskBranchRemovalAuthorization(ctx, f.project.ID, f.task.ID, "refs/heads/posse/t1")

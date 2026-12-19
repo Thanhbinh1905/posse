@@ -428,7 +428,7 @@ func loadConfig(home, projectName string, migrate bool) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	cfg.Warnings = warnings
+	cfg.Warnings = append(warnings, cfg.Warnings...)
 	if err := cfg.Validate(projectName != ""); err != nil {
 		return Config{}, err
 	}
@@ -597,6 +597,7 @@ func configFromMaps(globalPath string, global map[string]any, projectPath string
 		cfg.Files = append(cfg.Files, projectPath)
 	}
 	cfg.normalizeBuiltins()
+	cfg.ignoreRemovedSkills()
 	if cfg.Autonomy.Yolo {
 		cfg.Autonomy.Review = "lead"
 		cfg.Autonomy.Merge = "auto"

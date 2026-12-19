@@ -41,7 +41,7 @@ func TestResearchReportExcludesFilesChangedOnMainAfterSandboxBase(t *testing.T) 
 		t.Fatal(err)
 	}
 	runPosse(t, f.binary, task.WorktreePath, workerSignalEnv(f, task), "signal", "done", "Report ready", "--report", "report.md")
-	if output := runPosse(t, f.binary, f.repo, f.leadEnv, "teardown", "t1"); !strings.Contains(output, "torn-down") {
+	if output := runPosse(t, f.binary, f.repo, f.leadEnv, "close", "t1"); !strings.Contains(output, "torn-down") {
 		t.Fatalf("research teardown: %s", output)
 	}
 	manifestPath := filepath.Join(f.home, "projects", "shop", "tasks", "t1", "report-manifest.json")
@@ -59,11 +59,7 @@ func TestResearchReportExcludesFilesChangedOnMainAfterSandboxBase(t *testing.T) 
 
 func TestResearchNoticeAcknowledgementTearsDownUnbornRepository(t *testing.T) {
 	t.Parallel()
-	f := newWorkerTabsFixtureWithOptions(t, workerTabsOptions{emptyFolder: true})
-	gitTest(t, f.env, f.repo, "init", "-b", "main")
-	if scan := runPosse(t, f.binary, f.repo, f.leadEnv, "project", "scan"); !strings.Contains(scan, "converted: true") {
-		t.Fatalf("conversion failed: %s", scan)
-	}
+	f := newWorkerTabsFixtureWithOptions(t, workerTabsOptions{emptyFolder: true, prepareFolder: func(repo string, env []string) { gitTest(t, env, repo, "init", "-b", "main") }})
 	if err := os.WriteFile(filepath.Join(f.home, "projects", "shop", "config.toml"), []byte("[defaults]\nauto_teardown = \"finished\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +124,7 @@ func TestResearchNoticeAcknowledgementTearsDownUnbornRepository(t *testing.T) {
 			// The daemon may be retrying the automatic close; retry only its
 			// documented transient conflict.
 			if !waitForCondition(30*time.Second, func() bool {
-				command := exec.Command(f.binary, "teardown", taskID)
+				command := exec.Command(f.binary, "close", taskID)
 				command.Dir, command.Env = f.repo, f.leadEnv
 				output, _ = command.CombinedOutput()
 				return !strings.Contains(string(output), `"intent_active"`)
@@ -147,22 +143,12 @@ func TestResearchNoticeAcknowledgementTearsDownUnbornRepository(t *testing.T) {
 	}
 }
 
-// Git initialization is explicit; conversion preserves the first-commit flow (#699).
 func TestNewFolderLandsFirstCommitWithoutGitSetup(t *testing.T) {
 	t.Parallel()
-	f := newWorkerTabsFixtureWithOptions(t, workerTabsOptions{emptyFolder: true})
-	if _, err := os.Lstat(filepath.Join(f.repo, ".git")); !os.IsNotExist(err) {
-		t.Fatalf("posse up created Git metadata: %v", err)
-	}
-	if show := runPosse(t, f.binary, f.repo, f.leadEnv, "project", "show"); !strings.Contains(show, "kind: directory") || !strings.Contains(show, "execution: none") {
-		t.Fatalf("not an exploration-only Project: %s", show)
-	}
+	f := newWorkerTabsFixtureWithOptions(t, workerTabsOptions{emptyFolder: true, prepareFolder: func(repo string, env []string) { gitTest(t, env, repo, "init", "-b", "main") }})
 	unnamed := filepath.Join(f.repo, "notes.md")
 	if err := os.WriteFile(unnamed, []byte("User notes\n"), 0o600); err != nil {
 		t.Fatal(err)
-	}
-	if init := runPosse(t, f.binary, f.repo, f.leadEnv, "project", "init", "--user-approved", "Initialize this Directory Project as Git"); !strings.Contains(init, "converted: true") {
-		t.Fatalf("consented Git init failed: %s", init)
 	}
 	exclude := filepath.Join(f.repo, ".git", "info", "exclude")
 	if err := os.WriteFile(exclude, []byte("notes.md\n"), 0o600); err != nil {
@@ -176,9 +162,6 @@ func TestNewFolderLandsFirstCommitWithoutGitSetup(t *testing.T) {
 	}
 	if out, err := gitCommand(f.env, f.repo, "rev-parse", "--verify", "--quiet", "HEAD"); err == nil {
 		t.Fatalf("posse up created a commit: %s", out)
-	}
-	if show := runPosse(t, f.binary, f.repo, f.leadEnv, "project", "show"); !strings.Contains(show, "delivery: local") {
-		t.Fatalf("a Project without origin does not use local Merge Mode: %s", show)
 	}
 
 	researchBrief := filepath.Join(f.root, "research.md")
@@ -194,7 +177,7 @@ func TestNewFolderLandsFirstCommitWithoutGitSetup(t *testing.T) {
 		t.Fatal(err)
 	}
 	runPosse(t, f.binary, research.WorktreePath, workerSignalEnv(f, research), "signal", "done", "Report ready", "--report", "report.md")
-	if output := runPosse(t, f.binary, f.repo, f.leadEnv, "teardown", "t1"); !strings.Contains(output, "torn-down") {
+	if output := runPosse(t, f.binary, f.repo, f.leadEnv, "close", "t1"); !strings.Contains(output, "torn-down") {
 		t.Fatalf("research teardown before the first commit: %s", output)
 	}
 
@@ -214,7 +197,7 @@ func TestNewFolderLandsFirstCommitWithoutGitSetup(t *testing.T) {
 	if contents, err := os.ReadFile(filepath.Join(f.repo, "hello.txt")); err != nil || string(contents) != "hello\n" {
 		t.Fatalf("root checkout does not show the merged file: %q %v", contents, err)
 	}
-	if output := runPosse(t, f.binary, f.repo, f.leadEnv, "teardown", "t2"); !strings.Contains(output, "torn-down") {
+	if output := runPosse(t, f.binary, f.repo, f.leadEnv, "close", "t2"); !strings.Contains(output, "torn-down") {
 		t.Fatalf("merged change teardown: %s", output)
 	}
 

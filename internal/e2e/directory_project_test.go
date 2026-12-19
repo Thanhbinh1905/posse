@@ -32,14 +32,6 @@ func TestFolderCLIStartupShapes(t *testing.T) {
 					}
 				}
 			}})
-			kind := "directory"
-			if mixed {
-				kind = "workspace"
-			}
-			show := runPosse(t, f.binary, f.repo, f.leadEnv, "project", "show")
-			if !strings.Contains(show, "kind: "+kind) {
-				t.Fatalf("startup: %s", show)
-			}
 			runPosseExpectingFailure(t, f, f.repo, f.leadEnv, "lead_running", "up", "--yes")
 			if _, err := os.Lstat(filepath.Join(f.repo, ".git")); !os.IsNotExist(err) {
 				t.Fatalf("root metadata: %v", err)
@@ -58,10 +50,6 @@ func TestDirectoryProjectCLIRefusalsAndEvolution(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	before, err := db.ProjectByID(context.Background(), f.projectID)
-	if err != nil {
-		t.Fatal(err)
-	}
 	note := filepath.Join(f.repo, "ideas.md")
 	if err := os.WriteFile(note, []byte("plan\n"), 0600); err != nil {
 		t.Fatal(err)
@@ -82,7 +70,7 @@ func TestDirectoryProjectCLIRefusalsAndEvolution(t *testing.T) {
 		for _, args := range [][]string{
 			{"start", "--brief", brief, "--name", "edit"},
 			{"start", "--brief", brief, "--name", "edit", "--queue"},
-			{"dispatch", "--brief", brief}, {"sync"}, {"merge", "t1", "--execute"},
+			{"merge", "t1", "--execute"},
 		} {
 			runPosseExpectingFailure(t, f, cwd, f.leadEnv, "execution_unavailable", args...)
 		}
@@ -93,7 +81,7 @@ func TestDirectoryProjectCLIRefusalsAndEvolution(t *testing.T) {
 	if output := runPosse(t, f.binary, alias, f.leadEnv, "up", "--all"); !strings.Contains(output, "shop") {
 		t.Fatalf("resume: %s", output)
 	}
-	if output := runPosse(t, f.binary, alias, f.leadEnv, "lead"); !strings.Contains(output, "execution: none") || !strings.Contains(output, "no isolation or rollback") {
+	if output := runPosse(t, f.binary, alias, f.leadEnv, "up", "--instructions"); !strings.Contains(output, "execution: none") || !strings.Contains(output, "no isolation or rollback") {
 		t.Fatalf("lead: %s", output)
 	}
 	if tasks, err := db.Tasks(context.Background(), f.projectID, true); err != nil || len(tasks) != 0 {
@@ -117,25 +105,4 @@ func TestDirectoryProjectCLIRefusalsAndEvolution(t *testing.T) {
 	f.leadEnv = setEnv(f.leadEnv, "HERDR_TAB_ID", lead.TabID)
 	f.leadEnv = setEnv(f.leadEnv, "HERDR_WORKSPACE_ID", lead.WorkspaceID)
 	runPosseExpectingFailure(t, f, alias, f.leadEnv, "execution_unavailable", "start", "--brief", brief)
-	for _, name := range []string{"api", "web"} {
-		dir := filepath.Join(f.repo, name)
-		if err := os.Mkdir(dir, 0700); err != nil {
-			t.Fatal(err)
-		}
-		gitTest(t, f.env, dir, "init", "-b", "main")
-	}
-	if output := runPosse(t, f.binary, alias, f.leadEnv, "project", "scan"); !strings.Contains(output, "converted: true") || !strings.Contains(output, "kind: workspace") {
-		t.Fatalf("scan: %s", output)
-	}
-	after, err := db.ProjectByID(context.Background(), f.projectID)
-	if err != nil || after.UUID != before.UUID || after.Root != before.Root || after.Name != before.Name {
-		t.Fatalf("identity: %#v %v", after, err)
-	}
-	members, err := db.ProjectRepos(context.Background(), f.projectID)
-	if err != nil || len(members) != 2 || members[0].Name != "api" || members[1].Name != "web" {
-		t.Fatalf("members: %#v %v", members, err)
-	}
-	if projects, err := db.Projects(context.Background()); err != nil || len(projects) != 1 {
-		t.Fatalf("Projects: %#v %v", projects, err)
-	}
 }

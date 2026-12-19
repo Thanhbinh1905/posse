@@ -120,7 +120,7 @@ func TestUpdatePreflightRefusesLiveNoMistakesPlans(t *testing.T) {
 			if refused := code != 0; refused != tc.refused {
 				t.Fatalf("preflight refused=%v, want %v: %s", refused, tc.refused, output)
 			}
-			if tc.refused && (!strings.Contains(output, "no_mistakes_tasks_live") || !strings.Contains(output, "shop t1") || !strings.Contains(output, "posse teardown <task> --discard")) {
+			if tc.refused && (!strings.Contains(output, "no_mistakes_tasks_live") || !strings.Contains(output, "shop t1") || !strings.Contains(output, "posse close <task> --discard")) {
 				t.Fatalf("refusal does not name the live Task and its remedy: %s", output)
 			}
 		})
@@ -192,7 +192,7 @@ func TestUpdateAlreadyCurrentPointsToSetup(t *testing.T) {
 	service.Version = "0.2.0"
 	service.updateURL = url
 	code, output := runCLI(t, service, "update")
-	if code != 1 || !strings.Contains(output, "already_current") || !strings.Contains(output, "posse setup") {
+	if code != 1 || !strings.Contains(output, "already_current") || !strings.Contains(output, "posse update --integrations") {
 		t.Fatalf("already-current update omitted setup recovery: code=%d output=%s", code, output)
 	}
 }
@@ -484,7 +484,7 @@ func TestUpdateFromUserShellPaneBacksUpAndAtomicallyInstallsVerifiedArchive(t *t
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	script := []byte("#!/bin/sh\ncase \"$1\" in _update-preflight) exit 0;; setup) printf installed > \"$POSSE_HOME/setup-called\";; *) exit 1;; esac\n")
+	script := []byte("#!/bin/sh\ncase \"$1\" in _update-preflight) exit 0;; update) printf installed > \"$POSSE_HOME/setup-called\";; *) exit 1;; esac\n")
 	var contents bytes.Buffer
 	gz := gzip.NewWriter(&contents)
 	tarball := tar.NewWriter(gz)
@@ -526,7 +526,7 @@ func TestUpdateFromUserShellPaneBacksUpAndAtomicallyInstallsVerifiedArchive(t *t
 	if code != 0 {
 		t.Fatalf("update: %d %s", code, output)
 	}
-	if !strings.Contains(output, "Installation and setup completed") || !strings.Contains(output, "restart agent sessions to load updated integrations") || !strings.Contains(output, "posse doctor") {
+	if !strings.Contains(output, "Installation and setup completed") || !strings.Contains(output, "restart agent sessions to load updated integrations") || !strings.Contains(output, "posse update --integrations --check") {
 		t.Fatalf("update omitted integration guidance: %s", output)
 	}
 	got, err := os.ReadFile(binaryPath)

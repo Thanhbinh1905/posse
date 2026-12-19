@@ -35,7 +35,7 @@ func TestLeadHarnessAndRepositoryWorkerSidebar(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	runPosse(t, f.binary, f.repo, f.leadEnv, "list")
+	runPosse(t, f.binary, f.repo, f.leadEnv, "status")
 	assertLeadWorkerSidebarSnapshot(t, f, first, second)
 }
 

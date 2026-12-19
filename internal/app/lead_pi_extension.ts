@@ -5,7 +5,6 @@
 // @ts-nocheck
 
 import { spawn } from "node:child_process";
-import { Type } from "@earendil-works/pi-ai";
 
 const posse = "posse"; // POSSE_EXECUTABLE
 
@@ -13,76 +12,7 @@ const posse = "posse"; // POSSE_EXECUTABLE
 // unknown flag after an upgrade, stays the same on every retry.
 const permanentFailure = /^error\{code,message,retryable,help\}: (?:"(?:[^"\\]|\\.)*"|[^,]*),(?:"(?:[^"\\]|\\.)*"|[^,]*),false/m;
 
-function runPosseCommand(args) {
-	return new Promise((resolve, reject) => {
-		const command = spawn(posse, args, { stdio: ["ignore", "pipe", "pipe"] });
-		let stdout = "";
-		let stderr = "";
-		command.stdout.on("data", (chunk) => { stdout += chunk; });
-		command.stderr.on("data", (chunk) => { stderr += chunk; });
-		command.on("error", reject);
-		command.on("close", (code) => {
-			if (code !== 0) return reject(new Error(stderr.trim() || stdout.trim() || `posse ${args[0]} exited ${code}`));
-			resolve(stdout);
-		});
-	});
-}
-
-// The posse_research tool runs a tracked read-only Pi child through
-// `posse research`. Posse owns the child process, its persisted session and
-// its result; this extension only starts, waits for and cancels attempts it
-// started. A reload reuses the same per-call key, so it never duplicates a
-// child, and shutdown cancels exactly the attempts this Pi process owns.
-const researchKey = Symbol.for("posse:pi-research:v1");
-function registerResearch(pi) {
-	if (typeof pi.registerTool !== "function") return async () => {};
-	const research = globalThis[researchKey] ??= { owned: new Set() };
-	const schema = typeof Type === "object" && Type ? Type.Object({
-		task: Type.String({ description: "Self-contained research question for the child" }),
-		scope: Type.String({ description: "Absolute directory the child may read: the Project root or a Task Sandbox" }),
-		model: Type.Optional(Type.String({ description: "Model pattern for the child; defaults to Pi's default" })),
-	}) : {
-		type: "object",
-		required: ["task", "scope"],
-		properties: { task: { type: "string" }, scope: { type: "string" }, model: { type: "string" } },
-	};
-	const cancel = (key) => runPosseCommand(["research", "cancel", "--harness", "pi", `--key=${key}`]).catch(() => {});
-	pi.registerTool({
-		name: "posse_research",
-		label: "Posse research",
-		description: "Delegate bounded read-only research to a Posse-tracked Pi child with its own context. The child can only read, grep, find and ls inside the explicit scope directory and returns its final answer; it cannot edit files, run shell commands or start further children.",
-		parameters: schema,
-		async execute(toolCallId, params, signal, _onUpdate, ctx) {
-			if (!params?.task || !params?.scope) throw new Error("posse_research needs a task and an explicit scope directory");
-			const session = ctx?.sessionManager?.getSessionId?.() ?? "unknown";
-			const key = `pi-tool:${session}:${toolCallId}`;
-			// The name=value form keeps a task that begins with "--" a value.
-			const args = ["research", "start", "--harness", "pi", `--scope=${params.scope}`, `--prompt=${params.task}`, `--key=${key}`];
-			if (params.model) args.push(`--model=${params.model}`);
-			args.push("--wait");
-			research.owned.add(key);
-			const abort = () => { void cancel(key); };
-			if (signal?.aborted) abort();
-			signal?.addEventListener?.("abort", abort, { once: true });
-			try {
-				const output = await runPosseCommand(args);
-				if (signal?.aborted) throw new Error(output.trim());
-				return { content: [{ type: "text", text: output }] };
-			} finally {
-				signal?.removeEventListener?.("abort", abort);
-				research.owned.delete(key);
-			}
-		},
-	});
-	return async () => {
-		const owned = [...research.owned];
-		research.owned.clear();
-		await Promise.all(owned.map(cancel));
-	};
-}
-
 export default function (pi) {
-	const shutdownResearch = registerResearch(pi);
 	let child;
 	let running = false;
 	let timer;
@@ -115,10 +45,9 @@ export default function (pi) {
 		running = true;
 		wait();
 	});
-	pi.on("session_shutdown", async () => {
+	pi.on("session_shutdown", () => {
 		running = false;
 		clearTimeout(timer);
 		child?.kill();
-		await shutdownResearch();
 	});
 }

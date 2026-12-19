@@ -25,6 +25,25 @@ type Skills struct {
 
 var SkillRoles = []string{"lead", "change", "review", "research"}
 
+func (c *Config) ignoreRemovedSkills() {
+	s := &c.Skills
+	var removed []string
+	for _, entries := range []*[]string{&s.Lead, &s.Change, &s.Review, &s.Research} {
+		*entries = slices.DeleteFunc(*entries, func(name string) bool {
+			if name != "posse-tdd" && name != "posse-review" {
+				return false
+			}
+			if !slices.Contains(removed, name) {
+				removed = append(removed, name)
+			}
+			return true
+		})
+	}
+	if len(removed) > 0 {
+		c.Warnings = append(c.Warnings, "Ignoring removed skills: "+strings.Join(removed, ", "))
+	}
+}
+
 // SkillSource is one resolved [skills] entry; Path is empty for a bundled skill.
 type SkillSource struct {
 	Name string

@@ -22,7 +22,7 @@ func TestMergeRefusesLiveNoMistakesTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, output, stderr := fixture.run("merge", "t1")
-	if code == 0 || !strings.Contains(output, "no_mistakes_removed") || !strings.Contains(output, "posse teardown t1 --discard") {
+	if code == 0 || !strings.Contains(output, "no_mistakes_removed") || !strings.Contains(output, "posse close t1 --discard") {
 		t.Fatalf("Merge accepted a live no-mistakes Task: exit=%d output=%s error=%s", code, output, stderr)
 	}
 	task, err := fixture.db.Task(context.Background(), fixture.project.ID, "t1")
@@ -851,7 +851,7 @@ func TestUpRefusesNoMistakesConfigWithItsReplacement(t *testing.T) {
 
 func TestLeadInstructionsExplainPRAndCheckoutNoticeActions(t *testing.T) {
 	fixture := newPRMergeFixture(t, "pr", stateWorking)
-	code, output, errOutput := fixture.run("lead")
+	code, output, errOutput := fixture.run("up", "--instructions")
 	if code != 0 {
 		t.Fatalf("lead instructions exit=%d output=%s error=%s", code, output, errOutput)
 	}

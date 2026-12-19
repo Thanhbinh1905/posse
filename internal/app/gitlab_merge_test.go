@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/store"
@@ -305,49 +304,6 @@ func TestGitLabClosedAndChangedHead(t *testing.T) {
 	notices, err := f.db.Notices(context.Background(), f.project.ID, false)
 	if err != nil || countNoticeKind(notices, "pr_closed") != 1 {
 		t.Fatalf("closed notice: %+v %v", notices, err)
-	}
-}
-
-func TestGitLabDoctorChecksHostAuthentication(t *testing.T) {
-	f := gitlabFixture(t)
-	// Keep this fixture outside the configured temp directory so doctor treats
-	// the Project as a live checkout and reaches the forge authentication check.
-	tempDir := filepath.Join(f.root, "other-temp")
-	if err := os.MkdirAll(tempDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("TMPDIR", tempDir)
-	code, output, stderr := f.run("doctor")
-	if code != 0 || !strings.Contains(output, "glab auth git.example.com") || !strings.Contains(output, "authenticated") {
-		t.Fatalf("doctor: %d %s %s", code, output, stderr)
-	}
-
-	cfg, err := config.Load(f.home, f.project.Name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := repositoryForgeReadiness(context.Background(), f.repo, cfg, ""); err != nil {
-		t.Fatalf("populate the readiness cache: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(f.bin, "glab"), []byte("#!/bin/sh\nprintf 'authentication missing\\n' >&2\nexit 1\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	code, output, stderr = f.run("doctor")
-	if code != 0 || !strings.Contains(output, "glab auth git.example.com,warn") || !strings.Contains(output, "authentication missing") {
-		t.Fatalf("doctor trusted cached authentication instead of checking current state: %d %s %s", code, output, stderr)
-	}
-	// The fake CLI hangs far longer than doctor's 2s forge timeout, so the
-	// bound proves doctor stopped waiting without depending on machine load.
-	if err := os.WriteFile(filepath.Join(f.bin, "glab"), []byte("#!/bin/sh\n/bin/sleep 30\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	started := time.Now()
-	code, output, stderr = f.run("doctor")
-	if elapsed := time.Since(started); elapsed > 15*time.Second {
-		t.Fatalf("doctor waited %s for a hanging forge CLI: %d %s %s", elapsed, code, output, stderr)
-	}
-	if code != 0 || !strings.Contains(output, "glab auth git.example.com,warn") || !strings.Contains(output, "timed out after 2s") {
-		t.Fatalf("doctor did not report the forge CLI timeout: %d %s %s", code, output, stderr)
 	}
 }
 
