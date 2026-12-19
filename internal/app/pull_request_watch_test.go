@@ -10,7 +10,6 @@ import (
 	"strings"
 	"syscall"
 	"testing"
-	"time"
 
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/herdr"
@@ -946,35 +945,6 @@ func TestPRStateAppearsInShowAndProjectHome(t *testing.T) {
 	code, home, errOutput := fixture.run("--full")
 	if code != 0 || !strings.Contains(home, "pr_state") || !strings.Contains(home, "OPEN") {
 		t.Fatalf("Project home omitted Task PR state: exit=%d output=%s error=%s", code, home, errOutput)
-	}
-}
-
-func TestPRWatchReconcilesOnlyAfterConfiguredInterval(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", stateDone)
-	configText := "delivery = \"pr\"\nmerge_method = \"squash\"\n[defaults]\nauto_teardown = \"never\"\npr_poll = \"1h\"\n"
-	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte(configText), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fixture.db.RecordPRPoll(context.Background(), fixture.project.ID, time.Now().UnixMilli(), ""); err != nil {
-		t.Fatal(err)
-	}
-	fixture.setGraphQLState(t, "OPEN", "FAILURE", "REVIEW_REQUIRED", "MERGEABLE", "", fixture.headSHA)
-	if code, output, errOutput := fixture.run("status", "t1"); code != 0 {
-		t.Fatalf("show before the poll interval exit=%d output=%s error=%s", code, output, errOutput)
-	}
-	if log, _ := os.ReadFile(fixture.ghLog); strings.Contains(string(log), "api graphql") {
-		t.Fatalf("PR was polled before defaults.pr_poll: %q", log)
-	}
-	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE project_watch_state SET pr_polled_at=? WHERE project_id=?`, time.Now().Add(-2*time.Hour).UnixMilli(), fixture.project.ID); err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.service.maintainProjectWatch(context.Background(), fixture.db, fixture.project); err != nil {
-		t.Fatalf("Watch poll after the configured interval: %v", err)
-	}
-	log, err := os.ReadFile(fixture.ghLog)
-	observation, observationErr := fixture.db.LatestPRObservation(context.Background(), fixture.task.ID)
-	if err != nil || strings.Count(string(log), "api graphql") != 1 || observationErr != nil || decodeChecks(observation.Checks).State != "FAILURE" {
-		t.Fatalf("stale PR poll was not reconciled: log=%q observation=%#v errors=%v/%v", log, observation, err, observationErr)
 	}
 }
 

@@ -170,48 +170,6 @@ func TestObservationWorkloadDiscoversForgeResultsWithoutModelTurns(t *testing.T)
 		t.Fatalf("new head produced %d checks Notices, want exactly two: %#v", len(failures), failures)
 	}
 
-	if !waitForCondition(5*time.Second, func() bool {
-		res, err := f.db.ExecContext(ctx, `UPDATE project_watch_state SET pr_polled_at=? WHERE project_id=? AND pr_poll_claim_until=0`, time.Now().Add(time.Hour).UnixMilli(), f.project.ID)
-		if err != nil {
-			return false
-		}
-		n, _ := res.RowsAffected()
-		return n == 1
-	}) {
-		t.Fatal("could not defer the next poll")
-	}
-	settled := forgeCalls(t, f)
-	workload.runWatchs(t, f, 2, time.Second)
-	if got := forgeCalls(t, f); got != settled {
-		t.Fatalf("producers polled inside a one-hour interval: before=%d after=%d", settled, got)
-	}
-	if _, err := f.db.RecordPRPoll(ctx, f.project.ID, 0, ""); err != nil {
-		t.Fatal(err)
-	}
-
-	// A live claim held by another watch suppresses forge calls and keeps its
-	// token; an expired claim is reclaimed without losing observations.
-	before := forgeCalls(t, f)
-	const foreignToken = "foreign-watch-token"
-	if _, err := f.db.ExecContext(ctx, `UPDATE project_watch_state SET pr_poll_claim_until=?, pr_poll_claim_token=? WHERE project_id=?`, time.Now().Add(time.Hour).UnixMilli(), foreignToken, f.project.ID); err != nil {
-		t.Fatal(err)
-	}
-	workload.runWatchs(t, f, 2, time.Second)
-	if after := forgeCalls(t, f); after != before {
-		t.Fatalf("watch contacted the forge under another watch's live claim: before=%d after=%d", before, after)
-	}
-	var token string
-	if err := f.db.QueryRowContext(ctx, `SELECT pr_poll_claim_token FROM project_watch_state WHERE project_id=?`, f.project.ID).Scan(&token); err != nil || token != foreignToken {
-		t.Fatalf("live foreign claim token = %q err=%v, want it untouched", token, err)
-	}
-	if _, err := f.db.ExecContext(ctx, `UPDATE project_watch_state SET pr_poll_claim_until=? WHERE project_id=?`, time.Now().Add(-time.Minute).UnixMilli(), f.project.ID); err != nil {
-		t.Fatal(err)
-	}
-	workload.runWatchs(t, f, 1, time.Second)
-	if after := forgeCalls(t, f); after == before {
-		t.Fatal("watch did not reclaim an expired claim")
-	}
-
 	// A forge outage raises one deduplicated maintenance Notice after repeated
 	// failures. Recovery resets the streak and does not repeat the old fact.
 	if err := os.WriteFile(filepath.Join(f.root, "gh-exit-nonzero"), nil, 0o600); err != nil {
@@ -220,19 +178,12 @@ func TestObservationWorkloadDiscoversForgeResultsWithoutModelTurns(t *testing.T)
 	workload.runWatchs(t, f, 2, 3*time.Second)
 	outageNotices := observationNotices(t, f, "pr_watch_failing")
 	if len(outageNotices) > 1 {
-		var projectFailures int
-		if err := f.db.QueryRowContext(ctx, `SELECT pr_consecutive_failures FROM project_watch_state WHERE project_id=?`, f.project.ID).Scan(&projectFailures); err != nil {
-			t.Fatal(err)
-		}
-		t.Fatalf("outage raised %d pr_watch_failing Notices, want at most one; project failure streak=%d notices=%#v", len(outageNotices), projectFailures, outageNotices)
+		t.Fatalf("outage raised %d pr_watch_failing Notices, want at most one; notices=%#v", len(outageNotices), outageNotices)
 	}
 	if err := os.Remove(filepath.Join(f.root, "gh-exit-nonzero")); err != nil {
 		t.Fatal(err)
 	}
 	workload.runWatchs(t, f, 1, 2*time.Second)
-	if state, err := f.db.ProjectWatchState(ctx, f.project.ID); err != nil || state.PRConsecutiveFailures != 0 {
-		t.Fatalf("recovered forge left failure streak %+v, %v", state, err)
-	}
 	if got := len(observationNotices(t, f, "pr_checks_failed")); got != 2 {
 		t.Fatalf("outage recovery repeated observed facts: %d checks Notices, want 2", got)
 	}

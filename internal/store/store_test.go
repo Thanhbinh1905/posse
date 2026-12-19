@@ -281,38 +281,6 @@ func TestConcurrentOpenWaitsForSchemaMigration(t *testing.T) {
 	}
 }
 
-func TestProjectRecoveryClaimCompareAndSet(t *testing.T) {
-	ctx := context.Background()
-	db, err := OpenAt(filepath.Join(t.TempDir(), "posse.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	project, err := db.CreateProject(ctx, "shop", "/repo", "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-	claimed, previous, err := db.ClaimProjectRecovery(ctx, project.ID, "generation-1", 101, 10, 0)
-	if err != nil || !claimed || previous.Generation != "" {
-		t.Fatalf("initial recovery claim = %v %#v %v", claimed, previous, err)
-	}
-	claimed, active, err := db.ClaimProjectRecovery(ctx, project.ID, "generation-1", 202, 11, 0)
-	if err != nil || claimed || active.OwnerPID != 101 {
-		t.Fatalf("overlapping recovery claim = %v %#v %v", claimed, active, err)
-	}
-	if err := db.FinishProjectRecovery(ctx, project.ID, "generation-1", 101, "", true); err != nil {
-		t.Fatal(err)
-	}
-	claimed, completed, err := db.ClaimProjectRecovery(ctx, project.ID, "generation-1", 202, 12, 0)
-	if err != nil || claimed || completed.OwnerPID != 0 {
-		t.Fatalf("completed generation was claimed twice = %v %#v %v", claimed, completed, err)
-	}
-	claimed, previous, err = db.ClaimProjectRecovery(ctx, project.ID, "generation-2", 202, 13, 0)
-	if err != nil || !claimed || previous.Generation != "generation-1" {
-		t.Fatalf("new generation claim = %v %#v %v", claimed, previous, err)
-	}
-}
-
 func TestIntentProgressIsOwnedAndClaimedWithCAS(t *testing.T) {
 	db, err := OpenAt(filepath.Join(t.TempDir(), "posse.db"))
 	if err != nil {

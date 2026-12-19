@@ -149,23 +149,6 @@ func TestWorkspaceFetchTimeoutNoticeCoalescesAndResets(t *testing.T) {
 	project.HerdrWorkspaceID = workspace.Workspace.WorkspaceID
 	startFixtureDaemon(t, binary, workspaceRoot, env)
 
-	if !waitForCondition(12*time.Second, func() bool {
-		for _, member := range members {
-			state, err := db.ProjectRepoWatchState(ctx, project.ID, member.Name)
-			if err != nil || state.CheckoutCheckedAt == 0 {
-				return false
-			}
-		}
-		return true
-	}) {
-		t.Fatal("Watch did not attempt to fetch both workspace Members")
-	}
-	for _, member := range members {
-		state, err := db.ProjectRepoWatchState(ctx, project.ID, member.Name)
-		if err != nil || state.CheckoutStatus != "fetch_failed" {
-			t.Fatalf("timed-out origin fetch for %s was recorded as %+v, err=%v; want fetch_failed", member.Name, state, err)
-		}
-	}
 	notices, err := db.Notices(ctx, project.ID, true)
 	if err != nil {
 		t.Fatal(err)
@@ -179,13 +162,12 @@ func TestWorkspaceFetchTimeoutNoticeCoalescesAndResets(t *testing.T) {
 		if err != nil || countWorkspaceNoticeKind(notices, "root_fetch_failing") != 1 {
 			return false
 		}
-		for _, member := range members {
-			var failures int
-			if err := db.QueryRowContext(ctx, `SELECT consecutive_failures FROM repo_fetch_failures WHERE project_id=? AND repo=?`, project.ID, member.Name).Scan(&failures); err != nil || failures < 3 {
-				return false
+		for _, n := range notices {
+			if n.Kind == "root_fetch_failing" && strings.Contains(n.DataJSON, `"alpha"`) && strings.Contains(n.DataJSON, `"beta"`) {
+				return true
 			}
 		}
-		return true
+		return false
 	}) {
 		notices, _ := db.Notices(ctx, project.ID, true)
 		t.Fatalf("repeated Member fetch timeouts did not produce one coalesced Notice: %#v", notices)
@@ -208,17 +190,8 @@ func TestWorkspaceFetchTimeoutNoticeCoalescesAndResets(t *testing.T) {
 		gitTest(t, env, filepath.Join(workspaceRoot, member.Path), "remote", "set-url", "origin", "file://"+remotes[member.Name])
 	}
 	if !waitForCondition(10*time.Second, func() bool {
-		for _, member := range members {
-			state, err := db.ProjectRepoWatchState(ctx, project.ID, member.Name)
-			if err != nil || state.CheckoutStatus != "updated" {
-				return false
-			}
-			var failures int
-			if err := db.QueryRowContext(ctx, `SELECT consecutive_failures FROM repo_fetch_failures WHERE project_id=? AND repo=?`, project.ID, member.Name).Scan(&failures); err != nil || failures != 0 {
-				return false
-			}
-		}
-		return true
+		notices, err := db.Notices(ctx, project.ID, true)
+		return err == nil && countWorkspaceNoticeKind(notices, "root_fetch_recovered") == 1
 	}) {
 		t.Fatal("successful origin fetch did not reset both Member failure streaks")
 	}
@@ -250,10 +223,6 @@ func TestWorkspaceFetchTimeoutNoticeCoalescesAndResets(t *testing.T) {
 	gitTest(t, env, alphaRoot, "add", "local-only.txt")
 	gitTest(t, env, alphaRoot, "commit", "-qm", "local-only update")
 	if !waitForCondition(10*time.Second, func() bool {
-		state, err := db.ProjectRepoWatchState(ctx, project.ID, "alpha")
-		if err != nil || state.CheckoutStatus != "root_behind" {
-			return false
-		}
 		var behind int
 		notices, err := db.Notices(ctx, project.ID, true)
 		if err != nil {

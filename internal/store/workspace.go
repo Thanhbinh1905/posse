@@ -259,27 +259,6 @@ func (db *DB) UpdateTaskRepo(ctx context.Context, repo TaskRepo) error {
 	return nil
 }
 
-func (db *DB) ProjectRepoWatchState(ctx context.Context, projectID int64, repo string) (RepoWatchState, error) {
-	var state RepoWatchState
-	err := db.QueryRowContext(ctx, `SELECT checkout_checked_at, checkout_status, checkout_reason FROM repo_watch_state WHERE project_id=? AND repo=?`, projectID, repo).
-		Scan(&state.CheckoutCheckedAt, &state.CheckoutStatus, &state.CheckoutReason)
-	if errors.Is(err, sql.ErrNoRows) {
-		return RepoWatchState{}, nil
-	}
-	return state, err
-}
-
-func (db *DB) RecordRepoCheckout(ctx context.Context, projectID int64, repo string, at int64, status, reason string) error {
-	_, err := db.ExecContext(ctx, `INSERT INTO repo_watch_state(project_id, repo, checkout_checked_at, checkout_status, checkout_reason) VALUES (?, ?, ?, ?, ?)
-ON CONFLICT(project_id, repo) DO UPDATE SET checkout_checked_at=excluded.checkout_checked_at, checkout_status=excluded.checkout_status, checkout_reason=excluded.checkout_reason`, projectID, repo, at, status, reason)
-	return err
-}
-
-func (db *DB) SetRepoRootBehindHead(ctx context.Context, projectID int64, repo, head string) error {
-	_, err := db.ExecContext(ctx, `INSERT INTO repo_watch_state(project_id, repo, root_behind_head) VALUES (?, ?, ?) ON CONFLICT(project_id, repo) DO UPDATE SET root_behind_head=excluded.root_behind_head`, projectID, repo, head)
-	return err
-}
-
 // LatestMemberPRObservation is the last observation of one member's pull request.
 func (db *DB) LatestMemberPRObservation(ctx context.Context, taskID int64, repo string) (PRObservation, error) {
 	var observation PRObservation
@@ -301,7 +280,7 @@ type MemberPREffect struct {
 // settles the Task: merged once every changed member has Merged, done when a
 // member's pull request closed without merging.
 func (db *DB) RecordMemberPRObservation(ctx context.Context, repo string, observation PRObservation, effect MemberPREffect) (bool, error) {
-	tx, err := db.beginObservationTx(ctx, observation.ProjectID)
+	tx, err := db.beginTxWithRetry(ctx)
 	if err != nil {
 		return false, err
 	}

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/thanhbinh1905/posse/internal/store"
 )
@@ -42,28 +41,6 @@ func workspaceMembers(ctx context.Context, db *store.DB, project store.Project, 
 		members = append(members, memberMerge{repo: repo, target: target, project: view, task: memberTask})
 	}
 	return members, nil
-}
-
-func releaseProjectPRPollWithRetry(db *store.DB, projectID int64, token string) {
-	ctx, cancel := context.WithTimeout(context.Background(), store.PRPollClaimLease)
-	err := db.ReleasePRPoll(ctx, projectID, token)
-	cancel()
-	if store.IsBusy(err) {
-		go retryProjectPRPollRelease(db, projectID, token)
-	}
-}
-
-func retryProjectPRPollRelease(db *store.DB, projectID int64, token string) {
-	deadline := time.Now().Add(store.PRPollClaimLease)
-	for time.Now().Before(deadline) {
-		ctx, cancel := context.WithTimeout(context.Background(), store.PRPollClaimLease)
-		err := db.ReleasePRPoll(ctx, projectID, token)
-		cancel()
-		if err == nil || !store.IsBusy(err) {
-			return
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
 }
 
 // An untouched member is only unchanged at settle time. A poll while the

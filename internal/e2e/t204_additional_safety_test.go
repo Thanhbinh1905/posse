@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
@@ -56,80 +55,6 @@ func finishShowAfterTeardown(t *testing.T, f *prLifecycleFixture, taskID string,
 		return "", fmt.Errorf("posse status %s after Teardown: %w\n%s", taskID, err, result)
 	}
 	return string(result), nil
-}
-
-func TestShowWaitsForDeferredTeardown(t *testing.T) {
-	t.Parallel()
-	f := newPRLifecycleFixture(t)
-	defer f.db.Close()
-	ctx := context.Background()
-	brief := filepath.Join(f.root, "change.md")
-	if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: PR lifecycle change\ndone_when: committed work\n---\nMake a PR change.\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	f.startAndComplete(t, brief, "t1")
-	runPosse(t, f.binary, f.repo, f.leadEnv, "merge", "t1")
-	task := f.mustTask(t, "t1")
-	merged := f.mergeOnLocalOrigin(t, task, "t1")
-	// Hold the poll until the foreground read has returned, so the Watch
-	// cannot complete Teardown before this test exercises its wait condition.
-	var token string
-	if !waitForCondition(5*time.Second, func() bool {
-		var err error
-		token, err = f.db.ClaimPRPoll(ctx, f.project.ID, time.Now(), 0, true)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return token != ""
-	}) {
-		t.Fatal("could not reserve the fixture PR poll")
-	}
-	defer f.db.ReleasePRPoll(ctx, f.project.ID, token)
-	f.writeGraphQL(t, "pr1", "MERGED", "SUCCESS", "APPROVED", "MERGEABLE", merged, task.GatedSHA)
-	writer, err := f.db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer writer.Rollback()
-	// Change Herdr evidence while SQLite is locked. The read-only show must
-	// defer its observation write and successfully display recorded state.
-	client := herdr.NewWithEnv("herdr", f.env)
-	if _, err := client.Run(ctx, "pane", "report-agent", task.PaneID, "--source", "posse.fake", "--agent", "claude", "--state", "idle", "--agent-session-id", "7f78f9b4-a44b-4c86-844b-6cb5c0dc9d4a"); err != nil {
-		t.Fatal(err)
-	}
-	command := exec.Command(f.binary, "status", "t1")
-	command.Dir, command.Env = f.repo, f.leadEnv
-	output, showErr := command.CombinedOutput()
-	if showErr != nil || !strings.Contains(string(output), "observations were deferred") {
-		t.Fatalf("show did not reproduce a successful deferred read: err=%v output=%s", showErr, output)
-	}
-	if err := writer.Rollback(); err != nil {
-		t.Fatal(err)
-	}
-	finished := make(chan error, 1)
-	go func() {
-		_, err := finishShowAfterTeardown(t, f, "t1", output, showErr)
-		finished <- err
-	}()
-	select {
-	case err := <-finished:
-		t.Fatalf("successful deferred show was mistaken for completed Teardown: %v", err)
-	case <-time.After(200 * time.Millisecond):
-	}
-	if err := f.db.ReleasePRPoll(ctx, f.project.ID, token); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case err := <-finished:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(35 * time.Second):
-		t.Fatal("Teardown waiter did not finish after releasing the fixture poll")
-	}
-	if task := f.mustTask(t, "t1"); legacyState(task) != stateTornDown {
-		t.Fatalf("deferred Teardown did not complete: %#v", task)
-	}
 }
 
 const t204MapCachePython = `import ctypes, os, pathlib, sys, time

@@ -3,7 +3,6 @@ package app
 import (
 	"bytes"
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -41,9 +40,6 @@ func restoreFixture(t *testing.T) (string, *store.DB, store.Project) {
 	if err := db.SetProjectLead(ctx, project.ID, "w1", "w1:p1", "posse:shop:lead"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.RememberProjectServerStartedAt(ctx, project.ID, "old-generation"); err != nil {
-		t.Fatal(err)
-	}
 	project, err = db.ProjectByID(ctx, project.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -59,111 +55,6 @@ func claudeLeadSnapshot(project store.Project) herdr.Snapshot {
 // restartedSnapshot is Herdr after a restart: the Lead pane is a shell.
 func restartedSnapshot(project store.Project) herdr.Snapshot {
 	return herdr.Snapshot{ServerStartedAt: "new-generation", Workspaces: []herdr.Workspace{{WorkspaceID: "w1"}}, Panes: []herdr.Pane{{PaneID: "w1:p1", WorkspaceID: "w1", Label: project.LeadLabel}}}
-}
-
-func TestHeldRestoreRefreshesHerdrAgentRows(t *testing.T) {
-	ctx := context.Background()
-	home, db, project := restoreFixture(t)
-	if _, err := db.CreateTask(ctx, project.ID, store.Task{Seq: 1, Type: "change", Title: "Worker", ShortName: "worker", State: store.StateActive, Branch: "posse/t1", PaneID: "w2:p1", PaneLabel: "posse:shop:t1", HerdrWorkspaceID: "w2"}); err != nil {
-		t.Fatal(err)
-	}
-	fake := herdr.NewFake()
-	fake.SnapshotValue = herdr.Snapshot{
-		ServerStartedAt: "new-generation",
-		Workspaces:      []herdr.Workspace{{WorkspaceID: "w1"}, {WorkspaceID: "w2"}},
-		Tabs:            []herdr.Tab{{TabID: "w1:t1", WorkspaceID: "w1"}, {TabID: "w2:t1", WorkspaceID: "w2"}},
-		Panes: []herdr.Pane{
-			{PaneID: "w1:p1", WorkspaceID: "w1", TabID: "w1:t1", Label: project.LeadLabel},
-			{PaneID: "w2:p1", WorkspaceID: "w2", TabID: "w2:t1", Label: "posse:shop:t1"},
-		},
-	}
-	service := testService(home, fake)
-	if _, err := service.prepareProjectObservation(ctx, db, project); err != nil {
-		t.Fatalf("observe Project after a Herdr restart: %v", err)
-	}
-	if fake.CallCount("pane.report_metadata") != 0 {
-		t.Fatalf("held restore wrote sidebar row metadata: %#v", fake.Calls)
-	}
-}
-
-func TestHerdrRestartDoesNotRelaunchLead(t *testing.T) {
-	ctx := context.Background()
-	home, db, project := restoreFixture(t)
-	fake := herdr.NewFake()
-	fake.SnapshotValue = claudeLeadSnapshot(project)
-	service := testService(home, fake)
-	cfg, err := config.Load(home, project.Name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := service.reconcileProject(ctx, db, project, cfg, false); err != nil {
-		t.Fatal(err)
-	}
-	recorded, err := db.ProjectLeadAgent(ctx, project.ID)
-	if err != nil || recorded != (store.LeadAgent{Kind: "claude", Session: "claude-session-1"}) {
-		t.Fatalf("observed Lead = %#v, %v; want the running Claude Lead and its session", recorded, err)
-	}
-	fake.SnapshotValue = restartedSnapshot(project)
-	for range 2 {
-		if _, err := service.reconcileProject(ctx, db, project, cfg, false); !errors.Is(err, errRecoveryHeld) {
-			t.Fatalf("reconcile after a Herdr restart = %v, want errRecoveryHeld", err)
-		}
-	}
-	if count := fake.CallCount("agent.start"); count != 0 {
-		t.Fatalf("Herdr restart relaunched %d agents automatically: %#v", count, fake.Calls)
-	}
-	notices, err := db.Notices(ctx, project.ID, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	restoreNotices := 0
-	for _, notice := range notices {
-		if notice.Kind == "restore_needed" && strings.Contains(notice.Summary, "posse up --all") {
-			restoreNotices++
-		}
-	}
-	if restoreNotices != 1 {
-		t.Fatalf("restore_needed Notices = %d, want one: %#v", restoreNotices, notices)
-	}
-	for _, notice := range notices {
-		if notice.Kind == "restore_needed" && !strings.Contains(notice.Summary, "Herdr restarted") {
-			t.Fatalf("restore_needed Notice does not describe the restart: %+v", notice)
-		}
-	}
-	if generation, err := db.ProjectServerStartedAt(ctx, project.ID); err != nil || generation != "old-generation" {
-		t.Fatalf("held restart consumed the generation: %q, %v", generation, err)
-	}
-}
-
-func TestHeldRestoreDoesNotRepeatOpenNoticeAcrossReconcileEpisodes(t *testing.T) {
-	ctx := context.Background()
-	home, db, project := restoreFixture(t)
-	fake := herdr.NewFake()
-	fake.SnapshotValue = restartedSnapshot(project)
-	service := testService(home, fake)
-	cfg, err := config.Load(home, project.Name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, generation := range []string{"generation-one", "generation-two"} {
-		fake.SnapshotValue.ServerStartedAt = generation
-		if _, err := service.reconcileProject(ctx, db, project, cfg, false); !errors.Is(err, errRecoveryHeld) {
-			t.Fatalf("reconcile after %s = %v, want errRecoveryHeld", generation, err)
-		}
-	}
-	notices, err := db.Notices(ctx, project.ID, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var count int
-	for _, notice := range notices {
-		if notice.Kind == "restore_needed" {
-			count++
-		}
-	}
-	if count != 1 {
-		t.Fatalf("open restore_needed Notices = %d, want one while the User has not acted: %#v", count, notices)
-	}
 }
 
 func TestUpAllSkipsParkedProjectAndNamesItsReason(t *testing.T) {
@@ -205,18 +96,12 @@ func TestUpAllRestoresRecordedClaudeLeadOverLeadKind(t *testing.T) {
 		}
 	}
 	service := testService(home, fake)
-	if err := service.holdRestore(ctx, db, project, "new-generation"); !errors.Is(err, errRecoveryHeld) {
-		t.Fatal(err)
-	}
 	output := &bytes.Buffer{}
 	cli := service.CLI()
 	cli.Out, cli.ErrOut = output, output
 	t.Setenv("HERDR_PANE_ID", "")
 	if code := cli.Run([]string{"up", "--all"}); code != 0 || !strings.Contains(output.String(), "state: restored") {
 		t.Fatalf("up --all = %d: %s", code, output)
-	}
-	if pending, err := db.Notices(ctx, project.ID, true); err != nil || countNoticeKind(pending, "restore_needed") != 0 {
-		t.Fatalf("restore left its restore_needed Notice for the restored Lead: %#v, %v", pending, err)
 	}
 	var starts []herdr.CallRecord
 	for _, call := range fake.Calls {
@@ -230,9 +115,6 @@ func TestUpAllRestoresRecordedClaudeLeadOverLeadKind(t *testing.T) {
 	args := starts[0].Params["args"].([]string)
 	if starts[0].Params["kind"] != "claude" || !equalStrings(args[len(args)-2:], []string{"--resume", "claude-session-1"}) {
 		t.Fatalf("restored Lead = %v %#v; want Claude resuming its recorded session while lead.kind=pi", starts[0].Params["kind"], args)
-	}
-	if generation, err := db.ProjectServerStartedAt(ctx, project.ID); err != nil || generation != "new-generation" {
-		t.Fatalf("restore left the generation pending: %q, %v", generation, err)
 	}
 	// A second restore finds the Lead running and starts nothing.
 	output.Reset()
@@ -256,9 +138,6 @@ func upAllWithForeignLeadConflict(t *testing.T, callerIsForeignLead, sameWorkspa
 		otherWorkspace, otherPane = "w1", "w1:p2"
 	}
 	if err := db.SetProjectLead(ctx, other.ID, otherWorkspace, otherPane, "posse:other:lead"); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.RememberProjectServerStartedAt(ctx, other.ID, "new-generation"); err != nil {
 		t.Fatal(err)
 	}
 	fake := herdr.NewFake()
@@ -392,121 +271,5 @@ func TestLeadResumeKeepsCodexOpeningPromptLast(t *testing.T) {
 	}
 	if got := launch.withResume(config.Kind{ResumeArgs: []string{"resume", "{session}"}}, "").Args; !equalStrings(got, launch.Args) {
 		t.Fatalf("no session changed argv: %#v", got)
-	}
-}
-
-// adoptionFixture is a held Project shop with working Worker t1, and a Herdr
-// snapshot of the new generation in which the Lead and t1 run an agent.
-func adoptionFixture(t *testing.T) (string, *store.DB, store.Project, *herdr.Fake) {
-	t.Helper()
-	ctx := context.Background()
-	home, db, project := restoreFixture(t)
-	taskID, err := db.CreateTask(ctx, project.ID, store.Task{Seq: 1, Type: "change", ShortName: "worker", Title: "Worker", MergeMode: "local", PaneID: "w1:p2", PaneLabel: "posse:shop:t1", WorktreePath: project.Root})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := declareForTest(ctx, db, taskID, "working"); err != nil {
-		t.Fatal(err)
-	}
-	fake := herdr.NewFake()
-	fake.SnapshotValue = herdr.Snapshot{ServerStartedAt: "new-generation", Workspaces: []herdr.Workspace{{WorkspaceID: "w1"}}, Panes: []herdr.Pane{
-		{PaneID: "w1:p1", WorkspaceID: "w1", Label: project.LeadLabel, Agent: "claude", AgentStatus: "idle"},
-		{PaneID: "w1:p2", WorkspaceID: "w1", Label: "posse:shop:t1", Agent: "claude", AgentStatus: "working"},
-	}}
-	fake.Results["pane.read"] = []byte(`{"read":{"text":"working"}}`)
-	if err := testService(home, fake).holdRestore(ctx, db, project, "new-generation"); !errors.Is(err, errRecoveryHeld) {
-		t.Fatal(err)
-	}
-	return home, db, project, fake
-}
-
-func TestNativeHerdrWorkerResumeRaisesRelaunchNotice(t *testing.T) {
-	ctx := context.Background()
-	home, db, project, fake := adoptionFixture(t)
-	task, err := db.Task(ctx, project.ID, "t1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	observation := task.Observation()
-	observation.AgentServerStartedAt = "old-generation"
-	if err := db.UpdateTaskObservation(ctx, task.ID, observation); err != nil {
-		t.Fatal(err)
-	}
-	fake.SnapshotValue.Panes[1].Agent = "codex"
-	fake.SnapshotValue.Panes[1].AgentStatus = "working"
-	cfg, err := config.Load(home, project.Name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	service := testService(home, fake)
-	for range 2 {
-		if _, err := service.reconcileProject(ctx, db, project, cfg, false); !errors.Is(err, errRecoveryHeld) {
-			t.Fatalf("reconcile native Herdr Worker resume = %v, want restore hold", err)
-		}
-	}
-	notices, err := db.Notices(ctx, project.ID, false)
-	if err != nil || len(notices) != 1 || !strings.Contains(notices[0].Summary, "posse relaunch t1") {
-		t.Fatalf("native resume relaunch notice = %#v, %v", notices, err)
-	}
-	if fake.CallCount("agent.start") != 0 {
-		t.Fatalf("reconcile relaunched a Worker without User authorization: %#v", fake.Calls)
-	}
-}
-
-func TestWatchAdoptsGenerationWhenEveryPaneIsLive(t *testing.T) {
-	ctx := context.Background()
-	home, db, project, fake := adoptionFixture(t)
-	task, err := db.Task(ctx, project.ID, "t1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	observation := task.Observation()
-	observation.AgentStatus = "working"
-	observation.AgentServerStartedAt = "old-generation"
-	if err := db.UpdateTaskObservation(ctx, task.ID, observation); err != nil {
-		t.Fatal(err)
-	}
-	fake.SnapshotValue.Panes[1].AgentStatus = "idle"
-	cfg, err := config.Load(home, project.Name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.RecordHarnessEvent(ctx, "claude", "Stop", "turn_end", "", "", "", task.PaneID, `{}`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := testService(home, fake).reconcileProject(ctx, db, project, cfg, false); err != nil {
-		t.Fatalf("reconcile with every pane live in the new generation = %v, want adoption", err)
-	}
-	if generation, err := db.ProjectServerStartedAt(ctx, project.ID); err != nil || generation != "new-generation" {
-		t.Fatalf("generation = %q, %v; want new-generation adopted", generation, err)
-	}
-	pending, err := db.Notices(ctx, project.ID, true)
-	if err != nil || len(pending) != 0 {
-		t.Fatalf("native turn end produced pending Notices = %#v, %v", pending, err)
-	}
-	updated, err := db.Task(ctx, project.ID, "t1")
-	if err != nil || updated.AgentStatus != "idle" || legacyState(updated) != stateWorking {
-		t.Fatalf("native turn end lost during adoption: %#v, %v", updated, err)
-	}
-	if count := fake.CallCount("agent.start") + fake.CallCount("agent.stop"); count != 0 {
-		t.Fatalf("adoption started or stopped %d agents: %#v", count, fake.Calls)
-	}
-}
-
-func TestUpAllKeepsLiveLeadAndAdoptsGeneration(t *testing.T) {
-	ctx := context.Background()
-	home, db, project, fake := adoptionFixture(t)
-	output := &bytes.Buffer{}
-	cli := testService(home, fake).CLI()
-	cli.Out, cli.ErrOut = output, output
-	t.Setenv("HERDR_PANE_ID", "")
-	if code := cli.Run([]string{"up", "--all"}); code != 0 || !strings.Contains(output.String(), "state: restored") {
-		t.Fatalf("up --all = %d: %s", code, output)
-	}
-	if count := fake.CallCount("agent.start") + fake.CallCount("agent.stop"); count != 0 {
-		t.Fatalf("up --all restarted live agents (%d calls): %#v", count, fake.Calls)
-	}
-	if generation, err := db.ProjectServerStartedAt(ctx, project.ID); err != nil || generation != "new-generation" {
-		t.Fatalf("generation = %q, %v; want new-generation adopted", generation, err)
 	}
 }

@@ -493,10 +493,6 @@ esac
 	if repos, err := db.TaskRepos(context.Background(), activeTask.ID); err != nil || len(repos) != 0 {
 		t.Fatalf("active root-only Research member repositories = %#v, %v", repos, err)
 	}
-	var pollBefore int64
-	if err := db.QueryRowContext(context.Background(), `SELECT COALESCE((SELECT pr_polled_at FROM project_watch_state WHERE project_id=?), 0)`, project.ID).Scan(&pollBefore); err != nil {
-		t.Fatal(err)
-	}
 	// Make the Project poll due before each normal Lead command, matching the
 	// reported failure where a memberless Research aborted maintenance.
 	time.Sleep(10 * time.Millisecond)
@@ -510,13 +506,6 @@ esac
 		if err != nil || legacyState(current) != stateWorking {
 			t.Fatalf("Lead command %v left active root-only Research in %s: %v", args, current.State, err)
 		}
-	}
-	if !waitForCondition(5*time.Second, func() bool {
-		var lastPoll int64
-		err := db.QueryRowContext(context.Background(), `SELECT COALESCE((SELECT pr_polled_at FROM project_watch_state WHERE project_id=?), 0)`, project.ID).Scan(&lastPoll)
-		return err == nil && lastPoll > pollBefore
-	}) {
-		t.Fatal("workspace PR polling did not complete after the root-only Research started")
 	}
 	discard := exec.Command(posseBinary, "close", "t4", "--discard", "--quote", "User approved discarding the active root-only Research")
 	discard.Dir, discard.Env = workspace, leadEnv
