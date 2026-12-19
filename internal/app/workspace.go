@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/mattn/go-isatty"
+	"github.com/thanhbinh1905/posse/internal/cli"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/config"
@@ -71,7 +72,7 @@ func detectProject(ctx context.Context, dir string) (detectedProject, error) {
 	if top, err := gitTop(ctx, dir); err == nil {
 		branch, err := defaultBranch(ctx, top)
 		if err != nil {
-			return detectedProject{}, axi.Failure("default_branch_unknown", "could not determine the default branch of "+top, false, err.Error(), "Check out the default branch or run `git remote set-head origin --auto`")
+			return detectedProject{}, cli.Fail("git_failed", "could not determine the default branch of "+top, err.Error(), "Check out the default branch or run `git remote set-head origin --auto`")
 		}
 		detected := detectedProject{Kind: store.ProjectKindRepo, Root: top, Name: projectName(filepath.Base(top)), DefaultBranch: branch}
 		detected.Repos = []detectedRepo{{Name: detected.Name, Path: ".", DefaultBranch: branch, Remote: originHost(ctx, top)}}
@@ -104,8 +105,7 @@ func projectCapabilities(kind string) axi.Object {
 }
 
 func executionUnavailable(project store.Project) error {
-	return axi.Failure("execution_unavailable", "Project "+project.Name+" is a Directory Project without Git: its Lead can explore and plan, but Posse admits no Tasks here", false,
-		"Start Tasks from a registered Git repository or Workspace")
+	return cli.Fail("not_in_project", "Project "+project.Name+" is a Directory Project without Git: its Lead can explore and plan, but Posse admits no Tasks here", "Start Tasks from a registered Git repository or Workspace")
 }
 
 // scanWorkspace lists the direct child folders of root that are the top level of
@@ -137,15 +137,15 @@ func scanWorkspace(ctx context.Context, root string) ([]detectedRepo, error) {
 		}
 		name := projectName(entry.Name())
 		if name == "" {
-			return nil, axi.Failure("repo_name_invalid", "cannot derive a member name from folder "+entry.Name(), false, "Rename the folder to use letters, digits, - or _")
+			return nil, cli.Fail("usage", "cannot derive a member name from folder "+entry.Name(), "Rename the folder to use letters, digits, - or _")
 		}
 		if previous, taken := names[name]; taken {
-			return nil, axi.Failure("repo_name_conflict", fmt.Sprintf("folders %s and %s both map to member name %s", previous, entry.Name(), name), false, "Rename one of the folders")
+			return nil, cli.Fail("usage", fmt.Sprintf("folders %s and %s both map to member name %s", previous, entry.Name(), name), "Rename one of the folders")
 		}
 		names[name] = entry.Name()
 		branch, err := defaultBranch(ctx, path)
 		if err != nil {
-			return nil, axi.Failure("default_branch_unknown", "could not determine the default branch of member "+name, false, err.Error(), "Check out its default branch or run `git -C "+path+" remote set-head origin --auto`")
+			return nil, cli.Fail("git_failed", "could not determine the default branch of member "+name, err.Error(), "Check out its default branch or run `git -C "+path+" remote set-head origin --auto`")
 		}
 		repos = append(repos, detectedRepo{Name: name, Path: entry.Name(), DefaultBranch: branch, Remote: originHost(ctx, path)})
 	}
@@ -245,7 +245,7 @@ func projectTarget(ctx context.Context, db *store.DB, project store.Project, nam
 			return target, nil
 		}
 	}
-	return repoTarget{}, axi.Failure("repo_unknown", fmt.Sprintf("Project %s has no member repository %q", project.Name, name), false, "Run `posse --full` to list members")
+	return repoTarget{}, cli.Fail("project_not_found", fmt.Sprintf("Project %s has no member repository %q", project.Name, name), "Run `posse --full` to list members")
 }
 
 // registeredProjectFor resolves the most specific registered Project that
@@ -389,7 +389,7 @@ func registerDetected(ctx context.Context, db *store.DB, detected detectedProjec
 	}
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE constraint failed: projects.name") {
-			return store.Project{}, axi.Failure("name_taken", fmt.Sprintf("Project name %q is already in use", detected.Name), false, "Retry with `--name <different-name>`")
+			return store.Project{}, cli.Fail("usage", fmt.Sprintf("Project name %q is already in use", detected.Name), "Retry with `--name <different-name>`")
 		}
 		return store.Project{}, err
 	}
@@ -431,10 +431,10 @@ func (s *Service) confirmRegistration(ctx *axi.Context, detected detectedProject
 		return err
 	}
 	if !interactive {
-		return axi.Failure("confirmation_required", "registering a new Project needs the User's confirmation", false, "Run `"+retry+" --yes` to register what was detected")
+		return cli.Fail("usage", "registering a new Project needs the User's confirmation", "Run `"+retry+" --yes` to register what was detected")
 	}
 	if !yes {
-		return axi.Failure("registration_declined", "the User declined to register this folder", false, "Run `posse up` in the folder you want to manage")
+		return cli.Fail("usage", "the User declined to register this folder", "Run `posse up` in the folder you want to manage")
 	}
 	return nil
 }

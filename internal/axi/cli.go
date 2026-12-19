@@ -13,30 +13,17 @@ import (
 	"unicode"
 
 	"github.com/mattn/go-isatty"
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"golang.org/x/term"
 )
 
-type Error struct {
-	Code      string   `json:"code"`
-	Message   string   `json:"message"`
-	Retryable bool     `json:"retryable"`
-	Help      []string `json:"help"`
-	ExitCode  int      `json:"-"`
-	// Reported marks an error the command already explained in its own output.
-	Reported bool `json:"-"`
-}
-
-func (e *Error) Error() string { return e.Message }
-
-func Failure(code, message string, retryable bool, help ...string) *Error {
-	return &Error{Code: code, Message: message, Retryable: retryable, Help: help, ExitCode: 1}
-}
+type Error = cli.Error
 
 // Reported converts err into an Error that exits non-zero without printing it again.
 func Reported(err error) *Error {
 	var structured *Error
 	if !errors.As(err, &structured) {
-		structured = Failure("internal_error", err.Error(), false)
+		structured = cli.Fail("internal_error", err.Error())
 	}
 	reported := *structured
 	reported.Reported = true
@@ -44,7 +31,9 @@ func Reported(err error) *Error {
 }
 
 func Usage(message string, help ...string) *Error {
-	return &Error{Code: "usage", Message: message, Retryable: false, Help: help, ExitCode: 2}
+	err := cli.Fail("usage", message, help...)
+	err.ExitCode = 2
+	return err
 }
 
 type Command struct {
@@ -378,7 +367,7 @@ func (a *App) printHelp(command *Command, path []string) {
 func (a *App) printError(ctx *Context, err error) int {
 	var structured *Error
 	if !errors.As(err, &structured) {
-		structured = Failure("internal_error", err.Error(), false)
+		structured = cli.Fail("internal_error", err.Error())
 	}
 	if structured.ExitCode == 0 {
 		structured.ExitCode = 1

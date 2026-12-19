@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/execgroup"
 	"github.com/thanhbinh1905/posse/internal/research"
@@ -72,7 +73,7 @@ func (s *Service) researchStart(ctx *axi.Context, args []string) error {
 		return axi.Usage(err.Error())
 	}
 	if harness == research.Claude {
-		return axi.Failure("research_harness_hooks", "Claude research children are launched with the Agent tool; Posse registers them through its hooks", false, "Use an Explore or Plan agent from a Posse-launched Claude session")
+		return cli.Fail("harness_unavailable", "Claude research children are launched with the Agent tool; Posse registers them through its hooks", "Use an Explore or Plan agent from a Posse-launched Claude session")
 	}
 	prompt, err := researchPrompt(parsed)
 	if err != nil {
@@ -99,7 +100,7 @@ func (s *Service) researchStart(ctx *axi.Context, args []string) error {
 		return err
 	}
 	if cfg.Research.Native != config.ResearchTracked {
-		return axi.Failure("research_disabled", "research.native is off; Posse launches no research children", false, "Ask the User to set `research.native = \"tracked\"`")
+		return cli.Fail("config_invalid", "research.native is off; Posse launches no research children", "Ask the User to set `research.native = \"tracked\"`")
 	}
 	if err := s.reconcileResearch(ctx.Context, db); err != nil {
 		return err
@@ -115,7 +116,7 @@ func (s *Service) researchStart(ctx *axi.Context, args []string) error {
 	if attempt.IdempotencyKey != "" {
 		if existing, err := db.ResearchAttemptByKey(ctx.Context, parent.project.ID, string(harness), attempt.IdempotencyKey); err == nil {
 			if existing.TaskID != parent.task.ID {
-				return axi.Failure("research_key_conflict", "the research key belongs to another parent", false)
+				return cli.Fail("research_failed", "the research key belongs to another parent")
 			}
 			return s.printResearchOutcome(ctx, db, home, existing, parsed)
 		} else if !store.IsNotFound(err) {
@@ -126,16 +127,16 @@ func (s *Service) researchStart(ctx *axi.Context, args []string) error {
 	attempt.Scope = resolved
 	if scopeErr != nil {
 		attempt.Scope = scope
-		return s.refuseResearch(ctx.Context, db, attempt, "research_scope_refused", scopeErr.Error())
+		return s.refuseResearch(ctx.Context, db, attempt, scopeErr.Error())
 	}
 	version, versionErr := research.CheckVersion(harness, researchHarnessVersion(ctx.Context, harness))
 	attempt.HarnessVersion = version
 	if versionErr != nil {
-		return s.refuseResearch(ctx.Context, db, attempt, "research_unsupported", versionErr.Error())
+		return s.refuseResearch(ctx.Context, db, attempt, versionErr.Error())
 	}
 	created, fresh, err := db.CreateResearchAttempt(ctx.Context, attempt, cfg.Research.MaxActive)
 	if errors.Is(err, store.ErrResearchBudget) {
-		return s.refuseResearch(ctx.Context, db, attempt, "research_budget", err.Error())
+		return s.refuseResearch(ctx.Context, db, attempt, err.Error())
 	}
 	if err != nil {
 		return err
@@ -222,13 +223,13 @@ func parentSessionHint(harness research.Harness) string {
 	return ""
 }
 
-func (s *Service) refuseResearch(ctx context.Context, db *store.DB, attempt store.ResearchAttempt, code, reason string) error {
+func (s *Service) refuseResearch(ctx context.Context, db *store.DB, attempt store.ResearchAttempt, reason string) error {
 	attempt.State, attempt.Note, attempt.IdempotencyKey = string(research.Refused), reason, ""
 	refused, _, err := db.CreateResearchAttempt(ctx, attempt, 0)
 	if err != nil {
 		return err
 	}
-	return axi.Failure(code, fmt.Sprintf("research child refused (%s): %s", research.AttemptID(refused.ID), reason), false)
+	return cli.Fail("research_failed", fmt.Sprintf("research child refused (%s): %s", research.AttemptID(refused.ID), reason))
 }
 
 func (s *Service) launchResearchRunner(ctx context.Context, db *store.DB, home string, project store.Project, attempt store.ResearchAttempt, prompt string) error {
@@ -242,7 +243,7 @@ func (s *Service) launchResearchRunner(ctx context.Context, db *store.DB, home s
 	if err := startResearchRunner(home, attempt.ID); err != nil {
 		note := "the research runner could not start: " + err.Error()
 		_, _ = db.UpdateResearchAttempt(ctx, attempt.ID, activeResearchStates, store.ResearchChange{State: researchState(research.Failed), Note: &note})
-		return axi.Failure("research_start_failed", note, true)
+		return cli.Fail("research_failed", note).WithRetry(true)
 	}
 	return nil
 }

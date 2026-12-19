@@ -207,7 +207,7 @@ func TestNewFolderLandsFirstCommitWithoutGitSetup(t *testing.T) {
 	if err := os.WriteFile(prBrief, []byte("---\ntype: change\ntitle: Needs a PR\ndone_when: a PR exists\ndelivery: pr\n---\nOpen a PR.\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	runPosseExpectingFailure(t, f, f.repo, f.leadEnv, "remote_missing", "start", "--brief", prBrief, "--name", "needs-pr")
+	runPosseExpectingFailure(t, f, f.repo, f.leadEnv, "git_failed", "start", "--brief", prBrief, "--name", "needs-pr")
 	db, err := store.OpenReadOnly(f.home)
 	if err != nil {
 		t.Fatal(err)

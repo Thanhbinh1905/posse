@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 )
 
 func requireGitUnbornTaskSupport(ctx context.Context) error {
@@ -15,20 +15,20 @@ func requireGitUnbornTaskSupport(ctx context.Context) error {
 func requireGitVersion(ctx context.Context, minimumMinor int, requirement string) error {
 	output, err := commandOutputArgs(ctx, "", "git", "--version")
 	if err != nil {
-		return axi.Failure("git_unavailable", "Git is required to initialize this Project", false, err.Error())
+		return cli.Fail("git_failed", "Git is required to initialize this Project: "+err.Error())
 	}
 	fields := strings.Fields(string(output))
 	if len(fields) < 3 {
-		return axi.Failure("git_version_unknown", "could not determine Git's version", false)
+		return cli.Fail("git_failed", "could not determine Git's version")
 	}
 	parts := strings.Split(fields[2], ".")
 	if len(parts) < 2 {
-		return axi.Failure("git_version_unknown", "could not determine Git's version", false)
+		return cli.Fail("git_failed", "could not determine Git's version")
 	}
 	major, majorErr := strconv.Atoi(parts[0])
 	minor, minorErr := strconv.Atoi(parts[1])
 	if majorErr != nil || minorErr != nil || major < 2 || (major == 2 && minor < minimumMinor) {
-		return axi.Failure("git_version_unsupported", requirement, false, "Upgrade Git before continuing")
+		return cli.Fail("git_failed", requirement, "Upgrade Git before continuing")
 	}
 	return nil
 }

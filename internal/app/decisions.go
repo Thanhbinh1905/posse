@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
@@ -92,7 +93,7 @@ func raiseDiscardDecision(ctx context.Context, db *store.DB, project store.Proje
 	if _, err := db.RaiseNotice(ctx, store.Notice{ProjectID: project.ID, TaskID: task.ID, Kind: "discard_ready", Summary: fmt.Sprintf("Decision #%d: %s", decision.ID, question), DataJSON: marshalJSON(map[string]any{"decision_id": decision.ID}), CreatedAt: currentTime()}, strconv.FormatInt(decision.ID, 10)); err != nil {
 		return err
 	}
-	return axi.Failure("discard_needs_quote", question, false, fmt.Sprintf("Ask the User, then run `posse decide %d approve --user-approved \"<User's words>\"`", decision.ID))
+	return cli.Fail("discard_needs_quote", question, fmt.Sprintf("Ask the User, then run `posse decide %d approve --user-approved \"<User's words>\"`", decision.ID))
 }
 
 func decisionOutput(ctx context.Context, db *store.DB, projectID int64, d store.Decision) map[string]any {
@@ -107,7 +108,7 @@ func decisionOutput(ctx context.Context, db *store.DB, projectID int64, d store.
 func (s *Service) requireLeadOrUser(ctx context.Context, db *store.DB, project store.Project) error {
 	role := s.configCallerRole(ctx, db)
 	if role == "worker" || role == "agent" {
-		return axi.Failure("user_only", "a Worker or unbound agent cannot answer a Decision", false)
+		return cli.Fail("user_only", "a Worker or unbound agent cannot answer a Decision")
 	}
 	if role == "lead" {
 		return s.requireLead(ctx, db, project)
@@ -122,7 +123,7 @@ func (s *Service) decide(ctx *axi.Context, args []string) error {
 	}
 	for _, flag := range []string{"lead-reason", "head", "recover"} {
 		if _, given := parsed.Flags[flag]; given {
-			return axi.Failure("flag_removed", "--"+flag+" was removed with Review-cap Decisions", false, "Nothing replaces it; answer the Decision with `--user-approved \"<User's words>\"`")
+			return cli.Fail("usage", "--"+flag+" was removed with Review-cap Decisions", "Nothing replaces it; answer the Decision with `--user-approved \"<User's words>\"`")
 		}
 	}
 	if len(parsed.Positionals) != 2 {
@@ -137,7 +138,7 @@ func (s *Service) decide(ctx *axi.Context, args []string) error {
 		quote = parsed.Flags["user-approved"]
 	}
 	if trimmed := strings.TrimSpace(quote); strings.HasPrefix(trimmed, "<") && strings.HasSuffix(trimmed, ">") {
-		return axi.Failure("user_approval_placeholder", "--user-approved requires the User's actual words, not a placeholder", false)
+		return cli.Fail("user_only", "--user-approved requires the User's actual words, not a placeholder")
 	}
 	db, _, err := s.openDB()
 	if err != nil {
@@ -153,12 +154,12 @@ func (s *Service) decide(ctx *axi.Context, args []string) error {
 	}
 	before, err := db.Decision(ctx.Context, project.ID, id)
 	if err != nil {
-		return axi.Failure("decision_unknown", "Decision not found in this Project", false, "Run `posse status` to list pending Decisions")
+		return cli.Fail("decision_not_found", "Decision not found in this Project", "Run `posse status` to list pending Decisions")
 	}
 	actor := "user"
 	if s.configCallerRole(ctx.Context, db) == "lead" && strings.TrimSpace(quote) == "" {
 		if before.Kind != "question" {
-			return axi.Failure("user_only", "only the User answers a "+before.Kind+" Decision; the Lead must quote the User", false, "Pass `--user-approved \"<User's words>\"` after the User answers")
+			return cli.Fail("user_only", "only the User answers a "+before.Kind+" Decision; the Lead must quote the User", "Pass `--user-approved \"<User's words>\"` after the User answers")
 		}
 		actor = "lead"
 	} else if quote == "" {
@@ -166,7 +167,10 @@ func (s *Service) decide(ctx *axi.Context, args []string) error {
 	}
 	decision, err := db.AnswerDecision(ctx.Context, project.ID, id, answer, actor, quote)
 	if err != nil {
-		return axi.Failure("decision_refused", err.Error(), false, "Run `posse status` to inspect valid options")
+		if before.AnsweredAt != 0 {
+			return cli.Fail("decision_answered", err.Error())
+		}
+		return cli.Fail("usage", err.Error(), "Run `posse status` to inspect valid options")
 	}
 	task, err := db.TaskByID(ctx.Context, project.ID, decision.TaskID)
 	if err != nil {

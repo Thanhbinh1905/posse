@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/research"
 	"github.com/thanhbinh1905/posse/internal/store"
@@ -118,7 +119,7 @@ func (s *Service) resolveResearchParent(ctx context.Context, db *store.DB) (rese
 }
 
 func researchParentFailure() error {
-	return axi.Failure("research_parent_unknown", "research children need a Posse Lead or Worker parent", false, "Run from the Lead pane or a Worker pane of a registered Project")
+	return cli.Fail("task_not_found", "research children need a Posse Lead or Worker parent", "Run from the Lead pane or a Worker pane of a registered Project")
 }
 
 // researchDirectory holds an attempt's prompt, bounded event log, result and
@@ -259,7 +260,7 @@ func configFailure(err error) error {
 	}
 	var invalid *config.InvalidError
 	if errors.As(err, &invalid) {
-		return axi.Failure("config_invalid", err.Error(), false, "Run `posse config show --effective` to inspect configuration")
+		return cli.Fail("config_invalid", err.Error(), "Run `posse config show --effective` to inspect configuration")
 	}
 	return err
 }
@@ -337,7 +338,7 @@ func (s *Service) researchAttemptFor(ctx context.Context, db *store.DB, project 
 	}
 	attempt, err := db.ResearchAttempt(ctx, id)
 	if store.IsNotFound(err) || err == nil && (attempt.ProjectID != project.ID || task != nil && attempt.TaskID != task.ID) {
-		return store.ResearchAttempt{}, axi.Failure("research_unknown", fmt.Sprintf("unknown research attempt %s", ref), false)
+		return store.ResearchAttempt{}, cli.Fail("task_not_found", fmt.Sprintf("unknown research attempt %s", ref))
 	}
 	return attempt, err
 }
@@ -372,7 +373,7 @@ func (s *Service) researchCancel(ctx *axi.Context, args []string) error {
 		}
 		attempt, err = db.ResearchAttemptByKey(ctx.Context, project.ID, string(harness), parsed.Flags["key"])
 		if store.IsNotFound(err) || err == nil && task != nil && attempt.TaskID != task.ID {
-			return axi.Failure("research_unknown", "unknown research attempt for this idempotency key", false)
+			return cli.Fail("task_not_found", "unknown research attempt for this idempotency key")
 		}
 	}
 	if err != nil {
@@ -390,7 +391,7 @@ func (s *Service) researchCancel(ctx *axi.Context, args []string) error {
 // A Claude child runs inside its parent; its next tool call is refused.
 func (s *Service) cancelResearchAttempt(ctx context.Context, db *store.DB, attempt store.ResearchAttempt, note string) (store.ResearchAttempt, error) {
 	if !research.State(attempt.State).Active() {
-		return attempt, axi.Failure("research_not_active", fmt.Sprintf("%s is %s, not registered or running", research.AttemptID(attempt.ID), attempt.State), false)
+		return attempt, cli.Fail("research_failed", fmt.Sprintf("%s is %s, not registered or running", research.AttemptID(attempt.ID), attempt.State))
 	}
 	if research.Harness(attempt.Harness) == research.Claude {
 		note += "; Posse refuses the child's further tool calls and discards its result"
@@ -398,13 +399,13 @@ func (s *Service) cancelResearchAttempt(ctx context.Context, db *store.DB, attem
 	cancelled, err := db.UpdateResearchAttempt(ctx, attempt.ID, activeResearchStates, store.ResearchChange{State: researchState(research.Cancelled), Note: &note})
 	if err != nil {
 		if errors.Is(err, store.ErrStateRace) {
-			return attempt, axi.Failure("research_state_changed", fmt.Sprintf("%s changed state concurrently", research.AttemptID(attempt.ID)), true, "Retry after the current operation finishes")
+			return attempt, cli.Fail("research_failed", fmt.Sprintf("%s changed state concurrently", research.AttemptID(attempt.ID)), "Retry after the current operation finishes").WithRetry(true)
 		}
 		return attempt, err
 	}
 	if research.Harness(attempt.Harness) != research.Claude {
 		if err := stopResearchProcesses(cancelled); err != nil {
-			return cancelled, axi.Failure("research_stop_failed", err.Error(), true, "Retry cancellation; Posse signals only the recorded process instances")
+			return cancelled, cli.Fail("research_failed", err.Error(), "Retry cancellation; Posse signals only the recorded process instances").WithRetry(true)
 		}
 	}
 	return cancelled, nil

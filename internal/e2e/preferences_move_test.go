@@ -65,7 +65,7 @@ func TestApprovedLeadPreferencesMove(t *testing.T) {
 		writeMoveFixtureFile(t, legacy, []byte("legacy bytes\n"))
 		writeMoveFixtureFile(t, target, []byte("canonical bytes\n"))
 		output, err := runLeadPreferenceMove(f, f.repo, "config", "set", "preferences", "--move", "worker", "--project", "shop", "--user-approved", quote)
-		if err == nil || !strings.Contains(string(output), "preference_destination_exists") {
+		if err == nil || !strings.Contains(string(output), "knowledge_invalid") {
 			t.Fatalf("existing destination was not refused: err=%v output=%s", err, output)
 		}
 		assertMoveFile(t, legacy, "legacy bytes\n")

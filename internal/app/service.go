@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/runtime"
@@ -93,7 +94,7 @@ func normalizeCommandError(err error) error {
 	if errors.As(err, &structured) || !store.IsBusy(err) {
 		return err
 	}
-	return axi.Failure("store_busy", err.Error(), true, "Retry the command after the store is available")
+	return cli.Fail("store_busy", err.Error(), "Retry the command after the store is available").WithRetry(true)
 }
 
 func deferObservationContention(ctx *axi.Context, err error, message string) error {
@@ -305,7 +306,7 @@ func (s *Service) projectForCWD(ctx context.Context, db *store.DB) (store.Projec
 		return store.Project{}, err
 	}
 	projectHome := filepath.Join(resolvedPath(home), "projects", "<name>")
-	return store.Project{}, axi.Failure("project_unknown", "this folder is not registered as a Project", false, "Run the command from the Project root or from its Posse home folder (`"+projectHome+"`)", "Run `posse up` here to register it and start its Lead, for a Git repository or Workspace")
+	return store.Project{}, cli.Fail("project_not_found", "this folder is not registered as a Project", "Run the command from the Project root or from its Posse home folder (`"+projectHome+"`)", "Run `posse up` here to register it and start its Lead, for a Git repository or Workspace")
 }
 
 func (s *Service) projectForHomeFolder(ctx context.Context, db *store.DB, dir string) (store.Project, bool, error) {
@@ -327,7 +328,7 @@ func (s *Service) projectForHomeFolder(ctx context.Context, db *store.DB, dir st
 func (s *Service) projectByName(ctx context.Context, db *store.DB, name string) (store.Project, error) {
 	project, err := db.ProjectByName(ctx, name)
 	if store.IsNotFound(err) {
-		return store.Project{}, axi.Failure("project_unknown", fmt.Sprintf("unknown Project %q", name), false, "Run `posse` to list registered Projects", "Run `posse up` in its folder to register it")
+		return store.Project{}, cli.Fail("project_not_found", fmt.Sprintf("unknown Project %q", name), "Run `posse` to list registered Projects", "Run `posse up` in its folder to register it")
 	}
 	return project, err
 }
@@ -380,7 +381,7 @@ func waitProjectRecovery(ctx context.Context, db *store.DB, project store.Projec
 			return nil
 		}
 		if time.Now().After(deadline) {
-			return axi.Failure("project_recovery_running", fmt.Sprintf("project recovery is still running for %s", project.Name), true, "Retry the command once recovery completes; check `posse status`")
+			return cli.Fail("worker_limit", fmt.Sprintf("project recovery is still running for %s", project.Name), "Retry the command once recovery completes; check `posse status`").WithRetry(true)
 		}
 		select {
 		case <-ctx.Done():
@@ -513,7 +514,7 @@ func (s *Service) prepareProjectWithOptions(ctx context.Context, db *store.DB, p
 		if !options.watchObservation {
 			_ = s.regenerateProjects(ctx, db)
 		}
-		return config.Config{}, axi.Failure("project_missing", fmt.Sprintf("Project %s path no longer exists: %s", project.Name, project.Root), false, "Restore the Project root before retrying")
+		return config.Config{}, cli.Fail("project_not_found", fmt.Sprintf("Project %s path no longer exists: %s", project.Name, project.Root), "Restore the Project root before retrying")
 	}
 	home, err := s.homePath()
 	if err != nil {
@@ -692,11 +693,11 @@ func (s *Service) requireLead(ctx context.Context, db *store.DB, project store.P
 	actor := s.configCaller(ctx, db)
 	if actor.role == "agent" || s.herdrContext != nil && s.herdrContext() {
 		if actor.role != "lead" || actor.projectID != project.ID {
-			return axi.Failure("lead_only", "this command must run from the Project Lead pane", false, "Use `posse signal` from a Worker pane")
+			return cli.Fail("lead_only", "this command must run from the Project Lead pane", "Use `posse signal` from a Worker pane")
 		}
 	}
 	if cwdInsideSandbox(ctx, db) {
-		return axi.Failure("lead_only", "Lead-only commands cannot run from inside a Sandbox", false, "Use the Project Lead pane")
+		return cli.Fail("lead_only", "Lead-only commands cannot run from inside a Sandbox", "Use the Project Lead pane")
 	}
 	return nil
 }
@@ -757,10 +758,10 @@ func (s *Service) currentTask(ctx context.Context, db *store.DB, project store.P
 		for _, id := range ambiguous.IDs {
 			help = append(help, "Run `posse status "+id+"` to inspect this Task")
 		}
-		return store.Task{}, axi.Failure("task_ambiguous", err.Error(), false, help...)
+		return store.Task{}, cli.Fail("task_not_found", err.Error(), help...)
 	}
 	if store.IsNotFound(err) {
-		return store.Task{}, axi.Failure("task_unknown", fmt.Sprintf("unknown Task %q", identifier), false, "Run `posse status` to list Tasks")
+		return store.Task{}, cli.Fail("task_not_found", fmt.Sprintf("unknown Task %q", identifier), "Run `posse status` to list Tasks")
 	}
 	return task, err
 }
@@ -772,7 +773,7 @@ func gitTop(ctx context.Context, path string) (string, error) {
 	}
 	output, err := commandOutputArgs(ctx, "", "git", args...)
 	if err != nil {
-		return "", axi.Failure("not_in_git_repository", "current directory is not inside a Git repository", false, "Run this command from a Project checkout")
+		return "", cli.Fail("not_in_project", "current directory is not inside a Git repository", "Run this command from a Project checkout")
 	}
 	root, err := filepath.Abs(strings.TrimSpace(string(output)))
 	if err != nil {
@@ -827,12 +828,7 @@ func defaultBranch(ctx context.Context, root string) (string, error) {
 func configError(err error) error {
 	var invalid *config.InvalidError
 	if errors.As(err, &invalid) {
-		code := "config_invalid"
-		var migration *config.MigrationError
-		if errors.As(invalid, &migration) {
-			code = "config_migration_required"
-		}
-		return axi.Failure(code, invalid.Error(), false, configRepairHelp(invalid)...)
+		return cli.Fail("config_invalid", invalid.Error(), configRepairHelp(invalid)...)
 	}
 	return err
 }
@@ -868,10 +864,25 @@ func herdrError(err error) error {
 		if apiError.Cause != nil {
 			message = apiError.Error()
 		}
-		if code == "pane_not_found" || code == "agent_pane_not_found" {
-			return axi.Failure(code, message, true, "The pane may have closed during this command. Run `posse up --all`; then inspect the Task and relaunch it if it still holds a Sandbox")
+		switch code {
+		case "agent_pane_busy":
+			return cli.Fail("agent_pane_busy", message).WithRetry(true)
+		case "agent_blocked":
+			return cli.Fail("agent_blocked", message)
+		case "agent_prompt_stalled", "timeout":
+			return cli.Fail("agent_timeout", message)
+		case "not_found":
+			return cli.Fail("herdr_not_found", message)
+		case "agent_not_found", "agent_not_ready":
+			return cli.Fail("agent_missing", message)
+		case "herdr_unavailable":
+			return cli.Fail("herdr_unavailable", message, herdrHelp(code)).WithRetry(true)
+		case "tab_not_found", "workspace_not_found":
+			return cli.Fail("pane_not_found", message)
+		case "pane_not_found", "agent_pane_not_found":
+			return cli.Fail("pane_not_found", message, "The pane may have closed during this command. Run `posse up --all`; then inspect the Task and relaunch it if it still holds a Sandbox").WithRetry(true)
 		}
-		return axi.Failure(code, message, code == "herdr_unavailable", herdrHelp(code))
+		return cli.Fail("herdr_failed", code+": "+message, herdrHelp(code))
 	}
 	return err
 }

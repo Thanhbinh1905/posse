@@ -16,6 +16,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/dispatch"
 	"github.com/thanhbinh1905/posse/internal/herdr"
@@ -59,7 +60,7 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 	sourceBriefPath := briefPath
 	briefData, err := os.ReadFile(sourceBriefPath)
 	if err != nil {
-		return axi.Failure("brief_invalid", "cannot read Brief: "+err.Error(), false, "Check the path or use `posse start --brief <file>`")
+		return cli.Fail("brief_invalid", "cannot read Brief: "+err.Error(), "Check the path or use `posse start --brief <file>`")
 	}
 	brief, err := dispatch.ParseBriefText(string(briefData))
 	if err != nil {
@@ -88,7 +89,7 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 	}
 	unmetDependencies, err := db.UnmetTaskDependencies(ctx.Context, project.ID, brief.After)
 	if err != nil {
-		return axi.Failure("dependency_invalid", err.Error(), false)
+		return cli.Fail("brief_invalid", err.Error())
 	}
 	var excludedTaskID int64
 
@@ -98,7 +99,7 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 	}
 	atCapacity := count >= cfg.Defaults.MaxWorkers
 	if atCapacity && !parsed.Bool("queue") && len(unmetDependencies) == 0 {
-		return axi.Failure("worker_limit", fmt.Sprintf("%s already runs %d Workers (max_workers=%d)", project.Name, count, cfg.Defaults.MaxWorkers), false, "Wait for a Task to finish or raise max_workers in the Project config; use `--queue` to admit it without starting")
+		return cli.Fail("worker_limit", fmt.Sprintf("%s already runs %d Workers (max_workers=%d)", project.Name, count, cfg.Defaults.MaxWorkers), "Wait for a Task to finish or raise max_workers in the Project config; use `--queue` to admit it without starting")
 	}
 	queued := atCapacity || len(unmetDependencies) > 0
 
@@ -109,14 +110,14 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 	var choice *store.UserChoice
 	if quote, supplied := parsed.Flags["user-approved"]; supplied {
 		if strings.TrimSpace(quote) == "" {
-			return axi.Failure("user_only", "a scoped User choice requires a non-blank quote", false)
+			return cli.Fail("user_only", "a scoped User choice requires a non-blank quote")
 		}
 		role := s.configCallerRole(ctx.Context, db)
 		if role != "lead" && role != "user" {
-			return axi.Failure("user_only", "only the User or registered Lead may record a Task preference choice", false)
+			return cli.Fail("user_only", "only the User or registered Lead may record a Task preference choice")
 		}
 		if len(store.PreferenceFields(brief)) == 0 {
-			return axi.Failure("user_choice_unused", "the Brief selects no delivery, base, target, execution or paths preference", false, "Drop --user-approved and retry")
+			return cli.Fail("usage", "the Brief selects no delivery, base, target, execution or paths preference", "Drop --user-approved and retry")
 		}
 		choice = &store.UserChoice{Quote: quote, Actor: role, Source: "start --user-approved"}
 	}
@@ -137,12 +138,11 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 			return err
 		}
 		if err := requireGreenhouseRepositorySafe(project.Root); err != nil {
-			return axi.Failure("greenhouse_repository_unsupported", "repository is not safe for Greenhouse pipeline commits: "+err.Error(), false, "Use `delivery = pr` for this repository")
+			return cli.Fail("gh_failed", "repository is not safe for Greenhouse pipeline commits: "+err.Error(), "Use `delivery = pr` for this repository")
 		}
 	}
 	if !project.IsWorkspace() && brief.Type == "change" && mode != "local" && originHost(ctx.Context, project.Root) == "" {
-		return axi.Failure("remote_missing", "Project "+project.Name+" has no origin remote to open a pull request against", false,
-			"Add one with `git remote add origin <url>` and push "+project.DefaultBranch+", or remove `delivery: pr` from the Brief to Merge locally")
+		return cli.Fail("git_failed", "Project "+project.Name+" has no origin remote to open a pull request against", "Add one with `git remote add origin <url>` and push "+project.DefaultBranch+", or remove `delivery: pr` from the Brief to Merge locally")
 	}
 	baseRef := project.DefaultBranch
 	var reviewsTaskID int64
@@ -156,36 +156,36 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 		}
 		if reviewed.Type == "research" {
 			if reviewed.ReportKind != "spec" && reviewed.ReportKind != "tickets" {
-				return axi.Failure("brief_invalid", "review_of must identify a Change Task or publication-bound Report", false)
+				return cli.Fail("brief_invalid", "review_of must identify a Change Task or publication-bound Report")
 			}
 			if reviewed.State != store.StateClosed {
-				return axi.Failure("report_review_target_incomplete", "Report review requires a completed Research Task sealed by Teardown", false)
+				return cli.Fail("brief_invalid", "Report review requires a completed Research Task sealed by Teardown")
 			}
 			if err := verifyReportBundle(home, project, reviewed); err != nil {
-				return axi.Failure("report_bundle_invalid", err.Error(), false)
+				return cli.Fail("brief_invalid", err.Error())
 			}
 			reportReview = &reportReviewTarget{ReportTaskID: reviewed.ID, ReportDigest: reviewed.ReportDigest, ManifestJSON: reviewed.ReportManifestJSON}
 			baseRef = project.DefaultBranch
 		} else if reviewed.Type == "change" {
 			if reviewed.Branch == "" {
-				return axi.Failure("brief_invalid", "the reviewed Task has no branch to inspect", false)
+				return cli.Fail("brief_invalid", "the reviewed Task has no branch to inspect")
 			}
 			if err := reviewableChange(reviewed); err != nil {
 				return err
 			}
 			reviewTargets, err = changeCandidateTargets(ctx.Context, db, project, reviewed)
 			if err != nil {
-				return axi.Failure("review_target_unresolved", "cannot pin the reviewed Change revision: "+err.Error(), false)
+				return cli.Fail("brief_invalid", "cannot pin the reviewed Change revision: "+err.Error())
 			}
 			baseRef = reviewed.Branch
 		} else {
-			return axi.Failure("brief_invalid", "review_of must identify a Change Task or publication-bound Report", false)
+			return cli.Fail("brief_invalid", "review_of must identify a Change Task or publication-bound Report")
 		}
 		reviewsTaskID = reviewed.ID
 		reviewedTask = &reviewed
 		kindConfig, found := cfg.Kinds[resolution.Resolved.Kind]
 		if !found {
-			return axi.Failure("config_invalid", "Review Task Profile uses unknown agent kind "+resolution.Resolved.Kind, false)
+			return cli.Fail("config_invalid", "Review Task Profile uses unknown agent kind "+resolution.Resolved.Kind)
 		}
 		if refusal := reviewSessionOverrideReason(resolution.Resolved.Kind, workerAgentArgs(resolution.Resolved, kindConfig, "")); refusal != "" {
 			return reviewSessionFailure(resolution.Profile, refusal)
@@ -252,7 +252,7 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 		}
 	}
 	if project.HerdrWorkspaceID == "" {
-		return axi.Failure("lead_missing", "Project has no Herdr workspace recorded", false, "Run `posse up` to restart the Lead")
+		return cli.Fail("lead_missing", "Project has no Herdr workspace recorded", "Run `posse up` to restart the Lead")
 	}
 	task := store.Task{
 		Type: brief.Type, ReviewsTaskID: reviewsTaskID, Title: brief.Title, ShortName: name, State: store.StateActive, ReportKind: brief.ReportKind,
@@ -267,7 +267,7 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 	if reportReview != nil {
 		reportInputs, err := reportReviewPlanInputs(home, project, *reviewedTask)
 		if err != nil {
-			return axi.Failure("report_bundle_invalid", err.Error(), false)
+			return cli.Fail("brief_invalid", err.Error())
 		}
 		plan.Inputs = append(plan.Inputs, reportInputs...)
 		briefInput := plan.Inputs[0]
@@ -316,14 +316,14 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 		taskID, sequence, err = createTaskWithSequence(ctx.Context, db, project, home, task)
 	}
 	if errors.Is(err, store.ErrWorkerLimit) {
-		return axi.Failure("worker_limit", fmt.Sprintf("%s reached max_workers=%d during Task admission", project.Name, cfg.Defaults.MaxWorkers), false, "Wait for a Task to finish or use `--queue` to admit the Task without starting")
+		return cli.Fail("worker_limit", fmt.Sprintf("%s reached max_workers=%d during Task admission", project.Name, cfg.Defaults.MaxWorkers), "Wait for a Task to finish or use `--queue` to admit the Task without starting")
 	}
 
 	if errors.Is(err, store.ErrTaskBranchExists) {
 		return branchTaken(branch, "in Project "+project.Name+" Task history")
 	}
 	if errors.Is(err, store.ErrTaskBranchSequenceMismatch) {
-		return axi.Failure("task_branch_changed", "Task sequence changed while its branch was being admitted", true, "Retry `posse start`; Posse will check the new Task-bound branch before creating the Task")
+		return cli.Fail("state_changed", "Task sequence changed while its branch was being admitted", "Retry `posse start`; Posse will check the new Task-bound branch before creating the Task").WithRetry(true)
 	}
 	if err != nil {
 		return err
@@ -376,7 +376,7 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 	}
 	if workerCount > cfg.Defaults.MaxWorkers {
 		_ = db.CloseTask(ctx.Context, taskID, store.ClosedDiscarded)
-		return axi.Failure("worker_limit", "Worker limit was reached during spawn", false)
+		return cli.Fail("worker_limit", "Worker limit was reached during spawn")
 	}
 	kind := taskKind(cfg, task)
 	var sandbox store.Sandbox
@@ -445,7 +445,7 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 		})
 		if prepareErr != nil {
 			_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, prepareErr.Error())
-			return axi.Failure("prepare_failed", prepareErr.Error(), false, "Inspect the Worker worktree and config before retrying")
+			return cli.Fail("sandbox_setup_failed", prepareErr.Error(), "Inspect the Worker worktree and config before retrying")
 		}
 	}
 	argsForAgent := plan.Launch.Arguments("")
@@ -728,7 +728,7 @@ func validateWorkerName(name string) error {
 
 func invalidWorkerNameFailure(name string, cause error) error {
 	retryName := workerNameRetrySuggestion(name)
-	return axi.Failure("name_invalid", cause.Error(), false, "Retry with `--name "+retryName+"` (lowercase kebab-case, at most 24 characters), or omit `--name` for an automatic name")
+	return cli.Fail("usage", cause.Error(), "Retry with `--name "+retryName+"` (lowercase kebab-case, at most 24 characters), or omit `--name` for an automatic name")
 }
 
 func workerNameRetrySuggestion(name string) string {
@@ -773,7 +773,7 @@ func createTaskWithSequenceAndIntent(ctx context.Context, db *store.DB, project 
 }
 
 func branchTaken(branch, location string) error {
-	return axi.Failure("branch_exists", "Task branch "+branch+" already exists or was used "+location, false, "Inspect the existing Task or branch; Posse never reuses a Task-bound branch")
+	return cli.Fail("sandbox_exists", "Task branch "+branch+" already exists or was used "+location, "Inspect the existing Task or branch; Posse never reuses a Task-bound branch")
 }
 
 // Check the repository or selected workspace Members before inserting the Task.
@@ -815,7 +815,7 @@ func taskBranchAvailableForRef(ctx context.Context, db *store.DB, project store.
 			remoteRef := "refs/heads/" + branch
 			found, err := gitOutput(ctx, target.Root, "ls-remote", "--heads", "origin", remoteRef)
 			if err != nil {
-				return axi.Failure("branch_check_failed", "could not check origin in repository "+repository+" for "+remoteRef, true, err.Error())
+				return cli.Fail("git_failed", "could not check origin in repository "+repository+" for "+remoteRef+": "+err.Error()).WithRetry(true)
 			}
 			if found != "" {
 				return branchTaken(branch, "in repository "+repository+" origin at ref "+remoteRef)
@@ -915,7 +915,7 @@ func (s *Service) waitAgent(ctx context.Context, paneID string, anyStatus bool) 
 				}
 			}
 		} else if failure, ok := err.(*herdr.Error); readyCtx.Err() == nil && (!ok || (failure.Code != "agent_not_found" && failure.Code != "agent_not_ready" && failure.Code != "herdr_unavailable")) {
-			return axi.Failure("herdr_unavailable", "Herdr agent.get readiness poll failed: "+err.Error(), true, "Run `posse update --integrations --check` to inspect Herdr connectivity")
+			return cli.Fail("herdr_unavailable", "Herdr agent.get readiness poll failed: "+err.Error(), "Run `posse update --integrations --check` to inspect Herdr connectivity").WithRetry(true)
 		} else if ok && failure.Code == "herdr_unavailable" {
 			lastErr = err
 		}
@@ -925,7 +925,7 @@ func (s *Service) waitAgent(ctx context.Context, paneID string, anyStatus bool) 
 				return ctx.Err()
 			}
 			if lastStatus == "blocked" {
-				return axi.Failure("agent_blocked", "the started agent in pane "+paneID+" is waiting at a dialog, such as a folder trust prompt", true, "Answer the dialog in pane "+paneID+", then retry")
+				return cli.Fail("agent_blocked", "the started agent in pane "+paneID+" is waiting at a dialog, such as a folder trust prompt", "Answer the dialog in pane "+paneID+", then retry").WithRetry(true)
 			}
 			message := "Herdr did not detect the started agent as ready within " + agentReadyWait.String()
 			if lastStatus != "" {
@@ -933,7 +933,7 @@ func (s *Service) waitAgent(ctx context.Context, paneID string, anyStatus bool) 
 			} else if lastErr != nil {
 				message += "; last error: " + lastErr.Error()
 			}
-			return axi.Failure("agent_start_timeout", message, true, "Run `posse update --integrations --check` and inspect the agent pane")
+			return cli.Fail("harness_unavailable", message, "Run `posse update --integrations --check` and inspect the agent pane").WithRetry(true)
 		case <-ticker.C:
 		}
 	}
@@ -1130,7 +1130,7 @@ func (s *Service) brief(ctx *axi.Context, args []string) error {
 	defer db.Close()
 	task, err := s.workerTask(ctx.Context, db)
 	if err != nil {
-		return axi.Failure("worker_task_unknown", "cannot find this Worker's Task", false)
+		return cli.Fail("not_in_task", "cannot find this Worker's Task")
 	}
 	project, err := db.ProjectByID(ctx.Context, task.ProjectID)
 	if err != nil {
@@ -1162,9 +1162,9 @@ func (s *Service) send(ctx *axi.Context, args []string) (returnErr error) {
 			return
 		}
 		if store.IsBusy(returnErr) {
-			returnErr = axi.Failure("store_busy", "the message store was busy and the instruction outcome could not be recorded", true, "Retry `posse send` after the store is available")
+			returnErr = cli.Fail("store_busy", "the message store was busy and the instruction outcome could not be recorded", "Retry `posse send` after the store is available").WithRetry(true)
 		} else if store.IsStorageError(returnErr) {
-			returnErr = axi.Failure("store_error", "the message store could not read or update this instruction", false, "Run `posse update --integrations --check` to inspect the local store")
+			returnErr = cli.Fail("store_error", "the message store could not read or update this instruction", "Run `posse update --integrations --check` to inspect the local store")
 		}
 	}()
 	parsed, err := parseArgs("send", args, map[string]flagSpec{"queue": {boolean: true}, "interrupt": {}, "reason": {}, "file": {}})
@@ -1238,7 +1238,7 @@ func (s *Service) send(ctx *axi.Context, args []string) (returnErr error) {
 			if refreshed, refreshErr := db.TaskByID(ctx.Context, project.ID, task.ID); refreshErr == nil {
 				task = refreshed
 				if task.Merged() || task.State == store.StateClosed {
-					return axi.Failure("pr_merged", "pull request merged; Task Merged before the message could be sent", false)
+					return cli.Fail("pr_state_changed", "pull request merged; Task Merged before the message could be sent")
 				}
 			}
 		}
@@ -1248,20 +1248,20 @@ func (s *Service) send(ctx *axi.Context, args []string) (returnErr error) {
 		if task.Type == "research" {
 			nextStep = researchTaskFollowUpHelp(home, project, task)
 		}
-		return axi.Failure("message_refused", "Task is closed, merged or reported and has no Worker to instruct", false, nextStep)
+		return cli.Fail("message_not_ready", "Task is closed, merged or reported and has no Worker to instruct", nextStep)
 	}
 	if task.Declared == "fail" {
-		return axi.Failure("message_refused", "Task declared fail and has no Worker to instruct", false, "Run `posse relaunch "+taskIDString(task.Seq)+"` to resume this Task")
+		return cli.Fail("message_not_ready", "Task declared fail and has no Worker to instruct", "Run `posse relaunch "+taskIDString(task.Seq)+"` to resume this Task")
 	}
 	if task.State == store.StateQueued {
 		id := taskIDString(task.Seq)
-		return axi.Failure("message_refused", "Task is queued and has no Worker yet, so it cannot receive instructions", false, "Run `posse close "+id+"` and `posse start --brief <file> [--name <short>]` with the extra context in the Brief, or send after `posse status "+id+"` reports a started Worker")
+		return cli.Fail("message_not_ready", "Task is queued and has no Worker yet, so it cannot receive instructions", "Run `posse close "+id+"` and `posse start --brief <file> [--name <short>]` with the extra context in the Brief, or send after `posse status "+id+"` reports a started Worker")
 	}
 	if task.Merging {
 		intent, intentErr := db.ActionByTask(ctx.Context, task.ID)
 		if intentErr == nil && intent.Command == "merge --execute" && intentProcessAlive(intent) {
 			id := taskIDString(task.Seq)
-			return axi.Failure("intent_active", "Task has an active merge --execute command", true, "Let `posse merge "+id+" --execute` finish before retrying `posse send "+id+" <message>`")
+			return cli.Fail("intent_active", "Task has an active merge --execute command", "Let `posse merge "+id+" --execute` finish before retrying `posse send "+id+" <message>`").WithRetry(true)
 		}
 		if intentErr != nil && !store.IsNotFound(intentErr) {
 			return intentErr
@@ -1286,7 +1286,7 @@ func (s *Service) send(ctx *axi.Context, args []string) (returnErr error) {
 		pane, found := findAppPane(snapshot.Panes, task.PaneID, task.PaneLabel)
 		if !completedChangeTask(task) || found && pane.Agent != "" {
 			if !found || pane.Agent == "" {
-				err = axi.Failure("worker_exited", "Worker process is not available in its pane", false)
+				err = cli.Fail("worker_exited", "Worker process is not available in its pane")
 			} else {
 				err = s.verifyWorkerForeground(ctx.Context, pane.PaneID, pane.Agent)
 			}
@@ -1300,7 +1300,7 @@ func (s *Service) send(ctx *axi.Context, args []string) (returnErr error) {
 		_ = os.Remove(storedInstruction)
 	}
 	if errors.Is(err, store.ErrStateRace) {
-		return axi.Failure("message_refused", "Task stopped accepting Worker instructions before the message could be queued", false, "Run `posse status "+taskIDString(task.Seq)+"` to inspect the Task")
+		return cli.Fail("message_not_ready", "Task stopped accepting Worker instructions before the message could be queued", "Run `posse status "+taskIDString(task.Seq)+"` to inspect the Task")
 	}
 	if err != nil {
 		return err
@@ -1328,7 +1328,7 @@ func (s *Service) send(ctx *axi.Context, args []string) (returnErr error) {
 	}
 	message, err := db.MessageByID(ctx.Context, messageID)
 	if store.IsNotFound(err) {
-		return axi.Failure("message_not_found", "queued message no longer exists", false)
+		return cli.Fail("message_not_ready", "queued message no longer exists")
 	}
 	if err != nil {
 		return err
@@ -1396,7 +1396,7 @@ func (s *Service) send(ctx *axi.Context, args []string) (returnErr error) {
 		}
 		message, err = db.MessageByID(ctx.Context, messageID)
 		if store.IsNotFound(err) {
-			return axi.Failure("message_not_found", "queued message no longer exists", false)
+			return cli.Fail("message_not_ready", "queued message no longer exists")
 		}
 		if err != nil {
 			return err
@@ -1426,10 +1426,10 @@ func (s *Service) send(ctx *axi.Context, args []string) (returnErr error) {
 				reason = "delivery_in_progress"
 			}
 		default:
-			return axi.Failure("message_not_ready", "message is no longer available for delivery", true, "Run `posse status "+taskIDString(task.Seq)+"` to inspect the Task")
+			return cli.Fail("message_not_ready", "message is no longer available for delivery", "Run `posse status "+taskIDString(task.Seq)+"` to inspect the Task").WithRetry(true)
 		}
 	default:
-		return axi.Failure("message_not_ready", "message is no longer available for delivery", true, "Run `posse status "+taskIDString(task.Seq)+"` to inspect the Task")
+		return cli.Fail("message_not_ready", "message is no longer available for delivery", "Run `posse status "+taskIDString(task.Seq)+"` to inspect the Task").WithRetry(true)
 	}
 	if err := s.regenerateProjects(ctx.Context, db); err != nil {
 		return err
@@ -1484,7 +1484,7 @@ func (s *Service) submittingMessageReason(ctx context.Context, db *store.DB, mes
 		return "", err
 	}
 	if uncertain {
-		return "", axi.Failure("message_delivery_uncertain", "Herdr may have submitted this instruction, so Posse will not retry it automatically", false, "Inspect the Worker pane before sending another instruction")
+		return "", cli.Fail("message_delivery_uncertain", "Herdr may have submitted this instruction, so Posse will not retry it automatically", "Inspect the Worker pane before sending another instruction")
 	}
 	return "delivery_in_progress", nil
 }
@@ -1512,10 +1512,10 @@ func (s *Service) interruptTask(ctx context.Context, db *store.DB, task store.Ta
 	}
 	pane, found := findAppPane(snapshot.Panes, task.PaneID, task.PaneLabel)
 	if !found {
-		return interruptOutcome{}, axi.Failure("worker_pane_missing", "Worker pane is not available", false, "Run `posse status "+taskIDString(task.Seq)+"` to inspect its state")
+		return interruptOutcome{}, cli.Fail("worker_exited", "Worker pane is not available", "Run `posse status "+taskIDString(task.Seq)+"` to inspect its state")
 	}
 	if pane.AgentStatus == "blocked" {
-		return interruptOutcome{}, axi.Failure("worker_blocked", "refusing to send an abort key to a blocked Worker", false, "Check the Worker with `posse status "+taskIDString(task.Seq)+"`")
+		return interruptOutcome{}, cli.Fail("agent_blocked", "refusing to send an abort key to a blocked Worker", "Check the Worker with `posse status "+taskIDString(task.Seq)+"`")
 	}
 	pane, _, err = s.piCompactingPane(ctx, pane)
 	if err != nil {
@@ -1529,11 +1529,11 @@ func (s *Service) interruptTask(ctx context.Context, db *store.DB, task store.Ta
 		kind = taskKind(cfg, task)
 	}
 	if redirecting && kind == "codex" {
-		return interruptOutcome{}, axi.Failure("interrupt_unsupported_kind", "Codex does not support verified turn interruption for redirected instructions", false, "Wait for the Worker turn to finish, then run `posse send`")
+		return interruptOutcome{}, cli.Fail("harness_unavailable", "Codex does not support verified turn interruption for redirected instructions", "Wait for the Worker turn to finish, then run `posse send`")
 	}
 	keys := cfg.Kinds[kind].InterruptKeys
 	if len(keys) == 0 {
-		return interruptOutcome{}, axi.Failure("interrupt_unsupported_kind", "no abort key sequence is configured for Worker kind "+kind, false, "Set `kinds."+kind+".interrupt_keys` to the harness sequence that stops a running turn")
+		return interruptOutcome{}, cli.Fail("harness_unavailable", "no abort key sequence is configured for Worker kind "+kind, "Set `kinds."+kind+".interrupt_keys` to the harness sequence that stops a running turn")
 	}
 	action, err := s.startTaskAction(ctx, db, task.ProjectID, task.ID, "interrupt")
 	if err != nil {
@@ -1576,8 +1576,7 @@ func (s *Service) interruptTask(ctx context.Context, db *store.DB, task store.Ta
 			if snapshotErr == nil {
 				message = fmt.Sprintf("sent the abort key sequence but the Worker still reports %s", pane.AgentStatus)
 			}
-			return interruptOutcome{}, axi.Failure("interrupt_unverified", message, false,
-				"Check the Worker with `posse status "+taskIDString(task.Seq)+"`; Posse did not verify that the turn stopped")
+			return interruptOutcome{}, cli.Fail("harness_unavailable", message, "Check the Worker with `posse status "+taskIDString(task.Seq)+"`; Posse did not verify that the turn stopped")
 		case <-ticker.C:
 		}
 	}
@@ -1591,10 +1590,10 @@ func (s *Service) sendInterrupt(ctx *axi.Context, db *store.DB, project store.Pr
 	at := currentTime()
 	messageID, err := db.QueueInterruptMessage(ctx.Context, task.ID, body, token, at, at-deliveryClaimTimeout.Milliseconds())
 	if errors.Is(err, store.ErrStateRace) {
-		return axi.Failure("message_refused", "Task stopped accepting Worker instructions before the interrupt message could be queued", false, "Run `posse status "+taskIDString(task.Seq)+"` to inspect the Task")
+		return cli.Fail("message_not_ready", "Task stopped accepting Worker instructions before the interrupt message could be queued", "Run `posse status "+taskIDString(task.Seq)+"` to inspect the Task")
 	}
 	if errors.Is(err, store.ErrMessageDeliveryInProgress) {
-		return axi.Failure("message_delivery_in_progress", "another message is already being delivered to this Worker", true, "Inspect the Worker with `posse status "+taskIDString(task.Seq)+"`, then retry")
+		return cli.Fail("message_delivery_uncertain", "another message is already being delivered to this Worker", "Inspect the Worker with `posse status "+taskIDString(task.Seq)+"`, then retry").WithRetry(true)
 	}
 	if err != nil {
 		return err
@@ -1797,10 +1796,10 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 	// brings its Worker back for follow-ups.
 	completed := completedChangeTask(task) && !automatic
 	if !recoverableTask(task) && !completed {
-		return failure(axi.Failure("relaunch_refused", "Task in state "+string(task.State)+" cannot be relaunched", false))
+		return failure(cli.Fail("state_changed", "Task in state "+string(task.State)+" cannot be relaunched"))
 	}
 	if task.Profile == "" {
-		return failure(axi.Failure("config_invalid", "Task has no Profile", false))
+		return failure(cli.Fail("config_invalid", "Task has no Profile"))
 	}
 	plan, err := task.AdmittedPlan()
 	if err != nil {
@@ -1838,13 +1837,13 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 		}
 	}
 	if !ok {
-		return failure(axi.Failure("config_invalid", "Task Profile "+profileName+" no longer exists", false))
+		return failure(cli.Fail("config_invalid", "Task Profile "+profileName+" no longer exists"))
 	}
 	kind := profile.Kind
 	if plan == nil && requestedProfile == "" {
 		kindConfig, ok = cfg.Kinds[kind]
 		if !ok {
-			return failure(axi.Failure("config_invalid", "Task Profile uses unknown agent kind "+kind, false))
+			return failure(cli.Fail("config_invalid", "Task Profile uses unknown agent kind "+kind))
 		}
 	}
 	kindChanged := kind != taskKind(cfg, task)
@@ -1879,14 +1878,14 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 	launchIdentity := configuredLaunchIdentity(profileName, profile, kindConfig, startArgs)
 	if task.Type == "review" {
 		if task.ReviewsTaskID == 0 {
-			return failure(axi.Failure("review_identity_ineligible", "Review Task has no recorded Change Task", false))
+			return failure(cli.Fail("brief_invalid", "Review Task has no recorded Change Task"))
 		}
 		author, err := db.TaskByID(ctx, project.ID, task.ReviewsTaskID)
 		if err != nil {
 			return failure(err)
 		}
 		if author.Type != "change" {
-			return failure(axi.Failure("review_identity_ineligible", "Review Task does not reference a Change Task", false))
+			return failure(cli.Fail("brief_invalid", "Review Task does not reference a Change Task"))
 		}
 		var refusals []string
 		if refusal := reviewSessionOverrideReason(kind, workerAgentArgs(profile, kindConfig, "")); refusal != "" {
@@ -1900,23 +1899,23 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 		}
 	}
 	if plan != nil && plan.Execution.Mode == "in-place" {
-		return failure(axi.Failure("in_place_removed", "in-place execution was removed; this legacy Task cannot be relaunched", false, "Existing in-place Tasks remain readable and can be torn down"))
+		return failure(cli.Fail("usage", "in-place execution was removed; this legacy Task cannot be relaunched", "Existing in-place Tasks remain readable and can be torn down"))
 	}
 	sandbox, sandboxErr := db.SandboxByTask(ctx, task.ID)
 	if sandboxErr != nil || sandbox.State != "held" || sandbox.TaskID != task.ID {
 		if neverStarted && plan != nil {
 			return s.relaunchNeverStarted(ctx, db, home, project, task, plan, revision)
 		}
-		return failure(axi.Failure("relaunch_sandbox_missing", "Task Sandbox is not held and the Task has prior work, so it cannot be relaunched", false, "Inspect the Task and its Pool Sandbox, or discard the Task"))
+		return failure(cli.Fail("worker_exited", "Task Sandbox is not held and the Task has prior work, so it cannot be relaunched", "Inspect the Task and its Pool Sandbox, or discard the Task"))
 	}
 	if task.WorktreePath == "" || task.Branch == "" {
-		return failure(axi.Failure("relaunch_sandbox_missing", "Task has no recorded Sandbox or branch", false))
+		return failure(cli.Fail("worker_exited", "Task has no recorded Sandbox or branch"))
 	}
 	launch := task.Launches + 1
 	payload := marshalJSON(map[string]any{"previous_launch": task.Launches, "profile": requestedProfile})
 	intent, err := s.startTaskActionWithPayload(ctx, db, project.ID, task.ID, "relaunch", payload)
 	if err != nil {
-		return failure(axi.Failure("intent_active", "Task already has an unfinished command", true, err.Error()))
+		return failure(cli.Fail("intent_active", "Task already has an unfinished command: "+err.Error()).WithRetry(true))
 	}
 	defer func() { _ = db.FinishAction(ctx, intent.ID, intent.ProcessID) }()
 	track := func(step string, action func() error) error { return s.runActionStep(ctx, db, intent, step, action) }
@@ -1994,11 +1993,11 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 				}
 				currentPane, exists := findTaskPane(current.Panes, task)
 				if !exists || currentPane.PaneID != pane.PaneID || currentPane.WorkspaceID != pane.WorkspaceID {
-					return axi.Failure("worker_workspace_identity_changed", "legacy Worker workspace identity changed during relaunch", false)
+					return cli.Fail("ownership_uncertain", "legacy Worker workspace identity changed during relaunch")
 				}
 				for _, candidate := range current.Panes {
 					if candidate.WorkspaceID == pane.WorkspaceID && candidate.PaneID != pane.PaneID {
-						return axi.Failure("worker_workspace_occupied", "legacy Worker workspace contains another pane", false, candidate.PaneID)
+						return cli.Fail("ownership_uncertain", "legacy Worker workspace contains another pane: "+candidate.PaneID)
 					}
 				}
 				_, closeErr := s.herdrCall(ctx, "workspace.close", map[string]any{"workspace_id": pane.WorkspaceID})
@@ -2043,7 +2042,7 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 			}
 			return prepareSandboxForKind(kindConfig, filepath.Clean(task.WorktreePath), project.Root, taskRepositoryRoot(project, task))
 		}); err != nil {
-			return failure(axi.Failure("prepare_failed", err.Error(), false, "Inspect the Worker Sandbox and config before retrying"))
+			return failure(cli.Fail("sandbox_setup_failed", err.Error(), "Inspect the Worker Sandbox and config before retrying"))
 		}
 	}
 	if err := track("pane.label", func() error {
@@ -2491,7 +2490,7 @@ func profileError(err error) error {
 	default:
 		help = append(help, "Pass `--profile <name>` after the Lead chooses based on the Brief")
 	}
-	return axi.Failure(profileErr.Code, profileErr.Message, false, help...)
+	return cli.Fail("config_invalid", profileErr.Message, help...)
 }
 
 func candidateHelp(candidate dispatch.Candidate) string {
@@ -2505,9 +2504,9 @@ func candidateHelp(candidate dispatch.Candidate) string {
 func briefError(err error) error {
 	var briefErr *dispatch.BriefError
 	if !errors.As(err, &briefErr) {
-		return axi.Failure("brief_invalid", err.Error(), false)
+		return cli.Fail("brief_invalid", err.Error())
 	}
-	return axi.Failure("brief_invalid", briefErr.Field+": "+briefErr.Reason, false)
+	return cli.Fail("brief_invalid", briefErr.Field+": "+briefErr.Reason)
 }
 
 func taskIDString(sequence int) string { return fmt.Sprintf("t%d", sequence) }
@@ -2572,11 +2571,11 @@ func (s *Service) relaunchNeverStarted(ctx context.Context, db *store.DB, home s
 		return failure(err)
 	}
 	if count >= cfg.Defaults.MaxWorkers {
-		return failure(axi.Failure("worker_limit", fmt.Sprintf("%s already runs %d Workers (max_workers=%d)", project.Name, count, cfg.Defaults.MaxWorkers), false, "Wait for a Task to finish, then relaunch"))
+		return failure(cli.Fail("worker_limit", fmt.Sprintf("%s already runs %d Workers (max_workers=%d)", project.Name, count, cfg.Defaults.MaxWorkers), "Wait for a Task to finish, then relaunch"))
 	}
 	intent, err := s.startTaskAction(ctx, db, project.ID, task.ID, "start")
 	if err != nil {
-		return failure(axi.Failure("intent_active", "Task already has an unfinished command", true, err.Error()))
+		return failure(cli.Fail("intent_active", "Task already has an unfinished command: "+err.Error()).WithRetry(true))
 	}
 	defer func() { _ = db.FinishAction(ctx, intent.ID, intent.ProcessID) }()
 	if revision != nil {

@@ -14,13 +14,14 @@ import (
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
 func (s *Service) herdrCall(ctx context.Context, method string, params map[string]any) (json.RawMessage, error) {
 	if s.Herdr == nil {
-		return nil, axi.Failure("herdr_unavailable", "Herdr adapter is not configured", true, "Run `posse update --integrations --check` to inspect setup")
+		return nil, cli.Fail("herdr_unavailable", "Herdr adapter is not configured", "Run `posse update --integrations --check` to inspect setup").WithRetry(true)
 	}
 	result, err := s.Herdr.Call(ctx, method, params)
 	if err != nil {
@@ -31,7 +32,7 @@ func (s *Service) herdrCall(ctx context.Context, method string, params map[strin
 
 func (s *Service) snapshot(ctx context.Context) (herdr.Snapshot, error) {
 	if s.Herdr == nil {
-		return herdr.Snapshot{}, axi.Failure("herdr_unavailable", "Herdr adapter is not configured", true)
+		return herdr.Snapshot{}, cli.Fail("herdr_unavailable", "Herdr adapter is not configured").WithRetry(true)
 	}
 	if err := s.Herdr.CheckProtocol(ctx); err != nil {
 		return herdr.Snapshot{}, herdrError(err)
@@ -75,14 +76,14 @@ func (s *Service) typeIntoBefore(ctx context.Context, paneID, method string, par
 func (s *Service) verifyWorkerForeground(ctx context.Context, paneID, agent string) error {
 	info, err := s.sandboxPaneProcessInfo(ctx, paneID)
 	if err != nil {
-		return axi.Failure("worker_exited", "Worker process is not available in its pane", false, err.Error())
+		return cli.Fail("worker_exited", "Worker process is not available in its pane: "+err.Error())
 	}
 	name, _, found := foregroundProcess(info, info.ForegroundProcessGroup)
 	if info.ForegroundProcessGroup <= 1 || !found || !processRunsAgent(name, info.ForegroundProcesses, info.ForegroundProcessGroup, agent) {
-		return axi.Failure("worker_exited", "Worker process is not the pane's foreground process", false, "Run `posse relaunch <task>` to restart the Worker")
+		return cli.Fail("worker_exited", "Worker process is not the pane's foreground process", "Run `posse relaunch <task>` to restart the Worker")
 	}
 	if _, _, err := store.ProcessIdentityForPID(info.ForegroundProcessGroup); err != nil {
-		return axi.Failure("worker_exited", "Worker process has exited", false, err.Error())
+		return cli.Fail("worker_exited", "Worker process has exited: "+err.Error())
 	}
 	return nil
 }
@@ -122,10 +123,10 @@ func (s *Service) typeIntoBeforeWithSubmissionGate(ctx context.Context, paneID, 
 			continue
 		}
 		if !allowFocused && (pane.Focused || snapshot.FocusedPaneID == paneID) {
-			return axi.Failure("pane_focused", "refusing to type into a focused pane", false, "Unfocus the pane, then retry")
+			return cli.Fail("pane_focused", "refusing to type into a focused pane", "Unfocus the pane, then retry")
 		}
 		if pane.AgentStatus == "blocked" {
-			return axi.Failure("agent_blocked", "refusing to type into a blocked agent", false, "Inspect the Worker dialog before retrying")
+			return cli.Fail("agent_blocked", "refusing to type into a blocked agent", "Inspect the Worker dialog before retrying")
 		}
 	}
 	if allowed != nil {
@@ -228,10 +229,10 @@ func (s *Service) launchAgent(ctx context.Context, paneID, name, kind string, ar
 	}
 	if longest > ttyLineMaxBytes {
 		if !shellFunctionName.MatchString(command) {
-			return axi.Failure("launch_line_too_long", fmt.Sprintf("the %s launch needs a %d-byte shell line, over the %d-byte tty line limit, and %s cannot be a shell function name", kind, longest, ttyLineMaxBytes, command), false, "Shorten the Profile arguments or launch environment")
+			return cli.Fail("config_invalid", fmt.Sprintf("the %s launch needs a %d-byte shell line, over the %d-byte tty line limit, and %s cannot be a shell function name", kind, longest, ttyLineMaxBytes, command), "Shorten the Profile arguments or launch environment")
 		}
 		if shell := s.paneShellName(ctx, paneID); nonPOSIXShells[shell] {
-			return axi.Failure("launch_shell_unsupported", fmt.Sprintf("the %s launch needs a %d-byte shell line, over the %d-byte tty line limit, and the pane shell %s cannot source the POSIX launch script", kind, longest, ttyLineMaxBytes, shell), false, "Use a POSIX pane shell such as sh, bash or zsh, or shorten the Profile arguments or launch environment")
+			return cli.Fail("config_invalid", fmt.Sprintf("the %s launch needs a %d-byte shell line, over the %d-byte tty line limit, and the pane shell %s cannot source the POSIX launch script", kind, longest, ttyLineMaxBytes, shell), "Use a POSIX pane shell such as sh, bash or zsh, or shorten the Profile arguments or launch environment")
 		}
 		body := []string{command + "() {", "\tunset -f " + command, "\tcommand " + launch + ` "$@"`}
 		if exitReport != "" {
@@ -282,7 +283,7 @@ func retryAgentPaneBusy(ctx context.Context, attempt func() (json.RawMessage, er
 			return result, err
 		}
 		if time.Now().After(deadline) {
-			return nil, axi.Failure("agent_pane_busy", failure.Message, true, "Wait for the Worker pane's shell to become available, then retry")
+			return nil, cli.Fail("agent_pane_busy", failure.Message, "Wait for the Worker pane's shell to become available, then retry").WithRetry(true)
 		}
 		select {
 		case <-ctx.Done():
@@ -372,7 +373,7 @@ func (s *Service) confirmPrompt(ctx context.Context, paneID, text string, send f
 			return nil
 		}
 	}
-	return axi.Failure("prompt_not_delivered", fmt.Sprintf("the agent did not start working after %d prompt attempts: %v", launchPromptAttempts, lastErr), true, "Inspect the agent pane in Herdr, then retry")
+	return cli.Fail("harness_unavailable", fmt.Sprintf("the agent did not start working after %d prompt attempts: %v", launchPromptAttempts, lastErr), "Inspect the agent pane in Herdr, then retry").WithRetry(true)
 }
 
 // pastePlaceholder is how Claude Code shows a long or multi-line paste in its
@@ -441,10 +442,10 @@ func (s *Service) codexConversationOpenPrompt(ctx context.Context, paneID string
 // codexBlockingPrompt names the Codex dialog a blocked pane shows.
 func (s *Service) codexBlockingPrompt(ctx context.Context, paneID string) error {
 	if s.codexUpdatePrompt(ctx, paneID) {
-		return axi.Failure("codex_update_prompt", "Codex is waiting at its interactive self-update prompt", false, "Dismiss the update prompt or update Codex, then relaunch the Task")
+		return cli.Fail("harness_unavailable", "Codex is waiting at its interactive self-update prompt", "Dismiss the update prompt or update Codex, then relaunch the Task")
 	}
 	if s.codexConversationOpenPrompt(ctx, paneID) {
-		return axi.Failure("codex_conversation_open", "Codex reports that the conversation is open in another app", false, "Close the conversation in the other Codex app, then relaunch the Task")
+		return cli.Fail("harness_unavailable", "Codex reports that the conversation is open in another app", "Close the conversation in the other Codex app, then relaunch the Task")
 	}
 	return nil
 }
@@ -460,7 +461,7 @@ func isInactiveNamedAgent(err error) bool {
 
 func isPromptStall(err error) bool {
 	var failure *axi.Error
-	return errors.As(err, &failure) && (failure.Code == "agent_prompt_stalled" || failure.Code == "timeout")
+	return errors.As(err, &failure) && failure.Code == "agent_timeout"
 }
 
 func (s *Service) agentActive(ctx context.Context, paneID string) bool {
@@ -560,11 +561,11 @@ func (s *Service) stopPaneAgent(ctx context.Context, paneID string, expectedAgen
 			}
 		}
 	}
-	return axi.Failure("agent_stop_failed", fmt.Sprintf("the agent in pane %s did not exit", paneID), true, "Close the pane, then retry")
+	return cli.Fail("harness_unavailable", fmt.Sprintf("the agent in pane %s did not exit", paneID), "Close the pane, then retry").WithRetry(true)
 }
 
 func agentStopPaneChanged(paneID string) error {
-	return axi.Failure("agent_stop_failed", fmt.Sprintf("the foreground process in pane %s changed while stopping the Worker", paneID), true, "Preserve the replacement agent, then retry")
+	return cli.Fail("harness_unavailable", fmt.Sprintf("the foreground process in pane %s changed while stopping the Worker", paneID), "Preserve the replacement agent, then retry").WithRetry(true)
 }
 
 // paneHasAgentAuthority reports whether Herdr 0.9.1 holds an agent record that

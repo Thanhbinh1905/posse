@@ -5,6 +5,7 @@ import (
 	"os"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
@@ -58,7 +59,7 @@ func legacyAgentSession(harness string) string {
 }
 
 func legacyAdapterForbidden() error {
-	return axi.Failure("legacy_adapter_forbidden", "legacy adapter routes are available only to the matching Project Lead agent", false)
+	return cli.Fail("usage", "legacy adapter routes are available only to the matching Project Lead agent")
 }
 
 func (s *Service) legacyAdapterResearch(handler func(*axi.Context, []string) error) func(*axi.Context, []string) error {

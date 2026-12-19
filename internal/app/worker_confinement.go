@@ -14,7 +14,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/confine"
 	"github.com/thanhbinh1905/posse/internal/heavy"
 	"github.com/thanhbinh1905/posse/internal/prepare"
@@ -470,7 +470,7 @@ func copySessionTree(source, target string) error {
 // confinementRefused reports a Worker launch that sandbox.confine = strict
 // refuses because Posse cannot confine it.
 func confinementRefused(reason string) error {
-	return axi.Failure("worker_confinement_unavailable", reason+"; sandbox.confine = strict refuses an unconfined Worker", false, "Use a Linux kernel with Landlock ABI 3 or later, or set sandbox.confine = auto to run it unconfined")
+	return cli.Fail("landlock_unavailable", reason+"; sandbox.confine = strict refuses an unconfined Worker", "Use a Linux kernel with Landlock ABI 3 or later, or set sandbox.confine = auto to run it unconfined")
 }
 
 // ensureGoModuleCache returns the shared Go module cache, creating it when Go

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/sessionref"
@@ -228,7 +229,7 @@ func (s *Service) planTaskPaneTeardown(ctx context.Context, project store.Projec
 		return plan, nil
 	}
 	if s.Herdr == nil {
-		return plan, axi.Failure("herdr_unavailable", "Herdr is required to verify Task pane teardown", true)
+		return plan, cli.Fail("herdr_unavailable", "Herdr is required to verify Task pane teardown").WithRetry(true)
 	}
 	snapshot, err := s.snapshot(ctx)
 	if err != nil {
@@ -325,7 +326,7 @@ func (s *Service) verifyTaskPanesClosed(ctx context.Context, project store.Proje
 		return result, nil
 	}
 	if s.Herdr == nil {
-		return result, axi.Failure("herdr_unavailable", "Herdr is required to verify Task pane teardown", true)
+		return result, cli.Fail("herdr_unavailable", "Herdr is required to verify Task pane teardown").WithRetry(true)
 	}
 	snapshot, err := s.snapshot(ctx)
 	if err != nil {
@@ -334,10 +335,10 @@ func (s *Service) verifyTaskPanesClosed(ctx context.Context, project store.Proje
 	currentTabs := taskTabs(snapshot, project, task)
 	for _, pane := range snapshot.Panes {
 		if task.PaneLabel != "" && pane.Label == task.PaneLabel || ownsTaskPane(snapshot, project, task, plan.tabs, pane) {
-			return result, axi.Failure("herdr_conditional_close_unavailable", fmt.Sprintf("Task pane %s remains open and Herdr cannot close it atomically against the verified process instance", pane.PaneID), false, "Inspect the pane, close it manually if it is still the Task's, then retry Teardown")
+			return result, cli.Fail("herdr_unavailable", fmt.Sprintf("Task pane %s remains open and Herdr cannot close it atomically against the verified process instance", pane.PaneID), "Inspect the pane, close it manually if it is still the Task's, then retry Teardown")
 		}
 		if plan.paneIDs[pane.PaneID] {
-			return result, axi.Failure("herdr_conditional_close_unavailable", fmt.Sprintf("pane %s now occupies a verified Task pane identity; refusing to close it without Herdr's atomic process-instance check", pane.PaneID), false, "Inspect the pane and preserve any unrelated process or work, then retry Teardown")
+			return result, cli.Fail("herdr_unavailable", fmt.Sprintf("pane %s now occupies a verified Task pane identity; refusing to close it without Herdr's atomic process-instance check", pane.PaneID), "Inspect the pane and preserve any unrelated process or work, then retry Teardown")
 		}
 		if plan.tabs[pane.TabID] || plan.workspaces[pane.WorkspaceID] || currentTabs[pane.TabID] {
 			result.Foreign = append(result.Foreign, pane.PaneID)
@@ -565,7 +566,7 @@ func pathInside(path, root string) bool {
 func missingPaneError(err error) bool {
 	var axiErr *axi.Error
 	if errors.As(err, &axiErr) {
-		return axiErr.Code == "pane_not_found" || axiErr.Code == "tab_not_found" || axiErr.Code == "workspace_not_found" || axiErr.Code == "not_found"
+		return axiErr.Code == "pane_not_found" || axiErr.Code == "herdr_not_found"
 	}
 	var herdrErr *herdr.Error
 	if !errors.As(err, &herdrErr) {
@@ -575,7 +576,7 @@ func missingPaneError(err error) bool {
 }
 
 func teardownContention(cause error) error {
-	return axi.Failure("store_busy", cause.Error(), true, "Retry the command after the store is available")
+	return cli.Fail("store_busy", cause.Error(), "Retry the command after the store is available").WithRetry(true)
 }
 
 func (s *Service) teardownIncomplete(ctx context.Context, db *store.DB, project store.Project, task store.Task, step string, cause error) error {
@@ -589,7 +590,7 @@ func (s *Service) teardownIncomplete(ctx context.Context, db *store.DB, project 
 		help = append(help, structured.Help...)
 	}
 	help = append(help, "Repair the failed "+step+" step, then retry `posse close "+taskIDString(task.Seq)+"`")
-	return axi.Failure("teardown_incomplete", cause.Error(), retryable, help...)
+	return cli.Fail("teardown_incomplete", cause.Error(), help...).WithRetry(retryable)
 }
 
 func (s *Service) teardownDiscardIncomplete(ctx context.Context, db *store.DB, project store.Project, task store.Task, step string, cause error) error {
@@ -601,5 +602,5 @@ func (s *Service) teardownDiscardIncomplete(ctx context.Context, db *store.DB, p
 	if errors.As(cause, &structured) {
 		retryable = structured.Retryable
 	}
-	return axi.Failure("teardown_incomplete", cause.Error(), retryable, "Repair the failed "+step+" step, then retry `posse close "+taskIDString(task.Seq)+" --discard --user-approved \"<User's original words>\"`")
+	return cli.Fail("teardown_incomplete", cause.Error(), "Repair the failed "+step+" step, then retry `posse close "+taskIDString(task.Seq)+" --discard --user-approved \"<User's original words>\"`").WithRetry(retryable)
 }

@@ -142,7 +142,7 @@ func TestLaunchPromptFailsWhenAgentNeverStartsWorking(t *testing.T) {
 	fake.Errors["agent.prompt"] = stalled()
 	err := service.deliverLaunchPrompt(context.Background(), "w1:p1", "Read launch.md and follow it.")
 	var failure *axi.Error
-	if !errors.As(err, &failure) || failure.Code != "prompt_not_delivered" {
+	if !errors.As(err, &failure) || failure.Code != "harness_unavailable" {
 		t.Fatalf("undelivered prompt error = %v", err)
 	}
 	if got := fake.CallCount("agent.prompt"); got != launchPromptAttempts {
@@ -168,7 +168,7 @@ func TestLaunchPromptNamesCodexConversationOpenInAnotherApp(t *testing.T) {
 	fake.Results["pane.read"] = json.RawMessage(`{"read":{"text":"This conversation is open in another app. Close it there and try again."}}`)
 	err := service.deliverLaunchPrompt(context.Background(), "w1:p1", "Read relaunch.md and follow it.")
 	var failure *axi.Error
-	if !errors.As(err, &failure) || failure.Code != "codex_conversation_open" || !strings.Contains(strings.ToLower(strings.Join(failure.Help, " ")), "close") {
+	if !errors.As(err, &failure) || failure.Code != "harness_unavailable" || !strings.Contains(strings.ToLower(strings.Join(failure.Help, " ")), "close") {
 		t.Fatalf("Codex conversation prompt error = %v, want named recovery", err)
 	}
 }
@@ -180,8 +180,8 @@ func TestLaunchPromptNamesCodexConversationOpenOnLabeledPane(t *testing.T) {
 	fake.Results["pane.read"] = json.RawMessage(`{"read":{"text":"This conversation is open in another app. Close it there and try again."}}`)
 	err := service.deliverLaunchPrompt(context.Background(), "w1:p1", "Read relaunch.md and follow it.")
 	var failure *axi.Error
-	if !errors.As(err, &failure) || failure.Code != "codex_conversation_open" {
-		t.Fatalf("labeled Codex pane error = %v, want codex_conversation_open", err)
+	if !errors.As(err, &failure) || failure.Code != "harness_unavailable" {
+		t.Fatalf("labeled Codex pane error = %v, want harness_unavailable", err)
 	}
 }
 
@@ -487,8 +487,8 @@ func TestWaitAgentReadyNamesCodexConversationOpenOnLabeledPane(t *testing.T) {
 	fake.Results["pane.read"] = json.RawMessage(`{"read":{"text":"This conversation is open in another app. Close it there and try again."}}`)
 	err := service.waitAgentReady(context.Background(), "w1:p1")
 	var failure *axi.Error
-	if !errors.As(err, &failure) || failure.Code != "codex_conversation_open" {
-		t.Fatalf("relaunch readiness error = %v, want codex_conversation_open", err)
+	if !errors.As(err, &failure) || failure.Code != "harness_unavailable" {
+		t.Fatalf("relaunch readiness error = %v, want harness_unavailable", err)
 	}
 }
 
@@ -634,8 +634,8 @@ func TestLaunchAgentRefusesLongLaunchForCommandThatCannotBeAFunction(t *testing.
 	service, fake := promptDeliveryService(t)
 	err := service.launchAgent(context.Background(), "w1:p1", "w", "cursor", []string{strings.Repeat("x", ttyLineMaxBytes)}, nil, filepath.Join(t.TempDir(), "agent-launch.sh"))
 	var failure *axi.Error
-	if !errors.As(err, &failure) || failure.Code != "launch_line_too_long" || !strings.Contains(failure.Message, "4095-byte tty line limit") {
-		t.Fatalf("cursor long launch error = %v, want launch_line_too_long naming the limit", err)
+	if !errors.As(err, &failure) || failure.Code != "config_invalid" || !strings.Contains(failure.Message, "4095-byte tty line limit") {
+		t.Fatalf("cursor long launch error = %v, want config_invalid naming the limit", err)
 	}
 	if len(fake.Calls) != 0 {
 		t.Fatalf("refused launch still called Herdr: %#v", fake.Calls)

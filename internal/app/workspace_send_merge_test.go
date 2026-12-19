@@ -35,7 +35,7 @@ func TestWorkspaceSendRefusesRefreshedMergedMemberPR(t *testing.T) {
 	if err := os.WriteFile(viewPath, view, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if code := f.run("send", "t1", "Add another fix"); code == 0 || !strings.Contains(f.out.String(), "pr_merged") {
+	if code := f.run("send", "t1", "Add another fix"); code == 0 || !strings.Contains(f.out.String(), "pr_state_changed") {
 		t.Fatalf("send did not refuse a refreshed merged Member PR: code=%d output=%s", code, f.out.String())
 	}
 	if state := f.state(); state != stateMerged && state != stateTornDown {

@@ -31,7 +31,7 @@ Investigate.
 		t.Fatal(err)
 	}
 	code, output := runReviewIdentityCLI(t, f, "start", "--brief", brief, "--name", "research-only", "--user-approved", "No workflow preference was selected")
-	if code != 1 || !strings.Contains(output, "user_choice_unused") || !strings.Contains(output, "Drop --user-approved") {
+	if code != 1 || !strings.Contains(output, "usage") || !strings.Contains(output, "Drop --user-approved") {
 		t.Fatalf("unused User choice refusal: %d %s", code, output)
 	}
 	tasks, err := f.db.Tasks(context.Background(), f.project.ID, true)
@@ -139,7 +139,7 @@ func TestTaskPreferenceRefusalsHaveNoTaskEffects(t *testing.T) {
 	if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: No origin\ndone_when: checked\ndelivery: pr\n---\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if code, output := runReviewIdentityCLI(t, f, "start", "--brief", brief, "--name", "no-origin", "--profile", "author"); code != 1 || !strings.Contains(output, "remote_missing") {
+	if code, output := runReviewIdentityCLI(t, f, "start", "--brief", brief, "--name", "no-origin", "--profile", "author"); code != 1 || !strings.Contains(output, "git_failed") {
 		t.Fatalf("PR without Git remote: %d %s", code, output)
 	}
 }

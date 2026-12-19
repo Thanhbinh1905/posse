@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 )
 
 type publishDescription struct {
@@ -46,7 +47,7 @@ func (s *Service) publish(out *axi.Context, args []string) (returnErr error) {
 		return axi.Usage("publish --rewrite requires --user-approved \"<User's words>\", and --user-approved requires --rewrite")
 	}
 	if err := loadPublishProse(&parsed); err != nil {
-		return axi.Failure("prose_input_failed", err.Error(), false)
+		return cli.Fail("usage", err.Error())
 	}
 	db, home, err := s.openDB()
 	if err != nil {
@@ -54,11 +55,11 @@ func (s *Service) publish(out *axi.Context, args []string) (returnErr error) {
 	}
 	defer db.Close()
 	if !s.workerCaller(out.Context, home) {
-		return axi.Failure("worker_only", "publish must run from a Worker", false)
+		return cli.Fail("not_in_task", "publish must run from a Worker")
 	}
 	task, err := s.workerTask(out.Context, db)
 	if err != nil {
-		return axi.Failure("worker_task_unknown", "cannot find the Worker's Task", false)
+		return cli.Fail("not_in_task", "cannot find the Worker's Task")
 	}
 	project, err := db.ProjectByID(out.Context, task.ProjectID)
 	if err != nil {
@@ -101,7 +102,7 @@ func (s *Service) publish(out *axi.Context, args []string) (returnErr error) {
 	ref := "refs/heads/" + task.Branch
 	sha, err := gitOutput(out.Context, task.WorktreePath, "rev-parse", "--verify", ref)
 	if err != nil {
-		return axi.Failure("git_failed", "git rev-parse "+ref, true, err.Error())
+		return cli.Fail("git_failed", "git rev-parse "+ref+": "+err.Error()).WithRetry(true)
 	}
 	forge, err := forgeForRepository(out.Context, project.Root, cfg, repoFilter)
 	if err != nil {
@@ -109,7 +110,7 @@ func (s *Service) publish(out *axi.Context, args []string) (returnErr error) {
 	}
 	intent, err := s.startTaskAction(out.Context, db, project.ID, task.ID, "publish")
 	if err != nil {
-		return axi.Failure("intent_active", "Task already has an unfinished command", true, err.Error())
+		return cli.Fail("intent_active", "Task already has an unfinished command: "+err.Error()).WithRetry(true)
 	}
 	defer func() {
 		if err := db.FinishAction(out.Context, intent.ID, intent.ProcessID); returnErr == nil && err != nil {
@@ -120,17 +121,17 @@ func (s *Service) publish(out *axi.Context, args []string) (returnErr error) {
 	if rewrite {
 		previousRemoteHead, err := remoteBranchHead(out.Context, task.WorktreePath, ref)
 		if err != nil {
-			return axi.Failure("git_failed", "git ls-remote origin "+ref, true, err.Error())
+			return cli.Fail("git_failed", "git ls-remote origin "+ref+": "+err.Error()).WithRetry(true)
 		}
 		if gitAncestor(out.Context, task.WorktreePath, previousRemoteHead, sha) {
-			return axi.Failure("rewrite_not_needed", "publishing this head rewrites no published history", false, "Run `posse publish` without --rewrite")
+			return cli.Fail("usage", "publishing this head rewrites no published history", "Run `posse publish` without --rewrite")
 		}
 		published, err := db.WasVerifiedTaskHead(out.Context, task.ID, previousRemoteHead)
 		if err != nil {
 			return err
 		}
 		if !published {
-			return axi.Failure("publish_rewrite_refused", "the Task branch on origin is not the head Posse last published for this Task", false, "Ask the Lead to resolve the unknown commits on origin before rewriting")
+			return cli.Fail("user_only", "the Task branch on origin is not the head Posse last published for this Task", "Ask the Lead to resolve the unknown commits on origin before rewriting")
 		}
 		pushOptions = append(pushOptions, "--force-with-lease="+ref+":"+previousRemoteHead)
 		if err := recordBranchRewrite(out.Context, db, project, task, repoFilter, previousRemoteHead, sha, rewriteQuote); err != nil {
@@ -138,7 +139,7 @@ func (s *Service) publish(out *axi.Context, args []string) (returnErr error) {
 		}
 	}
 	if err := pushWithCredentialRetry(out.Context, task.WorktreePath, sha+":"+ref, pushOptions...); err != nil {
-		return axi.Failure("git_failed", "git push origin "+sha+":"+ref, true, pushFailureHelp(out.Context, task.WorktreePath, err)...)
+		return cli.Fail("git_failed", "git push origin "+sha+":"+ref, pushFailureHelp(out.Context, task.WorktreePath, err)...).WithRetry(true)
 	}
 	description := publishDescription{
 		summary:      cmp.Or(strings.TrimSpace(strings.Join(parsed.Positionals, " ")), task.Title),

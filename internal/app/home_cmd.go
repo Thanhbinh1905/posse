@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/config"
 )
 
@@ -25,7 +26,7 @@ func (s *Service) homeCommand(ctx *axi.Context, args []string) error {
 	}
 	if err != nil {
 		fmt.Fprintln(ctx.ErrOut, err)
-		return axi.Reported(axi.Failure("home_invalid", err.Error(), false))
+		return axi.Reported(cli.Fail("config_invalid", err.Error()))
 	}
 	_, err = fmt.Fprintf(ctx.Out, "%s\n%s\n%s\n", home.Path, home.Source, home.Pointer)
 	return err

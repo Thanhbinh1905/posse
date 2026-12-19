@@ -52,7 +52,7 @@ func TestNoChangeTaskFinishesAndTearsDownWithoutDiscard(t *testing.T) {
 	if err := os.WriteFile(late, []byte("late edit\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	runPosseExpectingFailure(t, f, f.repo, f.leadEnv, "teardown_refused", "close", "t1")
+	runPosseExpectingFailure(t, f, f.repo, f.leadEnv, "work_unmerged", "close", "t1")
 	if err := os.Remove(late); err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +159,7 @@ func TestTeardownStillRefusesUnapprovedUnmergedWork(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			runPosseExpectingFailure(t, f, f.repo, f.leadEnv, "teardown_refused", "close", "t1")
+			runPosseExpectingFailure(t, f, f.repo, f.leadEnv, "work_unmerged", "close", "t1")
 			if current := f.task(t, "t1"); legacyState(current) == stateTornDown {
 				t.Fatalf("teardown without approval tore down a Task with unmerged work")
 			}

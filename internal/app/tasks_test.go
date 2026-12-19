@@ -96,7 +96,7 @@ func TestStartRejectsUnbornWorkspaceMemberBeforeAdmissionOnOldGit(t *testing.T) 
 	service := testService(fixture.home, fixture.fake)
 	cli := service.CLI()
 	cli.Out, cli.ErrOut = output, output
-	if code := cli.Run([]string{"start", "--brief", fixture.brief, "--name", "workspace-git-check"}); code == 0 || !strings.Contains(output.String(), "git_version_unsupported") {
+	if code := cli.Run([]string{"start", "--brief", fixture.brief, "--name", "workspace-git-check"}); code == 0 || !strings.Contains(output.String(), "git_failed") {
 		t.Fatalf("start with Git 2.35 and unborn Workspace member: %d\n%s", code, output.String())
 	}
 	db, err = store.Open(fixture.home)
@@ -251,7 +251,7 @@ func TestStartRejectsInvalidOptionalDisplayName(t *testing.T) {
 			output := &bytes.Buffer{}
 			cli := testService(home, nil).CLI()
 			cli.Out, cli.ErrOut = output, output
-			if code := cli.Run([]string{"start", "--brief", brief, "--name", name}); code != 1 || !strings.Contains(output.String(), "name_invalid") || !strings.Contains(output.String(), "lowercase kebab-case") {
+			if code := cli.Run([]string{"start", "--brief", brief, "--name", name}); code != 1 || !strings.Contains(output.String(), "usage") || !strings.Contains(output.String(), "lowercase kebab-case") {
 				t.Fatalf("invalid Worker name exit=%d output=%s", code, output.String())
 			}
 		})
@@ -864,7 +864,7 @@ func TestStartRejectsTaskBoundBranchCollisionBeforeTaskCreation(t *testing.T) {
 	output := &bytes.Buffer{}
 	cli := fixture.service.CLI()
 	cli.Out, cli.ErrOut = output, output
-	if code := cli.Run([]string{"start", "--brief", fixture.brief, "--name", "independent-label"}); code != 1 || !strings.Contains(output.String(), "branch_exists") || !strings.Contains(output.String(), "posse/t1") {
+	if code := cli.Run([]string{"start", "--brief", fixture.brief, "--name", "independent-label"}); code != 1 || !strings.Contains(output.String(), "sandbox_exists") || !strings.Contains(output.String(), "posse/t1") {
 		t.Fatalf("Task-bound branch collision exit=%d output=%s", code, output.String())
 	}
 	db, err := store.OpenReadOnly(fixture.home)
@@ -890,7 +890,7 @@ func TestStartRejectsGreenhouseRepositoryHazardBeforeAllocatingResources(t *test
 	gitTest(t, f.repo, "remote", "add", "origin", "https://github.com/acme/shop.git")
 	gitTest(t, f.repo, "config", "--local", "commit.gpgsign", "true")
 	code, output := f.start(t)
-	if code != 1 || !strings.Contains(output, "greenhouse_repository_unsupported") || !strings.Contains(output, "delivery = pr") {
+	if code != 1 || !strings.Contains(output, "gh_failed") || !strings.Contains(output, "delivery = pr") {
 		t.Fatalf("unsafe Greenhouse repository was not refused with the alternative: code=%d %s", code, output)
 	}
 	if len(f.fake.Calls) != 0 {
@@ -1110,7 +1110,7 @@ func TestRelaunchResumesLegacySessionWithFullProfileArgumentsInSameSandbox(t *te
 		t.Fatalf("relaunch accepted an empty Profile: code=%d output=%s", code, output.String())
 	}
 	output.Reset()
-	if code := cli.Run([]string{"relaunch", "t1", "--profile", "missing"}); code != 1 || !strings.Contains(output.String(), "profile_unknown") {
+	if code := cli.Run([]string{"relaunch", "t1", "--profile", "missing"}); code != 1 || !strings.Contains(output.String(), "config_invalid") {
 		t.Fatalf("relaunch accepted an unknown Profile: code=%d output=%s", code, output.String())
 	}
 	output.Reset()
@@ -1760,8 +1760,8 @@ func TestTaskBranchAvailabilityReportsUnreachableOriginAsCheckFailure(t *testing
 
 	err = taskBranchAvailableForRef(ctx, db, project, "posse/fresh-name", []repoTarget{{Name: project.Name, Root: project.Root}})
 	var failure *axi.Error
-	if !errors.As(err, &failure) || failure.Code != "branch_check_failed" || !strings.Contains(failure.Message, "shop") || !strings.Contains(failure.Message, "refs/heads/posse/fresh-name") {
-		t.Fatalf("unreachable origin result = %#v; want branch_check_failed for repository and ref", err)
+	if !errors.As(err, &failure) || failure.Code != "git_failed" || !strings.Contains(failure.Message, "shop") || !strings.Contains(failure.Message, "refs/heads/posse/fresh-name") {
+		t.Fatalf("unreachable origin result = %#v; want git_failed for repository and ref", err)
 	}
 }
 

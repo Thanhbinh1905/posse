@@ -23,8 +23,8 @@ func TestTeardownRefusesSurvivingPaneWithoutConditionalClose(t *testing.T) {
 	}
 	_, err = fixture.service.verifyTaskPanesClosed(context.Background(), fixture.project, fixture.task, plan)
 	var refusal *axi.Error
-	if !errors.As(err, &refusal) || refusal.Code != "herdr_conditional_close_unavailable" {
-		t.Fatalf("surviving Task pane refusal = %#v, want herdr_conditional_close_unavailable", err)
+	if !errors.As(err, &refusal) || refusal.Code != "herdr_unavailable" {
+		t.Fatalf("surviving Task pane refusal = %#v, want herdr_unavailable", err)
 	}
 	for _, method := range []string{"pane.close", "tab.close", "workspace.close"} {
 		if fake.CallCount(method) != 0 {

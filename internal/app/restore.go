@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/sessionref"
@@ -177,10 +178,10 @@ func (s *Service) restoreAll(ctx *axi.Context) error {
 	defer db.Close()
 	actor := s.configCaller(ctx.Context, db)
 	if actor.role == "worker" {
-		return axi.Failure("lead_only", "posse up --all cannot run from a Worker pane", false, "Run `posse up --all` from a User or Lead shell")
+		return cli.Fail("lead_only", "posse up --all cannot run from a Worker pane", "Run `posse up --all` from a User or Lead shell")
 	}
 	if s.Herdr == nil {
-		return axi.Failure("herdr_unavailable", "Herdr adapter is not configured", true)
+		return cli.Fail("herdr_unavailable", "Herdr adapter is not configured").WithRetry(true)
 	}
 	if err := s.Herdr.CheckProtocol(ctx.Context); err != nil {
 		return herdrError(err)

@@ -320,7 +320,7 @@ func TestWorkspaceLocalMergeMergesEveryChangedMember(t *testing.T) {
 	if err := f.service.raiseMergeReady(context.Background(), f.db, f.project); err != nil {
 		t.Fatal(err)
 	}
-	if code := f.run("merge", "t1", "--execute"); code == 0 || !strings.Contains(f.out.String(), "merge_approval_required") {
+	if code := f.run("merge", "t1", "--execute"); code == 0 || !strings.Contains(f.out.String(), "merge_needs_approval") {
 		t.Fatalf("merge without approval: %d\n%s", code, f.out.String())
 	}
 	gated := map[string]string{}

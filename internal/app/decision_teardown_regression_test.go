@@ -69,7 +69,7 @@ func TestSeenReportedReviewTeardownPreservesSandboxAttachments(t *testing.T) {
 	code, out, stderr := f.watchPass()
 	if current, err := f.db.TaskByID(ctx, f.project.ID, f.task.ID); err != nil || current.State != store.StateClosed {
 		notices, _ := f.db.Notices(ctx, f.project.ID, true)
-		if !strings.Contains(fmt.Sprint(notices), "herdr_conditional_close_unavailable") {
+		if !strings.Contains(fmt.Sprint(notices), "herdr_unavailable") {
 			t.Fatalf("Teardown of the seen report failed for an unexpected reason: %d %s %s %#v", code, out, stderr, notices)
 		}
 		if content, err := os.ReadFile(filepath.Join(f.worktree, "change.txt")); err != nil || string(content) != "uncommitted edit" {
@@ -165,7 +165,7 @@ func TestResearchDoneSignalDoesNotSavePartialAttachmentSet(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, out, stderr := f.run("signal", "done", "Report ready", "--report", filepath.Join(f.worktree, "report.md"), "--attach", valid, "--attach", outside)
-	if code == 0 || !strings.Contains(out, "signal_invalid") {
+	if code == 0 || !strings.Contains(out, "usage") {
 		t.Fatalf("done with invalid later attachment exit=%d output=%s error=%s", code, out, stderr)
 	}
 	saved := filepath.Join(f.home, "projects", "shop", "tasks", "t1", "valid.txt")

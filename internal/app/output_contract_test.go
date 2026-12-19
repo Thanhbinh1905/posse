@@ -154,7 +154,7 @@ func TestTaskOutputContract(t *testing.T) {
 	if code := cli.Run([]string{"status", "duplicate"}); code != 1 {
 		t.Fatalf("ambiguous name accepted: %d %s", code, output.String())
 	}
-	if !strings.Contains(output.String(), `"task_ambiguous"`) || !strings.Contains(output.String(), "t1") || !strings.Contains(output.String(), "t2") {
+	if !strings.Contains(output.String(), `"task_not_found"`) || !strings.Contains(output.String(), "t1") || !strings.Contains(output.String(), "t2") {
 		t.Errorf("ambiguous: %s", output.String())
 	}
 	output.Reset()
@@ -198,7 +198,7 @@ func TestAdapterKeepsDashboardAndGuardedLegacyRoutes(t *testing.T) {
 	t.Setenv("OPENCODE_SESSION_ID", "")
 	for _, args := range [][]string{{"_adapter", "research", "start", "--harness", "pi"}} {
 		output.Reset()
-		if code := cli.Run(args); code == 0 || !strings.Contains(output.String(), "legacy_adapter_forbidden") {
+		if code := cli.Run(args); code == 0 || !strings.Contains(output.String(), "usage") {
 			t.Fatalf("unmarked caller used legacy adapter route %v: code=%d output=%q", args, code, output.String())
 		}
 	}

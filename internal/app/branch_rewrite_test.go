@@ -99,7 +99,7 @@ func TestPublishRefusesRewriteWithoutApprovalAndRecordsApprovedRewrite(t *testin
 	if len(rewrites) != 1 || rewrites[0]["from_head"] != oldHead || rewrites[0]["to_head"] != newHead || rewrites[0]["user_quote"] != rewriteQuote {
 		t.Fatalf("rewrite record = %#v", rewrites)
 	}
-	if code, output, _ := f.run("publish", "--rewrite", "--user-approved", rewriteQuote, "Worker completion summary"); code != 1 || !strings.Contains(output, "rewrite_not_needed") {
+	if code, output, _ := f.run("publish", "--rewrite", "--user-approved", rewriteQuote, "Worker completion summary"); code != 1 || !strings.Contains(output, "usage") {
 		t.Fatalf("rewrite of an already published head: exit=%d output=%s", code, output)
 	}
 }
@@ -153,7 +153,7 @@ func TestPublishRewriteLeaseRefusesUnknownOriginHead(t *testing.T) {
 	f.amend(t, false)
 
 	code, output, _ := f.run("publish", "--rewrite", "--user-approved", rewriteQuote, "Worker completion summary")
-	if code != 1 || !strings.Contains(output, "publish_rewrite_refused") {
+	if code != 1 || !strings.Contains(output, "user_only") {
 		t.Fatalf("rewrite over a foreign push: exit=%d output=%s", code, output)
 	}
 	if got := f.originHead(t); got != foreign || len(f.rewriteNotices(t)) != 0 {

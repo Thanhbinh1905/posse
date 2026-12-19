@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/execgroup"
 	"github.com/thanhbinh1905/posse/internal/store"
@@ -138,7 +139,7 @@ func (s *Service) prepareLeadLaunch(home string, project store.Project, cfg conf
 	}
 	if size := len(instructions); size > leadInstructionMaxBytes {
 		message := fmt.Sprintf("Lead instructions exceed the %d-token budget: %d bytes (maximum %d bytes at %d bytes per token)", leadInstructionTokenBudget, size, leadInstructionMaxBytes, leadInstructionBytesPerToken)
-		return leadLaunch{}, axi.Failure("lead_instructions_too_large", message, false)
+		return leadLaunch{}, cli.Fail("config_invalid", message)
 	}
 	instructionsFile := filepath.Join(home, "projects", project.Name, "lead.md")
 	if err := writeFile(instructionsFile, []byte(instructions)); err != nil {
@@ -198,10 +199,10 @@ func (s *Service) prepareLeadLaunch(home string, project store.Project, cfg conf
 	if profileName := cfg.Lead.Profiles[kind]; profileName != "" {
 		profile, ok := cfg.Profiles[profileName]
 		if !ok {
-			return leadLaunch{}, axi.Failure("config_invalid", "Lead Profile "+profileName+" does not exist", false)
+			return leadLaunch{}, cli.Fail("config_invalid", "Lead Profile "+profileName+" does not exist")
 		}
 		if profile.Kind != kind {
-			return leadLaunch{}, axi.Failure("config_invalid", "Lead Profile "+profileName+" kind does not match "+kind, false)
+			return leadLaunch{}, cli.Fail("config_invalid", "Lead Profile "+profileName+" kind does not match "+kind)
 		}
 		profileArgs := resolvedProfileArgs(profile, kindConfig)
 		if kindConfig.LeadAutoApprove {
@@ -294,7 +295,7 @@ func renderLeadPiExtension(executable string, global bool) ([]byte, error) {
 // --launched it does so only in the recorded Lead pane of a Project whose Pi
 // Lead uses the Pi extension, so the global loader runs only there.
 func (s *Service) piLead(ctx *axi.Context, args []string) error {
-	notLead := axi.Failure("not_pi_lead", "this pane is not a Pi Lead that uses the Pi extension", false)
+	notLead := cli.Fail("lead_only", "this pane is not a Pi Lead that uses the Pi extension")
 	launched := len(args) == 1 && args[0] == "--launched"
 	if len(args) != 0 && !launched {
 		return notLead

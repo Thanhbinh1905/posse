@@ -17,7 +17,7 @@ func TestStartRejectsUserChoiceWithoutBriefPreferences(t *testing.T) {
 	cli := f.service.CLI()
 	cli.Out, cli.ErrOut = output, output
 	code := cli.Run([]string{"start", "--brief", f.brief, "--name", "research-probe", "--user-approved", "no preference selected"})
-	if code != 1 || !strings.Contains(output.String(), "user_choice_unused") || !strings.Contains(output.String(), "Drop --user-approved") {
+	if code != 1 || !strings.Contains(output.String(), "usage") || !strings.Contains(output.String(), "Drop --user-approved") {
 		t.Fatalf("unused User choice refusal: code=%d output=%s", code, output.String())
 	}
 	if len(f.fake.Calls) != 0 {

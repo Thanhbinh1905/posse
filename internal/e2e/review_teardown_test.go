@@ -124,7 +124,7 @@ func TestFailedChangeTaskTeardownStillRequiresDiscard(t *testing.T) {
 		t.Fatalf("start author Task: %s", output)
 	}
 	endReviewIdentityTask(t, fixture, "t1", "failed")
-	if code, output := runReviewIdentityCLI(t, fixture, "close", "t1"); code == 0 || !strings.Contains(output, "teardown_refused") {
+	if code, output := runReviewIdentityCLI(t, fixture, "close", "t1"); code == 0 || !strings.Contains(output, "work_unmerged") {
 		t.Fatalf("teardown of failed Change Task without --discard: code=%d %s", code, output)
 	}
 	task, err := fixture.db.Task(context.Background(), fixture.project.ID, "t1")

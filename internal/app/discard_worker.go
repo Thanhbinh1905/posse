@@ -1,6 +1,8 @@
 package app
 
-import "github.com/thanhbinh1905/posse/internal/axi"
+import (
+	"github.com/thanhbinh1905/posse/internal/cli"
+)
 
 type discardActionPayload struct {
 	Discard          bool   `json:"discard"`
@@ -9,5 +11,5 @@ type discardActionPayload struct {
 }
 
 func discardIdentityRefused(reason string) error {
-	return axi.Failure("discard_agent_identity_unavailable", reason, true, "Inspect `posse status <task>` and preserve any replacement or unrelated work", "Retry `posse close <task> --discard --user-approved \"<User's original words>\"` only after verifying Worker ownership")
+	return cli.Fail("ownership_uncertain", reason, "Inspect `posse status <task>` and preserve any replacement or unrelated work", "Retry `posse close <task> --discard --user-approved \"<User's original words>\"` only after verifying Worker ownership").WithRetry(true)
 }

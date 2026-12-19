@@ -38,7 +38,7 @@ func TestPRMergePreservesGatedHeadWhenForgeRefusesBaseChange(t *testing.T) {
 	t.Setenv("POSSE_TEST_GH_MERGE_ADVANCE_SHA", targetTip)
 	t.Setenv("POSSE_TEST_GH_MERGE_ERROR", "Pull request is not mergeable: the base branch was modified. Review and resolve the conflicts, then try again.")
 	code, output, stderr := fixture.run("merge", "t1", "--execute", "--user-approved", "merge it")
-	if code == 0 || !strings.Contains(output, "pr_merge_failed") {
+	if code == 0 || !strings.Contains(output, "gh_failed") {
 		t.Fatalf("expected forge refusal for modified base branch: exit=%d output=%s error=%s", code, output, stderr)
 	}
 	task, err := fixture.db.Task(ctx, fixture.project.ID, "t1")

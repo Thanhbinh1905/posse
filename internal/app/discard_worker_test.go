@@ -22,7 +22,7 @@ func TestApprovedDiscardRefusesWorkerChangedBeforeIntent(t *testing.T) {
 	}
 	_, err = f.service.teardownTask(ctx, f.db, f.project, config.Config{}, original, true, "destroy t3 now")
 	var refusal *axi.Error
-	if !errors.As(err, &refusal) || refusal.Code != "discard_agent_identity_unavailable" {
+	if !errors.As(err, &refusal) || refusal.Code != "ownership_uncertain" {
 		t.Fatalf("stale cancellation did not refuse relaunch: %v", err)
 	}
 	sandbox, err := f.db.SandboxByTask(ctx, original.ID)

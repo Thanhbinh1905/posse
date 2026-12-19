@@ -49,7 +49,7 @@ func TestKnowledgeOptInLoadsForLeadAndWorker(t *testing.T) {
 		t.Fatalf("disabled knowledge reached the Lead:\n%s", text)
 	}
 	fact := writeBody("fact.md", "Run the E2E shard self-check before publishing.\n")
-	if code, output := runReviewIdentityCLI(t, f, "config", "set", "knowledge", "shards", "--file", fact, "--source", "ref:scripts/e2e-shards.txt"); code != 1 || !strings.Contains(output, "knowledge_disabled") {
+	if code, output := runReviewIdentityCLI(t, f, "config", "set", "knowledge", "shards", "--file", fact, "--source", "ref:scripts/e2e-shards.txt"); code != 1 || !strings.Contains(output, "knowledge_invalid") {
 		t.Fatalf("disabled knowledge accepted a Lead write: %d %s", code, output)
 	}
 	if code, output := runReviewIdentityCLI(t, f, "config", "set", "knowledge.enabled", "true"); code != 1 || !strings.Contains(output, "user_only") {
@@ -64,7 +64,7 @@ func TestKnowledgeOptInLoadsForLeadAndWorker(t *testing.T) {
 	if code, output := runReviewIdentityCLI(t, f, "config", "set", "knowledge", "release", "--file", steps, "--source", "user", "--when", "when cutting a release"); code != 0 {
 		t.Fatalf("on-demand knowledge write: %d %s", code, output)
 	}
-	if code, output := runReviewIdentityCLI(t, f, "config", "set", "knowledge", "state", "--file", fact, "--source", "pr:7"); code != 1 || !strings.Contains(output, "knowledge_source_invalid") {
+	if code, output := runReviewIdentityCLI(t, f, "config", "set", "knowledge", "state", "--file", fact, "--source", "pr:7"); code != 1 || !strings.Contains(output, "knowledge_invalid") {
 		t.Fatalf("live PR state was accepted as knowledge: %d %s", code, output)
 	}
 	text := leadInstructions()
@@ -86,7 +86,7 @@ func TestKnowledgeOptInLoadsForLeadAndWorker(t *testing.T) {
 
 	runPosse(t, f.binary, f.repo, f.env, "config", "set", "knowledge.budget_bytes", "700", "--project", "shop")
 	big := writeBody("big.md", strings.Repeat("x", 400)+"\n")
-	if code, output := runReviewIdentityCLI(t, f, "config", "set", "knowledge", "big", "--file", big, "--source", "user"); code != 1 || !strings.Contains(output, "knowledge_over_budget") {
+	if code, output := runReviewIdentityCLI(t, f, "config", "set", "knowledge", "big", "--file", big, "--source", "user"); code != 1 || !strings.Contains(output, "knowledge_invalid") {
 		t.Fatalf("over-budget write was not refused: %d %s", code, output)
 	}
 	if code, output := runReviewIdentityCLI(t, f, "config", "unset", "knowledge", "manual", "--reason", "covered by shards"); code != 0 {
@@ -125,7 +125,7 @@ func TestKnowledgeOptInLoadsForLeadAndWorker(t *testing.T) {
 	}
 	write := exec.Command(f.binary, "config", "set", "knowledge", "worker", "--file", fact, "--source", "user", "--project", "shop")
 	write.Dir, write.Env = task.WorktreePath, workerEnv
-	if output, err := write.CombinedOutput(); err == nil || !strings.Contains(string(output), "worker_forbidden") {
+	if output, err := write.CombinedOutput(); err == nil || !strings.Contains(string(output), "lead_only") {
 		t.Fatalf("Worker wrote knowledge: %v %s", err, output)
 	}
 	if _, err := os.Stat(filepath.Join(projectKnowledge, "worker.md")); !os.IsNotExist(err) {

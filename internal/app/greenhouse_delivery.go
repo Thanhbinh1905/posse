@@ -5,14 +5,14 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 )
 
 const greenhouseInstallCommand = "go install github.com/Thanhbinh1905/greenhouse/cmd/greenhouse@latest"
 
 func requireGreenhouseInstalled(home string) error {
 	if _, err := greenhouseBinary(home); err != nil {
-		return axi.Failure("greenhouse_missing", "delivery = greenhouse needs Greenhouse: "+err.Error(), false, "Install it with `"+greenhouseInstallCommand+"`", "Or choose another delivery with `posse config set defaults.delivery pr`")
+		return cli.Fail("gh_failed", "delivery = greenhouse needs Greenhouse: "+err.Error(), "Install it with `"+greenhouseInstallCommand+"`", "Or choose another delivery with `posse config set defaults.delivery pr`")
 	}
 	return nil
 }

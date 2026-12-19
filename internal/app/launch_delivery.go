@@ -288,7 +288,7 @@ func (s *Service) admitQueuedTask(ctx context.Context, db *store.DB, home string
 	}
 	if err := checkBranch(ctx, db, project, branch, members); err != nil {
 		var failure *axi.Error
-		if errors.Is(err, store.ErrTaskBranchExists) || errors.As(err, &failure) && failure.Code == "branch_exists" {
+		if errors.Is(err, store.ErrTaskBranchExists) || errors.As(err, &failure) && failure.Code == "sandbox_exists" {
 			current, lookupErr := db.TaskByID(ctx, project.ID, queued.ID)
 			if lookupErr != nil {
 				return false, lookupErr

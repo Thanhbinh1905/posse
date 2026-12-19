@@ -53,7 +53,7 @@ func TestLocalMergeRevocationAppliesToLegacyTaskAtActionTime(t *testing.T) {
 	}
 
 	code, output, errOutput := fixture.run("merge", "t1", "--execute")
-	if code == 0 || !strings.Contains(output+errOutput, "merge_approval_required") {
+	if code == 0 || !strings.Contains(output+errOutput, "merge_needs_approval") {
 		t.Fatalf("legacy task merged after Project grant revocation: exit=%d output=%s error=%s", code, output, errOutput)
 	}
 	if got := strings.TrimSpace(gitTest(t, fixture.repo, "rev-parse", "refs/heads/main")); got == fixture.headSHA {
@@ -431,7 +431,7 @@ func TestLocalMergeRefusesBranchMovedAfterGate(t *testing.T) {
 	gitTest(t, worktree, "add", "after-gate.txt")
 	gitTest(t, worktree, "commit", "-m", "move after gate")
 	output.Reset()
-	if code := cli.Run([]string{"merge", "t1", "--execute", "--user-approved", "User approved merge"}); code != 1 || !strings.Contains(output.String(), "branch_moved") {
+	if code := cli.Run([]string{"merge", "t1", "--execute", "--user-approved", "User approved merge"}); code != 1 || !strings.Contains(output.String(), "merge_head_mismatch") {
 		t.Fatalf("moved branch merge exit=%d output=%s error=%s", code, output.String(), errorsOut.String())
 	}
 	task, err = db.Task(context.Background(), project.ID, "t1")

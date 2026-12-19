@@ -276,7 +276,7 @@ done
 	for _, refusal := range []struct {
 		args []string
 		code string
-	}{{[]string{"close", "t1"}, "teardown_refused"}, {[]string{"close", "t1", "--discard"}, "discard_needs_quote"}, {[]string{"close", "t1", "--discard", "--quote", " "}, "discard_needs_quote"}} {
+	}{{[]string{"close", "t1"}, "work_unmerged"}, {[]string{"close", "t1", "--discard"}, "discard_needs_quote"}, {[]string{"close", "t1", "--discard", "--quote", " "}, "discard_needs_quote"}} {
 		args := refusal.args
 		command := exec.Command(f.binary, args...)
 		command.Dir, command.Env = f.repo, f.leadEnv

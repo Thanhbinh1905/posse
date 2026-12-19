@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
@@ -40,11 +41,11 @@ func (s *Service) findOrCreateGitHubPullRequest(ctx context.Context, db *store.D
 	args := []string{"pr", "list", "--state", "open", "--head", task.Branch, "--json", "url,headRefName,headRefOid,baseRefName,headRepository", "--limit", "100"}
 	output, err := runOutputStep(ctx, db, intent, "pr.lookup", project.Root, "gh", args...)
 	if err != nil {
-		return "", false, axi.Failure("gh_failed", "gh pr list --head "+task.Branch, true, err.Error())
+		return "", false, cli.Fail("gh_failed", "gh pr list --head "+task.Branch+": "+err.Error()).WithRetry(true)
 	}
 	pulls, err := openPullRequestsForBranch(output, task.Branch)
 	if err != nil {
-		return "", false, axi.Failure("gh_failed", "gh pr list returned invalid data", true, err.Error())
+		return "", false, cli.Fail("gh_failed", "gh pr list returned invalid data: "+err.Error()).WithRetry(true)
 	}
 	for _, pull := range pulls {
 		if pull.HeadRepository.NameWithOwner != "" && !strings.EqualFold(pull.HeadRepository.NameWithOwner, forge.Path) {
@@ -60,11 +61,11 @@ func (s *Service) findOrCreateGitHubPullRequest(ctx context.Context, db *store.D
 	}
 	created, err := runOutputStep(ctx, db, intent, "pr.create", project.Root, "gh", "pr", "create", "--base", taskTargetBranch(project, task), "--head", task.Branch, "--title", title, "--body", body)
 	if err != nil {
-		return "", false, axi.Failure("gh_failed", "gh pr create failed", true, truncate(err.Error(), 1200))
+		return "", false, cli.Fail("gh_failed", "gh pr create failed", truncate(err.Error(), 1200)).WithRetry(true)
 	}
 	urlValue, err := pullRequestURLFromOutput(created)
 	if err != nil {
-		return "", false, axi.Failure("gh_failed", "gh pr create did not return a pull request URL", true, strings.TrimSpace(created))
+		return "", false, cli.Fail("gh_failed", "gh pr create did not return a pull request URL: "+strings.TrimSpace(created)).WithRetry(true)
 	}
 	if err := validatePullRequestOrigin(ctx, project.Root, urlValue); err != nil {
 		return "", false, err
@@ -135,7 +136,7 @@ func prDetails(ctx context.Context, db *store.DB, project store.Project, task st
 		}
 	}
 	if strings.TrimSpace(summary) == "" {
-		return "", "", axi.Failure("pr_summary_missing", "Worker completion summary is missing", false)
+		return "", "", cli.Fail("usage", "Worker completion summary is missing")
 	}
 	home, err := homeFor()
 	if err != nil {
@@ -147,7 +148,7 @@ func prDetails(ctx context.Context, db *store.DB, project store.Project, task st
 		if errors.As(err, &failure) {
 			return "", "", failure
 		}
-		return "", "", axi.Failure("brief_missing", "could not read the Task Brief for the pull request body", false, err.Error())
+		return "", "", cli.Fail("brief_invalid", "could not read the Task Brief for the pull request body: "+err.Error())
 	}
 	changesBase := task.BaseRef
 	if changesBase == project.DefaultBranch {
@@ -158,7 +159,7 @@ func prDetails(ctx context.Context, db *store.DB, project store.Project, task st
 	}
 	changes, err := gitOutput(ctx, task.WorktreePath, "log", "--reverse", "--format=- %s", changesBase+"..refs/heads/"+task.Branch)
 	if err != nil {
-		return "", "", axi.Failure("git_failed", "git log failed for the Task branch", true, err.Error())
+		return "", "", cli.Fail("git_failed", "git log failed for the Task branch: "+err.Error()).WithRetry(true)
 	}
 	changes = strings.TrimSpace(changes)
 	if changes == "" {
@@ -166,7 +167,7 @@ func prDetails(ctx context.Context, db *store.DB, project store.Project, task st
 	}
 	changedFiles, err := gitOutput(ctx, task.WorktreePath, "diff", "--name-only", "-z", changesBase+"...refs/heads/"+task.Branch)
 	if err != nil {
-		return "", "", axi.Failure("git_failed", "git diff failed for the Task branch", true, err.Error())
+		return "", "", cli.Fail("git_failed", "git diff failed for the Task branch: "+err.Error()).WithRetry(true)
 	}
 	documentation := documentationChecklistForChangedFiles(strings.Split(changedFiles, "\x00"))
 	verification = verificationChecklist(verification)
@@ -312,20 +313,20 @@ func pullRequestReferenceFromURL(value string) (pullRequestReference, error) {
 func validatePullRequestOrigin(ctx context.Context, root, value string) error {
 	pull, err := pullRequestReferenceFromURL(value)
 	if err != nil {
-		return axi.Failure("pr_url_invalid", "pull request URL is invalid", false, err.Error())
+		return cli.Fail("usage", "pull request URL is invalid: "+err.Error())
 	}
 	remote, err := gitOutput(ctx, root, "config", "--get", "remote.origin.url")
 	if err != nil {
-		return axi.Failure("pr_origin_unavailable", "could not read the Project origin URL", true, err.Error())
+		return cli.Fail("git_failed", "could not read the Project origin URL: "+err.Error()).WithRetry(true)
 	}
 	host, path, err := remoteRepository(remote)
 	if err != nil {
-		return axi.Failure("pr_origin_invalid", "Project origin is not a forge repository URL", false, err.Error())
+		return cli.Fail("git_failed", "Project origin is not a forge repository URL: "+err.Error())
 	}
 	parts := strings.Split(path, "/")
 	origin := pullRequestReference{Host: host, Owner: strings.Join(parts[:len(parts)-1], "/"), Repo: parts[len(parts)-1]}
 	if !strings.EqualFold(pull.Host, origin.Host) || !strings.EqualFold(pull.Owner, origin.Owner) || !strings.EqualFold(pull.Repo, origin.Repo) {
-		return axi.Failure("pr_repository_mismatch", "pull request does not belong to the Project origin repository", false, fmt.Sprintf("Use a pull request for %s/%s on %s", origin.Owner, origin.Repo, origin.Host))
+		return cli.Fail("gh_failed", "pull request does not belong to the Project origin repository", fmt.Sprintf("Use a pull request for %s/%s on %s", origin.Owner, origin.Repo, origin.Host))
 	}
 	return nil
 }

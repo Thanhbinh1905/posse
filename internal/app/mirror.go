@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/atomicfile"
-	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/prepare"
 	"github.com/thanhbinh1905/posse/internal/store"
@@ -218,7 +218,7 @@ func acquireSandbox(ctx context.Context, db *store.DB, project store.Project, ta
 	}
 	for _, command := range setup {
 		if output, err := commandOutput(ctx, path, command); err != nil {
-			return sandbox, axi.Failure("sandbox_setup_failed", fmt.Sprintf("setup %q failed: %s", command, truncate(strings.TrimSpace(output), 1200)), false, "Fix the setup command, then retry the Task")
+			return sandbox, cli.Fail("sandbox_setup_failed", fmt.Sprintf("setup %q failed: %s", command, truncate(strings.TrimSpace(output), 1200)), "Fix the setup command, then retry the Task")
 		}
 	}
 	return sandbox, nil

@@ -836,7 +836,7 @@ func TestApprovedDiscardRefusesMergedPR(t *testing.T) {
 	command := exec.Command(fixture.binary, "close", "t1", "--discard", "--quote", "User approved discarding this Task")
 	command.Dir, command.Env = fixture.repo, fixture.leadEnv
 	output, err := command.CombinedOutput()
-	if err == nil || !strings.Contains(string(output), "pr_merged") {
+	if err == nil || !strings.Contains(string(output), "pr_state_changed") {
 		t.Fatalf("merged PR was not refused before discard: err=%v output=%s", err, output)
 	}
 	current := fixture.mustTask(t, "t1")

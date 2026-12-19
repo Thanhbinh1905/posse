@@ -5,6 +5,8 @@ import (
 	"context"
 	"strings"
 	"testing"
+
+	"github.com/thanhbinh1905/posse/internal/cli"
 )
 
 func TestCommandDispatchAndGlobalJSON(t *testing.T) {
@@ -189,7 +191,7 @@ func TestStructuredErrorsAndUsageExit(t *testing.T) {
 			if testCase.wantCode == "usage" {
 				return Usage("bad input", "use a valid command")
 			}
-			return Failure("worker_limit", "worker cap reached", false, "wait for a Task")
+			return cli.Fail("worker_limit", "worker cap reached", "wait for a Task")
 		}}
 		app := App{Name: "posse", Root: root, Out: &out, ErrOut: &errOut}
 		args := []string{}

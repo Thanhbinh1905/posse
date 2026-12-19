@@ -140,8 +140,8 @@ func TestPrepareLeadLaunchRejectsOversizedIdentity(t *testing.T) {
 	if !ok {
 		t.Fatalf("prepareLeadLaunch error = %T %v, want *axi.Error", err, err)
 	}
-	if failure.Code != "lead_instructions_too_large" {
-		t.Fatalf("error code = %q, want lead_instructions_too_large", failure.Code)
+	if failure.Code != "config_invalid" {
+		t.Fatalf("error code = %q, want config_invalid", failure.Code)
 	}
 	wantMessage := fmt.Sprintf("Lead instructions exceed the 7500-token budget: %d bytes (maximum 30000 bytes at 4 bytes per token)", actualSize)
 	if failure.Message != wantMessage {

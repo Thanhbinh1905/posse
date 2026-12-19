@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
@@ -55,9 +56,9 @@ func waitForTeardowns(ctx context.Context, db *store.DB, projectID int64, covers
 		}
 		select {
 		case <-ctx.Done():
-			return axi.Failure("teardown_in_progress", "Task Teardown is in progress", true, "Retry after the active Teardown completes")
+			return cli.Fail("teardown_in_progress", "Task Teardown is in progress", "Retry after the active Teardown completes").WithRetry(true)
 		case <-deadline.C:
-			return axi.Failure("teardown_in_progress", "Task Teardown is in progress", true, "Retry after the active Teardown completes")
+			return cli.Fail("teardown_in_progress", "Task Teardown is in progress", "Retry after the active Teardown completes").WithRetry(true)
 		case <-ticker.C:
 		}
 	}

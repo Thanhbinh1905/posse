@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/runtime"
 	"github.com/thanhbinh1905/posse/internal/store"
@@ -41,7 +42,7 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 		{"resolutions", "The built-in Review Loop was removed; nothing replaces resolutions"},
 	} {
 		if _, given := parsed.Flags[removed.flag]; given {
-			return axi.Failure("flag_removed", "--"+removed.flag+" was removed", false, removed.help)
+			return cli.Fail("usage", "--"+removed.flag+" was removed", removed.help)
 		}
 	}
 	if len(parsed.Positionals) < 1 {
@@ -49,7 +50,7 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 	}
 	verb := map[string]string{"done": "done", "ask": "ask", "needs-decision": "ask", "fail": "fail", "failed": "fail"}[parsed.Positionals[0]]
 	if parsed.Positionals[0] == "working" || parsed.Positionals[0] == "blocked" {
-		return axi.Failure("signal_removed", "`posse signal "+parsed.Positionals[0]+"` was removed", false, "Turn starts come from harness hooks; declare `done`, `ask` or `fail` when the Task ends or needs an answer")
+		return cli.Fail("usage", "`posse signal "+parsed.Positionals[0]+"` was removed", "Turn starts come from harness hooks; declare `done`, `ask` or `fail` when the Task ends or needs an answer")
 	}
 	if verb == "" {
 		return axi.Usage("Signal verb must be done, ask or fail")
@@ -60,7 +61,7 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 			return axi.Usage("--note-file cannot be combined with a positional note")
 		}
 		if note, err = readProseInput(path, os.Stdin); err != nil {
-			return axi.Failure("prose_input_failed", err.Error(), false)
+			return cli.Fail("usage", err.Error())
 		}
 	}
 	if strings.TrimSpace(note) == "" {
@@ -80,7 +81,7 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 		if store.IsBusy(err) {
 			return err
 		}
-		return axi.Failure("worker_task_unknown", "cannot find the Worker's Task from this pane or worktree", false, "Run `posse signal` from the Worker's Herdr pane")
+		return cli.Fail("not_in_task", "cannot find the Worker's Task from this pane or worktree", "Run `posse signal` from the Worker's Herdr pane")
 	}
 	project, err := db.ProjectByID(ctx.Context, task.ProjectID)
 	if err != nil {
@@ -98,19 +99,19 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 	taskDir := filepath.Join(home, "projects", project.Name, "tasks", taskIDString(task.Seq))
 	if verb == "ask" && parsed.Flags["findings"] != "" {
 		if _, err := copySignalFile(home, project, task, parsed.Flags["findings"], filepath.Join(taskDir, "findings.toon")); err != nil {
-			return axi.Failure("signal_invalid", err.Error(), false)
+			return cli.Fail("usage", err.Error())
 		}
 	}
 	var facts []string
 	if verb == "done" {
 		if task.Type != "change" && parsed.Flags["report"] != "" {
 			if _, err := copySignalFile(home, project, task, parsed.Flags["report"], filepath.Join(taskDir, "report.md")); err != nil {
-				return axi.Failure("signal_invalid", err.Error(), false)
+				return cli.Fail("usage", err.Error())
 			}
 		}
 		if task.Type != "change" && len(files) > 0 {
 			if err := saveExplicitAttachments(task, home, project, files); err != nil {
-				return axi.Failure("signal_invalid", err.Error(), false)
+				return cli.Fail("usage", err.Error())
 			}
 		}
 		if parsed.Flags["pr"] != "" {
@@ -132,7 +133,7 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 			if err := db.RecordHarnessEvent(ctx.Context, "posse", "done_refused", "done_refused", "", project.Name, taskIDString(task.Seq), "", string(payload)); err != nil {
 				return err
 			}
-			return axi.Failure("skills_unused", "configured skills have 0 recorded uses: "+quotedSkillNames(unused), false, "Invoke each skill at its step, then declare done again; `posse brief` lists the steps")
+			return cli.Fail("skills_unused", "configured skills have 0 recorded uses: "+quotedSkillNames(unused), "Invoke each skill at its step, then declare done again; `posse brief` lists the steps")
 		} else if !skillUsesKnown(home, project, task) {
 			facts = append(facts, "skills_unverified")
 		}
@@ -160,7 +161,7 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 	}
 	if _, err := db.Declare(ctx.Context, task, declaration); err != nil {
 		if store.IsBusy(err) {
-			return axi.Failure("store_busy", "the store was busy and this Signal was not recorded", true, "Run `posse signal` again with the same Signal")
+			return cli.Fail("store_busy", "the store was busy and this Signal was not recorded", "Run `posse signal` again with the same Signal").WithRetry(true)
 		}
 		return err
 	}

@@ -223,7 +223,7 @@ func TestUpRefusesToRegisterWithoutConfirmation(t *testing.T) {
 		interactive bool
 		want        string
 	}{
-		{name: "declined", yes: false, interactive: true, want: "registration_declined"},
+		{name: "declined", yes: false, interactive: true, want: "usage"},
 		{name: "no terminal", yes: false, interactive: false, want: "posse up --yes"},
 	} {
 		t.Run(test.name, func(t *testing.T) {

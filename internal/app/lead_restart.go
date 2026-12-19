@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
@@ -101,7 +102,7 @@ func (s *Service) ensureRecoveryWorkspace(ctx context.Context, db *store.DB, pro
 		return store.Project{}, err
 	}
 	if result.Workspace.WorkspaceID == "" {
-		return store.Project{}, axi.Failure("herdr_invalid_response", "Herdr did not return a recovered Project workspace", true)
+		return store.Project{}, cli.Fail("herdr_unavailable", "Herdr did not return a recovered Project workspace").WithRetry(true)
 	}
 	if err := db.SetProjectWorkspace(ctx, project.ID, result.Workspace.WorkspaceID); err != nil {
 		return store.Project{}, err
@@ -161,7 +162,7 @@ func (s *Service) restartLead(ctx context.Context, db *store.DB, home string, pr
 			return err
 		}
 		if result.RootPane.PaneID == "" {
-			return axi.Failure("herdr_invalid_response", "Herdr did not return a pane for the restarted Lead", true)
+			return cli.Fail("herdr_unavailable", "Herdr did not return a pane for the restarted Lead").WithRetry(true)
 		}
 		current = &herdr.Pane{PaneID: result.RootPane.PaneID, WorkspaceID: project.HerdrWorkspaceID}
 	}
@@ -180,7 +181,7 @@ func (s *Service) restartLead(ctx context.Context, db *store.DB, home string, pr
 		return err
 	}
 	if _, ok := cfg.Kinds[kind]; !ok {
-		return axi.Failure("config_invalid", "unknown Lead agent kind "+kind, false)
+		return cli.Fail("config_invalid", "unknown Lead agent kind "+kind)
 	}
 	if _, err := s.herdrCall(ctx, "pane.report_metadata", leadDisplayMetadata(project, current.PaneID, "", kind)); err != nil {
 		return err
@@ -288,7 +289,7 @@ func (s *Service) waitLeadShellFor(ctx context.Context, paneID string, timeout t
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-deadline.C:
-			return axi.Failure("agent_exit_timeout", "Herdr did not return the recorded Lead pane to its shell", true, "Inspect the Lead pane and retry recovery")
+			return cli.Fail("harness_unavailable", "Herdr did not return the recorded Lead pane to its shell", "Inspect the Lead pane and retry recovery").WithRetry(true)
 		case <-ticker.C:
 		}
 	}
@@ -330,5 +331,5 @@ func inactiveLeadAgentError(err error) bool {
 		return apiError.Code == "agent_not_found" || apiError.Code == "agent_not_ready" || apiError.Code == "not_found"
 	}
 	var cliError *axi.Error
-	return errors.As(err, &cliError) && (cliError.Code == "agent_not_found" || cliError.Code == "agent_not_ready" || cliError.Code == "not_found")
+	return errors.As(err, &cliError) && (cliError.Code == "agent_missing" || cliError.Code == "herdr_not_found")
 }

@@ -45,7 +45,7 @@ func TestResidentPiResearchAdapterRemainsCompatibleAfterUpdate(t *testing.T) {
 	env := researchE2EEnv(t, f)
 	untrusted := exec.Command(f.binary, "_adapter", "research", "start", "--harness", "pi", "--scope", f.repo, "--prompt", "untrusted caller")
 	untrusted.Dir, untrusted.Env = f.repo, env
-	if output, err := untrusted.CombinedOutput(); err == nil || !strings.Contains(string(output), "legacy_adapter_forbidden") {
+	if output, err := untrusted.CombinedOutput(); err == nil || !strings.Contains(string(output), "usage") {
 		t.Fatalf("unmarked caller used legacy research route: err=%v output=%s", err, output)
 	}
 	env = setEnv(env, "PI_CODING_AGENT", "1")

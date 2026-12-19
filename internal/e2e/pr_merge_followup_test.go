@@ -136,7 +136,7 @@ func TestMergeInterruptsFollowUpAndReleasesWorker(t *testing.T) {
 	command := exec.Command(f.binary, "send", "t1", "Do not deliver after the merge")
 	command.Dir, command.Env = f.repo, f.leadEnv
 	output, err := command.CombinedOutput()
-	if err == nil || !strings.Contains(string(output), "pr_merged") {
+	if err == nil || !strings.Contains(string(output), "pr_state_changed") {
 		t.Fatalf("send did not refresh the merged PR: %s %v", output, err)
 	}
 	f.waitTaskState(t, "t1", stateTornDown)

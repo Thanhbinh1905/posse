@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/execution"
 	"github.com/thanhbinh1905/posse/internal/store"
@@ -689,7 +689,7 @@ func mergedTaskTargetRef(ctx context.Context, project store.Project, task store.
 	if firstExisting != "" {
 		return firstExisting, nil
 	}
-	return "", axi.Failure("target_branch_missing", "Task target branch is missing", false, branch)
+	return "", cli.Fail("git_failed", "Task target branch is missing: "+branch)
 }
 
 func ensureLocalTaskTarget(ctx context.Context, project store.Project, task store.Task) error {

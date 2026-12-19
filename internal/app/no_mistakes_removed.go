@@ -1,7 +1,7 @@
 package app
 
 import (
-	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
@@ -30,9 +30,7 @@ func usesRemovedNoMistakes(task store.Task) bool {
 
 func noMistakesRemoved(task store.Task) error {
 	id := taskIDString(task.Seq)
-	return axi.Failure("no_mistakes_removed", "Task "+id+" was admitted with the removed no-mistakes Merge Mode or review policy; this release cannot deliver, review or merge it", false,
-		"Cancel it with `posse close "+id+" --discard --user-approved \"<User's words>\"`, then start a replacement Task under pr delivery with full-pipeline, quick or none review",
-		"To finish it unchanged instead, reinstall the previous Posse release; `posse update` refuses this release while such a Task is live")
+	return cli.Fail("migration_failed", "Task "+id+" was admitted with the removed no-mistakes Merge Mode or review policy; this release cannot deliver, review or merge it", "Cancel it with `posse close "+id+" --discard --user-approved \"<User's words>\"`, then start a replacement Task under pr delivery with full-pipeline, quick or none review", "To finish it unchanged instead, reinstall the previous Posse release; `posse update` refuses this release while such a Task is live")
 }
 
 // deliveredByPullRequest reports whether a Task's Merge Mode published a pull
@@ -63,7 +61,5 @@ func usesRemovedReviewLoop(task store.Task) bool {
 
 func reviewLoopRemoved(task store.Task) error {
 	id := taskIDString(task.Seq)
-	return axi.Failure("review_loop_removed", "Task "+id+" was admitted with the removed built-in Review Loop; this release cannot deliver, review or merge it", false,
-		"Cancel it with `posse close "+id+" --discard --user-approved \"<User's words>\"`, then start a replacement Task",
-		"To finish it unchanged instead, reinstall the previous Posse release")
+	return cli.Fail("migration_failed", "Task "+id+" was admitted with the removed built-in Review Loop; this release cannot deliver, review or merge it", "Cancel it with `posse close "+id+" --discard --user-approved \"<User's words>\"`, then start a replacement Task", "To finish it unchanged instead, reinstall the previous Posse release")
 }

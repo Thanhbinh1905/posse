@@ -7,7 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
@@ -61,11 +61,11 @@ func (s *Service) MigrationGate(path string, pending []int64, forced bool) error
 // schemaFailure turns store migration and contention errors into structured CLI errors.
 func schemaFailure(err error) error {
 	if store.IsBusy(err) {
-		return axi.Failure("store_busy", "the store was busy while opening or migrating the database", true, "Retry the command")
+		return cli.Fail("store_busy", "the store was busy while opening or migrating the database", "Retry the command").WithRetry(true)
 	}
 	var schema *store.SchemaError
 	if errors.As(err, &schema) {
-		return axi.Failure(schema.Code, schema.Message, false, schema.Help)
+		return cli.Fail("migration_failed", schema.Message, schema.Help)
 	}
 	return err
 }

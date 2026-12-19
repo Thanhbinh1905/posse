@@ -24,7 +24,7 @@ func TestUpStartsDaemonWithRunningLead(t *testing.T) {
 		command := exec.Command(f.binary, "up")
 		command.Dir, command.Env = f.repo, f.userPaneEnv(f.userBefore)
 		output, err := command.CombinedOutput()
-		if err == nil || !strings.Contains(string(output), "lead_running") {
+		if err == nil || !strings.Contains(string(output), "lead_exists") {
 			t.Fatalf("up with a running Lead: %v\n%s", err, output)
 		}
 		pid := daemon.Running(f.home)
@@ -63,7 +63,7 @@ func TestUpdateDevBuildRefusesDowngrade(t *testing.T) {
 	for _, args := range [][]string{{"update"}, {"update", "--force"}, {"update", "--version", "v0.37.0"}} {
 		code, output := runReleaseCLI(t, binary, root, env, args...)
 		t.Logf("posse %s: %s", strings.Join(args, " "), output)
-		if code == 0 || !strings.Contains(output, "dev_build") || !strings.Contains(output, "posse up") {
+		if code == 0 || !strings.Contains(output, "update_failed") || !strings.Contains(output, "posse up") {
 			t.Fatalf("dev build did not refuse installation: exit %d\n%s", code, output)
 		}
 	}

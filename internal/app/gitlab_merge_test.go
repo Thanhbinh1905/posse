@@ -277,7 +277,7 @@ func TestGitLabClosedAndChangedHead(t *testing.T) {
 		t.Fatalf("merge: %d %s %s", code, output, stderr)
 	}
 	f.setGitLabState(t, "opened", "mergeable", "success", strings.Repeat("f", 40))
-	if code, output, _ := f.run("merge", "t1", "--execute", "--user-approved", "Approved"); code != 1 || !strings.Contains(output, "branch_moved") {
+	if code, output, _ := f.run("merge", "t1", "--execute", "--user-approved", "Approved"); code != 1 || !strings.Contains(output, "merge_head_mismatch") {
 		t.Fatalf("moved branch: %d %s", code, output)
 	}
 	log, err := os.ReadFile(f.ghLog)
@@ -401,7 +401,7 @@ func TestGitLabRefusesRebaseWithoutChangingPushedBranch(t *testing.T) {
 	}
 	setMergeMethod("rebase")
 	code, output, stderr := f.run("merge", "t1", "--execute", "--user-approved", "Approved")
-	if code != 1 || !strings.Contains(output, "pr_merge_method_unsupported") || !strings.Contains(output, "squash or merge") {
+	if code != 1 || !strings.Contains(output, "gh_failed") || !strings.Contains(output, "squash or merge") {
 		t.Fatalf("merge with rebase: %d %s %s", code, output, stderr)
 	}
 	if log, _ := os.ReadFile(f.ghLog); strings.Contains(string(log), "mr merge ") {

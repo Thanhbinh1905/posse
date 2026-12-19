@@ -121,7 +121,7 @@ esac
 		{"start", "--brief", disabledBrief, "--name", "disabled-dispatch"},
 	} {
 		code, output := runB05CLI(t, fixture, fixture.leadEnv, args...)
-		if code == 0 || !strings.Contains(output, "kind_disabled") {
+		if code == 0 || !strings.Contains(output, "config_invalid") {
 			t.Fatalf("new dispatch silently selected disabled kind for %v: code=%d\n%s", args, code, output)
 		}
 	}
