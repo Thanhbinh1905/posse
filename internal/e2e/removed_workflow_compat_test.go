@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,8 +24,17 @@ func TestHistoricalWorkflowRunHomeStillOpensAndRemovedConfigWarns(t *testing.T) 
 		t.Fatalf("start historical Task fixture: %s", output)
 	}
 
-	workflow := `{"name":"feature","run_id":"w1","stage_name":"Build","stage_index":0,"profile":{"stages":[{"name":"Build","task_type":"change"}]}}`
-	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE tasks SET plan_json=json_set(plan_json,'$.version',9,'$.workflow',json(?)),workflow_run_id='w1' WHERE project_id=? AND seq=1`, workflow, fixture.project.ID); err != nil {
+	plan, err := fixture.mustTask(t, "t1").AdmittedPlan()
+	if err != nil || plan == nil {
+		t.Fatalf("load admitted Brief: %v", err)
+	}
+	plan.Version = 9
+	plan.Workflow = json.RawMessage(`{"name":"feature","run_id":"w1","stage_name":"Build","stage_index":0,"profile":{"stages":[{"name":"Build","task_type":"change"}]}}`)
+	historical, err := plan.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE tasks SET plan_json=?,workflow_run_id='w1' WHERE project_id=? AND seq=1`, historical, fixture.project.ID); err != nil {
 		t.Fatal(err)
 	}
 	if output := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "status", "t1", "--full"); !strings.Contains(output, "Legacy workflow task") {
