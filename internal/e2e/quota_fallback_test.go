@@ -93,7 +93,7 @@ func TestRealPiModelCooldownFallsBackThroughWatch(t *testing.T) {
 	}
 	notice := waitForQuotaNotice(t, base, task, func(data map[string]any) bool { return data["fallback"] == "backup" })
 	if !strings.Contains(notice.Summary, "relaunched with fallback Profile backup") {
-		t.Fatalf("task_quota notice = %#v", notice)
+		t.Fatalf("quota_fallback notice = %#v", notice)
 	}
 	current := base.mustTask(t, "t1")
 	if current.Launches != 2 || current.Profile != "backup" || legacyState(current) != stateWorking {
@@ -145,7 +145,7 @@ func waitForQuotaNotice(t *testing.T, base *prLifecycleFixture, task store.Task,
 	if waitForCondition(60*time.Second, func() bool {
 		for _, notice := range noticesForTask(t, base, task.ID) {
 			var data map[string]any
-			if notice.Kind == "task_quota" && json.Unmarshal([]byte(notice.DataJSON), &data) == nil && match(data) {
+			if (notice.Kind == "task_quota" || notice.Kind == "quota_fallback") && json.Unmarshal([]byte(notice.DataJSON), &data) == nil && match(data) {
 				found = notice
 				return true
 			}
@@ -172,7 +172,7 @@ func TestClaudeQuotaFallbackPreparesSandboxBeforeRelaunch(t *testing.T) {
 		t.Fatal(err)
 	}
 	fixture.emitQuota(t, 1)
-	fixture.waitNotice(t, "task_quota")
+	fixture.waitNotice(t, "quota_fallback")
 	fixture.waitLog(t, "backup claude "+filepath.Clean(task.WorktreePath)+" found work")
 	current := fixture.base.mustTask(t, "t1")
 	if current.Launches != 2 || current.Profile != "backup" || legacyState(current) != stateWorking {
@@ -194,7 +194,7 @@ func runQuotaFallback(t *testing.T, primaryKind, primaryModel, backupKind, line,
 		{"profiles.primary.fallback", "backup"},
 	})
 	task := fixture.start(t)
-	notice := fixture.waitNotice(t, "task_quota")
+	notice := fixture.waitNotice(t, "quota_fallback")
 
 	relaunched := fixture.base.mustTask(t, "t1")
 	if relaunched.Launches != 2 || relaunched.Profile != "backup" || legacyState(relaunched) != stateWorking {
@@ -217,10 +217,10 @@ func runQuotaFallback(t *testing.T, primaryKind, primaryModel, backupKind, line,
 		wantLimit = "resetting"
 	}
 	if data["line"] != line || data["resets"] != resets || data["limit"] != wantLimit || data["profile"] != "primary" || data["fallback"] != "backup" || data["agent"] != primaryKind {
-		t.Fatalf("task_quota data = %#v, want line=%q resets=%q limit=%q", data, line, resets, wantLimit)
+		t.Fatalf("quota_fallback data = %#v, want line=%q resets=%q limit=%q", data, line, resets, wantLimit)
 	}
 	if !strings.Contains(notice.Summary, "relaunched with fallback Profile backup in the same Sandbox") {
-		t.Fatalf("task_quota summary = %q", notice.Summary)
+		t.Fatalf("quota_fallback summary = %q", notice.Summary)
 	}
 	decisions, err := fixture.base.db.Decisions(context.Background(), fixture.base.project.ID, true)
 	if err != nil || len(decisions) != 0 {
@@ -230,6 +230,10 @@ func runQuotaFallback(t *testing.T, primaryKind, primaryModel, backupKind, line,
 	// must not trigger a second fallback.
 	runWatchPass(t, fixture.base.binary, fixture.base.repo, fixture.base.leadEnv)
 	runWatchPass(t, fixture.base.binary, fixture.base.repo, fixture.base.leadEnv)
+	t.Logf("t1 %s: %s", notice.Kind, notice.Summary)
+	if n := fixture.noticeCount(t, "quota_fallback"); n != 1 {
+		t.Fatalf("got %d quota_fallback Notices, want one", n)
+	}
 	if current := fixture.base.mustTask(t, "t1"); current.Launches != 2 {
 		t.Fatalf("the old usage limit relaunched the fallback Worker again: launches=%d", current.Launches)
 	}
@@ -248,7 +252,7 @@ func TestQuotaWithoutTurnEndFallsBack(t *testing.T) {
 	// No turn-end event arrives, and the Lead may share the exhausted account;
 	// the daemon alone must act on the usage_limit event.
 	ensureFixtureDaemon(t, fixture.base.binary, fixture.base.repo, fixture.base.leadEnv)
-	if !waitForCondition(60*time.Second, func() bool { return fixture.hasNotice(t, "task_quota") }) {
+	if !waitForCondition(60*time.Second, func() bool { return fixture.hasNotice(t, "quota_fallback") }) {
 		current := fixture.base.mustTask(t, "t1")
 		t.Fatalf("a Worker stuck at its quota message while reported working never fell back: state=%s launches=%d", current.State, current.Launches)
 	}
@@ -269,17 +273,17 @@ func TestQuotaExhaustionWithoutFallbackRaisesNoticeOnly(t *testing.T) {
 		{"profiles.primary.fallback", "backup"},
 	})
 	task := fixture.start(t)
-	fixture.waitNotice(t, "task_quota")
+	fixture.waitNotice(t, "quota_fallback")
 	// The first launch's usage_limit event must not count against the
 	// fallback launch.
 	for range 3 {
 		runWatchPass(t, fixture.base.binary, fixture.base.repo, fixture.base.leadEnv)
 	}
-	if current := fixture.base.mustTask(t, "t1"); current.Launches != 2 || fixture.noticeCount(t, "task_quota") != 1 {
+	if current := fixture.base.mustTask(t, "t1"); current.Launches != 2 || fixture.noticeCount(t, "quota_fallback") != 1 {
 		t.Fatalf("the first launch's usage limit was attributed to the fallback launch: launches=%d", current.Launches)
 	}
 	fixture.emitQuota(t, 2)
-	if !waitForCondition(60*time.Second, func() bool { return fixture.noticeCount(t, "task_quota") == 2 }) {
+	if !waitForCondition(60*time.Second, func() bool { return fixture.noticeCount(t, "task_quota") == 1 }) {
 		t.Fatal("the fallback launch's usage limit raised no task_quota Notice")
 	}
 	notice := fixture.waitNotice(t, "task_quota")

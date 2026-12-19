@@ -155,32 +155,17 @@ func (s *Service) refillQueuedTasks(ctx context.Context, db *store.DB, project s
 			if plan == nil {
 				continue
 			}
-			unmet, err := db.UnmetTaskDependencies(ctx, project.ID, plan.Dependencies)
+			unmet, closed, err := db.TaskDependencyStatus(ctx, project.ID, plan.Dependencies)
 			if err != nil {
 				return admitted, err
 			}
 			if len(unmet) > 0 {
-				for _, dependency := range plan.Dependencies {
-					predecessor, taskErr := db.Task(ctx, project.ID, dependency.TaskID)
-					if taskErr != nil {
-						return admitted, taskErr
-					}
-					if predecessor.State != store.StateClosed && predecessor.Declared != "fail" {
-						continue
-					}
-					ready, readyErr := db.UnmetTaskDependencies(ctx, project.ID, []dispatch.Dependency{dependency})
-					if readyErr != nil {
-						return admitted, readyErr
-					}
-					if len(ready) == 0 {
-						continue
-					}
-					status := "closed"
-					if predecessor.State != store.StateClosed {
-						status = "failed"
-					}
-					summary := fmt.Sprintf("Queued Task %s waits on %s, which %s and cannot satisfy %s. Close the queued Task or start a replacement", taskIDString(queued.Seq), dependency.TaskID, status, dependency.Milestone)
-					if _, err := db.RaiseNotice(ctx, store.Notice{ProjectID: project.ID, TaskID: queued.ID, Kind: "task_stuck", Summary: summary, DataJSON: `{"posture":"dependency_closed"}`, CreatedAt: currentTime()}, fmt.Sprintf("dependency_closed:%s:%d", dependency.TaskID, predecessor.Launches)); err != nil {
+				if len(closed) > 0 {
+					ref := taskIDString(queued.Seq)
+					notice := store.Notice{ProjectID: project.ID, TaskID: queued.ID, Kind: "task_stuck", CreatedAt: currentTime(),
+						Summary:  fmt.Sprintf("%s cannot start. A Task closed before meeting the prerequisite: %s. Run `posse queue prerequisites %s --after <task:milestone>` or use `--clear`.", ref, strings.Join(closed, ", "), ref),
+						DataJSON: marshalJSON(map[string]any{"posture": "dependency_closed", "prerequisites": closed})}
+					if _, err := db.RaiseNotice(ctx, notice, "dependency_closed:"+strings.Join(closed, ",")); err != nil {
 						return admitted, err
 					}
 				}
