@@ -17,29 +17,6 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
-func TestMergeAuthorityUsesCurrentGrantAndOnlyRestrictsExplicitBriefCaps(t *testing.T) {
-	for _, tc := range []struct {
-		name       string
-		taskValue  string
-		grantValue string
-		source     string
-		current    string
-		want       bool
-	}{
-		{name: "inherited grant expands", taskValue: "ask", grantValue: "ask", source: "effective config: project", current: "auto", want: true},
-		{name: "inherited grant revoked", taskValue: "auto", grantValue: "auto", source: "effective config: project", current: "ask"},
-		{name: "brief cap narrows", taskValue: "auto", grantValue: "ask", source: "brief: brief.md", current: "auto"},
-		{name: "brief cannot grant beyond current", taskValue: "ask", grantValue: "auto", source: "brief: brief.md", current: "ask"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got := mergeAuthorityAtAction(store.Task{AutonomyMerge: tc.taskValue}, &store.Plan{Grants: []store.Grant{{Name: "autonomy.merge", Value: tc.grantValue, Source: tc.source}}}, config.Config{Autonomy: config.Autonomy{Merge: tc.current}})
-			if got != tc.want {
-				t.Fatalf("authority = %v, want %v", got, tc.want)
-			}
-		})
-	}
-}
-
 func TestLocalMergeRevocationAppliesToLegacyTaskAtActionTime(t *testing.T) {
 	fixture := newPRMergeFixture(t, "local", stateDone)
 	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE tasks SET autonomy_land='auto' WHERE id=?`, fixture.task.ID); err != nil {

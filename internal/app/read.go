@@ -541,7 +541,7 @@ func (s *Service) projectStatus(ctx *axi.Context, parsed parsedArgs) error {
 }
 
 func queuedTaskWaitReason(ctx context.Context, db *store.DB, project store.Project, task store.Task, cfg config.Config) (string, error) {
-	plan, err := task.AdmittedPlan()
+	plan, err := task.AdmittedBrief()
 	if err != nil {
 		return "", admittedPlanFailure(err)
 	}
@@ -712,15 +712,15 @@ func (s *Service) taskStatus(ctx *axi.Context, args []string) error {
 		projectMergeAuthority = "ask"
 	}
 	effectiveMergeAuthority := "ask"
-	if mergeAuthorityAtAction(task, plan, cfg) {
+	if cfg.Autonomy.Merge == "auto" {
 		effectiveMergeAuthority = "auto"
 	}
 	if effectiveMergeAuthority != projectMergeAuthority {
-		view["merge_authority"] = map[string]string{"value": effectiveMergeAuthority, "source": mergeAuthoritySource(task, plan, cfg)}
+		view["merge_authority"] = map[string]string{"value": effectiveMergeAuthority, "source": currentConfigSource}
 	}
 	view["admission"] = "legacy"
 	if plan != nil {
-		view["admission"], view["plan_revision"] = "admitted", plan.Revision
+		view["admission"] = "admitted"
 		view["execution_mode"] = plan.Execution.Mode
 		if task.State == store.StateQueued {
 			waitReason, err := queuedTaskWaitReason(ctx.Context, db, project, task, cfg)

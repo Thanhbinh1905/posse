@@ -188,9 +188,9 @@ INSERT INTO tasks(
     landing_mode, autonomy_review, autonomy_land, branch, base_ref, target_branch, worktree_path,
     herdr_workspace_id, pane_id, pane_label, agent_name, agent_session, agent_session_kind, pr_url,
     landed_ref, last_output_hash, last_worktree_hash, last_progress_at,
-    agent_absent_since, idle_since, created_at, updated_at, plan_json, report_kind,
-    containment_mode, containment_path, containment_marker, pane_shell_identity, workflow_run_id, plan_revision, harness, model, skills_json
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    agent_absent_since, idle_since, created_at, updated_at, report_kind,
+    containment_mode, containment_path, containment_marker, pane_shell_identity, harness, model, skills_json
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertTaskParams struct {
@@ -226,14 +226,11 @@ type InsertTaskParams struct {
 	IdleSince         int64
 	CreatedAt         int64
 	UpdatedAt         int64
-	PlanJson          string
 	ReportKind        string
 	ContainmentMode   string
 	ContainmentPath   string
 	ContainmentMarker string
 	PaneShellIdentity string
-	WorkflowRunID     string
-	PlanRevision      int64
 	Harness           string
 	Model             string
 	SkillsJson        string
@@ -273,14 +270,11 @@ func (q *Queries) InsertTask(ctx context.Context, arg InsertTaskParams) (sql.Res
 		arg.IdleSince,
 		arg.CreatedAt,
 		arg.UpdatedAt,
-		arg.PlanJson,
 		arg.ReportKind,
 		arg.ContainmentMode,
 		arg.ContainmentPath,
 		arg.ContainmentMarker,
 		arg.PaneShellIdentity,
-		arg.WorkflowRunID,
-		arg.PlanRevision,
 		arg.Harness,
 		arg.Model,
 		arg.SkillsJson,
@@ -288,7 +282,7 @@ func (q *Queries) InsertTask(ctx context.Context, arg InsertTaskParams) (sql.Res
 }
 
 const liveTasks = `-- name: LiveTasks :many
-SELECT id, project_id, seq, type, reviews_task_id, title, state, profile, harness, model, skills_json, members_json, dispatch_rule, landing_mode, autonomy_review, autonomy_land, branch, base_ref, worktree_path, herdr_workspace_id, pane_id, pane_label, agent_name, agent_session, pr_url, landed_ref, last_output_hash, last_worktree_hash, last_progress_at, agent_absent_since, created_at, updated_at, launches, gated_sha, agent_server_started_at, idle_since, short_name, agent_session_kind, target_branch, pr_title, '' AS plan_json, report_kind, report_digest, report_manifest_json, containment_mode, containment_path, containment_marker, pane_shell_identity, agent_status, agent_status_since, plan_revision
+SELECT id, project_id, seq, type, reviews_task_id, title, state, profile, harness, model, skills_json, dispatch_rule, landing_mode, autonomy_review, autonomy_land, branch, base_ref, worktree_path, herdr_workspace_id, pane_id, pane_label, agent_name, agent_session, pr_url, landed_ref, last_output_hash, last_worktree_hash, last_progress_at, agent_absent_since, created_at, updated_at, launches, gated_sha, agent_server_started_at, idle_since, short_name, agent_session_kind, target_branch, pr_title, '' AS plan_json, report_kind, report_digest, report_manifest_json, containment_mode, containment_path, containment_marker, pane_shell_identity, agent_status, agent_status_since, plan_revision
 FROM tasks INDEXED BY tasks_project_state_idx
 WHERE project_id = ? AND state = 'active' AND landed_ref = '' AND COALESCE((
   SELECT CASE WHEN s.verb = 'done' AND tasks.type = 'change' THEN '' ELSE s.verb END FROM signals s WHERE s.id = (SELECT MAX(id) FROM signals WHERE task_id = tasks.id AND verb IN ('done', 'ask', 'fail'))
@@ -309,7 +303,6 @@ type LiveTasksRow struct {
 	Harness              string
 	Model                string
 	SkillsJson           string
-	MembersJson          sql.NullString
 	DispatchRule         string
 	MergeMode            string
 	AutonomyReview       string
@@ -372,7 +365,6 @@ func (q *Queries) LiveTasks(ctx context.Context, projectID int64) ([]LiveTasksRo
 			&i.Harness,
 			&i.Model,
 			&i.SkillsJson,
-			&i.MembersJson,
 			&i.DispatchRule,
 			&i.MergeMode,
 			&i.AutonomyReview,

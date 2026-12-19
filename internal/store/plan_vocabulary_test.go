@@ -43,8 +43,4 @@ func Test014AdmittedPlanRetainsBytesAndDigestAcrossVocabularyUpgrade(t *testing.
 	if err != nil || encoded != original || string(upgraded.Inputs[0].Bytes) != originalBrief {
 		t.Fatalf("upgrade rewrote immutable plan evidence: %v", err)
 	}
-	revised, err := upgraded.Reconfigure(upgraded.Launch)
-	if err != nil || revised.Revision != 2 || revised.PreviousSHA256 != upgraded.SHA256() {
-		t.Fatalf("reconfigure lost legacy provenance: %#v %v", revised, err)
-	}
 }

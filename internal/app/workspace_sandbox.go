@@ -339,7 +339,7 @@ func releaseWorkspaceSandbox(ctx context.Context, db *store.DB, project store.Pr
 	if err != nil {
 		return err
 	}
-	plan, err := task.AdmittedPlan()
+	plan, err := task.AdmittedBrief()
 	if err != nil {
 		return err
 	}

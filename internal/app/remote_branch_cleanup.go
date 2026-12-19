@@ -60,16 +60,6 @@ func deleteMergedRemoteBranch(ctx context.Context, project store.Project, task s
 	return true, nil
 }
 
-// taskDeletesBranchOnMerge reports the Task's frozen delete_branch_on_merge
-// for a workspace Member, or for the Task when repo is empty.
-func taskDeletesBranchOnMerge(task store.Task, repo string) (bool, error) {
-	plan, err := task.AdmittedPlan()
-	if err != nil {
-		return false, admittedPlanFailure(err)
-	}
-	return plan.DeletesBranchOnMerge(repo), nil
-}
-
 func remotePRMergedAt(ctx context.Context, forge repositoryForge, task store.Task, headSHA string) (bool, error) {
 	state, head, branch, err := readRemotePRHead(ctx, forge, task.PRURL)
 	if err != nil {
@@ -89,8 +79,8 @@ func remoteBranchAt(ctx context.Context, root, ref, headSHA string) (bool, error
 // cleanUpMergedRemoteBranch deletes a merged Task branch from origin and
 // returns the cause of a failed deletion.
 func cleanUpMergedRemoteBranch(ctx context.Context, project store.Project, task store.Task, repo string, cfg config.Config, headSHA string) (bool, string, error) {
-	if deletes, err := taskDeletesBranchOnMerge(task, repo); err != nil || !deletes {
-		return false, "", err
+	if !cfg.MemberDeleteBranchOnMerge(repo) {
+		return false, "", nil
 	}
 	removed, cause := deleteMergedRemoteBranch(ctx, project, task, cfg, headSHA)
 	if cause != nil {

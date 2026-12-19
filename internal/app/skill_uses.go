@@ -181,9 +181,13 @@ func applicableSkills(task store.Task) ([]string, error) {
 		return nil, err
 	}
 	var members []store.Member
-	if task.MembersJSON != "" {
-		if err := json.Unmarshal([]byte(task.MembersJSON), &members); err != nil {
+	if task.Type == "change" {
+		plan, err := task.AdmittedBrief()
+		if err != nil {
 			return nil, err
+		}
+		if plan != nil {
+			members = plan.Execution.Members
 		}
 	}
 	return taskRoleSkills(task, names, members...), nil

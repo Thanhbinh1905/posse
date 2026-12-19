@@ -15,42 +15,20 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
-func TestAdmittedPlanFreezesRelaunchConfiguration(t *testing.T) {
+func TestRelaunchUsesCurrentModelOfAdmittedProfile(t *testing.T) {
 	t.Parallel()
-	fixture := reviewIdentityFixture(t)
-	if code, output := startReviewIdentityTask(t, fixture, "Frozen candidate", "author", ""); code != 0 {
-		t.Fatalf("start: code=%d %s", code, output)
+	f := reviewIdentityFixture(t)
+	if code, output := startReviewIdentityTask(t, f, "Model change", "author", ""); code != 0 {
+		t.Fatal(output)
 	}
-	task := fixture.mustTask(t, "t1")
-	runPosse(t, fixture.binary, fixture.repo, fixture.env, "config", "set", "profiles.author.model", "edited-model")
-	if code, output := runReviewIdentityCLI(t, fixture, "relaunch", "t1"); code != 0 {
-		t.Fatalf("relaunch: code=%d %s", code, output)
+	runPosse(t, f.binary, f.repo, f.env, "config", "set", "profiles.author.model", "edited-model")
+	if code, output := runReviewIdentityCLI(t, f, "relaunch", "t1"); code != 0 {
+		t.Fatal(output)
 	}
-	identities, err := fixture.db.TaskLaunchIdentities(context.Background(), task.ID)
-	if err != nil || len(identities) != 2 || identities[1].ConfiguredModel != "model-a" {
-		log, _ := os.ReadFile(filepath.Join(fixture.root, "review-identity-args.log"))
-		t.Fatalf("admitted settings changed after config edit: identities=%#v err=%v\nagent args:\n%s", identities, err, log)
-	}
-	workerEnv := setEnv(fixture.env, "HERDR_PANE_ID", task.PaneID)
-	workerEnv = setEnv(workerEnv, "POSSE_WORKER_HOME", fixture.home)
-	output := runPosse(t, fixture.binary, task.WorktreePath, workerEnv, "status", "--json")
-	if !strings.Contains(output, `"admitted"`) || !strings.Contains(output, `"model-a"`) || strings.Contains(output, "edited-model") {
-		t.Fatalf("Worker status did not expose its frozen plan: %s", output)
-	}
-	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE tasks SET gated_sha='old-evidence' WHERE id=?`, task.ID); err != nil {
-		t.Fatal(err)
-	}
-	if code, output := runReviewIdentityCLI(t, fixture, "relaunch", "t1", "--profile", "author"); code != 0 {
-		t.Fatalf("explicit reconfiguration: code=%d %s", code, output)
-	}
-	reconfigured := fixture.mustTask(t, "t1")
-	plan, err := reconfigured.AdmittedPlan()
-	if err != nil || plan == nil || plan.Revision != 2 || plan.Launch.ConfiguredModel != "edited-model" || reconfigured.GatedSHA != "" {
-		t.Fatalf("reconfiguration did not revise admission and invalidate evidence: %#v %v", reconfigured, err)
-	}
-	identities, err = fixture.db.TaskLaunchIdentities(context.Background(), task.ID)
-	if err != nil || len(identities) != 3 || identities[0].PlanRevision != 1 || identities[1].PlanRevision != 1 || identities[2].PlanRevision != 2 {
-		t.Fatalf("launch revision binding lost: %#v %v", identities, err)
+	status := runPosse(t, f.binary, f.repo, f.leadEnv, "status", "t1", "--json")
+	var fields map[string]any
+	if err := json.Unmarshal([]byte(status), &fields); err != nil || fields["profile"] != "author" || fields["model"] != "edited-model" || fields["harness"] != "claude" || fields["usage"] != nil {
+		t.Fatalf("status after relaunch: %s (%v)", status, err)
 	}
 }
 

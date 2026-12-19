@@ -22,30 +22,7 @@ const mergeAction = "merge"
 
 var errMergeDeferred = errors.New("branch is behind its target or conflicts")
 
-func mergeAuthorityAtAction(task store.Task, plan *store.Plan, live config.Config) bool {
-	current := live.Autonomy.Merge
-	if current == "" {
-		current = "ask"
-	}
-	if plan == nil {
-		return task.AutonomyMerge == "auto" && current == "auto"
-	}
-	for _, grant := range plan.Grants {
-		if grant.Name != "autonomy.merge" {
-			continue
-		}
-		if strings.HasPrefix(grant.Source, "brief:") {
-			return grant.Value == "auto" && current == "auto"
-		}
-		if strings.HasPrefix(grant.Source, "effective config: ") {
-			return current == "auto"
-		}
-		return task.AutonomyMerge == "auto" && current == "auto"
-	}
-	return task.AutonomyMerge == "auto" && current == "auto"
-}
-
-func (s *Service) recordMergeAuthority(ctx context.Context, db *store.DB, project store.Project, task store.Task, plan *store.Plan, cfg config.Config, quote string) error {
+func (s *Service) recordMergeAuthority(ctx context.Context, db *store.DB, project store.Project, task store.Task, cfg config.Config, quote string) error {
 	actor := s.configCaller(ctx, db).role
 	if strings.TrimSpace(quote) != "" {
 		actor = "user"
@@ -61,25 +38,10 @@ func (s *Service) recordMergeAuthority(ctx context.Context, db *store.DB, projec
 		configKey, configValue = "autonomy.yolo", "true"
 	}
 	observed := fmt.Sprintf(`{"key":%q,"value":%q,"source":%q}`, configKey, configValue, strings.Join(sources[configKey], ","))
-	return db.RecordMergeAuthority(ctx, task.ID, quote, actor, mergeAuthoritySource(task, plan, cfg), observed)
+	return db.RecordMergeAuthority(ctx, task.ID, quote, actor, currentConfigSource, observed)
 }
 
-func mergeAuthoritySource(task store.Task, plan *store.Plan, live config.Config) string {
-	if plan != nil {
-		for _, grant := range plan.Grants {
-			if grant.Name == "autonomy.merge" {
-				if strings.HasPrefix(grant.Source, "brief:") || !strings.HasPrefix(grant.Source, "effective config: ") {
-					return grant.Source
-				}
-				return "current Project config"
-			}
-		}
-	}
-	if task.AutonomyMerge != "" && task.AutonomyMerge != live.Autonomy.Merge {
-		return "legacy grant and current Project config"
-	}
-	return "current Project config"
-}
+const currentConfigSource = "current Project config"
 
 // mergeMember is one repository of a Task's delivery: the Task itself in a
 // repository Project, or one member of a workspace Task. project and task are
@@ -134,7 +96,7 @@ func (s *Service) mergeMembers(ctx context.Context, db *store.DB, project store.
 		if err != nil {
 			return nil, err
 		}
-		if plan, err := task.AdmittedPlan(); err == nil && plan != nil {
+		if plan, err := task.AdmittedBrief(); err == nil && plan != nil {
 			order := map[string]int{}
 			for index, member := range plan.Execution.Members {
 				order[member.Name] = index + 1
@@ -213,7 +175,7 @@ func (s *Service) merge(ctx *axi.Context, args []string) error {
 
 func (s *Service) mergeTask(ctx *axi.Context, db *store.DB, project store.Project, task store.Task, execute bool, quote string) (returnErr error) {
 	id := taskIDString(task.Seq)
-	plan, err := task.AdmittedPlan()
+	plan, err := task.AdmittedBrief()
 	if err != nil {
 		return admittedPlanFailure(err)
 	}
@@ -244,7 +206,7 @@ func (s *Service) mergeTask(ctx *axi.Context, db *store.DB, project store.Projec
 	if err != nil {
 		return configError(err)
 	}
-	if execute && !mergeAuthorityAtAction(task, plan, cfg) && quote == "" {
+	if execute && cfg.Autonomy.Merge != "auto" && quote == "" {
 		return cli.Fail("merge_needs_approval", "")
 	}
 	members, err := s.mergeMembers(ctx.Context, db, project, task)
@@ -288,7 +250,7 @@ func (s *Service) mergeTask(ctx *axi.Context, db *store.DB, project store.Projec
 			return nil
 		}
 		authorized = true
-		return s.recordMergeAuthority(ctx.Context, db, project, task, plan, cfg, quote)
+		return s.recordMergeAuthority(ctx.Context, db, project, task, cfg, quote)
 	}
 	blocked := func(m mergeMember, cause error) error {
 		reason := "refused"
@@ -552,7 +514,7 @@ func (s *Service) closeTask(ctx *axi.Context, args []string) error {
 	if err != nil {
 		return configError(err)
 	}
-	plan, planErr := task.AdmittedPlan()
+	plan, planErr := task.AdmittedBrief()
 	if planErr != nil {
 		return admittedPlanFailure(planErr)
 	}
@@ -672,7 +634,7 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 		return result, discardIdentityRefused("Task Worker changed before approved discard acquired its intent")
 	}
 	task = current
-	plan, planErr := task.AdmittedPlan()
+	plan, planErr := task.AdmittedBrief()
 	if planErr != nil {
 		return result, admittedPlanFailure(planErr)
 	}
@@ -920,7 +882,7 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 						return removeReportBranch(ctx, db, home, project, task)
 					})
 				}
-				if !plan.DeletesBranchOnMerge("") {
+				if !cfg.Defaults.DeleteBranchOnMerge {
 					return nil
 				}
 				// A PR branch advanced after its external merge stays at its

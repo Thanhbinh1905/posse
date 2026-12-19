@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
 
+	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
@@ -106,6 +108,13 @@ func (s *Service) removeWorkspaceBranches(ctx context.Context, db *store.DB, pro
 	if err != nil {
 		return false, err
 	}
+	var cfg config.Config
+	if discardTips == "" {
+		cfg, err = config.Load(filepath.Dir(db.Path), project.Name)
+		if err != nil {
+			return false, err
+		}
+	}
 	approved := map[string]string{}
 	for _, pair := range strings.Split(discardTips, ",") {
 		if name, sha, found := strings.Cut(pair, "="); found {
@@ -125,9 +134,7 @@ func (s *Service) removeWorkspaceBranches(ctx context.Context, db *store.DB, pro
 				continue
 			}
 		} else {
-			if deletes, err := taskDeletesBranchOnMerge(task, repo.Repo); err != nil {
-				return removed, err
-			} else if !deletes {
+			if !cfg.MemberDeleteBranchOnMerge(repo.Repo) {
 				continue
 			}
 			memberProject := project

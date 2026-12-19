@@ -128,7 +128,7 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 	}
 	deliveryDefault := projectMergeMode(ctx.Context, project, cfg)
 
-	mode, autonomy, err := dispatch.ResolveDelivery(tightening, deliveryDefault, cfg.Autonomy, choice != nil)
+	mode, _, err := dispatch.ResolveDelivery(tightening, deliveryDefault, cfg.Autonomy, choice != nil)
 	if err != nil {
 		return cli.Fail("brief_invalid", err.Error())
 	}
@@ -257,7 +257,7 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 	task := store.Task{
 		Type: brief.Type, ReviewsTaskID: reviewsTaskID, Title: brief.Title, ShortName: name, State: store.StateActive, ReportKind: brief.ReportKind,
 		Profile: resolution.Profile, DispatchRule: resolution.Rule, MergeMode: mode,
-		AutonomyReview: defaultValue(autonomy.Review, "ask"), AutonomyMerge: defaultValue(autonomy.Merge, "ask"),
+		AutonomyMerge: "ask", AutonomyReview: "ask",
 		Branch: branch, BaseRef: baseRef, TargetBranch: targetBranch, ReviewTargets: reviewTargets,
 	}
 	plan, err := resolveTaskPlan(ctx.Context, home, project, cfg, task, resolution, sourceBriefPath, briefData, members, choice)
@@ -281,10 +281,8 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 		task.BaseRef = plan.Execution.BaseCommit
 	}
 	task.SkillsJSON = marshalJSON(planRoleSkills(&plan))
-	task.PlanJSON, err = plan.Encode()
-	if err != nil {
-		return admittedPlanFailure(err)
-	}
+	task.Admission = &plan
+	task.Harness, task.Model = plan.Launch.Profile.Kind, plan.Launch.ConfiguredModel
 	// Admission must finish before preparation can recover other Workers or
 	// allocate this Task's scratch, Sandbox, branch or pane.
 
@@ -348,11 +346,7 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if admitted, planErr := task.AdmittedPlan(); planErr != nil {
-		return admittedPlanFailure(planErr)
-	} else if admitted != nil {
-		plan = *admitted
-	}
+	plan = plan.Bind(taskIDString(sequence))
 	return s.launchAdmittedTask(ctx, db, home, project, cfg, task, taskID, sequence, intent, plan, brief, briefData, resolution, mode, name, members, true)
 }
 
@@ -934,7 +928,7 @@ func (s *Service) failSpawn(ctx context.Context, db *store.DB, project store.Pro
 		home, homeErr := s.homePath()
 		launchPath := filepath.Join(home, "projects", project.Name, "tasks", taskIDString(task.Seq), "launch.md")
 		_, launchErr := os.Stat(launchPath)
-		plan, planErr := task.AdmittedPlan()
+		plan, planErr := task.AdmittedBrief()
 		inPlace := planErr == nil && plan != nil && plan.Execution.Mode == "in-place"
 		releasesSandbox := !inPlace && (task.Branch == "" || task.WorktreePath == "" || launchErr != nil || homeErr != nil)
 		if s.Herdr != nil && (task.HerdrWorkspaceID != "" || task.PaneID != "" || task.PaneLabel != "") {
@@ -1027,7 +1021,8 @@ func workerProtocol(home string, project store.Project, task store.Task, brief d
 		work += fmt.Sprintf("\n\nBranch plan: start from `%s`; PR/MR target `%s`.", task.BaseRef, taskTargetBranch(project, task))
 	}
 	if task.Type == "change" && !project.IsDirectory() {
-		if plan, err := task.AdmittedPlan(); err != nil || plan == nil || !plan.Launch.Profile.Attribution {
+		cfg, err := config.Load(home, project.Name)
+		if err != nil || !cfg.Profiles[task.Profile].Attribution {
 			work += "\n\nCommit messages carry no agent attribution trailer such as `Co-Authored-By: Claude`. Reword such a commit before publishing."
 		}
 	}
@@ -1739,12 +1734,9 @@ func (s *Service) relaunch(ctx *axi.Context, args []string) error {
 	if usesRemovedReviewLoop(task) {
 		return reviewLoopRemoved(task)
 	}
-	var cfg config.Config
-	if task.PlanJSON == "" || parsed.Flags["profile"] != "" {
-		cfg, err = config.Load(home, project.Name)
-		if err != nil {
-			return configError(err)
-		}
+	cfg, err := config.Load(home, project.Name)
+	if err != nil {
+		return configError(err)
 	}
 	result, err := s.relaunchTask(ctx.Context, db, home, project, cfg, task, parsed.Flags["profile"])
 	if err != nil {
@@ -1761,10 +1753,6 @@ type relaunchResult struct {
 func (s *Service) relaunchTask(ctx context.Context, db *store.DB, home string, project store.Project, cfg config.Config, task store.Task, requestedProfile string) (relaunchResult, error) {
 	result, err := s.relaunchTaskAttempt(ctx, db, home, project, cfg, task, requestedProfile, false, 0)
 	return result, err
-}
-
-func relaunchNeedsPlanRevision(plan, revision *store.Plan) bool {
-	return plan != nil && revision != nil && len(revision.ChangedFields(*plan)) > 0
 }
 
 func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home string, project store.Project, cfg config.Config, task store.Task, requestedProfile string, automatic bool, limitID int64) (relaunchResult, error) {
@@ -1795,57 +1783,38 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 	}
 	profileName := task.Profile
 	profile, ok := dispatch.StoredProfile(cfg, profileName, task.DispatchRule)
-	var kindConfig config.Kind
-	if plan != nil {
-		profileName, profile, kindConfig, ok = plan.Launch.ProfileName, plan.Launch.Profile, plan.Launch.Kind, true
-	}
-	var revision *store.Plan
 	if requestedProfile != "" {
 		resolution, err := dispatch.Resolve(cfg, task.Type, requestedProfile)
 		if err != nil {
 			return failure(profileError(err))
 		}
-		launch, err := frozenLaunch(resolution, cfg.Kinds)
-		if err != nil {
-			return failure(err)
-		}
-		profileName, profile, kindConfig, ok = launch.ProfileName, launch.Profile, launch.Kind, true
-		if plan != nil {
-			next, err := plan.Reconfigure(launch)
-			if err != nil {
-				return failure(admittedPlanFailure(err))
-			}
-			next, err = selectReconfiguredLaunchInputs(next, cfg)
-			if err != nil {
-				return failure(err)
-			}
-			if relaunchNeedsPlanRevision(plan, &next) {
-				revision = &next
-			}
-		}
+		profileName, profile, ok = resolution.Profile, resolution.Resolved, true
 	}
 	if !ok {
 		return failure(cli.Fail("config_invalid", "Task Profile "+profileName+" no longer exists"))
 	}
 	kind := profile.Kind
-	if plan == nil && requestedProfile == "" {
-		kindConfig, ok = cfg.Kinds[kind]
-		if !ok {
-			return failure(cli.Fail("config_invalid", "Task Profile uses unknown agent kind "+kind))
+	kindConfig, ok := cfg.Kinds[kind]
+	if !ok {
+		return failure(cli.Fail("config_invalid", "Task Profile uses unknown agent kind "+kind))
+	}
+	if plan != nil {
+		plan.Launch, err = resolveLaunch(dispatch.Resolution{Profile: profileName, Resolved: profile, Rule: task.DispatchRule}, cfg.Kinds)
+		if err != nil {
+			return failure(err)
 		}
+		updated, err := selectReconfiguredLaunchInputs(*plan, cfg)
+		if err != nil {
+			return failure(err)
+		}
+		plan = &updated
 	}
 	kindChanged := kind != taskKind(cfg, task)
-	prepareChanged := kindChanged || plan != nil && kindConfig.Prepare != plan.Launch.Kind.Prepare
+	prepareChanged := kindChanged || kindConfig.Prepare != ""
 	session := ""
 	sessionOwner := sessionref.NormalizeKind(task.AgentSessionKind)
-	// Legacy Tasks have no owner column value; infer only from their stored or
-	// frozen Profile, never from a requested relaunch override.
 	if sessionOwner == "" && sessionref.Sanitize("", task.AgentSession) != "" {
-		if plan != nil {
-			sessionOwner = sessionref.NormalizeKind(plan.Launch.Profile.Kind)
-		} else if storedProfile, ok := dispatch.StoredProfile(cfg, task.Profile, task.DispatchRule); ok {
-			sessionOwner = sessionref.NormalizeKind(storedProfile.Kind)
-		}
+		sessionOwner = sessionref.NormalizeKind(taskKind(cfg, task))
 	}
 	worked, err := db.TaskEverWorked(ctx, task.ID)
 	if err != nil {
@@ -1858,11 +1827,6 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 		session = agentSessionID(kind, task.AgentSession)
 	}
 	startArgs := workerAgentArgs(profile, kindConfig, session)
-	if revision != nil {
-		startArgs = revision.Launch.Arguments(session)
-	} else if plan != nil {
-		startArgs = plan.Launch.Arguments(session)
-	}
 	launchIdentity := configuredLaunchIdentity(profileName, profile, kindConfig, startArgs)
 	if task.Type == "review" {
 		if task.ReviewsTaskID == 0 {
@@ -1891,7 +1855,7 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 	}
 	if task.WorktreePath == "" {
 		if neverStarted && plan != nil {
-			return s.relaunchNeverStarted(ctx, db, home, project, task, plan, revision)
+			return s.relaunchNeverStarted(ctx, db, home, project, task, plan)
 		}
 		return failure(cli.Fail("worker_exited", "Task has prior work but no recorded Sandbox, so it cannot be relaunched", "Inspect the Task or discard it"))
 	}
@@ -1909,22 +1873,6 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 	}
 	defer func() { _ = db.FinishAction(ctx, intent.ID, intent.ProcessID) }()
 	track := func(step string, action func() error) error { return s.runActionStep(ctx, db, intent, step, action) }
-	var changedPlanFields []string
-	if revision != nil {
-		previousPlan, err := task.AdmittedPlan()
-		if err != nil {
-			return failure(admittedPlanFailure(err))
-		}
-		changedPlanFields = revision.ChangedFields(*previousPlan)
-		if err := track("plan.revise", func() error { return db.ReviseTaskPlan(ctx, task, *revision) }); err != nil {
-			return failure(err)
-		}
-		plan = revision
-		task, err = db.TaskByID(ctx, project.ID, task.ID)
-		if err != nil {
-			return failure(err)
-		}
-	}
 	gitStateReport := ""
 	if err := track("git.inspect", func() error {
 		var inspectErr error
@@ -2111,9 +2059,6 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 	}
 	if err := track("relaunch.write", func() error {
 		instructions := relaunchBody(task, gitStateReport, messages)
-		if len(changedPlanFields) > 0 {
-			instructions = append(instructions, []byte("\nThis relaunch revised the admitted plan fields: "+strings.Join(changedPlanFields, ", ")+". Earlier evidence tied to the previous revision is invalid.\n")...)
-		}
 		return writeFile(relaunchPath, instructions)
 	}); err != nil {
 		return failure(err)
@@ -2145,13 +2090,6 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 	}
 	if err := track("agent.prompt", func() error { return s.deliverLaunchPromptFocused(ctx, pane.PaneID, relaunchPrompt) }); err != nil {
 		return failure(err)
-	}
-	if plan == nil && profileName != task.Profile {
-		if err := track("task.profile", func() error {
-			return db.ChangeTaskProfile(ctx, task.ID, task.Profile, profileName)
-		}); err != nil {
-			return failure(err)
-		}
 	}
 	if err := track("pane.metadata", func() error {
 		return s.refreshWorkerDisplay(ctx, db, project, task.ID, kind)
@@ -2251,10 +2189,8 @@ func (s *Service) resolveDispatch(ctx context.Context, project store.Project, cf
 }
 
 func taskKind(cfg config.Config, task store.Task) string {
-	if plan, err := task.AdmittedPlan(); err != nil {
-		return ""
-	} else if plan != nil {
-		return plan.Launch.Profile.Kind
+	if task.Harness != "" {
+		return task.Harness
 	}
 	if profile, ok := dispatch.StoredProfile(cfg, task.Profile, task.DispatchRule); ok && profile.Kind != "" {
 		return profile.Kind
@@ -2377,7 +2313,7 @@ func (s *Service) workerTask(ctx context.Context, db *store.DB) (store.Task, err
 	if err != nil {
 		return store.Task{}, err
 	}
-	if plan, planErr := task.AdmittedPlan(); planErr != nil {
+	if plan, planErr := task.AdmittedBrief(); planErr != nil {
 		return store.Task{}, planErr
 	} else if plan != nil && plan.Execution.Mode == "in-place" {
 		return store.Task{}, fmt.Errorf("in-place Tasks must be identified by their Worker pane")
@@ -2538,7 +2474,7 @@ func taskNeverStarted(ctx context.Context, db *store.DB, task store.Task) (bool,
 
 // relaunchNeverStarted repeats the start of a failed Task whose Sandbox was
 // released: it acquires a fresh Sandbox and launches the frozen Brief again.
-func (s *Service) relaunchNeverStarted(ctx context.Context, db *store.DB, home string, project store.Project, task store.Task, plan *store.Plan, revision *store.Plan) (relaunchResult, error) {
+func (s *Service) relaunchNeverStarted(ctx context.Context, db *store.DB, home string, project store.Project, task store.Task, plan *store.Plan) (relaunchResult, error) {
 	failure := func(err error) (relaunchResult, error) { return relaunchResult{}, err }
 	cfg, err := config.Load(home, project.Name)
 	if err != nil {
@@ -2556,12 +2492,6 @@ func (s *Service) relaunchNeverStarted(ctx context.Context, db *store.DB, home s
 		return failure(cli.Fail("intent_active", "Task already has an unfinished command: "+err.Error()).WithRetry(true))
 	}
 	defer func() { _ = db.FinishAction(ctx, intent.ID, intent.ProcessID) }()
-	if revision != nil {
-		if err := db.ReviseTaskPlan(ctx, task, *revision); err != nil {
-			return failure(err)
-		}
-		plan = revision
-	}
 	briefBytes, brief, err := frozenTaskBrief(task, plan)
 	if err != nil {
 		return failure(err)
@@ -2578,8 +2508,8 @@ func (s *Service) relaunchNeverStarted(ctx context.Context, db *store.DB, home s
 	if err != nil {
 		return failure(err)
 	}
-	frozenCfg, resolution := frozenLaunchConfig(cfg, plan)
-	if err := s.launchAdmittedTask(&axi.Context{Context: ctx}, db, home, project, frozenCfg, task, task.ID, task.Seq, intent, *plan, brief, briefBytes, resolution, plan.Delivery, task.ShortName, members, false); err != nil {
+	resolution := dispatch.Resolution{Profile: plan.Launch.ProfileName, Resolved: plan.Launch.Profile, Rule: plan.Launch.DispatchRule}
+	if err := s.launchAdmittedTask(&axi.Context{Context: ctx}, db, home, project, cfg, task, task.ID, task.Seq, intent, *plan, brief, briefBytes, resolution, plan.Delivery, task.ShortName, members, false); err != nil {
 		return failure(err)
 	}
 	task, err = db.TaskByID(ctx, project.ID, task.ID)

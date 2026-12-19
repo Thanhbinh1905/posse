@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
@@ -64,60 +63,6 @@ func TestMergeReadyNoticeRaisesDecisionWhileTaskIsDone(t *testing.T) {
 	pending, err := fixture.db.Decisions(ctx, fixture.project.ID, true)
 	if err != nil || len(pending) != 1 || pending[0].ID != all[0].ID {
 		t.Fatalf("merge Decision after grant revocation = %#v, %v; want the original pending Decision", pending, err)
-	}
-}
-
-func TestMergeReadyNoticeRaisesDecisionForBriefCappedTask(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", stateDone)
-	ctx := context.Background()
-	fixture.task.PRURL = "https://github.com/acme/shop/pull/17"
-	fixture.task.GatedSHA = fixture.headSHA
-	briefPath := filepath.Join(fixture.home, "projects", "shop", "tasks", "t1", "brief.md")
-	briefData := []byte("---\ntype: change\ntitle: E2E Brief title\ndone_when: commit exists\nautonomy: { merge: ask }\n---\nE2E intent\n")
-	plan, err := store.Resolve(store.Request{
-		Brief:     store.Select("brief", briefPath, briefData),
-		Execution: store.Execution{Mode: "sandbox", Scope: "repo", Base: "main", Target: "main"},
-		Launch:    store.Launch{ProfileName: "claude", Profile: config.Profile{Kind: "claude"}},
-		Delivery:  "pr",
-		Autonomy:  config.Autonomy{Review: "ask", Merge: "auto"}, ConfigSources: []string{"test"},
-		Paths:       store.Paths{Scratch: filepath.Join(fixture.home, "scratch", "shop", "{task}"), Output: filepath.Join(fixture.home, "projects", "shop", "tasks", "{task}")},
-		MergeMethod: "squash",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	plan.Review = "quick"
-	encoded, err := plan.Bind("t1").Encode()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fixture.db.ExecContext(ctx, `UPDATE tasks SET pr_url=?,gated_sha=?,autonomy_land='auto',plan_json=?,plan_revision=1 WHERE id=?`, fixture.task.PRURL, fixture.headSHA, encoded, fixture.task.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fixture.db.RecordPRObservation(ctx, store.PRObservation{
-		ProjectID: fixture.project.ID, TaskID: fixture.task.ID, PRURL: fixture.task.PRURL,
-		HeadSHA: fixture.headSHA, State: "OPEN", Checks: `{"state":"SUCCESS"}`,
-		Review: "APPROVED", Mergeable: "MERGEABLE",
-	}, store.PRObservationEffect{}, fixture.task); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(fixture.home, "projects", "shop", "config.toml"), []byte("[autonomy]\nmerge = \"auto\"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	service := testService(fixture.home, herdr.NewFake())
-	if err := service.raiseMergeReady(ctx, fixture.db, fixture.project); err != nil {
-		t.Fatal(err)
-	}
-	notices, err := fixture.db.Notices(ctx, fixture.project.ID, false)
-	if err != nil || countNoticeKind(notices, "merge_ready") != 1 {
-		t.Fatalf("merge_ready Notices = %#v, %v", notices, err)
-	}
-	if err := service.raiseNoticeDecisions(ctx, fixture.db, fixture.project); err != nil {
-		t.Fatal(err)
-	}
-	decisions, err := fixture.db.Decisions(ctx, fixture.project.ID, true)
-	if err != nil || len(decisions) != 1 || decisions[0].Kind != "merge" {
-		t.Fatalf("brief-capped merge Decision = %#v, %v", decisions, err)
 	}
 }
 

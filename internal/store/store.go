@@ -12,7 +12,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -566,9 +565,8 @@ func (db *DB) TaskEverWorked(ctx context.Context, taskID int64) (bool, error) {
 }
 
 func (db *DB) CreateTask(ctx context.Context, projectID int64, task Task) (int64, error) {
-	planJSON, err := db.bindTaskPlan(&task, task.Seq)
-	if err != nil {
-		return 0, err
+	if task.SkillsJSON == "" {
+		task.SkillsJSON = "[]"
 	}
 	now := time.Now().UnixMilli()
 	if task.State == "" {
@@ -591,8 +589,8 @@ func (db *DB) CreateTask(ctx context.Context, projectID int64, task Task) (int64
 		HerdrWorkspaceID: task.HerdrWorkspaceID, PaneID: task.PaneID, PaneLabel: task.PaneLabel,
 		AgentName: task.AgentName, AgentSession: task.AgentSession, AgentSessionKind: task.AgentSessionKind, PrUrl: task.PRURL, MergedRef: task.MergedRef,
 		LastOutputHash: task.LastOutputHash, LastWorktreeHash: task.LastWorktreeHash,
-		LastProgressAt: task.LastProgressAt, AgentAbsentSince: task.AgentAbsentSince, IdleSince: task.IdleSince, CreatedAt: now, UpdatedAt: now, PlanJson: planJSON,
-		ReportKind: task.ReportKind, PaneShellIdentity: task.PaneShellIdentity, PlanRevision: int64(storedPlanRevision(planJSON)),
+		LastProgressAt: task.LastProgressAt, AgentAbsentSince: task.AgentAbsentSince, IdleSince: task.IdleSince, CreatedAt: now, UpdatedAt: now,
+		ReportKind: task.ReportKind, PaneShellIdentity: task.PaneShellIdentity,
 	})
 	if err != nil {
 		return 0, err
@@ -632,9 +630,11 @@ type TaskLaunchIdentity struct {
 }
 
 type Task struct {
-	planLoader    func(string, int) (*Plan, error) `toml:"-"`
-	PlanRevision  int                              `toml:"-"`
-	QueuePriority int64                            `toml:"queue_priority,omitempty"`
+	db            *DB
+	project       string
+	Admission     *Plan `toml:"-"`
+	PlanRevision  int   `toml:"-"`
+	QueuePriority int64 `toml:"queue_priority,omitempty"`
 
 	ID            int64  `toml:"id"`
 	ProjectID     int64  `toml:"project_id"`
@@ -659,7 +659,6 @@ type Task struct {
 	Harness              string         `toml:"harness"`
 	Model                string         `toml:"model"`
 	SkillsJSON           string         `toml:"-"`
-	MembersJSON          string         `toml:"-"`
 	DispatchRule         string         `toml:"dispatch_rule"`
 	PlanJSON             string         `toml:"plan_json,omitempty"`
 	MergeMode            string         `toml:"landing_mode"`
@@ -750,12 +749,6 @@ func (db *DB) createTaskWithSequence(ctx context.Context, projectID int64, proje
 	if task.ShortName == "" {
 		return 0, 0, fmt.Errorf("Task short name is required")
 	}
-	inPlace := false
-	if plan, err := task.AdmittedPlan(); err != nil {
-		return 0, 0, err
-	} else if plan != nil && plan.Execution.Mode == "in-place" {
-		inPlace = true
-	}
 	now := time.Now().UnixMilli()
 	tx, err := db.beginTxWithRetry(ctx)
 	if err != nil {
@@ -789,7 +782,7 @@ func (db *DB) createTaskWithSequence(ctx context.Context, projectID int64, proje
 		}
 		seq++
 	}
-	if task.Branch == "" && !inPlace && task.State != StateQueued {
+	if task.Branch == "" && task.State != StateQueued {
 		task.Branch = TaskBranchName(seq)
 	}
 	if task.Branch != "" {
@@ -804,12 +797,14 @@ func (db *DB) createTaskWithSequence(ctx context.Context, projectID int64, proje
 			return 0, 0, ErrTaskBranchExists
 		}
 	}
-	planJSON, err := db.bindTaskPlan(&task, seq)
-	if err != nil {
-		return 0, 0, err
+	if task.Admission != nil {
+		task.PlanRevision = 1
+		if err := validateTaskDependenciesTx(ctx, tx.Tx, projectID, seq, task.Type, task.Admission.Dependencies); err != nil {
+			return 0, 0, err
+		}
 	}
-	if err := validateTaskDependenciesTx(ctx, tx.Tx, projectID, seq, task.Type, planJSON); err != nil {
-		return 0, 0, err
+	if task.SkillsJSON == "" {
+		task.SkillsJSON = "[]"
 	}
 	if task.State == "" {
 		task.State = StateActive
@@ -820,11 +815,11 @@ func (db *DB) createTaskWithSequence(ctx context.Context, projectID int64, proje
 	if task.State == StateQueued && task.Branch != "" {
 		return 0, 0, fmt.Errorf("queued Task cannot have a branch")
 	}
-	err = tx.QueryRowContext(ctx, `INSERT INTO tasks(project_id,seq,type,reviews_task_id,title,short_name,state,profile,dispatch_rule,landing_mode,autonomy_review,autonomy_land,branch,base_ref,target_branch,worktree_path,pane_label,created_at,updated_at,plan_json,report_kind,workflow_run_id,plan_revision,harness,model,skills_json)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'posse:' || ? || ':t' || ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+	err = tx.QueryRowContext(ctx, `INSERT INTO tasks(project_id,seq,type,reviews_task_id,title,short_name,state,profile,dispatch_rule,landing_mode,autonomy_review,autonomy_land,branch,base_ref,target_branch,worktree_path,pane_label,created_at,updated_at,report_kind,plan_revision,harness,model,skills_json)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'posse:' || ? || ':t' || ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
 		projectID, seq, task.Type, nullableID(task.ReviewsTaskID), task.Title, task.ShortName, string(task.State), task.Profile, task.DispatchRule,
 		task.MergeMode, task.AutonomyReview, task.AutonomyMerge, task.Branch, task.BaseRef, task.TargetBranch, task.WorktreePath,
-		projectName, seq, now, now, planJSON, task.ReportKind, "", storedPlanRevision(planJSON), task.Harness, task.Model, task.SkillsJSON).Scan(&id)
+		projectName, seq, now, now, task.ReportKind, task.PlanRevision, task.Harness, task.Model, task.SkillsJSON).Scan(&id)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -841,28 +836,35 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'posse:' || ? || ':t' ||
 			return 0, 0, err
 		}
 	}
+	if task.Admission != nil {
+		plan := task.Admission.Bind(fmt.Sprintf("t%d", seq))
+		if choice := plan.UserChoice; choice != nil {
+			if _, err := tx.ExecContext(ctx, recordAuthoritySQL, "start", choice.Quote, choice.Actor, "", choice.Source, "", now, id); err != nil {
+				return 0, 0, err
+			}
+		}
+		if err := freezeBrief(plan); err != nil {
+			return 0, 0, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
+		if task.Admission != nil {
+			os.RemoveAll(task.Admission.Bind(fmt.Sprintf("t%d", seq)).Paths.Output)
+		}
 		return 0, 0, err
 	}
 	return id, seq, nil
 }
 
-func validateTaskDependenciesTx(ctx context.Context, tx *sql.Tx, projectID int64, taskSequence int, taskType, planJSON string, previousDependencies ...[]dispatch.Dependency) error {
-	if planJSON == "" {
-		return nil
-	}
-	plan, err := Decode(planJSON)
-	if err != nil {
-		return err
-	}
-	if len(plan.Dependencies) == 0 {
+func validateTaskDependenciesTx(ctx context.Context, tx *sql.Tx, projectID int64, taskSequence int, taskType string, dependencies []dispatch.Dependency) error {
+	if len(dependencies) == 0 {
 		return nil
 	}
 	if taskType == "review" {
 		return fmt.Errorf("review readiness comes from review_of; after is not valid for Review Tasks")
 	}
-	seen := make(map[int]bool, len(plan.Dependencies))
-	for _, dependency := range plan.Dependencies {
+	seen := make(map[int]bool, len(dependencies))
+	for _, dependency := range dependencies {
 		predecessorSequence, parseErr := strconv.Atoi(strings.TrimPrefix(dependency.TaskID, "t"))
 		if parseErr != nil || predecessorSequence < 1 {
 			return fmt.Errorf("invalid Task prerequisite %q", dependency.TaskID)
@@ -871,9 +873,7 @@ func validateTaskDependenciesTx(ctx context.Context, tx *sql.Tx, projectID int64
 			return fmt.Errorf("Task cannot depend on itself")
 		}
 		if predecessorSequence > taskSequence {
-			if len(previousDependencies) == 0 || !isLandedRethinkSuccessorTx(ctx, tx, projectID, taskSequence, predecessorSequence, dependency, previousDependencies[0]) {
-				return fmt.Errorf("Task prerequisite %s cannot refer to a future Task", dependency.TaskID)
-			}
+			return fmt.Errorf("Task prerequisite %s cannot refer to a future Task", dependency.TaskID)
 		}
 		if seen[predecessorSequence] {
 			return fmt.Errorf("Task prerequisite %s is duplicated", dependency.TaskID)
@@ -899,45 +899,6 @@ func validateTaskDependenciesTx(ctx context.Context, tx *sql.Tx, projectID int64
 		}
 	}
 	return nil
-}
-
-// isLandedRethinkSuccessorTx keeps a prerequisite on a later Change Task that
-// a revision admitted before `supersedes` was removed.
-func isLandedRethinkSuccessorTx(ctx context.Context, tx *sql.Tx, projectID int64, queuedSequence, successorSequence int, replacement dispatch.Dependency, previous []dispatch.Dependency) bool {
-	if replacement.Milestone != "landed" || !slices.Contains(previous, replacement) {
-		return false
-	}
-	var landedRef string
-	if err := tx.QueryRowContext(ctx, `SELECT landed_ref FROM tasks WHERE project_id=? AND seq=? AND type='change'`, projectID, successorSequence).Scan(&landedRef); err != nil || landedRef == "" {
-		return false
-	}
-	cyclic, err := taskDependencyPathTx(ctx, tx, projectID, successorSequence, queuedSequence, make(map[int]bool))
-	return err == nil && !cyclic
-}
-
-func taskDependencyPathTx(ctx context.Context, tx *sql.Tx, projectID int64, fromSequence, targetSequence int, seen map[int]bool) (bool, error) {
-	if fromSequence == targetSequence {
-		return true, nil
-	}
-	if seen[fromSequence] {
-		return false, nil
-	}
-	seen[fromSequence] = true
-	var after string
-	if err := tx.QueryRowContext(ctx, `SELECT coalesce(after_json,'[]') FROM tasks WHERE project_id=? AND seq=?`, projectID, fromSequence).Scan(&after); err != nil {
-		return false, err
-	}
-	var dependencies []dispatch.Dependency
-	if err := json.Unmarshal([]byte(after), &dependencies); err != nil {
-		return false, err
-	}
-	for _, dependency := range dependencies {
-		path, err := taskDependencyPathTx(ctx, tx, projectID, mustTaskSequence(dependency.TaskID), targetSequence, seen)
-		if err != nil || path {
-			return path, err
-		}
-	}
-	return false, nil
 }
 
 func (db *DB) UnmetTaskDependencies(ctx context.Context, projectID int64, dependencies []dispatch.Dependency) ([]string, error) {
@@ -1045,8 +1006,9 @@ func (db *DB) RecordLaunch(ctx context.Context, taskID int64, harness string, id
 		model = ""
 	}
 	if err := tx.QueryRowContext(ctx, `UPDATE tasks SET launches=launches+1,
- profile=coalesce(nullif(profile,''),?),harness=coalesce(nullif(?,''),harness),model=?,updated_at=?
- WHERE id=? RETURNING launches,plan_revision,harness`, identity.Profile, harness, model, now, taskID).Scan(&launches, &revision, &harness); err != nil {
+ dispatch_rule=CASE WHEN profile<>?1 THEN 'relaunch --profile '||?1 ELSE dispatch_rule END,
+ profile=?1,harness=coalesce(nullif(?2,''),harness),model=?3,updated_at=?4
+ WHERE id=?5 RETURNING launches,plan_revision,harness`, identity.Profile, harness, model, now, taskID).Scan(&launches, &revision, &harness); err != nil {
 		return 0, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE actions SET payload_json=json_set(payload_json,'$.launch',
@@ -1889,6 +1851,16 @@ func (db *DB) taskWithFacts(ctx context.Context, row dbgen.Task, err error) (Tas
 // loadFacts reads the current declaration, refused done and pending merge of
 // each active Task.
 func (db *DB) loadFacts(ctx context.Context, tasks []Task) error {
+	if len(tasks) == 0 {
+		return nil
+	}
+	var name string
+	if err := db.QueryRowContext(ctx, `SELECT name FROM projects WHERE id=?`, tasks[0].ProjectID).Scan(&name); err != nil {
+		return err
+	}
+	for i := range tasks {
+		tasks[i].project = name
+	}
 	index := map[int64]int{}
 	ids := []int64{}
 	for i, task := range tasks {
@@ -1997,7 +1969,7 @@ func (db *DB) SpawningLaunchTasks(ctx context.Context, projectID int64) ([]Task,
 	tasks := make([]Task, 0, len(rows))
 	for _, row := range rows {
 		task := Task{ID: row.ID, ProjectID: row.ProjectID, Seq: int(row.Seq), State: State(row.State), Profile: row.Profile, Harness: row.Harness, Model: row.Model, SkillsJSON: row.SkillsJson, DispatchRule: row.DispatchRule, PaneID: row.PaneID, PaneLabel: row.PaneLabel, PlanRevision: int(row.PlanRevision)}
-		db.attachPlanLoader(&task)
+		task.db = db
 		tasks = append(tasks, task)
 	}
 	return tasks, nil
@@ -2073,7 +2045,7 @@ func (db *DB) LiveTasks(ctx context.Context, projectID int64) ([]Task, error) {
 func (db *DB) taskFromLiveDB(row dbgen.LiveTasksRow) Task {
 	task := Task{
 		ID: row.ID, ProjectID: row.ProjectID, Seq: int(row.Seq), Type: row.Type, ReviewsTaskID: nullableInt64(row.ReviewsTaskID),
-		Title: row.Title, PRTitle: row.PrTitle, ShortName: row.ShortName, State: State(row.State), MembersJSON: row.MembersJson.String, Profile: row.Profile, Harness: row.Harness, Model: row.Model, SkillsJSON: row.SkillsJson, DispatchRule: row.DispatchRule,
+		Title: row.Title, PRTitle: row.PrTitle, ShortName: row.ShortName, State: State(row.State), Profile: row.Profile, Harness: row.Harness, Model: row.Model, SkillsJSON: row.SkillsJson, DispatchRule: row.DispatchRule,
 		MergeMode: row.MergeMode, AutonomyReview: row.AutonomyReview, AutonomyMerge: row.AutonomyMerge, Branch: row.Branch, BaseRef: row.BaseRef,
 		TargetBranch: row.TargetBranch, WorktreePath: row.WorktreePath, Launches: int(row.Launches), GatedSHA: row.GatedSha,
 		HerdrWorkspaceID: row.HerdrWorkspaceID, PaneID: row.PaneID, PaneLabel: row.PaneLabel, AgentName: row.AgentName, AgentSession: row.AgentSession,
@@ -2084,7 +2056,7 @@ func (db *DB) taskFromLiveDB(row dbgen.LiveTasksRow) Task {
 		ReportManifestJSON: row.ReportManifestJson, ContainmentMode: row.ContainmentMode, ContainmentPath: row.ContainmentPath,
 		ContainmentMarker: row.ContainmentMarker, PaneShellIdentity: row.PaneShellIdentity,
 	}
-	db.attachPlanLoader(&task)
+	task.db = db
 	return task
 }
 
@@ -2101,7 +2073,7 @@ func (db *DB) taskFromDB(row dbgen.Task) Task {
 		reviewsTaskID = row.ReviewsTaskID.Int64
 	}
 	task := Task{ID: row.ID, ProjectID: row.ProjectID, Seq: int(row.Seq), Type: row.Type, ReviewsTaskID: reviewsTaskID,
-		Title: row.Title, PRTitle: row.PrTitle, ShortName: row.ShortName, State: State(row.State), CloseReason: row.CloseReason, Profile: row.Profile, Harness: row.Harness, Model: row.Model, SkillsJSON: row.SkillsJson, DispatchRule: row.DispatchRule, MembersJSON: row.MembersJson.String, PlanJSON: row.PlanJson, PlanRevision: int(row.PlanRevision),
+		Title: row.Title, PRTitle: row.PrTitle, ShortName: row.ShortName, State: State(row.State), CloseReason: row.CloseReason, Profile: row.Profile, Harness: row.Harness, Model: row.Model, SkillsJSON: row.SkillsJson, DispatchRule: row.DispatchRule, PlanJSON: row.PlanJson, PlanRevision: int(row.PlanRevision),
 		MergeMode: row.MergeMode, AutonomyReview: row.AutonomyReview, AutonomyMerge: row.AutonomyMerge,
 		Branch: row.Branch, BaseRef: row.BaseRef, TargetBranch: row.TargetBranch, WorktreePath: row.WorktreePath, Launches: int(row.Launches), GatedSHA: row.GatedSha,
 		HerdrWorkspaceID: row.HerdrWorkspaceID, PaneID: row.PaneID, PaneLabel: row.PaneLabel,
@@ -2111,22 +2083,8 @@ func (db *DB) taskFromDB(row dbgen.Task) Task {
 		ReportKind: row.ReportKind, ReportDigest: row.ReportDigest, ReportManifestJSON: row.ReportManifestJson,
 		ContainmentMode: row.ContainmentMode, ContainmentPath: row.ContainmentPath, ContainmentMarker: row.ContainmentMarker,
 		PaneShellIdentity: row.PaneShellIdentity, QueuePriority: row.QueuePriority}
-	db.attachPlanLoader(&task)
+	task.db = db
 	return task
-}
-
-func (db *DB) attachPlanLoader(task *Task) {
-	if task.PlanJSON == "" && task.PlanRevision < 1 {
-		return
-	}
-	task.planLoader = func(data string, revision int) (*Plan, error) {
-		if data == "" {
-			if err := db.QueryRow(`SELECT plan_json FROM tasks WHERE id=? AND plan_revision=?`, task.ID, revision).Scan(&data); err != nil {
-				return nil, err
-			}
-		}
-		return db.loadAdmittedPlan(data)
-	}
 }
 
 func (db *DB) UpdateTaskPaneShellIdentity(ctx context.Context, taskID int64, identity string) error {

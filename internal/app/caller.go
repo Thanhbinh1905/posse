@@ -67,7 +67,7 @@ func (s *Service) configCaller(ctx context.Context, db *store.DB) caller {
 	}
 	if dir, err := currentDir(); err == nil {
 		if task, err := taskForPath(ctx, db, dir); err == nil {
-			plan, planErr := task.AdmittedPlan()
+			plan, planErr := task.AdmittedBrief()
 			if planErr != nil {
 				return caller{role: "agent", projectID: task.ProjectID}
 			}

@@ -20,7 +20,7 @@ func isGitMetadataPath(path string) bool {
 }
 
 func isWorkspaceControlPath(path string) bool {
-	return oneOfString(path, "report.md", "brief.md", "launch.md", "relaunch.md", "findings.toon")
+	return oneOfString(path, "report.md", "brief.md", "admitted.md", "launch.md", "relaunch.md", "findings.toon")
 }
 
 func workspaceRelativePathWithin(root, path string) bool {
@@ -175,7 +175,7 @@ func walkReportFiles(root string, visit func(path, relative string) error) error
 func taskMetadataPath(name string) bool {
 	first, _, _ := strings.Cut(filepath.ToSlash(name), "/")
 	return oneOfString(first, "harness-home", "events", "inputs", "agent-launch.sh", skillUseMarker, legacySkillHookMarker,
-		"brief.md", "launch.md", "relaunch.md", "findings.toon", "findings.json", "task.toml", "task.toml.lock", reportBundleManifestName)
+		"brief.md", "admitted.md", "launch.md", "relaunch.md", "findings.toon", "findings.json", "task.toml", "task.toml.lock", reportBundleManifestName)
 }
 
 func reportAttachments(home string, project store.Project, task store.Task) ([]string, error) {

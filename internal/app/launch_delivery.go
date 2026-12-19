@@ -214,30 +214,27 @@ func frozenTaskMembers(project store.Project, task store.Task, plan *store.Plan,
 	return members, nil
 }
 
-// frozenLaunchConfig overlays the admitted Profile, kind and Pool onto cfg so a
-// launch never depends on config edited after admission.
-func frozenLaunchConfig(cfg config.Config, plan *store.Plan) (config.Config, dispatch.Resolution) {
-	frozen := cfg
-	frozen.Kinds = make(map[string]config.Kind, len(cfg.Kinds)+1)
-	for name, kind := range cfg.Kinds {
-		frozen.Kinds[name] = kind
-	}
-	frozen.Profiles = make(map[string]config.Profile, len(cfg.Profiles)+1)
-	for name, profile := range cfg.Profiles {
-		frozen.Profiles[name] = profile
-	}
-	frozen.Kinds[plan.Launch.Profile.Kind] = plan.Launch.Kind
-	frozen.Profiles[plan.Launch.ProfileName] = plan.Launch.Profile
-	frozen.Pool = plan.Pool
-	return frozen, dispatch.Resolution{Profile: plan.Launch.ProfileName, Rule: plan.Launch.DispatchRule, Resolved: plan.Launch.Profile}
-}
-
 // admitQueuedTask launches one queued Task once capacity allows. A foreground
 // command is killed with its caller, so with DetachQueuedLaunch the launch runs
 // in its own session and the caller only waits for it; an interrupted start
 // would otherwise leave a Sandbox and a pane without a Worker.
 func (s *Service) admitQueuedTask(ctx context.Context, db *store.DB, home string, project store.Project, cfg config.Config, queued store.Task, plan *store.Plan, inline bool) (bool, error) {
-	command := agentCLIName(plan.Launch.Profile.Kind)
+	profile, ok := dispatch.StoredProfile(cfg, queued.Profile, queued.DispatchRule)
+	if !ok {
+		return false, cli.Fail("config_invalid", "Task Profile "+queued.Profile+" no longer exists")
+	}
+	resolution := dispatch.Resolution{Profile: queued.Profile, Rule: queued.DispatchRule, Resolved: profile}
+	launch, err := resolveLaunch(resolution, cfg.Kinds)
+	if err != nil {
+		return false, err
+	}
+	plan.Launch = launch
+	updated, err := selectReconfiguredLaunchInputs(*plan, cfg)
+	if err != nil {
+		return false, err
+	}
+	plan = &updated
+	command := agentCLIName(profile.Kind)
 	if _, err := lookPathOutsidePrivateHomes(command, home); err != nil {
 		summary := fmt.Sprintf("Queued Task %s cannot start because %s is unavailable; repair the User shell PATH or install the harness, then Watch will retry", taskIDString(queued.Seq), command)
 		if _, err := db.RaiseNotice(ctx, store.Notice{ProjectID: project.ID, TaskID: queued.ID, Kind: "task_stuck", Summary: summary, DataJSON: `{"posture":"harness_unavailable"}`, CreatedAt: currentTime()}, "harness_unavailable:"+command); err != nil {
@@ -289,9 +286,9 @@ func (s *Service) admitQueuedTask(ctx context.Context, db *store.DB, home string
 	if err != nil {
 		return false, err
 	}
-	frozenCfg, resolution := frozenLaunchConfig(cfg, plan)
+
 	launchCtx := &axi.Context{Context: ctx}
-	launchErr := s.launchAdmittedTask(launchCtx, db, home, project, frozenCfg, task, task.ID, task.Seq, intent, *plan, brief, briefBytes, resolution, plan.Delivery, task.ShortName, members, false)
+	launchErr := s.launchAdmittedTask(launchCtx, db, home, project, cfg, task, task.ID, task.Seq, intent, *plan, brief, briefBytes, resolution, plan.Delivery, task.ShortName, members, false)
 	finishErr := db.FinishAction(ctx, intent.ID, intent.ProcessID)
 	if launchErr != nil {
 		return false, launchErr

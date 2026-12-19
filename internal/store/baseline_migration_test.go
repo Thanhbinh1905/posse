@@ -11,7 +11,7 @@ import (
 func prepareSupportedHomeAtVersion(t *testing.T, db *DB, version int64) {
 	t.Helper()
 	ctx := context.Background()
-	for _, name := range []string{"20261219015514_brief_columns.sql", "20261216090000_three_task_states.sql"} {
+	for _, name := range []string{"20261219220334_task_launch_columns.sql", "20261219015514_brief_columns.sql", "20261216090000_three_task_states.sql"} {
 		migration, err := migrationFiles.ReadFile("migrations/" + name)
 		if err != nil {
 			t.Fatal(err)
