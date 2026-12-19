@@ -922,7 +922,8 @@ func (s *Service) waitAgent(ctx context.Context, paneID string, anyStatus bool) 
 }
 
 func (s *Service) failSpawn(ctx context.Context, db *store.DB, project store.Project, id int64, title, reason string) error {
-	if task, err := db.TaskByID(ctx, project.ID, id); err == nil {
+	task, err := db.TaskByID(ctx, project.ID, id)
+	if err == nil {
 		// A written launch Brief and an initialized Sandbox let relaunch resume
 		// the same Task and branch. Earlier failures still release the Sandbox.
 		home, homeErr := s.homePath()
@@ -956,11 +957,10 @@ func (s *Service) failSpawn(ctx context.Context, db *store.DB, project store.Pro
 				reason += "; clearing Sandbox path failed: " + err.Error()
 			}
 		}
-	}
-	if _, err := db.AddSignal(ctx, id, "fail", reason, map[string]string{"source": "start"}); err != nil {
+	} else {
 		return err
 	}
-	if _, err := db.CreateNotice(ctx, store.Notice{ProjectID: project.ID, TaskID: id, Kind: "task_failed", Summary: title + " failed to start", DataJSON: `{}`}); err != nil {
+	if _, err := db.Declare(ctx, task, store.Declaration{Verb: "fail", Note: reason, Summary: title + " failed to start", Data: map[string]any{"source": "start"}}); err != nil {
 		return err
 	}
 	if err := s.regenerateProjects(ctx, db); err != nil {

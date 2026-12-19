@@ -68,7 +68,7 @@ func (f reviewVerdictFixture) task(t *testing.T, id int64) Task {
 func (f reviewVerdictFixture) signalCount(t *testing.T, id int64) int {
 	t.Helper()
 	var count int
-	if err := f.db.QueryRowContext(f.ctx, `SELECT COUNT(*) FROM signals WHERE task_id=?`, id).Scan(&count); err != nil {
+	if err := f.db.QueryRowContext(f.ctx, `SELECT COUNT(*) FROM events WHERE task_id=? AND kind IN ('done','ask','fail')`, id).Scan(&count); err != nil {
 		t.Fatal(err)
 	}
 	return count

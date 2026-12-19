@@ -40,7 +40,7 @@ func seedProductionHistory(t *testing.T, f *prLifecycleFixture) {
 		}
 		taskID, _ := result.LastInsertId()
 		for signal := range 6 {
-			exec(`INSERT INTO signals(task_id,verb,note,at) VALUES(?,?,?,?)`, taskID, "ask", fmt.Sprintf("historical progress %d", signal), at+int64(signal))
+			exec(`INSERT INTO events(task_id,kind,data_json,received_at) VALUES(?,?,json_object('note',?),?)`, taskID, "ask", fmt.Sprintf("historical progress %d", signal), at+int64(signal))
 		}
 		exec(`INSERT INTO pr_observations(project_id,task_id,pr_url,head_sha,state,checks,observed_at) VALUES(?,?,?,?,?,?,?)`,
 			f.project.ID, taskID, fmt.Sprintf("https://github.com/acme/shop/pull/%d", seq), fmt.Sprintf("%040d", seq), "OPEN", "SUCCESS", at)

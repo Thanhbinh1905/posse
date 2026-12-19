@@ -30,9 +30,7 @@ func pendingFixture(t *testing.T) (string, store.Project, store.Decision) {
 		}
 		ids[seq] = id
 	}
-	if _, err := db.AddSignal(ctx, ids[1], "ask", "Which schema wins?", nil); err != nil {
-		t.Fatal(err)
-	}
+	seedDeclaration(t, db, ids[1], "ask", "Which schema wins?", nil)
 	decision, err := db.RaiseDecision(ctx, store.DecisionRequest{ProjectID: project.ID, TaskID: ids[2], Origin: "test:2", Kind: "question", Question: "Spec or code?", Options: []string{"spec", "code"}})
 	if err != nil {
 		t.Fatal(err)
@@ -229,7 +227,7 @@ func TestNeedsYouListsIdleSlotHolderWhileAnotherTaskWaits(t *testing.T) {
 		t.Fatal(err)
 	}
 	long := time.Now().Add(-3 * time.Hour).UnixMilli()
-	for _, statement := range []string{`UPDATE signals SET at=?`, `UPDATE tasks SET created_at=?`} {
+	for _, statement := range []string{`UPDATE events SET received_at=? WHERE kind IN ('done','ask','fail')`, `UPDATE tasks SET created_at=?`} {
 		if _, err := db.ExecContext(ctx, statement, long); err != nil {
 			t.Fatal(err)
 		}

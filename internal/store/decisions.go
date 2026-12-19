@@ -136,7 +136,7 @@ func (db *DB) ApprovedMergeQuote(ctx context.Context, taskID int64) (string, err
 	var quote string
 	err := db.QueryRowContext(ctx, `SELECT d.user_quote FROM decisions d JOIN tasks t ON t.id=d.task_id
 		WHERE d.task_id=? AND d.kind='merge' AND d.origin NOT LIKE 'authority:%' AND d.answer='approve' AND d.obsolete_at=0 AND `+currentDoneSQL+`
-		AND d.created_at>=(SELECT MAX(at) FROM signals WHERE task_id=t.id AND verb='done')
+		AND d.created_at>=(SELECT MAX(received_at) FROM events WHERE task_id=t.id AND kind='done')
 		ORDER BY d.id DESC LIMIT 1`, taskID).Scan(&quote)
 	if errors.Is(err, ErrNotFound) {
 		return "", nil
@@ -207,7 +207,7 @@ func (db *DB) Decision(ctx context.Context, projectID, id int64) (Decision, erro
 	return decisionRow(db.QueryRowContext(ctx, decisionSelect+` WHERE project_id=? AND id=? AND kind<>'workflow_stage'`, projectID, id))
 }
 
-const declaredHeadSQL = `COALESCE(json_extract((SELECT data_json FROM signals WHERE task_id=t.id AND verb='done' ORDER BY id DESC LIMIT 1),'$.heads.""'),t.gated_sha)`
+const declaredHeadSQL = `COALESCE(json_extract((SELECT data_json FROM events WHERE task_id=t.id AND kind='done' ORDER BY id DESC LIMIT 1),'$.heads.""'),t.gated_sha)`
 
 const mergeNotReadySQL = `(t.landed_ref<>'' OR NOT ` + currentDoneSQL + ` OR EXISTS(
 			SELECT 1 FROM task_repos r JOIN pr_observations p ON p.task_id=r.task_id AND p.repo=r.repo AND p.pr_url=r.pr_url

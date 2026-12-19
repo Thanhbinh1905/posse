@@ -40,13 +40,13 @@ func declareForTest(ctx context.Context, db *store.DB, taskID int64, old string)
 		if _, err := db.ExecContext(ctx, `UPDATE tasks SET state='active' WHERE id=?`, taskID); err != nil {
 			return err
 		}
-		_, err := db.ExecContext(ctx, `INSERT INTO signals(task_id,verb,note,at) SELECT ?,?,COALESCE((SELECT note FROM signals WHERE task_id=? AND verb=? ORDER BY id DESC LIMIT 1),''),MAX(?,COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id=?),0),COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id=?),0))+1`, taskID, verb, taskID, verb, time.Now().UnixMilli(), taskID, taskID)
+		_, err := db.ExecContext(ctx, `INSERT INTO events(task_id,kind,data_json,received_at) SELECT ?,?,COALESCE((SELECT data_json FROM events WHERE task_id=? AND kind=? ORDER BY id DESC LIMIT 1),'{}'),MAX(?,COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id=?),0),COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id=?),0))+1`, taskID, verb, taskID, verb, time.Now().UnixMilli(), taskID, taskID)
 		return err
 	}
 	if _, err := db.ExecContext(ctx, `UPDATE tasks SET state='active' WHERE id=?`, taskID); err != nil {
 		return err
 	}
-	if _, err := db.ExecContext(ctx, `UPDATE signals SET at=0 WHERE task_id=? AND verb IN ('done','ask','fail')`, taskID); err != nil || old == "spawning" {
+	if _, err := db.ExecContext(ctx, `UPDATE events SET received_at=0 WHERE task_id=? AND kind IN ('done','ask','fail')`, taskID); err != nil || old == "spawning" {
 		return err
 	}
 	_, err := db.ExecContext(ctx, `INSERT INTO events(received_at,source,name,kind,project_id,task_id,pane_id,data_json) SELECT 0,'test','test','turn_start',project_id,id,'','{}' FROM tasks WHERE id=?`, taskID)

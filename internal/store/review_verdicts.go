@@ -93,8 +93,8 @@ func (db *DB) bindReview(ctx context.Context, task Task, d *Declaration) error {
 }
 
 // A repeated done cannot replace a verdict. Only a new Review can supersede it.
-const reviewDone = `SELECT s.task_id,s.id,s.data_json FROM tasks t JOIN signals s ON s.id=(
-	SELECT id FROM signals WHERE task_id=t.id AND verb='done' AND json_extract(data_json,'$.verdict') IS NOT NULL ORDER BY id LIMIT 1
+const reviewDone = `SELECT s.task_id,s.id,s.data_json FROM tasks t JOIN events s ON s.id=(
+	SELECT id FROM events WHERE task_id=t.id AND kind='done' AND json_extract(data_json,'$.verdict') IS NOT NULL ORDER BY id LIMIT 1
 ) WHERE t.type='review'`
 
 func scanReview(row interface{ Scan(...any) error }) (ReviewVerdict, error) {

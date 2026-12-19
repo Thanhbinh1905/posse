@@ -303,11 +303,9 @@ func TestGreenhouseMergeUsesPullRequestLifecycle(t *testing.T) {
 	if err := fixture.db.SetTaskGatedSHA(ctx, fixture.task.ID, fixture.headSHA); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fixture.db.AddSignal(ctx, fixture.task.ID, "done", "Greenhouse pipeline passed", map[string]any{
+	seedDeclaration(t, fixture.db, fixture.task.ID, "done", "Greenhouse pipeline passed", map[string]any{
 		"greenhouse_run_id": "run-1", "greenhouse_pending_head": fixture.headSHA, "pr_url": url,
-	}); err != nil {
-		t.Fatal(err)
-	}
+	})
 	if err := declareForTest(ctx, fixture.db, fixture.task.ID, "merging"); err != nil {
 		t.Fatal(err)
 	}
@@ -959,9 +957,7 @@ func newPRMergeFixture(t *testing.T, mode string, state store.State) *prMergeFix
 				t.Fatal(err)
 			}
 		}
-		if _, err := db.AddSignal(context.Background(), taskID, "done", "Worker completion summary", data); err != nil {
-			t.Fatal(err)
-		}
+		seedDeclaration(t, db, taskID, "done", "Worker completion summary", data)
 		if err := declareForTest(context.Background(), db, taskID, "done"); err != nil {
 			t.Fatal(err)
 		}

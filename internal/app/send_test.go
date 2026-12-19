@@ -1138,7 +1138,7 @@ func TestSendInterruptReportsInstructionsTheAbortedTurnLeftUnfinished(t *testing
 	}
 	now := time.Now().UnixMilli()
 	finished := deliver("Already answered", now-3000)
-	if _, err := db.ExecContext(ctx, `INSERT INTO signals(task_id,verb,note,data_json,at) VALUES(?,?,?,?,?)`, taskID, "done", "answered", "{}", now-2000); err != nil {
+	if _, err := db.ExecContext(ctx, `INSERT INTO events(task_id,kind,data_json,received_at) VALUES(?,?,json_object('note',?),?)`, taskID, "done", "answered", now-2000); err != nil {
 		t.Fatal(err)
 	}
 	aborted := deliver("Run the slow suite", now-1000)

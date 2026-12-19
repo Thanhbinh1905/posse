@@ -817,9 +817,7 @@ func TestForgeDetectionFailureRaisesOneProjectNoticeForMultipleTasks(t *testing.
 		{stateDone, stateMerging, "cli"},
 	} {
 		if transition.to == stateDone {
-			if _, err := fixture.db.AddSignal(ctx, secondID, "done", "Worker completed second PR", nil); err != nil {
-				t.Fatal(err)
-			}
+			seedDeclaration(t, fixture.db, secondID, "done", "Worker completed second PR", nil)
 		}
 		if err := declareForTest(ctx, fixture.db, secondID, string(transition.to)); err != nil {
 			t.Fatal(err)

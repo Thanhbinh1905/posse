@@ -430,8 +430,8 @@ func TestWorkerSignalAndNoticeRollBackTogether(t *testing.T) {
 	}
 	var signals, notices int
 	for query, destination := range map[string]*int{
-		`SELECT COUNT(*) FROM signals WHERE task_id=?`: &signals,
-		`SELECT COUNT(*) FROM notices WHERE task_id=?`: &notices,
+		`SELECT COUNT(*) FROM events WHERE task_id=? AND kind IN ('done','ask','fail')`: &signals,
+		`SELECT COUNT(*) FROM notices WHERE task_id=?`:                                  &notices,
 	} {
 		if err := db.QueryRowContext(ctx, query, taskID).Scan(destination); err != nil {
 			t.Fatal(err)

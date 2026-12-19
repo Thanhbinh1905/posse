@@ -39,7 +39,7 @@ func TestIdleSlotTasksRespectsPRReviewReadiness(t *testing.T) {
 			if err := declareForTest(ctx, db, readyID, "done"); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := db.ExecContext(ctx, `UPDATE signals SET at=1 WHERE task_id=?`, readyID); err != nil {
+			if _, err := db.ExecContext(ctx, `UPDATE events SET received_at=1 WHERE task_id=? AND kind IN ('done','ask','fail')`, readyID); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := db.ExecContext(ctx, `UPDATE tasks SET state='queued' WHERE id=?`, queuedID); err != nil {

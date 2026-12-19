@@ -82,7 +82,7 @@ func (db *DB) ClaimNudge(ctx context.Context, source, name, project, task, pane,
  SELECT ?,?,?,'nudge',t.project_id,t.id,?,? FROM tasks t JOIN projects p ON p.id=t.project_id
  WHERE p.name=? AND t.seq=? AND t.state='active' AND `+currentDeclarationSQL+`=''
  AND NOT EXISTS(SELECT 1 FROM events e WHERE e.task_id=t.id AND e.kind='nudge' AND e.received_at>MAX(
-  COALESCE((SELECT MAX(at) FROM signals WHERE task_id=t.id AND verb IN ('done','ask','fail')),0),
+  COALESCE((SELECT MAX(received_at) FROM events WHERE task_id=t.id AND kind IN ('done','ask','fail')),0),
   COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id=t.id),0),
   COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id=t.id AND kind IN ('launch','relaunch')),0)))
  AND NOT EXISTS(SELECT 1 FROM messages WHERE task_id=t.id AND status='queued')
