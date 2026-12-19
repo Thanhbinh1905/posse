@@ -1758,39 +1758,6 @@ func (db *DB) HasPendingTaskInstructions(ctx context.Context, taskID int64) (boo
 	return hasPendingTaskInstructions(ctx, db.DB, taskID)
 }
 
-func (db *DB) PendingTaskInstructions(ctx context.Context, taskID int64) ([]Message, error) {
-	return db.pendingTaskInstructions(ctx, taskID, "")
-}
-
-func (db *DB) HasPendingReleaseBlockingInstructions(ctx context.Context, taskID int64) (bool, error) {
-	var pending bool
-	err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM messages m WHERE m.task_id=? AND m.status IN (`+pendingInstructionStatuses+`)
-AND (m.status IN ('claimed','interrupting') OR NOT EXISTS (SELECT 1 FROM validation_fix_rounds r WHERE r.message_id=m.id)))`, taskID).Scan(&pending)
-	return pending, err
-}
-
-func (db *DB) PendingReleaseBlockingInstructions(ctx context.Context, taskID int64) ([]Message, error) {
-	return db.pendingTaskInstructions(ctx, taskID, `AND (m.status IN ('claimed','interrupting') OR NOT EXISTS (SELECT 1 FROM validation_fix_rounds r WHERE r.message_id=m.id))`)
-}
-
-func (db *DB) pendingTaskInstructions(ctx context.Context, taskID int64, extraWhere string) ([]Message, error) {
-	rows, err := db.QueryContext(ctx, `SELECT m.id, m.task_id, m.body, m.created_at, COALESCE(m.delivered_at, 0), m.status, m.wait_for_idle
-FROM messages m WHERE m.task_id=? AND m.status IN (`+pendingInstructionStatuses+`) `+extraWhere+` ORDER BY m.created_at, m.id`, taskID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	messages := []Message{}
-	for rows.Next() {
-		var message Message
-		if err := rows.Scan(&message.ID, &message.TaskID, &message.Body, &message.CreatedAt, &message.DeliveredAt, &message.Status, &message.WaitForIdle); err != nil {
-			return nil, err
-		}
-		messages = append(messages, message)
-	}
-	return messages, rows.Err()
-}
-
 func (db *DB) UndeliveredTaskMessages(ctx context.Context, taskID int64) ([]Message, error) {
 	rows, err := db.QueryContext(ctx, `SELECT id, task_id, body, created_at, COALESCE(delivered_at, 0), status, wait_for_idle
 FROM messages WHERE task_id=? AND status IN ('queued', 'claimed', 'interrupting', 'undeliverable', 'withdrawn') ORDER BY created_at, id`, taskID)

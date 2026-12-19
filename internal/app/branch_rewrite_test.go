@@ -12,8 +12,6 @@ import (
 
 const rewriteQuote = "approve hết nhé"
 
-// newPublishedRewriteFixture publishes a quick-review PR Task, records a pass
-// for the published head and delivers a fix instruction bound to that head.
 func newPublishedRewriteFixture(t *testing.T) *prMergeFixture {
 	t.Helper()
 	f := newPRMergeFixture(t, "pr", stateWorking)
@@ -22,7 +20,6 @@ func newPublishedRewriteFixture(t *testing.T) *prMergeFixture {
 		t.Fatalf("first publish: %d %s %s", code, output, stderr)
 	}
 	recordCandidateReviewPass(t, f, f.headSHA)
-	queueDeliveredValidationFix(t, f)
 	currentTask, err := f.db.TaskByID(context.Background(), f.project.ID, f.task.ID)
 	if err != nil {
 		t.Fatal(err)
