@@ -6,14 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/cli"
-	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
@@ -328,41 +326,6 @@ func validatePullRequestOrigin(ctx context.Context, root, value string) error {
 		return cli.Fail("gh_failed", "pull request does not belong to the Project origin repository", fmt.Sprintf("Use a pull request for %s/%s on %s", origin.Owner, origin.Repo, origin.Host))
 	}
 	return nil
-}
-
-func (s *Service) retrySpecReadyChecks(ctx context.Context, db *store.DB, project store.Project, cfg config.Config) error {
-	active, err := db.TasksInState(ctx, project.ID, store.StateActive)
-	if err != nil {
-		return err
-	}
-	merged := slices.DeleteFunc(active, func(task store.Task) bool { return !task.Merged() })
-	var forge repositoryForge
-	var forgeErr error
-	var failures []error
-	resolved := false
-	for _, task := range merged {
-		checked, err := db.SpecReadyChecked(ctx, task.ID)
-		if err != nil {
-			return err
-		}
-		if checked || task.PRURL == "" {
-			continue
-		}
-		if !resolved {
-			forge, forgeErr = forgeForRepository(ctx, project.Root, cfg, "")
-			resolved = true
-		}
-		err = forgeErr
-		if err == nil {
-			err = s.raiseSpecReadyToDeliver(ctx, db, project, task, forge)
-		}
-		if err != nil {
-			failures = append(failures, err)
-		} else if err := db.MarkSpecReadyChecked(ctx, task.ID); err != nil {
-			return err
-		}
-	}
-	return errors.Join(failures...)
 }
 
 func pullRequestDisplay(ctx context.Context, db *store.DB, task store.Task) (map[string]any, string, error) {

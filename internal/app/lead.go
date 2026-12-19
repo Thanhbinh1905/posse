@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/cli"
@@ -378,31 +377,14 @@ func (s *Service) upCore(ctx *axi.Context, parsed upArgs) (returnErr error) {
 		}
 		warnUnprotectedBranch(ctx, home, project, cfg)
 	}
-	now := time.Now()
-	claimed, err := db.ClaimLeadStart(ctx.Context, project.ID, now.UnixMilli(), now.Add(-2*time.Minute).UnixMilli(), "up", os.Getpid())
+	lock, err := acquireLeadLock(ctx.Context, home, project.Name)
+	if errors.Is(err, store.ErrBusy) {
+		return cli.Fail("lead_starting", "Project "+project.Name+" is already starting a Lead").WithRetry(true)
+	}
 	if err != nil {
 		return err
 	}
-	if !claimed {
-		claim, claimErr := db.LeadStartClaim(ctx.Context, project.ID)
-		if claimErr != nil {
-			return claimErr
-		}
-		expiresAt := time.UnixMilli(claim.ClaimedAt).Add(2 * time.Minute)
-		remaining := time.Until(expiresAt).Round(time.Second)
-		if remaining < 0 {
-			remaining = 0
-		}
-		message := fmt.Sprintf("Project %s Lead start is held by %s (pid %d), claimed at %s; claim expires at %s (in %s)", project.Name, claim.Holder, claim.PID, time.UnixMilli(claim.ClaimedAt).Format(time.RFC3339), expiresAt.Format(time.RFC3339), remaining)
-		return cli.Fail("lead_starting", message).WithRetry(true)
-	}
-	defer func() {
-		releaseCtx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		defer cancel()
-		if releaseErr := db.ReleaseLeadStart(releaseCtx, project.ID, "up", os.Getpid()); releaseErr != nil {
-			returnErr = errors.Join(returnErr, fmt.Errorf("release Lead start claim: %w", releaseErr))
-		}
-	}()
+	defer lock.Close()
 	var snapshot herdr.Snapshot
 	if registered {
 		// With no Lead workspace left (`posse down`, a closed group or a
@@ -428,7 +410,7 @@ func (s *Service) upCore(ctx *axi.Context, parsed upArgs) (returnErr error) {
 				}
 			}
 		}
-		runtimeResult, err := s.reconcileProject(ctx.Context, db, project, cfg)
+		runtimeResult, err := s.reconcileProject(ctx.Context, db, project, cfg, true)
 		if err != nil {
 			return herdrError(err)
 		}

@@ -29,7 +29,7 @@ func TestApprovedDiscardRefusesWorkerChangedBeforeIntent(t *testing.T) {
 		t.Fatalf("stale cancellation changed custody: %#v %v", sandbox, err)
 	}
 	var approvals int
-	if err := f.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM approvals WHERE task_id=? AND action='discard'`, original.ID).Scan(&approvals); err != nil || approvals != 0 {
+	if err := f.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM decisions WHERE origin LIKE 'authority:%' AND answer='approve' AND task_id=? AND kind='discard'`, original.ID).Scan(&approvals); err != nil || approvals != 0 {
 		t.Fatalf("stale cancellation recorded approval: %d %v", approvals, err)
 	}
 }

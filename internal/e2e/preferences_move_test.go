@@ -46,7 +46,7 @@ func TestApprovedLeadPreferencesMove(t *testing.T) {
 				}
 				var projectID int64
 				var key, action, value, recordedQuote string
-				if err := f.db.QueryRowContext(context.Background(), `SELECT project_id,key,action,value,user_quote FROM config_approvals`).Scan(&projectID, &key, &action, &value, &recordedQuote); err != nil {
+				if err := f.db.QueryRowContext(context.Background(), `SELECT project_id,json_extract(data_json,'$.key'),json_extract(data_json,'$.action'),json_extract(data_json,'$.value'),json_extract(data_json,'$.user_quote') FROM events WHERE kind='config_set'`).Scan(&projectID, &key, &action, &value, &recordedQuote); err != nil {
 					t.Fatal(err)
 				}
 				if projectID != f.project.ID || key != "preferences."+role || action != "move" || value != target || recordedQuote != quote {
@@ -69,7 +69,7 @@ func TestApprovedLeadPreferencesMove(t *testing.T) {
 		assertMoveFile(t, legacy, "legacy bytes\n")
 		assertMoveFile(t, target, "canonical bytes\n")
 		var count int
-		if err := f.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM config_approvals`).Scan(&count); err != nil || count != 0 {
+		if err := f.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM events WHERE kind='config_set'`).Scan(&count); err != nil || count != 0 {
 			t.Fatalf("destination refusal recorded %d approvals, err=%v", count, err)
 		}
 	})
@@ -81,7 +81,7 @@ func TestApprovedLeadPreferencesMove(t *testing.T) {
 		legacy := filepath.Join(root, "playbook", "lead.md")
 		target := filepath.Join(root, "preferences", "lead.md")
 		writeMoveFixtureFile(t, legacy, []byte(content))
-		if _, err := f.db.ExecContext(context.Background(), `CREATE TRIGGER reject_preference_move BEFORE INSERT ON config_approvals WHEN NEW.action='move' BEGIN SELECT RAISE(ABORT, 'approval blocked'); END`); err != nil {
+		if _, err := f.db.ExecContext(context.Background(), `CREATE TRIGGER reject_preference_move BEFORE INSERT ON events WHEN NEW.kind='config_set' AND json_extract(NEW.data_json,'$.action')='move' BEGIN SELECT RAISE(ABORT, 'approval blocked'); END`); err != nil {
 			t.Fatal(err)
 		}
 		output, err := runLeadPreferenceMove(f, f.repo, "config", "set", "preferences", "--move", "lead", "--project", "shop", "--user-approved", quote)
@@ -93,7 +93,7 @@ func TestApprovedLeadPreferencesMove(t *testing.T) {
 			t.Fatalf("destination remains after approval failure: %v", err)
 		}
 		var count int
-		if err := f.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM config_approvals`).Scan(&count); err != nil || count != 0 {
+		if err := f.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM events WHERE kind='config_set'`).Scan(&count); err != nil || count != 0 {
 			t.Fatalf("failed approval recorded %d approvals, err=%v", count, err)
 		}
 	})

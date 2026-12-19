@@ -326,8 +326,17 @@ func (s *Service) projectByName(ctx context.Context, db *store.DB, name string) 
 	return project, err
 }
 
-func (s *Service) reconcileProject(ctx context.Context, db *store.DB, project store.Project, cfg config.Config) (runtime.RunResult, error) {
+func (s *Service) reconcileProject(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, userStart bool) (runtime.RunResult, error) {
 	result, err := runtime.Run(ctx, db, s.Herdr, project.ID, time.Now(), taskUsageRecorder(db, cfg))
+	if userStart && store.IsOnlyBusy(err) {
+		observeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		err = retryBusy(observeCtx, 25, commandContentionDelay, func() error {
+			var runErr error
+			result, runErr = runtime.Run(observeCtx, db, s.Herdr, project.ID, time.Now(), taskUsageRecorder(db, cfg))
+			return runErr
+		})
+		cancel()
+	}
 	if err == nil {
 		err = observeLeadAgent(ctx, db, project, result.Snapshot)
 	}
@@ -489,7 +498,7 @@ func (s *Service) prepareProjectWithOptions(ctx context.Context, db *store.DB, p
 			var result runtime.RunResult
 			var runErr error
 			if options.allowRecovery {
-				result, runErr = s.reconcileProject(ctx, db, project, cfg)
+				result, runErr = s.reconcileProject(ctx, db, project, cfg, false)
 			} else {
 				result, runErr = runtime.Run(ctx, db, s.Herdr, project.ID, time.Now(), usageRecorder)
 				if runErr == nil {

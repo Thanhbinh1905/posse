@@ -264,6 +264,10 @@ func (s *Service) queueRefresh(ctx context.Context, db *store.DB, task store.Tas
 }
 
 func (s *Service) raiseMergeReady(ctx context.Context, db *store.DB, project store.Project) error {
+	cfg, err := config.LoadReadOnly(s.Home, project.Name)
+	if err != nil {
+		return configError(err)
+	}
 	tasks, err := db.Tasks(ctx, project.ID, false)
 	if err != nil {
 		return err
@@ -302,7 +306,7 @@ func (s *Service) raiseMergeReady(ctx context.Context, db *store.DB, project sto
 		if err != nil {
 			return err
 		}
-		if exists || slices.ContainsFunc(members, func(m mergeMember) bool {
+		if !exists && slices.ContainsFunc(members, func(m mergeMember) bool {
 			return m.changed && !m.merged() && m.task.MergeMode == "greenhouse" && greenhouseCIReady(ctx, s.Home, m.task.WorktreePath, m.head) != nil
 		}) {
 			continue
@@ -312,7 +316,11 @@ func (s *Service) raiseMergeReady(ctx context.Context, db *store.DB, project sto
 		if len(members) == 1 && members[0].repo == nil {
 			data["head_sha"] = members[0].head
 		}
-		if err := db.CreateNoticeOnce(ctx, store.Notice{ProjectID: project.ID, TaskID: task.ID, Kind: "merge_ready", Summary: summary, DataJSON: marshalJSON(data), CreatedAt: time.Now().UnixMilli()}, key); err != nil {
+		plan, err := task.AdmittedPlan()
+		if err != nil {
+			return admittedPlanFailure(err)
+		}
+		if err := db.RecordMergeReady(ctx, store.Notice{ProjectID: project.ID, TaskID: task.ID, Summary: summary, DataJSON: marshalJSON(data), CreatedAt: time.Now().UnixMilli()}, key, task.Title, mergeAuthorityAtAction(task, plan, cfg)); err != nil {
 			return err
 		}
 	}

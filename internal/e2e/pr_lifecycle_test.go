@@ -367,9 +367,6 @@ func TestExternalMergeDuringFollowUpWithMovedTaskBranch(t *testing.T) {
 	fixture.writeGraphQL(t, "pr1", "MERGED", "SUCCESS", "APPROVED", "MERGEABLE", merge, candidate.GatedSHA)
 	showAfterActiveTeardown(t, fixture, "t1")
 	current := fixture.mustTask(t, "t1")
-	if verified, err := fixture.db.WasVerifiedPRHead(context.Background(), current.ID, current.PRURL, movedTip); err != nil || verified {
-		t.Fatalf("moved local tip was recorded as verified PR head: %v %v", verified, err)
-	}
 	if legacyState(current) != stateTornDown || current.MergedRef != merge {
 		status, _ := gitCommand(fixture.env, candidate.WorktreePath, "status", "--porcelain", "--untracked-files=all", "--ignored")
 		diff, diffErr := gitCommand(fixture.env, candidate.WorktreePath, "diff", "--quiet", merge, "HEAD")
@@ -725,12 +722,7 @@ func TestMergeReadyDecisionBackfillsAfterDeferredReconciliation(t *testing.T) {
 	if err := fixture.db.QueryRowContext(context.Background(), `SELECT id FROM notices WHERE task_id=? AND kind='merge_ready' ORDER BY id DESC LIMIT 1`, task.ID).Scan(&noticeID); err != nil {
 		t.Fatalf("PR watch did not persist merge_ready while Task was merging: %v", err)
 	}
-	// Recreate the durable state of a deferred reconciliation that advanced the cursor
-	// before saving its Decision, after the PR watcher persisted the real Notice.
 	if _, err := fixture.db.ExecContext(context.Background(), `DELETE FROM decisions WHERE project_id=? AND origin=?`, fixture.project.ID, fmt.Sprintf("notice:%d", noticeID)); err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.db.AdvanceDecisionNoticeCursor(context.Background(), fixture.project.ID, noticeID); err != nil {
 		t.Fatal(err)
 	}
 	output = []byte(runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "status"))
@@ -839,7 +831,7 @@ func TestApprovedDiscardRefusesMergedPR(t *testing.T) {
 		t.Fatalf("merged PR was sent a close request: %s %v", calls, err)
 	}
 	var approvals int
-	if err := fixture.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM approvals WHERE task_id=? AND action='discard'`, task.ID).Scan(&approvals); err != nil || approvals != 0 {
+	if err := fixture.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM decisions WHERE origin LIKE 'authority:%' AND answer='approve' AND task_id=? AND kind='discard'`, task.ID).Scan(&approvals); err != nil || approvals != 0 {
 		t.Fatalf("merged PR refusal recorded %d discard approvals: %v", approvals, err)
 	}
 }

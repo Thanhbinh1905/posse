@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -114,21 +113,14 @@ func (s *Service) restartLead(ctx context.Context, db *store.DB, home string, pr
 	if err := refuseForeignLeadForProject(snapshot, project, os.Getenv("HERDR_PANE_ID")); err != nil {
 		return err
 	}
-	now := time.Now()
-	claimed, err := db.ClaimLeadStart(ctx, project.ID, now.UnixMilli(), now.Add(-2*time.Minute).UnixMilli(), "restore", os.Getpid())
+	lock, err := acquireLeadLock(ctx, home, project.Name)
+	if errors.Is(err, store.ErrBusy) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
-	if !claimed {
-		return nil
-	}
-	defer func() {
-		releaseCtx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		defer cancel()
-		if releaseErr := db.ReleaseLeadStart(releaseCtx, project.ID, "restore", os.Getpid()); releaseErr != nil {
-			returnErr = errors.Join(returnErr, fmt.Errorf("release Lead start claim: %w", releaseErr))
-		}
-	}()
+	defer lock.Close()
 	var current *herdr.Pane
 	leadLabel := project.LeadLabel
 	if leadLabel == "" {

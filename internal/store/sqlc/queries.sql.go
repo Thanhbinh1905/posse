@@ -110,65 +110,6 @@ func (q *Queries) ClearTaskGatedSHA(ctx context.Context, arg ClearTaskGatedSHAPa
 	return err
 }
 
-const countApproval = `-- name: CountApproval :one
-SELECT COUNT(*) FROM approvals WHERE task_id = ? AND action = ?
-`
-
-type CountApprovalParams struct {
-	TaskID int64
-	Action string
-}
-
-func (q *Queries) CountApproval(ctx context.Context, arg CountApprovalParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countApproval, arg.TaskID, arg.Action)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
-const insertApproval = `-- name: InsertApproval :exec
-INSERT INTO approvals(task_id, action, user_quote, at)
-VALUES (?, ?, ?, ?)
-`
-
-type InsertApprovalParams struct {
-	TaskID    int64
-	Action    string
-	UserQuote string
-	At        int64
-}
-
-func (q *Queries) InsertApproval(ctx context.Context, arg InsertApprovalParams) error {
-	_, err := q.db.ExecContext(ctx, insertApproval,
-		arg.TaskID,
-		arg.Action,
-		arg.UserQuote,
-		arg.At,
-	)
-	return err
-}
-
-const insertLeadStartClaim = `-- name: InsertLeadStartClaim :execresult
-INSERT INTO lead_start_claims(project_id, claimed_at, holder, pid) VALUES (?, ?, ?, ?)
-ON CONFLICT(project_id) DO NOTHING
-`
-
-type InsertLeadStartClaimParams struct {
-	ProjectID int64
-	ClaimedAt int64
-	Holder    string
-	Pid       int64
-}
-
-func (q *Queries) InsertLeadStartClaim(ctx context.Context, arg InsertLeadStartClaimParams) (sql.Result, error) {
-	return q.db.ExecContext(ctx, insertLeadStartClaim,
-		arg.ProjectID,
-		arg.ClaimedAt,
-		arg.Holder,
-		arg.Pid,
-	)
-}
-
 const insertNotice = `-- name: InsertNotice :execresult
 INSERT INTO notices(project_id, task_id, kind, summary, data_json, created_at, delivered_at, acked_at)
 VALUES (?, ?, ?, ?, ?, ?, NULL, NULL)
@@ -338,23 +279,6 @@ func (q *Queries) InsertTask(ctx context.Context, arg InsertTaskParams) (sql.Res
 		arg.WorkflowRunID,
 		arg.PlanRevision,
 	)
-}
-
-const leadStartClaim = `-- name: LeadStartClaim :one
-SELECT claimed_at, holder, pid FROM lead_start_claims WHERE project_id = ?
-`
-
-type LeadStartClaimRow struct {
-	ClaimedAt int64
-	Holder    string
-	Pid       int64
-}
-
-func (q *Queries) LeadStartClaim(ctx context.Context, projectID int64) (LeadStartClaimRow, error) {
-	row := q.db.QueryRowContext(ctx, leadStartClaim, projectID)
-	var i LeadStartClaimRow
-	err := row.Scan(&i.ClaimedAt, &i.Holder, &i.Pid)
-	return i, err
 }
 
 const liveTasks = `-- name: LiveTasks :many
@@ -1017,48 +941,6 @@ func (q *Queries) QueuedTaskIDs(ctx context.Context, projectID int64) ([]int64, 
 		return nil, err
 	}
 	return items, nil
-}
-
-const reclaimLeadStartClaim = `-- name: ReclaimLeadStartClaim :execresult
-UPDATE lead_start_claims SET claimed_at = ?, holder = ?, pid = ?
-WHERE project_id = ? AND claimed_at = ? AND holder = ? AND pid = ?
-`
-
-type ReclaimLeadStartClaimParams struct {
-	ClaimedAt   int64
-	Holder      string
-	Pid         int64
-	ProjectID   int64
-	ClaimedAt_2 int64
-	Holder_2    string
-	Pid_2       int64
-}
-
-func (q *Queries) ReclaimLeadStartClaim(ctx context.Context, arg ReclaimLeadStartClaimParams) (sql.Result, error) {
-	return q.db.ExecContext(ctx, reclaimLeadStartClaim,
-		arg.ClaimedAt,
-		arg.Holder,
-		arg.Pid,
-		arg.ProjectID,
-		arg.ClaimedAt_2,
-		arg.Holder_2,
-		arg.Pid_2,
-	)
-}
-
-const releaseLeadStart = `-- name: ReleaseLeadStart :exec
-DELETE FROM lead_start_claims WHERE project_id = ? AND holder = ? AND pid = ?
-`
-
-type ReleaseLeadStartParams struct {
-	ProjectID int64
-	Holder    string
-	Pid       int64
-}
-
-func (q *Queries) ReleaseLeadStart(ctx context.Context, arg ReleaseLeadStartParams) error {
-	_, err := q.db.ExecContext(ctx, releaseLeadStart, arg.ProjectID, arg.Holder, arg.Pid)
-	return err
 }
 
 const resetProgress = `-- name: ResetProgress :exec

@@ -98,18 +98,36 @@ func raiseDecisionTx(ctx context.Context, tx *writeTx, request DecisionRequest) 
 	return decision, nil
 }
 
-// ReviveMergeReadyDecision reopens an unanswered merge Decision after its Project grant is revoked.
-func (db *DB) ReviveMergeReadyDecision(ctx context.Context, projectID int64, origin string) error {
-	_, err := db.ExecContext(ctx, `UPDATE decisions SET obsolete_at=0,obsolete_reason=''
-		WHERE project_id=? AND origin=? AND kind='merge' AND answered_at=0 AND obsolete_at>0 AND obsolete_reason=?`, projectID, origin, MergeGrantDecisionObsoleteReason)
-	return err
-}
-
-// ObsoletePendingMergeReadyDecisions retires unanswered merge Decisions with the supplied reason.
-func (db *DB) ObsoletePendingMergeReadyDecisions(ctx context.Context, taskID int64, reason string) error {
-	_, err := db.ExecContext(ctx, `UPDATE decisions SET obsolete_at=?,obsolete_reason=?
-		WHERE task_id=? AND kind='merge' AND answered_at=0 AND obsolete_at=0`, time.Now().UnixMilli(), reason, taskID)
-	return err
+func (db *DB) RecordMergeReady(ctx context.Context, n Notice, key, title string, automatic bool) error {
+	tx, err := db.beginTxWithRetry(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var id int64
+	err = tx.QueryRowContext(ctx, `SELECT id,summary FROM notices WHERE task_id=? AND kind='merge_ready' AND json_extract(data_json,'$.once_key')=?`, n.TaskID, key).Scan(&id, &n.Summary)
+	if errors.Is(err, ErrNotFound) {
+		err = tx.QueryRowContext(ctx, `INSERT INTO notices(project_id,task_id,kind,summary,data_json,created_at) VALUES(?,?,'merge_ready',?,?,?) RETURNING id`, n.ProjectID, n.TaskID, n.Summary, n.DataJSON, n.CreatedAt).Scan(&id)
+	}
+	if err != nil {
+		return err
+	}
+	if automatic {
+		_, err = tx.ExecContext(ctx, `UPDATE decisions SET obsolete_at=?,obsolete_reason=? WHERE task_id=? AND kind='merge' AND answered_at=0 AND obsolete_at=0`, n.CreatedAt, MergeGrantDecisionObsoleteReason, n.TaskID)
+	} else {
+		origin := fmt.Sprintf("notice:%d", id)
+		d, raiseErr := raiseDecisionTx(ctx, tx, DecisionRequest{ProjectID: n.ProjectID, TaskID: n.TaskID, Origin: origin, Kind: "merge", Question: "Merge " + title + "? " + n.Summary, Options: []string{"approve", "decline"}})
+		if raiseErr != nil {
+			return raiseErr
+		}
+		if d.ObsoleteReason == MergeGrantDecisionObsoleteReason {
+			_, err = tx.ExecContext(ctx, `UPDATE decisions SET obsolete_at=0,obsolete_reason='' WHERE id=? AND answered_at=0`, d.ID)
+		}
+	}
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // ApprovedMergeQuote returns the User's words from a merge Decision approved
@@ -117,7 +135,7 @@ func (db *DB) ObsoletePendingMergeReadyDecisions(ctx context.Context, taskID int
 func (db *DB) ApprovedMergeQuote(ctx context.Context, taskID int64) (string, error) {
 	var quote string
 	err := db.QueryRowContext(ctx, `SELECT d.user_quote FROM decisions d JOIN tasks t ON t.id=d.task_id
-		WHERE d.task_id=? AND d.kind='merge' AND d.answer='approve' AND d.obsolete_at=0 AND `+currentDoneSQL+`
+		WHERE d.task_id=? AND d.kind='merge' AND d.origin NOT LIKE 'authority:%' AND d.answer='approve' AND d.obsolete_at=0 AND `+currentDoneSQL+`
 		AND d.created_at>=(SELECT MAX(at) FROM signals WHERE task_id=t.id AND verb='done')
 		ORDER BY d.id DESC LIMIT 1`, taskID).Scan(&quote)
 	if errors.Is(err, ErrNotFound) {
@@ -189,55 +207,12 @@ func (db *DB) Decision(ctx context.Context, projectID, id int64) (Decision, erro
 	return decisionRow(db.QueryRowContext(ctx, decisionSelect+` WHERE project_id=? AND id=? AND kind<>'workflow_stage'`, projectID, id))
 }
 
-const decisionSourceNoticesQuery = `SELECT n.id,n.project_id,COALESCE(n.task_id,0),n.kind,n.summary,n.data_json,n.created_at,COALESCE(n.delivered_at,0),COALESCE(n.acked_at,0)
-		FROM notices n WHERE n.project_id=? AND n.id>COALESCE((SELECT last_notice_id FROM decision_notice_cursors WHERE project_id=?),0)
-		UNION
-		SELECT n.id,n.project_id,COALESCE(n.task_id,0),n.kind,n.summary,n.data_json,n.created_at,COALESCE(n.delivered_at,0),COALESCE(n.acked_at,0)
-		FROM tasks t INDEXED BY tasks_project_state_idx JOIN notices n INDEXED BY notices_task_kind_idx ON n.task_id=t.id AND n.kind='merge_ready'
-		WHERE t.project_id=? AND n.project_id=t.project_id AND t.state='active' AND ` + currentDoneSQL + `
-		AND (t.autonomy_land<>'auto' OR EXISTS(
-SELECT 1 FROM json_each(CASE WHEN json_valid(t.plan_json) THEN t.plan_json ELSE '{}' END,'$.grants') g
- WHERE json_extract(g.value,'$.name')='autonomy.merge' AND json_extract(g.value,'$.value')='ask'
-			AND json_extract(g.value,'$.source') LIKE 'brief:%'
-		) OR EXISTS(SELECT 1 FROM decisions d WHERE d.project_id=n.project_id AND d.origin='notice:'||n.id AND d.kind='merge' AND d.answered_at=0 AND d.obsolete_at>0 AND d.obsolete_reason='` + MergeGrantDecisionObsoleteReason + `'))
-		AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.project_id=n.project_id AND d.origin='notice:'||n.id AND (d.answered_at<>0 OR d.obsolete_at=0 OR d.obsolete_reason<>'` + MergeGrantDecisionObsoleteReason + `'))
-		ORDER BY 1`
-
-// DecisionSourceNotices returns unevaluated Notices and merge_ready Notices
-// without an active Decision, even if the cursor advanced before reconciliation completed.
-// Each branch reads Notices through a cursor or Task index, not the Project's whole history.
-func (db *DB) DecisionSourceNotices(ctx context.Context, projectID int64) ([]Notice, error) {
-	rows, err := db.QueryContext(ctx, decisionSourceNoticesQuery, projectID, projectID, projectID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	result := []Notice{}
-	for rows.Next() {
-		var n Notice
-		if err := rows.Scan(&n.ID, &n.ProjectID, &n.TaskID, &n.Kind, &n.Summary, &n.DataJSON, &n.CreatedAt, &n.DeliveredAt, &n.AckedAt); err != nil {
-			return nil, err
-		}
-		result = append(result, n)
-	}
-	return result, rows.Err()
-}
-
-// AdvanceDecisionNoticeCursor marks all Notices up to id evaluated, including
-// unrelated kinds and those that did not require a Decision. It is monotonic.
-func (db *DB) AdvanceDecisionNoticeCursor(ctx context.Context, projectID, id int64) error {
-	if _, err := db.ExecContext(ctx, `INSERT INTO decision_notice_cursors(project_id,last_notice_id) VALUES(?,?)
-		ON CONFLICT(project_id) DO UPDATE SET last_notice_id=MAX(last_notice_id,excluded.last_notice_id)`, projectID, id); err != nil {
-		return err
-	}
-	return nil
-}
-
-// declaredHeadSQL is the head a repository Task's latest done declared, or its
-// gated head when that done recorded none.
 const declaredHeadSQL = `COALESCE(json_extract((SELECT data_json FROM signals WHERE task_id=t.id AND verb='done' ORDER BY id DESC LIMIT 1),'$.heads.""'),t.gated_sha)`
 
-const mergeNotReadySQL = `(t.landed_ref<>'' OR NOT ` + currentDoneSQL + ` OR (t.landing_mode IN ('pr','greenhouse') AND NOT EXISTS(
+const mergeNotReadySQL = `(t.landed_ref<>'' OR NOT ` + currentDoneSQL + ` OR EXISTS(
+			SELECT 1 FROM task_repos r JOIN pr_observations p ON p.task_id=r.task_id AND p.repo=r.repo AND p.pr_url=r.pr_url
+			WHERE r.task_id=t.id AND r.state<>'merged' AND p.state='CLOSED')
+		OR (t.landing_mode IN ('pr','greenhouse') AND NOT EXISTS(
 			SELECT 1 FROM pr_observations p WHERE p.task_id=t.id AND p.pr_url=t.pr_url
 			AND p.id=(SELECT MAX(id) FROM pr_observations WHERE task_id=t.id AND pr_url=t.pr_url)
 			AND p.state='OPEN' AND p.head_sha=` + declaredHeadSQL + ` AND json_extract(p.checks,'$.state')='SUCCESS'
@@ -287,7 +262,7 @@ func (db *DB) Decisions(ctx context.Context, projectID int64, pendingOnly bool) 
 	if err := db.ObsoleteResolvedDecisions(ctx, projectID); err != nil {
 		return nil, err
 	}
-	query := decisionSelect + ` WHERE project_id=? AND kind<>'workflow_stage'`
+	query := decisionSelect + ` WHERE project_id=? AND kind<>'workflow_stage' AND origin NOT LIKE 'authority:%'`
 	if pendingOnly {
 		query += ` AND answered_at=0 AND obsolete_at=0`
 	}

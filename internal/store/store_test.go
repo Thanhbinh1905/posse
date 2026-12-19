@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
-	"time"
 )
 
 func TestQueuedTaskClaimIsAtomicCapacityBoundAndSingleUse(t *testing.T) {
@@ -350,7 +349,7 @@ func TestUnmergedTeardownRequiresRecordedUserApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	var approvals int
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM approvals WHERE task_id=?`, id).Scan(&approvals); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM decisions WHERE origin LIKE 'authority:%' AND answer='approve' AND task_id=?`, id).Scan(&approvals); err != nil {
 		t.Fatal(err)
 	}
 	task, err := db.TaskByID(ctx, project.ID, id)
@@ -440,155 +439,6 @@ func TestWorkerSignalAndNoticeRollBackTogether(t *testing.T) {
 	}
 	if signals != 0 || notices != 0 {
 		t.Fatalf("failed Signal left partial records: signals=%d notices=%d", signals, notices)
-	}
-}
-
-func TestLeadStartClaimAllowsOnlyOneConcurrentLead(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "posse.db")
-	first, err := OpenAt(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer first.Close()
-	second, err := OpenAt(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer second.Close()
-	ctx := context.Background()
-	project, err := first.CreateProject(ctx, "shop", "/repo", "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-	now := time.Now().UnixMilli()
-	start := make(chan struct{})
-	results := make(chan bool, 2)
-	errors := make(chan error, 2)
-	var group sync.WaitGroup
-	for _, db := range []*DB{first, second} {
-		group.Add(1)
-		go func(db *DB) {
-			defer group.Done()
-			<-start
-			claimed, err := db.ClaimLeadStart(ctx, project.ID, now, now-2*time.Minute.Milliseconds(), "up", os.Getpid())
-			results <- claimed
-			errors <- err
-		}(db)
-	}
-	close(start)
-	group.Wait()
-	close(results)
-	close(errors)
-	claims := 0
-	for claimed := range results {
-		if claimed {
-			claims++
-		}
-	}
-	for err := range errors {
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	if claims != 1 {
-		t.Fatalf("concurrent Lead claims = %d, want 1", claims)
-	}
-	claimed, err := second.ClaimLeadStart(ctx, project.ID, now+3*time.Minute.Milliseconds(), now+time.Minute.Milliseconds(), "restore", os.Getpid())
-	if err != nil || !claimed {
-		t.Fatalf("stale Lead start claim was not recovered = %t, %v", claimed, err)
-	}
-	claimed, err = first.ClaimLeadStart(ctx, project.ID, now+3*time.Minute.Milliseconds()+1, now+time.Minute.Milliseconds(), "up", os.Getpid())
-	if err != nil || claimed {
-		t.Fatalf("fresh Lead start claim allowed a second owner = %t, %v", claimed, err)
-	}
-}
-
-func TestReleaseLeadStartRetriesTransientContention(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "posse.db")
-	db, err := OpenAt(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	locker, err := OpenAt(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer locker.Close()
-	ctx := context.Background()
-	project, err := db.CreateProject(ctx, "shop", "/repo", "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-	now := time.Now().UnixMilli()
-	if claimed, err := db.ClaimLeadStart(ctx, project.ID, now, now-2*time.Minute.Milliseconds(), "up", os.Getpid()); err != nil || !claimed {
-		t.Fatalf("seed Lead start claim = %t, %v", claimed, err)
-	}
-	db.SetMaxOpenConns(1)
-	if _, err := db.ExecContext(ctx, `PRAGMA busy_timeout=25`); err != nil {
-		t.Fatal(err)
-	}
-	tx, err := locker.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE projects SET name=name WHERE id=?`, project.ID); err != nil {
-		_ = tx.Rollback()
-		t.Fatal(err)
-	}
-	released := make(chan error, 1)
-	go func() { released <- db.ReleaseLeadStart(ctx, project.ID, "up", os.Getpid()) }()
-	time.Sleep(70 * time.Millisecond)
-	if err := tx.Rollback(); err != nil {
-		t.Fatal(err)
-	}
-	if err := <-released; err != nil {
-		t.Fatalf("release did not retry after transient contention: %v", err)
-	}
-	if _, err := db.LeadStartClaim(ctx, project.ID); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("claim after successful retry = %v, want no row", err)
-	}
-}
-
-func TestReleaseLeadStartReturnsPersistentFailure(t *testing.T) {
-	db, err := Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.ReleaseLeadStart(context.Background(), 1, "up", os.Getpid()); err == nil {
-		t.Fatal("ReleaseLeadStart discarded a persistent database failure")
-	}
-}
-
-func TestLeadStartClaimReclaimsDeadProcessImmediately(t *testing.T) {
-	if _, err := os.Stat("/proc"); err != nil {
-		t.Skip("immediate dead-process reclamation requires procfs")
-	}
-	db, err := Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	ctx := context.Background()
-	project, err := db.CreateProject(ctx, "shop", "/repo", "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-	now := time.Now().UnixMilli()
-	claimed, err := db.ClaimLeadStart(ctx, project.ID, now, now-2*time.Minute.Milliseconds(), "restore", 2147483647)
-	if err != nil || !claimed {
-		t.Fatalf("seed dead-process claim = %t, %v", claimed, err)
-	}
-	claimed, err = db.ClaimLeadStart(ctx, project.ID, now+1, now+1-2*time.Minute.Milliseconds(), "up", os.Getpid())
-	if err != nil || !claimed {
-		t.Fatalf("live caller could not immediately reclaim dead-process claim = %t, %v", claimed, err)
-	}
-	claim, err := db.LeadStartClaim(ctx, project.ID)
-	if err != nil || claim.Holder != "up" || claim.PID != int64(os.Getpid()) {
-		t.Fatalf("reclaimed claim = %+v, %v", claim, err)
 	}
 }
 

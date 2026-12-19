@@ -126,7 +126,7 @@ func (s *Service) publish(out *axi.Context, args []string) (returnErr error) {
 		if gitAncestor(out.Context, task.WorktreePath, previousRemoteHead, sha) {
 			return cli.Fail("usage", "publishing this head rewrites no published history", "Run `posse publish` without --rewrite")
 		}
-		published, err := db.WasVerifiedTaskHead(out.Context, task.ID, previousRemoteHead)
+		published, err := db.WasPublishedHead(out.Context, task.ID, repoFilter, previousRemoteHead)
 		if err != nil {
 			return err
 		}
@@ -151,10 +151,10 @@ func (s *Service) publish(out *axi.Context, args []string) (returnErr error) {
 	if err != nil {
 		return err
 	}
+	if err := db.UpdateActionPayload(out.Context, intent.ID, intent.ProcessID, marshalJSON(map[string]string{"repo": repoFilter, "head_sha": sha, "pr_url": prURL})); err != nil {
+		return err
+	}
 	if member == nil {
-		if err := db.RecordVerifiedPRHead(out.Context, task.ID, prURL, sha); err != nil {
-			return err
-		}
 		if err := createPROpenedNotice(out.Context, db, project, task, prURL, sha, task.Title+": pull request opened"); err != nil {
 			return err
 		}
