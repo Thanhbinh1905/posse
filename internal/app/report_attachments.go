@@ -344,6 +344,9 @@ func preserveReportAttachmentsWithOptions(ctx context.Context, db *store.DB, hom
 		if err != nil {
 			return err
 		}
+		if taskMetadataPath(name) {
+			return fmt.Errorf("report attachment %q conflicts with Task metadata", name)
+		}
 		target := filepath.Join(destination, name)
 		if err := safeAttachmentDestination(destination, target); err != nil {
 			return err
@@ -743,7 +746,7 @@ func saveExplicitAttachments(task store.Task, home string, project store.Project
 			if isGitMetadataPath(attachmentPath) {
 				return fmt.Errorf("attachment %q contains reserved Git metadata", source)
 			}
-			if attachmentPath == "report.md" || attachmentPath == "brief.md" || attachmentPath == "launch.md" || attachmentPath == "relaunch.md" || attachmentPath == "findings.toon" || attachmentPath == reportBundleManifestName {
+			if isWorkspaceControlPath(attachmentPath) || attachmentPath == reportBundleManifestName || prefix == "" && taskMetadataPath(attachmentPath) {
 				return fmt.Errorf("invalid attachment %q", source)
 			}
 			name = filepath.Join(prefix, attachmentPath)
@@ -798,22 +801,38 @@ func saveExplicitAttachments(task store.Task, home string, project store.Project
 	return nil
 }
 
-func reportAttachments(home string, project store.Project, task store.Task) ([]string, error) {
-	root := filepath.Join(home, "projects", project.Name, "tasks", taskIDString(task.Seq))
-	var paths []string
-	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
-		if err != nil {
+func walkReportFiles(root string, visit func(path, relative string) error) error {
+	return filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || path == root {
 			return err
-		}
-		if entry.IsDir() {
-			return nil
 		}
 		relative, err := filepath.Rel(root, path)
 		if err != nil {
 			return err
 		}
-		if relative != "brief.md" && relative != "launch.md" && relative != "relaunch.md" && relative != "report.md" && relative != "findings.toon" && relative != "task.toml" && relative != reportBundleManifestName {
-			paths = append(paths, filepath.ToSlash(relative))
+		metadata := taskMetadataPath(relative)
+		if metadata && entry.IsDir() {
+			return filepath.SkipDir
+		}
+		if metadata || entry.IsDir() {
+			return nil
+		}
+		return visit(path, filepath.ToSlash(relative))
+	})
+}
+
+func taskMetadataPath(name string) bool {
+	first, _, _ := strings.Cut(filepath.ToSlash(name), "/")
+	return oneOfString(first, "harness-home", "events", "inputs", "agent-launch.sh", skillUseMarker, legacySkillHookMarker,
+		"brief.md", "launch.md", "relaunch.md", "findings.toon", "findings.json", "task.toml", "task.toml.lock", reportBundleManifestName)
+}
+
+func reportAttachments(home string, project store.Project, task store.Task) ([]string, error) {
+	root := filepath.Join(home, "projects", project.Name, "tasks", taskIDString(task.Seq))
+	var paths []string
+	err := walkReportFiles(root, func(_, relative string) error {
+		if relative != "report.md" {
+			paths = append(paths, relative)
 		}
 		return nil
 	})
