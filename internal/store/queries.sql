@@ -89,7 +89,7 @@ UPDATE tasks SET pr_url = ?, landed_ref = ?, updated_at = ? WHERE id = ?;
 UPDATE tasks SET pr_title = ?, updated_at = ? WHERE id = ?;
 
 -- name: TaskSignals :many
-SELECT id, kind AS verb, CAST(COALESCE(json_extract(data_json, '$.note'), '') AS TEXT) AS note,
+SELECT id, kind AS verb, CAST(COALESCE(json_extract(data_json, '$.note'), name) AS TEXT) AS note,
        CAST(json_remove(data_json, '$.note') AS TEXT) AS data_json, received_at AS at FROM events
 WHERE task_id = ? AND kind IN ('done', 'ask', 'fail') ORDER BY id DESC LIMIT ?;
 

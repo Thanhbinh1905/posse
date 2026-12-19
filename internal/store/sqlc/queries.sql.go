@@ -1438,7 +1438,7 @@ func (q *Queries) TaskGatedSHA(ctx context.Context, id int64) (string, error) {
 }
 
 const taskSignals = `-- name: TaskSignals :many
-SELECT id, kind AS verb, CAST(COALESCE(json_extract(data_json, '$.note'), '') AS TEXT) AS note,
+SELECT id, kind AS verb, CAST(COALESCE(json_extract(data_json, '$.note'), name) AS TEXT) AS note,
        CAST(json_remove(data_json, '$.note') AS TEXT) AS data_json, received_at AS at FROM events
 WHERE task_id = ? AND kind IN ('done', 'ask', 'fail') ORDER BY id DESC LIMIT ?
 `

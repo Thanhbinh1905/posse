@@ -1054,7 +1054,7 @@ func pendingDecisionsByTask(ctx context.Context, db *store.DB, projectID int64) 
 
 func taskFailureReason(ctx context.Context, db *store.DB, task store.Task) (string, error) {
 	var reason string
-	query, arg := `SELECT COALESCE(json_extract(data_json,'$.note'),'') FROM events WHERE task_id=? AND kind=? ORDER BY id DESC LIMIT 1`, any(task.Declared)
+	query, arg := `SELECT COALESCE(json_extract(data_json,'$.note'),name) FROM events WHERE task_id=? AND kind=? ORDER BY id DESC LIMIT 1`, any(task.Declared)
 	if task.Declared == "" {
 		query, arg = `SELECT summary FROM notices WHERE task_id=? AND kind=? AND created_at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id=notices.task_id AND kind IN ('launch','relaunch')),0) ORDER BY id DESC LIMIT 1`, "task_exited"
 	}
