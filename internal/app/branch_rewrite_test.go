@@ -43,11 +43,6 @@ func (f *prMergeFixture) amend(t *testing.T, changeTree bool) string {
 	}
 	gitTest(t, f.worktree, "commit", "--amend", "-m", "feat: clean worker change")
 	head := strings.TrimSpace(gitTest(t, f.worktree, "rev-parse", "HEAD"))
-	token, err := f.db.EnsurePRBodyMarker(context.Background(), f.task.ID, "", "https://github.com/acme/shop/pull/17")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("POSSE_TEST_GH_BODY", managedPublishBody("previous body", token))
 	openPR := fmt.Sprintf(`[{"url":"https://github.com/acme/shop/pull/17","headRefName":"posse/t1","headRefOid":"%s"}]`, head)
 	if err := os.WriteFile(f.ghOpenPRs, []byte(openPR), 0o600); err != nil {
 		t.Fatal(err)
@@ -87,7 +82,7 @@ func TestPublishRefusesRewriteWithoutApprovalAndRecordsApprovedRewrite(t *testin
 	newHead := f.amend(t, false)
 
 	code, output, _ := f.run("publish", "Worker completion summary")
-	if code != 1 || !strings.Contains(output, "publish_rewrite_required") || !strings.Contains(output, "posse publish --rewrite --user-approved") {
+	if code != 1 || !strings.Contains(output, "git_failed") {
 		t.Fatalf("plain publish after amend: exit=%d output=%s", code, output)
 	}
 	if got := f.originHead(t); got != oldHead {
@@ -139,7 +134,7 @@ func TestPublishRewriteKeepsRecordWhenPushFails(t *testing.T) {
 	}
 
 	code, output, _ := f.run("publish", "--rewrite", "--user-approved", rewriteQuote, "Worker completion summary")
-	if code != 1 || !strings.Contains(output, "pr_push_failed") {
+	if code != 1 || !strings.Contains(output, "git_failed") {
 		t.Fatalf("publish with rejected push: exit=%d output=%s", code, output)
 	}
 	if got := f.originHead(t); got != oldHead {

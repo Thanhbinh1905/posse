@@ -858,7 +858,7 @@ HEREDOC' >"$TMPDIR/heredoc.log" 2>&1 && grep -qx 'heredoc body' "$TMPDIR/heredoc
         fi
         if posse publish $publish_args "Confinement check" --verify "nested child confinement E2E -> passed" --proof "Worker launch E2E" --risk "Risk: low\nRollback: close the fixture PR" >"$TMPDIR/publish.log" 2>&1; then printf 'publish ok\n'; else printf 'publish failed: '; cat "$TMPDIR/publish.log"; fi
         if printf 'refresh change\n' >> confined-commit.txt && git add confined-commit.txt && git commit -m 'confined refresh commit' >"$TMPDIR/refresh-commit.log" 2>&1; then
-          if posse publish $publish_args --refresh "Refresh confinement check" --verify "nested child confinement E2E -> passed" --proof "Worker refresh E2E" --risk "Risk: low\nRollback: close the fixture PR" >"$TMPDIR/refresh.log" 2>&1 && [ "$(git --git-dir="$(cat "$POSSE_TEST_ROOT/posse-test-remote")" rev-parse refs/heads/posse/t1)" = "$(git rev-parse HEAD)" ]; then printf 'publish refresh ok\n'; else printf 'publish refresh failed: '; cat "$TMPDIR/refresh.log"; fi
+          if posse publish $publish_args "Refresh confinement check" --verify "nested child confinement E2E -> passed" --proof "Worker refresh E2E" --risk "Risk: low\nRollback: close the fixture PR" >"$TMPDIR/refresh.log" 2>&1 && [ "$(git --git-dir="$(cat "$POSSE_TEST_ROOT/posse-test-remote")" rev-parse refs/heads/posse/t1)" = "$(git rev-parse HEAD)" ]; then printf 'publish refresh ok\n'; else printf 'publish refresh failed: '; cat "$TMPDIR/refresh.log"; fi
         else printf 'refresh commit failed: '; cat "$TMPDIR/refresh-commit.log"; fi
         sleep 1
         if posse signal ask "confinement E2E" >"$TMPDIR/signal.log" 2>&1; then printf 'signal ok\n'; else printf 'signal failed: '; cat "$TMPDIR/signal.log"; fi
