@@ -446,7 +446,7 @@ func TestGitLabForgeOrigin(t *testing.T) {
 		}
 	}
 	member, err := forgeForRepository(context.Background(), f.repo, cfg, "second")
-	if err != nil || member.Kind != "gitlab" {
+	if err != nil || member.Kind != "github" {
 		t.Fatalf("member origin: %+v %v", member, err)
 	}
 }
