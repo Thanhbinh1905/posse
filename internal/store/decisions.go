@@ -45,34 +45,12 @@ type Decision struct {
 	EvidenceDigest string   `json:"evidence_digest,omitempty"`
 }
 
-func BudgetDecisionStaleReason(decision Decision, task Task, localDay string) string {
-	if decision.Kind != "budget" {
-		return ""
-	}
-	if task.Launches != decision.TaskLaunches {
-		return "Worker launch changed"
-	}
-	if task.State != StateActive || task.Done() {
-		return "Task left its working state"
-	}
-	if day, ok := strings.CutPrefix(decision.Origin, "budget:daily:"); ok {
-		if day != localDay {
-			return "Project daily budget period ended"
-		}
-		return ""
-	}
-	if taskID, ok := strings.CutPrefix(decision.Origin, "budget:task:"); !ok || taskID != fmt.Sprint(task.ID) {
-		return "Budget Decision scope changed"
-	}
-	return ""
-}
-
 func (db *DB) RaiseDecision(ctx context.Context, request DecisionRequest) (Decision, error) {
 	if request.ProjectID < 1 || request.TaskID < 1 || strings.TrimSpace(request.Origin) == "" || strings.TrimSpace(request.Question) == "" || len(request.Options) < 1 {
 		return Decision{}, fmt.Errorf("decision requires a Project, Task, origin, question and at least one option")
 	}
 	switch request.Kind {
-	case "merge_ready", "recovery", "worker_exited", "review", "worker_question", "orphan", "pr_closed", "dependency", "teardown_dependants", "quota", "budget":
+	case "merge_ready", "recovery", "worker_exited", "review", "worker_question", "orphan", "pr_closed", "quota":
 	default:
 		return Decision{}, fmt.Errorf("invalid Decision kind %q", request.Kind)
 	}
@@ -93,24 +71,6 @@ func (db *DB) RaiseDecision(ctx context.Context, request DecisionRequest) (Decis
 	}
 	defer tx.Rollback()
 	if original, err := decisionRow(tx.QueryRowContext(ctx, decisionSelect+` WHERE project_id=? AND origin=?`, request.ProjectID, request.Origin)); err == nil {
-		// A dependency question names the prerequisite's current state, which
-		// may move (failed, then torn-down) under the same origin.
-		if original.Kind == "dependency" && request.Kind == "dependency" && original.TaskID == request.TaskID && original.Question != request.Question && slices.Equal(original.Options, request.Options) {
-			if original.AnsweredAt != 0 || original.ObsoleteAt != 0 {
-				return original, nil
-			}
-			if _, err := tx.ExecContext(ctx, `UPDATE decisions SET question=? WHERE id=?`, request.Question, original.ID); err != nil {
-				return Decision{}, err
-			}
-			if err := tx.Commit(); err != nil {
-				return Decision{}, err
-			}
-			if err := db.PersistProject(ctx, request.ProjectID); err != nil {
-				return Decision{}, err
-			}
-			original.Question = request.Question
-			return original, nil
-		}
 		if original.TaskID != request.TaskID || original.Kind != request.Kind || original.Question != request.Question || !slices.Equal(original.Options, request.Options) {
 			return Decision{}, fmt.Errorf("decision origin %q already belongs to another question", request.Origin)
 		}
@@ -404,11 +364,7 @@ func (db *DB) AdvanceDecisionNoticeCursor(ctx context.Context, projectID, id int
 const declaredHeadSQL = `COALESCE(json_extract((SELECT data_json FROM signals WHERE task_id=t.id AND verb='done' ORDER BY id DESC LIMIT 1),'$.heads.""'),t.gated_sha)`
 
 var resolvedDecisionPredicate = `
-		(d.kind NOT IN ('orphan','teardown_dependants') AND t.state='closed')
-		OR (d.kind='teardown_dependants' AND NOT EXISTS(
-			SELECT 1 FROM tasks dependant WHERE dependant.project_id=d.project_id AND dependant.state='queued'
-			AND INSTR(','||SUBSTR(d.origin, INSTR(d.origin, ':')+INSTR(SUBSTR(d.origin, INSTR(d.origin, ':')+1), ':')+1)||',', ',t'||dependant.seq||',')>0
-		))
+		(d.kind<>'orphan' AND t.state='closed')
 		OR (d.kind='merge_ready' AND (t.landed_ref<>'' OR NOT ` + currentDoneSQL + ` OR (t.landing_mode IN ('pr','greenhouse') AND NOT EXISTS(
 			SELECT 1 FROM pr_observations p WHERE p.task_id=t.id AND p.pr_url=t.pr_url
 			AND p.id=(SELECT MAX(id) FROM pr_observations WHERE task_id=t.id AND pr_url=t.pr_url)
@@ -416,39 +372,13 @@ var resolvedDecisionPredicate = `
 			AND p.review NOT IN ('CHANGES_REQUESTED','REVIEW_REQUIRED') AND p.mergeable='MERGEABLE'))))
 		OR (d.kind='recovery' AND (t.state<>'active' OR ` + currentDoneSQL + ` OR t.launches<>d.task_launches))
 		OR (d.kind='worker_exited' AND (NOT ` + currentDoneSQL + ` OR t.launches<>d.task_launches))
-		OR (d.kind='dependency' AND (t.state<>'queued' OR EXISTS(
-			SELECT 1 FROM tasks p WHERE p.project_id=d.project_id
-			AND substr(d.origin,1,length('dependency:t'||t.seq||':t'||p.seq||':'))='dependency:t'||t.seq||':t'||p.seq||':'
-			AND p.state<>'closed' AND ` + strings.ReplaceAll(currentDeclarationSQL, "t.id", "p.id") + `<>'fail'
-		)))
 		OR (d.kind='quota' AND (t.state<>'active' OR t.launches<>d.task_launches))
-		OR (d.kind='budget' AND (t.state<>'active' OR ` + currentDoneSQL + ` OR t.launches<>d.task_launches
-			OR (d.origin LIKE 'budget:daily:%' AND substr(d.origin,14)<>date('now','localtime'))
-			OR (d.origin NOT LIKE 'budget:daily:%' AND d.origin<>'budget:task:'||t.id)))
 		OR (d.kind='pr_closed' AND (
 			(d.origin LIKE 'pr_closed:invalid:%' AND (t.state='closed' OR d.origin<>'pr_closed:invalid:'||t.id||':'||t.pr_url))
 			OR (d.origin NOT LIKE 'pr_closed:invalid:%' AND (t.state='closed'
 				OR (t.pr_url<>substr(d.origin,11) AND NOT EXISTS(SELECT 1 FROM task_repos r WHERE r.task_id=t.id AND r.pr_url=substr(d.origin,11)))
 				OR (SELECT state FROM pr_observations WHERE task_id=t.id AND pr_url=substr(d.origin,11) ORDER BY id DESC LIMIT 1)<>'CLOSED'))))
 		OR (d.kind='orphan' AND d.origin LIKE 'orphan:unrecoverable:%' AND t.state='closed')`
-
-func (db *DB) ObsoleteDependencyDecision(ctx context.Context, taskID int64, taskRef, predecessorRef string) error {
-	prefix := "dependency:" + taskRef + ":" + predecessorRef + ":"
-	result, err := db.ExecContext(ctx, `UPDATE decisions SET obsolete_at=?,obsolete_reason='Predecessor teardown replaced the dependency Decision'
-		WHERE task_id=? AND kind='dependency' AND origin LIKE ? AND answered_at=0 AND obsolete_at=0`, time.Now().UnixMilli(), taskID, prefix+"%")
-	if err != nil {
-		return err
-	}
-	changed, err := result.RowsAffected()
-	if err != nil || changed == 0 {
-		return err
-	}
-	var projectID int64
-	if err := db.QueryRowContext(ctx, `SELECT project_id FROM tasks WHERE id=?`, taskID).Scan(&projectID); err != nil {
-		return err
-	}
-	return db.PersistProject(ctx, projectID)
-}
 
 // ObsoleteTaskDecisions retires every unanswered question when its Task is torn down.
 func (db *DB) ObsoleteTaskDecisions(ctx context.Context, taskID int64) error {
@@ -477,9 +407,6 @@ func (db *DB) ObsoleteResolvedDecisions(ctx context.Context, projectID int64) er
 		WHEN 'pr_closed' THEN 'Closed PR was reopened, replaced or Task discarded'
 		WHEN 'orphan' THEN 'Unrecoverable Orphan resolved during Teardown'
 		WHEN 'quota' THEN 'Worker relaunched or Task closed'
-		WHEN 'budget' THEN 'Budget Decision no longer applies to this Worker launch, Task state or Project day'
-		WHEN 'dependency' THEN 'Queued Task or prerequisite state changed'
-		WHEN 'teardown_dependants' THEN 'No named dependants remain queued'
 		ELSE CASE WHEN EXISTS(SELECT 1 FROM tasks WHERE id=d.task_id AND state='closed') THEN 'Task was torn down' ELSE 'Task declared done or relaunched' END END
 		WHERE d.project_id=? AND d.answered_at=0 AND d.obsolete_at=0
 		AND d.kind<>'workflow_stage' AND (d.kind<>'orphan' OR d.origin LIKE 'orphan:unrecoverable:%')
@@ -501,10 +428,10 @@ func decisionObsoleteReason(ctx context.Context, tx *writeTx, decision Decision)
 	if err := tx.QueryRowContext(ctx, `SELECT state,launches,`+currentDoneSQL+` FROM tasks t WHERE id=? AND project_id=?`, decision.TaskID, decision.ProjectID).Scan(&state, &launches, &done); err != nil {
 		return "", err
 	}
-	if decision.Kind != "orphan" && decision.Kind != "teardown_dependants" && state == StateClosed {
+	if decision.Kind != "orphan" && state == StateClosed {
 		return "Task was torn down", nil
 	}
-	if decision.Kind != "merge_ready" && decision.Kind != "recovery" && decision.Kind != "worker_exited" && decision.Kind != "pr_closed" && decision.Kind != "orphan" && decision.Kind != "review_cap" && decision.Kind != "quota" && decision.Kind != "budget" && decision.Kind != "dependency" && decision.Kind != "teardown_dependants" {
+	if decision.Kind != "merge_ready" && decision.Kind != "recovery" && decision.Kind != "worker_exited" && decision.Kind != "pr_closed" && decision.Kind != "orphan" && decision.Kind != "review_cap" && decision.Kind != "quota" {
 		return "", nil
 	}
 	if decision.Kind == "merge_ready" {
@@ -522,45 +449,11 @@ func decisionObsoleteReason(ctx context.Context, tx *writeTx, decision Decision)
 	if decision.Kind == "recovery" && (state != StateActive || done || launches != decision.TaskLaunches) {
 		return "Task declared done or relaunched", nil
 	}
-	if decision.Kind == "teardown_dependants" {
-		parts := strings.Split(decision.Origin, ":")
-		if len(parts) != 3 || parts[0] != "teardown-dependants" {
-			return "", nil
-		}
-		var queued bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks dependant WHERE dependant.project_id=? AND dependant.state='queued' AND INSTR(','||?||',', ',t'||dependant.seq||',')>0)`, decision.ProjectID, parts[2]).Scan(&queued); err != nil {
-			return "", err
-		}
-		if !queued {
-			return "No named dependants remain queued", nil
-		}
-	}
-	if decision.Kind == "dependency" {
-		parts := strings.Split(decision.Origin, ":")
-		if len(parts) < 4 || parts[0] != "dependency" {
-			return "", nil
-		}
-		predecessorSeq := mustTaskSequence(parts[2])
-		var blocked bool
-		if err := tx.QueryRowContext(ctx, `SELECT t.state='closed' OR `+currentDeclarationSQL+`='fail' FROM tasks t WHERE t.project_id=? AND t.seq=?`, decision.ProjectID, predecessorSeq).Scan(&blocked); err != nil {
-			return "", err
-		}
-		if !blocked {
-			return "Prerequisite is no longer failed or closed", nil
-		}
-	}
 	if decision.Kind == "worker_exited" && (!done || launches != decision.TaskLaunches) {
 		return "Task reopened or Worker launch changed", nil
 	}
 	if decision.Kind == "quota" && (state != StateActive || launches != decision.TaskLaunches) {
 		return "Worker relaunched or Task closed", nil
-	}
-	if decision.Kind == "budget" {
-		task := Task{ID: decision.TaskID, State: state, Launches: launches}
-		if done {
-			task.Declared = "done"
-		}
-		return BudgetDecisionStaleReason(decision, task, time.Now().Format(time.DateOnly)), nil
 	}
 	if decision.Kind == "pr_closed" {
 		var owned bool

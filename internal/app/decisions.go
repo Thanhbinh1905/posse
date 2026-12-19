@@ -58,7 +58,7 @@ func (s *Service) raiseNoticeDecisions(ctx context.Context, db *store.DB, projec
 		through = notices[len(notices)-1].ID
 	}
 	for _, notice := range notices {
-		if notice.TaskID == 0 || !oneOfString(notice.Kind, "merge_ready", "task_failed", "task_exited", "task_done", "task_quota", "budget_exceeded") {
+		if notice.TaskID == 0 || !oneOfString(notice.Kind, "merge_ready", "task_failed", "task_exited", "task_done", "task_quota") {
 			continue
 		}
 		task, err := db.TaskByID(ctx, project.ID, notice.TaskID)
@@ -108,25 +108,6 @@ func (s *Service) raiseNoticeDecisions(ctx context.Context, db *store.DB, projec
 				request.Question = "Discard " + taskIDString(task.Seq) + " (" + taskDisplayName(task) + ")? Its Sandbox is gone and the Task has prior work, so it cannot be relaunched. " + reason
 				request.Options = []string{"discard"}
 			}
-		case notice.Kind == "budget_exceeded":
-			var data struct {
-				Scope    string `json:"scope"`
-				ScopeKey string `json:"scope_key"`
-				Usage    int64  `json:"usage_tokens"`
-				Limit    int64  `json:"limit_tokens"`
-			}
-			if err := json.Unmarshal([]byte(notice.DataJSON), &data); err != nil {
-				return err
-			}
-			request.Kind = "budget"
-			if data.Scope == "daily" {
-				request.Origin = "budget:daily:" + data.ScopeKey
-				request.Question = fmt.Sprintf("Project daily token budget exceeded (%d of %d tokens). Continue for this Project day or interrupt %s?", data.Usage, data.Limit, taskIDString(task.Seq))
-			} else {
-				request.Origin = "budget:task:" + data.ScopeKey
-				request.Question = fmt.Sprintf("Task %s exceeded its token budget (%d of %d tokens). Continue this Task or interrupt it?", taskIDString(task.Seq), data.Usage, data.Limit)
-			}
-			request.Options = []string{"continue", "interrupt"}
 		case notice.Kind == "task_quota" && task.State == store.StateActive:
 			question, ok, err := quotaDecisionQuestion(task, notice)
 			if err != nil {
@@ -261,7 +242,7 @@ func (s *Service) requireLeadOrUser(ctx context.Context, db *store.DB, project s
 }
 
 func (s *Service) decide(ctx *axi.Context, args []string) error {
-	parsed, err := parseArgs("decide", args, map[string]flagSpec{"user-approved": {}, "lead-reason": {}, "head": {}, "recover": {boolean: true}, "to": {}})
+	parsed, err := parseArgs("decide", args, map[string]flagSpec{"user-approved": {}, "lead-reason": {}, "head": {}, "recover": {boolean: true}})
 	if err != nil {
 		return err
 	}
@@ -295,37 +276,13 @@ func (s *Service) decide(ctx *axi.Context, args []string) error {
 		return axi.Failure("user_approval_placeholder", "--user-approved requires the User's actual words, not a placeholder", false)
 	}
 	role := s.configCallerRole(ctx.Context, db)
-	decisionBefore, err := db.Decision(ctx.Context, project.ID, id)
-	if err != nil {
-		return axi.Failure("decision_unknown", "Decision not found in this Project", false, "Run `posse decisions` to list pending Decisions")
-	}
-	if decisionBefore.Kind == "teardown_dependants" && parsed.Positionals[1] == "re-point" {
-		replacementID := strings.TrimSpace(parsed.Flags["to"])
-		if replacementID == "" {
-			return axi.Failure("decision_refused", "re-point requires a replacement Task ID", false, "Pass `--to tN`")
-		}
-		replacement, err := db.Task(ctx.Context, project.ID, replacementID)
-		if err != nil {
-			return axi.Failure("decision_refused", "replacement Task does not exist in this Project", false)
-		}
-		if err := validateTeardownRepoint(ctx.Context, db, project, decisionBefore, replacement); err != nil {
-			return axi.Failure("decision_refused", err.Error(), false)
-		}
-	}
-	if _, supplied := parsed.Flags["to"]; supplied && (decisionBefore.Kind != "teardown_dependants" || parsed.Positionals[1] != "re-point") {
-		return axi.Usage("--to is available only with re-point on a teardown_dependants Decision")
-	}
 	if role == "lead" && strings.TrimSpace(quote) == "" {
 		return axi.Failure("user_only", "only the User answers a Decision; the Lead must quote the User", false, "Pass `--user-approved \"<User's words>\"` after the User answers")
 	}
 	if quote == "" {
 		quote = parsed.Positionals[1]
 	} // User's own shell input is their quote.
-	reason := ""
-	if decisionBefore.Kind == "teardown_dependants" && parsed.Positionals[1] == "re-point" {
-		reason = "to=" + strings.TrimSpace(parsed.Flags["to"])
-	}
-	decision, err := db.AnswerDecisionAs(ctx.Context, project.ID, id, parsed.Positionals[1], "user", quote, reason)
+	decision, err := db.AnswerDecision(ctx.Context, project.ID, id, parsed.Positionals[1], quote)
 	if store.IsNotFound(err) {
 		return axi.Failure("decision_unknown", "Decision not found in this Project", false, "Run `posse decisions` to list pending Decisions")
 	}
