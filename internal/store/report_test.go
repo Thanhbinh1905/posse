@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-func TestReportAcceptanceRequiresCurrentIndependentPassAndSurvivesRebuild(t *testing.T) {
+func TestReportAcceptanceRequiresCurrentIndependentPass(t *testing.T) {
 	ctx := context.Background()
 	home := t.TempDir()
 	db, err := OpenAt(filepath.Join(home, "posse.db"))
@@ -107,23 +107,20 @@ func TestReportAcceptanceRequiresCurrentIndependentPassAndSurvivesRebuild(t *tes
 	if acceptance.ReportDigest != digest || acceptance.AcceptedBy != "user" || acceptance.RecordedBy != "lead" || acceptance.Provenance != "lead-quote" || acceptance.UserQuote != "User explicitly accepts the spec" {
 		t.Fatalf("acceptance provenance = %#v", acceptance)
 	}
-	if _, err := db.RebuildFromSnapshots(ctx, home); err != nil {
-		t.Fatalf("rebuild from Task snapshots: %v", err)
-	}
-	rebuilt, err := db.TaskByID(ctx, project.ID, reportID)
-	if err != nil || rebuilt.ReportDigest != digest || rebuilt.ReportKind != "spec" || rebuilt.ReportManifestJSON != manifest || rebuilt.State != StateClosed {
-		t.Fatalf("rebuilt Report Task = %#v, err=%v", rebuilt, err)
+	stored, err := db.TaskByID(ctx, project.ID, reportID)
+	if err != nil || stored.ReportDigest != digest || stored.ReportKind != "spec" || stored.ReportManifestJSON != manifest || stored.State != StateClosed {
+		t.Fatalf("stored Report Task = %#v, err=%v", stored, err)
 	}
 	reviews, err := db.ReportReviewsForTask(ctx, reportID)
 	if err != nil || len(reviews) != 3 || reviews[2].ReportDigest != digest || reviews[2].ReviewerLaunch != 1 || reviews[2].ReviewTaskID != finalReviewID {
-		t.Fatalf("rebuilt Report reviews = %#v, err=%v", reviews, err)
+		t.Fatalf("stored Report reviews = %#v, err=%v", reviews, err)
 	}
-	rebuiltAcceptance, err := db.ReportAcceptanceForTask(ctx, reportID)
-	if err != nil || rebuiltAcceptance == nil || *rebuiltAcceptance != acceptance {
-		t.Fatalf("rebuilt Report acceptance = %#v, err=%v", rebuiltAcceptance, err)
+	storedAcceptance, err := db.ReportAcceptanceForTask(ctx, reportID)
+	if err != nil || storedAcceptance == nil || *storedAcceptance != acceptance {
+		t.Fatalf("stored Report acceptance = %#v, err=%v", storedAcceptance, err)
 	}
 	if _, err := db.AcceptReport(ctx, reportID, digest, "user", ""); err != nil {
-		t.Fatalf("idempotent User acceptance after rebuild: %v", err)
+		t.Fatalf("idempotent User acceptance: %v", err)
 	}
 }
 

@@ -401,9 +401,6 @@ func (s *Service) submitClaimedMessage(ctx context.Context, db *store.DB, task s
 	if err := db.MarkMessageDelivered(ctx, message.ID, token, currentTime()); err != nil {
 		return false, "", err
 	}
-	if err := db.PersistTask(ctx, task.ID); err != nil {
-		return true, "", err
-	}
 	return true, "", nil
 }
 

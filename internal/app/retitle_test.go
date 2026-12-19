@@ -2,12 +2,8 @@ package app
 
 import (
 	"context"
-	"os"
 	"strings"
 	"testing"
-
-	"github.com/BurntSushi/toml"
-	"github.com/thanhbinh1905/posse/internal/store"
 )
 
 func TestRetitleValidatesAndPersistsConventionalPRTitle(t *testing.T) {
@@ -33,17 +29,6 @@ func TestRetitleValidatesAndPersistsConventionalPRTitle(t *testing.T) {
 		t.Fatalf("retitled Task = %#v, %v", task, err)
 	}
 
-	data, err := os.ReadFile(fixture.db.TaskSnapshotPath(fixture.project.Name, task.Seq))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var snapshot store.TaskSnapshot
-	if _, err := toml.Decode(string(data), &snapshot); err != nil {
-		t.Fatal(err)
-	}
-	if snapshot.Task.Title != task.Title || snapshot.Task.PRTitle != want {
-		t.Fatalf("Task snapshot titles = Brief %q, PR %q; want %q and %q", snapshot.Task.Title, snapshot.Task.PRTitle, task.Title, want)
-	}
 }
 
 func TestRetitleRefusesNonPRChangeTask(t *testing.T) {

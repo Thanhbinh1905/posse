@@ -167,9 +167,6 @@ func (db *DB) RecordDiscardApprovalForAction(ctx context.Context, intentID int64
 		if err := tx.Commit(); err != nil {
 			return "", err
 		}
-		if err := db.PersistTask(ctx, taskID); err != nil {
-			return "", err
-		}
 		return approvedSHA, nil
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO approvals(task_id,action,user_quote,branch_sha,at) VALUES(?,'discard',?,?,?)`, taskID, quote, branchSHA, time.Now().UnixMilli()); err != nil {
@@ -197,9 +194,6 @@ func (db *DB) RecordDiscardApprovalForAction(ctx context.Context, intentID int64
 		return "", ErrActionOwned
 	}
 	if err := tx.Commit(); err != nil {
-		return "", err
-	}
-	if err := db.PersistTask(ctx, taskID); err != nil {
 		return "", err
 	}
 	return branchSHA, nil

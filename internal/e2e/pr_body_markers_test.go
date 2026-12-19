@@ -130,10 +130,10 @@ func t205PRBodyMarkerCases(t *testing.T) {
 	}
 }
 
-func t208SnapshotRebuildCases(t *testing.T) {
+func t208MarkerLossCases(t *testing.T) {
 	t.Helper()
 	for _, forge := range []string{"github", "gitlab"} {
-		t.Run("t208-snapshot-rebuild/"+forge, func(t *testing.T) {
+		t.Run("t208-marker-loss/"+forge, func(t *testing.T) {
 			f := t205NewPRFixture(t, forge)
 			f.publishOK(t, t205PublishArgs("first")...)
 			marker, err := f.db.GetPRBodyMarker(context.Background(), f.task.ID, "")
@@ -143,26 +143,15 @@ func t208SnapshotRebuildCases(t *testing.T) {
 			prefix, suffix := "Maintainer intro\r\n\n", "\n\nMaintainer footer\r\n"
 			f.setBody(t, prefix+f.body(t)+suffix)
 			f.publishOK(t, t205PublishArgs("second")...)
-			beforeRebuild := f.body(t)
-			if !strings.HasPrefix(beforeRebuild, prefix) || !strings.HasSuffix(beforeRebuild, suffix) {
+			beforeRetry := f.body(t)
+			if !strings.HasPrefix(beforeRetry, prefix) || !strings.HasSuffix(beforeRetry, suffix) {
 				t.Fatal("initial refresh changed human-authored text")
 			}
 
-			t208PrepareSnapshotRebuild(t, f)
-			command := exec.Command(f.binary, "recover", "--rebuild")
-			command.Dir, command.Env = f.repo, f.env
-			output, err := command.CombinedOutput()
-			if err != nil {
-				t.Fatalf("recover --rebuild: %v\n%s", err, output)
-			}
-			restored, err := f.db.GetPRBodyMarker(context.Background(), f.task.ID, "")
-			if err != nil || restored != marker {
-				t.Fatalf("rebuilt marker=%+v err=%v, want %+v", restored, err, marker)
-			}
 			beforeCalls := readTestFile(t, f.callsPath())
 			f.publishOK(t, t205PublishArgs("second")...)
-			if f.body(t) != beforeRebuild {
-				t.Fatal("identical publish after rebuild changed body")
+			if f.body(t) != beforeRetry {
+				t.Fatal("identical publish changed body")
 			}
 			t205AssertNoForgeMutation(t, strings.TrimPrefix(readTestFile(t, f.callsPath()), beforeCalls))
 
@@ -170,15 +159,11 @@ func t208SnapshotRebuildCases(t *testing.T) {
 			body := f.body(t)
 			managed := t205ManagedBlock(t, body, marker.Token)
 			if !strings.HasPrefix(body, prefix) || !strings.HasSuffix(body, suffix) || strings.Count(body, t205Marker("start", marker.Token)) != 1 || !strings.Contains(managed, "third proof") || strings.Contains(managed, "second proof") {
-				t.Fatalf("post-rebuild refresh lost human text or stale/duplicate evidence: %s", body)
+				t.Fatalf("refresh lost human text or stale/duplicate evidence: %s", body)
 			}
 
 			// A missing token beside a tokenized block must not silently create a
 			// second block. The retryable refusal leaves forge and Task unchanged.
-			snapshotBeforeLoss, err := os.ReadFile(f.db.TaskSnapshotPath(f.project.Name, f.task.Seq))
-			if err != nil || !strings.Contains(string(snapshotBeforeLoss), marker.Token) {
-				t.Fatalf("published token was not in the Task snapshot before loss: err=%v snapshot=%s", err, snapshotBeforeLoss)
-			}
 			if _, err := f.db.ExecContext(context.Background(), "DELETE FROM pr_body_markers WHERE task_id=? AND repo=''", f.task.ID); err != nil {
 				t.Fatal(err)
 			}
@@ -197,46 +182,7 @@ func t208SnapshotRebuildCases(t *testing.T) {
 			if err != nil || len(intents) != 0 {
 				t.Fatalf("missing-marker refusal retained intent: %v %v", intents, err)
 			}
-
-			// The Task snapshot remains authoritative and can restore the token,
-			// after which the same publish is safe to retry.
-			t208PrepareSnapshotRebuild(t, f)
-			snapshotBeforeRebuild, err := os.ReadFile(f.db.TaskSnapshotPath(f.project.Name, f.task.Seq))
-			if err != nil || !strings.Contains(string(snapshotBeforeRebuild), marker.Token) {
-				t.Fatalf("Task snapshot lost token before recovery: %v\n%s", err, snapshotBeforeRebuild)
-			}
-			command = exec.Command(f.binary, "recover", "--rebuild")
-			command.Dir, command.Env = f.repo, f.env
-			output, err = command.CombinedOutput()
-			if err != nil {
-				t.Fatalf("rebuild marker from Task snapshot: %v\n%s", err, output)
-			}
-			restoredAgain, rebuildErr := f.db.GetPRBodyMarker(context.Background(), f.task.ID, "")
-			if rebuildErr != nil || restoredAgain != marker {
-				snapshot, _ := os.ReadFile(f.db.TaskSnapshotPath(f.project.Name, f.task.Seq))
-				t.Fatalf("second rebuild marker=%+v err=%v, want %+v; snapshot=%s", restoredAgain, rebuildErr, marker, snapshot)
-			}
-			f.publishOK(t, t205PublishArgs("fourth")...)
-			body = f.body(t)
-			managed = t205ManagedBlock(t, body, marker.Token)
-			if !strings.HasPrefix(body, prefix) || !strings.HasSuffix(body, suffix) || strings.Count(body, t205Marker("start", marker.Token)) != 1 || !strings.Contains(managed, "fourth proof") {
-				t.Fatalf("recovered marker did not permit safe retry: %s", body)
-			}
 		})
-	}
-}
-
-func t208PrepareSnapshotRebuild(t *testing.T, f *t205PRFixture) {
-	t.Helper()
-	if _, err := f.db.RaiseDecision(context.Background(), store.DecisionRequest{
-		ProjectID: f.project.ID,
-		TaskID:    f.task.ID,
-		Origin:    "t208-rebuild-fixture",
-		Kind:      "worker_question",
-		Question:  "Fixture rebuild blocker",
-		Options:   []string{"continue", "stop"},
-	}); err != nil {
-		t.Fatal(err)
 	}
 }
 

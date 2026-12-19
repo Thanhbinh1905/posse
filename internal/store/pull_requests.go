@@ -144,7 +144,6 @@ func (db *DB) RecordPRPoll(ctx context.Context, projectID int64, at int64, failu
 	if err := tx.QueryRowContext(ctx, `SELECT pr_consecutive_failures FROM project_watch_state WHERE project_id=?`, projectID).Scan(&failures); err != nil {
 		return 0, err
 	}
-	noticeChanged := false
 	if failureSummary == "" && previousFailures >= 3 {
 		data, err := json.Marshal(map[string]any{"consecutive_failures": previousFailures})
 		if err != nil {
@@ -156,7 +155,6 @@ func (db *DB) RecordPRPoll(ctx context.Context, projectID int64, at int64, failu
 		if err := insertNoticeTx(ctx, tx, Notice{ProjectID: projectID, Kind: "pr_watch_recovered", Summary: "Pull request polling recovered", DataJSON: string(data), CreatedAt: at}); err != nil {
 			return 0, err
 		}
-		noticeChanged = true
 	} else if failureSummary != "" && failures >= 3 {
 		data, err := json.Marshal(map[string]any{"consecutive_failures": failures, "error": failureSummary})
 		if err != nil {
@@ -174,22 +172,15 @@ func (db *DB) RecordPRPoll(ctx context.Context, projectID int64, at int64, failu
 				if err := insertNoticeTx(ctx, tx, Notice{ProjectID: projectID, Kind: "pr_watch_failing", Summary: summary, DataJSON: string(data), CreatedAt: at}); err != nil {
 					return 0, err
 				}
-				noticeChanged = true
 			}
 		} else if existingSummary != summary || existingData != string(data) {
 			if _, err := tx.ExecContext(ctx, `UPDATE notices SET summary=?,data_json=? WHERE id=?`, summary, string(data), noticeID); err != nil {
 				return 0, err
 			}
-			noticeChanged = true
 		}
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, err
-	}
-	if noticeChanged {
-		if err := db.PersistProject(ctx, projectID); err != nil {
-			return 0, err
-		}
 	}
 	return failures, nil
 }
@@ -236,17 +227,12 @@ func (db *DB) RecordRepoFetchFailure(ctx context.Context, projectID int64, repo 
 	if err := tx.QueryRowContext(ctx, `SELECT consecutive_failures FROM repo_fetch_failures WHERE project_id=? AND repo=?`, projectID, repo).Scan(&failures); err != nil {
 		return 0, err
 	}
-	changed, err := refreshRepoFetchFailureNoticeTx(ctx, tx, projectID, at, failures == repoFetchFailureNoticeAfter)
+	err = refreshRepoFetchFailureNoticeTx(ctx, tx, projectID, at, failures == repoFetchFailureNoticeAfter)
 	if err != nil {
 		return 0, err
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, err
-	}
-	if changed {
-		if err := db.PersistProject(ctx, projectID); err != nil {
-			return 0, err
-		}
 	}
 	return failures, nil
 }
@@ -270,7 +256,7 @@ func (db *DB) RecordRepoFetchSuccess(ctx context.Context, projectID int64, repo 
 	if _, err := tx.ExecContext(ctx, `UPDATE repo_fetch_failures SET consecutive_failures=0,last_error='',updated_at=? WHERE project_id=? AND repo=?`, at, projectID, repo); err != nil {
 		return err
 	}
-	changed, err := refreshRepoFetchFailureNoticeTx(ctx, tx, projectID, at, false)
+	err = refreshRepoFetchFailureNoticeTx(ctx, tx, projectID, at, false)
 	if err != nil {
 		return err
 	}
@@ -294,13 +280,9 @@ func (db *DB) RecordRepoFetchSuccess(ctx context.Context, projectID int64, repo 
 		if err := insertNoticeTx(ctx, tx, Notice{ProjectID: projectID, Kind: "root_fetch_recovered", Summary: "Origin fetch recovered for " + strings.Join(names, ", "), DataJSON: string(data), CreatedAt: at}); err != nil {
 			return err
 		}
-		changed = true
 	}
 	if err := tx.Commit(); err != nil {
 		return err
-	}
-	if changed {
-		return db.PersistProject(ctx, projectID)
 	}
 	return nil
 }
@@ -322,23 +304,19 @@ func repoFetchFailuresTx(ctx context.Context, tx *writeTx, projectID int64) ([]r
 	return failures, rows.Err()
 }
 
-func refreshRepoFetchFailureNoticeTx(ctx context.Context, tx *writeTx, projectID int64, at int64, create bool) (bool, error) {
+func refreshRepoFetchFailureNoticeTx(ctx context.Context, tx *writeTx, projectID int64, at int64, create bool) error {
 	failures, err := repoFetchFailuresTx(ctx, tx, projectID)
 	if err != nil {
-		return false, err
+		return err
 	}
 	if len(failures) == 0 {
-		result, err := tx.ExecContext(ctx, `UPDATE notices SET acked_at=COALESCE(acked_at,?) WHERE project_id=? AND kind='root_fetch_failing' AND acked_at IS NULL`, at, projectID)
-		if err != nil {
-			return false, err
-		}
-		changed, err := result.RowsAffected()
-		return changed > 0, err
+		_, err := tx.ExecContext(ctx, `UPDATE notices SET acked_at=COALESCE(acked_at,?) WHERE project_id=? AND kind='root_fetch_failing' AND acked_at IS NULL`, at, projectID)
+		return err
 	}
 
 	data, err := json.Marshal(map[string]any{"consecutive_failures": repoFetchFailureNoticeAfter, "repositories": failures})
 	if err != nil {
-		return false, err
+		return err
 	}
 	var names []string
 	for _, failure := range failures {
@@ -353,24 +331,19 @@ func refreshRepoFetchFailureNoticeTx(ctx context.Context, tx *writeTx, projectID
 	var existingSummary, existingData string
 	err = tx.QueryRowContext(ctx, `SELECT id,summary,data_json FROM notices WHERE project_id=? AND kind='root_fetch_failing' AND id>COALESCE((SELECT MAX(id) FROM notices WHERE project_id=? AND kind='root_fetch_recovered'),0) ORDER BY id DESC LIMIT 1`, projectID, projectID).Scan(&existingID, &existingSummary, &existingData)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return false, err
+		return err
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		if !create {
-			return false, nil
+			return nil
 		}
-		if errors.Is(err, sql.ErrNoRows) {
-			if err := insertNoticeTx(ctx, tx, Notice{ProjectID: projectID, Kind: "root_fetch_failing", Summary: summary, DataJSON: string(data), CreatedAt: at}); err != nil {
-				return false, err
-			}
-			return true, nil
-		}
+		return insertNoticeTx(ctx, tx, Notice{ProjectID: projectID, Kind: "root_fetch_failing", Summary: summary, DataJSON: string(data), CreatedAt: at})
 	}
 	if existingSummary == summary && existingData == string(data) {
-		return false, nil
+		return nil
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE notices SET summary=?,data_json=? WHERE id=?`, summary, string(data), existingID)
-	return err == nil, err
+	return err
 }
 
 // RecordRootBehind raises one root_behind Notice per new upstream head of a
@@ -428,11 +401,6 @@ func (db *DB) RecordRootBehind(ctx context.Context, projectID int64, repo string
 	}
 	if err := tx.Commit(); err != nil {
 		return false, err
-	}
-	if created {
-		if err := db.PersistProject(ctx, projectID); err != nil {
-			return false, err
-		}
 	}
 	return created, nil
 }

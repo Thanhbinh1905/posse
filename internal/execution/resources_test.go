@@ -254,7 +254,7 @@ func TestIntentCannotFinishUntilItsResourceCustodyIsReconciled(t *testing.T) {
 	}
 }
 
-func TestLeaseSurvivesExecutorCrashAndRebuildUntilReconciliation(t *testing.T) {
+func TestLeaseSurvivesExecutorCrashUntilReconciliation(t *testing.T) {
 	ctx := context.Background()
 	home := t.TempDir()
 	db, err := store.Open(home)
@@ -286,11 +286,8 @@ func TestLeaseSurvivesExecutorCrashAndRebuildUntilReconciliation(t *testing.T) {
 	if _, err := NewManager(db).AcquirePath(ctx, filepath.Join(path, "child"), store.ResourceLeaseRequest{OwnerProjectID: other.ID, Owner: "new writer", SourceKey: "new"}); err == nil {
 		t.Fatal("new writer stole a lease left by a crashed executor")
 	}
-	if _, err := db.RebuildFromSnapshots(ctx, home); err != nil {
-		t.Fatalf("rebuild resource custody: %v", err)
-	}
-	if _, err := NewManager(db).AcquirePath(ctx, path, store.ResourceLeaseRequest{OwnerProjectID: other.ID, Owner: "new writer", SourceKey: "after-rebuild"}); err == nil {
-		t.Fatal("rebuild discarded the unresolved resource lease")
+	if _, err := NewManager(db).AcquirePath(ctx, path, store.ResourceLeaseRequest{OwnerProjectID: other.ID, Owner: "new writer", SourceKey: "same-path"}); err == nil {
+		t.Fatal("new writer stole the unresolved lease at the same path")
 	}
 	if err := db.ReconcileResourceLease(ctx, lease.ID, lease.CustodyToken, "verified the interrupted attempt and preserved its output"); err != nil {
 		t.Fatal(err)

@@ -35,8 +35,5 @@ func (db *DB) ClaimNoticeCommandNotifications(ctx context.Context, projectID int
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	if len(claimed) > 0 {
-		return claimed, db.PersistProject(ctx, projectID)
-	}
 	return claimed, nil
 }

@@ -225,7 +225,6 @@ func (s *Service) commands() *axi.Command {
 		removedCommand("_greenhouse", "Posse no longer drives Greenhouse", "The Worker runs `greenhouse axi pipeline` in its Sandbox"),
 		{Name: "setup", HumanOutput: true, Summary: "Install or update the Herdr plugin and hooks; Posse skills load at launch, with optional global install/removal (--check previews; --human prints a checklist).", Handler: s.setup},
 		{Name: "_home", Summary: "Print or save the posse data folder for install.sh.", Hidden: true, Handler: s.homeCommand},
-		{Name: "recover", Usage: "$ recover --rebuild", Summary: "Rebuild Projects, Tasks, Sandboxes, Decisions and Notices from snapshots.", Handler: s.recover},
 		{Name: "_herdr_started", Summary: "Record a Herdr restart and tell the User how to restore.", Hidden: true, Handler: s.herdrStarted},
 		{Name: "_watch-pass", Summary: "Ask the Posse daemon for one Watch pass and wait for it to finish.", Hidden: true, Handler: s.watchPass},
 		{Name: "_daemon", Summary: "Run the Posse daemon of this home.", Hidden: true, Handler: s.runDaemon},
@@ -335,13 +334,6 @@ func (s *Service) openDB() (*store.DB, string, error) {
 		db, err = store.OpenWithBusyTimeout(home, s.storeBusyTimeout)
 	} else {
 		db, err = store.Open(home)
-	}
-	if err == nil {
-		if store.ConfinedHome(home) {
-			err = db.BeginSnapshotDeferral(context.Background())
-		} else {
-			err = db.PersistStaleSnapshots(context.Background(), 0)
-		}
 	}
 	if err != nil && db != nil {
 		_ = db.Close()

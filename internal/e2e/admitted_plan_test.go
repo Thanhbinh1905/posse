@@ -53,15 +53,6 @@ func TestAdmittedPlanFreezesRelaunchConfiguration(t *testing.T) {
 	if err != nil || len(identities) != 3 || identities[0].PlanRevision != 1 || identities[1].PlanRevision != 1 || identities[2].PlanRevision != 2 {
 		t.Fatalf("launch revision binding lost: %#v %v", identities, err)
 	}
-	before, err := fixture.db.TaskPlanRevisions(context.Background(), task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	runPosse(t, fixture.binary, fixture.repo, fixture.env, "recover", "--rebuild")
-	after, err := fixture.db.TaskPlanRevisions(context.Background(), task.ID)
-	if err != nil || !reflect.DeepEqual(before, after) {
-		t.Fatalf("rebuild changed frozen history: %#v %v", after, err)
-	}
 }
 
 func TestAdmittedPublishUsesSelectedBriefInsteadOfMutableCopy(t *testing.T) {

@@ -89,9 +89,6 @@ func (f noMistakesRemovalFixture) createLegacyNoMistakesTask(t *testing.T, state
 	if err := declareForTest(ctx, db, id, string(state)); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.PersistTask(ctx, id); err != nil {
-		t.Fatal(err)
-	}
 }
 
 func (f noMistakesRemovalFixture) run(t *testing.T, args ...string) (int, string) {
@@ -190,9 +187,7 @@ func TestUpdateRefusesWhileALiveTaskHasANoMistakesPlan(t *testing.T) {
 	}
 }
 
-// Receipts recorded by earlier releases stay visible in show, including after
-// the database is rebuilt from Task snapshots.
-func TestStoredNoMistakesReceiptsSurviveSnapshotRebuild(t *testing.T) {
+func TestStoredNoMistakesReceiptsRemainVisible(t *testing.T) {
 	f := newNoMistakesRemovalFixture(t)
 	f.createLegacyNoMistakesTask(t, stateMerged)
 	receiptSHA := strings.Repeat("d", 64)
@@ -203,13 +198,6 @@ func TestStoredNoMistakesReceiptsSurviveSnapshotRebuild(t *testing.T) {
 	ctx := context.Background()
 	if _, err := db.ExecContext(ctx, `INSERT INTO review_receipts(task_id,repository,run_id,head_sha,review_status,reviewer_profile,reviewer_model,report_sha256,receipt_sha256,observed_at) SELECT id,'github.com/acme/shop','01RUN',?,'passed','nm-reviewer','model-r',?,?,10 FROM tasks WHERE seq=1`,
 		strings.Repeat("a", 40), strings.Repeat("ab", 32), receiptSHA); err != nil {
-		t.Fatal(err)
-	}
-	var taskID int64
-	if err := db.QueryRowContext(ctx, `SELECT id FROM tasks WHERE seq=1`).Scan(&taskID); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.PersistTask(ctx, taskID); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -223,13 +211,4 @@ func TestStoredNoMistakesReceiptsSurviveSnapshotRebuild(t *testing.T) {
 		}
 	}
 	requireReceipt("stored database")
-	for _, suffix := range []string{"", "-wal", "-shm"} {
-		if err := os.Remove(filepath.Join(f.home, "posse.db"+suffix)); err != nil && !os.IsNotExist(err) {
-			t.Fatal(err)
-		}
-	}
-	if code, output := f.run(t, "recover", "--rebuild"); code != 0 || !strings.Contains(output, "rebuilt_tasks") {
-		t.Fatalf("rebuild from snapshots: %d %s", code, output)
-	}
-	requireReceipt("rebuilt database")
 }

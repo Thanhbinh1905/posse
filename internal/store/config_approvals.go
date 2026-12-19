@@ -25,5 +25,5 @@ func (db *DB) RecordConfigApproval(ctx context.Context, projectID int64, key, ac
 	if _, err := db.ExecContext(ctx, `INSERT INTO config_approvals(project_id,key,action,value,user_quote,at) VALUES(?,?,?,?,?,?)`, projectID, key, action, storedValue, quote, time.Now().UnixMilli()); err != nil {
 		return err
 	}
-	return db.PersistProject(ctx, projectID)
+	return nil
 }

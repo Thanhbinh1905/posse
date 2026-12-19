@@ -28,7 +28,7 @@ func (db *DB) CascadeTeardownQueued(ctx context.Context, tasks []Task, note stri
 			}
 		}
 	}
-	var raced, changed []int64
+	var raced []int64
 	blockedRefs := make(map[string]bool)
 	for _, task := range tasks {
 		blocked := false
@@ -63,15 +63,9 @@ func (db *DB) CascadeTeardownQueued(ctx context.Context, tasks []Task, note stri
 		if _, err := tx.ExecContext(ctx, `UPDATE decisions SET obsolete_at=?,obsolete_reason='Task was torn down' WHERE task_id=? AND kind<>'orphan' AND answered_at=0 AND obsolete_at=0`, time.Now().UnixMilli(), task.ID); err != nil {
 			return nil, err
 		}
-		changed = append(changed, task.ID)
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
-	}
-	for _, taskID := range changed {
-		if err := db.PersistTask(ctx, taskID); err != nil {
-			return nil, err
-		}
 	}
 	return raced, nil
 }

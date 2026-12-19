@@ -159,30 +159,3 @@ func TestReviewTargetsAndVerdictsAreImmutable(t *testing.T) {
 		t.Fatalf("verdict rewrite error = %v", err)
 	}
 }
-
-func TestReviewTargetsAndVerdictSurviveRebuild(t *testing.T) {
-	targets := []ReviewTarget{{Repository: "shop", Commit: reviewShaA}}
-	f := newReviewVerdictFixture(t, targets)
-	if _, err := f.db.Declare(f.ctx, f.task(t, f.review), Declaration{Verb: "done", Note: "x", Verdict: &ReviewVerdictInput{Verdict: ReviewPass, ReportSHA256: reportHash}}); err != nil {
-		t.Fatal(err)
-	}
-	before, err := f.db.ReviewVerdict(f.ctx, f.review)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if count, err := f.db.RebuildFromSnapshots(f.ctx, f.home); err != nil || count != 2 {
-		t.Fatalf("rebuild = %d, %v", count, err)
-	}
-	after, err := f.db.ReviewVerdict(f.ctx, f.review)
-	if err != nil {
-		t.Fatal(err)
-	}
-	after.SignalID = before.SignalID
-	if after.Verdict != before.Verdict || after.ReportSHA256 != before.ReportSHA256 || after.Reviewer != before.Reviewer || !SameReviewTargets(after.Targets, targets) {
-		t.Fatalf("rebuilt verdict = %#v, want %#v", after, before)
-	}
-	rebuilt, err := f.db.ReviewTargets(f.ctx, f.review)
-	if err != nil || !SameReviewTargets(rebuilt, targets) {
-		t.Fatalf("rebuilt targets = %#v, %v", rebuilt, err)
-	}
-}
