@@ -35,9 +35,6 @@ func TestAdmittedExplicitBaseDoesNotFollowLaterBranchMoves(t *testing.T) {
 	gitTest(t, task.WorktreePath, "add", "task.txt")
 	gitTest(t, task.WorktreePath, "commit", "-m", "Task change")
 	gitTest(t, task.WorktreePath, "branch", "-f", "release/next", task.Branch)
-	if err := validatePublishable(context.Background(), task); err != nil {
-		t.Fatalf("moved base changed completion proof: %v", err)
-	}
 	base, err := taskCheckoutBase(context.Background(), f.repo, task, "", task.BaseRef)
 	if err != nil || base != initial {
 		t.Fatalf("base followed moved branch: %s %v", base, err)

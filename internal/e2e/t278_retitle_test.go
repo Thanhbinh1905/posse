@@ -39,10 +39,6 @@ func TestRetitleThenPublishKeepsTheConventionalPRTitle(t *testing.T) {
 			t.Fatalf("posse publish: %v\n%s", err, output)
 		}
 	}
-	publish("Initial publication")
-	if got := readTestFile(t, fixture.ghTitle); got != initialTitle {
-		t.Fatalf("initial PR title=%q want %q", got, initialTitle)
-	}
 
 	retitled := "fix(publish): preserve the explicitly retitled PR"
 	if output := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "retitle", "t1", retitled); !strings.Contains(output, retitled) {
@@ -62,12 +58,13 @@ func TestRetitleThenPublishKeepsTheConventionalPRTitle(t *testing.T) {
 		t.Fatalf("invalid retitle changed the saved titles: %#v", stored)
 	}
 
-	publish("Refresh after Lead retitle")
+	publish("Create after Lead retitle")
+	publish("Reuse after Lead retitle")
 	if got := readTestFile(t, fixture.ghTitle); got != retitled {
 		t.Fatalf("publish refresh changed the retitled PR title to %q, want %q", got, retitled)
 	}
 	calls := readTestFile(t, fixture.ghLog)
-	if strings.Count(calls, "pr create") != 1 || strings.Count(calls, "pr edit") != 1 {
-		t.Fatalf("publish did not refresh the existing PR exactly once: %s", calls)
+	if strings.Count(calls, "pr create") != 1 || strings.Contains(calls, "pr edit") {
+		t.Fatalf("publish did not reuse the existing PR unchanged: %s", calls)
 	}
 }

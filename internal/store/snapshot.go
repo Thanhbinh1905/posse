@@ -84,7 +84,6 @@ type TaskSnapshot struct {
 	InvalidatedReviewVerdicts []int64              `toml:"invalidated_review_verdicts,omitempty"`
 	ReportReviews             []ReportReview       `toml:"report_reviews,omitempty"`
 	ReportAcceptance          *ReportAcceptance    `toml:"report_acceptance,omitempty"`
-	PRBodyMarkers             []PRBodyMarker       `toml:"pr_body_markers,omitempty"`
 	// Members and TaskRepos are set for a workspace Project only.
 	Members       []ProjectRepo     `toml:"members,omitempty"`
 	TaskRepos     []TaskRepo        `toml:"task_repos,omitempty"`
@@ -465,32 +464,6 @@ func (db *DB) persistTask(ctx context.Context, taskID int64, persistProject bool
 	if err != nil {
 		return err
 	}
-	markers, err := db.PRBodyMarkersForTask(ctx, taskID)
-	if err != nil {
-		return err
-	}
-	snapshotPath := db.TaskSnapshotPath(project.Name, task.Seq)
-	if data, readErr := os.ReadFile(snapshotPath); readErr == nil {
-		var previous TaskSnapshot
-		if _, err := toml.Decode(string(data), &previous); err != nil {
-			return fmt.Errorf("decode existing Task snapshot %s: %w", snapshotPath, err)
-		}
-		known := make(map[string]struct{}, len(markers))
-		for _, marker := range markers {
-			known[marker.Repo] = struct{}{}
-		}
-		for _, marker := range previous.PRBodyMarkers {
-			if marker.TaskID == taskID {
-				if _, exists := known[marker.Repo]; !exists {
-					markers = append(markers, marker)
-					known[marker.Repo] = struct{}{}
-				}
-			}
-		}
-	} else if !errors.Is(readErr, os.ErrNotExist) {
-		return readErr
-	}
-	sort.Slice(markers, func(i, j int) bool { return markers[i].Repo < markers[j].Repo })
 	plans, err := db.TaskPlanRevisions(ctx, taskID)
 	if err != nil {
 		return err
@@ -505,7 +478,7 @@ func (db *DB) persistTask(ctx context.Context, taskID int64, persistProject bool
 		}
 		plans = plans[:admitted.Revision]
 	}
-	snapshot := TaskSnapshot{Version: 1, Project: project, Task: task, LaunchIdentities: identities, Approvals: approvals, InvalidatedReviewVerdicts: invalidatedReviewVerdicts, ReportReviews: reportReviews, ReportAcceptance: reportAcceptance, PRBodyMarkers: markers, PlanRevisions: plans, LaunchUsage: launchUsage}
+	snapshot := TaskSnapshot{Version: 1, Project: project, Task: task, LaunchIdentities: identities, Approvals: approvals, InvalidatedReviewVerdicts: invalidatedReviewVerdicts, ReportReviews: reportReviews, ReportAcceptance: reportAcceptance, PlanRevisions: plans, LaunchUsage: launchUsage}
 	if task.Type == "review" {
 		if snapshot.ReviewTargets, err = db.ReviewTargets(ctx, taskID); err != nil {
 			return err
@@ -1324,7 +1297,7 @@ func (db *DB) rebuild(ctx context.Context, snapshots []TaskSnapshot, projects ma
 	if _, err := tx.ExecContext(ctx, `DROP TRIGGER IF EXISTS greenhouse_review_requests_no_delete`); err != nil {
 		return err
 	}
-	for _, table := range []string{"task_review_usage", "greenhouse_review_requests", "task_launch_usage", "provider_finding_events", "fix_round_provider_findings", "provider_findings", "provider_finding_patterns", "review_cap_grants", "approvals", "events", "messages", "notices", "decision_evidence", "decisions", "decision_notice_cursors", "report_acceptances", "report_reviews", "signals", "actions", "resource_leases", "mounts", "project_runtime", "lead_start_claims", "validation_stage_results", "validation_candidates", "validation_fix_rounds", "branch_author_invalidated_verdicts", "branch_authorship", "review_dispositions", "review_carries", "review_finding_events", "review_findings", "review_patterns", "review_rounds", "review_receipts", "review_verdicts", "review_targets", "task_launch_identities", "task_plan_revisions", "pr_body_markers", "task_repos", "project_repos", "repo_watch_state", "pr_observations", "project_watch_state"} {
+	for _, table := range []string{"task_review_usage", "greenhouse_review_requests", "task_launch_usage", "provider_finding_events", "fix_round_provider_findings", "provider_findings", "provider_finding_patterns", "review_cap_grants", "approvals", "events", "messages", "notices", "decision_evidence", "decisions", "decision_notice_cursors", "report_acceptances", "report_reviews", "signals", "actions", "resource_leases", "mounts", "project_runtime", "lead_start_claims", "validation_stage_results", "validation_candidates", "validation_fix_rounds", "branch_author_invalidated_verdicts", "branch_authorship", "review_dispositions", "review_carries", "review_finding_events", "review_findings", "review_patterns", "review_rounds", "review_receipts", "review_verdicts", "review_targets", "task_launch_identities", "task_plan_revisions", "task_repos", "project_repos", "repo_watch_state", "pr_observations", "project_watch_state"} {
 		if _, err := tx.ExecContext(ctx, "DELETE FROM "+table); err != nil {
 			return err
 		}
@@ -1445,17 +1418,6 @@ func (db *DB) rebuild(ctx context.Context, snapshots []TaskSnapshot, projects ma
 			}
 			if plan == nil || previous == nil || plan.SHA256() != previous.SHA256() {
 				return fmt.Errorf("execution plan history does not match t%d", task.Seq)
-			}
-		}
-		for _, marker := range snapshot.PRBodyMarkers {
-			if marker.TaskID != 0 && marker.TaskID != task.ID {
-				return fmt.Errorf("PR body marker in snapshot for t%d belongs to Task %d", task.Seq, marker.TaskID)
-			}
-			if marker.Token == "" {
-				return fmt.Errorf("empty PR body marker token in snapshot for t%d", task.Seq)
-			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO pr_body_markers(task_id,repo,pr_url,marker_token,updated_at) VALUES(?,?,?,?,?)`, task.ID, marker.Repo, marker.PRURL, marker.Token, marker.UpdatedAt); err != nil {
-				return err
 			}
 		}
 		for _, identity := range snapshot.LaunchIdentities {

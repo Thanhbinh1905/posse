@@ -196,7 +196,7 @@ func TestStatusMakesNoNetworkCallPerQueuedTask(t *testing.T) {
 		}
 	}
 
-	if err := os.WriteFile(shims.blockers, []byte(openBlocker), 0o600); err != nil {
+	if err := os.WriteFile(shims.conflict, []byte("occupied"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte(strings.Replace(configText, "max_workers = 1", "max_workers = 2", 1)), 0o600); err != nil {
@@ -207,18 +207,15 @@ func TestStatusMakesNoNetworkCallPerQueuedTask(t *testing.T) {
 			t.Errorf("posse %v with one free Worker slot made %d network calls, want at most 1:\n%s", args, len(network), strings.Join(network, "\n"))
 		}
 	}
-	if declined := strings.Count(output.String(), "waiting for Change Task waits for open native blocker https://github.com/acme/shop/issues/17"); declined < 4 {
-		t.Errorf("posse list showed %d recorded blocker wait reasons, want at least 4:\n%s", declined, output.String())
+	if declined := strings.Count(output.String(), "already exists or was used"); declined < 4 {
+		t.Errorf("posse list showed %d recorded branch conflicts, want at least 4:\n%s", declined, output.String())
 	}
 }
 
 type networkShims struct {
-	calls, slow, blockers string
+	calls, slow, conflict string
 }
 
-// installNetworkShims puts git and gh on PATH that log each origin ls-remote
-// and GitHub API call, answer ls-remote with no refs, fetch with success and
-// gh with the contents of blockers, and add 100 ms per call while slow exists.
 func installNetworkShims(t *testing.T) networkShims {
 	t.Helper()
 	realGit, err := exec.LookPath("git")
@@ -230,13 +227,13 @@ func installNetworkShims(t *testing.T) networkShims {
 	if err := os.MkdirAll(bin, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	shims := networkShims{calls: filepath.Join(dir, "network.log"), slow: filepath.Join(dir, "slow"), blockers: filepath.Join(dir, "blockers.json")}
-	if err := os.WriteFile(shims.blockers, []byte("[[]]"), 0o600); err != nil {
+	shims := networkShims{calls: filepath.Join(dir, "network.log"), slow: filepath.Join(dir, "slow"), conflict: filepath.Join(dir, "conflict.json")}
+	if err := os.WriteFile(shims.conflict, []byte(""), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	scripts := map[string]string{
-		"git": fmt.Sprintf("#!/bin/sh\ncase \" $* \" in\n*\" ls-remote \"*) echo \"ls-remote $*\" >> %q; [ -e %q ] && sleep 0.1; exit 0;;\n*\" fetch \"*) exit 0;;\nesac\nexec %q \"$@\"\n", shims.calls, shims.slow, realGit),
-		"gh":  fmt.Sprintf("#!/bin/sh\necho \"gh $*\" >> %q\n[ -e %q ] && sleep 0.1\ncat %q\n", shims.calls, shims.slow, shims.blockers),
+		"git": fmt.Sprintf("#!/bin/sh\ncase \" $* \" in\n*\" ls-remote \"*) echo \"ls-remote $*\" >> %q; [ -e %q ] && sleep 0.1; cat %q; exit 0;;\n*\" fetch \"*) exit 0;;\nesac\nexec %q \"$@\"\n", shims.calls, shims.slow, shims.conflict, realGit),
+		"gh":  fmt.Sprintf("#!/bin/sh\necho \"gh $*\" >> %q\n[ -e %q ] && sleep 0.1\necho '[]'\n", shims.calls, shims.slow),
 	}
 	for name, script := range scripts {
 		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o700); err != nil {
@@ -262,8 +259,6 @@ func (s networkShims) take(t *testing.T) []string {
 	return nil
 }
 
-const openBlocker = `[[{"number":17,"state":"open","repository_url":"https://api.github.com/repos/acme/shop","html_url":"https://github.com/acme/shop/issues/17"}]]`
-
 func TestOnlyWatchRechecksADeclinedQueuedTask(t *testing.T) {
 	ctx := context.Background()
 	fixture := newStartFixture(t)
@@ -284,7 +279,7 @@ func TestOnlyWatchRechecksADeclinedQueuedTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	brief := filepath.Join(t.TempDir(), "ticket.md")
-	if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: Ticketed queue\ndone_when: blocker closes\nticket: 12\n---\nQueued work.\n"), 0o600); err != nil {
+	if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: Ticketed queue\ndone_when: branch becomes available\nticket: 12\n---\nQueued work.\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	output := &bytes.Buffer{}
@@ -293,7 +288,7 @@ func TestOnlyWatchRechecksADeclinedQueuedTask(t *testing.T) {
 	if code := cli.Run([]string{"start", "--brief", brief, "--queue"}); code != 0 {
 		t.Fatalf("queue exit=%d output=%s", code, output.String())
 	}
-	if err := os.WriteFile(shims.blockers, []byte(openBlocker), 0o600); err != nil {
+	if err := os.WriteFile(shims.conflict, []byte("occupied"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte(strings.Replace(configText, "max_workers = 1", "max_workers = 2", 1)), 0o600); err != nil {
@@ -326,9 +321,9 @@ func TestOnlyWatchRechecksADeclinedQueuedTask(t *testing.T) {
 	}
 
 	if state := refill(false); state != store.StateQueued || len(shims.take(t)) != 1 {
-		t.Fatalf("first refill: state=%s, want one blocker check that declines the queued Task", state)
+		t.Fatalf("first refill: state=%s, want one branch check that declines the queued Task", state)
 	}
-	if reason, err := db.QueuedTaskDeclineReason(ctx, queued.ID); err != nil || !strings.Contains(reason, "open native blocker https://github.com/acme/shop/issues/17") {
+	if reason, err := db.QueuedTaskDeclineReason(ctx, queued.ID); err != nil || !strings.Contains(reason, "already exists or was used") {
 		t.Fatalf("recorded decline=%q err=%v", reason, err)
 	}
 	if state := refill(false); state != store.StateQueued || len(shims.take(t)) != 0 {

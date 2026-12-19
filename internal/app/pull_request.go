@@ -23,248 +23,53 @@ type pullRequestReference struct {
 	Number int
 }
 
-const (
-	openPullRequestHeadTimeout     = 30 * time.Second
-	openPullRequestHeadInitialWait = 250 * time.Millisecond
-	openPullRequestHeadMaxWait     = 2 * time.Second
-)
-
 func createPROpenedNotice(ctx context.Context, db *store.DB, project store.Project, task store.Task, prURL, head, summary string) error {
 	_, err := db.CreatePROpenedNoticeOnce(ctx, project.ID, task.ID, summary, prURL, head)
 	return err
 }
 
-func (s *Service) findOrCreatePullRequest(ctx context.Context, db *store.DB, project store.Project, task store.Task, intent store.Action, forge repositoryForge, member string, description publishDescription, previousRemoteHead string) (string, bool, error) {
+func (s *Service) findOrCreatePullRequest(ctx context.Context, db *store.DB, project store.Project, task store.Task, intent store.Action, forge repositoryForge, member string, description publishDescription) (string, bool, error) {
+	findOrCreate := s.findOrCreateGitHubPullRequest
 	if forge.Kind == "gitlab" {
-		return s.findOrCreateGitLabMR(ctx, db, project, task, intent, forge, member, description, previousRemoteHead)
+		findOrCreate = s.findOrCreateGitLabMR
 	}
-	return s.findOrCreateGitHubPullRequest(ctx, db, project, task, intent, forge, member, description, previousRemoteHead)
+	return findOrCreate(ctx, db, project, task, intent, forge, member, description)
 }
 
-func (s *Service) findOrCreateGitHubPullRequest(ctx context.Context, db *store.DB, project store.Project, task store.Task, intent store.Action, forge repositoryForge, member string, description publishDescription, previousRemoteHead string) (prURL string, opened bool, resultErr error) {
+func (s *Service) findOrCreateGitHubPullRequest(ctx context.Context, db *store.DB, project store.Project, task store.Task, intent store.Action, forge repositoryForge, member string, description publishDescription) (string, bool, error) {
 	args := []string{"pr", "list", "--state", "open", "--head", task.Branch, "--json", "url,headRefName,headRefOid,baseRefName,headRepository", "--limit", "100"}
-	pollCtx, cancel := context.WithTimeout(ctx, openPullRequestHeadTimeout)
-	defer cancel()
-	var urlValue, lastHead string
-	foundOpenPR, lastHeadLagging := false, false
-	defer func() {
-		resultErr = mapPullRequestHeadPollError(resultErr, ctx, pollCtx, foundOpenPR, lastHeadLagging, lastHead, task.GatedSHA)
-	}()
-	delay := openPullRequestHeadInitialWait
-	for {
-		output, err := runOutputStep(pollCtx, db, intent, "pr.lookup", project.Root, "gh", args...)
-		if err != nil {
-			if pollCtx.Err() != nil {
-				if ctx.Err() != nil {
-					return "", false, ctx.Err()
-				}
-				if foundOpenPR && lastHeadLagging {
-					return "", false, pullRequestHeadLagTimeout(lastHead, task.GatedSHA)
-				}
-				if foundOpenPR {
-					return "", false, pullRequestHeadMismatch(lastHead, task.GatedSHA)
-				}
-			}
-			return "", false, axi.Failure("pr_list_failed", "could not find an existing open pull request for the Task branch", true, truncate(err.Error(), 1200))
+	output, err := runOutputStep(ctx, db, intent, "pr.lookup", project.Root, "gh", args...)
+	if err != nil {
+		return "", false, axi.Failure("gh_failed", "gh pr list --head "+task.Branch, true, err.Error())
+	}
+	pulls, err := openPullRequestsForBranch(output, task.Branch)
+	if err != nil {
+		return "", false, axi.Failure("gh_failed", "gh pr list returned invalid data", true, err.Error())
+	}
+	for _, pull := range pulls {
+		if pull.HeadRepository.NameWithOwner != "" && !strings.EqualFold(pull.HeadRepository.NameWithOwner, forge.Path) {
+			continue
 		}
-		candidateURL, candidateHead, found, mismatch, err := openPullRequestForBranchTarget(output, task.Branch, taskTargetBranch(project, task), forge.Path)
-		if err != nil {
-			return "", false, axi.Failure("pr_list_failed", "gh pr list returned invalid pull request data", true, err.Error())
-		}
-		if mismatch != nil {
-			return "", false, pullRequestTargetMismatch(mismatch.URL, mismatch.BaseRefName, taskTargetBranch(project, task))
-		}
-		if !found {
-			if !foundOpenPR {
-				break
-			}
-			lastHeadLagging = false
-		} else {
-			foundOpenPR = true
-			urlValue, lastHead = candidateURL, candidateHead
-			if candidateHead == task.GatedSHA {
-				if err := validatePullRequestOrigin(ctx, project.Root, urlValue); err != nil {
-					return "", false, err
-				}
-				if err := validateWorkerPullRequest(ctx, project, task, forge, urlValue, task.GatedSHA); err != nil {
-					return "", false, err
-				}
-				// Merge may adopt an existing PR but has no new Worker metadata to publish.
-				if description.summary != "" {
-					if err := s.refreshExistingPullRequest(ctx, db, intent, project, task, forge, urlValue, member, description); err != nil {
-						return "", false, err
-					}
-				}
-				return urlValue, false, nil
-			}
-			lastHeadLagging = previousRemoteHead != "" && candidateHead == previousRemoteHead
-			if lastHeadLagging {
-				if _, err := db.WasPublishPrePushHead(pollCtx, task.ID, member, candidateURL, candidateHead); err != nil {
-					return "", false, err
-				}
-			}
-			if !lastHeadLagging && previousRemoteHead != "" {
-				lastHeadLagging, err = db.WasVerifiedPRHead(pollCtx, task.ID, candidateURL, candidateHead)
-				if err != nil {
-					return "", false, err
-				}
-			}
-			if !lastHeadLagging {
-				lastHeadLagging, err = db.WasPublishPrePushHead(pollCtx, task.ID, member, candidateURL, candidateHead)
-				if err != nil {
-					return "", false, err
-				}
-			}
-			if !lastHeadLagging {
-				return "", false, pullRequestHeadMismatch(candidateHead, task.GatedSHA)
-			}
-		}
-		timer := time.NewTimer(delay)
-		select {
-		case <-timer.C:
-		case <-pollCtx.Done():
-			timer.Stop()
-			if ctx.Err() != nil {
-				return "", false, ctx.Err()
-			}
-			if foundOpenPR && lastHeadLagging {
-				return "", false, pullRequestHeadLagTimeout(lastHead, task.GatedSHA)
-			}
-			if foundOpenPR {
-				return "", false, pullRequestHeadMismatch(lastHead, task.GatedSHA)
-			}
-			return "", false, axi.Failure("pr_list_failed", "timed out while looking for an existing open pull request", true)
-		}
-		if delay < openPullRequestHeadMaxWait {
-			delay *= 2
-			if delay > openPullRequestHeadMaxWait {
-				delay = openPullRequestHeadMaxWait
-			}
+		if pull.BaseRefName == "" || pull.BaseRefName == taskTargetBranch(project, task) {
+			return pull.URL, false, nil
 		}
 	}
-	token, err := db.EnsurePRBodyMarker(ctx, task.ID, member, "")
+	title, body, err := prDetails(ctx, db, project, task, s.homePath, member, description)
 	if err != nil {
 		return "", false, err
 	}
-	title, body, err := prDetails(ctx, db, project, task, s.homePath, member, description.summary, description.verification, description.proof, description.risk)
+	created, err := runOutputStep(ctx, db, intent, "pr.create", project.Root, "gh", "pr", "create", "--base", taskTargetBranch(project, task), "--head", task.Branch, "--title", title, "--body", body)
 	if err != nil {
-		return "", false, err
+		return "", false, axi.Failure("gh_failed", "gh pr create failed", true, truncate(err.Error(), 1200))
 	}
-	created, err := runOutputStep(ctx, db, intent, "pr.create", project.Root, "gh", "pr", "create", "--base", taskTargetBranch(project, task), "--head", task.Branch, "--title", title, "--body", managedPublishBody(body, token))
+	urlValue, err := pullRequestURLFromOutput(created)
 	if err != nil {
-		return "", false, axi.Failure("pr_create_failed", "could not open the pull request", true, truncate(err.Error(), 1200))
-	}
-	urlValue, err = pullRequestURLFromOutput(created)
-	if err != nil {
-		return "", false, axi.Failure("pr_create_failed", "gh pr create did not return a pull request URL", true, strings.TrimSpace(created))
+		return "", false, axi.Failure("gh_failed", "gh pr create did not return a pull request URL", true, strings.TrimSpace(created))
 	}
 	if err := validatePullRequestOrigin(ctx, project.Root, urlValue); err != nil {
 		return "", false, err
 	}
-	if err := db.BindPRBodyMarker(ctx, task.ID, member, urlValue, token); err != nil {
-		return "", false, err
-	}
 	return urlValue, true, nil
-}
-
-func (s *Service) refreshExistingPullRequest(ctx context.Context, db *store.DB, intent store.Action, project store.Project, task store.Task, forge repositoryForge, prURL, member string, description publishDescription) error {
-	title, nextBody, err := prDetails(ctx, db, project, task, s.homePath, member, description.summary, description.verification, description.proof, description.risk)
-	if err != nil {
-		return err
-	}
-	var existingTitle, existingBody string
-	if forge.Kind == "gitlab" {
-		number, err := forgeReference(prURL, forge)
-		if err != nil {
-			return err
-		}
-		endpoint := "projects/" + url.PathEscape(forge.Path) + "/merge_requests/" + strconv.Itoa(number)
-		output, err := runOutputStep(ctx, db, intent, "pr.refresh.read", forge.Root, "glab", "api", "--hostname", forge.Host, endpoint)
-		if err != nil {
-			return axi.Failure("pr_refresh_failed", "could not read the existing merge request metadata", true, err.Error())
-		}
-		var mr gitlabMergeRequest
-		if err := json.Unmarshal([]byte(output), &mr); err != nil || mr.WebURL != prURL {
-			return axi.Failure("pr_refresh_failed", "GitLab returned invalid merge request metadata", true, output)
-		}
-		existingTitle, existingBody = mr.Title, mr.Description
-	} else {
-		output, err := runOutputStep(ctx, db, intent, "pr.refresh.read", forge.Root, "gh", "pr", "view", prURL, "--json", "title,body")
-		if err != nil {
-			return axi.Failure("pr_refresh_failed", "could not read the existing pull request metadata", true, err.Error())
-		}
-		var pull struct {
-			Title string `json:"title"`
-			Body  string `json:"body"`
-		}
-		if err := json.Unmarshal([]byte(output), &pull); err != nil {
-			return axi.Failure("pr_refresh_failed", "gh returned invalid pull request metadata", true, err.Error())
-		}
-		existingTitle, existingBody = pull.Title, pull.Body
-	}
-	marker, markerErr := db.GetPRBodyMarker(ctx, task.ID, member)
-	if markerErr != nil && !store.IsNotFound(markerErr) {
-		return markerErr
-	}
-	if err := requirePullRequestOwnedByTask(ctx, db, task, prURL, existingBody, marker, markerErr == nil); err != nil {
-		return err
-	}
-	if store.IsNotFound(markerErr) && hasUnownedTokenizedPublishMarkerPair(existingBody) {
-		return missingPRBodyMarkerError()
-	}
-	token, err := db.EnsurePRBodyMarker(ctx, task.ID, member, prURL)
-	if err != nil {
-		return err
-	}
-
-	if description.refreshLegacy {
-		nextBody = preserveOmittedPublishBodyFields(existingBody, nextBody, token)
-	}
-	nextBody, err = refreshPublishBody(existingBody, nextBody, token, description.refreshLegacy)
-	if err != nil {
-		return err
-	}
-	if existingTitle == title && existingBody == nextBody {
-		return nil
-	}
-	if forge.Kind == "gitlab" {
-		number, _ := forgeReference(prURL, forge)
-		endpoint := "projects/" + url.PathEscape(forge.Path) + "/merge_requests/" + strconv.Itoa(number)
-		_, err = runOutputStep(ctx, db, intent, "pr.refresh.write", forge.Root, "glab", "api", "--hostname", forge.Host, "--method", "PUT", "--raw-field", "title="+title, "--raw-field", "description="+nextBody, endpoint)
-	} else {
-		_, err = runOutputStep(ctx, db, intent, "pr.refresh.write", forge.Root, "gh", "pr", "edit", prURL, "--title", title, "--body", nextBody)
-	}
-	if err != nil {
-		return axi.Failure("pr_refresh_failed", "could not refresh Posse-owned pull request metadata", true, err.Error())
-	}
-	return nil
-}
-
-// requirePullRequestOwnedByTask accepts a stored marker or this Task's token. Unmarked bodies
-// fall through to the legacy-template rules.
-func requirePullRequestOwnedByTask(ctx context.Context, db *store.DB, task store.Task, prURL, body string, marker store.PRBodyMarker, hasMarker bool) error {
-	tokens := tokenizedPublishMarkerPairs(body)
-	if hasMarker && (marker.PRURL == prURL || slices.Contains(tokens, marker.Token)) {
-		return nil
-	}
-	for _, token := range tokens {
-		owner, err := db.PRBodyMarkerOwnerByToken(ctx, token)
-		if store.IsNotFound(err) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		return axi.Failure("pr_owner_mismatch",
-			fmt.Sprintf("open PR/MR %s on the Task branch belongs to %s %s (%s), not to %s", prURL, owner.Project, taskIDString(owner.Seq), owner.State, taskIDString(task.Seq)),
-			false, "Publish never adopts another Task's PR/MR; close it, then retry `posse publish`")
-	}
-	if len(tokens) > 0 && hasMarker {
-		return axi.Failure("pr_owner_mismatch",
-			fmt.Sprintf("open PR/MR %s on the Task branch carries a Posse marker that belongs to no known Task", prURL),
-			false, "Publish never adopts another Task's PR/MR; close it, then retry `posse publish`")
-	}
-	return nil
 }
 
 type openGitHubPullRequest struct {
@@ -295,61 +100,6 @@ func openPullRequestsForBranch(output, branch string) ([]openGitHubPullRequest, 
 	return matches, nil
 }
 
-func openPullRequestForBranchTarget(output, branch, target, repository string) (string, string, bool, *openGitHubPullRequest, error) {
-	pullRequests, err := openPullRequestsForBranch(output, branch)
-	if err != nil {
-		return "", "", false, nil, err
-	}
-	var targetMatch, targetMismatch *openGitHubPullRequest
-	for i := range pullRequests {
-		pull := &pullRequests[i]
-		if pull.HeadRepository.NameWithOwner != "" && !strings.EqualFold(pull.HeadRepository.NameWithOwner, repository) {
-			continue
-		}
-		if pull.BaseRefName == "" || pull.BaseRefName == target {
-			if targetMatch == nil {
-				targetMatch = pull
-			}
-		} else if targetMismatch == nil {
-			targetMismatch = pull
-		}
-	}
-	if targetMatch != nil {
-		return targetMatch.URL, targetMatch.HeadRefOID, true, nil, nil
-	}
-	if targetMismatch != nil {
-		return "", "", false, targetMismatch, nil
-	}
-	return "", "", false, nil, nil
-}
-
-func pullRequestTargetMismatch(prURL, actual, expected string) error {
-	return axi.Failure(
-		"pr_target_mismatch",
-		fmt.Sprintf("open PR/MR %s for the Task branch targets %q, but the Task's frozen target is %q", prURL, actual, expected),
-		false,
-		"Retarget the existing PR/MR to "+expected+" or close it before retrying `posse publish`",
-	)
-}
-
-func pullRequestHeadMismatch(actual, expected string) error {
-	return axi.Failure("branch_moved", fmt.Sprintf("open request for the Task branch has head %s; expected %s", actual, expected), false, "Push the local Task head to the Task branch and re-run `posse publish`, or signal needs-decision if the request head keeps differing")
-}
-
-func mapPullRequestHeadPollError(err error, ctx, pollCtx context.Context, foundOpenPR, lastHeadLagging bool, lastHead, expectedHead string) error {
-	if err == nil || ctx.Err() != nil || (!errors.Is(err, context.DeadlineExceeded) && pollCtx.Err() == nil) {
-		return err
-	}
-	if foundOpenPR && lastHeadLagging {
-		return pullRequestHeadLagTimeout(lastHead, expectedHead)
-	}
-	return err
-}
-
-func pullRequestHeadLagTimeout(actual, expected string) error {
-	return axi.Failure("pr_head_lag_timeout", fmt.Sprintf("forge has not caught up to pushed Task head %s; the request still reports previous head %s", expected, actual), true, "Re-run `posse publish` after the forge updates its request head")
-}
-
 func mergeCommitSubject(title string, number int) string {
 	return fmt.Sprintf("%s (#%d)", strings.TrimSpace(title), number)
 }
@@ -370,7 +120,8 @@ func runOutputStep(ctx context.Context, db *store.DB, intent store.Action, step,
 	return output, nil
 }
 
-func prDetails(ctx context.Context, db *store.DB, project store.Project, task store.Task, homeFor func() (string, error), member, summary, verification, proof, risk string) (string, string, error) {
+func prDetails(ctx context.Context, db *store.DB, project store.Project, task store.Task, homeFor func() (string, error), member string, description publishDescription) (string, string, error) {
+	summary, verification, proof, risk := description.summary, description.verification, description.proof, description.risk
 	if strings.TrimSpace(summary) == "" {
 		signals, err := db.TaskSignals(ctx, task.ID, 20)
 		if err != nil {
@@ -405,17 +156,17 @@ func prDetails(ctx context.Context, db *store.DB, project store.Project, task st
 			return "", "", err
 		}
 	}
-	changes, err := gitOutput(ctx, task.WorktreePath, "log", "--reverse", "--format=- %s", changesBase+"..HEAD")
+	changes, err := gitOutput(ctx, task.WorktreePath, "log", "--reverse", "--format=- %s", changesBase+"..refs/heads/"+task.Branch)
 	if err != nil {
-		return "", "", axi.Failure("pr_changes_failed", "could not read Task commit subjects for the pull request body", false, err.Error())
+		return "", "", axi.Failure("git_failed", "git log failed for the Task branch", true, err.Error())
 	}
 	changes = strings.TrimSpace(changes)
 	if changes == "" {
-		return "", "", axi.Failure("pr_changes_failed", "Task branch has no commit subjects for the pull request body", false)
+		changes = "_No commits ahead of the base._"
 	}
-	changedFiles, err := gitOutput(ctx, task.WorktreePath, "diff", "--name-only", "-z", changesBase+"...HEAD")
+	changedFiles, err := gitOutput(ctx, task.WorktreePath, "diff", "--name-only", "-z", changesBase+"...refs/heads/"+task.Branch)
 	if err != nil {
-		return "", "", axi.Failure("pr_changes_failed", "could not inspect Task files for the pull request body", false, err.Error())
+		return "", "", axi.Failure("git_failed", "git diff failed for the Task branch", true, err.Error())
 	}
 	documentation := documentationChecklistForChangedFiles(strings.Split(changedFiles, "\x00"))
 	verification = verificationChecklist(verification)
@@ -473,9 +224,6 @@ func verificationChecklist(value string) string {
 	}
 	return strings.Join(items, "\n")
 }
-
-const documentationChecklist = `- [ ] Documentation updated for this change
-- [ ] CLAUDE.md/AGENTS.md updated if needed`
 
 func documentationChecklistForChangedFiles(files []string) string {
 	documentationUpdated, agentGuidanceUpdated := false, false
