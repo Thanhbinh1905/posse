@@ -24,9 +24,9 @@ func TestPosseSetupSkillNamesOnlySchemaKeys(t *testing.T) {
 		for _, value := range spec.Allowed {
 			allowedValues[value] = true
 		}
-		parts := strings.Split(spec.Key, ".")
-		if len(parts) > 1 && parts[0] != "dispatch" {
-			fieldNames[parts[len(parts)-1]] = true
+		field := spec.Key[strings.LastIndexByte(spec.Key, '.')+1:]
+		if _, standalone := config.Lookup(field); !standalone && !strings.HasPrefix(spec.Key, "dispatch.") {
+			fieldNames[field] = true
 		}
 	}
 	checked := map[string]bool{}
