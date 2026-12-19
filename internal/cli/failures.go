@@ -80,13 +80,13 @@ var failures = map[string]failure{
 	"message_not_ready":          {"", "Worker is not ready for this message", "Run `posse status <task>` and check the message state before retrying"},
 	"message_delivery_uncertain": {"", "Message delivery is uncertain", "Inspect the Worker pane before resending the message"},
 	"knowledge_invalid":          {"", "Cannot use the requested knowledge or preferences", "Check the named source, destination and configured limits before retrying"},
-	"research_failed":            {"", "Research attempt failed", "Check the attempt state, scope and budget before retrying"},
-	"pr_state_changed":           {"", "The pull request changed state", "Inspect the pull request and Task before continuing"},
-	"publish_invalid":            {"", "Cannot publish these commits", "Remove agent attribution from unpublished commits before retrying"},
-	"state_changed":              {"", "The Task cannot resume in its current state", "Run `posse status <task>` and check the available actions"},
-	"lead_starting":              {"I3", "Lead startup is in progress", "Wait for startup to finish, then run `posse up`"},
-	"lead_workspace_conflict":    {"I3", "Another Project owns the workspace", "Start the Project in a separate Herdr workspace"},
-	"work_unmerged":              {"I2", "Closing would lose unmerged work", "Preserve the work or ask the User before discarding it"},
+
+	"pr_state_changed":        {"", "The pull request changed state", "Inspect the pull request and Task before continuing"},
+	"publish_invalid":         {"", "Cannot publish these commits", "Remove agent attribution from unpublished commits before retrying"},
+	"state_changed":           {"", "The Task cannot resume in its current state", "Run `posse status <task>` and check the available actions"},
+	"lead_starting":           {"I3", "Lead startup is in progress", "Wait for startup to finish, then run `posse up`"},
+	"lead_workspace_conflict": {"I3", "Another Project owns the workspace", "Start the Project in a separate Herdr workspace"},
+	"work_unmerged":           {"I2", "Closing would lose unmerged work", "Preserve the work or ask the User before discarding it"},
 }
 
 func Fail(code, detail string, help ...string) *Error {

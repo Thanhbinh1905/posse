@@ -26,7 +26,3 @@ func (handle *sandboxProcessHandle) Alive() (bool, error) {
 }
 
 func (handle *sandboxProcessHandle) Close() error { return nil }
-
-func sandboxProcessGroupID(pid int) (int, error) {
-	return 0, fmt.Errorf("process group is unsupported on this platform for PID %d", pid)
-}

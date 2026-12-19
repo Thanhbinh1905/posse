@@ -40,7 +40,12 @@ func TestResearchReportExcludesFilesChangedOnMainAfterSandboxBase(t *testing.T) 
 	if err := os.WriteFile(filepath.Join(task.WorktreePath, "report.md"), []byte("Research complete.\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	runPosse(t, f.binary, task.WorktreePath, workerSignalEnv(f, task), "signal", "done", "Report ready", "--report", "report.md")
+	for _, name := range []string{"listed.txt", "draft.txt"} {
+		if err := os.WriteFile(filepath.Join(task.WorktreePath, name), []byte(name), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runPosse(t, f.binary, task.WorktreePath, workerSignalEnv(f, task), "signal", "done", "Report ready", "--report", "report.md", "--file", "listed.txt")
 	if output := runPosse(t, f.binary, f.repo, f.leadEnv, "close", "t1"); !strings.Contains(output, "torn-down") {
 		t.Fatalf("research teardown: %s", output)
 	}
@@ -48,6 +53,10 @@ func TestResearchReportExcludesFilesChangedOnMainAfterSandboxBase(t *testing.T) 
 	manifest, err := os.ReadFile(manifestPath)
 	if err != nil {
 		t.Fatalf("read Report manifest: %v", err)
+	}
+	t.Logf("Report after close: %s", manifest)
+	if strings.Contains(string(manifest), "draft.txt") || !strings.Contains(string(manifest), "listed.txt") {
+		t.Fatalf("Report did not keep just the listed evidence: %s", manifest)
 	}
 	if strings.Contains(string(manifest), "source.txt") {
 		t.Fatalf("Report manifest includes main's post-acquisition change: %s", manifest)

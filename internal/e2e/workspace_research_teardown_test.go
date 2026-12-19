@@ -45,10 +45,6 @@ case "$PWD/" in
     mode=$(cat "$POSSE_TEST_ROOT/research-mode" 2>/dev/null || true)
     rm -f "$POSSE_TEST_ROOT/research-mode"
     printf 'Report for %s\n' "$PWD" > report.md
-    if [ "$mode" = missing-baseline ]; then
-      printf 'new root evidence\n' > new-root-evidence.txt
-      printf 'See new-root-evidence.txt\n' >> report.md
-    else
       if [ "$mode" = deep-untracked-git ]; then
         printf 'deep root evidence\n' > root-evidence.txt
         printf 'deep workspace context\n' > workspace-note.txt
@@ -57,7 +53,6 @@ case "$PWD/" in
         printf 'updated workspace context\n' > workspace-note.txt
       fi
       printf 'See root-evidence.txt and workspace-note.txt\n' >> report.md
-    fi
     if [ "$mode" = nested-git ] || [ "$mode" = deep-untracked-git ]; then
       mkdir -p git-evidence
       git -C git-evidence init -q -b main
@@ -83,7 +78,11 @@ case "$PWD/" in
       printf 'untracked evidence from %s\n' "$member" > "${member}untracked.txt"
     done
     tries=0
-    until posse signal done 'Research report ready' --report report.md >/dev/null 2>&1; do
+    set -- --file root-evidence.txt --file workspace-note.txt
+    for path in */evidence.txt */untracked.txt git-evidence/proof.txt git-evidence/notes.txt git-evidence/deeper/tracked.txt git-evidence/deeper/untracked.txt; do
+      [ ! -f "$path" ] || set -- "$@" --file "$path"
+    done
+    until posse signal done 'Research report ready' --report report.md "$@" >/dev/null 2>&1; do
       tries=$((tries + 1)); [ "$tries" -lt 100 ] || break; sleep 0.1
     done
     herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent claude --state idle >/dev/null 2>&1
@@ -146,7 +145,7 @@ esac
 	}
 
 	client := herdr.NewWithEnv("herdr", env)
-	serverProcess := startServer(t, client)
+	startServer(t, client)
 	if _, err := client.Run(context.Background(), "integration", "install", "claude"); err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +178,6 @@ esac
 	}
 	runPosse(t, binary, workspace, leadEnv, "config", "set", "profiles.deep.model", "model-author")
 
-	parentTest := t
 	sandboxIDs := map[int64]bool{}
 	var firstReportDigest string
 	for _, test := range []struct {
@@ -190,13 +188,12 @@ esac
 		deepUntracked       bool
 		unrequestedMember   bool
 		updateProject       bool
-		missingBaseline     bool
 	}{
 		{taskID: "t1", title: "Inspect backend member", name: "inspect-backend-member", members: []string{"backend"}},
 		{taskID: "t2", title: "Inspect both members", name: "inspect-both-members", members: []string{"backend", "worker"}},
 		{taskID: "t3", title: "Preserve unrequested Member commit", name: "preserve-unrequested", members: []string{"backend"}, scenario: "unrequested-member", unrequestedMember: true},
 		{taskID: "t4", title: "Preserve root evidence", name: "preserve-root-evidence", members: []string{"backend"}, updateProject: true},
-		{taskID: "t5", title: "Refuse missing baseline", name: "refuse-missing-baseline", members: []string{"backend"}, scenario: "missing-baseline", missingBaseline: true},
+		{taskID: "t5", title: "Preserve nested evidence", name: "preserve-nested", members: []string{"backend"}, scenario: "nested-git", nestedGit: true},
 		{taskID: "t6", title: "Preserve deeper untracked Git repository", name: "preserve-deeper", members: []string{"backend"}, scenario: "deep-untracked-git", nestedGit: true, deepUntracked: true},
 	} {
 		if !t.Run(test.taskID, func(t *testing.T) {
@@ -253,136 +250,6 @@ esac
 			if noticeID == "" {
 				t.Fatalf("Task %s has no task_done Notice: %#v", test.taskID, notices)
 			}
-			if test.missingBaseline {
-				memberPath := filepath.Join(task.WorktreePath, "backend")
-				memberBranch := strings.TrimSpace(gitTest(t, env, memberPath, "branch", "--show-current"))
-				memberHead := strings.TrimSpace(gitTest(t, env, memberPath, "rev-parse", "HEAD"))
-				memberFiles := map[string]string{
-					"evidence.txt":  "committed evidence from backend/\n",
-					"untracked.txt": "untracked evidence from backend/\n",
-				}
-				for name, want := range memberFiles {
-					if got, err := os.ReadFile(filepath.Join(memberPath, name)); err != nil || string(got) != want {
-						t.Fatalf("Member source %s before Teardown = %q, want %q: %v", name, got, want, err)
-					}
-				}
-				baselinePath := filepath.Join(root, "posse", "projects", "stack", ".workspace-root-baselines", fmt.Sprintf("t%d.json", task.Seq))
-				if _, err := os.ReadFile(baselinePath); err != nil {
-					t.Fatalf("read acquisition baseline: %v", err)
-				}
-				if err := os.Remove(baselinePath); err != nil {
-					t.Fatalf("remove acquisition baseline: %v", err)
-				}
-				command := exec.Command(binary, "close", test.taskID)
-				command.Dir = workspace
-				command.Env = setEnv(leadEnv, "POSSE_INTENT_CRASH_AT", "teardown:before:report.attachments")
-				output, interruptErr := command.CombinedOutput()
-				exit, ok := interruptErr.(*exec.ExitError)
-				if !ok || exit.ExitCode() != 86 {
-					t.Fatalf("Teardown interruption before Report attachment preservation = %v, want exit 86; output:\n%s", interruptErr, output)
-				}
-
-				stopServer(t, client, serverProcess)
-				serverProcess = startServer(parentTest, client)
-				leadPane, err = createWorkspace(client, workspace)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if _, err := client.Run(context.Background(), "pane", "run", leadPane.RootPane.PaneID, "posse up --yes"); err != nil {
-					t.Fatalf("restart workspace Lead: %v", err)
-				}
-				if ok, reason := waitForEvent(t, func() bool {
-					currentProject, err := db.ProjectByName(context.Background(), "stack")
-					return err == nil && currentProject.LeadPaneID == leadPane.RootPane.PaneID
-				}, nil); !ok {
-					t.Fatalf("restarted private Lead did not register: %s", reason)
-				}
-				leadEnv = setEnv(leadEnv, "HERDR_PANE_ID", leadPane.RootPane.PaneID)
-				leadEnv = setEnv(leadEnv, "HERDR_WORKSPACE_ID", leadPane.Workspace.WorkspaceID)
-				runPosse(t, binary, workspace, leadEnv, "status")
-
-				command = exec.Command(binary, "close", test.taskID)
-				command.Dir, command.Env = workspace, leadEnv
-				output, teardownErr := command.CombinedOutput()
-				if teardownErr == nil || !strings.Contains(string(output), "discard_needs_quote") || !strings.Contains(string(output), "acquisition baseline") {
-					t.Fatalf("recovered Teardown without baseline = %v, want preservation refusal; output:\n%s", teardownErr, output)
-				}
-				current, err := db.Task(context.Background(), project.ID, test.taskID)
-				if err != nil || legacyState(current) != stateReported {
-					t.Fatalf("Task after missing-baseline refusal = %#v, %v", current, err)
-				}
-				sandbox, err := db.SandboxByTask(context.Background(), task.ID)
-				if err != nil || sandbox.ID != task.SandboxID || sandbox.TaskID != task.ID || sandbox.State != "held" {
-					t.Fatalf("Sandbox after missing-baseline refusal = %#v, %v", sandbox, err)
-				}
-				if _, err := os.Stat(task.WorktreePath); err != nil {
-					t.Fatalf("Sandbox path after missing-baseline refusal: %v", err)
-				}
-				if contents, err := os.ReadFile(filepath.Join(task.WorktreePath, "new-root-evidence.txt")); err != nil || string(contents) != "new root evidence\n" {
-					t.Fatalf("new root evidence after missing-baseline refusal = %q, %v", contents, err)
-				}
-				if got := strings.TrimSpace(gitTest(t, env, memberPath, "branch", "--show-current")); got != memberBranch {
-					t.Fatalf("Member branch after recovery = %q, want %q", got, memberBranch)
-				}
-				if got := strings.TrimSpace(gitTest(t, env, memberPath, "rev-parse", "HEAD")); got != memberHead {
-					t.Fatalf("Member HEAD after recovery = %q, want %q", got, memberHead)
-				}
-				for name, want := range memberFiles {
-					if got, err := os.ReadFile(filepath.Join(memberPath, name)); err != nil || string(got) != want {
-						t.Fatalf("Member source %s after recovery = %q, want %q: %v", name, got, want, err)
-					}
-				}
-				const discardQuote = "User approved discarding the unsaved Report attachments"
-				crashAt := "teardown:after:approval.record"
-				apply := exec.Command(binary, "close", test.taskID, "--discard", "--user-approved", discardQuote)
-				apply.Dir, apply.Env = workspace, setEnv(leadEnv, "POSSE_INTENT_CRASH_AT", crashAt)
-				output, err = apply.CombinedOutput()
-				if exit, ok := err.(*exec.ExitError); !ok {
-					t.Fatalf("approved Report discard did not interrupt after approval.record: %v\n%s", err, output)
-				} else {
-					assertCrashExit(t, exit.ExitCode(), string(output), crashAt)
-				}
-				// The daemon can claim the crashed action first. Retry only its
-				// documented transient conflict, not a discard refusal.
-				settled, _ := waitForEvent(t, func() bool {
-					apply = exec.Command(binary, "close", test.taskID, "--discard", "--user-approved", discardQuote)
-					apply.Dir, apply.Env = workspace, leadEnv
-					output, err = apply.CombinedOutput()
-					return err == nil || !strings.Contains(string(output), `"intent_active"`)
-				}, nil)
-				if !settled || err != nil || !strings.Contains(string(output), "torn-down") {
-					t.Fatalf("retry apply after interrupted Report discard: %v\n%s", err, output)
-				}
-				current, err = db.Task(context.Background(), project.ID, test.taskID)
-				if err != nil || legacyState(current) != stateTornDown {
-					t.Fatalf("discarded Task state = %#v, %v", current, err)
-				}
-				sandboxes, err := db.Sandboxes(context.Background(), project.ID)
-				if err != nil {
-					t.Fatal(err)
-				}
-				sandboxIdle := false
-				for _, sandbox := range sandboxes {
-					if sandbox.ID == task.SandboxID && sandbox.State == "idle" {
-						sandboxIdle = true
-					}
-				}
-				if !sandboxIdle {
-					t.Fatalf("discard did not release Sandbox %d: %#v", task.SandboxID, sandboxes)
-				}
-				var approvals int
-				var quote, branchSHA string
-				if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*),MAX(user_quote),MAX(branch_sha) FROM approvals WHERE task_id=? AND action='discard'`, task.ID).Scan(&approvals, &quote, &branchSHA); err != nil {
-					t.Fatal(err)
-				}
-				if approvals != 1 || quote != discardQuote || branchSHA == "" {
-					t.Fatalf("discard approval = count %d, quote %q, branch %q", approvals, quote, branchSHA)
-				}
-				bundlePaths, err := filepath.Glob(filepath.Join(root, "posse", "projects", "stack", "tasks", test.taskID, "discard", "*.bundle"))
-				if err != nil || len(bundlePaths) == 0 {
-					t.Fatalf("approved discard bundle paths = %v, %v", bundlePaths, err)
-				}
-			}
 			inboxOutput := runPosse(t, binary, workspace, leadEnv, "inbox")
 			if current, ok, reason := waitForTaskState(t, db, project.ID, test.taskID, stateTornDown); !ok {
 				sandboxes, _ := db.Sandboxes(context.Background(), project.ID)
@@ -402,22 +269,18 @@ esac
 				t.Fatalf("Sandbox %d was not released: %#v", task.SandboxID, sandboxes)
 			}
 			artifacts := []string{"report.md"}
-			if !test.missingBaseline {
-				artifacts = append(artifacts, "root-evidence.txt", "workspace-note.txt")
+			artifacts = append(artifacts, "root-evidence.txt", "workspace-note.txt")
+			if test.nestedGit {
+				artifacts = append(artifacts, "git-evidence/proof.txt", "git-evidence/notes.txt")
 			}
-			if !test.missingBaseline {
-				if test.nestedGit {
-					artifacts = append(artifacts, "git-evidence/proof.txt", "git-evidence/notes.txt")
-				}
-				if test.deepUntracked {
-					artifacts = append(artifacts, "git-evidence/deeper/tracked.txt", "git-evidence/deeper/untracked.txt")
-				}
-				if test.unrequestedMember {
-					artifacts = append(artifacts, "worker/evidence.txt", "worker/untracked.txt")
-				}
-				for _, member := range test.members {
-					artifacts = append(artifacts, filepath.Join(member, "evidence.txt"), filepath.Join(member, "untracked.txt"))
-				}
+			if test.deepUntracked {
+				artifacts = append(artifacts, "git-evidence/deeper/tracked.txt", "git-evidence/deeper/untracked.txt")
+			}
+			if test.unrequestedMember {
+				artifacts = append(artifacts, "worker/evidence.txt", "worker/untracked.txt")
+			}
+			for _, member := range test.members {
+				artifacts = append(artifacts, filepath.Join(member, "evidence.txt"), filepath.Join(member, "untracked.txt"))
 			}
 			if _, err := os.Stat(filepath.Join(root, "posse", "scratch", "stack", test.taskID)); !os.IsNotExist(err) {
 				t.Fatalf("Research Teardown kept Task scratch: %v", err)
@@ -429,25 +292,19 @@ esac
 				}
 			}
 			wantReport := "Report for " + task.WorktreePath + "\n"
-			if test.missingBaseline {
-				wantReport += "See new-root-evidence.txt\n"
-			} else {
-				wantReport += "See root-evidence.txt and workspace-note.txt\n"
-				if test.nestedGit {
-					wantReport += "See git-evidence/proof.txt\n"
-				}
-				if test.deepUntracked {
-					wantReport += "See git-evidence/deeper/tracked.txt\n"
-				}
+			wantReport += "See root-evidence.txt and workspace-note.txt\n"
+			if test.nestedGit {
+				wantReport += "See git-evidence/proof.txt\n"
+			}
+			if test.deepUntracked {
+				wantReport += "See git-evidence/deeper/tracked.txt\n"
 			}
 			wantFiles := map[string]string{"report.md": wantReport}
-			if !test.missingBaseline {
-				wantFiles["root-evidence.txt"] = "root evidence\n"
-				wantFiles["workspace-note.txt"] = "updated workspace context\n"
-				if test.deepUntracked {
-					wantFiles["root-evidence.txt"] = "deep root evidence\n"
-					wantFiles["workspace-note.txt"] = "deep workspace context\n"
-				}
+			wantFiles["root-evidence.txt"] = "root evidence\n"
+			wantFiles["workspace-note.txt"] = "updated workspace context\n"
+			if test.deepUntracked {
+				wantFiles["root-evidence.txt"] = "deep root evidence\n"
+				wantFiles["workspace-note.txt"] = "deep workspace context\n"
 			}
 			if test.nestedGit {
 				wantFiles["git-evidence/proof.txt"] = "nested Git proof\n"
@@ -473,11 +330,6 @@ esac
 				}
 				firstReportDigest = sealedTask.ReportDigest
 				assertE2EReportBundle(t, savedDir, sealedTask)
-			}
-			if test.missingBaseline {
-				if _, err := os.Stat(filepath.Join(savedDir, "new-root-evidence.txt")); !os.IsNotExist(err) {
-					t.Errorf("approved discard preserved an attachment the User chose to discard: %v", err)
-				}
 			}
 			if _, err := os.Stat(filepath.Join(savedDir, "unchanged-context.txt")); !os.IsNotExist(err) {
 				t.Errorf("unchanged shared context was saved as an attachment: %v", err)
@@ -622,92 +474,6 @@ esac
 			t.Fatal("E2E-owned t8 process did not exit after explicit cleanup")
 		}
 		runPosse(t, binary, workspace, leadEnv, "close", "t8")
-	}) {
-		return
-	}
-
-	if !t.Run("restore acquisition baseline and retry Report Teardown", func(t *testing.T) {
-		if err := os.WriteFile(filepath.Join(root, "research-mode"), []byte("missing-baseline"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		// Keep the Lead busy so Watch does not race the direct ack with a
-		// prompt-delivery claim while this subtest repairs the baseline.
-		if _, err := client.Run(context.Background(), "pane", "report-agent", leadPane.RootPane.PaneID, "--source", "posse.fake", "--agent", "claude", "--state", "working"); err != nil {
-			t.Fatalf("mark workspace Lead busy for direct Report ack: %v", err)
-		}
-		brief := filepath.Join(root, "t9.md")
-		contents := "---\ntype: research\ntitle: repair-baseline\ndone_when: report and member evidence are preserved\nrepos: [backend]\n---\nInspect the backend member and attach evidence.\n"
-		if err := os.WriteFile(brief, []byte(contents), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		runPosse(t, binary, workspace, leadEnv, "start", "--brief", brief, "--name", "repair-baseline")
-		task, err := db.Task(context.Background(), project.ID, "t9")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := prepareLegacyWorkspaceResearch(t, db, project, workspace, env, root, task, false); err != nil {
-			t.Fatal(err)
-		}
-		if current, ok, reason := waitForTaskState(t, db, project.ID, "t9", stateReported); !ok {
-			t.Fatalf("repair-baseline Research did not report: %s: %#v", reason, current)
-		}
-		task, err = db.Task(context.Background(), project.ID, "t9")
-		if err != nil {
-			t.Fatal(err)
-		}
-		baselinePath := filepath.Join(root, "posse", "projects", "stack", ".workspace-root-baselines", "t9.json")
-		baseline, err := os.ReadFile(baselinePath)
-		if err != nil {
-			t.Fatalf("read acquisition baseline: %v", err)
-		}
-		if err := os.Remove(baselinePath); err != nil {
-			t.Fatal(err)
-		}
-		command := exec.Command(binary, "close", "t9")
-		command.Dir, command.Env = workspace, leadEnv
-		output, err := command.CombinedOutput()
-		if err == nil || !strings.Contains(string(output), "acquisition baseline") {
-			t.Fatalf("missing-baseline Teardown = %v, want preservation refusal; output:\n%s", err, output)
-		}
-		if current, err := db.Task(context.Background(), project.ID, "t9"); err != nil || legacyState(current) != stateReported {
-			t.Fatalf("Task after missing-baseline refusal = %#v, %v", current, err)
-		}
-		if err := os.WriteFile(baselinePath, baseline, 0o600); err != nil {
-			t.Fatalf("restore acquisition baseline for retry: %v", err)
-		}
-		notices, err := db.Notices(context.Background(), project.ID, false)
-		if err != nil {
-			t.Fatal(err)
-		}
-		noticeID := ""
-		for _, notice := range notices {
-			if notice.TaskID == task.ID && notice.Kind == "task_done" {
-				noticeID = fmt.Sprint(notice.ID)
-				break
-			}
-		}
-		if noticeID == "" {
-			t.Fatalf("repair-baseline Task has no task_done Notice: %#v", notices)
-		}
-		runPosse(t, binary, workspace, leadEnv, "inbox")
-		if current, ok, reason := waitForTaskState(t, db, project.ID, "t9", stateTornDown); !ok {
-			t.Fatalf("restored baseline did not allow Teardown retry: %s: %#v", reason, current)
-		}
-		savedDir := filepath.Join(root, "posse", "projects", "stack", "tasks", "t9")
-		for path, want := range map[string]string{"report.md": "Report for " + task.WorktreePath + "\nSee new-root-evidence.txt\n", "new-root-evidence.txt": "new root evidence\n"} {
-			if contents, err := os.ReadFile(filepath.Join(savedDir, path)); err != nil || string(contents) != want {
-				t.Errorf("repaired Teardown attachment %s = %q, want %q: %v", path, contents, want, err)
-			}
-		}
-		decisions, err := db.Decisions(context.Background(), project.ID, true)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, decision := range decisions {
-			if decision.TaskID == task.ID {
-				t.Fatalf("repaired Teardown left a pending Decision: %#v", decision)
-			}
-		}
 	}) {
 		return
 	}

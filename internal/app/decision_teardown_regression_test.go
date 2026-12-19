@@ -2,97 +2,10 @@ package app
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
-
-	"github.com/thanhbinh1905/posse/internal/herdr"
-	"github.com/thanhbinh1905/posse/internal/store"
 )
-
-func TestSeenReportedReviewTeardownPreservesSandboxAttachments(t *testing.T) {
-	f := newPRMergeFixture(t, "local", stateDone)
-	defer f.db.Close()
-	ctx := context.Background()
-	attachPRFixtureSandbox(t, f)
-	fake := f.service.Herdr.(*herdr.Fake)
-	fake.SnapshotValue.Agents = []herdr.Agent{{Name: "posse-shop-t1-1", PaneID: "w2:p1"}}
-	f.service.Herdr = &changingSnapshotAdapter{Fake: fake, snapshot: fake.SnapshotValue}
-	removeFixtureTaskPane(f)
-	if _, err := f.db.ExecContext(ctx, `UPDATE tasks SET type='review' WHERE id=?`, f.task.ID); err != nil {
-		t.Fatal(err)
-	}
-	if err := declareForTest(ctx, f.db, f.task.ID, "reported"); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte("[defaults]\ndelivery = \"local\"\nauto_teardown = \"finished\"\n[pool]\nclean = \"pristine\"\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	dir := filepath.Join(f.worktree, "reports", "t1-probes")
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "probe.txt"), []byte("repro evidence"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(f.worktree, "change.txt"), []byte("uncommitted edit"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(f.worktree, ".gitignore"), []byte("ignored-evidence/\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	ignored := filepath.Join(f.worktree, "ignored-evidence")
-	if err := os.MkdirAll(ignored, 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(ignored, "trace.txt"), []byte("ignored trace"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	task, err := f.db.Task(ctx, f.project.ID, "t1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := saveExplicitAttachment(task, f.home, f.project, filepath.Join(f.worktree, "ignored-evidence")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(f.home, "projects", "shop", "tasks", "t1", "report.md"), []byte("See reports/t1-probes/probe.txt"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.db.CreateNotice(ctx, store.Notice{ProjectID: f.project.ID, TaskID: f.task.ID, Kind: "task_done", Summary: "Review finished"}); err != nil {
-		t.Fatal(err)
-	}
-	if code, out, stderr := f.run("inbox"); code != 0 {
-		t.Fatalf("inbox: %s %s", out, stderr)
-	}
-	code, out, stderr := f.watchPass()
-	if current, err := f.db.TaskByID(ctx, f.project.ID, f.task.ID); err != nil || current.State != store.StateClosed {
-		notices, _ := f.db.Notices(ctx, f.project.ID, true)
-		if !strings.Contains(fmt.Sprint(notices), "herdr_unavailable") {
-			t.Fatalf("Teardown of the seen report failed for an unexpected reason: %d %s %s %#v", code, out, stderr, notices)
-		}
-		if content, err := os.ReadFile(filepath.Join(f.worktree, "change.txt")); err != nil || string(content) != "uncommitted edit" {
-			t.Fatalf("failed teardown did not preserve Sandbox edit: %q %v", content, err)
-		}
-		return
-	}
-	path := filepath.Join(f.home, "projects", "shop", "tasks", "t1", "reports", "t1-probes", "probe.txt")
-	content, err := os.ReadFile(path)
-	if err != nil || string(content) != "repro evidence" {
-		t.Fatalf("attachment lost: %q %v; pass=%s", content, err, out)
-	}
-	for _, check := range []struct{ path, want string }{{"change.txt", "uncommitted edit"}, {"ignored-evidence/trace.txt", "ignored trace"}} {
-		got, err := os.ReadFile(filepath.Join(f.home, "projects", "shop", "tasks", "t1", check.path))
-		if err != nil || string(got) != check.want {
-			t.Fatalf("%s lost: %q %v", check.path, got, err)
-		}
-	}
-	code, out, stderr = f.run("status", "t1")
-	if code != 0 || !strings.Contains(out, "reports/t1-probes/probe.txt") || !strings.Contains(out, "ignored-evidence/trace.txt") {
-		t.Fatalf("show omitted attachments: %d %s %s", code, out, stderr)
-	}
-}
 
 func TestResearchDoneSignalCopiesExplicitIgnoredAttachments(t *testing.T) {
 	f := newPRMergeFixture(t, "local", stateWorking)

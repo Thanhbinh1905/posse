@@ -488,11 +488,6 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 			_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, skillErr.Error())
 			return skillErr
 		}
-		argsForAgent, skillErr = appendResearchLaunchArgs(ctx.Context, home, project, cfg, kind, argsForAgent)
-		if skillErr != nil {
-			_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, skillErr.Error())
-			return skillErr
-		}
 	}
 	argsForAgent, err = appendEventLaunchArgs(home, project, sequence, kind, argsForAgent)
 	if err != nil {
@@ -1046,14 +1041,11 @@ func workerProtocol(home string, project store.Project, task store.Task, brief d
 	} else {
 		signal += " --report <file-in-task-scratch>"
 		if project.IsWorkspace() && rootContext != "legacy" && rootContext != "" {
-			work += " Put `report.md` in this Task's scratch directory. Teardown saves non-ignored uncommitted and untracked Member files, plus committed changes beyond each selected Member's Task base, beside it at their worktree-relative paths. `.git` metadata is excluded. Shared-root files are not writable; use repeatable `--attach <file-or-directory>` for ignored Member evidence or unchanged files in an explicitly selected read-only root context. If a required Member baseline or Git listing cannot be read, Teardown refuses and keeps the Sandbox. The Lead can list saved attachments with `posse status <task>`."
+			work += " Put `report.md` in this Task's scratch directory. Shared-root files are not writable."
 		} else {
 			signal = "posse signal done \"<summary>\" --report <file-in-worktree-or-task-scratch>"
-			work += " Put Report attachments in the Sandbox at the relative paths named in the Report. Teardown saves non-ignored uncommitted and untracked Member files, plus committed changes beyond each selected Member's Task base, beside report.md at those paths. `.git` metadata is excluded. If a required baseline or nested Git listing cannot be read, Teardown refuses and keeps the Sandbox. Use repeatable `--attach <file-or-directory>` on the done Signal for ignored Member evidence. The Lead can list saved attachments with `posse status <task>`."
-			if project.IsWorkspace() {
-				work += " Legacy workspace Tasks also save edited shared-root files and unrequested Member commits against their Sandbox-acquisition snapshot."
-			}
 		}
+		work += " Close keeps only `report.md` and the evidence you list with repeatable `--file <file-or-directory>` (alias `--attach`) on the done Signal. The Lead can list saved attachments with `posse status <task>`."
 		if task.ReportKind != "" {
 			work += " This publication-bound Report must remain complete and reproducible. Posse seals the Report and every saved attachment into an immutable digest at Teardown. The Lead cannot treat a done Signal, Notice acknowledgement or `autonomy.review` as User acceptance. Only the User accepts this exact digest after a current independent Report review."
 		}
@@ -1083,7 +1075,7 @@ func workspaceProtocol(project store.Project, members []taskMember, rootContext 
 	case "none":
 		text.WriteString("This Sandbox contains only the selected Member repositories listed below. Do not access other Member repositories through the live Project path. Shared-root files are not selected and are not copied into this Sandbox.\n")
 	default:
-		text.WriteString("This is a legacy workspace Sandbox. It may contain unselected Member worktrees; do not modify those or access Members through the live Project path. It has a writable copy of shared-root files. Research/Review Teardown saves shared-root edits and unselected Member commits against the Sandbox-acquisition snapshot; other Task types discard shared-root edits.\n")
+		text.WriteString("This is a legacy workspace Sandbox. It may contain unselected Member worktrees; do not modify those or access Members through the live Project path. It has a writable copy of shared-root files.\n")
 	}
 	if len(members) == 0 {
 		text.WriteString("\nNo Member repository is checked out for this Task. It cannot edit any Member.\n")
@@ -2089,10 +2081,6 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 			return failure(skillErr)
 		}
 		startArgs, skillErr = appendAdmittedSkillArgs(kind, startArgs, skills, plan)
-		if skillErr != nil {
-			return failure(skillErr)
-		}
-		startArgs, skillErr = appendResearchLaunchArgs(ctx, home, project, cfg, kind, startArgs)
 		if skillErr != nil {
 			return failure(skillErr)
 		}
