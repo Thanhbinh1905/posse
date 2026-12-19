@@ -18,7 +18,7 @@ import (
 	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/config"
 	setupassets "github.com/thanhbinh1905/posse/internal/setup"
-	"github.com/thanhbinh1905/posse/internal/taskplan"
+	"github.com/thanhbinh1905/posse/internal/store"
 )
 
 type posseLaunchSkills struct {
@@ -41,7 +41,7 @@ func freezePosseLaunchSkills(home, project, projectRoot string, cfg config.Confi
 
 // roleSkillInputs reads the platform skills and the role's [skills] entries,
 // each followed by the asset files it ships beside its SKILL.md.
-func roleSkillInputs(cfg config.Config, role string) ([]taskplan.Input, error) {
+func roleSkillInputs(cfg config.Config, role string) ([]store.Input, error) {
 	var sources []config.SkillSource
 	for _, name := range setupassets.PlatformSkillNames() {
 		sources = append(sources, config.SkillSource{Name: name})
@@ -50,7 +50,7 @@ func roleSkillInputs(cfg config.Config, role string) ([]taskplan.Input, error) {
 	if err != nil {
 		return nil, axi.Failure("config_invalid", "skills."+role+": "+err.Error(), false)
 	}
-	var inputs []taskplan.Input
+	var inputs []store.Input
 	for _, source := range append(sources, configured...) {
 		var data []byte
 		var assets []setupassets.SkillAsset
@@ -68,9 +68,9 @@ func roleSkillInputs(cfg config.Config, role string) ([]taskplan.Input, error) {
 		if err != nil {
 			return nil, err
 		}
-		inputs = append(inputs, taskplan.Select("skill", source.Name, data))
+		inputs = append(inputs, store.Select("skill", source.Name, data))
 		for _, asset := range assets {
-			inputs = append(inputs, taskplan.Select("skill-asset", source.Name+"/"+asset.Path, asset.Data))
+			inputs = append(inputs, store.Select("skill-asset", source.Name+"/"+asset.Path, asset.Data))
 		}
 	}
 	return inputs, nil
@@ -103,7 +103,7 @@ func briefSkillWarnings(cfg config.Config, role, text string) []any {
 	return warnings
 }
 
-func freezePosseLaunchSkillInputs(home, project, projectRoot string, selected []taskplan.Input) (posseLaunchSkills, error) {
+func freezePosseLaunchSkillInputs(home, project, projectRoot string, selected []store.Input) (posseLaunchSkills, error) {
 	type skillFile struct {
 		name string
 		data []byte

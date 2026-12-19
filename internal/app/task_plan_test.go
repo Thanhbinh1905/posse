@@ -14,7 +14,6 @@ import (
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/dispatch"
 	"github.com/thanhbinh1905/posse/internal/store"
-	"github.com/thanhbinh1905/posse/internal/taskplan"
 )
 
 func TestUnsupportedBriefsRefuseBeforePreparationOrResourceAllocation(t *testing.T) {
@@ -107,14 +106,14 @@ func TestWorkerStatusReadsOnlyOwnAdmittedStateWithoutMaintenance(t *testing.T) {
 		t.Fatalf("status triggered preparation: code=%d %s", code, output)
 	}
 	var view struct {
-		Task      string        `json:"task"`
-		Admission string        `json:"admission"`
-		Plan      taskplan.Plan `json:"plan"`
+		Task      string     `json:"task"`
+		Admission string     `json:"admission"`
+		Plan      store.Plan `json:"plan"`
 	}
 	if err := json.Unmarshal(decodeCLIJSON(t, output.String()), &view); err != nil {
 		t.Fatal(err)
 	}
-	if view.Task != "t1" || view.Admission != "admitted" || view.Plan.Version != taskplan.Version || strings.Contains(output.String(), "private sibling") || strings.Contains(output.String(), "private-profile") {
+	if view.Task != "t1" || view.Admission != "admitted" || view.Plan.Version != store.Version || strings.Contains(output.String(), "private sibling") || strings.Contains(output.String(), "private-profile") {
 		t.Fatalf("status exposed wrong Task: %s", output)
 	}
 	output.Reset()
@@ -209,7 +208,7 @@ func TestStartFreezesAndDeliversSelectedInputWithoutDirtyingWorktree(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	var selected *taskplan.Input
+	var selected *store.Input
 	for i := range plan.Inputs {
 		if plan.Inputs[i].Role == "selected-input" {
 			selected = &plan.Inputs[i]
@@ -267,7 +266,7 @@ func TestWorkspaceAdmissionFreezesSelectedMemberInput(t *testing.T) {
 	if err != nil {
 		t.Fatalf("workspace admission rejected selected Member input: %v", err)
 	}
-	var selected *taskplan.Input
+	var selected *store.Input
 	for i := range plan.Inputs {
 		if plan.Inputs[i].Role == "selected-input" {
 			selected = &plan.Inputs[i]
@@ -396,7 +395,7 @@ func TestAdmittedCodexInstructionsDoNotReadCurrentHarnessConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan := &taskplan.Plan{Inputs: inputs}
+	plan := &store.Plan{Inputs: inputs}
 	if err := os.WriteFile(filepath.Join(root, "config.toml"), []byte("developer_instructions = 'edited instructions'\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -425,16 +424,16 @@ func TestSkillSelectionIsFrozenIntoThePlan(t *testing.T) {
 	if got, want := skillInputNames(inputs), []string{"posse", "posse-setup", "posse-down", "posse-update", "posse-better-each-day", "posse-deslop"}; !slices.Equal(got, want) {
 		t.Fatalf("Change Worker skills = %v, want %v", got, want)
 	}
-	resolve := func(kind string, inputs []taskplan.Input) taskplan.Plan {
+	resolve := func(kind string, inputs []store.Input) store.Plan {
 		t.Helper()
 		root := t.TempDir()
-		plan, err := taskplan.Resolve(taskplan.Request{
-			Brief:     taskplan.Select("brief", "change.md", []byte("---\ntype: change\ntitle: Change\ndone_when: published\n---\n")),
+		plan, err := store.Resolve(store.Request{
+			Brief:     store.Select("brief", "change.md", []byte("---\ntype: change\ntitle: Change\ndone_when: published\n---\n")),
 			Inputs:    inputs,
-			Execution: taskplan.Execution{Scope: "repo", Base: "main", Target: "main"},
-			Launch:    taskplan.Launch{ProfileName: "worker", Profile: config.Profile{Kind: kind}},
+			Execution: store.Execution{Scope: "repo", Base: "main", Target: "main"},
+			Launch:    store.Launch{ProfileName: "worker", Profile: config.Profile{Kind: kind}},
 			Delivery:  "pr", Autonomy: config.Autonomy{Review: "ask", Merge: "ask"},
-			Paths: taskplan.Paths{Scratch: filepath.Join(root, "scratch"), Output: filepath.Join(root, "output")},
+			Paths: store.Paths{Scratch: filepath.Join(root, "scratch"), Output: filepath.Join(root, "output")},
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -458,7 +457,7 @@ func TestSkillSelectionIsFrozenIntoThePlan(t *testing.T) {
 	}
 }
 
-func skillInputNames(inputs []taskplan.Input) []string {
+func skillInputNames(inputs []store.Input) []string {
 	var names []string
 	for _, input := range inputs {
 		if input.Role == "skill" {

@@ -6,20 +6,20 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/thanhbinh1905/posse/internal/taskplan"
 )
 
 func prepareSupportedHomeAtVersion(t *testing.T, db *DB, version int64) {
 	t.Helper()
 	ctx := context.Background()
-	threeStates, err := migrationFiles.ReadFile("migrations/20261216090000_three_task_states.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, down, _ := strings.Cut(string(threeStates), "-- +goose Down")
-	if _, err := db.ExecContext(ctx, "DROP VIEW IF EXISTS current_verdicts;"+down); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"20261219015514_brief_columns.sql", "20261216090000_three_task_states.sql"} {
+		migration, err := migrationFiles.ReadFile("migrations/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, down, _ := strings.Cut(string(migration), "-- +goose Down")
+		if _, err := db.ExecContext(ctx, "DROP VIEW IF EXISTS current_verdicts;"+down); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for _, statement := range []string{
 		`DROP VIEW IF EXISTS current_verdicts`,
@@ -202,7 +202,7 @@ func TestOpenUpgradesVersion99HomeThroughVersion101BeforeBaseline(t *testing.T) 
 		t.Fatal(err)
 	}
 	plan := admittedStorePlan(t, home).Bind("t1")
-	plan.Inputs = append(plan.Inputs, taskplan.Select("review-round-file", "review/legacy.patch", bytes.Repeat([]byte{0x5a}, 1<<20)))
+	plan.Inputs = append(plan.Inputs, Select("review-round-file", "review/legacy.patch", bytes.Repeat([]byte{0x5a}, 1<<20)))
 	inline, err := plan.Encode()
 	if err != nil {
 		t.Fatal(err)
@@ -214,13 +214,7 @@ func TestOpenUpgradesVersion99HomeThroughVersion101BeforeBaseline(t *testing.T) 
 	if _, err := db.ExecContext(ctx, `UPDATE tasks SET plan_json=?,plan_revision=0 WHERE id=?`, inline, taskID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, `UPDATE task_plan_revisions SET plan_json=? WHERE task_id=?`, inline, taskID); err != nil {
-		t.Fatal(err)
-	}
 	prepareSupportedHomeAtVersion(t, db, 99)
-	if _, err := db.ExecContext(ctx, `CREATE TRIGGER require_plan_input_migration_before_baseline BEFORE INSERT ON goose_db_version WHEN NEW.version_id=20261120180000 AND (SELECT completed FROM task_plan_input_migration WHERE id=1)<>1 BEGIN SELECT RAISE(ABORT,'task plan input migration incomplete'); END`); err != nil {
-		t.Fatal(err)
-	}
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -238,10 +232,6 @@ func TestOpenUpgradesVersion99HomeThroughVersion101BeforeBaseline(t *testing.T) 
 		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM goose_db_version WHERE version_id=? AND is_applied=1`, version).Scan(&applied); err != nil || applied != 1 {
 			t.Fatalf("migration %d applied rows = %d, %v; want 1", version, applied, err)
 		}
-	}
-	var completed int
-	if err := db.QueryRowContext(ctx, `SELECT completed FROM task_plan_input_migration WHERE id=1`).Scan(&completed); err != nil || completed != 1 {
-		t.Fatalf("task plan input migration completed = %d, %v; want 1 before baseline", completed, err)
 	}
 	var baselineApplied int
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM goose_db_version WHERE version_id=? AND is_applied=1`, baselineMigrationVersion).Scan(&baselineApplied); err != nil || baselineApplied != 1 {

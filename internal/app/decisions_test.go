@@ -12,7 +12,6 @@ import (
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
-	"github.com/thanhbinh1905/posse/internal/taskplan"
 )
 
 func TestMergeReadyNoticeRaisesDecisionWhileTaskIsDone(t *testing.T) {
@@ -75,13 +74,13 @@ func TestMergeReadyNoticeRaisesDecisionForBriefCappedTask(t *testing.T) {
 	fixture.task.GatedSHA = fixture.headSHA
 	briefPath := filepath.Join(fixture.home, "projects", "shop", "tasks", "t1", "brief.md")
 	briefData := []byte("---\ntype: change\ntitle: E2E Brief title\ndone_when: commit exists\nautonomy: { merge: ask }\n---\nE2E intent\n")
-	plan, err := taskplan.Resolve(taskplan.Request{
-		Brief:     taskplan.Select("brief", briefPath, briefData),
-		Execution: taskplan.Execution{Mode: "sandbox", Scope: "repo", Base: "main", Target: "main"},
-		Launch:    taskplan.Launch{ProfileName: "claude", Profile: config.Profile{Kind: "claude"}},
+	plan, err := store.Resolve(store.Request{
+		Brief:     store.Select("brief", briefPath, briefData),
+		Execution: store.Execution{Mode: "sandbox", Scope: "repo", Base: "main", Target: "main"},
+		Launch:    store.Launch{ProfileName: "claude", Profile: config.Profile{Kind: "claude"}},
 		Delivery:  "pr",
 		Autonomy:  config.Autonomy{Review: "ask", Merge: "auto"}, ConfigSources: []string{"test"},
-		Paths:       taskplan.Paths{Scratch: filepath.Join(fixture.home, "scratch", "shop", "{task}"), Output: filepath.Join(fixture.home, "projects", "shop", "tasks", "{task}")},
+		Paths:       store.Paths{Scratch: filepath.Join(fixture.home, "scratch", "shop", "{task}"), Output: filepath.Join(fixture.home, "projects", "shop", "tasks", "{task}")},
 		MergeMethod: "squash",
 	})
 	if err != nil {
@@ -93,9 +92,6 @@ func TestMergeReadyNoticeRaisesDecisionForBriefCappedTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := fixture.db.ExecContext(ctx, `UPDATE tasks SET pr_url=?,gated_sha=?,autonomy_land='auto',plan_json=?,plan_revision=1 WHERE id=?`, fixture.task.PRURL, fixture.headSHA, encoded, fixture.task.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fixture.db.ExecContext(ctx, `INSERT INTO task_plan_revisions(task_id,revision,plan_json) VALUES(?,1,?)`, fixture.task.ID, encoded); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := fixture.db.RecordPRObservation(ctx, store.PRObservation{

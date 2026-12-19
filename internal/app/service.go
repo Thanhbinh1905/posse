@@ -405,9 +405,6 @@ func (s *Service) reconcileProject(ctx context.Context, db *store.DB, project st
 	if err := waitProjectRecovery(ctx, db, project); err != nil {
 		return runtime.RunResult{}, err
 	}
-	if err := db.MigrateTaskPlanInputsBatch(ctx); err != nil {
-		return runtime.RunResult{}, err
-	}
 	result, err := runtime.Run(ctx, db, s.Herdr, project.ID, time.Now(), taskUsageRecorder(db, cfg))
 	if err != nil {
 		return result, err

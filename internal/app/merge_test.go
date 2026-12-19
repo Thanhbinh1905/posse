@@ -15,7 +15,6 @@ import (
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/runtime"
 	"github.com/thanhbinh1905/posse/internal/store"
-	"github.com/thanhbinh1905/posse/internal/taskplan"
 )
 
 func TestMergeAuthorityUsesCurrentGrantAndOnlyRestrictsExplicitBriefCaps(t *testing.T) {
@@ -33,7 +32,7 @@ func TestMergeAuthorityUsesCurrentGrantAndOnlyRestrictsExplicitBriefCaps(t *test
 		{name: "brief cannot grant beyond current", taskValue: "ask", grantValue: "auto", source: "brief: brief.md", current: "ask"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := mergeAuthorityAtAction(store.Task{AutonomyMerge: tc.taskValue}, &taskplan.Plan{Grants: []taskplan.Grant{{Name: "autonomy.merge", Value: tc.grantValue, Source: tc.source}}}, config.Config{Autonomy: config.Autonomy{Merge: tc.current}})
+			got := mergeAuthorityAtAction(store.Task{AutonomyMerge: tc.taskValue}, &store.Plan{Grants: []store.Grant{{Name: "autonomy.merge", Value: tc.grantValue, Source: tc.source}}}, config.Config{Autonomy: config.Autonomy{Merge: tc.current}})
 			if got != tc.want {
 				t.Fatalf("authority = %v, want %v", got, tc.want)
 			}

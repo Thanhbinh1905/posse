@@ -1,4 +1,4 @@
-package taskplan_test
+package store_test
 
 import (
 	"crypto/sha256"
@@ -7,17 +7,17 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/thanhbinh1905/posse/internal/taskplan"
+	"github.com/thanhbinh1905/posse/internal/store"
 )
 
 func Test014AdmittedPlanRetainsBytesAndDigestAcrossVocabularyUpgrade(t *testing.T) {
-	p, err := taskplan.Resolve(request("change"))
+	p, err := store.Resolve(request("change"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	p.Version, p.Type, p.Executor, p.Execution.Mode = 2, "ship", "rider", "mount"
 	originalBrief := strings.ReplaceAll(string(p.Inputs[0].Bytes), "type: change", "type: ship")
-	p.Inputs[0] = taskplan.Select("brief", p.Inputs[0].Source, []byte(originalBrief))
+	p.Inputs[0] = store.Select("brief", p.Inputs[0].Source, []byte(originalBrief))
 	for i := range p.Grants {
 		if p.Grants[i].Name == "autonomy.merge" {
 			p.Grants[i].Name = "autonomy.land"
@@ -29,7 +29,7 @@ func Test014AdmittedPlanRetainsBytesAndDigestAcrossVocabularyUpgrade(t *testing.
 	}
 	original := strings.Replace(string(raw), `"pool":`, `"remuda":`, 1)
 	digest := sha256.Sum256([]byte(original))
-	upgraded, err := taskplan.Decode(original)
+	upgraded, err := store.Decode(original)
 	if err != nil {
 		t.Fatal(err)
 	}
