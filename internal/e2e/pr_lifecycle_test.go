@@ -2024,7 +2024,7 @@ open(sys.argv[1],"w").write(json.dumps(run))' "$POSSE_TEST_ROOT/gh-run-$run.json
     # An ambiguous rerun starts the run but loses the response.
     if [ -e "$POSSE_TEST_ROOT/gh-rerun-ambiguous" ]; then printf 'connection reset\n' >&2; exit 1; fi
     printf 'Requested rerun\n' ;;
-  "pr view")
+  "pr view") echo 'hint: Use gh event listen to watch for updates' >&2
     case "$*" in
       *'--json comments'*) if [ -e "$POSSE_TEST_ROOT/gh-comments.json" ]; then python3 -c 'import json,sys; print(json.dumps({"comments":json.load(open(sys.argv[1]))}))' "$POSSE_TEST_ROOT/gh-comments.json"; else printf '{"comments":[]}\n'; fi ;;
       *'--json title,body'*) python3 -c 'import json,sys; print(json.dumps({"title":open(sys.argv[1]).read(),"body":open(sys.argv[2]).read()}))' "$POSSE_TEST_GH_TITLE" "$POSSE_TEST_GH_BODY" ;;
