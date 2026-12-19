@@ -9,7 +9,6 @@ import (
 
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/store"
-	"github.com/thanhbinh1905/posse/internal/taskplan"
 )
 
 func TestAgentAttributionTrailer(t *testing.T) {
@@ -89,12 +88,12 @@ func TestAttributionCheckCoversOnlyTaskCommitsAndHonorsProfile(t *testing.T) {
 	if err := refuseAgentAttribution(ctx, repo, "HEAD", task); err == nil || !strings.Contains(err.Error(), "attribute an agent") {
 		t.Fatalf("Task trailer was not refused: %v", err)
 	}
-	plan, err := taskplan.Resolve(taskplan.Request{
-		Brief:     taskplan.Select("brief", "change.md", []byte("---\ntype: change\ntitle: Change\ndone_when: published\n---\n")),
-		Execution: taskplan.Execution{Scope: "repo", Base: "main", Target: "main"},
-		Launch:    taskplan.Launch{ProfileName: "credited", Profile: config.Profile{Kind: "claude", Attribution: true}},
+	plan, err := store.Resolve(store.Request{
+		Brief:     store.Select("brief", "change.md", []byte("---\ntype: change\ntitle: Change\ndone_when: published\n---\n")),
+		Execution: store.Execution{Scope: "repo", Base: "main", Target: "main"},
+		Launch:    store.Launch{ProfileName: "credited", Profile: config.Profile{Kind: "claude", Attribution: true}},
 		Delivery:  "pr", Autonomy: config.Autonomy{Review: "ask", Merge: "ask"},
-		Paths: taskplan.Paths{Scratch: filepath.Join(root, "scratch"), Output: filepath.Join(root, "output")},
+		Paths: store.Paths{Scratch: filepath.Join(root, "scratch"), Output: filepath.Join(root, "output")},
 	})
 	if err != nil {
 		t.Fatal(err)

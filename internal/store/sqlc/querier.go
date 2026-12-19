@@ -13,7 +13,6 @@ type Querier interface {
 	AcquireIdleSandbox(ctx context.Context, arg AcquireIdleSandboxParams) (sql.Result, error)
 	ActiveWorkerCount(ctx context.Context, arg ActiveWorkerCountParams) (int64, error)
 	AllResourceLeases(ctx context.Context) ([]AllResourceLeasesRow, error)
-	AllTasks(ctx context.Context, projectID int64) ([]Task, error)
 	AllocateLeadLaunch(ctx context.Context, id int64) (int64, error)
 	AllocateTaskLaunch(ctx context.Context, arg AllocateTaskLaunchParams) (int64, error)
 	AllocateTaskSequence(ctx context.Context, projectID int64) (int64, error)
@@ -87,7 +86,7 @@ type Querier interface {
 	TaskGatedSHA(ctx context.Context, id int64) (string, error)
 	TaskSignals(ctx context.Context, arg TaskSignalsParams) ([]Signal, error)
 	TaskStateBySeq(ctx context.Context, arg TaskStateBySeqParams) (TaskStateBySeqRow, error)
-	Tasks(ctx context.Context, projectID int64) ([]Task, error)
+	Tasks(ctx context.Context, arg TasksParams) ([]Task, error)
 	TasksInState(ctx context.Context, arg TasksInStateParams) ([]Task, error)
 	TasksWithPaneLabels(ctx context.Context, arg TasksWithPaneLabelsParams) ([]TasksWithPaneLabelsRow, error)
 	TouchProjectForTask(ctx context.Context, arg TouchProjectForTaskParams) error

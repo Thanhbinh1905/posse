@@ -14,7 +14,6 @@ import (
 	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/store"
-	"github.com/thanhbinh1905/posse/internal/taskplan"
 )
 
 // Knowledge is curated reference context with provenance (ADR 0032). It is
@@ -700,7 +699,7 @@ func (s *Service) knowledgeArchive(ctx *axi.Context, args []string) error {
 }
 
 // planKnowledge rebuilds the knowledge frozen into an admitted plan.
-func planKnowledge(plan *taskplan.Plan) []knowledgeEntry {
+func planKnowledge(plan *store.Plan) []knowledgeEntry {
 	var entries []knowledgeEntry
 	for _, input := range plan.Inputs {
 		if input.Role == "knowledge" {
@@ -712,7 +711,7 @@ func planKnowledge(plan *taskplan.Plan) []knowledgeEntry {
 
 // knowledgePlanInputs freezes the knowledge a new Worker loads. Shadowed User
 // entries are not loaded, so they are not admitted.
-func knowledgePlanInputs(home string, project store.Project, cfg config.Config) ([]taskplan.Input, error) {
+func knowledgePlanInputs(home string, project store.Project, cfg config.Config) ([]store.Input, error) {
 	if !cfg.Knowledge.Enabled {
 		return nil, nil
 	}
@@ -720,7 +719,7 @@ func knowledgePlanInputs(home string, project store.Project, cfg config.Config) 
 	if err != nil {
 		return nil, err
 	}
-	var inputs []taskplan.Input
+	var inputs []store.Input
 	for _, entry := range entries {
 		if entry.Shadowed {
 			continue
@@ -729,7 +728,7 @@ func knowledgePlanInputs(home string, project store.Project, cfg config.Config) 
 		if err != nil {
 			return nil, fmt.Errorf("read %s knowledge %s: %w", entry.Layer, entry.Path, err)
 		}
-		input := taskplan.Select("knowledge", entry.Path, data)
+		input := store.Select("knowledge", entry.Path, data)
 		input.Layer = entry.Layer
 		inputs = append(inputs, input)
 	}

@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -18,17 +17,16 @@ import (
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/dispatch"
 	"github.com/thanhbinh1905/posse/internal/store/sqlc"
-	"github.com/thanhbinh1905/posse/internal/taskplan"
 )
 
-func admittedStorePlan(t *testing.T, home string) taskplan.Plan {
+func admittedStorePlan(t *testing.T, home string) Plan {
 	t.Helper()
-	plan, err := taskplan.Resolve(taskplan.Request{
-		Brief:     taskplan.Select("brief", "selected brief", []byte("---\ntype: change\ntitle: Frozen contract\ndone_when: checked\n---\nKeep the intent.\n")),
-		Execution: taskplan.Execution{Scope: "repo", Base: "main", Target: "main"},
-		Launch:    taskplan.Launch{ProfileName: "deep", Profile: config.Profile{Kind: "pi"}, Args: []string{}},
+	plan, err := Resolve(Request{
+		Brief:     Select("brief", "selected brief", []byte("---\ntype: change\ntitle: Frozen contract\ndone_when: checked\n---\nKeep the intent.\n")),
+		Execution: Execution{Scope: "repo", Base: "main", Target: "main"},
+		Launch:    Launch{ProfileName: "deep", Profile: config.Profile{Kind: "pi"}, Args: []string{}},
 		Delivery:  "local", Autonomy: config.Autonomy{Review: "ask", Merge: "ask"},
-		Paths: taskplan.Paths{Scratch: filepath.Join(home, "scratch", "shop", "{task}"), Output: filepath.Join(home, "projects", "shop", "tasks", "{task}")},
+		Paths: Paths{Scratch: filepath.Join(home, "scratch", "shop", "{task}"), Output: filepath.Join(home, "projects", "shop", "tasks", "{task}")},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -69,7 +67,6 @@ func TestLiveTasksDoesNotLoadLargePlanInputs(t *testing.T) {
 			plan_revision INTEGER NOT NULL DEFAULT 0
 		)`,
 		`CREATE INDEX tasks_project_state_idx ON tasks(project_id,state,seq)`,
-		`CREATE TABLE task_plan_revisions (task_id INTEGER NOT NULL)`,
 		`CREATE TABLE signals (id INTEGER PRIMARY KEY, task_id INTEGER, verb TEXT, at INTEGER)`,
 		`CREATE TABLE actions (task_id INTEGER, kind TEXT, state TEXT, created_at INTEGER)`,
 		`CREATE TABLE messages (task_id INTEGER, delivered_at INTEGER)`,
@@ -83,9 +80,6 @@ func TestLiveTasksDoesNotLoadLargePlanInputs(t *testing.T) {
 	inlineInput := strings.Repeat("A", largePlanInputSize)
 	legacyPlan := fmt.Sprintf(`{"inputs":[{"role":"review-round-file","bytes":"%s"},{"role":"review-round-file","bytes":"%s"}]}`, inlineInput, inlineInput)
 	if _, err := db.ExecContext(ctx, `INSERT INTO tasks(id,project_id,seq,state,plan_json) VALUES(1,7,1,'active',?)`, legacyPlan); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO task_plan_revisions(task_id) VALUES(1)`); err != nil {
 		t.Fatal(err)
 	}
 	var storedPlanSize int
@@ -116,7 +110,7 @@ func TestPlanInputExternalizationExternalizesLargeBrief(t *testing.T) {
 	defer db.Close()
 
 	plan := admittedStorePlan(t, home).Bind("t1")
-	plan.Inputs[0] = taskplan.Select("brief", "selected brief", append([]byte("---\ntype: change\ntitle: Large brief\ndone_when: preserved inline\n---\n"), bytes.Repeat([]byte("brief content "), 1<<13)...))
+	plan.Inputs[0] = Select("brief", "selected brief", append([]byte("---\ntype: change\ntitle: Large brief\ndone_when: preserved inline\n---\n"), bytes.Repeat([]byte("brief content "), 1<<13)...))
 	encoded, err := plan.Encode()
 	if err != nil {
 		t.Fatal(err)
@@ -125,7 +119,7 @@ func TestPlanInputExternalizationExternalizesLargeBrief(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var got taskplan.Plan
+	var got Plan
 	if err := json.Unmarshal([]byte(stored), &got); err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +136,7 @@ func TestPlanInputExternalizationExternalizesLargeBrief(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := taskplan.Decode(string(storedWithBrief)); err != nil {
+	if _, err := Decode(string(storedWithBrief)); err != nil {
 		t.Fatalf("decode stored plan with inline Brief: %v", err)
 	}
 }
@@ -157,8 +151,8 @@ func TestPlanInputExternalizationRepairsMixedInlineAndBlobInputs(t *testing.T) {
 
 	plan := admittedStorePlan(t, home).Bind("t1")
 	plan.Inputs = append(plan.Inputs,
-		taskplan.Select("review-round-file", "review/one.patch", make([]byte, 1<<20)),
-		taskplan.Select("review-round-file", "review/two.patch", bytes.Repeat([]byte{0x5a}, 1<<20)),
+		Select("review-round-file", "review/one.patch", make([]byte, 1<<20)),
+		Select("review-round-file", "review/two.patch", bytes.Repeat([]byte{0x5a}, 1<<20)),
 	)
 	encoded, err := plan.Encode()
 	if err != nil {
@@ -168,7 +162,7 @@ func TestPlanInputExternalizationRepairsMixedInlineAndBlobInputs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var mixed taskplan.Plan
+	var mixed Plan
 	if err := json.Unmarshal([]byte(externalized), &mixed); err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +185,7 @@ func TestPlanInputExternalizationRepairsMixedInlineAndBlobInputs(t *testing.T) {
 	if err != nil || repeated != got {
 		t.Fatalf("repeat externalization changed output: equal=%v err=%v", repeated == got, err)
 	}
-	var repaired taskplan.Plan
+	var repaired Plan
 	if err := json.Unmarshal([]byte(got), &repaired); err != nil {
 		t.Fatal(err)
 	}
@@ -203,122 +197,9 @@ func TestPlanInputExternalizationRepairsMixedInlineAndBlobInputs(t *testing.T) {
 			t.Fatalf("input %d was not externalized: path=%q bytes=%d", i+2, input.Path, len(input.Bytes))
 		}
 	}
-	loaded, err := db.loadAdmittedPlan(123, got)
+	loaded, err := db.loadAdmittedPlan(got)
 	if err != nil || loaded.SHA256() != plan.SHA256() {
 		t.Fatalf("repaired plan changed its digest: got=%v err=%v", loaded, err)
-	}
-}
-
-func TestPlanInputMigrationExternalizesExistingRowsIdempotently(t *testing.T) {
-	ctx := context.Background()
-	home := t.TempDir()
-	db, err := Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = db.Close() }()
-	project, err := db.CreateProject(ctx, "shop", filepath.Join(home, "repo"), "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-	plan := admittedStorePlan(t, home).Bind("t1")
-	initial, err := plan.Encode()
-	if err != nil {
-		t.Fatal(err)
-	}
-	taskID, err := db.CreateTask(ctx, project.ID, Task{Seq: 1, Type: "change", Profile: "deep", MergeMode: "local", State: StateActive, PlanJSON: initial})
-	if err != nil {
-		t.Fatal(err)
-	}
-	plan.Inputs = append(plan.Inputs, taskplan.Select("review-round-file", "review/delta.patch", make([]byte, 1<<20)))
-	inline, err := plan.Encode()
-	if err != nil {
-		t.Fatal(err)
-	}
-	digest := plan.SHA256()
-	if _, err := db.ExecContext(ctx, `UPDATE tasks SET plan_json=?,plan_revision=0 WHERE id=?`, inline, taskID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.ExecContext(ctx, `UPDATE task_plan_revisions SET plan_json=? WHERE task_id=?`, inline, taskID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.ExecContext(ctx, `UPDATE task_plan_input_migration SET completed=0,tasks_done=0,revisions_done=0,task_cursor=0,revision_task_cursor=0,revision_cursor=0 WHERE id=1`); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	db, err = OpenAt(filepath.Join(home, "posse.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var stored string
-	if err := db.QueryRowContext(ctx, `SELECT plan_json FROM tasks WHERE id=?`, taskID).Scan(&stored); err != nil {
-		t.Fatal(err)
-	}
-	if stored != inline {
-		t.Fatalf("Open rewrote inline plan input: stored %d bytes, want %d", len(stored), len(inline))
-	}
-	live, err := db.LiveTasks(ctx, project.ID)
-	if err != nil || len(live) != 1 {
-		t.Fatalf("load legacy live Task: tasks=%d err=%v", len(live), err)
-	}
-	livePlan, err := live[0].AdmittedPlan()
-	if err != nil || livePlan == nil || len(livePlan.Inputs[len(livePlan.Inputs)-1].Bytes) != 1<<20 {
-		t.Fatalf("legacy LiveTasks plan unreadable before migration: plan=%v err=%v", livePlan != nil, err)
-	}
-	if err := db.migrateTaskPlanRowsBatch(ctx, 0); err != nil {
-		t.Fatal(err)
-	}
-	db.planCacheMu.Lock()
-	db.planCache = nil
-	db.planCacheMu.Unlock()
-	currentTask, err := db.TaskByID(ctx, project.ID, taskID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	midMigration, err := currentTask.AdmittedPlan()
-	if err != nil || midMigration == nil || len(midMigration.Inputs[len(midMigration.Inputs)-1].Bytes) != 1<<20 {
-		t.Fatalf("plan unreadable while revision rows remain inline: plan=%v err=%v", midMigration != nil, err)
-	}
-	var revisionDuringMigration string
-	if err := db.QueryRowContext(ctx, `SELECT plan_json FROM task_plan_revisions WHERE task_id=? AND revision=1`, taskID).Scan(&revisionDuringMigration); err != nil {
-		t.Fatal(err)
-	}
-	if revisionDuringMigration != inline {
-		t.Fatal("task revision row changed before its migration batch")
-	}
-	if err := db.migrateTaskPlanInputs(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.migrateTaskPlanInputs(ctx); err != nil {
-		t.Fatalf("repeat migration: %v", err)
-	}
-	db.planCacheMu.Lock()
-	db.planCache = nil
-	db.planCacheMu.Unlock()
-	storedTask, err := db.TaskByID(ctx, project.ID, taskID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	loaded, err := storedTask.AdmittedPlan()
-	if err != nil || loaded == nil || loaded.SHA256() != digest || len(loaded.Inputs[len(loaded.Inputs)-1].Bytes) != 1<<20 {
-		gotDigest, gotSize := "", 0
-		if loaded != nil {
-			gotDigest = loaded.SHA256()
-			gotSize = len(loaded.Inputs[len(loaded.Inputs)-1].Bytes)
-		}
-		t.Fatalf("migrated plan lost its frozen input or digest: got digest=%s size=%d, want digest=%s size=%d, err=%v", gotDigest, gotSize, digest, 1<<20, err)
-	}
-	var current, revision string
-	if err := db.QueryRowContext(ctx, `SELECT plan_json FROM tasks WHERE id=?`, storedTask.ID).Scan(&current); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.QueryRowContext(ctx, `SELECT plan_json FROM task_plan_revisions WHERE task_id=? AND revision=1`, storedTask.ID).Scan(&revision); err != nil {
-		t.Fatal(err)
-	}
-	if current != revision || strings.Contains(current, `"bytes":"`+strings.Repeat("A", 128)) || !strings.Contains(current, `"path":"blobs/sha256/`) {
-		t.Fatal("migration did not externalize both current and revision plan inputs")
 	}
 }
 
@@ -335,7 +216,7 @@ func TestTaskCreationAcceptsLargeExternalizedPlanInputs(t *testing.T) {
 		t.Fatal(err)
 	}
 	plan := admittedStorePlan(t, home)
-	plan.Inputs = append(plan.Inputs, taskplan.Select("review-round-file", "review/large.patch", make([]byte, 1<<20)))
+	plan.Inputs = append(plan.Inputs, Select("review-round-file", "review/large.patch", make([]byte, 1<<20)))
 	encoded, err := plan.Encode()
 	if err != nil {
 		t.Fatal(err)
@@ -385,10 +266,6 @@ func TestTaskCreationAtomicallyStoresAdmittedPlanAndRevision(t *testing.T) {
 	admitted, err := task.AdmittedPlan()
 	if err != nil || admitted == nil || seq != 1 || admitted.Paths.Output != filepath.Join(home, "projects", "shop", "tasks", "t1") {
 		t.Fatalf("creation lost admission: %#v %v", admitted, err)
-	}
-	revisions, err := db.TaskPlanRevisions(ctx, taskID)
-	if err != nil || !reflect.DeepEqual(revisions, []string{task.PlanJSON}) {
-		t.Fatalf("creation lost revision: %#v %v", revisions, err)
 	}
 	if intents, err := db.Actions(ctx, project.ID); err != nil || len(intents) != 1 {
 		t.Fatalf("creation lost intent: %#v %v", intents, err)
@@ -466,10 +343,6 @@ func TestExplicitPlanRevisionInvalidatesEvidenceAndSurvivesRebuild(t *testing.T)
 	if err != nil || len(repos) != 1 || repos[0].GatedSHA != "" {
 		t.Fatalf("revision did not invalidate Member evidence: %#v %v", repos, err)
 	}
-	before, err := db.TaskPlanRevisions(ctx, id)
-	if err != nil || len(before) != 2 {
-		t.Fatalf("revision history=%#v %v", before, err)
-	}
 	recoveredDB, err := OpenAt(filepath.Join(home, "rebuilt.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -478,9 +351,9 @@ func TestExplicitPlanRevisionInvalidatesEvidenceAndSurvivesRebuild(t *testing.T)
 	if count, err := recoveredDB.RebuildFromSnapshots(ctx, home); err != nil || count != 1 {
 		t.Fatalf("fresh-database rebuild count=%d err=%v", count, err)
 	}
-	after, err := recoveredDB.TaskPlanRevisions(ctx, id)
-	if err != nil || !reflect.DeepEqual(before, after) {
-		t.Fatalf("rebuild changed plans: %#v %v", after, err)
+	after, err := recoveredDB.TaskByID(ctx, project.ID, id)
+	if err != nil || task.PlanJSON != after.PlanJSON {
+		t.Fatalf("rebuild changed admitted plan: %v", err)
 	}
 	identities, err := recoveredDB.TaskLaunchIdentities(ctx, id)
 	if err != nil || len(identities) != 2 || identities[0].ModelKnown || identities[0].ConfiguredModel != "" || identities[0].PlanRevision != 1 || identities[1].PlanRevision != 2 {
@@ -589,7 +462,7 @@ func TestDependencyPlanRevisionRejectsCycleThroughLandedRethinkSuccessor(t *test
 		t.Fatal(err)
 	}
 	successorPlan := admittedStorePlan(t, home).Bind("t3")
-	successorPlan.Inputs[0] = taskplan.Select("brief", "successor brief", []byte("---\ntype: change\ntitle: Rethink successor\ndone_when: revised approach is checked\nsupersedes: t1\n---\nUse a revised approach.\n"))
+	successorPlan.Inputs[0] = Select("brief", "successor brief", []byte("---\ntype: change\ntitle: Rethink successor\ndone_when: revised approach is checked\nsupersedes: t1\n---\nUse a revised approach.\n"))
 	successorPlan.Dependencies = []dispatch.Dependency{{TaskID: "t2", Milestone: "landed"}}
 	successorJSON, err := successorPlan.Encode()
 	if err != nil {
@@ -681,7 +554,7 @@ func TestDependencyPlanRevisionRequiresQueuedTaskAndValidPrerequisites(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	invalid, err = taskplan.Decode(invalidData)
+	invalid, err = Decode(invalidData)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -781,10 +654,6 @@ func TestReviseTaskPlansRollsBackEveryRevisionWhenOneTaskRaces(t *testing.T) {
 	unchanged, err := db.TaskByID(ctx, project.ID, tasks[0].ID)
 	if err != nil || unchanged.PlanRevision != 1 {
 		t.Fatalf("earlier plan revision was partially applied: task=%+v err=%v", unchanged, err)
-	}
-	plans, err := db.TaskPlanRevisions(ctx, tasks[0].ID)
-	if err != nil || len(plans) != 1 {
-		t.Fatalf("rolled-back plan revision history=%#v err=%v", plans, err)
 	}
 }
 
@@ -889,7 +758,7 @@ func TestConcurrentSnapshotsKeepAdmittedPlanAndHistoryCoherent(t *testing.T) {
 					errorsFound <- err
 					return
 				}
-				if captured == nil || len(snapshot.PlanRevisions) != captured.Revision || snapshot.PlanRevisions[len(snapshot.PlanRevisions)-1] != snapshot.Task.PlanJSON {
+				if captured == nil || captured.Launch.ProfileName != snapshot.Task.Profile {
 					errorsFound <- fmt.Errorf("incoherent admitted snapshot")
 					return
 				}
