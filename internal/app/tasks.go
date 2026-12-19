@@ -328,7 +328,7 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 			return err
 		}
 	}
-	admissionLock, err := acquireFileLock(ctx.Context, filepath.Join(home, "projects", project.Name, "admission.lock"))
+	admissionLock, err := acquireAdmissionLock(ctx.Context, filepath.Join(home, "projects", project.Name))
 	if err != nil {
 		return err
 	}
@@ -948,7 +948,7 @@ func nextTaskSequence(ctx context.Context, db *store.DB, project store.Project, 
 }
 
 // A sequence is an internal identity, independent of Git branch names.
-// Historical Task folders prevent reuse after the database is rebuilt.
+// Historical Task folders prevent reuse after restoring a database backup.
 func taskSequenceOccupied(_ context.Context, _ *store.DB, project store.Project, home string) func(int) (bool, error) {
 	return func(sequence int) (bool, error) {
 		path := filepath.Join(home, "projects", project.Name, "tasks", taskIDString(sequence))

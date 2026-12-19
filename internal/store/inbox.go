@@ -35,7 +35,7 @@ func (db *DB) ClaimInbox(ctx context.Context, projectID int64, session string, s
 		return nil, err
 	}
 	sort.Slice(notices, func(i, j int) bool { return notices[i].ID < notices[j].ID })
-	return notices, db.PersistProject(ctx, projectID)
+	return notices, nil
 }
 
 // UnclaimedInbox returns the number of unclaimed open Notices of the

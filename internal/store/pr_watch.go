@@ -50,7 +50,7 @@ func (db *DB) RecordPRObservation(ctx context.Context, observation PRObservation
 		return false, err
 	}
 	if landed || changed {
-		return true, db.PersistTask(ctx, observation.TaskID)
+		return true, nil
 	}
 	return false, nil
 }

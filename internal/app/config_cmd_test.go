@@ -215,7 +215,7 @@ func TestConfigProjectDeliveryShorthandCanBeRepairedByCLI(t *testing.T) {
 				t.Fatal(err)
 			}
 			path := filepath.Join(home, "projects", project.Name, "config.toml")
-			if err := os.WriteFile(path, []byte("delivery = 'quick'\n"), 0o600); err != nil {
+			if err := writeFile(path, []byte("delivery = 'quick'\n")); err != nil {
 				t.Fatal(err)
 			}
 			service := testService(home, herdr.NewFake())
@@ -697,70 +697,6 @@ func TestContextDoesNotCallRecordedButMissingLeadLive(t *testing.T) {
 	t.Setenv("HERDR_PANE_ID", "w1:p1")
 	if code := cli.Run([]string{"_context"}); code != 0 || output.Len() != 0 {
 		t.Fatalf("_context claimed an unverified Lead: code=%d output=%s", code, output)
-	}
-}
-
-func TestRecoverRebuildIsUserOnlyAndFindsOrphanedSandboxes(t *testing.T) {
-	root := t.TempDir()
-	repo := filepath.Join(root, "repo")
-	initRepo(t, repo)
-	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	worktree := filepath.Join(root, "orphan-sandbox")
-	gitTest(t, repo, "worktree", "add", "-b", "posse/t2", worktree, "main")
-	home := filepath.Join(root, "posse")
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := db.CreateProject(context.Background(), "shop", repo, "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.SetProjectLead(context.Background(), project.ID, "w1", "w1:p1", "posse:shop:lead"); err != nil {
-		t.Fatal(err)
-	}
-	taskID, err := db.CreateTask(context.Background(), project.ID, store.Task{Seq: 1, Type: "research", Title: "Saved", MergeMode: "local"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := declareForTest(context.Background(), db, taskID, "working"); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	service := testService(home, herdr.NewFake())
-	output, errorsOut := &bytes.Buffer{}, &bytes.Buffer{}
-	cli := service.CLI()
-	cli.Out, cli.ErrOut = output, errorsOut
-	t.Chdir(repo)
-	t.Setenv("HERDR_PANE_ID", "w1:p1")
-	if code := cli.Run([]string{"recover", "--rebuild"}); code != 1 || !strings.Contains(output.String()+errorsOut.String(), "user_only") {
-		t.Fatalf("non-User rebuild was allowed: code=%d out=%s err=%s", code, output, errorsOut)
-	}
-	output.Reset()
-	errorsOut.Reset()
-	t.Setenv("HERDR_PANE_ID", "")
-	if code := cli.Run([]string{"recover", "--rebuild"}); code != 0 || !strings.Contains(output.String(), "rebuilt_tasks: 2") {
-		t.Fatalf("User rebuild failed: code=%d out=%s err=%s", code, output, errorsOut)
-	}
-	db, err = store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	projects, err := db.Projects(context.Background())
-	if err != nil || len(projects) != 1 {
-		t.Fatalf("rebuilt projects = %#v, %v", projects, err)
-	}
-	original, err := db.Task(context.Background(), project.ID, "t1")
-	if err != nil || original.State != store.StateActive || original.Declared != "" {
-		t.Fatalf("snapshot Task was not restored: %#v, %v", original, err)
-	}
-	orphan, err := db.Task(context.Background(), project.ID, "t2")
-	if err != nil || orphan.State != store.StateActive || orphan.Branch != "posse/t2" || filepath.Clean(orphan.WorktreePath) != filepath.Clean(worktree) {
-		t.Fatalf("orphaned Sandbox was not recovered: %#v, %v", orphan, err)
 	}
 }
 

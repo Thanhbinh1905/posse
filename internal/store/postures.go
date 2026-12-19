@@ -74,5 +74,5 @@ func (db *DB) RaiseNotice(ctx context.Context, notice Notice, onceKey string) (b
 	if err != nil || count == 0 {
 		return false, err
 	}
-	return true, db.PersistProject(ctx, notice.ProjectID)
+	return true, nil
 }

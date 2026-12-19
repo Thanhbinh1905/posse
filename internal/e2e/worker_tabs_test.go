@@ -109,7 +109,7 @@ func TestListHoldsRestartUntilUpAll(t *testing.T) {
 	}
 }
 
-func TestTaskNamesBranchesAndLegacyRecoveryRemainIndependent(t *testing.T) {
+func TestTaskNamesAndBranchesRemainIndependent(t *testing.T) {
 	f := newWorkerTabsFixtureWithManualWatchOwner(t)
 	ctx := context.Background()
 	db, err := store.Open(f.home)
@@ -136,17 +136,6 @@ func TestTaskNamesBranchesAndLegacyRecoveryRemainIndependent(t *testing.T) {
 			t.Fatalf("show omitted historical Task value %q: %s", expected, legacyShow)
 		}
 	}
-	runPosse(t, f.binary, f.repo, f.env, "recover", "--rebuild")
-	legacy := f.task(t, "t1")
-	if legacy.ShortName != "legacy-display" || legacy.Branch != "posse/legacy-display" {
-		t.Fatalf("rebuild rewrote historical Task identity: %#v", legacy)
-	}
-	legacyShow = runPosse(t, f.binary, f.repo, f.leadEnv, "show", "t1", "--full")
-	for _, expected := range []string{"legacy-display", "posse/legacy-display"} {
-		if !strings.Contains(legacyShow, expected) {
-			t.Fatalf("recovered show omitted historical Task value %q: %s", expected, legacyShow)
-		}
-	}
 
 	brief := filepath.Join(f.root, "localized-brief.md")
 	if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: 東京の修正\ndone_when: the test tears it down\n---\nWait.\n"), 0o600); err != nil {
@@ -170,11 +159,6 @@ func TestTaskNamesBranchesAndLegacyRecoveryRemainIndependent(t *testing.T) {
 	currentShow := runPosse(t, f.binary, f.repo, f.leadEnv, "show", "t2")
 	if !strings.Contains(currentShow, "name: task") {
 		t.Fatalf("show omitted generated Task Name: %s", currentShow)
-	}
-	runPosse(t, f.binary, f.repo, f.env, "recover", "--rebuild")
-	legacy, current = f.task(t, "t1"), f.task(t, "t2")
-	if legacy.ShortName != "legacy-display" || legacy.Branch != "posse/legacy-display" || current.ShortName != "task" || current.Branch != "posse/t2" {
-		t.Fatalf("recovery changed Task names or branches: legacy=%#v current=%#v", legacy, current)
 	}
 	f.exitWorker(t, "t2")
 }
@@ -679,14 +663,6 @@ func testConfinedWorkerCommands(t *testing.T, workspace bool) {
 	skillUses, err := db.TaskSkillUses(context.Background(), task.ID)
 	if err != nil || skillUses["posse-unslop"] != 1 || skillUses["posse-deslop"] != 1 {
 		t.Fatalf("confined Worker skill uses = %v, %v; want posse-unslop and posse-deslop recorded once", skillUses, err)
-	}
-	stale, err := db.StaleSnapshotCount(context.Background(), task.ProjectID)
-	if err != nil || stale != 0 {
-		t.Fatalf("stale snapshot count after Watch = %d, %v; want 0", stale, err)
-	}
-	taskSnapshot, err := os.ReadFile(db.TaskSnapshotPath(fixture.project(t).Name, 1))
-	if err != nil || !strings.Contains(string(taskSnapshot), "https://github.com/acme/shop/pull/17") {
-		t.Fatalf("Task snapshot after Watch = %s, %v", taskSnapshot, err)
 	}
 }
 

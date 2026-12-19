@@ -809,8 +809,6 @@ func TestConfinedWorkerAcquiresEveryLockFile(t *testing.T) {
 	locks := []string{
 		filepath.Join(f.home, "posse.db.mount-lock"),
 		filepath.Join(f.home, "posse.db.migrate.lock"),
-		filepath.Join(f.home, "posse.db.project-7.snapshot.lock"),
-		filepath.Join(f.taskHome, "task.toml.lock"),
 		filepath.Join(commonDir, "posse-fetch.lock"),
 		filepath.Join(commonDir, "posse-sync.lock"),
 	}
