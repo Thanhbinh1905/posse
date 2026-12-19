@@ -71,6 +71,8 @@ while IFS= read -r line; do :; done
 	expectEvery("working", "working")
 
 	hook("Stop")
+	waitStatus("working")
+	hook("Stop")
 	waitStatus("idle")
 	expectEvery("idle", "idle")
 
