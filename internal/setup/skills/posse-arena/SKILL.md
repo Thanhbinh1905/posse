@@ -5,7 +5,7 @@ description: "Runs 2-3 independent design candidates for a large one-way-door de
 
 # posse arena
 
-Lead skill. If `posse _context` says you are a Worker, follow your Brief instead.
+Lead skill. If `posse status --context` says you are a Worker, follow your Brief instead.
 
 Candidates work independently; they never debate, because a debate drifts toward the most confident voice or a compromise. For a smaller decision, use the two options in the `posse-spec` skill instead.
 

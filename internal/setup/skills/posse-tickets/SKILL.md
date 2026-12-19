@@ -5,7 +5,7 @@ description: "Groups a locked spec into the fewest tickets, one Worker per patte
 
 # posse tickets
 
-Lead skill. If `posse _context` says you are a Worker, follow your Brief instead.
+Lead skill. If `posse status --context` says you are a Worker, follow your Brief instead.
 
 The input is a locked parent spec issue from `posse-spec`, read with all its comments. Without one, offer the `posse-spec` skill and stop. Write the breakdown into the spec's draft `<drafts>/<topic>.md` (`<drafts>` is the `pending.drafts` path that `posse up --instructions` prints) below the spec, with its own status line (`in-progress` or `done`).
 

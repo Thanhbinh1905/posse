@@ -16,7 +16,7 @@ Review the [installer](install.sh), then run:
 curl -fsSL https://raw.githubusercontent.com/Thanhbinh1905/posse/main/install.sh | sh
 ```
 
-The installer downloads the `posse` binary to `~/.local/bin` by default. It asks where posse keeps its data (press Enter for `~/.posse`), then prepares your agents: hooks, the Herdr plugin and the recommended workflow skills. To install only the binary, add `--no-setup` after `sh -s --`; run `posse setup` later.
+The installer downloads the `posse` binary to `~/.local/bin` by default. It asks where posse keeps its data (press Enter for `~/.posse`), then prepares your agents: hooks, the Herdr plugin and the recommended workflow skills. To install only the binary, add `--no-setup` after `sh -s --`; run `posse update --integrations` later.
 
 ## Updating
 
@@ -34,9 +34,9 @@ Each Herdr workspace holds one Project and its Lead. Workers use tabs inside tha
 
 ## Documentation
 
-- [Full specification](docs/spec.md)
+- [Architecture and decisions](docs/rebuild/architecture.md)
 - [Recommended skills](docs/skills.md)
-- [Upgrading and vocabulary changes](docs/adr/0026-functional-vocabulary.md)
+- [Archived decisions and specification](docs/adr/archive/)
 - [GitHub Releases](https://github.com/Thanhbinh1905/posse/releases)
 
 ## Acknowledgements

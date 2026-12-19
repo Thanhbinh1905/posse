@@ -5,7 +5,7 @@ description: "Turns a reported bug into a reproduced root cause and a proposed f
 
 # posse diagnose
 
-Lead skill. If `posse _context` says you are a Worker, follow your Brief instead.
+Lead skill. If `posse status --context` says you are a Worker, follow your Brief instead.
 
 1. **Find the owner.** Check whether the bug comes from an unmerged Task: run `posse --full` and compare the symptom with each live Task's branch and PR. If one owns it, steer that Worker with `posse send` (see `posse send --help`) and stop here.
    Done when an owning Task was steered, or none owns the bug.

@@ -68,13 +68,13 @@ A Task can show several postures at once. `posse status` lists them in the order
 - `transitionTx` (`internal/store/store.go:832-859`) bypasses the transition map on six paths (t1456 section 1.1).
 - infinitary-apps stores four statuses and derives "blocked", "held" and "needs you" on each tick (t1458 point 1).
 
-**Deletes.** The transition map and sources (`internal/store/store.go:406-893`), the `transitions` table (20,636 rows), `signal_state_invalid` and the other state refusals, `internal/runtime/reconcile.go` state inference (1,263 lines for the package), and the `blocked --on` wait (`task_dependency_waits`).
+**Deletes.** The transition map and sources (`internal/store/store.go:406-893`), the `transitions` table (20,636 rows), `signal_state_invalid` and the other state refusals, `internal/runtime/reconcile.go` state inference (1,263 lines for the package), and the dependency wait (`task_dependency_waits`).
 
 **Budget.** Part of `internal/task`: states and postures 600 lines.
 
 ## 2. Signals
 
-**Decision.** A Worker has three declarations: `posse signal done`, `posse signal ask "<question>"` and `posse signal fail "<why>"`. Each one writes one `events` row and, for `done` and `fail`, one inbox row. `ask` creates a `question` Decision (section 8). The verbs `working` and `blocked` are removed: turn start comes from hooks and `blocked --on` is gone (#1617).
+**Decision.** A Worker has three declarations: `posse signal done`, `posse signal ask "<question>"` and `posse signal fail "<why>"`. Each one writes one `events` row and, for `done` and `fail`, one inbox row. `ask` creates a `question` Decision (section 8). Hooks report turn starts. Workers do not declare dependency waits (#1617).
 
 `posse signal done "<summary>" [--pr <url>] [--verdict pass|changes_requested|inconclusive] [--file <path>]...` records:
 
@@ -117,7 +117,7 @@ I1, I2 and I3 guard later steps: merge, close and start. A `done` that names a w
 
 **Evidence.** 46 or more Signal refusal codes and about 25 publish refusal sites (t1456 section 1.2); `tasks.go:signal` changed by 25 fixes in 60 days (t1455); I4 false refusals #1523 and #1575 came from skill uses that were not recorded, not from skills that were not used.
 
-**Deletes.** `task_turn_tokens`, the candidate, head-continuity, PR-head, review-binding and workspace-scope gates in `signal`, `role_skills_unused` as written, `posse _skill-use` and `posse _skill-hook` (replaced by `posse _event`), and `posse signal working|blocked`.
+**Deletes.** `task_turn_tokens`, the candidate, head-continuity, PR-head, review-binding and workspace-scope gates in `signal`, and the separate skill hooks (replaced by `posse _event`).
 
 **Budget.** `internal/task` signal handling: 500 lines.
 
@@ -183,9 +183,9 @@ W3.2 must repeat the live check for Codex, Pi and OpenCode inside its E2E test, 
 **Rejected.**
 - Herdr agent status as the turn signal: it is screen inference. In this test Herdr listed no agent for a Claude Code started through its versioned path.
 - Structured non-TUI sessions (Agent SDK, ACP) as in infinitary-apps: the User keeps Herdr TUI panes, and a headless host is out of scope.
-- One `posse _hook-<harness>` command per harness: four entry points for one mapping table.
+- One hook command per harness: four entry points for one mapping table.
 
-**Deletes.** `internal/app/ingest.go` status handling and `agent_observation.go` (923 lines together), `lead_claude_stop.go`, the output-hash stall detector (`tasks.last_output_hash`), `posse _skill-hook`, `posse _skill-use` and `posse _ingest`.
+**Deletes.** `internal/app/ingest.go` status handling and `agent_observation.go` (923 lines together), `lead_claude_stop.go`, the output-hash stall detector (`tasks.last_output_hash`), and separate skill and ingestion commands.
 
 **Budget.** `internal/harness`: event mapping 600 lines, hook and plugin installation 900 lines, launch arguments 500 lines.
 
@@ -253,7 +253,7 @@ An idle home (no active Task, no open PR) does steps 1 and 2 only, one indexed S
 - **Claim.** `posse inbox [--wait]` claims every unclaimed row of the caller's Project in one `UPDATE ... RETURNING`, sets `claimed_at` and `claim_session`, and prints the batch. `--wait` blocks until a row exists. Two concurrent waiters never print the same row.
 - **Seen.** A Lead `turn_end` whose turn started after `claimed_at` marks the claimed rows `seen_at`. That turn is the one that read them.
 - **Redeliver.** Claimed rows without `seen_at` go back to unclaimed on daemon start, on a Lead `exit` or `pane_exit`, and on a new Lead `SessionStart`.
-- There is no receipt, lease, `uncertain` state or `posse ack`.
+- There is no receipt, lease, `uncertain` state or explicit acknowledgement.
 
 **Wake per Lead harness.** Each harness keeps the mechanism ADR 0005 proved, minus receipts:
 
@@ -288,11 +288,11 @@ An idle home (no active Task, no open PR) does steps 1 and 2 only, one indexed S
 **Rejected.**
 - A watch per Project: 7 idle units used 82 h 53 min of CPU in about 102 h (t1457).
 - File inboxes (t1456 option C): they still need a wake and a "handled" marker, which the DB already provides atomically.
-- Keeping `posse ack`: 21 failure points of the receipt protocol (t1456 section 2), and `ack all` acks undelivered Notices (#1615).
+- Explicit receipts: the protocol had 21 failure points (t1456 section 2) and could mark undelivered Notices as read (#1615).
 
 **Evidence.** #1618 counts 36,184 Notices of 68 kinds, 64% of them system self-talk; the live DB holds 9,010 `pr_watch_failing` and 6,451 `teardown_blocked`. Once-keys and redelivery on boot work in infinitary-apps (`inbox_once`, `resetInFlight`, t1458 point 3).
 
-**Deletes.** The watch fleet (`watch_runtime.go`, `watch_process.go`, `watch_systemd_*.go`, `watch_repair.go`, `watch_pass.go`, `parked.go`: 2,451 lines), Notice delivery (`notice*.go`, `notify*.go`, `lead_delivery.go`, `handoff*.go`, `ops.go`, `lead_claude_stop.go`, `lowkey*.go`, `claude_lowkey*.go`: 2,539 lines), `internal/store/notice_delivery.go` (950 lines), the `notice_delivery_receipts`, `notice_notifications`, `project_lookout_pollers`, `project_watch_state` and `repo_watch_state` tables, `posse watch` and `posse ack`, and `superviseWatchRuntimes` after every command.
+**Deletes.** The watch fleet (`watch_runtime.go`, `watch_process.go`, `watch_systemd_*.go`, `watch_repair.go`, `watch_pass.go`, `parked.go`: 2,451 lines), Notice delivery (`notice*.go`, `notify*.go`, `lead_delivery.go`, `handoff*.go`, `ops.go`, `lead_claude_stop.go` and notification filters), the store's delivery code (950 lines), the `notice_delivery_receipts`, `notice_notifications`, `project_lookout_pollers`, `project_watch_state` and `repo_watch_state` tables, and `superviseWatchRuntimes` after every command.
 
 **Budget.** `internal/daemon`: 3,000 lines (lock and unit 300, ticker 400, inbox and wake 900, message delivery 400, Notice rules 600, allowance 400).
 
@@ -368,7 +368,7 @@ A closed Task leaves only its kept files. A one-time step of W2.4 deletes the `h
 - Merge queue and target freshness: the queue is off by default since 2026-10-24, and the target refresh instruction has 9 fixes with #1398 still open.
 - Automatic CI fix rounds: 9 fixes, and #1462 and #1487 are still open.
 - Verifying the Greenhouse run at done, as #1045 specifies: done is a declaration, so the check moves to merge, where I1 lives.
-- `posse pr inspect|reply|refresh|rerun`: the Lead uses `gh-axi`.
+- Wrapping forge operations: the Lead uses `gh-axi`.
 
 **Evidence.** The merge queue, PR watch, CI loop and publish account for 52 of 300 fixes (t1455); `pollProjectPullRequestsPass` changed in 14 fixes; 9,010 `pr_watch_failing` Notices.
 
@@ -393,7 +393,7 @@ Other cases go elsewhere:
 - **Quota.** A `usage_limit` event relaunches on the Profile's `fallback` through a `relaunch` action, in the same Sandbox. The `task_quota` Notice reports it. Without a fallback, only the Notice is raised, and the Lead chooses with `posse relaunch --profile`.
 - **Recovery.** `posse up --all` relaunches active Tasks whose pane is gone, one `relaunch` action each. A failed relaunch raises `task_exited`. Nothing asks.
 - **Orphan.** When a merged Task has commits beyond the merged head or uncommitted changes, its close stops at step 1 and raises a `discard` Decision that lists them. The Lead starts a new Task from the branch, or the User approves the discard.
-- **Removed kinds.** `review_cap`, `review`, `review_dispute` and `greenhouse_coverage` go with W1. `dependency` goes with `blocked --on`. `worker_exited` and `pr_closed` become Notices. `teardown_dependants` goes with dependency waits.
+- **Removed kinds.** `review_cap`, `review`, `review_dispute` and `greenhouse_coverage` go with W1. Dependency waits no longer need a Decision. `worker_exited` and `pr_closed` become Notices. `teardown_dependants` goes with dependency waits.
 
 **Rejected.**
 - Decisions as the channel for every exceptional case: 13 kinds and 1,722 rows. The 989 `merge_ready` rows are the only high-volume kind that needs a human.
@@ -473,7 +473,7 @@ Files hold only file-shaped content: Briefs, Reports and kept files, `config.tom
 | Hidden | `posse _daemon` | The daemon |
 | Hidden | `posse _confine <spec> <command>` | Landlock, then exec |
 
-Removed, with what replaces them: `attach` and `lead` (`up`), `list` and `show` (`status`), `queue` (`start`), `ack`, `watch` and `peek` (`inbox`), `interrupt` (`send --interrupt`), `teardown`, `clean` and `pool` (`close`), `decisions` and `apply` (`status`, `decide`), `knowledge`, `preferences` and `skills` (`config`, `update`), `doctor` and `setup` (`up`, `update`), `pr` (`gh-axi`), `research` (Research Tasks), `stats`, `diff`, `accept`, `ask`, `dispatch`, `task`, `retitle`, `unsend`, `keys`, `sync` and `project` (no replacement). Every agent-facing command prints TOON only. Human output exists only on `up`, `down` and `update`.
+Every agent-facing command prints TOON only. Human output exists only on `up`, `down` and `update`.
 
 **Config keys (29).** Keys under `profiles.<name>` and `harness.<kind>` count once per key name.
 
@@ -486,7 +486,7 @@ Removed, with what replaces them: `attach` and `lead` (`up`), `list` and `show` 
 | Profiles | `profiles.<name>.harness`, `.model`, `.effort`, `.args`, `.fallback` |
 | Dispatch and harnesses | `dispatch_rules`, `dispatch.default`, `harness.<kind>.args` |
 
-`lowkey` goes: with 15 outcome-only Notice kinds, nothing routine is left to suppress. `posse up` lists removed keys in one warning line and ignores them. Nothing refuses because of a removed key.
+`posse up` lists obsolete keys in one warning and ignores them.
 
 **Failure-code registry.** `internal/cli/failures.go` holds one table: code, invariant (`I1` to `I5`, or empty for a non-refusal), reason and way out. `cli.Fail(code, detail)` is the only constructor. A test in `internal/cli` walks the module's syntax trees and fails on an unregistered code, an unused code, or a refusal row without an invariant. The initial registry has 26 codes. The limit is 60.
 
@@ -589,12 +589,12 @@ Each slice is one Worker and one PR against `main`. Line figures are production 
 
 **W3.2 `posse _event` and harness hooks.** Depends on W3.1. Removes about 1,500, adds 900 or fewer, plus TypeScript and JavaScript plugin assets.
 - Add the `events` table, `posse _event`, and hook and plugin installation for the four harnesses. Reduce the Herdr plugin to pane exits.
-- Delete status inference in `ingest.go`, `agent_observation.go`, `lead_claude_stop.go`, `_skill-hook` and `_skill-use`.
+- Delete status inference in `ingest.go`, `agent_observation.go`, `lead_claude_stop.go` and the separate skill hooks.
 - Done when the live harness test of section 3 passes for Claude Code, Codex, Pi and OpenCode in an isolated Herdr server, with each harness's version recorded.
 
 **W3.3 DB inbox and Lead wake.** Depends on W3.2. Removes about 3,500, adds 1,200 or fewer. Closes #1615 and #1616.
 - Add the `inbox` table, `posse inbox [--wait]`, the wake per Lead harness and the fallback prompt.
-- Delete receipts, leases, `posse ack`, `posse watch`, the Notice delivery file set and `internal/store/notice_delivery.go`.
+- Delete receipts, leases and the old Notice delivery code in the app and store.
 - Done when a Lead of each harness receives a Notice while idle, after a daemon restart, and after a Lead restart, each exactly once.
 
 **W3.4 Action rows.** Depends on W3.2. Removes about 2,000, adds 600 or fewer. Closes #1443.
@@ -618,7 +618,7 @@ Each slice is one Worker and one PR against `main`. Line figures are production 
 - Done when no file under `<home>/projects` is written on a state change, and `posse status` matches the DB.
 
 **W4a.3 Remove dependency waits, budgets and model-error episodes.** Depends on W4a.1. Removes about 2,500, adds 200 or fewer. Closes #1617.
-- Delete `blocked --on`, `budget.*`, `task_budget_usage`, `budget_crossings` and `model_error_episodes`. Quota fallback reads `usage_limit` events.
+- Delete dependency waits, budget settings, `task_budget_usage`, `budget_crossings` and `model_error_episodes`. Quota fallback reads `usage_limit` events.
 - Done when a queued `after:` Task whose dependency is discarded raises one `task_stuck`, and a usage limit on a Profile with `fallback` relaunches on the fallback.
 
 **W4a.4 Three Decision kinds.** Depends on W4a.1. Removes about 1,500, adds 200 or fewer.
@@ -636,7 +636,7 @@ Each slice is one Worker and one PR against `main`. Line figures are production 
 ### W4b: Delivery core
 
 **W4b.1 Remove merge queue, freshness, stacked targets and stewardship.** Depends on W3.5. Removes about 2,500, adds 0. Closes #1398.
-- Delete `merge_queue.go`, `pr_freshness.go`, `stacked_targets.go`, `branch_targets.go`, `pr_stewardship.go`, `pr_release.go` and `posse pr`.
+- Delete `merge_queue.go`, `pr_freshness.go`, `stacked_targets.go`, `branch_targets.go`, `pr_stewardship.go`, `pr_release.go` and the forge wrappers.
 - Done when the E2E merge of a current PR still passes.
 
 **W4b.2 PR watch with one request per repository.** Depends on W4b.1. Removes about 3,500, adds 900 or fewer. Closes #1462 and #1487.
@@ -666,11 +666,11 @@ Each slice is one Worker and one PR against `main`. Line figures are production 
 - Done when CI fails on an unregistered code and the registry has 60 codes or fewer.
 
 **W5.4 Research Tasks only.** Depends on W5.1. Removes about 3,500, adds 100 or fewer.
-- Delete the `posse research` runner, `research_*`, `report_attachments.go` and `internal/research`. The Report is `report.md` plus listed files.
+- Delete the standalone research runner, `research_*`, `report_attachments.go` and `internal/research`. The Report is `report.md` plus listed files.
 - Done when a Research Task's close keeps `report.md` and its listed files, and nothing else.
 
 **W5.5 Lead instructions of 1,000 words or fewer.** Depends on W5.1. Removes about 1,000, adds 100 or fewer.
-- Write `lead.md` per section 10 and shorten the `posse` platform skill to match the 18 commands. Delete the `lead_instructions.go` composition and the lowkey and handoff paths.
+- Write `lead.md` per section 10 and shorten the `posse` platform skill to match the 18 commands. Delete the `lead_instructions.go` composition and the notification filter and handoff paths.
 - Done when the Lead file has 1,000 words or fewer and the Lead E2E runs a Task from Brief to merge with it.
 
 **W5.6 Architecture doc as the record.** Depends on W5.5. Removes 0 Go lines.

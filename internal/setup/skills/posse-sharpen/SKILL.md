@@ -5,7 +5,7 @@ description: "Locks an idea or a raw issue into a lean lock card with a Cut list
 
 # posse sharpen
 
-Lead skill. If `posse _context` says you are a Worker, follow your Brief instead.
+Lead skill. If `posse status --context` says you are a Worker, follow your Brief instead.
 
 The output is a lock card for the Spec stage, not a Worker Brief. Keep it in the draft `<drafts>/<topic>.md` (`<drafts>` is the `pending.drafts` path that `posse up --instructions` prints): a status line (`in-progress`, `done` or `dropped`), then one line per decision. "Continue <topic>" resumes from the draft.
 

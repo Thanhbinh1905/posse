@@ -5,7 +5,7 @@ description: "Turns approved tickets or an approved diagnose fix into thin Chang
 
 # posse build
 
-Lead skill. If `posse _context` says you are a Worker, follow your Brief instead.
+Lead skill. If `posse status --context` says you are a Worker, follow your Brief instead.
 
 The input is the approved `ready-for-agent` sub-issues of a spec issue from `posse-tickets`, a one-ticket spec issue from `posse-spec`, the approved groups from `posse-triage`, or one fix the User approved after `posse-diagnose`. Without any of these, offer the `posse-tickets` or `posse-diagnose` skill and stop. For an issue older than a few weeks, first check it is still real with the Verify step of the `posse-triage` skill.
 
@@ -19,12 +19,12 @@ The input is the approved `ready-for-agent` sub-issues of a spec issue from `pos
    Done when every ticket has a Brief.
 2. **Approve.** Show all Briefs as one table: name, Profile, blocked by. One User approval covers every ticket in it.
    Done when the User approves the set.
-3. **Start** each with `posse start --queue` in dependency order, so blockers have Task IDs before their dependants name them in `after:`. Posse admits each when its prerequisites land and the Pool has room; add no concurrency limit of your own.
+3. **Start** each with `posse start --queue` in dependency order, so blockers have Task IDs before their dependants name them in `after:`. Posse admits each when its prerequisites land and a Worker slot opens; add no concurrency limit of your own.
    Done when every Brief has a Task.
 4. **Deliver** when every ticket's PR merged: run the spec's done_when (a fix: the repro) end to end on the updated target branch, on the User's surface, and show the evidence. Only then close the parent spec issue, if any, with a short outcome comment.
    Done when the User has the evidence and the spec issue is closed.
 
-A Worker that finds the spec wrong asks instead of changing direction: raise its question with `posse signal needs-decision`. The User decides; a direction change goes back to `posse-spec`.
+A Worker that finds the spec wrong asks instead of changing direction: raise its question with `posse signal ask "<question>"`. The User decides; a direction change goes back to `posse-spec`.
 
 For `greenhouse`, the Worker runs the Greenhouse pipeline and returns its green PR. For `pr`, the Worker publishes through Posse and forge CI checks the head. Local delivery has no automated verification. Posse handles Merge authority in every mode.
 

@@ -5,7 +5,7 @@ description: "Removes AI slop from the lines a Worker's branch added or changed,
 
 # posse deslop
 
-Worker skill. If `posse _context` says you are a Lead, name it in a Brief instead; a Lead never edits code.
+Worker skill. If `posse status --context` says you are a Lead, name it in a Brief instead; a Lead never edits code.
 
 Run it before every publish, then follow the `posse-no-comments` skill.
 

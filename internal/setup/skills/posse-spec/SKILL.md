@@ -5,7 +5,7 @@ description: "Turns a done lock card into a lean spec the User approves area by 
 
 # posse spec
 
-Lead skill. If `posse _context` says you are a Worker, follow your Brief instead.
+Lead skill. If `posse status --context` says you are a Worker, follow your Brief instead.
 
 The input is a lock card with status `done` in `<drafts>/<topic>.md` (`<drafts>` is the `pending.drafts` path that `posse up --instructions` prints). Without one, offer the `posse-sharpen` skill and stop. Write the spec into the same draft below the lock card, with its own status line (`in-progress` or `done`).
 

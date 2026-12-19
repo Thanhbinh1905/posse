@@ -5,7 +5,7 @@ description: "Checks that open issues are still real on the default branch, sort
 
 # posse triage
 
-Lead skill. If `posse _context` says you are a Worker, follow your Brief instead.
+Lead skill. If `posse status --context` says you are a Worker, follow your Brief instead.
 
 The User starts it; never schedule it. The input is the open issues of the Project's forge, or the subset the User names: a label, a search or a list.
 
