@@ -306,7 +306,7 @@ esac
 				command = exec.Command(binary, "teardown", test.taskID)
 				command.Dir, command.Env = workspace, leadEnv
 				output, teardownErr := command.CombinedOutput()
-				if teardownErr == nil || !strings.Contains(string(output), "teardown_incomplete") || !strings.Contains(string(output), "acquisition baseline") {
+				if teardownErr == nil || !strings.Contains(string(output), "discard_needs_quote") || !strings.Contains(string(output), "acquisition baseline") {
 					t.Fatalf("recovered Teardown without baseline = %v, want preservation refusal; output:\n%s", teardownErr, output)
 				}
 				current, err := db.Task(context.Background(), project.ID, test.taskID)

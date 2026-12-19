@@ -59,24 +59,12 @@ func TestWorkspaceTeardownSettlesMergedMemberPRAfterTargetAdvances(t *testing.T)
 
 	discard := exec.Command(f.base.binary, "teardown", "t1", "--discard", "--user-approved", "User approved discarding this Task")
 	discard.Dir, discard.Env = f.workspace, f.leadEnv
-	discardOutput, discardErr := discard.CombinedOutput()
-	if discardErr == nil {
-		t.Fatalf("discard accepted the externally merged Member PR:\n%s", discardOutput)
+	if output, err := discard.CombinedOutput(); err != nil {
+		t.Fatalf("approved discard refused the externally merged Member PR: %v\n%s", err, output)
 	}
 	task, err := f.base.db.TaskByID(context.Background(), f.project.ID, f.taskID)
-	members, membersErr := f.base.db.TaskRepos(context.Background(), f.taskID)
-	if err != nil || legacyState(task) != stateMerged {
-		t.Fatalf("workspace Task after discard reconciliation = %#v, %v; Members=%#v (%v)", task, err, members, membersErr)
-	}
-	teardown := exec.Command(f.base.binary, "teardown", "t1")
-	teardown.Dir, teardown.Env = f.workspace, f.leadEnv
-	teardownOutput, teardownErr := teardown.CombinedOutput()
-	if teardownErr != nil {
-		t.Fatalf("workspace teardown refused the externally merged Member PR: %v\n%s", teardownErr, teardownOutput)
-	}
-	task, err = f.base.db.TaskByID(context.Background(), f.project.ID, f.taskID)
-	if err != nil || legacyState(task) != stateTornDown {
-		t.Fatalf("workspace Task after teardown = %#v, %v", task, err)
+	if err != nil || task.State != store.StateClosed || task.CloseReason != store.ClosedMerged {
+		t.Fatalf("workspace Task after discard = %#v, %v; want closed as merged", task, err)
 	}
 	member, err := f.base.db.TaskRepos(context.Background(), f.taskID)
 	if err != nil || len(member) != 1 || member[0].State != store.TaskRepoMerged {

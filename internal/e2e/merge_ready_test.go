@@ -82,7 +82,7 @@ func (f *contractFixture) mergeReady(t *testing.T) (notices, decisions int) {
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM notices WHERE kind='merge_ready'`).Scan(&notices); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM decisions WHERE kind='merge_ready' AND obsolete_at=0`).Scan(&decisions); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM decisions WHERE kind='merge' AND obsolete_at=0`).Scan(&decisions); err != nil {
 		t.Fatal(err)
 	}
 	return notices, decisions

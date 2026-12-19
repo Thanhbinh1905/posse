@@ -251,7 +251,7 @@ func TestReviewAttachmentConflictCanBeDiscardedWithApproval(t *testing.T) {
 	}
 	signalReviewPolicyTask(t, fixture, review, "--report", reportPath, "--verdict", "pass")
 	code, output := runReviewIdentityCLI(t, fixture, "teardown", "t2")
-	if code != 1 || !strings.Contains(output, "teardown_incomplete") || !strings.Contains(output, "conflicts with an existing saved file") {
+	if code != 1 || !strings.Contains(output, "discard_needs_quote") || !strings.Contains(output, "conflicts with an existing saved file") {
 		t.Fatalf("Teardown did not stop at the existing saved-file conflict: code=%d output=%s", code, output)
 	}
 	current, err := fixture.db.Task(context.Background(), fixture.project.ID, "t2")
