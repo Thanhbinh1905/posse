@@ -12,7 +12,6 @@ import (
 	"github.com/thanhbinh1905/posse/internal/axi"
 	setupassets "github.com/thanhbinh1905/posse/internal/setup"
 	"github.com/thanhbinh1905/posse/internal/store"
-	"github.com/thanhbinh1905/posse/internal/taskplan"
 )
 
 // roleSkillStep says when a Worker must invoke a bundled workflow skill and
@@ -35,7 +34,7 @@ var roleSkillSteps = map[string]roleSkillStep{
 
 // planRoleSkills lists the workflow skills frozen into a plan, without the
 // platform skills every session loads.
-func planRoleSkills(plan *taskplan.Plan) []string {
+func planRoleSkills(plan *store.Plan) []string {
 	if plan == nil {
 		return nil
 	}
@@ -49,7 +48,7 @@ func planRoleSkills(plan *taskplan.Plan) []string {
 	return names
 }
 
-func taskRoleSkills(task store.Task, skills []string, members ...taskplan.Member) []string {
+func taskRoleSkills(task store.Task, skills []string, members ...store.Member) []string {
 	codeChanged := task.Type == "change" && taskHasCodeChanges(task, members...)
 	var applicable []string
 	for _, skill := range skills {
@@ -61,7 +60,7 @@ func taskRoleSkills(task store.Task, skills []string, members ...taskplan.Member
 	return applicable
 }
 
-func taskHasCodeChanges(task store.Task, members ...taskplan.Member) bool {
+func taskHasCodeChanges(task store.Task, members ...store.Member) bool {
 	if task.WorktreePath == "" {
 		return true
 	}
@@ -124,8 +123,8 @@ func roleSkillWhen(name string) string {
 }
 
 // roleSkillProtocol tells a Worker when to invoke each loaded role skill.
-func roleSkillProtocol(plan *taskplan.Plan, task store.Task) string {
-	var members []taskplan.Member
+func roleSkillProtocol(plan *store.Plan, task store.Task) string {
+	var members []store.Member
 	if plan != nil {
 		members = plan.Execution.Members
 	}
@@ -242,7 +241,7 @@ func withUnusedRoleSkills(summary string, unused []string) string {
 	return summary + "; role skills with 0 recorded uses: " + quotedSkillNames(unused)
 }
 
-func skillUsesRecorded(plan *taskplan.Plan, recordingInstalled bool) bool {
+func skillUsesRecorded(plan *store.Plan, recordingInstalled bool) bool {
 	return plan != nil && recordingInstalled && (plan.Launch.Profile.Kind == "claude" || plan.Launch.Profile.Kind == "pi" || plan.Launch.Profile.Kind == "codex" || plan.Launch.Profile.Kind == "opencode")
 }
 
@@ -270,7 +269,7 @@ func taskSkillChecklist(ctx context.Context, db *store.DB, home string, project 
 }
 
 // taskSkillUseView reports how often the Worker invoked each role skill.
-func taskSkillUseView(ctx context.Context, db *store.DB, home string, project store.Project, task store.Task, plan *taskplan.Plan, view map[string]any) error {
+func taskSkillUseView(ctx context.Context, db *store.DB, home string, project store.Project, task store.Task, plan *store.Plan, view map[string]any) error {
 	skills := planRoleSkills(plan)
 	if len(skills) == 0 {
 		return nil

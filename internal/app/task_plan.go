@@ -14,13 +14,12 @@ import (
 	"github.com/thanhbinh1905/posse/internal/dispatch"
 	"github.com/thanhbinh1905/posse/internal/heavy"
 	"github.com/thanhbinh1905/posse/internal/store"
-	"github.com/thanhbinh1905/posse/internal/taskplan"
 )
 
-func frozenLaunch(resolution dispatch.Resolution, kinds map[string]config.Kind) (taskplan.Launch, error) {
+func frozenLaunch(resolution dispatch.Resolution, kinds map[string]config.Kind) (store.Launch, error) {
 	kind, ok := kinds[resolution.Resolved.Kind]
 	if !ok {
-		return taskplan.Launch{}, axi.Failure("config_invalid", "Task Profile uses unknown agent kind "+resolution.Resolved.Kind, false)
+		return store.Launch{}, axi.Failure("config_invalid", "Task Profile uses unknown agent kind "+resolution.Resolved.Kind, false)
 	}
 	// Lead-only launch and delivery settings are not inputs to a Worker contract.
 	kind = config.Kind{AutoApproveArgs: kind.AutoApproveArgs, ModelArgs: kind.ModelArgs, EffortArgs: kind.EffortArgs, ResumeArgs: kind.ResumeArgs,
@@ -28,27 +27,27 @@ func frozenLaunch(resolution dispatch.Resolution, kinds map[string]config.Kind) 
 	args := workerAgentArgs(resolution.Resolved, kind, "")
 	if resolution.Resolved.Kind == "codex" {
 		if _, err := mergeCodexDeveloperInstructionsWithBase(args, "", ""); err != nil {
-			return taskplan.Launch{}, err
+			return store.Launch{}, err
 		}
 	}
 	identity := configuredLaunchIdentity(resolution.Profile, resolution.Resolved, kind, args)
-	return taskplan.Launch{ProfileName: resolution.Profile, DispatchRule: resolution.Rule, Profile: resolution.Resolved, Kind: kind, Args: args,
+	return store.Launch{ProfileName: resolution.Profile, DispatchRule: resolution.Rule, Profile: resolution.Resolved, Kind: kind, Args: args,
 		ConfiguredModel: identity.ConfiguredModel, ModelKnown: identity.ModelKnown}, nil
 }
 
-func resolveTaskPlan(ctx context.Context, home string, project store.Project, cfg config.Config, task store.Task, resolution dispatch.Resolution, briefPath string, briefData []byte, members []taskMember, choice *taskplan.UserChoice) (taskplan.Plan, error) {
+func resolveTaskPlan(ctx context.Context, home string, project store.Project, cfg config.Config, task store.Task, resolution dispatch.Resolution, briefPath string, briefData []byte, members []taskMember, choice *store.UserChoice) (store.Plan, error) {
 	brief, err := dispatch.ParseBriefText(string(briefData))
 	if err != nil {
-		return taskplan.Plan{}, err
+		return store.Plan{}, err
 	}
 	if project.IsDirectory() {
-		return taskplan.Plan{}, executionUnavailable(project)
+		return store.Plan{}, executionUnavailable(project)
 	}
 	launch, err := frozenLaunch(resolution, cfg.Kinds)
 	if err != nil {
-		return taskplan.Plan{}, err
+		return store.Plan{}, err
 	}
-	execution := taskplan.Execution{Mode: "sandbox", Scope: project.Kind, Base: task.BaseRef, Target: task.TargetBranch, RootContext: brief.RootContext}
+	execution := store.Execution{Mode: "sandbox", Scope: project.Kind, Base: task.BaseRef, Target: task.TargetBranch, RootContext: brief.RootContext}
 	if !project.IsWorkspace() && execution.Target == "" {
 		execution.Target = project.DefaultBranch
 	}
@@ -58,75 +57,75 @@ func resolveTaskPlan(ctx context.Context, home string, project store.Project, cf
 	if !project.IsWorkspace() && pinsBase(cfg, brief, "", project.DefaultBranch) {
 		execution.BaseCommit, err = selectedBaseCommit(ctx, project.Root, task.BaseRef)
 		if err != nil {
-			return taskplan.Plan{}, err
+			return store.Plan{}, err
 		}
 	}
 	for _, member := range members {
-		selected := taskplan.Member{Name: member.Name, Path: member.Path, Base: member.BaseRef, Target: defaultValue(member.TargetBranch, member.DefaultBranch), Delivery: member.MergeMode}
+		selected := store.Member{Name: member.Name, Path: member.Path, Base: member.BaseRef, Target: defaultValue(member.TargetBranch, member.DefaultBranch), Delivery: member.MergeMode}
 		deleteBranch := cfg.MemberDeleteBranchOnMerge(member.Name)
 		selected.DeleteBranchOnMerge = &deleteBranch
 		if pinsBase(cfg, brief, member.Name, member.DefaultBranch) {
 			selected.BaseCommit, err = selectedBaseCommit(ctx, member.Root, member.BaseRef)
 			if err != nil {
-				return taskplan.Plan{}, err
+				return store.Plan{}, err
 			}
 		}
 		execution.Members = append(execution.Members, selected)
 	}
 	preferences, err := preferenceSources(home, project, "worker")
 	if err != nil {
-		return taskplan.Plan{}, err
+		return store.Plan{}, err
 	}
-	inputs := []taskplan.Input{selectedLaunchSettings(launch)}
+	inputs := []store.Input{selectedLaunchSettings(launch)}
 	selectedInputs, err := freezeSelectedInputs(project, members, brief.Inputs)
 	if err != nil {
-		return taskplan.Plan{}, fmt.Errorf("selected Brief input: %w", err)
+		return store.Plan{}, fmt.Errorf("selected Brief input: %w", err)
 	}
 	inputs = append(inputs, selectedInputs...)
 	for _, source := range preferences {
 		if !source.Exists {
 			continue
 		}
-		input := taskplan.Select("preferences", source.Path, []byte(source.Content))
+		input := store.Select("preferences", source.Path, []byte(source.Content))
 		input.Layer, input.Legacy = source.Layer, source.Legacy
 		inputs = append(inputs, input)
 	}
 	knowledge, err := knowledgePlanInputs(home, project, cfg)
 	if err != nil {
-		return taskplan.Plan{}, err
+		return store.Plan{}, err
 	}
 	inputs = append(inputs, knowledge...)
 	skills, err := selectedSkillInputs(cfg, task.Type, launch.Profile.Kind)
 	if err != nil {
-		return taskplan.Plan{}, err
+		return store.Plan{}, err
 	}
 	inputs = append(inputs, skills...)
 	root, err := filepath.Abs(home)
 	if err != nil {
-		return taskplan.Plan{}, err
+		return store.Plan{}, err
 	}
 	// The owning home already exists. Resolve it just as Task scratch does.
 	root = resolvedPath(root)
 	source, err := filepath.Abs(briefPath)
 	if err != nil {
-		return taskplan.Plan{}, err
+		return store.Plan{}, err
 	}
 	delivery := projectMergeMode(ctx, project, cfg)
 	if project.IsWorkspace() {
 		delivery = task.MergeMode
 	}
-	return taskplan.Resolve(taskplan.Request{Brief: taskplan.Select("brief", source, briefData), Inputs: inputs, Execution: execution, Launch: launch,
+	return store.Resolve(store.Request{Brief: store.Select("brief", source, briefData), Inputs: inputs, Execution: execution, Launch: launch,
 		ReviewOf: task.ReviewsTaskID, Delivery: delivery,
 		Autonomy: cfg.Autonomy, ConfigSources: cfg.Files, UserChoice: choice, ProseLanguage: artifactProseLanguage,
-		Paths:           taskplan.Paths{Scratch: filepath.Join(root, "scratch", project.Name, "{task}"), Output: filepath.Join(root, "projects", project.Name, "tasks", "{task}")},
-		ValidationLoops: &taskplan.ValidationLoops{CI: cfg.CILoop},
+		Paths:           store.Paths{Scratch: filepath.Join(root, "scratch", project.Name, "{task}"), Output: filepath.Join(root, "projects", project.Name, "tasks", "{task}")},
+		ValidationLoops: &store.ValidationLoops{CI: cfg.CILoop},
 		MergeMethod:     cfg.Defaults.MergeMethod, Pool: config.Pool{Clean: cfg.Pool.Clean, Setup: cfg.Pool.Setup},
 		DeleteBranchOnMerge: cfg.Defaults.DeleteBranchOnMerge, TaskBudgetTokens: cfg.Budget.TaskTokens})
 }
 
 // Restore files absent after a crash from the admitted inputs, never from
 // mutable Brief, preferences or Profile sources. Existing launch text is kept.
-func restoreAdmittedLaunchFiles(home string, project store.Project, task store.Task, plan *taskplan.Plan) error {
+func restoreAdmittedLaunchFiles(home string, project store.Project, task store.Task, plan *store.Plan) error {
 	if err := writeSelectedInputFiles(plan.Paths.Output, plan.Inputs); err != nil {
 		return err
 	}
@@ -158,7 +157,7 @@ func restoreAdmittedLaunchFiles(home string, project store.Project, task store.T
 	return writeFile(launchPath, []byte(contents))
 }
 
-func planPreferences(plan *taskplan.Plan) []preferenceSource {
+func planPreferences(plan *store.Plan) []preferenceSource {
 	var sources []preferenceSource
 	for _, input := range plan.Inputs {
 		if input.Role == "preferences" {
@@ -227,14 +226,14 @@ func admittedPlanFailure(err error) error {
 	return axi.Failure("plan_invalid", fmt.Sprintf("Task execution plan refused: %v", err), false)
 }
 
-func selectedSkillInputs(cfg config.Config, taskType, kind string) ([]taskplan.Input, error) {
-	var inputs []taskplan.Input
+func selectedSkillInputs(cfg config.Config, taskType, kind string) ([]store.Input, error) {
+	var inputs []store.Input
 	if kind == "codex" {
 		instructions, err := codexConfigDeveloperInstructions()
 		if err != nil {
 			return nil, err
 		}
-		inputs = append(inputs, taskplan.Select("codex-developer-instructions", "Codex config: developer_instructions", []byte(instructions)))
+		inputs = append(inputs, store.Select("codex-developer-instructions", "Codex config: developer_instructions", []byte(instructions)))
 	}
 	if kind == "claude" || kind == "codex" || kind == "pi" {
 		skills, err := roleSkillInputs(cfg, taskType)
@@ -248,9 +247,9 @@ func selectedSkillInputs(cfg config.Config, taskType, kind string) ([]taskplan.I
 
 // selectReconfiguredLaunchInputs keeps the skills frozen at admission; a plan
 // that had none, because its old kind loads no skills, selects them now.
-func selectReconfiguredLaunchInputs(plan taskplan.Plan, cfg config.Config) (taskplan.Plan, error) {
-	inputs := []taskplan.Input{}
-	var frozenSkills []taskplan.Input
+func selectReconfiguredLaunchInputs(plan store.Plan, cfg config.Config) (store.Plan, error) {
+	inputs := []store.Input{}
+	var frozenSkills []store.Input
 	for _, input := range plan.Inputs {
 		switch input.Role {
 		case "skill", "skill-asset":
@@ -263,7 +262,7 @@ func selectReconfiguredLaunchInputs(plan taskplan.Plan, cfg config.Config) (task
 	inputs = append(inputs, selectedLaunchSettings(plan.Launch))
 	selected, err := selectedSkillInputs(cfg, plan.Type, plan.Launch.Profile.Kind)
 	if err != nil {
-		return taskplan.Plan{}, err
+		return store.Plan{}, err
 	}
 	loadsSkills := false
 	for _, input := range selected {
@@ -282,7 +281,7 @@ func selectReconfiguredLaunchInputs(plan taskplan.Plan, cfg config.Config) (task
 	return plan, plan.Validate()
 }
 
-func appendAdmittedSkillArgs(kind string, args []string, skills posseLaunchSkills, plan *taskplan.Plan) ([]string, error) {
+func appendAdmittedSkillArgs(kind string, args []string, skills posseLaunchSkills, plan *store.Plan) ([]string, error) {
 	if plan != nil && kind == "codex" {
 		for _, input := range plan.Inputs {
 			if input.Role == "codex-developer-instructions" {
@@ -296,9 +295,9 @@ func appendAdmittedSkillArgs(kind string, args []string, skills posseLaunchSkill
 
 // selectedLaunchSettings snapshots normalized fields consumed by the launch,
 // never unrelated Profiles, credentials or forge comments.
-func selectedLaunchSettings(launch taskplan.Launch) taskplan.Input {
+func selectedLaunchSettings(launch store.Launch) store.Input {
 	data, _ := json.Marshal(launch)
-	return taskplan.Select("launch-settings", "effective launch configuration", data)
+	return store.Select("launch-settings", "effective launch configuration", data)
 }
 
 func branchSelection(scalar string, byRepo map[string]string, repo string) (string, bool) {
@@ -383,7 +382,7 @@ func pinsBase(cfg config.Config, brief dispatch.Brief, repo string, defaultBranc
 	return !hasLandedPrerequisite(brief.After) && (explicit || baseFromTarget(cfg, brief, repo, defaultBranch))
 }
 
-func startPlanFields(cfg config.Config, project store.Project, brief dispatch.Brief, plan taskplan.Plan) axi.Object {
+func startPlanFields(cfg config.Config, project store.Project, brief dispatch.Brief, plan store.Plan) axi.Object {
 	var fields axi.Object
 	warnings := briefSkillWarnings(cfg, brief.Type, brief.Title+"\n"+brief.Body)
 	if brief.Type == "change" {
@@ -397,7 +396,7 @@ func startPlanFields(cfg config.Config, project store.Project, brief dispatch.Br
 	return fields
 }
 
-func startBranchPlan(project store.Project, plan taskplan.Plan) ([]axi.Object, []any) {
+func startBranchPlan(project store.Project, plan store.Plan) ([]axi.Object, []any) {
 	type branchPlan struct{ repo, base, commit, target string }
 	selected := []branchPlan{{project.Name, plan.Execution.Base, plan.Execution.BaseCommit, plan.Execution.Target}}
 	if project.IsWorkspace() {

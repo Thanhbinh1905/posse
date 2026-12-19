@@ -30,8 +30,7 @@ func TestHistoricalMultiIssuePublishKeepsClosingLinks(t *testing.T) {
 	}
 	defer tx.Rollback()
 	for _, statement := range []string{
-		`UPDATE tasks SET plan_json='' WHERE id=?`,
-		`DELETE FROM task_plan_revisions WHERE task_id=?`,
+		`UPDATE tasks SET plan_json='',plan_revision=0 WHERE id=?`,
 		`UPDATE task_launch_identities SET plan_revision=0 WHERE task_id=?`,
 	} {
 		if _, err := tx.ExecContext(context.Background(), statement, task.ID); err != nil {

@@ -13,7 +13,6 @@ import (
 	"github.com/thanhbinh1905/posse/internal/dispatch"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
-	"github.com/thanhbinh1905/posse/internal/taskplan"
 	"github.com/thanhbinh1905/posse/internal/usage"
 )
 
@@ -52,31 +51,31 @@ func TestBudgetConfigAndBriefOverride(t *testing.T) {
 }
 
 func TestTaskBudgetDefaultAndBriefOverrideAreFrozenInPlan(t *testing.T) {
-	brief := taskplan.Select("brief", "budget.md", []byte(`---
+	brief := store.Select("brief", "budget.md", []byte(`---
 type: change
 title: Budgeted Task
 done_when: usage stays bounded
 ---
 `))
-	request := taskplan.Request{
+	request := store.Request{
 		Brief:     brief,
-		Execution: taskplan.Execution{Mode: "sandbox", Scope: "repo", Base: "main", Target: "main"},
-		Launch:    taskplan.Launch{ProfileName: "worker", Profile: config.Profile{Kind: "pi"}},
-		Delivery:  "local", Paths: taskplan.Paths{Scratch: "/scratch", Output: "/output"},
+		Execution: store.Execution{Mode: "sandbox", Scope: "repo", Base: "main", Target: "main"},
+		Launch:    store.Launch{ProfileName: "worker", Profile: config.Profile{Kind: "pi"}},
+		Delivery:  "local", Paths: store.Paths{Scratch: "/scratch", Output: "/output"},
 		Pool: config.Pool{Clean: "warm"}, MergeMethod: "squash", TaskBudgetTokens: 900,
 	}
-	plan, err := taskplan.Resolve(request)
+	plan, err := store.Resolve(request)
 	if err != nil || plan.BudgetTokens != 900 {
 		t.Fatalf("configured budget plan = %d, %v", plan.BudgetTokens, err)
 	}
-	request.Brief = taskplan.Select("brief", "budget.md", []byte(`---
+	request.Brief = store.Select("brief", "budget.md", []byte(`---
 type: change
 title: Budgeted Task
 done_when: usage stays bounded
 budget_tokens: 450
 ---
 `))
-	plan, err = taskplan.Resolve(request)
+	plan, err = store.Resolve(request)
 	if err != nil || plan.BudgetTokens != 450 {
 		t.Fatalf("Brief override plan = %d, %v", plan.BudgetTokens, err)
 	}

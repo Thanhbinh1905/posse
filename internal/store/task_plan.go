@@ -2,34 +2,21 @@ package store
 
 import (
 	"context"
-	"crypto/sha256"
 	"fmt"
 	"slices"
 	"time"
-
-	"github.com/thanhbinh1905/posse/internal/taskplan"
 )
 
 // AdmittedPlan returns nil for a historical Task. Never reconstruct a missing
 // plan from today's configuration or infer historical identity.
-func (t Task) AdmittedPlan() (*taskplan.Plan, error) {
-	if t.PlanJSON == "" && t.PlanRevision < 1 && t.planLoader == nil {
-		return nil, nil
-	}
+func (t Task) AdmittedPlan() (*Plan, error) {
 	if t.planLoader != nil {
-		if t.PlanJSON != "" && t.planJSONFingerprintValid && sha256.Sum256([]byte(t.PlanJSON)) != t.planJSONFingerprint {
-			plan, err := taskplan.Decode(t.PlanJSON)
-			if err != nil {
-				return nil, err
-			}
-			return &plan, nil
-		}
 		return t.planLoader(t.PlanJSON, t.PlanRevision)
 	}
 	if t.PlanJSON == "" {
 		return nil, nil
 	}
-	plan, err := taskplan.Decode(t.PlanJSON)
+	plan, err := Decode(t.PlanJSON)
 	if err != nil {
 		return nil, err
 	}
@@ -51,40 +38,23 @@ func (db *DB) bindTaskPlan(task Task, sequence int) (string, error) {
 	return db.externalizePlanJSON(data)
 }
 
-func (db *DB) TaskPlanRevisions(ctx context.Context, taskID int64) ([]string, error) {
-	rows, err := db.QueryContext(ctx, `SELECT plan_json FROM task_plan_revisions WHERE task_id=? ORDER BY revision`, taskID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var plans []string
-	for rows.Next() {
-		var plan string
-		if err := rows.Scan(&plan); err != nil {
-			return nil, err
-		}
-		plans = append(plans, plan)
-	}
-	return plans, rows.Err()
-}
-
 // ReviseTaskPlan compares the admitted revision before recording an explicit
 // plan change. It invalidates review evidence when review-relevant fields change.
-func (db *DB) ReviseTaskPlan(ctx context.Context, task Task, plan taskplan.Plan) error {
+func (db *DB) ReviseTaskPlan(ctx context.Context, task Task, plan Plan) error {
 	return db.reviseTaskPlan(ctx, task, plan, nil)
 }
 
-func (db *DB) ReviseTaskPlanWithRepo(ctx context.Context, task Task, plan taskplan.Plan, repo TaskRepo) error {
+func (db *DB) ReviseTaskPlanWithRepo(ctx context.Context, task Task, plan Plan, repo TaskRepo) error {
 	return db.reviseTaskPlan(ctx, task, plan, &repo)
 }
 
 type TaskPlanRevision struct {
 	Task Task
-	Plan taskplan.Plan
+	Plan Plan
 	Repo *TaskRepo
 }
 
-func (db *DB) reviseTaskPlan(ctx context.Context, task Task, plan taskplan.Plan, repo *TaskRepo) error {
+func (db *DB) reviseTaskPlan(ctx context.Context, task Task, plan Plan, repo *TaskRepo) error {
 	return db.ReviseTaskPlans(ctx, []TaskPlanRevision{{Task: task, Plan: plan, Repo: repo}})
 }
 
@@ -94,8 +64,8 @@ func (db *DB) ReviseTaskPlans(ctx context.Context, revisions []TaskPlanRevision)
 	}
 	type preparedRevision struct {
 		Task     Task
-		Previous taskplan.Plan
-		Plan     taskplan.Plan
+		Previous Plan
+		Plan     Plan
 		Data     string
 		Repo     *TaskRepo
 	}
@@ -148,9 +118,6 @@ func (db *DB) ReviseTaskPlans(ctx context.Context, revisions []TaskPlanRevision)
 			return err
 		} else if count != 1 {
 			return ErrStateRace
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO task_plan_revisions(task_id,revision,plan_json) VALUES(?,?,?)`, task.ID, plan.Revision, data); err != nil {
-			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE task_repos SET gated_sha='' WHERE task_id=? AND NOT EXISTS(SELECT 1 FROM tasks t WHERE t.id=? AND (`+mergingSQL+`))`, task.ID, task.ID); err != nil {
 			return err

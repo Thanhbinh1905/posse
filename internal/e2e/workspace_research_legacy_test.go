@@ -48,9 +48,6 @@ func prepareLegacyWorkspaceResearch(t *testing.T, db *store.DB, project store.Pr
 	if _, err := db.ExecContext(context.Background(), `UPDATE tasks SET plan_json=? WHERE id=?`, planJSON, task.ID); err != nil {
 		return fmt.Errorf("store legacy Task plan: %w", err)
 	}
-	if _, err := db.ExecContext(context.Background(), `UPDATE task_plan_revisions SET plan_json=? WHERE task_id=? AND revision=?`, planJSON, task.ID, plan.Revision); err != nil {
-		return fmt.Errorf("store legacy Task plan revision: %w", err)
-	}
 
 	repos, err := db.ProjectRepos(context.Background(), project.ID)
 	if err != nil {

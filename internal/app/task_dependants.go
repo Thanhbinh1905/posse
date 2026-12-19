@@ -8,7 +8,6 @@ import (
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/dispatch"
 	"github.com/thanhbinh1905/posse/internal/store"
-	"github.com/thanhbinh1905/posse/internal/taskplan"
 )
 
 func queuedTaskDependants(ctx context.Context, db *store.DB, projectID int64, predecessor store.Task) ([]store.Task, error) {
@@ -148,7 +147,7 @@ func (s *Service) applyTeardownDependantsDecision(ctx context.Context, db *store
 		if err != nil {
 			return err
 		}
-		plans := make(map[int64]*taskplan.Plan, len(allQueued))
+		plans := make(map[int64]*store.Plan, len(allQueued))
 		for _, task := range allQueued {
 			if task.State != store.StateQueued {
 				continue

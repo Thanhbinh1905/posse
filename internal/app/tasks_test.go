@@ -26,11 +26,10 @@ import (
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	setupassets "github.com/thanhbinh1905/posse/internal/setup"
 	"github.com/thanhbinh1905/posse/internal/store"
-	"github.com/thanhbinh1905/posse/internal/taskplan"
 )
 
 func TestRelaunchPlanRevisionRequiresEffectiveChanges(t *testing.T) {
-	admitted := &taskplan.Plan{Launch: taskplan.Launch{ProfileName: "reviewer"}}
+	admitted := &store.Plan{Launch: store.Launch{ProfileName: "reviewer"}}
 	unchanged := *admitted
 	if relaunchNeedsPlanRevision(admitted, &unchanged) {
 		t.Fatal("unchanged resolved launch requested a plan revision")
