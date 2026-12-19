@@ -209,7 +209,10 @@ func (db *DB) Decision(ctx context.Context, projectID, id int64) (Decision, erro
 
 const declaredHeadSQL = `COALESCE(json_extract((SELECT data_json FROM signals WHERE task_id=t.id AND verb='done' ORDER BY id DESC LIMIT 1),'$.heads.""'),t.gated_sha)`
 
-const mergeNotReadySQL = `(t.landed_ref<>'' OR NOT ` + currentDoneSQL + ` OR (t.landing_mode IN ('pr','greenhouse') AND NOT EXISTS(
+const mergeNotReadySQL = `(t.landed_ref<>'' OR NOT ` + currentDoneSQL + ` OR EXISTS(
+			SELECT 1 FROM task_repos r JOIN pr_observations p ON p.task_id=r.task_id AND p.repo=r.repo AND p.pr_url=r.pr_url
+			WHERE r.task_id=t.id AND r.state<>'merged' AND p.state='CLOSED')
+		OR (t.landing_mode IN ('pr','greenhouse') AND NOT EXISTS(
 			SELECT 1 FROM pr_observations p WHERE p.task_id=t.id AND p.pr_url=t.pr_url
 			AND p.id=(SELECT MAX(id) FROM pr_observations WHERE task_id=t.id AND pr_url=t.pr_url)
 			AND p.state='OPEN' AND p.head_sha=` + declaredHeadSQL + ` AND json_extract(p.checks,'$.state')='SUCCESS'
@@ -259,7 +262,7 @@ func (db *DB) Decisions(ctx context.Context, projectID int64, pendingOnly bool) 
 	if err := db.ObsoleteResolvedDecisions(ctx, projectID); err != nil {
 		return nil, err
 	}
-	query := decisionSelect + ` WHERE project_id=? AND kind<>'workflow_stage'`
+	query := decisionSelect + ` WHERE project_id=? AND kind<>'workflow_stage' AND origin NOT LIKE 'authority:%'`
 	if pendingOnly {
 		query += ` AND answered_at=0 AND obsolete_at=0`
 	}
