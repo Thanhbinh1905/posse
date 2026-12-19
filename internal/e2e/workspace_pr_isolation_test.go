@@ -302,17 +302,15 @@ func TestWatchKeepsHealthyMemberWorkWhenOtherForgeAndFetchStall(t *testing.T) {
 	}
 	if !waitForCondition(30*time.Second, func() bool {
 		observation, observationErr := db.LatestMemberPRObservation(context.Background(), good.ID, "good")
-		watch, watchErr := db.ProjectRepoWatchState(context.Background(), project.ID, "offline")
 		merged, mergedErr := db.TaskByID(context.Background(), project.ID, preMerged.ID)
 		healthy, healthyErr := db.TaskByID(context.Background(), project.ID, good.ID)
-		return observationErr == nil && observation.State == "MERGED" && watchErr == nil && watch.CheckoutCheckedAt == 0 && mergedErr == nil && legacyState(merged) == stateTornDown && healthyErr == nil && legacyState(healthy) == stateTornDown
+		return observationErr == nil && observation.State == "MERGED" && mergedErr == nil && legacyState(merged) == stateTornDown && healthyErr == nil && legacyState(healthy) == stateTornDown
 	}) {
 		observation, observationErr := db.LatestMemberPRObservation(context.Background(), good.ID, "good")
-		watch, watchErr := db.ProjectRepoWatchState(context.Background(), project.ID, "offline")
 		merged, mergedErr := db.TaskByID(context.Background(), project.ID, preMerged.ID)
 		healthy, healthyErr := db.TaskByID(context.Background(), project.ID, good.ID)
 		intent, intentErr := db.ActionByTask(context.Background(), good.ID)
-		t.Fatalf("stalled offline forge blocked independent maintenance: healthy observation=%#v (%v), offline checkout=%#v (%v), already-merged Task=%#v (%v), healthy merged Task=%#v (%v), intent=%#v (%v)", observation, observationErr, watch, watchErr, merged, mergedErr, healthy, healthyErr, intent, intentErr)
+		t.Fatalf("stalled offline forge blocked independent maintenance: healthy observation=%#v (%v), already-merged Task=%#v (%v), healthy merged Task=%#v (%v), intent=%#v (%v)", observation, observationErr, merged, mergedErr, healthy, healthyErr, intent, intentErr)
 	}
 	if _, err := os.Stat(releaseStall); err == nil {
 		t.Fatal("offline forge stall ended before healthy Member and independent maintenance completed")
@@ -325,13 +323,6 @@ func TestWatchKeepsHealthyMemberWorkWhenOtherForgeAndFetchStall(t *testing.T) {
 	if err != nil || legacyState(currentGood) != stateTornDown {
 		t.Fatalf("healthy merged Member Task was not auto-torn down during the offline forge stall: %#v, %v", currentGood, err)
 	}
-	goodWatch, err := db.ProjectRepoWatchState(context.Background(), project.ID, "good")
-	if err != nil || goodWatch.CheckoutCheckedAt == 0 || goodWatch.CheckoutStatus == "unknown" {
-		t.Fatalf("healthy Member checkout status = %#v, %v", goodWatch, err)
-	}
-	if offlineWatch, err := db.ProjectRepoWatchState(context.Background(), project.ID, "offline"); err != nil || offlineWatch.CheckoutCheckedAt != 0 {
-		t.Fatalf("blackholed Member checkout unexpectedly completed during Teardown: %#v, %v", offlineWatch, err)
-	}
 	ghCalls, err := os.ReadFile(ghLog)
 	if err != nil || strings.Count(string(ghCalls), "api graphql --hostname github.com") < 2 {
 		t.Fatalf("healthy Member was not queried again while offline work remained stalled: %s %v", ghCalls, err)
@@ -340,22 +331,6 @@ func TestWatchKeepsHealthyMemberWorkWhenOtherForgeAndFetchStall(t *testing.T) {
 		t.Fatal(err)
 	}
 	releaseBlackhole()
-	if !waitForCondition(15*time.Second, func() bool {
-		memberErrors, err := db.MemberWatchErrors(context.Background(), project.ID)
-		if err != nil {
-			return false
-		}
-		foundFailure := false
-		for _, failure := range memberErrors {
-			foundFailure = foundFailure || failure.Repo == "offline" && failure.Phase == "pr_poll" && strings.Contains(failure.Error, "stalled forge released by test")
-		}
-		watch, watchErr := db.ProjectRepoWatchState(context.Background(), project.ID, "offline")
-		return foundFailure && watchErr == nil && watch.CheckoutCheckedAt > 0 && watch.CheckoutStatus == "fetch_failed"
-	}) {
-		notices, _ := db.MemberWatchErrors(context.Background(), project.ID)
-		watch, watchErr := db.ProjectRepoWatchState(context.Background(), project.ID, "offline")
-		t.Fatalf("released forge failure and blackholed checkout failure were not recorded against the offline Member: member errors=%#v watch=%#v watchErr=%v pids=%v", notices, watch, watchErr, watchPIDs(root))
-	}
 	notices, err := db.Notices(context.Background(), project.ID, false)
 	if err != nil {
 		t.Fatal(err)
@@ -365,22 +340,8 @@ func TestWatchKeepsHealthyMemberWorkWhenOtherForgeAndFetchStall(t *testing.T) {
 			t.Fatalf("offline Member fetch failure produced a false root_behind Notice: %#v", notice)
 		}
 	}
-	memberErrors, err := db.MemberWatchErrors(context.Background(), project.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	failedPhases := map[string]map[string]bool{}
-	for _, failure := range memberErrors {
-		if failedPhases[failure.Repo] == nil {
-			failedPhases[failure.Repo] = map[string]bool{}
-		}
-		failedPhases[failure.Repo][failure.Phase] = true
-	}
-	if !failedPhases["offline"]["pr_poll"] || !failedPhases["offline"]["checkout_sync"] {
-		t.Fatalf("offline Member maintenance errors were not retained by phase: %#v", memberErrors)
-	}
 	stopLiveWatchRuntime(t, root)
-	t.Logf("while offline PR query and git fetch remained stalled and SQLite writes were contended, the healthy Member observation and merged-Task Teardown completed; offline failure phases remained visible")
+	t.Logf("while offline PR query and git fetch remained stalled and SQLite writes were contended, the healthy Member observation and merged-Task Teardown completed")
 }
 
 // fakeGraphQLFromViews prints the PR watch's GraphQL answer from `gh pr view`

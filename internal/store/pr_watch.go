@@ -22,7 +22,7 @@ type PRObservationEffect struct {
 // whose Task changed PR, head, state or current done while the forge request
 // was in flight changes nothing.
 func (db *DB) RecordPRObservation(ctx context.Context, observation PRObservation, effect PRObservationEffect, expected Task) (bool, error) {
-	tx, err := db.beginObservationTx(ctx, observation.ProjectID)
+	tx, err := db.beginTxWithRetry(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -53,19 +53,6 @@ func (db *DB) RecordPRObservation(ctx context.Context, observation PRObservation
 		return true, nil
 	}
 	return false, nil
-}
-
-func (db *DB) beginObservationTx(ctx context.Context, projectID int64) (*writeTx, error) {
-	tx, err := db.beginTxWithRetry(ctx)
-	if err != nil {
-		return nil, err
-	}
-	// This write takes the lock before observers compare the stored row.
-	if _, err := tx.ExecContext(ctx, `INSERT INTO project_watch_state(project_id) VALUES (?) ON CONFLICT(project_id) DO UPDATE SET pr_polled_at=pr_polled_at`, projectID); err != nil {
-		tx.Rollback()
-		return nil, err
-	}
-	return tx, nil
 }
 
 // recordPRObservationTx updates the delivery's single observation row and

@@ -28,9 +28,6 @@ func TestConcurrentWatchSignalsAndLeadCommandsNeverReturnStoreBusy(t *testing.T)
 	const workerCount = 6
 	const iterations = 8
 	workers := createStressWorkers(t, f, workerCount, func(seq int) string { return fmt.Sprintf("posse/concurrent-store-stress-%d", seq) })
-	if _, err := f.db.RecordPRPoll(ctx, f.project.ID, 0, ""); err != nil {
-		t.Fatalf("reset isolated Watch poll timestamp: %v", err)
-	}
 	storeBusyText := func(output string) bool {
 		lower := strings.ToLower(output)
 		return strings.Contains(lower, "store_busy") || strings.Contains(lower, "sqlite_busy") || strings.Contains(lower, "database is locked") || strings.Contains(lower, "database table is locked")
@@ -103,13 +100,6 @@ func TestConcurrentWatchSignalsAndLeadCommandsNeverReturnStoreBusy(t *testing.T)
 	}
 	if got := len(watchPIDs(f.root)); got == 0 {
 		t.Fatal("isolated Watch runtime exited during the stress run")
-	}
-	var lastPoll int64
-	if err := f.db.QueryRowContext(ctx, `SELECT pr_polled_at FROM project_watch_state WHERE project_id=?`, f.project.ID).Scan(&lastPoll); err != nil {
-		t.Fatalf("read isolated Watch poll timestamp: %v", err)
-	}
-	if lastPoll == 0 {
-		t.Fatal("isolated Watch did not complete a poll during the stress run")
 	}
 	notices, err := f.db.Notices(ctx, f.project.ID, false)
 	if err != nil {

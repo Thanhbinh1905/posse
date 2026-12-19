@@ -157,10 +157,8 @@ func TestWorkspaceMergeReadyNoticeIsDeduplicatedPerHeadAndCompletion(t *testing.
 	if got := fixture.mergeReadyCount(t); got != 1 {
 		observation, observationErr := fixture.base.db.LatestMemberPRObservation(context.Background(), fixture.taskID, "member")
 		log, _ := os.ReadFile(fixture.ghLog)
-		watchFailure, _ := fixture.base.db.MemberWatchErrors(context.Background(), fixture.project.ID)
-		pollFailure, _ := fixture.base.db.PRPollLastError(context.Background(), fixture.project.ID)
 		notices, _ := fixture.base.db.Notices(context.Background(), fixture.project.ID, false)
-		t.Fatalf("first ready observation created %d merge_ready Notices, want 1; watch=%s gh=%s observation=%+v err=%v failure=%+v poll failure=%q notices=%+v", got, output, log, observation, observationErr, watchFailure, pollFailure, notices)
+		t.Fatalf("first ready observation created %d merge_ready Notices, want 1; watch=%s gh=%s observation=%+v err=%v notices=%+v", got, output, log, observation, observationErr, notices)
 	}
 
 	fixture.writeView(t, fixture.head, "CHANGES_REQUESTED")

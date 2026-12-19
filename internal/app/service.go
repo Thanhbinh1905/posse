@@ -163,7 +163,6 @@ func (s *Service) commands() *axi.Command {
 		{Name: "update", HumanOutput: true, Usage: "$ update [--check] [--version vX.Y.Z] [--force] | update --integrations [--check | --uninstall]", Summary: "Check or install a verified GitHub release, or refresh hooks and skills with --integrations.", Handler: s.update},
 		{Name: "_update-preflight", Hidden: true, Handler: s.updatePreflight},
 		{Name: "_home", Summary: "Print or save the posse data folder for install.sh.", Hidden: true, Handler: s.homeCommand},
-		{Name: "_herdr_started", Summary: "Record a Herdr restart and tell the User how to restore.", Hidden: true, Handler: s.herdrStarted},
 		{Name: "_watch-pass", Summary: "Ask the Posse daemon for one Watch pass and wait for it to finish.", Hidden: true, Handler: s.watchPass},
 		{Name: "_event", Summary: "Receive a harness or Herdr event."},
 		{Name: "_daemon", Summary: "Run the Posse daemon of this home.", Handler: s.runDaemon},
@@ -328,9 +327,6 @@ func (s *Service) projectByName(ctx context.Context, db *store.DB, name string) 
 }
 
 func (s *Service) reconcileProject(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, userStart bool) (runtime.RunResult, error) {
-	if err := waitProjectRecovery(ctx, db, project); err != nil {
-		return runtime.RunResult{}, err
-	}
 	result, err := runtime.Run(ctx, db, s.Herdr, project.ID, time.Now(), taskUsageRecorder(db, cfg))
 	if userStart && store.IsOnlyBusy(err) {
 		observeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -341,25 +337,6 @@ func (s *Service) reconcileProject(ctx context.Context, db *store.DB, project st
 		})
 		cancel()
 	}
-	if err != nil {
-		return result, err
-	}
-	if result.GenerationMismatch && !userStart {
-		adopted, adoptErr := s.adoptCurrentGeneration(ctx, db, project, result.Snapshot)
-		if adoptErr != nil {
-			return result, adoptErr
-		}
-		if !adopted {
-			return result, s.holdRestore(ctx, db, project, result.Snapshot.ServerStartedAt)
-		}
-		result, err = runtime.Run(ctx, db, s.Herdr, project.ID, time.Now(), taskUsageRecorder(db, cfg))
-	}
-	if result.GenerationMismatch && userStart {
-		if err := db.SetProjectServerStartedAt(ctx, project.ID, result.Snapshot.ServerStartedAt); err != nil {
-			return result, err
-		}
-		result, err = runtime.Run(ctx, db, s.Herdr, project.ID, time.Now(), taskUsageRecorder(db, cfg))
-	}
 	if err == nil {
 		err = observeLeadAgent(ctx, db, project, result.Snapshot)
 	}
@@ -367,31 +344,6 @@ func (s *Service) reconcileProject(ctx context.Context, db *store.DB, project st
 		err = s.retryPendingLaunches(ctx, db, project, cfg, result.Snapshot)
 	}
 	return result, err
-}
-
-// projectRecoveryWait bounds how long a command waits for another process's
-// Project recovery before returning a retryable error.
-var projectRecoveryWait = 60 * time.Second
-
-func waitProjectRecovery(ctx context.Context, db *store.DB, project store.Project) error {
-	deadline := time.Now().Add(projectRecoveryWait)
-	for {
-		claim, err := db.ProjectRecovery(ctx, project.ID)
-		if err != nil {
-			return err
-		}
-		if claim.OwnerPID == 0 || claim.OwnerPID == os.Getpid() || !processAlive(claim.OwnerPID) {
-			return nil
-		}
-		if time.Now().After(deadline) {
-			return cli.Fail("worker_limit", fmt.Sprintf("project recovery is still running for %s", project.Name), "Retry the command once recovery completes; check `posse status`").WithRetry(true)
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(50 * time.Millisecond):
-		}
-	}
 }
 
 func (s *Service) prepareProject(ctx context.Context, db *store.DB, project store.Project) (config.Config, error) {
@@ -548,48 +500,22 @@ func (s *Service) prepareProjectWithOptions(ctx context.Context, db *store.DB, p
 			if options.allowRecovery {
 				result, runErr = s.reconcileProject(ctx, db, project, cfg, false)
 			} else {
-				claim, err := db.ProjectRecovery(ctx, project.ID)
-				if err != nil {
-					return cfg, err
-				}
-				if claim.OwnerPID != 0 && processAlive(claim.OwnerPID) {
-					runErr = fmt.Errorf("%w: process %d is recovering the Project", errRecoveryDeferred, claim.OwnerPID)
-				} else {
-					result, runErr = runtime.Run(ctx, db, s.Herdr, project.ID, time.Now(), usageRecorder)
-					if runErr == nil && result.GenerationMismatch {
-						adopted, err := s.adoptCurrentGeneration(ctx, db, project, result.Snapshot)
-						if err != nil {
-							return cfg, err
-						}
-						if adopted {
-							result, runErr = runtime.Run(ctx, db, s.Herdr, project.ID, time.Now(), usageRecorder)
-						}
-					}
-					if runErr == nil && result.GenerationMismatch {
-						runErr = heldGenerationError(ctx, db, project, result.Snapshot)
-					}
-					if runErr == nil {
-						runErr = observeLeadAgent(ctx, db, project, result.Snapshot)
-					}
+				result, runErr = runtime.Run(ctx, db, s.Herdr, project.ID, time.Now(), usageRecorder)
+				if runErr == nil {
+					runErr = observeLeadAgent(ctx, db, project, result.Snapshot)
 				}
 			}
 			if runErr == nil && options.watchObservation && !project.IsDown() {
 				runErr = s.raisePostureNotices(ctx, db, project, cfg)
 			}
 			if runErr != nil {
-				// A held Project keeps its recorded panes for `posse up`. Pure
-				// contention defers observations; Watch records it for maintenance
-				// diagnostics, while foreground commands warn about stale output.
-				if errors.Is(runErr, errRecoveryHeld) {
-					s.relabelProjectTabs(ctx, db, project)
-				}
 				if store.IsOnlyBusy(runErr) {
 					if options.watchObservation {
 						return cfg, runErr
 					}
 					warnDeferredProjectObservation(ctx)
 				}
-				if !store.IsOnlyBusy(runErr) && !isHerdrUnavailable(runErr) && !errors.Is(runErr, errRecoveryHeld) && !errors.Is(runErr, errRecoveryDeferred) {
+				if !store.IsOnlyBusy(runErr) && !isHerdrUnavailable(runErr) {
 					return cfg, herdrError(runErr)
 				}
 				skipped = runErr
@@ -680,16 +606,6 @@ func (s *Service) prepareProjectWithOptions(ctx context.Context, db *store.DB, p
 		return cfg, skipped
 	}
 	return cfg, nil
-}
-
-// heldGenerationError names the Herdr restart that holds a Project until
-// `posse up --all` advances its recorded generation.
-func heldGenerationError(ctx context.Context, db *store.DB, project store.Project, snapshot herdr.Snapshot) error {
-	recorded, err := db.ProjectServerStartedAt(ctx, project.ID)
-	if err != nil {
-		return err
-	}
-	return fmt.Errorf("%w: Herdr server %s replaced the recorded %s; run `posse up --all` to restore Project %s", errRecoveryHeld, snapshot.ServerStartedAt, recorded, project.Name)
 }
 
 func (s *Service) requireLead(ctx context.Context, db *store.DB, project store.Project) error {

@@ -71,14 +71,6 @@ func TestPostSignalMixedContentionAndPersistentFailureIsVisible(t *testing.T) {
 
 func TestListSucceedsDuringTransientObservationContention(t *testing.T) {
 	f, _, _, _, _ := newPostSignalContentionFixtureWithLead(t, false)
-	client := herdr.NewWithEnv("herdr", f.env)
-	snapshot, err := client.Snapshot(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := f.db.RememberProjectServerStartedAt(context.Background(), f.project.ID, snapshot.ServerStartedAt); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := f.db.ExecContext(context.Background(), `UPDATE tasks SET pane_id='stale-' || id WHERE project_id=?`, f.project.ID); err != nil {
 		t.Fatal(err)
 	}

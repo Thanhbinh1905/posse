@@ -2,14 +2,14 @@ package store
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"math"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -27,14 +27,9 @@ type PRObservation struct {
 	ObservedAt  int64
 }
 
-// PRPollClaimLease bounds how long an abandoned PR poll claim can suppress a later poll.
-const PRPollClaimLease = 5 * time.Minute
-
 type ProjectWatchState struct {
-	PRPolledAt            int64
 	PRConsecutiveFailures int
 	CheckoutCheckedAt     int64
-	RootBehindHead        string
 }
 
 type MemberWatchError struct {
@@ -44,105 +39,99 @@ type MemberWatchError struct {
 	UpdatedAt int64
 }
 
+type projectWatch struct {
+	mu      sync.Mutex
+	state   ProjectWatchState
+	repos   map[string]RepoWatchState
+	heads   map[string]string
+	members map[[2]string]MemberWatchError
+	fetch   map[string]repoFetchFailure
+}
+
+func (db *DB) watch(id int64) *projectWatch {
+	if w, ok := db.watches.Load(id); ok {
+		return w.(*projectWatch)
+	}
+	w, _ := db.watches.LoadOrStore(id, &projectWatch{
+		repos:   make(map[string]RepoWatchState),
+		heads:   make(map[string]string),
+		members: make(map[[2]string]MemberWatchError),
+		fetch:   make(map[string]repoFetchFailure),
+	})
+	return w.(*projectWatch)
+}
+
 func (db *DB) RecordMemberWatchError(ctx context.Context, projectID int64, repo, phase, failure string, at int64) error {
-	_, err := db.ExecContext(ctx, `INSERT INTO member_watch_errors(project_id,repo,phase,error,updated_at) VALUES (?,?,?,?,?) ON CONFLICT(project_id,repo,phase) DO UPDATE SET error=excluded.error,updated_at=excluded.updated_at`, projectID, repo, phase, failure, at)
-	return err
+	w := db.watch(projectID)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.members[[2]string{repo, phase}] = MemberWatchError{repo, phase, failure, at}
+	return nil
 }
 
 func (db *DB) ClearMemberWatchError(ctx context.Context, projectID int64, repo, phase string) error {
-	_, err := db.ExecContext(ctx, `DELETE FROM member_watch_errors WHERE project_id=? AND repo=? AND phase=?`, projectID, repo, phase)
-	return err
+	w := db.watch(projectID)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	delete(w.members, [2]string{repo, phase})
+	return nil
 }
 
 func (db *DB) MemberWatchErrors(ctx context.Context, projectID int64) ([]MemberWatchError, error) {
-	rows, err := db.QueryContext(ctx, `SELECT repo,phase,error,updated_at FROM member_watch_errors WHERE project_id=? ORDER BY repo,phase`, projectID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var failures []MemberWatchError
-	for rows.Next() {
-		var failure MemberWatchError
-		if err := rows.Scan(&failure.Repo, &failure.Phase, &failure.Error, &failure.UpdatedAt); err != nil {
-			return nil, err
-		}
-		failures = append(failures, failure)
-	}
-	return failures, rows.Err()
+	w := db.watch(projectID)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return slices.Collect(maps.Values(w.members)), nil
 }
 
 func (db *DB) ProjectWatchState(ctx context.Context, projectID int64) (ProjectWatchState, error) {
-	var state ProjectWatchState
-	err := db.QueryRowContext(ctx, `SELECT pr_polled_at, pr_consecutive_failures, checkout_checked_at, root_behind_head FROM project_watch_state WHERE project_id=?`, projectID).
-		Scan(&state.PRPolledAt, &state.PRConsecutiveFailures, &state.CheckoutCheckedAt, &state.RootBehindHead)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ProjectWatchState{}, nil
-	}
-	return state, err
+	w := db.watch(projectID)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.state, nil
 }
 
-// ClaimPRPoll reserves a Project poll before any forge call. SQLite serializes
-// the conditional update across the Lead and Watch processes. The token
-// prevents an old owner releasing a successor's lease after expiry.
-func (db *DB) ClaimPRPoll(ctx context.Context, projectID int64, now time.Time, interval time.Duration, force bool) (string, error) {
-	stamp := now.UnixMilli()
-	bytes := make([]byte, 16)
-	if _, err := rand.Read(bytes); err != nil {
-		return "", err
-	}
-	token := hex.EncodeToString(bytes)
-	if _, err := db.ExecContext(ctx, `INSERT OR IGNORE INTO project_watch_state(project_id) VALUES (?)`, projectID); err != nil {
-		return "", err
-	}
-	threshold := stamp - int64(interval/time.Millisecond)
-	if force {
-		threshold = math.MaxInt64
-	}
-	result, err := db.ExecContext(ctx, `UPDATE project_watch_state SET pr_poll_claim_until=?,pr_poll_claim_token=? WHERE project_id=? AND pr_poll_claim_until<=? AND pr_polled_at<=?`, stamp+int64(PRPollClaimLease/time.Millisecond), token, projectID, stamp, threshold)
-	if err != nil {
-		return "", err
-	}
-	rows, err := result.RowsAffected()
-	if err != nil {
-		return "", err
-	}
-	if rows == 0 {
-		return "", nil
-	}
-	return token, nil
+func (db *DB) ProjectRepoWatchState(ctx context.Context, projectID int64, repo string) (RepoWatchState, error) {
+	w := db.watch(projectID)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.repos[repo], nil
 }
 
-func (db *DB) ReleasePRPoll(ctx context.Context, projectID int64, token string) error {
-	_, err := db.ExecContext(ctx, `UPDATE project_watch_state SET pr_poll_claim_until=0,pr_poll_claim_token='' WHERE project_id=? AND pr_poll_claim_token=?`, projectID, token)
-	return err
+func (db *DB) RecordRepoCheckout(ctx context.Context, projectID int64, repo string, at int64, status, reason string) error {
+	w := db.watch(projectID)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.repos[repo] = RepoWatchState{at, status, reason}
+	return nil
+}
+
+func (db *DB) RecordCheckoutAttempt(ctx context.Context, projectID int64, at int64) error {
+	w := db.watch(projectID)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.state.CheckoutCheckedAt = at
+	return nil
 }
 
 func (db *DB) RecordPRPoll(ctx context.Context, projectID int64, at int64, failureSummary string) (int, error) {
+	w := db.watch(projectID)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	previousFailures := w.state.PRConsecutiveFailures
+	failures := 0
+	if failureSummary != "" {
+		failures = previousFailures + 1
+	}
+	if previousFailures < 3 && failures < 3 {
+		w.state.PRConsecutiveFailures = failures
+		return failures, nil
+	}
 	tx, err := db.beginTxWithRetry(ctx)
 	if err != nil {
 		return 0, err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO project_watch_state(project_id) VALUES (?)`, projectID); err != nil {
-		return 0, err
-	}
-	var previousFailures int
-	if err := tx.QueryRowContext(ctx, `SELECT pr_consecutive_failures FROM project_watch_state WHERE project_id=?`, projectID).Scan(&previousFailures); err != nil {
-		return 0, err
-	}
-	if failureSummary == "" {
-		if _, err := tx.ExecContext(ctx, `UPDATE project_watch_state SET pr_polled_at=?, pr_consecutive_failures=0, pr_poll_last_error='' WHERE project_id=?`, at, projectID); err != nil {
-			return 0, err
-		}
-	} else {
-		if _, err := tx.ExecContext(ctx, `UPDATE project_watch_state SET pr_polled_at=?, pr_consecutive_failures=pr_consecutive_failures+1, pr_poll_last_error=? WHERE project_id=?`, at, failureSummary, projectID); err != nil {
-			return 0, err
-		}
-	}
-	var failures int
-	if err := tx.QueryRowContext(ctx, `SELECT pr_consecutive_failures FROM project_watch_state WHERE project_id=?`, projectID).Scan(&failures); err != nil {
-		return 0, err
-	}
 	if failureSummary == "" && previousFailures >= 3 {
 		data, err := json.Marshal(map[string]any{"consecutive_failures": previousFailures})
 		if err != nil {
@@ -181,23 +170,8 @@ func (db *DB) RecordPRPoll(ctx context.Context, projectID int64, at int64, failu
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
+	w.state.PRConsecutiveFailures = failures
 	return failures, nil
-}
-
-// PRPollLastError is the failure of the Project's latest PR poll, or "" when
-// it succeeded.
-func (db *DB) PRPollLastError(ctx context.Context, projectID int64) (string, error) {
-	var failure string
-	err := db.QueryRowContext(ctx, `SELECT pr_poll_last_error FROM project_watch_state WHERE project_id=?`, projectID).Scan(&failure)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
-	}
-	return failure, err
-}
-
-func (db *DB) RecordCheckoutAttempt(ctx context.Context, projectID int64, at int64) error {
-	_, err := db.ExecContext(ctx, `INSERT INTO project_watch_state(project_id, checkout_checked_at) VALUES (?, ?) ON CONFLICT(project_id) DO UPDATE SET checkout_checked_at=excluded.checkout_checked_at`, projectID, at)
-	return err
 }
 
 const repoFetchFailureNoticeAfter = 3
@@ -211,103 +185,67 @@ type repoFetchFailure struct {
 // RecordRepoFetchFailure increments one repository's fetch-failure streak and
 // coalesces persistent failures into one Project-level Notice.
 func (db *DB) RecordRepoFetchFailure(ctx context.Context, projectID int64, repo string, at int64, failure string) (int, error) {
-	tx, err := db.beginTxWithRetry(ctx)
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO repo_fetch_failures(project_id, repo) VALUES (?, ?)`, projectID, repo); err != nil {
-		return 0, err
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE repo_fetch_failures SET consecutive_failures=consecutive_failures+1,last_error=?,updated_at=? WHERE project_id=? AND repo=?`, failure, at, projectID, repo); err != nil {
-		return 0, err
-	}
-	var failures int
-	if err := tx.QueryRowContext(ctx, `SELECT consecutive_failures FROM repo_fetch_failures WHERE project_id=? AND repo=?`, projectID, repo).Scan(&failures); err != nil {
-		return 0, err
-	}
-	err = refreshRepoFetchFailureNoticeTx(ctx, tx, projectID, at, failures == repoFetchFailureNoticeAfter)
-	if err != nil {
-		return 0, err
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, err
-	}
-	return failures, nil
+	return db.recordFetch(ctx, projectID, repo, at, failure, false)
 }
 
 // RecordRepoFetchSuccess resets one repository's failure streak. The active
 // Project Notice is acknowledged once no repository remains above the threshold,
 // and one recovery Notice marks that transition.
 func (db *DB) RecordRepoFetchSuccess(ctx context.Context, projectID int64, repo string, at int64) error {
+	_, err := db.recordFetch(ctx, projectID, repo, at, "", true)
+	return err
+}
+func (db *DB) recordFetch(ctx context.Context, projectID int64, repo string, at int64, failure string, success bool) (int, error) {
+	w := db.watch(projectID)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	prev := w.fetch[repo]
+	count := prev.ConsecutiveFailures + 1
+	if success {
+		count = 0
+	}
+	if count < repoFetchFailureNoticeAfter && prev.ConsecutiveFailures < repoFetchFailureNoticeAfter {
+		w.fetch[repo] = repoFetchFailure{repo, count, failure}
+		return count, nil
+	}
+	var failures []repoFetchFailure
+	for _, name := range slices.Sorted(maps.Keys(w.fetch)) {
+		f := w.fetch[name]
+		if name == repo {
+			f = repoFetchFailure{repo, count, failure}
+		}
+		if f.ConsecutiveFailures >= repoFetchFailureNoticeAfter {
+			failures = append(failures, f)
+		}
+	}
 	tx, err := db.beginTxWithRetry(ctx)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer tx.Rollback()
-	if at == 0 {
-		at = time.Now().UnixMilli()
+	if err := refreshRepoFetchFailureNoticeTx(ctx, tx, projectID, at, failures); err != nil {
+		return 0, err
 	}
-	before, err := repoFetchFailuresTx(ctx, tx, projectID)
-	if err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE repo_fetch_failures SET consecutive_failures=0,last_error='',updated_at=? WHERE project_id=? AND repo=?`, at, projectID, repo); err != nil {
-		return err
-	}
-	err = refreshRepoFetchFailureNoticeTx(ctx, tx, projectID, at, false)
-	if err != nil {
-		return err
-	}
-	remaining, err := repoFetchFailuresTx(ctx, tx, projectID)
-	if err != nil {
-		return err
-	}
-	if len(before) > 0 && len(remaining) == 0 {
-		data, err := json.Marshal(map[string]any{"repositories": before})
+	if len(failures) == 0 {
+		data, err := json.Marshal(map[string]any{"repositories": []repoFetchFailure{prev}})
 		if err != nil {
-			return err
+			return 0, err
 		}
-		var names []string
-		for _, failure := range before {
-			name := failure.Repo
-			if name == "" {
-				name = "Project"
-			}
-			names = append(names, name)
+		name := repo
+		if name == "" {
+			name = "Project"
 		}
-		if err := insertNoticeTx(ctx, tx, Notice{ProjectID: projectID, Kind: "root_fetch_recovered", Summary: "Origin fetch recovered for " + strings.Join(names, ", "), DataJSON: string(data), CreatedAt: at}); err != nil {
-			return err
+		if err := insertNoticeTx(ctx, tx, Notice{ProjectID: projectID, Kind: "root_fetch_recovered", Summary: "Origin fetch recovered for " + name, DataJSON: string(data), CreatedAt: at}); err != nil {
+			return 0, err
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return err
+		return 0, err
 	}
-	return nil
+	w.fetch[repo] = repoFetchFailure{repo, count, failure}
+	return count, nil
 }
-
-func repoFetchFailuresTx(ctx context.Context, tx *writeTx, projectID int64) ([]repoFetchFailure, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT repo,consecutive_failures,last_error FROM repo_fetch_failures WHERE project_id=? AND consecutive_failures>=? ORDER BY repo`, projectID, repoFetchFailureNoticeAfter)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var failures []repoFetchFailure
-	for rows.Next() {
-		var failure repoFetchFailure
-		if err := rows.Scan(&failure.Repo, &failure.ConsecutiveFailures, &failure.Error); err != nil {
-			return nil, err
-		}
-		failures = append(failures, failure)
-	}
-	return failures, rows.Err()
-}
-
-func refreshRepoFetchFailureNoticeTx(ctx context.Context, tx *writeTx, projectID int64, at int64, create bool) error {
-	failures, err := repoFetchFailuresTx(ctx, tx, projectID)
-	if err != nil {
-		return err
-	}
+func refreshRepoFetchFailureNoticeTx(ctx context.Context, tx *writeTx, projectID int64, at int64, failures []repoFetchFailure) error {
 	if len(failures) == 0 {
 		_, err := tx.ExecContext(ctx, `UPDATE notices SET acked_at=COALESCE(acked_at,?) WHERE project_id=? AND kind='root_fetch_failing' AND acked_at IS NULL`, at, projectID)
 		return err
@@ -333,9 +271,6 @@ func refreshRepoFetchFailureNoticeTx(ctx context.Context, tx *writeTx, projectID
 		return err
 	}
 	if errors.Is(err, sql.ErrNoRows) {
-		if !create {
-			return nil
-		}
 		return insertNoticeTx(ctx, tx, Notice{ProjectID: projectID, Kind: "root_fetch_failing", Summary: summary, DataJSON: string(data), CreatedAt: at})
 	}
 	if existingSummary == summary && existingData == string(data) {
@@ -348,79 +283,45 @@ func refreshRepoFetchFailureNoticeTx(ctx context.Context, tx *writeTx, projectID
 // RecordRootBehind raises one root_behind Notice per new upstream head of a
 // repository: the Project itself (repo "") or one workspace member.
 func (db *DB) RecordRootBehind(ctx context.Context, projectID int64, repo string, at int64, head string, behind int, reason string) (bool, error) {
-	tx, err := db.beginTxWithRetry(ctx)
-	if err != nil {
-		return false, err
-	}
-	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO project_watch_state(project_id) VALUES (?)`, projectID); err != nil {
-		return false, err
-	}
-	var previous string
-	if repo == "" {
-		err = tx.QueryRowContext(ctx, `SELECT root_behind_head FROM project_watch_state WHERE project_id=?`, projectID).Scan(&previous)
-	} else {
-		err = tx.QueryRowContext(ctx, `SELECT root_behind_head FROM repo_watch_state WHERE project_id=? AND repo=?`, projectID, repo).Scan(&previous)
-		if errors.Is(err, sql.ErrNoRows) {
-			err = nil
-		}
-	}
-	if err != nil {
-		return false, err
-	}
+	w := db.watch(projectID)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	previous := w.heads[repo]
 	dedupeHead := head
 	if dedupeHead == "" {
 		dedupeHead = "error:" + reason
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE project_watch_state SET checkout_checked_at=? WHERE project_id=?`, at, projectID); err != nil {
-		return false, err
+	if dedupeHead == previous {
+		return false, nil
 	}
-	if err := setRootBehindHeadTx(ctx, tx, projectID, repo, dedupeHead); err != nil {
-		return false, err
-	}
-	created := dedupeHead != previous
-	if created {
-		fields := map[string]any{"upstream_head": head, "commits_behind": behind, "reason": reason}
-		subject := "Project checkout"
-		if repo != "" {
-			fields["repo"] = repo
-			subject = repo + ": checkout"
-		}
-		data, err := json.Marshal(fields)
-		if err != nil {
-			return false, err
-		}
-		summary := subject + " is " + strconv.Itoa(behind) + " commits behind origin: " + reason
-		if head == "" {
-			summary = subject + " could not sync from origin: " + reason
-		}
-		if err := insertNoticeTx(ctx, tx, Notice{ProjectID: projectID, Kind: "root_behind", Summary: summary, DataJSON: string(data), CreatedAt: at}); err != nil {
-			return false, err
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return false, err
-	}
-	return created, nil
-}
-
-func setRootBehindHeadTx(ctx context.Context, tx *writeTx, projectID int64, repo, head string) error {
-	if repo == "" {
-		_, err := tx.ExecContext(ctx, `UPDATE project_watch_state SET root_behind_head=? WHERE project_id=?`, head, projectID)
-		return err
-	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO repo_watch_state(project_id, repo, root_behind_head) VALUES (?, ?, ?) ON CONFLICT(project_id, repo) DO UPDATE SET root_behind_head=excluded.root_behind_head`, projectID, repo, head)
-	return err
-}
-
-func (db *DB) ClearRootBehind(ctx context.Context, projectID int64, repo string, at int64) error {
+	fields := map[string]any{"upstream_head": head, "commits_behind": behind, "reason": reason}
+	subject := "Project checkout"
 	if repo != "" {
-		return db.SetRepoRootBehindHead(ctx, projectID, repo, "")
+		fields["repo"] = repo
+		subject = repo + ": checkout"
 	}
-	_, err := db.ExecContext(ctx, `INSERT INTO project_watch_state(project_id, checkout_checked_at, root_behind_head) VALUES (?, ?, '') ON CONFLICT(project_id) DO UPDATE SET checkout_checked_at=excluded.checkout_checked_at, root_behind_head=''`, projectID, at)
-	return err
+	data, err := json.Marshal(fields)
+	if err != nil {
+		return false, err
+	}
+	summary := subject + " is " + strconv.Itoa(behind) + " commits behind origin: " + reason
+	if head == "" {
+		summary = subject + " could not sync from origin: " + reason
+	}
+	_, err = db.CreateNotice(ctx, Notice{ProjectID: projectID, Kind: "root_behind", Summary: summary, DataJSON: string(data), CreatedAt: at})
+	if err != nil {
+		return false, err
+	}
+	w.heads[repo] = dedupeHead
+	return true, nil
 }
-
+func (db *DB) ClearRootBehind(ctx context.Context, projectID int64, repo string, at int64) error {
+	w := db.watch(projectID)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	delete(w.heads, repo)
+	return nil
+}
 func (db *DB) LatestPRObservation(ctx context.Context, taskID int64) (PRObservation, error) {
 	var observation PRObservation
 	err := db.QueryRowContext(ctx, `SELECT id, project_id, task_id, pr_url, head_sha, state, checks, review, mergeable, merge_commit, observed_at FROM pr_observations WHERE task_id=? ORDER BY id DESC LIMIT 1`, taskID).

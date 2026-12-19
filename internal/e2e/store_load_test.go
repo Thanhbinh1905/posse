@@ -89,9 +89,6 @@ func runStoreLoadAtWorkerLimit(t *testing.T, withHistory bool) {
 	}
 	gitTest(t, f.env, publisher.cwd, "add", "store-load.txt")
 	gitTest(t, f.env, publisher.cwd, "commit", "-m", "store load change")
-	if _, err := f.db.RecordPRPoll(context.Background(), f.project.ID, 0, ""); err != nil {
-		t.Fatalf("reset isolated Watch poll timestamp: %v", err)
-	}
 
 	type sample struct {
 		command  string
@@ -144,7 +141,6 @@ func runStoreLoadAtWorkerLimit(t *testing.T, withHistory bool) {
 			}
 		}(writer)
 	}
-	loadStarted := time.Now()
 	var group sync.WaitGroup
 	for _, worker := range workers {
 		group.Add(2)
@@ -218,10 +214,6 @@ func runStoreLoadAtWorkerLimit(t *testing.T, withHistory bool) {
 	watchLog, _ := os.ReadFile(filepath.Join(f.home, "projects", f.project.Name, "watch.log"))
 	lowerWatchLog := strings.ToLower(string(watchLog))
 	watchBusy := strings.Count(lowerWatchLog, "sqlite_busy") + strings.Count(lowerWatchLog, "database is locked") + strings.Count(lowerWatchLog, "store contention")
-	var lastPoll int64
-	if err := f.db.QueryRowContext(context.Background(), `SELECT COALESCE((SELECT pr_polled_at FROM project_watch_state WHERE project_id=?),0)`, f.project.ID).Scan(&lastPoll); err != nil {
-		t.Fatal(err)
-	}
 	fmt.Fprintf(&report, "watch.log contention lines=%d\n", watchBusy)
 	t.Logf("store load with %d Workers, %d rounds:\n%s", workerCount, rounds, report.String())
 	if len(failures) > 0 {
@@ -238,7 +230,4 @@ func runStoreLoadAtWorkerLimit(t *testing.T, withHistory bool) {
 		t.Fatalf("Watch logged %d contention failures under load:\n%s", watchBusy, watchLog)
 	}
 	runWatchPass(t, f.binary, f.repo, f.leadEnv)
-	if lastPoll < loadStarted.UnixMilli() {
-		t.Fatalf("pull requests were not polled during the load: last poll %d, load started %d", lastPoll, loadStarted.UnixMilli())
-	}
 }

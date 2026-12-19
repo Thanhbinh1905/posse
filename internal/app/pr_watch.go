@@ -68,12 +68,8 @@ func (s *Service) refreshProjectPullRequests(ctx context.Context, db *store.DB, 
 
 func (s *Service) pollPullRequests(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, force bool, onMemberMerged func(repo string)) error {
 	now := time.Now()
-	if !force {
-		claim, err := db.ClaimPRPoll(ctx, project.ID, now, parseDurationOr(cfg.Defaults.PRPoll, 2*time.Minute), false)
-		if err != nil || claim == "" {
-			return err
-		}
-		defer releaseProjectPRPollWithRetry(db, project.ID, claim)
+	if !force && !s.prPollDue(fmt.Sprintf("pr:%d", project.ID), parseDurationOr(cfg.Defaults.PRPoll, 2*time.Minute)) {
+		return nil
 	}
 	watched, err := watchedPullRequests(ctx, db, project)
 	if err != nil {

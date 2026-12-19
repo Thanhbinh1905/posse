@@ -600,9 +600,6 @@ func Decode(data string) (Plan, error) {
 		if p.Execution.Mode == "mount" {
 			p.Execution.Mode = "sandbox"
 		}
-		if p.Launch.Kind.NoticeDelivery == "lookout" {
-			p.Launch.Kind.NoticeDelivery = "watch"
-		}
 		if p.UserChoice != nil && p.UserChoice.Source == "ride --user-approved" {
 			p.UserChoice.Source = "start --user-approved"
 		}

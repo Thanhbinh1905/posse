@@ -414,9 +414,6 @@ func (s *Service) upCore(ctx *axi.Context, parsed upArgs) (returnErr error) {
 		if err != nil {
 			return herdrError(err)
 		}
-		if _, err := db.AckUndeliveredNotices(ctx.Context, project.ID, "restore_needed", currentTime()); err != nil {
-			return err
-		}
 		snapshot = runtimeResult.Snapshot
 		project, err = db.ProjectByID(ctx.Context, project.ID)
 		if err != nil {

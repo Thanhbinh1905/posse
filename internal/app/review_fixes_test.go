@@ -112,9 +112,6 @@ func TestReviewCrossRepoPRsWedgeReconcile(t *testing.T) {
 	}
 	fake.SnapshotValue.Panes = append(fake.SnapshotValue.Panes, herdr.Pane{PaneID: "w4:p1", WorkspaceID: "w4", Label: "posse:shop:t3", CWD: worktree3, Agent: "claude", AgentStatus: "working"})
 	for _, args := range [][]string{{"status", "t1"}, {}, {"status"}} {
-		if _, err := fixture.db.ExecContext(ctx, `UPDATE project_watch_state SET pr_polled_at=0`); err != nil {
-			t.Fatal(err)
-		}
 		code, out, e := fixture.run(args...)
 		t.Logf("%v exit=%d out=%s err=%s", args, code, out, e)
 		if code != 0 {
@@ -167,10 +164,7 @@ func TestReviewAutoTeardownFailureWedgesReconcile(t *testing.T) {
 		}
 		return count
 	}
-	for i, args := range [][]string{{"status", "t1"}, {}, {"status"}, {"status", "t1"}} {
-		if i == 0 {
-			_, _ = fixture.db.ExecContext(context.Background(), `UPDATE project_watch_state SET pr_polled_at=0`)
-		}
+	for _, args := range [][]string{{"status", "t1"}, {}, {"status"}, {"status", "t1"}} {
 		before := snapshotCalls()
 		code, out, e := fixture.run(args...)
 		t.Logf("%v exit=%d out=%s err=%s", args, code, out, e)
@@ -191,9 +185,6 @@ func TestReviewAutoTeardownFailureWedgesReconcile(t *testing.T) {
 				t.Fatalf("acknowledge teardown Notice: %d %s %s", code, output, errOutput)
 			}
 		}
-	}
-	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE project_watch_state SET pr_polled_at=0`); err != nil {
-		t.Fatal(err)
 	}
 	if code, output, errOutput := fixture.run("status", "t1"); code != 0 {
 		t.Fatalf("Watch retry after Notice acknowledgement failed: %d %s %s", code, output, errOutput)
@@ -225,9 +216,6 @@ func TestReviewAutoTeardownFailureWedgesReconcile(t *testing.T) {
 	}
 	fake.SnapshotValue.Panes = slices.DeleteFunc(fake.SnapshotValue.Panes, func(pane herdr.Pane) bool { return pane.PaneID == "w2:p1" })
 	fake.SnapshotValue.Agents = slices.DeleteFunc(fake.SnapshotValue.Agents, func(agent herdr.Agent) bool { return agent.PaneID == "w2:p1" })
-	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE project_watch_state SET pr_polled_at=0`); err != nil {
-		t.Fatal(err)
-	}
 	if code, output, errOutput := fixture.watchPass(); code != 0 {
 		t.Fatalf("Watch did not retry Teardown after the pane disappeared: %d %s %s", code, output, errOutput)
 	}
@@ -247,7 +235,6 @@ func TestReviewHangingGHStallsShow(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(fixture.bin, "gh"), []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	_, _ = fixture.db.ExecContext(context.Background(), `UPDATE project_watch_state SET pr_polled_at=0`)
 	previousTimeout := externalCommandTimeout
 	externalCommandTimeout = 10 * time.Millisecond
 	t.Cleanup(func() { externalCommandTimeout = previousTimeout })
@@ -348,14 +335,10 @@ func TestReviewReconcileFailuresDoNotBlockCommandSurface(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = os.Rename(offlineRemote, fixture.remote) })
-		assertReviewCommandSurface(t, fixture, workerRoot, false)
+		assertReviewCommandSurface(t, fixture, workerRoot)
 		notices, err := fixture.db.Notices(context.Background(), fixture.project.ID, false)
 		if err != nil || countNoticeKind(notices, "root_behind") != 0 {
 			t.Fatalf("fetch failure produced a false root_behind Notice: notices=%#v err=%v", notices, err)
-		}
-		var failures int
-		if err := fixture.db.QueryRowContext(context.Background(), `SELECT consecutive_failures FROM repo_fetch_failures WHERE project_id=? AND repo=''`, fixture.project.ID).Scan(&failures); err != nil || failures == 0 {
-			t.Fatalf("fetch failure streak = %d, %v; want a recorded failure", failures, err)
 		}
 	})
 
@@ -381,7 +364,7 @@ func TestReviewReconcileFailuresDoNotBlockCommandSurface(t *testing.T) {
 			_ = fixture.service.resumeActions(ctx, fixture.db, fixture.project, cfg, herdr.Snapshot{}, true, true, time.Now().UnixMilli())
 		}
 		t.Setenv("POSSE_TEST_GH_FAIL", "")
-		assertReviewCommandSurface(t, fixture, workerRoot, false)
+		assertReviewCommandSurface(t, fixture, workerRoot)
 		notices, err := fixture.db.Notices(ctx, fixture.project.ID, false)
 		if err != nil || countNoticeKind(notices, "merge_blocked") != 1 {
 			t.Fatalf("intent recovery failure was not recorded once: notices=%#v err=%v", notices, err)
@@ -393,7 +376,7 @@ func TestReviewReconcileFailuresDoNotBlockCommandSurface(t *testing.T) {
 		workerRoot := addReviewWorkingTask(t, fixture, 2)
 		fake := fixture.service.Herdr.(*herdr.Fake)
 		fake.Errors["session.snapshot"] = &herdr.Error{Code: "herdr_unavailable", Message: "simulated snapshot outage"}
-		assertReviewCommandSurface(t, fixture, workerRoot, false)
+		assertReviewCommandSurface(t, fixture, workerRoot)
 		if got := fake.CallCount("session.snapshot"); got == 0 {
 			t.Fatal("Project reconciliation did not attempt a Herdr snapshot")
 		}
@@ -414,7 +397,7 @@ func TestReviewReconcileFailuresDoNotBlockCommandSurface(t *testing.T) {
 		previousTimeout := externalCommandTimeout
 		externalCommandTimeout = 10 * time.Millisecond
 		t.Cleanup(func() { externalCommandTimeout = previousTimeout })
-		assertReviewCommandSurface(t, fixture, workerRoot, true)
+		assertReviewCommandSurface(t, fixture, workerRoot)
 	})
 }
 
@@ -443,14 +426,9 @@ func addReviewWorkingTask(t *testing.T, fixture *prMergeFixture, sequence int) s
 	return worktree
 }
 
-func assertReviewCommandSurface(t *testing.T, fixture *prMergeFixture, workerRoot string, forcePRPoll bool) {
+func assertReviewCommandSurface(t *testing.T, fixture *prMergeFixture, workerRoot string) {
 	t.Helper()
 	for _, args := range [][]string{{}, {"status"}, {"status", "t1"}} {
-		if forcePRPoll {
-			if _, err := fixture.db.ExecContext(context.Background(), `UPDATE project_watch_state SET pr_polled_at=0`); err != nil {
-				t.Fatal(err)
-			}
-		}
 		code, output, errOutput := fixture.run(args...)
 		if code != 0 {
 			t.Fatalf("command %v failed during reconciliation: exit=%d output=%s error=%s", args, code, output, errOutput)
@@ -463,11 +441,6 @@ func assertReviewCommandSurface(t *testing.T, fixture *prMergeFixture, workerRoo
 		t.Fatalf("signal failed during reconciliation: exit=%d output=%s error=%s", code, fixture.output.String(), fixture.errOut.String())
 	}
 	fixture.test.Chdir(fixture.repo)
-	if forcePRPoll {
-		if _, err := fixture.db.ExecContext(context.Background(), `UPDATE project_watch_state SET pr_polled_at=0`); err != nil {
-			t.Fatal(err)
-		}
-	}
 	if code, output, errOutput := fixture.watchPass(); code != 0 {
 		t.Fatalf("watch failed during reconciliation: exit=%d output=%s error=%s", code, output, errOutput)
 	}

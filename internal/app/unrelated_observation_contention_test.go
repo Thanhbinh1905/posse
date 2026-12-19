@@ -235,9 +235,6 @@ func TestSignalDoneSurvivesOtherTasksObservationContention(t *testing.T) {
 
 	fake := fixture.service.Herdr.(*herdr.Fake)
 	fake.SnapshotValue.ServerStartedAt = "current-generation"
-	if err := fixture.db.SetProjectServerStartedAt(ctx, fixture.project.ID, fake.SnapshotValue.ServerStartedAt); err != nil {
-		t.Fatal(err)
-	}
 	fake.SnapshotValue.Panes = append(fake.SnapshotValue.Panes, herdr.Pane{
 		PaneID: "w3:p1", WorkspaceID: "w3", Label: "posse:shop:t2", Agent: "claude", AgentStatus: "idle",
 	})

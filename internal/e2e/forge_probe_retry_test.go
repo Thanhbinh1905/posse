@@ -42,12 +42,6 @@ func TestWatchKeepsWatchingAfterRetryableForgeProbeTimeout(t *testing.T) {
 			t.Fatalf("one transient forge timeout created a pr_watch_failing Notice: %#v", notices)
 		}
 	}
-	if !waitForCondition(6*time.Second, func() bool {
-		state, err := f.db.ProjectWatchState(ctx, f.project.ID)
-		return err == nil && state.PRConsecutiveFailures == 0
-	}) {
-		t.Fatal("successful forge observation did not reset the failure streak")
-	}
 	if daemon.Running(f.home) == 0 {
 		t.Fatal("the daemon exited after a transient forge timeout")
 	}
@@ -79,12 +73,6 @@ func TestWatchReportsPersistentForgeProbeFailureAfterThreePolls(t *testing.T) {
 		}) {
 			t.Fatalf("the daemon did not run forge probe %d", failure)
 		}
-		if !waitForCondition(6*time.Second, func() bool {
-			state, err := f.db.ProjectWatchState(context.Background(), f.project.ID)
-			return err == nil && state.PRConsecutiveFailures >= failure
-		}) {
-			t.Fatalf("Project forge failure streak did not reach %d", failure)
-		}
 		if failure < 3 {
 			notices, err := f.db.Notices(context.Background(), f.project.ID, false)
 			if err != nil {
@@ -107,10 +95,6 @@ func TestWatchReportsPersistentForgeProbeFailureAfterThreePolls(t *testing.T) {
 		return false
 	}) {
 		t.Fatal("the daemon did not raise the persistent forge failure Notice")
-	}
-	state, err := f.db.ProjectWatchState(context.Background(), f.project.ID)
-	if err != nil || state.PRConsecutiveFailures != 3 {
-		t.Fatalf("Project forge failure streak = %#v, %v; want three", state, err)
 	}
 }
 

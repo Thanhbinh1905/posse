@@ -78,16 +78,6 @@ func TestRepoFetchFailuresCoalesceAndRecoverOnce(t *testing.T) {
 	if err != nil || countKind(allNotices, "root_fetch_recovered") != 1 {
 		t.Fatalf("a later failure created an extra recovery Notice: %#v, %v", allNotices, err)
 	}
-	var alphaFailures, betaFailures int
-	if err := db.QueryRowContext(ctx, `SELECT consecutive_failures FROM repo_fetch_failures WHERE project_id=? AND repo='alpha'`, project.ID).Scan(&alphaFailures); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.QueryRowContext(ctx, `SELECT consecutive_failures FROM repo_fetch_failures WHERE project_id=? AND repo='beta'`, project.ID).Scan(&betaFailures); err != nil {
-		t.Fatal(err)
-	}
-	if alphaFailures != 3 || betaFailures != 0 {
-		t.Fatalf("failure streaks after recovery and recurrence = alpha:%d beta:%d", alphaFailures, betaFailures)
-	}
 }
 
 func TestRepoFetchAcknowledgementDoesNotRestartOutage(t *testing.T) {

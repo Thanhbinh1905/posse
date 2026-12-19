@@ -16,8 +16,7 @@ import (
 const ReconcileBudget = store.ObservationWriteBudget
 
 type RunResult struct {
-	Snapshot           herdr.Snapshot
-	GenerationMismatch bool
+	Snapshot herdr.Snapshot
 }
 
 type ProgressSource interface {
@@ -39,36 +38,14 @@ func Run(ctx context.Context, db *store.DB, adapter herdr.Adapter, projectID int
 		now = time.Now()
 	}
 	result = RunResult{Snapshot: snapshot}
-	// Recovery is the only operation that advances the recorded generation.
-	// A plugin event may have captured a snapshot before a server restart and
-	// resumed after recovery. Do not reconcile against that old layout.
-	matches, err := snapshotMatchesProjectGeneration(budgetCtx, db, projectID, snapshot)
-	if err != nil || !matches {
-		result.GenerationMismatch = err == nil && !matches
-		return result, err
-	}
 	if err := reconcileWorkDeferred(budgetCtx); err != nil {
 		return result, err
-	}
-	if snapshot.ServerStartedAt != "" {
-		writeCtx, cancelWrite := context.WithTimeout(budgetCtx, ReconcileBudget)
-		err := db.RememberProjectServerStartedAt(writeCtx, projectID, snapshot.ServerStartedAt)
-		cancelWrite()
-		if err != nil {
-			returnedErr = fmt.Errorf("remember Project server observation: %w", err)
-		}
 	}
 	var usageRecorder func(context.Context, store.Task) error
 	if len(usageRecorders) > 0 {
 		usageRecorder = usageRecorders[0]
 	}
-	err = reconcileSnapshot(budgetCtx, db, projectID, snapshot, now, usageRecorder)
-	return result, errors.Join(returnedErr, err)
-}
-
-func snapshotMatchesProjectGeneration(ctx context.Context, db *store.DB, projectID int64, snapshot herdr.Snapshot) (bool, error) {
-	generation, err := db.ProjectServerStartedAt(ctx, projectID)
-	return generation == "" || snapshot.ServerStartedAt == "" || generation == snapshot.ServerStartedAt, err
+	return result, reconcileSnapshot(budgetCtx, db, projectID, snapshot, now, usageRecorder)
 }
 
 func ReconcileSnapshot(ctx context.Context, db *store.DB, projectID int64, snapshot herdr.Snapshot, now time.Time) error {
@@ -85,16 +62,6 @@ func reconcileSnapshot(ctx context.Context, db *store.DB, projectID int64, snaps
 	project, err := db.ProjectByID(ctx, projectID)
 	if err != nil {
 		return err
-	}
-	previousServerStartedAt, err := db.ProjectServerStartedAt(ctx, projectID)
-	if err != nil {
-		return err
-	}
-	// A snapshot from another Herdr generation cannot identify current panes.
-	// On a new restart, the startup recovery hook owns relaunch and advances
-	// this generation; until then, do not overwrite recorded pane ids.
-	if previousServerStartedAt != "" && snapshot.ServerStartedAt != "" && previousServerStartedAt != snapshot.ServerStartedAt {
-		return nil
 	}
 	tasks, err := db.LiveTasks(ctx, projectID)
 	if err != nil {

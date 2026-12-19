@@ -10,34 +10,6 @@ import (
 	"time"
 )
 
-func TestPublishDuringProjectRecoveryReturnsRetryableError(t *testing.T) {
-	f := newPRMergeFixture(t, "pr", stateWorking)
-	ctx := context.Background()
-	claimed, _, err := f.db.ClaimProjectRecovery(ctx, f.project.ID, "gen-1", os.Getppid(), time.Now().Unix(), 0)
-	if err != nil || !claimed {
-		t.Fatalf("claim recovery: %v %v", claimed, err)
-	}
-	previous := projectRecoveryWait
-	projectRecoveryWait = 100 * time.Millisecond
-	t.Cleanup(func() { projectRecoveryWait = previous })
-
-	code, output, stderr := f.run("publish", "Worker completion summary")
-	if code != 1 || strings.Contains(output, "internal_error") || !strings.Contains(output, "worker_limit") || !strings.Contains(output, "\"worker_limit\",\"project recovery is still running for shop\",true") {
-		t.Fatalf("publish during recovery: %d %s %s", code, output, stderr)
-	}
-	if got := strings.TrimSpace(gitTest(t, f.remote, "for-each-ref", "--format=%(refname)", "refs/heads/posse/")); got != "" {
-		t.Fatalf("publish during recovery pushed %s", got)
-	}
-
-	if err := f.db.FinishProjectRecovery(ctx, f.project.ID, "gen-1", os.Getppid(), "", true); err != nil {
-		t.Fatal(err)
-	}
-	f.setGHHead(t, f.headSHA)
-	if code, output, stderr := f.run("publish", "Worker completion summary"); code != 0 {
-		t.Fatalf("publish after recovery: %d %s %s", code, output, stderr)
-	}
-}
-
 func TestPushFailureHelpNamesCredentialHelper(t *testing.T) {
 	ctx := context.Background()
 	repo := t.TempDir()

@@ -36,8 +36,3 @@ func reconcileHookSnapshot(t *testing.T, ctx context.Context, db *store.DB, proj
 	recordHookSnapshot(t, db, projectID, snapshot)
 	return ReconcileSnapshot(ctx, db, projectID, snapshot, now)
 }
-
-func runHookSnapshot(t *testing.T, ctx context.Context, db *store.DB, adapter *herdr.Fake, projectID int64, now time.Time, recorders ...func(context.Context, store.Task) error) (RunResult, error) {
-	recordHookSnapshot(t, db, projectID, adapter.SnapshotValue)
-	return Run(ctx, db, adapter, projectID, now, recorders...)
-}
