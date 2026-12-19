@@ -50,12 +50,6 @@ func TestPostureNotices(t *testing.T) {
 			runWatchPass(t, f.binary, f.repo, f.leadEnv)
 		}
 	}
-	waitOne := func(task contractTask, kind string) {
-		t.Helper()
-		if !waitForWatchPasses(t, f.binary, f.repo, f.leadEnv, 20, func() bool { return count(task, kind) >= 1 }) {
-			t.Fatalf("%s: no %s Notice", task.ID, kind)
-		}
-	}
 
 	stalled := f.start(t, "t1", "change", "")
 	idle := f.start(t, "t2", "change", "")
@@ -80,22 +74,25 @@ func TestPostureNotices(t *testing.T) {
 	hook(exited, "claude", "SessionEnd", `{"reason":"other"}`)
 	hook(background, "claude", "UserPromptSubmit", `{}`)
 	hook(background, "claude", "Stop", `{"background_tasks":[{"id":"b1","type":"shell","status":"running","command":"go test ./..."}]}`)
-	backdate(approval, time.Minute)
+	// Let Watch record the initial worktree fingerprints before aging progress.
+	passes(1)
+	for _, task := range []contractTask{stalled, idle, approval, background} {
+		backdate(task, time.Minute)
+	}
 
-	waitOne(stalled, "task_stuck")
-	waitOne(idle, "task_stuck")
-	waitOne(approval, "task_approval_wait")
-	waitOne(claudeLimit, "task_quota")
-	waitOne(piLimit, "task_quota")
-	waitOne(exited, "task_exited")
-	waitOne(background, "task_stuck")
+	notices := []struct {
+		task contractTask
+		kind string
+	}{{stalled, "task_stuck"}, {idle, "task_stuck"}, {approval, "task_approval_wait"}, {claudeLimit, "task_quota"}, {piLimit, "task_quota"}, {exited, "task_exited"}, {background, "task_stuck"}}
+	for _, want := range notices {
+		if !waitForWatchPasses(t, f.binary, f.repo, f.leadEnv, 20, func() bool { return count(want.task, want.kind) >= 1 }) {
+			t.Fatalf("%s: no %s Notice", want.task.ID, want.kind)
+		}
+	}
 	// Later passes add nothing: one Notice per fact, and a usage limit or an
 	// exit is not also reported as stuck.
 	passes(4)
-	for _, want := range []struct {
-		task contractTask
-		kind string
-	}{{stalled, "task_stuck"}, {idle, "task_stuck"}, {approval, "task_approval_wait"}, {claudeLimit, "task_quota"}, {piLimit, "task_quota"}, {exited, "task_exited"}, {background, "task_stuck"}} {
+	for _, want := range notices {
 		if got := count(want.task, want.kind); got != 1 {
 			t.Errorf("%s: %d %s Notices, want 1", want.task.ID, got, want.kind)
 		}
