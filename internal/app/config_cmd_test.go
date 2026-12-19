@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -41,54 +40,6 @@ func TestConfigRollbackPreservesOriginalMode(t *testing.T) {
 	}
 }
 
-func TestConfigSetWritesModelPrices(t *testing.T) {
-	root := t.TempDir()
-	repo := filepath.Join(root, "repo")
-	initRepo(t, repo)
-	home := filepath.Join(root, "posse")
-	if err := os.MkdirAll(home, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("[profiles.fast]\nkind = \"codex\"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	service := testService(home, herdr.NewFake())
-	t.Chdir(repo)
-	prices := map[string]float64{
-		"input_per_million":       1.25,
-		"output_per_million":      2.5,
-		"cache_read_per_million":  0.125,
-		"cache_write_per_million": 0.75,
-	}
-	for name, price := range prices {
-		code, output := runCLI(t, service, "config", "set", "profiles.fast.prices."+name, fmt.Sprint(price))
-		if code != 0 {
-			t.Fatalf("config set failed for %s: code=%d output=%s", name, code, output)
-		}
-	}
-	cfg, err := config.Load(home, "")
-	if err != nil {
-		t.Fatalf("config after setting model prices is invalid: %v", err)
-	}
-	got := cfg.Profiles["fast"].Prices
-	for name, want := range prices {
-		var actual *float64
-		switch name {
-		case "input_per_million":
-			actual = got.InputPerMillion
-		case "output_per_million":
-			actual = got.OutputPerMillion
-		case "cache_read_per_million":
-			actual = got.CacheReadPerMillion
-		case "cache_write_per_million":
-			actual = got.CacheWritePerMillion
-		}
-		if actual == nil || *actual != want {
-			t.Errorf("%s = %v, want %v", name, actual, want)
-		}
-	}
-}
-
 func TestConfigSetRejectsUnknownProfileOnValidHome(t *testing.T) {
 	root := t.TempDir()
 	repo := filepath.Join(root, "repo")
@@ -100,7 +51,7 @@ func TestConfigSetRejectsUnknownProfileOnValidHome(t *testing.T) {
 		t.Fatalf("fresh config is invalid: code=%d output=%s", code, output)
 	}
 
-	code, output := runCLI(t, service, "config", "set", "dispatch", `[{ type = "change", use = "ghost" }]`)
+	code, output := runCLI(t, service, "config", "set", "dispatch_rules", `[{ type = "change", use = "ghost" }]`)
 	if code != 1 || !strings.Contains(output, "references unknown Profile ghost") {
 		t.Fatalf("invalid Profile reference was accepted: code=%d output=%s", code, output)
 	}
@@ -109,32 +60,6 @@ func TestConfigSetRejectsUnknownProfileOnValidHome(t *testing.T) {
 	}
 	if code, output := runCLI(t, service, "config", "show"); code != 0 {
 		t.Fatalf("rejected edit made the valid home invalid: code=%d output=%s", code, output)
-	}
-}
-
-func TestConfigUnsetRejectsNewSemanticErrorAlongsideExistingError(t *testing.T) {
-	root := t.TempDir()
-	repo := filepath.Join(root, "repo")
-	initRepo(t, repo)
-	home := filepath.Join(root, "posse")
-	path := filepath.Join(home, "config.toml")
-	original := []byte("[profiles.fast]\nkind = 'custom'\nmodel = 'model-1'\n[kinds.custom]\nmodel_args = ['--model', '{model}']\n[dispatch.default]\nuse = 'missing'\n")
-	if err := os.MkdirAll(home, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, original, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	service := testService(home, herdr.NewFake())
-	t.Chdir(repo)
-
-	code, output := runCLI(t, service, "config", "unset", "kinds.custom.model_args")
-	if code != 1 || !strings.Contains(output, "Worker kind has no model_args template") {
-		t.Fatalf("unset introduced a new semantic error: code=%d output=%s", code, output)
-	}
-	data, err := os.ReadFile(path)
-	if err != nil || !bytes.Equal(data, original) {
-		t.Fatalf("rejected unset changed the original config: %q err=%v", data, err)
 	}
 }
 
@@ -154,44 +79,13 @@ func TestConfigSetRejectsNewErrorAlongsideTwoExistingErrors(t *testing.T) {
 	service := testService(home, herdr.NewFake())
 	t.Chdir(repo)
 
-	code, output := runCLI(t, service, "config", "set", "dispatch", `[{ type = "change", use = "ghost" }]`)
+	code, output := runCLI(t, service, "config", "set", "dispatch_rules", `[{ type = "change", use = "ghost" }]`)
 	if code != 1 || !strings.Contains(output, "references unknown Profile ghost") {
 		t.Fatalf("edit introduced a third invalid setting: code=%d output=%s", code, output)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil || !bytes.Equal(data, original) {
 		t.Fatalf("rejected edit changed the original invalid config: %q err=%v", data, err)
-	}
-}
-
-func TestConfigEditsCanRepairMultipleInvalidSettings(t *testing.T) {
-	for _, edits := range [][][]string{
-		{{"config", "set", "defaults.delivery", "local"}, {"config", "set", "pool.keep_idle", "2"}},
-		{{"config", "set", "pool.keep_idle", "2"}, {"config", "set", "defaults.delivery", "local"}},
-	} {
-		t.Run(edits[0][2], func(t *testing.T) {
-			root := t.TempDir()
-			repo := filepath.Join(root, "repo")
-			initRepo(t, repo)
-			home := filepath.Join(root, "posse")
-			path := filepath.Join(home, "config.toml")
-			if err := os.MkdirAll(home, 0o700); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(path, []byte("[defaults]\ndelivery = 'quick'\n[pool]\nkeep_idle = -1\n"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			service := testService(home, herdr.NewFake())
-			t.Chdir(repo)
-			for _, args := range edits {
-				if code, output := runCLI(t, service, args...); code != 0 {
-					t.Fatalf("could not repair %v while another setting was invalid: %d %s", args, code, output)
-				}
-			}
-			if code, output := runCLI(t, service, "config", "show"); code != 0 {
-				t.Fatalf("config remained invalid after both repairs: %d %s", code, output)
-			}
-		})
 	}
 }
 
@@ -220,12 +114,12 @@ func TestConfigProjectDeliveryShorthandCanBeRepairedByCLI(t *testing.T) {
 			}
 			service := testService(home, herdr.NewFake())
 			t.Chdir(repo)
-			if code, output := runCLI(t, service, "config", "show", "--project", "shop"); code != 1 || !strings.Contains(output, "posse config set defaults.delivery <valid-value> --project shop") {
+			if code, output := runCLI(t, service, "config", "show", "--project", "shop"); code != 1 || !strings.Contains(output, "posse config set delivery <valid-value> --project shop") {
 				t.Fatalf("invalid Project delivery lacks an actionable repair: code=%d output=%s", code, output)
 			}
-			args := []string{"config", action, "defaults.delivery", "--project", "shop"}
+			args := []string{"config", action, "delivery", "--project", "shop"}
 			if action == "set" {
-				args = []string{"config", action, "defaults.delivery", "local", "--project", "shop"}
+				args = []string{"config", action, "delivery", "local", "--project", "shop"}
 			}
 			if code, output := runCLI(t, service, args...); code != 0 {
 				t.Fatalf("Project shorthand was not repaired with %s: %d %s", action, code, output)
@@ -275,7 +169,7 @@ func TestConfigUserOnlyBoundaryForPaneRoles(t *testing.T) {
 	}
 	output.Reset()
 	t.Setenv("HERDR_PANE_ID", "w1:p1")
-	if code := cli.Run([]string{"config", "set", "defaults.max_workers", "6", "--project", "shop"}); code != 0 {
+	if code := cli.Run([]string{"config", "set", "max_workers", "6", "--project", "shop"}); code != 0 {
 		t.Fatalf("Lead could not change a shared setting: %s %s", output, errorsOut)
 	}
 	output.Reset()
@@ -284,106 +178,6 @@ func TestConfigUserOnlyBoundaryForPaneRoles(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(home, "projects", "shop", "config.toml")); err != nil {
 		t.Fatal(err)
-	}
-}
-
-func TestConfigUserOnlyApprovalIsRecordedForLeadOnly(t *testing.T) {
-	root := t.TempDir()
-	repo := filepath.Join(root, "repo")
-	initRepo(t, repo)
-	home := filepath.Join(root, "posse")
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	project, err := db.CreateProject(context.Background(), "shop", repo, "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.SetProjectLead(context.Background(), project.ID, "w1", "w1:p1", "posse:shop:lead"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.CreateTask(context.Background(), project.ID, store.Task{Seq: 1, Type: "research", Title: "Config", State: store.StateActive, MergeMode: "local", PaneID: "w1:p2"}); err != nil {
-		t.Fatal(err)
-	}
-	service := testService(home, herdr.NewFake())
-	output, errorsOut := &bytes.Buffer{}, &bytes.Buffer{}
-	cli := service.CLI()
-	cli.Out, cli.ErrOut = output, errorsOut
-	t.Chdir(repo)
-	run := func(wantCode int, wantError string, args ...string) {
-		t.Helper()
-		output.Reset()
-		errorsOut.Reset()
-		if code := cli.Run(args); code != wantCode || (wantError != "" && !strings.Contains(output.String()+errorsOut.String(), wantError)) {
-			t.Fatalf("posse %v: code=%d stdout=%s stderr=%s; want code %d, error %q", args, code, output, errorsOut, wantCode, wantError)
-		}
-	}
-	projectPath := filepath.Join(home, "projects", "shop", "config.toml")
-	t.Setenv("HERDR_PANE_ID", "w1:p1")
-	for _, args := range [][]string{
-		{"config", "set", "autonomy.yolo", "true", "--project", "shop"},
-		{"config", "set", "autonomy.yolo", "true", "--project", "shop", "--user-approved", "  "},
-		{"config", "unset", "autonomy.yolo", "--project", "shop"},
-		{"config", "unset", "autonomy.yolo", "--project", "shop", "--user-approved", "  "},
-	} {
-		run(1, "user_only", args...)
-	}
-	if _, err := os.Stat(projectPath); !os.IsNotExist(err) {
-		t.Fatalf("refused Lead command wrote config: %v", err)
-	}
-	quote := "set yolo auto merge for this repo"
-	run(0, "", "config", "set", "autonomy.yolo", "true", "--project", "shop", "--user-approved", quote)
-	var projectID int64
-	var key, action, value, recordedQuote string
-	if err := db.QueryRowContext(context.Background(), `SELECT project_id,key,action,value,user_quote FROM config_approvals ORDER BY id DESC LIMIT 1`).Scan(&projectID, &key, &action, &value, &recordedQuote); err != nil {
-		t.Fatal(err)
-	}
-	if projectID != project.ID || key != "autonomy.yolo" || action != "set" || value != "true" || recordedQuote != quote {
-		t.Fatalf("recorded approval = %d %q %q %q %q", projectID, key, action, value, recordedQuote)
-	}
-	run(0, "", "config", "unset", "autonomy.yolo", "--project", "shop", "--user-approved", "  unset yolo  ")
-	var unsetValue *string
-	if err := db.QueryRowContext(context.Background(), `SELECT project_id,key,action,value,user_quote FROM config_approvals ORDER BY id DESC LIMIT 1`).Scan(&projectID, &key, &action, &unsetValue, &recordedQuote); err != nil {
-		t.Fatal(err)
-	}
-	if projectID != project.ID || key != "autonomy.yolo" || action != "unset" || unsetValue != nil || recordedQuote != "  unset yolo  " {
-		t.Fatalf("recorded unset approval = %d %q %q %v %q", projectID, key, action, unsetValue, recordedQuote)
-	}
-	var count int
-	if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM config_approvals`).Scan(&count); err != nil || count != 2 {
-		t.Fatalf("Lead approval count = %d, %v", count, err)
-	}
-	run(1, "config_invalid", "config", "set", "autonomy.yolo", "not-a-boolean", "--project", "shop", "--user-approved", quote)
-	run(0, "", "config", "set", "notify.command", `"true"`, "--user-approved", quote)
-	if err := db.QueryRowContext(context.Background(), `SELECT project_id,key,action,value,user_quote FROM config_approvals ORDER BY id DESC LIMIT 1`).Scan(&projectID, &key, &action, &value, &recordedQuote); err != nil {
-		t.Fatal(err)
-	}
-	if projectID != project.ID || key != "notify.command" || action != "set" || value != `"true"` || recordedQuote != quote {
-		t.Fatalf("global approval = %d %q %q %q %q", projectID, key, action, value, recordedQuote)
-	}
-	t.Setenv("HERDR_PANE_ID", "")
-	run(0, "", "config", "set", "autonomy.yolo", "true", "--project", "shop")
-	run(0, "", "config", "unset", "autonomy.yolo", "--project", "shop")
-	run(1, "config_invalid", "config", "unset", "defaults.gate")
-	run(1, "config_invalid", "config", "set", "gate", `['make check']`)
-	run(1, "config_invalid", "config", "unset", "gate")
-	if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM config_approvals`).Scan(&count); err != nil || count != 3 {
-		t.Fatalf("unexpected approval count = %d, %v", count, err)
-	}
-	before, err := os.ReadFile(projectPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.ExecContext(context.Background(), `CREATE TRIGGER reject_config_approval BEFORE INSERT ON config_approvals BEGIN SELECT RAISE(ABORT, 'approval blocked'); END`); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("HERDR_PANE_ID", "w1:p1")
-	run(1, "approval blocked", "config", "set", "autonomy.yolo", "true", "--project", "shop", "--user-approved", quote)
-	after, err := os.ReadFile(projectPath)
-	if err != nil || !bytes.Equal(after, before) {
-		t.Fatalf("failed approval changed config: before=%q after=%q err=%v", before, after, err)
 	}
 }
 
@@ -408,7 +202,7 @@ func TestConfigSetRefusesNoMistakesWithItsReplacement(t *testing.T) {
 	cli.Out, cli.ErrOut = output, errorsOut
 	t.Chdir(repo)
 	projectPath := config.ConfigPath(home, "shop")
-	for key, replacement := range map[string]string{"defaults.delivery": "pr", "repositories.api.delivery": "pr"} {
+	for key, replacement := range map[string]string{"delivery": "pr"} {
 		output.Reset()
 		errorsOut.Reset()
 		code := cli.Run([]string{"config", "set", key, "no-mistakes", "--project", "shop"})
@@ -567,10 +361,6 @@ func TestConfigSchemaRunsThroughCLIInToonAndRejectsJSON(t *testing.T) {
 		t.Fatalf("default schema exposed kind internals: %s", output)
 	}
 	output.Reset()
-	if code := cli.Run([]string{"config", "schema", "--all"}); code != 0 || !strings.Contains(output.String(), "kinds.<kind>.notice_delivery") || !strings.Contains(output.String(), "claude: watch") || !strings.Contains(output.String(), "codex: codex-queue") {
-		t.Fatalf("config schema --all exit=%d stdout=%q stderr=%q", code, output, errorsOut)
-	}
-	output.Reset()
 	if code := cli.Run([]string{"config", "schema", "--json"}); code != 2 || !strings.Contains(output.String(), "TOON") {
 		t.Fatalf("config schema JSON override exit=%d stdout=%q stderr=%q", code, output, errorsOut)
 	}
@@ -604,26 +394,7 @@ func TestConfigSchemaRunsThroughCLIInToonAndRejectsJSON(t *testing.T) {
 	if err := json.Unmarshal(decodeCLIJSON(t, output.String()), &decoded); err != nil {
 		t.Fatalf("config schema --all TOON invalid: %v: %s", err, output)
 	}
-	userOnly := map[string]bool{}
-	for _, row := range decoded.Keys {
-		userOnly[row.Key] = row.UserOnly
-	}
-	for key, want := range map[string]bool{"gate_loop.max_fix_rounds": false, "defaults.gate": false, "ci_loop.max_fix_rounds": true, "pool.setup": true, "kinds.<kind>.lead_auto_approve": true, "autonomy.yolo": true, "autonomy.review": true, "autonomy.merge": true, "defaults.delivery": false} {
-		if userOnly[key] != want {
-			t.Fatalf("config schema user_only for %s = %v, want %v", key, userOnly[key], want)
-		}
-	}
-	for _, row := range decoded.Keys {
-		if row.Key != "kinds.<kind>.notice_delivery" {
-			continue
-		}
-		var defaults map[string]string
-		if err := json.Unmarshal(row.Default, &defaults); err != nil || defaults["claude"] != "watch" || defaults["pi"] != "pi-extension" || defaults["opencode"] != "opencode-plugin" {
-			t.Fatalf("notice_delivery JSON default = %s, %v", row.Default, err)
-		}
-		return
-	}
-	t.Fatal("config schema JSON omitted notice_delivery")
+
 }
 
 func TestContextSuppressesDatabaseErrors(t *testing.T) {
@@ -674,130 +445,6 @@ func TestContextDoesNotCallRecordedButMissingLeadLive(t *testing.T) {
 	t.Setenv("HERDR_PANE_ID", "w1:p1")
 	if code := cli.Run([]string{"_context"}); code != 0 || output.Len() != 0 {
 		t.Fatalf("_context claimed an unverified Lead: code=%d output=%s", code, output)
-	}
-}
-
-func TestConfigSetUpProjectsIsUserOnlyAndNamesRegisteredProjects(t *testing.T) {
-	root := t.TempDir()
-	repo := filepath.Join(root, "repo")
-	initRepo(t, repo)
-	home := filepath.Join(root, "posse")
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := db.CreateProject(context.Background(), "shop", repo, "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.SetProjectLead(context.Background(), project.ID, "w1", "w1:p1", "posse:shop:lead"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.CreateProject(context.Background(), "cafe", filepath.Join(root, "cafe"), "main"); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	service := testService(home, herdr.NewFake())
-	t.Chdir(repo)
-	globalPath := filepath.Join(home, "config.toml")
-
-	t.Setenv("HERDR_PANE_ID", "w1:p1")
-	if code, output := runCLI(t, service, "config", "set", "up.projects", `["shop"]`); code != 1 || !strings.Contains(output, "user_only") {
-		t.Fatalf("Lead set up.projects without the User's approval: code=%d output=%s", code, output)
-	}
-	t.Setenv("HERDR_PANE_ID", "")
-	if code, output := runCLI(t, service, "config", "set", "up.projects", `["shop", "ghost"]`); code != 1 || !strings.Contains(output, "project_unknown") || !strings.Contains(output, "ghost") {
-		t.Fatalf("up.projects accepted an unknown Project: code=%d output=%s", code, output)
-	}
-	if _, err := os.Stat(globalPath); !os.IsNotExist(err) {
-		t.Fatalf("refused up.projects left config behind: %v", err)
-	}
-	if code, output := runCLI(t, service, "config", "set", "up.projects", `["shop"]`, "--project", "shop"); code != 1 || !strings.Contains(output, "up is valid only in the User config") {
-		t.Fatalf("a Project config accepted up.projects: code=%d output=%s", code, output)
-	}
-	if code, output := runCLI(t, service, "config", "set", "up.projects", `["shop", "cafe"]`); code != 0 {
-		t.Fatalf("User could not set up.projects: code=%d output=%s", code, output)
-	}
-	cfg, err := config.Load(home, "")
-	if err != nil || !equalStrings(cfg.Up.Projects, []string{"shop", "cafe"}) {
-		t.Fatalf("up.projects = %#v, %v", cfg.Up.Projects, err)
-	}
-}
-
-func TestConfigDeprecatedWorkerPrefixIsRejectedAndLegacyConfigWarns(t *testing.T) {
-	f := newStartFixture(t)
-	path := filepath.Join(f.home, "config.toml")
-	if err := os.WriteFile(path, []byte("[identity.worker]\ndisplay_prefix = \"worker\"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	code, output := runCLI(t, f.service, "config", "set", "identity.worker.display_prefix", "worker")
-	if code != 1 || !strings.Contains(output, "deprecated and has no effect") {
-		t.Fatalf("config set deprecated key: code=%d output=%s", code, output)
-	}
-	code, output = runCLI(t, f.service, "config", "show", "--json")
-	if code != 0 || !strings.Contains(output, "identity.worker.display_prefix was removed") || strings.Contains(output, `"display_prefix"`) {
-		t.Fatalf("config show legacy key: code=%d output=%s", code, output)
-	}
-}
-
-func TestConfigLegacyForgeMigration(t *testing.T) {
-	f := newStartFixture(t)
-	userPath := config.ConfigPath(f.home, "")
-	projectPath := config.ConfigPath(f.home, f.project.Name)
-	if err := os.MkdirAll(filepath.Dir(projectPath), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	for path, text := range map[string]string{userPath: "[defaults]\nforge = 'github'\n", projectPath: "forge = 'gitlab'\n"} {
-		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	code, output := runCLI(t, f.service, "config", "show", "--effective", "--all", "--project", f.project.Name, "--json")
-	if code != 0 || !strings.Contains(output, userPath+": defaults.forge") || !strings.Contains(output, projectPath+": forge") || !strings.Contains(output, "repositories.<repository>.forge") || strings.Contains(output, `"forge":`) {
-		t.Fatalf("config show legacy forge: code=%d output=%s", code, output)
-	}
-	code, output = runCLI(t, f.service, "config", "set", "defaults.forge", "auto", "--project", f.project.Name)
-	if code != 1 || !strings.Contains(output, "repositories.<repository>.forge") {
-		t.Fatalf("config set legacy forge: code=%d output=%s", code, output)
-	}
-	for _, project := range []string{f.project.Name, ""} {
-		args := []string{"config", "unset", "defaults.forge"}
-		if project != "" {
-			args = append(args, "--project", project)
-		}
-		if code, output := runCLI(t, f.service, args...); code != 0 {
-			t.Fatalf("config unset legacy forge (%q): code=%d output=%s", project, code, output)
-		}
-	}
-	cfg, err := config.LoadReadOnly(f.home, f.project.Name)
-	if err != nil || cfg.Defaults.LegacyForge != "" || len(cfg.Warnings) != 0 {
-		t.Fatalf("legacy forge after unset = %q, warnings = %v, err = %v", cfg.Defaults.LegacyForge, cfg.Warnings, err)
-	}
-}
-
-func TestConfigShowHidesHarnessInternalsUnlessAll(t *testing.T) {
-	f := newStartFixture(t)
-	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte("[kinds.claude]\ninterrupt_keys = [\"ctrl+c\"]\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	for _, args := range [][]string{
-		{"config", "show", "--json"},
-		{"config", "show", "--effective", "--json"},
-	} {
-		code, output := runCLI(t, f.service, args...)
-		if code != 0 {
-			t.Fatalf("%v: code=%d output=%s", args, code, output)
-		}
-		if strings.Contains(output, `"kinds"`) {
-			t.Fatalf("default config show exposed kinds for %v: %s", args, output)
-		}
-		withAll := append(append([]string(nil), args...), "--all")
-		code, output = runCLI(t, f.service, withAll...)
-		if code != 0 || !strings.Contains(output, `"kinds"`) || !strings.Contains(output, "interrupt_keys") {
-			t.Fatalf("config show --all %v: code=%d output=%s", args, code, output)
-		}
 	}
 }
 

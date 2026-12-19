@@ -333,7 +333,7 @@ func TestWorkspaceLocalMergeMergesEveryChangedMember(t *testing.T) {
 	if code := f.run("merge", "t1", "--execute", "--user-approved", "merge both"); code != 0 || !strings.Contains(f.out.String(), gated["backend"]) || !strings.Contains(f.out.String(), gated["e2e-tool"]) {
 		t.Fatalf("merge --execute does not name every merged head: %d\n%s", code, f.out.String())
 	}
-	if f.state() != stateMerged {
+	if f.state() != stateTornDown {
 		t.Fatalf("state = %s\n%s", f.state(), f.out.String())
 	}
 	for _, member := range []string{"backend", "e2e-tool"} {
@@ -353,8 +353,8 @@ func TestWorkspaceLocalMergeMergesEveryChangedMember(t *testing.T) {
 	if !found {
 		t.Fatalf("merge_ready does not name each member head: %#v", notices)
 	}
-	if code := f.run("close", "t1"); code != 0 || !strings.Contains(f.out.String(), "branch_removed: true") {
-		t.Fatalf("teardown: %d\n%s", code, f.out.String())
+	if !strings.Contains(f.out.String(), "branch_removed: true") {
+		t.Fatalf("teardown: %s", f.out.String())
 	}
 	for _, member := range []string{"backend", "worker", "e2e-tool"} {
 		if branches := gitTest(t, filepath.Join(f.workspace, member), "branch", "--list", "posse/t1"); strings.TrimSpace(branches) != "" {

@@ -48,14 +48,14 @@ func TestMergedPRTeardownKeepsBranchesWhenDeleteBranchOnMergeIsOff(t *testing.T)
 	f := newPRLifecycleFixture(t)
 	defer f.db.Close()
 	gitTest(t, f.env, f.remote, "symbolic-ref", "HEAD", "refs/heads/main")
-	runPosse(t, f.binary, f.repo, f.env, "config", "set", "defaults.delete_branch_on_merge", "false")
+	runPosse(t, f.binary, f.repo, f.env, "config", "set", "delete_branch_on_merge", "false")
 	brief := filepath.Join(f.root, "change.md")
 	if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: PR lifecycle change\ndone_when: committed change exists\n---\nMake a PR change.\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	f.startAndComplete(t, brief, "t1")
 	// The value frozen at admission wins over a later config change.
-	runPosse(t, f.binary, f.repo, f.env, "config", "set", "defaults.delete_branch_on_merge", "true")
+	runPosse(t, f.binary, f.repo, f.env, "config", "set", "delete_branch_on_merge", "true")
 	runPosse(t, f.binary, f.repo, f.leadEnv, "merge", "t1")
 	candidate := f.mustTask(t, "t1")
 	merge := f.mergeOnLocalOrigin(t, candidate, "t1")

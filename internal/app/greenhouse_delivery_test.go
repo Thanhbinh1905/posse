@@ -22,7 +22,7 @@ func withoutGreenhouse(t *testing.T) {
 func TestStartRefusesGreenhouseDeliveryWithoutGreenhouse(t *testing.T) {
 	f := newStartFixture(t)
 	withoutGreenhouse(t)
-	if _, err := config.SetFile(config.ConfigPath(f.home, f.project.Name), "defaults.delivery", "greenhouse", true); err != nil {
+	if _, err := config.SetFile(config.ConfigPath(f.home, f.project.Name), "delivery", "greenhouse", true); err != nil {
 		t.Fatal(err)
 	}
 	gitTest(t, f.repo, "remote", "add", "origin", "https://github.com/acme/shop.git")

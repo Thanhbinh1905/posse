@@ -297,9 +297,10 @@ func TestClaudeResearchHooksTrackReadOnlyChildren(t *testing.T) {
 
 func TestClaudeResearchRefusesBudgetVersionAndForeignScope(t *testing.T) {
 	f := newResearchFixture(t)
-	if code, output := runCLI(t, f.service, "config", "set", "research.max_active", "1"); code != 0 {
-		t.Fatal(output)
+	if code, _, stderr := f.hook(agentCall("tool-occupied", "Explore", nil)); code != 0 {
+		t.Fatal(stderr)
 	}
+	f.hook(map[string]any{"hook_event_name": "SubagentStart", "agent_id": "occupied", "agent_type": "Explore"})
 	if code, _, stderr := f.hook(agentCall("tool-a", "Explore", nil)); code != 0 {
 		t.Fatal(stderr)
 	}
@@ -393,14 +394,15 @@ func TestClaudeResearchPluginInstallsHooksOnlyWhenTracked(t *testing.T) {
 
 func TestClaudeResearchResumeOfCompletedChildHonorsBudget(t *testing.T) {
 	f := newResearchFixture(t)
-	if code, output := runCLI(t, f.service, "config", "set", "research.max_active", "1"); code != 0 {
-		t.Fatal(output)
-	}
 	if code, _, stderr := f.hook(agentCall("tool-a", "Explore", nil)); code != 0 {
 		t.Fatal(stderr)
 	}
 	f.hook(map[string]any{"hook_event_name": "SubagentStart", "agent_id": "agent-a", "agent_type": "Explore"})
 	f.hook(map[string]any{"hook_event_name": "SubagentStop", "agent_id": "agent-a", "agent_type": "Explore", "last_assistant_message": "done"})
+	if code, _, stderr := f.hook(agentCall("tool-occupied", "Explore", nil)); code != 0 {
+		t.Fatal(stderr)
+	}
+	f.hook(map[string]any{"hook_event_name": "SubagentStart", "agent_id": "occupied", "agent_type": "Explore"})
 	if code, _, stderr := f.hook(agentCall("tool-b", "Plan", nil)); code != 0 {
 		t.Fatal(stderr)
 	}

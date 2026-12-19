@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -24,9 +23,6 @@ func (s *Service) configSchema(ctx *axi.Context, args []string) error {
 		return axi.Usage("config schema takes no positional arguments")
 	}
 	schema := config.Schema()
-	if parsed.Bool("all") {
-		schema = config.SchemaAll()
-	}
 	rows := make([]map[string]any, 0, len(schema))
 	for _, spec := range schema {
 		rows = append(rows, map[string]any{
@@ -35,9 +31,6 @@ func (s *Service) configSchema(ctx *axi.Context, args []string) error {
 		})
 	}
 	help := []any{"Run `posse config show --effective` to inspect effective values", "Run `posse config set <key> <value>` to update a key"}
-	if !parsed.Bool("all") {
-		help = append(help, "Run `posse config schema --all` to include advanced settings")
-	}
 	return ctx.Print(axi.Object{{Key: "keys", Value: rows}, {Key: "help", Value: help}})
 }
 
@@ -67,74 +60,22 @@ func (s *Service) configShow(ctx *axi.Context, args []string) error {
 	if err != nil {
 		return configError(err)
 	}
-	if parsed.Bool("effective") {
-		sources, err := cfg.EffectiveSources()
-		if err != nil {
-			return configError(err)
-		}
-		delete(sources, "identity.worker.display_prefix")
-		effective := any(cfg)
-		if !parsed.Bool("all") {
-			encoded, err := json.Marshal(cfg)
-			if err != nil {
-				return err
-			}
-			var values map[string]any
-			if err := json.Unmarshal(encoded, &values); err != nil {
-				return err
-			}
-			hideAdvancedConfig(values)
-			effective = values
-			for key := range sources {
-				if config.IsHiddenKey(key) {
-					delete(sources, key)
-				}
-			}
-		}
-		result := axi.Object{{Key: "scope", Value: configScope(projectName)}, {Key: "effective", Value: effective}, {Key: "sources", Value: sources}, {Key: "dispatch_rules", Value: effectiveDispatchRules(cfg)}, {Key: "dispatch_precedence", Value: stringsToAny(dispatch.Precedence)}}
-		if len(cfg.Warnings) > 0 {
-			result = append(result, axi.Field{Key: "warnings", Value: stringsToAny(cfg.Warnings)})
-		}
-		help := []any{"Run `posse config schema` to inspect User-facing keys"}
-		if !parsed.Bool("all") {
-			help = append(help, "Run `posse config show --effective --all` to include advanced settings")
-		}
-		return ctx.Print(append(result, axi.Field{Key: "help", Value: help}))
+	warnConfig(ctx, cfg)
+	keys := []string{}
+	for _, spec := range config.Schema() {
+		keys = append(keys, spec.Key)
 	}
-	path := config.ConfigPath(home, projectName)
-	values, _, err := config.ReadFile(path)
+	values, sources, err := cfg.Settings(parsed.Bool("effective"))
 	if err != nil {
 		return configError(err)
 	}
-	if identity, ok := values["identity"].(map[string]any); ok {
-		if worker, ok := identity["worker"].(map[string]any); ok {
-			delete(worker, "display_prefix")
-			if len(worker) == 0 {
-				delete(identity, "worker")
-			}
-		}
+	result := axi.Object{{Key: "scope", Value: configScope(projectName)}, {Key: "keys", Value: keys}}
+	if parsed.Bool("effective") {
+		result = append(result, axi.Field{Key: "effective", Value: values}, axi.Field{Key: "sources", Value: sources}, axi.Field{Key: "dispatch_rules", Value: effectiveDispatchRules(cfg)}, axi.Field{Key: "dispatch_precedence", Value: stringsToAny(dispatch.Precedence)})
+	} else {
+		result = append(result, axi.Field{Key: "file", Value: config.ConfigPath(home, projectName)}, axi.Field{Key: "values", Value: values})
 	}
-	delete(values, "forge")
-	if defaults, ok := values["defaults"].(map[string]any); ok {
-		delete(defaults, "forge")
-	}
-	if !parsed.Bool("all") {
-		hideAdvancedConfig(values)
-	}
-	result := axi.Object{{Key: "scope", Value: configScope(projectName)}, {Key: "file", Value: path}, {Key: "values", Value: values}}
-	if len(cfg.Warnings) > 0 {
-		result = append(result, axi.Field{Key: "warnings", Value: stringsToAny(cfg.Warnings)})
-	}
-	return ctx.Print(append(result, axi.Field{Key: "help", Value: []any{"Run `posse config show --effective` to include defaults and Project overrides", "Pass `--all` to include advanced settings"}}))
-}
-
-func hideAdvancedConfig(values map[string]any) {
-	delete(values, "kinds")
-	repositories, _ := values["repositories"].(map[string]any)
-	for _, value := range repositories {
-		repo, _ := value.(map[string]any)
-		delete(repo, "forge")
-	}
+	return ctx.Print(append(result, axi.Field{Key: "help", Value: []any{"Run `posse config schema` to inspect key types and defaults"}}))
 }
 
 func (s *Service) configSet(ctx *axi.Context, args []string) error {
@@ -157,10 +98,7 @@ func (s *Service) configSet(ctx *axi.Context, args []string) error {
 		}
 	}
 	key := parsed.Positionals[0]
-	if config.IsRemovedGateKey(key) {
-		return configError(&config.InvalidError{Key: key, Reason: "command Gates were removed; PR delivery uses forge CI and local delivery has no automated verification"})
-	}
-	if strings.Trim(parsed.Positionals[1], `"'`) == "greenhouse" && (key == "delivery" || strings.HasSuffix(key, ".delivery")) {
+	if strings.Trim(parsed.Positionals[1], `"'`) == "greenhouse" && key == "delivery" {
 		if err := requireGreenhouseInstalled(home); err != nil {
 			return err
 		}
@@ -184,14 +122,6 @@ func (s *Service) configSet(ctx *axi.Context, args []string) error {
 			return errors.Join(configError(err), fmt.Errorf("restore previous config: %w", rollbackErr))
 		}
 		return configError(err)
-	}
-	if key == "up.projects" {
-		if err := s.requireKnownProjects(ctx.Context, db, value); err != nil {
-			if rollbackErr := restoreConfigFile(path, original, originalExists, originalMode); rollbackErr != nil {
-				return errors.Join(err, fmt.Errorf("restore previous config: %w", rollbackErr))
-			}
-			return err
-		}
 	}
 	if approvalProjectID != 0 {
 		if err := db.RecordConfigApproval(ctx.Context, approvalProjectID, key, "set", parsed.Positionals[1], parsed.Flags["user-approved"]); err != nil {
@@ -229,9 +159,6 @@ func (s *Service) configUnset(ctx *axi.Context, args []string) error {
 		}
 	}
 	key := parsed.Positionals[0]
-	if config.IsRemovedGateKey(key) {
-		return configError(&config.InvalidError{Key: key, Reason: "command Gates were removed; PR delivery uses forge CI and local delivery has no automated verification"})
-	}
 	approvalProjectID, err := s.configApprovalProject(ctx.Context, db, key, projectName, parsed.Flags["user-approved"])
 	if err != nil {
 		return err
@@ -265,22 +192,8 @@ func (s *Service) configUnset(ctx *axi.Context, args []string) error {
 	return ctx.Print(axi.Object{{Key: "scope", Value: configScope(projectName)}, {Key: "unset", Value: key}, {Key: "help", Value: []any{"Run `posse config show --effective` to inspect merged settings"}}})
 }
 
-// requireKnownProjects refuses an up.projects value naming an unregistered
-// Project.
-func (s *Service) requireKnownProjects(ctx context.Context, db *store.DB, value any) error {
-	names, _ := value.([]any)
-	for _, name := range names {
-		if _, err := s.projectByName(ctx, db, fmt.Sprint(name)); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// configApprovalProject returns zero when no approval record is needed. Global
-// changes are attributed to the calling Lead's Project.
 func (s *Service) configApprovalProject(ctx context.Context, db *store.DB, key, projectName, quote string) (int64, error) {
-	if !config.IsUserOnlyFor(key, projectName != "") {
+	if !config.IsUserOnly(key) {
 		return 0, nil
 	}
 	return s.requireUserApproval(ctx, db, key, projectName, quote)

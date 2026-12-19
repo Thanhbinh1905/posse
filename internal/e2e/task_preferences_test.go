@@ -43,7 +43,7 @@ Investigate.
 func TestTaskPreferencesRequireScopedUserChoice(t *testing.T) {
 	t.Parallel()
 	f := reviewIdentityFixture(t)
-	runPosse(t, f.binary, f.repo, f.env, "config", "set", "defaults.delivery", "pr")
+	runPosse(t, f.binary, f.repo, f.env, "config", "set", "delivery", "pr")
 	brief := filepath.Join(f.root, "choice.md")
 	text := "---\ntype: change\ntitle: Scoped choice\ndone_when: checked\ndelivery: local\n---\nKeep the scope small.\n"
 	if err := os.WriteFile(brief, []byte(text), 0o600); err != nil {
@@ -75,7 +75,7 @@ func TestTaskPreferencesRequireScopedUserChoice(t *testing.T) {
 func TestTaskPreferenceRefusalsHaveNoTaskEffects(t *testing.T) {
 	t.Parallel()
 	f := reviewIdentityFixture(t)
-	runPosse(t, f.binary, f.repo, f.env, "config", "set", "defaults.delivery", "pr")
+	runPosse(t, f.binary, f.repo, f.env, "config", "set", "delivery", "pr")
 	client := herdr.NewWithEnv("herdr", f.env)
 	before, err := client.Snapshot(context.Background())
 	if err != nil {
@@ -172,7 +172,7 @@ func TestAuthorizedFeatureBranchChoiceKeepsDefaultAndSurvivesRestart(t *testing.
 	if got := strings.TrimSpace(gitTest(t, f.env, task.WorktreePath, "rev-parse", "HEAD")); got != base {
 		t.Fatalf("Task base=%s want %s", got, base)
 	}
-	runPosse(t, f.binary, f.repo, f.env, "config", "set", "defaults.target_branch", "main", "--project", "shop")
+	runPosse(t, f.binary, f.repo, f.env, "config", "set", "target_branch", "main", "--project", "shop")
 	if code, output := runReviewIdentityCLI(t, f, "relaunch", "t1"); code != 0 {
 		t.Fatalf("relaunch: %d %s", code, output)
 	}
@@ -184,7 +184,7 @@ func TestAuthorizedFeatureBranchChoiceKeepsDefaultAndSurvivesRestart(t *testing.
 	var view struct {
 		Sources map[string][]string `json:"sources"`
 	}
-	if err := json.Unmarshal([]byte(preview), &view); err != nil || !reflect.DeepEqual(view.Sources["defaults.target_branch"], []string{filepath.Join(f.home, "projects", "shop", "config.toml")}) {
+	if err := json.Unmarshal([]byte(preview), &view); err != nil || !reflect.DeepEqual(view.Sources["target_branch"], []string{filepath.Join(f.home, "projects", "shop", "config.toml")}) {
 		t.Fatalf("effective preview lacks sources: %s %v", preview, err)
 	}
 }

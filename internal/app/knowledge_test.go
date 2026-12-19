@@ -175,9 +175,9 @@ func TestKnowledgeLoadsWithProvenanceAndNoAuthority(t *testing.T) {
 
 func TestKnowledgeBudgetRefusesGrowthUntilCurated(t *testing.T) {
 	f := newPreferenceSetFixture(t)
-	enableKnowledge(t, f.home, 1300)
+	enableKnowledge(t, f.home, 0)
 	t.Chdir(f.repo)
-	writePreferenceFile(t, f.home, "projects/shop/preferences/worker.md", strings.Repeat("w", 200)+"\n")
+	writePreferenceFile(t, f.home, "projects/shop/preferences/worker.md", strings.Repeat("w", 7092)+"\n")
 	first := writeKnowledgeBody(t, f.root, strings.Repeat("a", 250)+"\n")
 	runPreferenceSetCLI(t, f.service, 0, "config", "set", "knowledge", "first", "--file", first, "--source", "user")
 	second := writeKnowledgeBody(t, f.root, strings.Repeat("b", 250)+"\n")
@@ -208,12 +208,12 @@ func TestKnowledgeBudgetRefusesGrowthUntilCurated(t *testing.T) {
 	}
 
 	// Preferences alone over budget block knowledge growth but are kept.
-	writePreferenceFile(t, f.home, "projects/shop/preferences/lead.md", strings.Repeat("p", 1400)+"\n")
+	writePreferenceFile(t, f.home, "projects/shop/preferences/lead.md", strings.Repeat("p", 8300)+"\n")
 	output = runPreferenceSetCLI(t, f.service, 1, "config", "set", "knowledge", "third", "--file", first, "--source", "user")
 	if !strings.Contains(output, "knowledge_over_budget") {
 		t.Fatalf("preferences did not count toward the budget: %s", output)
 	}
-	if !strings.Contains(composeShopLead(t, f), strings.Repeat("p", 1400)) {
+	if !strings.Contains(composeShopLead(t, f), strings.Repeat("p", 8300)) {
 		t.Fatal("preferences were evicted")
 	}
 }

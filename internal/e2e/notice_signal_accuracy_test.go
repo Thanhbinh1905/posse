@@ -176,7 +176,7 @@ func TestWorkspaceMergeReadyNoticeIsDeduplicatedPerHeadAndCompletion(t *testing.
 func TestQueuedDeliveryAfterDoneDoesNotLookLikeExternalResume(t *testing.T) {
 	fixture := newPRLifecycleFixture(t)
 	defer fixture.db.Close()
-	if output := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "config", "set", "defaults.delivery", "local"); !strings.Contains(output, "local") {
+	if output := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "config", "set", "delivery", "local"); !strings.Contains(output, "local") {
 		t.Fatalf("configure local Merge Mode: %s", output)
 	}
 	agent := `#!/bin/sh

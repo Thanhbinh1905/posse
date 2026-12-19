@@ -2,23 +2,12 @@ package app
 
 import (
 	"context"
-	"strings"
 	"testing"
 
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/store"
 	"github.com/thanhbinh1905/posse/internal/usage"
 )
-
-func TestProfilePricesAreExposedBySchema(t *testing.T) {
-	f := newPreferenceSetFixture(t)
-	output := runPreferenceSetCLI(t, f.service, 0, "config", "schema")
-	for _, key := range []string{"profiles.<profile>.prices.input_per_million", "profiles.<profile>.prices.output_per_million", "profiles.<profile>.prices.cache_read_per_million", "profiles.<profile>.prices.cache_write_per_million"} {
-		if !strings.Contains(output, key) {
-			t.Errorf("config schema omits %s: %s", key, output)
-		}
-	}
-}
 
 func TestPricedCostRequiresEveryRateAndIncludesCachedTokens(t *testing.T) {
 	rate := 2.0

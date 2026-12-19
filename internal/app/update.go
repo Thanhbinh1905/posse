@@ -542,10 +542,10 @@ func configRepairForError(err error) (*updateConfigRepair, bool) {
 	if !errors.As(err, &invalid) {
 		return nil, false
 	}
-	if _, ok := config.Lookup(invalid.Key); !ok {
+	if _, ok := config.Lookup(config.PublicKey(invalid.Key)); !ok {
 		return nil, false
 	}
-	return &updateConfigRepair{Key: invalid.Key, Message: invalid.Error(), Help: configRepairHelp(invalid)}, true
+	return &updateConfigRepair{Key: config.PublicKey(invalid.Key), Message: invalid.Error(), Help: configRepairHelp(invalid)}, true
 }
 
 func backupExecutable(path string) (string, error) {

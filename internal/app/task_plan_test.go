@@ -337,54 +337,6 @@ func TestStartRejectsUnsafeSelectedInputsBeforeResourceAllocation(t *testing.T) 
 	}
 }
 
-func TestStartFreezesValidationLoopSettingsAndBriefTightening(t *testing.T) {
-	f := newStartFixture(t)
-	global := `[defaults]
-delivery = "local"
-
-[profiles.claude]
-kind = "claude"
-
-[dispatch.default]
-use = "claude"
-
-[ci_loop]
-max_fix_rounds = 1
-rerun_cancelled = 2
-`
-	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte(global), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	brief := "---\ntype: change\ntitle: Launch probe\ndone_when: the Worker acts\n---\nCreate a committed file.\n"
-	if err := os.WriteFile(f.brief, []byte(brief), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if code, output := f.start(t); code != 0 {
-		t.Fatalf("start code=%d %s", code, output)
-	}
-	task, _ := f.onlyTask(t)
-	plan, err := task.AdmittedPlan()
-	if err != nil || plan == nil || plan.ValidationLoops == nil {
-		t.Fatalf("admitted validation loops = %#v, %v", plan, err)
-	}
-	frozen := plan.ValidationLoops
-	if frozen.CI.MaxFixRounds != 1 || frozen.CI.RerunCancelled != 2 {
-		t.Fatalf("admitted validation settings = %#v", frozen)
-	}
-
-	changed := strings.ReplaceAll(global, "max_fix_rounds = 2", "max_fix_rounds = 0")
-	changed = strings.ReplaceAll(changed, "max_fix_rounds = 1", "max_fix_rounds = 0")
-	changed = strings.ReplaceAll(changed, "rerun_cancelled = 2", "rerun_cancelled = 0")
-	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte(changed), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	task, _ = f.onlyTask(t)
-	updated, err := task.AdmittedPlan()
-	if err != nil || updated == nil || !reflect.DeepEqual(updated.ValidationLoops, frozen) {
-		t.Fatalf("admitted plan followed later config edits: %#v, %v", updated, err)
-	}
-}
-
 func TestAdmittedCodexInstructionsDoNotReadCurrentHarnessConfig(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("CODEX_HOME", root)

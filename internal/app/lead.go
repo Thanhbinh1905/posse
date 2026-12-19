@@ -264,7 +264,7 @@ func refuseForeignLeadForProject(snapshot herdr.Snapshot, project store.Project,
 
 func warnConfig(ctx *axi.Context, cfg config.Config) {
 	if len(cfg.Warnings) > 0 {
-		_, _ = fmt.Fprintln(ctx.ErrOut, "Warning:", strings.Join(cfg.Warnings, "; "))
+		_, _ = fmt.Fprintln(ctx.ErrOut, "warning:", strings.Join(cfg.Warnings, "; "))
 	}
 }
 
@@ -341,14 +341,14 @@ func (s *Service) upCore(ctx *axi.Context, parsed upArgs) (returnErr error) {
 		kind = recorded.Kind
 	}
 	if kind == "" {
-		kindSource = "lead.kind"
+		kindSource = "lead.harness"
 		kind = cfg.Lead.Kind
 	}
 	if kind == "" {
 		available := s.availableLeadKinds(ctx.Context, cfg)
 		if len(available) != 1 {
 			return axi.Failure("lead_kind_required", "choose a Lead agent kind", false,
-				"Pass `posse up --<kind>` or set `lead.kind`. Available kinds: "+strings.Join(available, ", "))
+				"Pass `posse up --<kind>` or set `lead.harness`. Available kinds: "+strings.Join(available, ", "))
 		}
 		kind = available[0]
 		kindSource = "only available kind"

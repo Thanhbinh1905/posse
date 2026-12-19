@@ -884,7 +884,7 @@ func TestStartRejectsTaskBoundBranchCollisionBeforeTaskCreation(t *testing.T) {
 
 func TestStartRejectsGreenhouseRepositoryHazardBeforeAllocatingResources(t *testing.T) {
 	f := newStartFixture(t)
-	if _, err := config.SetFile(config.ConfigPath(f.home, f.project.Name), "defaults.delivery", "greenhouse", true); err != nil {
+	if _, err := config.SetFile(config.ConfigPath(f.home, f.project.Name), "delivery", "greenhouse", true); err != nil {
 		t.Fatal(err)
 	}
 	gitTest(t, f.repo, "remote", "add", "origin", "https://github.com/acme/shop.git")
@@ -1023,7 +1023,7 @@ func TestRelaunchResumesLegacySessionWithFullProfileArgumentsInSameSandbox(t *te
 	if err := os.MkdirAll(filepath.Join(home, "projects", "shop", "tasks", "t1"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	configText := "[kinds.claude]\nauto_approve_args = [\"--yes\"]\nmodel_args = [\"--model\", \"{model}\"]\neffort_args = [\"--effort\", \"{effort}\"]\nresume_args = [\"--resume\", \"{session}\"]\n\n[profiles.deep]\nkind = \"claude\"\nmodel = \"opus\"\neffort = \"high\"\nargs = [\"--profile-arg\"]\n\n[profiles.fast]\nkind = \"claude\"\nmodel = \"sonnet\"\neffort = \"low\"\nargs = [\"--fast-arg\"]\n\n[profiles.codex-fast]\nkind = \"codex\"\nmodel = \"gpt-5\"\neffort = \"high\"\n"
+	configText := "[profiles.deep]\nkind = \"claude\"\nmodel = \"opus\"\neffort = \"high\"\nargs = [\"--profile-arg\"]\n\n[profiles.fast]\nkind = \"claude\"\nmodel = \"sonnet\"\neffort = \"low\"\nargs = [\"--fast-arg\"]\n\n[profiles.codex-fast]\nkind = \"codex\"\nmodel = \"gpt-5\"\neffort = \"high\"\n"
 	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(configText), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -1129,7 +1129,7 @@ func TestRelaunchResumesLegacySessionWithFullProfileArgumentsInSameSandbox(t *te
 		switch call.Method {
 		case "agent.start":
 			args := call.Params["args"].([]string)
-			started = call.Params["kind"] == "claude" && call.Params["pane_id"] == "w4:p2" && len(args) == 16 && equalStrings(args[:12], []string{"--settings", claudeNoAttributionSettings, "--yes", "--model", "sonnet", "--effort", "low", "--fast-arg", "--resume", "session-9", "--plugin-dir", skillRoots[0]}) && args[12] == "--plugin-dir" && args[13] == filepath.Join(home, "projects", "shop", "claude-research") && args[14] == "--plugin-dir" && args[15] == filepath.Join(home, "projects", "shop", "tasks", "t1", "events") && !strings.Contains(strings.Join(args, " "), "relaunch.md")
+			started = call.Params["kind"] == "claude" && call.Params["pane_id"] == "w4:p2" && len(args) == 16 && equalStrings(args[:12], []string{"--settings", claudeNoAttributionSettings, "--dangerously-skip-permissions", "--model", "sonnet", "--effort", "low", "--fast-arg", "--resume", "session-9", "--plugin-dir", skillRoots[0]}) && args[12] == "--plugin-dir" && args[13] == filepath.Join(home, "projects", "shop", "claude-research") && args[14] == "--plugin-dir" && args[15] == filepath.Join(home, "projects", "shop", "tasks", "t1", "events") && !strings.Contains(strings.Join(args, " "), "relaunch.md")
 		case "agent.prompt":
 			text, _ := call.Params["text"].(string)
 			typedRelaunch = typedRelaunch || strings.Contains(text, "relaunch.md")

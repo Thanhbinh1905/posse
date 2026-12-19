@@ -66,7 +66,7 @@ func TestSeenReportedReviewTeardownPreservesSandboxAttachments(t *testing.T) {
 	if code, out, stderr := f.run("inbox"); code != 0 {
 		t.Fatalf("inbox: %s %s", out, stderr)
 	}
-	code, out, stderr := f.watchPass()
+	code, out, stderr := f.run("close", "t1")
 	if current, err := f.db.TaskByID(ctx, f.project.ID, f.task.ID); err != nil || current.State != store.StateClosed {
 		notices, _ := f.db.Notices(ctx, f.project.ID, true)
 		if !strings.Contains(fmt.Sprint(notices), "herdr_conditional_close_unavailable") {

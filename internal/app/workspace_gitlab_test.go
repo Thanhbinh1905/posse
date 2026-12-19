@@ -14,7 +14,7 @@ import (
 
 func TestWorkspaceGitLabMemberMergesOnlyAfterEveryMember(t *testing.T) {
 	t.Setenv("POSSE_TEST_GLAB_BASE_BRANCH", "staging")
-	f := newWorkspaceMergeFixture(t, "[defaults]\ndelivery = \"pr\"\nauto_teardown = \"never\"\n\n[repositories.worker]\nforge = \"gitlab\"\n", []string{"worker", "e2e-tool"}, []string{"worker", "e2e-tool"})
+	f := newWorkspaceMergeFixture(t, "[defaults]\ndelivery = \"pr\"\n", []string{"worker", "e2e-tool"}, []string{"worker", "e2e-tool"})
 	fake, ok := f.service.Herdr.(*herdr.Fake)
 	if !ok {
 		t.Fatal("fixture does not use the fake Herdr adapter")
@@ -33,7 +33,7 @@ case "$*" in
   *"merge_requests?state=opened"*) if [ -n "${POSSE_TEST_GLAB_LIST:-}" ]; then cat "$POSSE_TEST_GLAB_LIST"; else printf '[]\n'; fi ;;
   *"/approvals"*) printf '{"approved":true,"approvals_left":0}\n' ;;
   *"/merge_requests/17"*) cat "$POSSE_TEST_GLAB_STATE" ;;
-  "mr create "*) printf 'https://git.example.com/group/worker/-/merge_requests/17\n' ;;
+  "mr create "*) printf 'https://gitlab.com/group/worker/-/merge_requests/17\n' ;;
   "mr merge "*)
     if [ "${POSSE_TEST_GLAB_MERGE_CONFIRMS:-0}" = "1" ]; then
       python3 - "$POSSE_TEST_GLAB_STATE" "$POSSE_TEST_GLAB_MERGE_COMMIT" <<'PY'
@@ -59,9 +59,9 @@ esac
 	worker := filepath.Join(f.workspace, "worker")
 	gitTest(t, worker, "branch", "staging", "main")
 	gitTest(t, worker, "push", "origin", "staging")
-	gitTest(t, worker, "remote", "set-url", "origin", "https://git.example.com/group/worker.git")
+	gitTest(t, worker, "remote", "set-url", "origin", "https://gitlab.com/group/worker.git")
 	gitTest(t, worker, "config", "remote.origin.pushurl", filepath.Join(f.root, "remotes", "worker.git"))
-	gitTest(t, worker, "config", "url.file://"+filepath.Join(f.root, "remotes", "worker.git")+".insteadOf", "https://git.example.com/group/worker.git")
+	gitTest(t, worker, "config", "url.file://"+filepath.Join(f.root, "remotes", "worker.git")+".insteadOf", "https://gitlab.com/group/worker.git")
 	if _, err := f.db.ExecContext(context.Background(), `UPDATE task_repos SET target_branch='staging' WHERE task_id=? AND repo='worker'`, f.task.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ esac
 	head := strings.TrimSpace(gitTest(t, memberWorktree, "rev-parse", "HEAD"))
 	branch := strings.TrimSpace(gitTest(t, memberWorktree, "branch", "--show-current"))
 	writeMR := func(mrState, pipeline string) {
-		mr := map[string]any{"web_url": "https://git.example.com/group/worker/-/merge_requests/17", "state": mrState, "sha": head, "source_branch": branch, "target_branch": "staging", "source_project_id": 7, "target_project_id": 7, "detailed_merge_status": "mergeable", "head_pipeline": map[string]any{"status": pipeline}}
+		mr := map[string]any{"web_url": "https://gitlab.com/group/worker/-/merge_requests/17", "state": mrState, "sha": head, "source_branch": branch, "target_branch": "staging", "source_project_id": 7, "target_project_id": 7, "detailed_merge_status": "mergeable", "head_pipeline": map[string]any{"status": pipeline}}
 		if mrState == "merged" {
 			mr["merge_commit_sha"] = head
 		}
@@ -90,15 +90,15 @@ esac
 		t.Fatal(err)
 	}
 	t.Setenv("PWD", f.task.WorktreePath)
-	if code := f.run("publish", "--repo", "worker", "Worker summary"); code != 0 || !strings.Contains(f.out.String(), "https://git.example.com/group/worker/-/merge_requests/17") {
+	if code := f.run("publish", "--repo", "worker", "Worker summary"); code != 0 || !strings.Contains(f.out.String(), "https://gitlab.com/group/worker/-/merge_requests/17") {
 		t.Fatalf("publish MR: %d %s repos=%#v", code, f.out.String(), f.repos())
 	}
 	listPath := filepath.Join(f.root, "open-mrs.json")
-	if err := os.WriteFile(listPath, []byte(`[{"web_url":"https://git.example.com/group/worker/-/merge_requests/17","sha":"`+head+`","source_branch":"`+branch+`","target_branch":"staging","source_project_id":7,"target_project_id":7}]`), 0o600); err != nil {
+	if err := os.WriteFile(listPath, []byte(`[{"web_url":"https://gitlab.com/group/worker/-/merge_requests/17","sha":"`+head+`","source_branch":"`+branch+`","target_branch":"staging","source_project_id":7,"target_project_id":7}]`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("POSSE_TEST_GLAB_LIST", listPath)
-	if code := f.run("publish", "--repo", "worker", "Worker summary"); code != 0 || !strings.Contains(f.out.String(), "https://git.example.com/group/worker/-/merge_requests/17") {
+	if code := f.run("publish", "--repo", "worker", "Worker summary"); code != 0 || !strings.Contains(f.out.String(), "https://gitlab.com/group/worker/-/merge_requests/17") {
 		t.Fatalf("republish MR: %d %s", code, f.out.String())
 	}
 	calls, err := os.ReadFile(log)
@@ -170,7 +170,7 @@ esac
 // publish` before the forge squash-merged it. The Task merges, and its one
 // pr_merged Notice names the declared head.
 func TestWorkspaceGitLabSquashMergeOfUngatedHeadRaisesOneNotice(t *testing.T) {
-	f := newWorkspaceMergeFixture(t, "[defaults]\ndelivery = \"pr\"\nauto_teardown = \"never\"\n\n[repositories.worker]\nforge = \"gitlab\"\n", []string{"worker"}, []string{"worker"})
+	f := newWorkspaceMergeFixture(t, "[defaults]\ndelivery = \"pr\"\n", []string{"worker"}, []string{"worker"})
 	ctx := context.Background()
 	bin := filepath.Join(f.root, "bin")
 	if err := os.MkdirAll(bin, 0o700); err != nil {
@@ -189,9 +189,9 @@ esac
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	worker := filepath.Join(f.workspace, "worker")
 	remote := filepath.Join(f.root, "remotes", "worker.git")
-	gitTest(t, worker, "remote", "set-url", "origin", "https://git.example.com/group/worker.git")
+	gitTest(t, worker, "remote", "set-url", "origin", "https://gitlab.com/group/worker.git")
 	gitTest(t, worker, "config", "remote.origin.pushurl", remote)
-	gitTest(t, worker, "config", "url.file://"+remote+".insteadOf", "https://git.example.com/group/worker.git")
+	gitTest(t, worker, "config", "url.file://"+remote+".insteadOf", "https://gitlab.com/group/worker.git")
 
 	memberWorktree := filepath.Join(f.task.WorktreePath, "worker")
 	gated := strings.TrimSpace(gitTest(t, memberWorktree, "rev-parse", "HEAD"))
@@ -199,7 +199,7 @@ esac
 	squash := strings.TrimSpace(gitTest(t, memberWorktree, "commit-tree", gated+"^{tree}", "-p", "refs/remotes/origin/main", "-m", "squash merge worker MR"))
 	gitTest(t, memberWorktree, "push", "origin", squash+":refs/heads/main")
 	repo := f.repos()["worker"]
-	repo.PRURL = "https://git.example.com/group/worker/-/merge_requests/17"
+	repo.PRURL = "https://gitlab.com/group/worker/-/merge_requests/17"
 	repo.GatedSHA = gated
 	repo.State = store.TaskRepoMerge
 	if err := f.db.UpdateTaskRepo(ctx, repo); err != nil {
@@ -247,7 +247,7 @@ esac
 // clouddbv1 t24 (#721): the Member's open MR head was rewritten outside `posse
 // publish` after the gate. Green checks on that head never make it merge-ready.
 func TestWorkspaceGitLabOpenMRAtUngatedHeadIsNotMergeReady(t *testing.T) {
-	f := newWorkspaceMergeFixture(t, "[defaults]\ndelivery = \"pr\"\nauto_teardown = \"never\"\n\n[repositories.worker]\nforge = \"gitlab\"\n", []string{"worker"}, []string{"worker"})
+	f := newWorkspaceMergeFixture(t, "[defaults]\ndelivery = \"pr\"\n", []string{"worker"}, []string{"worker"})
 	ctx := context.Background()
 	bin := filepath.Join(f.root, "bin")
 	if err := os.MkdirAll(bin, 0o700); err != nil {
@@ -271,15 +271,15 @@ esac
 	t.Setenv("POSSE_TEST_GLAB_LOG", log)
 	worker := filepath.Join(f.workspace, "worker")
 	remote := filepath.Join(f.root, "remotes", "worker.git")
-	gitTest(t, worker, "remote", "set-url", "origin", "https://git.example.com/group/worker.git")
+	gitTest(t, worker, "remote", "set-url", "origin", "https://gitlab.com/group/worker.git")
 	gitTest(t, worker, "config", "remote.origin.pushurl", remote)
-	gitTest(t, worker, "config", "url.file://"+remote+".insteadOf", "https://git.example.com/group/worker.git")
+	gitTest(t, worker, "config", "url.file://"+remote+".insteadOf", "https://gitlab.com/group/worker.git")
 
 	memberWorktree := filepath.Join(f.task.WorktreePath, "worker")
 	gated := strings.TrimSpace(gitTest(t, memberWorktree, "rev-parse", "HEAD"))
 	rewritten := strings.TrimSpace(gitTest(t, memberWorktree, "commit-tree", gated+"^{tree}", "-p", gated+"^", "-m", "change worker, rewritten outside posse publish"))
 	repo := f.repos()["worker"]
-	repo.PRURL = "https://git.example.com/group/worker/-/merge_requests/17"
+	repo.PRURL = "https://gitlab.com/group/worker/-/merge_requests/17"
 	repo.GatedSHA = gated
 	repo.State = store.TaskRepoMerge
 	if err := f.db.UpdateTaskRepo(ctx, repo); err != nil {

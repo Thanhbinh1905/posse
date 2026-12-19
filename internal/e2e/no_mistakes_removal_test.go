@@ -104,8 +104,7 @@ func TestNoMistakesConfigNamesFileKeyAndReplacement(t *testing.T) {
 	for _, tc := range []struct {
 		config, key, replacement string
 	}{
-		{"[defaults]\nmerge_mode = 'no-mistakes'\n", "defaults.delivery", "pr"},
-		{"[repositories.api]\nmerge_mode = 'no-mistakes'\n", "repositories.api.delivery", "pr"},
+		{"delivery = 'no-mistakes'\n", "delivery", "pr"},
 	} {
 		t.Run(tc.key, func(t *testing.T) {
 			if err := os.WriteFile(path, []byte(tc.config), 0o600); err != nil {

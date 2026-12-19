@@ -50,7 +50,7 @@ func TestIdleFullscreenWorkerKeepsItsViewDuringAutomaticReads(t *testing.T) {
 	if _, err := client.Run(context.Background(), "integration", "install", "pi"); err != nil {
 		t.Fatal(err)
 	}
-	runPosse(t, base.binary, base.repo, base.env, "config", "set", "profiles.deep.kind", "pi")
+	runPosse(t, base.binary, base.repo, base.env, "config", "set", "profiles.deep.harness", "pi")
 	runPosse(t, base.binary, base.repo, base.leadEnv, "config", "set", "profiles.deep.model", "test")
 	runPosse(t, base.binary, base.repo, base.env, "config", "set", "profiles.deep.args", `["--provider", "scroll-local", "--no-skills", "--no-prompt-templates"]`)
 	brief := filepath.Join(base.root, "idle-scroll.md")

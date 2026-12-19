@@ -363,13 +363,6 @@ func TestUpAllWithoutUpProjectsRestoresEveryProject(t *testing.T) {
 	}
 }
 
-func TestUpAllSkipsProjectsMissingFromUpProjects(t *testing.T) {
-	output, fake := upAllWithUpProjects(t, `["cafe"]`)
-	if fake.CallCount("agent.start") != 0 || !strings.Contains(output, "skipped_projects[1]: shop") {
-		t.Fatalf("up --all restored a Project missing from up.projects: agent.start=%d %s", fake.CallCount("agent.start"), output)
-	}
-}
-
 func TestUpRefusalNamesTheRunningLeadAgent(t *testing.T) {
 	home, _, project := restoreFixture(t)
 	t.Setenv("HERDR_ENV", "1")

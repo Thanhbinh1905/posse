@@ -532,7 +532,7 @@ func testConfinedWorkerCommands(t *testing.T, workspace bool) {
 	if err := os.WriteFile(configPath, config, 0600); err != nil {
 		t.Fatal(err)
 	}
-	runPosse(t, fixture.binary, fixture.repo, fixture.env, "config", "set", "defaults.delivery", "pr", "--project", "shop")
+	runPosse(t, fixture.binary, fixture.repo, fixture.env, "config", "set", "delivery", "pr", "--project", "shop")
 	claude, err := os.ReadFile(filepath.Join(fixture.root, "bin", "claude"))
 	if err != nil {
 		t.Fatal(err)

@@ -7,14 +7,14 @@ import (
 
 func TestSetDispatchAlternatives(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
-	if _, err := SetFile(path, "dispatch", `[{type="change",use=["one","two"]}]`, true); err != nil {
+	if _, err := SetFile(path, "dispatch_rules", `[{type="change",use=["one","two"]}]`, true); err != nil {
 		t.Fatal(err)
 	}
 	values, _, err := ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	entries, ok := tableEntries(values["dispatch"])
+	entries, ok := tableEntries(values["dispatch_rules"])
 	if !ok || len(entries) != 1 {
 		t.Fatalf("%+v", values)
 	}
@@ -26,7 +26,7 @@ func TestSetDispatchAlternatives(t *testing.T) {
 
 func TestRejectInvalidDispatchAlternatives(t *testing.T) {
 	for _, literal := range []string{`[{use=[]}]`, `[{use=[""]}]`, `[{use=[1]}]`, `[{use=true}]`} {
-		if _, err := SetFile(filepath.Join(t.TempDir(), "config.toml"), "dispatch", literal, true); err == nil {
+		if _, err := SetFile(filepath.Join(t.TempDir(), "config.toml"), "dispatch_rules", literal, true); err == nil {
 			t.Fatalf("accepted %s", literal)
 		}
 	}

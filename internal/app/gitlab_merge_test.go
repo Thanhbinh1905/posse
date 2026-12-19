@@ -427,7 +427,7 @@ func TestGitLabPendingMergeabilityCannotRaiseReady(t *testing.T) {
 	}
 }
 
-func TestGitLabForgeOriginAndOverrides(t *testing.T) {
+func TestGitLabForgeOrigin(t *testing.T) {
 	f := gitlabFixture(t)
 	path := filepath.Join(f.home, "projects", "shop", "config.toml")
 	if err := os.WriteFile(path, []byte("[defaults]\nforge = \"gitlab\"\n[repositories.second]\nforge = \"github\"\n"), 0o600); err != nil {
@@ -447,7 +447,7 @@ func TestGitLabForgeOriginAndOverrides(t *testing.T) {
 		}
 	}
 	member, err := forgeForRepository(context.Background(), f.repo, cfg, "second")
-	if err != nil || member.Kind != "github" {
-		t.Fatalf("member override: %+v %v", member, err)
+	if err != nil || member.Kind != "gitlab" {
+		t.Fatalf("member origin: %+v %v", member, err)
 	}
 }

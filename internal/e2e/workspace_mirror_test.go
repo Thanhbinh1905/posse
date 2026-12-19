@@ -17,7 +17,7 @@ func TestWorkspaceMirrorsPublishTwoMembers(t *testing.T) {
 			initRepository(t, filepath.Join(folder, name), filepath.Join(filepath.Dir(folder), name+".git"), env)
 		}
 	}})
-	runPosse(t, f.binary, f.repo, f.env, "config", "set", "defaults.delivery", "pr", "--project", "shop")
+	runPosse(t, f.binary, f.repo, f.env, "config", "set", "delivery", "pr", "--project", "shop")
 	forge := readTestFile(t, "testdata/t205_fake_forge.py")
 	forge = strings.Replace(forge, "state_path = root / 't199-forge.json'", "url = subprocess.check_output(['git', 'config', '--get', 'remote.origin.url'], text=True).strip()\nmember = Path(url).stem\nremote = str(root / (member + '.git'))\nstate_path = root / (member + '-forge.json')", 1)
 	forge = strings.ReplaceAll(forge, "os.environ['POSSE_TEST_REMOTE']", "remote")

@@ -94,22 +94,3 @@ func (db *DB) LeadSession(ctx context.Context, projectID int64, source string) (
 	}
 	return session.String, err
 }
-
-func (db *DB) SeenReportedTasks(ctx context.Context, projectID int64) ([]Task, error) {
-	rows, err := db.QueryContext(ctx, `SELECT t.id, t.project_id, t.seq, t.title, t.state, t.landing_mode, t.pr_url FROM tasks t
-		WHERE t.project_id=? AND t.state='active' AND t.type<>'change' AND `+currentDoneSQL+` AND EXISTS (SELECT 1 FROM notices n
-			WHERE n.task_id=t.id AND n.kind='task_done' AND n.acked_at IS NOT NULL)`, projectID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var tasks []Task
-	for rows.Next() {
-		var task Task
-		if err := rows.Scan(&task.ID, &task.ProjectID, &task.Seq, &task.Title, &task.State, &task.MergeMode, &task.PRURL); err != nil {
-			return nil, err
-		}
-		tasks = append(tasks, task)
-	}
-	return tasks, rows.Err()
-}

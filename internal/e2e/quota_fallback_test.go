@@ -69,11 +69,11 @@ func TestRealPiModelCooldownFallsBackThroughWatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, setting := range [][2]string{
-		{"defaults.stall_after", "1s"},
-		{"profiles.primary.kind", "pi"},
+		{"stall_after", "1s"},
+		{"profiles.primary.harness", "pi"},
 		{"profiles.primary.model", "gpt-6-luna"},
 		{"profiles.primary.args", `["--provider", "openai", "--no-skills", "--no-prompt-templates"]`},
-		{"profiles.backup.kind", "claude"},
+		{"profiles.backup.harness", "claude"},
 		{"profiles.backup.model", "quota-backup"},
 		{"profiles.primary.fallback", "backup"},
 	} {
@@ -161,9 +161,9 @@ func waitForQuotaNotice(t *testing.T, base *prLifecycleFixture, task store.Task,
 func TestClaudeQuotaFallbackPreparesSandboxBeforeRelaunch(t *testing.T) {
 	t.Parallel()
 	fixture := newQuotaFixture(t, [][2]string{
-		{"profiles.primary.kind", "claude"},
+		{"profiles.primary.harness", "claude"},
 		{"profiles.primary.model", "quota-primary"},
-		{"profiles.backup.kind", "claude"},
+		{"profiles.backup.harness", "claude"},
 		{"profiles.backup.model", "quota-dialog"},
 		{"profiles.primary.fallback", "backup"},
 	})
@@ -187,9 +187,9 @@ func TestOpenCodeQuotaFallsBackToAnotherProfile(t *testing.T) {
 
 func runQuotaFallback(t *testing.T, primaryKind, primaryModel, backupKind, line, resets string) {
 	fixture := newQuotaFixture(t, [][2]string{
-		{"profiles.primary.kind", primaryKind},
+		{"profiles.primary.harness", primaryKind},
 		{"profiles.primary.model", primaryModel},
-		{"profiles.backup.kind", backupKind},
+		{"profiles.backup.harness", backupKind},
 		{"profiles.backup.model", "quota-backup"},
 		{"profiles.primary.fallback", "backup"},
 	})
@@ -242,9 +242,9 @@ func runQuotaFallback(t *testing.T, primaryKind, primaryModel, backupKind, line,
 func TestQuotaWithoutTurnEndFallsBack(t *testing.T) {
 	t.Parallel()
 	fixture := newQuotaFixture(t, [][2]string{
-		{"profiles.primary.kind", "claude"},
+		{"profiles.primary.harness", "claude"},
 		{"profiles.primary.model", "quota-silent"},
-		{"profiles.backup.kind", "codex"},
+		{"profiles.backup.harness", "codex"},
 		{"profiles.backup.model", "quota-backup"},
 		{"profiles.primary.fallback", "backup"},
 	})
@@ -266,9 +266,9 @@ func TestQuotaExhaustionWithoutFallbackRaisesNoticeOnly(t *testing.T) {
 	t.Parallel()
 	// The backup Profile also runs out, and it names no fallback.
 	fixture := newQuotaFixture(t, [][2]string{
-		{"profiles.primary.kind", "claude"},
+		{"profiles.primary.harness", "claude"},
 		{"profiles.primary.model", "quota-primary"},
-		{"profiles.backup.kind", "claude"},
+		{"profiles.backup.harness", "claude"},
 		{"profiles.backup.model", "quota-primary"},
 		{"profiles.primary.fallback", "backup"},
 	})
@@ -324,7 +324,7 @@ func newQuotaFixture(t *testing.T, settings [][2]string) *quotaFixture {
 	if _, err := client.Run(context.Background(), "integration", "install", "pi"); err != nil {
 		t.Fatalf("install Pi integration in isolated Herdr: %v", err)
 	}
-	for _, setting := range append([][2]string{{"defaults.delivery", "local"}, {"defaults.auto_teardown", "never"}}, settings...) {
+	for _, setting := range append([][2]string{{"delivery", "local"}}, settings...) {
 		runPosse(t, base.binary, base.repo, base.env, "config", "set", setting[0], setting[1])
 	}
 	for _, kind := range []string{"claude", "codex", "pi", "opencode"} {
