@@ -5,7 +5,6 @@ package e2e
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -88,9 +87,23 @@ func TestPRMergeDistinguishesCleanAndProtectedBehindPRs(t *testing.T) {
 		t.Fatalf("BEHIND protected PR emitted merge_ready: before=%d after=%d err=%v", readyBefore, ready, err)
 	}
 
-	command := exec.Command(fixture.binary, "merge", "t3", "--execute")
-	command.Dir, command.Env = fixture.repo, fixture.leadEnv
-	if output, err := command.CombinedOutput(); err == nil {
-		t.Fatalf("conflicting t3 merged: %s", output)
+	// The protected-behind PR merges nothing and asks its Worker once to refresh.
+	if err := os.Remove(fixture.ghMerge); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if output := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "merge", "t3", "--execute"); !strings.Contains(output, "outcome: deferred") {
+			t.Fatalf("behind t3 did not defer: %s", output)
+		}
+	}
+	if _, err := os.Stat(fixture.ghMerge); !os.IsNotExist(err) {
+		t.Fatalf("behind t3 reached the forge merge command: %v", err)
+	}
+	var refreshes, blocked int
+	if err := fixture.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM messages WHERE task_id=? AND body LIKE '%is behind%'`, tasks["t3"].ID).Scan(&refreshes); err != nil || refreshes != 1 {
+		t.Fatalf("behind t3 refresh messages = %d, %v; want 1", refreshes, err)
+	}
+	if err := fixture.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM notices WHERE task_id=? AND kind='merge_blocked'`, tasks["t3"].ID).Scan(&blocked); err != nil || blocked != 2 {
+		t.Fatalf("behind t3 merge_blocked Notices = %d, %v; want one per merge", blocked, err)
 	}
 }

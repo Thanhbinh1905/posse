@@ -17,6 +17,9 @@ import (
 // It also catches Notices written in the same transaction as a Worker Signal or
 // pull request observation, including after a crash before delivery.
 func (s *Service) raiseNoticeDecisions(ctx context.Context, db *store.DB, project store.Project) error {
+	if err := s.raiseMergeReady(ctx, db, project); err != nil {
+		return err
+	}
 	if err := db.ObsoleteResolvedDecisions(ctx, project.ID); err != nil {
 		return err
 	}

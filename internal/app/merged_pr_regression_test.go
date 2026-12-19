@@ -338,6 +338,7 @@ func TestWorkspaceTeardownKeepsNonPRMemberWork(t *testing.T) {
 		}
 	}
 	writeView("OPEN", "")
+	f.publishMember("worker", "https://github.com/acme/worker/pull/7")
 	if code := f.run("merge", "t1"); code != 0 {
 		t.Fatalf("merge: %d\n%s", code, f.out.String())
 	}

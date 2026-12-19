@@ -231,7 +231,7 @@ func (s *Service) findOrCreateGitLabMR(ctx context.Context, db *store.DB, projec
 					return "", false, pullRequestHeadLagTimeout(lastHead, task.GatedSHA)
 				}
 				if foundOpenMR {
-					return "", false, pullRequestHeadMismatch(intent, lastHead, task.GatedSHA)
+					return "", false, pullRequestHeadMismatch(lastHead, task.GatedSHA)
 				}
 			}
 			return "", false, axi.Failure("pr_list_failed", "could not list GitLab merge requests", true, err.Error())
@@ -266,7 +266,7 @@ func (s *Service) findOrCreateGitLabMR(ctx context.Context, db *store.DB, projec
 				return mr.WebURL, false, nil
 			}
 			lastHeadLagging = previousRemoteHead != "" && mr.SHA == previousRemoteHead
-			if lastHeadLagging && intent.Command == "publish" {
+			if lastHeadLagging {
 				if _, err := db.WasPublishPrePushHead(pollCtx, task.ID, member, mr.WebURL, mr.SHA); err != nil {
 					return "", false, err
 				}
@@ -277,14 +277,14 @@ func (s *Service) findOrCreateGitLabMR(ctx context.Context, db *store.DB, projec
 					return "", false, err
 				}
 			}
-			if !lastHeadLagging && intent.Command == "publish" {
+			if !lastHeadLagging {
 				lastHeadLagging, err = db.WasPublishPrePushHead(pollCtx, task.ID, member, mr.WebURL, mr.SHA)
 				if err != nil {
 					return "", false, err
 				}
 			}
 			if !lastHeadLagging {
-				return "", false, pullRequestHeadMismatch(intent, mr.SHA, task.GatedSHA)
+				return "", false, pullRequestHeadMismatch(mr.SHA, task.GatedSHA)
 			}
 			break
 		}
@@ -306,7 +306,7 @@ func (s *Service) findOrCreateGitLabMR(ctx context.Context, db *store.DB, projec
 				return "", false, pullRequestHeadLagTimeout(lastHead, task.GatedSHA)
 			}
 			if foundOpenMR {
-				return "", false, pullRequestHeadMismatch(intent, lastHead, task.GatedSHA)
+				return "", false, pullRequestHeadMismatch(lastHead, task.GatedSHA)
 			}
 			return "", false, axi.Failure("pr_list_failed", "timed out while looking for an existing GitLab merge request", true)
 		}

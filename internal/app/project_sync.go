@@ -686,39 +686,6 @@ func taskTargetBranch(project store.Project, task store.Task) string {
 	return defaultValue(task.TargetBranch, project.DefaultBranch)
 }
 
-func verifyFastForward(ctx context.Context, project store.Project, task store.Task) error {
-	if task.WorktreePath == "" || task.Branch == "" {
-		return axi.Failure("merge_refused", "Task has no worktree or branch", false)
-	}
-	targetRef, err := taskTargetRef(ctx, project, task)
-	if err != nil {
-		return axi.Failure("target_branch_unavailable", "could not inspect Task target branch "+taskTargetBranch(project, task), true, err.Error())
-	}
-	unborn := taskTargetBranch(project, task) == project.DefaultBranch && defaultBranchUnborn(ctx, projectRepoTarget(project))
-	repository := taskRepositoryRoot(project, task)
-	if repository != project.Root && !unborn {
-		if _, err := gitFetch(ctx, repository, project.Root, targetRef); err != nil {
-			return err
-		}
-		targetRef, err = gitOutput(ctx, project.Root, "rev-parse", targetRef)
-		if err != nil {
-			return err
-		}
-	}
-	if _, err := gitOutput(ctx, repository, "merge-base", "--is-ancestor", targetRef, "refs/heads/"+task.Branch); err != nil && !unborn {
-		branch := taskTargetBranch(project, task)
-		return axi.Failure("needs_rebase", "Task branch is not a fast-forward of target branch "+branch, false, "Rebase the Task branch on origin/"+branch+" and signal done again")
-	}
-	status, err := gitStatusOutput(ctx, task.WorktreePath, "--porcelain")
-	if err != nil {
-		return err
-	}
-	if status != "" {
-		return axi.Failure("merge_refused", "Task worktree is not clean", false, "Commit or discard the remaining changes, then signal done again")
-	}
-	return nil
-}
-
 func taskTargetRef(ctx context.Context, project store.Project, task store.Task) (string, error) {
 	branch := taskTargetBranch(project, task)
 	localRef := "refs/heads/" + branch
