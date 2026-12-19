@@ -398,7 +398,7 @@ func TestTwoProjectsConcurrentSignalsQueueAdmissionsAndStatusReadsConverge(t *te
 					decisions.Add(1)
 					go func(taskID int64) {
 						defer decisions.Done()
-						_, err := db.RaiseDecision(ctx, DecisionRequest{ProjectID: project.ID, TaskID: taskID, Origin: "dependency:stress", Kind: "dependency", Question: "Resolve the queued prerequisite", Options: []string{"cancel", "continue"}})
+						_, err := db.RaiseDecision(ctx, DecisionRequest{ProjectID: project.ID, TaskID: taskID, Origin: "worker_question:stress", Kind: "worker_question", Question: "Resolve the queued prerequisite", Options: []string{"cancel", "continue"}})
 						if err != nil {
 							decisionErrors <- err
 						}

@@ -165,7 +165,7 @@ func (s *Service) commands() *axi.Command {
 		{Name: "accept", Usage: "$ accept <task> [--user-approved <quote>]", Summary: "Record User acceptance of a publication-bound Research Report after independent review.", Handler: s.acceptReport},
 		{Name: "ask", Usage: "$ ask <task> <question> --option <choice> --option <choice>...", Summary: "Put a Worker's question to the User as a Decision.", Handler: s.ask},
 		{Name: "decisions", Usage: "$ decisions [--all]", Summary: "List pending Decisions, or include answered ones.", Handler: s.decisions},
-		{Name: "decide", Usage: "$ decide <decision> <option> [--to <task>] [--user-approved <quote>]", Summary: "Record a User answer to a Decision.", Handler: s.decide},
+		{Name: "decide", Usage: "$ decide <decision> <option> [--user-approved <quote>]", Summary: "Record a User answer to a Decision.", Handler: s.decide},
 		{Name: "apply", Usage: "$ apply <decision>", Summary: "Carry out an answered Decision action.", Handler: s.applyDecision},
 		{Name: "dispatch", Usage: "$ dispatch --brief <file> [--name <short>] [--profile <name>]", Summary: "Preview Dispatch Rule, Profile and Task Name selection.", Handler: s.dispatch},
 		{Name: "stats", Usage: "$ stats [--days n]", Summary: "Show Task cost and token percentiles overall, by Task type and Profile, plus each Profile's landed rate and relaunches.", Handler: s.stats},
@@ -720,7 +720,7 @@ func (s *Service) prepareProjectWithOptions(ctx context.Context, db *store.DB, p
 			return cfg, err
 		}
 	}
-	if err := s.evaluateBudgets(ctx, db, project, cfg); err != nil {
+	if err := recordProjectUsage(ctx, db, project, cfg); err != nil {
 		return cfg, err
 	}
 	if err := s.raiseNoticeDecisions(ctx, db, project); err != nil {

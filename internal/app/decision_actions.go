@@ -4,7 +4,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/store"
@@ -50,58 +49,7 @@ func (s *Service) applyDecision(out *axi.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if reason := store.BudgetDecisionStaleReason(decision, task, time.Now().Format(time.DateOnly)); reason != "" {
-		return axi.Failure("decision_refused", "budget Decision is obsolete: "+reason, false)
-	}
 	switch decision.Kind {
-	case "teardown_dependants":
-		if task.State != store.StateClosed {
-			return axi.Failure("decision_refused", "teardown dependant Decision no longer applies", false)
-		}
-		if decision.Answer == "re-point" && !strings.HasPrefix(decision.AnswerReason, "to=") {
-			return axi.Failure("decision_refused", "re-point requires a replacement Task ID", false, "Answer with `posse decide <id> re-point --to tN`")
-		}
-		if err := s.applyTeardownDependantsDecision(out.Context, db, project, cfg, decision); err != nil {
-			return axi.Failure("decision_refused", err.Error(), false)
-		}
-		return out.Print(axi.Object{{Key: "decision", Value: id}, {Key: "state", Value: decision.Answer}})
-	case "dependency":
-		if task.State != store.StateQueued {
-			return axi.Failure("decision_refused", "dependency Decision no longer applies to this queued Task", false)
-		}
-		switch decision.Answer {
-		case "cancel":
-			if err := db.CloseTask(out.Context, task.ID, store.ClosedDiscarded); err != nil {
-				return err
-			}
-			return out.Print(axi.Object{{Key: "decision", Value: id}, {Key: "state", Value: "torn-down"}})
-		case "drop-prerequisite-and-run":
-			parts := strings.Split(decision.Origin, ":")
-			if len(parts) < 4 || parts[0] != "dependency" || parts[1] != taskIDString(task.Seq) {
-				return axi.Failure("decision_refused", "dependency Decision binding is invalid", false)
-			}
-			plan, err := task.AdmittedPlan()
-			if err != nil || plan == nil {
-				return axi.Failure("decision_refused", "queued Task has no admitted plan", false)
-			}
-			revised, err := plan.WithoutDependency(parts[2], parts[3])
-			if err != nil {
-				return axi.Failure("decision_refused", err.Error(), false)
-			}
-			if err := db.ReviseTaskPlan(out.Context, task, revised); err != nil {
-				return err
-			}
-			if _, err := s.refillQueuedTasks(out.Context, db, project, cfg, false); err != nil {
-				return err
-			}
-			updated, err := db.TaskByID(out.Context, project.ID, task.ID)
-			if err != nil {
-				return err
-			}
-			return out.Print(axi.Object{{Key: "decision", Value: id}, {Key: "state", Value: string(updated.State)}, {Key: "plan_revision", Value: revised.Revision}})
-		default:
-			return axi.Failure("decision_refused", "unknown dependency Decision answer", false)
-		}
 	case "merge_ready":
 		if decision.Answer == "discard" && task.State == store.StateClosed {
 			return out.Print(axi.Object{{Key: "decision", Value: id}, {Key: "state", Value: "torn-down"}})
@@ -176,19 +124,6 @@ func (s *Service) applyDecision(out *axi.Context, args []string) error {
 				return err
 			}
 			return out.Print(axi.Object{{Key: "decision", Value: id}, {Key: "state", Value: "torn-down"}})
-		}
-	case "budget":
-		switch decision.Answer {
-		case "continue":
-			return out.Print(axi.Object{{Key: "decision", Value: id}, {Key: "state", Value: "continued"}})
-		case "interrupt":
-			message := "Stop work now and report completion with `posse signal done`. The User selected interrupt after a token budget was exceeded. Do not continue work."
-			if err := s.sendInterrupt(out, db, project, task, message, "token budget exceeded", cfg); err != nil {
-				return err
-			}
-			return out.Print(axi.Object{{Key: "decision", Value: id}, {Key: "state", Value: "interrupted"}})
-		default:
-			return axi.Failure("decision_refused", "unknown budget Decision answer", false)
 		}
 	case "quota":
 		if decision.Answer == "discard" && task.State == store.StateClosed {
