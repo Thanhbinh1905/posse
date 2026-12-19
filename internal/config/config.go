@@ -541,7 +541,7 @@ func (c Config) ValidationIssues(projectFile bool) []error {
 		issues = append(issues, settingIssue(file, key, err))
 	}
 	if c.Defaults.MaxWorkers < 1 {
-		add("defaults.max_workers", "must be positive")
+		add("max_workers", "must be positive")
 	}
 	if !oneOf(c.Defaults.DispatchInheritance, "kind", "lead_profile") {
 		add("defaults.dispatch_inheritance", "must be kind or lead_profile")
@@ -556,16 +556,16 @@ func (c Config) ValidationIssues(projectFile bool) []error {
 		add("defaults.recovery_backoff", "must be a positive duration")
 	}
 	if stall, err := time.ParseDuration(c.Defaults.StallAfter); err != nil || stall <= 0 {
-		add("defaults.stall_after", "must be a positive duration")
+		add("stall_after", "must be a positive duration")
 	}
 	if idle, err := time.ParseDuration(c.Defaults.IdleAfter); err != nil || idle <= 0 {
-		add("defaults.idle_after", "must be a positive duration")
+		add("idle_after", "must be a positive duration")
 	}
 	if prPoll, err := time.ParseDuration(c.Defaults.PRPoll); err != nil || prPoll <= 0 {
 		add("defaults.pr_poll", "must be a positive duration")
 	}
 	if err := ValidateDelivery(c.Defaults.Delivery); err != nil {
-		addErr("defaults.delivery", err)
+		addErr("delivery", err)
 	}
 	for _, name := range sortedMapKeys(c.Repositories) {
 		repo := c.Repositories[name]
@@ -574,7 +574,7 @@ func (c Config) ValidationIssues(projectFile bool) []error {
 		}
 	}
 	if !oneOf(c.Defaults.MergeMethod, "squash", "merge", "rebase") {
-		add("defaults.merge_method", "must be squash, merge or rebase")
+		add("merge_method", "must be squash, merge or rebase")
 	}
 	if !oneOf(c.Pool.Clean, "warm", "pristine") {
 		add("pool.clean", "must be warm or pristine")

@@ -91,7 +91,7 @@ func TestStartAndDispatchExplainMissingDefaultWithUnmatchedConfiguredRules(t *te
 		t.Fatal(err)
 	}
 	t.Chdir(repo)
-	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("[profiles.review]\nkind='claude'\n[[dispatch]]\ntype='review'\nuse='review'\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("[profiles.review]\nharness='claude'\n[[dispatch_rules]]\ntype='review'\nuse='review'\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	briefPath := filepath.Join(root, "change-brief.md")
@@ -112,7 +112,7 @@ func TestStartAndDispatchExplainMissingDefaultWithUnmatchedConfiguredRules(t *te
 			if code := cli.Run(args); code != 1 {
 				t.Fatalf("%s exit=%d output=%s stderr=%s", command, code, output, errorsOut)
 			}
-			for _, want := range []string{"config_invalid", "posse config set dispatch.default.use <profile>", "/posse-setup"} {
+			for _, want := range []string{"config_invalid", "posse config set dispatch.default <profile>", "/posse-setup"} {
 				if !strings.Contains(output.String(), want) {
 					t.Errorf("%s output omitted %q: %s", command, want, output)
 				}

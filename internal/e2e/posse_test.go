@@ -192,7 +192,7 @@ esac
 	if err := os.WriteFile(filepath.Join(root, "codex", "hooks.json"), []byte(codexHooks), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	configText := "[lead]\nkind = \"claude\"\n\n[defaults]\ndelivery = \"local\"\nauto_teardown = \"never\"\nmax_workers = 4\n\n[pool]\nkeep_idle = 1\n\n[profiles.deep]\nkind = \"claude\"\nmodel = \"sonnet\"\neffort = \"high\"\n\n[dispatch.default]\nuse = \"deep\"\n"
+	configText := "delivery = \"local\"\nmax_workers = 4\n[lead]\nharness = \"claude\"\n\n[defaults]\nauto_teardown = \"never\"\n\n[pool]\nkeep_idle = 1\n\n[profiles.deep]\nharness = \"claude\"\nmodel = \"sonnet\"\neffort = \"high\"\n\n[dispatch]\ndefault = \"deep\"\n"
 	if err := os.WriteFile(filepath.Join(root, "posse", "config.toml"), []byte(configText), 0o600); err != nil {
 		t.Fatal(err)
 	}

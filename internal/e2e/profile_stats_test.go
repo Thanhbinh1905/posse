@@ -19,18 +19,18 @@ import (
 
 func TestTaskUsageRecordsFakeHarnessSessionsAcrossRelaunches(t *testing.T) {
 	f := newWorkerTabsFixture(t)
-	config := `[lead]
-kind = "claude"
-[defaults]
-delivery = "local"
-auto_teardown = "never"
+	config := `delivery = "local"
 max_workers = 4
+[lead]
+harness = "claude"
+[defaults]
+auto_teardown = "never"
 [profiles.claude]
-kind = "claude"
+harness = "claude"
 [profiles.codex]
-kind = "codex"
+harness = "codex"
 [profiles.pi]
-kind = "pi"
+harness = "pi"
 `
 	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte(config), 0o600); err != nil {
 		t.Fatal(err)

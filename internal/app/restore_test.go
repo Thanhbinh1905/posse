@@ -26,7 +26,7 @@ func restoreFixture(t *testing.T) (string, *store.DB, store.Project) {
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("[lead]\nkind = \"pi\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("[lead]\nharness = \"pi\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	db, err := store.Open(home)
@@ -334,7 +334,7 @@ func upAllWithUpProjects(t *testing.T, upProjects string) (string, *herdr.Fake) 
 		t.Fatal(err)
 	}
 	if upProjects != "" {
-		if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("[lead]\nkind = \"pi\"\n\n[up]\nprojects = "+upProjects+"\n"), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("[lead]\nharness = \"pi\"\n\n[up]\nprojects = "+upProjects+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}

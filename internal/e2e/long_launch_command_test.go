@@ -24,7 +24,7 @@ func TestWorkerLaunchLongerThanTTYLineRuns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	configText = []byte(strings.Replace(string(configText), "[profiles.deep]\nkind = \"claude\"\n", "[profiles.deep]\nkind = \"codex\"\nargs = [\"--long\", "+strconv.Quote(argument)+"]\n", 1))
+	configText = []byte(strings.Replace(string(configText), "[profiles.deep]\nharness = \"claude\"\n", "[profiles.deep]\nharness = \"codex\"\nargs = [\"--long\", "+strconv.Quote(argument)+"]\n", 1))
 	if err := os.WriteFile(configPath, configText, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestWorkerLaunchLongerThanTTYLineFailsInFishPane(t *testing.T) {
 		t.Fatal(err)
 	}
 	argument := strings.Repeat("Posse's long launch argument. ", 200)
-	configText = []byte(strings.Replace(string(configText), "[profiles.deep]\nkind = \"claude\"\n", "[profiles.deep]\nkind = \"codex\"\nargs = [\"--long\", "+strconv.Quote(argument)+"]\n", 1))
+	configText = []byte(strings.Replace(string(configText), "[profiles.deep]\nharness = \"claude\"\n", "[profiles.deep]\nharness = \"codex\"\nargs = [\"--long\", "+strconv.Quote(argument)+"]\n", 1))
 	if err := os.WriteFile(configPath, configText, 0o600); err != nil {
 		t.Fatal(err)
 	}

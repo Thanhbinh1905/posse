@@ -30,7 +30,7 @@ func ReadFile(path string) (map[string]any, []byte, error) {
 func SetFile(path, key, text string, projectFile bool) (any, error) {
 	spec, ok := Lookup(key)
 	if !ok {
-		return nil, &InvalidError{File: path, Key: key, Reason: unknownKeyReason(key)}
+		return nil, &InvalidError{File: path, Key: key, Reason: "unknown configuration key"}
 	}
 	value, literal, err := parseSetting(key, spec, text, projectFile)
 	if err != nil {
@@ -44,8 +44,7 @@ func SetFile(path, key, text string, projectFile bool) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	fileKey := storedKey(string(original), key)
-	updated, err := replaceTOMLValue(string(original), fileKey, literal)
+	updated, err := replaceTOMLValue(string(original), key, literal)
 	if err != nil {
 		return nil, err
 	}
@@ -57,14 +56,13 @@ func SetFile(path, key, text string, projectFile bool) (any, error) {
 
 func UnsetFile(path, key string, projectFile bool) error {
 	if _, ok := Lookup(key); !ok {
-		return &InvalidError{File: path, Key: key, Reason: unknownKeyReason(key)}
+		return &InvalidError{File: path, Key: key, Reason: "unknown configuration key"}
 	}
 	_, original, err := ReadFile(path)
 	if err != nil {
 		return err
 	}
-	fileKey := storedKey(string(original), key)
-	updated, found, err := removeTOMLValue(string(original), fileKey)
+	updated, found, err := removeTOMLValue(string(original), key)
 	if err != nil {
 		return err
 	}
@@ -72,20 +70,6 @@ func UnsetFile(path, key string, projectFile bool) error {
 		return nil
 	}
 	return atomicfile.Write(path, []byte(updated), filePerm(path))
-}
-
-func storedKey(contents, key string) string {
-	spec, _ := Lookup(key)
-	for _, candidate := range []string{key, spec.legacyName(key)} {
-		section, field := "", candidate
-		if i := strings.LastIndexByte(candidate, '.'); i >= 0 {
-			section, field = candidate[:i], candidate[i+1:]
-		}
-		if _, ok := findAssignment(contents, section, field); ok {
-			return candidate
-		}
-	}
-	return key
 }
 
 func parseSetting(key string, spec KeySpec, text string, projectFile bool) (any, string, error) {
@@ -257,9 +241,6 @@ func replaceTOMLValue(contents, key, literal string) (string, error) {
 	}
 	if match, ok := findAssignment(contents, section, field); ok {
 		return contents[:match.valueStart] + literal + contents[match.valueEnd:], nil
-	}
-	if key == "dispatch.default" && strings.Contains(contents, "[[dispatch]]") {
-		section, field = "dispatch.default", "use"
 	}
 	return insertAssignment(contents, section, field, literal), nil
 }

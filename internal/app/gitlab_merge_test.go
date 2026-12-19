@@ -340,7 +340,7 @@ func TestGitLabMergeMethodsAndFastForwardObservation(t *testing.T) {
 	for _, method := range []string{"squash", "merge"} {
 		t.Run(method, func(t *testing.T) {
 			f := gitlabFixture(t)
-			configText := "[defaults]\nforge = \"gitlab\"\nmerge_method = \"" + method + "\"\n"
+			configText := "merge_method = \"" + method + "\"\n[defaults]\nforge = \"gitlab\"\n"
 			if err := os.WriteFile(filepath.Join(f.home, "projects", "shop", "config.toml"), []byte(configText), 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -390,7 +390,7 @@ func TestGitLabRefusesRebaseWithoutChangingPushedBranch(t *testing.T) {
 	configPath := filepath.Join(f.home, "projects", "shop", "config.toml")
 	setMergeMethod := func(method string) {
 		t.Helper()
-		if err := os.WriteFile(configPath, []byte("[defaults]\nforge = \"gitlab\"\nmerge_method = \""+method+"\"\n"), 0o600); err != nil {
+		if err := os.WriteFile(configPath, []byte("merge_method = \""+method+"\"\n[defaults]\nforge = \"gitlab\"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}

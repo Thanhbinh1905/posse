@@ -750,7 +750,7 @@ func (h *intentCLIHarness) newProject(t *testing.T, name string) *intentProjectF
 		t.Fatal(err)
 	}
 	initRepository(t, repo, remote, h.baseEnv)
-	configText := "[defaults]\ndelivery = \"local\"\nauto_teardown = \"never\"\nmax_workers = 100\nstall_after = \"1h\"\nidle_after = \"1h\"\n\n[lead]\nkind = \"claude\"\n\n[kinds.claude]\nmodel_args = [\"--model\", \"{model}\"]\neffort_args = [\"--effort\", \"{effort}\"]\n\n[profiles.deep]\nkind = \"claude\"\nmodel = \"sonnet\"\neffort = \"high\"\n\n[dispatch.default]\nuse = \"deep\"\n"
+	configText := "delivery = \"local\"\nmax_workers = 100\nstall_after = \"1h\"\nidle_after = \"1h\"\n[defaults]\nauto_teardown = \"never\"\n\n[lead]\nharness = \"claude\"\n\n[kinds.claude]\nmodel_args = [\"--model\", \"{model}\"]\neffort_args = [\"--effort\", \"{effort}\"]\n\n[profiles.deep]\nharness = \"claude\"\nmodel = \"sonnet\"\neffort = \"high\"\n\n[dispatch]\ndefault = \"deep\"\n"
 	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(configText), 0o600); err != nil {
 		t.Fatal(err)
 	}

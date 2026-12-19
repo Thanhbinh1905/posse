@@ -414,11 +414,11 @@ func setupOutputFixture(t *testing.T) (*Service, string, *herdr.Fake, string) {
 	if err := os.MkdirAll(filepath.Join(home, "projects", "shop"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	global := "[lead]\nkind = \"claude\"\n\n[lead.profiles]\ncodex = \"fast\"\n\n[profiles.fast]\nkind = \"codex\"\n"
+	global := "[lead]\nharness = \"claude\"\n\n[lead.profiles]\ncodex = \"fast\"\n\n[profiles.fast]\nharness = \"codex\"\n"
 	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(global), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(home, "projects", "shop", "config.toml"), []byte("[profiles.project]\nkind = \"claude\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(home, "projects", "shop", "config.toml"), []byte("[profiles.project]\nharness = \"claude\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	binDir := filepath.Join(home, "bin")

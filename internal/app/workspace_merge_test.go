@@ -150,7 +150,7 @@ func (f *workspaceMergeFixture) state() store.State {
 	return legacyState(task)
 }
 
-const localWorkspaceConfig = "[defaults]\ndelivery = \"local\"\nauto_teardown = \"never\"\n"
+const localWorkspaceConfig = "delivery = \"local\"\n[defaults]\nauto_teardown = \"never\"\n"
 
 func TestWorkspacePRPollAndDiscardSkipMemberlessResearch(t *testing.T) {
 	f := newWorkspaceMergeFixture(t, localWorkspaceConfig, []string{"worker"}, []string{"worker"})
@@ -217,7 +217,7 @@ func TestWorkspaceDiscardCaptureBundlesEveryApprovedMemberTip(t *testing.T) {
 }
 
 func TestWorkspaceTeardownRemovesOnlyRecordedMergedPRHeads(t *testing.T) {
-	f := newWorkspaceMergeFixture(t, "[defaults]\ndelivery = \"pr\"\nauto_teardown = \"never\"\n", []string{"backend", "worker"}, []string{"backend", "worker"})
+	f := newWorkspaceMergeFixture(t, "delivery = \"pr\"\n[defaults]\nauto_teardown = \"never\"\n", []string{"backend", "worker"}, []string{"backend", "worker"})
 	ctx := context.Background()
 	repos, err := f.db.TaskRepos(ctx, f.task.ID)
 	if err != nil {
@@ -385,7 +385,7 @@ func TestWorkspaceMergeRefusesMovedMemberBranch(t *testing.T) {
 }
 
 func TestWorkspacePullRequestMemberMergesWhenMerged(t *testing.T) {
-	f := newWorkspaceMergeFixture(t, "[defaults]\ndelivery = \"pr\"\nauto_teardown = \"never\"\n", []string{"worker", "e2e-tool"}, []string{"worker", "e2e-tool"})
+	f := newWorkspaceMergeFixture(t, "delivery = \"pr\"\n[defaults]\nauto_teardown = \"never\"\n", []string{"worker", "e2e-tool"}, []string{"worker", "e2e-tool"})
 	bin := filepath.Join(f.root, "bin")
 	state := filepath.Join(f.root, "gh-view.json")
 	script := "#!/bin/sh\nset -eu\nprintf '%s\\n' \"$*\" >> \"$POSSE_TEST_GH_LOG\"\ncase \"$1 $2\" in\n" +
@@ -498,7 +498,7 @@ func TestWorkspaceBriefsNameKnownMembersAndReviewsInheritThem(t *testing.T) {
 }
 
 func TestWorkspaceMergeShowAndPRInspectNameEachMemberGatedHead(t *testing.T) {
-	f := newWorkspaceMergeFixture(t, "[defaults]\ndelivery = \"pr\"\nauto_teardown = \"never\"\n", []string{"worker"}, []string{"worker"})
+	f := newWorkspaceMergeFixture(t, "delivery = \"pr\"\n[defaults]\nauto_teardown = \"never\"\n", []string{"worker"}, []string{"worker"})
 	bin := filepath.Join(f.root, "bin")
 	state := filepath.Join(f.root, "gh-view.json")
 	script := "#!/bin/sh\nset -eu\ncase \"$1 $2\" in\n" +

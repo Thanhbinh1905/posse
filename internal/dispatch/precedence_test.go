@@ -13,13 +13,13 @@ import (
 
 const precedenceProfiles = `
 [profiles.a]
-kind = "claude"
+harness = "claude"
 [profiles.b]
-kind = "claude"
+harness = "claude"
 [profiles.c]
-kind = "claude"
+harness = "claude"
 [profiles.img]
-kind = "codex"
+harness = "codex"
 `
 
 // TestResolvePrecedenceAcrossGlobalAndProjectConfig covers the precedence in
@@ -39,124 +39,124 @@ func TestResolvePrecedenceAcrossGlobalAndProjectConfig(t *testing.T) {
 	}{
 		{
 			name:     "explicit profile beats every rule and default",
-			global:   "[[dispatch]]\nwhen = \"images\"\nuse = \"img\"\n[dispatch.default]\nuse = \"c\"\n",
-			project:  "[[dispatch]]\ntype = \"change\"\nuse = \"a\"\n",
+			global:   "[[dispatch_rules]]\nwhen = \"images\"\nuse = \"img\"\n[dispatch]\ndefault = \"c\"\n",
+			project:  "[[dispatch_rules]]\ntype = \"change\"\nuse = \"a\"\n",
 			taskType: "change", requested: "b",
 			wantRule: "--profile b", wantUse: "b",
 		},
 		{
 			name:     "single typed unconditional Project rule",
-			project:  "[[dispatch]]\ntype = \"change\"\nuse = \"a\"\n",
+			project:  "[[dispatch_rules]]\ntype = \"change\"\nuse = \"a\"\n",
 			taskType: "change",
 			wantRule: "type=change", wantUse: "a",
 		},
 		{
 			name:     "single generic unconditional global rule",
-			global:   "[[dispatch]]\nuse = \"a\"\n",
+			global:   "[[dispatch_rules]]\nuse = \"a\"\n",
 			taskType: "research",
 			wantRule: "when=", wantUse: "a",
 		},
 		{
 			name:     "typed Project rule beats generic global rule",
-			global:   "[[dispatch]]\nuse = \"b\"\n",
-			project:  "[[dispatch]]\ntype = \"change\"\nuse = \"a\"\n",
+			global:   "[[dispatch_rules]]\nuse = \"b\"\n",
+			project:  "[[dispatch_rules]]\ntype = \"change\"\nuse = \"a\"\n",
 			taskType: "change",
 			wantRule: "type=change", wantUse: "a",
 		},
 		{
 			name:     "typed global rule beats generic Project rule",
-			global:   "[[dispatch]]\ntype = \"change\"\nuse = \"a\"\n",
-			project:  "[[dispatch]]\nuse = \"b\"\n",
+			global:   "[[dispatch_rules]]\ntype = \"change\"\nuse = \"a\"\n",
+			project:  "[[dispatch_rules]]\nuse = \"b\"\n",
 			taskType: "change",
 			wantRule: "type=change", wantUse: "a",
 		},
 		{
 			name:     "typed unconditional rule beats dispatch.default",
-			global:   "[[dispatch]]\ntype = \"change\"\nuse = \"a\"\n[dispatch.default]\nuse = \"c\"\n",
+			global:   "[[dispatch_rules]]\ntype = \"change\"\nuse = \"a\"\n[dispatch]\ndefault = \"c\"\n",
 			taskType: "change",
 			wantRule: "type=change", wantUse: "a",
 		},
 		{
 			name:     "generic unconditional rule beats dispatch.default",
-			global:   "[dispatch.default]\nuse = \"c\"\n",
-			project:  "[[dispatch]]\nuse = \"a\"\n",
+			global:   "[dispatch]\ndefault = \"c\"\n",
+			project:  "[[dispatch_rules]]\nuse = \"a\"\n",
 			taskType: "change",
 			wantRule: "when=", wantUse: "a",
 		},
 		{
 			name:     "dispatch.default alone",
-			global:   "[dispatch.default]\nuse = \"c\"\n",
+			global:   "[dispatch]\ndefault = \"c\"\n",
 			taskType: "research",
 			wantRule: "dispatch.default", wantUse: "c",
 		},
 		{
 			name:     "Project dispatch.default replaces the global one",
-			global:   "[dispatch.default]\nuse = \"c\"\n",
-			project:  "[dispatch.default]\nuse = \"b\"\n",
+			global:   "[dispatch]\ndefault = \"c\"\n",
+			project:  "[dispatch]\ndefault = \"b\"\n",
 			taskType: "research",
 			wantRule: "dispatch.default", wantUse: "b",
 		},
 		{
 			name:     "rules for other types leave dispatch.default",
-			global:   "[[dispatch]]\ntype = \"review\"\nwhen = \"security\"\nuse = \"a\"\n[dispatch.default]\nuse = \"c\"\n",
+			global:   "[[dispatch_rules]]\ntype = \"review\"\nwhen = \"security\"\nuse = \"a\"\n[dispatch]\ndefault = \"c\"\n",
 			taskType: "change",
 			wantRule: "dispatch.default", wantUse: "c",
 		},
 		{
 			name:       "rules for other types without a default require a Profile",
-			global:     "[[dispatch]]\ntype = \"review\"\nuse = \"a\"\n",
+			global:     "[[dispatch_rules]]\ntype = \"review\"\nuse = \"a\"\n",
 			taskType:   "change",
 			candidates: []string{},
 		},
 		{
 			name:       "typed Project rules do not hide a generic global rule",
-			global:     "[[dispatch]]\nwhen = \"images\"\nuse = \"img\"\n",
-			project:    "[[dispatch]]\ntype = \"change\"\nwhen = \"heavy\"\nuse = \"a\"\n[[dispatch]]\ntype = \"change\"\nwhen = \"bug\"\nuse = \"b\"\n",
+			global:     "[[dispatch_rules]]\nwhen = \"images\"\nuse = \"img\"\n",
+			project:    "[[dispatch_rules]]\ntype = \"change\"\nwhen = \"heavy\"\nuse = \"a\"\n[[dispatch_rules]]\ntype = \"change\"\nwhen = \"bug\"\nuse = \"b\"\n",
 			taskType:   "change",
 			candidates: []string{"a@project", "b@project", "img@global"},
 		},
 		{
 			name:       "a conditional generic rule needs a choice beside a typed default",
-			global:     "[[dispatch]]\nwhen = \"images\"\nuse = \"img\"\n",
-			project:    "[[dispatch]]\ntype = \"change\"\nuse = \"a\"\n",
+			global:     "[[dispatch_rules]]\nwhen = \"images\"\nuse = \"img\"\n",
+			project:    "[[dispatch_rules]]\ntype = \"change\"\nuse = \"a\"\n",
 			taskType:   "change",
 			candidates: []string{"img@global", "a@project*"},
 		},
 		{
 			name:       "a conditional typed rule needs a choice beside a typed default",
-			project:    "[[dispatch]]\ntype = \"research\"\nuse = \"a\"\n[[dispatch]]\ntype = \"research\"\nwhen = \"science\"\nuse = \"b\"\n",
+			project:    "[[dispatch_rules]]\ntype = \"research\"\nuse = \"a\"\n[[dispatch_rules]]\ntype = \"research\"\nwhen = \"science\"\nuse = \"b\"\n",
 			taskType:   "research",
 			candidates: []string{"b@project", "a@project*"},
 		},
 		{
 			name:       "dispatch.default is listed as the default beside conditional rules",
-			global:     "[[dispatch]]\nwhen = \"images\"\nuse = \"img\"\n[[dispatch]]\nwhen = \"heavy\"\nuse = \"a\"\n[dispatch.default]\nuse = \"c\"\n",
+			global:     "[[dispatch_rules]]\nwhen = \"images\"\nuse = \"img\"\n[[dispatch_rules]]\nwhen = \"heavy\"\nuse = \"a\"\n[dispatch]\ndefault = \"c\"\n",
 			taskType:   "change",
 			candidates: []string{"img@global", "a@global", "c@global*"},
 		},
 		{
 			name:       "an outranked dispatch.default is not a candidate",
-			global:     "[[dispatch]]\nwhen = \"images\"\nuse = \"img\"\n[dispatch.default]\nuse = \"c\"\n",
-			project:    "[[dispatch]]\ntype = \"change\"\nuse = \"a\"\n",
+			global:     "[[dispatch_rules]]\nwhen = \"images\"\nuse = \"img\"\n[dispatch]\ndefault = \"c\"\n",
+			project:    "[[dispatch_rules]]\ntype = \"change\"\nuse = \"a\"\n",
 			taskType:   "change",
 			candidates: []string{"img@global", "a@project*"},
 		},
 		{
 			name:       "several unconditional typed rules are all defaults",
-			global:     "[[dispatch]]\ntype = \"review\"\nuse = \"a\"\n",
-			project:    "[[dispatch]]\ntype = \"review\"\nuse = \"b\"\n",
+			global:     "[[dispatch_rules]]\ntype = \"review\"\nuse = \"a\"\n",
+			project:    "[[dispatch_rules]]\ntype = \"review\"\nuse = \"b\"\n",
 			taskType:   "review",
 			candidates: []string{"b@project*", "a@global*"},
 		},
 		{
 			name:       "an unconditional array rule offers each Profile as a default",
-			project:    "[[dispatch]]\ntype = \"review\"\nuse = [\"a\", \"b\"]\n",
+			project:    "[[dispatch_rules]]\ntype = \"review\"\nuse = [\"a\", \"b\"]\n",
 			taskType:   "review",
 			candidates: []string{"a@project*", "b@project*"},
 		},
 		{
 			name:       "conditional review rules are never defaults",
-			global:     "[[dispatch]]\nwhen = \"images\"\nuse = \"img\"\n[[dispatch]]\nwhen = \"heavy\"\nuse = \"a\"\n",
+			global:     "[[dispatch_rules]]\nwhen = \"images\"\nuse = \"img\"\n[[dispatch_rules]]\nwhen = \"heavy\"\nuse = \"a\"\n",
 			taskType:   "review",
 			candidates: []string{"img@global", "a@global"},
 		},

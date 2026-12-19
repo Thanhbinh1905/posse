@@ -14,7 +14,7 @@ import (
 
 func TestWorkspaceGitLabMemberMergesOnlyAfterEveryMember(t *testing.T) {
 	t.Setenv("POSSE_TEST_GLAB_BASE_BRANCH", "staging")
-	f := newWorkspaceMergeFixture(t, "[defaults]\ndelivery = \"pr\"\n", []string{"worker", "e2e-tool"}, []string{"worker", "e2e-tool"})
+	f := newWorkspaceMergeFixture(t, "delivery = \"pr\"\n", []string{"worker", "e2e-tool"}, []string{"worker", "e2e-tool"})
 	fake, ok := f.service.Herdr.(*herdr.Fake)
 	if !ok {
 		t.Fatal("fixture does not use the fake Herdr adapter")
@@ -170,7 +170,7 @@ esac
 // publish` before the forge squash-merged it. The Task merges, and its one
 // pr_merged Notice names the declared head.
 func TestWorkspaceGitLabSquashMergeOfUngatedHeadRaisesOneNotice(t *testing.T) {
-	f := newWorkspaceMergeFixture(t, "[defaults]\ndelivery = \"pr\"\n", []string{"worker"}, []string{"worker"})
+	f := newWorkspaceMergeFixture(t, "delivery = \"pr\"\n", []string{"worker"}, []string{"worker"})
 	ctx := context.Background()
 	bin := filepath.Join(f.root, "bin")
 	if err := os.MkdirAll(bin, 0o700); err != nil {
@@ -247,7 +247,7 @@ esac
 // clouddbv1 t24 (#721): the Member's open MR head was rewritten outside `posse
 // publish` after the gate. Green checks on that head never make it merge-ready.
 func TestWorkspaceGitLabOpenMRAtUngatedHeadIsNotMergeReady(t *testing.T) {
-	f := newWorkspaceMergeFixture(t, "[defaults]\ndelivery = \"pr\"\n", []string{"worker"}, []string{"worker"})
+	f := newWorkspaceMergeFixture(t, "delivery = \"pr\"\n", []string{"worker"}, []string{"worker"})
 	ctx := context.Background()
 	bin := filepath.Join(f.root, "bin")
 	if err := os.MkdirAll(bin, 0o700); err != nil {

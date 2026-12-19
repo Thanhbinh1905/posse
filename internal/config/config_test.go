@@ -28,37 +28,37 @@ func TestKnowledgeEnabledByDefaultAndExplicitFalse(t *testing.T) {
 
 func TestLoadMergesProjectOverridesAndPrependsDispatchRules(t *testing.T) {
 	home := t.TempDir()
-	global := `[identity.lead]
+	global := `max_workers = 5
+delivery = "pr"
+[identity]
 name = "Lead"
 language = "vi"
 
 [defaults]
-max_workers = 5
-delivery = "pr"
 gate = ["go test ./..."]
 
 [profiles.deep]
-kind = "claude"
+harness = "claude"
 model = "opus"
 
 [profiles.fast]
-kind = "codex"
+harness = "codex"
 
-[[dispatch]]
+[[dispatch_rules]]
 type = "review"
 use = "deep"
 
-[dispatch.default]
-use = "deep"
+[dispatch]
+default = "deep"
 `
-	project := `[defaults]
-delivery = "local"
+	project := `delivery = "local"
+[defaults]
 gate = ["go test ./...", "go vet ./..."]
 
 [autonomy]
 merge = "auto"
 
-[[dispatch]]
+[[dispatch_rules]]
 type = "change"
 use = "fast"
 `
@@ -130,7 +130,7 @@ func TestHarnessCapabilityDefaultsByKind(t *testing.T) {
 
 func TestGlobalAutonomyIsRejected(t *testing.T) {
 	home := t.TempDir()
-	writeConfig(t, filepath.Join(home, "config.toml"), "[autonomy]\nland='auto'\n")
+	writeConfig(t, filepath.Join(home, "config.toml"), "[autonomy]\nmerge='auto'\n")
 	_, err := Load(home, "")
 	invalid, ok := err.(*InvalidError)
 	if !ok || invalid.Key != "autonomy" {
@@ -140,8 +140,8 @@ func TestGlobalAutonomyIsRejected(t *testing.T) {
 
 func TestLoadRejectsUnknownAndInvalidKeys(t *testing.T) {
 	for _, tc := range []struct{ contents, key string }{
-		{"[defaults]\nmax_workers=0\n", "defaults.max_workers"},
-		{"[defaults]\ndelivery='unsafe'\n", "defaults.delivery"},
+		{"max_workers=0\n", "max_workers"},
+		{"delivery='unsafe'\n", "delivery"},
 		{"[defaults]\nunknown=true\n", "defaults.unknown"},
 	} {
 		t.Run(tc.key, func(t *testing.T) {
@@ -158,7 +158,7 @@ func TestLoadRejectsUnknownAndInvalidKeys(t *testing.T) {
 
 func TestDispatchDefaultOnly(t *testing.T) {
 	home := t.TempDir()
-	writeConfig(t, filepath.Join(home, "config.toml"), "[profiles.fast]\nkind='codex'\n[dispatch.default]\nuse='fast'\n")
+	writeConfig(t, filepath.Join(home, "config.toml"), "[profiles.fast]\nharness='codex'\n[dispatch]\ndefault='fast'\n")
 	cfg, err := Load(home, "")
 	if err != nil {
 		t.Fatal(err)
@@ -184,13 +184,13 @@ func TestProfileModelAndEffortRequireKindTemplatesInTheOwningFile(t *testing.T) 
 			globalPath := filepath.Join(home, "config.toml")
 			global := "[kinds.custom]\nauto_approve_args = []\n"
 			if !testCase.project {
-				global += "\n[profiles.deep]\nkind = \"custom\"\n" + testCase.profile
+				global += "\n[profiles.deep]\nharness = \"custom\"\n" + testCase.profile
 			}
 			writeConfig(t, globalPath, global)
 			wantFile := globalPath
 			if testCase.project {
 				wantFile = filepath.Join(home, "projects", "shop", "config.toml")
-				writeConfig(t, wantFile, "[profiles.deep]\nkind = \"custom\"\n"+testCase.profile)
+				writeConfig(t, wantFile, "[profiles.deep]\nharness = \"custom\"\n"+testCase.profile)
 			}
 			_, err := Load(home, "shop")
 			invalid, ok := err.(*InvalidError)
@@ -230,10 +230,10 @@ func TestProfileFallbackMustNameAKnownProfileWithoutALoop(t *testing.T) {
 		key      string
 		reason   string
 	}{
-		{name: "chain", profiles: "[profiles.a]\nkind = \"claude\"\nfallback = \"b\"\n[profiles.b]\nkind = \"codex\"\nfallback = \"c\"\n[profiles.c]\nkind = \"pi\"\n"},
-		{name: "unknown", profiles: "[profiles.a]\nkind = \"claude\"\nfallback = \"missing\"\n", key: "profiles.a.fallback", reason: "references unknown Profile missing"},
-		{name: "self", profiles: "[profiles.a]\nkind = \"claude\"\nfallback = \"a\"\n", key: "profiles.a.fallback", reason: "fallback chain returns to a"},
-		{name: "loop", profiles: "[profiles.a]\nkind = \"claude\"\nfallback = \"b\"\n[profiles.b]\nkind = \"codex\"\nfallback = \"a\"\n", key: "profiles.a.fallback", reason: "fallback chain returns to a"},
+		{name: "chain", profiles: "[profiles.a]\nharness = \"claude\"\nfallback = \"b\"\n[profiles.b]\nharness = \"codex\"\nfallback = \"c\"\n[profiles.c]\nharness = \"pi\"\n"},
+		{name: "unknown", profiles: "[profiles.a]\nharness = \"claude\"\nfallback = \"missing\"\n", key: "profiles.a.fallback", reason: "references unknown Profile missing"},
+		{name: "self", profiles: "[profiles.a]\nharness = \"claude\"\nfallback = \"a\"\n", key: "profiles.a.fallback", reason: "fallback chain returns to a"},
+		{name: "loop", profiles: "[profiles.a]\nharness = \"claude\"\nfallback = \"b\"\n[profiles.b]\nharness = \"codex\"\nfallback = \"a\"\n", key: "profiles.a.fallback", reason: "fallback chain returns to a"},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			home := t.TempDir()

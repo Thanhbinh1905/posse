@@ -435,7 +435,7 @@ func TestWorkerOwnTaskReadsFromHarnessAndNestedCommands(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	config = append(config, []byte("\n[profiles.pi]\nkind = \"pi\"\n\n[profiles.codex]\nkind = \"codex\"\n")...)
+	config = append(config, []byte("\n[profiles.pi]\nharness = \"pi\"\n\n[profiles.codex]\nharness = \"codex\"\n")...)
 	if err := os.WriteFile(configPath, config, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -528,7 +528,7 @@ func testConfinedWorkerCommands(t *testing.T, workspace bool) {
 		t.Fatal(err)
 	}
 	config = []byte(strings.Replace(string(config), "delivery = \"local\"", "delivery = \"pr\"", 1))
-	config = []byte(strings.Replace(string(config), "[profiles.deep]\nkind = \"claude\"", "[profiles.deep]\nkind = \"codex\"", 1))
+	config = []byte(strings.Replace(string(config), "[profiles.deep]\nharness = \"claude\"", "[profiles.deep]\nharness = \"codex\"", 1))
 	if err := os.WriteFile(configPath, config, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -885,7 +885,7 @@ esac
 	if options.emptyFolder {
 		mergeMode = ""
 	}
-	config := "[lead]\nkind = \"claude\"\n\n[defaults]\n" + mergeMode + "auto_teardown = \"never\"\nmax_workers = 4\n\n[profiles.deep]\nkind = \"claude\"\n\n[dispatch.default]\nuse = \"deep\"\n"
+	config := mergeMode + "max_workers = 4\n[lead]\nharness = \"claude\"\n[defaults]\nauto_teardown = \"never\"\n\n[profiles.deep]\nharness = \"claude\"\n\n[dispatch]\ndefault = \"deep\"\n"
 	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(config), 0o600); err != nil {
 		t.Fatal(err)
 	}

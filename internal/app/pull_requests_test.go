@@ -599,7 +599,7 @@ func TestWorkerPublishesPRToFrozenNonDefaultTarget(t *testing.T) {
 		t.Fatalf("publish did not reuse one PR with frozen target staging: %s", log)
 	}
 
-	if err := os.WriteFile(filepath.Join(f.home, "projects", "shop", "config.toml"), []byte("[defaults]\ndelivery = \"pr\"\ntarget_branch = \"main\"\nauto_teardown = \"finished\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(f.home, "projects", "shop", "config.toml"), []byte("delivery = \"pr\"\ntarget_branch = \"main\"\n[defaults]\nauto_teardown = \"finished\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if code, output, stderr := f.run("signal", "done", "Worker completion summary", "--pr", url); code != 0 {
@@ -652,7 +652,7 @@ func TestWorkerPublishesPRToFrozenNonDefaultTarget(t *testing.T) {
 
 func TestWorkerPublishesSignalsAndLeadGatesWatchesAndMerges(t *testing.T) {
 	f := newPRMergeFixture(t, "pr", stateWorking)
-	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte("[defaults]\ndelivery = \"pr\"\nmerge_method = \"squash\"\nauto_teardown = \"never\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte("delivery = \"pr\"\nmerge_method = \"squash\"\n[defaults]\nauto_teardown = \"never\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	url := "https://github.com/acme/shop/pull/17"
@@ -721,9 +721,9 @@ func TestWorkerPublishAdoptsExistingPR(t *testing.T) {
 func TestWorkerDoneAcceptsMergedPRAfterSourceBranchDeletion(t *testing.T) {
 	fixture := newPRMergeFixture(t, "pr", stateWorking)
 	sandbox := attachPRFixtureSandbox(t, fixture)
-	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte(`[defaults]
-delivery = "pr"
+	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte(`delivery = "pr"
 merge_method = "squash"
+[defaults]
 auto_teardown = "finished"
 `), 0o600); err != nil {
 		t.Fatal(err)
@@ -829,12 +829,12 @@ func TestLeadDoesNotGateMovedWorkerPR(t *testing.T) {
 func TestUpRefusesNoMistakesConfigWithItsReplacement(t *testing.T) {
 	fixture := newPRMergeFixture(t, "pr", stateWorking)
 	configPath := filepath.Join(fixture.home, "config.toml")
-	if err := os.WriteFile(configPath, []byte("[defaults]\ndelivery = \"no-mistakes\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(configPath, []byte("delivery = \"no-mistakes\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	fixture.service.herdrContext = func() bool { return true }
 	code, output, _ := fixture.run("up", "--claude")
-	if code != 1 || !strings.Contains(output, "config_invalid") || !strings.Contains(output, configPath+": defaults.delivery: no-mistakes was removed; use pr") || !strings.Contains(output, "posse config set delivery pr") {
+	if code != 1 || !strings.Contains(output, "config_invalid") || !strings.Contains(output, configPath+": delivery: no-mistakes was removed; use pr") || !strings.Contains(output, "posse config set delivery pr") {
 		t.Fatalf("up did not name the no-mistakes replacement: exit=%d output=%s", code, output)
 	}
 }
@@ -948,7 +948,7 @@ func newPRMergeFixture(t *testing.T, mode string, state store.State) *prMergeFix
 	if err := os.WriteFile(filepath.Join(home, "projects", "shop", "tasks", "t1", "brief.md"), []byte("---\ntype: change\ntitle: E2E Brief title\ndone_when: commit exists\n---\nE2E intent\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("[defaults]\ndelivery = \""+mode+"\"\nmerge_method = \"squash\"\nauto_teardown = \"never\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("delivery = \""+mode+"\"\nmerge_method = \"squash\"\n[defaults]\nauto_teardown = \"never\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	db, err := store.Open(home)

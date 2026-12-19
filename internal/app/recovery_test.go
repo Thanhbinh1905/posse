@@ -105,7 +105,7 @@ func TestRestartLeadUsesDefaultAutoApproveArgsForCodexAndOpenCode(t *testing.T) 
 			if err := os.MkdirAll(home, 0o700); err != nil {
 				t.Fatal(err)
 			}
-			configText := "[lead]\nkind = \"" + kind + "\"\n"
+			configText := "[lead]\nharness = \"" + kind + "\"\n"
 			if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(configText), 0o600); err != nil {
 				t.Fatal(err)
 			}

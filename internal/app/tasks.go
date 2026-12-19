@@ -2460,7 +2460,7 @@ func profileError(err error) error {
 	case "profile_required":
 		if len(profileErr.Candidates) == 0 {
 			help = append(help,
-				"Run `posse config set dispatch.default.use <profile>` to choose a default Profile",
+				"Run `posse config set dispatch.default <profile>` to choose a default Profile",
 				"Run `/posse-setup` to configure available Profiles",
 			)
 		} else {

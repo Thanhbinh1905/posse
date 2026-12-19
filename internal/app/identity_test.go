@@ -91,8 +91,8 @@ func TestIdentityDoesNotAffectWorkerArtifactsOrSidebar(t *testing.T) {
 	}
 	renders := make([]rendered, 0, 2)
 	configs := []string{
-		"[identity.lead]\nname = \"Marshal\"\npersona = \"nautical historian\"\nlanguage = \"vi\"\naddress_user = \"anh\"\n\n[identity.worker]\ndisplay_prefix = \"worker\"\n",
-		"[identity.lead]\nname = \"Archivist\"\npersona = \"formal botanist\"\nlanguage = \"vi\"\naddress_user = \"madame\"\n\n[identity.worker]\ndisplay_prefix = \"acorn\"\n",
+		"[identity]\nname = \"Marshal\"\npersona = \"nautical historian\"\nlanguage = \"vi\"\naddress_user = \"anh\"\n\n[identity.worker]\ndisplay_prefix = \"worker\"\n",
+		"[identity]\nname = \"Archivist\"\npersona = \"formal botanist\"\nlanguage = \"vi\"\naddress_user = \"madame\"\n\n[identity.worker]\ndisplay_prefix = \"acorn\"\n",
 	}
 	brief := dispatch.Brief{Type: "change", Title: task.Title, DoneWhen: "the output is stable", Body: "Make the output stable.\n\nUser intent: \"Keep this exact.\""}
 	launchPath := filepath.Join(home, "projects", project.Name, "tasks", taskIDString(sequence), "launch.md")

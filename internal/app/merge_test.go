@@ -77,7 +77,7 @@ func TestLocalMergeRequiresApprovalAndTeardownAudits(t *testing.T) {
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("[defaults]\ndelivery = \"local\"\nauto_teardown = \"never\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("delivery = \"local\"\n[defaults]\nauto_teardown = \"never\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	db, err := store.Open(home)
@@ -185,8 +185,8 @@ func newMergedLocalTeardownFixture(t *testing.T) (*prMergeFixture, store.Task, c
 	fixture := newPRMergeFixture(t, "local", stateDone)
 	t.Cleanup(func() { _ = fixture.db.Close() })
 	attachPRFixtureSandbox(t, fixture)
-	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte(`[defaults]
-delivery = "local"
+	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte(`delivery = "local"
+[defaults]
 auto_teardown = "finished"
 `), 0o600); err != nil {
 		t.Fatal(err)
@@ -373,7 +373,7 @@ func TestLocalMergeRefusesBranchMovedAfterGate(t *testing.T) {
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("[defaults]\ndelivery = \"local\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("delivery = \"local\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	db, err := store.Open(home)
@@ -452,7 +452,7 @@ func TestTeardownChecksReAdoptedWorkspaceAgainstSandboxBeforeClosing(t *testing.
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("[defaults]\ndelivery = \"local\"\nauto_teardown = \"never\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("delivery = \"local\"\n[defaults]\nauto_teardown = \"never\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	db, err := store.Open(home)

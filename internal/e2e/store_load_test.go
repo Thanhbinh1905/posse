@@ -45,7 +45,7 @@ func runStoreLoadAtWorkerLimit(t *testing.T, withHistory bool) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		limited := strings.Replace(string(configText), "[defaults]\n", fmt.Sprintf("[defaults]\nmax_workers = %d\n", workerCount), 1)
+		limited := fmt.Sprintf("max_workers = %d\n%s", workerCount, configText)
 		if err := os.WriteFile(configPath, []byte(limited), 0o600); err != nil {
 			t.Fatal(err)
 		}

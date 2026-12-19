@@ -19,7 +19,7 @@ func TestCodexLaunchSuppressesUpdatePromptAndInterruptRefuses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	config = []byte(strings.Replace(string(config), "[profiles.deep]\nkind = \"claude\"", "[profiles.deep]\nkind = \"codex\"", 1))
+	config = []byte(strings.Replace(string(config), "[profiles.deep]\nharness = \"claude\"", "[profiles.deep]\nharness = \"codex\"", 1))
 	if err := os.WriteFile(configPath, config, 0o600); err != nil {
 		t.Fatal(err)
 	}

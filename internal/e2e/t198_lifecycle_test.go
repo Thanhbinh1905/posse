@@ -117,7 +117,7 @@ while IFS= read -r line; do :; done
 	for _, dir := range []string{"posse", "home", "claude", "codex", "pi"} {
 		os.MkdirAll(filepath.Join(root, dir), 0700)
 	}
-	config := "[lead]\nkind = \"claude\"\n[defaults]\ndelivery = \"local\"\nauto_teardown = \"never\"\n[profiles.test]\nkind = \"claude\"\n[dispatch.default]\nuse = \"test\"\n"
+	config := "delivery = \"local\"\n[lead]\nharness = \"claude\"\n[defaults]\nauto_teardown = \"never\"\n[profiles.test]\nharness = \"claude\"\n[dispatch]\ndefault = \"test\"\n"
 	os.WriteFile(filepath.Join(root, "posse", "config.toml"), []byte(config), 0600)
 	repo := filepath.Join(root, "repo")
 	os.MkdirAll(repo, 0700)
