@@ -49,6 +49,26 @@ func (db *DB) StartAction(ctx context.Context, projectID, taskID int64, command,
 	if state == StateClosed && command != "teardown" {
 		return ErrStateRace
 	}
+	if command == "relaunch" {
+		var claim struct {
+			LimitID int64 `json:"usage_limit"`
+			Launch  int   `json:"previous_launch"`
+		}
+		if err := json.Unmarshal([]byte(payload), &claim); err != nil {
+			return err
+		}
+		if claim.LimitID != 0 {
+			var eligible bool
+			err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks t WHERE t.id=? AND t.state='active' AND t.launches=?
+ AND NOT EXISTS(SELECT 1 FROM actions a WHERE a.task_id=t.id AND a.kind='relaunch' AND json_extract(a.payload_json,'$.usage_limit')=?))`, taskID, claim.Launch, claim.LimitID).Scan(&eligible)
+			if err != nil {
+				return err
+			}
+			if !eligible {
+				return ErrStateRace
+			}
+		}
+	}
 	bootID, startTime, _ := ProcessIdentityForPID(processID)
 	_, err = tx.ExecContext(ctx, `INSERT INTO actions(project_id,task_id,command,step,owner_pid,owner_boot_id,owner_start_time,updated_at,payload_json) VALUES(?,?,?,?,?,?,?,?,?)`, projectID, taskID, command, step, processID, bootID, startTime, time.Now().UnixMilli(), payload)
 	if err != nil {

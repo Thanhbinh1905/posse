@@ -1759,7 +1759,7 @@ type relaunchResult struct {
 }
 
 func (s *Service) relaunchTask(ctx context.Context, db *store.DB, home string, project store.Project, cfg config.Config, task store.Task, requestedProfile string) (relaunchResult, error) {
-	result, err := s.relaunchTaskAttempt(ctx, db, home, project, cfg, task, requestedProfile, false)
+	result, err := s.relaunchTaskAttempt(ctx, db, home, project, cfg, task, requestedProfile, false, 0)
 	return result, err
 }
 
@@ -1767,7 +1767,7 @@ func relaunchNeedsPlanRevision(plan, revision *store.Plan) bool {
 	return plan != nil && revision != nil && len(revision.ChangedFields(*plan)) > 0
 }
 
-func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home string, project store.Project, cfg config.Config, task store.Task, requestedProfile string, automatic bool) (relaunchResult, error) {
+func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home string, project store.Project, cfg config.Config, task store.Task, requestedProfile string, automatic bool, limitID int64) (relaunchResult, error) {
 	failure := func(err error) (relaunchResult, error) { return relaunchResult{}, err }
 	if err := workerConfinementRequired(cfg.Sandbox.Confine); err != nil {
 		return failure(err)
@@ -1775,6 +1775,9 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 	current, err := db.TaskByID(ctx, project.ID, task.ID)
 	if err != nil {
 		return failure(err)
+	}
+	if limitID != 0 && current.Launches != task.Launches {
+		return failure(store.ErrStateRace)
 	}
 	task = current
 	// A completed Change Task keeps its state, so only an explicit relaunch
@@ -1897,8 +1900,11 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 		return failure(cli.Fail("worker_exited", "Task has no recorded Sandbox or branch"))
 	}
 	launch := task.Launches + 1
-	payload := marshalJSON(map[string]any{"previous_launch": task.Launches, "profile": requestedProfile})
-	intent, err := s.startTaskActionWithPayload(ctx, db, project.ID, task.ID, "relaunch", payload)
+	payload := map[string]any{"previous_launch": task.Launches, "profile": requestedProfile}
+	if limitID != 0 {
+		payload["usage_limit"] = limitID
+	}
+	intent, err := s.startTaskActionWithInitialStep(ctx, db, project.ID, task.ID, "relaunch", marshalJSON(payload), "started", limitID)
 	if err != nil {
 		return failure(cli.Fail("intent_active", "Task already has an unfinished command: "+err.Error()).WithRetry(true))
 	}

@@ -49,13 +49,7 @@ func (s *Service) raiseTaskPostureNotice(ctx context.Context, db *store.DB, proj
 	case slices.Contains(postures, task.Exited):
 		return nil
 	case slices.Contains(postures, task.UsageLimited):
-		full, err := db.TaskByID(ctx, project.ID, row.ID)
-		if err != nil {
-			return err
-		}
-		line, resets := harness.UsageLimit(row.LimitSource, row.LimitData)
-		_, err = s.handleTaskQuotaExhaustion(ctx, db, project, cfg, full, quotaExhaustion{Line: line, Resets: resets})
-		return err
+		return s.raiseQuotaNotice(ctx, db, project, cfg, row)
 	case slices.Contains(postures, task.WaitingForUser):
 		if row.ApprovalID == 0 || now.Sub(time.UnixMilli(row.LastAt)) < approvalWaitAfter {
 			return nil
