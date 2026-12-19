@@ -96,9 +96,7 @@ func TestStartRejectsUnbornWorkspaceMemberBeforeAdmissionOnOldGit(t *testing.T) 
 	service := testService(fixture.home, fixture.fake)
 	cli := service.CLI()
 	cli.Out, cli.ErrOut = output, output
-	if code := cli.Run([]string{"start", "--brief", fixture.brief, "--name", "workspace-git-check"}); code == 0 || !strings.Contains(output.String(), "git_failed") {
-		t.Fatalf("start with Git 2.35 and unborn Workspace member: %d\n%s", code, output.String())
-	}
+	requireFailureCode(t, cli.Run([]string{"start", "--brief", fixture.brief, "--name", "workspace-git-check"}) != 0, output.String(), "git_failed")
 	db, err = store.Open(fixture.home)
 	if err != nil {
 		t.Fatal(err)
@@ -1110,9 +1108,7 @@ func TestRelaunchResumesLegacySessionWithFullProfileArgumentsInSameSandbox(t *te
 		t.Fatalf("relaunch accepted an empty Profile: code=%d output=%s", code, output.String())
 	}
 	output.Reset()
-	if code := cli.Run([]string{"relaunch", "t1", "--profile", "missing"}); code != 1 || !strings.Contains(output.String(), "config_invalid") {
-		t.Fatalf("relaunch accepted an unknown Profile: code=%d output=%s", code, output.String())
-	}
+	requireFailureCode(t, cli.Run([]string{"relaunch", "t1", "--profile", "missing"}) == 1, output.String(), "config_invalid")
 	output.Reset()
 	if code := cli.Run([]string{"relaunch", "t1", "--profile", "fast"}); code != 0 || !strings.Contains(output.String(), "state: active") {
 		t.Fatalf("relaunch failed: code=%d output=%s", code, output.String())

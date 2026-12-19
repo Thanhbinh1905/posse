@@ -63,8 +63,7 @@ func schemaFailure(err error) error {
 	if store.IsBusy(err) {
 		return cli.Fail("store_busy", "the store was busy while opening or migrating the database", "Retry the command").WithRetry(true)
 	}
-	var schema *store.SchemaError
-	if errors.As(err, &schema) {
+	if schema, ok := errors.AsType[*store.SchemaError](err); ok {
 		return cli.Fail("migration_failed", schema.Message, schema.Help)
 	}
 	return err

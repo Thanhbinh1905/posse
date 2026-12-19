@@ -81,9 +81,7 @@ func TestWorkerLaunchLongerThanTTYLineFailsInFishPane(t *testing.T) {
 	start := exec.Command(fixture.binary, "start", "--brief", brief, "--name", "fish-launch")
 	start.Dir, start.Env = fixture.repo, fixture.leadEnv
 	output, err := start.CombinedOutput()
-	if err == nil || !strings.Contains(string(output), "config_invalid") {
-		t.Fatalf("start in a fish pane = %v, want config_invalid:\n%s", err, output)
-	}
+	requireFailureCode(t, err != nil, string(output), "config_invalid")
 	if task := fixture.mustTask(t, "t1"); legacyState(task) != stateFailed {
 		t.Fatalf("Task state = %s, want failed", task.State)
 	}

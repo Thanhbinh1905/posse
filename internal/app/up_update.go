@@ -47,8 +47,7 @@ func (s *Service) up(ctx *axi.Context, args []string) error {
 		_, _ = fmt.Fprintln(ctx.ErrOut, "A newer posse release is available. "+updateInstallHelp+".")
 		return nil
 	}
-	var structured *axi.Error
-	if errors.As(err, &structured) {
+	if structured, ok := errors.AsType[*axi.Error](err); ok {
 		updated := *structured
 		updated.Help = append(append([]string(nil), structured.Help...), updateInstallHelp)
 		return &updated
@@ -58,8 +57,7 @@ func (s *Service) up(ctx *axi.Context, args []string) error {
 
 func (s *Service) upAndStartDaemon(ctx *axi.Context, args upArgs) error {
 	upErr := s.upCore(ctx, args)
-	var structured *axi.Error
-	if upErr != nil && (!errors.As(upErr, &structured) || structured.Code != "lead_exists") {
+	if upErr != nil && !cli.Is(upErr, "lead_exists") {
 		return upErr
 	}
 	db, _, err := s.openDB()

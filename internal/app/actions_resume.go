@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -11,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
@@ -157,8 +157,7 @@ func (s *Service) recoverStartAction(ctx context.Context, db *store.DB, project 
 			return nil
 		}
 		if err := s.deliverLaunchPrompt(ctx, pane.PaneID, "Read "+launchPath+" and follow it."); err != nil {
-			var focused *axi.Error
-			if errors.As(err, &focused) && focused.Code == "pane_focused" {
+			if cli.Is(err, "pane_focused") {
 				task.PaneID = pane.PaneID
 				if err := db.RecordTaskEvent(ctx, task, "launch_deferred"); err != nil {
 					return err

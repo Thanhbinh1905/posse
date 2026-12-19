@@ -165,9 +165,7 @@ func TestResearchDoneSignalDoesNotSavePartialAttachmentSet(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, out, stderr := f.run("signal", "done", "Report ready", "--report", filepath.Join(f.worktree, "report.md"), "--attach", valid, "--attach", outside)
-	if code == 0 || !strings.Contains(out, "usage") {
-		t.Fatalf("done with invalid later attachment exit=%d output=%s error=%s", code, out, stderr)
-	}
+	requireFailureCode(t, code != 0, out, "usage", stderr)
 	saved := filepath.Join(f.home, "projects", "shop", "tasks", "t1", "valid.txt")
 	if _, err := os.Stat(saved); !os.IsNotExist(err) {
 		t.Fatalf("earlier attachment remained after the Signal was refused: %v", err)

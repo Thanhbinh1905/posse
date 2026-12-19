@@ -15,6 +15,13 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
+func requireFailureCode(t *testing.T, failed bool, output, want string) {
+	t.Helper()
+	if !failed || !strings.Contains(output, want) {
+		t.Fatalf("want failure containing %q, got failed=%t output=%s", want, failed, output)
+	}
+}
+
 func runPosseExpectingFailure(t *testing.T, f *workerTabsFixture, dir string, env []string, want string, args ...string) {
 	t.Helper()
 	command := exec.Command(f.binary, args...)

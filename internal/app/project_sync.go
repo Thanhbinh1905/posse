@@ -171,7 +171,10 @@ func (s *Service) syncRepository(ctx context.Context, db *store.DB, project stor
 	defer func() { _ = unix.Flock(int(lock.Fd()), unix.LOCK_UN) }()
 	manager := execution.NewManager(db)
 	if err := manager.EnsureSandboxLeases(ctx); err != nil {
-		return result, resourceLeaseError(err)
+		if reason, ok := resourceConflictReason(err); ok {
+			return result, cli.Fail("worker_limit", reason).WithRetry(true)
+		}
+		return result, err
 	}
 	canonicalRoot, err := execution.CanonicalPath(target.Root)
 	if err != nil {

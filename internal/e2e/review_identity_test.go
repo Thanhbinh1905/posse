@@ -127,9 +127,7 @@ func runReviewIdentityCLI(t *testing.T, fixture *prLifecycleFixture, args ...str
 
 func requireReviewIdentityRefusal(t *testing.T, code int, output string) {
 	t.Helper()
-	if code != 1 || !strings.Contains(output, "brief_invalid") {
-		t.Fatalf("expected review independence refusal, got code=%d\n%s", code, output)
-	}
+	requireFailureCode(t, code == 1, output, "brief_invalid")
 }
 
 func TestFinishedReviewTaskReleasesIgnoredCacheAndMount(t *testing.T) {

@@ -64,7 +64,7 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 	}
 	brief, err := dispatch.ParseBriefText(string(briefData))
 	if err != nil {
-		return briefError(err)
+		return cli.Fail("brief_invalid", err.Error())
 	}
 	if project.IsDirectory() {
 		return executionUnavailable(project)
@@ -82,10 +82,10 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 		name = defaultTaskName(brief.Title)
 	}
 	if err := validateWorkerName(name); err != nil {
-		return invalidWorkerNameFailure(name, err)
+		return cli.Fail("usage", err.Error(), "Retry with `--name "+workerNameRetrySuggestion(name)+"` (lowercase kebab-case, at most 24 characters), or omit `--name` for an automatic name")
 	}
 	if hasLandedPrerequisite(brief.After) && brief.Type != "change" {
-		return briefError(&dispatch.BriefError{Field: "after", Reason: "landed prerequisites are valid only for Change Tasks"})
+		return cli.Fail("brief_invalid", "after: landed prerequisites are valid only for Change Tasks")
 	}
 	unmetDependencies, err := db.UnmetTaskDependencies(ctx.Context, project.ID, brief.After)
 	if err != nil {
@@ -130,7 +130,7 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 
 	mode, autonomy, err := dispatch.ResolveDelivery(tightening, deliveryDefault, cfg.Autonomy, choice != nil)
 	if err != nil {
-		return briefError(err)
+		return cli.Fail("brief_invalid", err.Error())
 	}
 
 	if brief.Type == "change" && mode == "greenhouse" && !project.IsWorkspace() {
@@ -170,8 +170,8 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 			if reviewed.Branch == "" {
 				return cli.Fail("brief_invalid", "the reviewed Task has no branch to inspect")
 			}
-			if err := reviewableChange(reviewed); err != nil {
-				return err
+			if !reviewed.Done() {
+				return cli.Fail("brief_invalid", fmt.Sprintf("Change Task %s is %s; a Review Task targets a completed Change revision", taskIDString(reviewed.Seq), reviewed.State), "Wait until the Change Task is done, then dispatch the Review")
 			}
 			reviewTargets, err = changeCandidateTargets(ctx.Context, db, project, reviewed)
 			if err != nil {
@@ -726,11 +726,6 @@ func validateWorkerName(name string) error {
 	return nil
 }
 
-func invalidWorkerNameFailure(name string, cause error) error {
-	retryName := workerNameRetrySuggestion(name)
-	return cli.Fail("usage", cause.Error(), "Retry with `--name "+retryName+"` (lowercase kebab-case, at most 24 characters), or omit `--name` for an automatic name")
-}
-
 func workerNameRetrySuggestion(name string) string {
 	slug := strings.Join(titleWordPattern.FindAllString(strings.ToLower(name), -1), "-")
 	limit := maxWorkerNameLength - len(workerRetryNameSuffix)
@@ -915,7 +910,7 @@ func (s *Service) waitAgent(ctx context.Context, paneID string, anyStatus bool) 
 				}
 			}
 		} else if failure, ok := err.(*herdr.Error); readyCtx.Err() == nil && (!ok || (failure.Code != "agent_not_found" && failure.Code != "agent_not_ready" && failure.Code != "herdr_unavailable")) {
-			return cli.Fail("herdr_unavailable", "Herdr agent.get readiness poll failed: "+err.Error(), "Run `posse update --integrations --check` to inspect Herdr connectivity").WithRetry(true)
+			return cli.Fail("herdr_unavailable", "Herdr agent.get readiness poll failed: "+err.Error()).WithRetry(true)
 		} else if ok && failure.Code == "herdr_unavailable" {
 			lastErr = err
 		}
@@ -1157,8 +1152,7 @@ func (s *Service) send(ctx *axi.Context, args []string) (returnErr error) {
 		if returnErr == nil {
 			return
 		}
-		var structured *axi.Error
-		if errors.As(returnErr, &structured) {
+		if _, ok := errors.AsType[*axi.Error](returnErr); ok {
 			return
 		}
 		if store.IsBusy(returnErr) {
@@ -2499,14 +2493,6 @@ func candidateHelp(candidate dispatch.Candidate) string {
 		line += " default"
 	}
 	return line
-}
-
-func briefError(err error) error {
-	var briefErr *dispatch.BriefError
-	if !errors.As(err, &briefErr) {
-		return cli.Fail("brief_invalid", err.Error())
-	}
-	return cli.Fail("brief_invalid", briefErr.Field+": "+briefErr.Reason)
 }
 
 func taskIDString(sequence int) string { return fmt.Sprintf("t%d", sequence) }

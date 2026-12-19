@@ -564,8 +564,7 @@ func pathInside(path, root string) bool {
 }
 
 func missingPaneError(err error) bool {
-	var axiErr *axi.Error
-	if errors.As(err, &axiErr) {
+	if axiErr, ok := errors.AsType[*axi.Error](err); ok {
 		return axiErr.Code == "pane_not_found" || axiErr.Code == "herdr_not_found"
 	}
 	var herdrErr *herdr.Error
@@ -575,17 +574,12 @@ func missingPaneError(err error) bool {
 	return herdrErr.Code == "pane_not_found" || herdrErr.Code == "tab_not_found" || herdrErr.Code == "workspace_not_found" || herdrErr.Code == "not_found"
 }
 
-func teardownContention(cause error) error {
-	return cli.Fail("store_busy", cause.Error(), "Retry the command after the store is available").WithRetry(true)
-}
-
 func (s *Service) teardownIncomplete(ctx context.Context, db *store.DB, project store.Project, task store.Task, step string, cause error) error {
 	if store.IsOnlyBusy(cause) {
-		return teardownContention(cause)
+		return cli.Fail("store_busy", cause.Error()).WithRetry(true)
 	}
 	help, retryable := []string{}, true
-	var structured *axi.Error
-	if errors.As(cause, &structured) {
+	if structured, ok := errors.AsType[*axi.Error](cause); ok {
 		retryable = structured.Retryable
 		help = append(help, structured.Help...)
 	}
@@ -595,12 +589,8 @@ func (s *Service) teardownIncomplete(ctx context.Context, db *store.DB, project 
 
 func (s *Service) teardownDiscardIncomplete(ctx context.Context, db *store.DB, project store.Project, task store.Task, step string, cause error) error {
 	if store.IsOnlyBusy(cause) {
-		return teardownContention(cause)
+		return cli.Fail("store_busy", cause.Error()).WithRetry(true)
 	}
-	retryable := true
-	var structured *axi.Error
-	if errors.As(cause, &structured) {
-		retryable = structured.Retryable
-	}
-	return cli.Fail("teardown_incomplete", cause.Error(), "Repair the failed "+step+" step, then retry `posse close "+taskIDString(task.Seq)+" --discard --user-approved \"<User's original words>\"`").WithRetry(retryable)
+	structured, ok := errors.AsType[*axi.Error](cause)
+	return cli.Fail("teardown_incomplete", cause.Error(), "Repair the failed "+step+" step, then retry `posse close "+taskIDString(task.Seq)+" --discard --user-approved \"<User's original words>\"`").WithRetry(!ok || structured.Retryable)
 }

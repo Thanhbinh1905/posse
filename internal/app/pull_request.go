@@ -144,8 +144,7 @@ func prDetails(ctx context.Context, db *store.DB, project store.Project, task st
 	}
 	brief, err := readTaskBrief(home, project, task)
 	if err != nil {
-		var failure *axi.Error
-		if errors.As(err, &failure) {
+		if failure, ok := errors.AsType[*axi.Error](err); ok {
 			return "", "", failure
 		}
 		return "", "", cli.Fail("brief_invalid", "could not read the Task Brief for the pull request body: "+err.Error())

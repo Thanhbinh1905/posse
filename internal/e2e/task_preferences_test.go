@@ -139,9 +139,8 @@ func TestTaskPreferenceRefusalsHaveNoTaskEffects(t *testing.T) {
 	if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: No origin\ndone_when: checked\ndelivery: pr\n---\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if code, output := runReviewIdentityCLI(t, f, "start", "--brief", brief, "--name", "no-origin", "--profile", "author"); code != 1 || !strings.Contains(output, "git_failed") {
-		t.Fatalf("PR without Git remote: %d %s", code, output)
-	}
+	code, output := runReviewIdentityCLI(t, f, "start", "--brief", brief, "--name", "no-origin", "--profile", "author")
+	requireFailureCode(t, code == 1, output, "git_failed")
 }
 
 func TestAuthorizedFeatureBranchChoiceKeepsDefaultAndSurvivesRestart(t *testing.T) {

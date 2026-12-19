@@ -369,9 +369,8 @@ func TestPRMergeUsesPRTitleInsteadOfItsSingleCommitMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if code, output, _ := fixture.run("merge", "t1", "--execute"); code != 1 || !strings.Contains(output, "merge_needs_approval") {
-		t.Fatalf("merge without approval exit=%d output=%s", code, output)
-	}
+	code, output, _ := fixture.run("merge", "t1", "--execute")
+	requireFailureCode(t, code == 1, output, "merge_needs_approval")
 	if code, output, errOutput := fixture.run("merge", "t1", "--execute", "--user-approved", "User approved this PR"); code != 0 {
 		t.Fatalf("approved PR merge exit=%d output=%s error=%s", code, output, errOutput)
 	}
@@ -399,9 +398,7 @@ func TestPRMergeRequiresGreenObservationForGatedHead(t *testing.T) {
 	fixture.setGHHead(t, task.GatedSHA)
 
 	code, output, _ := fixture.run("merge", "t1", "--execute")
-	if code != 1 || !strings.Contains(output, "merge_checks_not_green") {
-		t.Fatalf("merge without an observation exit=%d output=%s", code, output)
-	}
+	requireFailureCode(t, code == 1, output, "merge_checks_not_green")
 	pending := store.PRObservation{
 		ProjectID: fixture.project.ID, TaskID: task.ID, PRURL: task.PRURL,
 		HeadSHA: task.GatedSHA, State: "OPEN", Checks: marshalJSON(checkSnapshot{State: "PENDING"}),
@@ -412,9 +409,7 @@ func TestPRMergeRequiresGreenObservationForGatedHead(t *testing.T) {
 	}
 
 	code, output, _ = fixture.run("merge", "t1", "--execute", "--user-approved", "User approved this PR")
-	if code != 1 || !strings.Contains(output, "merge_checks_not_green") {
-		t.Fatalf("merge with pending checks exit=%d output=%s", code, output)
-	}
+	requireFailureCode(t, code == 1, output, "merge_checks_not_green")
 	if approved, err := fixture.db.HasApproval(context.Background(), task.ID, "merge"); err != nil || approved {
 		t.Fatalf("pending checks recorded merge approval: approved=%v err=%v", approved, err)
 	}
@@ -434,9 +429,7 @@ func TestPRMergeRequiresGreenObservationForGatedHead(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, output, _ = fixture.run("merge", "t1", "--execute", "--user-approved", "User approved this PR")
-	if code != 1 || !strings.Contains(output, "merge_checks_not_green") {
-		t.Fatalf("merge with a green observation of a different head exit=%d output=%s", code, output)
-	}
+	requireFailureCode(t, code == 1, output, "merge_checks_not_green")
 	log, err = os.ReadFile(fixture.ghLog)
 	if err != nil || strings.Contains(string(log), "pr merge") {
 		t.Fatalf("PR with a different latest head observation was merged: log=%q err=%v", log, err)
@@ -699,9 +692,8 @@ func TestWorkerPublishesSignalsAndLeadGatesWatchesAndMerges(t *testing.T) {
 	if countNoticeKind(notices, "merge_ready") != 1 {
 		t.Fatalf("PR watch missed checks and review: %+v", notices)
 	}
-	if code, output, _ := f.run("merge", "t1", "--execute"); code != 1 || !strings.Contains(output, "merge_needs_approval") {
-		t.Fatalf("merge without approval: %d %s", code, output)
-	}
+	code, output, _ := f.run("merge", "t1", "--execute")
+	requireFailureCode(t, code == 1, output, "merge_needs_approval")
 	if code, output, stderr := f.run("merge", "t1", "--execute", "--user-approved", "User approved the PR"); code != 0 {
 		t.Fatalf("merge: %d %s %s", code, output, stderr)
 	}
@@ -809,9 +801,8 @@ func TestClosedWorkerPRMustBeReplacedBeforeRemerge(t *testing.T) {
 	if err := f.service.pollProjectPullRequests(context.Background(), f.db, f.project, cfg, true); err != nil {
 		t.Fatal(err)
 	}
-	if code, out, _ := f.run("merge", "t1", "--execute", "--user-approved", "merge it"); code != 1 || !strings.Contains(out, "pr_state_changed") {
-		t.Fatalf("relied on closed Worker PR: %d %s", code, out)
-	}
+	code, out, _ := f.run("merge", "t1", "--execute", "--user-approved", "merge it")
+	requireFailureCode(t, code == 1, out, "pr_state_changed")
 	task, _ := f.db.Task(context.Background(), f.project.ID, "t1")
 	if task.PRURL != url || legacyState(task) != stateMerging {
 		t.Fatalf("discarded closed PR URL: %+v", task)
@@ -827,9 +818,8 @@ func TestLeadDoesNotGateMovedWorkerPR(t *testing.T) {
 		t.Fatalf("done: %d %s", code, output)
 	}
 	f.setGHHead(t, strings.Repeat("f", 40))
-	if code, output, _ := f.run("merge", "t1", "--execute", "--user-approved", "merge it"); code != 1 || !strings.Contains(output, "merge_head_mismatch") {
-		t.Fatalf("gated moved PR: %d %s", code, output)
-	}
+	code, output, _ := f.run("merge", "t1", "--execute", "--user-approved", "merge it")
+	requireFailureCode(t, code == 1, output, "merge_head_mismatch")
 	task, _ := f.db.Task(context.Background(), f.project.ID, "t1")
 	if legacyState(task) != stateDone || task.GatedSHA != "" {
 		t.Fatalf("moved PR reached merging: %+v", task)

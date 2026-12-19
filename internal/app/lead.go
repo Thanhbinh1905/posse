@@ -357,7 +357,7 @@ func (s *Service) upCore(ctx *axi.Context, parsed upArgs) (returnErr error) {
 		return cli.Fail("config_invalid", "unknown Lead agent kind "+kind, "Choose a configured kind from `posse config show --effective`")
 	}
 	if s.Herdr == nil {
-		return cli.Fail("herdr_unavailable", "Herdr adapter is not configured").WithRetry(true)
+		return cli.Fail("herdr_unavailable", "").WithRetry(true)
 	}
 	if err := s.Herdr.CheckProtocol(ctx.Context); err != nil {
 		return herdrError(err)
@@ -405,7 +405,7 @@ func (s *Service) upCore(ctx *axi.Context, parsed upArgs) (returnErr error) {
 			remaining = 0
 		}
 		message := fmt.Sprintf("Project %s Lead start is held by %s (pid %d), claimed at %s; claim expires at %s (in %s)", project.Name, claim.Holder, claim.PID, time.UnixMilli(claim.ClaimedAt).Format(time.RFC3339), expiresAt.Format(time.RFC3339), remaining)
-		return cli.Fail("lead_starting", message, "Wait for the current Lead start to finish, then run `posse up` again").WithRetry(true)
+		return cli.Fail("lead_starting", message).WithRetry(true)
 	}
 	defer func() {
 		releaseCtx, cancel := context.WithTimeout(context.Background(), 8*time.Second)

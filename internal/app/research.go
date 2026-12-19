@@ -118,10 +118,6 @@ func (s *Service) resolveResearchParent(ctx context.Context, db *store.DB) (rese
 	return parent, nil
 }
 
-func researchParentFailure() error {
-	return cli.Fail("task_not_found", "research children need a Posse Lead or Worker parent", "Run from the Lead pane or a Worker pane of a registered Project")
-}
-
 // researchDirectory holds an attempt's prompt, bounded event log, result and
 // harness session files. It lives under POSSE_HOME, never in the checkout.
 func researchDirectory(home, project string, id int64) string {
@@ -248,21 +244,9 @@ func regularFileExists(path string) bool {
 func (s *Service) researchConfig(home string, project store.Project) (config.Config, error) {
 	cfg, err := config.Load(home, project.Name)
 	if err != nil {
-		return config.Config{}, configFailure(err)
+		return config.Config{}, configError(err)
 	}
 	return cfg, nil
-}
-
-func configFailure(err error) error {
-	var migration *config.MigrationError
-	if errors.As(err, &migration) {
-		return configError(err)
-	}
-	var invalid *config.InvalidError
-	if errors.As(err, &invalid) {
-		return cli.Fail("config_invalid", err.Error(), "Run `posse config show --effective` to inspect configuration")
-	}
-	return err
 }
 
 // researchView renders one attempt for CLI output.

@@ -233,7 +233,7 @@ func (s *Service) mergeTask(ctx *axi.Context, db *store.DB, project store.Projec
 		return ctx.Print(axi.Object{{Key: "task", Value: id}, {Key: "state", Value: "merged"}, {Key: "merged_ref", Value: task.MergedRef}, {Key: "result", Value: "Task is already merged"}})
 	}
 	if !task.Done() {
-		return cli.Fail("merge_not_current", "Task needs a current done before Merge", "Run `posse status "+id+"` to inspect its state")
+		return cli.Fail("merge_not_current", "", "Run `posse status "+id+"` to inspect its state")
 	}
 	if execute && quote == "" {
 		if quote, err = db.ApprovedMergeQuote(ctx.Context, task.ID); err != nil {
@@ -242,7 +242,7 @@ func (s *Service) mergeTask(ctx *axi.Context, db *store.DB, project store.Projec
 	}
 	cfg, err := config.LoadReadOnly(s.Home, project.Name)
 	if err != nil {
-		return configFailure(err)
+		return configError(err)
 	}
 	if execute && !mergeAuthorityAtAction(task, plan, cfg) && quote == "" {
 		return cli.Fail("merge_needs_approval", "")
@@ -263,7 +263,7 @@ func (s *Service) mergeTask(ctx *axi.Context, db *store.DB, project store.Projec
 	action, err := s.startTaskActionWithPayload(ctx.Context, db, project.ID, task.ID, mergeAction, marshalJSON(map[string]any{"user_quote": quote}))
 	if err != nil {
 		if store.IsOnlyBusy(err) {
-			return cli.Fail("store_busy", "the store was busy while recording the merge action", "Retry the command after the store is available").WithRetry(true)
+			return cli.Fail("store_busy", "the store was busy while recording the merge action").WithRetry(true)
 		}
 		return cli.Fail("intent_active", "Task already has an unfinished command: "+err.Error()).WithRetry(true)
 	}
@@ -357,8 +357,7 @@ func (s *Service) mergeTask(ctx *axi.Context, db *store.DB, project store.Projec
 		}
 		if m.repo == nil {
 			gated := task.GatedSHA
-			var failure *axi.Error
-			if errors.As(mergeErr, &failure) && failure.Code == "merge_head_mismatch" {
+			if cli.Is(mergeErr, "merge_head_mismatch") {
 				gated = ""
 			}
 			if err := db.SetTaskGatedSHA(ctx.Context, task.ID, gated); err != nil {
@@ -475,8 +474,7 @@ func (s *Service) teardownMergedTask(ctx context.Context, db *store.DB, project 
 	if err == nil {
 		return result, result.AlreadyTornDown, nil
 	}
-	var commandError *axi.Error
-	if !errors.As(err, &commandError) || commandError.Code != "intent_active" {
+	if !cli.Is(err, "intent_active") {
 		return result, false, err
 	}
 	activeError := err

@@ -90,7 +90,7 @@ func (s *Service) researchStart(ctx *axi.Context, args []string) error {
 	defer db.Close()
 	parent, err := s.resolveResearchParent(ctx.Context, db)
 	if errors.Is(err, errResearchParentUnknown) {
-		return researchParentFailure()
+		return cli.Fail("task_not_found", "research children need a Posse Lead or Worker parent", "Run from the Lead pane or a Worker pane of a registered Project")
 	}
 	if err != nil {
 		return err

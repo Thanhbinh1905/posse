@@ -289,7 +289,7 @@ func (s *Service) submitClaimedMessage(ctx context.Context, db *store.DB, task s
 	check := func(snapshot herdr.Snapshot) error {
 		pane, found := findAppPane(snapshot.Panes, paneID, task.PaneLabel)
 		if !found || pane.PaneID != paneID {
-			return cli.Fail("message_not_ready", "Worker is not ready for this message").WithRetry(true)
+			return cli.Fail("message_not_ready", "").WithRetry(true)
 		}
 		var err error
 		pane, _, err = s.piCompactingPane(ctx, pane)
@@ -297,7 +297,7 @@ func (s *Service) submitClaimedMessage(ctx context.Context, db *store.DB, task s
 			return err
 		}
 		if queuedMessageReason(task, message, pane, snapshot, cfg, allowFocused) != "" {
-			return cli.Fail("message_not_ready", "Worker is not ready for this message").WithRetry(true)
+			return cli.Fail("message_not_ready", "").WithRetry(true)
 		}
 		if err := s.verifyWorkerForeground(ctx, paneID, pane.Agent); err != nil {
 			return err
@@ -320,7 +320,7 @@ func (s *Service) submitClaimedMessage(ctx context.Context, db *store.DB, task s
 			return err
 		}
 		if response.Explain.State == "blocked" || response.Explain.State == "unknown" && !response.Explain.ScreenDetectionSkipped {
-			return cli.Fail("agent_ui_unknown", "Worker input is in a dialog or an unrecognized UI").WithRetry(true)
+			return cli.Fail("agent_ui_unknown", "").WithRetry(true)
 		}
 		if response.Explain.ScreenDetectionSkipped {
 			// Pi's native status remains idle while its model picker is open;
@@ -338,7 +338,7 @@ func (s *Service) submitClaimedMessage(ctx context.Context, db *store.DB, task s
 				return err
 			}
 			if screen.Read.Text == "" || inputDialogVisible(screen.Read.Text) {
-				return cli.Fail("agent_ui_unknown", "Worker input is in a dialog or an unrecognized UI").WithRetry(true)
+				return cli.Fail("agent_ui_unknown", "").WithRetry(true)
 			}
 		}
 		if pane.Agent == "claude" {
@@ -361,7 +361,7 @@ func (s *Service) submitClaimedMessage(ctx context.Context, db *store.DB, task s
 		return s.typeIntoBeforeWithSubmissionGate(ctx, paneID, method, params, check, beforeSend, nil, allowFocused)
 	}
 	promptErr := send(ctx, "agent.prompt", params, beforePrompt)
-	if promptErr != nil && submitting && confirmTurn && isPromptStall(promptErr) {
+	if promptErr != nil && submitting && confirmTurn && cli.Is(promptErr, "agent_timeout") {
 		promptErr = s.confirmMessageSubmitted(ctx, paneID, send)
 	}
 	if err := promptErr; err != nil {
@@ -436,7 +436,7 @@ func (s *Service) confirmMessageSubmitted(ctx context.Context, paneID string, se
 		if lastErr == nil {
 			return nil
 		}
-		if !isPromptStall(lastErr) {
+		if !cli.Is(lastErr, "agent_timeout") {
 			return lastErr
 		}
 	}
@@ -446,15 +446,7 @@ func (s *Service) confirmMessageSubmitted(ctx context.Context, paneID string, se
 // inputGuardRefusal reports an error from the checks that run before Posse
 // types into a pane. Nothing reached the pane, so the caller may wait instead.
 func inputGuardRefusal(err error) bool {
-	var failure *axi.Error
-	if !errors.As(err, &failure) {
-		return false
-	}
-	switch failure.Code {
-	case "pane_focused", "agent_blocked", "agent_ui_unknown", "message_not_ready":
-		return true
-	}
-	return false
+	return cli.Is(err, "pane_focused", "agent_blocked", "agent_ui_unknown", "message_not_ready")
 }
 
 func clipRunes(value string, limit int) string {

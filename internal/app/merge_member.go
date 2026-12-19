@@ -31,8 +31,8 @@ func (s *Service) mergeMember(ctx context.Context, db *store.DB, cfg config.Conf
 	if err != nil {
 		return "", err
 	}
-	if err := validateForgeMergeMethod(forge, cfg); err != nil {
-		return "", err
+	if forge.Kind == "gitlab" && cfg.Defaults.MergeMethod == "rebase" {
+		return "", cli.Fail("gh_failed", "GitLab cannot use defaults.merge_method = rebase for pushed Task branches", "Set defaults.merge_method to squash or merge for this Project")
 	}
 	number, err := forgeReference(m.task.PRURL, forge)
 	if err != nil {
@@ -49,7 +49,7 @@ func (s *Service) mergeMember(ctx context.Context, db *store.DB, cfg config.Conf
 		return "", cli.Fail("pr_state_changed", m.label()+"the pull request was closed without merging")
 	}
 	if head != m.head {
-		return "", cli.Fail("merge_head_mismatch", m.label()+"pull request head "+shortSHA(head)+" is not the head "+shortSHA(m.head)+" declared at done", "Ask the Worker to signal done again at the head it wants merged")
+		return "", cli.Fail("merge_head_mismatch", m.label()+"pull request head "+shortSHA(head)+" is not the head "+shortSHA(m.head)+" declared at done")
 	}
 	observation, err := memberObservation(ctx, db, task, m)
 	if err != nil {
@@ -59,7 +59,7 @@ func (s *Service) mergeMember(ctx context.Context, db *store.DB, cfg config.Conf
 		return "", errMergeDeferred
 	}
 	if !observationReady(observation, m.task.PRURL, m.head) {
-		return "", cli.Fail("merge_checks_not_green", m.label()+"required checks are not green at the declared head "+shortSHA(m.head), "Wait for `merge_ready` before retrying")
+		return "", cli.Fail("merge_checks_not_green", m.label()+"required checks are not green at the declared head "+shortSHA(m.head))
 	}
 	if m.task.MergeMode == "greenhouse" {
 		if err := greenhouseCIReady(ctx, s.Home, m.task.WorktreePath, m.head); err != nil {
@@ -163,7 +163,7 @@ func greenhouseCIReady(ctx context.Context, home, worktree, head string) error {
 func mergeLocalMember(ctx context.Context, m mergeMember) (string, error) {
 	root := m.project.Root
 	if tip, err := gitOutput(ctx, m.mirror, "rev-parse", "refs/heads/"+m.task.Branch); err == nil && tip != m.head {
-		return "", cli.Fail("merge_head_mismatch", m.label()+"Task branch "+shortSHA(tip)+" is not the head "+shortSHA(m.head)+" declared at done", "Ask the Worker to signal done again at the head it wants merged")
+		return "", cli.Fail("merge_head_mismatch", m.label()+"Task branch "+shortSHA(tip)+" is not the head "+shortSHA(m.head)+" declared at done")
 	}
 	lock, err := acquireRepositorySyncLock(ctx, root)
 	if err != nil {

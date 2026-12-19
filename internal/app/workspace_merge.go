@@ -44,10 +44,6 @@ func workspaceMembers(ctx context.Context, db *store.DB, project store.Project, 
 	return members, nil
 }
 
-func memberFailure(repo string, err error) error {
-	return fmt.Errorf("%s: %w", repo, err)
-}
-
 func releaseProjectPRPollWithRetry(db *store.DB, projectID int64, token string) {
 	ctx, cancel := context.WithTimeout(context.Background(), store.PRPollClaimLease)
 	err := db.ReleasePRPoll(ctx, projectID, token)
@@ -79,7 +75,7 @@ func settleUnchangedWorkspaceMembers(ctx context.Context, db *store.DB, members 
 		}
 		commits, err := gitOutput(ctx, member.task.WorktreePath, "rev-list", "--count", member.repo.BaseRef+"..HEAD")
 		if err != nil {
-			return memberFailure(member.repo.Repo, err)
+			return fmt.Errorf("%s: %w", member.repo.Repo, err)
 		}
 		state := store.TaskRepoOpen
 		if commits == "0" {
@@ -178,7 +174,7 @@ func (s *Service) removeWorkspaceBranches(ctx context.Context, db *store.DB, pro
 			}
 		}
 		if _, err := gitOutput(ctx, target.Root, "update-ref", "-d", ref, sha); err != nil {
-			return removed, memberFailure(repo.Repo, err)
+			return removed, fmt.Errorf("%s: %w", repo.Repo, err)
 		}
 		removed = true
 	}

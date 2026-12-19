@@ -112,13 +112,6 @@ func forgeProbeTimeoutError(host string) error {
 	return cli.Fail("gh_failed", "forge CLI timed out for host "+host, "Check forge CLI connectivity and authentication for this host").WithRetry(true)
 }
 
-func validateForgeMergeMethod(forge repositoryForge, cfg config.Config) error {
-	if forge.Kind == "gitlab" && cfg.Defaults.MergeMethod == "rebase" {
-		return cli.Fail("gh_failed", "GitLab cannot use defaults.merge_method = rebase for pushed Task branches", "Set defaults.merge_method to squash or merge for this Project")
-	}
-	return nil
-}
-
 func remoteRepository(value string) (string, string, error) {
 	remote := strings.TrimSpace(value)
 	var host, path string

@@ -95,9 +95,7 @@ func TestDirectoryProjectRefusesExecutionWithoutCreatingTasks(t *testing.T) {
 		{"start", "--brief", brief, "--name", "edit-ideas"},
 		{"start", "--brief", brief, "--name", "edit-ideas", "--queue"},
 	} {
-		if code := harness.run(args...); code == 0 || !strings.Contains(harness.out.String(), "not_in_project") {
-			t.Fatalf("%v was not refused as not_in_project: %d\n%s", args, code, harness.out.String())
-		}
+		requireFailureCode(t, harness.run(args...) != 0, harness.out.String(), "not_in_project")
 	}
 	if code := harness.run("start", "--brief", inPlace, "--name", "edit-ideas", "--user-approved", "edit it in place"); code == 0 || !strings.Contains(harness.out.String(), "in-place execution was removed") {
 		t.Fatalf("in-place start was not refused: %d\n%s", code, harness.out.String())

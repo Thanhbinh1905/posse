@@ -2,20 +2,13 @@ package app
 
 import (
 	"context"
-	"errors"
 	"time"
 
-	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
 var teardownWaitTimeout = 10 * time.Second
-
-func isTeardownInProgress(err error) bool {
-	var failure *axi.Error
-	return errors.As(err, &failure) && failure.Code == "teardown_in_progress"
-}
 
 // A second CLI must not display a half-torn-down merged Task while another
 // process owns its teardown intent. Wait for its outcome or report progress.

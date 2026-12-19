@@ -133,7 +133,7 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 			if err := db.RecordHarnessEvent(ctx.Context, "posse", "done_refused", "done_refused", "", project.Name, taskIDString(task.Seq), "", string(payload)); err != nil {
 				return err
 			}
-			return cli.Fail("skills_unused", "configured skills have 0 recorded uses: "+quotedSkillNames(unused), "Invoke each skill at its step, then declare done again; `posse brief` lists the steps")
+			return cli.Fail("skills_unused", "configured skills have 0 recorded uses: "+quotedSkillNames(unused))
 		} else if !skillUsesKnown(home, project, task) {
 			facts = append(facts, "skills_unverified")
 		}

@@ -232,7 +232,7 @@ func (s *Service) runSetup(ctx context.Context, home, manifestPath string, manif
 		return run, err
 	}
 	if s.Herdr == nil {
-		return run, cli.Fail("herdr_unavailable", "Herdr adapter is not configured").WithRetry(true)
+		return run, cli.Fail("herdr_unavailable", "").WithRetry(true)
 	}
 	run.inspection, err = s.inspectSetup(ctx, home)
 	if err != nil {
@@ -1145,10 +1145,10 @@ func (s *Service) uninstallSetup(ctx *axi.Context, home, manifestPath string, ma
 	}
 	var removed []any
 	if manifest.PluginLinked && s.Herdr == nil {
-		return cli.Fail("herdr_unavailable", "Herdr adapter is not configured").WithRetry(true)
+		return cli.Fail("herdr_unavailable", "").WithRetry(true)
 	}
 	if len(manifest.Integrations) > 0 && s.Herdr == nil {
-		return cli.Fail("herdr_unavailable", "Herdr adapter is not configured").WithRetry(true)
+		return cli.Fail("herdr_unavailable", "").WithRetry(true)
 	}
 	if manifest.PluginLinked {
 		if manifest.PreviousPluginPath != "" {

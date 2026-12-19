@@ -94,7 +94,7 @@ func normalizeCommandError(err error) error {
 	if errors.As(err, &structured) || !store.IsBusy(err) {
 		return err
 	}
-	return cli.Fail("store_busy", err.Error(), "Retry the command after the store is available").WithRetry(true)
+	return cli.Fail("store_busy", err.Error()).WithRetry(true)
 }
 
 func deferObservationContention(ctx *axi.Context, err error, message string) error {
@@ -826,8 +826,7 @@ func defaultBranch(ctx context.Context, root string) (string, error) {
 }
 
 func configError(err error) error {
-	var invalid *config.InvalidError
-	if errors.As(err, &invalid) {
+	if invalid, ok := errors.AsType[*config.InvalidError](err); ok {
 		return cli.Fail("config_invalid", invalid.Error(), configRepairHelp(invalid)...)
 	}
 	return err
@@ -843,8 +842,7 @@ func configRepairHelp(invalid *config.InvalidError) []string {
 		scope = " --project " + filepath.Base(projectDir)
 	}
 	key := invalid.Key
-	var migration *config.MigrationError
-	if errors.As(invalid, &migration) {
+	if migration, ok := errors.AsType[*config.MigrationError](invalid); ok {
 		return []string{"Run `posse config set " + key + " " + migration.Replacement + scope + "` in " + invalid.File, "Posse never changes config for this migration", "Run `posse update --integrations` after the config is valid"}
 	}
 	return []string{
@@ -854,17 +852,11 @@ func configRepairHelp(invalid *config.InvalidError) []string {
 }
 
 func herdrError(err error) error {
-	var apiError *herdr.Error
-	if errors.As(err, &apiError) {
-		code := apiError.Code
-		if code == "" {
-			code = "herdr_error"
-		}
-		message := apiError.Message
-		if apiError.Cause != nil {
-			message = apiError.Error()
-		}
-		switch code {
+	if apiError, ok := errors.AsType[*herdr.Error](err); ok {
+		message := apiError.Error()
+		switch apiError.Code {
+		case "agent_not_running":
+			return cli.Fail("herdr_failed", message, "The agent exited; run `posse status <task>` to see why, such as a usage limit or a dialog")
 		case "agent_pane_busy":
 			return cli.Fail("agent_pane_busy", message).WithRetry(true)
 		case "agent_blocked":
@@ -876,24 +868,22 @@ func herdrError(err error) error {
 		case "agent_not_found", "agent_not_ready":
 			return cli.Fail("agent_missing", message)
 		case "herdr_unavailable":
-			return cli.Fail("herdr_unavailable", message, herdrHelp(code)).WithRetry(true)
+			return cli.Fail("herdr_unavailable", message).WithRetry(true)
 		case "tab_not_found", "workspace_not_found":
 			return cli.Fail("pane_not_found", message)
 		case "pane_not_found", "agent_pane_not_found":
 			return cli.Fail("pane_not_found", message, "The pane may have closed during this command. Run `posse up --all`; then inspect the Task and relaunch it if it still holds a Sandbox").WithRetry(true)
 		}
-		return cli.Fail("herdr_failed", code+": "+message, herdrHelp(code))
+		return cli.Fail("herdr_failed", message)
 	}
 	return err
 }
 
 func isHerdrUnavailable(err error) bool {
-	var apiError *herdr.Error
-	if errors.As(err, &apiError) {
+	if apiError, ok := errors.AsType[*herdr.Error](err); ok {
 		return apiError.Code == "herdr_unavailable"
 	}
-	var commandError *axi.Error
-	return errors.As(err, &commandError) && commandError.Code == "herdr_unavailable"
+	return cli.Is(err, "herdr_unavailable")
 }
 
 func duration(value string) time.Duration {

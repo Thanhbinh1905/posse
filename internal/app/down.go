@@ -211,7 +211,7 @@ func (s *Service) validateDownRequest(ctx context.Context, db *store.DB, execute
 		return downRequest{}, cli.Fail("worker_limit", fmt.Sprintf("Project %s still has running Tasks: %s", project.Name, strings.Join(blocking, ", ")), "Finish or teardown them first; `posse status` shows them")
 	}
 	if s.Herdr == nil {
-		return downRequest{}, cli.Fail("herdr_unavailable", "Herdr adapter is not configured").WithRetry(true)
+		return downRequest{}, cli.Fail("herdr_unavailable", "").WithRetry(true)
 	}
 	return request, nil
 }

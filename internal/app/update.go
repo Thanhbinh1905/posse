@@ -349,12 +349,7 @@ func (s *Service) installRelease(ctx context.Context, release githubRelease, for
 	}
 	preflightOutput, err := preflight.CombinedOutput()
 	if err != nil {
-		var failure struct {
-			Code      string   `json:"code"`
-			Message   string   `json:"message"`
-			Retryable bool     `json:"retryable"`
-			Help      []string `json:"help"`
-		}
+		var failure cli.Error
 		if decodeCLIOutputInto(preflightOutput, &failure) == nil && failure.Code != "" {
 			return cli.Fail("migration_failed", failure.Message, failure.Help...).WithRetry(failure.Retryable)
 		}
@@ -429,11 +424,7 @@ func (s *Service) installRelease(ctx context.Context, release githubRelease, for
 	}
 	output, err := s.runUpdateSetup(ctx, destination, home, force)
 	if err != nil {
-		var failure struct {
-			Code    string   `json:"code"`
-			Message string   `json:"message"`
-			Help    []string `json:"help"`
-		}
+		var failure cli.Error
 		if decodeCLIOutputInto(output, &failure) == nil && failure.Code == "config_invalid" {
 			if _, repairable := configRepairForError(config.ValidateAll(home)); repairable {
 				help := append([]string(nil), failure.Help...)

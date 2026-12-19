@@ -1,5 +1,10 @@
 package cli
 
+import (
+	"errors"
+	"slices"
+)
+
 type Error struct {
 	Code      string   `json:"code"`
 	Message   string   `json:"message"`
@@ -12,15 +17,20 @@ type Error struct {
 
 func (e *Error) Error() string { return e.Message }
 
+func Is(err error, codes ...string) bool {
+	e, ok := errors.AsType[*Error](err)
+	return ok && slices.Contains(codes, e.Code)
+}
+
 type failure struct {
 	invariant, reason, wayOut string
 }
 
 var failures = map[string]failure{
-	"merge_not_current":          {"I1", "The Task has no current done", "Wait for the Worker's next `posse signal done`"},
+	"merge_not_current":          {"I1", "Task needs a current done before Merge", "Wait for the Worker's next `posse signal done`"},
 	"merge_head_mismatch":        {"I1", "The head differs from the declared head", "Ask the Worker to run `posse publish`, then `posse signal done`"},
-	"merge_checks_not_green":     {"I1", "Required checks have not passed", "Wait for checks or send the Worker the failure"},
-	"merge_review_blocks":        {"I1", "Review requested changes", "Start a new Review Task after the fix"},
+	"merge_checks_not_green":     {"I1", "Required checks have not passed", "Wait for `merge_ready` or send the Worker the failing checks"},
+	"merge_review_blocks":        {"I1", "The latest Review requested changes; Merge needs a later pass", "Fix the Change, then start a new Review Task with `review_of`"},
 	"merge_needs_approval":       {"I5", "Merge needs User approval", "Ask the User, then run `posse decide <id> approve --quote \"<User's words>\"` for the pending Merge Decision"},
 	"discard_needs_quote":        {"I2", "Discard needs the User's words", "Ask the User, then repeat with `--quote`"},
 	"sandbox_exists":             {"I3", "The Task branch is already in use", "Use the existing Sandbox or choose a fresh branch"},
@@ -39,10 +49,10 @@ var failures = map[string]failure{
 	"git_failed":                 {"", "Git operation failed", "Fix the reported Git error in the checkout, then retry"},
 	"gh_failed":                  {"", "Forge operation failed", "Check the repository and forge credentials, fix the reported error and retry"},
 	"herdr_not_found":            {"", "Herdr cannot find the requested resource", "Check the current panes with `posse up --all`"},
-	"herdr_failed":               {"", "Herdr operation failed", "Resolve the reported Herdr error and retry"},
-	"herdr_unavailable":          {"", "Cannot use Herdr", "Check Herdr with `posse update --integrations --check`, then retry"},
+	"herdr_failed":               {"", "Herdr operation failed", "Run `posse update --integrations --check` and resolve the reported Herdr error"},
+	"herdr_unavailable":          {"", "Herdr adapter is not configured", "Check Herdr with `posse update --integrations --check`, then retry"},
 	"harness_unavailable":        {"", "Cannot control the agent", "Inspect the agent pane and resolve the reported harness error before retrying"},
-	"landlock_unavailable":       {"", "Landlock cannot confine this Worker", "Use Linux with Landlock ABI 3 or later"},
+	"landlock_unavailable":       {"", "Landlock cannot confine this Worker", "Strict confinement requires Linux with Landlock ABI 3 or later; sandbox.confine = auto permits unconfined Workers"},
 	"update_failed":              {"", "Update did not complete", "Resolve the reported `posse update` step before retrying"},
 	"internal_error":             {"", "Unexpected command failure", "Check `posse status` before retrying and report the error if it persists"},
 	"store_error":                {"", "Cannot access Posse data", "Check the database path and permissions before retrying"},
@@ -65,9 +75,9 @@ var failures = map[string]failure{
 	"agent_timeout":              {"", "The agent did not respond", "Inspect the agent pane before retrying the prompt"},
 	"agent_pane_busy":            {"", "The agent pane is busy", "Wait for the shell prompt and retry"},
 	"agent_blocked":              {"", "The agent is waiting at a dialog", "Resolve the dialog in the agent pane and retry"},
-	"agent_ui_unknown":           {"", "The agent input is not visible", "Return the pane to the agent prompt before retrying"},
+	"agent_ui_unknown":           {"", "Worker input is in a dialog or an unrecognized UI", "Return the pane to the agent prompt before retrying"},
 	"pane_focused":               {"", "The pane has focus", "Unfocus the pane and retry"},
-	"message_not_ready":          {"", "Message unavailable", "Run `posse status <task>` and check the message state before retrying"},
+	"message_not_ready":          {"", "Worker is not ready for this message", "Run `posse status <task>` and check the message state before retrying"},
 	"message_delivery_uncertain": {"", "Message delivery is uncertain", "Inspect the Worker pane before resending the message"},
 	"knowledge_invalid":          {"", "Cannot use the requested knowledge or preferences", "Check the named source, destination and configured limits before retrying"},
 	"research_failed":            {"", "Research attempt failed", "Check the attempt state, scope and budget before retrying"},

@@ -26,7 +26,7 @@ func (s *Service) raiseNoticeDecisions(ctx context.Context, db *store.DB, projec
 	}
 	cfg, err := config.LoadReadOnly(s.Home, project.Name)
 	if err != nil {
-		return configFailure(err)
+		return configError(err)
 	}
 	pending, err := db.Decisions(ctx, project.ID, false)
 	if err != nil {

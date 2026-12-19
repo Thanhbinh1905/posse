@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
@@ -109,8 +110,7 @@ func (s *Service) wakeLead(ctx context.Context, db *store.DB, project store.Proj
 		return err
 	}
 	if err := s.safePrompt(ctx, project.LeadPaneID, fmt.Sprintf("[posse] %d items: run posse inbox", count)); err != nil {
-		var failure *axi.Error
-		if errors.As(err, &failure) && failure.Code == "pane_focused" {
+		if cli.Is(err, "pane_focused") {
 			return nil
 		}
 		return err

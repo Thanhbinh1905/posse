@@ -326,10 +326,8 @@ func (s *Service) leadPaneIsShell(ctx context.Context, paneID string) bool {
 }
 
 func inactiveLeadAgentError(err error) bool {
-	var apiError *herdr.Error
-	if errors.As(err, &apiError) {
+	if apiError, ok := errors.AsType[*herdr.Error](err); ok {
 		return apiError.Code == "agent_not_found" || apiError.Code == "agent_not_ready" || apiError.Code == "not_found"
 	}
-	var cliError *axi.Error
-	return errors.As(err, &cliError) && (cliError.Code == "agent_missing" || cliError.Code == "herdr_not_found")
+	return cli.Is(err, "agent_missing", "herdr_not_found")
 }

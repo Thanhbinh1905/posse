@@ -49,9 +49,8 @@ func TestKnowledgeOptInLoadsForLeadAndWorker(t *testing.T) {
 		t.Fatalf("disabled knowledge reached the Lead:\n%s", text)
 	}
 	fact := writeBody("fact.md", "Run the E2E shard self-check before publishing.\n")
-	if code, output := runReviewIdentityCLI(t, f, "config", "set", "knowledge", "shards", "--file", fact, "--source", "ref:scripts/e2e-shards.txt"); code != 1 || !strings.Contains(output, "knowledge_invalid") {
-		t.Fatalf("disabled knowledge accepted a Lead write: %d %s", code, output)
-	}
+	code, output := runReviewIdentityCLI(t, f, "config", "set", "knowledge", "shards", "--file", fact, "--source", "ref:scripts/e2e-shards.txt")
+	requireFailureCode(t, code == 1, output, "knowledge_invalid")
 	if code, output := runReviewIdentityCLI(t, f, "config", "set", "knowledge.enabled", "true"); code != 1 || !strings.Contains(output, "user_only") {
 		t.Fatalf("the Lead opted into knowledge without the User: %d %s", code, output)
 	}
@@ -64,9 +63,8 @@ func TestKnowledgeOptInLoadsForLeadAndWorker(t *testing.T) {
 	if code, output := runReviewIdentityCLI(t, f, "config", "set", "knowledge", "release", "--file", steps, "--source", "user", "--when", "when cutting a release"); code != 0 {
 		t.Fatalf("on-demand knowledge write: %d %s", code, output)
 	}
-	if code, output := runReviewIdentityCLI(t, f, "config", "set", "knowledge", "state", "--file", fact, "--source", "pr:7"); code != 1 || !strings.Contains(output, "knowledge_invalid") {
-		t.Fatalf("live PR state was accepted as knowledge: %d %s", code, output)
-	}
+	code, output = runReviewIdentityCLI(t, f, "config", "set", "knowledge", "state", "--file", fact, "--source", "pr:7")
+	requireFailureCode(t, code == 1, output, "knowledge_invalid")
 	text := leadInstructions()
 	section := text[strings.Index(text, "## User and Project knowledge"):strings.Index(text, "## Runtime obligations")]
 	for _, want := range []string{"Manual knowledge marker", "### shards (Project shop; source: ref:scripts/e2e-shards.txt; verified: ", "- `release` (Project shop, ", "when cutting a release", "cannot answer Decisions"} {
@@ -86,9 +84,8 @@ func TestKnowledgeOptInLoadsForLeadAndWorker(t *testing.T) {
 
 	runPosse(t, f.binary, f.repo, f.env, "config", "set", "knowledge.budget_bytes", "700", "--project", "shop")
 	big := writeBody("big.md", strings.Repeat("x", 400)+"\n")
-	if code, output := runReviewIdentityCLI(t, f, "config", "set", "knowledge", "big", "--file", big, "--source", "user"); code != 1 || !strings.Contains(output, "knowledge_invalid") {
-		t.Fatalf("over-budget write was not refused: %d %s", code, output)
-	}
+	code, output = runReviewIdentityCLI(t, f, "config", "set", "knowledge", "big", "--file", big, "--source", "user")
+	requireFailureCode(t, code == 1, output, "knowledge_invalid")
 	if code, output := runReviewIdentityCLI(t, f, "config", "unset", "knowledge", "manual", "--reason", "covered by shards"); code != 0 {
 		t.Fatalf("archive: %d %s", code, output)
 	}

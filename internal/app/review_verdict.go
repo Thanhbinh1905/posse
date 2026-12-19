@@ -61,15 +61,6 @@ func changeCandidateTargets(ctx context.Context, db *store.DB, project store.Pro
 	return targets, nil
 }
 
-// reviewableChange refuses a Change Task that has not completed. Only a completed
-// candidate has a revision that can be pinned.
-func reviewableChange(change store.Task) error {
-	if !change.Done() {
-		return cli.Fail("brief_invalid", fmt.Sprintf("Change Task %s is %s; a Review Task targets a completed Change revision", taskIDString(change.Seq), change.State), "Wait until the Change Task is done, then dispatch the Review")
-	}
-	return nil
-}
-
 func fileSHA256(path string) (string, error) {
 	contents, err := os.ReadFile(path)
 	if err != nil {
@@ -95,7 +86,7 @@ func requireNoChangesRequested(ctx context.Context, db *store.DB, task store.Tas
 	}
 	for _, verdict := range verdicts {
 		if verdict.Verdict == store.ReviewChangesRequested {
-			return cli.Fail("merge_review_blocks", "the latest Review verdict requested changes; Merge needs a later pass", "Fix the Change, then start a new Review with `review_of`")
+			return cli.Fail("merge_review_blocks", "")
 		}
 		if verdict.Verdict == store.ReviewPass {
 			break

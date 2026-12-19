@@ -198,9 +198,7 @@ func TestAdapterKeepsDashboardAndGuardedLegacyRoutes(t *testing.T) {
 	t.Setenv("OPENCODE_SESSION_ID", "")
 	for _, args := range [][]string{{"_adapter", "research", "start", "--harness", "pi"}} {
 		output.Reset()
-		if code := cli.Run(args); code == 0 || !strings.Contains(output.String(), "usage") {
-			t.Fatalf("unmarked caller used legacy adapter route %v: code=%d output=%q", args, code, output.String())
-		}
+		requireFailureCode(t, cli.Run(args) != 0, output.String(), "usage")
 	}
 }
 

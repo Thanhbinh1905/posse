@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,7 +12,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
@@ -21,7 +19,7 @@ import (
 
 func (s *Service) herdrCall(ctx context.Context, method string, params map[string]any) (json.RawMessage, error) {
 	if s.Herdr == nil {
-		return nil, cli.Fail("herdr_unavailable", "Herdr adapter is not configured", "Run `posse update --integrations --check` to inspect setup").WithRetry(true)
+		return nil, cli.Fail("herdr_unavailable", "").WithRetry(true)
 	}
 	result, err := s.Herdr.Call(ctx, method, params)
 	if err != nil {
@@ -32,7 +30,7 @@ func (s *Service) herdrCall(ctx context.Context, method string, params map[strin
 
 func (s *Service) snapshot(ctx context.Context) (herdr.Snapshot, error) {
 	if s.Herdr == nil {
-		return herdr.Snapshot{}, cli.Fail("herdr_unavailable", "Herdr adapter is not configured").WithRetry(true)
+		return herdr.Snapshot{}, cli.Fail("herdr_unavailable", "").WithRetry(true)
 	}
 	if err := s.Herdr.CheckProtocol(ctx); err != nil {
 		return herdr.Snapshot{}, herdrError(err)
@@ -123,10 +121,10 @@ func (s *Service) typeIntoBeforeWithSubmissionGate(ctx context.Context, paneID, 
 			continue
 		}
 		if !allowFocused && (pane.Focused || snapshot.FocusedPaneID == paneID) {
-			return cli.Fail("pane_focused", "refusing to type into a focused pane", "Unfocus the pane, then retry")
+			return cli.Fail("pane_focused", "")
 		}
 		if pane.AgentStatus == "blocked" {
-			return cli.Fail("agent_blocked", "refusing to type into a blocked agent", "Inspect the Worker dialog before retrying")
+			return cli.Fail("agent_blocked", "")
 		}
 	}
 	if allowed != nil {
@@ -278,12 +276,8 @@ func retryAgentPaneBusy(ctx context.Context, attempt func() (json.RawMessage, er
 	deadline := time.Now().Add(agentStartBusyWait)
 	for {
 		result, err := attempt()
-		var failure *axi.Error
-		if err == nil || !errors.As(err, &failure) || failure.Code != "agent_pane_busy" {
+		if !cli.Is(err, "agent_pane_busy") || time.Now().After(deadline) {
 			return result, err
-		}
-		if time.Now().After(deadline) {
-			return nil, cli.Fail("agent_pane_busy", failure.Message, "Wait for the Worker pane's shell to become available, then retry").WithRetry(true)
 		}
 		select {
 		case <-ctx.Done():
@@ -360,13 +354,13 @@ func (s *Service) confirmPrompt(ctx context.Context, paneID, text string, send f
 		if isInactiveNamedAgent(lastErr) {
 			continue
 		}
-		if !isPromptStall(lastErr) && !isAgentBlocked(lastErr) {
+		if !cli.Is(lastErr, "agent_timeout", "agent_blocked") {
 			return lastErr
 		}
 		if failure := s.codexBlockingPrompt(ctx, paneID); failure != nil {
 			return failure
 		}
-		if !isPromptStall(lastErr) {
+		if !cli.Is(lastErr, "agent_timeout") {
 			return lastErr
 		}
 		if s.agentActive(ctx, paneID) {
@@ -450,18 +444,8 @@ func (s *Service) codexBlockingPrompt(ctx context.Context, paneID string) error 
 	return nil
 }
 
-func isAgentBlocked(err error) bool {
-	var failure *axi.Error
-	return errors.As(err, &failure) && failure.Code == "agent_blocked"
-}
-
 func isInactiveNamedAgent(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "not an active named agent")
-}
-
-func isPromptStall(err error) bool {
-	var failure *axi.Error
-	return errors.As(err, &failure) && failure.Code == "agent_timeout"
 }
 
 func (s *Service) agentActive(ctx context.Context, paneID string) bool {
@@ -647,11 +631,4 @@ func (s *Service) paneAgentGroup(ctx context.Context, paneID string) (int, error
 		return 0, nil
 	}
 	return group, nil
-}
-
-func herdrHelp(code string) string {
-	if code == "agent_not_running" {
-		return "The agent exited; run `posse status <task>` to see why, such as a usage limit or a dialog"
-	}
-	return "Run `posse update --integrations --check` to inspect Herdr connectivity"
 }

@@ -110,7 +110,5 @@ esac
 	if strings.Contains(string(calls), "Closes #13") || strings.Contains(string(calls), "Closes #14") {
 		t.Fatalf("worker member PR closed a non-canonical issue: %s", calls)
 	}
-	if code := f.run("merge", "t1", "--execute"); code == 0 || !strings.Contains(f.out.String(), "merge_needs_approval") {
-		t.Fatalf("merged without User approval: %d %s", code, f.out.String())
-	}
+	requireFailureCode(t, f.run("merge", "t1", "--execute") != 0, f.out.String(), "merge_needs_approval")
 }

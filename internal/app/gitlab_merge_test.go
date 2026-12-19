@@ -277,9 +277,8 @@ func TestGitLabClosedAndChangedHead(t *testing.T) {
 		t.Fatalf("merge: %d %s %s", code, output, stderr)
 	}
 	f.setGitLabState(t, "opened", "mergeable", "success", strings.Repeat("f", 40))
-	if code, output, _ := f.run("merge", "t1", "--execute", "--user-approved", "Approved"); code != 1 || !strings.Contains(output, "merge_head_mismatch") {
-		t.Fatalf("moved branch: %d %s", code, output)
-	}
+	code, output, _ := f.run("merge", "t1", "--execute", "--user-approved", "Approved")
+	requireFailureCode(t, code == 1, output, "merge_head_mismatch")
 	log, err := os.ReadFile(f.ghLog)
 	if err != nil || strings.Contains(string(log), "mr merge") {
 		t.Fatalf("unexpected merge: %q %v", log, err)
