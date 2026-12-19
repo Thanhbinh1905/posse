@@ -30,7 +30,7 @@ version_of() {
 
 lint() {
   step "line ceilings"
-  scripts/rebuild-metrics.sh --check "$base" || fail "a line ceiling is exceeded"
+  scripts/rebuild-metrics.sh --check "$PREFLIGHT_BASE" || fail "a line ceiling is exceeded"
 
   step "rebuild metrics tests"
   PYTHONDONTWRITEBYTECODE=1 python3 -m unittest scripts/tests/test_rebuild_metrics.py || fail "rebuild metrics tests failed"
