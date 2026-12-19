@@ -135,7 +135,7 @@ func (db *DB) RecordMergeReady(ctx context.Context, n Notice, key, title string,
 func (db *DB) ApprovedMergeQuote(ctx context.Context, taskID int64) (string, error) {
 	var quote string
 	err := db.QueryRowContext(ctx, `SELECT d.user_quote FROM decisions d JOIN tasks t ON t.id=d.task_id
-		WHERE d.task_id=? AND d.kind='merge' AND d.answer='approve' AND d.obsolete_at=0 AND `+currentDoneSQL+`
+		WHERE d.task_id=? AND d.kind='merge' AND d.origin NOT LIKE 'authority:%' AND d.answer='approve' AND d.obsolete_at=0 AND `+currentDoneSQL+`
 		AND d.created_at>=(SELECT MAX(at) FROM signals WHERE task_id=t.id AND verb='done')
 		ORDER BY d.id DESC LIMIT 1`, taskID).Scan(&quote)
 	if errors.Is(err, ErrNotFound) {

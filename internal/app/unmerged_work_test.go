@@ -69,7 +69,7 @@ func TestTeardownDoesNotDeleteBranchWhenAuthorizationCannotPersist(t *testing.T)
 		t.Fatal(err)
 	}
 	branchTip := strings.TrimSpace(gitTest(t, fixture.repo, "rev-parse", "refs/heads/posse/t1"))
-	if _, err := fixture.db.ExecContext(context.Background(), `CREATE TRIGGER reject_branch_removal_authorization BEFORE INSERT ON task_branch_removal_authorizations BEGIN SELECT RAISE(ABORT,'authorization write failed'); END`); err != nil {
+	if _, err := fixture.db.ExecContext(context.Background(), `CREATE TRIGGER reject_branch_removal_authorization BEFORE UPDATE OF payload_json ON actions WHEN json_extract(NEW.payload_json,'$.branch_tip') IS NOT NULL BEGIN SELECT RAISE(ABORT,'authorization write failed'); END`); err != nil {
 		t.Fatal(err)
 	}
 	removeFixtureTaskPane(fixture)
