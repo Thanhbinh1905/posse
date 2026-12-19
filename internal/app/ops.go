@@ -16,7 +16,7 @@ import (
 )
 
 func (s *Service) recordWatchMaintenanceFailure(ctx context.Context, db *store.DB, project store.Project, cause error) error {
-	if store.IsOnlyBusy(cause) {
+	if store.IsOnlyBusy(cause) || daemonProcess && executableChanged() {
 		return nil
 	}
 	summary := "Watch maintenance failed (retryable): " + truncate(normalizeCommandError(cause).Error(), 200)
