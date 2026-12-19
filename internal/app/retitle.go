@@ -56,6 +56,6 @@ func (s *Service) retitle(ctx *axi.Context, args []string) error {
 	return ctx.Print(axi.Object{
 		{Key: "task", Value: taskIDString(task.Seq)},
 		{Key: "pr_title", Value: title},
-		{Key: "help", Value: []any{"The Worker's next `posse publish` will use this title"}},
+		{Key: "help", Value: []any{"`posse publish` uses this title when creating a PR, not when reusing one"}},
 	})
 }
