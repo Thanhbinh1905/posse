@@ -95,7 +95,7 @@ func TestMergedPRTeardownUsesMergeObservationWhenTargetBranchWasDeleted(t *testi
 	insertObservation(t, fixture.db, fixture.project.ID, fixture.task.ID, "https://github.com/acme/shop/pull/17", fixture.headSHA, "MERGED", fixture.headSHA)
 	removeFixtureTaskPane(fixture)
 
-	if code, output, stderr := fixture.run("teardown", "t1"); code != 0 {
+	if code, output, stderr := fixture.run("close", "t1"); code != 0 {
 		t.Fatalf("teardown after merged PR target deletion: code=%d output=%s stderr=%s", code, output, stderr)
 	}
 	task, err := fixture.db.Task(ctx, fixture.project.ID, "t1")

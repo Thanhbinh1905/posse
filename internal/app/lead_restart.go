@@ -56,7 +56,7 @@ func (s *Service) context(ctx *axi.Context, args []string) error {
 		_ = ctx.PrintWithoutHelp(axi.Object{
 			{Key: "role", Value: "lead"},
 			{Key: "project", Value: project.Name},
-			{Key: "next", Value: "Run `posse lead` to read the Lead protocol and continue"},
+			{Key: "next", Value: "Run `posse up --instructions` to read the Lead protocol and continue"},
 		})
 	}
 	return nil

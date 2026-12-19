@@ -116,7 +116,7 @@ func TestReviewVerdictRecordedFromPosseRecords(t *testing.T) {
 	if len(verdict.Targets) != 1 || verdict.Targets[0].Commit != wantSHA || verdict.ReportSHA256 != digest || verdict.Reviewer.Profile != "reviewer" || verdict.Reviewer.ConfiguredModel != "model-b" {
 		t.Fatalf("verdict = %#v, want target %s digest %s", verdict, wantSHA, digest)
 	}
-	code, out, _ = f.run("show", "t2")
+	code, out, _ = f.run("status", "t2")
 	if code != 0 || !strings.Contains(out, "review_verdict") || !strings.Contains(out, "current") {
 		t.Fatalf("show omits verdict: %d %s", code, out)
 	}

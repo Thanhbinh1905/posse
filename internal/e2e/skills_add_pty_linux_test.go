@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"strconv"
-	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -75,18 +74,6 @@ func (s *ptySession) text() string {
 	return s.output.String()
 }
 
-// send types keys once the screen shows ready, so the picker has left cooked
-// mode and reads them as single keys.
-func (s *ptySession) send(ready, keys string) {
-	s.t.Helper()
-	if !waitForCondition(10*time.Second, func() bool { return strings.Contains(s.text(), ready) }) {
-		s.t.Fatalf("screen never showed %q:\n%q", ready, s.text())
-	}
-	if _, err := s.master.WriteString(keys); err != nil {
-		s.t.Fatal(err)
-	}
-}
-
 func (s *ptySession) wait() error {
 	select {
 	case err := <-s.done:
@@ -94,48 +81,5 @@ func (s *ptySession) wait() error {
 	case <-time.After(10 * time.Second):
 		s.t.Fatalf("command did not exit:\n%q", s.text())
 		return nil
-	}
-}
-
-func TestSkillsAddPickerSavesTheToggledSkills(t *testing.T) {
-	f := newSkillsFixture(t)
-	if err := os.MkdirAll(f.home, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	command := exec.Command(f.binary, "skills", "add")
-	command.Dir, command.Env = f.home, f.env
-	session := startPty(t, command, 40, 100)
-	session.send("0 selected, 0 already in config", "\x1b[B ")
-	session.send("1 selected, 0 already in config", "jj ")
-	session.send("2 selected, 0 already in config", "\r")
-	if err := session.wait(); err != nil {
-		t.Fatalf("picker exited with %v:\n%q", err, session.text())
-	}
-	for _, want := range []string{"Add Posse skills to", "config.toml", "posse-whats-next", "lead", "change", "review", "research", "space toggle"} {
-		if !strings.Contains(session.text(), want) {
-			t.Fatalf("picker screen lacks %q:\n%q", want, session.text())
-		}
-	}
-	got := f.configured(t)
-	if strings.Join(got["lead"], ",") != "posse-catch-up,posse-research" || len(got["change"]) != 0 {
-		t.Fatalf("configured = %#v, want only the two toggled lead skills", got)
-	}
-}
-
-func TestSkillsAddPickerQuitWritesNothing(t *testing.T) {
-	f := newSkillsFixture(t)
-	if err := os.MkdirAll(f.home, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	command := exec.Command(f.binary, "skills", "add")
-	command.Dir, command.Env = f.home, f.env
-	session := startPty(t, command, 40, 100)
-	session.send("0 selected", "a")
-	session.send("24 selected", "q")
-	if err := session.wait(); err != nil {
-		t.Fatalf("picker exited with %v:\n%q", err, session.text())
-	}
-	if _, err := os.Stat(f.home + "/config.toml"); !os.IsNotExist(err) {
-		t.Fatalf("quit wrote a config file: %v", err)
 	}
 }

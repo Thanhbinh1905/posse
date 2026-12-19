@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -185,7 +184,7 @@ func (s *Service) home(ctx *axi.Context, args []string) error {
 	}
 	return ctx.Print(addUpdateHelp(axi.Object{
 		{Key: "projects", Value: summaries},
-		{Key: "help", Value: []any{"Run `posse up` inside a Project to start its Lead", "Run `posse list --all` to see each Project's Tasks"}},
+		{Key: "help", Value: []any{"Run `posse up` inside a Project to start its Lead", "Run `posse status --all` to see each Project's Tasks"}},
 	}, update))
 }
 
@@ -385,19 +384,19 @@ func homeHelp(project store.Project, tasks []store.Task, notices []store.Notice)
 	help := []any{}
 	if show != "" {
 		if show == recovery {
-			help = append(help, "Run `posse relaunch "+recovery+"`, or close it with `posse teardown "+recovery+" --discard`")
+			help = append(help, "Run `posse relaunch "+recovery+"`, or close it with `posse close "+recovery+" --discard`")
 		} else {
-			help = append(help, "Run `posse show "+show+"` to inspect this Task")
+			help = append(help, "Run `posse status "+show+"` to inspect this Task")
 		}
 	} else if project.IsDirectory() {
-		help = append(help, "This Directory Project admits no Tasks; after explicit User approval, run `posse project init --user-approved \"<User's words>\"`, or add repositories and run `posse project scan`")
+		help = append(help, "This Directory Project admits no Tasks")
 	} else {
 		help = append(help, "Run `posse start --brief <file> [--name <short>]` to delegate a Task")
 	}
 	if merge != "" {
 		help = append(help, "Run `posse merge "+merge+"` to Merge this completed Change Task")
 	} else {
-		help = append(help, "Run `posse list` to inspect Worker progress")
+		help = append(help, "Run `posse status` to inspect Worker progress")
 	}
 	if len(notices) > 0 {
 		help = append(help, "Run `posse inbox` to read new Notices")
@@ -439,14 +438,7 @@ func summarizeProject(ctx context.Context, project store.Project, cfg config.Con
 	return summary
 }
 
-func (s *Service) ls(ctx *axi.Context, args []string) error {
-	parsed, err := parseArgs("list", args, map[string]flagSpec{"all": {boolean: true}, "full": {boolean: true}})
-	if err != nil {
-		return err
-	}
-	if len(parsed.Positionals) != 0 {
-		return axi.Usage("list does not take positional arguments")
-	}
+func (s *Service) projectStatus(ctx *axi.Context, parsed parsedArgs) error {
 	db, home, err := s.openDB()
 	if err != nil {
 		return err
@@ -486,7 +478,7 @@ func (s *Service) ls(ctx *axi.Context, args []string) error {
 		if len(rows) == 0 {
 			return ctx.Print(axi.Object{{Key: "projects", Value: []any{}}, {Key: "state", Value: "No Projects registered"}, {Key: "help", Value: []any{"Run `posse up` inside a Herdr pane to register the first Project"}}})
 		}
-		return ctx.Print(axi.Object{{Key: "projects", Value: rows}, {Key: "help", Value: []any{"Run `posse up` inside a Project to start its Lead", "Run `posse list` to inspect Project Tasks"}}})
+		return ctx.Print(axi.Object{{Key: "projects", Value: rows}, {Key: "help", Value: []any{"Run `posse up` inside a Project to start its Lead", "Run `posse status` to inspect Project Tasks"}}})
 	}
 	project, err := s.projectForCWD(ctx.Context, db)
 	if err != nil {
@@ -543,10 +535,22 @@ func (s *Service) ls(ctx *axi.Context, args []string) error {
 		}
 		rows = append(rows, row)
 	}
-	if len(rows) == 0 {
-		return ctx.Print(axi.Object{{Key: "tasks", Value: []any{}}, {Key: "state", Value: "0 open Tasks"}, {Key: "help", Value: []any{"Run `posse start --brief <file> [--name <short>]` to delegate a Task"}}})
+	pending, err := db.PendingDecisions(ctx.Context, project.ID)
+	if err != nil {
+		return err
 	}
-	return ctx.Print(axi.Object{{Key: "project", Value: project.Name}, {Key: "tasks", Value: rows}, {Key: "help", Value: []any{"Run `posse show " + taskCLIName(tasks[0]) + "` to inspect a Task"}}})
+	decisions := make([]any, 0, len(pending))
+	for _, d := range pending {
+		decisions = append(decisions, decisionOutput(ctx.Context, db, project.ID, d))
+	}
+	result := axi.Object{{Key: "project", Value: project.Name}, {Key: "tasks", Value: rows}, {Key: "decisions", Value: decisions}}
+	help := "Run `posse start --brief <file> [--name <short>]` to delegate a Task"
+	if len(rows) == 0 {
+		result = append(result, axi.Field{Key: "state", Value: "0 open Tasks"})
+	} else {
+		help = "Run `posse status " + taskCLIName(tasks[0]) + "` to inspect a Task"
+	}
+	return ctx.Print(append(result, axi.Field{Key: "help", Value: []any{help}}))
 }
 
 func queuedTaskWaitReason(ctx context.Context, db *store.DB, project store.Project, task store.Task, cfg config.Config) (string, error) {
@@ -671,13 +675,16 @@ func taskUsage(ctx context.Context, db *store.DB, task store.Task, cfg config.Co
 	return usage.Counts{Input: total.Input, Output: total.Output, CacheRead: total.CacheRead, CacheWrite: total.CacheWrite, CostUSD: total.CostUSD, CostKnown: total.KnownCost, Known: true}
 }
 
-func (s *Service) show(ctx *axi.Context, args []string) error {
-	parsed, err := parseArgs("show", args, map[string]flagSpec{"full": {boolean: true}})
+func (s *Service) taskStatus(ctx *axi.Context, args []string) error {
+	parsed, err := parseArgs("status", args, map[string]flagSpec{"all": {boolean: true}, "full": {boolean: true}})
 	if err != nil {
 		return err
 	}
-	if len(parsed.Positionals) != 1 {
-		return axi.Usage("show requires one Task id", "Run `posse list` to list Tasks")
+	if len(parsed.Positionals) == 0 {
+		return s.projectStatus(ctx, parsed)
+	}
+	if len(parsed.Positionals) != 1 || parsed.Bool("all") {
+		return axi.Usage("status accepts one Task id or --all", "Run `posse status` to list Tasks")
 	}
 	db, home, workerReadOnly, err := s.openInspectionDB(ctx.Context)
 	if err != nil {
@@ -756,15 +763,13 @@ func (s *Service) show(ctx *axi.Context, args []string) error {
 			}
 			view["wait_reason"] = waitReason
 		}
-		if parsed.Bool("full") {
-			view["plan"] = plan
-			if !ctx.JSON {
-				readable, err := planWithTextInputs(plan)
-				if err != nil {
-					return err
-				}
-				view["plan"] = readable
+		view["plan"] = plan
+		if !ctx.JSON {
+			readable, err := planWithTextInputs(plan)
+			if err != nil {
+				return err
 			}
+			view["plan"] = readable
 		}
 	}
 	if taskNeedsUser(task) {
@@ -871,7 +876,7 @@ func (s *Service) show(ctx *axi.Context, args []string) error {
 		view["repos"] = rows
 	}
 	commandName := taskCLIName(task)
-	help := []any{"Run `posse peek " + commandName + "` to read recent Worker output"}
+	help := []any{"Run `posse inbox` to read new Notices"}
 	undeliveredMessages, err := db.UndeliveredTaskMessages(ctx.Context, task.ID)
 	if err != nil {
 		return err
@@ -931,7 +936,7 @@ func (s *Service) show(ctx *axi.Context, args []string) error {
 			noChange = work == ""
 		}
 		if noChange {
-			help = append(help, "Run `posse teardown "+commandName+"` to finish this Task; it has no change to deliver")
+			help = append(help, "Run `posse close "+commandName+"` to finish this Task; it has no change to deliver")
 		} else {
 			help = append(help, "Run `posse merge "+commandName+"` to record the merge head and check delivery readiness")
 		}
@@ -939,51 +944,49 @@ func (s *Service) show(ctx *axi.Context, args []string) error {
 	if task.Declared == "ask" {
 		help = append(help, "Run `posse send "+commandName+" <message>` to answer or steer this Worker")
 	}
-	if parsed.Bool("full") {
-		uncertainMessages, err := db.UncertainTaskMessages(ctx.Context, project.ID, task.ID, currentTime()-deliveryClaimTimeout.Milliseconds())
-		if err != nil {
-			return err
-		}
-		if len(uncertainMessages) > 0 {
-			rows := make([]any, 0, len(uncertainMessages))
-			for _, message := range uncertainMessages {
-				rows = append(rows, map[string]any{
-					"id": message.ID, "status": "uncertain", "instruction": message.Body,
-					"help": "Inspect `posse peek " + commandName + "`; send a replacement only if the instruction is absent",
-				})
-			}
-			view["uncertain_messages"] = rows
-			help = append(help, "Inspect uncertain instructions with `posse peek "+commandName+"`; send a replacement only if the instruction is absent")
-		}
-		signals, err := db.TaskSignals(ctx.Context, task.ID, 5)
-		if err != nil {
-			return err
-		}
-		view["signals"] = taskSignalRows(task, signals)
-		view["profile"] = task.Profile
-		view["launches"] = task.Launches
-		launchIdentities, err := db.TaskLaunchIdentities(ctx.Context, task.ID)
-		if err != nil {
-			return err
-		}
-		view["launch_identities"] = identityViews(launchIdentities)
-		view["launch_identity_history_known"] = launchHistoryComplete(task, launchIdentities)
-		view["dispatch_rule"] = task.DispatchRule
-		view["delivery"] = task.MergeMode
-		if task.Type == "change" && !project.IsWorkspace() && !project.IsDirectory() {
-			view["target_branch"] = taskTargetBranch(project, task)
-		}
-		if task.Branch != "" && task.Branch != store.TaskBranchName(task.Seq) {
-			view["branch"] = task.Branch
-		}
-		if task.BaseRef != "" && task.BaseRef != store.TaskBranchName(task.Seq) {
-			view["base_ref"] = task.BaseRef
-		}
-		view["worktree_path"] = task.WorktreePath
-		view["herdr_workspace_id"] = task.HerdrWorkspaceID
-		view["pane_id"] = task.PaneID
-		view["pr_url"] = task.PRURL
+	uncertainMessages, err := db.UncertainTaskMessages(ctx.Context, project.ID, task.ID, currentTime()-deliveryClaimTimeout.Milliseconds())
+	if err != nil {
+		return err
 	}
+	if len(uncertainMessages) > 0 {
+		rows := make([]any, 0, len(uncertainMessages))
+		for _, message := range uncertainMessages {
+			rows = append(rows, map[string]any{
+				"id": message.ID, "status": "uncertain", "instruction": message.Body,
+				"help": "Inspect `posse status " + commandName + "`; send a replacement only if the instruction is absent",
+			})
+		}
+		view["uncertain_messages"] = rows
+		help = append(help, "Inspect uncertain instructions with `posse status "+commandName+"`; send a replacement only if the instruction is absent")
+	}
+	signals, err := db.TaskSignals(ctx.Context, task.ID, 5)
+	if err != nil {
+		return err
+	}
+	view["signals"] = taskSignalRows(task, signals)
+	view["profile"] = task.Profile
+	view["launches"] = task.Launches
+	launchIdentities, err := db.TaskLaunchIdentities(ctx.Context, task.ID)
+	if err != nil {
+		return err
+	}
+	view["launch_identities"] = identityViews(launchIdentities)
+	view["launch_identity_history_known"] = launchHistoryComplete(task, launchIdentities)
+	view["dispatch_rule"] = task.DispatchRule
+	view["delivery"] = task.MergeMode
+	if task.Type == "change" && !project.IsWorkspace() && !project.IsDirectory() {
+		view["target_branch"] = taskTargetBranch(project, task)
+	}
+	if task.Branch != "" && task.Branch != store.TaskBranchName(task.Seq) {
+		view["branch"] = task.Branch
+	}
+	if task.BaseRef != "" && task.BaseRef != store.TaskBranchName(task.Seq) {
+		view["base_ref"] = task.BaseRef
+	}
+	view["worktree_path"] = task.WorktreePath
+	view["herdr_workspace_id"] = task.HerdrWorkspaceID
+	view["pane_id"] = task.PaneID
+	view["pr_url"] = task.PRURL
 	view["help"] = help
 	return ctx.Print(view)
 }
@@ -1010,7 +1013,7 @@ func noticeTaskName(ctx context.Context, db *store.DB, projectID, id int64) stri
 	return taskDisplayName(task)
 }
 
-// planWithTextInputs renders each frozen input as text so `show --full` is
+// planWithTextInputs renders each frozen input as text so `status <task>` is
 // readable; input bytes that are not valid UTF-8 stay base64 under bytes_base64.
 func planWithTextInputs(plan *store.Plan) (any, error) {
 	encoded, err := json.Marshal(plan)
@@ -1142,14 +1145,6 @@ func truncate(value string, limit int) string {
 		return value
 	}
 	return value[:limit] + "..."
-}
-
-func resolveProjectPath(value string) (string, error) {
-	absolute, err := filepath.Abs(value)
-	if err != nil {
-		return "", err
-	}
-	return filepath.EvalSymlinks(absolute)
 }
 
 func currentTime() int64 { return time.Now().UnixMilli() }

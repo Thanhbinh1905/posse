@@ -236,7 +236,7 @@ func testLeadInbox(t *testing.T, harness inboxLeadHarness) {
 	}
 	client := herdr.NewWithEnv("herdr", env)
 	startServer(t, client)
-	runPosse(t, binary, root, env, "setup", "--binary", binary)
+	runPosse(t, binary, root, env, "update", "--integrations", "--binary", binary)
 	db, err := store.Open(home)
 	if err != nil {
 		t.Fatal(err)
@@ -351,7 +351,7 @@ export default function (pi) {
 
 // resumePiLeadAfterUpgrade leaves a receiver of an older posse on disk, as a
 // replaced binary does, then resumes the Lead as a bare pi in its pane, which
-// loads only the copy `posse setup` installed. A `pi -p` child that inherits
+// loads only the copy `posse update --integrations` installed. A `pi -p` child that inherits
 // the Lead pane must not activate that copy.
 func resumePiLeadAfterUpgrade(t *testing.T, client *herdr.Client, root string, env []string, home string, project store.Project, log *modelLog, raise func(string)) {
 	t.Helper()

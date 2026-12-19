@@ -49,7 +49,7 @@ func (s *Service) inbox(ctx *axi.Context, args []string) error {
 		if len(notices) > 0 || !wait && err == nil {
 			return ctx.Print(axi.Object{{Key: "project", Value: project.Name}, {Key: "notices", Value: noticeRows(ctx.Context, db, notices)}, {Key: "help", Value: []any{
 				"Handle each Notice and tell the User the outcome",
-				"Run `posse show <task>` for Task details",
+				"Run `posse status <task>` for Task details",
 			}}})
 		}
 		if current, err := db.ProjectByID(ctx.Context, project.ID); err == nil && !projectUp(current) {

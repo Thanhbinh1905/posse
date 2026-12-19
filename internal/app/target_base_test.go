@@ -58,15 +58,6 @@ func TestRepositoryTaskWithOnlyTargetStartsFromFrozenTarget(t *testing.T) {
 	if err != nil || plan == nil || plan.Execution.BaseCommit != staging || task.BaseRef != staging {
 		t.Fatalf("target base not frozen: base_ref=%s plan=%#v err=%v", task.BaseRef, plan, err)
 	}
-	if err := os.WriteFile(filepath.Join(task.WorktreePath, "fix.txt"), []byte("fix\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	gitTest(t, task.WorktreePath, "add", "fix.txt")
-	gitTest(t, task.WorktreePath, "commit", "-m", "hotfix")
-	code, diff := runCLI(t, f.service, "diff", taskIDString(task.Seq), "--stat")
-	if code != 0 || !strings.Contains(diff, "fix.txt") || strings.Contains(diff, "feature.txt") {
-		t.Fatalf("diff is not scoped to the target base: %d\n%s", code, diff)
-	}
 }
 
 func TestLandedPrerequisiteAllowsExplicitExistingFeatureBase(t *testing.T) {
@@ -523,15 +514,6 @@ func TestWorkspaceTaskWithOnlyMemberTargetStartsFromFrozenTarget(t *testing.T) {
 		if repo.Repo == "worker" && (repo.BaseRef != staging || repo.TargetBranch != "staging") {
 			t.Fatalf("worker branch plan = %+v", repo)
 		}
-	}
-	if err := os.WriteFile(filepath.Join(worktree, "fix.txt"), []byte("fix\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	gitTest(t, worktree, "add", "fix.txt")
-	gitTest(t, worktree, "commit", "-m", "hotfix")
-	code, diff := runCLI(t, service, "diff", taskIDString(tasks[0].Seq), "--stat")
-	if code != 0 || !strings.Contains(diff, "fix.txt") || strings.Contains(diff, "feature.txt") {
-		t.Fatalf("diff is not scoped to the target base: %d\n%s", code, diff)
 	}
 }
 

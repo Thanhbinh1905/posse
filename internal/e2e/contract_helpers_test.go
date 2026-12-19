@@ -122,7 +122,7 @@ func contractDecode(t *testing.T, out string, dest any) {
 func (f *contractFixture) show(t *testing.T, id string) contractTask {
 	t.Helper()
 	var task contractTask
-	contractDecode(t, f.ok(t, f.repo, f.leadEnv, "show", id, "--full"), &task)
+	contractDecode(t, f.ok(t, f.repo, f.leadEnv, "status", id, "--full"), &task)
 	return task
 }
 

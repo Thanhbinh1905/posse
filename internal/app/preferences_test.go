@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -122,7 +123,7 @@ func TestPreferencesShowAndPathExposeEffectiveSources(t *testing.T) {
 	var output bytes.Buffer
 	cli := service.CLI()
 	cli.Out, cli.ErrOut = &output, &output
-	if code := cli.Run([]string{"preferences", "show"}); code != 0 {
+	if code := cli.Run([]string{"config", "show", "preferences"}); code != 0 {
 		t.Fatalf("preferences show failed: %s", output.String())
 	}
 	text := output.String()
@@ -135,7 +136,7 @@ func TestPreferencesShowAndPathExposeEffectiveSources(t *testing.T) {
 	output.Reset()
 	cli = service.CLI()
 	cli.Out, cli.ErrOut = &output, &output
-	if code := cli.Run([]string{"preferences", "path", "worker"}); code != 0 {
+	if code := cli.Run([]string{"config", "show", "preferences", "--path", "worker"}); code != 0 {
 		t.Fatalf("preferences path failed: %s", output.String())
 	}
 	for _, path := range []string{
@@ -169,7 +170,7 @@ func TestProjectPreferencesChangeLeadAdviceWithoutRebuilding(t *testing.T) {
 	if err := os.WriteFile(source, []byte(projectGuidance), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	runPreferenceSetCLI(t, f.service, 0, "preferences", "set", "lead", "--file", source, "--project", "shop")
+	runPreferenceSetCLI(t, f.service, 0, "config", "set", "preferences", "lead", "--file", source, "--project", "shop")
 	after, err := composeLeadInstructions(f.home, f.project, cfg, "codex", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -189,32 +190,12 @@ func TestProjectPreferencesChangeLeadAdviceWithoutRebuilding(t *testing.T) {
 	}
 }
 
-func TestRemovedPlaybookCommandLeavesLegacyContentUntouched(t *testing.T) {
-	f := newPreferenceSetFixture(t)
-	legacy := filepath.Join(f.home, "projects", "shop", "playbook", "worker.md")
-	writePreferenceFile(t, f.home, "projects/shop/playbook/worker.md", "Keep this legacy content.\n")
-	for _, subcommand := range []string{"show", "path", "set"} {
-		output := runPreferenceSetCLI(t, f.service, 2, "playbook", subcommand, "worker", "--project", "shop")
-		if !strings.Contains(output, "was removed; use posse preferences") {
-			t.Fatalf("removed command lacks replacement: %s", output)
-		}
-	}
-	contents, err := os.ReadFile(legacy)
-	if err != nil || string(contents) != "Keep this legacy content.\n" {
-		t.Fatalf("legacy content changed: %q, %v", contents, err)
-	}
-	canonical := filepath.Join(f.home, "projects", "shop", "preferences", "worker.md")
-	if _, err := os.Stat(canonical); !os.IsNotExist(err) {
-		t.Fatalf("removed command wrote canonical preferences: %v", err)
-	}
-}
-
 func TestPreferencesMoveIsExplicitAndNeverOverwrites(t *testing.T) {
 	f := newPreferenceSetFixture(t)
 	t.Chdir(f.root)
 	legacy := filepath.Join(f.home, "playbook", "lead.md")
 	writePreferenceFile(t, f.home, "playbook/lead.md", "Legacy User preferences.\n")
-	output := runPreferenceSetCLI(t, f.service, 0, "preferences", "move", "lead")
+	output := runPreferenceSetCLI(t, f.service, 0, "config", "set", "preferences", "--move", "lead")
 	canonical := filepath.Join(f.home, "preferences", "lead.md")
 	contents, err := os.ReadFile(canonical)
 	if err != nil || string(contents) != "Legacy User preferences.\n" {
@@ -228,53 +209,12 @@ func TestPreferencesMoveIsExplicitAndNeverOverwrites(t *testing.T) {
 	if err := os.WriteFile(canonical, []byte("Existing canonical preferences.\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	output = runPreferenceSetCLI(t, f.service, 1, "preferences", "move", "lead")
+	output = runPreferenceSetCLI(t, f.service, 1, "config", "set", "preferences", "--move", "lead")
 	legacyContents, legacyErr := os.ReadFile(legacy)
 	canonicalContents, canonicalErr := os.ReadFile(canonical)
 	if !strings.Contains(output, "preference_destination_exists") || legacyErr != nil || string(legacyContents) != "Second legacy file.\n" || canonicalErr != nil || string(canonicalContents) != "Existing canonical preferences.\n" {
 		t.Fatalf("move overwrote one of the existing files: legacy=%q/%v canonical=%q/%v output=%s", legacyContents, legacyErr, canonicalContents, canonicalErr, output)
 	}
-}
-
-func TestDoctorWarnsWhenEffectivePreferencesExceedAdvisorySize(t *testing.T) {
-	root := t.TempDir()
-	repo := filepath.Join(root, "repo")
-	initRepo(t, repo)
-	home := filepath.Join(root, "posse-home")
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.CreateProject(context.Background(), "shop", repo, "main"); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	writePreferenceFile(t, home, "playbook/worker.md", strings.Repeat("u", 3000))
-	writePreferenceFile(t, home, "projects/shop/playbook/worker.md", strings.Repeat("p", 1200))
-	service := testService(home, nil)
-	var output bytes.Buffer
-	cli := service.CLI()
-	cli.Out, cli.ErrOut = &output, &output
-	if code := cli.Run([]string{"doctor", "--json"}); code != 0 {
-		t.Fatalf("doctor failed: %s", output.String())
-	}
-	var result struct {
-		Checks []map[string]string `json:"checks"`
-	}
-	if err := json.Unmarshal(output.Bytes(), &result); err != nil {
-		t.Fatalf("decode doctor result %s: %v", output.String(), err)
-	}
-	for _, check := range result.Checks {
-		if check["check"] == "preferences shop worker" {
-			if check["status"] != "warn" || !strings.Contains(check["detail"], "4200 bytes") {
-				t.Fatalf("preferences doctor warning = %#v", check)
-			}
-			return
-		}
-	}
-	t.Fatalf("doctor omitted the large effective preferences warning: %s", output.String())
 }
 
 func TestLeadPreferenceDeliveryPreservesMarkdownForEveryKind(t *testing.T) {
@@ -321,7 +261,7 @@ func TestLeadPreferenceDeliveryPreservesMarkdownForEveryKind(t *testing.T) {
 					t.Fatalf("Codex injected %q, want byte-for-byte instructions %q", injected, instructions)
 				}
 			case "claude", "pi":
-				if !stringListContains(launch.Args, instructionsPath) {
+				if !slices.Contains(launch.Args, instructionsPath) {
 					t.Fatalf("%s launch does not inject the exact instructions file: %#v", kind, launch.Args)
 				}
 			case "opencode":
@@ -384,7 +324,7 @@ func TestPreferencesSetWritesUserAndProjectLayersWithoutQuote(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Chdir(f.root)
-	output := runPreferenceSetCLI(t, f.service, 0, "preferences", "set", "lead", "--file", source)
+	output := runPreferenceSetCLI(t, f.service, 0, "config", "set", "preferences", "lead", "--file", source)
 	globalPath := filepath.Join(f.home, "preferences", "lead.md")
 	written, err := os.ReadFile(globalPath)
 	if err != nil || string(written) != userContent || !strings.Contains(output, "approval_recorded: false") {
@@ -399,7 +339,7 @@ func TestPreferencesSetWritesUserAndProjectLayersWithoutQuote(t *testing.T) {
 	if err := os.WriteFile(source, []byte(projectContent), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	runPreferenceSetCLI(t, f.service, 0, "preferences", "set", "worker", "--file", source, "--project", "shop")
+	runPreferenceSetCLI(t, f.service, 0, "config", "set", "preferences", "worker", "--file", source, "--project", "shop")
 	projectPath := filepath.Join(f.home, "projects", "shop", "preferences", "worker.md")
 	written, err = os.ReadFile(projectPath)
 	if err != nil || string(written) != projectContent {
@@ -433,14 +373,14 @@ func TestPreferencesSetRequiresAndRecordsLeadConsent(t *testing.T) {
 	if err := os.WriteFile(target, []byte("Previous instructions.\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	output := runPreferenceSetCLI(t, f.service, 1, "preferences", "set", "lead", "--file", source)
+	output := runPreferenceSetCLI(t, f.service, 1, "config", "set", "preferences", "lead", "--file", source)
 	previous, err := os.ReadFile(target)
 	if err != nil || string(previous) != "Previous instructions.\n" || !strings.Contains(output, "user_only") {
 		t.Fatalf("unapproved Lead write changed the preferences: contents=%q err=%v output=%s", previous, err, output)
 	}
 
 	const quote = "Please update the Lead instructions for this Project."
-	output = runPreferenceSetCLI(t, f.service, 0, "preferences", "set", "lead", "--file", source, "--project", "shop", "--user-approved", quote)
+	output = runPreferenceSetCLI(t, f.service, 0, "config", "set", "preferences", "lead", "--file", source, "--project", "shop", "--user-approved", quote)
 	written, err := os.ReadFile(target)
 	if err != nil || string(written) != "Approved instructions.\n" || !strings.Contains(output, "approval_recorded: true") {
 		t.Fatalf("approved Lead write = %q, err=%v, output=%s", written, err, output)

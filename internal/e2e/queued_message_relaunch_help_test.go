@@ -81,17 +81,17 @@ esac
 
 	const queuedBody = "T180 instruction queued for the replacement Research"
 	queuedMessageID := queueRelaunchHelpMessage(t, fixture, task.ID, queuedBody)
-	show := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "show", "t1")
+	show := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "status", "t1")
 	for _, expected := range []string{
 		fmt.Sprintf("%d,%s,", queuedMessageID, queuedBody),
 		"Queued instructions will be delivered when the Worker is ready and unfocused",
 	} {
 		if !strings.Contains(show, expected) {
-			t.Fatalf("posse show omitted %q: %s", expected, show)
+			t.Fatalf("posse status omitted %q: %s", expected, show)
 		}
 	}
 	if strings.Contains(show, undeliverableBody) {
-		t.Fatalf("posse show still lists the instruction handed to the relaunched Worker: %s", show)
+		t.Fatalf("posse status still lists the instruction handed to the relaunched Worker: %s", show)
 	}
 	// The relaunch prompt hands the replacement Worker the instruction its
 	// failed predecessor never received.

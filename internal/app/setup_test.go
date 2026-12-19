@@ -243,7 +243,7 @@ func TestSetupAcceptsBinaryOverrideFlag(t *testing.T) {
 	output, errorsOut := &bytes.Buffer{}, &bytes.Buffer{}
 	cli := service.CLI()
 	cli.Out, cli.ErrOut = output, errorsOut
-	if code := cli.Run([]string{"setup", "--binary", "/opt/posse/bin/posse"}); code == 0 || strings.Contains(output.String()+errorsOut.String(), "unknown setup flag --binary") {
+	if code := cli.Run([]string{"update", "--integrations", "--binary", "/opt/posse/bin/posse"}); code == 0 || strings.Contains(output.String()+errorsOut.String(), "unknown setup flag --binary") {
 		t.Fatalf("setup did not accept --binary: code=%d output=%s stderr=%s", code, output, errorsOut)
 	}
 }
@@ -258,7 +258,7 @@ func TestSetupUnsafeBinaryKeepsStructuredCodeAndHelp(t *testing.T) {
 	output, errorsOut := &bytes.Buffer{}, &bytes.Buffer{}
 	cli := service.CLI()
 	cli.Out, cli.ErrOut = output, errorsOut
-	if code := cli.Run([]string{"setup", "--check", "--binary", executable, "--json"}); code == 0 {
+	if code := cli.Run([]string{"update", "--integrations", "--check", "--binary", executable, "--json"}); code == 0 {
 		t.Fatalf("unsafe temporary binary was accepted: %s", output)
 	}
 	var failure axi.Error
@@ -292,7 +292,7 @@ func TestSetupCheckUsesUniformPlanAndConfiguredAvailableKinds(t *testing.T) {
 	output, errorsOut := &bytes.Buffer{}, &bytes.Buffer{}
 	cli := service.CLI()
 	cli.Out, cli.ErrOut = output, errorsOut
-	if code := cli.Run([]string{"setup", "--check", "--binary", "/usr/bin/true", "--json"}); code != 0 {
+	if code := cli.Run([]string{"update", "--integrations", "--check", "--binary", "/usr/bin/true", "--json"}); code != 0 {
 		t.Fatalf("setup check failed: output=%s stderr=%s", output, errorsOut)
 	}
 	var result struct {
@@ -351,7 +351,7 @@ func TestSetupCheckUsesUniformPlanAndConfiguredAvailableKinds(t *testing.T) {
 	output.Reset()
 	cli = service.CLI()
 	cli.Out, cli.ErrOut = output, errorsOut
-	if code := cli.Run([]string{"setup", "--check", "--binary", "/usr/bin/true"}); code != 0 {
+	if code := cli.Run([]string{"update", "--integrations", "--check", "--binary", "/usr/bin/true"}); code != 0 {
 		t.Fatalf("setup text output failed: %s stderr=%s", output, errorsOut)
 	}
 	for _, header := range []string{"{step,target,action,note}:", "{tool,path,status}:"} {
@@ -405,102 +405,6 @@ func TestUninstallSkillDoesNotFollowReplacementDirectorySymlink(t *testing.T) {
 	}
 	if target, err := os.Readlink(filepath.Join(dirs.agents, "posse")); err != nil || target != foreignDir {
 		t.Fatalf("uninstall changed replacement directory symlink: target=%q err=%v", target, err)
-	}
-}
-
-func TestDoctorOffersRemovalOfUnchangedGlobalSkills(t *testing.T) {
-	service, home, _, _ := setupOutputFixture(t)
-	dirs := setupDirs{claude: filepath.Join(home, ".claude"), agents: filepath.Join(home, ".agents", "skills")}
-	manifest := setupManifest{Version: "1"}
-	for _, name := range setupassets.SkillNames() {
-		record, _, err := installSkill(name, dirs.agents, dirs.claude, "1", setupSkillRecord{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		manifest.Skills = append(manifest.Skills, record)
-	}
-	if err := writeSetupManifest(filepath.Join(home, setupManifestName), manifest); err != nil {
-		t.Fatal(err)
-	}
-	result, err := service.collectDoctorChecks(&axi.Context{Context: context.Background()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, check := range result.Checks {
-		if check.Name == "global skills" {
-			if check.Status != "warn" || !strings.Contains(check.Detail, strings.Join(setupassets.SkillNames(), ", ")) || check.Action != "Run `posse setup --remove-global-skills` to remove unchanged Posse-owned files" {
-				t.Fatalf("doctor global skills check = %#v", check)
-			}
-			return
-		}
-	}
-	t.Fatalf("doctor omitted owned global skills: %#v", result.Checks)
-}
-
-func TestDoctorIsCompactAndOnlyChecksConfiguredAgentKinds(t *testing.T) {
-	service, _, adapter, _ := setupOutputFixture(t)
-	adapter.RunOut["integration status"] = []byte("claude: installed\ncodex: installed\ncursor: not installed\nopencode: not installed\n")
-	adapter.RunOut["plugin log list --plugin posse.herdr"] = []byte("[]")
-	output, errorsOut := &bytes.Buffer{}, &bytes.Buffer{}
-	cli := service.CLI()
-	cli.Out, cli.ErrOut = output, errorsOut
-	if code := cli.Run([]string{"doctor", "--json"}); code != 0 {
-		t.Fatalf("doctor failed: output=%s stderr=%s", output, errorsOut)
-	}
-	var compact struct {
-		Checks         []map[string]string `json:"checks"`
-		Help           []map[string]string `json:"help"`
-		AgentManifests any                 `json:"agent_manifests"`
-	}
-	if err := json.Unmarshal(output.Bytes(), &compact); err != nil {
-		t.Fatalf("doctor did not return JSON: %s: %v", output, err)
-	}
-	if len(compact.Checks) == 0 || compact.AgentManifests != nil {
-		t.Fatalf("default doctor output is not compact: %s", output)
-	}
-	var sawAvailable bool
-	for _, row := range compact.Checks {
-		if len(row) != 3 || row["check"] == "" || !oneOfString(row["status"], "ok", "info", "warn", "fail") {
-			t.Fatalf("doctor check row does not match check,status,detail: %#v", row)
-		}
-		if strings.HasPrefix(row["check"], "agent integration cursor") || strings.HasPrefix(row["check"], "agent integration opencode") {
-			t.Fatalf("doctor reported unconfigured agent integration as missing: %#v", row)
-		}
-		if row["check"] == "Herdr Agents sidebar layout" {
-			t.Fatalf("doctor still checks the removed sidebar layout: %#v", row)
-		}
-		if row["check"] == "other agent kinds" && row["status"] == "ok" && strings.Contains(row["detail"], "cursor") && strings.Contains(row["detail"], "opencode") {
-			sawAvailable = true
-		}
-	}
-	if !sawAvailable {
-		t.Fatalf("doctor did not report available kinds: %s", output)
-	}
-	for _, row := range compact.Help {
-		if row["check"] == "" || row["action"] == "" {
-			t.Fatalf("doctor help omitted an action for a non-ok check: %#v", row)
-		}
-	}
-
-	output.Reset()
-	cli = service.CLI()
-	cli.Out, cli.ErrOut = output, errorsOut
-	if code := cli.Run([]string{"doctor"}); code != 0 {
-		t.Fatalf("doctor text output failed: %s stderr=%s", output, errorsOut)
-	}
-	if !strings.Contains(output.String(), "{check,status,detail}:") {
-		t.Fatalf("doctor text output omitted the ordered compact checks table: %s", output)
-	}
-
-	output.Reset()
-	cli = service.CLI()
-	cli.Out, cli.ErrOut = output, errorsOut
-	if code := cli.Run([]string{"doctor", "--full", "--json"}); code != 0 {
-		t.Fatalf("doctor --full failed: output=%s stderr=%s", output, errorsOut)
-	}
-	var full map[string]any
-	if err := json.Unmarshal(output.Bytes(), &full); err != nil || full["agent_manifests"] == nil {
-		t.Fatalf("doctor --full omitted agent manifests: output=%s err=%v", output, err)
 	}
 }
 
@@ -846,7 +750,7 @@ func TestFreshSetupWritesTheRecommendedSkillsWithoutAsking(t *testing.T) {
 	output := &bytes.Buffer{}
 	cli := service.CLI()
 	cli.Out, cli.ErrOut = output, output
-	if code := cli.Run([]string{"setup", "--uninstall"}); code != 0 {
+	if code := cli.Run([]string{"update", "--integrations", "--uninstall"}); code != 0 {
 		t.Fatalf("uninstall = %d %s", code, output)
 	}
 	if _, err := os.Stat(configPath); !os.IsNotExist(err) {
@@ -857,14 +761,14 @@ func TestFreshSetupWritesTheRecommendedSkillsWithoutAsking(t *testing.T) {
 func TestFreshSetupHonorsNoRecommendedSkills(t *testing.T) {
 	service, _, _ := humanSetupFixture(t)
 	configPath := filepath.Join(service.Home, "config.toml")
-	if out, code := runHumanSetup(t, service, "--no-recommended-skills"); code != 0 || !strings.Contains(out, "posse skills add") {
+	if out, code := runHumanSetup(t, service, "--no-recommended-skills"); code != 0 || !strings.Contains(out, "posse update --integrations --recommended-skills") {
 		t.Fatalf("declined setup = %d %s", code, out)
 	}
 	if configured, _ := config.ConfiguredSkills(configPath); len(configured["lead"]) != 0 {
 		t.Fatalf("skills written despite --no-recommended-skills: %v", configured)
 	}
 	// A later setup keeps that choice instead of adding the block.
-	if out, code := runHumanSetup(t, service); code != 0 || !strings.Contains(out, "-  Recommended workflow skills: not in config; add them with `posse skills add`\n") {
+	if out, code := runHumanSetup(t, service); code != 0 || !strings.Contains(out, "-  Recommended workflow skills: not in config; add them with `posse update --integrations --recommended-skills`\n") {
 		t.Fatalf("later setup = %d %s", code, out)
 	}
 	if configured, _ := config.ConfiguredSkills(configPath); len(configured["lead"]) != 0 {
@@ -895,32 +799,5 @@ func TestSetupKeepsACustomSkillSelection(t *testing.T) {
 	}
 	if contents, _ := os.ReadFile(configPath); string(contents) != custom {
 		t.Fatalf("setup changed a custom skill list:\n%s", contents)
-	}
-}
-
-func TestDoctorReportsRecommendedSkillsMissingFromConfig(t *testing.T) {
-	service, _, _ := humanSetupFixture(t)
-	configPath := filepath.Join(service.Home, "config.toml")
-	doctor := func() string {
-		output := &strings.Builder{}
-		cli := service.CLI()
-		cli.Out, cli.ErrOut = output, output
-		cli.Run([]string{"doctor"})
-		return output.String()
-	}
-	if got := doctor(); !strings.Contains(got, "workflow skills,warn,\"no [skills] block") {
-		t.Fatalf("doctor without a block: %s", got)
-	}
-	if _, err := config.AddSkills(configPath, map[string][]string{"change": {"posse-deslop"}}); err != nil {
-		t.Fatal(err)
-	}
-	if got := doctor(); !strings.Contains(got, "workflow skills,ok,") || !strings.Contains(got, "recommended skills are not in config") {
-		t.Fatalf("doctor with a partial block: %s", got)
-	}
-	if _, err := config.AddSkills(configPath, setupassets.RecommendedSkills()); err != nil {
-		t.Fatal(err)
-	}
-	if got := doctor(); !strings.Contains(got, "every recommended skill is in config") {
-		t.Fatalf("doctor with the full set: %s", got)
 	}
 }

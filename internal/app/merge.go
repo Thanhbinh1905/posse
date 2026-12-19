@@ -217,7 +217,7 @@ func (s *Service) mergeTask(ctx *axi.Context, db *store.DB, project store.Projec
 		return admittedPlanFailure(err)
 	}
 	if plan != nil && plan.Execution.Mode == "in-place" {
-		return axi.Failure("merge_refused", "in-place Tasks never use Merge", false, "Inspect the recorded source changes with `posse show "+id+"`")
+		return axi.Failure("merge_refused", "in-place Tasks never use Merge", false, "Inspect the recorded source changes with `posse status "+id+"`")
 	}
 	if task.Type != "change" {
 		return axi.Failure("merge_refused", "only Change Tasks can be Merged", false)
@@ -232,7 +232,7 @@ func (s *Service) mergeTask(ctx *axi.Context, db *store.DB, project store.Projec
 		return ctx.Print(axi.Object{{Key: "task", Value: id}, {Key: "state", Value: "merged"}, {Key: "merged_ref", Value: task.MergedRef}, {Key: "result", Value: "Task is already merged"}})
 	}
 	if !task.Done() {
-		return axi.Failure("merge_refused", "Task needs a current done before Merge", false, "Run `posse show "+id+"` to inspect its state")
+		return axi.Failure("merge_refused", "Task needs a current done before Merge", false, "Run `posse status "+id+"` to inspect its state")
 	}
 	if execute && quote == "" {
 		if quote, err = db.ApprovedMergeQuote(ctx.Context, task.ID); err != nil {
@@ -251,7 +251,7 @@ func (s *Service) mergeTask(ctx *axi.Context, db *store.DB, project store.Projec
 		return err
 	}
 	if !slices.ContainsFunc(members, func(m mergeMember) bool { return m.changed }) {
-		return axi.Failure("merge_refused", "Task has no change to deliver", false, "Run `posse teardown "+id+"` to finish it")
+		return axi.Failure("merge_refused", "Task has no change to deliver", false, "Run `posse close "+id+"` to finish it")
 	}
 	if !execute {
 		if err := s.recordGatedHeads(ctx.Context, db, task, members); err != nil {
@@ -447,7 +447,7 @@ func (s *Service) finishMerge(out *axi.Context, db *store.DB, project store.Proj
 		if err := s.regenerateProjects(ctx, db); err != nil {
 			return err
 		}
-		return out.Print(append(result, axi.Field{Key: "help", Value: []any{"Run `posse teardown " + id + "` to release the Sandbox"}}))
+		return out.Print(append(result, axi.Field{Key: "help", Value: []any{"Run `posse close " + id + "` to release the Sandbox"}}))
 	}
 	crashActionAt("merge", "after", "teardown.ready")
 	teardown, completedElsewhere, err := s.teardownMergedTask(ctx, db, project, cfg, current)
@@ -492,13 +492,13 @@ func (s *Service) teardownMergedTask(ctx context.Context, db *store.DB, project 
 	return result, false, activeError
 }
 
-func (s *Service) teardown(ctx *axi.Context, args []string) error {
-	parsed, err := parseArgs("teardown", args, map[string]flagSpec{"discard": {boolean: true}, "keep-branch": {boolean: true}, "user-approved": {}})
+func (s *Service) closeTask(ctx *axi.Context, args []string) error {
+	parsed, err := parseArgs("close", args, map[string]flagSpec{"discard": {boolean: true}, "keep-branch": {boolean: true}, "quote": {}, "user-approved": {}})
 	if err != nil {
 		return err
 	}
 	if len(parsed.Positionals) != 1 {
-		return axi.Usage("teardown requires one Task id")
+		return axi.Usage("close requires one Task id")
 	}
 	db, home, err := s.openDB()
 	if err != nil {
@@ -568,13 +568,16 @@ func (s *Service) teardown(ctx *axi.Context, args []string) error {
 		return admittedPlanFailure(planErr)
 	}
 	inPlace := plan != nil && plan.Execution.Mode == "in-place"
-	quote := parsed.Flags["user-approved"]
+	quote := parsed.Flags["quote"]
+	if quote == "" {
+		quote = parsed.Flags["user-approved"]
+	}
 	if inPlace && !parsed.Bool("discard") && !task.Done() && strings.TrimSpace(quote) == "" {
-		return axi.Failure("decision_required", "in-place work without a current done requires a User choice to relaunch or preserve", false, "Run `posse relaunch "+taskIDString(task.Seq)+"`, or pass `--user-approved \"<User's words>\"` to preserve and stop it")
+		return axi.Failure("decision_required", "in-place work without a current done requires a User choice to relaunch or preserve", false, "Run `posse relaunch "+taskIDString(task.Seq)+"`, or pass `--quote \"<User's words>\"` to preserve and stop it")
 	}
 	if parsed.Bool("discard") {
 		if inPlace {
-			return axi.Failure("teardown_refused", "in-place source changes cannot be discarded or rolled back", false, "Run `posse teardown <task>` to stop the Worker and preserve its output")
+			return axi.Failure("teardown_refused", "in-place source changes cannot be discarded or rolled back", false, "Run `posse close <task>` to stop the Worker and preserve its output")
 		}
 		if strings.TrimSpace(quote) == "" {
 			work, err := s.unmergedWork(ctx.Context, project, task)
@@ -595,7 +598,7 @@ func (s *Service) teardown(ctx *axi.Context, args []string) error {
 			return err
 		}
 		if !empty {
-			return axi.Failure("teardown_refused", "unmerged work requires --discard and User approval", false, "a live Worker needs a User-approved cancellation", "Pass `--discard --user-approved \"<User's words>\"`")
+			return axi.Failure("teardown_refused", "unmerged work requires --discard and User approval", false, "a live Worker needs a User-approved cancellation", "Pass `--discard --quote \"<User's words>\"`")
 		}
 	}
 	cfg, err = s.prepareTaskProject(ctx.Context, db, project, task.ID)
@@ -630,7 +633,7 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 	keepBranch := option.keepBranch
 	if discardable {
 		if strings.TrimSpace(quote) == "" {
-			return result, axi.Failure("teardown_refused", "discard requires a recorded User approval quote", false, "Pass `--discard --user-approved \"<User's words>\"`")
+			return result, axi.Failure("teardown_refused", "discard requires a recorded User approval quote", false, "Pass `--discard --quote \"<User's words>\"`")
 		}
 	}
 	release, err := s.holdTaskTeardown(ctx, db, task.ID)

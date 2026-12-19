@@ -176,7 +176,7 @@ func TestFinishedReviewTaskReleasesIgnoredCacheAndMount(t *testing.T) {
 		t.Fatal(err)
 	}
 	signalReviewPolicyTask(t, fixture, review, "--report", reportPath, "--verdict", "pass")
-	command := exec.Command(fixture.binary, "teardown", "t2")
+	command := exec.Command(fixture.binary, "close", "t2")
 	command.Dir = fixture.repo
 	command.Env = setEnv(fixture.leadEnv, "POSSE_INTENT_CRASH_AT", "teardown:after:report.attachments")
 	crashOutput, crashErr := command.CombinedOutput()
@@ -193,7 +193,7 @@ func TestFinishedReviewTaskReleasesIgnoredCacheAndMount(t *testing.T) {
 	if _, err := os.Stat(cachePath); err != nil {
 		t.Fatalf("interrupted Teardown removed the cache before releasing the Mount: %v", err)
 	}
-	if code, output := runReviewIdentityCLI(t, fixture, "teardown", "t2"); code != 0 {
+	if code, output := runReviewIdentityCLI(t, fixture, "close", "t2"); code != 0 {
 		t.Fatalf("retry finished Review Task Teardown: %s", output)
 	}
 	finished, err := fixture.db.Task(context.Background(), fixture.project.ID, "t2")
@@ -250,7 +250,7 @@ func TestReviewAttachmentConflictCanBeDiscardedWithApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	signalReviewPolicyTask(t, fixture, review, "--report", reportPath, "--verdict", "pass")
-	code, output := runReviewIdentityCLI(t, fixture, "teardown", "t2")
+	code, output := runReviewIdentityCLI(t, fixture, "close", "t2")
 	if code != 1 || !strings.Contains(output, "discard_needs_quote") || !strings.Contains(output, "conflicts with an existing saved file") {
 		t.Fatalf("Teardown did not stop at the existing saved-file conflict: code=%d output=%s", code, output)
 	}
@@ -296,7 +296,7 @@ func TestReviewRejectsExplicitAuthorSessionResume(t *testing.T) {
 	runPosse(t, fixture.binary, fixture.repo, fixture.env, "config", "set", "profiles.reviewer.args", `["--resume","`+session+`"]`)
 	code, output := startReviewIdentityTask(t, fixture, "Resumed author review", "reviewer", "t1")
 	if code == 0 {
-		runReviewIdentityCLI(t, fixture, "show", "t2", "--full")
+		runReviewIdentityCLI(t, fixture, "status", "t2", "--full")
 		args, _ := os.ReadFile(filepath.Join(fixture.root, "review-identity-args.log"))
 		t.Logf("agent.start argument evidence:\n%s", args)
 	}

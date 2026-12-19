@@ -155,7 +155,7 @@ func TestGroupCloseDuringTeardownRestoresSurvivingWorker(t *testing.T) {
 		if _, err := f.client.Call(context.Background(), "workspace.close", map[string]any{"workspace_id": second.HerdrWorkspaceID}); err != nil {
 			t.Fatalf("close surviving Task's workspace: %v", err)
 		}
-	}, "teardown", "t1", "--discard", "--user-approved", "Test approved teardown")
+	}, "close", "t1", "--discard", "--quote", "Test approved teardown")
 	if err != nil {
 		t.Fatalf("teardown after group close: %s %v", output, err)
 	}

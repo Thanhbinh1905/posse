@@ -27,14 +27,14 @@ func TestApprovedWorkingDiscardResumesAfterCrash(t *testing.T) {
 				f.env = setEnv(f.env, "POSSE_WATCH_TOKEN", "e2e-manual-owner")
 				f.leadEnv = setEnv(f.leadEnv, "POSSE_WATCH_TOKEN", "e2e-manual-owner")
 				stopFixtureBackgroundWatch(t, f.root, f.env, db, f.projectID)
-				command := exec.Command(f.binary, "teardown", "t1", "--discard", "--user-approved", "destroy t3 now")
+				command := exec.Command(f.binary, "close", "t1", "--discard", "--quote", "destroy t3 now")
 				command.Dir = f.repo
 				command.Env = setEnv(f.leadEnv, "POSSE_INTENT_CRASH_AT", "teardown:"+phase+":"+step)
 				output, err := command.CombinedOutput()
 				if err == nil || !strings.Contains(err.Error(), "exit status 86") {
 					t.Fatalf("cancellation missed crash boundary: %v %s", err, output)
 				}
-				outputText := runPosse(t, f.binary, f.repo, f.leadEnv, "teardown", "t1", "--discard", "--user-approved", "destroy t3 now")
+				outputText := runPosse(t, f.binary, f.repo, f.leadEnv, "close", "t1", "--discard", "--quote", "destroy t3 now")
 				if current := f.task(t, "t1"); legacyState(current) != stateTornDown {
 					t.Fatalf("cancellation did not resume: %#v output=%s", current, outputText)
 				}

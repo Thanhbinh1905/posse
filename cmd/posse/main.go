@@ -58,7 +58,14 @@ func main() {
 	cli := service.CLI()
 	cli.Name = "posse"
 	cli.Version = version
-	code := cli.Run(os.Args[1:])
+	args := os.Args[1:]
+	// v0.34.0 invokes the newly installed binary before committing its update.
+	if len(args) == 3 && args[0] == "setup" && args[1] == "--binary" {
+		if self, err := os.Executable(); err == nil && args[2] == self {
+			args = append([]string{"update", "--integrations"}, args[1:]...)
+		}
+	}
+	code := cli.Run(args)
 	if code == 0 {
 		if err := service.ExecPendingLead(); err != nil {
 			fmt.Fprintln(os.Stderr, "posse: could not start Lead in this pane:", err)

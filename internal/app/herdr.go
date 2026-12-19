@@ -20,7 +20,7 @@ import (
 
 func (s *Service) herdrCall(ctx context.Context, method string, params map[string]any) (json.RawMessage, error) {
 	if s.Herdr == nil {
-		return nil, axi.Failure("herdr_unavailable", "Herdr adapter is not configured", true, "Run `posse doctor` to inspect setup")
+		return nil, axi.Failure("herdr_unavailable", "Herdr adapter is not configured", true, "Run `posse update --integrations --check` to inspect setup")
 	}
 	result, err := s.Herdr.Call(ctx, method, params)
 	if err != nil {
@@ -650,7 +650,7 @@ func (s *Service) paneAgentGroup(ctx context.Context, paneID string) (int, error
 
 func herdrHelp(code string) string {
 	if code == "agent_not_running" {
-		return "The agent exited; run `posse peek <task>` to see why, such as a usage limit or a dialog"
+		return "The agent exited; run `posse status <task>` to see why, such as a usage limit or a dialog"
 	}
-	return "Run `posse doctor` to inspect Herdr connectivity"
+	return "Run `posse update --integrations --check` to inspect Herdr connectivity"
 }

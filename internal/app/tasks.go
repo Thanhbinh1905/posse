@@ -25,104 +25,6 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
-func (s *Service) dispatch(ctx *axi.Context, args []string) error {
-	parsed, err := parseArgs("dispatch", args, map[string]flagSpec{"brief": {}, "name": {}, "profile": {}})
-	if err != nil {
-		return err
-	}
-	if len(parsed.Positionals) != 0 || parsed.Flags["brief"] == "" {
-		return axi.Usage("dispatch requires --brief <file>")
-	}
-	db, _, err := s.openDB()
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	project, err := s.projectForCWD(ctx.Context, db)
-	if err != nil {
-		return err
-	}
-	if err := s.requireLead(ctx.Context, db, project); err != nil {
-		return err
-	}
-	cfg, err := s.prepareProjectForTask(ctx.Context, db, project)
-	if err != nil {
-		return err
-	}
-	brief, err := dispatch.ParseBrief(parsed.Flags["brief"])
-	if err != nil {
-		return briefError(err)
-	}
-	if project.IsDirectory() {
-		return executionUnavailable(project)
-	}
-	targets, err := projectTargets(ctx.Context, db, project)
-	if err != nil {
-		return err
-	}
-	name := parsed.Flags["name"]
-	if name == "" {
-		name = defaultTaskName(brief.Title)
-	}
-	if err := validateWorkerName(name); err != nil {
-		return invalidWorkerNameFailure(name, err)
-	}
-	resolution, err := s.resolveDispatch(ctx.Context, project, cfg, brief.Type, parsed.Flags["profile"])
-	if err != nil {
-		var failure *axi.Error
-		if errors.As(profileError(err), &failure) {
-			command := "posse start --brief " + parsed.Flags["brief"]
-			if parsed.Flags["name"] != "" {
-				command += " --name " + name
-			}
-			failure.Help = append([]string{"Task Name: " + name, "Run `" + command + " --profile <name>` after choosing a Profile"}, failure.Help...)
-			var profileErr *dispatch.ProfileError
-			if errors.As(err, &profileErr) && len(profileErr.Candidates) > 0 {
-				if history, historyErr := projectProfileStats(ctx.Context, db, project, cfg, time.Now(), statsWindowDays); historyErr == nil {
-					seen := map[string]bool{}
-					for _, candidate := range profileErr.Candidates {
-						if !seen[candidate.Profile] {
-							seen[candidate.Profile] = true
-							failure.Help = append(failure.Help, fmt.Sprintf("stats %s: %s", candidate.Profile, statsSummary(statsFor(history, candidate.Profile))))
-						}
-					}
-				}
-			}
-			return failure
-		}
-		return err
-	}
-	startCommand := "posse start --brief " + parsed.Flags["brief"]
-	if parsed.Flags["name"] != "" {
-		startCommand += " --name " + name
-	}
-	if parsed.Flags["profile"] != "" {
-		startCommand += " --profile " + parsed.Flags["profile"]
-	}
-	result := axi.Object{
-		{Key: "task_type", Value: brief.Type},
-		{Key: "name", Value: name},
-		{Key: "profile", Value: resolution.Profile},
-		{Key: "dispatch_rule", Value: resolution.Rule},
-		{Key: "help", Value: []any{"Run `" + startCommand + "` to start this Worker"}},
-	}
-	if history, historyErr := projectProfileStats(ctx.Context, db, project, cfg, time.Now(), statsWindowDays); historyErr == nil {
-		result = append(result, axi.Field{Key: "profile_stats", Value: statsFor(history, resolution.Profile)})
-	}
-	result = append(result, launchIdentityFields(resolution, cfg.Kinds)...)
-	if brief.ReportKind != "" {
-		result = append(result, axi.Field{Key: "report_kind", Value: brief.ReportKind})
-	}
-	warnings := briefSkillWarnings(cfg, brief.Type, brief.Title+"\n"+brief.Body)
-	if len(issueReferences(brief))+len(brief.Refs) > 0 {
-		warnings = append(warnings, s.checkBriefIssues(ctx.Context, cfg, brief, targets)...)
-	}
-	if len(warnings) > 0 {
-		result = append(result, axi.Field{Key: "warnings", Value: warnings})
-	}
-	return ctx.Print(result)
-}
-
 func (s *Service) spawn(ctx *axi.Context, args []string) error {
 	parsed, err := parseArgs("start", args, map[string]flagSpec{"brief": {}, "name": {}, "profile": {}, "user-approved": {}, "queue": {boolean: true}})
 	if err != nil {
@@ -434,7 +336,7 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 		if len(unmetDependencies) > 0 {
 			waitReason = "Waiting for " + strings.Join(unmetDependencies, ", ")
 		}
-		result := axi.Object{{Key: "task", Value: taskIDString(sequence)}, {Key: "type", Value: brief.Type}, {Key: "name", Value: name}, {Key: "state", Value: string(store.StateQueued)}, {Key: "wait_reason", Value: waitReason}, {Key: "profile", Value: resolution.Profile}, {Key: "help", Value: []any{"Task admitted durably without a Sandbox, branch or Worker; inspect it with `posse show " + taskIDString(sequence) + "`"}}}
+		result := axi.Object{{Key: "task", Value: taskIDString(sequence)}, {Key: "type", Value: brief.Type}, {Key: "name", Value: name}, {Key: "state", Value: string(store.StateQueued)}, {Key: "wait_reason", Value: waitReason}, {Key: "profile", Value: resolution.Profile}, {Key: "help", Value: []any{"Task admitted durably without a Sandbox, branch or Worker; inspect it with `posse status " + taskIDString(sequence) + "`"}}}
 		return ctx.Print(append(result, startPlanFields(cfg, project, brief, plan)...))
 	}
 	defer func() { _ = db.FinishAction(ctx.Context, intent.ID, intent.ProcessID) }()
@@ -679,7 +581,7 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 		{Key: "state", Value: string(store.StateActive)},
 		{Key: "worker", Value: workerName},
 		{Key: "profile", Value: resolution.Profile},
-		{Key: "help", Value: []any{"Run `posse show " + taskIDString(sequence) + "` to inspect the Worker", "Run `posse peek " + taskIDString(sequence) + "` to read Worker output"}},
+		{Key: "help", Value: []any{"Run `posse status " + taskIDString(sequence) + "` to inspect the Worker"}},
 	}
 	result = append(result, launchIdentityFields(resolution, cfg.Kinds)...)
 	result = append(result, startPlanFields(cfg, project, brief, plan)...)
@@ -1013,7 +915,7 @@ func (s *Service) waitAgent(ctx context.Context, paneID string, anyStatus bool) 
 				}
 			}
 		} else if failure, ok := err.(*herdr.Error); readyCtx.Err() == nil && (!ok || (failure.Code != "agent_not_found" && failure.Code != "agent_not_ready" && failure.Code != "herdr_unavailable")) {
-			return axi.Failure("herdr_unavailable", "Herdr agent.get readiness poll failed: "+err.Error(), true, "Run `posse doctor` to inspect Herdr connectivity")
+			return axi.Failure("herdr_unavailable", "Herdr agent.get readiness poll failed: "+err.Error(), true, "Run `posse update --integrations --check` to inspect Herdr connectivity")
 		} else if ok && failure.Code == "herdr_unavailable" {
 			lastErr = err
 		}
@@ -1031,7 +933,7 @@ func (s *Service) waitAgent(ctx context.Context, paneID string, anyStatus bool) 
 			} else if lastErr != nil {
 				message += "; last error: " + lastErr.Error()
 			}
-			return axi.Failure("agent_start_timeout", message, true, "Run `posse doctor` and inspect the agent pane")
+			return axi.Failure("agent_start_timeout", message, true, "Run `posse update --integrations --check` and inspect the agent pane")
 		case <-ticker.C:
 		}
 	}
@@ -1149,16 +1051,16 @@ func workerProtocol(home string, project store.Project, task store.Task, brief d
 	} else {
 		signal += " --report <file-in-task-scratch>"
 		if project.IsWorkspace() && rootContext != "legacy" && rootContext != "" {
-			work += " Put `report.md` in this Task's scratch directory. Teardown saves non-ignored uncommitted and untracked Member files, plus committed changes beyond each selected Member's Task base, beside it at their worktree-relative paths. `.git` metadata is excluded. Shared-root files are not writable; use repeatable `--attach <file-or-directory>` for ignored Member evidence or unchanged files in an explicitly selected read-only root context. If a required Member baseline or Git listing cannot be read, Teardown refuses and keeps the Sandbox. The Lead can list saved attachments with `posse show <task>`."
+			work += " Put `report.md` in this Task's scratch directory. Teardown saves non-ignored uncommitted and untracked Member files, plus committed changes beyond each selected Member's Task base, beside it at their worktree-relative paths. `.git` metadata is excluded. Shared-root files are not writable; use repeatable `--attach <file-or-directory>` for ignored Member evidence or unchanged files in an explicitly selected read-only root context. If a required Member baseline or Git listing cannot be read, Teardown refuses and keeps the Sandbox. The Lead can list saved attachments with `posse status <task>`."
 		} else {
 			signal = "posse signal done \"<summary>\" --report <file-in-worktree-or-task-scratch>"
-			work += " Put Report attachments in the Sandbox at the relative paths named in the Report. Teardown saves non-ignored uncommitted and untracked Member files, plus committed changes beyond each selected Member's Task base, beside report.md at those paths. `.git` metadata is excluded. If a required baseline or nested Git listing cannot be read, Teardown refuses and keeps the Sandbox. Use repeatable `--attach <file-or-directory>` on the done Signal for ignored Member evidence. The Lead can list saved attachments with `posse show <task>`."
+			work += " Put Report attachments in the Sandbox at the relative paths named in the Report. Teardown saves non-ignored uncommitted and untracked Member files, plus committed changes beyond each selected Member's Task base, beside report.md at those paths. `.git` metadata is excluded. If a required baseline or nested Git listing cannot be read, Teardown refuses and keeps the Sandbox. Use repeatable `--attach <file-or-directory>` on the done Signal for ignored Member evidence. The Lead can list saved attachments with `posse status <task>`."
 			if project.IsWorkspace() {
 				work += " Legacy workspace Tasks also save edited shared-root files and unrequested Member commits against their Sandbox-acquisition snapshot."
 			}
 		}
 		if task.ReportKind != "" {
-			work += " This publication-bound Report must remain complete and reproducible. Posse seals the Report and every saved attachment into an immutable digest at Teardown. The Lead cannot treat a done Signal, Notice acknowledgement or `autonomy.review` as User acceptance. Only the User accepts this exact digest after a current independent Report review; a Lead must pass the User's exact approval words to `posse accept`."
+			work += " This publication-bound Report must remain complete and reproducible. Posse seals the Report and every saved attachment into an immutable digest at Teardown. The Lead cannot treat a done Signal, Notice acknowledgement or `autonomy.review` as User acceptance. Only the User accepts this exact digest after a current independent Report review."
 		}
 	}
 	isolation := "Run any Herdr or posse experiment against an isolated Herdr server and a POSSE_HOME under a temp dir (unset every HERDR_* variable, then point XDG_CONFIG_HOME and POSSE_HOME there); never touch panes, tabs or workspaces you did not create. Avoid `rm` with globs or shell-expanded targets and other shell commands whose target cannot be resolved statically; Claude Code stops at a dialog for them even without a permission prompt."
@@ -1262,7 +1164,7 @@ func (s *Service) send(ctx *axi.Context, args []string) (returnErr error) {
 		if store.IsBusy(returnErr) {
 			returnErr = axi.Failure("store_busy", "the message store was busy and the instruction outcome could not be recorded", true, "Retry `posse send` after the store is available")
 		} else if store.IsStorageError(returnErr) {
-			returnErr = axi.Failure("store_error", "the message store could not read or update this instruction", false, "Run `posse doctor` to inspect the local store")
+			returnErr = axi.Failure("store_error", "the message store could not read or update this instruction", false, "Run `posse update --integrations --check` to inspect the local store")
 		}
 	}()
 	parsed, err := parseArgs("send", args, map[string]flagSpec{"queue": {boolean: true}, "interrupt": {}, "reason": {}, "file": {}})
@@ -1353,7 +1255,7 @@ func (s *Service) send(ctx *axi.Context, args []string) (returnErr error) {
 	}
 	if task.State == store.StateQueued {
 		id := taskIDString(task.Seq)
-		return axi.Failure("message_refused", "Task is queued and has no Worker yet, so it cannot receive instructions", false, "Run `posse teardown "+id+"` and `posse start --brief <file> [--name <short>]` with the extra context in the Brief, or send after `posse show "+id+"` reports a started Worker")
+		return axi.Failure("message_refused", "Task is queued and has no Worker yet, so it cannot receive instructions", false, "Run `posse close "+id+"` and `posse start --brief <file> [--name <short>]` with the extra context in the Brief, or send after `posse status "+id+"` reports a started Worker")
 	}
 	if task.Merging {
 		intent, intentErr := db.ActionByTask(ctx.Context, task.ID)
@@ -1398,7 +1300,7 @@ func (s *Service) send(ctx *axi.Context, args []string) (returnErr error) {
 		_ = os.Remove(storedInstruction)
 	}
 	if errors.Is(err, store.ErrStateRace) {
-		return axi.Failure("message_refused", "Task stopped accepting Worker instructions before the message could be queued", false, "Run `posse show "+taskIDString(task.Seq)+"` to inspect the Task")
+		return axi.Failure("message_refused", "Task stopped accepting Worker instructions before the message could be queued", false, "Run `posse status "+taskIDString(task.Seq)+"` to inspect the Task")
 	}
 	if err != nil {
 		return err
@@ -1417,7 +1319,7 @@ func (s *Service) send(ctx *axi.Context, args []string) (returnErr error) {
 				return ctx.Print(workerPaneMissingQueued(task, messageID))
 			}
 		}
-		return ctx.Print(axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "message", Value: messageID}, {Key: "state", Value: "queued"}, {Key: "reason", Value: "waiting_for_idle"}, {Key: "help", Value: []any{"The instruction will be delivered after the current Worker turn; run `posse show " + taskIDString(task.Seq) + "` to inspect its queue age", queuedMessageWithdrawalHelp(messageID)}}})
+		return ctx.Print(axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "message", Value: messageID}, {Key: "state", Value: "queued"}, {Key: "reason", Value: "waiting_for_idle"}, {Key: "help", Value: []any{"The instruction will be delivered after the current Worker turn; run `posse status " + taskIDString(task.Seq) + "` to inspect its queue age"}}})
 	}
 	delivered := false
 	snapshot, err := s.snapshot(ctx.Context)
@@ -1524,10 +1426,10 @@ func (s *Service) send(ctx *axi.Context, args []string) (returnErr error) {
 				reason = "delivery_in_progress"
 			}
 		default:
-			return axi.Failure("message_not_ready", "message is no longer available for delivery", true, "Run `posse show "+taskIDString(task.Seq)+"` to inspect the Task")
+			return axi.Failure("message_not_ready", "message is no longer available for delivery", true, "Run `posse status "+taskIDString(task.Seq)+"` to inspect the Task")
 		}
 	default:
-		return axi.Failure("message_not_ready", "message is no longer available for delivery", true, "Run `posse show "+taskIDString(task.Seq)+"` to inspect the Task")
+		return axi.Failure("message_not_ready", "message is no longer available for delivery", true, "Run `posse status "+taskIDString(task.Seq)+"` to inspect the Task")
 	}
 	if err := s.regenerateProjects(ctx.Context, db); err != nil {
 		return err
@@ -1541,20 +1443,20 @@ func (s *Service) send(ctx *axi.Context, args []string) (returnErr error) {
 		}
 		help := "The message will be delivered when the Worker is ready"
 		if reason == "delivery_in_progress" {
-			help = "This message is already being delivered; run `posse peek " + taskIDString(task.Seq) + "` to inspect the Worker's response"
+			help = "This message is already being delivered; run `posse status " + taskIDString(task.Seq) + "` to inspect the Worker's response"
 		} else if reason == "blocked" || reason == "agent_ui_unknown" {
-			help = "Run `posse peek " + taskIDString(task.Seq) + "` to inspect the Worker's dialog before retrying; use `posse keys " + taskIDString(task.Seq) + " <key...>` for a blocked permission prompt"
+			help = "Run `posse status " + taskIDString(task.Seq) + "` to check the Worker before retrying"
 		} else if blockedByMessageID != 0 {
-			help = fmt.Sprintf("Earlier message #%d is ahead in the queue; inspect it with `posse show %s`", blockedByMessageID, taskIDString(task.Seq))
+			help = fmt.Sprintf("Earlier message #%d is ahead in the queue; inspect it with `posse status %s`", blockedByMessageID, taskIDString(task.Seq))
 		}
 		result := axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "message", Value: messageID}, {Key: "state", Value: state}}
-		result = append(result, axi.Field{Key: "reason", Value: reason}, axi.Field{Key: "help", Value: []any{help, queuedMessageWithdrawalHelp(messageID)}})
+		result = append(result, axi.Field{Key: "reason", Value: reason}, axi.Field{Key: "help", Value: []any{help}})
 		if blockedByMessageID != 0 {
 			result = append(result, axi.Field{Key: "blocked_by_message", Value: blockedByMessageID})
 		}
 		return ctx.Print(result)
 	}
-	help := []any{"Run `posse peek " + taskIDString(task.Seq) + "` to inspect the Worker's response"}
+	help := []any{"Run `posse status " + taskIDString(task.Seq) + "` to inspect the Worker's response"}
 	if sendPane.Agent == "codex" && reason == "steered" {
 		help = append(help, "Herdr accepted the prompt; instruction execution is unconfirmed")
 	}
@@ -1570,11 +1472,7 @@ func completedChangeTask(task store.Task) bool {
 
 func workerPaneMissingQueued(task store.Task, messageID int64) axi.Object {
 	id := taskIDString(task.Seq)
-	return axi.Object{{Key: "task", Value: id}, {Key: "message", Value: messageID}, {Key: "state", Value: "queued"}, {Key: "reason", Value: "worker_pane_missing"}, {Key: "help", Value: []any{"The done Task has no live Worker pane; run `posse relaunch " + id + "` to bring its Worker back, then the message is delivered", queuedMessageWithdrawalHelp(messageID)}}}
-}
-
-func queuedMessageWithdrawalHelp(messageID int64) string {
-	return fmt.Sprintf("Withdraw this queued message with `posse unsend %d`", messageID)
+	return axi.Object{{Key: "task", Value: id}, {Key: "message", Value: messageID}, {Key: "state", Value: "queued"}, {Key: "reason", Value: "worker_pane_missing"}, {Key: "help", Value: []any{"The done Task has no live Worker pane; run `posse relaunch " + id + "` to bring its Worker back, then the message is delivered"}}}
 }
 
 // submittingMessageReason reports a message another dispatcher, such as the
@@ -1589,148 +1487,6 @@ func (s *Service) submittingMessageReason(ctx context.Context, db *store.DB, mes
 		return "", axi.Failure("message_delivery_uncertain", "Herdr may have submitted this instruction, so Posse will not retry it automatically", false, "Inspect the Worker pane before sending another instruction")
 	}
 	return "delivery_in_progress", nil
-}
-
-func (s *Service) unsend(ctx *axi.Context, args []string) error {
-	if len(args) != 1 {
-		return axi.Usage("unsend requires one message ID")
-	}
-	messageID, err := strconv.ParseInt(args[0], 10, 64)
-	if err != nil || messageID < 1 {
-		return axi.Usage("unsend requires a positive message ID")
-	}
-	db, _, err := s.openDB()
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	project, err := s.projectForCWD(ctx.Context, db)
-	if err != nil {
-		return err
-	}
-	if err := s.requireLead(ctx.Context, db, project); err != nil {
-		return err
-	}
-	if _, err := s.prepareProjectWithoutMessageDelivery(ctx.Context, db, project); err != nil {
-		return err
-	}
-	message, err := db.MessageByID(ctx.Context, messageID)
-	if store.IsNotFound(err) {
-		return axi.Failure("message_not_found", "message does not exist in this Project", false)
-	}
-	if err != nil {
-		return err
-	}
-	task, err := db.TaskByID(ctx.Context, project.ID, message.TaskID)
-	if store.IsNotFound(err) {
-		return axi.Failure("message_not_found", "message does not exist in this Project", false)
-	}
-	if err != nil {
-		return err
-	}
-	message, withdrawn, err := db.WithdrawQueuedMessage(ctx.Context, messageID)
-	if err != nil {
-		return err
-	}
-	if !withdrawn {
-		return axi.Failure("message_not_queued", fmt.Sprintf("message #%d is %s and cannot be withdrawn", messageID, message.Status), false, "Only queued messages can be withdrawn; inspect the Task with `posse show "+taskIDString(task.Seq)+"`")
-	}
-	if err := s.regenerateProjects(ctx.Context, db); err != nil {
-		return err
-	}
-	return ctx.Print(axi.Object{
-		{Key: "task", Value: taskIDString(task.Seq)},
-		{Key: "message", Value: messageID},
-		{Key: "state", Value: "withdrawn"},
-		{Key: "reason", Value: "withdrawn"},
-		{Key: "help", Value: []any{"Run `posse show " + taskIDString(task.Seq) + "` to inspect the Task's messages"}},
-	})
-}
-
-func (s *Service) peek(ctx *axi.Context, args []string) error {
-	parsed, err := parseArgs("peek", args, map[string]flagSpec{"lines": {}})
-	if err != nil {
-		return err
-	}
-	if len(parsed.Positionals) != 1 {
-		return axi.Usage("peek requires one Task id")
-	}
-	lines := 0
-	if value := parsed.Flags["lines"]; value != "" {
-		lines, err = strconv.Atoi(value)
-		if err != nil || lines < 1 || lines > 2000 {
-			return axi.Usage("--lines must be between 1 and 2000")
-		}
-	}
-	db, _, err := s.openDB()
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	project, err := s.projectForCWD(ctx.Context, db)
-	if err != nil {
-		return err
-	}
-	if err := s.requireLead(ctx.Context, db, project); err != nil {
-		return err
-	}
-	task, err := s.currentTask(ctx.Context, db, project, parsed.Positionals[0])
-	if err != nil {
-		return err
-	}
-	_, err = s.prepareTaskProject(store.WithDeferrableWrites(ctx.Context), db, project, task.ID)
-	if err = deferObservationContention(ctx, err, "Project observations were deferred; showing the last recorded state."); err != nil {
-		return err
-	}
-	if task, err = s.currentTask(ctx.Context, db, project, parsed.Positionals[0]); err != nil {
-		return err
-	}
-	var output string
-	if lines == 0 {
-		output, err = (runtime.SystemProgress{}).ReadScreen(ctx.Context, s.Herdr, task.PaneID)
-	} else {
-		output, err = (runtime.SystemProgress{}).ReadPane(ctx.Context, s.Herdr, task.PaneID, lines)
-	}
-	if err != nil {
-		return herdrError(err)
-	}
-	return ctx.Print(axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "output", Value: output}, {Key: "help", Value: []any{"Run `posse send " + taskIDString(task.Seq) + " <message>` to steer the Worker"}}})
-}
-
-func (s *Service) keys(ctx *axi.Context, args []string) error {
-	if len(args) < 2 {
-		return axi.Usage("keys requires <task> <key...>")
-	}
-	db, _, err := s.openDB()
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	project, err := s.projectForCWD(ctx.Context, db)
-	if err != nil {
-		return err
-	}
-	if err := s.requireLead(ctx.Context, db, project); err != nil {
-		return err
-	}
-	task, err := s.currentTask(ctx.Context, db, project, args[0])
-	if err != nil {
-		return err
-	}
-	if _, err := s.prepareTaskProject(ctx.Context, db, project, task.ID); err != nil {
-		return err
-	}
-	if task, err = s.currentTask(ctx.Context, db, project, args[0]); err != nil {
-		return err
-	}
-	if task.State != store.StateActive {
-		return axi.Failure("worker_not_blocked", taskIDString(task.Seq)+" has no Worker", false)
-	}
-	_, err = s.herdrCall(ctx.Context, "agent.send_keys", map[string]any{"target": task.PaneID, "keys": args[1:]})
-	if err != nil {
-		return err
-	}
-	return ctx.Print(axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "keys", Value: args[1:]}, {Key: "state", Value: "sent"}, {Key: "help", Value: []any{"Run `posse peek " + taskIDString(task.Seq) + "` to inspect the pane"}}})
 }
 
 const (
@@ -1749,57 +1505,6 @@ type interruptOutcome struct {
 	Verified    bool
 }
 
-func (s *Service) interrupt(ctx *axi.Context, args []string) error {
-	if len(args) != 1 {
-		return axi.Usage("interrupt requires <task>")
-	}
-	db, _, err := s.openDB()
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	project, err := s.projectForCWD(ctx.Context, db)
-	if err != nil {
-		return err
-	}
-	if err := s.requireLead(ctx.Context, db, project); err != nil {
-		return err
-	}
-	task, err := s.currentTask(ctx.Context, db, project, args[0])
-	if err != nil {
-		return err
-	}
-	cfg, err := s.prepareTaskProject(ctx.Context, db, project, task.ID)
-	if err != nil {
-		return err
-	}
-	if task, err = s.currentTask(ctx.Context, db, project, args[0]); err != nil {
-		return err
-	}
-	outcome, err := s.interruptTask(ctx.Context, db, task, cfg, false)
-	if err != nil {
-		return err
-	}
-	if !outcome.Interrupted {
-		return ctx.Print(axi.Object{
-			{Key: "task", Value: taskIDString(task.Seq)},
-			{Key: "interrupted", Value: false},
-			{Key: "reason", Value: "agent_not_working"},
-			{Key: "agent_status", Value: outcome.Status},
-			{Key: "help", Value: []any{"Run `posse show " + taskIDString(task.Seq) + "` to inspect its state"}},
-		})
-	}
-	return ctx.Print(axi.Object{
-		{Key: "task", Value: taskIDString(task.Seq)},
-		{Key: "interrupted", Value: true},
-		{Key: "agent", Value: outcome.Kind},
-		{Key: "abort_keys", Value: outcome.Keys},
-		{Key: "agent_status", Value: outcome.Status},
-		{Key: "verified", Value: outcome.Verified},
-		{Key: "help", Value: []any{"Run `posse show " + taskIDString(task.Seq) + "` to inspect its state"}},
-	})
-}
-
 func (s *Service) interruptTask(ctx context.Context, db *store.DB, task store.Task, cfg config.Config, redirecting bool) (interruptOutcome, error) {
 	snapshot, err := s.snapshot(ctx)
 	if err != nil {
@@ -1807,10 +1512,10 @@ func (s *Service) interruptTask(ctx context.Context, db *store.DB, task store.Ta
 	}
 	pane, found := findAppPane(snapshot.Panes, task.PaneID, task.PaneLabel)
 	if !found {
-		return interruptOutcome{}, axi.Failure("worker_pane_missing", "Worker pane is not available", false, "Run `posse show "+taskIDString(task.Seq)+"` to inspect its state")
+		return interruptOutcome{}, axi.Failure("worker_pane_missing", "Worker pane is not available", false, "Run `posse status "+taskIDString(task.Seq)+"` to inspect its state")
 	}
 	if pane.AgentStatus == "blocked" {
-		return interruptOutcome{}, axi.Failure("worker_blocked", "refusing to send an abort key to a blocked Worker", false, "Inspect the Worker dialog with `posse peek "+taskIDString(task.Seq)+"`")
+		return interruptOutcome{}, axi.Failure("worker_blocked", "refusing to send an abort key to a blocked Worker", false, "Check the Worker with `posse status "+taskIDString(task.Seq)+"`")
 	}
 	pane, _, err = s.piCompactingPane(ctx, pane)
 	if err != nil {
@@ -1872,7 +1577,7 @@ func (s *Service) interruptTask(ctx context.Context, db *store.DB, task store.Ta
 				message = fmt.Sprintf("sent the abort key sequence but the Worker still reports %s", pane.AgentStatus)
 			}
 			return interruptOutcome{}, axi.Failure("interrupt_unverified", message, false,
-				"Inspect the pane with `posse peek "+taskIDString(task.Seq)+"`; Posse did not verify that the turn stopped")
+				"Check the Worker with `posse status "+taskIDString(task.Seq)+"`; Posse did not verify that the turn stopped")
 		case <-ticker.C:
 		}
 	}
@@ -1886,10 +1591,10 @@ func (s *Service) sendInterrupt(ctx *axi.Context, db *store.DB, project store.Pr
 	at := currentTime()
 	messageID, err := db.QueueInterruptMessage(ctx.Context, task.ID, body, token, at, at-deliveryClaimTimeout.Milliseconds())
 	if errors.Is(err, store.ErrStateRace) {
-		return axi.Failure("message_refused", "Task stopped accepting Worker instructions before the interrupt message could be queued", false, "Run `posse show "+taskIDString(task.Seq)+"` to inspect the Task")
+		return axi.Failure("message_refused", "Task stopped accepting Worker instructions before the interrupt message could be queued", false, "Run `posse status "+taskIDString(task.Seq)+"` to inspect the Task")
 	}
 	if errors.Is(err, store.ErrMessageDeliveryInProgress) {
-		return axi.Failure("message_delivery_in_progress", "another message is already being delivered to this Worker", true, "Inspect the Worker with `posse peek "+taskIDString(task.Seq)+"`, then retry")
+		return axi.Failure("message_delivery_in_progress", "another message is already being delivered to this Worker", true, "Inspect the Worker with `posse status "+taskIDString(task.Seq)+"`, then retry")
 	}
 	if err != nil {
 		return err
@@ -1976,10 +1681,7 @@ func (s *Service) sendInterrupt(ctx *axi.Context, db *store.DB, project store.Pr
 		return err
 	}
 	reservationStopped = true
-	help := []any{"Run `posse peek " + taskIDString(task.Seq) + "` to inspect the Worker's response"}
-	if state == "queued" {
-		help = append(help, queuedMessageWithdrawalHelp(messageID))
-	}
+	help := []any{"Run `posse status " + taskIDString(task.Seq) + "` to inspect the Worker's response"}
 	return ctx.Print(axi.Object{
 		{Key: "task", Value: taskIDString(task.Seq)},
 		{Key: "message", Value: messageID},
@@ -2014,7 +1716,7 @@ func reportAbortedInstructions(ctx context.Context, db *store.DB, project store.
 	if err != nil {
 		return err
 	}
-	summary := fmt.Sprintf("send --interrupt aborted %s's turn before it signaled completion of instructions %s. Posse will not resend them; inspect with `posse peek %s` and resend any still needed with `posse send %s <message>`.",
+	summary := fmt.Sprintf("send --interrupt aborted %s's turn before it signaled completion of instructions %s. Posse will not resend them; inspect with `posse status %s` and resend any still needed with `posse send %s <message>`.",
 		taskIDString(task.Seq), strings.Join(ids, ", "), taskIDString(task.Seq), taskIDString(task.Seq))
 	_, err = db.CreateNotice(ctx, store.Notice{ProjectID: project.ID, TaskID: task.ID, Kind: "instruction_aborted", Summary: summary, DataJSON: string(data)})
 	return err
@@ -2064,7 +1766,7 @@ func (s *Service) relaunch(ctx *axi.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	return ctx.Print(axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: string(store.StateActive)}, {Key: "worker", Value: result.Worker}, {Key: "pane", Value: result.Pane}, {Key: "sandbox", Value: task.WorktreePath}, {Key: "help", Value: []any{"Run `posse show " + taskIDString(task.Seq) + "` to inspect the relaunched Worker"}}})
+	return ctx.Print(axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: string(store.StateActive)}, {Key: "worker", Value: result.Worker}, {Key: "pane", Value: result.Pane}, {Key: "sandbox", Value: task.WorktreePath}, {Key: "help", Value: []any{"Run `posse status " + taskIDString(task.Seq) + "` to inspect the relaunched Worker"}}})
 }
 
 type relaunchResult struct {

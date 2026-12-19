@@ -17,11 +17,11 @@ func TestContractI2DiscardPreservesUnmergedWork(t *testing.T) {
 	head := f.commit(t, task, "unmerged.txt")
 	f.done(t, task)
 	f.state(t, "t1", "done")
-	f.refused(t, f.repo, f.leadEnv, "teardown", "t1", "--discard")
+	f.refused(t, f.repo, f.leadEnv, "close", "t1", "--discard")
 	if got := f.head(t, task.Worktree, "HEAD"); got != head {
 		t.Fatalf("refused discard lost %s", head)
 	}
-	f.ok(t, f.repo, f.leadEnv, "teardown", "t1", "--discard", "--user-approved", "Discard this change but preserve its work")
+	f.ok(t, f.repo, f.leadEnv, "close", "t1", "--discard", "--quote", "Discard this change but preserve its work")
 	f.state(t, "t1", "discarded")
 	bundles, err := filepath.Glob(filepath.Join(f.home, "projects", "shop", "tasks", "t1", "discard", "*.bundle"))
 	if err != nil || len(bundles) != 1 {

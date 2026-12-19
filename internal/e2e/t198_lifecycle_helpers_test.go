@@ -100,16 +100,16 @@ func finishTeardownOwnershipLifecycle(t *testing.T, mode, binary, repo, home, ro
 			if err != nil || sandbox.State != "held" {
 				t.Fatalf("Merge did not retain its Sandbox: %#v %v", sandbox, err)
 			}
-			runPosse(t, binary, repo, leadEnv, "teardown", "t1")
+			runPosse(t, binary, repo, leadEnv, "close", "t1")
 			return
 		}
-		runPosse(t, binary, repo, leadEnv, "teardown", "t1")
+		runPosse(t, binary, repo, leadEnv, "close", "t1")
 	case "failed-discard-ordering":
 		client := herdr.NewWithEnv("herdr", env)
 		if _, err := client.Call(context.Background(), "workspace.close", map[string]any{"workspace_id": task.HerdrWorkspaceID}); err != nil {
 			t.Fatalf("close the exited Worker workspace before discard: %v", err)
 		}
-		discardOutput := runPosse(t, binary, repo, leadEnv, "teardown", "t1", "--discard", "--user-approved", "User approved the isolated failed Worker discard")
+		discardOutput := runPosse(t, binary, repo, leadEnv, "close", "t1", "--discard", "--quote", "User approved the isolated failed Worker discard")
 		if !strings.Contains(discardOutput, "torn-down") {
 			t.Fatalf("approved discard did not stop Task helpers: %s", discardOutput)
 		}
@@ -126,7 +126,7 @@ func finishTeardownOwnershipLifecycle(t *testing.T, mode, binary, repo, home, ro
 			t.Fatalf("failed discard lost approved tip bundle: %v %v", bundles, err)
 		}
 	case "scratch-child":
-		runPosse(t, binary, repo, leadEnv, "teardown", "t1")
+		runPosse(t, binary, repo, leadEnv, "close", "t1")
 		if !waitForCondition(7*time.Second, func() bool { return !teardownFixtureProcessRunning(processes["background"]) }) {
 			t.Fatalf("Worker-created scratch process survived Teardown: pid=%d cwd=%q", processes["background"].PID, processCWD(processes["background"].PID))
 		}

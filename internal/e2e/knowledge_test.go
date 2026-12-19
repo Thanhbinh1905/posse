@@ -20,7 +20,7 @@ func TestKnowledgeOptInLoadsForLeadAndWorker(t *testing.T) {
 		var result struct {
 			Instructions string `json:"instructions"`
 		}
-		output := runPosse(t, f.binary, f.repo, f.leadEnv, "lead", "--json")
+		output := runPosse(t, f.binary, f.repo, f.leadEnv, "up", "--instructions", "--json")
 		if err := json.Unmarshal([]byte(output), &result); err != nil {
 			t.Fatalf("decode posse lead: %v\n%s", err, output)
 		}
@@ -49,7 +49,7 @@ func TestKnowledgeOptInLoadsForLeadAndWorker(t *testing.T) {
 		t.Fatalf("disabled knowledge reached the Lead:\n%s", text)
 	}
 	fact := writeBody("fact.md", "Run the E2E shard self-check before publishing.\n")
-	if code, output := runReviewIdentityCLI(t, f, "knowledge", "set", "shards", "--file", fact, "--source", "ref:scripts/e2e-shards.txt"); code != 1 || !strings.Contains(output, "knowledge_disabled") {
+	if code, output := runReviewIdentityCLI(t, f, "config", "set", "knowledge", "shards", "--file", fact, "--source", "ref:scripts/e2e-shards.txt"); code != 1 || !strings.Contains(output, "knowledge_disabled") {
 		t.Fatalf("disabled knowledge accepted a Lead write: %d %s", code, output)
 	}
 	if code, output := runReviewIdentityCLI(t, f, "config", "set", "knowledge.enabled", "true"); code != 1 || !strings.Contains(output, "user_only") {
@@ -57,14 +57,14 @@ func TestKnowledgeOptInLoadsForLeadAndWorker(t *testing.T) {
 	}
 	runPosse(t, f.binary, f.repo, f.env, "config", "set", "knowledge.enabled", "true", "--project", "shop")
 
-	if code, output := runReviewIdentityCLI(t, f, "knowledge", "set", "shards", "--file", fact, "--source", "ref:scripts/e2e-shards.txt"); code != 0 {
+	if code, output := runReviewIdentityCLI(t, f, "config", "set", "knowledge", "shards", "--file", fact, "--source", "ref:scripts/e2e-shards.txt"); code != 0 {
 		t.Fatalf("Lead knowledge write: %d %s", code, output)
 	}
 	steps := writeBody("steps.md", "Release steps marker.\n")
-	if code, output := runReviewIdentityCLI(t, f, "knowledge", "set", "release", "--file", steps, "--source", "user", "--when", "when cutting a release"); code != 0 {
+	if code, output := runReviewIdentityCLI(t, f, "config", "set", "knowledge", "release", "--file", steps, "--source", "user", "--when", "when cutting a release"); code != 0 {
 		t.Fatalf("on-demand knowledge write: %d %s", code, output)
 	}
-	if code, output := runReviewIdentityCLI(t, f, "knowledge", "set", "state", "--file", fact, "--source", "pr:7"); code != 1 || !strings.Contains(output, "knowledge_source_invalid") {
+	if code, output := runReviewIdentityCLI(t, f, "config", "set", "knowledge", "state", "--file", fact, "--source", "pr:7"); code != 1 || !strings.Contains(output, "knowledge_source_invalid") {
 		t.Fatalf("live PR state was accepted as knowledge: %d %s", code, output)
 	}
 	text := leadInstructions()
@@ -77,7 +77,7 @@ func TestKnowledgeOptInLoadsForLeadAndWorker(t *testing.T) {
 	if strings.Contains(section, "Release steps marker") {
 		t.Fatalf("on-demand knowledge loaded at startup:\n%s", section)
 	}
-	show := runPosse(t, f.binary, f.repo, f.leadEnv, "knowledge", "show")
+	show := runPosse(t, f.binary, f.repo, f.leadEnv, "config", "show", "knowledge")
 	for _, want := range []string{"enabled: true", "limit_bytes: 8192", "lead_bytes: ", "manual,Project shop,loaded,user,2026-10-01", "release,Project shop,on-demand,user"} {
 		if !strings.Contains(show, want) {
 			t.Fatalf("knowledge show omits %q:\n%s", want, show)
@@ -86,10 +86,10 @@ func TestKnowledgeOptInLoadsForLeadAndWorker(t *testing.T) {
 
 	runPosse(t, f.binary, f.repo, f.env, "config", "set", "knowledge.budget_bytes", "700", "--project", "shop")
 	big := writeBody("big.md", strings.Repeat("x", 400)+"\n")
-	if code, output := runReviewIdentityCLI(t, f, "knowledge", "set", "big", "--file", big, "--source", "user"); code != 1 || !strings.Contains(output, "knowledge_over_budget") {
+	if code, output := runReviewIdentityCLI(t, f, "config", "set", "knowledge", "big", "--file", big, "--source", "user"); code != 1 || !strings.Contains(output, "knowledge_over_budget") {
 		t.Fatalf("over-budget write was not refused: %d %s", code, output)
 	}
-	if code, output := runReviewIdentityCLI(t, f, "knowledge", "archive", "manual", "--reason", "covered by shards"); code != 0 {
+	if code, output := runReviewIdentityCLI(t, f, "config", "unset", "knowledge", "manual", "--reason", "covered by shards"); code != 0 {
 		t.Fatalf("archive: %d %s", code, output)
 	}
 	runPosse(t, f.binary, f.repo, f.env, "config", "unset", "knowledge.budget_bytes", "--project", "shop")
@@ -100,13 +100,13 @@ func TestKnowledgeOptInLoadsForLeadAndWorker(t *testing.T) {
 	task := f.mustTask(t, "t1")
 	launchPath := filepath.Join(f.home, "projects", "shop", "tasks", "t1", "launch.md")
 	launch, err := os.ReadFile(launchPath)
-	if err != nil || !strings.Contains(string(launch), "Run the E2E shard self-check before publishing.") || !strings.Contains(string(launch), "`posse knowledge show <id> --project shop`") || strings.Contains(string(launch), "Manual knowledge marker") {
+	if err != nil || !strings.Contains(string(launch), "Run the E2E shard self-check before publishing.") || !strings.Contains(string(launch), "`posse config show knowledge <id> --project shop`") || strings.Contains(string(launch), "Manual knowledge marker") {
 		t.Fatalf("Worker launch did not admit the curated knowledge: %v\n%s", err, launch)
 	}
 	if err := os.WriteFile(fact, []byte("Edited after admission.\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if code, output := runReviewIdentityCLI(t, f, "knowledge", "set", "shards", "--file", fact, "--source", "user"); code != 0 {
+	if code, output := runReviewIdentityCLI(t, f, "config", "set", "knowledge", "shards", "--file", fact, "--source", "user"); code != 0 {
 		t.Fatalf("edit knowledge: %d %s", code, output)
 	}
 	if code, output := runReviewIdentityCLI(t, f, "relaunch", "t1"); code != 0 {
@@ -118,12 +118,12 @@ func TestKnowledgeOptInLoadsForLeadAndWorker(t *testing.T) {
 	}
 
 	workerEnv := setEnv(f.env, "HERDR_PANE_ID", task.PaneID)
-	read := exec.Command(f.binary, "knowledge", "show", "release", "--project", "shop")
+	read := exec.Command(f.binary, "config", "show", "knowledge", "release", "--project", "shop")
 	read.Dir, read.Env = task.WorktreePath, workerEnv
 	if output, err := read.CombinedOutput(); err != nil || !strings.Contains(string(output), "Release steps marker.") {
 		t.Fatalf("Worker could not load on-demand knowledge: %v %s", err, output)
 	}
-	write := exec.Command(f.binary, "knowledge", "set", "worker", "--file", fact, "--source", "user", "--project", "shop")
+	write := exec.Command(f.binary, "config", "set", "knowledge", "worker", "--file", fact, "--source", "user", "--project", "shop")
 	write.Dir, write.Env = task.WorktreePath, workerEnv
 	if output, err := write.CombinedOutput(); err == nil || !strings.Contains(string(output), "worker_forbidden") {
 		t.Fatalf("Worker wrote knowledge: %v %s", err, output)

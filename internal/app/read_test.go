@@ -71,7 +71,7 @@ func TestProjectHomeUsesCompactRowAndStateDerivedHelp(t *testing.T) {
 	if code := cli.Run([]string{"--full"}); code != 0 {
 		t.Fatalf("home failed: code=%d output=%s", code, output.String())
 	}
-	for _, expected := range []string{"project{name,mode,autonomy,lead}:", "shop,local,\"review=ask merge=ask\",working", "Run `posse show t5`", "Run `posse merge t5`", "Run `posse inbox` to read new Notices"} {
+	for _, expected := range []string{"project{name,mode,autonomy,lead}:", "shop,local,\"review=ask merge=ask\",working", "Run `posse status t5`", "Run `posse merge t5`", "Run `posse inbox` to read new Notices"} {
 		if !strings.Contains(output.String(), expected) {
 			t.Errorf("home output missing %q:\n%s", expected, output.String())
 		}
@@ -80,7 +80,7 @@ func TestProjectHomeUsesCompactRowAndStateDerivedHelp(t *testing.T) {
 		t.Fatalf("home output included list fields, omitted the Task name, or used a hardcoded Task id: %s", output.String())
 	}
 	output.Reset()
-	if code := cli.Run([]string{"list"}); code != 0 {
+	if code := cli.Run([]string{"status"}); code != 0 {
 		t.Fatalf("list JSON failed: code=%d output=%s", code, output.String())
 	}
 	var list struct {
@@ -90,15 +90,15 @@ func TestProjectHomeUsesCompactRowAndStateDerivedHelp(t *testing.T) {
 		t.Fatalf("list omitted the Task name: err=%v output=%s rows=%#v", err, output.String(), list.Tasks)
 	}
 	output.Reset()
-	if code := cli.Run([]string{"list", "--full"}); code != 0 || strings.Contains(output.String(), "posse/t5") {
+	if code := cli.Run([]string{"status", "--full"}); code != 0 || strings.Contains(output.String(), "posse/t5") {
 		t.Fatalf("full list exposed legacy branch: code=%d output=%s", code, output.String())
 	}
 	output.Reset()
-	if code := cli.Run([]string{"show", "ready-to-merge"}); code != 0 || !strings.Contains(output.String(), "id: t5") || !strings.Contains(output.String(), "name: ready-to-merge") {
+	if code := cli.Run([]string{"status", "ready-to-merge"}); code != 0 || !strings.Contains(output.String(), "id: t5") || !strings.Contains(output.String(), "name: ready-to-merge") {
 		t.Fatalf("show by visible Worker name failed: code=%d output=%s", code, output.String())
 	}
 	output.Reset()
-	if code := cli.Run([]string{"show", "ready-to-merge", "--full"}); code != 0 || strings.Contains(output.String(), "posse/t5") || strings.Contains(output.String(), "posse-shop-t5") {
+	if code := cli.Run([]string{"status", "ready-to-merge", "--full"}); code != 0 || strings.Contains(output.String(), "posse/t5") || strings.Contains(output.String(), "posse-shop-t5") {
 		t.Fatalf("full show exposed legacy Task identity: code=%d output=%s", code, output.String())
 	}
 	output.Reset()
@@ -116,7 +116,7 @@ func TestProjectHomeUsesCompactRowAndStateDerivedHelp(t *testing.T) {
 	}
 }
 
-func TestShowIncludesSignalsOnlyWithFull(t *testing.T) {
+func TestTaskStatusIncludesSignalsAndCurrentProfile(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
 	repo := filepath.Join(root, "repo")
@@ -150,24 +150,18 @@ func TestShowIncludesSignalsOnlyWithFull(t *testing.T) {
 	var output bytes.Buffer
 	cli := testService(home, nil).CLI()
 	cli.Out = &output
-	if code := cli.Run([]string{"show", "t5"}); code != 0 {
+	if code := cli.Run([]string{"status", "t5"}); code != 0 {
 		t.Fatalf("show failed: code=%d output=%s", code, output.String())
 	}
 	var compact map[string]any
 	if err := json.Unmarshal(decodeCLIJSON(t, output.String()), &compact); err != nil {
 		t.Fatalf("decode compact show: %v: %s", err, output.String())
 	}
-	if _, exists := compact["signals"]; exists {
-		t.Fatal("default show exposed Signals")
-	}
-	if _, exists := compact["transitions"]; exists {
-		t.Fatal("default show exposed transitions")
-	}
 	if compact["profile"] != "fast" {
 		t.Fatalf("default show Profile = %#v, want current Profile fast", compact["profile"])
 	}
 	output.Reset()
-	if code := cli.Run([]string{"list"}); code != 0 {
+	if code := cli.Run([]string{"status"}); code != 0 {
 		t.Fatalf("list failed: code=%d output=%s", code, output.String())
 	}
 	var list struct {
@@ -177,7 +171,7 @@ func TestShowIncludesSignalsOnlyWithFull(t *testing.T) {
 		t.Fatalf("list omitted the current Profile: %#v, %v, output=%s", list, err, output.String())
 	}
 	output.Reset()
-	if code := cli.Run([]string{"show", "t5", "--full"}); code != 0 {
+	if code := cli.Run([]string{"status", "t5", "--full"}); code != 0 {
 		t.Fatalf("show --full failed: code=%d output=%s", code, output.String())
 	}
 	var full map[string]any
@@ -201,7 +195,7 @@ func TestShowMarksUndeliverableAndWithdrawnMessagesAsHistory(t *testing.T) {
 	var output bytes.Buffer
 	cli := fixture.service.CLI()
 	cli.Out, cli.ErrOut = &output, &output
-	if code := cli.Run([]string{"show", "t1"}); code != 0 {
+	if code := cli.Run([]string{"status", "t1"}); code != 0 {
 		t.Fatalf("show failed: code=%d output=%s", code, output.String())
 	}
 	var result struct {
@@ -228,53 +222,6 @@ func TestShowMarksUndeliverableAndWithdrawnMessagesAsHistory(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(result.Help, " "), "do not block new sends when this Task accepts instructions") {
 		t.Errorf("show did not explain that message history does not block new sends: %#v", result.Help)
-	}
-}
-
-func TestPeekReadsPaneIdAfterLabelReconciliation(t *testing.T) {
-	ctx := context.Background()
-	root := t.TempDir()
-	repo := filepath.Join(root, "repo")
-	initRepo(t, repo)
-	home := filepath.Join(root, "posse")
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := db.CreateProject(ctx, "shop", repo, "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.SetProjectLead(ctx, project.ID, "w1", "w1:p1", "posse:shop:lead"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.CreateTask(ctx, project.ID, store.Task{Seq: 1, Type: "change", Title: "Read output", MergeMode: "local", PaneID: "w2:p-old", PaneLabel: "posse:shop:t1"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	fake := herdr.NewFake()
-	fake.SnapshotValue = herdr.Snapshot{Panes: []herdr.Pane{
-		{PaneID: "w1:p1", WorkspaceID: "w1", Label: "posse:shop:lead", Agent: "claude", AgentStatus: "working"},
-		{PaneID: "w3:p1", WorkspaceID: "w3", Label: "posse:shop:t1", Agent: "claude", AgentStatus: "working"},
-	}}
-	fake.Results["pane.read"] = json.RawMessage(`{"text":"latest output"}`)
-	var output bytes.Buffer
-	cli := testService(home, fake).CLI()
-	cli.Out = &output
-	t.Chdir(repo)
-	if code := cli.Run([]string{"peek", "t1"}); code != 0 {
-		t.Fatalf("peek failed: code=%d output=%s", code, output.String())
-	}
-	var paneID string
-	for _, call := range fake.Calls {
-		if call.Method == "pane.read" {
-			paneID, _ = call.Params["pane_id"].(string)
-		}
-	}
-	if paneID != "w3:p1" || !strings.Contains(output.String(), "latest output") {
-		t.Fatalf("peek used stale pane id %q or missed output: %s", paneID, output.String())
 	}
 }
 

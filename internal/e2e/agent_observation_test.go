@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// posse, posse list and posse show label the agent status that harness hooks
+// posse and posse status label the agent status that harness hooks
 // report beside the stored Task state. The Task state never takes the
 // observation.
 func TestTaskViewsShowObservedAgentStatusBesideTaskState(t *testing.T) {
@@ -53,14 +53,14 @@ while IFS= read -r line; do :; done
 	}
 	expectEvery := func(step, status string) {
 		t.Helper()
-		for _, args := range [][]string{nil, {"--full"}, {"list"}, {"show", "t1"}} {
+		for _, args := range [][]string{nil, {"--full"}, {"status"}, {"show", "t1"}} {
 			output := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, args...)
 			if !strings.Contains(output, "observed-agent") || !strings.Contains(output, "agent: "+status) && !strings.Contains(output, ","+status) {
 				t.Errorf("%s: posse %v omitted agent %q:\n%s", step, args, status, output)
 			}
 		}
-		if list := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "list", "--json"); !strings.Contains(list, `"agent":"`+status+`"`) && !strings.Contains(list, `"agent": "`+status+`"`) {
-			t.Errorf("%s: posse list --json lacks agent %q: %s", step, status, list)
+		if list := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "status", "--json"); !strings.Contains(list, `"agent":"`+status+`"`) && !strings.Contains(list, `"agent": "`+status+`"`) {
+			t.Errorf("%s: posse status --json lacks agent %q: %s", step, status, list)
 		}
 		if state := legacyState(fixture.mustTask(t, "t1")); state != stateWorking {
 			t.Fatalf("%s: Task state = %s; want working", step, state)

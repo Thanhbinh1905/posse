@@ -130,7 +130,7 @@ func TestWorkerShowFullWorksWithReadOnlyStore(t *testing.T) {
 	procRoot = fakeProc(t, fixture.sandbox, []string{"PI_CODING_AGENT=1", workerHomeEnv + "=" + fixture.home, "HERDR_PANE_ID=w2:p1"})
 	t.Cleanup(func() { procRoot = previousProcRoot })
 
-	code, output := runCLI(t, testService(fixture.home, herdr.NewFake()), "show", "t1", "--full")
+	code, output := runCLI(t, testService(fixture.home, herdr.NewFake()), "status", "t1", "--full")
 	if code != 0 || !strings.Contains(output, "launch_identity_history_known:") || !strings.Contains(output, "signals:") {
 		t.Fatalf("Worker show --full failed or omitted full Task details: code=%d output=%s", code, output)
 	}
@@ -147,7 +147,7 @@ func TestWorkerCanReadOwnTaskWithoutWorkerHomeMarker(t *testing.T) {
 	t.Cleanup(func() { procRoot = previousProcRoot })
 
 	service := testService(fixture.home, herdr.NewFake())
-	if code, output := runCLI(t, service, "show", "t1"); code != 0 {
+	if code, output := runCLI(t, service, "status", "t1"); code != 0 {
 		t.Fatalf("Worker without POSSE_WORKER_HOME could not inspect its Task: code=%d output=%s", code, output)
 	}
 }
@@ -191,71 +191,6 @@ func TestWorkerProtocolRequiresIsolatedExperiments(t *testing.T) {
 		if !strings.Contains(protocol, want) {
 			t.Fatalf("Worker protocol lacks %q:\n%s", want, protocol)
 		}
-	}
-}
-
-func TestProjectRemoveUnregistersOnlyEmptyProjects(t *testing.T) {
-	fixture := newWorkerFixture(t)
-	stray := filepath.Join(fixture.root, "stray")
-	initRepo(t, stray)
-	db, err := store.Open(fixture.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	strayProject, err := db.CreateProject(context.Background(), "stray", stray, "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.SetProjectLead(context.Background(), strayProject.ID, "w9", "w9:p1", "posse:stray:lead"); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	strayHome := filepath.Join(fixture.home, "projects", "stray")
-	if err := os.MkdirAll(strayHome, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(strayHome, "lead.md"), []byte("lead\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Chdir(fixture.root)
-	fake := herdr.NewFake()
-	service := testService(fixture.home, fake)
-
-	if code, output := runCLI(t, service, "project", "remove", "shop", "--yes"); code == 0 || !strings.Contains(output, "project_not_empty") {
-		t.Fatalf("removed a Project with Tasks: code=%d output=%s", code, output)
-	}
-	fake.SnapshotValue = herdr.Snapshot{Panes: []herdr.Pane{{PaneID: "w9:p1", Label: "posse:stray:lead", Agent: "claude"}}}
-	if code, output := runCLI(t, service, "project", "remove", "stray", "--yes"); code == 0 || !strings.Contains(output, "lead_running") {
-		t.Fatalf("removed a Project with a live Lead: code=%d output=%s", code, output)
-	}
-	fake.SnapshotValue = herdr.Snapshot{}
-	if code, output := runCLI(t, service, "project", "remove", "stray"); code != 0 || !strings.Contains(output, "removed: false") {
-		t.Fatalf("dry run failed: code=%d output=%s", code, output)
-	}
-	if _, err := os.Stat(strayHome); err != nil {
-		t.Fatalf("dry run deleted the Project home: %v", err)
-	}
-	if code, output := runCLI(t, service, "project", "remove", "stray", "--yes"); code != 0 || !strings.Contains(output, "removed: true") {
-		t.Fatalf("remove failed: code=%d output=%s", code, output)
-	}
-	if _, err := os.Stat(strayHome); !os.IsNotExist(err) {
-		t.Fatalf("Project home survived removal: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(stray, "README.md")); err != nil {
-		t.Fatalf("removal touched the repository: %v", err)
-	}
-	observer, err := store.Open(fixture.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer observer.Close()
-	if _, err := observer.ProjectByName(context.Background(), "stray"); !store.IsNotFound(err) {
-		t.Fatalf("stray Project is still registered: %v", err)
-	}
-	if _, err := observer.ProjectByName(context.Background(), "shop"); err != nil {
-		t.Fatalf("removal touched another Project: %v", err)
 	}
 }
 

@@ -92,7 +92,7 @@ func TestListSucceedsDuringTransientObservationContention(t *testing.T) {
 	if err := os.WriteFile(shim, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	command := exec.Command(f.binary, "list")
+	command := exec.Command(f.binary, "status")
 	command.Dir, command.Env = f.repo, setEnv(f.leadEnv, "HERDR_BIN_PATH", shim)
 	output := &bytes.Buffer{}
 	command.Stdout, command.Stderr = output, output

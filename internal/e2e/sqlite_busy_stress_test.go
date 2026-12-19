@@ -65,7 +65,7 @@ func TestConcurrentWatchSignalsAndLeadCommandsNeverReturnStoreBusy(t *testing.T)
 			}(worker, args)
 		}
 		for command := 0; command < workerCount; command++ {
-			leadArgs := []string{"list"}
+			leadArgs := []string{"status"}
 			if command%2 == 1 {
 				leadArgs = nil
 			}

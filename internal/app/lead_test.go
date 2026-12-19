@@ -670,7 +670,7 @@ func TestFinalizeLeadRenamesDetectedAgentAndDeliversFallbackInstructions(t *test
 		if call.Method == "agent.rename" && call.Params["target"] == "w1:p1" && call.Params["name"] == "posse-shop-lead-1" {
 			renamed = true
 		}
-		if call.Method == "agent.prompt" && call.Params["target"] == "w1:p1" && call.Params["text"] == "Run `posse lead` and follow it." && call.Params["wait"] != nil {
+		if call.Method == "agent.prompt" && call.Params["target"] == "w1:p1" && call.Params["text"] == "Run `posse up --instructions` and follow it." && call.Params["wait"] != nil {
 			prompts++
 		}
 	}
@@ -718,10 +718,10 @@ func TestLeadInstructionsReportNoticesProactivelyByKind(t *testing.T) {
 			var output bytes.Buffer
 			cli := testService(home, nil).CLI()
 			cli.Out = &output
-			if code := cli.Run([]string{"lead"}); code != 0 {
+			if code := cli.Run([]string{"up", "--instructions"}); code != 0 {
 				t.Fatalf("posse lead failed: %s", output.String())
 			}
-			for _, phrase := range []string{"When Posse delivers a Notice", "Run `posse`", "handle every Notice", "tell the User the outcome in your own words without waiting to be asked", "supervise Workers", "--name <name>", "nothing needs acknowledging", "The optional Brief fields `ticket:` and `refs:` are available for forge issue links", "`ticket:` names the one issue a Change Task closes", "`issues: [<one issue>]` is accepted as the same ticket", "`refs:` adds non-closing references", "qualify the ticket and each reference with its member name as `member#number`", "ticket: worker#12", "posse send <task> --interrupt <message>", "delivers the redirect before queued messages", "posse interrupt <task>", "posse unsend <message-id>", "refuses once delivery is claimed or submitting"} {
+			for _, phrase := range []string{"When Posse delivers a Notice", "Run `posse`", "handle every Notice", "tell the User the outcome in your own words without waiting to be asked", "supervise Workers", "--name <name>", "nothing needs acknowledging", "The optional Brief fields `ticket:` and `refs:` are available for forge issue links", "`ticket:` names the one issue a Change Task closes", "`issues: [<one issue>]` is accepted as the same ticket", "`refs:` adds non-closing references", "qualify the ticket and each reference with its member name as `member#number`", "ticket: worker#12", "posse send <task> --interrupt <message>", "delivers the redirect before queued messages"} {
 				if !strings.Contains(output.String(), phrase) {
 					t.Fatalf("Lead instructions omitted %q: %s", phrase, output.String())
 				}

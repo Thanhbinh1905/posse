@@ -196,7 +196,7 @@ func humanRowState(row map[string]any, applied bool) (key string, state int, not
 		case "complete":
 			return key, humanStateKept, "", true
 		case "offer":
-			return key, humanStateKept, "not in config; add them with `posse skills add`", true
+			return key, humanStateKept, "not in config; add them with `posse update --integrations --recommended-skills`", true
 		case "fresh":
 			return key, humanStateChanged, "", true
 		}
@@ -212,7 +212,7 @@ func humanRowState(row map[string]any, applied bool) (key string, state int, not
 				return "", 0, "", false
 			}
 		case "offer_removal":
-			return key, humanStateKept, "found; remove unchanged copies with `posse setup --remove-global-skills`", true
+			return key, humanStateKept, "found; remove unchanged copies with `posse update --integrations --remove-global-skills`", true
 		case "preserve":
 			return key, humanStateKept, "modified or foreign files are preserved", true
 		case "remove_preserving":
@@ -298,7 +298,7 @@ func humanSetupRow(row map[string]any, applied bool) []string {
 			status, _ := row["status"].(string)
 			return kept(status)
 		default:
-			return []string{humanManual + "  No workflow skills in " + displayPath(target) + "; run `posse setup` to add the recommended set, or `posse skills add` to pick"}
+			return []string{humanManual + "  No workflow skills in " + displayPath(target) + "; run `posse update --integrations --recommended-skills` to add the recommended set"}
 		}
 	case "skill":
 		name := filepath.Base(target)
@@ -309,9 +309,9 @@ func humanSetupRow(row map[string]any, applied bool) []string {
 			}
 			return kept("The global " + name + " skill is already installed")
 		case "offer_global":
-			return []string{humanManual + "  The " + name + " skill is available only to Posse-launched sessions; optionally install it globally with `posse setup --global-skills`"}
+			return []string{humanManual + "  The " + name + " skill is available only to Posse-launched sessions; optionally install it globally with `posse update --integrations --global-skills`"}
 		case "offer_removal":
-			return []string{humanManual + "  Posse-owned global " + name + " skill detected; remove unchanged files with `posse setup --remove-global-skills`"}
+			return []string{humanManual + "  Posse-owned global " + name + " skill detected; remove unchanged files with `posse update --integrations --remove-global-skills`"}
 		case "preserve":
 			return []string{humanManual + "  Modified or foreign files for the " + name + " skill are preserved"}
 		case "remove":

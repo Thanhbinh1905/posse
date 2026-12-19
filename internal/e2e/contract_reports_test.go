@@ -18,7 +18,7 @@ func TestContractResearchReport(t *testing.T) {
 	contractWrite(t, report, findings, 0600)
 	f.done(t, task, "--report", report)
 	f.state(t, "t1", "done")
-	f.ok(t, f.repo, f.leadEnv, "teardown", "t1")
+	f.ok(t, f.repo, f.leadEnv, "close", "t1")
 	task = f.state(t, "t1", "reported")
 	if task.PR != "" || task.Branch != "" {
 		t.Fatalf("Research acquired delivery identity: %+v", task)
@@ -52,7 +52,7 @@ func TestContractReviewVerdictBlocksMerge(t *testing.T) {
 			Verdict string `json:"verdict"`
 		} `json:"review_verdict"`
 	}
-	contractDecode(t, f.ok(t, f.repo, f.leadEnv, "show", "t2", "--full"), &view)
+	contractDecode(t, f.ok(t, f.repo, f.leadEnv, "status", "t2", "--full"), &view)
 	if view.Verdict.Verdict != "changes_requested" {
 		t.Fatalf("verdict not recorded: %+v", view)
 	}
@@ -60,13 +60,13 @@ func TestContractReviewVerdictBlocksMerge(t *testing.T) {
 	if got := f.head(t, f.repo, "main"); got != base {
 		t.Fatalf("changes_requested landed %s", got)
 	}
-	f.ok(t, f.repo, f.leadEnv, "teardown", "t2")
+	f.ok(t, f.repo, f.leadEnv, "close", "t2")
 	pass := f.start(t, "t3", "review", "review_of: t1\n")
 	report = filepath.Join(pass.Worktree, "review.md")
 	contractWrite(t, report, "The previous finding was a false positive. Pass.\n", 0600)
 	f.done(t, pass, "--report", report, "--verdict", "pass")
 	f.state(t, "t3", "done")
-	contractDecode(t, f.ok(t, f.repo, f.leadEnv, "show", "t3", "--full"), &view)
+	contractDecode(t, f.ok(t, f.repo, f.leadEnv, "status", "t3", "--full"), &view)
 	if view.Verdict.Verdict != "pass" {
 		t.Fatalf("later pass not recorded: %+v", view)
 	}

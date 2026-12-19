@@ -112,7 +112,7 @@ func TestDiscardTeardownIntentWinsAgainstLostDetector(t *testing.T) {
 	}
 	teardownDone := make(chan teardownResult, 1)
 	go func() {
-		code := cli.Run([]string{"teardown", "t1", "--discard", "--user-approved", "User approved this discard"})
+		code := cli.Run([]string{"close", "t1", "--discard", "--quote", "User approved this discard"})
 		teardownDone <- teardownResult{code: code, output: output.String()}
 	}()
 	defer release()
@@ -135,11 +135,11 @@ func TestDiscardTeardownIntentWinsAgainstLostDetector(t *testing.T) {
 			t.Fatalf("pane %s still exists at the Teardown boundary", task.PaneID)
 		}
 	}
-	command := exec.Command(f.binary, "list")
+	command := exec.Command(f.binary, "status")
 	command.Dir, command.Env = f.repo, f.leadEnv
 	listOutput, listErr := command.CombinedOutput()
 	if listErr != nil {
-		t.Fatalf("concurrent posse list: %v\n%s", listErr, listOutput)
+		t.Fatalf("concurrent posse status: %v\n%s", listErr, listOutput)
 	}
 	if current := f.task(t, "t1"); legacyState(current) != stateWorking {
 		t.Fatalf("lost detector changed Task state during admitted discard: %s", current.State)
@@ -192,7 +192,7 @@ func TestTeardownStopsRetainedShellByVerifiedIdentity(t *testing.T) {
 	if shellPID <= 1 {
 		t.Fatalf("invalid retained shell PID %d", shellPID)
 	}
-	output := runPosse(t, f.binary, f.repo, f.leadEnv, "teardown", "t1")
+	output := runPosse(t, f.binary, f.repo, f.leadEnv, "close", "t1")
 	if !strings.Contains(output, "torn-down") {
 		t.Fatalf("normal Teardown did not stop the verified Worker shell: %s", output)
 	}

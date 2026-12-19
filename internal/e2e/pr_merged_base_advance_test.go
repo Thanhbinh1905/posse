@@ -52,7 +52,7 @@ func TestMergedPRSettlesAfterTargetAdvancesPastPublishedHead(t *testing.T) {
 	if err := declareForTest(context.Background(), f.db, task.ID, "done"); err != nil {
 		t.Fatal(err)
 	}
-	command := exec.Command(f.binary, "teardown", "t1")
+	command := exec.Command(f.binary, "close", "t1")
 	command.Dir, command.Env = f.repo, f.leadEnv
 	output, err := command.CombinedOutput()
 	if err != nil {
@@ -62,7 +62,7 @@ func TestMergedPRSettlesAfterTargetAdvancesPastPublishedHead(t *testing.T) {
 	if !strings.Contains(mergeOutput, "already merged") {
 		t.Fatalf("merge disagreed with the settled PR: %s", mergeOutput)
 	}
-	discard := exec.Command(f.binary, "teardown", "t1", "--discard", "--user-approved", "User approved discarding this Task")
+	discard := exec.Command(f.binary, "close", "t1", "--discard", "--quote", "User approved discarding this Task")
 	discard.Dir, discard.Env = f.repo, f.leadEnv
 	if output, err := discard.CombinedOutput(); err != nil {
 		t.Fatalf("discard disagreed with the settled Task state: %v\n%s", err, output)

@@ -140,7 +140,7 @@ while True:
 
 	markTaskReported(t, f, task)
 	f.exitWorker(t, "t1")
-	output := runPosse(t, f.binary, f.repo, f.leadEnv, "teardown", "t1")
+	output := runPosse(t, f.binary, f.repo, f.leadEnv, "close", "t1")
 	if !strings.Contains(output, "torn-down") {
 		t.Fatalf("Teardown failed: %s", output)
 	}

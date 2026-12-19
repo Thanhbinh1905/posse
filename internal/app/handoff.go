@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
@@ -22,128 +21,6 @@ func handoffPath(home, project string) string {
 
 func handoffArchiveDir(home, project string) string {
 	return filepath.Join(home, "projects", project, "handoff-archive")
-}
-
-func (s *Service) handoffWrite(ctx *axi.Context, args []string) error {
-	parsed, err := parseArgs("handoff write", args, map[string]flagSpec{"file": {}})
-	if err != nil {
-		return err
-	}
-	if len(parsed.Positionals) != 0 || parsed.Flags["file"] == "" {
-		return axi.Usage("handoff write requires --file <file.md>")
-	}
-	body, err := os.ReadFile(parsed.Flags["file"])
-	if err != nil {
-		return fmt.Errorf("read handoff source %s: %w", parsed.Flags["file"], err)
-	}
-	if strings.TrimSpace(string(body)) == "" {
-		return axi.Usage("handoff write requires a non-empty file")
-	}
-	if len(body) > handoffMaxBytes {
-		return axi.Failure("handoff_too_large", fmt.Sprintf("handoff note is %d bytes; the limit is %d bytes", len(body), handoffMaxBytes), false, "Curate the note and retry `posse handoff write --file <file.md>`")
-	}
-	db, home, err := s.openDB()
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	project, err := s.projectForCWD(ctx.Context, db)
-	if err != nil {
-		return err
-	}
-	pending := handoffPath(home, project.Name)
-	if _, err := os.Lstat(pending); err == nil {
-		return axi.Failure("handoff_pending", "a handoff note is already waiting at "+pending, false, "Inspect the existing note, then let the next Lead load it before writing another note")
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("inspect pending handoff %s: %w", pending, err)
-	}
-	lead, err := db.ProjectLeadAgent(ctx.Context, project.ID)
-	if err != nil {
-		return err
-	}
-	generation, err := nextHandoffGeneration(home, project.Name)
-	if err != nil {
-		return err
-	}
-	session := lead.Session
-	if session == "" {
-		session = "unknown"
-	}
-	if lead.Kind == "" {
-		lead.Kind = "unknown"
-	}
-	contents := fmt.Sprintf("<!-- posse-handoff\nwritten_at: %s\nharness: %q\nsession: %q\ngeneration: %d\n-->\n\n%s", time.Now().UTC().Format(time.RFC3339Nano), lead.Kind, session, generation, string(body))
-	if len(contents) > handoffMaxBytes {
-		return axi.Failure("handoff_too_large", fmt.Sprintf("handoff note with provenance is %d bytes; the limit is %d bytes", len(contents), handoffMaxBytes), false, "Curate the note and retry `posse handoff write --file <file.md>`")
-	}
-	if err := writePendingHandoff(pending, []byte(contents)); err != nil {
-		if errors.Is(err, os.ErrExist) {
-			return axi.Failure("handoff_pending", "a handoff note is already waiting at "+pending, false, "Inspect the existing note, then let the next Lead load it before writing another note")
-		}
-		return fmt.Errorf("write pending handoff %s: %w", pending, err)
-	}
-	return ctx.Print(axi.Object{
-		{Key: "state", Value: "written"},
-		{Key: "project", Value: project.Name},
-		{Key: "generation", Value: generation},
-		{Key: "help", Value: []any{"The next Lead start loads and archives this note once"}},
-	})
-}
-
-func writePendingHandoff(path string, contents []byte) error {
-	directory := filepath.Dir(path)
-	if err := os.MkdirAll(directory, 0o700); err != nil {
-		return err
-	}
-	file, err := os.CreateTemp(directory, ".handoff-*.tmp")
-	if err != nil {
-		return err
-	}
-	temporary := file.Name()
-	defer os.Remove(temporary)
-	if err := file.Chmod(0o600); err != nil {
-		_ = file.Close()
-		return err
-	}
-	if _, err := file.Write(contents); err != nil {
-		_ = file.Close()
-		return err
-	}
-	if err := file.Sync(); err != nil {
-		_ = file.Close()
-		return err
-	}
-	if err := file.Close(); err != nil {
-		return err
-	}
-	if err := os.Link(temporary, path); err != nil {
-		return err
-	}
-	dir, err := os.Open(directory)
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	return dir.Sync()
-}
-
-func nextHandoffGeneration(home, project string) (int, error) {
-	entries, err := os.ReadDir(handoffArchiveDir(home, project))
-	if errors.Is(err, os.ErrNotExist) {
-		return 1, nil
-	}
-	if err != nil {
-		return 0, fmt.Errorf("read handoff archive: %w", err)
-	}
-	generation := 0
-	for _, entry := range entries {
-		name := strings.TrimSuffix(strings.TrimPrefix(entry.Name(), "handoff-"), ".md")
-		value, err := strconv.Atoi(name)
-		if err == nil && value > generation {
-			generation = value
-		}
-	}
-	return generation + 1, nil
 }
 
 func loadHandoff(home string, project store.Project) (string, string) {

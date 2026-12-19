@@ -189,272 +189,6 @@ func TestFirstOutcomeUpRefusesNoMistakesConfigWithItsReplacement(t *testing.T) {
 	}
 }
 
-func TestFirstOutcomeDispatchPrecedence(t *testing.T) {
-	for _, tc := range []struct {
-		name, config, profile, source, expectedProfile string
-		code                                           int
-	}{
-		{name: "implicit", source: "implicit: lead kind", expectedProfile: "implicit:pi"},
-		{name: "named Profiles without rules", config: "[profiles.deep]\nkind='codex'\n", source: "implicit: lead kind", expectedProfile: "implicit:pi"},
-		{name: "live Lead overrides default Lead", config: "[lead]\nkind='codex'\n", source: "implicit: lead kind", expectedProfile: "implicit:pi"},
-		{name: "default", config: "[profiles.deep]\nkind='codex'\n[dispatch.default]\nuse='deep'\n", source: "dispatch.default", expectedProfile: "deep"},
-		{name: "single rule", config: "[profiles.deep]\nkind='codex'\n[[dispatch]]\ntype='change'\nuse='deep'\n", source: "type=change", expectedProfile: "deep"},
-		{name: "explicit", config: "[profiles.deep]\nkind='codex'\n", profile: "deep", source: "--profile deep", expectedProfile: "deep"},
-		{name: "ambiguous", config: "[profiles.deep]\nkind='codex'\n[[dispatch]]\nwhen='hard'\nuse='deep'\n[[dispatch]]\nwhen='easy'\nuse='deep'\n[dispatch.default]\nuse='deep'\n", code: 1},
-		{name: "unmatched configured rule", config: "[profiles.deep]\nkind='codex'\n[[dispatch]]\ntype='review'\nuse='deep'\n", code: 1},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := newFirstOutcomeFixture(t)
-			if tc.config != "" {
-				if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte(tc.config), 0600); err != nil {
-					t.Fatal(err)
-				}
-			}
-			args := []string{"dispatch", "--brief", f.brief, "--json"}
-			if tc.profile != "" {
-				args = append(args, "--profile", tc.profile)
-			}
-			output := outcomeCLI(t, f.service, tc.code, args...)
-			if tc.code != 0 {
-				if !strings.Contains(output, "profile_required") {
-					t.Fatal(output)
-				}
-				return
-			}
-			if !strings.Contains(output, tc.source) || !strings.Contains(output, `"profile":"`+tc.expectedProfile+`"`) {
-				t.Fatal(output)
-			}
-		})
-	}
-}
-
-func TestFirstOutcomeExplicitProfilesFollowTypedDispatchRules(t *testing.T) {
-	configText := `[profiles.pi-luna]
-kind='pi'
-[profiles.pi-sol]
-kind='pi'
-[profiles.claude-sonnet]
-kind='claude'
-[profiles.claude-opus]
-kind='claude'
-[profiles.codex-sol]
-kind='codex'
-[[dispatch]]
-type='research'
-use='pi-luna'
-[[dispatch]]
-type='research'
-when='science-heavy research'
-use='pi-sol'
-[[dispatch]]
-type='research'
-when='exceptionally technical science research or pi-sol already failed'
-use='claude-opus'
-[[dispatch]]
-type='research'
-when='plan or design; pi-sol by default'
-use='pi-sol'
-[[dispatch]]
-type='research'
-when='exceptionally technical plan or design, or pi-sol already failed'
-use='claude-opus'
-[[dispatch]]
-type='change'
-when='plan or design; pi-sol by default'
-use='pi-sol'
-[[dispatch]]
-type='change'
-when='exceptionally technical plan or design, or pi-sol already failed'
-use='claude-opus'
-[[dispatch]]
-type='change'
-when='clear-scope implementation; choose based on load and fit'
-use='pi-luna'
-[[dispatch]]
-type='change'
-when='clear-scope implementation; choose based on load and fit'
-use='claude-sonnet'
-[[dispatch]]
-type='review'
-when='validation; choose based on load and fit'
-use='pi-luna'
-[[dispatch]]
-type='review'
-when='validation; choose based on load and fit'
-use='claude-sonnet'
-[[dispatch]]
-when='image work'
-use='codex-sol'
-[[dispatch]]
-when='simple, well-known bug fix'
-use='pi-luna'
-`
-	for _, tc := range []struct {
-		name, taskType, profile, expected string
-	}{
-		{name: "explicit typed fallback", taskType: "research", profile: "pi-luna", expected: "pi-luna"},
-		{name: "conditional selection", taskType: "research", profile: "pi-sol", expected: "pi-sol"},
-		{name: "alternate explicit selection", taskType: "research", profile: "claude-opus", expected: "claude-opus"},
-		{name: "change conditional selection", taskType: "change", profile: "pi-sol", expected: "pi-sol"},
-		{name: "change alternate selection", taskType: "change", profile: "claude-opus", expected: "claude-opus"},
-		{name: "change Profile choice one", taskType: "change", profile: "pi-luna", expected: "pi-luna"},
-		{name: "change Profile choice two", taskType: "change", profile: "claude-sonnet", expected: "claude-sonnet"},
-		{name: "review Profile choice one", taskType: "review", profile: "pi-luna", expected: "pi-luna"},
-		{name: "review Profile choice two", taskType: "review", profile: "claude-sonnet", expected: "claude-sonnet"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := newFirstOutcomeFixture(t)
-			if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte(configText), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			brief := "---\ntype: " + tc.taskType + "\ntitle: Typed dispatch test\ndone_when: the selected Profile is returned\n"
-			if tc.taskType == "review" {
-				brief += "review_of: t1\n"
-			}
-			brief += "---\nRun this Task.\n"
-			if err := os.WriteFile(f.brief, []byte(brief), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			args := []string{"dispatch", "--brief", f.brief, "--json"}
-			if tc.profile != "" {
-				args = append(args, "--profile", tc.profile)
-			}
-			output := outcomeCLI(t, f.service, 0, args...)
-			if !strings.Contains(output, `"profile":"`+tc.expected+`"`) {
-				t.Fatalf("dispatch did not select %s: %s", tc.expected, output)
-			}
-		})
-	}
-}
-
-func TestFirstOutcomeDispatchOffersConditionsBeforeTypedFallback(t *testing.T) {
-	f := newFirstOutcomeFixture(t)
-	globalConfig := `[profiles.pi-luna]
-kind='pi'
-[profiles.pi-sol]
-kind='pi'
-[profiles.claude-opus]
-kind='claude'
-[profiles.codex-sol]
-kind='codex'
-[[dispatch]]
-when='image work'
-use='codex-sol'
-[[dispatch]]
-when='simple, well-known bug fix'
-use='pi-luna'
-`
-	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte(globalConfig), 0600); err != nil {
-		t.Fatal(err)
-	}
-	projectConfig := `[[dispatch]]
-type='research'
-use='pi-luna'
-[[dispatch]]
-type='research'
-when='science-heavy research'
-use='pi-sol'
-[[dispatch]]
-type='research'
-when='exceptionally technical research'
-use='claude-opus'
-`
-	projectConfigPath := filepath.Join(f.home, "projects", f.project.Name, "config.toml")
-	if err := os.MkdirAll(filepath.Dir(projectConfigPath), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(projectConfigPath, []byte(projectConfig), 0600); err != nil {
-		t.Fatal(err)
-	}
-	brief := "---\ntype: research\ntitle: Research resolver merge\ndone_when: the phase default resolves\n---\nInvestigate dispatch behavior.\n"
-	if err := os.WriteFile(f.brief, []byte(brief), 0600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("HERDR_ENV", "1")
-	t.Setenv("HERDR_PANE_ID", "w1:p1")
-	t.Setenv("HERDR_WORKSPACE_ID", "w1")
-
-	output := outcomeCLI(t, f.service, 1, "dispatch", "--brief", f.brief, "--json")
-	for _, text := range []string{"profile_required", "science-heavy research", "exceptionally technical research", "pi-luna"} {
-		if !strings.Contains(output, text) {
-			t.Fatalf("missing conditional choice or fallback %q: %s", text, output)
-		}
-	}
-	typed := strings.Index(output, `profile=claude-opus rule=type=research source=project"`)
-	generic := strings.Index(output, `when=\"image work\" profile=codex-sol rule=type=any source=global"`)
-	fallback := strings.Index(output, `profile=pi-luna rule=type=research source=project default"`)
-	if typed < 0 || generic < typed || fallback < generic {
-		t.Fatalf("want typed choices, then the global generic rule, then the typed default: %s", output)
-	}
-}
-
-func TestFirstOutcomeTypedDispatchListsGenericRulesAfterTypedChoices(t *testing.T) {
-	f := newFirstOutcomeFixture(t)
-	configText := `[profiles.pi-luna]
-kind='pi'
-[profiles.pi-sol]
-kind='pi'
-[profiles.claude-sonnet]
-kind='claude'
-[profiles.claude-opus]
-kind='claude'
-[profiles.codex-sol]
-kind='codex'
-[[dispatch]]
-type='change'
-when='plan or design; pi-sol by default'
-use='pi-sol'
-[[dispatch]]
-type='change'
-when='exceptionally technical plan or design, or pi-sol already failed'
-use='claude-opus'
-[[dispatch]]
-type='change'
-when='clear-scope implementation; choose based on load and fit'
-use='pi-luna'
-[[dispatch]]
-type='change'
-when='clear-scope implementation; choose based on load and fit'
-use='claude-sonnet'
-[[dispatch]]
-when='image work'
-use='codex-sol'
-[[dispatch]]
-when='simple, well-known bug fix'
-use='pi-luna'
-`
-	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte(configText), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	output := outcomeCLI(t, f.service, 1, "dispatch", "--brief", f.brief, "--json")
-	for _, candidate := range []string{"pi-sol", "claude-opus", "pi-luna", "claude-sonnet"} {
-		if !strings.Contains(output, candidate) {
-			t.Fatalf("typed change choices omitted %s: %s", candidate, output)
-		}
-	}
-	typed := strings.Index(output, `profile=claude-sonnet rule=type=change source=global"`)
-	generic := strings.Index(output, `when=\"image work\" profile=codex-sol rule=type=any source=global"`)
-	if typed < 0 || generic < typed {
-		t.Fatalf("want the generic image rule listed after the typed change choices: %s", output)
-	}
-}
-
-func TestFirstOutcomeDispatchOmitsProfileArguments(t *testing.T) {
-	f := newFirstOutcomeFixture(t)
-	if err := os.WriteFile(filepath.Join(f.home, "config.toml"), []byte("[profiles.deep]\nkind='pi'\nargs=['--api-key','secret']\n[dispatch.default]\nuse='deep'\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	output := outcomeCLI(t, f.service, 0, "dispatch", "--brief", f.brief, "--json")
-	if !strings.Contains(output, `"profile":"deep"`) {
-		t.Fatal(output)
-	}
-	for _, leaked := range []string{"resolved_profile", "--api-key", "secret"} {
-		if strings.Contains(output, leaked) {
-			t.Fatalf("dispatch exposed %q: %s", leaked, output)
-		}
-	}
-}
-
 func TestFirstOutcomeDispatchAndStartWarnOnBriefSkillsTheRoleDoesNotLoad(t *testing.T) {
 	f := newFirstOutcomeFixture(t)
 	outcomeCLI(t, f.service, 0, "config", "set", "defaults.delivery", "local", "--project", "shop")
@@ -468,7 +202,7 @@ func TestFirstOutcomeDispatchAndStartWarnOnBriefSkillsTheRoleDoesNotLoad(t *test
 		}
 	}
 	const warning = "Brief names skill posse-research, which the change role does not load"
-	for _, command := range []string{"dispatch", "start"} {
+	for _, command := range []string{"start"} {
 		output := outcomeCLI(t, f.service, 0, command, "--brief", f.brief, "--name", "skill-warning")
 		if strings.Count(output, warning) != 1 {
 			t.Fatalf("%s output lacks one warning %q:\n%s", command, warning, output)
@@ -592,7 +326,7 @@ func TestFirstOutcomeReadinessRecomputed(t *testing.T) {
 	gitTest(t, f.repo, "remote", "add", "origin", "https://github.com/example/project.git")
 	check := func(want, absent []string) {
 		t.Helper()
-		for _, args := range [][]string{{"--json"}, {"lead", "--json"}} {
+		for _, args := range [][]string{{"--json"}, {"up", "--instructions", "--json"}} {
 			output := outcomeCLI(t, f.service, 0, args...)
 			var result struct {
 				Readiness []readinessGap `json:"readiness"`
@@ -639,14 +373,6 @@ func TestFirstOutcomeReadinessRecomputed(t *testing.T) {
 	if !strings.Contains(output, "gitlab.example.com") || !strings.Contains(output, "unknown") {
 		t.Fatal(output)
 	}
-	output = outcomeCLI(t, f.service, 0, "doctor", "--json")
-	var doctorFields map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(output), &doctorFields); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := doctorFields["readiness"]; ok {
-		t.Fatalf("doctor added readiness: %s", output)
-	}
 	if err := os.WriteFile(filepath.Join(f.root, "glab-ready"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -660,7 +386,7 @@ func TestFirstOutcomeReadinessRecomputed(t *testing.T) {
 	check([]string{"machine_setup"}, []string{"forge_auth"})
 	// Applying machine setup is a User-shell action; fake its read-only Herdr responses.
 	f.fake.RunOut["plugin link "+filepath.Join(f.home, "plugin", "herdr-plugin.toml")] = []byte(`{}`)
-	outcomeCLI(t, f.service, 0, "setup", "--binary", "/usr/bin/true")
+	outcomeCLI(t, f.service, 0, "update", "--integrations", "--binary", "/usr/bin/true")
 	f.fake.RunOut["plugin list --json"] = []byte(`{"plugins":[{"id":"posse.herdr","path":"` + filepath.Join(f.home, "plugin", "herdr-plugin.toml") + `"}]}`)
 	// Setup created the config with the recommended skills; the forge probe
 	// cache is keyed by config, so resolve auth again for the new config.
@@ -679,8 +405,8 @@ func TestFirstOutcomeReadinessRecomputed(t *testing.T) {
 
 func TestFirstOutcomeInstructionsAndOptionalSetupAgree(t *testing.T) {
 	f := newFirstOutcomeFixture(t)
-	output := outcomeCLI(t, f.service, 0, "lead")
-	for _, rule := range []string{"Default workflow guidance", "lightest workflow", "one Change Brief and dispatch it directly", "Research Tasks, specifications, tickets and separate review Tasks are optional", "consequential questions", "Investigate repository facts before asking the User", "runtime obligations", "explicit User approval", "--user-approved", "one-off permission never becomes standing Autonomy", "deliverable", "verification", "permitted effects", "return conditions", "setup and personalization optional", "at most once", "language they write in", "lowkey", "posse preferences set <lead|worker> --file <file>", "Workers cannot write preferences"} {
+	output := outcomeCLI(t, f.service, 0, "up", "--instructions")
+	for _, rule := range []string{"Default workflow guidance", "lightest workflow", "one Change Brief and dispatch it directly", "Research Tasks, specifications, tickets and separate review Tasks are optional", "consequential questions", "Investigate repository facts before asking the User", "runtime obligations", "explicit User approval", "--user-approved", "one-off permission never becomes standing Autonomy", "deliverable", "verification", "permitted effects", "return conditions", "setup and personalization optional", "at most once", "language they write in", "lowkey", "posse config set preferences <lead|worker> --file <file>", "Workers cannot write preferences"} {
 		if !strings.Contains(output, rule) {
 			t.Fatalf("Lead missing %q: %s", rule, output)
 		}
@@ -711,13 +437,13 @@ func TestFirstOutcomeInstructionsAndOptionalSetupAgree(t *testing.T) {
 	}
 	for _, language := range []string{"en", "vi"} {
 		outcomeCLI(t, f.service, 0, "config", "set", "identity.lead.language", language)
-		output = outcomeCLI(t, f.service, 0, "lead")
+		output = outcomeCLI(t, f.service, 0, "up", "--instructions")
 		if !strings.Contains(output, "explicitly configured language: "+language) {
 			t.Fatal(output)
 		}
 	}
 	outcomeCLI(t, f.service, 0, "config", "unset", "identity.lead.language")
-	if output = outcomeCLI(t, f.service, 0, "lead"); !strings.Contains(output, "language they write in") {
+	if output = outcomeCLI(t, f.service, 0, "up", "--instructions"); !strings.Contains(output, "language they write in") {
 		t.Fatal(output)
 	}
 }

@@ -65,7 +65,6 @@ func New(home string, adapter herdr.Adapter) *Service {
 
 func (s *Service) CLI() *axi.App {
 	root := s.commands()
-	addRemovedVocabularyCommands(root)
 	s.structureStoreErrors(root)
 	return &axi.App{Name: "posse", Root: root}
 }
@@ -133,101 +132,42 @@ func (s *Service) commands() *axi.Command {
 	root := &axi.Command{HumanOutput: true, Usage: "$ [--full] [--json] [--format human|toon|json]", Summary: "A local-first Lead and Worker CLI for Herdr. `posse --full` prints the full Project dashboard."}
 	root.Handler = s.home
 	root.Subcommands = []*axi.Command{
-		{Name: "up", HumanOutput: true, Usage: "$ up [--<kind>] [--replace] [--name <n>] [--yes] | up --all", Summary: "Register a repository or workspace folder after one confirmation, and start its Lead; --all restores the Lead, Workers and Watch of every Project that is not down.", Handler: s.up},
-		{Name: "attach", Usage: "$ attach --pane <pane-id> --session <session-id>", Summary: "Attach a supported existing Herdr session as this Project's Lead without replacing its conversation.", Handler: s.attach},
+		{Name: "up", HumanOutput: true, Usage: "$ up [--<kind>] [--replace] [--name <n>] [--yes] | up --all | up --instructions", Summary: "Register a repository or workspace folder after one confirmation, and start its Lead; --all restores the Lead, Workers and Watch of every Project that is not down.", Handler: s.up},
 		{Name: "down", HumanOutput: true, Usage: "$ down [--plan | --execute --user-approved <quote>]", Summary: "Stop this Project's Lead and Watch; nothing restarts them until `posse up`. --plan previews tearing down every Task; --execute does it.", Handler: s.down},
-		{Name: "lead", Summary: "Print Lead instructions or message another Project Lead.", Handler: s.lead, Subcommands: []*axi.Command{
-			{Name: "send", Usage: "$ lead send <project> <message>", Summary: "Queue a Notice for another registered Project's Lead.", Handler: s.leadSend},
-		}},
-		{Name: "knowledge", Summary: "Inspect and curate User and Project knowledge.", Subcommands: []*axi.Command{
-			{Name: "show", Usage: "$ knowledge show [<id>] [--project <name>|--user]", Summary: "Show knowledge entries with provenance and the startup budget, or one entry.", Handler: s.knowledgeShow},
-			{Name: "set", Usage: "$ knowledge set <id> --file <file> --source <user|report:<task>|ref:<reference>> [--when <condition>] [--verified <YYYY-MM-DD>] [--project <name>|--user]", Summary: "Write one knowledge entry within the startup budget; Workers cannot write.", Handler: s.knowledgeSet},
-			{Name: "archive", Usage: "$ knowledge archive <id> --reason <why> [--project <name>|--user]", Summary: "Move an entry to the never-loaded archive with provenance.", Handler: s.knowledgeArchive},
-		}},
-		{Name: "handoff", Summary: "Preserve conversation-only context for the next Lead.", Subcommands: []*axi.Command{
-			{Name: "write", Usage: "$ handoff write --file <file.md>", Summary: "Queue a bounded handoff note for the next Lead start.", Handler: s.handoffWrite},
-		}},
-		{Name: "preferences", Summary: "Inspect and update layered User and Project preferences.", Subcommands: []*axi.Command{
-			{Name: "show", Usage: "$ preferences show [--project <name>]", Summary: "Show effective Lead and Worker preferences with their sources.", Handler: s.preferencesShow},
-			{Name: "path", Usage: "$ preferences path <lead|worker> [--project <name>]", Summary: "Show canonical and legacy source paths for a role.", Handler: s.preferencesPath},
-			{Name: "set", Usage: "$ preferences set <lead|worker> --file <file> [--project <name>] [--user-approved <quote>]", Summary: "Write preferences atomically; a Lead needs a User quote.", Handler: s.preferencesSet},
-			{Name: "move", Usage: "$ preferences move <lead|worker> [--project <name>] [--user-approved <quote>]", Summary: "Move legacy preferences without overwriting the destination.", Handler: s.preferencesMove},
-		}},
-		{Name: "list", Usage: "$ list [--all] [--full]", Summary: "List Tasks in this Project or every Project.", Handler: s.ls},
-		{Name: "queue", Summary: "Manage queued Tasks.", Subcommands: []*axi.Command{
-			{Name: "move", Usage: "$ queue move <task>", Summary: "Move a queued Task to the front without changing Worker capacity.", Handler: s.moveQueuedTask},
-			{Name: "profile", Usage: "$ queue profile <task> --profile <name>", Summary: "Revise a queued Task's frozen Profile using another Profile of the same agent kind; other admitted inputs stay fixed.", Handler: s.reviseQueuedProfile},
-			{Name: "prerequisites", Usage: "$ queue prerequisites <task> [--after <task:milestone>]... | --clear", Summary: "Revise the complete prerequisite set of a queued Task without changing its admitted identity or frozen inputs.", Handler: s.reviseQueuedPrerequisites},
-		}},
 		{Name: "heavy", Usage: "$ heavy --status | heavy [--class cpu|reviewer] -- <command>", Summary: "Run a command after acquiring a machine-wide slot, or list current holders.", Handler: s.heavyCommand},
-		{Name: "show", Usage: "$ show <task> [--full]", Summary: "Inspect a Task, model-error recovery episode, undelivered messages and Signals.", Handler: s.show},
-		{Name: "diff", Usage: "$ diff <task> [--stat]", Summary: "Print a Task's diff against its base, or a per-Member diff for a Workspace Task.", Handler: s.diff},
-		{Name: "accept", Usage: "$ accept <task> [--user-approved <quote>]", Summary: "Record User acceptance of a publication-bound Research Report after independent review.", Handler: s.acceptReport},
-		{Name: "decisions", Usage: "$ decisions [--all]", Summary: "List pending Decisions, or include answered ones.", Handler: s.decisions},
-		{Name: "decide", Usage: "$ decide <decision> <answer> [--user-approved <quote>]", Summary: "Answer a merge, discard or question Decision.", Handler: s.decide},
-		{Name: "dispatch", Usage: "$ dispatch --brief <file> [--name <short>] [--profile <name>]", Summary: "Preview Dispatch Rule, Profile and Task Name selection.", Handler: s.dispatch},
-		{Name: "stats", Usage: "$ stats [--days n]", Summary: "Show Task cost and token percentiles overall, by Task type and Profile, plus each Profile's landed rate and relaunches.", Handler: s.stats},
+		{Name: "decide", Usage: "$ decide <decision> <answer> [--quote <text>]", Summary: "Answer a merge, discard or question Decision.", Handler: s.decide},
 		{Name: "start", Usage: "$ start <brief.md> [--name <short>] [--profile p] [--user-approved <quote>] [--queue]", Summary: "Start a Worker from a Brief with an optional display name. Positional paths and `--brief <file>` are accepted. `--user-approved` scopes consent to explicit Brief preferences; `--queue` admits it durably until prerequisites and capacity permit dispatch.", Handler: s.spawn},
-		{Name: "task", Summary: "Manage an admitted Task.", Subcommands: []*axi.Command{
-			{Name: "add-member", Usage: "$ task add-member <task> <repo> --user-approved <quote> [--base <ref>] [--target <ref>]", Summary: "Add a Project Member to a running workspace Change Task with recorded User approval.", Handler: s.taskAddMember},
-			removedCommand("task amend", "scope amendments were removed", "Start a new Task for the added scope"),
-		}},
 		{Name: "signal", Usage: "$ signal <done|ask|fail> <note>|--note-file <path|-> [--pr <url>] [--verdict <verdict>] [--findings <file>] [--report <file>] [--attach <file-or-directory>]...", Summary: "Declare a Worker's done, ask or fail; done records facts such as no_pr and is refused only while a configured skill has no recorded use. --attach is for Research or Review done Signals; Change evidence belongs in publish --proof-file.", Handler: s.signal},
 		{Name: "publish", Usage: "$ publish [--repo <member>] [--rewrite --user-approved <User's words>] [<summary>|--summary-file <path|->] [--verify <command -> result>]... [--verify-file <path|->]... [--proof <markdown>]... [--proof-file <path|->]... [--risk <markdown>]... [--risk-file <path|->]...", Summary: "Publish this PR-mode Change Task. Reuse leaves the existing title and body unchanged. Repeated --verify, --proof and --risk values are retained in order. Risk must state how to roll back, for example a `Rollback: <how to revert>` line.", Handler: s.publish},
-		removedCommand("validate", "Posse runs no validation stages", "Under `delivery = greenhouse` the Greenhouse pipeline runs test, docs and lint; under `delivery = pr` forge CI gates the PR"),
-		removedCommand("candidate", "private candidates were removed", "Commit on the Task branch; nothing replaces candidates"),
-		{Name: "retitle", Usage: "$ retitle <task> \"<conventional title>\"", Summary: "Set the title for the next PR this Worker creates.", Handler: s.retitle},
 		{Name: "brief", Summary: "Reprint this Worker's launch Brief.", Handler: s.brief},
-		{Name: "status", Summary: "Read this Worker's recorded status and admitted plan without maintenance.", Handler: s.status},
-		{Name: "send", Usage: "$ send <task> <message> [--queue] [--reason <text>] | send <task> --file <path.md> [--queue] [--reason <text>] | send <task> --interrupt <message> [--reason <text>]", Summary: "Send a message or a Markdown instruction file, optionally queueing it or interrupting and redirecting a busy Worker. Withdraw a queued message with `posse unsend <message-id>`.", Handler: s.send},
-		{Name: "unsend", Usage: "$ unsend <message-id>", Summary: "Withdraw a queued Worker message before delivery begins.", Handler: s.unsend},
-		{Name: "peek", Usage: "$ peek <task> [--lines n]", Summary: "Read the Worker's visible screen; --lines n reads n recent lines and scrolls a fullscreen Worker to the top and back.", Handler: s.peek},
-		{Name: "keys", Usage: "$ keys <task> <key...>", Summary: "Send logical keys to a blocked Worker.", Handler: s.keys},
-		{Name: "interrupt", Usage: "$ interrupt <task>", Summary: "Interrupt a working Worker and verify it stopped; report when no working turn can be interrupted.", Handler: s.interrupt},
+		{Name: "status", Usage: "$ status [<task>] [--full] | status --all | status --context", Summary: "Inspect Tasks and Decisions, one Task in full, or this Worker's admitted plan.", Handler: s.status},
+		{Name: "send", Usage: "$ send <task> <message> [--queue] [--reason <text>] | send <task> --file <path.md> [--queue] [--reason <text>] | send <task> --interrupt <message> [--reason <text>]", Summary: "Send a message or a Markdown instruction file, optionally queueing it or interrupting and redirecting a busy Worker.", Handler: s.send},
 		{Name: "relaunch", Usage: "$ relaunch <task> [--profile <name>]", Summary: "Restart the Worker in the same execution root, optionally with another Profile.", Handler: s.relaunch},
 		{Name: "merge", Usage: "$ merge <task> [--execute] [--user-approved <quote>]", Summary: "Merge a completed Change Task; PR merges require the recorded head to include the target branch.", Handler: s.merge},
-		removedCommand("review", "the built-in Review Loop was removed", "Start a Review Task with `posse start <brief.md>` whose Brief sets `type: review` and `review_of: <task>`"),
-		{Name: "research", Summary: "Inspect and control bounded read-only native research children of the Lead or a Task.", Subcommands: []*axi.Command{
-			{Name: "list", Usage: "$ research list [--all] [--task <task>]", Summary: "List active research attempts with parent, child identity, scope, usage and result pointers; --all includes finished ones.", Handler: s.researchList},
-			{Name: "show", Usage: "$ research show <attempt> [--result]", Summary: "Show one attempt; --result prints its digest-checked result.", Handler: s.researchShow},
-			{Name: "start", Usage: "$ research start --harness codex|pi --scope <dir> (--prompt <text>|--prompt-file <file>) [--model <m>] [--key <k>] [--wait] [--timeout ms]", Summary: "Register and launch a read-only Codex or Pi child in an explicit scope; --key makes a repeated start return the same attempt.", Handler: s.researchStart},
-			{Name: "follow-up", Usage: "$ research follow-up <attempt> (--prompt <text>|--prompt-file <file>) [--key <k>] [--wait] [--timeout ms]", Summary: "Continue a completed or resumable interrupted child's own thread or session as a new linked attempt.", Handler: s.researchFollowUp},
-			{Name: "wait", Usage: "$ research wait <attempt> [--timeout ms]", Summary: "Wait until an attempt settles and print it with its result.", Handler: s.researchWait},
-			{Name: "cancel", Usage: "$ research cancel <attempt> | research cancel --harness <harness> --key <key>", Summary: "Cancel a registered or running child by attempt id or idempotency key; later output is not accepted.", Handler: s.researchCancel},
-		}},
-		{Name: "sync", Summary: "Fast-forward the Project's default branch from origin when safe.", Handler: s.sync},
-		{Name: "close", Summary: "Close a finished Task or discard with recorded User approval.", Handler: s.teardown},
-		{Name: "teardown", Summary: "Teardown finished Tasks or cancel Sandbox work with User approval and verified Worker shutdown.", Handler: s.teardown},
+		{Name: "close", Usage: "$ close <task> [--discard --quote <text>] [--keep-branch]", Summary: "Close a finished Task or discard with recorded User approval.", Handler: s.closeTask},
 		{Name: "inbox", Usage: "$ inbox [--wait]", Summary: "Claim and print new Notices for the Lead; --wait blocks until one exists.", Handler: s.inbox},
-		removedCommand("ask", "a Worker's `posse signal ask` raises the question Decision", "Answer it with `posse decide <decision> \"<answer>\"`"),
-		removedCommand("apply", "`posse decide` carries out the answer", "An approved discard closes the Task at once; after an approved merge run `posse merge <task> --execute`"),
-		removedCommand("watch", "the Lead reads Notices with `posse inbox`", "Run `posse inbox --wait` as a background command"),
-		removedCommand("ack", "a Notice counts as handled once the Lead turn that read it ends", "Run `posse inbox` to read new Notices"),
-		{Name: "project", Summary: "Inspect or change a Project's settings.", Subcommands: []*axi.Command{
-			{Name: "add", Usage: "$ project add [--name <n>]", Summary: "Register a Git repository, workspace or Directory Project without starting its Lead.", Handler: s.projectAdd},
-			{Name: "init", Usage: "$ project init [--user-approved <quote>]", Summary: "Initialize Git in a Directory Project after explicit consent, without staging or committing files.", Handler: s.projectInit},
-			{Name: "scan", Usage: "$ project scan [<name>]", Summary: "Re-detect a workspace Project's member repositories, or convert a Directory Project whose folder gained Git.", Handler: s.projectScan},
-			{Name: "show", Summary: "Show a Project's effective config.", Handler: s.projectShow},
-			{Name: "move", Summary: "Update a moved Project's root path.", Handler: s.projectMove},
-			{Name: "remove", Usage: "$ project remove <name> [--yes]", Summary: "Unregister a Project that has no Tasks or Sandboxes (dry run without --yes).", Handler: s.projectRemove},
-		}},
-		{Name: "config", Summary: "Inspect and update schema-validated configuration.", Subcommands: []*axi.Command{
+		{Name: "config", Summary: "Inspect and update schema-validated configuration, preferences and knowledge.", Subcommands: []*axi.Command{
 			{Name: "schema", Summary: "List config keys, types, defaults and meanings.", Handler: s.configSchema},
-			{Name: "show", Usage: "$ config show [--project <n>] [--effective]", Summary: "Show config or merged effective values.", Handler: s.configShow},
-			{Name: "set", Usage: "$ config set <key> <value> [--project <n>] [--user-approved <quote>]", Summary: "Set one validated config value; Lead needs a User quote for user-only keys.", Handler: s.configSet},
-			{Name: "unset", Usage: "$ config unset <key> [--project <n>] [--user-approved <quote>]", Summary: "Remove one config value; Lead needs a User quote for user-only keys.", Handler: s.configUnset},
+			{Name: "show", Usage: "$ config show [--project <n>] [--effective]", Summary: "Show config or merged effective values.", Handler: s.configShow, Subcommands: []*axi.Command{
+				{Name: "knowledge", Usage: "$ config show knowledge [<id>] [--project <name>|--user]", Summary: "Show knowledge entries with provenance and the startup budget, or one entry.", Handler: s.knowledgeShow},
+				{Name: "preferences", Usage: "$ config show preferences [--path <lead|worker>] [--project <name>]", Summary: "Show effective Lead and Worker preferences with their sources.", Handler: s.preferencesShow},
+			}},
+			{Name: "set", Usage: "$ config set <key> <value> [--project <n>] [--user-approved <quote>]", Summary: "Set one validated config value; Lead needs a User quote for user-only keys.", Handler: s.configSet, Subcommands: []*axi.Command{
+				{Name: "knowledge", Usage: "$ config set knowledge <id> --file <file> --source <user|report:<task>|ref:<reference>> [--when <condition>] [--verified <YYYY-MM-DD>] [--project <name>|--user]", Summary: "Write one knowledge entry within the startup budget; Workers cannot write.", Handler: s.knowledgeSet},
+				{Name: "preferences", Usage: "$ config set preferences [--move] <lead|worker> [--file <file>] [--project <name>] [--user-approved <quote>]", Summary: "Write preferences atomically; a Lead needs a User quote.", Handler: s.preferencesSet},
+			}},
+			{Name: "unset", Usage: "$ config unset <key> [--project <n>] [--user-approved <quote>]", Summary: "Remove one config value; Lead needs a User quote for user-only keys.", Handler: s.configUnset, Subcommands: []*axi.Command{
+				{Name: "knowledge", Usage: "$ config unset knowledge <id> --reason <why> [--project <name>|--user]", Summary: "Move an entry to the never-loaded archive with provenance.", Handler: s.knowledgeArchive},
+			}},
 		}},
-		{Name: "skills", Usage: "$ skills [--project <n>]", Summary: "Show configured and recommended workflow skills per role; `skills add` installs the recommended set.", Handler: s.skillsShow, Subcommands: []*axi.Command{
-			{Name: "add", Usage: "$ skills add [--all | <name>...] [--project <n>] [--user-approved <quote>]", Summary: "Add recommended skills to the [skills] config: pick on a terminal, or pass --all or names.", Handler: s.skillsAdd},
-		}},
-		{Name: "update", HumanOutput: true, Usage: "$ update [--check] [--version vX.Y.Z] [--force]", Summary: "Check or install a verified GitHub release.", Handler: s.update},
+		{Name: "update", HumanOutput: true, Usage: "$ update [--check] [--version vX.Y.Z] [--force] | update --integrations [--check | --uninstall]", Summary: "Check or install a verified GitHub release, or refresh hooks and skills with --integrations.", Handler: s.update},
 		{Name: "_update-preflight", Hidden: true, Handler: s.updatePreflight},
-		removedCommand("_greenhouse", "Posse no longer drives Greenhouse", "The Worker runs `greenhouse axi pipeline` in its Sandbox"),
-		{Name: "setup", HumanOutput: true, Summary: "Install or update the Herdr plugin and hooks; Posse skills load at launch, with optional global install/removal (--check previews; --human prints a checklist).", Handler: s.setup},
 		{Name: "_home", Summary: "Print or save the posse data folder for install.sh.", Hidden: true, Handler: s.homeCommand},
 		{Name: "_herdr_started", Summary: "Record a Herdr restart and tell the User how to restore.", Hidden: true, Handler: s.herdrStarted},
 		{Name: "_watch-pass", Summary: "Ask the Posse daemon for one Watch pass and wait for it to finish.", Hidden: true, Handler: s.watchPass},
-		{Name: "_daemon", Summary: "Run the Posse daemon of this home.", Hidden: true, Handler: s.runDaemon},
+		{Name: "_event", Summary: "Receive a harness or Herdr event."},
+		{Name: "_daemon", Summary: "Run the Posse daemon of this home.", Handler: s.runDaemon},
+		{Name: "_confine", Summary: "Run a Worker under its confinement policy."},
 		{Name: "_context", Summary: "Print Lead or Worker context inside a posse pane.", Hidden: true, Handler: s.context},
 		{Name: "_pi-lead", Summary: "Write the Pi Lead Notice receiver of this binary and print its path; without --launched, only in a Pi Lead pane whose Notices use the Pi extension.", Hidden: true, Handler: s.piLead},
 		{Name: "_adapter", Hidden: true, Subcommands: []*axi.Command{
@@ -238,7 +178,6 @@ func (s *Service) commands() *axi.Command {
 				{Name: "cancel", Hidden: true, MachineJSON: true, Handler: s.legacyAdapterResearch(s.researchCancel)},
 			}},
 		}},
-		{Name: "doctor", HumanOutput: true, Usage: "$ doctor [--full] [--verbose] [--json]", Summary: "Check Herdr, plugin, config, database and merging tools; --verbose expands successful checks.", Handler: s.doctor},
 	}
 	return root
 }
@@ -366,7 +305,7 @@ func (s *Service) projectForCWD(ctx context.Context, db *store.DB) (store.Projec
 		return store.Project{}, err
 	}
 	projectHome := filepath.Join(resolvedPath(home), "projects", "<name>")
-	return store.Project{}, axi.Failure("project_unknown", "this folder is not registered as a Project", false, "Run the command from the Project root or from its Posse home folder (`"+projectHome+"`)", "Run `posse up` here to register it and start its Lead, or `posse project add` for a Git repository or Workspace")
+	return store.Project{}, axi.Failure("project_unknown", "this folder is not registered as a Project", false, "Run the command from the Project root or from its Posse home folder (`"+projectHome+"`)", "Run `posse up` here to register it and start its Lead, for a Git repository or Workspace")
 }
 
 func (s *Service) projectForHomeFolder(ctx context.Context, db *store.DB, dir string) (store.Project, bool, error) {
@@ -388,7 +327,7 @@ func (s *Service) projectForHomeFolder(ctx context.Context, db *store.DB, dir st
 func (s *Service) projectByName(ctx context.Context, db *store.DB, name string) (store.Project, error) {
 	project, err := db.ProjectByName(ctx, name)
 	if store.IsNotFound(err) {
-		return store.Project{}, axi.Failure("project_unknown", fmt.Sprintf("unknown Project %q", name), false, "Run `posse` to list registered Projects", "Run `posse up` or `posse project add` in its folder to register it")
+		return store.Project{}, axi.Failure("project_unknown", fmt.Sprintf("unknown Project %q", name), false, "Run `posse` to list registered Projects", "Run `posse up` in its folder to register it")
 	}
 	return project, err
 }
@@ -467,11 +406,6 @@ func (s *Service) prepareProjectForTask(ctx context.Context, db *store.DB, proje
 	return s.prepareProjectMode(ctx, db, project, true, false)
 }
 
-// PR inspections keep their refresh behavior without attempting launch recovery.
-func (s *Service) prepareProjectInspection(ctx context.Context, db *store.DB, project store.Project) (config.Config, error) {
-	return s.prepareProjectMode(ctx, db, project, false, true)
-}
-
 // Notice and inspection commands reconcile observations, but never start a
 // Worker, retry a launch Brief, or wait for a launch-capable recovery owner.
 func (s *Service) prepareProjectObservation(ctx context.Context, db *store.DB, project store.Project) (config.Config, error) {
@@ -492,10 +426,6 @@ func leadAgentStarted(project store.Project, snapshot herdr.Snapshot) bool {
 
 func (s *Service) prepareProjectMode(ctx context.Context, db *store.DB, project store.Project, allowRecovery, pollRepositories bool) (config.Config, error) {
 	return s.prepareProjectModeWithRecoveryPolicy(ctx, db, project, allowRecovery, pollRepositories, true)
-}
-
-func (s *Service) prepareProjectWithoutMessageDelivery(ctx context.Context, db *store.DB, project store.Project) (config.Config, error) {
-	return s.prepareProjectModeWithMessageDelivery(ctx, db, project, true, true, true, false)
 }
 
 func (s *Service) prepareProjectModeWithRecoveryPolicy(ctx context.Context, db *store.DB, project store.Project, allowRecovery, pollRepositories, allowRunningLeadNetworkRecovery bool) (config.Config, error) {
@@ -583,7 +513,7 @@ func (s *Service) prepareProjectWithOptions(ctx context.Context, db *store.DB, p
 		if !options.watchObservation {
 			_ = s.regenerateProjects(ctx, db)
 		}
-		return config.Config{}, axi.Failure("project_missing", fmt.Sprintf("Project %s path no longer exists: %s", project.Name, project.Root), false, "Run `posse project move "+project.Name+" <new-root>`")
+		return config.Config{}, axi.Failure("project_missing", fmt.Sprintf("Project %s path no longer exists: %s", project.Name, project.Root), false, "Restore the Project root before retrying")
 	}
 	home, err := s.homePath()
 	if err != nil {
@@ -825,12 +755,12 @@ func (s *Service) currentTask(ctx context.Context, db *store.DB, project store.P
 	if errors.As(err, &ambiguous) {
 		help := make([]string, 0, len(ambiguous.IDs))
 		for _, id := range ambiguous.IDs {
-			help = append(help, "Run `posse show "+id+"` to inspect this Task")
+			help = append(help, "Run `posse status "+id+"` to inspect this Task")
 		}
 		return store.Task{}, axi.Failure("task_ambiguous", err.Error(), false, help...)
 	}
 	if store.IsNotFound(err) {
-		return store.Task{}, axi.Failure("task_unknown", fmt.Sprintf("unknown Task %q", identifier), false, "Run `posse list` to list Tasks")
+		return store.Task{}, axi.Failure("task_unknown", fmt.Sprintf("unknown Task %q", identifier), false, "Run `posse status` to list Tasks")
 	}
 	return task, err
 }
@@ -919,11 +849,11 @@ func configRepairHelp(invalid *config.InvalidError) []string {
 	key := invalid.Key
 	var migration *config.MigrationError
 	if errors.As(invalid, &migration) {
-		return []string{"Run `posse config set " + key + " " + migration.Replacement + scope + "` in " + invalid.File, "Posse never changes config for this migration", "Run `posse setup` after the config is valid"}
+		return []string{"Run `posse config set " + key + " " + migration.Replacement + scope + "` in " + invalid.File, "Posse never changes config for this migration", "Run `posse update --integrations` after the config is valid"}
 	}
 	return []string{
 		"Run `posse config set " + key + " <valid-value>" + scope + "` or `posse config unset " + key + scope + "`",
-		"Run `posse setup` after the config is valid",
+		"Run `posse update --integrations` after the config is valid",
 	}
 }
 

@@ -41,7 +41,7 @@ func TestFailedStartRelaunchAcquiresFreshSandbox(t *testing.T) {
 		t.Fatalf("start did not crash after task creation: %d %s", code, out)
 	}
 	f.resumeActions(t)
-	if code, out := f.run(t, "", "list"); code != 0 {
+	if code, out := f.run(t, "", "status"); code != 0 {
 		t.Fatalf("list: %d %s", code, out)
 	}
 	var task store.Task
@@ -115,7 +115,7 @@ func TestFailedTaskWithPriorWorkAndNoSandboxCannotRelaunch(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if code, out := f.run(t, "", "list"); code != 0 {
+	if code, out := f.run(t, "", "status"); code != 0 {
 		t.Fatalf("list: %d %s", code, out)
 	}
 	requireNoDecision(t, f)

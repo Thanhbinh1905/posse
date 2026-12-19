@@ -67,7 +67,7 @@ func TestPRMergeDistinguishesCleanAndProtectedBehindPRs(t *testing.T) {
 	behindProtected := openPull("t3", "MERGEABLE")
 	behindProtected.mergeStateStatus = "BEHIND"
 	fixture.writeGraphQLPulls(t, merged, openPull("t2", "MERGEABLE"), behindProtected)
-	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "show", "t2")
+	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "status", "t2")
 
 	fixture.requireNotice(t, "t3", "pr_conflict")
 

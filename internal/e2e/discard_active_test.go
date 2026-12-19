@@ -106,7 +106,7 @@ esac
 		}
 	}
 	// Nothing restarts the Lead until the User restores (ADR 0035).
-	runPosse(t, f.binary, f.repo, f.env, "list")
+	runPosse(t, f.binary, f.repo, f.env, "status")
 	restoreOutput := runPosse(t, f.binary, f.repo, f.env, "up", "--all")
 	var lead herdr.Pane
 	if !waitForCondition(20*time.Second, func() bool {
@@ -134,7 +134,7 @@ esac
 	f.leadEnv = setEnv(f.leadEnv, "HERDR_WORKSPACE_ID", project.HerdrWorkspaceID)
 	f.leadEnv = setEnv(f.leadEnv, "HERDR_TAB_ID", lead.TabID)
 	// The restored Lead's next command reconciles the vanished done Worker.
-	runPosse(t, f.binary, f.repo, f.leadEnv, "list")
+	runPosse(t, f.binary, f.repo, f.leadEnv, "status")
 	current := f.task(t, "t1")
 	if legacyState(current) != stateDone || current.Launches != before.Launches {
 		t.Fatalf("vanished done Worker changed state or relaunched: before=%#v after=%#v", before, current)
@@ -222,7 +222,7 @@ esac
 	}
 	f.assertAlive(t, f.snapshot(t), lead.PaneID)
 
-	if output := runPosse(t, f.binary, f.repo, f.leadEnv, "teardown", "t1"); !strings.Contains(output, "already_torn_down: true") {
+	if output := runPosse(t, f.binary, f.repo, f.leadEnv, "close", "t1"); !strings.Contains(output, "already_torn_down: true") {
 		t.Fatalf("repeat teardown did not report the closed Task: %s", output)
 	}
 }
@@ -276,7 +276,7 @@ done
 	for _, refusal := range []struct {
 		args []string
 		code string
-	}{{[]string{"teardown", "t1"}, "teardown_refused"}, {[]string{"teardown", "t1", "--discard"}, "discard_needs_quote"}, {[]string{"teardown", "t1", "--discard", "--user-approved", " "}, "discard_needs_quote"}} {
+	}{{[]string{"close", "t1"}, "teardown_refused"}, {[]string{"close", "t1", "--discard"}, "discard_needs_quote"}, {[]string{"close", "t1", "--discard", "--quote", " "}, "discard_needs_quote"}} {
 		args := refusal.args
 		command := exec.Command(f.binary, args...)
 		command.Dir, command.Env = f.repo, f.leadEnv
@@ -291,7 +291,7 @@ done
 	}
 	gitTest(t, f.env, task.WorktreePath, "add", ".")
 	gitTest(t, f.env, task.WorktreePath, "commit", "-m", "cancelled change")
-	command := exec.Command(f.binary, "teardown", "t1", "--discard", "--user-approved", "destroy t3 now")
+	command := exec.Command(f.binary, "close", "t1", "--discard", "--quote", "destroy t3 now")
 	command.Dir, command.Env = f.repo, f.leadEnv
 	output, err := command.CombinedOutput()
 	if err != nil || !strings.Contains(string(output), "torn-down") {

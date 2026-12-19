@@ -88,7 +88,7 @@ func TestSeenReportedReviewTeardownPreservesSandboxAttachments(t *testing.T) {
 			t.Fatalf("%s lost: %q %v", check.path, got, err)
 		}
 	}
-	code, out, stderr = f.run("show", "t1")
+	code, out, stderr = f.run("status", "t1")
 	if code != 0 || !strings.Contains(out, "reports/t1-probes/probe.txt") || !strings.Contains(out, "ignored-evidence/trace.txt") {
 		t.Fatalf("show omitted attachments: %d %s %s", code, out, stderr)
 	}

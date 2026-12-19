@@ -191,47 +191,8 @@ func TestUpRegistersWorkspaceAfterOneConfirmation(t *testing.T) {
 	// A second `posse up` from inside a member resolves the same Project and asks nothing.
 	t.Chdir(filepath.Join(workspace, "worker"))
 	harness.fake.SnapshotValue = herdr.Snapshot{Panes: []herdr.Pane{{PaneID: "w1:p1", WorkspaceID: "w1", Focused: true}}}
-	if code := harness.run("project", "show"); code != 0 || !strings.Contains(harness.out.String(), "project: stack") {
-		t.Fatalf("project show from a member: %d\n%s", code, harness.out.String())
-	}
 	if len(questions) != 1 {
 		t.Fatalf("registered Project asked again: %q", questions)
-	}
-}
-
-func TestProjectAddRejectsDirectoryFlagWithoutRegistering(t *testing.T) {
-	parent := t.TempDir()
-	directory := filepath.Join(parent, "local-project")
-	if err := os.MkdirAll(directory, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	harness := newUpHarness(t, parent, directory)
-	if code := harness.run("project", "add", "--directory", "--name", "local"); code == 0 || !strings.Contains(harness.out.String(), "registers a folder without Git as a Directory Project") {
-		t.Fatalf("project add --directory was not refused clearly: %d\n%s", code, harness.out.String())
-	}
-	if _, err := harness.db(t).ProjectByRoot(context.Background(), directory); !store.IsNotFound(err) {
-		t.Fatalf("unsupported Directory Project was registered: %v", err)
-	}
-}
-
-func TestProjectAddDirectoryFlagIsRejectedInsideRepository(t *testing.T) {
-	parent := t.TempDir()
-	repo := filepath.Join(parent, "repository")
-	if err := os.MkdirAll(repo, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	initRepo(t, repo)
-	harness := newUpHarness(t, parent, repo)
-	directory := filepath.Join(repo, "local")
-	if err := os.MkdirAll(directory, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	t.Chdir(directory)
-	if code := harness.run("project", "add", "--directory", "--name", "local"); code == 0 || !strings.Contains(harness.out.String(), "registers a folder without Git as a Directory Project") {
-		t.Fatalf("nested Directory Project registration was not refused: %d\n%s", code, harness.out.String())
-	}
-	if _, err := harness.db(t).ProjectByRoot(context.Background(), directory); !store.IsNotFound(err) {
-		t.Fatalf("nested Directory Project was registered: %v", err)
 	}
 }
 
@@ -291,35 +252,5 @@ func TestUpYesRegistersWithoutAsking(t *testing.T) {
 	}
 	if code := harness.run("up", "--claude", "--yes"); code != 0 {
 		t.Fatalf("up --yes: %d\n%s", code, harness.out.String())
-	}
-}
-
-func TestProjectAddAndScanTrackWorkspaceMembers(t *testing.T) {
-	root := t.TempDir()
-	workspace := workspaceFixture(t, root)
-	harness := newUpHarness(t, root, workspace)
-	t.Setenv("HERDR_PANE_ID", "")
-	if code := harness.run("project", "add"); code != 0 || !strings.Contains(harness.out.String(), "registered: true") {
-		t.Fatalf("project add: %d\n%s", code, harness.out.String())
-	}
-	if err := os.RemoveAll(filepath.Join(workspace, "e2e-tool")); err != nil {
-		t.Fatal(err)
-	}
-	initRepo(t, filepath.Join(workspace, "guest-image"))
-	if code := harness.run("project", "scan"); code != 0 {
-		t.Fatalf("project scan: %d\n%s", code, harness.out.String())
-	}
-	for _, want := range []string{"added[1]: guest-image", "missing[1]: e2e-tool", "- name: e2e-tool", "status: missing", "- name: guest-image", "status: active", "maintenance_errors: []"} {
-		if !strings.Contains(harness.out.String(), want) {
-			t.Fatalf("scan output lacks %q:\n%s", want, harness.out.String())
-		}
-	}
-	project, err := harness.db(t).ProjectByName(context.Background(), "stack")
-	if err != nil {
-		t.Fatal(err)
-	}
-	targets, err := projectTargets(context.Background(), harness.db(t), project)
-	if err != nil || len(targets) != 3 {
-		t.Fatalf("targets = %#v, %v", targets, err)
 	}
 }

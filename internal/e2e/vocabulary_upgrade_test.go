@@ -20,7 +20,7 @@ func Test014ProjectVocabularyUpgradeRefusesPreBaselineHome(t *testing.T) {
 			t.Fatalf("prepare pre-v0.33.0 home: %s: %v", statement, err)
 		}
 	}
-	command := exec.Command(f.binary, "list", "--all")
+	command := exec.Command(f.binary, "status", "--all")
 	command.Dir, command.Env = f.repo, f.leadEnv
 	output, err := command.CombinedOutput()
 	if err == nil || !strings.Contains(string(output), "update to posse v0.33.0 first") {

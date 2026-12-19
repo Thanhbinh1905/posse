@@ -23,7 +23,7 @@ func TestTeardownAllowsLocalBranchAlreadyContainedInTargetE2E(t *testing.T) {
 	}
 	removeFixtureTaskPane(fixture)
 
-	code, output, stderr := fixture.run("teardown", "t1")
+	code, output, stderr := fixture.run("close", "t1")
 	if code != 0 || !strings.Contains(output, "state: torn-down") {
 		t.Fatalf("plain teardown of a local branch already in its target = %d, output=%s stderr=%s", code, output, stderr)
 	}
@@ -48,7 +48,7 @@ func TestTeardownAllowsLocalBranchAlreadyContainedInRemoteTargetE2E(t *testing.T
 	}
 	removeFixtureTaskPane(fixture)
 
-	code, output, stderr := fixture.run("teardown", "t1")
+	code, output, stderr := fixture.run("close", "t1")
 	if code != 0 || !strings.Contains(output, "state: torn-down") {
 		t.Fatalf("plain teardown of a local branch already in its remote-tracking target = %d, output=%s stderr=%s", code, output, stderr)
 	}
@@ -73,7 +73,7 @@ func TestTeardownDoesNotDeleteBranchWhenAuthorizationCannotPersist(t *testing.T)
 		t.Fatal(err)
 	}
 	removeFixtureTaskPane(fixture)
-	code, output, stderr := fixture.run("teardown", "t1")
+	code, output, stderr := fixture.run("close", "t1")
 	if code == 0 || !strings.Contains(output+stderr, "authorization write failed") {
 		t.Fatalf("teardown did not report failed authorization persistence: %d %s %s", code, output, stderr)
 	}
@@ -87,7 +87,7 @@ func TestTeardownCLIRecoversBranchRemovalAuthorizedBeforeDeletion(t *testing.T) 
 	defer fixture.db.Close()
 	recordBranchRemovalAuthorization(t, fixture, intent.ID, branchSHA)
 	removeFixtureTaskPane(fixture)
-	code, output, stderr := fixture.run("teardown", "t1")
+	code, output, stderr := fixture.run("close", "t1")
 	if code != 0 {
 		t.Fatalf("teardown did not finish authorized branch removal: %d %s %s", code, output, stderr)
 	}
@@ -102,7 +102,7 @@ func TestTeardownCLIRecoversBranchDeletionAfterInterruption(t *testing.T) {
 	recordBranchRemovalAuthorization(t, fixture, intent.ID, branchSHA)
 	gitTest(t, fixture.repo, "update-ref", "-d", "refs/heads/posse/t1", branchSHA)
 	removeFixtureTaskPane(fixture)
-	code, output, stderr := fixture.run("teardown", "t1")
+	code, output, stderr := fixture.run("close", "t1")
 	if code != 0 {
 		t.Fatalf("teardown did not recognize authorized branch deletion: %d %s %s", code, output, stderr)
 	}
@@ -123,7 +123,7 @@ func TestTeardownCLIRefusesBranchTipChangedAfterRemovalAuthorization(t *testing.
 	gitTest(t, fixture.repo, "worktree", "remove", staging)
 	gitTest(t, fixture.repo, "update-ref", "refs/heads/posse/t1", newTip, branchSHA)
 	removeFixtureTaskPane(fixture)
-	code, output, stderr := fixture.run("teardown", "t1")
+	code, output, stderr := fixture.run("close", "t1")
 	if code == 0 || !strings.Contains(output+stderr, "Task branch changed since safe removal was authorized") {
 		t.Fatalf("teardown accepted changed authorized branch tip: %d %s %s", code, output, stderr)
 	}
@@ -239,7 +239,7 @@ func TestTeardownCLIResumesInterruptedSandboxRelease(t *testing.T) {
 		t.Fatalf("pending release reported completed = %t, err %v", completed, err)
 	}
 	removeFixtureTaskPane(fixture)
-	code, output, stderr := fixture.run("teardown", "t1")
+	code, output, stderr := fixture.run("close", "t1")
 	updated, err := fixture.db.TaskByID(ctx, fixture.project.ID, fixture.task.ID)
 	if code != 0 || err != nil || updated.State != store.StateClosed {
 		t.Fatalf("teardown did not resume releasing Sandbox: code=%d output=%s stderr=%s Task=%#v err=%v", code, output, stderr, updated, err)
@@ -305,7 +305,7 @@ func TestTeardownCLIRefusesMissingTaskBranchWithoutRemovalEvidence(t *testing.T)
 		t.Fatalf("Task release state = completed %t, err %v", completed, err)
 	}
 	gitTest(t, fixture.repo, "branch", "-D", fixture.task.Branch)
-	code, output, stderr := fixture.run("teardown", "t1")
+	code, output, stderr := fixture.run("close", "t1")
 	if code == 0 || !strings.Contains(output+stderr, "Task branch is missing") {
 		t.Fatalf("teardown accepted missing Task branch based only on no-change Signal: code=%d output=%s stderr=%s", code, output, stderr)
 	}
@@ -334,7 +334,7 @@ func TestTeardownCLIRefusesAmbiguousSandboxOwnership(t *testing.T) {
 	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE mounts SET state='broken',task_id=NULL,released_at=acquired_at+1 WHERE id=?`, sandbox.ID); err != nil {
 		t.Fatal(err)
 	}
-	code, output, stderr := fixture.run("teardown", "t1")
+	code, output, stderr := fixture.run("close", "t1")
 	if code == 0 || !strings.Contains(output+stderr, "Task Sandbox ownership is ambiguous") {
 		t.Fatalf("teardown accepted ambiguous Sandbox ownership: code=%d output=%s stderr=%s", code, output, stderr)
 	}
@@ -351,7 +351,7 @@ func TestTeardownCLIRefusesTaskCommitsAndDirtyWork(t *testing.T) {
 			} else if err := os.WriteFile(filepath.Join(fixture.worktree, "dirty.txt"), []byte("uncommitted Task work\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			code, output, stderr := fixture.run("teardown", "t1")
+			code, output, stderr := fixture.run("close", "t1")
 			if code == 0 || !strings.Contains(output+stderr, "teardown_refused") {
 				t.Fatalf("teardown accepted %s Task work: code=%d output=%s stderr=%s", scenario, code, output, stderr)
 			}

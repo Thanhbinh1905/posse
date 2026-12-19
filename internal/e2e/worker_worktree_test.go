@@ -62,7 +62,7 @@ func TestRepositoryWorkersUseLabeledWorkspacesAndTeardownIsScoped(t *testing.T) 
 
 	f.fail(t, "t1")
 	f.exitWorker(t, "t1")
-	output := runPosse(t, f.binary, f.repo, f.leadEnv, "teardown", "t1", "--discard", "--user-approved", "User approved the child teardown test")
+	output := runPosse(t, f.binary, f.repo, f.leadEnv, "close", "t1", "--discard", "--quote", "User approved the child teardown test")
 	if !strings.Contains(output, "torn-down") {
 		t.Fatalf("Teardown failed: %s", output)
 	}
@@ -177,7 +177,7 @@ func TestLegacyLinkedWorkerChildTearsDownWithoutClosingLeadOrSibling(t *testing.
 	if _, err := f.client.Call(context.Background(), "workspace.close", map[string]any{"workspace_id": opened.Workspace.WorkspaceID}); err != nil {
 		t.Fatalf("close only the legacy child workspace: %v", err)
 	}
-	output := runPosse(t, f.binary, f.repo, f.leadEnv, "teardown", "t1", "--discard", "--user-approved", "User approved the legacy linked-child teardown test")
+	output := runPosse(t, f.binary, f.repo, f.leadEnv, "close", "t1", "--discard", "--quote", "User approved the legacy linked-child teardown test")
 	if !strings.Contains(output, "torn-down") {
 		t.Fatalf("legacy linked-child Teardown failed: %s", output)
 	}

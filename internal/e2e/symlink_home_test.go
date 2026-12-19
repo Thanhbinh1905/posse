@@ -84,7 +84,7 @@ func TestSymlinkHomeSandboxLifecycle(t *testing.T) {
 	}
 	f.fail(t, "t1")
 	f.exitWorker(t, "t1")
-	runPosse(t, f.binary, f.repo, f.leadEnv, "teardown", "t1", "--discard", "--user-approved", "Discard the symlink home test Task")
+	runPosse(t, f.binary, f.repo, f.leadEnv, "close", "t1", "--discard", "--quote", "Discard the symlink home test Task")
 	db, err := store.OpenReadOnly(f.home)
 	if err != nil {
 		t.Fatal(err)

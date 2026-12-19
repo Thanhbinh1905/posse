@@ -18,7 +18,7 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
-// detectedProject is what `posse up` and `posse project add` find in a folder
+// detectedProject is what `posse up` finds in a folder
 // that is not registered yet.
 type detectedProject struct {
 	Kind          string
@@ -105,7 +105,7 @@ func projectCapabilities(kind string) axi.Object {
 
 func executionUnavailable(project store.Project) error {
 	return axi.Failure("execution_unavailable", "Project "+project.Name+" is a Directory Project without Git: its Lead can explore and plan, but Posse admits no Tasks here", false,
-		"After explicit User approval, run `posse project init --user-approved \"<User's words>\"` to enable Tasks, or add repositories inside it and run `posse project scan`")
+		"Start Tasks from a registered Git repository or Workspace")
 }
 
 // scanWorkspace lists the direct child folders of root that are the top level of
@@ -245,7 +245,7 @@ func projectTarget(ctx context.Context, db *store.DB, project store.Project, nam
 			return target, nil
 		}
 	}
-	return repoTarget{}, axi.Failure("repo_unknown", fmt.Sprintf("Project %s has no member repository %q", project.Name, name), false, "Run `posse project show` to list members, or `posse project scan` after adding one")
+	return repoTarget{}, axi.Failure("repo_unknown", fmt.Sprintf("Project %s has no member repository %q", project.Name, name), false, "Run `posse --full` to list members")
 }
 
 // registeredProjectFor resolves the most specific registered Project that

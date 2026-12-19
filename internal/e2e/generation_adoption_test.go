@@ -77,7 +77,7 @@ func TestWatchAdoptsGenerationWhenEveryPaneIsLive(t *testing.T) {
 	}
 	// The turn ended across the restart, so the Worker was not interrupted.
 	runPosse(t, f.binary, f.repo, setEnv(setEnv(f.env, "POSSE_PROJECT", "shop"), "POSSE_TASK", "t1"), "_event", "claude", "Stop", "{}")
-	runPosse(t, f.binary, f.repo, f.env, "list")
+	runPosse(t, f.binary, f.repo, f.env, "status")
 	if !waitForCondition(20*time.Second, func() bool {
 		if f.recordedGeneration(t) != current {
 			return false

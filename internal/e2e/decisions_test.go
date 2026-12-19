@@ -14,7 +14,7 @@ import (
 
 func (f *contractFixture) pendingDecision(t *testing.T, kind string) store.Decision {
 	t.Helper()
-	t.Logf("posse decisions:\n%s", f.ok(t, f.repo, f.leadEnv, "decisions"))
+	t.Logf("posse status:\n%s", f.ok(t, f.repo, f.leadEnv, "status"))
 	var decisions []store.Decision
 	f.withDB(t, func(db *store.DB, project store.Project) {
 		var err error
@@ -104,7 +104,7 @@ func TestOrphanAfterMergeBecomesDiscardDecision(t *testing.T) {
 	gitTest(t, f.env, f.remote, "update-ref", "refs/heads/main", head)
 	f.forge(t, "MERGED", head, head)
 	f.state(t, "t1", "done")
-	f.refused(t, f.repo, f.leadEnv, "teardown", "t1")
+	f.refused(t, f.repo, f.leadEnv, "close", "t1")
 	decision := f.pendingDecision(t, "discard")
 	if !strings.Contains(decision.Question, "It merged, but unmerged work remains") || strings.Join(decision.Options, ",") != "approve,keep" {
 		t.Fatalf("orphan discard Decision = %#v", decision)

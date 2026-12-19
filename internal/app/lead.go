@@ -80,10 +80,7 @@ func parseUpArgs(args []string) (upArgs, error) {
 	return result, nil
 }
 
-func (s *Service) lead(ctx *axi.Context, args []string) error {
-	if len(args) != 0 {
-		return axi.Usage("lead does not take arguments")
-	}
+func (s *Service) leadInstructions(ctx *axi.Context) error {
 	db, home, err := s.openDB()
 	if err != nil {
 		return err
@@ -307,7 +304,7 @@ func (s *Service) upCore(ctx *axi.Context, parsed upArgs) (returnErr error) {
 	name := parsed.Name
 	if registered {
 		if name != "" && project.Name != projectName(name) {
-			return axi.Failure("project_name_conflict", fmt.Sprintf("this folder is already registered as Project %q", project.Name), false, "Use its existing name or `posse project move` for a moved Project")
+			return axi.Failure("project_name_conflict", fmt.Sprintf("this folder is already registered as Project %q", project.Name), false, "Use its existing name")
 		}
 		name = project.Name
 	} else {

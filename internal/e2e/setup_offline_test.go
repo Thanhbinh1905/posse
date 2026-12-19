@@ -14,7 +14,7 @@ import (
 	setupassets "github.com/thanhbinh1905/posse/internal/setup"
 )
 
-// TestSetupWithoutHerdrServer covers the installer path: posse setup runs
+// TestSetupWithoutHerdrServer covers the installer path: posse update --integrations runs
 // outside any Herdr pane while no Herdr server is running.
 func TestSetupWithoutHerdrServer(t *testing.T) {
 	root := newFixtureRoot(t, herdr.TestRootName())
@@ -57,11 +57,11 @@ func TestSetupWithoutHerdrServer(t *testing.T) {
 		t.Fatalf("isolated Herdr server must be stopped: status=%#v err=%v", status, err)
 	}
 
-	preview := runPosse(t, binary, root, env, "setup", "--check", "--human", "--binary", binary)
+	preview := runPosse(t, binary, root, env, "update", "--integrations", "--check", "--human", "--binary", binary)
 	if !strings.Contains(preview, "+  Herdr plugin and agent integrations: will be added") || strings.Contains(preview, "plan[") {
 		t.Fatalf("offline setup preview is not a readable plan:\n%s", preview)
 	}
-	applied := runPosse(t, binary, root, env, "setup", "--human", "--binary", binary)
+	applied := runPosse(t, binary, root, env, "update", "--integrations", "--human", "--binary", binary)
 	for _, want := range []string{"✓  Herdr plugin and agent integrations", "✓  SessionStart hook for Claude Code", "✓  Recommended workflow skills"} {
 		if !strings.Contains(applied, want) {
 			t.Fatalf("offline setup omitted %q:\n%s", want, applied)
@@ -77,7 +77,7 @@ func TestSetupWithoutHerdrServer(t *testing.T) {
 		}
 	}
 	// Optional global installation and explicit removal are idempotent.
-	if output := runPosse(t, binary, root, env, "setup", "--global-skills", "--binary", binary); !strings.Contains(output, "global_skill:posse") {
+	if output := runPosse(t, binary, root, env, "update", "--integrations", "--global-skills", "--binary", binary); !strings.Contains(output, "global_skill:posse") {
 		t.Fatalf("opt-in global skill install failed: %s", output)
 	}
 	for _, name := range setupassets.SkillNames() {
@@ -85,7 +85,7 @@ func TestSetupWithoutHerdrServer(t *testing.T) {
 			t.Fatalf("opt-in global skill %s was not installed: %v", name, err)
 		}
 	}
-	runPosse(t, binary, root, env, "setup", "--global-skills", "--binary", binary)
+	runPosse(t, binary, root, env, "update", "--integrations", "--global-skills", "--binary", binary)
 	modifiedSkill := filepath.Join(root, "home", ".agents", "skills", "posse", "SKILL.md")
 	modifiedContents := []byte("user-modified Posse skill\n")
 	if err := os.WriteFile(modifiedSkill, modifiedContents, 0o600); err != nil {
@@ -96,7 +96,7 @@ func TestSetupWithoutHerdrServer(t *testing.T) {
 	if err := os.WriteFile(foreignSkill, foreignContents, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	runPosse(t, binary, root, env, "setup", "--remove-global-skills", "--binary", binary)
+	runPosse(t, binary, root, env, "update", "--integrations", "--remove-global-skills", "--binary", binary)
 	if contents, err := os.ReadFile(modifiedSkill); err != nil || string(contents) != string(modifiedContents) {
 		t.Fatalf("removal changed modified Posse skill: contents=%q err=%v", contents, err)
 	}
@@ -111,10 +111,10 @@ func TestSetupWithoutHerdrServer(t *testing.T) {
 			t.Fatalf("removal kept unchanged Posse-owned Claude link %s: %v", name, err)
 		}
 	}
-	runPosse(t, binary, root, env, "setup", "--remove-global-skills", "--binary", binary)
+	runPosse(t, binary, root, env, "update", "--integrations", "--remove-global-skills", "--binary", binary)
 	// runPosse fails the test unless --exit-code reports nothing pending.
-	runPosse(t, binary, root, env, "setup", "--check", "--exit-code", "--binary", binary)
-	if output := runPosse(t, binary, root, env, "setup", "--uninstall"); !strings.Contains(output, "uninstalled") {
+	runPosse(t, binary, root, env, "update", "--integrations", "--check", "--exit-code", "--binary", binary)
+	if output := runPosse(t, binary, root, env, "update", "--integrations", "--uninstall"); !strings.Contains(output, "uninstalled") {
 		t.Fatalf("offline setup uninstall failed: %s", output)
 	}
 	plugins, err = client.Run(context.Background(), "plugin", "list", "--json")

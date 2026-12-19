@@ -39,7 +39,7 @@ cat > "$STUB_DIR/posse" <<'STUB'
 log=${STUB_LOG:-/dev/null}
 case $1 in
   --version) printf 'posse 1.2.3\n' ;;
-  --help) printf 'commands:\n  setup\n' ;;
+  --help) printf 'commands:\n  update --integrations\n' ;;
   _home)
     if [ "${STUB_OLD_HOME:-}" = 1 ]; then
       printf 'error{code,message}: "usage","unknown command \\"_home\\""\n'
@@ -64,7 +64,9 @@ case $1 in
     fi
     printf '%s\n%s\n%s\n' "$path" "$source" "$pointer"
     ;;
-  setup)
+  update)
+    [ "$2" = --integrations ] || exit 1
+    shift
     shift
     mode=apply
     human=0
@@ -183,7 +185,7 @@ assert_ready() {
 
 assert_installed_only() {
   contains "$1" "| posse is installed" || fail "$2 did not report posse as installed"
-  contains "$1" "Next: run posse setup to prepare your agents." || fail "$2 omitted posse setup"
+  contains "$1" "Next: run posse update --integrations." || fail "$2 omitted posse setup"
   contains "$1" "run posse up there." || fail "$2 omitted posse up"
   assert_box "$1" "$2"
 }

@@ -112,8 +112,7 @@ func assertIdleViewStaysPut(t *testing.T, base *prLifecycleFixture, task store.T
 		}
 	}()
 	runPosse(t, base.binary, base.repo, setEnv(base.env, "HERDR_PANE_ID", task.PaneID), "_event", "pi", "agent_settled", `{}`)
-	runPosse(t, base.binary, base.repo, base.leadEnv, "list")
-	peeked := runPosse(t, base.binary, base.repo, base.leadEnv, "peek", "t1")
+	runPosse(t, base.binary, base.repo, base.leadEnv, "status")
 	time.Sleep(1500 * time.Millisecond)
 	close(stop)
 	<-sampled
@@ -124,9 +123,6 @@ func assertIdleViewStaysPut(t *testing.T, base *prLifecycleFixture, task store.T
 			shown = append(shown, frame)
 		}
 		t.Fatalf("idle Worker view moved during automatic reads: %d frames\n%s", len(frames), strings.Join(shown, "\n=====\n"))
-	}
-	if !strings.Contains(peeked, peekWants) {
-		t.Fatalf("peek did not show the visible screen:\n%s", peeked)
 	}
 }
 

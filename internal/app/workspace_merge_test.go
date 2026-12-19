@@ -353,7 +353,7 @@ func TestWorkspaceLocalMergeMergesEveryChangedMember(t *testing.T) {
 	if !found {
 		t.Fatalf("merge_ready does not name each member head: %#v", notices)
 	}
-	if code := f.run("teardown", "t1"); code != 0 || !strings.Contains(f.out.String(), "branch_removed: true") {
+	if code := f.run("close", "t1"); code != 0 || !strings.Contains(f.out.String(), "branch_removed: true") {
 		t.Fatalf("teardown: %d\n%s", code, f.out.String())
 	}
 	for _, member := range []string{"backend", "worker", "e2e-tool"} {
@@ -531,7 +531,7 @@ func TestWorkspaceMergeShowAndPRInspectNameEachMemberGatedHead(t *testing.T) {
 	if code := f.run("merge", "t1"); code != 0 || !strings.Contains(string(decodeCLIJSON(t, f.out.String())), `"gated_sha":"`+head+`"`) {
 		t.Fatalf("merge does not name the gated head: %d\n%s", code, f.out.String())
 	}
-	if code := f.run("show", "t1"); code != 0 || !strings.Contains(string(decodeCLIJSON(t, f.out.String())), `"gated_sha":"`+head+`"`) || !strings.Contains(string(decodeCLIJSON(t, f.out.String())), `"pr_head":"`+head+`"`) {
+	if code := f.run("status", "t1"); code != 0 || !strings.Contains(string(decodeCLIJSON(t, f.out.String())), `"gated_sha":"`+head+`"`) || !strings.Contains(string(decodeCLIJSON(t, f.out.String())), `"pr_head":"`+head+`"`) {
 		t.Fatalf("show does not name the gated and PR heads: %d\n%s", code, f.out.String())
 	}
 }

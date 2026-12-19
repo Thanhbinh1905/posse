@@ -57,7 +57,7 @@ func TestWorkspaceTeardownSettlesMergedMemberPRAfterTargetAdvances(t *testing.T)
 	}
 	writeMergedMemberView()
 
-	discard := exec.Command(f.base.binary, "teardown", "t1", "--discard", "--user-approved", "User approved discarding this Task")
+	discard := exec.Command(f.base.binary, "close", "t1", "--discard", "--quote", "User approved discarding this Task")
 	discard.Dir, discard.Env = f.workspace, f.leadEnv
 	if output, err := discard.CombinedOutput(); err != nil {
 		t.Fatalf("approved discard refused the externally merged Member PR: %v\n%s", err, output)
@@ -75,7 +75,7 @@ func TestWorkspaceTeardownSettlesMergedMemberPRAfterTargetAdvances(t *testing.T)
 	if output, err := merge.CombinedOutput(); err != nil || !strings.Contains(string(output), "already merged") {
 		t.Fatalf("merge disagreed with the settled workspace Task: err=%v\n%s", err, output)
 	}
-	discard = exec.Command(f.base.binary, "teardown", "t1", "--discard", "--user-approved", "User approved discarding this Task")
+	discard = exec.Command(f.base.binary, "close", "t1", "--discard", "--quote", "User approved discarding this Task")
 	discard.Dir, discard.Env = f.workspace, f.leadEnv
 	if output, err := discard.CombinedOutput(); err != nil {
 		t.Fatalf("discard disagreed with the settled workspace Task: %v\n%s", err, output)

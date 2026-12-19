@@ -1048,7 +1048,7 @@ save_home() {
 }
 
 # ---------------------------------------------------------------------------
-# Step 6: machine setup. posse setup --human prints one line per area; this
+# Step 6: machine setup. posse update --integrations --human prints one line per area; this
 # step shows them as rows and keeps their notes for the final summary.
 
 # trim_sub drops suffix $1 from the last setup row; its mark already says it.
@@ -1072,7 +1072,7 @@ add_sub() {
   eval "sub_state_$sub_count=\$1 sub_text_$sub_count=\$fitted"
 }
 
-# show_setup_lines turns posse setup --human output into stage rows, or
+# show_setup_lines turns posse update --integrations --human output into stage rows, or
 # prints it as is in plain mode.
 show_setup_lines() {
   sub_count=0
@@ -1102,7 +1102,7 @@ $1
 EOF
 }
 
-# print_setup_lines prints posse setup --human output under a plain step.
+# print_setup_lines prints posse update --integrations --human output under a plain step.
 print_setup_lines() {
   if [ "$ui_live" -eq 0 ]; then
     printf '%s\n' "$1" | sed \
@@ -1125,7 +1125,7 @@ setup_after_install() {
   fi
   help_output=$("$binary" --help 2>&1 || true)
   case $help_output in
-    *setup*) ;;
+    *--integrations*) ;;
     *)
       status_line skip "This posse build has no setup command."
       stage_end skip "not available"
@@ -1135,7 +1135,7 @@ setup_after_install() {
   busy_start "Checking hooks, Herdr plugin and skills"
   # --exit-code exits 0 when setup is complete and 3 when changes are pending.
   setup_status=0
-  setup_plan=$("$binary" setup --check --exit-code --human 2>&1) || setup_status=$?
+  setup_plan=$("$binary" update --integrations --check --exit-code --human 2>&1) || setup_status=$?
   busy_stop
   case $setup_plan in
     error\{*|*"
@@ -1158,13 +1158,13 @@ error{"*)
     3)
       if [ "$tty_available" -eq 0 ] && [ "$auto_yes" -eq 0 ]; then
         setup_state=pending
-        status_line skip "No TTY available; nothing was changed. Run posse setup, or rerun with --yes."
+        status_line skip "No TTY available; nothing was changed. Run posse update --integrations, or rerun with --yes."
         stage_end warn "not applied"
         return
       fi
       ui_paint
       busy_start "Adding hooks, the Herdr plugin and skills"
-      if setup_result=$("$binary" setup --human 2>&1); then
+      if setup_result=$("$binary" update --integrations --human 2>&1); then
         busy_stop
         show_setup_lines "$setup_result"
         print_setup_lines "$setup_result"
@@ -1226,7 +1226,7 @@ BODY
   printf '\n  %s╭─ %s%s%s %s╮%s\n' "$c_faint" "$c_reset$c_bold" "$box_title" "$c_reset$c_faint" "$(rule $((width - 5 - ${#box_title})) ─)" "$c_reset"
   printf '%s' "$box_body" | while IFS= read -r box_line; do
     pad $((inner - $(vlen "$box_line")))
-    box_line=$(printf '%s' "$box_line" | sed "s/posse up/$c_lead${c_bold}posse up$c_reset/; s/posse setup/$c_lead${c_bold}posse setup$c_reset/")
+    box_line=$(printf '%s' "$box_line" | sed "s/posse up/$c_lead${c_bold}posse up$c_reset/; s/posse update --integrations/$c_lead${c_bold}posse update --integrations$c_reset/")
     printf '  %s│%s %s%s %s│%s\n' "$c_faint" "$c_reset" "$box_line" "$pad" "$c_faint" "$c_reset"
   done
   printf '  %s╰%s╯%s\n' "$c_faint" "$(rule $((width - 2)) ─)" "$c_reset"
@@ -1257,7 +1257,7 @@ finish() {
   fi
   set --
   if [ "$setup_state" != ready ]; then
-    set -- "$@" 'Next:' 'run posse setup to prepare your agents.'
+    set -- "$@" 'Next:' 'run posse update --integrations.'
   fi
   if [ -z "$agents_found" ]; then
     label=Next:
@@ -1279,11 +1279,11 @@ uninstall_posse() {
     fi
     help_output=$("$binary" --help 2>&1 || true)
     case $help_output in
-      *setup*)
-        if "$binary" setup --uninstall >/dev/null 2>&1; then
+      *--integrations*)
+        if "$binary" update --integrations --uninstall >/dev/null 2>&1; then
           status_line ok "posse setup integration removed."
         else
-          status_line skip "Could not remove the setup integration. Run posse setup --uninstall to see why."
+          status_line skip "Could not remove the setup integration. Run posse update --integrations --uninstall to see why."
         fi
         ;;
       *) status_line skip "No posse setup command is available." ;;

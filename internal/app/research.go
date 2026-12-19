@@ -213,7 +213,7 @@ func researchLoss(attempt store.ResearchAttempt) (string, bool, bool) {
 		}
 		resumable, why := researchResumable(attempt)
 		if resumable {
-			return "the research runner exited before the child finished; `posse research follow-up` resumes its session", true, true
+			return "the research runner exited before the child finished", true, true
 		}
 		return "the research runner exited before the child finished; " + why, false, true
 	}
@@ -333,112 +333,13 @@ func (s *Service) researchScope(ctx context.Context, db *store.DB) (store.Projec
 func (s *Service) researchAttemptFor(ctx context.Context, db *store.DB, project store.Project, task *store.Task, ref string) (store.ResearchAttempt, error) {
 	id, err := research.ParseAttemptID(ref)
 	if err != nil {
-		return store.ResearchAttempt{}, axi.Usage(err.Error(), "Run `posse research list` to list attempts")
+		return store.ResearchAttempt{}, axi.Usage(err.Error())
 	}
 	attempt, err := db.ResearchAttempt(ctx, id)
 	if store.IsNotFound(err) || err == nil && (attempt.ProjectID != project.ID || task != nil && attempt.TaskID != task.ID) {
-		return store.ResearchAttempt{}, axi.Failure("research_unknown", fmt.Sprintf("unknown research attempt %s", ref), false, "Run `posse research list` to list attempts this caller may see")
+		return store.ResearchAttempt{}, axi.Failure("research_unknown", fmt.Sprintf("unknown research attempt %s", ref), false)
 	}
 	return attempt, err
-}
-
-func (s *Service) researchList(ctx *axi.Context, args []string) error {
-	parsed, err := parseArgs("research list", args, map[string]flagSpec{"all": {boolean: true}, "task": {}})
-	if err != nil {
-		return err
-	}
-	if len(parsed.Positionals) != 0 {
-		return axi.Usage("research list takes no positional arguments")
-	}
-	db, _, err := s.openDB()
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	if err := s.reconcileResearch(ctx.Context, db); err != nil {
-		return err
-	}
-	project, task, err := s.researchScope(ctx.Context, db)
-	if err != nil {
-		return err
-	}
-	filter := store.ResearchAttemptFilter{ProjectID: project.ID, Active: parsed.Flags["all"] == "", Limit: 200}
-	if task != nil {
-		filter.TaskID = task.ID
-	} else if ref := parsed.Flags["task"]; ref != "" {
-		selected, err := s.currentTask(ctx.Context, db, project, ref)
-		if err != nil {
-			return err
-		}
-		filter.TaskID = selected.ID
-	}
-	attempts, err := db.ResearchAttempts(ctx.Context, filter)
-	if err != nil {
-		return err
-	}
-	seqs := researchTaskSeqs(ctx.Context, db, project.ID)
-	rows := make([]map[string]any, 0, len(attempts))
-	for _, attempt := range attempts {
-		rows = append(rows, researchView(attempt, seqs))
-	}
-	help := []any{"Run `posse research show <attempt>` for details and the result path"}
-	if filter.Active {
-		help = append(help, "Add --all to include finished attempts")
-	}
-	return ctx.Print(axi.Object{{Key: "research", Value: rows}, {Key: "help", Value: help}})
-}
-
-func (s *Service) researchShow(ctx *axi.Context, args []string) error {
-	parsed, err := parseArgs("research show", args, map[string]flagSpec{"result": {boolean: true}})
-	if err != nil {
-		return err
-	}
-	if len(parsed.Positionals) != 1 {
-		return axi.Usage("research show requires one attempt id", "Run `posse research list` to list attempts")
-	}
-	db, _, err := s.openDB()
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	if err := s.reconcileResearch(ctx.Context, db); err != nil {
-		return err
-	}
-	project, task, err := s.researchScope(ctx.Context, db)
-	if err != nil {
-		return err
-	}
-	attempt, err := s.researchAttemptFor(ctx.Context, db, project, task, parsed.Positionals[0])
-	if err != nil {
-		return err
-	}
-	view := researchView(attempt, researchTaskSeqs(ctx.Context, db, project.ID))
-	view["tools"] = attempt.Tools
-	view["harness_version"] = attempt.HarnessVersion
-	if attempt.ParentSession != "" {
-		view["parent_session"] = attempt.ParentSession
-	}
-	if attempt.SessionRef != "" {
-		view["session"] = attempt.SessionRef
-	}
-	view["created_at"] = time.UnixMilli(attempt.CreatedAt).UTC().Format(time.RFC3339)
-	if attempt.EndedAt != 0 {
-		view["ended_at"] = time.UnixMilli(attempt.EndedAt).UTC().Format(time.RFC3339)
-	}
-	if parsed.Flags["result"] != "" {
-		if attempt.ResultPath == "" {
-			return axi.Failure("research_no_result", fmt.Sprintf("%s has no accepted result", research.AttemptID(attempt.ID)), false)
-		}
-		data, err := os.ReadFile(attempt.ResultPath)
-		if err != nil {
-			return err
-		}
-		if digestText(string(data)) != attempt.ResultDigest {
-			return axi.Failure("research_result_changed", fmt.Sprintf("%s result no longer matches its recorded digest", attempt.ResultPath), false)
-		}
-		view["result_text"] = string(data)
-	}
-	return ctx.Print(view)
 }
 
 func (s *Service) researchCancel(ctx *axi.Context, args []string) error {
@@ -471,13 +372,13 @@ func (s *Service) researchCancel(ctx *axi.Context, args []string) error {
 		}
 		attempt, err = db.ResearchAttemptByKey(ctx.Context, project.ID, string(harness), parsed.Flags["key"])
 		if store.IsNotFound(err) || err == nil && task != nil && attempt.TaskID != task.ID {
-			return axi.Failure("research_unknown", "unknown research attempt for this idempotency key", false, "Run `posse research list` to list attempts this caller may see")
+			return axi.Failure("research_unknown", "unknown research attempt for this idempotency key", false)
 		}
 	}
 	if err != nil {
 		return err
 	}
-	cancelled, err := s.cancelResearchAttempt(ctx.Context, db, attempt, "cancelled by `posse research cancel`")
+	cancelled, err := s.cancelResearchAttempt(ctx.Context, db, attempt, "cancelled by the harness")
 	if err != nil {
 		return err
 	}
@@ -497,13 +398,13 @@ func (s *Service) cancelResearchAttempt(ctx context.Context, db *store.DB, attem
 	cancelled, err := db.UpdateResearchAttempt(ctx, attempt.ID, activeResearchStates, store.ResearchChange{State: researchState(research.Cancelled), Note: &note})
 	if err != nil {
 		if errors.Is(err, store.ErrStateRace) {
-			return attempt, axi.Failure("research_state_changed", fmt.Sprintf("%s changed state concurrently", research.AttemptID(attempt.ID)), true, "Run `posse research show` and retry")
+			return attempt, axi.Failure("research_state_changed", fmt.Sprintf("%s changed state concurrently", research.AttemptID(attempt.ID)), true, "Retry after the current operation finishes")
 		}
 		return attempt, err
 	}
 	if research.Harness(attempt.Harness) != research.Claude {
 		if err := stopResearchProcesses(cancelled); err != nil {
-			return cancelled, axi.Failure("research_stop_failed", err.Error(), true, "Retry `posse research cancel`; Posse signals only the recorded process instances")
+			return cancelled, axi.Failure("research_stop_failed", err.Error(), true, "Retry cancellation; Posse signals only the recorded process instances")
 		}
 	}
 	return cancelled, nil

@@ -50,7 +50,7 @@ func TestClaudePastePlaceholderInstructionIsSubmitted(t *testing.T) {
 		}) {
 			input, _ := os.ReadFile(inputLog)
 			swallowed, _ := os.ReadFile(swallowedLog)
-			screen := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "peek", "t1")
+			screen := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "status", "t1")
 			t.Fatalf("Worker never submitted %q\ninput:\n%s\nswallowed Enter:\n%s\npane:\n%s", want, input, swallowed, screen)
 		}
 	}
@@ -99,7 +99,7 @@ func TestClaudePastePlaceholderInstructionIsSubmitted(t *testing.T) {
 		t.Fatal("merge did not bind a gated PR head")
 	}
 	fixture.writeGraphQL(t, "pr1", "OPEN", "FAILURE", "REVIEW_REQUIRED", "MERGEABLE", "", gated)
-	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "show", "t1")
+	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "status", "t1")
 	waitForInput("Required checks failed on")
 	waitDelivered("Required checks failed on")
 	swallowed, err := os.ReadFile(swallowedLog)

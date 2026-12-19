@@ -127,7 +127,7 @@ func TestPendingBlocksExcludeResolvedDecisionsWithoutWrites(t *testing.T) {
 	for _, command := range []struct {
 		args []string
 		lead bool
-	}{{args: []string{"lead"}, lead: true}, {}} {
+	}{{args: []string{"up", "--instructions"}, lead: true}, {}} {
 		result := runJSON(t, home, command.args...)
 		if command.lead {
 			pending := result["pending"].(map[string]any)
@@ -153,7 +153,7 @@ func TestPendingBlocksExcludeResolvedDecisionsWithoutWrites(t *testing.T) {
 func TestLeadPrintsPendingBlock(t *testing.T) {
 	home, project, decision := pendingFixture(t)
 	t.Setenv("HERDR_PANE_ID", project.LeadPaneID)
-	result := runJSON(t, home, "lead")
+	result := runJSON(t, home, "up", "--instructions")
 	pending, ok := result["pending"].(map[string]any)
 	if !ok {
 		t.Fatalf("lead has no pending block: %v", result)
@@ -175,7 +175,7 @@ func TestLeadPrintsPendingBlock(t *testing.T) {
 	var output bytes.Buffer
 	cli := testService(home, nil).CLI()
 	cli.Out, cli.ErrOut = &output, &output
-	if code := cli.Run([]string{"lead"}); code != 0 || !strings.Contains(output.String(), "needs_decision[1]: t1") {
+	if code := cli.Run([]string{"up", "--instructions"}); code != 0 || !strings.Contains(output.String(), "needs_decision[1]: t1") {
 		t.Fatalf("lead TOON pending block = %d: %s", code, output.String())
 	}
 }

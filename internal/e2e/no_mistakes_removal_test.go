@@ -158,7 +158,7 @@ func TestUpdateRefusesWhileALiveTaskHasANoMistakesPlan(t *testing.T) {
 	backupsBefore := backups()
 	for _, args := range [][]string{{"update", "--version", release.tag}, {"update", "--version", release.tag, "--force"}} {
 		code, output := f.run(t, args...)
-		if code != 1 || !strings.Contains(output, "no_mistakes_tasks_live") || !strings.Contains(output, "shop t1") || !strings.Contains(output, "posse teardown <task> --discard") {
+		if code != 1 || !strings.Contains(output, "no_mistakes_tasks_live") || !strings.Contains(output, "shop t1") || !strings.Contains(output, "posse close <task> --discard") {
 			t.Fatalf("posse %s was not refused for the live no-mistakes Task: %d %s", strings.Join(args, " "), code, output)
 		}
 		if after, err := os.ReadFile(f.binary); err != nil || !bytes.Equal(after, installed) {

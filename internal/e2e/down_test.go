@@ -100,7 +100,7 @@ func TestDownKeepsProjectStoppedUntilUp(t *testing.T) {
 		t.Fatal(err)
 	}
 	runPosse(t, f.binary, f.repo, f.env, "up", "--all")
-	runPosse(t, f.binary, f.repo, f.env, "list")
+	runPosse(t, f.binary, f.repo, f.env, "status")
 	f.assertLeadStaysGone(t, "after its workspace closed")
 
 	// A machine restart runs the startup hook against a new Herdr generation.
@@ -144,7 +144,7 @@ func TestGroupCloseHoldsUntilUp(t *testing.T) {
 	if output := runPosse(t, f.binary, f.repo, f.env, "_herdr_started"); !strings.Contains(output, "held_projects[1]: shop") {
 		t.Fatalf("the startup hook did not hold the Project: %s", output)
 	}
-	runPosse(t, f.binary, f.repo, f.env, "list")
+	runPosse(t, f.binary, f.repo, f.env, "status")
 	f.assertLeadStaysGone(t, "after a group close")
 	if task := f.task(t, "t1"); legacyState(task) != stateWorking {
 		t.Fatalf("held restore changed the Worker's state to %s", task.State)

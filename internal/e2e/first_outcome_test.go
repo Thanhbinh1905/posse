@@ -130,7 +130,7 @@ done
 	leadEnv := setEnv(env, "HERDR_ENV", "1")
 	leadEnv = setEnv(leadEnv, "HERDR_PANE_ID", project.LeadPaneID)
 	leadEnv = setEnv(leadEnv, "HERDR_WORKSPACE_ID", project.HerdrWorkspaceID)
-	for _, command := range [][]string{nil, {"lead"}} {
+	for _, command := range [][]string{nil, {"up", "--instructions"}} {
 		output := runPosse(t, binary, repo, leadEnv, command...)
 		for _, want := range []string{"autonomy_ask"} {
 			if !strings.Contains(output, want) {
@@ -141,7 +141,7 @@ done
 	var leadResult struct {
 		Instructions string `json:"instructions"`
 	}
-	leadOutput := runPosse(t, binary, repo, leadEnv, "lead", "--json")
+	leadOutput := runPosse(t, binary, repo, leadEnv, "up", "--instructions", "--json")
 	if err := json.Unmarshal([]byte(leadOutput), &leadResult); err != nil {
 		t.Fatalf("decode posse lead instructions: %v\n%s", err, leadOutput)
 	}
@@ -162,8 +162,8 @@ done
 	if err := os.WriteFile(preferenceFile, []byte(preferenceText), 0600); err != nil {
 		t.Fatal(err)
 	}
-	runPosse(t, binary, repo, env, "preferences", "set", "lead", "--file", preferenceFile, "--project", "shop")
-	leadOutput = runPosse(t, binary, repo, leadEnv, "lead", "--json")
+	runPosse(t, binary, repo, env, "config", "set", "preferences", "lead", "--file", preferenceFile, "--project", "shop")
+	leadOutput = runPosse(t, binary, repo, leadEnv, "up", "--instructions", "--json")
 	if err := json.Unmarshal([]byte(leadOutput), &leadResult); err != nil {
 		t.Fatalf("decode updated posse lead instructions: %v\n%s", err, leadOutput)
 	}
@@ -175,16 +175,12 @@ done
 	if err := os.WriteFile(workerPreferences, []byte(originalWorkerPreferences), 0600); err != nil {
 		t.Fatal(err)
 	}
-	runPosse(t, binary, repo, env, "preferences", "set", "worker", "--file", workerPreferences, "--project", "shop")
+	runPosse(t, binary, repo, env, "config", "set", "preferences", "worker", "--file", workerPreferences, "--project", "shop")
 	brief := filepath.Join(root, "change.md")
 	if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: First change\ndone_when: change verified\n---\nMake a change.\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	output := runPosse(t, binary, repo, leadEnv, "dispatch", "--brief", brief)
-	if !strings.Contains(output, "implicit: lead kind") || !strings.Contains(output, "claude") {
-		t.Fatalf("dispatch: %s", output)
-	}
-	output = runPosse(t, binary, repo, leadEnv, "start", "--brief", brief, "--name", "first-change")
+	output := runPosse(t, binary, repo, leadEnv, "start", "--brief", brief, "--name", "first-change")
 	if !strings.Contains(output, "state: active") {
 		t.Fatalf("start: %s", output)
 	}
@@ -201,7 +197,7 @@ done
 	if err := os.WriteFile(workerPreferences, []byte(updatedWorkerPreferences), 0600); err != nil {
 		t.Fatal(err)
 	}
-	runPosse(t, binary, repo, env, "preferences", "set", "worker", "--file", workerPreferences, "--project", "shop")
+	runPosse(t, binary, repo, env, "config", "set", "preferences", "worker", "--file", workerPreferences, "--project", "shop")
 	runPosse(t, binary, repo, leadEnv, "relaunch", "t1")
 	afterUpdate, err := os.ReadFile(launchPath)
 	if err != nil || string(afterUpdate) != string(launchSnapshot) || strings.Contains(string(afterUpdate), updatedWorkerPreferences) {

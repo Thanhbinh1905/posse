@@ -83,7 +83,7 @@ func TestWatchParksAbandonedProjectWithoutChangingTasksOrNotices(t *testing.T) {
 	if fixture.fake.CallCount("notification.show") != 0 {
 		t.Fatalf("parked Project attempted Notice alert: %#v", fixture.fake.Calls)
 	}
-	for _, args := range [][]string{{"list", "--all"}, {}} {
+	for _, args := range [][]string{{"status", "--all"}, {}} {
 		code, output := runCLI(t, fixture.service, args...)
 		if code != 0 || !strings.Contains(output, "parked") || !strings.Contains(output, projectParkReason()) {
 			t.Fatalf("posse %v = %d: %s", args, code, output)

@@ -153,7 +153,7 @@ func TestLocalMergeRequiresApprovalAndTeardownAudits(t *testing.T) {
 	gitTest(t, repo, "worktree", "remove", worktree)
 	fake.autoClosePaneID = "w2:p1"
 	fake.autoCloseAfterSnapshot = fake.snapshotsSeen + 2 // The plan sees the pane; Herdr removes it with its exited shell.
-	if code := cli.Run([]string{"teardown", "t1"}); code != 0 {
+	if code := cli.Run([]string{"close", "t1"}); code != 0 {
 		t.Fatalf("merged teardown exit = %d; output=%s error=%s", code, output.String(), errorsOut.String())
 	}
 	if fake.CallCount("worktree.remove") != 0 {
@@ -531,7 +531,7 @@ func TestTeardownChecksReAdoptedWorkspaceAgainstSandboxBeforeClosing(t *testing.
 	cli := service.CLI()
 	cli.Out = &output
 	fake.snapshot.Panes = fake.snapshot.Panes[:1] // Herdr already removed the Worker pane with its shell.
-	if code := cli.Run([]string{"teardown", "t1"}); code != 0 || !strings.Contains(output.String(), "torn-down") {
+	if code := cli.Run([]string{"close", "t1"}); code != 0 || !strings.Contains(output.String(), "torn-down") {
 		t.Fatalf("teardown did not release the Sandbox after Herdr removed the Worker pane: code=%d output=%s", code, output.String())
 	}
 	if fake.CallCount("tab.close") != 0 || fake.CallCount("workspace.close") != 0 || fake.CallCount("pane.close") != 0 {

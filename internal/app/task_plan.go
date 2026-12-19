@@ -167,16 +167,18 @@ func planPreferences(plan *store.Plan) []preferenceSource {
 	return sources
 }
 
-// status is deliberately a read-only database view. It does not open the
-// migrating store, prepare a Project, inspect Herdr or poll a forge.
 func (s *Service) status(ctx *axi.Context, args []string) error {
-	if len(args) != 0 {
-		return axi.Usage("status takes no Task id; a Worker may inspect only its own status")
+	if len(args) == 1 && args[0] == "--context" {
+		return s.context(ctx, nil)
 	}
 	home, err := s.homePath()
 	if err != nil {
 		return err
 	}
+	if !s.workerCaller(ctx.Context, home) {
+		return s.taskStatus(ctx, args)
+	}
+	// Bare Worker status must not prepare the Project or read mutable config.
 	db, err := store.OpenReadOnly(home)
 	if err != nil {
 		return err
@@ -188,6 +190,12 @@ func (s *Service) status(ctx *axi.Context, args []string) error {
 			return err
 		}
 		return axi.Failure("worker_task_unknown", "cannot find this Worker's Task", false, "Run `posse status` from the Worker's pane or Sandbox")
+	}
+	if len(args) != 0 {
+		if args[0] != taskIDString(task.Seq) {
+			return axi.Usage("a Worker may inspect only its own status")
+		}
+		return s.taskStatus(ctx, args)
 	}
 	plan, err := task.AdmittedPlan()
 	if err != nil {

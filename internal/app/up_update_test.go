@@ -92,7 +92,7 @@ func TestUpOffersUpdateBeforeRegistrationThenReexecsExactArguments(t *testing.T)
 	if runtime.GOOS != "linux" {
 		t.Skip("uses a shell fixture")
 	}
-	home, binary, url, closeServer, requests := upReleaseFixture(t, "#!/bin/sh\ncase \"$1\" in _update-preflight) exit 0;; setup) exit 0;; *) exit 1;; esac\n")
+	home, binary, url, closeServer, requests := upReleaseFixture(t, "#!/bin/sh\ncase \"$1\" in _update-preflight) exit 0;; update) exit 0;; *) exit 1;; esac\n")
 	defer closeServer()
 	service := testService(home, nil)
 	service.Version = "0.1.0"

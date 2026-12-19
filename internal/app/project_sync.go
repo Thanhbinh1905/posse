@@ -590,69 +590,6 @@ func worktreeHasBranch(output, branch string) bool {
 	return false
 }
 
-func (s *Service) sync(ctx *axi.Context, args []string) error {
-	if len(args) != 0 {
-		return axi.Usage("sync takes no arguments")
-	}
-	db, _, err := s.openDB()
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	project, err := s.projectForCWD(ctx.Context, db)
-	if err != nil {
-		return err
-	}
-	if err := s.requireLead(ctx.Context, db, project); err != nil {
-		return err
-	}
-	if project.IsDirectory() {
-		return executionUnavailable(project)
-	}
-	home, err := s.homePath()
-	if err != nil {
-		return err
-	}
-	cfg, err := config.Load(home, project.Name)
-	if err != nil {
-		return configError(err)
-	}
-	if project.IsWorkspace() {
-		results, err := s.syncProjectRepos(ctx.Context, db, project, cfg, true)
-		if err != nil {
-			return err
-		}
-		rows := make([]any, 0, len(results))
-		for _, result := range results {
-			rows = append(rows, axi.Object{{Key: "repo", Value: result.Repo}, {Key: "status", Value: result.Status}, {Key: "commits_behind", Value: result.CommitsBehind}, {Key: "reason", Value: syncReason(result.projectSyncResult)}})
-		}
-		return ctx.Print(axi.Object{{Key: "project", Value: project.Name}, {Key: "repos", Value: rows}, {Key: "help", Value: []any{"Run `posse sync` again after each member checkout is ready"}}})
-	}
-	result, err := s.syncProjectRoot(ctx.Context, db, project, cfg, true)
-	if err != nil {
-		return err
-	}
-	if result.Err != nil {
-		if store.IsOnlyBusy(result.Err) {
-			return result.Err
-		}
-		return axi.Failure("project_sync_failed", "could not sync the Project default branch", true, result.Err.Error())
-	}
-	return ctx.Print(axi.Object{
-		{Key: "project", Value: project.Name}, {Key: "default_branch", Value: project.DefaultBranch},
-		{Key: "status", Value: result.Status}, {Key: "upstream_head", Value: result.UpstreamHead},
-		{Key: "commits_behind", Value: result.CommitsBehind}, {Key: "reason", Value: result.Reason},
-		{Key: "help", Value: []any{"Run `posse sync` again after the root checkout is ready"}},
-	})
-}
-
-func syncReason(result projectSyncResult) string {
-	if result.Reason == "" && result.Err != nil && result.Status != "no_origin" {
-		return truncate(result.Err.Error(), 240)
-	}
-	return result.Reason
-}
-
 // reconcileStaleSyncLease is called only after this process acquired the
 // repository sync flock. It re-reads Git state before releasing the previous
 // sync's durable claim, so an expired process is never silently stolen.

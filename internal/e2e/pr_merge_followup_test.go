@@ -63,12 +63,12 @@ func TestMergedPRHasExactlyOneVisibleTeardownReason(t *testing.T) {
 		return count
 	}
 	if !waitForCondition(60*time.Second, func() bool {
-		runPosse(t, f.binary, f.repo, f.leadEnv, "show", "t1")
+		runPosse(t, f.binary, f.repo, f.leadEnv, "status", "t1")
 		return reasons() > 0
 	}) {
 		t.Fatalf("merged PR with untracked work raised no posse_error: %#v", f.mustTask(t, "t1"))
 	}
-	runPosse(t, f.binary, f.repo, f.leadEnv, "show", "t1")
+	runPosse(t, f.binary, f.repo, f.leadEnv, "status", "t1")
 	if got := reasons(); got != 1 {
 		t.Fatalf("merged PR has %d visible close failure reasons, want one", got)
 	}

@@ -58,16 +58,8 @@ func TestB05ConfigDispatchAndFrozenRelaunch(t *testing.T) {
 	if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: Frozen launch contract\ndone_when: relaunch preserves the admitted Profile\n---\nExercise the admitted launch.\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	kindOnly := b05Dispatch(t, fixture, brief)
-	if kindOnly.Profile != "implicit:claude" || kindOnly.Model != "" || kindOnly.Effort != "" || kindOnly.ModelKnown {
-		t.Fatalf("default compatibility inheritance = %#v, want kind-only with unknown model identity", kindOnly)
-	}
 	if code, output := runB05CLI(t, fixture, fixture.env, "config", "set", "defaults.dispatch_inheritance", "lead_profile"); code != 0 {
 		t.Fatalf("select Lead Profile inheritance: code=%d\n%s", code, output)
-	}
-	leadProfile := b05Dispatch(t, fixture, brief)
-	if leadProfile.Profile != "author" || leadProfile.Model != "model-a" || leadProfile.Effort != "high" || !leadProfile.ModelKnown {
-		t.Fatalf("Lead Profile inheritance = %#v, want author/model-a/high with known model identity", leadProfile)
 	}
 
 	// Force the first Worker attempt to fail itself, so relaunch exercises the
@@ -126,8 +118,6 @@ esac
 		t.Fatal(err)
 	}
 	for _, args := range [][]string{
-		{"dispatch", "--brief", brief, "--json"},
-		{"dispatch", "--brief", brief, "--profile", "author", "--json"},
 		{"start", "--brief", disabledBrief, "--name", "disabled-dispatch"},
 	} {
 		code, output := runB05CLI(t, fixture, fixture.leadEnv, args...)
@@ -177,16 +167,6 @@ type b05DispatchResult struct {
 	Model        string `json:"model"`
 	Effort       string `json:"effort"`
 	ModelKnown   bool   `json:"model_known"`
-}
-
-func b05Dispatch(t *testing.T, fixture *prLifecycleFixture, brief string) b05DispatchResult {
-	t.Helper()
-	output := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "dispatch", "--brief", brief, "--json")
-	var result b05DispatchResult
-	if err := json.Unmarshal([]byte(output), &result); err != nil {
-		t.Fatalf("decode dispatch result: %v\n%s", err, output)
-	}
-	return result
 }
 
 func runB05CLI(t *testing.T, fixture *prLifecycleFixture, env []string, args ...string) (int, string) {

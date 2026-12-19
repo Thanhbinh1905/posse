@@ -24,21 +24,6 @@ type snapshotHookAdapter struct {
 	beforeSnapshot func(context.Context)
 }
 
-type sourcePaneReadAdapter struct {
-	*herdr.Fake
-	textBySource map[string]string
-	sources      []string
-}
-
-func (a *sourcePaneReadAdapter) Call(ctx context.Context, method string, params map[string]any) (json.RawMessage, error) {
-	if method != "pane.read" {
-		return a.Fake.Call(ctx, method, params)
-	}
-	source, _ := params["source"].(string)
-	a.sources = append(a.sources, source)
-	return json.Marshal(map[string]any{"read": map[string]string{"text": a.textBySource[source]}})
-}
-
 type blockedInterruptAdapter struct {
 	*herdr.Fake
 	started chan struct{}
@@ -196,9 +181,6 @@ func TestSendDeliveryPolicy(t *testing.T) {
 				if err != nil || message.WaitForIdle != tc.queue {
 					t.Fatalf("queued message=%#v err=%v", message, err)
 				}
-				if !strings.Contains(output.String(), fmt.Sprintf("posse unsend %d", message.ID)) {
-					t.Fatalf("queued result omitted withdrawal help for message %d: %s", message.ID, output.String())
-				}
 				fake.SnapshotValue.Panes[0].Focused = false
 				fake.SnapshotValue.Panes[0].AgentStatus = "idle"
 				delete(fake.Results, "agent.explain")
@@ -337,71 +319,6 @@ func TestSendInterruptPromptErrorsRemainUncertainAndDoNotAdvanceQueue(t *testing
 				}
 			} else if redirect.Status != "submitting" || older.Status != "queued" || fake.CallCount("agent.prompt") != beforeRetry {
 				t.Fatalf("ambiguous redirect was replayed or queue advanced: redirect=%s older=%s prompts=%d before=%d", redirect.Status, older.Status, fake.CallCount("agent.prompt"), beforeRetry)
-			}
-		})
-	}
-}
-
-func TestPiInterruptUsesOnlyVisibleCompactionIndicator(t *testing.T) {
-	for _, tc := range []struct {
-		name, visible, recent string
-		wantInterrupted       bool
-	}{
-		{name: "historical compaction text does not authorize abort", visible: "Model picker\nEnter to select · Escape to cancel", recent: "Earlier output: Auto-compacting...", wantInterrupted: false},
-		{name: "quoted visible mention does not authorize abort", visible: `The prior answer said "Auto-compacting..."`, recent: `The prior answer said "Auto-compacting..."`, wantInterrupted: false},
-		{name: "unknown dialog does not authorize abort", visible: "Permission required\nEnter to select · Escape to cancel", recent: "Permission required", wantInterrupted: false},
-		{name: "current indicator authorizes abort", visible: "Auto-compacting...", recent: "Earlier output had no status indicator", wantInterrupted: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx := context.Background()
-			root := t.TempDir()
-			repo := filepath.Join(root, "repo")
-			initRepo(t, repo)
-			home := filepath.Join(root, "posse")
-			db, err := store.Open(home)
-			if err != nil {
-				t.Fatal(err)
-			}
-			project, err := db.CreateProject(ctx, "shop", repo, "main")
-			if err != nil {
-				t.Fatal(err)
-			}
-			taskID, err := db.CreateTask(ctx, project.ID, store.Task{Seq: 1, Type: "change", Title: "Fix", MergeMode: "local", PaneID: "w2:p1", PaneLabel: "posse:shop:t1", HerdrWorkspaceID: "w2", WorktreePath: repo})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := declareForTest(ctx, db, taskID, "working"); err != nil {
-				t.Fatal(err)
-			}
-			if err := db.Close(); err != nil {
-				t.Fatal(err)
-			}
-
-			fake := herdr.NewFake()
-			fake.SnapshotValue = herdr.Snapshot{Panes: []herdr.Pane{{PaneID: "w2:p1", WorkspaceID: "w2", Label: "posse:shop:t1", Agent: "pi", AgentStatus: "unknown"}}}
-			fake.BeforeCall = func(method string) {
-				if method == "agent.send_keys" {
-					fake.SnapshotValue.Panes[0].AgentStatus = "idle"
-				}
-			}
-			adapter := &sourcePaneReadAdapter{Fake: fake, textBySource: map[string]string{"visible": tc.visible, "recent_unwrapped": tc.recent}}
-			service := testService(home, adapter)
-			t.Chdir(repo)
-			var output bytes.Buffer
-			cli := service.CLI()
-			cli.Out = &output
-			if code := cli.Run([]string{"interrupt", "t1"}); code != 0 {
-				t.Fatalf("interrupt exit=%d output=%s", code, output.String())
-			}
-			if tc.wantInterrupted {
-				if !strings.Contains(output.String(), "interrupted: true") || !strings.Contains(output.String(), "verified: true") || fake.CallCount("agent.send_keys") != 1 {
-					t.Fatalf("current visible compaction was not safely interrupted: output=%s sends=%d sources=%v", output.String(), fake.CallCount("agent.send_keys"), adapter.sources)
-				}
-			} else if !strings.Contains(output.String(), "interrupted: false") || fake.CallCount("agent.send_keys") != 0 {
-				t.Fatalf("historical text or unknown dialog authorized an abort: output=%s sends=%d sources=%v", output.String(), fake.CallCount("agent.send_keys"), adapter.sources)
-			}
-			if len(adapter.sources) != 1 || adapter.sources[0] != "visible" {
-				t.Fatalf("Pi compaction detector read sources %v, want only visible", adapter.sources)
 			}
 		})
 	}
@@ -988,7 +905,7 @@ func TestSendRefusesQueuedTaskNamingItsState(t *testing.T) {
 		cli.Out = &output
 		code := cli.Run(args)
 		text := output.String()
-		if code == 0 || !strings.Contains(text, "message_refused") || !strings.Contains(text, "queued") || strings.Contains(text, "stopped accepting") || !strings.Contains(text, "posse teardown t1") {
+		if code == 0 || !strings.Contains(text, "message_refused") || !strings.Contains(text, "queued") || strings.Contains(text, "stopped accepting") || !strings.Contains(text, "posse close t1") {
 			t.Fatalf("%v: code=%d output=%s", args, code, text)
 		}
 	}

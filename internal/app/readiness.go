@@ -14,6 +14,12 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
+type doctorCheck struct {
+	Name, Status, Detail, Action string
+	GapCode, Key, Member         string
+	UserOnly                     bool
+}
+
 type readinessGap struct {
 	Code          string `json:"code"`
 	Consequence   string `json:"consequence"`
@@ -248,7 +254,7 @@ func repositoryChecks(ctx context.Context, cfg config.Config, targets []repoTarg
 // Reuse setup's read-only plan so readiness notices missing or changed assets,
 // not just whether setup happened at some point in the past.
 func (s *Service) machineSetupCheck(ctx context.Context) []doctorCheck {
-	check := doctorCheck{Name: "machine setup", Status: "ok", Detail: "current", GapCode: "machine_setup", Action: "Run `posse setup --check` to inspect changes, then apply `posse setup` with the User's go-ahead."}
+	check := doctorCheck{Name: "machine setup", Status: "ok", Detail: "current", GapCode: "machine_setup", Action: "Run `posse update --integrations --check` to inspect changes, then apply `posse update --integrations` with the User's go-ahead."}
 	inspect := func() error {
 		home, err := s.homePath()
 		if err != nil {

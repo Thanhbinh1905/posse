@@ -1,7 +1,6 @@
 package app
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -57,30 +56,9 @@ func TestSetupRemovesExactPosseSidebarLayoutAndLeavesCustomRows(t *testing.T) {
 func TestSetupRejectsRemovedSidebarFlagsClearly(t *testing.T) {
 	service, _, _ := humanSetupFixture(t)
 	for _, flag := range []string{"--sidebar-layout", "--no-sidebar-layout", "--sidebar-layout=true", "--no-sidebar-layout=false"} {
-		_, output := runCLI(t, service, "setup", flag)
+		_, output := runCLI(t, service, "update", "--integrations", flag)
 		if !strings.Contains(output, strings.SplitN(flag, "=", 2)[0]+" was removed") {
 			t.Errorf("%s error = %s", flag, output)
-		}
-	}
-}
-
-func TestDoctorNoLongerChecksHerdrSidebarLayout(t *testing.T) {
-	service, _, _ := humanSetupFixture(t)
-	code, output := runCLI(t, service, "doctor", "--json")
-	if code != 0 {
-		t.Fatalf("doctor: %d %s", code, output)
-	}
-	var result struct {
-		Checks []struct {
-			Check string `json:"check"`
-		} `json:"checks"`
-	}
-	if err := json.Unmarshal([]byte(output), &result); err != nil {
-		t.Fatalf("doctor JSON: %s: %v", output, err)
-	}
-	for _, check := range result.Checks {
-		if check.Check == "Herdr Agents sidebar layout" {
-			t.Fatalf("doctor still checks the removed layout: %s", output)
 		}
 	}
 }
@@ -130,7 +108,7 @@ func TestSetupCheckReportsPendingSidebarRemovalAndCustomNote(t *testing.T) {
 	if err := os.WriteFile(path, []byte(sidebarLayoutSnippet), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	args := []string{"setup", "--check", "--exit-code", "--binary", "/usr/bin/true"}
+	args := []string{"update", "--integrations", "--check", "--exit-code", "--binary", "/usr/bin/true"}
 	code, output := runCLI(t, service, args...)
 	if code != setupPendingExitCode || !strings.Contains(output, "sidebar_cleanup") || !strings.Contains(output, "remove") {
 		t.Fatalf("check with Posse snippet = %d %s", code, output)
@@ -147,7 +125,7 @@ func TestSetupCheckReportsPendingSidebarRemovalAndCustomNote(t *testing.T) {
 	if err := os.WriteFile(path, []byte(custom), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, output = runCLI(t, service, "setup", "--binary", "/usr/bin/true")
+	_, output = runCLI(t, service, "update", "--integrations", "--binary", "/usr/bin/true")
 	if !strings.Contains(output, sidebarCustomNote) {
 		t.Fatalf("structured setup omitted the custom-rows note: %s", output)
 	}

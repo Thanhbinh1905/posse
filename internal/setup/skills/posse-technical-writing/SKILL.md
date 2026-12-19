@@ -36,7 +36,7 @@ One document, one mode; split and link rather than mix.
 
 ## English
 
-- Address the reader as "you", present tense. Instructions are commands: "Run `posse doctor`."
+- Address the reader as "you", present tense. Instructions are commands: "Run `posse update --integrations --check`."
 - Active voice; passive only when the actor is unknown or beside the point.
 - Never "simply", "easy" or "just" in a procedure, and no "please".
 - Split instructions over about 20 words and other sentences over about 25.
@@ -47,7 +47,7 @@ One document, one mode; split and link rather than mix.
 
 ## Vietnamese
 
-- Address the reader as "bạn" throughout, or write instructions without a pronoun ("Chạy `posse doctor`."). Do not switch forms.
+- Address the reader as "bạn" throughout, or write instructions without a pronoun ("Chạy `posse update --integrations --check`."). Do not switch forms.
 - Every sentence has a clear subject and verb; split sentences chained with commas or "và".
 - Avoid "thì", "là", "mà" used as filler between clauses.
 - Keep one Vietnamese term per concept for the whole document, and keep English technical terms the team already uses.

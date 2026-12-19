@@ -52,7 +52,6 @@ func TestLeadComposerRetainsWorkspaceAndAnsweredDecisionGuidance(t *testing.T) {
 		"One Project has one Lead in one Herdr workspace",
 		"Refuse to start or adopt another Project's Lead",
 		"Tell the User to open a new Herdr workspace at that Project's root and run `posse up` there",
-		"posse project scan` after the User adds or removes a repository",
 		"Never answer a merge or discard yourself",
 	} {
 		if !strings.Contains(composed.Text, rule) {

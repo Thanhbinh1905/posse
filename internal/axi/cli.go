@@ -55,11 +55,8 @@ type Command struct {
 	HumanOutput              bool
 	MachineJSON              bool
 	MachineJSONCompatibility bool
-	// ReplacedBy rejects removed input, including --help. An optional Handler
-	// may accept a narrowly scoped, persisted runtime protocol.
-	ReplacedBy  string
-	Handler     func(*Context, []string) error
-	Subcommands []*Command
+	Handler                  func(*Context, []string) error
+	Subcommands              []*Command
 }
 
 type Context struct {
@@ -289,25 +286,16 @@ func (a *App) Run(args []string) int {
 		}
 		return 0
 	}
-	if command, path, ok := a.resolve(filtered); ok {
-		if command.ReplacedBy != "" && (command.Handler == nil || hasFlag(filtered, "--help", "-h")) {
-			return a.printError(ctx, Usage(fmt.Sprintf("%s %s was removed; use %s %s", a.Name, strings.Join(path, " "), a.Name, command.ReplacedBy)))
-		}
-		if hasFlag(filtered, "--help", "-h") {
-			a.printHelp(command, path)
-			return 0
-		}
-	}
-	if hasFlag(filtered, "--help", "-h") {
-		a.printHelp(a.Root, nil)
-		return 0
-	}
 	command, remaining, path, ok := a.findCommand(filtered)
 	if !ok {
 		return a.printError(ctx, Usage("unknown command", "Run `"+a.Name+" --help` to list commands"))
 	}
-	if len(path) == 0 && len(filtered) > 0 && !strings.HasPrefix(filtered[0], "-") {
-		return a.printError(ctx, Usage(fmt.Sprintf("unknown command %q", filtered[0]), "Run `"+a.Name+" --help` to list commands"))
+	if len(path) == 0 && len(remaining) > 0 && !strings.HasPrefix(remaining[0], "-") {
+		return a.printError(ctx, Usage(fmt.Sprintf("unknown command %q", remaining[0]), "Run `"+a.Name+" --help` to list commands"))
+	}
+	if hasFlag(filtered, "--help", "-h") {
+		a.printHelp(command, path)
+		return 0
 	}
 	if command.Handler == nil {
 		return a.printError(ctx, Usage("command requires a subcommand", "Run `"+a.Name+" "+strings.Join(path, " ")+" --help`"))
@@ -316,11 +304,6 @@ func (a *App) Run(args []string) int {
 		return a.printError(ctx, err)
 	}
 	return 0
-}
-
-func (a *App) resolve(args []string) (*Command, []string, bool) {
-	command, _, path, ok := a.findCommand(args)
-	return command, path, ok
 }
 
 func (a *App) findCommand(args []string) (*Command, []string, []string, bool) {

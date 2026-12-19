@@ -423,29 +423,6 @@ func TestConfigSetRefusesNoMistakesWithItsReplacement(t *testing.T) {
 	}
 }
 
-func TestProjectAddRegistersWithoutStartingLead(t *testing.T) {
-	root := t.TempDir()
-	repo := filepath.Join(root, "repo")
-	initRepo(t, repo)
-	service := testService(filepath.Join(root, "posse"), herdr.NewFake())
-	output := &bytes.Buffer{}
-	cli := service.CLI()
-	cli.Out = output
-	t.Chdir(repo)
-	if code := cli.Run([]string{"project", "add", "--name", "registered"}); code != 0 {
-		t.Fatalf("project add exit=%d output=%s", code, output)
-	}
-	db, err := store.Open(filepath.Join(root, "posse"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	project, err := db.ProjectByName(context.Background(), "registered")
-	if err != nil || project.LeadPaneID != "" || project.HerdrWorkspaceID != "" {
-		t.Fatalf("project add started or did not register a Lead: %#v, %v", project, err)
-	}
-}
-
 func TestNextTaskSequenceIgnoresBranchNamesAndSkipsTaskDirectories(t *testing.T) {
 	root := t.TempDir()
 	repo := filepath.Join(root, "repo")
@@ -504,7 +481,7 @@ func TestReadAndSignalContinueWhenHerdrIsDown(t *testing.T) {
 	cli.Out, cli.ErrOut = output, errorsOut
 	t.Chdir(repo)
 	t.Setenv("HERDR_PANE_ID", "")
-	if code := cli.Run([]string{"list"}); code != 0 {
+	if code := cli.Run([]string{"status"}); code != 0 {
 		t.Fatalf("read-only list failed while Herdr was down: code=%d out=%s err=%s", code, output, errorsOut)
 	}
 	output.Reset()
@@ -560,7 +537,7 @@ func TestContextPrintsOnlyForRecordedPane(t *testing.T) {
 	if code := cli.Run([]string{"_context"}); code != 0 {
 		t.Fatalf("context failed: %s", errorsOut)
 	}
-	if got, want := output.String(), "role: lead\nproject: shop\nnext: Run `posse lead` to read the Lead protocol and continue\n"; got != want {
+	if got, want := output.String(), "role: lead\nproject: shop\nnext: Run `posse up --instructions` to read the Lead protocol and continue\n"; got != want {
 		t.Fatalf("Lead context = %q, want %q", got, want)
 	}
 	output.Reset()

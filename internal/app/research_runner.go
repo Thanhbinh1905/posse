@@ -148,105 +148,6 @@ func (s *Service) researchStart(ctx *axi.Context, args []string) error {
 	return s.printResearchOutcome(ctx, db, home, created, parsed)
 }
 
-func (s *Service) researchFollowUp(ctx *axi.Context, args []string) error {
-	parsed, err := parseArgs("research follow-up", args, map[string]flagSpec{"prompt": {}, "prompt-file": {}, "key": {}, "wait": {boolean: true}, "timeout": {}})
-	if err != nil {
-		return err
-	}
-	if len(parsed.Positionals) != 1 {
-		return axi.Usage("research follow-up requires one attempt id")
-	}
-	prompt, err := researchPrompt(parsed)
-	if err != nil {
-		return err
-	}
-	db, home, err := s.openDB()
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	if err := s.reconcileResearch(ctx.Context, db); err != nil {
-		return err
-	}
-	parent, err := s.resolveResearchParent(ctx.Context, db)
-	if errors.Is(err, errResearchParentUnknown) {
-		return researchParentFailure()
-	}
-	if err != nil {
-		return err
-	}
-	var task *store.Task
-	if parent.task.ID != 0 {
-		task = &parent.task
-	}
-	previous, err := s.researchAttemptFor(ctx.Context, db, parent.project, task, parsed.Positionals[0])
-	if err != nil {
-		return err
-	}
-	if previous.TaskID != parent.task.ID {
-		return axi.Failure("research_parent_mismatch", fmt.Sprintf("%s belongs to another parent; only its own parent may continue it", research.AttemptID(previous.ID)), false)
-	}
-	harness := research.Harness(previous.Harness)
-	if harness == research.Claude {
-		return axi.Failure("research_harness_hooks", "Claude children continue inside their parent session", false, "Use the Agent tool's native continuation from the parent session")
-	}
-	state := research.State(previous.State)
-	if state.Active() {
-		return axi.Failure("research_active", fmt.Sprintf("%s is still %s", research.AttemptID(previous.ID), previous.State), false, "Wait with `posse research wait` or cancel it first")
-	}
-	if state != research.Completed && state != research.Interrupted {
-		return axi.Failure("research_not_resumable", fmt.Sprintf("%s is %s and cannot be continued", research.AttemptID(previous.ID), previous.State), false, "Start a new attempt with `posse research start`")
-	}
-	if ok, why := researchResumable(previous); !ok {
-		return axi.Failure("research_not_resumable", fmt.Sprintf("%s cannot resume: %s; it remains interrupted", research.AttemptID(previous.ID), why), false, "Start a new attempt with `posse research start`")
-	}
-	cfg, err := s.researchConfig(home, parent.project)
-	if err != nil {
-		return err
-	}
-	if cfg.Research.Native != config.ResearchTracked {
-		return axi.Failure("research_disabled", "research.native is off; Posse launches no research children", false)
-	}
-	attempt := store.ResearchAttempt{
-		ProjectID: parent.project.ID, TaskID: parent.task.ID, ParentRole: parent.role(), ParentPID: parent.agentPID, ParentIdentity: parent.agentIdentity,
-		Harness: previous.Harness, IdempotencyKey: parsed.Flags["key"], PreviousID: previous.ID, ChildID: previous.ChildID, SessionRef: previous.SessionRef,
-		Model: previous.Model, Tools: researchTools(harness), Scope: previous.Scope, PromptDigest: digestText(prompt), State: string(research.Registered),
-	}
-	if attempt.IdempotencyKey != "" {
-		if existing, err := db.ResearchAttemptByKey(ctx.Context, parent.project.ID, previous.Harness, attempt.IdempotencyKey); err == nil {
-			return s.printResearchOutcome(ctx, db, home, existing, parsed)
-		}
-	}
-	version, versionErr := research.CheckVersion(harness, researchHarnessVersion(ctx.Context, harness))
-	attempt.HarnessVersion = version
-	if versionErr != nil {
-		return s.refuseResearch(ctx.Context, db, attempt, "research_unsupported", versionErr.Error())
-	}
-	// One live turn per native thread or session.
-	if followers, err := db.ResearchAttempts(ctx.Context, store.ResearchAttemptFilter{ProjectID: parent.project.ID, Active: true, Harness: previous.Harness}); err != nil {
-		return err
-	} else {
-		for _, follower := range followers {
-			if follower.ChildID != "" && follower.ChildID == previous.ChildID {
-				return axi.Failure("research_active", fmt.Sprintf("%s already continues this child", research.AttemptID(follower.ID)), false)
-			}
-		}
-	}
-	created, fresh, err := db.CreateResearchAttempt(ctx.Context, attempt, cfg.Research.MaxActive)
-	if errors.Is(err, store.ErrResearchBudget) {
-		return s.refuseResearch(ctx.Context, db, attempt, "research_budget", err.Error())
-	}
-	if err != nil {
-		return err
-	}
-	if fresh {
-		if err := s.launchResearchRunner(ctx.Context, db, home, parent.project, created, prompt); err != nil {
-			return err
-		}
-	}
-	return s.printResearchOutcome(ctx, db, home, created, parsed)
-}
-
 func (s *Service) researchWait(ctx *axi.Context, args []string) error {
 	parsed, err := parseArgs("research wait", args, map[string]flagSpec{"timeout": {}})
 	if err != nil {
@@ -327,7 +228,7 @@ func (s *Service) refuseResearch(ctx context.Context, db *store.DB, attempt stor
 	if err != nil {
 		return err
 	}
-	return axi.Failure(code, fmt.Sprintf("research child refused (%s): %s", research.AttemptID(refused.ID), reason), false, "Run `posse research show "+research.AttemptID(refused.ID)+"` for the recorded refusal")
+	return axi.Failure(code, fmt.Sprintf("research child refused (%s): %s", research.AttemptID(refused.ID), reason), false)
 }
 
 func (s *Service) launchResearchRunner(ctx context.Context, db *store.DB, home string, project store.Project, attempt store.ResearchAttempt, prompt string) error {
@@ -370,11 +271,8 @@ func (s *Service) printResearchOutcome(ctx *axi.Context, db *store.DB, home stri
 			view["result_text"] = string(data)
 		}
 	}
-	help := []any{"Run `posse research show " + research.AttemptID(attempt.ID) + "` for details"}
-	if research.State(attempt.State).Active() {
-		help = append(help, "Run `posse research wait "+research.AttemptID(attempt.ID)+"` to wait for its result", "Run `posse research cancel "+research.AttemptID(attempt.ID)+"` to stop it")
-	}
-	return ctx.Print(axi.Object{{Key: "research", Value: view}, {Key: "help", Value: help}})
+	return ctx.Print(axi.Object{{Key: "research", Value: view}})
+
 }
 
 var researchWaitInterval = 250 * time.Millisecond

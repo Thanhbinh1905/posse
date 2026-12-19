@@ -4,13 +4,11 @@ package e2e
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -275,7 +273,7 @@ esac
 				if err := os.Remove(baselinePath); err != nil {
 					t.Fatalf("remove acquisition baseline: %v", err)
 				}
-				command := exec.Command(binary, "teardown", test.taskID)
+				command := exec.Command(binary, "close", test.taskID)
 				command.Dir = workspace
 				command.Env = setEnv(leadEnv, "POSSE_INTENT_CRASH_AT", "teardown:before:report.attachments")
 				output, interruptErr := command.CombinedOutput()
@@ -301,9 +299,9 @@ esac
 				}
 				leadEnv = setEnv(leadEnv, "HERDR_PANE_ID", leadPane.RootPane.PaneID)
 				leadEnv = setEnv(leadEnv, "HERDR_WORKSPACE_ID", leadPane.Workspace.WorkspaceID)
-				runPosse(t, binary, workspace, leadEnv, "list")
+				runPosse(t, binary, workspace, leadEnv, "status")
 
-				command = exec.Command(binary, "teardown", test.taskID)
+				command = exec.Command(binary, "close", test.taskID)
 				command.Dir, command.Env = workspace, leadEnv
 				output, teardownErr := command.CombinedOutput()
 				if teardownErr == nil || !strings.Contains(string(output), "discard_needs_quote") || !strings.Contains(string(output), "acquisition baseline") {
@@ -496,10 +494,10 @@ esac
 					}
 				}
 			}
-			show := runPosse(t, binary, workspace, leadEnv, "show", test.taskID)
+			show := runPosse(t, binary, workspace, leadEnv, "status", test.taskID)
 			for _, artifact := range artifacts[1:] {
 				if !strings.Contains(show, filepath.ToSlash(artifact)) {
-					t.Errorf("posse show omitted saved attachment %q:\n%s", artifact, show)
+					t.Errorf("posse status omitted saved attachment %q:\n%s", artifact, show)
 				}
 			}
 		}) {
@@ -536,7 +534,7 @@ esac
 		if err := os.WriteFile(firstScratch, []byte("force scratch cleanup failure"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		command := exec.Command(binary, "teardown", "t7")
+		command := exec.Command(binary, "close", "t7")
 		command.Dir, command.Env = workspace, leadEnv
 		failure, commandErr := command.CombinedOutput()
 		if commandErr == nil || !strings.Contains(string(failure), "teardown_incomplete") {
@@ -600,7 +598,7 @@ esac
 		if err := os.MkdirAll(firstScratch, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		runPosse(t, binary, workspace, leadEnv, "teardown", "t7")
+		runPosse(t, binary, workspace, leadEnv, "close", "t7")
 		select {
 		case err := <-processExited:
 			processWaited = true
@@ -623,7 +621,7 @@ esac
 		case <-time.After(5 * time.Second):
 			t.Fatal("E2E-owned t8 process did not exit after explicit cleanup")
 		}
-		runPosse(t, binary, workspace, leadEnv, "teardown", "t8")
+		runPosse(t, binary, workspace, leadEnv, "close", "t8")
 	}) {
 		return
 	}
@@ -665,7 +663,7 @@ esac
 		if err := os.Remove(baselinePath); err != nil {
 			t.Fatal(err)
 		}
-		command := exec.Command(binary, "teardown", "t9")
+		command := exec.Command(binary, "close", "t9")
 		command.Dir, command.Env = workspace, leadEnv
 		output, err := command.CombinedOutput()
 		if err == nil || !strings.Contains(string(output), "acquisition baseline") {
@@ -717,54 +715,9 @@ esac
 	if firstReportDigest == "" {
 		t.Fatal("publication-bound Research Report has no sealed digest")
 	}
-	unreviewed := exec.Command(binary, "accept", "t1")
-	unreviewed.Dir, unreviewed.Env = workspace, env
-	output, err := unreviewed.CombinedOutput()
-	if err == nil || !strings.Contains(string(output), "report_review_required") {
-		t.Fatalf("publication-bound Report accepted without independent review: err=%v output=%s", err, output)
-	}
-	reportTask, err := db.Task(context.Background(), project.ID, "t1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The Report review is a synthetic Task with no Herdr pane. Stop any
-	// observer and defer its restart so reconciliation cannot mark it lost.
-	for _, pid := range watchPIDs(root) {
-		if err := syscall.Kill(pid, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
-			t.Fatalf("stop workspace Watch before synthetic review: %v", err)
-		}
-	}
-	if ok, reason := waitForEvent(t, func() bool { return len(watchPIDs(root)) == 0 }, nil); !ok {
-		t.Fatalf("workspace Watch did not stop: %s: %v", reason, watchPIDs(root))
-	}
-	reviewerID, err := db.CreateTask(context.Background(), project.ID, store.Task{Seq: 10, Type: "review", ReviewsTaskID: reportTask.ID, Title: "Independent Report review", Profile: "report-reviewer"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.NextTaskLaunchWithIdentity(context.Background(), reviewerID, "report-reviewer", "model-review", true); err != nil {
-		t.Fatal(err)
-	}
-	// This synthetic reviewer has no live pane. Seed its final evidence state
-	// atomically so the background Watch cannot reconcile an unbound working Task.
-	if err := declareForTest(context.Background(), db, reviewerID, "reported"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.RecordReportReview(context.Background(), reportTask.ID, reviewerID, firstReportDigest, "pass"); err != nil {
-		t.Fatalf("record independent Report review: %v", err)
-	}
-	accept := exec.Command(binary, "accept", "t1", "--user-approved", "User explicitly accepts this exact spec")
-	accept.Dir, accept.Env = workspace, leadEnv
-	output, err = accept.CombinedOutput()
-	if err != nil || !strings.Contains(string(output), "provenance: lead-quote") || !strings.Contains(string(output), "User explicitly accepts this exact spec") {
-		t.Fatalf("Lead acceptance with quoted User approval: err=%v output=%s", err, output)
-	}
 	storedReport, err := db.Task(context.Background(), project.ID, "t1")
 	if err != nil || storedReport.ReportDigest != firstReportDigest || storedReport.ReportKind != "spec" {
 		t.Fatalf("stored Report Task = %#v, err=%v", storedReport, err)
-	}
-	storedAcceptance, err := db.ReportAcceptanceForTask(context.Background(), reportTask.ID)
-	if err != nil || storedAcceptance == nil || storedAcceptance.ReportDigest != firstReportDigest || storedAcceptance.UserQuote != "User explicitly accepts this exact spec" {
-		t.Fatalf("stored Report acceptance = %#v, err=%v", storedAcceptance, err)
 	}
 	assertE2EReportBundle(t, filepath.Join(root, "posse", "projects", "stack", "tasks", "t1"), storedReport)
 }

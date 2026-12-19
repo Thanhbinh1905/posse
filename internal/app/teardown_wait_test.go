@@ -117,7 +117,7 @@ func TestTeardownCommandCompletesSettledIntentOfTornDownTask(t *testing.T) {
 	if err := declareForTest(ctx, fixture.db, task.ID, "torn-down"); err != nil {
 		t.Fatal(err)
 	}
-	if code, output, stderr := fixture.run("teardown", "t1"); code != 0 || !strings.Contains(output, "already_torn_down") {
+	if code, output, stderr := fixture.run("close", "t1"); code != 0 || !strings.Contains(output, "already_torn_down") {
 		t.Fatalf("teardown of a torn-down Task = %d %s %s", code, output, stderr)
 	}
 	if intent, err := fixture.db.ActionByTask(ctx, task.ID); !store.IsNotFound(err) {
@@ -229,10 +229,10 @@ func TestTaskCommandIgnoresAnotherTasksTeardown(t *testing.T) {
 	previous := teardownWaitTimeout
 	teardownWaitTimeout = 200 * time.Millisecond
 	defer func() { teardownWaitTimeout = previous }()
-	if code, output, stderr := f.run("show", "t1"); code != 0 {
+	if code, output, stderr := f.run("status", "t1"); code != 0 {
 		t.Fatalf("show t1 failed on t2's Teardown: %d %s %s", code, output, stderr)
 	}
-	if code, output, _ := f.run("list"); code == 0 || !strings.Contains(output, "teardown_in_progress") {
+	if code, output, _ := f.run("status"); code == 0 || !strings.Contains(output, "teardown_in_progress") {
 		t.Fatalf("list did not wait for t2's Teardown: %d %s", code, output)
 	}
 }

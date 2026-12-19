@@ -138,6 +138,9 @@ func newerVersion(current, latest string) bool {
 	return x > a || x == a && (y > b || y == b && z > c)
 }
 func (s *Service) update(ctx *axi.Context, args []string) error {
+	if len(args) > 0 && args[0] == "--integrations" {
+		return s.setup(ctx, args[1:])
+	}
 	parsed, err := parseArgs("update", args, map[string]flagSpec{"check": {boolean: true}, "version": {}, "force": {boolean: true}})
 	if err != nil {
 		return err
@@ -181,13 +184,13 @@ func (s *Service) update(ctx *axi.Context, args []string) error {
 		return ctx.Print(axi.Object{{Key: "update", Value: axi.Row{{Key: "current", Value: s.currentVersion()}, {Key: "latest", Value: release.Tag}}}, {Key: "changelog", Value: release.Body}, {Key: "help", Value: []any{updateInstallHelp}}})
 	}
 	if tag == "" && !newerVersion(s.currentVersion(), release.Tag) {
-		return axi.Failure("already_current", "no newer release is available", false, "Run `posse setup` to finish or repair integration setup", "Use `posse update --version vX.Y.Z` to select a release")
+		return axi.Failure("already_current", "no newer release is available", false, "Run `posse update --integrations` to finish or repair integration setup", "Use `posse update --version vX.Y.Z` to select a release")
 	}
 	var installed updateInstallResult
 	if err := s.installRelease(ctx.Context, release, parsed.Bool("force"), &installed); err != nil {
 		return err
 	}
-	result := axi.Object{{Key: "installed", Value: release.Tag}, {Key: "binary", Value: installed.binary}, {Key: "backup", Value: installed.backup}, {Key: "help", Value: []any{"Installation and setup completed; restart agent sessions to load updated integrations", "Run `posse doctor` to verify the installed setup"}}}
+	result := axi.Object{{Key: "installed", Value: release.Tag}, {Key: "binary", Value: installed.binary}, {Key: "backup", Value: installed.backup}, {Key: "help", Value: []any{"Installation and setup completed; restart agent sessions to load updated integrations", "Run `posse update --integrations --check` to verify the installed setup"}}}
 	if installed.backupWarning != "" {
 		result = append(result, axi.Field{Key: "binary_backup_warning", Value: installed.backupWarning})
 	}
@@ -442,7 +445,7 @@ func (s *Service) installRelease(ctx context.Context, release githubRelease, for
 		}
 		afterMigrationState, stateErr := store.ReadMigrationState(ctx, home)
 		if stateErr != nil || !reflect.DeepEqual(migrationState, afterMigrationState) {
-			help := []string{"Resolve the setup failure and run `posse setup` to retry with the installed binary"}
+			help := []string{"Resolve the setup failure and run `posse update --integrations` to retry with the installed binary"}
 			if removeErr := os.Remove(binaryBackup); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
 				help = append(help, "Previous binary backup remains at "+binaryBackup+": "+removeErr.Error())
 			}
@@ -479,7 +482,7 @@ func (s *Service) runUpdateSetup(ctx context.Context, destination, home string, 
 	if s.updateSetup != nil {
 		return s.updateSetup(ctx, destination, home, force)
 	}
-	setup := exec.CommandContext(ctx, destination, "setup", "--binary", destination)
+	setup := exec.CommandContext(ctx, destination, "update", "--integrations", "--binary", destination)
 	setup.Env = append(os.Environ(), "POSSE_HOME="+home)
 	if force {
 		setup.Env = append(setup.Env, store.ForceMigrationEnv+"=1")
@@ -625,7 +628,7 @@ func (s *Service) updatePreflight(ctx *axi.Context, args []string) error {
 	}
 	if len(noMistakesTasks) > 0 {
 		return axi.Failure("no_mistakes_tasks_live", fmt.Sprintf("this release removed no-mistakes; %d live Task(s) still have a frozen no-mistakes plan: %s", len(noMistakesTasks), strings.Join(noMistakesTasks, ", ")), false,
-			"Finish or merge them on the current release, or cancel each with `posse teardown <task> --discard --user-approved \"<User's words>\"`, then retry `posse update`")
+			"Finish or merge them on the current release, or cancel each with `posse close <task> --discard --user-approved \"<User's words>\"`, then retry `posse update`")
 	}
 	return printUpdateConfigRepair(ctx, repair)
 }

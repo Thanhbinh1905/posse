@@ -102,7 +102,7 @@ func TestShowDefersTaskStateRaceDuringObservation(t *testing.T) {
 	fixture := newPRMergeFixture(t, "local", stateWorking)
 	fixture.service.Herdr.(*herdr.Fake).Errors["session.snapshot"] = store.ErrStateRace
 
-	code, output, errOut := fixture.run("show", "t1")
+	code, output, errOut := fixture.run("status", "t1")
 	if code != 0 || !strings.Contains(output, "t1") || !strings.Contains(errOut, "Project observations were deferred") {
 		t.Fatalf("show did not return its durable Task view after a concurrent state change: exit=%d output=%s stderr=%s", code, output, errOut)
 	}
@@ -111,7 +111,7 @@ func TestShowDefersTaskStateRaceDuringObservation(t *testing.T) {
 func TestForegroundReconcileContentionWarnsThatStateMayBeStale(t *testing.T) {
 	fixture := newPRMergeFixture(t, "local", stateWorking)
 	fixture.service.Herdr.(*herdr.Fake).Errors["session.snapshot"] = store.ErrBusy
-	code, output, errOut := fixture.run("list", "--json")
+	code, output, errOut := fixture.run("status", "--json")
 	if code != 0 || !strings.Contains(output, "tasks") || !strings.Contains(errOut, "reconciliation was deferred due to database contention") || !strings.Contains(errOut, "may be stale") {
 		t.Fatalf("foreground command omitted stale-state warning after reconciliation contention: exit=%d output=%s stderr=%s", code, output, errOut)
 	}
@@ -133,7 +133,7 @@ func TestListShowsDurableViewDuringObservationContention(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	code, output, errOut := fixture.run("list", "--json")
+	code, output, errOut := fixture.run("status", "--json")
 	if code != 0 || strings.Contains(output, "store_busy") || !strings.Contains(output, "tasks") || !strings.Contains(errOut, "Some Task observations were deferred") {
 		t.Fatalf("list did not show its durable view with a deferral note: exit=%d output=%s stderr=%s", code, output, errOut)
 	}
@@ -152,11 +152,9 @@ func TestReadCommandsDeferTaskObservationContention(t *testing.T) {
 		want     string
 		deferred string
 	}{
-		{name: "lead", args: []string{"lead"}, want: "instructions", deferred: projectDeferred},
-		{name: "show", args: []string{"show", "t1"}, want: "t1", deferred: projectDeferred},
-		{name: "project show", args: []string{"project", "show"}, want: "shop", deferred: projectDeferred},
-		{name: "peek", args: []string{"peek", "t1"}, want: "output", deferred: projectDeferred},
-		{name: "list", args: []string{"list", "--json"}, want: "tasks", deferred: "Some Task observations were deferred"},
+		{name: "lead", args: []string{"up", "--instructions"}, want: "instructions", deferred: projectDeferred},
+		{name: "task status", args: []string{"status", "t1"}, want: "t1", deferred: projectDeferred},
+		{name: "status", args: []string{"status", "--json"}, want: "tasks", deferred: "Some Task observations were deferred"},
 	}
 	for _, command := range commands {
 		t.Run(command.name, func(t *testing.T) {
@@ -164,9 +162,6 @@ func TestReadCommandsDeferTaskObservationContention(t *testing.T) {
 			project, err := fixture.db.ProjectByID(context.Background(), fixture.project.ID)
 			if err != nil {
 				t.Fatal(err)
-			}
-			if command.name == "peek" {
-				fixture.service.Herdr.(*herdr.Fake).Results["pane.read"] = []byte(`{"text":"worker output"}`)
 			}
 			t.Setenv("HERDR_PANE_ID", project.LeadPaneID)
 			t.Setenv("HERDR_WORKSPACE_ID", project.HerdrWorkspaceID)
@@ -358,7 +353,7 @@ func TestSignalDoneSurvivesOtherTasksObservationContention(t *testing.T) {
 	t.Setenv(workerHomeEnv, "")
 	t.Setenv("HERDR_PANE_ID", "")
 	for pass := 0; pass < 8 && lastObservationAt <= 1; pass++ {
-		if code, out, errOut := fixture.run("list", "--json"); code != 0 {
+		if code, out, errOut := fixture.run("status", "--json"); code != 0 {
 			var failure axi.Error
 			if err := json.Unmarshal([]byte(out), &failure); err != nil || failure.Code != "store_busy" || !failure.Retryable {
 				t.Fatalf("deferred observations failed after release: exit=%d output=%s stderr=%s", code, out, errOut)
@@ -453,7 +448,7 @@ func TestReadCommandRecordsDeliveryDuringLaterContention(t *testing.T) {
 			t.Setenv("HERDR_PANE_ID", project.LeadPaneID)
 			t.Setenv("HERDR_WORKSPACE_ID", project.HerdrWorkspaceID)
 
-			code, output, errOut := fixture.run("show", "t1")
+			code, output, errOut := fixture.run("status", "t1")
 			if code != 0 || fake.CallCount("agent.prompt") == 0 {
 				t.Fatalf("show did not deliver the %s: exit=%d prompts=%d output=%s stderr=%s", kind, code, fake.CallCount("agent.prompt"), output, errOut)
 			}
