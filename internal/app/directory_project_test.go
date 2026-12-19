@@ -126,12 +126,6 @@ func TestDirectoryProjectRefusesExecutionWithoutCreatingTasks(t *testing.T) {
 	if tasks, err := db.Tasks(context.Background(), project.ID, true); err != nil || len(tasks) != 0 {
 		t.Fatalf("refused execution left Tasks %#v, %v", tasks, err)
 	}
-	if sandboxes, err := db.Sandboxes(context.Background(), project.ID); err != nil || len(sandboxes) != 0 {
-		t.Fatalf("refused execution left Sandboxes %#v, %v", sandboxes, err)
-	}
-	if leases, err := db.ResourceLeases(context.Background(), project.ID); err != nil || len(leases) != 0 {
-		t.Fatalf("refused execution left resource leases %#v, %v", leases, err)
-	}
 	assertNoGit(t, dir)
 }
 

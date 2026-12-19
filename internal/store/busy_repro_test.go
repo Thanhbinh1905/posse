@@ -246,29 +246,6 @@ func TestConcurrentWritesNeverReturnBusy(t *testing.T) {
 		}
 	}
 
-	// A few goroutines hammering Sandbox acquire/release, the other contended write
-	// path shared by multiple posse commands (start, merge, recovery).
-	for g := 0; g < 4; g++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for i := 0; i < iterations; i++ {
-				sandbox, err := db.AcquireSandbox(ctx, project.ID, tasks[0].ID, "/sandboxes")
-				if err != nil {
-					recordErr(err)
-					continue
-				}
-				if err := db.BeginSandboxRelease(ctx, sandbox.ID, tasks[0].ID); err != nil {
-					recordErr(err)
-					continue
-				}
-				if err := db.FinishSandboxRelease(ctx, sandbox.ID, tasks[0].ID); err != nil {
-					recordErr(err)
-				}
-			}
-		}()
-	}
-
 	wg.Wait()
 
 	if busyCount > 0 {
@@ -489,52 +466,6 @@ func TestBoundedExecRetriesContentionWithinItsDeadline(t *testing.T) {
 	}
 	if elapsed := time.Since(started); elapsed > time.Second {
 		t.Fatalf("bounded write waited %s past its 400ms deadline", elapsed)
-	}
-}
-
-// Every reconciliation ensures the lease of every held Sandbox. Confirming an
-// existing lease must not queue behind another writer for the write lock.
-func TestEnsuringExistingSandboxLeaseDoesNotWaitForWriter(t *testing.T) {
-	db, err := OpenAt(filepath.Join(t.TempDir(), "posse.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	ctx := context.Background()
-	project, err := db.CreateProject(ctx, "shop", "/repo", "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-	taskID, err := db.CreateTask(ctx, project.ID, Task{Seq: 1, Type: "change", Title: "Lease", MergeMode: "local", AutonomyReview: "ask", AutonomyMerge: "ask"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	sandbox, err := db.AcquireSandbox(ctx, project.ID, taskID, filepath.Join(t.TempDir(), "pool"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	request := ResourceLeaseRequest{ResourceType: ResourcePath, ScopePath: sandbox.Path, OwnerProjectID: project.ID, OwnerTaskID: taskID, Owner: "shop sandbox-1 (t1)", SourceKey: fmt.Sprintf("sandbox:%d", sandbox.ID), SandboxID: sandbox.ID}
-	created, err := db.EnsureSandboxResourceLease(ctx, request)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	writer, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer writer.Rollback()
-	if _, err := writer.ExecContext(ctx, `UPDATE projects SET name=name WHERE id=?`, project.ID); err != nil {
-		t.Fatal(err)
-	}
-	boundedCtx, cancel := context.WithTimeout(ctx, ObservationWriteBusyTimeout)
-	defer cancel()
-	ensured, err := db.EnsureSandboxResourceLease(boundedCtx, request)
-	if err != nil {
-		t.Fatalf("ensuring an existing Sandbox lease waited for the write lock: %v", err)
-	}
-	if ensured.ID != created.ID || ensured.CustodyToken != created.CustodyToken {
-		t.Fatalf("ensured lease = %#v, want existing %#v", ensured, created)
 	}
 }
 

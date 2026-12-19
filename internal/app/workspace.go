@@ -298,32 +298,14 @@ func taskForPath(ctx context.Context, db *store.DB, dir string) (store.Task, err
 				return store.Task{}, taskErr
 			}
 		}
-		sandboxes, err := db.Sandboxes(ctx, project.ID)
-		if err != nil {
-			return store.Task{}, err
-		}
-		for _, sandbox := range sandboxes {
-			if sandbox.State != "held" || sandbox.TaskID == 0 || !pathWithin(resolvedPath(sandbox.Path), dir) {
-				continue
-			}
-			return db.TaskByID(ctx, project.ID, sandbox.TaskID)
-		}
 	}
-	if top != "" {
-		var match store.Task
-		for _, project := range projects {
-			tasks, err := db.Tasks(ctx, project.ID, true)
-			if err != nil {
-				return store.Task{}, err
-			}
-			for _, task := range tasks {
-				if task.ID > match.ID && task.State != store.StateClosed && task.WorktreePath != "" && samePath(task.WorktreePath, top) {
-					match = task
-				}
-			}
-		}
-		if match.ID != 0 {
-			return match, nil
+	paths, err := db.SandboxPaths(ctx)
+	if err != nil {
+		return store.Task{}, err
+	}
+	for _, path := range paths {
+		if pathWithin(resolvedPath(path), dir) {
+			return db.TaskByWorktree(ctx, path)
 		}
 	}
 	return store.Task{}, errNoTask

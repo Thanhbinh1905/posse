@@ -22,10 +22,6 @@ func TestStartRefusesMissingDefaultBranchBeforeAdmission(t *testing.T) {
 	if err != nil || len(tasks) != 0 {
 		t.Fatalf("refused start left Tasks %#v (%v)", tasks, err)
 	}
-	sandboxes, err := f.db.Sandboxes(context.Background(), f.project.ID)
-	if err != nil || len(sandboxes) != 0 {
-		t.Fatalf("refused start touched Sandboxes %#v (%v)", sandboxes, err)
-	}
 }
 
 func TestStartUsesFreshOriginDefaultBranchWhenProjectCheckoutIsBehind(t *testing.T) {

@@ -295,9 +295,6 @@ func TestStartRejectsMultipleClosingIssuesBeforeAcquiringSandbox(t *testing.T) {
 	if tasks, err := db.Tasks(context.Background(), fixture.project.ID, true); err != nil || len(tasks) != 0 {
 		t.Fatalf("invalid Brief created Tasks: %#v, %v", tasks, err)
 	}
-	if sandboxes, err := db.Sandboxes(context.Background(), fixture.project.ID); err != nil || len(sandboxes) != 0 {
-		t.Fatalf("invalid Brief acquired Sandboxes: %#v, %v", sandboxes, err)
-	}
 }
 
 func TestSupportedLaunchKindsDeliverBriefWithoutWaitingForFocus(t *testing.T) {
@@ -450,7 +447,7 @@ func TestStartFailsTaskWhenNewSandboxShellNeverBecomesAvailable(t *testing.T) {
 		t.Fatalf("agent.start calls = %d, want retries", got)
 	}
 	task, notices := fixture.onlyTask(t)
-	if legacyState(task) != stateFailed || task.SandboxID == 0 {
+	if legacyState(task) != stateFailed || task.WorktreePath == "" {
 		t.Fatalf("Task after a persistently busy pane lost its relaunchable Sandbox = %#v", task)
 	}
 	if len(notices) != 1 || notices[0].Kind != "task_failed" {

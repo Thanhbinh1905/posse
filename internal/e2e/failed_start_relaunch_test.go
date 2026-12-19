@@ -48,12 +48,8 @@ func TestFailedStartRelaunchAcquiresFreshSandbox(t *testing.T) {
 	if err := f.openDB(t, func(db *store.DB) error {
 		var err error
 		task, err = db.Task(context.Background(), f.project.ID, "t1")
-		if err != nil {
-			return err
-		}
-		sandboxes, err := db.Sandboxes(context.Background(), f.project.ID)
-		if err == nil && len(sandboxes) != 0 {
-			t.Errorf("failed start still holds Sandboxes: %#v", sandboxes)
+		if task.WorktreePath != "" {
+			t.Errorf("failed start retained %q", task.WorktreePath)
 		}
 		return err
 	}); err != nil {
@@ -71,12 +67,8 @@ func TestFailedStartRelaunchAcquiresFreshSandbox(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		sandbox, err := db.SandboxByTask(context.Background(), after.ID)
-		if err != nil {
-			return err
-		}
-		if legacyState(after) != stateWorking || after.Launches != 1 || after.PaneID == "" || sandbox.State != "held" || after.WorktreePath != sandbox.Path {
-			t.Errorf("relaunched Task = state %s launches %d pane %q worktree %q sandbox %#v", after.State, after.Launches, after.PaneID, after.WorktreePath, sandbox)
+		if legacyState(after) != stateWorking || after.Launches != 1 || after.PaneID == "" || after.WorktreePath == "" {
+			t.Errorf("relaunched Task = state %s launches %d pane %q worktree %q", after.State, after.Launches, after.PaneID, after.WorktreePath)
 		}
 		intents, err := db.Actions(context.Background(), f.project.ID)
 		if err == nil && len(intents) != 0 {
@@ -100,17 +92,10 @@ func TestFailedTaskWithPriorWorkAndNoSandboxCannotRelaunch(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := f.openDB(t, func(db *store.DB) error {
-		sandbox, err := db.SandboxByTask(context.Background(), f.taskDBID)
-		if err != nil {
+		if err := db.SetTaskWorktree(context.Background(), f.taskDBID, ""); err != nil {
 			return err
 		}
-		if err := db.BeginSandboxRelease(context.Background(), sandbox.ID, f.taskDBID); err != nil {
-			return err
-		}
-		if err := db.FinishSandboxRelease(context.Background(), sandbox.ID, f.taskDBID); err != nil {
-			return err
-		}
-		_, err = db.CreateNotice(context.Background(), store.Notice{ProjectID: f.project.ID, TaskID: f.taskDBID, Kind: "task_failed", Summary: "t1 failed", DataJSON: `{}`})
+		_, err := db.CreateNotice(context.Background(), store.Notice{ProjectID: f.project.ID, TaskID: f.taskDBID, Kind: "task_failed", Summary: "t1 failed", DataJSON: `{}`})
 		return err
 	}); err != nil {
 		t.Fatal(err)

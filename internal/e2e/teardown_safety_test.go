@@ -212,13 +212,7 @@ func TestTeardownStopsRetainedShellByVerifiedIdentity(t *testing.T) {
 	if output, err := exec.Command("git", "-C", f.repo, "show-ref", "--verify", "refs/heads/"+task.Branch).CombinedOutput(); err == nil {
 		t.Fatalf("finished branch survived Teardown: %s", output)
 	}
-	db, err := store.OpenReadOnly(f.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sandboxes, err := db.Sandboxes(context.Background(), f.projectID)
-	_ = db.Close()
-	if err != nil || len(sandboxes) != 1 || sandboxes[0].State != "idle" || sandboxes[0].TaskID != 0 {
-		t.Fatalf("Sandbox was not released after verified shell cleanup: %#v %v", sandboxes, err)
+	if _, err := os.Stat(task.WorktreePath); !os.IsNotExist(err) {
+		t.Fatalf("Sandbox survived teardown: %v", err)
 	}
 }

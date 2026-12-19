@@ -805,7 +805,7 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 		t.Fatal(err)
 	}
 	secondTask, err := db.Task(context.Background(), project.ID, "t2")
-	if err != nil || secondTask.SandboxID == task.SandboxID || secondTask.WorktreePath == sandboxPath {
+	if err != nil || secondTask.WorktreePath == sandboxPath {
 		t.Fatalf("second Task did not get a fresh Sandbox: first=%#v second=%#v err=%v", task, secondTask, err)
 	}
 	if _, err := os.Stat(filepath.Join(secondTask.WorktreePath, "node_modules", "marker")); !os.IsNotExist(err) {
@@ -1073,7 +1073,7 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 	if intents, intentErr := db.Actions(context.Background(), project.ID); intentErr != nil || len(intents) != 0 {
 		t.Fatalf("successful start left unfinished command intents: %#v, %v", intents, intentErr)
 	}
-	if thirdTask.SandboxID == 0 || thirdTask.WorktreePath == "" || thirdTask.Branch == "" {
+	if thirdTask.WorktreePath == "" || thirdTask.Branch == "" {
 		t.Fatalf("recovery Worker has no held Sandbox and branch: %#v", thirdTask)
 	}
 	if err := db.Close(); err != nil {
@@ -1270,15 +1270,8 @@ func TestTempDirectoryUsesTaskScratch(t *testing.T) {
 		t.Fatalf("missing Worker did not become lost safely: %#v, %v", dead, err)
 	}
 	discardTip := strings.TrimSpace(gitTest(t, env, dead.WorktreePath, "rev-parse", "refs/heads/"+dead.Branch))
-	sandboxes, err := db.Sandboxes(context.Background(), project.ID)
-	heldByLostTask := false
-	for _, sandbox := range sandboxes {
-		if sandbox.TaskID == dead.ID && sandbox.State == "held" {
-			heldByLostTask = true
-		}
-	}
-	if err != nil || !heldByLostTask {
-		t.Fatalf("lost Task did not retain its held Sandbox for review: %#v, %v", sandboxes, err)
+	if _, err := os.Stat(dead.WorktreePath); err != nil {
+		t.Fatalf("lost Task did not retain its Sandbox: %v", err)
 	}
 	if err := db.Close(); err != nil {
 		t.Fatal(err)

@@ -137,10 +137,7 @@ func TestLegacyLinkedWorkerChildTearsDownWithoutClosingLeadOrSibling(t *testing.
 		t.Fatal(err)
 	}
 	defer legacyDB.Close()
-	if _, err := legacyDB.ExecContext(context.Background(), `UPDATE mounts SET path=? WHERE id=?`, legacy.WorktreePath, legacy.SandboxID); err != nil {
-		t.Fatal(err)
-	}
-	if err := legacyDB.UpdateTaskSandboxPath(context.Background(), legacy.ID, legacy.SandboxID, legacy.WorktreePath); err != nil {
+	if err := legacyDB.SetTaskWorktree(context.Background(), legacy.ID, legacy.WorktreePath); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := f.client.Call(context.Background(), "worktree.open", map[string]any{
