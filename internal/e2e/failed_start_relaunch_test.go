@@ -6,15 +6,14 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
-func recoveryDecision(t *testing.T, f *intentProjectFixture) store.Decision {
+// A failed or lost Worker raises no Decision: the Lead relaunches or closes it.
+func requireNoDecision(t *testing.T, f *intentProjectFixture) {
 	t.Helper()
 	var decisions []store.Decision
 	if err := f.openDB(t, func(db *store.DB) error {
@@ -24,16 +23,14 @@ func recoveryDecision(t *testing.T, f *intentProjectFixture) store.Decision {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if len(decisions) != 1 || decisions[0].Kind != "recovery" {
-		t.Fatalf("want one pending recovery Decision, got %#v", decisions)
+	if len(decisions) != 0 {
+		t.Fatalf("failed Task raised Decisions %#v", decisions)
 	}
-	return decisions[0]
 }
 
 // A start that failed before launch released its Sandbox. The Task never ran,
-// so the recovery Decision offers relaunch and applying it starts a Worker on
-// a fresh Sandbox.
-func TestFailedStartDecisionRelaunchAcquiresFreshSandbox(t *testing.T) {
+// so `posse relaunch` starts a Worker on a fresh Sandbox.
+func TestFailedStartRelaunchAcquiresFreshSandbox(t *testing.T) {
 	h := newIntentCLIHarness(t)
 	f := h.newProject(t, "failed-start-relaunch")
 	brief := filepath.Join(f.root, "brief.md")
@@ -65,16 +62,9 @@ func TestFailedStartDecisionRelaunchAcquiresFreshSandbox(t *testing.T) {
 	if legacyState(task) != stateFailed {
 		t.Fatalf("Task state = %s, want failed", task.State)
 	}
-	decision := recoveryDecision(t, f)
-	if !slices.Contains(decision.Options, "relaunch") {
-		t.Fatalf("never-started recovery Decision omitted relaunch: %#v", decision.Options)
-	}
-	id := strconv.FormatInt(decision.ID, 10)
-	if code, out := f.run(t, "", "decide", id, "relaunch", "--user-approved", "relaunch it"); code != 0 {
-		t.Fatalf("decide: %d %s", code, out)
-	}
-	if code, out := f.run(t, "", "apply", id); code != 0 || !strings.Contains(out, "working") {
-		t.Fatalf("apply relaunch: %d %s", code, out)
+	requireNoDecision(t, f)
+	if code, out := f.run(t, "", "relaunch", "t1"); code != 0 {
+		t.Fatalf("relaunch: %d %s", code, out)
 	}
 	if err := f.openDB(t, func(db *store.DB) error {
 		after, err := db.Task(context.Background(), f.project.ID, "t1")
@@ -102,7 +92,7 @@ func TestFailedStartDecisionRelaunchAcquiresFreshSandbox(t *testing.T) {
 }
 
 // A Task that already ran and lost its Sandbox has work that relaunch cannot
-// restore: relaunch refuses clearly and the Decision does not offer it.
+// restore: relaunch refuses clearly.
 func TestFailedTaskWithPriorWorkAndNoSandboxCannotRelaunch(t *testing.T) {
 	h := newIntentCLIHarness(t)
 	f := h.newProject(t, "prior-work-no-sandbox")
@@ -128,10 +118,7 @@ func TestFailedTaskWithPriorWorkAndNoSandboxCannotRelaunch(t *testing.T) {
 	if code, out := f.run(t, "", "list"); code != 0 {
 		t.Fatalf("list: %d %s", code, out)
 	}
-	decision := recoveryDecision(t, f)
-	if slices.Contains(decision.Options, "relaunch") || !slices.Contains(decision.Options, "discard") {
-		t.Fatalf("Decision options = %#v, want discard without relaunch", decision.Options)
-	}
+	requireNoDecision(t, f)
 	code, out := f.run(t, "", "relaunch", "t1")
 	if code == 0 || !strings.Contains(out, "relaunch_sandbox_missing") || !strings.Contains(out, "prior work") {
 		t.Fatalf("relaunch should refuse with a clear error: %d %s", code, out)

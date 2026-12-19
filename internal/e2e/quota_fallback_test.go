@@ -258,7 +258,7 @@ func TestQuotaWithoutTurnEndFallsBack(t *testing.T) {
 	}
 }
 
-func TestQuotaExhaustionWithoutFallbackRaisesDecision(t *testing.T) {
+func TestQuotaExhaustionWithoutFallbackRaisesNoticeOnly(t *testing.T) {
 	t.Parallel()
 	// The backup Profile also runs out, and it names no fallback.
 	fixture := newQuotaFixture(t, [][2]string{
@@ -289,38 +289,18 @@ func TestQuotaExhaustionWithoutFallbackRaisesDecision(t *testing.T) {
 		t.Fatalf("task_quota summary = %q", notice.Summary)
 	}
 
-	var decision store.Decision
-	if !waitForCondition(10*time.Second, func() bool {
-		runPosse(t, fixture.base.binary, fixture.base.repo, fixture.base.leadEnv, "decisions")
-		decisions, err := fixture.base.db.Decisions(context.Background(), fixture.base.project.ID, true)
-		if err != nil || len(decisions) != 1 {
-			return false
-		}
-		decision = decisions[0]
-		return true
-	}) {
-		t.Fatal("no quota Decision was raised when no fallback remained")
-	}
-	if decision.Kind != "quota" || strings.Join(decision.Options, ",") != "relaunch,discard" || decision.TaskLaunches != 2 {
-		t.Fatalf("decision = %#v, want a quota Decision for launch 2 with relaunch and discard", decision)
-	}
-	for _, want := range []string{"once the limit resets 7pm", "posse relaunch t1 --profile <name>"} {
-		if !strings.Contains(decision.Question, want) {
-			t.Fatalf("decision question %q omits %q", decision.Question, want)
-		}
+	// Only the Notice reaches the Lead; nothing asks the User.
+	runPosse(t, fixture.base.binary, fixture.base.repo, fixture.base.leadEnv, "decisions")
+	if decisions, err := fixture.base.db.Decisions(context.Background(), fixture.base.project.ID, true); err != nil || len(decisions) != 0 {
+		t.Fatalf("quota exhaustion raised Decisions %#v %v", decisions, err)
 	}
 	if current := fixture.base.mustTask(t, "t1"); current.Launches != 2 || current.Profile != "backup" {
-		t.Fatalf("Task changed without a User answer: launches=%d profile=%q", current.Launches, current.Profile)
+		t.Fatalf("Task changed without a Lead action: launches=%d profile=%q", current.Launches, current.Profile)
 	}
-
-	runPosse(t, fixture.base.binary, fixture.base.repo, fixture.base.leadEnv, "decide", fmt.Sprint(decision.ID), "relaunch", "--user-approved", "relaunch it after the reset")
-	output := runPosse(t, fixture.base.binary, fixture.base.repo, fixture.base.leadEnv, "apply", fmt.Sprint(decision.ID))
-	if !strings.Contains(output, "working") {
-		t.Fatalf("apply quota Decision: %s", output)
-	}
+	output := runPosse(t, fixture.base.binary, fixture.base.repo, fixture.base.leadEnv, "relaunch", "t1")
 	current := fixture.base.mustTask(t, "t1")
 	if current.Launches != 3 || current.Profile != "backup" || current.WorktreePath != task.WorktreePath {
-		t.Fatalf("relaunch after the Decision: launches=%d profile=%q sandbox=%q, want 3 backup %q", current.Launches, current.Profile, current.WorktreePath, task.WorktreePath)
+		t.Fatalf("relaunch after the quota Notice: launches=%d profile=%q sandbox=%q, want 3 backup %q: %s", current.Launches, current.Profile, current.WorktreePath, task.WorktreePath, output)
 	}
 }
 

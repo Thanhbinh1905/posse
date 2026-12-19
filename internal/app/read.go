@@ -386,11 +386,7 @@ func homeHelp(project store.Project, tasks []store.Task, notices []store.Notice)
 	help := []any{}
 	if show != "" {
 		if show == recovery {
-			choice := "discard"
-			if project.IsDirectory() {
-				choice = "preserve and stop"
-			}
-			help = append(help, "Run `posse decisions` to ask the User whether to relaunch or "+choice+" "+recovery)
+			help = append(help, "Run `posse relaunch "+recovery+"`, or close it with `posse teardown "+recovery+" --discard`")
 		} else {
 			help = append(help, "Run `posse show "+show+"` to inspect this Task")
 		}
@@ -737,21 +733,6 @@ func (s *Service) show(ctx *axi.Context, args []string) error {
 			view[key] = value
 		}
 	}
-	if parsed.Bool("full") {
-		decisions, err := db.ListDecisions(ctx.Context, project.ID, false)
-		if err != nil {
-			return err
-		}
-		var disputes []any
-		for _, decision := range decisions {
-			if decision.TaskID == task.ID && decision.Kind == "review_dispute" {
-				disputes = append(disputes, decisionOutput(ctx.Context, db, project.ID, decision))
-			}
-		}
-		if len(disputes) > 0 {
-			view["review_disputes"] = disputes
-		}
-	}
 	view["agent"] = task.AgentStatus
 	if task.AgentStatus == "" {
 		view["events"] = "partial"
@@ -1095,7 +1076,7 @@ func planWithTextInputs(plan *taskplan.Plan) (any, error) {
 }
 
 func taskNeedsUser(task store.Task) bool {
-	return task.State == store.StateActive && task.Declared == "fail"
+	return task.State == store.StateActive && (task.Declared == "fail" || task.Declared == "" && task.AgentAbsentSince != 0)
 }
 
 // taskWaitsOnUser reports whether needs_you lists the Task: it failed, was

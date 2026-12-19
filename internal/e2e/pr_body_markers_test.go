@@ -232,7 +232,7 @@ func t208PrepareSnapshotRebuild(t *testing.T, f *t205PRFixture) {
 		ProjectID: f.project.ID,
 		TaskID:    f.task.ID,
 		Origin:    "t208-rebuild-fixture",
-		Kind:      "worker_question",
+		Kind:      "question",
 		Question:  "Fixture rebuild blocker",
 		Options:   []string{"continue", "stop"},
 	}); err != nil {

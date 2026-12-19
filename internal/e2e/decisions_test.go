@@ -4,116 +4,118 @@ package e2e
 
 import (
 	"context"
-	"fmt"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
-func TestDecisionCLIFromLeadAndUserShellDeliversAnswerToLead(t *testing.T) {
-	h := newIntentCLIHarness(t)
-	f := h.newProject(t, "decisions")
-	startFixtureDaemon(t, h.binary, f.repo, f.env)
-	if code, output := f.run(t, "", "_watch-pass"); code != 0 {
-		t.Fatalf("initial daemon pass: %d %s", code, output)
+func (f *contractFixture) pendingDecision(t *testing.T, kind string) store.Decision {
+	t.Helper()
+	t.Logf("posse decisions:\n%s", f.ok(t, f.repo, f.leadEnv, "decisions"))
+	var decisions []store.Decision
+	f.withDB(t, func(db *store.DB, project store.Project) {
+		var err error
+		if decisions, err = db.Decisions(context.Background(), project.ID, true); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if len(decisions) != 1 || decisions[0].Kind != kind {
+		t.Fatalf("want one pending %s Decision, got %#v", kind, decisions)
 	}
-	taskID, err := f.addChangeTask(t, stateFailed)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The isolated Lead is idle and unfocused so the fake Herdr session can
-	// receive the real CLI's Notice prompt.
-	if _, apiErr := h.session.call("agent.start", map[string]any{"pane_id": f.project.LeadPaneID, "kind": "claude", "name": "e2e-lead"}); apiErr != nil {
-		t.Fatal(apiErr.Message)
-	}
+	return decisions[0]
+}
+
+func (f *contractFixture) withDB(t *testing.T, use func(*store.DB, store.Project)) {
+	t.Helper()
 	db, err := store.Open(f.home)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.CreateNotice(context.Background(), store.Notice{ProjectID: f.project.ID, TaskID: f.taskDBID, Kind: "task_failed", Summary: "Worker failed"}); err != nil {
+	defer db.Close()
+	project, err := db.ProjectByName(context.Background(), "shop")
+	if err != nil {
 		t.Fatal(err)
 	}
-	db.Close()
-	code, output := f.run(t, "", "decisions")
-	if code != 0 || !strings.Contains(output, "relaunch") || !strings.Contains(output, "discard") {
-		t.Fatalf("failed Task Decision: code=%d output=%s", code, output)
+	use(db, project)
+}
+
+func TestMergeDecisionApprovalLetsTheLeadMerge(t *testing.T) {
+	t.Parallel()
+	f := newContractFixture(t, "local")
+	task := f.start(t, "t1", "change", "")
+	head := f.commit(t, task, "approved.txt")
+	f.done(t, task)
+	f.state(t, "t1", "done")
+	f.ok(t, f.repo, f.leadEnv, "merge", "t1")
+	decision := f.pendingDecision(t, "merge")
+	if strings.Join(decision.Options, ",") != "approve,decline" {
+		t.Fatalf("merge Decision options = %v", decision.Options)
 	}
-	var failedID int64
-	if err := f.openDB(t, func(db *store.DB) error {
-		items, e := db.Decisions(context.Background(), f.project.ID, true)
-		if e != nil {
-			return e
+	f.refused(t, f.repo, f.leadEnv, "merge", "t1", "--execute")
+	id := strconv.FormatInt(decision.ID, 10)
+	f.refused(t, f.repo, f.leadEnv, "decide", id, "approve")
+	f.ok(t, f.repo, f.leadEnv, "decide", id, "approve", "--user-approved", "Merge it")
+	f.ok(t, f.repo, f.leadEnv, "merge", "t1", "--execute")
+	f.state(t, "t1", "merged")
+	if got := f.head(t, f.repo, "main"); got != head {
+		t.Fatalf("merged %s, want done head %s", got, head)
+	}
+}
+
+func TestWorkerQuestionAnsweredByTheLead(t *testing.T) {
+	t.Parallel()
+	f := newContractFixture(t, "local")
+	task := f.start(t, "t1", "change", "")
+	f.ok(t, task.Worktree, f.workerEnv(t, task), "signal", "ask", "Which file name should the change use?")
+	f.idle(t, task)
+	decision := f.pendingDecision(t, "question")
+	if decision.Question != "Which file name should the change use?" || len(decision.Options) != 0 {
+		t.Fatalf("question Decision = %#v", decision)
+	}
+	out := f.ok(t, f.repo, f.leadEnv, "decide", strconv.FormatInt(decision.ID, 10), "Use answer.txt")
+	if !strings.Contains(out, "answer_actor: lead") {
+		t.Fatalf("Lead answer was not recorded as the Lead's:\n%s", out)
+	}
+	f.withDB(t, func(db *store.DB, project store.Project) {
+		var body string
+		if err := db.QueryRowContext(context.Background(), `SELECT body FROM messages WHERE task_id=(SELECT id FROM tasks WHERE project_id=? AND seq=1) ORDER BY id DESC LIMIT 1`, project.ID).Scan(&body); err != nil || !strings.Contains(body, "Use answer.txt") {
+			t.Fatalf("answer was not queued to the Worker: %q %v", body, err)
 		}
-		if len(items) != 1 {
-			return fmt.Errorf("want one failed Task Decision: %#v", items)
+		if pending, err := db.Decisions(context.Background(), project.ID, true); err != nil || len(pending) != 0 {
+			t.Fatalf("answered question still pending: %#v %v", pending, err)
 		}
-		failedID = items[0].ID
-		return nil
-	}); err != nil {
-		t.Fatal(err)
+	})
+}
+
+// A Task merged outside Posse with work beyond its merged head is an orphan:
+// its close stops and asks the User through a discard Decision (I2).
+func TestOrphanAfterMergeBecomesDiscardDecision(t *testing.T) {
+	t.Parallel()
+	f := newContractFixture(t, "pr")
+	task := f.start(t, "t1", "change", "")
+	head := f.commit(t, task, "merged.txt")
+	f.publish(t, task)
+	f.done(t, task, "--pr", "https://github.com/acme/shop/pull/17")
+	f.state(t, "t1", "done")
+	contractWrite(t, filepath.Join(task.Worktree, "leftover.txt"), "work after the merge\n", 0600)
+	gitTest(t, f.env, f.remote, "update-ref", "refs/heads/main", head)
+	f.forge(t, "MERGED", head, head)
+	f.state(t, "t1", "done")
+	f.refused(t, f.repo, f.leadEnv, "teardown", "t1")
+	decision := f.pendingDecision(t, "discard")
+	if !strings.Contains(decision.Question, "It merged, but unmerged work remains") || strings.Join(decision.Options, ",") != "approve,keep" {
+		t.Fatalf("orphan discard Decision = %#v", decision)
 	}
-	code, output = f.run(t, "", "decide", fmt.Sprint(failedID), "relaunch")
-	if code == 0 || !strings.Contains(output, "user_only") {
-		t.Fatalf("Lead answered without User quote: %d %s", code, output)
+	if current := f.show(t, "t1"); current.State != "active" || readTestFile(t, filepath.Join(task.Worktree, "leftover.txt")) == "" {
+		t.Fatalf("orphan close did not stop before deleting work: %+v", current)
 	}
-	code, output = f.run(t, "", "decide", fmt.Sprint(failedID), "relaunch", "--user-approved", "Please relaunch the Worker")
-	if code != 0 {
-		t.Fatalf("Lead quoted answer: %d %s", code, output)
-	}
-	if err := f.openDB(t, func(db *store.DB) error {
-		d, e := db.Decision(context.Background(), f.project.ID, failedID)
-		if e != nil {
-			return e
-		}
-		if d.Answer != "relaunch" || d.UserQuote != "Please relaunch the Worker" {
-			return fmt.Errorf("quoted answer: %#v", d)
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	code, output = f.run(t, "", "inbox")
-	if code != 0 || !strings.Contains(output, fmt.Sprintf("Decision #%d answered", failedID)) {
-		t.Fatalf("decision_answered Notice did not reach the Lead inbox: %d %s", code, output)
-	}
-	code, output = f.run(t, "", "ask", taskID, "Keep the patch?", "--option", "keep", "--option", "discard")
-	if code != 0 || !strings.Contains(output, "Keep the patch?") {
-		t.Fatalf("Lead ask: %d %s", code, output)
-	}
-	// A real CLI process from the User's shell has no Herdr pane identity.
-	env := append([]string(nil), f.env...)
-	env = setEnv(env, "HERDR_PANE_ID", "")
-	f.env = setEnv(env, "HERDR_ENV", "")
-	// User shell may answer without --user-approved; its typed option is the quote.
-	var shellID int64
-	if err := f.openDB(t, func(db *store.DB) error {
-		ds, e := db.Decisions(context.Background(), f.project.ID, true)
-		if e != nil {
-			return e
-		}
-		if len(ds) != 1 {
-			return fmt.Errorf("pending: %#v", ds)
-		}
-		shellID = ds[0].ID
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	code, output = f.run(t, "", "decide", fmt.Sprint(shellID), "keep")
-	if code != 0 {
-		t.Fatalf("User shell answer: %d %s", code, output)
-	}
-	if err := f.openDB(t, func(db *store.DB) error {
-		d, e := db.Decision(context.Background(), f.project.ID, shellID)
-		if e != nil {
-			return e
-		}
-		if d.UserQuote != "keep" {
-			return fmt.Errorf("User shell quote: %#v", d)
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
+	f.ok(t, f.repo, f.leadEnv, "decide", strconv.FormatInt(decision.ID, 10), "approve", "--user-approved", "Drop the leftover file")
+	f.state(t, "t1", "merged")
+	bundles, err := filepath.Glob(filepath.Join(f.home, "projects", "shop", "tasks", "t1", "discard", "*"))
+	if err != nil || len(bundles) == 0 {
+		t.Fatalf("approved orphan discard kept no bundle: %v %v", bundles, err)
 	}
 }

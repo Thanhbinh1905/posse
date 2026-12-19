@@ -992,7 +992,7 @@ func TestProjectHistoryRevisionGuardsTheUnchangedSnapshotCheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	decision, err := db.RaiseDecision(ctx, DecisionRequest{ProjectID: project.ID, TaskID: taskID, Origin: "test:1", Kind: "worker_question", Question: "A?", Options: []string{"yes", "no"}})
+	decision, err := db.RaiseDecision(ctx, DecisionRequest{ProjectID: project.ID, TaskID: taskID, Origin: "test:1", Kind: "question", Question: "A?", Options: []string{"yes", "no"}})
 	if err != nil {
 		t.Fatal(err)
 	}

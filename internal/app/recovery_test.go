@@ -122,13 +122,13 @@ func TestRecoverRebuildWithHeldSandboxAndAcknowledgedDecisionNotices(t *testing.
 		t.Fatal(err)
 	}
 	decision, err := db.RaiseDecision(ctx, store.DecisionRequest{
-		ProjectID: project.ID, TaskID: changeID, Origin: "recover-rebuild-e2e", Kind: "worker_question",
+		ProjectID: project.ID, TaskID: changeID, Origin: "recover-rebuild-e2e", Kind: "question",
 		Question: "Should the Change continue?", Options: []string{"continue", "stop"},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.AnswerDecision(ctx, project.ID, decision.ID, "continue", "Continue the Change."); err != nil {
+	if _, err := db.AnswerDecision(ctx, project.ID, decision.ID, "continue", "user", "Continue the Change."); err != nil {
 		t.Fatal(err)
 	}
 	noticeID, err := db.CreateNotice(ctx, store.Notice{

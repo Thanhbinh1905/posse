@@ -94,7 +94,7 @@ func TestPrepareLeadLaunchUsesOnlyLayeredLeadPreferences(t *testing.T) {
 	if userIndex < 0 || projectIndex <= userIndex || strings.Contains(instructions, "Worker-only instruction marker") {
 		t.Fatalf("Lead launch did not preserve role separation and layer order: %s", instructions)
 	}
-	if !strings.Contains(instructions, "Never edit the Project repository") || !strings.Contains(instructions, "Only the User answers Decisions") || !strings.Contains(instructions, "User-only keys") {
+	if !strings.Contains(instructions, "Never edit the Project repository") || !strings.Contains(instructions, "Only the User answers merge and discard Decisions") || !strings.Contains(instructions, "User-only keys") {
 		t.Fatalf("preferences overrode or omitted non-overridable Lead boundaries: %s", instructions)
 	}
 }
@@ -182,7 +182,7 @@ func TestProjectPreferencesChangeLeadAdviceWithoutRebuilding(t *testing.T) {
 	if customIndex < 0 || obligationsIndex <= customIndex {
 		t.Fatalf("runtime obligations did not follow User-authored preferences: %s", after.Text)
 	}
-	for _, boundary := range []string{"Never edit the Project repository", "Only the User answers Decisions", "Never Merge or discard unmerged work without the required User approval", "Only a Worker's Signal marks its Task done"} {
+	for _, boundary := range []string{"Never edit the Project repository", "Only the User answers merge and discard Decisions", "Never Merge or discard unmerged work without the required User approval", "Only a Worker's Signal marks its Task done"} {
 		if !strings.Contains(after.Text, boundary) {
 			t.Errorf("Project preferences removed runtime boundary %q", boundary)
 		}

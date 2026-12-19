@@ -6,8 +6,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -88,14 +86,12 @@ esac
 	}
 	decisions, err := db.Decisions(context.Background(), f.projectID, true)
 	_ = db.Close()
-	if err != nil || len(decisions) != 1 || decisions[0].Kind != "recovery" || !slices.Contains(decisions[0].Options, "relaunch") {
-		t.Fatalf("want one recovery Decision offering relaunch, got %#v %v", decisions, err)
+	if err != nil || len(decisions) != 0 {
+		t.Fatalf("a failed start raised Decisions %#v %v", decisions, err)
 	}
-	id := strconv.FormatInt(decisions[0].ID, 10)
-	runPosse(t, f.binary, f.repo, f.leadEnv, "decide", id, "relaunch", "--user-approved", "945 relaunch")
-	if output, err := runPosseAllowFailure(f, f.repo, f.leadEnv, "apply", id); err != nil {
+	if output, err := runPosseAllowFailure(f, f.repo, f.leadEnv, "relaunch", "t1"); err != nil {
 		args, _ := os.ReadFile(filepath.Join(f.root, "worker-args.log"))
-		t.Fatalf("apply relaunch: %v\n%s\nWorker launches:\n%s", err, output, args)
+		t.Fatalf("relaunch: %v\n%s\nWorker launches:\n%s", err, output, args)
 	}
 	f.waitState(t, "t1", stateWorking)
 

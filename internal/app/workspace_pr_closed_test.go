@@ -10,7 +10,7 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
-func TestWorkspaceClosedMemberRaisesDecisionWithoutReopeningTask(t *testing.T) {
+func TestWorkspaceClosedMemberRaisesNoticeWithoutReopeningTask(t *testing.T) {
 	f := newWorkspaceMergeFixture(t, "[defaults]\ndelivery = \"pr\"\nauto_teardown = \"never\"\n[repositories.worker]\nforge = \"github\"\n", []string{"worker", "e2e-tool"}, []string{"worker", "e2e-tool"})
 	bin := filepath.Join(f.root, "bin")
 	if err := os.MkdirAll(bin, 0o700); err != nil {
@@ -52,14 +52,8 @@ func TestWorkspaceClosedMemberRaisesDecisionWithoutReopeningTask(t *testing.T) {
 		t.Fatalf("closed Member changed Task: %s %#v", f.state(), f.repos())
 	}
 	decisions, err := f.db.Decisions(ctx, f.project.ID, true)
-	closed := 0
-	for _, decision := range decisions {
-		if decision.Kind == "pr_closed" && decision.Origin == "pr_closed:"+url {
-			closed++
-		}
-	}
-	if err != nil || closed != 1 {
-		t.Fatalf("closed Member Decision: %#v %v", decisions, err)
+	if err != nil || len(decisions) != 0 {
+		t.Fatalf("closed Member raised Decisions: %#v %v", decisions, err)
 	}
 	notices, err := f.db.Notices(ctx, f.project.ID, false)
 	if err != nil || countNoticeKind(notices, "pr_closed") != 1 || countNoticeKind(notices, "pr_watch_failing") != 0 {

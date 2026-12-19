@@ -142,7 +142,7 @@ func TestKnowledgeLoadsWithProvenanceAndNoAuthority(t *testing.T) {
 			t.Errorf("knowledge section loaded %q:\n%s", unwanted, section)
 		}
 	}
-	for _, boundary := range []string{"Only the User answers Decisions", "Never Merge or discard unmerged work without the required User approval", "Never edit repository AGENTS or CLAUDE files"} {
+	for _, boundary := range []string{"Only the User answers merge and discard Decisions", "Never Merge or discard unmerged work without the required User approval", "Never edit repository AGENTS or CLAUDE files"} {
 		if !strings.Contains(text[obligations:], boundary) {
 			t.Errorf("runtime obligations lost %q", boundary)
 		}

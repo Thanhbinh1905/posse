@@ -234,7 +234,8 @@ func (s *Service) observePullRequests(ctx context.Context, db *store.DB, project
 			}
 		}
 		if index >= 0 && strings.Contains(failure.Message, "Could not resolve to a PullRequest") {
-			if err := raiseInvalidPRDecision(ctx, db, project, group[index].task); err != nil {
+			task := group[index].task
+			if _, err := db.RaiseNotice(ctx, store.Notice{ProjectID: project.ID, TaskID: task.ID, Kind: "pr_closed", Summary: task.Title + ": the recorded URL " + task.PRURL + " is not a pull request", DataJSON: `{}`, CreatedAt: currentTime()}, "invalid:"+task.PRURL); err != nil {
 				failures = append(failures, err.Error())
 			}
 			continue
@@ -426,11 +427,6 @@ func (s *Service) applyPRObservation(ctx context.Context, db *store.DB, project 
 	}
 	if err != nil {
 		return false, err
-	}
-	if observation.State == "CLOSED" {
-		if err := raiseClosedPRDecision(ctx, db, project, pr.task, observation.PRURL); err != nil {
-			return false, err
-		}
 	}
 	if !recorded || observation.State != "MERGED" {
 		return false, nil

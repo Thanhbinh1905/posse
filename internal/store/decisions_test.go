@@ -27,7 +27,7 @@ func TestDecisionOnceWithAtomicAnswerAndNotice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	request := DecisionRequest{ProjectID: project.ID, TaskID: id, Origin: "notice:42", Kind: "worker_question", Question: "Merge A?", Options: []string{"merge", "wait"}}
+	request := DecisionRequest{ProjectID: project.ID, TaskID: id, Origin: "notice:42", Kind: "question", Question: "Merge A?", Options: []string{"merge", "wait"}}
 	decision, err := db.RaiseDecision(ctx, request)
 	if err != nil {
 		t.Fatal(err)
@@ -45,7 +45,7 @@ func TestDecisionOnceWithAtomicAnswerAndNotice(t *testing.T) {
 		t.Fatal("origin reused for a different question")
 	}
 	changed = request
-	changed.Kind = "orphan"
+	changed.Kind = "discard"
 	if _, err := db.RaiseDecision(ctx, changed); err == nil {
 		t.Fatal("origin reused for a different kind")
 	}
@@ -55,16 +55,16 @@ func TestDecisionOnceWithAtomicAnswerAndNotice(t *testing.T) {
 	if _, err := db.RaiseDecision(ctx, changed); err == nil {
 		t.Fatal("unknown Decision kind accepted")
 	}
-	if _, err := db.RaiseDecision(ctx, DecisionRequest{ProjectID: other.ID, TaskID: id, Origin: "cross", Kind: "worker_question", Question: "A?", Options: []string{"yes", "no"}}); err == nil {
+	if _, err := db.RaiseDecision(ctx, DecisionRequest{ProjectID: other.ID, TaskID: id, Origin: "cross", Kind: "question", Question: "A?", Options: []string{"yes", "no"}}); err == nil {
 		t.Fatal("cross-Project Task accepted")
 	}
-	if _, err := db.AnswerDecision(ctx, other.ID, decision.ID, "merge", "yes"); !errors.Is(err, ErrNotFound) {
+	if _, err := db.AnswerDecision(ctx, other.ID, decision.ID, "merge", "user", "yes"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("cross-Project answer: %v", err)
 	}
-	if _, err := db.AnswerDecision(ctx, project.ID, decision.ID, "invalid", "yes"); err == nil {
+	if _, err := db.AnswerDecision(ctx, project.ID, decision.ID, "invalid", "user", "yes"); err == nil {
 		t.Fatal("invalid option accepted")
 	}
-	if _, err := db.AnswerDecision(ctx, project.ID, decision.ID, "merge", ""); err == nil {
+	if _, err := db.AnswerDecision(ctx, project.ID, decision.ID, "merge", "user", ""); err == nil {
 		t.Fatal("empty quote accepted")
 	}
 	var wg sync.WaitGroup
@@ -74,7 +74,7 @@ func TestDecisionOnceWithAtomicAnswerAndNotice(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, err := db.AnswerDecision(ctx, project.ID, decision.ID, "merge", "User said merge")
+			_, err := db.AnswerDecision(ctx, project.ID, decision.ID, "merge", "user", "User said merge")
 			if err == nil {
 				mu.Lock()
 				successes++
@@ -98,59 +98,10 @@ func TestDecisionOnceWithAtomicAnswerAndNotice(t *testing.T) {
 	if err != nil || len(notices) != 1 || notices[0].Kind != "decision_answered" {
 		t.Fatalf("answer Notices: %#v %v", notices, err)
 	}
-	for _, kind := range []string{"orphan", "pr_closed", "review", "merge_ready"} {
+	for _, kind := range []string{"discard", "question", "merge"} {
 		d, err := db.RaiseDecision(ctx, DecisionRequest{ProjectID: project.ID, TaskID: id, Origin: "opaque-" + kind, Kind: kind, Question: "What next?", Options: []string{"yes", "no"}})
 		if err != nil || d.Kind != kind {
 			t.Fatalf("explicit kind %q lost or inferred from origin: %#v %v", kind, d, err)
 		}
-	}
-}
-
-func TestDependencyDecisionQuestionFollowsPrerequisiteStateUntilAnswered(t *testing.T) {
-	ctx := context.Background()
-	db, err := OpenAt(filepath.Join(t.TempDir(), "posse.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	project, err := db.CreateProject(ctx, "shop", t.TempDir(), "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-	predecessorID, err := db.CreateTask(ctx, project.ID, Task{Seq: 1, Type: "change", Title: "A", MergeMode: "local"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := declareForTest(ctx, db, predecessorID, "working"); err != nil {
-		t.Fatal(err)
-	}
-	if err := declareForTest(ctx, db, predecessorID, "failed"); err != nil {
-		t.Fatal(err)
-	}
-	id, err := db.CreateTask(ctx, project.ID, Task{Seq: 2, Type: "change", Title: "B", MergeMode: "local"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	request := DecisionRequest{ProjectID: project.ID, TaskID: id, Origin: "dependency:t2:t1:landed", Kind: "dependency", Question: "Prerequisite t1 is failed.", Options: []string{"cancel", "drop-prerequisite-and-run"}}
-	raised, err := db.RaiseDecision(ctx, request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	request.Question = "Prerequisite t1 is torn-down."
-	updated, err := db.RaiseDecision(ctx, request)
-	if err != nil || updated.ID != raised.ID || updated.Question != request.Question {
-		t.Fatalf("open dependency Decision not updated: %#v %v", updated, err)
-	}
-	if _, err := db.AnswerDecision(ctx, project.ID, raised.ID, "cancel", "cancel it"); err != nil {
-		t.Fatal(err)
-	}
-	request.Question = "Prerequisite t1 is lost."
-	answered, err := db.RaiseDecision(ctx, request)
-	if err != nil || answered.Question != "Prerequisite t1 is torn-down." || answered.Answer != "cancel" {
-		t.Fatalf("answered dependency Decision changed: %#v %v", answered, err)
-	}
-	request.Options = []string{"cancel"}
-	if _, err := db.RaiseDecision(ctx, request); err == nil {
-		t.Fatal("dependency origin reused with different options")
 	}
 }
