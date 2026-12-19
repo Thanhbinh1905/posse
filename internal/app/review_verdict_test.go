@@ -202,8 +202,12 @@ func TestReviewAdmissionRefusesIncompleteChangeAndPinsCompletedRevision(t *testi
 		t.Fatalf("review of a done Change: %d %s", code, out)
 	}
 	wantSHA := strings.TrimSpace(gitTest(t, fixture.repo, "rev-parse", "refs/heads/posse/author"))
-	var gotSHA string
-	if err := db.QueryRowContext(context.Background(), `SELECT commit_sha FROM review_targets WHERE task_id=(SELECT id FROM tasks WHERE seq=2)`).Scan(&gotSHA); err != nil || gotSHA != wantSHA {
-		t.Fatalf("pinned target = %q, %v; want %s", gotSHA, err, wantSHA)
+	review, err := db.Task(context.Background(), fixture.project.ID, "t2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	targets, err := db.ReviewTargets(context.Background(), review.ID)
+	if err != nil || len(targets) != 1 || targets[0].Commit != wantSHA {
+		t.Fatalf("pinned targets = %v, %v; want %s", targets, err, wantSHA)
 	}
 }

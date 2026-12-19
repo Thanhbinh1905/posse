@@ -205,10 +205,10 @@ func TestBriefParsesTypedTaskDependencies(t *testing.T) {
 type: research
 title: Consumer
 done_when: consume input
-after: [t12:accepted, t14:reported]
+after: [t12:landed, t14:reported]
 ---
 `)
-	if err != nil || len(brief.After) != 2 || brief.After[0] != (Dependency{TaskID: "t12", Milestone: "accepted"}) || brief.After[1] != (Dependency{TaskID: "t14", Milestone: "reported"}) {
+	if err != nil || len(brief.After) != 2 || brief.After[0] != (Dependency{TaskID: "t12", Milestone: "landed"}) || brief.After[1] != (Dependency{TaskID: "t14", Milestone: "reported"}) {
 		t.Fatalf("typed dependencies=%#v err=%v", brief.After, err)
 	}
 }
