@@ -5,7 +5,7 @@ description: "Opens the Project board in Lavish: every Task and ready-for-agent 
 
 # posse board
 
-Lead skill. If `posse _context` says you are a Worker, follow your Brief instead.
+Lead skill. If `posse status --context` says you are a Worker, follow your Brief instead.
 
 `board.html` and `refresh.sh` sit beside this file. The board is fixed: never write or edit its HTML; only refresh its data.
 

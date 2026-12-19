@@ -7,7 +7,7 @@ The `posse-board` Lead skill shows every Task and `ready-for-agent` issue of one
 ## Open the board
 
 1. Install Lavish: `npm install -g lavish-axi`.
-2. Add the skill to the Lead: `posse skills add posse-board`, or list `posse-board` under `lead` in the [`[skills]` block](skills.md).
+2. List `posse-board` under `lead` in the [`[skills]` block](skills.md).
 3. In the Lead pane, say "open the board".
 
 The Lead refreshes the data on every wake and keeps one Lavish poll running, so the board needs an awake Lead to start work. Without `lavish-axi` on PATH, the skill prints the install command and stops.

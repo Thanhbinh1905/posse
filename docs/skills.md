@@ -3,36 +3,17 @@
 Posse ships two kinds of skills.
 
 - **Platform skills** (`posse`, `posse-setup`, `posse-down`, `posse-update`, `posse-better-each-day`) come with the runtime and always load into Posse-launched sessions.
-- **Workflow skills** are the recommended set below. They load only when listed in the `[skills]` config block, so you decide what each Lead and Worker carries ([ADR 0036](adr/0036-workflow-skills-are-selected-per-role-in-config.md)).
+- **Workflow skills** are the recommended set below. They load only when listed in the `[skills]` config block, so you decide what each Lead and Worker carries.
 
 Install Posse first (see the README), then adopt as much of the set as you want.
 
-## Install the set
+## Choose skills for a role
+
+Ask the Lead to check `posse config show --effective` first. A write replaces the role's entire list, so include the skills you want to keep. For example, to use only these two skills for Change Tasks in `shop`:
 
 ```sh
-posse skills add          # pick on a terminal
-posse skills add --all    # every recommended skill
-posse skills add posse-deslop posse-unslop
-posse skills add --all --project shop   # one Project instead of the global config
-posse skills                            # configured and missing skills per role
+posse config set skills.change '["posse-deslop", "posse-unslop"]' --project shop --user-approved "<User's words>"
 ```
-
-On a terminal, `posse skills add` opens a picker grouped by role:
-
-```
-Add Posse skills to ~/.posse/config.toml
-up/down move  space toggle  a all  enter save  q quit  [+] already in config
-
-lead
-> [x] posse-whats-next           Reads Posse state and gives the User one next step...
-  [ ] posse-catch-up             Catches the User up in plain words: what waits on...
-change
-  [ ] posse-deslop               Removes AI slop from the lines a Worker's branch ...
-
-1 selected, 0 already in config
-```
-
-Without a terminal it needs `--all` or skill names and prints the added skills per role. It appends to your lists, keeps comments and existing entries, and never removes anything. When `--project` adds a skill to a role without a Project list, it seeds that list with the role's global skills. An existing Project list, including an empty one, remains the override. From a Lead it needs `--user-approved "<User's words>"`. A fresh `posse setup` writes the whole set into the config it creates. For an existing config without a `[skills]` block it offers the set once. `posse setup --check` and `posse doctor` report what config lacks.
 
 ## The `[skills]` block
 
@@ -48,16 +29,16 @@ review   = ["posse-technical-writing", "posse-unslop"]
 research = ["posse-research", "posse-technical-writing", "posse-unslop"]
 ```
 
-Each entry is a bundled skill name or an absolute or `~/` path to a directory holding `SKILL.md`. A bad entry fails config load with an error naming it and the file that holds it. A Project list replaces the global list for that role. A Task's skills are frozen when it starts, so edits affect new Tasks and Leads only. `posse dispatch` and `posse start` warn for each bundled skill the Brief names that the Task's role does not load. The Lead prompt routes the User's words only to the Intake skills the Lead loads. `posse doctor` warns about bundled skills installed globally under `~/.agents/skills` or `~/.claude/skills`, which load beside every role's frozen set. Edit the block to remove skills or add your own.
+Each entry is a bundled skill name or an absolute or `~/` path to a directory holding `SKILL.md`. A bad entry fails config load with an error naming it and the file that holds it. A Project list replaces the global list for that role. A Task's skills are frozen when it starts, so edits affect new Tasks and Leads only. `posse start` warns for each bundled skill the Brief names that the Task's role does not load. The Lead prompt routes the User's words only to the Intake skills the Lead loads. Edit the block to remove skills or add your own.
 
 | Key | Loaded into | Purpose |
 |---|---|---|
 | `lead` | the Lead session | talk with the User, clarify, plan, split, supervise |
 | `change` | Workers of Change Tasks, including CI fix turns | edit code, test, open a PR |
-| `review` | Review Task Workers | review a Change or publication-bound Report, record a verdict |
+| `review` | Review Task Workers | review a Change and record a verdict |
 | `research` | read-only Research Workers | read sources, write a Report |
 
-A Worker's protocol lists its role skills and the step each one belongs to: `posse-deslop` and `posse-no-comments` before the `done` Signal, and `posse-technical-writing` and `posse-unslop` on PR text, commit messages and Reports before `posse publish` and `done`. `posse publish` and `posse signal done` print a `skill_checklist` of the role skills for that step. Launch-installed hooks record skill invocations and reads of `SKILL.md` for Claude Code, Codex, Pi, and OpenCode. The checklist marks each skill `yes` or `no`, and `posse show <task>` lists use counts. Tasks launched without hook support show `skills_unverified`.
+A Worker's protocol lists its role skills and the step each one belongs to: `posse-deslop` and `posse-no-comments` before the `done` Signal, and `posse-technical-writing` and `posse-unslop` on PR text, commit messages and Reports before `posse publish` and `done`. `posse publish` and `posse signal done` print a `skill_checklist` of the role skills for that step. Launch-installed hooks record skill invocations and reads of `SKILL.md` for Claude Code, Codex, Pi, and OpenCode. The checklist marks each skill `yes` or `no`, and `posse status <task>` lists use counts. Tasks launched without hook support show `skills_unverified`.
 
 A role skill listed in `[skills]` is required. While one has 0 recorded uses, `posse signal done` fails with `role_skills_unused` naming it, and the `merge_ready` Notice names it. There is no setting to relax this. Tasks launched without skill-use recording are not refused, because their uses are unknown.
 

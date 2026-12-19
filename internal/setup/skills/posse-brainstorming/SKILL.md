@@ -5,7 +5,7 @@ description: "Develops a thin idea as a creative partner, one prompt per turn, t
 
 # posse brainstorming
 
-Lead skill. If `posse _context` says you are a Worker, follow your Brief instead.
+Lead skill. If `posse status --context` says you are a Worker, follow your Brief instead.
 
 Optional. When an idea looks thin, offer this skill in one line; run it only on the User's yes or request. Keep a draft at `<drafts>/<topic>.md` (`<drafts>` is the `pending.drafts` path that `posse up --instructions` prints): a status line (`in-progress` or `done`), then one line per idea, tagged with who said it. "Continue <topic>" resumes from the draft.
 

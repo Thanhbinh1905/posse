@@ -5,7 +5,7 @@ description: "Catches the User up in plain words: what waits on them first, then
 
 # posse catch-up
 
-Lead skill. If `posse _context` says you are a Worker, follow your Brief instead.
+Lead skill. If `posse status --context` says you are a Worker, follow your Brief instead.
 
 Read-only: change nothing, start nothing, post nothing.
 

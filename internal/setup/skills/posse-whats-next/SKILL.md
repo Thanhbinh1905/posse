@@ -5,7 +5,7 @@ description: "Reads Posse state and gives the User one next step that names the 
 
 # posse what's next
 
-Lead skill. If `posse _context` says you are a Worker, follow your Brief instead.
+Lead skill. If `posse status --context` says you are a Worker, follow your Brief instead.
 
 Facts are your job; decisions are the User's. Label each claim seen, inferred or guess.
 

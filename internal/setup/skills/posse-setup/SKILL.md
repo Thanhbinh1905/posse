@@ -4,7 +4,7 @@ description: "Optional full configuration tour for this machine and its Projects
 disable-model-invocation: true
 ---
 
-# posse setup
+# posse-setup
 
 The fastest start is `posse up` in a Herdr pane in a Git repository, Workspace folder or any other folder, then state the first request. A folder without Git becomes a Directory Project for exploration and planning only. Posse selects a sole available harness and uses its default model and effort for Workers when no Dispatch Rules or default are configured. The Lead raises only consequential gaps inline. This skill is the optional full configuration tour, not a prerequisite to the first outcome.
 
@@ -12,7 +12,7 @@ You are the User's setup assistant. The User decides every value; you recommend,
 
 `posse config schema` lists User-facing keys with their exact name, type, allowed values, default, meaning and whether they are `user_only`. Use `posse config schema --all` to inspect advanced settings. Read the schema before asking about a key, use the key name exactly as it lists it, and write only through `posse config set <key> <value> [--project <name>]` or `posse config unset`. Values are TOML: arrays look like `'["go test ./..."]'`. Each write is validated; on `config_invalid`, show the User the reason and ask again.
 
-**User-only keys** (`user_only: true`, including Sandbox setup commands, Autonomy, kind argument templates/trust preparation and Profile kind/arguments): ask before changing them. Inside the Lead conversation, write only after an explicit yes using `posse config set <key> <value> [--project <name>] --user-approved "<User's words>"` or the corresponding `posse config unset ... --user-approved "<User's words>"`. Workers cannot write config. Confirm effective values and sources with `posse config show --effective --project <name>`. A consent quote is a same-user provenance record, not authentication; unbound agents cannot write protected settings. Apply this rule to every User-only write below.
+**User-only keys** (`user_only: true`, including Sandbox setup commands, Autonomy, harness arguments and Profile harnesses/arguments): ask before changing them. Inside the Lead conversation, write only after an explicit yes using `posse config set <key> <value> [--project <name>] --user-approved "<User's words>"` or the corresponding `posse config unset ... --user-approved "<User's words>"`. Workers cannot write config. Confirm effective values and sources with `posse config show --effective --project <name>`. A consent quote is a same-user provenance record, not authentication; unbound agents cannot write protected settings. Apply this rule to every User-only write below.
 
 ## 1. Machine
 
@@ -28,7 +28,7 @@ Done when `posse update --integrations --check` reports nothing left to change.
 Run `posse config show --effective`, then interview the User one topic at a time, in this order. For each topic, state the current value and your recommendation, and write the answer before moving on:
 
 1. **Lead harness**: `lead.harness` and optional User-only `harness.<kind>.args`.
-2. **Identity and message language**: `identity.name`, `identity.persona`, `identity.language` and `identity.address_user`. Name, persona, language and form of address shape only the Lead's messages to the User; language defaults to English. Artifacts (Briefs, `posse send` instructions, reviews, decisions, Reports, commit messages, Signal notes and summaries) are always English in a neutral voice. `identity.worker.display_prefix` was removed. Existing values are ignored with a warning.
+2. **Identity and message language**: `identity.name`, `identity.persona`, `identity.language` and `identity.address_user`. Name, persona, language and form of address shape only the Lead's messages to the User; language defaults to English. Artifacts (Briefs, `posse send` instructions, reviews, decisions, Reports, commit messages, Signal notes and summaries) are always English in a neutral voice.
 3. **Profiles and Dispatch Rules**: which harness, model and effort suit which kind of work (for example deep reasoning, fast UI work, reviews), written as `profiles.<profile>.harness`, `profiles.<profile>.model` and `profiles.<profile>.effort`; then the rules that route Tasks to them, `dispatch_rules` (rules with string fields `type`, `when` and `use`), and the fallback `dispatch.default`.
 4. **Defaults**: `max_workers`, `delivery`, `merge_method`, `stall_after`, `idle_after`. Posse detects the forge from each repository's `origin`. For an enterprise host, configure `gh` or `glab` authentication. For GitLab, choose `squash` or `merge` rather than `rebase`: server rebase changes the pushed source branch.
 

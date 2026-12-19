@@ -18,10 +18,6 @@ _Avoid_: Primary, orchestrator, supervisor
 An agent that carries out exactly one Task on the Lead's behalf. Formerly: Rider.
 _Avoid_: Subagent, child
 
-**Research Child**:
-A bounded read-only native child of a Lead's or Worker's harness that Posse registers as a research attempt before accepting its result; it is not a Worker and changes no files.
-_Avoid_: Subagent swarm, helper Worker
-
 **Task**:
 One unit of delegated work with an explicit contract, carried out by one Worker. Its type is `change`, `research`, or `review`.
 _Avoid_: Job, ticket, run
@@ -51,35 +47,22 @@ A Task whose outcome is a Report and never a change to the Project. Formerly: Sc
 _Avoid_: Investigation
 
 **Review Task**:
-A Task that examines a completed Change or a publication-bound Report and leaves a Report with a Review Verdict. The Lead starts it explicitly.
+A Task the Lead starts explicitly to examine a Change and return a Report with a Review Verdict.
 _Avoid_: Code review, audit
 
 **Review Verdict**:
-The typed outcome (`pass`, `changes_requested`, or `inconclusive`) of a Review Task, bound to the exact Change revision or Report digest examined. A Change's latest decisive verdict blocks Merge if it requests changes, until a later pass.
+The outcome of a Review Task: `pass`, `changes_requested` or `inconclusive`. If the latest verdict is `changes_requested`, Posse blocks Merge.
 _Avoid_: Approval, review result
 
-**Fix Round**:
-One instruction Posse queues to a Change Worker to fix failed CI checks for one head, within a per-Project budget.
-_Avoid_: Retry, fix attempt
+**Review Loop**:
+The Lead starts a Review Task, sends requested changes to the Change Worker and starts a fresh Review after the fix. Posse does not schedule further rounds.
 
 **Report**:
-The standalone written findings a Research Task leaves behind, preserved with its attachments as an immutable, digested Report Bundle after Teardown.
+The written findings of a Research or Review Task. Posse keeps `report.md` and the files the Worker lists when the Task closes.
 _Avoid_: Summary, output
 
-**Report Bundle**:
-A Research Task's Report and saved attachments, sealed by a manifest whose digest identifies their exact bytes.
-_Avoid_: Archive (unless it is a compressed file)
-
-**Publication-bound Report**:
-A Research Report marked `report_kind: spec` or `report_kind: tickets`; acceptance requires a current independent Report-review pass and explicit User approval of its exact digest.
-_Avoid_: Accepted Report (before User approval)
-
-**Report Acceptance**:
-The durable record that the User accepted one exact publication-bound Report digest, including whether a Lead recorded the User's quoted approval.
-_Avoid_: Signal, acknowledgement, Autonomy
-
 **Signal**:
-A Worker's own declaration of where its Task stands: done, ask or fail.
+A Worker's declaration through `posse signal`. `done` reports an outcome, `ask` opens a question Decision and `fail` explains why the Worker cannot finish. A Signal does not close the Task. A new instruction makes an earlier `done` stale.
 _Avoid_: Status, report, event
 
 **Decision**:
@@ -91,21 +74,25 @@ The written contract a Task starts from: its type, what done means, and how it M
 _Avoid_: Prompt, spec, plan
 
 **Notice**:
-Something the Lead must look at, such as a Signal that needs action, a blocked or exited Worker, a Stall, or failed CI.
+An outcome or problem the Lead needs to act on, such as a Worker exit or a Change ready for Merge. `posse inbox` claims Notices for the Project. The Lead sends no separate acknowledgement.
 _Avoid_: Alert, event, wake, notification
 
 **Pool**:
-A Project's set of reusable Sandboxes, kept warm between Tasks. Formerly: Remuda.
-_Avoid_: Worktree cache
+Formerly a set of reusable Sandboxes. Each Task now gets a fresh Sandbox. `max_workers` limits concurrent Workers.
 
 **Sandbox**:
-A per-Task git worktree with per-Task process containment; for a Workspace, it contains the selected Members' worktrees. It is not a security sandbox. A Task holds it from start until Teardown, after which the Pool may reuse it. Formerly: Mount.
-_Avoid_: Worktree (when the reusable unit is meant), lease
+A Task's worktree and process scope. A Workspace Task gets a worktree for each selected Member. Relaunch keeps the same Sandbox. Closing the Task removes it.
 
 **Merge**:
 To integrate a Change Task's change into the Project through its Delivery Mode, either a pull request or a local merge. A pull request has Merged once the forge reports it merged, whatever its Worker is doing at the time.
 Formerly: Land.
 _Avoid_: Deliver
+
+**Merge Queue**:
+The former mechanism for serializing Merges to a target. The Lead now requests each Merge directly. If the branch needs a refresh, Posse sends the Worker an instruction instead of merging.
+
+**Steward**:
+The former role responsible for a published PR. Posse no longer assigns a Steward. The daemon checks the PR and raises Notices. The Lead follows up with the Worker and requests Merge when the Change is ready.
 
 **Delivery**:
 The durable record of one forge pull request or merge request of a Change Task or Workspace Member. It outlives the Worker pane that opened it.
@@ -120,23 +107,21 @@ How a Change Task reaches Merge: `greenhouse` runs the Greenhouse pipeline throu
 _Avoid_: Merge mode, review mode
 
 **Autonomy**:
-A standing grant the User gives a Project that lets the Lead decide review findings, Merge, or both without asking; `yolo` grants both.
+The Project's Merge policy. `autonomy.merge = auto` lets the Lead request Merge without asking the User. With `ask`, the User must approve the declared heads.
 _Avoid_: Permission, auto mode
 
 **Watch**:
-The mechanism that observes a Project and delivers Notices to its Lead. Formerly: Lookout.
-_Avoid_: Monitor, watcher
+The work of observing Tasks and deliveries. One daemon per Posse home watches all running Projects and writes Notices to their inboxes.
 
 **Stall**:
-A Worker that appears to be working but shows no progress in its output or its worktree for too long.
+A Worker in a turn with no harness event or worktree progress for `stall_after`.
 _Avoid_: Hang, freeze, wedge
 
 **Teardown**:
-Removing a Task's Worker and releasing its custody after its work is preserved; Tasks require Merge, reporting or approved discard.
-_Avoid_: Cleanup, discard
+The cleanup that follows Task closure. Posse stops the Worker and removes its Sandbox after Merge, reporting or discard. Discarding unmerged work requires the User's quote.
 
 **Restore**:
-The User's explicit `posse up --all` that brings back the Lead, Workers and Watch of every Project that is not down after Herdr stopped them; Posse never restores agents on its own. A restored Lead keeps the agent kind and session that were running.
+The User's explicit `posse up --all` that brings back the Lead and Workers of every Project that is not down after Herdr stopped them; Posse never restores agents on its own. A restored Lead keeps the agent kind and session that were running.
 _Avoid_: Auto-recovery, recover
 
 **Project**:
@@ -200,5 +185,5 @@ A bounded, one-time transfer of conversation-only context to a replacement Lead.
 _Avoid_: Memory, Notice handoff, conversation history
 
 **Preferences**:
-User-authored how-to-work guidance for a Lead or Worker, layered from `<POSSE_HOME>/preferences/` and `<POSSE_HOME>/projects/<project>/preferences/`. Project guidance follows User guidance and can change default workflow advice, but cannot grant authority or override runtime obligations. The User writes it with `posse preferences set`; a Lead's write requires User consent recorded with the quote, and Workers cannot write it. Deprecated `playbook/` paths remain readable until explicitly moved.
+User-authored how-to-work guidance for a Lead or Worker, layered from `<POSSE_HOME>/preferences/` and `<POSSE_HOME>/projects/<project>/preferences/`. Project guidance follows User guidance and can change default workflow advice, but cannot grant authority or override runtime obligations. The User writes it with `posse config set preferences`; a Lead's write requires User consent recorded with the quote, and Workers cannot write it. Deprecated `playbook/` paths remain readable until explicitly moved.
 _Avoid_: Playbook, workflow framework, policy

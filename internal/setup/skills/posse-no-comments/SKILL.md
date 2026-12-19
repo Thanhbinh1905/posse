@@ -5,7 +5,7 @@ description: "Deletes the needless comments a Worker's branch added, keeping onl
 
 # posse no comments
 
-Worker skill. If `posse _context` says you are a Lead, name it in a Brief instead; a Lead never edits code.
+Worker skill. If `posse status --context` says you are a Lead, name it in a Brief instead; a Lead never edits code.
 
 Run it before every publish, after the `posse-deslop` skill. Review your own diff; use no subagent.
 
