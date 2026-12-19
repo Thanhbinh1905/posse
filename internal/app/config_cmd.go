@@ -53,9 +53,6 @@ func (s *Service) configShow(ctx *axi.Context, args []string) error {
 			return err
 		}
 	}
-	if err := s.validateConfigForEdit(home, projectName); err != nil {
-		return configError(err)
-	}
 	cfg, err := config.Load(home, projectName)
 	if err != nil {
 		return configError(err)
@@ -218,11 +215,6 @@ func (s *Service) requireUserApproval(ctx context.Context, db *store.DB, key, pr
 		return project.ID, nil
 	}
 	return actor.projectID, nil
-}
-
-func (s *Service) validateConfigForEdit(home, projectName string) error {
-	_, err := config.Load(home, projectName)
-	return err
 }
 
 func (s *Service) validateConfigEdit(home, projectName string, priorIssues []error) error {

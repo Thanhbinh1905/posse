@@ -47,8 +47,6 @@ func TestB05ConfigDispatchAndFrozenRelaunch(t *testing.T) {
 	if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: Frozen launch contract\ndone_when: relaunch preserves the admitted Profile\n---\nExercise the admitted launch.\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// Force the first Worker attempt to fail itself, so relaunch exercises the
-	// Task's frozen plan after the Profile model changes.
 	agent := `#!/bin/sh
 set -eu
 printf '%s\t%s\n' "$PWD" "$*" >> "$POSSE_TEST_ROOT/b05-agent-args.log"

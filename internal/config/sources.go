@@ -45,7 +45,8 @@ func IsDeprecatedKey(key string) bool {
 	case "knowledge.budget_bytes", "sandbox.confine", "autonomy.yolo", "autonomy.review", "defaults.dispatch_inheritance", "defaults.auto_teardown", "defaults.auto_unsaddle", "defaults.auto_recover", "defaults.recovery_attempts", "defaults.recovery_backoff", "defaults.pr_poll", "defaults.forge", "defaults.gate", "defaults.review", "defaults.review_provider", "defaults.merge_mode", "defaults.landing_mode":
 		return true
 	}
-	return strings.HasPrefix(key, "profiles.") && (strings.HasSuffix(key, ".attribution") || strings.Contains(key, ".prices."))
+	parts := strings.SplitN(key, ".", 4)
+	return len(parts) >= 3 && parts[0] == "profiles" && (parts[2] == "attribution" || parts[2] == "prices")
 }
 
 func unknownKeyReason(key string) string {
@@ -92,7 +93,7 @@ func readSettings(path string, project bool) (map[string]any, []string, []error)
 			continue
 		}
 		if IsDeprecatedKey(key) {
-			ignored = append(ignored, old)
+			ignored = append(ignored, strings.NewReplacer("\n", `\n`, "\r", `\r`).Replace(old))
 			continue
 		}
 		if err := ValidateSetting(key, flat[old], project); err != nil {
@@ -107,7 +108,6 @@ func readSettings(path string, project bool) (map[string]any, []string, []error)
 	return values, ignored, issues
 }
 
-// The runtime structs still use the previous nesting. Translate only validated keys.
 func runtimeValues(values map[string]any) map[string]any {
 	out := map[string]any{}
 	for key, value := range values {

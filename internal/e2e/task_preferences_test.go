@@ -254,8 +254,8 @@ func TestPermissionTemplatesRequireConsentThroughCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, setting := range [][2]string{
-		{"kinds.claude.auto_approve_args", `["--dangerously-skip-permissions"]`},
-		{"kinds.claude.prepare", "claude-trust"},
+		{"harness.claude.args", `["--dangerously-skip-permissions"]`},
+		{"sandbox.setup", "[]"},
 		{"profiles.deep.args", `["--dangerously-skip-permissions"]`},
 	} {
 		code, output := runReviewIdentityCLI(t, f, "config", "set", setting[0], setting[1], "--project", "shop")
@@ -270,7 +270,7 @@ func TestPermissionTemplatesRequireConsentThroughCLI(t *testing.T) {
 	// A native Lead child retains its registered actor through its parent,
 	// even when the immediate command omits the pane variable.
 	quote := "  Prepare Claude trust for this Project.  "
-	child := exec.Command("sh", "-c", "env -u HERDR_PANE_ID \"$@\"; result=$?; exit \"$result\"", "lead-child", f.binary, "config", "set", "kinds.claude.prepare", "claude-trust", "--project", "shop", "--user-approved", quote)
+	child := exec.Command("sh", "-c", "env -u HERDR_PANE_ID \"$@\"; result=$?; exit \"$result\"", "lead-child", f.binary, "config", "set", "sandbox.setup", "[]", "--project", "shop", "--user-approved", quote)
 	child.Env, child.Dir = f.leadEnv, f.repo
 	if output, err := child.CombinedOutput(); err != nil {
 		t.Fatalf("registered Lead child: %v %s", err, output)
@@ -279,7 +279,7 @@ func TestPermissionTemplatesRequireConsentThroughCLI(t *testing.T) {
 	if err := f.db.QueryRowContext(context.Background(), "SELECT user_quote FROM config_approvals ORDER BY id DESC LIMIT 1").Scan(&recorded); err != nil || recorded != quote {
 		t.Fatalf("child consent record=%q err=%v", recorded, err)
 	}
-	unbound := exec.Command(f.binary, "config", "set", "kinds.claude.prepare", "", "--project", "shop", "--user-approved", "claimed consent")
+	unbound := exec.Command(f.binary, "config", "set", "sandbox.setup", "[]", "--project", "shop", "--user-approved", "claimed consent")
 	unbound.Env, unbound.Dir = setEnv(f.env, "PI_CODING_AGENT", "1"), f.repo
 	if output, err := unbound.CombinedOutput(); err == nil || !strings.Contains(string(output), "user_only") {
 		t.Fatalf("unbound agent treated as human: %v %s", err, output)
@@ -290,11 +290,11 @@ func TestPermissionTemplatesRequireConsentThroughCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	shellEnv := setEnv(f.env, "HERDR_PANE_ID", shell.RootPane.PaneID)
-	runPosse(t, f.binary, f.repo, shellEnv, "config", "set", "kinds.claude.prepare", "claude-trust", "--project", "shop")
+	runPosse(t, f.binary, f.repo, shellEnv, "config", "set", "sandbox.setup", "[]", "--project", "shop")
 	if _, err := client.Run(context.Background(), "pane", "report-agent", shell.RootPane.PaneID, "--source", "posse.fake", "--agent", "claude", "--state", "idle"); err != nil {
 		t.Fatal(err)
 	}
-	native := exec.Command(f.binary, "config", "set", "kinds.claude.prepare", "claude-trust", "--project", "shop", "--user-approved", "claimed consent")
+	native := exec.Command(f.binary, "config", "set", "sandbox.setup", "[]", "--project", "shop", "--user-approved", "claimed consent")
 	native.Env, native.Dir = shellEnv, f.repo
 	if output, err := native.CombinedOutput(); err == nil || !strings.Contains(string(output), "user_only") {
 		t.Fatalf("unbound native agent treated as human: %v %s", err, output)

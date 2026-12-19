@@ -251,9 +251,10 @@ esac
 				t.Fatalf("Task %s has no task_done Notice: %#v", test.taskID, notices)
 			}
 			inboxOutput := runPosse(t, binary, workspace, leadEnv, "inbox")
+			runPosse(t, binary, workspace, leadEnv, "close", test.taskID)
 			if current, ok, reason := waitForTaskState(t, db, project.ID, test.taskID, stateTornDown); !ok {
 				sandboxes, _ := db.Sandboxes(context.Background(), project.ID)
-				t.Fatalf("a seen task_done Notice %s did not complete Teardown: %s: inbox=%s task=%#v sandboxes=%#v", noticeID, reason, inboxOutput, current, sandboxes)
+				t.Fatalf("close after task_done Notice %s did not complete Teardown: %s: inbox=%s task=%#v sandboxes=%#v", noticeID, reason, inboxOutput, current, sandboxes)
 			}
 			sandboxes, err := db.Sandboxes(context.Background(), project.ID)
 			if err != nil {

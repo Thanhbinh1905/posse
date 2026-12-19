@@ -3,7 +3,6 @@ package config
 import (
 	"errors"
 	"fmt"
-	"math"
 	"regexp"
 	"sort"
 	"strings"
@@ -15,7 +14,6 @@ type ValueType string
 const (
 	TypeString      ValueType = "string"
 	TypeInteger     ValueType = "integer"
-	TypeNumber      ValueType = "number"
 	TypeBoolean     ValueType = "boolean"
 	TypeDuration    ValueType = "duration"
 	TypeStringArray ValueType = "array of strings"
@@ -66,19 +64,6 @@ var keySpecs = []KeySpec{
 
 var namePart = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
-func numericValue(value any) (float64, bool) {
-	switch number := value.(type) {
-	case float64:
-		return number, true
-	case int64:
-		return float64(number), true
-	case int:
-		return float64(number), true
-	default:
-		return 0, false
-	}
-}
-
 func Schema() []KeySpec {
 	result := append([]KeySpec(nil), keySpecs...)
 	for i, spec := range result {
@@ -118,22 +103,15 @@ func ValidateSetting(key string, value any, projectFile bool) error {
 		case int64, int, int32:
 			valid = true
 		}
-	case TypeNumber:
-		_, valid = numericValue(value)
 	case TypeBoolean:
 		_, valid = value.(bool)
 	case TypeStringArray:
 		valid = stringArray(value)
 	case TypeTableArray:
-		if key == "dispatch_rules" {
-			valid = dispatchRules(value)
-		}
+		valid = dispatchRules(value)
 	}
 	if !valid {
 		return fmt.Errorf("%s must be %s", key, spec.Type)
-	}
-	if number, ok := numericValue(value); ok && (math.IsNaN(number) || math.IsInf(number, 0) || number < 0) {
-		return fmt.Errorf("%s must be a non-negative finite number", key)
 	}
 	if text, ok := value.(string); ok {
 		if key == "delivery" {

@@ -241,8 +241,7 @@ func (e *InvalidError) Unwrap() error { return e.Cause }
 
 func LoadReadOnly(home, projectName string) (Config, error) { return Load(home, projectName) }
 
-// ValidateAll checks every stored User and Project config without writing
-// vocabulary migrations or markers.
+// ValidateAll checks every stored User and Project config.
 func ValidateAll(home string) error {
 	if home == "" {
 		var err error
@@ -287,7 +286,7 @@ func ValidateAll(home string) error {
 }
 
 // ValidationIssues reports every detectable issue in the global config and the
-// selected Project config without writing vocabulary migrations or markers.
+// selected Project config.
 func ValidationIssues(home, projectName string) []error {
 	if home == "" {
 		var err error

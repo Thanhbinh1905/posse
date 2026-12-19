@@ -130,12 +130,6 @@ func encodeSettingValue(key string, kind ValueType, value any) (string, error) {
 			return "", fmt.Errorf("value must be %s", kind)
 		}
 		return strconv.FormatInt(integer, 10), nil
-	case TypeNumber:
-		number, ok := numericValue(value)
-		if !ok {
-			return "", fmt.Errorf("value must be %s", kind)
-		}
-		return strconv.FormatFloat(number, 'f', -1, 64), nil
 	case TypeBoolean:
 		boolean, ok := value.(bool)
 		if !ok {
@@ -264,6 +258,9 @@ func replaceTOMLValue(contents, key, literal string) (string, error) {
 	if match, ok := findAssignment(contents, section, field); ok {
 		return contents[:match.valueStart] + literal + contents[match.valueEnd:], nil
 	}
+	if key == "dispatch.default" && strings.Contains(contents, "[[dispatch]]") {
+		section, field = "dispatch.default", "use"
+	}
 	return insertAssignment(contents, section, field, literal), nil
 }
 
@@ -307,10 +304,10 @@ func findAssignment(contents, wantedSection, wantedField string) (assignmentSpan
 		line := strings.TrimSpace(strings.TrimSuffix(contents[offset:fullEnd], "\n"))
 		if next, ok := parseTableHeader(line); ok {
 			section = next
-		} else if section == wantedSection {
+		} else {
 			if equal := strings.IndexByte(line, '='); equal > 0 {
 				field := strings.TrimSpace(line[:equal])
-				if field == wantedField {
+				if strings.TrimPrefix(section+"."+field, ".") == strings.TrimPrefix(wantedSection+"."+wantedField, ".") {
 					valueStart := offset + strings.Index(contents[offset:fullEnd], "=") + 1
 					for valueStart < fullEnd && (contents[valueStart] == ' ' || contents[valueStart] == '\t') {
 						valueStart++
