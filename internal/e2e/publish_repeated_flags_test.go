@@ -3,41 +3,21 @@
 package e2e
 
 import (
-	"context"
 	"strings"
 	"testing"
 )
 
-func TestPublishRetainsRepeatedMetadataFlagsOnCreateAndRefresh(t *testing.T) {
+func TestPublishRetainsRepeatedMetadataFlagsOnCreateAndPreservesBodyOnReuse(t *testing.T) {
 	fixture := t205NewPRFixture(t, "github")
 	firstVerification := []string{"first verify", "second verify", "third verify"}
 	firstProof := []string{"First proof paragraph.", "Second proof paragraph.", "Third proof paragraph."}
 	firstRisk := []string{"Risk: first risk.", "Rollback: first rollback.", "Additional: first note."}
 	fixture.publishOK(t, repeatedMetadataArgs("first", firstVerification, firstProof, firstRisk)...)
-	marker, err := fixture.db.GetPRBodyMarker(context.Background(), fixture.task.ID, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	createdBlock := t205ManagedBlock(t, fixture.body(t), marker.Token)
-	if createdBlock == "" {
-		t.Fatalf("created PR has no A11 managed block for token %q: %s", marker.Token, fixture.body(t))
-	}
-	assertRepeatedMetadata(t, "create", createdBlock, firstVerification, firstProof, firstRisk)
-
-	updatedVerification := []string{"updated verify one", "updated verify two", "updated verify three"}
-	updatedProof := []string{"Updated proof one.", "Updated proof two.", "Updated proof three."}
-	updatedRisk := []string{"Risk: updated risk.", "Rollback: updated rollback.", "Additional: updated note."}
-	fixture.publishOK(t, repeatedMetadataArgs("updated", updatedVerification, updatedProof, updatedRisk)...)
-	refreshedBlock := t205ManagedBlock(t, fixture.body(t), marker.Token)
-	if refreshedBlock == "" {
-		t.Fatalf("refreshed PR has no A11 managed block for token %q: %s", marker.Token, fixture.body(t))
-	}
-	assertRepeatedMetadata(t, "refresh", refreshedBlock, updatedVerification, updatedProof, updatedRisk)
-	staleValues := append(append(append([]string{}, firstVerification...), firstProof...), firstRisk...)
-	for _, stale := range staleValues {
-		if strings.Contains(refreshedBlock, stale) {
-			t.Errorf("refreshed managed block retained stale value %q: %s", stale, refreshedBlock)
-		}
+	created := fixture.body(t)
+	assertRepeatedMetadata(t, "create", created, firstVerification, firstProof, firstRisk)
+	fixture.publishOK(t, "republish")
+	if fixture.body(t) != created {
+		t.Fatal("reuse changed the existing description")
 	}
 }
 
