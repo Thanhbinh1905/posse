@@ -38,19 +38,37 @@ go_lines() {
     awk '{ n += $1 } END { print n+0 }'
 }
 
+tree_lines() {
+  git ls-tree -r "$1" |
+    awk -v kind="$2" '$2 == "blob" && /\.go$/ && (/_test\.go$/ == (kind == "test")) { print $3 }' |
+    xargs sh -c 'for oid do git cat-file blob "$oid"; done' sh |
+    wc -l | tr -d ' '
+}
+
 check_ceiling() {
   file=scripts/$1-lines-ceiling
-  ceiling=$(cat "$file")
+  if [ -n "$merged" ]; then
+    ceiling=$(git show "$merged:$file") || exit 1
+  else
+    ceiling=$(cat "$file") || exit 1
+  fi
   case "$ceiling" in
     ''|*[!0-9]*)
       echo "$file must contain one non-negative integer" >&2
       exit 1 ;;
   esac
+  if [ -n "$base" ]; then
+    previous=$(git show "$base:$file") || exit 1
+    if [ "$ceiling" -le "$previous" ]; then
+      ceiling=$(tree_lines "$base" "$1")
+      file=$base
+    fi
+  fi
   if [ "$2" -gt "$ceiling" ]; then
     printf '%s Go lines: %s exceeds ceiling %s (%s)\n' "$1" "$2" "$ceiling" "$file" >&2
     return 1
   fi
-  printf '%s Go lines: %s <= %s (%s)\n' "$1" "$2" "$ceiling" "$file"
+  printf '%s Go lines: %s <= %s (%s); target <= %s\n' "$1" "$2" "$ceiling" "$file" "$3"
 }
 
 # check_file_lengths reads "<kind> <lines> <path>" rows of kind base, ceiling
@@ -90,9 +108,22 @@ test_lines=$(go_lines '*_test.go')
 case "${1:-}" in
   --check)
     failed=0
-    check_ceiling production "$production" || failed=1
-    check_ceiling test "$test_lines" || failed=1
     base=${2-}
+    merged=
+    if [ -z "$base" ] && git rev-parse --verify -q origin/main >/dev/null; then
+      base=origin/main
+    fi
+    if [ -n "$base" ] && ! git merge-base --is-ancestor "$base" HEAD; then
+      if [ -n "$(git status --porcelain -- '*.go' 'scripts/*-lines-ceiling')" ]; then
+        echo "Commit Go and ceiling changes before checking the merge with $base" >&2
+        exit 1
+      fi
+      merged=$(git merge-tree --write-tree "$base" HEAD) || { echo "$merged" >&2; exit 1; }
+      production=$(tree_lines "$merged" production)
+      test_lines=$(tree_lines "$merged" test)
+    fi
+    check_ceiling production "$production" 42000 || failed=1
+    check_ceiling test "$test_lines" 35000 || failed=1
     has_base=
     if [ -n "$base" ] && git cat-file -e "$base:scripts/file-length-ceilings" 2>/dev/null; then
       has_base=1
