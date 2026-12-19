@@ -47,14 +47,16 @@ Postures are computed on read by one pure function, `task.Postures(facts, now)`,
 | `dependency_closed` | `state = queued` and the `after:` Task is `closed` with a reason other than `merged` |
 | `waiting_for_user` | an unanswered Decision exists for the Task, or the last harness event is `approval_wait` with no later `turn_start`, `turn_end` or `exit` |
 | `usage_limited` | the last harness event is `usage_limit` with no later `turn_start` |
-| `stalled` | `state = active`, `T` is a `turn_start`, no `pending` action, and `now - max(T.at, latest event at, W) > stall_after` (default 20 min) |
-| `idle_without_report` | `state = active`, `T` is a turn end, no `done`, `ask` or `fail` after `max(L, M.delivered_at)`, and `now - T.at > idle_after` (default 3 min) |
+| `stalled` | `state = active`, `T` is a `turn_start` or a turn end with a running background job, no `pending` action, and `now - max(T.at, latest event at, W) > stall_after` (default 20 min) |
+| `idle_without_report` | `state = active`, `T` is a turn end without a running background job, no `done`, `ask` or `fail` after `max(L, M.delivered_at)`, and `now - T.at > idle_after` (default 3 min) |
 | `exited` | a `pane_exit` event after `L` that no action claims (section 4) and no later launch |
 | `done` | a current done exists (section 2) |
 | `checks_red` | the delivery of the current done head reports a failed required check |
 | `behind_target` | the delivery of the current done head reports `mergeStateStatus = BEHIND` or `mergeable = CONFLICTING` |
 
 A Task can show several postures at once. `posse status` lists them in the order of the table.
+
+**Nudge.** Once per silent stretch, `posse _event` answers a Worker's turn end that `idle_without_report` would catch with the harness's own continue mechanism and records it as a `nudge` event, not a `turn_end`: a Claude or Codex `Stop` hook prints a `block` decision, and the Pi extension sends the text as a user message on `agent_settled`. A silent stretch starts at the latest `done`, `ask` or `fail`, delivered message or launch. No nudge goes to a Task with a current declaration, a queued message, a pending interrupt, a usage limit in the turn, an aborted turn or a running background job. The next silent turn end is a `turn_end` and raises `idle_without_report`.
 
 **Rejected.**
 - Keep the 13 states and 47 edges: each new situation needs a new state, edge and source rule, which is the gate pattern behind 49 fixes and 52 open issues (t1455).
@@ -127,7 +129,7 @@ I1, I2 and I3 guard later steps: merge, close and start. A `done` that names a w
 posse _event <source> <name>        # JSON payload on stdin, or Codex notify JSON as the last argument
 ```
 
-`<source>` is `claude`, `codex`, `pi`, `opencode` or `herdr`. The launch environment carries `POSSE_HOME`, `POSSE_PROJECT` and `POSSE_TASK` (absent for the Lead). `posse _event` maps the payload to one Posse event, inserts one `events` row and exits 0 in every case, so a hook can never block a harness. A malformed payload is written to the row's `data_json` with kind `unknown`.
+`<source>` is `claude`, `codex`, `pi`, `opencode` or `herdr`. The launch environment carries `POSSE_HOME`, `POSSE_PROJECT` and `POSSE_TASK` (absent for the Lead). `posse _event` maps the payload to one Posse event, inserts one `events` row and exits 0 in every case, so a failing hook can never block a harness. Its only output is the nudge of section 1. A malformed payload is written to the row's `data_json` with kind `unknown`.
 
 The event set:
 

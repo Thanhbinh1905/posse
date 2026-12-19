@@ -174,3 +174,20 @@ func UsageLimit(source, raw string) (message, resets string) {
 	}
 	return message, resets
 }
+
+const nudgeText = "Posse: you ended your turn without a done, ask or fail Signal. Keep working until the Task is done, then run `posse signal done`. If you are blocked or need a decision, run `posse signal ask \"<question>\"`; if the work cannot be done, run `posse signal fail \"<reason>\"`."
+
+// Nudge is what a turn-end hook prints to continue the turn: a Claude or
+// Codex Stop hook decision, or text that pi.ts sends as a user message.
+func Nudge(source, name string, raw []byte) string {
+	var p map[string]any
+	_ = json.Unmarshal(raw, &p)
+	switch {
+	case (source == "claude" || source == "codex") && name == "Stop" && !Background(string(raw)):
+		data, _ := json.Marshal(map[string]string{"decision": "block", "reason": nudgeText})
+		return string(data)
+	case source == "pi" && name == "agent_settled" && p["aborted"] != true:
+		return nudgeText
+	}
+	return ""
+}
