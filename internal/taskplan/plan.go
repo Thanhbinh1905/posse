@@ -184,7 +184,7 @@ type Plan struct {
 	Execution        Execution             `json:"execution"`
 	Review           string                `json:"review,omitempty"`
 	ReviewProvider   string                `json:"review_provider,omitempty"`
-	BudgetTokens     int64                 `json:"budget_tokens,omitempty"`
+	LegacyTokenLimit int64                 `json:"budget_tokens,omitempty"` // Preserve the admitted digest of pre-upgrade plans.
 	ReviewOf         int64                 `json:"review_of,omitempty"`
 	Dependencies     []dispatch.Dependency `json:"dependencies,omitempty"`
 	Delivery         string                `json:"delivery"`
@@ -237,7 +237,6 @@ type Request struct {
 	ProseLanguage       string
 	Pool                config.Pool
 	DeleteBranchOnMerge bool
-	TaskBudgetTokens    int64
 }
 
 func workspaceDeliveryMode(mode string) string {
@@ -270,10 +269,6 @@ func Resolve(r Request) (Plan, error) {
 		frozen := *r.ValidationLoops
 		validationLoops = &frozen
 	}
-	budgetTokens := r.TaskBudgetTokens
-	if brief.BudgetTokens > 0 {
-		budgetTokens = brief.BudgetTokens
-	}
 	userChoice := r.UserChoice != nil
 	delivery, autonomy, err := dispatch.ResolveDelivery(brief, r.Delivery, r.Autonomy, userChoice)
 	if err != nil {
@@ -302,7 +297,7 @@ func Resolve(r Request) (Plan, error) {
 		}
 	}
 	p := Plan{Version: Version, Revision: 1, Type: brief.Type, Outcome: outcome, Executor: "worker",
-		Execution: r.Execution, Review: "none", BudgetTokens: budgetTokens, ReviewOf: r.ReviewOf, Delivery: delivery,
+		Execution: r.Execution, Review: "none", ReviewOf: r.ReviewOf, Delivery: delivery,
 		Grants: []Grant{{Name: "autonomy.review", Value: autonomy.Review, Source: reviewSource}, {Name: "autonomy.merge", Value: autonomy.Merge, Source: mergeSource}},
 		Inputs: append([]Input{r.Brief}, r.Inputs...), Paths: r.Paths, Launch: r.Launch,
 		ValidationLoops: validationLoops, MergeMethod: r.MergeMethod, ProseLanguage: r.ProseLanguage, Pool: r.Pool,
@@ -477,12 +472,6 @@ func (p Plan) Validate() error {
 	}
 	if brief.Type != p.Type {
 		return invalid("selected Brief has another Task type")
-	}
-	if p.BudgetTokens < 0 {
-		return invalid("Task token budget cannot be negative")
-	}
-	if p.Version >= 7 && brief.BudgetTokens > 0 && p.BudgetTokens != brief.BudgetTokens {
-		return invalid("frozen Task token budget does not match the selected Brief")
 	}
 	if p.ValidationLoops != nil {
 		if p.Type != "change" {
@@ -712,71 +701,6 @@ func (p Plan) WithDependencies(dependencies []dispatch.Dependency) (Plan, error)
 	p.legacyJSON = ""
 	p.Revision++
 	p.Dependencies = append([]dispatch.Dependency(nil), dependencies...)
-	data, err := p.Encode()
-	if err != nil {
-		return Plan{}, err
-	}
-	return Decode(data)
-}
-
-// WithoutDependency removes one declared prerequisite as an explicit plan revision.
-func (p Plan) WithoutDependency(taskID, milestone string) (Plan, error) {
-	if err := p.Validate(); err != nil {
-		return Plan{}, err
-	}
-	dependencies := make([]dispatch.Dependency, 0, len(p.Dependencies))
-	removed := false
-	for _, dependency := range p.Dependencies {
-		if dependency.TaskID == taskID && dependency.Milestone == milestone {
-			removed = true
-			continue
-		}
-		dependencies = append(dependencies, dependency)
-	}
-	if !removed {
-		return Plan{}, fmt.Errorf("prerequisite %s:%s is not in the admitted plan", taskID, milestone)
-	}
-	p.PreviousSHA256 = p.SHA256()
-	p.AdmittedSHA256 = ""
-	p.legacyJSON = ""
-	p.Revision++
-	p.Dependencies = dependencies
-	data, err := p.Encode()
-	if err != nil {
-		return Plan{}, err
-	}
-	return Decode(data)
-}
-
-// RepointDependency replaces one declared prerequisite as an explicit plan revision.
-func (p Plan) RepointDependency(taskID, replacementTaskID, milestone string) (Plan, error) {
-	if err := p.Validate(); err != nil {
-		return Plan{}, err
-	}
-	if replacementTaskID == "" || replacementTaskID == taskID {
-		return Plan{}, fmt.Errorf("replacement prerequisite must be a different Task")
-	}
-	dependencies := make([]dispatch.Dependency, 0, len(p.Dependencies))
-	replaced := false
-	for _, dependency := range p.Dependencies {
-		if dependency.TaskID == taskID && dependency.Milestone == milestone {
-			dependencies = append(dependencies, dispatch.Dependency{TaskID: replacementTaskID, Milestone: milestone})
-			replaced = true
-			continue
-		}
-		if dependency.TaskID == replacementTaskID {
-			return Plan{}, fmt.Errorf("replacement prerequisite %s is already in the admitted plan", replacementTaskID)
-		}
-		dependencies = append(dependencies, dependency)
-	}
-	if !replaced {
-		return Plan{}, fmt.Errorf("prerequisite %s:%s is not in the admitted plan", taskID, milestone)
-	}
-	p.PreviousSHA256 = p.SHA256()
-	p.AdmittedSHA256 = ""
-	p.legacyJSON = ""
-	p.Revision++
-	p.Dependencies = dependencies
 	data, err := p.Encode()
 	if err != nil {
 		return Plan{}, err

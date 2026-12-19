@@ -64,7 +64,7 @@ func (s *Service) handleTaskQuotaExhaustion(ctx context.Context, db *store.DB, p
 		if relaunchErr == nil {
 			data["worker"] = relaunched.Worker
 			detail := fmt.Sprintf("%s; relaunched with fallback Profile %s in the same Sandbox", reached, fallback)
-			notice := store.Notice{ProjectID: project.ID, TaskID: task.ID, Kind: "task_quota", Summary: task.Title + ": " + detail, DataJSON: marshalJSON(data)}
+			notice := store.Notice{ProjectID: project.ID, TaskID: task.ID, Kind: "quota_fallback", Summary: task.Title + ": " + detail, DataJSON: marshalJSON(data)}
 			return finish("fallback", detail, notice)
 		}
 		data["relaunch_error"] = relaunchErr.Error()
