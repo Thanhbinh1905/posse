@@ -63,13 +63,39 @@ func TestConfigSetRejectsUnknownProfileOnValidHome(t *testing.T) {
 	}
 }
 
+func TestConfigUnsetRejectsNewSemanticErrorAlongsideExistingError(t *testing.T) {
+	root := t.TempDir()
+	repo := filepath.Join(root, "repo")
+	initRepo(t, repo)
+	home := filepath.Join(root, "posse")
+	path := filepath.Join(home, "config.toml")
+	original := []byte("[profiles.fast]\nharness = 'claude'\nmodel = 'model-1'\n[dispatch.default]\nuse = 'missing'\n")
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	service := testService(home, herdr.NewFake())
+	t.Chdir(repo)
+
+	code, output := runCLI(t, service, "config", "unset", "profiles.fast.harness")
+	if code != 1 || !strings.Contains(output, "must name a Worker kind") {
+		t.Fatalf("unset introduced a new semantic error: code=%d output=%s", code, output)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(data, original) {
+		t.Fatalf("rejected unset changed the original config: %q err=%v", data, err)
+	}
+}
+
 func TestConfigSetRejectsNewErrorAlongsideTwoExistingErrors(t *testing.T) {
 	root := t.TempDir()
 	repo := filepath.Join(root, "repo")
 	initRepo(t, repo)
 	home := filepath.Join(root, "posse")
 	path := filepath.Join(home, "config.toml")
-	original := []byte("[defaults]\ndelivery = 'quick'\n[pool]\nkeep_idle = -1\n")
+	original := []byte("[defaults]\ndelivery = 'quick'\nmax_workers = -1\n")
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -86,6 +112,37 @@ func TestConfigSetRejectsNewErrorAlongsideTwoExistingErrors(t *testing.T) {
 	data, err := os.ReadFile(path)
 	if err != nil || !bytes.Equal(data, original) {
 		t.Fatalf("rejected edit changed the original invalid config: %q err=%v", data, err)
+	}
+}
+
+func TestConfigEditsCanRepairMultipleInvalidSettings(t *testing.T) {
+	for _, edits := range [][][]string{
+		{{"config", "set", "delivery", "local"}, {"config", "set", "max_workers", "2"}},
+		{{"config", "set", "max_workers", "2"}, {"config", "set", "delivery", "local"}},
+	} {
+		t.Run(edits[0][2], func(t *testing.T) {
+			root := t.TempDir()
+			repo := filepath.Join(root, "repo")
+			initRepo(t, repo)
+			home := filepath.Join(root, "posse")
+			path := filepath.Join(home, "config.toml")
+			if err := os.MkdirAll(home, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte("[defaults]\ndelivery = 'quick'\nmax_workers = -1\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			service := testService(home, herdr.NewFake())
+			t.Chdir(repo)
+			for _, args := range edits {
+				if code, output := runCLI(t, service, args...); code != 0 {
+					t.Fatalf("could not repair %v while another setting was invalid: %d %s", args, code, output)
+				}
+			}
+			if code, output := runCLI(t, service, "config", "show"); code != 0 {
+				t.Fatalf("config remained invalid after both repairs: %d %s", code, output)
+			}
+		})
 	}
 }
 
@@ -178,6 +235,106 @@ func TestConfigUserOnlyBoundaryForPaneRoles(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(home, "projects", "shop", "config.toml")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestConfigUserOnlyApprovalIsRecordedForLeadOnly(t *testing.T) {
+	root := t.TempDir()
+	repo := filepath.Join(root, "repo")
+	initRepo(t, repo)
+	home := filepath.Join(root, "posse")
+	db, err := store.Open(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	project, err := db.CreateProject(context.Background(), "shop", repo, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetProjectLead(context.Background(), project.ID, "w1", "w1:p1", "posse:shop:lead"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.CreateTask(context.Background(), project.ID, store.Task{Seq: 1, Type: "research", Title: "Config", State: store.StateActive, MergeMode: "local", PaneID: "w1:p2"}); err != nil {
+		t.Fatal(err)
+	}
+	service := testService(home, herdr.NewFake())
+	output, errorsOut := &bytes.Buffer{}, &bytes.Buffer{}
+	cli := service.CLI()
+	cli.Out, cli.ErrOut = output, errorsOut
+	t.Chdir(repo)
+	run := func(wantCode int, wantError string, args ...string) {
+		t.Helper()
+		output.Reset()
+		errorsOut.Reset()
+		if code := cli.Run(args); code != wantCode || (wantError != "" && !strings.Contains(output.String()+errorsOut.String(), wantError)) {
+			t.Fatalf("posse %v: code=%d stdout=%s stderr=%s; want code %d, error %q", args, code, output, errorsOut, wantCode, wantError)
+		}
+	}
+	projectPath := filepath.Join(home, "projects", "shop", "config.toml")
+	t.Setenv("HERDR_PANE_ID", "w1:p1")
+	for _, args := range [][]string{
+		{"config", "set", "autonomy.merge", "auto", "--project", "shop"},
+		{"config", "set", "autonomy.merge", "auto", "--project", "shop", "--user-approved", "  "},
+		{"config", "unset", "autonomy.merge", "--project", "shop"},
+		{"config", "unset", "autonomy.merge", "--project", "shop", "--user-approved", "  "},
+	} {
+		run(1, "user_only", args...)
+	}
+	if _, err := os.Stat(projectPath); !os.IsNotExist(err) {
+		t.Fatalf("refused Lead command wrote config: %v", err)
+	}
+	quote := "set auto merge for this repo"
+	run(0, "", "config", "set", "autonomy.merge", "auto", "--project", "shop", "--user-approved", quote)
+	var projectID int64
+	var key, action, value, recordedQuote string
+	if err := db.QueryRowContext(context.Background(), `SELECT project_id,key,action,value,user_quote FROM config_approvals ORDER BY id DESC LIMIT 1`).Scan(&projectID, &key, &action, &value, &recordedQuote); err != nil {
+		t.Fatal(err)
+	}
+	if projectID != project.ID || key != "autonomy.merge" || action != "set" || value != "auto" || recordedQuote != quote {
+		t.Fatalf("recorded approval = %d %q %q %q %q", projectID, key, action, value, recordedQuote)
+	}
+	run(0, "", "config", "unset", "autonomy.merge", "--project", "shop", "--user-approved", "  unset  ")
+	var unsetValue *string
+	if err := db.QueryRowContext(context.Background(), `SELECT project_id,key,action,value,user_quote FROM config_approvals ORDER BY id DESC LIMIT 1`).Scan(&projectID, &key, &action, &unsetValue, &recordedQuote); err != nil {
+		t.Fatal(err)
+	}
+	if projectID != project.ID || key != "autonomy.merge" || action != "unset" || unsetValue != nil || recordedQuote != "  unset  " {
+		t.Fatalf("recorded unset approval = %d %q %q %v %q", projectID, key, action, unsetValue, recordedQuote)
+	}
+	var count int
+	if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM config_approvals`).Scan(&count); err != nil || count != 2 {
+		t.Fatalf("Lead approval count = %d, %v", count, err)
+	}
+	run(1, "config_invalid", "config", "set", "autonomy.merge", "not-a-mode", "--project", "shop", "--user-approved", quote)
+	run(0, "", "config", "set", "notify.command", `"true"`, "--user-approved", quote)
+	if err := db.QueryRowContext(context.Background(), `SELECT project_id,key,action,value,user_quote FROM config_approvals ORDER BY id DESC LIMIT 1`).Scan(&projectID, &key, &action, &value, &recordedQuote); err != nil {
+		t.Fatal(err)
+	}
+	if projectID != project.ID || key != "notify.command" || action != "set" || value != `"true"` || recordedQuote != quote {
+		t.Fatalf("global approval = %d %q %q %q %q", projectID, key, action, value, recordedQuote)
+	}
+	t.Setenv("HERDR_PANE_ID", "")
+	run(0, "", "config", "set", "autonomy.merge", "auto", "--project", "shop")
+	run(0, "", "config", "unset", "autonomy.merge", "--project", "shop")
+	run(1, "config_invalid", "config", "unset", "defaults.gate")
+	run(1, "config_invalid", "config", "set", "gate", `['make check']`)
+	run(1, "config_invalid", "config", "unset", "gate")
+	if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM config_approvals`).Scan(&count); err != nil || count != 3 {
+		t.Fatalf("unexpected approval count = %d, %v", count, err)
+	}
+	before, err := os.ReadFile(projectPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(context.Background(), `CREATE TRIGGER reject_config_approval BEFORE INSERT ON config_approvals BEGIN SELECT RAISE(ABORT, 'approval blocked'); END`); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HERDR_PANE_ID", "w1:p1")
+	run(1, "approval blocked", "config", "set", "autonomy.merge", "auto", "--project", "shop", "--user-approved", quote)
+	after, err := os.ReadFile(projectPath)
+	if err != nil || !bytes.Equal(after, before) {
+		t.Fatalf("failed approval changed config: before=%q after=%q err=%v", before, after, err)
 	}
 }
 

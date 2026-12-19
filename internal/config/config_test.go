@@ -26,6 +26,68 @@ func TestKnowledgeEnabledByDefaultAndExplicitFalse(t *testing.T) {
 	}
 }
 
+func TestLoadMergesProjectOverridesAndPrependsDispatchRules(t *testing.T) {
+	home := t.TempDir()
+	global := `[identity.lead]
+name = "Lead"
+language = "vi"
+
+[defaults]
+max_workers = 5
+delivery = "pr"
+gate = ["go test ./..."]
+
+[profiles.deep]
+kind = "claude"
+model = "opus"
+
+[profiles.fast]
+kind = "codex"
+
+[[dispatch]]
+type = "review"
+use = "deep"
+
+[dispatch.default]
+use = "deep"
+`
+	project := `[defaults]
+delivery = "local"
+gate = ["go test ./...", "go vet ./..."]
+
+[autonomy]
+merge = "auto"
+
+[[dispatch]]
+type = "change"
+use = "fast"
+`
+	writeConfig(t, filepath.Join(home, "config.toml"), global)
+	writeConfig(t, filepath.Join(home, "projects", "shop", "config.toml"), project)
+	cfg, err := Load(home, "shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Defaults.MaxWorkers != 5 || cfg.Defaults.Delivery != "local" || !reflect.DeepEqual(cfg.Warnings, []string{"ignored removed config keys: defaults.gate"}) {
+		t.Fatalf("merged defaults = %#v", cfg.Defaults)
+	}
+	if cfg.Identity.Lead.Name != "Lead" || cfg.Identity.Lead.Language != "vi" {
+		t.Fatalf("merged Identity = %#v", cfg.Identity.Lead)
+	}
+	if len(cfg.Dispatch) != 2 || cfg.Dispatch[0].Type != "change" || cfg.Dispatch[1].Type != "review" {
+		t.Fatalf("Dispatch Rules = %#v", cfg.Dispatch)
+	}
+	if cfg.DispatchDefault.Use != "deep" {
+		t.Fatalf("default Profile = %q", cfg.DispatchDefault.Use)
+	}
+	if cfg.Autonomy.Merge != "auto" {
+		t.Fatalf("merge grant = %#v", cfg.Autonomy)
+	}
+	if cfg.Kinds["claude"].Prepare != "claude-trust" || cfg.Kinds["codex"].AutoApproveArgs[0] != "--dangerously-bypass-approvals-and-sandbox" {
+		t.Fatalf("built-in Worker kinds were lost: %#v", cfg.Kinds)
+	}
+}
+
 func TestLeadDeliveryDefaultsByKind(t *testing.T) {
 	cfg, err := Load(t.TempDir(), "")
 	if err != nil {
