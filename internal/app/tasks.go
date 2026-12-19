@@ -61,9 +61,6 @@ func (s *Service) dispatch(ctx *axi.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := validateBriefIssueReferences(project, brief, targets); err != nil {
-		return briefError(err)
-	}
 	name := parsed.Flags["name"]
 	if name == "" {
 		name = defaultTaskName(brief.Title)
@@ -303,27 +300,6 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 				return err
 			}
 		}
-	}
-	issueTargets, err := projectTargets(ctx.Context, db, project)
-	if err != nil {
-		return err
-	}
-	if err := validateBriefIssueReferences(project, brief, issueTargets); err != nil {
-		return briefError(err)
-	}
-	ticketTargets := issueTargets
-	if project.IsWorkspace() {
-		taskIssueTargets := make([]repoTarget, 0, len(members))
-		for _, member := range members {
-			taskIssueTargets = append(taskIssueTargets, member.repoTarget)
-		}
-		if err := validateChangeIssueTargets(brief, taskIssueTargets); err != nil {
-			return briefError(err)
-		}
-		ticketTargets = taskIssueTargets
-	}
-	if err := validateTicketBlockers(ctx.Context, cfg, brief, ticketTargets); err != nil {
-		return err
 	}
 	targetBranch := ""
 	if !project.IsWorkspace() && brief.Type == "change" {
@@ -1161,7 +1137,7 @@ func workerProtocol(home string, project store.Project, task store.Task, brief d
 	}
 	if task.Type == "change" && !project.IsDirectory() {
 		if plan, err := task.AdmittedPlan(); err != nil || plan == nil || !plan.Launch.Profile.Attribution {
-			work += "\n\nCommit messages carry no agent attribution trailer such as `Co-Authored-By: Claude`; Posse refuses to push a Task commit that has one. Reword such a commit before publishing."
+			work += "\n\nCommit messages carry no agent attribution trailer such as `Co-Authored-By: Claude`. Reword such a commit before publishing."
 		}
 	}
 	work += "\n\nPrefer `--note-file <path|->` for Signal prose and use `-` for stdin. This avoids shell interpretation of Markdown backticks and `$`; positional Signal notes remain supported."

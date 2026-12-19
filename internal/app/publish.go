@@ -1,77 +1,20 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"os"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
-	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
-func refuseMergedTaskPullRequest(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, task store.Task, repo string) error {
-	prURL := task.PRURL
-	if repo != "" {
-		repos, err := db.TaskRepos(ctx, task.ID)
-		if err != nil {
-			return err
-		}
-		prURL = ""
-		for _, member := range repos {
-			if member.Repo == repo {
-				prURL = member.PRURL
-				break
-			}
-		}
-	}
-	if prURL == "" {
-		return nil
-	}
-	root := project.Root
-	if project.IsWorkspace() {
-		target, err := projectTarget(ctx, db, project, repo)
-		if err != nil {
-			return err
-		}
-		root = target.Root
-	}
-	forge, err := forgeForRepository(ctx, root, cfg, repo)
-	if err != nil {
-		return err
-	}
-	var state string
-	if forge.Kind == "gitlab" {
-		number, err := forgeReference(prURL, forge)
-		if err != nil {
-			return err
-		}
-		mr, err := gitlabMR(ctx, forge, number)
-		if err != nil {
-			return axi.Failure("pr_view_failed", "could not refresh the recorded merge request before publishing", true, err.Error())
-		}
-		state = mr.State
-	} else {
-		output, err := commandOutputArgs(ctx, forge.Root, "gh", "pr", "view", prURL, "--json", "state")
-		if err != nil {
-			return axi.Failure("pr_view_failed", "could not refresh the recorded pull request before publishing", true, strings.TrimSpace(output))
-		}
-		var pull struct {
-			State string `json:"state"`
-		}
-		if err := json.Unmarshal([]byte(output), &pull); err != nil {
-			return axi.Failure("pr_view_failed", "gh returned invalid pull request state", true, err.Error())
-		}
-		state = pull.State
-	}
-	if strings.EqualFold(state, "merged") {
-		return axi.Failure("pr_merged", "pull request merged; Task cannot publish another PR", false)
-	}
-	return nil
+type publishDescription struct {
+	summary, verification, proof, risk string
 }
 
 func remoteBranchHead(ctx context.Context, root, ref string) (string, error) {
@@ -97,7 +40,7 @@ func remoteBranchHead(ctx context.Context, root, ref string) (string, error) {
 // publish is the only supported direct delivery path for a normal PR-mode Worker.
 // It never accepts a branch, remote, refspec, or merge option from the caller.
 func (s *Service) publish(out *axi.Context, args []string) (returnErr error) {
-	parsed, err := parseArgs("publish", args, map[string]flagSpec{"repo": {}, "verify": {repeatable: true}, "proof": {repeatable: true}, "risk": {repeatable: true}, "summary-file": {}, "verify-file": {repeatable: true}, "proof-file": {repeatable: true}, "risk-file": {repeatable: true}, "refresh": {boolean: true}, "rewrite": {boolean: true}, "user-approved": {}})
+	parsed, err := parseArgs("publish", args, map[string]flagSpec{"repo": {}, "verify": {repeatable: true}, "proof": {repeatable: true}, "risk": {repeatable: true}, "summary-file": {}, "verify-file": {repeatable: true}, "proof-file": {repeatable: true}, "risk-file": {repeatable: true}, "rewrite": {boolean: true}, "user-approved": {}})
 	if err != nil {
 		return err
 	}
@@ -127,94 +70,44 @@ func (s *Service) publish(out *axi.Context, args []string) (returnErr error) {
 	if project.IsDirectory() {
 		return executionUnavailable(project)
 	}
-	plan, planErr := task.AdmittedPlan()
-	if planErr != nil {
-		return admittedPlanFailure(planErr)
-	}
-	if plan != nil && plan.Execution.Mode == "in-place" {
-		return axi.Failure("publish_refused", "in-place Tasks cannot publish or open a PR", false)
-	}
 	cfg, err := s.prepareTaskProject(out.Context, db, project, task.ID)
 	if err != nil {
 		return err
 	}
-	repoFilter := ""
-	if project.IsWorkspace() {
-		if rewrite {
-			return axi.Failure("publish_refused", "--rewrite supports single-repository Tasks only", false)
-		}
-		if parsed.Flags["repo"] == "" {
-			return axi.Failure("publish_refused", "workspace publishing requires --repo <member>", false)
-		}
-		repoFilter = parsed.Flags["repo"]
-	}
-	if err := refuseMergedTaskPullRequest(out.Context, db, project, cfg, task, repoFilter); err != nil {
-		return err
-	}
-	if task.Type != "change" || task.State != store.StateActive || task.Merging || task.WorktreePath == "" || task.Branch == "" {
-		return axi.Failure("publish_refused", "only an eligible PR-mode Change Task with its own Task branch can publish", false)
-	}
+	repoFilter := parsed.Flags["repo"]
 	cwd, err := currentDir()
-	if err != nil {
-		return axi.Failure("publish_refused", "could not resolve the current directory", false)
-	}
-	if len(parsed.Positionals) != 1 || strings.TrimSpace(parsed.Positionals[0]) == "" {
-		return axi.Usage("publish requires a Worker summary or --summary-file <path|->")
-	}
-	if !pathInside(cwd, task.WorktreePath) {
-		return axi.Failure("publish_refused", "publish must run inside this Worker's Task Sandbox", false)
+	if err != nil || task.WorktreePath == "" || !pathInside(cwd, task.WorktreePath) {
+		return axi.Usage("publish must run inside this Worker's Task Sandbox")
 	}
 	var member *memberMerge
 	if project.IsWorkspace() {
+		if rewrite {
+			return axi.Usage("--rewrite supports single-repository Tasks only")
+		}
 		members, err := workspaceMembers(out.Context, db, project, task)
 		if err != nil {
 			return err
 		}
 		for i := range members {
-			if members[i].repo.Repo == parsed.Flags["repo"] {
+			if members[i].repo.Repo == repoFilter {
 				member = &members[i]
 				break
 			}
 		}
 		if member == nil || member.repo.MergeMode != "pr" {
-			return axi.Failure("publish_refused", "only a PR-mode member named in this Task may be published", false)
+			return axi.Usage("publish requires --repo <PR member>")
 		}
 		project, task = member.project, member.task
-	} else {
-		if parsed.Flags["repo"] != "" || task.MergeMode != "pr" {
-			return axi.Failure("publish_refused", "only a PR-mode Change Task may be published without --repo", false)
-		}
-		root, err := gitTop(out.Context, "")
-		if err != nil || !samePath(root, task.WorktreePath) {
-			return axi.Failure("publish_refused", "publish must run at the Task Sandbox", false)
-		}
+	} else if repoFilter != "" || task.MergeMode != "pr" || task.Branch == "" {
+		return axi.Usage("publish requires a PR-mode Task branch")
 	}
-	if err := validatePublishable(out.Context, task); err != nil {
-		return axi.Failure("publish_refused", err.Error(), false)
-	}
-	branch, err := gitOutput(out.Context, task.WorktreePath, "symbolic-ref", "HEAD")
-	if err != nil || branch != "refs/heads/"+task.Branch {
-		return axi.Failure("publish_refused", "Sandbox must be checked out on its Task branch", false)
-	}
-	sha, err := gitOutput(out.Context, task.WorktreePath, "rev-parse", "HEAD")
+	ref := "refs/heads/" + task.Branch
+	sha, err := gitOutput(out.Context, task.WorktreePath, "rev-parse", "--verify", ref)
 	if err != nil {
-		return err
+		return axi.Failure("git_failed", "git rev-parse "+ref, true, err.Error())
 	}
-	branchHead, err := gitOutput(out.Context, task.WorktreePath, "rev-parse", "refs/heads/"+task.Branch)
+	forge, err := forgeForRepository(out.Context, project.Root, cfg, repoFilter)
 	if err != nil {
-		return err
-	}
-	if branchHead != sha {
-		return axi.Failure("publish_refused", "Task branch moved while publish was inspecting the Sandbox", true, "Retry `posse publish` after the branch settles")
-	}
-	if err := refuseAgentAttribution(out.Context, task.WorktreePath, sha, task); err != nil {
-		return err
-	}
-	forge, err := forgeForRepository(out.Context, project.Root, cfg, parsed.Flags["repo"])
-	if err != nil {
-		return err
-	}
-	if err := validateForgeMergeMethod(forge, cfg); err != nil {
 		return err
 	}
 	intent, err := s.startTaskAction(out.Context, db, project.ID, task.ID, "publish")
@@ -226,21 +119,15 @@ func (s *Service) publish(out *axi.Context, args []string) (returnErr error) {
 			returnErr = err
 		}
 	}()
-	ref := "refs/heads/" + task.Branch
-	previousRemoteHead, err := remoteBranchHead(out.Context, task.WorktreePath, ref)
-	if err != nil {
-		return axi.Failure("pr_remote_head_failed", "could not inspect the Task branch on origin before publishing", true, err.Error())
-	}
 	var pushOptions []string
-	if publishRewritesHistory(out.Context, task.WorktreePath, previousRemoteHead, sha) != rewrite {
-		if rewrite {
-			return axi.Failure("rewrite_not_needed", "publishing this head rewrites no published history", false, "Run `posse publish \"<summary>\"` without --rewrite")
-		}
-		return axi.Failure("publish_rewrite_required", "the local Task commit does not descend from the Task branch on origin; publishing would rewrite published history", false,
-			"If the User approved rewriting this Task's published history, run `posse publish --rewrite --user-approved \"<User's words>\" \"<summary>\"`",
-			"Otherwise restore the published commits into the Task branch and publish again")
-	}
 	if rewrite {
+		previousRemoteHead, err := remoteBranchHead(out.Context, task.WorktreePath, ref)
+		if err != nil {
+			return axi.Failure("git_failed", "git ls-remote origin "+ref, true, err.Error())
+		}
+		if _, err := gitOutput(out.Context, task.WorktreePath, "merge-base", "--is-ancestor", previousRemoteHead, sha); err == nil {
+			return axi.Failure("rewrite_not_needed", "publishing this head rewrites no published history", false, "Run `posse publish` without --rewrite")
+		}
 		published, err := db.WasVerifiedTaskHead(out.Context, task.ID, previousRemoteHead)
 		if err != nil {
 			return err
@@ -249,32 +136,21 @@ func (s *Service) publish(out *axi.Context, args []string) (returnErr error) {
 			return axi.Failure("publish_rewrite_refused", "the Task branch on origin is not the head Posse last published for this Task", false, "Ask the Lead to resolve the unknown commits on origin before rewriting")
 		}
 		pushOptions = append(pushOptions, "--force-with-lease="+ref+":"+previousRemoteHead)
-	}
-	if err := db.RecordPublishPrePushHead(out.Context, task.ID, parsed.Flags["repo"], previousRemoteHead); err != nil {
-		return err
-	}
-	if rewrite {
-		if err := recordBranchRewrite(out.Context, db, project, task, parsed.Flags["repo"], previousRemoteHead, sha, rewriteQuote); err != nil {
+		if err := recordBranchRewrite(out.Context, db, project, task, repoFilter, previousRemoteHead, sha, rewriteQuote); err != nil {
 			return err
 		}
 	}
 	if err := pushWithCredentialRetry(out.Context, task.WorktreePath, sha+":"+ref, pushOptions...); err != nil {
-		return axi.Failure("pr_push_failed", "could not push the Task branch", true, pushFailureHelp(out.Context, task.WorktreePath, err)...)
+		return axi.Failure("git_failed", "git push origin "+sha+":"+ref, true, pushFailureHelp(out.Context, task.WorktreePath, err)...)
 	}
-	// findOrCreate uses the expected tip to reject an existing PR on a moved head.
-	task.GatedSHA = sha // ephemeral until the Lead records the merge head.
 	description := publishDescription{
-		summary:       parsed.Positionals[0],
-		verification:  strings.Join(parsed.Repeated["verify"], "\n"),
-		proof:         strings.Join(parsed.Repeated["proof"], "\n\n"),
-		risk:          strings.Join(parsed.Repeated["risk"], "\n\n"),
-		refreshLegacy: parsed.Bool("refresh"),
+		summary:      cmp.Or(strings.TrimSpace(strings.Join(parsed.Positionals, " ")), task.Title),
+		verification: strings.Join(parsed.Repeated["verify"], "\n"),
+		proof:        strings.Join(parsed.Repeated["proof"], "\n\n"),
+		risk:         strings.Join(parsed.Repeated["risk"], "\n\n"),
 	}
-	prURL, _, err := s.findOrCreatePullRequest(out.Context, db, project, task, intent, forge, repoFilter, description, previousRemoteHead)
+	prURL, _, err := s.findOrCreatePullRequest(out.Context, db, project, task, intent, forge, repoFilter, description)
 	if err != nil {
-		return err
-	}
-	if err := validateWorkerPullRequest(out.Context, project, task, forge, prURL, sha); err != nil {
 		return err
 	}
 	if member == nil {
@@ -285,7 +161,7 @@ func (s *Service) publish(out *axi.Context, args []string) (returnErr error) {
 			return err
 		}
 	}
-	help := "Run `posse signal done \"<summary>\" --pr " + prURL + "` after committing and ensuring a clean worktree"
+	help := "Run `posse signal done \"<summary>\" --pr " + prURL + "`"
 	result := axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "pr_url", Value: prURL}}
 	if member != nil {
 		member.repo.PRURL = prURL
@@ -301,17 +177,6 @@ func (s *Service) publish(out *axi.Context, args []string) (returnErr error) {
 		result = append(result, checklist...)
 	}
 	return out.Print(append(result, axi.Field{Key: "help", Value: []any{help}}))
-}
-
-// publishRewritesHistory reports whether pushing head would drop commits
-// already on origin, including a remote head missing locally.
-func publishRewritesHistory(ctx context.Context, worktree, remoteHead, head string) bool {
-	return remoteHead != "" && !gitAncestor(ctx, worktree, remoteHead, head)
-}
-
-func gitAncestor(ctx context.Context, root, ancestor, descendant string) bool {
-	_, err := gitOutput(ctx, root, "merge-base", "--is-ancestor", ancestor, descendant)
-	return err == nil
 }
 
 // Check the remote branch as well as the forge's source repository, branch,
@@ -423,26 +288,4 @@ func pushFailureHelp(ctx context.Context, worktree string, pushErr error) []stri
 		return append(help, "git has no credential helper for https://github.com; configure one such as `gh auth setup-git`")
 	}
 	return append(help, fmt.Sprintf("git credential helper %q returned no credentials; run `gh auth status` and `printf 'protocol=https\\nhost=github.com\\n\\n' | git credential fill` in this pane, then retry `posse publish`", helper))
-}
-
-func validatePublishable(ctx context.Context, task store.Task) error {
-	if task.WorktreePath == "" || task.BaseRef == "" {
-		return fmt.Errorf("change Task has no worktree or base ref")
-	}
-	count, err := commitsAheadOfBase(ctx, task.WorktreePath, task.BaseRef)
-	if err != nil {
-		return err
-	}
-	ahead, err := strconv.Atoi(count)
-	if err != nil || ahead < 1 {
-		return fmt.Errorf("branch has no commits ahead of %s", task.BaseRef)
-	}
-	status, err := gitStatusOutput(ctx, task.WorktreePath, "--porcelain")
-	if err != nil {
-		return err
-	}
-	if status != "" {
-		return fmt.Errorf("worktree is not clean")
-	}
-	return nil
 }
