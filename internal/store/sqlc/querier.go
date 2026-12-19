@@ -16,7 +16,6 @@ type Querier interface {
 	AllocateLeadLaunch(ctx context.Context, id int64) (int64, error)
 	AllocateTaskLaunch(ctx context.Context, arg AllocateTaskLaunchParams) (int64, error)
 	AllocateTaskSequence(ctx context.Context, projectID int64) (int64, error)
-	BindPRBodyMarker(ctx context.Context, arg BindPRBodyMarkerParams) (sql.Result, error)
 	BreakSandbox(ctx context.Context, arg BreakSandboxParams) error
 	ClearDownProjectLead(ctx context.Context, id int64) error
 	ClearProjectLead(ctx context.Context, id int64) error
@@ -50,8 +49,6 @@ type Querier interface {
 	OpenNoticeCount(ctx context.Context, projectID int64) (int64, error)
 	OpenNotices(ctx context.Context, projectID int64) ([]OpenNoticesRow, error)
 	OpenTaskSummaries(ctx context.Context, projectID int64) ([]OpenTaskSummariesRow, error)
-	PRBodyMarkerByTaskRepo(ctx context.Context, arg PRBodyMarkerByTaskRepoParams) (PRBodyMarkerByTaskRepoRow, error)
-	PRBodyMarkersByTask(ctx context.Context, taskID int64) ([]PRBodyMarkersByTaskRow, error)
 	ProjectByID(ctx context.Context, id int64) (Project, error)
 	ProjectByLeadPane(ctx context.Context, leadPaneID string) (Project, error)
 	ProjectByName(ctx context.Context, name string) (Project, error)
@@ -97,7 +94,6 @@ type Querier interface {
 	UpdateTaskObservation(ctx context.Context, arg UpdateTaskObservationParams) error
 	UpdateTaskSandbox(ctx context.Context, arg UpdateTaskSandboxParams) error
 	UpdateTaskWorkspace(ctx context.Context, arg UpdateTaskWorkspaceParams) error
-	UpsertPRBodyMarker(ctx context.Context, arg UpsertPRBodyMarkerParams) error
 }
 
 var _ Querier = (*Queries)(nil)

@@ -37,23 +37,7 @@ func commandOutputArgs(ctx context.Context, cwd, name string, args ...string) (s
 }
 
 func commandOutputArgsWithTimeout(ctx context.Context, timeout time.Duration, cwd, name string, args ...string) (string, error) {
-	commandContext := ctx
-	cancel := func() {}
-	if timeout > 0 {
-		commandContext, cancel = context.WithTimeout(ctx, timeout)
-	}
-	defer cancel()
-	command := execgroup.CommandContext(commandContext, externalCommandPath(name), args...)
-	command.Dir = cwd
-	command.Env = externalCommandEnvironment(name)
-	output, err := command.CombinedOutput()
-	if commandContext.Err() != nil {
-		if errors.Is(commandContext.Err(), context.DeadlineExceeded) {
-			return string(output), fmt.Errorf("%s timed out after %s: %w", name, timeout, context.DeadlineExceeded)
-		}
-		return string(output), commandContext.Err()
-	}
-	return string(output), err
+	return runExternalCommand(ctx, timeout, cwd, nil, false, name, args...)
 }
 
 func commandStdoutArgs(ctx context.Context, cwd, name string, args ...string) (string, error) {
@@ -61,7 +45,10 @@ func commandStdoutArgs(ctx context.Context, cwd, name string, args ...string) (s
 }
 
 func commandStdoutArgsWithEnv(ctx context.Context, cwd string, extraEnv []string, name string, args ...string) (string, error) {
-	timeout := timeoutForExternalCommand(name, args)
+	return runExternalCommand(ctx, timeoutForExternalCommand(name, args), cwd, extraEnv, true, name, args...)
+}
+
+func runExternalCommand(ctx context.Context, timeout time.Duration, cwd string, extraEnv []string, stdoutOnly bool, name string, args ...string) (string, error) {
 	commandContext := ctx
 	cancel := func() {}
 	if timeout > 0 {
@@ -78,16 +65,21 @@ func commandStdoutArgsWithEnv(ctx context.Context, cwd string, extraEnv []string
 		}
 	}
 	var stdout, stderr bytes.Buffer
-	command.Stdout = &stdout
-	command.Stderr = &stderr
+	command.Stdout, command.Stderr = &stdout, &stdout
+	if stdoutOnly || name == "gh" || name == "glab" {
+		command.Stderr = &stderr
+	}
 	err := command.Run()
+	if !stdoutOnly && (err != nil || commandContext.Err() != nil) {
+		stdout.Write(stderr.Bytes())
+	}
 	if commandContext.Err() != nil {
 		if errors.Is(commandContext.Err(), context.DeadlineExceeded) {
 			return stdout.String(), fmt.Errorf("%s timed out after %s: %w", name, timeout, context.DeadlineExceeded)
 		}
 		return stdout.String(), commandContext.Err()
 	}
-	if err != nil && stderr.Len() > 0 {
+	if stdoutOnly && err != nil && stderr.Len() > 0 {
 		err = fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
 	}
 	return stdout.String(), err

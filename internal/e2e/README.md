@@ -31,4 +31,4 @@ Run the suite with Go, Git, Herdr, and Python 3 on `PATH`:
 go test -tags=e2e ./internal/e2e -run '^TestContract' -count=1 -v
 ```
 
-The PR gate runs them as its `e2e` job (`scripts/preflight.sh contract`); a push to `main` runs them with every other E2E test.
+A pull request runs the ones that execute the code it changes (see `docs/testing.md`); a push to `main` runs them with every other E2E test.

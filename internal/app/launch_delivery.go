@@ -77,54 +77,6 @@ func (s *Service) retryPendingLaunches(ctx context.Context, db *store.DB, projec
 // refillQueuedTasks reuses the admitted plan and the normal spawn-intent
 // launcher. ClaimQueuedTask reserves both capacity and the Task branch
 // atomically before the launcher can allocate scratch, a Sandbox or a pane.
-func queuedTaskBlockerWaitReason(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, plan *store.Plan) (string, error) {
-	if plan == nil {
-		return "", nil
-	}
-	var briefBytes []byte
-	for _, input := range plan.Inputs {
-		if input.Role == "brief" {
-			briefBytes = input.Bytes
-			break
-		}
-	}
-	if len(briefBytes) == 0 {
-		return "", fmt.Errorf("queued Task has no frozen Brief input")
-	}
-	brief, err := dispatch.ParseHistoricalBriefText(string(briefBytes))
-	if err != nil {
-		return "", err
-	}
-	if brief.Type != "change" || len(issueReferences(brief)) == 0 {
-		return "", nil
-	}
-	targets, err := projectTargets(ctx, db, project)
-	if err != nil {
-		return "", err
-	}
-	if project.IsWorkspace() {
-		selected := make(map[string]bool, len(plan.Execution.Members))
-		for _, member := range plan.Execution.Members {
-			selected[member.Name] = true
-		}
-		filtered := targets[:0]
-		for _, target := range targets {
-			if selected[target.Name] {
-				filtered = append(filtered, target)
-			}
-		}
-		targets = filtered
-	}
-	if err := validateTicketBlockers(ctx, cfg, brief, targets); err != nil {
-		var failure *axi.Error
-		if errors.As(err, &failure) {
-			return failure.Message, nil
-		}
-		return err.Error(), nil
-	}
-	return "", nil
-}
-
 const queuedDeclineRecheck = 2 * time.Minute
 
 // refillQueuedTasks admits queued Tasks into free Worker slots. It returns how
@@ -369,20 +321,6 @@ func (s *Service) admitQueuedTask(ctx context.Context, db *store.DB, home string
 	members, err := frozenTaskMembers(project, queued, plan, targets)
 	if err != nil {
 		return false, err
-	}
-	if project.IsWorkspace() {
-		targets = targets[:0]
-		for _, member := range members {
-			targets = append(targets, member.repoTarget)
-		}
-	}
-	if err := validateTicketBlockers(ctx, cfg, brief, targets); err != nil {
-		reason := err.Error()
-		var failure *axi.Error
-		if errors.As(err, &failure) {
-			reason = failure.Message
-		}
-		return false, db.RecordQueuedTaskDecline(ctx, queued.ID, reason)
 	}
 	branch := store.TaskBranchName(queued.Seq)
 	checkBranch := s.checkQueuedBranch

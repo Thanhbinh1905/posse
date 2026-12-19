@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,23 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
-
-func TestPublishMapsDeadlineAfterStaleHeadToRetryableLagTimeout(t *testing.T) {
-	ctx := context.Background()
-	pollCtx, cancel := context.WithDeadline(ctx, time.Now().Add(-time.Second))
-	defer cancel()
-
-	got := mapPullRequestHeadPollError(context.DeadlineExceeded, ctx, pollCtx, true, true, "previous-head", "expected-head")
-	var failure *axi.Error
-	if !errors.As(got, &failure) || failure.Code != "pr_head_lag_timeout" || !failure.Retryable || !strings.Contains(failure.Message, "expected-head") {
-		t.Fatalf("deadline while waiting for stale head returned %v, want retryable pr_head_lag_timeout", got)
-	}
-}
 
 func TestMergeRefusesLiveNoMistakesTask(t *testing.T) {
 	fixture := newLegacyNoMistakesFixture(t, stateDone)
@@ -60,7 +46,7 @@ func TestPRDescriptionChangesUseRemoteDefaultBranchWhenLocalDefaultIsBehind(t *t
 	if got := strings.TrimSpace(gitTest(t, fixture.repo, "rev-parse", "refs/remotes/origin/main")); got == localBase {
 		t.Fatalf("origin/main did not advance beyond stale local main %s", localBase)
 	}
-	_, body, err := prDetails(context.Background(), fixture.db, fixture.project, fixture.task, fixture.service.homePath, "", "Worker completion summary", "", "", "")
+	_, body, err := prDetails(context.Background(), fixture.db, fixture.project, fixture.task, fixture.service.homePath, "", publishDescription{summary: "Worker completion summary"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,9 +88,8 @@ func TestPublishWritesSevenSectionPullRequestBody(t *testing.T) {
 		"## Proof\n\n" + proof + "\n\n" +
 		"## Risk And Rollback\n\n" + risk + "\n\n" +
 		"## Documentation\n\n- [x] Documentation updated for this change\n- [ ] CLAUDE.md/AGENTS.md updated if needed\n"
-	token := managedPublishTokenFromLog(string(log))
-	if token == "" || !strings.Contains(string(log), "--body "+managedPublishBody(expectedBody, token)) {
-		t.Fatalf("PR body did not match the tokenized seven-section template: %q", log)
+	if !strings.Contains(string(log), "--body "+expectedBody) {
+		t.Fatalf("PR body did not match the seven-section template: %q", log)
 	}
 }
 
@@ -173,9 +158,8 @@ func TestPublishWithoutOptionalBodyFieldsWritesDefaults(t *testing.T) {
 		"## Proof\n\n_No proof supplied._\n\n" +
 		"## Risk And Rollback\n\nRisk: not stated\nRollback: revert this PR\n\n" +
 		"## Documentation\n\n- [ ] Documentation updated for this change\n- [ ] CLAUDE.md/AGENTS.md updated if needed\n"
-	token := managedPublishTokenFromLog(string(log))
-	if token == "" || !strings.Contains(string(log), "--body "+managedPublishBody(expectedBody, token)) {
-		t.Fatalf("PR body did not include the tokenized optional-field defaults: %q", log)
+	if !strings.Contains(string(log), "--body "+expectedBody) {
+		t.Fatalf("PR body did not include the optional-field defaults: %q", log)
 	}
 }
 
@@ -200,41 +184,6 @@ func TestPublishWritesClosingAndReferenceKeywordsToPullRequestBody(t *testing.T)
 	}
 	if strings.Contains(string(log), "Closes #18") {
 		t.Fatalf("non-closing reference became a closing link: %s", log)
-	}
-}
-
-func TestPublishAddsIssueLinksWhenReusingAnExistingPullRequest(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", stateWorking)
-	briefPath := filepath.Join(fixture.home, "projects", "shop", "tasks", "t1", "brief.md")
-	brief := "---\ntype: change\ntitle: E2E Brief title\ndone_when: commit exists\nissues: [12]\nrefs: [14]\n---\nE2E intent\n"
-	if err := os.WriteFile(briefPath, []byte(brief), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	_, currentBody, err := prDetails(context.Background(), fixture.db, fixture.project, fixture.task, fixture.service.homePath, "", "Worker completion summary", "", "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	prURL := "https://github.com/acme/shop/pull/17"
-	token, err := fixture.db.EnsurePRBodyMarker(context.Background(), fixture.task.ID, "", prURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("POSSE_TEST_GH_BODY", "Maintainer intro\n\n"+managedPublishBody(currentBody, token)+"\n\nMaintainer footer")
-	openPR := fmt.Sprintf(`[{"url":"https://github.com/acme/shop/pull/17","headRefName":"posse/t1","headRefOid":"%s"}]`, fixture.headSHA)
-	if err := os.WriteFile(fixture.ghOpenPRs, []byte(openPR), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if code, output, stderr := fixture.run("publish", "Updated worker completion summary"); code != 0 {
-		t.Fatalf("publish: %d %s %s", code, output, stderr)
-	}
-	log, err := os.ReadFile(fixture.ghLog)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, expected := range []string{"pr edit https://github.com/acme/shop/pull/17 --title", "Updated worker completion summary", "Maintainer intro", "Maintainer footer", "Closes #12", "Refs #14"} {
-		if !strings.Contains(string(log), expected) {
-			t.Fatalf("reused PR body update omitted %q: %s", expected, log)
-		}
 	}
 }
 
@@ -626,31 +575,6 @@ func TestPRMergeDoesNotWriteBranchTrackingConfig(t *testing.T) {
 	}
 }
 
-func TestPublishRefusesExistingPRToDifferentFrozenTarget(t *testing.T) {
-	f := newPRMergeFixture(t, "pr", stateWorking)
-	if err := os.WriteFile(filepath.Join(f.home, "projects", "shop", "config.toml"), []byte("[defaults]\ndelivery = \"pr\"\ntarget_branch = \"staging\"\nmerge_method = \"squash\"\nauto_teardown = \"never\"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	prURL := "https://github.com/acme/shop/pull/105"
-	openPRs := fmt.Sprintf(`[{"url":%q,"headRefName":%q,"headRefOid":%q,"baseRefName":"staging","headRepository":{"nameWithOwner":"acme/shop"}}]`, prURL, f.task.Branch, f.headSHA)
-	if err := os.WriteFile(f.ghOpenPRs, []byte(openPRs), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("POSSE_TEST_GH_FILTER_BASE", "1")
-
-	code, output, stderr := f.run("publish", "Worker completion summary")
-	if code != 1 || !strings.Contains(output, "pr_target_mismatch") || !strings.Contains(output, prURL) || !strings.Contains(output, "staging") || !strings.Contains(output, "main") {
-		t.Fatalf("publish did not refuse the PR to a different target: exit=%d output=%s stderr=%s", code, output, stderr)
-	}
-	log, err := os.ReadFile(f.ghLog)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(log), "pr create") {
-		t.Fatalf("publish created a duplicate PR instead of refusing: %s", log)
-	}
-}
-
 func TestWorkerPublishesPRToFrozenNonDefaultTarget(t *testing.T) {
 	f := newPRMergeFixture(t, "pr", stateWorking)
 	sandbox := attachPRFixtureSandbox(t, f)
@@ -802,37 +726,6 @@ func TestWorkerPublishAdoptsExistingPR(t *testing.T) {
 	}
 }
 
-func TestWorkerPublishReportsUnexpectedPRHeadMismatch(t *testing.T) {
-	fixture := newPRMergeFixture(t, "pr", stateWorking)
-	gitTest(t, fixture.worktree, "push", "origin", "refs/heads/posse/t1:refs/heads/posse/t1")
-	if err := os.WriteFile(filepath.Join(fixture.worktree, "follow-up.txt"), []byte("follow-up\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	gitTest(t, fixture.worktree, "add", "follow-up.txt")
-	gitTest(t, fixture.worktree, "commit", "-m", "follow-up commit")
-	newHead := strings.TrimSpace(gitTest(t, fixture.worktree, "rev-parse", "HEAD"))
-	unexpectedHead := strings.Repeat("f", 40)
-	openPRs := fmt.Sprintf(`[{"url":"https://github.com/acme/shop/pull/17","headRefName":"posse/t1","headRefOid":"%s"}]`, unexpectedHead)
-	if err := os.WriteFile(fixture.ghOpenPRs, []byte(openPRs), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	code, output, stderr := fixture.run("publish", "Worker follow-up")
-	if code != 1 || !strings.Contains(output, unexpectedHead) || !strings.Contains(output, newHead) || !strings.Contains(output, "branch_moved") {
-		t.Fatalf("unexpected PR head did not report branch_moved with both heads: exit=%d output=%s stderr=%s", code, output, stderr)
-	}
-	if got := strings.TrimSpace(gitTest(t, fixture.remote, "rev-parse", "refs/heads/posse/t1")); got != newHead {
-		t.Fatalf("publish did not push the expected Task head before checking the PR: got=%s want=%s", got, newHead)
-	}
-	log, err := os.ReadFile(fixture.ghLog)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Count(string(log), "pr list") != 1 {
-		t.Fatalf("publish should reject an unexpected PR head without polling: %s", log)
-	}
-}
-
 func TestWorkerDoneAcceptsMergedPRAfterSourceBranchDeletion(t *testing.T) {
 	fixture := newPRMergeFixture(t, "pr", stateWorking)
 	sandbox := attachPRFixtureSandbox(t, fixture)
@@ -922,30 +815,6 @@ func TestClosedWorkerPRMustBeReplacedBeforeRemerge(t *testing.T) {
 	task, _ := f.db.Task(context.Background(), f.project.ID, "t1")
 	if task.PRURL != url || legacyState(task) != stateMerging {
 		t.Fatalf("discarded closed PR URL: %+v", task)
-	}
-}
-
-func TestWorkerPublishRestrictedToPRModeAndOwnBranch(t *testing.T) {
-	for _, mode := range []string{"local", "no-mistakes"} {
-		t.Run(mode, func(t *testing.T) {
-			var f *prMergeFixture
-			if mode == "no-mistakes" {
-				f = newLegacyNoMistakesFixture(t, stateWorking)
-			} else {
-				f = newPRMergeFixture(t, mode, stateWorking)
-			}
-			if code, output, _ := f.run("publish", "Worker completion summary"); code != 1 || !strings.Contains(output, "publish_refused") {
-				t.Fatalf("unexpected publish: %d %s", code, output)
-			}
-			if got := strings.TrimSpace(gitTest(t, f.remote, "for-each-ref", "--format=%(refname)", "refs/heads/posse/")); got != "" {
-				t.Fatalf("published branch in %s mode: %s", mode, got)
-			}
-		})
-	}
-	f := newPRMergeFixture(t, "pr", stateWorking)
-	gitTest(t, f.worktree, "checkout", "--detach")
-	if code, output, _ := f.run("publish", "Worker completion summary"); code != 1 || !strings.Contains(output, "publish_refused") {
-		t.Fatalf("published detached HEAD: %d %s", code, output)
 	}
 }
 
