@@ -30,7 +30,7 @@ func TestBudgetConfigIsExposedBySchema(t *testing.T) {
 func TestBudgetConfigAndBriefOverride(t *testing.T) {
 	f := newPreferenceSetFixture(t)
 	path := filepath.Join(f.home, "projects", "shop", "config.toml")
-	if err := os.WriteFile(path, []byte("[budget]\ndaily_tokens = 4000\ntask_tokens = 2500\n"), 0o600); err != nil {
+	if err := writeFile(path, []byte("[budget]\ndaily_tokens = 4000\ntask_tokens = 2500\n")); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := config.Load(f.home, "shop")
@@ -106,7 +106,7 @@ func TestBudgetCrossingsRaiseOneNoticeAndDecisionPerScopeWithoutStoppingWorker(t
 	if _, err := db.ExecContext(ctx, `UPDATE tasks SET agent_session=?,agent_session_kind='pi' WHERE project_id=? AND seq=1`, `{"session_id":"`+sessionID+`"}`, f.project.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(f.home, "projects", "shop", "config.toml"), []byte("[budget]\ndaily_tokens = 70\ntask_tokens = 80\n"), 0o600); err != nil {
+	if err := writeFile(filepath.Join(f.home, "projects", "shop", "config.toml"), []byte("[budget]\ndaily_tokens = 70\ntask_tokens = 80\n")); err != nil {
 		t.Fatal(err)
 	}
 	service := testService(f.home, nil)
@@ -353,7 +353,7 @@ func TestUnknownUsageDoesNotTriggerTaskBudget(t *testing.T) {
 	if _, err := db.ExecContext(ctx, `UPDATE tasks SET agent_session='missing-session',agent_session_kind='codex' WHERE project_id=? AND seq=1`, f.project.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(f.home, "projects", "shop", "config.toml"), []byte("[budget]\ntask_tokens = 1\n"), 0o600); err != nil {
+	if err := writeFile(filepath.Join(f.home, "projects", "shop", "config.toml"), []byte("[budget]\ntask_tokens = 1\n")); err != nil {
 		t.Fatal(err)
 	}
 	t.Chdir(f.repo)
@@ -365,30 +365,6 @@ func TestUnknownUsageDoesNotTriggerTaskBudget(t *testing.T) {
 	notices, err := db.Notices(ctx, f.project.ID, true)
 	if err != nil || len(notices) != 0 {
 		t.Fatalf("unknown usage raised budget Notice: notices=%#v err=%v", notices, err)
-	}
-}
-
-func TestBudgetUsageSurvivesDatabaseRebuild(t *testing.T) {
-	f := newWorkerFixture(t)
-	ctx := context.Background()
-	db, err := store.Open(f.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	task, err := db.Task(ctx, f.project.ID, "t1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := db.RecordTaskBudgetUsage(ctx, f.project.ID, task.ID, 1, "session", "pi", time.Now().Format(time.DateOnly), 123); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.RebuildFromSnapshots(ctx, f.home); err != nil {
-		t.Fatal(err)
-	}
-	var tokens int64
-	if err := db.QueryRowContext(ctx, `SELECT SUM(tokens) FROM task_budget_usage WHERE task_id=?`, task.ID).Scan(&tokens); err != nil || tokens != 123 {
-		t.Fatalf("budget usage after rebuild = %d, %v", tokens, err)
 	}
 }
 

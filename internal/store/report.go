@@ -59,10 +59,7 @@ func (db *DB) RecordReportBundle(ctx context.Context, taskID int64, digest, mani
 		if currentDigest != digest || currentManifest != manifestJSON {
 			return fmt.Errorf("report bundle is immutable; the finalized Report or attachments have changed")
 		}
-		if err := tx.Commit(); err != nil {
-			return err
-		}
-		return db.PersistTask(ctx, taskID)
+		return tx.Commit()
 	}
 	if State(state) != StateActive {
 		return fmt.Errorf("cannot finalize a Report bundle for a closed Research Task")
@@ -70,10 +67,7 @@ func (db *DB) RecordReportBundle(ctx context.Context, taskID int64, digest, mani
 	if _, err := tx.ExecContext(ctx, `UPDATE tasks SET report_digest=?,report_manifest_json=?,updated_at=? WHERE id=? AND report_digest=''`, digest, manifestJSON, time.Now().UnixMilli(), taskID); err != nil {
 		return err
 	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	return db.PersistTask(ctx, taskID)
+	return tx.Commit()
 }
 
 func (db *DB) RecordReportReview(ctx context.Context, reportTaskID, reviewTaskID int64, digest, verdict string) (ReportReview, error) {
@@ -87,9 +81,6 @@ func (db *DB) RecordReportReview(ctx context.Context, reportTaskID, reviewTaskID
 		return ReportReview{}, err
 	}
 	if err := tx.Commit(); err != nil {
-		return ReportReview{}, err
-	}
-	if err := db.PersistTask(ctx, reportTaskID); err != nil {
 		return ReportReview{}, err
 	}
 	return review, nil
@@ -234,9 +225,6 @@ func (db *DB) AcceptReport(ctx context.Context, reportTaskID int64, digest, reco
 		return ReportAcceptance{}, err
 	}
 	if err := tx.Commit(); err != nil {
-		return ReportAcceptance{}, err
-	}
-	if err := db.PersistTask(ctx, reportTaskID); err != nil {
 		return ReportAcceptance{}, err
 	}
 	return acceptance, nil

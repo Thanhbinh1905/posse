@@ -179,10 +179,5 @@ func (db *DB) ReviseTaskPlans(ctx context.Context, revisions []TaskPlanRevision)
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	for _, revision := range prepared {
-		if err := db.PersistTask(ctx, revision.Task.ID); err != nil {
-			return err
-		}
-	}
 	return nil
 }

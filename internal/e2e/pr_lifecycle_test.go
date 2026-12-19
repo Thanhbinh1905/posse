@@ -122,7 +122,7 @@ func TestPublishRefreshesReusedPRMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 	t205PRBodyMarkerCases(t)
-	t208SnapshotRebuildCases(t)
+	t208MarkerLossCases(t)
 }
 
 func readTestFile(t *testing.T, path string) string {

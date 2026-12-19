@@ -181,7 +181,7 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 		fmt.Fprintf(ctx.ErrOut, "Signal recorded; Project maintenance deferred: %v. Do not resend the Signal; Watch and the next posse command retry the maintenance, so act on this error only if it repeats.\n", normalizeCommandError(store.WithoutBusy(err)))
 	}
 	if err := s.regenerateProjects(maintenanceCtx, db); err != nil && !store.IsOnlyBusy(err) {
-		fmt.Fprintf(ctx.ErrOut, "Signal recorded; Project snapshot deferred: %v\n", normalizeCommandError(store.WithoutBusy(err)))
+		fmt.Fprintf(ctx.ErrOut, "Signal recorded; projects.md update deferred: %v\n", normalizeCommandError(store.WithoutBusy(err)))
 	}
 	return ctx.Print(result)
 }

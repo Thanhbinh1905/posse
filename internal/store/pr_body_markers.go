@@ -64,9 +64,6 @@ func (db *DB) EnsurePRBodyMarker(ctx context.Context, taskID int64, repo, prURL 
 	if err := tx.Commit(); err != nil {
 		return "", err
 	}
-	if err := db.PersistTask(ctx, taskID); err != nil {
-		return "", err
-	}
 	return token, nil
 }
 
@@ -81,11 +78,11 @@ func (db *DB) BindPRBodyMarker(ctx context.Context, taskID int64, repo, prURL, t
 		return err
 	}
 	if changed, _ := result.RowsAffected(); changed == 1 {
-		return db.PersistTask(ctx, taskID)
+		return nil
 	}
 	current, err := db.GetPRBodyMarker(ctx, taskID, repo)
 	if err == nil && current.PRURL == prURL && current.Token == token {
-		return db.PersistTask(ctx, taskID)
+		return nil
 	}
 	if err != nil {
 		return err

@@ -41,9 +41,6 @@ func TestHistoricalMultiIssuePublishKeepsClosingLinks(t *testing.T) {
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.db.PersistTask(context.Background(), task.ID); err != nil {
-		t.Fatal(err)
-	}
 
 	stored := filepath.Join(fixture.home, "projects", "shop", "tasks", "t1", "brief.md")
 	historical := strings.Replace(initial, "done_when: committed change exists\n", "done_when: committed change exists\nissues: [12, 16]\nrefs: [18]\n", 1)

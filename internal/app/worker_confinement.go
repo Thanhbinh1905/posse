@@ -304,7 +304,7 @@ func workerConfinementEnvironment(home, sandbox, scratch, taskHome, kind, mode s
 		return nil, err
 	}
 	databaseFiles = append(databaseFiles, signalFiles...)
-	if err := ensureWorkerLockFiles(home, taskHome, projectID, gitRepositories); err != nil {
+	if err := ensureWorkerLockFiles(home, gitRepositories); err != nil {
 		return nil, err
 	}
 	userHome, err := os.UserHomeDir()
@@ -520,13 +520,11 @@ func workerDatabaseFiles(home string) ([]string, error) {
 // ensureWorkerLockFiles creates every lock file a confined Worker command can
 // take. The Worker cannot create files outside its writable rules, and flock
 // needs only read access to an existing file.
-func ensureWorkerLockFiles(home, taskHome string, projectID int64, gitRepositories []workerGitRepository) error {
+func ensureWorkerLockFiles(home string, gitRepositories []workerGitRepository) error {
 	database := filepath.Join(home, "posse.db")
 	paths := []string{
 		sandboxStateLockPath(database),
 		store.MigrationLockPath(database),
-		store.ProjectSnapshotLockPath(database, projectID),
-		store.TaskSnapshotLockPath(filepath.Join(taskHome, "task.toml")),
 	}
 	for _, repository := range gitRepositories {
 		command := exec.Command("git", "-C", repository.root, "rev-parse", "--path-format=absolute", "--git-common-dir")

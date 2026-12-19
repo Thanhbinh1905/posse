@@ -238,8 +238,7 @@ func missingPRBodyMarkerError() error {
 		"pr_body_marker_missing",
 		"the existing PR/MR has a tokenized Posse section, but its ownership token is missing from the store",
 		true,
-		"Run `posse recover --rebuild` to restore the marker from the Task snapshot, then retry `posse publish`",
-		"If the Task snapshot does not contain the token, restore a POSSE_HOME backup before retrying; do not edit the PR/MR markers",
+		"Restore a POSSE_HOME backup containing the marker before retrying; do not edit the PR/MR markers",
 	)
 }
 

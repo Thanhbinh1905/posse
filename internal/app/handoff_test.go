@@ -18,7 +18,7 @@ func writeTestHandoff(t *testing.T, home string, project store.Project, body str
 	t.Helper()
 	path := handoffPath(home, project.Name)
 	contents := fmt.Sprintf("<!-- posse-handoff\nwritten_at: %s\nharness: %q\nsession: %q\ngeneration: 1\n-->\n\n%s", time.Now().UTC().Format(time.RFC3339Nano), "claude", "test-session", body)
-	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+	if err := writeFile(path, []byte(contents)); err != nil {
 		t.Fatal(err)
 	}
 	return path
@@ -260,7 +260,7 @@ func TestInvalidHandoffWarnsWithoutBlockingLeadStartup(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			f := newPreferenceSetFixture(t)
 			pending := handoffPath(f.home, "shop")
-			if err := os.WriteFile(pending, test.content, 0o600); err != nil {
+			if err := writeFile(pending, test.content); err != nil {
 				t.Fatal(err)
 			}
 			cfg, err := config.Load(f.home, "shop")

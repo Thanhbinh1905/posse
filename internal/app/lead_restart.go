@@ -12,7 +12,6 @@ import (
 
 	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/config"
-	"github.com/thanhbinh1905/posse/internal/execution"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
@@ -77,119 +76,6 @@ func (s *Service) recordedLeadIsLive(ctx context.Context, paneID string) bool {
 		}
 	}
 	return false
-}
-
-func (s *Service) recover(ctx *axi.Context, args []string) error {
-	parsed, err := parseArgs("recover", args, map[string]flagSpec{"all": {boolean: true}, "rebuild": {boolean: true}})
-	if err != nil {
-		return err
-	}
-	if parsed.Bool("all") {
-		return axi.Failure("command_removed", "recover --all was replaced by `posse up --all`", false, "Run `posse up --all` to restore every Project that is not down")
-	}
-	if len(parsed.Positionals) != 0 || !parsed.Bool("rebuild") {
-		return axi.Usage("recover requires --rebuild")
-	}
-	home, err := s.homePath()
-	if err != nil {
-		return err
-	}
-	if !rebuildCallerMayBeUser(ctx.Context, home) {
-		return axi.Failure("user_only", "recover --rebuild can only be run by the User", false)
-	}
-	databasePath := filepath.Join(home, "posse.db")
-	var orphanedSidecars []string
-	if _, statErr := os.Stat(databasePath); errors.Is(statErr, os.ErrNotExist) {
-		orphanedSidecars, err = preserveMissingDatabaseSidecars(databasePath)
-		if err != nil {
-			return fmt.Errorf("preserve orphaned database sidecars before rebuild: %w", err)
-		}
-	} else if statErr != nil {
-		return statErr
-	} else if store.IsCorruptDatabaseFile(databasePath) {
-		if _, moveErr := moveCorruptDatabaseAside(databasePath); moveErr != nil {
-			return fmt.Errorf("preserve corrupt database before rebuild: %w", moveErr)
-		}
-	}
-	db, err := store.Open(home)
-	if err != nil {
-		return schemaFailure(err)
-	}
-	defer db.Close()
-	if s.configCallerRole(ctx.Context, db) != "user" {
-		return axi.Failure("user_only", "recover --rebuild can only be run by the User", false)
-	}
-	count, err := db.RebuildFromSnapshots(ctx.Context, home)
-	if err != nil {
-		return axi.Failure("rebuild_failed", "could not rebuild the database from Task snapshots", false, err.Error())
-	}
-	if err := execution.NewManager(db).EnsureSandboxLeases(ctx.Context); err != nil {
-		return axi.Failure("rebuild_failed", "database was rebuilt, but Sandbox resource custody could not be reconciled", false, err.Error())
-	}
-	result := axi.Object{{Key: "rebuilt_tasks", Value: count}, {Key: "source", Value: filepath.Join(home, "projects")}}
-	if len(orphanedSidecars) > 0 {
-		result = append(result, axi.Field{Key: "orphaned_sidecars", Value: orphanedSidecars})
-	}
-	return ctx.Print(result)
-}
-
-func rebuildCallerMayBeUser(ctx context.Context, home string) bool {
-	if os.Getenv("HERDR_PANE_ID") != "" {
-		return false
-	}
-	if root, err := gitTop(ctx, ""); err == nil && store.IsTaskWorktreeSnapshot(home, root) {
-		return false
-	}
-	return true
-}
-
-func preserveMissingDatabaseSidecars(path string) ([]string, error) {
-	stamp := time.Now().UTC().Format("20060102T150405.000000000")
-	backup := path + ".orphaned-" + stamp
-	type movedFile struct{ source, target string }
-	var moved []movedFile
-	for _, suffix := range []string{"-wal", "-shm"} {
-		source := path + suffix
-		target := backup + suffix
-		if err := os.Rename(source, target); err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				continue
-			}
-			var rollbackErr error
-			for index := len(moved) - 1; index >= 0; index-- {
-				rollbackErr = errors.Join(rollbackErr, os.Rename(moved[index].target, moved[index].source))
-			}
-			return nil, errors.Join(err, rollbackErr)
-		}
-		moved = append(moved, movedFile{source: source, target: target})
-	}
-	orphaned := make([]string, len(moved))
-	for index, file := range moved {
-		orphaned[index] = file.target
-	}
-	return orphaned, nil
-}
-
-func moveCorruptDatabaseAside(path string) (string, error) {
-	stamp := time.Now().UTC().Format("20060102T150405.000000000")
-	backup := path + ".corrupt-" + stamp
-	type movedFile struct{ source, target string }
-	var moved []movedFile
-	for _, suffix := range []string{"-wal", "-shm", ""} {
-		source := path + suffix
-		target := backup + suffix
-		if err := os.Rename(source, target); err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				continue
-			}
-			for index := len(moved) - 1; index >= 0; index-- {
-				_ = os.Rename(moved[index].target, moved[index].source)
-			}
-			return "", err
-		}
-		moved = append(moved, movedFile{source: source, target: target})
-	}
-	return backup, nil
 }
 
 func recoverableTask(task store.Task) bool {

@@ -105,9 +105,6 @@ func (db *DB) RaiseDecision(ctx context.Context, request DecisionRequest) (Decis
 			if err := tx.Commit(); err != nil {
 				return Decision{}, err
 			}
-			if err := db.PersistProject(ctx, request.ProjectID); err != nil {
-				return Decision{}, err
-			}
 			original.Question = request.Question
 			return original, nil
 		}
@@ -151,96 +148,42 @@ func (db *DB) RaiseDecision(ctx context.Context, request DecisionRequest) (Decis
 	if err := tx.Commit(); err != nil {
 		return Decision{}, err
 	}
-	if err := db.PersistProject(ctx, request.ProjectID); err != nil {
-		return Decision{}, err
-	}
 	return decision, nil
 }
 
 // ReviveMergeReadyDecision reopens an unanswered merge Decision after its Project grant is revoked.
 func (db *DB) ReviveMergeReadyDecision(ctx context.Context, projectID int64, origin string) error {
-	result, err := db.ExecContext(ctx, `UPDATE decisions SET obsolete_at=0,obsolete_reason=''
+	_, err := db.ExecContext(ctx, `UPDATE decisions SET obsolete_at=0,obsolete_reason=''
 		WHERE project_id=? AND origin=? AND kind='merge_ready' AND answered_at=0 AND obsolete_at>0 AND obsolete_reason=?`, projectID, origin, MergeGrantDecisionObsoleteReason)
-	if err != nil {
-		return err
-	}
-	changed, err := result.RowsAffected()
-	if err != nil || changed == 0 {
-		return err
-	}
-	return db.PersistProject(ctx, projectID)
+	return err
 }
 
 // ObsoletePendingMergeReadyDecisions retires unanswered merge-ready Decisions with the supplied reason.
 func (db *DB) ObsoletePendingMergeReadyDecisions(ctx context.Context, taskID int64, reason string) error {
-	result, err := db.ExecContext(ctx, `UPDATE decisions SET obsolete_at=?,obsolete_reason=?
+	_, err := db.ExecContext(ctx, `UPDATE decisions SET obsolete_at=?,obsolete_reason=?
 		WHERE task_id=? AND kind='merge_ready' AND answered_at=0 AND obsolete_at=0`, time.Now().UnixMilli(), reason, taskID)
-	if err != nil {
-		return err
-	}
-	changed, err := result.RowsAffected()
-	if err != nil || changed == 0 {
-		return err
-	}
-	var projectID int64
-	if err := db.QueryRowContext(ctx, `SELECT project_id FROM tasks WHERE id=?`, taskID).Scan(&projectID); err != nil {
-		return err
-	}
-	return db.PersistProject(ctx, projectID)
+	return err
 }
 
 // ObsoletePendingPRDecision retires a stale observation without changing a
 // User's answer or affecting a different Member's PR.
 func (db *DB) ObsoletePendingPRDecision(ctx context.Context, taskID int64, origin, reason string) error {
-	result, err := db.ExecContext(ctx, `UPDATE decisions SET obsolete_at=?, obsolete_reason=? WHERE task_id=? AND kind='pr_closed' AND origin=? AND answered_at=0 AND obsolete_at=0`, time.Now().UnixMilli(), reason, taskID, origin)
-	if err != nil {
-		return err
-	}
-	changed, err := result.RowsAffected()
-	if err != nil || changed == 0 {
-		return err
-	}
-	var projectID int64
-	if err := db.QueryRowContext(ctx, `SELECT project_id FROM tasks WHERE id=?`, taskID).Scan(&projectID); err != nil {
-		return err
-	}
-	return db.PersistProject(ctx, projectID)
+	_, err := db.ExecContext(ctx, `UPDATE decisions SET obsolete_at=?, obsolete_reason=? WHERE task_id=? AND kind='pr_closed' AND origin=? AND answered_at=0 AND obsolete_at=0`, time.Now().UnixMilli(), reason, taskID, origin)
+	return err
 }
 
 func (db *DB) ObsoletePendingOrphanDecision(ctx context.Context, id int64) error {
-	result, err := db.ExecContext(ctx, `UPDATE decisions SET obsolete_at=?,obsolete_reason='Orphan has no content diff' WHERE id=? AND kind='orphan' AND answered_at=0 AND obsolete_at=0`, time.Now().UnixMilli(), id)
-	if err != nil {
-		return err
-	}
-	changed, err := result.RowsAffected()
-	if err != nil || changed == 0 {
-		return err
-	}
-	var projectID int64
-	if err := db.QueryRowContext(ctx, `SELECT project_id FROM decisions WHERE id=?`, id).Scan(&projectID); err != nil {
-		return err
-	}
-	return db.PersistProject(ctx, projectID)
+	_, err := db.ExecContext(ctx, `UPDATE decisions SET obsolete_at=?,obsolete_reason='Orphan has no content diff' WHERE id=? AND kind='orphan' AND answered_at=0 AND obsolete_at=0`, time.Now().UnixMilli(), id)
+	return err
 }
 
 // ObsoleteAppliedOrphanDecision retires an unrecoverable Orphan Decision
 // after its approved discard has completed Teardown.
 func (db *DB) ObsoleteAppliedOrphanDecision(ctx context.Context, id int64) error {
-	result, err := db.ExecContext(ctx, `UPDATE decisions SET obsolete_at=?,obsolete_reason='Unrecoverable Orphan resolved during Teardown'
+	_, err := db.ExecContext(ctx, `UPDATE decisions SET obsolete_at=?,obsolete_reason='Unrecoverable Orphan resolved during Teardown'
 		WHERE id=? AND kind='orphan' AND origin LIKE 'orphan:unrecoverable:%' AND answer='discard' AND answered_at>0 AND obsolete_at=0
 		AND EXISTS(SELECT 1 FROM tasks WHERE tasks.id=decisions.task_id AND tasks.state='closed')`, time.Now().UnixMilli(), id)
-	if err != nil {
-		return err
-	}
-	changed, err := result.RowsAffected()
-	if err != nil || changed == 0 {
-		return err
-	}
-	var projectID int64
-	if err := db.QueryRowContext(ctx, `SELECT project_id FROM decisions WHERE id=?`, id).Scan(&projectID); err != nil {
-		return err
-	}
-	return db.PersistProject(ctx, projectID)
+	return err
 }
 
 // QueueDecisionMessage makes applying a Review answer retry-safe.
@@ -265,10 +208,7 @@ func (db *DB) QueueDecisionMessage(ctx context.Context, decision Decision, targe
 	if _, err := tx.ExecContext(ctx, `INSERT INTO notices(project_id,task_id,kind,summary,data_json,created_at,delivered_at,acked_at) VALUES(?,?,'decision_applied',?,?,?, ?, ?)`, decision.ProjectID, decision.TaskID, "Review answer applied", key, now, now, now); err != nil {
 		return err
 	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	return db.PersistProject(ctx, decision.ProjectID)
+	return tx.Commit()
 }
 
 // AnswerDecision records one answer and one Notice atomically. A second answer
@@ -311,9 +251,6 @@ func (db *DB) AnswerDecisionAs(ctx context.Context, projectID, id int64, option,
 		if err := tx.Commit(); err != nil {
 			return Decision{}, err
 		}
-		if err := db.PersistProject(ctx, projectID); err != nil {
-			return Decision{}, err
-		}
 		return Decision{}, fmt.Errorf("decision %d is obsolete: %s", id, reason)
 	}
 	valid := false
@@ -338,9 +275,6 @@ func (db *DB) AnswerDecisionAs(ctx context.Context, projectID, id int64, option,
 		return Decision{}, err
 	}
 	decision.Answer, decision.UserQuote, decision.AnswerActor, decision.AnswerReason, decision.AnsweredAt = option, userQuote, actor, reason, at
-	if err := db.PersistProject(ctx, projectID); err != nil {
-		return Decision{}, err
-	}
 	return decision, nil
 }
 
@@ -396,7 +330,7 @@ func (db *DB) AdvanceDecisionNoticeCursor(ctx context.Context, projectID, id int
 		ON CONFLICT(project_id) DO UPDATE SET last_notice_id=MAX(last_notice_id,excluded.last_notice_id)`, projectID, id); err != nil {
 		return err
 	}
-	return db.PersistProject(ctx, projectID)
+	return nil
 }
 
 // declaredHeadSQL is the head a repository Task's latest done declared, or its
@@ -434,44 +368,22 @@ var resolvedDecisionPredicate = `
 
 func (db *DB) ObsoleteDependencyDecision(ctx context.Context, taskID int64, taskRef, predecessorRef string) error {
 	prefix := "dependency:" + taskRef + ":" + predecessorRef + ":"
-	result, err := db.ExecContext(ctx, `UPDATE decisions SET obsolete_at=?,obsolete_reason='Predecessor teardown replaced the dependency Decision'
+	_, err := db.ExecContext(ctx, `UPDATE decisions SET obsolete_at=?,obsolete_reason='Predecessor teardown replaced the dependency Decision'
 		WHERE task_id=? AND kind='dependency' AND origin LIKE ? AND answered_at=0 AND obsolete_at=0`, time.Now().UnixMilli(), taskID, prefix+"%")
-	if err != nil {
-		return err
-	}
-	changed, err := result.RowsAffected()
-	if err != nil || changed == 0 {
-		return err
-	}
-	var projectID int64
-	if err := db.QueryRowContext(ctx, `SELECT project_id FROM tasks WHERE id=?`, taskID).Scan(&projectID); err != nil {
-		return err
-	}
-	return db.PersistProject(ctx, projectID)
+	return err
 }
 
 // ObsoleteTaskDecisions retires every unanswered question when its Task is torn down.
 func (db *DB) ObsoleteTaskDecisions(ctx context.Context, taskID int64) error {
-	result, err := db.ExecContext(ctx, `UPDATE decisions SET obsolete_at=?,obsolete_reason='Task was torn down'
+	_, err := db.ExecContext(ctx, `UPDATE decisions SET obsolete_at=?,obsolete_reason='Task was torn down'
 		WHERE task_id=? AND kind<>'orphan' AND answered_at=0 AND obsolete_at=0`, time.Now().UnixMilli(), taskID)
-	if err != nil {
-		return err
-	}
-	changed, err := result.RowsAffected()
-	if err != nil || changed == 0 {
-		return err
-	}
-	var projectID int64
-	if err := db.QueryRowContext(ctx, `SELECT project_id FROM tasks WHERE id=?`, taskID).Scan(&projectID); err != nil {
-		return err
-	}
-	return db.PersistProject(ctx, projectID)
+	return err
 }
 
 // ObsoleteResolvedDecisions removes unanswered questions whose situation has
 // resolved. Answered Decisions are otherwise retained.
 func (db *DB) ObsoleteResolvedDecisions(ctx context.Context, projectID int64) error {
-	result, err := db.ExecContext(ctx, `UPDATE decisions AS d SET obsolete_at=?,obsolete_reason=CASE d.kind
+	_, err := db.ExecContext(ctx, `UPDATE decisions AS d SET obsolete_at=?,obsolete_reason=CASE d.kind
 		WHEN 'merge_ready' THEN CASE WHEN EXISTS(SELECT 1 FROM tasks t WHERE t.id=d.task_id AND (t.landed_ref<>'' OR NOT `+currentDoneSQL+`)) THEN 'Task left merge-ready state' ELSE 'PR is no longer ready to merge' END
 		WHEN 'worker_exited' THEN 'Task reopened or Worker launch changed'
 		WHEN 'pr_closed' THEN 'Closed PR was reopened, replaced or Task discarded'
@@ -484,14 +396,7 @@ func (db *DB) ObsoleteResolvedDecisions(ctx context.Context, projectID int64) er
 		WHERE d.project_id=? AND d.answered_at=0 AND d.obsolete_at=0
 		AND d.kind<>'workflow_stage' AND (d.kind<>'orphan' OR d.origin LIKE 'orphan:unrecoverable:%')
 		AND EXISTS(SELECT 1 FROM tasks t WHERE t.id=d.task_id AND (`+resolvedDecisionPredicate+`))`, time.Now().UnixMilli(), projectID)
-	if err != nil {
-		return err
-	}
-	changed, err := result.RowsAffected()
-	if err != nil || changed == 0 {
-		return err
-	}
-	return db.PersistProject(ctx, projectID)
+	return err
 }
 
 func decisionObsoleteReason(ctx context.Context, tx *writeTx, decision Decision) (string, error) {

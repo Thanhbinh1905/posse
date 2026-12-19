@@ -54,7 +54,7 @@ func (db *DB) RecordTaskLaunchUsage(ctx context.Context, record TaskLaunchUsage)
 	if changed, err := result.RowsAffected(); err != nil || changed == 0 {
 		return err
 	}
-	return db.PersistTask(ctx, record.TaskID)
+	return nil
 }
 
 func (db *DB) TaskLaunchUsages(ctx context.Context, taskID int64) ([]TaskLaunchUsage, error) {
@@ -114,13 +114,11 @@ func (db *DB) RecordTaskBudgetUsage(ctx context.Context, projectID, taskID int64
 	}
 	defer tx.Rollback()
 	var previous, dayTokens int64
-	var previousDay, previousKind string
-	var previousLaunch int
-	err = tx.QueryRowContext(ctx, `SELECT tokens,local_day,day_tokens,launch,session_kind FROM task_budget_usage WHERE task_id=? AND session_id=?`, taskID, sessionID).Scan(&previous, &previousDay, &dayTokens, &previousLaunch, &previousKind)
+	var previousDay string
+	err = tx.QueryRowContext(ctx, `SELECT tokens,local_day,day_tokens FROM task_budget_usage WHERE task_id=? AND session_id=?`, taskID, sessionID).Scan(&previous, &previousDay, &dayTokens)
 	if err != nil && err != sql.ErrNoRows {
 		return 0, 0, err
 	}
-	changed := err == sql.ErrNoRows || tokens > previous || previousDay != localDay || previousLaunch != launch || previousKind != kind
 	if err == sql.ErrNoRows {
 		dayTokens = 0
 		var startedAt int64
@@ -149,11 +147,6 @@ func (db *DB) RecordTaskBudgetUsage(ctx context.Context, projectID, taskID int64
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, 0, err
-	}
-	if changed {
-		if err := db.PersistTask(ctx, taskID); err != nil {
-			return 0, 0, err
-		}
 	}
 	return taskTotal, projectDaily, nil
 }
@@ -214,9 +207,6 @@ func (db *DB) CreateBudgetCrossingNotice(ctx context.Context, projectID, taskID 
 		return false, err
 	}
 	if err := tx.Commit(); err != nil {
-		return false, err
-	}
-	if err := db.PersistTask(ctx, taskID); err != nil {
 		return false, err
 	}
 	return true, nil
