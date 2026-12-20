@@ -28,7 +28,7 @@ func TestHistoricalWorkflowRunHomeStillOpensAndRemovedConfigWarns(t *testing.T) 
 	if err != nil || plan == nil {
 		t.Fatalf("load admitted Brief: %v", err)
 	}
-	plan.Version = 9
+	plan.Version, plan.Execution.Members = 9, nil
 	plan.Workflow = json.RawMessage(`{"name":"feature","run_id":"w1","stage_name":"Build","stage_index":0,"profile":{"stages":[{"name":"Build","task_type":"change"}]}}`)
 	historical, err := plan.Encode()
 	if err != nil {

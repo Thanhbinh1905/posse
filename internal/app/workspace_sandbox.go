@@ -298,18 +298,16 @@ func addWorkspaceMember(ctx context.Context, home string, project store.Project,
 	if err != nil {
 		return "", err
 	}
+	if defaultBranchUnborn(ctx, member.repoTarget) {
+		_, err = gitOutput(ctx, mirror, "worktree", "add", "--orphan", "-b", task.Branch, path)
+		return member.BaseRef, err
+	}
 	base, err := taskCheckoutBase(ctx, member.Root, task, member.Name, member.BaseRef)
 	if err != nil {
 		return "", err
 	}
-	if project.Kind == store.ProjectKindRepo {
+	if project.Kind == store.ProjectKindRepo || strings.HasPrefix(base, "refs/heads/") {
 		base, err = gitOutput(ctx, member.Root, "rev-parse", "--verify", base+"^{commit}")
-		if err != nil {
-			return "", err
-		}
-	}
-	if strings.HasPrefix(base, "refs/heads/") {
-		base, err = gitOutput(ctx, member.Root, "rev-parse", base+"^{commit}")
 		if err != nil {
 			return "", err
 		}

@@ -21,7 +21,7 @@ func changeCandidateTargets(ctx context.Context, db *store.DB, project store.Pro
 		return nil, fmt.Errorf("task %s has no branch", taskIDString(change.Seq))
 	}
 	ref := "refs/heads/" + change.Branch
-	if !project.HasMembers() {
+	if project.Kind != store.ProjectKindWorkspace {
 		sha, err := gitOutput(ctx, taskRepositoryRoot(project, change), "rev-parse", "--verify", ref+"^{commit}")
 		if err != nil {
 			return nil, err

@@ -263,7 +263,7 @@ esac
 	if err != nil || !project.HasMembers() {
 		t.Fatalf("workspace Project = %#v, %v", project, err)
 	}
-	if repo, err := db.ProjectByName(context.Background(), "single"); err != nil || repo.HasMembers() {
+	if repo, err := db.ProjectByName(context.Background(), "single"); err != nil || !repo.HasMembers() {
 		t.Fatalf("single repository Project = %#v, %v", repo, err)
 	}
 	members, err := db.ProjectRepos(context.Background(), project.ID)
