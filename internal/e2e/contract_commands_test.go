@@ -13,7 +13,60 @@ import (
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/herdr"
+	"github.com/thanhbinh1905/posse/internal/store"
 )
+
+func TestContractFixWorkerDiagnosisAskPrecedesCodeCommit(t *testing.T) {
+	f := newContractFixture(t, "local")
+	f.ok(t, f.repo, f.leadEnv, "config", "set", "skills.change", `["posse-diagnose"]`, "--user-approved", "Use the diagnosis skill in this fix contract")
+	brief := filepath.Join(f.root, "t1.md")
+	contractWrite(t, brief, "---\ntype: change\ntitle: fix(behavior): return the correct result\ndone_when: ./bug reports the correct result\n---\n## Intent\nFix the reported CLI regression.\nReported symptom: `./bug` prints the wrong result.\nLead hypotheses (unverified; the Worker confirms or disproves them): stale value returned by bug.go.\n", 0600)
+	f.ok(t, f.repo, f.leadEnv, "start", "--brief", brief, "--name", "diagnose-bug", "--profile", "author")
+	task := f.show(t, "t1")
+	workerEnv := f.workerEnv(t, task)
+	launch := readTestFile(t, filepath.Join(f.home, "projects", "shop", "tasks", "t1", "launch.md"))
+	for _, required := range []string{"posse-diagnose", "at the start of a Change", "before product code edits for a bug fix"} {
+		if !strings.Contains(launch, required) {
+			t.Fatalf("fix Worker launch is missing diagnosis instruction %q", required)
+		}
+	}
+	headBeforeAsk := gitTest(t, f.env, task.Worktree, "rev-parse", "HEAD")
+	f.ok(t, task.Worktree, workerEnv, "signal", "ask", "Repro red: ./bug -> wrong output; root cause: bug.go:4 returns stale value; ruled out: input parsing (logged correct input). Proposed fix: return the computed value.")
+
+	db, err := store.OpenReadOnly(f.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	project, err := db.ProjectByRoot(context.Background(), f.repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	taskRecord, err := db.Task(context.Background(), project.ID, "t1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	notices, err := db.Notices(context.Background(), project.ID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, notice := range notices {
+		if notice.TaskID == taskRecord.ID && notice.Kind == "task_question" && strings.Contains(notice.Summary, "root cause: bug.go:4") {
+			found = true
+			t.Logf("Lead Notice before first code commit: %s", notice.Summary)
+		}
+	}
+	if !found {
+		t.Fatalf("Lead received no diagnosis task_question Notice: %#v", notices)
+	}
+	if headAfterAsk := gitTest(t, f.env, task.Worktree, "rev-parse", "HEAD"); headAfterAsk != headBeforeAsk {
+		t.Fatalf("Worker committed before the Lead answered: %s -> %s", headBeforeAsk, headAfterAsk)
+	}
+	if status := gitTest(t, f.env, task.Worktree, "status", "--porcelain"); status != "" {
+		t.Fatalf("Worker changed the worktree before the Lead answered: %s", status)
+	}
+}
 
 func TestContractPiAndCodexLaunchPrompts(t *testing.T) {
 	t.Parallel()

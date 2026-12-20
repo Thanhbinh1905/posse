@@ -77,6 +77,15 @@ func TestShippedSkillFrontmatter(t *testing.T) {
 	}
 }
 
+func TestChangeRoleIncludesWorkerDiagnosis(t *testing.T) {
+	for _, name := range RecommendedSkills()["change"] {
+		if name == "posse-diagnose" {
+			return
+		}
+	}
+	t.Fatal("change role does not recommend posse-diagnose")
+}
+
 func TestReviewRoleRecommendedSkillsArePinned(t *testing.T) {
 	recommended := RecommendedSkills()["review"]
 	for _, required := range []string{"posse-technical-writing"} {

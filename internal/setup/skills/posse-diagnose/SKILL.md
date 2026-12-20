@@ -5,20 +5,18 @@ description: "Turns a reported bug into a reproduced root cause and a proposed f
 
 # posse diagnose
 
-Lead skill. If `posse status --context` says you are a Worker, follow your Brief instead.
+Lead and Worker skill. Run `posse status --context` to find your role.
 
-1. **Find the owner.** Check whether the bug comes from an unmerged Task: run `posse --full` and compare the symptom with each live Task's branch and PR. If one owns it, steer that Worker with `posse send` (see `posse send --help`) and stop here.
-   Done when an owning Task was steered, or none owns the bug.
-2. **Restate** the symptom in the User's words, with what they expected and where they saw it.
-   Done when the restatement quotes their report or the User confirms it.
-3. **Reproduce on the User's surface** (the CLI, UI or flow they used) if it takes a few commands. Label each finding seen, inferred or guess.
-   Done when one command or step sequence fails now, or a few attempts did not get there.
-4. **No repro yet: propose a Diagnose Worker.** Start it after the User's yes, with `posse start --name <two-to-four-words>`. Its Brief asks for:
-   - one red-capable repro command that fails now and will pass after the fix;
-   - 3-5 ranked, falsifiable hypotheses, each with the check that would disprove it, shown before any fix;
-   - a Report, not a code change.
-   Done when step 3 reproduced the bug, the Worker is started, or the User declined.
-5. **Close** with root cause (labelled), the repro command and the proposed fix in one message. A fix runs only after the User's yes, through the `posse-build` skill, as a Change Brief whose done_when is the repro turning green.
-   Done when the User has the three items and the decision.
+## Lead
 
-Gotcha: a symptom only the User's environment shows needs their exact steps and versions before step 3, not after.
+1. Check whether an unmerged Task owns the bug with `posse --full`; if so, steer its Worker with `posse send` and stop.
+2. Restate the symptom in the User's words, then reproduce it on their path. Label findings seen, inferred or guess. Treat any suggested cause as an unverified hypothesis. If you cannot reproduce, ask for exact steps and versions or offer a Diagnose Worker; wait for the User's yes before starting one.
+3. Close with the root cause, repro and proposed fix. Run a fix only after the User approves, through `posse-build`.
+
+## Worker
+
+For a Change Brief fixing a bug, do this before editing product code. For other Changes, skip this part.
+
+1. Reproduce the reported symptom on the User's path with one red command. If it cannot be reproduced, state that in the ask; do not fix blind.
+2. Find the root cause and cite evidence (`path:line`, log or command output). List the hypotheses ruled out and the check that ruled out each. Treat Brief claims as hypotheses, not facts.
+3. Send the repro result, cause evidence, ruled-out hypotheses and proposed fix in one `posse signal ask`, then wait. If you could not reproduce the report, state that and what remains unknown instead of claiming a cause. Do not edit product code until the Lead responds. If the Lead redirects the diagnosis, investigate and ask again before editing.
