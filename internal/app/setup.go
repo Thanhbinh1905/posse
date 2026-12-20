@@ -1,7 +1,6 @@
 package app
 
 import (
-	"bufio"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -14,10 +13,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/BurntSushi/toml"
 	"github.com/thanhbinh1905/posse/internal/cli"
 	"golang.org/x/sys/unix"
-	"golang.org/x/term"
 
 	"github.com/thanhbinh1905/posse/internal/atomicfile"
 	"github.com/thanhbinh1905/posse/internal/axi"
@@ -43,15 +40,9 @@ type setupManifest struct {
 	Integrations       []string           `json:"integrations,omitempty"`
 	Skills             []setupSkillRecord `json:"skills,omitempty"`
 	Hooks              []setupHookRecord  `json:"hooks,omitempty"`
-	PiGuardPath        string             `json:"pi_guard_path,omitempty"`
-	PiGuardHash        string             `json:"pi_guard_hash,omitempty"`
-	PiGuardDirs        []string           `json:"pi_guard_dirs,omitempty"`
 	PiLeadPath         string             `json:"pi_lead_path,omitempty"`
 	PiLeadHash         string             `json:"pi_lead_hash,omitempty"`
 	PiLeadDirs         []string           `json:"pi_lead_dirs,omitempty"`
-	// RecommendedSkills records that setup made its one-time choice to write
-	// the recommended [skills] block, which only an upgraded install gets.
-	RecommendedSkills bool `json:"recommended_skills,omitempty"`
 }
 
 type setupSkillRecord struct {
@@ -69,7 +60,6 @@ type setupSkillRecord struct {
 }
 
 type setupHookRecord struct {
-	Event             string   `json:"event,omitempty"` // empty means SessionStart
 	Path              string   `json:"path"`
 	ConfiguredPath    string   `json:"configured_path,omitempty"`
 	Command           string   `json:"command"`
@@ -91,10 +81,6 @@ type setupInspection struct {
 	PluginPath       string
 	PluginPresent    bool
 	PluginListJSON   []byte
-
-	// NoRecommendedSkills keeps a config setup creates free of the
-	// recommended [skills] block.
-	NoRecommendedSkills bool
 }
 
 type setupRun struct {
@@ -107,7 +93,7 @@ type setupRun struct {
 }
 
 func (s *Service) setup(ctx *axi.Context, args []string) error {
-	parsed, err := parseArgs("update --integrations", args, map[string]flagSpec{"check": {boolean: true}, "uninstall": {boolean: true}, "human": {boolean: true}, "exit-code": {boolean: true}, "recommended-skills": {boolean: true}, "no-recommended-skills": {boolean: true}, "global-skills": {boolean: true}, "remove-global-skills": {boolean: true}, "binary": {}})
+	parsed, err := parseArgs("update --integrations", args, map[string]flagSpec{"check": {boolean: true}, "uninstall": {boolean: true}, "human": {boolean: true}, "exit-code": {boolean: true}, "global-skills": {boolean: true}, "remove-global-skills": {boolean: true}, "binary": {}})
 	if err != nil {
 		return err
 	}
@@ -117,9 +103,6 @@ func (s *Service) setup(ctx *axi.Context, args []string) error {
 	human := parsed.Bool("human")
 	if human && (parsed.Bool("uninstall") || ctx.JSON) {
 		return axi.Usage("--human cannot be combined with --uninstall or --json")
-	}
-	if parsed.Bool("recommended-skills") && parsed.Bool("no-recommended-skills") || (parsed.Bool("recommended-skills") || parsed.Bool("no-recommended-skills")) && (parsed.Bool("check") || parsed.Bool("uninstall")) {
-		return axi.Usage("recommended skills flags apply only when installing setup, and not together")
 	}
 	if parsed.Bool("exit-code") && !parsed.Bool("check") {
 		return axi.Usage("--exit-code applies only to update --integrations --check")
@@ -145,30 +128,7 @@ func (s *Service) setup(ctx *axi.Context, args []string) error {
 	} else if parsed.Bool("remove-global-skills") {
 		skillMode = "remove"
 	}
-	run, err := s.runSetup(ctx.Context, home, manifestPath, manifest, found, parsed.Flags["binary"], !parsed.Bool("check"), human, skillMode, parsed.Bool("no-recommended-skills"))
-	if err == nil && run.applied {
-		for _, change := range run.changed {
-			if change == "recommended_skills" {
-				markRecommendedSkillsInstalled(run.plan)
-			}
-		}
-	}
-	if err == nil && run.applied && recommendedSkillsOffered(run.plan) && !parsed.Bool("no-recommended-skills") {
-		confirmed := parsed.Bool("recommended-skills")
-		if !confirmed && !human && setupInputIsTerminal() {
-			fmt.Fprint(ctx.Out, "Install the recommended workflow skills for every role into your config? [y/N] ")
-			answer, _ := bufio.NewReader(os.Stdin).ReadString('\n')
-			confirmed = strings.EqualFold(strings.TrimSpace(answer), "y")
-		}
-		if confirmed {
-			var written bool
-			written, err = config.WriteRecommendedSkills(filepath.Join(home, "config.toml"))
-			if written && err == nil {
-				run.changed = append(run.changed, "recommended_skills")
-				markRecommendedSkillsInstalled(run.plan)
-			}
-		}
-	}
+	run, err := s.runSetup(ctx.Context, home, manifestPath, manifest, found, parsed.Flags["binary"], !parsed.Bool("check"), human, skillMode)
 	if human {
 		printHumanSetup(ctx.Out, run, err)
 		if err != nil {
@@ -200,7 +160,7 @@ func (s *Service) setup(ctx *axi.Context, args []string) error {
 
 // runSetup inspects the machine and, when apply is set, applies the plan. A
 // human preview also validates the plan so conflicts surface before the prompt.
-func (s *Service) runSetup(ctx context.Context, home, manifestPath string, manifest setupManifest, found bool, binaryFlag string, apply, human bool, skillMode string, noRecommendedSkills bool) (setupRun, error) {
+func (s *Service) runSetup(ctx context.Context, home, manifestPath string, manifest setupManifest, found bool, binaryFlag string, apply, human bool, skillMode string) (setupRun, error) {
 	run := setupRun{manifestPath: manifestPath}
 	binary, err := resolveSetupBinary(binaryFlag)
 	if err != nil {
@@ -214,16 +174,12 @@ func (s *Service) runSetup(ctx context.Context, home, manifestPath string, manif
 		return run, err
 	}
 	run.inspection.GlobalSkillsMode = skillMode
-	run.inspection.NoRecommendedSkills = noRecommendedSkills
 	version := s.binaryVersion()
 	dirs, err := setupDirectories()
 	if err != nil {
 		return run, err
 	}
 	run.plan = s.setupPlan(home, binary, version, dirs, manifest, found, run.inspection)
-	if skillsRow, ok := recommendedSkillsOfferRow(home, run.plan, noRecommendedSkills); ok {
-		run.plan = append(run.plan, skillsRow)
-	}
 	run.prerequisites = setupPrerequisites(run.inspection)
 	if setupPrerequisiteMissing(run.prerequisites, "git") {
 		return run, cli.Fail("setup_failed", "git is required for posse")
@@ -345,7 +301,7 @@ func (s *Service) setupPlan(home, binary, version string, dirs setupDirs, manife
 		configAction = "create"
 	}
 	rows = append(rows, map[string]any{"step": "default_config", "target": configPath, "action": configAction})
-	if recommendedSkillsPending(configPath, manifest) {
+	if configAction == "create" {
 		rows = append(rows, map[string]any{"step": "recommended_skills", "target": configPath, "action": "write"})
 	}
 	for _, name := range setupassets.SkillNames() {
@@ -373,7 +329,7 @@ func (s *Service) setupPlan(home, binary, version string, dirs setupDirs, manife
 			row["action"] = "invalid"
 			row["error"] = err.Error()
 		} else if hookCommandExists(resolved, spec, command) {
-			previous := previousHook(manifest.Hooks, path, spec)
+			previous := previousHook(manifest.Hooks, path)
 			if previous.Version != "" && previous.Version != version {
 				row["action"] = "stamp_version"
 			} else {
@@ -381,14 +337,6 @@ func (s *Service) setupPlan(home, binary, version string, dirs setupDirs, manife
 			}
 		}
 		rows = append(rows, row)
-	}
-	for _, hook := range setupHookTargets(claudeDir, codexDir, retiredGuardHook) {
-		if retiredGuardCommand(hook.path) != "" {
-			rows = append(rows, map[string]any{"step": "guard_hook", "target": hook.path, "action": "remove", "agent": hook.agent})
-		}
-	}
-	if manifest.PiGuardPath != "" {
-		rows = append(rows, map[string]any{"step": "pi_guard", "target": manifest.PiGuardPath, "action": "remove"})
 	}
 	if path := dirs.piLeadPath(); path != "" {
 		action := "install"
@@ -406,79 +354,6 @@ func (s *Service) setupPlan(home, binary, version string, dirs setupDirs, manife
 		rows = append(rows, map[string]any{"step": "pi_lead", "target": path, "action": action})
 	}
 	return rows
-}
-
-// recommendedSkillsPending reports whether setup will write the recommended
-// [skills] block: once, for an install set up before workflow skills became
-// configurable, unless its config already has the block.
-func recommendedSkillsPending(configPath string, manifest setupManifest) bool {
-	if manifest.Version == "" || manifest.RecommendedSkills {
-		return false
-	}
-	contents, err := os.ReadFile(configPath)
-	if err != nil {
-		return true
-	}
-	var values map[string]any
-	if _, err := toml.Decode(string(contents), &values); err != nil {
-		return true
-	}
-	_, found := values["skills"]
-	return !found
-}
-
-// recommendedSkillsOfferRow reports the recommended workflow skills the config
-// lacks. It offers the whole set when the config has no [skills] block, and
-// only notes the gap once the User has chosen a list.
-func recommendedSkillsOfferRow(home string, plan []map[string]any, noRecommendedSkills bool) (map[string]any, bool) {
-	for _, row := range plan {
-		if row["step"] == "recommended_skills" {
-			return nil, false
-		}
-	}
-	configPath := filepath.Join(home, "config.toml")
-	if _, err := os.Stat(configPath); errors.Is(err, os.ErrNotExist) && !noRecommendedSkills {
-		return map[string]any{"step": "recommended_skills_offer", "target": configPath, "action": "fresh"}, true
-	}
-	configured, err := config.ConfiguredSkills(configPath)
-	if err != nil {
-		return nil, false
-	}
-	values, _, err := config.ReadFile(configPath)
-	if err != nil {
-		return nil, false
-	}
-	row := map[string]any{"step": "recommended_skills_offer", "target": configPath, "action": "offer"}
-	if _, found := values["skills"]; found {
-		missing := 0
-		for _, names := range config.MissingRecommendedSkills(configured) {
-			missing += len(names)
-		}
-		if missing == 0 {
-			row["action"] = "complete"
-			return row, true
-		}
-		row["action"] = "keep"
-		row["status"] = fmt.Sprintf("%d recommended skills are not in config; run `posse update --integrations --recommended-skills` to install them", missing)
-	}
-	return row, true
-}
-
-func markRecommendedSkillsInstalled(plan []map[string]any) {
-	for _, row := range plan {
-		if row["step"] == "recommended_skills_offer" {
-			row["action"] = "installed"
-		}
-	}
-}
-
-func recommendedSkillsOffered(plan []map[string]any) bool {
-	for _, row := range plan {
-		if row["step"] == "recommended_skills_offer" && row["action"] == "offer" {
-			return true
-		}
-	}
-	return false
 }
 
 func skillSetupPlanRow(name, version string, dirs setupDirs, records []setupSkillRecord, mode string) map[string]any {
@@ -678,10 +553,6 @@ func setupPending(plan []map[string]any) bool {
 	return false
 }
 
-func setupInputIsTerminal() bool {
-	return term.IsTerminal(int(os.Stdin.Fd()))
-}
-
 func validateSetupPlan(plan []map[string]any) error {
 	for _, row := range plan {
 		action, _ := row["action"].(string)
@@ -871,7 +742,6 @@ func (s *Service) applySetup(ctx context.Context, home, manifestPath string, man
 	} else if err != nil {
 		return nil, err
 	}
-	upgrading := manifest.Version != ""
 	if manifest.Version == "" {
 		manifest.Integrations = []string{}
 		manifest.Skills = []setupSkillRecord{}
@@ -949,14 +819,12 @@ func (s *Service) applySetup(ctx context.Context, home, manifestPath string, man
 			return changed, err
 		}
 		changed = append(changed, "default_config")
-		if !state.NoRecommendedSkills {
-			written, err := config.WriteRecommendedSkills(configPath)
-			if err != nil {
-				return changed, err
-			}
-			if written {
-				changed = append(changed, "recommended_skills")
-			}
+		written, err := config.WriteRecommendedSkills(configPath)
+		if err != nil {
+			return changed, err
+		}
+		if written {
+			changed = append(changed, "recommended_skills")
 		}
 		created, err := os.ReadFile(configPath)
 		if err != nil {
@@ -967,21 +835,6 @@ func (s *Service) applySetup(ctx context.Context, home, manifestPath string, man
 	}
 	if err := writeSetupManifest(manifestPath, manifest); err != nil {
 		return changed, err
-	}
-	if !manifest.RecommendedSkills {
-		if upgrading {
-			written, err := config.WriteRecommendedSkills(configPath)
-			if err != nil {
-				return changed, err
-			}
-			if written {
-				changed = append(changed, "recommended_skills")
-			}
-		}
-		manifest.RecommendedSkills = true
-		if err := writeSetupManifest(manifestPath, manifest); err != nil {
-			return changed, err
-		}
 	}
 	if state.GlobalSkillsMode == "install" {
 		for _, name := range setupassets.SkillNames() {
@@ -1022,7 +875,7 @@ func (s *Service) applySetup(ctx context.Context, home, manifestPath string, man
 	for _, hook := range setupHookTargets(claudeDir, codexDir, sessionStartHook) {
 		path, spec := hook.path, hook.spec
 		command := hookCommand(binary, spec)
-		previous := previousHook(manifest.Hooks, path, spec)
+		previous := previousHook(manifest.Hooks, path)
 		record, didChange, err := installHook(path, spec, command, previous)
 		if err != nil {
 			var blocked *setupHookSymlinkError
@@ -1036,7 +889,7 @@ func (s *Service) applySetup(ctx context.Context, home, manifestPath string, man
 		if didChange || previous.HookMade || previous.CreatedGroup {
 			manifest.Hooks = replaceHookRecord(manifest.Hooks, record)
 		} else {
-			manifest.Hooks = removeHookRecord(manifest.Hooks, path, spec)
+			manifest.Hooks = removeHookRecord(manifest.Hooks, path)
 		}
 		if didChange {
 			changed = append(changed, spec.Event+":"+path)
@@ -1044,24 +897,6 @@ func (s *Service) applySetup(ctx context.Context, home, manifestPath string, man
 		if err := writeSetupManifest(manifestPath, manifest); err != nil {
 			return changed, err
 		}
-	}
-	for _, hook := range setupHookTargets(claudeDir, codexDir, retiredGuardHook) {
-		removed, err := removeRetiredGuardHook(hook.path)
-		if err != nil {
-			return changed, err
-		}
-		if removed {
-			changed = append(changed, "guard_hook_removed:"+hook.path)
-		}
-		manifest.Hooks = removeHookRecord(manifest.Hooks, hook.path, retiredGuardHook)
-		if err := writeSetupManifest(manifestPath, manifest); err != nil {
-			return changed, err
-		}
-	}
-	if removed, err := removeRetiredPiGuard(manifestPath, &manifest); err != nil {
-		return changed, err
-	} else if removed {
-		changed = append(changed, "pi_guard_removed")
 	}
 	if path := dirs.piLeadPath(); path != "" {
 		contents, err := renderLeadPiExtension(binary, true)
@@ -1161,11 +996,6 @@ func (s *Service) uninstallSetup(ctx *axi.Context, home, manifestPath string, ma
 			return err
 		}
 		removeCreatedSkillDirs(record, dirs)
-	}
-	if piGuardRemoved, err := removeRetiredPiGuard(manifestPath, &manifest); err != nil {
-		return err
-	} else if piGuardRemoved {
-		removed = append(removed, "pi_guard")
 	}
 	if manifest.PiLeadPath != "" && manifest.PiLeadHash != "" {
 		data, err := os.ReadFile(manifest.PiLeadPath)
@@ -1818,17 +1648,7 @@ type hookSpec struct {
 var (
 	sessionStartHook = hookSpec{Event: "SessionStart", Matcher: "startup|resume|compact", Subcommand: "_context"}
 	setupHooks       = []hookSpec{sessionStartHook}
-	retiredGuardHook = hookSpec{Event: "PreToolUse", Subcommand: "_guard"}
 )
-
-func hookSpecForEvent(event string) hookSpec {
-	if event == retiredGuardHook.Event {
-		return retiredGuardHook
-	}
-	return sessionStartHook
-}
-
-func (r setupHookRecord) spec() hookSpec { return hookSpecForEvent(r.Event) }
 
 func hookCommand(binary string, spec hookSpec) string {
 	return shellQuote(binary) + " " + spec.Subcommand
@@ -1965,11 +1785,7 @@ func installHook(path string, spec hookSpec, command string, previous setupHookR
 		}
 		previous.CreatedDirs = createdDirs
 	}
-	event := spec.Event
-	if spec == sessionStartHook {
-		event = ""
-	}
-	return setupHookRecord{Event: event, Path: writePath, ConfiguredPath: path, Command: command, CreatedDirs: previous.CreatedDirs, FileMade: previous.FileMade || !existing,
+	return setupHookRecord{Path: writePath, ConfiguredPath: path, Command: command, CreatedDirs: previous.CreatedDirs, FileMade: previous.FileMade || !existing,
 		HookMade:    previous.HookMade || createdGroup,
 		CreatedRoot: previous.CreatedRoot || createdRoot, CreatedSessionKey: previous.CreatedSessionKey || createdSessionKey,
 		CreatedGroup: previous.CreatedGroup || createdGroup}, updated, nil
@@ -2115,7 +1931,7 @@ func removeHookBytes(data []byte, record setupHookRecord) ([]byte, bool, error) 
 	if !record.HookMade && !record.CreatedGroup {
 		return data, false, nil
 	}
-	event := record.spec().Event
+	event := sessionStartHook.Event
 	root, err := parseJSONSpans(data)
 	if err != nil {
 		return nil, false, err
@@ -2260,9 +2076,9 @@ func fileMode(path string, fallback os.FileMode) os.FileMode {
 	return info.Mode().Perm()
 }
 
-func previousHook(records []setupHookRecord, path string, spec hookSpec) setupHookRecord {
+func previousHook(records []setupHookRecord, path string) setupHookRecord {
 	for _, record := range records {
-		if record.spec() == spec && (record.Path == path || record.ConfiguredPath == path) {
+		if record.Path == path || record.ConfiguredPath == path {
 			return record
 		}
 	}
@@ -2271,9 +2087,6 @@ func previousHook(records []setupHookRecord, path string, spec hookSpec) setupHo
 
 func replaceHookRecord(records []setupHookRecord, record setupHookRecord) []setupHookRecord {
 	for index, existing := range records {
-		if existing.spec() != record.spec() {
-			continue
-		}
 		if existing.Path == record.Path || existing.Path == record.ConfiguredPath || existing.ConfiguredPath == record.ConfiguredPath && record.ConfiguredPath != "" {
 			records[index] = record
 			return records
@@ -2282,10 +2095,10 @@ func replaceHookRecord(records []setupHookRecord, record setupHookRecord) []setu
 	return append(records, record)
 }
 
-func removeHookRecord(records []setupHookRecord, path string, spec hookSpec) []setupHookRecord {
+func removeHookRecord(records []setupHookRecord, path string) []setupHookRecord {
 	filtered := make([]setupHookRecord, 0, len(records))
 	for _, record := range records {
-		if record.spec() != spec || record.ConfiguredPath != path && record.Path != path {
+		if record.ConfiguredPath != path && record.Path != path {
 			filtered = append(filtered, record)
 		}
 	}
@@ -2368,53 +2181,4 @@ func setupHookTargets(claudeDir, codexDir string, spec hookSpec) []setupHookTarg
 		{agent: "Claude Code", path: filepath.Join(claudeDir, "settings.json"), spec: spec},
 		{agent: "Codex", path: filepath.Join(codexDir, "hooks.json"), spec: spec},
 	}
-}
-
-func retiredGuardCommand(path string) string {
-	writePath, err := hookWritePath(path)
-	if err != nil {
-		return ""
-	}
-	root, _, err := readJSONFile(writePath)
-	if err != nil {
-		return ""
-	}
-	hooks, _ := root["hooks"].(map[string]any)
-	groups, _ := hooks[retiredGuardHook.Event].([]any)
-	return findPosseHookCommand(groups, retiredGuardHook)
-}
-
-func removeRetiredGuardHook(path string) (bool, error) {
-	removed := false
-	for command := retiredGuardCommand(path); command != ""; command = retiredGuardCommand(path) {
-		changed, err := removeHook(setupHookRecord{Event: retiredGuardHook.Event, Path: path, Command: command, HookMade: true, CreatedGroup: true, CreatedSessionKey: true, CreatedRoot: true})
-		if err != nil || !changed {
-			return removed, err
-		}
-		removed = true
-	}
-	return removed, nil
-}
-
-func removeRetiredPiGuard(manifestPath string, manifest *setupManifest) (bool, error) {
-	if manifest.PiGuardPath == "" {
-		return false, nil
-	}
-	data, err := os.ReadFile(manifest.PiGuardPath)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return false, err
-	}
-	removed := err == nil && fileHash(data) == manifest.PiGuardHash
-	if removed {
-		if err := os.Remove(manifest.PiGuardPath); err != nil {
-			return false, err
-		}
-	}
-	if manifest.PiLeadPath == "" {
-		removeCreatedDirs(manifest.PiGuardDirs)
-	} else {
-		manifest.PiLeadDirs = appendUniqueStrings(manifest.PiLeadDirs, manifest.PiGuardDirs...)
-	}
-	manifest.PiGuardPath, manifest.PiGuardHash, manifest.PiGuardDirs = "", "", nil
-	return removed, writeSetupManifest(manifestPath, *manifest)
 }

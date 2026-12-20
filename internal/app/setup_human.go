@@ -70,11 +70,10 @@ type humanGroup struct {
 }
 
 func humanSetupGroups(plan []map[string]any, applied bool) []string {
-	order := []string{"herdr", "session", "guard", "skills", "global"}
+	order := []string{"herdr", "session", "skills", "global"}
 	labels := map[string]string{
 		"herdr":   "Herdr plugin and agent integrations",
 		"session": "SessionStart hook",
-		"guard":   "Worker guard hook",
 		"skills":  "Recommended workflow skills",
 		"global":  "Global copies of the posse skills",
 	}
@@ -91,9 +90,6 @@ func humanSetupGroups(plan []map[string]any, applied bool) []string {
 		}
 		if agent, _ := row["agent"].(string); agent != "" && !slices.Contains(group.agents, agent) {
 			group.agents = append(group.agents, agent)
-		}
-		if row["step"] == "pi_guard" && !slices.Contains(group.agents, "pi") {
-			group.agents = append(group.agents, "pi")
 		}
 		if agent, _ := row["agent"].(string); agent == "Codex" && state == humanStateChanged {
 			group.codex = true
@@ -169,26 +165,8 @@ func humanRowState(row map[string]any, applied bool) (key string, state int, not
 		key = "herdr"
 	case "session_start_hook":
 		key = "session"
-	case "guard_hook", "pi_guard":
-		if applied {
-			return "guard", humanStateChanged, "removed", true
-		}
-		return "guard", humanStateChanged, "will be removed", true
 	case "recommended_skills":
 		key = "skills"
-	case "recommended_skills_offer":
-		key = "skills"
-		switch action {
-		case "keep":
-			status, _ := row["status"].(string)
-			return key, humanStateKept, status, true
-		case "complete":
-			return key, humanStateKept, "", true
-		case "offer":
-			return key, humanStateKept, "not in config; add them with `posse update --integrations --recommended-skills`", true
-		case "fresh":
-			return key, humanStateChanged, "", true
-		}
 	case "default_config":
 		return "", 0, "", false
 	case "skill":
@@ -271,17 +249,7 @@ func humanSetupRow(row map[string]any, applied bool) []string {
 		}
 		return change("Create the default config at "+displayPath(target), "Created the default config at "+displayPath(target))
 	case "recommended_skills":
-		return change("Add the recommended workflow skills to "+displayPath(target)+" so this upgrade keeps loading them", "Added the recommended workflow skills to "+displayPath(target))
-	case "recommended_skills_offer":
-		switch action {
-		case "installed":
-			return []string{humanDone + "  Added the recommended workflow skills to " + displayPath(target)}
-		case "keep":
-			status, _ := row["status"].(string)
-			return kept(status)
-		default:
-			return []string{humanManual + "  No workflow skills in " + displayPath(target) + "; run `posse update --integrations --recommended-skills` to add the recommended set"}
-		}
+		return change("Add the recommended workflow skills to "+displayPath(target), "Added the recommended workflow skills to "+displayPath(target))
 	case "skill":
 		name := filepath.Base(target)
 		switch action {
