@@ -355,11 +355,15 @@ func pullRequestDisplay(ctx context.Context, db *store.DB, task store.Task) (map
 		checkLabel = "failed: " + failedCheckNames(checks.Failures)
 	}
 	updated := time.UnixMilli(observation.ObservedAt).Local().Format(time.RFC3339)
-	return map[string]any{
+	view := map[string]any{
 		"url": observation.PRURL, "state": observation.State, "checks": checkLabel,
 		"review":    reviewStatus(observation.Review),
 		"mergeable": defaultValue(strings.ToLower(observation.Mergeable), "unknown"), "updated": updated,
-	}, observation.State, nil
+	}
+	if observation.State == "MERGED" {
+		view["merged_into"] = observation.MergedInto
+	}
+	return view, observation.State, nil
 }
 
 func parseDurationOr(value string, fallback time.Duration) time.Duration {

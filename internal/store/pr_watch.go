@@ -72,8 +72,8 @@ func (db *DB) RecordPRObservation(ctx context.Context, observation PRObservation
 // or any Notice changed.
 func recordPRObservationTx(ctx context.Context, tx *writeTx, repo string, observation PRObservation, notices []Notice, taskType string, done bool, message string) (bool, error) {
 	var previous PRObservation
-	err := tx.QueryRowContext(ctx, `SELECT id, project_id, task_id, pr_url, head_sha, state, checks, review, mergeable, merge_commit, observed_at FROM deliveries WHERE task_id=? AND repo=?`, observation.TaskID, repo).
-		Scan(&previous.ID, &previous.ProjectID, &previous.TaskID, &previous.PRURL, &previous.HeadSHA, &previous.State, &previous.Checks, &previous.Review, &previous.Mergeable, &previous.MergeCommit, &previous.ObservedAt)
+	err := tx.QueryRowContext(ctx, `SELECT id, project_id, task_id, pr_url, head_sha, state, checks, review, mergeable, merge_commit, merged_into, observed_at FROM deliveries WHERE task_id=? AND repo=?`, observation.TaskID, repo).
+		Scan(&previous.ID, &previous.ProjectID, &previous.TaskID, &previous.PRURL, &previous.HeadSHA, &previous.State, &previous.Checks, &previous.Review, &previous.Mergeable, &previous.MergeCommit, &previous.MergedInto, &previous.ObservedAt)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return false, err
 	}
@@ -81,9 +81,9 @@ func recordPRObservationTx(ctx context.Context, tx *writeTx, repo string, observ
 		return false, nil
 	}
 	changed := !samePRObservation(previous, observation)
-	if _, err := tx.ExecContext(ctx, `INSERT INTO deliveries(project_id, task_id, repo, pr_url, head_sha, state, checks, review, mergeable, merge_commit, observed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT(task_id, repo) DO UPDATE SET pr_url=excluded.pr_url, head_sha=excluded.head_sha, state=excluded.state, checks=excluded.checks, review=excluded.review, mergeable=excluded.mergeable, merge_commit=excluded.merge_commit, observed_at=excluded.observed_at`,
-		observation.ProjectID, observation.TaskID, repo, observation.PRURL, observation.HeadSHA, observation.State, observation.Checks, observation.Review, observation.Mergeable, observation.MergeCommit, observation.ObservedAt); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO deliveries(project_id, task_id, repo, pr_url, head_sha, state, checks, review, mergeable, merge_commit, merged_into, observed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(task_id, repo) DO UPDATE SET pr_url=excluded.pr_url, head_sha=excluded.head_sha, state=excluded.state, checks=excluded.checks, review=excluded.review, mergeable=excluded.mergeable, merge_commit=excluded.merge_commit, merged_into=excluded.merged_into, observed_at=excluded.observed_at`,
+		observation.ProjectID, observation.TaskID, repo, observation.PRURL, observation.HeadSHA, observation.State, observation.Checks, observation.Review, observation.Mergeable, observation.MergeCommit, observation.MergedInto, observation.ObservedAt); err != nil {
 		return false, err
 	}
 	for _, notice := range notices {
