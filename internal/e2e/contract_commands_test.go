@@ -141,7 +141,9 @@ finally:
 	worker := f.workerEnv(t, task)
 	f.ok(t, task.Worktree, worker, "signal", "ask", "Apply the Decision answer")
 	f.ok(t, f.repo, f.leadEnv, "decide", "1", "Use the new answer")
-	if status, done := f.ok(t, task.Worktree, worker, "status", "t1"), f.ok(t, task.Worktree, worker, "signal", "done", "Applied the Decision answer"); !strings.Contains(status, "Use the new answer") || strings.Contains(done, "instruction_pending") {
+	status := f.ok(t, task.Worktree, worker, "status", "t1")
+	done := f.ok(t, task.Worktree, worker, "signal", "done", "Applied the Decision answer")
+	if !strings.Contains(status, "Use the new answer") || strings.Contains(done, "instruction_pending") {
 		t.Fatalf("status did not print the Decision answer or done was stale:\nstatus: %s\ndone: %s", status, done)
 	}
 	f.ok(t, f.repo, f.leadEnv, "send", "t1", "Wait until the current turn ends", "--queue")
