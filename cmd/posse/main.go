@@ -15,32 +15,34 @@ import (
 var version = "dev"
 
 func displayVersion(version string) string {
-	if version == "dev" {
-		version += "+main"
-	}
 	info, ok := debug.ReadBuildInfo()
 	if !ok {
 		return version
 	}
-	settings := make(map[string]string, len(info.Settings))
+	revision, buildTime, dirty := "", "", ""
 	for _, setting := range info.Settings {
-		settings[setting.Key] = setting.Value
-	}
-	revision := settings["vcs.revision"]
-	if len(revision) > 8 {
-		revision = revision[:8]
+		switch setting.Key {
+		case "vcs.revision":
+			revision = setting.Value
+		case "vcs.time":
+			buildTime = setting.Value
+		case "vcs.modified":
+			if setting.Value == "true" {
+				dirty = "-dirty"
+			}
+		}
 	}
 	if revision == "" {
 		return version
 	}
-	if settings["vcs.modified"] == "true" {
-		revision += "-dirty"
+	if len(revision) > 8 {
+		revision = revision[:8]
 	}
-	buildTime := settings["vcs.time"]
-	if parsed, err := time.Parse(time.RFC3339, buildTime); err == nil {
-		buildTime = parsed.UTC().Format("2006-01-02 15:04 UTC")
+	if version == "dev" {
+		version += "+main"
 	}
-	return fmt.Sprintf("%s (%s, %s)", version, buildTime, revision)
+	parsed, _ := time.Parse(time.RFC3339, buildTime)
+	return fmt.Sprintf("%s (%s, %s%s)", version, parsed.UTC().Format("2006-01-02 15:04 UTC"), revision, dirty)
 }
 
 func main() {
