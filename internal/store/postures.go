@@ -13,6 +13,7 @@ type PostureRow struct {
 	Turn, TurnData            string
 	LastID, LastAt            int64
 	Last                      string
+	LastData                  string
 	ApprovalID                int64
 	LimitID                   int64
 	LimitSource, LimitData    string
@@ -21,14 +22,14 @@ type PostureRow struct {
 
 func (db *DB) PostureRows(ctx context.Context, projectID int64) ([]PostureRow, error) {
 	rows, err := db.QueryContext(ctx, `WITH active AS (
- SELECT t.id, t.seq, t.title, t.state, t.launches, t.worktree_path, t.last_worktree_hash, t.last_progress_at,
+ SELECT t.id, t.seq, t.title, t.pane_id, t.harness, t.state, t.launches, t.worktree_path, t.last_worktree_hash, t.last_progress_at,
  COALESCE((SELECT MAX(a.created_at) FROM actions a WHERE a.task_id=t.id AND a.kind IN ('launch','relaunch')), 0) AS launched_at
  FROM tasks t WHERE t.project_id=? AND t.state='active' AND t.launches>0)
-SELECT t.id, t.seq, t.title, t.state, t.launches, t.worktree_path, t.last_worktree_hash, t.last_progress_at,
+SELECT t.id, t.seq, t.title, t.pane_id, t.harness, t.state, t.launches, t.worktree_path, t.last_worktree_hash, t.last_progress_at,
  COALESCE((SELECT s.kind FROM events s WHERE s.id=(SELECT MAX(id) FROM events WHERE task_id=t.id AND kind IN ('done','ask','fail'))
   AND s.received_at>t.launched_at AND s.received_at>=COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id=t.id),0)),''),
  COALESCE(b.id,0), COALESCE(b.kind,''), COALESCE(b.received_at,0), COALESCE(b.data_json,''),
- COALESCE(l.id,0), COALESCE(l.kind,''), COALESCE(l.received_at,0),
+ COALESCE(l.id,0), COALESCE(l.kind,''), COALESCE(l.received_at,0), COALESCE(l.data_json,''),
  CASE WHEN l.kind='approval_wait' THEN (SELECT MIN(e.id) FROM events e WHERE e.task_id=t.id AND e.kind='approval_wait'
   AND e.id>(SELECT COALESCE(MAX(o.id),0) FROM events o WHERE o.task_id=t.id AND o.kind<>'approval_wait')) ELSE 0 END,
  COALESCE(u.id,0), COALESCE(u.source,''), COALESCE(u.data_json,''),
@@ -48,8 +49,8 @@ LEFT JOIN events u ON u.id=(SELECT e.id FROM events e WHERE e.task_id=t.id AND e
 	for rows.Next() {
 		row := PostureRow{Task: Task{ProjectID: projectID}}
 		var state string
-		if err := rows.Scan(&row.ID, &row.Seq, &row.Title, &state, &row.Launches, &row.WorktreePath, &row.LastWorktreeHash, &row.LastProgressAt, &row.Declared,
-			&row.TurnID, &row.Turn, &row.TurnAt, &row.TurnData, &row.LastID, &row.Last, &row.LastAt, &row.ApprovalID,
+		if err := rows.Scan(&row.ID, &row.Seq, &row.Title, &row.PaneID, &row.Harness, &state, &row.Launches, &row.WorktreePath, &row.LastWorktreeHash, &row.LastProgressAt, &row.Declared,
+			&row.TurnID, &row.Turn, &row.TurnAt, &row.TurnData, &row.LastID, &row.Last, &row.LastAt, &row.LastData, &row.ApprovalID,
 			&row.LimitID, &row.LimitSource, &row.LimitData, &row.Exited, &row.Pending, &row.Decision); err != nil {
 			return nil, err
 		}
