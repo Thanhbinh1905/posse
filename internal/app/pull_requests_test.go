@@ -426,8 +426,8 @@ func TestPRMergeRequiresGreenObservationForGatedHead(t *testing.T) {
 	if err != nil || !noCINotice {
 		t.Fatalf("no-CI Notice was not shown: notices=%#v err=%v", notices, err)
 	}
-	if code, output, _ := fixture.run("merge", "t1", "--execute"); code != 1 || !strings.Contains(output, "merge_needs_approval") {
-		t.Fatalf("no-CI merge did not require recorded approval: exit=%d output=%s", code, output)
+	if code, output, _ := fixture.run("merge", "t1", "--execute", "--user-approved", "User approved this PR"); code != 1 || !strings.Contains(output, "merge_needs_approval") {
+		t.Fatalf("inline quote bypassed no-CI Decision: exit=%d output=%s", code, output)
 	}
 	decisions, err := fixture.db.Decisions(context.Background(), fixture.project.ID, true)
 	if err != nil || len(decisions) != 1 || decisions[0].Kind != "merge" {
