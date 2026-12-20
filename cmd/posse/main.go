@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"runtime/debug"
+	"time"
 
 	"github.com/thanhbinh1905/posse/internal/app"
 	"github.com/thanhbinh1905/posse/internal/confine"
@@ -11,6 +13,35 @@ import (
 )
 
 var version = "dev"
+
+func displayVersion(version string) string {
+	if version == "dev" {
+		version += "+main"
+	}
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return version
+	}
+	settings := make(map[string]string, len(info.Settings))
+	for _, setting := range info.Settings {
+		settings[setting.Key] = setting.Value
+	}
+	revision := settings["vcs.revision"]
+	if len(revision) > 8 {
+		revision = revision[:8]
+	}
+	if revision == "" {
+		return version
+	}
+	if settings["vcs.modified"] == "true" {
+		revision += "-dirty"
+	}
+	buildTime := settings["vcs.time"]
+	if parsed, err := time.Parse(time.RFC3339, buildTime); err == nil {
+		buildTime = parsed.UTC().Format("2006-01-02 15:04 UTC")
+	}
+	return fmt.Sprintf("%s (%s, %s)", version, buildTime, revision)
+}
 
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "_confine" {
@@ -45,7 +76,7 @@ func main() {
 	}
 	service.Version = version
 	cli := service.CLI()
-	cli.Version = version
+	cli.Version = displayVersion(version)
 	if code := cli.Run(args); code != 0 {
 		os.Exit(code)
 	}
