@@ -89,6 +89,11 @@ export const register: Register = (on) => {
     return enabled ? $.ui.resolve(e).Box({ display: "none" }) : next(e);
   });
 
+  on("ui.render", { component: "TurnDuration" }, async ($, e, next) => {
+    await sync($);
+    return enabled ? $.ui.resolve(e).Box({ display: "none" }) : next(e);
+  });
+
   on("ui.render", { component: "UserMessage" }, async ($, e, next) => {
     await sync($);
     const { origin, task, isExpanded } = e.props;
