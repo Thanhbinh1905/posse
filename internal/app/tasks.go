@@ -1470,9 +1470,7 @@ func (s *Service) submittingMessageReason(ctx context.Context, db *store.DB, mes
 }
 
 const (
-	interruptVerifyTimeout        = 10 * time.Second
-	interruptDeliveryWait         = 10 * time.Second
-	interruptDeliveryPollInterval = 50 * time.Millisecond
+	interruptVerifyTimeout = 10 * time.Second
 	// Claude Code exits on a second Ctrl+C within about a second at an idle
 	// prompt, so a repeated abort waits well past that window.
 	interruptRetryInterval = 2 * time.Second
@@ -1564,35 +1562,22 @@ func (s *Service) interruptTask(ctx context.Context, db *store.DB, task store.Ta
 	}
 }
 
-func queueInterruptMessage(ctx context.Context, db *store.DB, taskID int64, taskSeq int, body, token string) (int64, error) {
-	timer := time.NewTimer(interruptDeliveryWait)
-	defer timer.Stop()
-	ticker := time.NewTicker(interruptDeliveryPollInterval)
-	defer ticker.Stop()
-	for {
-		at := currentTime()
-		messageID, err := db.QueueInterruptMessage(ctx, taskID, body, token, at, at-deliveryClaimTimeout.Milliseconds())
-		if !errors.Is(err, store.ErrMessageDeliveryInProgress) {
-			return messageID, err
-		}
-		select {
-		case <-ctx.Done():
-			return 0, ctx.Err()
-		case <-timer.C:
-			return 0, cli.Fail("delivery_in_progress", "another message is still being delivered to this Worker", "Wait for the delivery to finish, then retry `posse send "+taskIDString(taskSeq)+" --interrupt <message>`").WithRetry(true)
-		case <-ticker.C:
-		}
-	}
-}
-
 func (s *Service) sendInterrupt(ctx *axi.Context, db *store.DB, project store.Project, task store.Task, body, sendReason string, cfg config.Config) (returnErr error) {
 	token, err := newDeliveryClaimToken()
 	if err != nil {
 		return err
 	}
-	messageID, err := queueInterruptMessage(ctx.Context, db, task.ID, task.Seq, body, token)
+	at := currentTime()
+	messageID, err := db.QueueInterruptMessage(ctx.Context, task.ID, body, token, at, at-deliveryClaimTimeout.Milliseconds())
+	for deadline := time.Now().Add(10 * time.Second); errors.Is(err, store.ErrMessageDeliveryInProgress) && time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		at = currentTime()
+		messageID, err = db.QueueInterruptMessage(ctx.Context, task.ID, body, token, at, at-deliveryClaimTimeout.Milliseconds())
+	}
 	if errors.Is(err, store.ErrStateRace) {
 		return cli.Fail("message_not_ready", "Task stopped accepting Worker instructions before the interrupt message could be queued", "Run `posse status "+taskIDString(task.Seq)+"` to inspect the Task")
+	}
+	if errors.Is(err, store.ErrMessageDeliveryInProgress) {
+		return cli.Fail("delivery_in_progress").WithRetry(true)
 	}
 	if err != nil {
 		return err
