@@ -14,23 +14,27 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
-func warnUnprotectedBranch(ctx *axi.Context, home string, project store.Project, cfg config.Config) {
-	marker := filepath.Join(home, "projects", project.Name, "unprotected-branch.warned")
+func warnUnprotectedBranch(ctx *axi.Context, home string, project store.Project, cfg config.Config, target repoTarget, memberCount int) {
+	markerName := "unprotected-branch.warned"
+	if memberCount > 1 {
+		markerName = "unprotected-branch-" + target.Name + ".warned"
+	}
+	marker := filepath.Join(home, "projects", project.Name, markerName)
 	if _, err := os.Stat(marker); err == nil {
 		return
 	}
 	probe, cancel := context.WithTimeout(ctx.Context, 5*time.Second)
 	defer cancel()
-	forge, err := forgeForRepository(probe, project.Root, cfg, "")
+	forge, err := forgeForRepository(probe, target.Root, cfg, target.Name)
 	if err != nil {
 		return
 	}
 	var output string
 	switch forge.Kind {
 	case "github":
-		output, err = commandOutputArgs(probe, project.Root, "gh", "api", "--hostname", forge.Host, "repos/"+forge.Path+"/branches/"+url.PathEscape(project.DefaultBranch))
+		output, err = commandOutputArgs(probe, target.Root, "gh", "api", "--hostname", forge.Host, "repos/"+forge.Path+"/branches/"+url.PathEscape(target.DefaultBranch))
 	case "gitlab":
-		output, err = gitlabAPI(probe, forge, "repository/branches/"+url.PathEscape(project.DefaultBranch))
+		output, err = gitlabAPI(probe, forge, "repository/branches/"+url.PathEscape(target.DefaultBranch))
 	default:
 		return
 	}
@@ -45,5 +49,9 @@ func warnUnprotectedBranch(ctx *axi.Context, home string, project store.Project,
 		return
 	}
 	_ = file.Close()
-	_, _ = fmt.Fprintf(ctx.ErrOut, "Warning: default branch %s is unprotected; enable forge branch protection. The Worker push hook only prevents accidents.\n", project.DefaultBranch)
+	if memberCount > 1 {
+		_, _ = fmt.Fprintf(ctx.ErrOut, "Warning: Member %s default branch %s is unprotected; enable forge branch protection. The Worker push hook only prevents accidents.\n", target.Name, target.DefaultBranch)
+		return
+	}
+	_, _ = fmt.Fprintf(ctx.ErrOut, "Warning: default branch %s is unprotected; enable forge branch protection. The Worker push hook only prevents accidents.\n", target.DefaultBranch)
 }

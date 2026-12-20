@@ -371,11 +371,19 @@ func (s *Service) upCore(ctx *axi.Context, parsed upArgs) (returnErr error) {
 			return err
 		}
 	}
-	if !project.IsWorkspace() && !project.IsDirectory() {
-		if _, err := ensureRepositoryMirror(ctx.Context, home, project, project.DefaultBranch); err != nil {
+	if !project.IsDirectory() {
+		targets, err := projectTargets(ctx.Context, db, project)
+		if err != nil {
 			return err
 		}
-		warnUnprotectedBranch(ctx, home, project, cfg)
+		for _, target := range targets {
+			memberProject := project
+			memberProject.Root, memberProject.DefaultBranch = target.Root, target.DefaultBranch
+			if _, err := ensureRepositoryMirror(ctx.Context, home, memberProject, target.DefaultBranch, target.Name); err != nil {
+				return err
+			}
+			warnUnprotectedBranch(ctx, home, project, cfg, target, len(targets))
+		}
 	}
 	lock, err := acquireLeadLock(ctx.Context, home, project.Name)
 	if errors.Is(err, store.ErrBusy) {

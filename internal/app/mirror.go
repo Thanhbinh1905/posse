@@ -3,11 +3,9 @@ package app
 import (
 	"context"
 	"fmt"
-	"log"
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/thanhbinh1905/posse/internal/atomicfile"
 	"github.com/thanhbinh1905/posse/internal/cli"
@@ -51,29 +49,6 @@ func prepareSandboxForKind(kind config.Kind, sandboxPath, projectRoot string, re
 }
 
 func (s *Service) syncTaskRepositories(ctx context.Context, db *store.DB, project store.Project, cfg config.Config) error {
-	if project.IsWorkspace() {
-		return nil
-	}
-	if !project.IsDirectory() {
-		if _, err := os.Stat(repositoryMirror(filepath.Dir(db.Path), project)); os.IsNotExist(err) {
-			return nil
-		}
-		state, err := db.ProjectWatchState(ctx, project.ID)
-		if err != nil {
-			return err
-		}
-		now := time.Now()
-		if !store.ProjectWatchInterval(state.CheckoutCheckedAt, parseDurationOr(cfg.Defaults.PRPoll, 2*time.Minute), now) {
-			return nil
-		}
-		if _, err := ensureRepositoryMirror(ctx, filepath.Dir(db.Path), project, project.DefaultBranch); err != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			log.Printf("posse: mirror fetch for %s failed: %v", project.Name, err)
-		}
-		return db.RecordCheckoutAttempt(ctx, project.ID, now.UnixMilli())
-	}
 	_, err := s.syncProjectRoot(ctx, db, project, cfg, false)
 	return err
 }

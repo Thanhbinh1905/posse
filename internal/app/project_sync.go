@@ -27,15 +27,26 @@ type projectSyncResult struct {
 }
 
 func (s *Service) syncTaskTarget(ctx context.Context, db *store.DB, project store.Project, task store.Task) (projectSyncResult, error) {
-	branch := taskTargetBranch(project, task)
-	if branch == project.DefaultBranch {
-		return projectSyncResult{Status: "current"}, nil
+	members, err := db.TaskRepos(ctx, task.ID)
+	if err != nil {
+		return projectSyncResult{}, err
 	}
-	target := repoTarget{Root: project.Root, Name: project.Name, DefaultBranch: branch}
-	if project.IsWorkspace() {
-		return projectSyncResult{Status: "skipped", Reason: "workspace Task target requires a member Project"}, nil
+	for _, member := range members {
+		target, err := projectTarget(ctx, db, project, member.Repo)
+		if err != nil {
+			return projectSyncResult{}, err
+		}
+		baseBranch := target.DefaultBranch
+		target.DefaultBranch = defaultValue(member.TargetBranch, baseBranch)
+		if target.DefaultBranch == baseBranch {
+			continue
+		}
+		result, err := s.syncRepository(ctx, db, project, target, time.Now(), true)
+		if err != nil || result.Err != nil || result.Status != "current" {
+			return result, err
+		}
 	}
-	return s.syncRepository(ctx, db, project, target, time.Now(), true)
+	return projectSyncResult{Status: "current"}, nil
 }
 
 func (s *Service) syncProjectRoot(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, force bool) (projectSyncResult, error) {
@@ -64,23 +75,16 @@ func repositorySyncKey(project store.Project, target repoTarget) string {
 // Project (the Project itself, or each member of a workspace) when that is safe.
 func (s *Service) syncProjectRepos(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, force bool) ([]repoSyncResult, error) {
 	now := time.Now()
-	state, err := db.ProjectWatchState(ctx, project.ID)
-	if err != nil {
-		return nil, err
-	}
 	interval := parseDurationOr(cfg.Defaults.PRPoll, 2*time.Minute)
 	targets, err := projectTargets(ctx, db, project)
 	if err != nil {
 		return nil, err
 	}
-	if !project.IsWorkspace() && !force && !store.ProjectWatchInterval(state.CheckoutCheckedAt, interval, now) {
-		return []repoSyncResult{{projectSyncResult: projectSyncResult{Status: "skipped"}}}, nil
-	}
 	results := make([]repoSyncResult, len(targets))
 	due := make([]bool, len(targets))
 	for index, target := range targets {
-		due[index] = true
-		if project.IsWorkspace() && !force {
+		due[index] = force
+		if !force {
 			repoState, stateErr := db.ProjectRepoWatchState(ctx, project.ID, target.Name)
 			if stateErr != nil {
 				return nil, stateErr
@@ -108,7 +112,7 @@ func (s *Service) syncProjectRepos(ctx context.Context, db *store.DB, project st
 				attempted = true
 				errorMu.Unlock()
 			}
-			if syncErr == nil && project.IsWorkspace() && result.Status != "skipped" {
+			if syncErr == nil && result.Status != "skipped" {
 				reason := result.Reason
 				if reason == "" && result.Err != nil {
 					reason = truncate(strings.TrimSpace(result.Err.Error()), 240)

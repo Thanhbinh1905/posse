@@ -213,13 +213,9 @@ func workspaceMemberMergeMode(cfg config.Config, name, remote string) string {
 	return workspaceDeliveryMode(memberMergeMode(cfg, name, remote))
 }
 
-// projectTargets lists the repositories of a Project: the Project itself, or its active members.
 func projectTargets(ctx context.Context, db *store.DB, project store.Project) ([]repoTarget, error) {
 	if project.IsDirectory() {
 		return nil, nil
-	}
-	if !project.IsWorkspace() {
-		return []repoTarget{{Root: project.Root, DefaultBranch: project.DefaultBranch}}, nil
 	}
 	repos, err := db.ProjectRepos(ctx, project.ID)
 	if err != nil {

@@ -70,7 +70,7 @@ func (s *Service) raiseTaskPostureNotice(ctx context.Context, db *store.DB, proj
 
 func (s *Service) refreshWorktreeChange(ctx context.Context, db *store.DB, project store.Project, row *store.PostureRow, now time.Time) error {
 	directory := project.IsDirectory()
-	if project.IsWorkspace() {
+	if !directory {
 		members, err := db.TaskRepos(ctx, row.ID)
 		if err != nil {
 			return err
