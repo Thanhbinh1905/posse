@@ -92,18 +92,15 @@ func TestPRMergeDistinguishesCleanAndProtectedBehindPRs(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 2 {
-		if output := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "merge", "t3", "--execute"); !strings.Contains(output, "outcome: deferred") {
-			t.Fatalf("behind t3 did not defer: %s", output)
+		if output := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "merge", "t3", "--execute"); !strings.Contains(output, "outcome: deferred") || !strings.Contains(output, "behind") {
+			t.Fatalf("behind t3 did not report the cause and defer: %s", output)
 		}
 	}
 	if _, err := os.Stat(fixture.ghMerge); !os.IsNotExist(err) {
 		t.Fatalf("behind t3 reached the forge merge command: %v", err)
 	}
-	var refreshes, blocked int
+	var refreshes int
 	if err := fixture.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM messages WHERE task_id=? AND body LIKE '%is behind%'`, tasks["t3"].ID).Scan(&refreshes); err != nil || refreshes != 1 {
 		t.Fatalf("behind t3 refresh messages = %d, %v; want 1", refreshes, err)
-	}
-	if err := fixture.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM inbox WHERE task_id=? AND kind='merge_blocked'`, tasks["t3"].ID).Scan(&blocked); err != nil || blocked != 2 {
-		t.Fatalf("behind t3 merge_blocked Notices = %d, %v; want one per merge", blocked, err)
 	}
 }

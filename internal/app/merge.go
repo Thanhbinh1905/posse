@@ -262,24 +262,8 @@ func (s *Service) mergeTask(ctx *axi.Context, db *store.DB, project store.Projec
 		authorized = true
 		return s.recordMergeAuthority(ctx.Context, db, project, task, cfg, quote)
 	}
-	blocked := func(m mergeMember, cause error) error {
-		reason := "refused"
-		var failure *axi.Error
-		switch {
-		case errors.Is(cause, errMergeDeferred):
-			reason = "behind_or_conflict"
-		case errors.As(cause, &failure) && failure.Code == "merge_target_busy":
-			reason = "root_dirty"
-		case errors.As(cause, &failure):
-			reason = failure.Code
-		}
-		_, err := db.CreateNotice(ctx.Context, store.Notice{ProjectID: project.ID, TaskID: task.ID, Kind: "merge_blocked",
-			Summary:  task.Title + ": " + m.label() + "merge blocked: " + cause.Error(),
-			DataJSON: marshalJSON(map[string]any{"action_id": action.ID, "reason": reason, "repo": m.name})})
-		return err
-	}
 	if err := requireNoChangesRequested(ctx.Context, db, task); err != nil {
-		return errors.Join(err, blocked(mergeMember{}, err))
+		return err
 	}
 	merged := 0
 	for index := range members {
@@ -303,9 +287,6 @@ func (s *Service) mergeTask(ctx *axi.Context, db *store.DB, project store.Projec
 		if mergeErr == nil {
 			merged++
 			continue
-		}
-		if err := blocked(*m, mergeErr); err != nil {
-			return errors.Join(mergeErr, err)
 		}
 		help := "Run `posse merge " + id + " --execute` again after the blocking reason clears"
 		switch {

@@ -307,20 +307,13 @@ func TestConfigUserOnlyApprovalIsRecordedForLeadOnly(t *testing.T) {
 		t.Fatalf("Lead approval count = %d, %v", count, err)
 	}
 	run(1, "config_invalid", "config", "set", "autonomy.merge", "not-a-mode", "--project", "shop", "--user-approved", quote)
-	run(0, "", "config", "set", "notify.command", `"true"`, "--user-approved", quote)
-	if err := db.QueryRowContext(context.Background(), `SELECT project_id,json_extract(data_json,'$.key'),json_extract(data_json,'$.action'),json_extract(data_json,'$.value'),json_extract(data_json,'$.user_quote') FROM events WHERE kind='config_set' ORDER BY id DESC LIMIT 1`).Scan(&projectID, &key, &action, &value, &recordedQuote); err != nil {
-		t.Fatal(err)
-	}
-	if projectID != project.ID || key != "notify.command" || action != "set" || value != `"true"` || recordedQuote != quote {
-		t.Fatalf("global approval = %d %q %q %q %q", projectID, key, action, value, recordedQuote)
-	}
 	t.Setenv("HERDR_PANE_ID", "")
 	run(0, "", "config", "set", "autonomy.merge", "auto", "--project", "shop")
 	run(0, "", "config", "unset", "autonomy.merge", "--project", "shop")
 	run(1, "config_invalid", "config", "unset", "defaults.gate")
 	run(1, "config_invalid", "config", "set", "gate", `['make check']`)
 	run(1, "config_invalid", "config", "unset", "gate")
-	if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM events WHERE kind='config_set'`).Scan(&count); err != nil || count != 3 {
+	if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM events WHERE kind='config_set'`).Scan(&count); err != nil || count != 2 {
 		t.Fatalf("unexpected approval count = %d, %v", count, err)
 	}
 	before, err := os.ReadFile(projectPath)

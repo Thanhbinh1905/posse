@@ -40,7 +40,7 @@ func (s *Service) mergeMember(ctx context.Context, db *store.DB, cfg config.Conf
 	}
 	state, head, title, err := viewPullRequest(ctx, forge, m.project.Root, m.task.PRURL, number)
 	if err != nil {
-		return "", cli.Fail("gh_failed", m.label()+"could not read the pull request head: "+err.Error()).WithRetry(true)
+		return "", cli.Fail("gh_failed", m.label()+"could not read the pull request head: "+err.Error(), forgeLoginFix(forge)).WithRetry(true)
 	}
 	switch strings.ToUpper(state) {
 	case "MERGED":
@@ -81,7 +81,7 @@ func (s *Service) mergeMember(ctx context.Context, db *store.DB, cfg config.Conf
 		}
 	}
 	if output, err := commandOutputArgs(ctx, m.project.Root, command, mergeArgs...); err != nil && !strings.Contains(strings.ToLower(output), "already") {
-		return "", cli.Fail("gh_failed", m.label()+"the forge did not merge the pull request: "+strings.TrimSpace(output+" "+err.Error())).WithRetry(true)
+		return "", cli.Fail("gh_failed", m.label()+"the forge did not merge the pull request: "+strings.TrimSpace(output+" "+err.Error()), forgeLoginFix(forge)).WithRetry(true)
 	}
 	return "", nil
 }

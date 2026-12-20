@@ -24,6 +24,7 @@ type PRObservation struct {
 	Review      string
 	Mergeable   string
 	MergeCommit string
+	MergedInto  string
 	ObservedAt  int64
 }
 
@@ -324,13 +325,13 @@ func (db *DB) ClearRootBehind(ctx context.Context, projectID int64, repo string,
 }
 func (db *DB) LatestPRObservation(ctx context.Context, taskID int64) (PRObservation, error) {
 	var observation PRObservation
-	err := db.QueryRowContext(ctx, `SELECT id, project_id, task_id, pr_url, head_sha, state, checks, review, mergeable, merge_commit, observed_at FROM deliveries WHERE task_id=? ORDER BY id DESC LIMIT 1`, taskID).
-		Scan(&observation.ID, &observation.ProjectID, &observation.TaskID, &observation.PRURL, &observation.HeadSHA, &observation.State, &observation.Checks, &observation.Review, &observation.Mergeable, &observation.MergeCommit, &observation.ObservedAt)
+	err := db.QueryRowContext(ctx, `SELECT id, project_id, task_id, pr_url, head_sha, state, checks, review, mergeable, merge_commit, merged_into, observed_at FROM deliveries WHERE task_id=? ORDER BY id DESC LIMIT 1`, taskID).
+		Scan(&observation.ID, &observation.ProjectID, &observation.TaskID, &observation.PRURL, &observation.HeadSHA, &observation.State, &observation.Checks, &observation.Review, &observation.Mergeable, &observation.MergeCommit, &observation.MergedInto, &observation.ObservedAt)
 	return observation, err
 }
 
 func samePRObservation(left, right PRObservation) bool {
-	return left.ProjectID == right.ProjectID && left.TaskID == right.TaskID && left.PRURL == right.PRURL && left.HeadSHA == right.HeadSHA && left.State == right.State && left.Checks == right.Checks && left.Review == right.Review && left.Mergeable == right.Mergeable && left.MergeCommit == right.MergeCommit
+	return left.ProjectID == right.ProjectID && left.TaskID == right.TaskID && left.PRURL == right.PRURL && left.HeadSHA == right.HeadSHA && left.State == right.State && left.Checks == right.Checks && left.Review == right.Review && left.Mergeable == right.Mergeable && left.MergeCommit == right.MergeCommit && left.MergedInto == right.MergedInto
 }
 
 func insertNoticeTx(ctx context.Context, tx *writeTx, notice Notice) error {

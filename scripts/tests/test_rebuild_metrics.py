@@ -82,6 +82,7 @@ class MetricsReportTest(unittest.TestCase):
             (root / "internal/store/migrations/001.sql").write_text('-- +goose Up\nCREATE TABLE first (id int);\nALTER TABLE first RENAME TO second;\nCREATE TABLE dropped (id int);\nDROP TABLE dropped;\n-- +goose Down\nCREATE TABLE excluded (id int);\n')
             (root / "source.go").write_text('''package example
 axi.Failure("direct", "message", false)
+cli.Fail("cli_failure", "message")
 completedPaneProofFailure("wrapped", "message", false)
 Error{Code: "field"}
 code := "assigned"
@@ -104,7 +105,7 @@ Decision{Kind: "not_a_notice"}
             result = subprocess.run(["sh", "scripts/rebuild-metrics.sh"], cwd=root, env=env, text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             lines = result.stdout.splitlines()
-            for expected in ("test_go_lines: 0 target <= 35000", "commands: 2 target <= 20", "config_keys: 1 target <= 30", "failure_codes: 4 target <= 60", "sql_tables: 3 target <= 15", "notice_kinds: 8 target <= 15", "lead_instruction_words: 5 target <= 1000"):
+            for expected in ("test_go_lines: 0 target <= 35000", "commands: 2 target <= 20", "config_keys: 1 target <= 30", "failure_codes: 5 target <= 60", "sql_tables: 3 target <= 15", "notice_kinds: 8 target <= 15", "lead_instruction_words: 5 target <= 1000"):
                 self.assertIn(expected, lines)
             self.assertRegex(lines[0], r"^production_go_lines: [0-9]+ target <= 42000$")
 

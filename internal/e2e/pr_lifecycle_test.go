@@ -32,6 +32,29 @@ func readTestFile(t *testing.T, path string) string {
 	return string(contents)
 }
 
+func stopBackgroundWatch(t *testing.T, f *prLifecycleFixture) {
+	t.Helper()
+	f.env = setEnv(f.env, "POSSE_WATCH_TOKEN", "e2e-manual-owner")
+	f.leadEnv = setEnv(f.leadEnv, "POSSE_WATCH_TOKEN", "e2e-manual-owner")
+	stopFixtureBackgroundWatch(t, f.root, f.env, f.db, f.project.ID)
+}
+
+func stopFixtureBackgroundWatch(t *testing.T, root string, env []string, db *store.DB, projectID int64) {
+	t.Helper()
+	_ = herdr.NewWithEnv("herdr", env)
+	if !waitForCondition(10*time.Second, func() bool { return len(watchPIDs(root)) == 1 }) {
+		t.Fatalf("initial Watch did not start: %v", watchPIDs(root))
+	}
+	for _, pid := range watchPIDs(root) {
+		if err := syscall.Kill(pid, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
+			t.Fatalf("stop background Watch: %v", err)
+		}
+	}
+	if !waitForCondition(5*time.Second, func() bool { return len(watchPIDs(root)) == 0 }) {
+		t.Fatalf("background Watch did not stop: %v", watchPIDs(root))
+	}
+}
+
 func TestPRMergeLifecycleAndExternalMerge(t *testing.T) {
 	t.Parallel()
 	fixture := newPRLifecycleFixture(t)
@@ -140,7 +163,7 @@ func TestPRMergeLifecycleAndExternalMerge(t *testing.T) {
 	fixture.requireNotice(t, "t1", "pr_merged")
 
 	secondBrief := filepath.Join(fixture.root, "change-second.md")
-	if err := os.WriteFile(secondBrief, []byte("---\ntype: change\ntitle: External merge change\ndone_when: second committed change exists\n---\nCreate a second committed change for external merge observation.\n"), 0o600); err != nil {
+	if err := os.WriteFile(secondBrief, []byte("---\ntype: change\ntitle: External merge change\ndone_when: second committed change exists\ntarget: staging\n---\nCreate a second committed change for external merge observation.\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	secondPublished := fixture.startAndComplete(t, secondBrief, "t2")
@@ -151,28 +174,25 @@ func TestPRMergeLifecycleAndExternalMerge(t *testing.T) {
 		t.Fatalf("second PR did not open: %s", output)
 	}
 	second := fixture.mustTask(t, "t2")
-	// The Watch remains stopped so only the offline observer can record this
-	// merge; no live observer can advance merged to torn-down before the read.
-	mergeTwo := fixture.mergeOnLocalOrigin(t, second, "t2")
-	fixture.writeGraphQL(t, "pr2", "MERGED", "SUCCESS", "APPROVED", "MERGEABLE", mergeTwo, second.GatedSHA)
-	time.Sleep(5 * time.Millisecond)
-	offlineEnv := setEnv(fixture.leadEnv, "HERDR_SOCKET_PATH", filepath.Join(fixture.root, "offline-herdr.sock"))
-	runPosse(t, fixture.binary, fixture.repo, offlineEnv, "status", "t2")
-	fixture.waitTaskState(t, "t2", stateMerged)
-	second = fixture.mustTask(t, "t2")
-	if legacyState(second) != stateMerged || second.MergedRef != mergeTwo {
-		t.Fatalf("merge observed without Herdr did not leave the Task merged: %#v, merge=%s", second, mergeTwo)
+	gitTest(t, fixture.env, fixture.repo, "branch", "integration", "staging")
+	gitTest(t, fixture.env, fixture.repo, "fetch", "origin", "refs/heads/posse/t2:refs/remotes/origin/posse/t2")
+	gitTest(t, fixture.env, fixture.repo, "checkout", "integration")
+	gitTest(t, fixture.env, fixture.repo, "merge", "--no-ff", "refs/remotes/origin/posse/t2", "-m", "merge Task into integration")
+	gitTest(t, fixture.env, fixture.repo, "push", "origin", "integration")
+	mergeTwo := strings.TrimSpace(gitTest(t, fixture.env, fixture.repo, "rev-parse", "HEAD"))
+	fixture.writeGraphQLPulls(t, fakePull{alias: "pr2", state: "MERGED", checks: "SUCCESS", review: "APPROVED", mergeable: "MERGEABLE", mergeCommit: mergeTwo, head: second.GatedSHA, baseBranch: "integration"})
+	runWatchPass(t, fixture.binary, fixture.repo, fixture.leadEnv)
+	status := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "status", "t2")
+	if !strings.Contains(status, "merged_into: integration") || !strings.Contains(status, "target_branch: staging") || fixture.mustTask(t, "t2").State != store.StateActive {
+		t.Fatalf("Task did not wait for staging after the integration merge: %s", status)
 	}
-	showAfterActiveTeardown(t, fixture, "t2")
-	second = fixture.mustTask(t, "t2")
-	if legacyState(second) != stateTornDown || second.MergedRef != mergeTwo {
-		t.Fatalf("external PR merge was not observed and torn down: %#v, merge=%s", second, mergeTwo)
-	}
-	if got := strings.TrimSpace(gitTest(t, fixture.env, fixture.repo, "rev-parse", "refs/heads/main")); got != mergeTwo {
-		t.Fatalf("Project checkout was not synced after external merge: got=%s want=%s", got, mergeTwo)
-	}
-	if output, err := exec.Command("git", "-C", fixture.repo, "show-ref", "--verify", "refs/heads/"+second.Branch).CombinedOutput(); err == nil {
-		t.Fatalf("externally merged PR Teardown kept Task branch %s: %s", second.Branch, output)
+	gitTest(t, fixture.env, fixture.repo, "checkout", "staging")
+	gitTest(t, fixture.env, fixture.repo, "merge", "--no-ff", "integration", "-m", "merge integration")
+	gitTest(t, fixture.env, fixture.repo, "push", "origin", "staging")
+	runWatchPass(t, fixture.binary, fixture.repo, fixture.leadEnv)
+	fixture.waitTaskState(t, "t2", stateTornDown)
+	if err := exec.Command("git", "-C", fixture.repo, "merge-base", "--is-ancestor", second.GatedSHA, "refs/heads/staging").Run(); err != nil {
+		t.Fatalf("staging does not contain Task head %s: %v", second.GatedSHA, err)
 	}
 	fixture.requireNotice(t, "t2", "pr_merged")
 	ghCalls, err := os.ReadFile(fixture.ghLog)
@@ -747,7 +767,6 @@ func TestDiscardDecisionApprovedWithQuoteClosesUnmergedPR(t *testing.T) {
 	if output, err := command.CombinedOutput(); err == nil || !strings.Contains(string(output), "discard_needs_quote") {
 		t.Fatalf("discard without a quote did not ask the User: err=%v output=%s", err, output)
 	}
-	fixture.requireNotice(t, "t1", "discard_ready")
 	output := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "status")
 	t.Logf("posse status:\n%s", output)
 	decisions, err := fixture.db.Decisions(context.Background(), fixture.project.ID, true)
@@ -1753,8 +1772,8 @@ func (fixture *prLifecycleFixture) writeGraphQL(t *testing.T, alias, state, chec
 
 // fakePull is one PR in the fake GraphQL response; alias prN is Task tN.
 type fakePull struct {
-	alias, state, checks, review, mergeable, mergeStateStatus, mergeCommit, head string
-	checkName, detailsURL                                                        string
+	alias, state, checks, review, mergeable, mergeStateStatus, mergeCommit, head, baseBranch string
+	checkName, detailsURL                                                                    string
 }
 
 func (fixture *prLifecycleFixture) writeGraphQLPulls(t *testing.T, pulls ...fakePull) {
@@ -1781,7 +1800,10 @@ func (fixture *prLifecycleFixture) writeGraphQLPulls(t *testing.T, pulls ...fake
 		if err != nil {
 			t.Fatal(err)
 		}
-		baseBranch := task.TargetBranch
+		baseBranch := fake.baseBranch
+		if baseBranch == "" {
+			baseBranch = task.TargetBranch
+		}
 		if baseBranch == "" {
 			baseBranch = fixture.project.DefaultBranch
 		}

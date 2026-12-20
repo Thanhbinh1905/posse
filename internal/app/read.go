@@ -813,6 +813,9 @@ func (s *Service) taskStatus(ctx *axi.Context, args []string) error {
 					row[4].Value = observation.State
 					if observation.PRURL == repo.PRURL {
 						row[6].Value = observation.HeadSHA
+						if observation.State == "MERGED" {
+							row = append(row, axi.Field{Key: "merged_into", Value: observation.MergedInto})
+						}
 					}
 				} else if !store.IsNotFound(err) {
 					return err

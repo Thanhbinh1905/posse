@@ -10,4 +10,4 @@ The Pi and OpenCode Lead adapters run `posse inbox --wait` and forward its AXI o
 
 The board is a browser page, not an agent. Its refresh script reads JSON from `posse _adapter dashboard`, the only supported machine-data endpoint. Hidden compatibility routes serve resident adapters until restart.
 
-`notify.command` receives JSON on stdin. Forge and reviewer protocols, update preflight and Herdr plugin inventory also use JSON. These program interfaces do not change agent output.
+Forge and reviewer protocols, update preflight and Herdr plugin inventory use JSON. These program interfaces do not change agent output.

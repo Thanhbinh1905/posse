@@ -67,6 +67,17 @@ func TestSetupWithoutHerdrServer(t *testing.T) {
 			t.Fatalf("offline setup omitted %q:\n%s", want, applied)
 		}
 	}
+	hookPath := filepath.Join(root, "claude", "settings.json")
+	if err := os.WriteFile(hookPath, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	repaired := runPosse(t, binary, root, env, "update", "--integrations", "--human", "--binary", binary)
+	if !strings.Contains(repaired, "✓  SessionStart hook for Claude Code, Codex") {
+		t.Fatalf("update did not report the repaired SessionStart hook:\n%s", repaired)
+	}
+	if contents, err := os.ReadFile(hookPath); err != nil || !strings.Contains(string(contents), "_context") {
+		t.Fatalf("update did not restore the SessionStart hook: contents=%s err=%v", contents, err)
+	}
 	plugins, err := client.Run(context.Background(), "plugin", "list", "--json")
 	if err != nil || !strings.Contains(string(plugins), filepath.Join(root, "posse", "plugin")) {
 		t.Fatalf("Herdr does not list the linked posse plugin: %s err=%v", plugins, err)

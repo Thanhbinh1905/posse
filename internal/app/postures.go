@@ -24,6 +24,17 @@ func (s *Service) raisePostureNotices(ctx context.Context, db *store.DB, project
 	if err != nil {
 		return err
 	}
+	for _, row := range rows {
+		if row.Harness == "codex" && row.PaneID != "" && s.codexHookReviewPrompt(ctx, row.PaneID) {
+			if err := db.RecordCodexHookReviewWait(ctx, row.ID, row.PaneID); err != nil {
+				return err
+			}
+		}
+	}
+	rows, err = db.PostureRows(ctx, project.ID)
+	if err != nil {
+		return err
+	}
 	now := time.Now()
 	var failures []error
 	for _, row := range rows {
@@ -55,6 +66,9 @@ func (s *Service) raiseTaskPostureNotice(ctx context.Context, db *store.DB, proj
 			return nil
 		}
 		notice.Kind, notice.Summary, key = "task_approval_wait", row.Title+" waits for an approval in its pane", fmt.Sprint(row.ApprovalID)
+		if row.LastData == `{"screen":"codex_hook_review"}` {
+			notice.Summary = row.Title + " waits on Codex hook review in pane " + row.PaneID
+		}
 	case slices.Contains(postures, task.Stalled):
 		notice.Kind, notice.Summary, key = "task_stuck", row.Title+" is stalled: no event or worktree change for "+cfg.Defaults.StallAfter, fmt.Sprintf("%s:%d", task.Stalled, row.LastID)
 		notice.DataJSON = `{"posture":"stalled"}`

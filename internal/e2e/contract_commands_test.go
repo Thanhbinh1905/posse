@@ -366,6 +366,24 @@ esac
 	f.state(t, "t1", "merged")
 }
 
+func TestContractPublishReportsGitHubLoginFailure(t *testing.T) {
+	t.Parallel()
+	f := newContractFixture(t, "pr")
+	task := f.start(t, "t1", "change", "")
+	f.commit(t, task, "change.txt")
+	contractWrite(t, filepath.Join(f.root, "bin", "gh"), `#!/bin/sh
+printf 'gh: not logged in\n' >&2
+exit 1
+`, 0700)
+	output, err := f.command(t, task.Worktree, f.workerEnv(t, task), "publish", "GitHub login failure")
+	if err == nil {
+		t.Fatalf("publish succeeded with gh logged out:\n%s", output)
+	}
+	if !strings.Contains(output, "gh_failed") || !strings.Contains(output, "gh auth login --hostname github.com") {
+		t.Fatalf("publish did not name the forge failure and login fix:\n%s", output)
+	}
+}
+
 func TestContractGitLabPublishAndGate(t *testing.T) {
 	t.Parallel()
 	f := newContractFixture(t, "pr")

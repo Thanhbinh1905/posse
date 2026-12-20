@@ -65,6 +65,9 @@ func New(home string, adapter herdr.Adapter) *Service {
 }
 
 func (s *Service) CLI() *axi.App {
+	if isUserCommandEntry() {
+		recordUserShellPath(os.Getenv("PATH"))
+	}
 	root := s.commands()
 	s.structureStoreErrors(root)
 	return &axi.App{Name: "posse", Root: root}

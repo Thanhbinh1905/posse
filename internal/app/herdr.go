@@ -419,6 +419,18 @@ func (s *Service) codexUpdatePrompt(ctx context.Context, paneID string) bool {
 		(strings.Contains(screen, "update") || strings.Contains(screen, "upgrade"))
 }
 
+func (s *Service) codexHookReviewPrompt(ctx context.Context, paneID string) bool {
+	snapshot, err := s.snapshot(ctx)
+	if err != nil {
+		return false
+	}
+	pane, found := paneByID(snapshot.Panes, paneID)
+	if !found || pane.Agent != "codex" {
+		return false
+	}
+	return strings.Contains(strings.ToLower(s.visibleScreen(ctx, paneID)), "hooks need review")
+}
+
 func (s *Service) codexConversationOpenPrompt(ctx context.Context, paneID string) bool {
 	snapshot, err := s.snapshot(ctx)
 	if err != nil {
