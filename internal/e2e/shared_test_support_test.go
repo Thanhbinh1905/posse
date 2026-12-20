@@ -106,7 +106,7 @@ func createStressWorkers(t *testing.T, f *prLifecycleFixture, workerCount int, b
 			Seq: seq, Type: "change", Title: fmt.Sprintf("Concurrent store stress %d", seq), ShortName: fmt.Sprintf("concurrent-store-stress-%d", seq),
 			Profile: "deep", MergeMode: "local", Branch: branch, BaseRef: "main",
 			HerdrWorkspaceID: f.project.HerdrWorkspaceID, PaneID: worker.RootPane.PaneID,
-			PaneLabel: label, AgentName: "claude", AutonomyReview: "ask", AutonomyMerge: "ask",
+			PaneLabel: label, AgentName: "claude", AutonomyMerge: "ask",
 		})
 		if err != nil {
 			t.Fatalf("create isolated Worker %d Task: %v", seq, err)

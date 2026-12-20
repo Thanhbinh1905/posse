@@ -134,11 +134,11 @@ func (q *Queries) InsertProject(ctx context.Context, arg InsertProjectParams) (s
 const insertTask = `-- name: InsertTask :execresult
 INSERT INTO tasks(
     project_id, seq, type, reviews_task_id, title, pr_title, short_name, state, profile, dispatch_rule,
-    autonomy_review, autonomy_land, branch, worktree_path,
+    autonomy_land, branch, worktree_path,
     herdr_workspace_id, pane_id, pane_label, agent_name, agent_session, agent_session_kind,
     last_worktree_hash, last_progress_at, agent_absent_since, created_at, updated_at, report_kind,
     containment_marker, harness, model, skills_json
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertTaskParams struct {
@@ -152,7 +152,6 @@ type InsertTaskParams struct {
 	State             string
 	Profile           string
 	DispatchRule      string
-	AutonomyReview    string
 	AutonomyMerge     string
 	Branch            string
 	WorktreePath      string
@@ -186,7 +185,6 @@ func (q *Queries) InsertTask(ctx context.Context, arg InsertTaskParams) (sql.Res
 		arg.State,
 		arg.Profile,
 		arg.DispatchRule,
-		arg.AutonomyReview,
 		arg.AutonomyMerge,
 		arg.Branch,
 		arg.WorktreePath,
@@ -211,7 +209,7 @@ func (q *Queries) InsertTask(ctx context.Context, arg InsertTaskParams) (sql.Res
 
 const liveTasks = `-- name: LiveTasks :many
 SELECT t.id, t.project_id, t.seq, t.type, t.reviews_task_id, t.title, t.state, t.profile, t.harness, t.model, t.skills_json, t.dispatch_rule,
-       t.autonomy_review, t.autonomy_land, t.branch, t.worktree_path, t.herdr_workspace_id, t.pane_id, t.pane_label, t.agent_name, t.agent_session,
+       t.autonomy_land, t.branch, t.worktree_path, t.herdr_workspace_id, t.pane_id, t.pane_label, t.agent_name, t.agent_session,
        t.last_worktree_hash, t.last_progress_at, t.agent_absent_since, t.created_at, t.updated_at, t.launches, t.agent_server_started_at,
        t.short_name, t.agent_session_kind, t.pr_title, '' AS plan_json, t.report_kind, t.report_digest, t.report_manifest_json,
        t.containment_marker, t.agent_status, t.agent_status_since, t.plan_revision
@@ -238,7 +236,6 @@ type LiveTasksRow struct {
 	Model                string
 	SkillsJson           string
 	DispatchRule         string
-	AutonomyReview       string
 	AutonomyMerge        string
 	Branch               string
 	WorktreePath         string
@@ -289,7 +286,6 @@ func (q *Queries) LiveTasks(ctx context.Context, projectID int64) ([]LiveTasksRo
 			&i.Model,
 			&i.SkillsJson,
 			&i.DispatchRule,
-			&i.AutonomyReview,
 			&i.AutonomyMerge,
 			&i.Branch,
 			&i.WorktreePath,
@@ -849,7 +845,7 @@ func (q *Queries) SpawningLaunchTasks(ctx context.Context, projectID int64) ([]S
 }
 
 const task = `-- name: Task :one
-SELECT id, project_id, seq, type, reviews_task_id, title, state, close_reason, profile, harness, model, skills_json, dispatch_rule, autonomy_review, autonomy_land, plan_json, plan_revision, queue_priority, branch, worktree_path, herdr_workspace_id, pane_id, pane_label, short_name, agent_name, agent_session, agent_session_kind, agent_server_started_at, agent_status, agent_status_since, agent_absent_since, launches, pr_title, last_worktree_hash, last_progress_at, report_kind, report_digest, report_manifest_json, containment_marker, created_at, updated_at FROM tasks
+SELECT id, project_id, seq, type, reviews_task_id, title, state, close_reason, profile, harness, model, skills_json, dispatch_rule, autonomy_land, plan_json, plan_revision, queue_priority, branch, worktree_path, herdr_workspace_id, pane_id, pane_label, short_name, agent_name, agent_session, agent_session_kind, agent_server_started_at, agent_status, agent_status_since, agent_absent_since, launches, pr_title, last_worktree_hash, last_progress_at, report_kind, report_digest, report_manifest_json, containment_marker, created_at, updated_at FROM tasks
 WHERE project_id = ?1 AND (
     CAST('t' || seq AS TEXT) = CAST(?2 AS TEXT)
 )
@@ -877,7 +873,6 @@ func (q *Queries) Task(ctx context.Context, arg TaskParams) (Task, error) {
 		&i.Model,
 		&i.SkillsJson,
 		&i.DispatchRule,
-		&i.AutonomyReview,
 		&i.AutonomyMerge,
 		&i.PlanJson,
 		&i.PlanRevision,
@@ -910,7 +905,7 @@ func (q *Queries) Task(ctx context.Context, arg TaskParams) (Task, error) {
 }
 
 const taskByID = `-- name: TaskByID :one
-SELECT id, project_id, seq, type, reviews_task_id, title, state, close_reason, profile, harness, model, skills_json, dispatch_rule, autonomy_review, autonomy_land, plan_json, plan_revision, queue_priority, branch, worktree_path, herdr_workspace_id, pane_id, pane_label, short_name, agent_name, agent_session, agent_session_kind, agent_server_started_at, agent_status, agent_status_since, agent_absent_since, launches, pr_title, last_worktree_hash, last_progress_at, report_kind, report_digest, report_manifest_json, containment_marker, created_at, updated_at FROM tasks
+SELECT id, project_id, seq, type, reviews_task_id, title, state, close_reason, profile, harness, model, skills_json, dispatch_rule, autonomy_land, plan_json, plan_revision, queue_priority, branch, worktree_path, herdr_workspace_id, pane_id, pane_label, short_name, agent_name, agent_session, agent_session_kind, agent_server_started_at, agent_status, agent_status_since, agent_absent_since, launches, pr_title, last_worktree_hash, last_progress_at, report_kind, report_digest, report_manifest_json, containment_marker, created_at, updated_at FROM tasks
 WHERE project_id = ? AND id = ?
 `
 
@@ -936,7 +931,6 @@ func (q *Queries) TaskByID(ctx context.Context, arg TaskByIDParams) (Task, error
 		&i.Model,
 		&i.SkillsJson,
 		&i.DispatchRule,
-		&i.AutonomyReview,
 		&i.AutonomyMerge,
 		&i.PlanJson,
 		&i.PlanRevision,
@@ -969,7 +963,7 @@ func (q *Queries) TaskByID(ctx context.Context, arg TaskByIDParams) (Task, error
 }
 
 const taskByPane = `-- name: TaskByPane :one
-SELECT id, project_id, seq, type, reviews_task_id, title, state, close_reason, profile, harness, model, skills_json, dispatch_rule, autonomy_review, autonomy_land, plan_json, plan_revision, queue_priority, branch, worktree_path, herdr_workspace_id, pane_id, pane_label, short_name, agent_name, agent_session, agent_session_kind, agent_server_started_at, agent_status, agent_status_since, agent_absent_since, launches, pr_title, last_worktree_hash, last_progress_at, report_kind, report_digest, report_manifest_json, containment_marker, created_at, updated_at FROM tasks
+SELECT id, project_id, seq, type, reviews_task_id, title, state, close_reason, profile, harness, model, skills_json, dispatch_rule, autonomy_land, plan_json, plan_revision, queue_priority, branch, worktree_path, herdr_workspace_id, pane_id, pane_label, short_name, agent_name, agent_session, agent_session_kind, agent_server_started_at, agent_status, agent_status_since, agent_absent_since, launches, pr_title, last_worktree_hash, last_progress_at, report_kind, report_digest, report_manifest_json, containment_marker, created_at, updated_at FROM tasks
 WHERE pane_id = ? AND state != 'closed' ORDER BY id DESC LIMIT 1
 `
 
@@ -990,7 +984,6 @@ func (q *Queries) TaskByPane(ctx context.Context, paneID string) (Task, error) {
 		&i.Model,
 		&i.SkillsJson,
 		&i.DispatchRule,
-		&i.AutonomyReview,
 		&i.AutonomyMerge,
 		&i.PlanJson,
 		&i.PlanRevision,
@@ -1023,7 +1016,7 @@ func (q *Queries) TaskByPane(ctx context.Context, paneID string) (Task, error) {
 }
 
 const taskByWorktree = `-- name: TaskByWorktree :one
-SELECT id, project_id, seq, type, reviews_task_id, title, state, close_reason, profile, harness, model, skills_json, dispatch_rule, autonomy_review, autonomy_land, plan_json, plan_revision, queue_priority, branch, worktree_path, herdr_workspace_id, pane_id, pane_label, short_name, agent_name, agent_session, agent_session_kind, agent_server_started_at, agent_status, agent_status_since, agent_absent_since, launches, pr_title, last_worktree_hash, last_progress_at, report_kind, report_digest, report_manifest_json, containment_marker, created_at, updated_at FROM tasks
+SELECT id, project_id, seq, type, reviews_task_id, title, state, close_reason, profile, harness, model, skills_json, dispatch_rule, autonomy_land, plan_json, plan_revision, queue_priority, branch, worktree_path, herdr_workspace_id, pane_id, pane_label, short_name, agent_name, agent_session, agent_session_kind, agent_server_started_at, agent_status, agent_status_since, agent_absent_since, launches, pr_title, last_worktree_hash, last_progress_at, report_kind, report_digest, report_manifest_json, containment_marker, created_at, updated_at FROM tasks
 WHERE worktree_path = ? AND state != 'closed' ORDER BY id DESC LIMIT 1
 `
 
@@ -1044,7 +1037,6 @@ func (q *Queries) TaskByWorktree(ctx context.Context, worktreePath string) (Task
 		&i.Model,
 		&i.SkillsJson,
 		&i.DispatchRule,
-		&i.AutonomyReview,
 		&i.AutonomyMerge,
 		&i.PlanJson,
 		&i.PlanRevision,
@@ -1169,7 +1161,7 @@ func (q *Queries) TaskStateBySeq(ctx context.Context, arg TaskStateBySeqParams) 
 }
 
 const tasks = `-- name: Tasks :many
-SELECT id, project_id, seq, type, reviews_task_id, title, state, close_reason, profile, harness, model, skills_json, dispatch_rule, autonomy_review, autonomy_land, plan_json, plan_revision, queue_priority, branch, worktree_path, herdr_workspace_id, pane_id, pane_label, short_name, agent_name, agent_session, agent_session_kind, agent_server_started_at, agent_status, agent_status_since, agent_absent_since, launches, pr_title, last_worktree_hash, last_progress_at, report_kind, report_digest, report_manifest_json, containment_marker, created_at, updated_at FROM tasks INDEXED BY tasks_project_state_idx
+SELECT id, project_id, seq, type, reviews_task_id, title, state, close_reason, profile, harness, model, skills_json, dispatch_rule, autonomy_land, plan_json, plan_revision, queue_priority, branch, worktree_path, herdr_workspace_id, pane_id, pane_label, short_name, agent_name, agent_session, agent_session_kind, agent_server_started_at, agent_status, agent_status_since, agent_absent_since, launches, pr_title, last_worktree_hash, last_progress_at, report_kind, report_digest, report_manifest_json, containment_marker, created_at, updated_at FROM tasks INDEXED BY tasks_project_state_idx
 WHERE tasks.project_id = ? AND (?2 OR (tasks.state <> 'closed' AND NOT (EXISTS (SELECT 1 FROM task_members r WHERE r.task_id=tasks.id AND r.state='merged') AND NOT EXISTS (SELECT 1 FROM task_members r WHERE r.task_id=tasks.id AND r.state NOT IN ('merged','unchanged'))) AND NOT (tasks.type <> 'change' AND COALESCE((
   SELECT s.kind FROM events s WHERE s.id = (SELECT MAX(id) FROM events WHERE task_id = tasks.id AND kind IN ('done', 'ask', 'fail'))
     AND s.received_at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id = tasks.id AND kind IN ('launch', 'relaunch')), 0)
@@ -1205,7 +1197,6 @@ func (q *Queries) Tasks(ctx context.Context, arg TasksParams) ([]Task, error) {
 			&i.Model,
 			&i.SkillsJson,
 			&i.DispatchRule,
-			&i.AutonomyReview,
 			&i.AutonomyMerge,
 			&i.PlanJson,
 			&i.PlanRevision,
@@ -1248,7 +1239,7 @@ func (q *Queries) Tasks(ctx context.Context, arg TasksParams) ([]Task, error) {
 }
 
 const tasksInState = `-- name: TasksInState :many
-SELECT id, project_id, seq, type, reviews_task_id, title, state, close_reason, profile, harness, model, skills_json, dispatch_rule, autonomy_review, autonomy_land, plan_json, plan_revision, queue_priority, branch, worktree_path, herdr_workspace_id, pane_id, pane_label, short_name, agent_name, agent_session, agent_session_kind, agent_server_started_at, agent_status, agent_status_since, agent_absent_since, launches, pr_title, last_worktree_hash, last_progress_at, report_kind, report_digest, report_manifest_json, containment_marker, created_at, updated_at FROM tasks INDEXED BY tasks_project_state_idx WHERE project_id = ? AND state = ? ORDER BY seq
+SELECT id, project_id, seq, type, reviews_task_id, title, state, close_reason, profile, harness, model, skills_json, dispatch_rule, autonomy_land, plan_json, plan_revision, queue_priority, branch, worktree_path, herdr_workspace_id, pane_id, pane_label, short_name, agent_name, agent_session, agent_session_kind, agent_server_started_at, agent_status, agent_status_since, agent_absent_since, launches, pr_title, last_worktree_hash, last_progress_at, report_kind, report_digest, report_manifest_json, containment_marker, created_at, updated_at FROM tasks INDEXED BY tasks_project_state_idx WHERE project_id = ? AND state = ? ORDER BY seq
 `
 
 type TasksInStateParams struct {
@@ -1279,7 +1270,6 @@ func (q *Queries) TasksInState(ctx context.Context, arg TasksInStateParams) ([]T
 			&i.Model,
 			&i.SkillsJson,
 			&i.DispatchRule,
-			&i.AutonomyReview,
 			&i.AutonomyMerge,
 			&i.PlanJson,
 			&i.PlanRevision,

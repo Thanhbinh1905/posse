@@ -11,7 +11,6 @@ import (
 
 	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/cli"
-	"github.com/thanhbinh1905/posse/internal/store"
 )
 
 // Marks shared with install.sh, which indents these lines under its own steps.
@@ -40,9 +39,6 @@ func printHumanSetup(out io.Writer, run setupRun, err error) {
 	}
 	for _, line := range humanSetupGroups(run.plan, run.applied) {
 		fmt.Fprintln(out, line)
-		if strings.HasPrefix(line, humanDone+"  Posse database") {
-			printHumanCutover(out, run.cutover)
-		}
 	}
 
 	if run.applied {
@@ -74,15 +70,14 @@ type humanGroup struct {
 }
 
 func humanSetupGroups(plan []map[string]any, applied bool) []string {
-	order := []string{"database", "herdr", "sidebar", "session", "guard", "skills", "global"}
+	order := []string{"herdr", "sidebar", "session", "guard", "skills", "global"}
 	labels := map[string]string{
-		"database": "Posse database",
-		"herdr":    "Herdr plugin and agent integrations",
-		"sidebar":  "Agents sidebar in Herdr",
-		"session":  "SessionStart hook",
-		"guard":    "Worker guard hook",
-		"skills":   "Recommended workflow skills",
-		"global":   "Global copies of the posse skills",
+		"herdr":   "Herdr plugin and agent integrations",
+		"sidebar": "Agents sidebar in Herdr",
+		"session": "SessionStart hook",
+		"guard":   "Worker guard hook",
+		"skills":  "Recommended workflow skills",
+		"global":  "Global copies of the posse skills",
 	}
 	groups := map[string]*humanGroup{}
 	for _, row := range plan {
@@ -207,11 +202,6 @@ func humanRowState(row map[string]any, applied bool) (key string, state int, not
 		case "fresh":
 			return key, humanStateChanged, "", true
 		}
-	case "database":
-		if applied {
-			return "database", humanStateChanged, "converted to the baseline schema", true
-		}
-		return "database", humanStateChanged, fmt.Sprintf("will be converted from schema version %v", row["version"]), true
 	case "default_config":
 		return "", 0, "", false
 	case "skill":
@@ -382,20 +372,4 @@ func displayPath(path string) string {
 		return "~" + path[len(home):]
 	}
 	return path
-}
-
-func printHumanCutover(out io.Writer, c *cutoverResult) {
-	if c == nil {
-		return
-	}
-	archived := int64(0)
-	for _, count := range c.Archived {
-		archived += count
-	}
-	imported := make([]string, 0, len(store.ImportedTables))
-	for _, table := range store.ImportedTables {
-		imported = append(imported, fmt.Sprintf("%s %d", table, c.Imported[table]))
-	}
-	fmt.Fprintf(out, "     archived %d rows in %d tables to %s\n", archived, len(c.Archived), displayPath(c.Archive))
-	fmt.Fprintf(out, "     imported %s\n", strings.Join(imported, ", "))
 }

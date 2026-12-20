@@ -22,7 +22,6 @@ type Task struct {
 	Model                string
 	SkillsJson           string
 	DispatchRule         string
-	AutonomyReview       string
 	AutonomyMerge        string
 	PlanJson             string
 	PlanRevision         int64

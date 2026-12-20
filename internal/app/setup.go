@@ -105,7 +105,6 @@ type setupRun struct {
 	changed       []any
 	manifestPath  string
 	applied       bool
-	cutover       *cutoverResult
 }
 
 func (s *Service) setup(ctx *axi.Context, args []string) error {
@@ -222,9 +221,6 @@ func (s *Service) setup(ctx *axi.Context, args []string) error {
 		return nil
 	}
 	result := axi.Object{{Key: "plan", Value: plan}, {Key: "prerequisites", Value: run.prerequisites}, {Key: "available_agent_kinds", Value: run.inspection.AvailableKinds}, {Key: "changed", Value: run.changed}, {Key: "manifest", Value: run.manifestPath}}
-	if run.cutover != nil {
-		result = append(result, axi.Field{Key: "cutover", Value: run.cutover})
-	}
 	return ctx.Print(append(result, axi.Field{Key: "help", Value: []any{"Codex will ask once to trust the new hook", "Global skills are optional: use `posse update --integrations --global-skills` to install them", "Run `posse update --integrations --check` to verify the installed hooks and integrations"}}))
 }
 
@@ -265,12 +261,6 @@ func (s *Service) runSetup(ctx context.Context, home, manifestPath string, manif
 		cleanup["action"], cleanup["note"] = "custom", sidebarCustomNote
 	}
 	run.plan = append(run.plan, cleanup)
-	if row, legacy := databasePlanRow(ctx, home); legacy {
-		if version := row["version"].(int64); version != store.CutoverSourceVersion {
-			return run, schemaFailure(&store.LegacySchemaError{Version: version})
-		}
-		run.plan = append(run.plan, row)
-	}
 	if skillsRow, ok := recommendedSkillsOfferRow(home, run.plan, noRecommendedSkills); ok {
 		run.plan = append(run.plan, skillsRow)
 	}
@@ -299,16 +289,6 @@ func (s *Service) runSetup(ctx context.Context, home, manifestPath string, manif
 	run.changed, err = s.applySetup(ctx, home, manifestPath, manifest, binary, version, dirs, run.inspection)
 	if err != nil {
 		return run, err
-	}
-	// Migrate here, from the User's own run, so a Worker's first Signal after
-	// an upgrade never meets a pending migration it may not apply.
-	for _, row := range run.plan {
-		if row["step"] == "database" {
-			if run.cutover, err = s.cutover(ctx, home); err != nil {
-				return run, err
-			}
-			row["action"] = "converted"
-		}
 	}
 	if _, statErr := os.Stat(filepath.Join(home, "posse.db")); statErr == nil {
 		db, openErr := store.Open(home)
