@@ -88,7 +88,7 @@ ON CONFLICT(task_id, repo) DO UPDATE SET pr_url=excluded.pr_url, head_sha=exclud
 	}
 	for _, notice := range notices {
 		var exists bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM inbox WHERE task_id=? AND kind=? AND json_extract(data_json,'$.url')=? AND COALESCE(json_extract(data_json,'$.head_sha'),'')=? AND COALESCE(json_extract(data_json,'$.repo'),'')=?)`, observation.TaskID, notice.Kind, observation.PRURL, observation.HeadSHA, repo).Scan(&exists); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM inbox i WHERE i.task_id=? AND i.kind=? AND json_extract(i.data_json,'$.url')=? AND COALESCE(json_extract(i.data_json,'$.head_sha'),'')=? AND CASE WHEN EXISTS(SELECT 1 FROM projects p WHERE p.id=? AND p.kind='repo') THEN COALESCE(json_extract(i.data_json,'$.repo'),'')='' ELSE COALESCE(json_extract(i.data_json,'$.repo'),'')=? END)`, observation.TaskID, notice.Kind, observation.PRURL, observation.HeadSHA, observation.ProjectID, repo).Scan(&exists); err != nil {
 			return false, err
 		}
 		if exists {
