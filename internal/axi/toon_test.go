@@ -93,12 +93,12 @@ func TestDecodeCLIOutputAcceptsTOONAndLegacyJSON(t *testing.T) {
 }
 
 func TestDecodeCLIOutputReadsErrorEnvelopes(t *testing.T) {
-	value, err := DecodeCLIOutput(`error{code,message,retryable,help}: "profile_required","choose a Profile",false,["Run posse config"]`)
+	value, err := DecodeCLIOutput(`error{code,message,retryable,help}: "config_invalid","choose a Profile",false,["Run posse config"]`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	result, ok := value.(map[string]any)
-	if !ok || result["code"] != "profile_required" || result["message"] != "choose a Profile" || result["retryable"] != false {
+	if !ok || result["code"] != "config_invalid" || result["message"] != "choose a Profile" || result["retryable"] != false {
 		t.Fatalf("decoded error = %#v", value)
 	}
 	help, ok := result["help"].([]string)

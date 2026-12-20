@@ -60,7 +60,7 @@ func (f *Fake) Call(_ context.Context, method string, params map[string]any) (js
 	}
 	f.Calls = append(f.Calls, CallRecord{Method: method, Params: copyParams})
 	if !APIMethods[method] {
-		return nil, &Error{Code: "invalid_request", Message: "unknown Herdr method " + method}
+		return nil, &Error{Code: "herdr_failed", Message: "unknown Herdr method " + method}
 	}
 	if queue := f.ErrorQueue[method]; len(queue) > 0 {
 		f.ErrorQueue[method] = queue[1:]
@@ -129,7 +129,7 @@ func (f *Fake) CheckProtocol(context.Context) error {
 		return &Error{Code: "herdr_unavailable", Message: "Herdr server is not running"}
 	}
 	if f.Server.Protocol < MinimumProtocol || !f.Server.Compatible {
-		return &Error{Code: "herdr_protocol_incompatible", Message: "Herdr protocol is incompatible"}
+		return &Error{Code: "herdr_failed", Message: "Herdr protocol is incompatible"}
 	}
 	return nil
 }

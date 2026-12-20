@@ -2402,7 +2402,7 @@ func profileError(err error) error {
 	for _, candidate := range profileErr.Candidates {
 		help = append(help, candidateHelp(candidate))
 	}
-	switch profileErr.Code {
+	switch profileErr.Kind {
 	case "profile_required":
 		if len(profileErr.Candidates) == 0 {
 			help = append(help,

@@ -4,9 +4,10 @@
 # non-ignored *.go file in Git plus untracked files; *_test.go is counted apart.
 # Commands: visible top-level rows in this checkout's posse --help.
 # Config keys: key rows in this checkout's posse config schema (templates once).
-# Failure codes: distinct literal first arguments to *Failure, Code fields and
-# code assignments in production Go. Includes wrapper and adapter errors; does
-# not infer codes supplied by external programs or assembled at runtime.
+# Failure codes: distinct literal error codes surfaced to Users and Leads in
+# production Go. Internal adapter and dispatch discriminators are merged at
+# their existing CLI error; readiness gap and test-guard identifiers are not
+# CLI failures. Dynamic codes are not inferred.
 # SQL tables: replay CREATE/DROP TABLE and ALTER TABLE RENAME in Goose Up sections
 # in version order, plus goose_db_version and posse_migration_checksums. SQLite
 # internal tables are excluded. DDL must start on its own line.
@@ -144,7 +145,7 @@ failures=$(git -C . ls-files -z --cached --others --exclude-standard '*.go' ':!:
       while (match(line, /(cli\.Fail[[:space:]]*\([[:space:]]*|[[:alnum:]_.]*Failure[[:space:]]*\([[:space:]]*|Code:[[:space:]]*|code[[:space:]]*:?=[[:space:]]*)"[a-z][a-z0-9_]*"/)) {
         code=substr(line, RSTART, RLENGTH)
         sub(/^[^"]*"/, "", code); sub(/"$/, "", code)
-        print code
+        if (code != "forge_auth" && code != "machine_setup" && code != "unsafe_test_environment") print code
         line=substr(line, RSTART+RLENGTH)
       }
     }' | sort -u | wc -l | tr -d ' ')
