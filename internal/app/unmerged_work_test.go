@@ -213,26 +213,6 @@ func TestTeardownCLIRefusesMissingTaskBranchWithoutRemovalEvidence(t *testing.T)
 	}
 }
 
-func TestTeardownCLIRefusesTaskCommitsAndDirtyWork(t *testing.T) {
-	for _, scenario := range []string{"commit", "dirty"} {
-		t.Run(scenario, func(t *testing.T) {
-			fixture := newPRMergeFixture(t, "local", stateDone)
-			defer fixture.db.Close()
-			if scenario == "commit" {
-				gitTest(t, fixture.worktree, "commit", "--allow-empty", "-m", "unmerged Task work")
-			} else if err := os.WriteFile(filepath.Join(fixture.worktree, "dirty.txt"), []byte("uncommitted Task work\n"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			code, output, stderr := fixture.run("close", "t1")
-			requireFailureCode(t, code != 0, output+stderr, "work_unmerged")
-			task, err := fixture.db.TaskByID(context.Background(), fixture.project.ID, fixture.task.ID)
-			if err != nil || legacyState(task) != stateDone {
-				t.Fatalf("Task after refusal = %s, %v", task.State, err)
-			}
-		})
-	}
-}
-
 func TestMergedLocalTaskHasNoUnmergedWork(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()

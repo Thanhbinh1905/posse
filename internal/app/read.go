@@ -840,15 +840,9 @@ func (s *Service) taskStatus(ctx *axi.Context, args []string) error {
 				age := time.Duration(max(int64(0), queuedAt-message.CreatedAt)) * time.Millisecond
 				row["queued_for"] = age.Round(time.Second).String()
 			}
-			switch message.Status {
-			case "queued":
-				hasQueuedMessages = true
-			case "undeliverable":
-				hasUndeliverableMessages = true
-				hasHistoricalMessages = true
-			case "withdrawn":
-				hasHistoricalMessages = true
-			}
+			hasQueuedMessages = hasQueuedMessages || message.Status == "queued"
+			hasUndeliverableMessages = hasUndeliverableMessages || message.Status == "undeliverable"
+			hasHistoricalMessages = hasHistoricalMessages || message.Status == "undeliverable" || message.Status == "withdrawn"
 			if message.Status == "undeliverable" || message.Status == "withdrawn" {
 				row["history"] = true
 				row["blocks_sends"] = false
@@ -935,7 +929,19 @@ func (s *Service) taskStatus(ctx *axi.Context, args []string) error {
 	view["pane_id"] = task.PaneID
 	view["pr_url"] = task.PRURL
 	view["help"] = help
-	return ctx.Print(view)
+	if err := ctx.Print(view); err != nil {
+		return err
+	}
+	if workerReadOnly {
+		for _, message := range undeliveredMessages {
+			if message.Status == "queued" {
+				if _, err := db.ExecContext(ctx.Context, `UPDATE messages SET status='delivered', delivered_at=? WHERE id=? AND status='queued'`, currentTime(), message.ID); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
 }
 
 func noticeTaskID(ctx context.Context, db *store.DB, projectID, id int64) string {

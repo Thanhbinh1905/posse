@@ -11,11 +11,9 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
-// unmergedWork returns a reason when a Change Task holds work that a teardown
-// would lose, and "" when its branch has no commits beyond its base and its
-// Sandbox is clean. Anything it cannot prove empty counts as work.
+// Anything it cannot prove empty counts as work.
 func (s *Service) unmergedWork(ctx context.Context, project store.Project, task store.Task) (string, error) {
-	if project.Kind == store.ProjectKindWorkspace || task.Type != "change" || task.PRURL != "" {
+	if project.Kind == store.ProjectKindWorkspace || task.Type == "review" || task.Type == "change" && task.PRURL != "" {
 		return "Task may hold work beyond its base", nil
 	}
 	if task.WorktreePath == "" || task.BaseRef == "" {
@@ -117,9 +115,11 @@ func currentTaskBaseRef(ctx context.Context, project store.Project, task store.T
 	}
 }
 
-// failedStartEmpty reports whether a Task never began a turn and its
-// held Sandbox proves empty, so Teardown can release it without a discard.
-func (s *Service) failedStartEmpty(ctx context.Context, db *store.DB, project store.Project, task store.Task) (bool, error) {
+func (s *Service) failedTaskEmpty(ctx context.Context, db *store.DB, project store.Project, task store.Task) (bool, error) {
+	if task.Type == "research" && task.Declared == "fail" {
+		work, err := s.unmergedWork(ctx, project, task)
+		return work == "", err
+	}
 	neverStarted, err := taskNeverStarted(ctx, db, task)
 	if err != nil || !neverStarted {
 		return false, err

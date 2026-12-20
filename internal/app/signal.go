@@ -240,7 +240,9 @@ func (s *Service) doneFacts(ctx context.Context, db *store.DB, project store.Pro
 		}
 		if forge && m.pr != "" && project.Kind == store.ProjectKindRepo {
 			if observation, err := db.LatestPRObservation(ctx, task.ID); err == nil && observation.PRURL == m.pr && observation.HeadSHA != head {
-				add("pr_head_differs")
+				if published, err := db.WasPublishedHead(ctx, task.ID, m.name, head); err != nil || !published {
+					add("pr_head_differs")
+				}
 			}
 		}
 	}

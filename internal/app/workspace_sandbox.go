@@ -180,6 +180,7 @@ func (s *Service) planRepositoryTaskMember(ctx context.Context, db *store.DB, pr
 	repo := repos[0]
 	member := taskMember{repoTarget: repoTarget{Name: repo.Name, Root: project.Root, DefaultBranch: repo.DefaultBranch}, Path: repo.Path}
 	remote := originHost(ctx, member.Root)
+	member.BaseRef = memberBaseRef(member.repoTarget, remote != "")
 	member.MergeMode = projectMergeMode(ctx, project, cfg)
 	if brief.Delivery != "" {
 		requestedRank := mergeRank[workspaceDeliveryMode(brief.Delivery)]

@@ -14,6 +14,28 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
+func TestSignalFilesAcceptWorktreeReportWithSymlinkedHome(t *testing.T) {
+	t.Parallel()
+	fixture := newWorkerTabsFixtureWithOptions(t, workerTabsOptions{symlinkHome: true})
+	brief := filepath.Join(fixture.root, "research.md")
+	if err := os.WriteFile(brief, []byte("---\ntype: research\ntitle: Research Signals\ndone_when: the report is recorded\n---\nInspect the Project.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "start", "--brief", brief, "--name", "research-symlink-home")
+	fixture.waitState(t, "t1", stateWorking)
+	research := fixture.task(t, "t1")
+	if err := os.WriteFile(filepath.Join(research.WorktreePath, "report.md"), []byte("Task report\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	command := exec.Command(fixture.binary, "signal", "done", "Research complete", "--report", "report.md")
+	command.Dir, command.Env = research.WorktreePath, workerSignalEnv(fixture, research)
+	output, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatalf("worktree report was rejected with symlinked POSSE_HOME: %v: %s", err, output)
+	}
+	fixture.waitState(t, "t1", stateReported)
+}
+
 func TestSignalFilesAcceptOwnTaskScratchAndRejectOtherRoots(t *testing.T) {
 	t.Parallel()
 	fixture := newWorkerTabsFixture(t)

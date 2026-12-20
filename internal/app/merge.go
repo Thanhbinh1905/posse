@@ -544,7 +544,7 @@ func (s *Service) closeTask(ctx *axi.Context, args []string) error {
 		return ctx.Print(withTeardownDetails(axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: "torn-down"}, {Key: "closed_panes", Value: result.Panes.Closed}, {Key: "foreign_panes", Value: result.Panes.Foreign}, {Key: "branch_removed", Value: result.BranchRemoved}, {Key: "remote_branch_removed", Value: result.RemoteBranchRemoved}}, result))
 	}
 	if !inPlace && !task.Merged() && !task.Done() && !(task.Type == "review" && (task.Declared == "fail" || task.AgentStatus == store.AgentStatusNoPane || task.AgentStatus == store.AgentStatusNoAgent)) {
-		empty, err := s.failedStartEmpty(ctx.Context, db, project, task)
+		empty, err := s.failedTaskEmpty(ctx.Context, db, project, task)
 		if err != nil {
 			return err
 		}
