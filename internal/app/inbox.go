@@ -77,9 +77,6 @@ func (s *Service) wakeLead(ctx context.Context, db *store.DB, project store.Proj
 	if err != nil || count == 0 {
 		return err
 	}
-	if open, err := db.Notices(ctx, project.ID, true); err == nil {
-		s.dispatchNoticeCommand(ctx, db, project, open)
-	}
 	lead, err := db.ProjectLeadAgent(ctx, project.ID)
 	if err != nil {
 		return err

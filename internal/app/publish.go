@@ -135,9 +135,6 @@ func (s *Service) publish(out *axi.Context, args []string) (returnErr error) {
 			return cli.Fail("user_only", "the Task branch on origin is not the head Posse last published for this Task", "Ask the Lead to resolve the unknown commits on origin before rewriting")
 		}
 		pushOptions = append(pushOptions, "--force-with-lease="+ref+":"+previousRemoteHead)
-		if err := recordBranchRewrite(out.Context, db, project, task, repoFilter, previousRemoteHead, sha, rewriteQuote); err != nil {
-			return err
-		}
 	}
 	if err := pushWithCredentialRetry(out.Context, task.WorktreePath, sha+":"+ref, pushOptions...); err != nil {
 		return cli.Fail("git_failed", "git push origin "+sha+":"+ref, pushFailureHelp(out.Context, task.WorktreePath, err)...).WithRetry(true)

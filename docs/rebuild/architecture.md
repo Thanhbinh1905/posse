@@ -277,9 +277,7 @@ An idle home (no active Task, no open PR) does steps 1 and 2 only, one indexed S
 | `task_approval_wait` | `approval_wait` holds for 60 s | event id |
 | `task_quota` | `usage_limit`; the body says whether a fallback relaunch started | event id |
 | `merge_ready` | a current done first passes checks 1 to 4 of section 7, under either `autonomy.merge` value; under `ask` the body names the `merge` Decision | Task, declared heads |
-| `discard_ready` | a `discard` Decision is raised | Decision id |
 | `merged` | a Task's last delivery merged, through Posse or outside it | Task id |
-| `merge_blocked` | a `merge` action ends without merging: behind, conflict, red checks, head moved, blocking verdict | action id |
 | `pr_checks_failed` | a required check fails on a PR head | PR, head |
 | `pr_review_comments` | new review comments on a PR | PR, last comment id |
 | `pr_closed` | a PR closes unmerged outside Posse | PR |
@@ -359,8 +357,8 @@ A closed Task leaves only its kept files. A one-time step of W2.4 deletes the `h
 
   It then runs `gh pr merge --match-head-commit <sha> --<merge_method>`, so the forge itself refuses a head that moved in between.
 - **Ready.** When a current done first passes checks 1 to 4, the daemon raises `merge_ready`, keyed by Task and declared heads, under both `autonomy.merge` values. Under `ask` it also creates the `merge` Decision, and the Notice names it. The Lead runs `posse merge` on that Notice, so `auto` needs no other trigger.
-- **Refresh.** When a PR is behind its target or conflicts, `posse merge` merges nothing and queues one message to the Worker, keyed by Task and target SHA: "Your branch is behind `<target>` or conflicts. Update it, run `posse publish`, then `posse signal done`." The action ends `done` with outcome `deferred` and raises `merge_blocked`. This is an outcome, not a refusal.
-- **Local merge.** Posse fetches the Task branch from the mirror into the Project root repository and checks that its head equals the declared head (I1). It merges with `git merge --no-ff` in the root checkout when the target is checked out there and clean, and otherwise in a temporary worktree of the root followed by a compare-and-swap `git update-ref`. A dirty root checkout ends the action as `merge_blocked`, reason `root_dirty`.
+- **Refresh.** When a PR is behind its target or conflicts, `posse merge` merges nothing and queues one message to the Worker, keyed by Task and target SHA: "Your branch is behind `<target>` or conflicts. Update it, run `posse publish`, then `posse signal done`." The action ends `done` with outcome `deferred`; the `posse merge` output names the cause. This is an outcome, not a refusal.
+- **Local merge.** Posse fetches the Task branch from the mirror into the Project root repository and checks that its head equals the declared head (I1). It merges with `git merge --no-ff` in the root checkout when the target is checked out there and clean, and otherwise in a temporary worktree of the root followed by a compare-and-swap `git update-ref`. A dirty root checkout ends the action with the cause in the `posse merge` output.
 - **Workspace members.** Each changed member has its own delivery. Posse merges members in the order the Brief lists them. When one fails, the action ends `partial` with the merged members recorded, and the next `posse merge` merges the rest.
 - **Merged outside Posse.** The watch sees a merged PR and closes the Task `merged`. A merged head that differs from the declared head is a fact in the `merged` Notice (`merged_head_differs`). Commits beyond the merged head lead to the orphan case of section 8.
 
@@ -471,7 +469,7 @@ Every agent-facing command prints TOON only. Human output exists only on `up`, `
 
 | Area | Keys |
 |---|---|
-| Lead | `lead.harness`, `identity.name`, `identity.persona`, `identity.language`, `identity.address_user`, `notify.command`, `knowledge.enabled` |
+| Lead | `lead.harness`, `identity.name`, `identity.language`, `knowledge.enabled` |
 | Skills (I4) | `skills.lead`, `skills.change`, `skills.review`, `skills.research` |
 | Delivery | `delivery`, `target_branch`, `merge_method`, `delete_branch_on_merge`, `autonomy.merge` |
 | Workspace Members | `repositories.<member>.forge`, `.target_branch`, `.delivery`, `.delete_branch_on_merge` |

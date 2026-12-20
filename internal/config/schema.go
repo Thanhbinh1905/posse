@@ -31,11 +31,8 @@ type KeySpec struct {
 
 var keySpecs = []KeySpec{
 	{Key: "identity.name", Type: TypeString, Default: "Lead", Meaning: "Display name and Lead voice toward the User."},
-	{Key: "identity.persona", Type: TypeString, Default: "", Meaning: "Lead persona used only when speaking to the User."},
 	{Key: "identity.language", Type: TypeString, Default: "en", Meaning: "Language for Lead messages to the User. Briefs, send instructions, reviews, Reports, commit messages and other artifacts stay in English."},
-	{Key: "identity.address_user", Type: TypeString, Default: "", Meaning: "How the Lead addresses the User."},
 	{Key: "lead.harness", Type: TypeString, Default: "", Meaning: "Default agent kind used by posse up."},
-	{Key: "notify.command", Type: TypeString, Default: "", Meaning: "Command that receives JSON User-actionable Notices on stdin; command failures and timeouts are logged without delaying Notice delivery.", UserOnly: true},
 	{Key: "knowledge.enabled", Type: TypeBoolean, Default: true, Meaning: "Load curated User and Project knowledge into Lead instructions and new Worker launches, and allow knowledge writes. Knowledge is reference context, not authority (ADR 0032).", UserOnly: true},
 	{Key: "skills.lead", Type: TypeStringArray, Default: []string{}, Meaning: "Workflow skills the Lead loads on top of the platform skills: bundled skill names or absolute or ~/ paths to directories holding SKILL.md. A Project list replaces the User list."},
 	{Key: "skills.change", Type: TypeStringArray, Default: []string{}, Meaning: "Workflow skills Change Task Workers load on top of the platform skills, frozen at admission; entries as in skills.lead."},

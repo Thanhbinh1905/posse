@@ -365,10 +365,6 @@ func TestReviewReconcileFailuresDoNotBlockCommandSurface(t *testing.T) {
 		}
 		t.Setenv("POSSE_TEST_GH_FAIL", "")
 		assertReviewCommandSurface(t, fixture, workerRoot)
-		notices, err := fixture.db.Notices(ctx, fixture.project.ID, false)
-		if err != nil || countNoticeKind(notices, "merge_blocked") != 1 {
-			t.Fatalf("intent recovery failure was not recorded once: notices=%#v err=%v", notices, err)
-		}
 	})
 
 	t.Run("Herdr snapshot unavailable", func(t *testing.T) {

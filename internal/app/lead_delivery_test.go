@@ -94,7 +94,7 @@ func TestPrepareLeadLaunchRejectsOversizedIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg.Identity.Lead.Persona = strings.Repeat("x", leadInstructionMaxBytes)
+	cfg.Identity.Lead.Name = strings.Repeat("x", leadInstructionMaxBytes)
 	project := store.Project{Name: "shop"}
 	instructions, err := renderLeadInstructions(home, project, cfg, "codex")
 	if err != nil {
@@ -460,8 +460,8 @@ func TestWaitLeadStartedAcceptsABusyStart(t *testing.T) {
 func TestIdentityTextLabelsSetFieldsOnly(t *testing.T) {
 	for identity, want := range map[config.IdentityRole]string{
 		{Name: "Lead", Language: "en"}: "name: Lead; language: en",
-		{Name: "Lead", Persona: "Direct, brief.", Language: "vi", AddressUser: "anh"}: "name: Lead; persona: Direct, brief.; language: vi; address_user: anh",
-		{}: "none",
+		{Name: "Lead", Language: "vi"}: "name: Lead; language: vi",
+		{}:                             "none",
 	} {
 		if got := identityText(identity); got != want {
 			t.Errorf("identityText(%#v) = %q, want %q", identity, got, want)

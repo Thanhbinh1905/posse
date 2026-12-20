@@ -747,7 +747,6 @@ func TestDiscardDecisionApprovedWithQuoteClosesUnmergedPR(t *testing.T) {
 	if output, err := command.CombinedOutput(); err == nil || !strings.Contains(string(output), "discard_needs_quote") {
 		t.Fatalf("discard without a quote did not ask the User: err=%v output=%s", err, output)
 	}
-	fixture.requireNotice(t, "t1", "discard_ready")
 	output := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "status")
 	t.Logf("posse status:\n%s", output)
 	decisions, err := fixture.db.Decisions(context.Background(), fixture.project.ID, true)

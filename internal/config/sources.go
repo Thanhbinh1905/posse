@@ -17,7 +17,7 @@ func IsDeprecatedKey(key string) bool {
 		}
 	}
 	switch key {
-	case "identity.lead.name", "identity.lead.persona", "identity.lead.language", "identity.lead.address_user", "lead.kind", "autonomy.land", "retention.task_artifacts", "dispatch", "dispatch.default.use":
+	case "identity.lead.name", "identity.lead.language", "identity.lead.persona", "identity.lead.address_user", "identity.persona", "identity.address_user", "notify.command", "lead.kind", "autonomy.land", "retention.task_artifacts", "dispatch", "dispatch.default.use":
 		return true
 	case "defaults.max_workers", "defaults.stall_after", "defaults.idle_after", "defaults.delivery", "defaults.target_branch", "defaults.merge_method", "defaults.delete_branch_on_merge":
 		return true

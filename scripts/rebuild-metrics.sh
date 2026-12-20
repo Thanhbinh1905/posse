@@ -141,7 +141,7 @@ failures=$(git -C . ls-files -z --cached --others --exclude-standard '*.go' ':!:
     /^[[:space:]]*\/\// { next }
     {
       line=$0
-      while (match(line, /([[:alnum:]_.]*Failure[[:space:]]*\([[:space:]]*|Code:[[:space:]]*|code[[:space:]]*:?=[[:space:]]*)"[a-z][a-z0-9_]*"/)) {
+      while (match(line, /(cli\.Fail[[:space:]]*\([[:space:]]*|[[:alnum:]_.]*Failure[[:space:]]*\([[:space:]]*|Code:[[:space:]]*|code[[:space:]]*:?=[[:space:]]*)"[a-z][a-z0-9_]*"/)) {
         code=substr(line, RSTART, RLENGTH)
         sub(/^[^"]*"/, "", code); sub(/"$/, "", code)
         print code
