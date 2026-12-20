@@ -81,7 +81,12 @@ func runStoreLoadAtWorkerLimit(t *testing.T, withHistory bool) {
 		seedProductionHistory(t, f)
 	}
 	publisher := workers[0]
-	if _, err := f.db.ExecContext(context.Background(), `UPDATE tasks SET landing_mode='pr' WHERE id=?`, publisher.taskID); err != nil {
+	memberRows, err := f.db.TaskRepos(context.Background(), publisher.taskID)
+	if err != nil || len(memberRows) != 1 {
+		t.Fatalf("Task Members = %#v, %v", memberRows, err)
+	}
+	memberRows[0].MergeMode = "pr"
+	if err := f.db.CreateTaskRepos(context.Background(), publisher.taskID, memberRows); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(publisher.cwd, "store-load.txt"), []byte("load\n"), 0o600); err != nil {

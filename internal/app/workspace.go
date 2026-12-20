@@ -193,7 +193,7 @@ func projectMergeMode(ctx context.Context, project store.Project, cfg config.Con
 	if project.IsDirectory() {
 		return "local"
 	}
-	if project.IsWorkspace() {
+	if project.Kind == store.ProjectKindWorkspace {
 		if cfg.Defaults.Delivery == "greenhouse" {
 			return "pr"
 		}

@@ -12,7 +12,7 @@ import (
 // neither the merge nor the kept Task branch holds: dirty or untracked files,
 // or commits off the Task branch.
 func (s *Service) checkClosedWork(ctx context.Context, db *store.DB, project store.Project, task store.Task) error {
-	if !project.IsWorkspace() {
+	if project.Kind == store.ProjectKindRepo {
 		if !deliveredByPullRequest(task.MergeMode) {
 			return nil
 		}

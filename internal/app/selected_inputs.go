@@ -42,7 +42,7 @@ func freezeSelectedInputs(project store.Project, members []taskMember, selection
 				return nil, fmt.Errorf("input %q belongs to an unselected workspace Member", relative)
 			}
 			relative = path
-		} else if project.IsWorkspace() {
+		} else if project.Kind == store.ProjectKindWorkspace {
 			for _, selected := range members {
 				memberPath := filepath.Clean(selected.Path)
 				if relative == memberPath || strings.HasPrefix(relative, memberPath+string(filepath.Separator)) {
@@ -66,7 +66,7 @@ func freezeSelectedInputs(project store.Project, members []taskMember, selection
 		if err != nil {
 			return nil, fmt.Errorf("input %q: %w", selection.Path, err)
 		}
-		ignored, err := selectedInputIgnored(root, relative, memberInput, project.IsWorkspace())
+		ignored, err := selectedInputIgnored(root, relative, memberInput, project.Kind == store.ProjectKindWorkspace)
 		if err != nil {
 			return nil, fmt.Errorf("check ignored status for input %q: %w", selection.Path, err)
 		}

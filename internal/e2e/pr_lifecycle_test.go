@@ -444,7 +444,7 @@ func TestPRPollPartialGraphQLFailureDoesNotStarveMergedWorker(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE tasks SET gated_sha='gated' WHERE id=?`, badID); err != nil {
+	if err := fixture.db.SetTaskGatedSHA(context.Background(), badID, "gated"); err != nil {
 		t.Fatal(err)
 	}
 	merge := fixture.mergeOnLocalOrigin(t, valid, "t1")
@@ -470,7 +470,7 @@ func TestPRPollPartialGraphQLFailureDoesNotStarveMergedWorker(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Do not expose the old PR to Watch until its GraphQL response is ready.
-	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE tasks SET pr_url=? WHERE id=?`, "https://github.com/acme/shop/pull/41", badID); err != nil {
+	if err := fixture.db.UpdateTaskMerge(context.Background(), badID, "https://github.com/acme/shop/pull/41", ""); err != nil {
 		t.Fatal(err)
 	}
 	beforePolls, err := os.ReadFile(fixture.ghLog)

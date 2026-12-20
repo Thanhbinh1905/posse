@@ -23,7 +23,7 @@ func (s *Service) captureDiscardTips(ctx context.Context, db *store.DB, home str
 		return err
 	}
 	tips := []discardTip{}
-	if project.IsWorkspace() {
+	if project.Kind == store.ProjectKindWorkspace {
 		taskRepos, err := db.TaskRepos(ctx, task.ID)
 		if err != nil {
 			return err

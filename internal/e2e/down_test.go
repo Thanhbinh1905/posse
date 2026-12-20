@@ -241,7 +241,7 @@ func TestDownExecuteRefusesMergingTaskAndWorkers(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := db.ExecContext(context.Background(), `UPDATE tasks SET gated_sha='gated' WHERE id=?`, task.ID); err != nil {
+	if err := db.SetTaskGatedSHA(context.Background(), task.ID, "gated"); err != nil {
 		t.Fatal(err)
 	}
 	_ = db.Close()

@@ -41,7 +41,7 @@ func leadWorkspace(snapshot herdr.Snapshot, project store.Project) (string, bool
 }
 
 func isLegacyWorkerWorkspace(snapshot herdr.Snapshot, project store.Project, task store.Task, pane herdr.Pane) bool {
-	if project.IsWorkspace() || pane.WorkspaceID == "" || pane.WorkspaceID != task.HerdrWorkspaceID {
+	if project.Kind == store.ProjectKindWorkspace || pane.WorkspaceID == "" || pane.WorkspaceID != task.HerdrWorkspaceID {
 		return false
 	}
 	for _, workspace := range snapshot.Workspaces {
@@ -111,7 +111,7 @@ func (s *Service) openWorkerTab(ctx context.Context, db *store.DB, home string, 
 			continue
 		}
 		otherTaskPane := strings.HasPrefix(pane.Label, "posse:"+project.Name+":t") && pane.Label != task.PaneLabel
-		if (!project.IsWorkspace() && !reuseWorkerWorkspace) || pane.WorkspaceID != workspaceID || otherTaskPane {
+		if (!project.HasMembers() && !reuseWorkerWorkspace) || pane.WorkspaceID != workspaceID || otherTaskPane {
 			return openedTab{}, sandboxOccupied("pane " + pane.PaneID + " label " + pane.Label + " in workspace " + pane.WorkspaceID)
 		}
 	}

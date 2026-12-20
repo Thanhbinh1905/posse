@@ -47,7 +47,7 @@ func (s *Service) resumeActions(ctx context.Context, db *store.DB, project store
 			if err != nil {
 				return err
 			}
-			if project.IsWorkspace() || task.MergeMode != "local" {
+			if project.HasMembers() || task.MergeMode != "local" {
 				continue
 			}
 		}

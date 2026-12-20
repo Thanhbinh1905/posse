@@ -15,7 +15,7 @@ import (
 // would lose, and "" when its branch has no commits beyond its base and its
 // Sandbox is clean. Anything it cannot prove empty counts as work.
 func (s *Service) unmergedWork(ctx context.Context, project store.Project, task store.Task) (string, error) {
-	if project.IsWorkspace() || task.Type != "change" || task.PRURL != "" {
+	if project.Kind == store.ProjectKindWorkspace || task.Type != "change" || task.PRURL != "" {
 		return "Task may hold work beyond its base", nil
 	}
 	if task.WorktreePath == "" || task.BaseRef == "" {

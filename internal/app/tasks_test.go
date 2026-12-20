@@ -92,7 +92,7 @@ func TestWorkspaceWorkerBriefQualifiesTicketWithMember(t *testing.T) {
 		t.Fatal(err)
 	}
 	project := store.Project{Name: "stack", Kind: store.ProjectKindWorkspace}
-	protocol := workerProtocol(t.TempDir(), project, store.Task{Seq: 7, Type: "change"}, brief, "/brief.md", "/scratch", "")
+	protocol := workerProtocol(t.TempDir(), project, store.Task{Seq: 7, Type: "change"}, brief, "/brief.md", "/scratch", "", nil)
 	if !strings.Contains(protocol, "\nTicket: worker#12\n") || strings.Contains(protocol, "backend#12") {
 		t.Fatalf("launch Brief must identify only the owning member's ticket:\n%s", protocol)
 	}
@@ -103,7 +103,7 @@ func TestResearchAndReviewWorkerProtocolsKeepAttachmentListingWithLead(t *testin
 	brief := dispatch.Brief{DoneWhen: "Report is complete"}
 	for _, taskType := range []string{"research", "review"} {
 		t.Run(taskType, func(t *testing.T) {
-			protocol := workerProtocol("/posse", project, store.Task{Seq: 7, Type: taskType}, brief, "/brief.md", "/scratch", "")
+			protocol := workerProtocol("/posse", project, store.Task{Seq: 7, Type: taskType}, brief, "/brief.md", "/scratch", "", nil)
 			if !strings.Contains(protocol, "The Lead can list saved attachments with `posse status <task>`") {
 				t.Fatalf("%s protocol omitted Lead attachment guidance: %s", taskType, protocol)
 			}

@@ -11,15 +11,25 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
+func setTaskMemberTarget(t *testing.T, fixture *prMergeFixture, target string) {
+	t.Helper()
+	repos, err := fixture.db.TaskRepos(context.Background(), fixture.task.ID)
+	if err != nil || len(repos) != 1 {
+		t.Fatalf("Task Members = %#v, %v", repos, err)
+	}
+	repos[0].TargetBranch = target
+	if err := fixture.db.CreateTaskRepos(context.Background(), fixture.task.ID, repos); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestTeardownAllowsLocalBranchAlreadyContainedInTargetE2E(t *testing.T) {
 	fixture := newPRMergeFixture(t, "local", stateDone)
 	gitTest(t, fixture.repo, "branch", "release", "main")
 	target := filepath.Join(fixture.root, "target")
 	gitTest(t, fixture.repo, "worktree", "add", target, "release")
 	gitTest(t, target, "merge", "--ff-only", "refs/heads/posse/t1")
-	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE tasks SET target_branch='release' WHERE id=?`, fixture.task.ID); err != nil {
-		t.Fatal(err)
-	}
+	setTaskMemberTarget(t, fixture, "release")
 	removeFixtureTaskPane(fixture)
 
 	code, output, stderr := fixture.run("close", "t1")
@@ -41,9 +51,7 @@ func TestTeardownAllowsLocalBranchAlreadyContainedInRemoteTargetE2E(t *testing.T
 	gitTest(t, fixture.repo, "branch", "release", "main")
 	gitTest(t, fixture.repo, "push", "origin", "posse/t1:refs/heads/release")
 	gitTest(t, fixture.repo, "fetch", "origin", "refs/heads/release:refs/remotes/origin/release")
-	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE tasks SET target_branch='release' WHERE id=?`, fixture.task.ID); err != nil {
-		t.Fatal(err)
-	}
+	setTaskMemberTarget(t, fixture, "release")
 	removeFixtureTaskPane(fixture)
 
 	code, output, stderr := fixture.run("close", "t1")
@@ -62,9 +70,7 @@ func TestTeardownDoesNotDeleteBranchWhenAuthorizationCannotPersist(t *testing.T)
 	target := filepath.Join(fixture.root, "target")
 	gitTest(t, fixture.repo, "worktree", "add", target, "release")
 	gitTest(t, target, "merge", "--ff-only", "refs/heads/posse/t1")
-	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE tasks SET target_branch='release' WHERE id=?`, fixture.task.ID); err != nil {
-		t.Fatal(err)
-	}
+	setTaskMemberTarget(t, fixture, "release")
 	branchTip := strings.TrimSpace(gitTest(t, fixture.repo, "rev-parse", "refs/heads/posse/t1"))
 	if _, err := fixture.db.ExecContext(context.Background(), `CREATE TRIGGER reject_branch_removal_authorization BEFORE UPDATE OF payload_json ON actions WHEN json_extract(NEW.payload_json,'$.branch_tip') IS NOT NULL BEGIN SELECT RAISE(ABORT,'authorization write failed'); END`); err != nil {
 		t.Fatal(err)

@@ -256,7 +256,10 @@ func TestSendRefusesTerminalTasksWithNextSteps(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			fixture := newPRMergeFixture(t, "pr", stateDone)
-			if _, err := fixture.db.ExecContext(context.Background(), `UPDATE tasks SET type=?,pr_url='' WHERE id=?`, tc.taskType, fixture.task.ID); err != nil {
+			if _, err := fixture.db.ExecContext(context.Background(), `UPDATE tasks SET type=? WHERE id=?`, tc.taskType, fixture.task.ID); err != nil {
+				t.Fatal(err)
+			}
+			if err := fixture.db.UpdateTaskMerge(context.Background(), fixture.task.ID, "", ""); err != nil {
 				t.Fatal(err)
 			}
 			if err := declareForTest(context.Background(), fixture.db, fixture.task.ID, string(tc.state)); err != nil {
@@ -552,7 +555,12 @@ func TestWorkerPublishesPRToFrozenNonDefaultTarget(t *testing.T) {
 	f := newPRMergeFixture(t, "pr", stateWorking)
 	gitTest(t, f.repo, "branch", "staging", "main")
 	gitTest(t, f.repo, "push", "origin", "staging")
-	if _, err := f.db.ExecContext(context.Background(), `UPDATE tasks SET target_branch='staging' WHERE id=?`, f.task.ID); err != nil {
+	repos, err := f.db.TaskRepos(context.Background(), f.task.ID)
+	if err != nil || len(repos) != 1 {
+		t.Fatalf("Task Members = %#v, %v", repos, err)
+	}
+	repos[0].TargetBranch = "staging"
+	if err := f.db.CreateTaskRepos(context.Background(), f.task.ID, repos); err != nil {
 		t.Fatal(err)
 	}
 	f.task.TargetBranch = "staging"
@@ -883,7 +891,12 @@ func TestDeleteMergedRemoteBranchRequiresCurrentMergedPRHead(t *testing.T) {
 func newLegacyNoMistakesFixture(t *testing.T, state store.State) *prMergeFixture {
 	t.Helper()
 	fixture := newPRMergeFixture(t, "pr", state)
-	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE tasks SET landing_mode='no-mistakes' WHERE id=?`, fixture.task.ID); err != nil {
+	repos, err := fixture.db.TaskRepos(context.Background(), fixture.task.ID)
+	if err != nil || len(repos) != 1 {
+		t.Fatalf("Task Members = %#v, %v", repos, err)
+	}
+	repos[0].MergeMode = "no-mistakes"
+	if err := fixture.db.CreateTaskRepos(context.Background(), fixture.task.ID, repos); err != nil {
 		t.Fatal(err)
 	}
 	task, err := fixture.db.TaskByID(context.Background(), fixture.project.ID, fixture.task.ID)

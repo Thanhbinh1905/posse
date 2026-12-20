@@ -30,10 +30,34 @@ func declareForTest(ctx context.Context, db *store.DB, taskID int64, old string)
 	verb := map[string]string{"done": "done", "merging": "done", "reported": "done", "needs-decision": "ask", "failed": "fail"}[old]
 	switch {
 	case old == "torn-down" || old == "closed":
-		_, err := db.ExecContext(ctx, `UPDATE tasks SET state='closed', close_reason=CASE WHEN landed_ref<>'' THEN 'merged' WHEN type<>'change' THEN 'reported' ELSE 'discarded' END WHERE id=?`, taskID)
+		var projectID int64
+		if err := db.QueryRowContext(ctx, `SELECT project_id FROM tasks WHERE id=?`, taskID).Scan(&projectID); err != nil {
+			return err
+		}
+		task, err := db.TaskByID(ctx, projectID, taskID)
+		if err != nil {
+			return err
+		}
+		reason := store.ClosedDiscarded
+		if task.Type != "change" {
+			reason = store.ClosedReported
+		} else if task.Merged() {
+			reason = store.ClosedMerged
+		}
+		_, err = db.ExecContext(ctx, `UPDATE tasks SET state='closed', close_reason=? WHERE id=?`, reason, taskID)
 		return err
 	case old == "merged":
-		_, err := db.ExecContext(ctx, `UPDATE tasks SET state='active', landed_ref=CASE WHEN landed_ref='' THEN 'merged' ELSE landed_ref END WHERE id=?`, taskID)
+		repos, err := db.TaskRepos(ctx, taskID)
+		if err != nil {
+			return err
+		}
+		for i := range repos {
+			repos[i].State, repos[i].MergedRef = store.TaskRepoMerged, "merged"
+			if err := db.UpdateTaskRepo(ctx, repos[i]); err != nil {
+				return err
+			}
+		}
+		_, err = db.ExecContext(ctx, `UPDATE tasks SET state='active' WHERE id=?`, taskID)
 		return err
 	case verb != "":
 		if _, err := db.ExecContext(ctx, `UPDATE tasks SET state='active' WHERE id=?`, taskID); err != nil {

@@ -48,13 +48,13 @@ func resolveTaskPlan(ctx context.Context, home string, project store.Project, cf
 		return store.Plan{}, err
 	}
 	execution := store.Execution{Mode: "sandbox", Scope: project.Kind, Base: task.BaseRef, Target: task.TargetBranch, RootContext: brief.RootContext}
-	if !project.IsWorkspace() && execution.Target == "" {
+	if !project.HasMembers() && execution.Target == "" {
 		execution.Target = project.DefaultBranch
 	}
 	if execution.Scope == "" {
 		execution.Scope = "repo"
 	}
-	if !project.IsWorkspace() && pinsBase(cfg, brief, "", project.DefaultBranch) {
+	if !project.HasMembers() && pinsBase(cfg, brief, "", project.DefaultBranch) {
 		execution.BaseCommit, err = selectedBaseCommit(ctx, project.Root, task.BaseRef)
 		if err != nil {
 			return store.Plan{}, err
@@ -69,6 +69,11 @@ func resolveTaskPlan(ctx context.Context, home string, project store.Project, cf
 			}
 		}
 		execution.Members = append(execution.Members, selected)
+	}
+	if project.Kind == store.ProjectKindRepo && len(execution.Members) == 1 {
+		execution.Base = execution.Members[0].Base
+		execution.BaseCommit = execution.Members[0].BaseCommit
+		execution.Target = execution.Members[0].Target
 	}
 	preferences, err := preferenceSources(home, project, "worker")
 	if err != nil {
@@ -109,7 +114,7 @@ func resolveTaskPlan(ctx context.Context, home string, project store.Project, cf
 		return store.Plan{}, err
 	}
 	delivery := projectMergeMode(ctx, project, cfg)
-	if project.IsWorkspace() {
+	if project.HasMembers() {
 		delivery = task.MergeMode
 	}
 	return store.Resolve(store.Request{Brief: store.Select("brief", source, briefData), Inputs: inputs, Execution: execution, Launch: launch,
@@ -149,7 +154,7 @@ func restoreAdmittedLaunchFiles(home string, project store.Project, task store.T
 	for _, member := range plan.Execution.Members {
 		members = append(members, taskMember{repoTarget: repoTarget{Name: member.Name, DefaultBranch: member.Target}, Path: member.Path, BaseRef: member.Base, TargetBranch: member.Target, MergeMode: member.Delivery})
 	}
-	contents := workerProtocol(home, project, task, brief, briefPath, plan.Paths.Scratch, plan.Execution.RootContext) + selectedInputProtocol(plan.Paths.Output, plan.Inputs) + roleSkillProtocol(plan, task) + workspaceProtocol(project, members, plan.Execution.RootContext) + workerWaitRules(plan.Launch.Kind) + "\n\n" + brief.Body + "\n"
+	contents := workerProtocol(home, project, task, brief, briefPath, plan.Paths.Scratch, plan.Execution.RootContext, members) + selectedInputProtocol(plan.Paths.Output, plan.Inputs) + roleSkillProtocol(plan, task) + workspaceProtocol(project, members, plan.Execution.RootContext) + workerWaitRules(plan.Launch.Kind) + "\n\n" + brief.Body + "\n"
 	contents = appendPreferenceInstructions(contents, "worker", planPreferences(plan))
 	contents = appendKnowledgeInstructions(contents, project, planKnowledge(plan))
 	return writeFile(launchPath, []byte(contents))
@@ -380,7 +385,7 @@ func startPlanFields(cfg config.Config, project store.Project, brief dispatch.Br
 func startBranchPlan(project store.Project, plan store.Plan) ([]axi.Object, []any) {
 	type branchPlan struct{ repo, base, commit, target string }
 	selected := []branchPlan{{project.Name, plan.Execution.Base, plan.Execution.BaseCommit, plan.Execution.Target}}
-	if project.IsWorkspace() {
+	if project.HasMembers() {
 		selected = selected[:0]
 		for _, member := range plan.Execution.Members {
 			selected = append(selected, branchPlan{member.Name, member.Base, member.BaseCommit, member.Target})

@@ -29,10 +29,14 @@ var mergeRank = map[string]int{"local": 0, "pr": 1}
 // taskMember is one member repository a workspace Task checks out.
 type taskMember struct {
 	repoTarget
-	Path         string // relative to the workspace root and to the Sandbox
+	Path         string // relative to the Project root and to the Sandbox
 	MergeMode    string
 	BaseRef      string
 	TargetBranch string
+}
+
+func singleRootRepositoryMember(project store.Project, members []taskMember) bool {
+	return project.Kind == store.ProjectKindRepo && len(members) == 1 && members[0].Path == "."
 }
 
 // planTaskMembers resolves a Brief's `repos:` against the Project and returns the
@@ -42,7 +46,10 @@ func (s *Service) planTaskMembers(ctx context.Context, db *store.DB, project sto
 }
 
 func (s *Service) planTaskMembersWithChoice(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, brief dispatch.Brief, reviewed *store.Task, userChoice bool) ([]taskMember, string, error) {
-	if !project.IsWorkspace() {
+	if project.Kind == store.ProjectKindRepo {
+		return s.planRepositoryTaskMember(ctx, db, project, cfg, brief, reviewed, userChoice)
+	}
+	if !project.HasMembers() {
 		if brief.RootContext != "" {
 			return nil, "", cli.Fail("brief_invalid", "root_context: is valid only in a workspace Project", "Remove `root_context:` from the Brief")
 		}
@@ -153,6 +160,71 @@ func (s *Service) planTaskMembersWithChoice(ctx context.Context, db *store.DB, p
 	return members, taskMode, nil
 }
 
+func (s *Service) planRepositoryTaskMember(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, brief dispatch.Brief, reviewed *store.Task, userChoice bool) ([]taskMember, string, error) {
+	if brief.RootContext != "" {
+		return nil, "", cli.Fail("brief_invalid", "root_context: is valid only in a workspace Project", "Remove `root_context:` from the Brief")
+	}
+	if len(brief.Repos) > 0 {
+		return nil, "", cli.Fail("brief_invalid", "repos: is valid only in a workspace Project", "Remove `repos:` from the Brief")
+	}
+	if len(brief.BaseByRepo) > 0 || len(brief.TargetByRepo) > 0 {
+		return nil, "", cli.Fail("brief_invalid", "base and target member maps are valid only in a workspace Project", "Use a scalar `base:` or `target:` branch in a repository Project")
+	}
+	repos, err := db.ProjectRepos(ctx, project.ID)
+	if err != nil {
+		return nil, "", err
+	}
+	if len(repos) != 1 || repos[0].Path != "." || repos[0].Status != store.RepoActive {
+		return nil, "", cli.Fail("project_not_found", "repository Project has no active root Member", "Run `posse sync` and retry")
+	}
+	repo := repos[0]
+	member := taskMember{repoTarget: repoTarget{Name: repo.Name, Root: project.Root, DefaultBranch: repo.DefaultBranch}, Path: repo.Path}
+	remote := originHost(ctx, member.Root)
+	member.MergeMode = projectMergeMode(ctx, project, cfg)
+	if brief.Delivery != "" {
+		requestedRank := mergeRank[workspaceDeliveryMode(brief.Delivery)]
+		currentRank := mergeRank[workspaceDeliveryMode(member.MergeMode)]
+		if !userChoice && requestedRank < currentRank {
+			return nil, "", cli.Fail("brief_invalid", fmt.Sprintf("delivery %s would loosen this Member from %s", brief.Delivery, member.MergeMode), "Remove delivery or tighten it")
+		}
+		member.MergeMode = brief.Delivery
+	}
+	if member.MergeMode != "local" && remote == "" {
+		return nil, "", cli.Fail("git_failed", "Project "+project.Name+" has no origin remote to open a pull request against", "Add one with `git remote add origin <url>` and push "+repo.DefaultBranch+", or remove `delivery: pr` from the Brief to Merge locally")
+	}
+	if brief.Type == "change" {
+		if brief.Base != "" {
+			member.BaseRef, err = selectedBranchRef(ctx, member.Root, brief.Base, "base")
+			if err != nil {
+				return nil, "", err
+			}
+		} else {
+			member.BaseRef, err = defaultBranchBase(ctx, project)
+			if err != nil {
+				return nil, "", err
+			}
+		}
+		var targetSelected bool
+		member.TargetBranch, targetSelected = targetBranchForTask(cfg, brief, repo.Name, repo.DefaultBranch)
+		if targetSelected {
+			targetRef, err := selectedBranchRef(ctx, member.Root, member.TargetBranch, "target")
+			if err != nil {
+				return nil, "", err
+			}
+			if baseFromTarget(cfg, brief, repo.Name, repo.DefaultBranch) {
+				member.BaseRef = targetRef
+			}
+		}
+	}
+	if reviewed != nil {
+		memberTask := *reviewed
+		memberTask.WorktreePath = filepath.Join(reviewed.WorktreePath, member.Path)
+		member.BaseRef = reviewed.Branch
+		member.Root = taskRepositoryRoot(project, memberTask)
+	}
+	return []taskMember{member}, member.MergeMode, nil
+}
+
 func memberBaseRef(target repoTarget, hasOrigin bool) string {
 	if hasOrigin {
 		return "refs/remotes/origin/" + target.DefaultBranch
@@ -176,7 +248,8 @@ func (s *Service) acquireWorkspaceSandbox(ctx context.Context, db *store.DB, pro
 	for _, target := range targets {
 		reserved[target.Path] = true
 	}
-	if rootContext == "" || rootContext == "legacy" || rootContext == "read-only" {
+	hasRootMember := project.Kind == store.ProjectKindRepo && len(targets) == 1 && targets[0].Path == "."
+	if !hasRootMember && (rootContext == "" || rootContext == "legacy" || rootContext == "read-only") {
 		if err := copySharedFilesWithMode(project.Root, path, reserved, rootContext == "read-only"); err != nil {
 			return path, err
 		}
@@ -188,7 +261,19 @@ func (s *Service) acquireWorkspaceSandbox(ctx context.Context, db *store.DB, pro
 		if err != nil {
 			return path, err
 		}
-		rows = append(rows, store.TaskRepo{Repo: member.Name, WorktreePath: worktree, BaseRef: base, TargetBranch: member.TargetBranch, MergeMode: member.MergeMode})
+		baseRef := base
+		if project.Kind == store.ProjectKindRepo {
+			baseRef = member.BaseRef
+			if plan, planErr := task.AdmittedBrief(); planErr == nil && plan != nil {
+				for _, selected := range plan.Execution.Members {
+					if selected.Name == member.Name && selected.BaseCommit != "" {
+						baseRef = selected.BaseCommit
+						break
+					}
+				}
+			}
+		}
+		rows = append(rows, store.TaskRepo{Repo: member.Name, WorktreePath: worktree, BaseRef: baseRef, TargetBranch: member.TargetBranch, MergeMode: member.MergeMode})
 	}
 	if err := db.CreateTaskRepos(ctx, task.ID, rows); err != nil {
 		return path, err
@@ -216,6 +301,12 @@ func addWorkspaceMember(ctx context.Context, home string, project store.Project,
 	base, err := taskCheckoutBase(ctx, member.Root, task, member.Name, member.BaseRef)
 	if err != nil {
 		return "", err
+	}
+	if project.Kind == store.ProjectKindRepo {
+		base, err = gitOutput(ctx, member.Root, "rev-parse", "--verify", base+"^{commit}")
+		if err != nil {
+			return "", err
+		}
 	}
 	if strings.HasPrefix(base, "refs/heads/") {
 		base, err = gitOutput(ctx, member.Root, "rev-parse", base+"^{commit}")
@@ -254,8 +345,10 @@ func workspaceSandboxTargets(ctx context.Context, db *store.DB, project store.Pr
 	}
 	targets := make([]taskMember, 0, len(repos))
 	for _, repo := range repos {
-		if !safeWorkspaceRootPath(repo.Path) {
-			return nil, fmt.Errorf("unsafe workspace Member path %q", repo.Path)
+		if repo.Path != "." || project.Kind != store.ProjectKindRepo {
+			if !safeWorkspaceRootPath(repo.Path) {
+				return nil, fmt.Errorf("unsafe workspace Member path %q", repo.Path)
+			}
 		}
 		targets = append(targets, taskMember{repoTarget: repoTarget{Name: repo.Name, Root: filepath.Join(project.Root, repo.Path), DefaultBranch: repo.DefaultBranch}, Path: repo.Path})
 	}
@@ -273,14 +366,19 @@ func validateWorkspaceSandboxRoot(sandboxPath string) error {
 	return nil
 }
 
-func validateWorkspaceSandboxMemberPath(sandboxPath, memberPath string) error {
-	if !safeWorkspaceRootPath(memberPath) {
-		return fmt.Errorf("unsafe relative path %q", memberPath)
+func validateWorkspaceSandboxMemberPath(sandboxPath, memberPath string, allowRoot bool) error {
+	if memberPath != "." || !allowRoot {
+		if !safeWorkspaceRootPath(memberPath) {
+			return fmt.Errorf("unsafe relative path %q", memberPath)
+		}
 	}
 	if err := validateWorkspaceSandboxRoot(sandboxPath); err != nil {
 		return err
 	}
 	current := sandboxPath
+	if memberPath == "." {
+		return nil
+	}
 	parts := strings.Split(memberPath, string(os.PathSeparator))
 	for index, part := range parts {
 		current = filepath.Join(current, part)
@@ -355,7 +453,7 @@ func releaseWorkspaceSandbox(ctx context.Context, db *store.DB, project store.Pr
 	reserved := map[string]bool{}
 	for _, target := range targets {
 		reserved[target.Path] = true
-		if err := validateWorkspaceSandboxMemberPath(task.WorktreePath, target.Path); err != nil {
+		if err := validateWorkspaceSandboxMemberPath(task.WorktreePath, target.Path, project.Kind == store.ProjectKindRepo); err != nil {
 			return fmt.Errorf("unsafe Member %s Sandbox path: %w", target.Name, err)
 		}
 		worktree := filepath.Join(task.WorktreePath, target.Path)
@@ -375,6 +473,9 @@ func releaseWorkspaceSandbox(ctx context.Context, db *store.DB, project store.Pr
 			}
 			if err := resetWorktree(ctx, worktree, target.repoTarget, clean, false); err != nil {
 				return fmt.Errorf("%s: %w", target.Name, err)
+			}
+			if project.Kind == store.ProjectKindRepo && target.Path == "." {
+				return removeSandbox(ctx, target.Root, worktree)
 			}
 			continue
 		}

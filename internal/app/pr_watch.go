@@ -141,7 +141,7 @@ func watchedPullRequests(ctx context.Context, db *store.DB, project store.Projec
 		if task.Merged() {
 			continue
 		}
-		if !project.IsWorkspace() {
+		if project.Kind == store.ProjectKindRepo {
 			if task.PRURL != "" {
 				watched = append(watched, watchedPR{task: task, project: project})
 			}
