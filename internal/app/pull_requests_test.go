@@ -1144,8 +1144,8 @@ func (fixture *prMergeFixture) setGHHead(t *testing.T, head string) {
 func (fixture *prMergeFixture) setGraphQLState(t *testing.T, state, checks, review, mergeable, mergeCommit, head string) {
 	t.Helper()
 	contexts := []any{}
-	if checks == "FAILURE" {
-		conclusion, detailsURL := "FAILURE", defaultValue(os.Getenv("POSSE_TEST_GH_FAILURE_URL"), "https://checks.example/unit")
+	if checks == "FAILURE" || checks == "SUCCESS" {
+		conclusion, detailsURL := checks, defaultValue(os.Getenv("POSSE_TEST_GH_FAILURE_URL"), "https://checks.example/unit")
 		checkName := defaultValue(os.Getenv("POSSE_TEST_GH_FAILURE_NAME"), "unit")
 		checkRun := map[string]any{"__typename": "CheckRun", "name": checkName, "status": "COMPLETED", "conclusion": conclusion, "detailsUrl": detailsURL}
 		if job := os.Getenv("POSSE_TEST_GH_FAILURE_JOB"); job != "" {
