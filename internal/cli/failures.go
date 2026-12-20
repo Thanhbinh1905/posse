@@ -16,7 +16,6 @@ type Error struct {
 }
 
 func (e *Error) Error() string { return e.Message }
-
 func Is(err error, codes ...string) bool {
 	e, ok := errors.AsType[*Error](err)
 	return ok && slices.Contains(codes, e.Code)

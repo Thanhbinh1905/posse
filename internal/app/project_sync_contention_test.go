@@ -158,11 +158,7 @@ func TestForcedRepositorySyncWaitsForTheLockHolder(t *testing.T) {
 	const held = 200 * time.Millisecond
 	fd := int(owner.Fd())
 	released := make(chan struct{})
-	go func() {
-		defer close(released)
-		time.Sleep(held)
-		_ = unix.Flock(fd, unix.LOCK_UN)
-	}()
+	go func() { defer close(released); time.Sleep(held); _ = unix.Flock(fd, unix.LOCK_UN) }()
 	target := repoTarget{Root: fixture.repo, DefaultBranch: fixture.project.DefaultBranch}
 	started := time.Now()
 	result, err := fixture.service.syncRepository(context.Background(), fixture.db, fixture.project, target, time.Now(), true)
