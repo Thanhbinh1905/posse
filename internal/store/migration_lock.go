@@ -15,10 +15,6 @@ func MigrationLockPath(databasePath string) string {
 	return databasePath + ".migrate.lock"
 }
 
-func acquireMigrationLock(ctx context.Context, databasePath string) (*os.File, error) {
-	return acquireStoreFileLock(ctx, MigrationLockPath(databasePath), "database migration")
-}
-
 // AwaitMigrationLock takes the migration lock of the database at path, as a
 // cutover does before it replaces the file.
 func AwaitMigrationLock(ctx context.Context, databasePath string) (*os.File, error) {
