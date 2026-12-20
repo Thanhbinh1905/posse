@@ -28,9 +28,6 @@ func raiseDiscardDecision(ctx context.Context, db *store.DB, project store.Proje
 	if err != nil {
 		return err
 	}
-	if _, err := db.RaiseNotice(ctx, store.Notice{ProjectID: project.ID, TaskID: task.ID, Kind: "discard_ready", Summary: fmt.Sprintf("Decision #%d: %s", decision.ID, question), DataJSON: marshalJSON(map[string]any{"decision_id": decision.ID}), CreatedAt: currentTime()}, strconv.FormatInt(decision.ID, 10)); err != nil {
-		return err
-	}
 	return cli.Fail("discard_needs_quote", question, fmt.Sprintf("Ask the User, then run `posse decide %d approve --user-approved \"<User's words>\"`", decision.ID))
 }
 

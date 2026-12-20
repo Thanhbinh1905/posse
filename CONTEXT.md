@@ -173,7 +173,7 @@ A User-written rule that says which Profile a kind of Task should use.
 _Avoid_: Routing rule, policy
 
 **Identity**:
-The User-chosen Lead name, persona, language and form of address. Name, persona, language and form of address apply to User messages only; artifact prose is always neutral English. Persona is not evidence, and quoted User intent stays exact.
+The User-chosen Lead name and message language. Both apply only to messages to the User; artifact prose is always neutral English, and quoted User intent stays exact.
 _Avoid_: Alias, nickname
 
 **Knowledge**:

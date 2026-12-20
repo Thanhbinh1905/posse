@@ -41,7 +41,7 @@ func leadIdentity(cfg config.Config) config.IdentityRole {
 const artifactProseLanguage = "English"
 
 func artifactProseInstruction() string {
-	return "Write Briefs, `posse send` instructions, reviews, decisions, Reports, commit messages, Signal notes and summaries, and other evidence in English in a neutral voice. Keep the Lead persona out of artifacts. Preserve User quotations exactly. Keep code identifiers, machine keys, Task IDs, issue numbers, branch refs, CLI commands, config keys and file paths unchanged."
+	return "Write Briefs, `posse send` instructions, reviews, decisions, Reports, commit messages, Signal notes and summaries, and other evidence in English in a neutral voice. Preserve User quotations exactly. Keep code identifiers, machine keys, Task IDs, issue numbers, branch refs, CLI commands, config keys and file paths unchanged."
 }
 
 func leadLanguageRule(cfg config.Config) string {
@@ -55,9 +55,7 @@ func identityText(identity config.IdentityRole) string {
 	parts := []string{}
 	for _, field := range [][2]string{
 		{"name", identity.Name},
-		{"persona", identity.Persona},
 		{"language", identity.Language},
-		{"address_user", identity.AddressUser},
 	} {
 		if value := strings.TrimSpace(field[1]); value != "" {
 			parts = append(parts, field[0]+": "+value)

@@ -19,10 +19,8 @@ type Identity struct {
 }
 
 type IdentityRole struct {
-	Name        string `toml:"name" json:"name"`
-	Persona     string `toml:"persona" json:"persona"`
-	Language    string `toml:"language" json:"language"`
-	AddressUser string `toml:"address_user" json:"address_user"`
+	Name     string `toml:"name" json:"name"`
+	Language string `toml:"language" json:"language"`
 }
 
 type Lead struct {
@@ -176,10 +174,6 @@ func (c Config) MemberDeleteBranchOnMerge(name string) bool {
 	return c.Defaults.DeleteBranchOnMerge
 }
 
-type Notify struct {
-	Command string `toml:"command" json:"command"`
-}
-
 // Knowledge controls curated User and Project knowledge (ADR 0032).
 type Knowledge struct {
 	Enabled     bool `toml:"enabled" json:"enabled"`
@@ -190,7 +184,6 @@ const DefaultKnowledgeBudgetBytes = 8192
 
 type Config struct {
 	Repositories        map[string]Repository `toml:"repositories" json:"repositories"`
-	Notify              Notify                `toml:"notify" json:"notify"`
 	Knowledge           Knowledge             `toml:"knowledge" json:"knowledge"`
 	Skills              Skills                `toml:"skills" json:"skills"`
 	Identity            Identity              `toml:"identity" json:"identity"`
@@ -450,7 +443,7 @@ var defaultPRPoll = "2m"
 func defaultMap() map[string]any {
 	return map[string]any{
 		"identity": map[string]any{
-			"lead": map[string]any{"name": "Lead", "persona": "", "language": "en", "address_user": ""},
+			"lead": map[string]any{"name": "Lead", "language": "en"},
 		},
 		"pool":            map[string]any{"clean": "warm", "setup": []string{}, "keep_idle": 4},
 		"retention":       map[string]any{"task_artifacts": "2160h"},
@@ -458,7 +451,6 @@ func defaultMap() map[string]any {
 		"sandbox":         map[string]any{"confine": "auto"},
 		"ci_loop":         map[string]any{"max_fix_rounds": 3, "rerun_cancelled": 1, "flake_window": "168h"},
 		"lead":            map[string]any{"kind": "", "profiles": map[string]any{}},
-		"notify":          map[string]any{"command": ""},
 		"knowledge":       map[string]any{"enabled": true, "budget_bytes": DefaultKnowledgeBudgetBytes},
 		"defaults": map[string]any{
 			"max_workers": 4, "dispatch_inheritance": "kind", "stall_after": "20m", "idle_after": "3m", "recovery_attempts": 3, "recovery_backoff": "5s", "delivery": "greenhouse",
