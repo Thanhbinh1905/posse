@@ -63,7 +63,7 @@ func renderRoot(value any, options ToonOptions) ([]string, error) {
 	case Object:
 		return renderObject(v, 0, false, options)
 	case []any:
-		return renderArrayRoot(v, options)
+		return renderArray(v, "", "", 1, options)
 	default:
 		return []string{encodePrimitive(v, options.Delimiter)}, nil
 	}
@@ -120,7 +120,7 @@ func renderField(key string, value any, prefix string, childDepth int, options T
 		}
 		return []string{prefix + keyToken + "{" + strings.Join(headers, string(options.Delimiter)) + "}: " + strings.Join(cells, string(options.Delimiter))}, nil
 	case []any:
-		return renderArrayField(keyToken, v, prefix, childDepth, options)
+		return renderArray(v, keyToken, prefix, childDepth+1, options)
 	default:
 		return []string{prefix + keyToken + ": " + encodePrimitive(v, options.Delimiter)}, nil
 	}
@@ -133,43 +133,27 @@ func encodeInlineCell(value any, delimiter rune) string {
 	return encodePrimitive(value, delimiter)
 }
 
-func renderArrayField(key string, values []any, prefix string, childDepth int, options ToonOptions) ([]string, error) {
+func renderArray(values []any, key, prefix string, depth int, options ToonOptions) ([]string, error) {
+	label := prefix + key
 	if len(values) == 0 {
-		return []string{prefix + key + ": []"}, nil
+		if key == "" {
+			return []string{"[]"}, nil
+		}
+		return []string{label + ": []"}, nil
 	}
+	header := label + arrayLength(len(values), options.Delimiter)
 	if allPrimitive(values) {
-		return []string{prefix + key + arrayLength(len(values), options.Delimiter) + ": " + encodePrimitiveList(values, options.Delimiter)}, nil
+		return []string{header + ": " + encodePrimitiveList(values, options.Delimiter)}, nil
 	}
 	if columns, ok := tabularColumns(values); ok {
-		header := prefix + key + arrayLength(len(values), options.Delimiter) + "{" + encodeColumnHeaders(columns, options.Delimiter) + "}:"
-		rows := renderTableRows(values, columns, childDepth+1, options)
-		return append([]string{header}, rows...), nil
+		header += "{" + encodeColumnHeaders(columns, options.Delimiter) + "}"
+		return append([]string{header + ":"}, renderTableRows(values, columns, depth, options)...), nil
 	}
-	header := prefix + key + arrayLength(len(values), options.Delimiter) + ":"
-	items, err := renderArrayItems(values, childDepth+1, options)
+	items, err := renderArrayItems(values, depth, options)
 	if err != nil {
 		return nil, err
 	}
-	return append([]string{header}, items...), nil
-}
-
-func renderArrayRoot(values []any, options ToonOptions) ([]string, error) {
-	if len(values) == 0 {
-		return []string{"[]"}, nil
-	}
-	if allPrimitive(values) {
-		return []string{arrayLength(len(values), options.Delimiter) + ": " + encodePrimitiveList(values, options.Delimiter)}, nil
-	}
-	if columns, ok := tabularColumns(values); ok {
-		header := arrayLength(len(values), options.Delimiter) + "{" + encodeColumnHeaders(columns, options.Delimiter) + "}:"
-		return append([]string{header}, renderTableRows(values, columns, 1, options)...), nil
-	}
-	header := arrayLength(len(values), options.Delimiter) + ":"
-	items, err := renderArrayItems(values, 1, options)
-	if err != nil {
-		return nil, err
-	}
-	return append([]string{header}, items...), nil
+	return append([]string{header + ":"}, items...), nil
 }
 
 func renderArrayItems(values []any, depth int, options ToonOptions) ([]string, error) {
