@@ -119,7 +119,7 @@ case "$PWD/" in
             set -e
             cd backend
             printf 'node_modules/\n' > .gitignore
-            printf '{}\n' > package.json
+            printf '{"packageManager":"pnpm@10.34.10"}\n' > package.json
             printf 'store-dir=../.pnpm-store\n' > .npmrc
             pnpm install --offline --ignore-scripts
             git add package.json pnpm-lock.yaml .npmrc .gitignore
