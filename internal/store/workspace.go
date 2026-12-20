@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 )
 
@@ -65,13 +64,15 @@ type TaskRepo struct {
 	MergedRef    string `toml:"landed_ref"`
 }
 
-func (p Project) IsWorkspace() bool { return p.Kind == ProjectKindWorkspace }
+func (p Project) HasMembers() bool {
+	return p.Kind == ProjectKindRepo || p.Kind == ProjectKindWorkspace
+}
 func (p Project) IsDirectory() bool { return p.Kind == ProjectKindDirectory }
 
 // CreateDirectoryProject registers an explicit local folder without Git metadata.
 func (db *DB) CreateDirectoryProject(ctx context.Context, name, root string) (Project, error) {
 	now := time.Now().UnixMilli()
-	result, err := db.ExecContext(ctx, `INSERT INTO projects(name, root, default_branch, kind, status, created_at, last_activity_at) VALUES (?, ?, '', ?, 'active', ?, ?)`, name, root, ProjectKindDirectory, now, now)
+	result, err := db.ExecContext(ctx, `INSERT INTO projects(name, root, kind, status, created_at, last_activity_at) VALUES (?, ?, ?, 'active', ?, ?)`, name, root, ProjectKindDirectory, now, now)
 	if err != nil {
 		return Project{}, err
 	}
@@ -91,7 +92,7 @@ func (db *DB) CreateWorkspaceProject(ctx context.Context, name, root string, rep
 	}
 	defer tx.Rollback()
 	now := time.Now().UnixMilli()
-	result, err := tx.ExecContext(ctx, `INSERT INTO projects(name, root, default_branch, kind, status, created_at, last_activity_at) VALUES (?, ?, '', ?, 'active', ?, ?)`, name, root, ProjectKindWorkspace, now, now)
+	result, err := tx.ExecContext(ctx, `INSERT INTO projects(name, root, kind, status, created_at, last_activity_at) VALUES (?, ?, ?, 'active', ?, ?)`, name, root, ProjectKindWorkspace, now, now)
 	if err != nil {
 		return Project{}, err
 	}
@@ -122,14 +123,14 @@ func (db *DB) ConvertDirectoryProject(ctx context.Context, projectID int64, kind
 	}
 	defer tx.Rollback()
 	var unfinished bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks t WHERE t.project_id=? AND t.state<>'closed' AND t.landed_ref='' AND NOT (t.type<>'change' AND `+currentDoneSQL+`))`, projectID).Scan(&unfinished); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks t WHERE t.project_id=? AND t.state<>'closed' AND NOT (`+taskMergedSQL+`) AND NOT (t.type<>'change' AND `+currentDoneSQL+`))`, projectID).Scan(&unfinished); err != nil {
 		return err
 	}
 	if unfinished {
 		return ErrDirectoryProjectBusy
 	}
 	now := time.Now().UnixMilli()
-	result, err := tx.ExecContext(ctx, `UPDATE projects SET kind=?, default_branch=?, last_activity_at=? WHERE id=? AND kind=?`, kind, defaultBranch, now, projectID, ProjectKindDirectory)
+	result, err := tx.ExecContext(ctx, `UPDATE projects SET kind=?, last_activity_at=? WHERE id=? AND kind=?`, kind, now, projectID, ProjectKindDirectory)
 	if err != nil {
 		return err
 	}
@@ -344,31 +345,32 @@ func (db *DB) SettleWorkspaceTask(ctx context.Context, taskID int64) (bool, erro
 
 func settleWorkspaceTaskTx(ctx context.Context, tx *writeTx, taskID int64, reopen bool) (bool, error) {
 	var state State
-	var landedRef string
-	if err := tx.QueryRowContext(ctx, `SELECT state,landed_ref FROM tasks WHERE id=?`, taskID).Scan(&state, &landedRef); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT state FROM tasks WHERE id=?`, taskID).Scan(&state); err != nil {
 		return false, err
 	}
-	if landedRef != "" || state == StateClosed {
+	if state == StateClosed {
 		return false, nil
 	}
 	if reopen {
 		return true, nil
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT repo, state, landed_ref FROM task_members WHERE task_id=? ORDER BY repo`, taskID)
+	rows, err := tx.QueryContext(ctx, `SELECT state, landed_ref FROM task_members WHERE task_id=? ORDER BY repo`, taskID)
 	if err != nil {
 		return false, err
 	}
-	merged := []string{}
+	merged := 0
 	for rows.Next() {
-		var repo, repoState, ref string
-		if err := rows.Scan(&repo, &repoState, &ref); err != nil {
+		var repoState, ref string
+		if err := rows.Scan(&repoState, &ref); err != nil {
 			rows.Close()
 			return false, err
 		}
 		switch repoState {
 		case TaskRepoUnchanged:
 		case TaskRepoMerged:
-			merged = append(merged, repo+"@"+ref)
+			if ref != "" {
+				merged++
+			}
 		default:
 			rows.Close()
 			return false, nil
@@ -378,9 +380,5 @@ func settleWorkspaceTaskTx(ctx context.Context, tx *writeTx, taskID int64, reope
 	if err := rows.Err(); err != nil {
 		return false, err
 	}
-	if len(merged) == 0 {
-		return false, nil
-	}
-	_, err = tx.ExecContext(ctx, `UPDATE tasks SET landed_ref=?, updated_at=? WHERE id=?`, strings.Join(merged, ","), time.Now().UnixMilli(), taskID)
-	return true, err
+	return merged > 0, nil
 }

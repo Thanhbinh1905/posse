@@ -4,16 +4,15 @@ UPDATE projects SET last_activity_at = ? WHERE projects.id = (SELECT project_id 
 -- name: InsertTask :execresult
 INSERT INTO tasks(
     project_id, seq, type, reviews_task_id, title, pr_title, short_name, state, profile, dispatch_rule,
-    landing_mode, autonomy_review, autonomy_land, branch, base_ref, target_branch, worktree_path,
-    herdr_workspace_id, pane_id, pane_label, agent_name, agent_session, agent_session_kind, pr_url,
-    landed_ref, last_worktree_hash, last_progress_at,
-    agent_absent_since, created_at, updated_at, report_kind,
+    autonomy_review, autonomy_land, branch, worktree_path,
+    herdr_workspace_id, pane_id, pane_label, agent_name, agent_session, agent_session_kind,
+    last_worktree_hash, last_progress_at, agent_absent_since, created_at, updated_at, report_kind,
     containment_marker, harness, model, skills_json
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: InsertProject :execresult
-INSERT INTO projects(name, root, default_branch, status, created_at, last_activity_at)
-VALUES (?, ?, ?, 'active', ?, ?);
+INSERT INTO projects(name, root, status, created_at, last_activity_at)
+VALUES (?, ?, 'active', ?, ?);
 
 -- name: SetProjectLead :exec
 UPDATE projects SET herdr_workspace_id = ?, lead_pane_id = ?, lead_label = ?,
@@ -29,11 +28,11 @@ UPDATE projects SET down_at = ? WHERE id = ?;
 UPDATE projects SET lead_pane_id = '', lead_label = '', lead_absent_since = 0 WHERE id = ? AND down_at != 0;
 
 -- name: MoveProject :exec
-UPDATE projects SET root = ?, default_branch = ?, status = 'active', last_activity_at = ? WHERE id = ?;
+UPDATE projects SET root = ?, status = 'active', last_activity_at = ? WHERE id = ?;
 
 -- name: ActiveWorkerCount :one
 SELECT COUNT(*) FROM tasks
-WHERE tasks.project_id = sqlc.arg(project_id) AND tasks.id != sqlc.arg(excluded_task_id) AND state = 'active' AND landed_ref = '' AND (
+WHERE tasks.project_id = sqlc.arg(project_id) AND tasks.id != sqlc.arg(excluded_task_id) AND state = 'active' AND NOT (EXISTS (SELECT 1 FROM task_members r WHERE r.task_id=tasks.id AND r.state='merged') AND NOT EXISTS (SELECT 1 FROM task_members r WHERE r.task_id=tasks.id AND r.state NOT IN ('merged','unchanged'))) AND (
   COALESCE((
     SELECT s.kind FROM events s WHERE s.id = (SELECT MAX(id) FROM events WHERE task_id = tasks.id AND kind IN ('done', 'ask', 'fail'))
       AND s.received_at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id = tasks.id AND kind IN ('launch', 'relaunch')), 0)
@@ -60,21 +59,9 @@ UPDATE tasks SET launches = launches + 1, updated_at = ? WHERE id = ? RETURNING 
 -- name: AllocateLeadLaunch :one
 UPDATE projects SET lead_launches = lead_launches + 1 WHERE id = ? RETURNING lead_launches;
 
--- name: SetTaskGatedSHA :exec
-UPDATE tasks SET gated_sha = ?, updated_at = ? WHERE id = ? AND state = 'active';
-
--- name: ClearTaskGatedSHA :exec
-UPDATE tasks SET gated_sha = '', updated_at = ? WHERE id = ? AND state = 'active';
-
--- name: TaskGatedSHA :one
-SELECT gated_sha FROM tasks WHERE id = ?;
-
 -- name: UpdateTaskLaunch :exec
 UPDATE tasks SET worktree_path = ?, herdr_workspace_id = ?, pane_id = ?, pane_label = ?,
     agent_name = ?, updated_at = ? WHERE id = ?;
-
--- name: UpdateTaskMerge :exec
-UPDATE tasks SET pr_url = ?, landed_ref = ?, updated_at = ? WHERE id = ?;
 
 -- name: SetTaskPRTitle :execresult
 UPDATE tasks SET pr_title = ?, updated_at = ? WHERE id = ?;
@@ -107,21 +94,6 @@ FROM inbox WHERE project_id = ? AND acked_at IS NULL ORDER BY id;
 -- name: OpenNoticeCount :one
 SELECT COUNT(*) FROM inbox WHERE project_id = ? AND acked_at IS NULL;
 
--- name: ProjectByRoot :one
-SELECT * FROM projects WHERE root = ?;
-
--- name: ProjectByName :one
-SELECT * FROM projects WHERE name = ?;
-
--- name: ProjectByID :one
-SELECT * FROM projects WHERE id = ?;
-
--- name: ProjectByLeadPane :one
-SELECT * FROM projects WHERE lead_pane_id = ?;
-
--- name: Projects :many
-SELECT * FROM projects ORDER BY name;
-
 -- name: Task :one
 SELECT * FROM tasks
 WHERE project_id = sqlc.arg(project_id) AND (
@@ -147,7 +119,7 @@ WHERE worktree_path = ? AND state != 'closed' ORDER BY id DESC LIMIT 1;
 
 -- name: Tasks :many
 SELECT * FROM tasks INDEXED BY tasks_project_state_idx
-WHERE tasks.project_id = ? AND (sqlc.arg(include_finished) OR (tasks.state <> 'closed' AND tasks.landed_ref = '' AND NOT (tasks.type <> 'change' AND COALESCE((
+WHERE tasks.project_id = ? AND (sqlc.arg(include_finished) OR (tasks.state <> 'closed' AND NOT (EXISTS (SELECT 1 FROM task_members r WHERE r.task_id=tasks.id AND r.state='merged') AND NOT EXISTS (SELECT 1 FROM task_members r WHERE r.task_id=tasks.id AND r.state NOT IN ('merged','unchanged'))) AND NOT (tasks.type <> 'change' AND COALESCE((
   SELECT s.kind FROM events s WHERE s.id = (SELECT MAX(id) FROM events WHERE task_id = tasks.id AND kind IN ('done', 'ask', 'fail'))
     AND s.received_at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id = tasks.id AND kind IN ('launch', 'relaunch')), 0)
     AND s.received_at >= COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id = tasks.id), 0)
@@ -180,8 +152,10 @@ FROM tasks t INDEXED BY tasks_project_state_idx WHERE t.project_id=? AND t.state
 ORDER BY t.seq;
 
 -- name: MergedTaskCandidates :many
-SELECT id, project_id, seq, title, state, landing_mode, pr_url
-FROM tasks INDEXED BY tasks_project_state_idx WHERE project_id=? AND state='active' AND landed_ref<>'' ORDER BY seq;
+SELECT id, project_id, seq, title, state
+FROM tasks INDEXED BY tasks_project_state_idx WHERE project_id=? AND state='active'
+AND EXISTS (SELECT 1 FROM task_members r WHERE r.task_id=tasks.id AND r.state='merged')
+AND NOT EXISTS (SELECT 1 FROM task_members r WHERE r.task_id=tasks.id AND r.state NOT IN ('merged','unchanged')) ORDER BY seq;
 
 -- name: QueuedMessageTaskIDs :many
 SELECT t.id FROM tasks t JOIN messages m ON m.task_id=t.id
@@ -196,13 +170,19 @@ UPDATE tasks SET queue_priority=(SELECT COALESCE(MIN(queued.queue_priority), 0)-
 WHERE tasks.project_id=? AND tasks.id=? AND tasks.state='queued';
 
 -- name: LiveTasks :many
-SELECT id, project_id, seq, type, reviews_task_id, title, state, profile, harness, model, skills_json, dispatch_rule, landing_mode, autonomy_review, autonomy_land, branch, base_ref, worktree_path, herdr_workspace_id, pane_id, pane_label, agent_name, agent_session, pr_url, landed_ref, last_worktree_hash, last_progress_at, agent_absent_since, created_at, updated_at, launches, gated_sha, agent_server_started_at, short_name, agent_session_kind, target_branch, pr_title, '' AS plan_json, report_kind, report_digest, report_manifest_json, containment_marker, agent_status, agent_status_since, plan_revision
-FROM tasks INDEXED BY tasks_project_state_idx
-WHERE project_id = ? AND state = 'active' AND landed_ref = '' AND COALESCE((
-  SELECT CASE WHEN s.kind = 'done' AND tasks.type = 'change' THEN '' ELSE s.kind END FROM events s WHERE s.id = (SELECT MAX(id) FROM events WHERE task_id = tasks.id AND kind IN ('done', 'ask', 'fail'))
-    AND s.received_at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id = tasks.id AND kind IN ('launch', 'relaunch')), 0)
-    AND s.received_at >= COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id = tasks.id), 0)
-), '') NOT IN ('done', 'fail') ORDER BY seq;
+SELECT t.id, t.project_id, t.seq, t.type, t.reviews_task_id, t.title, t.state, t.profile, t.harness, t.model, t.skills_json, t.dispatch_rule,
+       t.autonomy_review, t.autonomy_land, t.branch, t.worktree_path, t.herdr_workspace_id, t.pane_id, t.pane_label, t.agent_name, t.agent_session,
+       t.last_worktree_hash, t.last_progress_at, t.agent_absent_since, t.created_at, t.updated_at, t.launches, t.agent_server_started_at,
+       t.short_name, t.agent_session_kind, t.pr_title, '' AS plan_json, t.report_kind, t.report_digest, t.report_manifest_json,
+       t.containment_marker, t.agent_status, t.agent_status_since, t.plan_revision
+FROM tasks t INDEXED BY tasks_project_state_idx
+WHERE t.project_id = ? AND t.state = 'active'
+AND NOT (EXISTS (SELECT 1 FROM task_members r WHERE r.task_id=t.id AND r.state='merged') AND NOT EXISTS (SELECT 1 FROM task_members r WHERE r.task_id=t.id AND r.state NOT IN ('merged','unchanged')))
+AND COALESCE((
+  SELECT CASE WHEN s.kind = 'done' AND t.type = 'change' THEN '' ELSE s.kind END FROM events s WHERE s.id = (SELECT MAX(id) FROM events WHERE task_id = t.id AND kind IN ('done', 'ask', 'fail'))
+    AND s.received_at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id = t.id AND kind IN ('launch', 'relaunch')), 0)
+    AND s.received_at >= COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id = t.id), 0)
+), '') NOT IN ('done', 'fail') ORDER BY t.seq;
 
 -- name: UpdateTaskObservation :exec
 UPDATE tasks SET pane_id = ?, herdr_workspace_id = ?, agent_session = ?, agent_session_kind = ?, agent_absent_since = ?, agent_server_started_at = ?,

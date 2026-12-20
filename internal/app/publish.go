@@ -9,6 +9,7 @@ import (
 
 	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/cli"
+	"github.com/thanhbinh1905/posse/internal/store"
 )
 
 type publishDescription struct {
@@ -78,7 +79,7 @@ func (s *Service) publish(out *axi.Context, args []string) (returnErr error) {
 		return axi.Usage("publish must run inside this Worker's Task Sandbox")
 	}
 	var member *memberMerge
-	if project.IsWorkspace() {
+	if project.Kind == store.ProjectKindWorkspace {
 		if rewrite {
 			return axi.Usage("--rewrite supports single-repository Tasks only")
 		}

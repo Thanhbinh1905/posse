@@ -210,10 +210,10 @@ func cutoverExpectation(t *testing.T, db *sql.DB) cutoverState {
 	open := `SELECT id FROM tasks WHERE state<>'closed'`
 	return cutoverState{
 		projects:    queryInt(t, db, `SELECT COUNT(*) FROM projects`),
-		members:     queryInt(t, db, `SELECT COUNT(*) FROM `+members),
+		members:     queryInt(t, db, `SELECT COUNT(*) FROM `+members) + queryInt(t, db, `SELECT COUNT(*) FROM projects p WHERE p.kind='repo' AND NOT EXISTS(SELECT 1 FROM `+members+` r WHERE r.project_id=p.id AND r.path='.')`),
 		nextSeq:     queryStrings(t, db, `SELECT p.name||'='||`+nextSeq+` FROM projects p ORDER BY p.name`),
 		openTasks:   queryStrings(t, db, `SELECT p.name||'/t'||t.seq||':'||t.type||':'||t.title FROM tasks t JOIN projects p ON p.id=t.project_id WHERE t.state<>'closed' ORDER BY p.name, t.seq`),
-		taskMembers: queryStrings(t, db, `SELECT task_id||':'||repo||':'||worktree_path FROM `+taskMembers+` WHERE task_id IN (`+open+`) ORDER BY 1`),
+		taskMembers: queryStrings(t, db, `SELECT task_id||':'||repo||':'||worktree_path FROM `+taskMembers+` WHERE task_id IN (`+open+`) UNION ALL SELECT t.id||':'||p.name||':'||t.worktree_path FROM tasks t JOIN projects p ON p.id=t.project_id WHERE p.kind='repo' AND t.state<>'closed' AND NOT EXISTS(SELECT 1 FROM `+taskMembers+` r WHERE r.task_id=t.id AND r.repo=p.name) ORDER BY 1`),
 		signals: queryStrings(t, db, `SELECT e.task_id||':'||e.kind||':'||`+note+`||':'||json_remove(e.data_json,'$.note') FROM events e
 			WHERE e.task_id IN (`+open+`) AND e.id IN (SELECT MAX(id) FROM events WHERE kind IN ('done','ask','fail') GROUP BY task_id, kind) ORDER BY e.id`),
 		launches: queryStrings(t, db, `SELECT task_id||':'||command||':'||state FROM actions WHERE task_id IN (`+open+`)
@@ -223,7 +223,7 @@ func cutoverExpectation(t *testing.T, db *sql.DB) cutoverState {
 		skills:     queryInt(t, db, `SELECT COUNT(*) FROM events WHERE kind='skill' AND task_id IN (`+open+`)`),
 		messages:   queryStrings(t, db, `SELECT task_id||':'||status||':'||COALESCE(delivered_at,0) FROM messages WHERE task_id IN (`+open+`) AND status NOT IN ('withdrawn','undeliverable','abandoned_at_teardown') ORDER BY id`),
 		decisions:  queryStrings(t, db, `SELECT task_id||':'||kind||':'||origin FROM decisions WHERE task_id IN (`+open+`) AND answered_at=0 AND obsolete_at=0 ORDER BY id`),
-		deliveries: queryStrings(t, db, `SELECT task_id||':'||repo||':'||pr_url||':'||state FROM `+deliveries+` WHERE task_id IN (`+open+`) ORDER BY id`),
+		deliveries: queryStrings(t, db, `SELECT d.task_id||':'||CASE WHEN p.kind='repo' THEN p.name ELSE d.repo END||':'||d.pr_url||':'||d.state FROM `+deliveries+` d JOIN tasks t ON t.id=d.task_id JOIN projects p ON p.id=t.project_id WHERE d.task_id IN (`+open+`) ORDER BY d.id`),
 		notices:    queryStrings(t, db, `SELECT id||':'||kind||':'||data_json FROM `+inbox+` WHERE 'notice:'||id IN (SELECT origin FROM decisions WHERE task_id IN (`+open+`) AND answered_at=0 AND obsolete_at=0) ORDER BY id`),
 	}
 }

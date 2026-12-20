@@ -80,7 +80,7 @@ func TestReviewCrossRepoPRsWedgeReconcile(t *testing.T) {
 	_ = declareForTest(ctx, fixture.db, id, "done")
 	_ = fixture.db.UpdateTaskMerge(ctx, id, "https://github.com/other/fork/pull/3", "")
 	_ = declareForTest(ctx, fixture.db, id, "merging")
-	_, _ = fixture.db.ExecContext(ctx, `UPDATE tasks SET pr_url='https://github.com/other/fork/pull/3' WHERE id=?`, id)
+	_ = fixture.db.UpdateTaskMerge(ctx, id, "https://github.com/other/fork/pull/3", "")
 	cfg, _ := config.Load(fixture.home, fixture.project.Name)
 	for attempt := 0; attempt < 3; attempt++ {
 		if err := fixture.service.pollProjectPullRequests(ctx, fixture.db, fixture.project, cfg, true); err != nil {

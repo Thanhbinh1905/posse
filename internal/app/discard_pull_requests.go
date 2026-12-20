@@ -27,7 +27,7 @@ func (s *Service) discardPullRequests(ctx context.Context, db *store.DB, project
 	if task.Merged() {
 		return nil, nil
 	}
-	if !project.IsWorkspace() {
+	if !project.HasMembers() {
 		if task.PRURL == "" {
 			return nil, nil
 		}

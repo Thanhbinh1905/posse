@@ -91,7 +91,7 @@ func (s *Service) mergeMembers(ctx context.Context, db *store.DB, project store.
 		return nil, err
 	}
 	var members []mergeMember
-	if project.IsWorkspace() {
+	if project.Kind == store.ProjectKindWorkspace {
 		views, err := workspaceMembers(ctx, db, project, task)
 		if err != nil {
 			return nil, err
@@ -115,7 +115,7 @@ func (s *Service) mergeMembers(ctx context.Context, db *store.DB, project store.
 		m.head = heads[m.name]
 		if m.head == "" && m.repo != nil {
 			m.head = m.repo.GatedSHA
-		} else if m.head == "" && !project.IsWorkspace() {
+		} else if m.head == "" && project.Kind == store.ProjectKindRepo {
 			m.head = task.GatedSHA
 		}
 		if m.head == "" && m.task.Branch != "" {
@@ -388,7 +388,7 @@ func (s *Service) recordMemberMerge(ctx context.Context, db *store.DB, task stor
 
 func (s *Service) finishMerge(out *axi.Context, db *store.DB, project store.Project, cfg config.Config, task store.Task, members []mergeMember) error {
 	ctx := out.Context
-	if project.IsWorkspace() {
+	if project.Kind == store.ProjectKindWorkspace {
 		if _, err := db.SettleWorkspaceTask(ctx, task.ID); err != nil {
 			return err
 		}
@@ -472,7 +472,7 @@ func (s *Service) closeTask(ctx *axi.Context, args []string) error {
 	}
 	if task.Done() && !task.Merging {
 		needsPRPoll := task.PRURL != ""
-		if project.IsWorkspace() {
+		if project.HasMembers() {
 			repos, err := db.TaskRepos(ctx.Context, task.ID)
 			if err != nil {
 				return err
@@ -719,7 +719,7 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 		}
 		task = stoppedTask
 		branchSHA := ""
-		if project.IsWorkspace() {
+		if project.Kind == store.ProjectKindWorkspace {
 			var tipsErr error
 			if branchSHA, tipsErr = s.workspaceBranchTips(ctx, db, project, task); tipsErr != nil {
 				return result, tipsErr
@@ -828,7 +828,7 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 		return result, s.teardownIncomplete(ctx, db, project, task, "Sandbox release", err)
 	}
 	result.Panes = paneResult
-	if project.IsWorkspace() {
+	if project.Kind == store.ProjectKindWorkspace {
 		err = s.runActionStep(ctx, db, intent, "branch.remove", func() error {
 			if keepBranch {
 				return nil
@@ -942,7 +942,7 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 		}
 	}
 	if !discardable && !keepBranch && task.Merged() {
-		if project.IsWorkspace() {
+		if project.Kind == store.ProjectKindWorkspace {
 			members, memberErr := workspaceMembers(ctx, db, project, task)
 			if memberErr != nil {
 				return result, memberErr
@@ -1023,7 +1023,7 @@ func withTeardownDetails(fields axi.Object, result teardownResult) axi.Object {
 
 func releasedTaskWork(ctx context.Context, db *store.DB, project store.Project, task store.Task) (string, error) {
 	project.Root = taskRepositoryRoot(project, task)
-	if project.IsWorkspace() || task.Type != "change" || task.PRURL != "" {
+	if project.Kind == store.ProjectKindWorkspace || task.Type != "change" || task.PRURL != "" {
 		return "Task may hold work beyond its base", nil
 	}
 	if task.Branch == "" {

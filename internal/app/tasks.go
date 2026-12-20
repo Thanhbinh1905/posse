@@ -69,7 +69,7 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 	if project.IsDirectory() {
 		return executionUnavailable(project)
 	}
-	if !project.IsWorkspace() && defaultBranchUnborn(ctx.Context, projectRepoTarget(project)) {
+	if project.Kind == store.ProjectKindRepo && defaultBranchUnborn(ctx.Context, projectRepoTarget(project)) {
 		if err := requireGitUnbornTaskSupport(ctx.Context); err != nil {
 			return err
 		}
@@ -122,7 +122,7 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 		choice = &store.UserChoice{Quote: quote, Actor: role, Source: "start --user-approved"}
 	}
 	tightening := brief
-	if project.IsWorkspace() {
+	if project.HasMembers() {
 		// Workspace members tighten one by one in planTaskMembers.
 		tightening.Delivery = ""
 	}
@@ -133,7 +133,7 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 		return cli.Fail("brief_invalid", err.Error())
 	}
 
-	if brief.Type == "change" && mode == "greenhouse" && !project.IsWorkspace() {
+	if brief.Type == "change" && mode == "greenhouse" && project.Kind == store.ProjectKindRepo {
 		if err := requireGreenhouseInstalled(home); err != nil {
 			return err
 		}
@@ -141,7 +141,7 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 			return cli.Fail("gh_failed", "repository is not safe for Greenhouse pipeline commits: "+err.Error(), "Use `delivery = pr` for this repository")
 		}
 	}
-	if !project.IsWorkspace() && brief.Type == "change" && mode != "local" && originHost(ctx.Context, project.Root) == "" {
+	if project.Kind == store.ProjectKindRepo && brief.Type == "change" && mode != "local" && originHost(ctx.Context, project.Root) == "" {
 		return cli.Fail("git_failed", "Project "+project.Name+" has no origin remote to open a pull request against", "Add one with `git remote add origin <url>` and push "+project.DefaultBranch+", or remove `delivery: pr` from the Brief to Merge locally")
 	}
 	baseRef := project.DefaultBranch
@@ -203,7 +203,7 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 		}
 	}
 	targetBranch := ""
-	if !project.IsWorkspace() && brief.Type == "change" {
+	if !project.HasMembers() && brief.Type == "change" {
 		if brief.Base != "" {
 			baseRef, err = selectedBranchRef(ctx.Context, project.Root, brief.Base, "base")
 			if err != nil {
@@ -222,7 +222,7 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 			}
 		}
 	}
-	if project.IsWorkspace() {
+	if project.HasMembers() {
 		// Each member records its own base, target branch and Merge Mode; the Task keeps the strictest.
 		baseRef, mode = "", workspaceMode
 	} else if baseRef == project.DefaultBranch {
@@ -376,7 +376,7 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 	kind := taskKind(cfg, task)
 	err = s.runActionStep(ctx.Context, db, intent, "sandbox.acquire", func() error {
 		var acquireErr error
-		if project.IsWorkspace() {
+		if project.HasMembers() {
 			task.WorktreePath, acquireErr = s.acquireWorkspaceSandbox(ctx.Context, db, project, task, members, home, cfg.Pool.Clean, cfg.Pool.Setup, plan.Execution.RootContext)
 		} else {
 			task.WorktreePath, acquireErr = acquireSandbox(ctx.Context, db, project, task, home, cfg.Pool.Clean, cfg.Pool.Setup)
@@ -424,7 +424,7 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 	worktreePath := filepath.Clean(task.WorktreePath)
 	if kindConfig, ok := cfg.Kinds[resolution.Resolved.Kind]; ok {
 		prepareErr := s.runActionStep(ctx.Context, db, intent, "repository.prepare", func() error {
-			if project.IsWorkspace() && kindConfig.Prepare == "claude-trust" {
+			if project.HasMembers() && kindConfig.Prepare == "claude-trust" {
 				worktrees := map[string]string{}
 				for _, member := range members {
 					view, memberTask := project, task
@@ -498,7 +498,7 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 		_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, err.Error())
 		return err
 	}
-	launchContents := workerProtocol(home, project, task, brief, briefPath, scratchPath, plan.Execution.RootContext) + selectedInputProtocol(taskHome, plan.Inputs) + roleSkillProtocol(&plan, task) + workspaceProtocol(project, members, plan.Execution.RootContext) + workerWaitRules(kindConfig) + "\n\n" + brief.Body + "\n"
+	launchContents := workerProtocol(home, project, task, brief, briefPath, scratchPath, plan.Execution.RootContext, members) + selectedInputProtocol(taskHome, plan.Inputs) + roleSkillProtocol(&plan, task) + workspaceProtocol(project, members, plan.Execution.RootContext) + workerWaitRules(kindConfig) + "\n\n" + brief.Body + "\n"
 	launchContents = appendPreferenceInstructions(launchContents, "worker", planPreferences(&plan))
 	launchContents = appendKnowledgeInstructions(launchContents, project, planKnowledge(&plan))
 	if err := s.runActionStep(ctx.Context, db, intent, "launch.write", func() error { return writeFile(launchPath, []byte(launchContents)) }); err != nil {
@@ -518,7 +518,7 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 	if project.IsDirectory() {
 		gitRoot = ""
 	}
-	workerEnv, err := s.workerLaunchEnvironment(home, worktreePath, scratchPath, taskHome, kind, "", cfg.Sandbox.Confine, project.ID, workerGitRepositories(worktreePath, gitRoot, project.IsWorkspace(), members))
+	workerEnv, err := s.workerLaunchEnvironment(home, worktreePath, scratchPath, taskHome, kind, "", cfg.Sandbox.Confine, project.ID, workerGitRepositories(worktreePath, gitRoot, project.HasMembers(), members))
 	if err != nil {
 		_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, err.Error())
 		return err
@@ -762,7 +762,7 @@ func branchTaken(branch, location string) error {
 // A later checkout -b still guards races; unrelated Members cannot block admission.
 func taskBranchAvailableForBranch(ctx context.Context, db *store.DB, project store.Project, branch string, selected []taskMember) error {
 	targets := []repoTarget{{Name: project.Name, Root: project.Root}}
-	if project.IsWorkspace() {
+	if project.HasMembers() {
 		targets = make([]repoTarget, 0, len(selected))
 		for _, member := range selected {
 			targets = append(targets, member.repoTarget)
@@ -997,18 +997,19 @@ func storeInstructionFile(home string, project store.Project, task store.Task, c
 	}
 }
 
-func workerProtocol(home string, project store.Project, task store.Task, brief dispatch.Brief, briefPath, scratchPath, rootContext string) string {
+func workerProtocol(home string, project store.Project, task store.Task, brief dispatch.Brief, briefPath, scratchPath, rootContext string, members []taskMember) string {
 	merge := task.MergeMode
-	greenhouseDelivery := merge == "greenhouse" && task.Type == "change" && !project.IsWorkspace()
+	rootMember := singleRootRepositoryMember(project, members)
+	greenhouseDelivery := merge == "greenhouse" && task.Type == "change" && rootMember
 	work := "Work only inside this Worker's Task worktree. Read anything, write nothing outside it. Commit changes on this branch. Never git push or open a PR."
 	if greenhouseDelivery {
 		work = "Work only inside this Worker's Task worktree. Read anything, write nothing outside it. Commit changes on this branch, then run Greenhouse's full pipeline to a green PR. Do not open a PR yourself."
-	} else if merge == "pr" && task.Type == "change" && !project.IsWorkspace() {
+	} else if merge == "pr" && task.Type == "change" && rootMember {
 		work = "Work only inside this Worker's Task worktree. Read anything, write nothing outside it. Commit changes on this branch. For publication prose, prefer `--summary-file <path|->`, `--verify-file <path|->`, `--proof-file <path|->` and `--risk-file <path|->` (use `-` for stdin) to avoid shell interpretation of Markdown backticks and `$`; positional and inline forms remain supported. Run `posse publish \"<summary>\" [--verify \"<command> -> <result>\"] [--proof \"<markdown>\"] [--risk \"<markdown>\"]` to push only this Task branch and open or reuse its PR, then report its URL. Supply verification commands and results, screenshots/images for UI proof or test/log evidence otherwise, and risk plus rollback details. Never push directly or force-push outside `posse publish --rewrite --user-approved \"<User's words>\"`; never delete branches, change the default branch, or merge."
-	} else if project.IsWorkspace() && task.Type == "change" {
+	} else if project.HasMembers() && !rootMember && task.Type == "change" {
 		work = "Work only inside this Worker's Task Sandbox. Read anything, write nothing outside it. Commit inside changed member repositories. For each changed PR-mode member, prefer publication prose files via `--summary-file <path|->`, `--verify-file <path|->`, `--proof-file <path|->` and `--risk-file <path|->` (use `-` for stdin) to avoid shell interpretation of Markdown backticks and `$`; positional and inline forms remain supported. Run `posse publish --repo <member> \"<summary>\" [--verify \"<command> -> <result>\"] [--proof \"<markdown>\"] [--risk \"<markdown>\"]` to push only its Task branch and open or reuse its PR. Supply verification commands and results, screenshots/images for UI proof or test/log evidence otherwise, and risk plus rollback details. Never push directly, force-push, delete branches, change default branches, or merge."
 	}
-	if task.Type == "change" && merge == "pr" && !project.IsWorkspace() {
+	if task.Type == "change" && merge == "pr" && rootMember {
 		work += " When the User asks you to amend, squash or force-push this published Task branch, use `posse publish --rewrite --user-approved \"<User's words>\"` with the User's exact quote. Never rewrite published history without that quote or force-push outside this command."
 	}
 	if greenhouseDelivery {
@@ -1017,7 +1018,7 @@ func workerProtocol(home string, project store.Project, task store.Task, brief d
 	if task.Type == "change" {
 		work += "\n\nScope: this Task's changes hold only what Done when needs, and every hunk traces to a Done when item. Put any bug, cleanup or refactor you notice outside that scope in a `friction:` note or a proposed follow-up issue; never fix it on this branch. Before every publish or `done` Signal, read `git diff <base>...HEAD` and revert any hunk that serves no Done when item, including debug prints, whitespace and docstring churn. Review records such a hunk as a P1 finding."
 	}
-	if task.Type == "change" && !project.IsWorkspace() {
+	if task.Type == "change" && rootMember {
 		work += fmt.Sprintf("\n\nBranch plan: start from `%s`; PR/MR target `%s`.", task.BaseRef, taskTargetBranch(project, task))
 	}
 	if task.Type == "change" && !project.IsDirectory() {
@@ -1030,12 +1031,12 @@ func workerProtocol(home string, project store.Project, task store.Task, brief d
 	signal := "posse signal done \"<summary>\""
 	if task.Type == "change" {
 		signal += " after committing and ensuring a clean worktree"
-		if (merge == "pr" || merge == "greenhouse") && !project.IsWorkspace() {
+		if (merge == "pr" || merge == "greenhouse") && rootMember {
 			signal += " --pr <url>"
 		}
 	} else {
 		signal += " --report <file-in-task-scratch>"
-		if project.IsWorkspace() && rootContext != "legacy" && rootContext != "" {
+		if project.HasMembers() && rootContext != "legacy" && rootContext != "" {
 			work += " Put `report.md` in this Task's scratch directory. Shared-root files are not writable."
 		} else {
 			signal = "posse signal done \"<summary>\" --report <file-in-worktree-or-task-scratch>"
@@ -1058,7 +1059,7 @@ func workerProtocol(home string, project store.Project, task store.Task, brief d
 }
 
 func workspaceProtocol(project store.Project, members []taskMember, rootContext string) string {
-	if !project.IsWorkspace() {
+	if !project.HasMembers() || singleRootRepositoryMember(project, members) {
 		return ""
 	}
 	var text strings.Builder
@@ -1200,7 +1201,7 @@ func (s *Service) send(ctx *axi.Context, args []string) (returnErr error) {
 	// but refresh failures must not prevent delivery using the last observation.
 	if !interrupting && !parsed.Bool("queue") {
 		refreshPR := task.PRURL != "" && deliveredByPullRequest(task.MergeMode)
-		if project.IsWorkspace() {
+		if project.HasMembers() {
 			if repos, reposErr := db.TaskRepos(ctx.Context, task.ID); reposErr == nil {
 				for _, repo := range repos {
 					refreshPR = refreshPR || repo.PRURL != "" && repo.MergeMode == "pr"
@@ -1967,7 +1968,7 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 	}
 	if prepareChanged || kindConfig.Prepare != "" {
 		if err := track("repository.prepare", func() error {
-			if project.IsWorkspace() && kindConfig.Prepare == "claude-trust" {
+			if project.HasMembers() && kindConfig.Prepare == "claude-trust" {
 				members, err := workspaceMembers(ctx, db, project, task)
 				if err != nil {
 					return err
@@ -2065,7 +2066,7 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 	}
 	relaunchPrompt := "Read " + relaunchPath + " and follow it."
 	var gitRepositories []workerGitRepository
-	if project.IsWorkspace() {
+	if project.HasMembers() {
 		members, err := workspaceMembers(ctx, db, project, task)
 		if err != nil {
 			return failure(err)

@@ -196,7 +196,7 @@ func TestMixedFolderStartsOneWorkspaceLeadWithNestedContext(t *testing.T) {
 	}
 	db := harness.db(t)
 	project, err := db.ProjectByRoot(context.Background(), dir)
-	if err != nil || !project.IsWorkspace() {
+	if err != nil || !project.HasMembers() {
 		t.Fatalf("project = %#v, %v", project, err)
 	}
 	repos, err := db.ProjectRepos(context.Background(), project.ID)

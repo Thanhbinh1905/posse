@@ -9,11 +9,9 @@ import (
 	"time"
 )
 
-// seedProductionHistory gives the fixture store the history of a Project that
-// has run for weeks: hundreds of torn-down Tasks with their Signals,
-// transitions and PR observations, thousands of Herdr events, and a backlog of
-// unacknowledged Watch failure Notices. Its shape mirrors a real store that
-// hit SQLITE_BUSY at max_workers (#428).
+// seedProductionHistory mirrors weeks of Tasks, Signals, PR observations,
+// Herdr events, and Watch failure Notices. This history caused SQLITE_BUSY at
+// max_workers (#428).
 func seedProductionHistory(t *testing.T, f *prLifecycleFixture) {
 	t.Helper()
 	ctx := context.Background()
@@ -33,12 +31,13 @@ func seedProductionHistory(t *testing.T, f *prLifecycleFixture) {
 	for i := range historicalTasks {
 		seq := 1000 + i
 		at := start + int64(i)*60_000
-		result, err := tx.ExecContext(ctx, `INSERT INTO tasks(project_id,seq,type,title,state,close_reason,landing_mode,branch,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)`,
-			f.project.ID, seq, "change", fmt.Sprintf("Historical Task %d", seq), "closed", "merged", "pr", fmt.Sprintf("posse/t%d", seq), at, at)
+		result, err := tx.ExecContext(ctx, `INSERT INTO tasks(project_id,seq,type,title,state,close_reason,branch,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)`,
+			f.project.ID, seq, "change", fmt.Sprintf("Historical Task %d", seq), "closed", "merged", fmt.Sprintf("posse/t%d", seq), at, at)
 		if err != nil {
 			t.Fatalf("seed historical Task: %v", err)
 		}
 		taskID, _ := result.LastInsertId()
+		exec(`INSERT INTO task_members(task_id,repo,worktree_path,base_ref,target_branch,landing_mode,state,updated_at) VALUES(?,?,'','main','main','pr','merged',?)`, taskID, f.project.Name, at)
 		for signal := range 6 {
 			exec(`INSERT INTO events(task_id,kind,data_json,received_at) VALUES(?,?,json_object('note',?),?)`, taskID, "ask", fmt.Sprintf("historical progress %d", signal), at+int64(signal))
 		}

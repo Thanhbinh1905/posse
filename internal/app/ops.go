@@ -242,7 +242,7 @@ func (s *Service) maintainProjectWatch(ctx context.Context, db *store.DB, projec
 			s.waitForWatchMaintenance(4 * time.Second)
 		}
 	}()
-	if project.IsWorkspace() {
+	if project.Kind == store.ProjectKindWorkspace {
 		var failures []error
 		if err := s.autoTeardownMergedTasks(ctx, db, project, cfg); err != nil {
 			failures = append(failures, fmt.Errorf("merged Task Teardown: %w", err))

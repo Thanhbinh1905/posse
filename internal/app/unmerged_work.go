@@ -13,7 +13,7 @@ import (
 
 // Anything it cannot prove empty counts as work.
 func (s *Service) unmergedWork(ctx context.Context, project store.Project, task store.Task) (string, error) {
-	if project.IsWorkspace() || task.Type == "review" || task.Type == "change" && task.PRURL != "" {
+	if project.Kind == store.ProjectKindWorkspace || task.Type == "review" || task.Type == "change" && task.PRURL != "" {
 		return "Task may hold work beyond its base", nil
 	}
 	if task.WorktreePath == "" || task.BaseRef == "" {

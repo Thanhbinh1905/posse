@@ -152,7 +152,7 @@ func TestWatchKeepsHealthyMemberWorkWhenOtherForgeAndFetchStall(t *testing.T) {
 	if err := declareForTest(context.Background(), db, preMerged.ID, "merged"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(context.Background(), `UPDATE tasks SET landed_ref=? WHERE id=?`, preMergedHead, preMerged.ID); err != nil {
+	if _, err := db.ExecContext(context.Background(), `UPDATE task_members SET landed_ref=? WHERE task_id=?`, preMergedHead, preMerged.ID); err != nil {
 		t.Fatal(err)
 	}
 	viewPath := filepath.Join(root, "good-pr-view.json")

@@ -193,12 +193,17 @@ func frozenTaskBrief(task store.Task, plan *store.Plan) ([]byte, dispatch.Brief,
 	return briefBytes, brief, nil
 }
 
-// frozenTaskMembers maps the Members admitted with a Workspace Task plan back
-// to the currently registered repositories.
 func frozenTaskMembers(project store.Project, task store.Task, plan *store.Plan, targets []repoTarget) ([]taskMember, error) {
 	members := make([]taskMember, 0, len(plan.Execution.Members))
-	if !project.IsWorkspace() {
+	if !project.HasMembers() {
 		return members, nil
+	}
+	if project.Kind == store.ProjectKindRepo && len(plan.Execution.Members) == 0 {
+		if len(targets) != 1 || targets[0].Name != project.Name || targets[0].Root != project.Root {
+			return nil, fmt.Errorf("repository Project %s has no root Member", project.Name)
+		}
+		target := targets[0]
+		return []taskMember{{repoTarget: target, Path: ".", MergeMode: task.MergeMode, BaseRef: task.BaseRef, TargetBranch: task.TargetBranch}}, nil
 	}
 	byName := make(map[string]repoTarget, len(targets))
 	for _, target := range targets {

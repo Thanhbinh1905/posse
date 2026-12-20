@@ -131,7 +131,7 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 		}
 		if len(heads) > 0 {
 			data["heads"] = heads
-			if task.MergeMode == "greenhouse" && !project.IsWorkspace() {
+			if task.MergeMode == "greenhouse" && project.Kind == store.ProjectKindRepo {
 				data["gated_head"] = heads[""]
 			}
 		}
@@ -209,7 +209,7 @@ func (s *Service) doneFacts(ctx context.Context, db *store.DB, project store.Pro
 	}
 	type member struct{ name, worktree, base, pr, mode string }
 	members := []member{{worktree: task.WorktreePath, base: task.BaseRef, pr: defaultValue(pr, task.PRURL), mode: task.MergeMode}}
-	if project.IsWorkspace() {
+	if project.Kind == store.ProjectKindWorkspace {
 		repos, err := db.TaskRepos(ctx, task.ID)
 		if err != nil {
 			return nil, nil, false, err
@@ -238,7 +238,7 @@ func (s *Service) doneFacts(ctx context.Context, db *store.DB, project store.Pro
 		if forge && m.pr == "" {
 			add("no_pr")
 		}
-		if forge && m.pr != "" && !project.IsWorkspace() {
+		if forge && m.pr != "" && project.Kind == store.ProjectKindRepo {
 			if observation, err := db.LatestPRObservation(ctx, task.ID); err == nil && observation.PRURL == m.pr && observation.HeadSHA != head {
 				if published, err := db.WasPublishedHead(ctx, task.ID, m.name, head); err != nil || !published {
 					add("pr_head_differs")

@@ -195,7 +195,7 @@ func TestReadCommandsDeferTaskObservationContention(t *testing.T) {
 func TestSignalDoneSurvivesOtherTasksObservationContention(t *testing.T) {
 	fixture := newPRMergeFixture(t, "local", stateWorking)
 	ctx := context.Background()
-	if _, err := fixture.db.ExecContext(ctx, `UPDATE tasks SET type='research', landing_mode='local', updated_at=1 WHERE id=?`, fixture.task.ID); err != nil {
+	if _, err := fixture.db.ExecContext(ctx, `UPDATE tasks SET type='research', updated_at=1 WHERE id=?`, fixture.task.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(fixture.worktree, "report.md"), []byte("Task 1 report\n"), 0o600); err != nil {
@@ -211,8 +211,8 @@ func TestSignalDoneSurvivesOtherTasksObservationContention(t *testing.T) {
 	for seq := 2; seq <= taskCount; seq++ {
 		worktree := filepath.Join(fixture.root, fmt.Sprintf("task-%d", seq))
 		gitTest(t, fixture.root, "init", "--quiet", worktree)
-		result, err := tx.ExecContext(ctx, `INSERT INTO tasks(project_id,seq,type,title,state,landing_mode,worktree_path,pane_id,pane_label,herdr_workspace_id,created_at,updated_at) VALUES(?,?,?,?,'active',?,?,?,?,?,1,1)`,
-			fixture.project.ID, seq, "research", fmt.Sprintf("Review %d", seq), "local",
+		result, err := tx.ExecContext(ctx, `INSERT INTO tasks(project_id,seq,type,title,state,worktree_path,pane_id,pane_label,herdr_workspace_id,created_at,updated_at) VALUES(?,?,?,?,'active',?,?,?,?,1,1)`,
+			fixture.project.ID, seq, "research", fmt.Sprintf("Review %d", seq),
 			worktree, "w3:p1",
 			fmt.Sprintf("posse:shop:t%d", seq), "w3")
 		if err != nil {

@@ -268,7 +268,7 @@ func (s *Service) printProjectHome(ctx *axi.Context, db *store.DB, project store
 		{Key: "project", Value: summarizeHomeProject(ctx.Context, project, cfg, s.leadStatus(ctx.Context, project))},
 		{Key: "watch", Value: watchRow(home, project)},
 	}
-	if project.IsWorkspace() {
+	if project.Kind == store.ProjectKindWorkspace {
 		targets, err := projectTargets(ctx.Context, db, project)
 		if err != nil {
 			return err
@@ -679,7 +679,7 @@ func (s *Service) taskStatus(ctx *axi.Context, args []string) error {
 		return configError(err)
 	}
 	var preparationErr error
-	if !workerReadOnly && project.IsWorkspace() {
+	if !workerReadOnly && project.Kind == store.ProjectKindWorkspace {
 		_, preparationErr = s.prepareProjectObservation(store.WithDeferrableWrites(ctx.Context), db, project)
 	} else if !workerReadOnly {
 		_, preparationErr = s.prepareTaskProjectInspection(store.WithDeferrableWrites(ctx.Context), db, project, task.ID)
@@ -800,7 +800,7 @@ func (s *Service) taskStatus(ctx *axi.Context, args []string) error {
 		}
 		view["pr"] = pr
 	}
-	if project.IsWorkspace() {
+	if project.Kind == store.ProjectKindWorkspace {
 		repos, err := db.TaskRepos(ctx.Context, task.ID)
 		if err != nil {
 			return err
@@ -869,7 +869,7 @@ func (s *Service) taskStatus(ctx *axi.Context, args []string) error {
 	}
 	if task.Type == "change" && task.Done() && !task.Merged() {
 		noChange := false
-		if !project.IsWorkspace() {
+		if project.Kind == store.ProjectKindRepo {
 			work, err := s.unmergedWork(ctx.Context, project, task)
 			if err != nil {
 				return err
@@ -915,7 +915,7 @@ func (s *Service) taskStatus(ctx *axi.Context, args []string) error {
 	view["launch_identity_history_known"] = launchHistoryComplete(task, launchIdentities)
 	view["dispatch_rule"] = task.DispatchRule
 	view["delivery"] = task.MergeMode
-	if task.Type == "change" && !project.IsWorkspace() && !project.IsDirectory() {
+	if task.Type == "change" && project.Kind == store.ProjectKindRepo {
 		view["target_branch"] = taskTargetBranch(project, task)
 	}
 	if task.Branch != "" && task.Branch != store.TaskBranchName(task.Seq) {

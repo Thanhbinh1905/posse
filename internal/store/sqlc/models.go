@@ -8,26 +8,6 @@ import (
 	"database/sql"
 )
 
-type Project struct {
-	ID               int64
-	Name             string
-	Root             string
-	Kind             string
-	DefaultBranch    string
-	HerdrWorkspaceID string
-	LeadPaneID       string
-	LeadLabel        string
-	LeadAbsentSince  int64
-	LeadLaunches     int64
-	LeadHarness      string
-	LeadSession      string
-	Status           string
-	DownAt           int64
-	NextSeq          int64
-	CreatedAt        int64
-	LastActivityAt   int64
-}
-
 type Task struct {
 	ID                   int64
 	ProjectID            int64
@@ -42,15 +22,12 @@ type Task struct {
 	Model                string
 	SkillsJson           string
 	DispatchRule         string
-	MergeMode            string
 	AutonomyReview       string
 	AutonomyMerge        string
 	PlanJson             string
 	PlanRevision         int64
 	QueuePriority        int64
 	Branch               string
-	BaseRef              string
-	TargetBranch         string
 	WorktreePath         string
 	HerdrWorkspaceID     string
 	PaneID               string
@@ -64,10 +41,7 @@ type Task struct {
 	AgentStatusSince     int64
 	AgentAbsentSince     int64
 	Launches             int64
-	PrUrl                string
 	PrTitle              string
-	GatedSha             string
-	MergedRef            string
 	LastWorktreeHash     string
 	LastProgressAt       int64
 	ReportKind           string

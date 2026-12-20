@@ -19,7 +19,7 @@ func (s *Service) releaseTaskSandbox(ctx context.Context, db *store.DB, project 
 	if task.WorktreePath == "" {
 		return nil
 	}
-	if project.IsWorkspace() && taskRepositoryRoot(project, task) != project.Root {
+	if project.HasMembers() && taskRepositoryRoot(project, task) != project.Root {
 		members, err := workspaceMembers(ctx, db, project, task)
 		if err != nil {
 			return err
@@ -35,7 +35,7 @@ func (s *Service) releaseTaskSandbox(ctx context.Context, db *store.DB, project 
 		if err := removeTree(filepath.Dir(task.WorktreePath)); err != nil {
 			return err
 		}
-	} else if project.IsWorkspace() {
+	} else if project.HasMembers() {
 		if err := releaseWorkspaceSandbox(ctx, db, project, task, clean, s.removeSandbox); err != nil {
 			if breakErr := reportBrokenSandbox(ctx, db, project, task, err); breakErr != nil {
 				return errors.Join(err, breakErr)
