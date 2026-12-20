@@ -18,7 +18,7 @@ func PreBaseline(version int64) bool {
 }
 
 // ImportedTables lists, in import order, the tables the importer fills.
-var ImportedTables = []string{"projects", "members", "tasks", "task_members", "actions", "events", "messages", "decisions", "deliveries"}
+var ImportedTables = []string{"projects", "members", "tasks", "task_members", "actions", "events", "messages", "decisions", "inbox", "deliveries"}
 
 // SchemaVersionAt reads the schema version of the database file at path
 // without migrating it.
@@ -92,8 +92,9 @@ func TableCounts(ctx context.Context, path string) (map[string]int64, error) {
 // a baseline database. Row ids are kept, so references between rows hold. It
 // moves every Project and Member, open Tasks and the closed Review Tasks of
 // open Tasks, and for those Tasks: their members, events, Decisions that are
-// not obsolete, messages still to deliver or delivered, PR observations, and
-// actions that did not fail unless an event names them.
+// not obsolete and the Notices they came from, messages still to deliver or
+// delivered, PR observations, and actions that did not fail unless an event
+// names them.
 var importSQL = []string{
 	`CREATE TEMP TABLE kept_tasks AS SELECT id FROM old.tasks WHERE state <> 'closed'
 	 UNION SELECT id FROM old.tasks WHERE type = 'review' AND reviews_task_id IN (SELECT id FROM old.tasks WHERE state <> 'closed')`,
@@ -144,6 +145,11 @@ var importSQL = []string{
 	 SELECT id, project_id, task_id, origin, kind, question, options_json, answer, user_quote, answer_actor,
 	   answer_reason, obsolete_reason, created_at, answered_at, obsolete_at
 	 FROM old.decisions WHERE task_id IN (SELECT id FROM kept_tasks) AND obsolete_at = 0`,
+	`INSERT INTO inbox(id, project_id, task_id, kind, summary, data_json, claim_token, claim_session, claimed_at, command_notified_at,
+	   created_at, delivered_at, acked_at)
+	 SELECT id, project_id, task_id, kind, summary, data_json, claim_token, claim_session, claimed_at, command_notified_at,
+	   created_at, delivered_at, acked_at
+	 FROM old.notices WHERE 'notice:' || id IN (SELECT origin FROM decisions)`,
 	`INSERT INTO deliveries(id, project_id, task_id, repo, pr_url, head_sha, state, checks, review, mergeable, merge_commit, observed_at)
 	 SELECT id, project_id, task_id, repo, pr_url, head_sha, state, checks, review, mergeable, merge_commit, observed_at
 	 FROM old.pr_observations WHERE task_id IN (SELECT id FROM kept_tasks)`,

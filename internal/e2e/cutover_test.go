@@ -112,12 +112,11 @@ func TestCutoverImportsOpenStateAndRollbackRestoresArchive(t *testing.T) {
 		t.Fatalf("converted posse.db tables = %v", tables)
 	}
 	got := cutoverExpectation(t, converted)
-	got.notices = want.notices
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("imported state differs from the source:\n got %+v\nwant %+v", got, want)
 	}
-	if count := queryInt(t, converted, `SELECT COUNT(*) FROM inbox`); count != 0 {
-		t.Fatalf("the cutover imported %d Notices", count)
+	if count := queryInt(t, converted, `SELECT COUNT(*) FROM inbox WHERE summary='old notice'`); count != 0 {
+		t.Fatal("the cutover imported a Notice that no Decision came from")
 	}
 	converted.Close()
 	after := statusTaskRows(runPosse(t, binary, root, env, "status", "--all"))
@@ -191,7 +190,7 @@ type cutoverState struct {
 	messages          []string
 	decisions         []string
 	deliveries        []string
-	notices           int
+	notices           []string
 }
 
 func cutoverExpectation(t *testing.T, db *sql.DB) cutoverState {
@@ -225,7 +224,7 @@ func cutoverExpectation(t *testing.T, db *sql.DB) cutoverState {
 		messages:   queryStrings(t, db, `SELECT task_id||':'||status||':'||COALESCE(delivered_at,0) FROM messages WHERE task_id IN (`+open+`) AND status NOT IN ('withdrawn','undeliverable','abandoned_at_teardown') ORDER BY id`),
 		decisions:  queryStrings(t, db, `SELECT task_id||':'||kind||':'||origin FROM decisions WHERE task_id IN (`+open+`) AND answered_at=0 AND obsolete_at=0 ORDER BY id`),
 		deliveries: queryStrings(t, db, `SELECT task_id||':'||repo||':'||pr_url||':'||state FROM `+deliveries+` WHERE task_id IN (`+open+`) ORDER BY id`),
-		notices:    queryInt(t, db, `SELECT COUNT(*) FROM `+inbox),
+		notices:    queryStrings(t, db, `SELECT id||':'||kind||':'||data_json FROM `+inbox+` WHERE 'notice:'||id IN (SELECT origin FROM decisions WHERE task_id IN (`+open+`) AND answered_at=0 AND obsolete_at=0) ORDER BY id`),
 	}
 }
 
@@ -385,7 +384,8 @@ func seedCutoverSource(t *testing.T, path, roots string) {
 		`INSERT INTO decisions(id,project_id,task_id,origin,question,options_json,created_at,kind,obsolete_at) VALUES(3,1,2,'notice:0','stale','[]',20,'merge',21)`,
 		`INSERT INTO pr_observations(id,project_id,task_id,pr_url,head_sha,state,observed_at,repo,checks,review,mergeable) VALUES(1,1,2,'https://example.test/pr/2','abc','OPEN',28,'','{"state":"SUCCESS"}','APPROVED','MERGEABLE')`,
 		`UPDATE tasks SET gated_sha='abc',pr_url='https://example.test/pr/2' WHERE id=2`,
-		`INSERT INTO notices(project_id,task_id,kind,summary,created_at) VALUES(1,2,'merge_ready','ready',29)`,
+		`INSERT INTO notices(id,project_id,task_id,kind,summary,data_json,created_at,delivered_at,acked_at) VALUES
+		 (1,1,2,'merge_ready','ready','{"head_sha":"abc","heads":["=abc"],"once_key":"=abc"}',29,29,29),(2,2,4,'worker_question','old notice','{}',30,NULL,NULL)`,
 	} {
 		if _, err := db.Exec(statement); err != nil {
 			t.Fatalf("%s: %v", statement, err)

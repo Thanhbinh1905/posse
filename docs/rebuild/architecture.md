@@ -435,9 +435,9 @@ Files hold only file-shaped content: Briefs, Reports and kept files, `config.tom
 6. Import from the archive, attached with `mode=ro&immutable=1`, in one transaction, keeping row ids:
    - every Project, with `lead_harness` and `lead_session` from `project_runtime` and `next_seq = MAX(seq)+1` over all its Tasks; every `project_repos` row as a `members` row;
    - open Tasks, and the closed Review Tasks of open Tasks so their verdicts still bind;
-   - for those Tasks: `task_repos` as `task_members`, every event (a Signal's note moves from `events.name` into `data_json.note`), every action that did not fail or that an event names, messages not withdrawn, undeliverable or abandoned, Decisions not obsolete, and `pr_observations` as `deliveries`.
+   - for those Tasks: `task_repos` as `task_members`, every event (a Signal's note moves from `events.name` into `data_json.note`), every action that did not fail or that an event names, messages not withdrawn, undeliverable or abandoned, Decisions not obsolete with the Notices they came from, and `pr_observations` as `deliveries`.
 
-   No Notice, other closed Task or history row is imported.
+   No other Notice, closed Task or history row is imported. An imported `merge_ready` Notice keeps its `once_key`, so the daemon raises no second merge Decision for the same head.
 7. Delete `posse.db`, `posse.db-wal` and `posse.db-shm`.
 8. Rename `posse.db.next` to `posse.db`, release the lock, print the archived and imported counts, and start the daemon if a Project is up.
 
@@ -456,7 +456,7 @@ Between steps 7 and 8 a harness hook finds no `posse.db` and drops its event. An
 - One `members` row per repository Project in C1: no code reads it until the workspace and repository paths merge.
 - Import every closed Task to keep Task numbers: 2,264 rows for one counter that `projects.next_seq` holds.
 - Rename `posse.db` aside as the archive: a process that still holds it writes into the archive.
-- Import open Notices: the daemon raises the ones that still apply again.
+- Import every open Notice: the daemon raises the ones that still apply again.
 
 **Deletes.** 51 tables, 25 migrations, 8 upgrade files, the schema guard, migration checksums, the migration gate and its `posse update --force` flag.
 
