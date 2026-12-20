@@ -4,11 +4,11 @@ UPDATE projects SET last_activity_at = ? WHERE projects.id = (SELECT project_id 
 -- name: InsertTask :execresult
 INSERT INTO tasks(
     project_id, seq, type, reviews_task_id, title, pr_title, short_name, state, profile, dispatch_rule,
-    autonomy_review, autonomy_land, branch, worktree_path,
+    autonomy_land, branch, worktree_path,
     herdr_workspace_id, pane_id, pane_label, agent_name, agent_session, agent_session_kind,
     last_worktree_hash, last_progress_at, agent_absent_since, created_at, updated_at, report_kind,
     containment_marker, harness, model, skills_json
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: InsertProject :execresult
 INSERT INTO projects(name, root, status, created_at, last_activity_at)
@@ -171,7 +171,7 @@ WHERE tasks.project_id=? AND tasks.id=? AND tasks.state='queued';
 
 -- name: LiveTasks :many
 SELECT t.id, t.project_id, t.seq, t.type, t.reviews_task_id, t.title, t.state, t.profile, t.harness, t.model, t.skills_json, t.dispatch_rule,
-       t.autonomy_review, t.autonomy_land, t.branch, t.worktree_path, t.herdr_workspace_id, t.pane_id, t.pane_label, t.agent_name, t.agent_session,
+       t.autonomy_land, t.branch, t.worktree_path, t.herdr_workspace_id, t.pane_id, t.pane_label, t.agent_name, t.agent_session,
        t.last_worktree_hash, t.last_progress_at, t.agent_absent_since, t.created_at, t.updated_at, t.launches, t.agent_server_started_at,
        t.short_name, t.agent_session_kind, t.pr_title, '' AS plan_json, t.report_kind, t.report_digest, t.report_manifest_json,
        t.containment_marker, t.agent_status, t.agent_status_since, t.plan_revision

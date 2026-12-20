@@ -71,7 +71,7 @@ func TestTaskPreferencesRequireScopedUserChoice(t *testing.T) {
 	if err := f.db.QueryRowContext(context.Background(), `SELECT user_quote FROM decisions WHERE task_id=? AND kind='start' AND answer='approve'`, task.ID).Scan(&recorded); err != nil || recorded != quote {
 		t.Fatalf("start approval = %q, %v", recorded, err)
 	}
-	if task.AutonomyMerge != "ask" || task.AutonomyReview != "ask" {
+	if task.AutonomyMerge != "ask" {
 		t.Fatalf("preference escalated grants: %#v", task)
 	}
 }

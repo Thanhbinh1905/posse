@@ -257,8 +257,8 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 	task := store.Task{
 		Type: brief.Type, ReviewsTaskID: reviewsTaskID, Title: brief.Title, ShortName: name, State: store.StateActive, ReportKind: brief.ReportKind,
 		Profile: resolution.Profile, DispatchRule: resolution.Rule, MergeMode: mode,
-		AutonomyMerge: "ask", AutonomyReview: "ask",
-		Branch: branch, BaseRef: baseRef, TargetBranch: targetBranch, ReviewTargets: reviewTargets,
+		AutonomyMerge: "ask",
+		Branch:        branch, BaseRef: baseRef, TargetBranch: targetBranch, ReviewTargets: reviewTargets,
 	}
 	plan, err := resolveTaskPlan(ctx.Context, home, project, cfg, task, resolution, sourceBriefPath, briefData, members, choice)
 	if err != nil {

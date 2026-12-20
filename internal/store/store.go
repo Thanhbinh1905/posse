@@ -222,7 +222,7 @@ func openAtWithBusyTimeout(path string, timeout, busyTimeout time.Duration) (*DB
 	}
 	defer lock.Close()
 	defer beatMigrationLock(path)()
-	// Reopen under the lock: a cutover may have replaced the file meanwhile.
+	// Reopen under the lock in case a migration replaced the file meanwhile.
 	if result, err = openPool(path, busyTimeout); err != nil {
 		return nil, err
 	}
@@ -250,7 +250,7 @@ func openPool(path string, busyTimeout time.Duration) (*DB, error) {
 }
 
 // LegacySchemaError is a database written by a release before the baseline
-// migration. Only the cutover in `posse update --integrations` converts it.
+// migration. This binary refuses to open it and directs the User to the archive rollback.
 type LegacySchemaError struct{ Version int64 }
 
 func (e *LegacySchemaError) Error() string {
@@ -508,8 +508,8 @@ func (db *DB) CreateTask(ctx context.Context, projectID int64, task Task) (int64
 	result, err := queries.InsertTask(ctx, dbgen.InsertTaskParams{
 		ProjectID: projectID, Seq: int64(task.Seq), Type: task.Type, ReviewsTaskID: nullableID(task.ReviewsTaskID),
 		Title: task.Title, PrTitle: task.PRTitle, ShortName: task.ShortName, State: string(task.State), Profile: task.Profile, Harness: task.Harness, Model: task.Model, SkillsJson: task.SkillsJSON, DispatchRule: task.DispatchRule,
-		AutonomyReview: task.AutonomyReview, AutonomyMerge: task.AutonomyMerge,
-		Branch: task.Branch, WorktreePath: task.WorktreePath,
+		AutonomyMerge: task.AutonomyMerge,
+		Branch:        task.Branch, WorktreePath: task.WorktreePath,
 		HerdrWorkspaceID: task.HerdrWorkspaceID, PaneID: task.PaneID, PaneLabel: task.PaneLabel,
 		AgentName: task.AgentName, AgentSession: task.AgentSession, AgentSessionKind: task.AgentSessionKind,
 		LastWorktreeHash: task.LastWorktreeHash,
@@ -624,7 +624,6 @@ type Task struct {
 	DispatchRule         string         `toml:"dispatch_rule"`
 	PlanJSON             string         `toml:"plan_json,omitempty"`
 	MergeMode            string         `toml:"landing_mode"`
-	AutonomyReview       string         `toml:"autonomy_review"`
 	AutonomyMerge        string         `toml:"autonomy_land"`
 	Branch               string         `toml:"branch"`
 	BaseRef              string         `toml:"base_ref"`
@@ -772,10 +771,10 @@ func (db *DB) createTaskWithSequence(ctx context.Context, projectID int64, proje
 	if task.State == StateQueued && task.Branch != "" {
 		return 0, 0, fmt.Errorf("queued Task cannot have a branch")
 	}
-	err = tx.QueryRowContext(ctx, `INSERT INTO tasks(project_id,seq,type,reviews_task_id,title,short_name,state,profile,dispatch_rule,autonomy_review,autonomy_land,branch,worktree_path,pane_label,created_at,updated_at,report_kind,plan_revision,harness,model,skills_json)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'posse:' || ? || ':t' || ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+	err = tx.QueryRowContext(ctx, `INSERT INTO tasks(project_id,seq,type,reviews_task_id,title,short_name,state,profile,dispatch_rule,autonomy_land,branch,worktree_path,pane_label,created_at,updated_at,report_kind,plan_revision,harness,model,skills_json)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'posse:' || ? || ':t' || ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
 		projectID, seq, task.Type, nullableID(task.ReviewsTaskID), task.Title, task.ShortName, string(task.State), task.Profile, task.DispatchRule,
-		task.AutonomyReview, task.AutonomyMerge, task.Branch, task.WorktreePath,
+		task.AutonomyMerge, task.Branch, task.WorktreePath,
 		projectName, seq, now, now, task.ReportKind, task.PlanRevision, task.Harness, task.Model, task.SkillsJSON).Scan(&id)
 	if err != nil {
 		return 0, 0, err
@@ -900,7 +899,7 @@ func (db *DB) TaskDependencyStatus(ctx context.Context, projectID int64, depende
 }
 
 // archivedTask reports a Task number below the Project's next one that has no
-// row: the cutover left that closed Task in the archive, where it finished.
+// row: the C1 archive retained that closed Task, where it finished.
 func archivedTask(ctx context.Context, db interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }, projectID int64, sequence int) bool {
@@ -2149,7 +2148,7 @@ func (db *DB) taskFromLiveDB(row dbgen.LiveTasksRow) Task {
 	task := Task{
 		ID: row.ID, ProjectID: row.ProjectID, Seq: int(row.Seq), Type: row.Type, ReviewsTaskID: nullableInt64(row.ReviewsTaskID),
 		Title: row.Title, PRTitle: row.PrTitle, ShortName: row.ShortName, State: State(row.State), Profile: row.Profile, Harness: row.Harness, Model: row.Model, SkillsJSON: row.SkillsJson, DispatchRule: row.DispatchRule,
-		AutonomyReview: row.AutonomyReview, AutonomyMerge: row.AutonomyMerge, Branch: row.Branch,
+		AutonomyMerge: row.AutonomyMerge, Branch: row.Branch,
 		WorktreePath: row.WorktreePath, Launches: int(row.Launches),
 		HerdrWorkspaceID: row.HerdrWorkspaceID, PaneID: row.PaneID, PaneLabel: row.PaneLabel, AgentName: row.AgentName, AgentSession: row.AgentSession,
 		AgentSessionKind: row.AgentSessionKind, AgentAbsentSince: row.AgentAbsentSince, AgentStatus: row.AgentStatus,
@@ -2177,8 +2176,8 @@ func (db *DB) taskFromDB(row dbgen.Task) Task {
 	}
 	task := Task{ID: row.ID, ProjectID: row.ProjectID, Seq: int(row.Seq), Type: row.Type, ReviewsTaskID: reviewsTaskID,
 		Title: row.Title, PRTitle: row.PrTitle, ShortName: row.ShortName, State: State(row.State), CloseReason: row.CloseReason, Profile: row.Profile, Harness: row.Harness, Model: row.Model, SkillsJSON: row.SkillsJson, DispatchRule: row.DispatchRule, PlanJSON: row.PlanJson, PlanRevision: int(row.PlanRevision),
-		AutonomyReview: row.AutonomyReview, AutonomyMerge: row.AutonomyMerge,
-		Branch: row.Branch, WorktreePath: row.WorktreePath, Launches: int(row.Launches),
+		AutonomyMerge: row.AutonomyMerge,
+		Branch:        row.Branch, WorktreePath: row.WorktreePath, Launches: int(row.Launches),
 		HerdrWorkspaceID: row.HerdrWorkspaceID, PaneID: row.PaneID, PaneLabel: row.PaneLabel,
 		AgentName: row.AgentName, AgentSession: row.AgentSession, AgentSessionKind: row.AgentSessionKind, AgentAbsentSince: row.AgentAbsentSince, AgentStatus: row.AgentStatus, AgentStatusSince: row.AgentStatusSince, AgentServerStartedAt: row.AgentServerStartedAt,
 		LastWorktreeHash: row.LastWorktreeHash, LastProgressAt: row.LastProgressAt, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
