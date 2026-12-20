@@ -113,6 +113,15 @@ func TestNoChangeTaskFinishesAndTearsDownWithoutDiscard(t *testing.T) {
 	}
 }
 
+func TestFailedResearchTaskWithNoUnmergedWorkClosesWithoutDiscard(t *testing.T) {
+	t.Parallel()
+	f := newContractFixture(t, "local")
+	task := f.start(t, "t1", "research", "")
+	f.ok(t, task.Worktree, f.workerEnv(t, task), "signal", "fail", "Research could not be completed")
+	f.refused(t, f.repo, f.leadEnv, "send", "t1", "Continue")
+	f.ok(t, f.repo, f.leadEnv, "close", "t1")
+}
+
 // TestTeardownStillRefusesUnapprovedUnmergedWork keeps the safety rule: commits
 // beyond base or a dirty Sandbox still need a User-approved discard.
 func TestTeardownStillRefusesUnapprovedUnmergedWork(t *testing.T) {
