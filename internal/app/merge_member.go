@@ -318,7 +318,7 @@ func (s *Service) raiseMergeReady(ctx context.Context, db *store.DB, project sto
 			readySummary += "; no CI configured; needs the User's approval"
 		}
 		summary := s.unusedRoleSkillsSummary(ctx, db, project, task, readySummary)
-		data := map[string]any{"once_key": key, "heads": heads, "no_ci": noCI}
+		data := map[string]any{"once_key": key, "heads": heads}
 		if len(members) == 1 && members[0].repo == nil {
 			data["head_sha"] = members[0].head
 		}

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path"
 	"sort"
 	"strconv"
 	"strings"
@@ -22,61 +21,16 @@ import (
 // per delivery and raises Notices once per PR and head. For `pr` delivery the
 // first failed-checks Notice of a head also queues one message to the Worker.
 
-type ghBranchProtectionRule struct {
-	Pattern                     string   `json:"pattern"`
-	RequiredStatusCheckContexts []string `json:"requiredStatusCheckContexts"`
-	RequiredStatusChecks        []struct {
-		Context string `json:"context"`
-	} `json:"requiredStatusChecks"`
-}
-
-type ghRepository struct {
-	PullRequests                  map[string]*ghPullRequest
-	BranchProtectionRulesReported bool
-	BranchRulesTruncated          bool
-	BranchProtectionRules         struct {
-		Nodes []ghBranchProtectionRule `json:"nodes"`
-	}
-}
-
-func (r *ghRepository) UnmarshalJSON(data []byte) error {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(data, &fields); err != nil {
-		return err
-	}
-	if raw, ok := fields["branchProtectionRules"]; ok && string(raw) != "null" {
-		r.BranchProtectionRulesReported = true
-		if err := json.Unmarshal(raw, &r.BranchProtectionRules); err != nil {
-			return err
-		}
-		var connection struct {
-			PageInfo struct {
-				HasNextPage bool `json:"hasNextPage"`
-			} `json:"pageInfo"`
-		}
-		if err := json.Unmarshal(raw, &connection); err != nil {
-			return err
-		}
-		r.BranchRulesTruncated = connection.PageInfo.HasNextPage
-	}
-	r.PullRequests = make(map[string]*ghPullRequest)
-	for key, raw := range fields {
-		if strings.HasPrefix(key, "pr") {
-			var pull ghPullRequest
-			if err := json.Unmarshal(raw, &pull); err != nil {
-				return err
-			}
-			r.PullRequests[key] = &pull
-		}
-	}
-	return nil
-}
-
 type ghPullRequest struct {
-	URL               string                `json:"url"`
-	State             string                `json:"state"`
-	HeadRefOID        string                `json:"headRefOid"`
-	BaseRefName       string                `json:"baseRefName"`
+	URL         string `json:"url"`
+	State       string `json:"state"`
+	HeadRefOID  string `json:"headRefOid"`
+	BaseRefName string `json:"baseRefName"`
+	BaseRef     *struct {
+		RefUpdateRule *struct {
+			RequiredStatusCheckContexts []string `json:"requiredStatusCheckContexts"`
+		} `json:"refUpdateRule"`
+	} `json:"baseRef"`
 	Mergeable         string                `json:"mergeable"`
 	MergeStateStatus  string                `json:"mergeStateStatus"`
 	ReviewDecision    string                `json:"reviewDecision"`
@@ -97,12 +51,9 @@ type failedCheck struct {
 type checkSnapshot struct {
 	State    string        `json:"state"`
 	Running  bool          `json:"running,omitempty"`
-	NoChecks bool          `json:"no_checks,omitempty"`
 	NoCI     bool          `json:"no_ci,omitempty"`
 	Failures []failedCheck `json:"failures"`
 }
-
-const noCISettleWindow = 10 * time.Second
 
 // watchedPR is one open delivery: a repository Project's Task, or one member
 // of a workspace Task seen as its own Task.
@@ -246,24 +197,24 @@ func (s *Service) observePullRequests(ctx context.Context, db *store.DB, project
 			failures = append(failures, err.Error())
 			continue
 		}
-		fields = append(fields, fmt.Sprintf(`pr%d: pullRequest(number: %d) { url state headRefOid baseRefName mergeable mergeStateStatus reviewDecision mergeCommit { oid }
+		fields = append(fields, fmt.Sprintf(`pr%d: pullRequest(number: %d) { url state headRefOid baseRefName baseRef { refUpdateRule { requiredStatusCheckContexts } } mergeable mergeStateStatus reviewDecision mergeCommit { oid }
     statusCheckRollup { state contexts(first: 100) { nodes { __typename ... on CheckRun { name status conclusion detailsUrl } ... on StatusContext { context state targetUrl } } } } }`, pr.task.Seq, number))
 	}
 	if len(fields) == 0 {
 		return observations, failures
 	}
-	query := fmt.Sprintf("query {\n  repo1: repository(owner: %s, name: %s) {\n    %s\n    branchProtectionRules(first: 100) { nodes { pattern requiredStatusCheckContexts requiredStatusChecks { context } } pageInfo { hasNextPage } }\n  }\n}", strconv.Quote(ref.Owner), strconv.Quote(ref.Repo), strings.Join(fields, "\n    "))
+	query := fmt.Sprintf("query {\n  repo1: repository(owner: %s, name: %s) { %s }\n}", strconv.Quote(ref.Owner), strconv.Quote(ref.Repo), strings.Join(fields, "\n    "))
 	output, stderr, commandErr := graphQLCommandOutput(ctx, group[0].project.Root, ref.Host, query)
 	var response struct {
 		Data struct {
-			Repository ghRepository `json:"repo1"`
+			Repository map[string]*ghPullRequest `json:"repo1"`
 		} `json:"data"`
 		Errors []struct {
 			Message string `json:"message"`
 			Path    []any  `json:"path"`
 		} `json:"errors"`
 	}
-	if err := json.Unmarshal([]byte(output), &response); err != nil || response.Data.Repository.PullRequests == nil && len(response.Errors) == 0 {
+	if err := json.Unmarshal([]byte(output), &response); err != nil || response.Data.Repository == nil && len(response.Errors) == 0 {
 		failure := "invalid GraphQL response"
 		if commandErr != nil {
 			failure = strings.TrimSpace(stderr + " " + commandErr.Error())
@@ -293,12 +244,12 @@ func (s *Service) observePullRequests(ctx context.Context, db *store.DB, project
 		failures = append(failures, failure.Message)
 	}
 	for index, pr := range group {
-		pull := response.Data.Repository.PullRequests["pr"+strconv.Itoa(pr.task.Seq)]
+		pull := response.Data.Repository["pr"+strconv.Itoa(pr.task.Seq)]
 		if pull == nil {
 			continue
 		}
 		target := taskTargetBranch(pr.project, pr.task)
-		noRequiredChecks := response.Data.Repository.BranchProtectionRulesReported && !response.Data.Repository.BranchRulesTruncated && !requiredChecksForBranch(response.Data.Repository.BranchProtectionRules.Nodes, pull.BaseRefName)
+		noRequiredChecks := len(response.Errors) == 0 && pull.BaseRef != nil && (pull.BaseRef.RefUpdateRule == nil || len(pull.BaseRef.RefUpdateRule.RequiredStatusCheckContexts) == 0)
 		observation, err := makePRObservation(pr.task, pull, now, target)
 		if err == nil && noRequiredChecks {
 			var previous store.PRObservation
@@ -311,7 +262,7 @@ func (s *Service) observePullRequests(ctx context.Context, db *store.DB, project
 			if previousErr == nil && previous.HeadSHA == observation.HeadSHA {
 				previousChecks := decodeChecks(previous.Checks)
 				checks := decodeChecks(observation.Checks)
-				if previousChecks.NoChecks && checks.NoChecks && now.Sub(time.UnixMilli(previous.ObservedAt)) >= noCISettleWindow {
+				if previousChecks.State == "NO_CHECKS" && checks.State == "NO_CHECKS" && now.Sub(time.UnixMilli(previous.ObservedAt)) >= 10*time.Second {
 					checks.State, checks.NoCI = "SUCCESS", true
 					observation.Checks = marshalJSON(checks)
 				}
@@ -344,16 +295,6 @@ func graphQLCommandOutput(ctx context.Context, root, host, query string) (string
 	return stdout.String(), stderr.String(), err
 }
 
-func requiredChecksForBranch(rules []ghBranchProtectionRule, branch string) bool {
-	for _, rule := range rules {
-		matched, err := path.Match(rule.Pattern, branch)
-		if err != nil || matched && (len(rule.RequiredStatusCheckContexts) > 0 || len(rule.RequiredStatusChecks) > 0) {
-			return true
-		}
-	}
-	return false
-}
-
 func makePRObservation(task store.Task, pull *ghPullRequest, now time.Time, expectedTarget string) (store.PRObservation, error) {
 	if pull.URL == "" || pull.HeadRefOID == "" || pull.State == "" {
 		return store.PRObservation{}, errors.New("GitHub response omitted pull request state or head SHA")
@@ -367,9 +308,6 @@ func makePRObservation(task store.Task, pull *ghPullRequest, now time.Time, expe
 	}
 	checks := checkSnapshot{State: "PENDING"}
 	cancelled := false
-	if pull.StatusCheckRollup == nil || len(pull.StatusCheckRollup.Contexts.Nodes) == 0 && !oneOfString(strings.ToUpper(pull.StatusCheckRollup.State), "FAILURE", "ERROR") {
-		checks.NoChecks = true
-	}
 	if pull.StatusCheckRollup != nil {
 		switch strings.ToUpper(pull.StatusCheckRollup.State) {
 		case "SUCCESS":
@@ -405,6 +343,9 @@ func makePRObservation(task store.Task, pull *ghPullRequest, now time.Time, expe
 		} else {
 			checks.Failures = []failedCheck{{Name: "required check rollup"}}
 		}
+	}
+	if checks.State != "FAILURE" && (pull.StatusCheckRollup == nil || len(pull.StatusCheckRollup.Contexts.Nodes) == 0) {
+		checks.State = "NO_CHECKS"
 	}
 	sort.Slice(checks.Failures, func(i, j int) bool { return checks.Failures[i].Name < checks.Failures[j].Name })
 	mergeCommit := ""
