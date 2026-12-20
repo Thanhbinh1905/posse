@@ -249,7 +249,7 @@ func gitlabMergedCommit(mr gitlabMergeRequest) string {
 	return ""
 }
 
-func gitlabObservationWithChecks(ctx context.Context, forge repositoryForge, task store.Task, expectedTarget string, now int64) (store.PRObservation, error) {
+func gitlabObservationWithChecks(ctx context.Context, forge repositoryForge, task store.Task, now int64) (store.PRObservation, error) {
 	number, err := forgeReference(task.PRURL, forge)
 	if err != nil {
 		return store.PRObservation{}, err
@@ -267,9 +267,6 @@ func gitlabObservationWithChecks(ctx context.Context, forge repositoryForge, tas
 	}
 	if state == "" {
 		return store.PRObservation{}, fmt.Errorf("unknown GitLab MR state %q", mr.State)
-	}
-	if state == "MERGED" && mr.TargetBranch != expectedTarget {
-		return store.PRObservation{}, fmt.Errorf("GitLab MR targets %q, expected %q", mr.TargetBranch, expectedTarget)
 	}
 	checks := checkSnapshot{State: "SUCCESS"}
 	if state == "OPEN" && mr.MergeStatus != "mergeable" {
@@ -320,5 +317,5 @@ func gitlabObservationWithChecks(ctx context.Context, forge repositoryForge, tas
 	}
 	encoded := marshalJSON(checks)
 	commit := gitlabMergedCommit(mr)
-	return store.PRObservation{ProjectID: task.ProjectID, TaskID: task.ID, PRURL: task.PRURL, HeadSHA: mr.SHA, State: state, Checks: encoded, Review: review, Mergeable: mergeable, MergeCommit: commit, ObservedAt: now}, nil
+	return store.PRObservation{ProjectID: task.ProjectID, TaskID: task.ID, PRURL: task.PRURL, HeadSHA: mr.SHA, State: state, Checks: encoded, Review: review, Mergeable: mergeable, MergeCommit: commit, MergedInto: mr.TargetBranch, ObservedAt: now}, nil
 }

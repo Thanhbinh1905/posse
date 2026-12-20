@@ -171,7 +171,7 @@ func (s *Service) observePullRequests(ctx context.Context, db *store.DB, project
 	var failures []string
 	if forge.Kind == "gitlab" {
 		for index, pr := range group {
-			observation, err := gitlabObservationWithChecks(ctx, forge, pr.task, taskTargetBranch(pr.project, pr.task), now.UnixMilli())
+			observation, err := gitlabObservationWithChecks(ctx, forge, pr.task, now.UnixMilli())
 			if err != nil {
 				failures = append(failures, pr.task.PRURL+": "+err.Error())
 				continue
@@ -242,7 +242,7 @@ func (s *Service) observePullRequests(ctx context.Context, db *store.DB, project
 		if pull == nil {
 			continue
 		}
-		observation, err := makePRObservation(pr.task, pull, now, taskTargetBranch(pr.project, pr.task))
+		observation, err := makePRObservation(pr.task, pull, now)
 		if err != nil {
 			failures = append(failures, pr.task.PRURL+": "+err.Error())
 			continue
@@ -270,7 +270,7 @@ func graphQLCommandOutput(ctx context.Context, root, host, query string) (string
 	return stdout.String(), stderr.String(), err
 }
 
-func makePRObservation(task store.Task, pull *ghPullRequest, now time.Time, expectedTarget string) (store.PRObservation, error) {
+func makePRObservation(task store.Task, pull *ghPullRequest, now time.Time) (store.PRObservation, error) {
 	if pull.URL == "" || pull.HeadRefOID == "" || pull.State == "" {
 		return store.PRObservation{}, errors.New("GitHub response omitted pull request state or head SHA")
 	}
@@ -278,9 +278,6 @@ func makePRObservation(task store.Task, pull *ghPullRequest, now time.Time, expe
 		return store.PRObservation{}, errors.New("GitHub response URL does not match the watched pull request")
 	}
 	state := strings.ToUpper(pull.State)
-	if state == "MERGED" && pull.BaseRefName != expectedTarget {
-		return store.PRObservation{}, fmt.Errorf("GitHub pull request targets %q, expected %q", pull.BaseRefName, expectedTarget)
-	}
 	checks := checkSnapshot{State: "PENDING"}
 	cancelled := false
 	if pull.StatusCheckRollup != nil {
@@ -335,12 +332,29 @@ func makePRObservation(task store.Task, pull *ghPullRequest, now time.Time, expe
 		ProjectID: task.ProjectID, TaskID: task.ID, PRURL: task.PRURL,
 		HeadSHA: pull.HeadRefOID, State: state, Checks: marshalJSON(checks),
 		Review: strings.ToUpper(pull.ReviewDecision), Mergeable: mergeable,
-		MergeCommit: mergeCommit, ObservedAt: now.UnixMilli(),
+		MergeCommit: mergeCommit, MergedInto: pull.BaseRefName, ObservedAt: now.UnixMilli(),
 	}, nil
 }
 
 // prObservationEffect derives the Notices and transition of one observation
 // from it alone; the store keeps each Notice to once per PR and head.
+func taskHeadInTarget(ctx context.Context, project store.Project, task store.Task, head string) (bool, error) {
+	root := taskRepositoryRoot(project, task)
+	branch := taskTargetBranch(project, task)
+	remoteRef := "refs/remotes/origin/" + branch
+	if _, err := gitOutput(ctx, root, "remote", "get-url", "origin"); err == nil {
+		if _, err := gitFetch(ctx, root, "origin", branch+":"+remoteRef); err != nil {
+			return false, err
+		}
+	} else {
+		remoteRef = "refs/heads/" + branch
+	}
+	if _, err := gitOutput(ctx, root, "rev-parse", "--verify", "--quiet", remoteRef+"^{commit}"); err != nil {
+		return false, nil
+	}
+	return gitAncestor(ctx, root, head, remoteRef), nil
+}
+
 func prObservationEffect(project store.Project, task store.Task, current store.PRObservation) store.PRObservationEffect {
 	effect := store.PRObservationEffect{}
 	checks := decodeChecks(current.Checks)
@@ -353,7 +367,7 @@ func prObservationEffect(project store.Project, task store.Task, current store.P
 	}
 	switch current.State {
 	case "MERGED":
-		extra := map[string]any{"merge_commit": current.MergeCommit}
+		extra := map[string]any{"merge_commit": current.MergeCommit, "merged_into": current.MergedInto}
 		if task.GatedSHA != "" && task.GatedSHA != current.HeadSHA {
 			extra["merged_head_differs"] = true
 			extra["declared_head"] = task.GatedSHA
@@ -385,7 +399,21 @@ func prObservationEffect(project store.Project, task store.Task, current store.P
 // applyPRObservation records one observation and reports whether it newly
 // merged a delivery.
 func (s *Service) applyPRObservation(ctx context.Context, db *store.DB, project store.Project, pr watchedPR, observation store.PRObservation, onMemberMerged func(repo string)) (bool, error) {
+	landed := false
+	if observation.State == "MERGED" {
+		landed = observation.MergedInto == taskTargetBranch(pr.project, pr.task)
+		if !landed {
+			var err error
+			landed, err = taskHeadInTarget(ctx, pr.project, pr.task, observation.HeadSHA)
+			if err != nil {
+				return false, err
+			}
+		}
+	}
 	effect := prObservationEffect(project, pr.task, observation)
+	if observation.State == "MERGED" && !landed {
+		effect = store.PRObservationEffect{}
+	}
 	var recorded bool
 	var err error
 	if pr.repo == "" {
@@ -395,7 +423,7 @@ func (s *Service) applyPRObservation(ctx context.Context, db *store.DB, project 
 		for index := range memberEffect.Notices {
 			memberEffect.Notices[index].DataJSON = withRepo(memberEffect.Notices[index].DataJSON, pr.repo)
 		}
-		if observation.State == "MERGED" {
+		if observation.State == "MERGED" && landed {
 			if err := settleUnchangedWorkspaceMembers(ctx, db, pr.members); err != nil {
 				return false, err
 			}
@@ -406,7 +434,10 @@ func (s *Service) applyPRObservation(ctx context.Context, db *store.DB, project 
 	if err != nil {
 		return false, err
 	}
-	if !recorded || observation.State != "MERGED" {
+	if observation.State != "MERGED" || !landed {
+		return false, nil
+	}
+	if !recorded {
 		return false, nil
 	}
 	if onMemberMerged != nil {

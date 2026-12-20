@@ -255,8 +255,8 @@ func (db *DB) UpdateTaskRepo(ctx context.Context, repo TaskRepo) error {
 // LatestMemberPRObservation is the last observation of one member's pull request.
 func (db *DB) LatestMemberPRObservation(ctx context.Context, taskID int64, repo string) (PRObservation, error) {
 	var observation PRObservation
-	err := db.QueryRowContext(ctx, `SELECT id, project_id, task_id, pr_url, head_sha, state, checks, review, mergeable, merge_commit, observed_at FROM deliveries WHERE task_id=? AND repo=? ORDER BY id DESC LIMIT 1`, taskID, repo).
-		Scan(&observation.ID, &observation.ProjectID, &observation.TaskID, &observation.PRURL, &observation.HeadSHA, &observation.State, &observation.Checks, &observation.Review, &observation.Mergeable, &observation.MergeCommit, &observation.ObservedAt)
+	err := db.QueryRowContext(ctx, `SELECT id, project_id, task_id, pr_url, head_sha, state, checks, review, mergeable, merge_commit, merged_into, observed_at FROM deliveries WHERE task_id=? AND repo=? ORDER BY id DESC LIMIT 1`, taskID, repo).
+		Scan(&observation.ID, &observation.ProjectID, &observation.TaskID, &observation.PRURL, &observation.HeadSHA, &observation.State, &observation.Checks, &observation.Review, &observation.Mergeable, &observation.MergeCommit, &observation.MergedInto, &observation.ObservedAt)
 	return observation, err
 }
 
