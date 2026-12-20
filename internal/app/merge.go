@@ -174,6 +174,7 @@ func (s *Service) merge(ctx *axi.Context, args []string) error {
 }
 
 func (s *Service) mergeTask(ctx *axi.Context, db *store.DB, project store.Project, task store.Task, execute bool, quote string) (returnErr error) {
+	approvedQuote := ""
 	id := taskIDString(task.Seq)
 	plan, err := task.AdmittedBrief()
 	if err != nil {
@@ -197,9 +198,12 @@ func (s *Service) mergeTask(ctx *axi.Context, db *store.DB, project store.Projec
 	if !task.Done() {
 		return cli.Fail("merge_not_current", "", "Run `posse status "+id+"` to inspect its state")
 	}
-	if execute && quote == "" {
-		if quote, err = db.ApprovedMergeQuote(ctx.Context, task.ID); err != nil {
+	if execute {
+		if approvedQuote, err = db.ApprovedMergeQuote(ctx.Context, task.ID); err != nil {
 			return err
+		}
+		if quote == "" {
+			quote = approvedQuote
 		}
 	}
 	cfg, err := config.LoadReadOnly(s.Home, project.Name)
@@ -212,6 +216,12 @@ func (s *Service) mergeTask(ctx *axi.Context, db *store.DB, project store.Projec
 	members, err := s.mergeMembers(ctx.Context, db, project, task)
 	if err != nil {
 		return err
+	}
+	if execute && approvedQuote == "" && slices.ContainsFunc(members, func(m mergeMember) bool {
+		observation, err := memberObservation(ctx.Context, db, task, m)
+		return err == nil && decodeChecks(observation.Checks).NoCI
+	}) {
+		return cli.Fail("merge_needs_approval", "no CI is configured; approve the merge Decision for this Task")
 	}
 	if !slices.ContainsFunc(members, func(m mergeMember) bool { return m.changed }) {
 		return cli.Fail("usage", "Task has no change to deliver", "Run `posse close "+id+"` to finish it")

@@ -410,6 +410,13 @@ func TestPRMergeRequiresGreenObservationForGatedHead(t *testing.T) {
 	if approved, err := fixture.db.HasApproval(context.Background(), task.ID, "merge"); err != nil || approved {
 		t.Fatalf("pending checks recorded merge approval: approved=%v err=%v", approved, err)
 	}
+	failed := pending
+	failed.Checks = marshalJSON(checkSnapshot{State: "FAILURE", Failures: []failedCheck{{Name: "unit"}}})
+	if _, err := fixture.db.RecordPRObservation(context.Background(), failed, store.PRObservationEffect{}, task); err != nil {
+		t.Fatal(err)
+	}
+	code, output, _ = fixture.run("merge", "t1", "--execute", "--user-approved", "User approved this PR")
+	requireFailureCode(t, code == 1, output, "merge_checks_not_green")
 	log, err := os.ReadFile(fixture.ghLog)
 	if err != nil || strings.Contains(string(log), "pr merge") {
 		t.Fatalf("pending PR was merged: log=%q err=%v", log, err)
@@ -441,6 +448,64 @@ func TestPRMergeRequiresGreenObservationForGatedHead(t *testing.T) {
 	log, err = os.ReadFile(fixture.ghLog)
 	if err != nil || !strings.Contains(string(log), "pr merge") || !strings.Contains(string(log), "--match-head-commit "+task.GatedSHA) {
 		t.Fatalf("green PR was not merged at the gated SHA: log=%q err=%v", log, err)
+	}
+}
+
+func TestPRMergeWithoutChecksNeedsRecordedUserApproval(t *testing.T) {
+	fixture := newPRMergeFixture(t, "pr", stateDone)
+	if code, output, errOutput := fixture.run("merge", "t1"); code != 0 {
+		t.Fatalf("open PR exit=%d output=%s error=%s", code, output, errOutput)
+	}
+	task, err := fixture.db.Task(context.Background(), fixture.project.ID, "t1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fixture.home, "projects", "shop", "config.toml"), []byte("[autonomy]\nmerge = \"auto\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fixture.setGHHead(t, task.GatedSHA)
+	fixture.setGraphQLState(t, "OPEN", "PENDING", "APPROVED", "MERGEABLE", "", task.GatedSHA)
+	firstSeen := store.PRObservation{
+		ProjectID: fixture.project.ID, TaskID: task.ID, PRURL: task.PRURL, HeadSHA: task.GatedSHA,
+		State: "OPEN", Checks: marshalJSON(checkSnapshot{State: "PENDING", NoChecks: true}),
+		Review: "APPROVED", Mergeable: "MERGEABLE", ObservedAt: time.Now().Add(-noCISettleWindow - time.Second).UnixMilli(),
+	}
+	if _, err := fixture.db.RecordPRObservation(context.Background(), firstSeen, store.PRObservationEffect{}, task); err != nil {
+		t.Fatal(err)
+	}
+	code, output, _ := fixture.run("merge", "t1", "--execute", "--user-approved", "User approved this PR")
+	requireFailureCode(t, code == 1, output, "merge_checks_not_green")
+	cfg, err := config.LoadReadOnly(fixture.home, fixture.project.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.service.pollProjectPullRequests(context.Background(), fixture.db, fixture.project, cfg, true); err != nil {
+		t.Fatal(err)
+	}
+	observation, err := fixture.db.LatestPRObservation(context.Background(), task.ID)
+	if err != nil || !decodeChecks(observation.Checks).NoCI {
+		t.Fatalf("zero checks were not classified as no CI: observation=%#v err=%v", observation, err)
+	}
+	notices, err := fixture.db.Notices(context.Background(), fixture.project.ID, true)
+	noCINotice := false
+	for _, notice := range notices {
+		noCINotice = noCINotice || notice.Kind == "merge_ready" && strings.Contains(notice.Summary, "no CI configured; needs the User's approval")
+	}
+	if err != nil || !noCINotice {
+		t.Fatalf("no-CI Notice was not shown: notices=%#v err=%v", notices, err)
+	}
+	if code, output, _ := fixture.run("merge", "t1", "--execute"); code != 1 || !strings.Contains(output, "merge_needs_approval") {
+		t.Fatalf("no-CI merge did not require recorded approval: exit=%d output=%s", code, output)
+	}
+	decisions, err := fixture.db.Decisions(context.Background(), fixture.project.ID, true)
+	if err != nil || len(decisions) != 1 || decisions[0].Kind != "merge" {
+		t.Fatalf("no-CI merge Decision missing: decisions=%#v err=%v", decisions, err)
+	}
+	if code, output, errOutput := fixture.run("decide", fmt.Sprint(decisions[0].ID), "approve", "--quote", "Merge this Task despite no CI"); code != 0 {
+		t.Fatalf("approve no-CI merge Decision exit=%d output=%s error=%s", code, output, errOutput)
+	}
+	if code, output, errOutput := fixture.run("merge", "t1", "--execute"); code != 0 {
+		t.Fatalf("recorded no-CI approval did not merge: exit=%d output=%s error=%s", code, output, errOutput)
 	}
 }
 
@@ -1164,10 +1229,13 @@ func (fixture *prMergeFixture) setGraphQLState(t *testing.T, state, checks, revi
 		}
 		contexts = append(contexts, checkRun)
 	}
-	response := map[string]any{"data": map[string]any{"repo1": map[string]any{"pr1": map[string]any{
-		"url": "https://github.com/acme/shop/pull/17", "state": state, "headRefOid": head, "baseRefName": defaultValue(os.Getenv("POSSE_TEST_GH_BASE_BRANCH"), "main"), "mergeable": mergeable, "reviewDecision": review,
-		"mergeCommit": map[string]any{"oid": mergeCommit}, "statusCheckRollup": map[string]any{"state": checks, "contexts": map[string]any{"nodes": contexts}},
-	}}}}
+	response := map[string]any{"data": map[string]any{"repo1": map[string]any{
+		"pr1": map[string]any{
+			"url": "https://github.com/acme/shop/pull/17", "state": state, "headRefOid": head, "baseRefName": defaultValue(os.Getenv("POSSE_TEST_GH_BASE_BRANCH"), "main"), "mergeable": mergeable, "reviewDecision": review,
+			"mergeCommit": map[string]any{"oid": mergeCommit}, "statusCheckRollup": map[string]any{"state": checks, "contexts": map[string]any{"nodes": contexts}},
+		},
+		"branchProtectionRules": map[string]any{"nodes": []any{}, "pageInfo": map[string]any{"hasNextPage": false}},
+	}}}
 	encoded, err := json.Marshal(response)
 	if err != nil {
 		t.Fatal(err)
