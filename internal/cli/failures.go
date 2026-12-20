@@ -16,7 +16,6 @@ type Error struct {
 }
 
 func (e *Error) Error() string { return e.Message }
-
 func Is(err error, codes ...string) bool {
 	e, ok := errors.AsType[*Error](err)
 	return ok && slices.Contains(codes, e.Code)
@@ -46,6 +45,7 @@ var failures = map[string]failure{
 	"not_in_task":                {"", "No Worker Task in this context", "Run this command from the Worker's pane or Sandbox"},
 	"not_in_project":             {"", "This command needs a Project checkout", "Run this command from the Project repository"},
 	"store_busy":                 {"", "Another command holds the database", "Retry after the other command finishes"},
+	"database_changed":           {"", "The Posse database was replaced", "Run `posse inbox --wait` again"},
 	"git_failed":                 {"", "Git operation failed", "Fix the reported Git error in the checkout, then retry"},
 	"gh_failed":                  {"", "Forge operation failed", "Check the repository and forge credentials, fix the reported error and retry"},
 	"herdr_not_found":            {"", "Herdr cannot find the requested resource", "Check the current panes with `posse up --all`"},

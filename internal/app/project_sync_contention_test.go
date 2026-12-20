@@ -156,13 +156,13 @@ func TestForcedRepositorySyncWaitsForTheLockHolder(t *testing.T) {
 	defer owner.Close()
 	// A merge's Git effects may hold the lock; the post-merge sync must follow it.
 	const held = 200 * time.Millisecond
-	go func() {
-		time.Sleep(held)
-		_ = unix.Flock(int(owner.Fd()), unix.LOCK_UN)
-	}()
+	fd := int(owner.Fd())
+	released := make(chan struct{})
+	go func() { defer close(released); time.Sleep(held); _ = unix.Flock(fd, unix.LOCK_UN) }()
 	target := repoTarget{Root: fixture.repo, DefaultBranch: fixture.project.DefaultBranch}
 	started := time.Now()
 	result, err := fixture.service.syncRepository(context.Background(), fixture.db, fixture.project, target, time.Now(), true)
+	<-released
 	if err != nil || result.Reason == "repository sync already running" {
 		t.Fatalf("forced repository sync = %+v, %v; want it to run after the holder releases the lock", result, err)
 	}
