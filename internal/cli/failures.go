@@ -78,6 +78,7 @@ var failures = map[string]failure{
 	"agent_ui_unknown":           {"", "Worker input is in a dialog or an unrecognized UI", "Return the pane to the agent prompt before retrying"},
 	"pane_focused":               {"", "The pane has focus", "Unfocus the pane and retry"},
 	"message_not_ready":          {"", "Worker is not ready for this message", "Run `posse status <task>` and check the message state before retrying"},
+	"delivery_in_progress":       {"", "A prior message is still being delivered", "Wait for the delivery to finish, then retry the interrupt"},
 	"message_delivery_uncertain": {"", "Message delivery is uncertain", "Inspect the Worker pane before resending the message"},
 	"knowledge_invalid":          {"", "Cannot use the requested knowledge or preferences", "Check the named source, destination and configured limits before retrying"},
 
