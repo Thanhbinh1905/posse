@@ -520,7 +520,7 @@ func (f *workerTabsFixture) exitWorker(t *testing.T, taskID string) {
 				lastPane = pane
 				for _, agent := range snapshot.Agents {
 					if agent.PaneID == task.PaneID && agent.Name != "" {
-						return false // Agent ownership metadata settles after the pane foreground.
+						return false
 					}
 				}
 				return pane.Agent == ""

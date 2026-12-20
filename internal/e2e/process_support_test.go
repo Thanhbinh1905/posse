@@ -327,7 +327,7 @@ func findSpawnedProcesses(matches func(environ []byte, cwd string) bool) ([]isol
 		}
 		cmdline, err := os.ReadFile(filepath.Join(base, "cmdline"))
 		if err != nil || len(cmdline) == 0 {
-			continue // Exited, or a kernel thread.
+			continue
 		}
 		if filepath.Base(strings.Split(string(cmdline), "\x00")[0]) == "herdr" {
 			continue
@@ -377,7 +377,7 @@ func guardSpawnedProcesses(t *testing.T, root string) {
 			return
 		}
 		if len(all) == 0 {
-			return // The common case costs a single /proc scan.
+			return
 		}
 		find := func(hidden bool) func() ([]isolatedHerdrServerProcess, error) {
 			return func() ([]isolatedHerdrServerProcess, error) {
