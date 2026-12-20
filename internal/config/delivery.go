@@ -1,9 +1,6 @@
 package config
 
-import (
-	"fmt"
-	"path/filepath"
-)
+import "fmt"
 
 // NoMistakes is the removed Merge Mode and review policy. Stored plans and
 // review receipts written before its removal still name it.
@@ -29,14 +26,4 @@ func ValidateDelivery(value string) error {
 		return fmt.Errorf("must be greenhouse, pr or local")
 	}
 	return nil
-}
-
-const deliveryReportSuffix = ".delivery-migration"
-
-// DeliveryMigrationReports lists the delivery migration reports in home that
-// the User has not deleted yet.
-func DeliveryMigrationReports(home string) []string {
-	reports, _ := filepath.Glob(filepath.Join(home, "config.toml"+deliveryReportSuffix))
-	projects, _ := filepath.Glob(filepath.Join(home, "projects", "*", "config.toml"+deliveryReportSuffix))
-	return append(reports, projects...)
 }

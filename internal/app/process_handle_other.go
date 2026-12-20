@@ -15,14 +15,8 @@ func openSandboxProcessHandle(pid int) (*sandboxProcessHandle, error) {
 
 func (handle *sandboxProcessHandle) PID() int { return handle.pid }
 
-func (handle *sandboxProcessHandle) Identity() string { return "" }
-
 func (handle *sandboxProcessHandle) Signal(syscall.Signal) error {
 	return fmt.Errorf("process-instance signaling is unsupported on this platform")
-}
-
-func (handle *sandboxProcessHandle) Alive() (bool, error) {
-	return false, fmt.Errorf("process-instance signaling is unsupported on this platform")
 }
 
 func (handle *sandboxProcessHandle) Close() error { return nil }
