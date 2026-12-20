@@ -3,7 +3,6 @@
 package e2e
 
 import (
-	"context"
 	"fmt"
 	"slices"
 	"testing"
@@ -64,20 +63,6 @@ func waitForEvent(t *testing.T, condition func() bool, abandoned func() string) 
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-}
-
-func waitForTaskState(t *testing.T, db *store.DB, projectID int64, ref string, want store.State) (store.Task, bool, string) {
-	t.Helper()
-	var task store.Task
-	ok, reason := waitForEvent(t, func() bool {
-		current, err := db.Task(context.Background(), projectID, ref)
-		if err != nil {
-			return false
-		}
-		task = current
-		return legacyState(current) == want
-	}, func() string { return taskStateUnreachable(ref, task, want) })
-	return task, ok, reason
 }
 
 func taskStateUnreachable(ref string, task store.Task, want store.State) string {

@@ -6,21 +6,6 @@ import (
 	"time"
 )
 
-const (
-	stateSpawning      store.State = "spawning"
-	stateWorking       store.State = "working"
-	stateNeedsDecision store.State = "needs-decision"
-	stateBlocked       store.State = "blocked"
-	stateStalled       store.State = "stalled"
-	stateDone          store.State = "done"
-	stateMerging       store.State = "merging"
-	stateMerged        store.State = "merged"
-	stateReported      store.State = "reported"
-	stateFailed        store.State = "failed"
-	stateLost          store.State = "lost"
-	stateTornDown      store.State = "torn-down"
-)
-
 // declareForTest sets a Task to the stored state and declaration a pre-W4a
 // state name maps to: done, merging and reported declare done, needs-decision
 // asks, failed fails, merged lands, torn-down closes, and the rest reopen;
@@ -49,30 +34,4 @@ func declareForTest(ctx context.Context, db *store.DB, taskID int64, old string)
 	}
 	_, err := db.ExecContext(ctx, `INSERT INTO events(received_at,source,kind,project_id,task_id,pane_id,data_json) SELECT 0,'test','turn_start',project_id,id,'','{}' FROM tasks WHERE id=?`, taskID)
 	return err
-}
-
-// legacyState names a Task by the pre-W4a state it derives to.
-func legacyState(task store.Task) store.State {
-	switch {
-	case task.State != store.StateActive:
-		if task.State == store.StateClosed {
-			return stateTornDown
-		}
-		return task.State
-	case task.Merged():
-		return stateMerged
-	case task.Declared == "done" && task.Type != "change":
-		return stateReported
-	case task.Declared == "done" && (task.GatedSHA != "" || task.Merging):
-		return stateMerging
-	case task.Declared == "done":
-		return stateDone
-	case task.Declared == "ask":
-		return stateNeedsDecision
-	case task.Declared == "fail":
-		return stateFailed
-	case task.PaneID == "":
-		return stateSpawning
-	}
-	return stateWorking
 }

@@ -28,7 +28,7 @@ func TestUserShellFixturesIgnoreWorkerEnvironment(t *testing.T) {
 		t.Skip("the Worker process tree is modeled with /proc on Linux")
 	}
 	tests := []string{
-		"TestNoMistakesConfigNamesFileKeyAndReplacement",
+		"TestContractCoreLoopLocal",
 	}
 	pattern := "^(" + strings.Join(tests, "|") + ")$"
 	dir := t.TempDir()

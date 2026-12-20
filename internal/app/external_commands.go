@@ -19,8 +19,6 @@ import (
 
 var externalCommandTimeout = 20 * time.Second
 
-const externalCommandWaitDelay = execgroup.WaitDelay
-
 func externalCommandTimeoutValue() time.Duration {
 	if os.Getenv("POSSE_TEST_HERDR") == "1" {
 		if value := strings.TrimSpace(os.Getenv("POSSE_TEST_EXTERNAL_COMMAND_TIMEOUT")); value != "" {

@@ -1127,10 +1127,6 @@ func newPRLifecycleFixtureWithLead(t *testing.T, liveLead bool) *prLifecycleFixt
 	return newPRLifecycleFixtureWithLeadAndShell(t, liveLead, false)
 }
 
-func newPRLifecycleFixtureWithSlowLoginShell(t *testing.T) *prLifecycleFixture {
-	return newPRLifecycleFixtureWithLeadAndShell(t, false, true)
-}
-
 // Use this fixture for tests that create synthetic Tasks and own their lifecycle.
 func newPRLifecycleFixtureWithManualWatchOwner(t *testing.T) *prLifecycleFixture {
 	return newPRLifecycleFixtureWithOptions(t, false, false, true, "")
@@ -1138,12 +1134,6 @@ func newPRLifecycleFixtureWithManualWatchOwner(t *testing.T) *prLifecycleFixture
 
 func newPRLifecycleFixtureWithLeadAndShell(t *testing.T, liveLead, slowLoginShell bool) *prLifecycleFixture {
 	return newPRLifecycleFixtureWithOptions(t, liveLead, slowLoginShell, false, "")
-}
-
-// newPRLifecycleFixtureWithPaneShell runs the Worker panes in a copy of /bin/sh
-// installed under shellName, so the pane's shell reports that name to Herdr.
-func newPRLifecycleFixtureWithPaneShell(t *testing.T, shellName string) *prLifecycleFixture {
-	return newPRLifecycleFixtureWithOptions(t, false, false, false, shellName)
 }
 
 func newPRLifecycleInfrastructure(t *testing.T, liveLead, slowLoginShell, manualWatchOwner bool, paneShell string) (*prLifecycleFixture, *herdr.Client) {

@@ -3,7 +3,6 @@ package runtime
 import (
 	"context"
 	"testing"
-	"time"
 
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
@@ -30,9 +29,4 @@ func recordHookSnapshot(t *testing.T, db *store.DB, projectID int64, snapshot he
 			t.Fatal(err)
 		}
 	}
-}
-
-func reconcileHookSnapshot(t *testing.T, ctx context.Context, db *store.DB, projectID int64, snapshot herdr.Snapshot, now time.Time) error {
-	recordHookSnapshot(t, db, projectID, snapshot)
-	return ReconcileSnapshot(ctx, db, projectID, snapshot, now)
 }
