@@ -41,7 +41,13 @@ func forgeLoginFix(forge repositoryForge) string {
 	if forge.Kind == "gitlab" {
 		cliName = "glab"
 	}
-	return "Run `" + cliName + " auth login --hostname " + forge.Host + "`, then retry the command."
+	fix := "Run `" + cliName + " auth login --hostname " + forge.Host + "` if logged out, then retry the command."
+	if forge.Kind == "github" {
+		fix += " If logged in, run `gh auth refresh --hostname " + forge.Host + " -s repo`."
+	} else {
+		fix += " If logged in, grant the token API access, then retry."
+	}
+	return fix
 }
 
 func repositoryForgeName(cfg config.Config, member string) string {
