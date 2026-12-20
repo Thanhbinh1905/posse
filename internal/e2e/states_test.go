@@ -58,7 +58,7 @@ func declareForTest(ctx context.Context, db *store.DB, taskID int64, old string)
 				return err
 			}
 		}
-		_, err := db.ExecContext(ctx, `UPDATE tasks SET state='active' WHERE id=?`, taskID)
+		_, err = db.ExecContext(ctx, `UPDATE tasks SET state='active' WHERE id=?`, taskID)
 		return err
 	case verb != "":
 		if _, err := db.ExecContext(ctx, `UPDATE tasks SET state='active' WHERE id=?`, taskID); err != nil {

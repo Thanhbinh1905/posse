@@ -231,7 +231,7 @@ func cutoverExpectation(t *testing.T, db *sql.DB) cutoverState {
 		skills:     queryInt(t, db, `SELECT COUNT(*) FROM events WHERE kind='skill' AND task_id IN (`+open+`)`),
 		messages:   queryStrings(t, db, `SELECT task_id||':'||status||':'||COALESCE(delivered_at,0) FROM messages WHERE task_id IN (`+open+`) AND status NOT IN ('withdrawn','undeliverable','abandoned_at_teardown') ORDER BY id`),
 		decisions:  queryStrings(t, db, `SELECT task_id||':'||kind||':'||origin FROM decisions WHERE task_id IN (`+open+`) AND answered_at=0 AND obsolete_at=0 ORDER BY id`),
-		deliveries: queryStrings(t, db, `SELECT task_id||':'||repo||':'||pr_url||':'||state FROM `+deliveries+` WHERE task_id IN (`+open+`) ORDER BY id`),
+		deliveries: queryStrings(t, db, `SELECT d.task_id||':'||CASE WHEN p.kind='repo' THEN p.name ELSE d.repo END||':'||d.pr_url||':'||d.state FROM `+deliveries+` d JOIN tasks t ON t.id=d.task_id JOIN projects p ON p.id=t.project_id WHERE d.task_id IN (`+open+`) ORDER BY d.id`),
 		notices:    queryStrings(t, db, `SELECT id||':'||kind||':'||data_json FROM `+inbox+` WHERE 'notice:'||id IN (SELECT origin FROM decisions WHERE task_id IN (`+open+`) AND answered_at=0 AND obsolete_at=0) ORDER BY id`),
 	}
 }
