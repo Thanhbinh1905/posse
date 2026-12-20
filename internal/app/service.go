@@ -155,7 +155,7 @@ func (s *Service) commands() *axi.Command {
 				{Name: "knowledge", Usage: "$ config show knowledge [<id>] [--project <name>|--user]", Summary: "Show knowledge entries with provenance and the startup budget, or one entry.", Handler: s.knowledgeShow},
 				{Name: "preferences", Usage: "$ config show preferences [--path <lead|worker>] [--project <name>]", Summary: "Show effective Lead and Worker preferences with their sources.", Handler: s.preferencesShow},
 			}},
-			{Name: "set", Usage: "$ config set <key> <value> [--project <n>] [--user-approved <quote>]", Summary: "Set one validated config value; Lead needs a User quote for user-only keys.", Handler: s.configSet, Subcommands: []*axi.Command{
+			{Name: "set", Usage: "$ config set <key> <value> [--project <n>] [--user-approved <quote>]", Summary: "Set one validated config value. For dispatch_rules, pass TOML inline tables in an array, such as '[{type=\"change\", when=\"...\", use=\"profile\"}]'. Lead needs a User quote for user-only keys.", Handler: s.configSet, Subcommands: []*axi.Command{
 				{Name: "knowledge", Usage: "$ config set knowledge <id> --file <file> --source <user|report:<task>|ref:<reference>> [--when <condition>] [--verified <YYYY-MM-DD>] [--project <name>|--user]", Summary: "Write one knowledge entry within the startup budget; Workers cannot write.", Handler: s.knowledgeSet},
 				{Name: "preferences", Usage: "$ config set preferences [--move] <lead|worker> [--file <file>] [--project <name>] [--user-approved <quote>]", Summary: "Write preferences atomically; a Lead needs a User quote.", Handler: s.preferencesSet},
 			}},

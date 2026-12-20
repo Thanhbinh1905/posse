@@ -28,30 +28,38 @@ func ReadFile(path string) (map[string]any, []byte, error) {
 }
 
 func SetFile(path, key, text string, projectFile bool) (any, error) {
+	value, updated, err := SetFileContents(path, key, text, projectFile)
+	if err != nil {
+		return nil, err
+	}
+	if err := atomicfile.Write(path, updated, filePerm(path)); err != nil {
+		return nil, err
+	}
+	return value, nil
+}
+
+func SetFileContents(path, key, text string, projectFile bool) (any, []byte, error) {
 	spec, ok := Lookup(key)
 	if !ok {
-		return nil, &InvalidError{File: path, Key: key, Reason: "unknown configuration key"}
+		return nil, nil, &InvalidError{File: path, Key: key, Reason: "unknown configuration key"}
 	}
 	value, literal, err := parseSetting(key, spec, text, projectFile)
 	if err != nil {
 		var migration *MigrationError
 		if errors.As(err, &migration) {
-			return nil, &InvalidError{File: path, Key: key, Cause: err}
+			return nil, nil, &InvalidError{File: path, Key: key, Cause: err}
 		}
-		return nil, &InvalidError{File: path, Key: key, Reason: err.Error()}
+		return nil, nil, &InvalidError{File: path, Key: key, Reason: err.Error()}
 	}
 	_, original, err := ReadFile(path)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	updated, err := replaceTOMLValue(string(original), key, literal)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if err := atomicfile.Write(path, []byte(updated), filePerm(path)); err != nil {
-		return nil, err
-	}
-	return value, nil
+	return value, []byte(updated), nil
 }
 
 func UnsetFile(path, key string, projectFile bool) error {
@@ -235,6 +243,9 @@ func tableEntries(value any) ([]map[string]any, bool) {
 }
 
 func replaceTOMLValue(contents, key, literal string) (string, error) {
+	if key == "dispatch_rules" {
+		contents = removeDispatchRuleTables(contents)
+	}
 	section, field := "", key
 	if parts := strings.Split(key, "."); len(parts) > 1 {
 		section, field = strings.Join(parts[:len(parts)-1], "."), parts[len(parts)-1]
@@ -243,6 +254,27 @@ func replaceTOMLValue(contents, key, literal string) (string, error) {
 		return contents[:match.valueStart] + literal + contents[match.valueEnd:], nil
 	}
 	return insertAssignment(contents, section, field, literal), nil
+}
+
+func removeDispatchRuleTables(contents string) string {
+	var kept strings.Builder
+	inDispatchRules := false
+	for offset := 0; offset < len(contents); {
+		lineEnd := strings.IndexByte(contents[offset:], '\n')
+		fullEnd := len(contents)
+		if lineEnd >= 0 {
+			fullEnd = offset + lineEnd + 1
+		}
+		line := strings.TrimSpace(strings.TrimSuffix(contents[offset:fullEnd], "\n"))
+		if section, ok := parseTableHeader(line); ok {
+			inDispatchRules = strings.HasPrefix(line, "[[") && section == "dispatch_rules"
+		}
+		if !inDispatchRules {
+			kept.WriteString(contents[offset:fullEnd])
+		}
+		offset = fullEnd
+	}
+	return kept.String()
 }
 
 func removeTOMLValue(contents, key string) (string, bool, error) {
