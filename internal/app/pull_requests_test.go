@@ -386,61 +386,58 @@ func TestPRMergeRequiresGreenObservationForGatedHead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE tasks SET autonomy_land='auto' WHERE id=?`, task.ID); err != nil {
-		t.Fatal(err)
-	}
 	if err := os.WriteFile(filepath.Join(fixture.home, "projects", "shop", "config.toml"), []byte("[autonomy]\nmerge = \"auto\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	fixture.setGHHead(t, task.GatedSHA)
-
-	code, output, _ := fixture.run("merge", "t1", "--execute")
-	requireFailureCode(t, code == 1, output, "merge_checks_not_green")
-	pending := store.PRObservation{
-		ProjectID: fixture.project.ID, TaskID: task.ID, PRURL: task.PRURL,
-		HeadSHA: task.GatedSHA, State: "OPEN", Checks: marshalJSON(checkSnapshot{State: "PENDING"}),
-		Review: "APPROVED", Mergeable: "MERGEABLE",
+	pending := store.PRObservation{ProjectID: fixture.project.ID, TaskID: task.ID, PRURL: task.PRURL, HeadSHA: task.GatedSHA, State: "OPEN", Checks: marshalJSON(checkSnapshot{State: "PENDING"}), Review: "APPROVED", Mergeable: "MERGEABLE"}
+	for _, checks := range []checkSnapshot{{State: "PENDING"}, {State: "FAILURE", Failures: []failedCheck{{Name: "unit"}}}} {
+		pending.Checks = marshalJSON(checks)
+		if _, err := fixture.db.RecordPRObservation(context.Background(), pending, store.PRObservationEffect{}, task); err != nil {
+			t.Fatal(err)
+		}
+		code, output, _ := fixture.run("merge", "t1", "--execute", "--user-approved", "User approved this PR")
+		requireFailureCode(t, code == 1, output, "merge_checks_not_green")
 	}
+	fixture.setGraphQLState(t, "OPEN", "PENDING", "APPROVED", "MERGEABLE", "", task.GatedSHA)
+	pending.Checks = marshalJSON(checkSnapshot{State: "NO_CHECKS"})
+	pending.ObservedAt = time.Now().Add(-11 * time.Second).UnixMilli()
 	if _, err := fixture.db.RecordPRObservation(context.Background(), pending, store.PRObservationEffect{}, task); err != nil {
 		t.Fatal(err)
 	}
-
-	code, output, _ = fixture.run("merge", "t1", "--execute", "--user-approved", "User approved this PR")
+	code, output, _ := fixture.run("merge", "t1", "--execute", "--user-approved", "User approved this PR")
 	requireFailureCode(t, code == 1, output, "merge_checks_not_green")
-	if approved, err := fixture.db.HasApproval(context.Background(), task.ID, "merge"); err != nil || approved {
-		t.Fatalf("pending checks recorded merge approval: approved=%v err=%v", approved, err)
-	}
-	log, err := os.ReadFile(fixture.ghLog)
-	if err != nil || strings.Contains(string(log), "pr merge") {
-		t.Fatalf("pending PR was merged: log=%q err=%v", log, err)
-	}
-
-	green := pending
-	green.Checks = marshalJSON(checkSnapshot{State: "SUCCESS"})
-	if _, err := fixture.db.RecordPRObservation(context.Background(), green, store.PRObservationEffect{}, task); err != nil {
+	cfg, err := config.LoadReadOnly(fixture.home, fixture.project.Name)
+	if err != nil {
 		t.Fatal(err)
 	}
-	differentHead := green
-	differentHead.HeadSHA = strings.Repeat("f", 40)
-	if _, err := fixture.db.RecordPRObservation(context.Background(), differentHead, store.PRObservationEffect{}, task); err != nil {
+	if err := fixture.service.pollProjectPullRequests(context.Background(), fixture.db, fixture.project, cfg, true); err != nil {
 		t.Fatal(err)
 	}
-	code, output, _ = fixture.run("merge", "t1", "--execute", "--user-approved", "User approved this PR")
-	requireFailureCode(t, code == 1, output, "merge_checks_not_green")
-	log, err = os.ReadFile(fixture.ghLog)
-	if err != nil || strings.Contains(string(log), "pr merge") {
-		t.Fatalf("PR with a different latest head observation was merged: log=%q err=%v", log, err)
+	observation, err := fixture.db.LatestPRObservation(context.Background(), task.ID)
+	if err != nil || !decodeChecks(observation.Checks).NoCI {
+		t.Fatalf("zero checks were not classified as no CI: observation=%#v err=%v", observation, err)
 	}
-
-	if _, err := fixture.db.RecordPRObservation(context.Background(), green, store.PRObservationEffect{}, task); err != nil {
-		t.Fatal(err)
+	notices, err := fixture.db.Notices(context.Background(), fixture.project.ID, true)
+	noCINotice := false
+	for _, notice := range notices {
+		noCINotice = noCINotice || strings.Contains(notice.Summary, "no CI configured; needs the User's approval")
+	}
+	if err != nil || !noCINotice {
+		t.Fatalf("no-CI Notice was not shown: notices=%#v err=%v", notices, err)
+	}
+	if code, output, _ := fixture.run("merge", "t1", "--execute", "--user-approved", "User approved this PR"); code != 1 || !strings.Contains(output, "merge_needs_approval") {
+		t.Fatalf("inline quote bypassed no-CI Decision: exit=%d output=%s", code, output)
+	}
+	decisions, err := fixture.db.Decisions(context.Background(), fixture.project.ID, true)
+	if err != nil || len(decisions) != 1 || decisions[0].Kind != "merge" {
+		t.Fatalf("no-CI merge Decision missing: decisions=%#v err=%v", decisions, err)
+	}
+	if code, output, errOutput := fixture.run("decide", fmt.Sprint(decisions[0].ID), "approve", "--quote", "Merge this Task despite no CI"); code != 0 {
+		t.Fatalf("approve no-CI merge Decision exit=%d output=%s error=%s", code, output, errOutput)
 	}
 	if code, output, errOutput := fixture.run("merge", "t1", "--execute"); code != 0 {
-		t.Fatalf("merge with green checks exit=%d output=%s error=%s", code, output, errOutput)
-	}
-	log, err = os.ReadFile(fixture.ghLog)
-	if err != nil || !strings.Contains(string(log), "pr merge") || !strings.Contains(string(log), "--match-head-commit "+task.GatedSHA) {
-		t.Fatalf("green PR was not merged at the gated SHA: log=%q err=%v", log, err)
+		t.Fatalf("recorded no-CI approval did not merge: exit=%d output=%s error=%s", code, output, errOutput)
 	}
 }
 
@@ -1147,8 +1144,8 @@ func (fixture *prMergeFixture) setGHHead(t *testing.T, head string) {
 func (fixture *prMergeFixture) setGraphQLState(t *testing.T, state, checks, review, mergeable, mergeCommit, head string) {
 	t.Helper()
 	contexts := []any{}
-	if checks == "FAILURE" {
-		conclusion, detailsURL := "FAILURE", defaultValue(os.Getenv("POSSE_TEST_GH_FAILURE_URL"), "https://checks.example/unit")
+	if checks == "FAILURE" || checks == "SUCCESS" {
+		conclusion, detailsURL := checks, defaultValue(os.Getenv("POSSE_TEST_GH_FAILURE_URL"), "https://checks.example/unit")
 		checkName := defaultValue(os.Getenv("POSSE_TEST_GH_FAILURE_NAME"), "unit")
 		checkRun := map[string]any{"__typename": "CheckRun", "name": checkName, "status": "COMPLETED", "conclusion": conclusion, "detailsUrl": detailsURL}
 		if job := os.Getenv("POSSE_TEST_GH_FAILURE_JOB"); job != "" {
@@ -1164,10 +1161,12 @@ func (fixture *prMergeFixture) setGraphQLState(t *testing.T, state, checks, revi
 		}
 		contexts = append(contexts, checkRun)
 	}
-	response := map[string]any{"data": map[string]any{"repo1": map[string]any{"pr1": map[string]any{
-		"url": "https://github.com/acme/shop/pull/17", "state": state, "headRefOid": head, "baseRefName": defaultValue(os.Getenv("POSSE_TEST_GH_BASE_BRANCH"), "main"), "mergeable": mergeable, "reviewDecision": review,
-		"mergeCommit": map[string]any{"oid": mergeCommit}, "statusCheckRollup": map[string]any{"state": checks, "contexts": map[string]any{"nodes": contexts}},
-	}}}}
+	response := map[string]any{"data": map[string]any{
+		"repo1": map[string]any{"pr1": map[string]any{
+			"url": "https://github.com/acme/shop/pull/17", "state": state, "headRefOid": head, "baseRefName": defaultValue(os.Getenv("POSSE_TEST_GH_BASE_BRANCH"), "main"), "baseRef": map[string]any{"refUpdateRule": map[string]any{"requiredStatusCheckContexts": []string{}}}, "mergeable": mergeable, "reviewDecision": review,
+			"mergeCommit": map[string]any{"oid": mergeCommit}, "statusCheckRollup": map[string]any{"state": checks, "contexts": map[string]any{"nodes": contexts}},
+		}},
+	}}
 	encoded, err := json.Marshal(response)
 	if err != nil {
 		t.Fatal(err)

@@ -282,6 +282,7 @@ func (s *Service) raiseMergeReady(ctx context.Context, db *store.DB, project sto
 		}
 		var heads []string
 		ready := false
+		noCI := false
 		for _, m := range members {
 			if !m.changed {
 				continue
@@ -296,6 +297,7 @@ func (s *Service) raiseMergeReady(ctx context.Context, db *store.DB, project sto
 				ready = false
 				break
 			}
+			noCI = noCI || decodeChecks(observation.Checks).NoCI
 			ready = true
 		}
 		if !ready || requireNoChangesRequested(ctx, db, task) != nil {
@@ -311,12 +313,16 @@ func (s *Service) raiseMergeReady(ctx context.Context, db *store.DB, project sto
 		}) {
 			continue
 		}
-		summary := s.unusedRoleSkillsSummary(ctx, db, project, task, task.Title+" is ready to merge "+shortHeads(heads))
+		readySummary := task.Title + " is ready to merge " + shortHeads(heads)
+		if noCI {
+			readySummary += "; no CI configured; needs the User's approval"
+		}
+		summary := s.unusedRoleSkillsSummary(ctx, db, project, task, readySummary)
 		data := map[string]any{"once_key": key, "heads": heads}
 		if len(members) == 1 && members[0].repo == nil {
 			data["head_sha"] = members[0].head
 		}
-		if err := db.RecordMergeReady(ctx, store.Notice{ProjectID: project.ID, TaskID: task.ID, Summary: summary, DataJSON: marshalJSON(data), CreatedAt: time.Now().UnixMilli()}, key, task.Title, cfg.Autonomy.Merge == "auto"); err != nil {
+		if err := db.RecordMergeReady(ctx, store.Notice{ProjectID: project.ID, TaskID: task.ID, Summary: summary, DataJSON: marshalJSON(data), CreatedAt: time.Now().UnixMilli()}, key, task.Title, cfg.Autonomy.Merge == "auto" && !noCI); err != nil {
 			return err
 		}
 	}

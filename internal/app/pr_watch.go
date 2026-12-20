@@ -22,10 +22,15 @@ import (
 // first failed-checks Notice of a head also queues one message to the Worker.
 
 type ghPullRequest struct {
-	URL               string                `json:"url"`
-	State             string                `json:"state"`
-	HeadRefOID        string                `json:"headRefOid"`
-	BaseRefName       string                `json:"baseRefName"`
+	URL         string `json:"url"`
+	State       string `json:"state"`
+	HeadRefOID  string `json:"headRefOid"`
+	BaseRefName string `json:"baseRefName"`
+	BaseRef     *struct {
+		RefUpdateRule *struct {
+			RequiredStatusCheckContexts []string `json:"requiredStatusCheckContexts"`
+		} `json:"refUpdateRule"`
+	} `json:"baseRef"`
 	Mergeable         string                `json:"mergeable"`
 	MergeStateStatus  string                `json:"mergeStateStatus"`
 	ReviewDecision    string                `json:"reviewDecision"`
@@ -46,6 +51,7 @@ type failedCheck struct {
 type checkSnapshot struct {
 	State    string        `json:"state"`
 	Running  bool          `json:"running,omitempty"`
+	NoCI     bool          `json:"no_ci,omitempty"`
 	Failures []failedCheck `json:"failures"`
 }
 
@@ -191,13 +197,13 @@ func (s *Service) observePullRequests(ctx context.Context, db *store.DB, project
 			failures = append(failures, err.Error())
 			continue
 		}
-		fields = append(fields, fmt.Sprintf(`pr%d: pullRequest(number: %d) { url state headRefOid baseRefName mergeable mergeStateStatus reviewDecision mergeCommit { oid }
+		fields = append(fields, fmt.Sprintf(`pr%d: pullRequest(number: %d) { url state headRefOid baseRefName baseRef { refUpdateRule { requiredStatusCheckContexts } } mergeable mergeStateStatus reviewDecision mergeCommit { oid }
     statusCheckRollup { state contexts(first: 100) { nodes { __typename ... on CheckRun { name status conclusion detailsUrl } ... on StatusContext { context state targetUrl } } } } }`, pr.task.Seq, number))
 	}
 	if len(fields) == 0 {
 		return observations, failures
 	}
-	query := fmt.Sprintf("query {\n  repo1: repository(owner: %s, name: %s) {\n    %s\n  }\n}", strconv.Quote(ref.Owner), strconv.Quote(ref.Repo), strings.Join(fields, "\n    "))
+	query := fmt.Sprintf("query {\n  repo1: repository(owner: %s, name: %s) { %s }\n}", strconv.Quote(ref.Owner), strconv.Quote(ref.Repo), strings.Join(fields, "\n    "))
 	output, stderr, commandErr := graphQLCommandOutput(ctx, group[0].project.Root, ref.Host, query)
 	var response struct {
 		Data struct {
@@ -242,7 +248,25 @@ func (s *Service) observePullRequests(ctx context.Context, db *store.DB, project
 		if pull == nil {
 			continue
 		}
+		noRequiredChecks := len(response.Errors) == 0 && pull.BaseRef != nil && (pull.BaseRef.RefUpdateRule == nil || len(pull.BaseRef.RefUpdateRule.RequiredStatusCheckContexts) == 0)
 		observation, err := makePRObservation(pr.task, pull, now)
+		if err == nil && noRequiredChecks {
+			var previous store.PRObservation
+			var previousErr error
+			if pr.repo == "" {
+				previous, previousErr = db.LatestPRObservation(ctx, pr.task.ID)
+			} else {
+				previous, previousErr = db.LatestMemberPRObservation(ctx, pr.task.ID, pr.repo)
+			}
+			if previousErr == nil && previous.HeadSHA == observation.HeadSHA {
+				previousChecks := decodeChecks(previous.Checks)
+				checks := decodeChecks(observation.Checks)
+				if previousChecks.State == "NO_CHECKS" && checks.State == "NO_CHECKS" && now.Sub(time.UnixMilli(previous.ObservedAt)) >= 10*time.Second {
+					checks.State, checks.NoCI = "SUCCESS", true
+					observation.Checks = marshalJSON(checks)
+				}
+			}
+		}
 		if err != nil {
 			failures = append(failures, pr.task.PRURL+": "+err.Error())
 			continue
@@ -315,6 +339,9 @@ func makePRObservation(task store.Task, pull *ghPullRequest, now time.Time) (sto
 		} else {
 			checks.Failures = []failedCheck{{Name: "required check rollup"}}
 		}
+	}
+	if checks.State != "FAILURE" && (pull.StatusCheckRollup == nil || len(pull.StatusCheckRollup.Contexts.Nodes) == 0) {
+		checks.State = "NO_CHECKS"
 	}
 	sort.Slice(checks.Failures, func(i, j int) bool { return checks.Failures[i].Name < checks.Failures[j].Name })
 	mergeCommit := ""

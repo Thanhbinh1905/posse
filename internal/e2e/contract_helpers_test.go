@@ -214,10 +214,10 @@ func (f *contractFixture) forge(t *testing.T, state, head, merged string) {
 	t.Helper()
 	pull := map[string]any{
 		"url":   "https://github.com/acme/shop/pull/17",
-		"state": state, "headRefOid": head, "baseRefName": "main",
+		"state": state, "headRefOid": head, "baseRefName": "main", "baseRef": map[string]any{"refUpdateRule": map[string]any{"requiredStatusCheckContexts": []string{}}},
 		"mergeable": "MERGEABLE", "reviewDecision": "APPROVED",
 		"mergeCommit":       map[string]any{"oid": merged},
-		"statusCheckRollup": map[string]any{"state": "SUCCESS", "contexts": map[string]any{"nodes": []any{}}},
+		"statusCheckRollup": map[string]any{"state": "SUCCESS", "contexts": map[string]any{"nodes": []any{map[string]any{"__typename": "CheckRun", "status": "COMPLETED", "conclusion": "SUCCESS"}}}},
 	}
 	data, err := json.Marshal(map[string]any{"data": map[string]any{"repo1": map[string]any{"pr1": pull}}})
 	if err != nil {
