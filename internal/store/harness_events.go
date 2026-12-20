@@ -29,6 +29,34 @@ func (db *DB) RecordTaskEvent(ctx context.Context, task Task, kind string) error
 	return err
 }
 
+func (db *DB) RecordCodexHookReviewWait(ctx context.Context, taskID int64, paneID string) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	now := time.Now().UnixMilli()
+	result, err := tx.ExecContext(ctx, `INSERT INTO events(received_at,source,kind,project_id,task_id,pane_id,data_json)
+ SELECT ?, 'posse', 'approval_wait', t.project_id, t.id, ?, '{"screen":"codex_hook_review"}' FROM tasks t
+ WHERE t.id=? AND NOT EXISTS(SELECT 1 FROM events e WHERE e.task_id=t.id AND e.source='posse' AND e.kind='approval_wait'
+  AND json_extract(e.data_json,'$.screen')='codex_hook_review'
+  AND e.id>COALESCE((SELECT MAX(s.id) FROM events s WHERE s.task_id=t.id AND s.kind='turn_start'),0))`, now, paneID, taskID)
+	if err != nil {
+		return err
+	}
+	inserted, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if inserted == 0 {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE tasks SET agent_status='waiting', agent_status_since=? WHERE id=?`, now, taskID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 func (db *DB) RecordHarnessEvent(ctx context.Context, source, kind, skill, project, task, pane, payload string) error {
 	var projectID, taskID sql.NullInt64
 	_ = db.QueryRowContext(ctx, `SELECT id FROM projects WHERE name=?`, project).Scan(&projectID)
