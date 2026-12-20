@@ -68,7 +68,7 @@ func TestPublishRefusesRewriteWithoutApprovalAndPushesApprovedRewrite(t *testing
 		t.Fatalf("rewrite without a quote: exit=%d output=%s", code, output)
 	}
 
-	if code, output, stderr := f.run("publish", "--rewrite", "--user-approved", rewriteQuote, "Worker completion summary"); code != 0 {
+	if code, output, stderr := f.run("publish", "--rewrite", "--user-approved", rewriteQuote, "Worker completion summary"); code != 0 || !strings.Contains(output, "rewritten: true") || !strings.Contains(output, "Include the rewritten PR head in the Worker done summary") {
 		t.Fatalf("approved rewrite: %d %s %s", code, output, stderr)
 	}
 	if got := f.originHead(t); got != newHead {

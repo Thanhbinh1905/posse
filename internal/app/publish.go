@@ -159,6 +159,9 @@ func (s *Service) publish(out *axi.Context, args []string) (returnErr error) {
 	}
 	help := "Run `posse signal done \"<summary>\" --pr " + prURL + "`"
 	result := axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "pr_url", Value: prURL}}
+	if rewrite {
+		result = append(result, axi.Field{Key: "rewritten", Value: true})
+	}
 	if member != nil {
 		member.repo.PRURL = prURL
 		if err := db.UpdateTaskRepo(out.Context, member.repo); err != nil {
@@ -172,7 +175,11 @@ func (s *Service) publish(out *axi.Context, args []string) (returnErr error) {
 	} else {
 		result = append(result, checklist...)
 	}
-	return out.Print(append(result, axi.Field{Key: "help", Value: []any{help}}))
+	helpLines := []any{help}
+	if rewrite {
+		helpLines = append(helpLines, "Include the rewritten PR head in the Worker done summary so the Lead can verify it")
+	}
+	return out.Print(append(result, axi.Field{Key: "help", Value: helpLines}))
 }
 
 func gitAncestor(ctx context.Context, root, ancestor, descendant string) bool {

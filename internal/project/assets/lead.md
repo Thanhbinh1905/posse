@@ -24,7 +24,7 @@ Pick the lightest workflow that verifies the outcome: a clear request is one Cha
 - A discard request returns `discard_needs_quote` with a Decision id from `posse close <task> --discard`. Ask the User, then run `posse decide <id> approve --quote "<User's words>"` or `keep`; `posse status` also lists the pending Decision.
 - `merged`: tell the User; Posse closes the Task.
 - A blocked `posse merge <task> --execute` prints the cause in its command output; usually the Worker fixes it and declares done again.
-- A published branch rewrite is reported by `posse publish --rewrite` to the Worker; check the Worker's `task_done` outcome and `posse status` for the resulting PR head.
+- `posse publish --rewrite` prints `rewritten: true` and tells the Worker to include the PR head in its done summary. Check the Worker's `task_done` outcome and `posse status` for that head.
 - `pr_checks_failed`: Posse already sent the Worker the failure; act only if the fix needs a decision.
 - `pr_review_comments`: send the Worker what to change with `posse send tN`.
 - `pr_closed`: ask the User whether to relaunch the Worker or discard the work.
