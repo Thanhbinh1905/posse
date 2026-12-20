@@ -25,6 +25,7 @@ type Candidate struct {
 
 type ProfileError struct {
 	Code       string
+	Kind       string
 	Message    string
 	Candidates []Candidate
 }
@@ -59,7 +60,7 @@ var Precedence = []string{
 	"3. Rules apply when their type equals the Task type or they have no type, from the Project and the global config alike.",
 	"4. The default tier is the first non-empty one of: unconditional rules of the Task type, unconditional rules with no type, dispatch.default (the Project value replaces the global one).",
 	"5. Posse never evaluates `when`. With no applicable conditional rule, a default tier of one rule naming one Profile is used.",
-	"6. Otherwise profile_required lists the conditional candidates in config order (Project before global), then the default tier marked default. The Lead passes --profile.",
+	"6. Otherwise config_invalid lists the conditional candidates in config order (Project before global), then the default tier marked default. The Lead passes --profile.",
 	"7. With no Dispatch Rules and no dispatch.default, the Profile is inherited from the Lead per defaults.dispatch_inheritance.",
 }
 
@@ -79,7 +80,7 @@ func Resolve(cfg config.Config, taskType, requested string) (Resolution, error) 
 	resolve := func(name, rule string) (Resolution, error) {
 		profile, found := cfg.Profiles[name]
 		if !found {
-			return Resolution{}, &ProfileError{Code: "profile_unknown", Message: fmt.Sprintf("unknown Profile %q", name)}
+			return Resolution{}, &ProfileError{Code: "config_invalid", Kind: "unknown_profile", Message: fmt.Sprintf("unknown Profile %q", name)}
 		}
 		if kind := cfg.Kinds[profile.Kind]; kind.Disabled {
 			return Resolution{}, disabledKindError(profile.Kind, name)
@@ -128,7 +129,7 @@ func Resolve(cfg config.Config, taskType, requested string) (Resolution, error) 
 		defaults = []Candidate{{Profile: cfg.DispatchDefault.Use, Scope: "dispatch.default", Source: cfg.DispatchDefault.Source, Default: true}}
 	}
 	if candidates := append(conditional, defaults...); len(candidates) > 0 {
-		return Resolution{}, &ProfileError{Code: "profile_required", Message: "multiple Dispatch Rules could apply; choose a Profile", Candidates: candidates}
+		return Resolution{}, &ProfileError{Code: "config_invalid", Kind: "profile_required", Message: "multiple Dispatch Rules could apply; choose a Profile", Candidates: candidates}
 	}
 	if len(cfg.Dispatch) == 0 && cfg.Lead.Kind != "" {
 		if _, ok := cfg.Kinds[cfg.Lead.Kind]; ok {
@@ -145,7 +146,7 @@ func Resolve(cfg config.Config, taskType, requested string) (Resolution, error) 
 			return Resolution{Profile: "implicit:" + cfg.Lead.Kind, Rule: rule, Resolved: config.Profile{Kind: cfg.Lead.Kind}}, nil
 		}
 	}
-	return Resolution{}, &ProfileError{Code: "profile_required", Message: "no Dispatch Rule matches and dispatch.default.use is not configured"}
+	return Resolution{}, &ProfileError{Code: "config_invalid", Kind: "profile_required", Message: "no Dispatch Rule matches and dispatch.default.use is not configured"}
 }
 
 func disabledKindError(kind, profile string) *ProfileError {
@@ -154,7 +155,8 @@ func disabledKindError(kind, profile string) *ProfileError {
 		message = fmt.Sprintf("Profile %q uses agent kind %q, which is disabled for new dispatch", profile, kind)
 	}
 	return &ProfileError{
-		Code:    "kind_disabled",
+		Code:    "config_invalid",
+		Kind:    "kind_disabled",
 		Message: message,
 	}
 }

@@ -86,11 +86,11 @@ func TestDisabledKindsRefuseNewDispatchButRemainReadable(t *testing.T) {
 		name           string
 		requested      string
 		defaultProfile string
-		wantCode       string
+		wantKind       string
 	}{
-		{name: "implicit Lead kind", wantCode: "kind_disabled"},
-		{name: "explicit Profile", requested: "worker", wantCode: "kind_disabled"},
-		{name: "configured default", defaultProfile: "worker", wantCode: "kind_disabled"},
+		{name: "implicit Lead kind", wantKind: "kind_disabled"},
+		{name: "explicit Profile", requested: "worker", wantKind: "kind_disabled"},
+		{name: "configured default", defaultProfile: "worker", wantKind: "kind_disabled"},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			cfg.DispatchDefault.Use = testCase.defaultProfile
@@ -100,8 +100,8 @@ func TestDisabledKindsRefuseNewDispatchButRemainReadable(t *testing.T) {
 			}
 			_, err := Resolve(cfg, "change", requested)
 			profileError, ok := err.(*ProfileError)
-			if !ok || profileError.Code != testCase.wantCode {
-				t.Fatalf("Resolve error = %#v, want %s", err, testCase.wantCode)
+			if !ok || profileError.Code != "config_invalid" || profileError.Kind != testCase.wantKind {
+				t.Fatalf("Resolve error = %#v, want config_invalid/%s", err, testCase.wantKind)
 			}
 		})
 	}
@@ -388,7 +388,7 @@ func TestResolveAsksForProfileWhenWhenRulesCompete(t *testing.T) {
 	}
 	_, err := Resolve(cfg, "change", "")
 	profileError, ok := err.(*ProfileError)
-	if !ok || profileError.Code != "profile_required" || len(profileError.Candidates) != 2 {
+	if !ok || profileError.Code != "config_invalid" || profileError.Kind != "profile_required" || len(profileError.Candidates) != 2 {
 		t.Fatalf("expected Profile choice, got %#v", err)
 	}
 }

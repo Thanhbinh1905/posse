@@ -145,11 +145,11 @@ func (e *Error) Unwrap() error { return e.Cause }
 
 func (c *Client) Call(ctx context.Context, method string, params map[string]any) (json.RawMessage, error) {
 	if method == "" {
-		return nil, &Error{Code: "invalid_method", Message: "method cannot be empty"}
+		return nil, &Error{Code: "herdr_failed", Message: "method cannot be empty"}
 	}
 	path := c.socketPath()
 	if runtime.GOOS == "windows" {
-		return nil, &Error{Code: "unsupported_transport", Message: "Windows named pipe transport is not implemented"}
+		return nil, &Error{Code: "herdr_failed", Message: "Windows named pipe transport is not implemented"}
 	}
 	callCtx, cancel := requestContext(ctx, method)
 	defer cancel()
@@ -174,13 +174,13 @@ func (c *Client) Call(ctx context.Context, method string, params map[string]any)
 	}
 	var response APIResponse
 	if err := json.Unmarshal(line, &response); err != nil {
-		return nil, &Error{Code: "invalid_response", Message: "Herdr returned invalid JSON", Cause: err}
+		return nil, &Error{Code: "herdr_failed", Message: "Herdr returned invalid JSON", Cause: err}
 	}
 	if response.Error != nil {
 		return nil, &Error{Code: response.Error.Code, Message: response.Error.Message}
 	}
 	if response.ID != id {
-		return nil, &Error{Code: "invalid_response", Message: "Herdr response id did not match request"}
+		return nil, &Error{Code: "herdr_failed", Message: "Herdr response id did not match request"}
 	}
 	if len(response.Result) == 0 {
 		return json.RawMessage(`{}`), nil
@@ -229,13 +229,13 @@ func decodeSnapshot(result json.RawMessage) (Snapshot, error) {
 		Snapshot json.RawMessage `json:"snapshot"`
 	}
 	if err := json.Unmarshal(result, &envelope); err != nil {
-		return Snapshot{}, &Error{Code: "invalid_response", Message: "could not decode session.snapshot", Cause: err}
+		return Snapshot{}, &Error{Code: "herdr_failed", Message: "could not decode session.snapshot", Cause: err}
 	}
 	if len(envelope.Snapshot) > 0 {
 		result = envelope.Snapshot
 	}
 	if err := json.Unmarshal(result, &snapshot); err != nil {
-		return Snapshot{}, &Error{Code: "invalid_response", Message: "could not decode session.snapshot", Cause: err}
+		return Snapshot{}, &Error{Code: "herdr_failed", Message: "could not decode session.snapshot", Cause: err}
 	}
 	if snapshot.Protocol == 0 {
 		snapshot.Protocol = snapshot.ProtocolVersion
@@ -267,7 +267,7 @@ func (c *Client) Status(ctx context.Context) (Status, error) {
 	}
 	var status Status
 	if err := json.Unmarshal(output, &status); err != nil {
-		return Status{}, &Error{Code: "invalid_response", Message: "could not decode herdr status", Cause: err}
+		return Status{}, &Error{Code: "herdr_failed", Message: "could not decode herdr status", Cause: err}
 	}
 	return status, nil
 }
@@ -284,7 +284,7 @@ func (c *Client) CheckProtocol(ctx context.Context) error {
 			return
 		}
 		if status.Protocol < MinimumProtocol || !status.Compatible {
-			c.protocolErr = &Error{Code: "herdr_protocol_incompatible", Message: fmt.Sprintf("posse requires Herdr protocol %d or newer; server reports %d", MinimumProtocol, status.Protocol)}
+			c.protocolErr = &Error{Code: "herdr_failed", Message: fmt.Sprintf("posse requires Herdr protocol %d or newer; server reports %d", MinimumProtocol, status.Protocol)}
 		}
 	})
 	return c.protocolErr
