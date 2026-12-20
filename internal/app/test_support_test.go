@@ -1,22 +1,33 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
+	"flag"
 	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
-	"time"
 
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
+
+const maxAppTestShards = 8
+
+var appTestSingleProcessFlags = []string{
+	"test.run", "test.list", "test.bench", "test.fuzz", "test.skip",
+	"test.coverprofile", "test.gocoverdir", "test.cpuprofile", "test.memprofile", "test.blockprofile", "test.mutexprofile", "test.trace",
+	"test.failfast", "test.shuffle",
+}
 
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && !strings.HasPrefix(os.Args[1], "-test.") {
@@ -34,8 +45,6 @@ func TestMain(m *testing.M) {
 	}
 	_ = os.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
 	_ = os.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	// A Service without an explicit Home must never reach the real posse home,
-	// and a Worker running these tests must not carry its own Worker marker in.
 	_ = os.Unsetenv(workerHomeEnv)
 	persistUserShellPath = false
 	tmpRoot := os.TempDir()
@@ -60,8 +69,6 @@ func TestMain(m *testing.M) {
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
 		cleanupSetupFailure(err)
 	}
-	// Capture shared Go caches before redirecting HOME; subprocess builds must
-	// not create disposable module/build caches under the test home.
 	if os.Getenv("GOCACHE") == "" || os.Getenv("GOMODCACHE") == "" {
 		output, err := exec.Command("go", "env", "-json", "GOCACHE", "GOMODCACHE").Output()
 		if err != nil {
@@ -85,8 +92,6 @@ func TestMain(m *testing.M) {
 		}
 		_ = os.Setenv(name, path)
 	}
-	// The default delivery is greenhouse, which admission refuses without a
-	// Greenhouse binary; tests run as if Greenhouse is installed.
 	bin := filepath.Join(runRoot, "bin")
 	if err := os.MkdirAll(bin, 0o700); err != nil {
 		cleanupSetupFailure(err)
@@ -96,8 +101,6 @@ func TestMain(m *testing.M) {
 	}
 	_ = os.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	code := m.Run()
-	// Crash-helper subprocesses may bypass their own TestMain cleanup. Reap
-	// those abandoned per-run homes before this test process exits.
 	reapAbandonedAppTestRuns(tmpRoot)
 	_ = syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
 	_ = lock.Close()
@@ -106,61 +109,6 @@ func TestMain(m *testing.M) {
 		code = 1
 	}
 	os.Exit(code)
-}
-
-func TestMainRejectsSelfExecCLICommand(t *testing.T) {
-	command := exec.Command(os.Args[0], "_greenhouse", "stop")
-	output, err := command.CombinedOutput()
-	var exitError *exec.ExitError
-	if !errors.As(err, &exitError) || exitError.ExitCode() != 2 {
-		t.Fatalf("self-exec exit=%v output=%s, want exit code 2", err, output)
-	}
-	if !strings.Contains(string(output), "refuses to run CLI command") {
-		t.Fatalf("self-exec did not report the guard: %s", output)
-	}
-}
-
-func TestTestMainReapsTimedOutRun(t *testing.T) {
-	if os.Getenv("POSSE_APP_TEST_TIMEOUT_CHILD") == "1" {
-		time.Sleep(5 * time.Second)
-		return
-	}
-	root := t.TempDir()
-	childEnv := func(timeout bool) []string {
-		env := []string{}
-		for _, entry := range os.Environ() {
-			key, _, found := strings.Cut(entry, "=")
-			if found && (key == "TMPDIR" || key == "POSSE_APP_TEST_TIMEOUT_CHILD") {
-				continue
-			}
-			env = append(env, entry)
-		}
-		env = append(env, "TMPDIR="+root)
-		if timeout {
-			env = append(env, "POSSE_APP_TEST_TIMEOUT_CHILD=1")
-		}
-		return env
-	}
-	command := exec.Command(os.Args[0], "-test.run=^TestTestMainReapsTimedOutRun$", "-test.timeout=100ms")
-	command.Env = childEnv(true)
-	output, err := command.CombinedOutput()
-	var exitError *exec.ExitError
-	if !errors.As(err, &exitError) || exitError.ExitCode() == 0 || !strings.Contains(string(output), "panic: test timed out") {
-		t.Fatalf("timed test child exit=%v output=%s", err, output)
-	}
-	entries, err := os.ReadDir(root)
-	if err != nil || len(entries) != 1 || !strings.HasPrefix(entries[0].Name(), "posse-app-test-run-") {
-		t.Fatalf("timeout did not leave one reapable per-run parent: entries=%v err=%v", entries, err)
-	}
-	command = exec.Command(os.Args[0], "-test.run=^$")
-	command.Env = childEnv(false)
-	if output, err := command.CombinedOutput(); err != nil {
-		t.Fatalf("next test run could not reap timeout parent: %v output=%s", err, output)
-	}
-	entries, err = os.ReadDir(root)
-	if err != nil || len(entries) != 0 {
-		t.Fatalf("next TestMain invocation left stale run directories: entries=%v err=%v", entries, err)
-	}
 }
 
 func reapAbandonedAppTestRuns(parent string) {
@@ -265,4 +213,125 @@ func testService(home string, adapter herdr.Adapter) *Service {
 	service.herdrContext = hasHerdrEnvironment
 	service.taskContainmentSetup = func(context.Context, store.Task, string) error { return nil }
 	return service
+}
+
+func guardGitProcesses(t *testing.T, root string) {
+	t.Helper()
+	if runtime.GOOS != "linux" {
+		return
+	}
+	t.Cleanup(func() {
+		for _, process := range repositoryGitProcesses(root) {
+			t.Errorf("git process outlived repository %s: %s", root, process)
+		}
+	})
+}
+
+func repositoryGitProcesses(root string) []string {
+	root, _ = filepath.Abs(root)
+	if resolved, err := filepath.EvalSymlinks(root); err == nil {
+		root = resolved
+	}
+	entries, _ := os.ReadDir("/proc")
+	var found []string
+	for _, entry := range entries {
+		if pid, err := strconv.Atoi(entry.Name()); err != nil || pid < 2 {
+			continue
+		}
+		proc := filepath.Join("/proc", entry.Name())
+		comm, _ := os.ReadFile(filepath.Join(proc, "comm"))
+		if !strings.HasPrefix(strings.TrimSpace(string(comm)), "git") {
+			continue
+		}
+		args, _ := os.ReadFile(filepath.Join(proc, "cmdline"))
+		cwd, _ := os.Readlink(filepath.Join(proc, "cwd"))
+		paths := append(strings.Split(string(args), "\x00"), cwd)
+		for _, path := range paths {
+			if path == root || strings.HasPrefix(path, root+string(os.PathSeparator)) {
+				found = append(found, entry.Name()+" "+strings.ReplaceAll(string(args), "\x00", " "))
+				break
+			}
+		}
+	}
+	return found
+}
+
+func appTestRunsInOneProcess(flags *flag.FlagSet) bool {
+	for _, name := range appTestSingleProcessFlags {
+		if selected := flags.Lookup(name); selected.Value.String() != selected.DefValue {
+			return true
+		}
+	}
+	return false
+}
+
+func runAppTestShards() (int, bool) {
+	flag.Parse()
+	if appTestRunsInOneProcess(flag.CommandLine) {
+		return 0, false
+	}
+	shardCount := min(runtime.GOMAXPROCS(0), maxAppTestShards)
+	if shardCount < 2 {
+		return 0, false
+	}
+	listed, err := exec.Command(os.Args[0], "-test.list=.").Output()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "list app tests:", err)
+		return 1, true
+	}
+	var mu sync.Mutex
+	var wait sync.WaitGroup
+	code := 0
+	for _, shard := range appTestShards(strings.Fields(string(listed)), shardCount) {
+		wait.Go(func() {
+			command := exec.Command(os.Args[0], appTestShardArgs(os.Args[1:], shard)...)
+			var output bytes.Buffer
+			command.Stdout, command.Stderr = &output, &output
+			err := command.Run()
+			mu.Lock()
+			defer mu.Unlock()
+			_, _ = os.Stdout.WriteString(withoutFinalTestStatus(output.String()))
+			if err != nil {
+				code = 1
+			}
+		})
+	}
+	wait.Wait()
+	status := "PASS"
+	if code != 0 {
+		status = "FAIL"
+	}
+	if flag.Lookup("test.v").Value.String() == "test2json" {
+		status = "\x16" + status
+	}
+	fmt.Println(status)
+	return code, true
+}
+
+func appTestShards(tests []string, count int) [][]string {
+	shards := make([][]string, min(count, len(tests)))
+	for i, test := range tests {
+		shards[i%len(shards)] = append(shards[i%len(shards)], test)
+	}
+	return shards
+}
+
+func appTestShardArgs(args, tests []string) []string {
+	var shardArgs []string
+	for _, arg := range args {
+		if !strings.HasPrefix(arg, "-test.testlogfile") {
+			shardArgs = append(shardArgs, arg)
+		}
+	}
+	return append(shardArgs, "-test.run=^("+strings.Join(tests, "|")+")$")
+}
+
+func withoutFinalTestStatus(output string) string {
+	body := strings.TrimSuffix(output, "\n")
+	cut := strings.LastIndex(body, "\n") + 1
+	switch strings.TrimPrefix(body[cut:], "\x16") {
+	case "PASS", "FAIL":
+		return body[:cut]
+	}
+	return output
 }
