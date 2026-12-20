@@ -29,7 +29,6 @@ func TestWatchRuntimeDiscoversAndTearsDownMergedPR(t *testing.T) {
 	f.writeGraphQL(t, "pr1", "MERGED", "SUCCESS", "APPROVED", "MERGEABLE", merge, candidate.GatedSHA)
 	// No Lead command drives this reconcile. The hidden Project Watch observes the merge.
 	f.waitTaskState(t, "t1", stateTornDown)
-	assertNoValidationFixRound(t, f, "t1", "gate")
 	f.requireNotice(t, "t1", "pr_merged")
 }
 
@@ -78,19 +77,6 @@ func TestMergedPRHasExactlyOneVisibleTeardownReason(t *testing.T) {
 	}
 	if content, err := os.ReadFile(filepath.Join(candidate.WorktreePath, "untracked.txt")); err != nil || string(content) != "orphan" {
 		t.Fatalf("untracked work was lost: %q %v", content, err)
-	}
-	assertNoValidationFixRound(t, f, "t1", "gate")
-}
-
-func assertNoValidationFixRound(t *testing.T, f *prLifecycleFixture, taskID, kind string) {
-	t.Helper()
-	task := f.mustTask(t, taskID)
-	var count int
-	if err := f.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM validation_fix_rounds WHERE ship_task_id=? AND kind=?`, task.ID, kind).Scan(&count); err != nil {
-		t.Fatal(err)
-	}
-	if count != 0 {
-		t.Fatalf("merged PR queued %s fix rounds after merge: %d", kind, count)
 	}
 }
 

@@ -34,7 +34,7 @@ func TestHistoricalWorkflowRunHomeStillOpensAndRemovedConfigWarns(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE tasks SET plan_json=?,workflow_run_id='w1' WHERE project_id=? AND seq=1`, historical, fixture.project.ID); err != nil {
+	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE tasks SET plan_json=? WHERE project_id=? AND seq=1`, historical, fixture.project.ID); err != nil {
 		t.Fatal(err)
 	}
 	if output := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "status", "t1", "--full"); !strings.Contains(output, "Legacy workflow task") {

@@ -23,7 +23,7 @@ import (
 	"github.com/thanhbinh1905/posse/internal/app"
 )
 
-func TestOfficial014HomeRefusesDirectUpgradeBeforeV033(t *testing.T) {
+func TestOfficial014HomeIsRefusedAsPreBaseline(t *testing.T) {
 	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
 		t.Skip("official v0.14.0 release fixture is Linux amd64")
 	}
@@ -42,7 +42,7 @@ func TestOfficial014HomeRefusesDirectUpgradeBeforeV033(t *testing.T) {
 	command := exec.Command(f.binary, "config", "set", "defaults.delivery", "pr")
 	command.Dir, command.Env = f.repo, env
 	output, err := command.CombinedOutput()
-	if err == nil || !strings.Contains(string(output), "update to posse v0.33.0 first") {
+	if err == nil || !strings.Contains(string(output), "from before the baseline; this posse converts only version") {
 		t.Fatalf("current binary did not refuse the official v0.14.0 home: err=%v output=%s", err, output)
 	}
 }
@@ -84,33 +84,6 @@ func runReleaseCLI(t *testing.T, binary, cwd string, env []string, args ...strin
 	return code, string(output)
 }
 
-func makeUpdateTestRelease(t *testing.T, binaryPath, tag string) testReleaseAsset {
-	t.Helper()
-	binary, err := os.ReadFile(binaryPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var archive bytes.Buffer
-	gz := gzip.NewWriter(&archive)
-	tarball := tar.NewWriter(gz)
-	archiveName := fmt.Sprintf("posse_%s_%s_%s.tar.gz", strings.TrimPrefix(tag, "v"), runtime.GOOS, runtime.GOARCH)
-	if err := tarball.WriteHeader(&tar.Header{Name: "posse", Mode: 0o755, Size: int64(len(binary)), Typeflag: tar.TypeReg}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tarball.Write(binary); err != nil {
-		t.Fatal(err)
-	}
-	if err := tarball.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := gz.Close(); err != nil {
-		t.Fatal(err)
-	}
-	archiveBytes := archive.Bytes()
-	checksum := sha256.Sum256(archiveBytes)
-	return testReleaseAsset{tag: tag, archive: archiveBytes, archiveName: archiveName, checksum: hex.EncodeToString(checksum[:])}
-}
-
 func downloadOfficialReleaseBinary(t *testing.T, root, tag string) string {
 	t.Helper()
 	asset := downloadOfficialReleaseAsset(t, tag)
@@ -149,6 +122,13 @@ func downloadOfficialReleaseBinary(t *testing.T, root, tag string) string {
 	}
 	t.Fatalf("official %s release archive does not contain posse", tag)
 	return ""
+}
+
+type testReleaseAsset struct {
+	tag         string
+	archive     []byte
+	archiveName string
+	checksum    string
 }
 
 func downloadOfficialReleaseAsset(t *testing.T, tag string) testReleaseAsset {

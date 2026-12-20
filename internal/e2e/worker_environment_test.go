@@ -29,7 +29,6 @@ func TestUserShellFixturesIgnoreWorkerEnvironment(t *testing.T) {
 	}
 	tests := []string{
 		"TestNoMistakesConfigNamesFileKeyAndReplacement",
-		"TestUpdateRefusesWhileALiveTaskHasANoMistakesPlan",
 	}
 	pattern := "^(" + strings.Join(tests, "|") + ")$"
 	dir := t.TempDir()

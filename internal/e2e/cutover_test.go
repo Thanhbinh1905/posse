@@ -55,6 +55,8 @@ func TestCutoverImportsOpenStateAndRollbackRestoresArchive(t *testing.T) {
 	if err := os.Symlink(herdrBinary, filepath.Join(binDir, "herdr")); err != nil {
 		t.Fatal(err)
 	}
+	stable := filepath.Join(newFixtureRootAt(t, "/var/tmp", fixturePrefix("installed-")), "posse")
+	copyFile(t, binary, stable)
 	env := isolatedE2EEnv(t, root)
 	env = setEnv(env, "POSSE_TEST_ROOT", root)
 	env = setEnv(env, "PATH", binDir+":/usr/bin:/bin")
@@ -81,11 +83,11 @@ func TestCutoverImportsOpenStateAndRollbackRestoresArchive(t *testing.T) {
 		t.Logf("old posse status --all, open Tasks:\n%s", before)
 	}
 
-	preview := runPosse(t, binary, root, env, "update", "--integrations", "--check", "--human", "--binary", binary)
+	preview := runPosse(t, binary, root, env, "update", "--integrations", "--check", "--human", "--binary", stable)
 	if !strings.Contains(preview, fmt.Sprintf("Posse database: will be converted from schema version %d", store.CutoverSourceVersion)) {
 		t.Fatalf("setup preview does not announce the cutover:\n%s", preview)
 	}
-	applied := runPosse(t, binary, root, env, "update", "--integrations", "--human", "--binary", binary)
+	applied := runPosse(t, binary, root, env, "update", "--integrations", "--human", "--binary", stable)
 	t.Logf("posse update --integrations --human:\n%s", applied)
 	for _, line := range []string{"✓  Posse database: converted to the baseline schema", "archived ", "imported projects "} {
 		if !strings.Contains(applied, line) {
@@ -123,7 +125,7 @@ func TestCutoverImportsOpenStateAndRollbackRestoresArchive(t *testing.T) {
 	if before != "" && before != after {
 		t.Fatalf("open Tasks in posse status differ:\nbefore:\n%s\nafter:\n%s", before, after)
 	}
-	if again := runPosse(t, binary, root, env, "update", "--integrations", "--check", "--human", "--binary", binary); strings.Contains(again, "Posse database") {
+	if again := runPosse(t, binary, root, env, "update", "--integrations", "--check", "--human", "--binary", stable); strings.Contains(again, "Posse database") {
 		t.Fatalf("a converted home still plans a cutover:\n%s", again)
 	}
 	if err := daemon.Stop(context.Background(), home); err != nil {
@@ -400,7 +402,9 @@ func TestPreBaselineHomeAtAnotherVersionIsRefused(t *testing.T) {
 		}
 	}
 	want := fmt.Sprintf("schema version 54, from before the baseline; this posse converts only version %d", store.CutoverSourceVersion)
-	for _, args := range [][]string{{"status", "--all"}, {"update", "--integrations", "--check"}} {
+	stable := filepath.Join(newFixtureRootAt(t, "/var/tmp", fixturePrefix("installed-")), "posse")
+	copyFile(t, f.binary, stable)
+	for _, args := range [][]string{{"status", "--all"}, {"update", "--integrations", "--check", "--binary", stable}} {
 		command := exec.Command(f.binary, args...)
 		command.Dir, command.Env = f.repo, f.leadEnv
 		output, err := command.CombinedOutput()
