@@ -36,10 +36,25 @@ func TestContractResearchReport(t *testing.T) {
 		filepath.Join(f.home, "projects", "shop", "tasks", "t999"),
 		filepath.Join(f.home, "projects", "ghost", "tasks", "t100"),
 	}
+	old := time.Now().Add(-11 * time.Minute)
 	for _, orphan := range orphans {
 		if err := os.MkdirAll(orphan, 0o700); err != nil {
 			t.Fatal(err)
 		}
+		if err := os.Chtimes(orphan, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	freshOrphan := filepath.Join(f.home, "projects", "shop", "tasks", "t998")
+	if err := os.MkdirAll(freshOrphan, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	poolFile := filepath.Join(f.home, "pool", "obs-backend", "readonly")
+	if err := os.MkdirAll(filepath.Dir(poolFile), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(poolFile, []byte("owned by fixture\n"), 0o400); err != nil {
+		t.Fatal(err)
 	}
 	f.ok(t, f.repo, f.leadEnv, "status", "t1")
 	for _, orphan := range orphans {
@@ -47,9 +62,16 @@ func TestContractResearchReport(t *testing.T) {
 			_, err := os.Stat(orphan)
 			return os.IsNotExist(err)
 		}) {
-			t.Fatalf("orphan Task directory remains: %s", orphan)
+			t.Fatalf("old orphan Task directory remains: %s", orphan)
 		}
 	}
+	if _, err := os.Stat(freshOrphan); err != nil {
+		t.Fatalf("recent Task directory was not protected from the admission race: %v", err)
+	}
+	if _, err := os.Stat(poolFile); !os.IsNotExist(err) {
+		t.Fatalf("read-only fake pool file remains: %v", err)
+	}
+
 	report := filepath.Join(task.Worktree, "findings.md")
 	const findings = "# Research result\n\nThe CLI preserves the core loop.\n"
 	contractWrite(t, report, findings, 0600)

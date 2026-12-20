@@ -93,6 +93,16 @@ func removeTree(path string) error {
 	return os.RemoveAll(path)
 }
 
+func removeTreesBestEffort(paths []string) error {
+	var failures []error
+	for _, path := range paths {
+		if err := removeTree(path); err != nil {
+			failures = append(failures, fmt.Errorf("remove %s: %w", path, err))
+		}
+	}
+	return errors.Join(failures...)
+}
+
 func maintainTornDownTasks(ctx context.Context, db *store.DB, home string, project store.Project, retention time.Duration, now time.Time) error {
 	projects, err := db.Projects(ctx)
 	if err != nil {
@@ -116,6 +126,8 @@ func maintainTornDownTasks(ctx context.Context, db *store.DB, home string, proje
 		}
 	}
 	projectsRoot := filepath.Join(home, "projects")
+	var maintenanceErr error
+	var orphans []string
 	projectDirs, err := os.ReadDir(projectsRoot)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
@@ -140,13 +152,24 @@ func maintainTornDownTasks(ctx context.Context, db *store.DB, home string, proje
 			if _, err := strconv.Atoi(name[1:]); err != nil {
 				continue
 			}
-			if _, exists := known[projectDir.Name()][name]; !exists {
-				if err := removeTree(filepath.Join(taskRoot, name)); err != nil {
-					return err
-				}
+			if _, exists := known[projectDir.Name()][name]; exists {
+				continue
 			}
+			info, err := entry.Info()
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				maintenanceErr = errors.Join(maintenanceErr, fmt.Errorf("inspect orphan Task directory %s: %w", filepath.Join(taskRoot, name), err))
+				continue
+			}
+			if now.Sub(info.ModTime()) < orphanTaskGracePeriod {
+				continue
+			}
+			orphans = append(orphans, filepath.Join(taskRoot, name))
 		}
 	}
+	maintenanceErr = errors.Join(maintenanceErr, removeTreesBestEffort(orphans))
 	legacyPool := filepath.Join(home, "pool")
 	poolInUse := false
 	for _, task := range allTasks {
@@ -160,9 +183,7 @@ func maintainTornDownTasks(ctx context.Context, db *store.DB, home string, proje
 		}
 	}
 	if !poolInUse {
-		if err := removeTree(legacyPool); err != nil {
-			return err
-		}
+		maintenanceErr = errors.Join(maintenanceErr, removeTreesBestEffort([]string{legacyPool}))
 	}
 	taskRoot := filepath.Join(projectsRoot, project.Name, "tasks")
 	for _, task := range tasks {
@@ -195,12 +216,13 @@ func maintainTornDownTasks(ctx context.Context, db *store.DB, home string, proje
 			}
 		}
 	}
-	return nil
+	return maintenanceErr
 }
 
 const (
-	goBuildCacheCap = 10 << 30
-	harnessCacheCap = 2 << 30
+	orphanTaskGracePeriod = 10 * time.Minute
+	goBuildCacheCap       = 10 << 30
+	harnessCacheCap       = 2 << 30
 	// Go refreshes a used cache entry's mtime at most once an hour.
 	cacheMinAge       = 2 * time.Hour
 	cacheTrimInterval = time.Hour
