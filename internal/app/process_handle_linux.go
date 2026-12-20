@@ -15,8 +15,8 @@ import (
 // sandboxProcessHandle signals one process instance through a pidfd, so a
 // reused PID is never signalled.
 type sandboxProcessHandle struct {
-	pid      int
-	fd int
+	pid int
+	fd  int
 }
 
 func openSandboxProcessHandle(pid int) (*sandboxProcessHandle, error) {

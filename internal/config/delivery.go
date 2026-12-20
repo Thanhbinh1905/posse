@@ -27,4 +27,3 @@ func ValidateDelivery(value string) error {
 	}
 	return nil
 }
-
