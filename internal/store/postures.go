@@ -62,8 +62,8 @@ LEFT JOIN events u ON u.id=(SELECT e.id FROM events e WHERE e.task_id=t.id AND e
 // RaiseNotice inserts notice unless the Task already has one of its kind
 // with the same once key. It reports whether it inserted.
 func (db *DB) RaiseNotice(ctx context.Context, notice Notice, onceKey string) (bool, error) {
-	result, err := db.ExecContext(ctx, `INSERT INTO notices(project_id,task_id,kind,summary,data_json,created_at)
- SELECT ?,?,?,?,json_set(?,'$.once_key',?),? WHERE NOT EXISTS(SELECT 1 FROM notices
+	result, err := db.ExecContext(ctx, `INSERT INTO inbox(project_id,task_id,kind,summary,data_json,created_at)
+ SELECT ?,?,?,?,json_set(?,'$.once_key',?),? WHERE NOT EXISTS(SELECT 1 FROM inbox
  WHERE task_id=? AND kind=? AND json_valid(data_json) AND json_extract(data_json,'$.once_key')=?)`,
 		notice.ProjectID, sql.NullInt64{Int64: notice.TaskID, Valid: notice.TaskID != 0}, notice.Kind, notice.Summary, notice.DataJSON, onceKey, notice.CreatedAt,
 		notice.TaskID, notice.Kind, onceKey)

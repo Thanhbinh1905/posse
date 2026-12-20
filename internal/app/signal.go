@@ -122,7 +122,7 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 			return err
 		} else if unused = withoutDiffSkills(unused, noCommits); len(unused) > 0 {
 			payload, _ := json.Marshal(map[string]any{"skills": unused, "note": note})
-			if err := db.RecordHarnessEvent(ctx.Context, "posse", "done_refused", "done_refused", "", project.Name, taskIDString(task.Seq), "", string(payload)); err != nil {
+			if err := db.RecordHarnessEvent(ctx.Context, "posse", "done_refused", "", project.Name, taskIDString(task.Seq), "", string(payload)); err != nil {
 				return err
 			}
 			return cli.Fail("skills_unused", "configured skills have 0 recorded uses: "+quotedSkillNames(unused))

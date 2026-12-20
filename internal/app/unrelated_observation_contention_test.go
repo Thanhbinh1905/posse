@@ -80,7 +80,7 @@ func TestWatchRemainsArmedDuringObservationContention(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer writer.Rollback()
-	if _, err := writer.ExecContext(context.Background(), `INSERT INTO notices(project_id,kind,summary,data_json,created_at) VALUES(?,'task_done','Writer released','{}',?)`, fixture.project.ID, time.Now().UnixMilli()); err != nil {
+	if _, err := writer.ExecContext(context.Background(), `INSERT INTO inbox(project_id,kind,summary,data_json,created_at) VALUES(?,'task_done','Writer released','{}',?)`, fixture.project.ID, time.Now().UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
 	released := make(chan error, 1)
@@ -222,7 +222,7 @@ func TestSignalDoneSurvivesOtherTasksObservationContention(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO events(received_at,source,name,kind,task_id,data_json) VALUES(1,'test','test','turn_start',?,'{}')`, taskID); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO events(received_at,source,kind,task_id,data_json) VALUES(1,'test','turn_start',?,'{}')`, taskID); err != nil {
 			t.Fatal(err)
 		}
 	}

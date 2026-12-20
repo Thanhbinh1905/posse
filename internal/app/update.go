@@ -15,7 +15,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"regexp"
 	"runtime"
 	"strings"
@@ -142,7 +141,7 @@ func (s *Service) update(ctx *axi.Context, args []string) error {
 	if len(args) > 0 && args[0] == "--integrations" {
 		return s.setup(ctx, args[1:])
 	}
-	parsed, err := parseArgs("update", args, map[string]flagSpec{"check": {boolean: true}, "version": {}, "force": {boolean: true}})
+	parsed, err := parseArgs("update", args, map[string]flagSpec{"check": {boolean: true}, "version": {}})
 	if err != nil {
 		return err
 	}
@@ -152,9 +151,6 @@ func (s *Service) update(ctx *axi.Context, args []string) error {
 	tag := parsed.Flags["version"]
 	if tag != "" && !releaseVersion.MatchString(tag) {
 		return axi.Usage("--version must be vX.Y.Z")
-	}
-	if parsed.Bool("force") && parsed.Bool("check") {
-		return axi.Usage("--force cannot be combined with --check")
 	}
 	home, err := s.homePath()
 	if err != nil {
@@ -187,7 +183,7 @@ func (s *Service) update(ctx *axi.Context, args []string) error {
 		return cli.Fail("update_failed", "no newer release is available", "Run `posse update --integrations` to finish or repair integration setup", "Use `posse update --version vX.Y.Z` to select a release")
 	}
 	var installed updateInstallResult
-	if err := s.installRelease(ctx.Context, release, parsed.Bool("force"), &installed); err != nil {
+	if err := s.installRelease(ctx.Context, release, &installed); err != nil {
 		return err
 	}
 	result := axi.Object{{Key: "installed", Value: release.Tag}, {Key: "binary", Value: installed.binary}, {Key: "backup", Value: installed.backup}, {Key: "help", Value: []any{"Installation and setup completed; restart agent sessions to load updated integrations", "Run `posse update --integrations --check` to verify the installed setup"}}}
@@ -258,7 +254,7 @@ type updateInstallResult struct {
 	backupWarning  string
 }
 
-func (s *Service) installRelease(ctx context.Context, release githubRelease, force bool, installed *updateInstallResult) error {
+func (s *Service) installRelease(ctx context.Context, release githubRelease, installed *updateInstallResult) error {
 	home, err := s.homePath()
 	if err != nil {
 		return err
@@ -341,19 +337,16 @@ func (s *Service) installRelease(ctx context.Context, release githubRelease, for
 	if err := temp.Close(); err != nil {
 		return err
 	}
-	// The downloaded binary knows which of its migrations require idle Tasks.
+	// The downloaded binary checks the configuration it will read.
 	preflight := exec.CommandContext(ctx, temp.Name(), "_update-preflight")
 	preflight.Env = append(os.Environ(), "POSSE_HOME="+home)
-	if force {
-		preflight.Env = append(preflight.Env, store.ForceMigrationEnv+"=1")
-	}
 	preflightOutput, err := preflight.CombinedOutput()
 	if err != nil {
 		var failure cli.Error
 		if decodeCLIOutputInto(preflightOutput, &failure) == nil && failure.Code != "" {
 			return cli.Fail("migration_failed", failure.Message, failure.Help...).WithRetry(failure.Retryable)
 		}
-		return cli.Fail("migration_failed", strings.TrimSpace(string(preflightOutput)), "Finish live Tasks or retry with `posse update --force`")
+		return cli.Fail("migration_failed", strings.TrimSpace(string(preflightOutput)), "Fix the reported problem and retry `posse update`")
 	}
 	var preflightResult struct {
 		ConfigRepair *updateConfigRepair `json:"config_repair"`
@@ -364,10 +357,10 @@ func (s *Service) installRelease(ctx context.Context, release githubRelease, for
 		}
 	}
 	backup := ""
-	migrationState := store.MigrationState{}
+	schemaVersion := int64(0)
 	db, dbErr := store.OpenReadOnly(home)
 	if dbErr == nil {
-		migrationState, err = db.MigrationState(ctx)
+		schemaVersion, err = db.SchemaVersion(ctx)
 		if err != nil {
 			db.Close()
 			return err
@@ -422,7 +415,7 @@ func (s *Service) installRelease(ctx context.Context, release githubRelease, for
 		repair := preflightResult.ConfigRepair
 		return cli.Fail("config_invalid", fmt.Sprintf("installed %s; setup was skipped until configuration is repaired: %s", release.Tag, repair.Message), repair.Help...)
 	}
-	output, err := s.runUpdateSetup(ctx, destination, home, force)
+	output, err := s.runUpdateSetup(ctx, destination, home)
 	if err != nil {
 		var failure cli.Error
 		if decodeCLIOutputInto(output, &failure) == nil && failure.Code == "config_invalid" {
@@ -434,8 +427,8 @@ func (s *Service) installRelease(ctx context.Context, release githubRelease, for
 				return cli.Fail("config_invalid", fmt.Sprintf("installed %s; setup could not complete until configuration is repaired: %s", release.Tag, failure.Message), help...)
 			}
 		}
-		afterMigrationState, stateErr := store.ReadMigrationState(ctx, home)
-		if stateErr != nil || !reflect.DeepEqual(migrationState, afterMigrationState) {
+		afterSchemaVersion, stateErr := store.SchemaVersionAt(ctx, filepath.Join(home, "posse.db"))
+		if stateErr != nil || afterSchemaVersion != schemaVersion {
 			help := []string{"Resolve the setup failure and run `posse update --integrations` to retry with the installed binary"}
 			if removeErr := os.Remove(binaryBackup); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
 				help = append(help, "Previous binary backup remains at "+binaryBackup+": "+removeErr.Error())
@@ -469,15 +462,12 @@ func decodeCLIOutputInto(output []byte, target any) error {
 	return json.Unmarshal(encoded, target)
 }
 
-func (s *Service) runUpdateSetup(ctx context.Context, destination, home string, force bool) ([]byte, error) {
+func (s *Service) runUpdateSetup(ctx context.Context, destination, home string) ([]byte, error) {
 	if s.updateSetup != nil {
-		return s.updateSetup(ctx, destination, home, force)
+		return s.updateSetup(ctx, destination, home)
 	}
 	setup := exec.CommandContext(ctx, destination, "update", "--integrations", "--binary", destination)
 	setup.Env = append(os.Environ(), "POSSE_HOME="+home)
-	if force {
-		setup.Env = append(setup.Env, store.ForceMigrationEnv+"=1")
-	}
 	return setup.CombinedOutput()
 }
 
@@ -595,30 +585,6 @@ func (s *Service) updatePreflight(ctx *axi.Context, args []string) error {
 		if !ok {
 			return configError(err)
 		}
-	}
-	db, err := store.OpenReadOnly(home)
-	if errors.Is(err, os.ErrNotExist) {
-		return printUpdateConfigRepair(ctx, repair)
-	}
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	pending, err := db.PendingIdleMigrations(ctx.Context)
-	if err != nil {
-		return err
-	}
-	if err := schemaFailure(db.RefuseLiveMigration(ctx.Context, pending, os.Getenv(store.ForceMigrationEnv) == "1")); err != nil {
-		return err
-	}
-	// This release cannot finish a frozen no-mistakes plan, so --force does not
-	// override this refusal.
-	noMistakesTasks, err := db.LiveNoMistakesTasks(ctx.Context)
-	if err != nil {
-		return err
-	}
-	if len(noMistakesTasks) > 0 {
-		return cli.Fail("migration_failed", fmt.Sprintf("this release removed no-mistakes; %d live Task(s) still have a frozen no-mistakes plan: %s", len(noMistakesTasks), strings.Join(noMistakesTasks, ", ")), "Finish or merge them on the current release, or cancel each with `posse close <task> --discard --user-approved \"<User's words>\"`, then retry `posse update`")
 	}
 	return printUpdateConfigRepair(ctx, repair)
 }

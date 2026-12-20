@@ -135,7 +135,7 @@ func TestWatchKeepsHealthyMemberWorkWhenOtherForgeAndFetchStall(t *testing.T) {
 			t.Fatal(err)
 		}
 		now := time.Now().UnixMilli()
-		if _, err := db.ExecContext(context.Background(), `INSERT INTO task_repos(task_id,repo,worktree_path,base_ref,landing_mode,state,gated_sha,pr_url,updated_at) VALUES(?,?,?,?,?,'open',?,?,?)`, taskID, member.Name, memberWorktree, "main", "pr", head, prURL, now); err != nil {
+		if _, err := db.ExecContext(context.Background(), `INSERT INTO task_members(task_id,repo,worktree_path,base_ref,landing_mode,state,gated_sha,pr_url,updated_at) VALUES(?,?,?,?,?,'open',?,?,?)`, taskID, member.Name, memberWorktree, "main", "pr", head, prURL, now); err != nil {
 			t.Fatal(err)
 		}
 		task, err := db.TaskByID(context.Background(), project.ID, taskID)

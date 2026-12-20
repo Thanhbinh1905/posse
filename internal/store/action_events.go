@@ -22,13 +22,13 @@ func (db *DB) ApplyActionEvents(ctx context.Context, projectID int64) error {
  WHERE project_id=? AND applied_at=0 AND kind IN ('exit','pane_exit')`, projectID); err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO notices(project_id,task_id,kind,summary,data_json,created_at)
+	if _, err = tx.ExecContext(ctx, `INSERT INTO inbox(project_id,task_id,kind,summary,data_json,created_at)
  SELECT e.project_id,e.task_id,'task_exited',t.title || ': Worker exited',
  json_object('event_id',e.id,'task_launches',t.launches),?
  FROM events e JOIN tasks t ON t.id=e.task_id
  WHERE e.project_id=? AND e.applied_at=0 AND e.kind IN ('exit','pane_exit') AND e.action_id IS NULL
  AND e.pane_id=t.pane_id AND t.state='active' AND t.landed_ref='' AND NOT `+currentDoneSQL+`
- AND NOT EXISTS(SELECT 1 FROM notices n WHERE n.task_id=t.id AND n.kind='task_exited'
+ AND NOT EXISTS(SELECT 1 FROM inbox n WHERE n.task_id=t.id AND n.kind='task_exited'
  AND json_extract(n.data_json,'$.task_launches')=t.launches)
  AND e.id=(SELECT MIN(first.id) FROM events first WHERE first.task_id=e.task_id AND first.pane_id=e.pane_id
  AND first.applied_at=0 AND first.action_id IS NULL AND first.kind IN ('exit','pane_exit'))`, now, projectID); err != nil {
@@ -53,7 +53,7 @@ func (db *DB) RetryAction(ctx context.Context, action Action, cause error) error
 	}
 	defer tx.Rollback()
 	result, err := tx.ExecContext(ctx, `UPDATE actions SET attempts=attempts+1,owner_pid=0,updated_at=?,
- state=CASE WHEN attempts<2 THEN 'pending' WHEN kind='merge' AND EXISTS(SELECT 1 FROM task_repos r
+ state=CASE WHEN attempts<2 THEN 'pending' WHEN kind='merge' AND EXISTS(SELECT 1 FROM task_members r
  WHERE r.task_id=actions.task_id AND r.state='merged') THEN 'partial' ELSE 'failed' END,
  finished_at=CASE WHEN attempts>=2 THEN ? ELSE 0 END WHERE id=? AND owner_pid=? AND state='pending'`, now, now, action.ID, action.ProcessID)
 	if err != nil {
@@ -90,9 +90,9 @@ func (db *DB) FailAction(ctx context.Context, action Action, cause error) error 
 // insertActionError raises one posse_error per Task and command until an
 // action of that Task finishes.
 func insertActionError(ctx context.Context, tx *writeTx, actionID int64, cause error, now int64, condition string) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO notices(project_id,task_id,kind,summary,data_json,created_at)
+	_, err := tx.ExecContext(ctx, `INSERT INTO inbox(project_id,task_id,kind,summary,data_json,created_at)
  SELECT project_id,task_id,'posse_error',?,json_object('action_id',id,'command',command),? FROM actions a WHERE id=? AND `+condition+`
- AND NOT EXISTS(SELECT 1 FROM notices n WHERE n.kind='posse_error' AND n.task_id=a.task_id AND json_extract(n.data_json,'$.command')=a.command
+ AND NOT EXISTS(SELECT 1 FROM inbox n WHERE n.kind='posse_error' AND n.task_id=a.task_id AND json_extract(n.data_json,'$.command')=a.command
  AND n.created_at>=COALESCE((SELECT MAX(d.finished_at) FROM actions d WHERE d.task_id=a.task_id AND d.state='done'),0))`, cause.Error(), now, actionID)
 	return err
 }

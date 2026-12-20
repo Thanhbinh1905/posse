@@ -12,7 +12,7 @@ type LeadAgent struct {
 
 func (db *DB) ProjectLeadAgent(ctx context.Context, projectID int64) (LeadAgent, error) {
 	var lead LeadAgent
-	err := db.QueryRowContext(ctx, `SELECT lead_agent_kind,lead_agent_session FROM project_runtime WHERE project_id=?`, projectID).Scan(&lead.Kind, &lead.Session)
+	err := db.QueryRowContext(ctx, `SELECT lead_harness,lead_session FROM projects WHERE id=?`, projectID).Scan(&lead.Kind, &lead.Session)
 	if IsNotFound(err) {
 		return LeadAgent{}, nil
 	}
@@ -22,7 +22,7 @@ func (db *DB) ProjectLeadAgent(ctx context.Context, projectID int64) (LeadAgent,
 // SetProjectLeadAgent records the Lead a launch starts, replacing any earlier
 // session.
 func (db *DB) SetProjectLeadAgent(ctx context.Context, projectID int64, lead LeadAgent) error {
-	_, err := db.ExecContext(ctx, `INSERT INTO project_runtime(project_id,lead_agent_kind,lead_agent_session) VALUES(?,?,?) ON CONFLICT(project_id) DO UPDATE SET lead_agent_kind=excluded.lead_agent_kind,lead_agent_session=excluded.lead_agent_session`, projectID, lead.Kind, lead.Session)
+	_, err := db.ExecContext(ctx, `UPDATE projects SET lead_harness=?,lead_session=? WHERE id=?`, lead.Kind, lead.Session, projectID)
 	return err
 }
 
@@ -43,7 +43,8 @@ func (db *DB) ObserveProjectLeadAgent(ctx context.Context, projectID int64, lead
 		return nil
 	}
 	return db.withBusyTimeout(ctx, reconcileWriteBusyTimeoutMillis, func(conn *sql.Conn) error {
-		_, err := conn.ExecContext(ctx, `INSERT INTO project_runtime(project_id,lead_agent_kind,lead_agent_session) VALUES(?,?,?) ON CONFLICT(project_id) DO UPDATE SET lead_agent_session=CASE WHEN excluded.lead_agent_session<>'' OR excluded.lead_agent_kind<>project_runtime.lead_agent_kind THEN excluded.lead_agent_session ELSE project_runtime.lead_agent_session END,lead_agent_kind=excluded.lead_agent_kind WHERE project_runtime.lead_agent_kind<>excluded.lead_agent_kind OR (excluded.lead_agent_session<>'' AND project_runtime.lead_agent_session<>excluded.lead_agent_session)`, projectID, lead.Kind, lead.Session)
+		_, err := conn.ExecContext(ctx, `UPDATE projects SET lead_session=CASE WHEN ?2<>'' OR ?1<>lead_harness THEN ?2 ELSE lead_session END,lead_harness=?1
+ WHERE id=?3 AND (lead_harness<>?1 OR (?2<>'' AND lead_session<>?2))`, lead.Kind, lead.Session, projectID)
 		return err
 	})
 }

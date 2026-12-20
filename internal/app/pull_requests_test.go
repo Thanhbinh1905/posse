@@ -479,7 +479,7 @@ func TestTeardownRemovesExactMergedNoMistakesBranch(t *testing.T) {
 	if err := declareForTest(ctx, fixture.db, fixture.task.ID, "merged"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fixture.db.ExecContext(ctx, `INSERT INTO pr_observations(project_id,task_id,pr_url,head_sha,state,observed_at) VALUES(?,?,?,?,?,?)`, fixture.project.ID, fixture.task.ID, "", fixture.headSHA, "MERGED", 1); err != nil {
+	if _, err := fixture.db.ExecContext(ctx, `INSERT INTO deliveries(project_id,task_id,pr_url,head_sha,state,observed_at) VALUES(?,?,?,?,?,?)`, fixture.project.ID, fixture.task.ID, "", fixture.headSHA, "MERGED", 1); err != nil {
 		t.Fatal(err)
 	}
 	task, err := fixture.db.TaskByID(ctx, fixture.project.ID, fixture.task.ID)
@@ -514,7 +514,7 @@ func TestTeardownPreservesAdvancedMergedNoMistakesBranch(t *testing.T) {
 	if err := declareForTest(ctx, fixture.db, fixture.task.ID, "merged"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fixture.db.ExecContext(ctx, `INSERT INTO pr_observations(project_id,task_id,pr_url,head_sha,state,observed_at) VALUES(?,?,?,?,?,?)`, fixture.project.ID, fixture.task.ID, "", fixture.headSHA, "MERGED", 1); err != nil {
+	if _, err := fixture.db.ExecContext(ctx, `INSERT INTO deliveries(project_id,task_id,pr_url,head_sha,state,observed_at) VALUES(?,?,?,?,?,?)`, fixture.project.ID, fixture.task.ID, "", fixture.headSHA, "MERGED", 1); err != nil {
 		t.Fatal(err)
 	}
 	task, err := fixture.db.TaskByID(ctx, fixture.project.ID, fixture.task.ID)

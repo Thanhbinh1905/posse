@@ -517,7 +517,7 @@ func TestRealCLIIntentCrashMatrix(t *testing.T) {
 					if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM decisions WHERE origin LIKE 'authority:%' AND answer='approve' AND task_id=? AND kind='discard'`, fixture.taskDBID).Scan(&approvals); err != nil {
 						return err
 					}
-					if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM notices WHERE project_id=? AND task_id=? AND kind='posse_error'`, fixture.project.ID, fixture.taskDBID).Scan(&notices); err != nil {
+					if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM inbox WHERE project_id=? AND task_id=? AND kind='posse_error'`, fixture.project.ID, fixture.taskDBID).Scan(&notices); err != nil {
 						return err
 					}
 					wantApprovals, wantNotices := 1, 0

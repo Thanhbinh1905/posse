@@ -137,7 +137,7 @@ func (db *DB) RecordPRPoll(ctx context.Context, projectID int64, at int64, failu
 		if err != nil {
 			return 0, err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE notices SET acked_at=COALESCE(acked_at,?) WHERE project_id=? AND task_id IS NULL AND kind='pr_watch_failing'`, at, projectID); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE inbox SET acked_at=COALESCE(acked_at,?) WHERE project_id=? AND task_id IS NULL AND kind='pr_watch_failing'`, at, projectID); err != nil {
 			return 0, err
 		}
 		if err := insertNoticeTx(ctx, tx, Notice{ProjectID: projectID, Kind: "pr_watch_recovered", Summary: "Pull request polling recovered", DataJSON: string(data), CreatedAt: at}); err != nil {
@@ -151,7 +151,7 @@ func (db *DB) RecordPRPoll(ctx context.Context, projectID int64, at int64, failu
 		summary := "Pull request polling failed three times: " + failureSummary
 		var noticeID int64
 		var existingSummary, existingData string
-		err = tx.QueryRowContext(ctx, `SELECT id,summary,data_json FROM notices WHERE project_id=? AND task_id IS NULL AND kind='pr_watch_failing' AND id>COALESCE((SELECT MAX(id) FROM notices WHERE project_id=? AND task_id IS NULL AND kind='pr_watch_recovered'),0) ORDER BY id DESC LIMIT 1`, projectID, projectID).Scan(&noticeID, &existingSummary, &existingData)
+		err = tx.QueryRowContext(ctx, `SELECT id,summary,data_json FROM inbox WHERE project_id=? AND task_id IS NULL AND kind='pr_watch_failing' AND id>COALESCE((SELECT MAX(id) FROM inbox WHERE project_id=? AND task_id IS NULL AND kind='pr_watch_recovered'),0) ORDER BY id DESC LIMIT 1`, projectID, projectID).Scan(&noticeID, &existingSummary, &existingData)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return 0, err
 		}
@@ -162,7 +162,7 @@ func (db *DB) RecordPRPoll(ctx context.Context, projectID int64, at int64, failu
 				}
 			}
 		} else if existingSummary != summary || existingData != string(data) {
-			if _, err := tx.ExecContext(ctx, `UPDATE notices SET summary=?,data_json=? WHERE id=?`, summary, string(data), noticeID); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE inbox SET summary=?,data_json=? WHERE id=?`, summary, string(data), noticeID); err != nil {
 				return 0, err
 			}
 		}
@@ -247,7 +247,7 @@ func (db *DB) recordFetch(ctx context.Context, projectID int64, repo string, at 
 }
 func refreshRepoFetchFailureNoticeTx(ctx context.Context, tx *writeTx, projectID int64, at int64, failures []repoFetchFailure) error {
 	if len(failures) == 0 {
-		_, err := tx.ExecContext(ctx, `UPDATE notices SET acked_at=COALESCE(acked_at,?) WHERE project_id=? AND kind='root_fetch_failing' AND acked_at IS NULL`, at, projectID)
+		_, err := tx.ExecContext(ctx, `UPDATE inbox SET acked_at=COALESCE(acked_at,?) WHERE project_id=? AND kind='root_fetch_failing' AND acked_at IS NULL`, at, projectID)
 		return err
 	}
 
@@ -266,7 +266,7 @@ func refreshRepoFetchFailureNoticeTx(ctx context.Context, tx *writeTx, projectID
 	summary := "Origin fetch has failed for three consecutive attempts in " + strings.Join(names, ", ")
 	var existingID int64
 	var existingSummary, existingData string
-	err = tx.QueryRowContext(ctx, `SELECT id,summary,data_json FROM notices WHERE project_id=? AND kind='root_fetch_failing' AND id>COALESCE((SELECT MAX(id) FROM notices WHERE project_id=? AND kind='root_fetch_recovered'),0) ORDER BY id DESC LIMIT 1`, projectID, projectID).Scan(&existingID, &existingSummary, &existingData)
+	err = tx.QueryRowContext(ctx, `SELECT id,summary,data_json FROM inbox WHERE project_id=? AND kind='root_fetch_failing' AND id>COALESCE((SELECT MAX(id) FROM inbox WHERE project_id=? AND kind='root_fetch_recovered'),0) ORDER BY id DESC LIMIT 1`, projectID, projectID).Scan(&existingID, &existingSummary, &existingData)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
@@ -276,7 +276,7 @@ func refreshRepoFetchFailureNoticeTx(ctx context.Context, tx *writeTx, projectID
 	if existingSummary == summary && existingData == string(data) {
 		return nil
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE notices SET summary=?,data_json=? WHERE id=?`, summary, string(data), existingID)
+	_, err = tx.ExecContext(ctx, `UPDATE inbox SET summary=?,data_json=? WHERE id=?`, summary, string(data), existingID)
 	return err
 }
 
@@ -324,7 +324,7 @@ func (db *DB) ClearRootBehind(ctx context.Context, projectID int64, repo string,
 }
 func (db *DB) LatestPRObservation(ctx context.Context, taskID int64) (PRObservation, error) {
 	var observation PRObservation
-	err := db.QueryRowContext(ctx, `SELECT id, project_id, task_id, pr_url, head_sha, state, checks, review, mergeable, merge_commit, observed_at FROM pr_observations WHERE task_id=? ORDER BY id DESC LIMIT 1`, taskID).
+	err := db.QueryRowContext(ctx, `SELECT id, project_id, task_id, pr_url, head_sha, state, checks, review, mergeable, merge_commit, observed_at FROM deliveries WHERE task_id=? ORDER BY id DESC LIMIT 1`, taskID).
 		Scan(&observation.ID, &observation.ProjectID, &observation.TaskID, &observation.PRURL, &observation.HeadSHA, &observation.State, &observation.Checks, &observation.Review, &observation.Mergeable, &observation.MergeCommit, &observation.ObservedAt)
 	return observation, err
 }
@@ -345,7 +345,7 @@ func insertNoticeTx(ctx context.Context, tx *writeTx, notice Notice) error {
 	if notice.TaskID != 0 {
 		taskID = sql.NullInt64{Int64: notice.TaskID, Valid: true}
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO notices(project_id, task_id, kind, summary, data_json, created_at) VALUES (?, ?, ?, ?, ?, ?)`, notice.ProjectID, taskID, notice.Kind, notice.Summary, notice.DataJSON, createdAt)
+	_, err := tx.ExecContext(ctx, `INSERT INTO inbox(project_id, task_id, kind, summary, data_json, created_at) VALUES (?, ?, ?, ?, ?, ?)`, notice.ProjectID, taskID, notice.Kind, notice.Summary, notice.DataJSON, createdAt)
 	return err
 }
 

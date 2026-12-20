@@ -30,7 +30,7 @@ func TestWorkspaceWorkerPublishesOnlyItsPRMemberAndLeadGates(t *testing.T) {
 	origin := filepath.Join(f.workspace, "worker")
 	gitTest(t, origin, "branch", "staging", "main")
 	gitTest(t, origin, "push", "origin", "staging")
-	if _, err := f.db.ExecContext(ctx, `UPDATE task_repos SET target_branch='staging' WHERE task_id=? AND repo='worker'`, f.task.ID); err != nil {
+	if _, err := f.db.ExecContext(ctx, `UPDATE task_members SET target_branch='staging' WHERE task_id=? AND repo='worker'`, f.task.ID); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("POSSE_TEST_GH_BASE_BRANCH", "staging")

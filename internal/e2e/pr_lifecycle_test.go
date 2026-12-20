@@ -719,7 +719,7 @@ func TestMergeReadyDecisionBackfillsAfterDeferredReconciliation(t *testing.T) {
 	}
 	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "status", "t1")
 	var noticeID int64
-	if err := fixture.db.QueryRowContext(context.Background(), `SELECT id FROM notices WHERE task_id=? AND kind='merge_ready' ORDER BY id DESC LIMIT 1`, task.ID).Scan(&noticeID); err != nil {
+	if err := fixture.db.QueryRowContext(context.Background(), `SELECT id FROM inbox WHERE task_id=? AND kind='merge_ready' ORDER BY id DESC LIMIT 1`, task.ID).Scan(&noticeID); err != nil {
 		t.Fatalf("PR watch did not persist merge_ready while Task was merging: %v", err)
 	}
 	if _, err := fixture.db.ExecContext(context.Background(), `DELETE FROM decisions WHERE project_id=? AND origin=?`, fixture.project.ID, fmt.Sprintf("notice:%d", noticeID)); err != nil {

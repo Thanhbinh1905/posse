@@ -105,9 +105,9 @@ func (db *DB) RecordMergeReady(ctx context.Context, n Notice, key, title string,
 	}
 	defer tx.Rollback()
 	var id int64
-	err = tx.QueryRowContext(ctx, `SELECT id,summary FROM notices WHERE task_id=? AND kind='merge_ready' AND json_extract(data_json,'$.once_key')=?`, n.TaskID, key).Scan(&id, &n.Summary)
+	err = tx.QueryRowContext(ctx, `SELECT id,summary FROM inbox WHERE task_id=? AND kind='merge_ready' AND json_extract(data_json,'$.once_key')=?`, n.TaskID, key).Scan(&id, &n.Summary)
 	if errors.Is(err, ErrNotFound) {
-		err = tx.QueryRowContext(ctx, `INSERT INTO notices(project_id,task_id,kind,summary,data_json,created_at) VALUES(?,?,'merge_ready',?,?,?) RETURNING id`, n.ProjectID, n.TaskID, n.Summary, n.DataJSON, n.CreatedAt).Scan(&id)
+		err = tx.QueryRowContext(ctx, `INSERT INTO inbox(project_id,task_id,kind,summary,data_json,created_at) VALUES(?,?,'merge_ready',?,?,?) RETURNING id`, n.ProjectID, n.TaskID, n.Summary, n.DataJSON, n.CreatedAt).Scan(&id)
 	}
 	if err != nil {
 		return err
@@ -192,7 +192,7 @@ func (db *DB) AnswerDecision(ctx context.Context, projectID, id int64, answer, a
 		if err != nil {
 			return Decision{}, err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO notices(project_id,task_id,kind,summary,data_json,created_at) VALUES(?,?,'decision_answered',?,?,?)`, projectID, decision.TaskID, fmt.Sprintf("Decision #%d answered: %s", id, answer), string(data), at); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO inbox(project_id,task_id,kind,summary,data_json,created_at) VALUES(?,?,'decision_answered',?,?,?)`, projectID, decision.TaskID, fmt.Sprintf("Decision #%d answered: %s", id, answer), string(data), at); err != nil {
 			return Decision{}, err
 		}
 	}
@@ -210,11 +210,11 @@ func (db *DB) Decision(ctx context.Context, projectID, id int64) (Decision, erro
 const declaredHeadSQL = `COALESCE(json_extract((SELECT data_json FROM events WHERE task_id=t.id AND kind='done' ORDER BY id DESC LIMIT 1),'$.heads.""'),t.gated_sha)`
 
 const mergeNotReadySQL = `(t.landed_ref<>'' OR NOT ` + currentDoneSQL + ` OR EXISTS(
-			SELECT 1 FROM task_repos r JOIN pr_observations p ON p.task_id=r.task_id AND p.repo=r.repo AND p.pr_url=r.pr_url
+			SELECT 1 FROM task_members r JOIN deliveries p ON p.task_id=r.task_id AND p.repo=r.repo AND p.pr_url=r.pr_url
 			WHERE r.task_id=t.id AND r.state<>'merged' AND p.state='CLOSED')
 		OR (t.landing_mode IN ('pr','greenhouse') AND NOT EXISTS(
-			SELECT 1 FROM pr_observations p WHERE p.task_id=t.id AND p.pr_url=t.pr_url
-			AND p.id=(SELECT MAX(id) FROM pr_observations WHERE task_id=t.id AND pr_url=t.pr_url)
+			SELECT 1 FROM deliveries p WHERE p.task_id=t.id AND p.pr_url=t.pr_url
+			AND p.id=(SELECT MAX(id) FROM deliveries WHERE task_id=t.id AND pr_url=t.pr_url)
 			AND p.state='OPEN' AND p.head_sha=` + declaredHeadSQL + ` AND json_extract(p.checks,'$.state')='SUCCESS'
 			AND p.review NOT IN ('CHANGES_REQUESTED','REVIEW_REQUIRED') AND p.mergeable='MERGEABLE')))`
 

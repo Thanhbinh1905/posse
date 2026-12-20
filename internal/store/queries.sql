@@ -31,9 +31,6 @@ UPDATE projects SET lead_pane_id = '', lead_label = '', lead_absent_since = 0 WH
 -- name: MoveProject :exec
 UPDATE projects SET root = ?, default_branch = ?, status = 'active', last_activity_at = ? WHERE id = ?;
 
--- name: NextTaskSeq :one
-SELECT COALESCE(MAX(seq), 0) + 1 FROM tasks WHERE project_id = ?;
-
 -- name: ActiveWorkerCount :one
 SELECT COUNT(*) FROM tasks
 WHERE tasks.project_id = sqlc.arg(project_id) AND tasks.id != sqlc.arg(excluded_task_id) AND state = 'active' AND landed_ref = '' AND (
@@ -50,9 +47,6 @@ WHERE tasks.project_id = sqlc.arg(project_id) AND tasks.id != sqlc.arg(excluded_
     (pane_id != '' AND agent_absent_since = 0) OR worktree_path != ''
   )
 );
-
--- name: AllocateTaskSequence :one
-SELECT COALESCE(MAX(seq), 0) + 1 FROM tasks WHERE project_id = ?;
 
 -- name: UpdateTaskWorkspace :exec
 UPDATE tasks SET herdr_workspace_id = ?, pane_id = ?, pane_shell_identity = '', updated_at = ? WHERE id = ?;
@@ -89,7 +83,7 @@ UPDATE tasks SET pr_url = ?, landed_ref = ?, updated_at = ? WHERE id = ?;
 UPDATE tasks SET pr_title = ?, updated_at = ? WHERE id = ?;
 
 -- name: TaskSignals :many
-SELECT id, kind AS verb, CAST(COALESCE(json_extract(data_json, '$.note'), name) AS TEXT) AS note,
+SELECT id, kind AS verb, CAST(COALESCE(json_extract(data_json, '$.note'), '') AS TEXT) AS note,
        CAST(json_remove(data_json, '$.note') AS TEXT) AS data_json, received_at AS at FROM events
 WHERE task_id = ? AND kind IN ('done', 'ask', 'fail') ORDER BY id DESC LIMIT ?;
 
@@ -106,15 +100,15 @@ UPDATE messages SET status = 'delivered', delivered_at = ? WHERE id = ? AND stat
 -- name: Notices :many
 SELECT id, project_id, COALESCE(task_id, 0) AS task_id, kind, summary, data_json,
     created_at, COALESCE(delivered_at, 0) AS delivered_at, COALESCE(acked_at, 0) AS acked_at
-FROM notices WHERE project_id = ? ORDER BY id;
+FROM inbox WHERE project_id = ? ORDER BY id;
 
 -- name: OpenNotices :many
 SELECT id, project_id, COALESCE(task_id, 0) AS task_id, kind, summary, data_json,
     created_at, COALESCE(delivered_at, 0) AS delivered_at, COALESCE(acked_at, 0) AS acked_at
-FROM notices WHERE project_id = ? AND acked_at IS NULL ORDER BY id;
+FROM inbox WHERE project_id = ? AND acked_at IS NULL ORDER BY id;
 
 -- name: OpenNoticeCount :one
-SELECT COUNT(*) FROM notices WHERE project_id = ? AND acked_at IS NULL;
+SELECT COUNT(*) FROM inbox WHERE project_id = ? AND acked_at IS NULL;
 
 -- name: ProjectByRoot :one
 SELECT * FROM projects WHERE root = ?;
@@ -244,5 +238,5 @@ UPDATE tasks SET last_output_hash = '', last_worktree_hash = '', last_progress_a
 WHERE id = ? AND state = 'active';
 
 -- name: InsertNotice :execresult
-INSERT INTO notices(project_id, task_id, kind, summary, data_json, created_at, delivered_at, acked_at)
+INSERT INTO inbox(project_id, task_id, kind, summary, data_json, created_at, delivered_at, acked_at)
 VALUES (?, ?, ?, ?, ?, ?, NULL, NULL);

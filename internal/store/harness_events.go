@@ -25,11 +25,11 @@ func OpenEventStore(home string) (*DB, error) {
 // RecordTaskEvent records a Posse event for the Task: launch_deferred when a
 // focused pane held back its launch Brief, worked once Posse delivered it.
 func (db *DB) RecordTaskEvent(ctx context.Context, task Task, kind string) error {
-	_, err := db.ExecContext(ctx, `INSERT INTO events(received_at,source,name,kind,project_id,task_id,pane_id,data_json) VALUES(?,'posse',?,?,?,?,?,'{}')`, time.Now().UnixMilli(), kind, kind, task.ProjectID, task.ID, task.PaneID)
+	_, err := db.ExecContext(ctx, `INSERT INTO events(received_at,source,kind,project_id,task_id,pane_id,data_json) VALUES(?,'posse',?,?,?,?,'{}')`, time.Now().UnixMilli(), kind, task.ProjectID, task.ID, task.PaneID)
 	return err
 }
 
-func (db *DB) RecordHarnessEvent(ctx context.Context, source, name, kind, skill, project, task, pane, payload string) error {
+func (db *DB) RecordHarnessEvent(ctx context.Context, source, kind, skill, project, task, pane, payload string) error {
 	var projectID, taskID sql.NullInt64
 	_ = db.QueryRowContext(ctx, `SELECT id FROM projects WHERE name=?`, project).Scan(&projectID)
 	if task != "" && projectID.Valid {
@@ -45,7 +45,7 @@ func (db *DB) RecordHarnessEvent(ctx context.Context, source, name, kind, skill,
 		data, _ := json.Marshal(map[string]string{"skill": skill})
 		payload = string(data)
 	}
-	result, err := db.ExecContext(ctx, `INSERT INTO events(received_at,source,name,kind,project_id,task_id,pane_id,data_json) VALUES(?,?,?,?,?,?,?,?)`, now, source, name, kind, projectID, taskID, pane, payload)
+	result, err := db.ExecContext(ctx, `INSERT INTO events(received_at,source,kind,project_id,task_id,pane_id,data_json) VALUES(?,?,?,?,?,?,?)`, now, source, kind, projectID, taskID, pane, payload)
 	if err != nil || !projectID.Valid {
 		return err
 	}
@@ -77,9 +77,9 @@ func (db *DB) RecordHarnessEvent(ctx context.Context, source, name, kind, skill,
 
 // ClaimNudge allows one nudge per silent stretch, which starts at the latest
 // done, ask or fail, delivered message or launch.
-func (db *DB) ClaimNudge(ctx context.Context, source, name, project, task, pane, payload string) (bool, error) {
-	result, err := db.ExecContext(ctx, `INSERT INTO events(received_at,source,name,kind,project_id,task_id,pane_id,data_json)
- SELECT ?,?,?,'nudge',t.project_id,t.id,?,? FROM tasks t JOIN projects p ON p.id=t.project_id
+func (db *DB) ClaimNudge(ctx context.Context, source, project, task, pane, payload string) (bool, error) {
+	result, err := db.ExecContext(ctx, `INSERT INTO events(received_at,source,kind,project_id,task_id,pane_id,data_json)
+ SELECT ?,?,'nudge',t.project_id,t.id,?,? FROM tasks t JOIN projects p ON p.id=t.project_id
  WHERE p.name=? AND t.seq=? AND t.state='active' AND `+currentDeclarationSQL+`=''
  AND NOT EXISTS(SELECT 1 FROM events e WHERE e.task_id=t.id AND e.kind='nudge' AND e.received_at>MAX(
   COALESCE((SELECT MAX(received_at) FROM events WHERE task_id=t.id AND kind IN ('done','ask','fail')),0),
@@ -89,7 +89,7 @@ func (db *DB) ClaimNudge(ctx context.Context, source, name, project, task, pane,
  AND NOT EXISTS(SELECT 1 FROM actions WHERE task_id=t.id AND kind='interrupt' AND state='pending')
  AND NOT EXISTS(SELECT 1 FROM events e WHERE e.task_id=t.id AND e.kind='usage_limit'
   AND e.id>(SELECT COALESCE(MAX(s.id),0) FROM events s WHERE s.task_id=t.id AND s.kind='turn_start'))`,
-		time.Now().UnixMilli(), source, name, pane, payload, project, strings.TrimPrefix(task, "t"))
+		time.Now().UnixMilli(), source, pane, payload, project, strings.TrimPrefix(task, "t"))
 	if err != nil {
 		return false, err
 	}

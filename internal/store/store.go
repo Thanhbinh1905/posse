@@ -8,14 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"log"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
-	"testing/fstest"
 	"time"
 
 	"github.com/pressly/goose/v3"
@@ -24,7 +22,7 @@ import (
 	"modernc.org/sqlite"
 )
 
-//go:embed migrations/*.sql upgrades/*.sql
+//go:embed migrations/*.sql
 var migrationFiles embed.FS
 
 type DB struct {
@@ -40,7 +38,20 @@ var ErrMessageDeliveryInProgress = errors.New("a message delivery is already in 
 var ErrBusy = errors.New("database contention; retry the operation")
 
 const sqliteBusyTimeoutMillis = 5000
-const baselineMigrationVersion int64 = 20261120180000
+const baselineMigrationVersion int64 = 20261219234227
+
+var latestMigrationVersion = func() int64 {
+	entries, _ := fs.ReadDir(migrationFiles, "migrations")
+	latest := int64(0)
+	for _, entry := range entries {
+		prefix, _, _ := strings.Cut(entry.Name(), "_")
+		if version, err := strconv.ParseInt(prefix, 10, 64); err == nil && version > latest {
+			latest = version
+		}
+	}
+	return latest
+}()
+
 const storeOpenMigrationBudget = 30 * time.Second
 const migrationLockStallBudget = 5 * time.Second
 const migrationHeartbeatInterval = 500 * time.Millisecond
@@ -195,7 +206,34 @@ func openAtWithBusyTimeout(path string, timeout, busyTimeout time.Duration) (*DB
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("create database directory: %w", err)
 	}
-	captureTemplate := seedNewStore(path)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	result, err := openPool(path, busyTimeout)
+	if err != nil {
+		return nil, err
+	}
+	if version, err := result.SchemaVersion(ctx); err == nil && version == latestMigrationVersion {
+		return result, nil
+	}
+	_ = result.Close()
+	lock, err := awaitMigrationLock(ctx, path)
+	if err != nil {
+		return nil, retryableContention(err)
+	}
+	defer lock.Close()
+	defer beatMigrationLock(path)()
+	// Reopen under the lock: a cutover may have replaced the file meanwhile.
+	if result, err = openPool(path, busyTimeout); err != nil {
+		return nil, err
+	}
+	if err := result.migrate(ctx); err != nil {
+		_ = result.Close()
+		return nil, retryableContention(err)
+	}
+	return result, nil
+}
+
+func openPool(path string, busyTimeout time.Duration) (*DB, error) {
 	fileURL := (&url.URL{Scheme: "file", Path: path}).String()
 	// WAL with synchronous=NORMAL stays consistent after a crash and syncs only
 	// at checkpoints, so commits do not wait on fsync behind other writers.
@@ -206,165 +244,51 @@ func openAtWithBusyTimeout(path string, timeout, busyTimeout time.Duration) (*DB
 	}
 	database.SetMaxOpenConns(4)
 	database.SetMaxIdleConns(2)
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
 	result := &DB{DB: database, Path: path}
 	result.queries = dbgen.New(result)
-	if err := result.MigrateIfNeeded(ctx); err != nil {
-		_ = database.Close()
-		return nil, err
-	}
-	if captureTemplate {
-		result.captureNewStoreTemplate(ctx)
-	}
 	return result, nil
 }
 
-func (db *DB) MigrateIfNeeded(ctx context.Context) (migrationErr error) {
-	defer func() { migrationErr = retryableContention(migrationErr) }()
-	sources, err := embeddedMigrations()
-	if err != nil {
-		return err
-	}
-	applied, err := db.appliedMigrations(ctx)
-	if err != nil {
-		return err
-	}
-	if len(applied) > 0 && !applied[baselineMigrationVersion] {
-		latest := int64(0)
-		for version := range applied {
-			if version > latest {
-				latest = version
-			}
-		}
-		if latest < 95 {
-			return fmt.Errorf("home schema version %d is too old for direct upgrade; update to posse v0.33.0 first", latest)
-		}
-		if !applied[95] {
-			return fmt.Errorf("home schema does not include minimum supported migration 95; update to posse v0.33.0 first")
-		}
-	}
-	if db.schemaCurrent(ctx, sources) {
-		return nil
-	}
-	hasBaseline := applied[baselineMigrationVersion]
-	hasAppliedUpgrade, hasMissingUpgrade := false, false
-	for _, source := range sources {
-		if source.version > 95 && source.version < baselineMigrationVersion {
-			hasAppliedUpgrade = hasAppliedUpgrade || applied[source.version]
-			hasMissingUpgrade = hasMissingUpgrade || !applied[source.version]
-		}
-	}
-	runUpgrades := len(applied) > 0 && (!hasBaseline || hasAppliedUpgrade && hasMissingUpgrade)
-	activeSources := make([]migrationSource, 0, len(sources))
-	for _, source := range sources {
-		if source.version >= baselineMigrationVersion || runUpgrades && source.version > 95 && source.version < baselineMigrationVersion {
-			activeSources = append(activeSources, source)
-		}
-	}
-	lock, err := awaitMigrationLock(ctx, db.Path)
-	if err != nil {
-		return err
-	}
-	defer lock.Close()
-	defer beatMigrationLock(db.Path)()
-	var journalMode string
-	if err := db.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&journalMode); err != nil {
-		return err
-	}
-	if !strings.EqualFold(journalMode, "wal") {
-		if _, err := db.ExecContext(ctx, "PRAGMA journal_mode=WAL"); err != nil {
-			return err
-		}
-	}
-	if err := db.checkSchema(ctx, sources, activeSources); err != nil {
-		return err
-	}
-	dirs := []string{"migrations"}
-	phases := [][]string{dirs}
-	if runUpgrades {
-		phases = [][]string{{"upgrades"}}
-		if !hasBaseline {
-			phases = append(phases, []string{"migrations"})
-		}
-	}
-	for _, phaseDirs := range phases {
-		migrations := fstest.MapFS{}
-		for _, dir := range phaseDirs {
-			entries, err := fs.ReadDir(migrationFiles, dir)
-			if err != nil {
-				return err
-			}
-			for _, entry := range entries {
-				data, err := fs.ReadFile(migrationFiles, filepath.Join(dir, entry.Name()))
-				if err != nil {
-					return err
-				}
-				migrations[entry.Name()] = &fstest.MapFile{Data: data}
-			}
-		}
-		var lastErr error
-		appliedPhase := false
-		for attempt := 0; attempt < 20; attempt++ {
-			provider, err := goose.NewProvider(goose.DialectSQLite3, db.DB, migrations, goose.WithAllowOutofOrder(true))
-			if err != nil {
-				return err
-			}
-			missing, err := missingMigrationVersions(ctx, provider)
-			if err == nil {
-				var results []*goose.MigrationResult
-				results, err = provider.Up(ctx)
-				if err == nil {
-					missingSet := make(map[int64]bool, len(missing))
-					for _, version := range missing {
-						missingSet[version] = true
-					}
-					var changed []string
-					for _, result := range results {
-						if missingSet[result.Source.Version] {
-							changed = append(changed, strconv.FormatInt(result.Source.Version, 10))
-						}
-					}
-					if len(changed) > 0 {
-						log.Printf("posse: applied missing migrations: %s", strings.Join(changed, ", "))
-					}
-					appliedPhase = true
-					break
-				}
-			}
-			lastErr = err
-			if !strings.Contains(strings.ToLower(err.Error()), "locked") && !strings.Contains(strings.ToLower(err.Error()), "busy") {
-				return err
-			}
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-time.After(time.Duration(attempt+1) * 25 * time.Millisecond):
-			}
-		}
-		if !appliedPhase {
-			return fmt.Errorf("migrate database after concurrent access: %w", lastErr)
-		}
-	}
-	return db.recordChecksums(ctx, activeSources)
+// LegacySchemaError is a database written by a release before the baseline
+// migration. Only the cutover in `posse update --integrations` converts it.
+type LegacySchemaError struct{ Version int64 }
+
+func (e *LegacySchemaError) Error() string {
+	return fmt.Sprintf("posse.db is at schema version %d, from before the baseline", e.Version)
 }
 
-func missingMigrationVersions(ctx context.Context, provider *goose.Provider) ([]int64, error) {
-	current, err := provider.GetDBVersion(ctx)
+// SchemaVersion is the highest applied goose version, 0 for an empty file.
+func (db *DB) SchemaVersion(ctx context.Context) (int64, error) {
+	var exists bool
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='goose_db_version')`).Scan(&exists); err != nil || !exists {
+		return 0, err
+	}
+	var version int64
+	err := db.QueryRowContext(ctx, `SELECT COALESCE(MAX(version_id),0) FROM goose_db_version WHERE is_applied=1`).Scan(&version)
+	return version, err
+}
+
+func (db *DB) migrate(ctx context.Context) error {
+	version, err := db.SchemaVersion(ctx)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	statuses, err := provider.Status(ctx)
+	if PreBaseline(version) {
+		return &LegacySchemaError{Version: version}
+	}
+	if _, err := db.ExecContext(ctx, "PRAGMA journal_mode=WAL"); err != nil {
+		return err
+	}
+	migrations, err := fs.Sub(migrationFiles, "migrations")
 	if err != nil {
-		return nil, err
+		return err
 	}
-	missing := make([]int64, 0)
-	for _, status := range statuses {
-		if status.State == goose.StatePending && status.Source.Version < current {
-			missing = append(missing, status.Source.Version)
-		}
+	provider, err := goose.NewProvider(goose.DialectSQLite3, db.DB, migrations, goose.WithAllowOutofOrder(true))
+	if err != nil {
+		return err
 	}
-	return missing, nil
+	_, err = provider.Up(ctx)
+	return err
 }
 
 type State string
@@ -769,7 +693,7 @@ func (db *DB) createTaskWithSequence(ctx context.Context, projectID int64, proje
 			return 0, 0, ErrWorkerLimit
 		}
 	}
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq),0)+1 FROM tasks WHERE project_id=?`, projectID).Scan(&seq); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT MAX(p.next_seq, COALESCE((SELECT MAX(seq) FROM tasks WHERE project_id=p.id),0)+1) FROM projects p WHERE p.id=?`, projectID).Scan(&seq); err != nil {
 		return 0, 0, err
 	}
 	for {
@@ -821,6 +745,9 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'posse:' || ? || ':t' ||
 		task.MergeMode, task.AutonomyReview, task.AutonomyMerge, task.Branch, task.BaseRef, task.TargetBranch, task.WorktreePath,
 		projectName, seq, now, now, task.ReportKind, task.PlanRevision, task.Harness, task.Model, task.SkillsJSON).Scan(&id)
 	if err != nil {
+		return 0, 0, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE projects SET next_seq=? WHERE id=?`, seq+1, projectID); err != nil {
 		return 0, 0, err
 	}
 	if len(task.ReviewTargets) != 0 {
@@ -882,6 +809,9 @@ func validateTaskDependenciesTx(ctx context.Context, tx *sql.Tx, projectID int64
 		var predecessorType string
 		var predecessorState State
 		err := tx.QueryRowContext(ctx, `SELECT type,state FROM tasks WHERE project_id=? AND seq=?`, projectID, predecessorSequence).Scan(&predecessorType, &predecessorState)
+		if errors.Is(err, sql.ErrNoRows) && archivedTask(ctx, tx, projectID, predecessorSequence) {
+			continue
+		}
 		if err != nil {
 			return fmt.Errorf("unknown Task prerequisite %s", dependency.TaskID)
 		}
@@ -915,6 +845,9 @@ func (db *DB) TaskDependencyStatus(ctx context.Context, projectID int64, depende
 			WHEN 'reported' THEN report_digest<>''
 			WHEN 'landed' THEN landed_ref<>'' ELSE 0 END
 			FROM tasks WHERE project_id=? AND seq=?`, dependency.Milestone, projectID, mustTaskSequence(dependency.TaskID)).Scan(&state, &ready)
+		if errors.Is(err, sql.ErrNoRows) && archivedTask(ctx, db, projectID, mustTaskSequence(dependency.TaskID)) {
+			continue
+		}
 		if err != nil {
 			return nil, nil, fmt.Errorf("read Task prerequisite %s: %w", dependency.TaskID, err)
 		}
@@ -928,6 +861,16 @@ func (db *DB) TaskDependencyStatus(ctx context.Context, projectID int64, depende
 		}
 	}
 	return unmet, closed, nil
+}
+
+// archivedTask reports a Task number below the Project's next one that has no
+// row: the cutover left that closed Task in the archive, where it finished.
+func archivedTask(ctx context.Context, db interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, projectID int64, sequence int) bool {
+	var archived bool
+	err := db.QueryRowContext(ctx, `SELECT ? < next_seq FROM projects WHERE id=?`, sequence, projectID).Scan(&archived)
+	return err == nil && archived
 }
 
 func mustTaskSequence(taskID string) int {
@@ -1108,11 +1051,6 @@ func (db *DB) MoveProject(ctx context.Context, projectID int64, newRoot, default
 	return db.queries.MoveProject(ctx, dbgen.MoveProjectParams{Root: newRoot, DefaultBranch: defaultBranch, LastActivityAt: time.Now().UnixMilli(), ID: projectID})
 }
 
-func (db *DB) NextTaskSeq(ctx context.Context, projectID int64) (int, error) {
-	sequence, err := db.queries.NextTaskSeq(ctx, projectID)
-	return int(sequence), err
-}
-
 func (db *DB) ActiveWorkerCount(ctx context.Context, projectID int64) (int, error) {
 	return db.ActiveWorkerCountExcept(ctx, projectID, 0)
 }
@@ -1225,7 +1163,7 @@ func (db *DB) Declare(ctx context.Context, task Task, d Declaration) (int64, err
 	}
 	if d.Verb == "fail" {
 		reason := fmt.Sprintf(" can no longer be delivered because t%d declared fail. Relaunch with `posse relaunch t%d`; the relaunched Worker receives them in its relaunch prompt.", task.Seq, task.Seq)
-		if _, err := tx.ExecContext(ctx, `INSERT INTO notices(project_id,task_id,kind,summary,data_json,created_at)
+		if _, err := tx.ExecContext(ctx, `INSERT INTO inbox(project_id,task_id,kind,summary,data_json,created_at)
  SELECT ?,?, 'queued_message_undeliverable', 'Queued messages ' || group_concat('#' || id, ', ' ORDER BY id) || ?, '{}', ?
  FROM messages WHERE task_id=? AND status IN ('queued','claimed') HAVING COUNT(*)>0`, task.ProjectID, task.ID, reason, now, task.ID); err != nil {
 			return 0, err
@@ -1241,7 +1179,7 @@ func (db *DB) Declare(ctx context.Context, task Task, d Declaration) (int64, err
 		}
 		summary += fmt.Sprintf(" (Decision #%d)", question.ID)
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO notices(project_id,task_id,kind,summary,data_json,created_at) VALUES(?,?,?,?,?,?)`, task.ProjectID, task.ID, kind, summary, string(encoded), now); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO inbox(project_id,task_id,kind,summary,data_json,created_at) VALUES(?,?,?,?,?,?)`, task.ProjectID, task.ID, kind, summary, string(encoded), now); err != nil {
 		return 0, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -1297,8 +1235,8 @@ func (db *DB) UnfinishedTaskMessages(ctx context.Context, taskID int64) ([]Messa
 FROM messages WHERE task_id=? AND status='delivered'
   AND delivered_at > COALESCE((SELECT MAX(received_at) FROM events WHERE task_id=? AND kind IN ('done','ask','fail')), 0)
   AND id NOT IN (
-    SELECT json_extract(item.value, '$.message_id') FROM notices, json_each(notices.data_json, '$.messages') AS item
-    WHERE notices.task_id=? AND notices.kind='instruction_aborted')
+    SELECT json_extract(item.value, '$.message_id') FROM inbox, json_each(inbox.data_json, '$.messages') AS item
+    WHERE inbox.task_id=? AND inbox.kind='instruction_aborted')
 ORDER BY delivered_at, id`, taskID, taskID, taskID)
 	if err != nil {
 		return nil, err
@@ -1559,7 +1497,7 @@ func (db *DB) UncertainTaskMessages(ctx context.Context, projectID, taskID, befo
 FROM messages m JOIN tasks t ON t.id=m.task_id
 WHERE t.project_id=? AND t.id=? AND m.status='submitting'
   AND ((m.claimed_at>0 AND m.claimed_at<=?) OR EXISTS (
-    SELECT 1 FROM notices n WHERE n.project_id=t.project_id AND n.task_id=t.id
+    SELECT 1 FROM inbox n WHERE n.project_id=t.project_id AND n.task_id=t.id
       AND n.kind='message_delivery_uncertain' AND json_extract(n.data_json, '$.message_id')=m.id
   ))
 ORDER BY m.claimed_at, m.id`, projectID, taskID, before)
@@ -1588,7 +1526,7 @@ ORDER BY m.claimed_at, m.id`, projectID, taskID, before)
 func (db *DB) MessageDeliveryUncertain(ctx context.Context, messageID, activeBefore int64) (bool, error) {
 	var uncertain bool
 	err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM messages m WHERE m.id=? AND m.status='submitting' AND (m.claimed_at<=? OR EXISTS (
-	SELECT 1 FROM notices n WHERE n.task_id=m.task_id AND n.kind='message_delivery_uncertain' AND json_extract(n.data_json, '$.message_id')=m.id
+	SELECT 1 FROM inbox n WHERE n.task_id=m.task_id AND n.kind='message_delivery_uncertain' AND json_extract(n.data_json, '$.message_id')=m.id
 )))`, messageID, activeBefore).Scan(&uncertain)
 	return uncertain, err
 }
@@ -1598,7 +1536,7 @@ func (db *DB) CreateMessageDeliveryUncertainNotice(ctx context.Context, projectI
 	if err != nil {
 		return false, err
 	}
-	result, err := db.ExecContext(ctx, `INSERT OR IGNORE INTO notices(project_id, task_id, kind, summary, data_json, created_at)
+	result, err := db.ExecContext(ctx, `INSERT OR IGNORE INTO inbox(project_id, task_id, kind, summary, data_json, created_at)
 SELECT t.project_id, t.id, 'message_delivery_uncertain', ?, ?, ?
 FROM tasks t JOIN messages m ON m.task_id=t.id
 WHERE t.project_id=? AND t.id=? AND m.id=? AND m.status='submitting'`, summary, string(data), time.Now().UnixMilli(), projectID, taskID, messageID)
@@ -1685,7 +1623,7 @@ func (db *DB) MarkClaimedMessageDelivered(ctx context.Context, messageID int64, 
 	if count != 1 {
 		return ErrStateRace
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE notices SET acked_at=COALESCE(acked_at,?) WHERE kind='message_delivery_uncertain' AND json_extract(data_json,'$.message_id')=?`, at, messageID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE inbox SET acked_at=COALESCE(acked_at,?) WHERE kind='message_delivery_uncertain' AND json_extract(data_json,'$.message_id')=?`, at, messageID); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -1903,7 +1841,7 @@ const currentDeclarationSQL = `COALESCE((SELECT s.kind FROM events s WHERE s.id=
 
 const currentDoneSQL = currentDeclarationSQL + `='done'`
 
-const mergingSQL = `EXISTS(SELECT 1 FROM actions WHERE task_id=t.id AND state='pending' AND kind='merge') OR (t.gated_sha<>'' OR EXISTS(SELECT 1 FROM task_repos r WHERE r.task_id=t.id AND r.state IN ('gated','merging')) AND NOT EXISTS(SELECT 1 FROM task_repos r WHERE r.task_id=t.id AND r.state='open')) AND ` + currentDoneSQL
+const mergingSQL = `EXISTS(SELECT 1 FROM actions WHERE task_id=t.id AND state='pending' AND kind='merge') OR (t.gated_sha<>'' OR EXISTS(SELECT 1 FROM task_members r WHERE r.task_id=t.id AND r.state IN ('gated','merging')) AND NOT EXISTS(SELECT 1 FROM task_members r WHERE r.task_id=t.id AND r.state='open')) AND ` + currentDoneSQL
 
 func (t Task) Done() bool { return t.Declared == "done" }
 
@@ -2022,7 +1960,7 @@ func (db *DB) ProjectNeedsPass(ctx context.Context, projectID int64) (bool, erro
 	var needed bool
 	err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks INDEXED BY tasks_project_state_idx
 		WHERE project_id = ? AND state <> 'closed')
-		OR EXISTS(SELECT 1 FROM notices WHERE project_id = ? AND delivered_at IS NULL AND acked_at IS NULL)`, projectID, projectID).Scan(&needed)
+		OR EXISTS(SELECT 1 FROM inbox WHERE project_id = ? AND delivered_at IS NULL AND acked_at IS NULL)`, projectID, projectID).Scan(&needed)
 	return needed, err
 }
 
@@ -2295,7 +2233,7 @@ func (db *DB) CreateNoticeIfNoneOpen(ctx context.Context, notice Notice) (bool, 
 	if createdAt == 0 {
 		createdAt = time.Now().UnixMilli()
 	}
-	result, err := db.ExecContext(ctx, `INSERT INTO notices(project_id,kind,summary,data_json,created_at) SELECT ?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM notices WHERE project_id=? AND kind=? AND acked_at IS NULL)`, notice.ProjectID, notice.Kind, notice.Summary, notice.DataJSON, createdAt, notice.ProjectID, notice.Kind)
+	result, err := db.ExecContext(ctx, `INSERT INTO inbox(project_id,kind,summary,data_json,created_at) SELECT ?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM inbox WHERE project_id=? AND kind=? AND acked_at IS NULL)`, notice.ProjectID, notice.Kind, notice.Summary, notice.DataJSON, createdAt, notice.ProjectID, notice.Kind)
 	if err != nil {
 		return false, err
 	}

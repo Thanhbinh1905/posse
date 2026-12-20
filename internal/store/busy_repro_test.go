@@ -87,82 +87,6 @@ func TestOpenersOfCurrentStoreDoNotWaitForMigrationLock(t *testing.T) {
 	}
 }
 
-func TestConcurrentOpenersReturnRetryableContentionUnderWriterLoad(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "posse.db")
-	db, err := OpenAt(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	// A missing checksum receipt sends the open through the locked migration path.
-	if _, err := db.ExecContext(context.Background(), `DELETE FROM posse_migration_checksums WHERE version=(SELECT MAX(version) FROM posse_migration_checksums)`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.ExecContext(context.Background(), `CREATE TABLE contention_writes (value INTEGER)`); err != nil {
-		t.Fatal(err)
-	}
-
-	lock, err := acquireMigrationLock(context.Background(), path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer lock.Close()
-
-	const openers = 12
-	const writers = 4
-	const writesPerWriter = 25
-	start := make(chan struct{})
-	errorsByOpener := make(chan error, openers)
-	var openerGroup sync.WaitGroup
-	for range openers {
-		openerGroup.Add(1)
-		go func() {
-			defer openerGroup.Done()
-			<-start
-			opened, err := openAt(path, 100*time.Millisecond)
-			if err == nil {
-				err = opened.Close()
-			}
-			errorsByOpener <- err
-		}()
-	}
-
-	var writerGroup sync.WaitGroup
-	for writer := range writers {
-		writerGroup.Add(1)
-		go func(writer int) {
-			defer writerGroup.Done()
-			<-start
-			for i := range writesPerWriter {
-				if _, err := db.ExecContext(context.Background(), `INSERT INTO contention_writes(value) VALUES (?)`, writer*writesPerWriter+i); err != nil {
-					t.Errorf("write during concurrent opens: %v", err)
-					return
-				}
-			}
-		}(writer)
-	}
-
-	close(start)
-	openerGroup.Wait()
-	writerGroup.Wait()
-	close(errorsByOpener)
-	for err := range errorsByOpener {
-		if !errors.Is(err, ErrBusy) {
-			t.Errorf("contended OpenAt error = %v, want retryable ErrBusy", err)
-		}
-		if errors.Is(err, context.DeadlineExceeded) {
-			t.Errorf("contended OpenAt error still exposes context.DeadlineExceeded: %v", err)
-		}
-	}
-}
-
-// TestConcurrentWritesNeverReturnBusy reproduces the load posse signal hit under
-// t1's stress harness: many Workers hammering write paths concurrently while the
-// filesystem is under fsync pressure. Before the fix (BEGIN on a deferred
-// transaction that later upgrades to a write), this test reliably produced
-// hundreds of SQLITE_BUSY errors out of 800 Signal writes. With BEGIN IMMEDIATE
-// (see the _txlock=immediate DSN option in OpenAt) plus bounded retry in
-// beginTxWithRetry, it must produce none.
 func TestConcurrentWritesNeverReturnBusy(t *testing.T) {
 	db, err := OpenAt(filepath.Join(t.TempDir(), "posse.db"))
 	if err != nil {
@@ -239,7 +163,7 @@ func TestConcurrentWritesNeverReturnBusy(t *testing.T) {
 			go func() {
 				defer wg.Done()
 				for i := 0; i < iterations; i++ {
-					err := db.RecordHarnessEvent(ctx, "claude", "UserPromptSubmit", "turn_start", "", project.Name, fmt.Sprintf("t%d", task.Seq), "", "{}")
+					err := db.RecordHarnessEvent(ctx, "claude", "turn_start", "", project.Name, fmt.Sprintf("t%d", task.Seq), "", "{}")
 					recordErr(err)
 				}
 			}()

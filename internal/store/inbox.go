@@ -16,7 +16,7 @@ func (db *DB) ClaimInbox(ctx context.Context, projectID int64, session string, s
 	if seen {
 		seenAt = sql.NullInt64{Int64: now, Valid: true}
 	}
-	rows, err := db.QueryContext(ctx, `UPDATE notices SET claimed_at=?, claim_session=?, acked_at=?
+	rows, err := db.QueryContext(ctx, `UPDATE inbox SET claimed_at=?, claim_session=?, acked_at=?
 		WHERE project_id=? AND claimed_at=0 AND acked_at IS NULL
 		RETURNING id, project_id, COALESCE(task_id, 0), kind, summary, data_json, created_at`, now, session, seenAt, projectID)
 	if err != nil {
@@ -41,7 +41,7 @@ func (db *DB) ClaimInbox(ctx context.Context, projectID int64, session string, s
 // UnclaimedInbox returns the number of unclaimed open Notices of the
 // Project, the newest one's id and when the oldest one was raised.
 func (db *DB) UnclaimedInbox(ctx context.Context, projectID int64) (count, newestID, oldestAt int64, err error) {
-	err = db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(MAX(id), 0), COALESCE(MIN(created_at), 0) FROM notices
+	err = db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(MAX(id), 0), COALESCE(MIN(created_at), 0) FROM inbox
 		WHERE project_id=? AND claimed_at=0 AND acked_at IS NULL`, projectID).Scan(&count, &newestID, &oldestAt)
 	return count, newestID, oldestAt, err
 }
@@ -51,7 +51,7 @@ func (db *DB) UnclaimedInbox(ctx context.Context, projectID int64) (count, newes
 // keeps Codex thread claims: `codex queue` stores the batch in the thread, so
 // a Lead that resumes the thread still reads it.
 func (db *DB) ReleaseInbox(ctx context.Context, projectID int64, keep string) error {
-	_, err := db.ExecContext(ctx, `UPDATE notices SET claimed_at=0, claim_session=''
+	_, err := db.ExecContext(ctx, `UPDATE inbox SET claimed_at=0, claim_session=''
 		WHERE project_id=? AND acked_at IS NULL AND claimed_at>0 AND claim_session<>?
 			AND (?<>'' OR claim_session NOT LIKE 'codex:%')`, projectID, keep, keep)
 	return err
@@ -63,12 +63,12 @@ func (db *DB) ReleaseInbox(ctx context.Context, projectID int64, keep string) er
 // record a turn's turn_end after a claim made at that turn's end, so a turn
 // that was running at the claim does not count.
 func markInboxSeen(ctx context.Context, db *DB, projectID, eventID, at int64) error {
-	_, err := db.ExecContext(ctx, `UPDATE notices SET acked_at=?
+	_, err := db.ExecContext(ctx, `UPDATE inbox SET acked_at=?
 		WHERE project_id=? AND acked_at IS NULL AND claimed_at>0 AND claimed_at<? AND (
-			COALESCE((SELECT kind FROM events e WHERE e.project_id=notices.project_id AND e.task_id IS NULL
-				AND e.kind IN ('turn_start','turn_end') AND e.received_at<=notices.claimed_at ORDER BY e.id DESC LIMIT 1), 'turn_end')='turn_end'
-			OR EXISTS (SELECT 1 FROM events e WHERE e.project_id=notices.project_id AND e.task_id IS NULL
-				AND e.kind='turn_start' AND e.received_at>notices.claimed_at AND e.id<?))`, at, projectID, at, eventID)
+			COALESCE((SELECT kind FROM events e WHERE e.project_id=inbox.project_id AND e.task_id IS NULL
+				AND e.kind IN ('turn_start','turn_end') AND e.received_at<=inbox.claimed_at ORDER BY e.id DESC LIMIT 1), 'turn_end')='turn_end'
+			OR EXISTS (SELECT 1 FROM events e WHERE e.project_id=inbox.project_id AND e.task_id IS NULL
+				AND e.kind='turn_start' AND e.received_at>inbox.claimed_at AND e.id<?))`, at, projectID, at, eventID)
 	return err
 }
 

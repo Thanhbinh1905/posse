@@ -49,7 +49,7 @@ done
 	defer db.Close()
 	for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(200 * time.Millisecond) {
 		var count int
-		if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM notices WHERE kind='task_exited'`).Scan(&count); err != nil {
+		if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM inbox WHERE kind='task_exited'`).Scan(&count); err != nil {
 			t.Fatal(err)
 		}
 		if count == 1 {
@@ -67,7 +67,7 @@ done
 		t.Fatal("daemon did not apply exit events")
 	}
 	var count int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM notices WHERE kind='task_exited'`).Scan(&count); err != nil || count != 1 {
+	if err := db.QueryRow(`SELECT COUNT(*) FROM inbox WHERE kind='task_exited'`).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("unexpected exit raised %d task_exited notices after all events applied: %v", count, err)
 	}
 }
@@ -97,7 +97,7 @@ func TestActionDeliberateStops(t *testing.T) {
 		t.Fatal("daemon did not apply exit events")
 	}
 	var count int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM notices WHERE kind='task_exited'`).Scan(&count); err != nil || count != 0 {
+	if err := db.QueryRow(`SELECT COUNT(*) FROM inbox WHERE kind='task_exited'`).Scan(&count); err != nil || count != 0 {
 		t.Fatalf("deliberate stops raised %d exits: %v", count, err)
 	}
 	for _, kind := range []string{"interrupt", "relaunch", "close"} {

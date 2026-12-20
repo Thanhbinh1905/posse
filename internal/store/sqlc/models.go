@@ -12,18 +12,21 @@ type Project struct {
 	ID               int64
 	Name             string
 	Root             string
+	Kind             string
 	DefaultBranch    string
+	ProjectUuid      string
 	HerdrWorkspaceID string
 	LeadPaneID       string
 	LeadLabel        string
 	LeadAbsentSince  int64
+	LeadLaunches     int64
+	LeadHarness      string
+	LeadSession      string
 	Status           string
+	DownAt           int64
+	NextSeq          int64
 	CreatedAt        int64
 	LastActivityAt   int64
-	LeadLaunches     int64
-	Kind             string
-	DownAt           int64
-	ProjectUuid      string
 }
 
 type Task struct {
@@ -34,53 +37,49 @@ type Task struct {
 	ReviewsTaskID        sql.NullInt64
 	Title                string
 	State                string
+	CloseReason          string
 	Profile              string
+	Harness              string
+	Model                string
+	SkillsJson           string
 	DispatchRule         string
 	MergeMode            string
 	AutonomyReview       string
 	AutonomyMerge        string
+	PlanJson             string
+	PlanRevision         int64
+	QueuePriority        int64
 	Branch               string
 	BaseRef              string
+	TargetBranch         string
 	WorktreePath         string
 	HerdrWorkspaceID     string
 	PaneID               string
 	PaneLabel            string
+	PaneShellIdentity    string
+	ShortName            string
 	AgentName            string
 	AgentSession         string
+	AgentSessionKind     string
+	AgentServerStartedAt string
+	AgentStatus          string
+	AgentStatusSince     int64
+	AgentAbsentSince     int64
+	IdleSince            int64
+	Launches             int64
 	PrUrl                string
+	PrTitle              string
+	GatedSha             string
 	MergedRef            string
 	LastOutputHash       string
 	LastWorktreeHash     string
 	LastProgressAt       int64
-	AgentAbsentSince     int64
-	CreatedAt            int64
-	UpdatedAt            int64
-	SandboxID            sql.NullInt64
-	Launches             int64
-	GatedSha             string
-	AgentServerStartedAt string
-	IdleSince            int64
-	ShortName            string
-	AgentSessionKind     string
-	TargetBranch         string
-	PrTitle              string
-	PlanJson             string
 	ReportKind           string
 	ReportDigest         string
 	ReportManifestJson   string
 	ContainmentMode      string
 	ContainmentPath      string
 	ContainmentMarker    string
-	PaneShellIdentity    string
-	AgentStatus          string
-	AgentStatusSince     int64
-	WorkflowRunID        string
-	PlanRevision         int64
-	QueuePriority        int64
-	CloseReason          string
-	MembersJson          sql.NullString
-	AfterJson            sql.NullString
-	Harness              string
-	Model                string
-	SkillsJson           string
+	CreatedAt            int64
+	UpdatedAt            int64
 }

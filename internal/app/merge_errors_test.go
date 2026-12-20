@@ -76,7 +76,7 @@ func TestPRWatchChecksFailedWaitsForRunAndNamesEveryFailedShard(t *testing.T) {
 	}
 	counts := func() (notices, messages int) {
 		t.Helper()
-		if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM notices WHERE task_id=? AND kind='pr_checks_failed'`, fixture.task.ID).Scan(&notices); err != nil {
+		if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM inbox WHERE task_id=? AND kind='pr_checks_failed'`, fixture.task.ID).Scan(&notices); err != nil {
 			t.Fatal(err)
 		}
 		if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM messages WHERE task_id=?`, fixture.task.ID).Scan(&messages); err != nil {

@@ -405,48 +405,60 @@ Other cases go elsewhere:
 
 ## 9. Schema and cutover
 
-**Decision.** The new database has 11 tables, `goose_db_version` included. Every state column has a `CHECK`. Each table has one writer package.
+**Decision.** The database has 11 tables, `goose_db_version` included, created by one baseline migration (`20261219234227_baseline.sql`). Every state column has a `CHECK`. Old rows live only in the archive file.
 
-| Table | Columns | Writer |
+| Table | Holds | State columns and keys |
 |---|---|---|
-| `projects` | `id`, `name` unique, `root`, `kind` (`repo`, `workspace`, `directory`), `herdr_workspace_id`, `lead_pane_id`, `lead_harness`, `lead_session`, `up`, `created_at`, `down_at` | `project` |
-| `members` | `id`, `project_id`, `name`, `rel_path` (empty for a repository Project), `remote_url`, `default_branch`, `mirror_path`, `delivery`; unique (`project_id`, `name`) | `project` |
-| `tasks` | `id`, `project_id`, `seq`, `type` (`change`, `research`, `review`), `title`, `profile`, `harness`, `model`, `state`, `close_reason`, `review_of`, `after_task_id`, `branch`, `dir`, `pane_id`, `herdr_workspace_id`, `session_id`, `launches`, `worktree_changed_at`, `created_at`, `started_at`, `closed_at`; unique (`project_id`, `seq`) | `task` |
-| `task_members` | `task_id`, `member_id`, `worktree_path`, `base_sha`; primary key (`task_id`, `member_id`) | `task` |
-| `events` | `id`, `project_id`, `task_id` (null for the Lead), `source`, `kind`, `session_id`, `pane_id`, `data_json`, `action_id`, `at` | `harness` (`_event`), `task` (Signals), `daemon` (attribution only) |
-| `messages` | `id`, `task_id`, `body`, `once_key` unique, `created_at`, `delivered_at`, `taken_at` | `task`, `daemon` |
-| `inbox` | `id`, `project_id`, `task_id`, `kind`, `once_key`, `body`, `created_at`, `claimed_at`, `claim_session`, `seen_at`; unique (`project_id`, `once_key`) | `daemon`, `task` |
-| `decisions` | `id`, `project_id`, `task_id`, `kind` (`merge`, `discard`, `question`), `question`, `options_json`, `heads_json`, `answer`, `user_quote`, `answered_by` (`user`, `lead`, `autonomy`), `created_at`, `answered_at`, `obsolete_at` | `decision` |
-| `actions` | `id`, `project_id`, `task_id`, `kind`, `state`, `owner_pid`, `owner_boot_id`, `payload_json`, `outcome`, `error`, `attempts`, `started_at`, `finished_at` | `task`, `delivery`, `sandbox` |
-| `deliveries` | `id`, `task_id`, `member_id`, `pr_url`, `pr_number`, `head_sha`, `state` (`open`, `merged`, `closed`), `checks` (`pending`, `success`, `failure`), `merge_state`, `failing_head`, `last_comment_id`, `merged_sha`, `observed_at` | `delivery` |
-| `goose_db_version` | goose's own | goose |
+| `projects` | Project registry, Lead pane and session (`lead_harness`, `lead_session`), `next_seq` | `kind` (`repo`, `workspace`, `directory`), `status` (`active`, `parked`, `missing`); `name`, `root` unique |
+| `members` | member repositories of a workspace Project | `status` (`active`, `missing`); unique (`project_id`, `name`) |
+| `tasks` | Task state, Brief and launch columns, pane and Sandbox identity | `type` (`change`, `research`, `review`), `state` (`queued`, `active`, `closed`), `close_reason` set exactly when closed; unique (`project_id`, `seq`) |
+| `task_members` | per-member worktree, base and merge progress of a workspace Task | `state` (`open`, `unchanged`, `gated`, `merging`, `merged`); unique (`task_id`, `repo`) |
+| `events` | harness events, Signals (`done`, `ask`, `fail` with the note in `data_json.note`), `skill`, `review_started`, `config_set`, `nudge`, `done_refused` | `received_at`, `action_id`, `applied_at` |
+| `messages` | Lead instructions to Workers | `status` (`queued`, `claimed`, `interrupting`, `submitting`, `delivered`, `undeliverable`, `withdrawn`, `abandoned_at_teardown`) |
+| `inbox` | Notices to the Lead | `claim_session`, `delivered_at`, `acked_at` |
+| `decisions` | Decisions waiting on or answered by the User, Lead or autonomy, and recorded User authority | `answer_actor` (`user`, `lead`, `autonomy`); unique (`project_id`, `origin`) |
+| `actions` | crash-recoverable commands; `kind` is generated from `command` | `state` (`pending`, `done`, `failed`, `partial`) |
+| `deliveries` | the latest PR observation per Task and member | unique (`task_id`, `repo`) |
+| `goose_db_version` | goose's own | |
 
-Files hold only file-shaped content: Briefs, Reports and kept files, `config.toml`, preferences and knowledge. No `task.toml` or `project.toml` mirrors the DB. Profiles and Dispatch Rules stay in `config.toml`, where the User edits them. Profile statistics are a query over `tasks` and `events`.
+A repository Project has no `members` row and its Tasks no `task_members` row: they use the `projects` and `tasks` columns, as today's code reads them. `posse start` numbers a Task from `projects.next_seq` and stores the next value; a Task number below `next_seq` without a row is a Task the cutover left in the archive, and an `after` prerequisite on it counts as met. A Task whose teardown failed 10 times in 10 minutes starts no new teardown until the oldest failure ages out (#1775).
 
-**Cutover.** `posse update` to the first release built on this schema runs these steps:
+Files hold only file-shaped content: Briefs, Reports and kept files, `config.toml`, preferences and knowledge. Profiles and Dispatch Rules stay in `config.toml`.
 
-1. Stop the daemon and wait for running `posse` commands to release the DB lock.
-2. Copy the old database with `VACUUM INTO <home>/archive/posse-<yyyymmdd>.db`, set the copy to mode 0444, and move the old `posse.db` aside.
-3. Create the new database from one baseline migration.
-4. Import Projects (`project_repos` become `members`; a repository Project gets one member row).
-5. Import open Tasks. `queued` stays `queued`; every state that holds a Sandbox becomes `active`. Keep their `task_repos` paths: the pool worktree of an old Task stays in use until that Task closes.
-6. For each Task in `done` or `merging`, import one `done` event with `gated_sha` as the head, so I1 can merge it.
-7. Import open PR deliveries, and unanswered Decisions of kinds `merge_ready` (as `merge`), `worker_question` (as `question`) and `orphan` (as `discard`).
-8. Leave old Notices and every closed Task in the archive. `posse update` prints the counts.
-9. Copy `config.toml` to `config.toml.pre-rebuild`, then write it without removed keys.
-10. Start the daemon.
+**Cutover.** It needs the step that makes the daemon and `posse inbox --wait` exit when the binary or the `posse.db` inode changes, and makes `install.sh` keep the previous binary as `posse.prev`. A binary built on the baseline opens a pre-baseline `posse.db` only to refuse: it names the version and points to `posse update --integrations`. The importer reads only goose version `20261219232812`; any other version refuses and names it. `posse update --integrations --check` lists the conversion, and `posse update --integrations`, which `install.sh` runs, performs it:
 
-**Rollback:** reinstall the previous release and restore the archived copy as `posse.db`. Activity after the cutover is lost, and `posse update` prints this before it starts.
+1. Stop the daemon and wait for it to exit.
+2. Take `posse.db.migrate.lock` exclusively; a command that opens a database not at the latest version waits on it, then reopens the file.
+3. List the user's processes that hold `posse.db`, `-wal` or `-shm` open (`/proc/*/fd`; `lsof` on macOS). Refuse with their PIDs if any remain.
+4. Run `PRAGMA wal_checkpoint(TRUNCATE)` on `posse.db`, then `VACUUM INTO <home>/archive/posse-<yyyymmdd-hhmmss>.db` (UTC), and set the copy to mode 0444. No process has opened the copy.
+5. Create `posse.db.next` from the baseline migration.
+6. Import from the archive, attached with `mode=ro&immutable=1`, in one transaction, keeping row ids:
+   - every Project, with `lead_harness` and `lead_session` from `project_runtime` and `next_seq = MAX(seq)+1` over all its Tasks; every `project_repos` row as a `members` row;
+   - open Tasks, and the closed Review Tasks of open Tasks so their verdicts still bind;
+   - for those Tasks: `task_repos` as `task_members`, every event (a Signal's note moves from `events.name` into `data_json.note`), every action that did not fail or that an event names, messages not withdrawn, undeliverable or abandoned, Decisions not obsolete, and `pr_observations` as `deliveries`.
+
+   No Notice, other closed Task or history row is imported.
+7. Delete `posse.db`, `posse.db-wal` and `posse.db-shm`.
+8. Rename `posse.db.next` to `posse.db`, release the lock, print the archived and imported counts, and start the daemon if a Project is up.
+
+Between steps 7 and 8 a harness hook finds no `posse.db` and drops its event. An event written between steps 4 and 7 is lost too.
+
+**Rollback** to the release before the cutover. Activity after the cutover is lost:
+
+    systemctl --user stop posse-daemon-<sha(home)[:12]>
+    cp ~/.local/bin/posse.prev ~/.local/bin/posse
+    rm -f <home>/posse.db <home>/posse.db-wal <home>/posse.db-shm
+    cp <home>/archive/posse-<ts>.db <home>/posse.db && chmod 600 <home>/posse.db
+    posse up --all
 
 **Rejected.**
-- Rewriting the old schema in place: 87 tables of history, 31 triggers and a baseline migration that defines 79 tables.
-- Importing Profiles into the DB, as the Brief suggests: Profiles are User-written TOML, and a DB copy would be a second source of truth. They carry over in `config.toml`.
+- The section's earlier column reshape (`up`, `rel_path`, `once_key`, `member_id` and the rest): today's code reads 52 of the 56 `tasks` columns and every column of the other kept tables. The baseline keeps those columns, and each column change lands with the code that stops reading the old one.
+- One `members` row per repository Project: no code reads it until the workspace and repository paths merge.
+- Import every closed Task to keep Task numbers: 2,264 rows for one counter that `projects.next_seq` holds.
+- Rename `posse.db` aside as the archive: a process that still holds it writes into the archive.
+- Import open Notices: the daemon raises the ones that still apply again.
 
-**Evidence.** 90 tables in the live DB (t1456); `task_plan_revisions` holds 122 MB and 216 MB of the 524 MB file is free pages (t1457); `snapshot.go` (2,014 lines) and three staleness tables exist only to keep `task.toml` in step (t1456 section 3).
-
-**Deletes.** All of `internal/store` except the new schema, queries and transactions (26,000 lines today), `internal/taskplan` (1,064 lines), plan revisions and the snapshot mirror.
-
-**Budget.** `internal/store`: 7,000 lines, generated sqlc code included (hand-written about 4,000).
+**Deletes.** 51 tables, 25 migrations, 8 upgrade files, the schema guard, migration checksums, the migration gate and its `posse update --force` flag.
 
 ## 10. Surface
 
@@ -547,7 +559,7 @@ Every agent-facing command prints TOON only. Human output exists only on `up`, `
 | `internal/sandbox` | mirror, worktree, Landlock, scope, close sweep, caches | pool, containment, confinement, cleanup, `internal/confine`, `internal/execution`, `internal/prepare` | 4,000 |
 | `internal/herdr` | sub-workspace, pane run, prompt, keys, close, get | `internal/herdr` (1,149), `herdr.go` | 1,100 |
 | `internal/config` | 29 keys, TOML load, set and unset | `internal/config` (3,846), `config_cmd.go` | 2,000 |
-| `internal/store` | schema, migrations, sqlc queries, transactions | `internal/store` (26,000) | 7,000 |
+| `internal/store` | schema, baseline migration, cutover importer, sqlc queries, transactions | `internal/store` (8,509 after C1, sqlc 2,113 of them) | 7,000 |
 | `internal/axi` | TOON encoding | `internal/axi` (1,229) | 1,000 |
 | `internal/fsutil` | atomic writes | `internal/atomicfile` | 100 |
 | **Total** | | | **41,200** |

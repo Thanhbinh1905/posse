@@ -259,7 +259,7 @@ func TestPRWatchRecordsChecksReviewConflictAndMergeTransitions(t *testing.T) {
 		t.Fatalf("merged Notice count=%d notices=%#v err=%v", countNoticeKind(notices, "pr_merged"), notices, err)
 	}
 	var rows int
-	if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pr_observations WHERE task_id=?`, task.ID).Scan(&rows); err != nil || rows != 1 {
+	if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM deliveries WHERE task_id=?`, task.ID).Scan(&rows); err != nil || rows != 1 {
 		t.Fatalf("PR has %d observation rows, want one updated in place: %v", rows, err)
 	}
 }

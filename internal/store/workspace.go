@@ -108,7 +108,7 @@ func (db *DB) CreateWorkspaceProject(ctx context.Context, name, root string, rep
 		return Project{}, err
 	}
 	for _, repo := range repos {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO project_repos(project_id, name, path, default_branch, status, created_at, updated_at, origin_host) VALUES (?, ?, ?, ?, 'active', ?, ?, ?)`, id, repo.Name, repo.Path, repo.DefaultBranch, now, now, repo.OriginHost); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO members(project_id, name, path, default_branch, status, created_at, updated_at, origin_host) VALUES (?, ?, ?, ?, 'active', ?, ?, ?)`, id, repo.Name, repo.Path, repo.DefaultBranch, now, now, repo.OriginHost); err != nil {
 			return Project{}, err
 		}
 	}
@@ -147,7 +147,7 @@ func (db *DB) ConvertDirectoryProject(ctx context.Context, projectID int64, kind
 		return fmt.Errorf("project %d is no longer a Directory Project: %w", projectID, ErrNotFound)
 	}
 	for _, repo := range repos {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO project_repos(project_id, name, path, default_branch, status, created_at, updated_at, origin_host) VALUES (?, ?, ?, ?, 'active', ?, ?, ?)`, projectID, repo.Name, repo.Path, repo.DefaultBranch, now, now, repo.OriginHost); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO members(project_id, name, path, default_branch, status, created_at, updated_at, origin_host) VALUES (?, ?, ?, ?, 'active', ?, ?, ?)`, projectID, repo.Name, repo.Path, repo.DefaultBranch, now, now, repo.OriginHost); err != nil {
 			return err
 		}
 	}
@@ -156,7 +156,7 @@ func (db *DB) ConvertDirectoryProject(ctx context.Context, projectID int64, kind
 
 // ProjectRepos lists a Project's members by name, including missing ones.
 func (db *DB) ProjectRepos(ctx context.Context, projectID int64) ([]ProjectRepo, error) {
-	rows, err := db.QueryContext(ctx, `SELECT id, project_id, name, path, default_branch, status, origin_host FROM project_repos WHERE project_id=? ORDER BY name`, projectID)
+	rows, err := db.QueryContext(ctx, `SELECT id, project_id, name, path, default_branch, status, origin_host FROM members WHERE project_id=? ORDER BY name`, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -184,12 +184,12 @@ func (db *DB) SyncProjectRepos(ctx context.Context, projectID int64, scanned []P
 	seen := map[string]bool{}
 	for _, repo := range scanned {
 		seen[repo.Name] = true
-		if _, err := tx.ExecContext(ctx, `INSERT INTO project_repos(project_id, name, path, default_branch, status, created_at, updated_at, origin_host) VALUES (?, ?, ?, ?, 'active', ?, ?, ?)
+		if _, err := tx.ExecContext(ctx, `INSERT INTO members(project_id, name, path, default_branch, status, created_at, updated_at, origin_host) VALUES (?, ?, ?, ?, 'active', ?, ?, ?)
 ON CONFLICT(project_id, name) DO UPDATE SET path=excluded.path, default_branch=excluded.default_branch, origin_host=excluded.origin_host, status='active', updated_at=excluded.updated_at`, projectID, repo.Name, repo.Path, repo.DefaultBranch, now, now, repo.OriginHost); err != nil {
 			return err
 		}
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT name FROM project_repos WHERE project_id=? AND status='active'`, projectID)
+	rows, err := tx.QueryContext(ctx, `SELECT name FROM members WHERE project_id=? AND status='active'`, projectID)
 	if err != nil {
 		return err
 	}
@@ -206,7 +206,7 @@ ON CONFLICT(project_id, name) DO UPDATE SET path=excluded.path, default_branch=e
 	}
 	rows.Close()
 	for _, name := range gone {
-		if _, err := tx.ExecContext(ctx, `UPDATE project_repos SET status='missing', updated_at=? WHERE project_id=? AND name=?`, now, projectID, name); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE members SET status='missing', updated_at=? WHERE project_id=? AND name=?`, now, projectID, name); err != nil {
 			return err
 		}
 	}
@@ -222,7 +222,7 @@ func (db *DB) CreateTaskRepos(ctx context.Context, taskID int64, repos []TaskRep
 	defer tx.Rollback()
 	now := time.Now().UnixMilli()
 	for _, repo := range repos {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO task_repos(task_id, repo, worktree_path, base_ref, target_branch, landing_mode, state, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'open', ?)
+		if _, err := tx.ExecContext(ctx, `INSERT INTO task_members(task_id, repo, worktree_path, base_ref, target_branch, landing_mode, state, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'open', ?)
 ON CONFLICT(task_id, repo) DO UPDATE SET worktree_path=excluded.worktree_path, base_ref=excluded.base_ref, target_branch=excluded.target_branch, landing_mode=excluded.landing_mode, updated_at=excluded.updated_at`, taskID, repo.Repo, repo.WorktreePath, repo.BaseRef, repo.TargetBranch, repo.MergeMode, now); err != nil {
 			return err
 		}
@@ -231,7 +231,7 @@ ON CONFLICT(task_id, repo) DO UPDATE SET worktree_path=excluded.worktree_path, b
 }
 
 func (db *DB) TaskRepos(ctx context.Context, taskID int64) ([]TaskRepo, error) {
-	rows, err := db.QueryContext(ctx, `SELECT id, task_id, repo, worktree_path, base_ref, target_branch, landing_mode, state, gated_sha, pr_url, landed_ref FROM task_repos WHERE task_id=? ORDER BY repo`, taskID)
+	rows, err := db.QueryContext(ctx, `SELECT id, task_id, repo, worktree_path, base_ref, target_branch, landing_mode, state, gated_sha, pr_url, landed_ref FROM task_members WHERE task_id=? ORDER BY repo`, taskID)
 	if err != nil {
 		return nil, err
 	}
@@ -249,7 +249,7 @@ func (db *DB) TaskRepos(ctx context.Context, taskID int64) ([]TaskRepo, error) {
 
 // UpdateTaskRepo stores one member's merging progress.
 func (db *DB) UpdateTaskRepo(ctx context.Context, repo TaskRepo) error {
-	result, err := db.ExecContext(ctx, `UPDATE task_repos SET state=?, gated_sha=?, pr_url=?, landed_ref=?, updated_at=? WHERE task_id=? AND repo=?`, repo.State, repo.GatedSHA, repo.PRURL, repo.MergedRef, time.Now().UnixMilli(), repo.TaskID, repo.Repo)
+	result, err := db.ExecContext(ctx, `UPDATE task_members SET state=?, gated_sha=?, pr_url=?, landed_ref=?, updated_at=? WHERE task_id=? AND repo=?`, repo.State, repo.GatedSHA, repo.PRURL, repo.MergedRef, time.Now().UnixMilli(), repo.TaskID, repo.Repo)
 	if err != nil {
 		return err
 	}
@@ -262,7 +262,7 @@ func (db *DB) UpdateTaskRepo(ctx context.Context, repo TaskRepo) error {
 // LatestMemberPRObservation is the last observation of one member's pull request.
 func (db *DB) LatestMemberPRObservation(ctx context.Context, taskID int64, repo string) (PRObservation, error) {
 	var observation PRObservation
-	err := db.QueryRowContext(ctx, `SELECT id, project_id, task_id, pr_url, head_sha, state, checks, review, mergeable, merge_commit, observed_at FROM pr_observations WHERE task_id=? AND repo=? ORDER BY id DESC LIMIT 1`, taskID, repo).
+	err := db.QueryRowContext(ctx, `SELECT id, project_id, task_id, pr_url, head_sha, state, checks, review, mergeable, merge_commit, observed_at FROM deliveries WHERE task_id=? AND repo=? ORDER BY id DESC LIMIT 1`, taskID, repo).
 		Scan(&observation.ID, &observation.ProjectID, &observation.TaskID, &observation.PRURL, &observation.HeadSHA, &observation.State, &observation.Checks, &observation.Review, &observation.Mergeable, &observation.MergeCommit, &observation.ObservedAt)
 	return observation, err
 }
@@ -286,7 +286,7 @@ func (db *DB) RecordMemberPRObservation(ctx context.Context, repo string, observ
 	}
 	defer tx.Rollback()
 	var currentPRURL, currentRepoState string
-	if err := tx.QueryRowContext(ctx, `SELECT pr_url,state FROM task_repos WHERE task_id=? AND repo=?`, observation.TaskID, repo).Scan(&currentPRURL, &currentRepoState); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT pr_url,state FROM task_members WHERE task_id=? AND repo=?`, observation.TaskID, repo).Scan(&currentPRURL, &currentRepoState); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, nil
 		}
@@ -308,9 +308,9 @@ func (db *DB) RecordMemberPRObservation(ctx context.Context, repo string, observ
 		now := time.Now().UnixMilli()
 		switch effect.RepoState {
 		case TaskRepoMerged:
-			_, err = tx.ExecContext(ctx, `UPDATE task_repos SET state=?, landed_ref=?, updated_at=? WHERE task_id=? AND repo=? AND state IN ('merging','open','gated','unchanged')`, TaskRepoMerged, effect.MergedRef, now, observation.TaskID, repo)
+			_, err = tx.ExecContext(ctx, `UPDATE task_members SET state=?, landed_ref=?, updated_at=? WHERE task_id=? AND repo=? AND state IN ('merging','open','gated','unchanged')`, TaskRepoMerged, effect.MergedRef, now, observation.TaskID, repo)
 		case TaskRepoOpen:
-			_, err = tx.ExecContext(ctx, `UPDATE task_repos SET state=?, gated_sha='', updated_at=? WHERE task_id=? AND repo=? AND state=?`, TaskRepoOpen, now, observation.TaskID, repo, TaskRepoMerge)
+			_, err = tx.ExecContext(ctx, `UPDATE task_members SET state=?, gated_sha='', updated_at=? WHERE task_id=? AND repo=? AND state=?`, TaskRepoOpen, now, observation.TaskID, repo, TaskRepoMerge)
 		}
 		if err != nil {
 			return false, err
@@ -362,7 +362,7 @@ func settleWorkspaceTaskTx(ctx context.Context, tx *writeTx, taskID int64, reope
 	if reopen {
 		return true, nil
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT repo, state, landed_ref FROM task_repos WHERE task_id=? ORDER BY repo`, taskID)
+	rows, err := tx.QueryContext(ctx, `SELECT repo, state, landed_ref FROM task_members WHERE task_id=? ORDER BY repo`, taskID)
 	if err != nil {
 		return false, err
 	}

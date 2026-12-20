@@ -330,7 +330,7 @@ func TestExpiredUncertainSubmissionDoesNotBlockFreshDeliveryE2E(t *testing.T) {
 	background, backgroundReadErr := fixture.db.MessageByID(ctx, backgroundID)
 	original, originalReadErr := fixture.db.MessageByID(ctx, originalID)
 	var uncertainNotices int
-	if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM notices WHERE task_id=? AND kind='message_delivery_uncertain' AND acked_at IS NULL`, task.ID).Scan(&uncertainNotices); err != nil {
+	if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM inbox WHERE task_id=? AND kind='message_delivery_uncertain' AND acked_at IS NULL`, task.ID).Scan(&uncertainNotices); err != nil {
 		t.Fatal(err)
 	}
 	var redirectStatus string

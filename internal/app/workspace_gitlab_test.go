@@ -62,7 +62,7 @@ esac
 	gitTest(t, worker, "remote", "set-url", "origin", "https://gitlab.com/group/worker.git")
 	gitTest(t, worker, "config", "remote.origin.pushurl", filepath.Join(f.root, "remotes", "worker.git"))
 	gitTest(t, worker, "config", "url.file://"+filepath.Join(f.root, "remotes", "worker.git")+".insteadOf", "https://gitlab.com/group/worker.git")
-	if _, err := f.db.ExecContext(context.Background(), `UPDATE task_repos SET target_branch='staging' WHERE task_id=? AND repo='worker'`, f.task.ID); err != nil {
+	if _, err := f.db.ExecContext(context.Background(), `UPDATE task_members SET target_branch='staging' WHERE task_id=? AND repo='worker'`, f.task.ID); err != nil {
 		t.Fatal(err)
 	}
 	memberWorktree := filepath.Join(f.task.WorktreePath, "worker")

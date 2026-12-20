@@ -17,14 +17,14 @@ func (db *DB) IdleSlotTasks(ctx context.Context, projectID int64, idleFor time.D
 	rows, err := db.QueryContext(ctx, `
 SELECT tasks.id FROM tasks
 WHERE tasks.project_id=? AND tasks.type='change' AND tasks.state='active' AND EXISTS(SELECT 1 FROM tasks t WHERE t.id=tasks.id AND `+currentDoneSQL+`)
-AND NOT EXISTS (SELECT 1 FROM notices WHERE notices.task_id=tasks.id AND notices.acked_at IS NULL)
+AND NOT EXISTS (SELECT 1 FROM inbox WHERE inbox.task_id=tasks.id AND inbox.acked_at IS NULL)
 AND NOT EXISTS (SELECT 1 FROM decisions WHERE decisions.task_id=tasks.id AND decisions.kind<>'workflow_stage' AND decisions.answered_at=0)
 AND NOT EXISTS (SELECT 1 FROM messages WHERE messages.task_id=tasks.id AND messages.status IN ('queued','claimed','interrupting','submitting'))
 AND NOT (
   tasks.landing_mode IN ('pr','greenhouse')
   AND EXISTS (
-    SELECT 1 FROM pr_observations p WHERE p.task_id=tasks.id AND p.pr_url=tasks.pr_url
-    AND p.id=(SELECT MAX(id) FROM pr_observations WHERE task_id=tasks.id AND pr_url=tasks.pr_url)
+    SELECT 1 FROM deliveries p WHERE p.task_id=tasks.id AND p.pr_url=tasks.pr_url
+    AND p.id=(SELECT MAX(id) FROM deliveries WHERE task_id=tasks.id AND pr_url=tasks.pr_url)
     AND p.state='OPEN' AND p.head_sha=tasks.gated_sha
     AND json_extract(p.checks,'$.state')='SUCCESS'
     AND p.review NOT IN ('CHANGES_REQUESTED','REVIEW_REQUIRED') AND p.mergeable='MERGEABLE'
@@ -34,7 +34,7 @@ AND MAX(
   COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id=tasks.id),0),
   COALESCE((SELECT MAX(received_at) FROM events WHERE task_id=tasks.id AND kind IN ('done','ask','fail')),0),
   COALESCE((SELECT MAX(created_at) FROM messages WHERE task_id=tasks.id),0),
-  COALESCE((SELECT MAX(created_at) FROM notices WHERE task_id=tasks.id),0),
+  COALESCE((SELECT MAX(created_at) FROM inbox WHERE task_id=tasks.id),0),
   tasks.created_at
 ) <= ?
 ORDER BY tasks.seq`, projectID, now.Add(-idleFor).UnixMilli())

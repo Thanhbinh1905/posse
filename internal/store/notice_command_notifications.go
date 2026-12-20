@@ -19,7 +19,7 @@ func (db *DB) ClaimNoticeCommandNotifications(ctx context.Context, projectID int
 	defer tx.Rollback()
 	claimed := make([]Notice, 0, len(notices))
 	for _, notice := range notices {
-		result, err := tx.ExecContext(ctx, `UPDATE notices SET command_notified_at=? WHERE id=? AND project_id=? AND command_notified_at=0`, at, notice.ID, projectID)
+		result, err := tx.ExecContext(ctx, `UPDATE inbox SET command_notified_at=? WHERE id=? AND project_id=? AND command_notified_at=0`, at, notice.ID, projectID)
 		if err != nil {
 			return nil, err
 		}

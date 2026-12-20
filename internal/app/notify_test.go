@@ -106,7 +106,7 @@ func TestNotifyCommandFailureDoesNotBlockNoticeDelivery(t *testing.T) {
 	if _, err := db.CreateNotice(context.Background(), store.Notice{ProjectID: project.ID, Kind: "task_failed", Summary: "failure"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(context.Background(), `UPDATE notices SET created_at=?`, time.Now().Add(-inboxFallbackAfter).UnixMilli()); err != nil {
+	if _, err := db.ExecContext(context.Background(), `UPDATE inbox SET created_at=?`, time.Now().Add(-inboxFallbackAfter).UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
 	fake := herdr.NewFake()

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -225,41 +224,5 @@ func TestWorkerIdentitySurvivesRemovedEnvironmentAndCwd(t *testing.T) {
 	t.Cleanup(func() { procRoot = previous })
 	if testService(fixture.home, herdr.NewFake()).workerCaller(context.Background(), fixture.home) {
 		t.Fatal("a process with no Worker ancestor was taken for a Worker")
-	}
-}
-
-func TestMigrationGateAllowsOnlyTheInstalledBuildOutsideWorkers(t *testing.T) {
-	fixture := newWorkerFixture(t)
-	path := filepath.Join(fixture.home, "posse.db")
-	t.Chdir(fixture.root)
-	service := testService(fixture.home, herdr.NewFake())
-	if err := service.MigrationGate(path, []int64{13}, false); err != nil {
-		t.Fatalf("a home without setup.json refused migration: %v", err)
-	}
-	if err := writeSetupManifest(filepath.Join(fixture.home, setupManifestName), setupManifest{Version: "1", Binary: "/opt/posse/bin/posse"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := service.MigrationGate(path, []int64{13}, false); err == nil || !strings.Contains(err.Error(), "only the installed posse") {
-		t.Fatalf("a foreign build may migrate the home: %v", err)
-	}
-	if err := service.MigrationGate(path, []int64{13}, true); err != nil {
-		t.Fatalf("the User could not force a migration: %v", err)
-	}
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := writeSetupManifest(filepath.Join(fixture.home, setupManifestName), setupManifest{Version: "1", Binary: self}); err != nil {
-		t.Fatal(err)
-	}
-	if err := service.MigrationGate(path, []int64{13}, false); err != nil {
-		t.Fatalf("the installed build could not migrate: %v", err)
-	}
-	t.Setenv(workerHomeEnv, fixture.home)
-	for _, forced := range []bool{false, true} {
-		var schema *store.SchemaError
-		if err := service.MigrationGate(path, []int64{13}, forced); !errors.As(err, &schema) || schema.Code != "migration_refused" {
-			t.Fatalf("a Worker may migrate its home (forced=%v): %v", forced, err)
-		}
 	}
 }

@@ -36,7 +36,7 @@ type Service struct {
 	confirm              confirmFunc
 	updateConfirm        confirmFunc
 	reexecUpdate         func(string, []string, []string) error
-	updateSetup          func(context.Context, string, string, bool) ([]byte, error)
+	updateSetup          func(context.Context, string, string) ([]byte, error)
 	maintenanceMu        sync.Mutex
 	maintenance          map[string]bool
 	maintenanceCancels   map[string]context.CancelFunc
