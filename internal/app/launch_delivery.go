@@ -193,7 +193,6 @@ func frozenTaskBrief(task store.Task, plan *store.Plan) ([]byte, dispatch.Brief,
 	return briefBytes, brief, nil
 }
 
-// frozenTaskMembers maps admitted Members back to the currently registered repositories.
 func frozenTaskMembers(project store.Project, task store.Task, plan *store.Plan, targets []repoTarget) ([]taskMember, error) {
 	members := make([]taskMember, 0, len(plan.Execution.Members))
 	if !project.HasMembers() {

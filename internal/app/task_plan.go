@@ -71,9 +71,7 @@ func resolveTaskPlan(ctx context.Context, home string, project store.Project, cf
 		execution.Members = append(execution.Members, selected)
 	}
 	if project.Kind == store.ProjectKindRepo && len(execution.Members) == 1 {
-		execution.Base = execution.Members[0].Base
-		execution.BaseCommit = execution.Members[0].BaseCommit
-		execution.Target = execution.Members[0].Target
+		execution.Base, execution.BaseCommit, execution.Target = execution.Members[0].Base, execution.Members[0].BaseCommit, execution.Members[0].Target
 	}
 	preferences, err := preferenceSources(home, project, "worker")
 	if err != nil {

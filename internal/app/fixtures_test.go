@@ -15,6 +15,13 @@ import (
 	"time"
 )
 
+func mustExec(t *testing.T, db *store.DB, query string, args ...any) {
+	t.Helper()
+	if _, err := db.ExecContext(context.Background(), query, args...); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func (adapter *changingSnapshotAdapter) Call(ctx context.Context, method string, params map[string]any) (json.RawMessage, error) {
 	raw, err := adapter.Fake.Call(ctx, method, params)
 	if err != nil {

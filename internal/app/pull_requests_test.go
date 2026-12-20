@@ -256,12 +256,8 @@ func TestSendRefusesTerminalTasksWithNextSteps(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			fixture := newPRMergeFixture(t, "pr", stateDone)
-			if _, err := fixture.db.ExecContext(context.Background(), `UPDATE tasks SET type=? WHERE id=?`, tc.taskType, fixture.task.ID); err != nil {
-				t.Fatal(err)
-			}
-			if err := fixture.db.UpdateTaskMerge(context.Background(), fixture.task.ID, "", ""); err != nil {
-				t.Fatal(err)
-			}
+			mustExec(t, fixture.db, `UPDATE tasks SET type=? WHERE id=?`, tc.taskType, fixture.task.ID)
+			mustExec(t, fixture.db, `UPDATE task_members SET pr_url='' WHERE task_id=?`, fixture.task.ID)
 			if err := declareForTest(context.Background(), fixture.db, fixture.task.ID, string(tc.state)); err != nil {
 				t.Fatal(err)
 			}
@@ -884,9 +880,7 @@ func TestDeleteMergedRemoteBranchRequiresCurrentMergedPRHead(t *testing.T) {
 func newLegacyNoMistakesFixture(t *testing.T, state store.State) *prMergeFixture {
 	t.Helper()
 	fixture := newPRMergeFixture(t, "pr", state)
-	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE task_members SET landing_mode='no-mistakes' WHERE task_id=?`, fixture.task.ID); err != nil {
-		t.Fatal(err)
-	}
+	mustExec(t, fixture.db, `UPDATE task_members SET landing_mode='no-mistakes' WHERE task_id=?`, fixture.task.ID)
 	task, err := fixture.db.TaskByID(context.Background(), fixture.project.ID, fixture.task.ID)
 	if err != nil {
 		t.Fatal(err)
