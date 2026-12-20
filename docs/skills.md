@@ -23,8 +23,8 @@ lead     = ["posse-whats-next", "posse-catch-up", "posse-enlighten-me", "posse-r
             "posse-brainstorming", "posse-sharpen", "posse-spec", "posse-tickets",
             "posse-build", "posse-board", "posse-arena", "posse-triage",
             "posse-diagnose", "posse-technical-writing", "posse-unslop"]
-change   = ["posse-deslop", "posse-no-comments", "posse-technical-writing",
-            "posse-unslop", "~/my-skills/go-style"]
+change   = ["posse-diagnose", "posse-deslop", "posse-no-comments",
+            "posse-technical-writing", "posse-unslop", "~/my-skills/go-style"]
 review   = ["posse-technical-writing", "posse-unslop"]
 research = ["posse-research", "posse-technical-writing", "posse-unslop"]
 ```
@@ -38,7 +38,7 @@ Each entry is a bundled skill name or an absolute or `~/` path to a directory ho
 | `review` | Review Task Workers | review a Change and record a verdict |
 | `research` | read-only Research Workers | read sources, write a Report |
 
-A Worker's protocol lists its role skills and the step each one belongs to: `posse-deslop` and `posse-no-comments` before the `done` Signal, and `posse-technical-writing` and `posse-unslop` on PR text, commit messages and Reports before `posse publish` and `done`. `posse publish` and `posse signal done` print a `skill_checklist` of the role skills for that step. Launch-installed hooks record skill invocations and reads of `SKILL.md` for Claude Code, Codex, Pi, and OpenCode. The checklist marks each skill `yes` or `no`, and `posse status <task>` lists use counts. Tasks launched without hook support show `skills_unverified`.
+A Worker's protocol lists its role skills and the step each one belongs to: `posse-diagnose` at the start of a Change (skip diagnosis for non-fixes), `posse-deslop` and `posse-no-comments` before the `done` Signal, and `posse-technical-writing` and `posse-unslop` on PR text, commit messages and Reports before `posse publish` and `done`. `posse publish` and `posse signal done` print a `skill_checklist` of the role skills for that step. Launch-installed hooks record skill invocations and reads of `SKILL.md` for Claude Code, Codex, Pi, and OpenCode. The checklist marks each skill `yes` or `no`, and `posse status <task>` lists use counts. Tasks launched without hook support show `skills_unverified`.
 
 A role skill listed in `[skills]` is required. While one has 0 recorded uses, `posse signal done` fails with `role_skills_unused` naming it, and the `merge_ready` Notice names it. There is no setting to relax this. Tasks launched without skill-use recording are not refused, because their uses are unknown.
 
@@ -60,7 +60,7 @@ Say the plain words in the Lead pane and the matching skill starts.
 | `posse-triage` | lead | "triage these issues" |
 | `posse-build` | lead | "build the tickets" |
 | `posse-board` | lead | "open the board" (needs [Lavish](board.md)) |
-| `posse-diagnose` | lead | "this is broken" |
+| `posse-diagnose` | lead, change | "this is broken" |
 | `posse-deslop` | change | Workers clean their own diff before publishing |
 | `posse-no-comments` | change | Workers drop needless comments before publishing |
 | `posse-technical-writing` | lead, change, review, research | prose in any language |

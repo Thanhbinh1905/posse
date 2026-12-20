@@ -45,7 +45,7 @@ func RecommendedSkills() map[string][]string {
 			"posse-brainstorming", "posse-sharpen", "posse-spec", "posse-tickets",
 			"posse-build", "posse-board", "posse-arena", "posse-triage", "posse-diagnose",
 			"posse-technical-writing", "posse-unslop"},
-		"change":   {"posse-deslop", "posse-no-comments", "posse-technical-writing", "posse-unslop"},
+		"change":   {"posse-diagnose", "posse-deslop", "posse-no-comments", "posse-technical-writing", "posse-unslop"},
 		"review":   {"posse-technical-writing", "posse-unslop"},
 		"research": {"posse-research", "posse-technical-writing", "posse-unslop"},
 	}
