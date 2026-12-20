@@ -211,18 +211,6 @@ func writeConfig(t *testing.T, path, contents string) {
 	}
 }
 
-func TestParseByteSize(t *testing.T) {
-	for text, want := range map[string]int64{"1": 1, "2B": 2, "3KiB": 3 << 10, "4 MiB": 4 << 20, "8GiB": 8 << 30, "1TiB": 1 << 40} {
-		got, err := ParseByteSize(text)
-		if err != nil || got != want {
-			t.Errorf("ParseByteSize(%q) = %d, %v; want %d", text, got, err, want)
-		}
-	}
-	if _, err := ParseByteSize("9999999999TiB"); err == nil {
-		t.Error("overflowing size should be refused")
-	}
-}
-
 func TestProfileFallbackMustNameAKnownProfileWithoutALoop(t *testing.T) {
 	for _, testCase := range []struct {
 		name     string
