@@ -21,7 +21,7 @@ func (s *Service) recordWatchMaintenanceFailure(ctx context.Context, db *store.D
 	}
 	summary := "Watch maintenance failed (retryable): " + truncate(normalizeCommandError(cause).Error(), 200)
 	var exists bool
-	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM notices WHERE project_id=? AND kind='pr_watch_failing' AND summary=? AND acked_at IS NULL)`, project.ID, summary).Scan(&exists); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM inbox WHERE project_id=? AND kind='pr_watch_failing' AND summary=? AND acked_at IS NULL)`, project.ID, summary).Scan(&exists); err != nil {
 		return err
 	}
 	if exists {

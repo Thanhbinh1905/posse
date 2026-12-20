@@ -104,7 +104,7 @@ func TestRepoFetchAcknowledgementDoesNotRestartOutage(t *testing.T) {
 		t.Fatalf("persistent fetch failure did not create one Notice: %#v, %v", notices, err)
 	}
 	failureID := notices[0].ID
-	if _, err := db.ExecContext(ctx, `UPDATE notices SET acked_at=? WHERE id=?`, 4, failureID); err != nil {
+	if _, err := db.ExecContext(ctx, `UPDATE inbox SET acked_at=? WHERE id=?`, 4, failureID); err != nil {
 		t.Fatal(err)
 	}
 	for attempt := 4; attempt <= 6; attempt++ {

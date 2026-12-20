@@ -42,13 +42,13 @@ func seedProductionHistory(t *testing.T, f *prLifecycleFixture) {
 		for signal := range 6 {
 			exec(`INSERT INTO events(task_id,kind,data_json,received_at) VALUES(?,?,json_object('note',?),?)`, taskID, "ask", fmt.Sprintf("historical progress %d", signal), at+int64(signal))
 		}
-		exec(`INSERT INTO pr_observations(project_id,task_id,pr_url,head_sha,state,checks,observed_at) VALUES(?,?,?,?,?,?,?)`,
+		exec(`INSERT INTO deliveries(project_id,task_id,pr_url,head_sha,state,checks,observed_at) VALUES(?,?,?,?,?,?,?)`,
 			f.project.ID, taskID, fmt.Sprintf("https://github.com/acme/shop/pull/%d", seq), fmt.Sprintf("%040d", seq), "OPEN", "SUCCESS", at)
 		exec(`INSERT INTO messages(task_id,body,created_at,status,delivered_at) VALUES(?,?,?,?,?)`, taskID, "historical instruction", at, "delivered", at+1)
 		exec(`INSERT INTO decisions(project_id,task_id,origin,question,options_json,answer,created_at,answered_at) VALUES(?,?,?,?,?,?,?,?)`,
 			f.project.ID, taskID, fmt.Sprintf("history:%d", seq), "Historical question?", `["yes","no"]`, "yes", at, at+1)
 		for notice := range 8 {
-			exec(`INSERT INTO notices(project_id,task_id,kind,summary,data_json,created_at,delivered_at,acked_at) VALUES(?,?,?,?,?,?,?,?)`,
+			exec(`INSERT INTO inbox(project_id,task_id,kind,summary,data_json,created_at,delivered_at,acked_at) VALUES(?,?,?,?,?,?,?,?)`,
 				f.project.ID, taskID, "task_done", "Historical Task finished", fmt.Sprintf(`{"pr_url":"https://github.com/acme/shop/pull/%d"}`, seq), at+int64(notice), at+int64(notice), at+int64(notice))
 		}
 	}
@@ -59,7 +59,7 @@ func seedProductionHistory(t *testing.T, f *prLifecycleFixture) {
 		if i%2 == 0 {
 			phase = "reconcile"
 		}
-		exec(`INSERT INTO notices(project_id,kind,summary,data_json,created_at) VALUES(?,?,?,?,?)`,
+		exec(`INSERT INTO inbox(project_id,kind,summary,data_json,created_at) VALUES(?,?,?,?,?)`,
 			f.project.ID, "pr_watch_failing", "Watch "+phase+" failed: config.toml: defaults.review: legacy review policy", `{}`, start+int64(i))
 	}
 	// A long-running Project has already evaluated its history for Decisions.

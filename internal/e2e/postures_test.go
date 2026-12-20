@@ -23,7 +23,7 @@ func TestPostureNotices(t *testing.T) {
 	defer db.Close()
 	count := func(task contractTask, kind string) int {
 		var n int
-		if err := db.QueryRow(`SELECT COUNT(*) FROM notices n JOIN tasks t ON t.id=n.task_id WHERE 't'||t.seq=? AND n.kind=?`, task.ID, kind).Scan(&n); err != nil {
+		if err := db.QueryRow(`SELECT COUNT(*) FROM inbox n JOIN tasks t ON t.id=n.task_id WHERE 't'||t.seq=? AND n.kind=?`, task.ID, kind).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		return n
@@ -103,25 +103,25 @@ func TestPostureNotices(t *testing.T) {
 		}
 	}
 	var posture string
-	if err := db.QueryRow(`SELECT json_extract(n.data_json,'$.posture') FROM notices n JOIN tasks t ON t.id=n.task_id WHERE t.seq=7 AND n.kind='task_stuck'`).Scan(&posture); err != nil || posture != "stalled" {
+	if err := db.QueryRow(`SELECT json_extract(n.data_json,'$.posture') FROM inbox n JOIN tasks t ON t.id=n.task_id WHERE t.seq=7 AND n.kind='task_stuck'`).Scan(&posture); err != nil || posture != "stalled" {
 		t.Errorf("t7: task_stuck posture %q (%v), want stalled", posture, err)
 	}
 	var line string
-	if err := db.QueryRow(`SELECT n.summary FROM notices n JOIN tasks t ON t.id=n.task_id WHERE t.seq=5 AND n.kind='task_quota'`).Scan(&line); err != nil {
+	if err := db.QueryRow(`SELECT n.summary FROM inbox n JOIN tasks t ON t.id=n.task_id WHERE t.seq=5 AND n.kind='task_quota'`).Scan(&line); err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("t5 task_quota: %s", line)
 
 	// Two hours on: every Task whose fact was already raised stays quiet.
 	var before int64
-	if err := db.QueryRow(`SELECT COALESCE(MAX(id),0) FROM notices`).Scan(&before); err != nil {
+	if err := db.QueryRow(`SELECT COALESCE(MAX(id),0) FROM inbox`).Scan(&before); err != nil {
 		t.Fatal(err)
 	}
 	for _, task := range []contractTask{stalled, idle, approval, claudeLimit, piLimit, exited, background} {
 		backdate(task, 2*time.Hour)
 	}
 	passes(5)
-	rows, err := db.Query(`SELECT kind, COALESCE(task_id,0), summary FROM notices WHERE id>?`, before)
+	rows, err := db.Query(`SELECT kind, COALESCE(task_id,0), summary FROM inbox WHERE id>?`, before)
 	if err != nil {
 		t.Fatal(err)
 	}

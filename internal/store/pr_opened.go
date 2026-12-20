@@ -15,10 +15,10 @@ func (db *DB) CreatePROpenedNoticeOnce(ctx context.Context, projectID, taskID in
 	if err != nil {
 		return false, err
 	}
-	result, err := db.ExecContext(ctx, `INSERT INTO notices(project_id, task_id, kind, summary, data_json, created_at)
+	result, err := db.ExecContext(ctx, `INSERT INTO inbox(project_id, task_id, kind, summary, data_json, created_at)
 		SELECT ?, ?, 'pr_opened', ?, ?, ?
 		WHERE NOT EXISTS (
-			SELECT 1 FROM notices
+			SELECT 1 FROM inbox
 			WHERE project_id=? AND task_id=? AND kind='pr_opened' AND json_valid(data_json)
 			AND json_extract(data_json, '$.url')=? AND json_extract(data_json, '$.head_sha')=?
 		)`, projectID, taskID, summary, string(dataJSON), time.Now().UnixMilli(), projectID, taskID, url, sha)

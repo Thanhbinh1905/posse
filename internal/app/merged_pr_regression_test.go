@@ -46,7 +46,7 @@ func TestWorkspaceOpenMemberMergedMerges(t *testing.T) {
 	if err := f.db.UpdateTaskRepo(context.Background(), repo); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.db.ExecContext(context.Background(), `UPDATE task_repos SET target_branch='staging' WHERE task_id=? AND repo='worker'`, f.task.ID); err != nil {
+	if _, err := f.db.ExecContext(context.Background(), `UPDATE task_members SET target_branch='staging' WHERE task_id=? AND repo='worker'`, f.task.ID); err != nil {
 		t.Fatal(err)
 	}
 	view, _ := json.Marshal(map[string]any{"url": url, "state": "MERGED", "headRefOid": head, "baseRefName": "staging", "mergeable": "MERGEABLE", "reviewDecision": "APPROVED", "mergeCommit": map[string]any{"oid": head}, "statusCheckRollup": []any{}})
@@ -108,7 +108,7 @@ func TestMergedPRTeardownUsesMergeObservationWhenTargetBranchWasDeleted(t *testi
 
 func insertObservation(t *testing.T, db *store.DB, projectID, taskID int64, url, head, state, merge string) {
 	t.Helper()
-	if _, err := db.ExecContext(context.Background(), `INSERT INTO pr_observations(project_id, task_id, pr_url, head_sha, state, checks, review, mergeable, merge_commit, observed_at) VALUES (?, ?, ?, ?, ?, '{}', '', '', ?, 1)`, projectID, taskID, url, head, state, merge); err != nil {
+	if _, err := db.ExecContext(context.Background(), `INSERT INTO deliveries(project_id, task_id, pr_url, head_sha, state, checks, review, mergeable, merge_commit, observed_at) VALUES (?, ?, ?, ?, ?, '{}', '', '', ?, 1)`, projectID, taskID, url, head, state, merge); err != nil {
 		t.Fatal(err)
 	}
 }

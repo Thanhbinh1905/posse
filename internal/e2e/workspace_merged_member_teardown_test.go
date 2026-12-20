@@ -45,7 +45,7 @@ func TestWorkspaceTeardownSettlesMergedMemberPRAfterTargetAdvances(t *testing.T)
 	}
 	gitTest(t, f.base.env, f.memberRoot, "push", "origin", "HEAD:refs/heads/main")
 	gitTest(t, f.base.env, f.worktree, "fetch", "origin", "main:refs/remotes/origin/main")
-	if _, err := f.base.db.ExecContext(context.Background(), `UPDATE task_repos SET state='unchanged',gated_sha='' WHERE task_id=? AND repo='member'`, f.taskID); err != nil {
+	if _, err := f.base.db.ExecContext(context.Background(), `UPDATE task_members SET state='unchanged',gated_sha='' WHERE task_id=? AND repo='member'`, f.taskID); err != nil {
 		t.Fatal(err)
 	}
 	f.writeView(t, f.head, "APPROVED")

@@ -49,8 +49,8 @@ func insertReviewTargets(ctx context.Context, tx *writeTx, taskID int64, targets
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO events(received_at,source,name,kind,project_id,task_id,data_json)
-		SELECT ?,'posse','review_started','review_started',project_id,id,? FROM tasks WHERE id=?`, time.Now().UnixMilli(), string(data), taskID)
+	_, err = tx.ExecContext(ctx, `INSERT INTO events(received_at,source,kind,project_id,task_id,data_json)
+		SELECT ?,'posse','review_started',project_id,id,? FROM tasks WHERE id=?`, time.Now().UnixMilli(), string(data), taskID)
 	return err
 }
 

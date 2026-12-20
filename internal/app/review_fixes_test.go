@@ -263,7 +263,7 @@ func TestReviewRemergeAfterClosedPR(t *testing.T) {
 	task, _ := fixture.db.Task(ctx, fixture.project.ID, "t1")
 	notices, _ := fixture.db.Notices(ctx, fixture.project.ID, false)
 	var observations int
-	if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pr_observations WHERE task_id=? AND state='CLOSED' AND pr_url=?`, fixture.task.ID, "https://github.com/acme/shop/pull/17").Scan(&observations); err != nil {
+	if err := fixture.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM deliveries WHERE task_id=? AND state='CLOSED' AND pr_url=?`, fixture.task.ID, "https://github.com/acme/shop/pull/17").Scan(&observations); err != nil {
 		t.Fatal(err)
 	}
 	decisions, decisionErr := fixture.db.Decisions(ctx, fixture.project.ID, true)

@@ -254,7 +254,7 @@ func TestWorkspaceTeardownRemovesOnlyRecordedMergedPRHeads(t *testing.T) {
 			t.Fatal(err)
 		}
 		if repo.Repo == "worker" {
-			if _, err := f.db.ExecContext(ctx, `UPDATE task_repos SET target_branch='staging' WHERE task_id=? AND repo='worker'`, f.task.ID); err != nil {
+			if _, err := f.db.ExecContext(ctx, `UPDATE task_members SET target_branch='staging' WHERE task_id=? AND repo='worker'`, f.task.ID); err != nil {
 				t.Fatal(err)
 			}
 		}

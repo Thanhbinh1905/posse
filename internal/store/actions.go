@@ -14,6 +14,16 @@ import (
 
 var ErrActionOwned = errors.New("task already has an active action")
 
+// A Task whose teardown failed teardownFailureLimit times within
+// TeardownBackoff starts no new teardown until the oldest of them ages out,
+// so a teardown that keeps failing cannot add an action row on every pass.
+const (
+	TeardownBackoff      = 10 * time.Minute
+	teardownFailureLimit = 10
+)
+
+var ErrTeardownBackoff = fmt.Errorf("the teardown of this Task failed %d times in the last %s", teardownFailureLimit, TeardownBackoff)
+
 type Action struct {
 	ID               int64
 	ProjectID        int64
@@ -45,6 +55,15 @@ func (db *DB) StartAction(ctx context.Context, projectID, taskID int64, command,
 	}
 	if state == StateClosed && command != "teardown" {
 		return ErrStateRace
+	}
+	if command == "teardown" {
+		var failures int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM actions WHERE task_id=? AND command='teardown' AND state='failed' AND MAX(updated_at,finished_at)>?`, taskID, time.Now().Add(-TeardownBackoff).UnixMilli()).Scan(&failures); err != nil {
+			return err
+		}
+		if failures >= teardownFailureLimit {
+			return ErrTeardownBackoff
+		}
 	}
 	if command == "relaunch" {
 		var claim struct {

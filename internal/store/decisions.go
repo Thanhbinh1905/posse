@@ -38,7 +38,6 @@ type Decision struct {
 	CreatedAt      int64    `json:"created_at"`
 	AnsweredAt     int64    `json:"answered_at"`
 	Kind           string   `json:"kind"`
-	TaskLaunches   int      `json:"task_launches"`
 	ObsoleteAt     int64    `json:"obsolete_at"`
 	ObsoleteReason string   `json:"obsolete_reason"`
 }
@@ -80,8 +79,8 @@ func raiseDecisionTx(ctx context.Context, tx *writeTx, request DecisionRequest) 
 	if err != nil {
 		return Decision{}, err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO decisions(project_id,task_id,origin,question,options_json,created_at,kind,task_launches)
-		SELECT ?,?,?,?,?,?,?,launches FROM tasks WHERE id=? AND project_id=?
+	if _, err := tx.ExecContext(ctx, `INSERT INTO decisions(project_id,task_id,origin,question,options_json,created_at,kind)
+		SELECT ?,?,?,?,?,?,? FROM tasks WHERE id=? AND project_id=?
 		ON CONFLICT(project_id,origin) DO NOTHING`, request.ProjectID, request.TaskID, request.Origin, request.Question, string(options), time.Now().UnixMilli(), request.Kind, request.TaskID, request.ProjectID); err != nil {
 		return Decision{}, err
 	}
@@ -105,9 +104,9 @@ func (db *DB) RecordMergeReady(ctx context.Context, n Notice, key, title string,
 	}
 	defer tx.Rollback()
 	var id int64
-	err = tx.QueryRowContext(ctx, `SELECT id,summary FROM notices WHERE task_id=? AND kind='merge_ready' AND json_extract(data_json,'$.once_key')=?`, n.TaskID, key).Scan(&id, &n.Summary)
+	err = tx.QueryRowContext(ctx, `SELECT id,summary FROM inbox WHERE task_id=? AND kind='merge_ready' AND json_extract(data_json,'$.once_key')=?`, n.TaskID, key).Scan(&id, &n.Summary)
 	if errors.Is(err, ErrNotFound) {
-		err = tx.QueryRowContext(ctx, `INSERT INTO notices(project_id,task_id,kind,summary,data_json,created_at) VALUES(?,?,'merge_ready',?,?,?) RETURNING id`, n.ProjectID, n.TaskID, n.Summary, n.DataJSON, n.CreatedAt).Scan(&id)
+		err = tx.QueryRowContext(ctx, `INSERT INTO inbox(project_id,task_id,kind,summary,data_json,created_at) VALUES(?,?,'merge_ready',?,?,?) RETURNING id`, n.ProjectID, n.TaskID, n.Summary, n.DataJSON, n.CreatedAt).Scan(&id)
 	}
 	if err != nil {
 		return err
@@ -192,7 +191,7 @@ func (db *DB) AnswerDecision(ctx context.Context, projectID, id int64, answer, a
 		if err != nil {
 			return Decision{}, err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO notices(project_id,task_id,kind,summary,data_json,created_at) VALUES(?,?,'decision_answered',?,?,?)`, projectID, decision.TaskID, fmt.Sprintf("Decision #%d answered: %s", id, answer), string(data), at); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO inbox(project_id,task_id,kind,summary,data_json,created_at) VALUES(?,?,'decision_answered',?,?,?)`, projectID, decision.TaskID, fmt.Sprintf("Decision #%d answered: %s", id, answer), string(data), at); err != nil {
 			return Decision{}, err
 		}
 	}
@@ -210,11 +209,11 @@ func (db *DB) Decision(ctx context.Context, projectID, id int64) (Decision, erro
 const declaredHeadSQL = `COALESCE(json_extract((SELECT data_json FROM events WHERE task_id=t.id AND kind='done' ORDER BY id DESC LIMIT 1),'$.heads.""'),t.gated_sha)`
 
 const mergeNotReadySQL = `(t.landed_ref<>'' OR NOT ` + currentDoneSQL + ` OR EXISTS(
-			SELECT 1 FROM task_repos r JOIN pr_observations p ON p.task_id=r.task_id AND p.repo=r.repo AND p.pr_url=r.pr_url
+			SELECT 1 FROM task_members r JOIN deliveries p ON p.task_id=r.task_id AND p.repo=r.repo AND p.pr_url=r.pr_url
 			WHERE r.task_id=t.id AND r.state<>'merged' AND p.state='CLOSED')
 		OR (t.landing_mode IN ('pr','greenhouse') AND NOT EXISTS(
-			SELECT 1 FROM pr_observations p WHERE p.task_id=t.id AND p.pr_url=t.pr_url
-			AND p.id=(SELECT MAX(id) FROM pr_observations WHERE task_id=t.id AND pr_url=t.pr_url)
+			SELECT 1 FROM deliveries p WHERE p.task_id=t.id AND p.pr_url=t.pr_url
+			AND p.id=(SELECT MAX(id) FROM deliveries WHERE task_id=t.id AND pr_url=t.pr_url)
 			AND p.state='OPEN' AND p.head_sha=` + declaredHeadSQL + ` AND json_extract(p.checks,'$.state')='SUCCESS'
 			AND p.review NOT IN ('CHANGES_REQUESTED','REVIEW_REQUIRED') AND p.mergeable='MERGEABLE')))`
 
@@ -295,14 +294,14 @@ func (db *DB) queryDecisions(ctx context.Context, query string, args ...any) ([]
 	return decisions, rows.Err()
 }
 
-const decisionSelect = `SELECT d.id,d.project_id,d.task_id,d.origin,d.question,d.options_json,d.answer,d.user_quote,d.answer_actor,d.answer_reason,d.created_at,d.answered_at,d.kind,d.task_launches,d.obsolete_at,d.obsolete_reason FROM decisions d`
+const decisionSelect = `SELECT d.id,d.project_id,d.task_id,d.origin,d.question,d.options_json,d.answer,d.user_quote,d.answer_actor,d.answer_reason,d.created_at,d.answered_at,d.kind,d.obsolete_at,d.obsolete_reason FROM decisions d`
 
 type decisionScanner interface{ Scan(...any) error }
 
 func decisionRow(row decisionScanner) (Decision, error) {
 	var decision Decision
 	var options string
-	err := row.Scan(&decision.ID, &decision.ProjectID, &decision.TaskID, &decision.Origin, &decision.Question, &options, &decision.Answer, &decision.UserQuote, &decision.AnswerActor, &decision.AnswerReason, &decision.CreatedAt, &decision.AnsweredAt, &decision.Kind, &decision.TaskLaunches, &decision.ObsoleteAt, &decision.ObsoleteReason)
+	err := row.Scan(&decision.ID, &decision.ProjectID, &decision.TaskID, &decision.Origin, &decision.Question, &options, &decision.Answer, &decision.UserQuote, &decision.AnswerActor, &decision.AnswerReason, &decision.CreatedAt, &decision.AnsweredAt, &decision.Kind, &decision.ObsoleteAt, &decision.ObsoleteReason)
 	if err == nil {
 		err = json.Unmarshal([]byte(options), &decision.Options)
 	}

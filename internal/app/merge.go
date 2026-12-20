@@ -595,6 +595,9 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 	var intent store.Action
 	payload := marshalJSON(map[string]any{"discard": discardable, "user_quote": quote, "keep_branch": keepBranch, "keep_pull_requests": option.keepPullRequests})
 	intent, err = s.startTaskActionWithPayload(ctx, db, project.ID, task.ID, "teardown", payload)
+	if errors.Is(err, store.ErrTeardownBackoff) {
+		return result, cli.Fail("teardown_incomplete", err.Error(), "Posse retries the teardown after the backoff; read the earlier failure in `posse inbox`").WithRetry(true)
+	}
 	if err != nil {
 		settled, settleErr := s.finishSettledTeardownAction(ctx, db, project.ID, task.ID)
 		if settleErr != nil {

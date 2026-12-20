@@ -61,7 +61,7 @@ func TestPRMergeDistinguishesCleanAndProtectedBehindPRs(t *testing.T) {
 
 	merged := fakePull{alias: "pr1", state: "MERGED", checks: "SUCCESS", review: "APPROVED", mergeable: "MERGEABLE", mergeCommit: firstMerge, head: tasks["t1"].GatedSHA}
 	var readyBefore int
-	if err := fixture.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM notices WHERE task_id=? AND kind='merge_ready'`, tasks["t3"].ID).Scan(&readyBefore); err != nil {
+	if err := fixture.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM inbox WHERE task_id=? AND kind='merge_ready'`, tasks["t3"].ID).Scan(&readyBefore); err != nil {
 		t.Fatal(err)
 	}
 	behindProtected := openPull("t3", "MERGEABLE")
@@ -83,7 +83,7 @@ func TestPRMergeDistinguishesCleanAndProtectedBehindPRs(t *testing.T) {
 	}
 
 	var ready int
-	if err := fixture.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM notices WHERE task_id=? AND kind='merge_ready'`, tasks["t3"].ID).Scan(&ready); err != nil || ready != readyBefore {
+	if err := fixture.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM inbox WHERE task_id=? AND kind='merge_ready'`, tasks["t3"].ID).Scan(&ready); err != nil || ready != readyBefore {
 		t.Fatalf("BEHIND protected PR emitted merge_ready: before=%d after=%d err=%v", readyBefore, ready, err)
 	}
 
@@ -103,7 +103,7 @@ func TestPRMergeDistinguishesCleanAndProtectedBehindPRs(t *testing.T) {
 	if err := fixture.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM messages WHERE task_id=? AND body LIKE '%is behind%'`, tasks["t3"].ID).Scan(&refreshes); err != nil || refreshes != 1 {
 		t.Fatalf("behind t3 refresh messages = %d, %v; want 1", refreshes, err)
 	}
-	if err := fixture.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM notices WHERE task_id=? AND kind='merge_blocked'`, tasks["t3"].ID).Scan(&blocked); err != nil || blocked != 2 {
+	if err := fixture.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM inbox WHERE task_id=? AND kind='merge_blocked'`, tasks["t3"].ID).Scan(&blocked); err != nil || blocked != 2 {
 		t.Fatalf("behind t3 merge_blocked Notices = %d, %v; want one per merge", blocked, err)
 	}
 }

@@ -26,7 +26,7 @@ func recordHookSnapshot(t *testing.T, db *store.DB, projectID int64, snapshot he
 		if kind == "" || status == task.AgentStatus {
 			continue
 		}
-		if err := db.RecordHarnessEvent(context.Background(), "pi", kind, kind, "", "", "", task.PaneID, `{}`); err != nil {
+		if err := db.RecordHarnessEvent(context.Background(), "pi", kind, "", "", "", task.PaneID, `{}`); err != nil {
 			t.Fatal(err)
 		}
 	}

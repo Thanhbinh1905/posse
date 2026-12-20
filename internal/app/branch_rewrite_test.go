@@ -107,7 +107,7 @@ func TestPublishRewriteRecordsBeforePushing(t *testing.T) {
 	f := newPublishedRewriteFixture(t)
 	oldHead := f.originHead(t)
 	f.amend(t, false)
-	if _, err := f.db.ExecContext(context.Background(), `CREATE TRIGGER reject_branch_rewrite BEFORE INSERT ON notices WHEN NEW.kind='branch_rewritten' BEGIN SELECT RAISE(ABORT, 'simulated record failure'); END`); err != nil {
+	if _, err := f.db.ExecContext(context.Background(), `CREATE TRIGGER reject_branch_rewrite BEFORE INSERT ON inbox WHEN NEW.kind='branch_rewritten' BEGIN SELECT RAISE(ABORT, 'simulated record failure'); END`); err != nil {
 		t.Fatal(err)
 	}
 

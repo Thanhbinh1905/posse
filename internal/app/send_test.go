@@ -293,7 +293,7 @@ func TestSendInterruptPromptErrorsRemainUncertainAndDoNotAdvanceQueue(t *testing
 				t.Fatalf("older message=%#v err=%v, want queued", older, err)
 			}
 			var uncertainNotices int
-			if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM notices WHERE task_id=? AND kind='message_delivery_uncertain'`, taskID).Scan(&uncertainNotices); err != nil {
+			if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM inbox WHERE task_id=? AND kind='message_delivery_uncertain'`, taskID).Scan(&uncertainNotices); err != nil {
 				t.Fatal(err)
 			}
 			if (tc.wantStatus == "submitting") != (uncertainNotices > 0) {
@@ -502,7 +502,7 @@ func TestActiveSubmissionLeaseRefreshPreventsConcurrentDelivery(t *testing.T) {
 		t.Fatal(err)
 	}
 	var uncertainNotices int
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM notices WHERE task_id=? AND kind='message_delivery_uncertain'`, taskID).Scan(&uncertainNotices); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM inbox WHERE task_id=? AND kind='message_delivery_uncertain'`, taskID).Scan(&uncertainNotices); err != nil {
 		t.Fatal(err)
 	}
 	promptsBeforeRelease := fake.CallCount("agent.prompt")

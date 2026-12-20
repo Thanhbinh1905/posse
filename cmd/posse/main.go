@@ -8,7 +8,6 @@ import (
 	"github.com/thanhbinh1905/posse/internal/app"
 	"github.com/thanhbinh1905/posse/internal/confine"
 	"github.com/thanhbinh1905/posse/internal/herdr"
-	"github.com/thanhbinh1905/posse/internal/store"
 )
 
 var version = "dev"
@@ -30,7 +29,6 @@ func main() {
 		}
 	}
 	service := app.New("", herdr.New())
-	store.MigrationGate = service.MigrationGate
 	service.DetachQueuedLaunch = true
 	service.ConfineWorkers = true
 	args := os.Args[1:]

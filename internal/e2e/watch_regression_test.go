@@ -151,15 +151,10 @@ func TestDaemonPromptsIdleLeadOnceForUnclaimedNotices(t *testing.T) {
 
 func TestWatchRestartsAfterHerdrRestart(t *testing.T) {
 	t.Parallel()
-	checkWatchRestore(t, false)
+	checkWatchRestore(t)
 }
 
-func TestWatchRestartsWithoutRecordedGeneration(t *testing.T) {
-	t.Parallel()
-	checkWatchRestore(t, true)
-}
-
-func checkWatchRestore(t *testing.T, clearGeneration bool) {
+func checkWatchRestore(t *testing.T) {
 	t.Helper()
 	f := newPRLifecycleFixture(t)
 	defer f.db.Close()
@@ -169,11 +164,6 @@ func checkWatchRestore(t *testing.T, clearGeneration bool) {
 	}
 	if len(watchPanes(t, client)) != 0 {
 		t.Fatal("Project has a visible Watch pane before Herdr restart")
-	}
-	if clearGeneration {
-		if _, err := f.db.ExecContext(context.Background(), `DELETE FROM project_runtime WHERE project_id=?`, f.project.ID); err != nil {
-			t.Fatal(err)
-		}
 	}
 	if err := client.StopIsolatedServer(context.Background()); err != nil {
 		t.Fatal(err)
@@ -217,7 +207,6 @@ func TestConcurrentWatchTeardownRaisesNoFalseReason(t *testing.T) {
 	merge := f.mergeOnLocalOrigin(t, candidate, "t1")
 	f.writeGraphQL(t, "pr1", "MERGED", "SUCCESS", "APPROVED", "MERGEABLE", merge, candidate.GatedSHA)
 	showAfterActiveTeardown(t, f, "t1")
-	assertNoValidationFixRound(t, f, "t1", "gate")
 	notices, err := f.db.Notices(context.Background(), f.project.ID, false)
 	if err != nil {
 		t.Fatal(err)

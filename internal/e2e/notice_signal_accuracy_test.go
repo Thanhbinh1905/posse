@@ -90,7 +90,7 @@ func newWorkspacePRReadinessFixture(t *testing.T) *workspacePRReadinessFixture {
 		}
 	}
 	prURL := "https://github.com/acme/member/pull/17"
-	if _, err := base.db.ExecContext(ctx, `INSERT INTO task_repos(task_id,repo,worktree_path,base_ref,landing_mode,state,gated_sha,pr_url,updated_at) VALUES(?,?,?,?,?,'open',?,?,?)`, taskID, "member", worktree, "main", "pr", head, prURL, time.Now().UnixMilli()); err != nil {
+	if _, err := base.db.ExecContext(ctx, `INSERT INTO task_members(task_id,repo,worktree_path,base_ref,landing_mode,state,gated_sha,pr_url,updated_at) VALUES(?,?,?,?,?,'open',?,?,?)`, taskID, "member", worktree, "main", "pr", head, prURL, time.Now().UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
 	fixture := &workspacePRReadinessFixture{

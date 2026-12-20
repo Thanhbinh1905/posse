@@ -149,7 +149,7 @@ done
 			}
 			fixture.waitTaskState(t, "t1", stateDone)
 			var discontinuities int
-			if err := fixture.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM notices WHERE task_id=? AND kind='head_discontinuity'`, before.ID).Scan(&discontinuities); err != nil || discontinuities != 0 {
+			if err := fixture.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM inbox WHERE task_id=? AND kind='head_discontinuity'`, before.ID).Scan(&discontinuities); err != nil || discontinuities != 0 {
 				t.Fatalf("head_discontinuity Notices = %d, %v; log: %s", discontinuities, err, workerLog())
 			}
 			if state == stateMerging {

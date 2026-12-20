@@ -58,7 +58,7 @@ func TestUpdateDevBuildRefusesDowngrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	env = setEnv(env, "HTTPS_PROXY", "http://127.0.0.1:1")
-	for _, args := range [][]string{{"update"}, {"update", "--force"}, {"update", "--version", "v0.37.0"}} {
+	for _, args := range [][]string{{"update"}, {"update", "--version", "v0.37.0"}} {
 		code, output := runReleaseCLI(t, binary, root, env, args...)
 		t.Logf("posse %s: %s", strings.Join(args, " "), output)
 		if code == 0 || !strings.Contains(output, "update_failed") || !strings.Contains(output, "posse up") {

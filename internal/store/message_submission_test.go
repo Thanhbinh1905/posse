@@ -215,7 +215,7 @@ func TestExpiredUncertainSubmissionAllowsFreshClaimsWithoutReplayingOriginal(t *
 		t.Fatalf("fresh redirect=%#v err=%v", redirect, err)
 	}
 	var notices int
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM notices WHERE task_id=? AND kind='message_delivery_uncertain'`, taskID).Scan(&notices); err != nil || notices != 1 {
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM inbox WHERE task_id=? AND kind='message_delivery_uncertain'`, taskID).Scan(&notices); err != nil || notices != 1 {
 		t.Fatalf("uncertainty Notice count=%d err=%v", notices, err)
 	}
 }

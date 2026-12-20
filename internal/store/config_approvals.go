@@ -22,7 +22,7 @@ func (db *DB) RecordConfigApproval(ctx context.Context, projectID int64, key, ac
 	default:
 		return fmt.Errorf("unknown config approval action %q", action)
 	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO events(source,name,kind,project_id,data_json,received_at) VALUES('posse','config_set','config_set',?,json_object('key',?,'action',?,'value',?,'user_quote',?),?)`, projectID, key, action, storedValue, quote, time.Now().UnixMilli()); err != nil {
+	if _, err := db.ExecContext(ctx, `INSERT INTO events(source,kind,project_id,data_json,received_at) VALUES('posse','config_set',?,json_object('key',?,'action',?,'value',?,'user_quote',?),?)`, projectID, key, action, storedValue, quote, time.Now().UnixMilli()); err != nil {
 		return err
 	}
 	return nil

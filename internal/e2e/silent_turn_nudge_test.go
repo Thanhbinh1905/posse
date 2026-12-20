@@ -133,7 +133,7 @@ func TestLiveSilentTurnEndNudge(t *testing.T) {
 			stuck := func() (int, string) {
 				var n int
 				var summary string
-				_ = db.QueryRow(`SELECT COUNT(*), COALESCE(MAX(summary),'') FROM notices n JOIN tasks t ON t.id=n.task_id WHERE t.seq=1 AND n.kind='task_stuck' AND json_extract(n.data_json,'$.posture')='idle_without_report'`).Scan(&n, &summary)
+				_ = db.QueryRow(`SELECT COUNT(*), COALESCE(MAX(summary),'') FROM inbox n JOIN tasks t ON t.id=n.task_id WHERE t.seq=1 AND n.kind='task_stuck' AND json_extract(n.data_json,'$.posture')='idle_without_report'`).Scan(&n, &summary)
 				return n, summary
 			}
 			time.Sleep(3 * time.Second)

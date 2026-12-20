@@ -561,7 +561,7 @@ func queuedTaskWaitReason(ctx context.Context, db *store.DB, project store.Proje
 		}
 	}
 	var conflict string
-	if err := db.QueryRowContext(ctx, `SELECT COALESCE((SELECT summary FROM notices WHERE task_id=? AND kind='task_stuck' AND json_extract(data_json,'$.once_key')='branch_conflict' LIMIT 1),'')`, task.ID).Scan(&conflict); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT COALESCE((SELECT summary FROM inbox WHERE task_id=? AND kind='task_stuck' AND json_extract(data_json,'$.once_key')='branch_conflict' LIMIT 1),'')`, task.ID).Scan(&conflict); err != nil {
 		return "", err
 	}
 	if conflict != "" {
@@ -1054,9 +1054,9 @@ func pendingDecisionsByTask(ctx context.Context, db *store.DB, projectID int64) 
 
 func taskFailureReason(ctx context.Context, db *store.DB, task store.Task) (string, error) {
 	var reason string
-	query, arg := `SELECT COALESCE(json_extract(data_json,'$.note'),name) FROM events WHERE task_id=? AND kind=? ORDER BY id DESC LIMIT 1`, any(task.Declared)
+	query, arg := `SELECT COALESCE(json_extract(data_json,'$.note'),'') FROM events WHERE task_id=? AND kind=? ORDER BY id DESC LIMIT 1`, any(task.Declared)
 	if task.Declared == "" {
-		query, arg = `SELECT summary FROM notices WHERE task_id=? AND kind=? AND created_at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id=notices.task_id AND kind IN ('launch','relaunch')),0) ORDER BY id DESC LIMIT 1`, "task_exited"
+		query, arg = `SELECT summary FROM inbox WHERE task_id=? AND kind=? AND created_at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id=inbox.task_id AND kind IN ('launch','relaunch')),0) ORDER BY id DESC LIMIT 1`, "task_exited"
 	}
 	err := db.QueryRowContext(ctx, query, task.ID, arg).Scan(&reason)
 	if err != nil && err != sql.ErrNoRows {

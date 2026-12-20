@@ -19,6 +19,12 @@ func acquireMigrationLock(ctx context.Context, databasePath string) (*os.File, e
 	return acquireStoreFileLock(ctx, MigrationLockPath(databasePath), "database migration")
 }
 
+// AwaitMigrationLock takes the migration lock of the database at path, as a
+// cutover does before it replaces the file.
+func AwaitMigrationLock(ctx context.Context, databasePath string) (*os.File, error) {
+	return awaitMigrationLock(ctx, databasePath)
+}
+
 // awaitMigrationLock waits for the migration lock for as long as its holder
 // keeps advancing the lock file heartbeat, so a waiter outlasts a migration
 // chain of any length but gives up on a holder that stalls.

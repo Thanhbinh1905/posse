@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sync"
@@ -147,17 +148,7 @@ func TestPreexistingQueuedMessagesRetainWaitForIdle(t *testing.T) {
 
 func latestEmbeddedMigrationVersion(t *testing.T) int64 {
 	t.Helper()
-	sources, err := embeddedMigrations()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var latest int64
-	for _, source := range sources {
-		if source.version > latest {
-			latest = source.version
-		}
-	}
-	return latest
+	return latestMigrationVersion
 }
 
 func TestOpenAtAppliesGooseMigrations(t *testing.T) {
@@ -177,17 +168,11 @@ func TestOpenAtAppliesGooseMigrations(t *testing.T) {
 	if err := db.QueryRow(`SELECT COUNT(*) FROM goose_db_version WHERE is_applied=1 AND version_id>0`).Scan(&applied); err != nil {
 		t.Fatal(err)
 	}
-	sources, err := embeddedMigrations()
+	entries, err := fs.ReadDir(migrationFiles, "migrations")
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantApplied := 0
-	for _, source := range sources {
-		if source.version >= baselineMigrationVersion {
-			wantApplied++
-		}
-	}
-	if applied != wantApplied {
+	if wantApplied := len(entries); applied != wantApplied {
 		t.Fatalf("fresh home applied %d migrations, want %d", applied, wantApplied)
 	}
 }
@@ -418,7 +403,7 @@ func TestWorkerSignalAndNoticeRollBackTogether(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, `CREATE TRIGGER reject_task_done_notice BEFORE INSERT ON notices WHEN NEW.kind='task_done' BEGIN SELECT RAISE(ABORT,'test failure'); END`); err != nil {
+	if _, err := db.ExecContext(ctx, `CREATE TRIGGER reject_task_done_notice BEFORE INSERT ON inbox WHEN NEW.kind='task_done' BEGIN SELECT RAISE(ABORT,'test failure'); END`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Declare(ctx, task, Declaration{Verb: "done", Note: "committed"}); err == nil {
@@ -431,7 +416,7 @@ func TestWorkerSignalAndNoticeRollBackTogether(t *testing.T) {
 	var signals, notices int
 	for query, destination := range map[string]*int{
 		`SELECT COUNT(*) FROM events WHERE task_id=? AND kind IN ('done','ask','fail')`: &signals,
-		`SELECT COUNT(*) FROM notices WHERE task_id=?`:                                  &notices,
+		`SELECT COUNT(*) FROM inbox WHERE task_id=?`:                                    &notices,
 	} {
 		if err := db.QueryRowContext(ctx, query, taskID).Scan(destination); err != nil {
 			t.Fatal(err)

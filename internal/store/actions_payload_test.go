@@ -103,3 +103,38 @@ func TestDiscardApprovalForIntentPinsFirstBranchTip(t *testing.T) {
 		t.Fatalf("intent discard approval marker = %#v, payload=%s, err=%v", payload, current.PayloadJSON, err)
 	}
 }
+
+// #1775: a teardown that keeps failing must not add an action row each pass.
+func TestFailingTeardownBacksOff(t *testing.T) {
+	db, err := OpenAt(filepath.Join(t.TempDir(), "posse.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := context.Background()
+	project, err := db.CreateProject(ctx, "shop", "/repo", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	taskID, err := db.CreateTask(ctx, project.ID, Task{Seq: 1, Type: "change", Title: "stuck teardown", MergeMode: "local"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range teardownFailureLimit {
+		if err := db.StartAction(ctx, project.ID, taskID, "teardown", "started", `{}`, os.Getpid()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.ExecContext(ctx, `UPDATE actions SET state='failed' WHERE task_id=? AND state='pending'`, taskID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.StartAction(ctx, project.ID, taskID, "teardown", "started", `{}`, os.Getpid()); !errors.Is(err, ErrTeardownBackoff) {
+		t.Fatalf("teardown after %d failures = %v, want ErrTeardownBackoff", teardownFailureLimit, err)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE actions SET updated_at=updated_at-?`, TeardownBackoff.Milliseconds()); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.StartAction(ctx, project.ID, taskID, "teardown", "started", `{}`, os.Getpid()); err != nil {
+		t.Fatalf("teardown after the backoff = %v", err)
+	}
+}

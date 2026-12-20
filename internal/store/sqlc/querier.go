@@ -13,7 +13,6 @@ type Querier interface {
 	ActiveWorkerCount(ctx context.Context, arg ActiveWorkerCountParams) (int64, error)
 	AllocateLeadLaunch(ctx context.Context, id int64) (int64, error)
 	AllocateTaskLaunch(ctx context.Context, arg AllocateTaskLaunchParams) (int64, error)
-	AllocateTaskSequence(ctx context.Context, projectID int64) (int64, error)
 	ClearDownProjectLead(ctx context.Context, id int64) error
 	ClearProjectLead(ctx context.Context, id int64) error
 	ClearTaskGatedSHA(ctx context.Context, arg ClearTaskGatedSHAParams) error
@@ -26,7 +25,6 @@ type Querier interface {
 	MergedTaskCandidates(ctx context.Context, projectID int64) ([]MergedTaskCandidatesRow, error)
 	MoveProject(ctx context.Context, arg MoveProjectParams) error
 	MoveQueuedTaskToFront(ctx context.Context, arg MoveQueuedTaskToFrontParams) (int64, error)
-	NextTaskSeq(ctx context.Context, projectID int64) (int64, error)
 	Notices(ctx context.Context, projectID int64) ([]NoticesRow, error)
 	OldestQueuedMessage(ctx context.Context, taskID int64) (OldestQueuedMessageRow, error)
 	OpenNoticeCount(ctx context.Context, projectID int64) (int64, error)
@@ -46,7 +44,6 @@ type Querier interface {
 	SetTaskContainment(ctx context.Context, arg SetTaskContainmentParams) error
 	SetTaskGatedSHA(ctx context.Context, arg SetTaskGatedSHAParams) error
 	SetTaskPRTitle(ctx context.Context, arg SetTaskPRTitleParams) (sql.Result, error)
-	SetTaskPaneShellIdentity(ctx context.Context, arg SetTaskPaneShellIdentityParams) error
 	SpawningLaunchTasks(ctx context.Context, projectID int64) ([]SpawningLaunchTasksRow, error)
 	Task(ctx context.Context, arg TaskParams) (Task, error)
 	TaskByID(ctx context.Context, arg TaskByIDParams) (Task, error)

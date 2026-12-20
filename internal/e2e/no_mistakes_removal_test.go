@@ -3,7 +3,6 @@
 package e2e
 
 import (
-	"bytes"
 	"context"
 	"os"
 	"os/exec"
@@ -68,29 +67,6 @@ func newNoMistakesRemovalFixture(t *testing.T) noMistakesRemovalFixture {
 	return noMistakesRemovalFixture{binary: binary, home: home, repo: repo, env: env}
 }
 
-// createLegacyNoMistakesTask records a Task admitted by a release that still
-// supported no-mistakes delivery.
-func (f noMistakesRemovalFixture) createLegacyNoMistakesTask(t *testing.T, state store.State) {
-	t.Helper()
-	db, err := store.Open(f.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	ctx := context.Background()
-	project, err := db.ProjectByName(ctx, "shop")
-	if err != nil {
-		t.Fatal(err)
-	}
-	id, err := db.CreateTask(ctx, project.ID, store.Task{Seq: 1, Type: "change", Title: "Admitted under no-mistakes", State: store.StateActive, MergeMode: "no-mistakes", Branch: "posse/t1", BaseRef: "main", AutonomyMerge: "ask"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := declareForTest(ctx, db, id, string(state)); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func (f noMistakesRemovalFixture) run(t *testing.T, args ...string) (int, string) {
 	t.Helper()
 	return runReleaseCLI(t, f.binary, f.repo, f.env, args...)
@@ -129,59 +105,5 @@ func TestNoMistakesConfigNamesFileKeyAndReplacement(t *testing.T) {
 				t.Fatalf("printed replacement did not repair config: %d %s", code, output)
 			}
 		})
-	}
-}
-
-// The downloaded release refuses its own installation while one live Task has
-// a frozen no-mistakes plan, even with --force; finished history does not block.
-func TestUpdateRefusesWhileALiveTaskHasANoMistakesPlan(t *testing.T) {
-	f := newNoMistakesRemovalFixture(t)
-	f.createLegacyNoMistakesTask(t, stateWorking)
-	release := makeUpdateTestRelease(t, f.binary, "v99.0.0")
-	proxyURL, certPath := startUpdateReleaseProxy(t, release)
-	for key, value := range map[string]string{"HTTPS_PROXY": proxyURL, "https_proxy": proxyURL, "NO_PROXY": "localhost,127.0.0.1,::1", "no_proxy": "localhost,127.0.0.1,::1", "SSL_CERT_FILE": certPath} {
-		f.env = setEnv(f.env, key, value)
-	}
-	installed, err := os.ReadFile(f.binary)
-	if err != nil {
-		t.Fatal(err)
-	}
-	database, err := os.ReadFile(filepath.Join(f.home, "posse.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	backups := func() string {
-		entries, _ := filepath.Glob(filepath.Join(f.home, "backup", "*"))
-		return strings.Join(entries, "\n")
-	}
-	backupsBefore := backups()
-	for _, args := range [][]string{{"update", "--version", release.tag}, {"update", "--version", release.tag, "--force"}} {
-		code, output := f.run(t, args...)
-		if code != 1 || !strings.Contains(output, "migration_failed") || !strings.Contains(output, "shop t1") || !strings.Contains(output, "posse close <task> --discard") {
-			t.Fatalf("posse %s was not refused for the live no-mistakes Task: %d %s", strings.Join(args, " "), code, output)
-		}
-		if after, err := os.ReadFile(f.binary); err != nil || !bytes.Equal(after, installed) {
-			t.Fatalf("refused update changed the installed binary: %v", err)
-		}
-		if after, err := os.ReadFile(filepath.Join(f.home, "posse.db")); err != nil || !bytes.Equal(after, database) {
-			t.Fatalf("refused update changed the database: %v", err)
-		}
-		if after := backups(); after != backupsBefore {
-			t.Fatalf("refused update wrote a database backup: %s", after)
-		}
-	}
-
-	db, err := store.Open(f.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.ExecContext(context.Background(), `UPDATE tasks SET landed_ref='merged'`); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if code, output := f.run(t, "update", "--version", release.tag); code != 0 || !strings.Contains(output, "installed: "+release.tag) {
-		t.Fatalf("merged no-mistakes history blocked the update: %d %s", code, output)
 	}
 }

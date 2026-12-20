@@ -52,7 +52,7 @@ func ensureTaskMarker(ctx context.Context, db *store.DB, task store.Task) (store
 		return task, fmt.Errorf("generate Task process marker: %w", err)
 	}
 	task.ContainmentMarker = hex.EncodeToString(marker)
-	if err := db.UpdateTaskContainment(ctx, task.ID, "", "", task.ContainmentMarker); err != nil {
+	if err := db.UpdateTaskContainment(ctx, task.ID, task.ContainmentMarker); err != nil {
 		return task, fmt.Errorf("record Task process marker: %w", err)
 	}
 	return task, nil

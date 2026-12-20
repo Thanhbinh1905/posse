@@ -11,8 +11,7 @@ import (
 
 func recordNativeEvent(t *testing.T, db *store.DB, pane, kind string) {
 	t.Helper()
-	name := map[string]string{"approval_wait": "PermissionRequest", "turn_end": "Stop"}[kind]
-	if err := db.RecordHarnessEvent(context.Background(), "claude", name, kind, "", "", "", pane, `{}`); err != nil {
+	if err := db.RecordHarnessEvent(context.Background(), "claude", kind, "", "", "", pane, `{}`); err != nil {
 		t.Fatal(err)
 	}
 }
