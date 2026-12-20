@@ -2,8 +2,9 @@ package app
 
 import (
 	"context"
-	_ "embed"
+	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,6 +17,9 @@ import (
 	"github.com/thanhbinh1905/posse/internal/execgroup"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
+
+//go:embed all:claude_lowkey
+var claudeLowkeyFS embed.FS
 
 //go:embed lead_pi_loader.ts
 var leadPiLoader string
@@ -130,7 +134,11 @@ func (s *Service) prepareLeadLaunch(home string, project store.Project, cfg conf
 		launch.Args = append(launch.Args, strings.ReplaceAll(argument, "{text}", text))
 	}
 	if kind == "claude" {
-		launch.Args = append(launch.Args, "--plugin-dir", skills.ClaudePluginDir)
+		lowkey := filepath.Join(home, "projects", project.Name, "claude-lowkey")
+		if err := errors.Join(os.RemoveAll(lowkey), os.CopyFS(lowkey, claudeLowkeyFS)); err != nil {
+			return leadLaunch{}, err
+		}
+		launch.Args = append(launch.Args, "--plugin-dir", skills.ClaudePluginDir, "--plugin-dir", filepath.Join(lowkey, "claude_lowkey"))
 		launch.Args = prependAttributionArgs(kind, cfg.Profiles[cfg.Lead.Profiles[kind]], launch.Args)
 	}
 	if kind == "opencode" && noticeDelivery(kindConfig) == config.NoticeDeliveryOpenCodePlugin {

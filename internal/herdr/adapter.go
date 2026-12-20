@@ -260,10 +260,6 @@ func decodeSnapshot(result json.RawMessage) (Snapshot, error) {
 	return snapshot, nil
 }
 
-func ReadSnapshot(ctx context.Context, adapter Adapter) (Snapshot, error) {
-	return adapter.Snapshot(ctx)
-}
-
 func (c *Client) Status(ctx context.Context) (Status, error) {
 	output, err := c.Run(ctx, "status", "server", "--json")
 	if err != nil {

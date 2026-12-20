@@ -2,7 +2,6 @@ package dispatch
 
 import (
 	"fmt"
-	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -71,14 +70,6 @@ type BriefError struct {
 }
 
 func (e *BriefError) Error() string { return fmt.Sprintf("%s: %s", e.Field, e.Reason) }
-
-func ParseBrief(path string) (Brief, error) {
-	contents, err := os.ReadFile(path)
-	if err != nil {
-		return Brief{}, err
-	}
-	return ParseBriefText(string(contents))
-}
 
 func ParseBriefText(contents string) (Brief, error) {
 	return parseBriefText(contents, false, false)

@@ -5,6 +5,7 @@
 // @ts-nocheck
 
 import { spawn } from "node:child_process";
+import { AssistantMessageComponent, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
 
 const posse = "posse"; // POSSE_EXECUTABLE
 
@@ -12,7 +13,50 @@ const posse = "posse"; // POSSE_EXECUTABLE
 // unknown flag after an upgrade, stays the same on every retry.
 const permanentFailure = /^error\{code,message,retryable,help\}: (?:"(?:[^"\\]|\\.)*"|[^,]*),(?:"(?:[^"\\]|\\.)*"|[^,]*),false/m;
 
+// Lowkey is presentation only: rows are hidden from the TUI while session
+// messages, tool execution and model context stay unchanged. Adapted from
+// firstmate-calm (MIT).
+const lowkeyKey = Symbol.for("posse:lowkey-transcript-layout:v1");
+function installLowkeyLayout() {
+	if (globalThis[lowkeyKey]) return globalThis[lowkeyKey];
+	const state = { active: true, toolSeen: false };
+	const updateContent = AssistantMessageComponent.prototype.updateContent;
+	AssistantMessageComponent.prototype.updateContent = function (message, ...rest) {
+		if (!state.active || !message?.content) return updateContent.call(this, message, ...rest);
+		const toolStep = message.content.some((block) => block.type === "toolCall");
+		const awaitingDecision = rest[0] === true && !state.toolSeen;
+		const presented = { ...message, content: message.content.filter((block) =>
+			block.type !== "thinking" && !(block.type === "text" && (toolStep || awaitingDecision))) };
+		const result = updateContent.call(this, presented, ...rest);
+		this.lastMessage = message;
+		return result;
+	};
+	const markExecutionStarted = ToolExecutionComponent.prototype.markExecutionStarted;
+	ToolExecutionComponent.prototype.markExecutionStarted = function (...args) {
+		state.toolSeen = true;
+		return markExecutionStarted.apply(this, args);
+	};
+	const render = ToolExecutionComponent.prototype.render;
+	ToolExecutionComponent.prototype.render = function (...args) {
+		return state.active ? [] : render.apply(this, args);
+	};
+	return (globalThis[lowkeyKey] = state);
+}
+
 export default function (pi) {
+	const layout = installLowkeyLayout();
+	pi.registerCommand("lowkey", {
+		description: "Hide thinking and tool rows in the Lead pane: /lowkey [on|off|status]",
+		handler: async (args, ctx) => {
+			const action = args.trim() || "status";
+			if (!["on", "off", "status"].includes(action)) return ctx.ui.notify("Usage: /lowkey [on|off|status]", "warning");
+			if (action !== "status") {
+				layout.active = action === "on";
+				ctx.ui.setHiddenThinkingLabel(layout.active ? "" : undefined);
+			}
+			ctx.ui.notify(`lowkey ${layout.active ? "on" : "off"}`, "info");
+		},
+	});
 	let child;
 	let running = false;
 	let timer;
@@ -26,7 +70,7 @@ export default function (pi) {
 			child = undefined;
 			if (!running) return;
 			if (code === 0 && /^notices\[[1-9]/m.test(output)) {
-				pi.sendMessage({ customType: "posse-notices", content: output, display: true }, { triggerTurn: true, deliverAs: "followUp" });
+				pi.sendMessage({ customType: "posse-notices", content: output, display: !layout.active }, { triggerTurn: true, deliverAs: "followUp" });
 				wait();
 			} else if (code !== 0 && permanentFailure.test(output)) {
 				running = false;
@@ -41,7 +85,8 @@ export default function (pi) {
 			}
 		});
 	};
-	pi.on("session_start", () => {
+	pi.on("session_start", (_event, ctx) => {
+		ctx.ui.setHiddenThinkingLabel(layout.active ? "" : undefined);
 		running = true;
 		wait();
 	});
