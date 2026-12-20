@@ -2348,6 +2348,10 @@ func resolveSignalFile(home string, project store.Project, task store.Task, supp
 	if err != nil {
 		return "", nil, fmt.Errorf("invalid Task scratch directory %s; Signal files must be inside the Worker's worktree (%s) or this Task's scratch directory: %w", scratchRoot, worktreeRoot, err)
 	}
+	worktreeRoot, err = filepath.EvalSymlinks(worktreeRoot)
+	if err != nil {
+		return "", nil, fmt.Errorf("cannot resolve Worker's worktree %q: %w", task.WorktreePath, err)
+	}
 	allowedRoots := []string{worktreeRoot, validatedScratchRoot}
 	allowedLocations := fmt.Sprintf("the Worker's worktree (%s) or this Task's scratch directory (%s)", worktreeRoot, scratchRoot)
 	filePath := supplied

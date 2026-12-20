@@ -15,9 +15,8 @@ import (
 // sandboxProcessHandle signals one process instance through a pidfd, so a
 // reused PID is never signalled.
 type sandboxProcessHandle struct {
-	pid      int
-	fd       int
-	identity string
+	pid int
+	fd  int
 }
 
 func openSandboxProcessHandle(pid int) (*sandboxProcessHandle, error) {
@@ -40,12 +39,10 @@ func openSandboxProcessHandle(pid int) (*sandboxProcessHandle, error) {
 		}
 		return nil, fmt.Errorf("PID %d changed process identity while opening its pidfd", pid)
 	}
-	return &sandboxProcessHandle{pid: pid, fd: fd, identity: bootID + "/" + startTime}, nil
+	return &sandboxProcessHandle{pid: pid, fd: fd}, nil
 }
 
 func (handle *sandboxProcessHandle) PID() int { return handle.pid }
-
-func (handle *sandboxProcessHandle) Identity() string { return handle.identity }
 
 func (handle *sandboxProcessHandle) Signal(signal syscall.Signal) error {
 	err := unix.PidfdSendSignal(handle.fd, unix.Signal(signal), nil, 0)
@@ -56,18 +53,6 @@ func (handle *sandboxProcessHandle) Signal(signal syscall.Signal) error {
 		return fmt.Errorf("signal process instance %d: %w", handle.pid, err)
 	}
 	return nil
-}
-
-func (handle *sandboxProcessHandle) Alive() (bool, error) {
-	poll := []unix.PollFd{{Fd: int32(handle.fd), Events: unix.POLLIN}}
-	_, err := unix.Poll(poll, 0)
-	for errors.Is(err, unix.EINTR) {
-		_, err = unix.Poll(poll, 0)
-	}
-	if err != nil {
-		return false, err
-	}
-	return poll[0].Revents&unix.POLLIN == 0, nil
 }
 
 func (handle *sandboxProcessHandle) Close() error {
