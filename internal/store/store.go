@@ -1133,14 +1133,8 @@ func (db *DB) Declare(ctx context.Context, task Task, d Declaration) (int64, err
 	}
 	defer tx.Rollback()
 	now := time.Now().UnixMilli()
-	if d.Verb == "done" {
-		_, err := tx.ExecContext(ctx, `UPDATE messages SET status='delivered', delivered_at=?, claim_token='', claimed_at=0 WHERE task_id=? AND status='queued'`, now, task.ID)
-		if err != nil {
-			return 0, err
-		}
-	}
 	result, err := tx.ExecContext(ctx, `INSERT INTO events(project_id,task_id,source,kind,data_json,received_at)
- VALUES(?,?,'task',?,json_set(COALESCE(NULLIF(?,'null'),'{}'),'$.note',?),? + CASE WHEN ?='done' THEN 1 ELSE 0 END)`, task.ProjectID, task.ID, d.Verb, string(encoded), d.Note, now, d.Verb)
+ VALUES(?,?,'task',?,json_set(COALESCE(NULLIF(?,'null'),'{}'),'$.note',?),CASE WHEN ?='done' THEN MAX(?,COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id=?),0)+1) ELSE ? END)`, task.ProjectID, task.ID, d.Verb, string(encoded), d.Note, d.Verb, now, task.ID, now)
 	if err != nil {
 		return 0, err
 	}
@@ -1428,9 +1422,9 @@ func (db *DB) MessageByID(ctx context.Context, messageID int64) (Message, error)
 	return message, err
 }
 
-func (db *DB) HasInFlightTaskInstructions(ctx context.Context, taskID int64) (bool, error) {
+func (db *DB) HasPendingTaskInstructions(ctx context.Context, taskID int64) (bool, error) {
 	var pending bool
-	err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM messages WHERE task_id=? AND status IN ('claimed','interrupting'))`, taskID).Scan(&pending)
+	err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM messages WHERE task_id=? AND status IN ('queued','claimed','interrupting'))`, taskID).Scan(&pending)
 	return pending, err
 }
 

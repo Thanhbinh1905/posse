@@ -154,7 +154,7 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 			}
 		}
 	}
-	if pending, err := db.HasInFlightTaskInstructions(ctx.Context, task.ID); err != nil {
+	if pending, err := db.HasPendingTaskInstructions(ctx.Context, task.ID); err != nil {
 		return err
 	} else if pending && verb == "done" {
 		facts = append(facts, "instruction_pending")
