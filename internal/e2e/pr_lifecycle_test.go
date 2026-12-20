@@ -1127,11 +1127,6 @@ func newPRLifecycleFixtureWithLead(t *testing.T, liveLead bool) *prLifecycleFixt
 	return newPRLifecycleFixtureWithLeadAndShell(t, liveLead, false)
 }
 
-// Use this fixture for tests that create synthetic Tasks and own their lifecycle.
-func newPRLifecycleFixtureWithManualWatchOwner(t *testing.T) *prLifecycleFixture {
-	return newPRLifecycleFixtureWithOptions(t, false, false, true, "")
-}
-
 func newPRLifecycleFixtureWithLeadAndShell(t *testing.T, liveLead, slowLoginShell bool) *prLifecycleFixture {
 	return newPRLifecycleFixtureWithOptions(t, liveLead, slowLoginShell, false, "")
 }

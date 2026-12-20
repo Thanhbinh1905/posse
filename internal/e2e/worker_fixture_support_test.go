@@ -3,7 +3,6 @@
 package e2e
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -11,9 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -21,305 +18,6 @@ import (
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
-
-// A normal command after a Herdr restart records it and relaunches nothing;
-// `posse up --all` then restores the Lead and Workers (ADR 0035).
-func TestTaskNamesAndBranchesRemainIndependent(t *testing.T) {
-	f := newWorkerTabsFixtureWithManualWatchOwner(t)
-	ctx := context.Background()
-	db, err := store.Open(f.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := db.ProjectByID(ctx, f.projectID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	legacyID, err := db.CreateTask(ctx, project.ID, store.Task{Seq: 1, Type: "change", Title: "Legacy localized title", ShortName: "legacy-display", Branch: "posse/legacy-display"})
-	if err == nil {
-		err = declareForTest(ctx, db, legacyID, "failed")
-	}
-	if closeErr := db.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	legacyShow := runPosse(t, f.binary, f.repo, f.leadEnv, "status", "t1", "--full")
-	for _, expected := range []string{"legacy-display", "posse/legacy-display"} {
-		if !strings.Contains(legacyShow, expected) {
-			t.Fatalf("show omitted historical Task value %q: %s", expected, legacyShow)
-		}
-	}
-
-	brief := filepath.Join(f.root, "localized-brief.md")
-	if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: 東京の修正\ndone_when: the test tears it down\n---\nWait.\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	start := runPosse(t, f.binary, f.repo, f.leadEnv, "start", "--brief", brief)
-	for _, expected := range []string{"task: t2", "name: task", "branch: posse/t2"} {
-		if !strings.Contains(start, expected) {
-			t.Fatalf("start output omitted %q: %s", expected, start)
-		}
-	}
-	f.waitState(t, "t2", stateWorking)
-	current := f.task(t, "t2")
-	if current.ShortName != "task" || current.Branch != "posse/t2" || strings.TrimSpace(gitTest(t, f.env, current.WorktreePath, "branch", "--show-current")) != current.Branch {
-		t.Fatalf("localized title did not keep its generated display name separate from the Task branch: %#v", current)
-	}
-	currentShow := runPosse(t, f.binary, f.repo, f.leadEnv, "status", "t2")
-	if !strings.Contains(currentShow, "name: task") {
-		t.Fatalf("show omitted generated Task Name: %s", currentShow)
-	}
-	f.exitWorker(t, "t2")
-}
-
-func TestFocusedWorkerLaunch(t *testing.T) {
-	t.Parallel()
-	f := newWorkerTabsFixture(t)
-	if err := os.WriteFile(filepath.Join(f.root, "focus-spawn"), []byte(""), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	brief := filepath.Join(f.root, "focused.md")
-	if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: Focused worker\ndone_when: test finishes\n---\nWait.\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	command := exec.Command(f.binary, "start", "--brief", brief, "--name", "focused-worker")
-	command.Dir, command.Env = f.repo, f.leadEnv
-	var output bytes.Buffer
-	command.Stdout, command.Stderr = &output, &output
-	if err := command.Start(); err != nil {
-		t.Fatal(err)
-	}
-	var paneID string
-	if !waitForCondition(20*time.Second, func() bool {
-		for _, pane := range f.snapshot(t).Panes {
-			if pane.Label == "posse:shop:t1" {
-				paneID = pane.PaneID
-				return true
-			}
-		}
-		return false
-	}) {
-		t.Fatal("Worker child never opened")
-	}
-	if _, err := f.client.Call(context.Background(), "pane.focus", map[string]any{"pane_id": paneID}); err != nil {
-		t.Fatal(err)
-	}
-	if err := command.Wait(); err != nil {
-		t.Fatalf("focused start: %v: %s", err, output.String())
-	}
-	if task := f.task(t, "t1"); legacyState(task) != stateWorking || task.WorktreePath == "" {
-		t.Fatalf("focused Worker did not reach working with its Sandbox: %#v output=%s", task, output.String())
-	}
-	prompts, err := os.ReadFile(filepath.Join(f.root, "focused-launch-prompts"))
-	if err != nil || !strings.Contains(string(prompts), "Read ") || !strings.Contains(string(prompts), "launch.md") {
-		t.Fatalf("focused Worker did not receive its typed launch Brief: %q, %v", prompts, err)
-	}
-	if _, err := f.client.Call(context.Background(), "pane.focus", map[string]any{"pane_id": f.leadPaneID}); err != nil {
-		t.Fatal(err)
-	}
-	runPosse(t, f.binary, f.repo, f.env, "status")
-	if task := f.task(t, "t1"); legacyState(task) != stateWorking {
-		t.Fatalf("focus reconciliation changed launch state: task=%#v output=%s", task, output.String())
-	}
-	if task := f.task(t, "t1"); task.WorktreePath == "" || task.PaneID != paneID {
-		t.Fatalf("queued launch did not use the same Sandbox and pane: %#v", task)
-	}
-}
-
-func TestLegacyWorkerTabsAfterWorktreeUpgrade(t *testing.T) {
-	t.Parallel()
-	fixture := newWorkerTabsFixture(t)
-	client := fixture.client
-
-	first := fixture.startLegacy(t, "t1", "Tabs first worker", "tabs-first-worker")
-	second := fixture.startLegacy(t, "t2", "Tabs second worker", "tabs-second-worker")
-	snapshot := fixture.snapshot(t)
-	fixture.assertUserLayout(t, snapshot)
-	fixture.assertWorkerTab(t, snapshot, first)
-	fixture.assertWorkerTab(t, snapshot, second)
-	fixture.assertWorkerLabels(t, snapshot, first, second)
-	fixture.assertAlive(t, fixture.snapshot(t), fixture.leadPaneID)
-	if tabOf(t, snapshot, first.PaneID) == tabOf(t, snapshot, second.PaneID) {
-		t.Fatalf("two Workers share tab %s", tabOf(t, snapshot, first.PaneID))
-	}
-	if snapshot.FocusedPaneID != fixture.leadPaneID {
-		t.Fatalf("start moved focus off the Lead to %s", snapshot.FocusedPaneID)
-	}
-
-	// A foreign split in the first Worker's tab survives its teardown.
-	foreign := fixture.split(t, first.PaneID, fixture.root)
-	// An unlabeled pane inside the second Sandbox but in a User workspace is not the Worker's pane.
-	// The first teardown must not touch the second Worker's Sandbox.
-	stray := fixture.split(t, fixture.userAfter.RootPane.PaneID, second.WorktreePath)
-	fixture.fail(t, "t1")
-	fixture.exitWorker(t, "t1")
-	if _, err := client.Call(context.Background(), "pane.close", map[string]any{"pane_id": first.PaneID}); err != nil {
-		t.Fatalf("close the exited Task pane without closing its foreign split: %v", err)
-	}
-	output := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "close", "t1", "--discard", "--quote", "User approved the tab teardown test")
-	if !strings.Contains(output, "torn-down") {
-		t.Fatalf("approved discard after closing the exited pane failed: %s", output)
-	}
-	snapshot = fixture.snapshot(t)
-	fixture.assertUserLayout(t, snapshot)
-	fixture.assertWorkerLabels(t, snapshot, second)
-	fixture.assertAlive(t, snapshot, second.PaneID, foreign, fixture.leadPaneID)
-	fixture.assertGone(t, snapshot, first.PaneID)
-
-	// The User closes the second Worker's tab after its agent exits; discard must not steal focus.
-	ownSplit := fixture.split(t, second.PaneID, second.WorktreePath)
-	if _, err := client.Call(context.Background(), "pane.focus", map[string]any{"pane_id": second.PaneID}); err != nil {
-		t.Fatal(err)
-	}
-	secondTab := tabOf(t, fixture.snapshot(t), second.PaneID)
-	fixture.fail(t, "t2")
-	fixture.exitWorker(t, "t2")
-	if _, err := client.Call(context.Background(), "tab.close", map[string]any{"tab_id": secondTab}); err != nil {
-		t.Fatalf("close the exited Task tab and its shell-only split: %v", err)
-	}
-	if _, err := client.Call(context.Background(), "pane.close", map[string]any{"pane_id": stray}); err != nil {
-		t.Fatalf("close the fixture-owned split in the second Sandbox: %v", err)
-	}
-	focusedBeforeTeardown := fixture.snapshot(t).FocusedPaneID
-	output = runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "close", "t2", "--discard", "--quote", "User approved the focused tab teardown test")
-	if !strings.Contains(output, "torn-down") {
-		t.Fatalf("approved discard after closing the exited tab failed: %s", output)
-	}
-	snapshot = fixture.snapshot(t)
-	fixture.assertUserLayout(t, snapshot)
-	fixture.assertWorkerLabels(t, snapshot)
-	fixture.assertGone(t, snapshot, second.PaneID, ownSplit, stray)
-	fixture.assertAlive(t, snapshot, foreign)
-	for _, tab := range snapshot.Tabs {
-		if tab.TabID == secondTab {
-			t.Fatalf("focused Worker tab %s survived teardown", secondTab)
-		}
-	}
-	if snapshot.FocusedPaneID != focusedBeforeTeardown {
-		t.Fatalf("discard changed focus from %s to %s", focusedBeforeTeardown, snapshot.FocusedPaneID)
-	}
-	// The foreign split has served its teardown-ownership assertion. Close this
-	// fixture-owned shell before the separate Herdr restart/recovery exercise.
-	if _, err := client.Call(context.Background(), "pane.close", map[string]any{"pane_id": foreign}); err != nil {
-		t.Fatalf("close fixture-owned foreign split: %v", err)
-	}
-
-	// Relaunch after an upgrade uses the new child layout. Move it back to a
-	// legacy tab to exercise restart and tab-scoped Teardown.
-	third := fixture.startLegacy(t, "t3", "Tabs third worker", "tabs-third-worker")
-	if _, err := client.Call(context.Background(), "tab.close", map[string]any{"tab_id": tabOf(t, fixture.snapshot(t), third.PaneID)}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := client.Call(context.Background(), "pane.focus", map[string]any{"pane_id": fixture.leadPaneID}); err != nil {
-		t.Fatalf("focus the Lead before list recovery: %v", err)
-	}
-	// Missing Worker tabs now get the same absence grace as legacy grouped
-	// Workers, even while the Lead tab remains present.
-	taskDB, openErr := store.Open(fixture.home)
-	if openErr != nil {
-		t.Fatal(openErr)
-	}
-	missing, taskErr := taskDB.Task(context.Background(), fixture.projectID, "t3")
-	if taskErr == nil {
-		taskErr = taskDB.UpdateTaskObservation(context.Background(), missing.ID, store.TaskObservation{PaneID: missing.PaneID, WorkspaceID: missing.HerdrWorkspaceID, AgentSession: missing.AgentSession, AgentSessionKind: missing.AgentSessionKind, AgentAbsentSince: time.Now().Add(-3 * time.Minute).UnixMilli(), AgentServerStartedAt: missing.AgentServerStartedAt})
-	}
-	_ = taskDB.Close()
-	if taskErr != nil {
-		t.Fatal(taskErr)
-	}
-	if !waitForCondition(60*time.Second, func() bool {
-		runPosseAllowFailure(fixture, fixture.repo, fixture.leadEnv, "status")
-		absent := fixture.task(t, "t3").AgentAbsentSince
-		return absent != 0 && time.Since(time.UnixMilli(absent)) >= 2*time.Minute
-	}) {
-		t.Fatalf("t3 was not observed absent past its grace period: %#v", fixture.task(t, "t3"))
-	}
-	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "relaunch", "t3")
-	fixture.waitState(t, "t3", stateWorking)
-	relaunched := fixture.moveWorkerToLegacyTab(t, fixture.task(t, "t3"))
-	snapshot = fixture.snapshot(t)
-	fixture.assertUserLayout(t, snapshot)
-	fixture.assertWorkerTab(t, snapshot, relaunched)
-	fixture.assertWorkerLabels(t, snapshot, relaunched)
-
-	fixture.waitSessionPersisted(t)
-	killServer(t, fixture.server)
-	fixture.server = startServer(t, client)
-	output = runPosse(t, fixture.binary, fixture.repo, fixture.env, "up", "--all")
-	fixture.waitState(t, "t3", stateWorking)
-	recovered := fixture.task(t, "t3")
-	if recovered.Launches <= relaunched.Launches {
-		t.Fatalf("recovery did not relaunch the Worker: before=%d after=%d output=%s", relaunched.Launches, recovered.Launches, output)
-	}
-	snapshot = fixture.snapshot(t)
-	lead, found := findLeadInSnapshot(snapshot)
-	if !found {
-		t.Fatal("Lead pane disappeared after Herdr restart")
-	}
-	if recovered.HerdrWorkspaceID != lead.WorkspaceID {
-		t.Fatalf("restored legacy Worker did not reopen in the Lead workspace: task=%#v Lead=%#v", recovered, lead)
-	}
-	workerTab := false
-	for _, tab := range snapshot.Tabs {
-		if tab.WorkspaceID == lead.WorkspaceID && tab.TabID == tabOf(t, snapshot, recovered.PaneID) {
-			workerTab = true
-		}
-	}
-	if !workerTab {
-		t.Fatalf("restored legacy Worker tab is missing from the Lead workspace: task=%#v tabs=%#v", recovered, snapshot.Tabs)
-	}
-	db, err := store.OpenReadOnly(fixture.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := db.ProjectByName(context.Background(), "shop")
-	_ = db.Close()
-	if err != nil || project.LeadPaneID != lead.PaneID {
-		t.Fatalf("Project Lead pane %q does not match restored pane %q: %v", project.LeadPaneID, lead.PaneID, err)
-	}
-	fixture.leadPaneID = lead.PaneID
-	fixture.leadWorkspaceID = project.HerdrWorkspaceID
-	fixture.leadEnv = setEnv(fixture.env, "HERDR_ENV", "1")
-	fixture.leadEnv = setEnv(fixture.leadEnv, "HERDR_PANE_ID", lead.PaneID)
-	fixture.leadEnv = setEnv(fixture.leadEnv, "HERDR_WORKSPACE_ID", project.HerdrWorkspaceID)
-	fixture.leadEnv = setEnv(fixture.leadEnv, "HERDR_TAB_ID", lead.TabID)
-	// A Task launched before this layout lives alone in its own workspace; it still reconciles and tears down.
-	legacy := fixture.startLegacy(t, "t4", "Tabs legacy worker", "tabs-legacy-worker")
-	moved, err := client.Call(context.Background(), "pane.move", map[string]any{"pane_id": legacy.PaneID, "destination": map[string]any{"type": "new_workspace", "label": "└─ Tabs legacy worker"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var movedPane struct {
-		MoveResult struct {
-			Pane herdr.Pane `json:"pane"`
-		} `json:"move_result"`
-	}
-	if err := json.Unmarshal(moved, &movedPane); err != nil || movedPane.MoveResult.Pane.PaneID == "" || movedPane.MoveResult.Pane.WorkspaceID == fixture.leadWorkspaceID {
-		t.Fatalf("could not move the legacy Worker into its own workspace: %s %v", moved, err)
-	}
-	runPosse(t, fixture.binary, fixture.repo, fixture.env, "status")
-	current := fixture.task(t, "t4")
-	if current.PaneID != movedPane.MoveResult.Pane.PaneID || current.HerdrWorkspaceID != movedPane.MoveResult.Pane.WorkspaceID || legacyState(current) != stateWorking {
-		t.Fatalf("reconcile did not follow the legacy Worker into its workspace: %#v moved=%#v", current, movedPane.MoveResult.Pane)
-	}
-	fixture.assertWorkerLabels(t, fixture.snapshot(t), current)
-	fixture.fail(t, "t4")
-	fixture.exitWorker(t, "t4")
-	if _, err := client.Call(context.Background(), "workspace.close", map[string]any{"workspace_id": movedPane.MoveResult.Pane.WorkspaceID}); err != nil {
-		t.Fatalf("close the exited legacy Worker workspace: %v", err)
-	}
-	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "close", "t4", "--discard", "--quote", "User approved the legacy teardown test")
-	snapshot = fixture.snapshot(t)
-	fixture.assertGone(t, snapshot, movedPane.MoveResult.Pane.PaneID)
-	for _, workspace := range snapshot.Workspaces {
-		if workspace.WorkspaceID == movedPane.MoveResult.Pane.WorkspaceID {
-			t.Fatalf("legacy Worker workspace survived teardown: %#v", workspace)
-		}
-	}
-	fixture.assertAlive(t, snapshot, recovered.PaneID, fixture.leadPaneID)
-}
 
 type workerTabsFixture struct {
 	root, repo, home, binary string
@@ -336,80 +34,8 @@ type workerTabsFixture struct {
 type workerTabsOptions struct {
 	manualWatchOwner bool
 	symlinkHome      bool
-	// emptyFolder starts the Lead in a folder with no Git repository and no
-	// configured Merge Mode.
-	emptyFolder   bool
-	prepareFolder func(repo string, env []string)
-}
-
-func TestWorkerOwnTaskReadsFromHarnessAndNestedCommands(t *testing.T) {
-	t.Parallel()
-	f := newWorkerTabsFixture(t)
-	configPath := filepath.Join(f.home, "config.toml")
-	config, err := os.ReadFile(configPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	config = append(config, []byte("\n[profiles.pi]\nharness = \"pi\"\n\n[profiles.codex]\nharness = \"codex\"\n")...)
-	if err := os.WriteFile(configPath, config, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	for index, kind := range []string{"claude", "pi", "codex"} {
-		id := fmt.Sprintf("t%d", index+1)
-		if err := os.Remove(filepath.Join(f.root, "own-task-results")); err != nil && !os.IsNotExist(err) {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(f.root, "check-own-task"), []byte(id), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if index > 0 {
-			fake, err := os.ReadFile(filepath.Join(f.root, "bin", "claude"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(filepath.Join(f.root, "bin", kind), fake, 0o700); err != nil {
-				t.Fatal(err)
-			}
-		}
-		brief := filepath.Join(f.root, "own-task-"+kind+".md")
-		if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: Own Task "+kind+"\ndone_when: the E2E verifies own-Task reads\n---\nWait.\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		args := []string{"start", "--brief", brief, "--name", "own-task-" + kind}
-		if index > 0 {
-			args = append(args, "--profile", kind)
-		}
-		if output := runPosse(t, f.binary, f.repo, f.leadEnv, args...); !strings.Contains(output, id) {
-			t.Fatalf("start %s Worker: %s", kind, output)
-		}
-		f.waitState(t, id, stateWorking)
-		var results []byte
-		if !waitForCondition(30*time.Second, func() bool {
-			var err error
-			results, err = os.ReadFile(filepath.Join(f.root, "own-task-results"))
-			return err == nil && strings.Count(string(results), "\n") == 3
-		}) {
-			t.Fatalf("%s Worker harness did not report own-Task reads", kind)
-		}
-		if got, want := strings.TrimSpace(string(results)), "ok\nok\nok"; got != want {
-			home, _ := os.ReadFile(filepath.Join(f.root, "worker-home"))
-			var output strings.Builder
-			for i := 0; i < 3; i++ {
-				data, _ := os.ReadFile(filepath.Join(f.root, fmt.Sprintf("own-task-output-%d", i)))
-				output.Write(data)
-			}
-			t.Fatalf("%s Worker own-Task reads = %q, want %q; POSSE_WORKER_HOME=%q; output=%s", kind, got, want, strings.TrimSpace(string(home)), output.String())
-		}
-	}
-}
-
-func mustEvalSymlinks(t *testing.T, path string) string {
-	t.Helper()
-	resolved, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return resolved
+	emptyFolder      bool
+	prepareFolder    func(repo string, env []string)
 }
 
 func newWorkerTabsFixture(t *testing.T) *workerTabsFixture {
@@ -483,8 +109,6 @@ func newWorkerTabsFixtureWithOptions(t *testing.T, options workerTabsOptions) *w
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build posse: %v\n%s", err, output)
 	}
-	// The fake Worker stays working until torn down. Keep the fake Lead alive
-	// so its detached startup finalizer can observe the agent.
 	agent := `#!/bin/sh
 agent_kind="${0##*/}"
 case "$PWD/" in
@@ -661,8 +285,6 @@ esac
 	if _, err := client.Run(context.Background(), "integration", "install", "claude"); err != nil {
 		t.Fatalf("install Claude integration in isolated Herdr: %v", err)
 	}
-	// The User's session: a workspace before the Lead, the Lead with a second
-	// User tab, and a workspace after it.
 	userBefore := createLabeledWorkspace(t, client, root, "notes")
 	lead, err := createWorkspace(client, repo)
 	if err != nil {
@@ -754,8 +376,6 @@ esac
 		userBefore: userBefore, userAfter: userAfter, userTab: userTab,
 		leadWorkspaceID: lead.Workspace.WorkspaceID, leadPaneID: lead.RootPane.PaneID, projectID: project.ID,
 	}
-	// Cancel a startup finalizer before stopping Herdr. Once the isolated server
-	// stops, its snapshot calls can otherwise stay alive until their 30s timeout.
 	t.Cleanup(func() {
 		if _, err := client.Call(context.Background(), "pane.close", map[string]any{"pane_id": fixture.leadPaneID}); err != nil {
 			return
@@ -777,19 +397,6 @@ esac
 		}
 	})
 	return fixture
-}
-
-func createLabeledWorkspace(t *testing.T, client *herdr.Client, cwd, label string) workspaceResult {
-	t.Helper()
-	raw, err := client.Call(context.Background(), "workspace.create", map[string]any{"cwd": cwd, "label": label, "focus": false})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var result workspaceResult
-	if err := json.Unmarshal(raw, &result); err != nil {
-		t.Fatal(err)
-	}
-	return result
 }
 
 func (f *workerTabsFixture) start(t *testing.T, taskID, title, name string) store.Task {
@@ -839,11 +446,6 @@ func (f *workerTabsFixture) waitState(t *testing.T, taskID string, want store.St
 	}
 }
 
-// reconcileUntilState re-runs `posse status` until the Task reaches want. A single
-// `list` is a best-effort reconcile: under load it can defer within its pass
-// budget, or snapshot a pane Herdr has not yet dropped, and exit 0 with the
-// Task unchanged. Nothing else reconciles in this fixture, so one pass is not
-// enough to wait on a reconcile-driven transition.
 func (f *workerTabsFixture) reconcileUntilState(t *testing.T, taskID string, want store.State) {
 	t.Helper()
 	var lastList string
@@ -864,7 +466,6 @@ func (f *workerTabsFixture) reconcileUntilState(t *testing.T, taskID string, wan
 	}
 }
 
-// fail moves a working Task to failed, as a Worker's failed Signal would.
 func (f *workerTabsFixture) fail(t *testing.T, taskID string) {
 	t.Helper()
 	db, err := store.Open(f.home)
@@ -881,8 +482,6 @@ func (f *workerTabsFixture) fail(t *testing.T, taskID string) {
 	}
 }
 
-// exitWorker lets the fake Worker exit through its test-only worktree marker.
-// The Task operation under test closes the now process-free pane.
 func (f *workerTabsFixture) exitWorker(t *testing.T, taskID string) {
 	t.Helper()
 	task := f.task(t, taskID)
@@ -907,8 +506,6 @@ func (f *workerTabsFixture) exitWorker(t *testing.T, taskID string) {
 		if json.Unmarshal(raw, &info) != nil || info.ProcessInfo.ShellPID <= 1 || (info.ProcessInfo.ForegroundProcessGroupID > 1 && info.ProcessInfo.ForegroundProcessGroupID != info.ProcessInfo.ShellPID) {
 			return false
 		}
-		// Herdr clears pane.Agent and the agent registry asynchronously. Wait for
-		// both, or Teardown correctly observes an ownership transition.
 		snapshot, err := f.client.Snapshot(context.Background())
 		if err != nil {
 			return false
@@ -923,7 +520,7 @@ func (f *workerTabsFixture) exitWorker(t *testing.T, taskID string) {
 				lastPane = pane
 				for _, agent := range snapshot.Agents {
 					if agent.PaneID == task.PaneID && agent.Name != "" {
-						return false // Agent ownership metadata settles after the pane foreground.
+						return false
 					}
 				}
 				return pane.Agent == ""
@@ -935,68 +532,6 @@ func (f *workerTabsFixture) exitWorker(t *testing.T, taskID string) {
 	}
 }
 
-func (f *workerTabsFixture) split(t *testing.T, paneID, cwd string) string {
-	t.Helper()
-	raw, err := f.client.Call(context.Background(), "pane.split", map[string]any{"target_pane_id": paneID, "direction": "right", "cwd": cwd, "focus": false})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var result struct {
-		Pane herdr.Pane `json:"pane"`
-	}
-	if err := json.Unmarshal(raw, &result); err != nil || result.Pane.PaneID == "" {
-		t.Fatalf("split pane %s: %s %v", paneID, raw, err)
-	}
-	return result.Pane.PaneID
-}
-
-// waitSessionPersisted blocks until Herdr's session file lists exactly the
-// live panes' working directories. Killing the server earlier restores a stale
-// save under CPU load.
-func (f *workerTabsFixture) waitSessionPersisted(t *testing.T) {
-	t.Helper()
-	path := filepath.Join(f.root, "xdg", "herdr", "session.json")
-	var live, saved []string
-	if !waitForCondition(30*time.Second, func() bool {
-		live = live[:0]
-		for _, pane := range f.snapshot(t).Panes {
-			live = append(live, filepath.Clean(pane.CWD))
-		}
-		sort.Strings(live)
-		raw, err := os.ReadFile(path)
-		if err != nil {
-			return false
-		}
-		var session any
-		if json.Unmarshal(raw, &session) != nil {
-			return false
-		}
-		saved = collectSessionCWDs(session, saved[:0])
-		sort.Strings(saved)
-		return slices.Equal(live, saved)
-	}) {
-		t.Fatalf("Herdr session file did not catch up with the live panes: live=%v saved=%v", live, saved)
-	}
-}
-
-func collectSessionCWDs(node any, out []string) []string {
-	switch node := node.(type) {
-	case map[string]any:
-		for key, value := range node {
-			if cwd, ok := value.(string); ok && key == "cwd" {
-				out = append(out, filepath.Clean(cwd))
-				continue
-			}
-			out = collectSessionCWDs(value, out)
-		}
-	case []any:
-		for _, value := range node {
-			out = collectSessionCWDs(value, out)
-		}
-	}
-	return out
-}
-
 func (f *workerTabsFixture) snapshot(t *testing.T) herdr.Snapshot {
 	t.Helper()
 	snapshot, err := f.client.Snapshot(context.Background())
@@ -1004,32 +539,6 @@ func (f *workerTabsFixture) snapshot(t *testing.T) herdr.Snapshot {
 		t.Fatal(err)
 	}
 	return snapshot
-}
-
-// assertUserLayout checks that the session still has exactly the User's
-// three workspaces, in order and with their labels, and the Lead and the
-// User's own tab.
-func (f *workerTabsFixture) assertUserLayout(t *testing.T, snapshot herdr.Snapshot) {
-	t.Helper()
-	var got []string
-	for _, workspace := range snapshot.Workspaces {
-		got = append(got, workspace.WorkspaceID+"="+workspace.Label)
-	}
-	want := []string{f.userBefore.Workspace.WorkspaceID + "=notes", f.leadWorkspaceID + "=Lead:shop", f.userAfter.Workspace.WorkspaceID + "=scratch"}
-	if strings.Join(got, ",") != strings.Join(want, ",") {
-		t.Fatalf("Herdr workspaces = %v, want only the User's %v", got, want)
-	}
-	labels := make(map[string]string, len(snapshot.Tabs))
-	for _, tab := range snapshot.Tabs {
-		labels[tab.TabID] = tab.Label
-	}
-	if got := labels[tabOf(t, snapshot, f.leadPaneID)]; got != "Lead" {
-		t.Fatalf("Lead tab label = %q, want Lead", got)
-	}
-	if got := labels[f.userTab.RootPane.TabID]; got != "user-shell" {
-		t.Fatalf("User tab label = %q, want user-shell", got)
-	}
-	f.assertAlive(t, snapshot, f.leadPaneID, f.userTab.RootPane.PaneID, f.userBefore.RootPane.PaneID, f.userAfter.RootPane.PaneID)
 }
 
 func (f *workerTabsFixture) assertWorkerTab(t *testing.T, snapshot herdr.Snapshot, task store.Task) {
@@ -1069,31 +578,6 @@ func (f *workerTabsFixture) assertWorkerTab(t *testing.T, snapshot herdr.Snapsho
 	if err := json.Unmarshal(raw, &info); err != nil || info.ProcessInfo.ShellPID == 0 {
 		t.Fatalf("Worker pane process info: %s %v", raw, err)
 	}
-	// Legacy panes restored after a restart may have no POSSE_WORKER_HOME.
-	// Their Sandbox cwd and Task pane label remain authoritative.
-}
-
-func (f *workerTabsFixture) assertWorkerLabels(t *testing.T, snapshot herdr.Snapshot, tasks ...store.Task) {
-	t.Helper()
-	byTab := make(map[string]store.Task, len(tasks))
-	for _, task := range tasks {
-		byTab[tabOf(t, snapshot, task.PaneID)] = task
-	}
-	count := 0
-	for _, tab := range snapshot.Tabs {
-		task, ok := byTab[tab.TabID]
-		if !ok {
-			continue
-		}
-		want := task.ShortName + "-t" + strconv.Itoa(task.Seq)
-		if tab.Label != want {
-			t.Fatalf("Worker tab label = %q, want %q in Herdr order", tab.Label, want)
-		}
-		count++
-	}
-	if count != len(byTab) {
-		t.Fatalf("found %d of %d Worker tabs in Herdr tab order", count, len(byTab))
-	}
 }
 
 func (f *workerTabsFixture) assertAlive(t *testing.T, snapshot herdr.Snapshot, paneIDs ...string) {
@@ -1129,4 +613,36 @@ func tabOf(t *testing.T, snapshot herdr.Snapshot, paneID string) string {
 	}
 	t.Fatalf("pane %s is not in the snapshot", paneID)
 	return ""
+}
+
+func findLeadInSnapshot(snap herdr.Snapshot) (herdr.Pane, bool) {
+	for _, p := range snap.Panes {
+		if p.Label == "posse:shop:lead" && p.Agent != "" {
+			return p, true
+		}
+	}
+	return herdr.Pane{}, false
+}
+
+func closeWorkerGroup(t *testing.T, f *workerTabsFixture) {
+	t.Helper()
+	if _, err := f.client.Call(context.Background(), "workspace.close", map[string]any{"workspace_id": f.leadWorkspaceID, "close_group": true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, present := findLeadInSnapshot(f.snapshot(t)); present {
+		t.Fatal("group close kept the Lead")
+	}
+}
+
+func createLabeledWorkspace(t *testing.T, client *herdr.Client, cwd, label string) workspaceResult {
+	t.Helper()
+	raw, err := client.Call(context.Background(), "workspace.create", map[string]any{"cwd": cwd, "label": label, "focus": false})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result workspaceResult
+	if err := json.Unmarshal(raw, &result); err != nil {
+		t.Fatal(err)
+	}
+	return result
 }

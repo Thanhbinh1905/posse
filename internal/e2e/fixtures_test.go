@@ -569,20 +569,6 @@ func createWorkspace(client *herdr.Client, root string) (workspaceResult, error)
 	return result, err
 }
 
-func currentPane(t *testing.T, client *herdr.Client, paneID string) any {
-	t.Helper()
-	snapshot, err := client.Snapshot(context.Background())
-	if err != nil {
-		return err
-	}
-	for _, pane := range snapshot.Panes {
-		if pane.PaneID == paneID {
-			return pane
-		}
-	}
-	return "pane missing"
-}
-
 func decodeChecksState(encoded string) string {
 	var checks struct {
 		State string `json:"state"`
@@ -731,23 +717,6 @@ func fixtureProcessDetails(root string) ([]string, error) {
 		details = append(details, process.Name()+": "+command)
 	}
 	return details, nil
-}
-
-func foregroundPID(t *testing.T, f *workerTabsFixture, paneID string) int {
-	t.Helper()
-	raw, err := f.client.Call(context.Background(), "pane.process_info", map[string]any{"pane_id": paneID})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var response struct {
-		ProcessInfo struct {
-			Foreground int `json:"foreground_process_group_id"`
-		} `json:"process_info"`
-	}
-	if err := json.Unmarshal(raw, &response); err != nil || response.ProcessInfo.Foreground <= 1 {
-		t.Fatalf("invalid process info: %s %v", raw, err)
-	}
-	return response.ProcessInfo.Foreground
 }
 
 func gitCommand(env []string, cwd string, args ...string) (string, error) {
@@ -1635,24 +1604,6 @@ func waitForRecoveryRequest(t *testing.T, requests <-chan string, method string)
 		case <-deadline.C:
 			t.Fatalf("timed out waiting for isolated Herdr request %s", method)
 		}
-	}
-}
-
-func waitForReviewIdentityAgent(t *testing.T, fixture *prLifecycleFixture, paneID string) {
-	t.Helper()
-	if !waitForCondition(5*time.Second, func() bool {
-		data, err := os.ReadFile(filepath.Join(fixture.root, "review-identity-ready.log"))
-		if err != nil {
-			return false
-		}
-		for _, line := range strings.Split(string(data), "\n") {
-			if strings.HasPrefix(line, paneID+"\t") {
-				return true
-			}
-		}
-		return false
-	}) {
-		t.Fatalf("fake review agent did not become ready for pane %s", paneID)
 	}
 }
 
