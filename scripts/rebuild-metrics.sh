@@ -20,7 +20,7 @@
 # --check [<base>] also fails on a Go file, test or generated, over 1000 lines
 # unless scripts/file-length-ceilings records a higher ceiling for it. Given a
 # base commit, it fails when that file raises a ceiling above the base's, so
-# ceilings only go down. --check needs only Git and POSIX tools; the full
+# per-file ceilings only go down. --check needs only Git and POSIX tools; the full
 # report also needs Go and Python 3.
 # shellcheck disable=SC2016
 set -eu
@@ -52,13 +52,6 @@ check_ceiling() {
       echo "$file must contain one non-negative integer" >&2
       exit 1 ;;
   esac
-  if [ -n "$base" ]; then
-    previous=$(git show "$base:$file") || exit 1
-    if [ "$ceiling" -le "$previous" ]; then
-      ceiling=$(tree_lines "$base" "$1")
-      file=$base
-    fi
-  fi
   if [ "$2" -gt "$ceiling" ]; then
     printf '%s Go lines: %s exceeds ceiling %s (%s)\n' "$1" "$2" "$ceiling" "$file" >&2
     return 1

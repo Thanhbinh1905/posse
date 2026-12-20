@@ -10,6 +10,31 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class ProductionCeilingTest(unittest.TestCase):
+    def test_fixed_cap_allows_growth_after_base_commit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            subprocess.run(["git", "init", "-q", directory], check=True)
+            subprocess.run(["git", "-C", directory, "config", "user.email", "test@example.com"], check=True)
+            subprocess.run(["git", "-C", directory, "config", "user.name", "Test"], check=True)
+            (root / "scripts").mkdir()
+            shutil.copy(ROOT / "scripts/rebuild-metrics.sh", root / "scripts")
+            (root / "scripts/production-lines-ceiling").write_text("4\n")
+            (root / "scripts/test-lines-ceiling").write_text("20\n")
+            (root / "main.go").write_text("package main\n\n\n")
+            subprocess.run(["git", "-C", directory, "add", "."], check=True)
+            subprocess.run(["git", "-C", directory, "commit", "-qm", "base"], check=True)
+            base = subprocess.check_output(["git", "-C", directory, "rev-parse", "HEAD"], text=True).strip()
+            with (root / "main.go").open("a") as source:
+                source.write("\n")
+            result = subprocess.run(
+                ["sh", "scripts/rebuild-metrics.sh", "--check", base],
+                cwd=root,
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("production Go lines: 4 <= 4 (scripts/production-lines-ceiling)", result.stdout)
+
     def test_ceiling_counts_generated_and_untracked_but_not_tests(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -36,7 +61,7 @@ class ProductionCeilingTest(unittest.TestCase):
                 source.write("\n")
             result = subprocess.run(command, cwd=root, text=True, capture_output=True)
             self.assertNotEqual(result.returncode, 0)
-            self.assertIn("4 exceeds ceiling 3", result.stderr)
+            self.assertIn("production Go lines: 4 exceeds ceiling 3 (scripts/production-lines-ceiling)", result.stderr)
             (root / "scripts/production-lines-ceiling").write_text("not a number\n")
             result = subprocess.run(command, cwd=root, text=True, capture_output=True)
             self.assertNotEqual(result.returncode, 0)
