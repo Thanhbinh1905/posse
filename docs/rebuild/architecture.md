@@ -17,7 +17,7 @@ The target is 42,000 production lines or fewer.
   - I5: a merge needs `autonomy.merge = auto` or a recorded User approval.
 - **Store facts, derive posture.** The DB stores what happened. Posse computes "stalled" or "waiting for the User" when something reads the Task.
 - **Listen, do not guess.** Turn boundaries come from harness hooks. Herdr reports only that a pane exited.
-- **Everything Posse creates has an owner and is deleted at close.** Only the Brief, the Report, the files the Worker lists and a discard bundle stay.
+- **Everything Posse creates has an owner.** Closing a Task deletes its entire per-Task directory. The Brief, Report, listed files and discard bundle stay in the database until retention expires.
 - **Every PR in W2 to W5 removes more production lines than it adds.** Each slice below states both figures.
 
 ## 1. Task state model
@@ -301,7 +301,7 @@ An idle home (no active Task, no open PR) does steps 1 and 2 only, one indexed S
 - **Mirror.** Posse keeps one bare clone per repository at `<home>/mirrors/<project>/<member>.git`. Its `origin` is the forge URL, or the Project root path for a repository without a remote. `posse up` creates it. `posse start` and the daemon fetch it.
 - **Fresh worktree.** `git worktree add` from the mirror puts each Task in `<home>/tasks/<project>/t<seq>/<member>/`. Nothing is reused. A Workspace Task gets one worktree per member it selects, each from its own mirror. The Worker never writes the User's repository: its refs, `packed-refs` and index stay untouched.
 - **Task directory.** `<home>/tasks/<project>/t<seq>/` holds the worktrees, `harness/` (the harness's own state: `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `PI_CODING_AGENT_DIR`, OpenCode data), and `tmp/` (`TMPDIR`).
-- **Kept files.** `<home>/projects/<project>/tasks/t<seq>/` holds `brief.md`, `report.md`, the files the Worker listed, and `discard.bundle` if any. The daemon deletes a bundle after `retention` (default 90 days); its discard carried a User quote (I2).
+- **Task files.** While a Task runs, `<home>/projects/<project>/tasks/t<seq>/` holds `launch.md` (Worker launch and relaunch), `events/` (harness event collection), `inputs/` (paths referenced by the launch instructions), and `agent-launch.sh` (Herdr launch). `tasks.plan_json` stores the admitted Brief and inputs; `posse status tN` and `posse brief` read the Brief there. On close, `task_files` stores `report.md`, listed files and discard bundles. `posse status tN` reads the Report and lists attachments; Report Review admission reads the sealed Report and attachments. The daemon deletes archived files after `retention` (default 90 days).
 - **Landlock is the only confinement.** `posse _confine` applies Landlock and then executes the harness. Writable paths: the Task directory, the Task's kept-files directory, the mirrors the Task uses, `<home>/cache/`, the `posse.db` files, `/dev/null`, `/dev/tty`, `/dev/ptmx` and `/dev/pts`. Everything stays readable, and the network is open. Posse has no command guard. A push to the Task branch is harmless, because I1 merges only the declared head.
 - **Push hook.** Each mirror gets a `pre-push` hook that Posse writes, about 30 lines, shared by every worktree of that mirror. It refuses a push to the member's target branch or default branch. It guards against accidents, not intent: `git push --no-verify` bypasses it, and the Worker can write the mirror. Forge branch protection is the real control. `posse up` prints one warning line when the default branch is unprotected and the forge can report it.
 - **One scope per Task.** The pane command is `systemd-run --user --scope --unit posse-<sha(home)[:12]>-<project>-t<seq> --collect -- posse _confine <spec> <harness> <args>`. Close runs `systemctl --user stop` on that unit, so every process the Worker started dies with it, daemons included. Without a user manager, Posse kills the pane's process group instead.
@@ -315,9 +315,9 @@ An idle home (no active Task, no open PR) does steps 1 and 2 only, one indexed S
 4. Close the Worker's Herdr sub-workspace.
 5. `git worktree remove --force` each worktree, then delete `<home>/tasks/<project>/t<seq>/`.
 6. Delete the remote Task branch when the Task merged and `delete_branch_on_merge` is on.
-7. Set `state = closed`.
+7. Copy the Report and listed files to `task_files`, then set `state = closed` and remove `<home>/projects/<project>/tasks/t<seq>/`.
 
-A closed Task leaves only its kept files. A one-time step of W2.4 deletes the `harness-home` directories of torn-down Tasks: they hold caches and transcripts, never unmerged work.
+The daemon also removes Task directories with no matching Task row and removes the unused top-level `<home>/pool/` directory when no active Task uses it.
 
 **Rejected.**
 - Sandbox pool reuse: Sandbox identity bugs (33 fixes) for a setup cost that a worktree from a local mirror does not have. Bring back a bounded pool only if p50 setup exceeds 60 s.
@@ -403,13 +403,14 @@ Other cases go elsewhere:
 
 ## 9. Schema and cutover
 
-**Decision.** The database has 11 tables, `goose_db_version` included. The baseline migration (`20261219234227_baseline.sql`) and timestamped migrations create the schema. Every state column has a `CHECK`. Old rows live only in the archive file.
+**Decision.** The database has 12 tables, `goose_db_version` included. The baseline migration (`20261219234227_baseline.sql`) and timestamped migrations create the schema. Every state column has a `CHECK`. Old rows live only in the archive file.
 
 | Table | Holds | State columns and keys |
 |---|---|---|
 | `projects` | Project registry, Lead pane and session (`lead_harness`, `lead_session`), `next_seq` | `kind` (`repo`, `workspace`, `directory`), `status` (`active`, `parked`, `missing`); `name`, `root` unique |
 | `members` | repository members of each Project | `status` (`active`, `missing`); unique (`project_id`, `name`) |
-| `tasks` | Task state, Brief and launch columns, pane and Sandbox identity | `type` (`change`, `research`, `review`), `state` (`queued`, `active`, `closed`), `close_reason` set exactly when closed; unique (`project_id`, `seq`) |
+| `tasks` | Task state, admitted plan, pane and Sandbox identity | `type` (`change`, `research`, `review`), `state` (`queued`, `active`, `closed`), `close_reason` set exactly when closed; `plan_json` holds the frozen Brief and inputs; unique (`project_id`, `seq`) |
+| `task_files` | Reports, listed attachments and discard bundles after close | unique (`task_id`, `path`) |
 | `task_members` | per-member worktree, base and merge progress of a Task | `state` (`open`, `unchanged`, `gated`, `merging`, `merged`); unique (`task_id`, `repo`) |
 | `events` | harness events, Signals (`done`, `ask`, `fail` with the note in `data_json.note`), `skill`, `review_started`, `config_set`, `nudge`, `done_refused` | `received_at`, `action_id`, `applied_at` |
 | `messages` | Lead instructions to Workers | `status` (`queued`, `claimed`, `interrupting`, `submitting`, `delivered`, `undeliverable`, `withdrawn`, `abandoned_at_teardown`) |
@@ -421,7 +422,7 @@ Other cases go elsewhere:
 
 Every Project has a `members` row for each repository. Every Task has a `task_members` row for each selected repository. A repository Project uses a member whose path is `.`. `posse start` numbers a Task from `projects.next_seq` and stores the next value; an `after` prerequisite on a missing earlier Task counts as met. A Task whose teardown failed 10 times in 10 minutes starts no new teardown until the oldest failure ages out (#1775).
 
-Files hold only file-shaped content: Briefs, Reports and kept files, `config.toml`, preferences and knowledge. Profiles and Dispatch Rules stay in `config.toml`.
+Filesystem paths hold config, preferences, knowledge and transient Task files. The database stores admitted Briefs, Reports and kept files. Profiles and Dispatch Rules stay in `config.toml`.
 
 **Migrations.** Goose applies timestamped migrations to the existing `posse.db`. The C1 import ran once on 2026-12-20 and is no longer part of setup. A binary refuses a database from before the baseline, names its schema version, and points to the archive rollback.
 
@@ -444,7 +445,7 @@ Files hold only file-shaped content: Briefs, Reports and kept files, `config.tom
 | User | `posse up [--all]` | Register a Project on first use, start its Lead and the daemon; `--all` restores every Project that is not down |
 | User | `posse down [--forget]` | Stop a Project; `--forget` also removes it from the registry |
 | User | `posse update` | Install a release and refresh hooks and skills |
-| Lead | `posse start <brief.md>` | Admit a Task; it launches or waits in `queued` |
+| Lead | `posse start <brief.md|->` | Admit a Task; use `-` to read the Brief from stdin |
 | Lead | `posse send tN [--interrupt] <text>` | Queue an instruction; `--interrupt` first stops the current turn |
 | Lead | `posse status [tN]` | Tasks with postures, deliveries and open Decisions; with `tN`, one Task in full |
 | Lead | `posse inbox [--wait]` | Claim and print Notices |

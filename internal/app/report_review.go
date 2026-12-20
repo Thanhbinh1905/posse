@@ -1,9 +1,9 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"sort"
 
@@ -16,18 +16,29 @@ type reportReviewTarget struct {
 	ManifestJSON string `json:"manifest_json"`
 }
 
-func reportReviewPlanInputs(home string, project store.Project, report store.Task) ([]store.Input, error) {
-	if err := verifyReportBundle(home, project, report); err != nil {
-		return nil, err
-	}
-	root := filepath.Join(home, "projects", project.Name, "tasks", taskIDString(report.Seq))
-	manifest, err := os.ReadFile(filepath.Join(root, reportBundleManifestName))
+func reportReviewPlanInputs(ctx context.Context, db *store.DB, home string, project store.Project, report store.Task) ([]store.Input, error) {
+	archivedFiles, err := db.TaskFiles(ctx, report.ID)
 	if err != nil {
 		return nil, err
 	}
-	reportBody, err := os.ReadFile(filepath.Join(root, "report.md"))
-	if err != nil {
-		return nil, err
+	if len(archivedFiles) > 0 {
+		if err := verifyArchivedReportBundle(report, archivedFiles); err != nil {
+			return nil, err
+		}
+	} else {
+		if err := verifyReportBundle(home, project, report); err != nil {
+			return nil, err
+		}
+		root := filepath.Join(home, "projects", project.Name, "tasks", taskIDString(report.Seq))
+		archivedFiles, err = archivedTaskFiles(root)
+		if err != nil {
+			return nil, err
+		}
+	}
+	manifest := archivedFiles[reportBundleManifestName]
+	reportBody, ok := archivedFiles["report.md"]
+	if !ok {
+		return nil, fmt.Errorf("report bundle is missing report.md")
 	}
 	var bundle reportBundleManifest
 	if err := json.Unmarshal(manifest, &bundle); err != nil {
@@ -47,9 +58,9 @@ func reportReviewPlanInputs(home string, project store.Project, report store.Tas
 		if attachment.Path == "report.md" {
 			continue
 		}
-		contents, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(attachment.Path)))
-		if err != nil {
-			return nil, err
+		contents, ok := archivedFiles[attachment.Path]
+		if !ok {
+			return nil, fmt.Errorf("report attachment %q is missing", attachment.Path)
 		}
 		files["review/attachments/"+attachment.Path] = contents
 	}

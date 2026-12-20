@@ -231,7 +231,20 @@ func TestKnowledgeSourcesPointToReportsNotLiveState(t *testing.T) {
 	if !strings.Contains(output, "report:<project>/<task>") {
 		t.Fatalf("User entry accepted an unqualified Report: %s", output)
 	}
-	writePreferenceFile(t, f.home, "projects/shop/tasks/t3/report.md", "# Report\n")
+	db, err := store.Open(f.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	taskID, err := db.CreateTask(context.Background(), f.project.ID, store.Task{Seq: 3, Type: "research", Title: "Archived report"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SaveTaskFiles(context.Background(), taskID, map[string][]byte{"report.md": []byte("# Report\n")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
 	runPreferenceSetCLI(t, f.service, 0, "config", "set", "knowledge", "outcome", "--file", body, "--source", "report:t3")
 	runPreferenceSetCLI(t, f.service, 0, "config", "set", "knowledge", "outcome", "--file", body, "--source", "report:shop/t3", "--user")
 }

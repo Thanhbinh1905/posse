@@ -22,7 +22,7 @@ The step is done when you follow `posse up --instructions` or `posse brief`, or 
 | User | `posse up [--all]` | Register a Project and start its Lead; `--all` restores every Project that is not down |
 | User | `posse down` | Stop a Project |
 | User | `posse update` | Install a release, refresh hooks and skills |
-| Lead | `posse start <brief.md>` | Admit a Task; it launches or waits in `queued` |
+| Lead | `posse start <brief.md|->` | Admit a Task; use `-` to read the Brief from stdin |
 | Lead | `posse send tN [--interrupt] <text>` | Queue an instruction; `--interrupt` first stops the current turn |
 | Lead | `posse status [tN]` | Tasks, deliveries and open Decisions; with `tN`, one Task in full |
 | Lead | `posse inbox [--wait]` | Claim and print Notices |
@@ -45,6 +45,6 @@ The step is done when you follow `posse up --instructions` or `posse brief`, or 
 - A Worker declares `posse signal done`, `ask` or `fail`. Posse records facts such as no PR, no commits or a dirty tree with a done. A Lead instruction delivered after a done makes it stale, so the Worker declares done again after applying it. If the User directly gives follow-up work after a done, the Worker first runs `posse signal ask "<reason>"`, then acts and declares done again.
 - Prefer prose files for Signals and publication fields: `posse signal done --note-file <path|->` and `posse publish --summary-file <path|->` with `--verify-file`, `--proof-file` and `--risk-file`.
 - When the User asks to amend, squash or force-push a published Task branch, the Lead relays the User's exact quote and the Worker runs `posse publish --rewrite --user-approved "<User's words>"`.
-- For independent research, start a Research Task with `posse start <brief.md>`.
+- For independent research, start a Research Task with `posse start <brief.md>` or pipe it to `posse start -`.
 - Read and write config, preferences and knowledge only through `posse config`. User-only keys need the User's explicit choice; a Lead passes `--user-approved "<User's words>"`. Workers cannot write config.
 - Save a standing rule with `posse config set preferences lead|worker` and a verified durable fact with `posse config set knowledge`; do not put Project rules in harness-private memory. If knowledge is disabled, offer to enable the User-only `knowledge.enabled` with `posse config set knowledge.enabled true [--project <current-project>] --user-approved "<User's words>"`.

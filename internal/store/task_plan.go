@@ -2,6 +2,7 @@ package store
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -23,46 +24,16 @@ type briefSelection struct {
 	Inputs  []Input  `json:"inputs,omitempty"`
 }
 
-func freezeBrief(plan Plan) (err error) {
-	dir := plan.Paths.Output
-	if err = os.MkdirAll(filepath.Dir(dir), 0700); err != nil {
-		return err
+func (db *DB) PersistTaskPlan(ctx context.Context, taskID int64, plan *Plan) error {
+	if plan == nil {
+		return nil
 	}
-	if err = os.Mkdir(dir, 0700); err != nil {
-		return err
-	}
-	defer func() {
-		if err != nil {
-			os.RemoveAll(dir)
-		}
-	}()
-	selection := briefSelection{Base: plan.Execution.Base, Commit: plan.Execution.BaseCommit, Target: plan.Execution.Target, Members: plan.Execution.Members}
-	if err = os.Mkdir(filepath.Join(dir, "inputs"), 0700); err != nil {
-		return err
-	}
-	written := map[string]bool{}
-	for _, input := range plan.Inputs[1:] {
-		if input.Role == "codex-developer-instructions" {
-			continue
-		}
-		path := filepath.Join(dir, "inputs", input.SHA256+".data")
-		if !written[path] {
-			if err = os.WriteFile(path, input.Bytes, 0400); err != nil {
-				return err
-			}
-			written[path] = true
-		}
-		input.Bytes = nil
-		selection.Inputs = append(selection.Inputs, input)
-	}
-	meta, err := json.Marshal(selection)
+	encoded, err := json.Marshal(plan)
 	if err != nil {
 		return err
 	}
-	data := append([]byte{}, plan.Inputs[0].Bytes...)
-	data = append(data, "\n<!-- "...)
-	data = append(data, meta...)
-	return os.WriteFile(filepath.Join(dir, "admitted.md"), append(data, " -->\n"...), 0400)
+	_, err = db.ExecContext(ctx, `UPDATE tasks SET plan_json=? WHERE id=?`, string(encoded), taskID)
+	return err
 }
 
 func (t Task) AdmittedPlan() (*Plan, error) {

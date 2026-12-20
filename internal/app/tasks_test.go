@@ -92,7 +92,7 @@ func TestWorkspaceWorkerBriefQualifiesTicketWithMember(t *testing.T) {
 		t.Fatal(err)
 	}
 	project := store.Project{Name: "stack", Kind: store.ProjectKindWorkspace}
-	protocol := workerProtocol(t.TempDir(), project, store.Task{Seq: 7, Type: "change"}, brief, "/brief.md", "/scratch", "", nil)
+	protocol := workerProtocol(t.TempDir(), project, store.Task{Seq: 7, Type: "change"}, brief, "/scratch", "", nil)
 	if !strings.Contains(protocol, "\nTicket: worker#12\n") || strings.Contains(protocol, "backend#12") {
 		t.Fatalf("launch Brief must identify only the owning member's ticket:\n%s", protocol)
 	}
@@ -103,8 +103,8 @@ func TestResearchAndReviewWorkerProtocolsKeepAttachmentListingWithLead(t *testin
 	brief := dispatch.Brief{DoneWhen: "Report is complete"}
 	for _, taskType := range []string{"research", "review"} {
 		t.Run(taskType, func(t *testing.T) {
-			protocol := workerProtocol("/posse", project, store.Task{Seq: 7, Type: taskType}, brief, "/brief.md", "/scratch", "", nil)
-			if !strings.Contains(protocol, "The Lead can list saved attachments with `posse status <task>`") {
+			protocol := workerProtocol("/posse", project, store.Task{Seq: 7, Type: taskType}, brief, "/scratch", "", nil)
+			if !strings.Contains(protocol, "The Lead reads the Report and lists saved attachments with `posse status <task>`") {
 				t.Fatalf("%s protocol omitted Lead attachment guidance: %s", taskType, protocol)
 			}
 			if strings.Contains(protocol, "`posse status <task>` lists saved attachments") {
@@ -250,7 +250,7 @@ func TestStartAcceptsPositionalBriefAndRejectsConflicts(t *testing.T) {
 	output := &bytes.Buffer{}
 	cli := fixture.service.CLI()
 	cli.Out, cli.ErrOut = output, output
-	if code := cli.Run([]string{"start", "--help"}); code != 0 || !strings.Contains(output.String(), "start <brief.md>") {
+	if code := cli.Run([]string{"start", "--help"}); code != 0 || !strings.Contains(output.String(), "start <brief.md|->") {
 		t.Fatalf("start help exit=%d output=%s", code, output.String())
 	}
 	output.Reset()
@@ -268,17 +268,18 @@ func TestStartAcceptsPositionalBriefAndRejectsConflicts(t *testing.T) {
 	for _, test := range []struct {
 		name string
 		args []string
+		want string
 	}{
-		{name: "conflicting paths", args: []string{"start", fixture.brief, "--brief", filepath.Join(filepath.Dir(fixture.brief), "other.md")}},
-		{name: "missing path", args: []string{"start"}},
-		{name: "unreadable positional path", args: []string{"start", filepath.Join(filepath.Dir(fixture.brief), "missing.md")}},
+		{name: "conflicting paths", args: []string{"start", fixture.brief, "--brief", filepath.Join(filepath.Dir(fixture.brief), "other.md")}, want: "different positional and --brief paths"},
+		{name: "missing path", args: []string{"start"}, want: "start requires --brief"},
+		{name: "unreadable positional path", args: []string{"start", filepath.Join(filepath.Dir(fixture.brief), "missing.md")}, want: "cannot read Brief"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			output := &bytes.Buffer{}
 			cli := fixture.service.CLI()
 			cli.Out, cli.ErrOut = output, output
-			if code := cli.Run(test.args); code == 0 || !strings.Contains(output.String(), "--brief") {
-				t.Fatalf("start args=%v exit=%d output=%s, want error naming --brief", test.args, code, output.String())
+			if code := cli.Run(test.args); code == 0 || !strings.Contains(output.String(), test.want) {
+				t.Fatalf("start args=%v exit=%d output=%s, want %q", test.args, code, output.String(), test.want)
 			}
 		})
 	}

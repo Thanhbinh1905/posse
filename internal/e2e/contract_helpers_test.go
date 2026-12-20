@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/thanhbinh1905/posse/internal/store"
 	toon "github.com/toon-format/toon-go"
 )
 
@@ -177,6 +179,33 @@ func (f *contractFixture) done(t *testing.T, task contractTask, args ...string) 
 	t.Helper()
 	f.ok(t, task.Worktree, f.workerEnv(t, task), append([]string{"signal", "done", "Contract result"}, args...)...)
 	f.idle(t, task)
+}
+
+func archivedTaskFiles(t *testing.T, home string, taskID int64) map[string][]byte {
+	t.Helper()
+	db, err := store.OpenReadOnly(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	files, err := db.TaskFiles(context.Background(), taskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+func (f *contractFixture) archivedTaskFiles(t *testing.T, id string) map[string][]byte {
+	t.Helper()
+	var taskID int64
+	f.withDB(t, func(db *store.DB, project store.Project) {
+		task, err := db.Task(context.Background(), project.ID, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		taskID = task.ID
+	})
+	return archivedTaskFiles(t, f.home, taskID)
 }
 
 // state waits until the Task is closed with reason want, or active with the

@@ -1,10 +1,12 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/thanhbinh1905/posse/internal/store"
@@ -175,20 +177,50 @@ func walkReportFiles(root string, visit func(path, relative string) error) error
 func taskMetadataPath(name string) bool {
 	first, _, _ := strings.Cut(filepath.ToSlash(name), "/")
 	return oneOfString(first, "harness-home", "events", "inputs", "agent-launch.sh", skillUseMarker, legacySkillHookMarker,
-		"brief.md", "admitted.md", "launch.md", "relaunch.md", "findings.toon", "findings.json", "task.toml", "task.toml.lock", reportBundleManifestName)
+		"brief.md", "admitted.md", "launch.md", "relaunch.md", "findings.toon", "findings.json", "task.toml", "task.toml.lock")
 }
 
-func reportAttachments(home string, project store.Project, task store.Task) ([]string, error) {
-	root := filepath.Join(home, "projects", project.Name, "tasks", taskIDString(task.Seq))
-	var paths []string
-	err := walkReportFiles(root, func(_, relative string) error {
-		if relative != "report.md" {
-			paths = append(paths, relative)
+func archivedTaskFiles(root string) (map[string][]byte, error) {
+	files := map[string][]byte{}
+	err := walkReportFiles(root, func(path, relative string) error {
+		info, err := os.Lstat(path)
+		if err != nil {
+			return err
 		}
+		if !info.Mode().IsRegular() {
+			return nil
+		}
+		contents, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		files[relative] = contents
 		return nil
 	})
 	if os.IsNotExist(err) {
-		return []string{}, nil
+		return files, nil
 	}
-	return paths, err
+	return files, err
+}
+
+func reportAttachments(ctx context.Context, db *store.DB, home string, project store.Project, task store.Task) ([]string, error) {
+	files, err := db.TaskFiles(ctx, task.ID)
+	if err != nil {
+		return nil, err
+	}
+	if len(files) == 0 {
+		root := filepath.Join(home, "projects", project.Name, "tasks", taskIDString(task.Seq))
+		files, err = archivedTaskFiles(root)
+		if err != nil {
+			return nil, err
+		}
+	}
+	paths := make([]string, 0, len(files))
+	for path := range files {
+		if path != "report.md" && path != reportBundleManifestName {
+			paths = append(paths, path)
+		}
+	}
+	sort.Strings(paths)
+	return paths, nil
 }

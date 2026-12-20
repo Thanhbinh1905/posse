@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -484,7 +485,12 @@ func (s *Service) knowledgeSet(ctx *axi.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := requireKnowledgeReport(home, scope.target, entry.Source); err != nil {
+	db, _, err := s.openDB()
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	if err := requireKnowledgeReport(ctx.Context, db, home, scope.target, entry.Source); err != nil {
 		return err
 	}
 	entry.Layer = knowledgeLayer(scope.target)
@@ -549,7 +555,7 @@ func replaceKnowledgeEntry(entries []knowledgeEntry, entry knowledgeEntry) []kno
 
 // requireKnowledgeReport keeps Task outcomes in their Reports: a report source
 // must name a Task whose Report already exists.
-func requireKnowledgeReport(home string, target store.Project, source string) error {
+func requireKnowledgeReport(ctx context.Context, db *store.DB, home string, target store.Project, source string) error {
 	match := knowledgeReportPattern.FindStringSubmatch(source)
 	if match == nil {
 		return nil
@@ -560,6 +566,25 @@ func requireKnowledgeReport(home string, target store.Project, source string) er
 	}
 	if projectName == "" {
 		return cli.Fail("knowledge_invalid", "a User knowledge entry must name the Report's Project as report:<project>/<task>")
+	}
+	project, err := db.ProjectByName(ctx, projectName)
+	if store.IsNotFound(err) {
+		return cli.Fail("knowledge_invalid", "no Report exists for "+source, "Point knowledge at an existing Task Report; Posse does not copy Task or PR state into knowledge")
+	}
+	if err != nil {
+		return err
+	}
+	task, err := db.Task(ctx, project.ID, match[2])
+	if err == nil {
+		files, fileErr := db.TaskFiles(ctx, task.ID)
+		if fileErr != nil {
+			return fileErr
+		}
+		if _, ok := files["report.md"]; ok {
+			return nil
+		}
+	} else if !store.IsNotFound(err) {
+		return err
 	}
 	report := filepath.Join(home, "projects", projectName, "tasks", match[2], "report.md")
 	if info, err := os.Stat(report); err != nil || !info.Mode().IsRegular() {

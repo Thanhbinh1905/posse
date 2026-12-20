@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"encoding/json"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -23,17 +24,26 @@ func TestContractI2DiscardPreservesUnmergedWork(t *testing.T) {
 	}
 	f.ok(t, f.repo, f.leadEnv, "close", "t1", "--discard", "--quote", "Discard this change but preserve its work")
 	f.state(t, "t1", "discarded")
-	bundles, err := filepath.Glob(filepath.Join(f.home, "projects", "shop", "tasks", "t1", "discard", "*.bundle"))
-	if err != nil || len(bundles) != 1 {
-		t.Fatalf("recoverable bundles: %v (%v)", bundles, err)
+	var bundlePath string
+	for path, contents := range f.archivedTaskFiles(t, "t1") {
+		if strings.HasPrefix(path, "discard/") && strings.HasSuffix(path, ".bundle") {
+			bundlePath = filepath.Join(f.root, "recovered.bundle")
+			if err := os.WriteFile(bundlePath, contents, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			break
+		}
+	}
+	if bundlePath == "" {
+		t.Fatal("recoverable discard bundle was not archived")
 	}
 	recovered := filepath.Join(f.root, "recovered")
 	gitTest(t, f.env, f.repo, "clone", f.remote, recovered)
-	refs := strings.Fields(gitTest(t, f.env, f.repo, "bundle", "list-heads", bundles[0]))
+	refs := strings.Fields(gitTest(t, f.env, f.repo, "bundle", "list-heads", bundlePath))
 	if len(refs) != 2 || refs[0] != head {
 		t.Fatalf("bundle does not advertise %s: %v", head, refs)
 	}
-	gitTest(t, f.env, recovered, "fetch", bundles[0], refs[1])
+	gitTest(t, f.env, recovered, "fetch", bundlePath, refs[1])
 	gitTest(t, f.env, recovered, "checkout", "FETCH_HEAD")
 	if got := f.head(t, recovered, "HEAD"); got != head {
 		t.Fatalf("recovered %s, want %s", got, head)
