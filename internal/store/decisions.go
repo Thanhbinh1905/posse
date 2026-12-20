@@ -38,7 +38,6 @@ type Decision struct {
 	CreatedAt      int64    `json:"created_at"`
 	AnsweredAt     int64    `json:"answered_at"`
 	Kind           string   `json:"kind"`
-	TaskLaunches   int      `json:"task_launches"`
 	ObsoleteAt     int64    `json:"obsolete_at"`
 	ObsoleteReason string   `json:"obsolete_reason"`
 }
@@ -80,8 +79,8 @@ func raiseDecisionTx(ctx context.Context, tx *writeTx, request DecisionRequest) 
 	if err != nil {
 		return Decision{}, err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO decisions(project_id,task_id,origin,question,options_json,created_at,kind,task_launches)
-		SELECT ?,?,?,?,?,?,?,launches FROM tasks WHERE id=? AND project_id=?
+	if _, err := tx.ExecContext(ctx, `INSERT INTO decisions(project_id,task_id,origin,question,options_json,created_at,kind)
+		SELECT ?,?,?,?,?,?,? FROM tasks WHERE id=? AND project_id=?
 		ON CONFLICT(project_id,origin) DO NOTHING`, request.ProjectID, request.TaskID, request.Origin, request.Question, string(options), time.Now().UnixMilli(), request.Kind, request.TaskID, request.ProjectID); err != nil {
 		return Decision{}, err
 	}
@@ -295,14 +294,14 @@ func (db *DB) queryDecisions(ctx context.Context, query string, args ...any) ([]
 	return decisions, rows.Err()
 }
 
-const decisionSelect = `SELECT d.id,d.project_id,d.task_id,d.origin,d.question,d.options_json,d.answer,d.user_quote,d.answer_actor,d.answer_reason,d.created_at,d.answered_at,d.kind,d.task_launches,d.obsolete_at,d.obsolete_reason FROM decisions d`
+const decisionSelect = `SELECT d.id,d.project_id,d.task_id,d.origin,d.question,d.options_json,d.answer,d.user_quote,d.answer_actor,d.answer_reason,d.created_at,d.answered_at,d.kind,d.obsolete_at,d.obsolete_reason FROM decisions d`
 
 type decisionScanner interface{ Scan(...any) error }
 
 func decisionRow(row decisionScanner) (Decision, error) {
 	var decision Decision
 	var options string
-	err := row.Scan(&decision.ID, &decision.ProjectID, &decision.TaskID, &decision.Origin, &decision.Question, &options, &decision.Answer, &decision.UserQuote, &decision.AnswerActor, &decision.AnswerReason, &decision.CreatedAt, &decision.AnsweredAt, &decision.Kind, &decision.TaskLaunches, &decision.ObsoleteAt, &decision.ObsoleteReason)
+	err := row.Scan(&decision.ID, &decision.ProjectID, &decision.TaskID, &decision.Origin, &decision.Question, &options, &decision.Answer, &decision.UserQuote, &decision.AnswerActor, &decision.AnswerReason, &decision.CreatedAt, &decision.AnsweredAt, &decision.Kind, &decision.ObsoleteAt, &decision.ObsoleteReason)
 	if err == nil {
 		err = json.Unmarshal([]byte(options), &decision.Options)
 	}

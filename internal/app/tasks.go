@@ -2126,7 +2126,7 @@ func (s *Service) markRelaunchedWorking(ctx context.Context, db *store.DB, proje
 			return err
 		}
 		observation := current.Observation()
-		observation.AgentAbsentSince, observation.IdleSince, observation.AgentServerStartedAt = 0, 0, generation
+		observation.AgentAbsentSince, observation.AgentServerStartedAt = 0, generation
 		observation.AgentStatus, observation.AgentStatusSince = "", 0
 		return db.UpdateTaskObservation(ctx, taskID, observation)
 	})

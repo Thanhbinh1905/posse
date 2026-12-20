@@ -452,8 +452,8 @@ Between steps 7 and 8 a harness hook finds no `posse.db` and drops its event. An
     posse up --all
 
 **Rejected.**
-- The section's earlier column reshape (`up`, `rel_path`, `once_key`, `member_id` and the rest): today's code reads 52 of the 56 `tasks` columns and every column of the other kept tables. The baseline keeps those columns, and each column change lands with the code that stops reading the old one.
-- One `members` row per repository Project: no code reads it until the workspace and repository paths merge.
+- The section's earlier column reshape (`up`, `rel_path`, `once_key`, `member_id` and the rest) in C1: today's code reads 47 of the 56 `tasks` columns. The baseline keeps every column some code reads and drops the rest: 9 `tasks` columns, `events.name`, `projects.project_uuid`, `decisions.task_launches` and `deliveries.confirmed_at`. Each later column change lands with the code that stops reading the old one.
+- One `members` row per repository Project in C1: no code reads it until the workspace and repository paths merge.
 - Import every closed Task to keep Task numbers: 2,264 rows for one counter that `projects.next_seq` holds.
 - Rename `posse.db` aside as the archive: a process that still holds it writes into the archive.
 - Import open Notices: the daemon raises the ones that still apply again.

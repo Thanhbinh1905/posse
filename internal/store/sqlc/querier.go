@@ -44,7 +44,6 @@ type Querier interface {
 	SetTaskContainment(ctx context.Context, arg SetTaskContainmentParams) error
 	SetTaskGatedSHA(ctx context.Context, arg SetTaskGatedSHAParams) error
 	SetTaskPRTitle(ctx context.Context, arg SetTaskPRTitleParams) (sql.Result, error)
-	SetTaskPaneShellIdentity(ctx context.Context, arg SetTaskPaneShellIdentityParams) error
 	SpawningLaunchTasks(ctx context.Context, projectID int64) ([]SpawningLaunchTasksRow, error)
 	Task(ctx context.Context, arg TaskParams) (Task, error)
 	TaskByID(ctx context.Context, arg TaskByIDParams) (Task, error)

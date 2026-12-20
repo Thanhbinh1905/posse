@@ -5,7 +5,6 @@ CREATE TABLE projects (
     root TEXT NOT NULL UNIQUE,
     kind TEXT NOT NULL DEFAULT 'repo' CHECK (kind IN ('repo', 'workspace', 'directory')),
     default_branch TEXT NOT NULL DEFAULT '',
-    project_uuid TEXT NOT NULL DEFAULT '',
     herdr_workspace_id TEXT NOT NULL DEFAULT '',
     lead_pane_id TEXT NOT NULL DEFAULT '',
     lead_label TEXT NOT NULL DEFAULT '',
@@ -19,7 +18,6 @@ CREATE TABLE projects (
     created_at INTEGER NOT NULL,
     last_activity_at INTEGER NOT NULL
 );
-CREATE UNIQUE INDEX projects_project_uuid_idx ON projects(project_uuid);
 
 CREATE TABLE members (
     id INTEGER PRIMARY KEY,
@@ -62,7 +60,6 @@ CREATE TABLE tasks (
     herdr_workspace_id TEXT NOT NULL DEFAULT '',
     pane_id TEXT NOT NULL DEFAULT '',
     pane_label TEXT NOT NULL DEFAULT '',
-    pane_shell_identity TEXT NOT NULL DEFAULT '',
     short_name TEXT NOT NULL DEFAULT '',
     agent_name TEXT NOT NULL DEFAULT '',
     agent_session TEXT NOT NULL DEFAULT '',
@@ -71,20 +68,16 @@ CREATE TABLE tasks (
     agent_status TEXT NOT NULL DEFAULT '',
     agent_status_since INTEGER NOT NULL DEFAULT 0,
     agent_absent_since INTEGER NOT NULL DEFAULT 0,
-    idle_since INTEGER NOT NULL DEFAULT 0,
     launches INTEGER NOT NULL DEFAULT 0,
     pr_url TEXT NOT NULL DEFAULT '',
     pr_title TEXT NOT NULL DEFAULT '',
     gated_sha TEXT NOT NULL DEFAULT '',
     landed_ref TEXT NOT NULL DEFAULT '',
-    last_output_hash TEXT NOT NULL DEFAULT '',
     last_worktree_hash TEXT NOT NULL DEFAULT '',
     last_progress_at INTEGER NOT NULL DEFAULT 0,
     report_kind TEXT NOT NULL DEFAULT '',
     report_digest TEXT NOT NULL DEFAULT '',
     report_manifest_json TEXT NOT NULL DEFAULT '',
-    containment_mode TEXT NOT NULL DEFAULT '',
-    containment_path TEXT NOT NULL DEFAULT '',
     containment_marker TEXT NOT NULL DEFAULT '',
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
@@ -200,7 +193,6 @@ CREATE TABLE decisions (
     kind TEXT NOT NULL DEFAULT '',
     question TEXT NOT NULL,
     options_json TEXT NOT NULL,
-    task_launches INTEGER NOT NULL DEFAULT 0,
     answer TEXT NOT NULL DEFAULT '',
     user_quote TEXT NOT NULL DEFAULT '',
     answer_actor TEXT NOT NULL DEFAULT 'user' CHECK (answer_actor IN ('user', 'lead', 'autonomy')),
@@ -227,6 +219,5 @@ CREATE TABLE deliveries (
     mergeable TEXT NOT NULL DEFAULT '',
     merge_commit TEXT NOT NULL DEFAULT '',
     observed_at INTEGER NOT NULL,
-    confirmed_at INTEGER NOT NULL DEFAULT 0,
     UNIQUE(task_id, repo)
 );

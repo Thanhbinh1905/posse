@@ -178,7 +178,7 @@ func TestDirectoryLeadRestartKeepsIdentityAndStatesCapabilities(t *testing.T) {
 		t.Fatalf("Directory Lead help points at posse start:\n%s", harness.out.String())
 	}
 	projects, err := db.Projects(context.Background())
-	if err != nil || len(projects) != 1 || projects[0].ID != first.ID || projects[0].UUID != first.UUID || !projects[0].IsDirectory() {
+	if err != nil || len(projects) != 1 || projects[0].ID != first.ID || !projects[0].IsDirectory() {
 		t.Fatalf("projects after restart = %#v, %v", projects, err)
 	}
 	assertNoGit(t, dir)

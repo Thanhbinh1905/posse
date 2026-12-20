@@ -90,10 +90,10 @@ func TestUnchangedTaskObservationDoesNotWaitForWriter(t *testing.T) {
 	}
 	observation := struct {
 		paneID, workspaceID, agentSession, agentSessionKind string
-		absentSince, idleSince                              int64
+		absentSince                                         int64
 		serverStartedAt                                     string
-	}{"w1:p1", "w1", "session-1", "claude", 10, 20, "server-1"}
-	if err := db.UpdateTaskObservation(ctx, taskID, TaskObservation{PaneID: observation.paneID, WorkspaceID: observation.workspaceID, AgentSession: observation.agentSession, AgentSessionKind: observation.agentSessionKind, AgentAbsentSince: observation.absentSince, IdleSince: observation.idleSince, AgentServerStartedAt: observation.serverStartedAt}); err != nil {
+	}{"w1:p1", "w1", "session-1", "claude", 10, "server-1"}
+	if err := db.UpdateTaskObservation(ctx, taskID, TaskObservation{PaneID: observation.paneID, WorkspaceID: observation.workspaceID, AgentSession: observation.agentSession, AgentSessionKind: observation.agentSessionKind, AgentAbsentSince: observation.absentSince, AgentServerStartedAt: observation.serverStartedAt}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.ExecContext(ctx, `UPDATE tasks SET updated_at=1 WHERE id=?`, taskID); err != nil {
@@ -110,7 +110,7 @@ func TestUnchangedTaskObservationDoesNotWaitForWriter(t *testing.T) {
 
 	writeCtx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	if err := db.UpdateTaskObservation(writeCtx, taskID, TaskObservation{PaneID: observation.paneID, WorkspaceID: observation.workspaceID, AgentSession: observation.agentSession, AgentSessionKind: observation.agentSessionKind, AgentAbsentSince: observation.absentSince, IdleSince: observation.idleSince, AgentServerStartedAt: observation.serverStartedAt}); err != nil {
+	if err := db.UpdateTaskObservation(writeCtx, taskID, TaskObservation{PaneID: observation.paneID, WorkspaceID: observation.workspaceID, AgentSession: observation.agentSession, AgentSessionKind: observation.agentSessionKind, AgentAbsentSince: observation.absentSince, AgentServerStartedAt: observation.serverStartedAt}); err != nil {
 		t.Fatalf("unchanged Task observation waited for a write lock: %v", err)
 	}
 	var updatedAt int64
@@ -137,17 +137,17 @@ func TestChangedTaskObservationIsPersisted(t *testing.T) {
 	if _, err := db.ExecContext(ctx, `UPDATE tasks SET updated_at=1 WHERE id=?`, taskID); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.UpdateTaskObservation(ctx, taskID, TaskObservation{PaneID: "w2:p3", WorkspaceID: "w2", AgentSession: "session-2", AgentSessionKind: "claude", AgentAbsentSince: 30, IdleSince: 40, AgentServerStartedAt: "server-2"}); err != nil {
+	if err := db.UpdateTaskObservation(ctx, taskID, TaskObservation{PaneID: "w2:p3", WorkspaceID: "w2", AgentSession: "session-2", AgentSessionKind: "claude", AgentAbsentSince: 30, AgentServerStartedAt: "server-2"}); err != nil {
 		t.Fatal(err)
 	}
 	var paneID, workspaceID, agentSession, agentSessionKind, serverStartedAt string
-	var absentSince, idleSince, updatedAt int64
-	if err := db.QueryRowContext(ctx, `SELECT pane_id,herdr_workspace_id,agent_session,agent_session_kind,agent_absent_since,idle_since,agent_server_started_at,updated_at FROM tasks WHERE id=?`, taskID).Scan(
-		&paneID, &workspaceID, &agentSession, &agentSessionKind, &absentSince, &idleSince, &serverStartedAt, &updatedAt); err != nil {
+	var absentSince, updatedAt int64
+	if err := db.QueryRowContext(ctx, `SELECT pane_id,herdr_workspace_id,agent_session,agent_session_kind,agent_absent_since,agent_server_started_at,updated_at FROM tasks WHERE id=?`, taskID).Scan(
+		&paneID, &workspaceID, &agentSession, &agentSessionKind, &absentSince, &serverStartedAt, &updatedAt); err != nil {
 		t.Fatal(err)
 	}
-	if paneID != "w2:p3" || workspaceID != "w2" || agentSession != "session-2" || agentSessionKind != "claude" || absentSince != 30 || idleSince != 40 || serverStartedAt != "server-2" || updatedAt <= 1 {
-		t.Fatalf("changed Task observation was not persisted: pane=%q workspace=%q session=%q kind=%q absent=%d idle=%d server=%q updated_at=%d", paneID, workspaceID, agentSession, agentSessionKind, absentSince, idleSince, serverStartedAt, updatedAt)
+	if paneID != "w2:p3" || workspaceID != "w2" || agentSession != "session-2" || agentSessionKind != "claude" || absentSince != 30 || serverStartedAt != "server-2" || updatedAt <= 1 {
+		t.Fatalf("changed Task observation was not persisted: pane=%q workspace=%q session=%q kind=%q absent=%d server=%q updated_at=%d", paneID, workspaceID, agentSession, agentSessionKind, absentSince, serverStartedAt, updatedAt)
 	}
 }
 
@@ -178,7 +178,7 @@ func TestTaskGenerationUpdatePreservesConcurrentObservation(t *testing.T) {
 	}
 	concurrent := stale
 	concurrent.AgentSession, concurrent.AgentAbsentSince = "session-new", 20
-	concurrent.IdleSince, concurrent.AgentStatus, concurrent.AgentStatusSince = 30, "idle", 30
+	concurrent.AgentStatus, concurrent.AgentStatusSince = "idle", 30
 	if err := writer.UpdateTaskObservation(ctx, taskID, concurrent); err != nil {
 		t.Fatal(err)
 	}
@@ -186,12 +186,12 @@ func TestTaskGenerationUpdatePreservesConcurrentObservation(t *testing.T) {
 		t.Fatal(err)
 	}
 	var session, server, status string
-	var absent, idle int64
-	if err := db.QueryRowContext(ctx, `SELECT agent_session,agent_server_started_at,agent_status,agent_absent_since,idle_since FROM tasks WHERE id=?`, taskID).Scan(&session, &server, &status, &absent, &idle); err != nil {
+	var absent int64
+	if err := db.QueryRowContext(ctx, `SELECT agent_session,agent_server_started_at,agent_status,agent_absent_since FROM tasks WHERE id=?`, taskID).Scan(&session, &server, &status, &absent); err != nil {
 		t.Fatal(err)
 	}
-	if session != "session-new" || server != "server-new" || status != "idle" || absent != 20 || idle != 30 {
-		t.Fatalf("generation update overwrote concurrent observation: session=%q server=%q status=%q absent=%d idle=%d", session, server, status, absent, idle)
+	if session != "session-new" || server != "server-new" || status != "idle" || absent != 20 {
+		t.Fatalf("generation update overwrote concurrent observation: session=%q server=%q status=%q absent=%d", session, server, status, absent)
 	}
 }
 
@@ -248,18 +248,18 @@ func TestTaskObservationConditionalUpdatePreservesConcurrentObservation(t *testi
 	}
 	observation := struct {
 		paneID, workspaceID, agentSession, agentSessionKind string
-		absentSince, idleSince                              int64
+		absentSince                                         int64
 		serverStartedAt                                     string
-	}{"w2:p3", "w2", "session-2", "claude", 30, 40, "server-2"}
-	unchanged, err := db.taskObservationMatches(ctx, taskID, TaskObservation{PaneID: observation.paneID, WorkspaceID: observation.workspaceID, AgentSession: observation.agentSession, AgentSessionKind: observation.agentSessionKind, AgentAbsentSince: observation.absentSince, IdleSince: observation.idleSince, AgentServerStartedAt: observation.serverStartedAt})
+	}{"w2:p3", "w2", "session-2", "claude", 30, "server-2"}
+	unchanged, err := db.taskObservationMatches(ctx, taskID, TaskObservation{PaneID: observation.paneID, WorkspaceID: observation.workspaceID, AgentSession: observation.agentSession, AgentSessionKind: observation.agentSessionKind, AgentAbsentSince: observation.absentSince, AgentServerStartedAt: observation.serverStartedAt})
 	if err != nil || unchanged {
 		t.Fatalf("initial Task observation check = unchanged:%t error:%v, want changed", unchanged, err)
 	}
-	if _, err := writer.ExecContext(ctx, `UPDATE tasks SET pane_id=?,herdr_workspace_id=?,agent_session=?,agent_session_kind=?,agent_absent_since=?,idle_since=?,agent_server_started_at=?,updated_at=100 WHERE id=?`,
-		observation.paneID, observation.workspaceID, observation.agentSession, observation.agentSessionKind, observation.absentSince, observation.idleSince, observation.serverStartedAt, taskID); err != nil {
+	if _, err := writer.ExecContext(ctx, `UPDATE tasks SET pane_id=?,herdr_workspace_id=?,agent_session=?,agent_session_kind=?,agent_absent_since=?,agent_server_started_at=?,updated_at=100 WHERE id=?`,
+		observation.paneID, observation.workspaceID, observation.agentSession, observation.agentSessionKind, observation.absentSince, observation.serverStartedAt, taskID); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.writeTaskObservation(ctx, taskID, TaskObservation{PaneID: observation.paneID, WorkspaceID: observation.workspaceID, AgentSession: observation.agentSession, AgentSessionKind: observation.agentSessionKind, AgentAbsentSince: observation.absentSince, IdleSince: observation.idleSince, AgentServerStartedAt: observation.serverStartedAt}, 200); err != nil {
+	if err := db.writeTaskObservation(ctx, taskID, TaskObservation{PaneID: observation.paneID, WorkspaceID: observation.workspaceID, AgentSession: observation.agentSession, AgentSessionKind: observation.agentSessionKind, AgentAbsentSince: observation.absentSince, AgentServerStartedAt: observation.serverStartedAt}, 200); err != nil {
 		t.Fatal(err)
 	}
 	var updatedAt int64

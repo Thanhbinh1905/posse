@@ -97,9 +97,9 @@ func TableCounts(ctx context.Context, path string) (map[string]int64, error) {
 var importSQL = []string{
 	`CREATE TEMP TABLE kept_tasks AS SELECT id FROM old.tasks WHERE state <> 'closed'
 	 UNION SELECT id FROM old.tasks WHERE type = 'review' AND reviews_task_id IN (SELECT id FROM old.tasks WHERE state <> 'closed')`,
-	`INSERT INTO projects(id, name, root, kind, default_branch, project_uuid, herdr_workspace_id, lead_pane_id, lead_label, lead_absent_since,
+	`INSERT INTO projects(id, name, root, kind, default_branch, herdr_workspace_id, lead_pane_id, lead_label, lead_absent_since,
 	   lead_launches, lead_harness, lead_session, status, down_at, next_seq, created_at, last_activity_at)
-	 SELECT p.id, p.name, p.root, p.kind, p.default_branch, p.project_uuid, p.herdr_workspace_id, p.lead_pane_id, p.lead_label, p.lead_absent_since,
+	 SELECT p.id, p.name, p.root, p.kind, p.default_branch, p.herdr_workspace_id, p.lead_pane_id, p.lead_label, p.lead_absent_since,
 	   p.lead_launches, COALESCE(r.lead_agent_kind, ''), COALESCE(r.lead_agent_session, ''), p.status, p.down_at,
 	   COALESCE((SELECT MAX(seq) FROM old.tasks t WHERE t.project_id = p.id), 0) + 1, p.created_at, p.last_activity_at
 	 FROM old.projects p LEFT JOIN old.project_runtime r ON r.project_id = p.id`,
@@ -107,17 +107,17 @@ var importSQL = []string{
 	 SELECT id, project_id, name, path, default_branch, origin_host, status, created_at, updated_at FROM old.project_repos`,
 	`INSERT INTO tasks(id, project_id, seq, type, reviews_task_id, title, state, close_reason, profile, harness, model, skills_json, dispatch_rule,
 	   landing_mode, autonomy_review, autonomy_land, plan_json, plan_revision, queue_priority, branch, base_ref, target_branch, worktree_path,
-	   herdr_workspace_id, pane_id, pane_label, pane_shell_identity, short_name, agent_name, agent_session, agent_session_kind,
-	   agent_server_started_at, agent_status, agent_status_since, agent_absent_since, idle_since, launches, pr_url, pr_title, gated_sha,
-	   landed_ref, last_output_hash, last_worktree_hash, last_progress_at, report_kind, report_digest, report_manifest_json,
-	   containment_mode, containment_path, containment_marker, created_at, updated_at)
+	   herdr_workspace_id, pane_id, pane_label, short_name, agent_name, agent_session, agent_session_kind,
+	   agent_server_started_at, agent_status, agent_status_since, agent_absent_since, launches, pr_url, pr_title, gated_sha,
+	   landed_ref, last_worktree_hash, last_progress_at, report_kind, report_digest, report_manifest_json,
+	   containment_marker, created_at, updated_at)
 	 SELECT id, project_id, seq, type, CASE WHEN reviews_task_id IN (SELECT id FROM kept_tasks) THEN reviews_task_id END, title, state, close_reason,
 	   profile, harness, model, skills_json, dispatch_rule,
 	   landing_mode, autonomy_review, autonomy_land, plan_json, plan_revision, queue_priority, branch, base_ref, target_branch, worktree_path,
-	   herdr_workspace_id, pane_id, pane_label, pane_shell_identity, short_name, agent_name, agent_session, agent_session_kind,
-	   agent_server_started_at, agent_status, agent_status_since, agent_absent_since, idle_since, launches, pr_url, pr_title, gated_sha,
-	   landed_ref, last_output_hash, last_worktree_hash, last_progress_at, report_kind, report_digest, report_manifest_json,
-	   containment_mode, containment_path, containment_marker, created_at, updated_at
+	   herdr_workspace_id, pane_id, pane_label, short_name, agent_name, agent_session, agent_session_kind,
+	   agent_server_started_at, agent_status, agent_status_since, agent_absent_since, launches, pr_url, pr_title, gated_sha,
+	   landed_ref, last_worktree_hash, last_progress_at, report_kind, report_digest, report_manifest_json,
+	   containment_marker, created_at, updated_at
 	 FROM old.tasks WHERE id IN (SELECT id FROM kept_tasks) ORDER BY id`,
 	`INSERT INTO task_members(id, task_id, repo, worktree_path, base_ref, target_branch, landing_mode, state, gated_sha, pr_url, landed_ref, updated_at)
 	 SELECT id, task_id, repo, worktree_path, base_ref, target_branch, landing_mode, state, gated_sha, pr_url, landed_ref, updated_at
@@ -139,13 +139,13 @@ var importSQL = []string{
 	`INSERT INTO messages(id, task_id, body, status, wait_for_idle, claim_token, claimed_at, created_at, delivered_at)
 	 SELECT id, task_id, body, status, wait_for_idle, claim_token, claimed_at, created_at, delivered_at
 	 FROM old.messages WHERE task_id IN (SELECT id FROM kept_tasks) AND status NOT IN ('withdrawn', 'undeliverable', 'abandoned_at_teardown')`,
-	`INSERT INTO decisions(id, project_id, task_id, origin, kind, question, options_json, task_launches, answer, user_quote, answer_actor,
+	`INSERT INTO decisions(id, project_id, task_id, origin, kind, question, options_json, answer, user_quote, answer_actor,
 	   answer_reason, obsolete_reason, created_at, answered_at, obsolete_at)
-	 SELECT id, project_id, task_id, origin, kind, question, options_json, task_launches, answer, user_quote, answer_actor,
+	 SELECT id, project_id, task_id, origin, kind, question, options_json, answer, user_quote, answer_actor,
 	   answer_reason, obsolete_reason, created_at, answered_at, obsolete_at
 	 FROM old.decisions WHERE task_id IN (SELECT id FROM kept_tasks) AND obsolete_at = 0`,
-	`INSERT INTO deliveries(id, project_id, task_id, repo, pr_url, head_sha, state, checks, review, mergeable, merge_commit, observed_at, confirmed_at)
-	 SELECT id, project_id, task_id, repo, pr_url, head_sha, state, checks, review, mergeable, merge_commit, observed_at, confirmed_at
+	`INSERT INTO deliveries(id, project_id, task_id, repo, pr_url, head_sha, state, checks, review, mergeable, merge_commit, observed_at)
+	 SELECT id, project_id, task_id, repo, pr_url, head_sha, state, checks, review, mergeable, merge_commit, observed_at
 	 FROM old.pr_observations WHERE task_id IN (SELECT id FROM kept_tasks)`,
 	`DROP TABLE kept_tasks`,
 }

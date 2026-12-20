@@ -439,8 +439,8 @@ func setStateTx(ctx context.Context, tx *writeTx, taskID int64, expected, next S
 	return err
 }
 
-const recordAuthoritySQL = `INSERT INTO decisions(project_id,task_id,task_launches,origin,kind,question,options_json,answer,user_quote,answer_actor,answer_reason,created_at,answered_at)
- SELECT project_id,id,launches,'authority:'||hex(randomblob(16)),?1,?1||' '||title||'?', '["approve"]','approve',?2,?3,
+const recordAuthoritySQL = `INSERT INTO decisions(project_id,task_id,origin,kind,question,options_json,answer,user_quote,answer_actor,answer_reason,created_at,answered_at)
+ SELECT project_id,id,'authority:'||hex(randomblob(16)),?1,?1||' '||title||'?', '["approve"]','approve',?2,?3,
  json_object('branch_sha',?4,'grant_source',?5,'observed_config',?6),?7,?7 FROM tasks WHERE id=?8`
 
 func (db *DB) RecordMergeAuthority(ctx context.Context, taskID int64, quote, actor, grantSource, observedConfig string) error {
@@ -512,9 +512,9 @@ func (db *DB) CreateTask(ctx context.Context, projectID int64, task Task) (int64
 		Branch: task.Branch, BaseRef: task.BaseRef, TargetBranch: task.TargetBranch, WorktreePath: task.WorktreePath,
 		HerdrWorkspaceID: task.HerdrWorkspaceID, PaneID: task.PaneID, PaneLabel: task.PaneLabel,
 		AgentName: task.AgentName, AgentSession: task.AgentSession, AgentSessionKind: task.AgentSessionKind, PrUrl: task.PRURL, MergedRef: task.MergedRef,
-		LastOutputHash: task.LastOutputHash, LastWorktreeHash: task.LastWorktreeHash,
-		LastProgressAt: task.LastProgressAt, AgentAbsentSince: task.AgentAbsentSince, IdleSince: task.IdleSince, CreatedAt: now, UpdatedAt: now,
-		ReportKind: task.ReportKind, PaneShellIdentity: task.PaneShellIdentity,
+		LastWorktreeHash: task.LastWorktreeHash,
+		LastProgressAt:   task.LastProgressAt, AgentAbsentSince: task.AgentAbsentSince, CreatedAt: now, UpdatedAt: now,
+		ReportKind: task.ReportKind,
 	})
 	if err != nil {
 		return 0, err
@@ -598,18 +598,15 @@ type Task struct {
 	HerdrWorkspaceID     string         `toml:"herdr_workspace_id"`
 	PaneID               string         `toml:"pane_id"`
 	PaneLabel            string         `toml:"pane_label"`
-	PaneShellIdentity    string         `toml:"pane_shell_identity,omitempty"`
 	AgentName            string         `toml:"agent_name"`
 	AgentSession         string         `toml:"agent_session"`
 	AgentSessionKind     string         `toml:"agent_session_kind"`
 	AgentAbsentSince     int64          `toml:"agent_absent_since"`
-	IdleSince            int64          `toml:"idle_since"`
 	AgentStatus          string         `toml:"agent_status,omitempty"`
 	AgentStatusSince     int64          `toml:"agent_status_since,omitempty"`
 	AgentServerStartedAt string         `toml:"agent_server_started_at"`
 	PRURL                string         `toml:"pr_url"`
 	MergedRef            string         `toml:"landed_ref"`
-	LastOutputHash       string         `toml:"last_output_hash"`
 	LastWorktreeHash     string         `toml:"last_worktree_hash"`
 	LastProgressAt       int64          `toml:"last_progress_at"`
 	CreatedAt            int64          `toml:"created_at"`
@@ -617,8 +614,6 @@ type Task struct {
 	ReportKind           string         `toml:"report_kind,omitempty"`
 	ReportDigest         string         `toml:"report_digest,omitempty"`
 	ReportManifestJSON   string         `toml:"report_manifest_json,omitempty"`
-	ContainmentMode      string         `toml:"containment_mode,omitempty"`
-	ContainmentPath      string         `toml:"containment_path,omitempty"`
 	ContainmentMarker    string         `toml:"containment_marker,omitempty"`
 }
 
@@ -903,7 +898,6 @@ func (db *DB) SetTaskGatedSHA(ctx context.Context, taskID int64, sha string) err
 
 type Project struct {
 	ID               int64  `toml:"id"`
-	UUID             string `toml:"uuid" json:"-"`
 	Name             string `toml:"name"`
 	Root             string `toml:"root"`
 	DefaultBranch    string `toml:"default_branch"`
@@ -1004,12 +998,8 @@ func (db *DB) ClearLead(ctx context.Context, projectID int64) error {
 }
 
 func (db *DB) CreateProject(ctx context.Context, name, root, defaultBranch string) (Project, error) {
-	uuid, err := newProjectUUID()
-	if err != nil {
-		return Project{}, err
-	}
 	now := time.Now().UnixMilli()
-	result, err := db.queries.InsertProject(ctx, dbgen.InsertProjectParams{Name: name, Root: root, DefaultBranch: defaultBranch, CreatedAt: now, LastActivityAt: now, ProjectUuid: uuid})
+	result, err := db.queries.InsertProject(ctx, dbgen.InsertProjectParams{Name: name, Root: root, DefaultBranch: defaultBranch, CreatedAt: now, LastActivityAt: now})
 	if err != nil {
 		return Project{}, err
 	}
@@ -1017,7 +1007,7 @@ func (db *DB) CreateProject(ctx context.Context, name, root, defaultBranch strin
 	if err != nil {
 		return Project{}, err
 	}
-	project := Project{ID: id, UUID: uuid, Name: name, Root: root, DefaultBranch: defaultBranch, Kind: ProjectKindRepo, Status: "active", CreatedAt: now, LastActivityAt: now}
+	project := Project{ID: id, Name: name, Root: root, DefaultBranch: defaultBranch, Kind: ProjectKindRepo, Status: "active", CreatedAt: now, LastActivityAt: now}
 	return project, nil
 }
 
@@ -1702,7 +1692,7 @@ func (db *DB) Projects(ctx context.Context) ([]Project, error) {
 }
 
 func projectFromDB(row dbgen.Project) Project {
-	return Project{ID: row.ID, UUID: row.ProjectUuid, Name: row.Name, Root: row.Root, DefaultBranch: row.DefaultBranch, Kind: row.Kind, HerdrWorkspaceID: row.HerdrWorkspaceID, LeadPaneID: row.LeadPaneID, LeadLabel: row.LeadLabel, LeadLaunches: int(row.LeadLaunches), LeadAbsentSince: row.LeadAbsentSince, Status: row.Status, DownAt: row.DownAt, CreatedAt: row.CreatedAt, LastActivityAt: row.LastActivityAt}
+	return Project{ID: row.ID, Name: row.Name, Root: row.Root, DefaultBranch: row.DefaultBranch, Kind: row.Kind, HerdrWorkspaceID: row.HerdrWorkspaceID, LeadPaneID: row.LeadPaneID, LeadLabel: row.LeadLabel, LeadLaunches: int(row.LeadLaunches), LeadAbsentSince: row.LeadAbsentSince, Status: row.Status, DownAt: row.DownAt, CreatedAt: row.CreatedAt, LastActivityAt: row.LastActivityAt}
 }
 
 type AmbiguousTaskName struct {
@@ -1983,12 +1973,12 @@ func (db *DB) taskFromLiveDB(row dbgen.LiveTasksRow) Task {
 		MergeMode: row.MergeMode, AutonomyReview: row.AutonomyReview, AutonomyMerge: row.AutonomyMerge, Branch: row.Branch, BaseRef: row.BaseRef,
 		TargetBranch: row.TargetBranch, WorktreePath: row.WorktreePath, Launches: int(row.Launches), GatedSHA: row.GatedSha,
 		HerdrWorkspaceID: row.HerdrWorkspaceID, PaneID: row.PaneID, PaneLabel: row.PaneLabel, AgentName: row.AgentName, AgentSession: row.AgentSession,
-		AgentSessionKind: row.AgentSessionKind, AgentAbsentSince: row.AgentAbsentSince, IdleSince: row.IdleSince, AgentStatus: row.AgentStatus,
+		AgentSessionKind: row.AgentSessionKind, AgentAbsentSince: row.AgentAbsentSince, AgentStatus: row.AgentStatus,
 		AgentStatusSince: row.AgentStatusSince, AgentServerStartedAt: row.AgentServerStartedAt, PRURL: row.PrUrl, MergedRef: row.MergedRef,
-		LastOutputHash: row.LastOutputHash, LastWorktreeHash: row.LastWorktreeHash, LastProgressAt: row.LastProgressAt,
+		LastWorktreeHash: row.LastWorktreeHash, LastProgressAt: row.LastProgressAt,
 		CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt, PlanRevision: int(row.PlanRevision), ReportKind: row.ReportKind, ReportDigest: row.ReportDigest,
-		ReportManifestJSON: row.ReportManifestJson, ContainmentMode: row.ContainmentMode, ContainmentPath: row.ContainmentPath,
-		ContainmentMarker: row.ContainmentMarker, PaneShellIdentity: row.PaneShellIdentity,
+		ReportManifestJSON: row.ReportManifestJson,
+		ContainmentMarker:  row.ContainmentMarker,
 	}
 	task.db = db
 	return task
@@ -2011,31 +2001,20 @@ func (db *DB) taskFromDB(row dbgen.Task) Task {
 		MergeMode: row.MergeMode, AutonomyReview: row.AutonomyReview, AutonomyMerge: row.AutonomyMerge,
 		Branch: row.Branch, BaseRef: row.BaseRef, TargetBranch: row.TargetBranch, WorktreePath: row.WorktreePath, Launches: int(row.Launches), GatedSHA: row.GatedSha,
 		HerdrWorkspaceID: row.HerdrWorkspaceID, PaneID: row.PaneID, PaneLabel: row.PaneLabel,
-		AgentName: row.AgentName, AgentSession: row.AgentSession, AgentSessionKind: row.AgentSessionKind, AgentAbsentSince: row.AgentAbsentSince, IdleSince: row.IdleSince, AgentStatus: row.AgentStatus, AgentStatusSince: row.AgentStatusSince, AgentServerStartedAt: row.AgentServerStartedAt,
-		PRURL: row.PrUrl, MergedRef: row.MergedRef, LastOutputHash: row.LastOutputHash,
+		AgentName: row.AgentName, AgentSession: row.AgentSession, AgentSessionKind: row.AgentSessionKind, AgentAbsentSince: row.AgentAbsentSince, AgentStatus: row.AgentStatus, AgentStatusSince: row.AgentStatusSince, AgentServerStartedAt: row.AgentServerStartedAt,
+		PRURL: row.PrUrl, MergedRef: row.MergedRef,
 		LastWorktreeHash: row.LastWorktreeHash, LastProgressAt: row.LastProgressAt, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 		ReportKind: row.ReportKind, ReportDigest: row.ReportDigest, ReportManifestJSON: row.ReportManifestJson,
-		ContainmentMode: row.ContainmentMode, ContainmentPath: row.ContainmentPath, ContainmentMarker: row.ContainmentMarker,
-		PaneShellIdentity: row.PaneShellIdentity, QueuePriority: row.QueuePriority}
+		ContainmentMarker: row.ContainmentMarker, QueuePriority: row.QueuePriority}
 	task.db = db
 	return task
 }
 
-func (db *DB) UpdateTaskPaneShellIdentity(ctx context.Context, taskID int64, identity string) error {
-	if identity == "" {
-		return fmt.Errorf("Task pane shell identity cannot be empty")
-	}
-	return db.queries.SetTaskPaneShellIdentity(ctx, dbgen.SetTaskPaneShellIdentityParams{PaneShellIdentity: identity, UpdatedAt: time.Now().UnixMilli(), ID: taskID})
-}
-
-func (db *DB) UpdateTaskContainment(ctx context.Context, taskID int64, mode, path, marker string) error {
-	if mode != "" && mode != "cgroup" && mode != "marker" {
-		return fmt.Errorf("invalid Task containment mode %q", mode)
-	}
+func (db *DB) UpdateTaskContainment(ctx context.Context, taskID int64, marker string) error {
 	if marker == "" {
 		return fmt.Errorf("Task containment requires a process marker")
 	}
-	return db.queries.SetTaskContainment(ctx, dbgen.SetTaskContainmentParams{ContainmentMode: mode, ContainmentPath: path, ContainmentMarker: marker, UpdatedAt: time.Now().UnixMilli(), ID: taskID})
+	return db.queries.SetTaskContainment(ctx, dbgen.SetTaskContainmentParams{ContainmentMarker: marker, UpdatedAt: time.Now().UnixMilli(), ID: taskID})
 }
 
 // TaskObservation is what reconcile last recorded about a Task's pane and
@@ -2047,7 +2026,6 @@ type TaskObservation struct {
 	AgentSession         string
 	AgentSessionKind     string
 	AgentAbsentSince     int64
-	IdleSince            int64
 	AgentServerStartedAt string
 	AgentStatus          string
 	AgentStatusSince     int64
@@ -2062,7 +2040,7 @@ const (
 func (task Task) Observation() TaskObservation {
 	return TaskObservation{
 		PaneID: task.PaneID, WorkspaceID: task.HerdrWorkspaceID, AgentSession: task.AgentSession, AgentSessionKind: task.AgentSessionKind,
-		AgentAbsentSince: task.AgentAbsentSince, IdleSince: task.IdleSince, AgentServerStartedAt: task.AgentServerStartedAt,
+		AgentAbsentSince: task.AgentAbsentSince, AgentServerStartedAt: task.AgentServerStartedAt,
 		AgentStatus: task.AgentStatus, AgentStatusSince: task.AgentStatusSince,
 	}
 }
@@ -2092,11 +2070,11 @@ func (db *DB) UpdateTaskObservation(ctx context.Context, taskID int64, observati
 func (db *DB) writeTaskObservation(ctx context.Context, taskID int64, o TaskObservation, updatedAt int64) error {
 	params := dbgen.UpdateTaskObservationParams{
 		PaneID: o.PaneID, HerdrWorkspaceID: o.WorkspaceID, AgentSession: o.AgentSession, AgentSessionKind: o.AgentSessionKind,
-		AgentAbsentSince: o.AgentAbsentSince, AgentServerStartedAt: o.AgentServerStartedAt, IdleSince: o.IdleSince,
+		AgentAbsentSince: o.AgentAbsentSince, AgentServerStartedAt: o.AgentServerStartedAt,
 		AgentStatus: o.AgentStatus, AgentStatusSince: o.AgentStatusSince,
 		UpdatedAt: updatedAt, ID: taskID,
 		PaneID_2: o.PaneID, HerdrWorkspaceID_2: o.WorkspaceID, AgentSession_2: o.AgentSession, AgentSessionKind_2: o.AgentSessionKind,
-		AgentAbsentSince_2: o.AgentAbsentSince, AgentServerStartedAt_2: o.AgentServerStartedAt, IdleSince_2: o.IdleSince,
+		AgentAbsentSince_2: o.AgentAbsentSince, AgentServerStartedAt_2: o.AgentServerStartedAt,
 		AgentStatus_2: o.AgentStatus, AgentStatusSince_2: o.AgentStatusSince,
 	}
 	return db.withBusyTimeout(ctx, reconcileWriteBusyTimeoutMillis, func(conn *sql.Conn) error {
@@ -2106,8 +2084,8 @@ func (db *DB) writeTaskObservation(ctx context.Context, taskID int64, o TaskObse
 
 func (db *DB) taskObservationMatches(ctx context.Context, taskID int64, observation TaskObservation) (bool, error) {
 	var current TaskObservation
-	err := db.QueryRowContext(ctx, `SELECT pane_id, herdr_workspace_id, agent_session, agent_session_kind, agent_absent_since, idle_since, agent_server_started_at, agent_status, agent_status_since FROM tasks WHERE id=?`, taskID).Scan(
-		&current.PaneID, &current.WorkspaceID, &current.AgentSession, &current.AgentSessionKind, &current.AgentAbsentSince, &current.IdleSince, &current.AgentServerStartedAt, &current.AgentStatus, &current.AgentStatusSince)
+	err := db.QueryRowContext(ctx, `SELECT pane_id, herdr_workspace_id, agent_session, agent_session_kind, agent_absent_since, agent_server_started_at, agent_status, agent_status_since FROM tasks WHERE id=?`, taskID).Scan(
+		&current.PaneID, &current.WorkspaceID, &current.AgentSession, &current.AgentSessionKind, &current.AgentAbsentSince, &current.AgentServerStartedAt, &current.AgentStatus, &current.AgentStatusSince)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}

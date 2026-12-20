@@ -14,7 +14,6 @@ type Project struct {
 	Root             string
 	Kind             string
 	DefaultBranch    string
-	ProjectUuid      string
 	HerdrWorkspaceID string
 	LeadPaneID       string
 	LeadLabel        string
@@ -56,7 +55,6 @@ type Task struct {
 	HerdrWorkspaceID     string
 	PaneID               string
 	PaneLabel            string
-	PaneShellIdentity    string
 	ShortName            string
 	AgentName            string
 	AgentSession         string
@@ -65,20 +63,16 @@ type Task struct {
 	AgentStatus          string
 	AgentStatusSince     int64
 	AgentAbsentSince     int64
-	IdleSince            int64
 	Launches             int64
 	PrUrl                string
 	PrTitle              string
 	GatedSha             string
 	MergedRef            string
-	LastOutputHash       string
 	LastWorktreeHash     string
 	LastProgressAt       int64
 	ReportKind           string
 	ReportDigest         string
 	ReportManifestJson   string
-	ContainmentMode      string
-	ContainmentPath      string
 	ContainmentMarker    string
 	CreatedAt            int64
 	UpdatedAt            int64

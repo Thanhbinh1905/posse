@@ -45,7 +45,7 @@ func TestIdleSlotTasksRespectsPRReviewReadiness(t *testing.T) {
 			if _, err := db.ExecContext(ctx, `UPDATE tasks SET state='queued' WHERE id=?`, queuedID); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := db.ExecContext(ctx, `INSERT INTO deliveries(project_id,task_id,pr_url,head_sha,state,checks,review,mergeable,observed_at,confirmed_at) VALUES(?,?,?,?,?,?,?,?,?,?)`, project.ID, readyID, prURL, head, "OPEN", `{"state":"SUCCESS"}`, "APPROVED", "MERGEABLE", 1, 1); err != nil {
+			if _, err := db.ExecContext(ctx, `INSERT INTO deliveries(project_id,task_id,pr_url,head_sha,state,checks,review,mergeable,observed_at) VALUES(?,?,?,?,?,?,?,?,?)`, project.ID, readyID, prURL, head, "OPEN", `{"state":"SUCCESS"}`, "APPROVED", "MERGEABLE", 1); err != nil {
 				t.Fatal(err)
 			}
 			idle, waiting, err := db.IdleSlotTasks(ctx, project.ID, time.Second, time.Now())

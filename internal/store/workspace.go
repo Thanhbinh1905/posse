@@ -70,12 +70,8 @@ func (p Project) IsDirectory() bool { return p.Kind == ProjectKindDirectory }
 
 // CreateDirectoryProject registers an explicit local folder without Git metadata.
 func (db *DB) CreateDirectoryProject(ctx context.Context, name, root string) (Project, error) {
-	uuid, err := newProjectUUID()
-	if err != nil {
-		return Project{}, err
-	}
 	now := time.Now().UnixMilli()
-	result, err := db.ExecContext(ctx, `INSERT INTO projects(name, root, default_branch, kind, status, created_at, last_activity_at, project_uuid) VALUES (?, ?, '', ?, 'active', ?, ?, ?)`, name, root, ProjectKindDirectory, now, now, uuid)
+	result, err := db.ExecContext(ctx, `INSERT INTO projects(name, root, default_branch, kind, status, created_at, last_activity_at) VALUES (?, ?, '', ?, 'active', ?, ?)`, name, root, ProjectKindDirectory, now, now)
 	if err != nil {
 		return Project{}, err
 	}
@@ -83,23 +79,19 @@ func (db *DB) CreateDirectoryProject(ctx context.Context, name, root string) (Pr
 	if err != nil {
 		return Project{}, err
 	}
-	project := Project{ID: id, UUID: uuid, Name: name, Root: root, Kind: ProjectKindDirectory, Status: "active", CreatedAt: now, LastActivityAt: now}
+	project := Project{ID: id, Name: name, Root: root, Kind: ProjectKindDirectory, Status: "active", CreatedAt: now, LastActivityAt: now}
 	return project, nil
 }
 
 // CreateWorkspaceProject registers a workspace Project and its members in one transaction.
 func (db *DB) CreateWorkspaceProject(ctx context.Context, name, root string, repos []ProjectRepo) (Project, error) {
-	uuid, err := newProjectUUID()
-	if err != nil {
-		return Project{}, err
-	}
 	tx, err := db.beginTxWithRetry(ctx)
 	if err != nil {
 		return Project{}, err
 	}
 	defer tx.Rollback()
 	now := time.Now().UnixMilli()
-	result, err := tx.ExecContext(ctx, `INSERT INTO projects(name, root, default_branch, kind, status, created_at, last_activity_at, project_uuid) VALUES (?, ?, '', ?, 'active', ?, ?, ?)`, name, root, ProjectKindWorkspace, now, now, uuid)
+	result, err := tx.ExecContext(ctx, `INSERT INTO projects(name, root, default_branch, kind, status, created_at, last_activity_at) VALUES (?, ?, '', ?, 'active', ?, ?)`, name, root, ProjectKindWorkspace, now, now)
 	if err != nil {
 		return Project{}, err
 	}
@@ -115,14 +107,14 @@ func (db *DB) CreateWorkspaceProject(ctx context.Context, name, root string, rep
 	if err := tx.Commit(); err != nil {
 		return Project{}, err
 	}
-	project := Project{ID: id, UUID: uuid, Name: name, Root: root, Kind: ProjectKindWorkspace, Status: "active", CreatedAt: now, LastActivityAt: now}
+	project := Project{ID: id, Name: name, Root: root, Kind: ProjectKindWorkspace, Status: "active", CreatedAt: now, LastActivityAt: now}
 	return project, nil
 }
 
 var ErrDirectoryProjectBusy = errors.New("directory Project has unfinished Tasks")
 
 // ConvertDirectoryProject turns a Directory Project into a repo or workspace
-// Project in place, so its id, name, root and UUID stay the same.
+// Project in place, so its id, name and root stay the same.
 func (db *DB) ConvertDirectoryProject(ctx context.Context, projectID int64, kind, defaultBranch string, repos []ProjectRepo) error {
 	tx, err := db.beginTxWithRetry(ctx)
 	if err != nil {

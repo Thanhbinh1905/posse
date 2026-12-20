@@ -69,9 +69,9 @@ func recordPRObservationTx(ctx context.Context, tx *writeTx, repo string, observ
 		return false, nil
 	}
 	changed := !samePRObservation(previous, observation)
-	if _, err := tx.ExecContext(ctx, `INSERT INTO deliveries(project_id, task_id, repo, pr_url, head_sha, state, checks, review, mergeable, merge_commit, observed_at, confirmed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT(task_id, repo) DO UPDATE SET pr_url=excluded.pr_url, head_sha=excluded.head_sha, state=excluded.state, checks=excluded.checks, review=excluded.review, mergeable=excluded.mergeable, merge_commit=excluded.merge_commit, observed_at=excluded.observed_at, confirmed_at=excluded.confirmed_at`,
-		observation.ProjectID, observation.TaskID, repo, observation.PRURL, observation.HeadSHA, observation.State, observation.Checks, observation.Review, observation.Mergeable, observation.MergeCommit, observation.ObservedAt, observation.ObservedAt); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO deliveries(project_id, task_id, repo, pr_url, head_sha, state, checks, review, mergeable, merge_commit, observed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(task_id, repo) DO UPDATE SET pr_url=excluded.pr_url, head_sha=excluded.head_sha, state=excluded.state, checks=excluded.checks, review=excluded.review, mergeable=excluded.mergeable, merge_commit=excluded.merge_commit, observed_at=excluded.observed_at`,
+		observation.ProjectID, observation.TaskID, repo, observation.PRURL, observation.HeadSHA, observation.State, observation.Checks, observation.Review, observation.Mergeable, observation.MergeCommit, observation.ObservedAt); err != nil {
 		return false, err
 	}
 	for _, notice := range notices {

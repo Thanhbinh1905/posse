@@ -156,7 +156,7 @@ func reconcileTask(ctx context.Context, db *store.DB, project store.Project, tas
 		}
 		observation := task.Observation()
 		observation.AgentSession = sessionref.Sanitize("", task.AgentSession)
-		observation.AgentAbsentSince, observation.IdleSince = absentSince, 0
+		observation.AgentAbsentSince = absentSince
 		observation.AgentStatus, observation.AgentStatusSince = store.AgentStatusNoPane, agentStatusSince(task, store.AgentStatusNoPane, now)
 		return observationFailure(db.UpdateTaskObservation(ctx, task.ID, observation))
 	}
