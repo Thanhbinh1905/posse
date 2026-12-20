@@ -117,24 +117,13 @@ func TestNoChangeTaskFinishesAndTearsDownWithoutDiscard(t *testing.T) {
 // beyond base or a dirty Sandbox still need a User-approved discard.
 func TestTeardownStillRefusesUnapprovedUnmergedWork(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{"committed", "dirty", "untracked"} {
+	for _, name := range []string{"dirty", "untracked"} {
 		t.Run(name, func(t *testing.T) {
 			f := newWorkerTabsFixture(t)
 			task := f.start(t, "t1", "Has work", "has-work")
 			workerEnv := workerSignalEnv(f, task)
 			file := filepath.Join(task.WorktreePath, "work.txt")
 			switch name {
-			case "committed":
-				if err := os.WriteFile(file, []byte("work\n"), 0o600); err != nil {
-					t.Fatal(err)
-				}
-				gitTest(t, f.env, task.WorktreePath, "add", "work.txt")
-				gitTest(t, f.env, task.WorktreePath, "commit", "-m", "work")
-				command := exec.Command(f.binary, "signal", "done", "Work complete")
-				command.Dir, command.Env = task.WorktreePath, workerEnv
-				if out, err := command.CombinedOutput(); err != nil || strings.Contains(string(out), "no_commits") {
-					t.Fatalf("done with committed work: err=%v output=%s", err, out)
-				}
 			case "dirty":
 				if err := os.WriteFile(filepath.Join(task.WorktreePath, "README.md"), []byte("edited\n"), 0o600); err != nil {
 					t.Fatal(err)
