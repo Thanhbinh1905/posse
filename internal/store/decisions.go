@@ -206,14 +206,14 @@ func (db *DB) Decision(ctx context.Context, projectID, id int64) (Decision, erro
 	return decisionRow(db.QueryRowContext(ctx, decisionSelect+` WHERE project_id=? AND id=? AND kind<>'workflow_stage'`, projectID, id))
 }
 
-const declaredHeadSQL = `COALESCE(json_extract((SELECT data_json FROM events WHERE task_id=t.id AND kind='done' ORDER BY id DESC LIMIT 1),'$.heads.""'),t.gated_sha)`
+const declaredHeadSQL = `COALESCE(json_extract((SELECT data_json FROM events WHERE task_id=t.id AND kind='done' ORDER BY id DESC LIMIT 1),'$.heads.""'),r.gated_sha)`
 
-const mergeNotReadySQL = `(t.landed_ref<>'' OR NOT ` + currentDoneSQL + ` OR EXISTS(
+const mergeNotReadySQL = `((` + taskMergedSQL + `) OR NOT ` + currentDoneSQL + ` OR EXISTS(
 			SELECT 1 FROM task_members r JOIN deliveries p ON p.task_id=r.task_id AND p.repo=r.repo AND p.pr_url=r.pr_url
 			WHERE r.task_id=t.id AND r.state<>'merged' AND p.state='CLOSED')
-		OR (t.landing_mode IN ('pr','greenhouse') AND NOT EXISTS(
-			SELECT 1 FROM deliveries p WHERE p.task_id=t.id AND p.pr_url=t.pr_url
-			AND p.id=(SELECT MAX(id) FROM deliveries WHERE task_id=t.id AND pr_url=t.pr_url)
+		OR EXISTS (SELECT 1 FROM task_members r WHERE r.task_id=t.id AND r.landing_mode IN ('pr','greenhouse') AND NOT EXISTS(
+			SELECT 1 FROM deliveries p WHERE p.task_id=r.task_id AND p.repo=r.repo AND p.pr_url=r.pr_url
+			AND p.id=(SELECT MAX(id) FROM deliveries WHERE task_id=r.task_id AND repo=r.repo AND pr_url=r.pr_url)
 			AND p.state='OPEN' AND p.head_sha=` + declaredHeadSQL + ` AND json_extract(p.checks,'$.state')='SUCCESS'
 			AND p.review NOT IN ('CHANGES_REQUESTED','REVIEW_REQUIRED') AND p.mergeable='MERGEABLE')))`
 
@@ -232,7 +232,7 @@ func (db *DB) ObsoleteTaskDecisions(ctx context.Context, taskID int64) error {
 func (db *DB) ObsoleteResolvedDecisions(ctx context.Context, projectID int64) error {
 	_, err := db.ExecContext(ctx, `UPDATE decisions AS d SET obsolete_at=?,obsolete_reason=CASE
 		WHEN EXISTS(SELECT 1 FROM tasks WHERE id=d.task_id AND state='closed') THEN 'Task was closed'
-		WHEN d.kind='merge' THEN CASE WHEN EXISTS(SELECT 1 FROM tasks t WHERE t.id=d.task_id AND (t.landed_ref<>'' OR NOT `+currentDoneSQL+`)) THEN 'Task left merge-ready state' ELSE 'PR is no longer ready to merge' END
+		WHEN d.kind='merge' THEN CASE WHEN EXISTS(SELECT 1 FROM tasks t WHERE t.id=d.task_id AND ((`+taskMergedSQL+`) OR NOT `+currentDoneSQL+`)) THEN 'Task left merge-ready state' ELSE 'PR is no longer ready to merge' END
 		ELSE 'The Worker moved on from its question' END
 		WHERE d.project_id=? AND d.answered_at=0 AND d.obsolete_at=0 AND d.kind<>'workflow_stage'
 		AND EXISTS(SELECT 1 FROM tasks t WHERE t.id=d.task_id AND (`+resolvedDecisionPredicate+`))`, time.Now().UnixMilli(), projectID)
@@ -241,7 +241,7 @@ func (db *DB) ObsoleteResolvedDecisions(ctx context.Context, projectID int64) er
 
 func decisionObsoleteReason(ctx context.Context, tx *writeTx, decision Decision) (string, error) {
 	var closed, resolved, left bool
-	if err := tx.QueryRowContext(ctx, `SELECT t.state='closed', EXISTS(SELECT 1 FROM decisions d WHERE d.id=? AND (`+resolvedDecisionPredicate+`)), t.landed_ref<>'' OR NOT `+currentDoneSQL+` FROM tasks t WHERE t.id=? AND t.project_id=?`, decision.ID, decision.TaskID, decision.ProjectID).Scan(&closed, &resolved, &left); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT t.state='closed', EXISTS(SELECT 1 FROM decisions d WHERE d.id=? AND (`+resolvedDecisionPredicate+`)), (`+taskMergedSQL+`) OR NOT `+currentDoneSQL+` FROM tasks t WHERE t.id=? AND t.project_id=?`, decision.ID, decision.TaskID, decision.ProjectID).Scan(&closed, &resolved, &left); err != nil {
 		return "", err
 	}
 	switch {

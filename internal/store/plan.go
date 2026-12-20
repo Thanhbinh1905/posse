@@ -13,10 +13,11 @@ import (
 	"github.com/thanhbinh1905/posse/internal/dispatch"
 )
 
-const Version = 11
+const Version = 12
 
 const planVersionWithoutStagedWorkflows = 10
 const planVersionSelectedInputs = 11
+const planVersionMemberExecution = 12
 
 const planVersionGreenhouseDelivery = 9
 
@@ -351,8 +352,11 @@ func (p Plan) Validate() error {
 	} else if p.Execution.Scope == "directory" || len(p.Execution.Paths) != 0 {
 		return invalid("directory scope and paths require in-place execution")
 	}
-	if p.Execution.Scope == "repo" && len(p.Execution.Members) != 0 {
-		return invalid("repository execution cannot select Members")
+	if p.Execution.Scope == "repo" && len(p.Execution.Members) != 0 && (len(p.Execution.Members) != 1 || p.Execution.Members[0].Path != ".") {
+		return invalid("repository execution requires its root Member")
+	}
+	if p.Execution.Scope == "repo" && p.Version < planVersionMemberExecution && len(p.Execution.Members) != 0 {
+		return invalid("legacy repository execution cannot select Members")
 	}
 	if p.Execution.Scope == "repo" && p.Execution.RootContext != "" && p.Execution.RootContext != RootContextNone {
 		return invalid("repository execution cannot select workspace root context")
@@ -394,13 +398,13 @@ func (p Plan) Validate() error {
 	}
 	seenNames, seenPaths := map[string]bool{}, map[string]bool{}
 	for _, member := range p.Execution.Members {
-		if member.Name == "" || seenNames[member.Name] || member.Path == "" || !filepath.IsLocal(member.Path) || member.Path == "." || seenPaths[member.Path] {
+		if member.Name == "" || seenNames[member.Name] || member.Path == "" || !filepath.IsLocal(member.Path) || member.Path == "." && p.Execution.Scope != "repo" || seenPaths[member.Path] {
 			return invalid("invalid or duplicate Member")
 		}
 		if !validCommit(member.BaseCommit) {
 			return invalid("invalid pinned Member base commit")
 		}
-		if member.Delivery != "local" && member.Delivery != "pr" {
+		if member.Delivery != "local" && member.Delivery != "pr" && !(p.Execution.Scope == "repo" && p.Version >= planVersionGreenhouseDelivery && member.Delivery == "greenhouse") {
 			return invalid("unsupported Member delivery")
 		}
 		seenNames[member.Name], seenPaths[member.Path] = true, true

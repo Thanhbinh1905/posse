@@ -29,20 +29,28 @@ func (db *DB) RecordPRObservation(ctx context.Context, observation PRObservation
 	defer tx.Rollback()
 	var current Task
 	var done bool
-	if err := tx.QueryRowContext(ctx, `SELECT state, type, pr_url, gated_sha, landed_ref, `+currentDoneSQL+` FROM tasks t WHERE id=? AND project_id=?`, observation.TaskID, observation.ProjectID).Scan(&current.State, &current.Type, &current.PRURL, &current.GatedSHA, &current.MergedRef, &done); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT t.state,t.type,
+ COALESCE((SELECT r.pr_url FROM task_members r WHERE r.task_id=t.id AND r.repo=(SELECT p.name FROM projects p WHERE p.id=t.project_id AND p.kind='repo')),''),
+ COALESCE((SELECT r.gated_sha FROM task_members r WHERE r.task_id=t.id AND r.repo=(SELECT p.name FROM projects p WHERE p.id=t.project_id AND p.kind='repo')),''),
+ COALESCE((SELECT r.landed_ref FROM task_members r WHERE r.task_id=t.id AND r.repo=(SELECT p.name FROM projects p WHERE p.id=t.project_id AND p.kind='repo')),''),
+ `+currentDoneSQL+` FROM tasks t WHERE t.id=? AND t.project_id=?`, observation.TaskID, observation.ProjectID).Scan(&current.State, &current.Type, &current.PRURL, &current.GatedSHA, &current.MergedRef, &done); err != nil {
 		return false, err
 	}
 	if current.PRURL != observation.PRURL || current.State != expected.State || done != expected.Done() || current.GatedSHA != expected.GatedSHA || current.PRURL != expected.PRURL {
 		return false, nil
 	}
-	changed, err := recordPRObservationTx(ctx, tx, "", observation, effect.Notices, current.Type, done, effect.WorkerMessage)
+	repo := ""
+	if err := tx.QueryRowContext(ctx, `SELECT name FROM projects WHERE id=? AND kind='repo'`, observation.ProjectID).Scan(&repo); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return false, err
+	}
+	changed, err := recordPRObservationTx(ctx, tx, repo, observation, effect.Notices, current.Type, done, effect.WorkerMessage)
 	if err != nil {
 		return false, err
 	}
 	landed := false
 	if effect.MergedRef != "" && current.State == StateActive && current.MergedRef == "" {
 		now := time.Now().UnixMilli()
-		if _, err := tx.ExecContext(ctx, `UPDATE tasks SET landed_ref=?, updated_at=? WHERE id=?`, effect.MergedRef, now, observation.TaskID); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE tasks SET updated_at=? WHERE id=?`, now, observation.TaskID); err != nil {
 			return false, err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE task_members SET landed_ref=?,state='merged',updated_at=? WHERE task_id=? AND repo=(SELECT p.name FROM projects p JOIN tasks t ON t.project_id=p.id WHERE t.id=? AND p.kind='repo')`, effect.MergedRef, now, observation.TaskID, observation.TaskID); err != nil {

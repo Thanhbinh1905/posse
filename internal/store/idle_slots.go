@@ -20,15 +20,13 @@ WHERE tasks.project_id=? AND tasks.type='change' AND tasks.state='active' AND EX
 AND NOT EXISTS (SELECT 1 FROM inbox WHERE inbox.task_id=tasks.id AND inbox.acked_at IS NULL)
 AND NOT EXISTS (SELECT 1 FROM decisions WHERE decisions.task_id=tasks.id AND decisions.kind<>'workflow_stage' AND decisions.answered_at=0)
 AND NOT EXISTS (SELECT 1 FROM messages WHERE messages.task_id=tasks.id AND messages.status IN ('queued','claimed','interrupting','submitting'))
-AND NOT (
-  tasks.landing_mode IN ('pr','greenhouse')
-  AND EXISTS (
-    SELECT 1 FROM deliveries p WHERE p.task_id=tasks.id AND p.pr_url=tasks.pr_url
-    AND p.id=(SELECT MAX(id) FROM deliveries WHERE task_id=tasks.id AND pr_url=tasks.pr_url)
-    AND p.state='OPEN' AND p.head_sha=tasks.gated_sha
-    AND json_extract(p.checks,'$.state')='SUCCESS'
-    AND p.review NOT IN ('CHANGES_REQUESTED','REVIEW_REQUIRED') AND p.mergeable='MERGEABLE'
-  )
+AND NOT EXISTS (
+  SELECT 1 FROM task_members r JOIN deliveries p ON p.task_id=r.task_id AND p.repo=r.repo AND p.pr_url=r.pr_url
+  WHERE r.task_id=tasks.id AND r.landing_mode IN ('pr','greenhouse')
+  AND p.id=(SELECT MAX(id) FROM deliveries WHERE task_id=r.task_id AND repo=r.repo AND pr_url=r.pr_url)
+  AND p.state='OPEN' AND p.head_sha=COALESCE(json_extract((SELECT data_json FROM events WHERE task_id=tasks.id AND kind='done' ORDER BY id DESC LIMIT 1),'$.heads.""'),r.gated_sha)
+  AND json_extract(p.checks,'$.state')='SUCCESS'
+  AND p.review NOT IN ('CHANGES_REQUESTED','REVIEW_REQUIRED') AND p.mergeable='MERGEABLE'
 )
 AND MAX(
   COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id=tasks.id),0),

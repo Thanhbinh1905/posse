@@ -22,15 +22,12 @@ type Task struct {
 	Model                string
 	SkillsJson           string
 	DispatchRule         string
-	MergeMode            string
 	AutonomyReview       string
 	AutonomyMerge        string
 	PlanJson             string
 	PlanRevision         int64
 	QueuePriority        int64
 	Branch               string
-	BaseRef              string
-	TargetBranch         string
 	WorktreePath         string
 	HerdrWorkspaceID     string
 	PaneID               string
@@ -44,10 +41,7 @@ type Task struct {
 	AgentStatusSince     int64
 	AgentAbsentSince     int64
 	Launches             int64
-	PrUrl                string
 	PrTitle              string
-	GatedSha             string
-	MergedRef            string
 	LastWorktreeHash     string
 	LastProgressAt       int64
 	ReportKind           string

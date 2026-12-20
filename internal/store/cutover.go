@@ -109,17 +109,17 @@ var importSQL = []string{
 	 UNION ALL
 	 SELECT id, name, '.', default_branch, '', 'active', created_at, last_activity_at FROM old.projects WHERE kind = 'repo'`,
 	`INSERT INTO tasks(id, project_id, seq, type, reviews_task_id, title, state, close_reason, profile, harness, model, skills_json, dispatch_rule,
-	   landing_mode, autonomy_review, autonomy_land, plan_json, plan_revision, queue_priority, branch, base_ref, target_branch, worktree_path,
+	   autonomy_review, autonomy_land, plan_json, plan_revision, queue_priority, branch, worktree_path,
 	   herdr_workspace_id, pane_id, pane_label, short_name, agent_name, agent_session, agent_session_kind,
-	   agent_server_started_at, agent_status, agent_status_since, agent_absent_since, launches, pr_url, pr_title, gated_sha,
-	   landed_ref, last_worktree_hash, last_progress_at, report_kind, report_digest, report_manifest_json,
+	   agent_server_started_at, agent_status, agent_status_since, agent_absent_since, launches, pr_title,
+	   last_worktree_hash, last_progress_at, report_kind, report_digest, report_manifest_json,
 	   containment_marker, created_at, updated_at)
 	 SELECT id, project_id, seq, type, CASE WHEN reviews_task_id IN (SELECT id FROM kept_tasks) THEN reviews_task_id END, title, state, close_reason,
 	   profile, harness, model, skills_json, dispatch_rule,
-	   landing_mode, autonomy_review, autonomy_land, plan_json, plan_revision, queue_priority, branch, base_ref, target_branch, worktree_path,
+	   autonomy_review, autonomy_land, plan_json, plan_revision, queue_priority, branch, worktree_path,
 	   herdr_workspace_id, pane_id, pane_label, short_name, agent_name, agent_session, agent_session_kind,
-	   agent_server_started_at, agent_status, agent_status_since, agent_absent_since, launches, pr_url, pr_title, gated_sha,
-	   landed_ref, last_worktree_hash, last_progress_at, report_kind, report_digest, report_manifest_json,
+	   agent_server_started_at, agent_status, agent_status_since, agent_absent_since, launches, pr_title,
+	   last_worktree_hash, last_progress_at, report_kind, report_digest, report_manifest_json,
 	   containment_marker, created_at, updated_at
 	 FROM old.tasks WHERE id IN (SELECT id FROM kept_tasks) ORDER BY id`,
 	`INSERT INTO task_members(id, task_id, repo, worktree_path, base_ref, target_branch, landing_mode, state, gated_sha, pr_url, landed_ref, updated_at)
@@ -129,7 +129,14 @@ var importSQL = []string{
 	 SELECT t.id, p.name, t.worktree_path, t.base_ref, t.target_branch, t.landing_mode,
 	   CASE WHEN t.landed_ref <> '' THEN 'merged' WHEN t.gated_sha <> '' THEN 'gated' ELSE 'open' END,
 	   t.gated_sha, t.pr_url, t.landed_ref, t.updated_at
-	 FROM tasks t JOIN projects p ON p.id=t.project_id WHERE p.kind='repo' AND t.state<>'closed'`,
+	 FROM old.tasks t JOIN old.projects p ON p.id=t.project_id WHERE p.kind='repo' AND t.id IN (SELECT id FROM kept_tasks)`,
+	`INSERT INTO task_members(task_id, repo, worktree_path, base_ref, target_branch, landing_mode, state, updated_at)
+	 SELECT t.id, json_extract(m.value, '$.name'), '', json_extract(m.value, '$.base'), json_extract(m.value, '$.target'),
+	   json_extract(m.value, '$.delivery'), 'open', t.updated_at
+	 FROM old.tasks t JOIN old.projects p ON p.id=t.project_id
+	 JOIN json_each(CASE WHEN json_valid(t.plan_json) THEN COALESCE(json_extract(t.plan_json, '$.execution.members'), '[]') ELSE '[]' END) m
+	 WHERE p.kind='workspace' AND t.state='queued' AND t.id IN (SELECT id FROM kept_tasks)
+	 AND NOT EXISTS (SELECT 1 FROM task_members r WHERE r.task_id=t.id AND r.repo=json_extract(m.value, '$.name'))`,
 	`INSERT INTO actions(id, project_id, task_id, command, state, step, owner_pid, owner_boot_id, owner_start_time, payload_json, attempts,
 	   created_at, updated_at, finished_at)
 	 SELECT id, project_id, task_id, command, state, step, owner_pid, owner_boot_id, owner_start_time, payload_json, attempts,
@@ -158,8 +165,8 @@ var importSQL = []string{
 	   created_at, delivered_at, acked_at
 	 FROM old.notices WHERE 'notice:' || id IN (SELECT origin FROM decisions)`,
 	`INSERT INTO deliveries(id, project_id, task_id, repo, pr_url, head_sha, state, checks, review, mergeable, merge_commit, observed_at)
-	 SELECT id, project_id, task_id, repo, pr_url, head_sha, state, checks, review, mergeable, merge_commit, observed_at
-	 FROM old.pr_observations WHERE task_id IN (SELECT id FROM kept_tasks)`,
+	 SELECT o.id, o.project_id, o.task_id, CASE WHEN p.kind='repo' THEN p.name ELSE o.repo END, o.pr_url, o.head_sha, o.state, o.checks, o.review, o.mergeable, o.merge_commit, o.observed_at
+	 FROM old.pr_observations o JOIN old.projects p ON p.id=o.project_id WHERE o.task_id IN (SELECT id FROM kept_tasks)`,
 	`DROP TABLE kept_tasks`,
 }
 

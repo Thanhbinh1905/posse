@@ -141,7 +141,13 @@ func (t Task) AdmittedBrief() (*Plan, error) {
 		return nil, err
 	}
 	execution := Execution{Scope: "repo", Mode: "sandbox", Base: selection.Base, BaseCommit: selection.Commit, Target: selection.Target, Members: selection.Members, RootContext: brief.RootContext}
-	if len(selection.Members) > 0 || brief.RootContext != "" {
+	for _, member := range selection.Members {
+		if member.Path != "." {
+			execution.Scope = "workspace"
+			break
+		}
+	}
+	if execution.Scope == "workspace" || brief.RootContext != "" {
 		execution.Scope = "workspace"
 		if execution.RootContext == "" {
 			execution.RootContext = RootContextNone
