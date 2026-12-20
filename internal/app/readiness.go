@@ -2,12 +2,9 @@ package app
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
-	"sync"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/config"
@@ -34,7 +31,7 @@ type readinessGap struct {
 // the same effective config and diagnostics produce the same conversation.
 func projectReadiness(cfg config.Config, checks []doctorCheck) []readinessGap {
 	gaps := []readinessGap{}
-	for _, code := range []string{"forge_auth", "autonomy_ask", "machine_setup"} {
+	for _, code := range []string{"autonomy_ask", "machine_setup"} {
 		if code == "autonomy_ask" {
 			if cfg.Defaults.Delivery == "" {
 				continue // Machine-only diagnostics have no Project authority.
@@ -46,7 +43,7 @@ func projectReadiness(cfg config.Config, checks []doctorCheck) []readinessGap {
 		}
 		for _, check := range checks {
 			if check.GapCode == code && check.Status != "ok" {
-				gaps = append(gaps, readinessGap{Code: code, Consequence: check.Detail, Key: check.Key, UserOnly: check.UserOnly, Fix: check.Action, Informational: code == "forge_auth" && check.Status == "info", Member: check.Member})
+				gaps = append(gaps, readinessGap{Code: code, Consequence: check.Detail, Key: check.Key, UserOnly: check.UserOnly, Fix: check.Action, Member: check.Member})
 			}
 		}
 	}
@@ -60,185 +57,8 @@ func withReadiness(result axi.Object, gaps []readinessGap) axi.Object {
 	return result
 }
 
-func (s *Service) readiness(ctx context.Context, db *store.DB, project store.Project, cfg config.Config) ([]readinessGap, error) {
-	checks, err := s.projectReadinessChecks(ctx, db, project, cfg)
-	if err != nil {
-		return nil, err
-	}
-	checks = append(checks, s.machineSetupCheck(ctx)...)
-	return projectReadiness(cfg, checks), nil
-}
-
-func (s *Service) projectReadinessChecks(ctx context.Context, db *store.DB, project store.Project, cfg config.Config) ([]doctorCheck, error) {
-	targets, err := projectTargets(ctx, db, project)
-	if err != nil {
-		return nil, err
-	}
-	return repositoryReadinessChecks(ctx, cfg, targets), nil
-}
-
-// These checks use the same effective Member policies as Merge, never a
-// guessed test command or a repository script. Auth/status probes are read-only.
-type forgeReadinessResult struct {
-	Forge repositoryForge
-	Err   error
-}
-
-type forgeAuthenticationError struct {
-	CLI  string
-	Host string
-}
-
-func (e *forgeAuthenticationError) Error() string {
-	return e.CLI + " authentication for " + e.Host + " is missing or could not be verified"
-}
-
-func repositoryForgeReadiness(ctx context.Context, root string, cfg config.Config, member string) (repositoryForge, error) {
-	forge, probe, err := resolveForgeForRepository(ctx, root, cfg, member)
-	if err != nil {
-		return forge, err
-	}
-	if probe == nil {
-		result, err := cachedForgeProbe(ctx, root, forge.Host, cfg, forge.Kind)
-		if err != nil {
-			return forge, err
-		}
-		probe = &result
-	}
-	if probe.timedOut(forge.Kind) {
-		return forge, forgeProbeTimeoutError(forge.Host)
-	}
-	if !probe.authenticated(forge.Kind) {
-		cli := "gh"
-		if forge.Kind == "gitlab" {
-			cli = "glab"
-		}
-		return forge, &forgeAuthenticationError{CLI: cli, Host: forge.Host}
-	}
-	return forge, nil
-}
-
-type forgeAuthenticationUnknownError struct {
-	Host string
-}
-
-func (e *forgeAuthenticationUnknownError) Error() string {
-	if e.Host == "" {
-		return "no cached forge authentication check is available"
-	}
-	return "no cached forge authentication check is available for " + e.Host
-}
-
-func cachedRepositoryForgeReadiness(ctx context.Context, target repoTarget, cfg config.Config) (repositoryForge, error) {
-	host := target.OriginHost
-	if host == "" && target.Name == "" {
-		host = originHost(ctx, target.Root)
-	}
-	if host == "" || host == noOriginHost {
-		return repositoryForge{Root: target.Root}, &forgeAuthenticationUnknownError{}
-	}
-	mode := repositoryForgeMode(cfg, target.Name, host)
-	outcome, found, err := cachedForgeProbeOnly(host, cfg, mode)
-	forge := repositoryForge{Kind: mode, Host: host, Root: target.Root}
-	if err != nil {
-		return forge, err
-	}
-	if !found {
-		return forge, &forgeAuthenticationUnknownError{Host: host}
-	}
-	if mode == "auto" {
-		forge.Kind, err = detectRepositoryForge(outcome, cfg, target.Name, host)
-		if err != nil {
-			return forge, err
-		}
-	}
-	if outcome.timedOut(forge.Kind) {
-		return forge, forgeProbeTimeoutError(host)
-	}
-	if !outcome.authenticated(forge.Kind) {
-		cli := "gh"
-		if forge.Kind == "gitlab" {
-			cli = "glab"
-		}
-		return forge, &forgeAuthenticationError{CLI: cli, Host: host}
-	}
-	return forge, nil
-}
-
-func repositoryDoctorChecks(ctx context.Context, cfg config.Config, targets []repoTarget) []doctorCheck {
-	return repositoryChecks(ctx, cfg, targets, true)
-}
-
-func repositoryReadinessChecks(ctx context.Context, cfg config.Config, targets []repoTarget) []doctorCheck {
-	return repositoryChecks(ctx, cfg, targets, false)
-}
-
-func repositoryChecks(ctx context.Context, cfg config.Config, targets []repoTarget, probeForge bool) []doctorCheck {
-	checks := []doctorCheck{}
-	modes := make([]string, len(targets))
-	forgeChecks := make([]forgeReadinessResult, len(targets))
-	var probes sync.WaitGroup
-	for index, target := range targets {
-		remote := target.OriginHost
-		if probeForge || target.Name == "" {
-			remote = originHost(ctx, target.Root)
-		}
-		target.OriginHost = remote
-		modes[index] = memberMergeMode(cfg, "", remote)
-		if target.Name != "" {
-			modes[index] = workspaceMemberMergeMode(cfg, target.Name, remote)
-		}
-		if modes[index] != "pr" && modes[index] != "greenhouse" {
-			continue
-		}
-		probes.Add(1)
-		go func(index int, target repoTarget) {
-			defer probes.Done()
-			if probeForge {
-				forgeChecks[index].Forge, forgeChecks[index].Err = repositoryForgeReadiness(ctx, target.Root, cfg, target.Name)
-			} else {
-				forgeChecks[index].Forge, forgeChecks[index].Err = cachedRepositoryForgeReadiness(ctx, target, cfg)
-			}
-		}(index, target)
-	}
-	probes.Wait()
-
-	for index, target := range targets {
-		mode := modes[index]
-		suffix := ""
-		if target.Name != "" {
-			suffix = " for Member " + target.Name
-		}
-		if mode == "pr" || mode == "greenhouse" {
-			forgeCheck := forgeChecks[index]
-			auth := doctorCheck{Name: "forge auth" + suffix, Status: "ok", Detail: "authenticated", GapCode: "forge_auth", Key: repositoryForgeKey(cfg, target.Name), Member: target.Name}
-			if forgeCheck.Forge.Host != "" {
-				auth.Name += " " + forgeCheck.Forge.Host
-			}
-			if forgeCheck.Err != nil {
-				var unknown *forgeAuthenticationUnknownError
-				if errors.As(forgeCheck.Err, &unknown) {
-					auth.Status = "info"
-					auth.Detail = "Forge kind or authentication is unknown" + suffix + ": " + forgeCheck.Err.Error()
-					auth.Action = "Posse will resolve forge access when a Task needs this repository."
-				} else {
-					auth.Status = "warn"
-					auth.Detail = "Pull requests cannot be verified or opened" + suffix + ": " + forgeCheck.Err.Error()
-					auth.Action = "Configure an origin remote and its forge, then authenticate gh or glab for that host."
-				}
-				var authErr *forgeAuthenticationError
-				if errors.As(forgeCheck.Err, &authErr) {
-					auth.Action = "Run `" + authErr.CLI + " auth login --hostname " + authErr.Host + "`."
-				}
-				var probeErr *axi.Error
-				if errors.As(forgeCheck.Err, &probeErr) && len(probeErr.Help) > 0 {
-					auth.Action = strings.Join(probeErr.Help, " ")
-				}
-			}
-			checks = append(checks, auth)
-		}
-	}
-	return checks
+func (s *Service) readiness(ctx context.Context, _ *store.DB, _ store.Project, cfg config.Config) ([]readinessGap, error) {
+	return projectReadiness(cfg, s.machineSetupCheck(ctx)), nil
 }
 
 // Reuse setup's read-only plan so readiness notices missing or changed assets,
