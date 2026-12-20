@@ -721,6 +721,3 @@ func tomlErrorKey(err error) string {
 	}
 	return "config"
 }
-
-// EqualConfig is useful in tests that verify deep merge and map isolation.
-func EqualConfig(left, right Config) bool { return reflect.DeepEqual(left, right) }

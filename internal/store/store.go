@@ -2045,12 +2045,6 @@ func (task Task) Observation() TaskObservation {
 	}
 }
 
-// ObservedState reports whether reconcile records an agent observation for a
-// Task in this state.
-func ObservedState(state State) bool {
-	return state == StateActive
-}
-
 func (db *DB) UpdateTaskObservation(ctx context.Context, taskID int64, observation TaskObservation) error {
 	ctx, cancel := context.WithTimeout(ctx, ObservationWriteBudget)
 	defer cancel()
