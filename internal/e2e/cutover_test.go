@@ -204,16 +204,24 @@ func cutoverExpectation(t *testing.T, db *sql.DB) cutoverState {
 	members, taskMembers, deliveries, inbox := tableFor("project_repos", "members"), tableFor("task_repos", "task_members"), tableFor("pr_observations", "deliveries"), tableFor("notices", "inbox")
 	nextSeq := `(SELECT COALESCE(MAX(seq),0)+1 FROM tasks WHERE project_id=p.id)`
 	note := `COALESCE(json_extract(e.data_json,'$.note'), e.name, '')`
+	memberCount := queryInt(t, db, `SELECT COUNT(*) FROM `+members)
+	if members == "project_repos" {
+		memberCount += queryInt(t, db, `SELECT COUNT(*) FROM projects WHERE kind='repo'`)
+	}
 	if members == "members" {
 		nextSeq, note = "p.next_seq", `COALESCE(json_extract(e.data_json,'$.note'), '')`
 	}
 	open := `SELECT id FROM tasks WHERE state<>'closed'`
+	taskMemberRows := `SELECT task_id||':'||repo||':'||worktree_path FROM ` + taskMembers + ` WHERE task_id IN (` + open + `)`
+	if taskMembers == "task_repos" {
+		taskMemberRows += ` UNION ALL SELECT t.id||':'||p.name||':'||t.worktree_path FROM tasks t JOIN projects p ON p.id=t.project_id WHERE p.kind='repo' AND t.state<>'closed'`
+	}
 	return cutoverState{
 		projects:    queryInt(t, db, `SELECT COUNT(*) FROM projects`),
-		members:     queryInt(t, db, `SELECT COUNT(*) FROM `+members),
+		members:     memberCount,
 		nextSeq:     queryStrings(t, db, `SELECT p.name||'='||`+nextSeq+` FROM projects p ORDER BY p.name`),
 		openTasks:   queryStrings(t, db, `SELECT p.name||'/t'||t.seq||':'||t.type||':'||t.title FROM tasks t JOIN projects p ON p.id=t.project_id WHERE t.state<>'closed' ORDER BY p.name, t.seq`),
-		taskMembers: queryStrings(t, db, `SELECT task_id||':'||repo||':'||worktree_path FROM `+taskMembers+` WHERE task_id IN (`+open+`) ORDER BY 1`),
+		taskMembers: queryStrings(t, db, taskMemberRows+` ORDER BY 1`),
 		signals: queryStrings(t, db, `SELECT e.task_id||':'||e.kind||':'||`+note+`||':'||json_remove(e.data_json,'$.note') FROM events e
 			WHERE e.task_id IN (`+open+`) AND e.id IN (SELECT MAX(id) FROM events WHERE kind IN ('done','ask','fail') GROUP BY task_id, kind) ORDER BY e.id`),
 		launches: queryStrings(t, db, `SELECT task_id||':'||command||':'||state FROM actions WHERE task_id IN (`+open+`)

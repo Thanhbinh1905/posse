@@ -742,6 +742,14 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'posse:' || ? || ':t' ||
 	if err != nil {
 		return 0, 0, err
 	}
+	var memberName string
+	if err := tx.QueryRowContext(ctx, `SELECT name FROM members WHERE project_id=? AND path='.' AND status='active'`, projectID).Scan(&memberName); err == nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO task_members(task_id,repo,worktree_path,base_ref,target_branch,landing_mode,state,gated_sha,pr_url,landed_ref,updated_at) VALUES(?,?,?,?,?,?,'open',?,?,?,?)`, id, memberName, task.WorktreePath, task.BaseRef, task.TargetBranch, task.MergeMode, task.GatedSHA, task.PRURL, task.MergedRef, now); err != nil {
+			return 0, 0, err
+		}
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return 0, 0, err
+	}
 	if _, err := tx.ExecContext(ctx, `UPDATE projects SET next_seq=? WHERE id=?`, seq+1, projectID); err != nil {
 		return 0, 0, err
 	}
@@ -874,8 +882,19 @@ func mustTaskSequence(taskID string) int {
 }
 
 func (db *DB) SetTaskWorktree(ctx context.Context, taskID int64, path string) error {
-	_, err := db.ExecContext(ctx, `UPDATE tasks SET worktree_path=?,updated_at=? WHERE id=?`, path, time.Now().UnixMilli(), taskID)
-	return err
+	tx, err := db.beginTxWithRetry(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	now := time.Now().UnixMilli()
+	if _, err := tx.ExecContext(ctx, `UPDATE tasks SET worktree_path=?,updated_at=? WHERE id=?`, path, now, taskID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE task_members SET worktree_path=?,updated_at=? WHERE task_id=? AND repo=(SELECT p.name FROM projects p JOIN tasks t ON t.project_id=p.id WHERE t.id=? AND p.kind='repo')`, path, now, taskID, taskID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (db *DB) UpdateTaskWorkspace(ctx context.Context, taskID int64, workspaceID, paneID string) error {
@@ -890,10 +909,19 @@ func (db *DB) UpdateTaskAgentServerGeneration(ctx context.Context, taskID int64,
 }
 
 func (db *DB) SetTaskGatedSHA(ctx context.Context, taskID int64, sha string) error {
-	if _, err := db.ExecContext(ctx, `UPDATE tasks SET gated_sha=?,updated_at=? WHERE id=? AND state='active'`, sha, time.Now().UnixMilli(), taskID); err != nil {
+	tx, err := db.beginTxWithRetry(ctx)
+	if err != nil {
 		return err
 	}
-	return nil
+	defer tx.Rollback()
+	now := time.Now().UnixMilli()
+	if _, err := tx.ExecContext(ctx, `UPDATE tasks SET gated_sha=?,updated_at=? WHERE id=? AND state='active'`, sha, now, taskID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE task_members SET gated_sha=?,state=CASE WHEN ?='' THEN 'open' ELSE 'gated' END,updated_at=? WHERE task_id=? AND repo=(SELECT p.name FROM projects p JOIN tasks t ON t.project_id=p.id WHERE t.id=? AND p.kind='repo')`, sha, sha, now, taskID, taskID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 type Project struct {
@@ -998,8 +1026,13 @@ func (db *DB) ClearLead(ctx context.Context, projectID int64) error {
 }
 
 func (db *DB) CreateProject(ctx context.Context, name, root, defaultBranch string) (Project, error) {
+	tx, err := db.beginTxWithRetry(ctx)
+	if err != nil {
+		return Project{}, err
+	}
+	defer tx.Rollback()
 	now := time.Now().UnixMilli()
-	result, err := db.queries.InsertProject(ctx, dbgen.InsertProjectParams{Name: name, Root: root, DefaultBranch: defaultBranch, CreatedAt: now, LastActivityAt: now})
+	result, err := tx.ExecContext(ctx, `INSERT INTO projects(name,root,created_at,last_activity_at) VALUES(?,?,?,?)`, name, root, now, now)
 	if err != nil {
 		return Project{}, err
 	}
@@ -1007,8 +1040,13 @@ func (db *DB) CreateProject(ctx context.Context, name, root, defaultBranch strin
 	if err != nil {
 		return Project{}, err
 	}
-	project := Project{ID: id, Name: name, Root: root, DefaultBranch: defaultBranch, Kind: ProjectKindRepo, Status: "active", CreatedAt: now, LastActivityAt: now}
-	return project, nil
+	if _, err := tx.ExecContext(ctx, `INSERT INTO members(project_id,name,path,default_branch,origin_host,status,created_at,updated_at) VALUES(?,?,'.',?,'','active',?,?)`, id, name, defaultBranch, now, now); err != nil {
+		return Project{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Project{}, err
+	}
+	return Project{ID: id, Name: name, Root: root, DefaultBranch: defaultBranch, Kind: ProjectKindRepo, Status: "active", CreatedAt: now, LastActivityAt: now}, nil
 }
 
 // IsDown reports that the User stopped this Project with `posse down`.
@@ -1038,7 +1076,18 @@ func (db *DB) SetProjectWorkspace(ctx context.Context, projectID int64, workspac
 }
 
 func (db *DB) MoveProject(ctx context.Context, projectID int64, newRoot, defaultBranch string) error {
-	return db.queries.MoveProject(ctx, dbgen.MoveProjectParams{Root: newRoot, DefaultBranch: defaultBranch, LastActivityAt: time.Now().UnixMilli(), ID: projectID})
+	tx, err := db.beginTxWithRetry(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := db.queries.WithTx(tx.Tx).MoveProject(ctx, dbgen.MoveProjectParams{Root: newRoot, LastActivityAt: time.Now().UnixMilli(), ID: projectID}); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE members SET default_branch=?, updated_at=? WHERE project_id=? AND path='.'`, defaultBranch, time.Now().UnixMilli(), projectID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (db *DB) ActiveWorkerCount(ctx context.Context, projectID int64) (int, error) {
@@ -1055,7 +1104,19 @@ func activeWorkerCount(ctx context.Context, q *dbgen.Queries, projectID, exclude
 }
 
 func (db *DB) UpdateTaskLaunch(ctx context.Context, taskID int64, worktreePath, workspaceID, paneID, paneLabel, agentName string) error {
-	return db.queries.UpdateTaskLaunch(ctx, dbgen.UpdateTaskLaunchParams{WorktreePath: worktreePath, HerdrWorkspaceID: workspaceID, PaneID: paneID, PaneLabel: paneLabel, AgentName: agentName, UpdatedAt: time.Now().UnixMilli(), ID: taskID})
+	tx, err := db.beginTxWithRetry(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	now := time.Now().UnixMilli()
+	if err := db.queries.WithTx(tx.Tx).UpdateTaskLaunch(ctx, dbgen.UpdateTaskLaunchParams{WorktreePath: worktreePath, HerdrWorkspaceID: workspaceID, PaneID: paneID, PaneLabel: paneLabel, AgentName: agentName, UpdatedAt: now, ID: taskID}); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE task_members SET worktree_path=?,updated_at=? WHERE task_id=? AND repo=(SELECT p.name FROM projects p JOIN tasks t ON t.project_id=p.id WHERE t.id=? AND p.kind='repo')`, worktreePath, now, taskID, taskID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (db *DB) ChangeTaskProfile(ctx context.Context, taskID int64, oldProfile, newProfile string) error {
@@ -1145,6 +1206,9 @@ func (db *DB) Declare(ctx context.Context, task Task, d Declaration) (int64, err
 	pr, _ := d.Data["pr_url"].(string)
 	head, _ := d.Data["gated_head"].(string)
 	if _, err := tx.ExecContext(ctx, `UPDATE tasks SET updated_at=?, pr_url=COALESCE(NULLIF(?,''),pr_url), gated_sha=COALESCE(NULLIF(?,''),gated_sha) WHERE id=?`, now, pr, head, task.ID); err != nil {
+		return 0, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE task_members SET updated_at=?, pr_url=COALESCE(NULLIF(?,''),pr_url), gated_sha=COALESCE(NULLIF(?,''),gated_sha) WHERE task_id=? AND repo=(SELECT p.name FROM projects p JOIN tasks t ON t.project_id=p.id WHERE t.id=? AND p.kind='repo')`, now, pr, head, task.ID, task.ID); err != nil {
 		return 0, err
 	}
 	summary := d.Summary
@@ -1659,40 +1723,47 @@ func (db *DB) ReleaseExpiredDeliveryClaims(ctx context.Context, before int64) er
 	return err
 }
 
+const projectColumns = `p.id,p.name,p.root,p.kind,CAST(COALESCE((SELECT default_branch FROM members WHERE project_id=p.id AND path='.'),'') AS TEXT),
+ p.herdr_workspace_id,p.lead_pane_id,p.lead_label,p.lead_absent_since,p.lead_launches,p.status,p.down_at,p.created_at,p.last_activity_at`
+
 func (db *DB) ProjectByRoot(ctx context.Context, root string) (Project, error) {
-	row, err := db.queries.ProjectByRoot(ctx, root)
-	return projectFromDB(row), err
+	return scanProject(db.QueryRowContext(ctx, `SELECT `+projectColumns+` FROM projects p WHERE p.root=?`, root))
 }
 
 func (db *DB) ProjectByName(ctx context.Context, name string) (Project, error) {
-	row, err := db.queries.ProjectByName(ctx, name)
-	return projectFromDB(row), err
+	return scanProject(db.QueryRowContext(ctx, `SELECT `+projectColumns+` FROM projects p WHERE p.name=?`, name))
 }
 
 func (db *DB) ProjectByID(ctx context.Context, id int64) (Project, error) {
-	row, err := db.queries.ProjectByID(ctx, id)
-	return projectFromDB(row), err
+	return scanProject(db.QueryRowContext(ctx, `SELECT `+projectColumns+` FROM projects p WHERE p.id=?`, id))
 }
 
 func (db *DB) ProjectByLeadPane(ctx context.Context, paneID string) (Project, error) {
-	row, err := db.queries.ProjectByLeadPane(ctx, paneID)
-	return projectFromDB(row), err
+	return scanProject(db.QueryRowContext(ctx, `SELECT `+projectColumns+` FROM projects p WHERE p.lead_pane_id=?`, paneID))
 }
 
 func (db *DB) Projects(ctx context.Context) ([]Project, error) {
-	rows, err := db.queries.Projects(ctx)
+	rows, err := db.QueryContext(ctx, `SELECT `+projectColumns+` FROM projects p ORDER BY p.name`)
 	if err != nil {
 		return nil, err
 	}
-	projects := make([]Project, 0, len(rows))
-	for _, row := range rows {
-		projects = append(projects, projectFromDB(row))
+	defer rows.Close()
+	projects := make([]Project, 0)
+	for rows.Next() {
+		project, err := scanProject(rows)
+		if err != nil {
+			return nil, err
+		}
+		projects = append(projects, project)
 	}
-	return projects, nil
+	return projects, rows.Err()
 }
 
-func projectFromDB(row dbgen.Project) Project {
-	return Project{ID: row.ID, Name: row.Name, Root: row.Root, DefaultBranch: row.DefaultBranch, Kind: row.Kind, HerdrWorkspaceID: row.HerdrWorkspaceID, LeadPaneID: row.LeadPaneID, LeadLabel: row.LeadLabel, LeadLaunches: int(row.LeadLaunches), LeadAbsentSince: row.LeadAbsentSince, Status: row.Status, DownAt: row.DownAt, CreatedAt: row.CreatedAt, LastActivityAt: row.LastActivityAt}
+func scanProject(row interface{ Scan(...any) error }) (Project, error) {
+	var project Project
+	err := row.Scan(&project.ID, &project.Name, &project.Root, &project.Kind, &project.DefaultBranch, &project.HerdrWorkspaceID,
+		&project.LeadPaneID, &project.LeadLabel, &project.LeadAbsentSince, &project.LeadLaunches, &project.Status, &project.DownAt, &project.CreatedAt, &project.LastActivityAt)
+	return project, err
 }
 
 type AmbiguousTaskName struct {

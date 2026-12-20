@@ -12,8 +12,8 @@ INSERT INTO tasks(
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: InsertProject :execresult
-INSERT INTO projects(name, root, default_branch, status, created_at, last_activity_at)
-VALUES (?, ?, ?, 'active', ?, ?);
+INSERT INTO projects(name, root, status, created_at, last_activity_at)
+VALUES (?, ?, 'active', ?, ?);
 
 -- name: SetProjectLead :exec
 UPDATE projects SET herdr_workspace_id = ?, lead_pane_id = ?, lead_label = ?,
@@ -29,7 +29,7 @@ UPDATE projects SET down_at = ? WHERE id = ?;
 UPDATE projects SET lead_pane_id = '', lead_label = '', lead_absent_since = 0 WHERE id = ? AND down_at != 0;
 
 -- name: MoveProject :exec
-UPDATE projects SET root = ?, default_branch = ?, status = 'active', last_activity_at = ? WHERE id = ?;
+UPDATE projects SET root = ?, status = 'active', last_activity_at = ? WHERE id = ?;
 
 -- name: ActiveWorkerCount :one
 SELECT COUNT(*) FROM tasks
@@ -106,21 +106,6 @@ FROM inbox WHERE project_id = ? AND acked_at IS NULL ORDER BY id;
 
 -- name: OpenNoticeCount :one
 SELECT COUNT(*) FROM inbox WHERE project_id = ? AND acked_at IS NULL;
-
--- name: ProjectByRoot :one
-SELECT * FROM projects WHERE root = ?;
-
--- name: ProjectByName :one
-SELECT * FROM projects WHERE name = ?;
-
--- name: ProjectByID :one
-SELECT * FROM projects WHERE id = ?;
-
--- name: ProjectByLeadPane :one
-SELECT * FROM projects WHERE lead_pane_id = ?;
-
--- name: Projects :many
-SELECT * FROM projects ORDER BY name;
 
 -- name: Task :one
 SELECT * FROM tasks

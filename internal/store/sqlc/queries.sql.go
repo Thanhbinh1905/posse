@@ -125,14 +125,13 @@ func (q *Queries) InsertNotice(ctx context.Context, arg InsertNoticeParams) (sql
 }
 
 const insertProject = `-- name: InsertProject :execresult
-INSERT INTO projects(name, root, default_branch, status, created_at, last_activity_at)
-VALUES (?, ?, ?, 'active', ?, ?)
+INSERT INTO projects(name, root, status, created_at, last_activity_at)
+VALUES (?, ?, 'active', ?, ?)
 `
 
 type InsertProjectParams struct {
 	Name           string
 	Root           string
-	DefaultBranch  string
 	CreatedAt      int64
 	LastActivityAt int64
 }
@@ -141,7 +140,6 @@ func (q *Queries) InsertProject(ctx context.Context, arg InsertProjectParams) (s
 	return q.db.ExecContext(ctx, insertProject,
 		arg.Name,
 		arg.Root,
-		arg.DefaultBranch,
 		arg.CreatedAt,
 		arg.LastActivityAt,
 	)
@@ -438,23 +436,17 @@ func (q *Queries) MergedTaskCandidates(ctx context.Context, projectID int64) ([]
 }
 
 const moveProject = `-- name: MoveProject :exec
-UPDATE projects SET root = ?, default_branch = ?, status = 'active', last_activity_at = ? WHERE id = ?
+UPDATE projects SET root = ?, status = 'active', last_activity_at = ? WHERE id = ?
 `
 
 type MoveProjectParams struct {
 	Root           string
-	DefaultBranch  string
 	LastActivityAt int64
 	ID             int64
 }
 
 func (q *Queries) MoveProject(ctx context.Context, arg MoveProjectParams) error {
-	_, err := q.db.ExecContext(ctx, moveProject,
-		arg.Root,
-		arg.DefaultBranch,
-		arg.LastActivityAt,
-		arg.ID,
-	)
+	_, err := q.db.ExecContext(ctx, moveProject, arg.Root, arg.LastActivityAt, arg.ID)
 	return err
 }
 
@@ -648,167 +640,6 @@ func (q *Queries) OpenTaskSummaries(ctx context.Context, projectID int64) ([]Ope
 			&i.Title,
 			&i.ShortName,
 			&i.State,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const projectByID = `-- name: ProjectByID :one
-SELECT id, name, root, kind, default_branch, herdr_workspace_id, lead_pane_id, lead_label, lead_absent_since, lead_launches, lead_harness, lead_session, status, down_at, next_seq, created_at, last_activity_at FROM projects WHERE id = ?
-`
-
-func (q *Queries) ProjectByID(ctx context.Context, id int64) (Project, error) {
-	row := q.db.QueryRowContext(ctx, projectByID, id)
-	var i Project
-	err := row.Scan(
-		&i.ID,
-		&i.Name,
-		&i.Root,
-		&i.Kind,
-		&i.DefaultBranch,
-		&i.HerdrWorkspaceID,
-		&i.LeadPaneID,
-		&i.LeadLabel,
-		&i.LeadAbsentSince,
-		&i.LeadLaunches,
-		&i.LeadHarness,
-		&i.LeadSession,
-		&i.Status,
-		&i.DownAt,
-		&i.NextSeq,
-		&i.CreatedAt,
-		&i.LastActivityAt,
-	)
-	return i, err
-}
-
-const projectByLeadPane = `-- name: ProjectByLeadPane :one
-SELECT id, name, root, kind, default_branch, herdr_workspace_id, lead_pane_id, lead_label, lead_absent_since, lead_launches, lead_harness, lead_session, status, down_at, next_seq, created_at, last_activity_at FROM projects WHERE lead_pane_id = ?
-`
-
-func (q *Queries) ProjectByLeadPane(ctx context.Context, leadPaneID string) (Project, error) {
-	row := q.db.QueryRowContext(ctx, projectByLeadPane, leadPaneID)
-	var i Project
-	err := row.Scan(
-		&i.ID,
-		&i.Name,
-		&i.Root,
-		&i.Kind,
-		&i.DefaultBranch,
-		&i.HerdrWorkspaceID,
-		&i.LeadPaneID,
-		&i.LeadLabel,
-		&i.LeadAbsentSince,
-		&i.LeadLaunches,
-		&i.LeadHarness,
-		&i.LeadSession,
-		&i.Status,
-		&i.DownAt,
-		&i.NextSeq,
-		&i.CreatedAt,
-		&i.LastActivityAt,
-	)
-	return i, err
-}
-
-const projectByName = `-- name: ProjectByName :one
-SELECT id, name, root, kind, default_branch, herdr_workspace_id, lead_pane_id, lead_label, lead_absent_since, lead_launches, lead_harness, lead_session, status, down_at, next_seq, created_at, last_activity_at FROM projects WHERE name = ?
-`
-
-func (q *Queries) ProjectByName(ctx context.Context, name string) (Project, error) {
-	row := q.db.QueryRowContext(ctx, projectByName, name)
-	var i Project
-	err := row.Scan(
-		&i.ID,
-		&i.Name,
-		&i.Root,
-		&i.Kind,
-		&i.DefaultBranch,
-		&i.HerdrWorkspaceID,
-		&i.LeadPaneID,
-		&i.LeadLabel,
-		&i.LeadAbsentSince,
-		&i.LeadLaunches,
-		&i.LeadHarness,
-		&i.LeadSession,
-		&i.Status,
-		&i.DownAt,
-		&i.NextSeq,
-		&i.CreatedAt,
-		&i.LastActivityAt,
-	)
-	return i, err
-}
-
-const projectByRoot = `-- name: ProjectByRoot :one
-SELECT id, name, root, kind, default_branch, herdr_workspace_id, lead_pane_id, lead_label, lead_absent_since, lead_launches, lead_harness, lead_session, status, down_at, next_seq, created_at, last_activity_at FROM projects WHERE root = ?
-`
-
-func (q *Queries) ProjectByRoot(ctx context.Context, root string) (Project, error) {
-	row := q.db.QueryRowContext(ctx, projectByRoot, root)
-	var i Project
-	err := row.Scan(
-		&i.ID,
-		&i.Name,
-		&i.Root,
-		&i.Kind,
-		&i.DefaultBranch,
-		&i.HerdrWorkspaceID,
-		&i.LeadPaneID,
-		&i.LeadLabel,
-		&i.LeadAbsentSince,
-		&i.LeadLaunches,
-		&i.LeadHarness,
-		&i.LeadSession,
-		&i.Status,
-		&i.DownAt,
-		&i.NextSeq,
-		&i.CreatedAt,
-		&i.LastActivityAt,
-	)
-	return i, err
-}
-
-const projects = `-- name: Projects :many
-SELECT id, name, root, kind, default_branch, herdr_workspace_id, lead_pane_id, lead_label, lead_absent_since, lead_launches, lead_harness, lead_session, status, down_at, next_seq, created_at, last_activity_at FROM projects ORDER BY name
-`
-
-func (q *Queries) Projects(ctx context.Context) ([]Project, error) {
-	rows, err := q.db.QueryContext(ctx, projects)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []Project{}
-	for rows.Next() {
-		var i Project
-		if err := rows.Scan(
-			&i.ID,
-			&i.Name,
-			&i.Root,
-			&i.Kind,
-			&i.DefaultBranch,
-			&i.HerdrWorkspaceID,
-			&i.LeadPaneID,
-			&i.LeadLabel,
-			&i.LeadAbsentSince,
-			&i.LeadLaunches,
-			&i.LeadHarness,
-			&i.LeadSession,
-			&i.Status,
-			&i.DownAt,
-			&i.NextSeq,
-			&i.CreatedAt,
-			&i.LastActivityAt,
 		); err != nil {
 			return nil, err
 		}

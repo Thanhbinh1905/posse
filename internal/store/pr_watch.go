@@ -41,7 +41,11 @@ func (db *DB) RecordPRObservation(ctx context.Context, observation PRObservation
 	}
 	landed := false
 	if effect.MergedRef != "" && current.State == StateActive && current.MergedRef == "" {
-		if _, err := tx.ExecContext(ctx, `UPDATE tasks SET landed_ref=?, updated_at=? WHERE id=?`, effect.MergedRef, time.Now().UnixMilli(), observation.TaskID); err != nil {
+		now := time.Now().UnixMilli()
+		if _, err := tx.ExecContext(ctx, `UPDATE tasks SET landed_ref=?, updated_at=? WHERE id=?`, effect.MergedRef, now, observation.TaskID); err != nil {
+			return false, err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE task_members SET landed_ref=?,state='merged',updated_at=? WHERE task_id=? AND repo=(SELECT p.name FROM projects p JOIN tasks t ON t.project_id=p.id WHERE t.id=? AND p.kind='repo')`, effect.MergedRef, now, observation.TaskID, observation.TaskID); err != nil {
 			return false, err
 		}
 		landed = true

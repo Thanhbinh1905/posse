@@ -71,7 +71,7 @@ func (p Project) IsDirectory() bool { return p.Kind == ProjectKindDirectory }
 // CreateDirectoryProject registers an explicit local folder without Git metadata.
 func (db *DB) CreateDirectoryProject(ctx context.Context, name, root string) (Project, error) {
 	now := time.Now().UnixMilli()
-	result, err := db.ExecContext(ctx, `INSERT INTO projects(name, root, default_branch, kind, status, created_at, last_activity_at) VALUES (?, ?, '', ?, 'active', ?, ?)`, name, root, ProjectKindDirectory, now, now)
+	result, err := db.ExecContext(ctx, `INSERT INTO projects(name, root, kind, status, created_at, last_activity_at) VALUES (?, ?, ?, 'active', ?, ?)`, name, root, ProjectKindDirectory, now, now)
 	if err != nil {
 		return Project{}, err
 	}
@@ -91,7 +91,7 @@ func (db *DB) CreateWorkspaceProject(ctx context.Context, name, root string, rep
 	}
 	defer tx.Rollback()
 	now := time.Now().UnixMilli()
-	result, err := tx.ExecContext(ctx, `INSERT INTO projects(name, root, default_branch, kind, status, created_at, last_activity_at) VALUES (?, ?, '', ?, 'active', ?, ?)`, name, root, ProjectKindWorkspace, now, now)
+	result, err := tx.ExecContext(ctx, `INSERT INTO projects(name, root, kind, status, created_at, last_activity_at) VALUES (?, ?, ?, 'active', ?, ?)`, name, root, ProjectKindWorkspace, now, now)
 	if err != nil {
 		return Project{}, err
 	}
@@ -129,7 +129,7 @@ func (db *DB) ConvertDirectoryProject(ctx context.Context, projectID int64, kind
 		return ErrDirectoryProjectBusy
 	}
 	now := time.Now().UnixMilli()
-	result, err := tx.ExecContext(ctx, `UPDATE projects SET kind=?, default_branch=?, last_activity_at=? WHERE id=? AND kind=?`, kind, defaultBranch, now, projectID, ProjectKindDirectory)
+	result, err := tx.ExecContext(ctx, `UPDATE projects SET kind=?, last_activity_at=? WHERE id=? AND kind=?`, kind, now, projectID, ProjectKindDirectory)
 	if err != nil {
 		return err
 	}

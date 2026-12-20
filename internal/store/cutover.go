@@ -98,14 +98,16 @@ func TableCounts(ctx context.Context, path string) (map[string]int64, error) {
 var importSQL = []string{
 	`CREATE TEMP TABLE kept_tasks AS SELECT id FROM old.tasks WHERE state <> 'closed'
 	 UNION SELECT id FROM old.tasks WHERE type = 'review' AND reviews_task_id IN (SELECT id FROM old.tasks WHERE state <> 'closed')`,
-	`INSERT INTO projects(id, name, root, kind, default_branch, herdr_workspace_id, lead_pane_id, lead_label, lead_absent_since,
+	`INSERT INTO projects(id, name, root, kind, herdr_workspace_id, lead_pane_id, lead_label, lead_absent_since,
 	   lead_launches, lead_harness, lead_session, status, down_at, next_seq, created_at, last_activity_at)
-	 SELECT p.id, p.name, p.root, p.kind, p.default_branch, p.herdr_workspace_id, p.lead_pane_id, p.lead_label, p.lead_absent_since,
+	 SELECT p.id, p.name, p.root, p.kind, p.herdr_workspace_id, p.lead_pane_id, p.lead_label, p.lead_absent_since,
 	   p.lead_launches, COALESCE(r.lead_agent_kind, ''), COALESCE(r.lead_agent_session, ''), p.status, p.down_at,
 	   COALESCE((SELECT MAX(seq) FROM old.tasks t WHERE t.project_id = p.id), 0) + 1, p.created_at, p.last_activity_at
 	 FROM old.projects p LEFT JOIN old.project_runtime r ON r.project_id = p.id`,
-	`INSERT INTO members(id, project_id, name, path, default_branch, origin_host, status, created_at, updated_at)
-	 SELECT id, project_id, name, path, default_branch, origin_host, status, created_at, updated_at FROM old.project_repos`,
+	`INSERT INTO members(project_id, name, path, default_branch, origin_host, status, created_at, updated_at)
+	 SELECT project_id, name, path, default_branch, origin_host, status, created_at, updated_at FROM old.project_repos
+	 UNION ALL
+	 SELECT id, name, '.', default_branch, '', 'active', created_at, last_activity_at FROM old.projects WHERE kind = 'repo'`,
 	`INSERT INTO tasks(id, project_id, seq, type, reviews_task_id, title, state, close_reason, profile, harness, model, skills_json, dispatch_rule,
 	   landing_mode, autonomy_review, autonomy_land, plan_json, plan_revision, queue_priority, branch, base_ref, target_branch, worktree_path,
 	   herdr_workspace_id, pane_id, pane_label, short_name, agent_name, agent_session, agent_session_kind,
@@ -123,6 +125,11 @@ var importSQL = []string{
 	`INSERT INTO task_members(id, task_id, repo, worktree_path, base_ref, target_branch, landing_mode, state, gated_sha, pr_url, landed_ref, updated_at)
 	 SELECT id, task_id, repo, worktree_path, base_ref, target_branch, landing_mode, state, gated_sha, pr_url, landed_ref, updated_at
 	 FROM old.task_repos WHERE task_id IN (SELECT id FROM kept_tasks)`,
+	`INSERT INTO task_members(task_id, repo, worktree_path, base_ref, target_branch, landing_mode, state, gated_sha, pr_url, landed_ref, updated_at)
+	 SELECT t.id, p.name, t.worktree_path, t.base_ref, t.target_branch, t.landing_mode,
+	   CASE WHEN t.landed_ref <> '' THEN 'merged' WHEN t.gated_sha <> '' THEN 'gated' ELSE 'open' END,
+	   t.gated_sha, t.pr_url, t.landed_ref, t.updated_at
+	 FROM tasks t JOIN projects p ON p.id=t.project_id WHERE p.kind='repo' AND t.state<>'closed'`,
 	`INSERT INTO actions(id, project_id, task_id, command, state, step, owner_pid, owner_boot_id, owner_start_time, payload_json, attempts,
 	   created_at, updated_at, finished_at)
 	 SELECT id, project_id, task_id, command, state, step, owner_pid, owner_boot_id, owner_start_time, payload_json, attempts,

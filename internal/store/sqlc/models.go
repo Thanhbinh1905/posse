@@ -8,26 +8,6 @@ import (
 	"database/sql"
 )
 
-type Project struct {
-	ID               int64
-	Name             string
-	Root             string
-	Kind             string
-	DefaultBranch    string
-	HerdrWorkspaceID string
-	LeadPaneID       string
-	LeadLabel        string
-	LeadAbsentSince  int64
-	LeadLaunches     int64
-	LeadHarness      string
-	LeadSession      string
-	Status           string
-	DownAt           int64
-	NextSeq          int64
-	CreatedAt        int64
-	LastActivityAt   int64
-}
-
 type Task struct {
 	ID                   int64
 	ProjectID            int64
