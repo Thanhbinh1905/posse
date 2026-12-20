@@ -53,24 +53,6 @@ func reviewIdentityFixture(t *testing.T) *prLifecycleFixture {
 	return fixture
 }
 
-func waitForReviewIdentityAgent(t *testing.T, fixture *prLifecycleFixture, paneID string) {
-	t.Helper()
-	if !waitForCondition(5*time.Second, func() bool {
-		data, err := os.ReadFile(filepath.Join(fixture.root, "review-identity-ready.log"))
-		if err != nil {
-			return false
-		}
-		for _, line := range strings.Split(string(data), "\n") {
-			if strings.HasPrefix(line, paneID+"\t") {
-				return true
-			}
-		}
-		return false
-	}) {
-		t.Fatalf("fake review agent did not become ready for pane %s", paneID)
-	}
-}
-
 func startReviewIdentityTask(t *testing.T, fixture *prLifecycleFixture, title, profile, reviewOf string) (int, string) {
 	t.Helper()
 	taskType := "change"
