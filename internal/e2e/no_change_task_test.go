@@ -15,23 +15,6 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
-func requireFailureCode(t *testing.T, failed bool, output, want string) {
-	t.Helper()
-	if !failed || !strings.Contains(output, want) {
-		t.Fatalf("want failure containing %q, got failed=%t output=%s", want, failed, output)
-	}
-}
-
-func runPosseExpectingFailure(t *testing.T, f *workerTabsFixture, dir string, env []string, want string, args ...string) {
-	t.Helper()
-	command := exec.Command(f.binary, args...)
-	command.Dir, command.Env = dir, env
-	output, err := command.CombinedOutput()
-	if err == nil || !strings.Contains(string(output), want) {
-		t.Fatalf("posse %v: want failure containing %q, got err=%v output=%s", args, want, err, output)
-	}
-}
-
 func workerSignalEnv(f *workerTabsFixture, task store.Task) []string {
 	env := setEnv(setEnv(f.env, "HERDR_ENV", "1"), "HERDR_PANE_ID", task.PaneID)
 	return env
