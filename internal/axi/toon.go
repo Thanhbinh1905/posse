@@ -7,7 +7,6 @@ import (
 	"io"
 	"math/big"
 	"reflect"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -25,69 +24,48 @@ type Object []Field
 // Row renders a single tabular record inline under its field name.
 type Row []Field
 
-type ToonOptions struct {
-	Delimiter  rune
-	IndentSize int
-}
-
 func Encode(value any) (string, error) {
-	return EncodeWithOptions(value, ToonOptions{})
-}
-
-func EncodeWithOptions(value any, options ToonOptions) (string, error) {
-	if options.Delimiter == 0 {
-		options.Delimiter = ','
-	}
-	if options.Delimiter != ',' && options.Delimiter != '\t' && options.Delimiter != '|' {
-		return "", fmt.Errorf("unsupported TOON delimiter %q", options.Delimiter)
-	}
-	if options.IndentSize == 0 {
-		options.IndentSize = 2
-	}
-	if options.IndentSize < 1 || options.IndentSize > 8 {
-		return "", fmt.Errorf("indent size must be between 1 and 8")
-	}
 	v, err := normalize(value)
 	if err != nil {
 		return "", err
 	}
-	lines, err := renderRoot(v, options)
+	lines, err := renderRoot(v)
 	if err != nil {
 		return "", err
 	}
 	return strings.Join(lines, "\n"), nil
 }
 
-func renderRoot(value any, options ToonOptions) ([]string, error) {
+func renderRoot(value any) ([]string, error) {
 	switch v := value.(type) {
 	case Object:
-		return renderObject(v, 0, false, options)
+		return renderObject(v, 0, false)
 	case []any:
-		return renderArray(v, "", "", 1, options)
+		return renderArray(v, "", "", 1)
 	default:
-		return []string{encodePrimitive(v, options.Delimiter)}, nil
+		return []string{encodePrimitive(v)}, nil
 	}
 }
 
-func renderObject(object Object, depth int, listItem bool, options ToonOptions) ([]string, error) {
+func renderObject(object Object, depth int, listItem bool) ([]string, error) {
 	if len(object) == 0 {
 		if listItem {
-			return []string{indent(depth, options) + "-"}, nil
+			return []string{indent(depth) + "-"}, nil
 		}
 		return nil, nil
 	}
 	lines := make([]string, 0, len(object))
 	for i, field := range object {
-		prefix := indent(depth, options)
+		prefix := indent(depth)
 		childDepth := depth
 		if listItem && i == 0 {
 			prefix += "- "
 			childDepth++
 		} else if listItem {
-			prefix = indent(depth+1, options)
+			prefix = indent(depth + 1)
 			childDepth++
 		}
-		fieldLines, err := renderField(field.Key, field.Value, prefix, childDepth, options)
+		fieldLines, err := renderField(field.Key, field.Value, prefix, childDepth)
 		if err != nil {
 			return nil, err
 		}
@@ -96,14 +74,14 @@ func renderObject(object Object, depth int, listItem bool, options ToonOptions) 
 	return lines, nil
 }
 
-func renderField(key string, value any, prefix string, childDepth int, options ToonOptions) ([]string, error) {
-	keyToken := encodeKey(key, options.Delimiter)
+func renderField(key string, value any, prefix string, childDepth int) ([]string, error) {
+	keyToken := encodeKey(key)
 	switch v := value.(type) {
 	case Object:
 		if len(v) == 0 {
 			return []string{prefix + keyToken + ":"}, nil
 		}
-		children, err := renderObject(v, childDepth+1, false, options)
+		children, err := renderObject(v, childDepth+1, false)
 		if err != nil {
 			return nil, err
 		}
@@ -115,25 +93,25 @@ func renderField(key string, value any, prefix string, childDepth int, options T
 			if !isPrimitive(field.Value) {
 				return nil, fmt.Errorf("inline TOON row field %q is not primitive", field.Key)
 			}
-			headers[index] = encodeKey(field.Key, options.Delimiter)
-			cells[index] = encodeInlineCell(field.Value, options.Delimiter)
+			headers[index] = encodeKey(field.Key)
+			cells[index] = encodeInlineCell(field.Value)
 		}
-		return []string{prefix + keyToken + "{" + strings.Join(headers, string(options.Delimiter)) + "}: " + strings.Join(cells, string(options.Delimiter))}, nil
+		return []string{prefix + keyToken + "{" + strings.Join(headers, ",") + "}: " + strings.Join(cells, ",")}, nil
 	case []any:
-		return renderArray(v, keyToken, prefix, childDepth+1, options)
+		return renderArray(v, keyToken, prefix, childDepth+1)
 	default:
-		return []string{prefix + keyToken + ": " + encodePrimitive(v, options.Delimiter)}, nil
+		return []string{prefix + keyToken + ": " + encodePrimitive(v)}, nil
 	}
 }
 
-func encodeInlineCell(value any, delimiter rune) string {
-	if text, ok := value.(string); ok && strings.ContainsAny(text, " \t") && !quoteString(text, delimiter) {
+func encodeInlineCell(value any) string {
+	if text, ok := value.(string); ok && strings.ContainsAny(text, " \t") && !quoteString(text) {
 		return quote(text)
 	}
-	return encodePrimitive(value, delimiter)
+	return encodePrimitive(value)
 }
 
-func renderArray(values []any, key, prefix string, depth int, options ToonOptions) ([]string, error) {
+func renderArray(values []any, key, prefix string, depth int) ([]string, error) {
 	label := prefix + key
 	if len(values) == 0 {
 		if key == "" {
@@ -141,32 +119,32 @@ func renderArray(values []any, key, prefix string, depth int, options ToonOption
 		}
 		return []string{label + ": []"}, nil
 	}
-	header := label + arrayLength(len(values), options.Delimiter)
+	header := label + arrayLength(len(values))
 	if allPrimitive(values) {
-		return []string{header + ": " + encodePrimitiveList(values, options.Delimiter)}, nil
+		return []string{header + ": " + encodePrimitiveList(values)}, nil
 	}
 	if columns, ok := tabularColumns(values); ok {
-		header += "{" + encodeColumnHeaders(columns, options.Delimiter) + "}"
-		return append([]string{header + ":"}, renderTableRows(values, columns, depth, options)...), nil
+		header += "{" + encodeColumnHeaders(columns) + "}"
+		return append([]string{header + ":"}, renderTableRows(values, columns, depth)...), nil
 	}
-	items, err := renderArrayItems(values, depth, options)
+	items, err := renderArrayItems(values, depth)
 	if err != nil {
 		return nil, err
 	}
 	return append([]string{header + ":"}, items...), nil
 }
 
-func renderArrayItems(values []any, depth int, options ToonOptions) ([]string, error) {
+func renderArrayItems(values []any, depth int) ([]string, error) {
 	var lines []string
 	for _, value := range values {
-		prefix := indent(depth, options) + "- "
+		prefix := indent(depth) + "- "
 		switch v := value.(type) {
 		case Object:
 			if len(v) == 0 {
 				lines = append(lines, strings.TrimSuffix(prefix, " "))
 				continue
 			}
-			item, err := renderObject(v, depth, true, options)
+			item, err := renderObject(v, depth, true)
 			if err != nil {
 				return nil, err
 			}
@@ -177,18 +155,18 @@ func renderArrayItems(values []any, depth int, options ToonOptions) ([]string, e
 				continue
 			}
 			if allPrimitive(v) {
-				lines = append(lines, prefix+arrayLength(len(v), options.Delimiter)+": "+encodePrimitiveList(v, options.Delimiter))
+				lines = append(lines, prefix+arrayLength(len(v))+": "+encodePrimitiveList(v))
 				continue
 			}
-			header := prefix + arrayLength(len(v), options.Delimiter) + ":"
-			children, err := renderArrayItems(v, depth+1, options)
+			header := prefix + arrayLength(len(v)) + ":"
+			children, err := renderArrayItems(v, depth+1)
 			if err != nil {
 				return nil, err
 			}
 			lines = append(lines, header)
 			lines = append(lines, children...)
 		default:
-			lines = append(lines, prefix+encodePrimitive(v, options.Delimiter))
+			lines = append(lines, prefix+encodePrimitive(v))
 		}
 	}
 	return lines, nil
@@ -255,36 +233,36 @@ func nestedColumnsForKey(values []any, key string) ([]tableColumn, bool) {
 	return tabularColumns(objects)
 }
 
-func encodeColumnHeaders(columns []tableColumn, delimiter rune) string {
+func encodeColumnHeaders(columns []tableColumn) string {
 	parts := make([]string, len(columns))
 	for i, column := range columns {
-		parts[i] = encodeKey(column.key, delimiter)
+		parts[i] = encodeKey(column.key)
 		if len(column.children) > 0 {
-			parts[i] += "{" + encodeColumnHeaders(column.children, delimiter) + "}"
+			parts[i] += "{" + encodeColumnHeaders(column.children) + "}"
 		}
 	}
-	return strings.Join(parts, string(delimiter))
+	return strings.Join(parts, ",")
 }
 
-func renderTableRows(values []any, columns []tableColumn, depth int, options ToonOptions) []string {
+func renderTableRows(values []any, columns []tableColumn, depth int) []string {
 	rows := make([]string, len(values))
 	for i, value := range values {
 		object, _ := value.(Object)
-		cells := flattenTableRow(object, columns, options.Delimiter)
-		rows[i] = indent(depth, options) + strings.Join(cells, string(options.Delimiter))
+		cells := flattenTableRow(object, columns)
+		rows[i] = indent(depth) + strings.Join(cells, ",")
 	}
 	return rows
 }
 
-func flattenTableRow(object Object, columns []tableColumn, delimiter rune) []string {
+func flattenTableRow(object Object, columns []tableColumn) []string {
 	var cells []string
 	for _, column := range columns {
 		value, _ := objectValue(object, column.key)
 		if len(column.children) > 0 {
 			child, _ := value.(Object)
-			cells = append(cells, flattenTableRow(child, column.children, delimiter)...)
+			cells = append(cells, flattenTableRow(child, column.children)...)
 		} else {
-			cells = append(cells, encodePrimitive(value, delimiter))
+			cells = append(cells, encodePrimitive(value))
 		}
 	}
 	return cells
@@ -317,28 +295,24 @@ func isPrimitive(value any) bool {
 	}
 }
 
-func encodePrimitiveList(values []any, delimiter rune) string {
+func encodePrimitiveList(values []any) string {
 	parts := make([]string, len(values))
 	for i, value := range values {
-		parts[i] = encodePrimitive(value, delimiter)
+		parts[i] = encodePrimitive(value)
 	}
-	return strings.Join(parts, string(delimiter))
+	return strings.Join(parts, ",")
 }
 
-func arrayLength(length int, delimiter rune) string {
-	suffix := ""
-	if delimiter != ',' {
-		suffix = string(delimiter)
-	}
-	return "[" + strconv.Itoa(length) + suffix + "]"
+func arrayLength(length int) string {
+	return "[" + strconv.Itoa(length) + "]"
 }
 
-func encodePrimitive(value any, delimiter rune) string {
+func encodePrimitive(value any) string {
 	switch v := value.(type) {
 	case nil:
 		return "null"
 	case string:
-		if quoteString(v, delimiter) {
+		if quoteString(v) {
 			return quote(v)
 		}
 		return v
@@ -355,10 +329,10 @@ func encodePrimitive(value any, delimiter rune) string {
 	}
 }
 
-func quoteString(value string, delimiter rune) bool {
+func quoteString(value string) bool {
 	if value == "" || strings.Trim(value, " \t\r\n") != value || value == "true" || value == "false" || value == "null" ||
 		value == "-" || strings.HasPrefix(value, "-") || strings.HasPrefix(value, "#") ||
-		strings.ContainsAny(value, ":\\\"[]{}") || strings.ContainsRune(value, delimiter) || numericLike(value) {
+		strings.ContainsAny(value, ":\\\"[]{}") || strings.ContainsRune(value, ',') || numericLike(value) {
 		return true
 	}
 	for _, r := range value {
@@ -369,9 +343,9 @@ func quoteString(value string, delimiter rune) bool {
 	return false
 }
 
-func quoteKey(value string, delimiter rune) bool {
+func quoteKey(value string) bool {
 	if value == "" || strings.Trim(value, " \t\r\n") != value || strings.ContainsFunc(value, unicode.IsSpace) || strings.ContainsAny(value, ":\\\"[]{}") ||
-		strings.ContainsRune(value, delimiter) || numericLike(value) || strings.HasPrefix(value, "-") || strings.HasPrefix(value, "#") {
+		strings.ContainsRune(value, ',') || numericLike(value) || strings.HasPrefix(value, "-") || strings.HasPrefix(value, "#") {
 		return true
 	}
 	for _, r := range value {
@@ -382,8 +356,8 @@ func quoteKey(value string, delimiter rune) bool {
 	return false
 }
 
-func encodeKey(value string, delimiter rune) string {
-	if quoteKey(value, delimiter) {
+func encodeKey(value string) string {
+	if quoteKey(value) {
 		return quote(value)
 	}
 	return value
@@ -475,8 +449,8 @@ func canonicalNumber(value string) string {
 	return result
 }
 
-func indent(depth int, options ToonOptions) string {
-	return strings.Repeat(" ", depth*options.IndentSize)
+func indent(depth int) string {
+	return strings.Repeat(" ", depth*2)
 }
 
 // emptyJSONValue reports whether encoding/json's omitempty drops the value.
@@ -498,50 +472,11 @@ func normalize(value any) (any, error) {
 	}
 	switch v := value.(type) {
 	case Row:
-		out := make(Row, len(v))
-		for i, field := range v {
-			normalized, err := normalize(field.Value)
-			if err != nil {
-				return nil, err
-			}
-			out[i] = Field{Key: field.Key, Value: normalized}
-		}
-		return out, nil
+		return normalizeFields(v, true)
 	case Object:
-		out := make(Object, len(v))
-		for i, field := range v {
-			normalized, err := normalize(field.Value)
-			if err != nil {
-				return nil, err
-			}
-			out[i] = Field{Key: field.Key, Value: normalized}
-		}
-		return out, nil
-	case []any:
-		out := make([]any, len(v))
-		for i := range v {
-			normalized, err := normalize(v[i])
-			if err != nil {
-				return nil, err
-			}
-			out[i] = normalized
-		}
-		return out, nil
+		return normalizeFields(v, false)
 	case map[string]any:
-		keys := make([]string, 0, len(v))
-		for key := range v {
-			keys = append(keys, key)
-		}
-		sort.Strings(keys)
-		out := make(Object, 0, len(keys))
-		for _, key := range keys {
-			normalized, err := normalize(v[key])
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, Field{Key: key, Value: normalized})
-		}
-		return out, nil
+		return normalizeMap(v)
 	case json.RawMessage:
 		return ParseOrderedJSON(bytes.NewReader(v))
 	}
@@ -549,51 +484,44 @@ func normalize(value any) (any, error) {
 		return value, nil
 	}
 	rv := reflect.ValueOf(value)
-	if rv.Kind() == reflect.Pointer {
+	switch rv.Kind() {
+	case reflect.Pointer:
 		if rv.IsNil() {
 			return nil, nil
 		}
 		return normalize(rv.Elem().Interface())
-	}
-	if rv.Kind() == reflect.Struct {
-		typ := rv.Type()
-		out := make(Object, 0, rv.NumField())
+	case reflect.Struct:
+		fields := make(Object, 0, rv.NumField())
 		for i := 0; i < rv.NumField(); i++ {
-			fieldType := typ.Field(i)
-			if fieldType.PkgPath != "" {
+			typ := rv.Type().Field(i)
+			if typ.PkgPath != "" || typ.Tag.Get("json") == "-" {
 				continue
 			}
-			name := fieldType.Name
-			tagParts := strings.Split(fieldType.Tag.Get("json"), ",")
-			if tag := tagParts[0]; tag != "" && tag != "-" {
-				name = tag
+			name, options, _ := strings.Cut(typ.Tag.Get("json"), ",")
+			if name == "" || name == "-" {
+				name = typ.Name
 			}
-			if fieldType.Tag.Get("json") == "-" {
-				continue
-			}
-			if slices.Contains(tagParts[1:], "omitempty") && emptyJSONValue(rv.Field(i)) {
+			if strings.Contains(","+options+",", ",omitempty,") && emptyJSONValue(rv.Field(i)) {
 				continue
 			}
 			field, err := normalize(rv.Field(i).Interface())
 			if err != nil {
 				return nil, err
 			}
-			out = append(out, Field{Key: name, Value: field})
+			fields = append(fields, Field{name, field})
 		}
-		return out, nil
-	}
-	if rv.Kind() == reflect.Slice || rv.Kind() == reflect.Array {
-		out := make([]any, rv.Len())
-		for i := range out {
-			normalized, err := normalize(rv.Index(i).Interface())
+		return fields, nil
+	case reflect.Slice, reflect.Array:
+		values := make([]any, rv.Len())
+		for i := range values {
+			item, err := normalize(rv.Index(i).Interface())
 			if err != nil {
 				return nil, err
 			}
-			out[i] = normalized
+			values[i] = item
 		}
-		return out, nil
-	}
-	if rv.Kind() == reflect.Map {
+		return values, nil
+	case reflect.Map:
 		if rv.IsNil() {
 			return nil, nil
 		}
@@ -602,17 +530,15 @@ func normalize(value any) (any, error) {
 		}
 		keys := rv.MapKeys()
 		sort.Slice(keys, func(i, j int) bool { return keys[i].String() < keys[j].String() })
-		out := make(Object, 0, len(keys))
+		fields := make(Object, 0, len(keys))
 		for _, key := range keys {
-			normalized, err := normalize(rv.MapIndex(key).Interface())
+			field, err := normalize(rv.MapIndex(key).Interface())
 			if err != nil {
 				return nil, err
 			}
-			out = append(out, Field{Key: key.String(), Value: normalized})
+			fields = append(fields, Field{key.String(), field})
 		}
-		return out, nil
-	}
-	switch rv.Kind() {
+		return fields, nil
 	case reflect.String:
 		return rv.String(), nil
 	case reflect.Bool:
@@ -626,10 +552,39 @@ func normalize(value any) (any, error) {
 	case reflect.Float64:
 		return rv.Float(), nil
 	}
-	if isPrimitive(value) {
-		return value, nil
-	}
 	return nil, fmt.Errorf("unsupported TOON value %T", value)
+}
+
+func normalizeFields(fields []Field, row bool) (any, error) {
+	out := make([]Field, len(fields))
+	for i, field := range fields {
+		value, err := normalize(field.Value)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = Field{field.Key, value}
+	}
+	if row {
+		return Row(out), nil
+	}
+	return Object(out), nil
+}
+
+func normalizeMap(value map[string]any) (Object, error) {
+	keys := make([]string, 0, len(value))
+	for key := range value {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	fields := make(Object, 0, len(keys))
+	for _, key := range keys {
+		field, err := normalize(value[key])
+		if err != nil {
+			return nil, err
+		}
+		fields = append(fields, Field{key, field})
+	}
+	return fields, nil
 }
 
 // ParseOrderedJSON decodes JSON while retaining object key order for fixtures.
