@@ -27,7 +27,6 @@ type contractTask struct {
 	Pane        string `json:"pane_id"`
 	Branch      string `json:"branch"`
 	PR          string `json:"pr_url"`
-	Launches    int    `json:"launches"`
 }
 
 func newContractFixture(t *testing.T, mode string) *contractFixture {
