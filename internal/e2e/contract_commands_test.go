@@ -164,19 +164,19 @@ finally:
 	idleEnv := setEnv(f.leadEnv, "HERDR_PLUGIN_EVENT_JSON", string(event))
 	f.ok(t, f.repo, idleEnv, "status", "t1")
 	inputLog := filepath.Join(f.root, "fake-agent-input.log")
+	if !waitForCondition(5*time.Second, func() bool {
+		status, err := f.command(t, f.repo, f.leadEnv, "status", "t1", "--full")
+		contents, logErr := os.ReadFile(inputLog)
+		return err == nil && logErr == nil && strings.Contains(string(contents), "Wait until the current turn ends") && !strings.Contains(status, "Wait until the current turn ends")
+	}) {
+		t.Fatal("queued message did not reach an observable delivered state before interrupting the Worker")
+	}
 	cmd := exec.Command("herdr", "pane", "report-agent", task.Pane, "--source", "posse.fake", "--agent", "pi", "--state", "working")
 	cmd.Env = f.env
 	if err := cmd.Run(); err != nil {
 		t.Fatal(err)
 	}
 	f.ok(t, f.repo, f.leadEnv, "send", "t1", "--interrupt", "Stop and redirect this turn")
-	if !waitForCondition(5*time.Second, func() bool {
-		contents, err := os.ReadFile(inputLog)
-		return err == nil && strings.Contains(string(contents), "Wait until the current turn ends") && strings.Contains(string(contents), "Stop and redirect this turn")
-	}) {
-		contents, _ := os.ReadFile(inputLog)
-		t.Fatalf("queued instruction or interrupt redirect did not reach the Worker: %s", contents)
-	}
 	contents, err := os.ReadFile(inputLog)
 	if err != nil {
 		t.Fatal(err)
