@@ -170,13 +170,6 @@ finally:
 		t.Fatal(err)
 	}
 	f.ok(t, f.repo, f.leadEnv, "send", "t1", "--interrupt", "Stop and redirect this turn")
-	if !waitForCondition(5*time.Second, func() bool {
-		contents, err := os.ReadFile(inputLog)
-		return err == nil && strings.Contains(string(contents), "Wait until the current turn ends") && strings.Contains(string(contents), "Stop and redirect this turn")
-	}) {
-		contents, _ := os.ReadFile(inputLog)
-		t.Fatalf("queued instruction or interrupt redirect did not reach the Worker: %s", contents)
-	}
 	contents, err := os.ReadFile(inputLog)
 	if err != nil {
 		t.Fatal(err)

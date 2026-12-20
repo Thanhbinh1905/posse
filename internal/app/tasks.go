@@ -1570,13 +1570,16 @@ func (s *Service) sendInterrupt(ctx *axi.Context, db *store.DB, project store.Pr
 	}
 	at := currentTime()
 	messageID, err := db.QueueInterruptMessage(ctx.Context, task.ID, body, token, at, at-deliveryClaimTimeout.Milliseconds())
-	if errors.Is(err, store.ErrStateRace) {
+	for deadline := time.Now().Add(10 * time.Second); errors.Is(err, store.ErrMessageDeliveryInProgress) && time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		at = currentTime()
+		messageID, err = db.QueueInterruptMessage(ctx.Context, task.ID, body, token, at, at-deliveryClaimTimeout.Milliseconds())
+	}
+	switch {
+	case errors.Is(err, store.ErrStateRace):
 		return cli.Fail("message_not_ready", "Task stopped accepting Worker instructions before the interrupt message could be queued", "Run `posse status "+taskIDString(task.Seq)+"` to inspect the Task")
-	}
-	if errors.Is(err, store.ErrMessageDeliveryInProgress) {
-		return cli.Fail("message_delivery_uncertain", "another message is already being delivered to this Worker", "Inspect the Worker with `posse status "+taskIDString(task.Seq)+"`, then retry").WithRetry(true)
-	}
-	if err != nil {
+	case errors.Is(err, store.ErrMessageDeliveryInProgress):
+		return cli.Fail("message_not_ready", "A prior message is still being delivered", "Wait for the delivery to finish, then retry the interrupt").WithRetry(true)
+	case err != nil:
 		return err
 	}
 	reservationCtx, stopReservation := keepMessageDeliveryClaimsAlive(ctx.Context, db, task.ID, messageID, token)
@@ -1596,19 +1599,16 @@ func (s *Service) sendInterrupt(ctx *axi.Context, db *store.DB, project store.Pr
 		return s.regenerateProjects(ctx.Context, db)
 	}
 	outcome, err := s.interruptTask(reservationCtx, db, task, cfg, true)
-	if err != nil {
-		return errors.Join(err, cleanupUnsent())
-	}
-	message, err := db.MessageByID(ctx.Context, messageID)
-	if err != nil {
-		return errors.Join(err, cleanupUnsent())
+	message, readErr := db.MessageByID(ctx.Context, messageID)
+	if err != nil || readErr != nil {
+		return errors.Join(err, readErr, cleanupUnsent())
 	}
 	paneID := task.PaneID
 	if outcome.Pane.PaneID != "" {
 		paneID = outcome.Pane.PaneID
 	}
 	delivered, deliveryReason, deliveryErr := s.submitClaimedMessage(reservationCtx, db, task, message, paneID, cfg, token, true)
-	message, readErr := db.MessageByID(ctx.Context, messageID)
+	message, readErr = db.MessageByID(ctx.Context, messageID)
 	if readErr == nil && message.Status == "delivered" {
 		delivered = true
 	}
@@ -1656,11 +1656,11 @@ func (s *Service) sendInterrupt(ctx *axi.Context, db *store.DB, project store.Pr
 	if err := s.regenerateProjects(ctx.Context, db); err != nil {
 		return err
 	}
-	if err := stopReservation(); err != nil {
-		reservationStopped = true
+	err = stopReservation()
+	reservationStopped = true
+	if err != nil {
 		return err
 	}
-	reservationStopped = true
 	help := []any{"Run `posse status " + taskIDString(task.Seq) + "` to inspect the Worker's response"}
 	return ctx.Print(axi.Object{
 		{Key: "task", Value: taskIDString(task.Seq)},
