@@ -1762,7 +1762,7 @@ func (fixture *prLifecycleFixture) writeGraphQLPulls(t *testing.T, pulls ...fake
 	repository := map[string]any{}
 	for _, fake := range pulls {
 		contexts := []any{}
-		if fake.checks == "FAILURE" {
+		if fake.checks == "FAILURE" || fake.checks == "SUCCESS" {
 			name := fake.checkName
 			if name == "" {
 				name = "unit"
@@ -1771,7 +1771,7 @@ func (fixture *prLifecycleFixture) writeGraphQLPulls(t *testing.T, pulls ...fake
 			if details == "" {
 				details = "https://checks.example/unit"
 			}
-			contexts = append(contexts, map[string]any{"__typename": "CheckRun", "name": name, "status": "COMPLETED", "conclusion": "FAILURE", "detailsUrl": details})
+			contexts = append(contexts, map[string]any{"__typename": "CheckRun", "name": name, "status": "COMPLETED", "conclusion": fake.checks, "detailsUrl": details})
 		}
 		number, err := strconv.Atoi(strings.TrimPrefix(fake.alias, "pr"))
 		if err != nil {
@@ -1787,7 +1787,7 @@ func (fixture *prLifecycleFixture) writeGraphQLPulls(t *testing.T, pulls ...fake
 		}
 		repository[fake.alias] = map[string]any{
 			"url":   "https://github.com/acme/shop/pull/" + strconv.Itoa(16+number),
-			"state": fake.state, "headRefOid": fake.head, "baseRefName": baseBranch, "mergeable": fake.mergeable, "mergeStateStatus": fake.mergeStateStatus, "reviewDecision": fake.review,
+			"state": fake.state, "headRefOid": fake.head, "baseRefName": baseBranch, "baseRef": map[string]any{"refUpdateRule": map[string]any{"requiredStatusCheckContexts": []string{}}}, "mergeable": fake.mergeable, "mergeStateStatus": fake.mergeStateStatus, "reviewDecision": fake.review,
 			"mergeCommit":       map[string]any{"oid": fake.mergeCommit},
 			"statusCheckRollup": map[string]any{"state": fake.checks, "contexts": map[string]any{"nodes": contexts}},
 		}

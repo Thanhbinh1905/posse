@@ -342,9 +342,9 @@ esac
 	writeForgeState := func(name, state string) {
 		pull := map[string]any{
 			"url": "https://github.com/acme/" + name + "/pull/17", "state": state,
-			"headRefOid": heads[name], "baseRefName": "main", "mergeable": "MERGEABLE",
+			"headRefOid": heads[name], "baseRefName": "main", "baseRef": map[string]any{"refUpdateRule": map[string]any{"requiredStatusCheckContexts": []string{}}}, "mergeable": "MERGEABLE",
 			"reviewDecision": "APPROVED", "mergeCommit": map[string]any{"oid": heads[name]},
-			"statusCheckRollup": map[string]any{"state": "SUCCESS", "contexts": map[string]any{"nodes": []any{}}},
+			"statusCheckRollup": map[string]any{"state": "SUCCESS", "contexts": map[string]any{"nodes": []any{map[string]any{"__typename": "CheckRun", "status": "COMPLETED", "conclusion": "SUCCESS"}}}},
 		}
 		data, err := json.Marshal(map[string]any{"data": map[string]any{"repo1": map[string]any{"pr1": pull}}})
 		if err != nil {
