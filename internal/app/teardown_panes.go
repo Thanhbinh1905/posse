@@ -71,11 +71,7 @@ func (s *Service) autoTeardownMergedTasks(ctx context.Context, db *store.DB, pro
 		} else if err != nil && !store.IsNotFound(err) {
 			return err
 		}
-		if _, err := s.teardownTask(ctx, db, project, cfg, task, false, ""); err != nil && !cli.Is(err, "teardown_in_progress") {
-			if noticeErr := db.CreateNoticeOnce(ctx, store.Notice{ProjectID: project.ID, TaskID: task.ID, Kind: "posse_error", Summary: "Automatic Teardown failed: " + err.Error(), DataJSON: `{"step":"automatic_teardown"}`}, "automatic_teardown"); noticeErr != nil {
-				return noticeErr
-			}
-		}
+		_, _ = s.teardownTask(ctx, db, project, cfg, task, false, "")
 	}
 	return nil
 }
