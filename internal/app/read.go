@@ -385,7 +385,7 @@ func homeHelp(project store.Project, tasks []store.Task, notices []store.Notice)
 	} else if project.IsDirectory() {
 		help = append(help, "This Directory Project admits no Tasks")
 	} else {
-		help = append(help, "Run `posse start --brief <file> [--name <short>]` to delegate a Task")
+		help = append(help, "Run `posse start - --name <short> < brief.md` to delegate a Task")
 	}
 	if merge != "" {
 		help = append(help, "Run `posse merge "+merge+"` to Merge this completed Change Task")
@@ -531,7 +531,7 @@ func (s *Service) projectStatus(ctx *axi.Context, parsed parsedArgs) error {
 		decisions = append(decisions, decisionOutput(ctx.Context, db, project.ID, d))
 	}
 	result := axi.Object{{Key: "project", Value: project.Name}, {Key: "tasks", Value: rows}, {Key: "decisions", Value: decisions}}
-	help := "Run `posse start --brief <file> [--name <short>]` to delegate a Task"
+	help := "Run `posse start - --name <short> < brief.md` to delegate a Task"
 	if len(rows) == 0 {
 		result = append(result, axi.Field{Key: "state", Value: "0 open Tasks"})
 	} else {
@@ -753,6 +753,22 @@ func (s *Service) taskStatus(ctx *axi.Context, args []string) error {
 			view["report_kind"] = task.ReportKind
 		}
 	}
+	if task.Type != "change" {
+		files, err := db.TaskFiles(ctx.Context, task.ID)
+		if err != nil {
+			return err
+		}
+		if report, ok := files["report.md"]; ok {
+			view["report"] = string(report)
+		} else {
+			reportPath := filepath.Join(home, "projects", project.Name, "tasks", id, "report.md")
+			if report, err := os.ReadFile(reportPath); err == nil {
+				view["report"] = string(report)
+			} else if !os.IsNotExist(err) {
+				return err
+			}
+		}
+	}
 	if task.Type == "review" {
 		if verdict, err := db.ReviewVerdict(ctx.Context, task.ID); err == nil {
 			current := false
@@ -787,7 +803,7 @@ func (s *Service) taskStatus(ctx *axi.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		attachments, err := reportAttachments(home, project, task)
+		attachments, err := reportAttachments(ctx.Context, db, home, project, task)
 		if err != nil {
 			return err
 		}

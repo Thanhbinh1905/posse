@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -794,6 +795,23 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 			return result, raiseDiscardDecision(ctx, db, project, task, "Its Report attachments could not be kept ("+err.Error()+"); repairing the Sandbox and retrying the close keeps them")
 		}
 	}
+	if err := s.runActionStep(ctx, db, intent, "task.files.save", func() error {
+		plan, err := task.AdmittedPlan()
+		if err != nil {
+			return err
+		}
+		if err := db.PersistTaskPlan(ctx, task.ID, plan); err != nil {
+			return err
+		}
+		root := filepath.Join(home, "projects", project.Name, "tasks", taskIDString(task.Seq))
+		files, err := archivedTaskFiles(root)
+		if err != nil {
+			return err
+		}
+		return db.SaveTaskFiles(ctx, task.ID, files)
+	}); err != nil {
+		return result, s.teardownIncomplete(ctx, db, project, task, "Task files archive", err)
+	}
 	if err := s.runActionStep(ctx, db, intent, "scratch.remove", func() error {
 		return withSandboxStateLock(ctx, db, func() error {
 			if err := removeTaskScratch(home, project, task); err != nil {
@@ -990,6 +1008,11 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 	})
 	if err != nil {
 		return result, s.teardownIncomplete(ctx, db, project, task, "Task state update", err)
+	}
+	if err := s.runActionStep(ctx, db, intent, "task.files.remove", func() error {
+		return removeTree(filepath.Join(home, "projects", project.Name, "tasks", taskIDString(task.Seq)))
+	}); err != nil {
+		return result, s.teardownIncomplete(ctx, db, project, task, "Task files removal", err)
 	}
 	if err := db.ObsoleteTaskDecisions(ctx, task.ID); err != nil {
 		return result, err

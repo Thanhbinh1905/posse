@@ -146,7 +146,7 @@ func (s *Service) planTaskMembersWithChoice(ctx context.Context, db *store.DB, p
 				}
 			}
 		}
-		if reviewed != nil {
+		if reviewed != nil && reviewed.Type == "change" {
 			view, memberTask := project, *reviewed
 			view.Root = member.Root
 			memberTask.WorktreePath = filepath.Join(reviewed.WorktreePath, member.Path)
@@ -216,7 +216,7 @@ func (s *Service) planRepositoryTaskMember(ctx context.Context, db *store.DB, pr
 			}
 		}
 	}
-	if reviewed != nil {
+	if reviewed != nil && reviewed.Type == "change" {
 		memberTask := *reviewed
 		memberTask.WorktreePath = filepath.Join(reviewed.WorktreePath, member.Path)
 		member.BaseRef = reviewed.Branch

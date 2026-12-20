@@ -79,6 +79,9 @@ func buildReportBundleManifest(root string, task store.Task) (reportBundleManife
 	manifest := reportBundleManifest{Version: 1, Task: taskIDString(task.Seq), Files: []reportBundleFile{}}
 	foundReport := false
 	err = walkReportFiles(root, func(filePath, portable string) error {
+		if portable == reportBundleManifestName {
+			return nil
+		}
 		foundReport = foundReport || portable == "report.md"
 		if !safeReportBundlePath(portable) {
 			return fmt.Errorf("unsafe Report attachment path %q", portable)
@@ -181,6 +184,37 @@ func verifyReportBundle(home string, project store.Project, task store.Task) err
 	}
 	if !bytes.Equal(current, encoded) {
 		return fmt.Errorf("report attachment bytes changed after Teardown")
+	}
+	return nil
+}
+
+func verifyArchivedReportBundle(task store.Task, files map[string][]byte) error {
+	encoded := []byte(task.ReportManifestJSON)
+	if task.ReportDigest == "" || task.ReportManifestJSON == "" || reportDigest(encoded) != task.ReportDigest {
+		return fmt.Errorf("stored Report bundle manifest does not match its digest")
+	}
+	if !bytes.Equal(files[reportBundleManifestName], encoded) {
+		return fmt.Errorf("report bundle manifest changed after Teardown")
+	}
+	var recorded reportBundleManifest
+	if err := json.Unmarshal(encoded, &recorded); err != nil {
+		return fmt.Errorf("decode Report bundle manifest: %w", err)
+	}
+	if recorded.Version != 1 || recorded.Task != taskIDString(task.Seq) {
+		return fmt.Errorf("report bundle manifest does not identify the current Task")
+	}
+	for index, file := range recorded.Files {
+		if !safeReportBundlePath(file.Path) || index > 0 && recorded.Files[index-1].Path >= file.Path {
+			return fmt.Errorf("report bundle manifest contains an invalid attachment entry")
+		}
+		contents, ok := files[file.Path]
+		if !ok {
+			return fmt.Errorf("report attachment %q is missing", file.Path)
+		}
+		digest := sha256.Sum256(contents)
+		if hex.EncodeToString(digest[:]) != file.SHA256 {
+			return fmt.Errorf("report attachment bytes changed after Teardown")
+		}
 	}
 	return nil
 }

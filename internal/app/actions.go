@@ -130,7 +130,7 @@ func (s *Service) beginActionStep(ctx context.Context, db *store.DB, intent stor
 }
 
 func teardownStepIndex(step string) int {
-	steps := []string{"worker.stop", "task.helpers.stop", "approval.record", "discard.capture", "process.stop", "panes.close", "sandbox.stop", "orphan.snapshot", "report.attachments", "candidates.remove", "scratch.remove", "sandbox.release", "branch.remove", "task.torn_down"}
+	steps := []string{"worker.stop", "task.helpers.stop", "approval.record", "discard.capture", "process.stop", "panes.close", "sandbox.stop", "orphan.snapshot", "report.attachments", "task.files.save", "candidates.remove", "scratch.remove", "sandbox.release", "branch.remove", "task.torn_down", "task.files.remove"}
 	for index, candidate := range steps {
 		if candidate == step {
 			return index

@@ -114,8 +114,10 @@ func TestOrphanAfterMergeBecomesDiscardDecision(t *testing.T) {
 	}
 	f.ok(t, f.repo, f.leadEnv, "decide", strconv.FormatInt(decision.ID, 10), "approve", "--user-approved", "Drop the leftover file")
 	f.state(t, "t1", "merged")
-	bundles, err := filepath.Glob(filepath.Join(f.home, "projects", "shop", "tasks", "t1", "discard", "*"))
-	if err != nil || len(bundles) == 0 {
-		t.Fatalf("approved orphan discard kept no bundle: %v %v", bundles, err)
+	for path := range f.archivedTaskFiles(t, "t1") {
+		if strings.HasPrefix(path, "discard/") && strings.HasSuffix(path, ".bundle") {
+			return
+		}
 	}
+	t.Fatal("approved orphan discard kept no archived bundle")
 }

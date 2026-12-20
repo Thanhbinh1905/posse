@@ -107,9 +107,12 @@ func resolveTaskPlan(ctx context.Context, home string, project store.Project, cf
 	}
 	// The owning home already exists. Resolve it just as Task scratch does.
 	root = resolvedPath(root)
-	source, err := filepath.Abs(briefPath)
-	if err != nil {
-		return store.Plan{}, err
+	source := briefPath
+	if source != "-" {
+		source, err = filepath.Abs(source)
+		if err != nil {
+			return store.Plan{}, err
+		}
 	}
 	delivery := projectMergeMode(ctx, project, cfg)
 	if project.HasMembers() {
@@ -130,14 +133,6 @@ func restoreAdmittedLaunchFiles(home string, project store.Project, task store.T
 	if err := writeSelectedInputFiles(plan.Paths.Output, plan.Inputs); err != nil {
 		return err
 	}
-	briefPath := filepath.Join(plan.Paths.Output, "brief.md")
-	if _, err := os.Stat(briefPath); os.IsNotExist(err) {
-		if err := writeFile(briefPath, plan.Inputs[0].Bytes); err != nil {
-			return err
-		}
-	} else if err != nil {
-		return err
-	}
 	launchPath := filepath.Join(plan.Paths.Output, "launch.md")
 	if _, err := os.Stat(launchPath); err == nil {
 		return nil
@@ -152,7 +147,7 @@ func restoreAdmittedLaunchFiles(home string, project store.Project, task store.T
 	for _, member := range plan.Execution.Members {
 		members = append(members, taskMember{repoTarget: repoTarget{Name: member.Name, DefaultBranch: member.Target}, Path: member.Path, BaseRef: member.Base, TargetBranch: member.Target, MergeMode: member.Delivery})
 	}
-	contents := workerProtocol(home, project, task, brief, briefPath, plan.Paths.Scratch, plan.Execution.RootContext, members) + selectedInputProtocol(plan.Paths.Output, plan.Inputs) + roleSkillProtocol(plan, task) + workspaceProtocol(project, members, plan.Execution.RootContext) + workerWaitRules(plan.Launch.Kind) + "\n\n" + brief.Body + "\n"
+	contents := workerProtocol(home, project, task, brief, plan.Paths.Scratch, plan.Execution.RootContext, members) + selectedInputProtocol(plan.Paths.Output, plan.Inputs) + roleSkillProtocol(plan, task) + workspaceProtocol(project, members, plan.Execution.RootContext) + workerWaitRules(plan.Launch.Kind) + "\n\n" + brief.Body + "\n"
 	contents = appendPreferenceInstructions(contents, "worker", planPreferences(plan))
 	contents = appendKnowledgeInstructions(contents, project, planKnowledge(plan))
 	return writeFile(launchPath, []byte(contents))

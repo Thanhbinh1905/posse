@@ -759,6 +759,11 @@ func (db *DB) createTaskWithSequence(ctx context.Context, projectID int64, proje
 		if err := validateTaskDependenciesTx(ctx, tx.Tx, projectID, seq, task.Type, task.Admission.Dependencies); err != nil {
 			return 0, 0, err
 		}
+		plan, err := json.Marshal(task.Admission.Bind(fmt.Sprintf("t%d", seq)))
+		if err != nil {
+			return 0, 0, err
+		}
+		task.PlanJSON = string(plan)
 	}
 	if task.SkillsJSON == "" {
 		task.SkillsJSON = "[]"
@@ -772,10 +777,10 @@ func (db *DB) createTaskWithSequence(ctx context.Context, projectID int64, proje
 	if task.State == StateQueued && task.Branch != "" {
 		return 0, 0, fmt.Errorf("queued Task cannot have a branch")
 	}
-	err = tx.QueryRowContext(ctx, `INSERT INTO tasks(project_id,seq,type,reviews_task_id,title,short_name,state,profile,dispatch_rule,autonomy_land,branch,worktree_path,pane_label,created_at,updated_at,report_kind,plan_revision,harness,model,skills_json)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'posse:' || ? || ':t' || ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+	err = tx.QueryRowContext(ctx, `INSERT INTO tasks(project_id,seq,type,reviews_task_id,title,short_name,state,profile,dispatch_rule,autonomy_land,plan_json,branch,worktree_path,pane_label,created_at,updated_at,report_kind,plan_revision,harness,model,skills_json)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'posse:' || ? || ':t' || ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
 		projectID, seq, task.Type, nullableID(task.ReviewsTaskID), task.Title, task.ShortName, string(task.State), task.Profile, task.DispatchRule,
-		task.AutonomyMerge, task.Branch, task.WorktreePath,
+		task.AutonomyMerge, task.PlanJSON, task.Branch, task.WorktreePath,
 		projectName, seq, now, now, task.ReportKind, task.PlanRevision, task.Harness, task.Model, task.SkillsJSON).Scan(&id)
 	if err != nil {
 		return 0, 0, err
@@ -799,21 +804,13 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'posse:' || ? || ':t' || ?, ?, ?, ?,
 			return 0, 0, err
 		}
 	}
-	if task.Admission != nil {
-		plan := task.Admission.Bind(fmt.Sprintf("t%d", seq))
-		if choice := plan.UserChoice; choice != nil {
-			if _, err := tx.ExecContext(ctx, recordAuthoritySQL, "start", choice.Quote, choice.Actor, "", choice.Source, "", now, id); err != nil {
-				return 0, 0, err
-			}
-		}
-		if err := freezeBrief(plan); err != nil {
+	if task.Admission != nil && task.Admission.UserChoice != nil {
+		choice := task.Admission.UserChoice
+		if _, err := tx.ExecContext(ctx, recordAuthoritySQL, "start", choice.Quote, choice.Actor, "", choice.Source, "", now, id); err != nil {
 			return 0, 0, err
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		if task.Admission != nil {
-			os.RemoveAll(task.Admission.Bind(fmt.Sprintf("t%d", seq)).Paths.Output)
-		}
 		return 0, 0, err
 	}
 	return id, seq, nil

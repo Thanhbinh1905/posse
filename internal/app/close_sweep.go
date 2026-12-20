@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/store"
@@ -91,41 +93,136 @@ func removeTree(path string) error {
 	return os.RemoveAll(path)
 }
 
-// maintainTornDownTasks deletes the discard bundles of Tasks torn down longer
-// than retention ago. Once per Project it also deletes the harness state of
-// Tasks torn down before Teardown deleted it.
+func removeTreesBestEffort(paths []string) error {
+	var failures []error
+	for _, path := range paths {
+		if err := removeTree(path); err != nil {
+			failures = append(failures, fmt.Errorf("remove %s: %w", path, err))
+		}
+	}
+	return errors.Join(failures...)
+}
+
 func maintainTornDownTasks(ctx context.Context, db *store.DB, home string, project store.Project, retention time.Duration, now time.Time) error {
-	marker := filepath.Join(home, "projects", project.Name, "harness-home-swept")
-	_, err := os.Stat(marker)
-	swept := err == nil
-	tasks, err := db.Tasks(ctx, project.ID, true)
+	projects, err := db.Projects(ctx)
 	if err != nil {
 		return err
 	}
+	known := make(map[string]map[string]struct{}, len(projects))
+	allTasks := make([]store.Task, 0)
+	var tasks []store.Task
+	for _, current := range projects {
+		projectTasks, err := db.Tasks(ctx, current.ID, true)
+		if err != nil {
+			return err
+		}
+		known[current.Name] = make(map[string]struct{}, len(projectTasks))
+		for _, task := range projectTasks {
+			known[current.Name][taskIDString(task.Seq)] = struct{}{}
+		}
+		allTasks = append(allTasks, projectTasks...)
+		if current.ID == project.ID {
+			tasks = projectTasks
+		}
+	}
+	projectsRoot := filepath.Join(home, "projects")
+	var maintenanceErr error
+	var orphans []string
+	projectDirs, err := os.ReadDir(projectsRoot)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	for _, projectDir := range projectDirs {
+		if !projectDir.IsDir() {
+			continue
+		}
+		taskRoot := filepath.Join(projectsRoot, projectDir.Name(), "tasks")
+		entries, err := os.ReadDir(taskRoot)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			name := entry.Name()
+			if !entry.IsDir() || len(name) < 2 || name[0] != 't' {
+				continue
+			}
+			if _, err := strconv.Atoi(name[1:]); err != nil {
+				continue
+			}
+			if _, exists := known[projectDir.Name()][name]; exists {
+				continue
+			}
+			info, err := entry.Info()
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				maintenanceErr = errors.Join(maintenanceErr, fmt.Errorf("inspect orphan Task directory %s: %w", filepath.Join(taskRoot, name), err))
+				continue
+			}
+			if now.Sub(info.ModTime()) < orphanTaskGracePeriod {
+				continue
+			}
+			orphans = append(orphans, filepath.Join(taskRoot, name))
+		}
+	}
+	maintenanceErr = errors.Join(maintenanceErr, removeTreesBestEffort(orphans))
+	legacyPool := filepath.Join(home, "pool")
+	poolInUse := false
+	for _, task := range allTasks {
+		if task.State == store.StateClosed || task.WorktreePath == "" {
+			continue
+		}
+		relative, err := filepath.Rel(legacyPool, task.WorktreePath)
+		if err == nil && relative != ".." && !filepath.IsAbs(relative) && !strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+			poolInUse = true
+			break
+		}
+	}
+	if !poolInUse {
+		maintenanceErr = errors.Join(maintenanceErr, removeTreesBestEffort([]string{legacyPool}))
+	}
+	taskRoot := filepath.Join(projectsRoot, project.Name, "tasks")
 	for _, task := range tasks {
 		if task.State != store.StateClosed {
 			continue
 		}
-		if !swept {
-			if err := removeTaskHarnessState(home, project, task); err != nil {
+		plan, err := task.AdmittedPlan()
+		if err != nil {
+			return err
+		}
+		if err := db.PersistTaskPlan(ctx, task.ID, plan); err != nil {
+			return err
+		}
+		root := filepath.Join(taskRoot, taskIDString(task.Seq))
+		files, err := archivedTaskFiles(root)
+		if err != nil {
+			return err
+		}
+		if len(files) > 0 {
+			if err := db.SaveTaskFiles(ctx, task.ID, files); err != nil {
 				return err
 			}
+		}
+		if err := removeTree(root); err != nil {
+			return err
 		}
 		if retention > 0 && task.UpdatedAt <= now.Add(-retention).UnixMilli() {
-			if err := removeTree(filepath.Join(home, "projects", project.Name, "tasks", taskIDString(task.Seq), "discard")); err != nil {
+			if err := db.DeleteTaskFiles(ctx, task.ID); err != nil {
 				return err
 			}
 		}
 	}
-	if swept {
-		return nil
-	}
-	return os.WriteFile(marker, nil, 0o600)
+	return maintenanceErr
 }
 
 const (
-	goBuildCacheCap = 10 << 30
-	harnessCacheCap = 2 << 30
+	orphanTaskGracePeriod = 10 * time.Minute
+	goBuildCacheCap       = 10 << 30
+	harnessCacheCap       = 2 << 30
 	// Go refreshes a used cache entry's mtime at most once an hour.
 	cacheMinAge       = 2 * time.Hour
 	cacheTrimInterval = time.Hour

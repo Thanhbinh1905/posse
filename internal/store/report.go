@@ -8,6 +8,43 @@ import (
 	"time"
 )
 
+func (db *DB) SaveTaskFiles(ctx context.Context, taskID int64, files map[string][]byte) error {
+	tx, err := db.beginTxWithRetry(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for path, contents := range files {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO task_files(task_id,path,contents) VALUES(?,?,?) ON CONFLICT(task_id,path) DO UPDATE SET contents=excluded.contents`, taskID, path, contents); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (db *DB) TaskFiles(ctx context.Context, taskID int64) (map[string][]byte, error) {
+	rows, err := db.QueryContext(ctx, `SELECT path,contents FROM task_files WHERE task_id=? ORDER BY path`, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	files := map[string][]byte{}
+	for rows.Next() {
+		var path string
+		var contents []byte
+		if err := rows.Scan(&path, &contents); err != nil {
+			return nil, err
+		}
+		files[path] = contents
+	}
+	return files, rows.Err()
+}
+
+func (db *DB) DeleteTaskFiles(ctx context.Context, taskID int64) error {
+	_, err := db.ExecContext(ctx, `DELETE FROM task_files WHERE task_id=?`, taskID)
+	return err
+}
+
 func (db *DB) RecordReportBundle(ctx context.Context, taskID int64, digest, manifestJSON string) error {
 	if manifestJSON == "" || digest != reportManifestDigest(manifestJSON) {
 		return fmt.Errorf("report bundle digest must be the SHA-256 of its manifest")

@@ -151,9 +151,6 @@ func TestAdmittedBriefAndPreferencesDoNotFollowMutableCopies(t *testing.T) {
 	if err != nil || plan == nil || !bytes.Equal(plan.Inputs[0].Bytes, original) || plan.ProseLanguage != "English" {
 		t.Fatalf("selected Brief lost exact bytes: %#v %v", plan, err)
 	}
-	if err := os.WriteFile(filepath.Join(plan.Paths.Output, "brief.md"), []byte(strings.ReplaceAll(string(original), "12", "999")), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	if err := os.WriteFile(prefPath, []byte("Edited preference."), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -161,24 +158,20 @@ func TestAdmittedBriefAndPreferencesDoNotFollowMutableCopies(t *testing.T) {
 	if err != nil || brief.Ticket == nil || brief.Ticket.Number != 12 {
 		t.Fatalf("frozen ticket followed mutable file: %#v %v", brief, err)
 	}
-	if err := os.Remove(filepath.Join(plan.Paths.Output, "brief.md")); err != nil {
-		t.Fatal(err)
-	}
 	if err := os.Remove(filepath.Join(plan.Paths.Output, "launch.md")); err != nil {
 		t.Fatal(err)
 	}
 	if err := restoreAdmittedLaunchFiles(f.home, f.project, task, plan); err != nil {
 		t.Fatal(err)
 	}
-	restored, err := os.ReadFile(filepath.Join(plan.Paths.Output, "brief.md"))
-	if err != nil || !bytes.Equal(restored, original) {
-		t.Fatalf("crash restore changed Brief: %q %v", restored, err)
+	if _, err := os.Stat(filepath.Join(plan.Paths.Output, "brief.md")); !os.IsNotExist(err) {
+		t.Fatalf("duplicate Brief file exists after recovery: %v", err)
 	}
 	launch, err := os.ReadFile(filepath.Join(plan.Paths.Output, "launch.md"))
 	if err != nil || !strings.Contains(string(launch), "Original preference.") || strings.Contains(string(launch), "Edited preference.") || !strings.Contains(string(launch), "other evidence in English in a neutral voice") {
 		t.Fatalf("crash restore used edited preferences: %s %v", launch, err)
 	}
-	if want := "Original Brief: `" + filepath.Join(plan.Paths.Output, "brief.md") + "`"; !strings.Contains(string(launch), want) {
+	if want := "Original Brief: available through `posse status t1`"; !strings.Contains(string(launch), want) {
 		t.Fatalf("restored launch Brief lacks %q", want)
 	}
 	if !strings.Contains(string(launch), "\nTicket: #12\n") {

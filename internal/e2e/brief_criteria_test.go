@@ -17,14 +17,14 @@ import (
 
 func TestBriefTicketReferencesInDoneWhen(t *testing.T) {
 	f := reviewIdentityFixture(t)
-	writeBrief := func(t *testing.T, criteria string) (string, string) {
+	writeBrief := func(t *testing.T, criteria string) string {
 		t.Helper()
 		path := filepath.Join(f.root, "criteria.md")
 		text := "---\ntype: change\ntitle: Verify Brief criteria\n" + criteria + "\n---\nVerify the criteria.\n"
 		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		return path, text
+		return path
 	}
 	workerBrief := func(t *testing.T, task store.Task) string {
 		t.Helper()
@@ -60,7 +60,7 @@ func TestBriefTicketReferencesInDoneWhen(t *testing.T) {
 	}
 
 	t.Run("linked ticket in Worker Brief", func(t *testing.T) {
-		path, original := writeBrief(t, "ticket: 1328\nrefs: [1144]\ndone_when: Verify the linked ticket")
+		path := writeBrief(t, "ticket: 1328\nrefs: [1144]\ndone_when: Verify the linked ticket")
 		task, taskPath := start(t, path)
 		launch := readTestFile(t, filepath.Join(taskPath, "launch.md"))
 		output := workerBrief(t, task)
@@ -72,18 +72,19 @@ func TestBriefTicketReferencesInDoneWhen(t *testing.T) {
 				t.Errorf("%s promotes the non-closing reference", view.name)
 			}
 		}
-		if got := readTestFile(t, filepath.Join(taskPath, "brief.md")); got != original {
-			t.Errorf("stored original Brief changed: %q", got)
+		status := runPosse(t, f.binary, f.repo, f.leadEnv, "status", "t"+strconv.Itoa(task.Seq), "--full")
+		if !strings.Contains(status, "Verify the criteria.") {
+			t.Errorf("status omitted the admitted Brief: %s", status)
 		}
 	})
 
 	t.Run("quoted criteria and original Brief", func(t *testing.T) {
-		path, original := writeBrief(t, `refs: [1328]
+		path := writeBrief(t, `refs: [1328]
 done_when: # acceptance criteria
   - "Use the exact-head waiver option in #1087, then verify its scope." # reviewer note
   - 'Verify #1144 before changing final-fix behavior.' # follow-up
   - Keep existing coverage # 2 suites`)
-		task, taskPath := start(t, path)
+		task, _ := start(t, path)
 		output := workerBrief(t, task)
 		if strings.Contains(output, "\nTicket:") {
 			t.Error("posse brief rendered a ticket for a refs-only Brief")
@@ -92,12 +93,9 @@ done_when: # acceptance criteria
 		if !slices.Contains(strings.Split(output, "\n"), want) {
 			t.Errorf("posse brief lost criteria or included comments: %s", output)
 		}
-		originalPath := filepath.Join(taskPath, "brief.md")
-		if !strings.Contains(output, "Original Brief: `"+originalPath+"`") {
-			t.Errorf("posse brief does not point to the original Brief at %s", originalPath)
-		}
-		if got := readTestFile(t, originalPath); got != original {
-			t.Errorf("stored original Brief changed: %q", got)
+		status := runPosse(t, f.binary, f.repo, f.leadEnv, "status", "t"+strconv.Itoa(task.Seq), "--full")
+		if !strings.Contains(status, "Use the exact-head waiver option in #1087") {
+			t.Errorf("status omitted the original Brief: %s", status)
 		}
 	})
 
@@ -107,7 +105,7 @@ done_when: # acceptance criteria
 	} {
 		t.Run(tc.ticket, func(t *testing.T) {
 			before := tasks(t)
-			path, _ := writeBrief(t, "done_when:\n  - "+tc.criteria)
+			path := writeBrief(t, "done_when:\n  - "+tc.criteria)
 			code, output := runReviewIdentityCLI(t, f, "start", path, "--profile", "author")
 			after := tasks(t)
 			if code == 0 {

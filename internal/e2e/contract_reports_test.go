@@ -3,34 +3,132 @@
 package e2e
 
 import (
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestContractResearchReport(t *testing.T) {
 	t.Parallel()
 	f := newContractFixture(t, "pr")
 	before := gitTest(t, f.env, f.repo, "for-each-ref", "--format=%(refname)")
-	task := f.start(t, "t1", "research", "")
+	brief := "---\ntype: research\ntitle: Contract t1\ndone_when: observable result exists\nreport_kind: spec\n---\nExercise the CLI contract.\n"
+	command := exec.Command(f.binary, "start", "-", "--name", "contract-t1", "--profile", "author")
+	command.Dir, command.Env, command.Stdin = f.repo, f.leadEnv, strings.NewReader(brief)
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("posse start from stdin: %v\n%s", err, output)
+	}
+	task := f.show(t, "t1")
+	if task.Pane == "" || task.Worktree == "" {
+		t.Fatalf("missing Worker location: %+v", task)
+	}
+	f.workerEnv(t, task)
+	taskDir := filepath.Join(f.home, "projects", "shop", "tasks", "t1")
+	listing, err := exec.Command("ls", "-la", taskDir).CombinedOutput()
+	if err != nil {
+		t.Fatalf("ls running Task directory: %v\n%s", err, listing)
+	}
+	t.Logf("ls running Task directory:\n%s", listing)
+	orphans := []string{
+		filepath.Join(f.home, "projects", "shop", "tasks", "t999"),
+		filepath.Join(f.home, "projects", "ghost", "tasks", "t100"),
+	}
+	old := time.Now().Add(-11 * time.Minute)
+	for _, orphan := range orphans {
+		if err := os.MkdirAll(orphan, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(orphan, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	freshOrphan := filepath.Join(f.home, "projects", "shop", "tasks", "t998")
+	if err := os.MkdirAll(freshOrphan, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	poolFile := filepath.Join(f.home, "pool", "obs-backend", "readonly")
+	if err := os.MkdirAll(filepath.Dir(poolFile), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(poolFile, []byte("owned by fixture\n"), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	f.ok(t, f.repo, f.leadEnv, "status", "t1")
+	for _, orphan := range orphans {
+		if !waitForCondition(5*time.Second, func() bool {
+			_, err := os.Stat(orphan)
+			return os.IsNotExist(err)
+		}) {
+			t.Fatalf("old orphan Task directory remains: %s", orphan)
+		}
+	}
+	if _, err := os.Stat(freshOrphan); err != nil {
+		t.Fatalf("recent Task directory was not protected from the admission race: %v", err)
+	}
+	if _, err := os.Stat(poolFile); !os.IsNotExist(err) {
+		t.Fatalf("read-only fake pool file remains: %v", err)
+	}
+
 	report := filepath.Join(task.Worktree, "findings.md")
 	const findings = "# Research result\n\nThe CLI preserves the core loop.\n"
 	contractWrite(t, report, findings, 0600)
-	f.done(t, task, "--report", report)
+	evidence := filepath.Join(task.Worktree, "evidence.txt")
+	contractWrite(t, evidence, "saved evidence\n", 0600)
+	f.done(t, task, "--report", report, "--file", evidence)
 	f.state(t, "t1", "done")
 	f.ok(t, f.repo, f.leadEnv, "close", "t1")
 	task = f.state(t, "t1", "reported")
 	if task.PR != "" || task.Branch != "" {
 		t.Fatalf("Research acquired delivery identity: %+v", task)
 	}
-	if got := readTestFile(t, filepath.Join(f.home, "projects", "shop", "tasks", "t1", "report.md")); !strings.Contains(got, findings) {
-		t.Fatalf("Lead cannot read Research result: %q", got)
+	listing, err = exec.Command("ls", "-la", taskDir).CombinedOutput()
+	if err == nil {
+		t.Fatalf("ls closed Task directory succeeded:\n%s", listing)
+	}
+	t.Logf("ls closed Task directory: %s", strings.TrimSpace(string(listing)))
+	if _, err := os.Stat(filepath.Join(f.home, "pool")); !os.IsNotExist(err) {
+		t.Fatalf("unused legacy pool remains: %v", err)
+	}
+	var status struct {
+		Report      string   `json:"report"`
+		Attachments []string `json:"attachments"`
+	}
+	statusOutput := f.ok(t, f.repo, f.leadEnv, "status", "t1", "--full")
+	contractDecode(t, statusOutput, &status)
+	t.Logf("posse status t1:\n%s", statusOutput)
+	if !strings.Contains(statusOutput, "Exercise the CLI contract.") || !strings.Contains(status.Report, findings) || len(status.Attachments) != 1 || status.Attachments[0] != "evidence.txt" {
+		t.Fatalf("Lead cannot read the Brief, Report and attachment from status: %+v", status)
 	}
 	if after := gitTest(t, f.env, f.repo, "for-each-ref", "--format=%(refname)"); after != before {
 		t.Fatalf("Research changed refs:\nbefore %s\nafter %s", before, after)
 	}
 	if calls := readTestFile(t, f.ghOpenPRs); strings.TrimSpace(calls) != "[]" {
 		t.Fatalf("Research created a PR: %s", calls)
+	}
+	review := f.start(t, "t2", "review", "review_of: t1\n")
+	if reviewStatus := f.ok(t, f.repo, f.leadEnv, "status", "t2", "--full"); !strings.Contains(reviewStatus, "The CLI preserves the core loop.") {
+		t.Fatalf("Review Worker did not receive the archived Report: %s", reviewStatus)
+	}
+	reviewReport := filepath.Join(review.Worktree, "review.md")
+	contractWrite(t, reviewReport, "The archived Report is complete.\n", 0600)
+	f.done(t, review, "--report", reviewReport, "--verdict", "pass")
+	f.ok(t, f.repo, f.leadEnv, "close", "t2")
+	reviewDir := filepath.Join(f.home, "projects", "shop", "tasks", "t2")
+	if _, err := os.Stat(reviewDir); !os.IsNotExist(err) {
+		t.Fatalf("closed Review Task directory remains: %v", err)
+	}
+	var reviewStatus struct {
+		Report string `json:"report"`
+	}
+	contractDecode(t, f.ok(t, f.repo, f.leadEnv, "status", "t2", "--full"), &reviewStatus)
+	if !strings.Contains(reviewStatus.Report, "The archived Report is complete.") {
+		t.Fatalf("Lead cannot read the Review Report from status: %q", reviewStatus.Report)
+	}
+	if _, err := os.Stat(filepath.Join(f.home, "pool")); !os.IsNotExist(err) {
+		t.Fatalf("unused legacy pool remains after Review close: %v", err)
 	}
 }
 

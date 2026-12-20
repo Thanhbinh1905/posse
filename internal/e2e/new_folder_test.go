@@ -48,10 +48,9 @@ func TestResearchReportExcludesFilesChangedOnMainAfterSandboxBase(t *testing.T) 
 	if output := runPosse(t, f.binary, f.repo, f.leadEnv, "close", "t1"); !strings.Contains(output, "torn-down") {
 		t.Fatalf("research teardown: %s", output)
 	}
-	manifestPath := filepath.Join(f.home, "projects", "shop", "tasks", "t1", "report-manifest.json")
-	manifest, err := os.ReadFile(manifestPath)
-	if err != nil {
-		t.Fatalf("read Report manifest: %v", err)
+	manifest, ok := archivedTaskFiles(t, f.home, task.ID)["report-manifest.json"]
+	if !ok {
+		t.Fatal("Report manifest was not archived")
 	}
 	t.Logf("Report after close: %s", manifest)
 	if strings.Contains(string(manifest), "draft.txt") || !strings.Contains(string(manifest), "listed.txt") {
