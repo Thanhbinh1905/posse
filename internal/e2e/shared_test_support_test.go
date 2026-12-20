@@ -3,17 +3,25 @@
 package e2e
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -257,4 +265,735 @@ func newMultiMemberForgeFixture(t *testing.T) multiMemberForgeFixture {
 		t.Fatalf("build posse: %v\n%s", err, output)
 	}
 	return multiMemberForgeFixture{binDir: binDir, binary: binary, home: home, workspace: workspace, logPath: logPath, env: env}
+}
+
+func (p *fakeAgentProcess) alive() bool {
+	select {
+	case <-p.exited:
+		return false
+	default:
+		return true
+	}
+}
+
+func (p *fakeAgentProcess) kill() {
+	_ = syscall.Kill(-p.pid, syscall.SIGKILL)
+	<-p.exited
+}
+
+func (s *fakeHerdrSession) call(method string, params map[string]any) (any, *herdr.APIError) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	stringParam := func(key string) string {
+		value, _ := params[key].(string)
+		return value
+	}
+	newID := func(prefix string) string {
+		s.sequence++
+		return fmt.Sprintf("%s-%d", prefix, s.sequence)
+	}
+	if !herdr.APIMethods[method] {
+		return nil, &herdr.APIError{Code: "invalid_request", Message: "unknown Herdr method " + method}
+	}
+	switch method {
+	case "session.snapshot":
+		for paneID, shell := range s.shells {
+			if shell.alive() {
+				continue
+			}
+			workspaceID := s.panes[paneID].WorkspaceID
+			delete(s.panes, paneID)
+			s.forgetAgent(paneID)
+			delete(s.shells, paneID)
+			workspaceHasPanes := false
+			for _, pane := range s.panes {
+				if pane.WorkspaceID == workspaceID {
+					workspaceHasPanes = true
+					break
+				}
+			}
+			if !workspaceHasPanes {
+				delete(s.workspaces, workspaceID)
+			}
+		}
+		panes := make([]herdr.Pane, 0, len(s.panes))
+		for _, pane := range s.panes {
+			panes = append(panes, pane)
+		}
+		return herdr.Snapshot{Type: "session_snapshot", Version: "1", ServerStartedAt: s.serverAt, Protocol: herdr.MinimumProtocol, Workspaces: mapValues(s.workspaces), Panes: panes, Agents: mapAgentValues(s.agents)}, nil
+	case "workspace.create":
+		s.workspaceCreates++
+		workspaceID, paneID, tabID := newID("workspace"), newID("pane"), newID("tab")
+		workspace := herdr.Workspace{WorkspaceID: workspaceID, Label: stringParam("label"), Root: stringParam("cwd")}
+		s.workspaces[workspaceID] = workspace
+		cwd := stringParam("cwd")
+		s.panes[paneID] = herdr.Pane{PaneID: paneID, WorkspaceID: workspaceID, TabID: tabID, Label: stringParam("label"), CWD: cwd}
+		if err := s.spawnShell(paneID, cwd); err != nil {
+			return nil, &herdr.APIError{Code: "shell_start_failed", Message: err.Error()}
+		}
+		return map[string]any{"workspace": map[string]any{"workspace_id": workspaceID}, "root_pane": map[string]any{"pane_id": paneID, "tab_id": tabID}}, nil
+	case "worktree.open":
+		workspaceID, paneID, tabID := newID("workspace"), newID("pane"), newID("tab")
+		workspace := herdr.Workspace{WorkspaceID: workspaceID, Label: stringParam("label"), Root: stringParam("path")}
+		workspace.Worktree.CheckoutPath = stringParam("path")
+		s.workspaces[workspaceID] = workspace
+		cwd := stringParam("path")
+		s.panes[paneID] = herdr.Pane{PaneID: paneID, WorkspaceID: workspaceID, TabID: tabID, Label: stringParam("label"), CWD: cwd}
+		if err := s.spawnShell(paneID, cwd); err != nil {
+			return nil, &herdr.APIError{Code: "shell_start_failed", Message: err.Error()}
+		}
+		return map[string]any{"workspace": map[string]any{"workspace_id": workspaceID}, "root_pane": map[string]any{"pane_id": paneID, "tab_id": tabID}}, nil
+	case "tab.create":
+		// Like Herdr, the label names the tab; the root pane starts unlabeled.
+		workspaceID, paneID, tabID := stringParam("workspace_id"), newID("pane"), newID("tab")
+		if _, ok := s.workspaces[workspaceID]; !ok {
+			return nil, &herdr.APIError{Code: "workspace_not_found", Message: "workspace " + workspaceID + " not found"}
+		}
+		cwd := stringParam("cwd")
+		s.panes[paneID] = herdr.Pane{PaneID: paneID, WorkspaceID: workspaceID, TabID: tabID, CWD: cwd}
+		if err := s.spawnShell(paneID, cwd); err != nil {
+			return nil, &herdr.APIError{Code: "shell_start_failed", Message: err.Error()}
+		}
+		return map[string]any{"tab": map[string]any{"tab_id": tabID, "workspace_id": workspaceID}, "root_pane": map[string]any{"pane_id": paneID, "tab_id": tabID, "workspace_id": workspaceID}}, nil
+	case "tab.close":
+		tabID, closed := stringParam("tab_id"), false
+		for paneID, pane := range s.panes {
+			if pane.TabID == tabID {
+				delete(s.panes, paneID)
+				s.forgetAgent(paneID)
+				s.forgetShell(paneID)
+				closed = true
+			}
+		}
+		if !closed {
+			return nil, &herdr.APIError{Code: "tab_not_found", Message: "tab " + tabID + " not found"}
+		}
+		return map[string]any{}, nil
+	case "pane.rename":
+		paneID := stringParam("pane_id")
+		pane := s.panes[paneID]
+		pane.Label = stringParam("label")
+		s.panes[paneID] = pane
+		return map[string]any{}, nil
+	case "workspace.rename":
+		workspaceID := stringParam("workspace_id")
+		workspace := s.workspaces[workspaceID]
+		workspace.Label = stringParam("label")
+		s.workspaces[workspaceID] = workspace
+		return map[string]any{}, nil
+	case "tab.rename":
+		return map[string]any{}, nil
+	case "agent.start":
+		s.agentStartNames = append(s.agentStartNames, stringParam("name"))
+		if s.agentStartGate != nil {
+			<-s.agentStartGate
+		}
+		paneID := stringParam("pane_id")
+		pane := s.panes[paneID]
+		pane.Agent, pane.AgentStatus = stringParam("kind"), "idle"
+		s.panes[paneID] = pane
+		s.agents[paneID] = herdr.Agent{Name: stringParam("name"), PaneID: paneID, Kind: stringParam("kind"), Agent: stringParam("kind"), Status: "idle", AgentStatus: "idle"}
+		process, err := startFakeAgentProcess(pane.CWD)
+		if err != nil {
+			return nil, &herdr.APIError{Code: "agent_start_failed", Message: err.Error()}
+		}
+		s.processes[paneID] = process
+		return map[string]any{}, nil
+	case "agent.get":
+		agent, ok := s.agents[stringParam("target")]
+		if !ok {
+			return nil, &herdr.APIError{Code: "agent_not_found", Message: "agent not found"}
+		}
+		return map[string]any{"agent": map[string]any{"agent_status": agent.AgentStatus, "interactive_ready": true, "launch_pending": false}}, nil
+	case "pane.process_info":
+		paneID := stringParam("pane_id")
+		pane, found := s.panes[paneID]
+		if !found {
+			return nil, &herdr.APIError{Code: "pane_not_found", Message: "pane " + paneID + " not found"}
+		}
+		shell := s.shells[paneID]
+		if shell == nil || !shell.alive() {
+			return nil, &herdr.APIError{Code: "pane_process_unavailable", Message: "pane shell is no longer running"}
+		}
+		if process := s.processes[paneID]; process != nil && !process.alive() {
+			s.forgetAgent(paneID)
+			pane.Agent, pane.AgentStatus = "", ""
+			s.panes[paneID] = pane
+		}
+		foreground := shell.pid
+		foregroundName := "shell"
+		if process := s.processes[paneID]; process != nil && process.alive() {
+			foreground, foregroundName = process.pid, pane.Agent
+		}
+		return map[string]any{"process_info": map[string]any{
+			"pane_id": paneID, "foreground_process_group_id": foreground, "shell_pid": shell.pid,
+			"foreground_processes": []map[string]any{{"pid": foreground, "name": foregroundName, "cwd": pane.CWD}},
+		}}, nil
+	case "pane.clear_agent_authority":
+		paneID := stringParam("pane_id")
+		delete(s.agents, paneID)
+		pane := s.panes[paneID]
+		pane.Agent, pane.AgentStatus = "", ""
+		s.panes[paneID] = pane
+		return map[string]any{}, nil
+	case "pane.close":
+		paneID := stringParam("pane_id")
+		delete(s.panes, paneID)
+		s.forgetAgent(paneID)
+		s.forgetShell(paneID)
+		return map[string]any{}, nil
+	case "workspace.close":
+		workspaceID := stringParam("workspace_id")
+		delete(s.workspaces, workspaceID)
+		for paneID, pane := range s.panes {
+			if pane.WorkspaceID == workspaceID {
+				delete(s.panes, paneID)
+				s.forgetAgent(paneID)
+				s.forgetShell(paneID)
+			}
+		}
+		return map[string]any{}, nil
+	case "pane.read":
+		return map[string]any{"text": ""}, nil
+	case "agent.prompt":
+		if stringParam("text") == "/exit" || stringParam("text") == "/quit" {
+			paneID := stringParam("target")
+			s.forgetAgent(paneID)
+			pane := s.panes[paneID]
+			pane.Agent, pane.AgentStatus = "", ""
+			s.panes[paneID] = pane
+			return map[string]any{}, nil
+		}
+		if s.promptGate != nil && strings.HasPrefix(stringParam("text"), "Read ") {
+			gate := s.promptGate
+			s.mu.Unlock()
+			<-gate
+			s.mu.Lock()
+		}
+		if s.promptError != nil && strings.HasPrefix(stringParam("text"), "Read ") {
+			return nil, s.promptError
+		}
+		s.prompts = append(s.prompts, stringParam("text"))
+		s.promptTargets = append(s.promptTargets, stringParam("target"))
+		return map[string]any{}, nil
+	case "agent.send_keys", "pane.send_input", "pane.report_metadata", "workspace.report_metadata", "notification.show":
+		return map[string]any{}, nil
+	default:
+		return nil, &herdr.APIError{Code: "unsupported_test_method", Message: method}
+	}
+}
+
+func (s *fakeHerdrSession) createWorkspace(path, label string) (workspaceResult, error) {
+	result, apiErr := s.call("workspace.create", map[string]any{"cwd": path, "label": label})
+	if apiErr != nil {
+		return workspaceResult{}, fmt.Errorf("create fake workspace: %s", apiErr.Message)
+	}
+	encoded, err := json.Marshal(result)
+	if err != nil {
+		return workspaceResult{}, err
+	}
+	var response workspaceResult
+	err = json.Unmarshal(encoded, &response)
+	return response, err
+}
+
+func (s *fakeHerdrSession) forgetAgent(paneID string) {
+	delete(s.agents, paneID)
+	if process := s.processes[paneID]; process != nil {
+		process.kill()
+		delete(s.processes, paneID)
+	}
+}
+
+func (s *fakeHerdrSession) forgetShell(paneID string) {
+	if shell := s.shells[paneID]; shell != nil {
+		shell.kill()
+		delete(s.shells, paneID)
+	}
+}
+
+func (s *fakeHerdrSession) handle(connection net.Conn) {
+	defer connection.Close()
+	var request herdr.APIRequest
+	if err := json.NewDecoder(bufio.NewReader(connection)).Decode(&request); err != nil {
+		return
+	}
+	select {
+	case s.requests <- request.Method:
+	default:
+	}
+	result, apiErr := s.call(request.Method, request.Params)
+	response := herdr.APIResponse{ID: request.ID}
+	if apiErr != nil {
+		response.Error = apiErr
+	} else {
+		response.Result, _ = json.Marshal(result)
+	}
+	_ = json.NewEncoder(connection).Encode(response)
+}
+
+func (s *fakeHerdrSession) serve() {
+	for {
+		connection, err := s.listener.Accept()
+		if err != nil {
+			return
+		}
+		go s.handle(connection)
+	}
+}
+
+func (s *fakeHerdrSession) spawnShell(paneID, cwd string) error {
+	shell, err := startFakeAgentProcess(cwd)
+	if err != nil {
+		return err
+	}
+	s.shells[paneID] = shell
+	return nil
+}
+
+func createWorkspace(client *herdr.Client, root string) (workspaceResult, error) {
+	raw, err := client.Call(context.Background(), "workspace.create", map[string]any{"cwd": root, "label": "posse-e2e", "focus": false})
+	if err != nil {
+		return workspaceResult{}, err
+	}
+	var result workspaceResult
+	err = json.Unmarshal(raw, &result)
+	return result, err
+}
+
+func fixtureEnvironmentBelongsToRoot(environ []byte, root, resolvedRoot string) bool {
+	procFDPrefix := fmt.Sprintf("/proc/%d/fd/", os.Getpid())
+	for _, item := range strings.Split(string(environ), "\x00") {
+		key, value, found := strings.Cut(item, "=")
+		if !found {
+			continue
+		}
+		switch key {
+		case "POSSE_HOME":
+			if pathWithinRoot(root, value) {
+				return true
+			}
+		case "POSSE_TEST_ROOT":
+			if value == root {
+				return true
+			}
+			if strings.HasPrefix(value, procFDPrefix) {
+				if resolved, err := filepath.EvalSymlinks(value); err == nil && resolved == resolvedRoot {
+					return true
+				}
+			}
+		case "XDG_CONFIG_HOME":
+			if value == filepath.Join(root, "xdg") {
+				return true
+			}
+			if strings.HasPrefix(value, procFDPrefix) {
+				if resolved, err := filepath.EvalSymlinks(value); err == nil && resolved == filepath.Join(resolvedRoot, "xdg") {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func fixturePrefix(suffix string) string {
+	prefix := os.Getenv("POSSE_E2E_TMP_PREFIX")
+	if prefix == "" {
+		prefix = "posse-e2e-"
+	}
+	return prefix + suffix
+}
+
+func fixtureProcessAlive(root string) (bool, error) {
+	if runtime.GOOS != "linux" {
+		return true, nil // Cannot prove an orphan is inactive without procfs.
+	}
+	processes, err := os.ReadDir("/proc")
+	if err != nil {
+		return false, err
+	}
+	resolvedRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return false, err
+	}
+	for _, process := range processes {
+		if !process.IsDir() || strings.Trim(process.Name(), "0123456789") != "" {
+			continue
+		}
+		processPath := filepath.Join("/proc", process.Name())
+		if state := e2eProcessState(processPath); state == 'Z' || state == 'X' {
+			continue
+		}
+		environ, err := os.ReadFile(filepath.Join(processPath, "environ"))
+		if err != nil { // Exited or not owned by this user.
+			continue
+		}
+		if fixtureEnvironmentBelongsToRoot(environ, root, resolvedRoot) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func fixtureProcessDetails(root string) ([]string, error) {
+	if runtime.GOOS != "linux" {
+		return nil, nil
+	}
+	processes, err := os.ReadDir("/proc")
+	if err != nil {
+		return nil, err
+	}
+	resolvedRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil, err
+	}
+	var details []string
+	for _, process := range processes {
+		if !process.IsDir() || strings.Trim(process.Name(), "0123456789") != "" {
+			continue
+		}
+		environ, err := os.ReadFile(filepath.Join("/proc", process.Name(), "environ"))
+		if err != nil {
+			continue
+		}
+		if !fixtureEnvironmentBelongsToRoot(environ, root, resolvedRoot) {
+			continue
+		}
+		cmdline, _ := os.ReadFile(filepath.Join("/proc", process.Name(), "cmdline"))
+		args := strings.Fields(strings.ReplaceAll(string(cmdline), "\x00", " "))
+		if len(args) > 2 {
+			args = args[:2]
+		}
+		command := strings.Join(args, " ")
+		details = append(details, process.Name()+": "+command)
+	}
+	return details, nil
+}
+
+func gitCommand(env []string, cwd string, args ...string) (string, error) {
+	stdout, stderr, err := gitCommandOutput(env, cwd, args...)
+	if err != nil {
+		return stdout + stderr, err
+	}
+	return stdout, nil
+}
+
+func gitCommandOutput(env []string, cwd string, args ...string) (string, string, error) {
+	command := exec.Command("git", append([]string{"-C", cwd}, args...)...)
+	command.Env = env
+	var stdout, stderr bytes.Buffer
+	command.Stdout, command.Stderr = &stdout, &stderr
+	err := command.Run()
+	return stdout.String(), stderr.String(), err
+}
+
+func gitTest(t *testing.T, env []string, cwd string, args ...string) string {
+	t.Helper()
+	stdout, stderr, err := gitCommandOutput(env, cwd, args...)
+	if err != nil {
+		t.Fatalf("git %s: %v\nstdout:\n%s\nstderr:\n%s", strings.Join(args, " "), err, stdout, stderr)
+	}
+	return stdout
+}
+
+func newFakeHerdrSession(t *testing.T, socketPath string) *fakeHerdrSession {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(socketPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("unix", socketPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := &fakeHerdrSession{listener: listener, serverAt: "e2e-server-generation", requests: make(chan string, 512), workspaces: map[string]herdr.Workspace{}, panes: map[string]herdr.Pane{}, agents: map[string]herdr.Agent{}, processes: map[string]*fakeAgentProcess{}, shells: map[string]*fakeAgentProcess{}}
+	t.Cleanup(func() {
+		_ = listener.Close()
+		session.mu.Lock()
+		defer session.mu.Unlock()
+		for paneID := range session.processes {
+			session.forgetAgent(paneID)
+		}
+		for paneID := range session.shells {
+			session.forgetShell(paneID)
+		}
+	})
+	go session.serve()
+	return session
+}
+
+func newFixtureRoot(t *testing.T, prefix string) string {
+	t.Helper()
+	parent := os.Getenv("TMPDIR")
+	if parent == "" {
+		parent = os.TempDir()
+	}
+	if configuredRoot := os.Getenv("POSSE_E2E_TMP_ROOT"); configuredRoot != "" {
+		if !validTaskScratchRootPath(configuredRoot) {
+			t.Fatalf("unsafe POSSE_E2E_TMP_ROOT: %q", configuredRoot)
+		}
+		if _, err := os.Lstat(configuredRoot); errors.Is(err, os.ErrNotExist) {
+			if err := os.Mkdir(configuredRoot, 0o700); err != nil {
+				t.Fatalf("create isolated E2E scratch root %s: %v", configuredRoot, err)
+			}
+		} else if err != nil {
+			t.Fatalf("inspect isolated E2E scratch root %s: %v", configuredRoot, err)
+		}
+		if !validTaskScratchRoot(configuredRoot) {
+			t.Fatalf("unsafe POSSE_E2E_TMP_ROOT: %q", configuredRoot)
+		}
+		parent = configuredRoot
+		if tmpDir := os.Getenv("TMPDIR"); tmpDir != "" {
+			if absolute, err := filepath.Abs(tmpDir); err == nil {
+				if resolved, err := filepath.EvalSymlinks(absolute); err == nil && pathWithinRoot(configuredRoot, resolved) {
+					parent = resolved
+				}
+			}
+		}
+	} else if isTaskScratchRoot(parent) {
+		if !validTaskScratchRoot(parent) {
+			t.Fatalf("unsafe Task scratch TMPDIR: %q", parent)
+		}
+		t.Setenv("POSSE_E2E_TMP_ROOT", parent)
+	}
+	return newFixtureRootAt(t, parent, prefix)
+}
+
+func newFixtureRootAt(t *testing.T, parent, prefix string) string {
+	t.Helper()
+	// Installed-binary fixtures need a path outside /tmp, but must still
+	// honor a Worker's non-/tmp scratch directory when one is supplied.
+	if temporary := os.TempDir(); parent == "/var/tmp" && temporary != "/tmp" && !strings.HasPrefix(temporary, "/tmp/") {
+		parent = temporary
+		if os.Getenv("POSSE_E2E_TMP_ROOT") == "" && isTaskScratchRoot(parent) {
+			if !validTaskScratchRoot(parent) {
+				t.Fatalf("unsafe Task scratch TMPDIR: %q", parent)
+			}
+			t.Setenv("POSSE_E2E_TMP_ROOT", parent)
+		}
+	}
+	configuredRoot := filepath.Clean(os.Getenv("POSSE_E2E_TMP_ROOT"))
+	parent, err := filepath.Abs(parent)
+	if err != nil {
+		t.Fatalf("resolve E2E fixture parent: %v", err)
+	}
+	parent = filepath.Clean(parent)
+	customRoot := configuredRoot != "." && validTaskScratchRoot(configuredRoot) && pathWithinRoot(configuredRoot, parent)
+	parentIsTemp := parent == "/tmp" || parent == "/var/tmp" || customRoot
+	if (!parentIsTemp && !customRoot) || !strings.HasPrefix(prefix, "posse-e2e-") {
+		t.Fatalf("unsafe E2E fixture parent/prefix: %q, %q", parent, prefix)
+	}
+	resolvedParent, err := filepath.EvalSymlinks(parent)
+	if err != nil {
+		t.Fatalf("resolve E2E fixture parent %s: %v", parent, err)
+	}
+	insideTemp := false
+	for _, tempRoot := range []string{"/tmp", "/var/tmp"} {
+		relative, err := filepath.Rel(tempRoot, resolvedParent)
+		if err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+			insideTemp = true
+			break
+		}
+	}
+	if !insideTemp && !customRoot || !strings.HasPrefix(prefix, "posse-e2e-") {
+		t.Fatalf("unsafe E2E fixture parent/prefix: %q, %q", parent, prefix)
+	}
+	if err := reclaimAbandonedFixtures(parent); err != nil {
+		t.Fatalf("reclaim abandoned E2E fixtures: %v", err)
+	}
+	root, err := os.MkdirTemp(parent, prefix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock, err := os.OpenFile(filepath.Join(root, fixtureLockName), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+	if err == nil {
+		err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX)
+	}
+	if err != nil {
+		if lock != nil {
+			_ = lock.Close()
+		}
+		_ = os.RemoveAll(root)
+		t.Fatalf("lock E2E fixture %s: %v", root, err)
+	}
+	t.Cleanup(func() {
+		// A Herdr plugin can still be finishing a Posse command after the
+		// server stops. Wait for fixture processes to exit before removing
+		// their database, or a late backup write can race RemoveAll.
+		canRemove := true
+		if runtime.GOOS == "linux" {
+			servers, err := fixtureHerdrServerProcesses(root)
+			if err != nil {
+				t.Errorf("inspect isolated Herdr servers for %s: %v", root, err)
+			} else if len(servers) > 0 {
+				t.Errorf("isolated Herdr servers survived fixture cleanup: %+v", servers)
+				if err := stopFixtureHerdrServerProcesses(root, 3*time.Second); err != nil {
+					t.Errorf("stop isolated Herdr servers for %s: %v", root, err)
+				}
+			}
+			if err := stopFixtureWatchRuntimes(root); err != nil {
+				t.Errorf("stop isolated fixture Watches for %s: %v", root, err)
+				canRemove = false
+			}
+			deadline := time.Now().Add(10 * time.Second)
+			for {
+				active, err := fixtureProcessAlive(root)
+				if err != nil {
+					t.Errorf("inspect E2E fixture processes %s: %v", root, err)
+					break
+				}
+				if !active {
+					break
+				}
+				if time.Now().After(deadline) {
+					processes, processErr := fixtureProcessDetails(root)
+					t.Errorf("E2E fixture processes still running for %s: %v (inspect: %v)", root, processes, processErr)
+					canRemove = false
+					break
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+		}
+		if !canRemove {
+			_ = lock.Close()
+			return
+		}
+		socketPath := herdr.IsolatedTestSocketPath(root)
+		if err := os.Remove(socketPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("remove isolated Herdr socket for %s: %v", root, err)
+		}
+		socketDir := herdr.IsolatedTestSocketDir(root)
+		if socketDir != filepath.Join(root, "xdg", "herdr") {
+			if err := os.RemoveAll(socketDir); err != nil {
+				t.Errorf("remove isolated Herdr socket directory for %s: %v", root, err)
+			}
+		}
+		if err := removeFixtureRoot(root); err != nil {
+			t.Errorf("remove E2E fixture %s: %v", root, err)
+		}
+		_ = lock.Close()
+	})
+	return root
+}
+
+func reclaimAbandonedFixtures(parent string) error {
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		return err
+	}
+	prefix := fixturePrefix("")
+	for _, entry := range entries {
+		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), prefix) {
+			continue
+		}
+		root := filepath.Join(parent, entry.Name())
+		marker := filepath.Join(root, fixtureLockName)
+		info, err := os.Lstat(marker)
+		if errors.Is(err, os.ErrNotExist) {
+			continue // Older or unrelated roots are not ours to reclaim.
+		}
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			continue
+		}
+		lock, err := os.OpenFile(marker, os.O_RDWR, 0)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+			_ = lock.Close()
+			if errors.Is(err, syscall.EWOULDBLOCK) {
+				continue // A concurrent test owns this root.
+			}
+			return fmt.Errorf("lock %s: %w", root, err)
+		}
+		active, err := fixtureProcessAlive(root)
+		if err == nil && !active {
+			err = removeFixtureRoot(root)
+		}
+		_ = lock.Close()
+		if err != nil {
+			return fmt.Errorf("reclaim %s: %w", root, err)
+		}
+	}
+	return nil
+}
+
+func removeFixtureRoot(root string) error {
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if !entry.IsDir() {
+				return nil
+			}
+			info, err := entry.Info()
+			if err != nil {
+				return err
+			}
+			if info.Mode().Perm()&0o700 != 0o700 {
+				return os.Chmod(path, info.Mode().Perm()|0o700)
+			}
+			return nil
+		}); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		err := os.RemoveAll(root)
+		if err == nil || (!errors.Is(err, syscall.ENOTEMPTY) && !errors.Is(err, syscall.EEXIST)) || time.Now().After(deadline) {
+			return err
+		}
+		// A finishing Herdr hook can recreate its SQLite state while RemoveAll
+		// walks the root. Retry that narrow race, but report persistent writers.
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+type fakeAgentProcess struct {
+	pid    int
+	exited chan struct{}
+}
+
+type fakeHerdrSession struct {
+	mu              sync.Mutex
+	listener        net.Listener
+	serverAt        string
+	sequence        int
+	requests        chan string
+	prompts         []string
+	promptTargets   []string
+	agentStartGate  chan struct{}
+	agentStartNames []string
+	promptError     *herdr.APIError
+	promptGate      chan struct{}
+	// workspaceCreates counts top-level workspace.create requests, not linked worktree opens.
+	workspaceCreates int
+	workspaces       map[string]herdr.Workspace
+	panes            map[string]herdr.Pane
+	agents           map[string]herdr.Agent
+	// processes and shells are real processes in their pane CWDs, so teardown
+	// exercises process identity and Herdr's natural pane removal.
+	processes map[string]*fakeAgentProcess
+	shells    map[string]*fakeAgentProcess
+}
+
+type workspaceResult struct {
+	Workspace struct {
+		WorkspaceID string `json:"workspace_id"`
+	} `json:"workspace"`
+	RootPane struct {
+		PaneID string `json:"pane_id"`
+		TabID  string `json:"tab_id"`
+	} `json:"root_pane"`
+}
+
+var e2eGoCache struct {
+	sync.Once
+	mod, build string
+	err        error
 }

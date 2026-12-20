@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -645,4 +646,85 @@ func createLabeledWorkspace(t *testing.T, client *herdr.Client, cwd, label strin
 		t.Fatal(err)
 	}
 	return result
+}
+
+func fixtureHasPOSSEHome(environ []byte, root string) bool {
+	for _, item := range strings.Split(string(environ), "\x00") {
+		key, value, found := strings.Cut(item, "=")
+		if found && key == "POSSE_HOME" && pathWithinRoot(root, value) {
+			return true
+		}
+	}
+	return false
+}
+
+func watchPIDs(root string) []int {
+	entries, _ := os.ReadDir("/proc")
+	var pids []int
+	for _, entry := range entries {
+		pid, err := strconv.Atoi(entry.Name())
+		if err != nil {
+			continue
+		}
+		processRoot := filepath.Join("/proc", entry.Name())
+		stat, err := os.ReadFile(filepath.Join(processRoot, "stat"))
+		if err != nil {
+			continue // The process exited between ReadDir and inspection.
+		}
+		if closeParen := strings.LastIndexByte(string(stat), ')'); closeParen >= 0 {
+			fields := strings.Fields(string(stat[closeParen+1:]))
+			if len(fields) > 0 && fields[0] == "Z" {
+				continue // An exited zombie is not a running Watch.
+			}
+		}
+		cmdline, _ := os.ReadFile(filepath.Join(processRoot, "cmdline"))
+		args := strings.Split(strings.TrimRight(string(cmdline), "\x00"), "\x00")
+		if len(args) < 2 || args[1] != "_daemon" {
+			continue
+		}
+		environ, _ := os.ReadFile(filepath.Join(processRoot, "environ"))
+		if fixtureHasPOSSEHome(environ, root) {
+			pids = append(pids, pid)
+		}
+	}
+	return pids
+}
+
+func assertSandboxUnlocked(t *testing.T, env []string, repo, path string) {
+	t.Helper()
+	listing := gitTest(t, env, repo, "worktree", "list", "--porcelain")
+	for _, block := range strings.Split(listing, "\n\n") {
+		if strings.HasPrefix(block, "worktree "+path+"\n") && strings.Contains("\n"+block+"\n", "\nlocked ") {
+			t.Fatalf("released Sandbox %s is still locked: %s", path, block)
+		}
+	}
+}
+
+func initRepository(t *testing.T, root, remote string, env []string) {
+	t.Helper()
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	gitTest(t, env, root, "init", "-b", "main")
+	gitTest(t, env, root, "config", "user.name", "Posse E2E")
+	gitTest(t, env, root, "config", "user.email", "posse-e2e@example.test")
+	if err := os.WriteFile(filepath.Join(root, "README.md"), []byte("fixture\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte("node_modules/\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitTest(t, env, root, "add", "README.md", ".gitignore")
+	gitTest(t, env, root, "commit", "-m", "fixture")
+	if err := os.MkdirAll(remote, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	gitTest(t, env, remote, "init", "--bare")
+	gitTest(t, env, root, "remote", "add", "origin", remote)
+	gitTest(t, env, root, "push", "-u", "origin", "main")
+	gitTest(t, env, root, "remote", "set-head", "origin", "main")
+}
+
+func shellQuote(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'"
 }
