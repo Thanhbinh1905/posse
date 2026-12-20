@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/pressly/goose/v3"
 	"github.com/thanhbinh1905/posse/internal/dispatch"
@@ -1276,6 +1277,14 @@ func (db *DB) Declare(ctx context.Context, task Task, d Declaration) (int64, err
 			return 0, err
 		}
 		summary += fmt.Sprintf(" (Decision #%d)", question.ID)
+	}
+	if d.Verb == "ask" && len(summary) > 2048 {
+		marker := fmt.Sprintf(" [truncated; full note: posse status t%d]", task.Seq)
+		prefix := summary[:2048-len(marker)]
+		for !utf8.ValidString(prefix) {
+			prefix = prefix[:len(prefix)-1]
+		}
+		summary = prefix + marker
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO inbox(project_id,task_id,kind,summary,data_json,created_at) VALUES(?,?,?,?,?,?)`, task.ProjectID, task.ID, kind, summary, string(encoded), now); err != nil {
 		return 0, err
