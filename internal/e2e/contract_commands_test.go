@@ -60,7 +60,7 @@ done
 	}
 }
 
-func TestContractWorkspaceMergeSettlesUnchangedMember(t *testing.T) {
+func TestContractWorkspaceLocalMergeLeavesUnchangedMemberUntouched(t *testing.T) {
 	t.Parallel()
 	fixture, client := newPRLifecycleInfrastructure(t, false, false, true, "")
 	f := &contractFixture{fixture}
