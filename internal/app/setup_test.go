@@ -640,7 +640,7 @@ func TestSetupInstallsAndRemovesThePiLeadExtension(t *testing.T) {
 		t.Fatal(err)
 	}
 	contents, err := os.ReadFile(leadExtension)
-	if err != nil || !bytes.Contains(contents, []byte(`const posse = "/opt/posse/bin/posse";`)) || !bytes.Contains(contents, []byte("const globalCopy = true;")) || !containsValue(changed, "pi_lead") {
+	if err != nil || !bytes.Contains(contents, []byte(`const posse = "/opt/posse/bin/posse";`)) || !bytes.Contains(contents, []byte("const globalCopy = true;")) || !slices.Contains(changed, any("pi_lead")) {
 		t.Fatalf("pi Lead extension not installed as the global copy: changed=%v err=%v", changed, err)
 	}
 	manifest, _, err = readSetupManifest(manifestPath)
@@ -660,64 +660,6 @@ func TestSetupInstallsAndRemovesThePiLeadExtension(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(piDir, "extensions")); !os.IsNotExist(err) {
 		t.Fatalf("uninstall kept the extensions directory it created: %v", err)
-	}
-}
-
-func TestSetupUpgradeWritesTheRecommendedSkillsOnce(t *testing.T) {
-	for _, test := range []struct {
-		name     string
-		manifest setupManifest
-		want     bool
-	}{
-		{name: "existing install", manifest: setupManifest{Version: "v0.30.0"}, want: true},
-		{name: "fresh install", manifest: setupManifest{}, want: false},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			home := t.TempDir()
-			t.Setenv("HOME", home)
-			configPath := filepath.Join(home, "config.toml")
-			if err := os.WriteFile(configPath, []byte("# existing config\n"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			pluginPath := filepath.Join(home, "plugin", "herdr-plugin.toml")
-			adapter := herdr.NewFake()
-			adapter.RunOut["plugin link "+pluginPath] = []byte("{}")
-			service := &Service{Herdr: adapter}
-			manifestPath := filepath.Join(home, setupManifestName)
-			dirs := setupDirs{claude: filepath.Join(home, "claude"), codex: filepath.Join(home, "codex"), agents: filepath.Join(home, ".agents", "skills")}
-			plan := service.setupPlan(home, "/opt/posse/bin/posse", "new", dirs, test.manifest, true, setupInspection{})
-			planned := false
-			for _, row := range plan {
-				planned = planned || row["step"] == "recommended_skills"
-			}
-			if planned != test.want {
-				t.Fatalf("setup plan offers recommended skills = %v, want %v: %v", planned, test.want, plan)
-			}
-			changed, err := service.applySetup(context.Background(), home, manifestPath, test.manifest, "/opt/posse/bin/posse", "new", dirs, setupInspection{})
-			if err != nil {
-				t.Fatal(err)
-			}
-			cfg, err := config.Load(home, "")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := len(cfg.Skills.Change) > 0; got != test.want || slices.Contains(changed, any("recommended_skills")) != test.want {
-				t.Fatalf("recommended skills written = %v (changed %v), want %v", cfg.Skills, changed, test.want)
-			}
-			manifest, _, err := readSetupManifest(manifestPath)
-			if err != nil || !manifest.RecommendedSkills {
-				t.Fatalf("manifest did not record the one-time skills decision: %#v err=%v", manifest, err)
-			}
-			if err := os.WriteFile(configPath, []byte("# User removed the block\n"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := service.applySetup(context.Background(), home, manifestPath, manifest, "/opt/posse/bin/posse", "newer", dirs, setupInspection{}); err != nil {
-				t.Fatal(err)
-			}
-			if contents, _ := os.ReadFile(configPath); strings.Contains(string(contents), "[skills]") {
-				t.Fatalf("a later setup rewrote the skills block: %s", contents)
-			}
-		})
 	}
 }
 
@@ -743,9 +685,6 @@ func TestFreshSetupWritesTheRecommendedSkillsWithoutAsking(t *testing.T) {
 	if missing := config.MissingRecommendedSkills(configured); len(missing) != 0 {
 		t.Fatalf("fresh setup left recommended skills out: %v", missing)
 	}
-	if out, _ := runHumanSetup(t, service, "--check"); !strings.Contains(out, "-  Recommended workflow skills: already set\n") {
-		t.Fatalf("complete config: %s", out)
-	}
 	// Uninstall removes the config setup created, skills block included.
 	output := &bytes.Buffer{}
 	cli := service.CLI()
@@ -755,49 +694,5 @@ func TestFreshSetupWritesTheRecommendedSkillsWithoutAsking(t *testing.T) {
 	}
 	if _, err := os.Stat(configPath); !os.IsNotExist(err) {
 		t.Fatalf("uninstall kept the config setup created: %v", err)
-	}
-}
-
-func TestFreshSetupHonorsNoRecommendedSkills(t *testing.T) {
-	service, _, _ := humanSetupFixture(t)
-	configPath := filepath.Join(service.Home, "config.toml")
-	if out, code := runHumanSetup(t, service, "--no-recommended-skills"); code != 0 || !strings.Contains(out, "posse update --integrations --recommended-skills") {
-		t.Fatalf("declined setup = %d %s", code, out)
-	}
-	if configured, _ := config.ConfiguredSkills(configPath); len(configured["lead"]) != 0 {
-		t.Fatalf("skills written despite --no-recommended-skills: %v", configured)
-	}
-	// A later setup keeps that choice instead of adding the block.
-	if out, code := runHumanSetup(t, service); code != 0 || !strings.Contains(out, "-  Recommended workflow skills: not in config; add them with `posse update --integrations --recommended-skills`\n") {
-		t.Fatalf("later setup = %d %s", code, out)
-	}
-	if configured, _ := config.ConfiguredSkills(configPath); len(configured["lead"]) != 0 {
-		t.Fatalf("later setup added skills to an existing config: %v", configured)
-	}
-	if out, code := runHumanSetup(t, service, "--recommended-skills"); code != 0 || !strings.Contains(out, "✓  Recommended workflow skills\n") {
-		t.Fatalf("confirmed setup = %d %s", code, out)
-	}
-	configured, err := config.ConfiguredSkills(configPath)
-	if err != nil || len(configured["lead"]) == 0 || len(configured["change"]) == 0 {
-		t.Fatalf("configured = %v, %v", configured, err)
-	}
-}
-
-func TestSetupKeepsACustomSkillSelection(t *testing.T) {
-	service, _, _ := humanSetupFixture(t)
-	configPath := filepath.Join(service.Home, "config.toml")
-	if err := os.MkdirAll(service.Home, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	custom := "# mine\n[skills]\nchange = [\"posse-deslop\"]\n"
-	if err := os.WriteFile(configPath, []byte(custom), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	out, code := runHumanSetup(t, service)
-	if code != 0 || !strings.Contains(out, "-  Recommended workflow skills: ") || !strings.Contains(out, "recommended skills are not in config") {
-		t.Fatalf("setup with a custom list = %d %s", code, out)
-	}
-	if contents, _ := os.ReadFile(configPath); string(contents) != custom {
-		t.Fatalf("setup changed a custom skill list:\n%s", contents)
 	}
 }

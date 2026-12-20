@@ -70,12 +70,10 @@ type humanGroup struct {
 }
 
 func humanSetupGroups(plan []map[string]any, applied bool) []string {
-	order := []string{"herdr", "sidebar", "session", "guard", "skills", "global"}
+	order := []string{"herdr", "session", "skills", "global"}
 	labels := map[string]string{
 		"herdr":   "Herdr plugin and agent integrations",
-		"sidebar": "Agents sidebar in Herdr",
 		"session": "SessionStart hook",
-		"guard":   "Worker guard hook",
 		"skills":  "Recommended workflow skills",
 		"global":  "Global copies of the posse skills",
 	}
@@ -92,9 +90,6 @@ func humanSetupGroups(plan []map[string]any, applied bool) []string {
 		}
 		if agent, _ := row["agent"].(string); agent != "" && !slices.Contains(group.agents, agent) {
 			group.agents = append(group.agents, agent)
-		}
-		if row["step"] == "pi_guard" && !slices.Contains(group.agents, "pi") {
-			group.agents = append(group.agents, "pi")
 		}
 		if agent, _ := row["agent"].(string); agent == "Codex" && state == humanStateChanged {
 			group.codex = true
@@ -168,40 +163,10 @@ func humanRowState(row map[string]any, applied bool) (key string, state int, not
 	switch step {
 	case "integration", "plugin", "pi_lead":
 		key = "herdr"
-	case "sidebar_cleanup":
-		key = "sidebar"
-		switch action {
-		case "remove":
-			return key, humanStateChanged, "will be removed", true
-		case "removed":
-			return key, humanStateChanged, "Posse layout removed", true
-		case "custom":
-			return key, humanStateKept, "custom Agents rows are now unused", true
-		default:
-			return "", 0, "", false
-		}
 	case "session_start_hook":
 		key = "session"
-	case "guard_hook", "pi_guard":
-		if applied {
-			return "guard", humanStateChanged, "removed", true
-		}
-		return "guard", humanStateChanged, "will be removed", true
 	case "recommended_skills":
 		key = "skills"
-	case "recommended_skills_offer":
-		key = "skills"
-		switch action {
-		case "keep":
-			status, _ := row["status"].(string)
-			return key, humanStateKept, status, true
-		case "complete":
-			return key, humanStateKept, "", true
-		case "offer":
-			return key, humanStateKept, "not in config; add them with `posse update --integrations --recommended-skills`", true
-		case "fresh":
-			return key, humanStateChanged, "", true
-		}
 	case "default_config":
 		return "", 0, "", false
 	case "skill":
@@ -247,13 +212,6 @@ func humanSetupRow(row map[string]any, applied bool) []string {
 	}
 	kept := func(text string) []string { return []string{humanKept + "  " + text} }
 	switch step {
-	case "sidebar_cleanup":
-		switch action {
-		case "removed":
-			return []string{humanDone + "  Removed Posse Agents sidebar layout from " + displayPath(target)}
-		case "custom":
-			return kept("Custom Herdr Agents rows at " + displayPath(target) + " are now unused")
-		}
 	case "integration":
 		switch action {
 		case "keep":
@@ -291,17 +249,7 @@ func humanSetupRow(row map[string]any, applied bool) []string {
 		}
 		return change("Create the default config at "+displayPath(target), "Created the default config at "+displayPath(target))
 	case "recommended_skills":
-		return change("Add the recommended workflow skills to "+displayPath(target)+" so this upgrade keeps loading them", "Added the recommended workflow skills to "+displayPath(target))
-	case "recommended_skills_offer":
-		switch action {
-		case "installed":
-			return []string{humanDone + "  Added the recommended workflow skills to " + displayPath(target)}
-		case "keep":
-			status, _ := row["status"].(string)
-			return kept(status)
-		default:
-			return []string{humanManual + "  No workflow skills in " + displayPath(target) + "; run `posse update --integrations --recommended-skills` to add the recommended set"}
-		}
+		return change("Add the recommended workflow skills to "+displayPath(target), "Added the recommended workflow skills to "+displayPath(target))
 	case "skill":
 		name := filepath.Base(target)
 		switch action {
