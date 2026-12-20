@@ -679,7 +679,7 @@ func (s *Service) taskStatus(ctx *axi.Context, args []string) error {
 		return configError(err)
 	}
 	var preparationErr error
-	if !workerReadOnly && project.HasMembers() {
+	if !workerReadOnly && project.Kind == store.ProjectKindWorkspace {
 		_, preparationErr = s.prepareProjectObservation(store.WithDeferrableWrites(ctx.Context), db, project)
 	} else if !workerReadOnly {
 		_, preparationErr = s.prepareTaskProjectInspection(store.WithDeferrableWrites(ctx.Context), db, project, task.ID)
