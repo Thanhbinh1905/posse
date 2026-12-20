@@ -204,18 +204,13 @@ func cutoverExpectation(t *testing.T, db *sql.DB) cutoverState {
 	members, taskMembers, deliveries, inbox := tableFor("project_repos", "members"), tableFor("task_repos", "task_members"), tableFor("pr_observations", "deliveries"), tableFor("notices", "inbox")
 	nextSeq := `(SELECT COALESCE(MAX(seq),0)+1 FROM tasks WHERE project_id=p.id)`
 	note := `COALESCE(json_extract(e.data_json,'$.note'), e.name, '')`
-	memberCount := queryInt(t, db, `SELECT COUNT(*) FROM `+members)
-	if members == "project_repos" {
-		memberCount += queryInt(t, db, `SELECT COUNT(*) FROM projects WHERE kind='repo'`)
-	}
+	memberCount := queryInt(t, db, `SELECT COUNT(*) FROM `+members) + queryInt(t, db, `SELECT COUNT(*) FROM projects p WHERE p.kind='repo' AND NOT EXISTS(SELECT 1 FROM `+members+` r WHERE r.project_id=p.id AND r.path='.')`)
 	if members == "members" {
 		nextSeq, note = "p.next_seq", `COALESCE(json_extract(e.data_json,'$.note'), '')`
 	}
 	open := `SELECT id FROM tasks WHERE state<>'closed'`
-	taskMemberRows := `SELECT task_id||':'||repo||':'||worktree_path FROM ` + taskMembers + ` WHERE task_id IN (` + open + `)`
-	if taskMembers == "task_repos" {
-		taskMemberRows += ` UNION ALL SELECT t.id||':'||p.name||':'||t.worktree_path FROM tasks t JOIN projects p ON p.id=t.project_id WHERE p.kind='repo' AND t.state<>'closed'`
-	}
+	taskMemberRows := `SELECT task_id||':'||repo||':'||worktree_path FROM ` + taskMembers + ` WHERE task_id IN (` + open + `)
+UNION ALL SELECT t.id||':'||p.name||':'||t.worktree_path FROM tasks t JOIN projects p ON p.id=t.project_id WHERE p.kind='repo' AND t.state<>'closed' AND NOT EXISTS(SELECT 1 FROM ` + taskMembers + ` r WHERE r.task_id=t.id AND r.repo=p.name)`
 	return cutoverState{
 		projects:    queryInt(t, db, `SELECT COUNT(*) FROM projects`),
 		members:     memberCount,

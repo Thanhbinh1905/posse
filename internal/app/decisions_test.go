@@ -18,10 +18,7 @@ func TestMergeReadyNoticeRaisesDecisionWhileTaskIsDone(t *testing.T) {
 	ctx := context.Background()
 	fixture.task.PRURL = "https://github.com/acme/shop/pull/17"
 	fixture.task.GatedSHA = fixture.headSHA
-	if err := fixture.db.UpdateTaskMerge(ctx, fixture.task.ID, fixture.task.PRURL, ""); err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.db.SetTaskGatedSHA(ctx, fixture.task.ID, fixture.headSHA); err != nil {
+	if _, err := fixture.db.ExecContext(ctx, `UPDATE task_members SET pr_url=?,gated_sha=? WHERE task_id=?`, fixture.task.PRURL, fixture.headSHA, fixture.task.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := fixture.db.RecordPRObservation(ctx, store.PRObservation{

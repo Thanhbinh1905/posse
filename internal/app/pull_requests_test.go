@@ -555,14 +555,7 @@ func TestWorkerPublishesPRToFrozenNonDefaultTarget(t *testing.T) {
 	f := newPRMergeFixture(t, "pr", stateWorking)
 	gitTest(t, f.repo, "branch", "staging", "main")
 	gitTest(t, f.repo, "push", "origin", "staging")
-	repos, err := f.db.TaskRepos(context.Background(), f.task.ID)
-	if err != nil || len(repos) != 1 {
-		t.Fatalf("Task Members = %#v, %v", repos, err)
-	}
-	repos[0].TargetBranch = "staging"
-	if err := f.db.CreateTaskRepos(context.Background(), f.task.ID, repos); err != nil {
-		t.Fatal(err)
-	}
+	setTaskMemberTarget(t, f, "staging")
 	f.task.TargetBranch = "staging"
 	t.Setenv("POSSE_TEST_GH_BASE_BRANCH", "staging")
 	url := "https://github.com/acme/shop/pull/17"
@@ -891,12 +884,7 @@ func TestDeleteMergedRemoteBranchRequiresCurrentMergedPRHead(t *testing.T) {
 func newLegacyNoMistakesFixture(t *testing.T, state store.State) *prMergeFixture {
 	t.Helper()
 	fixture := newPRMergeFixture(t, "pr", state)
-	repos, err := fixture.db.TaskRepos(context.Background(), fixture.task.ID)
-	if err != nil || len(repos) != 1 {
-		t.Fatalf("Task Members = %#v, %v", repos, err)
-	}
-	repos[0].MergeMode = "no-mistakes"
-	if err := fixture.db.CreateTaskRepos(context.Background(), fixture.task.ID, repos); err != nil {
+	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE task_members SET landing_mode='no-mistakes' WHERE task_id=?`, fixture.task.ID); err != nil {
 		t.Fatal(err)
 	}
 	task, err := fixture.db.TaskByID(context.Background(), fixture.project.ID, fixture.task.ID)

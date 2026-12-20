@@ -12,13 +12,7 @@ import (
 )
 
 func setTaskMemberTarget(t *testing.T, fixture *prMergeFixture, target string) {
-	t.Helper()
-	repos, err := fixture.db.TaskRepos(context.Background(), fixture.task.ID)
-	if err != nil || len(repos) != 1 {
-		t.Fatalf("Task Members = %#v, %v", repos, err)
-	}
-	repos[0].TargetBranch = target
-	if err := fixture.db.CreateTaskRepos(context.Background(), fixture.task.ID, repos); err != nil {
+	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE task_members SET target_branch=? WHERE task_id=?`, target, fixture.task.ID); err != nil {
 		t.Fatal(err)
 	}
 }
