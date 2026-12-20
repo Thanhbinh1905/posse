@@ -1843,11 +1843,74 @@ func (db *DB) taskWithFacts(ctx context.Context, row dbgen.Task, err error) (Tas
 	return tasks[0], err
 }
 
+func (db *DB) loadTaskMemberFields(ctx context.Context, tasks []Task) error {
+	if len(tasks) == 0 {
+		return nil
+	}
+	ids := make([]int64, len(tasks))
+	byID := make(map[int64]int, len(tasks))
+	for index := range tasks {
+		ids[index] = tasks[index].ID
+		byID[tasks[index].ID] = index
+	}
+	encoded, err := json.Marshal(ids)
+	if err != nil {
+		return err
+	}
+	rows, err := db.QueryContext(ctx, `SELECT task_id,repo,base_ref,target_branch,landing_mode,state,gated_sha,pr_url,landed_ref FROM task_members WHERE task_id IN (SELECT value FROM json_each(?)) ORDER BY task_id,repo`, string(encoded))
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	members := make(map[int64][]TaskRepo, len(tasks))
+	for rows.Next() {
+		var member TaskRepo
+		if err := rows.Scan(&member.TaskID, &member.Repo, &member.BaseRef, &member.TargetBranch, &member.MergeMode, &member.State, &member.GatedSHA, &member.PRURL, &member.MergedRef); err != nil {
+			return err
+		}
+		members[member.TaskID] = append(members[member.TaskID], member)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for taskID, rows := range members {
+		task := &tasks[byID[taskID]]
+		task.BaseRef, task.TargetBranch, task.MergeMode = "", "", "local"
+		task.GatedSHA, task.PRURL, task.MergedRef = "", "", ""
+		if len(rows) == 1 {
+			task.BaseRef, task.TargetBranch, task.MergeMode = rows[0].BaseRef, rows[0].TargetBranch, rows[0].MergeMode
+			task.GatedSHA, task.PRURL, task.MergedRef = rows[0].GatedSHA, rows[0].PRURL, rows[0].MergedRef
+			continue
+		}
+		merged := make([]string, 0, len(rows))
+		allSettled := true
+		for _, member := range rows {
+			if member.MergeMode == "pr" || member.MergeMode == "greenhouse" {
+				task.MergeMode = "pr"
+			}
+			switch member.State {
+			case TaskRepoUnchanged:
+			case TaskRepoMerged:
+				merged = append(merged, member.Repo+"@"+member.MergedRef)
+			default:
+				allSettled = false
+			}
+		}
+		if allSettled && len(merged) > 0 {
+			task.MergedRef = strings.Join(merged, ",")
+		}
+	}
+	return nil
+}
+
 // loadFacts reads the current declaration, refused done and pending merge of
 // each active Task.
 func (db *DB) loadFacts(ctx context.Context, tasks []Task) error {
 	if len(tasks) == 0 {
 		return nil
+	}
+	if err := db.loadTaskMemberFields(ctx, tasks); err != nil {
+		return err
 	}
 	var name string
 	if err := db.QueryRowContext(ctx, `SELECT name FROM projects WHERE id=?`, tasks[0].ProjectID).Scan(&name); err != nil {
@@ -1989,7 +2052,10 @@ func (db *DB) MergedTaskCandidates(ctx context.Context, projectID int64) ([]Task
 	}
 	tasks := make([]Task, 0, len(rows))
 	for _, row := range rows {
-		tasks = append(tasks, Task{ID: row.ID, ProjectID: row.ProjectID, Seq: int(row.Seq), Title: row.Title, State: State(row.State), MergeMode: row.MergeMode, PRURL: row.PrUrl})
+		tasks = append(tasks, Task{ID: row.ID, ProjectID: row.ProjectID, Seq: int(row.Seq), Title: row.Title, State: State(row.State)})
+	}
+	if err := db.loadTaskMemberFields(ctx, tasks); err != nil {
+		return nil, err
 	}
 	return tasks, nil
 }
