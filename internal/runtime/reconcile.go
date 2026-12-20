@@ -48,6 +48,10 @@ func Run(ctx context.Context, db *store.DB, adapter herdr.Adapter, projectID int
 	return result, reconcileSnapshot(budgetCtx, db, projectID, snapshot, now, observeTask)
 }
 
+func ReconcileSnapshot(ctx context.Context, db *store.DB, projectID int64, snapshot herdr.Snapshot, now time.Time) error {
+	return reconcileSnapshot(ctx, db, projectID, snapshot, now, nil)
+}
+
 func reconcileSnapshot(ctx context.Context, db *store.DB, projectID int64, snapshot herdr.Snapshot, now time.Time, observeTask func(context.Context, store.Task) error) (returnedErr error) {
 	defer func() { returnedErr = reconcileError(returnedErr) }()
 	ctx, cancelBudget := context.WithTimeout(ctx, ReconcileBudget)

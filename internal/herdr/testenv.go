@@ -104,6 +104,10 @@ func IsolatedTestSocketPath(root string) string {
 	return filepath.Join(filepath.Dir(root), fmt.Sprintf("h%x", digest[:8]), "herdr.sock")
 }
 
+func IsolatedTestSocketDir(root string) string {
+	return filepath.Dir(IsolatedTestSocketPath(root))
+}
+
 func IsTaskScratchRootPath(root string) bool {
 	root = filepath.Clean(root)
 	if !filepath.IsAbs(root) {
