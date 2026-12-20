@@ -2,7 +2,6 @@ package app
 
 import (
 	"bufio"
-	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -108,12 +107,6 @@ type setupRun struct {
 }
 
 func (s *Service) setup(ctx *axi.Context, args []string) error {
-	for _, arg := range args {
-		flag := strings.SplitN(arg, "=", 2)[0]
-		if flag == "--sidebar-layout" || flag == "--no-sidebar-layout" {
-			return axi.Usage(flag + " was removed; posse update --integrations no longer configures the Herdr Agents sidebar")
-		}
-	}
 	parsed, err := parseArgs("update --integrations", args, map[string]flagSpec{"check": {boolean: true}, "uninstall": {boolean: true}, "human": {boolean: true}, "exit-code": {boolean: true}, "recommended-skills": {boolean: true}, "no-recommended-skills": {boolean: true}, "global-skills": {boolean: true}, "remove-global-skills": {boolean: true}, "binary": {}})
 	if err != nil {
 		return err
@@ -159,25 +152,6 @@ func (s *Service) setup(ctx *axi.Context, args []string) error {
 				markRecommendedSkillsInstalled(run.plan)
 			}
 		}
-	}
-	if err == nil && run.applied {
-		path, pathErr := herdrConfigPath()
-		if pathErr == nil {
-			var result string
-			result, pathErr = removeSidebarLayout(path, true)
-			for _, row := range run.plan {
-				if row["step"] == "sidebar_cleanup" {
-					row["action"] = cmp.Or(result, "none")
-					if result == "custom" {
-						row["note"] = sidebarCustomNote
-					}
-				}
-			}
-			if result == "removed" {
-				run.changed = append(run.changed, "sidebar_layout_removed:"+path)
-			}
-		}
-		err = pathErr
 	}
 	if err == nil && run.applied && recommendedSkillsOffered(run.plan) && !parsed.Bool("no-recommended-skills") {
 		confirmed := parsed.Bool("recommended-skills")
@@ -247,20 +221,6 @@ func (s *Service) runSetup(ctx context.Context, home, manifestPath string, manif
 		return run, err
 	}
 	run.plan = s.setupPlan(home, binary, version, dirs, manifest, found, run.inspection)
-	path, pathErr := herdrConfigPath()
-	if pathErr != nil {
-		return run, pathErr
-	}
-	cleanup := map[string]any{"step": "sidebar_cleanup", "target": path, "action": "none"}
-	switch state, stateErr := removeSidebarLayout(path, false); {
-	case stateErr != nil:
-		cleanup["action"], cleanup["error"] = "manual", stateErr.Error()
-	case state == "remove":
-		cleanup["action"] = "remove"
-	case state == "custom":
-		cleanup["action"], cleanup["note"] = "custom", sidebarCustomNote
-	}
-	run.plan = append(run.plan, cleanup)
 	if skillsRow, ok := recommendedSkillsOfferRow(home, run.plan, noRecommendedSkills); ok {
 		run.plan = append(run.plan, skillsRow)
 	}

@@ -70,10 +70,9 @@ type humanGroup struct {
 }
 
 func humanSetupGroups(plan []map[string]any, applied bool) []string {
-	order := []string{"herdr", "sidebar", "session", "guard", "skills", "global"}
+	order := []string{"herdr", "session", "guard", "skills", "global"}
 	labels := map[string]string{
 		"herdr":   "Herdr plugin and agent integrations",
-		"sidebar": "Agents sidebar in Herdr",
 		"session": "SessionStart hook",
 		"guard":   "Worker guard hook",
 		"skills":  "Recommended workflow skills",
@@ -168,18 +167,6 @@ func humanRowState(row map[string]any, applied bool) (key string, state int, not
 	switch step {
 	case "integration", "plugin", "pi_lead":
 		key = "herdr"
-	case "sidebar_cleanup":
-		key = "sidebar"
-		switch action {
-		case "remove":
-			return key, humanStateChanged, "will be removed", true
-		case "removed":
-			return key, humanStateChanged, "Posse layout removed", true
-		case "custom":
-			return key, humanStateKept, "custom Agents rows are now unused", true
-		default:
-			return "", 0, "", false
-		}
 	case "session_start_hook":
 		key = "session"
 	case "guard_hook", "pi_guard":
@@ -247,13 +234,6 @@ func humanSetupRow(row map[string]any, applied bool) []string {
 	}
 	kept := func(text string) []string { return []string{humanKept + "  " + text} }
 	switch step {
-	case "sidebar_cleanup":
-		switch action {
-		case "removed":
-			return []string{humanDone + "  Removed Posse Agents sidebar layout from " + displayPath(target)}
-		case "custom":
-			return kept("Custom Herdr Agents rows at " + displayPath(target) + " are now unused")
-		}
 	case "integration":
 		switch action {
 		case "keep":
