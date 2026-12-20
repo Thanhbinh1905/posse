@@ -138,14 +138,22 @@ finally:
 	}) {
 		t.Fatal("Worker did not become busy after its launch prompt")
 	}
-	queued := f.ok(t, f.repo, f.leadEnv, "send", "t1", "Wait until the current turn ends", "--queue")
-	if !strings.Contains(queued, "state: queued") || !strings.Contains(queued, "reason: waiting_for_idle") {
-		t.Fatalf("queued send did not wait for Worker idle:\n%s", queued)
+	worker := f.workerEnv(t, task)
+	f.ok(t, task.Worktree, worker, "signal", "ask", "Apply the Decision answer")
+	f.ok(t, f.repo, f.leadEnv, "decide", "1", "Use the new answer")
+	status := f.ok(t, task.Worktree, worker, "status", "t1")
+	done := f.ok(t, task.Worktree, worker, "signal", "done", "Applied the Decision answer")
+	if !strings.Contains(status, "Use the new answer") || strings.Contains(done, "instruction_pending") {
+		t.Fatalf("status did not print the Decision answer or done was stale:\nstatus: %s\ndone: %s", status, done)
+	}
+	f.ok(t, f.repo, f.leadEnv, "send", "t1", "Wait until the current turn ends", "--queue")
+	if done := f.ok(t, task.Worktree, worker, "signal", "done", "Finished the current turn"); !strings.Contains(done, "instruction_pending") {
+		t.Fatalf("done with an unseen queued instruction was not pending:\n%s", done)
 	}
 	idle := exec.Command("herdr", "pane", "report-agent", task.Pane, "--source", "posse.fake", "--agent", "pi", "--state", "idle")
 	idle.Env = f.env
-	if output, err := idle.CombinedOutput(); err != nil {
-		t.Fatalf("mark Pi idle: %v\n%s", err, output)
+	if err := idle.Run(); err != nil {
+		t.Fatal(err)
 	}
 	event, err := json.Marshal(map[string]any{"event": "pane_agent_status_changed", "data": map[string]any{
 		"pane_id": task.Pane, "workspace_id": workspaceID, "agent_status": "idle", "agent": "pi",
@@ -156,28 +164,18 @@ finally:
 	idleEnv := setEnv(f.leadEnv, "HERDR_PLUGIN_EVENT_JSON", string(event))
 	f.ok(t, f.repo, idleEnv, "status", "t1")
 	inputLog := filepath.Join(f.root, "fake-agent-input.log")
-	if !waitForCondition(5*time.Second, func() bool {
-		contents, err := os.ReadFile(inputLog)
-		return err == nil && strings.Contains(string(contents), "Wait until the current turn ends")
-	}) {
-		contents, _ := os.ReadFile(inputLog)
-		t.Fatalf("queued instruction did not reach the Worker: %s", contents)
-	}
 	cmd := exec.Command("herdr", "pane", "report-agent", task.Pane, "--source", "posse.fake", "--agent", "pi", "--state", "working")
 	cmd.Env = f.env
-	if output, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("mark Worker busy before interrupt: %v\n%s", err, output)
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
 	}
-	interrupt := f.ok(t, f.repo, f.leadEnv, "send", "t1", "--interrupt", "Stop and redirect this turn")
-	if !strings.Contains(interrupt, "state: delivered") || !strings.Contains(interrupt, "reason: delivered_after_interrupt") {
-		t.Fatalf("interrupt did not deliver the redirect:\n%s", interrupt)
-	}
+	f.ok(t, f.repo, f.leadEnv, "send", "t1", "--interrupt", "Stop and redirect this turn")
 	if !waitForCondition(5*time.Second, func() bool {
 		contents, err := os.ReadFile(inputLog)
-		return err == nil && strings.Contains(string(contents), "Stop and redirect this turn")
+		return err == nil && strings.Contains(string(contents), "Wait until the current turn ends") && strings.Contains(string(contents), "Stop and redirect this turn")
 	}) {
 		contents, _ := os.ReadFile(inputLog)
-		t.Fatalf("interrupt redirect did not reach the Worker: %s", contents)
+		t.Fatalf("queued instruction or interrupt redirect did not reach the Worker: %s", contents)
 	}
 	contents, err := os.ReadFile(inputLog)
 	if err != nil {

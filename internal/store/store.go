@@ -1422,18 +1422,10 @@ func (db *DB) MessageByID(ctx context.Context, messageID int64) (Message, error)
 	return message, err
 }
 
-const pendingInstructionStatuses = `'queued','claimed','interrupting'`
-
-func hasPendingTaskInstructions(ctx context.Context, queryer interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-}, taskID int64) (bool, error) {
-	var pending bool
-	err := queryer.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM messages WHERE task_id=? AND status IN (`+pendingInstructionStatuses+`))`, taskID).Scan(&pending)
-	return pending, err
-}
-
 func (db *DB) HasPendingTaskInstructions(ctx context.Context, taskID int64) (bool, error) {
-	return hasPendingTaskInstructions(ctx, db.DB, taskID)
+	var pending bool
+	err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM messages WHERE task_id=? AND status IN ('queued','claimed','interrupting'))`, taskID).Scan(&pending)
+	return pending, err
 }
 
 func (db *DB) UndeliveredTaskMessages(ctx context.Context, taskID int64) ([]Message, error) {
@@ -1807,7 +1799,7 @@ func (db *DB) loadFacts(ctx context.Context, tasks []Task) error {
 			AND e.received_at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id=t.id AND kind IN ('launch','relaunch')),0)),'')
 		FROM tasks t LEFT JOIN events s ON s.id=(SELECT id FROM events WHERE task_id=t.id AND kind IN ('done','ask','fail') ORDER BY id DESC LIMIT 1)
 			AND s.received_at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id=t.id AND kind IN ('launch','relaunch')),0)
-			AND s.received_at > COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id=t.id),0)
+			AND s.received_at >= COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id=t.id),0)
 		WHERE t.id IN (SELECT value FROM json_each(?))`, string(encoded))
 	if err != nil {
 		return err
@@ -1827,7 +1819,7 @@ func (db *DB) loadFacts(ctx context.Context, tasks []Task) error {
 
 const currentDeclarationSQL = `COALESCE((SELECT s.kind FROM events s WHERE s.id=(SELECT MAX(id) FROM events WHERE task_id=t.id AND kind IN ('done','ask','fail'))
 	AND s.received_at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id=t.id AND kind IN ('launch','relaunch')),0)
-	AND s.received_at > COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id=t.id),0)),'')`
+	AND s.received_at >= COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id=t.id),0)),'')`
 
 const currentDoneSQL = currentDeclarationSQL + `='done'`
 
