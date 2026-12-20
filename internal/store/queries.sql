@@ -37,12 +37,12 @@ WHERE tasks.project_id = sqlc.arg(project_id) AND tasks.id != sqlc.arg(excluded_
   COALESCE((
     SELECT s.kind FROM events s WHERE s.id = (SELECT MAX(id) FROM events WHERE task_id = tasks.id AND kind IN ('done', 'ask', 'fail'))
       AND s.received_at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id = tasks.id AND kind IN ('launch', 'relaunch')), 0)
-      AND s.received_at > COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id = tasks.id), 0)
+      AND s.received_at >= COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id = tasks.id), 0)
   ), '') IN ('', 'ask')
   OR type = 'change' AND COALESCE((
     SELECT s.kind FROM events s WHERE s.id = (SELECT MAX(id) FROM events WHERE task_id = tasks.id AND kind IN ('done', 'ask', 'fail'))
       AND s.received_at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id = tasks.id AND kind IN ('launch', 'relaunch')), 0)
-      AND s.received_at > COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id = tasks.id), 0)
+      AND s.received_at >= COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id = tasks.id), 0)
   ), '') = 'done' AND (
     (pane_id != '' AND agent_absent_since = 0) OR worktree_path != ''
   )
@@ -150,7 +150,7 @@ SELECT * FROM tasks INDEXED BY tasks_project_state_idx
 WHERE tasks.project_id = ? AND (sqlc.arg(include_finished) OR (tasks.state <> 'closed' AND tasks.landed_ref = '' AND NOT (tasks.type <> 'change' AND COALESCE((
   SELECT s.kind FROM events s WHERE s.id = (SELECT MAX(id) FROM events WHERE task_id = tasks.id AND kind IN ('done', 'ask', 'fail'))
     AND s.received_at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id = tasks.id AND kind IN ('launch', 'relaunch')), 0)
-    AND s.received_at > COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id = tasks.id), 0)
+    AND s.received_at >= COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id = tasks.id), 0)
 ), '') = 'done'))) ORDER BY tasks.seq;
 
 -- name: TasksInState :many
@@ -201,7 +201,7 @@ FROM tasks INDEXED BY tasks_project_state_idx
 WHERE project_id = ? AND state = 'active' AND landed_ref = '' AND COALESCE((
   SELECT CASE WHEN s.kind = 'done' AND tasks.type = 'change' THEN '' ELSE s.kind END FROM events s WHERE s.id = (SELECT MAX(id) FROM events WHERE task_id = tasks.id AND kind IN ('done', 'ask', 'fail'))
     AND s.received_at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id = tasks.id AND kind IN ('launch', 'relaunch')), 0)
-    AND s.received_at > COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id = tasks.id), 0)
+    AND s.received_at >= COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id = tasks.id), 0)
 ), '') NOT IN ('done', 'fail') ORDER BY seq;
 
 -- name: UpdateTaskObservation :exec

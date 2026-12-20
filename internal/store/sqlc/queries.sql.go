@@ -16,12 +16,12 @@ WHERE tasks.project_id = ?1 AND tasks.id != ?2 AND state = 'active' AND landed_r
   COALESCE((
     SELECT s.kind FROM events s WHERE s.id = (SELECT MAX(id) FROM events WHERE task_id = tasks.id AND kind IN ('done', 'ask', 'fail'))
       AND s.received_at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id = tasks.id AND kind IN ('launch', 'relaunch')), 0)
-      AND s.received_at > COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id = tasks.id), 0)
+      AND s.received_at >= COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id = tasks.id), 0)
   ), '') IN ('', 'ask')
   OR type = 'change' AND COALESCE((
     SELECT s.kind FROM events s WHERE s.id = (SELECT MAX(id) FROM events WHERE task_id = tasks.id AND kind IN ('done', 'ask', 'fail'))
       AND s.received_at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id = tasks.id AND kind IN ('launch', 'relaunch')), 0)
-      AND s.received_at > COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id = tasks.id), 0)
+      AND s.received_at >= COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id = tasks.id), 0)
   ), '') = 'done' AND (
     (pane_id != '' AND agent_absent_since = 0) OR worktree_path != ''
   )
@@ -242,7 +242,7 @@ FROM tasks INDEXED BY tasks_project_state_idx
 WHERE project_id = ? AND state = 'active' AND landed_ref = '' AND COALESCE((
   SELECT CASE WHEN s.kind = 'done' AND tasks.type = 'change' THEN '' ELSE s.kind END FROM events s WHERE s.id = (SELECT MAX(id) FROM events WHERE task_id = tasks.id AND kind IN ('done', 'ask', 'fail'))
     AND s.received_at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id = tasks.id AND kind IN ('launch', 'relaunch')), 0)
-    AND s.received_at > COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id = tasks.id), 0)
+    AND s.received_at >= COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id = tasks.id), 0)
 ), '') NOT IN ('done', 'fail') ORDER BY seq
 `
 
@@ -1425,7 +1425,7 @@ SELECT id, project_id, seq, type, reviews_task_id, title, state, close_reason, p
 WHERE tasks.project_id = ? AND (?2 OR (tasks.state <> 'closed' AND tasks.landed_ref = '' AND NOT (tasks.type <> 'change' AND COALESCE((
   SELECT s.kind FROM events s WHERE s.id = (SELECT MAX(id) FROM events WHERE task_id = tasks.id AND kind IN ('done', 'ask', 'fail'))
     AND s.received_at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id = tasks.id AND kind IN ('launch', 'relaunch')), 0)
-    AND s.received_at > COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id = tasks.id), 0)
+    AND s.received_at >= COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id = tasks.id), 0)
 ), '') = 'done'))) ORDER BY tasks.seq
 `
 

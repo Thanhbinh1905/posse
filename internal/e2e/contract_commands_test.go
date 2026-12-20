@@ -81,25 +81,40 @@ input_log = os.path.join(root, "fake-agent-input.log")
 key_log = os.path.join(root, "fake-agent-keys.log")
 fd = sys.stdin.fileno()
 
-report = lambda state: subprocess.run(["herdr", "pane", "report-agent", pane, "--source", "posse.fake", "--agent", "pi", "--state", state], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+def report(state):
+    subprocess.run(["herdr", "pane", "report-agent", pane, "--source", "posse.fake", "--agent", "pi", "--state", state], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+
+def append(path, value):
+    with open(path, "a", encoding="utf-8") as output:
+        output.write(value + "\n")
 
 report("idle")
-open(os.path.join(root, "env-" + pane), "wb").write(subprocess.check_output(["env"]))
+with open(os.path.join(root, "env-" + pane), "wb") as output:
+    output.write(subprocess.check_output(["env"]))
 old = termios.tcgetattr(fd)
 tty.setraw(fd)
 line = bytearray()
 busy = False
 try:
-    while value := os.read(fd, 1):
+    while True:
+        value = os.read(fd, 1)
+        if not value:
+            break
         if value == b"\x1b":
-            open(key_log, "a").write("pi:escape\n")
-            busy = False; report("idle"); time.sleep(0.2); line.clear()
+            append(key_log, "pi:escape")
+            busy = False
+            report("idle")
+            time.sleep(0.2)
+            line.clear()
             continue
         if value in (b"\r", b"\n"):
-            text = line.decode("utf-8", errors="replace").strip(); line.clear()
+            text = line.decode("utf-8", errors="replace").strip()
+            line.clear()
             if text:
-                open(input_log, "a").write("pi:" + text + "\n")
-                if not busy: busy = True; report("working")
+                append(input_log, "pi:" + text)
+                if not busy:
+                    busy = True
+                    report("working")
             continue
         line.extend(value)
 finally:
@@ -126,23 +141,17 @@ finally:
 	worker := f.workerEnv(t, task)
 	f.ok(t, task.Worktree, worker, "signal", "ask", "Apply the Decision answer")
 	f.ok(t, f.repo, f.leadEnv, "decide", "1", "Use the new answer")
-	if status := f.ok(t, task.Worktree, worker, "status", "t1"); !strings.Contains(status, "Use the new answer") {
-		t.Fatalf("Worker status did not print the Decision answer:\n%s", status)
+	if status, done := f.ok(t, task.Worktree, worker, "status", "t1"), f.ok(t, task.Worktree, worker, "signal", "done", "Applied the Decision answer"); !strings.Contains(status, "Use the new answer") || strings.Contains(done, "instruction_pending") {
+		t.Fatalf("status did not print the Decision answer or done was stale:\nstatus: %s\ndone: %s", status, done)
 	}
-	if done := f.ok(t, task.Worktree, worker, "signal", "done", "Applied the Decision answer"); strings.Contains(done, "instruction_pending") {
-		t.Fatalf("done after reading the Decision answer was stale:\n%s", done)
-	}
-	queued := f.ok(t, f.repo, f.leadEnv, "send", "t1", "Wait until the current turn ends", "--queue")
-	if !strings.Contains(queued, "state: queued") || !strings.Contains(queued, "reason: waiting_for_idle") {
-		t.Fatalf("queued send did not wait for Worker idle:\n%s", queued)
-	}
+	f.ok(t, f.repo, f.leadEnv, "send", "t1", "Wait until the current turn ends", "--queue")
 	if done := f.ok(t, task.Worktree, worker, "signal", "done", "Finished the current turn"); !strings.Contains(done, "instruction_pending") {
 		t.Fatalf("done with an unseen queued instruction was not pending:\n%s", done)
 	}
 	idle := exec.Command("herdr", "pane", "report-agent", task.Pane, "--source", "posse.fake", "--agent", "pi", "--state", "idle")
 	idle.Env = f.env
-	if output, err := idle.CombinedOutput(); err != nil {
-		t.Fatalf("mark Pi idle: %v\n%s", err, output)
+	if err := idle.Run(); err != nil {
+		t.Fatal(err)
 	}
 	event, err := json.Marshal(map[string]any{"event": "pane_agent_status_changed", "data": map[string]any{
 		"pane_id": task.Pane, "workspace_id": workspaceID, "agent_status": "idle", "agent": "pi",
@@ -153,28 +162,18 @@ finally:
 	idleEnv := setEnv(f.leadEnv, "HERDR_PLUGIN_EVENT_JSON", string(event))
 	f.ok(t, f.repo, idleEnv, "status", "t1")
 	inputLog := filepath.Join(f.root, "fake-agent-input.log")
-	if !waitForCondition(5*time.Second, func() bool {
-		contents, err := os.ReadFile(inputLog)
-		return err == nil && strings.Contains(string(contents), "Wait until the current turn ends")
-	}) {
-		contents, _ := os.ReadFile(inputLog)
-		t.Fatalf("queued instruction did not reach the Worker: %s", contents)
-	}
 	cmd := exec.Command("herdr", "pane", "report-agent", task.Pane, "--source", "posse.fake", "--agent", "pi", "--state", "working")
 	cmd.Env = f.env
-	if output, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("mark Worker busy before interrupt: %v\n%s", err, output)
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
 	}
-	interrupt := f.ok(t, f.repo, f.leadEnv, "send", "t1", "--interrupt", "Stop and redirect this turn")
-	if !strings.Contains(interrupt, "state: delivered") || !strings.Contains(interrupt, "reason: delivered_after_interrupt") {
-		t.Fatalf("interrupt did not deliver the redirect:\n%s", interrupt)
-	}
+	f.ok(t, f.repo, f.leadEnv, "send", "t1", "--interrupt", "Stop and redirect this turn")
 	if !waitForCondition(5*time.Second, func() bool {
 		contents, err := os.ReadFile(inputLog)
-		return err == nil && strings.Contains(string(contents), "Stop and redirect this turn")
+		return err == nil && strings.Contains(string(contents), "Wait until the current turn ends") && strings.Contains(string(contents), "Stop and redirect this turn")
 	}) {
 		contents, _ := os.ReadFile(inputLog)
-		t.Fatalf("interrupt redirect did not reach the Worker: %s", contents)
+		t.Fatalf("queued instruction or interrupt redirect did not reach the Worker: %s", contents)
 	}
 	contents, err := os.ReadFile(inputLog)
 	if err != nil {

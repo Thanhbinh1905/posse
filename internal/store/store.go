@@ -1134,7 +1134,7 @@ func (db *DB) Declare(ctx context.Context, task Task, d Declaration) (int64, err
 	defer tx.Rollback()
 	now := time.Now().UnixMilli()
 	result, err := tx.ExecContext(ctx, `INSERT INTO events(project_id,task_id,source,kind,data_json,received_at)
- VALUES(?,?,'task',?,json_set(COALESCE(NULLIF(?,'null'),'{}'),'$.note',?),CASE WHEN ?='done' THEN MAX(?,COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id=?),0)+1) ELSE ? END)`, task.ProjectID, task.ID, d.Verb, string(encoded), d.Note, d.Verb, now, task.ID, now)
+ VALUES(?,?,'task',?,json_set(COALESCE(NULLIF(?,'null'),'{}'),'$.note',?),?)`, task.ProjectID, task.ID, d.Verb, string(encoded), d.Note, now)
 	if err != nil {
 		return 0, err
 	}
@@ -1799,7 +1799,7 @@ func (db *DB) loadFacts(ctx context.Context, tasks []Task) error {
 			AND e.received_at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id=t.id AND kind IN ('launch','relaunch')),0)),'')
 		FROM tasks t LEFT JOIN events s ON s.id=(SELECT id FROM events WHERE task_id=t.id AND kind IN ('done','ask','fail') ORDER BY id DESC LIMIT 1)
 			AND s.received_at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id=t.id AND kind IN ('launch','relaunch')),0)
-			AND s.received_at > COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id=t.id),0)
+			AND s.received_at >= COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id=t.id),0)
 		WHERE t.id IN (SELECT value FROM json_each(?))`, string(encoded))
 	if err != nil {
 		return err
@@ -1819,7 +1819,7 @@ func (db *DB) loadFacts(ctx context.Context, tasks []Task) error {
 
 const currentDeclarationSQL = `COALESCE((SELECT s.kind FROM events s WHERE s.id=(SELECT MAX(id) FROM events WHERE task_id=t.id AND kind IN ('done','ask','fail'))
 	AND s.received_at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id=t.id AND kind IN ('launch','relaunch')),0)
-	AND s.received_at > COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id=t.id),0)),'')`
+	AND s.received_at >= COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id=t.id),0)),'')`
 
 const currentDoneSQL = currentDeclarationSQL + `='done'`
 
