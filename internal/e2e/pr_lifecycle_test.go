@@ -32,6 +32,29 @@ func readTestFile(t *testing.T, path string) string {
 	return string(contents)
 }
 
+func stopBackgroundWatch(t *testing.T, f *prLifecycleFixture) {
+	t.Helper()
+	f.env = setEnv(f.env, "POSSE_WATCH_TOKEN", "e2e-manual-owner")
+	f.leadEnv = setEnv(f.leadEnv, "POSSE_WATCH_TOKEN", "e2e-manual-owner")
+	stopFixtureBackgroundWatch(t, f.root, f.env, f.db, f.project.ID)
+}
+
+func stopFixtureBackgroundWatch(t *testing.T, root string, env []string, db *store.DB, projectID int64) {
+	t.Helper()
+	_ = herdr.NewWithEnv("herdr", env)
+	if !waitForCondition(10*time.Second, func() bool { return len(watchPIDs(root)) == 1 }) {
+		t.Fatalf("initial Watch did not start: %v", watchPIDs(root))
+	}
+	for _, pid := range watchPIDs(root) {
+		if err := syscall.Kill(pid, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
+			t.Fatalf("stop background Watch: %v", err)
+		}
+	}
+	if !waitForCondition(5*time.Second, func() bool { return len(watchPIDs(root)) == 0 }) {
+		t.Fatalf("background Watch did not stop: %v", watchPIDs(root))
+	}
+}
+
 func TestPRMergeLifecycleAndExternalMerge(t *testing.T) {
 	t.Parallel()
 	fixture := newPRLifecycleFixture(t)

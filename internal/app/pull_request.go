@@ -39,7 +39,7 @@ func (s *Service) findOrCreateGitHubPullRequest(ctx context.Context, db *store.D
 	args := []string{"pr", "list", "--state", "open", "--head", task.Branch, "--json", "url,headRefName,headRefOid,baseRefName,headRepository", "--limit", "100"}
 	output, err := runOutputStep(ctx, db, intent, "pr.lookup", project.Root, "gh", args...)
 	if err != nil {
-		return "", false, cli.Fail("gh_failed", "gh pr list --head "+task.Branch+": "+err.Error()).WithRetry(true)
+		return "", false, cli.Fail("gh_failed", "gh pr list --head "+task.Branch+": "+err.Error(), forgeLoginFix(forge)).WithRetry(true)
 	}
 	pulls, err := openPullRequestsForBranch(output, task.Branch)
 	if err != nil {
@@ -59,7 +59,7 @@ func (s *Service) findOrCreateGitHubPullRequest(ctx context.Context, db *store.D
 	}
 	created, err := runOutputStep(ctx, db, intent, "pr.create", project.Root, "gh", "pr", "create", "--base", taskTargetBranch(project, task), "--head", task.Branch, "--title", title, "--body", body)
 	if err != nil {
-		return "", false, cli.Fail("gh_failed", "gh pr create failed", truncate(err.Error(), 1200)).WithRetry(true)
+		return "", false, cli.Fail("gh_failed", "gh pr create failed", truncate(err.Error(), 1200), forgeLoginFix(forge)).WithRetry(true)
 	}
 	urlValue, err := pullRequestURLFromOutput(created)
 	if err != nil {

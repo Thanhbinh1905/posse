@@ -173,7 +173,7 @@ func (s *Service) observePullRequests(ctx context.Context, db *store.DB, project
 		for index, pr := range group {
 			observation, err := gitlabObservationWithChecks(ctx, forge, pr.task, now.UnixMilli())
 			if err != nil {
-				failures = append(failures, pr.task.PRURL+": "+err.Error())
+				failures = append(failures, pr.task.PRURL+": "+err.Error()+"; "+forgeLoginFix(forge))
 				continue
 			}
 			observations[index] = &observation
@@ -211,12 +211,12 @@ func (s *Service) observePullRequests(ctx context.Context, db *store.DB, project
 	if err := json.Unmarshal([]byte(output), &response); err != nil || response.Data.Repository == nil && len(response.Errors) == 0 {
 		failure := "invalid GraphQL response"
 		if commandErr != nil {
-			failure = strings.TrimSpace(stderr + " " + commandErr.Error())
+			failure = strings.TrimSpace(stderr+" "+commandErr.Error()) + "; " + forgeLoginFix(forge)
 		}
 		return observations, append(failures, failure)
 	}
 	if commandErr != nil && len(response.Errors) == 0 {
-		failures = append(failures, strings.TrimSpace(stderr+" "+commandErr.Error()))
+		failures = append(failures, strings.TrimSpace(stderr+" "+commandErr.Error())+"; "+forgeLoginFix(forge))
 	}
 	for _, failure := range response.Errors {
 		index := -1
@@ -235,7 +235,7 @@ func (s *Service) observePullRequests(ctx context.Context, db *store.DB, project
 			}
 			continue
 		}
-		failures = append(failures, failure.Message)
+		failures = append(failures, failure.Message+"; "+forgeLoginFix(forge))
 	}
 	for index, pr := range group {
 		pull := response.Data.Repository["pr"+strconv.Itoa(pr.task.Seq)]
