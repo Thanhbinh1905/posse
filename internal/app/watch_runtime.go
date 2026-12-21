@@ -42,6 +42,12 @@ func (s *Service) watchProjectPass(ctx *axi.Context, db *store.DB, project store
 	if err != nil && !isHerdrUnavailable(err) {
 		fmt.Fprintf(ctx.ErrOut, "Watch reconciliation failed for %s: %v\n", project.Name, err)
 		recordWatchFailure(ctx, db, project.ID, state.lastFailures, "reconcile", err)
+	} else if err == nil {
+		if recoveryErr := recordWatchRecovery(ctx.Context, db, project.ID, "reconcile"); recoveryErr != nil {
+			fmt.Fprintf(ctx.ErrOut, "Watch reconciliation recovery could not be recorded for %s: %v\n", project.Name, recoveryErr)
+		} else {
+			delete(state.lastFailures, "reconcile")
+		}
 	}
 	err = s.maintainProjectWatch(ctx.Context, db, fresh)
 	if ctx.Context.Err() != nil {
@@ -50,6 +56,12 @@ func (s *Service) watchProjectPass(ctx *axi.Context, db *store.DB, project store
 	if err != nil {
 		fmt.Fprintf(ctx.ErrOut, "Watch maintenance failed for %s: %v\n", project.Name, err)
 		recordWatchFailure(ctx, db, project.ID, state.lastFailures, "maintenance", err)
+	} else {
+		if recoveryErr := recordWatchRecovery(ctx.Context, db, project.ID, "maintenance"); recoveryErr != nil {
+			fmt.Fprintf(ctx.ErrOut, "Watch maintenance recovery could not be recorded for %s: %v\n", project.Name, recoveryErr)
+		} else {
+			delete(state.lastFailures, "maintenance")
+		}
 	}
 	return true, nil
 }
