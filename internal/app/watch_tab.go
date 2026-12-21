@@ -1,6 +1,8 @@
 package app
 
 import (
+	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -40,10 +42,51 @@ func recordWatchFailure(ctx *axi.Context, db *store.DB, projectID int64, lastFai
 		visible = err
 	}
 	summary := "Watch " + phase + " failed: " + truncate(visible.Error(), 240)
-	if summary != lastFailures[phase] && !(daemonProcess && executableChanged()) {
-		_, _ = db.CreateNotice(ctx.Context, store.Notice{ProjectID: projectID, Kind: "pr_watch_failing", Summary: summary, DataJSON: `{}`})
+	if summary == lastFailures[phase] || daemonProcess && executableChanged() {
+		return
+	}
+	var noticeID int64
+	var previous string
+	err = db.QueryRowContext(ctx.Context, `SELECT id,summary FROM inbox WHERE project_id=? AND task_id IS NULL AND kind='pr_watch_failing' AND summary LIKE ? ORDER BY id DESC LIMIT 1`, projectID, "Watch "+phase+" failed:%").Scan(&noticeID, &previous)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return
+	}
+	if err == nil && previous == summary {
+		var recovered bool
+		data := watchRecoveryData(phase, noticeID)
+		if db.QueryRowContext(ctx.Context, `SELECT EXISTS(SELECT 1 FROM events WHERE project_id=? AND kind='watch_phase_recovered' AND data_json=?)`, projectID, data).Scan(&recovered) == nil && !recovered {
+			lastFailures[phase] = summary
+			return
+		}
+	}
+	if _, err := db.CreateNotice(ctx.Context, store.Notice{ProjectID: projectID, Kind: "pr_watch_failing", Summary: summary, DataJSON: `{}`}); err == nil {
 		lastFailures[phase] = summary
 	}
+}
+
+func recordWatchRecovery(ctx context.Context, db *store.DB, projectID int64, phase string) error {
+	var noticeID int64
+	err := db.QueryRowContext(ctx, `SELECT id FROM inbox WHERE project_id=? AND task_id IS NULL AND kind='pr_watch_failing' AND summary LIKE ? ORDER BY id DESC LIMIT 1`, projectID, "Watch "+phase+" failed:%").Scan(&noticeID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var recovered bool
+	data := watchRecoveryData(phase, noticeID)
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM events WHERE project_id=? AND kind='watch_phase_recovered' AND data_json=?)`, projectID, data).Scan(&recovered); err != nil {
+		return err
+	}
+	if recovered {
+		return nil
+	}
+	_, err = db.ExecContext(ctx, `INSERT INTO events(source,kind,project_id,data_json,received_at) VALUES('posse','watch_phase_recovered',?,?,?)`, projectID, data, time.Now().UnixMilli())
+	return err
+}
+
+func watchRecoveryData(phase string, noticeID int64) string {
+	return fmt.Sprintf(`{"phase":%q,"failure_notice_id":%d}`, phase, noticeID)
 }
 
 func watchContentionCause(err error) string {

@@ -673,17 +673,26 @@ func startFakeAgentProcess(cwd string) (*fakeAgentProcess, error) {
 
 func startFixtureDaemon(t *testing.T, binary, dir string, env []string) {
 	t.Helper()
+	home := envValue(env, "POSSE_HOME")
+	logPath := filepath.Join(home, "fixture-daemon.log")
+	log, err := os.OpenFile(logPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatalf("open fixture daemon log: %v", err)
+	}
+	defer log.Close()
 	command := exec.Command(binary, "_daemon")
 	command.Dir, command.Env = dir, env
+	command.Stdout, command.Stderr = log, log
 	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := command.Start(); err != nil {
 		t.Fatalf("start fixture daemon: %v", err)
 	}
 	go func() { _ = command.Wait() }()
 	t.Cleanup(func() { _ = command.Process.Signal(syscall.SIGTERM) })
-	home := envValue(env, "POSSE_HOME")
 	if !waitForCondition(10*time.Second, func() bool { return daemon.Running(home) == command.Process.Pid }) {
-		t.Fatalf("fixture daemon did not take its lock in %s", home)
+		_ = log.Sync()
+		output, _ := os.ReadFile(logPath)
+		t.Fatalf("fixture daemon did not take its lock in %s (pid %d, current holder %d):\n%s", home, command.Process.Pid, daemon.Running(home), output)
 	}
 }
 
