@@ -93,6 +93,54 @@ func TestStalledInstructionPastePlaceholderIsSubmittedWithEnter(t *testing.T) {
 	}
 }
 
+func TestLaunchPromptVisibleInPiTranscriptIsNotRetypedOrReportedFailed(t *testing.T) {
+	oldDelay := launchPromptRetryDelay
+	launchPromptRetryDelay = 0
+	t.Cleanup(func() { launchPromptRetryDelay = oldDelay })
+
+	prompt := "Read /task/launch.md and follow it."
+	fake := herdr.NewFake()
+	fake.Errors["agent.prompt"] = &herdr.Error{Code: "agent_prompt_stalled", Message: "agent did not start working"}
+	fake.Errors["agent.wait"] = &herdr.Error{Code: "timeout", Message: "timed out"}
+	fake.Results["pane.read"] = json.RawMessage(`{"read":{"text":"\n> Read /task/launch.md and follow it.\n\nassistant working on the submitted prompt\n"}}`)
+	service := &Service{Herdr: fake}
+
+	if err := service.deliverLaunchPrompt(context.Background(), "w1:p1", prompt); err != nil {
+		t.Fatalf("submitted launch shown in Pi transcript was reported failed: %v", err)
+	}
+	if got := fake.CallCount("agent.prompt"); got != 1 {
+		t.Fatalf("submitted launch was typed %d times, want once", got)
+	}
+	if got := fake.CallCount("agent.send_keys"); got != 1 {
+		t.Fatalf("Enter was sent %d times, want once", got)
+	}
+}
+
+func TestLaunchPromptVisibleInInputRecoversLostEnter(t *testing.T) {
+	oldDelay := launchPromptRetryDelay
+	launchPromptRetryDelay = 0
+	t.Cleanup(func() { launchPromptRetryDelay = oldDelay })
+
+	prompt := "Read /task/launch.md and follow it."
+	fake := herdr.NewFake()
+	fake.Errors["agent.prompt"] = &herdr.Error{Code: "agent_prompt_stalled", Message: "agent did not start working"}
+	fake.Results["pane.read"] = json.RawMessage(`{"read":{"text":"> Read /task/launch.md and follow it."}}`)
+	service := &Service{Herdr: fake}
+
+	if err := service.deliverLaunchPrompt(context.Background(), "w1:p1", prompt); err != nil {
+		t.Fatalf("lost Enter was not recovered: %v", err)
+	}
+	if got := fake.CallCount("agent.prompt"); got != 1 {
+		t.Fatalf("prompt was typed %d times, want once", got)
+	}
+	if got := fake.CallCount("agent.send_keys"); got != 1 {
+		t.Fatalf("Enter was sent %d times, want once", got)
+	}
+	if got := fake.CallCount("agent.wait"); got != 1 {
+		t.Fatalf("Enter retry waited %d times, want once", got)
+	}
+}
+
 func TestUnsubmittablePastePlaceholderRaisesUncertainty(t *testing.T) {
 	ctx, db, project, messageID, fake, service := newMessageSubmitFixture(t, "idle")
 	fake.ErrorQueue["agent.prompt"] = []error{&herdr.Error{Code: "agent_prompt_stalled", Message: "agent did not start working"}}
