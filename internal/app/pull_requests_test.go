@@ -235,7 +235,7 @@ func TestSendResearchFollowUpNamesResearchAndPriorReport(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, output, errOutput := fixture.run("send", "t1", "Continue the investigation")
-	if code != 1 || !strings.Contains(output, "message_not_ready") || !strings.Contains(output, "Research Task") || !strings.Contains(output, "posse status t1") || strings.Contains(output, "Change Task") {
+	if code != 1 || !strings.Contains(output, "message_not_ready") || !strings.Contains(output, "Research Task") || !strings.Contains(output, "posse close t1") || !strings.Contains(output, "posse status t1") || strings.Contains(output, "Change Task") {
 		t.Fatalf("Research follow-up guidance exit=%d output=%s error=%s", code, output, errOutput)
 	}
 }

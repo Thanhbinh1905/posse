@@ -2039,6 +2039,18 @@ func (db *DB) Tasks(ctx context.Context, projectID int64, includeFinished bool) 
 	return tasks, db.loadFacts(ctx, tasks)
 }
 
+func (db *DB) OpenTasks(ctx context.Context, projectID int64) ([]Task, error) {
+	rows, err := db.queries.OpenTasks(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	tasks := make([]Task, 0, len(rows))
+	for _, row := range rows {
+		tasks = append(tasks, db.taskFromDB(row))
+	}
+	return tasks, db.loadFacts(ctx, tasks)
+}
+
 // TasksInState reads one state's Tasks from the Project state index, so
 // per-command maintenance does not load the Project's torn-down history.
 func (db *DB) TasksInState(ctx context.Context, projectID int64, state State) ([]Task, error) {

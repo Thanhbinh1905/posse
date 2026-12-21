@@ -617,6 +617,74 @@ func (q *Queries) OpenTaskSummaries(ctx context.Context, projectID int64) ([]Ope
 	return items, nil
 }
 
+const openTasks = `-- name: OpenTasks :many
+SELECT id, project_id, seq, type, reviews_task_id, title, state, close_reason, profile, harness, model, skills_json, dispatch_rule, autonomy_land, plan_json, plan_revision, queue_priority, branch, worktree_path, herdr_workspace_id, pane_id, pane_label, short_name, agent_name, agent_session, agent_session_kind, agent_server_started_at, agent_status, agent_status_since, agent_absent_since, launches, pr_title, last_worktree_hash, last_progress_at, report_kind, report_digest, report_manifest_json, containment_marker, created_at, updated_at FROM tasks INDEXED BY tasks_project_state_idx WHERE project_id = ? AND state <> 'closed' ORDER BY seq
+`
+
+func (q *Queries) OpenTasks(ctx context.Context, projectID int64) ([]Task, error) {
+	rows, err := q.db.QueryContext(ctx, openTasks, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Task{}
+	for rows.Next() {
+		var i Task
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProjectID,
+			&i.Seq,
+			&i.Type,
+			&i.ReviewsTaskID,
+			&i.Title,
+			&i.State,
+			&i.CloseReason,
+			&i.Profile,
+			&i.Harness,
+			&i.Model,
+			&i.SkillsJson,
+			&i.DispatchRule,
+			&i.AutonomyMerge,
+			&i.PlanJson,
+			&i.PlanRevision,
+			&i.QueuePriority,
+			&i.Branch,
+			&i.WorktreePath,
+			&i.HerdrWorkspaceID,
+			&i.PaneID,
+			&i.PaneLabel,
+			&i.ShortName,
+			&i.AgentName,
+			&i.AgentSession,
+			&i.AgentSessionKind,
+			&i.AgentServerStartedAt,
+			&i.AgentStatus,
+			&i.AgentStatusSince,
+			&i.AgentAbsentSince,
+			&i.Launches,
+			&i.PrTitle,
+			&i.LastWorktreeHash,
+			&i.LastProgressAt,
+			&i.ReportKind,
+			&i.ReportDigest,
+			&i.ReportManifestJson,
+			&i.ContainmentMarker,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const queueMessage = `-- name: QueueMessage :execresult
 INSERT INTO messages(task_id, body, created_at, status) VALUES (?, ?, ?, 'queued')
 `

@@ -79,8 +79,41 @@ func TestContractResearchReport(t *testing.T) {
 	contractWrite(t, evidence, "saved evidence\n", 0600)
 	f.done(t, task, "--report", report, "--file", evidence)
 	f.state(t, "t1", "done")
+	statusBeforeClose := f.ok(t, f.repo, f.leadEnv, "status")
+	if !strings.Contains(statusBeforeClose, "t1") {
+		t.Fatalf("status hid reported Research Task before close: %s", statusBeforeClose)
+	}
+	statusDetails := f.ok(t, f.repo, f.leadEnv, "status", "t1")
+	if !strings.Contains(statusDetails, "posse close t1") {
+		t.Fatalf("Task status omitted the close step: %s", statusDetails)
+	}
+	planBeforeClose := f.ok(t, f.repo, f.leadEnv, "down", "--plan")
+	if !strings.Contains(planBeforeClose, "t1") {
+		t.Fatalf("down --plan hid reported Research Task before close: %s", planBeforeClose)
+	}
+	workspaceID := task.Workspace
+	if workspaceID == "" {
+		t.Fatal("Research Task has no Worker workspace")
+	}
 	f.ok(t, f.repo, f.leadEnv, "close", "t1")
 	task = f.state(t, "t1", "reported")
+	workspaces := f.clientSnapshot(t).Workspaces
+	for _, workspace := range workspaces {
+		if workspace.WorkspaceID == workspaceID {
+			t.Fatalf("closed Research Worker workspace remains open: %#v", workspace)
+		}
+	}
+	t.Logf("Herdr workspaces after close: %#v", workspaces)
+	statusAfterClose := f.ok(t, f.repo, f.leadEnv, "status")
+	t.Logf("posse status after close:\n%s", statusAfterClose)
+	if strings.Contains(statusAfterClose, "t1") {
+		t.Fatalf("status lists closed Research Task: %s", statusAfterClose)
+	}
+	planAfterClose := f.ok(t, f.repo, f.leadEnv, "down", "--plan")
+	t.Logf("posse down --plan after close:\n%s", planAfterClose)
+	if strings.Contains(planAfterClose, "t1") || !strings.Contains(planAfterClose, "tasks: []") {
+		t.Fatalf("down --plan does not match status after close: %s", planAfterClose)
+	}
 	if task.PR != "" || task.Branch != "" {
 		t.Fatalf("Research acquired delivery identity: %+v", task)
 	}

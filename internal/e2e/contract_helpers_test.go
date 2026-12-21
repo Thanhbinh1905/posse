@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
 	toon "github.com/toon-format/toon-go"
 )
@@ -27,6 +28,7 @@ type contractTask struct {
 	DoneRefused string `json:"done_refused"`
 	Worktree    string `json:"worktree_path"`
 	Pane        string `json:"pane_id"`
+	Workspace   string `json:"herdr_workspace_id"`
 	Branch      string `json:"branch"`
 	PR          string `json:"pr_url"`
 }
@@ -119,6 +121,16 @@ func contractDecode(t *testing.T, out string, dest any) {
 	if err := json.Unmarshal(data, dest); err != nil {
 		t.Fatalf("read CLI fields: %v\n%s", err, out)
 	}
+}
+
+func (f *contractFixture) clientSnapshot(t *testing.T) herdr.Snapshot {
+	t.Helper()
+	client := herdr.NewWithEnv("herdr", f.env)
+	snapshot, err := client.Snapshot(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return snapshot
 }
 
 func (f *contractFixture) show(t *testing.T, id string) contractTask {

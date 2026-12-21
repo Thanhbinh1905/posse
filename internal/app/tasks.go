@@ -1233,10 +1233,18 @@ func (s *Service) send(ctx *axi.Context, args []string) (returnErr error) {
 	}
 	if task.State == store.StateClosed || task.Merged() || task.Done() && task.Type != "change" {
 		nextStep := "Create a new Change Task with `posse start - --name <short> < brief.md` to continue the work"
+		message := "Task is closed or merged and has no Worker to instruct"
 		if task.Type == "research" {
+			message = "Research Task has reported and has no Worker to instruct"
 			nextStep = researchTaskFollowUpHelp(task)
+			if task.State != store.StateClosed {
+				nextStep = "Run `posse close " + taskIDString(task.Seq) + "` to finish it, then " + researchTaskFollowUpHelp(task)
+			}
+		} else if task.Type == "review" && task.State != store.StateClosed {
+			message = "Review Task has reported and has no Worker to instruct"
+			nextStep = "Run `posse close " + taskIDString(task.Seq) + "` to finish it"
 		}
-		return cli.Fail("message_not_ready", "Task is closed, merged or reported and has no Worker to instruct", nextStep)
+		return cli.Fail("message_not_ready", message, nextStep)
 	}
 	if task.Declared == "fail" {
 		return cli.Fail("message_not_ready", "Task declared fail and has no Worker to instruct", "Run `posse relaunch "+taskIDString(task.Seq)+"` to resume this Task")
