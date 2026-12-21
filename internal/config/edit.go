@@ -28,30 +28,38 @@ func ReadFile(path string) (map[string]any, []byte, error) {
 }
 
 func SetFile(path, key, text string, projectFile bool) (any, error) {
+	value, updated, err := SetFileContents(path, key, text, projectFile)
+	if err != nil {
+		return nil, err
+	}
+	if err := atomicfile.Write(path, updated, filePerm(path)); err != nil {
+		return nil, err
+	}
+	return value, nil
+}
+
+func SetFileContents(path, key, text string, projectFile bool) (any, []byte, error) {
 	spec, ok := Lookup(key)
 	if !ok {
-		return nil, &InvalidError{File: path, Key: key, Reason: "unknown configuration key"}
+		return nil, nil, &InvalidError{File: path, Key: key, Reason: "unknown configuration key"}
 	}
 	value, literal, err := parseSetting(key, spec, text, projectFile)
 	if err != nil {
 		var migration *MigrationError
 		if errors.As(err, &migration) {
-			return nil, &InvalidError{File: path, Key: key, Cause: err}
+			return nil, nil, &InvalidError{File: path, Key: key, Cause: err}
 		}
-		return nil, &InvalidError{File: path, Key: key, Reason: err.Error()}
+		return nil, nil, &InvalidError{File: path, Key: key, Reason: err.Error()}
 	}
 	_, original, err := ReadFile(path)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	updated, err := replaceTOMLValue(string(original), key, literal)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if err := atomicfile.Write(path, []byte(updated), filePerm(path)); err != nil {
-		return nil, err
-	}
-	return value, nil
+	return value, []byte(updated), nil
 }
 
 func UnsetFile(path, key string, projectFile bool) error {
@@ -235,6 +243,9 @@ func tableEntries(value any) ([]map[string]any, bool) {
 }
 
 func replaceTOMLValue(contents, key, literal string) (string, error) {
+	if key == "dispatch_rules" {
+		contents = removeDispatchRuleTables(contents)
+	}
 	section, field := "", key
 	if parts := strings.Split(key, "."); len(parts) > 1 {
 		section, field = strings.Join(parts[:len(parts)-1], "."), parts[len(parts)-1]
@@ -243,6 +254,72 @@ func replaceTOMLValue(contents, key, literal string) (string, error) {
 		return contents[:match.valueStart] + literal + contents[match.valueEnd:], nil
 	}
 	return insertAssignment(contents, section, field, literal), nil
+}
+
+func removeDispatchRuleTables(contents string) string {
+	var kept strings.Builder
+	inDispatchRules := false
+	for offset := 0; offset < len(contents); {
+		fullEnd := nextTOMLStatementEnd(contents, offset)
+		line := strings.TrimSpace(strings.TrimSuffix(contents[offset:fullEnd], "\n"))
+		if section, array, ok := parseTOMLTableHeader(line); ok {
+			inDispatchRules = array && section == "dispatch_rules"
+		}
+		if !inDispatchRules {
+			kept.WriteString(contents[offset:fullEnd])
+		}
+		offset = fullEnd
+	}
+	return kept.String()
+}
+
+func nextTOMLLineEnd(contents string, offset int) int {
+	if lineEnd := strings.IndexByte(contents[offset:], '\n'); lineEnd >= 0 {
+		return offset + lineEnd + 1
+	}
+	return len(contents)
+}
+
+func nextTOMLStatementEnd(contents string, offset int) int {
+	fullEnd := nextTOMLLineEnd(contents, offset)
+	line := strings.TrimSpace(strings.TrimSuffix(contents[offset:fullEnd], "\n"))
+	if valueStart, ok := tomlAssignmentValueStart(line); ok {
+		valueStart += offset + strings.Index(contents[offset:fullEnd], line)
+		if valueEnd := tomlExpressionEnd(contents, valueStart); valueEnd > fullEnd {
+			return nextTOMLLineEnd(contents, valueEnd)
+		}
+	}
+	return fullEnd
+}
+
+func tomlAssignmentValueStart(line string) (int, bool) {
+	quote := byte(0)
+	escaped := false
+	for index := 0; index < len(line); index++ {
+		ch := line[index]
+		if quote != 0 {
+			if quote == '"' && ch == '\\' && !escaped {
+				escaped = true
+				continue
+			}
+			if ch == quote && !escaped {
+				quote = 0
+			}
+			escaped = false
+			continue
+		}
+		if ch == '"' || ch == '\'' {
+			quote = ch
+			continue
+		}
+		if ch == '#' {
+			return 0, false
+		}
+		if ch == '=' {
+			return index + 1, true
+		}
+	}
+	return 0, false
 }
 
 func removeTOMLValue(contents, key string) (string, bool, error) {
@@ -307,21 +384,27 @@ func findAssignment(contents, wantedSection, wantedField string) (assignmentSpan
 }
 
 func parseTableHeader(line string) (string, bool) {
+	section, _, ok := parseTOMLTableHeader(line)
+	return section, ok
+}
+
+func parseTOMLTableHeader(line string) (string, bool, bool) {
 	line = strings.TrimSpace(stripTOMLComment(line))
-	if !strings.HasPrefix(line, "[") {
-		return "", false
+	array := strings.HasPrefix(line, "[[") && strings.HasSuffix(line, "]]")
+	if !array && (!strings.HasPrefix(line, "[") || !strings.HasSuffix(line, "]")) {
+		return "", false, false
 	}
-	start, end := 1, len(line)-1
-	if strings.HasPrefix(line, "[[") && strings.HasSuffix(line, "]]") {
-		start, end = 2, len(line)-2
-	} else if !strings.HasSuffix(line, "]") {
-		return "", false
+	marker := "__posse_table_marker_7c4e = true\n"
+	metadata, err := toml.Decode(line+"\n"+marker, &map[string]any{})
+	if err != nil {
+		return "", false, false
 	}
-	name := strings.TrimSpace(line[start:end])
-	if name == "" {
-		return "", false
+	for _, key := range metadata.Keys() {
+		if len(key) > 0 && key[len(key)-1] == "__posse_table_marker_7c4e" {
+			return toml.Key(key[:len(key)-1]).String(), array, true
+		}
 	}
-	return name, true
+	return "", false, false
 }
 
 func stripTOMLComment(line string) string {
@@ -447,11 +530,7 @@ func insertAssignment(contents, section, field, literal string) string {
 func tableRange(contents, wanted string) (int, int, bool) {
 	if wanted == "" {
 		for offset := 0; offset < len(contents); {
-			lineEnd := strings.IndexByte(contents[offset:], '\n')
-			if lineEnd < 0 {
-				return 0, len(contents), true
-			}
-			fullEnd := offset + lineEnd + 1
+			fullEnd := nextTOMLStatementEnd(contents, offset)
 			if _, header := parseTableHeader(strings.TrimSpace(contents[offset:fullEnd])); header {
 				return 0, offset, true
 			}
@@ -462,11 +541,7 @@ func tableRange(contents, wanted string) (int, int, bool) {
 	section := ""
 	start, end := -1, len(contents)
 	for offset := 0; offset < len(contents); {
-		lineEnd := strings.IndexByte(contents[offset:], '\n')
-		fullEnd := len(contents)
-		if lineEnd >= 0 {
-			fullEnd = offset + lineEnd + 1
-		}
+		fullEnd := nextTOMLStatementEnd(contents, offset)
 		if next, ok := parseTableHeader(strings.TrimSpace(contents[offset:fullEnd])); ok {
 			if start >= 0 {
 				end = offset

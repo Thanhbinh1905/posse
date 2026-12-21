@@ -40,6 +40,75 @@ func TestConfigRollbackPreservesOriginalMode(t *testing.T) {
 	}
 }
 
+func TestConfigSetDispatchRulesPreservesMultilineValues(t *testing.T) {
+	cases := []struct {
+		name     string
+		original string
+		wantName string
+	}{
+		{
+			name: "table header inside root multiline value",
+			original: `identity.name = """
+[example]
+Keep this sentence intact.
+"""
+
+[profiles.fast]
+harness = "pi"
+`,
+			wantName: "[example]\nKeep this sentence intact.\n",
+		},
+		{
+			name: "dispatch header inside multiline value ending at EOF",
+			original: `[[dispatch_rules]]
+type = "research"
+use = "fast"
+
+[profiles.fast]
+harness = "pi"
+
+[identity]
+name = """
+[[dispatch_rules]]
+Keep this sentence intact.
+"""`,
+			wantName: "[[dispatch_rules]]\nKeep this sentence intact.\n",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			repo := filepath.Join(root, "repo")
+			initRepo(t, repo)
+			home := filepath.Join(root, "posse")
+			service := testService(home, herdr.NewFake())
+			t.Chdir(repo)
+
+			path := filepath.Join(home, "config.toml")
+			if err := os.MkdirAll(home, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(tc.original), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if code, output := runCLI(t, service, "config", "set", "dispatch_rules", `[{type="change", use="fast"}]`); code != 0 {
+				t.Fatalf("config set code=%d output=%s", code, output)
+			}
+			values, _, err := config.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			identity, ok := values["identity"].(map[string]any)
+			if !ok || identity["name"] != tc.wantName {
+				t.Fatalf("identity.name = %#v, want %q", identity["name"], tc.wantName)
+			}
+			if _, ok := values["dispatch_rules"]; !ok {
+				t.Fatal("config set reported success without writing dispatch_rules")
+			}
+		})
+	}
+}
+
 func TestConfigSetRejectsUnknownProfileOnValidHome(t *testing.T) {
 	root := t.TempDir()
 	repo := filepath.Join(root, "repo")
