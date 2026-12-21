@@ -109,6 +109,27 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 		if parsed.Flags["pr"] != "" {
 			data["pr_url"] = parsed.Flags["pr"]
 		}
+		if project.Kind == store.ProjectKindWorkspace {
+			rootContext := "legacy"
+			if plan, planErr := task.AdmittedPlan(); planErr != nil {
+				return admittedPlanFailure(planErr)
+			} else if plan != nil {
+				rootContext = plan.Execution.RootContext
+			}
+			if rootContext != "legacy" && rootContext != "" {
+				targets, targetErr := workspaceSandboxTargets(ctx.Context, db, project)
+				if targetErr != nil {
+					return targetErr
+				}
+				members := make(map[string]bool, len(targets))
+				for _, target := range targets {
+					members[target.Path] = true
+				}
+				if rootErr := validateWorkspaceRootChanges(home, project, task, members); rootErr != nil {
+					return cli.Fail("signal_invalid", rootErr.Error(), "Keep the shared workspace root unchanged; place Reports in Task scratch and edit only selected Members")
+				}
+			}
+		}
 		var heads map[string]string
 		var noCommits bool
 		facts, heads, noCommits, err = s.doneFacts(ctx.Context, db, project, task, parsed.Flags["pr"], taskDir)

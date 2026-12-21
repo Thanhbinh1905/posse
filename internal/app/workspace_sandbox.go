@@ -2,6 +2,9 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"io/fs"
@@ -292,7 +295,115 @@ func (s *Service) acquireWorkspaceSandbox(ctx context.Context, db *store.DB, pro
 			return path, err
 		}
 	}
+	if rootContext != "legacy" && rootContext != "" {
+		if err := writeWorkspaceRootBaseline(home, project, task, path, reserved); err != nil {
+			return path, err
+		}
+	}
 	return path, nil
+}
+
+type workspaceRootFingerprint struct {
+	Mode   uint32 `json:"mode"`
+	SHA256 string `json:"sha256,omitempty"`
+	Link   string `json:"link,omitempty"`
+}
+
+func workspaceRootBaselinePath(home string, project store.Project, task store.Task) string {
+	return filepath.Join(home, "projects", project.Name, ".workspace-root-baselines", taskIDString(task.Seq)+".json")
+}
+
+func writeWorkspaceRootBaseline(home string, project store.Project, task store.Task, root string, members map[string]bool) error {
+	states, err := workspaceRootFileStates(root, members)
+	if err != nil {
+		return err
+	}
+	data, err := json.Marshal(states)
+	if err != nil {
+		return err
+	}
+	path := workspaceRootBaselinePath(home, project, task)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, 0o600)
+}
+
+func workspaceRootFileStates(root string, members map[string]bool) (map[string]workspaceRootFingerprint, error) {
+	states := map[string]workspaceRootFingerprint{}
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		relative, err := filepath.Rel(root, path)
+		if err != nil || relative == "." {
+			return err
+		}
+		if members[relative] || entry.Name() == ".git" && entry.IsDir() {
+			if entry.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !safeWorkspaceRootPath(relative) {
+			return fmt.Errorf("unsafe workspace-root path %q", relative)
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		state := workspaceRootFingerprint{Mode: uint32(info.Mode() & (fs.ModeType | 0o777))}
+		if info.Mode().IsRegular() {
+			contents, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			sum := sha256.Sum256(contents)
+			state.SHA256 = hex.EncodeToString(sum[:])
+		} else if info.Mode()&os.ModeSymlink != 0 {
+			state.Link, err = os.Readlink(path)
+			if err != nil {
+				return err
+			}
+		} else if !info.IsDir() {
+			return fmt.Errorf("unsupported workspace-root file type at %s", relative)
+		}
+		states[relative] = state
+		return nil
+	})
+	return states, err
+}
+
+func validateWorkspaceRootChanges(home string, project store.Project, task store.Task, members map[string]bool) error {
+	path := workspaceRootBaselinePath(home, project, task)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read workspace root acquisition baseline: %w", err)
+	}
+	var baseline map[string]workspaceRootFingerprint
+	if err := json.Unmarshal(data, &baseline); err != nil {
+		return fmt.Errorf("decode workspace root acquisition baseline: %w", err)
+	}
+	current, err := workspaceRootFileStates(task.WorktreePath, members)
+	if err != nil {
+		return err
+	}
+	changed := []string{}
+	for name, state := range current {
+		if before, ok := baseline[name]; !ok || before != state {
+			changed = append(changed, name)
+		}
+	}
+	for name := range baseline {
+		if _, ok := current[name]; !ok {
+			changed = append(changed, name)
+		}
+	}
+	if len(changed) == 0 {
+		return nil
+	}
+	sort.Strings(changed)
+	return fmt.Errorf("shared workspace-root files changed: %q; this Task's root context is read-only", changed)
 }
 
 func addWorkspaceMember(ctx context.Context, home string, project store.Project, task store.Task, member taskMember, path string) (string, error) {
