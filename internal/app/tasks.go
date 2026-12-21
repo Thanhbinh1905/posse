@@ -821,15 +821,9 @@ func taskBranchAvailableForRef(ctx context.Context, db *store.DB, project store.
 }
 
 func nextTaskSequence(ctx context.Context, db *store.DB, project store.Project, home string) (int, error) {
-	tasks, err := db.Tasks(ctx, project.ID, true)
+	sequence, err := db.NextTaskSequence(ctx, project.ID)
 	if err != nil {
 		return 0, err
-	}
-	sequence := 1
-	for _, task := range tasks {
-		if task.Seq >= sequence {
-			sequence = task.Seq + 1
-		}
 	}
 	occupied := taskSequenceOccupied(ctx, db, project, home)
 	for {

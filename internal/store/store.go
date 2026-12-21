@@ -678,6 +678,14 @@ var ErrTaskBranchExists = errors.New("Task branch already used")
 var ErrTaskBranchSequenceMismatch = errors.New("Task branch does not match allocated Task sequence")
 var ErrWorkerLimit = errors.New("worker limit reached during admission")
 
+const nextTaskSequenceQuery = `SELECT MAX(p.next_seq, COALESCE((SELECT MAX(seq) FROM tasks WHERE project_id=p.id),0)+1) FROM projects p WHERE p.id=?`
+
+func (db *DB) NextTaskSequence(ctx context.Context, projectID int64) (int, error) {
+	var sequence int
+	err := db.QueryRowContext(ctx, nextTaskSequenceQuery, projectID).Scan(&sequence)
+	return sequence, err
+}
+
 // TaskBranchName returns the stable Git branch for a Task sequence.
 func TaskBranchName(sequence int) string {
 	return "posse/t" + strconv.Itoa(sequence)
@@ -726,7 +734,7 @@ func (db *DB) createTaskWithSequence(ctx context.Context, projectID int64, proje
 			return 0, 0, ErrWorkerLimit
 		}
 	}
-	if err := tx.QueryRowContext(ctx, `SELECT MAX(p.next_seq, COALESCE((SELECT MAX(seq) FROM tasks WHERE project_id=p.id),0)+1) FROM projects p WHERE p.id=?`, projectID).Scan(&seq); err != nil {
+	if err := tx.QueryRowContext(ctx, nextTaskSequenceQuery, projectID).Scan(&seq); err != nil {
 		return 0, 0, err
 	}
 	for {
