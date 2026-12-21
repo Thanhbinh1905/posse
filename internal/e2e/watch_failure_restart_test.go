@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/thanhbinh1905/posse/internal/daemon"
 )
 
 func TestWatchFailureNoticeDeduplicatesAcrossDaemonRestart(t *testing.T) {
@@ -26,6 +28,7 @@ func TestWatchFailureNoticeDeduplicatesAcrossDaemonRestart(t *testing.T) {
 	if err := stopFixtureWatchRuntimes(fixture.root); err != nil {
 		t.Fatal(err)
 	}
+	waitForFixtureDaemonStop(t, fixture.home)
 	startFixtureDaemon(t, fixture.binary, fixture.repo, fixture.leadEnv)
 	runWatchPass(t, fixture.binary, fixture.repo, fixture.leadEnv)
 	if got := countWatchFailures(t, fixture, "maintenance"); got != 1 {
@@ -47,6 +50,7 @@ func TestWatchFailureNoticeDeduplicatesAcrossDaemonRestart(t *testing.T) {
 	if err := stopFixtureWatchRuntimes(fixture.root); err != nil {
 		t.Fatal(err)
 	}
+	waitForFixtureDaemonStop(t, fixture.home)
 	startFixtureDaemon(t, fixture.binary, fixture.repo, fixture.leadEnv)
 	if err := os.WriteFile(configPath, []byte("[defaults\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -54,6 +58,13 @@ func TestWatchFailureNoticeDeduplicatesAcrossDaemonRestart(t *testing.T) {
 	runWatchPass(t, fixture.binary, fixture.repo, fixture.leadEnv)
 	if got := countWatchFailures(t, fixture, "maintenance"); got != 3 {
 		t.Fatalf("maintenance failure after recovery raised %d Notices, want 3", got)
+	}
+}
+
+func waitForFixtureDaemonStop(t *testing.T, home string) {
+	t.Helper()
+	if !waitForCondition(10*time.Second, func() bool { return daemon.Running(home) == 0 }) {
+		t.Fatalf("fixture daemon still holds its lock in %s (pid %d)", home, daemon.Running(home))
 	}
 }
 
