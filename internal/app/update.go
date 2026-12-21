@@ -42,6 +42,10 @@ type githubRelease struct {
 	} `json:"assets"`
 }
 
+type githubCommitComparison struct {
+	Status string `json:"status"`
+}
+
 type updateCache struct {
 	Checked time.Time     `json:"checked"`
 	Release githubRelease `json:"release"`
@@ -98,6 +102,32 @@ func (s *Service) currentVersion() string {
 		return s.Version
 	}
 	return "dev"
+}
+
+func (s *Service) releaseIncludesBuild(ctx context.Context, tag string) (bool, error) {
+	if s.BuildRevision == "" {
+		return false, fmt.Errorf("dev build commit is unavailable")
+	}
+	endpoint := strings.TrimSuffix(s.releaseEndpoint(), "/releases") + "/compare/" + s.BuildRevision + "..." + tag
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return false, err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "posse-update")
+	resp, err := s.releaseClient().Do(req)
+	if err != nil {
+		return false, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return false, fmt.Errorf("GitHub commit comparison: HTTP %d", resp.StatusCode)
+	}
+	var comparison githubCommitComparison
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&comparison); err != nil {
+		return false, err
+	}
+	return comparison.Status == "identical" || comparison.Status == "ahead", nil
 }
 func (s *Service) readCachedRelease() (githubRelease, bool) {
 	home, err := s.homePath()
@@ -160,9 +190,6 @@ func (s *Service) update(ctx *axi.Context, args []string) error {
 		if err := s.requireUserUpdateCaller(ctx.Context, home); err != nil {
 			return err
 		}
-		if s.currentVersion() == "dev" {
-			return cli.Fail("update_failed", "a dev build cannot update to a release that may predate its configuration", "Build and install the desired source revision instead", "Run `posse up` in a Project folder to start the daemon without replacing its Lead", "Use `posse update --check` to inspect the latest release")
-		}
 	}
 	release, err := s.fetchRelease(ctx.Context, tag)
 	if err != nil {
@@ -179,7 +206,17 @@ func (s *Service) update(ctx *axi.Context, args []string) error {
 		}
 		return ctx.Print(axi.Object{{Key: "update", Value: axi.Row{{Key: "current", Value: s.currentVersion()}, {Key: "latest", Value: release.Tag}}}, {Key: "changelog", Value: release.Body}, {Key: "help", Value: []any{updateInstallHelp}}})
 	}
-	if tag == "" && !newerVersion(s.currentVersion(), release.Tag) {
+	devBuild := s.currentVersion() == "dev"
+	if devBuild {
+		includesBuild, err := s.releaseIncludesBuild(ctx.Context, release.Tag)
+		if err != nil {
+			return cli.Fail("update_failed", "could not verify the release commit: "+err.Error(), "Retry `posse update` when GitHub is reachable").WithRetry(true)
+		}
+		if !includesBuild {
+			return cli.Fail("update_failed", fmt.Sprintf("release %s does not include dev build commit %s", release.Tag, s.BuildRevision), "Choose a release built from this commit or a later commit")
+		}
+	}
+	if tag == "" && !devBuild && !newerVersion(s.currentVersion(), release.Tag) {
 		return cli.Fail("update_failed", "no newer release is available", "Run `posse update --integrations` to finish or repair integration setup", "Use `posse update --version vX.Y.Z` to select a release")
 	}
 	var installed updateInstallResult
