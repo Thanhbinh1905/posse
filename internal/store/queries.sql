@@ -125,6 +125,9 @@ WHERE tasks.project_id = ? AND (sqlc.arg(include_finished) OR (tasks.state <> 'c
     AND s.received_at >= COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id = tasks.id), 0)
 ), '') = 'done'))) ORDER BY tasks.seq;
 
+-- name: OpenTasks :many
+SELECT * FROM tasks INDEXED BY tasks_project_state_idx WHERE project_id = ? AND state <> 'closed' ORDER BY seq;
+
 -- name: TasksInState :many
 SELECT * FROM tasks INDEXED BY tasks_project_state_idx WHERE project_id = ? AND state = ? ORDER BY seq;
 

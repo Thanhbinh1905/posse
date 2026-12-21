@@ -357,7 +357,7 @@ func summarizeHomeProject(ctx context.Context, project store.Project, cfg config
 }
 
 func homeHelp(project store.Project, tasks []store.Task, notices []store.Notice) []any {
-	var show, merge, recovery string
+	var show, merge, recovery, report string
 	for _, task := range tasks {
 		if show == "" && task.Declared == "ask" {
 			show = taskCLIName(task)
@@ -367,6 +367,9 @@ func homeHelp(project store.Project, tasks []store.Task, notices []store.Notice)
 		}
 		if merge == "" && task.Type == "change" && task.Done() {
 			merge = taskCLIName(task)
+		}
+		if report == "" && reportedTask(task) {
+			report = taskCLIName(task)
 		}
 	}
 	if show == "" {
@@ -386,6 +389,9 @@ func homeHelp(project store.Project, tasks []store.Task, notices []store.Notice)
 		help = append(help, "This Directory Project admits no Tasks")
 	} else {
 		help = append(help, "Run `posse start - --name <short> < brief.md` to delegate a Task")
+	}
+	if report != "" {
+		help = append(help, "Run `posse close "+report+"` to finish this reported Research or Review Task")
 	}
 	if merge != "" {
 		help = append(help, "Run `posse merge "+merge+"` to Merge this completed Change Task")
@@ -900,6 +906,9 @@ func (s *Service) taskStatus(ctx *axi.Context, args []string) error {
 		} else {
 			help = append(help, "Run `posse merge "+commandName+"` to record the merge head and check delivery readiness")
 		}
+	}
+	if reportedTask(task) {
+		help = append(help, "Run `posse close "+commandName+"` to finish this reported Research or Review Task")
 	}
 	if task.Declared == "ask" {
 		help = append(help, "Run `posse send "+commandName+" <message>` to answer or steer this Worker")

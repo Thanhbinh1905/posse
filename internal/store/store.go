@@ -2028,7 +2028,22 @@ func (t Task) Done() bool { return t.Declared == "done" }
 func (t Task) Merged() bool { return t.MergedRef != "" || t.CloseReason == ClosedMerged }
 
 func (db *DB) Tasks(ctx context.Context, projectID int64, includeFinished bool) ([]Task, error) {
+	if !includeFinished {
+		return db.OpenTasks(ctx, projectID)
+	}
 	rows, err := db.queries.Tasks(ctx, dbgen.TasksParams{ProjectID: projectID, IncludeFinished: includeFinished})
+	if err != nil {
+		return nil, err
+	}
+	tasks := make([]Task, 0, len(rows))
+	for _, row := range rows {
+		tasks = append(tasks, db.taskFromDB(row))
+	}
+	return tasks, db.loadFacts(ctx, tasks)
+}
+
+func (db *DB) OpenTasks(ctx context.Context, projectID int64) ([]Task, error) {
+	rows, err := db.queries.OpenTasks(ctx, projectID)
 	if err != nil {
 		return nil, err
 	}

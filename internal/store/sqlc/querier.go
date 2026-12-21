@@ -29,6 +29,7 @@ type Querier interface {
 	OpenNoticeCount(ctx context.Context, projectID int64) (int64, error)
 	OpenNotices(ctx context.Context, projectID int64) ([]OpenNoticesRow, error)
 	OpenTaskSummaries(ctx context.Context, projectID int64) ([]OpenTaskSummariesRow, error)
+	OpenTasks(ctx context.Context, projectID int64) ([]Task, error)
 	QueueMessage(ctx context.Context, arg QueueMessageParams) (sql.Result, error)
 	QueuedMessageTaskIDs(ctx context.Context, projectID int64) ([]int64, error)
 	QueuedTaskIDs(ctx context.Context, projectID int64) ([]int64, error)
