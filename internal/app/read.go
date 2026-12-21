@@ -156,7 +156,7 @@ func (s *Service) home(ctx *axi.Context, args []string) error {
 			summaries = append(summaries, projectSummary{Name: projectName, Lead: "error", Error: err.Error()})
 			continue
 		}
-		tasks, err := db.Tasks(ctx.Context, project.ID, false)
+		tasks, err := db.OpenTasks(ctx.Context, project.ID)
 		if err != nil {
 			summaries = append(summaries, projectSummary{Name: projectName, Lead: "error", Error: err.Error()})
 			continue
@@ -197,7 +197,7 @@ func (s *Service) printProjectHome(ctx *axi.Context, db *store.DB, project store
 	if err != nil {
 		return err
 	}
-	tasks, err := db.Tasks(ctx.Context, project.ID, false)
+	tasks, err := db.OpenTasks(ctx.Context, project.ID)
 	if err != nil {
 		return err
 	}
@@ -456,7 +456,7 @@ func (s *Service) projectStatus(ctx *axi.Context, parsed parsedArgs) error {
 				rows = append(rows, projectSummary{Name: projectName, Lead: "error", Error: err.Error()})
 				continue
 			}
-			tasks, err := db.Tasks(ctx.Context, project.ID, false)
+			tasks, err := db.OpenTasks(ctx.Context, project.ID)
 			if err != nil {
 				rows = append(rows, projectSummary{Name: projectName, Lead: "error", Error: err.Error()})
 				continue
@@ -481,7 +481,7 @@ func (s *Service) projectStatus(ctx *axi.Context, parsed parsedArgs) error {
 	if err = deferObservationContention(ctx, err, "Some Task observations were deferred; showing their last recorded state."); err != nil {
 		return err
 	}
-	tasks, err := db.Tasks(ctx.Context, project.ID, false)
+	tasks, err := db.OpenTasks(ctx.Context, project.ID)
 	if err != nil {
 		return err
 	}
