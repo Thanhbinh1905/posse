@@ -260,14 +260,16 @@ func removeDispatchRuleTables(contents string) string {
 	var kept strings.Builder
 	inDispatchRules := false
 	for offset := 0; offset < len(contents); {
-		lineEnd := strings.IndexByte(contents[offset:], '\n')
-		fullEnd := len(contents)
-		if lineEnd >= 0 {
-			fullEnd = offset + lineEnd + 1
-		}
+		fullEnd := nextTOMLLineEnd(contents, offset)
 		line := strings.TrimSpace(strings.TrimSuffix(contents[offset:fullEnd], "\n"))
-		if section, ok := parseTableHeader(line); ok {
-			inDispatchRules = strings.HasPrefix(line, "[[") && section == "dispatch_rules"
+		if section, array, ok := parseTOMLTableHeader(line); ok {
+			inDispatchRules = array && section == "dispatch_rules"
+		} else if valueStart, ok := tomlAssignmentValueStart(line); ok {
+			valueStart += offset + strings.Index(contents[offset:fullEnd], line)
+			valueEnd := tomlExpressionEnd(contents, valueStart)
+			if valueEnd > fullEnd && valueEnd < len(contents) {
+				fullEnd = nextTOMLLineEnd(contents, valueEnd)
+			}
 		}
 		if !inDispatchRules {
 			kept.WriteString(contents[offset:fullEnd])
@@ -275,6 +277,43 @@ func removeDispatchRuleTables(contents string) string {
 		offset = fullEnd
 	}
 	return kept.String()
+}
+
+func nextTOMLLineEnd(contents string, offset int) int {
+	if lineEnd := strings.IndexByte(contents[offset:], '\n'); lineEnd >= 0 {
+		return offset + lineEnd + 1
+	}
+	return len(contents)
+}
+
+func tomlAssignmentValueStart(line string) (int, bool) {
+	quote := byte(0)
+	escaped := false
+	for index := 0; index < len(line); index++ {
+		ch := line[index]
+		if quote != 0 {
+			if quote == '"' && ch == '\\' && !escaped {
+				escaped = true
+				continue
+			}
+			if ch == quote && !escaped {
+				quote = 0
+			}
+			escaped = false
+			continue
+		}
+		if ch == '"' || ch == '\'' {
+			quote = ch
+			continue
+		}
+		if ch == '#' {
+			return 0, false
+		}
+		if ch == '=' {
+			return index + 1, true
+		}
+	}
+	return 0, false
 }
 
 func removeTOMLValue(contents, key string) (string, bool, error) {
@@ -339,21 +378,27 @@ func findAssignment(contents, wantedSection, wantedField string) (assignmentSpan
 }
 
 func parseTableHeader(line string) (string, bool) {
+	section, _, ok := parseTOMLTableHeader(line)
+	return section, ok
+}
+
+func parseTOMLTableHeader(line string) (string, bool, bool) {
 	line = strings.TrimSpace(stripTOMLComment(line))
-	if !strings.HasPrefix(line, "[") {
-		return "", false
+	array := strings.HasPrefix(line, "[[") && strings.HasSuffix(line, "]]")
+	if !array && (!strings.HasPrefix(line, "[") || !strings.HasSuffix(line, "]")) {
+		return "", false, false
 	}
-	start, end := 1, len(line)-1
-	if strings.HasPrefix(line, "[[") && strings.HasSuffix(line, "]]") {
-		start, end = 2, len(line)-2
-	} else if !strings.HasSuffix(line, "]") {
-		return "", false
+	marker := "__posse_table_marker_7c4e = true\n"
+	metadata, err := toml.Decode(line+"\n"+marker, &map[string]any{})
+	if err != nil {
+		return "", false, false
 	}
-	name := strings.TrimSpace(line[start:end])
-	if name == "" {
-		return "", false
+	for _, key := range metadata.Keys() {
+		if len(key) > 0 && key[len(key)-1] == "__posse_table_marker_7c4e" {
+			return toml.Key(key[:len(key)-1]).String(), array, true
+		}
 	}
-	return name, true
+	return "", false, false
 }
 
 func stripTOMLComment(line string) string {
