@@ -41,7 +41,7 @@ func TestUpStartsDaemonWithRunningLead(t *testing.T) {
 	}
 }
 
-func TestUpdateDevBuildRefusesDowngrade(t *testing.T) {
+func TestUpdateDevBuildChecksReleaseBeforeDeciding(t *testing.T) {
 	root := newFixtureRoot(t, fixturePrefix("update-dev-"))
 	env := isolatedE2EEnv(t, root)
 	binary := filepath.Join(root, "posse-dev")
@@ -61,8 +61,8 @@ func TestUpdateDevBuildRefusesDowngrade(t *testing.T) {
 	for _, args := range [][]string{{"update"}, {"update", "--version", "v0.37.0"}} {
 		code, output := runReleaseCLI(t, binary, root, env, args...)
 		t.Logf("posse %s: %s", strings.Join(args, " "), output)
-		if code == 0 || !strings.Contains(output, "update_failed") || !strings.Contains(output, "posse up") {
-			t.Fatalf("dev build did not refuse installation: exit %d\n%s", code, output)
+		if code == 0 || !strings.Contains(output, "update_failed") || strings.Contains(output, "a dev build cannot update") || !strings.Contains(output, "api.github.com/repos/Thanhbinh1905/posse/releases") {
+			t.Fatalf("dev build did not inspect the release before deciding: exit %d\n%s", code, output)
 		}
 	}
 }
