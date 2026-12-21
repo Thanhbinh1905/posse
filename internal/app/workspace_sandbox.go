@@ -294,7 +294,7 @@ func (s *Service) acquireWorkspaceSandbox(ctx context.Context, db *store.DB, pro
 func addWorkspaceMember(ctx context.Context, home string, project store.Project, task store.Task, member taskMember, path string) (string, error) {
 	view := project
 	view.Root, view.DefaultBranch = member.Root, member.DefaultBranch
-	mirror, err := ensureRepositoryMirror(ctx, home, view, member.TargetBranch, member.Name)
+	mirror, err := ensureRepositoryMirrorForDelivery(ctx, home, view, member.TargetBranch, "pr", member.Name)
 	if err != nil {
 		return "", err
 	}
