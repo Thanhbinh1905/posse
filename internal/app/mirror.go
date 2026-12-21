@@ -58,6 +58,10 @@ func repositoryMirror(home string, project store.Project) string {
 }
 
 func ensureRepositoryMirror(ctx context.Context, home string, project store.Project, target string, member ...string) (string, error) {
+	return ensureRepositoryMirrorForDelivery(ctx, home, project, target, "pr", member...)
+}
+
+func ensureRepositoryMirrorForDelivery(ctx context.Context, home string, project store.Project, target, delivery string, member ...string) (string, error) {
 	mirror := repositoryMirror(home, project)
 	if len(member) > 0 {
 		mirror = filepath.Join(home, "mirrors", project.Name, member[0]+".git")
@@ -97,16 +101,78 @@ func ensureRepositoryMirror(ctx context.Context, home string, project store.Proj
 			return "", err
 		}
 	}
-	if err := os.MkdirAll(filepath.Join(mirror, "hooks"), 0700); err != nil {
-		return "", err
-	}
-	if err := atomicfile.Write(filepath.Join(mirror, "hooks", "pre-push"), []byte(mirrorPushHook), 0700); err != nil {
-		return "", err
+	if delivery == "greenhouse" {
+		if err := removeMirrorPushHook(mirror); err != nil {
+			return "", err
+		}
+	} else {
+		if err := os.MkdirAll(filepath.Join(mirror, "hooks"), 0700); err != nil {
+			return "", err
+		}
+		if err := atomicfile.Write(filepath.Join(mirror, "hooks", "pre-push"), []byte(mirrorPushHook), 0700); err != nil {
+			return "", err
+		}
 	}
 	if _, err := gitFetch(ctx, mirror, "origin"); err != nil {
 		return "", err
 	}
 	return mirror, nil
+}
+
+func (s *Service) migrateGreenhouseMirrorHooks(ctx context.Context, home string, db *store.DB) error {
+	projects, err := db.Projects(ctx)
+	if err != nil {
+		return err
+	}
+	for _, project := range projects {
+		cfg, err := config.Load(home, project.Name)
+		if err != nil {
+			return err
+		}
+		if cfg.Defaults.Delivery != "greenhouse" || project.IsDirectory() {
+			continue
+		}
+		targets, err := projectTargets(ctx, db, project)
+		if err != nil {
+			return err
+		}
+		for _, target := range targets {
+			mirror := filepath.Join(home, "mirrors", project.Name, target.Name+".git")
+			if _, err := os.Stat(filepath.Join(mirror, "HEAD")); os.IsNotExist(err) {
+				continue
+			} else if err != nil {
+				return err
+			}
+			lock, err := acquireFileLock(ctx, mirror+".lock")
+			if err != nil {
+				return err
+			}
+			removeErr := removeMirrorPushHook(mirror)
+			closeErr := lock.Close()
+			if removeErr != nil {
+				return removeErr
+			}
+			if closeErr != nil {
+				return closeErr
+			}
+		}
+	}
+	return nil
+}
+
+func removeMirrorPushHook(mirror string) error {
+	path := filepath.Join(mirror, "hooks", "pre-push")
+	content, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if string(content) != mirrorPushHook {
+		return nil
+	}
+	return os.Remove(path)
 }
 
 const mirrorPushHook = `#!/bin/sh
@@ -122,8 +188,8 @@ while read -r local_ref local_sha remote_ref remote_sha; do
 done
 `
 
-func acquireSandbox(ctx context.Context, db *store.DB, project store.Project, task store.Task, home, _ string, setup []string) (string, error) {
-	mirror, err := ensureRepositoryMirror(ctx, home, project, taskTargetBranch(project, task))
+func acquireSandbox(ctx context.Context, db *store.DB, project store.Project, task store.Task, home, _ string, setup []string, delivery string) (string, error) {
+	mirror, err := ensureRepositoryMirrorForDelivery(ctx, home, project, taskTargetBranch(project, task), delivery)
 	if err != nil {
 		return "", err
 	}

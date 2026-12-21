@@ -98,6 +98,28 @@ func TestWorkspaceWorkerBriefQualifiesTicketWithMember(t *testing.T) {
 	}
 }
 
+func TestGreenhouseWorkerProtocolFetchesRemoteTargetAndDiscardsMismatchedRun(t *testing.T) {
+	project := store.Project{Name: "shop", Kind: store.ProjectKindRepo, DefaultBranch: "main"}
+	task := store.Task{Seq: 7, Type: "change", MergeMode: "greenhouse", TargetBranch: "release"}
+	members := []taskMember{{Path: ".", MergeMode: "greenhouse", TargetBranch: "release"}}
+	brief := dispatch.Brief{DoneWhen: "Only Task changes are reviewed"}
+
+	protocol := workerProtocol("/posse", project, task, brief, "/scratch", "", members)
+	for _, want := range []string{
+		"run `greenhouse axi inspect`",
+		"If a previous run for this branch has a different target, discard that run with AXI `discard` before starting a new one.",
+		"git fetch origin release",
+		"--target origin/release",
+	} {
+		if !strings.Contains(protocol, want) {
+			t.Errorf("Greenhouse Worker protocol does not contain %q:\n%s", want, protocol)
+		}
+	}
+	if strings.Contains(protocol, "--target release ") {
+		t.Fatalf("Greenhouse Worker protocol still targets the local branch:\n%s", protocol)
+	}
+}
+
 func TestResearchAndReviewWorkerProtocolsKeepAttachmentListingWithLead(t *testing.T) {
 	project := store.Project{Name: "shop"}
 	brief := dispatch.Brief{DoneWhen: "Report is complete"}

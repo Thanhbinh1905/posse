@@ -392,6 +392,52 @@ func TestUpdateCheckPersistsLatestReleaseForFutureUp(t *testing.T) {
 	}
 }
 
+func TestUpdateDevBuildAllowsReleaseAheadOfBuild(t *testing.T) {
+	const revision = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/latest":
+			_ = json.NewEncoder(w).Encode(map[string]string{"tag_name": "v0.2.0"})
+		case "/compare/" + revision + "...v0.2.0":
+			_ = json.NewEncoder(w).Encode(map[string]string{"status": "ahead"})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	service := testService(t.TempDir(), nil)
+	service.Version = "dev"
+	service.BuildRevision = revision
+	service.updateURL = server.URL
+	code, output := runCLI(t, service, "update")
+	if code != 1 || strings.Contains(output, "a dev build cannot update") || strings.Contains(output, "does not include dev build commit") || !strings.Contains(output, "release lacks archive") {
+		t.Fatalf("descendant dev update did not proceed to release validation: code=%d output=%s", code, output)
+	}
+}
+
+func TestUpdateDevBuildRejectsReleaseBehindBuild(t *testing.T) {
+	const revision = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/latest":
+			_ = json.NewEncoder(w).Encode(map[string]string{"tag_name": "v0.2.0"})
+		case "/compare/" + revision + "...v0.2.0":
+			_ = json.NewEncoder(w).Encode(map[string]string{"status": "behind"})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	service := testService(t.TempDir(), nil)
+	service.Version = "dev"
+	service.BuildRevision = revision
+	service.updateURL = server.URL
+	code, output := runCLI(t, service, "update")
+	if code != 1 || !strings.Contains(output, "release v0.2.0 does not include dev build commit "+revision) {
+		t.Fatalf("older release was not refused: code=%d output=%s", code, output)
+	}
+}
+
 func TestUpdateRefusesChecksumMismatchBeforeBackupOrInstall(t *testing.T) {
 	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
 		t.Skip("fixture archive is linux/amd64")
@@ -466,6 +512,8 @@ func TestUpdateFromUserShellPaneBacksUpAndAtomicallyInstallsVerifiedArchive(t *t
 			_, _ = w.Write(archive)
 		case "/checksums":
 			fmt.Fprintf(w, "%x  %s\n", digest, name)
+		case "/compare/" + strings.Repeat("a", 40) + "...v0.2.0":
+			_ = json.NewEncoder(w).Encode(map[string]string{"status": "identical"})
 		default:
 			http.NotFound(w, r)
 		}
@@ -474,7 +522,8 @@ func TestUpdateFromUserShellPaneBacksUpAndAtomicallyInstallsVerifiedArchive(t *t
 	url = server.URL
 	service := testService(home, nil)
 	userShellUpdatePane(t, service)
-	service.Version = "0.1.0"
+	service.Version = "dev"
+	service.BuildRevision = strings.Repeat("a", 40)
 	service.updateURL = url
 	code, output := runCLI(t, service, "update")
 	if code != 0 {

@@ -14,23 +14,23 @@ import (
 
 var version = "dev"
 
-func displayVersion(version string) string {
+func buildInfoValue(key string) string {
 	info, ok := debug.ReadBuildInfo()
 	if !ok {
-		return version
+		return ""
 	}
-	revision, buildTime, dirty := "", "", ""
 	for _, setting := range info.Settings {
-		switch setting.Key {
-		case "vcs.revision":
-			revision = setting.Value
-		case "vcs.time":
-			buildTime = setting.Value
-		case "vcs.modified":
-			if setting.Value == "true" {
-				dirty = "-dirty"
-			}
+		if setting.Key == key {
+			return setting.Value
 		}
+	}
+	return ""
+}
+
+func displayVersion(version string) string {
+	revision, buildTime, dirty := buildInfoValue("vcs.revision"), buildInfoValue("vcs.time"), ""
+	if buildInfoValue("vcs.modified") == "true" {
+		dirty = "-dirty"
 	}
 	if revision == "" {
 		return version
@@ -77,6 +77,7 @@ func main() {
 		}
 	}
 	service.Version = version
+	service.BuildRevision = buildInfoValue("vcs.revision")
 	cli := service.CLI()
 	cli.Version = displayVersion(version)
 	if code := cli.Run(args); code != 0 {

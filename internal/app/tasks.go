@@ -394,7 +394,7 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 		if project.HasMembers() {
 			task.WorktreePath, acquireErr = s.acquireWorkspaceSandbox(ctx.Context, db, project, task, members, home, cfg.Pool.Clean, cfg.Pool.Setup, plan.Execution.RootContext)
 		} else {
-			task.WorktreePath, acquireErr = acquireSandbox(ctx.Context, db, project, task, home, cfg.Pool.Clean, cfg.Pool.Setup)
+			task.WorktreePath, acquireErr = acquireSandbox(ctx.Context, db, project, task, home, cfg.Pool.Clean, cfg.Pool.Setup, plan.Delivery)
 		}
 		return acquireErr
 	})
@@ -821,15 +821,9 @@ func taskBranchAvailableForRef(ctx context.Context, db *store.DB, project store.
 }
 
 func nextTaskSequence(ctx context.Context, db *store.DB, project store.Project, home string) (int, error) {
-	tasks, err := db.Tasks(ctx, project.ID, true)
+	sequence, err := db.NextTaskSequence(ctx, project.ID)
 	if err != nil {
 		return 0, err
-	}
-	sequence := 1
-	for _, task := range tasks {
-		if task.Seq >= sequence {
-			sequence = task.Seq + 1
-		}
 	}
 	occupied := taskSequenceOccupied(ctx, db, project, home)
 	for {
@@ -1026,7 +1020,8 @@ func workerProtocol(home string, project store.Project, task store.Task, brief d
 		work += " When the User asks you to amend, squash or force-push this published Task branch, use `posse publish --rewrite --user-approved \"<User's words>\"` with the User's exact quote. Never rewrite published history without that quote or force-push outside this command."
 	}
 	if greenhouseDelivery {
-		work += "\n\nGreenhouse delivery: after committing the change, start the pipeline with `greenhouse axi pipeline --intent '<change and Done when>' --target " + taskTargetBranch(project, task) + " --wait 8m`. Continue a running pipeline with `greenhouse axi watch --stream <stream> --after <sequence> --wait 1m`; use its snapshot as authoritative. When a decision parks, inspect it with `greenhouse axi inspect`, send the findings word for word in a `posse signal ask` to the Lead, and answer the gate with the Lead's reply using `greenhouse axi decide`. Do not commit while the run is active. Follow every repair and re-review until the run reaches `ci-ready`. If Greenhouse fails or needs recovery, run `posse signal fail` with its reason; do not work around the failed run. Before handback, verify `greenhouse axi inspect --run <run-id>` reports `ci-ready` and current delivery. If `run.candidate` differs from `run.submitted.head`, hand it back with AXI `handback`. Use the current `run_id`, `input_id`, `gate_id` and `token` from inspection. Then push the exact Task branch head with `git push origin HEAD:refs/heads/<task-branch>`; do not create another PR. Verify the Task branch and origin point to `run.candidate`, and the Greenhouse PR and required checks still name that head. Then run `posse signal done \"<summary>\" --pr <delivery.pr_url>`; Posse merges exactly that head. Do not use `posse publish` or `--head`."
+		target := taskTargetBranch(project, task)
+		work += "\n\nGreenhouse delivery: after committing the change, run `greenhouse axi inspect`. If a previous run for this branch has a different target, discard that run with AXI `discard` before starting a new one. Fetch the target with `git fetch origin " + target + "`, then start the pipeline with `greenhouse axi pipeline --intent '<change and Done when>' --target origin/" + target + " --wait 8m`. Continue a running pipeline with `greenhouse axi watch --stream <stream> --after <sequence> --wait 1m`; use its snapshot as authoritative. When a decision parks, inspect it with `greenhouse axi inspect`, send the findings word for word in a `posse signal ask` to the Lead, and answer the gate with the Lead's reply using `greenhouse axi decide`. Do not commit while the run is active. Follow every repair and re-review until the run reaches `ci-ready`. If Greenhouse fails or needs recovery, run `posse signal fail` with its reason; do not work around the failed run. Before handback, verify `greenhouse axi inspect --run <run-id>` reports `ci-ready` and current delivery. If `run.candidate` differs from `run.submitted.head`, hand it back with AXI `handback`. Use the current `run_id`, `input_id`, `gate_id` and `token` from inspection. Then push the exact Task branch head with `git push origin HEAD:refs/heads/<task-branch>`; do not create another PR. Verify the Task branch and origin point to `run.candidate`, and the Greenhouse PR and required checks still name that head. Then run `posse signal done \"<summary>\" --pr <delivery.pr_url>`; Posse merges exactly that head. Do not use `posse publish` or `--head`."
 	}
 	if task.Type == "change" {
 		work += "\n\nScope: this Task's changes hold only what Done when needs, and every hunk traces to a Done when item. Put any bug, cleanup or refactor you notice outside that scope in a `friction:` note or a proposed follow-up issue; never fix it on this branch. Before every publish or `done` Signal, read `git diff <base>...HEAD` and revert any hunk that serves no Done when item, including debug prints, whitespace and docstring churn. Review records such a hunk as a P1 finding."
