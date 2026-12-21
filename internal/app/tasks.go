@@ -1238,7 +1238,7 @@ func (s *Service) send(ctx *axi.Context, args []string) (returnErr error) {
 			message = "Research Task has reported and has no Worker to instruct"
 			nextStep = researchTaskFollowUpHelp(task)
 			if task.State != store.StateClosed {
-				nextStep = "Run `posse close " + taskIDString(task.Seq) + "` to finish it, then continue with a new Research Task and cite the prior Report from `posse status " + taskIDString(task.Seq) + "` in its Brief"
+				nextStep = "Run `posse close " + taskIDString(task.Seq) + "` to finish it, then " + researchTaskFollowUpHelp(task)
 			}
 		} else if task.Type == "review" && task.State != store.StateClosed {
 			message = "Review Task has reported and has no Worker to instruct"
