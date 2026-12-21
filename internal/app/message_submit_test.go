@@ -93,7 +93,7 @@ func TestStalledInstructionPastePlaceholderIsSubmittedWithEnter(t *testing.T) {
 	}
 }
 
-func TestLaunchPromptVisibleInPiTranscriptIsNotRetypedOrReportedFailed(t *testing.T) {
+func TestLaunchPromptVisibleInPiTranscriptIsNotRetypedAndRemainsUndelivered(t *testing.T) {
 	oldDelay := launchPromptRetryDelay
 	launchPromptRetryDelay = 0
 	t.Cleanup(func() { launchPromptRetryDelay = oldDelay })
@@ -105,8 +105,8 @@ func TestLaunchPromptVisibleInPiTranscriptIsNotRetypedOrReportedFailed(t *testin
 	fake.Results["pane.read"] = json.RawMessage(`{"read":{"text":"\n> Read /task/launch.md and follow it.\n\nassistant working on the submitted prompt\n"}}`)
 	service := &Service{Herdr: fake}
 
-	if err := service.deliverLaunchPrompt(context.Background(), "w1:p1", prompt); err != nil {
-		t.Fatalf("submitted launch shown in Pi transcript was reported failed: %v", err)
+	if err := service.deliverLaunchPrompt(context.Background(), "w1:p1", prompt); err == nil {
+		t.Fatal("visible launch prompt without observed activity was reported delivered")
 	}
 	if got := fake.CallCount("agent.prompt"); got != 1 {
 		t.Fatalf("submitted launch was typed %d times, want once", got)

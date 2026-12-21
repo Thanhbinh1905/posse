@@ -320,8 +320,6 @@ func (s *Service) deliverLeadPrompt(ctx context.Context, paneID, text string) er
 	})
 }
 
-// confirmPrompt submits text until Herdr observes the agent working. Visible
-// text can be transcript output or pending input, so it is never typed twice.
 func (s *Service) confirmPrompt(ctx context.Context, paneID, text string, send func(ctx context.Context, method string, params map[string]any) error) error {
 	activity := map[string]any{"until": []string{"working", "blocked"}, "timeout_ms": launchPromptActivityWait.Milliseconds()}
 	var lastErr error
@@ -372,10 +370,14 @@ func (s *Service) confirmPrompt(ctx context.Context, paneID, text string, send f
 			return nil
 		}
 	}
-	if promptVisible {
+	if promptVisible && s.agentActive(ctx, paneID) {
 		return nil
 	}
-	return cli.Fail("harness_unavailable", fmt.Sprintf("the agent did not start working after %d prompt attempts: %v", launchPromptAttempts, lastErr), "Inspect the agent pane in Herdr, then retry").WithRetry(true)
+	message := fmt.Sprintf("the agent did not start working after %d prompt attempts: %v", launchPromptAttempts, lastErr)
+	if promptVisible {
+		message = fmt.Sprintf("the launch prompt remained visible, but the agent did not start working after %d attempts: %v", launchPromptAttempts, lastErr)
+	}
+	return cli.Fail("harness_unavailable", message, "Inspect the agent pane in Herdr, then retry").WithRetry(true)
 }
 
 // pastePlaceholder is how Claude Code shows a long or multi-line paste in its
