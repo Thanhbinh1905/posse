@@ -260,16 +260,10 @@ func removeDispatchRuleTables(contents string) string {
 	var kept strings.Builder
 	inDispatchRules := false
 	for offset := 0; offset < len(contents); {
-		fullEnd := nextTOMLLineEnd(contents, offset)
+		fullEnd := nextTOMLStatementEnd(contents, offset)
 		line := strings.TrimSpace(strings.TrimSuffix(contents[offset:fullEnd], "\n"))
 		if section, array, ok := parseTOMLTableHeader(line); ok {
 			inDispatchRules = array && section == "dispatch_rules"
-		} else if valueStart, ok := tomlAssignmentValueStart(line); ok {
-			valueStart += offset + strings.Index(contents[offset:fullEnd], line)
-			valueEnd := tomlExpressionEnd(contents, valueStart)
-			if valueEnd > fullEnd && valueEnd < len(contents) {
-				fullEnd = nextTOMLLineEnd(contents, valueEnd)
-			}
 		}
 		if !inDispatchRules {
 			kept.WriteString(contents[offset:fullEnd])
@@ -284,6 +278,18 @@ func nextTOMLLineEnd(contents string, offset int) int {
 		return offset + lineEnd + 1
 	}
 	return len(contents)
+}
+
+func nextTOMLStatementEnd(contents string, offset int) int {
+	fullEnd := nextTOMLLineEnd(contents, offset)
+	line := strings.TrimSpace(strings.TrimSuffix(contents[offset:fullEnd], "\n"))
+	if valueStart, ok := tomlAssignmentValueStart(line); ok {
+		valueStart += offset + strings.Index(contents[offset:fullEnd], line)
+		if valueEnd := tomlExpressionEnd(contents, valueStart); valueEnd > fullEnd {
+			return nextTOMLLineEnd(contents, valueEnd)
+		}
+	}
+	return fullEnd
 }
 
 func tomlAssignmentValueStart(line string) (int, bool) {
@@ -524,11 +530,7 @@ func insertAssignment(contents, section, field, literal string) string {
 func tableRange(contents, wanted string) (int, int, bool) {
 	if wanted == "" {
 		for offset := 0; offset < len(contents); {
-			lineEnd := strings.IndexByte(contents[offset:], '\n')
-			if lineEnd < 0 {
-				return 0, len(contents), true
-			}
-			fullEnd := offset + lineEnd + 1
+			fullEnd := nextTOMLStatementEnd(contents, offset)
 			if _, header := parseTableHeader(strings.TrimSpace(contents[offset:fullEnd])); header {
 				return 0, offset, true
 			}
@@ -539,11 +541,7 @@ func tableRange(contents, wanted string) (int, int, bool) {
 	section := ""
 	start, end := -1, len(contents)
 	for offset := 0; offset < len(contents); {
-		lineEnd := strings.IndexByte(contents[offset:], '\n')
-		fullEnd := len(contents)
-		if lineEnd >= 0 {
-			fullEnd = offset + lineEnd + 1
-		}
+		fullEnd := nextTOMLStatementEnd(contents, offset)
 		if next, ok := parseTableHeader(strings.TrimSpace(contents[offset:fullEnd])); ok {
 			if start >= 0 {
 				end = offset

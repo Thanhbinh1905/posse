@@ -68,6 +68,60 @@ Keep this sentence intact.
 	}
 }
 
+func TestSetDispatchInsertsBeforeTablesInsideMultilineStrings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	original := `identity.name = """
+[example]
+Keep this sentence intact.
+"""
+`
+	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SetFile(path, "dispatch_rules", `[{type="change", use="fast"}]`, false); err != nil {
+		t.Fatal(err)
+	}
+	values, _, err := ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity := values["identity"].(map[string]any)
+	if identity["name"] != "[example]\nKeep this sentence intact.\n" {
+		t.Fatalf("identity.name = %#v, want the original multiline string", identity["name"])
+	}
+	entries, ok := tableEntries(values["dispatch_rules"])
+	if !ok || len(entries) != 1 || entries[0]["use"] != "fast" {
+		t.Fatalf("dispatch_rules = %#v, want the replacement rule", values["dispatch_rules"])
+	}
+}
+
+func TestSetDispatchPreservesMultilineStringEndingAtEOF(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	original := `[[dispatch_rules]]
+type = "research"
+use = "old"
+
+[identity]
+name = """
+[[dispatch_rules]]
+Keep this sentence intact.
+"""`
+	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SetFile(path, "dispatch_rules", `[{type="change", use="fast"}]`, false); err != nil {
+		t.Fatal(err)
+	}
+	values, _, err := ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity := values["identity"].(map[string]any)
+	if identity["name"] != "[[dispatch_rules]]\nKeep this sentence intact.\n" {
+		t.Fatalf("identity.name = %#v, want the original multiline string", identity["name"])
+	}
+}
+
 func TestSetFileRejectsTOMLTableInjection(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
 	original := "max_workers = 4\n"
