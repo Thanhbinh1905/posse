@@ -948,6 +948,9 @@ func (s *Service) failSpawn(ctx context.Context, db *store.DB, project store.Pro
 					reason += "; Task process shutdown failed: " + stopErr.Error()
 				}
 			} else if task.PaneID == "" || s.stopLaunchShell(ctx, task) != nil {
+				if stopErr := s.stopTaskProcesses(ctx, home, project, task); stopErr != nil {
+					reason += "; Task process shutdown failed: " + stopErr.Error()
+				}
 				verifyPanes = s.verifyTaskPanesGone
 			}
 			if _, closeErr := verifyPanes(ctx, project, task); closeErr != nil {
