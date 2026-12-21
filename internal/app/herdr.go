@@ -320,13 +320,10 @@ func (s *Service) deliverLeadPrompt(ctx context.Context, paneID, text string) er
 	})
 }
 
-// confirmPrompt types text into the agent and submits it until Herdr observes
-// the agent working. When a submission stalls with the text still on screen,
-// only its Enter was lost, as with Pi, so Enter is pressed instead of retyping
-// the text next to the unsubmitted copy.
 func (s *Service) confirmPrompt(ctx context.Context, paneID, text string, send func(ctx context.Context, method string, params map[string]any) error) error {
 	activity := map[string]any{"until": []string{"working", "blocked"}, "timeout_ms": launchPromptActivityWait.Milliseconds()}
 	var lastErr error
+	promptVisible := false
 	pressedEnter := false
 	for attempt := 1; attempt <= launchPromptAttempts; attempt++ {
 		if attempt > 1 {
@@ -337,14 +334,20 @@ func (s *Service) confirmPrompt(ctx context.Context, paneID, text string, send f
 			}
 		}
 		attemptCtx, cancel := context.WithTimeout(ctx, launchPromptActivityWait+5*time.Second)
-		if attempt > 1 && !pressedEnter && s.promptOnScreen(attemptCtx, paneID, text) {
-			pressedEnter = true
-			lastErr = send(attemptCtx, "agent.send_keys", map[string]any{"target": paneID, "keys": []string{"enter"}})
-			if lastErr == nil {
+		if attempt > 1 && !promptVisible {
+			promptVisible = s.promptOnScreen(attemptCtx, paneID, text)
+		}
+		if promptVisible {
+			if !pressedEnter {
+				pressedEnter = true
+				lastErr = send(attemptCtx, "agent.send_keys", map[string]any{"target": paneID, "keys": []string{"enter"}})
+				if lastErr == nil {
+					_, lastErr = s.herdrCall(attemptCtx, "agent.wait", map[string]any{"target": paneID, "until": activity["until"], "timeout_ms": activity["timeout_ms"]})
+				}
+			} else {
 				_, lastErr = s.herdrCall(attemptCtx, "agent.wait", map[string]any{"target": paneID, "until": activity["until"], "timeout_ms": activity["timeout_ms"]})
 			}
 		} else {
-			pressedEnter = false
 			lastErr = send(attemptCtx, "agent.prompt", map[string]any{"target": paneID, "text": text, "wait": activity})
 		}
 		cancel()
@@ -367,17 +370,20 @@ func (s *Service) confirmPrompt(ctx context.Context, paneID, text string, send f
 			return nil
 		}
 	}
-	return cli.Fail("harness_unavailable", fmt.Sprintf("the agent did not start working after %d prompt attempts: %v", launchPromptAttempts, lastErr), "Inspect the agent pane in Herdr, then retry").WithRetry(true)
+	if promptVisible && s.agentActive(ctx, paneID) {
+		return nil
+	}
+	message := fmt.Sprintf("the agent did not start working after %d prompt attempts: %v", launchPromptAttempts, lastErr)
+	if promptVisible {
+		message = fmt.Sprintf("the launch prompt remained visible, but the agent did not start working after %d attempts: %v", launchPromptAttempts, lastErr)
+	}
+	return cli.Fail("harness_unavailable", message, "Inspect the agent pane in Herdr, then retry").WithRetry(true)
 }
 
 // pastePlaceholder is how Claude Code shows a long or multi-line paste in its
 // input box instead of the pasted text.
 var pastePlaceholder = regexp.MustCompile(`\[Pasted text #[0-9]+`)
 
-// promptOnScreen reports whether the pane shows text, ignoring whitespace so a
-// prompt wrapped by the agent's input box still matches, or shows a paste
-// placeholder. A stalled prompt was never submitted, so a copy on screen is
-// the one left in the input.
 func (s *Service) promptOnScreen(ctx context.Context, paneID, text string) bool {
 	screen := s.visibleScreen(ctx, paneID)
 	compact := func(value string) string { return strings.Join(strings.Fields(value), "") }
