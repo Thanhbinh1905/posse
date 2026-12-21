@@ -680,6 +680,7 @@ var ErrWorkerLimit = errors.New("worker limit reached during admission")
 
 const nextTaskSequenceQuery = `SELECT MAX(p.next_seq, COALESCE((SELECT MAX(seq) FROM tasks WHERE project_id=p.id),0)+1) FROM projects p WHERE p.id=?`
 
+// NextTaskSequence returns the next sequence from the Project counter and Task rows.
 func (db *DB) NextTaskSequence(ctx context.Context, projectID int64) (int, error) {
 	var sequence int
 	err := db.QueryRowContext(ctx, nextTaskSequenceQuery, projectID).Scan(&sequence)
