@@ -394,7 +394,7 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 		if project.HasMembers() {
 			task.WorktreePath, acquireErr = s.acquireWorkspaceSandbox(ctx.Context, db, project, task, members, home, cfg.Pool.Clean, cfg.Pool.Setup, plan.Execution.RootContext)
 		} else {
-			task.WorktreePath, acquireErr = acquireSandbox(ctx.Context, db, project, task, home, cfg.Pool.Clean, cfg.Pool.Setup)
+			task.WorktreePath, acquireErr = acquireSandbox(ctx.Context, db, project, task, home, cfg.Pool.Clean, cfg.Pool.Setup, plan.Delivery)
 		}
 		return acquireErr
 	})
