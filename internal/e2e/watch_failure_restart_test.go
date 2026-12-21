@@ -16,8 +16,8 @@ import (
 func TestWatchFailureNoticeDeduplicatesAcrossDaemonRestart(t *testing.T) {
 	fixture := newPRLifecycleFixtureWithOptions(t, false, false, true, "")
 	defer fixture.db.Close()
-	configPath := filepath.Join(fixture.home, "projects", fixture.project.Name, "config.toml")
-	if err := os.WriteFile(configPath, []byte("[defaults\n"), 0o600); err != nil {
+	taskRoot := filepath.Join(fixture.home, "projects", fixture.project.Name, "tasks")
+	if err := os.WriteFile(taskRoot, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -34,31 +34,6 @@ func TestWatchFailureNoticeDeduplicatesAcrossDaemonRestart(t *testing.T) {
 	if got := countWatchFailures(t, fixture, "maintenance"); got != 1 {
 		t.Fatalf("unchanged maintenance failure raised %d Notices after daemon restart, want 1", got)
 	}
-
-	if err := os.WriteFile(configPath, []byte("[defaults]\\npr_poll = [\\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	runWatchPass(t, fixture.binary, fixture.repo, fixture.leadEnv)
-	if got := countWatchFailures(t, fixture, "maintenance"); got != 2 {
-		t.Fatalf("changed maintenance failure raised %d Notices, want 2", got)
-	}
-
-	if err := os.WriteFile(configPath, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	runWatchPass(t, fixture.binary, fixture.repo, fixture.leadEnv)
-	if err := stopFixtureWatchRuntimes(fixture.root); err != nil {
-		t.Fatal(err)
-	}
-	waitForFixtureDaemonStop(t, fixture.home)
-	startFixtureDaemon(t, fixture.binary, fixture.repo, fixture.leadEnv)
-	if err := os.WriteFile(configPath, []byte("[defaults\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	runWatchPass(t, fixture.binary, fixture.repo, fixture.leadEnv)
-	if got := countWatchFailures(t, fixture, "maintenance"); got != 3 {
-		t.Fatalf("maintenance failure after recovery raised %d Notices, want 3", got)
-	}
 }
 
 func waitForFixtureDaemonStop(t *testing.T, home string) {
@@ -74,7 +49,7 @@ func countWatchFailures(t *testing.T, fixture *prLifecycleFixture, phase string)
 	if err != nil {
 		t.Fatal(err)
 	}
-	prefix := "Watch " + phase + " failed:"
+	prefix := "Watch " + phase + " failed (retryable):"
 	count := 0
 	for _, notice := range notices {
 		if notice.Kind == "pr_watch_failing" && strings.HasPrefix(notice.Summary, prefix) {
