@@ -29,10 +29,11 @@ var mergeRank = map[string]int{"local": 0, "pr": 1}
 // taskMember is one member repository a workspace Task checks out.
 type taskMember struct {
 	repoTarget
-	Path         string // relative to the Project root and to the Sandbox
-	MergeMode    string
-	BaseRef      string
-	TargetBranch string
+	Path           string // relative to the Project root and to the Sandbox
+	MergeMode      string
+	MirrorDelivery string
+	BaseRef        string
+	TargetBranch   string
 }
 
 func singleRootRepositoryMember(project store.Project, members []taskMember) bool {
@@ -108,7 +109,8 @@ func (s *Service) planTaskMembersWithChoice(ctx context.Context, db *store.DB, p
 		}
 		member := taskMember{repoTarget: repoTarget{Name: repo.Name, Root: filepath.Join(project.Root, repo.Path), DefaultBranch: repo.DefaultBranch}, Path: repo.Path}
 		remote := originHost(ctx, member.Root)
-		member.MergeMode = workspaceMemberMergeMode(cfg, repo.Name, remote)
+		member.MirrorDelivery = memberMergeMode(cfg, repo.Name, remote)
+		member.MergeMode = workspaceDeliveryMode(member.MirrorDelivery)
 		if brief.Delivery != "" {
 			mergeMode := workspaceDeliveryMode(brief.Delivery)
 			if !userChoice && mergeRank[mergeMode] < mergeRank[member.MergeMode] {
@@ -180,7 +182,9 @@ func (s *Service) planRepositoryTaskMember(ctx context.Context, db *store.DB, pr
 	repo := repos[0]
 	member := taskMember{repoTarget: repoTarget{Name: repo.Name, Root: project.Root, DefaultBranch: repo.DefaultBranch}, Path: repo.Path}
 	remote := originHost(ctx, member.Root)
-	member.BaseRef, member.MergeMode = memberBaseRef(member.repoTarget, remote != ""), projectMergeMode(ctx, project, cfg)
+	member.BaseRef = memberBaseRef(member.repoTarget, remote != "")
+	member.MirrorDelivery = memberMergeMode(cfg, "", remote)
+	member.MergeMode = member.MirrorDelivery
 	if brief.Delivery != "" {
 		requestedRank := mergeRank[workspaceDeliveryMode(brief.Delivery)]
 		currentRank := mergeRank[workspaceDeliveryMode(member.MergeMode)]
@@ -294,7 +298,7 @@ func (s *Service) acquireWorkspaceSandbox(ctx context.Context, db *store.DB, pro
 func addWorkspaceMember(ctx context.Context, home string, project store.Project, task store.Task, member taskMember, path string) (string, error) {
 	view := project
 	view.Root, view.DefaultBranch = member.Root, member.DefaultBranch
-	mirror, err := ensureRepositoryMirrorForDelivery(ctx, home, view, member.TargetBranch, "pr", member.Name)
+	mirror, err := ensureRepositoryMirrorForDelivery(ctx, home, view, member.TargetBranch, member.MirrorDelivery, member.Name)
 	if err != nil {
 		return "", err
 	}

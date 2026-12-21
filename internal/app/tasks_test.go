@@ -753,6 +753,49 @@ func TestStartRejectsTaskBoundBranchCollisionBeforeTaskCreation(t *testing.T) {
 	}
 }
 
+func TestStartDeliveryLeavesGreenhouseMirrorHookFree(t *testing.T) {
+	for _, delivery := range []string{"greenhouse", "pr"} {
+		t.Run(delivery, func(t *testing.T) {
+			f := newStartFixture(t)
+			if _, err := config.SetFile(config.ConfigPath(f.home, f.project.Name), "delivery", "greenhouse", true); err != nil {
+				t.Fatal(err)
+			}
+			origin := filepath.Join(filepath.Dir(f.repo), "origin.git")
+			gitTest(t, f.repo, "clone", "--bare", f.repo, origin)
+			gitTest(t, f.repo, "remote", "add", "origin", origin)
+			brief := "---\ntype: change\ntitle: Launch probe\ndone_when: the Worker acts\n"
+			if delivery == "pr" {
+				brief += "delivery: pr\n"
+			}
+			brief += "---\nCreate a committed file.\n"
+			if err := os.WriteFile(f.brief, []byte(brief), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			output := &bytes.Buffer{}
+			cli := f.service.CLI()
+			cli.Out, cli.ErrOut = output, output
+			args := []string{"start", "--brief", f.brief, "--name", "launch-probe"}
+			if delivery == "pr" {
+				args = append(args, "--user-approved", "Use pr delivery for this Task")
+			}
+			if code := cli.Run(args); code != 0 {
+				t.Fatalf("Task start failed: code=%d output=%s", code, output.String())
+			}
+			mirror := filepath.Join(f.home, "mirrors", f.project.Name, f.project.Name+".git")
+			hooks := filepath.Join(mirror, "hooks")
+			entries, err := os.ReadDir(hooks)
+			if err != nil {
+				t.Fatalf("read mirror hooks directory after Task start: %v", err)
+			}
+			for _, entry := range entries {
+				if entry.Name() == "pre-push" {
+					t.Fatalf("%s-delivery Task recreated hooks/pre-push in greenhouse Project mirror", delivery)
+				}
+			}
+		})
+	}
+}
+
 func TestStartRejectsGreenhouseRepositoryHazardBeforeAllocatingResources(t *testing.T) {
 	f := newStartFixture(t)
 	if _, err := config.SetFile(config.ConfigPath(f.home, f.project.Name), "delivery", "greenhouse", true); err != nil {
