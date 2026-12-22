@@ -24,11 +24,7 @@ func TestInterruptedStartWithoutPaneFailsAndReleasesSandbox(t *testing.T) {
 	sandboxPath := filepath.Join(root, "sandbox")
 	gitTest(t, repo, "worktree", "add", "-b", "posse/t1", sandboxPath, "main")
 	home := filepath.Join(root, "posse")
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db := openStore(t, home)
 	project, err := db.CreateProject(ctx, "shop", repo, "main")
 	if err != nil {
 		t.Fatal(err)
@@ -69,10 +65,7 @@ func TestInterruptedClaudeAndPiStartsDeliverBriefOrStaySpawningWhenFocused(t *te
 			}
 			t.Run(name, func(t *testing.T) {
 				ctx := context.Background()
-				root := t.TempDir()
-				repo := filepath.Join(root, "repo")
-				initRepo(t, repo)
-				home := filepath.Join(root, "posse")
+				repo, home := newTestRepo(t)
 				if err := os.MkdirAll(filepath.Join(home, "projects", "shop", "tasks", "t1"), 0o700); err != nil {
 					t.Fatal(err)
 				}
@@ -91,11 +84,7 @@ default = "claude"
 				if err := os.WriteFile(launchPath, []byte("Worker Brief\n"), 0o600); err != nil {
 					t.Fatal(err)
 				}
-				db, err := store.Open(home)
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer db.Close()
+				db := openStore(t, home)
 				project, err := db.CreateProject(ctx, "shop", repo, "main")
 				if err != nil {
 					t.Fatal(err)
@@ -186,11 +175,7 @@ func TestInterruptedMergeIntentFinishesOrUndoesFromRepositoryState(t *testing.T)
 				gitTest(t, repo, "merge", "--ff-only", "refs/heads/posse/t1")
 			}
 			home := filepath.Join(root, "posse")
-			db, err := store.Open(home)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer db.Close()
+			db := openStore(t, home)
 			if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("[defaults]\nauto_teardown = \"never\"\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -243,19 +228,7 @@ func TestInterruptedMergeIntentFinishesOrUndoesFromRepositoryState(t *testing.T)
 
 func TestInterruptedTeardownObsoletesDecisionsAfterTaskCheckpoint(t *testing.T) {
 	ctx := context.Background()
-	root := t.TempDir()
-	repo := filepath.Join(root, "repo")
-	initRepo(t, repo)
-	home := filepath.Join(root, "posse")
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	project, err := db.CreateProject(ctx, "shop", repo, "main")
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, home, db, project := newShopProject(t)
 	taskID, err := db.CreateTask(ctx, project.ID, store.Task{Seq: 1, Type: "change", Title: "Interrupted teardown", MergeMode: "local"})
 	if err != nil {
 		t.Fatal(err)
@@ -300,11 +273,7 @@ func TestInterruptedTeardownRerunsThroughSandboxRelease(t *testing.T) {
 	sandboxPath := filepath.Join(root, "sandbox")
 	gitTest(t, repo, "worktree", "add", "-b", "posse/t1", sandboxPath, "main")
 	home := filepath.Join(root, "posse")
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db := openStore(t, home)
 	project, err := db.CreateProject(ctx, "shop", repo, "main")
 	if err != nil {
 		t.Fatal(err)
@@ -350,11 +319,7 @@ func TestStartupTeardownRecoveryDoesNotFetchWhileReleasingSandbox(t *testing.T) 
 	sandboxPath := filepath.Join(root, "sandbox")
 	gitTest(t, repo, "worktree", "add", "-b", "posse/t1", sandboxPath, "main")
 	home := filepath.Join(root, "posse")
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db := openStore(t, home)
 	project, err := db.CreateProject(ctx, "shop", repo, "main")
 	if err != nil {
 		t.Fatal(err)
@@ -425,11 +390,7 @@ func TestInterruptedCompletionTeardownCannotReleaseFailedTaskSandbox(t *testing.
 	sandboxPath := filepath.Join(root, "sandbox")
 	gitTest(t, repo, "worktree", "add", "-b", "posse/t1", sandboxPath, "main")
 	home := filepath.Join(root, "posse")
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db := openStore(t, home)
 	project, err := db.CreateProject(ctx, "shop", repo, "main")
 	if err != nil {
 		t.Fatal(err)

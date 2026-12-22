@@ -71,10 +71,7 @@ func TestLandedPrerequisiteAllowsExplicitExistingFeatureBase(t *testing.T) {
 	featureTip := strings.TrimSpace(gitTest(t, f.repo, "rev-parse", "feature"))
 	gitTest(t, f.repo, "checkout", "main")
 	ctx := context.Background()
-	db, err := store.Open(f.home)
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := openStore(t, f.home)
 	predecessorID, err := db.CreateTask(ctx, f.project.ID, store.Task{Seq: 1, Type: "change", Title: "Prerequisite", ShortName: "prerequisite", MergeMode: "local", Branch: "posse/t1", BaseRef: "main", TargetBranch: "feature"})
 	if err != nil {
 		t.Fatal(err)
@@ -99,10 +96,7 @@ func TestLandedPrerequisiteAllowsExplicitExistingFeatureBase(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("start with a landed feature prerequisite: %d %s", code, output)
 	}
-	db, err = store.Open(f.home)
-	if err != nil {
-		t.Fatal(err)
-	}
+	db = openStore(t, f.home)
 	task, err := db.Task(ctx, f.project.ID, "t2")
 	if closeErr := db.Close(); err == nil {
 		err = closeErr
@@ -129,10 +123,7 @@ func TestQueuedFeatureBaseAndPrerequisiteSurviveStoreRestart(t *testing.T) {
 	featureCommit := strings.TrimSpace(gitTest(t, f.repo, "rev-parse", "HEAD"))
 	addOrigin(t, f.repo)
 	ctx := context.Background()
-	db, err := store.Open(f.home)
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := openStore(t, f.home)
 	predecessorID, err := db.CreateTask(ctx, f.project.ID, store.Task{Seq: 1, Type: "change", Title: "Prerequisite", ShortName: "prerequisite", MergeMode: "local", TargetBranch: "main"})
 	if err != nil {
 		t.Fatal(err)
@@ -153,11 +144,7 @@ func TestQueuedFeatureBaseAndPrerequisiteSurviveStoreRestart(t *testing.T) {
 	}
 	checkPlan := func() {
 		t.Helper()
-		db, err := store.Open(f.home)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer db.Close()
+		db := openStore(t, f.home)
 		task, err := db.Task(ctx, f.project.ID, "t2")
 		if err != nil {
 			t.Fatal(err)
@@ -171,10 +158,7 @@ func TestQueuedFeatureBaseAndPrerequisiteSurviveStoreRestart(t *testing.T) {
 	if f.fake.CallCount("tab.create") != 0 || f.fake.CallCount("agent.start") != 0 {
 		t.Fatalf("queued dependent acquired Worker resources before its prerequisite landed: %#v", f.fake.Calls)
 	}
-	db, err = store.Open(f.home)
-	if err != nil {
-		t.Fatal(err)
-	}
+	db = openStore(t, f.home)
 	queued, err := db.Task(ctx, f.project.ID, "t2")
 	if err != nil {
 		t.Fatal(err)
@@ -203,11 +187,7 @@ func TestQueuedFeatureBaseAndPrerequisiteSurviveStoreRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	service := testService(f.home, f.fake)
-	db, err = store.Open(f.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db = openStore(t, f.home)
 	project, err := db.ProjectByID(ctx, f.project.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -235,10 +215,7 @@ func TestQueuedFeatureBaseAndPrerequisiteSurviveStoreRestart(t *testing.T) {
 func TestMissingExplicitBaseRefusesLandedDependencyBeforeEffects(t *testing.T) {
 	f := newStartFixture(t)
 	ctx := context.Background()
-	db, err := store.Open(f.home)
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := openStore(t, f.home)
 	predecessorID, err := db.CreateTask(ctx, f.project.ID, store.Task{Seq: 1, Type: "change", Title: "Prerequisite", ShortName: "prerequisite", MergeMode: "local"})
 	if err != nil {
 		t.Fatal(err)
@@ -265,11 +242,7 @@ func TestMissingExplicitBaseRefusesLandedDependencyBeforeEffects(t *testing.T) {
 	if f.fake.CallCount("tab.create") != 0 || f.fake.CallCount("agent.start") != 0 {
 		t.Fatalf("invalid base acquired Worker resources: calls=%#v", f.fake.Calls)
 	}
-	db, err = store.Open(f.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db = openStore(t, f.home)
 	if tasks, err := db.Tasks(ctx, f.project.ID, true); err != nil || len(tasks) != 1 {
 		t.Fatalf("invalid base left Tasks %#v (%v)", tasks, err)
 	}
@@ -329,10 +302,7 @@ func TestWorkspaceLandedPrerequisiteAllowsExplicitMemberBase(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(configText), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := openStore(t, home)
 	detected, err := detectProject(ctx, workspace)
 	if err != nil {
 		t.Fatal(err)
@@ -376,10 +346,7 @@ func TestWorkspaceLandedPrerequisiteAllowsExplicitMemberBase(t *testing.T) {
 	if fake.CallCount("tab.create") != 0 || fake.CallCount("agent.start") != 0 {
 		t.Fatalf("queued workspace Task acquired Worker resources before its prerequisite landed: %#v", fake.Calls)
 	}
-	db, err = store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
+	db = openStore(t, home)
 	queued, err := db.Task(ctx, project.ID, "t2")
 	if err != nil || queued.State != store.StateQueued || queued.Branch != "" || queued.WorktreePath != "" {
 		t.Fatalf("workspace Task was not queued without resources: task=%+v err=%v", queued, err)
@@ -404,11 +371,7 @@ func TestWorkspaceLandedPrerequisiteAllowsExplicitMemberBase(t *testing.T) {
 		t.Fatal(err)
 	}
 	service = testService(home, fake)
-	db, err = store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db = openStore(t, home)
 	project, err = db.ProjectByID(ctx, project.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -454,10 +417,7 @@ func TestWorkspaceTaskWithOnlyMemberTargetStartsFromFrozenTarget(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(config), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := openStore(t, home)
 	detected, err := detectProject(ctx, workspace)
 	if err != nil {
 		t.Fatal(err)
@@ -487,11 +447,7 @@ func TestWorkspaceTaskWithOnlyMemberTargetStartsFromFrozenTarget(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("start: %d %s", code, output)
 	}
-	db, err = store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db = openStore(t, home)
 	tasks, err := db.Tasks(ctx, project.ID, true)
 	if err != nil || len(tasks) != 1 {
 		t.Fatalf("Tasks = %#v, %v", tasks, err)

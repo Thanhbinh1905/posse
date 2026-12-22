@@ -16,10 +16,7 @@ import (
 
 func TestRestartLeadPromptsWhenProfileArgsExistWithoutSystemPromptArg(t *testing.T) {
 	ctx := context.Background()
-	root := t.TempDir()
-	repo := filepath.Join(root, "repo")
-	initRepo(t, repo)
-	home := filepath.Join(root, "posse")
+	repo, home := newTestRepo(t)
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -27,10 +24,7 @@ func TestRestartLeadPromptsWhenProfileArgsExistWithoutSystemPromptArg(t *testing
 	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(configText), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := openStore(t, home)
 	project, err := db.CreateProject(ctx, "shop", repo, "main")
 	if err == nil {
 		err = db.SetProjectLead(ctx, project.ID, "w1", "w1:p1", "posse:shop:lead")
@@ -52,11 +46,7 @@ func TestRestartLeadPromptsWhenProfileArgsExistWithoutSystemPromptArg(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	db, err = store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db = openStore(t, home)
 	kind := cfg.Kinds["claude"]
 	kind.SystemPromptArgs = nil
 	cfg.Kinds["claude"] = kind
@@ -98,10 +88,7 @@ func TestRestartLeadUsesDefaultAutoApproveArgsForCodexAndOpenCode(t *testing.T) 
 	for _, kind := range []string{"codex", "opencode"} {
 		t.Run(kind, func(t *testing.T) {
 			ctx := context.Background()
-			root := t.TempDir()
-			repo := filepath.Join(root, "repo")
-			initRepo(t, repo)
-			home := filepath.Join(root, "posse")
+			repo, home := newTestRepo(t)
 			if err := os.MkdirAll(home, 0o700); err != nil {
 				t.Fatal(err)
 			}
@@ -109,10 +96,7 @@ func TestRestartLeadUsesDefaultAutoApproveArgsForCodexAndOpenCode(t *testing.T) 
 			if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(configText), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			db, err := store.Open(home)
-			if err != nil {
-				t.Fatal(err)
-			}
+			db := openStore(t, home)
 			project, err := db.CreateProject(ctx, "shop", repo, "main")
 			if err == nil {
 				err = db.SetProjectLead(ctx, project.ID, "w1", "w1:p1", "posse:shop:lead")
@@ -134,11 +118,7 @@ func TestRestartLeadUsesDefaultAutoApproveArgsForCodexAndOpenCode(t *testing.T) 
 			if err != nil {
 				t.Fatal(err)
 			}
-			db, err = store.Open(home)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer db.Close()
+			db = openStore(t, home)
 			if err := service.restartLead(ctx, db, home, project, cfg, fake.SnapshotValue); err != nil {
 				t.Fatal(err)
 			}
@@ -284,10 +264,7 @@ func TestUpAllContinuesAcrossProjects(t *testing.T) {
 	initRepo(t, alphaRoot)
 	initRepo(t, betaRoot)
 	home := filepath.Join(root, "posse")
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := openStore(t, home)
 	alpha, err := db.CreateProject(ctx, "alpha", alphaRoot, "main")
 	if err != nil {
 		t.Fatal(err)

@@ -6,8 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/thanhbinh1905/posse/internal/store"
 )
 
 func TestGreenhouseMigrationRemovesPosseMirrorHook(t *testing.T) {
@@ -24,11 +22,7 @@ func TestGreenhouseMigrationRemovesPosseMirrorHook(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte("delivery = \"greenhouse\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	db, err := store.Open(fixture.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db := openStore(t, fixture.home)
 	if err := fixture.service.migrateGreenhouseMirrorHooks(ctx, fixture.home, db); err != nil {
 		t.Fatal(err)
 	}

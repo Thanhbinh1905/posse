@@ -24,17 +24,11 @@ type workerFixture struct {
 
 func newWorkerFixture(t *testing.T) workerFixture {
 	t.Helper()
-	root := t.TempDir()
-	repo := filepath.Join(root, "repo")
-	initRepo(t, repo)
-	home := filepath.Join(root, "posse")
+	repo, home := newTestRepo(t)
+	root := filepath.Dir(home)
 	sandbox := filepath.Join(home, "pool", "shop", "sandbox-1")
 	gitTest(t, repo, "worktree", "add", "--detach", sandbox)
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db := openStore(t, home)
 	ctx := context.Background()
 	project, err := db.CreateProject(ctx, "shop", repo, "main")
 	if err != nil {

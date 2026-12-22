@@ -640,11 +640,7 @@ func TestWorkerConfinementAllowsSignalCLIArtifacts(t *testing.T) {
 	} {
 		t.Run(variant.name, func(t *testing.T) {
 			f := newConfinementFixture(t)
-			db, err := store.Open(f.home)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer db.Close()
+			db := openStore(t, f.home)
 			ctx := context.Background()
 			project, err := db.CreateProject(ctx, "shop", f.sandbox, "main")
 			if err != nil {

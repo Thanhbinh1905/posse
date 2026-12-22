@@ -9,7 +9,6 @@ import (
 
 	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/herdr"
-	"github.com/thanhbinh1905/posse/internal/store"
 )
 
 func TestProjectForCWDResolvesFromPosseHomeFolder(t *testing.T) {
@@ -21,10 +20,7 @@ func TestProjectForCWDResolvesFromPosseHomeFolder(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := openStore(t, home)
 	project, err := db.CreateProject(context.Background(), "shop", repo, "main")
 	if err != nil {
 		t.Fatal(err)

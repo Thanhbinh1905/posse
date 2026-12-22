@@ -1344,42 +1344,8 @@ func (db *DB) TaskSignals(ctx context.Context, taskID int64, limit int) ([]Signa
 	return signals, nil
 }
 
-// TaskMessagesAfter returns delivered messages oldest first.
-func (db *DB) TaskMessagesAfter(ctx context.Context, taskID int64, createdAt int64, limit int) ([]Message, error) {
-	if limit <= 0 {
-		limit = 33
-	}
-	rows, err := db.QueryContext(ctx, `SELECT id, task_id, body, created_at, COALESCE(delivered_at, 0), status, wait_for_idle
-FROM messages WHERE task_id=? AND status='delivered' AND created_at>=? ORDER BY created_at DESC, id DESC LIMIT ?`, taskID, createdAt, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var messages []Message
-	for rows.Next() {
-		var message Message
-		if err := rows.Scan(&message.ID, &message.TaskID, &message.Body, &message.CreatedAt, &message.DeliveredAt, &message.Status, &message.WaitForIdle); err != nil {
-			return nil, err
-		}
-		messages = append(messages, message)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	for left, right := 0, len(messages)-1; left < right; left, right = left+1, right-1 {
-		messages[left], messages[right] = messages[right], messages[left]
-	}
-	return messages, nil
-}
-
-func (db *DB) UnfinishedTaskMessages(ctx context.Context, taskID int64) ([]Message, error) {
-	rows, err := db.QueryContext(ctx, `SELECT id, task_id, body, created_at, COALESCE(delivered_at, 0), status, wait_for_idle
-FROM messages WHERE task_id=? AND status='delivered'
-  AND delivered_at > COALESCE((SELECT MAX(received_at) FROM events WHERE task_id=? AND kind IN ('done','ask','fail')), 0)
-  AND id NOT IN (
-    SELECT json_extract(item.value, '$.message_id') FROM inbox, json_each(inbox.data_json, '$.messages') AS item
-    WHERE inbox.task_id=? AND inbox.kind='instruction_aborted')
-ORDER BY delivered_at, id`, taskID, taskID, taskID)
+func (db *DB) queryMessages(ctx context.Context, query string, args ...any) ([]Message, error) {
+	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -1393,6 +1359,32 @@ ORDER BY delivered_at, id`, taskID, taskID, taskID)
 		messages = append(messages, message)
 	}
 	return messages, rows.Err()
+}
+
+// TaskMessagesAfter returns delivered messages oldest first.
+func (db *DB) TaskMessagesAfter(ctx context.Context, taskID int64, createdAt int64, limit int) ([]Message, error) {
+	if limit <= 0 {
+		limit = 33
+	}
+	messages, err := db.queryMessages(ctx, `SELECT id, task_id, body, created_at, COALESCE(delivered_at, 0), status, wait_for_idle
+FROM messages WHERE task_id=? AND status='delivered' AND created_at>=? ORDER BY created_at DESC, id DESC LIMIT ?`, taskID, createdAt, limit)
+	if err != nil {
+		return nil, err
+	}
+	for left, right := 0, len(messages)-1; left < right; left, right = left+1, right-1 {
+		messages[left], messages[right] = messages[right], messages[left]
+	}
+	return messages, nil
+}
+
+func (db *DB) UnfinishedTaskMessages(ctx context.Context, taskID int64) ([]Message, error) {
+	return db.queryMessages(ctx, `SELECT id, task_id, body, created_at, COALESCE(delivered_at, 0), status, wait_for_idle
+FROM messages WHERE task_id=? AND status='delivered'
+  AND delivered_at > COALESCE((SELECT MAX(received_at) FROM events WHERE task_id=? AND kind IN ('done','ask','fail')), 0)
+  AND id NOT IN (
+    SELECT json_extract(item.value, '$.message_id') FROM inbox, json_each(inbox.data_json, '$.messages') AS item
+    WHERE inbox.task_id=? AND inbox.kind='instruction_aborted')
+ORDER BY delivered_at, id`, taskID, taskID, taskID)
 }
 
 type Signal struct {
@@ -1581,21 +1573,8 @@ func (db *DB) HasPendingTaskInstructions(ctx context.Context, taskID int64) (boo
 }
 
 func (db *DB) UndeliveredTaskMessages(ctx context.Context, taskID int64) ([]Message, error) {
-	rows, err := db.QueryContext(ctx, `SELECT id, task_id, body, created_at, COALESCE(delivered_at, 0), status, wait_for_idle
+	return db.queryMessages(ctx, `SELECT id, task_id, body, created_at, COALESCE(delivered_at, 0), status, wait_for_idle
 FROM messages WHERE task_id=? AND status IN ('queued', 'claimed', 'interrupting', 'undeliverable', 'withdrawn') ORDER BY created_at, id`, taskID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	messages := []Message{}
-	for rows.Next() {
-		var message Message
-		if err := rows.Scan(&message.ID, &message.TaskID, &message.Body, &message.CreatedAt, &message.DeliveredAt, &message.Status, &message.WaitForIdle); err != nil {
-			return nil, err
-		}
-		messages = append(messages, message)
-	}
-	return messages, rows.Err()
 }
 
 type ExpiredMessageSubmission struct {
@@ -1627,7 +1606,7 @@ ORDER BY m.claimed_at, m.id`, projectID, taskID, taskID, before)
 }
 
 func (db *DB) UncertainTaskMessages(ctx context.Context, projectID, taskID, before int64) ([]Message, error) {
-	rows, err := db.QueryContext(ctx, `SELECT m.id, m.task_id, m.body, m.created_at, COALESCE(m.delivered_at, 0), m.status, m.wait_for_idle
+	return db.queryMessages(ctx, `SELECT m.id, m.task_id, m.body, m.created_at, COALESCE(m.delivered_at, 0), m.status, m.wait_for_idle
 FROM messages m JOIN tasks t ON t.id=m.task_id
 WHERE t.project_id=? AND t.id=? AND m.status='submitting'
   AND ((m.claimed_at>0 AND m.claimed_at<=?) OR EXISTS (
@@ -1635,22 +1614,6 @@ WHERE t.project_id=? AND t.id=? AND m.status='submitting'
       AND n.kind='message_delivery_uncertain' AND json_extract(n.data_json, '$.message_id')=m.id
   ))
 ORDER BY m.claimed_at, m.id`, projectID, taskID, before)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var messages []Message
-	for rows.Next() {
-		var message Message
-		if err := rows.Scan(&message.ID, &message.TaskID, &message.Body, &message.CreatedAt, &message.DeliveredAt, &message.Status, &message.WaitForIdle); err != nil {
-			return nil, err
-		}
-		messages = append(messages, message)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return messages, nil
 }
 
 // MessageDeliveryUncertain reports whether a submitting message has no live
