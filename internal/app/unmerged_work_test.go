@@ -257,7 +257,7 @@ func TestMergedLocalTaskHasNoUnmergedWork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if work, err := testService(home, nil).unmergedWork(ctx, project, task); err != nil || work != "" {
+	if work, err := testService(home, nil).unmergedWork(ctx, db, project, task); err != nil || work != "" {
 		t.Fatalf("merged local Task still has unmerged work: work=%q err=%v", work, err)
 	}
 }
@@ -314,7 +314,7 @@ func TestNoChangeSignalAndTeardownUseOriginWhenLocalDefaultBranchIsBehind(t *tes
 		t.Fatalf("no-change Signal left Task in %s: %v", task.State, err)
 	}
 	gitTest(t, repo, "update-ref", "refs/heads/main", "origin/main~1")
-	if work, err := testService(home, nil).unmergedWork(ctx, project, task); err != nil || work != "" {
+	if work, err := testService(home, nil).unmergedWork(ctx, db, project, task); err != nil || work != "" {
 		t.Fatalf("teardown considered an origin/main Task unmerged: work=%q err=%v", work, err)
 	}
 	gitTest(t, repo, "update-ref", "-d", "refs/heads/main")

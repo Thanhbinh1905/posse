@@ -904,7 +904,7 @@ func (s *Service) taskStatus(ctx *axi.Context, args []string) error {
 	if task.Type == "change" && task.Done() && !task.Merged() {
 		noChange := false
 		if project.Kind == store.ProjectKindRepo {
-			work, err := s.unmergedWork(ctx.Context, project, task)
+			work, err := s.unmergedWork(ctx.Context, db, project, task)
 			if err != nil {
 				return err
 			}
