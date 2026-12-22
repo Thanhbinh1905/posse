@@ -71,6 +71,41 @@ func TestUnconfinedWorkerMessageWaitsForRelaunch(t *testing.T) {
 		t.Fatal("Lead send did not read the confined Worker process files")
 	}
 }
+func TestUnconfinedOpenCodeWorkerIsNotHeldOrRelaunched(t *testing.T) {
+	f := newWorkerTabsFixture(t)
+	f.leadEnv = setEnv(f.leadEnv, "POSSE_TEST_CONFINE", "1")
+	if err := os.Symlink("claude", filepath.Join(f.root, "bin", "opencode")); err != nil {
+		t.Fatal(err)
+	}
+	runPosse(t, f.binary, f.repo, f.leadEnv, "config", "set", "profiles.deep.harness", "opencode", "--user-approved", "Use OpenCode for this confinement E2E")
+	task := f.start(t, "t1", "Unconfined OpenCode", "unconfined-opencode")
+	if _, err := f.client.Run(context.Background(), "pane", "report-agent", task.PaneID, "--source", "posse.fake", "--agent", "opencode", "--state", "idle", "--agent-session-id", "fixture-session"); err != nil {
+		t.Fatal(err)
+	}
+	body := "OpenCode should receive this"
+	output, _ := runPosseAllowFailure(f, f.repo, f.leadEnv, "send", "t1", body)
+	if strings.Contains(output, `"code":"message_not_ready"`) {
+		t.Fatalf("OpenCode message was blocked as unconfined: %s", output)
+	}
+	db, err := store.OpenReadOnly(f.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var status string
+	err = db.QueryRowContext(context.Background(), `SELECT status FROM messages WHERE task_id=? AND body=?`, task.ID, body).Scan(&status)
+	if closeErr := db.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil || status != "submitting" && status != "delivered" {
+		t.Fatalf("OpenCode message state = %q, %v; want submission to proceed", status, err)
+	}
+	runPosse(t, f.binary, f.repo, f.leadEnv, "up", "--all")
+	restored := f.task(t, "t1")
+	if restored.Launches != task.Launches || restored.PaneID != task.PaneID {
+		t.Fatalf("restore relaunched unconfined OpenCode: before=%#v after=%#v", task, restored)
+	}
+}
+
 func workerNoNewPrivs(f *workerTabsFixture, paneID string) bool {
 	raw, _ := f.client.Call(context.Background(), "pane.process_info", map[string]any{"pane_id": paneID})
 	var info struct {

@@ -161,7 +161,7 @@ func (s *Service) stopTaskScope(ctx context.Context, project store.Project, task
 }
 
 func (s *Service) taskHarnessUnconfined(ctx context.Context, task store.Task, pane herdr.Pane, mode, kind string) (bool, error) {
-	if !s.confinesWorkers(mode) || task.ContainmentMarker == "" {
+	if !s.confinesHarness(mode, kind) || task.ContainmentMarker == "" {
 		return false, nil
 	}
 	info, err := s.paneProcesses(ctx, pane.PaneID)
