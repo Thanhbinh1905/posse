@@ -160,13 +160,13 @@ func (s *Service) stopTaskScope(ctx context.Context, project store.Project, task
 	return nil
 }
 
-func (s *Service) taskHarnessUnconfined(ctx context.Context, task store.Task, pane herdr.Pane, mode, kind string) bool {
+func (s *Service) taskHarnessUnconfined(ctx context.Context, task store.Task, pane herdr.Pane, mode, kind string) (bool, error) {
 	if !s.confinesWorkers(mode) || task.ContainmentMarker == "" {
-		return false
+		return false, nil
 	}
 	info, err := s.paneProcesses(ctx, pane.PaneID)
 	if err != nil {
-		return false
+		return false, nil
 	}
 	for _, process := range info.ForegroundProcesses {
 		if !processRunsAgent(process.Name, info.ForegroundProcesses, process.PID, kind) {
@@ -175,15 +175,18 @@ func (s *Service) taskHarnessUnconfined(ctx context.Context, task store.Task, pa
 		path := filepath.Join(procRoot, strconv.Itoa(process.PID))
 		environ, err := os.ReadFile(filepath.Join(path, "environ"))
 		if err != nil {
-			return false
+			return false, fmt.Errorf("read Worker process %d environment: %w", process.PID, err)
 		}
 		if !slices.Contains(strings.Split(string(environ), "\x00"), "POSSE_TASK_ID="+task.ContainmentMarker) {
-			return true
+			return true, nil
 		}
 		status, err := os.ReadFile(filepath.Join(path, "status"))
-		return err == nil && strings.Contains(string(status), "NoNewPrivs:\t0")
+		if err != nil {
+			return false, fmt.Errorf("read Worker process %d status: %w", process.PID, err)
+		}
+		return strings.Contains(string(status), "NoNewPrivs:\t0"), nil
 	}
-	return false
+	return false, nil
 }
 
 func (s *Service) taskPaneProcesses(ctx context.Context, project store.Project, task store.Task) ([]paneProcessInfo, error) {

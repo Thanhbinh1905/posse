@@ -244,8 +244,15 @@ func (s *Service) restoreWorkers(ctx context.Context, db *store.DB, home string,
 			continue
 		}
 		pane, found := findTaskPane(snapshot.Panes, task)
-		if found && paneAgentRunning(pane) && (task.AgentServerStartedAt == snapshot.ServerStartedAt || task.AgentServerStartedAt == "") && !s.taskHarnessUnconfined(ctx, task, pane, cfg.Sandbox.Confine, taskKind(cfg, task)) {
-			continue
+		if found && paneAgentRunning(pane) && (task.AgentServerStartedAt == snapshot.ServerStartedAt || task.AgentServerStartedAt == "") {
+			unconfined, err := s.taskHarnessUnconfined(ctx, task, pane, cfg.Sandbox.Confine, taskKind(cfg, task))
+			if err != nil {
+				failures = errors.Join(failures, fmt.Errorf("restore %s: %w", taskIDString(task.Seq), err))
+				continue
+			}
+			if !unconfined {
+				continue
+			}
 		}
 		if _, err := s.relaunchTaskAttempt(ctx, db, home, project, cfg, task, "", true, 0); err != nil {
 			failures = errors.Join(failures, fmt.Errorf("restore %s: %w", taskIDString(task.Seq), err))
