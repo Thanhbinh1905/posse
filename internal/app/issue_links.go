@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"github.com/thanhbinh1905/posse/internal/cli"
+	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/dispatch"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
@@ -34,6 +35,13 @@ func taskIssueReferences(home string, project store.Project, task store.Task) ([
 }
 
 func readTaskBrief(home string, project store.Project, task store.Task) (dispatch.Brief, error) {
+	if home == "" {
+		var err error
+		home, err = config.DefaultHome()
+		if err != nil {
+			return dispatch.Brief{}, err
+		}
+	}
 	path := filepath.Join(home, "projects", project.Name, "tasks", taskIDString(task.Seq), "brief.md")
 	plan, err := task.AdmittedBrief()
 	if err != nil {
