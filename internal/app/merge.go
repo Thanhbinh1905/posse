@@ -396,11 +396,7 @@ func (s *Service) finishMerge(out *axi.Context, db *store.DB, project store.Proj
 	}
 	result := s.mergeResult(current, members, "merged", "", nil, "")
 	crashActionAt("merge", "after", "teardown.ready")
-	keepBranch, err := failedTeardownKeepBranch(ctx, db, current.ID)
-	if err != nil {
-		return err
-	}
-	teardown, completedElsewhere, err := s.teardownTaskAndWait(ctx, db, project, cfg, current, "", teardownOptions{keepBranch: keepBranch})
+	teardown, completedElsewhere, err := s.teardownTaskAndWait(ctx, db, project, cfg, current, "", teardownOptions{})
 	if cli.Is(err, "teardown_in_progress") {
 		return out.Print(append(result, axi.Field{Key: "teardown", Value: "in_progress"}, axi.Field{Key: "help", Value: []any{"The daemon will finish Task Teardown"}}))
 	}
@@ -535,9 +531,11 @@ func (s *Service) closeTask(ctx *axi.Context, args []string) error {
 			if err != nil {
 				return err
 			}
-			return raiseDiscardDecision(ctx.Context, db, project, task, work, parsed.Bool("keep-branch"))
+			keepBranch := parsed.Bool("keep-branch")
+			return raiseDiscardDecision(ctx.Context, db, project, task, work, keepBranch)
 		}
-		result, err := s.teardownTask(ctx.Context, db, project, cfg, task, true, quote, teardownOptions{keepBranch: parsed.Bool("keep-branch")})
+		keepBranch := parsed.Bool("keep-branch")
+		result, err := s.teardownTask(ctx.Context, db, project, cfg, task, true, quote, teardownOptions{keepBranch: &keepBranch})
 		if err != nil {
 			return err
 		}
@@ -573,7 +571,8 @@ func (s *Service) closeTask(ctx *axi.Context, args []string) error {
 	if inPlace && !task.Done() {
 		preserveQuote = quote
 	}
-	result, _, err := s.teardownTaskAndWait(ctx.Context, db, project, cfg, task, preserveQuote, teardownOptions{keepBranch: parsed.Bool("keep-branch")})
+	keepBranch := parsed.Bool("keep-branch")
+	result, _, err := s.teardownTaskAndWait(ctx.Context, db, project, cfg, task, preserveQuote, teardownOptions{keepBranch: &keepBranch})
 	if cli.Is(err, "teardown_in_progress") {
 		return ctx.Print(axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: "teardown_in_progress"}})
 	}
@@ -617,14 +616,8 @@ func reportedTask(task store.Task) bool {
 }
 
 type teardownOptions struct {
-	keepBranch       bool
+	keepBranch       *bool
 	keepPullRequests bool
-}
-
-func failedTeardownKeepBranch(ctx context.Context, db *store.DB, taskID int64) (bool, error) {
-	var keep bool
-	err := db.QueryRowContext(ctx, `SELECT COALESCE((SELECT json_extract(payload_json,'$.keep_branch') FROM actions WHERE task_id=? AND command='teardown' AND state='failed' ORDER BY id DESC LIMIT 1),0)`, taskID).Scan(&keep)
-	return keep, err
 }
 
 func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, task store.Task, discardable bool, quote string, options ...teardownOptions) (result teardownResult, returnErr error) {
@@ -632,12 +625,15 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 	if len(options) > 0 {
 		option = options[0]
 	}
-	keepBranch := option.keepBranch
-	if len(options) == 0 {
-		if returnErr = db.QueryRowContext(ctx, `SELECT COALESCE((SELECT json_extract(payload_json,'$.keep_branch') FROM actions WHERE task_id=? AND command='teardown' ORDER BY id DESC LIMIT 1),0)`, task.ID).Scan(&keepBranch); returnErr != nil {
+	keepBranchChoice := option.keepBranch
+	if keepBranchChoice == nil {
+		var previousKeepBranch bool
+		if returnErr = db.QueryRowContext(ctx, `SELECT COALESCE((SELECT json_extract(payload_json,'$.keep_branch') FROM actions WHERE task_id=? AND command='teardown' ORDER BY id DESC LIMIT 1),0)`, task.ID).Scan(&previousKeepBranch); returnErr != nil {
 			return result, returnErr
 		}
+		keepBranchChoice = &previousKeepBranch
 	}
+	keepBranch := *keepBranchChoice
 	if discardable {
 		if strings.TrimSpace(quote) == "" {
 			return result, cli.Fail("discard_needs_quote", "discard requires a recorded User approval quote", "Pass `--discard --quote \"<User's words>\"`")

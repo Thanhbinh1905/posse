@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -20,22 +19,19 @@ func (s *Service) raiseNoticeDecisions(ctx context.Context, db *store.DB, projec
 	return db.ObsoleteResolvedDecisions(ctx, project.ID)
 }
 
-func raiseDiscardDecision(ctx context.Context, db *store.DB, project store.Project, task store.Task, work string, keepBranch ...bool) error {
+func raiseDiscardDecision(ctx context.Context, db *store.DB, project store.Project, task store.Task, work string, keepBranch bool) error {
 	if work == "" {
 		work = "it holds no unmerged work"
 	}
 	question := "Discard " + taskIDString(task.Seq) + " (" + taskDisplayName(task) + ")? " + strings.ToUpper(work[:1]) + work[1:] + ". Approve the discard, or keep the work and start a new Task from its branch."
-	keep := len(keepBranch) > 0 && keepBranch[0]
-	metadata := ""
-	if keep {
-		encoded, err := json.Marshal(map[string]bool{"keep_branch": true})
-		if err != nil {
-			return err
+	originPrefix := "discard:"
+	if keepBranch {
+		originPrefix = "discard-keep:"
+		if task.Branch != "" {
+			question += " The branch " + task.Branch + " stays."
 		}
-		metadata = string(encoded)
 	}
-	originInput := question + "\x00keep_branch=" + strconv.FormatBool(keep)
-	decision, err := db.RaiseDecision(ctx, store.DecisionRequest{ProjectID: project.ID, TaskID: task.ID, Origin: fmt.Sprintf("discard:%d:%x", task.ID, sha256.Sum256([]byte(originInput))), Kind: "discard", Question: question, Options: []string{"approve", "keep"}, AnswerReason: metadata})
+	decision, err := db.RaiseDecision(ctx, store.DecisionRequest{ProjectID: project.ID, TaskID: task.ID, Origin: fmt.Sprintf("%s%d:%x", originPrefix, task.ID, sha256.Sum256([]byte(question))), Kind: "discard", Question: question, Options: []string{"approve", "keep"}})
 	if err != nil {
 		return err
 	}
@@ -136,13 +132,8 @@ func (s *Service) decide(ctx *axi.Context, args []string) error {
 		if task, err = db.TaskByID(ctx.Context, project.ID, task.ID); err != nil {
 			return err
 		}
-		var payload discardActionPayload
-		if decision.AnswerReason != "" {
-			if err := json.Unmarshal([]byte(decision.AnswerReason), &payload); err != nil {
-				return err
-			}
-		}
-		result, err := s.teardownTask(ctx.Context, db, project, cfg, task, true, decision.UserQuote, teardownOptions{keepBranch: payload.KeepBranch})
+		keepBranch := strings.HasPrefix(decision.Origin, "discard-keep:")
+		result, err := s.teardownTask(ctx.Context, db, project, cfg, task, true, decision.UserQuote, teardownOptions{keepBranch: &keepBranch})
 		if err != nil {
 			return err
 		}

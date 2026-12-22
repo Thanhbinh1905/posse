@@ -108,7 +108,7 @@ func (s *Service) resumeActions(ctx context.Context, db *store.DB, project store
 					err = fmt.Errorf("close recovery refused Task %s without a current done", taskIDString(task.Seq))
 					break
 				}
-				_, err = s.teardownTask(ctx, db, project, cfg, task, payload.Discard, payload.UserQuote, teardownOptions{keepBranch: payload.KeepBranch, keepPullRequests: payload.KeepPullRequests})
+				_, err = s.teardownTask(ctx, db, project, cfg, task, payload.Discard, payload.UserQuote, teardownOptions{keepBranch: &payload.KeepBranch, keepPullRequests: payload.KeepPullRequests})
 			}
 		default:
 			err = fmt.Errorf("interrupted %s: retry the command", action.Command)

@@ -854,6 +854,9 @@ func TestDiscardDecisionKeepsBranchWhenRequested(t *testing.T) {
 	if err != nil || len(decisions) != 2 || decisions[1].Kind != "discard" {
 		t.Fatalf("pending discard Decision = %#v, %v", decisions, err)
 	}
+	if !strings.Contains(decisions[1].Question, "The branch "+task.Branch+" stays.") {
+		t.Fatalf("discard Decision did not state that the branch stays: %s", decisions[1].Question)
+	}
 	output := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "decide", strconv.FormatInt(decisions[1].ID, 10), "approve", "--user-approved", "Keep the branch while discarding this Task")
 	if !strings.Contains(output, "branch_removed: false") {
 		t.Fatalf("close output did not report the kept branch: %s", output)

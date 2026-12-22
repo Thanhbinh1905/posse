@@ -279,11 +279,7 @@ func (s *Service) teardownTasksForDown(ctx context.Context, db *store.DB, projec
 		if discard || inPlace && !task.Done() {
 			taskQuote = quote
 		}
-		keepBranch, err := failedTeardownKeepBranch(ctx, db, task.ID)
-		if err != nil {
-			return nil, err
-		}
-		if _, err := s.teardownTask(ctx, db, project, cfg, task, discard, taskQuote, teardownOptions{keepBranch: keepBranch, keepPullRequests: true}); err != nil {
+		if _, err := s.teardownTask(ctx, db, project, cfg, task, discard, taskQuote, teardownOptions{keepPullRequests: true}); err != nil {
 			return nil, err
 		}
 		tornDown = append(tornDown, appendBranchState(ctx, db, project, task, axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: "torn-down"}}))
