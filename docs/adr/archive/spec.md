@@ -888,7 +888,7 @@ Commands print TOON when piped, use lowercase snake_case keys and ISO 8601 local
 | `posse handoff write --file <file.md>` | User, Lead | queue a bounded Project conversation handoff for the next Lead startup |
 | `posse preferences show [--project <name>]` | User, Lead | show effective Lead and Worker preferences with source headers |
 | `posse config show preferences --path <lead\|worker> [--project <name>]` | User, Lead | show User and Project source paths |
-| `posse preferences set <lead\|worker> --file <file> [--project <name>] [--user-approved <quote>]` | User, Lead with User quote | atomically write canonical preferences; User shells need no quote and Workers cannot write |
+| `posse config set preferences <lead\|worker> --file <file> [--project <name>\|--user] [--user-approved <quote>]` | User, Lead with User quote | atomically write selected preferences; User shells need no quote and Workers cannot write |
 
 | `posse knowledge show [<id>] [--project <name>\|--user]` | User, Lead, Worker | list knowledge entries with provenance, status and the startup budget, or print one entry |
 | `posse knowledge set <id> --file <file> --source <source> [--when <condition>] [--verified <date>] [--project <name>\|--user]` | User, Lead | write one entry atomically when knowledge is enabled and the startup budget allows it |
