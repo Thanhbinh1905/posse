@@ -13,9 +13,16 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
-func TestSendRestoresLostWorkerPaneLabel(t *testing.T) {
+func TestWorkerPaneLabelRecoveryOnRelaunchAndSend(t *testing.T) {
 	f := newWorkerTabsFixture(t)
 	task := f.start(t, "t1", "Lost Worker label", "lost-worker-label")
+	if _, err := f.client.Call(context.Background(), "pane.rename", map[string]any{"pane_id": task.PaneID, "label": ""}); err != nil {
+		t.Fatal(err)
+	}
+	runPosse(t, f.binary, f.repo, f.leadEnv, "relaunch", "t1")
+	if got := paneLabel(f.snapshot(t), task.PaneID); got != task.PaneLabel {
+		t.Fatalf("Worker label after relaunch = %q, want %q", got, task.PaneLabel)
+	}
 	if _, err := f.client.Call(context.Background(), "pane.rename", map[string]any{"pane_id": task.PaneID, "label": ""}); err != nil {
 		t.Fatal(err)
 	}

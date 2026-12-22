@@ -661,7 +661,10 @@ func (s *Service) refreshWorkerDisplay(ctx context.Context, db *store.DB, projec
 	if err != nil {
 		return err
 	}
-	pane, found := findTaskPane(snapshot.Panes, task)
+	pane, found, err := s.findTaskPane(ctx, snapshot, task)
+	if err != nil {
+		return err
+	}
 	if !found {
 		pane, found = findAppPane(snapshot.Panes, task.PaneID, task.PaneLabel)
 		if !found || pane.PaneID != task.PaneID || pane.Label != task.PaneLabel {
