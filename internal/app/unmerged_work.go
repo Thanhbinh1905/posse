@@ -27,7 +27,10 @@ func (s *Service) unmergedWork(ctx context.Context, project store.Project, task 
 	}
 	baseRef, err := currentTaskBaseRef(ctx, project, task)
 	if errors.Is(err, errSandboxTargetMissing) {
-		return "Task base ref is unknown: " + task.BaseRef, nil
+		if _, unbornErr := commitsAheadOfBase(ctx, task.WorktreePath, task.BaseRef); unbornErr != nil {
+			return "Task base ref is unknown: " + task.BaseRef, nil
+		}
+		baseRef, err = task.BaseRef, nil
 	}
 	if err != nil {
 		return "", err
