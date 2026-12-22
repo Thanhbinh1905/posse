@@ -63,6 +63,17 @@ func (s *Service) confinesWorkers(mode string) bool {
 	return s.ConfineWorkers && !fakeHarness
 }
 
+func (s *Service) confinesHarness(mode, kind string) bool {
+	if !s.confinesWorkers(mode) {
+		return false
+	}
+	if _, err := confine.ABI(); err != nil {
+		return false
+	}
+	_, ok := harnessLayouts[kind]
+	return ok
+}
+
 // workerLaunchEnvironment returns the environment a Worker harness starts
 // with, confined when the kernel supports it. An empty value unsets its key.
 // A resumed harness session moves into the config directory the launch uses.
