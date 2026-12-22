@@ -15,7 +15,7 @@ import (
 )
 
 func (s *Service) writeTaskFile(ctx *axi.Context, taskName, path string) error {
-	db, _, _, err := s.openInspectionDB(ctx.Context)
+	db, home, _, err := s.openInspectionDB(ctx.Context)
 	if err != nil {
 		return err
 	}
@@ -24,8 +24,10 @@ func (s *Service) writeTaskFile(ctx *axi.Context, taskName, path string) error {
 	if err != nil {
 		return err
 	}
-	if err := s.requireLead(ctx.Context, db, project); err != nil {
-		return err
+	if !s.workerCaller(ctx.Context, home) {
+		if err := s.requireLead(ctx.Context, db, project); err != nil {
+			return err
+		}
 	}
 	task, err := s.currentTask(ctx.Context, db, project, taskName)
 	if err != nil {
