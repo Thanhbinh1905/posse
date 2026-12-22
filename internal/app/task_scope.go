@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/thanhbinh1905/posse/internal/confine"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
@@ -160,6 +161,7 @@ func (s *Service) stopTaskScope(ctx context.Context, project store.Project, task
 	return nil
 }
 
+// This finds a harness started without the wrapper; it does not authenticate a process that forges its environment.
 func (s *Service) taskHarnessUnconfined(ctx context.Context, task store.Task, pane herdr.Pane, mode, kind string) (bool, error) {
 	if !s.confinesHarness(mode, kind) || task.ContainmentMarker == "" {
 		return false, nil
@@ -177,7 +179,15 @@ func (s *Service) taskHarnessUnconfined(ctx context.Context, task store.Task, pa
 		if err != nil {
 			return false, fmt.Errorf("read Worker process %d environment: %w", process.PID, err)
 		}
-		if !slices.Contains(strings.Split(string(environ), "\x00"), "POSSE_TASK_ID="+task.ContainmentMarker) {
+		environment := strings.Split(string(environ), "\x00")
+		if !slices.Contains(environment, "POSSE_TASK_ID="+task.ContainmentMarker) {
+			return true, nil
+		}
+		home, err := realDirectory(s.Home)
+		if err != nil {
+			return false, fmt.Errorf("resolve Posse home for Worker process %d: %w", process.PID, err)
+		}
+		if !slices.Contains(environment, confine.MarkerEnv+"="+home) {
 			return true, nil
 		}
 		status, err := os.ReadFile(filepath.Join(path, "status"))

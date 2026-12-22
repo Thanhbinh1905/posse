@@ -21,7 +21,7 @@ func TestUnconfinedWorkerMessageWaitsForRelaunch(t *testing.T) {
 	task := f.start(t, "t1", "Unconfined recovery", "unconfined-recovery")
 	f.exitWorker(t, "t1")
 	_ = os.Remove(filepath.Join(task.WorktreePath, ".posse-e2e-agent-exit"))
-	command := "env -i PATH=" + filepath.Join(f.root, "bin") + ":/usr/bin:/bin HERDR_ENV=1 HERDR_PANE_ID=" + task.PaneID + " HERDR_SOCKET_PATH=" + envValue(f.env, "HERDR_SOCKET_PATH") + " POSSE_TEST_ROOT=" + f.root + " POSSE_E2E_WORKTREES=" + filepath.Join(f.root, "posse") + " " + filepath.Join(f.root, "bin", "claude")
+	command := "env -i PATH=" + filepath.Join(f.root, "bin") + ":/usr/bin:/bin POSSE_TASK_ID=" + task.ContainmentMarker + " HERDR_ENV=1 HERDR_PANE_ID=" + task.PaneID + " HERDR_SOCKET_PATH=" + envValue(f.env, "HERDR_SOCKET_PATH") + " POSSE_TEST_ROOT=" + f.root + " POSSE_E2E_WORKTREES=" + filepath.Join(f.root, "posse") + " " + filepath.Join(f.root, "bin", "claude")
 	if _, err := f.client.Call(context.Background(), "pane.send_input", map[string]any{"pane_id": task.PaneID, "text": command, "keys": []string{"enter"}}); err != nil {
 		t.Fatal(err)
 	}
