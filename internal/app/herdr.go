@@ -399,9 +399,14 @@ func (s *Service) pastePlaceholderOnScreen(ctx context.Context, paneID string) b
 }
 
 func (s *Service) visibleScreen(ctx context.Context, paneID string) string {
+	screen, _ := s.visibleScreenResult(ctx, paneID)
+	return screen
+}
+
+func (s *Service) visibleScreenResult(ctx context.Context, paneID string) (string, bool) {
 	raw, err := s.herdrCall(ctx, "pane.read", map[string]any{"pane_id": paneID, "source": "visible"})
 	if err != nil {
-		return ""
+		return "", false
 	}
 	var screen struct {
 		Read struct {
@@ -409,9 +414,9 @@ func (s *Service) visibleScreen(ctx context.Context, paneID string) string {
 		} `json:"read"`
 	}
 	if json.Unmarshal(raw, &screen) != nil {
-		return ""
+		return "", false
 	}
-	return screen.Read.Text
+	return screen.Read.Text, true
 }
 
 func (s *Service) codexScreen(ctx context.Context, paneID string) string {
@@ -432,8 +437,20 @@ func (s *Service) codexUpdatePrompt(ctx context.Context, paneID string) bool {
 		(strings.Contains(screen, "update") || strings.Contains(screen, "upgrade"))
 }
 
-func (s *Service) codexHookReviewPrompt(ctx context.Context, paneID string) bool {
-	return strings.Contains(s.codexScreen(ctx, paneID), "hooks need review")
+func (s *Service) codexHookReviewPrompt(ctx context.Context, paneID string) (bool, bool) {
+	snapshot, err := s.snapshot(ctx)
+	if err != nil {
+		return false, false
+	}
+	pane, found := paneByID(snapshot.Panes, paneID)
+	if !found || pane.Agent != "codex" {
+		return false, false
+	}
+	screen, readable := s.visibleScreenResult(ctx, paneID)
+	if !readable {
+		return false, false
+	}
+	return strings.Contains(strings.ToLower(screen), "hooks need review"), true
 }
 
 func (s *Service) codexConversationOpenPrompt(ctx context.Context, paneID string) bool {
