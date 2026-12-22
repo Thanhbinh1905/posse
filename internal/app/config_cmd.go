@@ -91,13 +91,14 @@ func (s *Service) configSet(ctx *axi.Context, args []string) error {
 	}
 	defer db.Close()
 	projectName := parsed.Flags["project"]
+	var project store.Project
 	if projectName != "" {
-		if _, err := s.projectByName(ctx.Context, db, projectName); err != nil {
+		if project, err = s.projectByName(ctx.Context, db, projectName); err != nil {
 			return err
 		}
 	}
 	key := parsed.Positionals[0]
-	if strings.Trim(parsed.Positionals[1], `"'`) == "greenhouse" && key == "delivery" {
+	if _, isMember := deliveryMember(key); strings.Trim(parsed.Positionals[1], `"'`) == "greenhouse" && (key == "delivery" || isMember) {
 		if err := requireGreenhouseInstalled(home); err != nil {
 			return err
 		}
@@ -120,6 +121,14 @@ func (s *Service) configSet(ctx *axi.Context, args []string) error {
 	}
 	if err := atomicfile.Write(path, updated, originalMode); err != nil {
 		return err
+	}
+	if delivery, ok := value.(string); ok && projectName != "" {
+		if err := requireDeliverySetting(ctx.Context, db, home, project, key, delivery); err != nil {
+			if rollbackErr := restoreConfigFile(path, original, originalExists, originalMode); rollbackErr != nil {
+				return errors.Join(err, fmt.Errorf("restore previous config: %w", rollbackErr))
+			}
+			return err
+		}
 	}
 	if approvalProjectID != 0 {
 		if err := db.RecordConfigApproval(ctx.Context, approvalProjectID, key, "set", parsed.Positionals[1], parsed.Flags["user-approved"]); err != nil {

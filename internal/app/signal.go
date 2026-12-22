@@ -11,6 +11,7 @@ import (
 
 	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/cli"
+	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/runtime"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
@@ -31,7 +32,7 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 			filtered = append(filtered, args[i])
 		}
 	}
-	parsed, err := parseArgs("signal", filtered, map[string]flagSpec{"report": {}, "findings": {}, "resolutions": {}, "pr": {}, "head": {}, "greenhouse-run": {}, "verdict": {}, "turn": {}, "note-file": {}, "no-change": {boolean: true}})
+	parsed, err := parseArgs("signal", filtered, map[string]flagSpec{"report": {}, "findings": {}, "resolutions": {}, "pr": {repeatable: true}, "head": {}, "greenhouse-run": {}, "verdict": {}, "turn": {}, "note-file": {}, "no-change": {boolean: true}})
 	if err != nil {
 		return err
 	}
@@ -106,7 +107,15 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 				return cli.Fail("usage", err.Error())
 			}
 		}
-		if parsed.Flags["pr"] != "" {
+		var memberPRs map[string]string
+		if project.Kind == store.ProjectKindWorkspace {
+			if memberPRs, err = s.declaredMemberPRs(ctx.Context, db, project, task, parsed.Repeated["pr"]); err != nil {
+				return err
+			}
+			if len(memberPRs) > 0 {
+				data["pr_urls"] = memberPRs
+			}
+		} else if parsed.Flags["pr"] != "" {
 			data["pr_url"] = parsed.Flags["pr"]
 		}
 		if project.Kind == store.ProjectKindWorkspace {
@@ -132,7 +141,7 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 		}
 		var heads map[string]string
 		var noCommits bool
-		facts, heads, noCommits, err = s.doneFacts(ctx.Context, db, project, task, parsed.Flags["pr"], taskDir)
+		facts, heads, noCommits, err = s.doneFacts(ctx.Context, db, project, task, parsed.Flags["pr"], memberPRs, taskDir)
 		if err != nil {
 			return err
 		}
@@ -212,10 +221,41 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 	return ctx.Print(result)
 }
 
+func (s *Service) declaredMemberPRs(ctx context.Context, db *store.DB, project store.Project, task store.Task, values []string) (map[string]string, error) {
+	if len(values) == 0 {
+		return nil, nil
+	}
+	members, err := workspaceMembers(ctx, db, project, task)
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := config.LoadReadOnly(s.Home, project.Name)
+	if err != nil {
+		return nil, configError(err)
+	}
+	urls := map[string]string{}
+	for _, value := range values {
+		name, url, _ := strings.Cut(value, "=")
+		index := slices.IndexFunc(members, func(m memberMerge) bool { return m.repo.Repo == name })
+		if index < 0 || !deliveredByPullRequest(members[index].repo.MergeMode) {
+			return nil, axi.Usage("--pr in a Workspace Task requires <member>=<url> for a greenhouse or pr member of this Task")
+		}
+		forge, err := forgeForRepository(ctx, members[index].project.Root, cfg, name)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := forgeReference(url, forge); err != nil {
+			return nil, cli.Fail("usage", name+": "+err.Error())
+		}
+		urls[name] = url
+	}
+	return urls, nil
+}
+
 // doneFacts reads each member's declared head and the facts of section 2 of
 // the rebuild architecture. A git error is a fact about the member, not a
 // refusal.
-func (s *Service) doneFacts(ctx context.Context, db *store.DB, project store.Project, task store.Task, pr, taskDir string) (facts []string, heads map[string]string, noCommits bool, err error) {
+func (s *Service) doneFacts(ctx context.Context, db *store.DB, project store.Project, task store.Task, pr string, memberPRs map[string]string, taskDir string) (facts []string, heads map[string]string, noCommits bool, err error) {
 	add := func(fact string) {
 		if !slices.Contains(facts, fact) {
 			facts = append(facts, fact)
@@ -237,7 +277,7 @@ func (s *Service) doneFacts(ctx context.Context, db *store.DB, project store.Pro
 		}
 		members = members[:0]
 		for _, repo := range repos {
-			members = append(members, member{name: repo.Repo, worktree: repo.WorktreePath, base: repo.BaseRef, pr: repo.PRURL, mode: repo.MergeMode})
+			members = append(members, member{name: repo.Repo, worktree: repo.WorktreePath, base: repo.BaseRef, pr: defaultValue(memberPRs[repo.Repo], repo.PRURL), mode: repo.MergeMode})
 		}
 	}
 	noCommits = true

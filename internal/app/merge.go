@@ -957,7 +957,7 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 				return result, memberErr
 			}
 			for _, member := range members {
-				if member.repo.State != store.TaskRepoMerged || member.repo.MergeMode != "pr" || member.repo.PRURL == "" {
+				if member.repo.State != store.TaskRepoMerged || !deliveredByPullRequest(member.repo.MergeMode) || member.repo.PRURL == "" {
 					continue
 				}
 				observation, observationErr := db.LatestMemberPRObservation(ctx, task.ID, member.repo.Repo)

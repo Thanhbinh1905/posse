@@ -76,7 +76,7 @@ A Task can show several postures at once. `posse status` lists them in the order
 
 **Decision.** A Worker has three declarations: `posse signal done`, `posse signal ask "<question>"` and `posse signal fail "<why>"`. Each one writes one `events` row and, for `done` and `fail`, one inbox row. `ask` creates a `question` Decision (section 8). Hooks report turn starts. Workers do not declare dependency waits (#1617).
 
-`posse signal done "<summary>" [--pr <url>] [--verdict pass|changes_requested|inconclusive] [--file <path>]...` records:
+`posse signal done "<summary>" [--pr <url>|--pr <member>=<url>]... [--verdict pass|changes_requested|inconclusive] [--file <path>]...` records:
 
 - the summary;
 - the head of every member branch, read from the Sandbox;

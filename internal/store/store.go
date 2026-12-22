@@ -1262,6 +1262,12 @@ func (db *DB) Declare(ctx context.Context, task Task, d Declaration) (int64, err
 	if _, err := tx.ExecContext(ctx, `UPDATE task_members SET updated_at=?, pr_url=COALESCE(NULLIF(?,''),pr_url), gated_sha=COALESCE(NULLIF(?,''),gated_sha) WHERE task_id=? AND repo=(SELECT p.name FROM projects p JOIN tasks t ON t.project_id=p.id WHERE t.id=? AND p.kind='repo')`, now, pr, head, task.ID, task.ID); err != nil {
 		return 0, err
 	}
+	memberPRs, _ := d.Data["pr_urls"].(map[string]string)
+	for repo, url := range memberPRs {
+		if _, err := tx.ExecContext(ctx, `UPDATE task_members SET updated_at=?, pr_url=? WHERE task_id=? AND repo=? AND state<>'merged'`, now, url, task.ID, repo); err != nil {
+			return 0, err
+		}
+	}
 	summary := d.Summary
 	if summary == "" {
 		summary = d.Note
@@ -1939,8 +1945,8 @@ func (db *DB) loadTaskMemberFields(ctx context.Context, tasks []Task) error {
 		merged := make([]string, 0, len(rows))
 		allSettled := true
 		for _, member := range rows {
-			if member.MergeMode == "pr" || member.MergeMode == "greenhouse" {
-				task.MergeMode = "pr"
+			if member.MergeMode == "greenhouse" || member.MergeMode == "pr" && task.MergeMode == "local" {
+				task.MergeMode = member.MergeMode
 			}
 			switch member.State {
 			case TaskRepoUnchanged:

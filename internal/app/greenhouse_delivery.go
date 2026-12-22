@@ -1,11 +1,15 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/thanhbinh1905/posse/internal/cli"
+	"github.com/thanhbinh1905/posse/internal/config"
+	"github.com/thanhbinh1905/posse/internal/store"
 )
 
 const greenhouseInstallCommand = "go install github.com/Thanhbinh1905/greenhouse/cmd/greenhouse@latest"
@@ -35,4 +39,79 @@ func greenhouseBinary(home string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("greenhouse is not installed on PATH or in ~/.local/bin")
+}
+
+// Greenhouse opens pull requests only on github.com.
+func requireGreenhouseMember(ctx context.Context, cfg config.Config, target repoTarget) error {
+	fix := "Use `posse config set repositories." + target.Name + ".delivery pr --project " + cfg.ProjectName + "`"
+	remote, err := gitOutput(ctx, target.Root, "config", "--get", "remote.origin.url")
+	if err != nil {
+		return cli.Fail("config_invalid", "member "+target.Name+" has no origin and can only Merge locally", "Add an origin or set repositories."+target.Name+".delivery to local")
+	}
+	host, _, err := remoteRepository(remote)
+	if err != nil {
+		return cli.Fail("config_invalid", "member "+target.Name+": "+err.Error()+"; Greenhouse delivers only to github.com", fix)
+	}
+	if host != "github.com" || repositoryForgeMode(cfg, target.Name, host) != "github" {
+		return cli.Fail("config_invalid", "member "+target.Name+" is on forge "+host+"; Greenhouse delivers only to github.com", fix)
+	}
+	if err := requireGreenhouseRepositorySafe(target.Root); err != nil {
+		return cli.Fail("gh_failed", "member "+target.Name+" is not safe for Greenhouse pipeline commits: "+err.Error(), fix)
+	}
+	return nil
+}
+
+func requireDeliverySetting(ctx context.Context, db *store.DB, home string, project store.Project, key, delivery string) error {
+	member, isMember := deliveryMember(key)
+	if key != "delivery" && !isMember {
+		return nil
+	}
+	if project.Kind != store.ProjectKindWorkspace {
+		if isMember {
+			return cli.Fail("config_invalid", key+" applies only to a Workspace Project", "Use `posse config set delivery "+delivery+" --project "+project.Name+"`")
+		}
+		return nil
+	}
+	cfg, err := config.LoadReadOnly(home, project.Name)
+	if err != nil {
+		return configError(err)
+	}
+	if isMember {
+		target, err := projectTarget(ctx, db, project, member)
+		if err != nil {
+			return err
+		}
+		if delivery == "greenhouse" {
+			return requireGreenhouseMember(ctx, cfg, target)
+		}
+		if delivery == "pr" && originHost(ctx, target.Root) == "" {
+			return cli.Fail("config_invalid", "member "+member+" has no origin and can only Merge locally", "Add an origin or set "+key+" to local")
+		}
+		return nil
+	}
+	if delivery != "greenhouse" {
+		return nil
+	}
+	targets, err := projectTargets(ctx, db, project)
+	if err != nil {
+		return err
+	}
+	for _, target := range targets {
+		if cfg.Repositories[target.Name].Delivery != "" || originHost(ctx, target.Root) == "" {
+			continue
+		}
+		if err := requireGreenhouseMember(ctx, cfg, target); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func deliveryMember(key string) (string, bool) {
+	member, found := strings.CutPrefix(key, "repositories.")
+	if !found {
+		return "", false
+	}
+	member, found = strings.CutSuffix(member, ".delivery")
+	return strings.Trim(member, `"'`), found
 }

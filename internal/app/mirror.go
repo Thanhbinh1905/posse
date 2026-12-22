@@ -129,7 +129,7 @@ func (s *Service) migrateGreenhouseMirrorHooks(ctx context.Context, home string,
 		if err != nil {
 			return err
 		}
-		if cfg.Defaults.Delivery != "greenhouse" || project.IsDirectory() {
+		if project.IsDirectory() {
 			continue
 		}
 		targets, err := projectTargets(ctx, db, project)
@@ -137,6 +137,9 @@ func (s *Service) migrateGreenhouseMirrorHooks(ctx context.Context, home string,
 			return err
 		}
 		for _, target := range targets {
+			if mirrorDelivery(project, cfg, target) != "greenhouse" {
+				continue
+			}
 			mirror := filepath.Join(home, "mirrors", project.Name, target.Name+".git")
 			if _, err := os.Stat(filepath.Join(mirror, "HEAD")); os.IsNotExist(err) {
 				continue

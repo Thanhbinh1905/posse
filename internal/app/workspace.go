@@ -194,23 +194,16 @@ func projectMergeMode(ctx context.Context, project store.Project, cfg config.Con
 		return "local"
 	}
 	if project.Kind == store.ProjectKindWorkspace {
-		if cfg.Defaults.Delivery == "greenhouse" {
-			return "pr"
-		}
 		return cfg.Defaults.Delivery
 	}
 	return memberMergeMode(cfg, "", originHost(ctx, project.Root))
 }
 
-func workspaceDeliveryMode(mode string) string {
-	if mode == "greenhouse" {
-		return "pr"
+func mirrorDelivery(project store.Project, cfg config.Config, target repoTarget) string {
+	if project.Kind == store.ProjectKindWorkspace {
+		return memberMergeMode(cfg, target.Name, target.OriginHost)
 	}
-	return mode
-}
-
-func workspaceMemberMergeMode(cfg config.Config, name, remote string) string {
-	return workspaceDeliveryMode(memberMergeMode(cfg, name, remote))
+	return cfg.Defaults.Delivery
 }
 
 func projectTargets(ctx context.Context, db *store.DB, project store.Project) ([]repoTarget, error) {
@@ -326,7 +319,7 @@ func detectionObject(detected detectedProject, cfg config.Config) axi.Object {
 		}
 		repos = append(repos, axi.Object{
 			{Key: "name", Value: repo.Name}, {Key: "default_branch", Value: repo.DefaultBranch},
-			{Key: "remote", Value: remote}, {Key: "delivery", Value: workspaceMemberMergeMode(cfg, repo.Name, repo.Remote)},
+			{Key: "remote", Value: remote}, {Key: "delivery", Value: memberMergeMode(cfg, repo.Name, repo.Remote)},
 		})
 	}
 	object := axi.Object{
