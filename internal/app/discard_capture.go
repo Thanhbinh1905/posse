@@ -6,8 +6,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -156,8 +158,7 @@ func captureDiscardTip(ctx context.Context, tip discardTip, artifactDir string, 
 		return err
 	}
 
-	repositoryHash := sha256.Sum256([]byte(tip.repository))
-	captureRef := fmt.Sprintf("refs/posse/discard-captures/%s/%s", taskIDString(task.Seq), hex.EncodeToString(repositoryHash[:8]))
+	captureRef := discardCaptureRef(task, tip.repository)
 	previous, refErr := gitOutput(ctx, tip.root, "rev-parse", "--verify", captureRef)
 	if refErr != nil && !isMissingGitRef(refErr) {
 		return refErr
@@ -218,6 +219,43 @@ func captureDiscardTip(ctx context.Context, tip discardTip, artifactDir string, 
 		return err
 	}
 	return nil
+}
+
+func discardCaptureRef(task store.Task, repository string) string {
+	hash := sha256.Sum256([]byte(repository))
+	return fmt.Sprintf("refs/posse/discard-captures/%s/%s", taskIDString(task.Seq), hex.EncodeToString(hash[:8]))
+}
+
+func discardRecoveryHelp(ctx context.Context, db *store.DB, project store.Project, task store.Task) ([]any, error) {
+	files, err := db.TaskFiles(ctx, task.ID)
+	if err != nil {
+		return nil, err
+	}
+	members, err := db.ProjectRepos(ctx, project.ID)
+	if err != nil {
+		return nil, err
+	}
+	roots := map[string]string{project.Name: project.Root}
+	for _, member := range members {
+		roots[member.Name] = filepath.Join(project.Root, member.Path)
+	}
+	help := []any{}
+	for _, path := range slices.Sorted(maps.Keys(files)) {
+		name, found := strings.CutPrefix(path, "discard/")
+		if !found || !strings.HasSuffix(name, ".bundle") {
+			continue
+		}
+		destination := shellQuote(filepath.Join(project.Root, name))
+		save := fmt.Sprintf("posse status %s --file %s > %s", taskIDString(task.Seq), shellQuote(path), destination)
+		entry := "Save " + path + " with `" + save + "`; its repository is unknown"
+		for repository, root := range roots {
+			if strings.HasPrefix(name, strings.TrimSuffix(discardTipName(repository, "000000000000"), "000000000000.bundle")) {
+				entry = fmt.Sprintf("Restore discarded work of %s with `%s && git -C %s fetch %s %s && git -C %[3]s branch %[6]s FETCH_HEAD`", repository, save, shellQuote(root), destination, discardCaptureRef(task, repository), store.TaskBranchName(task.Seq))
+			}
+		}
+		help = append(help, entry)
+	}
+	return help, nil
 }
 
 func discardTipName(repository, commit string) string {
