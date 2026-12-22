@@ -101,6 +101,10 @@ func (s *Service) raiseQueuedMessageNotice(ctx context.Context, db *store.DB, pr
 	if now.Sub(time.UnixMilli(message.CreatedAt)) < duration(cfg.Defaults.StallAfter) {
 		return nil
 	}
+	reported, err := db.HasMessageDeliveryNoticeSince(ctx, project.ID, row.ID, message.CreatedAt)
+	if err != nil || reported {
+		return err
+	}
 	task, err := db.TaskByID(ctx, project.ID, row.ID)
 	if err != nil {
 		return err
@@ -117,7 +121,7 @@ func (s *Service) raiseQueuedMessageNotice(ctx context.Context, db *store.DB, pr
 		reason = "its Worker pane is idle and unfocused"
 	}
 	notice := store.Notice{ProjectID: project.ID, TaskID: row.ID, Kind: "task_stuck", Summary: fmt.Sprintf("%s has not received its message for %s: %s. Run `posse status %s --full` to inspect delivery", taskIDString(row.Seq), cfg.Defaults.StallAfter, reason, taskIDString(row.Seq)), DataJSON: `{"posture":"message_delivery"}`, CreatedAt: now.UnixMilli()}
-	_, err = db.RaiseNotice(ctx, notice, "message_delivery_wait")
+	_, err = db.RaiseNotice(ctx, notice, fmt.Sprintf("message_delivery_wait:%d", message.ID))
 	return err
 }
 
