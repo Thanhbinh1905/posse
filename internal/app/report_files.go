@@ -229,33 +229,14 @@ func reportAttachments(ctx context.Context, db *store.DB, home string, project s
 	return paths, nil
 }
 
-func (s *Service) writeTaskFile(ctx *axi.Context, taskName, path string) error {
-	db, home, _, err := s.openInspectionDB(ctx.Context)
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	project, err := s.projectForCWD(ctx.Context, db)
-	if err != nil {
-		return err
-	}
-	if !s.workerCaller(ctx.Context, home) {
-		if err := s.requireLead(ctx.Context, db, project); err != nil {
-			return err
-		}
-	}
-	task, err := s.currentTask(ctx.Context, db, project, taskName)
-	if err != nil {
-		return err
-	}
+func writeTaskFile(ctx *axi.Context, db *store.DB, task store.Task, path string) error {
 	files, err := db.TaskFiles(ctx.Context, task.ID)
 	if err != nil {
 		return err
 	}
 	contents, ok := files[path]
 	if !ok {
-		paths := slices.Sorted(maps.Keys(files))
-		return cli.Fail("task_file_not_found", fmt.Sprintf("saved file %q is not listed for %s", path, taskIDString(task.Seq)), "Listed files: "+strings.Join(paths, ", "))
+		return cli.Fail("task_file_not_found", fmt.Sprintf("saved file %q is not listed for %s", path, taskIDString(task.Seq)), "Listed files: "+strings.Join(slices.Sorted(maps.Keys(files)), ", "))
 	}
 	_, err = ctx.Out.Write(contents)
 	return err

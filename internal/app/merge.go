@@ -799,8 +799,7 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 			}
 			if task.Type == "research" {
 				if !sandboxHeld && task.ReportDigest == "" {
-					root := filepath.Join(home, "projects", project.Name, "tasks", taskIDString(task.Seq))
-					files, err := archivedTaskFiles(root)
+					files, err := archivedTaskFiles(filepath.Join(home, "projects", project.Name, "tasks", taskIDString(task.Seq)))
 					if err != nil {
 						return err
 					}

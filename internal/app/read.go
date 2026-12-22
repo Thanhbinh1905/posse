@@ -653,9 +653,6 @@ func (s *Service) taskStatus(ctx *axi.Context, args []string) error {
 	if len(parsed.Positionals) != 1 || parsed.Bool("all") {
 		return axi.Usage("status accepts one Task id or --all", "Run `posse status` to list Tasks")
 	}
-	if parsed.Flags["file"] != "" {
-		return s.writeTaskFile(ctx, parsed.Positionals[0], parsed.Flags["file"])
-	}
 	db, home, workerReadOnly, err := s.openInspectionDB(ctx.Context)
 	if err != nil {
 		return err
@@ -673,6 +670,9 @@ func (s *Service) taskStatus(ctx *axi.Context, args []string) error {
 	task, err := s.currentTask(ctx.Context, db, project, parsed.Positionals[0])
 	if err != nil {
 		return err
+	}
+	if parsed.Flags["file"] != "" {
+		return writeTaskFile(ctx, db, task, parsed.Flags["file"])
 	}
 	loadConfig := config.Load
 	if workerReadOnly {
@@ -919,13 +919,11 @@ func (s *Service) taskStatus(ctx *axi.Context, args []string) error {
 	if reportedTask(task) {
 		help = append(help, "Run `posse close "+commandName+"` to finish this reported Research or Review Task")
 	}
-	if task.State == store.StateClosed && task.CloseReason == string(store.ClosedDiscarded) {
-		recovery, err := discardRecoveryHelp(ctx.Context, db, project, task)
-		if err != nil {
-			return err
-		}
-		help = append(help, recovery...)
+	recovery, err := discardRecoveryHelp(ctx.Context, db, project, task)
+	if err != nil {
+		return err
 	}
+	help = append(help, recovery...)
 	if task.Declared == "ask" {
 		help = append(help, "Run `posse send "+commandName+" <message>` to answer or steer this Worker")
 	}
