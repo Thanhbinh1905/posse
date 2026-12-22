@@ -367,14 +367,14 @@ func (s *Service) greenhouseGate(ctx context.Context, db *store.DB, task store.T
 		return 0, cli.Fail("gh_failed", detail+"; no CI is configured, so it cannot merge without Greenhouse", defaultValue(run.nextStep, greenhouseNewRun))
 	}
 	question := fmt.Sprintf("Merge %s (%s) without Greenhouse? %sCI checks are green at %s, but %s. %s", taskIDString(task.Seq), task.Title, m.label(), shortSHA(m.head), run.state, run.findings)
-	approved, err := db.ApprovedGreenhouseBypass(ctx, task.ID, question)
+	approved, err := db.ApprovedGreenhouseBypass(ctx, task.ID, m.scope, question)
 	if err == nil {
 		return approved.ID, nil
 	}
 	if !store.IsNotFound(err) {
 		return 0, err
 	}
-	decision, err := db.RequireMergeDecision(ctx, task.ProjectID, task.ID, question, true)
+	decision, err := db.RequireMergeDecision(ctx, task.ProjectID, task.ID, m.scope, question, true)
 	if err != nil {
 		return 0, err
 	}
@@ -410,10 +410,10 @@ func requireNoCIApproval(ctx context.Context, db *store.DB, task store.Task, mem
 		if err != nil || !decodeChecks(observation.Checks).NoCI {
 			continue
 		}
-		detail := "no CI is configured; approve the merge Decision for this Task"
+		detail := "no CI is configured and the pull request is not ready to merge, so no Decision is pending yet"
 		if observationReady(observation, m.task.PRURL, m.head) {
 			question := fmt.Sprintf("Merge %s? %shead %s is ready to merge; no CI configured; needs the User's approval", task.Title, m.label(), shortSHA(m.head))
-			decision, err := db.RequireMergeDecision(ctx, task.ProjectID, task.ID, question, false)
+			decision, err := db.RequireMergeDecision(ctx, task.ProjectID, task.ID, m.scope, question, false)
 			if err != nil {
 				return err
 			}

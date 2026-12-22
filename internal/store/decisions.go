@@ -21,9 +21,6 @@ type DecisionRequest struct {
 	Options   []string
 }
 
-// MergeGrantDecisionObsoleteReason identifies merge Decisions retired by an active Project grant.
-const MergeGrantDecisionObsoleteReason = "Current Project merge grant makes User approval unnecessary"
-
 type Decision struct {
 	ID             int64    `json:"id"`
 	ProjectID      int64    `json:"project_id"`
@@ -40,6 +37,7 @@ type Decision struct {
 	Kind           string   `json:"kind"`
 	ObsoleteAt     int64    `json:"obsolete_at"`
 	ObsoleteReason string   `json:"obsolete_reason"`
+	Scope          string   `json:"-"`
 }
 
 func (db *DB) RaiseDecision(ctx context.Context, request DecisionRequest) (Decision, error) {
@@ -97,14 +95,14 @@ func raiseDecisionTx(ctx context.Context, tx *writeTx, request DecisionRequest) 
 	return decision, nil
 }
 
-func (db *DB) RecordMergeReady(ctx context.Context, n Notice, key, title string, automatic bool) error {
+func (db *DB) RecordMergeReady(ctx context.Context, n Notice, scope, title string, automatic bool) error {
 	tx, err := db.beginTxWithRetry(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 	var id int64
-	err = tx.QueryRowContext(ctx, `SELECT id,summary FROM inbox WHERE task_id=? AND kind='merge_ready' AND json_extract(data_json,'$.once_key')=?`, n.TaskID, key).Scan(&id, &n.Summary)
+	err = tx.QueryRowContext(ctx, `SELECT id,summary FROM inbox WHERE task_id=? AND kind='merge_ready' AND json_extract(data_json,'$.once_key')=?`, n.TaskID, scope).Scan(&id, &n.Summary)
 	if errors.Is(err, ErrNotFound) {
 		err = tx.QueryRowContext(ctx, `INSERT INTO inbox(project_id,task_id,kind,summary,data_json,created_at) VALUES(?,?,'merge_ready',?,?,?) RETURNING id`, n.ProjectID, n.TaskID, n.Summary, n.DataJSON, n.CreatedAt).Scan(&id)
 	}
@@ -112,16 +110,24 @@ func (db *DB) RecordMergeReady(ctx context.Context, n Notice, key, title string,
 		return err
 	}
 	if automatic {
-		_, err = tx.ExecContext(ctx, `UPDATE decisions SET obsolete_at=?,obsolete_reason=? WHERE task_id=? AND kind='merge' AND answered_at=0 AND obsolete_at=0`, n.CreatedAt, MergeGrantDecisionObsoleteReason, n.TaskID)
+		_, err = tx.ExecContext(ctx, `UPDATE decisions SET obsolete_at=?,obsolete_reason='Current Project merge grant makes User approval unnecessary' WHERE task_id=? AND kind='merge' AND answered_at=0 AND obsolete_at=0`, n.CreatedAt, n.TaskID)
 	} else {
+		if _, err := tx.ExecContext(ctx, `UPDATE decisions AS d SET obsolete_at=?,obsolete_reason='Replaced by a newer merge Decision'
+			WHERE d.task_id=? AND d.kind='merge' AND d.answered_at=0 AND d.obsolete_at=0 AND `+mergeScopeSQL+` IS NOT ?`, n.CreatedAt, n.TaskID, scope); err != nil {
+			return err
+		}
+		var asked bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM decisions d WHERE`+currentMergeDecisionSQL+` AND (d.answer='approve' OR d.origin NOT LIKE ?||'%'))`, n.TaskID, scope, greenhouseBypassOrigin).Scan(&asked); err != nil {
+			return err
+		} else if asked {
+			return tx.Commit()
+		}
 		origin := fmt.Sprintf("notice:%d", id)
 		d, raiseErr := raiseDecisionTx(ctx, tx, DecisionRequest{ProjectID: n.ProjectID, TaskID: n.TaskID, Origin: origin, Kind: "merge", Question: "Merge " + title + "? " + n.Summary, Options: []string{"approve", "decline"}})
 		if raiseErr != nil {
 			return raiseErr
 		}
-		if d.ObsoleteReason == MergeGrantDecisionObsoleteReason {
-			_, err = tx.ExecContext(ctx, `UPDATE decisions SET obsolete_at=0,obsolete_reason='' WHERE id=? AND answered_at=0`, d.ID)
-		}
+		_, err = tx.ExecContext(ctx, `UPDATE decisions SET obsolete_at=0,obsolete_reason='' WHERE id=? AND answered_at=0`, d.ID)
 	}
 	if err != nil {
 		return err
@@ -129,35 +135,33 @@ func (db *DB) RecordMergeReady(ctx context.Context, n Notice, key, title string,
 	return tx.Commit()
 }
 
-// ApprovedMergeQuote returns the User's words from a merge Decision approved
-// after the Task's current done, so a later done needs a new approval.
-func (db *DB) ApprovedMergeQuote(ctx context.Context, taskID int64) (string, error) {
-	var quote string
-	err := db.QueryRowContext(ctx, `SELECT d.user_quote FROM decisions d JOIN tasks t ON t.id=d.task_id
-		WHERE d.task_id=? AND d.kind='merge' AND d.origin NOT LIKE 'authority:%' AND d.answer='approve' AND d.obsolete_at=0 AND `+currentDoneSQL+`
-		AND d.created_at>=(SELECT MAX(received_at) FROM events WHERE task_id=t.id AND kind='done')
-		ORDER BY d.id DESC LIMIT 1`, taskID).Scan(&quote)
+// LatestMergeDecision prefers a Decision for scope; it counts only when its Scope equals scope.
+func (db *DB) LatestMergeDecision(ctx context.Context, taskID int64, scope string, pending bool) (d Decision, err error) {
+	err = db.QueryRowContext(ctx, `SELECT d.id,d.answer,d.user_quote,COALESCE(`+mergeScopeSQL+`,'') AS scope FROM decisions d
+		WHERE d.task_id=? AND d.kind='merge' AND d.origin NOT LIKE 'authority:%' AND d.obsolete_at=0 AND (d.answered_at=0)=?
+		ORDER BY scope=? DESC,d.answered_at DESC,d.id DESC LIMIT 1`, taskID, pending, scope).Scan(&d.ID, &d.Answer, &d.UserQuote, &d.Scope)
 	if errors.Is(err, ErrNotFound) {
-		return "", nil
+		return d, nil
 	}
-	return quote, err
+	return d, err
 }
 
 const greenhouseBypassOrigin = "greenhouse-bypass:"
 
-const currentMergeDecisionSQL = ` d.task_id=? AND d.kind='merge' AND d.origin NOT LIKE 'authority:%' AND d.obsolete_at=0
-		AND d.created_at>=(SELECT MAX(received_at) FROM events WHERE task_id=d.task_id AND kind='done')`
+const mergeScopeSQL = `CASE WHEN d.origin LIKE 'notice:%' THEN (SELECT json_extract(data_json,'$.once_key') FROM inbox WHERE id=CAST(substr(d.origin,8) AS INTEGER)) ELSE substr(d.origin,instr(d.origin,'|')+1) END`
+
+const currentMergeDecisionSQL = ` d.task_id=? AND d.kind='merge' AND d.origin NOT LIKE 'authority:%' AND d.obsolete_at=0 AND ` + mergeScopeSQL + `=?`
 
 // RequireMergeDecision matches a Greenhouse bypass only by its exact question,
 // so changed findings need a new answer.
-func (db *DB) RequireMergeDecision(ctx context.Context, projectID, taskID int64, question string, bypass bool) (Decision, error) {
+func (db *DB) RequireMergeDecision(ctx context.Context, projectID, taskID int64, scope, question string, bypass bool) (Decision, error) {
 	tx, err := db.beginTxWithRetry(ctx)
 	if err != nil {
 		return Decision{}, err
 	}
 	defer tx.Rollback()
 	pending, err := decisionRow(tx.QueryRowContext(ctx, decisionSelect+` WHERE`+currentMergeDecisionSQL+`
-		AND d.answered_at=0 AND (d.origin LIKE ?||'%')=? AND (NOT ? OR d.question=?) ORDER BY d.id DESC LIMIT 1`, taskID, greenhouseBypassOrigin, bypass, bypass, question))
+		AND d.answered_at=0 AND (d.origin LIKE ?||'%')=? AND (NOT ? OR d.question=?) ORDER BY d.id DESC LIMIT 1`, taskID, scope, greenhouseBypassOrigin, bypass, bypass, question))
 	if !errors.Is(err, ErrNotFound) {
 		return pending, err
 	}
@@ -173,16 +177,16 @@ func (db *DB) RequireMergeDecision(ctx context.Context, projectID, taskID int64,
 	if bypass {
 		origin = greenhouseBypassOrigin
 	}
-	decision, err := raiseDecisionTx(ctx, tx, DecisionRequest{ProjectID: projectID, TaskID: taskID, Origin: fmt.Sprintf("%s%d:%d", origin, taskID, last), Kind: "merge", Question: question, Options: []string{"approve", "decline"}})
+	decision, err := raiseDecisionTx(ctx, tx, DecisionRequest{ProjectID: projectID, TaskID: taskID, Origin: fmt.Sprintf("%s%d:%d|%s", origin, taskID, last, scope), Kind: "merge", Question: question, Options: []string{"approve", "decline"}})
 	if err != nil {
 		return Decision{}, err
 	}
 	return decision, tx.Commit()
 }
 
-func (db *DB) ApprovedGreenhouseBypass(ctx context.Context, taskID int64, question string) (Decision, error) {
+func (db *DB) ApprovedGreenhouseBypass(ctx context.Context, taskID int64, scope, question string) (Decision, error) {
 	return decisionRow(db.QueryRowContext(ctx, decisionSelect+` WHERE`+currentMergeDecisionSQL+`
-		AND d.origin LIKE ?||'%' AND d.question=? AND d.answer='approve' ORDER BY d.id DESC LIMIT 1`, taskID, greenhouseBypassOrigin, question))
+		AND d.origin LIKE ?||'%' AND d.question=? AND d.answer='approve' ORDER BY d.id DESC LIMIT 1`, taskID, scope, greenhouseBypassOrigin, question))
 }
 
 func (db *DB) UseGreenhouseBypass(ctx context.Context, id int64, head string) error {

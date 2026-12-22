@@ -250,12 +250,13 @@ func (s *Service) raiseMergeReady(ctx context.Context, db *store.DB, project sto
 			continue
 		}
 		var heads []string
+		key := ""
 		for _, m := range members {
+			key = m.scope
 			if m.changed {
 				heads = append(heads, m.name+"="+m.head)
 			}
 		}
-		key := strings.Join(heads, ",")
 		exists, err := db.NoticeOnceExists(ctx, task.ID, "merge_ready", key)
 		if err != nil {
 			return err
