@@ -212,6 +212,7 @@ func TestDoneAndNoticeNameWhyAGreenhouseRunCannotMerge(t *testing.T) {
 		"no handback":                     {run("", "false"), "moved to its candidate without handback", "--arg op handback", 1},
 		"handback on an old Greenhouse":   {run(`"handback":"handed-back"`, "false"), "drops delivery.current after a handback", "go install", 1},
 		"handback on a fixed Greenhouse":  {run(`"handback":"handed-back"`, "true"), "", "", 0},
+		"a listed check without a result": {strings.Replace(run("", "true"), `"pushed_head"`, `"checks":[{"name":"unit","status":"unobserved","head":"HEAD"}],"pushed_head"`, 1), "reports unobserved", "--arg op", 1},
 		"a running run needs no one else": {strings.ReplaceAll(run("", "false"), "ci-ready", "running"), "not \\\"ci-ready\\\"", "greenhouse axi watch", 0},
 	} {
 		t.Run(name, func(t *testing.T) {

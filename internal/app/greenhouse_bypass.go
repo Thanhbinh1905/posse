@@ -79,9 +79,8 @@ func readGreenhouseRun(ctx context.Context, home, worktree, head string) (greenh
 			} `json:"pipeline"`
 		} `json:"run"`
 		Delivery struct {
-			Current    bool   `json:"current"`
-			PushedHead string `json:"pushed_head"`
-			Checks     []struct {
+			Current bool `json:"current"`
+			Checks  []struct {
 				Name       string `json:"name"`
 				Status     string `json:"status"`
 				Conclusion string `json:"conclusion"`
@@ -100,14 +99,17 @@ func readGreenhouseRun(ctx context.Context, home, worktree, head string) (greenh
 	}
 	run, pipeline := *inspected.Run, inspected.Run.Pipeline
 	result := greenhouseRun{
-		ready:    run.Status == "ci-ready" && inspected.Delivery.Current && (run.Candidate == head || inspected.Delivery.PushedHead == head),
 		active:   slices.Contains([]string{"running", "cancelling", "writing"}, run.Status) || run.Pause.AutoResumeAt != "",
 		prepared: len(pipeline.Stages) > 0,
 	}
 	failedCheck := ""
 	for _, check := range inspected.Delivery.Checks {
-		if check.Status != "completed" || check.Conclusion != "success" || check.Head != run.Candidate {
+		if check.Status != "completed" || check.Conclusion != "success" {
 			failedCheck = fmt.Sprintf("%q reports %s", check.Name, defaultValue(check.Conclusion, check.Status))
+			break
+		}
+		if check.Head != run.Candidate {
+			failedCheck = fmt.Sprintf("%q ran on %s, not on the candidate", check.Name, shortSHA(check.Head))
 			break
 		}
 	}
@@ -129,6 +131,8 @@ func readGreenhouseRun(ctx context.Context, home, worktree, head string) (greenh
 		result.state = fmt.Sprintf("its Greenhouse run is ci-ready for candidate %s, not for the declared head %s", shortSHA(run.Candidate), shortSHA(head))
 	case failedCheck != "":
 		result.state = "its Greenhouse run is not current: required check " + failedCheck
+	case inspected.Delivery.Current:
+		result.ready = true
 	case canHandBack:
 		result.state = "its Greenhouse run is not current: the branch moved to its candidate without handback"
 	case handedBack:
