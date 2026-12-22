@@ -712,6 +712,12 @@ func TestMergeReadyNoticeWhileTaskIsDoneRaisesDecision(t *testing.T) {
 	if err != nil || len(decisions) != 1 || decisions[0].Kind != "merge" {
 		t.Fatalf("merge Decision was not raised while the Task remained done: %#v, %v", decisions, err)
 	}
+	command := exec.Command(fixture.binary, "down")
+	command.Dir, command.Env = fixture.repo, fixture.env
+	output, err := command.CombinedOutput()
+	if err == nil || !strings.Contains(string(output), "t1 is finished and waits for your merge decision: "+decisions[0].Question) {
+		t.Fatalf("down did not name the finished Task's merge Decision: %v %s", err, output)
+	}
 }
 
 func TestMergeReadyDecisionBackfillsAfterDeferredReconciliation(t *testing.T) {

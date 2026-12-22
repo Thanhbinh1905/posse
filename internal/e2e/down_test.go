@@ -133,6 +133,21 @@ func TestDownRefusesRunningTasks(t *testing.T) {
 	if _, found := findLeadInSnapshot(f.snapshot(t)); !found {
 		t.Fatal("a refused down stopped the Lead")
 	}
+	db, err := store.Open(f.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := declareForTest(context.Background(), db, f.task(t, "t1").ID, "done"); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+	f.exitWorker(t, "t1")
+	command = exec.Command(f.binary, "down")
+	command.Dir, command.Env = f.repo, f.userPaneEnv(f.userBefore)
+	output, err = command.CombinedOutput()
+	if err == nil || !strings.Contains(string(output), "t1 is finished and not closed") {
+		t.Fatalf("down did not name the finished Task: %v %s", err, output)
+	}
 }
 
 func TestGroupCloseHoldsUntilUp(t *testing.T) {
