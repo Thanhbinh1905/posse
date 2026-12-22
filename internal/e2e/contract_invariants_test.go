@@ -4,7 +4,6 @@ package e2e
 
 import (
 	"encoding/json"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -22,33 +21,46 @@ func TestContractI2DiscardPreservesUnmergedWork(t *testing.T) {
 	if got := f.head(t, task.Worktree, "HEAD"); got != head {
 		t.Fatalf("refused discard lost %s", head)
 	}
-	f.ok(t, f.repo, f.leadEnv, "close", "t1", "--discard", "--quote", "Discard this change but preserve its work")
+	output := f.ok(t, f.repo, f.leadEnv, "close", "t1", "--discard", "--quote", "Discard this change but preserve its work")
 	f.state(t, "t1", "discarded")
-	var bundlePath string
-	for path, contents := range f.archivedTaskFiles(t, "t1") {
-		if strings.HasPrefix(path, "discard/") && strings.HasSuffix(path, ".bundle") {
-			bundlePath = filepath.Join(f.root, "recovered.bundle")
-			if err := os.WriteFile(bundlePath, contents, 0o600); err != nil {
-				t.Fatal(err)
-			}
-			break
-		}
+	marker := "posse status t1 --file "
+	start := strings.Index(output, marker)
+	if start < 0 {
+		t.Fatalf("discard output omitted recovery command: %s", output)
 	}
-	if bundlePath == "" {
-		t.Fatal("recoverable discard bundle was not archived")
+	pathStart := start + len(marker)
+	pathEnd := strings.Index(output[pathStart:], " > work.bundle")
+	if pathEnd < 0 {
+		t.Fatalf("discard output omitted bundle redirection: %s", output)
 	}
-	recovered := filepath.Join(f.root, "recovered")
-	gitTest(t, f.env, f.repo, "clone", f.remote, recovered)
-	refs := strings.Fields(gitTest(t, f.env, f.repo, "bundle", "list-heads", bundlePath))
-	if len(refs) != 2 || refs[0] != head {
-		t.Fatalf("bundle does not advertise %s: %v", head, refs)
+	bundleName := output[pathStart : pathStart+pathEnd]
+	invalid, err := f.command(t, f.repo, f.leadEnv, "status", "t1", "--file", "not-listed.bundle")
+	if err == nil || !strings.Contains(invalid, bundleName) {
+		t.Fatalf("unlisted saved file refusal = %v, %s; want listed %s", err, invalid, bundleName)
 	}
-	gitTest(t, f.env, recovered, "fetch", bundlePath, refs[1])
-	gitTest(t, f.env, recovered, "checkout", "FETCH_HEAD")
-	if got := f.head(t, recovered, "HEAD"); got != head {
+	recoveryCommand := output[pathStart-len(marker):]
+	commandEnd := strings.Index(recoveryCommand, "`")
+	if commandEnd < 0 {
+		t.Fatalf("discard output did not quote its recovery command: %s", output)
+	}
+	recoveryCommand = recoveryCommand[:commandEnd]
+	status := f.ok(t, f.repo, f.leadEnv, "status", "t1")
+	if !strings.Contains(status, recoveryCommand) || !strings.Contains(output, recoveryCommand) {
+		t.Fatalf("discard output and status must print %q; close=%s status=%s", recoveryCommand, output, status)
+	}
+	command := exec.Command("sh", "-c", recoveryCommand)
+	command.Dir, command.Env = f.repo, f.leadEnv
+	if out, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("run printed recovery command: %v\n%s", err, out)
+	}
+	bundlePath := filepath.Join(f.repo, "work.bundle")
+	if err := exec.Command("git", "-C", f.repo, "bundle", "verify", bundlePath).Run(); err != nil {
+		t.Fatalf("git bundle verify rejected saved output: %v", err)
+	}
+	if got := f.head(t, f.repo, "refs/heads/posse/t1"); got != head {
 		t.Fatalf("recovered %s, want %s", got, head)
 	}
-	if got := readTestFile(t, filepath.Join(recovered, "unmerged.txt")); got != "contract work\n" {
+	if got := strings.TrimSpace(gitTest(t, f.env, f.repo, "show", "refs/heads/posse/t1:unmerged.txt")); got != "contract work" {
 		t.Fatalf("recovered content: %q", got)
 	}
 }

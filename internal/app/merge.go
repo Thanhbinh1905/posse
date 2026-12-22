@@ -537,7 +537,15 @@ func (s *Service) closeTask(ctx *axi.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		return ctx.Print(withTeardownDetails(axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: "torn-down"}, {Key: "closed_panes", Value: result.Panes.Closed}, {Key: "foreign_panes", Value: result.Panes.Foreign}, {Key: "branch_removed", Value: result.BranchRemoved}, {Key: "remote_branch_removed", Value: result.RemoteBranchRemoved}}, result))
+		output := withTeardownDetails(axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: "torn-down"}, {Key: "closed_panes", Value: result.Panes.Closed}, {Key: "foreign_panes", Value: result.Panes.Foreign}, {Key: "branch_removed", Value: result.BranchRemoved}, {Key: "remote_branch_removed", Value: result.RemoteBranchRemoved}}, result)
+		files, err := db.TaskFiles(ctx.Context, task.ID)
+		if err != nil {
+			return err
+		}
+		if command := discardRecoveryCommand(task, project, files); command != "" {
+			output = append(output, axi.Field{Key: "help", Value: []any{"Restore discarded work with `" + command + "`"}})
+		}
+		return ctx.Print(output)
 	}
 	if !inPlace && !task.Merged() && !task.Done() && !(task.Type == "review" && (task.Declared == "fail" || task.AgentStatus == store.AgentStatusNoPane || task.AgentStatus == store.AgentStatusNoAgent)) {
 		empty, err := s.failedTaskEmpty(ctx.Context, db, project, task)
@@ -794,10 +802,14 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 			}
 			if task.Type == "research" {
 				if !sandboxHeld && task.ReportDigest == "" {
-					if task.WorktreePath != "" {
-						return fmt.Errorf("research Sandbox is not held and no Report bundle has been finalized")
+					root := filepath.Join(home, "projects", project.Name, "tasks", taskIDString(task.Seq))
+					files, err := archivedTaskFiles(root)
+					if err != nil {
+						return err
 					}
-					return nil // Legacy Tasks without a recorded Sandbox cannot be resealed safely.
+					if len(files) == 0 {
+						return nil
+					}
 				}
 				return finalizeReportBundle(ctx, db, home, project, task)
 			}

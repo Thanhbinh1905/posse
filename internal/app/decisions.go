@@ -128,7 +128,13 @@ func (s *Service) decide(ctx *axi.Context, args []string) error {
 		if _, err := s.teardownTask(ctx.Context, db, project, cfg, task, true, decision.UserQuote); err != nil {
 			return err
 		}
-		help = taskIDString(task.Seq) + " is closed; its discarded work is kept in a bundle"
+		files, err := db.TaskFiles(ctx.Context, task.ID)
+		if err != nil {
+			return err
+		}
+		if command := discardRecoveryCommand(task, project, files); command != "" {
+			help = "Restore discarded work with `" + command + "`"
+		}
 	}
 	return ctx.Print(axi.Object{{Key: "decision", Value: decisionOutput(ctx.Context, db, project.ID, decision)}, {Key: "help", Value: []any{help}}})
 }

@@ -220,6 +220,18 @@ func captureDiscardTip(ctx context.Context, tip discardTip, artifactDir string, 
 	return nil
 }
 
+func discardRecoveryCommand(task store.Task, project store.Project, files map[string][]byte) string {
+	for path := range files {
+		if !strings.HasPrefix(path, "discard/") || !strings.HasSuffix(path, ".bundle") {
+			continue
+		}
+		repositoryHash := sha256.Sum256([]byte(project.Name))
+		captureRef := fmt.Sprintf("refs/posse/discard-captures/%s/%s", taskIDString(task.Seq), hex.EncodeToString(repositoryHash[:8]))
+		return fmt.Sprintf("posse status %s --file %s > work.bundle && git fetch work.bundle %s:refs/heads/%s", taskIDString(task.Seq), path, captureRef, store.TaskBranchName(task.Seq))
+	}
+	return ""
+}
+
 func discardTipName(repository, commit string) string {
 	name := strings.Map(func(char rune) rune {
 		if unicode.IsLetter(char) || unicode.IsDigit(char) || char == '-' || char == '_' {

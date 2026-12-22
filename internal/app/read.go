@@ -8,15 +8,19 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/mattn/go-isatty"
 	"github.com/thanhbinh1905/posse/internal/atomicfile"
 	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
@@ -546,6 +550,54 @@ func (s *Service) projectStatus(ctx *axi.Context, parsed parsedArgs) error {
 	return ctx.Print(append(result, axi.Field{Key: "help", Value: []any{help}}))
 }
 
+func (s *Service) writeTaskFile(ctx *axi.Context, taskName, path string) error {
+	db, _, workerReadOnly, err := s.openInspectionDB(ctx.Context)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	project, err := s.projectForCWD(ctx.Context, db)
+	if err != nil {
+		return err
+	}
+	if !workerReadOnly {
+		if err := s.requireLead(ctx.Context, db, project); err != nil {
+			return err
+		}
+	}
+	task, err := s.currentTask(ctx.Context, db, project, taskName)
+	if err != nil {
+		return err
+	}
+	if workerReadOnly {
+		worker, err := s.workerTask(ctx.Context, db)
+		if err != nil {
+			return err
+		}
+		if worker.ID != task.ID {
+			return axi.Usage("a Worker may inspect only its own status")
+		}
+	}
+	files, err := db.TaskFiles(ctx.Context, task.ID)
+	if err != nil {
+		return err
+	}
+	contents, ok := files[path]
+	if !ok {
+		paths := make([]string, 0, len(files))
+		for name := range files {
+			paths = append(paths, name)
+		}
+		sort.Strings(paths)
+		return cli.Fail("task_file_not_found", fmt.Sprintf("saved file %q is not listed for %s", path, taskIDString(task.Seq)), "Listed files: "+strings.Join(paths, ", "))
+	}
+	if file, ok := ctx.Out.(*os.File); ok && isatty.IsTerminal(file.Fd()) && (!utf8.Valid(contents) || bytes.IndexByte(contents, 0) >= 0) {
+		return cli.Fail("binary_file_terminal", fmt.Sprintf("saved file %q is binary", path), "Redirect the output to a file instead of writing it to a terminal")
+	}
+	_, err = io.Copy(ctx.Out, bytes.NewReader(contents))
+	return err
+}
+
 func queuedTaskWaitReason(ctx context.Context, db *store.DB, project store.Project, task store.Task, cfg config.Config) (string, error) {
 	plan, err := task.AdmittedBrief()
 	if err != nil {
@@ -655,15 +707,25 @@ func briefSection(body, heading string) string {
 }
 
 func (s *Service) taskStatus(ctx *axi.Context, args []string) error {
-	parsed, err := parseArgs("status", args, map[string]flagSpec{"all": {boolean: true}, "full": {boolean: true}})
+	parsed, err := parseArgs("status", args, map[string]flagSpec{"all": {boolean: true}, "file": {}, "full": {boolean: true}})
 	if err != nil {
 		return err
 	}
+	_, fileRequested := parsed.Flags["file"]
 	if len(parsed.Positionals) == 0 {
+		if fileRequested {
+			return axi.Usage("status --file requires a Task id")
+		}
 		return s.projectStatus(ctx, parsed)
 	}
 	if len(parsed.Positionals) != 1 || parsed.Bool("all") {
 		return axi.Usage("status accepts one Task id or --all", "Run `posse status` to list Tasks")
+	}
+	if fileRequested {
+		if parsed.Flags["file"] == "" {
+			return axi.Usage("status --file requires a saved file path")
+		}
+		return s.writeTaskFile(ctx, parsed.Positionals[0], parsed.Flags["file"])
 	}
 	db, home, workerReadOnly, err := s.openInspectionDB(ctx.Context)
 	if err != nil {
@@ -927,6 +989,15 @@ func (s *Service) taskStatus(ctx *axi.Context, args []string) error {
 	}
 	if reportedTask(task) {
 		help = append(help, "Run `posse close "+commandName+"` to finish this reported Research or Review Task")
+	}
+	if task.State == store.StateClosed && task.CloseReason == string(store.ClosedDiscarded) {
+		files, err := db.TaskFiles(ctx.Context, task.ID)
+		if err != nil {
+			return err
+		}
+		if command := discardRecoveryCommand(task, project, files); command != "" {
+			help = append(help, "Restore discarded work with `"+command+"`")
+		}
 	}
 	if task.Declared == "ask" {
 		help = append(help, "Run `posse send "+commandName+" <message>` to answer or steer this Worker")
