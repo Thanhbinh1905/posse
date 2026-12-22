@@ -570,7 +570,6 @@ func (s *Service) closeTask(ctx *axi.Context, args []string) error {
 	return ctx.Print(withTeardownDetails(append(appendBranchState(ctx.Context, db, project, task, axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: "torn-down"}, {Key: "closed_panes", Value: result.Panes.Closed}, {Key: "foreign_panes", Value: result.Panes.Foreign}}), axi.Field{Key: "remote_branch_removed", Value: result.RemoteBranchRemoved}), result))
 }
 
-// appendBranchState reports from Git which Task branches are gone; it leaves out what it cannot read.
 func appendBranchState(ctx context.Context, db *store.DB, project store.Project, task store.Task, fields axi.Object) axi.Object {
 	if task.Branch == "" {
 		return fields
