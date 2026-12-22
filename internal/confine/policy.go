@@ -26,6 +26,9 @@ type Policy struct {
 	Devices []string `json:"devices,omitempty"`
 	// PTYDirectory grants access to the PTY slave devices under /dev/pts.
 	PTYDirectory string `json:"pty_directory,omitempty"`
+	// RuntimeDir replaces XDG_RUNTIME_DIR, whose sockets reach the User's
+	// service manager. It lies beneath a Writable directory.
+	RuntimeDir string `json:"runtime_dir,omitempty"`
 	// Home is the Posse home whose files, other than Files, stay read-only.
 	Home string `json:"home"`
 }

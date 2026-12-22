@@ -72,6 +72,20 @@ func (s *Service) runDaemon(ctx *axi.Context, args []string) error {
 	logf := func(format string, values ...any) {
 		fmt.Fprintf(ctx.ErrOut, time.Now().Format(time.RFC3339)+" "+format+"\n", values...)
 	}
+	if compactCtx, started := s.beginMaintenanceContext("compact", runCtx); started {
+		go func() {
+			defer s.endMaintenance("compact")
+			err := store.ErrBusy
+			for store.IsBusy(err) && compactCtx.Err() == nil {
+				if err = db.DropUnreadPayloads(compactCtx); err == nil {
+					err = db.Compact(compactCtx)
+				}
+			}
+			if err != nil && compactCtx.Err() == nil {
+				logf("compact database: %v", err)
+			}
+		}()
+	}
 	states := map[int64]*watchPassState{}
 	startResumed := map[int64]bool{}
 	databaseChanged := watchFile(db.Path)
