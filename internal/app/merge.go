@@ -576,7 +576,7 @@ func (s *Service) closeTask(ctx *axi.Context, args []string) error {
 }
 
 // appendBranchState reports from Git which Task branches are gone, whoever removed
-// them. A repository that cannot be read is left out, and so is the total it could change.
+// them. A repository that cannot be read is left out, and so is the total.
 func appendBranchState(ctx context.Context, db *store.DB, project store.Project, task store.Task, fields axi.Object) axi.Object {
 	if task.Branch == "" {
 		return fields
@@ -603,7 +603,7 @@ func appendBranchState(ctx context.Context, db *store.DB, project store.Project,
 		removed = removed || err != nil
 		rows = append(rows, axi.Object{{Key: "repo", Value: names[i]}, {Key: "removed", Value: err != nil}})
 	}
-	if removed || !unread {
+	if !unread {
 		fields = append(fields, axi.Field{Key: "branch_removed", Value: removed})
 	}
 	if project.Kind == store.ProjectKindWorkspace {
