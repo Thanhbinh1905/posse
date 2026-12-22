@@ -117,8 +117,8 @@ func (db *DB) Actions(ctx context.Context, projectID int64) ([]Action, error) {
 	return intents, rows.Err()
 }
 
-func (db *DB) UpdateActionStep(ctx context.Context, intentID int64, processID int, step string) error {
-	result, err := db.ExecContext(ctx, `UPDATE actions SET step=?,updated_at=? WHERE id=? AND owner_pid=? AND state='pending'`, step, time.Now().UnixMilli(), intentID, processID)
+func (db *DB) updateOwnedAction(ctx context.Context, query string, args ...any) error {
+	result, err := db.ExecContext(ctx, query, args...)
 	if err != nil {
 		return err
 	}
@@ -132,20 +132,13 @@ func (db *DB) UpdateActionStep(ctx context.Context, intentID int64, processID in
 	return nil
 }
 
+func (db *DB) UpdateActionStep(ctx context.Context, intentID int64, processID int, step string) error {
+	return db.updateOwnedAction(ctx, `UPDATE actions SET step=?,updated_at=? WHERE id=? AND owner_pid=? AND state='pending'`, step, time.Now().UnixMilli(), intentID, processID)
+}
+
 // UpdateActionPayload records retained cancellation identities before signals.
 func (db *DB) UpdateActionPayload(ctx context.Context, intentID int64, processID int, payload string) error {
-	result, err := db.ExecContext(ctx, `UPDATE actions SET payload_json=?,updated_at=? WHERE id=? AND owner_pid=? AND state='pending'`, payload, time.Now().UnixMilli(), intentID, processID)
-	if err != nil {
-		return err
-	}
-	changed, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if changed != 1 {
-		return ErrActionOwned
-	}
-	return nil
+	return db.updateOwnedAction(ctx, `UPDATE actions SET payload_json=?,updated_at=? WHERE id=? AND owner_pid=? AND state='pending'`, payload, time.Now().UnixMilli(), intentID, processID)
 }
 
 // RecordDiscardApprovalForAction pins the first post-stop branch tips for an
@@ -288,18 +281,7 @@ func (db *DB) RefuseAction(ctx context.Context, intentID int64, processID int) e
 }
 
 func (db *DB) endAction(ctx context.Context, intentID int64, processID int, state string) error {
-	result, err := db.ExecContext(ctx, `UPDATE actions SET state=?,finished_at=? WHERE id=? AND owner_pid=? AND state='pending'`, state, time.Now().UnixMilli(), intentID, processID)
-	if err != nil {
-		return err
-	}
-	changed, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if changed != 1 {
-		return ErrActionOwned
-	}
-	return nil
+	return db.updateOwnedAction(ctx, `UPDATE actions SET state=?,finished_at=? WHERE id=? AND owner_pid=? AND state='pending'`, state, time.Now().UnixMilli(), intentID, processID)
 }
 
 func isUniqueConstraint(err error) bool {
