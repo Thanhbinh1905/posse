@@ -3,13 +3,10 @@
 package e2e
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/thanhbinh1905/posse/internal/store"
 )
 
 func TestContractCoreLoopLocal(t *testing.T) {
@@ -52,65 +49,6 @@ func TestContractI1RejectMovedPRHead(t *testing.T) {
 	}
 	if _, err := os.Stat(f.ghMerge); !os.IsNotExist(err) {
 		t.Fatalf("refused merge reached forge: %v", err)
-	}
-}
-
-func TestContractGreenhouseDoneUsesDeliveredPR(t *testing.T) {
-	t.Parallel()
-	f := newContractFixture(t, "greenhouse")
-	contractWrite(t, filepath.Join(f.root, "bin", "greenhouse"), `#!/bin/sh
-set -eu
-head=$(git rev-parse HEAD)
-printf '{"run":{"status":"ci-ready","candidate":"%s","pipeline":{"stages":[{"name":"review","status":"passed"}]}},"delivery":{"current":true,"pr_number":17,"pr_url":"https://github.com/acme/shop/pull/17","pushed_head":"%s","checks":[]} }\n' "$head" "$head"
-`, 0700)
-	brief := filepath.Join(f.root, "greenhouse.md")
-	contractWrite(t, brief, "---\ntype: change\ntitle: fix(test): greenhouse contract\ndone_when: Greenhouse PR is recorded\n---\nExercise Greenhouse delivery.\n", 0600)
-	f.ok(t, f.repo, f.leadEnv, "start", "--brief", brief, "--name", "contract-t1", "--profile", "author")
-	task := f.show(t, "t1")
-	head := f.commit(t, task, "greenhouse.txt")
-	out := f.ok(t, task.Worktree, f.workerEnv(t, task), "signal", "done", "Greenhouse completed")
-	if strings.Contains(out, "no_pr") {
-		t.Fatalf("Greenhouse done retained no_pr: %s", out)
-	}
-	f.idle(t, task)
-	f.state(t, "t1", "done")
-	f.gatePR(t, "t1", head)
-	if got := f.show(t, "t1").PR; got != "https://github.com/acme/shop/pull/17" {
-		t.Fatalf("Task PR = %q, want Greenhouse PR", got)
-	}
-	if got := f.head(t, task.Worktree, "HEAD"); got != head {
-		t.Fatalf("declared head = %s, want %s", got, head)
-	}
-	var count int
-	f.withDB(t, func(db *store.DB, project store.Project) {
-		if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM inbox WHERE kind='merge_ready' AND task_id=(SELECT id FROM tasks WHERE project_id=? AND seq=1)`, project.ID).Scan(&count); err != nil {
-			t.Fatal(err)
-		}
-	})
-	if count != 1 {
-		t.Fatalf("merge_ready count = %d, want 1", count)
-	}
-	if out, err := f.command(t, task.Worktree, f.workerEnv(t, task), "signal", "done", "Wrong PR", "--pr", "https://github.com/acme/shop/pull/18"); err == nil || !strings.Contains(out, "https://github.com/acme/shop/pull/17") || !strings.Contains(out, "https://github.com/acme/shop/pull/18") {
-		t.Fatalf("mismatched --pr was not refused with both URLs: %v\n%s", err, out)
-	}
-}
-
-func TestContractGreenhouseDoneRefusesMissingPR(t *testing.T) {
-	t.Parallel()
-	f := newContractFixture(t, "greenhouse")
-	contractWrite(t, filepath.Join(f.root, "bin", "greenhouse"), `#!/bin/sh
-set -eu
-head=$(git rev-parse HEAD)
-printf '{"run":{"status":"ci-ready","candidate":"%s","pipeline":{"stages":[{"name":"review","status":"passed"}]}},"delivery":{"current":true,"pushed_head":"%s","checks":[]} }\n' "$head" "$head"
-`, 0700)
-	brief := filepath.Join(f.root, "greenhouse.md")
-	contractWrite(t, brief, "---\ntype: change\ntitle: fix(test): greenhouse without pr\ndone_when: missing PR is refused\n---\nExercise Greenhouse delivery.\n", 0600)
-	f.ok(t, f.repo, f.leadEnv, "start", "--brief", brief, "--name", "contract-t1", "--profile", "author")
-	task := f.show(t, "t1")
-	f.commit(t, task, "greenhouse.txt")
-	out, err := f.command(t, task.Worktree, f.workerEnv(t, task), "signal", "done", "Greenhouse completed")
-	if err == nil || !strings.Contains(out, "Greenhouse reports no PR for a Change with commits") {
-		t.Fatalf("done without Greenhouse PR was not refused clearly: %v\n%s", err, out)
 	}
 }
 

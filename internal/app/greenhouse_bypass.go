@@ -14,13 +14,8 @@ import (
 )
 
 type greenhouseRun struct {
-	ready, active bool
-	prURL         string
-	state         string
-	workerStep    string
-	prepared      bool
-	nextStep      string
-	findings      string
+	ready, active, prepared                      bool
+	prURL, state, workerStep, nextStep, findings string
 }
 
 const (
@@ -136,6 +131,9 @@ func readGreenhouseRun(ctx context.Context, home, worktree, head string) (greenh
 		result.state = "its Greenhouse run is not current: required check " + failedCheck
 	case inspected.Delivery.Current && inspected.Delivery.PushedHead == head:
 		result.ready, result.prURL = true, inspected.Delivery.PRURL
+	case inspected.Delivery.Current:
+		result.state = fmt.Sprintf("its Greenhouse delivery pushed head %s, not declared head %s", shortSHA(inspected.Delivery.PushedHead), shortSHA(head))
+		result.workerStep = "pipeline"
 	case canHandBack:
 		result.state = "its Greenhouse run is not current: the branch moved to its candidate without handback"
 	case handedBack:
@@ -225,13 +223,12 @@ func (r greenhouseRun) workerCommand(worktree, target, intent string) string {
 	return command
 }
 
-func (s *Service) requireGreenhouseReady(ctx context.Context, db *store.DB, project store.Project, task store.Task, heads map[string]string) (stuck bool, prURLs map[string]string, err error) {
-	prURLs = map[string]string{}
+func (s *Service) requireGreenhouseReady(ctx context.Context, db *store.DB, project store.Project, task store.Task, heads, prURLs map[string]string) (stuck bool, err error) {
 	members := []mergeMember{{project: project, task: task}}
 	if project.Kind == store.ProjectKindWorkspace {
 		views, err := workspaceMembers(ctx, db, project, task)
 		if err != nil {
-			return false, nil, err
+			return false, err
 		}
 		members = members[:0]
 		for _, view := range views {
@@ -248,13 +245,16 @@ func (s *Service) requireGreenhouseReady(ctx context.Context, db *store.DB, proj
 		}
 		run, err := readGreenhouseRun(ctx, s.Home, m.task.WorktreePath, head)
 		if err != nil {
-			return false, nil, cli.Fail("gh_failed", m.label()+"could not read the Greenhouse run: "+err.Error(), "Run `posse signal done` again once `greenhouse axi inspect` answers").WithRetry(true)
+			return false, cli.Fail("gh_failed", m.label()+"could not read the Greenhouse run: "+err.Error(), "Run `posse signal done` again once `greenhouse axi inspect` answers").WithRetry(true)
 		}
 		if run.ready {
 			if run.prURL == "" {
-				return false, nil, cli.Fail("gh_failed", m.label()+"Greenhouse reports no PR for a Change with commits", "Ask the Lead to inspect the Greenhouse delivery")
+				return false, cli.Fail("gh_failed", m.label()+"Greenhouse reports no PR for a Change with commits", "Ask the Lead to inspect the Greenhouse delivery")
 			}
-			prURLs[defaultValue(m.name, project.Name)] = run.prURL
+			if declared := prURLs[m.name]; declared != "" && declared != run.prURL {
+				return false, cli.Fail("usage", "Greenhouse reports PR "+run.prURL+" for "+m.name+", but `--pr` names "+declared)
+			}
+			prURLs[m.name] = run.prURL
 			continue
 		}
 		if run.workerStep == "" {
@@ -265,11 +265,11 @@ func (s *Service) requireGreenhouseReady(ctx context.Context, db *store.DB, proj
 		if brief, err := readTaskBrief(s.Home, project, task); err == nil {
 			intent += ". Done when: " + brief.DoneWhen
 		}
-		return false, nil, cli.Fail("gh_failed", m.label()+run.state,
+		return false, cli.Fail("gh_failed", m.label()+run.state,
 			"Run: "+run.workerCommand(m.task.WorktreePath, taskTargetBranch(m.project, m.task), intent),
 			"Then finish the Greenhouse steps of the launch Brief and repeat `posse signal done`")
 	}
-	return stuck, prURLs, nil
+	return stuck, nil
 }
 
 func (s *Service) raiseGreenhouseBlocked(ctx context.Context, db *store.DB, task store.Task, members []mergeMember, heads string) (bool, error) {
