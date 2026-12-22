@@ -72,6 +72,7 @@ func (s *Service) resumeActions(ctx context.Context, db *store.DB, project store
 			var payload struct {
 				PreviousLaunch int    `json:"previous_launch"`
 				Profile        string `json:"profile"`
+				Message        int64  `json:"message"`
 			}
 			if err = json.Unmarshal([]byte(action.PayloadJSON), &payload); err != nil {
 				break
@@ -89,6 +90,8 @@ func (s *Service) resumeActions(ctx context.Context, db *store.DB, project store
 				if err == nil {
 					err = db.FinishAction(ctx, action.ID, action.ProcessID)
 				}
+			} else if payload.Message != 0 {
+				err = db.FailReopen(ctx, action.ID, action.ProcessID)
 			} else {
 				_, err = s.relaunchTask(ctx, db, home, project, cfg, task, payload.Profile)
 			}

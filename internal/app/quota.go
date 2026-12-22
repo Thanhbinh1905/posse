@@ -43,7 +43,7 @@ func (s *Service) raiseQuotaNotice(ctx context.Context, db *store.DB, project st
 		if err != nil {
 			return err
 		}
-		relaunched, err := s.relaunchTaskAttempt(ctx, db, home, project, cfg, task, fallback, true, row.LimitID)
+		relaunched, err := s.relaunchTaskAttempt(ctx, db, home, project, cfg, task, fallback, true, row.LimitID, 0)
 		switch {
 		case cli.Is(err, "intent_active", "store_busy"), errors.Is(err, store.ErrStateRace):
 			return nil

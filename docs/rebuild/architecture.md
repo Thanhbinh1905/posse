@@ -36,6 +36,8 @@ A launch that times out on a file lock before its pane opens returns to `queued`
 
 "Reopen" is not a state change. When a new Lead instruction arrives after a done declaration, that declaration stops being current (section 2) and the Task is still `active`.
 
+A Task whose done is current uses no Worker slot. A follow-up is never refused for capacity, so the count can exceed `max_workers`; new Tasks wait until it is below the limit. Posse keeps the pane of a done Change. If the User closes it, the next queued message starts a `relaunch` action with the same Profile and conversation. After three failed attempts, the message stays queued, the done stays current and the Lead gets one `task_stuck` Notice with the cause.
+
 Postures are computed on read by one pure function, `task.Postures(facts, now)`, from these facts:
 
 - `L`: the latest finished `launch` or `relaunch` action.

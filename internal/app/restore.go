@@ -254,7 +254,7 @@ func (s *Service) restoreWorkers(ctx context.Context, db *store.DB, home string,
 				continue
 			}
 		}
-		if _, err := s.relaunchTaskAttempt(ctx, db, home, project, cfg, task, "", true, 0); err != nil {
+		if _, err := s.relaunchTaskAttempt(ctx, db, home, project, cfg, task, "", true, 0, 0); err != nil {
 			failures = errors.Join(failures, fmt.Errorf("restore %s: %w", taskIDString(task.Seq), err))
 			continue
 		}

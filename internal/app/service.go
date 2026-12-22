@@ -546,6 +546,9 @@ func (s *Service) prepareProjectWithOptions(ctx context.Context, db *store.DB, p
 					}
 				}
 				if options.watchObservation {
+					if err := s.reopenDoneWorkers(ctx, db, home, fresh, cfg); err != nil && !isHerdrUnavailable(err) {
+						return cfg, herdrError(err)
+					}
 					lead, found := findAppPane(result.Snapshot.Panes, fresh.LeadPaneID, fresh.LeadLabel)
 					if !found || lead.Agent == "" {
 						observed, err := db.ProjectByID(ctx, project.ID)
