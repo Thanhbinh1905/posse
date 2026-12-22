@@ -76,15 +76,7 @@ func (s *Service) approvalPromptResolved(ctx context.Context, row store.PostureR
 		return false
 	}
 	pane, found := paneByID(snapshot.Panes, row.PaneID)
-	if !found {
-		return false
-	}
-	switch pane.AgentStatus {
-	case "idle", "working", "done":
-		return true
-	default:
-		return false
-	}
+	return found && pane.AgentStatus == "working"
 }
 
 func (s *Service) raiseTaskPostureNotice(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, row store.PostureRow, postures []string, snapshot herdr.Snapshot, snapshotErr error, now time.Time) error {
