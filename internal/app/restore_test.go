@@ -57,6 +57,48 @@ func restartedSnapshot(project store.Project) herdr.Snapshot {
 	return herdr.Snapshot{ServerStartedAt: "new-generation", Workspaces: []herdr.Workspace{{WorkspaceID: "w1"}}, Panes: []herdr.Pane{{PaneID: "w1:p1", WorkspaceID: "w1", Label: project.LeadLabel}}}
 }
 
+func TestObserveLeadAgentClearsSessionOwnedByAnotherHarness(t *testing.T) {
+	ctx := context.Background()
+	_, db, project := restoreFixture(t)
+	if err := db.SetProjectLeadAgent(ctx, project.ID, store.LeadAgent{Kind: "claude", Session: "codex-session"}); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := herdr.Snapshot{Panes: []herdr.Pane{{
+		PaneID: project.LeadPaneID, WorkspaceID: project.HerdrWorkspaceID, Agent: "claude", AgentStatus: "working",
+		AgentSession: []byte(`{"agent":"codex","kind":"id","source":"herdr:codex","value":"codex-session"}`),
+	}}}
+	if err := observeLeadAgent(ctx, db, project, snapshot); err != nil {
+		t.Fatal(err)
+	}
+	recorded, err := db.ProjectLeadAgent(ctx, project.ID)
+	if err != nil || recorded != (store.LeadAgent{Kind: "claude"}) {
+		t.Fatalf("observed Lead = %+v, %v; want Claude with no session", recorded, err)
+	}
+}
+
+func writeClaudeLeadTranscript(t *testing.T, project store.Project, session string) {
+	t.Helper()
+	root := os.Getenv("CLAUDE_CONFIG_DIR")
+	if root == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			t.Fatal(err)
+		}
+		root = filepath.Join(home, ".claude")
+	}
+	projectPath, err := filepath.Abs(project.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(root, "projects", strings.ReplaceAll(filepath.Clean(projectPath), string(filepath.Separator), "-"))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, session+".jsonl"), []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestUpAllSkipsParkedProjectAndNamesItsReason(t *testing.T) {
 	ctx := context.Background()
 	home, db, project := restoreFixture(t)
@@ -84,6 +126,7 @@ func TestUpAllSkipsParkedProjectAndNamesItsReason(t *testing.T) {
 func TestUpAllRestoresRecordedClaudeLeadOverLeadKind(t *testing.T) {
 	ctx := context.Background()
 	home, db, project := restoreFixture(t)
+	writeClaudeLeadTranscript(t, project, "claude-session-1")
 	if err := db.ObserveProjectLeadAgent(ctx, project.ID, store.LeadAgent{Kind: "claude", Session: "claude-session-1"}); err != nil {
 		t.Fatal(err)
 	}

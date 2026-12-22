@@ -2,9 +2,11 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -35,13 +37,44 @@ func observeLeadAgent(ctx context.Context, db *store.DB, project store.Project, 
 			return nil
 		}
 		kind := sessionref.NormalizeKind(pane.Agent)
-		session := ""
 		if len(pane.AgentSession) > 0 && string(pane.AgentSession) != "null" {
-			session = agentSessionID(kind, string(pane.AgentSession))
+			var reported struct {
+				Agent string `json:"agent"`
+			}
+			if json.Unmarshal(pane.AgentSession, &reported) == nil && reported.Agent != "" && sessionref.NormalizeKind(reported.Agent) != kind {
+				return db.SetProjectLeadAgent(ctx, project.ID, store.LeadAgent{Kind: kind})
+			}
 		}
+		session := agentSessionID(kind, string(pane.AgentSession))
 		return db.ObserveProjectLeadAgent(ctx, project.ID, store.LeadAgent{Kind: kind, Session: session})
 	}
 	return nil
+}
+
+func claudeLeadSessionExists(root, session string) bool {
+	if session == "" {
+		return false
+	}
+	configDir := os.Getenv("CLAUDE_CONFIG_DIR")
+	if configDir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return false
+		}
+		configDir = filepath.Join(home, ".claude")
+	}
+	project, err := filepath.Abs(root)
+	if err != nil {
+		return false
+	}
+	dir := filepath.Join(configDir, "projects", strings.ReplaceAll(filepath.Clean(project), string(filepath.Separator), "-"))
+	path := filepath.Join(dir, session+".jsonl")
+	if filepath.IsAbs(session) {
+		path = filepath.Clean(session)
+	}
+	rel, err := filepath.Rel(dir, path)
+	info, statErr := os.Stat(path)
+	return err == nil && statErr == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && info.Mode().IsRegular()
 }
 
 // restoreLeadAgent picks the kind and session for a restored Lead: the
@@ -52,6 +85,9 @@ func (s *Service) restoreLeadAgent(ctx context.Context, db *store.DB, project st
 		return "", "", err
 	}
 	if _, ok := cfg.Kinds[recorded.Kind]; ok {
+		if recorded.Kind == "claude" && !claudeLeadSessionExists(project.Root, recorded.Session) {
+			return recorded.Kind, "", nil
+		}
 		return recorded.Kind, recorded.Session, nil
 	}
 	return s.currentLeadKind(ctx, project, cfg, cfg.Lead.Kind), "", nil

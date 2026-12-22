@@ -6,7 +6,9 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +16,43 @@ import (
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
+
+func TestRestoreStartsFreshClaudeWhenRecordedSessionIsUnavailable(t *testing.T) {
+	f := newWorkerTabsFixture(t)
+	db, err := store.Open(f.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetProjectLeadAgent(context.Background(), f.projectID, store.LeadAgent{Kind: "claude", Session: "codex-uuid"}); err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.client.Call(context.Background(), "pane.close", map[string]any{"pane_id": f.leadPaneID}); err != nil {
+		t.Fatal(err)
+	}
+	argsPath := filepath.Join(f.root, "claude-args")
+	script := `#!/bin/sh
+printf '%s\n' "$@" > "$POSSE_TEST_ROOT/claude-args"
+herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent claude --state idle >/dev/null 2>&1
+IFS= read -r prompt || exit 0
+herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent claude --state working >/dev/null 2>&1
+while :; do sleep 1; done
+`
+	if err := os.WriteFile(filepath.Join(f.root, "bin", "claude"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runPosse(t, f.binary, f.repo, f.userPaneEnv(f.userBefore), "up", "--all")
+	args, err := os.ReadFile(argsPath)
+	if err != nil {
+		t.Fatalf("Claude was not launched: %v", err)
+	}
+	if strings.Contains(string(args), "--resume") || strings.Contains(string(args), "codex-uuid") {
+		t.Fatalf("Claude resumed an unavailable session: %s", args)
+	}
+}
 
 func TestRestorePreservesLateFailedSignal(t *testing.T) {
 	t.Parallel()
