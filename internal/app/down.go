@@ -194,7 +194,7 @@ func (s *Service) validateDownRequest(ctx context.Context, db *store.DB, execute
 		}
 		request.liveLead = true
 	}
-	tasks, err := db.LiveTasks(ctx, project.ID)
+	tasks, err := db.Tasks(ctx, project.ID, true)
 	if err != nil {
 		return downRequest{}, err
 	}
@@ -208,6 +208,9 @@ func (s *Service) validateDownRequest(ctx context.Context, db *store.DB, execute
 	}
 	var blocked []string
 	for _, task := range tasks {
+		if task.State == store.StateClosed || task.State == store.StateQueued || task.Merged() || task.Declared == "fail" {
+			continue
+		}
 		if execute && !task.Merging {
 			continue
 		}
