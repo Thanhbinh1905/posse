@@ -61,7 +61,7 @@ func newWorkspaceMergeFixture(t *testing.T, config string, repos []string, chang
 	fake.SnapshotValue = herdr.Snapshot{Panes: []herdr.Pane{{PaneID: "w1:p1", WorkspaceID: "w1", Label: "posse:stack:lead", Agent: "claude", AgentStatus: "idle"}}}
 	fixture.service = testService(fixture.home, fake)
 	cfg := fixture.config()
-	members, _, err := fixture.service.planTaskMembers(ctx, db, fixture.project, cfg, dispatch.Brief{Type: "change", Repos: repos}, nil)
+	members, _, err := fixture.service.planTaskMembersWithChoice(ctx, db, fixture.project, cfg, dispatch.Brief{Type: "change", Repos: repos}, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -479,20 +479,20 @@ func TestWorkspaceBriefsNameKnownMembersAndReviewsInheritThem(t *testing.T) {
 	f := newWorkspaceMergeFixture(t, localWorkspaceConfig, []string{"backend", "worker"}, []string{"worker"})
 	ctx := context.Background()
 	cfg := f.config()
-	if _, _, err := f.service.planTaskMembers(ctx, f.db, f.project, cfg, dispatch.Brief{Type: "change"}, nil); err == nil || !strings.Contains(err.Error(), "must list the members") {
+	if _, _, err := f.service.planTaskMembersWithChoice(ctx, f.db, f.project, cfg, dispatch.Brief{Type: "change"}, nil, false); err == nil || !strings.Contains(err.Error(), "must list the members") {
 		t.Fatalf("change without repos: %v", err)
 	}
-	if _, _, err := f.service.planTaskMembers(ctx, f.db, f.project, cfg, dispatch.Brief{Type: "change", Repos: []string{"nova"}}, nil); err == nil || !strings.Contains(err.Error(), "nova is not a member") {
+	if _, _, err := f.service.planTaskMembersWithChoice(ctx, f.db, f.project, cfg, dispatch.Brief{Type: "change", Repos: []string{"nova"}}, nil, false); err == nil || !strings.Contains(err.Error(), "nova is not a member") {
 		t.Fatalf("unknown member: %v", err)
 	}
-	if _, _, err := f.service.planTaskMembers(ctx, f.db, f.project, cfg, dispatch.Brief{Type: "change", Repos: []string{"e2e-tool"}, Delivery: "pr"}, nil); err == nil || !strings.Contains(err.Error(), "has no origin") {
+	if _, _, err := f.service.planTaskMembersWithChoice(ctx, f.db, f.project, cfg, dispatch.Brief{Type: "change", Repos: []string{"e2e-tool"}, Delivery: "pr"}, nil, false); err == nil || !strings.Contains(err.Error(), "has no origin") {
 		t.Fatalf("pr on a member without origin: %v", err)
 	}
-	members, _, err := f.service.planTaskMembers(ctx, f.db, f.project, cfg, dispatch.Brief{Type: "review"}, &f.task)
+	members, _, err := f.service.planTaskMembersWithChoice(ctx, f.db, f.project, cfg, dispatch.Brief{Type: "review"}, &f.task, false)
 	if err != nil || len(members) != 2 || members[0].BaseRef != f.task.Branch {
 		t.Fatalf("review members = %#v, %v", members, err)
 	}
-	if _, _, err := f.service.planTaskMembers(ctx, f.db, f.project, cfg, dispatch.Brief{Type: "review", Repos: []string{"e2e-tool"}}, &f.task); err == nil {
+	if _, _, err := f.service.planTaskMembersWithChoice(ctx, f.db, f.project, cfg, dispatch.Brief{Type: "review", Repos: []string{"e2e-tool"}}, &f.task, false); err == nil {
 		t.Fatal("a review may not name a member the reviewed Task does not touch")
 	}
 }

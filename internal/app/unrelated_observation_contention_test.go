@@ -367,7 +367,7 @@ func TestSignalDoneSurvivesOtherTasksObservationContention(t *testing.T) {
 
 func TestSignalSaysDeferredMaintenanceNeedsNoAction(t *testing.T) {
 	fixture := newPRMergeFixture(t, "local", stateWorking)
-	if _, err := ensureRepositoryMirror(context.Background(), fixture.home, fixture.project, fixture.project.DefaultBranch); err != nil {
+	if _, err := ensureRepositoryMirror(context.Background(), fixture.home, fixture.project, projectRepoTarget(fixture.project), fixture.project.DefaultBranch); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("HERDR_PANE_ID", fixture.task.PaneID)

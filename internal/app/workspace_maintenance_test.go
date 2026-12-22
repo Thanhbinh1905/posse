@@ -73,7 +73,7 @@ func TestWorkspaceMaintenanceContinuesAfterMemberForgeDiscoveryFailure(t *testin
 	setMergePR(f.task, "backend", offlineURL)
 
 	cfg := f.config()
-	members, _, err := f.service.planTaskMembers(ctx, f.db, f.project, cfg, dispatch.Brief{Type: "change", Repos: []string{"worker"}}, nil)
+	members, _, err := f.service.planTaskMembersWithChoice(ctx, f.db, f.project, cfg, dispatch.Brief{Type: "change", Repos: []string{"worker"}}, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
