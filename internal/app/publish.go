@@ -105,6 +105,9 @@ func (s *Service) publish(out *axi.Context, args []string) (returnErr error) {
 	if err != nil {
 		return cli.Fail("git_failed", "git rev-parse "+ref+": "+err.Error()).WithRetry(true)
 	}
+	if err := refuseAgentAttribution(out.Context, task.WorktreePath, sha, task); err != nil {
+		return attributionRetry(err, "Reword the commit, then retry `posse publish`")
+	}
 	forge, err := forgeForRepository(out.Context, project.Root, cfg, repoFilter)
 	if err != nil {
 		return err

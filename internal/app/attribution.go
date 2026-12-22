@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -99,5 +100,23 @@ func refuseAgentAttribution(ctx context.Context, worktree, head string, task sto
 		return nil
 	}
 	help := append([]string{"Reword each listed commit without the trailer, then retry", "Set `attribution = true` on the Task's Profile to allow agent attribution"}, found...)
-	return cli.Fail("publish_invalid", fmt.Sprintf("refusing to push: %d Task commit trailer(s) attribute an agent", len(found)), help...)
+	return cli.Fail("publish_invalid", fmt.Sprintf("refusing to deliver: %d Task commit trailer(s) attribute an agent", len(found)), help...)
+}
+
+func attributionSignalNext(task store.Task) string {
+	switch task.MergeMode {
+	case "greenhouse":
+		return "Reword the commit, run the delivery pipeline again, then repeat `posse signal done`"
+	case "pr":
+		return "Reword the commit, run `posse publish` again, then repeat `posse signal done`"
+	default:
+		return "Reword the commit, then repeat `posse signal done`"
+	}
+}
+
+func attributionRetry(err error, next string) error {
+	if failure, ok := errors.AsType[*cli.Error](err); ok {
+		failure.Help = append(failure.Help, next)
+	}
+	return err
 }
