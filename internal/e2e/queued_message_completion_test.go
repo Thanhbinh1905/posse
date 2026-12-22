@@ -2,4 +2,127 @@
 
 package e2e
 
-import ()
+import (
+	"context"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/thanhbinh1905/posse/internal/herdr"
+	"github.com/thanhbinh1905/posse/internal/store"
+)
+
+func TestWorkerPaneLabelRecoveryOnRelaunchAndSend(t *testing.T) {
+	f := newWorkerTabsFixture(t)
+	task := f.start(t, "t1", "Lost Worker label", "lost-worker-label")
+	if _, err := f.client.Call(context.Background(), "pane.rename", map[string]any{"pane_id": task.PaneID, "label": ""}); err != nil {
+		t.Fatal(err)
+	}
+	runPosse(t, f.binary, f.repo, f.leadEnv, "relaunch", "t1")
+	relaunchedPane, found := findPane(f.snapshot(t), "", task.ContainmentMarker)
+	if !found || relaunchedPane.Label != task.PaneLabel {
+		t.Fatalf("Worker pane after relaunch = %#v, found=%t; want label %q", relaunchedPane, found, task.PaneLabel)
+	}
+	if _, err := f.client.Call(context.Background(), "pane.rename", map[string]any{"pane_id": relaunchedPane.PaneID, "label": ""}); err != nil {
+		t.Fatal(err)
+	}
+	command := exec.Command(f.binary, "send", "t1", "Please continue")
+	command.Dir, command.Env = f.repo, f.leadEnv
+	output, err := command.CombinedOutput()
+	if err != nil || !strings.Contains(string(output), "state: delivered") {
+		t.Fatalf("posse send after label loss = %v, %s", err, output)
+	}
+	recoveredPane, found := findPane(f.snapshot(t), "", task.ContainmentMarker)
+	if !found || recoveredPane.Label != task.PaneLabel {
+		t.Fatalf("Worker pane after send = %#v, found=%t; want label %q", recoveredPane, found, task.PaneLabel)
+	}
+}
+
+func TestMissingWorkerPaneRaisesOneQueuedMessageNotice(t *testing.T) {
+	f := newWorkerTabsFixtureWithManualWatchOwner(t)
+	runPosse(t, f.binary, f.repo, f.leadEnv, "config", "set", "stall_after", "4s")
+	missing := f.start(t, "t1", "Missing Worker pane", "missing-worker-pane")
+	busy := f.start(t, "t2", "Busy Worker", "busy-worker")
+	focused := f.start(t, "t3", "Focused Worker", "focused-worker")
+	delivering := f.start(t, "t4", "Delivering Worker", "delivering-worker")
+	if _, err := f.client.Run(context.Background(), "pane", "report-agent", busy.PaneID, "--source", "posse.fake", "--agent", "claude", "--state", "working"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.client.Run(context.Background(), "pane", "report-agent", delivering.PaneID, "--source", "posse.fake", "--agent", "claude", "--state", "idle"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.client.Call(context.Background(), "pane.focus", map[string]any{"pane_id": focused.PaneID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.client.Call(context.Background(), "pane.close", map[string]any{"pane_id": missing.PaneID}); err != nil {
+		t.Fatal(err)
+	}
+	runPosse(t, f.binary, f.repo, f.leadEnv, "send", "t1", "Please continue")
+	db, err := store.Open(f.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, body := range []string{"First overdue message", "Second overdue message"} {
+		if _, err := db.QueueMessage(context.Background(), delivering.ID, body, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.QueueMessage(context.Background(), missing.ID, "A second queued message", true); err != nil {
+		t.Fatal(err)
+	}
+	for _, task := range []store.Task{busy, focused} {
+		if _, err := db.QueueMessage(context.Background(), task.ID, "Please continue", true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.Exec(`UPDATE messages SET created_at=created_at-? WHERE task_id IN (?,?,?,?)`, (time.Minute).Milliseconds(), missing.ID, busy.ID, focused.ID, delivering.ID); err != nil {
+		t.Fatal(err)
+	}
+	notices := func(taskID int64) int {
+		t.Helper()
+		var count int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM inbox WHERE task_id=? AND kind='task_stuck' AND json_extract(data_json,'$.posture')='message_delivery'`, taskID).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+	runWatchPass(t, f.binary, f.repo, f.leadEnv)
+	if count := notices(delivering.ID); count != 1 {
+		t.Fatalf("Notices after delivering the first of two waiting messages = %d, want one", count)
+	}
+	if _, err := f.client.Run(context.Background(), "pane", "report-agent", delivering.PaneID, "--source", "posse.fake", "--agent", "claude", "--state", "idle"); err != nil {
+		t.Fatal(err)
+	}
+	runWatchPass(t, f.binary, f.repo, f.leadEnv)
+	if !waitForCondition(10*time.Second, func() bool {
+		var delivered int
+		return db.QueryRow(`SELECT COUNT(*) FROM messages WHERE task_id=? AND status='delivered' AND body IN ('First overdue message','Second overdue message')`, delivering.ID).Scan(&delivered) == nil && delivered == 2
+	}) {
+		t.Fatal("both messages from the original batch were not delivered")
+	}
+	if count := notices(missing.ID); count != 1 {
+		t.Fatalf("queued message Notices for two waiting messages = %d, want one", count)
+	}
+	if count := notices(delivering.ID); count != 1 {
+		t.Fatalf("Notices after delivering the batch = %d, want one", count)
+	}
+	if count := notices(busy.ID) + notices(focused.ID); count != 0 {
+		t.Fatalf("busy and focused queued message Notices = %d; want none", count)
+	}
+	var summary string
+	if err := db.QueryRow(`SELECT summary FROM inbox WHERE task_id=? AND json_extract(data_json,'$.posture')='message_delivery'`, missing.ID).Scan(&summary); err != nil || !strings.Contains(summary, "Worker pane is missing") {
+		t.Fatalf("queued message Notice = %q, %v", summary, err)
+	}
+	t.Logf("queued message Notice: %s", summary)
+}
+
+func findPane(snapshot herdr.Snapshot, paneID, marker string) (herdr.Pane, bool) {
+	for _, pane := range snapshot.Panes {
+		if pane.PaneID == paneID || marker != "" && pane.Tokens["posse_task_identity"] == marker {
+			return pane, true
+		}
+	}
+	return herdr.Pane{}, false
+}

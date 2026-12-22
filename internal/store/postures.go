@@ -65,6 +65,12 @@ LEFT JOIN events u ON u.id=(SELECT e.id FROM events e WHERE e.task_id=t.id AND e
 	return result, rows.Err()
 }
 
+func (db *DB) HasMessageDeliveryNoticeSince(ctx context.Context, projectID, taskID, messageCreatedAt int64) (bool, error) {
+	var found bool
+	err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM inbox WHERE project_id=? AND task_id=? AND kind='task_stuck' AND json_valid(data_json) AND json_extract(data_json,'$.posture')='message_delivery' AND created_at>=?)`, projectID, taskID, messageCreatedAt).Scan(&found)
+	return found, err
+}
+
 // RaiseNotice inserts notice unless the Task already has one of its kind
 // with the same once key. It reports whether it inserted.
 func (db *DB) RaiseNotice(ctx context.Context, notice Notice, onceKey string) (bool, error) {

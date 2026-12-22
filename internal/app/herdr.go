@@ -499,6 +499,18 @@ func findAppPane(panes []herdr.Pane, paneID, label string) (herdr.Pane, bool) {
 	return herdr.FindPane(panes, paneID, label)
 }
 
+func (s *Service) findTaskPane(ctx context.Context, snapshot herdr.Snapshot, task store.Task) (herdr.Pane, bool, error) {
+	pane, found := findTaskPane(snapshot.Panes, task)
+	if !found || pane.Label == task.PaneLabel {
+		return pane, found, nil
+	}
+	if _, err := s.herdrCall(ctx, "pane.rename", map[string]any{"pane_id": pane.PaneID, "label": task.PaneLabel}); err != nil {
+		return herdr.Pane{}, false, err
+	}
+	pane.Label = task.PaneLabel
+	return pane, true, nil
+}
+
 var (
 	agentStopGrace = 5 * time.Second
 	agentKillGrace = 2 * time.Second
