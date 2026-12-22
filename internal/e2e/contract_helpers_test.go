@@ -125,7 +125,7 @@ func contractDecode(t *testing.T, out string, dest any) {
 
 func (f *contractFixture) clientSnapshot(t *testing.T) herdr.Snapshot {
 	t.Helper()
-	client := herdr.NewWithEnv("herdr", f.env)
+	client := &herdr.Client{Binary: "herdr", Env: append([]string(nil), f.env...)}
 	snapshot, err := client.Snapshot(context.Background())
 	if err != nil {
 		t.Fatal(err)

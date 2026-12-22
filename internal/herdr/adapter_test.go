@@ -36,7 +36,7 @@ func TestClientCallUsesNewlineJSONSocketProtocol(t *testing.T) {
 		done <- json.NewEncoder(connection).Encode(response)
 	}()
 	env := []string{"HERDR_SOCKET_PATH=" + socket}
-	client := NewWithEnv("herdr", env)
+	client := &Client{Binary: "herdr", Env: append([]string(nil), env...)}
 	result, err := client.Call(context.Background(), "session.snapshot", map[string]any{"sample": true})
 	if err != nil {
 		t.Fatal(err)
@@ -77,7 +77,7 @@ func TestClientMapsHerdrErrors(t *testing.T) {
 			"id": request.ID, "error": map[string]any{"code": "pane_not_found", "message": "missing pane"},
 		})
 	}()
-	client := NewWithEnv("herdr", []string{"HERDR_SOCKET_PATH=" + socket})
+	client := &Client{Binary: "herdr", Env: append([]string(nil), []string{"HERDR_SOCKET_PATH=" + socket}...)}
 	_, err = client.Call(context.Background(), "pane.get", map[string]any{"pane_id": "w0:p0"})
 	herdrError, ok := err.(*Error)
 	if !ok || herdrError.Code != "pane_not_found" || herdrError.Message != "missing pane" {
@@ -110,7 +110,7 @@ func TestIsolatedSocketPathStaysShortForLongTaskScratchFixture(t *testing.T) {
 	if _, err := ValidateIsolatedEnvironment(env); err != nil {
 		t.Fatalf("validate isolated environment with a short socket path: %v", err)
 	}
-	client := NewWithEnv("herdr", env)
+	client := &Client{Binary: "herdr", Env: append([]string(nil), env...)}
 	if got := client.socketPath(); got != socket {
 		t.Fatalf("client socket path = %q, want %q", got, socket)
 	}
@@ -166,7 +166,7 @@ func TestIsolatedTestEnvironmentRedirectsAllWritableState(t *testing.T) {
 	if !strings.Contains(strings.Join(env, "\n"), "HOME="+filepath.Join(root, "home")) || !strings.Contains(strings.Join(env, "\n"), "GIT_CONFIG_GLOBAL=/dev/null") || !strings.Contains(strings.Join(env, "\n"), "GIT_CONFIG_NOSYSTEM=1") {
 		t.Fatal("test environment did not isolate HOME and Git config")
 	}
-	client := NewWithEnv("herdr", env)
+	client := &Client{Binary: "herdr", Env: append([]string(nil), env...)}
 	if socket := client.socketPath(); len(socket) >= 108 {
 		t.Fatalf("test socket path too long (%d): %s", len(socket), socket)
 	}
@@ -300,7 +300,7 @@ func TestAgentPromptWaitsForSlowHerdrResponse(t *testing.T) {
 		time.Sleep(3500 * time.Millisecond)
 		_ = json.NewEncoder(connection).Encode(map[string]any{"id": request.ID, "result": map[string]any{}})
 	}()
-	client := NewWithEnv("herdr", []string{"HERDR_SOCKET_PATH=" + socket})
+	client := &Client{Binary: "herdr", Env: append([]string(nil), []string{"HERDR_SOCKET_PATH=" + socket}...)}
 	if _, err := client.Call(context.Background(), "agent.prompt", map[string]any{"target": "w1:p1", "text": "hi"}); err != nil {
 		t.Fatalf("agent.prompt did not wait for a slow Herdr response: %v", err)
 	}

@@ -269,7 +269,7 @@ esac
 	if options.prepareFolder != nil {
 		options.prepareFolder(repo, env)
 	}
-	client := herdr.NewWithEnv("herdr", env)
+	client := &herdr.Client{Binary: "herdr", Env: append([]string(nil), env...)}
 	t.Cleanup(func() {
 		if t.Failed() {
 			for _, name := range []string{"herdr.log", "herdr-server.log", "herdr-client.log"} {

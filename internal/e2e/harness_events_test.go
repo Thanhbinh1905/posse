@@ -91,7 +91,7 @@ func TestLivePiHarnessEvents(t *testing.T) {
 	if _, err := herdr.WriteIsolatedConfig(root); err != nil {
 		t.Fatal(err)
 	}
-	client := herdr.NewWithEnv("herdr", env)
+	client := &herdr.Client{Binary: "herdr", Env: append([]string(nil), env...)}
 	startServer(t, client)
 	workspace, err := createWorkspace(client, root)
 	if err != nil {

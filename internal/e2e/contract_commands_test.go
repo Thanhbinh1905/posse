@@ -174,7 +174,7 @@ finally:
     termios.tcsetattr(fd, termios.TCSADRAIN, old)
 `, 0700)
 	task := f.start(t, "t1", "change", "")
-	client := herdr.NewWithEnv("herdr", f.env)
+	client := &herdr.Client{Binary: "herdr", Env: append([]string(nil), f.env...)}
 	workspaceID := ""
 	if !waitForCondition(10*time.Second, func() bool {
 		snapshot, err := client.Snapshot(context.Background())
