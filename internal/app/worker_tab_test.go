@@ -406,11 +406,7 @@ func TestOpenWorkerTabDoesNotCloseAnUnlabeledPaneAfterMetadataFailure(t *testing
 func TestRefreshWorkerDisplayNeverRenamesWorkspaces(t *testing.T) {
 	ctx := context.Background()
 	home := t.TempDir()
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db := openStore(t, home)
 	project, err := db.CreateProject(ctx, "shop", filepath.Join(home, "shop"), "main")
 	if err != nil {
 		t.Fatal(err)

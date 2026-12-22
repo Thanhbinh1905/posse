@@ -69,11 +69,7 @@ func TestDecideThroughCLIWithUserOnlyBoundary(t *testing.T) {
 	repo := filepath.Join(root, "repo")
 	initRepo(t, repo)
 	home := filepath.Join(root, "home")
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db := openStore(t, home)
 	project, err := db.CreateProject(context.Background(), "shop", repo, "main")
 	if err != nil {
 		t.Fatal(err)

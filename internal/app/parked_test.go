@@ -38,11 +38,7 @@ func TestProjectParksOnlyAfterMissingLeadGraceWithNoActiveWorkers(t *testing.T) 
 func TestWatchParksAbandonedProjectWithoutChangingTasksOrNotices(t *testing.T) {
 	fixture := newStartFixture(t)
 	ctx := context.Background()
-	db, err := store.Open(fixture.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db := openStore(t, fixture.home)
 	taskID, err := db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 1, Type: "change", Title: "Saved work", State: store.StateActive, PaneID: "w1:p2", PaneLabel: "posse:shop:t1", HerdrWorkspaceID: "w1"})
 	if err != nil {
 		t.Fatal(err)
@@ -94,11 +90,7 @@ func TestWatchParksAbandonedProjectWithoutChangingTasksOrNotices(t *testing.T) {
 func TestWatchDoesNotParkWhenWorkerIsWorking(t *testing.T) {
 	fixture := newStartFixture(t)
 	ctx := context.Background()
-	db, err := store.Open(fixture.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db := openStore(t, fixture.home)
 	taskID, err := db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 1, Type: "change", Title: "Active work", State: store.StateActive, PaneID: "w1:p2", PaneLabel: "posse:shop:t1", HerdrWorkspaceID: "w1"})
 	if err != nil {
 		t.Fatal(err)

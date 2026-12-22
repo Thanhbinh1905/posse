@@ -8,8 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/thanhbinh1905/posse/internal/store"
 )
 
 func TestBrokenProjectDoesNotBlockHomeListOrProjectsRegeneration(t *testing.T) {
@@ -26,10 +24,7 @@ func TestBrokenProjectDoesNotBlockHomeListOrProjectsRegeneration(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("delivery = \"local\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := openStore(t, home)
 	if _, err := db.CreateProject(ctx, "good", goodRoot, "main"); err != nil {
 		t.Fatal(err)
 	}
@@ -72,11 +67,7 @@ func TestBrokenProjectDoesNotBlockHomeListOrProjectsRegeneration(t *testing.T) {
 		t.Fatalf("list rows did not isolate the bad Project: %#v", result.Projects)
 	}
 
-	db, err = store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db = openStore(t, home)
 	if err := service.regenerateProjects(ctx, db); err != nil {
 		t.Fatalf("projects.md regeneration stopped at the broken Project: %v", err)
 	}

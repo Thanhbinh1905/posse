@@ -37,11 +37,7 @@ func TestUnsupportedBriefsRefuseBeforePreparationOrResourceAllocation(t *testing
 			if len(f.fake.Calls) != 0 {
 				t.Fatalf("admission called Herdr before refusal: %#v", f.fake.Calls)
 			}
-			db, err := store.Open(f.home)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer db.Close()
+			db := openStore(t, f.home)
 			tasks, err := db.Tasks(context.Background(), f.project.ID, true)
 			if err != nil || len(tasks) != 0 {
 				t.Fatalf("refusal allocated Task: %#v %v", tasks, err)
@@ -68,11 +64,7 @@ func TestWorkerStatusReadsOnlyOwnAdmittedStateWithoutMaintenance(t *testing.T) {
 		t.Fatalf("start code=%d %s", code, output)
 	}
 	task, _ := f.onlyTask(t)
-	db, err := store.Open(f.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db := openStore(t, f.home)
 	siblingID, err := db.CreateTask(context.Background(), f.project.ID, store.Task{Seq: 2, Type: "research", Title: "private sibling", Profile: "private-profile"})
 	if err != nil {
 		t.Fatal(err)

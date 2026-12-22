@@ -77,10 +77,7 @@ Keep this sentence intact.
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			root := t.TempDir()
-			repo := filepath.Join(root, "repo")
-			initRepo(t, repo)
-			home := filepath.Join(root, "posse")
+			repo, home := newTestRepo(t)
 			service := testService(home, herdr.NewFake())
 			t.Chdir(repo)
 
@@ -110,10 +107,7 @@ Keep this sentence intact.
 }
 
 func TestConfigSetRejectsUnknownProfileOnValidHome(t *testing.T) {
-	root := t.TempDir()
-	repo := filepath.Join(root, "repo")
-	initRepo(t, repo)
-	home := filepath.Join(root, "posse")
+	repo, home := newTestRepo(t)
 	service := testService(home, herdr.NewFake())
 	t.Chdir(repo)
 	if code, output := runCLI(t, service, "config", "show"); code != 0 {
@@ -132,55 +126,34 @@ func TestConfigSetRejectsUnknownProfileOnValidHome(t *testing.T) {
 	}
 }
 
-func TestConfigUnsetRejectsNewSemanticErrorAlongsideExistingError(t *testing.T) {
-	root := t.TempDir()
-	repo := filepath.Join(root, "repo")
-	initRepo(t, repo)
-	home := filepath.Join(root, "posse")
-	path := filepath.Join(home, "config.toml")
-	original := []byte("[profiles.fast]\nharness = 'claude'\nmodel = 'model-1'\n[dispatch]\ndefault = 'missing'\n")
-	if err := os.MkdirAll(home, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, original, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	service := testService(home, herdr.NewFake())
-	t.Chdir(repo)
-
-	code, output := runCLI(t, service, "config", "unset", "profiles.fast.harness")
-	if code != 1 || !strings.Contains(output, "must name a Worker kind") {
-		t.Fatalf("unset introduced a new semantic error: code=%d output=%s", code, output)
-	}
-	data, err := os.ReadFile(path)
-	if err != nil || !bytes.Equal(data, original) {
-		t.Fatalf("rejected unset changed the original config: %q err=%v", data, err)
-	}
-}
-
-func TestConfigSetRejectsNewErrorAlongsideTwoExistingErrors(t *testing.T) {
-	root := t.TempDir()
-	repo := filepath.Join(root, "repo")
-	initRepo(t, repo)
-	home := filepath.Join(root, "posse")
-	path := filepath.Join(home, "config.toml")
-	original := []byte("delivery = 'quick'\nmax_workers = -1\n")
-	if err := os.MkdirAll(home, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, original, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	service := testService(home, herdr.NewFake())
-	t.Chdir(repo)
-
-	code, output := runCLI(t, service, "config", "set", "dispatch_rules", `[{ type = "change", use = "ghost" }]`)
-	if code != 1 || !strings.Contains(output, "references unknown Profile ghost") {
-		t.Fatalf("edit introduced a third invalid setting: code=%d output=%s", code, output)
-	}
-	data, err := os.ReadFile(path)
-	if err != nil || !bytes.Equal(data, original) {
-		t.Fatalf("rejected edit changed the original invalid config: %q err=%v", data, err)
+func TestConfigEditRejectsNewErrorAlongsideExistingErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name, original, wantError string
+		args                      []string
+	}{
+		{"unset beside one error", "[profiles.fast]\nharness = 'claude'\nmodel = 'model-1'\n[dispatch]\ndefault = 'missing'\n", "must name a Worker kind", []string{"config", "unset", "profiles.fast.harness"}},
+		{"set beside two errors", "delivery = 'quick'\nmax_workers = -1\n", "references unknown Profile ghost", []string{"config", "set", "dispatch_rules", `[{ type = "change", use = "ghost" }]`}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo, home := newTestRepo(t)
+			path := filepath.Join(home, "config.toml")
+			if err := os.MkdirAll(home, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(tc.original), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			service := testService(home, herdr.NewFake())
+			t.Chdir(repo)
+			code, output := runCLI(t, service, tc.args...)
+			if code != 1 || !strings.Contains(output, tc.wantError) {
+				t.Fatalf("edit introduced a new error: code=%d output=%s", code, output)
+			}
+			data, err := os.ReadFile(path)
+			if err != nil || string(data) != tc.original {
+				t.Fatalf("rejected edit changed the original config: %q err=%v", data, err)
+			}
+		})
 	}
 }
 
@@ -190,10 +163,7 @@ func TestConfigEditsCanRepairMultipleInvalidSettings(t *testing.T) {
 		{{"config", "set", "max_workers", "2"}, {"config", "set", "delivery", "local"}},
 	} {
 		t.Run(edits[0][2], func(t *testing.T) {
-			root := t.TempDir()
-			repo := filepath.Join(root, "repo")
-			initRepo(t, repo)
-			home := filepath.Join(root, "posse")
+			repo, home := newTestRepo(t)
 			path := filepath.Join(home, "config.toml")
 			if err := os.MkdirAll(home, 0o700); err != nil {
 				t.Fatal(err)
@@ -218,14 +188,8 @@ func TestConfigEditsCanRepairMultipleInvalidSettings(t *testing.T) {
 func TestConfigProjectDeliveryShorthandCanBeRepairedByCLI(t *testing.T) {
 	for _, action := range []string{"set", "unset"} {
 		t.Run(action, func(t *testing.T) {
-			root := t.TempDir()
-			repo := filepath.Join(root, "repo")
-			initRepo(t, repo)
-			home := filepath.Join(root, "posse")
-			db, err := store.Open(home)
-			if err != nil {
-				t.Fatal(err)
-			}
+			repo, home := newTestRepo(t)
+			db := openStore(t, home)
 			project, err := db.CreateProject(context.Background(), "shop", repo, "main")
 			if err != nil {
 				db.Close()
@@ -258,18 +222,7 @@ func TestConfigProjectDeliveryShorthandCanBeRepairedByCLI(t *testing.T) {
 }
 
 func TestConfigUserOnlyBoundaryForPaneRoles(t *testing.T) {
-	root := t.TempDir()
-	repo := filepath.Join(root, "repo")
-	initRepo(t, repo)
-	home := filepath.Join(root, "posse")
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := db.CreateProject(context.Background(), "shop", repo, "main")
-	if err != nil {
-		t.Fatal(err)
-	}
+	repo, home, db, project := newShopProject(t)
 	if err := db.SetProjectLead(context.Background(), project.ID, "w1", "w1:p1", "posse:shop:lead"); err != nil {
 		t.Fatal(err)
 	}
@@ -308,19 +261,7 @@ func TestConfigUserOnlyBoundaryForPaneRoles(t *testing.T) {
 }
 
 func TestConfigUserOnlyApprovalIsRecordedForLeadOnly(t *testing.T) {
-	root := t.TempDir()
-	repo := filepath.Join(root, "repo")
-	initRepo(t, repo)
-	home := filepath.Join(root, "posse")
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	project, err := db.CreateProject(context.Background(), "shop", repo, "main")
-	if err != nil {
-		t.Fatal(err)
-	}
+	repo, home, db, project := newShopProject(t)
 	if err := db.SetProjectLead(context.Background(), project.ID, "w1", "w1:p1", "posse:shop:lead"); err != nil {
 		t.Fatal(err)
 	}
@@ -401,14 +342,8 @@ func TestConfigUserOnlyApprovalIsRecordedForLeadOnly(t *testing.T) {
 }
 
 func TestConfigSetRefusesNoMistakesWithItsReplacement(t *testing.T) {
-	root := t.TempDir()
-	repo := filepath.Join(root, "repo")
-	initRepo(t, repo)
-	home := filepath.Join(root, "posse")
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
+	repo, home := newTestRepo(t)
+	db := openStore(t, home)
 	if _, err := db.CreateProject(context.Background(), "shop", repo, "main"); err != nil {
 		t.Fatal(err)
 	}
@@ -445,11 +380,7 @@ func TestNextTaskSequenceIgnoresBranchNamesAndSkipsTaskDirectories(t *testing.T)
 	gitTest(t, repo, "branch", "posse/t1")
 	gitTest(t, repo, "branch", "posse/t3")
 	home := filepath.Join(root, "posse")
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db := openStore(t, home)
 	project, err := db.CreateProject(context.Background(), "shop", repo, "main")
 	if err != nil {
 		t.Fatal(err)
@@ -464,18 +395,7 @@ func TestNextTaskSequenceIgnoresBranchNamesAndSkipsTaskDirectories(t *testing.T)
 }
 
 func TestReadAndSignalContinueWhenHerdrIsDown(t *testing.T) {
-	root := t.TempDir()
-	repo := filepath.Join(root, "repo")
-	initRepo(t, repo)
-	home := filepath.Join(root, "posse")
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := db.CreateProject(context.Background(), "shop", repo, "main")
-	if err != nil {
-		t.Fatal(err)
-	}
+	repo, home, db, project := newShopProject(t)
 	taskID, err := db.CreateTask(context.Background(), project.ID, store.Task{Seq: 1, Type: "research", Title: "Offline", MergeMode: "local", PaneID: "w1:p2"})
 	if err != nil {
 		t.Fatal(err)
@@ -502,11 +422,7 @@ func TestReadAndSignalContinueWhenHerdrIsDown(t *testing.T) {
 	if code := cli.Run([]string{"signal", "needs-decision", "blocked offline"}); code != 0 {
 		t.Fatalf("Worker Signal failed while Herdr was down: code=%d out=%s err=%s", code, output, errorsOut)
 	}
-	db, err = store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db = openStore(t, home)
 	task, err := db.Task(context.Background(), project.ID, "t1")
 	if err != nil || legacyState(task) != stateNeedsDecision {
 		t.Fatalf("offline Signal did not persist state: %#v, %v", task, err)
@@ -522,10 +438,7 @@ func TestContextPrintsOnlyForRecordedPane(t *testing.T) {
 	home := filepath.Join(root, "posse")
 	repo := filepath.Join(root, "repo")
 	initRepo(t, repo)
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := openStore(t, home)
 	project, err := db.CreateProject(context.Background(), "shop", repo, "main")
 	if err != nil {
 		t.Fatal(err)
@@ -636,14 +549,8 @@ func TestContextSuppressesDatabaseErrors(t *testing.T) {
 }
 
 func TestContextDoesNotCallRecordedButMissingLeadLive(t *testing.T) {
-	root := t.TempDir()
-	repo := filepath.Join(root, "repo")
-	initRepo(t, repo)
-	home := filepath.Join(root, "posse")
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
+	repo, home := newTestRepo(t)
+	db := openStore(t, home)
 	if _, err := db.CreateProject(context.Background(), "shop", repo, "main"); err != nil {
 		t.Fatal(err)
 	}

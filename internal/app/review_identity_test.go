@@ -240,11 +240,7 @@ func assertReviewLaunch(t *testing.T, fixture startFixture, kind, profile, model
 	if !freshSession {
 		t.Fatalf("Review Task reused the Change Task session: %#v", fixture.fake.Calls)
 	}
-	db, err := store.Open(fixture.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db := openStore(t, fixture.home)
 	task, err := db.Task(context.Background(), fixture.project.ID, "t2")
 	if err != nil {
 		t.Fatal(err)
@@ -318,11 +314,7 @@ func seedReviewAuthor(t *testing.T, fixture startFixture) {
 	t.Helper()
 	ctx := context.Background()
 	gitTest(t, fixture.repo, "branch", "posse/author")
-	db, err := store.Open(fixture.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db := openStore(t, fixture.home)
 	authorID, err := db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 1, Type: "change", Title: "Author change", ShortName: "author", Profile: "author", MergeMode: "local", Branch: "posse/author", BaseRef: "main", AgentSession: `{"session_id":"author-session"}`})
 	if err != nil {
 		t.Fatal(err)

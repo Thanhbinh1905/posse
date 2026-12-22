@@ -414,42 +414,30 @@ func (s *Service) visibleScreen(ctx context.Context, paneID string) string {
 	return screen.Read.Text
 }
 
-func (s *Service) codexUpdatePrompt(ctx context.Context, paneID string) bool {
+func (s *Service) codexScreen(ctx context.Context, paneID string) string {
 	snapshot, err := s.snapshot(ctx)
 	if err != nil {
-		return false
+		return ""
 	}
 	pane, found := paneByID(snapshot.Panes, paneID)
 	if !found || pane.Agent != "codex" {
-		return false
+		return ""
 	}
-	screen := strings.ToLower(s.visibleScreen(ctx, paneID))
+	return strings.ToLower(s.visibleScreen(ctx, paneID))
+}
+
+func (s *Service) codexUpdatePrompt(ctx context.Context, paneID string) bool {
+	screen := s.codexScreen(ctx, paneID)
 	return strings.Contains(screen, "codex is available") &&
 		(strings.Contains(screen, "update") || strings.Contains(screen, "upgrade"))
 }
 
 func (s *Service) codexHookReviewPrompt(ctx context.Context, paneID string) bool {
-	snapshot, err := s.snapshot(ctx)
-	if err != nil {
-		return false
-	}
-	pane, found := paneByID(snapshot.Panes, paneID)
-	if !found || pane.Agent != "codex" {
-		return false
-	}
-	return strings.Contains(strings.ToLower(s.visibleScreen(ctx, paneID)), "hooks need review")
+	return strings.Contains(s.codexScreen(ctx, paneID), "hooks need review")
 }
 
 func (s *Service) codexConversationOpenPrompt(ctx context.Context, paneID string) bool {
-	snapshot, err := s.snapshot(ctx)
-	if err != nil {
-		return false
-	}
-	pane, found := paneByID(snapshot.Panes, paneID)
-	if !found || pane.Agent != "codex" {
-		return false
-	}
-	screen := strings.ToLower(s.visibleScreen(ctx, paneID))
+	screen := s.codexScreen(ctx, paneID)
 	return strings.Contains(screen, "open in another app") &&
 		(strings.Contains(screen, "conversation") || strings.Contains(screen, "thread"))
 }
