@@ -98,22 +98,21 @@ func (db *DB) RecordHarnessEvent(ctx context.Context, source, kind, skill, proje
 		}
 	}
 	now := time.Now().UnixMilli()
-	if kind == "skill" {
-		data, _ := json.Marshal(map[string]string{"skill": skill})
-		payload = string(data)
-	}
-	var lead struct {
+	var kept struct {
 		SessionID string `json:"session_id,omitempty"`
+		Skill     string `json:"skill,omitempty"`
 	}
 	if !taskID.Valid {
-		_ = json.Unmarshal([]byte(payload), &lead)
+		_ = json.Unmarshal([]byte(payload), &kept)
 	}
-	if source != "posse" && kind != "turn_end" && kind != "usage_limit" && kind != "skill" {
-		payload = "{}"
-		if source == "codex" {
-			data, _ := json.Marshal(lead)
-			payload = string(data)
-		}
+	session := source + ":" + kept.SessionID
+	kept.Skill = skill
+	if source != "codex" {
+		kept.SessionID = ""
+	}
+	if source != "posse" && kind != "turn_end" && kind != "usage_limit" {
+		data, _ := json.Marshal(kept)
+		payload = string(data)
 	}
 	tx, err := db.beginTxWithRetry(ctx)
 	if err != nil {
@@ -124,7 +123,7 @@ func (db *DB) RecordHarnessEvent(ctx context.Context, source, kind, skill, proje
 	if err != nil {
 		return err
 	}
-	if err := applyHarnessEvent(ctx, tx, result, kind, source+":"+lead.SessionID, projectID, taskID, now); err != nil {
+	if err := applyHarnessEvent(ctx, tx, result, kind, session, projectID, taskID, now); err != nil {
 		return err
 	}
 	return tx.Commit()
