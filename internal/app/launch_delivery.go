@@ -153,6 +153,13 @@ func (s *Service) refillQueuedTasks(ctx context.Context, db *store.DB, project s
 			if full || budget == 0 {
 				continue
 			}
+			retry, err := db.LaunchRetry(ctx, queued.ID)
+			if err != nil {
+				return admitted, err
+			}
+			if time.Now().Before(retry.At) {
+				continue
+			}
 			if budget > 0 {
 				budget--
 			}
@@ -293,7 +300,10 @@ func (s *Service) admitQueuedTask(ctx context.Context, db *store.DB, home string
 	}
 
 	launchCtx := &axi.Context{Context: ctx}
-	launchErr := s.launchAdmittedTask(launchCtx, db, home, project, cfg, task, task.ID, task.Seq, intent, *plan, brief, resolution, plan.Delivery, task.ShortName, members, false)
+	launchErr := s.launchAdmittedTask(launchCtx, db, home, project, cfg, task, task.ID, task.Seq, intent, *plan, brief, resolution, plan.Delivery, task.ShortName, members, false, true)
+	if errors.Is(launchErr, errLaunchRequeued) {
+		return false, nil
+	}
 	finishErr := db.FinishAction(ctx, intent.ID, intent.ProcessID)
 	if launchErr != nil {
 		return false, launchErr

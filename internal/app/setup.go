@@ -1306,61 +1306,6 @@ func agentCLIName(kind string) string {
 	return kind
 }
 
-func integrationConfigRoot(kind string) (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	switch kind {
-	case "claude":
-		if path := os.Getenv("CLAUDE_CONFIG_DIR"); path != "" {
-			return path, nil
-		}
-		return filepath.Join(home, ".claude"), nil
-	case "codex":
-		if path := os.Getenv("CODEX_HOME"); path != "" {
-			return path, nil
-		}
-		return filepath.Join(home, ".codex"), nil
-	case "pi":
-		return filepath.Join(home, ".pi"), nil
-	case "omp":
-		return filepath.Join(home, ".omp"), nil
-	case "copilot":
-		return filepath.Join(home, ".copilot"), nil
-	case "devin":
-		configHome := os.Getenv("XDG_CONFIG_HOME")
-		if configHome == "" {
-			configHome = filepath.Join(home, ".config")
-		}
-		return filepath.Join(configHome, "devin"), nil
-	case "droid":
-		return filepath.Join(home, ".factory"), nil
-	case "kimi":
-		return filepath.Join(home, ".kimi-code"), nil
-	case "opencode":
-		return filepath.Join(home, ".config", "opencode"), nil
-	case "kilo":
-		return filepath.Join(home, ".config", "kilo"), nil
-	case "hermes":
-		return filepath.Join(home, ".hermes"), nil
-	case "qodercli":
-		return filepath.Join(home, ".qoder"), nil
-	case "qwen":
-		return filepath.Join(home, ".qwen"), nil
-	case "cursor":
-		return filepath.Join(home, ".cursor"), nil
-	case "mastracode":
-		return filepath.Join(home, ".mastracode"), nil
-	case "antigravity-cli":
-		return filepath.Join(home, ".gemini", "config"), nil
-	case "grok":
-		return filepath.Join(home, ".grok"), nil
-	default:
-		return "", fmt.Errorf("no integration config root for %s", kind)
-	}
-}
-
 func pluginLocation(data []byte, pluginID string) (string, bool) {
 	var decoded any
 	if json.Unmarshal(data, &decoded) != nil {

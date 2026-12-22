@@ -16,29 +16,6 @@ import (
 	setupassets "github.com/thanhbinh1905/posse/internal/setup"
 )
 
-func TestDevinConfigRootUsesXDGDefaultAndOverride(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("XDG_CONFIG_HOME", "")
-	got, err := integrationConfigRoot("devin")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := filepath.Join(home, ".config", "devin"); got != want {
-		t.Fatalf("default config root = %q, want %q", got, want)
-	}
-
-	configHome := filepath.Join(home, "custom-config")
-	t.Setenv("XDG_CONFIG_HOME", configHome)
-	got, err = integrationConfigRoot("devin")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := filepath.Join(configHome, "devin"); got != want {
-		t.Fatalf("overridden config root = %q, want %q", got, want)
-	}
-}
-
 func TestSetupPlanPreflightsHookJSONAndSkillPath(t *testing.T) {
 	root := t.TempDir()
 	claudeDir := filepath.Join(root, "claude")

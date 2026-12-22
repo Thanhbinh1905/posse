@@ -526,17 +526,6 @@ func workspaceSandboxWorktreePresent(path string) (bool, error) {
 	return true, nil
 }
 
-func addMemberWorktree(ctx context.Context, target repoTarget, worktree string) error {
-	ref, remote := sandboxDefaultRef(ctx, target)
-	if remote {
-		if _, err := gitFetch(ctx, target.Root, "origin"); err != nil {
-			return err
-		}
-	}
-	_, err := gitOutput(ctx, target.Root, "worktree", "add", "--detach", worktree, ref)
-	return err
-}
-
 // releaseWorkspaceSandbox preserves pre-scope cleanup for legacy plans. New scoped
 // Tasks reset selected Members and remove clean legacy extras without resetting them.
 func releaseWorkspaceSandbox(ctx context.Context, db *store.DB, project store.Project, task store.Task, clean string, removeSandbox func(context.Context, string, string) error) error {

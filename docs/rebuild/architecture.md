@@ -26,9 +26,11 @@ The target is 42,000 production lines or fewer.
 
 | State | Meaning | Enters from | Leaves to |
 |---|---|---|---|
-| `queued` | Admitted, no Sandbox yet | `posse start` | `active` (launch action), `closed` (discarded before launch) |
-| `active` | Holds a Sandbox and usually a Worker pane | `queued` | `closed` |
+| `queued` | Admitted, no Sandbox yet | `posse start`, `active` (a launch that timed out on a file lock before its pane opened) | `active` (launch action), `closed` (discarded before launch) |
+| `active` | Holds a Sandbox and usually a Worker pane | `queued` | `closed`, `queued` (a launch that timed out on a file lock before its pane opened) |
 | `closed` | Sandbox and per-Task state deleted | `active` or `queued` | nothing; a closed Task never reopens |
+
+A launch that times out on a file lock before its pane opens returns to `queued`. It retries after 2, 4, 8 and up to 60 seconds, and raises one `task_stuck` Notice after 5 failed starts.
 
 `close_reason` is `merged`, `reported` or `discarded`. A Change Task closes `merged` automatically when its last delivery merges. A Research or Review Task closes `reported` when the Lead runs `posse close`. Any Task closes `discarded` through the discard rule of section 8.
 

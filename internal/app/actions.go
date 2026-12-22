@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
@@ -76,6 +77,13 @@ func (s *Service) startTaskActionWithInitialStep(ctx context.Context, db *store.
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
+}
+
+func actionStartFailure(err error) error {
+	if store.IsOnlyBusy(err) {
+		return cli.Fail("store_busy", "the command did not start: "+err.Error()).WithRetry(true)
+	}
+	return cli.Fail("intent_active", "Task already has an unfinished command: "+err.Error()).WithRetry(true)
 }
 
 func processAlive(processID int) bool {
