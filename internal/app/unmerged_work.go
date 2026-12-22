@@ -16,8 +16,11 @@ func (s *Service) unmergedWork(ctx context.Context, project store.Project, task 
 	if project.Kind == store.ProjectKindWorkspace || task.Type == "review" || task.Type == "change" && task.PRURL != "" {
 		return "Task may hold work beyond its base", nil
 	}
-	if task.WorktreePath == "" || task.BaseRef == "" {
-		return "Task has no recorded Sandbox or base ref", nil
+	if task.WorktreePath == "" {
+		return "Task has no recorded Sandbox", nil
+	}
+	if task.BaseRef == "" {
+		return "Task base ref is unknown: " + taskTargetBranch(project, task), nil
 	}
 	if _, err := os.Stat(task.WorktreePath); err != nil {
 		if os.IsNotExist(err) {
@@ -25,7 +28,10 @@ func (s *Service) unmergedWork(ctx context.Context, project store.Project, task 
 		}
 		return "", err
 	}
-	baseRef, err := currentTaskBaseRef(ctx, project, task)
+	baseRef, err := sandboxTargetRef(ctx, task.WorktreePath, task.BaseRef)
+	if errors.Is(err, errSandboxTargetMissing) {
+		return "Task base ref is unknown: " + task.BaseRef, nil
+	}
 	if err != nil {
 		return "", err
 	}
@@ -91,28 +97,6 @@ func localBranchContainedInTarget(ctx context.Context, project store.Project, ta
 		}
 	}
 	return false, nil
-}
-
-func currentTaskBaseRef(ctx context.Context, project store.Project, task store.Task) (string, error) {
-	if task.BaseRef != project.DefaultBranch {
-		return task.BaseRef, nil
-	}
-	remoteRef := "refs/remotes/origin/" + project.DefaultBranch
-	if _, err := gitOutput(ctx, task.WorktreePath, "rev-parse", "--verify", "--quiet", remoteRef+"^{commit}"); err != nil {
-		if gitRefMissing(err) {
-			return task.BaseRef, nil
-		}
-		return "", err
-	}
-	if _, err := gitOutput(ctx, task.WorktreePath, "merge-base", "--is-ancestor", task.BaseRef, remoteRef); err == nil {
-		return remoteRef, nil
-	} else {
-		var exit *exec.ExitError
-		if errors.As(err, &exit) && exit.ExitCode() == 1 {
-			return task.BaseRef, nil
-		}
-		return "", err
-	}
 }
 
 func (s *Service) failedTaskEmpty(ctx context.Context, db *store.DB, project store.Project, task store.Task) (bool, error) {

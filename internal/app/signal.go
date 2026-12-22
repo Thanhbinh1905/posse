@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -311,7 +312,16 @@ func (s *Service) doneFacts(ctx context.Context, db *store.DB, project store.Pro
 		}
 		heads[m.name] = head
 		ahead, err := commitsAhead(ctx, m.worktree, m.base, "HEAD")
-		if err != nil || ahead == 0 {
+		if err != nil {
+			fact := "commit_count_unknown"
+			if errors.Is(err, errSandboxTargetMissing) {
+				fact = "base_unknown"
+			}
+			add(fact)
+			noCommits = false
+			continue
+		}
+		if ahead == 0 {
 			continue
 		}
 		noCommits = false

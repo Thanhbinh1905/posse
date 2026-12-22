@@ -71,6 +71,32 @@ func taskCheckoutBase(ctx context.Context, root string, task store.Task, member,
 	return commit, nil
 }
 
+var errSandboxTargetMissing = errors.New("Sandbox target ref is missing")
+
+func sandboxTargetRef(ctx context.Context, worktree, target string) (string, error) {
+	if strings.HasPrefix(target, "refs/") {
+		if _, err := gitOutput(ctx, worktree, "rev-parse", "--verify", "--quiet", target+"^{commit}"); err == nil {
+			return target, nil
+		} else if !gitRefMissing(err) {
+			return "", err
+		}
+		return "", fmt.Errorf("%w: %s", errSandboxTargetMissing, target)
+	}
+	for _, ref := range []string{"refs/heads/" + target, "refs/remotes/origin/" + target} {
+		if _, err := gitOutput(ctx, worktree, "rev-parse", "--verify", "--quiet", ref+"^{commit}"); err == nil {
+			return ref, nil
+		} else if !gitRefMissing(err) {
+			return "", err
+		}
+	}
+	if _, err := gitOutput(ctx, worktree, "rev-parse", "--verify", "--quiet", target+"^{commit}"); err == nil {
+		return target, nil
+	} else if !gitRefMissing(err) {
+		return "", err
+	}
+	return "", fmt.Errorf("%w: %s", errSandboxTargetMissing, target)
+}
+
 func defaultBranchBase(ctx context.Context, project store.Project) (string, error) {
 	originRef := "refs/remotes/origin/" + project.DefaultBranch
 	localRef := "refs/heads/" + project.DefaultBranch
@@ -110,6 +136,12 @@ func defaultBranchBase(ctx context.Context, project store.Project) (string, erro
 // the repository's default branch with no commit yet, every commit on HEAD is
 // ahead of it; any other missing base is an error.
 func commitsAheadOfBase(ctx context.Context, worktree, base string) (string, error) {
+	resolved, resolveErr := sandboxTargetRef(ctx, worktree, base)
+	if resolveErr == nil {
+		base = resolved
+	} else if !errors.Is(resolveErr, errSandboxTargetMissing) {
+		return "", resolveErr
+	}
 	_, err := gitOutput(ctx, worktree, "rev-parse", "--verify", "--quiet", base+"^{commit}")
 	if err == nil {
 		return gitOutput(ctx, worktree, "rev-list", "--count", base+"..HEAD")
