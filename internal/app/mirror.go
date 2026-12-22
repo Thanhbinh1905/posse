@@ -59,7 +59,7 @@ func ensureRepositoryMirror(ctx context.Context, home string, project store.Proj
 		return "", err
 	}
 	repo.OriginHost = originHost(ctx, repo.Root)
-	delivery := mirrorDelivery(project, cfg, repo)
+	delivery := mirrorDelivery(ctx, project, cfg, repo)
 	if err := config.ValidateDelivery(delivery); err != nil {
 		return "", err
 	}
@@ -139,7 +139,7 @@ func (s *Service) migrateGreenhouseMirrorHooks(ctx context.Context, home string,
 			return err
 		}
 		for _, target := range targets {
-			if mirrorDelivery(project, cfg, target) != "greenhouse" {
+			if mirrorDelivery(ctx, project, cfg, target) != "greenhouse" {
 				continue
 			}
 			mirror := filepath.Join(home, "mirrors", project.Name, target.Name+".git")

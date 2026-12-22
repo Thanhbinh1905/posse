@@ -199,9 +199,13 @@ func projectMergeMode(ctx context.Context, project store.Project, cfg config.Con
 	return memberMergeMode(cfg, "", originHost(ctx, project.Root))
 }
 
-func mirrorDelivery(project store.Project, cfg config.Config, target repoTarget) string {
+func mirrorDelivery(ctx context.Context, project store.Project, cfg config.Config, target repoTarget) string {
 	if project.Kind == store.ProjectKindWorkspace {
-		return memberMergeMode(cfg, target.Name, target.OriginHost)
+		remote := target.OriginHost
+		if remote == "" {
+			remote = originHost(ctx, target.Root)
+		}
+		return memberMergeMode(cfg, target.Name, remote)
 	}
 	return cfg.Defaults.Delivery
 }
