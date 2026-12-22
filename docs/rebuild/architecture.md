@@ -135,7 +135,7 @@ I1, I2 and I3 guard later steps: merge, close and start. A `done` that names a w
 posse _event <source> <name>        # JSON payload on stdin, or Codex notify JSON as the last argument
 ```
 
-`<source>` is `claude`, `codex`, `pi`, `opencode` or `herdr`. The launch environment carries `POSSE_HOME`, `POSSE_PROJECT` and `POSSE_TASK` (absent for the Lead). `posse _event` maps the payload to one Posse event, inserts one `events` row and exits 0 in every case, so a failing hook can never block a harness. Its only output is the nudge of section 1. A malformed payload gets kind `unknown`. `data_json` keeps the payload only for `turn_end`, `usage_limit` and `skill`, and `session_id` for every event of a Codex Lead; other hook events store `{}`. If the database stays locked for 1 second, a detached `posse _event` keeps trying to insert the row for about a minute, and the hook returns.
+`<source>` is `claude`, `codex`, `pi`, `opencode` or `herdr`. The launch environment carries `POSSE_HOME`, `POSSE_PROJECT` and `POSSE_TASK` (absent for the Lead). `posse _event` maps the payload to one Posse event, inserts one `events` row and exits 0 in every case, so a failing hook can never block a harness. Its only output is the nudge of section 1. A malformed payload gets kind `unknown`. `data_json` keeps the payload only for `turn_end`, `usage_limit` and `skill`, and `session_id` for every event of a Codex Lead; other hook events store `{}`.
 
 The event set:
 

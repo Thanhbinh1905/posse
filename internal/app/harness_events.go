@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
-	"syscall"
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/harness"
@@ -52,49 +50,12 @@ func (s *Service) RunEvent(input io.Reader, args []string) int {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	project, task := os.Getenv("POSSE_PROJECT"), os.Getenv("POSSE_TASK")
-	if nudge := harness.Nudge(source, name, raw); kind == "turn_end" && task != "" && nudge != "" && os.Getenv(eventRetryEnv) == "" {
+	if nudge := harness.Nudge(source, name, raw); kind == "turn_end" && task != "" && nudge != "" {
 		if claimed, _ := db.ClaimNudge(ctx, source, project, task, pane); claimed {
 			fmt.Print(nudge)
 			return 0
 		}
 	}
-	err = db.RecordHarnessEvent(ctx, source, kind, skill, project, task, pane, string(raw))
-	if os.Getenv(eventRetryEnv) == "" {
-		if store.IsBusy(err) && posseExecutable(executablePath) {
-			_ = retryEventDetached(args, raw)
-		}
-		return 0
-	}
-	for range 60 {
-		if !store.IsBusy(err) {
-			break
-		}
-		retryCtx, cancel := context.WithTimeout(context.Background(), time.Second)
-		err = db.RecordHarnessEvent(retryCtx, source, kind, skill, project, task, pane, string(raw))
-		cancel()
-	}
+	_ = db.RecordHarnessEvent(ctx, source, kind, skill, project, task, pane, string(raw))
 	return 0
-}
-
-const eventRetryEnv = "POSSE_EVENT_RETRY"
-
-// retryEventDetached records the event in a new session, because a harness
-// stops a hook after 2 seconds and a write lock can last longer.
-func retryEventDetached(args []string, raw []byte) error {
-	input, err := os.CreateTemp("", "posse-event-*")
-	if err != nil {
-		return err
-	}
-	defer input.Close()
-	defer os.Remove(input.Name())
-	if _, err := input.Write(raw); err != nil {
-		return err
-	}
-	if _, err := input.Seek(0, io.SeekStart); err != nil {
-		return err
-	}
-	retry := exec.Command(executablePath, append([]string{"_event"}, args...)...)
-	retry.Env, retry.Stdin = append(os.Environ(), eventRetryEnv+"=1"), input
-	retry.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	return retry.Start()
 }
