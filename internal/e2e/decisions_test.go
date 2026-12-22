@@ -173,14 +173,15 @@ func TestWorkerQuestionAnsweredByTheLead(t *testing.T) {
 	f := newContractFixture(t, "local")
 	stopBackgroundWatch(t, f.prLifecycleFixture)
 	task := f.start(t, "t1", "change", "")
-	// A redirect that expired before submission is withdrawn with the Signal, not printed.
+	// A redirect that expired before submission is withdrawn, also by a refused Signal.
 	f.withDB(t, func(db *store.DB, project store.Project) {
 		if _, err := db.ExecContext(context.Background(), `INSERT INTO messages(task_id,body,created_at,status,claim_token,claimed_at) SELECT id,'Expired redirect',1,'interrupting','gone',1 FROM tasks WHERE project_id=? AND seq=1`, project.ID); err != nil {
 			t.Fatal(err)
 		}
 	})
-	if out := f.ok(t, task.Worktree, f.workerEnv(t, task), "signal", "ask", "Which file name should the change use?"); strings.Contains(out, "Expired redirect") {
-		t.Fatalf("Signal printed an expired redirect:\n%s", out)
+	out, err := f.command(t, task.Worktree, f.workerEnv(t, task), "signal", "ask", "Which file?", "--findings", "/no/such/file")
+	if err == nil || strings.Contains(out, "Expired redirect") {
+		t.Fatalf("Signal was not refused, or printed an expired redirect: %v\n%s", err, out)
 	}
 	f.withDB(t, func(db *store.DB, project store.Project) {
 		var status string
@@ -188,13 +189,14 @@ func TestWorkerQuestionAnsweredByTheLead(t *testing.T) {
 			t.Fatalf("expired redirect = %q, %v; want withdrawn", status, err)
 		}
 	})
+	f.ok(t, task.Worktree, f.workerEnv(t, task), "signal", "ask", "Which file name should the change use?")
 	f.idle(t, task)
 	decision := f.pendingDecision(t, "question")
 	if decision.Question != "Which file name should the change use?" || len(decision.Options) != 0 {
 		t.Fatalf("question Decision = %#v", decision)
 	}
 	answer := "Use answer.txt\n\n```go\nconst answer = \"quoted\"\n```\nTiếng Việt: đầy đủ nội dung. " + strings.Repeat("answer ", 190)
-	out := f.ok(t, f.repo, f.leadEnv, "decide", strconv.FormatInt(decision.ID, 10), answer)
+	out = f.ok(t, f.repo, f.leadEnv, "decide", strconv.FormatInt(decision.ID, 10), answer)
 	if !strings.Contains(out, "answer_actor: lead") {
 		t.Fatalf("Lead answer was not recorded as the Lead's:\n%s", out)
 	}
@@ -209,8 +211,7 @@ func TestWorkerQuestionAnsweredByTheLead(t *testing.T) {
 		}
 	})
 	answer = fmt.Sprintf("Answer to your question (Decision #%d): %s", decision.ID, answer)
-	// Issues #1935 and #1944: a cut status output consumes nothing, and a Worker
-	// that gives up receives the waiting answer instead of recording a failure.
+	// However its output is cut, status consumes nothing; only a delivery does.
 	worker := f.workerEnv(t, task)
 	piped := exec.Command("sh", "-c", f.binary+" status t1 | tail -c 200")
 	piped.Dir, piped.Env = task.Worktree, worker

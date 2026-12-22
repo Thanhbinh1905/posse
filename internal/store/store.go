@@ -1725,12 +1725,16 @@ func (db *DB) TakeInstructions(ctx context.Context, task Task, leaseBefore int64
 		return err
 	}
 	defer tx.Rollback()
-	return takeInstructionsTx(ctx, tx, task, leaseBefore, time.Now().UnixMilli())
+	if err := takeInstructionsTx(ctx, tx, task, leaseBefore, time.Now().UnixMilli()); err != nil {
+		return err
+	}
+	// An expired redirect stays withdrawn even if a later check refuses the Signal.
+	return tx.Commit()
 }
 
 // takeInstructionsTx commits tx when it delivers messages. An expired claim is
 // taken like a queued message; an expired submission stays uncertain, and an
-// expired interrupt is withdrawn, committing with the caller's transaction.
+// expired interrupt is withdrawn.
 func takeInstructionsTx(ctx context.Context, tx *writeTx, task Task, leaseBefore, now int64) error {
 	var held bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM messages WHERE task_id=? AND status IN ('claimed','interrupting','submitting') AND claimed_at>?)`, task.ID, leaseBefore).Scan(&held); err != nil {
