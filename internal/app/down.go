@@ -252,7 +252,7 @@ func (s *Service) teardownTasksForDown(ctx context.Context, db *store.DB, projec
 		if err := db.CloseTask(ctx, task.ID, store.ClosedDiscarded); err != nil {
 			return nil, err
 		}
-		tornDown = append(tornDown, taskIDString(task.Seq))
+		tornDown = append(tornDown, axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: "torn-down"}})
 	}
 	cfg, err := s.prepareProject(ctx, db, project)
 	if err != nil {

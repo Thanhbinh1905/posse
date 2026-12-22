@@ -130,8 +130,7 @@ func (s *Service) decide(ctx *axi.Context, args []string) error {
 		if task, err = db.TaskByID(ctx.Context, project.ID, task.ID); err != nil {
 			return err
 		}
-		keepBranch := strings.HasPrefix(decision.Origin, "discard-keep:")
-		result, err := s.teardownTask(ctx.Context, db, project, cfg, task, true, decision.UserQuote, teardownOptions{keepBranch: &keepBranch})
+		result, err := s.teardownTask(ctx.Context, db, project, cfg, task, true, decision.UserQuote, teardownOptions{keepBranch: keepBranchOption(strings.HasPrefix(decision.Origin, "discard-keep:"))})
 		if err != nil {
 			return err
 		}

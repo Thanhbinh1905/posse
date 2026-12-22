@@ -531,10 +531,9 @@ func (s *Service) closeTask(ctx *axi.Context, args []string) error {
 			if err != nil {
 				return err
 			}
-			keepBranch := parsed.Bool("keep-branch")
-			return raiseDiscardDecision(ctx.Context, db, project, task, work, keepBranch)
+			return raiseDiscardDecision(ctx.Context, db, project, task, work, parsed.Bool("keep-branch"))
 		}
-		result, err := s.teardownTask(ctx.Context, db, project, cfg, task, true, quote, teardownOptions{keepBranch: keepBranchOption(parsed)})
+		result, err := s.teardownTask(ctx.Context, db, project, cfg, task, true, quote, teardownOptions{keepBranch: keepBranchOption(parsed.Bool("keep-branch"))})
 		if err != nil {
 			return err
 		}
@@ -570,7 +569,7 @@ func (s *Service) closeTask(ctx *axi.Context, args []string) error {
 	if inPlace && !task.Done() {
 		preserveQuote = quote
 	}
-	result, _, err := s.teardownTaskAndWait(ctx.Context, db, project, cfg, task, preserveQuote, teardownOptions{keepBranch: keepBranchOption(parsed)})
+	result, _, err := s.teardownTaskAndWait(ctx.Context, db, project, cfg, task, preserveQuote, teardownOptions{keepBranch: keepBranchOption(parsed.Bool("keep-branch"))})
 	if cli.Is(err, "teardown_in_progress") {
 		return ctx.Print(axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: "teardown_in_progress"}})
 	}
@@ -618,8 +617,7 @@ type teardownOptions struct {
 	keepPullRequests bool
 }
 
-func keepBranchOption(parsed parsedArgs) *bool {
-	keepBranch := parsed.Bool("keep-branch")
+func keepBranchOption(keepBranch bool) *bool {
 	if !keepBranch {
 		return nil
 	}
