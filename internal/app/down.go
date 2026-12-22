@@ -326,7 +326,7 @@ func (s *Service) downPlan(ctx *axi.Context) error {
 		if task.State == store.StateQueued || task.Merged() || reportedTask(task) || plan != nil && plan.Execution.Mode == "in-place" {
 			continue
 		}
-		work, err := s.unmergedWork(ctx.Context, project, task)
+		work, err := s.unmergedWork(ctx.Context, db, project, task)
 		if err != nil {
 			return err
 		}

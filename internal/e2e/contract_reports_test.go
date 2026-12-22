@@ -182,6 +182,17 @@ func TestContractResearchReport(t *testing.T) {
 	}
 }
 
+func TestFailedReviewClosesWithoutDiscard(t *testing.T) {
+	t.Parallel()
+	f := newContractFixture(t, "local")
+	author := f.start(t, "t1", "change", "")
+	f.commit(t, author, "change.txt")
+	f.done(t, author)
+	review := f.start(t, "t2", "review", "review_of: t1\n")
+	f.ok(t, review.Worktree, f.workerEnv(t, review), "signal", "fail", "Review could not be completed")
+	f.ok(t, f.repo, f.leadEnv, "close", "t2")
+}
+
 func TestContractReviewVerdictBlocksMerge(t *testing.T) {
 	t.Parallel()
 	f := newContractFixture(t, "local")

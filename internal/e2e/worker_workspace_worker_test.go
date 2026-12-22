@@ -309,6 +309,101 @@ func TestWorkspaceProjectWorkerUsesOrderedSubworkspaceAndTeardown(t *testing.T) 
 	leadEnv = setEnv(leadEnv, "HERDR_PANE_ID", workspaceProject.LeadPaneID)
 	leadEnv = setEnv(leadEnv, "HERDR_WORKSPACE_ID", workspaceProject.HerdrWorkspaceID)
 	assertGroupedOrder()
+	db, err = store.Open(f.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := declareForTest(context.Background(), db, task.ID, "done"); err != nil {
+		t.Fatal(err)
+	}
+	if err := declareForTest(context.Background(), db, secondTask.ID, "failed"); err != nil {
+		t.Fatal(err)
+	}
+	repos, err := db.TaskRepos(context.Background(), secondTask.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(context.Background(), `DELETE FROM task_members WHERE task_id=?`, secondTask.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	command := exec.Command(f.binary, "close", "t2")
+	command.Dir, command.Env = workspaceRoot, leadEnv
+	if output, err := command.CombinedOutput(); err == nil || !strings.Contains(string(output), "no members") {
+		t.Fatalf("close accepted a Workspace Task with no listed members: err=%v output=%s", err, output)
+	}
+	db, err = store.Open(f.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CreateTaskRepos(context.Background(), secondTask.ID, repos); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(context.Background(), `UPDATE task_members SET target_branch='' WHERE task_id=?`, secondTask.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	command = exec.Command(f.binary, "close", "t2")
+	command.Dir, command.Env = workspaceRoot, leadEnv
+	if output, err := command.CombinedOutput(); err == nil || !strings.Contains(string(output), "backend") {
+		t.Fatalf("close accepted a Workspace member with no target: err=%v output=%s", err, output)
+	}
+	db, err = store.Open(f.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(context.Background(), `UPDATE task_members SET target_branch='main' WHERE task_id=?`, secondTask.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	rootWork := filepath.Join(secondTask.WorktreePath, "root-work.txt")
+	if err := os.WriteFile(rootWork, []byte("root work\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if output, err := func() (string, error) {
+		command := exec.Command(f.binary, "close", "t2")
+		command.Dir, command.Env = workspaceRoot, leadEnv
+		result, err := command.CombinedOutput()
+		return string(result), err
+	}(); err == nil || !strings.Contains(output, "root-work.txt") {
+		t.Fatalf("close accepted workspace-root work: err=%v output=%s", err, output)
+	}
+	if _, err := os.Stat(rootWork); err != nil {
+		t.Fatalf("refused close lost workspace-root work: %v", err)
+	}
+	if err := os.Remove(rootWork); err != nil {
+		t.Fatal(err)
+	}
+	memberRoot := filepath.Join(workspaceRoot, "backend")
+	gitTest(t, f.env, memberRoot, "fetch", "origin", "main")
+	gitTest(t, f.env, memberRoot, "update-ref", "-d", "refs/heads/main")
+	if ref := strings.TrimSpace(gitTest(t, f.env, memberRoot, "rev-parse", "--verify", "refs/remotes/origin/main")); ref == "" {
+		t.Fatal("origin/main missing after removing local target")
+	}
+	if output := runPosse(t, f.binary, workspaceRoot, leadEnv, "close", "t2"); !strings.Contains(output, "state: torn-down") {
+		t.Fatalf("empty Workspace Task did not close: %s", output)
+	}
+	if err := os.Remove(filepath.Join(task.WorktreePath, ".posse-e2e-agent-exit")); err != nil {
+		t.Fatal(err)
+	}
+	memberWork := filepath.Join(task.WorktreePath, "backend", "unmerged.txt")
+	if err := os.WriteFile(memberWork, []byte("unmerged\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	command = exec.Command(f.binary, "close", "t1")
+	command.Dir, command.Env = workspaceRoot, leadEnv
+	if output, err := command.CombinedOutput(); err == nil || !strings.Contains(string(output), "backend") {
+		t.Fatalf("close accepted Workspace work in one member: err=%v output=%s", err, output)
+	}
+	if err := os.Remove(memberWork); err != nil {
+		t.Fatal(err)
+	}
 	runPosse(t, f.binary, workspaceRoot, leadEnv, "close", "t1", "--discard", "--quote", "User approved the Workspace Project child teardown test")
 	for _, workspace := range f.snapshot(t).Workspaces {
 		if workspace.WorkspaceID == originalWorkspaceID {
