@@ -188,8 +188,8 @@ func (s *Service) planRepositoryTaskMember(ctx context.Context, db *store.DB, pr
 	member.MirrorDelivery = memberMergeMode(cfg, "", remote)
 	member.MergeMode = member.MirrorDelivery
 	if brief.Delivery != "" {
-		if !userChoice && brief.Delivery == "local" && member.MergeMode != "local" {
-			return nil, "", cli.Fail("brief_invalid", fmt.Sprintf("delivery %s would loosen this Member from %s", brief.Delivery, member.MergeMode), "Remove delivery or tighten it")
+		if !userChoice && mergeRank[brief.Delivery] < mergeRank[member.MergeMode] {
+			return nil, "", cli.Fail("brief_invalid", fmt.Sprintf("delivery %s would loosen member %s from %s", brief.Delivery, repo.Name, member.MergeMode), "Remove delivery or tighten it")
 		}
 		member.MergeMode = brief.Delivery
 	}
