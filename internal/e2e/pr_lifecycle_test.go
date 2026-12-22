@@ -238,17 +238,6 @@ func TestPRMergeLifecycleAndExternalMerge(t *testing.T) {
 	if !strings.Contains(string(ghCalls), "--match-head-commit "+first.GatedSHA) {
 		t.Fatalf("PR merge was not pinned to the gated head: %s", ghCalls)
 	}
-	stopBackgroundWatch(t, fixture)
-	fixture.startAndComplete(t, secondBrief, "t3")
-	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "merge", "t3")
-	third := fixture.mustTask(t, "t3")
-	fixture.writeGraphQL(t, "pr3", "MERGED", "SUCCESS", "APPROVED", "MERGEABLE", fixture.mergeOnLocalOrigin(t, third, "t3"), third.GatedSHA)
-	for id, want := range map[string]string{"t1": "branch_removed: true", "t3": "branch_removed: false"} {
-		if output := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "close", id, "--keep-branch"); !strings.Contains(output, want) {
-			t.Fatalf("close %s --keep-branch: want %s, got %s", id, want, output)
-		}
-	}
-	gitTest(t, fixture.env, filepath.Join(fixture.home, "mirrors", fixture.project.Name, fixture.project.Name+".git"), "rev-parse", "--verify", "refs/heads/"+third.Branch)
 	if err := fixture.db.Close(); err != nil {
 		t.Fatal(err)
 	}

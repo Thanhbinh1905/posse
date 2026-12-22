@@ -400,8 +400,7 @@ type projectPreparationOptions struct {
 	deliverMessages                 bool
 	watchObservation                bool
 	teardownTask                    *int64
-	// closesTeardownTask leaves teardownTask to the caller, which tears it down with its own flags.
-	closesTeardownTask bool
+	closesTeardownTask              bool
 	// admitted is set once the watch pass finished its queue refill or moved a
 	// queued Task out of the queue.
 	admitted *bool

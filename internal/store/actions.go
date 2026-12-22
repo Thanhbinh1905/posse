@@ -100,13 +100,6 @@ func (db *DB) ActionByTask(ctx context.Context, taskID int64) (Action, error) {
 	return intent, err
 }
 
-// TeardownKeptBranch reports whether the Task's latest Teardown was told to keep its branch.
-func (db *DB) TeardownKeptBranch(ctx context.Context, taskID int64) (bool, error) {
-	var kept bool
-	err := db.QueryRowContext(ctx, `SELECT COALESCE((SELECT json_extract(payload_json,'$.keep_branch') FROM actions WHERE task_id=? AND command='teardown' ORDER BY id DESC LIMIT 1),0)`, taskID).Scan(&kept)
-	return kept, err
-}
-
 func (db *DB) Actions(ctx context.Context, projectID int64) ([]Action, error) {
 	rows, err := db.QueryContext(ctx, `SELECT id,project_id,task_id,command,step,owner_pid,owner_boot_id,owner_start_time,updated_at,payload_json FROM actions WHERE state='pending' AND project_id=? ORDER BY updated_at,id`, projectID)
 	if err != nil {

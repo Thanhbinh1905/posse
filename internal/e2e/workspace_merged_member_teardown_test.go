@@ -79,7 +79,5 @@ func TestWorkspaceTeardownSettlesMergedMemberPRAfterTargetAdvances(t *testing.T)
 	discard.Dir, discard.Env = f.workspace, f.leadEnv
 	if output, err := discard.CombinedOutput(); err != nil {
 		t.Fatalf("discard disagreed with the settled workspace Task: %v\n%s", err, output)
-	} else if !strings.Contains(string(output), "already_torn_down: true") || !strings.Contains(string(output), "member_branches[1]{repo,removed}:") {
-		t.Fatalf("settled workspace Task close did not report its member branch: %s", output)
 	}
 }

@@ -496,8 +496,7 @@ func (s *Service) closeTask(ctx *axi.Context, args []string) error {
 			return err
 		}
 		fields := axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: "torn-down"}, {Key: "already_torn_down", Value: true}}
-		fields = appendBranchState(ctx.Context, db, project, task, fields)
-		return ctx.Print(fields)
+		return ctx.Print(appendBranchState(ctx.Context, db, project, task, fields))
 	}
 	if task.State == store.StateQueued {
 		if err := db.CloseTask(ctx.Context, task.ID, store.ClosedDiscarded); err != nil {
@@ -538,9 +537,7 @@ func (s *Service) closeTask(ctx *axi.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		fields := axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: "torn-down"}, {Key: "closed_panes", Value: result.Panes.Closed}, {Key: "foreign_panes", Value: result.Panes.Foreign}}
-		fields = append(appendBranchState(ctx.Context, db, project, task, fields), axi.Field{Key: "remote_branch_removed", Value: result.RemoteBranchRemoved})
-		return ctx.Print(withTeardownDetails(fields, result))
+		return ctx.Print(withTeardownDetails(append(appendBranchState(ctx.Context, db, project, task, axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: "torn-down"}, {Key: "closed_panes", Value: result.Panes.Closed}, {Key: "foreign_panes", Value: result.Panes.Foreign}}), axi.Field{Key: "remote_branch_removed", Value: result.RemoteBranchRemoved}), result))
 	}
 	if !inPlace && !task.Merged() && !task.Done() && !(task.Type == "review" && (task.Declared == "fail" || task.AgentStatus == store.AgentStatusNoPane || task.AgentStatus == store.AgentStatusNoAgent)) {
 		empty, err := s.failedTaskEmpty(ctx.Context, db, project, task)
@@ -570,40 +567,31 @@ func (s *Service) closeTask(ctx *axi.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	fields := axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: "torn-down"}, {Key: "closed_panes", Value: result.Panes.Closed}, {Key: "foreign_panes", Value: result.Panes.Foreign}}
-	fields = append(appendBranchState(ctx.Context, db, project, task, fields), axi.Field{Key: "remote_branch_removed", Value: result.RemoteBranchRemoved})
-	return ctx.Print(withTeardownDetails(fields, result))
+	return ctx.Print(withTeardownDetails(append(appendBranchState(ctx.Context, db, project, task, axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: "torn-down"}, {Key: "closed_panes", Value: result.Panes.Closed}, {Key: "foreign_panes", Value: result.Panes.Foreign}}), axi.Field{Key: "remote_branch_removed", Value: result.RemoteBranchRemoved}), result))
 }
 
-// appendBranchState reports from Git which Task branches are gone, whoever removed
-// them. A repository that cannot be read is left out, and so is the total.
+// appendBranchState reports from Git which Task branches are gone; it leaves out what it cannot read.
 func appendBranchState(ctx context.Context, db *store.DB, project store.Project, task store.Task, fields axi.Object) axi.Object {
 	if task.Branch == "" {
 		return fields
 	}
-	roots, names := []string{taskRepositoryRoot(project, task)}, []string{""}
+	members := []memberMerge{{target: repoTarget{Root: taskRepositoryRoot(project, task)}}}
 	if project.Kind == store.ProjectKindWorkspace {
-		members, err := workspaceMembers(ctx, db, project, task)
-		if err != nil {
+		var err error
+		if members, err = workspaceMembers(ctx, db, project, task); err != nil {
 			return fields
 		}
-		roots, names = nil, nil
-		for _, member := range members {
-			roots, names = append(roots, member.target.Root), append(names, member.repo.Repo)
-		}
 	}
-	removed, unread := false, false
-	var rows []any
-	for i, root := range roots {
-		_, err := gitOutput(ctx, root, "rev-parse", "--verify", "--quiet", "refs/heads/"+task.Branch+"^{commit}")
+	removed, rows := false, []any(nil)
+	for _, member := range members {
+		_, err := gitOutput(ctx, member.target.Root, "rev-parse", "--verify", "--quiet", "refs/heads/"+task.Branch+"^{commit}")
 		if err != nil && !gitRefMissing(err) {
-			unread = true
 			continue
 		}
 		removed = removed || err != nil
-		rows = append(rows, axi.Object{{Key: "repo", Value: names[i]}, {Key: "removed", Value: err != nil}})
+		rows = append(rows, axi.Object{{Key: "repo", Value: member.repo.Repo}, {Key: "removed", Value: err != nil}})
 	}
-	if !unread {
+	if len(rows) == len(members) {
 		fields = append(fields, axi.Field{Key: "branch_removed", Value: removed})
 	}
 	if project.Kind == store.ProjectKindWorkspace {
@@ -627,9 +615,8 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 		option = options[0]
 	}
 	keepBranch := option.keepBranch
-	if len(options) == 0 {
-		// An automatic retry keeps what an unfinished close was told to keep.
-		if keepBranch, returnErr = db.TeardownKeptBranch(ctx, task.ID); returnErr != nil {
+	if len(options) == 0 { // An automatic retry keeps what the latest unfinished close was told to keep.
+		if returnErr = db.QueryRowContext(ctx, `SELECT COALESCE((SELECT json_extract(payload_json,'$.keep_branch') FROM actions WHERE task_id=? AND command='teardown' ORDER BY id DESC LIMIT 1),0)`, task.ID).Scan(&keepBranch); returnErr != nil {
 			return result, returnErr
 		}
 	}
