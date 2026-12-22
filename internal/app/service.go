@@ -355,8 +355,12 @@ func (s *Service) prepareProject(ctx context.Context, db *store.DB, project stor
 	return s.prepareProjectMode(ctx, db, project, true, true)
 }
 
-func (s *Service) prepareTaskProject(ctx context.Context, db *store.DB, project store.Project, taskID int64) (config.Config, error) {
-	return s.prepareProjectWithOptions(ctx, db, project, projectPreparationOptions{allowRecovery: true, pollRepositories: true, allowRunningLeadNetworkRecovery: true, deliverMessages: true, teardownTask: &taskID})
+func (s *Service) prepareTaskProject(ctx context.Context, db *store.DB, project store.Project, taskID int64, skipTeardown ...int64) (config.Config, error) {
+	options := projectPreparationOptions{allowRecovery: true, pollRepositories: true, allowRunningLeadNetworkRecovery: true, deliverMessages: true, teardownTask: &taskID}
+	if len(skipTeardown) > 0 {
+		options.skipTeardownTask = &skipTeardown[0]
+	}
+	return s.prepareProjectWithOptions(ctx, db, project, options)
 }
 
 func (s *Service) prepareTaskProjectInspection(ctx context.Context, db *store.DB, project store.Project, taskID int64) (config.Config, error) {
@@ -400,6 +404,7 @@ type projectPreparationOptions struct {
 	deliverMessages                 bool
 	watchObservation                bool
 	teardownTask                    *int64
+	skipTeardownTask                *int64
 	// admitted is set once the watch pass finished its queue refill or moved a
 	// queued Task out of the queue.
 	admitted *bool
@@ -584,7 +589,7 @@ func (s *Service) prepareProjectWithOptions(ctx context.Context, db *store.DB, p
 	}
 	if herdrReady {
 		if options.pollRepositories {
-			if err := s.autoTeardownMergedTasks(ctx, db, project, cfg); err != nil {
+			if err := s.autoTeardownMergedTasks(ctx, db, project, cfg, options.skipTeardownTask); err != nil {
 				return cfg, err
 			}
 			if err := waitForTaskTeardown(ctx, db, project.ID, options.teardownTask); err != nil {

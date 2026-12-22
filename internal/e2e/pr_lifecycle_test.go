@@ -238,8 +238,50 @@ func TestPRMergeLifecycleAndExternalMerge(t *testing.T) {
 	if !strings.Contains(string(ghCalls), "--match-head-commit "+first.GatedSHA) {
 		t.Fatalf("PR merge was not pinned to the gated head: %s", ghCalls)
 	}
+	stopBackgroundWatch(t, fixture)
+	verifyCloseMergedPRBranch(t, fixture, "t3", true)
+	verifyCloseMergedPRBranch(t, fixture, "t4", false)
 	if err := fixture.db.Close(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func verifyCloseMergedPRBranch(t *testing.T, fixture *prLifecycleFixture, taskID string, keepBranch bool) {
+	t.Helper()
+	brief := filepath.Join(fixture.root, "keep-branch.md")
+	contents := "---\ntype: change\ntitle: Keep branch after merge\ndone_when: committed change exists\n---\nCreate a change for close --keep-branch.\n"
+	if err := os.WriteFile(brief, []byte(contents), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fixture.startAndComplete(t, brief, taskID)
+	if output := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "merge", taskID); !strings.Contains(output, "merging") {
+		t.Fatalf("PR did not open: %s", output)
+	}
+	task := fixture.mustTask(t, taskID)
+	mergeCommit := fixture.mergeOnLocalOrigin(t, task, taskID)
+	fixture.writeGraphQL(t, "pr"+strings.TrimPrefix(taskID, "t"), "MERGED", "SUCCESS", "APPROVED", "MERGEABLE", mergeCommit, task.GatedSHA)
+	if !keepBranch {
+		runWatchPass(t, fixture.binary, fixture.repo, fixture.leadEnv)
+		fixture.waitTaskState(t, taskID, stateTornDown)
+	}
+	mirror := filepath.Join(fixture.home, "mirrors", fixture.project.Name, fixture.project.Name+".git")
+	if keepBranch {
+		if _, err := exec.Command("git", "-C", mirror, "show-ref", "--verify", "--quiet", "refs/heads/"+task.Branch).CombinedOutput(); err != nil {
+			t.Fatalf("Task branch %s missing before close", task.Branch)
+		}
+	}
+	args := []string{"close", taskID}
+	if keepBranch {
+		args = append(args, "--keep-branch")
+	}
+	output := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, args...)
+	_, err := exec.Command("git", "-C", mirror, "show-ref", "--verify", "--quiet", "refs/heads/"+task.Branch).CombinedOutput()
+	if keepBranch && err != nil || !keepBranch && err == nil {
+		t.Fatalf("close --keep-branch=%t branch state for %s disagrees with output %s: git error=%v", keepBranch, task.Branch, output, err)
+	}
+	wantRemoved := !keepBranch
+	if strings.Contains(output, "branch_removed: true") != wantRemoved {
+		t.Fatalf("close reported branch_removed inconsistent with branch state: %s", output)
 	}
 }
 

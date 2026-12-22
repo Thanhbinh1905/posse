@@ -495,7 +495,16 @@ func (s *Service) closeTask(ctx *axi.Context, args []string) error {
 		if _, err := s.finishSettledTeardownAction(ctx.Context, db, project.ID, task.ID); err != nil {
 			return err
 		}
-		fields := axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: "torn-down"}, {Key: "already_torn_down", Value: true}}
+		branchRemoved := false
+		if task.Branch != "" {
+			_, branchErr := gitOutput(ctx.Context, taskRepositoryRoot(project, task), "rev-parse", "--verify", "--quiet", "refs/heads/"+task.Branch+"^{commit}")
+			if branchErr != nil && gitRefMissing(branchErr) {
+				branchRemoved = true
+			} else if branchErr != nil {
+				return branchErr
+			}
+		}
+		fields := axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: "torn-down"}, {Key: "already_torn_down", Value: true}, {Key: "branch_removed", Value: branchRemoved}}
 		return ctx.Print(fields)
 	}
 	if task.State == store.StateQueued {
@@ -551,7 +560,7 @@ func (s *Service) closeTask(ctx *axi.Context, args []string) error {
 	if task.Merged() {
 		cfg, err = s.prepareProjectForTask(ctx.Context, db, project)
 	} else {
-		cfg, err = s.prepareTaskProject(ctx.Context, db, project, task.ID)
+		cfg, err = s.prepareTaskProject(ctx.Context, db, project, task.ID, task.ID)
 	}
 	if err != nil {
 		return err
