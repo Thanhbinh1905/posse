@@ -211,7 +211,7 @@ esac
 	gitTest(t, env, single, "add", "README.md")
 	gitTest(t, env, single, "commit", "-qm", "initial")
 
-	client := herdr.NewWithEnv("herdr", env)
+	client := &herdr.Client{Binary: "herdr", Env: append([]string(nil), env...)}
 	startServer(t, client)
 	if _, err := client.Run(context.Background(), "integration", "install", "claude"); err != nil {
 		t.Fatal(err)

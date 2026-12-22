@@ -86,7 +86,7 @@ func TestWatchKeepsHealthyMemberWorkWhenOtherForgeAndFetchStall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client := herdr.NewWithEnv("herdr", env)
+	client := &herdr.Client{Binary: "herdr", Env: append([]string(nil), env...)}
 	startServer(t, client)
 	lead, err := createWorkspace(client, workspace)
 	if err != nil {

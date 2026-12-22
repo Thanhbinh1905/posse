@@ -64,7 +64,7 @@ func TestRealPiModelCooldownFallsBackThroughWatch(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(piHome, "settings.json"), []byte(`{"retry":{"enabled":true,"maxRetries":3},"showImages":false}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	client := herdr.NewWithEnv("herdr", base.env)
+	client := &herdr.Client{Binary: "herdr", Env: append([]string(nil), base.env...)}
 	if _, err := client.Run(context.Background(), "integration", "install", "pi"); err != nil {
 		t.Fatal(err)
 	}
@@ -320,7 +320,7 @@ func newQuotaFixture(t *testing.T, settings [][2]string) *quotaFixture {
 	if err := os.MkdirAll(filepath.Join(base.root, "pi", "extensions"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	client := herdr.NewWithEnv("herdr", base.env)
+	client := &herdr.Client{Binary: "herdr", Env: append([]string(nil), base.env...)}
 	if _, err := client.Run(context.Background(), "integration", "install", "pi"); err != nil {
 		t.Fatalf("install Pi integration in isolated Herdr: %v", err)
 	}
@@ -413,7 +413,7 @@ func (fixture *quotaFixture) emitQuota(t *testing.T, attempt int) {
 	}) {
 		contents, _ := os.ReadFile(fixture.log)
 		task, _ := fixture.base.db.Task(context.Background(), fixture.base.project.ID, "t1")
-		screen, _ := (posseRuntime.SystemProgress{}).ReadPane(context.Background(), herdr.NewWithEnv("herdr", fixture.base.env), task.PaneID, 60)
+		screen, _ := (posseRuntime.SystemProgress{}).ReadPane(context.Background(), &herdr.Client{Binary: "herdr", Env: append([]string(nil), fixture.base.env...)}, task.PaneID, 60)
 		t.Fatalf("quota-primary launch %d never started working: state=%s launches=%d log=%s screen=%q", attempt, task.State, task.Launches, contents, screen)
 	}
 	if err := os.WriteFile(filepath.Join(fixture.base.root, fmt.Sprintf("emit-quota-%d", attempt)), nil, 0o600); err != nil {
@@ -474,7 +474,7 @@ func (fixture *quotaFixture) waitNotice(t *testing.T, kind string) store.Notice 
 		return false
 	}) {
 		task := fixture.base.mustTask(t, "t1")
-		screen, _ := (posseRuntime.SystemProgress{}).ReadPane(context.Background(), herdr.NewWithEnv("herdr", fixture.base.env), task.PaneID, 60)
+		screen, _ := (posseRuntime.SystemProgress{}).ReadPane(context.Background(), &herdr.Client{Binary: "herdr", Env: append([]string(nil), fixture.base.env...)}, task.PaneID, 60)
 		notices, _ := fixture.base.db.Notices(context.Background(), fixture.base.project.ID, false)
 		ingest, _ := os.ReadFile(filepath.Join(fixture.base.root, "ingest.log"))
 		intents, _ := fixture.base.db.Actions(context.Background(), fixture.base.project.ID)

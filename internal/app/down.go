@@ -194,21 +194,41 @@ func (s *Service) validateDownRequest(ctx context.Context, db *store.DB, execute
 		}
 		request.liveLead = true
 	}
-	tasks, err := db.LiveTasks(ctx, project.ID)
+	tasks, err := db.Tasks(ctx, project.ID, true)
 	if err != nil {
 		return downRequest{}, err
 	}
-	var blocking []string
+	decisions, err := db.PendingDecisions(ctx, project.ID)
+	if err != nil {
+		return downRequest{}, err
+	}
+	decisionByTask := map[int64]store.Decision{}
+	for _, decision := range decisions {
+		decisionByTask[decision.TaskID] = decision
+	}
+	var blocked []string
 	for _, task := range tasks {
-		if !execute || task.Merging {
-			blocking = append(blocking, taskIDString(task.Seq)+" ("+string(task.State)+")")
+		if task.State == store.StateClosed || task.State == store.StateQueued || task.Merged() || task.Declared == "fail" {
+			continue
 		}
+		if execute && !task.Merging {
+			continue
+		}
+		id := taskIDString(task.Seq)
+		wait := " (" + string(task.State) + ")"
+		if !execute && task.Done() {
+			wait = " is finished and not closed"
+			if decision, ok := decisionByTask[task.ID]; ok {
+				wait = " is finished and waits for your " + decision.Kind + " decision: " + decision.Question
+			}
+		}
+		blocked = append(blocked, id+wait)
 	}
-	if len(blocking) > 0 && execute {
-		return downRequest{}, cli.Fail("worker_limit", fmt.Sprintf("Project %s has Tasks merging: %s", project.Name, strings.Join(blocking, ", ")), "Wait for the merge to finish, then run `posse down --plan` again")
+	if execute && len(blocked) > 0 {
+		return downRequest{}, cli.Fail("worker_limit", fmt.Sprintf("Project %s has Tasks merging: %s", project.Name, strings.Join(blocked, ", ")), "Wait for the merge to finish, then run `posse down --plan` again")
 	}
-	if len(blocking) > 0 {
-		return downRequest{}, cli.Fail("worker_limit", fmt.Sprintf("Project %s still has running Tasks: %s", project.Name, strings.Join(blocking, ", ")), "Finish or teardown them first; `posse status` shows them")
+	if len(blocked) > 0 {
+		return downRequest{}, cli.Fail("worker_limit", fmt.Sprintf("Project %s cannot stop while these Tasks remain: %s", project.Name, strings.Join(blocked, "; ")), "Run `posse up` and ask the Lead to finish or close them")
 	}
 	if s.Herdr == nil {
 		return downRequest{}, cli.Fail("herdr_unavailable", "").WithRetry(true)

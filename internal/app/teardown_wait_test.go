@@ -365,7 +365,7 @@ func TestTaskCommandIgnoresAnotherTasksTeardown(t *testing.T) {
 	if code, output, stderr := f.run("status", "t1"); code != 0 {
 		t.Fatalf("show t1 failed on t2's Teardown: %d %s %s", code, output, stderr)
 	}
-	if code, output, _ := f.run("status"); code == 0 || !strings.Contains(output, "teardown_in_progress") {
-		t.Fatalf("list did not wait for t2's Teardown: %d %s", code, output)
+	if code, output, stderr := f.run("status"); code != 0 || !strings.Contains(output, `state: tearing_down`) {
+		t.Fatalf("list did not show t2 as tearing down while returning: %d %s %s", code, output, stderr)
 	}
 }

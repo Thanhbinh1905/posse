@@ -40,10 +40,6 @@ func New() *Client {
 	return &Client{Binary: os.Getenv("HERDR_BIN_PATH")}
 }
 
-func NewWithEnv(binary string, env []string) *Client {
-	return &Client{Binary: binary, Env: append([]string(nil), env...)}
-}
-
 type Status struct {
 	Running    bool   `json:"running"`
 	Version    string `json:"version"`

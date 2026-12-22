@@ -41,7 +41,7 @@ func TestLiveCodexHarnessEvents(t *testing.T) {
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build: %s: %v", output, err)
 	}
-	db, err := store.OpenAt(filepath.Join(root, "posse", "posse.db"))
+	db, err := store.Open(filepath.Join(root, "posse"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +97,7 @@ func TestLiveCodexHarnessEvents(t *testing.T) {
 	if _, err := herdr.WriteIsolatedConfig(root); err != nil {
 		t.Fatal(err)
 	}
-	client := herdr.NewWithEnv("herdr", env)
+	client := &herdr.Client{Binary: "herdr", Env: append([]string(nil), env...)}
 	startServer(t, client)
 	workspace, err := createWorkspace(client, root)
 	if err != nil {

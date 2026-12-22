@@ -52,7 +52,7 @@ func TestSetupWithoutHerdrServer(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	client := herdr.NewWithEnv("herdr", env)
+	client := &herdr.Client{Binary: "herdr", Env: append([]string(nil), env...)}
 	if status, err := client.Status(context.Background()); err != nil || status.Running {
 		t.Fatalf("isolated Herdr server must be stopped: status=%#v err=%v", status, err)
 	}

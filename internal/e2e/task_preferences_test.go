@@ -80,7 +80,7 @@ func TestTaskPreferenceRefusalsHaveNoTaskEffects(t *testing.T) {
 	t.Parallel()
 	f := reviewIdentityFixture(t)
 	runPosse(t, f.binary, f.repo, f.env, "config", "set", "delivery", "pr")
-	client := herdr.NewWithEnv("herdr", f.env)
+	client := &herdr.Client{Binary: "herdr", Env: append([]string(nil), f.env...)}
 	before, err := client.Snapshot(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -208,7 +208,7 @@ func TestWorkspacePreferenceCompatibilityPrecedesBranchEffects(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	workspace, err := createWorkspace(herdr.NewWithEnv("herdr", f.env), root)
+	workspace, err := createWorkspace(&herdr.Client{Binary: "herdr", Env: append([]string(nil), f.env...)}, root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -283,7 +283,7 @@ func TestPermissionTemplatesRequireConsentThroughCLI(t *testing.T) {
 	if output, err := unbound.CombinedOutput(); err == nil || !strings.Contains(string(output), "user_only") {
 		t.Fatalf("unbound agent treated as human: %v %s", err, output)
 	}
-	client := herdr.NewWithEnv("herdr", f.env)
+	client := &herdr.Client{Binary: "herdr", Env: append([]string(nil), f.env...)}
 	shell, err := createWorkspace(client, f.repo)
 	if err != nil {
 		t.Fatal(err)

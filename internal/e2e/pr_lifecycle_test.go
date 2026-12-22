@@ -41,7 +41,7 @@ func stopBackgroundWatch(t *testing.T, f *prLifecycleFixture) {
 
 func stopFixtureBackgroundWatch(t *testing.T, root string, env []string, db *store.DB, projectID int64) {
 	t.Helper()
-	_ = herdr.NewWithEnv("herdr", env)
+	_ = &herdr.Client{Binary: "herdr", Env: append([]string(nil), env...)}
 	if !waitForCondition(10*time.Second, func() bool { return len(watchPIDs(root)) == 1 }) {
 		t.Fatalf("initial Watch did not start: %v", watchPIDs(root))
 	}
@@ -52,6 +52,39 @@ func stopFixtureBackgroundWatch(t *testing.T, root string, env []string, db *sto
 	}
 	if !waitForCondition(5*time.Second, func() bool { return len(watchPIDs(root)) == 0 }) {
 		t.Fatalf("background Watch did not stop: %v", watchPIDs(root))
+	}
+}
+
+func TestStatusReturnsWhileAnotherMergedTaskTeardownIsHeld(t *testing.T) {
+	fixture := newPRLifecycleFixture(t)
+	ctx := context.Background()
+	taskID, err := fixture.db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 1, Type: "change", Title: "held teardown", State: store.StateActive, MergeMode: "pr"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.db.UpdateTaskMerge(ctx, taskID, "https://github.com/acme/shop/pull/1", "main"); err != nil {
+		t.Fatal(err)
+	}
+	owner := exec.Command("sleep", "30")
+	if err := owner.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = owner.Process.Kill(); _ = owner.Wait() }()
+	if err := fixture.db.StartAction(ctx, fixture.project.ID, taskID, "teardown", "sandbox.stop", "{}", owner.Process.Pid); err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	command := exec.Command(fixture.binary, "status")
+	command.Dir, command.Env = fixture.repo, fixture.leadEnv
+	output, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatalf("posse status while t1 teardown is held after %s: %v\n%s", time.Since(started), err, output)
+	}
+	if elapsed := time.Since(started); elapsed >= time.Second {
+		t.Fatalf("posse status took %s while t1 teardown was held", elapsed)
+	}
+	if !strings.Contains(string(output), "tearing_down") {
+		t.Fatalf("posse status did not show t1 as tearing down: %s", output)
 	}
 }
 
@@ -228,7 +261,7 @@ func TestExpiredQueuedMessageCrashRaisesNotice(t *testing.T) {
 	candidate := fixture.mustTask(t, "t1")
 	fixture.writeGraphQL(t, "pr1", "OPEN", "PENDING", "REVIEW_REQUIRED", "MERGEABLE", "", candidate.GatedSHA)
 
-	client := herdr.NewWithEnv("herdr", fixture.env)
+	client := &herdr.Client{Binary: "herdr", Env: append([]string(nil), fixture.env...)}
 	awaitAgentState := func(want string) {
 		t.Helper()
 		if waitForCondition(10*time.Second, func() bool {
@@ -441,7 +474,7 @@ func TestPRPollPartialGraphQLFailureDoesNotStarveMergedWorker(t *testing.T) {
 	}
 	valid := fixture.mustTask(t, "t1")
 	badWorkerLabel := "posse:shop:t2"
-	client := herdr.NewWithEnv("herdr", fixture.env)
+	client := &herdr.Client{Binary: "herdr", Env: append([]string(nil), fixture.env...)}
 	badWorker, err := createTab(client, fixture.project.HerdrWorkspaceID, fixture.repo, badWorkerLabel)
 	if err != nil {
 		t.Fatal(err)
@@ -578,7 +611,7 @@ func TestWorkerExitedDoneTaskWithOpenPRCanBeDiscarded(t *testing.T) {
 	head := strings.TrimSpace(gitTest(t, fixture.env, task.WorktreePath, "rev-parse", task.Branch))
 	fixture.writeGraphQL(t, "pr1", "OPEN", "PENDING", "REVIEW_REQUIRED", "MERGEABLE", "", head)
 	fixture.exitWorker(t, "t1")
-	client := herdr.NewWithEnv("herdr", fixture.env)
+	client := &herdr.Client{Binary: "herdr", Env: append([]string(nil), fixture.env...)}
 	if _, err := client.Call(context.Background(), "pane.close", map[string]any{"pane_id": task.PaneID}); err != nil {
 		t.Fatalf("remove exited Worker pane before observation: %v", err)
 	}
@@ -614,7 +647,7 @@ func TestApprovedDiscardClosesAndVerifiesRecordedPR(t *testing.T) {
 	fixture := newPRLifecycleFixture(t)
 	defer fixture.db.Close()
 	task := prepareDiscardPRTask(t, fixture)
-	client := herdr.NewWithEnv("herdr", fixture.env)
+	client := &herdr.Client{Binary: "herdr", Env: append([]string(nil), fixture.env...)}
 	if _, err := client.Call(context.Background(), "pane.close", map[string]any{"pane_id": task.PaneID}); err != nil {
 		t.Fatalf("close the exited Task pane before discard: %v", err)
 	}
@@ -647,7 +680,7 @@ func TestWatchCloseObservationDuringDiscardTeardownIsObsoleted(t *testing.T) {
 	fixture := newPRLifecycleFixture(t)
 	defer fixture.db.Close()
 	task := prepareDiscardPRTask(t, fixture)
-	client := herdr.NewWithEnv("herdr", fixture.env)
+	client := &herdr.Client{Binary: "herdr", Env: append([]string(nil), fixture.env...)}
 	if _, err := client.Call(context.Background(), "pane.close", map[string]any{"pane_id": task.PaneID}); err != nil {
 		t.Fatalf("close the exited Task pane before discard: %v", err)
 	}
@@ -705,12 +738,24 @@ func TestMergeReadyNoticeWhileTaskIsDoneRaisesDecision(t *testing.T) {
 	if err := declareForTest(context.Background(), fixture.db, task.ID, "done"); err != nil {
 		t.Fatal(err)
 	}
+	command := exec.Command(fixture.binary, "down")
+	command.Dir, command.Env = fixture.repo, fixture.env
+	output, err := command.CombinedOutput()
+	if err == nil || !strings.Contains(string(output), "t1 is finished and not closed") {
+		t.Fatalf("down did not explain a finished Task without a Decision: %v %s", err, output)
+	}
 	fixture.writeGraphQL(t, "pr1", "OPEN", "SUCCESS", "APPROVED", "MERGEABLE", "", task.GatedSHA)
 	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "status", "t1")
 	fixture.requireNotice(t, "t1", "merge_ready")
 	decisions, err := fixture.db.Decisions(context.Background(), fixture.project.ID, true)
 	if err != nil || len(decisions) != 1 || decisions[0].Kind != "merge" {
 		t.Fatalf("merge Decision was not raised while the Task remained done: %#v, %v", decisions, err)
+	}
+	command = exec.Command(fixture.binary, "down")
+	command.Dir, command.Env = fixture.repo, fixture.env
+	output, err = command.CombinedOutput()
+	if err == nil || !strings.Contains(string(output), "t1 is finished and waits for your merge decision: "+decisions[0].Question) {
+		t.Fatalf("down did not name the finished Task's merge Decision: %v %s", err, output)
 	}
 }
 
@@ -814,7 +859,7 @@ func TestApprovedDiscardKeepsSandboxHeldWhenPRCloseFails(t *testing.T) {
 	if _, err := os.Stat(fixture.ghPRClosed); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("failed close unexpectedly changed forge state: %v", err)
 	}
-	client := herdr.NewWithEnv("herdr", fixture.env)
+	client := &herdr.Client{Binary: "herdr", Env: append([]string(nil), fixture.env...)}
 	snapshot, err := client.Snapshot(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -1443,7 +1488,7 @@ esac
 	if err := os.MkdirAll(filepath.Join(root, "signal-gates"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	client := herdr.NewWithEnv("herdr", env)
+	client := &herdr.Client{Binary: "herdr", Env: append([]string(nil), env...)}
 	startServer(t, client)
 	t.Cleanup(func() { stopLeadFinalizers(t, root, binary) })
 	if err := client.CheckProtocol(context.Background()); err != nil {
@@ -1643,7 +1688,7 @@ func leadFinalizerPIDs(root, binary string) ([]int, error) {
 func (fixture *prLifecycleFixture) exitWorker(t *testing.T, taskID string) {
 	t.Helper()
 	task := fixture.mustTask(t, taskID)
-	client := herdr.NewWithEnv("herdr", fixture.env)
+	client := &herdr.Client{Binary: "herdr", Env: append([]string(nil), fixture.env...)}
 	if _, err := client.Run(context.Background(), "pane", "send-keys", task.PaneID, "ctrl+d"); err != nil {
 		t.Fatalf("send EOF to fixture Worker %s: %v", taskID, err)
 	}

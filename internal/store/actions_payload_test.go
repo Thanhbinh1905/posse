@@ -7,10 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestIntentPayloadUpdateRequiresCurrentOwner(t *testing.T) {
-	db, err := OpenAt(filepath.Join(t.TempDir(), "posse.db"))
+	db, err := openAtWithBusyTimeout(filepath.Join(t.TempDir(), "posse.db"), storeOpenMigrationBudget, sqliteBusyTimeoutMillis*time.Millisecond)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +53,7 @@ func TestIntentPayloadUpdateRequiresCurrentOwner(t *testing.T) {
 }
 
 func TestDiscardApprovalForIntentPinsFirstBranchTip(t *testing.T) {
-	db, err := OpenAt(filepath.Join(t.TempDir(), "posse.db"))
+	db, err := openAtWithBusyTimeout(filepath.Join(t.TempDir(), "posse.db"), storeOpenMigrationBudget, sqliteBusyTimeoutMillis*time.Millisecond)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +107,7 @@ func TestDiscardApprovalForIntentPinsFirstBranchTip(t *testing.T) {
 
 // #1775: a teardown that keeps failing must not add an action row each pass.
 func TestFailingTeardownBacksOff(t *testing.T) {
-	db, err := OpenAt(filepath.Join(t.TempDir(), "posse.db"))
+	db, err := openAtWithBusyTimeout(filepath.Join(t.TempDir(), "posse.db"), storeOpenMigrationBudget, sqliteBusyTimeoutMillis*time.Millisecond)
 	if err != nil {
 		t.Fatal(err)
 	}

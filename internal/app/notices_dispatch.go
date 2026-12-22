@@ -111,7 +111,7 @@ func relaunchInProgress(ctx context.Context, db *store.DB, taskID int64) (bool, 
 	if err != nil {
 		return false, err
 	}
-	return intent.Command == "relaunch" && intentProcessAlive(intent), nil
+	return intent.Command == "relaunch" && intent.OwnerAlive(), nil
 }
 
 func noticeRows(ctx context.Context, db *store.DB, notices []store.Notice) []noticeSummary {

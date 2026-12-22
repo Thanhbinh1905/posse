@@ -159,7 +159,7 @@ func (s *Service) commands() *axi.Command {
 			}},
 			{Name: "set", Usage: "$ config set <key> <value> [--project <n>] [--user-approved <quote>]", Summary: "Set one validated config value. For dispatch_rules, pass TOML inline tables in an array, such as '[{type=\"change\", when=\"...\", use=\"profile\"}]'. Lead needs a User quote for user-only keys.", Handler: s.configSet, Subcommands: []*axi.Command{
 				{Name: "knowledge", Usage: "$ config set knowledge <id> --file <file> --source <user|report:<task>|ref:<reference>> [--when <condition>] [--verified <YYYY-MM-DD>] [--project <name>|--user]", Summary: "Write one knowledge entry within the startup budget; Workers cannot write.", Handler: s.knowledgeSet},
-				{Name: "preferences", Usage: "$ config set preferences [--move] <lead|worker> [--file <file>] [--project <name>] [--user-approved <quote>]", Summary: "Write preferences atomically; a Lead needs a User quote.", Handler: s.preferencesSet},
+				{Name: "preferences", Usage: "$ config set preferences <lead|worker> [--file <file>] [--project <name>|--user] [--user-approved <quote>]", Summary: "Write preferences atomically; defaults to the User scope outside a Project and the current Project inside one. Pass --user to select the User scope.", Handler: s.preferencesSet},
 			}},
 			{Name: "unset", Usage: "$ config unset <key> [--project <n>] [--user-approved <quote>]", Summary: "Remove one config value; Lead needs a User quote for user-only keys.", Handler: s.configUnset, Subcommands: []*axi.Command{
 				{Name: "knowledge", Usage: "$ config unset knowledge <id> --reason <why> [--project <name>|--user]", Summary: "Move an entry to the never-loaded archive with provenance.", Handler: s.knowledgeArchive},
@@ -587,14 +587,8 @@ func (s *Service) prepareProjectWithOptions(ctx context.Context, db *store.DB, p
 			if err := s.autoTeardownMergedTasks(ctx, db, project, cfg); err != nil {
 				return cfg, err
 			}
-			var waitErr error
-			if options.teardownTask != nil {
-				waitErr = waitForTaskTeardown(ctx, db, project.ID, *options.teardownTask)
-			} else {
-				waitErr = waitForActiveTeardowns(ctx, db, project.ID)
-			}
-			if waitErr != nil {
-				return cfg, waitErr
+			if err := waitForTaskTeardown(ctx, db, project.ID, options.teardownTask); err != nil {
+				return cfg, err
 			}
 		}
 		if !options.watchObservation {

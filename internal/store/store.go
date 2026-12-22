@@ -195,14 +195,6 @@ func OpenWithBusyTimeout(home string, busyTimeout time.Duration) (*DB, error) {
 	return db, nil
 }
 
-func OpenAt(path string) (*DB, error) {
-	return openAt(path, storeOpenMigrationBudget)
-}
-
-func openAt(path string, timeout time.Duration) (*DB, error) {
-	return openAtWithBusyTimeout(path, timeout, sqliteBusyTimeoutMillis*time.Millisecond)
-}
-
 func openAtWithBusyTimeout(path string, timeout, busyTimeout time.Duration) (*DB, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("create database directory: %w", err)
@@ -2082,7 +2074,15 @@ func (db *DB) OpenTasks(ctx context.Context, projectID int64) ([]Task, error) {
 	}
 	tasks := make([]Task, 0, len(rows))
 	for _, row := range rows {
-		tasks = append(tasks, db.taskFromDB(row))
+		task := db.taskFromDB(row)
+		action, err := db.ActionByTask(ctx, task.ID)
+		if err != nil && !IsNotFound(err) {
+			return nil, err
+		}
+		if err == nil && action.Command == "teardown" && action.OwnerAlive() {
+			task.State = "tearing_down"
+		}
+		tasks = append(tasks, task)
 	}
 	return tasks, db.loadFacts(ctx, tasks)
 }
