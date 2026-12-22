@@ -228,7 +228,7 @@ func stopPaneProcessGroups(info paneProcessInfo) error {
 			}
 		}
 		for deadline := time.Now().Add(taskPaneStopGrace); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
-			if syscall.Kill(info.ShellPID, 0) != nil {
+			if !store.ProcessAlive(info.ShellPID) {
 				return nil
 			}
 		}
@@ -284,7 +284,7 @@ func stopTaskHarnessDaemons(home string, project store.Project, task store.Task)
 		if !daemon || syscall.Kill(pid, syscall.SIGTERM) != nil {
 			continue
 		}
-		for deadline := time.Now().Add(5 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(50 * time.Millisecond) {
+		for deadline := time.Now().Add(5 * time.Second); store.ProcessAlive(pid); time.Sleep(50 * time.Millisecond) {
 			if time.Now().After(deadline) {
 				return fmt.Errorf("task harness daemon %d did not stop", pid)
 			}

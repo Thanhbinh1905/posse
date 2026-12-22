@@ -44,12 +44,17 @@ func ABI() (int, error) {
 }
 
 func apply(policy Policy) error {
-	if _, err := ABI(); err != nil {
+	abi, err := ABI()
+	if err != nil {
 		return err
 	}
-	attr := make([]byte, 8)
-	binary.LittleEndian.PutUint64(attr, handledAccess)
-	fd, _, errno := syscall.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, uintptr(unsafe.Pointer(&attr[0])), uintptr(len(attr)), 0)
+	attr := unix.LandlockRulesetAttr{Access_fs: handledAccess}
+	size := unsafe.Sizeof(attr.Access_fs)
+	if abi >= SignalABI {
+		attr.Scoped = unix.LANDLOCK_SCOPE_SIGNAL
+		size = unsafe.Sizeof(attr)
+	}
+	fd, _, errno := syscall.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, uintptr(unsafe.Pointer(&attr)), size, 0)
 	if errno != 0 {
 		return fmt.Errorf("create Landlock ruleset: %w", errno)
 	}
