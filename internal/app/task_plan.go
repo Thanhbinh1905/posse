@@ -88,7 +88,7 @@ func resolveTaskPlan(ctx context.Context, home string, project store.Project, cf
 			continue
 		}
 		input := store.Select("preferences", source.Path, []byte(source.Content))
-		input.Layer, input.Legacy = source.Layer, source.Legacy
+		input.Layer = source.Layer
 		inputs = append(inputs, input)
 	}
 	knowledge, err := knowledgePlanInputs(home, project, cfg)
@@ -157,7 +157,7 @@ func planPreferences(plan *store.Plan) []preferenceSource {
 	var sources []preferenceSource
 	for _, input := range plan.Inputs {
 		if input.Role == "preferences" {
-			sources = append(sources, preferenceSource{Layer: input.Layer, Path: input.Source, Content: string(input.Bytes), Exists: true, Legacy: input.Legacy})
+			sources = append(sources, preferenceSource{Layer: input.Layer, Path: input.Source, Content: string(input.Bytes), Exists: true})
 		}
 	}
 	return sources
