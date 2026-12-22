@@ -99,6 +99,12 @@ func TestMissingWorkerPaneRaisesOneQueuedMessageNotice(t *testing.T) {
 		t.Fatal(err)
 	}
 	runWatchPass(t, f.binary, f.repo, f.leadEnv)
+	if !waitForCondition(10*time.Second, func() bool {
+		var delivered int
+		return db.QueryRow(`SELECT COUNT(*) FROM messages WHERE task_id=? AND status='delivered' AND body IN ('First overdue message','Second overdue message')`, delivering.ID).Scan(&delivered) == nil && delivered == 2
+	}) {
+		t.Fatal("both messages from the original batch were not delivered")
+	}
 	if err := db.QueryRow(`SELECT COUNT(*) FROM inbox WHERE task_id=? AND kind='task_stuck' AND json_extract(data_json,'$.posture')='message_delivery'`, delivering.ID).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("Notices after delivering the second message from the original batch = %d, %v; want one", count, err)
 	}
