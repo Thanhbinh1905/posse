@@ -405,9 +405,9 @@ func (s *Service) finishMerge(out *axi.Context, db *store.DB, project store.Proj
 	}
 	result = append(result, axi.Field{Key: "teardown", Value: "torn-down"})
 	if !completedElsewhere {
-		result = withTeardownDetails(append(result, axi.Field{Key: "closed_panes", Value: teardown.Panes.Closed}, axi.Field{Key: "branch_removed", Value: teardown.BranchRemoved}, axi.Field{Key: "remote_branch_removed", Value: teardown.RemoteBranchRemoved}), teardown)
+		result = withTeardownDetails(append(result, axi.Field{Key: "closed_panes", Value: teardown.Panes.Closed}, axi.Field{Key: "remote_branch_removed", Value: teardown.RemoteBranchRemoved}), teardown)
 	}
-	return out.Print(append(result, axi.Field{Key: "help", Value: []any{"The Task Report remains in its Project record"}}))
+	return out.Print(append(appendBranchState(ctx, db, project, current, result), axi.Field{Key: "help", Value: []any{"The Task Report remains in its Project record"}}))
 }
 
 func (s *Service) teardownTaskAndWait(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, task store.Task, quote string, option teardownOptions) (teardownResult, bool, error) {
