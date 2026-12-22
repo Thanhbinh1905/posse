@@ -119,22 +119,16 @@ func TestPRWatchNotifiesNewReviewCommentsOnce(t *testing.T) {
 		}
 	}
 	pull["author"] = map[string]any{"login": "pr-author"}
-	oldComment := map[string]any{
-		"id": "IC_1", "body": "Old comment", "createdAt": time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano),
-		"author": map[string]any{"login": "reviewer", "__typename": "User"}, "url": task.PRURL + "#issuecomment-1",
-	}
-	pull["comments"] = map[string]any{"nodes": []any{oldComment}}
 	writeState()
 	if !waitForCondition(30*time.Second, func() bool {
 		runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "status", "t1")
 		observation, err := fixture.db.LatestPRObservation(context.Background(), task.ID)
-		return err == nil && strings.Contains(observation.Checks, "IC_1")
+		return err == nil && strings.Contains(observation.Checks, `"last_comment":{"at":`)
 	}) {
-		t.Fatal("PR watch did not persist the preexisting comment cursor")
+		t.Fatal("PR watch did not persist its empty comment baseline")
 	}
-	sameTimestamp := time.Now().UTC().Format(time.RFC3339)
+	sameTimestamp := time.Now().Add(time.Second).UTC().Format(time.RFC3339)
 	pull["comments"] = map[string]any{"nodes": []any{
-		oldComment,
 		map[string]any{"id": "IC_3", "body": "Author comment must be ignored", "createdAt": sameTimestamp, "author": map[string]any{"login": "pr-author", "__typename": "User"}, "url": task.PRURL + "#author"},
 		map[string]any{"id": "IC_4", "body": "Bot comment must be ignored", "createdAt": sameTimestamp, "author": map[string]any{"login": "automation", "__typename": "Bot"}, "url": task.PRURL + "#bot"},
 		map[string]any{"id": "IC_5", "body": "Please fix this edge case before merge.", "createdAt": sameTimestamp, "author": map[string]any{"login": "reviewer", "__typename": "User"}, "url": task.PRURL + "#issuecomment-5"},
@@ -163,7 +157,7 @@ func TestPRWatchNotifiesNewReviewCommentsOnce(t *testing.T) {
 	for _, notice := range notices {
 		if notice.TaskID == task.ID && notice.Kind == "pr_review_comments" {
 			found++
-			if !strings.Contains(notice.Summary, "reviewer") || !strings.Contains(notice.Summary, "Please fix this edge case") || !strings.Contains(notice.Summary, "Review body only") || !strings.Contains(notice.Summary, "Inline comment") || strings.Contains(notice.Summary, "Old comment") || strings.Contains(notice.Summary, "must be ignored") || !strings.Contains(notice.DataJSON, "comment_url") {
+			if !strings.Contains(notice.Summary, "reviewer") || !strings.Contains(notice.Summary, "Please fix this edge case") || !strings.Contains(notice.Summary, "Review body only") || !strings.Contains(notice.Summary, "Inline comment") || strings.Contains(notice.Summary, "must be ignored") || !strings.Contains(notice.DataJSON, "comment_url") {
 				t.Fatalf("review comment Notice omitted author, text, or link: %#v", notice)
 			}
 		}

@@ -80,15 +80,37 @@ type reviewCommentCursor struct {
 }
 
 func advanceReviewCommentCursor(cursor *reviewCommentCursor, comment reviewComment) {
-	if comment.ID == "" || comment.CreatedAt == "" {
+	if comment.ID == "" {
 		return
 	}
-	if comment.CreatedAt > cursor.At {
+	at, err := time.Parse(time.RFC3339Nano, comment.CreatedAt)
+	if err != nil {
+		return
+	}
+	previous, err := time.Parse(time.RFC3339Nano, cursor.At)
+	if err != nil || at.After(previous) {
 		*cursor = reviewCommentCursor{ID: comment.ID, At: comment.CreatedAt, IDs: []string{comment.ID}}
-	} else if comment.CreatedAt == cursor.At {
+	} else if at.Equal(previous) {
 		cursor.ID = comment.ID
 		cursor.IDs = append(cursor.IDs, comment.ID)
 	}
+}
+
+func reviewCursorAt(cursor reviewCommentCursor) time.Time {
+	at, _ := time.Parse(time.RFC3339Nano, cursor.At)
+	return at
+}
+
+func reviewCommentAfter(comment reviewComment, cursor reviewCommentCursor, seen map[string]bool) bool {
+	at, err := time.Parse(time.RFC3339Nano, comment.CreatedAt)
+	if err != nil {
+		return false
+	}
+	previous, err := time.Parse(time.RFC3339Nano, cursor.At)
+	if err != nil {
+		return false
+	}
+	return at.After(previous) || at.Equal(previous) && !seen[comment.ID]
 }
 
 type checkSnapshot struct {
@@ -413,6 +435,9 @@ func makePRObservation(task store.Task, pull *ghPullRequest, now time.Time) (sto
 	for _, comment := range checks.Comments {
 		advanceReviewCommentCursor(&checks.LastComment, comment)
 	}
+	if checks.LastComment.At == "" {
+		checks.LastComment.At = now.UTC().Truncate(time.Second).Format(time.RFC3339Nano)
+	}
 	return store.PRObservation{
 		ProjectID: task.ProjectID, TaskID: task.ID, PRURL: task.PRURL,
 		HeadSHA: pull.HeadRefOID, State: state, Checks: marshalJSON(checks),
@@ -455,8 +480,7 @@ func prObservationEffectSince(project store.Project, task store.Task, current, p
 	var newComments []reviewComment
 	if previous.ID != 0 && previousCursor.At != "" {
 		for _, comment := range checks.Comments {
-			isNew := comment.CreatedAt > previousCursor.At || comment.CreatedAt == previousCursor.At && !seenAtCursor[comment.ID]
-			if comment.ID != "" && isNew && comment.Author.Login != "" && !strings.EqualFold(comment.Author.Login, checks.PRAuthor) && comment.Author.Type == "User" {
+			if comment.ID != "" && reviewCommentAfter(comment, previousCursor, seenAtCursor) && comment.Author.Login != "" && !strings.EqualFold(comment.Author.Login, checks.PRAuthor) && comment.Author.Type == "User" {
 				newComments = append(newComments, comment)
 			}
 		}
@@ -528,7 +552,14 @@ func (s *Service) applyPRObservation(ctx context.Context, db *store.DB, project 
 		previous, _ = db.LatestMemberPRObservation(ctx, pr.task.ID, pr.repo)
 	}
 	currentChecks, previousChecks := decodeChecks(observation.Checks), decodeChecks(previous.Checks)
-	if previousChecks.LastComment.At > currentChecks.LastComment.At {
+	if currentChecks.LastComment.At == "" {
+		if previousChecks.LastComment.At != "" {
+			currentChecks.LastComment = previousChecks.LastComment
+		} else {
+			currentChecks.LastComment.At = time.UnixMilli(observation.ObservedAt).UTC().Truncate(time.Second).Format(time.RFC3339Nano)
+		}
+	}
+	if reviewCursorAt(previousChecks.LastComment).After(reviewCursorAt(currentChecks.LastComment)) {
 		currentChecks.LastComment = previousChecks.LastComment
 	} else if previousChecks.LastComment.At == currentChecks.LastComment.At {
 		seen := make(map[string]bool, len(currentChecks.LastComment.IDs))
