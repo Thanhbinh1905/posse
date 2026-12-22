@@ -396,7 +396,7 @@ func (s *Service) finishMerge(out *axi.Context, db *store.DB, project store.Proj
 	}
 	result := s.mergeResult(current, members, "merged", "", nil, "")
 	crashActionAt("merge", "after", "teardown.ready")
-	teardown, completedElsewhere, err := s.teardownMergedTask(ctx, db, project, cfg, current)
+	teardown, completedElsewhere, err := s.teardownTaskAndWait(ctx, db, project, cfg, current, "", teardownOptions{})
 	if cli.Is(err, "teardown_in_progress") {
 		return out.Print(append(result, axi.Field{Key: "teardown", Value: "in_progress"}, axi.Field{Key: "help", Value: []any{"The daemon will finish Task Teardown"}}))
 	}
@@ -410,25 +410,34 @@ func (s *Service) finishMerge(out *axi.Context, db *store.DB, project store.Proj
 	return out.Print(append(result, axi.Field{Key: "help", Value: []any{"The Task Report remains in its Project record"}}))
 }
 
-func (s *Service) teardownMergedTask(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, task store.Task) (teardownResult, bool, error) {
+func (s *Service) teardownTaskAndWait(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, task store.Task, quote string, option teardownOptions) (teardownResult, bool, error) {
 	waitCtx, cancel := context.WithTimeout(ctx, teardownWaitTimeout)
 	defer cancel()
-	var result teardownResult
 	for {
-		if err := waitForTaskTeardown(waitCtx, db, project.ID, task.ID); err != nil {
-			return result, false, cli.Fail("teardown_in_progress", "Task Teardown is in progress", "Retry after the active Teardown completes").WithRetry(true)
+		if action, err := db.ActionByTask(ctx, task.ID); err == nil && action.Command != "teardown" {
+			return teardownResult{}, false, actionStartFailure(store.ErrActionOwned)
+		} else if err != nil && !store.IsNotFound(err) {
+			return teardownResult{}, false, err
 		}
-		result, err := s.teardownTask(waitCtx, db, project, cfg, task, false, "")
+		result, err := s.teardownTask(ctx, db, project, cfg, task, false, quote, option)
 		if err == nil {
 			return result, result.AlreadyTornDown, nil
 		}
-		if !cli.Is(err, "intent_active", "store_busy", "teardown_incomplete") {
+		if waitCtx.Err() != nil {
+			return result, false, cli.Fail("teardown_in_progress", "Task Teardown is in progress", "Retry after the active Teardown completes").WithRetry(true)
+		}
+		if !cli.Is(err, "intent_active", "store_busy") {
 			return result, false, err
 		}
 		if action, actionErr := db.ActionByTask(ctx, task.ID); actionErr == nil && action.Command != "teardown" {
 			return result, false, err
 		} else if actionErr != nil && !store.IsNotFound(actionErr) {
 			return result, false, actionErr
+		}
+		select {
+		case <-waitCtx.Done():
+			return result, false, cli.Fail("teardown_in_progress", "Task Teardown is in progress", "Retry after the active Teardown completes").WithRetry(true)
+		case <-time.After(teardownPollInterval):
 		}
 	}
 }
@@ -539,7 +548,11 @@ func (s *Service) closeTask(ctx *axi.Context, args []string) error {
 			return cli.Fail("work_unmerged", "unmerged work requires --discard and User approval", "a live Worker needs a User-approved cancellation", "Pass `--discard --quote \"<User's words>\"`")
 		}
 	}
-	cfg, err = s.prepareTaskProject(ctx.Context, db, project, task.ID)
+	if task.Merged() {
+		cfg, err = s.prepareProjectForTask(ctx.Context, db, project)
+	} else {
+		cfg, err = s.prepareTaskProject(ctx.Context, db, project, task.ID)
+	}
 	if err != nil {
 		return err
 	}
@@ -547,12 +560,7 @@ func (s *Service) closeTask(ctx *axi.Context, args []string) error {
 	if inPlace && !task.Done() {
 		preserveQuote = quote
 	}
-	var result teardownResult
-	if task.Merged() {
-		result, _, err = s.teardownMergedTask(ctx.Context, db, project, cfg, task)
-	} else {
-		result, err = s.teardownTask(ctx.Context, db, project, cfg, task, false, preserveQuote, teardownOptions{keepBranch: parsed.Bool("keep-branch")})
-	}
+	result, _, err := s.teardownTaskAndWait(ctx.Context, db, project, cfg, task, preserveQuote, teardownOptions{keepBranch: parsed.Bool("keep-branch")})
 	if cli.Is(err, "teardown_in_progress") {
 		return ctx.Print(axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: "teardown_in_progress"}})
 	}

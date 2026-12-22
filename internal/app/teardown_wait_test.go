@@ -14,6 +14,16 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
+func TestMergeTeardownWaitRefusesOtherAction(t *testing.T) {
+	fixture, task, cfg := newMergedLocalTeardownFixture(t)
+	if err := fixture.db.StartAction(context.Background(), fixture.project.ID, task.ID, "start", "started", "{}", os.Getpid()); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := fixture.service.teardownTaskAndWait(context.Background(), fixture.db, fixture.project, cfg, task, "", teardownOptions{}); err == nil || !strings.Contains(err.Error(), "active action") {
+		t.Fatalf("merged teardown did not refuse another Task command: %v", err)
+	}
+}
+
 func TestConcurrentCLIReportsTeardownInProgressInsteadOfMerged(t *testing.T) {
 	f := newPRMergeFixture(t, "pr", stateDone)
 	defer f.db.Close()
@@ -82,7 +92,7 @@ func TestWatchMaintenanceTreatsActiveTeardownAsRoutine(t *testing.T) {
 	}
 }
 
-func TestMergedTeardownRetriesAfterLiveOwnerStops(t *testing.T) {
+func TestMergedTeardownRetriesAfterFailedOwner(t *testing.T) {
 	fixture, task, cfg := newMergedLocalTeardownFixture(t)
 	fake := fixture.service.Herdr.(*herdr.Fake)
 	fake.SnapshotValue.Panes = nil
@@ -103,13 +113,67 @@ func TestMergedTeardownRetriesAfterLiveOwnerStops(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 		_ = fixture.db.FailAction(ctx, intent, errors.New("simulated busy lock"))
 	}()
-	_, completedElsewhere, err := fixture.service.teardownMergedTask(ctx, fixture.db, fixture.project, cfg, task)
+	_, completedElsewhere, err := fixture.service.teardownTaskAndWait(ctx, fixture.db, fixture.project, cfg, task, "", teardownOptions{})
 	if err != nil || completedElsewhere {
 		t.Fatalf("merged Teardown after its owner stopped: completedElsewhere=%t err=%v", completedElsewhere, err)
 	}
 	current, err := fixture.db.TaskByID(ctx, fixture.project.ID, task.ID)
 	if err != nil || current.State != store.StateClosed {
 		t.Fatalf("Task after Teardown retry = %s, %v", current.State, err)
+	}
+}
+
+func TestMergedTeardownRunsPastWaitLimitAndKeepsBranch(t *testing.T) {
+	fixture, task, _ := newMergedLocalTeardownFixture(t)
+	fake := fixture.service.Herdr.(*herdr.Fake)
+	snapshot := fake.SnapshotValue
+	snapshot.Panes[1].Agent = ""
+	adapter := &changingSnapshotAdapter{Fake: fake, snapshot: snapshot}
+	adapter.snapshot.Panes = adapter.snapshot.Panes[:1]
+	fixture.service.Herdr = adapter
+	marker := filepath.Join(t.TempDir(), "pause")
+	t.Setenv("POSSE_TEST_ROOT", t.TempDir())
+	t.Setenv("POSSE_INTENT_PAUSE_AT", "teardown:after:process.stop")
+	t.Setenv("POSSE_INTENT_PAUSE_FILE", marker)
+	if branches := gitTest(t, fixture.repo, "branch", "--list", "posse/t1"); strings.TrimSpace(branches) == "" {
+		t.Fatal("fixture has no merged Task branch before close")
+	}
+	previous := teardownWaitTimeout
+	teardownWaitTimeout = 50 * time.Millisecond
+	defer func() { teardownWaitTimeout = previous }()
+	type outcome struct {
+		code   int
+		output string
+		stderr string
+	}
+	finished := make(chan outcome, 1)
+	go func() {
+		code, output, stderr := fixture.run("close", "t1", "--keep-branch")
+		finished <- outcome{code, output, stderr}
+	}()
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		if _, err := os.Stat(marker); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("Teardown did not reach process.stop")
+		}
+		time.Sleep(teardownPollInterval)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if err := os.WriteFile(marker+".continue", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := <-finished
+	if out.code != 0 || !strings.Contains(out.output, `state: torn-down`) {
+		t.Fatalf("close after slow Teardown = %d %s %s", out.code, out.output, out.stderr)
+	}
+	if _, err := gitOutput(context.Background(), taskRepositoryRoot(fixture.project, task), "show-ref", "--verify", "refs/heads/posse/t1"); err != nil {
+		t.Fatalf("--keep-branch removed the merged Task branch: %v", err)
+	}
+	current, err := fixture.db.TaskByID(context.Background(), fixture.project.ID, task.ID)
+	if err != nil || current.State != store.StateClosed {
+		t.Fatalf("Task after slow Teardown = %s, %v", current.State, err)
 	}
 }
 
