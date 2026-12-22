@@ -116,7 +116,14 @@ func TestCodexTrustAppendsWithoutReencodingCommentsOrKeyOrder(t *testing.T) {
 	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	worktree := filepath.Join(t.TempDir(), "sandbox with \"quotes\"")
+	worktreeTarget := filepath.Join(t.TempDir(), "sandbox with \"quotes\"")
+	if err := os.Mkdir(worktreeTarget, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	worktree := filepath.Join(t.TempDir(), "sandbox-link")
+	if err := os.Symlink(worktreeTarget, worktree); err != nil {
+		t.Fatal(err)
+	}
 	if err := CodexTrust(worktree); err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +131,15 @@ func TestCodexTrustAppendsWithoutReencodingCommentsOrKeyOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := original + "\n[projects." + string(quoted) + "]\ntrust_level = \"trusted\"\n"
+	resolved, err := filepath.EvalSymlinks(worktree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	quotedResolved, err := json.Marshal(resolved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := original + "\n[projects." + string(quoted) + "]\ntrust_level = \"trusted\"\n\n[projects." + string(quotedResolved) + "]\ntrust_level = \"trusted\"\n"
 	got, err := os.ReadFile(path)
 	if err != nil || string(got) != want {
 		t.Fatalf("Codex config changed beyond the appended block:\nwant: %q\ngot:  %q\nerr: %v", want, got, err)
@@ -135,6 +150,20 @@ func TestCodexTrustAppendsWithoutReencodingCommentsOrKeyOrder(t *testing.T) {
 	got, err = os.ReadFile(path)
 	if err != nil || string(got) != want {
 		t.Fatalf("second Codex trust run changed bytes: %q %v", got, err)
+	}
+
+	codexHome = t.TempDir()
+	t.Setenv("CODEX_HOME", codexHome)
+	worktree = filepath.Join(t.TempDir(), "regular-sandbox")
+	if err := os.Mkdir(worktree, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := CodexTrust(worktree); err != nil {
+		t.Fatal(err)
+	}
+	got, err = os.ReadFile(filepath.Join(codexHome, "config.toml"))
+	if err != nil || strings.Count(string(got), "[projects.") != 1 {
+		t.Fatalf("regular Sandbox trust entries = %q, %v; want one entry", got, err)
 	}
 }
 

@@ -163,12 +163,20 @@ func CodexTrust(worktreePath string) error {
 		}
 	}
 	projects, _ := config["projects"].(map[string]any)
-	if _, exists := projects[worktreePath]; exists {
-		return nil
+	trustedPaths := []string{worktreePath}
+	if resolved, err := filepath.EvalSymlinks(worktreePath); err == nil && resolved != worktreePath {
+		trustedPaths = append(trustedPaths, resolved)
 	}
-	quotedPath, err := json.Marshal(worktreePath)
-	if err != nil {
-		return err
+	var additions strings.Builder
+	for _, path := range trustedPaths {
+		if _, exists := projects[path]; exists {
+			continue
+		}
+		quotedPath, _ := json.Marshal(path)
+		fmt.Fprintf(&additions, "[projects.%s]\ntrust_level = \"trusted\"\n\n", quotedPath)
+	}
+	if additions.Len() == 0 {
+		return nil
 	}
 	var block strings.Builder
 	if len(contents) > 0 {
@@ -180,7 +188,7 @@ func CodexTrust(worktreePath string) error {
 			block.WriteByte('\n')
 		}
 	}
-	fmt.Fprintf(&block, "[projects.%s]\ntrust_level = \"trusted\"\n", quotedPath)
+	block.WriteString(strings.TrimSuffix(additions.String(), "\n"))
 	mode := fs.FileMode(0o600)
 	if info, err := os.Stat(configPath); err == nil {
 		mode = info.Mode().Perm()
