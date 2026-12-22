@@ -8,14 +8,16 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
 type greenhouseRun struct {
-	ready, active, prepared                      bool
-	prURL, state, workerStep, nextStep, findings string
+	ready, active, prepared                          bool
+	id, prURL, state, workerStep, nextStep, findings string
+	status, autoResumeAt                             string
 }
 
 const (
@@ -43,7 +45,8 @@ func readGreenhouseRun(ctx context.Context, home, worktree, head string) (greenh
 		Decision struct {
 			Options []string `json:"options"`
 		} `json:"decision"`
-		Run *struct {
+		RunID string `json:"run_id"`
+		Run   *struct {
 			Status    string `json:"status"`
 			Stage     string `json:"stage"`
 			Candidate string `json:"candidate"`
@@ -97,6 +100,7 @@ func readGreenhouseRun(ctx context.Context, home, worktree, head string) (greenh
 	}
 	run, pipeline := *inspected.Run, inspected.Run.Pipeline
 	result := greenhouseRun{
+		id: inspected.RunID, status: run.Status, autoResumeAt: run.Pause.AutoResumeAt,
 		active:   slices.Contains([]string{"running", "cancelling", "writing"}, run.Status) || run.Pause.AutoResumeAt != "",
 		prepared: len(pipeline.Stages) > 0,
 	}
@@ -270,6 +274,37 @@ func (s *Service) requireGreenhouseReady(ctx context.Context, db *store.DB, proj
 			"Then finish the Greenhouse steps of the launch Brief and repeat `posse signal done`")
 	}
 	return stuck, nil
+}
+
+func (s *Service) refuseFailDuringGreenhouseResume(ctx context.Context, db *store.DB, project store.Project, task store.Task) error {
+	members := []memberMerge{{project: project, task: task}}
+	if project.Kind == store.ProjectKindWorkspace {
+		var err error
+		members, err = workspaceMembers(ctx, db, project, task)
+		if err != nil {
+			return err
+		}
+	}
+	for _, member := range members {
+		if member.task.MergeMode != "greenhouse" || member.repo.State == store.TaskRepoMerged {
+			continue
+		}
+		if ahead, err := commitsAhead(ctx, member.task.WorktreePath, member.task.BaseRef, "HEAD"); err != nil || ahead == 0 {
+			continue
+		}
+		run, err := readGreenhouseRun(ctx, s.Home, member.task.WorktreePath, "")
+		resumeAt, parseErr := time.Parse(time.RFC3339, run.autoResumeAt)
+		if err != nil || parseErr != nil || run.status != "paused" || !resumeAt.After(time.Now()) {
+			continue
+		}
+		name := ""
+		if project.Kind == store.ProjectKindWorkspace {
+			name = member.repo.Repo + ": "
+		}
+		return cli.Fail("gh_failed", name+"Greenhouse paused: "+run.state+"; automatic resume at "+run.autoResumeAt,
+			"Run `greenhouse axi watch --run "+run.id+" --wait 5m`", "Run `posse signal ask \"<reason unrelated to Greenhouse>\"` if the problem is unrelated to Greenhouse")
+	}
+	return nil
 }
 
 func (s *Service) raiseGreenhouseBlocked(ctx context.Context, db *store.DB, task store.Task, members []mergeMember, heads string) (bool, error) {

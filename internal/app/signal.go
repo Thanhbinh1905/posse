@@ -88,6 +88,11 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	if verb == "fail" {
+		if err := s.refuseFailDuringGreenhouseResume(ctx.Context, db, project, task); err != nil {
+			return err
+		}
+	}
 	data := map[string]any{}
 	declaration := store.Declaration{Verb: verb, Note: note, Data: data}
 	taskDir := filepath.Join(home, "projects", project.Name, "tasks", taskIDString(task.Seq))

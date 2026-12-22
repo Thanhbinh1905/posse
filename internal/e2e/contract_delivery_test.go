@@ -3,10 +3,12 @@
 package e2e
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestContractCoreLoopLocal(t *testing.T) {
@@ -60,6 +62,34 @@ func TestContractI1RejectMovedPRHead(t *testing.T) {
 	if _, err := os.Stat(f.ghMerge); !os.IsNotExist(err) {
 		t.Fatalf("refused merge reached forge: %v", err)
 	}
+}
+
+func TestContractGreenhouseFailWaitsForAutomaticResume(t *testing.T) {
+	t.Parallel()
+	f := newContractFixture(t, "greenhouse")
+	brief := filepath.Join(f.root, "t1.md")
+	contractWrite(t, brief, "---\ntype: change\ntitle: fix(test): wait for Greenhouse resume\ndone_when: paused run cannot be failed\n---\nExercise the CLI contract.\n", 0600)
+	f.ok(t, f.repo, f.leadEnv, "start", "--brief", brief, "--name", "contract-t1", "--profile", "author")
+	task := f.show(t, "t1")
+	f.workerEnv(t, task)
+	f.commit(t, task, "work.txt")
+	resumeAt := time.Now().Add(5 * time.Minute).UTC().Format(time.RFC3339)
+	inspect := fmt.Sprintf(`{"run_id":"run-17","run":{"status":"paused","stage":"review","pause":{"auto_resume_at":%q},"pipeline":{"reason":"backend unavailable (503)"}}}`, resumeAt)
+	contractWrite(t, filepath.Join(f.root, "bin", "greenhouse"), "#!/bin/sh\nprintf '%s\\n' '"+inspect+"'\n", 0700)
+
+	out, err := f.command(t, task.Worktree, f.workerEnv(t, task), "signal", "fail", "provider unavailable")
+	if err == nil || !strings.Contains(out, resumeAt) || !strings.Contains(out, "backend unavailable (503)") || !strings.Contains(out, "greenhouse axi watch --run run-17 --wait 5m") || !strings.Contains(out, "posse signal ask") {
+		t.Fatalf("fail during planned Greenhouse resume was not refused with wait instructions: err=%v\n%s", err, out)
+	}
+	if got := f.show(t, "t1"); got.Declared != "" {
+		t.Fatalf("refused fail was recorded: %+v", got)
+	}
+	f.ok(t, task.Worktree, f.workerEnv(t, task), "signal", "ask", "The problem is unrelated to Greenhouse")
+	pastResume := time.Now().Add(-5 * time.Minute).UTC().Format(time.RFC3339)
+	inspect = fmt.Sprintf(`{"run_id":"run-17","run":{"status":"paused","stage":"review","pause":{"auto_resume_at":%q},"pipeline":{"reason":"backend unavailable (503)"}}}`, pastResume)
+	contractWrite(t, filepath.Join(f.root, "bin", "greenhouse"), "#!/bin/sh\nprintf '%s\\n' '"+inspect+"'\n", 0700)
+	f.ok(t, task.Worktree, f.workerEnv(t, task), "signal", "fail", "provider still unavailable")
+	f.state(t, "t1", "fail")
 }
 
 func TestContractGreenhouseDoneRejectsAttribution(t *testing.T) {
