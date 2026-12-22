@@ -138,6 +138,16 @@ func TestGreenhouseBypassIsNotOfferedWhileNothingElseVouches(t *testing.T) {
 	}
 }
 
+func TestDiscardedGreenhouseRunNamesANewRunBeforeTheBypass(t *testing.T) {
+	f := newPRMergeFixture(t, "greenhouse", stateDone)
+	f.setGreenhouse(t, `{"actions":["attach","inspect","new"],"run":{"status":"discarded","stage":"review","candidate":"HEAD"},"delivery":{"current":false}}`)
+	f.observe(t, checkSnapshot{State: "SUCCESS"})
+	output := f.posse(t, 1, "merge", "t1", "--execute")
+	if next := strings.Index(output, "start a new Greenhouse run"); next < 0 || next > strings.Index(output, "Last resort: Decision") {
+		t.Fatalf("refusal does not name a new run before the bypass: %s", output)
+	}
+}
+
 func TestGreenhouseBypassSaysWhenNoRunReviewedThePR(t *testing.T) {
 	f := newPRMergeFixture(t, "greenhouse", stateDone)
 	f.setGreenhouse(t, `{"actions":["attach","inspect"],"outcome":"ok"}`)

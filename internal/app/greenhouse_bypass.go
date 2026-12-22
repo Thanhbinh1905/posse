@@ -98,6 +98,8 @@ func readGreenhouseRun(ctx context.Context, home, worktree, head string) (greenh
 		return slices.Contains([]string{"pipeline", "resolve-conflict", "resume", "rerun", "recover"}, action)
 	}):
 		result.nextStep = "Ask the Worker to continue the Greenhouse run"
+	case slices.Contains(inspected.Actions, "new"):
+		result.nextStep = "Ask the Worker to start a new Greenhouse run"
 	}
 	resolved := map[string]bool{}
 	for _, resolution := range pipeline.Resolutions {
