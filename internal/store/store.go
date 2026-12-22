@@ -1730,7 +1730,7 @@ func (db *DB) TakeInstructions(ctx context.Context, task Task, leaseBefore int64
 
 // takeInstructionsTx commits tx when it delivers messages. An expired claim is
 // taken like a queued message; an expired submission stays uncertain, and an
-// expired interrupt is left for ReleaseExpiredDeliveryClaims to withdraw.
+// expired interrupt is withdrawn, committing with the caller's transaction.
 func takeInstructionsTx(ctx context.Context, tx *writeTx, task Task, leaseBefore, now int64) error {
 	var held bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM messages WHERE task_id=? AND status IN ('claimed','interrupting','submitting') AND claimed_at>?)`, task.ID, leaseBefore).Scan(&held); err != nil {
@@ -1738,6 +1738,9 @@ func takeInstructionsTx(ctx context.Context, tx *writeTx, task Task, leaseBefore
 	}
 	if held {
 		return ErrDeliveryInProgress
+	}
+	if _, err := tx.ExecContext(ctx, withdrawExpiredInterruptsSQL, leaseBefore, task.ID); err != nil {
+		return err
 	}
 	rows, err := tx.QueryContext(ctx, `UPDATE messages SET status='delivered',delivered_at=?,claim_token='',claimed_at=0 WHERE task_id=? AND status IN ('queued','claimed') RETURNING id,body,created_at`, now, task.ID)
 	if err != nil {
@@ -1825,13 +1828,16 @@ func noticeFromDB(id, projectID, taskID int64, kind, summary, dataJSON string, c
 	return Notice{ID: id, ProjectID: projectID, TaskID: taskID, Kind: kind, Summary: summary, DataJSON: dataJSON, CreatedAt: createdAt, DeliveredAt: deliveredAt, AckedAt: ackedAt}
 }
 
+// An interrupted redirect that never reached submission is withdrawn, not
+// replayed. ?2 names one Task, or 0 for all.
+const withdrawExpiredInterruptsSQL = `UPDATE messages SET status='withdrawn',claim_token='',claimed_at=0 WHERE status='interrupting' AND claimed_at>0 AND claimed_at<=?1 AND ?2 IN (0,task_id)`
+
 func (db *DB) ReleaseExpiredDeliveryClaims(ctx context.Context, before int64) error {
-	// Pre-submission delivery claims are safe to retry. An interrupted redirect
-	// that never reached submission expires as withdrawn, not as a normal queue item.
+	// Pre-submission delivery claims are safe to retry.
 	if _, err := db.ExecContext(ctx, `UPDATE messages SET status='queued',claim_token='',claimed_at=0 WHERE status='claimed' AND claimed_at>0 AND claimed_at<=?`, before); err != nil {
 		return err
 	}
-	_, err := db.ExecContext(ctx, `UPDATE messages SET status='withdrawn',claim_token='',claimed_at=0 WHERE status='interrupting' AND claimed_at>0 AND claimed_at<=?`, before)
+	_, err := db.ExecContext(ctx, withdrawExpiredInterruptsSQL, before, 0)
 	return err
 }
 

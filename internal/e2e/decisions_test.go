@@ -173,7 +173,21 @@ func TestWorkerQuestionAnsweredByTheLead(t *testing.T) {
 	f := newContractFixture(t, "local")
 	stopBackgroundWatch(t, f.prLifecycleFixture)
 	task := f.start(t, "t1", "change", "")
-	f.ok(t, task.Worktree, f.workerEnv(t, task), "signal", "ask", "Which file name should the change use?")
+	// A redirect that expired before submission is withdrawn with the Signal, not printed.
+	f.withDB(t, func(db *store.DB, project store.Project) {
+		if _, err := db.ExecContext(context.Background(), `INSERT INTO messages(task_id,body,created_at,status,claim_token,claimed_at) SELECT id,'Expired redirect',1,'interrupting','gone',1 FROM tasks WHERE project_id=? AND seq=1`, project.ID); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if out := f.ok(t, task.Worktree, f.workerEnv(t, task), "signal", "ask", "Which file name should the change use?"); strings.Contains(out, "Expired redirect") {
+		t.Fatalf("Signal printed an expired redirect:\n%s", out)
+	}
+	f.withDB(t, func(db *store.DB, project store.Project) {
+		var status string
+		if err := db.QueryRowContext(context.Background(), `SELECT status FROM messages WHERE body='Expired redirect'`).Scan(&status); err != nil || status != "withdrawn" {
+			t.Fatalf("expired redirect = %q, %v; want withdrawn", status, err)
+		}
+	})
 	f.idle(t, task)
 	decision := f.pendingDecision(t, "question")
 	if decision.Question != "Which file name should the change use?" || len(decision.Options) != 0 {
