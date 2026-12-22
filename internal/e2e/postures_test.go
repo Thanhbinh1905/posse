@@ -70,7 +70,6 @@ func TestPostureNotices(t *testing.T) {
 	hook(claudeLimit, "claude", "UserPromptSubmit", `{}`)
 	hook(claudeLimit, "claude", "StopFailure", `{"error":"rate_limit","last_assistant_message":"You've hit your 5-hour limit · resets 1:30pm (Asia/Bangkok)"}`)
 	hook(piLimit, "pi", "agent_start", `{}`)
-	hook(piLimit, "pi", "tool_call", `{}`)
 	hook(piLimit, "pi", "agent_end", `{"messages":[{"role":"assistant","stopReason":"error","errorMessage":"OpenAI API error (503): {\"message\":\"[codex/gpt-6-astra] [400]: {\\\"error\\\":{\\\"code\\\":\\\"model_not_found\\\",\\\"message\\\":\\\"The 'gpt-6-astra' model (reset after 8m 25s)\"}"}]}`)
 	hook(piLimit, "pi", "agent_settled", `{}`)
 	hook(exited, "claude", "UserPromptSubmit", `{}`)
