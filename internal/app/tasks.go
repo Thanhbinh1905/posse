@@ -406,16 +406,8 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 		return s.failLaunchStep(ctx.Context, db, home, project, task, intent, members, requeue, err)
 	}
 	worktreeLabel := task.PaneLabel
-	workerCount, err := db.ActiveWorkerCount(ctx.Context, project.ID)
-	if err != nil {
-		return err
-	}
-	if workerCount > cfg.Defaults.MaxWorkers {
-		_ = db.CloseTask(ctx.Context, taskID, store.ClosedDiscarded)
-		return cli.Fail("worker_limit", "Worker limit was reached during spawn")
-	}
 	kind := taskKind(cfg, task)
-	err = s.runActionStep(ctx.Context, db, intent, "sandbox.acquire", func() error {
+	err := s.runActionStep(ctx.Context, db, intent, "sandbox.acquire", func() error {
 		var acquireErr error
 		if project.HasMembers() {
 			task.WorktreePath, acquireErr = s.acquireWorkspaceSandbox(ctx.Context, db, project, task, members, home, cfg.Pool.Clean, cfg.Pool.Setup, plan.Execution.RootContext)
@@ -1414,7 +1406,13 @@ func (s *Service) send(ctx *axi.Context, args []string) (returnErr error) {
 		if paneErr != nil {
 			return paneErr
 		}
-		if !completedChangeTask(task) || found && pane.Agent != "" {
+		closed := false
+		if completedChangeTask(task) {
+			if closed, err = s.workerClosed(ctx.Context, snapshot, task); err != nil {
+				return err
+			}
+		}
+		if !completedChangeTask(task) || found && pane.Agent != "" && !closed {
 			if !found || pane.Agent == "" {
 				err = cli.Fail("worker_exited", "Worker process is not available in its pane")
 			} else {
@@ -1445,10 +1443,10 @@ func (s *Service) send(ctx *axi.Context, args []string) (returnErr error) {
 			if err != nil {
 				return err
 			}
-			if _, found, err := s.findTaskPane(ctx.Context, snapshot, task); err != nil {
+			if closed, err := s.workerClosed(ctx.Context, snapshot, task); err != nil {
 				return err
-			} else if !found {
-				return ctx.Print(workerPaneMissingQueued(task, messageID))
+			} else if closed {
+				return ctx.Print(workerReopeningQueued(task, messageID))
 			}
 		}
 		return ctx.Print(axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "message", Value: messageID}, {Key: "state", Value: "queued"}, {Key: "reason", Value: "waiting_for_idle"}, {Key: "help", Value: []any{"The instruction will be delivered after the current Worker turn; run `posse status " + taskIDString(task.Seq) + "` to inspect its queue age"}}})
@@ -1573,8 +1571,12 @@ func (s *Service) send(ctx *axi.Context, args []string) (returnErr error) {
 	if delivered {
 		state = "delivered"
 	} else {
-		if !paneFound && reason == "agent_not_ready" && completedChangeTask(task) {
-			return ctx.Print(workerPaneMissingQueued(task, messageID))
+		if (reason == "agent_not_ready" || reason == "worker_exited") && completedChangeTask(task) {
+			if closed, err := s.workerClosed(ctx.Context, snapshot, task); err != nil {
+				return err
+			} else if closed {
+				return ctx.Print(workerReopeningQueued(task, messageID))
+			}
 		}
 		help := "The message will be delivered when the Worker is ready"
 		if reason == "delivery_in_progress" {
@@ -1599,15 +1601,15 @@ func (s *Service) send(ctx *axi.Context, args []string) (returnErr error) {
 }
 
 // completedChangeTask reports a Change Task whose Worker finished but still
-// accepts follow-ups. Recovery does not restart its Worker, so a lost pane
-// needs `posse relaunch`.
+// accepts follow-ups. Recovery does not restart its Worker; a queued message
+// does.
 func completedChangeTask(task store.Task) bool {
 	return task.Type == "change" && task.Done()
 }
 
-func workerPaneMissingQueued(task store.Task, messageID int64) axi.Object {
+func workerReopeningQueued(task store.Task, messageID int64) axi.Object {
 	id := taskIDString(task.Seq)
-	return axi.Object{{Key: "task", Value: id}, {Key: "message", Value: messageID}, {Key: "state", Value: "queued"}, {Key: "reason", Value: "worker_pane_missing"}, {Key: "help", Value: []any{"The done Task has no live Worker pane; run `posse relaunch " + id + "` to bring its Worker back, then the message is delivered"}}}
+	return axi.Object{{Key: "task", Value: id}, {Key: "message", Value: messageID}, {Key: "state", Value: "queued"}, {Key: "reason", Value: "worker_reopening"}, {Key: "help", Value: []any{"The done Task's Worker is closed. Posse is reopening it with its conversation and then delivers the message; run `posse status " + id + "` to follow it"}}}
 }
 
 // submittingMessageReason reports a message another dispatcher, such as the
@@ -1906,11 +1908,13 @@ type relaunchResult struct {
 }
 
 func (s *Service) relaunchTask(ctx context.Context, db *store.DB, home string, project store.Project, cfg config.Config, task store.Task, requestedProfile string) (relaunchResult, error) {
-	result, err := s.relaunchTaskAttempt(ctx, db, home, project, cfg, task, requestedProfile, false, 0)
+	result, err := s.relaunchTaskAttempt(ctx, db, home, project, cfg, task, requestedProfile, false, 0, 0)
 	return result, err
 }
 
-func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home string, project store.Project, cfg config.Config, task store.Task, requestedProfile string, automatic bool, limitID int64) (relaunchResult, error) {
+// relaunchTaskAttempt restarts the Worker. A limitID or messageID names the
+// usage limit or queued message that Posse relaunches for on its own.
+func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home string, project store.Project, cfg config.Config, task store.Task, requestedProfile string, automatic bool, limitID, messageID int64) (relaunchResult, error) {
 	failure := func(err error) (relaunchResult, error) { return relaunchResult{}, err }
 	if err := s.workerConfinementRequired(ctx, db, project.ID, cfg.Sandbox.Confine); err != nil {
 		return failure(err)
@@ -1919,7 +1923,7 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 	if err != nil {
 		return failure(err)
 	}
-	if limitID != 0 && current.Launches != task.Launches {
+	if limitID+messageID != 0 && current.Launches != task.Launches {
 		return failure(store.ErrStateRace)
 	}
 	task = current
@@ -2022,11 +2026,20 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 	if limitID != 0 {
 		payload["usage_limit"] = limitID
 	}
-	intent, err := s.startTaskActionWithInitialStep(ctx, db, project.ID, task.ID, "relaunch", marshalJSON(payload), "started", limitID)
+	if messageID != 0 {
+		payload["message"] = messageID
+	}
+	intent, err := s.startTaskActionWithInitialStep(ctx, db, project.ID, task.ID, "relaunch", marshalJSON(payload), "started", limitID+messageID)
 	if err != nil {
 		return failure(actionStartFailure(err))
 	}
-	defer func() { _ = db.FinishAction(ctx, intent.ID, intent.ProcessID) }()
+	defer func() {
+		if messageID != 0 {
+			_ = db.FailReopen(ctx, intent.ID, intent.ProcessID)
+			return
+		}
+		_ = db.FinishAction(ctx, intent.ID, intent.ProcessID)
+	}()
 	track := func(step string, action func() error) error { return s.runActionStep(ctx, db, intent, step, action) }
 	gitStateReport := ""
 	if err := track("git.inspect", func() error {
