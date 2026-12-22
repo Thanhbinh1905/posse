@@ -1718,7 +1718,8 @@ type InstructionsWaiting struct{ Messages []Message }
 func (*InstructionsWaiting) Error() string { return "instructions were waiting for the Worker" }
 
 // takeInstructionsTx commits tx when it delivers messages. An expired claim is
-// taken like a queued message; an expired submission stays uncertain.
+// taken like a queued message; an expired submission stays uncertain, and an
+// expired interrupt is left for ReleaseExpiredDeliveryClaims to withdraw.
 func takeInstructionsTx(ctx context.Context, tx *writeTx, task Task, leaseBefore, now int64) error {
 	var held bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM messages WHERE task_id=? AND status IN ('claimed','interrupting','submitting') AND claimed_at>?)`, task.ID, leaseBefore).Scan(&held); err != nil {
