@@ -432,7 +432,7 @@ func summarizeProject(ctx context.Context, project store.Project, cfg config.Con
 }
 
 func (s *Service) projectStatus(ctx *axi.Context, parsed parsedArgs) error {
-	db, home, workerReadOnly, err := s.openInspectionDB(ctx.Context)
+	db, home, err := s.openDB()
 	if err != nil {
 		return err
 	}
@@ -469,9 +469,9 @@ func (s *Service) projectStatus(ctx *axi.Context, parsed parsedArgs) error {
 			rows = append(rows, summarizeProject(ctx.Context, project, cfg, tasks, len(notices), s.leadStatus(ctx.Context, project)))
 		}
 		if len(rows) == 0 {
-			return ctx.Print(axi.Object{{Key: "projects", Value: []any{}}, {Key: "state", Value: "No Projects registered"}, {Key: "help", Value: workerStatusHelp(workerReadOnly, []any{"Run `posse up` inside a Herdr pane to register the first Project"})}})
+			return ctx.Print(axi.Object{{Key: "projects", Value: []any{}}, {Key: "state", Value: "No Projects registered"}, {Key: "help", Value: []any{"Run `posse up` inside a Herdr pane to register the first Project"}}})
 		}
-		return ctx.Print(axi.Object{{Key: "projects", Value: rows}, {Key: "help", Value: workerStatusHelp(workerReadOnly, []any{"Run `posse up` inside a Project to start its Lead", "Run `posse status` to inspect Project Tasks"})}})
+		return ctx.Print(axi.Object{{Key: "projects", Value: rows}, {Key: "help", Value: []any{"Run `posse up` inside a Project to start its Lead", "Run `posse status` to inspect Project Tasks"}}})
 	}
 	project, err := s.projectForCWD(ctx.Context, db)
 	if err != nil {
@@ -543,14 +543,7 @@ func (s *Service) projectStatus(ctx *axi.Context, parsed parsedArgs) error {
 	} else {
 		help = "Run `posse status " + taskCLIName(tasks[0]) + "` to inspect a Task"
 	}
-	return ctx.Print(append(result, axi.Field{Key: "help", Value: workerStatusHelp(workerReadOnly, []any{help})}))
-}
-
-func workerStatusHelp(workerReadOnly bool, help []any) []any {
-	if workerReadOnly {
-		return []any{"Use `posse signal` to report this Worker's state"}
-	}
-	return help
+	return ctx.Print(append(result, axi.Field{Key: "help", Value: []any{help}}))
 }
 
 func queuedTaskWaitReason(ctx context.Context, db *store.DB, project store.Project, task store.Task, cfg config.Config) (string, error) {
@@ -994,6 +987,13 @@ func (s *Service) taskStatus(ctx *axi.Context, args []string) error {
 		}
 	}
 	return nil
+}
+
+func workerStatusHelp(workerReadOnly bool, help []any) []any {
+	if workerReadOnly {
+		return []any{"Use `posse signal` to report this Worker's state"}
+	}
+	return help
 }
 
 func noticeTaskID(ctx context.Context, db *store.DB, projectID, id int64) string {
