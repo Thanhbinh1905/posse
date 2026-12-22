@@ -48,6 +48,9 @@ func requeueLaunch(ctx context.Context, db *store.DB, home string, project store
 func removePartialSandbox(ctx context.Context, home string, project store.Project, task store.Task, members []taskMember) error {
 	root := filepath.Join(home, "tasks", project.Name, taskIDString(task.Seq))
 	var mirrors []string
+	if len(members) == 0 {
+		members = []taskMember{{repoTarget: repoTarget{Name: project.Name}}}
+	}
 	for _, member := range members {
 		if _, err := os.Lstat(filepath.Join(root, project.Name, member.Path, ".git")); err == nil {
 			mirrors = append(mirrors, filepath.Join(home, "mirrors", project.Name, member.Name+".git"))
