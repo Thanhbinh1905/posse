@@ -15,4 +15,4 @@ Lead and Worker skill. Run `posse status --context` to find your role.
 
 ## Worker
 
-For a Change Brief fixing a bug, use the evidence to find the cause, then make the fix within the Brief. Cite the evidence and ruled-out hypotheses in the PR. Do not ask for approval to do work the Brief already authorizes. Ask the Lead only when you cannot reproduce the bug, the evidence does not identify a cause, or the fix needs a choice outside the Brief. For other Changes, skip diagnosis.
+For a bug-fixing Change, reproduce the symptom on the User's path with one red command before editing product code. Use evidence (`path:line`, logs, or output) to find the root cause; treat causes named in the Brief as hypotheses. Then make the fix within the Brief without asking. Cite evidence and ruled-out hypotheses in the PR. Ask the Lead only when you cannot reproduce the bug, the evidence does not identify a cause, or the fix needs a choice outside the Brief. For other Changes, skip diagnosis.
