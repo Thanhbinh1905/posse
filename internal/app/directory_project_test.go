@@ -169,7 +169,7 @@ func TestDirectoryLeadRestartKeepsIdentityAndStatesCapabilities(t *testing.T) {
 	if code := harness.run("up", "--instructions"); code != 0 {
 		t.Fatalf("lead: %d\n%s", code, harness.out.String())
 	}
-	for _, want := range []string{"execution: none", "exploration and planning only"} {
+	for _, want := range []string{"execution: none", "exploration and planning only", "lowercase-kebab-case-name", "at most 24 characters", "pipeline-per-repo"} {
 		if !strings.Contains(harness.out.String(), want) {
 			t.Fatalf("lead output lacks %q:\n%s", want, harness.out.String())
 		}

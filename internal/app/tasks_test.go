@@ -293,6 +293,7 @@ func TestStartAcceptsPositionalBriefAndRejectsConflicts(t *testing.T) {
 		want string
 	}{
 		{name: "conflicting paths", args: []string{"start", fixture.brief, "--brief", filepath.Join(filepath.Dir(fixture.brief), "other.md")}, want: "different positional and --brief paths"},
+		{name: "unexpected task name words", args: []string{"start", fixture.brief, "--name", "pipeline", "per", "repo"}, want: `per repo`},
 		{name: "missing path", args: []string{"start"}, want: "start requires --brief"},
 		{name: "unreadable positional path", args: []string{"start", filepath.Join(filepath.Dir(fixture.brief), "missing.md")}, want: "cannot read Brief"},
 	} {
