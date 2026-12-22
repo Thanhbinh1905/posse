@@ -86,6 +86,45 @@ func TestQueuedTaskAdmittedByOneWatchPoll(t *testing.T) {
 	f.waitState(t, "t2", stateWorking)
 }
 
+// TestQueuedTaskWaitsOutBusySandboxLock holds the machine-wide Sandbox lock, as
+// a slow command would. t2 stays queued instead of failing, a foreground start
+// gets a retryable error, and t2 starts by itself once the lock is free.
+func TestQueuedTaskWaitsOutBusySandboxLock(t *testing.T) {
+	t.Parallel()
+	f := newQueuedAdmissionFixture(t)
+	f.freeSlot(t)
+	lock, err := os.OpenFile(filepath.Join(f.home, "posse.db.mount-lock"), os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	runPosse(t, f.binary, f.repo, f.leadEnv, "status")
+	if task := f.task(t, "t2"); task.State != store.StateQueued || task.Declared != "" || task.Branch != "" {
+		t.Fatalf("t2 did not return to the queue: %#v", task)
+	}
+	if show := runPosse(t, f.binary, f.repo, f.leadEnv, "status", "t2"); !strings.Contains(show, "waiting to retry") {
+		t.Fatalf("status t2 does not explain the retry: %s", show)
+	}
+	start := exec.Command(f.binary, "start", "--brief", filepath.Join(f.root, "queued.md"), "--name", "foreground")
+	start.Dir, start.Env = f.repo, f.leadEnv
+	if output, err := start.CombinedOutput(); err == nil || !strings.Contains(string(output), "store_busy") || !strings.Contains(string(output), `",true,[`) {
+		t.Fatalf("foreground start under a held lock: err=%v output=%s", err, output)
+	}
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !waitForCondition(60*time.Second, func() bool {
+		runPosse(t, f.binary, f.repo, f.leadEnv, "status")
+		return f.task(t, "t2").Launches == 1
+	}) {
+		t.Fatalf("t2 did not start after the lock was released: %#v", f.task(t, "t2"))
+	}
+	f.waitState(t, "t2", stateWorking)
+}
+
 // TestQueuedTaskStartSurvivesKilledCaller kills the foreground command that
 // admitted t2 while the start is under way. The start runs detached, so t2
 // still reaches working.

@@ -164,7 +164,7 @@ done
 
 	binary := filepath.Join(prefix, "posse")
 	brief := filepath.Join(root, "change.md")
-	if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: First change\ndone_when: change verified\n---\nMake a change.\n"), 0o600); err != nil {
+	if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: fix(installer): verify first change\ndone_when: change verified\n---\nMake a change.\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if output := runPosse(t, binary, repo, leadEnv, "start", "--brief", brief, "--name", "first-change"); !strings.Contains(output, "state: active") {

@@ -114,9 +114,7 @@ func TestWorkspaceScopedCleanupPreservesDirtyUnselectedMember(t *testing.T) {
 	}
 	workerTarget := taskMember{repoTarget: repoTarget{Name: "worker", Root: filepath.Join(f.workspace, "worker"), DefaultBranch: "main"}, Path: "worker"}
 	workerPath := filepath.Join(sandbox, workerTarget.Path)
-	if err := addMemberWorktree(ctx, workerTarget.repoTarget, workerPath); err != nil {
-		t.Fatal(err)
-	}
+	gitTest(t, workerTarget.Root, "worktree", "add", "--detach", workerPath, "main")
 	dirtyPath := filepath.Join(workerPath, "preserve-me.txt")
 	if err := os.WriteFile(dirtyPath, []byte("unselected work\n"), 0o600); err != nil {
 		t.Fatal(err)
