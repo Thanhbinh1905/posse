@@ -35,6 +35,10 @@ func (s *Service) unmergedWork(ctx context.Context, project store.Project, task 
 	if err != nil {
 		return "", err
 	}
+	baseRef, err = currentTaskBaseRef(ctx, project, task.WorktreePath, baseRef)
+	if err != nil {
+		return "", err
+	}
 	count := ""
 	contained, err := localBranchContainedInTarget(ctx, project, task)
 	if err != nil {
@@ -97,6 +101,28 @@ func localBranchContainedInTarget(ctx context.Context, project store.Project, ta
 		}
 	}
 	return false, nil
+}
+
+func currentTaskBaseRef(ctx context.Context, project store.Project, worktree, baseRef string) (string, error) {
+	if baseRef != "refs/heads/"+project.DefaultBranch {
+		return baseRef, nil
+	}
+	remoteRef := "refs/remotes/origin/" + project.DefaultBranch
+	if _, err := gitOutput(ctx, worktree, "rev-parse", "--verify", "--quiet", remoteRef+"^{commit}"); err != nil {
+		if gitRefMissing(err) {
+			return baseRef, nil
+		}
+		return "", err
+	}
+	if _, err := gitOutput(ctx, worktree, "merge-base", "--is-ancestor", baseRef, remoteRef); err == nil {
+		return remoteRef, nil
+	} else {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && exit.ExitCode() == 1 {
+			return baseRef, nil
+		}
+		return "", err
+	}
 }
 
 func (s *Service) failedTaskEmpty(ctx context.Context, db *store.DB, project store.Project, task store.Task) (bool, error) {

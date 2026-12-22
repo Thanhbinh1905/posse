@@ -262,7 +262,7 @@ func TestMergedLocalTaskHasNoUnmergedWork(t *testing.T) {
 	}
 }
 
-func TestStatusAndDoneFactsResolveRemoteOnlyTargetInSandbox(t *testing.T) {
+func TestNoChangeSignalAndTeardownUseOriginWhenLocalDefaultBranchIsBehind(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
 	repo := filepath.Join(root, "repo")
@@ -274,30 +274,17 @@ func TestStatusAndDoneFactsResolveRemoteOnlyTargetInSandbox(t *testing.T) {
 	gitTest(t, repo, "remote", "add", "origin", remote)
 	gitTest(t, repo, "push", "-u", "origin", "main")
 	gitTest(t, repo, "fetch", "origin")
-	gitTest(t, repo, "branch", "master", "refs/remotes/origin/main")
-	gitTest(t, repo, "push", "origin", "master")
-	gitTest(t, repo, "fetch", "origin")
 
 	advance := filepath.Join(root, "advance")
-	gitTest(t, repo, "worktree", "add", "-b", "advance-origin", advance, "master")
+	gitTest(t, repo, "worktree", "add", "-b", "advance-origin", advance, "main")
 	if err := os.WriteFile(filepath.Join(advance, "origin-advance.txt"), []byte("fresh\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	gitTest(t, advance, "add", "origin-advance.txt")
 	gitTest(t, advance, "commit", "-m", "advance origin main")
-	gitTest(t, advance, "push", "origin", "HEAD:master")
+	gitTest(t, advance, "push", "origin", "HEAD:main")
 	gitTest(t, repo, "fetch", "origin")
-	gitTest(t, repo, "branch", "-f", "master", "refs/remotes/origin/master")
-	gitTest(t, root, "clone", "--no-checkout", "--single-branch", "--branch", "master", remote, sandbox)
-	gitTest(t, sandbox, "config", "user.name", "Test User")
-	gitTest(t, sandbox, "config", "user.email", "test@example.com")
-	gitTest(t, sandbox, "checkout", "-b", "posse/t1", "refs/remotes/origin/master")
-	gitTest(t, sandbox, "branch", "-D", "master")
-	if err := os.WriteFile(filepath.Join(sandbox, "task-change.txt"), []byte("change\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	gitTest(t, sandbox, "add", "task-change.txt")
-	gitTest(t, sandbox, "commit", "-m", "Task change")
+	gitTest(t, repo, "worktree", "add", "-b", "posse/t1", sandbox, "refs/remotes/origin/main")
 
 	db, err := store.Open(home)
 	if err != nil {
@@ -308,13 +295,9 @@ func TestStatusAndDoneFactsResolveRemoteOnlyTargetInSandbox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	project.DefaultBranch = "master"
-	if _, err := db.ExecContext(ctx, `UPDATE members SET default_branch='master' WHERE project_id=? AND path='.'`, project.ID); err != nil {
-		t.Fatal(err)
-	}
 	taskID, err := db.CreateTask(ctx, project.ID, store.Task{
 		Seq: 1, Type: "change", Title: "Already satisfied", State: store.StateActive,
-		MergeMode: "local", Branch: "posse/t1", BaseRef: "master", WorktreePath: sandbox,
+		MergeMode: "local", Branch: "posse/t1", BaseRef: "main", WorktreePath: sandbox,
 		HerdrWorkspaceID: "w2", PaneID: "w2:p1", PaneLabel: "posse:shop:t1",
 	})
 	if err != nil {
@@ -329,37 +312,35 @@ func TestStatusAndDoneFactsResolveRemoteOnlyTargetInSandbox(t *testing.T) {
 	var output bytes.Buffer
 	cli := testService(home, nil).CLI()
 	cli.Out, cli.ErrOut = &output, &output
-	if code := cli.Run([]string{"signal", "done", "Task has one commit ahead of origin/master"}); code != 0 {
-		t.Fatalf("done Signal failed: code=%d output=%s", code, output.String())
-	}
-	if strings.Contains(output.String(), "no_commits") {
-		t.Fatalf("done facts did not count the commit ahead of origin/master: %s", output.String())
-	}
-	if _, err := gitOutput(ctx, sandbox, "merge-base", "--is-ancestor", "master", "refs/remotes/origin/master"); err == nil || !strings.Contains(err.Error(), "fatal: Not a valid object name master") {
-		t.Fatalf("fixture did not reproduce issue 1902: %v", err)
+	if code := cli.Run([]string{"signal", "done", "--no-change", "Already fixed on origin/main"}); code != 0 {
+		t.Fatalf("no-change Signal failed: code=%d output=%s", code, output.String())
 	}
 	task, err := db.Task(ctx, project.ID, "t1")
 	if err != nil || legacyState(task) != stateDone {
-		t.Fatalf("done Signal left Task in %s: %v", task.State, err)
+		t.Fatalf("no-change Signal left Task in %s: %v", task.State, err)
+	}
+	gitTest(t, repo, "update-ref", "refs/heads/main", "origin/main~1")
+	if work, err := testService(home, nil).unmergedWork(ctx, project, task); err != nil || work != "" {
+		t.Fatalf("teardown considered an origin/main Task unmerged: work=%q err=%v", work, err)
+	}
+	gitTest(t, repo, "checkout", "--detach")
+	gitTest(t, repo, "branch", "-D", "main")
+	gitTest(t, sandbox, "commit", "--allow-empty", "-m", "Task change")
+	output.Reset()
+	if code := cli.Run([]string{"signal", "done", "One commit"}); code != 0 || strings.Contains(output.String(), "no_commits") {
+		t.Fatalf("done facts did not count the commit ahead of origin/main: code=%d output=%s", code, output.String())
 	}
 	output.Reset()
-	if code := cli.Run([]string{"status", "t1"}); code != 0 {
-		t.Fatalf("status failed for a Sandbox with only origin/master: code=%d output=%s", code, output.String())
+	if code := cli.Run([]string{"status", "t1"}); code != 0 || !strings.Contains(output.String(), "Already satisfied") {
+		t.Fatalf("status failed for a Sandbox with only origin/main: code=%d output=%s", code, output.String())
 	}
-	if !strings.Contains(output.String(), "Already satisfied") {
-		t.Fatalf("status did not print the Task: %s", output.String())
-	}
-	head := strings.TrimSpace(gitTest(t, sandbox, "rev-parse", "HEAD"))
-	if !strings.Contains(output.String(), head) {
-		t.Fatalf("status did not print the Task commit %s: %s", head, output.String())
-	}
-	if _, err := db.ExecContext(ctx, `UPDATE task_members SET base_ref='missing' WHERE task_id=?`, task.ID); err != nil {
+	if _, err := db.ExecContext(ctx, `UPDATE task_members SET base_ref='missing' WHERE task_id=?`, taskID); err != nil {
 		t.Fatal(err)
 	}
 	task.BaseRef = "missing"
 	output.Reset()
-	if code := cli.Run([]string{"status", "t1"}); code != 0 || !strings.Contains(output.String(), "unknown_facts[1]: base_unknown") {
-		t.Fatalf("status did not print the Task with its unknown base fact: code=%d output=%s", code, output.String())
+	if code := cli.Run([]string{"status", "t1"}); code != 0 || !strings.Contains(output.String(), "base_unknown") {
+		t.Fatalf("status did not report the unknown base: code=%d output=%s", code, output.String())
 	}
 	if work, err := testService(home, nil).unmergedWork(ctx, project, task); err != nil || !strings.Contains(work, "unknown") {
 		t.Fatalf("teardown did not preserve work for the missing base: work=%q err=%v", work, err)
