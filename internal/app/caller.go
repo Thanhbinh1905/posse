@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
@@ -97,6 +98,36 @@ func (s *Service) configCaller(ctx context.Context, db *store.DB) caller {
 		return caller{role: "agent"}
 	}
 	return caller{role: "user"}
+}
+
+// refuseReadOnlyAgent stops an agent that holds no Lead from changing Posse's
+// files; requireLead does it for the Project's Tasks.
+func (s *Service) refuseReadOnlyAgent(ctx context.Context, db *store.DB) error {
+	switch s.configCaller(ctx, db).role {
+	case "worker":
+		return cli.Fail("lead_only", "this command is reserved for the Lead or User")
+	case "agent":
+		return cli.Fail("lead_only", "an agent that is not the Lead can only read", "Run `posse up --instructions` to set up the Lead, or ask the User to run this command in their shell")
+	}
+	return nil
+}
+
+// refuseProjectObserver is refuseReadOnlyAgent for machine setup, which agents
+// outside every Project may run, such as one that installs Posse.
+func (s *Service) refuseProjectObserver(ctx context.Context, home string) error {
+	db, err := store.OpenReadOnly(home)
+	if err != nil {
+		return nil
+	}
+	defer db.Close()
+	dir, err := currentDir()
+	if err != nil {
+		return err
+	}
+	if _, registered, err := registeredProjectFor(ctx, db, dir); err != nil || !registered {
+		return nil
+	}
+	return s.refuseReadOnlyAgent(ctx, db)
 }
 
 func knownAgentProcess(path string) bool {

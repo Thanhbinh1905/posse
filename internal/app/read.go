@@ -653,7 +653,7 @@ func (s *Service) taskStatus(ctx *axi.Context, args []string) error {
 	if len(parsed.Positionals) != 1 || parsed.Bool("all") {
 		return axi.Usage("status accepts one Task id or --all", "Run `posse status` to list Tasks")
 	}
-	db, home, workerReadOnly, err := s.openInspectionDB(ctx.Context)
+	db, home, readOnly, err := s.openInspectionDB(ctx.Context)
 	if err != nil {
 		return err
 	}
@@ -662,11 +662,7 @@ func (s *Service) taskStatus(ctx *axi.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if !workerReadOnly {
-		if err := s.requireLead(ctx.Context, db, project); err != nil {
-			return err
-		}
-	}
+	readOnly = readOnly || s.requireLead(ctx.Context, db, project) != nil
 	task, err := s.currentTask(ctx.Context, db, project, parsed.Positionals[0])
 	if err != nil {
 		return err
@@ -675,7 +671,7 @@ func (s *Service) taskStatus(ctx *axi.Context, args []string) error {
 		return writeTaskFile(ctx, db, task, parsed.Flags["file"])
 	}
 	loadConfig := config.Load
-	if workerReadOnly {
+	if readOnly {
 		loadConfig = config.LoadReadOnly
 	}
 	cfg, err := loadConfig(home, project.Name)
@@ -683,15 +679,15 @@ func (s *Service) taskStatus(ctx *axi.Context, args []string) error {
 		return configError(err)
 	}
 	var preparationErr error
-	if !workerReadOnly && project.Kind == store.ProjectKindWorkspace {
+	if !readOnly && project.Kind == store.ProjectKindWorkspace {
 		_, preparationErr = s.prepareProjectObservation(store.WithDeferrableWrites(ctx.Context), db, project)
-	} else if !workerReadOnly {
+	} else if !readOnly {
 		_, preparationErr = s.prepareTaskProjectInspection(store.WithDeferrableWrites(ctx.Context), db, project, task.ID)
 	}
 	if err := deferObservationContention(ctx, preparationErr, "Project observations were deferred; showing the last recorded state."); err != nil {
 		return err
 	}
-	if !workerReadOnly {
+	if !readOnly {
 		if task, err = s.currentTask(ctx.Context, db, project, parsed.Positionals[0]); err != nil {
 			return err
 		}
@@ -945,7 +941,7 @@ func (s *Service) taskStatus(ctx *axi.Context, args []string) error {
 		view["uncertain_messages"] = rows
 		help = append(help, "Inspect uncertain instructions with `posse status "+commandName+"`; send a replacement only if the instruction is absent")
 	}
-	if workerReadOnly {
+	if readOnly {
 		recent, err := db.UnfinishedTaskMessages(ctx.Context, task.ID)
 		if err != nil {
 			return err
@@ -982,7 +978,7 @@ func (s *Service) taskStatus(ctx *axi.Context, args []string) error {
 	view["herdr_workspace_id"] = task.HerdrWorkspaceID
 	view["pane_id"] = task.PaneID
 	view["pr_url"] = task.PRURL
-	view["help"] = workerStatusHelp(workerReadOnly, help)
+	view["help"] = workerStatusHelp(readOnly, help)
 	return ctx.Print(view)
 }
 

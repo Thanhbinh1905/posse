@@ -38,10 +38,10 @@ const (
 	codexQueueTimeout            = 5 * time.Second
 )
 
-// codexOpeningPrompt starts the first turn of a codex Lead so codex creates the
-// session that `codex queue` needs. It is passed as codex's own start prompt, so
-// nothing is typed into the pane.
-const codexOpeningPrompt = "Run `posse` and give the User a short status of the Project."
+// leadSetupPrompt is the start prompt of every agent `posse up` opens, so
+// nothing is typed into the pane. Its turn also creates the session that
+// `codex queue` and the OpenCode plugin need.
+const leadSetupPrompt = "Run `posse up --instructions`, follow it, and give the User a short status of the Project."
 
 // workerWaitRules tells a Worker how to wait on long commands and PRs.
 func workerWaitRules(kind config.Kind) string {
@@ -67,34 +67,36 @@ func noticeDelivery(kind config.Kind) string {
 	return kind.NoticeDelivery
 }
 
-// leadLaunch is how one Lead agent is started: its arguments and, for kinds
-// that cannot receive instructions as a system prompt, the prompt to type once
-// it is ready.
+// leadLaunch is how one Lead agent is started. Opening holds the arguments
+// after Args that carry the first prompt; the prompt is the last of them.
 type leadLaunch struct {
-	Args        []string
-	Env         map[string]string
-	TypedPrompt string
-	// StartsBusy is true when Args carry the agent's first prompt, so the
-	// agent is working as soon as it launches.
-	StartsBusy bool
-	// OpeningPromptArg is true when the last of Args is that first prompt.
-	OpeningPromptArg bool
-}
-
-func (s *Service) waitLeadStarted(ctx context.Context, paneID string, launch leadLaunch) error {
-	if launch.StartsBusy {
-		return s.waitAgentLaunched(ctx, paneID)
-	}
-	return s.waitAgentReady(ctx, paneID)
+	Args    []string
+	Env     map[string]string
+	Opening []string
 }
 
 func (s *Service) prepareLeadLaunch(home string, project store.Project, cfg config.Config, kind string) (leadLaunch, error) {
-	kindConfig := cfg.Kinds[kind]
 	instructions, err := renderLeadInstructions(home, project, cfg, kind)
 	if err != nil {
 		return leadLaunch{}, err
 	}
+	return s.leadLaunchWith(home, project, cfg, kind, instructions)
+}
+
+// prepareBareLeadLaunch opens the agent on the built-in config when cause
+// keeps the configured one from starting, so the agent can explain cause.
+func (s *Service) prepareBareLeadLaunch(home string, project store.Project, kind string, cause error) (leadLaunch, error) {
+	cfg, err := config.Default()
+	if err != nil {
+		return leadLaunch{}, err
+	}
+	return s.leadLaunchWith(home, project, cfg, kind, "`posse up` opened you for Project "+project.Name+" with built-in settings because the configured start failed: "+cause.Error()+"\n\nRun `posse up --instructions`, follow what it prints, and tell the User about this failure and its fix.\n")
+}
+
+func (s *Service) leadLaunchWith(home string, project store.Project, cfg config.Config, kind, instructions string) (leadLaunch, error) {
+	kindConfig := cfg.Kinds[kind]
 	var skills posseLaunchSkills
+	var err error
 	if kind == "claude" || kind == "codex" || kind == "pi" {
 		skills, err = freezePosseLaunchSkills(home, project.Name, project.Root, cfg, "lead")
 		if err != nil {
@@ -184,21 +186,9 @@ func (s *Service) prepareLeadLaunch(home string, project store.Project, cfg conf
 	if err != nil {
 		return leadLaunch{}, err
 	}
+	launch.Opening = []string{leadSetupPrompt}
 	if kind == "opencode" {
-		// --prompt starts a turn without typing into the pane. The first turn
-		// creates the session required by the plugin's session API delivery.
-		opening := codexOpeningPrompt
-		if launch.Env == nil {
-			opening = "Run `posse up --instructions` and follow it."
-		}
-		launch.Args = append(launch.Args, "--prompt", opening)
-		launch.StartsBusy = true
-	} else if len(kindConfig.SystemPromptArgs) == 0 {
-		launch.TypedPrompt = "Run `posse up --instructions` and follow it."
-	} else if noticeDelivery(kindConfig) == config.NoticeDeliveryCodexQueue {
-		launch.Args = append(launch.Args, codexOpeningPrompt)
-		launch.StartsBusy = true
-		launch.OpeningPromptArg = true
+		launch.Opening = []string{"--prompt", leadSetupPrompt}
 	}
 	return launch, nil
 }
@@ -299,8 +289,13 @@ func (s *Service) inPiLeadPane(ctx context.Context, home string) bool {
 		return false
 	}
 	defer db.Close()
-	project, err := db.ProjectByLeadPane(ctx, paneID)
-	if err != nil || project.IsDown() || s.leadNoticeDelivery(project, "pi") != config.NoticeDeliveryPiExtension {
+	project, found := s.reopenedLead(ctx, db, paneID)
+	if !found {
+		if project, err = db.ProjectByLeadPane(ctx, paneID); err != nil {
+			return false
+		}
+	}
+	if project.IsDown() || s.leadNoticeDelivery(project, "pi") != config.NoticeDeliveryPiExtension {
 		return false
 	}
 	lead, err := db.ProjectLeadAgent(ctx, project.ID)

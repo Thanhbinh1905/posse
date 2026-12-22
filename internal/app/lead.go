@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/cli"
@@ -22,7 +23,8 @@ type upArgs struct {
 	Kind        string
 	Replace     bool
 	Yes         bool
-	All         bool
+	Setup       bool
+	Quote       string
 	Positionals []string
 }
 
@@ -40,15 +42,19 @@ func parseUpArgs(args []string) (upArgs, error) {
 		}
 		name, value, hasValue := strings.Cut(strings.TrimPrefix(arg, "--"), "=")
 		switch name {
-		case "name":
+		case "name", "quote":
 			if !hasValue {
 				if index+1 >= len(args) || strings.HasPrefix(args[index+1], "--") {
-					return upArgs{}, axi.Usage("--name requires a value")
+					return upArgs{}, axi.Usage("--" + name + " requires a value")
 				}
 				index++
 				value = args[index]
 			}
-			result.Name = value
+			if name == "quote" {
+				result.Quote = value
+			} else {
+				result.Name = value
+			}
 		case "replace":
 			if hasValue {
 				return upArgs{}, axi.Usage("--replace does not take a value")
@@ -59,11 +65,11 @@ func parseUpArgs(args []string) (upArgs, error) {
 				return upArgs{}, axi.Usage("--yes does not take a value")
 			}
 			result.Yes = true
-		case "all":
+		case "instructions":
 			if hasValue {
-				return upArgs{}, axi.Usage("--all does not take a value")
+				return upArgs{}, axi.Usage("--instructions does not take a value")
 			}
-			result.All = true
+			result.Setup = true
 		default:
 			if name == "" {
 				return upArgs{}, axi.Usage("up requires an agent kind flag such as --claude")
@@ -77,51 +83,10 @@ func parseUpArgs(args []string) (upArgs, error) {
 			result.Kind = name
 		}
 	}
+	if result.Setup && (result.Kind != "" || result.Name != "" || result.Yes) || !result.Setup && result.Quote != "" {
+		return upArgs{}, axi.Usage("up --instructions takes only --replace --quote \"<User's words>\"")
+	}
 	return result, nil
-}
-
-func (s *Service) leadInstructions(ctx *axi.Context) error {
-	db, home, err := s.openDB()
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	project, err := s.projectForCWD(ctx.Context, db)
-	if err != nil {
-		return err
-	}
-	if err := s.requireLead(ctx.Context, db, project); err != nil {
-		return err
-	}
-	cfg, err := s.prepareProjectObservation(store.WithDeferrableWrites(ctx.Context), db, project)
-	err = deferObservationContention(ctx, err, "Project observations were deferred; showing the last recorded state.")
-	if err != nil {
-		return err
-	}
-	kind := s.currentLeadKind(ctx.Context, project, cfg, cfg.Lead.Kind)
-	gaps, err := s.readiness(ctx.Context, db, project, cfg)
-	if err != nil {
-		return err
-	}
-	instructions, err := renderLeadInstructions(home, project, cfg, kind)
-	if err != nil {
-		return err
-	}
-	pending, err := leadPending(ctx.Context, db, home, project)
-	if err != nil {
-		return err
-	}
-	help := "Continue the Lead conversation with the User. For code changes, write a Brief and use `posse start`."
-	if project.IsDirectory() {
-		help = "Continue the Lead conversation with the User. This Directory Project supports exploration and planning only."
-	}
-	result := axi.Object{
-		{Key: "capabilities", Value: projectCapabilities(project.Kind)},
-		{Key: "instructions", Value: instructions},
-		{Key: "pending", Value: pending},
-		{Key: "help", Value: []any{help}},
-	}
-	return ctx.Print(withReadiness(result, gaps))
 }
 
 // leadPending is what a restarted Lead must pick up: pending Decision IDs,
@@ -231,12 +196,8 @@ func refuseWorkerPaneCaller(snapshot herdr.Snapshot, callerPaneID string) error 
 }
 
 func refuseForeignLeadWorkspace(snapshot herdr.Snapshot, project store.Project, callerPaneID, workspaceID string) error {
-	return refuseForeignLeadWorkspaceWithCommand(snapshot, project, callerPaneID, workspaceID, "posse up")
-}
-
-func refuseForeignLeadWorkspaceWithCommand(snapshot herdr.Snapshot, project store.Project, callerPaneID, workspaceID, command string) error {
-	ownLabel := "posse:" + project.Name + ":lead"
-	recovery := "Open a new Herdr workspace for this Project, then run `" + command + "` there"
+	ownLabel := leadPaneLabel(project.Name)
+	recovery := "Open a new Herdr workspace for this Project, then run `posse up` there"
 	for _, pane := range snapshot.Panes {
 		if pane.Label == "" || pane.Label == ownLabel || !strings.HasPrefix(pane.Label, "posse:") || !strings.HasSuffix(pane.Label, ":lead") {
 			continue
@@ -252,106 +213,35 @@ func refuseForeignLeadWorkspaceWithCommand(snapshot herdr.Snapshot, project stor
 	return nil
 }
 
-func refuseForeignLeadForProject(snapshot herdr.Snapshot, project store.Project, callerPaneID string) error {
-	workspaceID := project.HerdrWorkspaceID
-	if foundID, found := leadWorkspace(snapshot, project); found {
-		workspaceID = foundID
-	}
-	return refuseForeignLeadWorkspace(snapshot, project, callerPaneID, workspaceID)
-}
-
 func warnConfig(ctx *axi.Context, cfg config.Config) {
 	if len(cfg.Warnings) > 0 {
 		_, _ = fmt.Fprintln(ctx.ErrOut, "warning:", strings.Join(cfg.Warnings, "; "))
 	}
 }
 
-func (s *Service) upCore(ctx *axi.Context, parsed upArgs) (returnErr error) {
-	if parsed.All {
-		if parsed.Kind != "" || parsed.Name != "" || parsed.Replace || parsed.Yes {
-			return axi.Usage("up --all takes no other flags; each Lead restores with its recorded agent kind")
+func leadPaneLabel(project string) string { return "posse:" + project + ":lead" }
+
+// liveLead is the pane whose agent holds the Project's Lead, other than the
+// caller's. Herdr keeps pane labels across a restart and may reuse a pane id,
+// so the recorded id counts only for a pane without a label.
+func liveLead(snapshot herdr.Snapshot, project store.Project, callerPaneID string) (herdr.Pane, bool) {
+	for _, pane := range snapshot.Panes {
+		recorded := pane.PaneID == project.LeadPaneID && pane.WorkspaceID == project.HerdrWorkspaceID && pane.Label == ""
+		if pane.PaneID != callerPaneID && (pane.Label == leadPaneLabel(project.Name) || recorded) &&
+			pane.Agent != "" && pane.AgentStatus != "exited" && pane.AgentStatus != "stopped" {
+			return pane, true
 		}
-		return s.restoreAll(ctx)
 	}
-	if s.herdrContext == nil || !s.herdrContext() {
+	return herdr.Pane{}, false
+}
+
+// upCore checks only what the agent needs to open, then plans its start in
+// this pane. It makes no network call and waits for no lock: the agent sets up
+// the Lead with `posse up --instructions` and reports every problem itself.
+func (s *Service) upCore(ctx *axi.Context, parsed upArgs) error {
+	callerPaneID, callerWorkspaceID := os.Getenv("HERDR_PANE_ID"), os.Getenv("HERDR_WORKSPACE_ID")
+	if s.herdrContext == nil || !s.herdrContext() || callerPaneID == "" || callerWorkspaceID == "" {
 		return cli.Fail("herdr_unavailable", "posse up must run from a Herdr pane", "Open a shell pane in Herdr and run `posse up`")
-	}
-	db, home, err := s.openDB()
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	dir, err := currentDir()
-	if err != nil {
-		return err
-	}
-	actor := s.configCaller(ctx.Context, db)
-	if actor.role == "worker" {
-		return cli.Fail("lead_only", "posse up cannot run from a Worker pane", "Run `posse up` from a User or Lead shell in the Project folder")
-	}
-	if task, taskErr := taskForPath(ctx.Context, db, dir); taskErr == nil {
-		plan, planErr := task.AdmittedBrief()
-		if planErr != nil {
-			return admittedPlanFailure(planErr)
-		}
-		if plan == nil || plan.Execution.Mode != "in-place" {
-			return cli.Fail("lead_only", "posse up cannot run inside a Worker Sandbox", "Run `posse up` in the Project folder")
-		}
-	} else if !store.IsNotFound(taskErr) {
-		return taskErr
-	}
-	project, registered, err := registeredProjectFor(ctx.Context, db, dir)
-	if err != nil {
-		return err
-	}
-	var detected detectedProject
-	name := parsed.Name
-	if registered {
-		if name != "" && project.Name != projectName(name) {
-			return cli.Fail("usage", fmt.Sprintf("this folder is already registered as Project %q", project.Name), "Use its existing name")
-		}
-		name = project.Name
-	} else {
-		detected, err = detectProject(ctx.Context, dir)
-		if err != nil {
-			return err
-		}
-		if err := applyProjectName(&detected, name); err != nil {
-			return err
-		}
-		name = detected.Name
-	}
-	cfg, err := config.Load(home, name)
-	if err != nil {
-		return configError(err)
-	}
-	warnConfig(ctx, cfg)
-	kind := parsed.Kind
-	kindSource := "flag"
-	recorded := store.LeadAgent{}
-	if registered {
-		if recorded, err = db.ProjectLeadAgent(ctx.Context, project.ID); err != nil {
-			return err
-		}
-	}
-	if _, configured := cfg.Kinds[recorded.Kind]; kind == "" && configured {
-		kindSource = "recorded Lead"
-		kind = recorded.Kind
-	}
-	if kind == "" {
-		kindSource = "lead.harness"
-		kind = cfg.Lead.Kind
-	}
-	if kind == "" {
-		available := s.availableLeadKinds(ctx.Context, cfg)
-		if len(available) != 1 {
-			return cli.Fail("config_invalid", "choose a Lead agent kind", "Pass `posse up --<kind>` or set `lead.harness`. Available kinds: "+strings.Join(available, ", "))
-		}
-		kind = available[0]
-		kindSource = "only available kind"
-	}
-	if _, kindFound := cfg.Kinds[kind]; !kindFound {
-		return cli.Fail("config_invalid", "unknown Lead agent kind "+kind, "Choose a configured kind from `posse config show --effective`")
 	}
 	if s.Herdr == nil {
 		return cli.Fail("herdr_unavailable", "").WithRetry(true)
@@ -359,235 +249,172 @@ func (s *Service) upCore(ctx *axi.Context, parsed upArgs) (returnErr error) {
 	if err := s.Herdr.CheckProtocol(ctx.Context); err != nil {
 		return herdrError(err)
 	}
-	initialSnapshot, snapshotErr := s.Herdr.Snapshot(ctx.Context)
-	if snapshotErr != nil {
-		return herdrError(snapshotErr)
+	snapshot, err := s.Herdr.Snapshot(ctx.Context)
+	if err != nil {
+		return herdrError(err)
 	}
-	if err := refuseWorkerPaneCaller(initialSnapshot, os.Getenv("HERDR_PANE_ID")); err != nil {
+	if err := refuseWorkerPaneCaller(snapshot, callerPaneID); err != nil {
 		return err
 	}
-	if !registered {
-		if err := refuseForeignLeadWorkspace(initialSnapshot, store.Project{Name: name}, os.Getenv("HERDR_PANE_ID"), os.Getenv("HERDR_WORKSPACE_ID")); err != nil {
+	if leadSetupFromEnv().PaneID == callerPaneID {
+		return cli.Fail("lead_exists", "`posse up` already opened the agent in this pane", "Run `posse up --instructions` to set up the Lead")
+	}
+	home, err := s.homePath()
+	if err != nil {
+		return err
+	}
+	dir, err := currentDir()
+	if err != nil {
+		return err
+	}
+	project, recorded, registered, dbErr := s.upProject(ctx.Context, home, dir)
+	if _, refused := errors.AsType[*axi.Error](dbErr); refused {
+		return dbErr
+	}
+	setup := leadSetup{PaneID: callerPaneID, StartedAt: time.Now().UnixMilli()}
+	var detected detectedProject
+	if registered {
+		if parsed.Name != "" && project.Name != projectName(parsed.Name) {
+			return cli.Fail("usage", fmt.Sprintf("this folder is already registered as Project %q", project.Name), "Use its existing name")
+		}
+	} else {
+		detected, err = detectProject(ctx.Context, dir)
+		if err != nil {
 			return err
 		}
-		if _, lookupErr := db.ProjectByName(ctx.Context, name); lookupErr == nil {
-			return cli.Fail("usage", fmt.Sprintf("Project name %q is already in use", name), "Retry with `posse up --name <different-name>`")
-		} else if !store.IsNotFound(lookupErr) {
-			return lookupErr
+		if err := applyProjectName(&detected, parsed.Name); err != nil {
+			return err
 		}
+		project = store.Project{Name: detected.Name, Kind: detected.Kind, Root: detected.Root}
+	}
+	if err := refuseForeignLeadWorkspace(snapshot, project, callerPaneID, callerWorkspaceID); err != nil {
+		return err
+	}
+	if !registered && dbErr == nil {
+		cfg, _ := loadConfigOrDefault(home, "")
 		if err := s.confirmRegistration(ctx, detected, cfg, parsed.Yes, "posse up"); err != nil {
 			return err
 		}
-		project, err = registerDetected(ctx.Context, db, detected)
-		if err != nil {
+		if err := s.registerProject(ctx.Context, home, detected); cli.Is(err, "usage") {
 			return err
+		} else if err != nil {
+			setup.Register = detected.Name
 		}
 	}
-	if !project.IsDirectory() {
-		targets, err := projectTargets(ctx.Context, db, project)
-		if err != nil {
-			return err
-		}
-		for _, target := range targets {
-			memberProject := project
-			memberProject.Root, memberProject.DefaultBranch = target.Root, target.DefaultBranch
-			if _, err := ensureRepositoryMirror(ctx.Context, home, memberProject, target, target.DefaultBranch); err != nil {
-				return err
-			}
-			warnUnprotectedBranch(ctx, home, project, cfg, target, len(targets))
-		}
+	lead, running := liveLead(snapshot, project, "")
+	if running && lead.PaneID == callerPaneID && !parsed.Replace {
+		return cli.Fail("lead_exists", fmt.Sprintf("Project %s already has a %s Lead running in this pane", project.Name, lead.Agent), "Run `posse up --instructions` in that agent to set up the Lead again")
 	}
-	lock, err := acquireLeadLock(ctx.Context, home, project.Name)
-	if errors.Is(err, store.ErrBusy) {
-		return cli.Fail("lead_starting", "Project "+project.Name+" is already starting a Lead").WithRetry(true)
-	}
+	cfg, cfgErr := loadConfigOrDefault(home, project.Name)
+	warnConfig(ctx, cfg)
+	kind, kindSource, err := s.upKind(ctx.Context, cfg, parsed.Kind, recorded.Kind, cfgErr != nil)
 	if err != nil {
-		return err
-	}
-	defer lock.Close()
-	var snapshot herdr.Snapshot
-	if registered {
-		// With no Lead workspace left (`posse down`, a closed group or a
-		// held restart), the caller's workspace becomes it before recovery,
-		// so recovered Workers open beside the Lead this command starts.
-		if workspaceID := os.Getenv("HERDR_WORKSPACE_ID"); workspaceID != "" {
-			current, err := s.Herdr.Snapshot(ctx.Context)
-			if err != nil {
-				return herdrError(err)
-			}
-			if err := refuseForeignLeadWorkspace(current, project, os.Getenv("HERDR_PANE_ID"), workspaceID); err != nil {
-				return err
-			}
-			if _, found := leadWorkspace(current, project); !found {
-				if err := db.SetProjectWorkspace(ctx.Context, project.ID, workspaceID); err != nil {
-					return err
-				}
-				if _, err := s.herdrCall(ctx.Context, "workspace.rename", map[string]any{"workspace_id": workspaceID, "label": leadWorkspaceLabel(project)}); err != nil {
-					return err
-				}
-				if project, err = db.ProjectByID(ctx.Context, project.ID); err != nil {
-					return err
-				}
-			}
-		}
-		runtimeResult, err := s.reconcileProject(ctx.Context, db, project, cfg, true)
-		if err != nil {
-			return herdrError(err)
-		}
-		snapshot = runtimeResult.Snapshot
-		project, err = db.ProjectByID(ctx.Context, project.ID)
-		if err != nil {
-			return err
-		}
-		if err := s.deliverQueuedMessages(ctx.Context, db, project, snapshot); err != nil {
-			return herdrError(err)
-		}
-		if err := s.regenerateProjects(ctx.Context, db); err != nil {
-			return err
-		}
-	} else {
-		snapshot, err = s.Herdr.Snapshot(ctx.Context)
-		if err != nil {
-			return herdrError(err)
-		}
-	}
-	if err := refuseForeignLeadWorkspace(snapshot, project, os.Getenv("HERDR_PANE_ID"), os.Getenv("HERDR_WORKSPACE_ID")); err != nil {
-		return err
-	}
-	callerPaneID := os.Getenv("HERDR_PANE_ID")
-	callerWorkspaceID := os.Getenv("HERDR_WORKSPACE_ID")
-	if callerPaneID == "" || callerWorkspaceID == "" {
-		return cli.Fail("herdr_unavailable", "Herdr did not provide the caller pane and workspace ids", "Run `posse up` from a Herdr-managed shell pane")
-	}
-	var callerPane *herdr.Pane
-	for _, pane := range snapshot.Panes {
-		if pane.PaneID == callerPaneID && pane.WorkspaceID == callerWorkspaceID {
-			current := pane
-			callerPane = &current
-			break
-		}
-	}
-	if callerPane == nil {
-		return cli.Fail("herdr_unavailable", "the caller pane is not present in the Herdr session snapshot", "Retry `posse up` from an active Herdr shell pane")
-	}
-	label := "posse:" + name + ":lead"
-	leadAgentPanes := make(map[string]herdr.Agent)
-	leadAgentPrefix := "posse-" + name + "-lead-"
-	for _, agent := range snapshot.Agents {
-		if strings.HasPrefix(agent.Name, leadAgentPrefix) {
-			leadAgentPanes[agent.PaneID] = agent
-		}
-	}
-	candidates := make([]herdr.Pane, 0)
-	for _, pane := range snapshot.Panes {
-		_, named := leadAgentPanes[pane.PaneID]
-		recorded := project.LeadPaneID != "" && pane.PaneID == project.LeadPaneID && pane.WorkspaceID == project.HerdrWorkspaceID
-		if pane.Label == label || named || recorded {
-			candidates = append(candidates, pane)
-		}
-	}
-	var liveLead *herdr.Pane
-	for index := range candidates {
-		agent, named := leadAgentPanes[candidates[index].PaneID]
-		if candidates[index].Agent != "" || named {
-			if liveLead == nil || candidates[index].PaneID == project.LeadPaneID {
-				pane := candidates[index]
-				if pane.Agent == "" {
-					pane.Agent = agent.Kind
-					if pane.Agent == "" {
-						pane.Agent = agent.Agent
-					}
-				}
-				liveLead = &pane
-			}
-		}
-	}
-	if liveLead != nil && !parsed.Replace {
-		return cli.Fail("lead_exists", fmt.Sprintf("Project %s already has a %s Lead running in pane %s", project.Name, liveLead.Agent, liveLead.PaneID), "Pass `--replace` to stop and replace it")
-	}
-	replacedLeadPaneID := ""
-	if parsed.Replace && liveLead != nil {
-		replacedLeadPaneID = liveLead.PaneID
-		if err := s.stopLeadAgent(ctx.Context, liveLead.PaneID, liveLead.Agent); err != nil {
-			return err
-		}
-		if _, err := s.herdrCall(ctx.Context, "pane.rename", map[string]any{"pane_id": liveLead.PaneID, "label": ""}); err != nil {
-			return err
-		}
-		if _, err := s.herdrCall(ctx.Context, "pane.report_metadata", map[string]any{"pane_id": liveLead.PaneID, "source": "posse", "clear_title": true, "clear_display_agent": true}); err != nil {
-			return err
-		}
-	}
-	for _, pane := range snapshot.Panes {
-		if pane.Label == label && pane.PaneID != callerPane.PaneID && pane.PaneID != replacedLeadPaneID {
-			if _, err := s.herdrCall(ctx.Context, "pane.rename", map[string]any{"pane_id": pane.PaneID, "label": ""}); err != nil {
-				return err
-			}
-		}
-	}
-	leadPane := callerPane
-	if _, err := s.herdrCall(ctx.Context, "pane.rename", map[string]any{"pane_id": leadPane.PaneID, "label": label}); err != nil {
-		return err
-	}
-	if _, err := s.herdrCall(ctx.Context, "workspace.rename", map[string]any{"workspace_id": callerWorkspaceID, "label": leadWorkspaceLabel(project)}); err != nil {
-		return err
-	}
-	if _, err := s.herdrCall(ctx.Context, "pane.report_metadata", leadDisplayMetadata(project, leadPane.PaneID, "", kind)); err != nil {
-		return err
-	}
-	gaps, err := s.readiness(ctx.Context, db, project, cfg)
-	if err != nil {
-		return err
-	}
-	launch, err := s.prepareLeadLaunch(home, project, cfg, kind)
-	if err != nil {
-		return err
-	}
-	// A Lead that stopped with Herdr resumes its conversation; a replaced
-	// Lead or another kind starts a new one.
-	session := ""
-	if liveLead == nil && kind == recorded.Kind {
-		session = recorded.Session
-	}
-	launch = launch.withResume(kind, cfg.Kinds[kind], session)
-	leadLaunch, err := db.NextLeadLaunch(ctx.Context, project.ID)
-	if err != nil {
-		return err
-	}
-	agentName := leadAgentName(name, leadLaunch)
-	if err := db.SetProjectLead(ctx.Context, project.ID, callerWorkspaceID, leadPane.PaneID, label); err != nil {
-		return err
-	}
-	if err := db.SetProjectLeadAgent(ctx.Context, project.ID, store.LeadAgent{Kind: kind, Session: session}); err != nil {
-		return err
-	}
-	project, err = db.ProjectByID(ctx.Context, project.ID)
-	if err != nil {
-		return err
-	}
-	s.relabelProjectTabs(ctx.Context, db, project)
-	if err := s.regenerateProjects(ctx.Context, db); err != nil {
 		return err
 	}
 	binary, err := directAgentCommand(kind)
 	if err != nil {
 		return cli.Fail("config_invalid", "could not start Lead agent "+kind+": "+err.Error())
 	}
-	s.pendingLead = &leadExecPlan{
-		ProjectID: project.ID, PaneID: leadPane.PaneID, WorkspaceID: callerWorkspaceID,
-		AgentName: agentName, Kind: kind, Binary: binary, Args: launch.Args, Env: launch.Env,
-		NeedsPrompt: launch.TypedPrompt != "",
+	launch, err := s.prepareLeadLaunch(home, project, cfg, kind)
+	if cfgErr != nil || err != nil {
+		cause := cfgErr
+		if cause == nil {
+			cause = err
+		}
+		// The agent opens without what the broken setting provides and says so.
+		if launch, err = s.prepareBareLeadLaunch(home, project, kind, cause); err != nil {
+			return err
+		}
 	}
-	result := axi.Object{
+	if parsed.Replace && running {
+		launch.Opening[len(launch.Opening)-1] = "Run `posse up --instructions --replace --quote \"posse up --replace\"`: the User ran that command to replace the running Lead. Then follow what it prints."
+	}
+	// The recorded conversation belongs to the running Lead if there is one.
+	if !running && kind == recorded.Kind {
+		launch = launch.withResume(kind, cfg.Kinds[kind], recorded.Session)
+	}
+	launch.Env[leadSetupEnv] = setup.String()
+	s.pendingLead = &leadExecPlan{Binary: binary, Args: append(launch.Args, launch.Opening...), Env: launch.Env}
+	return ctx.Print(axi.Object{
 		{Key: "project", Value: project.Name},
 		{Key: "lead", Value: "starting"},
 		{Key: "kind", Value: kind},
 		{Key: "kind_source", Value: kindSource},
-		{Key: "pane", Value: leadPane.PaneID},
+		{Key: "pane", Value: callerPaneID},
 		{Key: "capabilities", Value: projectCapabilities(project.Kind)},
-		{Key: "help", Value: []any{"The Lead is starting in this pane."}},
+		{Key: "help", Value: []any{"The agent opens in this pane and sets up the Lead."}},
+	})
+}
+
+// upProject reads what `posse up` needs from the database without waiting for
+// it. A refusal is an *axi.Error; any other error means the database could not
+// be read, which the setup inside the agent reports.
+func (s *Service) upProject(ctx context.Context, home, dir string) (project store.Project, recorded store.LeadAgent, registered bool, err error) {
+	db, err := store.OpenReadOnly(home)
+	if errors.Is(err, os.ErrNotExist) {
+		return project, recorded, false, nil
 	}
-	return ctx.Print(withReadiness(result, gaps))
+	if err != nil {
+		return project, recorded, false, err
+	}
+	defer db.Close()
+	if _, err := db.ExecContext(ctx, `PRAGMA busy_timeout=200`); err != nil {
+		return project, recorded, false, err
+	}
+	if _, err := db.Projects(ctx); err != nil {
+		if pathWithin(filepath.Join(resolvedPath(home), "tasks"), resolvedPath(dir)) {
+			err = cli.Fail("lead_only", "posse up cannot run inside a Worker Sandbox", "Run `posse up` in the Project folder")
+		}
+		return project, recorded, false, err
+	}
+	if os.Getenv(workerHomeEnv) != "" || cwdInsideSandbox(ctx, db) {
+		return project, recorded, false, cli.Fail("lead_only", "posse up cannot run from a Worker pane or Sandbox", "Run `posse up` from a User shell in the Project folder")
+	}
+	if project, registered, err = registeredProjectFor(ctx, db, dir); err == nil && registered {
+		recorded, err = db.ProjectLeadAgent(ctx, project.ID)
+	}
+	return project, recorded, registered, err
+}
+
+func (s *Service) registerProject(ctx context.Context, home string, detected detectedProject) error {
+	db, err := store.OpenWithBusyTimeout(home, 200*time.Millisecond)
+	if err != nil {
+		return schemaFailure(err)
+	}
+	defer db.Close()
+	_, err = registerDetected(ctx, db, detected)
+	return err
+}
+
+// loadConfigOrDefault returns the built-in config beside the error of a broken one.
+func loadConfigOrDefault(home, project string) (config.Config, error) {
+	cfg, err := config.Load(home, project)
+	if err != nil {
+		cfg, _ = config.Default()
+	}
+	return cfg, err
+}
+
+func (s *Service) upKind(ctx context.Context, cfg config.Config, requested, recorded string, broken bool) (kind, source string, err error) {
+	_, known := cfg.Kinds[recorded]
+	switch {
+	case requested != "":
+		kind, source = requested, "flag"
+	case known:
+		return recorded, "recorded Lead", nil
+	case cfg.Lead.Kind != "":
+		kind, source = cfg.Lead.Kind, "lead.harness"
+	default:
+		available := s.availableLeadKinds(ctx, cfg)
+		if len(available) != 1 && (!broken || len(available) == 0) {
+			return "", "", cli.Fail("config_invalid", "choose a Lead agent kind", "Pass `posse up --<kind>` or set `lead.harness`. Available kinds: "+strings.Join(available, ", "))
+		}
+		return available[0], "only available kind", nil
+	}
+	if _, known := cfg.Kinds[kind]; !known {
+		return "", "", cli.Fail("config_invalid", "unknown Lead agent kind "+kind, "Choose a configured kind from `posse config show --effective`")
+	}
+	return kind, source, nil
 }
 
 func agentName(project string, sequence, launch int) string {

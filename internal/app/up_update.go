@@ -17,9 +17,6 @@ import (
 // up offers a release before upCore can register a Project or start a Lead.
 // An existing Agent's turn is never allowed to install from inside its pane.
 func (s *Service) up(ctx *axi.Context, args []string) error {
-	if len(args) == 1 && args[0] == "--instructions" {
-		return s.leadInstructions(ctx)
-	}
 	parsed, err := parseUpArgs(args)
 	if err != nil {
 		return err
@@ -27,19 +24,17 @@ func (s *Service) up(ctx *axi.Context, args []string) error {
 	if len(parsed.Positionals) > 0 {
 		return axi.Usage("up does not take positional arguments")
 	}
+	if parsed.Setup {
+		return s.setUpLead(ctx, parsed)
+	}
 	if s.herdrContext == nil || !s.herdrContext() {
-		return s.upAndStartDaemon(ctx, parsed)
+		return s.upCore(ctx, parsed)
 	}
 	known, err := s.offerUpUpdate(ctx, args)
 	if err != nil {
 		return err
 	}
-	err = retryBusy(ctx.Context, commandContentionAttempts, commandContentionDelay, func() error {
-		return s.upAndStartDaemon(ctx, parsed)
-	})
-	if err == nil && !systemdUserManagerReachable(ctx.Context) {
-		_, _ = fmt.Fprintln(ctx.ErrOut, taskScopeDegradedNotice)
-	}
+	err = s.upCore(ctx, parsed)
 	if !known {
 		return err
 	}
@@ -53,22 +48,6 @@ func (s *Service) up(ctx *axi.Context, args []string) error {
 		return &updated
 	}
 	return err
-}
-
-func (s *Service) upAndStartDaemon(ctx *axi.Context, args upArgs) error {
-	upErr := s.upCore(ctx, args)
-	if upErr != nil && !cli.Is(upErr, "lead_exists") {
-		return upErr
-	}
-	db, _, err := s.openDB()
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	if err := s.startDaemon(ctx.Context, db); err != nil {
-		return err
-	}
-	return upErr
 }
 
 func (s *Service) offerUpUpdate(ctx *axi.Context, args []string) (bool, error) {

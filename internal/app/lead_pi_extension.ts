@@ -11,7 +11,8 @@ const posse = "posse"; // POSSE_EXECUTABLE
 
 // A failure the binary marks non-retryable, such as a removed command or an
 // unknown flag after an upgrade, stays the same on every retry.
-const permanentFailure = /^error\{code,message,retryable,help\}: (?:"(?:[^"\\]|\\.)*"|[^,]*),(?:"(?:[^"\\]|\\.)*"|[^,]*),false/m;
+// lead_only is not one: this agent may still set up or take over the Lead.
+const permanentFailure = /^error\{code,message,retryable,help\}: (?!lead_only,)(?:"(?:[^"\\]|\\.)*"|[^,]*),(?:"(?:[^"\\]|\\.)*"|[^,]*),false/m;
 
 // Lowkey is presentation only: rows are hidden from the TUI while session
 // messages, tool execution and model context stay unchanged. Adapted from
@@ -43,7 +44,7 @@ function installLowkeyLayout() {
 	return (globalThis[lowkeyKey] = state);
 }
 
-export default function (pi) {
+export default function (pi, reopened = false) {
 	const layout = installLowkeyLayout();
 	pi.registerCommand("lowkey", {
 		description: "Hide thinking and tool rows in the Lead pane: /lowkey [on|off|status]",
@@ -89,6 +90,7 @@ export default function (pi) {
 		ctx.ui.setHiddenThinkingLabel(layout.active ? "" : undefined);
 		running = true;
 		wait();
+		if (reopened) pi.sendMessage({ customType: "posse-setup", content: "Herdr reopened this Lead. Run `posse up --instructions` and follow it.", display: false }, { triggerTurn: true });
 	});
 	pi.on("session_shutdown", () => {
 		running = false;

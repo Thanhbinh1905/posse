@@ -1042,13 +1042,57 @@ func (db *DB) TaskLaunchIdentities(ctx context.Context, taskID int64) ([]TaskLau
 	return identities, rows.Err()
 }
 
-func (db *DB) NextLeadLaunch(ctx context.Context, projectID int64) (int, error) {
-	var launches int
-	err := db.QueryRowContext(ctx, `UPDATE projects SET lead_launches=lead_launches+1 WHERE id=? RETURNING lead_launches`, projectID).Scan(&launches)
+// LeadBinding is one Lead: its pane and the agent in it. An empty Agent.Kind
+// keeps the recorded agent, for a Lead whose pane id changed.
+type LeadBinding struct {
+	WorkspaceID   string
+	PaneID        string
+	Label         string
+	Agent         LeadAgent
+	TakeoverQuote string
+}
+
+// BindLead replaces the Lead read in project in one step, and with it the
+// User's words that allowed a takeover. It fails with ErrStateRace if another
+// Lead was bound since that read. Herdr may reuse a pane id after a restart, so
+// every other Project or Task that still records this one loses it.
+func (db *DB) BindLead(ctx context.Context, project Project, lead LeadBinding) error {
+	tx, err := db.beginTxWithRetry(ctx)
 	if err != nil {
-		return 0, err
+		return err
 	}
-	return launches, nil
+	defer tx.Rollback()
+	now := time.Now().UnixMilli()
+	result, err := tx.ExecContext(ctx, `UPDATE projects SET herdr_workspace_id=?1,lead_pane_id=?2,lead_label=?3,
+ lead_launches=lead_launches+(?4<>''),lead_session=CASE WHEN ?4='' THEN lead_session ELSE ?5 END,lead_harness=CASE WHEN ?4='' THEN lead_harness ELSE ?4 END,
+ lead_absent_since=0,down_at=0,status='active',last_activity_at=?6 WHERE id=?7 AND lead_pane_id=?8 AND down_at=?9`,
+		lead.WorkspaceID, lead.PaneID, lead.Label, lead.Agent.Kind, lead.Agent.Session, now, project.ID, project.LeadPaneID, project.DownAt)
+	if err != nil {
+		return err
+	}
+	if changed, err := result.RowsAffected(); err != nil {
+		return err
+	} else if changed == 0 {
+		return fmt.Errorf("%w: the Lead of Project %s changed", ErrStateRace, project.Name)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE projects SET lead_pane_id='' WHERE id<>? AND lead_pane_id=?`, project.ID, lead.PaneID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE tasks SET pane_id='' WHERE pane_id=?`, lead.PaneID); err != nil {
+		return err
+	}
+	if lead.TakeoverQuote != "" {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO events(source,kind,project_id,pane_id,data_json,received_at) VALUES('posse','lead_takeover',?,?,json_object('replaced_pane',?,'user_quote',?),?)`, project.ID, lead.PaneID, project.LeadPaneID, lead.TakeoverQuote, now); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (db *DB) LeadLaunches(ctx context.Context, projectID int64) (int, error) {
+	var launches int
+	err := db.QueryRowContext(ctx, `SELECT lead_launches FROM projects WHERE id=?`, projectID).Scan(&launches)
+	return launches, err
 }
 
 func (db *DB) ClearLead(ctx context.Context, projectID int64) error {

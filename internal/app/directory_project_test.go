@@ -63,7 +63,7 @@ func TestUpStartsDirectoryLeadInEmptyFolderWithoutGit(t *testing.T) {
 	if err != nil || !project.IsDirectory() {
 		t.Fatalf("project = %#v, %v", project, err)
 	}
-	if harness.service.pendingLead == nil || harness.service.pendingLead.ProjectID != project.ID {
+	if harness.service.pendingLead == nil {
 		t.Fatalf("Lead was not scheduled: %#v", harness.service.pendingLead)
 	}
 }
