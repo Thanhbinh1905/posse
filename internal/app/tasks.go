@@ -380,10 +380,10 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 		return err
 	}
 	plan = plan.Bind(taskIDString(sequence))
-	return s.launchAdmittedTask(ctx, db, home, project, cfg, task, taskID, sequence, intent, plan, brief, resolution, mode, name, members, true)
+	return s.launchAdmittedTask(ctx, db, home, project, cfg, task, taskID, sequence, intent, plan, brief, resolution, mode, name, members, true, false)
 }
 
-func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string, project store.Project, cfg config.Config, task store.Task, taskID int64, sequence int, intent store.Action, plan store.Plan, brief dispatch.Brief, resolution dispatch.Resolution, mode, name string, members []taskMember, report bool) error {
+func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string, project store.Project, cfg config.Config, task store.Task, taskID int64, sequence int, intent store.Action, plan store.Plan, brief dispatch.Brief, resolution dispatch.Resolution, mode, name string, members []taskMember, report, requeue bool) error {
 	if err := workerConfinementRequired(cfg.Sandbox.Confine); err != nil {
 		_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, err.Error())
 		return err
@@ -394,8 +394,7 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 		scratchPath, createErr = ensureTaskScratchForTask(ctx.Context, db, home, project, task)
 		return createErr
 	}); err != nil {
-		_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, err.Error())
-		return err
+		return s.failLaunchStep(ctx.Context, db, home, project, task, intent, members, requeue, err)
 	}
 	worktreeLabel := task.PaneLabel
 	workerCount, err := db.ActiveWorkerCount(ctx.Context, project.ID)
@@ -417,8 +416,7 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 		return acquireErr
 	})
 	if err != nil {
-		_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, err.Error())
-		return err
+		return s.failLaunchStep(ctx.Context, db, home, project, task, intent, members, requeue, err)
 	}
 	var opened openedTab
 	err = s.runActionStep(ctx.Context, db, intent, "pane.open", func() error {
@@ -1930,7 +1928,7 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 	}
 	intent, err := s.startTaskActionWithInitialStep(ctx, db, project.ID, task.ID, "relaunch", marshalJSON(payload), "started", limitID)
 	if err != nil {
-		return failure(cli.Fail("intent_active", "Task already has an unfinished command: "+err.Error()).WithRetry(true))
+		return failure(actionStartFailure(err))
 	}
 	defer func() { _ = db.FinishAction(ctx, intent.ID, intent.ProcessID) }()
 	track := func(step string, action func() error) error { return s.runActionStep(ctx, db, intent, step, action) }
@@ -2554,7 +2552,7 @@ func (s *Service) relaunchNeverStarted(ctx context.Context, db *store.DB, home s
 	}
 	intent, err := s.startTaskAction(ctx, db, project.ID, task.ID, "start")
 	if err != nil {
-		return failure(cli.Fail("intent_active", "Task already has an unfinished command: "+err.Error()).WithRetry(true))
+		return failure(actionStartFailure(err))
 	}
 	defer func() { _ = db.FinishAction(ctx, intent.ID, intent.ProcessID) }()
 	_, brief, err := frozenTaskBrief(task, plan)
@@ -2574,7 +2572,7 @@ func (s *Service) relaunchNeverStarted(ctx context.Context, db *store.DB, home s
 		return failure(err)
 	}
 	resolution := dispatch.Resolution{Profile: plan.Launch.ProfileName, Resolved: plan.Launch.Profile, Rule: plan.Launch.DispatchRule}
-	if err := s.launchAdmittedTask(&axi.Context{Context: ctx}, db, home, project, cfg, task, task.ID, task.Seq, intent, *plan, brief, resolution, plan.Delivery, task.ShortName, members, false); err != nil {
+	if err := s.launchAdmittedTask(&axi.Context{Context: ctx}, db, home, project, cfg, task, task.ID, task.Seq, intent, *plan, brief, resolution, plan.Delivery, task.ShortName, members, false, false); err != nil {
 		return failure(err)
 	}
 	task, err = db.TaskByID(ctx, project.ID, task.ID)
