@@ -59,6 +59,9 @@ while IFS= read -r line; do
 done
 `
 	contractWrite(t, filepath.Join(f.root, "bin", "claude"), script, 0700)
+	if mode == "greenhouse" {
+		contractWrite(t, filepath.Join(f.root, "bin", "greenhouse"), "#!/bin/sh\nexit 0\n", 0700)
+	}
 	for _, setting := range [][2]string{
 		{"delivery", mode}, {"max_workers", "8"},
 		{"profiles.author.harness", "claude"}, {"profiles.author.model", "model-a"},
