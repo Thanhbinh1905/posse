@@ -21,11 +21,11 @@ func (s *Service) startTaskActionWithPayload(ctx context.Context, db *store.DB, 
 	return s.startTaskActionWithInitialStep(ctx, db, projectID, taskID, command, payload, "started", 0)
 }
 
-func (s *Service) startTaskActionWithInitialStep(ctx context.Context, db *store.DB, projectID, taskID int64, command, payload, step string, limitID int64) (store.Action, error) {
+func (s *Service) startTaskActionWithInitialStep(ctx context.Context, db *store.DB, projectID, taskID int64, command, payload, step string, claimID int64) (store.Action, error) {
 	var action store.Action
 	err := withSandboxStateLock(ctx, db, func() error {
 		prior, err := db.ActionByTask(ctx, taskID)
-		if err == nil && limitID != 0 {
+		if err == nil && claimID != 0 {
 			return store.ErrActionOwned
 		}
 		if err == nil && prior.Command == command && (prior.ProcessID == os.Getpid() || !prior.OwnerAlive()) {

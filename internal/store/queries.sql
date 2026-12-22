@@ -28,13 +28,6 @@ WHERE tasks.project_id = sqlc.arg(project_id) AND tasks.id != sqlc.arg(excluded_
       AND s.received_at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id = tasks.id AND kind IN ('launch', 'relaunch')), 0)
       AND s.received_at >= COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id = tasks.id), 0)
   ), '') IN ('', 'ask')
-  OR type = 'change' AND COALESCE((
-    SELECT s.kind FROM events s WHERE s.id = (SELECT MAX(id) FROM events WHERE task_id = tasks.id AND kind IN ('done', 'ask', 'fail'))
-      AND s.received_at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id = tasks.id AND kind IN ('launch', 'relaunch')), 0)
-      AND s.received_at >= COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id = tasks.id), 0)
-  ), '') = 'done' AND (
-    (pane_id != '' AND agent_absent_since = 0) OR worktree_path != ''
-  )
 );
 
 -- name: UpdateTaskWorkspace :exec

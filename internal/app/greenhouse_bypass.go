@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/cli"
+	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
@@ -32,6 +33,13 @@ func automaticResumePlanned(at string) bool {
 }
 
 func readGreenhouseRun(ctx context.Context, home, worktree, head string) (greenhouseRun, error) {
+	if home == "" {
+		var err error
+		home, err = config.DefaultHome()
+		if err != nil {
+			return greenhouseRun{}, err
+		}
+	}
 	binary, err := greenhouseBinary(home)
 	if err != nil {
 		return greenhouseRun{}, err
