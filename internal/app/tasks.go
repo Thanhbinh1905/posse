@@ -1074,9 +1074,13 @@ func workerProtocol(home string, project store.Project, task store.Task, brief d
 	work += greenhouseMembers
 	if task.Type == "change" {
 		work += "\n\nScope: this Task's changes hold only what Done when needs, and every hunk traces to a Done when item. Put any bug, cleanup or refactor you notice outside that scope in a `friction:` note or a proposed follow-up issue; never fix it on this branch. Before every publish or `done` Signal, read `git diff <base>...HEAD` and revert any hunk that serves no Done when item, including debug prints, whitespace and docstring churn. Review records such a hunk as a P1 finding."
+		work += "\n\nUI work: when this Change alters what a screen shows or does, compare it with the version before it in a real browser, at the same viewport and data, and look at the screenshots yourself. The done note gives the command that starts a preview, the before and after screenshot paths with the commit of each, and what was lost or not verified. For a local correction, one pair of the affected area is enough. For a redesign, also run the Brief's journey through its interruption, check the record or file it produces, and list each capability to keep as kept, changed or lost. If a source the Brief names is missing, ask before coding."
 	}
 	if task.Type == "change" && rootMember {
 		work += fmt.Sprintf("\n\nBranch plan: start from `%s`; PR/MR target `%s`.", task.BaseRef, taskTargetBranch(project, task))
+	}
+	if task.Type == "review" {
+		work += "\n\nUI review: when the reviewed Change alters what a screen shows or does, run it and the version before it, and judge from your own screenshots, not the Worker's. Report business correctness, visual quality, interaction, content realism and engineering separately; a pass in one does not cover another."
 	}
 	if task.Type == "change" && !project.IsDirectory() {
 		cfg, err := config.Load(home, project.Name)
