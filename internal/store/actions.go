@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -233,6 +234,20 @@ func (db *DB) ClaimAction(ctx context.Context, intentID int64, oldProcessID, new
 	}
 	changed, err := result.RowsAffected()
 	return changed == 1, err
+}
+
+func actionProcessAlive(action Action) bool {
+	if action.ProcessID < 1 {
+		return false
+	}
+	if err := syscall.Kill(action.ProcessID, 0); err != nil && !errors.Is(err, syscall.EPERM) {
+		return false
+	}
+	if action.ProcessBootID == "" || action.ProcessStartTime == "" {
+		return true
+	}
+	bootID, startTime, err := ProcessIdentityForPID(action.ProcessID)
+	return err == nil && bootID == action.ProcessBootID && startTime == action.ProcessStartTime
 }
 
 func ProcessIdentityForPID(pid int) (string, string, error) {
