@@ -2233,14 +2233,6 @@ func relaunchSandboxLine(task store.Task) string {
 	return "Current Sandbox path: `" + task.WorktreePath + "`. Any earlier Sandbox path in this session is stale.\n"
 }
 
-func relaunchInstructions(gitStateReport string, messageSets ...[]store.Message) []byte {
-	var messages []store.Message
-	if len(messageSets) > 0 {
-		messages = messageSets[0]
-	}
-	return relaunchText("You were interrupted. Re-read `launch.md`, inspect `git status` and `git log`, continue the Task, and report with `posse signal`.\n", gitStateReport, messages)
-}
-
 func relaunchText(text, gitStateReport string, messages []store.Message) []byte {
 	if gitStateReport != "" {
 		text += "\n" + gitStateReport + "\n"
