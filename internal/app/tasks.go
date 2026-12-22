@@ -393,7 +393,7 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 }
 
 func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string, project store.Project, cfg config.Config, task store.Task, taskID int64, sequence int, intent store.Action, plan store.Plan, brief dispatch.Brief, resolution dispatch.Resolution, mode, name string, members []taskMember, report, requeue bool) error {
-	if err := workerConfinementRequired(cfg.Sandbox.Confine); err != nil {
+	if err := s.workerConfinementRequired(ctx.Context, db, project.ID, cfg.Sandbox.Confine); err != nil {
 		_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, err.Error())
 		return err
 	}
@@ -1069,9 +1069,9 @@ func workerProtocol(home string, project store.Project, task store.Task, brief d
 	if greenhouseDelivery {
 		work = "Work only inside this Worker's Task worktree. Read anything, write nothing outside it. Commit changes on this branch, then run Greenhouse's full pipeline to a green PR. Do not open a PR yourself."
 	} else if merge == "pr" && task.Type == "change" && rootMember {
-		work = "Work only inside this Worker's Task worktree. Read anything, write nothing outside it. Commit changes on this branch. For publication prose, prefer `--summary-file <path|->`, `--verify-file <path|->`, `--proof-file <path|->` and `--risk-file <path|->` (use `-` for stdin) to avoid shell interpretation of Markdown backticks and `$`; positional and inline forms remain supported. Run `posse publish \"<summary>\" [--verify \"<command> -> <result>\"] [--proof \"<markdown>\"] [--risk \"<markdown>\"]` to push only this Task branch and open or reuse its PR, then report its URL. Supply verification commands and results, screenshots/images for UI proof or test/log evidence otherwise, and risk plus rollback details. Never push directly or force-push outside `posse publish --rewrite --user-approved \"<User's words>\"`; never delete branches, change the default branch, or merge."
+		work = "Work only inside this Worker's Task worktree. Read anything, write nothing outside it. Commit changes on this branch. For publication prose, prefer `--summary-file <path|->`, `--verify-file <path|->`, `--proof-file <path|->` and `--risk-file <path|->` (use `-` for stdin) to avoid shell interpretation of Markdown backticks and `$`; positional and inline forms remain supported. Run `posse publish \"<summary>\" [--verify \"- [x] <command>: <result>\"] [--proof \"<markdown>\"] [--risk \"<markdown>\"]` to push only this Task branch and open or reuse its PR, then report its URL. Supply verification commands and results, screenshots/images for UI proof or test/log evidence otherwise, and risk plus rollback details. Never push directly or force-push outside `posse publish --rewrite --user-approved \"<User's words>\"`; never delete branches, change the default branch, or merge."
 	} else if project.HasMembers() && !rootMember && task.Type == "change" {
-		work = "Work only inside this Worker's Task Sandbox. Read anything, write nothing outside it. Commit inside changed member repositories. For each changed PR-mode member, prefer publication prose files via `--summary-file <path|->`, `--verify-file <path|->`, `--proof-file <path|->` and `--risk-file <path|->` (use `-` for stdin) to avoid shell interpretation of Markdown backticks and `$`; positional and inline forms remain supported. Run `posse publish --repo <member> \"<summary>\" [--verify \"<command> -> <result>\"] [--proof \"<markdown>\"] [--risk \"<markdown>\"]` to push only its Task branch and open or reuse its PR. Supply verification commands and results, screenshots/images for UI proof or test/log evidence otherwise, and risk plus rollback details. Never push directly, force-push, delete branches, change default branches, or merge."
+		work = "Work only inside this Worker's Task Sandbox. Read anything, write nothing outside it. Commit inside changed member repositories. For each changed PR-mode member, prefer publication prose files via `--summary-file <path|->`, `--verify-file <path|->`, `--proof-file <path|->` and `--risk-file <path|->` (use `-` for stdin) to avoid shell interpretation of Markdown backticks and `$`; positional and inline forms remain supported. Run `posse publish --repo <member> \"<summary>\" [--verify \"- [x] <command>: <result>\"] [--proof \"<markdown>\"] [--risk \"<markdown>\"]` to push only its Task branch and open or reuse its PR. Supply verification commands and results, screenshots/images for UI proof or test/log evidence otherwise, and risk plus rollback details. Never push directly, force-push, delete branches, change default branches, or merge."
 	}
 	if task.Type == "change" && merge == "pr" && rootMember {
 		work += " When the User asks you to amend, squash or force-push this published Task branch, use `posse publish --rewrite --user-approved \"<User's words>\"` with the User's exact quote. Never rewrite published history without that quote or force-push outside this command."
@@ -1341,7 +1341,7 @@ func (s *Service) send(ctx *axi.Context, args []string) (returnErr error) {
 			timedOut := errors.Is(pollCtx.Err(), context.DeadlineExceeded)
 			cancelPoll()
 			if !timedOut && pollErr == nil {
-				_ = s.autoTeardownMergedTasks(ctx.Context, db, project, cfg)
+				_ = s.autoTeardownMergedTasks(ctx.Context, db, project, cfg, 0)
 			}
 			if refreshed, refreshErr := db.TaskByID(ctx.Context, project.ID, task.ID); refreshErr == nil {
 				task = refreshed
@@ -1901,7 +1901,7 @@ func (s *Service) relaunchTask(ctx context.Context, db *store.DB, home string, p
 
 func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home string, project store.Project, cfg config.Config, task store.Task, requestedProfile string, automatic bool, limitID int64) (relaunchResult, error) {
 	failure := func(err error) (relaunchResult, error) { return relaunchResult{}, err }
-	if err := workerConfinementRequired(cfg.Sandbox.Confine); err != nil {
+	if err := s.workerConfinementRequired(ctx, db, project.ID, cfg.Sandbox.Confine); err != nil {
 		return failure(err)
 	}
 	current, err := db.TaskByID(ctx, project.ID, task.ID)

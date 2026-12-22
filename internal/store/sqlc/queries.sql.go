@@ -857,7 +857,7 @@ SELECT t.id, t.project_id, t.seq, t.state, t.profile, t.harness, t.model, t.skil
 FROM tasks t INDEXED BY tasks_project_state_idx WHERE t.project_id=? AND t.state='active' AND t.pane_id<>''
   AND EXISTS(SELECT 1 FROM events d WHERE d.task_id=t.id AND d.kind='launch_deferred'
     AND d.received_at >= COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id=t.id AND kind IN ('launch','relaunch')),0)
-    AND NOT EXISTS(SELECT 1 FROM events w WHERE w.task_id=t.id AND w.kind IN ('worked','turn_start') AND w.id > d.id))
+    AND NOT EXISTS(SELECT 1 FROM events w WHERE w.task_id=t.id AND w.kind IN ('worked','turn_start','tool_call','skill') AND w.id > d.id))
 ORDER BY t.seq
 `
 

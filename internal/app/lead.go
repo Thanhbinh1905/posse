@@ -549,7 +549,7 @@ func (s *Service) upCore(ctx *axi.Context, parsed upArgs) (returnErr error) {
 	if liveLead == nil && kind == recorded.Kind {
 		session = recorded.Session
 	}
-	launch = launch.withResume(cfg.Kinds[kind], session)
+	launch = launch.withResume(kind, cfg.Kinds[kind], session)
 	leadLaunch, err := db.NextLeadLaunch(ctx.Context, project.ID)
 	if err != nil {
 		return err

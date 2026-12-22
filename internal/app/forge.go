@@ -172,15 +172,15 @@ type gitlabMergeRequest struct {
 	} `json:"head_pipeline"`
 }
 
-func (s *Service) findOrCreateGitLabMR(ctx context.Context, db *store.DB, project store.Project, task store.Task, intent store.Action, forge repositoryForge, member string, description publishDescription) (string, bool, error) {
+func (s *Service) findOrCreateGitLabMR(ctx context.Context, db *store.DB, project store.Project, task store.Task, intent store.Action, forge repositoryForge, member string, description publishDescription) (string, bool, string, error) {
 	endpoint := "projects/" + url.PathEscape(forge.Path) + "/merge_requests?state=opened&source_branch=" + url.QueryEscape(task.Branch) + "&per_page=100"
 	output, err := runOutputStep(ctx, db, intent, "pr.lookup", forge.Root, "glab", "api", "--hostname", forge.Host, endpoint)
 	if err != nil {
-		return "", false, cli.Fail("gh_failed", "glab api "+endpoint+": "+err.Error(), forgeLoginFix(forge)).WithRetry(true)
+		return "", false, "", cli.Fail("gh_failed", "glab api "+endpoint+": "+err.Error(), forgeLoginFix(forge)).WithRetry(true)
 	}
 	var existing []gitlabMergeRequest
 	if err := json.Unmarshal([]byte(output), &existing); err != nil {
-		return "", false, cli.Fail("gh_failed", "glab api returned invalid data: "+err.Error()).WithRetry(true)
+		return "", false, "", cli.Fail("gh_failed", "glab api returned invalid data: "+err.Error()).WithRetry(true)
 	}
 	for _, mr := range existing {
 		if mr.SourceBranch != task.Branch || mr.SourceProjectID == 0 || mr.SourceProjectID != mr.TargetProjectID {
@@ -189,22 +189,22 @@ func (s *Service) findOrCreateGitLabMR(ctx context.Context, db *store.DB, projec
 		if mr.TargetBranch != taskTargetBranch(project, task) {
 			continue
 		}
-		return mr.WebURL, false, nil
+		return updateExistingPullRequest(ctx, db, intent, forge, s.homePath, mr.WebURL, mr.Title, mr.Description, task, project, member, description, "gitlab")
 	}
 	title, body, err := prDetails(ctx, db, project, task, s.homePath, member, description)
 	if err != nil {
-		return "", false, err
+		return "", false, "", err
 	}
 	created, err := runOutputStep(ctx, db, intent, "pr.create", forge.Root, "glab", "mr", "create", "--repo", "https://"+forge.Host+"/"+forge.Path, "--source-branch", task.Branch, "--target-branch", taskTargetBranch(project, task), "--title", title, "--description", body, "--yes")
 	if err != nil {
-		return "", false, cli.Fail("gh_failed", "glab mr create failed: "+err.Error(), forgeLoginFix(forge)).WithRetry(true)
+		return "", false, "", cli.Fail("gh_failed", "glab mr create failed: "+err.Error(), forgeLoginFix(forge)).WithRetry(true)
 	}
 	for _, line := range strings.Fields(created) {
 		if _, err := forgeReference(line, forge); err == nil {
-			return line, true, nil
+			return line, true, "", nil
 		}
 	}
-	return "", false, cli.Fail("gh_failed", "glab returned no merge request URL", created).WithRetry(true)
+	return "", false, "", cli.Fail("gh_failed", "glab returned no merge request URL", created).WithRetry(true)
 }
 
 func gitlabMergedCommit(mr gitlabMergeRequest) string {

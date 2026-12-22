@@ -8,6 +8,7 @@ type discardActionPayload struct {
 	Discard          bool   `json:"discard"`
 	UserQuote        string `json:"user_quote"`
 	KeepPullRequests bool   `json:"keep_pull_requests,omitempty"`
+	KeepBranch       bool   `json:"keep_branch"`
 }
 
 func discardIdentityRefused(reason string) error {

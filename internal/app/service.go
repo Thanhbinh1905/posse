@@ -143,7 +143,7 @@ func (s *Service) commands() *axi.Command {
 		{Name: "decide", Usage: "$ decide <decision> <answer> [--quote <text>]", Summary: "Answer a merge, discard or question Decision.", Handler: s.decide},
 		{Name: "start", Usage: "$ start <brief.md|-> [--name <short>] [--profile p] [--user-approved <quote>] [--queue]", Summary: "Start a Worker from a Brief with an optional display name. Use `-` to read the Brief from stdin; positional paths and `--brief <file>` are accepted. `--user-approved` scopes consent to explicit Brief preferences; `--queue` admits it durably until prerequisites and capacity permit dispatch.", Handler: s.spawn},
 		{Name: "signal", Usage: "$ signal <done|ask|fail> <note>|--note-file <path|-> [--pr <url>|--pr <member>=<url>]... [--verdict <verdict>] [--findings <file>] [--report <file>] [--file <file-or-directory>]...", Summary: "Declare a Worker's done, ask or fail; done records facts such as no_pr and requires each configured skill to be read and invoked once. If a skill does not apply, state why you stopped in the done summary. --file is for Research or Review done Signals; Change evidence belongs in publish --proof-file.", Handler: s.signal},
-		{Name: "publish", Usage: "$ publish [--repo <member>] [--rewrite --user-approved <User's words>] [<summary>|--summary-file <path|->] [--verify <command -> result>]... [--verify-file <path|->]... [--proof <markdown>]... [--proof-file <path|->]... [--risk <markdown>]... [--risk-file <path|->]...", Summary: "Publish this PR-mode Change Task. Reuse leaves the existing title and body unchanged. Repeated --verify, --proof and --risk values are retained in order. Risk must state how to roll back, for example a `Rollback: <how to revert>` line.", Handler: s.publish},
+		{Name: "publish", Usage: "$ publish [--repo <member>] [--rewrite --user-approved <User's words>] [<summary>|--summary-file <path|->] [--verify <command -> result>]... [--verify-file <path|->]... [--proof <markdown>]... [--proof-file <path|->]... [--risk <markdown>]... [--risk-file <path|->]...", Summary: "Publish this PR-mode Change Task. Reuse updates the title and replaces the body text between " + publishBodyStart + " and " + publishBodyEnd + ", keeping the rest; a body without exactly one such pair stays unchanged. Write `- [x] <command>: <result>` for each passed check. Repeated --verify, --proof and --risk values are retained in order. Risk must state how to roll back, for example a `Rollback: <how to revert>` line.", Handler: s.publish},
 		{Name: "brief", Summary: "Reprint this Worker's launch Brief.", Handler: s.brief},
 		{Name: "status", Usage: "$ status [<task>] [--full] | status --all | status --context", Summary: "Inspect Tasks and Decisions, one Task in full, or this Worker's admitted plan.", Handler: s.status},
 		{Name: "send", Usage: "$ send <task> <message> [--queue] [--reason <text>] | send <task> --file <path.md> [--queue] [--reason <text>] | send <task> --interrupt <message> [--reason <text>]", Summary: "Send a message or a Markdown instruction file, optionally queueing it or interrupting and redirecting a busy Worker.", Handler: s.send},
@@ -400,6 +400,7 @@ type projectPreparationOptions struct {
 	deliverMessages                 bool
 	watchObservation                bool
 	teardownTask                    *int64
+	closesTeardownTask              bool
 	// admitted is set once the watch pass finished its queue refill or moved a
 	// queued Task out of the queue.
 	admitted *bool
@@ -584,7 +585,11 @@ func (s *Service) prepareProjectWithOptions(ctx context.Context, db *store.DB, p
 	}
 	if herdrReady {
 		if options.pollRepositories {
-			if err := s.autoTeardownMergedTasks(ctx, db, project, cfg); err != nil {
+			var skipTaskID int64
+			if options.closesTeardownTask {
+				skipTaskID = *options.teardownTask
+			}
+			if err := s.autoTeardownMergedTasks(ctx, db, project, cfg, skipTaskID); err != nil {
 				return cfg, err
 			}
 			if err := waitForTaskTeardown(ctx, db, project.ID, options.teardownTask); err != nil {

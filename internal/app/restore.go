@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -35,13 +37,32 @@ func observeLeadAgent(ctx context.Context, db *store.DB, project store.Project, 
 			return nil
 		}
 		kind := sessionref.NormalizeKind(pane.Agent)
-		session := ""
-		if len(pane.AgentSession) > 0 && string(pane.AgentSession) != "null" {
-			session = agentSessionID(kind, string(pane.AgentSession))
-		}
-		return db.ObserveProjectLeadAgent(ctx, project.ID, store.LeadAgent{Kind: kind, Session: session})
+		return db.ObserveProjectLeadAgent(ctx, project.ID, store.LeadAgent{Kind: kind, Session: agentSessionID(kind, string(pane.AgentSession))})
 	}
 	return nil
+}
+
+func claudeLeadSessionExists(session string) bool {
+	session = strings.TrimSuffix(filepath.Base(session), ".jsonl")
+	configDir := os.Getenv("CLAUDE_CONFIG_DIR")
+	if configDir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return false
+		}
+		configDir = filepath.Join(home, ".claude")
+	}
+	projects := filepath.Join(configDir, "projects")
+	entries, err := os.ReadDir(projects)
+	if err != nil {
+		return !errors.Is(err, fs.ErrNotExist)
+	}
+	for _, dir := range entries {
+		if _, err := os.Stat(filepath.Join(projects, dir.Name(), session+".jsonl")); !dir.Type().IsRegular() && !errors.Is(err, fs.ErrNotExist) {
+			return true
+		}
+	}
+	return false
 }
 
 // restoreLeadAgent picks the kind and session for a restored Lead: the
@@ -59,7 +80,10 @@ func (s *Service) restoreLeadAgent(ctx context.Context, db *store.DB, project st
 
 // withResume adds the kind's resume arguments for session. A Codex opening
 // prompt stays the last positional argument.
-func (launch leadLaunch) withResume(kind config.Kind, session string) leadLaunch {
+func (launch leadLaunch) withResume(kindName string, kind config.Kind, session string) leadLaunch {
+	if kindName == "claude" && !claudeLeadSessionExists(session) {
+		session = ""
+	}
 	if session == "" || len(kind.ResumeArgs) == 0 {
 		return launch
 	}
