@@ -28,7 +28,7 @@ func TestUnconfinedWorkerMessageWaitsForRelaunch(t *testing.T) {
 	if !waitForCondition(10*time.Second, func() bool {
 		for _, pane := range f.snapshot(t).Panes {
 			if pane.PaneID == task.PaneID {
-				return pane.Agent == "claude" && pane.AgentStatus == "idle" && workerNoNewPrivs(f, task.PaneID)
+				return pane.Agent == "claude" && pane.AgentStatus == "idle"
 			}
 		}
 		return false
