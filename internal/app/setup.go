@@ -428,47 +428,30 @@ func skillSetupPlanRow(name, version string, dirs setupDirs, records []setupSkil
 }
 
 func skillRecordHasModifiedOwnedParts(record setupSkillRecord) bool {
-	if record.FileMade {
-		_, modified := ownedSkillFileStatus(filepath.Join(record.AgentsDir, record.Name, "SKILL.md"), record.FileHash)
-		if modified {
-			return true
-		}
-	}
-	if record.MarkerMade {
-		_, modified := ownedSkillFileStatus(filepath.Join(record.AgentsDir, record.Name, ".posse-version"), fileHash([]byte(record.MarkerVersion+"\n")))
-		if modified {
-			return true
-		}
-	}
-	if record.LinkMade {
-		_, modified := ownedSkillLinkStatus(record.LinkPath, record.LinkTarget)
-		if modified {
-			return true
-		}
-	}
-	return false
+	_, modified := ownedSkillPartsStatus(record)
+	return modified
 }
 
 func skillRecordHasUnmodifiedOwnedParts(record setupSkillRecord) bool {
+	unchanged, _ := ownedSkillPartsStatus(record)
+	return unchanged
+}
+
+func ownedSkillPartsStatus(record setupSkillRecord) (anyUnchanged, anyModified bool) {
+	add := func(unchanged, modified bool) {
+		anyUnchanged = anyUnchanged || unchanged
+		anyModified = anyModified || modified
+	}
 	if record.FileMade {
-		unchanged, _ := ownedSkillFileStatus(filepath.Join(record.AgentsDir, record.Name, "SKILL.md"), record.FileHash)
-		if unchanged {
-			return true
-		}
+		add(ownedSkillFileStatus(filepath.Join(record.AgentsDir, record.Name, "SKILL.md"), record.FileHash))
 	}
 	if record.MarkerMade {
-		unchanged, _ := ownedSkillFileStatus(filepath.Join(record.AgentsDir, record.Name, ".posse-version"), fileHash([]byte(record.MarkerVersion+"\n")))
-		if unchanged {
-			return true
-		}
+		add(ownedSkillFileStatus(filepath.Join(record.AgentsDir, record.Name, ".posse-version"), fileHash([]byte(record.MarkerVersion+"\n"))))
 	}
 	if record.LinkMade {
-		unchanged, _ := ownedSkillLinkStatus(record.LinkPath, record.LinkTarget)
-		if unchanged {
-			return true
-		}
+		add(ownedSkillLinkStatus(record.LinkPath, record.LinkTarget))
 	}
-	return false
+	return anyUnchanged, anyModified
 }
 
 func ownedSkillFileStatus(path, expectedHash string) (unchanged, modified bool) {

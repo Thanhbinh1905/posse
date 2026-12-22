@@ -40,11 +40,10 @@ func TestSetFileContentsPreservesUntouchedBytes(t *testing.T) {
 	}
 }
 
-func TestSetDispatchReplacesDecodedTableHeadersAndPreservesMultilineStrings(t *testing.T) {
-	for _, header := range []string{"[[dispatch_rules]]", `[["dispatch_rules"]]`} {
-		t.Run(header, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "config.toml")
-			original := `[profiles.fast]
+func TestSetDispatchPreservesMultilineStrings(t *testing.T) {
+	const identity = "[[dispatch_rules]]\nKeep this sentence intact.\n[example]\n"
+	table := func(header string) string {
+		return `[profiles.fast]
 harness = "pi"
 
 ` + header + `
@@ -53,12 +52,34 @@ use = "fast"
 
 [identity]
 name = """
+` + identity + `"""
+`
+	}
+	for _, tc := range []struct{ name, original, wantName string }{
+		{"table header", table("[[dispatch_rules]]"), identity},
+		{"quoted table header", table(`[["dispatch_rules"]]`), identity},
+		{"root assignment", `dispatch_rules = [{type = "research", use = "old"}]
+identity.name = """
+` + identity + `"""
+`, identity},
+		{"insert before a table inside the string", `identity.name = """
+[example]
+Keep this sentence intact.
+"""
+`, "[example]\nKeep this sentence intact.\n"},
+		{"string ending at EOF", `[[dispatch_rules]]
+type = "research"
+use = "old"
+
+[identity]
+name = """
 [[dispatch_rules]]
 Keep this sentence intact.
-[example]
-"""
-`
-			if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
+"""`, "[[dispatch_rules]]\nKeep this sentence intact.\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.toml")
+			if err := os.WriteFile(path, []byte(tc.original), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			if err := writeSetting(path, "dispatch_rules", `[{type="change", use="fast"}]`, false); err != nil {
@@ -69,93 +90,14 @@ Keep this sentence intact.
 				t.Fatal(err)
 			}
 			identity, ok := values["identity"].(map[string]any)
-			if !ok || identity["name"] != "[[dispatch_rules]]\nKeep this sentence intact.\n[example]\n" {
+			if !ok || identity["name"] != tc.wantName {
 				t.Fatalf("identity.name = %#v, want the original multiline string", identity["name"])
 			}
+			entries, ok := tableEntries(values["dispatch_rules"])
+			if !ok || len(entries) != 1 || entries[0]["use"] != "fast" {
+				t.Fatalf("dispatch_rules = %#v, want the replacement rule", values["dispatch_rules"])
+			}
 		})
-	}
-}
-
-func TestSetDispatchPreservesRootAssignmentAndMultilineIdentity(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.toml")
-	original := `dispatch_rules = [{type = "research", use = "old"}]
-identity.name = """
-[[dispatch_rules]]
-Keep this sentence intact.
-[example]
-"""
-`
-	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := writeSetting(path, "dispatch_rules", `[{type="change", use="fast"}]`, false); err != nil {
-		t.Fatal(err)
-	}
-	values, _, err := ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	identity := values["identity"].(map[string]any)
-	if identity["name"] != "[[dispatch_rules]]\nKeep this sentence intact.\n[example]\n" {
-		t.Fatalf("identity.name = %#v, want the original multiline string", identity["name"])
-	}
-	entries, ok := tableEntries(values["dispatch_rules"])
-	if !ok || len(entries) != 1 || entries[0]["use"] != "fast" {
-		t.Fatalf("dispatch_rules = %#v, want the replacement rule", values["dispatch_rules"])
-	}
-}
-
-func TestSetDispatchInsertsBeforeTablesInsideMultilineStrings(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.toml")
-	original := `identity.name = """
-[example]
-Keep this sentence intact.
-"""
-`
-	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := writeSetting(path, "dispatch_rules", `[{type="change", use="fast"}]`, false); err != nil {
-		t.Fatal(err)
-	}
-	values, _, err := ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	identity := values["identity"].(map[string]any)
-	if identity["name"] != "[example]\nKeep this sentence intact.\n" {
-		t.Fatalf("identity.name = %#v, want the original multiline string", identity["name"])
-	}
-	entries, ok := tableEntries(values["dispatch_rules"])
-	if !ok || len(entries) != 1 || entries[0]["use"] != "fast" {
-		t.Fatalf("dispatch_rules = %#v, want the replacement rule", values["dispatch_rules"])
-	}
-}
-
-func TestSetDispatchPreservesMultilineStringEndingAtEOF(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.toml")
-	original := `[[dispatch_rules]]
-type = "research"
-use = "old"
-
-[identity]
-name = """
-[[dispatch_rules]]
-Keep this sentence intact.
-"""`
-	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := writeSetting(path, "dispatch_rules", `[{type="change", use="fast"}]`, false); err != nil {
-		t.Fatal(err)
-	}
-	values, _, err := ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	identity := values["identity"].(map[string]any)
-	if identity["name"] != "[[dispatch_rules]]\nKeep this sentence intact.\n" {
-		t.Fatalf("identity.name = %#v, want the original multiline string", identity["name"])
 	}
 }
 

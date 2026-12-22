@@ -18,11 +18,7 @@ import (
 
 func TestQueuedTaskWaitReasonNamesTheRealBlocker(t *testing.T) {
 	fixture := newStartFixture(t)
-	db, err := store.Open(fixture.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db := openStore(t, fixture.home)
 	ctx := context.Background()
 	cfg, err := config.Load(fixture.home, fixture.project.Name)
 	if err != nil {
@@ -67,11 +63,7 @@ func TestWatchRefillFailingAfterFirstAdmissionRecordsNoReconcileBlock(t *testing
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	db, err := store.Open(fixture.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := openStore(t, fixture.home)
 	var active []int64
 	for seq := 1; seq <= 2; seq++ {
 		id, err := db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: seq, Type: "change", Title: "Busy", ShortName: "busy", State: store.StateActive})

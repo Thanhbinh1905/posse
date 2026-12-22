@@ -132,11 +132,7 @@ func (adapter *changingSnapshotAdapter) currentSnapshot() herdr.Snapshot {
 
 func (f startFixture) onlyTask(t *testing.T) (store.Task, []store.Notice) {
 	t.Helper()
-	db, err := store.Open(f.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db := openStore(t, f.home)
 	tasks, err := db.Tasks(context.Background(), f.project.ID, true)
 	if err != nil || len(tasks) != 1 {
 		t.Fatalf("Tasks = %#v, %v", tasks, err)
@@ -159,12 +155,7 @@ func (f startFixture) start(t *testing.T) (int, string) {
 
 func (h *upHarness) db(t *testing.T) *store.DB {
 	t.Helper()
-	db, err := store.Open(h.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	return db
+	return openStore(t, h.home)
 }
 
 func (h *upHarness) run(args ...string) int {
@@ -244,11 +235,7 @@ func newFirstOutcomeFixture(t *testing.T) firstOutcomeFixture {
 	if err := os.MkdirAll(filepath.Join(root, "pi"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := openStore(t, home)
 	project, err := db.CreateProject(context.Background(), "shop", repo, "main")
 	if err != nil {
 		t.Fatal(err)
@@ -312,10 +299,8 @@ func newStartFixture(t *testing.T) startFixture {
 	t.Helper()
 	fastLaunchRetries(t)
 	ctx := context.Background()
-	root := t.TempDir()
-	repo := filepath.Join(root, "repo")
-	initRepo(t, repo)
-	home := filepath.Join(root, "posse")
+	repo, home := newTestRepo(t)
+	root := filepath.Dir(home)
 	if err := os.MkdirAll(filepath.Join(home, "projects", "shop"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -327,10 +312,7 @@ func newStartFixture(t *testing.T) startFixture {
 	if err := os.WriteFile(briefPath, []byte("---\ntype: change\ntitle: fix(test): launch probe\ndone_when: the Worker acts\n---\nCreate a committed file.\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := openStore(t, home)
 	project, err := db.CreateProject(ctx, "shop", repo, "main")
 	if err == nil {
 		err = db.SetProjectLead(ctx, project.ID, "w1", "w1:p1", "posse:shop:lead")

@@ -125,6 +125,10 @@ esac
 	if err := f.service.pollProjectPullRequests(context.Background(), f.db, f.project, f.config(), true); err != nil {
 		t.Fatal(err)
 	}
+	observation, err := f.db.LatestMemberPRObservation(context.Background(), f.task.ID, "worker")
+	if err != nil || observation.MergedInto != "staging" {
+		t.Fatalf("GitLab Workspace observation omitted its target: %#v %v", observation, err)
+	}
 	targetBranch = "release"
 	writeMR("opened", "success")
 	if code := f.run("merge", "t1", "--execute", "--user-approved", "merge both"); code != 0 || !strings.Contains(f.out.String(), "pull request targets release, not staging") {

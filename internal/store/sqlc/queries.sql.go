@@ -40,33 +40,6 @@ func (q *Queries) ActiveWorkerCount(ctx context.Context, arg ActiveWorkerCountPa
 	return count, err
 }
 
-const allocateLeadLaunch = `-- name: AllocateLeadLaunch :one
-UPDATE projects SET lead_launches = lead_launches + 1 WHERE id = ? RETURNING lead_launches
-`
-
-func (q *Queries) AllocateLeadLaunch(ctx context.Context, id int64) (int64, error) {
-	row := q.db.QueryRowContext(ctx, allocateLeadLaunch, id)
-	var lead_launches int64
-	err := row.Scan(&lead_launches)
-	return lead_launches, err
-}
-
-const allocateTaskLaunch = `-- name: AllocateTaskLaunch :one
-UPDATE tasks SET launches = launches + 1, updated_at = ? WHERE id = ? RETURNING launches
-`
-
-type AllocateTaskLaunchParams struct {
-	UpdatedAt int64
-	ID        int64
-}
-
-func (q *Queries) AllocateTaskLaunch(ctx context.Context, arg AllocateTaskLaunchParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, allocateTaskLaunch, arg.UpdatedAt, arg.ID)
-	var launches int64
-	err := row.Scan(&launches)
-	return launches, err
-}
-
 const clearDownProjectLead = `-- name: ClearDownProjectLead :exec
 UPDATE projects SET lead_pane_id = '', lead_label = '', lead_absent_since = 0 WHERE id = ? AND down_at != 0
 `
@@ -74,61 +47,6 @@ UPDATE projects SET lead_pane_id = '', lead_label = '', lead_absent_since = 0 WH
 func (q *Queries) ClearDownProjectLead(ctx context.Context, id int64) error {
 	_, err := q.db.ExecContext(ctx, clearDownProjectLead, id)
 	return err
-}
-
-const clearProjectLead = `-- name: ClearProjectLead :exec
-UPDATE projects SET lead_pane_id = '', lead_label = '', lead_absent_since = 0, status = 'missing' WHERE id = ?
-`
-
-func (q *Queries) ClearProjectLead(ctx context.Context, id int64) error {
-	_, err := q.db.ExecContext(ctx, clearProjectLead, id)
-	return err
-}
-
-const insertNotice = `-- name: InsertNotice :execresult
-INSERT INTO inbox(project_id, task_id, kind, summary, data_json, created_at, delivered_at, acked_at)
-VALUES (?, ?, ?, ?, ?, ?, NULL, NULL)
-`
-
-type InsertNoticeParams struct {
-	ProjectID int64
-	TaskID    sql.NullInt64
-	Kind      string
-	Summary   string
-	DataJson  string
-	CreatedAt int64
-}
-
-func (q *Queries) InsertNotice(ctx context.Context, arg InsertNoticeParams) (sql.Result, error) {
-	return q.db.ExecContext(ctx, insertNotice,
-		arg.ProjectID,
-		arg.TaskID,
-		arg.Kind,
-		arg.Summary,
-		arg.DataJson,
-		arg.CreatedAt,
-	)
-}
-
-const insertProject = `-- name: InsertProject :execresult
-INSERT INTO projects(name, root, status, created_at, last_activity_at)
-VALUES (?, ?, 'active', ?, ?)
-`
-
-type InsertProjectParams struct {
-	Name           string
-	Root           string
-	CreatedAt      int64
-	LastActivityAt int64
-}
-
-func (q *Queries) InsertProject(ctx context.Context, arg InsertProjectParams) (sql.Result, error) {
-	return q.db.ExecContext(ctx, insertProject,
-		arg.Name,
-		arg.Root,
-		arg.CreatedAt,
-		arg.LastActivityAt,
-	)
 }
 
 const insertTask = `-- name: InsertTask :execresult
@@ -1437,20 +1355,6 @@ func (q *Queries) TasksWithPaneLabels(ctx context.Context, arg TasksWithPaneLabe
 		return nil, err
 	}
 	return items, nil
-}
-
-const touchProjectForTask = `-- name: TouchProjectForTask :exec
-UPDATE projects SET last_activity_at = ? WHERE projects.id = (SELECT project_id FROM tasks WHERE tasks.id = ?)
-`
-
-type TouchProjectForTaskParams struct {
-	LastActivityAt int64
-	ID             int64
-}
-
-func (q *Queries) TouchProjectForTask(ctx context.Context, arg TouchProjectForTaskParams) error {
-	_, err := q.db.ExecContext(ctx, touchProjectForTask, arg.LastActivityAt, arg.ID)
-	return err
 }
 
 const updateProgress = `-- name: UpdateProgress :exec

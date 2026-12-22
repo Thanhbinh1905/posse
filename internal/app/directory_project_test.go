@@ -7,8 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/thanhbinh1905/posse/internal/store"
 )
 
 func plainFolder(t *testing.T, parent string, files map[string]string) string {
@@ -131,10 +129,7 @@ func TestDirectoryProjectRefusesExecutionWithoutCreatingTasks(t *testing.T) {
 
 func TestDirectoryProjectRefusesLegacyWorkerPublication(t *testing.T) {
 	fixture := newWorkerFixture(t)
-	db, err := store.Open(fixture.home)
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := openStore(t, fixture.home)
 	if _, err := db.ExecContext(context.Background(), `UPDATE projects SET kind='directory' WHERE id=?`, fixture.project.ID); err != nil {
 		t.Fatal(err)
 	}

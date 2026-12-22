@@ -170,9 +170,17 @@ func TestPRMergeLifecycleAndExternalMerge(t *testing.T) {
 	if err := fixture.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM inbox WHERE task_id=? AND kind='merge_ready'`, first.ID).Scan(&ready); err != nil || ready != 0 {
 		t.Fatalf("wrong-target PR raised merge_ready: %d, %v", ready, err)
 	}
+	if _, err := fixture.db.ExecContext(context.Background(), `DELETE FROM inbox WHERE task_id=? AND kind='merge_ready'`, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE deliveries SET merged_into='' WHERE task_id=?`, first.ID); err != nil {
+		t.Fatal(err)
+	}
 	fixture.writeGraphQL(t, "pr1", "OPEN", "SUCCESS", "APPROVED", "MERGEABLE", "", first.GatedSHA)
 	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "status", "t1")
-	fixture.requireNotice(t, "t1", "merge_ready")
+	if err := fixture.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM inbox WHERE task_id=? AND kind='merge_ready'`, first.ID).Scan(&ready); err != nil || ready != 1 {
+		t.Fatalf("valid poll did not refresh the target-less observation and raise one merge_ready: %d, %v", ready, err)
+	}
 	writeBase := func(base string) {
 		if err := os.WriteFile(filepath.Join(fixture.root, "gh-base-branch"), []byte(base), 0o600); err != nil {
 			t.Fatal(err)

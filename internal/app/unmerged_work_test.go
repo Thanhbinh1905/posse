@@ -231,11 +231,7 @@ func TestMergedLocalTaskHasNoUnmergedWork(t *testing.T) {
 	gitTest(t, repo, "worktree", "add", target, "release")
 	gitTest(t, target, "merge", "--ff-only", "posse/t1")
 
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db := openStore(t, home)
 	project, err := db.CreateProject(ctx, "shop", repo, "main")
 	if err != nil {
 		t.Fatal(err)
@@ -280,11 +276,7 @@ func TestNoChangeSignalAndTeardownUseOriginWhenLocalDefaultBranchIsBehind(t *tes
 	gitTest(t, advance, "push", "origin", "HEAD:main")
 	gitTest(t, repo, "worktree", "add", "-b", "posse/t1", sandbox, "refs/remotes/origin/main")
 
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db := openStore(t, home)
 	project, err := db.CreateProject(ctx, "shop", repo, "main")
 	if err != nil {
 		t.Fatal(err)

@@ -94,10 +94,7 @@ func TestPreferencesShowAndPathExposeEffectiveSources(t *testing.T) {
 	repo := filepath.Join(root, "repo")
 	initRepo(t, repo)
 	home := filepath.Join(root, "posse-home")
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := openStore(t, home)
 	if _, err := db.CreateProject(context.Background(), "shop", repo, "main"); err != nil {
 		t.Fatal(err)
 	}
@@ -236,10 +233,7 @@ func newPreferenceSetFixture(t *testing.T) preferenceSetFixture {
 	root := t.TempDir()
 	repo, home := filepath.Join(root, "repo"), filepath.Join(root, "posse-home")
 	initRepo(t, repo)
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := openStore(t, home)
 	project, err := db.CreateProject(context.Background(), "shop", repo, "main")
 	if err != nil {
 		t.Fatal(err)
@@ -292,11 +286,7 @@ func TestPreferencesSetWritesUserAndProjectLayersWithoutQuote(t *testing.T) {
 		t.Fatalf("Project preferences write = %q, err=%v", written, err)
 	}
 
-	db, err := store.Open(f.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db := openStore(t, f.home)
 	var approvals int
 	if err := db.QueryRowContext(context.Background(), `SELECT count(*) FROM events WHERE kind='config_set'`).Scan(&approvals); err != nil || approvals != 0 {
 		t.Fatalf("User-shell preferences writes recorded %d approvals, err=%v", approvals, err)
@@ -334,11 +324,7 @@ func TestPreferencesSetRequiresAndRecordsLeadConsent(t *testing.T) {
 	if err != nil || string(written) != "Approved instructions.\n" || !strings.Contains(output, "approval_recorded: true") || !strings.Contains(output, previousPath) || previousErr != nil || string(previous) != "Previous instructions.\n" || infoErr != nil || previousInfo.Mode().Perm() != 0o600 {
 		t.Fatalf("approved Lead write = %q, previous=%q, errors=%v/%v/%v, output=%s", written, previous, err, previousErr, infoErr, output)
 	}
-	db, err := store.Open(f.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db := openStore(t, f.home)
 	var key, action, value, recordedQuote string
 	if err := db.QueryRowContext(context.Background(), `SELECT json_extract(data_json,'$.key'),json_extract(data_json,'$.action'),json_extract(data_json,'$.value'),json_extract(data_json,'$.user_quote') FROM events WHERE kind='config_set' AND project_id=?`, f.project.ID).Scan(&key, &action, &value, &recordedQuote); err != nil {
 		t.Fatal(err)

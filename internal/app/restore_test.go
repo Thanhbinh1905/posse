@@ -18,20 +18,14 @@ import (
 func restoreFixture(t *testing.T) (string, *store.DB, store.Project) {
 	t.Helper()
 	ctx := context.Background()
-	root := t.TempDir()
-	repo := filepath.Join(root, "repo")
-	initRepo(t, repo)
-	home := filepath.Join(root, "posse")
+	repo, home := newTestRepo(t)
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("[lead]\nharness = \"pi\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := openStore(t, home)
 	t.Cleanup(func() { db.Close() })
 	project, err := db.CreateProject(ctx, "shop", repo, "main")
 	if err != nil {

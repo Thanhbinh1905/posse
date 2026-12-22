@@ -16,6 +16,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/thanhbinh1905/posse/internal/confine"
+	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
@@ -157,6 +159,53 @@ func (s *Service) stopTaskScope(ctx context.Context, project store.Project, task
 		return fmt.Errorf("stop Task scope %s: %w: %s", unit, err, strings.TrimSpace(string(output)))
 	}
 	return nil
+}
+
+// This finds a harness started without the wrapper; it does not authenticate a process that forges its environment.
+func (s *Service) taskHarnessUnconfined(ctx context.Context, task store.Task, pane herdr.Pane, mode, kind string) (bool, error) {
+	if !s.confinesHarness(mode, kind) || task.ContainmentMarker == "" {
+		return false, nil
+	}
+	info, err := s.paneProcesses(ctx, pane.PaneID)
+	if err != nil {
+		return false, err
+	}
+	for _, process := range info.ForegroundProcesses {
+		if !processRunsAgent(process.Name, info.ForegroundProcesses, process.PID, kind) {
+			continue
+		}
+		path := filepath.Join(procRoot, strconv.Itoa(process.PID))
+		environ, err := os.ReadFile(filepath.Join(path, "environ"))
+		if err != nil {
+			return false, fmt.Errorf("read Worker process %d environment: %w", process.PID, err)
+		}
+		environment := strings.Split(string(environ), "\x00")
+		if !slices.Contains(environment, "POSSE_TASK_ID="+task.ContainmentMarker) {
+			return true, nil
+		}
+		home, err := realDirectory(s.Home)
+		if err != nil {
+			return false, fmt.Errorf("resolve Posse home for Worker process %d: %w", process.PID, err)
+		}
+		if !slices.Contains(environment, confine.MarkerEnv+"="+home) {
+			return true, nil
+		}
+		status, err := os.ReadFile(filepath.Join(path, "status"))
+		if err != nil {
+			return false, fmt.Errorf("read Worker process %d status: %w", process.PID, err)
+		}
+		if strings.Contains(string(status), "NoNewPrivs:\t0") {
+			return true, nil
+		}
+		if strings.Contains(string(status), "NoNewPrivs:\t1") {
+			return false, nil
+		}
+		return false, fmt.Errorf("worker process %d status lacks NoNewPrivs", process.PID)
+	}
+	if len(info.ForegroundProcesses) > 0 {
+		return false, fmt.Errorf("pane %s has no recognized foreground Worker process", pane.PaneID)
+	}
+	return false, nil
 }
 
 func (s *Service) taskPaneProcesses(ctx context.Context, project store.Project, task store.Task) ([]paneProcessInfo, error) {
