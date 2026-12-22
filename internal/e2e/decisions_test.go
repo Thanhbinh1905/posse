@@ -76,6 +76,7 @@ func TestQueuedMessageDoesNotObsoleteWorkerQuestion(t *testing.T) {
 	task := f.start(t, "t1", "change", "")
 	worker := f.workerEnv(t, task)
 	f.ok(t, f.repo, f.leadEnv, "send", "t1", "Older queued message", "--queue")
+	f.refused(t, task.Worktree, worker, "signal", "ask", "Which choice should I make?")
 	f.ok(t, task.Worktree, worker, "signal", "ask", "Which choice should I make?")
 	decision := f.pendingDecision(t, "question")
 	f.idle(t, task)
@@ -111,24 +112,14 @@ func TestQueuedMessageDoesNotObsoleteWorkerQuestion(t *testing.T) {
 		t.Fatalf("mark Worker busy: %v\n%s", err, out)
 	}
 	f.ok(t, f.repo, f.leadEnv, "send", "t1", "Queued before done", "--queue")
-	if out := f.ok(t, task.Worktree, worker, "signal", "done", "Finished before queued message"); !strings.Contains(out, "instruction_pending") {
-		t.Fatalf("done did not report the unseen queued message: %s", out)
+	if out, err := f.command(t, task.Worktree, worker, "signal", "done", "Finished before queued message"); err == nil || !strings.Contains(out, "Queued before done") {
+		t.Fatalf("done did not return the unseen queued message: %v\n%s", err, out)
 	}
+	f.ok(t, task.Worktree, worker, "signal", "done", "Read the queued message")
 	f.idle(t, task)
-	if !waitForCondition(15*time.Second, func() bool {
-		f.ok(t, f.repo, f.leadEnv, "status", "t1")
-		var delivered int
-		f.withDB(t, func(db *store.DB, project store.Project) {
-			if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM messages WHERE task_id=(SELECT id FROM tasks WHERE project_id=? AND seq=1) AND body='Queued before done' AND status='delivered'`, project.ID).Scan(&delivered); err != nil {
-				t.Fatal(err)
-			}
-		})
-		return delivered == 1
-	}) {
-		t.Fatal("queued message before done was not delivered")
-	}
-	if got := f.show(t, "t1").Declared; got != "" {
-		t.Fatalf("done remained current after queued message delivery: declared=%q", got)
+	f.ok(t, f.repo, f.leadEnv, "status", "t1")
+	if got := f.show(t, "t1").Declared; got != "done" {
+		t.Fatalf("done did not stay current: declared=%q", got)
 	}
 }
 
@@ -204,6 +195,27 @@ func TestWorkerQuestionAnsweredByTheLead(t *testing.T) {
 		}
 	})
 	answer = fmt.Sprintf("Answer to your question (Decision #%d): %s", decision.ID, answer)
+	// Issues #1935 and #1944: a cut status output consumes nothing, and a Worker
+	// that gives up receives the waiting answer instead of recording a failure.
+	worker := f.workerEnv(t, task)
+	piped := exec.Command("sh", "-c", f.binary+" status t1 | tail -c 200")
+	piped.Dir, piped.Env = task.Worktree, worker
+	if out, err := piped.CombinedOutput(); err != nil {
+		t.Fatalf("piped status: %v\n%s", err, out)
+	}
+	if status := f.ok(t, task.Worktree, worker, "status", "t1"); !strings.Contains(status, "undelivered_messages") {
+		t.Fatalf("status consumed the queued answer:\n%s", status)
+	}
+	refused, err := f.command(t, task.Worktree, worker, "signal", "fail", "No answer arrived")
+	if err == nil || !strings.Contains(refused, "Tiếng Việt") || !strings.Contains(refused, "was not recorded") {
+		t.Fatalf("fail did not return the waiting answer: %v\n%s", err, refused)
+	}
+	if got := f.show(t, "t1").Declared; got != "ask" && got != "" {
+		t.Fatalf("refused fail was recorded: %q", got)
+	}
+	if status := f.ok(t, task.Worktree, worker, "status", "t1"); !strings.Contains(status, "recent_instructions") || !strings.Contains(status, "Tiếng Việt") {
+		t.Fatalf("status cannot show the answer again:\n%s", status)
+	}
 	task = f.show(t, "t1")
 	f.idle(t, task)
 	f.ok(t, f.repo, f.leadEnv, "send", "t1", "Trigger normal Decision-answer delivery")

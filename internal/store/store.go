@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"embed"
@@ -11,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1213,10 +1215,13 @@ type Declaration struct {
 	Summary string
 	Data    map[string]any
 	Verdict *ReviewVerdictInput
+	// LeaseBefore is set for a Worker's Signal, which is not recorded while
+	// instructions wait for it. Claims older than it have expired.
+	LeaseBefore int64
 }
 
 // Declare records a Worker declaration and its Lead inbox row in one
-// transaction. Nothing about the Task refuses it.
+// transaction. Nothing about the Task refuses it; only waiting instructions do.
 func (db *DB) Declare(ctx context.Context, task Task, d Declaration) (int64, error) {
 	kind := map[string]string{"done": "task_done", "ask": "task_question", "fail": "task_failed"}[d.Verb]
 	if kind == "" {
@@ -1237,6 +1242,11 @@ func (db *DB) Declare(ctx context.Context, task Task, d Declaration) (int64, err
 	}
 	defer tx.Rollback()
 	now := time.Now().UnixMilli()
+	if d.LeaseBefore != 0 {
+		if err := takeInstructionsTx(ctx, tx, task, d.LeaseBefore, now); err != nil {
+			return 0, err
+		}
+	}
 	result, err := tx.ExecContext(ctx, `INSERT INTO events(project_id,task_id,source,kind,data_json,received_at)
  VALUES(?,?,'task',?,json_set(COALESCE(NULLIF(?,'null'),'{}'),'$.note',?),?)`, task.ProjectID, task.ID, d.Verb, string(encoded), d.Note, now)
 	if err != nil {
@@ -1566,12 +1576,6 @@ func (db *DB) MessageByID(ctx context.Context, messageID int64) (Message, error)
 	return message, err
 }
 
-func (db *DB) HasPendingTaskInstructions(ctx context.Context, taskID int64) (bool, error) {
-	var pending bool
-	err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM messages WHERE task_id=? AND status IN ('queued','claimed','interrupting'))`, taskID).Scan(&pending)
-	return pending, err
-}
-
 func (db *DB) UndeliveredTaskMessages(ctx context.Context, taskID int64) ([]Message, error) {
 	return db.queryMessages(ctx, `SELECT id, task_id, body, created_at, COALESCE(delivered_at, 0), status, wait_for_idle
 FROM messages WHERE task_id=? AND status IN ('queued', 'claimed', 'interrupting', 'undeliverable', 'withdrawn') ORDER BY created_at, id`, taskID)
@@ -1690,12 +1694,65 @@ func (db *DB) MarkMessageSubmitting(ctx context.Context, messageID int64, token 
 	if _, err := tx.ExecContext(ctx, `UPDATE messages SET status='submitting',delivered_at=? WHERE id=? AND status IN ('claimed','interrupting') AND claim_token=?`, time.Now().UnixMilli(), messageID, token); err != nil {
 		return err
 	}
-	if taskType == "change" {
-		if _, err := tx.ExecContext(ctx, `UPDATE task_members SET gated_sha='',state='open' WHERE task_id=? AND gated_sha<>'' AND repo=(SELECT p.name FROM projects p JOIN tasks t ON t.project_id=p.id WHERE t.id=? AND p.kind='repo')`, taskID, taskID); err != nil {
-			return err
-		}
+	if err := reopenGateTx(ctx, tx, taskID, taskType); err != nil {
+		return err
 	}
 	return tx.Commit()
+}
+
+// A new instruction makes a repository Change's gated head stale.
+func reopenGateTx(ctx context.Context, tx *writeTx, taskID int64, taskType string) error {
+	if taskType != "change" {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE task_members SET gated_sha='',state='open' WHERE task_id=? AND gated_sha<>'' AND repo=(SELECT p.name FROM projects p JOIN tasks t ON t.project_id=p.id WHERE t.id=? AND p.kind='repo')`, taskID, taskID)
+	return err
+}
+
+var ErrDeliveryInProgress = errors.New("a message delivery is in progress")
+
+// InstructionsWaiting means a Worker's Signal was not recorded and these
+// messages are now delivered through its output.
+type InstructionsWaiting struct{ Messages []Message }
+
+func (*InstructionsWaiting) Error() string { return "instructions were waiting for the Worker" }
+
+// takeInstructionsTx commits tx when it delivers messages. An expired claim is
+// taken like a queued message; an expired submission stays uncertain.
+func takeInstructionsTx(ctx context.Context, tx *writeTx, task Task, leaseBefore, now int64) error {
+	var held bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM messages WHERE task_id=? AND status IN ('claimed','interrupting','submitting') AND claimed_at>?)`, task.ID, leaseBefore).Scan(&held); err != nil {
+		return err
+	}
+	if held {
+		return ErrDeliveryInProgress
+	}
+	rows, err := tx.QueryContext(ctx, `UPDATE messages SET status='delivered',delivered_at=?,claim_token='',claimed_at=0 WHERE task_id=? AND status IN ('queued','claimed') RETURNING id,body,created_at`, now, task.ID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var waiting InstructionsWaiting
+	for rows.Next() {
+		var message Message
+		if err := rows.Scan(&message.ID, &message.Body, &message.CreatedAt); err != nil {
+			return err
+		}
+		waiting.Messages = append(waiting.Messages, message)
+	}
+	if err := rows.Err(); err != nil || len(waiting.Messages) == 0 {
+		return err
+	}
+	slices.SortFunc(waiting.Messages, func(a, b Message) int {
+		return cmp.Or(cmp.Compare(a.CreatedAt, b.CreatedAt), cmp.Compare(a.ID, b.ID))
+	})
+	if err := reopenGateTx(ctx, tx, task.ID, task.Type); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	return &waiting
 }
 
 func (db *DB) RollbackMessageClaim(ctx context.Context, messageID int64, token string) error {

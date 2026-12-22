@@ -231,16 +231,19 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 			}
 		}
 	}
-	if pending, err := db.HasPendingTaskInstructions(ctx.Context, task.ID); err != nil {
-		return err
-	} else if pending && verb == "done" {
-		facts = append(facts, "instruction_pending")
-	}
 	if len(facts) > 0 {
 		data["facts"] = facts
 		declaration.Summary = note + " [" + strings.Join(facts, ", ") + "]"
 	}
+	declaration.LeaseBefore = currentTime() - deliveryClaimTimeout.Milliseconds()
 	if _, err := db.Declare(ctx.Context, task, declaration); err != nil {
+		var waiting *store.InstructionsWaiting
+		if errors.As(err, &waiting) {
+			return returnInstructions(ctx, task, verb, waiting.Messages)
+		}
+		if errors.Is(err, store.ErrDeliveryInProgress) {
+			return cli.Fail("delivery_in_progress", "a Lead instruction is being delivered and this Signal was not recorded", "Run `posse signal` again in a minute with the same Signal, after reading any instruction that arrives").WithRetry(true)
+		}
 		if store.IsBusy(err) {
 			return cli.Fail("store_busy", "the store was busy and this Signal was not recorded", "Run `posse signal` again with the same Signal").WithRetry(true)
 		}
@@ -266,6 +269,27 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 		fmt.Fprintf(ctx.ErrOut, "Signal recorded; projects.md update deferred: %v\n", normalizeCommandError(store.WithoutBusy(err)))
 	}
 	return ctx.Print(result)
+}
+
+// returnInstructions prints the waiting messages in full. The help comes last so
+// that a cut output still says how to read them again.
+func returnInstructions(ctx *axi.Context, task store.Task, verb string, messages []store.Message) error {
+	if err := ctx.Print(axi.Object{
+		{Key: "task", Value: taskIDString(task.Seq)}, {Key: "signal", Value: verb}, {Key: "recorded", Value: false},
+		{Key: "instructions", Value: instructionRows(messages)},
+		{Key: "help", Value: []any{"Your signal was not recorded. Read these instructions, then signal again. `posse status " + taskIDString(task.Seq) + "` shows them again."}},
+	}); err != nil {
+		return err
+	}
+	return axi.Reported(cli.Fail("instructions_waiting", "instructions were waiting for the Worker"))
+}
+
+func instructionRows(messages []store.Message) []any {
+	rows := make([]any, 0, len(messages))
+	for _, message := range messages {
+		rows = append(rows, map[string]any{"id": message.ID, "instruction": message.Body})
+	}
+	return rows
 }
 
 func (s *Service) declaredMemberPRs(ctx context.Context, db *store.DB, project store.Project, task store.Task, values []string) (map[string]string, error) {

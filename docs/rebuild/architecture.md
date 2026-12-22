@@ -98,12 +98,11 @@ Posse attaches facts to the declaration and does not refuse because of them. It 
 | `no_report` | Research or Review Task without a non-empty `report.md` |
 | `no_verdict` | Review Task without `--verdict` |
 | `skills_unverified` | a configured skill whose use the harness cannot report (section 3) |
-| `instruction_pending` | a Lead message is queued and not yet delivered |
 | `greenhouse_not_ready` | a Greenhouse run fails the merge check and the Worker has no step that fixes it |
 
 The `task_done` inbox row shows these facts, so the Lead sees "done, no PR yet" and acts on it.
 
-Two checks refuse `done`: I4 and the Greenhouse merge check. Posse refuses with `skills_unused` when both hold:
+Waiting Lead instructions refuse every Signal (below). Two checks refuse `done`: I4 and the Greenhouse merge check. Posse refuses with `skills_unused` when both hold:
 
 1. a skill in the Task's frozen `[skills]` list applies (a "when this Task changes code" skill applies only when a member has commits);
 2. the harness reports skill use (section 3) and no launch of this Task recorded that skill.
@@ -114,7 +113,7 @@ A refused attempt still writes a `done_refused` event, which `posse status` show
 
 I1, I2 and I3 guard later steps: merge, close and start. A `done` that names a wrong or unpushed head is harmless, because the merge checks the head again. Refusing it early writes nothing and leaves the Lead with no signal at all, the failure point #7 of t1456.
 
-**What replaces turn tokens and `queued_instructions_pending`.** One rule: a done is *current* when it is later than `L` and later than `M.delivered_at`. The merge uses only a current done. A queued message is delivered when the Worker's turn ends, so a done declared while an instruction waits stops being current as soon as that instruction is delivered. The Worker handles the instruction and declares done again. Nothing is refused and no token is passed around.
+**What replaces turn tokens and `queued_instructions_pending`.** One rule: a done is *current* when it is later than `L` and later than `M.delivered_at`. The merge uses only a current done. A queued message is delivered when the Worker's turn ends, or through the Worker's next Signal: a `done`, `ask` or `fail` sent while an instruction waits is not recorded, prints every waiting instruction and marks them delivered in one transaction. `posse status` delivers nothing; for the Worker it lists `recent_instructions`, delivered since its last recorded Signal. No token is passed around.
 
 **Rejected.**
 - Keep turn tokens: 18 fixes and open #1475 show a token check that refused a current token.
