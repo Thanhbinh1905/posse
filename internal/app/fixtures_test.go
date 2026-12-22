@@ -275,7 +275,7 @@ func newFirstOutcomeFixture(t *testing.T) firstOutcomeFixture {
 	fake.RunOut["integration status"] = []byte("pi: installed\n")
 	fake.RunOut["plugin log list --plugin posse.herdr"] = []byte(`{}`)
 	brief := filepath.Join(root, "brief.md")
-	if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: First outcome\ndone_when: verified\n---\nMake a change.\n"), 0600); err != nil {
+	if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: fix(test): first outcome\ndone_when: verified\n---\nMake a change.\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	t.Chdir(repo)
@@ -327,7 +327,7 @@ func newStartFixture(t *testing.T) startFixture {
 		t.Fatal(err)
 	}
 	briefPath := filepath.Join(root, "brief.md")
-	if err := os.WriteFile(briefPath, []byte("---\ntype: change\ntitle: Launch probe\ndone_when: the Worker acts\n---\nCreate a committed file.\n"), 0o600); err != nil {
+	if err := os.WriteFile(briefPath, []byte("---\ntype: change\ntitle: fix(test): launch probe\ndone_when: the Worker acts\n---\nCreate a committed file.\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	db, err := store.Open(home)

@@ -375,7 +375,7 @@ func TestAutonomyMergeAutoCanBeTightenedInBrief(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, autonomy, err := ValidateTightening(brief, "pr", config.Autonomy{Merge: "auto"})
+	_, autonomy, err := ResolveDelivery(brief, "pr", config.Autonomy{Merge: "auto"}, false)
 	if err != nil || autonomy.Merge != "ask" {
 		t.Fatalf("auto Merge Autonomy was not tightened to ask: %#v, %v", autonomy, err)
 	}
@@ -444,7 +444,7 @@ Do the work.
 	if err != nil {
 		t.Fatal(err)
 	}
-	mode, autonomy, err := ValidateTightening(brief, "local", config.Autonomy{Review: "lead", Merge: "auto"})
+	mode, autonomy, err := ResolveDelivery(brief, "local", config.Autonomy{Review: "lead", Merge: "auto"}, false)
 	if err != nil || mode != "pr" || autonomy.Merge != "ask" || autonomy.Review != "lead" {
 		t.Fatalf("tightened values = %q %#v, %v", mode, autonomy, err)
 	}
@@ -476,7 +476,7 @@ func TestBriefRejectsInvalidOrLooserContract(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, _, err = ValidateTightening(brief, testCase.mode, testCase.autonomy)
+			_, _, err = ResolveDelivery(brief, testCase.mode, testCase.autonomy, false)
 			briefErr, ok := err.(*BriefError)
 			if !ok || briefErr.Field != testCase.wantField {
 				t.Fatalf("looser %s was not rejected: %#v", testCase.name, err)
