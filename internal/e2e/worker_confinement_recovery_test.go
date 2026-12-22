@@ -67,6 +67,9 @@ func TestUnconfinedWorkerMessageWaitsForRelaunch(t *testing.T) {
 	if !workerNoNewPrivs(f, f.task(t, "t1").PaneID) {
 		t.Fatal("relaunched harness lacks NoNewPrivs=1")
 	}
+	if !strings.Contains(runPosse(t, f.binary, f.repo, f.leadEnv, "send", "t1", "Check the confined process files"), "delivered") {
+		t.Fatal("Lead send did not read the confined Worker process files")
+	}
 }
 func workerNoNewPrivs(f *workerTabsFixture, paneID string) bool {
 	raw, _ := f.client.Call(context.Background(), "pane.process_info", map[string]any{"pane_id": paneID})

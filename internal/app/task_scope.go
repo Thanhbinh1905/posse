@@ -166,7 +166,7 @@ func (s *Service) taskHarnessUnconfined(ctx context.Context, task store.Task, pa
 	}
 	info, err := s.paneProcesses(ctx, pane.PaneID)
 	if err != nil {
-		return false, nil
+		return false, err
 	}
 	for _, process := range info.ForegroundProcesses {
 		if !processRunsAgent(process.Name, info.ForegroundProcesses, process.PID, kind) {
@@ -184,7 +184,13 @@ func (s *Service) taskHarnessUnconfined(ctx context.Context, task store.Task, pa
 		if err != nil {
 			return false, fmt.Errorf("read Worker process %d status: %w", process.PID, err)
 		}
-		return strings.Contains(string(status), "NoNewPrivs:\t0"), nil
+		if strings.Contains(string(status), "NoNewPrivs:\t0") {
+			return true, nil
+		}
+		if strings.Contains(string(status), "NoNewPrivs:\t1") {
+			return false, nil
+		}
+		return false, fmt.Errorf("Worker process %d status lacks NoNewPrivs", process.PID)
 	}
 	return false, nil
 }
