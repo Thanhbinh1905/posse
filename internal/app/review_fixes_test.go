@@ -151,7 +151,7 @@ func TestReviewAutoTeardownFailureWedgesReconcile(t *testing.T) {
 	if err := fixture.service.pollProjectPullRequests(context.Background(), fixture.db, fixture.project, cfg, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.service.autoTeardownMergedTasks(context.Background(), fixture.db, fixture.project, cfg); err != nil {
+	if err := fixture.service.autoTeardownMergedTasks(context.Background(), fixture.db, fixture.project, cfg, 0); err != nil {
 		t.Fatal(err)
 	}
 	worktree2 := filepath.Join(fixture.root, "sandbox-t2")

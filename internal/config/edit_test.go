@@ -6,13 +6,21 @@ import (
 	"testing"
 )
 
-func TestSetFilePreservesUntouchedBytes(t *testing.T) {
+func writeSetting(path, key, text string, projectFile bool) error {
+	_, updated, err := SetFileContents(path, key, text, projectFile)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, updated, filePerm(path))
+}
+
+func TestSetFileContentsPreservesUntouchedBytes(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
 	original := "# user header\n# workers comment\nmax_workers = 4 # keep inline comment\nstall_after = \"20m\" # keep this exact\n\n[identity]\nname = \"Guide\"\n"
 	if err := os.WriteFile(path, []byte(original), 0o640); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := SetFile(path, "max_workers", "8", false); err != nil {
+	if err := writeSetting(path, "max_workers", "8", false); err != nil {
 		t.Fatal(err)
 	}
 	want := "# user header\n# workers comment\nmax_workers = 8 # keep inline comment\nstall_after = \"20m\" # keep this exact\n\n[identity]\nname = \"Guide\"\n"
@@ -53,7 +61,7 @@ Keep this sentence intact.
 			if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := SetFile(path, "dispatch_rules", `[{type="change", use="fast"}]`, false); err != nil {
+			if err := writeSetting(path, "dispatch_rules", `[{type="change", use="fast"}]`, false); err != nil {
 				t.Fatal(err)
 			}
 			values, _, err := ReadFile(path)
@@ -80,7 +88,7 @@ Keep this sentence intact.
 	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := SetFile(path, "dispatch_rules", `[{type="change", use="fast"}]`, false); err != nil {
+	if err := writeSetting(path, "dispatch_rules", `[{type="change", use="fast"}]`, false); err != nil {
 		t.Fatal(err)
 	}
 	values, _, err := ReadFile(path)
@@ -107,7 +115,7 @@ Keep this sentence intact.
 	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := SetFile(path, "dispatch_rules", `[{type="change", use="fast"}]`, false); err != nil {
+	if err := writeSetting(path, "dispatch_rules", `[{type="change", use="fast"}]`, false); err != nil {
 		t.Fatal(err)
 	}
 	values, _, err := ReadFile(path)
@@ -138,7 +146,7 @@ Keep this sentence intact.
 	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := SetFile(path, "dispatch_rules", `[{type="change", use="fast"}]`, false); err != nil {
+	if err := writeSetting(path, "dispatch_rules", `[{type="change", use="fast"}]`, false); err != nil {
 		t.Fatal(err)
 	}
 	values, _, err := ReadFile(path)
@@ -158,8 +166,8 @@ func TestSetFileRejectsTOMLTableInjection(t *testing.T) {
 		t.Fatal(err)
 	}
 	payload := "8\n[pool]\nsetup = \"enabled\""
-	if _, err := SetFile(path, "max_workers", payload, false); err == nil {
-		t.Fatal("SetFile accepted an extra TOML table in the value")
+	if _, _, err := SetFileContents(path, "max_workers", payload, false); err == nil {
+		t.Fatal("SetFileContents accepted an extra TOML table in the value")
 	}
 	got, err := os.ReadFile(path)
 	if err != nil {
@@ -173,8 +181,8 @@ func TestSetFileRejectsTOMLTableInjection(t *testing.T) {
 func TestSetDispatchRejectsFieldsItCannotWrite(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
 	for _, literal := range []string{`[{when = {type = "change"}, use = "deep"}]`, `[{type = "change", use = "deep", model = "x"}]`} {
-		if _, err := SetFile(path, "dispatch_rules", literal, false); err == nil {
-			t.Errorf("SetFile accepted dispatch rule %s", literal)
+		if _, _, err := SetFileContents(path, "dispatch_rules", literal, false); err == nil {
+			t.Errorf("SetFileContents accepted dispatch rule %s", literal)
 		}
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {

@@ -70,6 +70,7 @@ func Map(source, name string, raw []byte) (kind, skill string) {
 				}
 			}
 		case "tool_call":
+			kind = "tool_call"
 			skill = toolSkill(text(p, "toolName"), object(p, "input"))
 		}
 	case "opencode":
