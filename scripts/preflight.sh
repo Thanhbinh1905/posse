@@ -110,13 +110,13 @@ changed_packages() {
 }
 
 test_changed() {
-  step "tests of changed packages"
+  step "repository-wide checks and tests of changed packages"
   packages=$(changed_packages)
   if [ -z "$packages" ]; then
     printf 'no changed Go packages\n'
-    return
   fi
-  printf '%s\n' "$packages" | xargs go test -count=1 -timeout=30m || fail "tests of changed packages failed"
+  { printf '%s\n' "$packages"; printf './internal/cli\n'; } |
+    LC_ALL=C sort -u | xargs go test -count=1 -timeout=30m || fail "tests of repository-wide checks and changed packages failed"
 }
 
 # e2e runs the E2E tests that execute the code changed since the base, chosen
