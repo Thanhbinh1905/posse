@@ -1349,7 +1349,7 @@ func (db *DB) TaskMessagesAfter(ctx context.Context, taskID int64, createdAt int
 		limit = 33
 	}
 	rows, err := db.QueryContext(ctx, `SELECT id, task_id, body, created_at, COALESCE(delivered_at, 0), status, wait_for_idle
-FROM messages WHERE task_id=? AND status='delivered' AND created_at>=? ORDER BY created_at DESC, id DESC LIMIT ?`, taskID, createdAt, limit)
+FROM messages WHERE task_id=? AND status IN ('delivered','queued') AND created_at>=? ORDER BY created_at DESC, id DESC LIMIT ?`, taskID, createdAt, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -1501,11 +1501,9 @@ func (db *DB) WithdrawQueuedMessage(ctx context.Context, messageID int64) (Messa
 	return message, count == 1, err
 }
 
-// DeliverUndeliverableMessages marks the messages a failed or lost Worker never
-// received as delivered, because a relaunch hands them to its replacement in
-// the relaunch prompt.
-func (db *DB) DeliverUndeliverableMessages(ctx context.Context, taskID int64) error {
-	_, err := db.ExecContext(ctx, `UPDATE messages SET status='delivered', delivered_at=? WHERE task_id=? AND status='undeliverable'`, time.Now().UnixMilli(), taskID)
+// DeliverRelaunchMessages marks pending messages delivered because relaunch puts them in the replacement Worker's prompt.
+func (db *DB) DeliverRelaunchMessages(ctx context.Context, taskID int64) error {
+	_, err := db.ExecContext(ctx, `UPDATE messages SET status='delivered', delivered_at=? WHERE task_id=? AND status IN ('undeliverable','queued')`, time.Now().UnixMilli(), taskID)
 	return err
 }
 

@@ -4,6 +4,8 @@ package e2e
 
 import (
 	"context"
+	"fmt"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -75,19 +77,47 @@ func TestWorkerQuestionAnsweredByTheLead(t *testing.T) {
 	if decision.Question != "Which file name should the change use?" || len(decision.Options) != 0 {
 		t.Fatalf("question Decision = %#v", decision)
 	}
-	out := f.ok(t, f.repo, f.leadEnv, "decide", strconv.FormatInt(decision.ID, 10), "Use answer.txt")
+	answer := "Use answer.txt\n\n```go\nconst answer = \"quoted\"\n```\nTiếng Việt: đầy đủ nội dung. " + strings.Repeat("answer ", 190)
+	out := f.ok(t, f.repo, f.leadEnv, "decide", strconv.FormatInt(decision.ID, 10), answer)
 	if !strings.Contains(out, "answer_actor: lead") {
 		t.Fatalf("Lead answer was not recorded as the Lead's:\n%s", out)
 	}
 	f.withDB(t, func(db *store.DB, project store.Project) {
 		var body string
-		if err := db.QueryRowContext(context.Background(), `SELECT body FROM messages WHERE task_id=(SELECT id FROM tasks WHERE project_id=? AND seq=1) ORDER BY id DESC LIMIT 1`, project.ID).Scan(&body); err != nil || !strings.Contains(body, "Use answer.txt") {
-			t.Fatalf("answer was not queued to the Worker: %q %v", body, err)
+		want := fmt.Sprintf("Answer to your question (Decision #%d): %s", decision.ID, answer)
+		if err := db.QueryRowContext(context.Background(), `SELECT body FROM messages WHERE task_id=(SELECT id FROM tasks WHERE project_id=? AND seq=1) ORDER BY id DESC LIMIT 1`, project.ID).Scan(&body); err != nil || body != want {
+			t.Fatalf("answer was not queued intact to the Worker: %q %v", body, err)
 		}
 		if pending, err := db.Decisions(context.Background(), project.ID, true); err != nil || len(pending) != 0 {
 			t.Fatalf("answered question still pending: %#v %v", pending, err)
 		}
 	})
+	f.idle(t, task)
+	f.ok(t, f.repo, f.leadEnv, "relaunch", "t1")
+	relaunchPath := filepath.Join(f.home, "projects", "shop", "tasks", "t1", "relaunch.md")
+	relaunch, err := os.ReadFile(relaunchPath)
+	want := fmt.Sprintf("Answer to your question (Decision #%d): %s", decision.ID, answer)
+	if err != nil || !strings.Contains(string(relaunch), want) {
+		t.Fatalf("relaunch did not preserve the complete Decision answer: %v", err)
+	}
+	task = f.show(t, "t1")
+	f.idle(t, task)
+	for index := 0; index < 33; index++ {
+		f.ok(t, f.repo, f.leadEnv, "send", "t1", fmt.Sprintf("queued message %d", index), "--queue")
+	}
+	f.ok(t, f.repo, f.leadEnv, "relaunch", "t1")
+	second, err := os.ReadFile(relaunchPath)
+	older, olderErr := os.ReadFile(filepath.Join(filepath.Dir(relaunchPath), "relaunch-older.md"))
+	var messageCount int
+	f.withDB(t, func(db *store.DB, project store.Project) {
+		if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM messages WHERE task_id=(SELECT id FROM tasks WHERE project_id=? AND seq=1) AND status='delivered'`, project.ID).Scan(&messageCount); err != nil {
+			t.Fatal(err)
+		}
+	})
+	omitted := max(0, messageCount-32)
+	if err != nil || olderErr != nil || !strings.Contains(string(second), fmt.Sprintf("%d earlier delivered Lead messages", omitted)) || !strings.Contains(string(second), "queued message 32") || strings.Count(string(older), want) != 1 {
+		t.Fatalf("second relaunch lost archived messages: %v %v", err, olderErr)
+	}
 }
 
 // A Task merged outside Posse with work beyond its merged head is an orphan:

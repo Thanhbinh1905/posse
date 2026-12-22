@@ -2183,20 +2183,26 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 		}
 	}
 	relaunchPath := filepath.Join(home, "projects", project.Name, "tasks", taskIDString(task.Seq), "relaunch.md")
-	if err := track("messages.undeliverable", func() error { return db.DeliverUndeliverableMessages(ctx, task.ID) }); err != nil {
+	if err := track("messages.relaunch", func() error { return db.DeliverRelaunchMessages(ctx, task.ID) }); err != nil {
 		return failure(err)
 	}
-	messages, err := db.TaskMessagesAfter(ctx, task.ID, task.CreatedAt, maxRelaunchMessages+1)
+	messages, err := db.TaskMessagesAfter(ctx, task.ID, task.CreatedAt, int(^uint(0)>>1))
 	if err != nil {
 		return failure(err)
 	}
+	olderPath := filepath.Join(filepath.Dir(relaunchPath), "relaunch-older.md")
 	if err := track("relaunch.write", func() error {
-		instructions := relaunchBody(task, gitStateReport, messages)
-		return writeFile(relaunchPath, instructions)
+		older := messages[:max(0, len(messages)-maxRelaunchMessages)]
+		if len(older) > 0 {
+			if err := writeFile(olderPath, []byte(relaunchMessages(older))); err != nil {
+				return err
+			}
+		}
+		return writeFile(relaunchPath, relaunchBody(task, gitStateReport, messages, olderPath))
 	}); err != nil {
 		return failure(err)
 	}
-	relaunchPrompt := "Read " + relaunchPath + " and follow it."
+	relaunchPrompt := "Read " + relaunchPath + " completely and follow it. Read any older messages file it names completely too; use your file tool in chunks if needed."
 	var gitRepositories []workerGitRepository
 	if project.HasMembers() {
 		members, err := workspaceMembers(ctx, db, project, task)
@@ -2243,8 +2249,7 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 }
 
 const (
-	maxRelaunchMessages     = 32
-	maxRelaunchMessageBytes = 1200
+	maxRelaunchMessages = 32
 )
 
 // markRelaunchedWorking records the relaunched Worker's server generation
@@ -2265,44 +2270,40 @@ func (s *Service) markRelaunchedWorking(ctx context.Context, db *store.DB, proje
 	})
 }
 
-func relaunchBody(task store.Task, gitStateReport string, messages []store.Message) []byte {
+func relaunchBody(task store.Task, gitStateReport string, messages []store.Message, olderPath string) []byte {
 	text := "You were interrupted. Re-read `launch.md`, inspect `git status` and `git log`, continue the Task, and report with `posse signal`.\n"
 	if completedChangeTask(task) {
 		text = "Your Worker was restarted after this Task was declared done, so that done is no longer current. Re-read `launch.md` and inspect `git status` and `git log`, but do not change the work on your own. If the work is still complete, declare done again; otherwise wait for Lead instructions, which arrive as Posse envelopes.\n"
 	}
-	return relaunchText(text+relaunchSandboxLine(task), gitStateReport, messages)
+	return relaunchText(text+relaunchSandboxLine(task), gitStateReport, messages, olderPath)
 }
 
 func relaunchSandboxLine(task store.Task) string {
 	return "Current Sandbox path: `" + task.WorktreePath + "`. Any earlier Sandbox path in this session is stale.\n"
 }
 
-func relaunchText(text, gitStateReport string, messages []store.Message) []byte {
+func relaunchText(text, gitStateReport string, messages []store.Message, olderPath string) []byte {
+	olderCount := max(0, len(messages)-maxRelaunchMessages)
+	if olderCount > 0 {
+		text += fmt.Sprintf("\n%d earlier delivered Lead messages are in `%s`.\n", olderCount, olderPath)
+		messages = messages[olderCount:]
+	}
+	text += relaunchMessages(messages)
 	if gitStateReport != "" {
 		text += "\n" + gitStateReport + "\n"
-	}
-	if len(messages) > maxRelaunchMessages {
-		text += fmt.Sprintf("\nEarlier delivered Lead messages are omitted to keep this prompt bounded; the most recent %d follow in original order.\n", maxRelaunchMessages)
-		messages = messages[len(messages)-maxRelaunchMessages:]
-	}
-	if len(messages) > 0 {
-		text += "\nLead messages delivered after the Brief, in order. Later messages supersede earlier ones:\n"
-		for index, message := range messages {
-			text += fmt.Sprintf("%d. %s\n", index+1, truncateRelaunchMessage(message.Body))
-		}
 	}
 	return []byte(text)
 }
 
-func truncateRelaunchMessage(message string) string {
-	if len(message) <= maxRelaunchMessageBytes {
-		return message
+func relaunchMessages(messages []store.Message) string {
+	var text string
+	for index := len(messages) - 1; index >= 0; index-- {
+		text += fmt.Sprintf("%d. %s\n", len(messages)-index, messages[index].Body)
 	}
-	cut := maxRelaunchMessageBytes
-	for cut > 0 && !utf8.RuneStart(message[cut]) {
-		cut--
+	if len(messages) > 0 {
+		return "Lead messages delivered after the Brief, newest first. Later messages supersede earlier ones:\n" + text
 	}
-	return message[:cut] + "... [truncated]"
+	return text
 }
 
 func (s *Service) resolveDispatch(ctx context.Context, project store.Project, cfg config.Config, taskType, requested string) (dispatch.Resolution, error) {
