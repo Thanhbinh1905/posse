@@ -874,9 +874,17 @@ func taskSequenceOccupied(_ context.Context, _ *store.DB, project store.Project,
 
 var agentReadyWait = 30 * time.Second
 
+// piReportWait bounds Pi's startup, which took up to 20 seconds on a loaded machine.
+const piReportWait = 90 * time.Second
+
 // waitAgentReady polls until the started agent is idle at its input. Herdr can
 // stall a single request while it launches the agent, so a failed poll is
 // retried until the overall deadline.
+//
+// Herdr also calls Pi idle before Pi reads its input, and text typed then stays
+// unsubmitted. Pi is ready once its Herdr integration reports a state, which
+// Herdr shows as screen_detection_skipped. An idle Pi that has not reported by
+// the deadline is accepted, and confirmPrompt decides whether its prompt arrived.
 func (s *Service) waitAgentReady(ctx context.Context, paneID string) error {
 	return s.waitAgent(ctx, paneID, false)
 }
@@ -888,22 +896,27 @@ func (s *Service) waitAgentLaunched(ctx context.Context, paneID string) error {
 }
 
 func (s *Service) waitAgent(ctx context.Context, paneID string, anyStatus bool) error {
-	readyCtx, cancel := context.WithTimeout(ctx, agentReadyWait)
-	defer cancel()
+	s.unreportedPi.Delete(paneID)
+	limit := agentReadyWait
+	deadline := time.NewTimer(limit)
+	defer deadline.Stop()
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 	lastStatus := ""
+	piIdle := false
 	var lastErr error
 	for {
-		callCtx, callCancel := context.WithTimeout(readyCtx, 3*time.Second)
+		callCtx, callCancel := context.WithTimeout(ctx, 3*time.Second)
 		raw, err := s.Herdr.Call(callCtx, "agent.get", map[string]any{"target": paneID})
 		callCancel()
 		if err == nil {
 			var response struct {
 				Agent struct {
-					AgentStatus      string `json:"agent_status"`
-					LaunchPending    bool   `json:"launch_pending"`
-					InteractiveReady bool   `json:"interactive_ready"`
+					Agent                  string `json:"agent"`
+					AgentStatus            string `json:"agent_status"`
+					LaunchPending          bool   `json:"launch_pending"`
+					InteractiveReady       bool   `json:"interactive_ready"`
+					ScreenDetectionSkipped bool   `json:"screen_detection_skipped"`
 				} `json:"agent"`
 			}
 			if json.Unmarshal(raw, &response) == nil {
@@ -918,23 +931,36 @@ func (s *Service) waitAgent(ctx context.Context, paneID string, anyStatus bool) 
 					return nil
 				}
 				if response.Agent.InteractiveReady && !response.Agent.LaunchPending && (lastStatus == "idle" || lastStatus == "done") {
-					return nil
+					if response.Agent.Agent != "pi" || response.Agent.ScreenDetectionSkipped {
+						return nil
+					}
+					if !piIdle {
+						piIdle = true
+						integrations, statusErr := integrationStatus(s.Herdr, ctx)
+						if statusErr != nil || integrationPresent(integrations["pi"]) {
+							limit = piReportWait
+							deadline.Reset(limit)
+						}
+					}
 				}
 			}
-		} else if failure, ok := err.(*herdr.Error); readyCtx.Err() == nil && (!ok || (failure.Code != "agent_not_found" && failure.Code != "agent_not_ready" && failure.Code != "herdr_unavailable")) {
+		} else if failure, ok := err.(*herdr.Error); ctx.Err() == nil && (!ok || (failure.Code != "agent_not_found" && failure.Code != "agent_not_ready" && failure.Code != "herdr_unavailable")) {
 			return cli.Fail("herdr_unavailable", "Herdr agent.get readiness poll failed: "+err.Error()).WithRetry(true)
 		} else if ok && failure.Code == "herdr_unavailable" {
 			lastErr = err
 		}
 		select {
-		case <-readyCtx.Done():
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-deadline.C:
 			if lastStatus == "blocked" {
 				return cli.Fail("agent_blocked", "the started agent in pane "+paneID+" is waiting at a dialog, such as a folder trust prompt", "Answer the dialog in pane "+paneID+", then retry").WithRetry(true)
 			}
-			message := "Herdr did not detect the started agent as ready within " + agentReadyWait.String()
+			if piIdle && (lastStatus == "idle" || lastStatus == "done") {
+				s.unreportedPi.Store(paneID, limit)
+				return nil
+			}
+			message := "Herdr did not detect the started agent as ready within " + limit.String()
 			if lastStatus != "" {
 				message += "; last status " + lastStatus
 			} else if lastErr != nil {
