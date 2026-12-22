@@ -131,8 +131,8 @@ func (report *leadReport) add(step string, err error) {
 
 type leadOutcome struct {
 	project store.Project
-	lead   herdr.Pane
-	report leadReport
+	lead    herdr.Pane
+	report  leadReport
 }
 
 func (s *Service) bindLead(ctx *axi.Context, db *store.DB, home string, project store.Project, cfg config.Config, setup leadSetup, parsed upArgs) (leadOutcome, error) {
