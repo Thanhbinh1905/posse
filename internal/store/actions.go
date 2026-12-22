@@ -236,11 +236,15 @@ func (db *DB) ClaimAction(ctx context.Context, intentID int64, oldProcessID, new
 	return changed == 1, err
 }
 
+// ProcessAlive reports whether pid exists. EPERM means it runs but this
+// process may not signal it.
+func ProcessAlive(pid int) bool {
+	err := syscall.Kill(pid, 0)
+	return err == nil || errors.Is(err, syscall.EPERM)
+}
+
 func (action Action) OwnerAlive() bool {
-	if action.ProcessID < 1 {
-		return false
-	}
-	if err := syscall.Kill(action.ProcessID, 0); err != nil && !errors.Is(err, syscall.EPERM) {
+	if action.ProcessID < 1 || !ProcessAlive(action.ProcessID) {
 		return false
 	}
 	if action.ProcessBootID == "" || action.ProcessStartTime == "" {
