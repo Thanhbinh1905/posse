@@ -391,7 +391,7 @@ The daemon also removes Task directories with no matching Task row and removes t
 | `discard` | `posse close tN --discard` without `--quote`, when unmerged work exists | approve, with the User's quote, or keep | Approval runs the close sweep with a bundle (I2) |
 | `question` | `posse signal ask` | free text | `posse decide` queues the answer to the Worker as a message |
 
-`posse close tN --discard --quote "<User words>"` records the quote and skips the Decision. Unmerged work means commits the target does not contain, uncommitted changes, or a Research Task without a kept Report. With none of these, a discard needs no quote.
+`posse close tN --discard --quote "<User words>"` records the quote and skips the Decision. Unmerged work means commits the target does not contain, uncommitted changes, a stash made on the Task branch, or a Research Task without a kept Report; for a Workspace Project, every member and Task-root files count, and Posse names the first place that holds work. Anything Posse cannot check counts as work; with none of these, a discard needs no quote.
 
 Other cases go elsewhere:
 
