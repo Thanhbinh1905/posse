@@ -194,7 +194,7 @@ func findTaskPane(panes []herdr.Pane, task store.Task) (herdr.Pane, bool) {
 			}
 		}
 		for _, pane := range panes {
-			if pane.Label == task.PaneLabel && pathInside(pane.CWD, task.WorktreePath) {
+			if pane.Tokens[taskPaneOwnershipTokenKey] == "" && pane.Label == task.PaneLabel && pathInside(pane.CWD, task.WorktreePath) {
 				return pane, true
 			}
 		}

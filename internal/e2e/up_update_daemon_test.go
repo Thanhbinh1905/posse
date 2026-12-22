@@ -47,18 +47,16 @@ func TestUpRefusesWorkerPaneFromAnotherHome(t *testing.T) {
 	f := newWorkerTabsFixture(t)
 	task := f.start(t, "t1", "Worker pane takeover", "worker-pane-takeover")
 	if !waitForCondition(10*time.Second, func() bool {
-		return paneTokens(f.snapshot(t), task.PaneID)["posse_task_identity"] == task.ContainmentMarker
+		pane, found := findPane(f.snapshot(t), task.PaneID, "")
+		return found && pane.Tokens["posse_task_identity"] == task.ContainmentMarker
 	}) {
-		t.Fatalf("Worker identity token = %q, want %q", paneTokens(f.snapshot(t), task.PaneID)["posse_task_identity"], task.ContainmentMarker)
+		pane, _ := findPane(f.snapshot(t), task.PaneID, "")
+		t.Fatalf("Worker identity token = %q, want %q", pane.Tokens["posse_task_identity"], task.ContainmentMarker)
 	}
-	before := f.snapshot(t)
-	var beforeTitle string
-	for _, pane := range before.Panes {
-		if pane.PaneID == task.PaneID {
-			beforeTitle = pane.Title
-		}
+	before, found := findPane(f.snapshot(t), task.PaneID, "")
+	if !found {
+		t.Fatal("Worker pane disappeared before posse up")
 	}
-	beforeTokens := paneTokens(before, task.PaneID)
 	workerEnv := f.env
 	workerEnv = setEnv(workerEnv, "HERDR_ENV", "1")
 	workerEnv = setEnv(workerEnv, "HERDR_PANE_ID", task.PaneID)
@@ -71,18 +69,12 @@ func TestUpRefusesWorkerPaneFromAnotherHome(t *testing.T) {
 		t.Fatalf("posse up from foreign Worker pane = %v, %s", err, output)
 	}
 	t.Logf("posse up refusal: %s", output)
-	after := f.snapshot(t)
-	found := false
-	for _, pane := range after.Panes {
-		if pane.PaneID == task.PaneID {
-			found = true
-			if pane.Label != task.PaneLabel || pane.Title != beforeTitle || !reflect.DeepEqual(pane.Tokens, beforeTokens) {
-				t.Fatalf("Worker pane changed: before title=%q tokens=%v; after=%#v", beforeTitle, beforeTokens, pane)
-			}
-		}
-	}
+	after, found := findPane(f.snapshot(t), task.PaneID, "")
 	if !found {
 		t.Fatal("posse up closed the Worker pane")
+	}
+	if after.Label != before.Label || after.Title != before.Title || !reflect.DeepEqual(after.Tokens, before.Tokens) {
+		t.Fatalf("Worker pane changed: before=%#v; after=%#v", before, after)
 	}
 }
 

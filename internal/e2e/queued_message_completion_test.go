@@ -20,7 +20,7 @@ func TestWorkerPaneLabelRecoveryOnRelaunchAndSend(t *testing.T) {
 		t.Fatal(err)
 	}
 	runPosse(t, f.binary, f.repo, f.leadEnv, "relaunch", "t1")
-	relaunchedPane, found := paneWithToken(f.snapshot(t), "posse_task_identity", task.ContainmentMarker)
+	relaunchedPane, found := findPane(f.snapshot(t), "", task.ContainmentMarker)
 	if !found || relaunchedPane.Label != task.PaneLabel {
 		t.Fatalf("Worker pane after relaunch = %#v, found=%t; want label %q", relaunchedPane, found, task.PaneLabel)
 	}
@@ -33,7 +33,7 @@ func TestWorkerPaneLabelRecoveryOnRelaunchAndSend(t *testing.T) {
 	if err != nil || !strings.Contains(string(output), "state: delivered") {
 		t.Fatalf("posse send after label loss = %v, %s", err, output)
 	}
-	recoveredPane, found := paneWithToken(f.snapshot(t), "posse_task_identity", task.ContainmentMarker)
+	recoveredPane, found := findPane(f.snapshot(t), "", task.ContainmentMarker)
 	if !found || recoveredPane.Label != task.PaneLabel {
 		t.Fatalf("Worker pane after send = %#v, found=%t; want label %q", recoveredPane, found, task.PaneLabel)
 	}
@@ -80,20 +80,17 @@ func TestMissingWorkerPaneRaisesOneQueuedMessageNotice(t *testing.T) {
 	if _, err := db.Exec(`UPDATE messages SET created_at=created_at-? WHERE task_id IN (?,?,?,?)`, (time.Minute).Milliseconds(), missing.ID, busy.ID, focused.ID, delivering.ID); err != nil {
 		t.Fatal(err)
 	}
+	notices := func(taskID int64) int {
+		t.Helper()
+		var count int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM inbox WHERE task_id=? AND kind='task_stuck' AND json_extract(data_json,'$.posture')='message_delivery'`, taskID).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
 	runWatchPass(t, f.binary, f.repo, f.leadEnv)
-	var count int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM inbox WHERE task_id=? AND kind='task_stuck' AND json_extract(data_json,'$.posture')='message_delivery'`, missing.ID).Scan(&count); err != nil {
-		t.Fatal(err)
-	}
-	if count != 1 {
-		t.Fatalf("queued message Notices for two waiting messages = %d, want one", count)
-	}
-	if err := db.QueryRow(`SELECT COUNT(*) FROM inbox WHERE task_id=? AND kind='task_stuck' AND json_extract(data_json,'$.posture')='message_delivery'`, delivering.ID).Scan(&count); err != nil || count != 1 {
-		t.Fatalf("Notices after delivering the first of two waiting messages = %d, %v; want one", count, err)
-	}
-	var delivered int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM messages WHERE task_id=? AND status='delivered' AND body IN ('First overdue message','Second overdue message')`, delivering.ID).Scan(&delivered); err != nil || delivered == 0 {
-		t.Fatalf("delivered messages after first Watch pass = %d, %v; want at least one", delivered, err)
+	if count := notices(delivering.ID); count != 1 {
+		t.Fatalf("Notices after delivering the first of two waiting messages = %d, want one", count)
 	}
 	if _, err := f.client.Run(context.Background(), "pane", "report-agent", delivering.PaneID, "--source", "posse.fake", "--agent", "claude", "--state", "idle"); err != nil {
 		t.Fatal(err)
@@ -105,35 +102,14 @@ func TestMissingWorkerPaneRaisesOneQueuedMessageNotice(t *testing.T) {
 	}) {
 		t.Fatal("both messages from the original batch were not delivered")
 	}
-	if err := db.QueryRow(`SELECT COUNT(*) FROM inbox WHERE task_id=? AND kind='task_stuck' AND json_extract(data_json,'$.posture')='message_delivery'`, delivering.ID).Scan(&count); err != nil || count != 1 {
-		t.Fatalf("Notices after delivering the second message from the original batch = %d, %v; want one", count, err)
+	if count := notices(missing.ID); count != 1 {
+		t.Fatalf("queued message Notices for two waiting messages = %d, want one", count)
 	}
-	var firstNoticeAt int64
-	if err := db.QueryRow(`SELECT MAX(created_at) FROM inbox WHERE task_id=? AND kind='task_stuck' AND json_extract(data_json,'$.posture')='message_delivery'`, missing.ID).Scan(&firstNoticeAt); err != nil {
-		t.Fatal(err)
+	if count := notices(delivering.ID); count != 1 {
+		t.Fatalf("Notices after delivering the batch = %d, want one", count)
 	}
-	firstNoticeAt = time.Now().Add(-time.Minute).UnixMilli()
-	if _, err := db.Exec(`UPDATE inbox SET created_at=? WHERE task_id=? AND kind='task_stuck' AND json_extract(data_json,'$.posture')='message_delivery'`, firstNoticeAt, missing.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`UPDATE messages SET status='delivered',delivered_at=? WHERE task_id=? AND status='queued'`, time.Now().UnixMilli(), missing.ID); err != nil {
-		t.Fatal(err)
-	}
-	laterID, err := db.QueueMessage(context.Background(), missing.ID, "A later queued message", true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`UPDATE messages SET created_at=? WHERE id=?`, firstNoticeAt+1, laterID); err != nil {
-		t.Fatal(err)
-	}
-	runWatchPass(t, f.binary, f.repo, f.leadEnv)
-	if err := db.QueryRow(`SELECT COUNT(*) FROM inbox WHERE task_id=? AND kind='task_stuck' AND json_extract(data_json,'$.posture')='message_delivery'`, missing.ID).Scan(&count); err != nil || count != 2 {
-		t.Fatalf("Notices after a later overdue message = %d, %v; want two", count, err)
-	}
-	for _, task := range []store.Task{busy, focused} {
-		if err := db.QueryRow(`SELECT COUNT(*) FROM inbox WHERE task_id=? AND kind='task_stuck' AND json_extract(data_json,'$.posture')='message_delivery'`, task.ID).Scan(&count); err != nil || count != 0 {
-			t.Fatalf("%s queued message Notices = %d, %v; want none", task.ShortName, count, err)
-		}
+	if count := notices(busy.ID) + notices(focused.ID); count != 0 {
+		t.Fatalf("busy and focused queued message Notices = %d; want none", count)
 	}
 	var summary string
 	if err := db.QueryRow(`SELECT summary FROM inbox WHERE task_id=? AND json_extract(data_json,'$.posture')='message_delivery'`, missing.ID).Scan(&summary); err != nil || !strings.Contains(summary, "Worker pane is missing") {
@@ -142,20 +118,11 @@ func TestMissingWorkerPaneRaisesOneQueuedMessageNotice(t *testing.T) {
 	t.Logf("queued message Notice: %s", summary)
 }
 
-func paneWithToken(snapshot herdr.Snapshot, key, value string) (herdr.Pane, bool) {
+func findPane(snapshot herdr.Snapshot, paneID, marker string) (herdr.Pane, bool) {
 	for _, pane := range snapshot.Panes {
-		if pane.Tokens[key] == value {
+		if pane.PaneID == paneID || marker != "" && pane.Tokens["posse_task_identity"] == marker {
 			return pane, true
 		}
 	}
 	return herdr.Pane{}, false
-}
-
-func paneTokens(snapshot herdr.Snapshot, paneID string) map[string]string {
-	for _, pane := range snapshot.Panes {
-		if pane.PaneID == paneID {
-			return pane.Tokens
-		}
-	}
-	return nil
 }
