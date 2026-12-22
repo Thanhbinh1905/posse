@@ -335,7 +335,7 @@ func (s *Service) raiseGreenhouseBlocked(ctx context.Context, db *store.DB, task
 		id := taskIDString(task.Seq)
 		next := "Run `posse send " + id + " 'Run posse signal done again and follow its refusal.'`"
 		switch run.workerStep {
-		case "update", "resume", "new":
+		case "update":
 			next = run.nextStep
 		case "":
 			next = "Run `posse merge " + id + " --execute` to ask the User about merging without Greenhouse"

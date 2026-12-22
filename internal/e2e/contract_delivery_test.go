@@ -88,6 +88,10 @@ func TestContractGreenhouseFailWaitsForAutomaticResume(t *testing.T) {
 	pastResume := time.Now().Add(-10 * time.Minute).UTC().Format(time.RFC3339)
 	inspect = fmt.Sprintf(`{"run_id":"run-17","run":{"status":"paused","stage":"review","pause":{"auto_resume_at":%q},"pipeline":{"reason":"backend unavailable (503)"}}}`, pastResume)
 	contractWrite(t, filepath.Join(f.root, "bin", "greenhouse"), "#!/bin/sh\nprintf '%s\\n' '"+inspect+"'\n", 0700)
+	out, err = f.command(t, task.Worktree, f.workerEnv(t, task), "signal", "done", "Greenhouse resume expired")
+	if err == nil || !strings.Contains(out, "greenhouse axi resume --run 'run-17'") {
+		t.Fatalf("done did not give the Worker a usable expired-pause resume command: err=%v\\n%s", err, out)
+	}
 	f.ok(t, task.Worktree, f.workerEnv(t, task), "signal", "fail", "provider still unavailable")
 	f.state(t, "t1", "fail")
 }
