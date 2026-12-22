@@ -1322,7 +1322,7 @@ func noticeTaskSeq(ctx context.Context, db noticeTaskQuerier, taskID int64) int 
 }
 
 func capNoticeSummary(summary string, taskSeq int) string {
-	if len(summary) <= 2048 {
+	if taskSeq <= 0 || len(summary) <= 2048 {
 		return summary
 	}
 	pointer := "posse status"
@@ -2427,13 +2427,8 @@ func (db *DB) CreateNotice(ctx context.Context, notice Notice) (int64, error) {
 // unacknowledged Notice of the same kind, in one statement so concurrent
 // processes cannot both insert. It reports whether a row was created.
 func (db *DB) CreateNoticeIfNoneOpen(ctx context.Context, notice Notice) (bool, error) {
-	notice.Summary = capNoticeSummary(notice.Summary, noticeTaskSeq(ctx, db, notice.TaskID))
 	if notice.DataJSON == "" {
 		notice.DataJSON = "{}"
-	}
-	createdAt := notice.CreatedAt
-	if createdAt == 0 {
-		createdAt = time.Now().UnixMilli()
 	}
 	tx, err := db.beginTxWithRetry(ctx)
 	if err != nil {

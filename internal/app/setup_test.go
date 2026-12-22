@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
-	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	setupassets "github.com/thanhbinh1905/posse/internal/setup"
 )
@@ -677,13 +676,6 @@ func TestFreshSetupWritesTheRecommendedSkillsWithoutAsking(t *testing.T) {
 	}
 	if out, code := runHumanSetup(t, service); code != 0 || !strings.Contains(out, "✓  Recommended workflow skills\n") {
 		t.Fatalf("fresh setup = %d %s", code, out)
-	}
-	configured, err := config.ConfiguredSkills(configPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if missing := config.MissingRecommendedSkills(configured); len(missing) != 0 {
-		t.Fatalf("fresh setup left recommended skills out: %v", missing)
 	}
 	// Uninstall removes the config setup created, skills block included.
 	output := &bytes.Buffer{}

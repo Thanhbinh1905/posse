@@ -350,7 +350,11 @@ func insertNotice(ctx context.Context, execer noticeExecer, notice Notice) (sql.
 	if notice.TaskID != 0 {
 		taskID = sql.NullInt64{Int64: notice.TaskID, Valid: true}
 	}
-	return execer.ExecContext(ctx, `INSERT INTO inbox(project_id, task_id, kind, summary, data_json, created_at) VALUES (?, ?, ?, ?, ?, ?)`, notice.ProjectID, taskID, notice.Kind, capNoticeSummary(notice.Summary, noticeTaskSeq(ctx, execer.(noticeTaskQuerier), notice.TaskID)), notice.DataJSON, createdAt)
+	summary := notice.Summary
+	if notice.Kind == "task_done" || notice.Kind == "task_question" || notice.Kind == "task_failed" {
+		summary = capNoticeSummary(summary, noticeTaskSeq(ctx, execer.(noticeTaskQuerier), notice.TaskID))
+	}
+	return execer.ExecContext(ctx, `INSERT INTO inbox(project_id, task_id, kind, summary, data_json, created_at) VALUES (?, ?, ?, ?, ?, ?)`, notice.ProjectID, taskID, notice.Kind, summary, notice.DataJSON, createdAt)
 }
 
 func insertNoticeTx(ctx context.Context, tx *writeTx, notice Notice) error {

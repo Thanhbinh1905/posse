@@ -42,7 +42,7 @@ A Worker's protocol lists its role skills and the step each one belongs to: `pos
 
 A role skill listed in `[skills]` is required. While one has 0 recorded uses, `posse signal done` fails with `role_skills_unused` naming it, and the `merge_ready` Notice names it. There is no setting to relax this. Tasks launched without skill-use recording are not refused, because their uses are unknown.
 
-Notice summaries are limited to 2,048 bytes. A truncated summary ends with a pointer to `posse status <task>`, which shows the full Signal note.
+Worker-written Signal Notice summaries are limited to 2,048 bytes. A truncated summary ends with a pointer to `posse status <task>`, which shows the full Signal note.
 
 ## Skills
 
