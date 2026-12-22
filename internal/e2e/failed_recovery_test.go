@@ -27,9 +27,6 @@ func TestRestoreStartsFreshClaudeWhenRecordedSessionIsUnavailable(t *testing.T) 
 		_ = db.Close()
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(filepath.Join(envValue(f.env, "CLAUDE_CONFIG_DIR"), "projects"), 0o700); err != nil {
-		t.Fatal(err)
-	}
 	if err := db.SetProjectLead(context.Background(), f.projectID, f.userBefore.Workspace.WorkspaceID, f.userBefore.RootPane.PaneID, "posse:shop:lead"); err != nil {
 		t.Fatal(err)
 	}
