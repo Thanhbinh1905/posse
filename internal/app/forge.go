@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"strconv"
 	"strings"
@@ -138,7 +139,7 @@ func gitlabAPI(ctx context.Context, forge repositoryForge, endpoint string) (str
 }
 
 func gitlabPaginatedAPI(ctx context.Context, forge repositoryForge, endpoint string) (string, error) {
-	return commandOutputArgs(ctx, forge.Root, "glab", "api", "--hostname", forge.Host, "--paginate", "projects/"+url.PathEscape(forge.Path)+"/"+endpoint)
+	return commandOutputArgs(ctx, forge.Root, "glab", "api", "--hostname", forge.Host, "--paginate", "--output", "ndjson", "projects/"+url.PathEscape(forge.Path)+"/"+endpoint)
 }
 
 func gitlabMR(ctx context.Context, forge repositoryForge, number int) (gitlabMergeRequest, error) {
@@ -297,36 +298,48 @@ func gitlabObservationWithChecks(ctx context.Context, forge repositoryForge, tas
 		mergeable = "MERGEABLE"
 	}
 	commentsOutput, commentsErr := gitlabPaginatedAPI(ctx, forge, "merge_requests/"+strconv.Itoa(number)+"/discussions?per_page=100")
+	type gitlabDiscussion struct {
+		Notes []struct {
+			ID        int64  `json:"id"`
+			Body      string `json:"body"`
+			CreatedAt string `json:"created_at"`
+			URL       string `json:"url"`
+			System    bool   `json:"system"`
+			Author    struct {
+				Username string `json:"username"`
+				Bot      bool   `json:"bot"`
+			} `json:"author"`
+		} `json:"notes"`
+	}
+	var discussions []gitlabDiscussion
 	if commentsErr == nil {
-		var discussions []struct {
-			Notes []struct {
-				ID        int64  `json:"id"`
-				Body      string `json:"body"`
-				CreatedAt string `json:"created_at"`
-				URL       string `json:"url"`
-				System    bool   `json:"system"`
-				Author    struct {
-					Username string `json:"username"`
-					Bot      bool   `json:"bot"`
-				} `json:"author"`
-			} `json:"notes"`
+		decoder := json.NewDecoder(strings.NewReader(commentsOutput))
+		for {
+			var discussion gitlabDiscussion
+			err := decoder.Decode(&discussion)
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			if err != nil {
+				discussions = nil
+				break
+			}
+			discussions = append(discussions, discussion)
 		}
-		if json.Unmarshal([]byte(commentsOutput), &discussions) == nil {
-			for _, discussion := range discussions {
-				for _, note := range discussion.Notes {
-					if note.System || note.ID == 0 {
-						continue
-					}
-					comment := reviewComment{ID: strconv.FormatInt(note.ID, 10), Body: note.Body, CreatedAt: note.CreatedAt, URL: note.URL}
-					comment.Author.Login, comment.Author.Type = note.Author.Username, "User"
-					if note.Author.Bot {
-						comment.Author.Type = "Bot"
-					}
-					checks.Comments = append(checks.Comments, comment)
-					if comment.CreatedAt >= checks.LastComment.At {
-						checks.LastComment = reviewCommentCursor{ID: comment.ID, At: comment.CreatedAt}
-					}
-				}
+	}
+	for _, discussion := range discussions {
+		for _, note := range discussion.Notes {
+			if note.System || note.ID == 0 {
+				continue
+			}
+			comment := reviewComment{ID: strconv.FormatInt(note.ID, 10), Body: note.Body, CreatedAt: note.CreatedAt, URL: note.URL}
+			comment.Author.Login, comment.Author.Type = note.Author.Username, "User"
+			if note.Author.Bot {
+				comment.Author.Type = "Bot"
+			}
+			checks.Comments = append(checks.Comments, comment)
+			if comment.CreatedAt >= checks.LastComment.At {
+				checks.LastComment = reviewCommentCursor{ID: comment.ID, At: comment.CreatedAt}
 			}
 		}
 	}
