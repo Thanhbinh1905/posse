@@ -193,6 +193,11 @@ func findTaskPane(panes []herdr.Pane, task store.Task) (herdr.Pane, bool) {
 				return pane, true
 			}
 		}
+		for _, pane := range panes {
+			if pane.Label == task.PaneLabel && pathInside(pane.CWD, task.WorktreePath) {
+				return pane, true
+			}
+		}
 		return herdr.Pane{}, false
 	}
 	pane, found := herdr.FindPane(panes, task.PaneID, task.PaneLabel)
