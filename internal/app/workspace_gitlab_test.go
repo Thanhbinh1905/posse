@@ -129,6 +129,19 @@ esac
 	if err != nil || observation.MergedInto != "staging" {
 		t.Fatalf("GitLab Workspace observation omitted its target: %#v %v", observation, err)
 	}
+	if _, err := f.db.ExecContext(context.Background(), `DELETE FROM inbox WHERE task_id=? AND kind='merge_ready'`, f.task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.ExecContext(context.Background(), `UPDATE deliveries SET merged_into='' WHERE task_id=?`, f.task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.service.raiseMergeReady(context.Background(), f.db, f.project); err != nil {
+		t.Fatal(err)
+	}
+	var ready int
+	if err := f.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM inbox WHERE task_id=? AND kind='merge_ready'`, f.task.ID).Scan(&ready); err != nil || ready != 0 {
+		t.Fatalf("target-less observation raised merge_ready: %d, %v", ready, err)
+	}
 	targetBranch = "release"
 	writeMR("opened", "success")
 	if code := f.run("merge", "t1", "--execute", "--user-approved", "merge both"); code != 0 || !strings.Contains(f.out.String(), "pull request targets release, not staging") {
