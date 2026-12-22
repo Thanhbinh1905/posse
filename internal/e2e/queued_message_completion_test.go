@@ -20,10 +20,11 @@ func TestWorkerPaneLabelRecoveryOnRelaunchAndSend(t *testing.T) {
 		t.Fatal(err)
 	}
 	runPosse(t, f.binary, f.repo, f.leadEnv, "relaunch", "t1")
-	if got := paneLabel(f.snapshot(t), task.PaneID); got != task.PaneLabel {
-		t.Fatalf("Worker label after relaunch = %q, want %q", got, task.PaneLabel)
+	relaunchedPane, found := paneWithToken(f.snapshot(t), "posse_task_identity", task.ContainmentMarker)
+	if !found || relaunchedPane.Label != task.PaneLabel {
+		t.Fatalf("Worker pane after relaunch = %#v, found=%t; want label %q", relaunchedPane, found, task.PaneLabel)
 	}
-	if _, err := f.client.Call(context.Background(), "pane.rename", map[string]any{"pane_id": task.PaneID, "label": ""}); err != nil {
+	if _, err := f.client.Call(context.Background(), "pane.rename", map[string]any{"pane_id": relaunchedPane.PaneID, "label": ""}); err != nil {
 		t.Fatal(err)
 	}
 	command := exec.Command(f.binary, "send", "t1", "Please continue")
@@ -32,8 +33,9 @@ func TestWorkerPaneLabelRecoveryOnRelaunchAndSend(t *testing.T) {
 	if err != nil || !strings.Contains(string(output), "state: delivered") {
 		t.Fatalf("posse send after label loss = %v, %s", err, output)
 	}
-	if got := paneLabel(f.snapshot(t), task.PaneID); got != task.PaneLabel {
-		t.Fatalf("Worker label = %q, want %q", got, task.PaneLabel)
+	recoveredPane, found := paneWithToken(f.snapshot(t), "posse_task_identity", task.ContainmentMarker)
+	if !found || recoveredPane.Label != task.PaneLabel {
+		t.Fatalf("Worker pane after send = %#v, found=%t; want label %q", recoveredPane, found, task.PaneLabel)
 	}
 }
 
@@ -134,13 +136,13 @@ func TestMissingWorkerPaneRaisesOneQueuedMessageNotice(t *testing.T) {
 	t.Logf("queued message Notice: %s", summary)
 }
 
-func paneLabel(snapshot herdr.Snapshot, paneID string) string {
+func paneWithToken(snapshot herdr.Snapshot, key, value string) (herdr.Pane, bool) {
 	for _, pane := range snapshot.Panes {
-		if pane.PaneID == paneID {
-			return pane.Label
+		if pane.Tokens[key] == value {
+			return pane, true
 		}
 	}
-	return ""
+	return herdr.Pane{}, false
 }
 
 func paneTokens(snapshot herdr.Snapshot, paneID string) map[string]string {
