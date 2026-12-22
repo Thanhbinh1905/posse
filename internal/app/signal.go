@@ -89,6 +89,11 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	leaseBefore := currentTime() - deliveryClaimTimeout.Milliseconds()
+	// Waiting instructions come before any check: they may change what the Worker does.
+	if err := db.TakeInstructions(ctx.Context, task, leaseBefore); err != nil {
+		return signalFailure(ctx, task, verb, err)
+	}
 	if verb == "fail" {
 		if err := s.refuseFailDuringGreenhouseResume(ctx.Context, db, project, task); err != nil {
 			return err
@@ -235,19 +240,9 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 		data["facts"] = facts
 		declaration.Summary = note + " [" + strings.Join(facts, ", ") + "]"
 	}
-	declaration.LeaseBefore = currentTime() - deliveryClaimTimeout.Milliseconds()
+	declaration.LeaseBefore = leaseBefore
 	if _, err := db.Declare(ctx.Context, task, declaration); err != nil {
-		var waiting *store.InstructionsWaiting
-		if errors.As(err, &waiting) {
-			return returnInstructions(ctx, task, verb, waiting.Messages)
-		}
-		if errors.Is(err, store.ErrDeliveryInProgress) {
-			return cli.Fail("delivery_in_progress", "a Lead instruction is being delivered and this Signal was not recorded", "Run `posse signal` again in a minute with the same Signal, after reading any instruction that arrives").WithRetry(true)
-		}
-		if store.IsBusy(err) {
-			return cli.Fail("store_busy", "the store was busy and this Signal was not recorded", "Run `posse signal` again with the same Signal").WithRetry(true)
-		}
-		return err
+		return signalFailure(ctx, task, verb, err)
 	}
 	result := axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "signal", Value: verb}}
 	if len(facts) > 0 {
@@ -271,12 +266,23 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 	return ctx.Print(result)
 }
 
-// returnInstructions prints the waiting messages in full. The help comes last so
-// that a cut output still says how to read them again.
-func returnInstructions(ctx *axi.Context, task store.Task, verb string, messages []store.Message) error {
+// signalFailure reports why a Signal was not recorded. Waiting instructions are
+// printed in full, with the help last so that a cut output still says how to
+// read them again.
+func signalFailure(ctx *axi.Context, task store.Task, verb string, err error) error {
+	if errors.Is(err, store.ErrDeliveryInProgress) {
+		return cli.Fail("delivery_in_progress", "a Lead instruction is being delivered and this Signal was not recorded", "Run `posse signal` again in a minute with the same Signal, after reading any instruction that arrives").WithRetry(true)
+	}
+	if store.IsBusy(err) {
+		return cli.Fail("store_busy", "the store was busy and this Signal was not recorded", "Run `posse signal` again with the same Signal").WithRetry(true)
+	}
+	var waiting *store.InstructionsWaiting
+	if !errors.As(err, &waiting) {
+		return err
+	}
 	if err := ctx.Print(axi.Object{
 		{Key: "task", Value: taskIDString(task.Seq)}, {Key: "signal", Value: verb}, {Key: "recorded", Value: false},
-		{Key: "instructions", Value: instructionRows(messages)},
+		{Key: "instructions", Value: instructionRows(waiting.Messages)},
 		{Key: "help", Value: []any{"Your signal was not recorded. Read these instructions, then signal again. `posse status " + taskIDString(task.Seq) + "` shows them again."}},
 	}); err != nil {
 		return err

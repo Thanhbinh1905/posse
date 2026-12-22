@@ -1717,6 +1717,17 @@ type InstructionsWaiting struct{ Messages []Message }
 
 func (*InstructionsWaiting) Error() string { return "instructions were waiting for the Worker" }
 
+// TakeInstructions delivers the instructions waiting for a Signalling Worker and
+// returns them as an InstructionsWaiting error.
+func (db *DB) TakeInstructions(ctx context.Context, task Task, leaseBefore int64) error {
+	tx, err := db.beginTxWithRetry(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	return takeInstructionsTx(ctx, tx, task, leaseBefore, time.Now().UnixMilli())
+}
+
 // takeInstructionsTx commits tx when it delivers messages. An expired claim is
 // taken like a queued message; an expired submission stays uncertain, and an
 // expired interrupt is left for ReleaseExpiredDeliveryClaims to withdraw.

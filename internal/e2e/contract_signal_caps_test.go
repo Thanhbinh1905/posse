@@ -5,6 +5,7 @@ package e2e
 import (
 	"context"
 	"fmt"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -28,6 +29,16 @@ func TestContractSignalSummariesStayCappedAndSkillsGuidanceMatchesGate(t *testin
 		}
 		env := f.workerEnv(t, task)
 		if tc.id == "t1" {
+			// A waiting instruction comes back even when a done check would refuse.
+			busy := exec.Command("herdr", "pane", "report-agent", task.Pane, "--source", "posse.fake", "--agent", "claude", "--state", "working")
+			busy.Env = f.env
+			if out, err := busy.CombinedOutput(); err != nil {
+				t.Fatalf("mark Worker busy: %v\n%s", err, out)
+			}
+			f.ok(t, f.repo, f.leadEnv, "send", "t1", "Skip the redesign", "--queue")
+			if out, err := f.command(t, task.Worktree, env, "signal", "done", "Redesign complete"); err == nil || !strings.Contains(out, "Skip the redesign") {
+				t.Fatalf("done did not return the waiting instruction before its checks: %v\n%s", err, out)
+			}
 			out, err := f.command(t, task.Worktree, env, "signal", "done", "Redesign complete")
 			if err == nil || !strings.Contains(out, "skills_unused") || !strings.Contains(out, "state why you stopped") {
 				t.Fatalf("skills_unused did not explain the required skill use and summary, err=%v output=%s", err, out)
