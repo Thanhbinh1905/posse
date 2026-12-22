@@ -57,6 +57,49 @@ func restartedSnapshot(project store.Project) herdr.Snapshot {
 	return herdr.Snapshot{ServerStartedAt: "new-generation", Workspaces: []herdr.Workspace{{WorkspaceID: "w1"}}, Panes: []herdr.Pane{{PaneID: "w1:p1", WorkspaceID: "w1", Label: project.LeadLabel}}}
 }
 
+func TestObserveLeadAgentClearsSessionOwnedByAnotherHarness(t *testing.T) {
+	ctx := context.Background()
+	_, db, project := restoreFixture(t)
+	if err := db.SetProjectLeadAgent(ctx, project.ID, store.LeadAgent{Kind: "codex", Session: "codex-session"}); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := herdr.Snapshot{Panes: []herdr.Pane{{
+		PaneID: project.LeadPaneID, WorkspaceID: project.HerdrWorkspaceID, Agent: "claude", AgentStatus: "working",
+		AgentSession: []byte(`{"agent":"codex","kind":"id","source":"herdr:codex","value":"codex-session"}`),
+	}}}
+	if err := observeLeadAgent(ctx, db, project, snapshot); err != nil {
+		t.Fatal(err)
+	}
+	recorded, err := db.ProjectLeadAgent(ctx, project.ID)
+	if err != nil || recorded != (store.LeadAgent{Kind: "claude"}) {
+		t.Fatalf("observed Lead = %+v, %v; want Claude with no session", recorded, err)
+	}
+}
+
+func writeClaudeLeadTranscript(t *testing.T, session string) {
+	t.Helper()
+	dir := filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), "projects", "-project.with_symbol")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, session+".jsonl"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestClaudeLeadSessionLookup(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	writeClaudeLeadTranscript(t, "valid-session")
+	for _, test := range []struct {
+		session string
+		want    bool
+	}{{"valid-session", true}, {"missing-session", false}, {filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), "projects", "-project.with_symbol", "valid-session.jsonl"), true}} {
+		if got := claudeLeadSessionExists(test.session); got != test.want {
+			t.Errorf("session %q exists = %t, want %t", test.session, got, test.want)
+		}
+	}
+}
+
 func TestUpAllSkipsParkedProjectAndNamesItsReason(t *testing.T) {
 	ctx := context.Background()
 	home, db, project := restoreFixture(t)
@@ -84,6 +127,7 @@ func TestUpAllSkipsParkedProjectAndNamesItsReason(t *testing.T) {
 func TestUpAllRestoresRecordedClaudeLeadOverLeadKind(t *testing.T) {
 	ctx := context.Background()
 	home, db, project := restoreFixture(t)
+	writeClaudeLeadTranscript(t, "claude-session-1")
 	if err := db.ObserveProjectLeadAgent(ctx, project.ID, store.LeadAgent{Kind: "claude", Session: "claude-session-1"}); err != nil {
 		t.Fatal(err)
 	}
@@ -248,11 +292,11 @@ func TestUpRefusalNamesTheRunningLeadAgent(t *testing.T) {
 
 func TestLeadResumeKeepsCodexOpeningPromptLast(t *testing.T) {
 	launch := leadLaunch{Args: []string{"--sandbox", "danger-full-access", codexOpeningPrompt}, OpeningPromptArg: true}
-	got := launch.withResume(config.Kind{ResumeArgs: []string{"resume", "{session}"}}, "thread-1").Args
+	got := launch.withResume("codex", config.Kind{ResumeArgs: []string{"resume", "{session}"}}, "thread-1").Args
 	if !equalStrings(got, []string{"--sandbox", "danger-full-access", "resume", "thread-1", codexOpeningPrompt}) {
 		t.Fatalf("Codex resume argv = %#v", got)
 	}
-	if got := launch.withResume(config.Kind{ResumeArgs: []string{"resume", "{session}"}}, "").Args; !equalStrings(got, launch.Args) {
+	if got := launch.withResume("codex", config.Kind{ResumeArgs: []string{"resume", "{session}"}}, "").Args; !equalStrings(got, launch.Args) {
 		t.Fatalf("no session changed argv: %#v", got)
 	}
 }

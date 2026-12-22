@@ -27,17 +27,6 @@ func ReadFile(path string) (map[string]any, []byte, error) {
 	return values, contents, nil
 }
 
-func SetFile(path, key, text string, projectFile bool) (any, error) {
-	value, updated, err := SetFileContents(path, key, text, projectFile)
-	if err != nil {
-		return nil, err
-	}
-	if err := atomicfile.Write(path, updated, filePerm(path)); err != nil {
-		return nil, err
-	}
-	return value, nil
-}
-
 func SetFileContents(path, key, text string, projectFile bool) (any, []byte, error) {
 	spec, ok := Lookup(key)
 	if !ok {
