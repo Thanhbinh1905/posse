@@ -66,7 +66,7 @@ func (s *Service) autoTeardownMergedTasks(ctx context.Context, db *store.DB, pro
 		return err
 	}
 	for _, task := range tasks {
-		if action, err := db.ActionByTask(ctx, task.ID); err == nil && intentProcessAlive(action) {
+		if action, err := db.ActionByTask(ctx, task.ID); err == nil && action.OwnerAlive() {
 			continue
 		} else if err != nil && !store.IsNotFound(err) {
 			return err

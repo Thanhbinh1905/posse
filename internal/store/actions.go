@@ -236,7 +236,7 @@ func (db *DB) ClaimAction(ctx context.Context, intentID int64, oldProcessID, new
 	return changed == 1, err
 }
 
-func actionProcessAlive(action Action) bool {
+func (action Action) OwnerAlive() bool {
 	if action.ProcessID < 1 {
 		return false
 	}

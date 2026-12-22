@@ -587,10 +587,8 @@ func (s *Service) prepareProjectWithOptions(ctx context.Context, db *store.DB, p
 			if err := s.autoTeardownMergedTasks(ctx, db, project, cfg); err != nil {
 				return cfg, err
 			}
-			if options.teardownTask != nil {
-				if err := waitForTaskTeardown(ctx, db, project.ID, *options.teardownTask); err != nil {
-					return cfg, err
-				}
+			if err := waitForTaskTeardown(ctx, db, project.ID, options.teardownTask); err != nil {
+				return cfg, err
 			}
 		}
 		if !options.watchObservation {

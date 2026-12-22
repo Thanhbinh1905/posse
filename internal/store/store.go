@@ -2083,7 +2083,11 @@ func (db *DB) OpenTasks(ctx context.Context, projectID int64) ([]Task, error) {
 	tasks := make([]Task, 0, len(rows))
 	for _, row := range rows {
 		task := db.taskFromDB(row)
-		if action, err := db.ActionByTask(ctx, task.ID); err == nil && action.Command == "teardown" && actionProcessAlive(action) {
+		action, err := db.ActionByTask(ctx, task.ID)
+		if err != nil && !IsNotFound(err) {
+			return nil, err
+		}
+		if err == nil && action.Command == "teardown" && action.OwnerAlive() {
 			task.State = "tearing_down"
 		}
 		tasks = append(tasks, task)
