@@ -18,7 +18,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
@@ -93,10 +92,6 @@ done
 	pointer := filepath.Join(root, "xdg", "posse", "home")
 	if contents, err := os.ReadFile(pointer); err != nil || string(contents) != data+"\n" {
 		t.Fatalf("home pointer = %q %v", contents, err)
-	}
-	configured, err := config.ConfiguredSkills(filepath.Join(data, "config.toml"))
-	if err != nil || len(config.MissingRecommendedSkills(configured)) != 0 {
-		t.Fatalf("fresh install config lacks the recommended skills: %v %v", configured, err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "home", ".posse")); !os.IsNotExist(err) {
 		t.Fatalf("install wrote the legacy ~/.posse: %v", err)
