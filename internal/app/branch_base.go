@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
-	"regexp"
 	"strings"
 
 	"github.com/thanhbinh1905/posse/internal/cli"
@@ -72,12 +71,11 @@ func taskCheckoutBase(ctx context.Context, root string, task store.Task, member,
 	return commit, nil
 }
 
-var commitID = regexp.MustCompile(`^[0-9a-f]{40,64}$`)
 var errSandboxTargetMissing = errors.New("target ref is missing in the Sandbox")
 
 func sandboxTargetRef(ctx context.Context, worktree, target string) (string, error) {
 	refs := []string{"refs/heads/" + target, "refs/remotes/origin/" + target}
-	if strings.HasPrefix(target, "refs/") || commitID.MatchString(target) {
+	if strings.HasPrefix(target, "refs/") || len(target) >= 40 && strings.Trim(target, "0123456789abcdef") == "" {
 		refs = []string{target}
 	}
 	for _, ref := range refs {
