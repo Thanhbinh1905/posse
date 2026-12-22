@@ -121,8 +121,28 @@ func TestGreenhouseWorkerProtocolFetchesRemoteTargetAndDiscardsMismatchedRun(t *
 	}
 }
 
+func TestWorkspaceGreenhouseWorkerProtocolUsesBriefTitle(t *testing.T) {
+	project := store.Project{Name: "stack", Kind: store.ProjectKindWorkspace}
+	task := store.Task{Seq: 7, Type: "change", Title: "stored title"}
+	brief := dispatch.Brief{Title: "fix(delivery): exact Brief title", Ticket: &dispatch.IssueRef{Number: 1857}}
+	members := []taskMember{{Path: "posse", MergeMode: "greenhouse", TargetBranch: "main"}}
+
+	protocol := workerProtocol("/posse", project, task, brief, "/scratch", "", members)
+	for _, want := range []string{
+		"--title 'fix(delivery): exact Brief title'",
+		"--intent '<change and Done when>; Fixes issue 1857; Fixes #1857'",
+	} {
+		if !strings.Contains(protocol, want) {
+			t.Errorf("workspace protocol does not contain %q:\\n%s", want, protocol)
+		}
+	}
+	if strings.Contains(protocol, "--title 'stored title'") {
+		t.Fatalf("workspace protocol used persisted task title:\\n%s", protocol)
+	}
+}
+
 func TestGreenhousePipelineTitleIsShellQuoted(t *testing.T) {
-	if command := greenhousePipelineSteps("main", "fix(delivery): title", "1857"); !strings.Contains(command, "--intent '<change and Done when>; Fixes issue 1857'") {
+	if command := greenhousePipelineSteps("main", "fix(delivery): title", "1857"); !strings.Contains(command, "--intent '<change and Done when>; Fixes issue 1857; Fixes #1857'") {
 		t.Fatalf("pipeline intent omitted the closing issue: %s", command)
 	}
 	for _, test := range []struct {
