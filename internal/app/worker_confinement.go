@@ -318,7 +318,7 @@ func workerConfinementEnvironment(home, sandbox, scratch, taskHome, kind, mode s
 	if err := checkProtectedOutsideWritable(append(protectedPaths, configDir), writable); err != nil {
 		return nil, err
 	}
-	policy := confine.Policy{Writable: writable, Files: databaseFiles, Devices: []string{os.DevNull, "/dev/tty", "/dev/ptmx"}, PTYDirectory: "/dev/pts", Home: home}
+	policy := confine.Policy{Writable: writable, Files: databaseFiles, Devices: []string{os.DevNull, "/dev/tty", "/dev/ptmx"}, PTYDirectory: "/dev/pts", RuntimeDir: filepath.Join(scratch, ".run"), Home: home}
 	if layout.lockDirectories {
 		policy.LockDirectories = []string{configDir}
 	}
