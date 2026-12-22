@@ -48,7 +48,7 @@ func (s *Service) raisePostureNotices(ctx context.Context, db *store.DB, project
 			Last: row.Last, LastAt: time.UnixMilli(row.LastAt), WorktreeChangedAt: time.UnixMilli(row.LastProgressAt),
 			StallAfter: duration(cfg.Defaults.StallAfter), IdleAfter: duration(cfg.Defaults.IdleAfter),
 		}
-		if err := s.raiseTaskPostureNotice(ctx, db, project, cfg, row, task.Postures(facts, now), now); err != nil {
+		if err := s.raiseTaskPostureNotice(ctx, db, project, cfg, row, task.Postures(facts, now), snapshot, snapshotErr, now); err != nil {
 			failures = append(failures, fmt.Errorf("raise Notice for %s: %w", taskIDString(row.Seq), err))
 		}
 		if snapshotErr == nil {
@@ -63,7 +63,26 @@ func (s *Service) raisePostureNotices(ctx context.Context, db *store.DB, project
 	return errors.Join(failures...)
 }
 
-func (s *Service) raiseTaskPostureNotice(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, row store.PostureRow, postures []string, now time.Time) error {
+func (s *Service) approvalPromptResolved(ctx context.Context, row store.PostureRow, snapshot herdr.Snapshot, snapshotErr error) bool {
+	if row.Harness == "codex" && row.LastData == `{"screen":"codex_hook_review"}` && s.codexHookReviewPrompt(ctx, row.PaneID) {
+		return false
+	}
+	if snapshotErr != nil || row.PaneID == "" {
+		return false
+	}
+	pane, found := paneByID(snapshot.Panes, row.PaneID)
+	if !found {
+		return false
+	}
+	switch pane.AgentStatus {
+	case "idle", "working", "done":
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *Service) raiseTaskPostureNotice(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, row store.PostureRow, postures []string, snapshot herdr.Snapshot, snapshotErr error, now time.Time) error {
 	notice := store.Notice{ProjectID: project.ID, TaskID: row.ID, CreatedAt: now.UnixMilli(), DataJSON: "{}"}
 	var key string
 	switch {
@@ -72,7 +91,7 @@ func (s *Service) raiseTaskPostureNotice(ctx context.Context, db *store.DB, proj
 	case slices.Contains(postures, task.UsageLimited):
 		return s.raiseQuotaNotice(ctx, db, project, cfg, row)
 	case slices.Contains(postures, task.WaitingForUser):
-		if row.ApprovalID == 0 || now.Sub(time.UnixMilli(row.LastAt)) < approvalWaitAfter {
+		if row.ApprovalID == 0 || now.Sub(time.UnixMilli(row.LastAt)) < approvalWaitAfter || s.approvalPromptResolved(ctx, row, snapshot, snapshotErr) {
 			return nil
 		}
 		notice.Kind, notice.Summary, key = "task_approval_wait", row.Title+" waits for an approval in its pane", fmt.Sprint(row.ApprovalID)

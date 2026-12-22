@@ -3,12 +3,80 @@
 package e2e
 
 import (
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/store"
 )
+
+func TestApprovalWaitNoticeRequiresOpenPrompt(t *testing.T) {
+	f := newContractFixture(t, "local")
+	task := f.start(t, "t1", "change", "")
+	workerEnv := f.workerEnv(t, task)
+	db, err := store.Open(f.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	reportAgent := func(state string) {
+		t.Helper()
+		cmd := exec.Command("herdr", "pane", "report-agent", task.Pane, "--source", "posse.fake", "--agent", "claude", "--state", state)
+		cmd.Env = f.env
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("report pane state %s: %v\n%s", state, err, output)
+		}
+	}
+	backdateApproval := func() {
+		t.Helper()
+		for _, statement := range []string{
+			`UPDATE events SET received_at=received_at-60000 WHERE id=(SELECT MAX(id) FROM events WHERE task_id=(SELECT id FROM tasks WHERE seq=1) AND kind='approval_wait')`,
+			`UPDATE actions SET created_at=created_at-60000 WHERE task_id=(SELECT id FROM tasks WHERE seq=1) AND kind IN ('launch','relaunch')`,
+		} {
+			if _, err := db.Exec(statement); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	count := func() int {
+		t.Helper()
+		var n int
+		if err := db.QueryRow(`SELECT count(*) FROM inbox WHERE task_id=(SELECT id FROM tasks WHERE seq=1) AND kind='task_approval_wait'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	f.ok(t, task.Worktree, workerEnv, "_event", "claude", "PermissionRequest", `{}`)
+	backdateApproval()
+	reportAgent("working")
+	runWatchPass(t, f.binary, f.repo, f.leadEnv)
+	if got := count(); got != 0 {
+		t.Fatalf("pane resumed work but Watch raised %d approval Notices", got)
+	}
+
+	reportAgent("blocked")
+	runWatchPass(t, f.binary, f.repo, f.leadEnv)
+	if got := count(); got != 1 {
+		t.Fatalf("open prompt raised %d approval Notices, want 1", got)
+	}
+
+	reportAgent("working")
+	f.ok(t, task.Worktree, workerEnv, "_event", "claude", "UserPromptSubmit", `{}`)
+	f.ok(t, task.Worktree, workerEnv, "_event", "claude", "PermissionRequest", `{}`)
+	backdateApproval()
+	reportAgent("blocked")
+	runWatchPass(t, f.binary, f.repo, f.leadEnv)
+	if got := count(); got != 2 {
+		t.Fatalf("second open prompt raised %d approval Notices, want 2", got)
+	}
+	runWatchPass(t, f.binary, f.repo, f.leadEnv)
+	if got := count(); got != 2 {
+		t.Fatalf("repeated pass raised %d approval Notices, want 2", got)
+	}
+}
 
 // Each posture raises one Notice through the daemon, from native harness
 // events sent with `posse _event`, and a long idle run raises none.
@@ -69,6 +137,11 @@ func TestPostureNotices(t *testing.T) {
 	hook(approval, "claude", "UserPromptSubmit", `{}`)
 	hook(approval, "claude", "PermissionRequest", `{}`)
 	hook(approval, "claude", "Notification", `{"notification_type":"permission_prompt"}`)
+	approvalPane := exec.Command("herdr", "pane", "report-agent", approval.Pane, "--source", "posse.fake", "--agent", "claude", "--state", "blocked")
+	approvalPane.Env = f.env
+	if output, err := approvalPane.CombinedOutput(); err != nil {
+		t.Fatalf("mark approval pane blocked: %v\n%s", err, output)
+	}
 	hook(claudeLimit, "claude", "UserPromptSubmit", `{}`)
 	hook(claudeLimit, "claude", "StopFailure", `{"error":"rate_limit","last_assistant_message":"You've hit your 5-hour limit · resets 1:30pm (Asia/Bangkok)"}`)
 	hook(piError, "pi", "agent_start", `{}`)
