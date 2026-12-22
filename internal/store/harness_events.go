@@ -28,15 +28,16 @@ func OpenEventStore(home string) (*DB, error) {
 // commits small batches and pauses between them, because a hook gives up on the
 // write lock after a second.
 func (db *DB) DropUnreadPayloads(ctx context.Context) error {
-	const kept = `CASE WHEN source='codex' AND task_id IS NULL THEN CASE WHEN json_valid(data_json)
- THEN json_patch('{}',json_object('session_id',json_extract(data_json,'$.session_id'))) ELSE '{}' END ELSE '{}' END`
+	const kept = `CASE WHEN json_valid(data_json) THEN json_patch('{}',json_object(
+ 'session_id',CASE WHEN source='codex' AND task_id IS NULL THEN json_extract(data_json,'$.session_id') END,
+ 'skill',CASE WHEN kind='skill' THEN json_extract(data_json,'$.skill') END)) ELSE '{}' END`
 	var last int64
 	if err := db.QueryRowContext(ctx, `SELECT COALESCE(MAX(id),0) FROM events`).Scan(&last); err != nil {
 		return err
 	}
 	for id := int64(0); id < last; id += 100 {
 		result, err := db.ExecContext(ctx, `UPDATE events SET data_json=`+kept+` WHERE id>? AND id<=?
- AND source IN ('claude','codex','pi','opencode','herdr') AND kind NOT IN ('turn_end','usage_limit','skill') AND data_json<>`+kept, id, id+100)
+ AND source IN ('claude','codex','pi','opencode','herdr') AND kind NOT IN ('turn_end','usage_limit') AND data_json<>`+kept, id, id+100)
 		if err != nil {
 			return err
 		}
