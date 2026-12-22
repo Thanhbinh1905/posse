@@ -86,7 +86,7 @@ A Task can show several postures at once. `posse status` lists them in the order
 - the Review verdict, for a Review Task;
 - the files to keep with the Report: `report.md` plus each `--file`.
 
-Posse attaches facts to the declaration and never refuses because of them:
+Posse attaches facts to the declaration and does not refuse because of them:
 
 | Fact | Rule |
 |---|---|
@@ -98,13 +98,16 @@ Posse attaches facts to the declaration and never refuses because of them:
 | `no_verdict` | Review Task without `--verdict` |
 | `skills_unverified` | a configured skill whose use the harness cannot report (section 3) |
 | `instruction_pending` | a Lead message is queued and not yet delivered |
+| `greenhouse_not_ready` | a Greenhouse run fails the merge check and the Worker has no step that fixes it |
 
 The `task_done` inbox row shows these facts, so the Lead sees "done, no PR yet" and acts on it.
 
-Only I4 refuses `done`. Posse refuses with `skills_unused` when both hold:
+Two checks refuse `done`: I4 and the Greenhouse merge check. Posse refuses with `skills_unused` when both hold:
 
 1. a skill in the Task's frozen `[skills]` list applies (a "when this Task changes code" skill applies only when a member has commits);
 2. the harness reports skill use (section 3) and no launch of this Task recorded that skill.
+
+For `greenhouse` delivery, Posse reads the run with the merge gate's check. It refuses with `gh_failed` when the Worker has a step that can make the run ready, and prints that command.
 
 A refused attempt still writes a `done_refused` event, which `posse status` shows, so a refusal is never silent.
 
@@ -275,7 +278,7 @@ An idle home (no active Task, no open PR) does steps 1 and 2 only, one indexed S
 | `task_question` | a Worker asks | Decision id |
 | `task_failed` | a Worker declares failure | event id |
 | `task_exited` | a pane exit matches no action and follows no current done | event id |
-| `task_stuck` | `stalled`, `idle_without_report` or `dependency_closed` starts, or a message was not taken | Task, posture, last event id |
+| `task_stuck` | `stalled`, `idle_without_report` or `dependency_closed` starts, a message was not taken, or a done Task's settled Greenhouse run cannot pass the merge check | Task, posture, last event id; declared heads for the Greenhouse case |
 | `task_approval_wait` | `approval_wait` holds for 60 s | event id |
 | `task_quota` | `usage_limit`; the body says whether a fallback relaunch started | event id |
 | `merge_ready` | a current done first passes checks 1 to 4 of section 7, under either `autonomy.merge` value; under `ask` the body names the `merge` Decision | Task, declared heads |

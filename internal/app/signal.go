@@ -16,8 +16,9 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
-// signal is `posse signal done|ask|fail`. Only an unused configured skill
-// (I4) refuses a done; everything else is recorded as a fact for the Lead.
+// signal is `posse signal done|ask|fail`. An unused configured skill (I4) and
+// a Greenhouse run the Worker can still make ready refuse a done; everything
+// else is recorded as a fact for the Lead.
 func (s *Service) signal(ctx *axi.Context, args []string) error {
 	var files []string
 	filtered := make([]string, 0, len(args))
@@ -158,6 +159,20 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 			return cli.Fail("skills_unused", "configured skills have 0 recorded uses: "+quotedSkillNames(unused))
 		} else if !skillUsesKnown(home, project, task) {
 			facts = append(facts, "skills_unverified")
+		}
+		if task.Type == "change" {
+			stuck, err := s.requireGreenhouseReady(ctx.Context, db, project, task, heads)
+			if err != nil {
+				if cli.Is(err, "gh_failed") {
+					if recordErr := db.RecordHarnessEvent(ctx.Context, "posse", "done_refused", "", project.Name, taskIDString(task.Seq), "", marshalJSON(map[string]any{"reason": err.Error(), "note": note})); recordErr != nil {
+						return recordErr
+					}
+				}
+				return err
+			}
+			if stuck {
+				facts = append(facts, "greenhouse_not_ready")
+			}
 		}
 		if len(heads) > 0 {
 			data["heads"] = heads
