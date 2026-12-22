@@ -212,6 +212,9 @@ func TestDownExecuteFromLeadShutsEverythingDown(t *testing.T) {
 	if !strings.Contains(output, "state: down") {
 		t.Fatalf("down --execute did not report the Project down: %s", output)
 	}
+	if !strings.Contains(output, "task: t2") {
+		t.Fatalf("down omitted queued Task object: %s", output)
+	}
 	if project := f.project(t); !project.IsDown() || project.LeadPaneID != "" {
 		t.Fatalf("down --execute did not record the Project down: %#v", project)
 	}

@@ -55,6 +55,7 @@ type mergeMember struct {
 	mirror  string
 	head    string
 	changed bool
+	scope   string
 }
 
 func (m mergeMember) label() string {
@@ -140,6 +141,15 @@ func (s *Service) mergeMembers(ctx context.Context, db *store.DB, project store.
 			m.repo == nil && task.GatedSHA != "" && task.GatedSHA == m.head
 		m.changed = err != nil || ahead > 0 || gated
 	}
+	var scope []string
+	for _, m := range members {
+		if m.changed {
+			scope = append(scope, defaultValue(m.name, "head")+" "+m.head+" into "+taskTargetBranch(m.project, m.task))
+		}
+	}
+	for index := range members {
+		members[index].scope = strings.Join(scope, ", ")
+	}
 	return members, nil
 }
 
@@ -175,7 +185,6 @@ func (s *Service) merge(ctx *axi.Context, args []string) error {
 }
 
 func (s *Service) mergeTask(ctx *axi.Context, db *store.DB, project store.Project, task store.Task, execute bool, quote string) (returnErr error) {
-	approvedQuote := ""
 	id := taskIDString(task.Seq)
 	plan, err := task.AdmittedBrief()
 	if err != nil {
@@ -199,14 +208,6 @@ func (s *Service) mergeTask(ctx *axi.Context, db *store.DB, project store.Projec
 	if !task.Done() {
 		return cli.Fail("merge_not_current", "", "Run `posse status "+id+"` to inspect its state")
 	}
-	if execute {
-		if approvedQuote, err = db.ApprovedMergeQuote(ctx.Context, task.ID); err != nil {
-			return err
-		}
-		if quote == "" {
-			quote = approvedQuote
-		}
-	}
 	cfg, err := config.LoadReadOnly(s.Home, project.Name)
 	if err != nil {
 		return configError(err)
@@ -215,19 +216,26 @@ func (s *Service) mergeTask(ctx *axi.Context, db *store.DB, project store.Projec
 	if err != nil {
 		return err
 	}
-	if execute && approvedQuote == "" {
+	if !slices.ContainsFunc(members, func(m mergeMember) bool { return m.changed }) {
+		return cli.Fail("usage", "Task has no change to deliver", "Run `posse close "+id+"` to finish it")
+	}
+	scope := members[0].scope
+	answered, err := db.LatestMergeDecision(ctx.Context, task.ID, scope, false)
+	if err != nil {
+		return err
+	}
+	if answered.Scope == scope && answered.Answer == "approve" {
+		quote = defaultValue(quote, answered.UserQuote)
+	} else if execute {
 		if err := requireNoCIApproval(ctx.Context, db, task, members); err != nil {
-			return err
+			return explainUncountedApproval(err, answered, scope)
 		}
 	}
 	if execute && cfg.Autonomy.Merge != "auto" && quote == "" {
 		if err := s.requireGreenhouse(ctx.Context, db, task, members); err != nil {
-			return err
+			return explainUncountedApproval(err, answered, scope)
 		}
-		return cli.Fail("merge_needs_approval", "")
-	}
-	if !slices.ContainsFunc(members, func(m mergeMember) bool { return m.changed }) {
-		return cli.Fail("usage", "Task has no change to deliver", "Run `posse close "+id+"` to finish it")
+		return explainUncountedApproval(s.refuseUnapprovedMerge(ctx.Context, db, project, task, scope, answered), answered, scope)
 	}
 	if !execute {
 		if err := s.recordGatedHeads(ctx.Context, db, task, members); err != nil {
@@ -328,6 +336,35 @@ func (s *Service) mergeTask(ctx *axi.Context, db *store.DB, project store.Projec
 	return s.finishMerge(ctx, db, project, cfg, task, members)
 }
 
+func explainUncountedApproval(err error, answered store.Decision, scope string) error {
+	var refusal *cli.Error
+	if errors.As(err, &refusal) && refusal.Code == "merge_needs_approval" && answered.Answer == "approve" {
+		refusal.Message = fmt.Sprintf("the approval in Decision %d covers `%s`, not the current `%s`; %s", answered.ID, answered.Scope, scope, refusal.Message)
+	}
+	return err
+}
+
+func (s *Service) refuseUnapprovedMerge(ctx context.Context, db *store.DB, project store.Project, task store.Task, scope string, answered store.Decision) error {
+	if err := s.raiseNoticeDecisions(ctx, db, project); err != nil {
+		return err
+	}
+	pending, err := db.LatestMergeDecision(ctx, task.ID, scope, true)
+	if err != nil {
+		return err
+	}
+	id, reason := taskIDString(task.Seq), "Merge needs User approval"
+	help := "Run `posse status " + id + "` to see what blocks the merge; Posse asks the User once it is ready"
+	if answered.Scope == scope {
+		reason = fmt.Sprintf("the User declined this merge in Decision %d", answered.ID)
+		help = "If the User changes their mind, run `posse merge " + id + " --execute --user-approved \"<User's words>\"`"
+	}
+	if pending.Scope == scope {
+		reason += fmt.Sprintf("; Decision %d asks the User", pending.ID)
+		help = fmt.Sprintf("Run `posse decide %d approve --user-approved \"<User's words>\"`, then `posse merge %s --execute`", pending.ID, id)
+	}
+	return cli.Fail("merge_needs_approval", reason, help)
+}
+
 func (s *Service) recordGatedHeads(ctx context.Context, db *store.DB, task store.Task, members []mergeMember) error {
 	for _, m := range members {
 		if m.repo == nil {
@@ -405,9 +442,9 @@ func (s *Service) finishMerge(out *axi.Context, db *store.DB, project store.Proj
 	}
 	result = append(result, axi.Field{Key: "teardown", Value: "torn-down"})
 	if !completedElsewhere {
-		result = withTeardownDetails(append(result, axi.Field{Key: "closed_panes", Value: teardown.Panes.Closed}, axi.Field{Key: "branch_removed", Value: teardown.BranchRemoved}, axi.Field{Key: "remote_branch_removed", Value: teardown.RemoteBranchRemoved}), teardown)
+		result = withTeardownDetails(append(result, axi.Field{Key: "closed_panes", Value: teardown.Panes.Closed}, axi.Field{Key: "remote_branch_removed", Value: teardown.RemoteBranchRemoved}), teardown)
 	}
-	return out.Print(append(result, axi.Field{Key: "help", Value: []any{"The Task Report remains in its Project record"}}))
+	return out.Print(append(appendBranchState(ctx, db, project, current, result), axi.Field{Key: "help", Value: []any{"The Task Report remains in its Project record"}}))
 }
 
 func (s *Service) teardownTaskAndWait(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, task store.Task, quote string, option teardownOptions) (teardownResult, bool, error) {
@@ -531,9 +568,9 @@ func (s *Service) closeTask(ctx *axi.Context, args []string) error {
 			if err != nil {
 				return err
 			}
-			return raiseDiscardDecision(ctx.Context, db, project, task, work)
+			return raiseDiscardDecision(ctx.Context, db, project, task, work, parsed.Bool("keep-branch"))
 		}
-		result, err := s.teardownTask(ctx.Context, db, project, cfg, task, true, quote, teardownOptions{keepBranch: parsed.Bool("keep-branch")})
+		result, err := s.teardownTask(ctx.Context, db, project, cfg, task, true, quote, teardownOptions{keepBranch: keepBranchOption(parsed.Bool("keep-branch"))})
 		if err != nil {
 			return err
 		}
@@ -569,7 +606,7 @@ func (s *Service) closeTask(ctx *axi.Context, args []string) error {
 	if inPlace && !task.Done() {
 		preserveQuote = quote
 	}
-	result, _, err := s.teardownTaskAndWait(ctx.Context, db, project, cfg, task, preserveQuote, teardownOptions{keepBranch: parsed.Bool("keep-branch")})
+	result, _, err := s.teardownTaskAndWait(ctx.Context, db, project, cfg, task, preserveQuote, teardownOptions{keepBranch: keepBranchOption(parsed.Bool("keep-branch"))})
 	if cli.Is(err, "teardown_in_progress") {
 		return ctx.Print(axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: "teardown_in_progress"}})
 	}
@@ -613,8 +650,15 @@ func reportedTask(task store.Task) bool {
 }
 
 type teardownOptions struct {
-	keepBranch       bool
+	keepBranch       *bool
 	keepPullRequests bool
+}
+
+func keepBranchOption(keepBranch bool) *bool {
+	if !keepBranch {
+		return nil
+	}
+	return &keepBranch
 }
 
 func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, task store.Task, discardable bool, quote string, options ...teardownOptions) (result teardownResult, returnErr error) {
@@ -622,11 +666,13 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 	if len(options) > 0 {
 		option = options[0]
 	}
-	keepBranch := option.keepBranch
-	if len(options) == 0 { // An automatic retry keeps what the latest unfinished close was told to keep.
+	var keepBranch bool
+	if option.keepBranch == nil {
 		if returnErr = db.QueryRowContext(ctx, `SELECT COALESCE((SELECT json_extract(payload_json,'$.keep_branch') FROM actions WHERE task_id=? AND command='teardown' ORDER BY id DESC LIMIT 1),0)`, task.ID).Scan(&keepBranch); returnErr != nil {
 			return result, returnErr
 		}
+	} else {
+		keepBranch = *option.keepBranch
 	}
 	if discardable {
 		if strings.TrimSpace(quote) == "" {
@@ -824,7 +870,7 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 		if err := s.checkClosedWork(ctx, db, project, task); err != nil {
 			var leftover leftoverWork
 			if errors.As(err, &leftover) {
-				return result, raiseDiscardDecision(ctx, db, project, task, "It merged, but "+string(leftover))
+				return result, raiseDiscardDecision(ctx, db, project, task, "It merged, but "+string(leftover), keepBranch)
 			}
 			return result, err
 		}
@@ -849,7 +895,7 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 			}
 			return nil
 		}); err != nil {
-			return result, raiseDiscardDecision(ctx, db, project, task, "Its Report attachments could not be kept ("+err.Error()+"); repairing the Sandbox and retrying the close keeps them")
+			return result, raiseDiscardDecision(ctx, db, project, task, "Its Report attachments could not be kept ("+err.Error()+"); repairing the Sandbox and retrying the close keeps them", keepBranch)
 		}
 	}
 	if err := s.runActionStep(ctx, db, intent, "task.files.save", func() error {
@@ -917,8 +963,7 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 					return nil
 				}
 			}
-			var removeErr error
-			result.BranchRemoved, removeErr = s.removeWorkspaceBranches(ctx, db, project, task, tips)
+			_, removeErr := s.removeWorkspaceBranches(ctx, db, project, task, tips)
 			return removeErr
 		})
 		if err != nil {
@@ -936,11 +981,10 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 					return err
 				}
 				if sha != "" {
-					removed, err := removeTaskBranch(ctx, db, project, task, intent.ID, ref, sha)
+					_, err = removeTaskBranch(ctx, db, project, task, intent.ID, ref, sha)
 					if err != nil {
 						return err
 					}
-					result.BranchRemoved = removed
 				}
 				return nil
 			})
@@ -1001,11 +1045,10 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 						}
 					}
 					if merged {
-						removed, err := removeTaskBranch(ctx, db, project, task, intent.ID, ref, sha)
+						_, err := removeTaskBranch(ctx, db, project, task, intent.ID, ref, sha)
 						if err != nil {
 							return err
 						}
-						result.BranchRemoved = removed
 					}
 				}
 				return nil

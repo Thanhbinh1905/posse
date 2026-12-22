@@ -30,7 +30,7 @@ var failures = map[string]failure{
 	"merge_head_mismatch":        {"I1", "The head differs from the declared head", "Ask the Worker to run `posse publish`, then `posse signal done`"},
 	"merge_checks_not_green":     {"I1", "Required checks have not passed", "Wait for `merge_ready` or send the Worker the failing checks"},
 	"merge_review_blocks":        {"I1", "The latest Review requested changes; Merge needs a later pass", "Fix the Change, then start a new Review Task with `review_of`"},
-	"merge_needs_approval":       {"I5", "Merge needs User approval", "Ask the User, then run `posse decide <id> approve --quote \"<User's words>\"` for the pending Merge Decision"},
+	"merge_needs_approval":       {"I5", "Merge needs User approval", "Ask the User; `posse decide <id> approve --quote \"<User's words>\"` answers a pending Merge Decision"},
 	"discard_needs_quote":        {"I2", "Discard needs the User's words", "Ask the User, then repeat with `--quote`"},
 	"sandbox_exists":             {"I3", "The Task branch is already in use", "Use the existing Sandbox or choose a fresh branch"},
 	"lead_exists":                {"I3", "A Lead already owns the Project or workspace", "Use the existing Lead pane shown by `posse up --all`"},

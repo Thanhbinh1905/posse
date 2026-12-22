@@ -60,11 +60,57 @@ func TestMergeDecisionApprovalLetsTheLeadMerge(t *testing.T) {
 	f.refused(t, f.repo, f.leadEnv, "merge", "t1", "--execute")
 	id := strconv.FormatInt(decision.ID, 10)
 	f.refused(t, f.repo, f.leadEnv, "decide", id, "approve")
+	f.done(t, task)
 	f.ok(t, f.repo, f.leadEnv, "decide", id, "approve", "--user-approved", "Merge it")
 	f.ok(t, f.repo, f.leadEnv, "merge", "t1", "--execute")
 	f.state(t, "t1", "merged")
 	if got := f.head(t, f.repo, "main"); got != head {
 		t.Fatalf("merged %s, want done head %s", got, head)
+	}
+}
+
+func TestMergeApprovalCoversOnlyTheHeadTheUserApproved(t *testing.T) {
+	t.Parallel()
+	f := newContractFixture(t, "local")
+	task := f.start(t, "t1", "change", "")
+	refusal := func(want ...string) {
+		t.Helper()
+		out, err := f.command(t, f.repo, f.leadEnv, "merge", "t1", "--execute")
+		t.Logf("posse merge t1 --execute:\n%s", out)
+		for _, text := range want {
+			if err == nil || !strings.Contains(out, text) {
+				t.Fatalf("refusal does not say %q: %v\n%s", text, err, out)
+			}
+		}
+	}
+	base := f.head(t, f.repo, "main")
+	first := f.commit(t, task, "first.txt")
+	f.done(t, task)
+	f.state(t, "t1", "done")
+	approved := f.pendingDecision(t, "merge")
+	f.ok(t, f.repo, f.leadEnv, "decide", strconv.FormatInt(approved.ID, 10), "approve", "--user-approved", "Merge it")
+
+	second := f.commit(t, task, "second.txt")
+	f.done(t, task)
+	refusal(fmt.Sprintf("Decision %d", approved.ID), first, second, "posse decide")
+	pending := f.pendingDecision(t, "merge")
+	if pending.ID == approved.ID {
+		t.Fatalf("no new Decision for the new head: %#v", pending)
+	}
+
+	f.ok(t, task.Worktree, f.workerEnv(t, task), "signal", "ask", "One more thing?")
+	f.pendingDecision(t, "question")
+	f.done(t, task)
+	refusal(fmt.Sprintf("posse decide %d", f.pendingDecision(t, "merge").ID))
+
+	f.ok(t, f.repo, f.leadEnv, "decide", strconv.FormatInt(f.pendingDecision(t, "merge").ID, 10), "decline", "--user-approved", "Keep it for now")
+	refusal("declined", "posse merge t1 --execute --user-approved")
+	if got := f.head(t, f.repo, "main"); got != base {
+		t.Fatalf("refused merge moved main to %s", got)
+	}
+	f.ok(t, f.repo, f.leadEnv, "merge", "t1", "--execute", "--user-approved", "Merge it now")
+	if got := f.head(t, f.repo, "main"); got != second {
+		t.Fatalf("merged %s, want %s", got, second)
 	}
 }
 
