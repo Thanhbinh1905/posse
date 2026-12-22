@@ -200,7 +200,7 @@ func (s *Service) taskHarnessUnconfined(ctx context.Context, task store.Task, pa
 		if strings.Contains(string(status), "NoNewPrivs:\t1") {
 			return false, nil
 		}
-		return false, fmt.Errorf("Worker process %d status lacks NoNewPrivs", process.PID)
+		return false, fmt.Errorf("worker process %d status lacks NoNewPrivs", process.PID)
 	}
 	if len(info.ForegroundProcesses) > 0 {
 		return false, fmt.Errorf("pane %s has no recognized foreground Worker process", pane.PaneID)
