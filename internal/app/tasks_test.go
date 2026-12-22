@@ -1190,10 +1190,9 @@ func TestRelaunchResumesLegacySessionWithFullProfileArgumentsInSameSandbox(t *te
 	if err != nil || !strings.Contains(string(relaunchText), "Re-read `launch.md`") || !strings.Contains(string(relaunchText), "posse signal") || !strings.Contains(string(relaunchText), "first instruction") || !strings.Contains(string(relaunchText), "later instruction supersedes the first") {
 		t.Fatalf("relaunch instructions were not written: %q, %v", relaunchText, err)
 	}
-	// A queued instruction stays queued for normal delivery to the new Worker.
 	first, later := strings.Index(string(relaunchText), "first instruction"), strings.Index(string(relaunchText), "later instruction supersedes the first")
-	if first > later || strings.Contains(string(relaunchText), "queued instruction") || strings.Contains(string(relaunchText), "before the Brief") || !strings.Contains(string(relaunchText), "Later messages supersede earlier ones") {
-		t.Fatalf("relaunch Lead messages were not ordered and filtered correctly: %q", relaunchText)
+	if first < later || strings.Contains(string(relaunchText), "queued instruction") || strings.Contains(string(relaunchText), "before the Brief") || !strings.Contains(string(relaunchText), "A newer message replaces an older one where they differ") {
+		t.Fatalf("relaunch Lead messages were not ordered and preserved correctly: %q", relaunchText)
 	}
 	observer, err := store.Open(home)
 	if err != nil {
@@ -1277,17 +1276,18 @@ func TestRelaunchResumesLegacySessionWithFullProfileArgumentsInSameSandbox(t *te
 	}
 }
 
-func TestRelaunchInstructionsBoundDeliveredLeadMessages(t *testing.T) {
+func TestRelaunchInstructionsKeepNewestMessagesWhole(t *testing.T) {
 	messages := make([]store.Message, maxRelaunchMessages+2)
 	for index := range messages {
-		messages[index] = store.Message{Body: fmt.Sprintf("message-%d: %s", index, strings.Repeat("x", maxRelaunchMessageBytes+20))}
+		messages[index].Body = fmt.Sprintf("message-%d", index)
 	}
-	instructions := string(relaunchText("", "", messages))
-	if len(instructions) > maxRelaunchMessages*(maxRelaunchMessageBytes+64)+2048 {
-		t.Fatalf("relaunch prompt exceeded its message bound: %d bytes", len(instructions))
-	}
-	if !strings.Contains(instructions, "Earlier delivered Lead messages are omitted") || !strings.Contains(instructions, "message-2") || !strings.Contains(instructions, "message-33") || strings.Contains(instructions, "message-0") || !strings.Contains(instructions, "[truncated]") {
-		t.Fatalf("relaunch prompt did not apply message bounds: %q", instructions)
+	messages[0].Body = "older-message"
+	body := "Decision answer: " + strings.Repeat("x", 1300) + "\nTiếng Việt, `code block`, and \"quoted text\"."
+	messages[len(messages)-1].Body = body
+	instructions := string(relaunchText("", "", messages, "relaunch-older.md"))
+	older := relaunchMessages(messages[:2])
+	if !strings.Contains(instructions, "2 earlier delivered Lead messages are in `relaunch-older.md`") || !strings.Contains(instructions, body) || !strings.Contains(instructions, "message-32") || strings.Contains(instructions, "[truncated]") || strings.Contains(instructions, "older-message") || !strings.Contains(older, "older-message") {
+		t.Fatalf("relaunch prompt or older history lost a message: %q", instructions)
 	}
 }
 
