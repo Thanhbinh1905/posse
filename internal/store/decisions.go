@@ -106,7 +106,11 @@ func (db *DB) RecordMergeReady(ctx context.Context, n Notice, key, title string,
 	var id int64
 	err = tx.QueryRowContext(ctx, `SELECT id,summary FROM inbox WHERE task_id=? AND kind='merge_ready' AND json_extract(data_json,'$.once_key')=?`, n.TaskID, key).Scan(&id, &n.Summary)
 	if errors.Is(err, ErrNotFound) {
-		err = tx.QueryRowContext(ctx, `INSERT INTO inbox(project_id,task_id,kind,summary,data_json,created_at) VALUES(?,?,'merge_ready',?,?,?) RETURNING id`, n.ProjectID, n.TaskID, capNoticeSummary(n.Summary, noticeTaskSeq(ctx, tx, n.TaskID)), n.DataJSON, n.CreatedAt).Scan(&id)
+		n.Kind = "merge_ready"
+		err = insertNoticeTx(ctx, tx, n)
+		if err == nil {
+			err = tx.QueryRowContext(ctx, `SELECT id FROM inbox WHERE task_id=? AND kind='merge_ready' AND json_extract(data_json,'$.once_key')=?`, n.TaskID, key).Scan(&id)
+		}
 	}
 	if err != nil {
 		return err
@@ -242,7 +246,7 @@ func (db *DB) AnswerDecision(ctx context.Context, projectID, id int64, answer, a
 		if err != nil {
 			return Decision{}, err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO inbox(project_id,task_id,kind,summary,data_json,created_at) VALUES(?,?,'decision_answered',?,?,?)`, projectID, decision.TaskID, capNoticeSummary(fmt.Sprintf("Decision #%d answered: %s", id, answer), noticeTaskSeq(ctx, tx, decision.TaskID)), string(data), at); err != nil {
+		if err := insertNoticeTx(ctx, tx, Notice{ProjectID: projectID, TaskID: decision.TaskID, Kind: "decision_answered", Summary: fmt.Sprintf("Decision #%d answered: %s", id, answer), DataJSON: string(data), CreatedAt: at}); err != nil {
 			return Decision{}, err
 		}
 	}

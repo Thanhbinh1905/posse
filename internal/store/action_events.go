@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"time"
 )
 
@@ -22,18 +24,32 @@ func (db *DB) ApplyActionEvents(ctx context.Context, projectID int64) error {
  WHERE project_id=? AND applied_at=0 AND kind IN ('exit','pane_exit')`, projectID); err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO inbox(project_id,task_id,kind,summary,data_json,created_at)
- SELECT e.project_id,e.task_id,'task_exited',t.title || ': Worker exited',
- json_object('event_id',e.id,'task_launches',t.launches),?
- FROM events e JOIN tasks t ON t.id=e.task_id
- WHERE e.project_id=? AND e.applied_at=0 AND e.kind IN ('exit','pane_exit') AND e.action_id IS NULL
- AND e.pane_id=t.pane_id AND t.state='active' AND NOT (EXISTS(SELECT 1 FROM task_members r WHERE r.task_id=t.id AND r.state='merged') AND NOT EXISTS(SELECT 1 FROM task_members r WHERE r.task_id=t.id AND r.state NOT IN ('merged','unchanged'))) AND NOT `+currentDoneSQL+`
- AND NOT EXISTS(SELECT 1 FROM inbox n WHERE n.task_id=t.id AND n.kind='task_exited'
- AND json_extract(n.data_json,'$.task_launches')=t.launches)
- AND e.id=(SELECT MIN(first.id) FROM events first WHERE first.task_id=e.task_id AND first.pane_id=e.pane_id
- AND first.applied_at=0 AND first.action_id IS NULL AND first.kind IN ('exit','pane_exit'))`, now, projectID); err != nil {
+	rows, err := tx.QueryContext(ctx, `SELECT e.project_id,e.task_id,t.title || ': Worker exited',json_object('event_id',e.id,'task_launches',t.launches)
+FROM events e JOIN tasks t ON t.id=e.task_id
+WHERE e.project_id=? AND e.applied_at=0 AND e.kind IN ('exit','pane_exit') AND e.action_id IS NULL
+AND e.pane_id=t.pane_id AND t.state='active' AND NOT (EXISTS(SELECT 1 FROM task_members r WHERE r.task_id=t.id AND r.state='merged') AND NOT EXISTS(SELECT 1 FROM task_members r WHERE r.task_id=t.id AND r.state NOT IN ('merged','unchanged'))) AND NOT `+currentDoneSQL+`
+AND NOT EXISTS(SELECT 1 FROM inbox n WHERE n.task_id=t.id AND n.kind='task_exited' AND json_extract(n.data_json,'$.task_launches')=t.launches)
+AND e.id=(SELECT MIN(first.id) FROM events first WHERE first.task_id=e.task_id AND first.pane_id=e.pane_id AND first.applied_at=0 AND first.action_id IS NULL AND first.kind IN ('exit','pane_exit'))`, projectID)
+	if err != nil {
 		return err
 	}
+	for rows.Next() {
+		var notice Notice
+		if err := rows.Scan(&notice.ProjectID, &notice.TaskID, &notice.Summary, &notice.DataJSON); err != nil {
+			rows.Close()
+			return err
+		}
+		notice.Kind, notice.CreatedAt = "task_exited", now
+		if err := insertNoticeTx(ctx, tx, notice); err != nil {
+			rows.Close()
+			return err
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
 	if _, err = tx.ExecContext(ctx, `UPDATE actions SET state='done',finished_at=?
  WHERE project_id=? AND kind='interrupt' AND state='pending' AND
  (updated_at<=? OR EXISTS(SELECT 1 FROM events e WHERE e.task_id=actions.task_id AND e.kind='turn_end' AND e.received_at>=actions.updated_at))`, now, projectID, now-10000); err != nil {
@@ -94,9 +110,22 @@ func insertActionError(ctx context.Context, tx *writeTx, actionID int64, cause e
 	if err := tx.QueryRowContext(ctx, `SELECT t.seq FROM tasks t JOIN actions a ON a.task_id=t.id WHERE a.id=?`, actionID).Scan(&seq); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO inbox(project_id,task_id,kind,summary,data_json,created_at)
- SELECT project_id,task_id,'posse_error',?,json_object('action_id',id,'command',command),? FROM actions a WHERE id=? AND `+condition+`
- AND NOT EXISTS(SELECT 1 FROM inbox n WHERE n.kind='posse_error' AND n.task_id=a.task_id AND json_extract(n.data_json,'$.command')=a.command
- AND n.created_at>=COALESCE((SELECT MAX(d.finished_at) FROM actions d WHERE d.task_id=a.task_id AND d.state='done'),0))`, capNoticeSummary(cause.Error(), seq), now, actionID)
-	return err
+	var projectID, taskID int64
+	var command string
+	err := tx.QueryRowContext(ctx, `SELECT project_id,task_id,command FROM actions WHERE id=? AND `+condition, actionID).Scan(&projectID, &taskID, &command)
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var exists bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM inbox n WHERE n.kind='posse_error' AND n.task_id=? AND json_extract(n.data_json,'$.command')=? AND n.created_at>=COALESCE((SELECT MAX(d.finished_at) FROM actions d WHERE d.task_id=? AND d.state='done'),0))`, taskID, command, taskID).Scan(&exists); err != nil || exists {
+		return err
+	}
+	data, err := json.Marshal(map[string]any{"action_id": actionID, "command": command})
+	if err != nil {
+		return err
+	}
+	return insertNoticeTx(ctx, tx, Notice{ProjectID: projectID, TaskID: taskID, Kind: "posse_error", Summary: cause.Error(), DataJSON: string(data), CreatedAt: now})
 }

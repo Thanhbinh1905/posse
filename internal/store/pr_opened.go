@@ -15,18 +15,14 @@ func (db *DB) CreatePROpenedNoticeOnce(ctx context.Context, projectID, taskID in
 	if err != nil {
 		return false, err
 	}
-	result, err := db.ExecContext(ctx, `INSERT INTO inbox(project_id, task_id, kind, summary, data_json, created_at)
-		SELECT ?, ?, 'pr_opened', ?, ?, ?
-		WHERE NOT EXISTS (
-			SELECT 1 FROM inbox
-			WHERE project_id=? AND task_id=? AND kind='pr_opened' AND json_valid(data_json)
-			AND json_extract(data_json, '$.url')=? AND json_extract(data_json, '$.head_sha')=?
-		)`, projectID, taskID, capNoticeSummary(summary, noticeTaskSeq(ctx, db, taskID)), string(dataJSON), time.Now().UnixMilli(), projectID, taskID, url, sha)
-	if err != nil {
+	var exists bool
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM inbox WHERE project_id=? AND task_id=? AND kind='pr_opened' AND json_valid(data_json) AND json_extract(data_json, '$.url')=? AND json_extract(data_json, '$.head_sha')=?)`, projectID, taskID, url, sha).Scan(&exists); err != nil || exists {
 		return false, err
 	}
-	rows, err := result.RowsAffected()
-	return rows > 0, err
+	if _, err := db.CreateNotice(ctx, Notice{ProjectID: projectID, TaskID: taskID, Kind: "pr_opened", Summary: summary, DataJSON: string(dataJSON), CreatedAt: time.Now().UnixMilli()}); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func (db *DB) WasPublishedHead(ctx context.Context, taskID int64, repo, sha string) (bool, error) {
