@@ -123,20 +123,52 @@ func TestResearchCloseTearsDownUnbornRepository(t *testing.T) {
 				t.Fatal(err)
 			}
 		} else {
+			var extraNoticeID int64
+			if taskID == "t2" {
+				testDB, err := store.Open(f.home)
+				if err != nil {
+					t.Fatal(err)
+				}
+				extraNoticeID, err = testDB.CreateNotice(context.Background(), store.Notice{ProjectID: f.projectID, Kind: "test_notice", Summary: "Pending batch notice", DataJSON: "{}", CreatedAt: time.Now().UnixMilli()})
+				if closeErr := testDB.Close(); err == nil {
+					err = closeErr
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
 			if output := runPosse(t, f.binary, f.repo, f.leadEnv, "inbox"); !strings.Contains(output, "Report ready") {
 				t.Fatalf("inbox did not print the task_done Notice of %s: %s", taskID, output)
 			}
 			if taskID == "t2" {
+				testDB, err := store.Open(f.home)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := testDB.ExecContext(context.Background(), `UPDATE inbox SET acked_at=NULL WHERE id=?`, extraNoticeID); err != nil {
+					_ = testDB.Close()
+					t.Fatal(err)
+				}
 				var before string
 				if err := db.QueryRowContext(context.Background(), `SELECT group_concat(id||':'||claimed_at||':'||acked_at, ',') FROM (SELECT id,claimed_at,acked_at FROM inbox WHERE project_id=? ORDER BY id)`, f.projectID).Scan(&before); err != nil {
 					t.Fatal(err)
 				}
-				if output := runPosse(t, f.binary, f.repo, f.leadEnv, "inbox"); !strings.Contains(output, "already_read_at:") || !strings.Contains(output, "Report ready") {
+				if output := runPosse(t, f.binary, f.repo, f.leadEnv, "inbox"); !strings.Contains(output, "already_read_at:") || !strings.Contains(output, "Report ready") || strings.Contains(output, "Pending batch notice") {
 					t.Fatalf("inbox did not list the last batch as already read: %s", output)
 				}
 				var after string
 				if err := db.QueryRowContext(context.Background(), `SELECT group_concat(id||':'||claimed_at||':'||acked_at, ',') FROM (SELECT id,claimed_at,acked_at FROM inbox WHERE project_id=? ORDER BY id)`, f.projectID).Scan(&after); err != nil || after != before {
 					t.Fatalf("inbox changed Notice, claim, or read state: before=%q after=%q err=%v", before, after, err)
+				}
+				if _, err := testDB.ExecContext(context.Background(), `UPDATE inbox SET acked_at=? WHERE id=?`, time.Now().UnixMilli(), extraNoticeID); err != nil {
+					_ = testDB.Close()
+					t.Fatal(err)
+				}
+				if err := testDB.Close(); err != nil {
+					t.Fatal(err)
+				}
+				if output := runPosse(t, f.binary, f.repo, f.leadEnv, "inbox"); !strings.Contains(output, "Pending batch notice") {
+					t.Fatalf("inbox omitted the fully read batch: %s", output)
 				}
 				waitCtx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 				defer cancel()
