@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
@@ -157,6 +158,32 @@ func (s *Service) stopTaskScope(ctx context.Context, project store.Project, task
 		return fmt.Errorf("stop Task scope %s: %w: %s", unit, err, strings.TrimSpace(string(output)))
 	}
 	return nil
+}
+
+func (s *Service) taskHarnessUnconfined(ctx context.Context, task store.Task, pane herdr.Pane, mode, kind string) bool {
+	if !s.confinesWorkers(mode) || task.ContainmentMarker == "" {
+		return false
+	}
+	info, err := s.paneProcesses(ctx, pane.PaneID)
+	if err != nil {
+		return false
+	}
+	for _, process := range info.ForegroundProcesses {
+		if !processRunsAgent(process.Name, info.ForegroundProcesses, process.PID, kind) {
+			continue
+		}
+		path := filepath.Join(procRoot, strconv.Itoa(process.PID))
+		environ, err := os.ReadFile(filepath.Join(path, "environ"))
+		if err != nil {
+			return false
+		}
+		if !slices.Contains(strings.Split(string(environ), "\x00"), "POSSE_TASK_ID="+task.ContainmentMarker) {
+			return true
+		}
+		status, err := os.ReadFile(filepath.Join(path, "status"))
+		return err == nil && strings.Contains(string(status), "NoNewPrivs:\t0")
+	}
+	return false
 }
 
 func (s *Service) taskPaneProcesses(ctx context.Context, project store.Project, task store.Task) ([]paneProcessInfo, error) {

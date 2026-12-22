@@ -299,6 +299,13 @@ func (s *Service) submitClaimedMessage(ctx context.Context, db *store.DB, task s
 		if queuedMessageReason(task, message, pane, snapshot, cfg, allowFocused) != "" {
 			return cli.Fail("message_not_ready", "").WithRetry(true)
 		}
+		if s.taskHarnessUnconfined(ctx, task, pane, cfg.Sandbox.Confine, taskKind(cfg, task)) {
+			key := fmt.Sprintf("unconfined:%d", task.Launches)
+			if err := db.CreateNoticeOnce(ctx, store.Notice{ProjectID: task.ProjectID, TaskID: task.ID, Kind: "recovery", Summary: fmt.Sprintf("Worker %s is running outside its confinement. Its messages will wait. Run `posse relaunch %s`.", taskDisplayName(task), taskIDString(task.Seq)), DataJSON: "{}", CreatedAt: currentTime()}, key); err != nil {
+				return err
+			}
+			return cli.Fail("message_not_ready", "Worker is outside its confinement").WithRetry(true)
+		}
 		if err := s.verifyWorkerForeground(ctx, paneID, pane.Agent); err != nil {
 			return err
 		}

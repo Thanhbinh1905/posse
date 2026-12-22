@@ -244,7 +244,7 @@ func (s *Service) restoreWorkers(ctx context.Context, db *store.DB, home string,
 			continue
 		}
 		pane, found := findTaskPane(snapshot.Panes, task)
-		if found && paneAgentRunning(pane) && (task.AgentServerStartedAt == snapshot.ServerStartedAt || task.AgentServerStartedAt == "") {
+		if found && paneAgentRunning(pane) && (task.AgentServerStartedAt == snapshot.ServerStartedAt || task.AgentServerStartedAt == "") && !s.taskHarnessUnconfined(ctx, task, pane, cfg.Sandbox.Confine, taskKind(cfg, task)) {
 			continue
 		}
 		if _, err := s.relaunchTaskAttempt(ctx, db, home, project, cfg, task, "", true, 0); err != nil {
