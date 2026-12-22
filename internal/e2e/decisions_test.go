@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -66,6 +67,68 @@ func TestMergeDecisionApprovalLetsTheLeadMerge(t *testing.T) {
 	f.state(t, "t1", "merged")
 	if got := f.head(t, f.repo, "main"); got != head {
 		t.Fatalf("merged %s, want done head %s", got, head)
+	}
+}
+
+func TestQueuedMessageDoesNotObsoleteWorkerQuestion(t *testing.T) {
+	t.Parallel()
+	f := newContractFixture(t, "local")
+	task := f.start(t, "t1", "change", "")
+	worker := f.workerEnv(t, task)
+	f.ok(t, f.repo, f.leadEnv, "send", "t1", "Older queued message", "--queue")
+	f.ok(t, task.Worktree, worker, "signal", "ask", "Which choice should I make?")
+	decision := f.pendingDecision(t, "question")
+	f.idle(t, task)
+	if !waitForCondition(15*time.Second, func() bool {
+		f.ok(t, f.repo, f.leadEnv, "status", "t1")
+		var delivered int
+		f.withDB(t, func(db *store.DB, project store.Project) {
+			if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM messages WHERE task_id=(SELECT id FROM tasks WHERE project_id=? AND seq=1) AND body='Older queued message' AND status='delivered'`, project.ID).Scan(&delivered); err != nil {
+				t.Fatal(err)
+			}
+		})
+		return delivered == 1
+	}) {
+		t.Fatal("queued message was not delivered")
+	}
+	f.ok(t, f.repo, f.leadEnv, "decide", strconv.FormatInt(decision.ID, 10), "Choose option A")
+	answer := fmt.Sprintf("Answer to your question (Decision #%d): Choose option A", decision.ID)
+	f.idle(t, task)
+	if !waitForCondition(15*time.Second, func() bool {
+		var delivered int
+		f.withDB(t, func(db *store.DB, project store.Project) {
+			if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM messages WHERE task_id=(SELECT id FROM tasks WHERE project_id=? AND seq=1) AND body=? AND status='delivered'`, project.ID, answer).Scan(&delivered); err != nil {
+				t.Fatal(err)
+			}
+		})
+		return delivered == 1
+	}) {
+		t.Fatal("Lead's answer was not delivered")
+	}
+	busyCmd := exec.Command("herdr", "pane", "report-agent", task.Pane, "--source", "posse.fake", "--agent", "claude", "--state", "working")
+	busyCmd.Env = f.env
+	if out, err := busyCmd.CombinedOutput(); err != nil {
+		t.Fatalf("mark Worker busy: %v\n%s", err, out)
+	}
+	f.ok(t, f.repo, f.leadEnv, "send", "t1", "Queued before done", "--queue")
+	if out := f.ok(t, task.Worktree, worker, "signal", "done", "Finished before queued message"); !strings.Contains(out, "instruction_pending") {
+		t.Fatalf("done did not report the unseen queued message: %s", out)
+	}
+	f.idle(t, task)
+	if !waitForCondition(15*time.Second, func() bool {
+		f.ok(t, f.repo, f.leadEnv, "status", "t1")
+		var delivered int
+		f.withDB(t, func(db *store.DB, project store.Project) {
+			if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM messages WHERE task_id=(SELECT id FROM tasks WHERE project_id=? AND seq=1) AND body='Queued before done' AND status='delivered'`, project.ID).Scan(&delivered); err != nil {
+				t.Fatal(err)
+			}
+		})
+		return delivered == 1
+	}) {
+		t.Fatal("queued message before done was not delivered")
+	}
+	if got := f.show(t, "t1").Declared; got != "" {
+		t.Fatalf("done remained current after queued message delivery: declared=%q", got)
 	}
 }
 

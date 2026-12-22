@@ -272,8 +272,12 @@ const mergeNotReadySQL = `((` + taskMergedSQL + `) OR NOT ` + currentDoneSQL + `
 			AND p.state='OPEN' AND p.head_sha=` + declaredHeadSQL + ` AND json_extract(p.checks,'$.state')='SUCCESS'
 			AND p.review NOT IN ('CHANGES_REQUESTED','REVIEW_REQUIRED') AND p.mergeable='MERGEABLE')))`
 
+const currentQuestionDeclarationSQL = `COALESCE((SELECT s.kind FROM events s WHERE s.id=(SELECT MAX(id) FROM events WHERE task_id=t.id AND kind IN ('done','ask','fail'))
+	AND s.received_at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id=t.id AND kind IN ('launch','relaunch')),0)
+	AND s.received_at >= COALESCE((SELECT MAX(created_at) FROM messages WHERE task_id=t.id AND status='delivered'),0)),'')`
+
 const resolvedDecisionPredicate = `t.state='closed' OR (d.kind='merge' AND ` + mergeNotReadySQL + `)
-		OR (d.kind='question' AND d.origin LIKE 'signal:%' AND ` + currentDeclarationSQL + `<>'ask')`
+		OR (d.kind='question' AND d.origin LIKE 'signal:%' AND ` + currentQuestionDeclarationSQL + `<>'ask')`
 
 // ObsoleteTaskDecisions retires every unanswered question when its Task is torn down.
 func (db *DB) ObsoleteTaskDecisions(ctx context.Context, taskID int64) error {
