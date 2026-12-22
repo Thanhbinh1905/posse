@@ -142,6 +142,17 @@ func gitlabPaginatedAPI(ctx context.Context, forge repositoryForge, endpoint str
 	return commandOutputArgs(ctx, forge.Root, "glab", "api", "--hostname", forge.Host, "--paginate", "--output", "ndjson", "projects/"+url.PathEscape(forge.Path)+"/"+endpoint)
 }
 
+func gitlabBotUsername(username string) bool {
+	parts := strings.Split(username, "_")
+	if len(parts) != 3 && len(parts) != 4 || parts[0] != "project" && parts[0] != "group" || parts[2] != "bot" {
+		return false
+	}
+	if _, err := strconv.Atoi(parts[1]); err != nil {
+		return false
+	}
+	return len(parts) == 3 || parts[3] != ""
+}
+
 func gitlabMR(ctx context.Context, forge repositoryForge, number int) (gitlabMergeRequest, error) {
 	output, err := gitlabAPI(ctx, forge, "merge_requests/"+strconv.Itoa(number))
 	if err != nil {
@@ -303,11 +314,9 @@ func gitlabObservationWithChecks(ctx context.Context, forge repositoryForge, tas
 			ID        int64  `json:"id"`
 			Body      string `json:"body"`
 			CreatedAt string `json:"created_at"`
-			URL       string `json:"url"`
 			System    bool   `json:"system"`
 			Author    struct {
 				Username string `json:"username"`
-				Bot      bool   `json:"bot"`
 			} `json:"author"`
 		} `json:"notes"`
 	}
@@ -331,9 +340,9 @@ func gitlabObservationWithChecks(ctx context.Context, forge repositoryForge, tas
 			if note.System || note.ID == 0 {
 				continue
 			}
-			comment := reviewComment{ID: strconv.FormatInt(note.ID, 10), Body: note.Body, CreatedAt: note.CreatedAt, URL: note.URL}
+			comment := reviewComment{ID: strconv.FormatInt(note.ID, 10), Body: note.Body, CreatedAt: note.CreatedAt, URL: mr.WebURL + "#note_" + strconv.FormatInt(note.ID, 10)}
 			comment.Author.Login, comment.Author.Type = note.Author.Username, "User"
-			if note.Author.Bot {
+			if gitlabBotUsername(note.Author.Username) {
 				comment.Author.Type = "Bot"
 			}
 			checks.Comments = append(checks.Comments, comment)

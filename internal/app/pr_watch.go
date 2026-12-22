@@ -71,6 +71,9 @@ type reviewComment struct {
 		Login string `json:"login"`
 		Type  string `json:"__typename"`
 	} `json:"author"`
+	PullRequestReview *struct {
+		SubmittedAt string `json:"submittedAt"`
+	} `json:"pullRequestReview"`
 }
 
 type reviewCommentCursor struct {
@@ -79,11 +82,18 @@ type reviewCommentCursor struct {
 	IDs []string `json:"ids,omitempty"`
 }
 
+func reviewCommentTimestamp(comment reviewComment) string {
+	if comment.PullRequestReview != nil && comment.PullRequestReview.SubmittedAt != "" {
+		return comment.PullRequestReview.SubmittedAt
+	}
+	return comment.CreatedAt
+}
+
 func advanceReviewCommentCursor(cursor *reviewCommentCursor, comment reviewComment) {
 	if comment.ID == "" {
 		return
 	}
-	at, err := time.Parse(time.RFC3339Nano, comment.CreatedAt)
+	at, err := time.Parse(time.RFC3339Nano, reviewCommentTimestamp(comment))
 	if err != nil {
 		return
 	}
@@ -102,7 +112,7 @@ func reviewCursorAt(cursor reviewCommentCursor) time.Time {
 }
 
 func reviewCommentAfter(comment reviewComment, cursor reviewCommentCursor, seen map[string]bool) bool {
-	at, err := time.Parse(time.RFC3339Nano, comment.CreatedAt)
+	at, err := time.Parse(time.RFC3339Nano, reviewCommentTimestamp(comment))
 	if err != nil {
 		return false
 	}
@@ -265,7 +275,7 @@ func (s *Service) observePullRequests(ctx context.Context, db *store.DB, project
 			failures = append(failures, err.Error())
 			continue
 		}
-		fields = append(fields, fmt.Sprintf(`pr%d: pullRequest(number: %d) { url state headRefOid baseRefName author { login } comments(last: 100) { nodes { id body createdAt url author { login __typename } } } reviews(last: 100) { nodes { id body createdAt: submittedAt url author { login __typename } } } reviewThreads(last: 100) { nodes { comments(last: 100) { nodes { id body createdAt url author { login __typename } } } } } baseRef { refUpdateRule { requiredStatusCheckContexts } } mergeable mergeStateStatus reviewDecision mergeCommit { oid }
+		fields = append(fields, fmt.Sprintf(`pr%d: pullRequest(number: %d) { url state headRefOid baseRefName author { login } comments(last: 100) { nodes { id body createdAt url author { login __typename } } } reviews(last: 100) { nodes { id body createdAt: submittedAt url author { login __typename } } } reviewThreads(last: 100) { nodes { comments(last: 100) { nodes { id body createdAt url author { login __typename } pullRequestReview { submittedAt } } } } } baseRef { refUpdateRule { requiredStatusCheckContexts } } mergeable mergeStateStatus reviewDecision mergeCommit { oid }
     statusCheckRollup { state contexts(first: 100) { nodes { __typename ... on CheckRun { name status conclusion detailsUrl } ... on StatusContext { context state targetUrl } } } } }`, pr.task.Seq, number))
 	}
 	if len(fields) == 0 {
@@ -480,7 +490,7 @@ func prObservationEffectSince(project store.Project, task store.Task, current, p
 	var newComments []reviewComment
 	if previous.ID != 0 && previousCursor.At != "" {
 		for _, comment := range checks.Comments {
-			if comment.ID != "" && reviewCommentAfter(comment, previousCursor, seenAtCursor) && comment.Author.Login != "" && !strings.EqualFold(comment.Author.Login, checks.PRAuthor) && comment.Author.Type == "User" {
+			if comment.ID != "" && strings.TrimSpace(comment.Body) != "" && reviewCommentAfter(comment, previousCursor, seenAtCursor) && comment.Author.Login != "" && !strings.EqualFold(comment.Author.Login, checks.PRAuthor) && comment.Author.Type == "User" {
 				newComments = append(newComments, comment)
 			}
 		}

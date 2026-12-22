@@ -128,42 +128,28 @@ func TestPRWatchNotifiesNewReviewCommentsOnce(t *testing.T) {
 		t.Fatal("PR watch did not persist its empty comment baseline")
 	}
 	sameTimestamp := time.Now().Add(time.Second).UTC().Format(time.RFC3339)
-	pull["comments"] = map[string]any{"nodes": []any{
-		map[string]any{"id": "IC_3", "body": "Author comment must be ignored", "createdAt": sameTimestamp, "author": map[string]any{"login": "pr-author", "__typename": "User"}, "url": task.PRURL + "#author"},
-		map[string]any{"id": "IC_4", "body": "Bot comment must be ignored", "createdAt": sameTimestamp, "author": map[string]any{"login": "automation", "__typename": "Bot"}, "url": task.PRURL + "#bot"},
-		map[string]any{"id": "IC_5", "body": "Please fix this edge case before merge.", "createdAt": sameTimestamp, "author": map[string]any{"login": "reviewer", "__typename": "User"}, "url": task.PRURL + "#issuecomment-5"},
-	}}
-	pull["reviews"] = map[string]any{"nodes": []any{map[string]any{"id": "RV_1", "body": "Review body only", "createdAt": sameTimestamp, "author": map[string]any{"login": "reviewer", "__typename": "User"}, "url": task.PRURL + "#review-1"}}}
-	pull["reviewThreads"] = map[string]any{"nodes": []any{map[string]any{"comments": map[string]any{"nodes": []any{map[string]any{"id": "RC_1", "body": "Inline comment", "createdAt": sameTimestamp, "author": map[string]any{"login": "reviewer", "__typename": "User"}, "url": task.PRURL + "#diff-1"}}}}}}
+	pull["comments"] = map[string]any{"nodes": []any{map[string]any{"id": "IC_3", "body": "Author comment must be ignored", "createdAt": sameTimestamp, "author": map[string]any{"login": "pr-author", "__typename": "User"}, "url": task.PRURL + "#author"}, map[string]any{"id": "IC_4", "body": "Bot comment must be ignored", "createdAt": sameTimestamp, "author": map[string]any{"login": "automation", "__typename": "Bot"}, "url": task.PRURL + "#bot"}, map[string]any{"id": "IC_5", "body": "Please fix this edge case before merge.", "createdAt": sameTimestamp, "author": map[string]any{"login": "reviewer", "__typename": "User"}, "url": task.PRURL + "#issuecomment-5"}}}
+	pull["reviews"] = map[string]any{"nodes": []any{map[string]any{"id": "RV_1", "body": "Review body only", "createdAt": sameTimestamp, "author": map[string]any{"login": "reviewer", "__typename": "User"}, "url": task.PRURL + "#review-1"}, map[string]any{"id": "RV_2", "body": "", "createdAt": sameTimestamp, "author": map[string]any{"login": "reviewer", "__typename": "User"}, "url": task.PRURL + "#review-2"}}}
+	pull["reviewThreads"] = map[string]any{"nodes": []any{map[string]any{"comments": map[string]any{"nodes": []any{map[string]any{"id": "RC_1", "body": "Inline comment", "createdAt": time.Now().Add(-time.Minute).UTC().Format(time.RFC3339), "pullRequestReview": map[string]any{"submittedAt": sameTimestamp}, "author": map[string]any{"login": "reviewer", "__typename": "User"}, "url": task.PRURL + "#diff-1"}}}}}}
 	writeState()
 	var notices []store.Notice
 	if !waitForCondition(30*time.Second, func() bool {
 		runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "status", "t1")
 		var err error
 		notices, err = fixture.db.Notices(context.Background(), fixture.project.ID, false)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, notice := range notices {
-			if notice.TaskID == task.ID && notice.Kind == "pr_review_comments" {
-				return true
-			}
-		}
-		return false
+		return err == nil && countReviewCommentNotices(t, fixture, task.ID) == 1
 	}) {
 		t.Fatalf("new comment raised no pr_review_comments Notice: %#v", notices)
 	}
-	found := 0
 	for _, notice := range notices {
 		if notice.TaskID == task.ID && notice.Kind == "pr_review_comments" {
-			found++
-			if !strings.Contains(notice.Summary, "reviewer") || !strings.Contains(notice.Summary, "Please fix this edge case") || !strings.Contains(notice.Summary, "Review body only") || !strings.Contains(notice.Summary, "Inline comment") || strings.Contains(notice.Summary, "must be ignored") || !strings.Contains(notice.DataJSON, "comment_url") {
+			if !strings.Contains(notice.Summary, "reviewer") || !strings.Contains(notice.Summary, "Please fix this edge case") || !strings.Contains(notice.Summary, "Review body only") || !strings.Contains(notice.Summary, "Inline comment") || strings.Contains(notice.Summary, "reviewer commented: ;") || strings.Contains(notice.Summary, "must be ignored") || !strings.Contains(notice.DataJSON, "comment_url") {
 				t.Fatalf("review comment Notice omitted author, text, or link: %#v", notice)
 			}
 		}
 	}
-	if found != 1 {
-		t.Fatalf("new comment raised %d pr_review_comments Notices, want 1: %#v", found, notices)
+	if countReviewCommentNotices(t, fixture, task.ID) != 1 {
+		t.Fatalf("new comment raised other than one pr_review_comments Notice: %#v", notices)
 	}
 	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "status", "t1")
 	if found := countReviewCommentNotices(t, fixture, task.ID); found != 1 {
