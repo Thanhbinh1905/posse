@@ -33,7 +33,7 @@ done
 `, 0700)
 	task := f.start(t, "t1", "change", "")
 	workerEnv := f.workerEnv(t, task)
-	client := herdr.NewWithEnv("herdr", f.env)
+	client := &herdr.Client{Binary: "herdr", Env: append([]string(nil), f.env...)}
 	readScreen := func() string {
 		t.Helper()
 		raw, err := client.Call(context.Background(), "pane.read", map[string]any{"pane_id": task.Pane, "source": "visible"})

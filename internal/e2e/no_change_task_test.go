@@ -54,7 +54,7 @@ func TestNoChangeTaskFinishesAndTearsDownWithoutDiscard(t *testing.T) {
 	if err := db.StartAction(t.Context(), f.projectID, task.ID, "teardown", "panes.close", `{}`, intentPID); err != nil {
 		t.Fatal(err)
 	}
-	if err := posseruntime.ReconcileSnapshot(t.Context(), db, f.projectID, herdr.Snapshot{}, time.Now()); err != nil {
+	if _, err := posseruntime.Run(t.Context(), db, herdr.NewFake(), f.projectID, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	notices, err := db.Notices(t.Context(), f.projectID, false)

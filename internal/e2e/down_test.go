@@ -124,7 +124,7 @@ func TestDownRefusesRunningTasks(t *testing.T) {
 	command := exec.Command(f.binary, "down")
 	command.Dir, command.Env = f.repo, f.userPaneEnv(f.userBefore)
 	output, err := command.CombinedOutput()
-	if err == nil || !strings.Contains(string(output), "worker_limit") || !strings.Contains(string(output), "t1") {
+	if err == nil || !strings.Contains(string(output), "worker_limit") || !strings.Contains(string(output), "t1 (active)") || !strings.Contains(string(output), "Run `posse up` and ask the Lead to finish or close them") {
 		t.Fatalf("down did not refuse a running Task: %v %s", err, output)
 	}
 	if project := f.project(t); project.IsDown() {
@@ -132,6 +132,25 @@ func TestDownRefusesRunningTasks(t *testing.T) {
 	}
 	if _, found := findLeadInSnapshot(f.snapshot(t)); !found {
 		t.Fatal("a refused down stopped the Lead")
+	}
+
+	research := f.task(t, "t1")
+	db, err := store.Open(f.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.ExecContext(context.Background(), `UPDATE tasks SET type='research' WHERE id=?`, research.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := declareForTest(context.Background(), db, research.ID, "done"); err != nil {
+		t.Fatal(err)
+	}
+	command = exec.Command(f.binary, "down")
+	command.Dir, command.Env = f.repo, f.userPaneEnv(f.userBefore)
+	output, err = command.CombinedOutput()
+	if err == nil || !strings.Contains(string(output), "t1 is finished and not closed") {
+		t.Fatalf("down did not explain a finished research Task: %v %s", err, output)
 	}
 }
 

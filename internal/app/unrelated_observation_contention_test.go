@@ -119,7 +119,7 @@ func TestForegroundReconcileContentionWarnsThatStateMayBeStale(t *testing.T) {
 
 func TestListShowsDurableViewDuringObservationContention(t *testing.T) {
 	fixture := newPRMergeFixture(t, "local", stateWorking)
-	writer, err := store.OpenAt(filepath.Join(fixture.home, "posse.db"))
+	writer, err := store.Open(fixture.home)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +165,7 @@ func TestReadCommandsDeferTaskObservationContention(t *testing.T) {
 			}
 			t.Setenv("HERDR_PANE_ID", project.LeadPaneID)
 			t.Setenv("HERDR_WORKSPACE_ID", project.HerdrWorkspaceID)
-			writer, err := store.OpenAt(filepath.Join(fixture.home, "posse.db"))
+			writer, err := store.Open(fixture.home)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -241,7 +241,7 @@ func TestSignalDoneSurvivesOtherTasksObservationContention(t *testing.T) {
 	t.Setenv("HERDR_PANE_ID", fixture.task.PaneID)
 	t.Setenv(workerHomeEnv, fixture.home)
 
-	writer, err := store.OpenAt(filepath.Join(fixture.home, "posse.db"))
+	writer, err := store.Open(fixture.home)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -415,7 +415,7 @@ func TestReadCommandRecordsDeliveryDuringLaterContention(t *testing.T) {
 					return err == nil && message.Status == "delivered", err
 				}
 			}
-			writer, err := store.OpenAt(filepath.Join(fixture.home, "posse.db"))
+			writer, err := store.Open(fixture.home)
 			if err != nil {
 				t.Fatal(err)
 			}
