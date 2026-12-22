@@ -623,11 +623,11 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 		option = options[0]
 	}
 	keepBranch := option.keepBranch
-	var previousKeepBranch bool
-	if returnErr = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM actions WHERE task_id=? AND command='teardown' AND state='failed' AND json_extract(payload_json,'$.keep_branch')=1)`, task.ID).Scan(&previousKeepBranch); returnErr != nil {
-		return result, returnErr
+	if len(options) == 0 {
+		if returnErr = db.QueryRowContext(ctx, `SELECT COALESCE((SELECT json_extract(payload_json,'$.keep_branch') FROM actions WHERE task_id=? AND command='teardown' ORDER BY id DESC LIMIT 1),0)`, task.ID).Scan(&keepBranch); returnErr != nil {
+			return result, returnErr
+		}
 	}
-	keepBranch = keepBranch || previousKeepBranch
 	if discardable {
 		if strings.TrimSpace(quote) == "" {
 			return result, cli.Fail("discard_needs_quote", "discard requires a recorded User approval quote", "Pass `--discard --quote \"<User's words>\"`")
