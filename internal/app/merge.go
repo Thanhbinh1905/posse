@@ -442,9 +442,9 @@ func (s *Service) finishMerge(out *axi.Context, db *store.DB, project store.Proj
 	}
 	result = append(result, axi.Field{Key: "teardown", Value: "torn-down"})
 	if !completedElsewhere {
-		result = withTeardownDetails(append(result, axi.Field{Key: "closed_panes", Value: teardown.Panes.Closed}, axi.Field{Key: "branch_removed", Value: teardown.BranchRemoved}, axi.Field{Key: "remote_branch_removed", Value: teardown.RemoteBranchRemoved}), teardown)
+		result = withTeardownDetails(append(result, axi.Field{Key: "closed_panes", Value: teardown.Panes.Closed}, axi.Field{Key: "remote_branch_removed", Value: teardown.RemoteBranchRemoved}), teardown)
 	}
-	return out.Print(append(result, axi.Field{Key: "help", Value: []any{"The Task Report remains in its Project record"}}))
+	return out.Print(append(appendBranchState(ctx, db, project, current, result), axi.Field{Key: "help", Value: []any{"The Task Report remains in its Project record"}}))
 }
 
 func (s *Service) teardownTaskAndWait(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, task store.Task, quote string, option teardownOptions) (teardownResult, bool, error) {
@@ -568,9 +568,9 @@ func (s *Service) closeTask(ctx *axi.Context, args []string) error {
 			if err != nil {
 				return err
 			}
-			return raiseDiscardDecision(ctx.Context, db, project, task, work)
+			return raiseDiscardDecision(ctx.Context, db, project, task, work, parsed.Bool("keep-branch"))
 		}
-		result, err := s.teardownTask(ctx.Context, db, project, cfg, task, true, quote, teardownOptions{keepBranch: parsed.Bool("keep-branch")})
+		result, err := s.teardownTask(ctx.Context, db, project, cfg, task, true, quote, teardownOptions{keepBranch: keepBranchOption(parsed.Bool("keep-branch"))})
 		if err != nil {
 			return err
 		}
@@ -606,7 +606,7 @@ func (s *Service) closeTask(ctx *axi.Context, args []string) error {
 	if inPlace && !task.Done() {
 		preserveQuote = quote
 	}
-	result, _, err := s.teardownTaskAndWait(ctx.Context, db, project, cfg, task, preserveQuote, teardownOptions{keepBranch: parsed.Bool("keep-branch")})
+	result, _, err := s.teardownTaskAndWait(ctx.Context, db, project, cfg, task, preserveQuote, teardownOptions{keepBranch: keepBranchOption(parsed.Bool("keep-branch"))})
 	if cli.Is(err, "teardown_in_progress") {
 		return ctx.Print(axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: "teardown_in_progress"}})
 	}
@@ -650,8 +650,15 @@ func reportedTask(task store.Task) bool {
 }
 
 type teardownOptions struct {
-	keepBranch       bool
+	keepBranch       *bool
 	keepPullRequests bool
+}
+
+func keepBranchOption(keepBranch bool) *bool {
+	if !keepBranch {
+		return nil
+	}
+	return &keepBranch
 }
 
 func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, task store.Task, discardable bool, quote string, options ...teardownOptions) (result teardownResult, returnErr error) {
@@ -659,11 +666,13 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 	if len(options) > 0 {
 		option = options[0]
 	}
-	keepBranch := option.keepBranch
-	if len(options) == 0 { // An automatic retry keeps what the latest unfinished close was told to keep.
+	var keepBranch bool
+	if option.keepBranch == nil {
 		if returnErr = db.QueryRowContext(ctx, `SELECT COALESCE((SELECT json_extract(payload_json,'$.keep_branch') FROM actions WHERE task_id=? AND command='teardown' ORDER BY id DESC LIMIT 1),0)`, task.ID).Scan(&keepBranch); returnErr != nil {
 			return result, returnErr
 		}
+	} else {
+		keepBranch = *option.keepBranch
 	}
 	if discardable {
 		if strings.TrimSpace(quote) == "" {
@@ -861,7 +870,7 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 		if err := s.checkClosedWork(ctx, db, project, task); err != nil {
 			var leftover leftoverWork
 			if errors.As(err, &leftover) {
-				return result, raiseDiscardDecision(ctx, db, project, task, "It merged, but "+string(leftover))
+				return result, raiseDiscardDecision(ctx, db, project, task, "It merged, but "+string(leftover), keepBranch)
 			}
 			return result, err
 		}
@@ -886,7 +895,7 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 			}
 			return nil
 		}); err != nil {
-			return result, raiseDiscardDecision(ctx, db, project, task, "Its Report attachments could not be kept ("+err.Error()+"); repairing the Sandbox and retrying the close keeps them")
+			return result, raiseDiscardDecision(ctx, db, project, task, "Its Report attachments could not be kept ("+err.Error()+"); repairing the Sandbox and retrying the close keeps them", keepBranch)
 		}
 	}
 	if err := s.runActionStep(ctx, db, intent, "task.files.save", func() error {
@@ -954,8 +963,7 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 					return nil
 				}
 			}
-			var removeErr error
-			result.BranchRemoved, removeErr = s.removeWorkspaceBranches(ctx, db, project, task, tips)
+			_, removeErr := s.removeWorkspaceBranches(ctx, db, project, task, tips)
 			return removeErr
 		})
 		if err != nil {
@@ -973,11 +981,10 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 					return err
 				}
 				if sha != "" {
-					removed, err := removeTaskBranch(ctx, db, project, task, intent.ID, ref, sha)
+					_, err = removeTaskBranch(ctx, db, project, task, intent.ID, ref, sha)
 					if err != nil {
 						return err
 					}
-					result.BranchRemoved = removed
 				}
 				return nil
 			})
@@ -1038,11 +1045,10 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 						}
 					}
 					if merged {
-						removed, err := removeTaskBranch(ctx, db, project, task, intent.ID, ref, sha)
+						_, err := removeTaskBranch(ctx, db, project, task, intent.ID, ref, sha)
 						if err != nil {
 							return err
 						}
-						result.BranchRemoved = removed
 					}
 				}
 				return nil

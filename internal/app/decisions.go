@@ -19,12 +19,17 @@ func (s *Service) raiseNoticeDecisions(ctx context.Context, db *store.DB, projec
 	return db.ObsoleteResolvedDecisions(ctx, project.ID)
 }
 
-func raiseDiscardDecision(ctx context.Context, db *store.DB, project store.Project, task store.Task, work string) error {
+func raiseDiscardDecision(ctx context.Context, db *store.DB, project store.Project, task store.Task, work string, keepBranch bool) error {
 	if work == "" {
 		work = "it holds no unmerged work"
 	}
 	question := "Discard " + taskIDString(task.Seq) + " (" + taskDisplayName(task) + ")? " + strings.ToUpper(work[:1]) + work[1:] + ". Approve the discard, or keep the work and start a new Task from its branch."
-	decision, err := db.RaiseDecision(ctx, store.DecisionRequest{ProjectID: project.ID, TaskID: task.ID, Origin: fmt.Sprintf("discard:%d:%x", task.ID, sha256.Sum256([]byte(question))), Kind: "discard", Question: question, Options: []string{"approve", "keep"}})
+	originPrefix := "discard:"
+	if keepBranch {
+		originPrefix = "discard-keep:"
+		question += " The branch " + task.Branch + " stays."
+	}
+	decision, err := db.RaiseDecision(ctx, store.DecisionRequest{ProjectID: project.ID, TaskID: task.ID, Origin: fmt.Sprintf("%s%d:%x", originPrefix, task.ID, sha256.Sum256([]byte(question))), Kind: "discard", Question: question, Options: []string{"approve", "keep"}})
 	if err != nil {
 		return err
 	}
@@ -125,14 +130,16 @@ func (s *Service) decide(ctx *axi.Context, args []string) error {
 		if task, err = db.TaskByID(ctx.Context, project.ID, task.ID); err != nil {
 			return err
 		}
-		if _, err := s.teardownTask(ctx.Context, db, project, cfg, task, true, decision.UserQuote); err != nil {
+		result, err := s.teardownTask(ctx.Context, db, project, cfg, task, true, decision.UserQuote, teardownOptions{keepBranch: keepBranchOption(strings.HasPrefix(decision.Origin, "discard-keep:"))})
+		if err != nil {
 			return err
 		}
 		recovery, err := discardRecoveryHelp(ctx.Context, db, project, task)
 		if err != nil {
 			return err
 		}
-		return ctx.Print(axi.Object{{Key: "decision", Value: decisionOutput(ctx.Context, db, project.ID, decision)}, {Key: "help", Value: append([]any{taskIDString(task.Seq) + " is closed"}, recovery...)}})
+		fields := appendBranchState(ctx.Context, db, project, task, axi.Object{{Key: "decision", Value: decisionOutput(ctx.Context, db, project.ID, decision)}, {Key: "closed_panes", Value: result.Panes.Closed}, {Key: "remote_branch_removed", Value: result.RemoteBranchRemoved}, {Key: "help", Value: append([]any{taskIDString(task.Seq) + " is closed"}, recovery...)}})
+		return ctx.Print(withTeardownDetails(fields, result))
 	}
 	return ctx.Print(axi.Object{{Key: "decision", Value: decisionOutput(ctx.Context, db, project.ID, decision)}, {Key: "help", Value: []any{help}}})
 }
