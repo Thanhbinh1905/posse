@@ -201,7 +201,7 @@ func TestNoCIMergeAlwaysHasAnAnswerableDecision(t *testing.T) {
 }
 
 func TestDoneAndNoticeNameWhyAGreenhouseRunCannotMerge(t *testing.T) {
-	const movedRun = `{"actions":["attach","inspect","new"],"run_id":"r1","run":{"status":"ci-ready","candidate":"HEAD","submitted":{"head":"0ld"},"pipeline":{HANDBACK}},"delivery":{"current":CURRENT,"pushed_head":"HEAD"}}`
+	const movedRun = `{"actions":["attach","inspect","new"],"run_id":"r1","run":{"status":"ci-ready","candidate":"HEAD","submitted":{"head":"0ld"},"pipeline":{HANDBACK}},"delivery":{"current":CURRENT,"pr_url":"https://github.com/acme/shop/pull/17","pushed_head":"HEAD"}}`
 	run := func(handback, current string) string {
 		return strings.NewReplacer("HANDBACK", handback, "CURRENT", current).Replace(movedRun)
 	}

@@ -1075,7 +1075,7 @@ func workerProtocol(home string, project store.Project, task store.Task, brief d
 	}
 	if greenhouseDelivery {
 		target := taskTargetBranch(project, task)
-		work += "\n\nGreenhouse delivery: " + greenhousePipelineSteps(target, brief.Title, greenhouseIssueLines(brief, project.Name, true)) + " Then run `posse signal done \"<summary>\" --pr <delivery.pr_url>`; Posse merges exactly that head. Do not use `posse publish` or `--head`."
+		work += "\n\nGreenhouse delivery: " + greenhousePipelineSteps(target, brief.Title, greenhouseIssueLines(brief, project.Name, true)) + " Then run `posse signal done \"<summary>\"`; Posse reads the PR from Greenhouse and merges exactly that head. Do not use `posse publish` or `--head`."
 	}
 	greenhouseMembers := workspaceGreenhouseProtocol(project, task, brief, members)
 	work += greenhouseMembers
@@ -1099,10 +1099,8 @@ func workerProtocol(home string, project store.Project, task store.Task, brief d
 	signal := "posse signal done \"<summary>\""
 	if task.Type == "change" {
 		signal += " after committing and ensuring a clean worktree"
-		if (merge == "pr" || merge == "greenhouse") && rootMember {
+		if merge == "pr" && rootMember {
 			signal += " --pr <url>"
-		} else if greenhouseMembers != "" {
-			signal += " --pr <member>=<url>"
 		}
 	} else {
 		signal += " --report <file-in-task-scratch>"
@@ -1182,7 +1180,7 @@ func workspaceGreenhouseProtocol(project store.Project, task store.Task, brief d
 	if len(names) == 0 {
 		return ""
 	}
-	return "\n\nGreenhouse members: " + strings.Join(names, ", ") + ". Greenhouse opens the PR of each one; do not use `posse publish` for them. " + strings.Join(steps, " ") + " The push in these steps is the only direct push allowed. When every changed member is delivered, run `posse signal done \"<summary>\"` once, with one `--pr <member>=<delivery.pr_url>` per changed Greenhouse member; Posse merges exactly those heads."
+	return "\n\nGreenhouse members: " + strings.Join(names, ", ") + ". Greenhouse opens the PR of each one; do not use `posse publish` for them. " + strings.Join(steps, " ") + " The push in these steps is the only direct push allowed. When every changed member is delivered, run `posse signal done \"<summary>\"` once; Posse reads each PR from Greenhouse and merges exactly those heads."
 }
 
 func workspaceProtocol(project store.Project, members []taskMember, rootContext string) string {

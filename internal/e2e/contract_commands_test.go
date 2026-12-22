@@ -312,6 +312,107 @@ done
 	}
 }
 
+func TestContractWorkspaceGreenhouseDoneRecordsMemberPR(t *testing.T) {
+	t.Parallel()
+	fixture, client := newPRLifecycleInfrastructure(t, false, false, true, "")
+	f := &contractFixture{fixture}
+	workspaceRoot := filepath.Join(fixture.root, "workspace")
+	gitTest(t, fixture.env, fixture.remote, "symbolic-ref", "HEAD", "refs/heads/main")
+	for _, name := range []string{"shop", "api"} {
+		remote := filepath.Join(fixture.root, name+"-origin.git")
+		gitTest(t, fixture.env, fixture.root, "clone", "--bare", fixture.remote, remote)
+		repo := filepath.Join(workspaceRoot, name)
+		if err := os.MkdirAll(filepath.Dir(repo), 0700); err != nil {
+			t.Fatal(err)
+		}
+		gitTest(t, fixture.env, fixture.root, "clone", fixture.remote, repo)
+		gitTest(t, fixture.env, repo, "remote", "set-url", "origin", "https://github.com/acme/"+name+".git")
+		gitTest(t, fixture.env, repo, "config", "url.file://"+remote+".insteadOf", "https://github.com/acme/"+name+".git")
+	}
+	workspace, err := createWorkspace(client, workspaceRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leadEnv := setEnv(fixture.callerEnv, "HERDR_PANE_ID", workspace.RootPane.PaneID)
+	leadEnv = setEnv(leadEnv, "HERDR_WORKSPACE_ID", workspace.Workspace.WorkspaceID)
+	leadEnv = setEnv(leadEnv, "HERDR_TAB_ID", workspace.RootPane.TabID)
+	if _, err := client.Run(context.Background(), "integration", "install", "claude"); err != nil {
+		t.Fatal(err)
+	}
+	command := exec.Command(fixture.binary, "up", "--name", "workspace", "--yes")
+	command.Dir, command.Env = workspaceRoot, leadEnv
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("posse up workspace: %v\n%s", err, output)
+	}
+	stopLeadFinalizers(t, fixture.root, fixture.binary)
+	fixture.leadEnv, fixture.repo = leadEnv, workspaceRoot
+	f.ok(t, workspaceRoot, leadEnv, "config", "set", "max_workers", "2")
+	f.ok(t, workspaceRoot, leadEnv, "config", "set", "profiles.author.harness", "claude", "--user-approved", "Use Claude for this Workspace Greenhouse contract")
+	f.ok(t, workspaceRoot, leadEnv, "config", "set", "repositories.shop.delivery", "greenhouse")
+	contractWrite(t, filepath.Join(fixture.root, "bin", "claude"), `#!/bin/sh
+set -eu
+herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent claude --state idle >/dev/null
+while IFS= read -r line; do
+  herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent claude --state working >/dev/null
+  env > "$POSSE_TEST_ROOT/env-$HERDR_PANE_ID.pending"
+  mv "$POSSE_TEST_ROOT/env-$HERDR_PANE_ID.pending" "$POSSE_TEST_ROOT/env-$HERDR_PANE_ID"
+done
+`, 0700)
+	contractWrite(t, filepath.Join(fixture.root, "bin", "greenhouse"), `#!/bin/sh
+set -eu
+head=$(git rev-parse HEAD)
+printf '{"run":{"status":"ci-ready","candidate":"%s","pipeline":{"stages":[{"name":"review","status":"passed"}]}},"delivery":{"current":true,"pr_url":"https://github.com/acme/shop/pull/17","pushed_head":"%s","checks":[]}}\n' "$head" "$head"
+`, 0700)
+	contractWrite(t, filepath.Join(fixture.root, "bin", "gh"), `#!/bin/sh
+set -eu
+case "$*" in
+  "pr list"*) printf '[]\n' ;;
+  "pr create "*) printf '%s\n' 'https://github.com/acme/api/pull/17' ;;
+  *) printf 'unexpected gh invocation: %s\n' "$*" >&2; exit 90 ;;
+esac
+`, 0700)
+	brief := filepath.Join(fixture.root, "workspace-greenhouse.md")
+	contractWrite(t, brief, "---\ntype: change\ntitle: fix(test): workspace greenhouse\ndone_when: Greenhouse member PR is recorded\nrepos: [shop, api]\n---\nExercise workspace Greenhouse delivery.\n", 0600)
+	f.ok(t, workspaceRoot, leadEnv, "start", "--brief", brief, "--name", "workspace-greenhouse", "--profile", "author")
+	task := f.show(t, "t1")
+	workerEnv := f.workerEnv(t, task)
+	for _, name := range []string{"shop", "api"} {
+		repo := filepath.Join(task.Worktree, name)
+		contractWrite(t, filepath.Join(repo, "workspace.txt"), name+" member change\n", 0600)
+		gitTest(t, fixture.env, repo, "add", "workspace.txt")
+		gitTest(t, fixture.env, repo, "commit", "-m", "Change "+name+" member")
+		if name == "api" {
+			f.ok(t, task.Worktree, workerEnv, "publish", "--repo", name, "Workspace API change")
+		}
+	}
+	out := f.ok(t, task.Worktree, workerEnv, "signal", "done", "Workspace Greenhouse complete")
+	if strings.Contains(out, "no_pr") {
+		t.Fatalf("Workspace done retained no_pr: %s", out)
+	}
+	f.idle(t, task)
+	f.state(t, "t1", "done")
+	db, err := store.Open(fixture.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	project, err := db.ProjectByName(context.Background(), "workspace")
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := db.Task(context.Background(), project.ID, "t1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	repos, err := db.TaskRepos(context.Background(), current.ID)
+	if err != nil || len(repos) != 2 {
+		t.Fatalf("Task members = %#v: %v", repos, err)
+	}
+	if repos[1].Repo != "shop" || repos[1].PRURL != "https://github.com/acme/shop/pull/17" {
+		t.Fatalf("Greenhouse member PR = %#v, want delivered URL; done output: %s", repos, out)
+	}
+}
+
 func TestContractWorkspacePRSettlementClosesAfterAllMemberPRsMerge(t *testing.T) {
 	t.Parallel()
 	fixture, client := newPRLifecycleInfrastructure(t, false, false, true, "")
