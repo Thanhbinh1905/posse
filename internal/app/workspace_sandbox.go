@@ -771,7 +771,11 @@ func copyEntry(source, target string, d fs.DirEntry) error {
 }
 
 func commitsAhead(ctx context.Context, worktree, base, head string) (int, error) {
-	count, err := gitOutput(ctx, worktree, "rev-list", "--count", base+".."+head)
+	baseRef, err := sandboxTargetRef(ctx, worktree, base)
+	if err != nil {
+		return 0, err
+	}
+	count, err := gitOutput(ctx, worktree, "rev-list", "--count", baseRef+".."+head)
 	if err != nil {
 		return 0, err
 	}

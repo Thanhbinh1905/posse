@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
+	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
@@ -223,4 +226,32 @@ func reportAttachments(ctx context.Context, db *store.DB, home string, project s
 	}
 	sort.Strings(paths)
 	return paths, nil
+}
+
+func writeTaskFile(ctx *axi.Context, db *store.DB, task store.Task, path string) error {
+	files, err := db.TaskFiles(ctx.Context, task.ID)
+	if err != nil {
+		return err
+	}
+	contents, ok := files[path]
+	if !ok {
+		return axi.Usage(fmt.Sprintf("saved file %q is not listed for %s", path, taskIDString(task.Seq)), "Listed files: "+strings.Join(slices.Sorted(maps.Keys(files)), ", "))
+	}
+	_, err = ctx.Out.Write(contents)
+	return err
+}
+
+func briefSection(body, heading string) string {
+	var section []string
+	inside := false
+	for _, line := range strings.Split(body, "\n") {
+		if title, found := strings.CutPrefix(line, "## "); found {
+			inside = strings.TrimSpace(title) == heading
+			continue
+		}
+		if inside {
+			section = append(section, line)
+		}
+	}
+	return strings.TrimSpace(strings.Join(section, "\n"))
 }

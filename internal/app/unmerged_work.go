@@ -26,6 +26,12 @@ func (s *Service) unmergedWork(ctx context.Context, project store.Project, task 
 		return "", err
 	}
 	baseRef, err := currentTaskBaseRef(ctx, project, task)
+	if errors.Is(err, errSandboxTargetMissing) {
+		if _, unbornErr := commitsAheadOfBase(ctx, task.WorktreePath, task.BaseRef); unbornErr != nil {
+			return "Task base ref is unknown: " + task.BaseRef, nil
+		}
+		baseRef, err = task.BaseRef, nil
+	}
 	if err != nil {
 		return "", err
 	}
@@ -94,22 +100,23 @@ func localBranchContainedInTarget(ctx context.Context, project store.Project, ta
 }
 
 func currentTaskBaseRef(ctx context.Context, project store.Project, task store.Task) (string, error) {
-	if task.BaseRef != project.DefaultBranch {
-		return task.BaseRef, nil
+	baseRef, err := sandboxTargetRef(ctx, task.WorktreePath, task.BaseRef)
+	if err != nil || baseRef != "refs/heads/"+project.DefaultBranch {
+		return baseRef, err
 	}
 	remoteRef := "refs/remotes/origin/" + project.DefaultBranch
 	if _, err := gitOutput(ctx, task.WorktreePath, "rev-parse", "--verify", "--quiet", remoteRef+"^{commit}"); err != nil {
 		if gitRefMissing(err) {
-			return task.BaseRef, nil
+			return baseRef, nil
 		}
 		return "", err
 	}
-	if _, err := gitOutput(ctx, task.WorktreePath, "merge-base", "--is-ancestor", task.BaseRef, remoteRef); err == nil {
+	if _, err := gitOutput(ctx, task.WorktreePath, "merge-base", "--is-ancestor", baseRef, remoteRef); err == nil {
 		return remoteRef, nil
 	} else {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && exit.ExitCode() == 1 {
-			return task.BaseRef, nil
+			return baseRef, nil
 		}
 		return "", err
 	}
