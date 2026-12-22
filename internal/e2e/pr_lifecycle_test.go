@@ -190,15 +190,10 @@ func TestPRWatchNotifiesNewReviewCommentsOnce(t *testing.T) {
 
 func countReviewCommentNotices(t *testing.T, fixture *prLifecycleFixture, taskID int64) int {
 	t.Helper()
-	notices, err := fixture.db.Notices(context.Background(), fixture.project.ID, false)
+	var count int
+	err := fixture.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM inbox WHERE task_id=? AND kind='pr_review_comments'`, taskID).Scan(&count)
 	if err != nil {
 		t.Fatal(err)
-	}
-	count := 0
-	for _, notice := range notices {
-		if notice.TaskID == taskID && notice.Kind == "pr_review_comments" {
-			count++
-		}
 	}
 	return count
 }
