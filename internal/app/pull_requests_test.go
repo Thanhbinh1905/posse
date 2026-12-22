@@ -310,7 +310,7 @@ func TestGreenhouseMergeUsesPullRequestLifecycle(t *testing.T) {
 	}
 	gitTest(t, fixture.worktree, "push", "origin", "posse/t1:refs/heads/posse/t1")
 	fixture.pushGreenhouseCandidate(t)
-	inspect := `{"run":{"status":"ci-ready","candidate":"` + fixture.headSHA + `"},"delivery":{"current":true}}`
+	inspect := `{"run":{"status":"ci-ready","candidate":"` + fixture.headSHA + `"},"delivery":{"current":true,"pr_url":"https://github.com/acme/shop/pull/17","pushed_head":"` + fixture.headSHA + `"}}`
 	if err := os.WriteFile(filepath.Join(fixture.bin, "greenhouse"), []byte("#!/bin/sh\nprintf '%s\\n' '"+inspect+"'\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}

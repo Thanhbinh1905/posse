@@ -113,11 +113,8 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 			if memberPRs, err = s.declaredMemberPRs(ctx.Context, db, project, task, parsed.Repeated["pr"]); err != nil {
 				return err
 			}
-			if len(memberPRs) > 0 {
-				data["pr_urls"] = memberPRs
-			}
-		} else if parsed.Flags["pr"] != "" {
-			data["pr_url"] = parsed.Flags["pr"]
+		} else {
+			memberPRs = map[string]string{"": parsed.Flags["pr"]}
 		}
 		if project.Kind == store.ProjectKindWorkspace {
 			rootContext := "legacy"
@@ -161,7 +158,10 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 			facts = append(facts, "skills_unverified")
 		}
 		if task.Type == "change" {
-			stuck, err := s.requireGreenhouseReady(ctx.Context, db, project, task, heads)
+			if memberPRs == nil {
+				memberPRs = map[string]string{}
+			}
+			stuck, err := s.requireGreenhouseReady(ctx.Context, db, project, task, heads, memberPRs)
 			if err != nil {
 				if cli.Is(err, "gh_failed") {
 					if recordErr := db.RecordHarnessEvent(ctx.Context, "posse", "done_refused", "", project.Name, taskIDString(task.Seq), "", marshalJSON(map[string]any{"reason": err.Error(), "note": note})); recordErr != nil {
@@ -172,6 +172,11 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 			}
 			if stuck {
 				facts = append(facts, "greenhouse_not_ready")
+			}
+			if project.Kind == store.ProjectKindWorkspace && len(memberPRs) > 0 {
+				data["pr_urls"] = memberPRs
+			} else if memberPRs[""] != "" {
+				data["pr_url"] = memberPRs[""]
 			}
 		}
 		if len(heads) > 0 {
@@ -310,11 +315,10 @@ func (s *Service) doneFacts(ctx context.Context, db *store.DB, project store.Pro
 			continue
 		}
 		noCommits = false
-		forge := m.mode == "pr" || m.mode == "greenhouse"
-		if forge && m.pr == "" {
+		if m.mode == "pr" && m.pr == "" {
 			add("no_pr")
 		}
-		if forge && m.pr != "" && project.Kind == store.ProjectKindRepo {
+		if m.mode != "local" && m.pr != "" && project.Kind == store.ProjectKindRepo {
 			if observation, err := db.LatestPRObservation(ctx, task.ID); err == nil && observation.PRURL == m.pr && observation.HeadSHA != head {
 				if published, err := db.WasPublishedHead(ctx, task.ID, m.name, head); err != nil || !published {
 					add("pr_head_differs")

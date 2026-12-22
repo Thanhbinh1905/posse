@@ -14,12 +14,8 @@ import (
 )
 
 type greenhouseRun struct {
-	ready, active bool
-	state         string
-	workerStep    string
-	prepared      bool
-	nextStep      string
-	findings      string
+	ready, active, prepared                      bool
+	prURL, state, workerStep, nextStep, findings string
 }
 
 const (
@@ -79,8 +75,10 @@ func readGreenhouseRun(ctx context.Context, home, worktree, head string) (greenh
 			} `json:"pipeline"`
 		} `json:"run"`
 		Delivery struct {
-			Current bool `json:"current"`
-			Checks  []struct {
+			Current    bool   `json:"current"`
+			PRURL      string `json:"pr_url"`
+			PushedHead string `json:"pushed_head"`
+			Checks     []struct {
 				Name       string `json:"name"`
 				Status     string `json:"status"`
 				Conclusion string `json:"conclusion"`
@@ -131,8 +129,11 @@ func readGreenhouseRun(ctx context.Context, home, worktree, head string) (greenh
 		result.state = fmt.Sprintf("its Greenhouse run is ci-ready for candidate %s, not for the declared head %s", shortSHA(run.Candidate), shortSHA(head))
 	case failedCheck != "":
 		result.state = "its Greenhouse run is not current: required check " + failedCheck
+	case inspected.Delivery.Current && inspected.Delivery.PushedHead == head:
+		result.ready, result.prURL = true, inspected.Delivery.PRURL
 	case inspected.Delivery.Current:
-		result.ready = true
+		result.state = fmt.Sprintf("its Greenhouse delivery pushed head %s, not declared head %s", shortSHA(inspected.Delivery.PushedHead), shortSHA(head))
+		result.workerStep = "pipeline"
 	case canHandBack:
 		result.state = "its Greenhouse run is not current: the branch moved to its candidate without handback"
 	case handedBack:
@@ -222,7 +223,7 @@ func (r greenhouseRun) workerCommand(worktree, target, intent string) string {
 	return command
 }
 
-func (s *Service) requireGreenhouseReady(ctx context.Context, db *store.DB, project store.Project, task store.Task, heads map[string]string) (stuck bool, err error) {
+func (s *Service) requireGreenhouseReady(ctx context.Context, db *store.DB, project store.Project, task store.Task, heads, prURLs map[string]string) (stuck bool, err error) {
 	members := []mergeMember{{project: project, task: task}}
 	if project.Kind == store.ProjectKindWorkspace {
 		views, err := workspaceMembers(ctx, db, project, task)
@@ -247,6 +248,13 @@ func (s *Service) requireGreenhouseReady(ctx context.Context, db *store.DB, proj
 			return false, cli.Fail("gh_failed", m.label()+"could not read the Greenhouse run: "+err.Error(), "Run `posse signal done` again once `greenhouse axi inspect` answers").WithRetry(true)
 		}
 		if run.ready {
+			if run.prURL == "" {
+				return false, cli.Fail("gh_failed", m.label()+"Greenhouse reports no PR for a Change with commits", "Ask the Lead to inspect the Greenhouse delivery")
+			}
+			if declared := prURLs[m.name]; declared != "" && declared != run.prURL {
+				return false, cli.Fail("usage", "Greenhouse reports PR "+run.prURL+" for "+m.name+", but `--pr` names "+declared)
+			}
+			prURLs[m.name] = run.prURL
 			continue
 		}
 		if run.workerStep == "" {
