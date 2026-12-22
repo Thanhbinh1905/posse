@@ -89,6 +89,11 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	leaseBefore := currentTime() - deliveryClaimTimeout.Milliseconds()
+	// Waiting instructions come before any check: they may change what the Worker does.
+	if err := db.TakeInstructions(ctx.Context, task, leaseBefore); err != nil {
+		return signalFailure(ctx, task, verb, err)
+	}
 	if verb == "fail" {
 		if err := s.refuseFailDuringGreenhouseResume(ctx.Context, db, project, task); err != nil {
 			return err
@@ -231,20 +236,13 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 			}
 		}
 	}
-	if pending, err := db.HasPendingTaskInstructions(ctx.Context, task.ID); err != nil {
-		return err
-	} else if pending && verb == "done" {
-		facts = append(facts, "instruction_pending")
-	}
 	if len(facts) > 0 {
 		data["facts"] = facts
 		declaration.Summary = note + " [" + strings.Join(facts, ", ") + "]"
 	}
+	declaration.LeaseBefore = leaseBefore
 	if _, err := db.Declare(ctx.Context, task, declaration); err != nil {
-		if store.IsBusy(err) {
-			return cli.Fail("store_busy", "the store was busy and this Signal was not recorded", "Run `posse signal` again with the same Signal").WithRetry(true)
-		}
-		return err
+		return signalFailure(ctx, task, verb, err)
 	}
 	result := axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "signal", Value: verb}}
 	if len(facts) > 0 {
@@ -266,6 +264,38 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 		fmt.Fprintf(ctx.ErrOut, "Signal recorded; projects.md update deferred: %v\n", normalizeCommandError(store.WithoutBusy(err)))
 	}
 	return ctx.Print(result)
+}
+
+// signalFailure reports why a Signal was not recorded. Waiting instructions are
+// printed in full, with the help last so that a cut output still says how to
+// read them again.
+func signalFailure(ctx *axi.Context, task store.Task, verb string, err error) error {
+	if errors.Is(err, store.ErrDeliveryInProgress) {
+		return cli.Fail("intent_active", "a Lead instruction is being delivered and this Signal was not recorded", "Run `posse signal` again in a minute with the same Signal, after reading any instruction that arrives").WithRetry(true)
+	}
+	if store.IsBusy(err) {
+		return cli.Fail("store_busy", "the store was busy and this Signal was not recorded", "Run `posse signal` again with the same Signal").WithRetry(true)
+	}
+	var waiting *store.InstructionsWaiting
+	if !errors.As(err, &waiting) {
+		return err
+	}
+	if err := ctx.Print(axi.Object{
+		{Key: "task", Value: taskIDString(task.Seq)}, {Key: "signal", Value: verb}, {Key: "recorded", Value: false},
+		{Key: "instructions", Value: instructionRows(waiting.Messages)},
+		{Key: "help", Value: []any{"Your signal was not recorded. Read these instructions, then signal again. `posse status " + taskIDString(task.Seq) + "` shows them again."}},
+	}); err != nil {
+		return err
+	}
+	return axi.Reported(cli.Fail("state_changed", "instructions were waiting for the Worker"))
+}
+
+func instructionRows(messages []store.Message) []any {
+	rows := make([]any, 0, len(messages))
+	for _, message := range messages {
+		rows = append(rows, map[string]any{"id": message.ID, "instruction": message.Body})
+	}
+	return rows
 }
 
 func (s *Service) declaredMemberPRs(ctx context.Context, db *store.DB, project store.Project, task store.Task, values []string) (map[string]string, error) {

@@ -945,6 +945,15 @@ func (s *Service) taskStatus(ctx *axi.Context, args []string) error {
 		view["uncertain_messages"] = rows
 		help = append(help, "Inspect uncertain instructions with `posse status "+commandName+"`; send a replacement only if the instruction is absent")
 	}
+	if workerReadOnly {
+		recent, err := db.UnfinishedTaskMessages(ctx.Context, task.ID)
+		if err != nil {
+			return err
+		}
+		if len(recent) > 0 {
+			view["recent_instructions"] = instructionRows(recent)
+		}
+	}
 	signals, err := db.TaskSignals(ctx.Context, task.ID, 5)
 	if err != nil {
 		return err
@@ -974,19 +983,7 @@ func (s *Service) taskStatus(ctx *axi.Context, args []string) error {
 	view["pane_id"] = task.PaneID
 	view["pr_url"] = task.PRURL
 	view["help"] = workerStatusHelp(workerReadOnly, help)
-	if err := ctx.Print(view); err != nil {
-		return err
-	}
-	if workerReadOnly {
-		for _, message := range undeliveredMessages {
-			if message.Status == "queued" {
-				if _, err := db.ExecContext(ctx.Context, `UPDATE messages SET status='delivered', delivered_at=? WHERE id=? AND status='queued'`, currentTime(), message.ID); err != nil {
-					return err
-				}
-			}
-		}
-	}
-	return nil
+	return ctx.Print(view)
 }
 
 func workerStatusHelp(workerReadOnly bool, help []any) []any {

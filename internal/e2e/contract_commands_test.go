@@ -195,14 +195,12 @@ finally:
 	f.ok(t, task.Worktree, worker, "signal", "ask", "Apply the Decision answer")
 	f.ok(t, f.repo, f.leadEnv, "decide", "1", "Use the new answer")
 	status := f.ok(t, task.Worktree, worker, "status", "t1")
-	done := f.ok(t, task.Worktree, worker, "signal", "done", "Applied the Decision answer")
-	if !strings.Contains(status, "Use the new answer") || strings.Contains(done, "instruction_pending") {
-		t.Fatalf("status did not print the Decision answer or done was stale:\nstatus: %s\ndone: %s", status, done)
+	returned, err := f.command(t, task.Worktree, worker, "signal", "done", "Applied the Decision answer")
+	if !strings.Contains(status, "Use the new answer") || err == nil || !strings.Contains(returned, "Use the new answer") {
+		t.Fatalf("status or done did not print the Decision answer: %v\nstatus: %s\ndone: %s", err, status, returned)
 	}
+	f.ok(t, task.Worktree, worker, "signal", "done", "Applied the Decision answer")
 	f.ok(t, f.repo, f.leadEnv, "send", "t1", "Wait until the current turn ends", "--queue")
-	if done := f.ok(t, task.Worktree, worker, "signal", "done", "Finished the current turn"); !strings.Contains(done, "instruction_pending") {
-		t.Fatalf("done with an unseen queued instruction was not pending:\n%s", done)
-	}
 	idle := exec.Command("herdr", "pane", "report-agent", task.Pane, "--source", "posse.fake", "--agent", "pi", "--state", "idle")
 	idle.Env = f.env
 	if err := idle.Run(); err != nil {
