@@ -94,7 +94,7 @@ esac
 		t.Fatalf("publish MR: %d %s repos=%#v", code, f.out.String(), f.repos())
 	}
 	listPath := filepath.Join(f.root, "open-mrs.json")
-	if err := os.WriteFile(listPath, []byte(`[{"web_url":"https://gitlab.com/group/worker/-/merge_requests/17","sha":"`+head+`","source_branch":"`+branch+`","target_branch":"staging","source_project_id":7,"target_project_id":7}]`), 0o600); err != nil {
+	if err := os.WriteFile(listPath, []byte(`[{"web_url":"https://gitlab.com/group/worker/-/merge_requests/17","sha":"`+head+`","source_branch":"`+branch+`","target_branch":"staging","source_project_id":7,"target_project_id":7,"title":"old title","description":"Human note\n<!-- posse:publish:start -->\nold Posse text\n<!-- posse:publish:end -->\nHuman note after"}]`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("POSSE_TEST_GLAB_LIST", listPath)
@@ -102,8 +102,8 @@ esac
 		t.Fatalf("republish MR: %d %s", code, f.out.String())
 	}
 	calls, err := os.ReadFile(log)
-	if err != nil || strings.Count(string(calls), "mr create") != 1 || !strings.Contains(string(calls), "--target-branch staging") {
-		t.Fatalf("workspace MR target or duplicate-free republish failed: %s (%v)", calls, err)
+	if err != nil || strings.Count(string(calls), "mr create") != 1 || !strings.Contains(string(calls), "--target-branch staging") || !strings.Contains(string(calls), "-X PUT") {
+		t.Fatalf("workspace MR target or refresh failed: %s (%v)", calls, err)
 	}
 	if code := f.run("signal", "done", "Worker summary"); code != 0 {
 		t.Fatalf("done: %d %s", code, f.out.String())
