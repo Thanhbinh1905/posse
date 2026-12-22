@@ -25,7 +25,7 @@ func OpenReadOnly(home string) (*DB, error) {
 		return nil, err
 	}
 	fileURL := (&url.URL{Scheme: "file", Path: path}).String()
-	database, err := sql.Open("sqlite", fileURL+"?mode=ro&_pragma=busy_timeout(100)")
+	database, err := sql.Open("sqlite", fileURL+"?mode=ro&_pragma=busy_timeout(5000)")
 	if err != nil {
 		return nil, err
 	}
