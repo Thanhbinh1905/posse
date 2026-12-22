@@ -135,7 +135,7 @@ I1, I2 and I3 guard later steps: merge, close and start. A `done` that names a w
 posse _event <source> <name>        # JSON payload on stdin, or Codex notify JSON as the last argument
 ```
 
-`<source>` is `claude`, `codex`, `pi`, `opencode` or `herdr`. The launch environment carries `POSSE_HOME`, `POSSE_PROJECT` and `POSSE_TASK` (absent for the Lead). `posse _event` maps the payload to one Posse event, inserts one `events` row and exits 0 in every case, so a failing hook can never block a harness. Its only output is the nudge of section 1. A malformed payload is written to the row's `data_json` with kind `unknown`.
+`<source>` is `claude`, `codex`, `pi`, `opencode` or `herdr`. The launch environment carries `POSSE_HOME`, `POSSE_PROJECT` and `POSSE_TASK` (absent for the Lead). `posse _event` maps the payload to one Posse event, inserts one `events` row and exits 0 in every case, so a failing hook can never block a harness. Its only output is the nudge of section 1. A malformed payload gets kind `unknown`. `data_json` keeps the payload only for `turn_end`, `usage_limit` and `skill`, and `session_id` for every event of a Codex Lead; other hook events store `{}`.
 
 The event set:
 
@@ -307,8 +307,8 @@ An idle home (no active Task, no open PR) does steps 1 and 2 only, one indexed S
 - **Mirror.** Posse keeps one bare clone per repository at `<home>/mirrors/<project>/<member>.git`. Its `origin` is the forge URL, or the Project root path for a repository without a remote. `posse up` creates it. `posse start` and the daemon fetch it.
 - **Fresh worktree.** `git worktree add` from the mirror puts each Task in `<home>/tasks/<project>/t<seq>/<member>/`. Nothing is reused. A Workspace Task gets one worktree per member it selects, each from its own mirror. The Worker never writes the User's repository: its refs, `packed-refs` and index stay untouched.
 - **Task directory.** `<home>/tasks/<project>/t<seq>/` holds the worktrees, `harness/` (the harness's own state: `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `PI_CODING_AGENT_DIR`, OpenCode data), and `tmp/` (`TMPDIR`).
-- **Task files.** While a Task runs, `<home>/projects/<project>/tasks/t<seq>/` holds `launch.md` (Worker launch and relaunch), `events/` (harness event collection), `inputs/` (paths referenced by the launch instructions), and `agent-launch.sh` (Herdr launch). `tasks.plan_json` stores the admitted Brief and inputs; `posse status tN` and `posse brief` read the Brief there. On close, `task_files` stores `report.md`, listed files and discard bundles. `posse status tN` reads the Report and lists attachments; Report Review admission reads the sealed Report and attachments. The daemon deletes archived files after `retention` (default 90 days).
-- **Get a saved file back.** `posse status tN --file <path> > <file>` writes one `task_files` entry byte for byte and refuses a path that is not listed, naming the listed ones. After a discard, the close output and `posse status tN` print one command per saved bundle, labelled with its repository. Each command saves the bundle, fetches it in that repository and creates the Task branch; it refuses when the branch already exists. A bundle that matches no repository gets the save command only.
+- **Task files.** While a Task runs, `<home>/projects/<project>/tasks/t<seq>/` holds `launch.md` (Worker launch and relaunch), `events/` (harness event collection), `inputs/` (paths referenced by the launch instructions), and `agent-launch.sh` (Herdr launch). `tasks.plan_json` stores the admitted Brief and inputs; `posse status tN` and `posse brief` read the Brief there. On close, `task_files` stores `report.md`, listed files and discard bundles. `posse status tN` reads the Report and lists attachments; Report Review admission reads the sealed Report and attachments. After `retention` (default 90 days) the daemon deletes the archived files and the closed Task's events, except `done`, `ask`, `fail`, `skill` and `review_started`.
+- **Get a saved file back.** `posse status tN --file <path> > <file>` writes one `task_files` entry byte for byte and refuses a path that is not listed, naming the listed ones. After a discard, the close output and `posse status tN` print one command per saved bundle, labelled with its repository. Each command saves the bundle, fetches it in that repository and creates the Task branch; it refuses when the branch already exists. A bundle that matches no repository gets the save command only. Saved bundles use `discard/<repository>-<repository-hash>-<commit-prefix>.bundle`: the repository name is sanitized, the hash is the first 8 hex characters of SHA-256, and the commit prefix is 12 characters.
 - **Landlock is the only confinement.** `posse _confine` applies Landlock and then executes the harness. Writable paths: the Task directory, the Task's kept-files directory, the mirrors the Task uses, `<home>/cache/`, the `posse.db` files, `/dev/null`, `/dev/tty`, `/dev/ptmx` and `/dev/pts`. Everything stays readable, and the network is open. Posse has no command guard. A push to the Task branch is harmless, because I1 merges only the declared head.
 - **The User's session.** `posse _confine` gives the harness a private `XDG_RUNTIME_DIR` (`<scratch>/.run`) and points `DBUS_SYSTEM_BUS_ADDRESS` at a missing socket. `systemctl --user`, `systemd-run --user`, `loginctl` and `systemctl poweroff` therefore fail in a Worker instead of reaching the User's service manager or logind. The session bus stays reachable, because `gh` reads its token from the keyring there. This stops accidents only. A direct D-Bus call on the session bus (`busctl --user`, `gdbus`, `gnome-session-quit`) and a command that names `/run/user/<uid>` or the system bus socket still reach them: Landlock restricts connections to path sockets from ABI 9.
 - **Push hook.** Each mirror gets a `pre-push` hook that Posse writes, about 30 lines, shared by every worktree of that mirror. It refuses a push to the member's target branch or default branch. It guards against accidents, not intent: `git push --no-verify` bypasses it, and the Worker can write the mirror. Forge branch protection is the real control. `posse up` prints one warning line when the default branch is unprotected and the forge can report it.
@@ -318,7 +318,7 @@ An idle home (no active Task, no open PR) does steps 1 and 2 only, one indexed S
 **Close sweep.** A `close` action runs these steps in order. Each step is idempotent.
 
 1. Check the close precondition: the Task merged, or reported, or the discard rule of section 8 holds (I2).
-2. For a discard, write `discard.bundle` with the commits that the target does not contain.
+2. For a discard, write `discard/<repository>-<repository-hash>-<commit-prefix>.bundle` for each approved branch tip that the target does not contain.
 3. Stop the Task's scope.
 4. Close the Worker's Herdr sub-workspace.
 5. `git worktree remove --force` each worktree, then delete `<home>/tasks/<project>/t<seq>/`.
@@ -432,7 +432,7 @@ Every Project has a `members` row for each repository. Every Task has a `task_me
 
 Filesystem paths hold config, preferences, knowledge and transient Task files. The database stores admitted Briefs, Reports and kept files. Profiles and Dispatch Rules stay in `config.toml`.
 
-**Migrations.** Goose applies timestamped migrations to the existing `posse.db`. The C1 import ran once on 2026-12-20 and is no longer part of setup. A binary refuses a database from before the baseline, names its schema version, and points to the archive rollback.
+**Migrations.** Goose applies timestamped migrations to the existing `posse.db`. The C1 import ran once on 2026-12-20 and is no longer part of setup. A binary refuses a database from before the baseline, names its schema version, and points to the archive rollback. When the daemon starts, it removes hook payloads that nothing reads from old `events` rows, then runs `VACUUM` if free pages are more than 16 MB and a quarter of the file.
 
 **Rollback** to the release before the cutover. Activity after the cutover is lost:
 
@@ -471,6 +471,8 @@ Filesystem paths hold config, preferences, knowledge and transient Task files. T
 | Hidden | `posse _home [--set <path>]` | `install.sh` reads or saves the Posse data directory |
 | Hidden | `posse _update-preflight` | `posse update` checks the downloaded binary before installation |
 | Hidden | `posse _pi-lead --launched` | The Pi Lead loader gets the path to the Notice receiver |
+
+`posse status` help names only commands the caller can run; Worker help may name `posse signal` or `posse brief`, never Lead commands.
 
 Every agent-facing command prints TOON only. Human output exists only on `up`, `down` and `update`.
 

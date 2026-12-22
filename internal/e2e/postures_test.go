@@ -76,6 +76,10 @@ func TestPostureNotices(t *testing.T) {
 	hook(exited, "claude", "SessionEnd", `{"reason":"other"}`)
 	hook(background, "claude", "UserPromptSubmit", `{}`)
 	hook(background, "claude", "Stop", `{"background_tasks":[{"id":"b1","type":"shell","status":"running","command":"go test ./..."}]}`)
+	var unread int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM events WHERE kind IN ('exit','approval_wait','nudge','tool_call') AND data_json<>'{}'`).Scan(&unread); err != nil || unread != 0 {
+		t.Errorf("%d events keep a hook payload that Posse never reads (%v)", unread, err)
+	}
 	// Let Watch record the initial worktree fingerprints before aging progress.
 	passes(1)
 	for _, task := range []contractTask{stalled, idle, approval, background} {

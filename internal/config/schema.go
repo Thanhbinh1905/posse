@@ -50,7 +50,7 @@ var keySpecs = []KeySpec{
 	{Key: "repositories.<member>.delivery", Type: TypeString, Allowed: []string{"greenhouse", "pr", "local"}, Meaning: "Override delivery for this Workspace Member. greenhouse needs a github.com origin."},
 	{Key: "repositories.<member>.delete_branch_on_merge", Type: TypeBoolean, Meaning: "Override delete_branch_on_merge for this Workspace Member."},
 	{Key: "sandbox.setup", Type: TypeStringArray, Default: []string{}, Meaning: "Commands run in a Sandbox after it is acquired.", UserOnly: true},
-	{Key: "retention", Type: TypeDuration, Default: "2160h", Meaning: "How long Teardown keeps Reports, saved Task attachments and approved discard-tip bundles; the Project Watch reclaims expired artifacts hourly, and `posse pool prune --yes` applies cleanup immediately."},
+	{Key: "retention", Type: TypeDuration, Default: "2160h", Meaning: "How long Teardown keeps Reports, saved Task attachments, approved discard-tip bundles, and harness events of closed Tasks; the Project Watch reclaims expired artifacts hourly, and `posse pool prune --yes` applies cleanup immediately."},
 	{Key: "harness.<kind>.args", Type: TypeStringArray, Default: map[string][]string{"codex": {"--sandbox", "danger-full-access"}}, Meaning: "Arguments every Lead of this kind gets so it can run posse commands; codex's default sandbox cannot write the posse home. Approvals are unchanged.", UserOnly: true},
 	{Key: "profiles.<name>.harness", Type: TypeString, Meaning: "Agent kind used by this Profile.", UserOnly: true},
 	{Key: "profiles.<name>.model", Type: TypeString, Default: "", Meaning: "Model argument value supplied through the kind template."},

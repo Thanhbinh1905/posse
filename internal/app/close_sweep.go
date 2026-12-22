@@ -185,6 +185,9 @@ func maintainTornDownTasks(ctx context.Context, db *store.DB, home string, proje
 	if !poolInUse {
 		maintenanceErr = errors.Join(maintenanceErr, removeTreesBestEffort([]string{legacyPool}))
 	}
+	if retention > 0 {
+		maintenanceErr = errors.Join(maintenanceErr, db.DeleteExpiredTaskData(ctx, project.ID, now.Add(-retention).UnixMilli()))
+	}
 	taskRoot := filepath.Join(projectsRoot, project.Name, "tasks")
 	for _, task := range tasks {
 		if task.State != store.StateClosed {
@@ -209,11 +212,6 @@ func maintainTornDownTasks(ctx context.Context, db *store.DB, home string, proje
 		}
 		if err := removeTree(root); err != nil {
 			return err
-		}
-		if retention > 0 && task.UpdatedAt <= now.Add(-retention).UnixMilli() {
-			if err := db.DeleteTaskFiles(ctx, task.ID); err != nil {
-				return err
-			}
 		}
 	}
 	return maintenanceErr
