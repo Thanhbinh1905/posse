@@ -85,7 +85,7 @@ func TestContractGreenhouseFailWaitsForAutomaticResume(t *testing.T) {
 		t.Fatalf("refused fail was recorded: %+v", got)
 	}
 	f.ok(t, task.Worktree, f.workerEnv(t, task), "signal", "ask", "The problem is unrelated to Greenhouse")
-	pastResume := time.Now().Add(-5 * time.Minute).UTC().Format(time.RFC3339)
+	pastResume := time.Now().Add(-10 * time.Minute).UTC().Format(time.RFC3339)
 	inspect = fmt.Sprintf(`{"run_id":"run-17","run":{"status":"paused","stage":"review","pause":{"auto_resume_at":%q},"pipeline":{"reason":"backend unavailable (503)"}}}`, pastResume)
 	contractWrite(t, filepath.Join(f.root, "bin", "greenhouse"), "#!/bin/sh\nprintf '%s\\n' '"+inspect+"'\n", 0700)
 	f.ok(t, task.Worktree, f.workerEnv(t, task), "signal", "fail", "provider still unavailable")

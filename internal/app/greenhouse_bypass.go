@@ -23,7 +23,13 @@ type greenhouseRun struct {
 const (
 	greenhouseUpdateCommand = greenhouseInstallCommand + " && greenhouse stop"
 	greenhouseNewRun        = "Ask the Worker to start a new Greenhouse run"
+	greenhouseResumeGrace   = 5 * time.Minute
 )
+
+func automaticResumePlanned(at string) (planned, valid bool) {
+	resumeAt, err := time.Parse(time.RFC3339, at)
+	return err == nil && resumeAt.After(time.Now().Add(-greenhouseResumeGrace)), err == nil
+}
 
 func readGreenhouseRun(ctx context.Context, home, worktree, head string) (greenhouseRun, error) {
 	binary, err := greenhouseBinary(home)
@@ -99,9 +105,10 @@ func readGreenhouseRun(ctx context.Context, home, worktree, head string) (greenh
 		return greenhouseRun{state: "Greenhouse has no run for it", findings: "Greenhouse did not review this PR.", workerStep: "pipeline", nextStep: "Ask the Worker to run the Greenhouse pipeline"}, nil
 	}
 	run, pipeline := *inspected.Run, inspected.Run.Pipeline
+	resumePlanned, resumeValid := automaticResumePlanned(run.Pause.AutoResumeAt)
 	result := greenhouseRun{
 		id: inspected.RunID, status: run.Status, autoResumeAt: run.Pause.AutoResumeAt,
-		active:   slices.Contains([]string{"running", "cancelling", "writing"}, run.Status) || run.Pause.AutoResumeAt != "",
+		active:   slices.Contains([]string{"running", "cancelling", "writing"}, run.Status) || run.Pause.AutoResumeAt != "" && (!resumeValid || resumePlanned),
 		prepared: len(pipeline.Stages) > 0,
 	}
 	failedCheck := ""
@@ -156,6 +163,8 @@ func readGreenhouseRun(ctx context.Context, home, worktree, head string) (greenh
 		result.workerStep = "watch"
 	case len(options) > 0:
 		result.workerStep, result.nextStep = "ask", "Ask the Worker to answer the parked Greenhouse gate ("+strings.Join(options, ", ")+")"
+	case run.Status == "paused" && !result.active:
+		result.workerStep, result.nextStep = "resume", "Run `greenhouse axi resume --run "+inspected.RunID+"`"
 	case allowed("recover"):
 		result.workerStep, result.nextStep = "ask", resume
 	case allowed("resolve-conflict"):
@@ -214,6 +223,8 @@ func (r greenhouseRun) workerCommand(worktree, target, intent string) string {
 		return "posse signal ask " + quote("Greenhouse waits for an answer: "+r.state+". "+r.findings)
 	case "update":
 		return "posse signal ask " + quote("Greenhouse needs an update: "+greenhouseUpdateCommand)
+	case "resume":
+		return enter + "greenhouse axi resume --run " + shellQuote(r.id)
 	case "pipeline":
 		if r.prepared {
 			return enter + "greenhouse axi pipeline --wait 8m"
@@ -293,8 +304,8 @@ func (s *Service) refuseFailDuringGreenhouseResume(ctx context.Context, db *stor
 			continue
 		}
 		run, err := readGreenhouseRun(ctx, s.Home, member.task.WorktreePath, "")
-		resumeAt, parseErr := time.Parse(time.RFC3339, run.autoResumeAt)
-		if err != nil || parseErr != nil || run.status != "paused" || !resumeAt.After(time.Now()) {
+		resumePlanned, resumeValid := automaticResumePlanned(run.autoResumeAt)
+		if err != nil || !resumeValid || !resumePlanned || run.status != "paused" {
 			continue
 		}
 		name := ""
@@ -324,7 +335,7 @@ func (s *Service) raiseGreenhouseBlocked(ctx context.Context, db *store.DB, task
 		id := taskIDString(task.Seq)
 		next := "Run `posse send " + id + " 'Run posse signal done again and follow its refusal.'`"
 		switch run.workerStep {
-		case "update":
+		case "update", "resume", "new":
 			next = run.nextStep
 		case "":
 			next = "Run `posse merge " + id + " --execute` to ask the User about merging without Greenhouse"

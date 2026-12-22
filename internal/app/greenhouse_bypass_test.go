@@ -67,6 +67,23 @@ func namedDecision(t *testing.T, output string) string {
 
 const parkedGreenhouseRun = `{"actions":["inspect","decide"],"decision":{"options":["rethink","discard"]},"run":{"status":"needs-decision","stage":"review","candidate":"HEAD","findings":[{"id":"f1","priority":"P1","file":"a.go","start":3,"explanation":"drops the error"},{"id":"f2","priority":"P2","file":"b.go","start":4,"explanation":"minor"}],"pipeline":{"failed":"review","reason":"outstanding blocking findings: 1","stages":[{"name":"review","status":"needs-decision"}]}},"delivery":{"current":false}}`
 
+func TestAutomaticResumeGraceKeepsLateResumeActive(t *testing.T) {
+	for _, tc := range []struct {
+		at             string
+		planned, valid bool
+	}{
+		{time.Now().Add(time.Minute).Format(time.RFC3339), true, true},
+		{time.Now().Add(-2 * time.Minute).Format(time.RFC3339), true, true},
+		{time.Now().Add(-10 * time.Minute).Format(time.RFC3339), false, true},
+		{"not-a-time", false, false},
+	} {
+		planned, valid := automaticResumePlanned(tc.at)
+		if planned != tc.planned || valid != tc.valid {
+			t.Errorf("automaticResumePlanned(%q) = %t, %t; want %t, %t", tc.at, planned, valid, tc.planned, tc.valid)
+		}
+	}
+}
+
 func TestStuckGreenhouseRunMergesOnlyThroughItsDecision(t *testing.T) {
 	for _, autonomy := range []string{"ask", "auto"} {
 		t.Run(autonomy, func(t *testing.T) {
