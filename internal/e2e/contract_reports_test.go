@@ -163,6 +163,23 @@ func TestContractResearchReport(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(f.home, "pool")); !os.IsNotExist(err) {
 		t.Fatalf("unused legacy pool remains after Review close: %v", err)
 	}
+
+	missingSandbox := f.start(t, "t3", "research", "")
+	missingSandboxReport := filepath.Join(missingSandbox.Worktree, "report.md")
+	contractWrite(t, missingSandboxReport, "No attachments were saved.\n", 0600)
+	f.done(t, missingSandbox, "--report", missingSandboxReport)
+	if err := os.RemoveAll(filepath.Join(f.home, "projects", "shop", "tasks", "t3")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(missingSandbox.Worktree); err != nil {
+		t.Fatal(err)
+	}
+	if output := f.ok(t, f.repo, f.leadEnv, "close", "t3"); !strings.Contains(output, "torn-down") {
+		t.Fatalf("Research close with a missing Sandbox and no attachments: %s", output)
+	}
+	if task := f.state(t, "t3", "reported"); task.State != "closed" {
+		t.Fatalf("Research with a missing Sandbox was not closed: %+v", task)
+	}
 }
 
 func TestFailedReviewClosesWithoutDiscard(t *testing.T) {
