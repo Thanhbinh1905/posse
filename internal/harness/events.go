@@ -65,8 +65,14 @@ func Map(source, name string, raw []byte) (kind, skill string) {
 			messages, _ := p["messages"].([]any)
 			for _, m := range messages {
 				v, _ := m.(map[string]any)
-				if text(v, "role") == "assistant" && text(v, "stopReason") == "error" {
+				message := text(v, "errorMessage")
+				if text(v, "role") != "assistant" || text(v, "stopReason") != "error" || message == "" {
+					continue
+				}
+				if isUsageLimit(message) {
 					kind = "usage_limit"
+				} else if kind != "usage_limit" {
+					kind = "provider_error"
 				}
 			}
 		case "tool_call":
@@ -77,11 +83,14 @@ func Map(source, name string, raw []byte) (kind, skill string) {
 		props := object(p, "properties")
 		switch name {
 		case "session.status":
-			switch text(object(props, "status"), "type") {
+			status := object(props, "status")
+			switch text(status, "type") {
 			case "busy":
 				kind = "turn_start"
 			case "retry":
-				kind = "usage_limit"
+				if isUsageLimit(text(status, "message")) {
+					kind = "usage_limit"
+				}
 			}
 		case "session.idle":
 			kind = "turn_end"
@@ -102,6 +111,31 @@ func Map(source, name string, raw []byte) (kind, skill string) {
 		kind = "skill"
 	}
 	return kind, skill
+}
+
+var usageLimit429 = regexp.MustCompile(`(?i)(?:\b(?:error|status|http)\b[^\n]{0,16}\b429\b|\b429\b[^\n]{0,16}\b(?:error|status|too many requests)\b|\(429\))`)
+var usageLimitEvidence = regexp.MustCompile(`(?i)(?:\b(?:hit|reached|exceeded|exhausted)\b[^\n]{0,40}\b(?:usage[ _]limit|quota|rate[ _]limit)\b|\b(?:usage[ _]limit|quota|rate[ _]limit)\b[^\n]{0,40}\b(?:reached|exceeded|exhausted|hit)\b|\busage_limit_reached\b|\brate_limit\b|\binsufficient_quota\b|\binsufficient credit\b|\bmodel_cooldown\b|\bbilling_error\b|\bpayment required\b|\bbilling\b[^\n]{0,40}\b(?:limit reached|error|payment required)\b)`)
+
+func isUsageLimit(message string) bool {
+	return usageLimit429.MatchString(message) || usageLimitEvidence.MatchString(message)
+}
+
+func ProviderError(raw []byte) string {
+	var p map[string]any
+	if json.Unmarshal(raw, &p) != nil {
+		return ""
+	}
+	messages, _ := p["messages"].([]any)
+	for i := len(messages) - 1; i >= 0; i-- {
+		if v, ok := messages[i].(map[string]any); ok && text(v, "role") == "assistant" && text(v, "stopReason") == "error" && text(v, "errorMessage") != "" {
+			errorText := strings.Join(strings.Fields(text(v, "errorMessage")), " ")
+			if runes := []rune(errorText); len(runes) > 200 {
+				return string(runes[:200])
+			}
+			return errorText
+		}
+	}
+	return ""
 }
 
 func text(p map[string]any, key string) string           { s, _ := p[key].(string); return s }
