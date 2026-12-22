@@ -232,6 +232,9 @@ func gitlabObservationWithChecks(ctx context.Context, forge repositoryForge, tas
 	if mr.WebURL != task.PRURL || mr.SHA == "" {
 		return store.PRObservation{}, errors.New("GitLab MR URL or head SHA mismatch")
 	}
+	if mr.TargetBranch == "" && mr.State != "merged" {
+		return store.PRObservation{}, errors.New("GitLab response omitted the merge request target branch")
+	}
 	state := map[string]string{"opened": "OPEN", "merged": "MERGED", "closed": "CLOSED"}[mr.State]
 	if mr.MergeStatus == "" {
 		mr.MergeStatus = mr.LegacyMergeStatus

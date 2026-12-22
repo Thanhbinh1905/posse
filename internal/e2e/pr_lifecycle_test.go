@@ -164,9 +164,46 @@ func TestPRMergeLifecycleAndExternalMerge(t *testing.T) {
 	// Make foreground CLI observation authoritative for the forge-state
 	// assertions below, rather than racing an independent in-flight poll.
 	stopBackgroundWatch(t, fixture)
+	fixture.writeGraphQLPulls(t, fakePull{alias: "pr1", state: "OPEN", checks: "SUCCESS", review: "APPROVED", mergeable: "MERGEABLE", head: first.GatedSHA, baseBranch: "release"})
+	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "status", "t1")
+	var ready int
+	if err := fixture.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM inbox WHERE task_id=? AND kind='merge_ready'`, first.ID).Scan(&ready); err != nil || ready != 0 {
+		t.Fatalf("wrong-target PR raised merge_ready: %d, %v", ready, err)
+	}
+	if _, err := fixture.db.ExecContext(context.Background(), `DELETE FROM inbox WHERE task_id=? AND kind='merge_ready'`, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.db.ExecContext(context.Background(), `UPDATE deliveries SET merged_into='' WHERE task_id=?`, first.ID); err != nil {
+		t.Fatal(err)
+	}
 	fixture.writeGraphQL(t, "pr1", "OPEN", "SUCCESS", "APPROVED", "MERGEABLE", "", first.GatedSHA)
 	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "status", "t1")
-	fixture.requireNotice(t, "t1", "merge_ready")
+	if err := fixture.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM inbox WHERE task_id=? AND kind='merge_ready'`, first.ID).Scan(&ready); err != nil || ready != 1 {
+		t.Fatalf("valid poll did not refresh the target-less observation and raise one merge_ready: %d, %v", ready, err)
+	}
+	writeBase := func(base string) {
+		if err := os.WriteFile(filepath.Join(fixture.root, "gh-base-branch"), []byte(base), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeBase("release\n")
+	wrongTarget := exec.Command(fixture.binary, "merge", "t1", "--execute", "--user-approved", "User approved the PR merge")
+	wrongTarget.Dir, wrongTarget.Env = fixture.repo, fixture.leadEnv
+	wrongTargetOutput, wrongTargetErr := wrongTarget.CombinedOutput()
+	if wrongTargetErr == nil || !strings.Contains(string(wrongTargetOutput), "pull request targets release, not staging") || !strings.Contains(string(wrongTargetOutput), "release") || !strings.Contains(string(wrongTargetOutput), "staging") {
+		t.Fatalf("merge with a changed target was not refused clearly: %v\n%s", wrongTargetErr, wrongTargetOutput)
+	}
+	if _, err := os.Stat(fixture.ghMerge); !os.IsNotExist(err) {
+		t.Fatalf("fake GitHub recorded a merge for the wrong target: %v", err)
+	}
+	writeBase("")
+	missingTarget := exec.Command(fixture.binary, "merge", "t1", "--execute", "--user-approved", "User approved the PR merge")
+	missingTarget.Dir, missingTarget.Env = fixture.repo, fixture.leadEnv
+	missingTargetOutput, missingTargetErr := missingTarget.CombinedOutput()
+	if missingTargetErr == nil || !strings.Contains(string(missingTargetOutput), `"gh_failed"`) || !strings.Contains(string(missingTargetOutput), "true") {
+		t.Fatalf("missing forge target was not refused with retry: %v\n%s", missingTargetErr, missingTargetOutput)
+	}
+	writeBase("staging\n")
 	if output := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "merge", "t1", "--execute", "--user-approved", "User approved the PR merge"); !strings.Contains(output, "merging") {
 		t.Fatalf("approved PR merge did not call GitHub: %s", output)
 	}

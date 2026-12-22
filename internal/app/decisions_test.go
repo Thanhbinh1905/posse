@@ -22,7 +22,7 @@ func TestMergeReadyNoticeRaisesDecisionWhileTaskIsDone(t *testing.T) {
 	if _, err := fixture.db.RecordPRObservation(ctx, store.PRObservation{
 		ProjectID: fixture.project.ID, TaskID: fixture.task.ID, PRURL: fixture.task.PRURL,
 		HeadSHA: fixture.headSHA, State: "OPEN", Checks: `{"state":"SUCCESS"}`,
-		Review: "APPROVED", Mergeable: "MERGEABLE",
+		Review: "APPROVED", Mergeable: "MERGEABLE", MergedInto: "main",
 	}, store.PRObservationEffect{}, fixture.task); err != nil {
 		t.Fatal(err)
 	}

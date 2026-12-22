@@ -35,15 +35,22 @@ func (s *Service) mergeMember(ctx context.Context, db *store.DB, cfg config.Conf
 	if err != nil {
 		return "", cli.Fail("usage", m.label()+err.Error())
 	}
-	state, head, title, err := viewPullRequest(ctx, forge, m.project.Root, m.task.PRURL, number)
+	state, head, base, title, err := viewPullRequest(ctx, forge, m.project.Root, m.task.PRURL, number)
 	if err != nil {
-		return "", cli.Fail("gh_failed", m.label()+"could not read the pull request head: "+err.Error(), forgeLoginFix(forge)).WithRetry(true)
+		return "", cli.Fail("gh_failed", m.label()+"could not read the pull request: "+err.Error(), forgeLoginFix(forge)).WithRetry(true)
 	}
 	switch strings.ToUpper(state) {
 	case "MERGED":
 		return "", nil
 	case "CLOSED":
 		return "", cli.Fail("pr_state_changed", m.label()+"the pull request was closed without merging")
+	}
+	target := taskTargetBranch(m.project, m.task)
+	if base == "" {
+		return "", cli.Fail("gh_failed", m.label()+"the forge returned no pull request target branch", forgeLoginFix(forge)).WithRetry(true)
+	}
+	if base != target {
+		return "", cli.Fail("gh_failed", m.label()+"pull request targets "+base+", not "+target, "Change the pull request target to "+target+" and retry")
 	}
 	if head != m.head {
 		return "", cli.Fail("merge_head_mismatch", m.label()+"pull request head "+shortSHA(head)+" is not the head "+shortSHA(m.head)+" declared at done")
@@ -89,24 +96,28 @@ func (s *Service) mergeMember(ctx context.Context, db *store.DB, cfg config.Conf
 	return "", nil
 }
 
-func viewPullRequest(ctx context.Context, forge repositoryForge, root, url string, number int) (state, head, title string, err error) {
+func viewPullRequest(ctx context.Context, forge repositoryForge, root, url string, number int) (state, head, base, title string, err error) {
 	if forge.Kind == "gitlab" {
 		mr, err := gitlabMR(ctx, forge, number)
-		return mr.State, mr.SHA, mr.Title, err
+		if err != nil {
+			return "", "", "", "", err
+		}
+		return mr.State, mr.SHA, mr.TargetBranch, mr.Title, nil
 	}
-	output, err := commandOutputArgs(ctx, root, "gh", "pr", "view", url, "--json", "state,headRefOid,title")
+	output, err := commandOutputArgs(ctx, root, "gh", "pr", "view", url, "--json", "state,headRefOid,baseRefName,title")
 	if err != nil {
-		return "", "", "", fmt.Errorf("%w: %s", err, strings.TrimSpace(output))
+		return "", "", "", "", fmt.Errorf("%w: %s", err, strings.TrimSpace(output))
 	}
 	var view struct {
-		State      string `json:"state"`
-		HeadRefOID string `json:"headRefOid"`
-		Title      string `json:"title"`
+		State       string `json:"state"`
+		HeadRefOID  string `json:"headRefOid"`
+		BaseRefName string `json:"baseRefName"`
+		Title       string `json:"title"`
 	}
 	if err := json.Unmarshal([]byte(output), &view); err != nil || view.HeadRefOID == "" {
-		return "", "", "", fmt.Errorf("gh pr view returned no head: %s", strings.TrimSpace(output))
+		return "", "", "", "", fmt.Errorf("gh pr view returned no head: %s", strings.TrimSpace(output))
 	}
-	return view.State, view.HeadRefOID, view.Title, nil
+	return view.State, view.HeadRefOID, view.BaseRefName, view.Title, nil
 }
 
 func memberObservation(ctx context.Context, db *store.DB, task store.Task, m mergeMember) (store.PRObservation, error) {
@@ -279,7 +290,7 @@ func (s *Service) raiseMergeReady(ctx context.Context, db *store.DB, project sto
 				continue
 			}
 			observation, err := memberObservation(ctx, db, task, m)
-			if err != nil || !observationReady(observation, m.task.PRURL, m.head) {
+			if err != nil || !observationReady(observation, m.task.PRURL, m.head) || observation.MergedInto == "" || observation.MergedInto != taskTargetBranch(m.project, m.task) {
 				ready = false
 				break
 			}
