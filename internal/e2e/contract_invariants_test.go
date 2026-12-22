@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -23,37 +24,25 @@ func TestContractI2DiscardPreservesUnmergedWork(t *testing.T) {
 	}
 	output := f.ok(t, f.repo, f.leadEnv, "close", "t1", "--discard", "--quote", "Discard this change but preserve its work")
 	f.state(t, "t1", "discarded")
-	marker := "posse status t1 --file "
-	start := strings.Index(output, marker)
-	if start < 0 {
+	_, quoted, found := strings.Cut(output, "Restore discarded work of shop with `")
+	recoveryCommand, _, closed := strings.Cut(quoted, "`")
+	bundleName := regexp.MustCompile(`discard/[^']+\.bundle`).FindString(recoveryCommand)
+	if !found || !closed || bundleName == "" {
 		t.Fatalf("discard output omitted recovery command: %s", output)
 	}
-	pathStart := start + len(marker)
-	pathEnd := strings.Index(output[pathStart:], " > work.bundle")
-	if pathEnd < 0 {
-		t.Fatalf("discard output omitted bundle redirection: %s", output)
-	}
-	bundleName := output[pathStart : pathStart+pathEnd]
 	invalid, err := f.command(t, f.repo, f.leadEnv, "status", "t1", "--file", "not-listed.bundle")
 	if err == nil || !strings.Contains(invalid, bundleName) {
 		t.Fatalf("unlisted saved file refusal = %v, %s; want listed %s", err, invalid, bundleName)
 	}
-	recoveryCommand := output[pathStart-len(marker):]
-	commandEnd := strings.Index(recoveryCommand, "`")
-	if commandEnd < 0 {
-		t.Fatalf("discard output did not quote its recovery command: %s", output)
-	}
-	recoveryCommand = recoveryCommand[:commandEnd]
-	status := f.ok(t, f.repo, f.leadEnv, "status", "t1")
-	if !strings.Contains(status, recoveryCommand) || !strings.Contains(output, recoveryCommand) {
-		t.Fatalf("discard output and status must print %q; close=%s status=%s", recoveryCommand, output, status)
+	if status := f.ok(t, f.repo, f.leadEnv, "status", "t1"); !strings.Contains(status, recoveryCommand) {
+		t.Fatalf("status must print %q: %s", recoveryCommand, status)
 	}
 	command := exec.Command("sh", "-c", recoveryCommand)
 	command.Dir, command.Env = f.repo, f.leadEnv
 	if out, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("run printed recovery command: %v\n%s", err, out)
 	}
-	bundlePath := filepath.Join(f.repo, "work.bundle")
+	bundlePath := filepath.Join(f.repo, filepath.Base(bundleName))
 	if err := exec.Command("git", "-C", f.repo, "bundle", "verify", bundlePath).Run(); err != nil {
 		t.Fatalf("git bundle verify rejected saved output: %v", err)
 	}

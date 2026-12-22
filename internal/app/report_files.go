@@ -4,11 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
+	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
@@ -223,4 +227,51 @@ func reportAttachments(ctx context.Context, db *store.DB, home string, project s
 	}
 	sort.Strings(paths)
 	return paths, nil
+}
+
+func (s *Service) writeTaskFile(ctx *axi.Context, taskName, path string) error {
+	db, home, _, err := s.openInspectionDB(ctx.Context)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	project, err := s.projectForCWD(ctx.Context, db)
+	if err != nil {
+		return err
+	}
+	if !s.workerCaller(ctx.Context, home) {
+		if err := s.requireLead(ctx.Context, db, project); err != nil {
+			return err
+		}
+	}
+	task, err := s.currentTask(ctx.Context, db, project, taskName)
+	if err != nil {
+		return err
+	}
+	files, err := db.TaskFiles(ctx.Context, task.ID)
+	if err != nil {
+		return err
+	}
+	contents, ok := files[path]
+	if !ok {
+		paths := slices.Sorted(maps.Keys(files))
+		return cli.Fail("task_file_not_found", fmt.Sprintf("saved file %q is not listed for %s", path, taskIDString(task.Seq)), "Listed files: "+strings.Join(paths, ", "))
+	}
+	_, err = ctx.Out.Write(contents)
+	return err
+}
+
+func briefSection(body, heading string) string {
+	var section []string
+	inside := false
+	for _, line := range strings.Split(body, "\n") {
+		if title, found := strings.CutPrefix(line, "## "); found {
+			inside = strings.TrimSpace(title) == heading
+			continue
+		}
+		if inside {
+			section = append(section, line)
+		}
+	}
+	return strings.TrimSpace(strings.Join(section, "\n"))
 }

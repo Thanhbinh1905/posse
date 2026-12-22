@@ -920,13 +920,11 @@ func (s *Service) taskStatus(ctx *axi.Context, args []string) error {
 		help = append(help, "Run `posse close "+commandName+"` to finish this reported Research or Review Task")
 	}
 	if task.State == store.StateClosed && task.CloseReason == string(store.ClosedDiscarded) {
-		files, err := db.TaskFiles(ctx.Context, task.ID)
+		recovery, err := discardRecoveryHelp(ctx.Context, db, project, task)
 		if err != nil {
 			return err
 		}
-		if command := discardRecoveryCommand(task, project, files); command != "" {
-			help = append(help, "Restore discarded work with `"+command+"`")
-		}
+		help = append(help, recovery...)
 	}
 	if task.Declared == "ask" {
 		help = append(help, "Run `posse send "+commandName+" <message>` to answer or steer this Worker")
