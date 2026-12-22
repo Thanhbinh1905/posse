@@ -57,8 +57,8 @@ func claudeLeadSessionExists(session string) bool {
 	if err != nil {
 		return !errors.Is(err, fs.ErrNotExist)
 	}
-	for _, entry := range entries {
-		if _, err := os.Stat(filepath.Join(projects, entry.Name(), session+".jsonl")); !entry.Type().IsRegular() && !errors.Is(err, fs.ErrNotExist) {
+	for _, dir := range entries {
+		if _, err := os.Stat(filepath.Join(projects, dir.Name(), session+".jsonl")); !dir.Type().IsRegular() && !errors.Is(err, fs.ErrNotExist) {
 			return true
 		}
 	}
