@@ -37,9 +37,6 @@ func (s *Service) raisePostureNotices(ctx context.Context, db *store.DB, project
 		return err
 	}
 	snapshot, snapshotErr := s.snapshot(ctx)
-	if snapshotErr != nil {
-		return snapshotErr
-	}
 	now := time.Now()
 	var failures []error
 	for _, row := range rows {
@@ -54,9 +51,14 @@ func (s *Service) raisePostureNotices(ctx context.Context, db *store.DB, project
 		if err := s.raiseTaskPostureNotice(ctx, db, project, cfg, row, task.Postures(facts, now), now); err != nil {
 			failures = append(failures, fmt.Errorf("raise Notice for %s: %w", taskIDString(row.Seq), err))
 		}
-		if err := s.raiseQueuedMessageNotice(ctx, db, project, row, snapshot, cfg, now); err != nil {
-			failures = append(failures, fmt.Errorf("raise queued message Notice for %s: %w", taskIDString(row.Seq), err))
+		if snapshotErr == nil {
+			if err := s.raiseQueuedMessageNotice(ctx, db, project, row, snapshot, cfg, now); err != nil {
+				failures = append(failures, fmt.Errorf("raise queued message Notice for %s: %w", taskIDString(row.Seq), err))
+			}
 		}
+	}
+	if snapshotErr != nil {
+		failures = append(failures, fmt.Errorf("check queued message Notices: %w", snapshotErr))
 	}
 	return errors.Join(failures...)
 }
