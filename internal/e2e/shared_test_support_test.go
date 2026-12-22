@@ -861,7 +861,7 @@ func newFixtureRootAt(t *testing.T, parent, prefix string) string {
 		if err := os.Remove(socketPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("remove isolated Herdr socket for %s: %v", root, err)
 		}
-		socketDir := herdr.IsolatedTestSocketDir(root)
+		socketDir := filepath.Dir(herdr.IsolatedTestSocketPath(root))
 		if socketDir != filepath.Join(root, "xdg", "herdr") {
 			if err := os.RemoveAll(socketDir); err != nil {
 				t.Errorf("remove isolated Herdr socket directory for %s: %v", root, err)

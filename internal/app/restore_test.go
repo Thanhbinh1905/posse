@@ -60,7 +60,7 @@ func restartedSnapshot(project store.Project) herdr.Snapshot {
 func TestObserveLeadAgentClearsSessionOwnedByAnotherHarness(t *testing.T) {
 	ctx := context.Background()
 	_, db, project := restoreFixture(t)
-	if err := db.SetProjectLeadAgent(ctx, project.ID, store.LeadAgent{Kind: "claude", Session: "codex-session"}); err != nil {
+	if err := db.SetProjectLeadAgent(ctx, project.ID, store.LeadAgent{Kind: "codex", Session: "codex-session"}); err != nil {
 		t.Fatal(err)
 	}
 	snapshot := herdr.Snapshot{Panes: []herdr.Pane{{

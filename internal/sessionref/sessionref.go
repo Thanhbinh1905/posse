@@ -34,11 +34,15 @@ func Sanitize(agent, raw string) string {
 		return validReference(agent, scalar)
 	}
 	var value struct {
+		Agent       string `json:"agent"`
 		Value       string `json:"value"`
 		SessionID   string `json:"session_id"`
 		SessionPath string `json:"session_path"`
 	}
 	if json.Unmarshal([]byte(raw), &value) == nil {
+		if value.Agent != "" && NormalizeKind(value.Agent) != NormalizeKind(agent) {
+			return ""
+		}
 		for _, candidate := range []string{value.Value, value.SessionID, value.SessionPath} {
 			if reference := validReference(agent, candidate); reference != "" {
 				return reference

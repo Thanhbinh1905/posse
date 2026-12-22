@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -37,16 +36,7 @@ func observeLeadAgent(ctx context.Context, db *store.DB, project store.Project, 
 			return nil
 		}
 		kind := sessionref.NormalizeKind(pane.Agent)
-		if len(pane.AgentSession) > 0 && string(pane.AgentSession) != "null" {
-			var reported struct {
-				Agent string `json:"agent"`
-			}
-			if json.Unmarshal(pane.AgentSession, &reported) == nil && reported.Agent != "" && sessionref.NormalizeKind(reported.Agent) != kind {
-				return db.SetProjectLeadAgent(ctx, project.ID, store.LeadAgent{Kind: kind})
-			}
-		}
-		session := agentSessionID(kind, string(pane.AgentSession))
-		return db.ObserveProjectLeadAgent(ctx, project.ID, store.LeadAgent{Kind: kind, Session: session})
+		return db.ObserveProjectLeadAgent(ctx, project.ID, store.LeadAgent{Kind: kind, Session: agentSessionID(kind, string(pane.AgentSession))})
 	}
 	return nil
 }
@@ -55,7 +45,7 @@ func claudeLeadSessionExists(session string) bool {
 	if filepath.IsAbs(session) {
 		session = strings.TrimSuffix(filepath.Base(session), ".jsonl")
 	}
-	if session == "" || strings.ContainsAny(session, `/\\*?[]`) {
+	if session == "" || strings.ContainsAny(session, `/\*?[]`) {
 		return false
 	}
 	configDir := os.Getenv("CLAUDE_CONFIG_DIR")
@@ -66,11 +56,10 @@ func claudeLeadSessionExists(session string) bool {
 		}
 		configDir = filepath.Join(home, ".claude")
 	}
-	projects := filepath.Join(configDir, "projects")
-	if _, err := os.ReadDir(projects); err != nil {
+	if _, err := os.ReadDir(filepath.Join(configDir, "projects")); err != nil {
 		return true
 	}
-	matches, err := filepath.Glob(filepath.Join(projects, "*", session+".jsonl"))
+	matches, err := filepath.Glob(filepath.Join(configDir, "projects", "*", session+".jsonl"))
 	return err == nil && len(matches) > 0
 }
 
