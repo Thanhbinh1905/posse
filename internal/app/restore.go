@@ -52,7 +52,7 @@ func claudeLeadSessionExists(session string) bool {
 	if configDir == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return true
+			return false
 		}
 		configDir = filepath.Join(home, ".claude")
 	}
