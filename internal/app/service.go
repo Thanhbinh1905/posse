@@ -583,13 +583,14 @@ func (s *Service) prepareProjectWithOptions(ctx context.Context, db *store.DB, p
 		_, _ = s.availableUpdate(ctx, db, &project)
 	}
 	if herdrReady {
-		if options.pollRepositories && options.teardownTask != nil {
-			if err := s.autoTeardownMergedTasks(ctx, db, project, cfg, *options.teardownTask); err != nil {
+		if options.pollRepositories {
+			if err := s.autoTeardownMergedTasks(ctx, db, project, cfg); err != nil {
 				return cfg, err
 			}
-
-			if err := waitForTaskTeardown(ctx, db, project.ID, *options.teardownTask); err != nil {
-				return cfg, err
+			if options.teardownTask != nil {
+				if err := waitForTaskTeardown(ctx, db, project.ID, *options.teardownTask); err != nil {
+					return cfg, err
+				}
 			}
 		}
 		if !options.watchObservation {
