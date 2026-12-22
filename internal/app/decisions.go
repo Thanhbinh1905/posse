@@ -27,9 +27,7 @@ func raiseDiscardDecision(ctx context.Context, db *store.DB, project store.Proje
 	originPrefix := "discard:"
 	if keepBranch {
 		originPrefix = "discard-keep:"
-		if task.Branch != "" {
-			question += " The branch " + task.Branch + " stays."
-		}
+		question += " The branch " + task.Branch + " stays."
 	}
 	decision, err := db.RaiseDecision(ctx, store.DecisionRequest{ProjectID: project.ID, TaskID: task.ID, Origin: fmt.Sprintf("%s%d:%x", originPrefix, task.ID, sha256.Sum256([]byte(question))), Kind: "discard", Question: question, Options: []string{"approve", "keep"}})
 	if err != nil {

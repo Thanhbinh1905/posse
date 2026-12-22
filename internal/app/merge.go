@@ -619,10 +619,10 @@ type teardownOptions struct {
 }
 
 func keepBranchOption(parsed parsedArgs) *bool {
-	if parsed.Flags["keep-branch"] == "" {
+	keepBranch := parsed.Bool("keep-branch")
+	if !keepBranch {
 		return nil
 	}
-	keepBranch := parsed.Bool("keep-branch")
 	return &keepBranch
 }
 
