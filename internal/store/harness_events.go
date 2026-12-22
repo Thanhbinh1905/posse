@@ -16,7 +16,7 @@ import (
 func OpenEventStore(home string) (*DB, error) {
 	path := filepath.Join(home, "posse.db")
 	file := (&url.URL{Scheme: "file", Path: path}).String()
-	database, err := sql.Open("sqlite", file+"?mode=rw&_pragma=busy_timeout(200)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)&_pragma=wal_autocheckpoint(50000)")
+	database, err := sql.Open("sqlite", file+"?mode=rw&_pragma=busy_timeout(200)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)&_pragma=wal_autocheckpoint(50000)&_txlock=immediate")
 	if err != nil {
 		return nil, err
 	}
@@ -115,9 +115,24 @@ func (db *DB) RecordHarnessEvent(ctx context.Context, source, kind, skill, proje
 			payload = string(data)
 		}
 	}
-	result, err := db.ExecContext(ctx, `INSERT INTO events(received_at,source,kind,project_id,task_id,pane_id,data_json) VALUES(?,?,?,?,?,?,?)`, now, source, kind, projectID, taskID, pane, payload)
-	if err != nil || !projectID.Valid {
+	tx, err := db.beginTxWithRetry(ctx)
+	if err != nil {
 		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `INSERT INTO events(received_at,source,kind,project_id,task_id,pane_id,data_json) VALUES(?,?,?,?,?,?,?)`, now, source, kind, projectID, taskID, pane, payload)
+	if err != nil {
+		return err
+	}
+	if err := applyHarnessEvent(ctx, tx, result, kind, source+":"+lead.SessionID, projectID, taskID, now); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func applyHarnessEvent(ctx context.Context, tx *writeTx, result sql.Result, kind, session string, projectID, taskID sql.NullInt64, now int64) error {
+	if !projectID.Valid {
+		return nil
 	}
 	if !taskID.Valid {
 		switch kind {
@@ -126,18 +141,19 @@ func (db *DB) RecordHarnessEvent(ctx context.Context, source, kind, skill, proje
 			if err != nil {
 				return err
 			}
-			return markInboxSeen(ctx, db, projectID.Int64, id, now)
+			return markInboxSeen(ctx, tx, projectID.Int64, id, now)
 		case "exit", "pane_exit":
-			return db.ReleaseInbox(ctx, projectID.Int64, "")
+			return releaseInbox(ctx, tx, projectID.Int64, "")
 		case "session_start":
-			return db.ReleaseInbox(ctx, projectID.Int64, source+":"+lead.SessionID)
+			return releaseInbox(ctx, tx, projectID.Int64, session)
 		}
 		return nil
 	}
 	status := map[string]string{"turn_start": "working", "turn_end": "idle", "tool_call": "working", "skill": "working", "approval_wait": "waiting", "exit": "no_agent"}[kind]
-	if status != "" {
-		_, err = db.ExecContext(ctx, `UPDATE tasks SET agent_status=?, agent_status_since=? WHERE id=?`, status, now, taskID)
+	if status == "" {
+		return nil
 	}
+	_, err := tx.ExecContext(ctx, `UPDATE tasks SET agent_status=?, agent_status_since=? WHERE id=?`, status, now, taskID)
 	return err
 }
 

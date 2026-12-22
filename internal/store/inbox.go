@@ -51,6 +51,10 @@ func (db *DB) UnclaimedInbox(ctx context.Context, projectID int64) (count, newes
 // keeps Codex thread claims: `codex queue` stores the batch in the thread, so
 // a Lead that resumes the thread still reads it.
 func (db *DB) ReleaseInbox(ctx context.Context, projectID int64, keep string) error {
+	return releaseInbox(ctx, db, projectID, keep)
+}
+
+func releaseInbox(ctx context.Context, db noticeExecer, projectID int64, keep string) error {
 	_, err := db.ExecContext(ctx, `UPDATE inbox SET claimed_at=0, claim_session=''
 		WHERE project_id=? AND acked_at IS NULL AND claimed_at>0 AND claim_session<>?
 			AND (?<>'' OR claim_session NOT LIKE 'codex:%')`, projectID, keep, keep)
@@ -63,7 +67,7 @@ func (db *DB) ReleaseInbox(ctx context.Context, projectID int64, keep string) er
 // an earlier turn_end that followed it (#1919). Hook processes can record a
 // turn's turn_end after a claim made at that turn's end, so a turn that was
 // running at the claim does not count.
-func markInboxSeen(ctx context.Context, db *DB, projectID, eventID, at int64) error {
+func markInboxSeen(ctx context.Context, db noticeExecer, projectID, eventID, at int64) error {
 	_, err := db.ExecContext(ctx, `UPDATE inbox SET acked_at=?
 		WHERE project_id=? AND acked_at IS NULL AND claimed_at>0 AND claimed_at<? AND (
 			COALESCE((SELECT kind FROM events e WHERE e.project_id=inbox.project_id AND e.task_id IS NULL

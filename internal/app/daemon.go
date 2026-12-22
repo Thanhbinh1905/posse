@@ -75,9 +75,11 @@ func (s *Service) runDaemon(ctx *axi.Context, args []string) error {
 	if compactCtx, started := s.beginMaintenanceContext("compact", runCtx); started {
 		go func() {
 			defer s.endMaintenance("compact")
-			err := db.DropUnreadPayloads(compactCtx)
-			if err == nil {
-				err = db.Compact(compactCtx)
+			err := store.ErrBusy
+			for store.IsBusy(err) && compactCtx.Err() == nil {
+				if err = db.DropUnreadPayloads(compactCtx); err == nil {
+					err = db.Compact(compactCtx)
+				}
 			}
 			if err != nil && compactCtx.Err() == nil {
 				logf("compact database: %v", err)
