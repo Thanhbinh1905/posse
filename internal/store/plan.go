@@ -222,13 +222,6 @@ type Request struct {
 	DeleteBranchOnMerge bool
 }
 
-func workspaceDeliveryMode(mode string) string {
-	if mode == "greenhouse" {
-		return "pr"
-	}
-	return mode
-}
-
 const maxInlineBriefSize = 64 << 10
 
 // Resolve interprets the admitted Brief contract after callers resolve repository facts.
@@ -239,13 +232,6 @@ func Resolve(r Request) (Plan, error) {
 	brief, err := dispatch.ParseBriefText(string(r.Brief.Bytes))
 	if err != nil {
 		return Plan{}, err
-	}
-	if r.Execution.Scope == "workspace" {
-		r.Delivery = workspaceDeliveryMode(r.Delivery)
-		brief.Delivery = workspaceDeliveryMode(brief.Delivery)
-		for i := range r.Execution.Members {
-			r.Execution.Members[i].Delivery = workspaceDeliveryMode(r.Execution.Members[i].Delivery)
-		}
 	}
 	var validationLoops *ValidationLoops
 	if brief.Type == "change" && r.ValidationLoops != nil {
@@ -404,7 +390,7 @@ func (p Plan) Validate() error {
 		if !validCommit(member.BaseCommit) {
 			return invalid("invalid pinned Member base commit")
 		}
-		if member.Delivery != "local" && member.Delivery != "pr" && !(p.Execution.Scope == "repo" && p.Version >= planVersionGreenhouseDelivery && member.Delivery == "greenhouse") {
+		if member.Delivery != "local" && member.Delivery != "pr" && !(p.Version >= planVersionGreenhouseDelivery && member.Delivery == "greenhouse") {
 			return invalid("unsupported Member delivery")
 		}
 		seenNames[member.Name], seenPaths[member.Path] = true, true

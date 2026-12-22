@@ -27,7 +27,7 @@ const (
 	sharedEntriesLimit = 10000
 )
 
-var mergeRank = map[string]int{"local": 0, "pr": 1}
+var mergeRank = map[string]int{"local": 0, "pr": 1, "greenhouse": 2}
 
 // taskMember is one member repository a workspace Task checks out.
 type taskMember struct {
@@ -113,15 +113,14 @@ func (s *Service) planTaskMembersWithChoice(ctx context.Context, db *store.DB, p
 		member := taskMember{repoTarget: repoTarget{Name: repo.Name, Root: filepath.Join(project.Root, repo.Path), DefaultBranch: repo.DefaultBranch}, Path: repo.Path}
 		remote := originHost(ctx, member.Root)
 		member.MirrorDelivery = memberMergeMode(cfg, repo.Name, remote)
-		member.MergeMode = workspaceDeliveryMode(member.MirrorDelivery)
+		member.MergeMode = member.MirrorDelivery
 		if brief.Delivery != "" {
-			mergeMode := workspaceDeliveryMode(brief.Delivery)
-			if !userChoice && mergeRank[mergeMode] < mergeRank[member.MergeMode] {
+			if !userChoice && mergeRank[brief.Delivery] < mergeRank[member.MergeMode] {
 				return nil, "", cli.Fail("brief_invalid", fmt.Sprintf("delivery %s would loosen member %s from %s", brief.Delivery, name, member.MergeMode), "Remove delivery or tighten it")
 			}
-			member.MergeMode = mergeMode
+			member.MergeMode = brief.Delivery
 		}
-		if member.MergeMode == "pr" && remote == "" {
+		if member.MergeMode != "local" && remote == "" {
 			return nil, "", cli.Fail("brief_invalid", "member "+name+" has no origin and can only Merge locally", "Remove delivery from the Brief")
 		}
 		member.BaseRef = memberBaseRef(member.repoTarget, remote != "")
@@ -189,9 +188,7 @@ func (s *Service) planRepositoryTaskMember(ctx context.Context, db *store.DB, pr
 	member.MirrorDelivery = memberMergeMode(cfg, "", remote)
 	member.MergeMode = member.MirrorDelivery
 	if brief.Delivery != "" {
-		requestedRank := mergeRank[workspaceDeliveryMode(brief.Delivery)]
-		currentRank := mergeRank[workspaceDeliveryMode(member.MergeMode)]
-		if !userChoice && requestedRank < currentRank {
+		if !userChoice && brief.Delivery == "local" && member.MergeMode != "local" {
 			return nil, "", cli.Fail("brief_invalid", fmt.Sprintf("delivery %s would loosen this Member from %s", brief.Delivery, member.MergeMode), "Remove delivery or tighten it")
 		}
 		member.MergeMode = brief.Delivery

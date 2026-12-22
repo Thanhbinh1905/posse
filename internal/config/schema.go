@@ -47,7 +47,7 @@ var keySpecs = []KeySpec{
 	{Key: "delete_branch_on_merge", Type: TypeBoolean, Default: true, Meaning: "Delete a merged Task branch locally and, for PR/MR delivery, on origin at the exact merged head; false keeps both. Frozen at admission."},
 	{Key: "repositories.<member>.forge", Type: TypeString, Allowed: []string{"auto", "github", "gitlab"}, Default: "auto", Meaning: "Detect the Workspace Member's forge or select it explicitly."},
 	{Key: "repositories.<member>.target_branch", Type: TypeString, Default: "", Meaning: "Override the PR/MR target branch for this Workspace Member."},
-	{Key: "repositories.<member>.delivery", Type: TypeString, Allowed: []string{"greenhouse", "pr", "local"}, Meaning: "Override delivery for this Workspace Member. Members use pr for greenhouse."},
+	{Key: "repositories.<member>.delivery", Type: TypeString, Allowed: []string{"greenhouse", "pr", "local"}, Meaning: "Override delivery for this Workspace Member. greenhouse needs a github.com origin."},
 	{Key: "repositories.<member>.delete_branch_on_merge", Type: TypeBoolean, Meaning: "Override delete_branch_on_merge for this Workspace Member."},
 	{Key: "sandbox.setup", Type: TypeStringArray, Default: []string{}, Meaning: "Commands run in a Sandbox after it is acquired.", UserOnly: true},
 	{Key: "retention", Type: TypeDuration, Default: "2160h", Meaning: "How long Teardown keeps Reports, saved Task attachments and approved discard-tip bundles; the Project Watch reclaims expired artifacts hourly, and `posse pool prune --yes` applies cleanup immediately."},
