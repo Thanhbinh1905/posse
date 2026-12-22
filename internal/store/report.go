@@ -40,8 +40,14 @@ func (db *DB) TaskFiles(ctx context.Context, taskID int64) (map[string][]byte, e
 	return files, rows.Err()
 }
 
-func (db *DB) DeleteTaskFiles(ctx context.Context, taskID int64) error {
-	_, err := db.ExecContext(ctx, `DELETE FROM task_files WHERE task_id=?`, taskID)
+// DeleteExpiredTaskData deletes the files and harness events of Tasks closed
+// before the given time. It keeps the event kinds that `posse status` reads.
+func (db *DB) DeleteExpiredTaskData(ctx context.Context, projectID, before int64) error {
+	const expired = `task_id IN (SELECT id FROM tasks WHERE project_id=? AND state='closed' AND updated_at<=?)`
+	if _, err := db.ExecContext(ctx, `DELETE FROM task_files WHERE `+expired, projectID, before); err != nil {
+		return err
+	}
+	_, err := db.ExecContext(ctx, `DELETE FROM events WHERE `+expired+` AND kind NOT IN ('done','ask','fail','skill','review_started')`, projectID, before)
 	return err
 }
 

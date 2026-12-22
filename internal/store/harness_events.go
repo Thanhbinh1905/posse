@@ -11,15 +11,43 @@ import (
 )
 
 // Hooks only append to an initialized home; they never migrate or back it up.
+// A checkpoint can take seconds, so a hook runs one only when the WAL passes
+// 200 MB, which means that no other process does it.
 func OpenEventStore(home string) (*DB, error) {
 	path := filepath.Join(home, "posse.db")
 	file := (&url.URL{Scheme: "file", Path: path}).String()
-	database, err := sql.Open("sqlite", file+"?mode=rw&_pragma=busy_timeout(200)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)")
+	database, err := sql.Open("sqlite", file+"?mode=rw&_pragma=busy_timeout(200)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)&_pragma=wal_autocheckpoint(50000)&_txlock=immediate")
 	if err != nil {
 		return nil, err
 	}
 	database.SetMaxOpenConns(1)
 	return &DB{DB: database, Path: path}, nil
+}
+
+// DropUnreadPayloads applies the rule of RecordHarnessEvent to old rows. It
+// commits small batches and pauses between them, because a hook gives up on the
+// write lock after a second.
+func (db *DB) DropUnreadPayloads(ctx context.Context) error {
+	const kept = `CASE WHEN json_valid(data_json) THEN json_patch('{}',json_object(
+ 'session_id',CASE WHEN source='codex' AND task_id IS NULL THEN json_extract(data_json,'$.session_id') END,
+ 'skill',CASE WHEN kind='skill' THEN json_extract(data_json,'$.skill') END)) ELSE '{}' END`
+	var last int64
+	if err := db.QueryRowContext(ctx, `SELECT COALESCE(MAX(id),0) FROM events`).Scan(&last); err != nil {
+		return err
+	}
+	for id := int64(0); id < last; id += 100 {
+		result, err := db.ExecContext(ctx, `UPDATE events SET data_json=`+kept+` WHERE id>? AND id<=?
+ AND source IN ('claude','codex','pi','opencode','herdr') AND kind NOT IN ('turn_end','usage_limit') AND data_json<>`+kept, id, id+100)
+		if err != nil {
+			return err
+		}
+		if changed, err := result.RowsAffected(); err != nil {
+			return err
+		} else if changed > 0 {
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	return nil
 }
 
 // RecordTaskEvent records a Posse event for the Task: launch_deferred when a
@@ -57,6 +85,8 @@ func (db *DB) RecordCodexHookReviewWait(ctx context.Context, taskID int64, paneI
 	return tx.Commit()
 }
 
+// RecordHarnessEvent stores a hook payload only for the kinds that Posse reads
+// back. LeadSession reads the session id from any event of a Codex Lead.
 func (db *DB) RecordHarnessEvent(ctx context.Context, source, kind, skill, project, task, pane, payload string) error {
 	var projectID, taskID sql.NullInt64
 	_ = db.QueryRowContext(ctx, `SELECT id FROM projects WHERE name=?`, project).Scan(&projectID)
@@ -69,13 +99,40 @@ func (db *DB) RecordHarnessEvent(ctx context.Context, source, kind, skill, proje
 		}
 	}
 	now := time.Now().UnixMilli()
-	if kind == "skill" {
-		data, _ := json.Marshal(map[string]string{"skill": skill})
+	var kept struct {
+		SessionID string `json:"session_id,omitempty"`
+		Skill     string `json:"skill,omitempty"`
+	}
+	if !taskID.Valid {
+		_ = json.Unmarshal([]byte(payload), &kept)
+	}
+	session := source + ":" + kept.SessionID
+	kept.Skill = skill
+	if source != "codex" {
+		kept.SessionID = ""
+	}
+	if source != "posse" && kind != "turn_end" && kind != "usage_limit" {
+		data, _ := json.Marshal(kept)
 		payload = string(data)
 	}
-	result, err := db.ExecContext(ctx, `INSERT INTO events(received_at,source,kind,project_id,task_id,pane_id,data_json) VALUES(?,?,?,?,?,?,?)`, now, source, kind, projectID, taskID, pane, payload)
-	if err != nil || !projectID.Valid {
+	tx, err := db.beginTxWithRetry(ctx)
+	if err != nil {
 		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `INSERT INTO events(received_at,source,kind,project_id,task_id,pane_id,data_json) VALUES(?,?,?,?,?,?,?)`, now, source, kind, projectID, taskID, pane, payload)
+	if err != nil {
+		return err
+	}
+	if err := applyHarnessEvent(ctx, tx, result, kind, session, projectID, taskID, now); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func applyHarnessEvent(ctx context.Context, tx *writeTx, result sql.Result, kind, session string, projectID, taskID sql.NullInt64, now int64) error {
+	if !projectID.Valid {
+		return nil
 	}
 	if !taskID.Valid {
 		switch kind {
@@ -84,30 +141,27 @@ func (db *DB) RecordHarnessEvent(ctx context.Context, source, kind, skill, proje
 			if err != nil {
 				return err
 			}
-			return markInboxSeen(ctx, db, projectID.Int64, id, now)
+			return markInboxSeen(ctx, tx, projectID.Int64, id, now)
 		case "exit", "pane_exit":
-			return db.ReleaseInbox(ctx, projectID.Int64, "")
+			return releaseInbox(ctx, tx, projectID.Int64, "")
 		case "session_start":
-			var start struct {
-				SessionID string `json:"session_id"`
-			}
-			_ = json.Unmarshal([]byte(payload), &start)
-			return db.ReleaseInbox(ctx, projectID.Int64, source+":"+start.SessionID)
+			return releaseInbox(ctx, tx, projectID.Int64, session)
 		}
 		return nil
 	}
 	status := map[string]string{"turn_start": "working", "turn_end": "idle", "tool_call": "working", "skill": "working", "approval_wait": "waiting", "exit": "no_agent"}[kind]
-	if status != "" {
-		_, err = db.ExecContext(ctx, `UPDATE tasks SET agent_status=?, agent_status_since=? WHERE id=?`, status, now, taskID)
+	if status == "" {
+		return nil
 	}
+	_, err := tx.ExecContext(ctx, `UPDATE tasks SET agent_status=?, agent_status_since=? WHERE id=?`, status, now, taskID)
 	return err
 }
 
 // ClaimNudge allows one nudge per silent stretch, which starts at the latest
 // done, ask or fail, delivered message or launch.
-func (db *DB) ClaimNudge(ctx context.Context, source, project, task, pane, payload string) (bool, error) {
+func (db *DB) ClaimNudge(ctx context.Context, source, project, task, pane string) (bool, error) {
 	result, err := db.ExecContext(ctx, `INSERT INTO events(received_at,source,kind,project_id,task_id,pane_id,data_json)
- SELECT ?,?,'nudge',t.project_id,t.id,?,? FROM tasks t JOIN projects p ON p.id=t.project_id
+ SELECT ?,?,'nudge',t.project_id,t.id,?,'{}' FROM tasks t JOIN projects p ON p.id=t.project_id
  WHERE p.name=? AND t.seq=? AND t.state='active' AND `+currentDeclarationSQL+`=''
  AND NOT EXISTS(SELECT 1 FROM events e WHERE e.task_id=t.id AND e.kind='nudge' AND e.received_at>MAX(
   COALESCE((SELECT MAX(received_at) FROM events WHERE task_id=t.id AND kind IN ('done','ask','fail')),0),
@@ -117,7 +171,7 @@ func (db *DB) ClaimNudge(ctx context.Context, source, project, task, pane, paylo
  AND NOT EXISTS(SELECT 1 FROM actions WHERE task_id=t.id AND kind='interrupt' AND state='pending')
  AND NOT EXISTS(SELECT 1 FROM events e WHERE e.task_id=t.id AND e.kind='usage_limit'
   AND e.id>(SELECT COALESCE(MAX(s.id),0) FROM events s WHERE s.task_id=t.id AND s.kind IN `+turnRunningSQL+`))`,
-		time.Now().UnixMilli(), source, pane, payload, project, strings.TrimPrefix(task, "t"))
+		time.Now().UnixMilli(), source, pane, project, strings.TrimPrefix(task, "t"))
 	if err != nil {
 		return false, err
 	}
