@@ -36,7 +36,6 @@ type taskPaneTeardownPlan struct {
 
 type teardownResult struct {
 	Panes               teardownPanes
-	BranchRemoved       bool
 	RemoteBranchRemoved bool
 	AlreadyTornDown     bool
 	// RemoteBranchErrors name why a merged branch stayed on origin.
