@@ -103,7 +103,7 @@ func readGreenhouseRun(ctx context.Context, home, worktree, head string) (greenh
 	}
 	resolved := map[string]bool{}
 	for _, resolution := range pipeline.Resolutions {
-		resolved[resolution.Finding] = resolved[resolution.Finding] || resolution.Reopened == ""
+		resolved[resolution.Finding] = resolution.Reopened == ""
 	}
 	var open []string
 	for _, finding := range run.Findings {

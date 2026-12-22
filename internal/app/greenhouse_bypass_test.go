@@ -138,6 +138,16 @@ func TestGreenhouseBypassIsNotOfferedWhileNothingElseVouches(t *testing.T) {
 	}
 }
 
+func TestGreenhouseBypassListsAReopenedFinding(t *testing.T) {
+	f := newPRMergeFixture(t, "greenhouse", stateDone)
+	f.setGreenhouse(t, strings.Replace(parkedGreenhouseRun, `"pipeline":{`, `"pipeline":{"resolutions":[{"finding":"f1"},{"finding":"f1","reopened":"review-2"}],`, 1))
+	f.observe(t, checkSnapshot{State: "SUCCESS"})
+	decision := namedDecision(t, f.posse(t, 1, "merge", "t1", "--execute"))
+	if output := f.posse(t, 0, "decide", decision, "decline", "--quote", "fix it"); !strings.Contains(output, "Open blocking findings (1): P1 a.go:3 drops the error") {
+		t.Fatalf("Decision hides the reopened finding: %s", output)
+	}
+}
+
 func TestDiscardedGreenhouseRunNamesANewRunBeforeTheBypass(t *testing.T) {
 	f := newPRMergeFixture(t, "greenhouse", stateDone)
 	f.setGreenhouse(t, `{"actions":["attach","inspect","new"],"run":{"status":"discarded","stage":"review","candidate":"HEAD"},"delivery":{"current":false}}`)
