@@ -592,9 +592,9 @@ func appendBranchState(ctx context.Context, db *store.DB, project store.Project,
 	}
 	if len(rows) == len(members) {
 		fields = append(fields, axi.Field{Key: "branch_removed", Value: removed})
-	}
-	if project.Kind == store.ProjectKindWorkspace {
-		fields = append(fields, axi.Field{Key: "member_branches", Value: rows})
+		if project.Kind == store.ProjectKindWorkspace {
+			fields = append(fields, axi.Field{Key: "member_branches", Value: rows})
+		}
 	}
 	return fields
 }
