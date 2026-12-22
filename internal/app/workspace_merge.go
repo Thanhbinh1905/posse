@@ -52,12 +52,12 @@ func settleUnchangedWorkspaceMembers(ctx context.Context, db *store.DB, members 
 		if member.repo.PRURL != "" || (member.repo.State != store.TaskRepoOpen && member.repo.State != store.TaskRepoUnchanged) {
 			continue
 		}
-		commits, err := gitOutput(ctx, member.task.WorktreePath, "rev-list", "--count", member.repo.BaseRef+"..HEAD")
+		commits, err := commitsAhead(ctx, member.task.WorktreePath, member.repo.BaseRef, "HEAD")
 		if err != nil {
 			return fmt.Errorf("%s: %w", member.repo.Repo, err)
 		}
 		state := store.TaskRepoOpen
-		if commits == "0" {
+		if commits == 0 {
 			state = store.TaskRepoUnchanged
 		}
 		if member.repo.State != state {

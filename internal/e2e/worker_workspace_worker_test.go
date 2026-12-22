@@ -380,6 +380,12 @@ func TestWorkspaceProjectWorkerUsesOrderedSubworkspaceAndTeardown(t *testing.T) 
 	if err := os.Remove(rootWork); err != nil {
 		t.Fatal(err)
 	}
+	memberRoot := filepath.Join(workspaceRoot, "backend")
+	gitTest(t, f.env, memberRoot, "fetch", "origin", "main")
+	gitTest(t, f.env, memberRoot, "update-ref", "-d", "refs/heads/main")
+	if ref := strings.TrimSpace(gitTest(t, f.env, memberRoot, "rev-parse", "--verify", "refs/remotes/origin/main")); ref == "" {
+		t.Fatal("origin/main missing after removing local target")
+	}
 	if output := runPosse(t, f.binary, workspaceRoot, leadEnv, "close", "t2"); !strings.Contains(output, "state: torn-down") {
 		t.Fatalf("empty Workspace Task did not close: %s", output)
 	}

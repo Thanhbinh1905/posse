@@ -909,6 +909,9 @@ func (s *Service) taskStatus(ctx *axi.Context, args []string) error {
 				return err
 			}
 			noChange = work == ""
+			if strings.HasPrefix(work, "Task base ref is unknown:") {
+				view["unknown_facts"] = []string{"base_unknown"}
+			}
 		}
 		if noChange {
 			help = append(help, "Run `posse close "+commandName+"` to finish this Task; it has no change to deliver")
