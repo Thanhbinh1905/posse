@@ -143,6 +143,27 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 		if err != nil {
 			return err
 		}
+		if task.Type == "change" && !noCommits {
+			if project.Kind == store.ProjectKindWorkspace {
+				repos, err := db.TaskRepos(ctx.Context, task.ID)
+				if err != nil {
+					return err
+				}
+				for _, repo := range repos {
+					head := heads[repo.Repo]
+					if head == "" {
+						continue
+					}
+					memberTask := task
+					memberTask.BaseRef, memberTask.TargetBranch = repo.BaseRef, repo.TargetBranch
+					if err := refuseAgentAttribution(ctx.Context, repo.WorktreePath, head, memberTask); err != nil {
+						return err
+					}
+				}
+			} else if err := refuseAgentAttribution(ctx.Context, task.WorktreePath, heads[""], task); err != nil {
+				return err
+			}
+		}
 		if task.Type == "review" && !verdictGiven {
 			facts = append(facts, "no_verdict")
 		}
