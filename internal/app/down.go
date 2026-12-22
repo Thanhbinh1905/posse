@@ -208,30 +208,29 @@ func (s *Service) validateDownRequest(ctx context.Context, db *store.DB, execute
 			decisionByTask[decision.TaskID] = decision
 		}
 	}
-	var running, finished, merging []string
+	var blocked []string
 	for _, task := range tasks {
+		id := taskIDString(task.Seq)
+		if execute && task.Merging {
+			blocked = append(blocked, id+" ("+string(task.State)+")")
+		}
 		if execute {
-			if task.Merging {
-				merging = append(merging, taskIDString(task.Seq)+" ("+string(task.State)+")")
+			continue
+		}
+		wait := " (" + string(task.State) + ")"
+		if task.Done() {
+			wait = " is finished and not closed"
+			if decision, ok := decisionByTask[task.ID]; ok {
+				wait = " is finished and waits for your " + decision.Kind + " decision: " + decision.Question
 			}
-			continue
 		}
-		if !task.Done() {
-			running = append(running, taskIDString(task.Seq)+" ("+string(task.State)+")")
-			continue
-		}
-		wait := "is finished and not closed"
-		if decision, ok := decisionByTask[task.ID]; ok {
-			wait = "is finished and waits for your " + decision.Kind + " decision: " + decision.Question
-		}
-		finished = append(finished, taskIDString(task.Seq)+" "+wait)
+		blocked = append(blocked, id+wait)
 	}
-	if len(merging) > 0 && execute {
-		return downRequest{}, cli.Fail("worker_limit", fmt.Sprintf("Project %s has Tasks merging: %s", project.Name, strings.Join(merging, ", ")), "Wait for the merge to finish, then run `posse down --plan` again")
+	if execute && len(blocked) > 0 {
+		return downRequest{}, cli.Fail("worker_limit", fmt.Sprintf("Project %s has Tasks merging: %s", project.Name, strings.Join(blocked, ", ")), "Wait for the merge to finish, then run `posse down --plan` again")
 	}
-	if len(running) > 0 || len(finished) > 0 || len(merging) > 0 {
-		parts := append(append(running, finished...), merging...)
-		return downRequest{}, cli.Fail("worker_limit", fmt.Sprintf("Project %s cannot stop while these Tasks remain: %s", project.Name, strings.Join(parts, "; ")), "Run `posse up` and answer the Lead")
+	if len(blocked) > 0 {
+		return downRequest{}, cli.Fail("worker_limit", fmt.Sprintf("Project %s cannot stop while these Tasks remain: %s", project.Name, strings.Join(blocked, "; ")), "Run `posse up` and answer the Lead")
 	}
 	if s.Herdr == nil {
 		return downRequest{}, cli.Fail("herdr_unavailable", "").WithRetry(true)
