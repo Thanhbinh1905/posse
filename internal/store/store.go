@@ -269,9 +269,6 @@ func (db *DB) migrate(ctx context.Context) error {
 	if PreBaseline(version) {
 		return &LegacySchemaError{Version: version}
 	}
-	if version > latestMigrationVersion {
-		return fmt.Errorf("posse.db is at schema version %d, newer than this posse binary supports (%d); run `posse update`", version, latestMigrationVersion)
-	}
 	if _, err := db.ExecContext(ctx, "PRAGMA journal_mode=WAL"); err != nil {
 		return err
 	}

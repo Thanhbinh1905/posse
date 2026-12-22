@@ -431,7 +431,7 @@ Every Project has a `members` row for each repository. Every Task has a `task_me
 
 Filesystem paths hold config, preferences, knowledge and transient Task files. The database stores admitted Briefs, Reports and kept files. Profiles and Dispatch Rules stay in `config.toml`.
 
-**Migrations.** Goose applies timestamped migrations to the existing `posse.db`. The C1 import ran once on 2026-12-20 and is no longer part of setup. A binary refuses a database from before the baseline, names its schema version, and points to the archive rollback. It also refuses a database with a newer schema version than its own. When the daemon starts, it runs `VACUUM` if free pages are more than 16 MB and a quarter of the file.
+**Migrations.** Goose applies timestamped migrations to the existing `posse.db`. The C1 import ran once on 2026-12-20 and is no longer part of setup. A binary refuses a database from before the baseline, names its schema version, and points to the archive rollback. When the daemon starts, it removes hook payloads that nothing reads from old `events` rows, then runs `VACUUM` if free pages are more than 16 MB and a quarter of the file.
 
 **Rollback** to the release before the cutover. Activity after the cutover is lost:
 

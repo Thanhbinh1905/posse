@@ -59,16 +59,18 @@ func (db *DB) ReleaseInbox(ctx context.Context, projectID int64, keep string) er
 
 // markInboxSeen applies a Lead turn_end: a claimed row is seen once a Lead
 // turn that started after its claim ends. That is this turn when the Lead was
-// idle at the claim or a turn_start was recorded after it. Hook processes can
-// record a turn's turn_end after a claim made at that turn's end, so a turn
-// that was running at the claim does not count.
+// idle at the claim, a turn_start was recorded after it, or a tool ran after
+// an earlier turn_end that followed it (#1919). Hook processes can record a
+// turn's turn_end after a claim made at that turn's end, so a turn that was
+// running at the claim does not count.
 func markInboxSeen(ctx context.Context, db *DB, projectID, eventID, at int64) error {
 	_, err := db.ExecContext(ctx, `UPDATE inbox SET acked_at=?
 		WHERE project_id=? AND acked_at IS NULL AND claimed_at>0 AND claimed_at<? AND (
 			COALESCE((SELECT kind FROM events e WHERE e.project_id=inbox.project_id AND e.task_id IS NULL
-				AND e.kind IN ('turn_start','turn_end') AND e.received_at<=inbox.claimed_at ORDER BY e.id DESC LIMIT 1), 'turn_end')='turn_end'
+				AND (e.kind='turn_end' OR e.kind IN `+turnRunningSQL+`) AND e.received_at<=inbox.claimed_at ORDER BY e.id DESC LIMIT 1), 'turn_end')='turn_end'
 			OR EXISTS (SELECT 1 FROM events e WHERE e.project_id=inbox.project_id AND e.task_id IS NULL
-				AND e.kind='turn_start' AND e.received_at>inbox.claimed_at AND e.id<?))`, at, projectID, at, eventID)
+				AND e.received_at>inbox.claimed_at AND e.id<? AND (e.kind='turn_start' OR e.kind IN `+turnRunningSQL+` AND EXISTS (
+					SELECT 1 FROM events p WHERE p.project_id=e.project_id AND p.task_id IS NULL AND p.kind='turn_end' AND p.received_at>inbox.claimed_at AND p.id<e.id))))`, at, projectID, at, eventID)
 	return err
 }
 
@@ -77,7 +79,7 @@ func markInboxSeen(ctx context.Context, db *DB, projectID, eventID, at int64) er
 func (db *DB) LeadIdle(ctx context.Context, projectID int64) (bool, error) {
 	var kind string
 	err := db.QueryRowContext(ctx, `SELECT kind FROM events WHERE project_id=? AND task_id IS NULL
-		AND kind IN ('turn_start','turn_end') ORDER BY id DESC LIMIT 1`, projectID).Scan(&kind)
+		AND (kind='turn_end' OR kind IN `+turnRunningSQL+`) ORDER BY id DESC LIMIT 1`, projectID).Scan(&kind)
 	if IsNotFound(err) {
 		return true, nil
 	}

@@ -11,15 +11,42 @@ import (
 )
 
 // Hooks only append to an initialized home; they never migrate or back it up.
+// A checkpoint can take seconds, so a hook runs one only when the WAL passes
+// 200 MB, which means that no other process does it.
 func OpenEventStore(home string) (*DB, error) {
 	path := filepath.Join(home, "posse.db")
 	file := (&url.URL{Scheme: "file", Path: path}).String()
-	database, err := sql.Open("sqlite", file+"?mode=rw&_pragma=busy_timeout(200)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)")
+	database, err := sql.Open("sqlite", file+"?mode=rw&_pragma=busy_timeout(200)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)&_pragma=wal_autocheckpoint(50000)")
 	if err != nil {
 		return nil, err
 	}
 	database.SetMaxOpenConns(1)
 	return &DB{DB: database, Path: path}, nil
+}
+
+// DropUnreadPayloads applies the rule of RecordHarnessEvent to old rows. It
+// commits small batches and pauses between them, because a hook gives up on the
+// write lock after a second.
+func (db *DB) DropUnreadPayloads(ctx context.Context) error {
+	const kept = `CASE WHEN source='codex' AND task_id IS NULL THEN CASE WHEN json_valid(data_json)
+ THEN json_patch('{}',json_object('session_id',json_extract(data_json,'$.session_id'))) ELSE '{}' END ELSE '{}' END`
+	var last int64
+	if err := db.QueryRowContext(ctx, `SELECT COALESCE(MAX(id),0) FROM events`).Scan(&last); err != nil {
+		return err
+	}
+	for id := int64(0); id < last; id += 100 {
+		result, err := db.ExecContext(ctx, `UPDATE events SET data_json=`+kept+` WHERE id>? AND id<=?
+ AND source IN ('claude','codex','pi','opencode','herdr') AND kind NOT IN ('turn_end','usage_limit','skill') AND data_json<>`+kept, id, id+100)
+		if err != nil {
+			return err
+		}
+		if changed, err := result.RowsAffected(); err != nil {
+			return err
+		} else if changed > 0 {
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	return nil
 }
 
 // RecordTaskEvent records a Posse event for the Task: launch_deferred when a
