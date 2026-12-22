@@ -98,6 +98,6 @@ func refuseAgentAttribution(ctx context.Context, worktree, head string, task sto
 	if len(found) == 0 {
 		return nil
 	}
-	help := append([]string{"Reword each listed commit without the trailer, then retry", "Set `attribution = true` on the Task's Profile to allow agent attribution"}, found...)
-	return cli.Fail("publish_invalid", fmt.Sprintf("refusing to push: %d Task commit trailer(s) attribute an agent", len(found)), help...)
+	help := append([]string{"Reword each listed commit without the trailer, deliver it again as before, then retry the command", "Set `attribution = true` on the Task's Profile to allow agent attribution"}, found...)
+	return cli.Fail("publish_invalid", fmt.Sprintf("refusing to deliver: %d Task commit trailer(s) attribute an agent", len(found)), help...)
 }
