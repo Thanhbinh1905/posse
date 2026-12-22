@@ -610,7 +610,7 @@ func TestWorkerPublishesPRToFrozenNonDefaultTarget(t *testing.T) {
 	f.service.Herdr = adapter
 	removeFixtureTaskPane(f)
 	t.Chdir(f.repo)
-	if err := f.service.autoTeardownMergedTasks(context.Background(), f.db, f.project, cfg); err != nil {
+	if err := f.service.autoTeardownMergedTasks(context.Background(), f.db, f.project, cfg, 0); err != nil {
 		t.Fatalf("teardown merged Task: %v", err)
 	}
 	task, err = f.db.Task(context.Background(), f.project.ID, "t1")

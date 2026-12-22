@@ -5,6 +5,7 @@ package e2e
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -79,5 +80,22 @@ func TestWorkspaceTeardownSettlesMergedMemberPRAfterTargetAdvances(t *testing.T)
 	discard.Dir, discard.Env = f.workspace, f.leadEnv
 	if output, err := discard.CombinedOutput(); err != nil {
 		t.Fatalf("discard disagreed with the settled workspace Task: %v\n%s", err, output)
+	}
+}
+
+func TestWorkspaceCloseKeepsMergedMemberBranch(t *testing.T) {
+	f := newWorkspacePRReadinessFixture(t)
+	view := fmt.Sprintf(`{"url":%q,"state":"MERGED","headRefOid":%q,"headRefName":%q,"baseRefName":"main","headRepository":{"nameWithOwner":"acme/member"},"mergeCommit":{"oid":%q},"statusCheckRollup":[]}`, f.prURL, f.head, f.branch, f.head)
+	if err := os.WriteFile(f.viewPath, []byte(view), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitTest(t, f.base.env, f.memberRoot, "merge", "--ff-only", f.head)
+	gitTest(t, f.base.env, f.memberRoot, "push", "origin", "HEAD:refs/heads/main")
+	for _, closed := range []string{"closed_panes", "already_torn_down: true"} {
+		output := runPosse(t, f.base.binary, f.workspace, f.leadEnv, "close", "t1", "--keep-branch")
+		if !strings.Contains(output, closed) || !strings.Contains(output, "branch_removed: false") || !strings.Contains(output, "member,false") {
+			t.Fatalf("close --keep-branch output = %s", output)
+		}
+		gitTest(t, f.base.env, f.memberRoot, "rev-parse", "--verify", "refs/heads/"+f.branch)
 	}
 }

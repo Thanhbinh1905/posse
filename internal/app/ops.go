@@ -219,7 +219,7 @@ func (s *Service) startMergedTaskTeardown(ctx context.Context, db *store.DB, pro
 	}
 	go func() {
 		defer s.endMaintenance(key)
-		if err := s.autoTeardownMergedTasks(maintenanceCtx, db, project, cfg); err != nil && !store.IsBusy(err) && !errors.Is(err, context.Canceled) {
+		if err := s.autoTeardownMergedTasks(maintenanceCtx, db, project, cfg, 0); err != nil && !store.IsBusy(err) && !errors.Is(err, context.Canceled) {
 			_ = s.recordWatchMaintenanceFailure(context.Background(), db, project, fmt.Errorf("merged Task Teardown: %w", err))
 		}
 	}()
@@ -244,7 +244,7 @@ func (s *Service) maintainProjectWatch(ctx context.Context, db *store.DB, projec
 	}()
 	if project.Kind == store.ProjectKindWorkspace {
 		var failures []error
-		if err := s.autoTeardownMergedTasks(ctx, db, project, cfg); err != nil {
+		if err := s.autoTeardownMergedTasks(ctx, db, project, cfg, 0); err != nil {
 			failures = append(failures, fmt.Errorf("merged Task Teardown: %w", err))
 		}
 		if err := s.startWorkspacePRPolls(ctx, db, project, cfg); err != nil {
@@ -270,7 +270,7 @@ func (s *Service) maintainProjectWatch(ctx context.Context, db *store.DB, projec
 		checkoutResult <- err
 	}()
 	runTeardown := func() {
-		if err := s.autoTeardownMergedTasks(ctx, db, project, cfg); err != nil {
+		if err := s.autoTeardownMergedTasks(ctx, db, project, cfg, 0); err != nil {
 			failures = append(failures, fmt.Errorf("merged Task Teardown: %w", err))
 		}
 	}
