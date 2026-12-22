@@ -273,17 +273,11 @@ func TestNoChangeSignalAndTeardownUseOriginWhenLocalDefaultBranchIsBehind(t *tes
 	gitTest(t, root, "init", "--bare", remote)
 	gitTest(t, repo, "remote", "add", "origin", remote)
 	gitTest(t, repo, "push", "-u", "origin", "main")
-	gitTest(t, repo, "fetch", "origin")
 
 	advance := filepath.Join(root, "advance")
 	gitTest(t, repo, "worktree", "add", "-b", "advance-origin", advance, "main")
-	if err := os.WriteFile(filepath.Join(advance, "origin-advance.txt"), []byte("fresh\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	gitTest(t, advance, "add", "origin-advance.txt")
-	gitTest(t, advance, "commit", "-m", "advance origin main")
+	gitTest(t, advance, "commit", "--allow-empty", "-m", "advance origin main")
 	gitTest(t, advance, "push", "origin", "HEAD:main")
-	gitTest(t, repo, "fetch", "origin")
 	gitTest(t, repo, "worktree", "add", "-b", "posse/t1", sandbox, "refs/remotes/origin/main")
 
 	db, err := store.Open(home)
@@ -319,7 +313,14 @@ func TestNoChangeSignalAndTeardownUseOriginWhenLocalDefaultBranchIsBehind(t *tes
 	if err != nil || legacyState(task) != stateDone {
 		t.Fatalf("no-change Signal left Task in %s: %v", task.State, err)
 	}
+	gitTest(t, repo, "update-ref", "refs/heads/main", "origin/main~1")
 	if work, err := testService(home, nil).unmergedWork(ctx, project, task); err != nil || work != "" {
 		t.Fatalf("teardown considered an origin/main Task unmerged: work=%q err=%v", work, err)
+	}
+	gitTest(t, repo, "update-ref", "-d", "refs/heads/main")
+	gitTest(t, sandbox, "commit", "--allow-empty", "-m", "Task change")
+	output.Reset()
+	if code := cli.Run([]string{"signal", "done", "x"}); code != 0 || strings.Contains(output.String(), "no_commits") || cli.Run([]string{"status", "t1"}) != 0 {
+		t.Fatalf("Sandbox with only origin/main: %s", output.String())
 	}
 }
