@@ -47,17 +47,25 @@ func privateRuntimeEnvironment(env []string, dir string) ([]string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("create the private runtime directory: %w", err)
 	}
+	get := func(key string) string {
+		for _, entry := range env {
+			if value, found := strings.CutPrefix(entry, key+"="); found {
+				return value
+			}
+		}
+		return ""
+	}
 	private := slices.Clone(env)
 	set := func(key, value string) {
 		private = slices.DeleteFunc(private, func(entry string) bool { return strings.HasPrefix(entry, key+"=") })
 		private = append(private, key+"="+value)
 	}
-	if user := os.Getenv("XDG_RUNTIME_DIR"); user != "" {
-		if display := os.Getenv("WAYLAND_DISPLAY"); display != "" && !filepath.IsAbs(display) {
+	if user := get("XDG_RUNTIME_DIR"); user != "" {
+		if display := get("WAYLAND_DISPLAY"); display != "" && !filepath.IsAbs(display) {
 			set("WAYLAND_DISPLAY", filepath.Join(user, display))
 		}
 		bus := filepath.Join(user, "bus")
-		if _, err := os.Stat(bus); err == nil && os.Getenv("DBUS_SESSION_BUS_ADDRESS") == "" {
+		if _, err := os.Stat(bus); err == nil && get("DBUS_SESSION_BUS_ADDRESS") == "" {
 			set("DBUS_SESSION_BUS_ADDRESS", "unix:path="+bus)
 		}
 	}
