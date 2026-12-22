@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -57,7 +58,7 @@ func claudeLeadSessionExists(session string) bool {
 		configDir = filepath.Join(home, ".claude")
 	}
 	if _, err := os.ReadDir(filepath.Join(configDir, "projects")); err != nil {
-		return false
+		return !errors.Is(err, fs.ErrNotExist)
 	}
 	matches, err := filepath.Glob(filepath.Join(configDir, "projects", "*", session+".jsonl"))
 	return err == nil && len(matches) > 0
