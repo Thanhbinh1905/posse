@@ -4,12 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/store"
+	"golang.org/x/sys/unix"
 )
 
 // inboxFallbackAfter is how long a Notice stays unclaimed before the daemon
@@ -30,6 +34,16 @@ func (s *Service) inbox(ctx *axi.Context, args []string) error {
 		return axi.Usage("inbox does not take positional arguments")
 	}
 	wait := parsed.Bool("wait")
+	stopped := make(chan os.Signal, 1)
+	if wait {
+		// Notify would re-enable a signal that nohup or a shell's & set to ignored.
+		for _, stop := range []os.Signal{syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP} {
+			if !signal.Ignored(stop) {
+				signal.Notify(stopped, stop)
+			}
+		}
+		defer signal.Stop(stopped)
+	}
 	db, _, err := s.openDB()
 	if err != nil {
 		return err
@@ -60,9 +74,14 @@ func (s *Service) inbox(ctx *axi.Context, args []string) error {
 		if current, err := db.ProjectByID(ctx.Context, project.ID); err == nil && !projectUp(current) {
 			return ctx.Print(axi.Object{{Key: "project", Value: project.Name}, {Key: "notices", Value: []any{}}, {Key: "state", Value: "project_down"}})
 		}
+		// Checked only between claims, so a claimed batch is always printed.
 		select {
 		case <-ctx.Context.Done():
 			return ctx.Context.Err()
+		case received := <-stopped:
+			return ctx.Print(axi.Object{{Key: "project", Value: project.Name}, {Key: "notices", Value: []any{}}, {Key: "state", Value: "waiter stopped: received " + unix.SignalName(received.(syscall.Signal))}, {Key: "help", Value: []any{
+				"Run `posse inbox --wait` again unless you stopped it on purpose",
+			}}})
 		case <-time.After(inboxPollInterval):
 		}
 	}

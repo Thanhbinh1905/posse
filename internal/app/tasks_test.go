@@ -841,6 +841,10 @@ func TestStartDeliveryLeavesGreenhouseMirrorHookFree(t *testing.T) {
 			cli.Out, cli.ErrOut = output, output
 			args := []string{"start", "--brief", f.brief, "--name", "launch-probe"}
 			if delivery == "pr" {
+				if code := cli.Run(args); code != 1 || !strings.Contains(output.String(), "would loosen member shop from greenhouse") {
+					t.Fatalf("PR delivery was not refused: code=%d output=%s", code, output.String())
+				}
+				output.Reset()
 				args = append(args, "--user-approved", "Use pr delivery for this Task")
 			}
 			if code := cli.Run(args); code != 0 {
