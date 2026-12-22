@@ -53,19 +53,21 @@ func (s *Service) syncTaskRepositories(ctx context.Context, db *store.DB, projec
 	return err
 }
 
-func repositoryMirror(home string, project store.Project) string {
-	return filepath.Join(home, "mirrors", project.Name, project.Name+".git")
-}
-
-func ensureRepositoryMirror(ctx context.Context, home string, project store.Project, target string, member ...string) (string, error) {
-	return ensureRepositoryMirrorForDelivery(ctx, home, project, target, "pr", member...)
-}
-
-func ensureRepositoryMirrorForDelivery(ctx context.Context, home string, project store.Project, target, delivery string, member ...string) (string, error) {
-	mirror := repositoryMirror(home, project)
-	if len(member) > 0 {
-		mirror = filepath.Join(home, "mirrors", project.Name, member[0]+".git")
+func ensureRepositoryMirror(ctx context.Context, home string, project store.Project, repo repoTarget, target string) (string, error) {
+	cfg, err := config.Load(home, project.Name)
+	if err != nil {
+		return "", err
 	}
+	repo.OriginHost = originHost(ctx, repo.Root)
+	delivery := mirrorDelivery(project, cfg, repo)
+	if err := config.ValidateDelivery(delivery); err != nil {
+		return "", err
+	}
+	mirrorName := repo.Name
+	if mirrorName == "" {
+		mirrorName = project.Name
+	}
+	mirror := filepath.Join(home, "mirrors", project.Name, mirrorName+".git")
 	if err := os.MkdirAll(filepath.Dir(mirror), 0700); err != nil {
 		return "", err
 	}
@@ -75,18 +77,18 @@ func ensureRepositoryMirrorForDelivery(ctx context.Context, home string, project
 	}
 	defer lock.Close()
 	if _, err := os.Stat(filepath.Join(mirror, "HEAD")); os.IsNotExist(err) {
-		origin, err := gitOutput(ctx, project.Root, "remote", "get-url", "origin")
+		origin, err := gitOutput(ctx, repo.Root, "remote", "get-url", "origin")
 		if err != nil {
-			origin = project.Root
+			origin = repo.Root
 		}
-		if _, err := gitOutput(ctx, project.Root, "clone", "--bare", "--no-hardlinks", origin, mirror); err != nil {
+		if _, err := gitOutput(ctx, repo.Root, "clone", "--bare", "--no-hardlinks", origin, mirror); err != nil {
 			return "", err
 		}
 		if _, err := gitOutput(ctx, mirror, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"); err != nil {
 			return "", err
 		}
 		for _, key := range []string{"user.name", "user.email", "user.signingkey", "commit.gpgsign"} {
-			if value, err := gitOutput(ctx, project.Root, "config", "--local", "--get", key); err == nil {
+			if value, err := gitOutput(ctx, repo.Root, "config", "--local", "--get", key); err == nil {
 				if _, err := gitOutput(ctx, mirror, "config", key, value); err != nil {
 					return "", err
 				}
@@ -173,7 +175,7 @@ func removeMirrorPushHook(mirror string) error {
 		return err
 	}
 	if string(content) != mirrorPushHook {
-		return nil
+		return fmt.Errorf("mirror %s has a pre-push hook not written by Posse", mirror)
 	}
 	return os.Remove(path)
 }
@@ -191,8 +193,8 @@ while read -r local_ref local_sha remote_ref remote_sha; do
 done
 `
 
-func acquireSandbox(ctx context.Context, db *store.DB, project store.Project, task store.Task, home, _ string, setup []string, delivery string) (string, error) {
-	mirror, err := ensureRepositoryMirrorForDelivery(ctx, home, project, taskTargetBranch(project, task), delivery)
+func acquireSandbox(ctx context.Context, db *store.DB, project store.Project, task store.Task, home, _ string, setup []string) (string, error) {
+	mirror, err := ensureRepositoryMirror(ctx, home, project, projectRepoTarget(project), taskTargetBranch(project, task))
 	if err != nil {
 		return "", err
 	}

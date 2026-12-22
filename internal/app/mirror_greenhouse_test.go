@@ -13,7 +13,7 @@ import (
 func TestGreenhouseMigrationRemovesPosseMirrorHook(t *testing.T) {
 	fixture := newStartFixture(t)
 	ctx := context.Background()
-	mirror, err := ensureRepositoryMirror(ctx, fixture.home, fixture.project, fixture.project.DefaultBranch)
+	mirror, err := ensureRepositoryMirror(ctx, fixture.home, fixture.project, projectRepoTarget(fixture.project), fixture.project.DefaultBranch)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,10 +56,19 @@ func TestGreenhouseMigrationRemovesPosseMirrorHook(t *testing.T) {
 		}
 	}
 	t.Logf("Greenhouse hooks path: %s; entries: %v", hooks, entries)
-	if _, err := ensureRepositoryMirrorForDelivery(ctx, fixture.home, fixture.project, fixture.project.DefaultBranch, "greenhouse"); err != nil {
+	if _, err := ensureRepositoryMirror(ctx, fixture.home, fixture.project, projectRepoTarget(fixture.project), fixture.project.DefaultBranch); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(hook); !os.IsNotExist(err) {
 		t.Fatalf("Greenhouse mirror recreated Posse's pre-push hook: %v", err)
+	}
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ensureRepositoryMirror(ctx, fixture.home, fixture.project, projectRepoTarget(fixture.project), fixture.project.DefaultBranch); err == nil || !strings.Contains(err.Error(), "not written by Posse") {
+		t.Fatalf("Greenhouse mirror did not report a foreign hook: %v", err)
+	}
+	if info, err := os.Stat(hook); err != nil || info.Mode().Perm()&0o111 == 0 {
+		t.Fatalf("Greenhouse mirror removed the foreign hook: %v", err)
 	}
 }

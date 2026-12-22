@@ -244,7 +244,7 @@ func TestWorkspaceAdmissionFreezesSelectedMemberInput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	members, _, err := f.service.planTaskMembers(context.Background(), f.db, f.project, f.config(), brief, nil)
+	members, _, err := f.service.planTaskMembersWithChoice(context.Background(), f.db, f.project, f.config(), brief, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
