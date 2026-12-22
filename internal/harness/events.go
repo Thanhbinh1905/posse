@@ -114,18 +114,10 @@ func Map(source, name string, raw []byte) (kind, skill string) {
 }
 
 var usageLimit429 = regexp.MustCompile(`(?i)(?:\b(?:error|status|http)\b[^\n]{0,16}\b429\b|\b429\b[^\n]{0,16}\b(?:error|status|too many requests)\b|\(429\))`)
+var usageLimitEvidence = regexp.MustCompile(`(?i)(?:\b(?:hit|reached|exceeded|exhausted)\b[^\n]{0,40}\b(?:usage[ _]limit|quota|rate[ _]limit)\b|\b(?:usage[ _]limit|quota|rate[ _]limit)\b[^\n]{0,40}\b(?:reached|exceeded|exhausted|hit)\b|\busage_limit_reached\b|\brate_limit\b|\binsufficient_quota\b|\binsufficient credit\b|\bmodel_cooldown\b|\bbilling_error\b|\bpayment required\b|\bbilling\b[^\n]{0,40}\b(?:limit reached|error|payment required)\b)`)
 
 func isUsageLimit(message string) bool {
-	message = strings.ToLower(message)
-	if usageLimit429.MatchString(message) {
-		return true
-	}
-	for _, marker := range []string{"quota", "usage limit", "usage_limit", "rate limit", "rate_limit", "billing", "payment required", "insufficient credit", "insufficient_quota", "model_cooldown"} {
-		if strings.Contains(message, marker) {
-			return true
-		}
-	}
-	return false
+	return usageLimit429.MatchString(message) || usageLimitEvidence.MatchString(message)
 }
 
 func ProviderError(raw []byte) string {

@@ -24,7 +24,9 @@ func TestUsageLimitEventsRequireLimitEvidence(t *testing.T) {
 		want                  string
 	}{
 		{"pi", "agent_end", `{"messages":[{"role":"assistant","stopReason":"error","errorMessage":"stream error: stream disconnected before completion"}]}`, "provider_error"},
-		{"pi", "agent_end", `{"messages":[{"role":"assistant","stopReason":"error","errorMessage":"OpenAI API error (503): auth_unavailable: model_not_found"}]}`, "provider_error"},
+		{"pi", "agent_end", `{"messages":[{"role":"assistant","stopReason":"error","errorMessage":"OpenAI API error (503): auth_unavailable: no auth available; model_not_found (reset after 8m)"}]}`, "provider_error"},
+		{"pi", "agent_end", `{"messages":[{"role":"assistant","stopReason":"error","errorMessage":"quota configuration could not be loaded"}]}`, "provider_error"},
+		{"pi", "agent_end", `{"messages":[{"role":"assistant","stopReason":"error","errorMessage":"billing service unavailable"}]}`, "provider_error"},
 		{"pi", "agent_end", `{"messages":[{"role":"assistant","stopReason":"error","errorMessage":"Connection error: connect ECONNREFUSED 127.0.0.1:20128"}]}`, "provider_error"},
 		{"pi", "agent_end", `{"messages":[{"role":"assistant","stopReason":"error","errorMessage":"OAuth refresh failed (HTTP 400): invalid_grant"}]}`, "provider_error"},
 		{"pi", "agent_end", `{"messages":[{"role":"assistant","stopReason":"error","errorMessage":"You have hit your ChatGPT usage limit"}]}`, "usage_limit"},
