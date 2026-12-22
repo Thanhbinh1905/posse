@@ -188,9 +188,17 @@ func TestStaleRecordedIdsDoNotClaimAnotherPane(t *testing.T) {
 		t.Fatal("findAppPane matched a labeled pane by a stale id")
 	}
 	task.PaneID = "w1:p2"
-	if _, found := findTaskPane(adapter.snapshot.Panes, task); !found {
-		t.Fatal("an unlabeled pane inside the Sandbox with the recorded id was not found")
+	task.ContainmentMarker = "task-1"
+	adapter.snapshot.Panes[1].Label = task.PaneLabel
+	adapter.snapshot.Panes[1].Tokens = map[string]string{taskPaneOwnershipTokenKey: "task-2"}
+	if _, found := findTaskPane(adapter.snapshot.Panes, task); found {
+		t.Fatal("a pane with another Task's ownership token was found by its label and path")
 	}
+	adapter.snapshot.Panes[1].Tokens = nil
+	if _, found := findTaskPane(adapter.snapshot.Panes, task); !found {
+		t.Fatal("a labeled pane inside the Sandbox with the recorded id was not found")
+	}
+	adapter.snapshot.Panes[1].Label = ""
 	result, err := testService(t.TempDir(), adapter).verifyTaskPanesGone(context.Background(), project, task)
 	if err != nil {
 		t.Fatal(err)

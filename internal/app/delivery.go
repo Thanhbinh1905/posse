@@ -287,11 +287,13 @@ func (s *Service) submitClaimedMessage(ctx context.Context, db *store.DB, task s
 	// working agent has no state change that confirms its submission.
 	confirmTurn := false
 	check := func(snapshot herdr.Snapshot) error {
-		pane, found := findAppPane(snapshot.Panes, paneID, task.PaneLabel)
+		pane, found, err := s.findTaskPane(ctx, snapshot, task)
+		if err != nil {
+			return err
+		}
 		if !found || pane.PaneID != paneID {
 			return cli.Fail("message_not_ready", "").WithRetry(true)
 		}
-		var err error
 		pane, _, err = s.piCompactingPane(ctx, pane)
 		if err != nil {
 			return err

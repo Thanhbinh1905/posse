@@ -973,7 +973,7 @@ func (s *Service) taskStatus(ctx *axi.Context, args []string) error {
 	view["herdr_workspace_id"] = task.HerdrWorkspaceID
 	view["pane_id"] = task.PaneID
 	view["pr_url"] = task.PRURL
-	view["help"] = help
+	view["help"] = workerStatusHelp(workerReadOnly, help)
 	if err := ctx.Print(view); err != nil {
 		return err
 	}
@@ -987,6 +987,13 @@ func (s *Service) taskStatus(ctx *axi.Context, args []string) error {
 		}
 	}
 	return nil
+}
+
+func workerStatusHelp(workerReadOnly bool, help []any) []any {
+	if workerReadOnly {
+		return []any{"Use `posse signal` to report this Worker's state"}
+	}
+	return help
 }
 
 func noticeTaskID(ctx context.Context, db *store.DB, projectID, id int64) string {

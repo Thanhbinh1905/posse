@@ -472,6 +472,8 @@ Filesystem paths hold config, preferences, knowledge and transient Task files. T
 | Hidden | `posse _update-preflight` | `posse update` checks the downloaded binary before installation |
 | Hidden | `posse _pi-lead --launched` | The Pi Lead loader gets the path to the Notice receiver |
 
+`posse status` help names only commands the caller can run; Worker help may name `posse signal` or `posse brief`, never Lead commands.
+
 Every agent-facing command prints TOON only. Human output exists only on `up`, `down` and `update`.
 
 **Config keys (33).** Keys under `profiles.<name>`, `harness.<kind>` and `repositories.<member>` count once per key name.
