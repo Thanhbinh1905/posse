@@ -153,6 +153,9 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 		if err := requireGreenhouseRepositorySafe(project.Root); err != nil {
 			return cli.Fail("gh_failed", "repository is not safe for Greenhouse pipeline commits: "+err.Error(), "Use `delivery = pr` for this repository")
 		}
+		if err := validateGreenhouseTitle(brief.Title); err != nil {
+			return cli.Fail("brief_invalid", "title "+err.Error())
+		}
 	}
 	if project.Kind == store.ProjectKindRepo && brief.Type == "change" && mode != "local" && originHost(ctx.Context, project.Root) == "" {
 		return cli.Fail("git_failed", "Project "+project.Name+" has no origin remote to open a pull request against", "Add one with `git remote add origin <url>` and push "+project.DefaultBranch+", or remove `delivery: pr` from the Brief to Merge locally")
@@ -219,6 +222,9 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 	}
 	for _, member := range members {
 		if project.Kind == store.ProjectKindWorkspace && brief.Type == "change" && member.MergeMode == "greenhouse" {
+			if err := validateGreenhouseTitle(brief.Title); err != nil {
+				return cli.Fail("brief_invalid", "title "+err.Error())
+			}
 			if err := requireGreenhouseInstalled(home); err != nil {
 				return err
 			}
@@ -380,10 +386,10 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 		return err
 	}
 	plan = plan.Bind(taskIDString(sequence))
-	return s.launchAdmittedTask(ctx, db, home, project, cfg, task, taskID, sequence, intent, plan, brief, resolution, mode, name, members, true)
+	return s.launchAdmittedTask(ctx, db, home, project, cfg, task, taskID, sequence, intent, plan, brief, resolution, mode, name, members, true, false)
 }
 
-func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string, project store.Project, cfg config.Config, task store.Task, taskID int64, sequence int, intent store.Action, plan store.Plan, brief dispatch.Brief, resolution dispatch.Resolution, mode, name string, members []taskMember, report bool) error {
+func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string, project store.Project, cfg config.Config, task store.Task, taskID int64, sequence int, intent store.Action, plan store.Plan, brief dispatch.Brief, resolution dispatch.Resolution, mode, name string, members []taskMember, report, requeue bool) error {
 	if err := workerConfinementRequired(cfg.Sandbox.Confine); err != nil {
 		_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, err.Error())
 		return err
@@ -394,8 +400,7 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 		scratchPath, createErr = ensureTaskScratchForTask(ctx.Context, db, home, project, task)
 		return createErr
 	}); err != nil {
-		_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, err.Error())
-		return err
+		return s.failLaunchStep(ctx.Context, db, home, project, task, intent, members, requeue, err)
 	}
 	worktreeLabel := task.PaneLabel
 	workerCount, err := db.ActiveWorkerCount(ctx.Context, project.ID)
@@ -417,8 +422,7 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 		return acquireErr
 	})
 	if err != nil {
-		_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, err.Error())
-		return err
+		return s.failLaunchStep(ctx.Context, db, home, project, task, intent, members, requeue, err)
 	}
 	var opened openedTab
 	err = s.runActionStep(ctx.Context, db, intent, "pane.open", func() error {
@@ -1068,9 +1072,9 @@ func workerProtocol(home string, project store.Project, task store.Task, brief d
 	}
 	if greenhouseDelivery {
 		target := taskTargetBranch(project, task)
-		work += "\n\nGreenhouse delivery: " + greenhousePipelineSteps(target) + " Then run `posse signal done \"<summary>\" --pr <delivery.pr_url>`; Posse merges exactly that head. Do not use `posse publish` or `--head`."
+		work += "\n\nGreenhouse delivery: " + greenhousePipelineSteps(target, brief.Title, greenhouseIssueLines(brief, project.Name, true)) + " Then run `posse signal done \"<summary>\" --pr <delivery.pr_url>`; Posse merges exactly that head. Do not use `posse publish` or `--head`."
 	}
-	greenhouseMembers := workspaceGreenhouseProtocol(project, task, members)
+	greenhouseMembers := workspaceGreenhouseProtocol(project, task, brief, members)
 	work += greenhouseMembers
 	if task.Type == "change" {
 		work += "\n\nScope: this Task's changes hold only what Done when needs, and every hunk traces to a Done when item. Put any bug, cleanup or refactor you notice outside that scope in a `friction:` note or a proposed follow-up issue; never fix it on this branch. Before every publish or `done` Signal, read `git diff <base>...HEAD` and revert any hunk that serves no Done when item, including debug prints, whitespace and docstring churn. Review records such a hunk as a P1 finding."
@@ -1121,24 +1125,61 @@ func workerProtocol(home string, project store.Project, task store.Task, brief d
 	return protocol + "\n"
 }
 
-func greenhousePipelineSteps(target string) string {
-	return "after committing the change, run `greenhouse axi inspect`. If a previous run for this branch has a different target, discard that run with AXI `discard` before starting a new one. Fetch the target with `git fetch origin " + target + "`, then start the pipeline with `greenhouse axi pipeline --intent '<change and Done when>' --target origin/" + target + " --wait 8m`. Continue a running pipeline with `greenhouse axi watch --stream <stream> --after <sequence> --wait 1m`; use its snapshot as authoritative. When a decision parks, inspect it with `greenhouse axi inspect`, send the findings word for word in a `posse signal ask` to the Lead, and answer the gate with the Lead's reply using `greenhouse axi decide`. Do not commit while the run is active. A raw AXI request needs `version`, `op`, `run_id`, `input_id`, `gate_id` (also when it is `none`), `expected` (the token) and a new `action_id`. After a new commit, replace the settled run with `" + greenhouseRequestCommand("new") + "`. Right after `new`, `greenhouse axi inspect` shows `rules_ready: false` and `required rules unresolved`. This is normal: the next step is `greenhouse axi pipeline` with the intent and target, which resolves the rules. After a failed stage without a new commit, run that stage again with `" + greenhouseRequestCommand("rerun") + "`. Follow every repair and re-review until the run reaches `ci-ready`. If Greenhouse fails or needs recovery, run `posse signal fail` with its reason; do not work around the failed run. Before handback, verify `greenhouse axi inspect --run <run-id>` reports `ci-ready` and current delivery. If `run.candidate` differs from `run.submitted.head`, hand it back with `" + greenhouseRequestCommand("handback") + "`. Then push the exact Task branch head with `git push origin HEAD:refs/heads/<task-branch>`; do not create another PR. Verify the Task branch and origin point to `run.candidate`, and the Greenhouse PR and required checks still name that head."
+func greenhousePipelineSteps(target, title string, issueLines []string) string {
+	intent := "<change and Done when>"
+	if len(issueLines) > 0 {
+		intent += "; " + strings.Join(issueLines, "; ")
+	}
+	return "after committing the change, run `greenhouse axi inspect`. If a previous run for this branch has a different target, discard that run with AXI `discard` before starting a new one. Fetch the target with `git fetch origin " + target + "`, then start the pipeline with `greenhouse axi pipeline --intent '" + intent + "' --title " + shellQuote(title) + " --target origin/" + target + " --wait 8m`. Continue a running pipeline with `greenhouse axi watch --stream <stream> --after <sequence> --wait 1m`; use its snapshot as authoritative. When a decision parks, inspect it with `greenhouse axi inspect`, send the findings word for word in a `posse signal ask` to the Lead, and answer the gate with the Lead's reply using `greenhouse axi decide`. Do not commit while the run is active. A raw AXI request needs `version`, `op`, `run_id`, `input_id`, `gate_id` (also when it is `none`), `expected` (the token) and a new `action_id`. After a new commit, replace the settled run with `" + greenhouseRequestCommand("new") + "`. Right after `new`, `greenhouse axi inspect` shows `rules_ready: false` and `required rules unresolved`. This is normal: the next step is `greenhouse axi pipeline` with the intent and target, which resolves the rules. After a failed stage without a new commit, run that stage again with `" + greenhouseRequestCommand("rerun") + "`. Follow every repair and re-review until the run reaches `ci-ready`. If Greenhouse fails or needs recovery, run `posse signal fail` with its reason; do not work around the failed run. Before handback, verify `greenhouse axi inspect --run <run-id>` reports `ci-ready` and current delivery. If `run.candidate` differs from `run.submitted.head`, hand it back with `" + greenhouseRequestCommand("handback") + "`. Then push the exact Task branch head with `git push origin HEAD:refs/heads/<task-branch>`; do not create another PR. Verify the Task branch and origin point to `run.candidate`, and the Greenhouse PR and required checks still name that head."
 }
 
-func workspaceGreenhouseProtocol(project store.Project, task store.Task, members []taskMember) string {
+var greenhouseTitlePattern = regexp.MustCompile(`^[a-z][a-z0-9-]*(\([a-zA-Z0-9._/-]+\))?!?: \S.*$`)
+
+func validateGreenhouseTitle(title string) error {
+	if len(title) > 200 {
+		return errors.New("must be at most 200 bytes, for example `fix(delivery): update task title`")
+	}
+	if strings.ContainsAny(title, "\r\n") {
+		return errors.New("must not contain CR or LF, for example `fix(delivery): update task title`")
+	}
+	if strings.TrimSpace(title) != title {
+		return errors.New("must not have leading or trailing whitespace, for example `fix(delivery): update task title`")
+	}
+	if !utf8.ValidString(title) || strings.ContainsRune(title, '\x00') {
+		return errors.New("must contain valid text, for example `fix(delivery): update task title`")
+	}
+	if !greenhouseTitlePattern.MatchString(title) {
+		return errors.New("must match `type(scope): description` conventional-commit form, for example `fix(delivery): update task title`")
+	}
+	return nil
+}
+
+func greenhouseIssueLines(brief dispatch.Brief, member string, onlyMember bool) []string {
+	lines := issueLinkLines(brief, member)
+	if onlyMember {
+		lines = append(lines, issueLinkLines(brief, "")...)
+	}
+	return lines
+}
+
+func workspaceGreenhouseProtocol(project store.Project, task store.Task, brief dispatch.Brief, members []taskMember) string {
 	if project.Kind != store.ProjectKindWorkspace || task.Type != "change" {
 		return ""
 	}
 	var names []string
+	var steps []string
 	for _, member := range members {
-		if member.MergeMode == "greenhouse" {
-			names = append(names, fmt.Sprintf("`%s/` (`--pr` name `%s`, target `%s`)", member.Path, member.Name, defaultValue(member.TargetBranch, member.DefaultBranch)))
+		if member.MergeMode != "greenhouse" {
+			continue
 		}
+		names = append(names, fmt.Sprintf("`%s/` (`--pr` name `%s`, target `%s`)", member.Path, member.Name, defaultValue(member.TargetBranch, member.DefaultBranch)))
+		issueLines := greenhouseIssueLines(brief, member.Name, len(brief.Repos) == 1 && brief.Repos[0] == member.Name)
+		steps = append(steps, fmt.Sprintf("For `%s/`, run these steps inside its folder, with its target as `<target>`: %s", member.Path, greenhousePipelineSteps("<target>", brief.Title, issueLines)))
 	}
 	if len(names) == 0 {
 		return ""
 	}
-	return "\n\nGreenhouse members: " + strings.Join(names, ", ") + ". Greenhouse opens the PR of each one; do not use `posse publish` for them. For each one you changed, run these steps inside its folder, with its target as `<target>`: " + greenhousePipelineSteps("<target>") + " The push in these steps is the only direct push allowed. When every changed member is delivered, run `posse signal done \"<summary>\"` once, with one `--pr <member>=<delivery.pr_url>` per changed Greenhouse member; Posse merges exactly those heads."
+	return "\n\nGreenhouse members: " + strings.Join(names, ", ") + ". Greenhouse opens the PR of each one; do not use `posse publish` for them. " + strings.Join(steps, " ") + " The push in these steps is the only direct push allowed. When every changed member is delivered, run `posse signal done \"<summary>\"` once, with one `--pr <member>=<delivery.pr_url>` per changed Greenhouse member; Posse merges exactly those heads."
 }
 
 func workspaceProtocol(project store.Project, members []taskMember, rootContext string) string {
@@ -1960,7 +2001,7 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 	}
 	intent, err := s.startTaskActionWithInitialStep(ctx, db, project.ID, task.ID, "relaunch", marshalJSON(payload), "started", limitID)
 	if err != nil {
-		return failure(cli.Fail("intent_active", "Task already has an unfinished command: "+err.Error()).WithRetry(true))
+		return failure(actionStartFailure(err))
 	}
 	defer func() { _ = db.FinishAction(ctx, intent.ID, intent.ProcessID) }()
 	track := func(step string, action func() error) error { return s.runActionStep(ctx, db, intent, step, action) }
@@ -2233,14 +2274,6 @@ func relaunchBody(task store.Task, gitStateReport string, messages []store.Messa
 
 func relaunchSandboxLine(task store.Task) string {
 	return "Current Sandbox path: `" + task.WorktreePath + "`. Any earlier Sandbox path in this session is stale.\n"
-}
-
-func relaunchInstructions(gitStateReport string, messageSets ...[]store.Message) []byte {
-	var messages []store.Message
-	if len(messageSets) > 0 {
-		messages = messageSets[0]
-	}
-	return relaunchText("You were interrupted. Re-read `launch.md`, inspect `git status` and `git log`, continue the Task, and report with `posse signal`.\n", gitStateReport, messages)
 }
 
 func relaunchText(text, gitStateReport string, messages []store.Message) []byte {
@@ -2584,7 +2617,7 @@ func (s *Service) relaunchNeverStarted(ctx context.Context, db *store.DB, home s
 	}
 	intent, err := s.startTaskAction(ctx, db, project.ID, task.ID, "start")
 	if err != nil {
-		return failure(cli.Fail("intent_active", "Task already has an unfinished command: "+err.Error()).WithRetry(true))
+		return failure(actionStartFailure(err))
 	}
 	defer func() { _ = db.FinishAction(ctx, intent.ID, intent.ProcessID) }()
 	_, brief, err := frozenTaskBrief(task, plan)
@@ -2604,7 +2637,7 @@ func (s *Service) relaunchNeverStarted(ctx context.Context, db *store.DB, home s
 		return failure(err)
 	}
 	resolution := dispatch.Resolution{Profile: plan.Launch.ProfileName, Resolved: plan.Launch.Profile, Rule: plan.Launch.DispatchRule}
-	if err := s.launchAdmittedTask(&axi.Context{Context: ctx}, db, home, project, cfg, task, task.ID, task.Seq, intent, *plan, brief, resolution, plan.Delivery, task.ShortName, members, false); err != nil {
+	if err := s.launchAdmittedTask(&axi.Context{Context: ctx}, db, home, project, cfg, task, task.ID, task.Seq, intent, *plan, brief, resolution, plan.Delivery, task.ShortName, members, false, false); err != nil {
 		return failure(err)
 	}
 	task, err = db.TaskByID(ctx, project.ID, task.ID)

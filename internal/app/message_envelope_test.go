@@ -19,8 +19,4 @@ func TestDeliveryEnvelopeQuotesUntrustedContent(t *testing.T) {
 	if err := json.Unmarshal([]byte(strings.TrimPrefix(lines[1], "body: ")), &decoded); err != nil || decoded != body {
 		t.Fatalf("body changed: %q, %v", decoded, err)
 	}
-	wake := noticeEnvelope([]store.Notice{{ID: 7}}, []string{"t11"}, body)
-	if !strings.HasPrefix(wake, "[posse | Posse -> Lead t11 | notice #7]\nbody: ") || strings.Count(wake, "\n") != 1 {
-		t.Fatalf("Notice could forge envelope: %q", wake)
-	}
 }

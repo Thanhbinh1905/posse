@@ -111,7 +111,7 @@ func (s *Service) publish(out *axi.Context, args []string) (returnErr error) {
 	}
 	intent, err := s.startTaskAction(out.Context, db, project.ID, task.ID, "publish")
 	if err != nil {
-		return cli.Fail("intent_active", "Task already has an unfinished command: "+err.Error()).WithRetry(true)
+		return actionStartFailure(err)
 	}
 	defer func() {
 		if err := db.FinishAction(out.Context, intent.ID, intent.ProcessID); returnErr == nil && err != nil {

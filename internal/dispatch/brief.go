@@ -715,10 +715,6 @@ func setAutonomy(result *briefAutonomy, key, value string) error {
 	return nil
 }
 
-func ValidateTightening(brief Brief, mode string, autonomy config.Autonomy) (string, config.Autonomy, error) {
-	return ResolveDelivery(brief, mode, autonomy, false)
-}
-
 // ResolveDelivery separates workflow preferences from grants. Consent permits
 // lighter delivery, never additional review-decision or merge authority.
 func ResolveDelivery(brief Brief, mode string, autonomy config.Autonomy, userChoice bool) (string, config.Autonomy, error) {

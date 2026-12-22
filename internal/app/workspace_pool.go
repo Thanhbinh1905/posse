@@ -21,13 +21,6 @@ var errSandboxDefaultRefUnavailable = errors.New("no safe local default ref is a
 // gains its first commit.
 const unbornIdleBranch = "posse/unborn"
 
-func sandboxDefaultRef(ctx context.Context, target repoTarget) (string, bool) {
-	if _, err := gitOutput(ctx, target.Root, "remote", "get-url", "origin"); err == nil {
-		return "refs/remotes/origin/" + target.DefaultBranch, true
-	}
-	return "refs/heads/" + target.DefaultBranch, false
-}
-
 // resetUnbornWorktree empties a worktree of a repository whose default branch
 // has no commit and leaves it on the unborn branch named branch.
 func resetUnbornWorktree(ctx context.Context, path, branch, clean string) error {

@@ -34,7 +34,7 @@ var failures = map[string]failure{
 	"discard_needs_quote":        {"I2", "Discard needs the User's words", "Ask the User, then repeat with `--quote`"},
 	"sandbox_exists":             {"I3", "The Task branch is already in use", "Use the existing Sandbox or choose a fresh branch"},
 	"lead_exists":                {"I3", "A Lead already owns the Project or workspace", "Use the existing Lead pane shown by `posse up --all`"},
-	"skills_unused":              {"I4", "Required skills have not run", "Invoke the named skills, then repeat `posse signal done`"},
+	"skills_unused":              {"I4", "Configured skills have not run", "Invoke each named skill once before done. If a skill does not apply, read it, state why you stopped in the done summary, then repeat `posse signal done`"},
 	"usage":                      {"", "Invalid command arguments", "Run `posse <command> --help` and correct the arguments"},
 	"brief_invalid":              {"", "Invalid Task input", "Correct the named field in the Brief or Report and retry"},
 	"config_invalid":             {"", "Invalid configuration", "Correct the named key with `posse config set` and retry"},

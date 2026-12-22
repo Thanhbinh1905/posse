@@ -3,7 +3,6 @@ package app
 import (
 	"encoding/json"
 	"fmt"
-	"strings"
 
 	"github.com/thanhbinh1905/posse/internal/store"
 )
@@ -21,15 +20,4 @@ func deliveryEnvelope(from, to, task, purpose, ids, body string) string {
 
 func workerInstruction(task store.Task, message store.Message) string {
 	return deliveryEnvelope("Lead", "Worker", taskIDString(task.Seq), "instruction", fmt.Sprint(message.ID), message.Body)
-}
-
-func noticeEnvelope(notices []store.Notice, tasks []string, body string) string {
-	ids := make([]string, 0, len(notices))
-	for _, notice := range notices {
-		ids = append(ids, fmt.Sprint(notice.ID))
-	}
-	if len(tasks) == 0 {
-		tasks = []string{"project"}
-	}
-	return deliveryEnvelope("Posse", "Lead", strings.Join(tasks, ","), "notice", strings.Join(ids, ","), body)
 }

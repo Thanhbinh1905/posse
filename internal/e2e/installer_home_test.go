@@ -18,7 +18,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
@@ -94,10 +93,6 @@ done
 	if contents, err := os.ReadFile(pointer); err != nil || string(contents) != data+"\n" {
 		t.Fatalf("home pointer = %q %v", contents, err)
 	}
-	configured, err := config.ConfiguredSkills(filepath.Join(data, "config.toml"))
-	if err != nil || len(config.MissingRecommendedSkills(configured)) != 0 {
-		t.Fatalf("fresh install config lacks the recommended skills: %v %v", configured, err)
-	}
 	if _, err := os.Stat(filepath.Join(root, "home", ".posse")); !os.IsNotExist(err) {
 		t.Fatalf("install wrote the legacy ~/.posse: %v", err)
 	}
@@ -164,7 +159,7 @@ done
 
 	binary := filepath.Join(prefix, "posse")
 	brief := filepath.Join(root, "change.md")
-	if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: First change\ndone_when: change verified\n---\nMake a change.\n"), 0o600); err != nil {
+	if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: fix(installer): verify first change\ndone_when: change verified\n---\nMake a change.\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if output := runPosse(t, binary, repo, leadEnv, "start", "--brief", brief, "--name", "first-change"); !strings.Contains(output, "state: active") {
