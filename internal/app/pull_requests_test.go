@@ -490,7 +490,7 @@ func TestTeardownRemovesExactMergedNoMistakesBranch(t *testing.T) {
 		t.Fatal(err)
 	}
 	result, err := fixture.service.teardownTask(ctx, fixture.db, fixture.project, cfg, task, false, "")
-	if err != nil || !result.BranchRemoved {
+	if err != nil {
 		t.Fatalf("Teardown did not remove the exact merged no-mistakes branch: result=%#v err=%v", result, err)
 	}
 	if _, err := gitOutput(ctx, fixture.repo, "rev-parse", "--verify", "refs/heads/"+task.Branch); !isMissingGitRef(err) {

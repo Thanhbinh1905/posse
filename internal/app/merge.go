@@ -926,8 +926,7 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 					return nil
 				}
 			}
-			var removeErr error
-			result.BranchRemoved, removeErr = s.removeWorkspaceBranches(ctx, db, project, task, tips)
+			_, removeErr := s.removeWorkspaceBranches(ctx, db, project, task, tips)
 			return removeErr
 		})
 		if err != nil {
@@ -945,11 +944,10 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 					return err
 				}
 				if sha != "" {
-					removed, err := removeTaskBranch(ctx, db, project, task, intent.ID, ref, sha)
+					_, err = removeTaskBranch(ctx, db, project, task, intent.ID, ref, sha)
 					if err != nil {
 						return err
 					}
-					result.BranchRemoved = removed
 				}
 				return nil
 			})
@@ -1010,11 +1008,10 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 						}
 					}
 					if merged {
-						removed, err := removeTaskBranch(ctx, db, project, task, intent.ID, ref, sha)
+						_, err := removeTaskBranch(ctx, db, project, task, intent.ID, ref, sha)
 						if err != nil {
 							return err
 						}
-						result.BranchRemoved = removed
 					}
 				}
 				return nil
