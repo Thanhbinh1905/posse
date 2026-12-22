@@ -40,14 +40,15 @@ A test may be quarantined only while an open GitHub issue assigned to a named ow
 
 ## Run the full race suite in a Worker
 
-On Linux with a systemd user manager, run this from the repo root:
+Run this from the repo root:
 
 ```sh
-systemd-run --user --scope -p TasksMax=400 -p MemoryMax=6G \
-  env GOMAXPROCS=4 go test -race -p 2 -parallel 2 -count=1 -timeout 35m ./...
+env GOMAXPROCS=4 go test -race -p 2 -parallel 2 -count=1 -timeout 35m ./...
 ```
 
-`-p` limits concurrent package builds and test binaries. `-parallel` limits tests that use `t.Parallel` within each binary. `GOMAXPROCS` also limits how many subprocesses the unfiltered `internal/app` suite starts. Keep all three limits: the scope counts threads and subprocesses, not just package test binaries.
+A confined Worker cannot reach the systemd user manager. Outside a Worker, prefix the command with `systemd-run --user --scope -p TasksMax=400 -p MemoryMax=6G` to also cap threads and memory.
+
+`-p` limits concurrent package builds and test binaries. `-parallel` limits tests that use `t.Parallel` within each binary. `GOMAXPROCS` also limits how many subprocesses the unfiltered `internal/app` suite starts. Keep all three limits: `TasksMax` counts threads and subprocesses, not just package test binaries.
 
 ## Codex memory regression
 
