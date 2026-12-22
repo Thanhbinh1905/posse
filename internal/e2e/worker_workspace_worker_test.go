@@ -59,7 +59,7 @@ func TestWorkspaceProjectWorkerUsesOrderedSubworkspaceAndTeardown(t *testing.T) 
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	for _, setting := range [][2]string{{"repositories.backend.delivery", "greenhouse"}, {"max_workers", "1"}} {
+	for _, setting := range [][2]string{{"delivery", "greenhouse"}, {"max_workers", "1"}} {
 		if output := runPosse(t, f.binary, workspaceRoot, f.leadEnv, "config", "set", setting[0], setting[1], "--project", "stack"); !strings.Contains(output, setting[1]) {
 			t.Fatalf("configure %s: %s", setting[0], output)
 		}
@@ -148,11 +148,29 @@ func TestWorkspaceProjectWorkerUsesOrderedSubworkspaceAndTeardown(t *testing.T) 
 		t.Fatalf("initial greenhouse Workspace start left an executable mirror hook: %v", err)
 	}
 	originalWorkspaceID := task.HerdrWorkspaceID
+	refusalBrief := filepath.Join(f.root, "workspace-refusal.md")
+	if err := os.WriteFile(refusalBrief, []byte("---\ntype: change\ntitle: fix(test): reject incompatible workspace delivery\ndone_when: incompatible workspace delivery is refused\ndelivery: greenhouse\nrepos: [backend]\n---\nWait.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, delivery := range []string{"pr", "local"} {
+		if output := runPosse(t, f.binary, workspaceRoot, f.leadEnv, "config", "set", "repositories.backend.delivery", delivery, "--project", "stack"); !strings.Contains(output, delivery) {
+			t.Fatalf("configure member for %s delivery: %s", delivery, output)
+		}
+		runPosseExpectingFailure(t, f, workspaceRoot, leadEnv, "member backend is configured for "+delivery+" delivery", "start", "--brief", refusalBrief, "--name", "workspace-"+delivery+"-refusal", "--queue")
+	}
+	for _, setting := range [][2]string{{"delivery", "local"}, {"repositories.backend.delivery", "greenhouse"}} {
+		if output := runPosse(t, f.binary, workspaceRoot, f.leadEnv, "config", "set", setting[0], setting[1], "--project", "stack"); !strings.Contains(output, setting[1]) {
+			t.Fatalf("configure %s: %s", setting[0], output)
+		}
+	}
 	secondBrief := filepath.Join(f.root, "workspace-worker-second.md")
 	if err := os.WriteFile(secondBrief, []byte("---\ntype: change\ntitle: fix(test): workspace worker second\ndone_when: workspace workers stay grouped\nrepos: [backend]\n---\nWait.\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	output = runPosse(t, f.binary, workspaceRoot, leadEnv, "start", "--brief", secondBrief, "--name", "workspace-worker-second", "--queue")
+	if !strings.Contains(output, "task: t2\n") || !strings.Contains(output, "state: queued\n") {
+		t.Fatalf("queued Workspace Task output = %q, want task: t2 with state: queued", output)
+	}
 	queuedDB, err := store.OpenReadOnly(f.home)
 	if err != nil {
 		t.Fatal(err)

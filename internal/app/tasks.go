@@ -234,7 +234,7 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 			if err := requireGreenhouseMember(ctx.Context, cfg, member.repoTarget); err != nil {
 				return err
 			}
-			if delivery := mirrorDelivery(project, cfg, member.repoTarget); delivery != "greenhouse" {
+			if delivery := mirrorDelivery(ctx.Context, project, cfg, member.repoTarget); delivery != "greenhouse" {
 				return cli.Fail("brief_invalid", "member "+member.Name+" is configured for "+delivery+" delivery, whose push hook Greenhouse refuses", "Set repositories."+member.Name+".delivery to greenhouse, or remove `delivery: greenhouse` from the Brief")
 			}
 		}
