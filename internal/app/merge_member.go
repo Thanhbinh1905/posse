@@ -290,7 +290,7 @@ func (s *Service) raiseMergeReady(ctx context.Context, db *store.DB, project sto
 				continue
 			}
 			observation, err := memberObservation(ctx, db, task, m)
-			if err != nil || !observationReady(observation, m.task.PRURL, m.head) || observation.MergedInto != taskTargetBranch(m.project, m.task) {
+			if err != nil || !observationReady(observation, m.task.PRURL, m.head) || observation.MergedInto == "" || observation.MergedInto != taskTargetBranch(m.project, m.task) {
 				ready = false
 				break
 			}
