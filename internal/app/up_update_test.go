@@ -21,7 +21,6 @@ import (
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
-	"github.com/thanhbinh1905/posse/internal/store"
 )
 
 func upReleaseFixture(t *testing.T, script string) (home, binary, url string, closeServer func(), requests *int) {
@@ -183,10 +182,7 @@ func TestUpDeclineAndNonInteractiveDoNotInstallEvenWithYes(t *testing.T) {
 func TestUpDoesNotOfferUpdateInsideExistingLeadTurn(t *testing.T) {
 	home, binary, url, closeServer, requests := upReleaseFixture(t, "#!/bin/sh\nexit 0\n")
 	defer closeServer()
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := openStore(t, home)
 	project, err := db.CreateProject(context.Background(), "demo", home, "main")
 	if err != nil {
 		t.Fatal(err)

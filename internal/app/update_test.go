@@ -182,10 +182,7 @@ func TestUpdateNeverInstallsInsideLeadTurn(t *testing.T) {
 	server, url := fakeRelease(t, strings.Repeat("0", 64))
 	defer server.Close()
 	home := t.TempDir()
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := openStore(t, home)
 	project, err := db.CreateProject(context.Background(), "demo", home, "main")
 	if err != nil {
 		t.Fatal(err)
@@ -208,10 +205,7 @@ func TestUpdateFromUserShellPaneReachesReleaseVerification(t *testing.T) {
 	server, url := fakeRelease(t, strings.Repeat("0", 64))
 	defer server.Close()
 	home := t.TempDir()
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := openStore(t, home)
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -260,10 +254,7 @@ func TestUpdateRejectsAgentAndUnverifiedHerdrPanes(t *testing.T) {
 
 func TestUpdateNeverInstallsInsideWorkerTurn(t *testing.T) {
 	home := t.TempDir()
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := openStore(t, home)
 	project, err := db.CreateProject(context.Background(), "demo", home, "main")
 	if err != nil {
 		t.Fatal(err)
@@ -315,11 +306,7 @@ func TestUpdateNoticeOncePerReleaseAndDailyCache(t *testing.T) {
 	}))
 	defer server.Close()
 	home := t.TempDir()
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db := openStore(t, home)
 	project, err := db.CreateProject(context.Background(), "demo", home, "main")
 	if err != nil {
 		t.Fatal(err)
@@ -349,11 +336,7 @@ func TestAvailableUpdateDoesNotFetchWithColdCache(t *testing.T) {
 	}))
 	defer server.Close()
 	home := t.TempDir()
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db := openStore(t, home)
 	project, err := db.CreateProject(context.Background(), "demo", home, "main")
 	if err != nil {
 		t.Fatal(err)
@@ -470,10 +453,7 @@ func TestUpdateFromUserShellPaneBacksUpAndAtomicallyInstallsVerifiedArchive(t *t
 	if err := writeSetupManifest(filepath.Join(home, setupManifestName), setupManifest{Binary: binaryPath, Version: "0.1.0"}); err != nil {
 		t.Fatal(err)
 	}
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := openStore(t, home)
 	project, err := db.CreateProject(context.Background(), "demo", home, "main")
 	if err != nil {
 		t.Fatal(err)
@@ -546,12 +526,8 @@ func TestUpdateFromUserShellPaneBacksUpAndAtomicallyInstallsVerifiedArchive(t *t
 
 func TestReadOnlyDatabaseCanVacuumIntoPreUpdateBackup(t *testing.T) {
 	home := t.TempDir()
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.Close()
-	db, err = store.OpenReadOnly(home)
+	openStore(t, home).Close()
+	db, err := store.OpenReadOnly(home)
 	if err != nil {
 		t.Fatal(err)
 	}

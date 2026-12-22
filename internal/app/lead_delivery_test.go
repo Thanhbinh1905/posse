@@ -408,10 +408,8 @@ func TestStopPaneAgentLeavesAShellPaneAlone(t *testing.T) {
 }
 
 func TestUpCodexExecsWithItsOpeningPromptAndTypesNothing(t *testing.T) {
-	root := t.TempDir()
-	repo := filepath.Join(root, "repo")
-	initRepo(t, repo)
-	home := filepath.Join(root, "posse")
+	repo, home := newTestRepo(t)
+	root := filepath.Dir(home)
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		t.Fatal(err)
 	}

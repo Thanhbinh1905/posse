@@ -177,6 +177,35 @@ func initRepo(t *testing.T, root string) {
 	gitTest(t, root, "commit", "-m", "initial")
 }
 
+func openStore(t *testing.T, home string) *store.DB {
+	t.Helper()
+	db, err := store.Open(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return db
+}
+
+func newTestRepo(t *testing.T) (repo, home string) {
+	t.Helper()
+	root := t.TempDir()
+	repo = filepath.Join(root, "repo")
+	initRepo(t, repo)
+	return repo, filepath.Join(root, "posse")
+}
+
+func newShopProject(t *testing.T) (repo, home string, db *store.DB, project store.Project) {
+	t.Helper()
+	repo, home = newTestRepo(t)
+	db = openStore(t, home)
+	project, err := db.CreateProject(t.Context(), "shop", repo, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return repo, home, db, project
+}
+
 func gitTest(t *testing.T, cwd string, args ...string) string {
 	t.Helper()
 	command := exec.Command("git", append([]string{"-C", cwd}, args...)...)

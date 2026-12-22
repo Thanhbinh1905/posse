@@ -41,10 +41,7 @@ func TestStartRejectsUnbornWorkspaceMemberBeforeAdmissionOnOldGit(t *testing.T) 
 	if err != nil || detected.Kind != store.ProjectKindWorkspace {
 		t.Fatalf("detect Workspace = %#v, %v", detected, err)
 	}
-	db, err := store.Open(fixture.home)
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := openStore(t, fixture.home)
 	project, err := registerDetected(context.Background(), db, detected)
 	if err == nil {
 		err = db.SetProjectLead(context.Background(), project.ID, "w1", "w1:p1", "posse:stack:lead")
@@ -76,11 +73,7 @@ func TestStartRejectsUnbornWorkspaceMemberBeforeAdmissionOnOldGit(t *testing.T) 
 	cli := service.CLI()
 	cli.Out, cli.ErrOut = output, output
 	requireFailureCode(t, cli.Run([]string{"start", "--brief", fixture.brief, "--name", "workspace-git-check"}) != 0, output.String(), "git_failed")
-	db, err = store.Open(fixture.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db = openStore(t, fixture.home)
 	if tasks, err := db.Tasks(context.Background(), project.ID, true); err != nil || len(tasks) != 0 {
 		t.Fatalf("unsupported Git created Tasks: %#v, %v", tasks, err)
 	}
@@ -320,10 +313,7 @@ func TestStartRejectsInvalidOptionalDisplayName(t *testing.T) {
 	repo := filepath.Join(root, "repo")
 	initRepo(t, repo)
 	home := filepath.Join(root, "home")
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := openStore(t, home)
 	if _, err := db.CreateProject(context.Background(), "shop", repo, "main"); err != nil {
 		t.Fatal(err)
 	}
@@ -425,10 +415,7 @@ default = "claude"
 	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte(configText), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	db, err := store.Open(fixture.home)
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := openStore(t, fixture.home)
 	if _, err := db.CreateTask(context.Background(), fixture.project.ID, store.Task{Seq: 1, Type: "change", Title: "Existing Worker", ShortName: "existing-worker", State: store.StateActive, MergeMode: "local"}); err != nil {
 		t.Fatal(err)
 	}
@@ -441,11 +428,7 @@ default = "claude"
 	if code := cli.Run([]string{"start", "--brief", fixture.brief, "--name", "launch-probe", "--queue"}); code != 0 {
 		t.Fatalf("queued start exit=%d output=%s", code, output.String())
 	}
-	db, err = store.Open(fixture.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db = openStore(t, fixture.home)
 	tasks, err := db.Tasks(context.Background(), fixture.project.ID, true)
 	if err != nil || len(tasks) != 2 {
 		t.Fatalf("Tasks=%#v err=%v", tasks, err)
@@ -499,10 +482,7 @@ func TestConcurrentQueuedLaunchAndListTolerateAgentRegistrationRace(t *testing.T
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	db, err := store.Open(fixture.home)
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := openStore(t, fixture.home)
 	activeID, err := db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 1, Type: "change", Title: "Current Worker", ShortName: "current-worker", State: store.StateActive})
 	if err != nil {
 		t.Fatal(err)
@@ -516,11 +496,7 @@ func TestConcurrentQueuedLaunchAndListTolerateAgentRegistrationRace(t *testing.T
 	if code := cli.Run([]string{"start", "--brief", fixture.brief, "--name", "race-probe", "--queue"}); code != 0 {
 		t.Fatalf("queue admission exit=%d output=%s", code, output.String())
 	}
-	db, err = store.Open(fixture.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db = openStore(t, fixture.home)
 	queued, err := db.Task(ctx, fixture.project.ID, "t2")
 	if err != nil {
 		t.Fatal(err)
@@ -651,10 +627,7 @@ func TestQueuedTaskWaitsForHarnessAndResumesAfterPathRepair(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte(configText), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	db, err := store.Open(fixture.home)
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := openStore(t, fixture.home)
 	activeID, err := db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 1, Type: "change", Title: "Current Worker", ShortName: "current-worker", State: store.StateActive})
 	if err != nil {
 		t.Fatal(err)
@@ -668,11 +641,7 @@ func TestQueuedTaskWaitsForHarnessAndResumesAfterPathRepair(t *testing.T) {
 	if code := cli.Run([]string{"start", "--brief", fixture.brief, "--name", "recoverable-queue", "--queue"}); code != 0 {
 		t.Fatalf("queue exit=%d output=%s", code, output.String())
 	}
-	db, err = store.Open(fixture.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db = openStore(t, fixture.home)
 	fixture.project, err = db.ProjectByID(ctx, fixture.project.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -737,10 +706,7 @@ func TestQueuedTaskWaitsForHarnessAndResumesAfterPathRepair(t *testing.T) {
 
 func TestStartWaitsOnTypedLandedPrerequisiteWithoutAllocatingResources(t *testing.T) {
 	fixture := newStartFixture(t)
-	db, err := store.Open(fixture.home)
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := openStore(t, fixture.home)
 	predecessorID, err := db.CreateTask(context.Background(), fixture.project.ID, store.Task{Seq: 1, Type: "change", Title: "Predecessor", ShortName: "predecessor", MergeMode: "local"})
 	if err != nil {
 		t.Fatal(err)
@@ -768,11 +734,7 @@ Implement after the prerequisite.
 	if code := cli.Run([]string{"start", "--brief", fixture.brief}); code != 0 {
 		t.Fatalf("dependent start exit=%d output=%s", code, output.String())
 	}
-	db, err = store.Open(fixture.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db = openStore(t, fixture.home)
 	dependent, err := db.Task(context.Background(), fixture.project.ID, "t2")
 	if err != nil || dependent.State != store.StateQueued || dependent.Branch != "" || dependent.WorktreePath != "" {
 		t.Fatalf("dependent Task=%+v err=%v", dependent, err)
@@ -810,10 +772,7 @@ Implement after the prerequisite.
 
 func TestStartRejectsWrongTypedPrerequisiteAtomically(t *testing.T) {
 	fixture := newStartFixture(t)
-	db, err := store.Open(fixture.home)
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := openStore(t, fixture.home)
 	predecessorID, err := db.CreateTask(context.Background(), fixture.project.ID, store.Task{Seq: 1, Type: "change", Title: "Predecessor", ShortName: "predecessor", MergeMode: "local"})
 	if err != nil {
 		t.Fatal(err)
@@ -977,10 +936,8 @@ func TestStartRejectsNoMistakesBriefBeforeAllocatingResources(t *testing.T) {
 
 func TestStartReportsSandboxSetupFailureAndReleasesSandbox(t *testing.T) {
 	ctx := context.Background()
-	root := t.TempDir()
-	repo := filepath.Join(root, "repo")
-	initRepo(t, repo)
-	home := filepath.Join(root, "posse")
+	repo, home := newTestRepo(t)
+	root := filepath.Dir(home)
 	if err := os.MkdirAll(filepath.Join(home, "projects", "shop"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -995,10 +952,7 @@ func TestStartReportsSandboxSetupFailureAndReleasesSandbox(t *testing.T) {
 	if err := os.WriteFile(briefPath, []byte("---\ntype: change\ntitle: Setup failure\ndone_when: setup passes\n---\nCreate a committed file.\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := openStore(t, home)
 	project, err := db.CreateProject(ctx, "shop", repo, "main")
 	if err != nil {
 		t.Fatal(err)
@@ -1019,11 +973,7 @@ func TestStartReportsSandboxSetupFailureAndReleasesSandbox(t *testing.T) {
 	if code := cli.Run([]string{"start", "--brief", briefPath}); code != 1 || !strings.Contains(output.String(), "sandbox_setup_failed") {
 		t.Fatalf("start setup failure code=%d output=%s", code, output.String())
 	}
-	db, err = store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db = openStore(t, home)
 	project, err = db.ProjectByID(ctx, project.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -1063,10 +1013,7 @@ func TestRelaunchResumesLegacySessionWithFullProfileArgumentsInSameSandbox(t *te
 	if err := os.WriteFile(filepath.Join(home, "projects", "shop", "tasks", "t1", "launch.md"), []byte("worker instructions\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := openStore(t, home)
 	project, err := db.CreateProject(ctx, "shop", repo, "main")
 	if err != nil {
 		t.Fatal(err)
@@ -1194,11 +1141,7 @@ func TestRelaunchResumesLegacySessionWithFullProfileArgumentsInSameSandbox(t *te
 	if first < later || strings.Contains(string(relaunchText), "queued instruction") || strings.Contains(string(relaunchText), "before the Brief") || !strings.Contains(string(relaunchText), "A newer message replaces an older one where they differ") {
 		t.Fatalf("relaunch Lead messages were not ordered and preserved correctly: %q", relaunchText)
 	}
-	observer, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer observer.Close()
+	observer := openStore(t, home)
 	updated, err := observer.Task(ctx, project.ID, "t1")
 	if err != nil || legacyState(updated) != stateWorking || updated.WorktreePath != sandbox || updated.HerdrWorkspaceID != "w4" || updated.PaneID != "w4:p2" || updated.Profile != "fast" || updated.DispatchRule != "relaunch --profile fast" {
 		t.Fatalf("relaunch changed Task Sandbox/state incorrectly: %#v, %v", updated, err)
@@ -1321,11 +1264,7 @@ func newRelaunchFixture(t *testing.T, initial store.State) relaunchFixture {
 	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(configText), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := openStore(t, home)
 	project, err := db.CreateProject(ctx, "shop", repo, "main")
 	if err != nil {
 		t.Fatal(err)
@@ -1688,11 +1627,7 @@ func TestTaskSequenceDoesNotDependOnLegacyBranch(t *testing.T) {
 	}
 
 	home := filepath.Join(root, ".posse")
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db := openStore(t, home)
 	project, err := db.CreateProject(ctx, "shop", repo, "main")
 	if err != nil {
 		t.Fatal(err)
@@ -1872,23 +1807,11 @@ func TestTaskBranchAvailabilityChecksLocalAndOrigin(t *testing.T) {
 
 func TestFailSpawnRaisesTaskFailedNoticeForLead(t *testing.T) {
 	ctx := context.Background()
-	root := t.TempDir()
-	repo := filepath.Join(root, "repo")
-	initRepo(t, repo)
-	home := filepath.Join(root, "posse")
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	project, err := db.CreateProject(ctx, "shop", repo, "main")
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, home, db, project := newShopProject(t)
 	if err := db.SetProjectLead(ctx, project.ID, "w1", "w1:p1", "posse:shop:lead"); err != nil {
 		t.Fatal(err)
 	}
-	project, err = db.ProjectByID(ctx, project.ID)
+	project, err := db.ProjectByID(ctx, project.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1917,11 +1840,7 @@ func TestDoneChangeTaskKeepsWorkerSlotAgainstQueuedRefill(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	db, err := store.Open(fixture.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db := openStore(t, fixture.home)
 	changeID, err := db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 1, Type: "change", Title: "Current Worker", ShortName: "current-worker", State: store.StateActive})
 	if err != nil {
 		t.Fatal(err)

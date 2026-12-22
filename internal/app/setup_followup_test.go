@@ -11,7 +11,6 @@ import (
 
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/herdr"
-	"github.com/thanhbinh1905/posse/internal/store"
 )
 
 func TestFreshSetupLeavesLeadAndProfilesImplicit(t *testing.T) {
@@ -82,11 +81,7 @@ func TestStartAndDispatchExplainMissingDefaultWithUnmatchedConfiguredRules(t *te
 	initRepo(t, repo)
 	home := filepath.Join(root, "posse-home")
 	service := testService(home, nil)
-	db, err := store.Open(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db := openStore(t, home)
 	if _, err := db.CreateProject(context.Background(), "missing-default", repo, "main"); err != nil {
 		t.Fatal(err)
 	}

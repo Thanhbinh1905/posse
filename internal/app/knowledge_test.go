@@ -231,10 +231,7 @@ func TestKnowledgeSourcesPointToReportsNotLiveState(t *testing.T) {
 	if !strings.Contains(output, "report:<project>/<task>") {
 		t.Fatalf("User entry accepted an unqualified Report: %s", output)
 	}
-	db, err := store.Open(f.home)
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := openStore(t, f.home)
 	taskID, err := db.CreateTask(context.Background(), f.project.ID, store.Task{Seq: 3, Type: "research", Title: "Archived report"})
 	if err != nil {
 		t.Fatal(err)
