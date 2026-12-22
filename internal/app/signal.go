@@ -271,7 +271,7 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 // read them again.
 func signalFailure(ctx *axi.Context, task store.Task, verb string, err error) error {
 	if errors.Is(err, store.ErrDeliveryInProgress) {
-		return cli.Fail("delivery_in_progress", "a Lead instruction is being delivered and this Signal was not recorded", "Run `posse signal` again in a minute with the same Signal, after reading any instruction that arrives").WithRetry(true)
+		return cli.Fail("intent_active", "a Lead instruction is being delivered and this Signal was not recorded", "Run `posse signal` again in a minute with the same Signal, after reading any instruction that arrives").WithRetry(true)
 	}
 	if store.IsBusy(err) {
 		return cli.Fail("store_busy", "the store was busy and this Signal was not recorded", "Run `posse signal` again with the same Signal").WithRetry(true)
@@ -287,7 +287,7 @@ func signalFailure(ctx *axi.Context, task store.Task, verb string, err error) er
 	}); err != nil {
 		return err
 	}
-	return axi.Reported(cli.Fail("instructions_waiting", "instructions were waiting for the Worker"))
+	return axi.Reported(cli.Fail("state_changed", "instructions were waiting for the Worker"))
 }
 
 func instructionRows(messages []store.Message) []any {
