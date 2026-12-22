@@ -63,7 +63,13 @@ LEFT JOIN events u ON u.id=(SELECT e.id FROM events e WHERE e.task_id=t.id AND e
 // RaiseNotice inserts notice unless the Task already has one of its kind
 // with the same once key. It reports whether it inserted.
 func (db *DB) RaiseNotice(ctx context.Context, notice Notice, onceKey string) (bool, error) {
-	if exists, err := db.NoticeOnceExists(ctx, notice.TaskID, notice.Kind, onceKey); err != nil || exists {
+	tx, err := db.beginTxWithRetry(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	var exists bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM inbox WHERE task_id=? AND kind=? AND json_extract(data_json,'$.once_key')=?)`, notice.TaskID, notice.Kind, onceKey).Scan(&exists); err != nil || exists {
 		return false, err
 	}
 	var data map[string]any
@@ -79,7 +85,10 @@ func (db *DB) RaiseNotice(ctx context.Context, notice Notice, onceKey string) (b
 		return false, err
 	}
 	notice.DataJSON = string(encoded)
-	if _, err := db.CreateNotice(ctx, notice); err != nil {
+	if err := insertNoticeTx(ctx, tx, notice); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
 		return false, err
 	}
 	return true, nil

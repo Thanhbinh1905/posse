@@ -2435,12 +2435,19 @@ func (db *DB) CreateNoticeIfNoneOpen(ctx context.Context, notice Notice) (bool, 
 	if createdAt == 0 {
 		createdAt = time.Now().UnixMilli()
 	}
-	result, err := db.ExecContext(ctx, `INSERT INTO inbox(project_id,kind,summary,data_json,created_at) SELECT ?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM inbox WHERE project_id=? AND kind=? AND acked_at IS NULL)`, notice.ProjectID, notice.Kind, capNoticeSummary(notice.Summary, noticeTaskSeq(ctx, db, notice.TaskID)), notice.DataJSON, createdAt, notice.ProjectID, notice.Kind)
+	tx, err := db.beginTxWithRetry(ctx)
 	if err != nil {
 		return false, err
 	}
-	changed, err := result.RowsAffected()
-	if err != nil || changed == 0 {
+	defer tx.Rollback()
+	var exists bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM inbox WHERE project_id=? AND kind=? AND acked_at IS NULL)`, notice.ProjectID, notice.Kind).Scan(&exists); err != nil || exists {
+		return false, err
+	}
+	if err := insertNoticeTx(ctx, tx, notice); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
 		return false, err
 	}
 	return true, nil

@@ -15,11 +15,19 @@ func (db *DB) CreatePROpenedNoticeOnce(ctx context.Context, projectID, taskID in
 	if err != nil {
 		return false, err
 	}
-	var exists bool
-	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM inbox WHERE project_id=? AND task_id=? AND kind='pr_opened' AND json_valid(data_json) AND json_extract(data_json, '$.url')=? AND json_extract(data_json, '$.head_sha')=?)`, projectID, taskID, url, sha).Scan(&exists); err != nil || exists {
+	tx, err := db.beginTxWithRetry(ctx)
+	if err != nil {
 		return false, err
 	}
-	if _, err := db.CreateNotice(ctx, Notice{ProjectID: projectID, TaskID: taskID, Kind: "pr_opened", Summary: summary, DataJSON: string(dataJSON), CreatedAt: time.Now().UnixMilli()}); err != nil {
+	defer tx.Rollback()
+	var exists bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM inbox WHERE project_id=? AND task_id=? AND kind='pr_opened' AND json_valid(data_json) AND json_extract(data_json, '$.url')=? AND json_extract(data_json, '$.head_sha')=?)`, projectID, taskID, url, sha).Scan(&exists); err != nil || exists {
+		return false, err
+	}
+	if err := insertNoticeTx(ctx, tx, Notice{ProjectID: projectID, TaskID: taskID, Kind: "pr_opened", Summary: summary, DataJSON: string(dataJSON), CreatedAt: time.Now().UnixMilli()}); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
 		return false, err
 	}
 	return true, nil

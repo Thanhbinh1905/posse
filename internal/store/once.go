@@ -31,11 +31,19 @@ func (db *DB) CreateNoticeOnce(ctx context.Context, notice Notice, key string) e
 		return err
 	}
 	notice.DataJSON = string(encoded)
-	if exists, err := db.NoticeOnceExists(ctx, notice.TaskID, notice.Kind, key); err != nil || exists {
+	tx, err := db.beginTxWithRetry(ctx)
+	if err != nil {
 		return err
 	}
-	_, err = db.CreateNotice(ctx, notice)
-	return err
+	defer tx.Rollback()
+	var exists bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM inbox WHERE task_id=? AND kind=? AND json_extract(data_json,'$.once_key')=?)`, notice.TaskID, notice.Kind, key).Scan(&exists); err != nil || exists {
+		return err
+	}
+	if err := insertNoticeTx(ctx, tx, notice); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (db *DB) NoticeOnceExists(ctx context.Context, taskID int64, kind, key string) (bool, error) {
