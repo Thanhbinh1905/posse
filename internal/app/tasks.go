@@ -1145,7 +1145,7 @@ func greenhousePipelineSteps(target, title string, issueLines []string) string {
 	if len(issueLines) > 0 {
 		intent += "; " + strings.Join(issueLines, "; ")
 	}
-	return "after committing the change, run `greenhouse axi inspect`. If a previous run for this branch has a different target, discard that run with AXI `discard` before starting a new one. Fetch the target with `git fetch origin " + target + "`, then start the pipeline with `greenhouse axi pipeline --intent '" + intent + "' --title " + shellQuote(title) + " --target origin/" + target + " --wait 8m`. Continue a running pipeline with `greenhouse axi watch --stream <stream> --after <sequence> --wait 1m`; use its snapshot as authoritative. When a decision parks, inspect it with `greenhouse axi inspect`. Fix docs, lint, or merge-conflict findings within the Brief, then rerun the stage. A repair is not authorized when it crosses the Brief or protocol; ask the Lead for a necessary choice outside those boundaries. For other decisions, send the findings word for word in a `posse signal ask` to the Lead, then answer the gate with the Lead's reply using `greenhouse axi decide`. Do not commit while the run is active. A raw AXI request needs `version`, `op`, `run_id`, `input_id`, `gate_id` (also when it is `none`), `expected` (the token) and a new `action_id`. After a new commit, replace the settled run with `" + greenhouseRequestCommand("new") + "`. Right after `new`, `greenhouse axi inspect` shows `rules_ready: false` and `required rules unresolved`. This is normal: the next step is `greenhouse axi pipeline` with the intent and target, which resolves the rules. After a failed stage without a new commit, run that stage again with `" + greenhouseRequestCommand("rerun") + "`. Follow every repair and re-review until the run reaches `ci-ready`. If Greenhouse fails or needs recovery, run `posse signal fail` with its reason; do not work around the failed run. Before handback, verify `greenhouse axi inspect --run <run-id>` reports `ci-ready` and current delivery. If `run.candidate` differs from `run.submitted.head`, hand it back with `" + greenhouseRequestCommand("handback") + "`. Then push the exact Task branch head with `git push origin HEAD:refs/heads/<task-branch>`; do not create another PR. Verify the Task branch and origin point to `run.candidate`, and the Greenhouse PR and required checks still name that head. After Greenhouse opens the PR, put the before/after proof in one PR comment. Never edit the PR text that Greenhouse wrote."
+	return "after committing the change, run `greenhouse axi inspect`. If a previous run for this branch has a different target, discard that run with AXI `discard` before starting a new one. Fetch the target with `git fetch origin " + target + "`, then start the pipeline with `greenhouse axi pipeline --intent '" + intent + "' --title " + shellQuote(title) + " --target origin/" + target + " --wait 8m`. Continue a running pipeline with `greenhouse axi watch --stream <stream> --after <sequence> --wait 1m`; use its snapshot as authoritative. When a decision parks, inspect it with `greenhouse axi inspect`. Fix docs, lint, or merge-conflict findings within the Brief, then rerun the stage. A repair is not authorized when it crosses the Brief or protocol; ask the Lead for a necessary choice outside those boundaries. For other decisions, send the findings word for word in a `posse signal ask` to the Lead, then answer the gate with the Lead's reply using `greenhouse axi decide`. Do not commit while the run is active. A raw AXI request needs `version`, `op`, `run_id`, `input_id`, `gate_id` (also when it is `none`), `expected` (the token) and a new `action_id`. After a new commit, replace the settled run with `" + greenhouseRequestCommand("new") + "`. Right after `new`, `greenhouse axi inspect` shows `rules_ready: false` and `required rules unresolved`. This is normal: the next step is `greenhouse axi pipeline` with the intent and target, which resolves the rules. After a failed stage without a new commit, run that stage again with `" + greenhouseRequestCommand("rerun") + "`. Follow every repair and re-review until the run reaches `ci-ready`. If Greenhouse is paused with an automatic resume planned, wait with `greenhouse axi watch --run <id> --wait 5m`; to change something, commit it and start a new run. If Greenhouse fails or needs recovery and no automatic resume is planned, run `posse signal fail` with the reason or the provider error; do not work around the failed run. Before handback, verify `greenhouse axi inspect --run <run-id>` reports `ci-ready` and current delivery. If `run.candidate` differs from `run.submitted.head`, hand it back with `" + greenhouseRequestCommand("handback") + "`. Then push the exact Task branch head with `git push origin HEAD:refs/heads/<task-branch>`; do not create another PR. Verify the Task branch and origin point to `run.candidate`, and the Greenhouse PR and required checks still name that head. After Greenhouse opens the PR, put the before/after proof in one PR comment. Never edit the PR text that Greenhouse wrote."
 }
 
 var greenhouseTitlePattern = regexp.MustCompile(`^[a-z][a-z0-9-]*(\([a-zA-Z0-9._/-]+\))?!?: \S.*$`)
@@ -2208,17 +2208,23 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 	if err := track("messages.undeliverable", func() error { return db.DeliverUndeliverableMessages(ctx, task.ID) }); err != nil {
 		return failure(err)
 	}
-	messages, err := db.TaskMessagesAfter(ctx, task.ID, task.CreatedAt, maxRelaunchMessages+1)
+	messages, err := db.TaskMessagesAfter(ctx, task.ID, task.CreatedAt, int(^uint(0)>>1))
 	if err != nil {
 		return failure(err)
 	}
+	olderPath := filepath.Join(filepath.Dir(relaunchPath), "relaunch-older.md")
 	if err := track("relaunch.write", func() error {
-		instructions := relaunchBody(task, gitStateReport, messages)
-		return writeFile(relaunchPath, instructions)
+		older := messages[:max(0, len(messages)-maxRelaunchMessages)]
+		if len(older) > 0 {
+			if err := writeFile(olderPath, []byte(relaunchMessages(older))); err != nil {
+				return err
+			}
+		}
+		return writeFile(relaunchPath, relaunchBody(task, gitStateReport, messages, olderPath))
 	}); err != nil {
 		return failure(err)
 	}
-	relaunchPrompt := "Read " + relaunchPath + " and follow it."
+	relaunchPrompt := "Read " + relaunchPath + " completely and follow it. Read any older messages file it names completely too; use your file tool in chunks if needed."
 	var gitRepositories []workerGitRepository
 	if project.HasMembers() {
 		members, err := workspaceMembers(ctx, db, project, task)
@@ -2265,8 +2271,7 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 }
 
 const (
-	maxRelaunchMessages     = 32
-	maxRelaunchMessageBytes = 1200
+	maxRelaunchMessages = 32
 )
 
 // markRelaunchedWorking records the relaunched Worker's server generation
@@ -2287,44 +2292,40 @@ func (s *Service) markRelaunchedWorking(ctx context.Context, db *store.DB, proje
 	})
 }
 
-func relaunchBody(task store.Task, gitStateReport string, messages []store.Message) []byte {
+func relaunchBody(task store.Task, gitStateReport string, messages []store.Message, olderPath string) []byte {
 	text := "You were interrupted. Re-read `launch.md`, inspect `git status` and `git log`, continue the Task, and report with `posse signal`.\n"
 	if completedChangeTask(task) {
 		text = "Your Worker was restarted after this Task was declared done, so that done is no longer current. Re-read `launch.md` and inspect `git status` and `git log`, but do not change the work on your own. If the work is still complete, declare done again; otherwise wait for Lead instructions, which arrive as Posse envelopes.\n"
 	}
-	return relaunchText(text+relaunchSandboxLine(task), gitStateReport, messages)
+	return relaunchText(text+relaunchSandboxLine(task), gitStateReport, messages, olderPath)
 }
 
 func relaunchSandboxLine(task store.Task) string {
 	return "Current Sandbox path: `" + task.WorktreePath + "`. Any earlier Sandbox path in this session is stale.\n"
 }
 
-func relaunchText(text, gitStateReport string, messages []store.Message) []byte {
+func relaunchText(text, gitStateReport string, messages []store.Message, olderPath string) []byte {
+	olderCount := max(0, len(messages)-maxRelaunchMessages)
+	if olderCount > 0 {
+		text += fmt.Sprintf("\n%d earlier delivered Lead messages are in `%s`.\n", olderCount, olderPath)
+		messages = messages[olderCount:]
+	}
+	text += relaunchMessages(messages)
 	if gitStateReport != "" {
 		text += "\n" + gitStateReport + "\n"
-	}
-	if len(messages) > maxRelaunchMessages {
-		text += fmt.Sprintf("\nEarlier delivered Lead messages are omitted to keep this prompt bounded; the most recent %d follow in original order.\n", maxRelaunchMessages)
-		messages = messages[len(messages)-maxRelaunchMessages:]
-	}
-	if len(messages) > 0 {
-		text += "\nLead messages delivered after the Brief, in order. Later messages supersede earlier ones:\n"
-		for index, message := range messages {
-			text += fmt.Sprintf("%d. %s\n", index+1, truncateRelaunchMessage(message.Body))
-		}
 	}
 	return []byte(text)
 }
 
-func truncateRelaunchMessage(message string) string {
-	if len(message) <= maxRelaunchMessageBytes {
-		return message
+func relaunchMessages(messages []store.Message) string {
+	var text string
+	for index := len(messages) - 1; index >= 0; index-- {
+		text += fmt.Sprintf("%d. %s\n", len(messages)-index, messages[index].Body)
 	}
-	cut := maxRelaunchMessageBytes
-	for cut > 0 && !utf8.RuneStart(message[cut]) {
-		cut--
+	if len(messages) > 0 {
+		return "Lead messages delivered after the Brief, newest first. A newer message replaces an older one where they differ:\n" + text
 	}
-	return message[:cut] + "... [truncated]"
+	return text
 }
 
 func (s *Service) resolveDispatch(ctx context.Context, project store.Project, cfg config.Config, taskType, requested string) (dispatch.Resolution, error) {
