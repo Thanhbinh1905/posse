@@ -154,6 +154,10 @@ func prDetails(ctx context.Context, db *store.DB, project store.Project, task st
 			return "", "", err
 		}
 	}
+	changesBase, err = sandboxTargetRef(ctx, task.WorktreePath, changesBase)
+	if err != nil {
+		return "", "", cli.Fail("git_failed", "could not resolve the Task base: "+err.Error())
+	}
 	changes, err := gitOutput(ctx, task.WorktreePath, "log", "--reverse", "--format=- %s", changesBase+"..refs/heads/"+task.Branch)
 	if err != nil {
 		return "", "", cli.Fail("git_failed", "git log failed for the Task branch: "+err.Error()).WithRetry(true)

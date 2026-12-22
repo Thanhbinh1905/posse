@@ -323,8 +323,7 @@ func TestNoChangeSignalAndTeardownUseOriginWhenLocalDefaultBranchIsBehind(t *tes
 	if work, err := testService(home, nil).unmergedWork(ctx, project, task); err != nil || work != "" {
 		t.Fatalf("teardown considered an origin/main Task unmerged: work=%q err=%v", work, err)
 	}
-	gitTest(t, repo, "checkout", "--detach")
-	gitTest(t, repo, "branch", "-D", "main")
+	gitTest(t, repo, "update-ref", "-d", "refs/heads/main")
 	gitTest(t, sandbox, "commit", "--allow-empty", "-m", "Task change")
 	output.Reset()
 	if code := cli.Run([]string{"signal", "done", "One commit"}); code != 0 || strings.Contains(output.String(), "no_commits") {
