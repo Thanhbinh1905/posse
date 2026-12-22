@@ -100,10 +100,10 @@ func (db *DB) ActionByTask(ctx context.Context, taskID int64) (Action, error) {
 	return intent, err
 }
 
-// TeardownKeptBranch reports whether any Teardown of the Task was told to keep its branch.
+// TeardownKeptBranch reports whether the Task's latest Teardown was told to keep its branch.
 func (db *DB) TeardownKeptBranch(ctx context.Context, taskID int64) (bool, error) {
 	var kept bool
-	err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM actions WHERE task_id=? AND command='teardown' AND json_extract(payload_json,'$.keep_branch'))`, taskID).Scan(&kept)
+	err := db.QueryRowContext(ctx, `SELECT COALESCE((SELECT json_extract(payload_json,'$.keep_branch') FROM actions WHERE task_id=? AND command='teardown' ORDER BY id DESC LIMIT 1),0)`, taskID).Scan(&kept)
 	return kept, err
 }
 
