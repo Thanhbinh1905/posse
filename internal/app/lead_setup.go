@@ -232,7 +232,7 @@ func (s *Service) leadCandidate(ctx context.Context, db *store.DB, project store
 		}
 		// Other setups see a Lead only through its detected agent, so an
 		// undetected one must not bind yet.
-		if pane.Agent != "" {
+		if hasLiveAgent(pane) {
 			return pane, snapshot, nil
 		}
 		if time.Now().After(deadline) {
@@ -277,9 +277,8 @@ func (s *Service) labelLead(ctx context.Context, db *store.DB, project store.Pro
 	return s.regenerateProjects(ctx, db)
 }
 
-// recoverWorkers restarts the Workers a Herdr restart stopped, once per Herdr
-// server. The Lead lock file names the last server it finished for, so a setup
-// that runs again after a compaction restarts nothing.
+// recoverWorkers runs once per Herdr server, so a setup that runs again after a
+// compaction restarts nothing.
 func (s *Service) recoverWorkers(ctx context.Context, db *store.DB, home string, project store.Project, cfg config.Config, snapshot herdr.Snapshot, lock *os.File) error {
 	recovered, err := os.ReadFile(lock.Name())
 	if err != nil {

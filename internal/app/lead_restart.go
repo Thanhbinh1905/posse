@@ -114,7 +114,7 @@ func (s *Service) recordedLeadIsLive(ctx context.Context, paneID string) bool {
 		return false
 	}
 	for _, pane := range snapshot.Panes {
-		if pane.PaneID == paneID && pane.Agent != "" && pane.AgentStatus != "exited" && pane.AgentStatus != "stopped" {
+		if pane.PaneID == paneID && hasLiveAgent(pane) {
 			return true
 		}
 	}

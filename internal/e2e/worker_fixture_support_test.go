@@ -33,7 +33,7 @@ type workerTabsFixture struct {
 }
 
 // obeyLeadPrompt makes a fake agent run the setup that `posse up` asks for in
-// its start prompt, as a real agent does.
+// its start prompt, as a real agent does. The prompt is its last argument.
 const obeyLeadPrompt = `case "$*" in *"posse up --instructions"*) posse up --instructions >>"$POSSE_TEST_ROOT/lead-setup.log" 2>&1 ;; esac
 `
 

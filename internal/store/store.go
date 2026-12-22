@@ -1055,7 +1055,8 @@ type LeadBinding struct {
 // BindLead replaces the Lead read in project in one step, and with it the
 // User's words that allowed a takeover. It fails with ErrStateRace if another
 // Lead was bound since that read. Herdr may reuse a pane id after a restart, so
-// every other Project or Task that still records this one loses it.
+// every other Project or Task that still records this one loses it. Such a
+// Project keeps its workspace and session: they identify its own reopened Lead.
 func (db *DB) BindLead(ctx context.Context, project Project, lead LeadBinding) error {
 	tx, err := db.beginTxWithRetry(ctx)
 	if err != nil {

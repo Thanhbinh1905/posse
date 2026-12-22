@@ -62,7 +62,6 @@ func claudeLeadSessionExists(session string) bool {
 	return false
 }
 
-// withResume adds the kind's resume arguments for session.
 func (launch leadLaunch) withResume(kindName string, kind config.Kind, session string) leadLaunch {
 	if kindName == "claude" && !claudeLeadSessionExists(session) {
 		session = ""

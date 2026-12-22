@@ -228,11 +228,15 @@ func liveLead(snapshot herdr.Snapshot, project store.Project, callerPaneID strin
 	for _, pane := range snapshot.Panes {
 		recorded := pane.PaneID == project.LeadPaneID && pane.WorkspaceID == project.HerdrWorkspaceID && pane.Label == ""
 		if pane.PaneID != callerPaneID && (pane.Label == leadPaneLabel(project.Name) || recorded) &&
-			pane.Agent != "" && pane.AgentStatus != "exited" && pane.AgentStatus != "stopped" {
+			hasLiveAgent(pane) {
 			return pane, true
 		}
 	}
 	return herdr.Pane{}, false
+}
+
+func hasLiveAgent(pane herdr.Pane) bool {
+	return pane.Agent != "" && pane.AgentStatus != "exited" && pane.AgentStatus != "stopped"
 }
 
 // upCore checks only what the agent needs to open, then plans its start in
