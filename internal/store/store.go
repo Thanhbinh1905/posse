@@ -1066,8 +1066,8 @@ func (db *DB) BindLead(ctx context.Context, project Project, lead LeadBinding) e
 	now := time.Now().UnixMilli()
 	result, err := tx.ExecContext(ctx, `UPDATE projects SET herdr_workspace_id=?1,lead_pane_id=?2,lead_label=?3,
  lead_launches=lead_launches+(?4<>''),lead_session=CASE WHEN ?4='' THEN lead_session ELSE ?5 END,lead_harness=CASE WHEN ?4='' THEN lead_harness ELSE ?4 END,
- lead_absent_since=0,down_at=0,status='active',last_activity_at=?6 WHERE id=?7 AND lead_pane_id=?8 AND down_at=?9`,
-		lead.WorkspaceID, lead.PaneID, lead.Label, lead.Agent.Kind, lead.Agent.Session, now, project.ID, project.LeadPaneID, project.DownAt)
+ lead_absent_since=0,down_at=0,status='active',last_activity_at=?6 WHERE id=?7 AND lead_pane_id=?8 AND down_at=?9 AND lead_launches=?10`,
+		lead.WorkspaceID, lead.PaneID, lead.Label, lead.Agent.Kind, lead.Agent.Session, now, project.ID, project.LeadPaneID, project.DownAt, project.LeadLaunches)
 	if err != nil {
 		return err
 	}

@@ -83,7 +83,7 @@ func parseUpArgs(args []string) (upArgs, error) {
 			result.Kind = name
 		}
 	}
-	if result.Setup && (result.Kind != "" || result.Name != "" || result.Yes) || !result.Setup && result.Quote != "" {
+	if result.Setup && (result.Kind != "" || result.Name != "" || result.Yes) || result.Quote != "" && !(result.Setup && result.Replace) {
 		return upArgs{}, axi.Usage("up --instructions takes only --replace --quote \"<User's words>\"")
 	}
 	return result, nil
