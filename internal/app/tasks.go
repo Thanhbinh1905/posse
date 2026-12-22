@@ -1338,7 +1338,7 @@ func (s *Service) send(ctx *axi.Context, args []string) (returnErr error) {
 			timedOut := errors.Is(pollCtx.Err(), context.DeadlineExceeded)
 			cancelPoll()
 			if !timedOut && pollErr == nil {
-				_ = s.autoTeardownMergedTasks(ctx.Context, db, project, cfg)
+				_ = s.autoTeardownMergedTasks(ctx.Context, db, project, cfg, 0)
 			}
 			if refreshed, refreshErr := db.TaskByID(ctx.Context, project.ID, task.ID); refreshErr == nil {
 				task = refreshed
