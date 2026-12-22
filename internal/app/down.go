@@ -198,27 +198,22 @@ func (s *Service) validateDownRequest(ctx context.Context, db *store.DB, execute
 	if err != nil {
 		return downRequest{}, err
 	}
+	decisions, err := db.PendingDecisions(ctx, project.ID)
+	if err != nil {
+		return downRequest{}, err
+	}
 	decisionByTask := map[int64]store.Decision{}
-	if !execute {
-		decisions, err := db.PendingDecisions(ctx, project.ID)
-		if err != nil {
-			return downRequest{}, err
-		}
-		for _, decision := range decisions {
-			decisionByTask[decision.TaskID] = decision
-		}
+	for _, decision := range decisions {
+		decisionByTask[decision.TaskID] = decision
 	}
 	var blocked []string
 	for _, task := range tasks {
-		id := taskIDString(task.Seq)
-		if execute && task.Merging {
-			blocked = append(blocked, id+" ("+string(task.State)+")")
-		}
-		if execute {
+		if execute && !task.Merging {
 			continue
 		}
+		id := taskIDString(task.Seq)
 		wait := " (" + string(task.State) + ")"
-		if task.Done() {
+		if !execute && task.Done() {
 			wait = " is finished and not closed"
 			if decision, ok := decisionByTask[task.ID]; ok {
 				wait = " is finished and waits for your " + decision.Kind + " decision: " + decision.Question
@@ -230,7 +225,7 @@ func (s *Service) validateDownRequest(ctx context.Context, db *store.DB, execute
 		return downRequest{}, cli.Fail("worker_limit", fmt.Sprintf("Project %s has Tasks merging: %s", project.Name, strings.Join(blocked, ", ")), "Wait for the merge to finish, then run `posse down --plan` again")
 	}
 	if len(blocked) > 0 {
-		return downRequest{}, cli.Fail("worker_limit", fmt.Sprintf("Project %s cannot stop while these Tasks remain: %s", project.Name, strings.Join(blocked, "; ")), "Run `posse up` and answer the Lead")
+		return downRequest{}, cli.Fail("worker_limit", fmt.Sprintf("Project %s cannot stop while these Tasks remain: %s", project.Name, strings.Join(blocked, "; ")), "Run `posse up` and ask the Lead to finish or close them")
 	}
 	if s.Herdr == nil {
 		return downRequest{}, cli.Fail("herdr_unavailable", "").WithRetry(true)
