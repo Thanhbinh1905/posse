@@ -57,6 +57,8 @@ func (db *DB) RecordCodexHookReviewWait(ctx context.Context, taskID int64, paneI
 	return tx.Commit()
 }
 
+// RecordHarnessEvent stores a hook payload only for the kinds that Posse reads
+// back. LeadSession reads the session id from any event of a Codex Lead.
 func (db *DB) RecordHarnessEvent(ctx context.Context, source, kind, skill, project, task, pane, payload string) error {
 	var projectID, taskID sql.NullInt64
 	_ = db.QueryRowContext(ctx, `SELECT id FROM projects WHERE name=?`, project).Scan(&projectID)
@@ -73,6 +75,19 @@ func (db *DB) RecordHarnessEvent(ctx context.Context, source, kind, skill, proje
 		data, _ := json.Marshal(map[string]string{"skill": skill})
 		payload = string(data)
 	}
+	var lead struct {
+		SessionID string `json:"session_id,omitempty"`
+	}
+	if !taskID.Valid {
+		_ = json.Unmarshal([]byte(payload), &lead)
+	}
+	if source != "posse" && kind != "turn_end" && kind != "usage_limit" && kind != "skill" {
+		payload = "{}"
+		if source == "codex" {
+			data, _ := json.Marshal(lead)
+			payload = string(data)
+		}
+	}
 	result, err := db.ExecContext(ctx, `INSERT INTO events(received_at,source,kind,project_id,task_id,pane_id,data_json) VALUES(?,?,?,?,?,?,?)`, now, source, kind, projectID, taskID, pane, payload)
 	if err != nil || !projectID.Valid {
 		return err
@@ -88,11 +103,7 @@ func (db *DB) RecordHarnessEvent(ctx context.Context, source, kind, skill, proje
 		case "exit", "pane_exit":
 			return db.ReleaseInbox(ctx, projectID.Int64, "")
 		case "session_start":
-			var start struct {
-				SessionID string `json:"session_id"`
-			}
-			_ = json.Unmarshal([]byte(payload), &start)
-			return db.ReleaseInbox(ctx, projectID.Int64, source+":"+start.SessionID)
+			return db.ReleaseInbox(ctx, projectID.Int64, source+":"+lead.SessionID)
 		}
 		return nil
 	}
@@ -105,9 +116,9 @@ func (db *DB) RecordHarnessEvent(ctx context.Context, source, kind, skill, proje
 
 // ClaimNudge allows one nudge per silent stretch, which starts at the latest
 // done, ask or fail, delivered message or launch.
-func (db *DB) ClaimNudge(ctx context.Context, source, project, task, pane, payload string) (bool, error) {
+func (db *DB) ClaimNudge(ctx context.Context, source, project, task, pane string) (bool, error) {
 	result, err := db.ExecContext(ctx, `INSERT INTO events(received_at,source,kind,project_id,task_id,pane_id,data_json)
- SELECT ?,?,'nudge',t.project_id,t.id,?,? FROM tasks t JOIN projects p ON p.id=t.project_id
+ SELECT ?,?,'nudge',t.project_id,t.id,?,'{}' FROM tasks t JOIN projects p ON p.id=t.project_id
  WHERE p.name=? AND t.seq=? AND t.state='active' AND `+currentDeclarationSQL+`=''
  AND NOT EXISTS(SELECT 1 FROM events e WHERE e.task_id=t.id AND e.kind='nudge' AND e.received_at>MAX(
   COALESCE((SELECT MAX(received_at) FROM events WHERE task_id=t.id AND kind IN ('done','ask','fail')),0),
@@ -117,7 +128,7 @@ func (db *DB) ClaimNudge(ctx context.Context, source, project, task, pane, paylo
  AND NOT EXISTS(SELECT 1 FROM actions WHERE task_id=t.id AND kind='interrupt' AND state='pending')
  AND NOT EXISTS(SELECT 1 FROM events e WHERE e.task_id=t.id AND e.kind='usage_limit'
   AND e.id>(SELECT COALESCE(MAX(s.id),0) FROM events s WHERE s.task_id=t.id AND s.kind IN `+turnRunningSQL+`))`,
-		time.Now().UnixMilli(), source, pane, payload, project, strings.TrimPrefix(task, "t"))
+		time.Now().UnixMilli(), source, pane, project, strings.TrimPrefix(task, "t"))
 	if err != nil {
 		return false, err
 	}

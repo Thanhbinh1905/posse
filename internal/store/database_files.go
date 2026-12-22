@@ -55,6 +55,19 @@ func resolvedPath(path string) string {
 	return filepath.Clean(path)
 }
 
+// Compact returns free pages to the file system once they are more than 16 MB
+// and a quarter of the file. It holds the write lock while it runs. VACUUM is
+// one transaction, so an interrupted run changes nothing and can run again.
+func (db *DB) Compact(ctx context.Context) error {
+	var due bool
+	if err := db.QueryRowContext(ctx, `SELECT freelist_count*page_size > 16<<20 AND freelist_count*4 > page_count
+		FROM pragma_freelist_count, pragma_page_count, pragma_page_size`).Scan(&due); err != nil || !due {
+		return err
+	}
+	_, err := db.ExecContext(ctx, "VACUUM")
+	return err
+}
+
 func (db *DB) BackupDaily(now time.Time) error {
 	directory := filepath.Join(filepath.Dir(db.Path), "backup")
 	if err := os.MkdirAll(directory, 0o700); err != nil {

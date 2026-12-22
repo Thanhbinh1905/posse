@@ -72,6 +72,9 @@ func (s *Service) runDaemon(ctx *axi.Context, args []string) error {
 	logf := func(format string, values ...any) {
 		fmt.Fprintf(ctx.ErrOut, time.Now().Format(time.RFC3339)+" "+format+"\n", values...)
 	}
+	if err := db.Compact(runCtx); err != nil {
+		logf("compact database: %v", err)
+	}
 	states := map[int64]*watchPassState{}
 	startResumed := map[int64]bool{}
 	databaseChanged := watchFile(db.Path)

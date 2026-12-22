@@ -51,7 +51,7 @@ func (s *Service) RunEvent(input io.Reader, args []string) int {
 	defer cancel()
 	project, task := os.Getenv("POSSE_PROJECT"), os.Getenv("POSSE_TASK")
 	if nudge := harness.Nudge(source, name, raw); kind == "turn_end" && task != "" && nudge != "" {
-		if claimed, _ := db.ClaimNudge(ctx, source, project, task, pane, string(raw)); claimed {
+		if claimed, _ := db.ClaimNudge(ctx, source, project, task, pane); claimed {
 			fmt.Print(nudge)
 			return 0
 		}
