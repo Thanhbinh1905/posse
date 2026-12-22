@@ -1734,7 +1734,7 @@ func TestWorkspaceStartChecksOnlySelectedMembers(t *testing.T) {
 			} else {
 				gitTest(t, backendRoot, "branch", store.TaskBranchName(2))
 			}
-			members, _, err := f.service.planTaskMembers(context.Background(), f.db, f.project, f.config(), testCase.brief, nil)
+			members, _, err := f.service.planTaskMembersWithChoice(context.Background(), f.db, f.project, f.config(), testCase.brief, nil, false)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -32,21 +32,14 @@ var mergeRank = map[string]int{"local": 0, "pr": 1, "greenhouse": 2}
 // taskMember is one member repository a workspace Task checks out.
 type taskMember struct {
 	repoTarget
-	Path           string // relative to the Project root and to the Sandbox
-	MergeMode      string
-	MirrorDelivery string
-	BaseRef        string
-	TargetBranch   string
+	Path         string // relative to the Project root and to the Sandbox
+	MergeMode    string
+	BaseRef      string
+	TargetBranch string
 }
 
 func singleRootRepositoryMember(project store.Project, members []taskMember) bool {
 	return project.Kind == store.ProjectKindRepo && len(members) == 1 && members[0].Path == "."
-}
-
-// planTaskMembers resolves a Brief's `repos:` against the Project and returns the
-// members to check out, each with its Merge Mode after the Brief's tightening.
-func (s *Service) planTaskMembers(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, brief dispatch.Brief, reviewed *store.Task) ([]taskMember, string, error) {
-	return s.planTaskMembersWithChoice(ctx, db, project, cfg, brief, reviewed, false)
 }
 
 func (s *Service) planTaskMembersWithChoice(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, brief dispatch.Brief, reviewed *store.Task, userChoice bool) ([]taskMember, string, error) {
@@ -112,8 +105,7 @@ func (s *Service) planTaskMembersWithChoice(ctx context.Context, db *store.DB, p
 		}
 		member := taskMember{repoTarget: repoTarget{Name: repo.Name, Root: filepath.Join(project.Root, repo.Path), DefaultBranch: repo.DefaultBranch}, Path: repo.Path}
 		remote := originHost(ctx, member.Root)
-		member.MirrorDelivery = memberMergeMode(cfg, repo.Name, remote)
-		member.MergeMode = member.MirrorDelivery
+		member.MergeMode = memberMergeMode(cfg, repo.Name, remote)
 		if brief.Delivery != "" {
 			if !userChoice && mergeRank[brief.Delivery] < mergeRank[member.MergeMode] {
 				return nil, "", cli.Fail("brief_invalid", fmt.Sprintf("delivery %s would loosen member %s from %s", brief.Delivery, name, member.MergeMode), "Remove delivery or tighten it")
@@ -185,8 +177,7 @@ func (s *Service) planRepositoryTaskMember(ctx context.Context, db *store.DB, pr
 	member := taskMember{repoTarget: repoTarget{Name: repo.Name, Root: project.Root, DefaultBranch: repo.DefaultBranch}, Path: repo.Path}
 	remote := originHost(ctx, member.Root)
 	member.BaseRef = memberBaseRef(member.repoTarget, remote != "")
-	member.MirrorDelivery = memberMergeMode(cfg, "", remote)
-	member.MergeMode = member.MirrorDelivery
+	member.MergeMode = memberMergeMode(cfg, "", remote)
 	if brief.Delivery != "" {
 		if !userChoice && mergeRank[brief.Delivery] < mergeRank[member.MergeMode] {
 			return nil, "", cli.Fail("brief_invalid", fmt.Sprintf("delivery %s would loosen member %s from %s", brief.Delivery, repo.Name, member.MergeMode), "Remove delivery or tighten it")
@@ -406,7 +397,7 @@ func validateWorkspaceRootChanges(home string, project store.Project, task store
 func addWorkspaceMember(ctx context.Context, home string, project store.Project, task store.Task, member taskMember, path string) (string, error) {
 	view := project
 	view.Root, view.DefaultBranch = member.Root, member.DefaultBranch
-	mirror, err := ensureRepositoryMirrorForDelivery(ctx, home, view, member.TargetBranch, member.MirrorDelivery, member.Name)
+	mirror, err := ensureRepositoryMirror(ctx, home, view, member.repoTarget, member.TargetBranch)
 	if err != nil {
 		return "", err
 	}

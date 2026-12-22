@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,7 +23,15 @@ func TestWorkspaceProjectWorkerUsesOrderedSubworkspaceAndTeardown(t *testing.T) 
 	if err := os.MkdirAll(member, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	initRepository(t, member, filepath.Join(f.root, "backend-origin.git"), f.env)
+	remote := filepath.Join(f.root, "backend-origin.git")
+	initRepository(t, member, remote, f.env)
+	gitTest(t, f.env, member, "remote", "set-url", "origin", "https://github.com/acme/backend.git")
+	gitConfig := filepath.Join(f.root, "gitconfig")
+	if err := os.WriteFile(gitConfig, []byte("[url \"file://"+remote+"\"]\n\tinsteadOf = https://github.com/acme/backend.git\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.env = setEnv(f.env, "GIT_CONFIG_GLOBAL", gitConfig)
+	f.leadEnv = setEnv(f.leadEnv, "GIT_CONFIG_GLOBAL", gitConfig)
 	db, err := store.Open(f.home)
 	if err != nil {
 		t.Fatal(err)
@@ -34,6 +43,11 @@ func TestWorkspaceProjectWorkerUsesOrderedSubworkspaceAndTeardown(t *testing.T) 
 	}
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
+	}
+	for _, setting := range [][2]string{{"repositories.backend.delivery", "greenhouse"}, {"max_workers", "1"}} {
+		if output := runPosse(t, f.binary, workspaceRoot, f.leadEnv, "config", "set", setting[0], setting[1], "--project", "stack"); !strings.Contains(output, setting[1]) {
+			t.Fatalf("configure %s: %s", setting[0], output)
+		}
 	}
 	lead, err := createWorkspace(f.client, workspaceRoot)
 	if err != nil {
@@ -56,7 +70,7 @@ func TestWorkspaceProjectWorkerUsesOrderedSubworkspaceAndTeardown(t *testing.T) 
 		t.Fatal("Workspace Project Lead did not start")
 	}
 	brief := filepath.Join(f.root, "workspace-worker.md")
-	if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: Workspace worker\ndone_when: workspace worker opens in a sub-workspace\nrepos: [backend]\n---\nWait.\n"), 0o600); err != nil {
+	if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: fix(test): workspace worker\ndone_when: workspace worker opens in a sub-workspace\nrepos: [backend]\n---\nWait.\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	output := runPosse(t, f.binary, workspaceRoot, leadEnv, "start", "--brief", brief, "--name", "workspace-worker")
@@ -114,12 +128,40 @@ func TestWorkspaceProjectWorkerUsesOrderedSubworkspaceAndTeardown(t *testing.T) 
 		}
 	}
 	assertOrder()
+	mirrorHook := filepath.Join(f.home, "mirrors", "stack", "backend.git", "hooks", "pre-push")
+	if info, err := os.Stat(mirrorHook); !os.IsNotExist(err) && (err != nil || info.Mode().Perm()&0o111 != 0) {
+		t.Fatalf("initial greenhouse Workspace start left an executable mirror hook: %v", err)
+	}
 	originalWorkspaceID := task.HerdrWorkspaceID
 	secondBrief := filepath.Join(f.root, "workspace-worker-second.md")
-	if err := os.WriteFile(secondBrief, []byte("---\ntype: change\ntitle: Workspace worker second\ndone_when: workspace workers stay grouped\nrepos: [backend]\n---\nWait.\n"), 0o600); err != nil {
+	if err := os.WriteFile(secondBrief, []byte("---\ntype: change\ntitle: fix(test): workspace worker second\ndone_when: workspace workers stay grouped\nrepos: [backend]\n---\nWait.\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	output = runPosse(t, f.binary, workspaceRoot, leadEnv, "start", "--brief", secondBrief, "--name", "workspace-worker-second")
+	output = runPosse(t, f.binary, workspaceRoot, leadEnv, "start", "--brief", secondBrief, "--name", "workspace-worker-second", "--queue")
+	queuedDB, err := store.OpenReadOnly(f.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	queued, err := queuedDB.Task(context.Background(), workspaceProject.ID, "t2")
+	_ = queuedDB.Close()
+	if err != nil || queued.State != store.StateQueued {
+		t.Fatalf("second Workspace Task did not queue: %#v, %v", queued, err)
+	}
+	db, err = store.Open(f.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := declareForTest(context.Background(), db, task.ID, "failed"); err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(task.WorktreePath, ".posse-e2e-agent-exit"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runPosse(t, f.binary, workspaceRoot, leadEnv, "status")
 	var secondTask store.Task
 	if !waitForCondition(20*time.Second, func() bool {
 		db, err := store.OpenReadOnly(f.home)
@@ -130,7 +172,10 @@ func TestWorkspaceProjectWorkerUsesOrderedSubworkspaceAndTeardown(t *testing.T) 
 		secondTask, err = db.Task(context.Background(), workspaceProject.ID, "t2")
 		return err == nil && legacyState(secondTask) == stateWorking
 	}) {
-		t.Fatalf("second Workspace Project Worker did not start: %s", output)
+		t.Fatalf("queued Workspace Project Worker did not start: %s", output)
+	}
+	if info, err := os.Stat(mirrorHook); !os.IsNotExist(err) && (err != nil || info.Mode().Perm()&0o111 != 0) {
+		t.Fatalf("queued greenhouse Workspace start left an executable mirror hook: %v", err)
 	}
 	assertGroupedOrder := func() {
 		t.Helper()
@@ -161,15 +206,11 @@ func TestWorkspaceProjectWorkerUsesOrderedSubworkspaceAndTeardown(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := declareForTest(context.Background(), db, task.ID, "failed"); err != nil {
-		_ = db.Close()
-		t.Fatal(err)
-	}
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(task.WorktreePath, ".posse-e2e-agent-exit"), nil, 0o600); err != nil {
-		t.Fatal(err)
+	if output := runPosse(t, f.binary, workspaceRoot, leadEnv, "config", "set", "max_workers", "2", "--project", "stack"); !strings.Contains(output, "2") {
+		t.Fatalf("raise test Worker limit: %s", output)
 	}
 	runPosse(t, f.binary, workspaceRoot, leadEnv, "relaunch", "t1")
 	if !waitForCondition(20*time.Second, func() bool {
@@ -189,6 +230,9 @@ func TestWorkspaceProjectWorkerUsesOrderedSubworkspaceAndTeardown(t *testing.T) 
 	}
 	assertOrder()
 	assertGroupedOrder()
+	if info, err := os.Stat(mirrorHook); !os.IsNotExist(err) && (err != nil || info.Mode().Perm()&0o111 != 0) {
+		t.Fatalf("greenhouse Workspace relaunch left an executable mirror hook: %v", err)
+	}
 	killServer(t, f.server)
 	f.server = startServer(t, f.client)
 	runPosse(t, f.binary, workspaceRoot, f.env, "up", "--all")

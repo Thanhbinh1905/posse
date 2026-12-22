@@ -225,8 +225,8 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 			if err := requireGreenhouseMember(ctx.Context, cfg, member.repoTarget); err != nil {
 				return err
 			}
-			if member.MirrorDelivery != "greenhouse" {
-				return cli.Fail("brief_invalid", "member "+member.Name+" is configured for "+member.MirrorDelivery+" delivery, whose push hook Greenhouse refuses", "Set repositories."+member.Name+".delivery to greenhouse, or remove `delivery: greenhouse` from the Brief")
+			if delivery := mirrorDelivery(project, cfg, member.repoTarget); delivery != "greenhouse" {
+				return cli.Fail("brief_invalid", "member "+member.Name+" is configured for "+delivery+" delivery, whose push hook Greenhouse refuses", "Set repositories."+member.Name+".delivery to greenhouse, or remove `delivery: greenhouse` from the Brief")
 			}
 		}
 		if defaultBranchUnborn(ctx.Context, member.repoTarget) {
@@ -412,7 +412,7 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 		if project.HasMembers() {
 			task.WorktreePath, acquireErr = s.acquireWorkspaceSandbox(ctx.Context, db, project, task, members, home, cfg.Pool.Clean, cfg.Pool.Setup, plan.Execution.RootContext)
 		} else {
-			task.WorktreePath, acquireErr = acquireSandbox(ctx.Context, db, project, task, home, cfg.Pool.Clean, cfg.Pool.Setup, plan.Delivery)
+			task.WorktreePath, acquireErr = acquireSandbox(ctx.Context, db, project, task, home, cfg.Pool.Clean, cfg.Pool.Setup)
 		}
 		return acquireErr
 	})

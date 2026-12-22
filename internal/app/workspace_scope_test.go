@@ -14,7 +14,7 @@ import (
 
 func TestWorkspaceRootContextIsInvalidForRepositoryProjects(t *testing.T) {
 	service := &Service{}
-	_, _, err := service.planTaskMembers(context.Background(), nil, store.Project{}, config.Config{}, dispatch.Brief{Type: "research", RootContext: "read-only"}, nil)
+	_, _, err := service.planTaskMembersWithChoice(context.Background(), nil, store.Project{}, config.Config{}, dispatch.Brief{Type: "research", RootContext: "read-only"}, nil, false)
 	if err == nil || !strings.Contains(err.Error(), "root_context: is valid only in a workspace") {
 		t.Fatalf("repository project accepted root_context: %v", err)
 	}
@@ -31,7 +31,7 @@ func TestWorkspaceTaskAcquiresOnlySelectedMemberDespiteUnrelatedProblems(t *test
 	}
 
 	brief := dispatch.Brief{Type: "research", Repos: []string{"backend"}}
-	members, _, err := f.service.planTaskMembers(ctx, f.db, f.project, f.config(), brief, nil)
+	members, _, err := f.service.planTaskMembersWithChoice(ctx, f.db, f.project, f.config(), brief, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func TestWorkspaceTaskAcquiresOnlySelectedMemberDespiteUnrelatedProblems(t *test
 func TestWorkspaceScopedCleanupPreservesDirtyUnselectedMember(t *testing.T) {
 	f := newWorkspaceMergeFixture(t, localWorkspaceConfig, []string{"backend"}, []string{"backend"})
 	ctx := context.Background()
-	members, _, err := f.service.planTaskMembers(ctx, f.db, f.project, f.config(), dispatch.Brief{Type: "change", Repos: []string{"backend"}}, nil)
+	members, _, err := f.service.planTaskMembersWithChoice(ctx, f.db, f.project, f.config(), dispatch.Brief{Type: "change", Repos: []string{"backend"}}, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}

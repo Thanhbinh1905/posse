@@ -379,7 +379,7 @@ func (s *Service) upCore(ctx *axi.Context, parsed upArgs) (returnErr error) {
 		for _, target := range targets {
 			memberProject := project
 			memberProject.Root, memberProject.DefaultBranch = target.Root, target.DefaultBranch
-			if _, err := ensureRepositoryMirrorForDelivery(ctx.Context, home, memberProject, target.DefaultBranch, mirrorDelivery(project, cfg, target), target.Name); err != nil {
+			if _, err := ensureRepositoryMirror(ctx.Context, home, memberProject, target, target.DefaultBranch); err != nil {
 				return err
 			}
 			warnUnprotectedBranch(ctx, home, project, cfg, target, len(targets))
