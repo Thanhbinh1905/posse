@@ -346,6 +346,7 @@ func TestContractWorkspaceGreenhouseDoneRecordsMemberPR(t *testing.T) {
 	}
 	stopLeadFinalizers(t, fixture.root, fixture.binary)
 	fixture.leadEnv, fixture.repo = leadEnv, workspaceRoot
+	contractWrite(t, filepath.Join(fixture.root, "bin", "greenhouse"), "#!/bin/sh\nexit 0\n", 0700)
 	f.ok(t, workspaceRoot, leadEnv, "config", "set", "max_workers", "2")
 	f.ok(t, workspaceRoot, leadEnv, "config", "set", "profiles.author.harness", "claude", "--user-approved", "Use Claude for this Workspace Greenhouse contract")
 	f.ok(t, workspaceRoot, leadEnv, "config", "set", "repositories.shop.delivery", "greenhouse")
