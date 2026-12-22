@@ -88,6 +88,136 @@ func TestStatusReturnsWhileAnotherMergedTaskTeardownIsHeld(t *testing.T) {
 	}
 }
 
+func TestPRWatchNotifiesNewReviewCommentsOnce(t *testing.T) {
+	t.Parallel()
+	fixture := newPRLifecycleFixture(t)
+	defer fixture.db.Close()
+	brief := filepath.Join(fixture.root, "review-comments.md")
+	if err := os.WriteFile(brief, []byte("---\ntype: change\ntitle: Review comment change\ndone_when: committed change exists\n---\nWatch for new review comments.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	task := fixture.startAndComplete(t, brief, "t1")
+	head := strings.TrimSpace(gitTest(t, fixture.env, fixture.remote, "rev-parse", "refs/heads/posse/t1"))
+	fixture.writeGraphQL(t, "pr1", "OPEN", "SUCCESS", "APPROVED", "MERGEABLE", "", head)
+	state, err := os.ReadFile(fixture.ghState)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var response map[string]any
+	if err := json.Unmarshal(state, &response); err != nil {
+		t.Fatal(err)
+	}
+	pull := response["data"].(map[string]any)["repo1"].(map[string]any)["pr1"].(map[string]any)
+	pull["author"] = map[string]any{"login": "pr-author"}
+	oldComment := map[string]any{
+		"id": "IC_1", "body": "Old comment", "createdAt": time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano),
+		"author": map[string]any{"login": "reviewer", "__typename": "User"}, "url": task.PRURL + "#issuecomment-1",
+	}
+	pull["comments"] = map[string]any{"nodes": []any{oldComment}}
+	encoded, err := json.Marshal(response)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := atomicfile.Write(fixture.ghState, encoded, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !waitForCondition(30*time.Second, func() bool {
+		runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "status", "t1")
+		observation, err := fixture.db.LatestPRObservation(context.Background(), task.ID)
+		return err == nil && strings.Contains(observation.Checks, "IC_1")
+	}) {
+		t.Fatal("PR watch did not persist the preexisting comment cursor")
+	}
+	pull["comments"] = map[string]any{"nodes": []any{
+		oldComment,
+		map[string]any{"id": "IC_3", "body": "Author comment must be ignored", "createdAt": time.Now().UTC().Format(time.RFC3339Nano), "author": map[string]any{"login": "pr-author", "__typename": "User"}, "url": task.PRURL + "#author"},
+		map[string]any{"id": "IC_4", "body": "Bot comment must be ignored", "createdAt": time.Now().UTC().Format(time.RFC3339Nano), "author": map[string]any{"login": "automation", "__typename": "Bot"}, "url": task.PRURL + "#bot"},
+		map[string]any{"id": "IC_5", "body": "Please fix this edge case before merge.", "createdAt": time.Now().UTC().Format(time.RFC3339Nano), "author": map[string]any{"login": "reviewer", "__typename": "User"}, "url": task.PRURL + "#issuecomment-5"},
+	}}
+	pull["reviews"] = map[string]any{"nodes": []any{map[string]any{"id": "RV_1", "body": "Review body only", "createdAt": time.Now().UTC().Format(time.RFC3339Nano), "author": map[string]any{"login": "reviewer", "__typename": "User"}, "url": task.PRURL + "#review-1"}}}
+	pull["reviewThreads"] = map[string]any{"nodes": []any{map[string]any{"comments": map[string]any{"nodes": []any{map[string]any{"id": "RC_1", "body": "Inline comment", "createdAt": time.Now().UTC().Format(time.RFC3339Nano), "author": map[string]any{"login": "reviewer", "__typename": "User"}, "url": task.PRURL + "#diff-1"}}}}}}
+	encoded, err = json.Marshal(response)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := atomicfile.Write(fixture.ghState, encoded, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var notices []store.Notice
+	if !waitForCondition(30*time.Second, func() bool {
+		runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "status", "t1")
+		var err error
+		notices, err = fixture.db.Notices(context.Background(), fixture.project.ID, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, notice := range notices {
+			if notice.TaskID == task.ID && notice.Kind == "pr_review_comments" {
+				return true
+			}
+		}
+		return false
+	}) {
+		t.Fatalf("new comment raised no pr_review_comments Notice: %#v", notices)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	for _, notice := range notices {
+		if notice.TaskID == task.ID && notice.Kind == "pr_review_comments" {
+			found++
+			if !strings.Contains(notice.Summary, "reviewer") || !strings.Contains(notice.Summary, "Please fix this edge case") || !strings.Contains(notice.Summary, "Review body only") || !strings.Contains(notice.Summary, "Inline comment") || strings.Contains(notice.Summary, "Old comment") || strings.Contains(notice.Summary, "must be ignored") || !strings.Contains(notice.DataJSON, "comment_url") {
+				t.Fatalf("review comment Notice omitted author, text, or link: %#v", notice)
+			}
+		}
+	}
+	if found != 1 {
+		t.Fatalf("new comment raised %d pr_review_comments Notices, want 1: %#v", found, notices)
+	}
+	time.Sleep(20 * time.Millisecond)
+	notices, err = fixture.db.Notices(context.Background(), fixture.project.ID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found = 0
+	for _, notice := range notices {
+		if notice.TaskID == task.ID && notice.Kind == "pr_review_comments" {
+			found++
+		}
+	}
+	if found != 1 {
+		t.Fatalf("second poll raised another review comment Notice: %#v", notices)
+	}
+	pull["comments"].(map[string]any)["nodes"] = append(pull["comments"].(map[string]any)["nodes"].([]any), map[string]any{
+		"id": "IC_6", "body": "A later comment on the same head.", "createdAt": time.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano),
+		"author": map[string]any{"login": "reviewer", "__typename": "User"}, "url": task.PRURL + "#issuecomment-6",
+	})
+	encoded, err = json.Marshal(response)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := atomicfile.Write(fixture.ghState, encoded, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !waitForCondition(30*time.Second, func() bool {
+		runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "status", "t1")
+		notices, err = fixture.db.Notices(context.Background(), fixture.project.ID, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		count := 0
+		for _, notice := range notices {
+			if notice.TaskID == task.ID && notice.Kind == "pr_review_comments" {
+				count++
+			}
+		}
+		return count == 2
+	}) {
+		t.Fatalf("later comment on the same head did not raise a second Notice: %#v", notices)
+	}
+}
+
 func TestPRMergeLifecycleAndExternalMerge(t *testing.T) {
 	t.Parallel()
 	fixture := newPRLifecycleFixture(t)
