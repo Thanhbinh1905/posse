@@ -7,13 +7,32 @@ import (
 	"os"
 	"os/exec"
 	"strconv"
+	"strings"
 
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
 // Anything it cannot prove empty counts as work.
-func (s *Service) unmergedWork(ctx context.Context, project store.Project, task store.Task) (string, error) {
-	if project.Kind == store.ProjectKindWorkspace || task.Type == "review" || task.Type == "change" && task.PRURL != "" {
+func (s *Service) unmergedWork(ctx context.Context, db *store.DB, project store.Project, task store.Task) (string, error) {
+	if project.Kind == store.ProjectKindWorkspace {
+		members, err := workspaceMembers(ctx, db, project, task)
+		if err != nil {
+			return "Task may hold work beyond its base", nil
+		}
+		for _, member := range members {
+			member.project.DefaultBranch = member.task.TargetBranch
+			member.task.BaseRef = member.task.TargetBranch
+			work, err := s.unmergedWork(ctx, db, member.project, member.task)
+			if err != nil {
+				return "", err
+			}
+			if work != "" {
+				return member.repo.Repo + ": " + work, nil
+			}
+		}
+		return "", nil
+	}
+	if task.Type == "review" || task.Type == "change" && task.PRURL != "" {
 		return "Task may hold work beyond its base", nil
 	}
 	if task.WorktreePath == "" || task.BaseRef == "" {
@@ -24,6 +43,20 @@ func (s *Service) unmergedWork(ctx context.Context, project store.Project, task 
 			return "Task Sandbox is missing", nil
 		}
 		return "", err
+	}
+	branch, err := gitOutput(ctx, task.WorktreePath, "symbolic-ref", "--quiet", "--short", "HEAD")
+	if err != nil || branch != task.Branch {
+		return "Task is not checked out on its branch", nil
+	}
+	stashes, err := gitOutput(ctx, task.WorktreePath, "stash", "list", "--format=%gd%x00%gs")
+	if err != nil {
+		return "", err
+	}
+	for _, stash := range strings.Split(stashes, "\n") {
+		_, subject, ok := strings.Cut(stash, "\x00")
+		if ok && (strings.HasPrefix(subject, "WIP on "+task.Branch+":") || strings.HasPrefix(subject, "On "+task.Branch+":")) {
+			return "Task branch has a stash", nil
+		}
 	}
 	baseRef, err := currentTaskBaseRef(ctx, project, task)
 	if err != nil {
@@ -116,8 +149,8 @@ func currentTaskBaseRef(ctx context.Context, project store.Project, task store.T
 }
 
 func (s *Service) failedTaskEmpty(ctx context.Context, db *store.DB, project store.Project, task store.Task) (bool, error) {
-	if task.Type == "research" && task.Declared == "fail" {
-		work, err := s.unmergedWork(ctx, project, task)
+	if task.Declared == "fail" {
+		work, err := s.unmergedWork(ctx, db, project, task)
 		return work == "", err
 	}
 	neverStarted, err := taskNeverStarted(ctx, db, task)
@@ -127,6 +160,6 @@ func (s *Service) failedTaskEmpty(ctx context.Context, db *store.DB, project sto
 	if task.WorktreePath == "" {
 		return false, nil
 	}
-	work, err := s.unmergedWork(ctx, project, task)
+	work, err := s.unmergedWork(ctx, db, project, task)
 	return work == "", err
 }

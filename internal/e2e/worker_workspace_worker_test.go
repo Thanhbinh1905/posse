@@ -309,6 +309,34 @@ func TestWorkspaceProjectWorkerUsesOrderedSubworkspaceAndTeardown(t *testing.T) 
 	leadEnv = setEnv(leadEnv, "HERDR_PANE_ID", workspaceProject.LeadPaneID)
 	leadEnv = setEnv(leadEnv, "HERDR_WORKSPACE_ID", workspaceProject.HerdrWorkspaceID)
 	assertGroupedOrder()
+	db, err = store.Open(f.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := declareForTest(context.Background(), db, secondTask.ID, "failed"); err != nil {
+		t.Fatal(err)
+	}
+	if err := declareForTest(context.Background(), db, task.ID, "done"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if output := runPosse(t, f.binary, workspaceRoot, leadEnv, "close", "t2"); !strings.Contains(output, "state: torn-down") {
+		t.Fatalf("empty Workspace Task did not close: %s", output)
+	}
+	memberWork := filepath.Join(task.WorktreePath, "backend", "unmerged.txt")
+	if err := os.WriteFile(memberWork, []byte("unmerged\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	command := exec.Command(f.binary, "close", "t1")
+	command.Dir, command.Env = workspaceRoot, leadEnv
+	if output, err := command.CombinedOutput(); err == nil || !strings.Contains(string(output), "backend") {
+		t.Fatalf("close accepted Workspace work in one member: err=%v output=%s", err, output)
+	}
+	if err := os.Remove(memberWork); err != nil {
+		t.Fatal(err)
+	}
 	runPosse(t, f.binary, workspaceRoot, leadEnv, "close", "t1", "--discard", "--quote", "User approved the Workspace Project child teardown test")
 	for _, workspace := range f.snapshot(t).Workspaces {
 		if workspace.WorkspaceID == originalWorkspaceID {

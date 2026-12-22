@@ -527,7 +527,7 @@ func (s *Service) closeTask(ctx *axi.Context, args []string) error {
 			return cli.Fail("work_unmerged", "in-place source changes cannot be discarded or rolled back", "Run `posse close <task>` to stop the Worker and preserve its output")
 		}
 		if strings.TrimSpace(quote) == "" {
-			work, err := s.unmergedWork(ctx.Context, project, task)
+			work, err := s.unmergedWork(ctx.Context, db, project, task)
 			if err != nil {
 				return err
 			}
@@ -661,7 +661,7 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 			var err error
 			work := ""
 			if sandboxHeld {
-				work, err = s.unmergedWork(ctx, project, task)
+				work, err = s.unmergedWork(ctx, db, project, task)
 			} else {
 				work, err = releasedTaskWork(ctx, db, project, task)
 			}
