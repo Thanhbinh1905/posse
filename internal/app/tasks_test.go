@@ -124,25 +124,40 @@ func TestGreenhouseWorkerProtocolFetchesRemoteTargetAndDiscardsMismatchedRun(t *
 func TestWorkspaceGreenhouseWorkerProtocolUsesBriefTitle(t *testing.T) {
 	project := store.Project{Name: "stack", Kind: store.ProjectKindWorkspace}
 	task := store.Task{Seq: 7, Type: "change", Title: "stored title"}
-	brief := dispatch.Brief{Title: "fix(delivery): exact Brief title", Ticket: &dispatch.IssueRef{Number: 1857}}
-	members := []taskMember{{Path: "posse", MergeMode: "greenhouse", TargetBranch: "main"}}
+	brief := dispatch.Brief{Title: "fix(delivery): exact Brief title", Repos: []string{"posse", "api"}, Ticket: &dispatch.IssueRef{Repository: "posse", Number: 1857}}
+	members := []taskMember{
+		{repoTarget: repoTarget{Name: "posse"}, Path: "posse", MergeMode: "greenhouse", TargetBranch: "main"},
+		{repoTarget: repoTarget{Name: "api"}, Path: "api", MergeMode: "greenhouse", TargetBranch: "main"},
+	}
 
 	protocol := workerProtocol("/posse", project, task, brief, "/scratch", "", members)
 	for _, want := range []string{
 		"--title 'fix(delivery): exact Brief title'",
-		"--intent '<change and Done when>; Fixes issue 1857 (Fixes #1857)'",
+		"For `posse/`, run these steps inside its folder, with its target as `<target>`: after committing the change",
+		"--intent '<change and Done when>; Closes #1857'",
+		"For `api/`, run these steps inside its folder, with its target as `<target>`: after committing the change",
 	} {
 		if !strings.Contains(protocol, want) {
 			t.Errorf("workspace protocol does not contain %q:\\n%s", want, protocol)
 		}
 	}
+	if strings.Count(protocol, "Closes #1857") != 1 {
+		t.Fatalf("workspace protocol applied posse issue to multiple members:\\n%s", protocol)
+	}
 	if strings.Contains(protocol, "--title 'stored title'") {
 		t.Fatalf("workspace protocol used persisted task title:\\n%s", protocol)
+	}
+
+	brief.Repos = []string{"posse"}
+	brief.Ticket = &dispatch.IssueRef{Number: 1857}
+	singleMemberProtocol := workerProtocol("/posse", project, task, brief, "/scratch", "", members[:1])
+	if !strings.Contains(singleMemberProtocol, "--intent '<change and Done when>; Closes #1857'") {
+		t.Fatalf("bare ticket did not resolve to the only selected member:\\n%s", singleMemberProtocol)
 	}
 }
 
 func TestGreenhousePipelineTitleIsShellQuoted(t *testing.T) {
-	if command := greenhousePipelineSteps("main", "fix(delivery): title", "1857"); !strings.Contains(command, "--intent '<change and Done when>; Fixes issue 1857 (Fixes #1857)'") {
+	if command := greenhousePipelineSteps("main", "fix(delivery): title", []string{"Closes #1857"}); !strings.Contains(command, "--intent '<change and Done when>; Closes #1857'") {
 		t.Fatalf("pipeline intent omitted the closing issue: %s", command)
 	}
 	for _, test := range []struct {
@@ -152,7 +167,7 @@ func TestGreenhousePipelineTitleIsShellQuoted(t *testing.T) {
 		{"fix(delivery): handle it's $value", `--title 'fix(delivery): handle it'"'"'s $value'`},
 		{"fix(delivery): handle $value", `--title 'fix(delivery): handle $value'`},
 	} {
-		command := greenhousePipelineSteps("main", test.title, "")
+		command := greenhousePipelineSteps("main", test.title, nil)
 		if !strings.Contains(command, test.quoted+" --target origin/main") {
 			t.Fatalf("pipeline command did not safely quote title %q: %s", test.title, command)
 		}

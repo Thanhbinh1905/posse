@@ -1074,7 +1074,7 @@ func workerProtocol(home string, project store.Project, task store.Task, brief d
 	}
 	if greenhouseDelivery {
 		target := taskTargetBranch(project, task)
-		work += "\n\nGreenhouse delivery: " + greenhousePipelineSteps(target, brief.Title, greenhouseIssueNumber(brief)) + " Then run `posse signal done \"<summary>\" --pr <delivery.pr_url>`; Posse merges exactly that head. Do not use `posse publish` or `--head`."
+		work += "\n\nGreenhouse delivery: " + greenhousePipelineSteps(target, brief.Title, greenhouseIssueLines(brief, project.Name, true)) + " Then run `posse signal done \"<summary>\" --pr <delivery.pr_url>`; Posse merges exactly that head. Do not use `posse publish` or `--head`."
 	}
 	greenhouseMembers := workspaceGreenhouseProtocol(project, task, brief, members)
 	work += greenhouseMembers
@@ -1127,10 +1127,10 @@ func workerProtocol(home string, project store.Project, task store.Task, brief d
 	return protocol + "\n"
 }
 
-func greenhousePipelineSteps(target, title, issue string) string {
+func greenhousePipelineSteps(target, title string, issueLines []string) string {
 	intent := "<change and Done when>"
-	if issue != "" {
-		intent += "; Fixes issue " + issue + " (Fixes #" + issue + ")"
+	if len(issueLines) > 0 {
+		intent += "; " + strings.Join(issueLines, "; ")
 	}
 	return "after committing the change, run `greenhouse axi inspect`. If a previous run for this branch has a different target, discard that run with AXI `discard` before starting a new one. Fetch the target with `git fetch origin " + target + "`, then start the pipeline with `greenhouse axi pipeline --intent '" + intent + "' --title " + shellQuote(title) + " --target origin/" + target + " --wait 8m`. Continue a running pipeline with `greenhouse axi watch --stream <stream> --after <sequence> --wait 1m`; use its snapshot as authoritative. When a decision parks, inspect it with `greenhouse axi inspect`, send the findings word for word in a `posse signal ask` to the Lead, and answer the gate with the Lead's reply using `greenhouse axi decide`. Do not commit while the run is active. Follow every repair and re-review until the run reaches `ci-ready`. If Greenhouse fails or needs recovery, run `posse signal fail` with its reason; do not work around the failed run. Before handback, verify `greenhouse axi inspect --run <run-id>` reports `ci-ready` and current delivery. If `run.candidate` differs from `run.submitted.head`, hand it back with AXI `handback`. Use the current `run_id`, `input_id`, `gate_id` and `token` from inspection. Then push the exact Task branch head with `git push origin HEAD:refs/heads/<task-branch>`; do not create another PR. Verify the Task branch and origin point to `run.candidate`, and the Greenhouse PR and required checks still name that head."
 }
@@ -1156,12 +1156,12 @@ func validateGreenhouseTitle(title string) error {
 	return nil
 }
 
-func greenhouseIssueNumber(brief dispatch.Brief) string {
-	issues := issueReferences(brief)
-	if len(issues) == 0 {
-		return ""
+func greenhouseIssueLines(brief dispatch.Brief, member string, onlyMember bool) []string {
+	lines := issueLinkLines(brief, member)
+	if onlyMember {
+		lines = append(lines, issueLinkLines(brief, "")...)
 	}
-	return strconv.Itoa(issues[0].Number)
+	return lines
 }
 
 func workspaceGreenhouseProtocol(project store.Project, task store.Task, brief dispatch.Brief, members []taskMember) string {
@@ -1169,15 +1169,19 @@ func workspaceGreenhouseProtocol(project store.Project, task store.Task, brief d
 		return ""
 	}
 	var names []string
+	var steps []string
 	for _, member := range members {
-		if member.MergeMode == "greenhouse" {
-			names = append(names, fmt.Sprintf("`%s/` (`--pr` name `%s`, target `%s`)", member.Path, member.Name, defaultValue(member.TargetBranch, member.DefaultBranch)))
+		if member.MergeMode != "greenhouse" {
+			continue
 		}
+		names = append(names, fmt.Sprintf("`%s/` (`--pr` name `%s`, target `%s`)", member.Path, member.Name, defaultValue(member.TargetBranch, member.DefaultBranch)))
+		issueLines := greenhouseIssueLines(brief, member.Name, len(brief.Repos) == 1 && brief.Repos[0] == member.Name)
+		steps = append(steps, fmt.Sprintf("For `%s/`, run these steps inside its folder, with its target as `<target>`: %s", member.Path, greenhousePipelineSteps("<target>", brief.Title, issueLines)))
 	}
 	if len(names) == 0 {
 		return ""
 	}
-	return "\n\nGreenhouse members: " + strings.Join(names, ", ") + ". Greenhouse opens the PR of each one; do not use `posse publish` for them. For each one you changed, run these steps inside its folder, with its target as `<target>`: " + greenhousePipelineSteps("<target>", brief.Title, greenhouseIssueNumber(brief)) + " The push in these steps is the only direct push allowed. When every changed member is delivered, run `posse signal done \"<summary>\"` once, with one `--pr <member>=<delivery.pr_url>` per changed Greenhouse member; Posse merges exactly those heads."
+	return "\n\nGreenhouse members: " + strings.Join(names, ", ") + ". Greenhouse opens the PR of each one; do not use `posse publish` for them. " + strings.Join(steps, " ") + " The push in these steps is the only direct push allowed. When every changed member is delivered, run `posse signal done \"<summary>\"` once, with one `--pr <member>=<delivery.pr_url>` per changed Greenhouse member; Posse merges exactly those heads."
 }
 
 func workspaceProtocol(project store.Project, members []taskMember, rootContext string) string {
