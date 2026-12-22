@@ -147,6 +147,9 @@ func TestWorkspaceGreenhouseWorkerProtocolUsesBriefTitle(t *testing.T) {
 	if strings.Contains(protocol, "--title 'stored title'") {
 		t.Fatalf("workspace protocol used persisted task title:\\n%s", protocol)
 	}
+	if strings.Contains(protocol, "--pr <member>=<delivery.pr_url>") {
+		t.Fatalf("workspace Greenhouse protocol asks for a PR URL Posse reads itself:\\n%s", protocol)
+	}
 
 	brief.Repos = []string{"posse"}
 	brief.Ticket = &dispatch.IssueRef{Number: 1857}

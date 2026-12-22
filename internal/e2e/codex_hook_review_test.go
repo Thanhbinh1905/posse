@@ -21,22 +21,18 @@ func TestCodexHookReviewWaitIsVisible(t *testing.T) {
 	contractWrite(t, filepath.Join(f.root, "bin", "codex"), `#!/bin/sh
 set -eu
 herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent codex --state working >/dev/null
-printf '\nHooks need review\n'
+printf '\033[2J\033[HWorking\n'
 env > "$POSSE_TEST_ROOT/env-$HERDR_PANE_ID.pending"
 mv "$POSSE_TEST_ROOT/env-$HERDR_PANE_ID.pending" "$POSSE_TEST_ROOT/env-$HERDR_PANE_ID"
 while IFS= read -r line; do
   case "$line" in
+    show-review) printf '\033[2J\033[HHooks need review\n' ;;
     resolve-review) printf '\033[2J\033[HWorking\n'; herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent codex --state working >/dev/null ;;
   esac
 done
 `, 0700)
 	task := f.start(t, "t1", "change", "")
 	workerEnv := f.workerEnv(t, task)
-	f.ok(t, task.Worktree, workerEnv, "_event", "codex", "UserPromptSubmit", `{}`)
-	status := f.ok(t, f.repo, f.leadEnv, "status", task.ID)
-	if !strings.Contains(status, "agent: working") {
-		t.Fatalf("before observation, status did not report the Worker working: %s", status)
-	}
 	client := herdr.NewWithEnv("herdr", f.env)
 	readScreen := func() string {
 		t.Helper()
@@ -54,7 +50,26 @@ done
 		}
 		return screen.Read.Text
 	}
-	if !strings.Contains(strings.ToLower(readScreen()), "hooks need review") {
+	if !waitForCondition(5*time.Second, func() bool {
+		return strings.Contains(strings.ToLower(readScreen()), "working")
+	}) {
+		t.Fatal("fake Codex pane did not reach its working state")
+	}
+	f.ok(t, task.Worktree, workerEnv, "_event", "codex", "UserPromptSubmit", `{}`)
+	runWatchPass(t, f.binary, f.repo, f.leadEnv)
+	status := f.ok(t, f.repo, f.leadEnv, "status", task.ID)
+	if !strings.Contains(status, "agent: working") {
+		t.Fatalf("before observation, status did not report the Worker working: %s", status)
+	}
+	if _, err := client.Call(context.Background(), "pane.send_text", map[string]any{"pane_id": task.Pane, "text": "show-review"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Call(context.Background(), "pane.send_keys", map[string]any{"pane_id": task.Pane, "keys": []string{"enter"}}); err != nil {
+		t.Fatal(err)
+	}
+	if !waitForCondition(5*time.Second, func() bool {
+		return strings.Contains(strings.ToLower(readScreen()), "hooks need review")
+	}) {
 		t.Fatal("fake Codex pane did not show the hook trust screen")
 	}
 	runWatchPass(t, f.binary, f.repo, f.leadEnv)
