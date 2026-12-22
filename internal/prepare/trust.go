@@ -136,7 +136,9 @@ func setJSONIfAbsent(values map[string]json.RawMessage, key, value string) bool 
 	return true
 }
 
+// Codex looks up trust by the resolved path, so a symlinked Sandbox gets both entries.
 func CodexTrust(worktreePath string) error {
+	worktreePath = filepath.Clean(worktreePath)
 	configHome := os.Getenv("CODEX_HOME")
 	if configHome == "" {
 		current, err := user.Current()
@@ -167,17 +169,6 @@ func CodexTrust(worktreePath string) error {
 	if resolved, err := filepath.EvalSymlinks(worktreePath); err == nil && resolved != worktreePath {
 		trustedPaths = append(trustedPaths, resolved)
 	}
-	var additions strings.Builder
-	for _, path := range trustedPaths {
-		if _, exists := projects[path]; exists {
-			continue
-		}
-		quotedPath, _ := json.Marshal(path)
-		fmt.Fprintf(&additions, "[projects.%s]\ntrust_level = \"trusted\"\n\n", quotedPath)
-	}
-	if additions.Len() == 0 {
-		return nil
-	}
 	var block strings.Builder
 	if len(contents) > 0 {
 		block.Write(contents)
@@ -188,7 +179,21 @@ func CodexTrust(worktreePath string) error {
 			block.WriteByte('\n')
 		}
 	}
-	block.WriteString(strings.TrimSuffix(additions.String(), "\n"))
+	changed := false
+	for _, path := range trustedPaths {
+		if _, exists := projects[path]; exists {
+			continue
+		}
+		if changed {
+			block.WriteByte('\n')
+		}
+		quotedPath, _ := json.Marshal(path)
+		fmt.Fprintf(&block, "[projects.%s]\ntrust_level = \"trusted\"\n", quotedPath)
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
 	mode := fs.FileMode(0o600)
 	if info, err := os.Stat(configPath); err == nil {
 		mode = info.Mode().Perm()
