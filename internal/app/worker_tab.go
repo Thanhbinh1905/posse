@@ -187,6 +187,14 @@ func (s *Service) closeUnlabeledWorker(ctx context.Context, project store.Projec
 }
 
 func findTaskPane(panes []herdr.Pane, task store.Task) (herdr.Pane, bool) {
+	if task.ContainmentMarker != "" {
+		for _, pane := range panes {
+			if pane.Tokens[taskPaneOwnershipTokenKey] == task.ContainmentMarker {
+				return pane, true
+			}
+		}
+		return herdr.Pane{}, false
+	}
 	pane, found := herdr.FindPane(panes, task.PaneID, task.PaneLabel)
 	if found && pane.Label == "" && !pathInside(pane.CWD, task.WorktreePath) {
 		return herdr.Pane{}, false

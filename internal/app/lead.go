@@ -221,6 +221,15 @@ func (s *Service) availableLeadKinds(ctx context.Context, cfg config.Config) []s
 	return available
 }
 
+func refuseWorkerPaneCaller(snapshot herdr.Snapshot, callerPaneID string) error {
+	for _, pane := range snapshot.Panes {
+		if pane.PaneID == callerPaneID && pane.Tokens[taskPaneOwnershipTokenKey] != "" {
+			return cli.Fail("lead_only", "posse up cannot run from a Worker pane", "Run `posse up` from another pane or workspace")
+		}
+	}
+	return nil
+}
+
 func refuseForeignLeadWorkspace(snapshot herdr.Snapshot, project store.Project, callerPaneID, workspaceID string) error {
 	return refuseForeignLeadWorkspaceWithCommand(snapshot, project, callerPaneID, workspaceID, "posse up")
 }
@@ -350,11 +359,14 @@ func (s *Service) upCore(ctx *axi.Context, parsed upArgs) (returnErr error) {
 	if err := s.Herdr.CheckProtocol(ctx.Context); err != nil {
 		return herdrError(err)
 	}
+	initialSnapshot, snapshotErr := s.Herdr.Snapshot(ctx.Context)
+	if snapshotErr != nil {
+		return herdrError(snapshotErr)
+	}
+	if err := refuseWorkerPaneCaller(initialSnapshot, os.Getenv("HERDR_PANE_ID")); err != nil {
+		return err
+	}
 	if !registered {
-		initialSnapshot, snapshotErr := s.Herdr.Snapshot(ctx.Context)
-		if snapshotErr != nil {
-			return herdrError(snapshotErr)
-		}
 		if err := refuseForeignLeadWorkspace(initialSnapshot, store.Project{Name: name}, os.Getenv("HERDR_PANE_ID"), os.Getenv("HERDR_WORKSPACE_ID")); err != nil {
 			return err
 		}

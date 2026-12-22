@@ -663,7 +663,10 @@ func (s *Service) refreshWorkerDisplay(ctx context.Context, db *store.DB, projec
 	}
 	pane, found := findTaskPane(snapshot.Panes, task)
 	if !found {
-		return nil
+		pane, found = findAppPane(snapshot.Panes, task.PaneID, task.PaneLabel)
+		if !found || pane.PaneID != task.PaneID || pane.Label != task.PaneLabel {
+			return nil
+		}
 	}
 	task.PaneID = pane.PaneID
 	_, err = s.herdrCall(ctx, "pane.report_metadata", workerDisplayMetadata(task, pane.Agent, expectedAgent))
@@ -1396,7 +1399,10 @@ func (s *Service) send(ctx *axi.Context, args []string) (returnErr error) {
 		if snapshotErr != nil {
 			return snapshotErr
 		}
-		pane, found := findAppPane(snapshot.Panes, task.PaneID, task.PaneLabel)
+		pane, found, paneErr := s.findTaskPane(ctx.Context, snapshot, task)
+		if paneErr != nil {
+			return paneErr
+		}
 		if !completedChangeTask(task) || found && pane.Agent != "" {
 			if !found || pane.Agent == "" {
 				err = cli.Fail("worker_exited", "Worker process is not available in its pane")
@@ -1428,7 +1434,9 @@ func (s *Service) send(ctx *axi.Context, args []string) (returnErr error) {
 			if err != nil {
 				return err
 			}
-			if _, found := findAppPane(snapshot.Panes, task.PaneID, task.PaneLabel); !found {
+			if _, found, err := s.findTaskPane(ctx.Context, snapshot, task); err != nil {
+				return err
+			} else if !found {
 				return ctx.Print(workerPaneMissingQueued(task, messageID))
 			}
 		}
@@ -1451,7 +1459,10 @@ func (s *Service) send(ctx *axi.Context, args []string) (returnErr error) {
 	var sendPane herdr.Pane
 	paneFound := false
 	compacting := false
-	if sendPane, paneFound = findAppPane(snapshot.Panes, task.PaneID, task.PaneLabel); paneFound {
+	if sendPane, paneFound, err = s.findTaskPane(ctx.Context, snapshot, task); err != nil {
+		return err
+	}
+	if paneFound {
 		sendPane, compacting, err = s.piCompactingPane(ctx.Context, sendPane)
 		if err != nil {
 			return err

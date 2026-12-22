@@ -10,6 +10,7 @@ import (
 
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/harness"
+	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
 	"github.com/thanhbinh1905/posse/internal/task"
 )
@@ -35,6 +36,10 @@ func (s *Service) raisePostureNotices(ctx context.Context, db *store.DB, project
 	if err != nil {
 		return err
 	}
+	snapshot, snapshotErr := s.snapshot(ctx)
+	if snapshotErr != nil {
+		return snapshotErr
+	}
 	now := time.Now()
 	var failures []error
 	for _, row := range rows {
@@ -48,6 +53,9 @@ func (s *Service) raisePostureNotices(ctx context.Context, db *store.DB, project
 		}
 		if err := s.raiseTaskPostureNotice(ctx, db, project, cfg, row, task.Postures(facts, now), now); err != nil {
 			failures = append(failures, fmt.Errorf("raise Notice for %s: %w", taskIDString(row.Seq), err))
+		}
+		if err := s.raiseQueuedMessageNotice(ctx, db, project, row, snapshot, cfg, now); err != nil {
+			failures = append(failures, fmt.Errorf("raise queued message Notice for %s: %w", taskIDString(row.Seq), err))
 		}
 	}
 	return errors.Join(failures...)
@@ -79,6 +87,37 @@ func (s *Service) raiseTaskPostureNotice(ctx context.Context, db *store.DB, proj
 		return nil
 	}
 	_, err := db.RaiseNotice(ctx, notice, key)
+	return err
+}
+
+func (s *Service) raiseQueuedMessageNotice(ctx context.Context, db *store.DB, project store.Project, row store.PostureRow, snapshot herdr.Snapshot, cfg config.Config, now time.Time) error {
+	message, err := db.OldestQueuedMessage(ctx, row.ID)
+	if store.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if now.Sub(time.UnixMilli(message.CreatedAt)) < duration(cfg.Defaults.StallAfter) {
+		return nil
+	}
+	task, err := db.TaskByID(ctx, project.ID, row.ID)
+	if err != nil {
+		return err
+	}
+	pane, found, err := s.findTaskPane(ctx, snapshot, task)
+	if err != nil {
+		return err
+	}
+	reason := "its Worker pane is missing"
+	if found {
+		if pane.AgentStatus != "idle" && pane.AgentStatus != "done" || pane.Focused || snapshot.FocusedPaneID == pane.PaneID {
+			return nil
+		}
+		reason = "its Worker pane is idle and unfocused"
+	}
+	notice := store.Notice{ProjectID: project.ID, TaskID: row.ID, Kind: "task_stuck", Summary: fmt.Sprintf("%s has not received its message for %s: %s. Run `posse status %s --full` to inspect delivery", taskIDString(row.Seq), cfg.Defaults.StallAfter, reason, taskIDString(row.Seq)), DataJSON: `{"posture":"message_delivery"}`, CreatedAt: now.UnixMilli()}
+	_, err = db.RaiseNotice(ctx, notice, "message_delivery_wait")
 	return err
 }
 
