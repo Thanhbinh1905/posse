@@ -109,32 +109,56 @@ func TestClaudeTrustRejectsUnrelatedDirectoryAndSymlinkedStore(t *testing.T) {
 }
 
 func TestCodexTrustAppendsWithoutReencodingCommentsOrKeyOrder(t *testing.T) {
-	codexHome := t.TempDir()
-	t.Setenv("CODEX_HOME", codexHome)
-	path := filepath.Join(codexHome, "config.toml")
-	original := "# preserve this comment\nmodel = 'gpt-5-codex'\n\n[profiles.fast]\nmodel = 'gpt-5-mini'\n"
-	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	worktree := filepath.Join(t.TempDir(), "sandbox with \"quotes\"")
-	if err := CodexTrust(worktree); err != nil {
-		t.Fatal(err)
-	}
-	quoted, err := json.Marshal(worktree)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := original + "\n[projects." + string(quoted) + "]\ntrust_level = \"trusted\"\n"
-	got, err := os.ReadFile(path)
-	if err != nil || string(got) != want {
-		t.Fatalf("Codex config changed beyond the appended block:\nwant: %q\ngot:  %q\nerr: %v", want, got, err)
-	}
-	if err := CodexTrust(worktree); err != nil {
-		t.Fatal(err)
-	}
-	got, err = os.ReadFile(path)
-	if err != nil || string(got) != want {
-		t.Fatalf("second Codex trust run changed bytes: %q %v", got, err)
+	for _, symlink := range []bool{false, true} {
+		t.Run(map[bool]string{false: "regular", true: "symlink"}[symlink], func(t *testing.T) {
+			home, target := t.TempDir(), filepath.Join(t.TempDir(), "sandbox with \"quotes\"")
+			if err := os.MkdirAll(filepath.Join(target, "child"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			worktree := target + string(filepath.Separator) + "child" + string(filepath.Separator) + ".."
+			if symlink {
+				worktree = filepath.Join(t.TempDir(), "sandbox-link")
+				if err := os.Symlink(target, worktree); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Setenv("CODEX_HOME", home)
+			path := filepath.Join(home, "config.toml")
+			original := "# preserve comment\nmodel = 'gpt-5-codex'\n\n[profiles.fast]\nmodel = 'gpt-5-mini'\n"
+			if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := CodexTrust(worktree); err != nil {
+				t.Fatal(err)
+			}
+			entries := []string{filepath.Clean(worktree)}
+			if symlink {
+				resolved, err := filepath.EvalSymlinks(worktree)
+				if err != nil {
+					t.Fatal(err)
+				}
+				entries = append(entries, resolved)
+			}
+			want := original + "\n"
+			for i, entry := range entries {
+				quoted, _ := json.Marshal(entry)
+				want += "[projects." + string(quoted) + "]\ntrust_level = \"trusted\"\n"
+				if i+1 < len(entries) {
+					want += "\n"
+				}
+			}
+			got, err := os.ReadFile(path)
+			if err != nil || string(got) != want {
+				t.Fatalf("Codex config = %q, want %q, err %v", got, want, err)
+			}
+			if err := CodexTrust(worktree); err != nil {
+				t.Fatal(err)
+			}
+			got, err = os.ReadFile(path)
+			if err != nil || string(got) != want {
+				t.Fatalf("second trust run changed bytes: %q, %v", got, err)
+			}
+		})
 	}
 }
 

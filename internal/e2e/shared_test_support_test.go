@@ -89,7 +89,7 @@ type stressWorker struct {
 
 func createStressWorkers(t *testing.T, f *prLifecycleFixture, workerCount int, branchFor func(int) string) []stressWorker {
 	t.Helper()
-	client := herdr.NewWithEnv("herdr", f.env)
+	client := &herdr.Client{Binary: "herdr", Env: append([]string(nil), f.env...)}
 	ctx := context.Background()
 	workers := make([]stressWorker, 0, workerCount)
 	for seq := 1; seq <= workerCount; seq++ {
@@ -198,7 +198,7 @@ func newMultiMemberForgeFixture(t *testing.T) multiMemberForgeFixture {
 	if _, err := herdr.WriteIsolatedConfig(root); err != nil {
 		t.Fatal(err)
 	}
-	client := herdr.NewWithEnv("herdr", env)
+	client := &herdr.Client{Binary: "herdr", Env: append([]string(nil), env...)}
 	startServer(t, client)
 
 	logPath := filepath.Join(root, "forge-probes.log")
@@ -861,7 +861,7 @@ func newFixtureRootAt(t *testing.T, parent, prefix string) string {
 		if err := os.Remove(socketPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("remove isolated Herdr socket for %s: %v", root, err)
 		}
-		socketDir := herdr.IsolatedTestSocketDir(root)
+		socketDir := filepath.Dir(socketPath)
 		if socketDir != filepath.Join(root, "xdg", "herdr") {
 			if err := os.RemoveAll(socketDir); err != nil {
 				t.Errorf("remove isolated Herdr socket directory for %s: %v", root, err)

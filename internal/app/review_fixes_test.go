@@ -144,6 +144,16 @@ func TestReviewAutoTeardownFailureWedgesReconcile(t *testing.T) {
 	fake.Results["pane.read"] = []byte(`{"text":"worker output"}`)
 	fake.SnapshotValue.Agents = []herdr.Agent{{Name: "posse-shop-t1-1", PaneID: "w2:p1"}}
 	fixture.setGraphQLState(t, "MERGED", "SUCCESS", "APPROVED", "MERGEABLE", fixture.headSHA, fixture.headSHA)
+	cfg, err := config.Load(fixture.home, fixture.project.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.service.pollProjectPullRequests(context.Background(), fixture.db, fixture.project, cfg, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.service.autoTeardownMergedTasks(context.Background(), fixture.db, fixture.project, cfg); err != nil {
+		t.Fatal(err)
+	}
 	worktree2 := filepath.Join(fixture.root, "sandbox-t2")
 	gitTest(t, fixture.repo, "worktree", "add", "-b", "posse/t2", worktree2, "refs/heads/main")
 	task2, err := fixture.db.CreateTask(context.Background(), fixture.project.ID, store.Task{Seq: 2, Type: "change", Title: "other", State: store.StateActive, MergeMode: "pr", Branch: "posse/t2", BaseRef: "main", WorktreePath: worktree2, HerdrWorkspaceID: "w3", PaneID: "w3:p1", PaneLabel: "posse:shop:t2"})

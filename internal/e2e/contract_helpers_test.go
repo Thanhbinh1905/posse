@@ -59,6 +59,9 @@ while IFS= read -r line; do
 done
 `
 	contractWrite(t, filepath.Join(f.root, "bin", "claude"), script, 0700)
+	if mode == "greenhouse" {
+		contractWrite(t, filepath.Join(f.root, "bin", "greenhouse"), "#!/bin/sh\nexit 0\n", 0700)
+	}
 	for _, setting := range [][2]string{
 		{"delivery", mode}, {"max_workers", "8"},
 		{"profiles.author.harness", "claude"}, {"profiles.author.model", "model-a"},
@@ -125,7 +128,7 @@ func contractDecode(t *testing.T, out string, dest any) {
 
 func (f *contractFixture) clientSnapshot(t *testing.T) herdr.Snapshot {
 	t.Helper()
-	client := herdr.NewWithEnv("herdr", f.env)
+	client := &herdr.Client{Binary: "herdr", Env: append([]string(nil), f.env...)}
 	snapshot, err := client.Snapshot(context.Background())
 	if err != nil {
 		t.Fatal(err)

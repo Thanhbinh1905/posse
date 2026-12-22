@@ -402,7 +402,7 @@ func newIntentCLIHarness(t *testing.T) *intentCLIHarness {
 	baseEnv = setEnv(baseEnv, "PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	socketPath := herdr.IsolatedTestSocketPath(root)
 	session := newFakeHerdrSession(t, socketPath)
-	client := herdr.NewWithEnv(herdrPath, baseEnv)
+	client := &herdr.Client{Binary: herdrPath, Env: append([]string(nil), baseEnv...)}
 	posseBinary := filepath.Join(binDir, "posse")
 	build := exec.Command("go", "build", "-o", posseBinary, "./cmd/posse")
 	build.Dir = moduleRoot(t)
@@ -428,7 +428,7 @@ func newWorkspacePRReadinessFixture(t *testing.T) *workspacePRReadinessFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client := herdr.NewWithEnv("herdr", base.env)
+	client := &herdr.Client{Binary: "herdr", Env: append([]string(nil), base.env...)}
 	lead, err := createWorkspace(client, workspace)
 	if err != nil {
 		t.Fatal(err)

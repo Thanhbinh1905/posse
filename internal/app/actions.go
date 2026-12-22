@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
@@ -29,7 +28,7 @@ func (s *Service) startTaskActionWithInitialStep(ctx context.Context, db *store.
 		if err == nil && limitID != 0 {
 			return store.ErrActionOwned
 		}
-		if err == nil && prior.Command == command && (prior.ProcessID == os.Getpid() || !intentProcessAlive(prior)) {
+		if err == nil && prior.Command == command && (prior.ProcessID == os.Getpid() || !prior.OwnerAlive()) {
 			if prior.ProcessID != os.Getpid() {
 				claimed, err := db.ClaimAction(ctx, prior.ID, prior.ProcessID, os.Getpid(), prior.Step)
 				if err != nil {
@@ -46,7 +45,7 @@ func (s *Service) startTaskActionWithInitialStep(ctx context.Context, db *store.
 		if err != nil && !store.IsNotFound(err) {
 			return err
 		}
-		if err == nil && (prior.Command == command || !intentProcessAlive(prior)) {
+		if err == nil && (prior.Command == command || !prior.OwnerAlive()) {
 			return fmt.Errorf("%w: %s at %s", store.ErrActionOwned, prior.Command, prior.Step)
 		}
 		if err := db.StartAction(ctx, projectID, taskID, command, step, payload, os.Getpid()); err != nil {
@@ -84,25 +83,6 @@ func actionStartFailure(err error) error {
 		return cli.Fail("store_busy", "the command did not start: "+err.Error()).WithRetry(true)
 	}
 	return cli.Fail("intent_active", "Task already has an unfinished command: "+err.Error()).WithRetry(true)
-}
-
-func processAlive(processID int) bool {
-	if processID < 1 {
-		return false
-	}
-	err := syscall.Kill(processID, 0)
-	return err == nil || errors.Is(err, syscall.EPERM)
-}
-
-func intentProcessAlive(intent store.Action) bool {
-	if !processAlive(intent.ProcessID) {
-		return false
-	}
-	if intent.ProcessBootID == "" || intent.ProcessStartTime == "" {
-		return true
-	}
-	bootID, startTime, err := store.ProcessIdentityForPID(intent.ProcessID)
-	return err == nil && bootID == intent.ProcessBootID && startTime == intent.ProcessStartTime
 }
 
 func (s *Service) holdTaskTeardown(ctx context.Context, db *store.DB, taskID int64) (func(), error) {

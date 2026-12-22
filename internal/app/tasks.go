@@ -1372,7 +1372,7 @@ func (s *Service) send(ctx *axi.Context, args []string) (returnErr error) {
 	}
 	if task.Merging {
 		intent, intentErr := db.ActionByTask(ctx.Context, task.ID)
-		if intentErr == nil && intent.Command == "merge --execute" && intentProcessAlive(intent) {
+		if intentErr == nil && intent.Command == "merge --execute" && intent.OwnerAlive() {
 			id := taskIDString(task.Seq)
 			return cli.Fail("intent_active", "Task has an active merge --execute command", "Let `posse merge "+id+" --execute` finish before retrying `posse send "+id+" <message>`").WithRetry(true)
 		}

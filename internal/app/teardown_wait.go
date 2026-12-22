@@ -12,14 +12,15 @@ var teardownWaitTimeout = 10 * time.Second
 
 const teardownPollInterval = 40 * time.Millisecond
 
-// A second CLI must not display a half-torn-down merged Task while another
-// process owns its teardown intent. Wait for its outcome or report progress.
 func waitForActiveTeardowns(ctx context.Context, db *store.DB, projectID int64) error {
 	return waitForTeardowns(ctx, db, projectID, func(int64) bool { return true })
 }
 
-func waitForTaskTeardown(ctx context.Context, db *store.DB, projectID, taskID int64) error {
-	return waitForTeardowns(ctx, db, projectID, func(id int64) bool { return id == taskID })
+func waitForTaskTeardown(ctx context.Context, db *store.DB, projectID int64, taskID *int64) error {
+	if taskID == nil {
+		return nil
+	}
+	return waitForTeardowns(ctx, db, projectID, func(id int64) bool { return id == *taskID })
 }
 
 func waitForTeardowns(ctx context.Context, db *store.DB, projectID int64, covers func(taskID int64) bool) error {
@@ -34,7 +35,7 @@ func waitForTeardowns(ctx context.Context, db *store.DB, projectID int64, covers
 		}
 		active := false
 		for _, intent := range intents {
-			if intent.Command != "teardown" || !covers(intent.TaskID) || !intentProcessAlive(intent) {
+			if intent.Command != "teardown" || !covers(intent.TaskID) || !intent.OwnerAlive() {
 				continue
 			}
 			task, err := db.TaskByID(ctx, projectID, intent.TaskID)

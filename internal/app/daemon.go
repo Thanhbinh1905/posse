@@ -97,7 +97,7 @@ func (s *Service) runDaemon(ctx *axi.Context, args []string) error {
 			if actionErr != nil {
 				logf("read actions: %v", actionErr)
 			}
-			if slices.ContainsFunc(actions, func(action store.Action) bool { return action.UpdatedAt <= before && !intentProcessAlive(action) }) {
+			if slices.ContainsFunc(actions, func(action store.Action) bool { return action.UpdatedAt <= before && !action.OwnerAlive() }) {
 				cfg, err := config.Load(home, project.Name)
 				var snapshot herdr.Snapshot
 				if err == nil {

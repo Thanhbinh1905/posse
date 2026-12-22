@@ -39,7 +39,7 @@ func (s *Service) resumeActions(ctx context.Context, db *store.DB, project store
 		if first.ID != action.ID {
 			continue
 		}
-		if intentProcessAlive(action) || !allowLaunch && (action.Command == "start" || action.Command == "relaunch") || !allowNetwork && action.Command == "merge --open-pr" {
+		if action.OwnerAlive() || !allowLaunch && (action.Command == "start" || action.Command == "relaunch") || !allowNetwork && action.Command == "merge --open-pr" {
 			continue
 		}
 		if !allowNetwork && action.Command == mergeAction {
