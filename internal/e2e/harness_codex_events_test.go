@@ -115,19 +115,9 @@ func TestLiveCodexHarnessEvents(t *testing.T) {
 		command += " " + shellQuote(arg)
 	}
 	run(command)
-	time.Sleep(4 * time.Second)
+	waitForHarnessReady(t, client, pane, "›", 45*time.Second)
 	run("Read the example skill and create the event proof.")
-	waitKind := func(kind string) {
-		t.Helper()
-		if !waitForCondition(40*time.Second, func() bool {
-			var n int
-			return db.QueryRow(`SELECT count(*) FROM events WHERE source='codex' AND kind=?`, kind).Scan(&n) == nil && n > 0
-		}) {
-			screen, _ := client.Call(context.Background(), "pane.read", map[string]any{"pane_id": pane, "source": "visible"})
-			t.Fatalf("missing %s event: %s", kind, screen)
-		}
-		t.Logf("observed codex %s", kind)
-	}
+	waitKind := func(kind string) { waitForHarnessEvent(t, db, client, pane, "codex", kind, 40*time.Second) }
 	waitKind("turn_start")
 	waitKind("skill")
 	waitKind("approval_wait")

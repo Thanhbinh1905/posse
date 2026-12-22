@@ -116,19 +116,9 @@ func TestLivePiHarnessEvents(t *testing.T) {
 		}
 	}
 	call("pane.run", map[string]any{"pane_id": pane, "command": command})
-	time.Sleep(4 * time.Second)
+	waitForHarnessReady(t, client, pane, "Pi can explain its own features", 45*time.Second)
 	call("pane.run", map[string]any{"pane_id": pane, "command": "Read the example skill and say hello."})
-	waitKind := func(kind string) {
-		t.Helper()
-		if !waitForCondition(30*time.Second, func() bool {
-			var n int
-			return db.QueryRow(`SELECT count(*) FROM events WHERE source='pi' AND kind=?`, kind).Scan(&n) == nil && n > 0
-		}) {
-			screen, _ := client.Call(context.Background(), "pane.read", map[string]any{"pane_id": pane, "source": "visible"})
-			t.Fatalf("missing %s event: %s", kind, screen)
-		}
-		t.Logf("observed pi %s", kind)
-	}
+	waitKind := func(kind string) { waitForHarnessEvent(t, db, client, pane, "pi", kind, 30*time.Second) }
 	waitKind("turn_start")
 	waitKind("skill")
 	waitKind("turn_end")
