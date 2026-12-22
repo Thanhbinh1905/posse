@@ -1344,6 +1344,7 @@ func (db *DB) TaskSignals(ctx context.Context, taskID int64, limit int) ([]Signa
 	return signals, nil
 }
 
+// TaskMessagesAfter returns delivered messages oldest first.
 func (db *DB) TaskMessagesAfter(ctx context.Context, taskID int64, createdAt int64, limit int) ([]Message, error) {
 	if limit <= 0 {
 		limit = 33

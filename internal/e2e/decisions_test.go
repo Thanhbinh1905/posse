@@ -4,10 +4,13 @@ package e2e
 
 import (
 	"context"
+	"fmt"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/thanhbinh1905/posse/internal/store"
 )
@@ -68,6 +71,7 @@ func TestMergeDecisionApprovalLetsTheLeadMerge(t *testing.T) {
 func TestWorkerQuestionAnsweredByTheLead(t *testing.T) {
 	t.Parallel()
 	f := newContractFixture(t, "local")
+	stopBackgroundWatch(t, f.prLifecycleFixture)
 	task := f.start(t, "t1", "change", "")
 	f.ok(t, task.Worktree, f.workerEnv(t, task), "signal", "ask", "Which file name should the change use?")
 	f.idle(t, task)
@@ -75,19 +79,65 @@ func TestWorkerQuestionAnsweredByTheLead(t *testing.T) {
 	if decision.Question != "Which file name should the change use?" || len(decision.Options) != 0 {
 		t.Fatalf("question Decision = %#v", decision)
 	}
-	out := f.ok(t, f.repo, f.leadEnv, "decide", strconv.FormatInt(decision.ID, 10), "Use answer.txt")
+	answer := "Use answer.txt\n\n```go\nconst answer = \"quoted\"\n```\nTiếng Việt: đầy đủ nội dung. " + strings.Repeat("answer ", 190)
+	out := f.ok(t, f.repo, f.leadEnv, "decide", strconv.FormatInt(decision.ID, 10), answer)
 	if !strings.Contains(out, "answer_actor: lead") {
 		t.Fatalf("Lead answer was not recorded as the Lead's:\n%s", out)
 	}
 	f.withDB(t, func(db *store.DB, project store.Project) {
 		var body string
-		if err := db.QueryRowContext(context.Background(), `SELECT body FROM messages WHERE task_id=(SELECT id FROM tasks WHERE project_id=? AND seq=1) ORDER BY id DESC LIMIT 1`, project.ID).Scan(&body); err != nil || !strings.Contains(body, "Use answer.txt") {
-			t.Fatalf("answer was not queued to the Worker: %q %v", body, err)
+		want := fmt.Sprintf("Answer to your question (Decision #%d): %s", decision.ID, answer)
+		if err := db.QueryRowContext(context.Background(), `SELECT body FROM messages WHERE task_id=(SELECT id FROM tasks WHERE project_id=? AND seq=1) ORDER BY id DESC LIMIT 1`, project.ID).Scan(&body); err != nil || body != want {
+			t.Fatalf("answer was not queued intact to the Worker: %q %v", body, err)
 		}
 		if pending, err := db.Decisions(context.Background(), project.ID, true); err != nil || len(pending) != 0 {
 			t.Fatalf("answered question still pending: %#v %v", pending, err)
 		}
 	})
+	answer = fmt.Sprintf("Answer to your question (Decision #%d): %s", decision.ID, answer)
+	task = f.show(t, "t1")
+	f.idle(t, task)
+	f.ok(t, f.repo, f.leadEnv, "send", "t1", "Trigger normal Decision-answer delivery")
+	if !waitForCondition(15*time.Second, func() bool {
+		var delivered int
+		f.withDB(t, func(db *store.DB, project store.Project) {
+			if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM messages WHERE task_id=(SELECT id FROM tasks WHERE project_id=? AND seq=1) AND body=? AND status='delivered'`, project.ID, answer).Scan(&delivered); err != nil {
+				t.Fatal(err)
+			}
+		})
+		return delivered == 1
+	}) {
+		t.Fatal("Decision answer did not arrive exactly once")
+	}
+	const queued = "Queued before relaunch"
+	f.ok(t, f.repo, f.leadEnv, "send", "t1", queued, "--queue")
+	f.ok(t, f.repo, f.leadEnv, "relaunch", "t1")
+	relaunchPath := filepath.Join(f.home, "projects", "shop", "tasks", "t1", "relaunch.md")
+	relaunch, err := os.ReadFile(relaunchPath)
+	if err != nil || !strings.Contains(string(relaunch), answer) || strings.Contains(string(relaunch), queued) {
+		t.Fatalf("relaunch lost a delivered answer or included a queued message: %v, relaunch=%q", err, relaunch)
+	}
+	task = f.show(t, "t1")
+	f.idle(t, task)
+	f.ok(t, f.repo, f.leadEnv, "send", "t1", "Trigger normal queued-message delivery")
+	if !waitForCondition(15*time.Second, func() bool {
+		var delivered int
+		f.withDB(t, func(db *store.DB, project store.Project) {
+			if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM messages WHERE task_id=(SELECT id FROM tasks WHERE project_id=? AND seq=1) AND body=? AND status='delivered'`, project.ID, queued).Scan(&delivered); err != nil {
+				t.Fatal(err)
+			}
+		})
+		return delivered == 1
+	}) {
+		t.Fatal("queued message did not arrive exactly once after relaunch")
+	}
+	task = f.show(t, "t1")
+	f.idle(t, task)
+	f.ok(t, f.repo, f.leadEnv, "relaunch", "t1")
+	second, err := os.ReadFile(relaunchPath)
+	if err != nil || strings.Count(string(second), answer) != 1 || strings.Count(string(second), queued) != 1 {
+		t.Fatalf("second relaunch repeated or lost a message: %v", err)
+	}
 }
 
 // A Task merged outside Posse with work beyond its merged head is an orphan:
