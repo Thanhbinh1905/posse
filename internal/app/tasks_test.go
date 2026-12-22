@@ -1380,44 +1380,46 @@ func TestCodexWorkerSkillInjectionPreservesDeveloperInstructions(t *testing.T) {
 		profileRule = "Profile safety rule: preserve existing User changes."
 	)
 
-	t.Run("spawn", func(t *testing.T) {
-		f := newFirstOutcomeFixture(t)
-		setupFollowupAgentPath(t, "pi", "codex")
-		codexHome := filepath.Join(f.root, "codex-home")
-		writeCodexInstructionsFixture(t, codexHome, globalRule)
-		writeCodexWorkerProfileFixture(t, f.home, "worker", profileRule, true, false)
-		t.Setenv("CODEX_HOME", codexHome)
-		f.fake.BeforeCall = func(method string) {
-			if method == "agent.start" {
-				f.fake.SnapshotValue.Panes = append(f.fake.SnapshotValue.Panes, herdr.Pane{PaneID: "fake:child:p1", WorkspaceID: "fake:child", Label: "posse:shop:t1", Agent: "codex", AgentStatus: "working"})
+	for _, raw := range []bool{false, true} {
+		t.Run(fmt.Sprintf("spawn raw=%t", raw), func(t *testing.T) {
+			f := newFirstOutcomeFixture(t)
+			setupFollowupAgentPath(t, "pi", "codex")
+			codexHome := filepath.Join(f.root, "codex-home")
+			writeCodexInstructionsFixture(t, codexHome, globalRule)
+			writeCodexWorkerProfileFixture(t, f.home, "worker", profileRule, true, raw)
+			t.Setenv("CODEX_HOME", codexHome)
+			f.fake.BeforeCall = func(method string) {
+				if method == "agent.start" {
+					f.fake.SnapshotValue.Panes = append(f.fake.SnapshotValue.Panes, herdr.Pane{PaneID: "fake:child:p1", WorkspaceID: "fake:child", Label: "posse:shop:t1", Agent: "codex", AgentStatus: "working"})
+				}
 			}
-		}
-		t.Setenv("HERDR_ENV", "1")
-		t.Setenv("HERDR_PANE_ID", "w1:p1")
-		t.Setenv("HERDR_WORKSPACE_ID", "w1")
-		outcomeCLI(t, f.service, 0, "start", "--brief", f.brief, "--name", "first-outcome")
-		assertCodexWorkerDeveloperInstructions(t, codexStartArgs(t, f.fake), globalRule, profileRule)
-	})
+			t.Setenv("HERDR_ENV", "1")
+			t.Setenv("HERDR_PANE_ID", "w1:p1")
+			t.Setenv("HERDR_WORKSPACE_ID", "w1")
+			outcomeCLI(t, f.service, 0, "start", "--brief", f.brief, "--name", "first-outcome")
+			assertCodexWorkerDeveloperInstructions(t, codexStartArgs(t, f.fake), globalRule, profileRule)
+		})
 
-	t.Run("relaunch", func(t *testing.T) {
-		f := newRelaunchFixture(t, stateLost)
-		codexHome := filepath.Join(filepath.Dir(f.home), "codex-home")
-		writeCodexInstructionsFixture(t, codexHome, globalRule)
-		writeCodexWorkerProfileFixture(t, f.home, "deep", profileRule, false, false)
-		t.Setenv("CODEX_HOME", codexHome)
-		cfg, err := config.Load(f.home, f.project.Name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		task, err := f.db.TaskByID(context.Background(), f.project.ID, f.task.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := f.service.relaunchTask(context.Background(), f.db, f.home, f.project, cfg, task, ""); err != nil {
-			t.Fatalf("relaunch Codex Worker: %v", err)
-		}
-		assertCodexWorkerDeveloperInstructions(t, codexStartArgs(t, f.fake), globalRule, profileRule)
-	})
+		t.Run(fmt.Sprintf("relaunch raw=%t", raw), func(t *testing.T) {
+			f := newRelaunchFixture(t, stateLost)
+			codexHome := filepath.Join(filepath.Dir(f.home), "codex-home")
+			writeCodexInstructionsFixture(t, codexHome, globalRule)
+			writeCodexWorkerProfileFixture(t, f.home, "deep", profileRule, false, raw)
+			t.Setenv("CODEX_HOME", codexHome)
+			cfg, err := config.Load(f.home, f.project.Name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			task, err := f.db.TaskByID(context.Background(), f.project.ID, f.task.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.service.relaunchTask(context.Background(), f.db, f.home, f.project, cfg, task, ""); err != nil {
+				t.Fatalf("relaunch Codex Worker: %v", err)
+			}
+			assertCodexWorkerDeveloperInstructions(t, codexStartArgs(t, f.fake), globalRule, profileRule)
+		})
+	}
 }
 
 func writeCodexInstructionsFixture(t *testing.T, codexHome, instructions string) {
@@ -1503,52 +1505,6 @@ func assertCodexWorkerDeveloperInstructions(t *testing.T, args []string, globalR
 			t.Fatalf("Codex developer_instructions omitted %q: %s", required, developerInstructions[0])
 		}
 	}
-}
-
-func TestCodexWorkerSkillInjectionPreservesRawDeveloperInstructions(t *testing.T) {
-	const (
-		globalRule  = "Fixture safety rule: never delete user data without explicit consent."
-		profileRule = "Profile safety rule: preserve existing User changes."
-	)
-
-	t.Run("spawn", func(t *testing.T) {
-		f := newFirstOutcomeFixture(t)
-		setupFollowupAgentPath(t, "pi", "codex")
-		codexHome := filepath.Join(f.root, "codex-home")
-		writeCodexInstructionsFixture(t, codexHome, globalRule)
-		writeCodexWorkerProfileFixture(t, f.home, "worker", profileRule, true, true)
-		t.Setenv("CODEX_HOME", codexHome)
-		f.fake.BeforeCall = func(method string) {
-			if method == "agent.start" {
-				f.fake.SnapshotValue.Panes = append(f.fake.SnapshotValue.Panes, herdr.Pane{PaneID: "fake:child:p1", WorkspaceID: "fake:child", Label: "posse:shop:t1", Agent: "codex", AgentStatus: "working"})
-			}
-		}
-		t.Setenv("HERDR_ENV", "1")
-		t.Setenv("HERDR_PANE_ID", "w1:p1")
-		t.Setenv("HERDR_WORKSPACE_ID", "w1")
-		outcomeCLI(t, f.service, 0, "start", "--brief", f.brief, "--name", "first-outcome")
-		assertCodexWorkerDeveloperInstructions(t, codexStartArgs(t, f.fake), globalRule, profileRule)
-	})
-
-	t.Run("relaunch", func(t *testing.T) {
-		f := newRelaunchFixture(t, stateLost)
-		codexHome := filepath.Join(filepath.Dir(f.home), "codex-home")
-		writeCodexInstructionsFixture(t, codexHome, globalRule)
-		writeCodexWorkerProfileFixture(t, f.home, "deep", profileRule, false, true)
-		t.Setenv("CODEX_HOME", codexHome)
-		cfg, err := config.Load(f.home, f.project.Name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		task, err := f.db.TaskByID(context.Background(), f.project.ID, f.task.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := f.service.relaunchTask(context.Background(), f.db, f.home, f.project, cfg, task, ""); err != nil {
-			t.Fatalf("relaunch Codex Worker with raw developer instructions: %v", err)
-		}
-		assertCodexWorkerDeveloperInstructions(t, codexStartArgs(t, f.fake), globalRule, profileRule)
-	})
 }
 
 func TestRelaunchRecoversNeedsDecisionAndBlockedWorkers(t *testing.T) {

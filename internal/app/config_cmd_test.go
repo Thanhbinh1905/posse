@@ -126,49 +126,34 @@ func TestConfigSetRejectsUnknownProfileOnValidHome(t *testing.T) {
 	}
 }
 
-func TestConfigUnsetRejectsNewSemanticErrorAlongsideExistingError(t *testing.T) {
-	repo, home := newTestRepo(t)
-	path := filepath.Join(home, "config.toml")
-	original := []byte("[profiles.fast]\nharness = 'claude'\nmodel = 'model-1'\n[dispatch]\ndefault = 'missing'\n")
-	if err := os.MkdirAll(home, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, original, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	service := testService(home, herdr.NewFake())
-	t.Chdir(repo)
-
-	code, output := runCLI(t, service, "config", "unset", "profiles.fast.harness")
-	if code != 1 || !strings.Contains(output, "must name a Worker kind") {
-		t.Fatalf("unset introduced a new semantic error: code=%d output=%s", code, output)
-	}
-	data, err := os.ReadFile(path)
-	if err != nil || !bytes.Equal(data, original) {
-		t.Fatalf("rejected unset changed the original config: %q err=%v", data, err)
-	}
-}
-
-func TestConfigSetRejectsNewErrorAlongsideTwoExistingErrors(t *testing.T) {
-	repo, home := newTestRepo(t)
-	path := filepath.Join(home, "config.toml")
-	original := []byte("delivery = 'quick'\nmax_workers = -1\n")
-	if err := os.MkdirAll(home, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, original, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	service := testService(home, herdr.NewFake())
-	t.Chdir(repo)
-
-	code, output := runCLI(t, service, "config", "set", "dispatch_rules", `[{ type = "change", use = "ghost" }]`)
-	if code != 1 || !strings.Contains(output, "references unknown Profile ghost") {
-		t.Fatalf("edit introduced a third invalid setting: code=%d output=%s", code, output)
-	}
-	data, err := os.ReadFile(path)
-	if err != nil || !bytes.Equal(data, original) {
-		t.Fatalf("rejected edit changed the original invalid config: %q err=%v", data, err)
+func TestConfigEditRejectsNewErrorAlongsideExistingErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name, original, wantError string
+		args                      []string
+	}{
+		{"unset beside one error", "[profiles.fast]\nharness = 'claude'\nmodel = 'model-1'\n[dispatch]\ndefault = 'missing'\n", "must name a Worker kind", []string{"config", "unset", "profiles.fast.harness"}},
+		{"set beside two errors", "delivery = 'quick'\nmax_workers = -1\n", "references unknown Profile ghost", []string{"config", "set", "dispatch_rules", `[{ type = "change", use = "ghost" }]`}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo, home := newTestRepo(t)
+			path := filepath.Join(home, "config.toml")
+			if err := os.MkdirAll(home, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(tc.original), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			service := testService(home, herdr.NewFake())
+			t.Chdir(repo)
+			code, output := runCLI(t, service, tc.args...)
+			if code != 1 || !strings.Contains(output, tc.wantError) {
+				t.Fatalf("edit introduced a new error: code=%d output=%s", code, output)
+			}
+			data, err := os.ReadFile(path)
+			if err != nil || string(data) != tc.original {
+				t.Fatalf("rejected edit changed the original config: %q err=%v", data, err)
+			}
+		})
 	}
 }
 

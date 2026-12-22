@@ -375,47 +375,31 @@ func TestUpdateCheckPersistsLatestReleaseForFutureUp(t *testing.T) {
 	}
 }
 
-func TestUpdateDevBuildAllowsReleaseAheadOfBuild(t *testing.T) {
+func TestUpdateDevBuildFollowsReleaseComparison(t *testing.T) {
 	const revision = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/latest":
-			_ = json.NewEncoder(w).Encode(map[string]string{"tag_name": "v0.2.0"})
-		case "/compare/" + revision + "...v0.2.0":
-			_ = json.NewEncoder(w).Encode(map[string]string{"status": "ahead"})
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer server.Close()
-	service := testService(t.TempDir(), nil)
-	service.Version = "dev"
-	service.BuildRevision = revision
-	service.updateURL = server.URL
-	code, output := runCLI(t, service, "update")
+	run := func(status string) (int, string) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/latest":
+				_ = json.NewEncoder(w).Encode(map[string]string{"tag_name": "v0.2.0"})
+			case "/compare/" + revision + "...v0.2.0":
+				_ = json.NewEncoder(w).Encode(map[string]string{"status": status})
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer server.Close()
+		service := testService(t.TempDir(), nil)
+		service.Version = "dev"
+		service.BuildRevision = revision
+		service.updateURL = server.URL
+		return runCLI(t, service, "update")
+	}
+	code, output := run("ahead")
 	if code != 1 || strings.Contains(output, "a dev build cannot update") || strings.Contains(output, "does not include dev build commit") || !strings.Contains(output, "release lacks archive") {
 		t.Fatalf("descendant dev update did not proceed to release validation: code=%d output=%s", code, output)
 	}
-}
-
-func TestUpdateDevBuildRejectsReleaseBehindBuild(t *testing.T) {
-	const revision = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/latest":
-			_ = json.NewEncoder(w).Encode(map[string]string{"tag_name": "v0.2.0"})
-		case "/compare/" + revision + "...v0.2.0":
-			_ = json.NewEncoder(w).Encode(map[string]string{"status": "behind"})
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer server.Close()
-	service := testService(t.TempDir(), nil)
-	service.Version = "dev"
-	service.BuildRevision = revision
-	service.updateURL = server.URL
-	code, output := runCLI(t, service, "update")
+	code, output = run("behind")
 	if code != 1 || !strings.Contains(output, "release v0.2.0 does not include dev build commit "+revision) {
 		t.Fatalf("older release was not refused: code=%d output=%s", code, output)
 	}
