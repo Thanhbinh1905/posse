@@ -250,7 +250,7 @@ An idle home (no active Task, no open PR) does steps 1 and 2 only, one indexed S
 
 **The Lead inbox.** `inbox` rows hold Notices for the Lead. Each row carries a `once_key`, unique per Project, so a fact produces one row across restarts. The body is TOON text, rendered once at insert.
 
-- **Claim.** `posse inbox [--wait]` claims every unclaimed row of the caller's Project in one `UPDATE ... RETURNING`, sets `claimed_at` and `claim_session`, and prints the batch. `--wait` blocks until a row exists. Two concurrent waiters never print the same row.
+- **Claim.** `posse inbox [--wait]` claims every unclaimed row of the caller's Project in one `UPDATE ... RETURNING`, sets `claimed_at` and `claim_session`, and prints the batch. `--wait` blocks until a row exists. Two concurrent waiters never print the same row. On SIGTERM, SIGINT or SIGHUP, `--wait` finishes a started claim and prints its batch, or prints the signal that stopped it and the next command, and exits 0.
 - **Seen.** A Lead `turn_end` whose turn started after `claimed_at` marks the claimed rows `seen_at`. That turn is the one that read them.
 - **Redeliver.** Claimed rows without `seen_at` go back to unclaimed on daemon start, on a Lead `exit` or `pane_exit`, and on a new Lead `SessionStart`.
 - There is no receipt, lease, `uncertain` state or explicit acknowledgement.
