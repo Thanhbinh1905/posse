@@ -423,11 +423,11 @@ func (s *Service) teardownTaskAndWait(ctx context.Context, db *store.DB, project
 		if err == nil {
 			return result, result.AlreadyTornDown, nil
 		}
-		if waitCtx.Err() != nil {
-			return result, false, cli.Fail("teardown_in_progress", "Task Teardown is in progress", "Retry after the active Teardown completes").WithRetry(true)
-		}
 		if !cli.Is(err, "intent_active", "store_busy") {
 			return result, false, err
+		}
+		if waitCtx.Err() != nil {
+			return result, false, cli.Fail("teardown_in_progress", "Task Teardown is in progress", "Retry after the active Teardown completes").WithRetry(true)
 		}
 		if action, actionErr := db.ActionByTask(ctx, task.ID); actionErr == nil && action.Command != "teardown" {
 			return result, false, err

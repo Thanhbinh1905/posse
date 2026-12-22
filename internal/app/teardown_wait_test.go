@@ -171,6 +171,46 @@ func TestMergedTeardownRunsPastWaitLimit(t *testing.T) {
 	}
 }
 
+func TestMergedTeardownReturnsFailureAfterWaitLimit(t *testing.T) {
+	fixture, task, cfg := newMergedLocalTeardownFixture(t)
+	fake := fixture.service.Herdr.(*herdr.Fake)
+	snapshot := fake.SnapshotValue
+	snapshot.Panes[1].Agent = ""
+	adapter := &changingSnapshotAdapter{Fake: fake, snapshot: snapshot}
+	adapter.snapshot.Panes = adapter.snapshot.Panes[:1]
+	fixture.service.Herdr = adapter
+	marker := filepath.Join(t.TempDir(), "pause")
+	t.Setenv("POSSE_TEST_ROOT", t.TempDir())
+	t.Setenv("POSSE_INTENT_PAUSE_AT", "teardown:after:process.stop")
+	t.Setenv("POSSE_INTENT_PAUSE_FILE", marker)
+	previous := teardownWaitTimeout
+	teardownWaitTimeout = 50 * time.Millisecond
+	defer func() { teardownWaitTimeout = previous }()
+	finished := make(chan error, 1)
+	go func() {
+		_, _, err := fixture.service.teardownTaskAndWait(context.Background(), fixture.db, fixture.project, cfg, task, "", teardownOptions{})
+		finished <- err
+	}()
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		if _, err := os.Stat(marker); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("Teardown did not reach process.stop")
+		}
+		time.Sleep(teardownPollInterval)
+	}
+	adapter.mu.Lock()
+	adapter.snapshot.Panes = append(adapter.snapshot.Panes, snapshot.Panes[1])
+	adapter.mu.Unlock()
+	if err := os.WriteFile(marker+".continue", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-finished; err == nil || !strings.Contains(err.Error(), "remains open") {
+		t.Fatalf("slow failed Teardown = %v, want pane verification failure", err)
+	}
+}
+
 func TestTeardownCompletesSettledIntentOfLiveOwner(t *testing.T) {
 	fixture, task, cfg := newMergedLocalTeardownFixture(t)
 	ctx := context.Background()
