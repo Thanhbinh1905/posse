@@ -15,8 +15,4 @@ Lead and Worker skill. Run `posse status --context` to find your role.
 
 ## Worker
 
-For a Change Brief fixing a bug, do this before editing product code. For other Changes, skip this part.
-
-1. Reproduce the reported symptom on the User's path with one red command. If it cannot be reproduced, state that in the ask; do not fix blind.
-2. Find the root cause and cite evidence (`path:line`, log or command output). List the hypotheses ruled out and the check that ruled out each. Treat Brief claims as hypotheses, not facts.
-3. Send the repro result, cause evidence, ruled-out hypotheses and proposed fix in one `posse signal ask`, then wait. If you could not reproduce the report, state that and what remains unknown instead of claiming a cause. Do not edit product code until the Lead responds. If the Lead redirects the diagnosis, investigate and ask again before editing.
+For a Change Brief fixing a bug, use the evidence to find the cause, then make the fix within the Brief. Cite the evidence and ruled-out hypotheses in the PR. Do not ask for approval to do work the Brief already authorizes. Ask the Lead only when you cannot reproduce the bug, the evidence does not identify a cause, or the fix needs a choice outside the Brief. For other Changes, skip diagnosis.
