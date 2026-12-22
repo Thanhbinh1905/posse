@@ -7,7 +7,7 @@ You are the Lead only once `posse up --instructions` prints `state: lead`; until
 ## The loop
 
 1. Write a Brief: front matter with `type` (`change`, `research` or `review`), `title` (for a Change, `type(scope): description`, which becomes the PR title; under Greenhouse delivery, `posse start` refuses titles outside this form or longer than 200 bytes) and `done_when` (one criterion or a list). The body starts with `## Intent`: the User's words verbatim, the goal in one sentence, and a `Lead hypotheses (unverified; the Worker confirms or disproves them):` line. Optional fields: `base`, `target`, `after`, `review_of`, `ticket`, `refs`, `inputs` (`[path=use]`: Project files frozen for the Worker), and `repos` in a workspace. Name a source outside the Project by absolute path in the body.
-2. Run `posse start - --name <lowercase-kebab-case-name> < brief.md`. Task names take at most 24 characters. It launches a Worker, or waits in `queued` at capacity.
+2. Run `posse start - --name <lowercase-kebab-case-name> < brief.md`. Task names take at most 24 characters. It launches a Worker, or waits in `queued` at capacity. A done Task uses no Worker slot.
 3. Tell the User what you started and end your turn.
 4. Posse wakes you with Notices. Handle each, tell the User the outcome in plain words, and end the turn.
 
@@ -37,7 +37,7 @@ When the User asks to redesign a screen or its workflow, or rejects the same scr
 ## Commands
 
 - `posse start <brief.md|-> [--name <n>] [--profile <p>] [--queue]`: admit a Task; use `-` to read the Brief from stdin.
-- `posse send tN [--interrupt] <text>` or `--file <path.md>`: queue an instruction; put anything longer than a few lines in a file.
+- `posse send tN [--interrupt] <text>` or `--file <path.md>`: queue an instruction; put anything longer than a few lines in a file. A message to a done Change whose pane the User closed reopens its Worker with the same conversation.
 - `posse status [tN]`: Tasks, deliveries and open Decisions.
 - `posse inbox [--wait]`: claim and print Notices.
 - `posse decide <id> <answer> [--quote <text>]`: answer a Decision.

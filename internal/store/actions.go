@@ -69,6 +69,7 @@ func (db *DB) StartAction(ctx context.Context, projectID, taskID int64, command,
 	if command == "relaunch" {
 		var claim struct {
 			LimitID int64 `json:"usage_limit"`
+			Message int64 `json:"message"`
 			Launch  int   `json:"previous_launch"`
 		}
 		if err := json.Unmarshal([]byte(payload), &claim); err != nil {
@@ -79,6 +80,16 @@ func (db *DB) StartAction(ctx context.Context, projectID, taskID int64, command,
 			err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks t WHERE t.id=? AND t.state='active' AND t.launches=?
  AND NOT EXISTS(SELECT 1 FROM actions a WHERE a.task_id=t.id AND a.kind='relaunch' AND json_extract(a.payload_json,'$.usage_limit')=?))`, taskID, claim.Launch, claim.LimitID).Scan(&eligible)
 			if err != nil {
+				return err
+			}
+			if !eligible {
+				return ErrStateRace
+			}
+		}
+		if claim.Message != 0 {
+			var eligible bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks t JOIN messages m ON m.task_id=t.id WHERE t.id=? AND t.type='change' AND t.launches=?
+ AND `+currentDoneSQL+` AND NOT (`+taskMergedSQL+`) AND m.id=? AND m.status='queued')`, taskID, claim.Launch, claim.Message).Scan(&eligible); err != nil {
 				return err
 			}
 			if !eligible {
@@ -272,6 +283,20 @@ func ProcessIdentityForPID(pid int) (string, string, error) {
 
 func (db *DB) FinishAction(ctx context.Context, intentID int64, processID int) error {
 	return db.endAction(ctx, intentID, processID, "done")
+}
+
+// FailReopen ends a relaunch that could not bring back a done Task's Worker.
+// Only a relaunch makes a done stale, so the new command keeps the done current.
+func (db *DB) FailReopen(ctx context.Context, actionID int64, processID int) error {
+	return db.updateOwnedAction(ctx, `UPDATE actions SET state='failed',command='reopen',finished_at=? WHERE id=? AND owner_pid=? AND state='pending'`, time.Now().UnixMilli(), actionID, processID)
+}
+
+// ReopenAttempts returns the Task's newest queued message and how many reopens
+// for it failed.
+func (db *DB) ReopenAttempts(ctx context.Context, taskID int64) (messageID int64, failures int, err error) {
+	err = db.QueryRowContext(ctx, `SELECT m.id,(SELECT COUNT(*) FROM actions a WHERE a.task_id=m.task_id AND a.command='reopen' AND json_extract(a.payload_json,'$.message')=m.id)
+ FROM messages m WHERE m.task_id=? AND m.status='queued' ORDER BY m.id DESC LIMIT 1`, taskID).Scan(&messageID, &failures)
+	return messageID, failures, err
 }
 
 // RefuseAction ends an action whose command refused to run, so nothing

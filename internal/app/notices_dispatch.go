@@ -3,7 +3,10 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
@@ -97,6 +100,87 @@ func (s *Service) deliverQueuedMessagesWithConfig(ctx context.Context, db *store
 			continue
 		}
 		if _, _, err := s.deliverClaimedMessage(ctx, db, task, message, pane.PaneID, cfg, false); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+const reopenAttempts = 3
+
+// workerClosed reports a Task whose pane is gone or holds only its shell. Herdr
+// can still name the agent of a pane after its process exits.
+func (s *Service) workerClosed(ctx context.Context, snapshot herdr.Snapshot, task store.Task) (bool, error) {
+	pane, found, err := s.findTaskPane(ctx, snapshot, task)
+	if err != nil || !found {
+		return err == nil, err
+	}
+	group, err := s.paneAgentGroup(ctx, pane.PaneID)
+	return err == nil && group == 0, err
+}
+
+// reopenDoneWorkers brings back the closed Worker of a done Change that has a
+// queued message, which the next pass delivers. A message gets a bounded number
+// of attempts and then one Notice.
+func (s *Service) reopenDoneWorkers(ctx context.Context, db *store.DB, home string, project store.Project, cfg config.Config) error {
+	taskIDs, err := db.QueuedMessageTaskIDs(ctx, project.ID)
+	if err != nil || project.IsDown() {
+		return err
+	}
+	for _, taskID := range taskIDs {
+		task, err := db.TaskByID(ctx, project.ID, taskID)
+		if err != nil {
+			return err
+		}
+		if !completedChangeTask(task) || task.Merged() {
+			continue
+		}
+		snapshot, err := s.snapshot(ctx)
+		if err != nil {
+			return err
+		}
+		if _, open := leadWorkspace(snapshot, project); !open {
+			return nil
+		}
+		if pane, found := findTaskPane(snapshot.Panes, task); found && (pane.Focused || snapshot.FocusedPaneID == pane.PaneID) {
+			continue
+		}
+		if closed, err := s.workerClosed(ctx, snapshot, task); err != nil {
+			return err
+		} else if !closed {
+			continue
+		}
+		messageID, failures, err := db.ReopenAttempts(ctx, task.ID)
+		if store.IsNotFound(err) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		key := fmt.Sprintf("reopen_failed:%d", messageID)
+		if raised, err := db.NoticeOnceExists(ctx, task.ID, "task_stuck", key); err != nil {
+			return err
+		} else if raised {
+			continue
+		}
+		cause := errors.New("every attempt was interrupted")
+		if failures < reopenAttempts {
+			_, cause = s.relaunchTaskAttempt(ctx, db, home, project, cfg, task, "", false, 0, messageID)
+			if cause == nil || ctx.Err() != nil || errors.Is(cause, store.ErrStateRace) || cli.Is(cause, "intent_active", "store_busy", "state_changed") {
+				continue
+			}
+			// A refusal before the relaunch began records no attempt. Only store
+			// contention clears without a person.
+			_, failed, err := db.ReopenAttempts(ctx, task.ID)
+			if store.IsNotFound(err) || err == nil && (failed == failures && store.IsOnlyBusy(cause) || failed > failures && failed < reopenAttempts) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+		}
+		id := taskIDString(task.Seq)
+		if _, err := db.RaiseNotice(ctx, store.Notice{ProjectID: project.ID, TaskID: task.ID, Kind: "task_stuck", Summary: fmt.Sprintf("%s has a queued message, but Posse could not reopen its Worker: %v. Fix the cause, then run `posse relaunch %s`", id, cause, id), DataJSON: `{"posture":"message_delivery"}`, CreatedAt: currentTime()}, key); err != nil {
 			return err
 		}
 	}
