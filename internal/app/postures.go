@@ -26,7 +26,11 @@ func (s *Service) raisePostureNotices(ctx context.Context, db *store.DB, project
 		return err
 	}
 	for _, row := range rows {
-		if row.Harness == "codex" && row.PaneID != "" && s.codexHookReviewPrompt(ctx, row.PaneID) {
+		if row.Harness != "codex" || row.PaneID == "" {
+			continue
+		}
+		open, readable := s.codexHookReviewPrompt(ctx, row.PaneID)
+		if open && readable {
 			if err := db.RecordCodexHookReviewWait(ctx, row.ID, row.PaneID); err != nil {
 				return err
 			}
@@ -64,8 +68,9 @@ func (s *Service) raisePostureNotices(ctx context.Context, db *store.DB, project
 }
 
 func (s *Service) approvalPromptResolved(ctx context.Context, row store.PostureRow, snapshot herdr.Snapshot, snapshotErr error) bool {
-	if row.Harness == "codex" && row.LastData == `{"screen":"codex_hook_review"}` && s.codexHookReviewPrompt(ctx, row.PaneID) {
-		return false
+	if row.Harness == "codex" && row.LastData == `{"screen":"codex_hook_review"}` {
+		open, readable := s.codexHookReviewPrompt(ctx, row.PaneID)
+		return readable && !open
 	}
 	if snapshotErr != nil || row.PaneID == "" {
 		return false
