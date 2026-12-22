@@ -453,7 +453,7 @@ func prObservationEffectSince(project store.Project, task store.Task, current, p
 		seenAtCursor[id] = true
 	}
 	var newComments []reviewComment
-	if previous.ID != 0 {
+	if previous.ID != 0 && previousCursor.At != "" {
 		for _, comment := range checks.Comments {
 			isNew := comment.CreatedAt > previousCursor.At || comment.CreatedAt == previousCursor.At && !seenAtCursor[comment.ID]
 			if comment.ID != "" && isNew && comment.Author.Login != "" && !strings.EqualFold(comment.Author.Login, checks.PRAuthor) && comment.Author.Type == "User" {
