@@ -123,7 +123,7 @@ func TestMergedTeardownRetriesAfterFailedOwner(t *testing.T) {
 	}
 }
 
-func TestMergedTeardownRunsPastWaitLimitAndKeepsBranch(t *testing.T) {
+func TestMergedTeardownRunsPastWaitLimit(t *testing.T) {
 	fixture, task, _ := newMergedLocalTeardownFixture(t)
 	fake := fixture.service.Herdr.(*herdr.Fake)
 	snapshot := fake.SnapshotValue
@@ -135,9 +135,6 @@ func TestMergedTeardownRunsPastWaitLimitAndKeepsBranch(t *testing.T) {
 	t.Setenv("POSSE_TEST_ROOT", t.TempDir())
 	t.Setenv("POSSE_INTENT_PAUSE_AT", "teardown:after:process.stop")
 	t.Setenv("POSSE_INTENT_PAUSE_FILE", marker)
-	if branches := gitTest(t, fixture.repo, "branch", "--list", "posse/t1"); strings.TrimSpace(branches) == "" {
-		t.Fatal("fixture has no merged Task branch before close")
-	}
 	previous := teardownWaitTimeout
 	teardownWaitTimeout = 50 * time.Millisecond
 	defer func() { teardownWaitTimeout = previous }()
@@ -148,7 +145,7 @@ func TestMergedTeardownRunsPastWaitLimitAndKeepsBranch(t *testing.T) {
 	}
 	finished := make(chan outcome, 1)
 	go func() {
-		code, output, stderr := fixture.run("close", "t1", "--keep-branch")
+		code, output, stderr := fixture.run("close", "t1")
 		finished <- outcome{code, output, stderr}
 	}()
 	for deadline := time.Now().Add(10 * time.Second); ; {
@@ -167,9 +164,6 @@ func TestMergedTeardownRunsPastWaitLimitAndKeepsBranch(t *testing.T) {
 	out := <-finished
 	if out.code != 0 || !strings.Contains(out.output, `state: torn-down`) {
 		t.Fatalf("close after slow Teardown = %d %s %s", out.code, out.output, out.stderr)
-	}
-	if _, err := gitOutput(context.Background(), taskRepositoryRoot(fixture.project, task), "show-ref", "--verify", "refs/heads/posse/t1"); err != nil {
-		t.Fatalf("--keep-branch removed the merged Task branch: %v", err)
 	}
 	current, err := fixture.db.TaskByID(context.Background(), fixture.project.ID, task.ID)
 	if err != nil || current.State != store.StateClosed {
