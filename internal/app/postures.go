@@ -84,6 +84,9 @@ func (s *Service) raiseTaskPostureNotice(ctx context.Context, db *store.DB, proj
 		notice.DataJSON = `{"posture":"stalled"}`
 	case slices.Contains(postures, task.IdleWithoutReport):
 		notice.Kind, notice.Summary, key = "task_stuck", row.Title+" ended its turn without a done, ask or fail Signal", fmt.Sprintf("%s:%d", task.IdleWithoutReport, row.TurnID)
+		if row.ProviderError != "" {
+			notice.Summary += "; last provider error: " + row.ProviderError
+		}
 		notice.DataJSON = `{"posture":"idle_without_report"}`
 	default:
 		return nil

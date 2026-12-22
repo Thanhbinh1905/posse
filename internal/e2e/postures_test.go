@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -55,9 +56,10 @@ func TestPostureNotices(t *testing.T) {
 	idle := f.start(t, "t2", "change", "")
 	approval := f.start(t, "t3", "change", "")
 	claudeLimit := f.start(t, "t4", "change", "")
-	piLimit := f.start(t, "t5", "change", "")
+	piError := f.start(t, "t5", "change", "")
 	exited := f.start(t, "t6", "change", "")
 	background := f.start(t, "t7", "change", "")
+	piRecovered := f.start(t, "t8", "change", "")
 
 	hook(stalled, "pi", "agent_settled", `{}`) // answered with the nudge
 	hook(stalled, "pi", "agent_settled", `{}`)
@@ -69,9 +71,31 @@ func TestPostureNotices(t *testing.T) {
 	hook(approval, "claude", "Notification", `{"notification_type":"permission_prompt"}`)
 	hook(claudeLimit, "claude", "UserPromptSubmit", `{}`)
 	hook(claudeLimit, "claude", "StopFailure", `{"error":"rate_limit","last_assistant_message":"You've hit your 5-hour limit · resets 1:30pm (Asia/Bangkok)"}`)
-	hook(piLimit, "pi", "agent_start", `{}`)
-	hook(piLimit, "pi", "agent_end", `{"messages":[{"role":"assistant","stopReason":"error","errorMessage":"OpenAI API error (503): {\"message\":\"[codex/gpt-6-astra] [400]: {\\\"error\\\":{\\\"code\\\":\\\"model_not_found\\\",\\\"message\\\":\\\"The 'gpt-6-astra' model (reset after 8m 25s)\"}"}]}`)
-	hook(piLimit, "pi", "agent_settled", `{}`)
+	hook(piError, "pi", "agent_start", `{}`)
+	hook(piError, "pi", "agent_end", `{"messages":[{"role":"assistant","stopReason":"error","errorMessage":"stream error: stream disconnected before completion: stream closed before response.completed"}]}`)
+	hook(piError, "pi", "agent_settled", `{}`)
+	hook(piError, "pi", "agent_start", `{}`)
+	hook(piError, "pi", "agent_end", `{"messages":[{"role":"assistant","stopReason":"error","errorMessage":"stream error: stream disconnected before completion: stream closed before response.completed"}]}`)
+	postures, err := db.PostureRows(t.Context(), f.project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range postures {
+		if row.Seq == 5 && (row.Last != "turn_start" || row.Turn != "turn_start" || row.ProviderError != "") {
+			t.Errorf("provider error changed activity: Last=%q Turn=%q error=%q", row.Last, row.Turn, row.ProviderError)
+		}
+	}
+	var status string
+	if err := db.QueryRow(`SELECT agent_status FROM tasks WHERE seq=5`).Scan(&status); err != nil || status != "working" {
+		t.Errorf("provider error set agent_status to %q (%v), want working", status, err)
+	}
+	hook(piError, "pi", "agent_settled", `{}`)
+	hook(piRecovered, "pi", "agent_start", `{}`)
+	hook(piRecovered, "pi", "agent_end", `{"messages":[{"role":"assistant","stopReason":"error","errorMessage":"stream error: stream disconnected before completion: stream closed before response.completed"}]}`)
+	hook(piRecovered, "pi", "agent_settled", `{}`)
+	hook(piRecovered, "pi", "agent_start", `{}`)
+	hook(piRecovered, "pi", "agent_end", `{"messages":[{"role":"assistant","stopReason":"stop"}]}`)
+	hook(piRecovered, "pi", "agent_settled", `{}`)
 	hook(exited, "claude", "UserPromptSubmit", `{}`)
 	hook(exited, "claude", "SessionEnd", `{"reason":"other"}`)
 	hook(background, "claude", "UserPromptSubmit", `{}`)
@@ -89,7 +113,7 @@ func TestPostureNotices(t *testing.T) {
 	notices := []struct {
 		task contractTask
 		kind string
-	}{{stalled, "task_stuck"}, {idle, "task_stuck"}, {approval, "task_approval_wait"}, {claudeLimit, "task_quota"}, {piLimit, "task_quota"}, {exited, "task_exited"}, {background, "task_stuck"}}
+	}{{stalled, "task_stuck"}, {idle, "task_stuck"}, {piError, "task_stuck"}, {piRecovered, "task_stuck"}, {approval, "task_approval_wait"}, {claudeLimit, "task_quota"}, {exited, "task_exited"}, {background, "task_stuck"}}
 	for _, want := range notices {
 		if !waitForWatchPasses(t, f.binary, f.repo, f.leadEnv, 20, func() bool { return count(want.task, want.kind) >= 1 }) {
 			t.Fatalf("%s: no %s Notice", want.task.ID, want.kind)
@@ -103,7 +127,7 @@ func TestPostureNotices(t *testing.T) {
 			t.Errorf("%s: %d %s Notices, want 1", want.task.ID, got, want.kind)
 		}
 	}
-	for _, task := range []contractTask{claudeLimit, piLimit, exited, approval} {
+	for _, task := range []contractTask{claudeLimit, exited, approval} {
 		if got := count(task, "task_stuck"); got != 0 {
 			t.Errorf("%s: %d task_stuck Notices, want 0", task.ID, got)
 		}
@@ -112,8 +136,25 @@ func TestPostureNotices(t *testing.T) {
 	if err := db.QueryRow(`SELECT group_concat(json_extract(n.data_json,'$.posture')||' '||t.agent_status ORDER BY t.seq) FROM inbox n JOIN tasks t ON t.id=n.task_id WHERE t.seq IN (1,7) AND n.kind='task_stuck'`).Scan(&posture); err != nil || posture != "stalled working,stalled idle" {
 		t.Errorf("t1,t7: task_stuck posture and status %q (%v)", posture, err)
 	}
+	if got := count(piError, "task_quota"); got != 0 {
+		t.Errorf("%s: %d task_quota Notices, want 0", piError.ID, got)
+	}
+	var summary string
+	if err := db.QueryRow(`SELECT summary FROM inbox WHERE task_id=(SELECT id FROM tasks WHERE seq=5) AND kind='task_stuck'`).Scan(&summary); err != nil || !strings.Contains(summary, "last provider error: stream error: stream disconnected before completion") {
+		t.Errorf("provider error summary = %q (%v)", summary, err)
+	}
+	if err := db.QueryRow(`SELECT summary FROM inbox WHERE task_id=(SELECT id FROM tasks WHERE seq=8) AND kind='task_stuck'`).Scan(&summary); err != nil || strings.Contains(summary, "last provider error:") {
+		t.Errorf("recovered turn summary = %q (%v), want no old provider error", summary, err)
+	}
+	var errors, nudges int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM events WHERE task_id=(SELECT id FROM tasks WHERE seq=5) AND kind='provider_error' AND data_json='{"error":"stream error: stream disconnected before completion: stream closed before response.completed"}'`).Scan(&errors); err != nil || errors != 2 {
+		t.Errorf("stored provider errors = %d (%v), want 2 sanitized errors", errors, err)
+	}
+	if err := db.QueryRow(`SELECT COUNT(*) FROM events WHERE task_id=(SELECT id FROM tasks WHERE seq=5) AND kind='nudge'`).Scan(&nudges); err != nil || nudges != 1 {
+		t.Errorf("nudge count = %d (%v), want 1", nudges, err)
+	}
 	var line string
-	if err := db.QueryRow(`SELECT n.summary FROM inbox n JOIN tasks t ON t.id=n.task_id WHERE t.seq=5 AND n.kind='task_quota'`).Scan(&line); err != nil {
+	if err := db.QueryRow(`SELECT n.summary FROM inbox n JOIN tasks t ON t.id=n.task_id WHERE t.seq=4 AND n.kind='task_quota'`).Scan(&line); err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("t5 task_quota: %s", line)
@@ -123,7 +164,7 @@ func TestPostureNotices(t *testing.T) {
 	if err := db.QueryRow(`SELECT COALESCE(MAX(id),0) FROM inbox`).Scan(&before); err != nil {
 		t.Fatal(err)
 	}
-	for _, task := range []contractTask{stalled, idle, approval, claudeLimit, piLimit, exited, background} {
+	for _, task := range []contractTask{stalled, idle, approval, claudeLimit, exited, background} {
 		backdate(task, 2*time.Hour)
 	}
 	passes(5)

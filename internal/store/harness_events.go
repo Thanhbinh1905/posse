@@ -37,7 +37,7 @@ func (db *DB) DropUnreadPayloads(ctx context.Context) error {
 	}
 	for id := int64(0); id < last; id += 100 {
 		result, err := db.ExecContext(ctx, `UPDATE events SET data_json=`+kept+` WHERE id>? AND id<=?
- AND source IN ('claude','codex','pi','opencode','herdr') AND kind NOT IN ('turn_end','usage_limit') AND data_json<>`+kept, id, id+100)
+ AND source IN ('claude','codex','pi','opencode','herdr') AND kind NOT IN ('turn_end','usage_limit','provider_error') AND data_json<>`+kept, id, id+100)
 		if err != nil {
 			return err
 		}
@@ -111,7 +111,7 @@ func (db *DB) RecordHarnessEvent(ctx context.Context, source, kind, skill, proje
 	if source != "codex" {
 		kept.SessionID = ""
 	}
-	if source != "posse" && kind != "turn_end" && kind != "usage_limit" {
+	if source != "posse" && kind != "turn_end" && kind != "usage_limit" && kind != "provider_error" {
 		data, _ := json.Marshal(kept)
 		payload = string(data)
 	}

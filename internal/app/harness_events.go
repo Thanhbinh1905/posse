@@ -50,12 +50,17 @@ func (s *Service) RunEvent(input io.Reader, args []string) int {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	project, task := os.Getenv("POSSE_PROJECT"), os.Getenv("POSSE_TASK")
+	payload := string(raw)
+	if kind == "provider_error" {
+		data, _ := json.Marshal(map[string]string{"error": harness.ProviderError(raw)})
+		payload = string(data)
+	}
 	if nudge := harness.Nudge(source, name, raw); kind == "turn_end" && task != "" && nudge != "" {
 		if claimed, _ := db.ClaimNudge(ctx, source, project, task, pane); claimed {
 			fmt.Print(nudge)
 			return 0
 		}
 	}
-	_ = db.RecordHarnessEvent(ctx, source, kind, skill, project, task, pane, string(raw))
+	_ = db.RecordHarnessEvent(ctx, source, kind, skill, project, task, pane, payload)
 	return 0
 }

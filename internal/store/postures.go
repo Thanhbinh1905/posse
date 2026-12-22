@@ -22,6 +22,7 @@ type PostureRow struct {
 	ApprovalID                int64
 	LimitID                   int64
 	LimitSource, LimitData    string
+	ProviderError             string
 	Exited, Pending, Decision bool
 }
 
@@ -37,13 +38,14 @@ SELECT t.id, t.seq, t.title, t.pane_id, t.harness, t.state, t.launches, t.worktr
  COALESCE(l.id,0), COALESCE(l.kind,''), COALESCE(l.received_at,0), COALESCE(l.data_json,''),
  CASE WHEN l.kind='approval_wait' THEN (SELECT MIN(e.id) FROM events e WHERE e.task_id=t.id AND e.kind='approval_wait'
   AND e.id>(SELECT COALESCE(MAX(o.id),0) FROM events o WHERE o.task_id=t.id AND o.kind<>'approval_wait')) ELSE 0 END,
- COALESCE(u.id,0), COALESCE(u.source,''), COALESCE(u.data_json,''),
+ COALESCE(u.id,0), COALESCE(u.source,''), COALESCE(u.data_json,''), COALESCE(json_extract(pe.data_json,'$.error'),''),
  EXISTS(SELECT 1 FROM events e WHERE e.task_id=t.id AND e.kind IN ('exit','pane_exit') AND e.action_id IS NULL AND e.received_at>=t.launched_at),
  EXISTS(SELECT 1 FROM actions a WHERE a.task_id=t.id AND a.state='pending'),
  EXISTS(SELECT 1 FROM decisions d WHERE d.task_id=t.id AND d.answered_at=0 AND d.obsolete_at=0)
 FROM active t
 LEFT JOIN events b ON b.id=(SELECT e.id FROM events e WHERE e.task_id=t.id AND (e.kind='turn_end' OR e.kind IN `+turnRunningSQL+`) AND e.received_at>=t.launched_at ORDER BY e.id DESC LIMIT 1)
-LEFT JOIN events l ON l.id=(SELECT e.id FROM events e WHERE e.task_id=t.id AND e.received_at>=t.launched_at ORDER BY e.id DESC LIMIT 1)
+LEFT JOIN events l ON l.id=(SELECT e.id FROM events e WHERE e.task_id=t.id AND e.kind<>'provider_error' AND e.received_at>=t.launched_at ORDER BY e.id DESC LIMIT 1)
+LEFT JOIN events pe ON pe.id=(SELECT e.id FROM events e WHERE e.task_id=t.id AND e.source='pi' AND e.kind='provider_error' AND e.received_at>=t.launched_at AND b.kind='turn_end' AND e.id<b.id AND e.id>COALESCE((SELECT MAX(s.id) FROM events s WHERE s.task_id=t.id AND s.id<b.id AND (s.kind='turn_end' OR s.kind IN `+turnRunningSQL+`)),0) ORDER BY e.id DESC LIMIT 1)
 LEFT JOIN events u ON u.id=(SELECT e.id FROM events e WHERE e.task_id=t.id AND e.kind='usage_limit' AND e.received_at>=t.launched_at
  AND e.id>(SELECT COALESCE(MAX(s.id),0) FROM events s WHERE s.task_id=t.id AND s.kind IN `+turnRunningSQL+`) ORDER BY e.id DESC LIMIT 1)`, projectID)
 	if err != nil {
@@ -56,7 +58,7 @@ LEFT JOIN events u ON u.id=(SELECT e.id FROM events e WHERE e.task_id=t.id AND e
 		var state string
 		if err := rows.Scan(&row.ID, &row.Seq, &row.Title, &row.PaneID, &row.Harness, &state, &row.Launches, &row.WorktreePath, &row.LastWorktreeHash, &row.LastProgressAt, &row.Declared,
 			&row.TurnID, &row.Turn, &row.TurnAt, &row.TurnData, &row.LastID, &row.Last, &row.LastAt, &row.LastData, &row.ApprovalID,
-			&row.LimitID, &row.LimitSource, &row.LimitData, &row.Exited, &row.Pending, &row.Decision); err != nil {
+			&row.LimitID, &row.LimitSource, &row.LimitData, &row.ProviderError, &row.Exited, &row.Pending, &row.Decision); err != nil {
 			return nil, err
 		}
 		row.State = State(state)
