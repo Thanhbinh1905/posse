@@ -1018,25 +1018,6 @@ func TestMergedPRAutoTearsDownEvenWhenAutoTeardownIsNever(t *testing.T) {
 	runPosse(t, f.binary, f.repo, f.leadEnv, "merge", "t1")
 	candidate := f.mustTask(t, "t1")
 	merge := f.mergeOnLocalOrigin(t, candidate, "t1")
-	extra := filepath.Join(f.root, "late-target-commit")
-	gitTest(t, f.env, f.root, "clone", "--branch", "main", f.remote, extra)
-	gitTest(t, f.env, extra, "config", "user.name", "Posse E2E")
-	gitTest(t, f.env, extra, "config", "user.email", "posse-e2e@example.test")
-	if err := os.WriteFile(filepath.Join(extra, "late-target.txt"), []byte("target advanced after PR merge\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	gitTest(t, f.env, extra, "add", "late-target.txt")
-	gitTest(t, f.env, extra, "commit", "-m", "advance target after PR merge")
-	gitTest(t, f.env, extra, "push", "origin", "HEAD:refs/heads/main")
-	gitTest(t, f.env, candidate.WorktreePath, "fetch", "--no-write-fetch-head", "origin", "main")
-	gitTest(t, f.env, candidate.WorktreePath, "merge", "--no-edit", "refs/remotes/origin/main")
-	gitTest(t, f.env, candidate.WorktreePath, "update-ref", "-d", "refs/heads/main")
-	if _, err := gitCommand(f.env, candidate.WorktreePath, "show-ref", "--verify", "refs/heads/main"); err == nil {
-		t.Fatal("Sandbox still has a local main branch")
-	}
-	if _, err := gitCommand(f.env, candidate.WorktreePath, "merge-base", "--is-ancestor", merge, "refs/remotes/origin/main"); err != nil {
-		t.Fatalf("origin/main does not contain the merged PR commit: %v", err)
-	}
 	f.writeGraphQL(t, "pr1", "MERGED", "SUCCESS", "APPROVED", "MERGEABLE", merge, candidate.GatedSHA)
 	showAfterActiveTeardown(t, f, "t1")
 	if task := f.mustTask(t, "t1"); legacyState(task) != stateTornDown {

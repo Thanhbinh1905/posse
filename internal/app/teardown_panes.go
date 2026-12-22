@@ -111,20 +111,8 @@ func safeMergedPRWorktree(ctx context.Context, db *store.DB, project store.Proje
 		// Compare against the newest target-branch ancestor of the Task
 		// tip. Other changes that merged on the target after this PR are safe;
 		// changes made only on the Task branch are not.
-		targetRefs, err := sandboxTargetRefs(ctx, task.WorktreePath, taskTargetBranch(project, task))
+		targetRef, err := taskTargetRef(ctx, project, task)
 		if err != nil {
-			return false, nil
-		}
-		targetRef := ""
-		for _, ref := range targetRefs {
-			if _, err := gitOutput(ctx, task.WorktreePath, "merge-base", "--is-ancestor", observation.MergeCommit, ref); err == nil {
-				targetRef = ref
-				break
-			} else if !gitRefMissing(err) {
-				return false, nil
-			}
-		}
-		if targetRef == "" {
 			return false, nil
 		}
 		base, err := gitOutput(ctx, task.WorktreePath, "merge-base", branchSHA, targetRef)
