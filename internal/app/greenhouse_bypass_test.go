@@ -200,8 +200,39 @@ func TestNoCIMergeAlwaysHasAnAnswerableDecision(t *testing.T) {
 	}
 }
 
+func TestGreenhouseDoneUsesOnlyTheCurrentDelivery(t *testing.T) {
+	for name, tc := range map[string]struct {
+		noPR                 bool
+		pushedHead, pr, want string
+	}{
+		"missing PR":        {noPR: true, want: "Greenhouse reports no PR for a Change with commits"},
+		"different PR":      {pr: "https://github.com/acme/shop/pull/18", want: "https://github.com/acme/shop/pull/17"},
+		"wrong pushed head": {pushedHead: "other", want: "not declared head"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newPRMergeFixture(t, "greenhouse", stateDone)
+			inspect := `{"run":{"status":"ci-ready","candidate":"HEAD"},"delivery":{"current":true,"pr_url":"https://github.com/acme/shop/pull/17","pushed_head":"HEAD"}}`
+			if tc.noPR {
+				inspect = strings.Replace(inspect, `"pr_url":"https://github.com/acme/shop/pull/17",`, "", 1)
+			}
+			if tc.pushedHead != "" {
+				inspect = strings.Replace(inspect, `"pushed_head":"HEAD"`, `"pushed_head":"`+tc.pushedHead+`"`, 1)
+			}
+			f.setGreenhouse(t, inspect)
+			args := []string{"signal", "done", "finished"}
+			if tc.pr != "" {
+				args = append(args, "--pr", tc.pr)
+			}
+			_, output, _ := f.run(args...)
+			if !strings.Contains(output, tc.want) {
+				t.Fatalf("done did not report %q: %s", tc.want, output)
+			}
+		})
+	}
+}
+
 func TestDoneAndNoticeNameWhyAGreenhouseRunCannotMerge(t *testing.T) {
-	const movedRun = `{"actions":["attach","inspect","new"],"run_id":"r1","run":{"status":"ci-ready","candidate":"HEAD","submitted":{"head":"0ld"},"pipeline":{HANDBACK}},"delivery":{"current":CURRENT,"pushed_head":"HEAD"}}`
+	const movedRun = `{"actions":["attach","inspect","new"],"run_id":"r1","run":{"status":"ci-ready","candidate":"HEAD","submitted":{"head":"0ld"},"pipeline":{HANDBACK}},"delivery":{"current":CURRENT,"pr_url":"https://github.com/acme/shop/pull/17","pushed_head":"HEAD"}}`
 	run := func(handback, current string) string {
 		return strings.NewReplacer("HANDBACK", handback, "CURRENT", current).Replace(movedRun)
 	}
