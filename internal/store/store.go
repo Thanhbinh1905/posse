@@ -2074,7 +2074,15 @@ func (db *DB) OpenTasks(ctx context.Context, projectID int64) ([]Task, error) {
 	}
 	tasks := make([]Task, 0, len(rows))
 	for _, row := range rows {
-		tasks = append(tasks, db.taskFromDB(row))
+		task := db.taskFromDB(row)
+		action, err := db.ActionByTask(ctx, task.ID)
+		if err != nil && !IsNotFound(err) {
+			return nil, err
+		}
+		if err == nil && action.Command == "teardown" && action.OwnerAlive() {
+			task.State = "tearing_down"
+		}
+		tasks = append(tasks, task)
 	}
 	return tasks, db.loadFacts(ctx, tasks)
 }

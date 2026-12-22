@@ -55,6 +55,39 @@ func stopFixtureBackgroundWatch(t *testing.T, root string, env []string, db *sto
 	}
 }
 
+func TestStatusReturnsWhileAnotherMergedTaskTeardownIsHeld(t *testing.T) {
+	fixture := newPRLifecycleFixture(t)
+	ctx := context.Background()
+	taskID, err := fixture.db.CreateTask(ctx, fixture.project.ID, store.Task{Seq: 1, Type: "change", Title: "held teardown", State: store.StateActive, MergeMode: "pr"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.db.UpdateTaskMerge(ctx, taskID, "https://github.com/acme/shop/pull/1", "main"); err != nil {
+		t.Fatal(err)
+	}
+	owner := exec.Command("sleep", "30")
+	if err := owner.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = owner.Process.Kill(); _ = owner.Wait() }()
+	if err := fixture.db.StartAction(ctx, fixture.project.ID, taskID, "teardown", "sandbox.stop", "{}", owner.Process.Pid); err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	command := exec.Command(fixture.binary, "status")
+	command.Dir, command.Env = fixture.repo, fixture.leadEnv
+	output, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatalf("posse status while t1 teardown is held after %s: %v\n%s", time.Since(started), err, output)
+	}
+	if elapsed := time.Since(started); elapsed >= time.Second {
+		t.Fatalf("posse status took %s while t1 teardown was held", elapsed)
+	}
+	if !strings.Contains(string(output), "tearing_down") {
+		t.Fatalf("posse status did not show t1 as tearing down: %s", output)
+	}
+}
+
 func TestPRMergeLifecycleAndExternalMerge(t *testing.T) {
 	t.Parallel()
 	fixture := newPRLifecycleFixture(t)
