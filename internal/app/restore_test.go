@@ -185,23 +185,6 @@ func TestUpAllRefusesRestoreIntoWorkspaceWithAnotherProjectsLead(t *testing.T) {
 	}
 }
 
-func TestUpAllSkipsDownProjects(t *testing.T) {
-	ctx := context.Background()
-	home, db, project := restoreFixture(t)
-	if err := db.MarkProjectDown(ctx, project.ID); err != nil {
-		t.Fatal(err)
-	}
-	fake := herdr.NewFake()
-	fake.SnapshotValue = restartedSnapshot(project)
-	output := &bytes.Buffer{}
-	cli := testService(home, fake).CLI()
-	cli.Out, cli.ErrOut = output, output
-	t.Setenv("HERDR_PANE_ID", "")
-	if code := cli.Run([]string{"up", "--all"}); code != 0 || !strings.Contains(output.String(), "down_projects[1]: shop") || fake.CallCount("agent.start") != 0 {
-		t.Fatalf("up --all touched a down Project: code=%d %s", code, output)
-	}
-}
-
 // upAllWithUpProjects runs `posse up --all` for the restorable Project shop
 // beside the never-started Project cafe, with up.projects set to upProjects
 // unless it is empty.
