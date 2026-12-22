@@ -118,8 +118,10 @@ func TestGreenhouseBypassIsNotOfferedWhileNothingElseVouches(t *testing.T) {
 		inspect string
 		checks  checkSnapshot
 	}{
-		"running": {strings.ReplaceAll(parkedGreenhouseRun, `"status":"needs-decision","stage"`, `"status":"running","stage"`), checkSnapshot{State: "SUCCESS"}},
-		"no CI":   {parkedGreenhouseRun, checkSnapshot{State: "SUCCESS", NoCI: true}},
+		"running":    {strings.ReplaceAll(parkedGreenhouseRun, `"status":"needs-decision","stage"`, `"status":"running","stage"`), checkSnapshot{State: "SUCCESS"}},
+		"unreadable": {`greenhouse daemon is down`, checkSnapshot{State: "SUCCESS"}},
+		"refused":    {`{"outcome":"refused","error":"state store is locked"}`, checkSnapshot{State: "SUCCESS"}},
+		"no CI":      {parkedGreenhouseRun, checkSnapshot{State: "SUCCESS", NoCI: true}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newPRMergeFixture(t, "greenhouse", stateDone)
@@ -133,6 +135,20 @@ func TestGreenhouseBypassIsNotOfferedWhileNothingElseVouches(t *testing.T) {
 				t.Fatalf("bypass was offered: %s", output)
 			}
 		})
+	}
+}
+
+func TestGreenhouseBypassSaysWhenNoRunReviewedThePR(t *testing.T) {
+	f := newPRMergeFixture(t, "greenhouse", stateDone)
+	f.setGreenhouse(t, `{"actions":["attach","inspect"],"outcome":"ok"}`)
+	f.observe(t, checkSnapshot{State: "SUCCESS"})
+	decision := namedDecision(t, f.posse(t, 1, "merge", "t1", "--execute"))
+	if output := f.posse(t, 0, "decide", decision, "approve", "--quote", "merge without it"); !strings.Contains(output, "Greenhouse did not review this PR.") {
+		t.Fatalf("Decision hides the missing review: %s", output)
+	}
+	f.posse(t, 0, "merge", "t1", "--execute")
+	if !f.forgeMerged() {
+		t.Fatal("approved bypass did not merge the PR")
 	}
 }
 

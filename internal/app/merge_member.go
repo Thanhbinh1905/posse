@@ -279,7 +279,11 @@ func (s *Service) raiseMergeReady(ctx context.Context, db *store.DB, project sto
 			return err
 		}
 		if !exists && slices.ContainsFunc(members, func(m mergeMember) bool {
-			return m.changed && !m.merged() && m.task.MergeMode == "greenhouse" && !readGreenhouseRun(ctx, s.Home, m.task.WorktreePath, m.head).ready
+			if !m.changed || m.merged() || m.task.MergeMode != "greenhouse" {
+				return false
+			}
+			run, err := readGreenhouseRun(ctx, s.Home, m.task.WorktreePath, m.head)
+			return err != nil || !run.ready
 		}) {
 			continue
 		}

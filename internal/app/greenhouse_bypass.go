@@ -18,16 +18,12 @@ type greenhouseRun struct {
 	state         string
 	nextStep      string
 	findings      string
-	err           error
 }
 
-func readGreenhouseRun(ctx context.Context, home, worktree, head string) greenhouseRun {
-	unreadable := func(err error) greenhouseRun {
-		return greenhouseRun{state: "Posse could not read its Greenhouse run", findings: "Its open findings are unknown.", nextStep: "Run `posse merge` again once `greenhouse axi inspect` works in the Task's Sandbox", err: err}
-	}
+func readGreenhouseRun(ctx context.Context, home, worktree, head string) (greenhouseRun, error) {
 	binary, err := greenhouseBinary(home)
 	if err != nil {
-		return unreadable(err)
+		return greenhouseRun{}, err
 	}
 	command := exec.CommandContext(ctx, binary, "axi")
 	command.Dir, command.Stdin = worktree, strings.NewReader(`{"version":2,"op":"inspect"}`)
@@ -35,9 +31,10 @@ func readGreenhouseRun(ctx context.Context, home, worktree, head string) greenho
 	command.Stderr = &stderr
 	output, err := command.Output()
 	if err != nil {
-		return unreadable(fmt.Errorf("greenhouse axi inspect: %w: %s", err, strings.TrimSpace(stderr.String())))
+		return greenhouseRun{}, fmt.Errorf("greenhouse axi inspect: %w: %s", err, strings.TrimSpace(stderr.String()))
 	}
 	var inspected struct {
+		Error    string   `json:"error"`
 		Actions  []string `json:"actions"`
 		Decision struct {
 			Options []string `json:"options"`
@@ -72,10 +69,13 @@ func readGreenhouseRun(ctx context.Context, home, worktree, head string) greenho
 		} `json:"delivery"`
 	}
 	if err := json.Unmarshal(output, &inspected); err != nil {
-		return unreadable(fmt.Errorf("decode greenhouse axi inspect: %w", err))
+		return greenhouseRun{}, fmt.Errorf("decode greenhouse axi inspect: %w", err)
+	}
+	if inspected.Run == nil && inspected.Error != "" {
+		return greenhouseRun{}, fmt.Errorf("greenhouse axi inspect: %s", inspected.Error)
 	}
 	if inspected.Run == nil {
-		return greenhouseRun{state: "it has no Greenhouse run", findings: "Greenhouse did not review it.", nextStep: "Ask the Worker to run the Greenhouse pipeline"}
+		return greenhouseRun{state: "Greenhouse has no run for it", findings: "Greenhouse did not review this PR.", nextStep: "Ask the Worker to run the Greenhouse pipeline"}, nil
 	}
 	run, pipeline := *inspected.Run, inspected.Run.Pipeline
 	result := greenhouseRun{
@@ -120,18 +120,18 @@ func readGreenhouseRun(ctx context.Context, home, worktree, head string) greenho
 	if !reviewed {
 		result.findings = "Its review did not pass. " + result.findings
 	}
-	return result
+	return result, nil
 }
 
 func (s *Service) greenhouseGate(ctx context.Context, db *store.DB, task store.Task, m mergeMember, observation store.PRObservation) (bypassDecision int64, err error) {
-	run := readGreenhouseRun(ctx, s.Home, m.task.WorktreePath, m.head)
+	run, err := readGreenhouseRun(ctx, s.Home, m.task.WorktreePath, m.head)
+	if err != nil {
+		return 0, cli.Fail("gh_failed", m.label()+"could not read the Greenhouse run: "+err.Error(), "Retry `posse merge "+taskIDString(task.Seq)+" --execute` once Greenhouse answers").WithRetry(true)
+	}
 	if run.ready {
 		return 0, nil
 	}
 	detail := m.label() + run.state
-	if run.err != nil {
-		detail += ": " + run.err.Error()
-	}
 	if run.active {
 		return 0, cli.Fail("gh_failed", detail, "Wait for the Worker's Greenhouse run to reach ci-ready at the declared head")
 	}
