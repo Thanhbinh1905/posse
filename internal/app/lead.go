@@ -83,8 +83,12 @@ func parseUpArgs(args []string) (upArgs, error) {
 			result.Kind = name
 		}
 	}
-	if result.Setup && (result.Kind != "" || result.Name != "" || result.Yes) || result.Quote != "" && !(result.Setup && result.Replace) {
+	if result.Setup && (result.Kind != "" || result.Name != "" || result.Yes) {
 		return upArgs{}, axi.Usage("up --instructions takes only --replace --quote \"<User's words>\"")
+	}
+	result.Quote = strings.TrimSpace(result.Quote)
+	if result.Quote != "" && !result.Replace {
+		return upArgs{}, axi.Usage("--quote needs --replace")
 	}
 	return result, nil
 }
@@ -260,9 +264,6 @@ func (s *Service) upCore(ctx *axi.Context, parsed upArgs) error {
 	if err := refuseWorkerPaneCaller(snapshot, callerPaneID); err != nil {
 		return err
 	}
-	if leadSetupFromEnv().PaneID == callerPaneID {
-		return cli.Fail("lead_exists", "`posse up` already opened the agent in this pane", "Run `posse up --instructions` to set up the Lead")
-	}
 	home, err := s.homePath()
 	if err != nil {
 		return err
@@ -274,6 +275,12 @@ func (s *Service) upCore(ctx *axi.Context, parsed upArgs) error {
 	project, recorded, registered, dbErr := s.upProject(ctx.Context, home, dir)
 	if _, refused := errors.AsType[*axi.Error](dbErr); refused {
 		return dbErr
+	}
+	if parsed.Replace && parsed.Quote == "" && !typedInShell(snapshot) {
+		return cli.Fail("user_only", "an agent cannot approve `posse up --replace` for the User", takeoverHelp, "A User who sees this in a shell runs `posse up --replace --quote \"<their words>\"`")
+	}
+	if leadSetupFromEnv().PaneID == callerPaneID {
+		return cli.Fail("lead_exists", "`posse up` already opened the agent in this pane", "Run `posse up --instructions` to set up the Lead; a takeover adds `--replace --quote \"<User's words>\"`")
 	}
 	setup := leadSetup{PaneID: callerPaneID, StartedAt: time.Now().UnixMilli()}
 	var detected detectedProject
@@ -333,7 +340,13 @@ func (s *Service) upCore(ctx *axi.Context, parsed upArgs) error {
 		}
 	}
 	if parsed.Replace && running {
-		launch.Opening[len(launch.Opening)-1] = "Run `posse up --instructions --replace --quote \"posse up --replace\"`: the User ran that command to replace the running Lead. Then follow what it prints."
+		command := "posse up --instructions --replace"
+		if parsed.Quote == "" {
+			setup.Replaces = lead.PaneID
+		} else {
+			command += " --quote " + shellQuote(parsed.Quote)
+		}
+		launch.Opening[len(launch.Opening)-1] = "Run `" + command + "`: the User approved replacing the running Lead. Then follow what it prints."
 	}
 	// The recorded conversation belongs to the running Lead if there is one.
 	if !running && kind == recorded.Kind {

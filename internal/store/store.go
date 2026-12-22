@@ -1045,11 +1045,32 @@ func (db *DB) TaskLaunchIdentities(ctx context.Context, taskID int64) ([]TaskLau
 // LeadBinding is one Lead: its pane and the agent in it. An empty Agent.Kind
 // keeps the recorded agent, for a Lead whose pane id changed.
 type LeadBinding struct {
-	WorkspaceID   string
-	PaneID        string
-	Label         string
-	Agent         LeadAgent
-	TakeoverQuote string
+	WorkspaceID string
+	PaneID      string
+	Label       string
+	Agent       LeadAgent
+	Takeover    Takeover
+}
+
+const (
+	ApprovalUserWords    = "user_words"
+	ApprovalTypedCommand = "typed_command"
+)
+
+// Takeover is the User's approval to replace the Lead in ReplacedPane. Approval
+// says whether Quote is a sentence of the User or the command they typed.
+type Takeover struct {
+	ReplacedPane string
+	Quote        string
+	Approval     string
+}
+
+// TypedTakeoverUsed reports whether the agent that `posse up` opened in this
+// pane at openedAt already took over on the command the User typed.
+func (db *DB) TypedTakeoverUsed(ctx context.Context, projectID int64, paneID string, openedAt int64) (bool, error) {
+	var used bool
+	err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM events WHERE kind='lead_takeover' AND project_id=? AND pane_id=? AND received_at>=? AND data_json->>'$.approval'=?)`, projectID, paneID, openedAt, ApprovalTypedCommand).Scan(&used)
+	return used, err
 }
 
 // BindLead replaces the Lead read in project in one step, and with it the
@@ -1082,8 +1103,8 @@ func (db *DB) BindLead(ctx context.Context, project Project, lead LeadBinding) e
 	if _, err := tx.ExecContext(ctx, `UPDATE tasks SET pane_id='' WHERE pane_id=?`, lead.PaneID); err != nil {
 		return err
 	}
-	if lead.TakeoverQuote != "" {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO events(source,kind,project_id,pane_id,data_json,received_at) VALUES('posse','lead_takeover',?,?,json_object('replaced_pane',?,'user_quote',?),?)`, project.ID, lead.PaneID, project.LeadPaneID, lead.TakeoverQuote, now); err != nil {
+	if lead.Takeover.Quote != "" {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO events(source,kind,project_id,pane_id,data_json,received_at) VALUES('posse','lead_takeover',?,?,json_object('replaced_pane',?,'user_quote',?,'approval',?),?)`, project.ID, lead.PaneID, lead.Takeover.ReplacedPane, lead.Takeover.Quote, lead.Takeover.Approval, now); err != nil {
 			return err
 		}
 	}

@@ -22,6 +22,7 @@ import (
 
 const (
 	leadSetupEnv = "POSSE_LEAD_SETUP"
+	takeoverHelp = "Ask the User, then run `posse up --instructions --replace --quote \"<User's words>\"`"
 	// A setup that restarts Workers holds the Lead lock for longer than this;
 	// the waiting one then reports blocked and can run again.
 	leadLockWait     = 15 * time.Second
@@ -30,31 +31,34 @@ const (
 )
 
 // leadSetup is what `posse up` hands to the agent it opens: the pane, the time,
-// and the name of a new Project the User accepted but `posse up` could not save.
+// the pane of the Lead that a typed `posse up --replace` may replace once, and
+// the name of a new Project the User accepted but `posse up` could not save.
 type leadSetup struct {
 	PaneID    string
 	StartedAt int64
+	Replaces  string
 	Register  string
 }
 
 func (setup leadSetup) String() string {
-	return setup.PaneID + "," + strconv.FormatInt(setup.StartedAt, 10) + "," + setup.Register
+	return setup.PaneID + "," + strconv.FormatInt(setup.StartedAt, 10) + "," + setup.Replaces + "," + setup.Register
 }
 
 func leadSetupFromEnv() leadSetup {
-	parts := strings.SplitN(os.Getenv(leadSetupEnv), ",", 3)
-	if len(parts) != 3 || parts[0] == "" || parts[0] != os.Getenv("HERDR_PANE_ID") {
+	parts := strings.SplitN(os.Getenv(leadSetupEnv), ",", 4)
+	if len(parts) != 4 || parts[0] == "" || parts[0] != os.Getenv("HERDR_PANE_ID") {
 		return leadSetup{}
 	}
 	startedAt, _ := strconv.ParseInt(parts[1], 10, 64)
-	return leadSetup{PaneID: parts[0], StartedAt: startedAt, Register: parts[2]}
+	return leadSetup{PaneID: parts[0], StartedAt: startedAt, Replaces: parts[2], Register: parts[3]}
 }
 
 // setUpLead is `posse up --instructions`: it makes the calling agent the Lead,
 // or says why it is not. Running it again has the same result.
 func (s *Service) setUpLead(ctx *axi.Context, parsed upArgs) error {
-	if parsed.Replace && strings.TrimSpace(parsed.Quote) == "" {
-		return cli.Fail("user_only", "taking over from the running Lead needs the User's words", "Ask the User, then run `posse up --instructions --replace --quote \"<User's words>\"`")
+	setup := leadSetupFromEnv()
+	if parsed.Replace && parsed.Quote == "" && setup.Replaces == "" {
+		return takeoverRefused()
 	}
 	db, home, err := s.openDB()
 	if err != nil {
@@ -64,7 +68,6 @@ func (s *Service) setUpLead(ctx *axi.Context, parsed upArgs) error {
 		return printLeadBlocked(ctx, err)
 	}
 	defer db.Close()
-	setup := leadSetupFromEnv()
 	project, err := s.setupProject(ctx.Context, db, setup)
 	if err != nil {
 		return blockedUnlessRefused(ctx, err)
@@ -95,6 +98,29 @@ func (s *Service) setUpLead(ctx *axi.Context, parsed upArgs) error {
 	outcome.report.unreachable = unreachable
 	outcome.report.add("check the repositories", err)
 	return s.printLeadInstructions(ctx, db, home, outcome.project, outcome.report)
+}
+
+func takeoverRefused() error {
+	return cli.Fail("user_only", "taking over from the running Lead needs the User's words", takeoverHelp)
+}
+
+// takeoverApproval returns the User's approval to replace the Lead in pane
+// replaced. A typed `posse up --replace` approves that Lead only, and only once.
+func takeoverApproval(ctx context.Context, db *store.DB, project store.Project, setup leadSetup, parsed upArgs, replaced string) (store.Takeover, error) {
+	if parsed.Quote != "" {
+		return store.Takeover{ReplacedPane: replaced, Quote: parsed.Quote, Approval: store.ApprovalUserWords}, nil
+	}
+	if setup.Replaces != replaced {
+		return store.Takeover{}, takeoverRefused()
+	}
+	used, err := db.TypedTakeoverUsed(ctx, project.ID, setup.PaneID, setup.StartedAt)
+	if err != nil {
+		return store.Takeover{}, err
+	}
+	if used {
+		return store.Takeover{}, takeoverRefused()
+	}
+	return store.Takeover{ReplacedPane: replaced, Quote: "posse up --replace", Approval: store.ApprovalTypedCommand}, nil
 }
 
 func (s *Service) setupProject(ctx context.Context, db *store.DB, setup leadSetup) (store.Project, error) {
@@ -157,7 +183,7 @@ func (s *Service) bindLead(ctx *axi.Context, db *store.DB, home string, project 
 	if err != nil {
 		return leadOutcome{}, err
 	}
-	quote := ""
+	var takeover store.Takeover
 	if other, running := liveLead(snapshot, project, paneID); running {
 		if !parsed.Replace {
 			// The record follows the running Lead when Herdr gave it a new pane
@@ -167,8 +193,17 @@ func (s *Service) bindLead(ctx *axi.Context, db *store.DB, home string, project 
 			}
 			return leadOutcome{lead: other}, err
 		}
-		quote = strings.TrimSpace(parsed.Quote)
+		if takeover, err = takeoverApproval(ctx.Context, db, project, setup, parsed, other.PaneID); err != nil {
+			return leadOutcome{}, err
+		}
 		if err := s.stopLeadAgent(ctx.Context, other.PaneID, other.Agent); err != nil {
+			return leadOutcome{}, err
+		}
+	} else if parsed.Replace && project.LeadPaneID != "" && project.LeadPaneID != paneID {
+		// A setup that died after it stopped the old Lead left the approval
+		// unrecorded. Nothing runs now, so a refusal only means nothing to record.
+		takeover, err = takeoverApproval(ctx.Context, db, project, setup, parsed, project.LeadPaneID)
+		if err != nil && !cli.Is(err, "user_only") {
 			return leadOutcome{}, err
 		}
 	}
@@ -177,7 +212,7 @@ func (s *Service) bindLead(ctx *axi.Context, db *store.DB, home string, project 
 		kind := sessionref.NormalizeKind(pane.Agent)
 		if err := db.BindLead(ctx.Context, project, store.LeadBinding{
 			WorkspaceID: pane.WorkspaceID, PaneID: paneID, Label: leadPaneLabel(project.Name),
-			Agent: store.LeadAgent{Kind: kind, Session: agentSessionID(kind, string(pane.AgentSession))}, TakeoverQuote: quote,
+			Agent: store.LeadAgent{Kind: kind, Session: agentSessionID(kind, string(pane.AgentSession))}, Takeover: takeover,
 		}); err != nil {
 			return leadOutcome{}, err
 		}

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/cli"
+	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
@@ -30,9 +31,9 @@ type caller struct {
 	paneID    string
 }
 
-func (s *Service) configCaller(ctx context.Context, db *store.DB) caller {
-	panes := []string{os.Getenv("HERDR_PANE_ID")}
-	agent := false
+// callerEvidence reads the panes and any agent this process descends from.
+func callerEvidence() (panes []string, agent bool) {
+	panes = []string{os.Getenv("HERDR_PANE_ID")}
 	for _, key := range agentEnvironment {
 		agent = agent || os.Getenv(key) != ""
 	}
@@ -47,6 +48,30 @@ func (s *Service) configCaller(ctx context.Context, db *store.DB) caller {
 		}
 		agent = agent || process.agent
 	}
+	return panes, agent
+}
+
+func plainShellPane(snapshot herdr.Snapshot, paneID string) bool {
+	for _, pane := range snapshot.Panes {
+		if pane.PaneID == paneID {
+			return pane.Agent == "" && (pane.AgentStatus == "" || pane.AgentStatus == "unknown")
+		}
+	}
+	return false
+}
+
+// typedInShell reports whether every sign says that a person typed this command
+// in a shell pane. Missing evidence counts as an agent.
+func typedInShell(snapshot herdr.Snapshot) bool {
+	panes, agent := callerEvidence()
+	for _, pane := range panes {
+		agent = agent || pane != "" && !plainShellPane(snapshot, pane)
+	}
+	return !agent && panes[0] != ""
+}
+
+func (s *Service) configCaller(ctx context.Context, db *store.DB) caller {
+	panes, agent := callerEvidence()
 	var lead caller
 	var unboundPane string
 	for _, pane := range panes {
@@ -87,12 +112,8 @@ func (s *Service) configCaller(ctx context.Context, db *store.DB) caller {
 		if s.Herdr != nil {
 			probe, cancel := context.WithTimeout(ctx, 2*time.Second)
 			defer cancel()
-			if snapshot, err := s.Herdr.Snapshot(probe); err == nil {
-				for _, pane := range snapshot.Panes {
-					if pane.PaneID == unboundPane && pane.Agent == "" && (pane.AgentStatus == "" || pane.AgentStatus == "unknown") {
-						return caller{role: "user"}
-					}
-				}
+			if snapshot, err := s.Herdr.Snapshot(probe); err == nil && plainShellPane(snapshot, unboundPane) {
+				return caller{role: "user"}
 			}
 		}
 		return caller{role: "agent"}

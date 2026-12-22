@@ -526,7 +526,7 @@ Every agent-facing command prints TOON only. Human output exists only on `up`, `
 - **Rerun.** Running the setup again gives the same result, so it also serves a compaction and a fixed cause.
 - **One Lead.** The setup holds the Lead lock, and one transaction writes the pane, workspace, session and takeover quote. Two agents that run it together leave one Lead and one observer.
 - **Read-only.** The CLI refuses every changing command from an agent that is not the Lead. The instructions only explain it.
-- **Takeover.** `--replace --quote "<User's words>"` stops the running Lead and records the quote. `posse up --replace` typed by the User in a shell needs no quote.
+- **Takeover.** `--replace --quote "<User's words>"` stops the running Lead and records the quote. A User who types `posse up --replace` in a shell approves with that command: it needs no quote, it covers the Lead that runs at that moment, and it works once. The `lead_takeover` event marks it `approval: typed_command`, and a quote `approval: user_words`. Posse refuses the command without a quote when an agent runs it, or when it cannot tell.
 - **After a Herdr restart.** The Lead's pane label or recorded session identifies the reopened agent, so a new pane id does not matter. The lock file names the last Herdr server whose Workers were relaunched, so a rerun relaunches nothing. Other Projects are untouched.
 - **Down and parked.** Only a `posse up` run after `posse down` or parking reopens the Project.
 

@@ -100,6 +100,7 @@ func TestContractI3ExclusiveSandboxAndLead(t *testing.T) {
 	f.refused(t, f.repo, env, "send", "t1", "An observer must not steer")
 	f.refused(t, f.repo, env, "config", "set", "max_workers", "9")
 	f.refused(t, f.repo, env, "up", "--instructions", "--replace")
+	f.refused(t, f.repo, env, "up", "--replace")
 	third := f.start(t, "t3", "change", "")
 	if third.Worktree == first.Worktree || third.Worktree == second.Worktree {
 		t.Fatalf("third Task reused an occupied Sandbox: %+v", third)
