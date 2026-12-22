@@ -527,7 +527,7 @@ func (s *Service) closeTask(ctx *axi.Context, args []string) error {
 			return cli.Fail("work_unmerged", "in-place source changes cannot be discarded or rolled back", "Run `posse close <task>` to stop the Worker and preserve its output")
 		}
 		if strings.TrimSpace(quote) == "" {
-			work, err := s.unmergedWork(ctx.Context, project, task)
+			work, err := s.unmergedWork(ctx.Context, db, project, task)
 			if err != nil {
 				return err
 			}
@@ -537,15 +537,24 @@ func (s *Service) closeTask(ctx *axi.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		return ctx.Print(withTeardownDetails(append(appendBranchState(ctx.Context, db, project, task, axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: "torn-down"}, {Key: "closed_panes", Value: result.Panes.Closed}, {Key: "foreign_panes", Value: result.Panes.Foreign}}), axi.Field{Key: "remote_branch_removed", Value: result.RemoteBranchRemoved}), result))
+		output := withTeardownDetails(append(appendBranchState(ctx.Context, db, project, task, axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: "torn-down"}, {Key: "closed_panes", Value: result.Panes.Closed}, {Key: "foreign_panes", Value: result.Panes.Foreign}}), axi.Field{Key: "remote_branch_removed", Value: result.RemoteBranchRemoved}), result)
+		help, err := discardRecoveryHelp(ctx.Context, db, project, task)
+		if err != nil {
+			return err
+		}
+		return ctx.Print(append(output, axi.Field{Key: "help", Value: append([]any{taskIDString(task.Seq) + " is closed"}, help...)}))
 	}
 	if !inPlace && !task.Merged() && !task.Done() && !(task.Type == "review" && (task.Declared == "fail" || task.AgentStatus == store.AgentStatusNoPane || task.AgentStatus == store.AgentStatusNoAgent)) {
-		empty, err := s.failedTaskEmpty(ctx.Context, db, project, task)
+		empty, work, err := s.failedTaskEmpty(ctx.Context, db, project, task)
 		if err != nil {
 			return err
 		}
 		if !empty {
-			return cli.Fail("work_unmerged", "unmerged work requires --discard and User approval", "a live Worker needs a User-approved cancellation", "Pass `--discard --quote \"<User's words>\"`")
+			reason := "a live Worker needs a User-approved cancellation"
+			if work != "" {
+				reason = work
+			}
+			return cli.Fail("work_unmerged", "unmerged work requires --discard and User approval", reason, "Pass `--discard --quote \"<User's words>\"`")
 		}
 	}
 	if task.Merged() {
@@ -695,7 +704,7 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 			var err error
 			work := ""
 			if sandboxHeld {
-				work, err = s.unmergedWork(ctx, project, task)
+				work, err = s.unmergedWork(ctx, db, project, task)
 			} else {
 				work, err = releasedTaskWork(ctx, db, project, task)
 			}
@@ -828,10 +837,13 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 			}
 			if task.Type == "research" {
 				if !sandboxHeld && task.ReportDigest == "" {
-					if task.WorktreePath != "" {
-						return fmt.Errorf("research Sandbox is not held and no Report bundle has been finalized")
+					files, err := archivedTaskFiles(filepath.Join(home, "projects", project.Name, "tasks", taskIDString(task.Seq)))
+					if err != nil {
+						return err
 					}
-					return nil // Legacy Tasks without a recorded Sandbox cannot be resealed safely.
+					if len(files) == 0 {
+						return nil
+					}
 				}
 				return finalizeReportBundle(ctx, db, home, project, task)
 			}
