@@ -250,7 +250,7 @@ func discardRecoveryHelp(ctx context.Context, db *store.DB, project store.Projec
 		entry := "Save " + path + " with `" + save + "`; its repository is unknown"
 		for repository, root := range roots {
 			if strings.HasPrefix(name, strings.TrimSuffix(discardTipName(repository, "000000000000"), "000000000000.bundle")) {
-				entry = fmt.Sprintf("Restore discarded work of %s with `%s && git -C %s fetch %s %s:refs/heads/%s`", repository, save, shellQuote(root), destination, discardCaptureRef(task, repository), store.TaskBranchName(task.Seq))
+				entry = fmt.Sprintf("Restore discarded work of %s with `%s && git -C %s fetch %s %s && git -C %[3]s branch %[6]s FETCH_HEAD`", repository, save, shellQuote(root), destination, discardCaptureRef(task, repository), store.TaskBranchName(task.Seq))
 			}
 		}
 		help = append(help, entry)
