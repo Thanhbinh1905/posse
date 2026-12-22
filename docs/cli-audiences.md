@@ -6,6 +6,8 @@
 
 The Pi and OpenCode Lead adapters run `posse inbox --wait` and forward its AXI output verbatim. They do not inspect Notice fields. CLI tests decode agent output with `axi.DecodeCLIOutput`.
 
+When `posse inbox` has no unclaimed Notices, it returns the newest fully read batch as `already_read` with its `already_read_at` time. `posse inbox --wait` does not return already-read Notices.
+
 ## JSON interfaces
 
 The board is a browser page, not an agent. Its refresh script reads JSON from `posse _adapter dashboard`, the only supported machine-data endpoint. Hidden compatibility routes serve resident adapters until restart.

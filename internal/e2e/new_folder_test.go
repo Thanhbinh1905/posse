@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/thanhbinh1905/posse/internal/store"
 )
@@ -122,8 +123,95 @@ func TestResearchCloseTearsDownUnbornRepository(t *testing.T) {
 				t.Fatal(err)
 			}
 		} else {
+			var extraNoticeID int64
+			if taskID == "t2" {
+				testDB, err := store.Open(f.home)
+				if err != nil {
+					t.Fatal(err)
+				}
+				extraNoticeID, err = testDB.CreateNotice(context.Background(), store.Notice{ProjectID: f.projectID, Kind: "test_notice", Summary: "Pending batch notice", DataJSON: "{}", CreatedAt: time.Now().UnixMilli()})
+				if closeErr := testDB.Close(); err == nil {
+					err = closeErr
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
 			if output := runPosse(t, f.binary, f.repo, f.leadEnv, "inbox"); !strings.Contains(output, "Report ready") {
 				t.Fatalf("inbox did not print the task_done Notice of %s: %s", taskID, output)
+			}
+			if taskID == "t2" {
+				testDB, err := store.Open(f.home)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := testDB.ExecContext(context.Background(), `UPDATE inbox SET acked_at=NULL WHERE id=?`, extraNoticeID); err != nil {
+					_ = testDB.Close()
+					t.Fatal(err)
+				}
+				var before string
+				if err := db.QueryRowContext(context.Background(), `SELECT group_concat(id||':'||claimed_at||':'||acked_at, ',') FROM (SELECT id,claimed_at,acked_at FROM inbox WHERE project_id=? ORDER BY id)`, f.projectID).Scan(&before); err != nil {
+					t.Fatal(err)
+				}
+				if output := runPosse(t, f.binary, f.repo, f.leadEnv, "inbox"); !strings.Contains(output, "already_read_at:") || !strings.Contains(output, "Report ready") || strings.Contains(output, "Pending batch notice") {
+					t.Fatalf("inbox did not list the last batch as already read: %s", output)
+				}
+				var after string
+				if err := db.QueryRowContext(context.Background(), `SELECT group_concat(id||':'||claimed_at||':'||acked_at, ',') FROM (SELECT id,claimed_at,acked_at FROM inbox WHERE project_id=? ORDER BY id)`, f.projectID).Scan(&after); err != nil || after != before {
+					t.Fatalf("inbox changed Notice, claim, or read state: before=%q after=%q err=%v", before, after, err)
+				}
+				if _, err := testDB.ExecContext(context.Background(), `UPDATE inbox SET acked_at=? WHERE id=?`, time.Now().UnixMilli(), extraNoticeID); err != nil {
+					_ = testDB.Close()
+					t.Fatal(err)
+				}
+				if err := testDB.Close(); err != nil {
+					t.Fatal(err)
+				}
+				if output := runPosse(t, f.binary, f.repo, f.leadEnv, "inbox"); !strings.Contains(output, "Pending batch notice") {
+					t.Fatalf("inbox omitted the fully read batch: %s", output)
+				}
+				testDB, err = store.Open(f.home)
+				if err != nil {
+					t.Fatal(err)
+				}
+				nextNoticeID, err := testDB.CreateNotice(context.Background(), store.Notice{ProjectID: f.projectID, Kind: "test_notice", Summary: "Next batch notice", DataJSON: "{}", CreatedAt: time.Now().UnixMilli()})
+				if closeErr := testDB.Close(); err == nil {
+					err = closeErr
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if output := runPosse(t, f.binary, f.repo, f.leadEnv, "inbox"); !strings.Contains(output, "Next batch notice") {
+					t.Fatalf("inbox did not claim the next batch: %s", output)
+				}
+				testDB, err = store.Open(f.home)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var nextClaimedAt int64
+				if err := testDB.QueryRowContext(context.Background(), `SELECT claimed_at FROM inbox WHERE id=?`, nextNoticeID).Scan(&nextClaimedAt); err != nil {
+					_ = testDB.Close()
+					t.Fatal(err)
+				}
+				var pendingClaimedAt int64
+				if err := testDB.QueryRowContext(context.Background(), `SELECT claimed_at FROM inbox WHERE id=?`, extraNoticeID).Scan(&pendingClaimedAt); err != nil || nextClaimedAt <= pendingClaimedAt {
+					_ = testDB.Close()
+					t.Fatalf("claim batches did not get distinct increasing timestamps: previous=%d next=%d err=%v", pendingClaimedAt, nextClaimedAt, err)
+				}
+				if err := testDB.Close(); err != nil {
+					t.Fatal(err)
+				}
+				if output := runPosse(t, f.binary, f.repo, f.leadEnv, "inbox"); !strings.Contains(output, "Next batch notice") || strings.Contains(output, "Pending batch notice") {
+					t.Fatalf("inbox did not isolate the newest read batch: %s", output)
+				}
+				waitCtx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+				defer cancel()
+				command := exec.CommandContext(waitCtx, f.binary, "inbox", "--wait")
+				command.Dir, command.Env = f.repo, f.leadEnv
+				waitOutput, waitErr := command.CombinedOutput()
+				if waitCtx.Err() != context.DeadlineExceeded || waitErr == nil || strings.Contains(string(waitOutput), "Report ready") {
+					t.Fatalf("inbox --wait returned or printed the old batch: output=%s err=%v", waitOutput, waitErr)
+				}
 			}
 		}
 		runPosse(t, f.binary, f.repo, f.leadEnv, "close", taskID)

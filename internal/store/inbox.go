@@ -11,31 +11,86 @@ import (
 // statement, so two concurrent claimers never return the same row. A seen
 // claim is one whose output enters the Lead's conversation directly.
 func (db *DB) ClaimInbox(ctx context.Context, projectID int64, session string, seen bool) ([]Notice, error) {
-	now := time.Now().UnixMilli()
+	tx, err := db.beginTxWithRetry(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	var lastClaimedAt int64
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(claimed_at), 0) FROM inbox WHERE project_id=?`, projectID).Scan(&lastClaimedAt); err != nil {
+		return nil, err
+	}
+	now := max(time.Now().UnixMilli(), lastClaimedAt+1)
 	var seenAt sql.NullInt64
 	if seen {
 		seenAt = sql.NullInt64{Int64: now, Valid: true}
 	}
-	rows, err := db.QueryContext(ctx, `UPDATE inbox SET claimed_at=?, claim_session=?, acked_at=?
+	rows, err := tx.QueryContext(ctx, `UPDATE inbox SET claimed_at=?, claim_session=?, acked_at=?
 		WHERE project_id=? AND claimed_at=0 AND acked_at IS NULL
 		RETURNING id, project_id, COALESCE(task_id, 0), kind, summary, data_json, created_at`, now, session, seenAt, projectID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	var notices []Notice
 	for rows.Next() {
 		var notice Notice
 		if err := rows.Scan(&notice.ID, &notice.ProjectID, &notice.TaskID, &notice.Kind, &notice.Summary, &notice.DataJSON, &notice.CreatedAt); err != nil {
+			_ = rows.Close()
 			return nil, err
 		}
 		notices = append(notices, notice)
 	}
-	if err := rows.Err(); err != nil || len(notices) == 0 {
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
 		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	if len(notices) == 0 {
+		return nil, nil
 	}
 	sort.Slice(notices, func(i, j int) bool { return notices[i].ID < notices[j].ID })
 	return notices, nil
+}
+
+// LastReadInbox returns the newest fully read claim batch for a Project.
+func (db *DB) LastReadInbox(ctx context.Context, projectID int64) ([]Notice, int64, error) {
+	var claimedAt int64
+	err := db.QueryRowContext(ctx, `SELECT COALESCE(MAX(claimed_at), 0) FROM inbox
+		WHERE project_id=? AND claimed_at>0 GROUP BY claimed_at
+		HAVING COUNT(*)=COUNT(acked_at) ORDER BY claimed_at DESC LIMIT 1`, projectID).Scan(&claimedAt)
+	if IsNotFound(err) {
+		return nil, 0, nil
+	}
+	if err != nil {
+		return nil, 0, err
+	}
+	if claimedAt == 0 {
+		return nil, 0, nil
+	}
+	rows, err := db.QueryContext(ctx, `SELECT id, project_id, COALESCE(task_id, 0), kind, summary, data_json, created_at, acked_at
+		FROM inbox WHERE project_id=? AND claimed_at=? ORDER BY id`, projectID, claimedAt)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	var notices []Notice
+	var readAt int64
+	for rows.Next() {
+		var notice Notice
+		if err := rows.Scan(&notice.ID, &notice.ProjectID, &notice.TaskID, &notice.Kind, &notice.Summary, &notice.DataJSON, &notice.CreatedAt, &notice.AckedAt); err != nil {
+			return nil, 0, err
+		}
+		if notice.AckedAt > readAt {
+			readAt = notice.AckedAt
+		}
+		notices = append(notices, notice)
+	}
+	return notices, readAt, rows.Err()
 }
 
 // UnclaimedInbox returns the number of unclaimed open Notices of the
