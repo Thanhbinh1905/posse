@@ -96,7 +96,7 @@ func (db *DB) RecordHarnessEvent(ctx context.Context, source, kind, skill, proje
 		}
 		return nil
 	}
-	status := map[string]string{"turn_start": "working", "turn_end": "idle", "approval_wait": "waiting", "exit": "no_agent"}[kind]
+	status := map[string]string{"turn_start": "working", "turn_end": "idle", "tool_call": "working", "skill": "working", "approval_wait": "waiting", "exit": "no_agent"}[kind]
 	if status != "" {
 		_, err = db.ExecContext(ctx, `UPDATE tasks SET agent_status=?, agent_status_since=? WHERE id=?`, status, now, taskID)
 	}
