@@ -166,12 +166,13 @@ func (s *Service) reopenDoneWorkers(ctx context.Context, db *store.DB, home stri
 		cause := errors.New("every attempt was interrupted")
 		if failures < reopenAttempts {
 			_, cause = s.relaunchTaskAttempt(ctx, db, home, project, cfg, task, "", false, 0, messageID)
-			if cause == nil || ctx.Err() != nil || errors.Is(cause, store.ErrStateRace) || cli.Is(cause, "intent_active", "store_busy") {
+			if cause == nil || ctx.Err() != nil || errors.Is(cause, store.ErrStateRace) || cli.Is(cause, "intent_active", "store_busy", "state_changed") {
 				continue
 			}
-			// A refusal before the relaunch began records no attempt.
+			// A refusal before the relaunch began records no attempt. Only store
+			// contention clears without a person.
 			_, failed, err := db.ReopenAttempts(ctx, task.ID)
-			if store.IsNotFound(err) || err == nil && failed > failures && failed < reopenAttempts {
+			if store.IsNotFound(err) || err == nil && (failed == failures && store.IsOnlyBusy(cause) || failed > failures && failed < reopenAttempts) {
 				continue
 			}
 			if err != nil {
