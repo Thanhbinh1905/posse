@@ -624,7 +624,7 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 	}
 	keepBranch := option.keepBranch
 	var previousKeepBranch bool
-	if returnErr = db.QueryRowContext(ctx, `SELECT COALESCE((SELECT json_extract(payload_json,'$.keep_branch') FROM actions WHERE task_id=? AND command='teardown' ORDER BY id DESC LIMIT 1),0)`, task.ID).Scan(&previousKeepBranch); returnErr != nil {
+	if returnErr = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM actions WHERE task_id=? AND command='teardown' AND state='failed' AND json_extract(payload_json,'$.keep_branch')=1)`, task.ID).Scan(&previousKeepBranch); returnErr != nil {
 		return result, returnErr
 	}
 	keepBranch = keepBranch || previousKeepBranch
