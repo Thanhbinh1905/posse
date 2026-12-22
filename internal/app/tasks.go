@@ -393,7 +393,7 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 }
 
 func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string, project store.Project, cfg config.Config, task store.Task, taskID int64, sequence int, intent store.Action, plan store.Plan, brief dispatch.Brief, resolution dispatch.Resolution, mode, name string, members []taskMember, report, requeue bool) error {
-	if err := workerConfinementRequired(cfg.Sandbox.Confine); err != nil {
+	if err := s.workerConfinementRequired(ctx.Context, db, project.ID, cfg.Sandbox.Confine); err != nil {
 		_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, err.Error())
 		return err
 	}
@@ -1890,7 +1890,7 @@ func (s *Service) relaunchTask(ctx context.Context, db *store.DB, home string, p
 
 func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home string, project store.Project, cfg config.Config, task store.Task, requestedProfile string, automatic bool, limitID int64) (relaunchResult, error) {
 	failure := func(err error) (relaunchResult, error) { return relaunchResult{}, err }
-	if err := workerConfinementRequired(cfg.Sandbox.Confine); err != nil {
+	if err := s.workerConfinementRequired(ctx, db, project.ID, cfg.Sandbox.Confine); err != nil {
 		return failure(err)
 	}
 	current, err := db.TaskByID(ctx, project.ID, task.ID)
