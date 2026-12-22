@@ -50,10 +50,7 @@ func (adapter *changingSnapshotAdapter) Call(ctx context.Context, method string,
 		if !found {
 			return raw, nil
 		}
-		shellPID := os.Getppid()
-		if shellPID <= 1 {
-			shellPID = os.Getpid() + 1
-		}
+		shellPID := 1 << 30 // Above the kernel's highest PID, so a stop path signals nothing.
 		foreground, foregroundProcesses := shellPID, []map[string]any(nil)
 		if pane.Agent != "" {
 			foreground = os.Getpid()
@@ -229,7 +226,7 @@ func markPRFixtureWorkerExited(fake *herdr.Fake) {
 			fake.SnapshotValue.Panes[index].AgentStatus = ""
 		}
 	}
-	fake.Results["pane.process_info"] = []byte(`{"process_info":{"pane_id":"w2:p1","shell_pid":4242,"foreground_process_group_id":4242,"foreground_processes":[]}}`)
+	fake.Results["pane.process_info"] = []byte(`{"process_info":{"pane_id":"w2:p1","shell_pid":1073741824,"foreground_process_group_id":1073741824,"foreground_processes":[]}}`)
 }
 
 func newFirstOutcomeFixture(t *testing.T) firstOutcomeFixture {

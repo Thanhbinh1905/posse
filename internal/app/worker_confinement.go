@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -42,15 +43,24 @@ func workerGitRepositories(sandbox, root string, workspace bool, members []taskM
 }
 
 // workerConfinementRequired reports whether a Worker launch must stop because
-// sandbox.confine = strict and the kernel cannot enforce the policy.
-func workerConfinementRequired(mode string) error {
-	if mode != "strict" {
-		return nil
-	}
-	if _, err := confine.ABI(); err != nil {
+// sandbox.confine = strict and the kernel cannot enforce the policy. A kernel
+// that cannot scope signals raises one Notice per Project.
+func (s *Service) workerConfinementRequired(ctx context.Context, db *store.DB, projectID int64, mode string) error {
+	abi, err := confine.ABI()
+	if err != nil && mode == "strict" {
 		return cli.Fail("landlock_unavailable", err.Error())
 	}
+	if abi < confine.SignalABI && s.confinesWorkers(mode) {
+		_, _ = db.RaiseNotice(ctx, store.Notice{ProjectID: projectID, Kind: "signals_not_covered", Summary: fmt.Sprintf("Workers can stop programs outside their Task: this kernel has Landlock ABI %d, and limiting signals needs ABI %d (Linux 6.12)", abi, confine.SignalABI), DataJSON: `{}`, CreatedAt: currentTime()}, "signals_not_covered")
+	}
 	return nil
+}
+
+// confinesWorkers is false for the fake harnesses of an E2E binary in auto
+// mode, unless a test of confinement itself opts back in.
+func (s *Service) confinesWorkers(mode string) bool {
+	fakeHarness := e2eHarnessBuild && mode != "strict" && os.Getenv("POSSE_TEST_HERDR") == "1" && os.Getenv("POSSE_TEST_CONFINE") != "1"
+	return s.ConfineWorkers && !fakeHarness
 }
 
 // workerLaunchEnvironment returns the environment a Worker harness starts
@@ -83,12 +93,7 @@ func (s *Service) workerLaunchEnvironment(home, sandbox, scratch, taskHome, kind
 // workerConfinedEnvironment returns the environment of a confined launch, or
 // nil when the Worker runs unconfined.
 func (s *Service) workerConfinedEnvironment(home, sandbox, scratch, taskHome, kind, mode string, projectID int64, gitRepositories []workerGitRepository) (map[string]string, error) {
-	if !s.ConfineWorkers {
-		return nil, nil
-	}
-	// Only a binary built by the E2E suite runs its fake harnesses unconfined,
-	// and only in auto mode; tests of confinement itself opt back in.
-	if e2eHarnessBuild && mode != "strict" && os.Getenv("POSSE_TEST_HERDR") == "1" && os.Getenv("POSSE_TEST_CONFINE") != "1" {
+	if !s.confinesWorkers(mode) {
 		return nil, nil
 	}
 	return workerConfinementEnvironment(home, sandbox, scratch, taskHome, kind, mode, projectID, gitRepositories)
