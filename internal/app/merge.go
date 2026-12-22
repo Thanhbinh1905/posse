@@ -619,7 +619,7 @@ type teardownOptions struct {
 }
 
 func keepBranchOption(parsed parsedArgs) *bool {
-	if _, specified := parsed.Flags["keep-branch"]; !specified {
+	if parsed.Flags["keep-branch"] == "" {
 		return nil
 	}
 	keepBranch := parsed.Bool("keep-branch")
@@ -631,15 +631,14 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 	if len(options) > 0 {
 		option = options[0]
 	}
-	keepBranchChoice := option.keepBranch
-	if keepBranchChoice == nil {
-		var previousKeepBranch bool
-		if returnErr = db.QueryRowContext(ctx, `SELECT COALESCE((SELECT json_extract(payload_json,'$.keep_branch') FROM actions WHERE task_id=? AND command='teardown' ORDER BY id DESC LIMIT 1),0)`, task.ID).Scan(&previousKeepBranch); returnErr != nil {
+	var keepBranch bool
+	if option.keepBranch == nil {
+		if returnErr = db.QueryRowContext(ctx, `SELECT COALESCE((SELECT json_extract(payload_json,'$.keep_branch') FROM actions WHERE task_id=? AND command='teardown' ORDER BY id DESC LIMIT 1),0)`, task.ID).Scan(&keepBranch); returnErr != nil {
 			return result, returnErr
 		}
-		keepBranchChoice = &previousKeepBranch
+	} else {
+		keepBranch = *option.keepBranch
 	}
-	keepBranch := *keepBranchChoice
 	if discardable {
 		if strings.TrimSpace(quote) == "" {
 			return result, cli.Fail("discard_needs_quote", "discard requires a recorded User approval quote", "Pass `--discard --quote \"<User's words>\"`")
