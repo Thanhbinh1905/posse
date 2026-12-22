@@ -30,7 +30,10 @@ func TestConcurrentCLIReportsTeardownInProgressInsteadOfMerged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	limited, cancel := context.WithTimeout(ctx, 750*time.Millisecond)
+	previous := teardownWaitTimeout
+	teardownWaitTimeout = 750 * time.Millisecond
+	defer func() { teardownWaitTimeout = previous }()
+	limited, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	if err := waitForActiveTeardowns(limited, f.db, f.project.ID); err == nil || !strings.Contains(err.Error(), "Teardown is in progress") {
 		t.Fatalf("half-torn-down Task was presented as merged: %v", err)
