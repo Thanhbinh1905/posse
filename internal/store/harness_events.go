@@ -40,7 +40,7 @@ func (db *DB) RecordCodexHookReviewWait(ctx context.Context, taskID int64, paneI
  SELECT ?, 'posse', 'approval_wait', t.project_id, t.id, ?, '{"screen":"codex_hook_review"}' FROM tasks t
  WHERE t.id=? AND NOT EXISTS(SELECT 1 FROM events e WHERE e.task_id=t.id AND e.source='posse' AND e.kind='approval_wait'
   AND json_extract(e.data_json,'$.screen')='codex_hook_review'
-  AND e.id>COALESCE((SELECT MAX(s.id) FROM events s WHERE s.task_id=t.id AND s.kind='turn_start'),0))`, now, paneID, taskID)
+  AND e.id>COALESCE((SELECT MAX(s.id) FROM events s WHERE s.task_id=t.id AND s.kind IN `+turnRunningSQL+`),0))`, now, paneID, taskID)
 	if err != nil {
 		return err
 	}
@@ -116,7 +116,7 @@ func (db *DB) ClaimNudge(ctx context.Context, source, project, task, pane, paylo
  AND NOT EXISTS(SELECT 1 FROM messages WHERE task_id=t.id AND status='queued')
  AND NOT EXISTS(SELECT 1 FROM actions WHERE task_id=t.id AND kind='interrupt' AND state='pending')
  AND NOT EXISTS(SELECT 1 FROM events e WHERE e.task_id=t.id AND e.kind='usage_limit'
-  AND e.id>(SELECT COALESCE(MAX(s.id),0) FROM events s WHERE s.task_id=t.id AND s.kind='turn_start'))`,
+  AND e.id>(SELECT COALESCE(MAX(s.id),0) FROM events s WHERE s.task_id=t.id AND s.kind IN `+turnRunningSQL+`))`,
 		time.Now().UnixMilli(), source, pane, payload, project, strings.TrimPrefix(task, "t"))
 	if err != nil {
 		return false, err
