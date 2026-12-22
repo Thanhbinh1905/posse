@@ -146,6 +146,9 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 		return cli.Fail("brief_invalid", err.Error())
 	}
 
+	if brief.Delivery == "greenhouse" && project.Kind == store.ProjectKindRepo && deliveryDefault != "greenhouse" {
+		return cli.Fail("brief_invalid", "member "+project.Name+" is configured for "+deliveryDefault+" delivery, whose push hook Greenhouse refuses", "Set delivery to greenhouse, or remove `delivery: greenhouse` from the Brief")
+	}
 	if brief.Type == "change" && mode == "greenhouse" && project.Kind == store.ProjectKindRepo {
 		if err := requireGreenhouseInstalled(home); err != nil {
 			return err

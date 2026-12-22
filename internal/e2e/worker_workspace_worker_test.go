@@ -23,6 +23,13 @@ func TestWorkspaceProjectWorkerUsesOrderedSubworkspaceAndTeardown(t *testing.T) 
 	if err := os.MkdirAll(member, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	greenhouse := filepath.Join(f.root, "bin", "greenhouse")
+	if err := os.WriteFile(greenhouse, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	isolatedPath := filepath.Join(f.root, "bin") + string(os.PathListSeparator) + "/home/thanhbinh/.nix-profile/bin:/usr/bin:/bin"
+	f.env = setEnv(f.env, "PATH", isolatedPath)
+	f.leadEnv = setEnv(f.leadEnv, "PATH", isolatedPath)
 	remote := filepath.Join(f.root, "backend-origin.git")
 	initRepository(t, member, remote, f.env)
 	gitTest(t, f.env, member, "remote", "set-url", "origin", "https://github.com/acme/backend.git")
@@ -233,6 +240,15 @@ func TestWorkspaceProjectWorkerUsesOrderedSubworkspaceAndTeardown(t *testing.T) 
 	if info, err := os.Stat(mirrorHook); !os.IsNotExist(err) && (err != nil || info.Mode().Perm()&0o111 != 0) {
 		t.Fatalf("greenhouse Workspace relaunch left an executable mirror hook: %v", err)
 	}
+	if output := runPosse(t, f.binary, f.repo, f.leadEnv, "config", "set", "delivery", "pr", "--project", "shop"); !strings.Contains(output, "pr") {
+		t.Fatalf("configure repository Project for PR delivery: %s", output)
+	}
+	gitTest(t, f.env, f.repo, "remote", "set-url", "origin", "https://github.com/acme/shop.git")
+	repositoryBrief := filepath.Join(f.root, "repository-greenhouse.md")
+	if err := os.WriteFile(repositoryBrief, []byte("---\ntype: change\ntitle: fix(test): repository greenhouse delivery\ndone_when: greenhouse Brief is rejected for a PR Project\ndelivery: greenhouse\n---\nWait.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runPosseExpectingFailure(t, f, f.repo, f.leadEnv, "is configured for pr delivery, whose push hook Greenhouse refuses", "start", "--brief", repositoryBrief, "--name", "repository-greenhouse")
 	killServer(t, f.server)
 	f.server = startServer(t, f.client)
 	runPosse(t, f.binary, workspaceRoot, f.env, "up", "--all")
