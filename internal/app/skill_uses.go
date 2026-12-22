@@ -85,9 +85,8 @@ func repoChanges(worktreePath, baseRef string) (codeChanged, hasChanges, ok bool
 	if worktreePath == "" || baseRef == "" {
 		return false, false, false
 	}
-	baseRef, err := sandboxTargetRef(context.Background(), worktreePath, baseRef)
-	if err != nil {
-		return false, false, false
+	if ref, err := sandboxTargetRef(context.Background(), worktreePath, baseRef); err == nil {
+		baseRef = ref
 	}
 	commands := [][]string{
 		{"diff", "--name-only", "--no-renames", baseRef + "...HEAD"},

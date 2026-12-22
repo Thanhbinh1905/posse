@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"regexp"
 	"strings"
 
 	"github.com/thanhbinh1905/posse/internal/cli"
@@ -71,11 +72,12 @@ func taskCheckoutBase(ctx context.Context, root string, task store.Task, member,
 	return commit, nil
 }
 
+var commitID = regexp.MustCompile(`^[0-9a-f]{40,64}$`)
 var errSandboxTargetMissing = errors.New("target ref is missing in the Sandbox")
 
 func sandboxTargetRef(ctx context.Context, worktree, target string) (string, error) {
-	refs := []string{"refs/heads/" + target, "refs/remotes/origin/" + target, target}
-	if strings.HasPrefix(target, "refs/") {
+	refs := []string{"refs/heads/" + target, "refs/remotes/origin/" + target}
+	if strings.HasPrefix(target, "refs/") || commitID.MatchString(target) {
 		refs = []string{target}
 	}
 	for _, ref := range refs {
@@ -127,12 +129,6 @@ func defaultBranchBase(ctx context.Context, project store.Project) (string, erro
 // the repository's default branch with no commit yet, every commit on HEAD is
 // ahead of it; any other missing base is an error.
 func commitsAheadOfBase(ctx context.Context, worktree, base string) (string, error) {
-	resolved, resolveErr := sandboxTargetRef(ctx, worktree, base)
-	if resolveErr == nil {
-		base = resolved
-	} else if !errors.Is(resolveErr, errSandboxTargetMissing) {
-		return "", resolveErr
-	}
 	_, err := gitOutput(ctx, worktree, "rev-parse", "--verify", "--quiet", base+"^{commit}")
 	if err == nil {
 		return gitOutput(ctx, worktree, "rev-list", "--count", base+"..HEAD")

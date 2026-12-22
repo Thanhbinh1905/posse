@@ -92,7 +92,6 @@ Posse attaches facts to the declaration and does not refuse because of them. It 
 |---|---|
 | `no_commits` | Change Task and every member head equals its base |
 | `base_unknown` | the Sandbox has neither the base branch nor `origin/<base>`; `posse status` reports it too, and Posse keeps the Task as possibly holding work |
-| `commit_count_unknown` | git cannot count a member's commits above its base |
 | `uncommitted_changes` | a member worktree has changes outside `.gitignore` |
 | `no_pr` | `pr` or `greenhouse` delivery and a member with commits has no open PR |
 | `pr_head_differs` | an open PR head differs from the declared head |

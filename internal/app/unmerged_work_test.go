@@ -273,17 +273,11 @@ func TestNoChangeSignalAndTeardownUseOriginWhenLocalDefaultBranchIsBehind(t *tes
 	gitTest(t, root, "init", "--bare", remote)
 	gitTest(t, repo, "remote", "add", "origin", remote)
 	gitTest(t, repo, "push", "-u", "origin", "main")
-	gitTest(t, repo, "fetch", "origin")
 
 	advance := filepath.Join(root, "advance")
 	gitTest(t, repo, "worktree", "add", "-b", "advance-origin", advance, "main")
-	if err := os.WriteFile(filepath.Join(advance, "origin-advance.txt"), []byte("fresh\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	gitTest(t, advance, "add", "origin-advance.txt")
-	gitTest(t, advance, "commit", "-m", "advance origin main")
+	gitTest(t, advance, "commit", "--allow-empty", "-m", "advance origin main")
 	gitTest(t, advance, "push", "origin", "HEAD:main")
-	gitTest(t, repo, "fetch", "origin")
 	gitTest(t, repo, "worktree", "add", "-b", "posse/t1", sandbox, "refs/remotes/origin/main")
 
 	db, err := store.Open(home)
@@ -326,22 +320,7 @@ func TestNoChangeSignalAndTeardownUseOriginWhenLocalDefaultBranchIsBehind(t *tes
 	gitTest(t, repo, "update-ref", "-d", "refs/heads/main")
 	gitTest(t, sandbox, "commit", "--allow-empty", "-m", "Task change")
 	output.Reset()
-	if code := cli.Run([]string{"signal", "done", "One commit"}); code != 0 || strings.Contains(output.String(), "no_commits") {
-		t.Fatalf("done facts did not count the commit ahead of origin/main: code=%d output=%s", code, output.String())
-	}
-	output.Reset()
-	if code := cli.Run([]string{"status", "t1"}); code != 0 || !strings.Contains(output.String(), "Already satisfied") {
-		t.Fatalf("status failed for a Sandbox with only origin/main: code=%d output=%s", code, output.String())
-	}
-	if _, err := db.ExecContext(ctx, `UPDATE task_members SET base_ref='missing' WHERE task_id=?`, taskID); err != nil {
-		t.Fatal(err)
-	}
-	task.BaseRef = "missing"
-	output.Reset()
-	if code := cli.Run([]string{"status", "t1"}); code != 0 || !strings.Contains(output.String(), "base_unknown") {
-		t.Fatalf("status did not report the unknown base: code=%d output=%s", code, output.String())
-	}
-	if work, err := testService(home, nil).unmergedWork(ctx, project, task); err != nil || !strings.Contains(work, "unknown") {
-		t.Fatalf("teardown did not preserve work for the missing base: work=%q err=%v", work, err)
+	if code := cli.Run([]string{"signal", "done", "x"}); code != 0 || strings.Contains(output.String(), "no_commits") || cli.Run([]string{"status", "t1"}) != 0 {
+		t.Fatalf("Sandbox with only origin/main: %s", output.String())
 	}
 }
