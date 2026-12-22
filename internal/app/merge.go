@@ -539,13 +539,17 @@ func (s *Service) closeTask(ctx *axi.Context, args []string) error {
 		}
 		return ctx.Print(withTeardownDetails(axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: "torn-down"}, {Key: "closed_panes", Value: result.Panes.Closed}, {Key: "foreign_panes", Value: result.Panes.Foreign}, {Key: "branch_removed", Value: result.BranchRemoved}, {Key: "remote_branch_removed", Value: result.RemoteBranchRemoved}}, result))
 	}
-	if !inPlace && !task.Merged() && !task.Done() && !(task.Type == "review" && (task.Declared == "fail" || task.AgentStatus == store.AgentStatusNoPane || task.AgentStatus == store.AgentStatusNoAgent)) {
-		empty, err := s.failedTaskEmpty(ctx.Context, db, project, task)
+	if !inPlace && !task.Merged() && !task.Done() {
+		empty, work, err := s.failedTaskEmpty(ctx.Context, db, project, task)
 		if err != nil {
 			return err
 		}
 		if !empty {
-			return cli.Fail("work_unmerged", "unmerged work requires --discard and User approval", "a live Worker needs a User-approved cancellation", "Pass `--discard --quote \"<User's words>\"`")
+			reason := "a live Worker needs a User-approved cancellation"
+			if work != "" {
+				reason = work
+			}
+			return cli.Fail("work_unmerged", "unmerged work requires --discard and User approval", reason, "Pass `--discard --quote \"<User's words>\"`")
 		}
 	}
 	if task.Merged() {

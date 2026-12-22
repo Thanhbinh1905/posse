@@ -16,10 +16,42 @@ import (
 func (s *Service) unmergedWork(ctx context.Context, db *store.DB, project store.Project, task store.Task) (string, error) {
 	if project.Kind == store.ProjectKindWorkspace {
 		members, err := workspaceMembers(ctx, db, project, task)
+		if err != nil || len(members) == 0 {
+			return "Task may hold work beyond its base: no members could be checked", nil
+		}
+		home, err := s.homePath()
 		if err != nil {
-			return "Task may hold work beyond its base", nil
+			return "", err
+		}
+		targets, err := workspaceSandboxTargets(ctx, db, project)
+		if err != nil {
+			return "Task may hold work beyond its base: workspace members could not be listed", nil
+		}
+		reserved := make(map[string]bool, len(targets))
+		for _, target := range targets {
+			reserved[target.Path] = true
+		}
+		plan, err := task.AdmittedBrief()
+		if err != nil {
+			return "Task may hold work beyond its base: workspace plan is unreadable", nil
+		}
+		if plan != nil && plan.Execution.RootContext != "" && plan.Execution.RootContext != "legacy" {
+			if err := validateWorkspaceRootChanges(home, project, task, reserved); err != nil {
+				return err.Error(), nil
+			}
+		} else if work, err := workspaceRootWork(project.Root, task.WorktreePath, reserved); err != nil || work != "" {
+			if err != nil {
+				return "workspace root cannot be checked", nil
+			}
+			return work, nil
 		}
 		for _, member := range members {
+			if member.repo.WorktreePath == "" || member.repo.BaseRef == "" || task.Branch == "" {
+				return member.repo.Repo + ": member Sandbox or base is unknown", nil
+			}
+			if member.task.TargetBranch == "" {
+				return member.repo.Repo + ": member target branch is unknown", nil
+			}
 			member.project.DefaultBranch = member.task.TargetBranch
 			member.task.BaseRef = member.task.TargetBranch
 			work, err := s.unmergedWork(ctx, db, member.project, member.task)
@@ -88,6 +120,28 @@ func (s *Service) unmergedWork(ctx context.Context, db *store.DB, project store.
 	return "", nil
 }
 
+func workspaceRootWork(source, sandbox string, members map[string]bool) (string, error) {
+	before, err := workspaceRootFileStates(source, members)
+	if err != nil {
+		return "", err
+	}
+	after, err := workspaceRootFileStates(sandbox, members)
+	if err != nil {
+		return "", err
+	}
+	for path, state := range before {
+		if after[path] != state {
+			return "workspace root holds work in " + path, nil
+		}
+	}
+	for path := range after {
+		if _, ok := before[path]; !ok {
+			return "workspace root holds work in " + path, nil
+		}
+	}
+	return "", nil
+}
+
 func localBranchContainedInTarget(ctx context.Context, project store.Project, task store.Task) (bool, error) {
 	if task.MergeMode != "local" || task.Branch == "" {
 		return false, nil
@@ -148,18 +202,18 @@ func currentTaskBaseRef(ctx context.Context, project store.Project, task store.T
 	}
 }
 
-func (s *Service) failedTaskEmpty(ctx context.Context, db *store.DB, project store.Project, task store.Task) (bool, error) {
+func (s *Service) failedTaskEmpty(ctx context.Context, db *store.DB, project store.Project, task store.Task) (bool, string, error) {
 	if task.Declared == "fail" {
 		work, err := s.unmergedWork(ctx, db, project, task)
-		return work == "", err
+		return work == "", work, err
 	}
 	neverStarted, err := taskNeverStarted(ctx, db, task)
 	if err != nil || !neverStarted {
-		return false, err
+		return false, "", err
 	}
 	if task.WorktreePath == "" {
-		return false, nil
+		return false, "", nil
 	}
 	work, err := s.unmergedWork(ctx, db, project, task)
-	return work == "", err
+	return work == "", work, err
 }
