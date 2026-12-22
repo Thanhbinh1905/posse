@@ -51,30 +51,27 @@ func observeLeadAgent(ctx context.Context, db *store.DB, project store.Project, 
 	return nil
 }
 
-func claudeLeadSessionExists(root, session string) bool {
-	if session == "" {
+func claudeLeadSessionExists(session string) bool {
+	if filepath.IsAbs(session) {
+		session = strings.TrimSuffix(filepath.Base(session), ".jsonl")
+	}
+	if session == "" || strings.ContainsAny(session, `/\\*?[]`) {
 		return false
 	}
 	configDir := os.Getenv("CLAUDE_CONFIG_DIR")
 	if configDir == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return false
+			return true
 		}
 		configDir = filepath.Join(home, ".claude")
 	}
-	project, err := filepath.Abs(root)
-	if err != nil {
-		return false
+	projects := filepath.Join(configDir, "projects")
+	if _, err := os.ReadDir(projects); err != nil {
+		return true
 	}
-	dir := filepath.Join(configDir, "projects", strings.ReplaceAll(filepath.Clean(project), string(filepath.Separator), "-"))
-	path := filepath.Join(dir, session+".jsonl")
-	if filepath.IsAbs(session) {
-		path = filepath.Clean(session)
-	}
-	rel, err := filepath.Rel(dir, path)
-	info, statErr := os.Stat(path)
-	return err == nil && statErr == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && info.Mode().IsRegular()
+	matches, err := filepath.Glob(filepath.Join(projects, "*", session+".jsonl"))
+	return err == nil && len(matches) > 0
 }
 
 // restoreLeadAgent picks the kind and session for a restored Lead: the
@@ -85,9 +82,6 @@ func (s *Service) restoreLeadAgent(ctx context.Context, db *store.DB, project st
 		return "", "", err
 	}
 	if _, ok := cfg.Kinds[recorded.Kind]; ok {
-		if recorded.Kind == "claude" && !claudeLeadSessionExists(project.Root, recorded.Session) {
-			return recorded.Kind, "", nil
-		}
 		return recorded.Kind, recorded.Session, nil
 	}
 	return s.currentLeadKind(ctx, project, cfg, cfg.Lead.Kind), "", nil
@@ -95,7 +89,10 @@ func (s *Service) restoreLeadAgent(ctx context.Context, db *store.DB, project st
 
 // withResume adds the kind's resume arguments for session. A Codex opening
 // prompt stays the last positional argument.
-func (launch leadLaunch) withResume(kind config.Kind, session string) leadLaunch {
+func (launch leadLaunch) withResume(kindName string, kind config.Kind, session string) leadLaunch {
+	if kindName == "claude" && !claudeLeadSessionExists(session) {
+		session = ""
+	}
 	if session == "" || len(kind.ResumeArgs) == 0 {
 		return launch
 	}

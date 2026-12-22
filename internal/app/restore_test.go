@@ -76,26 +76,27 @@ func TestObserveLeadAgentClearsSessionOwnedByAnotherHarness(t *testing.T) {
 	}
 }
 
-func writeClaudeLeadTranscript(t *testing.T, project store.Project, session string) {
+func writeClaudeLeadTranscript(t *testing.T, session string) {
 	t.Helper()
-	root := os.Getenv("CLAUDE_CONFIG_DIR")
-	if root == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			t.Fatal(err)
-		}
-		root = filepath.Join(home, ".claude")
-	}
-	projectPath, err := filepath.Abs(project.Root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := filepath.Join(root, "projects", strings.ReplaceAll(filepath.Clean(projectPath), string(filepath.Separator), "-"))
+	dir := filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), "projects", "-project.with_symbol")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, session+".jsonl"), []byte("{}\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, session+".jsonl"), nil, 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestClaudeLeadSessionLookup(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	writeClaudeLeadTranscript(t, "valid-session")
+	for _, test := range []struct {
+		session string
+		want    bool
+	}{{"valid-session", true}, {"missing-session", false}, {filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), "projects", "-project.with_symbol", "valid-session.jsonl"), true}} {
+		if got := claudeLeadSessionExists(test.session); got != test.want {
+			t.Errorf("session %q exists = %t, want %t", test.session, got, test.want)
+		}
 	}
 }
 
@@ -126,7 +127,7 @@ func TestUpAllSkipsParkedProjectAndNamesItsReason(t *testing.T) {
 func TestUpAllRestoresRecordedClaudeLeadOverLeadKind(t *testing.T) {
 	ctx := context.Background()
 	home, db, project := restoreFixture(t)
-	writeClaudeLeadTranscript(t, project, "claude-session-1")
+	writeClaudeLeadTranscript(t, "claude-session-1")
 	if err := db.ObserveProjectLeadAgent(ctx, project.ID, store.LeadAgent{Kind: "claude", Session: "claude-session-1"}); err != nil {
 		t.Fatal(err)
 	}
@@ -308,11 +309,11 @@ func TestUpRefusalNamesTheRunningLeadAgent(t *testing.T) {
 
 func TestLeadResumeKeepsCodexOpeningPromptLast(t *testing.T) {
 	launch := leadLaunch{Args: []string{"--sandbox", "danger-full-access", codexOpeningPrompt}, OpeningPromptArg: true}
-	got := launch.withResume(config.Kind{ResumeArgs: []string{"resume", "{session}"}}, "thread-1").Args
+	got := launch.withResume("codex", config.Kind{ResumeArgs: []string{"resume", "{session}"}}, "thread-1").Args
 	if !equalStrings(got, []string{"--sandbox", "danger-full-access", "resume", "thread-1", codexOpeningPrompt}) {
 		t.Fatalf("Codex resume argv = %#v", got)
 	}
-	if got := launch.withResume(config.Kind{ResumeArgs: []string{"resume", "{session}"}}, "").Args; !equalStrings(got, launch.Args) {
+	if got := launch.withResume("codex", config.Kind{ResumeArgs: []string{"resume", "{session}"}}, "").Args; !equalStrings(got, launch.Args) {
 		t.Fatalf("no session changed argv: %#v", got)
 	}
 }

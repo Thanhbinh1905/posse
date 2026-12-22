@@ -27,12 +27,19 @@ func TestRestoreStartsFreshClaudeWhenRecordedSessionIsUnavailable(t *testing.T) 
 		_ = db.Close()
 		t.Fatal(err)
 	}
+	if err := os.MkdirAll(filepath.Join(envValue(f.env, "CLAUDE_CONFIG_DIR"), "projects"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetProjectLead(context.Background(), f.projectID, f.userBefore.Workspace.WorkspaceID, f.userBefore.RootPane.PaneID, "posse:shop:lead"); err != nil {
+		t.Fatal(err)
+	}
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.client.Call(context.Background(), "pane.close", map[string]any{"pane_id": f.leadPaneID}); err != nil {
 		t.Fatal(err)
 	}
+	f.leadPaneID, f.leadWorkspaceID = f.userBefore.RootPane.PaneID, f.userBefore.Workspace.WorkspaceID
 	argsPath := filepath.Join(f.root, "claude-args")
 	script := `#!/bin/sh
 printf '%s\n' "$@" > "$POSSE_TEST_ROOT/claude-args"
@@ -44,7 +51,7 @@ while :; do sleep 1; done
 	if err := os.WriteFile(filepath.Join(f.root, "bin", "claude"), []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	runPosse(t, f.binary, f.repo, f.userPaneEnv(f.userBefore), "up", "--all")
+	runPosse(t, f.binary, f.repo, f.userPaneEnv(f.userBefore), "up", "--claude")
 	args, err := os.ReadFile(argsPath)
 	if err != nil {
 		t.Fatalf("Claude was not launched: %v", err)
