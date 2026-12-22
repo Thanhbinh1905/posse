@@ -623,7 +623,7 @@ type teardownOptions struct {
 
 func failedTeardownKeepBranch(ctx context.Context, db *store.DB, taskID int64) (bool, error) {
 	var keep bool
-	err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM actions WHERE task_id=? AND command='teardown' AND state='failed' AND json_extract(payload_json,'$.keep_branch')=1)`, taskID).Scan(&keep)
+	err := db.QueryRowContext(ctx, `SELECT COALESCE((SELECT json_extract(payload_json,'$.keep_branch') FROM actions WHERE task_id=? AND command='teardown' AND state='failed' ORDER BY id DESC LIMIT 1),0)`, taskID).Scan(&keep)
 	return keep, err
 }
 
