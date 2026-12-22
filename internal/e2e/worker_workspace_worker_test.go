@@ -5,6 +5,7 @@ package e2e
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -27,7 +28,14 @@ func TestWorkspaceProjectWorkerUsesOrderedSubworkspaceAndTeardown(t *testing.T) 
 	if err := os.WriteFile(greenhouse, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	isolatedPath := filepath.Join(f.root, "bin") + string(os.PathListSeparator) + "/home/thanhbinh/.nix-profile/bin:/usr/bin:/bin"
+	herdrBinary, err := exec.LookPath("herdr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(herdrBinary, filepath.Join(f.root, "bin", "herdr")); err != nil {
+		t.Fatal(err)
+	}
+	isolatedPath := filepath.Join(f.root, "bin") + string(os.PathListSeparator) + "/usr/bin:/bin"
 	f.env = setEnv(f.env, "PATH", isolatedPath)
 	f.leadEnv = setEnv(f.leadEnv, "PATH", isolatedPath)
 	remote := filepath.Join(f.root, "backend-origin.git")
