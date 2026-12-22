@@ -48,7 +48,7 @@ func updateExistingPullRequest(ctx context.Context, db *store.DB, intent store.A
 	body, marked := replaceManagedPublishBody(currentBody, body)
 	bodyNotice := ""
 	if !marked {
-		bodyNotice = "PR/MR body was not updated because this PR/MR body has no valid Posse markers. Add both markers to enable safe updates."
+		bodyNotice = "PR/MR body was not updated because this PR/MR body has no valid Posse markers. To enable updates, keep one " + publishBodyStart + " before one " + publishBodyEnd + " around the text Posse may replace."
 	}
 	if currentTitle == title && (!marked || currentBody == body) {
 		return prURL, false, bodyNotice, nil
