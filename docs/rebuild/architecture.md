@@ -86,11 +86,13 @@ A Task can show several postures at once. `posse status` lists them in the order
 - the Review verdict, for a Review Task;
 - the files to keep with the Report: `report.md` plus each `--file`.
 
-Posse attaches facts to the declaration and does not refuse because of them:
+Posse attaches facts to the declaration and does not refuse because of them. It reads a base branch name in the Sandbox as the local branch, or `origin/<base>` when the local branch is missing:
 
 | Fact | Rule |
 |---|---|
 | `no_commits` | Change Task and every member head equals its base |
+| `base_unknown` | the Sandbox has neither the base branch nor `origin/<base>`; `posse status` reports it too, and Posse keeps the Task as possibly holding work |
+| `commit_count_unknown` | git cannot count a member's commits above its base |
 | `uncommitted_changes` | a member worktree has changes outside `.gitignore` |
 | `no_pr` | `pr` or `greenhouse` delivery and a member with commits has no open PR |
 | `pr_head_differs` | an open PR head differs from the declared head |
