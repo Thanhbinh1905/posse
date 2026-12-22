@@ -13,7 +13,7 @@ import (
 )
 
 func TestFailureRegistry(t *testing.T) {
-	if len(failures) > 61 {
+	if len(failures) > 60 {
 		t.Errorf("%d failure codes, limit 60", len(failures))
 	}
 	refusals := map[string]string{

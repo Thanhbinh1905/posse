@@ -80,7 +80,6 @@ var failures = map[string]failure{
 	"message_not_ready":          {"", "Worker is not ready for this message", "Run `posse status <task>` and check the message state before retrying"},
 	"message_delivery_uncertain": {"", "Message delivery is uncertain", "Inspect the Worker pane before resending the message"},
 	"knowledge_invalid":          {"", "Cannot use the requested knowledge or preferences", "Check the named source, destination and configured limits before retrying"},
-	"signal_invalid":             {"", "Cannot complete the signal", "Correct the signal inputs and retry"},
 
 	"pr_state_changed":        {"", "The pull request changed state", "Inspect the pull request and Task before continuing"},
 	"publish_invalid":         {"", "Cannot publish these commits", "Remove agent attribution from unpublished commits before retrying"},

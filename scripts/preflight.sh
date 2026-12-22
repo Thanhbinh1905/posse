@@ -2,8 +2,9 @@
 set -eu
 
 # The pull request gate. CI runs each step as its own job; run the whole
-# script before posse publish. Changes are measured against $PREFLIGHT_BASE,
-# by default origin/main.
+# script before posse publish. The test step always runs tests that scan the
+# whole repository, plus tests for changed packages. Changes are measured against
+# $PREFLIGHT_BASE, by default origin/main.
 cd "$(git rev-parse --show-toplevel)"
 
 if [ -z "${PREFLIGHT_BASE-}" ]; then

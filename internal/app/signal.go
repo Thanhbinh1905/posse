@@ -135,7 +135,7 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 					members[target.Path] = true
 				}
 				if rootErr := validateWorkspaceRootChanges(home, project, task, members); rootErr != nil {
-					return cli.Fail("signal_invalid", rootErr.Error(), "Keep the shared workspace root unchanged; place Reports in Task scratch and edit only selected Members")
+					return cli.Fail("state_changed", rootErr.Error(), "Keep the shared workspace root unchanged; place Reports in Task scratch and edit only selected Members")
 				}
 			}
 		}
