@@ -250,7 +250,7 @@ An idle home (no active Task, no open PR) does steps 1 and 2 only, one indexed S
 
 **The Lead inbox.** `inbox` rows hold Notices for the Lead. Each row carries a `once_key`, unique per Project, so a fact produces one row across restarts. The body is TOON text, rendered once at insert.
 
-- **Claim.** `posse inbox [--wait]` claims every unclaimed row of the caller's Project in one `UPDATE ... RETURNING`, sets `claimed_at` and `claim_session`, and prints the batch. `--wait` blocks until a row exists. Two concurrent waiters never print the same row.
+- **Claim.** `posse inbox [--wait]` claims every unclaimed row of the caller's Project in one `UPDATE ... RETURNING`, sets `claimed_at` and `claim_session`, and prints the batch. `--wait` blocks until a row exists. Two concurrent waiters never print the same row. On SIGTERM, SIGINT or SIGHUP, `--wait` finishes a started claim and prints its batch, or prints the signal that stopped it and the next command, and exits 0.
 - **Seen.** A Lead `turn_end` whose turn started after `claimed_at` marks the claimed rows `seen_at`. That turn is the one that read them.
 - **Redeliver.** Claimed rows without `seen_at` go back to unclaimed on daemon start, on a Lead `exit` or `pane_exit`, and on a new Lead `SessionStart`.
 - There is no receipt, lease, `uncertain` state or explicit acknowledgement.
@@ -351,7 +351,7 @@ The daemon also removes Task directories with no matching Task row and removes t
 - **Merge.** `posse merge tN` writes a `merge` action, then checks, for each member that has commits:
   1. a current done exists (I1);
   2. the PR head equals the declared head (I1);
-  3. for `pr` and `greenhouse`, required checks are green at that head; for `greenhouse`, the Greenhouse run of that head also reached ci-ready, read through Greenhouse's AXI interface (I1, "passed delivery");
+  3. for `pr` and `greenhouse`, required checks are green at that head; for `greenhouse`, the Greenhouse run of that head also reached ci-ready, read through Greenhouse's AXI interface (I1, "passed delivery"). A settled or parked run that did not reach ci-ready can be bypassed only by a `merge` Decision that names the run's status and open P0/P1 findings. The User answers it under both `autonomy.merge` values, for the current done and that exact text. When Greenhouse answers but has no run for the Task, the Decision says that Greenhouse did not review the PR. When Posse cannot read Greenhouse, the merge is refused and can be retried. A PR without CI cannot bypass Greenhouse;
   4. the latest verdict of a Review Task with `review_of: tN` is not `changes_requested` (I1);
   5. `autonomy.merge = auto`, or an answered `merge` Decision approves these exact heads (I5).
 
