@@ -822,6 +822,17 @@ func (s *Service) taskStatus(ctx *axi.Context, args []string) error {
 		}
 		view["pr"] = pr
 	}
+	bypasses, err := db.UsedGreenhouseBypasses(ctx.Context, task.ID)
+	if err != nil {
+		return err
+	}
+	if len(bypasses) > 0 {
+		rows := make([]any, 0, len(bypasses))
+		for _, d := range bypasses {
+			rows = append(rows, axi.Object{{Key: "decision", Value: d.ID}, {Key: "why", Value: d.Question}, {Key: "user_quote", Value: d.UserQuote}})
+		}
+		view["greenhouse_bypass"] = rows
+	}
 	if project.Kind == store.ProjectKindWorkspace {
 		repos, err := db.TaskRepos(ctx.Context, task.ID)
 		if err != nil {

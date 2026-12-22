@@ -1,0 +1,165 @@
+package app
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/thanhbinh1905/posse/internal/store"
+)
+
+func (f *prMergeFixture) setGreenhouse(t *testing.T, inspect string) {
+	t.Helper()
+	reply := filepath.Join(f.bin, "inspect.json")
+	if err := os.WriteFile(reply, []byte(strings.ReplaceAll(inspect, "HEAD", f.headSHA)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.bin, "greenhouse"), []byte("#!/bin/sh\ncat '"+reply+"'\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f *prMergeFixture) observe(t *testing.T, checks checkSnapshot) {
+	t.Helper()
+	task, err := f.db.Task(context.Background(), f.project.ID, "t1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.RecordPRObservation(context.Background(), store.PRObservation{ProjectID: f.project.ID, TaskID: task.ID, PRURL: task.PRURL, HeadSHA: f.headSHA, State: "OPEN", Checks: marshalJSON(checks), Review: "APPROVED", Mergeable: "MERGEABLE", ObservedAt: time.Now().UnixMilli()}, store.PRObservationEffect{}, task); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f *prMergeFixture) setMergeAutonomy(t *testing.T, value string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(f.home, "projects", "shop", "config.toml"), []byte("[autonomy]\nmerge = \""+value+"\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f *prMergeFixture) posse(t *testing.T, wantCode int, args ...string) string {
+	t.Helper()
+	code, output, stderr := f.run(args...)
+	t.Logf("$ posse %s\n%s", strings.Join(args, " "), output)
+	if code != wantCode {
+		t.Fatalf("posse %v exit=%d, want %d: %s %s", args, code, wantCode, output, stderr)
+	}
+	return output
+}
+
+func (f *prMergeFixture) forgeMerged() bool {
+	log, _ := os.ReadFile(f.ghLog)
+	return strings.Contains(string(log), "pr merge")
+}
+
+func namedDecision(t *testing.T, output string) string {
+	t.Helper()
+	match := regexp.MustCompile(`Decision (\d+) asks`).FindStringSubmatch(output)
+	if match == nil {
+		t.Fatalf("refusal names no Decision: %s", output)
+	}
+	return match[1]
+}
+
+const parkedGreenhouseRun = `{"actions":["inspect","decide"],"decision":{"options":["rethink","discard"]},"run":{"status":"needs-decision","stage":"review","candidate":"HEAD","findings":[{"id":"f1","priority":"P1","file":"a.go","start":3,"explanation":"drops the error"},{"id":"f2","priority":"P2","file":"b.go","start":4,"explanation":"minor"}],"pipeline":{"failed":"review","reason":"outstanding blocking findings: 1","stages":[{"name":"review","status":"needs-decision"}]}},"delivery":{"current":false}}`
+
+func TestStuckGreenhouseRunMergesOnlyThroughItsDecision(t *testing.T) {
+	for _, autonomy := range []string{"ask", "auto"} {
+		t.Run(autonomy, func(t *testing.T) {
+			f := newPRMergeFixture(t, "greenhouse", stateDone)
+			f.setMergeAutonomy(t, autonomy)
+			f.setGreenhouse(t, parkedGreenhouseRun)
+			f.observe(t, checkSnapshot{State: "SUCCESS"})
+
+			output := f.posse(t, 1, "merge", "t1", "--execute")
+			first := namedDecision(t, output)
+			if finish := strings.Index(output, "answer the parked Greenhouse gate (rethink)"); finish < 0 || finish > strings.Index(output, "Last resort: Decision") {
+				t.Fatalf("refusal does not name the open gate before the bypass: %s", output)
+			}
+			if again := namedDecision(t, f.posse(t, 1, "merge", "t1", "--execute", "--user-approved", "merge it")); again != first {
+				t.Fatalf("inline quote changed the Decision from %s to %s", first, again)
+			}
+			if output := f.posse(t, 0, "decide", first, "approve", "--quote", "merge without it"); !strings.Contains(output, "Open blocking findings (1): P1 a.go:3 drops the error") || strings.Contains(output, "b.go") {
+				t.Fatalf("Decision does not list the blocking findings: %s", output)
+			}
+
+			f.setGreenhouse(t, strings.ReplaceAll(parkedGreenhouseRun, "drops the error", "leaks a token"))
+			second := namedDecision(t, f.posse(t, 1, "merge", "t1", "--execute"))
+			if second == first || f.forgeMerged() {
+				t.Fatalf("approval of Decision %s covered other findings", first)
+			}
+			f.posse(t, 0, "decide", second, "approve", "--quote", "merge without it")
+
+			f.observe(t, checkSnapshot{State: "FAILURE", Failures: []failedCheck{{Name: "unit"}}})
+			requireFailureCode(t, true, f.posse(t, 1, "merge", "t1", "--execute"), "merge_checks_not_green")
+			f.observe(t, checkSnapshot{State: "SUCCESS"})
+			f.setGHHead(t, strings.Repeat("f", 40))
+			requireFailureCode(t, true, f.posse(t, 1, "merge", "t1", "--execute"), "merge_head_mismatch")
+			f.setGHHead(t, f.headSHA)
+
+			f.posse(t, 0, "merge", "t1", "--execute")
+			if !f.forgeMerged() {
+				t.Fatal("approved bypass did not merge the PR")
+			}
+			f.setGraphQLState(t, "OPEN", "SUCCESS", "APPROVED", "MERGEABLE", "", f.headSHA)
+			if status := f.posse(t, 0, "status", "t1"); !strings.Contains(status, "greenhouse_bypass") || !strings.Contains(status, "leaks a token") || strings.Contains(status, "drops the error") {
+				t.Fatalf("status does not show the used bypass: %s", status)
+			}
+		})
+	}
+}
+
+func TestGreenhouseBypassIsNotOfferedWhileNothingElseVouches(t *testing.T) {
+	for name, tc := range map[string]struct {
+		inspect string
+		checks  checkSnapshot
+	}{
+		"running": {strings.ReplaceAll(parkedGreenhouseRun, `"status":"needs-decision","stage"`, `"status":"running","stage"`), checkSnapshot{State: "SUCCESS"}},
+		"no CI":   {parkedGreenhouseRun, checkSnapshot{State: "SUCCESS", NoCI: true}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newPRMergeFixture(t, "greenhouse", stateDone)
+			f.setGreenhouse(t, tc.inspect)
+			f.observe(t, tc.checks)
+			if tc.checks.NoCI {
+				f.posse(t, 0, "decide", namedDecision(t, f.posse(t, 1, "merge", "t1", "--execute")), "approve", "--quote", "merge it")
+			}
+			output := f.posse(t, 1, "merge", "t1", "--execute", "--user-approved", "merge it")
+			if strings.Contains(output, "asks the User") || f.forgeMerged() {
+				t.Fatalf("bypass was offered: %s", output)
+			}
+		})
+	}
+}
+
+func TestNoCIMergeAlwaysHasAnAnswerableDecision(t *testing.T) {
+	for _, step := range []string{"declined", "declared done again"} {
+		t.Run(step, func(t *testing.T) {
+			f := newPRMergeFixture(t, "pr", stateDone)
+			noCI := checkSnapshot{State: "SUCCESS", NoCI: true}
+			f.observe(t, noCI)
+			if err := f.service.raiseNoticeDecisions(context.Background(), f.db, f.project); err != nil {
+				t.Fatal(err)
+			}
+			if step == "declined" {
+				f.posse(t, 0, "decide", "1", "decline", "--quote", "not yet")
+			} else {
+				f.posse(t, 0, "signal", "ask", "one more thing?")
+				if err := f.db.ObsoleteResolvedDecisions(context.Background(), f.project.ID); err != nil {
+					t.Fatal(err)
+				}
+				f.posse(t, 0, "signal", "done", "same head", "--pr", "https://github.com/acme/shop/pull/17")
+				f.observe(t, noCI)
+			}
+			f.posse(t, 0, "decide", namedDecision(t, f.posse(t, 1, "merge", "t1", "--execute", "--user-approved", "merge it")), "approve", "--quote", "merge it")
+			f.posse(t, 0, "merge", "t1", "--execute")
+			if !f.forgeMerged() {
+				t.Fatal("approved no-CI PR did not merge")
+			}
+		})
+	}
+}

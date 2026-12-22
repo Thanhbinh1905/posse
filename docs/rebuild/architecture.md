@@ -351,7 +351,7 @@ The daemon also removes Task directories with no matching Task row and removes t
 - **Merge.** `posse merge tN` writes a `merge` action, then checks, for each member that has commits:
   1. a current done exists (I1);
   2. the PR head equals the declared head (I1);
-  3. for `pr` and `greenhouse`, required checks are green at that head; for `greenhouse`, the Greenhouse run of that head also reached ci-ready, read through Greenhouse's AXI interface (I1, "passed delivery");
+  3. for `pr` and `greenhouse`, required checks are green at that head; for `greenhouse`, the Greenhouse run of that head also reached ci-ready, read through Greenhouse's AXI interface (I1, "passed delivery"). A settled or parked run that did not reach ci-ready can be bypassed only by a `merge` Decision that names the run's status and open P0/P1 findings. The User answers it under both `autonomy.merge` values, for the current done and that exact text. A PR without CI cannot bypass Greenhouse;
   4. the latest verdict of a Review Task with `review_of: tN` is not `changes_requested` (I1);
   5. `autonomy.merge = auto`, or an answered `merge` Decision approves these exact heads (I5).
 

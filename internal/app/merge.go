@@ -211,18 +211,20 @@ func (s *Service) mergeTask(ctx *axi.Context, db *store.DB, project store.Projec
 	if err != nil {
 		return configError(err)
 	}
-	if execute && cfg.Autonomy.Merge != "auto" && quote == "" {
-		return cli.Fail("merge_needs_approval", "")
-	}
 	members, err := s.mergeMembers(ctx.Context, db, project, task)
 	if err != nil {
 		return err
 	}
-	if execute && approvedQuote == "" && slices.ContainsFunc(members, func(m mergeMember) bool {
-		observation, err := memberObservation(ctx.Context, db, task, m)
-		return err == nil && decodeChecks(observation.Checks).NoCI
-	}) {
-		return cli.Fail("merge_needs_approval", "no CI is configured; approve the merge Decision for this Task")
+	if execute && approvedQuote == "" {
+		if err := requireNoCIApproval(ctx.Context, db, task, members); err != nil {
+			return err
+		}
+	}
+	if execute && cfg.Autonomy.Merge != "auto" && quote == "" {
+		if err := s.requireGreenhouse(ctx.Context, db, task, members); err != nil {
+			return err
+		}
+		return cli.Fail("merge_needs_approval", "")
 	}
 	if !slices.ContainsFunc(members, func(m mergeMember) bool { return m.changed }) {
 		return cli.Fail("usage", "Task has no change to deliver", "Run `posse close "+id+"` to finish it")

@@ -1,12 +1,10 @@
 package app
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
@@ -62,8 +60,14 @@ func (s *Service) mergeMember(ctx context.Context, db *store.DB, cfg config.Conf
 		return "", cli.Fail("merge_checks_not_green", m.label()+"required checks are not green at the declared head "+shortSHA(m.head))
 	}
 	if m.task.MergeMode == "greenhouse" {
-		if err := greenhouseCIReady(ctx, s.Home, m.task.WorktreePath, m.head); err != nil {
-			return "", cli.Fail("gh_failed", m.label()+err.Error(), "Wait for the Worker's Greenhouse run to reach ci-ready at the declared head")
+		bypass, err := s.greenhouseGate(ctx, db, task, m, observation)
+		if err != nil {
+			return "", err
+		}
+		if bypass != 0 {
+			if err := db.UseGreenhouseBypass(ctx, bypass, m.head); err != nil {
+				return "", err
+			}
 		}
 	}
 	method := defaultValue(cfg.Defaults.MergeMethod, "squash")
@@ -124,40 +128,6 @@ func observationReady(observation store.PRObservation, url, head string) bool {
 	return observation.PRURL == url && observation.HeadSHA == head && observation.State == "OPEN" &&
 		decodeChecks(observation.Checks).State == "SUCCESS" && observation.Mergeable == "MERGEABLE" &&
 		observation.Review != "CHANGES_REQUESTED" && observation.Review != "REVIEW_REQUIRED"
-}
-
-// greenhouseCIReady reads the worktree's latest Greenhouse run through its AXI
-// interface and accepts it only at ci-ready with head delivered.
-func greenhouseCIReady(ctx context.Context, home, worktree, head string) error {
-	binary, err := greenhouseBinary(home)
-	if err != nil {
-		return err
-	}
-	command := exec.CommandContext(ctx, binary, "axi")
-	command.Dir, command.Stdin = worktree, strings.NewReader(`{"version":2,"op":"inspect"}`)
-	var stderr bytes.Buffer
-	command.Stderr = &stderr
-	output, err := command.Output()
-	if err != nil {
-		return fmt.Errorf("greenhouse axi inspect: %w: %s", err, strings.TrimSpace(stderr.String()))
-	}
-	var inspected struct {
-		Run struct {
-			Status    string `json:"status"`
-			Candidate string `json:"candidate"`
-		} `json:"run"`
-		Delivery struct {
-			Current    bool   `json:"current"`
-			PushedHead string `json:"pushed_head"`
-		} `json:"delivery"`
-	}
-	if err := json.Unmarshal(output, &inspected); err != nil {
-		return fmt.Errorf("decode greenhouse axi inspect: %w", err)
-	}
-	if inspected.Run.Status != "ci-ready" || !inspected.Delivery.Current || inspected.Run.Candidate != head && inspected.Delivery.PushedHead != head {
-		return fmt.Errorf("the Greenhouse run is %q with candidate %s, not ci-ready at %s", inspected.Run.Status, shortSHA(inspected.Run.Candidate), shortSHA(head))
-	}
-	return nil
 }
 
 func mergeLocalMember(ctx context.Context, m mergeMember) (string, error) {
@@ -309,7 +279,7 @@ func (s *Service) raiseMergeReady(ctx context.Context, db *store.DB, project sto
 			return err
 		}
 		if !exists && slices.ContainsFunc(members, func(m mergeMember) bool {
-			return m.changed && !m.merged() && m.task.MergeMode == "greenhouse" && greenhouseCIReady(ctx, s.Home, m.task.WorktreePath, m.head) != nil
+			return m.changed && !m.merged() && m.task.MergeMode == "greenhouse" && !readGreenhouseRun(ctx, s.Home, m.task.WorktreePath, m.head).ready
 		}) {
 			continue
 		}
