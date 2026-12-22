@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/thanhbinh1905/posse/internal/store"
 )
@@ -70,6 +71,7 @@ func TestMergeDecisionApprovalLetsTheLeadMerge(t *testing.T) {
 func TestWorkerQuestionAnsweredByTheLead(t *testing.T) {
 	t.Parallel()
 	f := newContractFixture(t, "local")
+	stopBackgroundWatch(t, f.prLifecycleFixture)
 	task := f.start(t, "t1", "change", "")
 	f.ok(t, task.Worktree, f.workerEnv(t, task), "signal", "ask", "Which file name should the change use?")
 	f.idle(t, task)
@@ -92,31 +94,49 @@ func TestWorkerQuestionAnsweredByTheLead(t *testing.T) {
 			t.Fatalf("answered question still pending: %#v %v", pending, err)
 		}
 	})
+	answer = fmt.Sprintf("Answer to your question (Decision #%d): %s", decision.ID, answer)
+	task = f.show(t, "t1")
 	f.idle(t, task)
+	f.ok(t, f.repo, f.leadEnv, "send", "t1", "Trigger normal Decision-answer delivery")
+	if !waitForCondition(15*time.Second, func() bool {
+		var delivered int
+		f.withDB(t, func(db *store.DB, project store.Project) {
+			if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM messages WHERE task_id=(SELECT id FROM tasks WHERE project_id=? AND seq=1) AND body=? AND status='delivered'`, project.ID, answer).Scan(&delivered); err != nil {
+				t.Fatal(err)
+			}
+		})
+		return delivered == 1
+	}) {
+		t.Fatal("Decision answer did not arrive exactly once")
+	}
+	const queued = "Queued before relaunch"
+	f.ok(t, f.repo, f.leadEnv, "send", "t1", queued, "--queue")
 	f.ok(t, f.repo, f.leadEnv, "relaunch", "t1")
 	relaunchPath := filepath.Join(f.home, "projects", "shop", "tasks", "t1", "relaunch.md")
 	relaunch, err := os.ReadFile(relaunchPath)
-	want := fmt.Sprintf("Answer to your question (Decision #%d): %s", decision.ID, answer)
-	if err != nil || !strings.Contains(string(relaunch), want) {
-		t.Fatalf("relaunch did not preserve the complete Decision answer: %v", err)
+	if err != nil || !strings.Contains(string(relaunch), answer) || strings.Contains(string(relaunch), queued) {
+		t.Fatalf("relaunch lost a delivered answer or included a queued message: %v, relaunch=%q", err, relaunch)
 	}
 	task = f.show(t, "t1")
 	f.idle(t, task)
-	for index := 0; index < 33; index++ {
-		f.ok(t, f.repo, f.leadEnv, "send", "t1", fmt.Sprintf("queued message %d", index), "--queue")
+	f.ok(t, f.repo, f.leadEnv, "send", "t1", "Trigger normal queued-message delivery")
+	if !waitForCondition(15*time.Second, func() bool {
+		var delivered int
+		f.withDB(t, func(db *store.DB, project store.Project) {
+			if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM messages WHERE task_id=(SELECT id FROM tasks WHERE project_id=? AND seq=1) AND body=? AND status='delivered'`, project.ID, queued).Scan(&delivered); err != nil {
+				t.Fatal(err)
+			}
+		})
+		return delivered == 1
+	}) {
+		t.Fatal("queued message did not arrive exactly once after relaunch")
 	}
+	task = f.show(t, "t1")
+	f.idle(t, task)
 	f.ok(t, f.repo, f.leadEnv, "relaunch", "t1")
 	second, err := os.ReadFile(relaunchPath)
-	older, olderErr := os.ReadFile(filepath.Join(filepath.Dir(relaunchPath), "relaunch-older.md"))
-	var messageCount int
-	f.withDB(t, func(db *store.DB, project store.Project) {
-		if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM messages WHERE task_id=(SELECT id FROM tasks WHERE project_id=? AND seq=1) AND status='delivered'`, project.ID).Scan(&messageCount); err != nil {
-			t.Fatal(err)
-		}
-	})
-	omitted := max(0, messageCount-32)
-	if err != nil || olderErr != nil || !strings.Contains(string(second), fmt.Sprintf("%d earlier delivered Lead messages", omitted)) || !strings.Contains(string(second), "queued message 32") || strings.Count(string(older), want) != 1 {
-		t.Fatalf("second relaunch lost archived messages: %v %v", err, olderErr)
+	if err != nil || strings.Count(string(second), answer) != 1 || strings.Count(string(second), queued) != 1 {
+		t.Fatalf("second relaunch repeated or lost a message: %v", err)
 	}
 }
 

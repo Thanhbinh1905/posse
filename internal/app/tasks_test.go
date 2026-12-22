@@ -1175,7 +1175,7 @@ func TestRelaunchResumesLegacySessionWithFullProfileArgumentsInSameSandbox(t *te
 		t.Fatalf("relaunch instructions were not written: %q, %v", relaunchText, err)
 	}
 	first, later := strings.Index(string(relaunchText), "first instruction"), strings.Index(string(relaunchText), "later instruction supersedes the first")
-	if first < later || !strings.Contains(string(relaunchText), "queued instruction") || strings.Contains(string(relaunchText), "before the Brief") || !strings.Contains(string(relaunchText), "Later messages supersede earlier ones") {
+	if first < later || strings.Contains(string(relaunchText), "queued instruction") || strings.Contains(string(relaunchText), "before the Brief") || !strings.Contains(string(relaunchText), "A newer message replaces an older one where they differ") {
 		t.Fatalf("relaunch Lead messages were not ordered and preserved correctly: %q", relaunchText)
 	}
 	observer, err := store.Open(home)
@@ -1269,8 +1269,9 @@ func TestRelaunchInstructionsKeepNewestMessagesWhole(t *testing.T) {
 	body := "Decision answer: " + strings.Repeat("x", 1300) + "\nTiếng Việt, `code block`, and \"quoted text\"."
 	messages[len(messages)-1].Body = body
 	instructions := string(relaunchText("", "", messages, "relaunch-older.md"))
-	if !strings.Contains(instructions, "2 earlier delivered Lead messages are in `relaunch-older.md`") || !strings.Contains(instructions, body) || !strings.Contains(instructions, "message-32") || strings.Contains(instructions, "[truncated]") || strings.Contains(instructions, "older-message") {
-		t.Fatalf("relaunch prompt lost or misordered a message: %q", instructions)
+	older := relaunchMessages(messages[:2])
+	if !strings.Contains(instructions, "2 earlier delivered Lead messages are in `relaunch-older.md`") || !strings.Contains(instructions, body) || !strings.Contains(instructions, "message-32") || strings.Contains(instructions, "[truncated]") || strings.Contains(instructions, "older-message") || !strings.Contains(older, "older-message") {
+		t.Fatalf("relaunch prompt or older history lost a message: %q", instructions)
 	}
 }
 

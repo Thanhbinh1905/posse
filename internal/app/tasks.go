@@ -2183,7 +2183,7 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 		}
 	}
 	relaunchPath := filepath.Join(home, "projects", project.Name, "tasks", taskIDString(task.Seq), "relaunch.md")
-	if err := track("messages.relaunch", func() error { return db.DeliverRelaunchMessages(ctx, task.ID) }); err != nil {
+	if err := track("messages.undeliverable", func() error { return db.DeliverUndeliverableMessages(ctx, task.ID) }); err != nil {
 		return failure(err)
 	}
 	messages, err := db.TaskMessagesAfter(ctx, task.ID, task.CreatedAt, int(^uint(0)>>1))
@@ -2301,7 +2301,7 @@ func relaunchMessages(messages []store.Message) string {
 		text += fmt.Sprintf("%d. %s\n", len(messages)-index, messages[index].Body)
 	}
 	if len(messages) > 0 {
-		return "Lead messages delivered after the Brief, newest first. Later messages supersede earlier ones:\n" + text
+		return "Lead messages delivered after the Brief, newest first. A newer message replaces an older one where they differ:\n" + text
 	}
 	return text
 }
