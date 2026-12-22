@@ -346,7 +346,7 @@ func insertNoticeTx(ctx context.Context, tx *writeTx, notice Notice) error {
 	if notice.TaskID != 0 {
 		taskID = sql.NullInt64{Int64: notice.TaskID, Valid: true}
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO inbox(project_id, task_id, kind, summary, data_json, created_at) VALUES (?, ?, ?, ?, ?, ?)`, notice.ProjectID, taskID, notice.Kind, notice.Summary, notice.DataJSON, createdAt)
+	_, err := tx.ExecContext(ctx, `INSERT INTO inbox(project_id, task_id, kind, summary, data_json, created_at) VALUES (?, ?, ?, ?, ?, ?)`, notice.ProjectID, taskID, notice.Kind, capNoticeSummary(notice.Summary, noticeTaskSeq(ctx, tx, notice.TaskID)), notice.DataJSON, createdAt)
 	return err
 }
 

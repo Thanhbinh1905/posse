@@ -1290,21 +1290,45 @@ func (db *DB) Declare(ctx context.Context, task Task, d Declaration) (int64, err
 		}
 		summary += fmt.Sprintf(" (Decision #%d)", question.ID)
 	}
-	if d.Verb == "ask" && len(summary) > 2048 {
-		marker := fmt.Sprintf(" [truncated; full note: posse status t%d]", task.Seq)
-		prefix := summary[:2048-len(marker)]
-		for !utf8.ValidString(prefix) {
-			prefix = prefix[:len(prefix)-1]
-		}
-		summary = prefix + marker
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO inbox(project_id,task_id,kind,summary,data_json,created_at) VALUES(?,?,?,?,?,?)`, task.ProjectID, task.ID, kind, summary, string(encoded), now); err != nil {
+	summary = capNoticeSummary(summary, task.Seq)
+	if _, err := tx.ExecContext(ctx, `INSERT INTO inbox(project_id,task_id,kind,summary,data_json,created_at) VALUES(?,?,?,?,?,?)`, task.ProjectID, task.ID, kind, capNoticeSummary(summary, task.Seq), string(encoded), now); err != nil {
 		return 0, err
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
 	return id, nil
+}
+
+type noticeTaskQuerier interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func noticeTaskSeq(ctx context.Context, db noticeTaskQuerier, taskID int64) int {
+	if taskID == 0 {
+		return 0
+	}
+	var seq int
+	if err := db.QueryRowContext(ctx, `SELECT seq FROM tasks WHERE id=?`, taskID).Scan(&seq); err != nil {
+		return 0
+	}
+	return seq
+}
+
+func capNoticeSummary(summary string, taskSeq int) string {
+	if len(summary) <= 2048 {
+		return summary
+	}
+	pointer := "posse status"
+	if taskSeq > 0 {
+		pointer += fmt.Sprintf(" t%d", taskSeq)
+	}
+	marker := " [truncated; full note: " + pointer + "]"
+	prefix := summary[:2048-len(marker)]
+	for !utf8.ValidString(prefix) {
+		prefix = prefix[:len(prefix)-1]
+	}
+	return prefix + marker
 }
 
 func (db *DB) TaskSignals(ctx context.Context, taskID int64, limit int) ([]Signal, error) {
@@ -2382,6 +2406,7 @@ type Notice struct {
 }
 
 func (db *DB) CreateNotice(ctx context.Context, notice Notice) (int64, error) {
+	notice.Summary = capNoticeSummary(notice.Summary, noticeTaskSeq(ctx, db, notice.TaskID))
 	if notice.DataJSON == "" {
 		notice.DataJSON = "{}"
 	}
@@ -2408,6 +2433,7 @@ func (db *DB) CreateNotice(ctx context.Context, notice Notice) (int64, error) {
 // unacknowledged Notice of the same kind, in one statement so concurrent
 // processes cannot both insert. It reports whether a row was created.
 func (db *DB) CreateNoticeIfNoneOpen(ctx context.Context, notice Notice) (bool, error) {
+	notice.Summary = capNoticeSummary(notice.Summary, noticeTaskSeq(ctx, db, notice.TaskID))
 	if notice.DataJSON == "" {
 		notice.DataJSON = "{}"
 	}
@@ -2415,7 +2441,7 @@ func (db *DB) CreateNoticeIfNoneOpen(ctx context.Context, notice Notice) (bool, 
 	if createdAt == 0 {
 		createdAt = time.Now().UnixMilli()
 	}
-	result, err := db.ExecContext(ctx, `INSERT INTO inbox(project_id,kind,summary,data_json,created_at) SELECT ?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM inbox WHERE project_id=? AND kind=? AND acked_at IS NULL)`, notice.ProjectID, notice.Kind, notice.Summary, notice.DataJSON, createdAt, notice.ProjectID, notice.Kind)
+	result, err := db.ExecContext(ctx, `INSERT INTO inbox(project_id,kind,summary,data_json,created_at) SELECT ?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM inbox WHERE project_id=? AND kind=? AND acked_at IS NULL)`, notice.ProjectID, notice.Kind, capNoticeSummary(notice.Summary, noticeTaskSeq(ctx, db, notice.TaskID)), notice.DataJSON, createdAt, notice.ProjectID, notice.Kind)
 	if err != nil {
 		return false, err
 	}

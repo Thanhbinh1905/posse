@@ -155,7 +155,7 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 			if err := db.RecordHarnessEvent(ctx.Context, "posse", "done_refused", "", project.Name, taskIDString(task.Seq), "", string(payload)); err != nil {
 				return err
 			}
-			return cli.Fail("skills_unused", "configured skills have 0 recorded uses: "+quotedSkillNames(unused))
+			return cli.Fail("skills_unused", "invoke each configured skill once before `posse signal done`; if a skill does not apply, read it, state why you stopped in the done summary, then repeat `posse signal done`: "+quotedSkillNames(unused))
 		} else if !skillUsesKnown(home, project, task) {
 			facts = append(facts, "skills_unverified")
 		}

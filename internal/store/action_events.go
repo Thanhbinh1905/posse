@@ -90,9 +90,13 @@ func (db *DB) FailAction(ctx context.Context, action Action, cause error) error 
 // insertActionError raises one posse_error per Task and command until an
 // action of that Task finishes.
 func insertActionError(ctx context.Context, tx *writeTx, actionID int64, cause error, now int64, condition string) error {
+	var seq int
+	if err := tx.QueryRowContext(ctx, `SELECT t.seq FROM tasks t JOIN actions a ON a.task_id=t.id WHERE a.id=?`, actionID).Scan(&seq); err != nil {
+		return err
+	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO inbox(project_id,task_id,kind,summary,data_json,created_at)
  SELECT project_id,task_id,'posse_error',?,json_object('action_id',id,'command',command),? FROM actions a WHERE id=? AND `+condition+`
  AND NOT EXISTS(SELECT 1 FROM inbox n WHERE n.kind='posse_error' AND n.task_id=a.task_id AND json_extract(n.data_json,'$.command')=a.command
- AND n.created_at>=COALESCE((SELECT MAX(d.finished_at) FROM actions d WHERE d.task_id=a.task_id AND d.state='done'),0))`, cause.Error(), now, actionID)
+ AND n.created_at>=COALESCE((SELECT MAX(d.finished_at) FROM actions d WHERE d.task_id=a.task_id AND d.state='done'),0))`, capNoticeSummary(cause.Error(), seq), now, actionID)
 	return err
 }
