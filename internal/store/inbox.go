@@ -38,6 +38,35 @@ func (db *DB) ClaimInbox(ctx context.Context, projectID int64, session string, s
 	return notices, nil
 }
 
+// LastReadInbox returns the newest fully read claim batch for a Project.
+func (db *DB) LastReadInbox(ctx context.Context, projectID int64) ([]Notice, int64, error) {
+	var claimedAt int64
+	err := db.QueryRowContext(ctx, `SELECT COALESCE(MAX(claimed_at), 0) FROM inbox
+		WHERE project_id=? AND claimed_at>0 AND acked_at IS NOT NULL`, projectID).Scan(&claimedAt)
+	if err != nil || claimedAt == 0 {
+		return nil, 0, err
+	}
+	rows, err := db.QueryContext(ctx, `SELECT id, project_id, COALESCE(task_id, 0), kind, summary, data_json, created_at, acked_at
+		FROM inbox WHERE project_id=? AND claimed_at=? AND acked_at IS NOT NULL ORDER BY id`, projectID, claimedAt)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	var notices []Notice
+	var readAt int64
+	for rows.Next() {
+		var notice Notice
+		if err := rows.Scan(&notice.ID, &notice.ProjectID, &notice.TaskID, &notice.Kind, &notice.Summary, &notice.DataJSON, &notice.CreatedAt, &notice.AckedAt); err != nil {
+			return nil, 0, err
+		}
+		if notice.AckedAt > readAt {
+			readAt = notice.AckedAt
+		}
+		notices = append(notices, notice)
+	}
+	return notices, readAt, rows.Err()
+}
+
 // UnclaimedInbox returns the number of unclaimed open Notices of the
 // Project, the newest one's id and when the oldest one was raised.
 func (db *DB) UnclaimedInbox(ctx context.Context, projectID int64) (count, newestID, oldestAt int64, err error) {

@@ -66,10 +66,21 @@ func (s *Service) inbox(ctx *axi.Context, args []string) error {
 			return err
 		}
 		if len(notices) > 0 || !wait && err == nil {
-			return ctx.Print(axi.Object{{Key: "project", Value: project.Name}, {Key: "notices", Value: noticeRows(ctx.Context, db, notices)}, {Key: "help", Value: []any{
+			result := axi.Object{{Key: "project", Value: project.Name}, {Key: "notices", Value: noticeRows(ctx.Context, db, notices)}}
+			if !wait && len(notices) == 0 {
+				previous, readAt, err := db.LastReadInbox(ctx.Context, project.ID)
+				if err != nil {
+					return err
+				}
+				if len(previous) > 0 {
+					result = append(result, axi.Field{Key: "already_read_at", Value: time.UnixMilli(readAt).UTC().Format(time.RFC3339)})
+					result = append(result, axi.Field{Key: "already_read", Value: noticeRows(ctx.Context, db, previous)})
+				}
+			}
+			return ctx.Print(append(result, axi.Field{Key: "help", Value: []any{
 				"Handle each Notice and tell the User the outcome",
 				"Run `posse status <task>` for Task details",
-			}}})
+			}}))
 		}
 		if current, err := db.ProjectByID(ctx.Context, project.ID); err == nil && !projectUp(current) {
 			return ctx.Print(axi.Object{{Key: "project", Value: project.Name}, {Key: "notices", Value: []any{}}, {Key: "state", Value: "project_down"}})
