@@ -6,11 +6,12 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestDecisionOnceWithAtomicAnswerAndNotice(t *testing.T) {
 	ctx := context.Background()
-	db, err := OpenAt(filepath.Join(t.TempDir(), "posse.db"))
+	db, err := openAtWithBusyTimeout(filepath.Join(t.TempDir(), "posse.db"), storeOpenMigrationBudget, sqliteBusyTimeoutMillis*time.Millisecond)
 	if err != nil {
 		t.Fatal(err)
 	}

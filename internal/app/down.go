@@ -222,7 +222,7 @@ func (s *Service) validateDownRequest(ctx context.Context, db *store.DB, execute
 		blocked = append(blocked, id+wait)
 	}
 	if execute && len(blocked) > 0 {
-		return downRequest{}, cli.Fail("worker_limit", fmt.Sprintf("Project %s has Tasks merging: %s", project.Name, strings.Join(blocked, ", ")), "Wait for the merge to finish, then run `posse down --plan` again")
+		return downRequest{}, cli.Fail("worker_limit", fmt.Sprintf("Project %s has Tasks merging: %s", project.Name, strings.Join(blocked, ", ")), "Run `posse up` and ask the Lead to finish or close them")
 	}
 	if len(blocked) > 0 {
 		return downRequest{}, cli.Fail("worker_limit", fmt.Sprintf("Project %s cannot stop while these Tasks remain: %s", project.Name, strings.Join(blocked, "; ")), "Run `posse up` and ask the Lead to finish or close them")

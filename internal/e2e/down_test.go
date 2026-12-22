@@ -124,7 +124,7 @@ func TestDownRefusesRunningTasks(t *testing.T) {
 	command := exec.Command(f.binary, "down")
 	command.Dir, command.Env = f.repo, f.userPaneEnv(f.userBefore)
 	output, err := command.CombinedOutput()
-	if err == nil || !strings.Contains(string(output), "worker_limit") || !strings.Contains(string(output), "t1 (active)") || !strings.Contains(string(output), "Run `posse up` and answer the Lead") {
+	if err == nil || !strings.Contains(string(output), "worker_limit") || !strings.Contains(string(output), "t1 (active)") || !strings.Contains(string(output), "Run `posse up` and ask the Lead to finish or close them") {
 		t.Fatalf("down did not refuse a running Task: %v %s", err, output)
 	}
 	if project := f.project(t); project.IsDown() {

@@ -32,7 +32,7 @@ func TestDownExplainsFinishedTasksWithoutLead(t *testing.T) {
 			command := exec.Command(fixture.binary, "down")
 			command.Dir, command.Env = fixture.repo, fixture.env
 			output, err := command.CombinedOutput()
-			if err == nil || !strings.Contains(string(output), "t1 "+test.want) || !strings.Contains(string(output), "Run `posse up` and answer the Lead") {
+			if err == nil || !strings.Contains(string(output), "t1 "+test.want) || !strings.Contains(string(output), "Run `posse up` and ask the Lead to finish or close them") {
 				t.Fatalf("down did not explain the finished Task and next step: err=%v output=%s", err, output)
 			}
 		})

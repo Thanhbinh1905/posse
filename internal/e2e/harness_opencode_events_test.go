@@ -40,7 +40,7 @@ func TestLiveOpenCodeHarnessEvents(t *testing.T) {
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build: %s: %v", output, err)
 	}
-	db, err := store.OpenAt(filepath.Join(root, "posse", "posse.db"))
+	db, err := store.Open(filepath.Join(root, "posse"))
 	if err != nil {
 		t.Fatal(err)
 	}
