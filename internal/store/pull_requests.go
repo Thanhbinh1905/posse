@@ -334,7 +334,11 @@ func samePRObservation(left, right PRObservation) bool {
 	return left.ProjectID == right.ProjectID && left.TaskID == right.TaskID && left.PRURL == right.PRURL && left.HeadSHA == right.HeadSHA && left.State == right.State && left.Checks == right.Checks && left.Review == right.Review && left.Mergeable == right.Mergeable && left.MergeCommit == right.MergeCommit && left.MergedInto == right.MergedInto
 }
 
-func insertNoticeTx(ctx context.Context, tx *writeTx, notice Notice) error {
+type noticeExecer interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
+func insertNotice(ctx context.Context, execer noticeExecer, notice Notice) (sql.Result, error) {
 	if notice.DataJSON == "" {
 		notice.DataJSON = "{}"
 	}
@@ -346,7 +350,15 @@ func insertNoticeTx(ctx context.Context, tx *writeTx, notice Notice) error {
 	if notice.TaskID != 0 {
 		taskID = sql.NullInt64{Int64: notice.TaskID, Valid: true}
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO inbox(project_id, task_id, kind, summary, data_json, created_at) VALUES (?, ?, ?, ?, ?, ?)`, notice.ProjectID, taskID, notice.Kind, notice.Summary, notice.DataJSON, createdAt)
+	summary := notice.Summary
+	if notice.Kind == "task_done" || notice.Kind == "task_question" || notice.Kind == "task_failed" {
+		summary = capNoticeSummary(summary, noticeTaskSeq(ctx, execer.(noticeTaskQuerier), notice.TaskID))
+	}
+	return execer.ExecContext(ctx, `INSERT INTO inbox(project_id, task_id, kind, summary, data_json, created_at) VALUES (?, ?, ?, ?, ?, ?)`, notice.ProjectID, taskID, notice.Kind, summary, notice.DataJSON, createdAt)
+}
+
+func insertNoticeTx(ctx context.Context, tx *writeTx, notice Notice) error {
+	_, err := insertNotice(ctx, tx, notice)
 	return err
 }
 

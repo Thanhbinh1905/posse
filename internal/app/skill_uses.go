@@ -26,7 +26,7 @@ type roleSkillStep struct {
 var proseSkillStep = roleSkillStep{when: "on PR text, commit messages and Reports, before `posse publish` and the `done` Signal", steps: []string{"publish", "done"}}
 
 var roleSkillSteps = map[string]roleSkillStep{
-	"posse-diagnose":          {when: "at the start of a Change, before product code edits for a bug fix; skip diagnosis for other Changes", steps: []string{"done"}},
+	"posse-diagnose":          {when: "at the start of a Change, before product code edits for a bug fix; read and invoke it even when diagnosis does not apply, and state why you stopped in the done summary", steps: []string{"done"}},
 	"posse-deslop":            {when: "when this Task changes code, before the `done` Signal", steps: []string{"done"}, diffTriggered: true},
 	"posse-no-comments":       {when: "when this Task changes code, before the `done` Signal and after `posse-deslop`", steps: []string{"done"}, diffTriggered: true},
 	"posse-technical-writing": proseSkillStep,

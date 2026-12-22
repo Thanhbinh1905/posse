@@ -1274,10 +1274,16 @@ func (db *DB) Declare(ctx context.Context, task Task, d Declaration) (int64, err
 	}
 	if d.Verb == "fail" {
 		reason := fmt.Sprintf(" can no longer be delivered because t%d declared fail. Relaunch with `posse relaunch t%d`; the relaunched Worker receives them in its relaunch prompt.", task.Seq, task.Seq)
-		if _, err := tx.ExecContext(ctx, `INSERT INTO inbox(project_id,task_id,kind,summary,data_json,created_at)
- SELECT ?,?, 'queued_message_undeliverable', 'Queued messages ' || group_concat('#' || id, ', ' ORDER BY id) || ?, '{}', ?
- FROM messages WHERE task_id=? AND status IN ('queued','claimed') HAVING COUNT(*)>0`, task.ProjectID, task.ID, reason, now, task.ID); err != nil {
+		var queuedSummary sql.NullString
+		err := tx.QueryRowContext(ctx, `SELECT 'Queued messages ' || group_concat('#' || id, ', ' ORDER BY id) || ?
+FROM messages WHERE task_id=? AND status IN ('queued','claimed') HAVING COUNT(*)>0`, reason, task.ID).Scan(&queuedSummary)
+		if err != nil && err != sql.ErrNoRows {
 			return 0, err
+		}
+		if queuedSummary.Valid {
+			if err := insertNoticeTx(ctx, tx, Notice{ProjectID: task.ProjectID, TaskID: task.ID, Kind: "queued_message_undeliverable", Summary: queuedSummary.String, DataJSON: "{}", CreatedAt: now}); err != nil {
+				return 0, err
+			}
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE messages SET status='undeliverable',claim_token='',claimed_at=0 WHERE task_id=? AND status IN ('queued','claimed')`, task.ID); err != nil {
 			return 0, err
@@ -1290,21 +1296,45 @@ func (db *DB) Declare(ctx context.Context, task Task, d Declaration) (int64, err
 		}
 		summary += fmt.Sprintf(" (Decision #%d)", question.ID)
 	}
-	if d.Verb == "ask" && len(summary) > 2048 {
-		marker := fmt.Sprintf(" [truncated; full note: posse status t%d]", task.Seq)
-		prefix := summary[:2048-len(marker)]
-		for !utf8.ValidString(prefix) {
-			prefix = prefix[:len(prefix)-1]
-		}
-		summary = prefix + marker
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO inbox(project_id,task_id,kind,summary,data_json,created_at) VALUES(?,?,?,?,?,?)`, task.ProjectID, task.ID, kind, summary, string(encoded), now); err != nil {
+	summary = capNoticeSummary(summary, task.Seq)
+	if err := insertNoticeTx(ctx, tx, Notice{ProjectID: task.ProjectID, TaskID: task.ID, Kind: kind, Summary: summary, DataJSON: string(encoded), CreatedAt: now}); err != nil {
 		return 0, err
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
 	return id, nil
+}
+
+type noticeTaskQuerier interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func noticeTaskSeq(ctx context.Context, db noticeTaskQuerier, taskID int64) int {
+	if taskID == 0 {
+		return 0
+	}
+	var seq int
+	if err := db.QueryRowContext(ctx, `SELECT seq FROM tasks WHERE id=?`, taskID).Scan(&seq); err != nil {
+		return 0
+	}
+	return seq
+}
+
+func capNoticeSummary(summary string, taskSeq int) string {
+	if taskSeq <= 0 || len(summary) <= 2048 {
+		return summary
+	}
+	pointer := "posse status"
+	if taskSeq > 0 {
+		pointer += fmt.Sprintf(" t%d", taskSeq)
+	}
+	marker := " [truncated; full note: " + pointer + "]"
+	prefix := summary[:2048-len(marker)]
+	for !utf8.ValidString(prefix) {
+		prefix = prefix[:len(prefix)-1]
+	}
+	return prefix + marker
 }
 
 func (db *DB) TaskSignals(ctx context.Context, taskID int64, limit int) ([]Signal, error) {
@@ -2382,18 +2412,7 @@ type Notice struct {
 }
 
 func (db *DB) CreateNotice(ctx context.Context, notice Notice) (int64, error) {
-	if notice.DataJSON == "" {
-		notice.DataJSON = "{}"
-	}
-	createdAt := notice.CreatedAt
-	if createdAt == 0 {
-		createdAt = time.Now().UnixMilli()
-	}
-	var nullableTaskID sql.NullInt64
-	if notice.TaskID != 0 {
-		nullableTaskID = sql.NullInt64{Int64: notice.TaskID, Valid: true}
-	}
-	result, err := db.queries.InsertNotice(ctx, dbgen.InsertNoticeParams{ProjectID: notice.ProjectID, TaskID: nullableTaskID, Kind: notice.Kind, Summary: notice.Summary, DataJson: notice.DataJSON, CreatedAt: createdAt})
+	result, err := insertNotice(ctx, db, notice)
 	if err != nil {
 		return 0, err
 	}
@@ -2411,16 +2430,19 @@ func (db *DB) CreateNoticeIfNoneOpen(ctx context.Context, notice Notice) (bool, 
 	if notice.DataJSON == "" {
 		notice.DataJSON = "{}"
 	}
-	createdAt := notice.CreatedAt
-	if createdAt == 0 {
-		createdAt = time.Now().UnixMilli()
-	}
-	result, err := db.ExecContext(ctx, `INSERT INTO inbox(project_id,kind,summary,data_json,created_at) SELECT ?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM inbox WHERE project_id=? AND kind=? AND acked_at IS NULL)`, notice.ProjectID, notice.Kind, notice.Summary, notice.DataJSON, createdAt, notice.ProjectID, notice.Kind)
+	tx, err := db.beginTxWithRetry(ctx)
 	if err != nil {
 		return false, err
 	}
-	changed, err := result.RowsAffected()
-	if err != nil || changed == 0 {
+	defer tx.Rollback()
+	var exists bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM inbox WHERE project_id=? AND kind=? AND acked_at IS NULL)`, notice.ProjectID, notice.Kind).Scan(&exists); err != nil || exists {
+		return false, err
+	}
+	if err := insertNoticeTx(ctx, tx, notice); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
 		return false, err
 	}
 	return true, nil
