@@ -1,6 +1,7 @@
 package app
 
 import (
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -22,7 +23,7 @@ func withoutGreenhouse(t *testing.T) {
 func TestStartRefusesGreenhouseDeliveryWithoutGreenhouse(t *testing.T) {
 	f := newStartFixture(t)
 	withoutGreenhouse(t)
-	if _, err := config.SetFile(config.ConfigPath(f.home, f.project.Name), "delivery", "greenhouse", true); err != nil {
+	if err := os.WriteFile(config.ConfigPath(f.home, f.project.Name), []byte("delivery = \"greenhouse\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	gitTest(t, f.repo, "remote", "add", "origin", "https://github.com/acme/shop.git")
