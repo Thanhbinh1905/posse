@@ -65,9 +65,9 @@ LEFT JOIN events u ON u.id=(SELECT e.id FROM events e WHERE e.task_id=t.id AND e
 func (db *DB) RaiseNotice(ctx context.Context, notice Notice, onceKey string) (bool, error) {
 	result, err := db.ExecContext(ctx, `INSERT INTO inbox(project_id,task_id,kind,summary,data_json,created_at)
  SELECT ?,?,?,?,json_set(?,'$.once_key',?),? WHERE NOT EXISTS(SELECT 1 FROM inbox
- WHERE task_id=? AND kind=? AND json_valid(data_json) AND json_extract(data_json,'$.once_key')=?)`,
+ WHERE project_id=? AND task_id IS ? AND kind=? AND json_valid(data_json) AND json_extract(data_json,'$.once_key')=?)`,
 		notice.ProjectID, sql.NullInt64{Int64: notice.TaskID, Valid: notice.TaskID != 0}, notice.Kind, notice.Summary, notice.DataJSON, onceKey, notice.CreatedAt,
-		notice.TaskID, notice.Kind, onceKey)
+		notice.ProjectID, sql.NullInt64{Int64: notice.TaskID, Valid: notice.TaskID != 0}, notice.Kind, onceKey)
 	if err != nil {
 		return false, err
 	}
