@@ -15,6 +15,61 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
+func withoutEnvironment(env []string, key string) []string {
+	filtered := make([]string, 0, len(env))
+	for _, entry := range env {
+		name, _, _ := strings.Cut(entry, "=")
+		if name != key {
+			filtered = append(filtered, entry)
+		}
+	}
+	return filtered
+}
+
+func TestWorkerMessageWithUnsetPosseHomeUsesHomePointer(t *testing.T) {
+	f := newWorkerTabsFixtureWithOptions(t, workerTabsOptions{symlinkHome: true})
+	f.leadEnv = setEnv(f.leadEnv, "POSSE_TEST_CONFINE", "1")
+	task := f.start(t, "t1", "Home pointer delivery", "home-pointer-delivery")
+	if _, err := f.client.Run(context.Background(), "pane", "report-agent", task.PaneID, "--source", "posse.fake", "--agent", "claude", "--state", "idle"); err != nil {
+		t.Fatal(err)
+	}
+	xdg := envValue(f.env, "XDG_CONFIG_HOME")
+	pointer := filepath.Join(xdg, "posse", "home")
+	if err := os.MkdirAll(filepath.Dir(pointer), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(pointer, []byte(f.home+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.leadEnv = withoutEnvironment(f.leadEnv, "POSSE_HOME")
+	runPosse(t, f.binary, f.repo, f.leadEnv, "relaunch", "t1")
+	if !workerNoNewPrivs(f, f.task(t, "t1").PaneID) {
+		t.Fatal("Worker after relaunch lacks NoNewPrivs=1")
+	}
+	output, err := runPosseAllowFailure(f, f.repo, f.leadEnv, "send", "t1", "Continue without POSSE_HOME")
+	if err != nil || !strings.Contains(output, "state: delivered") {
+		t.Fatalf("posse send with unset POSSE_HOME = %v, %s", err, output)
+	}
+	db, err := store.OpenReadOnly(f.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var status string
+	if err := db.QueryRowContext(context.Background(), `SELECT status FROM messages WHERE task_id=? AND body=?`, task.ID, "Continue without POSSE_HOME").Scan(&status); err != nil || status != "delivered" {
+		t.Fatalf("message status = %q, %v; want delivered", status, err)
+	}
+	var notices int
+	if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM inbox WHERE project_id=? AND kind='recovery'`, f.projectID).Scan(&notices); err != nil || notices != 0 {
+		t.Fatalf("recovery Notices = %d, %v; want none", notices, err)
+	}
+	f.leadEnv = setEnv(f.leadEnv, "POSSE_HOME", f.home)
+	output, err = runPosseAllowFailure(f, f.repo, f.leadEnv, "send", "t1", "Continue with POSSE_HOME")
+	if err != nil || !strings.Contains(output, "state: delivered") {
+		t.Fatalf("posse send with POSSE_HOME set = %v, %s", err, output)
+	}
+}
+
 func TestUnconfinedWorkerMessageWaitsForRelaunch(t *testing.T) {
 	f := newWorkerTabsFixture(t)
 	f.leadEnv = setEnv(f.leadEnv, "POSSE_TEST_CONFINE", "1")
