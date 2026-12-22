@@ -580,6 +580,13 @@ func queuedTaskWaitReason(ctx context.Context, db *store.DB, project store.Proje
 	if active >= cfg.Defaults.MaxWorkers {
 		return fmt.Sprintf("waiting for a Worker slot: %d in use (max_workers=%d)", active, cfg.Defaults.MaxWorkers), nil
 	}
+	retry, err := db.LaunchRetry(ctx, task.ID)
+	if err != nil {
+		return "", err
+	}
+	if retry.Failures > 0 {
+		return fmt.Sprintf("waiting to retry; failed starts: %d; next try at %s; last error: %s", retry.Failures, retry.At.Format(time.TimeOnly), retry.Cause), nil
+	}
 	return "waiting for admission: " + strconv.Itoa(cfg.Defaults.MaxWorkers-active) + " of " + strconv.Itoa(cfg.Defaults.MaxWorkers) + " Worker slots are free", nil
 }
 

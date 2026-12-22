@@ -237,10 +237,7 @@ func (s *Service) mergeTask(ctx *axi.Context, db *store.DB, project store.Projec
 	}
 	action, err := s.startTaskActionWithPayload(ctx.Context, db, project.ID, task.ID, mergeAction, marshalJSON(map[string]any{"user_quote": quote}))
 	if err != nil {
-		if store.IsOnlyBusy(err) {
-			return cli.Fail("store_busy", "the store was busy while recording the merge action").WithRetry(true)
-		}
-		return cli.Fail("intent_active", "Task already has an unfinished command: "+err.Error()).WithRetry(true)
+		return actionStartFailure(err)
 	}
 	actionOpen := true
 	end := func(finish func(context.Context, int64, int) error) error {
@@ -423,7 +420,7 @@ func (s *Service) teardownMergedTask(ctx context.Context, db *store.DB, project 
 	if err == nil {
 		return result, result.AlreadyTornDown, nil
 	}
-	if !cli.Is(err, "intent_active") {
+	if !cli.Is(err, "intent_active", "store_busy") {
 		return result, false, err
 	}
 	activeError := err
@@ -601,7 +598,7 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 			result.AlreadyTornDown = true
 			return result, nil
 		}
-		return result, cli.Fail("intent_active", "Task already has an unfinished command: "+err.Error()).WithRetry(true)
+		return result, actionStartFailure(err)
 	}
 	intentFinished := false
 	defer func() {
@@ -815,11 +812,19 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 		return result, s.teardownIncomplete(ctx, db, project, task, "Task files archive", err)
 	}
 	if err := s.runActionStep(ctx, db, intent, "scratch.remove", func() error {
+		if err := removeTaskHarnessState(home, project, task); err != nil {
+			return err
+		}
+		// Delete before taking the machine-wide lock: a large tree takes minutes.
+		scratch, err := validatedTaskScratchRoot(home, project, task)
+		if err != nil {
+			return err
+		}
+		if err := removeTree(scratch); err != nil {
+			return err
+		}
 		return withSandboxStateLock(ctx, db, func() error {
-			if err := removeTaskScratch(home, project, task); err != nil {
-				return err
-			}
-			return removeTaskHarnessState(home, project, task)
+			return removeTaskScratch(home, project, task)
 		})
 	}); err != nil {
 		return result, s.teardownIncomplete(ctx, db, project, task, "Task scratch removal", err)

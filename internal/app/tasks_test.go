@@ -1186,7 +1186,7 @@ func TestRelaunchInstructionsBoundDeliveredLeadMessages(t *testing.T) {
 	for index := range messages {
 		messages[index] = store.Message{Body: fmt.Sprintf("message-%d: %s", index, strings.Repeat("x", maxRelaunchMessageBytes+20))}
 	}
-	instructions := string(relaunchInstructions("", messages))
+	instructions := string(relaunchText("", "", messages))
 	if len(instructions) > maxRelaunchMessages*(maxRelaunchMessageBytes+64)+2048 {
 		t.Fatalf("relaunch prompt exceeded its message bound: %d bytes", len(instructions))
 	}
