@@ -55,6 +55,7 @@ type mergeMember struct {
 	mirror  string
 	head    string
 	changed bool
+	scope   string
 }
 
 func (m mergeMember) label() string {
@@ -140,6 +141,15 @@ func (s *Service) mergeMembers(ctx context.Context, db *store.DB, project store.
 			m.repo == nil && task.GatedSHA != "" && task.GatedSHA == m.head
 		m.changed = err != nil || ahead > 0 || gated
 	}
+	var scope []string
+	for _, m := range members {
+		if m.changed {
+			scope = append(scope, defaultValue(m.name, "head")+" "+m.head+" into "+taskTargetBranch(m.project, m.task))
+		}
+	}
+	for index := range members {
+		members[index].scope = strings.Join(scope, ", ")
+	}
 	return members, nil
 }
 
@@ -175,7 +185,6 @@ func (s *Service) merge(ctx *axi.Context, args []string) error {
 }
 
 func (s *Service) mergeTask(ctx *axi.Context, db *store.DB, project store.Project, task store.Task, execute bool, quote string) (returnErr error) {
-	approvedQuote := ""
 	id := taskIDString(task.Seq)
 	plan, err := task.AdmittedBrief()
 	if err != nil {
@@ -199,14 +208,6 @@ func (s *Service) mergeTask(ctx *axi.Context, db *store.DB, project store.Projec
 	if !task.Done() {
 		return cli.Fail("merge_not_current", "", "Run `posse status "+id+"` to inspect its state")
 	}
-	if execute {
-		if approvedQuote, err = db.ApprovedMergeQuote(ctx.Context, task.ID); err != nil {
-			return err
-		}
-		if quote == "" {
-			quote = approvedQuote
-		}
-	}
 	cfg, err := config.LoadReadOnly(s.Home, project.Name)
 	if err != nil {
 		return configError(err)
@@ -215,19 +216,26 @@ func (s *Service) mergeTask(ctx *axi.Context, db *store.DB, project store.Projec
 	if err != nil {
 		return err
 	}
-	if execute && approvedQuote == "" {
+	if !slices.ContainsFunc(members, func(m mergeMember) bool { return m.changed }) {
+		return cli.Fail("usage", "Task has no change to deliver", "Run `posse close "+id+"` to finish it")
+	}
+	scope := members[0].scope
+	answered, err := db.LatestMergeDecision(ctx.Context, task.ID, scope, false)
+	if err != nil {
+		return err
+	}
+	if answered.Scope == scope && answered.Answer == "approve" {
+		quote = defaultValue(quote, answered.UserQuote)
+	} else if execute {
 		if err := requireNoCIApproval(ctx.Context, db, task, members); err != nil {
-			return err
+			return explainUncountedApproval(err, answered, scope)
 		}
 	}
 	if execute && cfg.Autonomy.Merge != "auto" && quote == "" {
 		if err := s.requireGreenhouse(ctx.Context, db, task, members); err != nil {
-			return err
+			return explainUncountedApproval(err, answered, scope)
 		}
-		return cli.Fail("merge_needs_approval", "")
-	}
-	if !slices.ContainsFunc(members, func(m mergeMember) bool { return m.changed }) {
-		return cli.Fail("usage", "Task has no change to deliver", "Run `posse close "+id+"` to finish it")
+		return explainUncountedApproval(s.refuseUnapprovedMerge(ctx.Context, db, project, task, scope, answered), answered, scope)
 	}
 	if !execute {
 		if err := s.recordGatedHeads(ctx.Context, db, task, members); err != nil {
@@ -326,6 +334,35 @@ func (s *Service) mergeTask(ctx *axi.Context, db *store.DB, project store.Projec
 		return err
 	}
 	return s.finishMerge(ctx, db, project, cfg, task, members)
+}
+
+func explainUncountedApproval(err error, answered store.Decision, scope string) error {
+	var refusal *cli.Error
+	if errors.As(err, &refusal) && refusal.Code == "merge_needs_approval" && answered.Answer == "approve" {
+		refusal.Message = fmt.Sprintf("the approval in Decision %d covers `%s`, not the current `%s`; %s", answered.ID, answered.Scope, scope, refusal.Message)
+	}
+	return err
+}
+
+func (s *Service) refuseUnapprovedMerge(ctx context.Context, db *store.DB, project store.Project, task store.Task, scope string, answered store.Decision) error {
+	if err := s.raiseNoticeDecisions(ctx, db, project); err != nil {
+		return err
+	}
+	pending, err := db.LatestMergeDecision(ctx, task.ID, scope, true)
+	if err != nil {
+		return err
+	}
+	id, reason := taskIDString(task.Seq), "Merge needs User approval"
+	help := "Run `posse status " + id + "` to see what blocks the merge; Posse asks the User once it is ready"
+	if answered.Scope == scope {
+		reason = fmt.Sprintf("the User declined this merge in Decision %d", answered.ID)
+		help = "If the User changes their mind, run `posse merge " + id + " --execute --user-approved \"<User's words>\"`"
+	}
+	if pending.Scope == scope {
+		reason += fmt.Sprintf("; Decision %d asks the User", pending.ID)
+		help = fmt.Sprintf("Run `posse decide %d approve --user-approved \"<User's words>\"`, then `posse merge %s --execute`", pending.ID, id)
+	}
+	return cli.Fail("merge_needs_approval", reason, help)
 }
 
 func (s *Service) recordGatedHeads(ctx context.Context, db *store.DB, task store.Task, members []mergeMember) error {

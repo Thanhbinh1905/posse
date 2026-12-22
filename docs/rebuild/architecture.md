@@ -282,7 +282,7 @@ An idle home (no active Task, no open PR) does steps 1 and 2 only, one indexed S
 | `task_stuck` | `stalled`, `idle_without_report` or `dependency_closed` starts, a message was not taken, or a done Task's settled Greenhouse run cannot pass the merge check | Task, posture, last event id; declared heads for the Greenhouse case |
 | `task_approval_wait` | `approval_wait` holds for 60 s | event id |
 | `task_quota` | `usage_limit`; the body says whether a fallback relaunch started | event id |
-| `merge_ready` | a current done first passes checks 1 to 4 of section 7, under either `autonomy.merge` value; under `ask` the body names the `merge` Decision | Task, declared heads |
+| `merge_ready` | a current done first passes checks 1 to 4 of section 7, under either `autonomy.merge` value; under `ask` the body names the `merge` Decision | Task, declared heads and targets |
 | `merged` | a Task's last delivery merged, through Posse or outside it | Task id |
 | `pr_checks_failed` | a required check fails on a PR head | PR, head |
 | `pr_review_comments` | new review comments on a PR | PR, last comment id |
@@ -359,12 +359,12 @@ The daemon also removes Task directories with no matching Task row and removes t
 - **Merge.** `posse merge tN` writes a `merge` action, then checks, for each member that has commits:
   1. a current done exists (I1);
   2. the PR head equals the declared head (I1);
-  3. for `pr` and `greenhouse`, required checks are green at that head; for `greenhouse`, the Greenhouse run of that head also reached ci-ready, read through Greenhouse's AXI interface (I1, "passed delivery"). A settled or parked run that did not reach ci-ready can be bypassed only by a `merge` Decision that names the run's status and open P0/P1 findings. The User answers it under both `autonomy.merge` values, for the current done and that exact text. When Greenhouse answers but has no run for the Task, the Decision says that Greenhouse did not review the PR. When Posse cannot read Greenhouse, the merge is refused and can be retried. A PR without CI cannot bypass Greenhouse;
+  3. for `pr` and `greenhouse`, required checks are green at that head; for `greenhouse`, the Greenhouse run of that head also reached ci-ready, read through Greenhouse's AXI interface (I1, "passed delivery"). A settled or parked run that did not reach ci-ready can be bypassed only by a `merge` Decision that names the run's status and open P0/P1 findings. The User answers it under both `autonomy.merge` values, for the declared heads, their targets and that exact text. When Greenhouse answers but has no run for the Task, the Decision says that Greenhouse did not review the PR. When Posse cannot read Greenhouse, the merge is refused and can be retried. A PR without CI cannot bypass Greenhouse;
   4. the latest verdict of a Review Task with `review_of: tN` is not `changes_requested` (I1);
-  5. `autonomy.merge = auto`, or an answered `merge` Decision approves these exact heads (I5).
+  5. `autonomy.merge = auto`, or an answered `merge` Decision approves these exact heads and targets (I5).
 
   It then runs `gh pr merge --match-head-commit <sha> --<merge_method>`, so the forge itself refuses a head that moved in between.
-- **Ready.** When a current done first passes checks 1 to 4, the daemon raises `merge_ready`, keyed by Task and declared heads, under both `autonomy.merge` values. Under `ask` it also creates the `merge` Decision, and the Notice names it. The Lead runs `posse merge` on that Notice, so `auto` needs no other trigger.
+- **Ready.** When a current done first passes checks 1 to 4, the daemon raises `merge_ready`, keyed by Task, declared heads and targets, under both `autonomy.merge` values. Under `ask` it also creates the `merge` Decision, and the Notice names it. The Lead runs `posse merge` on that Notice, so `auto` needs no other trigger.
 - **Refresh.** When a PR is behind its target or conflicts, `posse merge` merges nothing and queues one message to the Worker, keyed by Task and target SHA: "Your branch is behind `<target>` or conflicts. Update it, run `posse publish`, then `posse signal done`." The action ends `done` with outcome `deferred`; the `posse merge` output names the cause. This is an outcome, not a refusal.
 - **Local merge.** Posse fetches the Task branch from the mirror into the Project root repository and checks that its head equals the declared head (I1). It merges with `git merge --no-ff` in the root checkout when the target is checked out there and clean, and otherwise in a temporary worktree of the root followed by a compare-and-swap `git update-ref`. A dirty root checkout ends the action with the cause in the `posse merge` output.
 - **Workspace members.** Each changed member has its own delivery. Posse merges members in the order the Brief lists them. When one fails, the action ends `partial` with the merged members recorded, and the next `posse merge` merges the rest.
@@ -388,7 +388,7 @@ The daemon also removes Task directories with no matching Task row and removes t
 
 | Kind | Raised by | Answer | Effect |
 |---|---|---|---|
-| `merge` | the daemon, with the `merge_ready` Notice, when a current done passes checks 1 to 4 of section 7 and `autonomy.merge = ask` | approve or decline, with the User's quote | The Lead runs `posse merge`; the approval binds the declared heads, and a new head makes it obsolete |
+| `merge` | the daemon, with the `merge_ready` Notice, when a current done passes checks 1 to 4 of section 7 and `autonomy.merge = ask` | approve or decline, with the User's quote | The Lead runs `posse merge`; the approval binds the declared heads and their targets: it survives another done of the same heads, and a new head or target needs a new Decision |
 | `discard` | `posse close tN --discard` without `--quote`, when unmerged work exists | approve, with the User's quote, or keep | Approval runs the close sweep with a bundle (I2) |
 | `question` | `posse signal ask` | free text | `posse decide` queues the answer to the Worker as a message |
 

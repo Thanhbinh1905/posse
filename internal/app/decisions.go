@@ -116,7 +116,7 @@ func (s *Service) decide(ctx *axi.Context, args []string) error {
 	case decision.Kind == "question":
 		help = "The answer is queued to " + taskIDString(task.Seq)
 	case decision.Kind == "merge" && answer == "approve":
-		help = "Run `posse merge " + taskIDString(task.Seq) + " --execute`; the approval covers the current done only"
+		help = "Run `posse merge " + taskIDString(task.Seq) + " --execute`; the approval covers these heads and targets only"
 	case decision.Kind == "discard" && answer == "approve":
 		cfg, err := s.prepareTaskProject(ctx.Context, db, project, task.ID)
 		if err != nil {
