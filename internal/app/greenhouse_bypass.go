@@ -26,9 +26,9 @@ const (
 	greenhouseResumeGrace   = 5 * time.Minute
 )
 
-func automaticResumePlanned(at string) (planned, valid bool) {
+func automaticResumePlanned(at string) bool {
 	resumeAt, err := time.Parse(time.RFC3339, at)
-	return err == nil && resumeAt.After(time.Now().Add(-greenhouseResumeGrace)), err == nil
+	return err == nil && resumeAt.After(time.Now().Add(-greenhouseResumeGrace))
 }
 
 func readGreenhouseRun(ctx context.Context, home, worktree, head string) (greenhouseRun, error) {
@@ -105,10 +105,10 @@ func readGreenhouseRun(ctx context.Context, home, worktree, head string) (greenh
 		return greenhouseRun{state: "Greenhouse has no run for it", findings: "Greenhouse did not review this PR.", workerStep: "pipeline", nextStep: "Ask the Worker to run the Greenhouse pipeline"}, nil
 	}
 	run, pipeline := *inspected.Run, inspected.Run.Pipeline
-	resumePlanned, resumeValid := automaticResumePlanned(run.Pause.AutoResumeAt)
+	resumePlanned := automaticResumePlanned(run.Pause.AutoResumeAt)
 	result := greenhouseRun{
 		id: inspected.RunID, status: run.Status, autoResumeAt: run.Pause.AutoResumeAt,
-		active:   slices.Contains([]string{"running", "cancelling", "writing"}, run.Status) || run.Pause.AutoResumeAt != "" && (!resumeValid || resumePlanned),
+		active:   slices.Contains([]string{"running", "cancelling", "writing"}, run.Status) || resumePlanned,
 		prepared: len(pipeline.Stages) > 0,
 	}
 	failedCheck := ""
@@ -304,8 +304,7 @@ func (s *Service) refuseFailDuringGreenhouseResume(ctx context.Context, db *stor
 			continue
 		}
 		run, err := readGreenhouseRun(ctx, s.Home, member.task.WorktreePath, "")
-		resumePlanned, resumeValid := automaticResumePlanned(run.autoResumeAt)
-		if err != nil || !resumeValid || !resumePlanned || run.status != "paused" {
+		if err != nil || !automaticResumePlanned(run.autoResumeAt) || run.status != "paused" {
 			continue
 		}
 		name := ""

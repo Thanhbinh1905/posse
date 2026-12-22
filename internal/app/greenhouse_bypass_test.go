@@ -69,17 +69,17 @@ const parkedGreenhouseRun = `{"actions":["inspect","decide"],"decision":{"option
 
 func TestAutomaticResumeGraceKeepsLateResumeActive(t *testing.T) {
 	for _, tc := range []struct {
-		at             string
-		planned, valid bool
+		at   string
+		want bool
 	}{
-		{time.Now().Add(time.Minute).Format(time.RFC3339), true, true},
-		{time.Now().Add(-2 * time.Minute).Format(time.RFC3339), true, true},
-		{time.Now().Add(-10 * time.Minute).Format(time.RFC3339), false, true},
-		{"not-a-time", false, false},
+		{time.Now().Add(time.Minute).Format(time.RFC3339), true},
+		{time.Now().Add(-2 * time.Minute).Format(time.RFC3339), true},
+		{time.Now().Add(-10 * time.Minute).Format(time.RFC3339), false},
+		{"not-a-time", false},
+		{"", false},
 	} {
-		planned, valid := automaticResumePlanned(tc.at)
-		if planned != tc.planned || valid != tc.valid {
-			t.Errorf("automaticResumePlanned(%q) = %t, %t; want %t, %t", tc.at, planned, valid, tc.planned, tc.valid)
+		if got := automaticResumePlanned(tc.at); got != tc.want {
+			t.Errorf("automaticResumePlanned(%q) = %t; want %t", tc.at, got, tc.want)
 		}
 	}
 }
