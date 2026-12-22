@@ -301,6 +301,9 @@ func makePRObservation(task store.Task, pull *ghPullRequest, now time.Time) (sto
 	if pull.URL != task.PRURL {
 		return store.PRObservation{}, errors.New("GitHub response URL does not match the watched pull request")
 	}
+	if pull.BaseRefName == "" && strings.ToUpper(pull.State) != "MERGED" {
+		return store.PRObservation{}, errors.New("GitHub response omitted the pull request target branch")
+	}
 	state := strings.ToUpper(pull.State)
 	checks := checkSnapshot{State: "PENDING"}
 	cancelled := false

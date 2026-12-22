@@ -68,8 +68,9 @@ esac
 	memberWorktree := filepath.Join(f.task.WorktreePath, "worker")
 	head := strings.TrimSpace(gitTest(t, memberWorktree, "rev-parse", "HEAD"))
 	branch := strings.TrimSpace(gitTest(t, memberWorktree, "branch", "--show-current"))
+	targetBranch := "staging"
 	writeMR := func(mrState, pipeline string) {
-		mr := map[string]any{"web_url": "https://gitlab.com/group/worker/-/merge_requests/17", "state": mrState, "sha": head, "source_branch": branch, "target_branch": "staging", "source_project_id": 7, "target_project_id": 7, "detailed_merge_status": "mergeable", "head_pipeline": map[string]any{"status": pipeline}}
+		mr := map[string]any{"web_url": "https://gitlab.com/group/worker/-/merge_requests/17", "state": mrState, "sha": head, "source_branch": branch, "target_branch": targetBranch, "source_project_id": 7, "target_project_id": 7, "detailed_merge_status": "mergeable", "head_pipeline": map[string]any{"status": pipeline}}
 		if mrState == "merged" {
 			mr["merge_commit_sha"] = head
 		}
@@ -124,6 +125,33 @@ esac
 	if err := f.service.pollProjectPullRequests(context.Background(), f.db, f.project, f.config(), true); err != nil {
 		t.Fatal(err)
 	}
+	observation, err := f.db.LatestMemberPRObservation(context.Background(), f.task.ID, "worker")
+	if err != nil || observation.MergedInto != "staging" {
+		t.Fatalf("GitLab Workspace observation omitted its target: %#v %v", observation, err)
+	}
+	if _, err := f.db.ExecContext(context.Background(), `DELETE FROM inbox WHERE task_id=? AND kind='merge_ready'`, f.task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.ExecContext(context.Background(), `UPDATE deliveries SET merged_into='' WHERE task_id=?`, f.task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.service.raiseMergeReady(context.Background(), f.db, f.project); err != nil {
+		t.Fatal(err)
+	}
+	var ready int
+	if err := f.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM inbox WHERE task_id=? AND kind='merge_ready'`, f.task.ID).Scan(&ready); err != nil || ready != 0 {
+		t.Fatalf("target-less observation raised merge_ready: %d, %v", ready, err)
+	}
+	targetBranch = "release"
+	writeMR("opened", "success")
+	if code := f.run("merge", "t1", "--execute", "--user-approved", "merge both"); code != 0 || !strings.Contains(f.out.String(), "pull request targets release, not staging") {
+		t.Fatalf("wrong-target GitLab MR was not refused clearly: %d %s", code, f.out.String())
+	}
+	if calls, err := os.ReadFile(log); err != nil || strings.Contains(string(calls), "mr merge") {
+		t.Fatalf("wrong-target GitLab MR reached forge merge: %q %v", calls, err)
+	}
+	targetBranch = "staging"
+	writeMR("opened", "success")
 	t.Setenv("POSSE_TEST_GLAB_MERGE_CONFIRMS", "1")
 	t.Setenv("POSSE_TEST_GLAB_MERGE_COMMIT", head)
 	if code := f.run("merge", "t1", "--execute", "--user-approved", "merge both"); code != 0 {

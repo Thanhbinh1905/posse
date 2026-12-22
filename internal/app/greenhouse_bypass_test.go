@@ -29,7 +29,7 @@ func (f *prMergeFixture) observe(t *testing.T, checks checkSnapshot) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.db.RecordPRObservation(context.Background(), store.PRObservation{ProjectID: f.project.ID, TaskID: task.ID, PRURL: task.PRURL, HeadSHA: f.headSHA, State: "OPEN", Checks: marshalJSON(checks), Review: "APPROVED", Mergeable: "MERGEABLE", ObservedAt: time.Now().UnixMilli()}, store.PRObservationEffect{}, task); err != nil {
+	if _, err := f.db.RecordPRObservation(context.Background(), store.PRObservation{ProjectID: f.project.ID, TaskID: task.ID, PRURL: task.PRURL, HeadSHA: f.headSHA, State: "OPEN", Checks: marshalJSON(checks), Review: "APPROVED", Mergeable: "MERGEABLE", MergedInto: "main", ObservedAt: time.Now().UnixMilli()}, store.PRObservationEffect{}, task); err != nil {
 		t.Fatal(err)
 	}
 }
