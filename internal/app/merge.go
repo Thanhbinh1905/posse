@@ -534,8 +534,7 @@ func (s *Service) closeTask(ctx *axi.Context, args []string) error {
 			keepBranch := parsed.Bool("keep-branch")
 			return raiseDiscardDecision(ctx.Context, db, project, task, work, keepBranch)
 		}
-		keepBranch := parsed.Bool("keep-branch")
-		result, err := s.teardownTask(ctx.Context, db, project, cfg, task, true, quote, teardownOptions{keepBranch: &keepBranch})
+		result, err := s.teardownTask(ctx.Context, db, project, cfg, task, true, quote, teardownOptions{keepBranch: keepBranchOption(parsed)})
 		if err != nil {
 			return err
 		}
@@ -571,8 +570,7 @@ func (s *Service) closeTask(ctx *axi.Context, args []string) error {
 	if inPlace && !task.Done() {
 		preserveQuote = quote
 	}
-	keepBranch := parsed.Bool("keep-branch")
-	result, _, err := s.teardownTaskAndWait(ctx.Context, db, project, cfg, task, preserveQuote, teardownOptions{keepBranch: &keepBranch})
+	result, _, err := s.teardownTaskAndWait(ctx.Context, db, project, cfg, task, preserveQuote, teardownOptions{keepBranch: keepBranchOption(parsed)})
 	if cli.Is(err, "teardown_in_progress") {
 		return ctx.Print(axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: "teardown_in_progress"}})
 	}
@@ -618,6 +616,14 @@ func reportedTask(task store.Task) bool {
 type teardownOptions struct {
 	keepBranch       *bool
 	keepPullRequests bool
+}
+
+func keepBranchOption(parsed parsedArgs) *bool {
+	if _, specified := parsed.Flags["keep-branch"]; !specified {
+		return nil
+	}
+	keepBranch := parsed.Bool("keep-branch")
+	return &keepBranch
 }
 
 func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, task store.Task, discardable bool, quote string, options ...teardownOptions) (result teardownResult, returnErr error) {
