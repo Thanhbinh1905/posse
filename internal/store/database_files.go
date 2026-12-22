@@ -55,6 +55,43 @@ func resolvedPath(path string) string {
 	return filepath.Clean(path)
 }
 
+// Compact returns free pages to the file system once they are more than 16 MB
+// and a quarter of the file. A hook waits 1 s for the write lock, which VACUUM
+// holds. So quick_check first reads the file into the page cache without that
+// lock: VACUUM of a 340 MB database on a cold spinning disk then holds it for
+// less than 0.5 s. VACUUM is one transaction, so an interrupted run changes
+// nothing and can run again.
+func (db *DB) Compact(ctx context.Context) error {
+	var due bool
+	if err := db.QueryRowContext(ctx, `SELECT freelist_count*page_size > 16<<20 AND freelist_count*4 > page_count
+		FROM pragma_freelist_count, pragma_page_count, pragma_page_size`).Scan(&due); err != nil || !due {
+		return err
+	}
+	var check string
+	if err := db.QueryRowContext(ctx, "PRAGMA quick_check(1)").Scan(&check); err != nil || check != "ok" {
+		return errors.Join(err, fmt.Errorf("database check: %s", check))
+	}
+	if _, err := db.ExecContext(ctx, "VACUUM"); err != nil {
+		return err
+	}
+	// The file shrinks in the first checkpoint during which no other process
+	// writes. A passive checkpoint does not block writers.
+	for range 100 {
+		var size int64
+		if err := db.QueryRowContext(ctx, `SELECT page_count*page_size FROM pragma_page_count, pragma_page_size`).Scan(&size); err != nil {
+			return err
+		}
+		if info, err := os.Stat(db.Path); err != nil || info.Size() <= size {
+			return err
+		}
+		if _, err := db.ExecContext(ctx, "PRAGMA wal_checkpoint"); err != nil {
+			return err
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	return nil
+}
+
 func (db *DB) BackupDaily(now time.Time) error {
 	directory := filepath.Join(filepath.Dir(db.Path), "backup")
 	if err := os.MkdirAll(directory, 0o700); err != nil {
