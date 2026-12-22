@@ -86,11 +86,12 @@ A Task can show several postures at once. `posse status` lists them in the order
 - the Review verdict, for a Review Task;
 - the files to keep with the Report: `report.md` plus each `--file`.
 
-Posse attaches facts to the declaration and does not refuse because of them:
+Posse attaches facts to the declaration and does not refuse because of them. It reads a base branch name in the Sandbox as the local branch, or `origin/<base>` when the local branch is missing:
 
 | Fact | Rule |
 |---|---|
 | `no_commits` | Change Task and every member head equals its base |
+| `base_unknown` | the Sandbox has neither the base branch nor `origin/<base>`; `posse status` reports it too, and Posse keeps the Task as possibly holding work |
 | `uncommitted_changes` | a member worktree has changes outside `.gitignore` |
 | `no_pr` | `pr` or `greenhouse` delivery and a member with commits has no open PR |
 | `pr_head_differs` | an open PR head differs from the declared head |
@@ -307,6 +308,7 @@ An idle home (no active Task, no open PR) does steps 1 and 2 only, one indexed S
 - **Fresh worktree.** `git worktree add` from the mirror puts each Task in `<home>/tasks/<project>/t<seq>/<member>/`. Nothing is reused. A Workspace Task gets one worktree per member it selects, each from its own mirror. The Worker never writes the User's repository: its refs, `packed-refs` and index stay untouched.
 - **Task directory.** `<home>/tasks/<project>/t<seq>/` holds the worktrees, `harness/` (the harness's own state: `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `PI_CODING_AGENT_DIR`, OpenCode data), and `tmp/` (`TMPDIR`).
 - **Task files.** While a Task runs, `<home>/projects/<project>/tasks/t<seq>/` holds `launch.md` (Worker launch and relaunch), `events/` (harness event collection), `inputs/` (paths referenced by the launch instructions), and `agent-launch.sh` (Herdr launch). `tasks.plan_json` stores the admitted Brief and inputs; `posse status tN` and `posse brief` read the Brief there. On close, `task_files` stores `report.md`, listed files and discard bundles. `posse status tN` reads the Report and lists attachments; Report Review admission reads the sealed Report and attachments. The daemon deletes archived files after `retention` (default 90 days).
+- **Get a saved file back.** `posse status tN --file <path> > <file>` writes one `task_files` entry byte for byte and refuses a path that is not listed, naming the listed ones. After a discard, the close output and `posse status tN` print one command per saved bundle, labelled with its repository. Each command saves the bundle, fetches it in that repository and creates the Task branch; it refuses when the branch already exists. A bundle that matches no repository gets the save command only.
 - **Landlock is the only confinement.** `posse _confine` applies Landlock and then executes the harness. Writable paths: the Task directory, the Task's kept-files directory, the mirrors the Task uses, `<home>/cache/`, the `posse.db` files, `/dev/null`, `/dev/tty`, `/dev/ptmx` and `/dev/pts`. Everything stays readable, and the network is open. Posse has no command guard. A push to the Task branch is harmless, because I1 merges only the declared head.
 - **Push hook.** Each mirror gets a `pre-push` hook that Posse writes, about 30 lines, shared by every worktree of that mirror. It refuses a push to the member's target branch or default branch. It guards against accidents, not intent: `git push --no-verify` bypasses it, and the Worker can write the mirror. Forge branch protection is the real control. `posse up` prints one warning line when the default branch is unprotected and the forge can report it.
 - **One scope per Task.** The pane command is `systemd-run --user --scope --unit posse-<sha(home)[:12]>-<project>-t<seq> --collect -- posse _confine <spec> <harness> <args>`. Close runs `systemctl --user stop` on that unit, so every process the Worker started dies with it, daemons included. Without a user manager, Posse kills the pane's process group instead.

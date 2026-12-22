@@ -119,6 +119,14 @@ func TestGreenhouseWorkerProtocolFetchesRemoteTargetAndDiscardsMismatchedRun(t *
 	if strings.Contains(protocol, "--target release ") {
 		t.Fatalf("Greenhouse Worker protocol still targets the local branch:\n%s", protocol)
 	}
+	for _, want := range []string{
+		"put the before/after proof in one PR comment",
+		"Never edit the PR text that Greenhouse wrote",
+	} {
+		if !strings.Contains(protocol, want) {
+			t.Errorf("Greenhouse Worker protocol does not contain %q:\n%s", want, protocol)
+		}
+	}
 }
 
 func TestWorkspaceGreenhouseWorkerProtocolUsesBriefTitle(t *testing.T) {
@@ -149,6 +157,14 @@ func TestWorkspaceGreenhouseWorkerProtocolUsesBriefTitle(t *testing.T) {
 	}
 	if strings.Contains(protocol, "--pr <member>=<delivery.pr_url>") {
 		t.Fatalf("workspace Greenhouse protocol asks for a PR URL Posse reads itself:\\n%s", protocol)
+	}
+	for _, want := range []string{
+		"put the before/after proof in one PR comment",
+		"Never edit the PR text that Greenhouse wrote",
+	} {
+		if !strings.Contains(protocol, want) {
+			t.Errorf("workspace Greenhouse protocol does not contain %q:\\n%s", want, protocol)
+		}
 	}
 
 	brief.Repos = []string{"posse"}
@@ -860,7 +876,7 @@ func TestStartDeliveryLeavesGreenhouseMirrorHookFree(t *testing.T) {
 	for _, delivery := range []string{"greenhouse", "pr"} {
 		t.Run(delivery, func(t *testing.T) {
 			f := newStartFixture(t)
-			if _, err := config.SetFile(config.ConfigPath(f.home, f.project.Name), "delivery", "greenhouse", true); err != nil {
+			if err := os.WriteFile(config.ConfigPath(f.home, f.project.Name), []byte("delivery = \"greenhouse\"\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			origin := filepath.Join(filepath.Dir(f.repo), "origin.git")
@@ -905,7 +921,7 @@ func TestStartDeliveryLeavesGreenhouseMirrorHookFree(t *testing.T) {
 
 func TestStartRejectsGreenhouseRepositoryHazardBeforeAllocatingResources(t *testing.T) {
 	f := newStartFixture(t)
-	if _, err := config.SetFile(config.ConfigPath(f.home, f.project.Name), "delivery", "greenhouse", true); err != nil {
+	if err := os.WriteFile(config.ConfigPath(f.home, f.project.Name), []byte("delivery = \"greenhouse\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	gitTest(t, f.repo, "remote", "add", "origin", "https://github.com/acme/shop.git")

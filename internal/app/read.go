@@ -639,27 +639,15 @@ func addTaskDetails(ctx context.Context, db *store.DB, home string, project stor
 	return nil
 }
 
-func briefSection(body, heading string) string {
-	var section []string
-	inside := false
-	for _, line := range strings.Split(body, "\n") {
-		if title, found := strings.CutPrefix(line, "## "); found {
-			inside = strings.TrimSpace(title) == heading
-			continue
-		}
-		if inside {
-			section = append(section, line)
-		}
-	}
-	return strings.TrimSpace(strings.Join(section, "\n"))
-}
-
 func (s *Service) taskStatus(ctx *axi.Context, args []string) error {
-	parsed, err := parseArgs("status", args, map[string]flagSpec{"all": {boolean: true}, "full": {boolean: true}})
+	parsed, err := parseArgs("status", args, map[string]flagSpec{"all": {boolean: true}, "file": {}, "full": {boolean: true}})
 	if err != nil {
 		return err
 	}
 	if len(parsed.Positionals) == 0 {
+		if _, found := parsed.Flags["file"]; found {
+			return axi.Usage("status --file requires a Task id")
+		}
 		return s.projectStatus(ctx, parsed)
 	}
 	if len(parsed.Positionals) != 1 || parsed.Bool("all") {
@@ -682,6 +670,9 @@ func (s *Service) taskStatus(ctx *axi.Context, args []string) error {
 	task, err := s.currentTask(ctx.Context, db, project, parsed.Positionals[0])
 	if err != nil {
 		return err
+	}
+	if parsed.Flags["file"] != "" {
+		return writeTaskFile(ctx, db, task, parsed.Flags["file"])
 	}
 	loadConfig := config.Load
 	if workerReadOnly {
@@ -918,6 +909,9 @@ func (s *Service) taskStatus(ctx *axi.Context, args []string) error {
 				return err
 			}
 			noChange = work == ""
+			if strings.HasPrefix(work, "Task base ref is unknown:") {
+				view["unknown_facts"] = []string{"base_unknown"}
+			}
 		}
 		if noChange {
 			help = append(help, "Run `posse close "+commandName+"` to finish this Task; it has no change to deliver")
@@ -928,6 +922,11 @@ func (s *Service) taskStatus(ctx *axi.Context, args []string) error {
 	if reportedTask(task) {
 		help = append(help, "Run `posse close "+commandName+"` to finish this reported Research or Review Task")
 	}
+	recovery, err := discardRecoveryHelp(ctx.Context, db, project, task)
+	if err != nil {
+		return err
+	}
+	help = append(help, recovery...)
 	if task.Declared == "ask" {
 		help = append(help, "Run `posse send "+commandName+" <message>` to answer or steer this Worker")
 	}

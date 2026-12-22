@@ -25,7 +25,7 @@ Direct home upgrades are supported from v0.33.0. Update homes from an older rele
 ## Delegate your first task
 
 1. Create a new Herdr workspace: press `Ctrl+B`, then `Shift+N`.
-2. In the new workspace's shell, change to your Git repository and run `posse up`. If Posse has not registered the Project, it shows what it found and asks before registering it. You should then see the Lead in this workspace.
+2. In the new workspace's shell, change to your Git repository and run `posse up`. If Posse has not registered the Project, it shows what it found and asks before registering it. You should then see the Lead in this workspace. The Lead resumes its last conversation when that conversation exists for the same agent; otherwise, it starts a new one.
 3. Tell the Lead what outcome you want, for example: "Fix the CSV export bug; open a PR, don't merge." When the Lead starts a Worker, you should see it in a tab. The Worker uses a separate Git worktree.
 
 To create the workspace from a Herdr shell instead, run `herdr workspace create --cwd /path/to/your/repository --focus`. Then run `posse up` in a shell in the new workspace. `posse down` refuses while Tasks remain and names each one with what it waits for.
