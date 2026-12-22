@@ -73,19 +73,31 @@ func taskCheckoutBase(ctx context.Context, root string, task store.Task, member,
 
 var errSandboxTargetMissing = errors.New("target ref is missing in the Sandbox")
 
-func sandboxTargetRef(ctx context.Context, worktree, target string) (string, error) {
+func sandboxTargetRefs(ctx context.Context, worktree, target string) ([]string, error) {
 	refs := []string{"refs/heads/" + target, "refs/remotes/origin/" + target}
 	if strings.HasPrefix(target, "refs/") || len(target) >= 40 && strings.Trim(target, "0123456789abcdef") == "" {
 		refs = []string{target}
 	}
+	existing := make([]string, 0, len(refs))
 	for _, ref := range refs {
 		if _, err := gitOutput(ctx, worktree, "rev-parse", "--verify", "--quiet", ref+"^{commit}"); err == nil {
-			return ref, nil
+			existing = append(existing, ref)
 		} else if !gitRefMissing(err) {
-			return "", err
+			return nil, err
 		}
 	}
-	return "", fmt.Errorf("%w: %s", errSandboxTargetMissing, target)
+	if len(existing) == 0 {
+		return nil, fmt.Errorf("%w: %s", errSandboxTargetMissing, target)
+	}
+	return existing, nil
+}
+
+func sandboxTargetRef(ctx context.Context, worktree, target string) (string, error) {
+	refs, err := sandboxTargetRefs(ctx, worktree, target)
+	if err != nil {
+		return "", err
+	}
+	return refs[0], nil
 }
 
 func defaultBranchBase(ctx context.Context, project store.Project) (string, error) {

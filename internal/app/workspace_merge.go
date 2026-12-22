@@ -141,15 +141,23 @@ func (s *Service) removeWorkspaceBranches(ctx context.Context, db *store.DB, pro
 			memberProject.Root, memberProject.DefaultBranch, memberProject.Kind = target.Root, target.DefaultBranch, store.ProjectKindRepo
 			memberTask := task
 			memberTask.TargetBranch = repo.TargetBranch
-			targetRef := "refs/heads/" + taskTargetBranch(memberProject, memberTask)
 			if repo.MergeMode != "local" {
-				var targetErr error
-				targetRef, targetErr = taskTargetRef(ctx, memberProject, memberTask)
-				if targetErr != nil {
+				if _, targetErr := taskTargetRef(ctx, memberProject, memberTask); targetErr != nil {
 					continue
 				}
 			}
-			if _, mergeErr := gitOutput(ctx, target.Root, "merge-base", "--is-ancestor", ref, targetRef); mergeErr != nil {
+			targetRefs, targetErr := sandboxTargetRefs(ctx, target.Root, taskTargetBranch(memberProject, memberTask))
+			if targetErr != nil {
+				continue
+			}
+			contained := false
+			for _, targetRef := range targetRefs {
+				if _, mergeErr := gitOutput(ctx, target.Root, "merge-base", "--is-ancestor", ref, targetRef); mergeErr == nil {
+					contained = true
+					break
+				}
+			}
+			if !contained {
 				// Squash and rebase merges need not contain the branch ref. Delete
 				// only the exact gated head that the recorded PR delivered.
 				if repo.State != store.TaskRepoMerged || repo.MergedRef == "" || repo.GatedSHA != sha {
