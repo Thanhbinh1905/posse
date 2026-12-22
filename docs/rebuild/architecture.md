@@ -164,7 +164,7 @@ Claude Code 2.1.345 ran as a TUI in a pane of an isolated Herdr 0.9.1 server, wi
 The other harnesses were checked against their installed code, not live:
 
 - **Codex 0.169.0.** The binary embeds hook input schemas for `SessionStart`, `SessionEnd`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PermissionRequest`, `Stop` (with `last_assistant_message`), `SubagentStart`, `SubagentStop`, `PreCompact` and `PostCompact`, plus `notify` with `agent-turn-complete`. The User's `~/.codex/hooks.json` runs `Stop` and `PermissionRequest` hooks today. A live run was not possible: an isolated `CODEX_HOME` asks for a sign-in, and this Task did not copy credentials.
-- **Pi 1.7.0.** `dist/core/extensions/types.d.ts` defines the events in the table. Herdr's own Pi integration (v9) and Posse's Lead extension subscribe to `agent_start` and `agent_settled` on this machine. Pi did not start inside this Worker's Landlock, because it takes a lock on `~/.pi/agent/trust.json`.
+- **Pi 1.7.0.** `dist/core/extensions/types.d.ts` defines the events in the table. Herdr's own Pi integration (v9) and Posse's Lead extension subscribe to `agent_start` and `agent_settled` on this machine. Pi did not start inside this Worker's Landlock, because it takes a lock on `~/.pi/agent/trust.json`. Herdr reports a starting Pi as `idle` before Pi reads its input. Posse types the first prompt once Pi's Herdr integration reports a state, which `agent.get` shows as `screen_detection_skipped`. If no report arrives within 90 seconds, or 30 seconds without the integration, Posse types the prompt anyway. If Pi then does not start working, `harness_unavailable` says that Pi never reported ready.
 - **OpenCode 1.18.35.** The binary defines `session.status` as `idle | busy | retry{attempt, message, next}`, plus `session.idle`, `session.error`, `permission.asked`, `question.asked`, `server.instance.disposed`, and the plugin hooks `tool.execute.before` and `tool.execute.after`.
 
 W3.2 must repeat the live check for Codex, Pi and OpenCode inside its E2E test, and confirm the `skill` row for those three, which is a design choice and was not observed.
@@ -351,7 +351,7 @@ The daemon also removes Task directories with no matching Task row and removes t
 - **Merge.** `posse merge tN` writes a `merge` action, then checks, for each member that has commits:
   1. a current done exists (I1);
   2. the PR head equals the declared head (I1);
-  3. for `pr` and `greenhouse`, required checks are green at that head; for `greenhouse`, the Greenhouse run of that head also reached ci-ready, read through Greenhouse's AXI interface (I1, "passed delivery");
+  3. for `pr` and `greenhouse`, required checks are green at that head; for `greenhouse`, the Greenhouse run of that head also reached ci-ready, read through Greenhouse's AXI interface (I1, "passed delivery"). A settled or parked run that did not reach ci-ready can be bypassed only by a `merge` Decision that names the run's status and open P0/P1 findings. The User answers it under both `autonomy.merge` values, for the current done and that exact text. When Greenhouse answers but has no run for the Task, the Decision says that Greenhouse did not review the PR. When Posse cannot read Greenhouse, the merge is refused and can be retried. A PR without CI cannot bypass Greenhouse;
   4. the latest verdict of a Review Task with `review_of: tN` is not `changes_requested` (I1);
   5. `autonomy.merge = auto`, or an answered `merge` Decision approves these exact heads (I5).
 

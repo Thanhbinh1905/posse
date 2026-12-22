@@ -45,6 +45,7 @@ type Service struct {
 	maintenanceWG        sync.WaitGroup
 	teardownMu           sync.Mutex
 	teardowns            map[string]chan struct{}
+	unreportedPi         sync.Map // pane ID to the readiness limit Pi missed
 	taskContainmentSetup func(context.Context, store.Task, string) error
 	checkQueuedBranch    func(context.Context, *store.DB, store.Project, string, []taskMember) error
 	// DetachQueuedLaunch runs each queued Task start in its own session. The
