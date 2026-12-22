@@ -71,7 +71,7 @@ func taskCheckoutBase(ctx context.Context, root string, task store.Task, member,
 	return commit, nil
 }
 
-var errSandboxTargetMissing = errors.New("Sandbox target ref is missing")
+var errSandboxTargetMissing = errors.New("target ref is missing in the Sandbox")
 
 func sandboxTargetRef(ctx context.Context, worktree, target string) (string, error) {
 	refs := []string{"refs/heads/" + target, "refs/remotes/origin/" + target, target}
