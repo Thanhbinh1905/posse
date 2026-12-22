@@ -63,18 +63,24 @@ func TestApprovalWaitNoticeRequiresOpenPrompt(t *testing.T) {
 		t.Fatalf("open prompt raised %d approval Notices, want 1", got)
 	}
 
-	reportAgent("working")
-	f.ok(t, task.Worktree, workerEnv, "_event", "claude", "UserPromptSubmit", `{}`)
-	f.ok(t, task.Worktree, workerEnv, "_event", "claude", "PermissionRequest", `{}`)
-	backdateApproval()
-	reportAgent("blocked")
-	runWatchPass(t, f.binary, f.repo, f.leadEnv)
-	if got := count(); got != 2 {
-		t.Fatalf("second open prompt raised %d approval Notices, want 2", got)
+	for i, prompt := range []struct{ source, event string }{
+		{"claude", "PermissionRequest"},
+		{"codex", "PermissionRequest"},
+		{"pi", "ui_prompt_start"},
+	} {
+		reportAgent("working")
+		f.ok(t, task.Worktree, workerEnv, "_event", "claude", "UserPromptSubmit", `{}`)
+		f.ok(t, task.Worktree, workerEnv, "_event", prompt.source, prompt.event, `{}`)
+		backdateApproval()
+		reportAgent("blocked")
+		runWatchPass(t, f.binary, f.repo, f.leadEnv)
+		if got, want := count(), i+2; got != want {
+			t.Fatalf("%s open prompt raised %d approval Notices, want %d", prompt.source, got, want)
+		}
 	}
 	runWatchPass(t, f.binary, f.repo, f.leadEnv)
-	if got := count(); got != 2 {
-		t.Fatalf("repeated pass raised %d approval Notices, want 2", got)
+	if got := count(); got != 4 {
+		t.Fatalf("repeated pass raised %d approval Notices, want 4", got)
 	}
 }
 
