@@ -183,7 +183,11 @@ func (s *Service) taskHarnessUnconfined(ctx context.Context, task store.Task, pa
 		if !slices.Contains(environment, "POSSE_TASK_ID="+task.ContainmentMarker) {
 			return true, nil
 		}
-		home, err := realDirectory(s.Home)
+		configuredHome, err := s.homePath()
+		if err != nil {
+			return false, fmt.Errorf("resolve Posse home for Worker process %d: %w", process.PID, err)
+		}
+		home, err := realDirectory(configuredHome)
 		if err != nil {
 			return false, fmt.Errorf("resolve Posse home for Worker process %d: %w", process.PID, err)
 		}
