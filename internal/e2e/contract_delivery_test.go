@@ -13,7 +13,7 @@ func TestContractCoreLoopLocal(t *testing.T) {
 	t.Parallel()
 	f := newContractFixture(t, "local")
 	task := f.start(t, "t1", "change", "")
-	head := f.commit(t, task, "local.txt")
+	f.commit(t, task, "local.txt")
 	gitTest(t, f.env, task.Worktree, "commit", "--amend", "--allow-empty", "-m", "Add local.txt\n\nCo-Authored-By: Claude <noreply@anthropic.com>")
 	attributedHead := f.head(t, task.Worktree, "HEAD")
 	if out, err := f.command(t, task.Worktree, f.workerEnv(t, task), "signal", "done", "Contract result"); err == nil || !strings.Contains(out, "refusing to deliver") || !strings.Contains(out, attributedHead[:7]) || !strings.Contains(out, "Co-Authored-By: Claude") || !strings.Contains(out, "deliver it again as before, then retry the command") {
@@ -23,7 +23,7 @@ func TestContractCoreLoopLocal(t *testing.T) {
 		t.Fatalf("attributed commit was recorded as done: %+v", task)
 	}
 	gitTest(t, f.env, task.Worktree, "commit", "--amend", "-m", "Add local.txt without agent credit")
-	head = f.head(t, task.Worktree, "HEAD")
+	head := f.head(t, task.Worktree, "HEAD")
 	f.done(t, task)
 	f.state(t, "t1", "done")
 	f.ok(t, f.repo, f.leadEnv, "merge", "t1")
