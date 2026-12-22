@@ -377,6 +377,9 @@ func (s *Service) confirmPrompt(ctx context.Context, paneID, text string, send f
 	if promptVisible {
 		message = fmt.Sprintf("the launch prompt remained visible, but the agent did not start working after %d attempts: %v", launchPromptAttempts, lastErr)
 	}
+	if limit, late := s.unreportedPi.Load(paneID); late {
+		message += fmt.Sprintf("; Pi never reported ready within %v", limit)
+	}
 	return cli.Fail("harness_unavailable", message, "Inspect the agent pane in Herdr, then retry").WithRetry(true)
 }
 
