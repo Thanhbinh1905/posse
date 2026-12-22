@@ -43,12 +43,7 @@ func observeLeadAgent(ctx context.Context, db *store.DB, project store.Project, 
 }
 
 func claudeLeadSessionExists(session string) bool {
-	if filepath.IsAbs(session) {
-		session = strings.TrimSuffix(filepath.Base(session), ".jsonl")
-	}
-	if session == "" || strings.ContainsAny(session, `/\*?[]`) {
-		return false
-	}
+	session = strings.TrimSuffix(filepath.Base(session), ".jsonl")
 	configDir := os.Getenv("CLAUDE_CONFIG_DIR")
 	if configDir == "" {
 		home, err := os.UserHomeDir()
@@ -57,11 +52,17 @@ func claudeLeadSessionExists(session string) bool {
 		}
 		configDir = filepath.Join(home, ".claude")
 	}
-	if _, err := os.ReadDir(filepath.Join(configDir, "projects")); err != nil {
+	projects := filepath.Join(configDir, "projects")
+	entries, err := os.ReadDir(projects)
+	if err != nil {
 		return !errors.Is(err, fs.ErrNotExist)
 	}
-	matches, err := filepath.Glob(filepath.Join(configDir, "projects", "*", session+".jsonl"))
-	return err == nil && len(matches) > 0
+	for _, entry := range entries {
+		if _, err := os.Stat(filepath.Join(projects, entry.Name(), session+".jsonl")); !entry.Type().IsRegular() && !errors.Is(err, fs.ErrNotExist) {
+			return true
+		}
+	}
+	return false
 }
 
 // restoreLeadAgent picks the kind and session for a restored Lead: the
