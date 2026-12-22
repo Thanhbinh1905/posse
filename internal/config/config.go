@@ -312,7 +312,6 @@ func Load(home, projectName string) (Config, error) {
 	return cfg, nil
 }
 
-// Default is the config of a home that sets nothing.
 func Default() (Config, error) {
 	cfg, err := configFromMaps("", nil, "", nil, "")
 	cfg.Files = nil

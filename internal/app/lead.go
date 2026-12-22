@@ -324,7 +324,6 @@ func (s *Service) upCore(ctx *axi.Context, parsed upArgs) error {
 		if cause == nil {
 			cause = err
 		}
-		// The agent opens without what the broken setting provides and says so.
 		if launch, err = s.prepareBareLeadLaunch(home, project, kind, cause); err != nil {
 			return err
 		}
@@ -389,7 +388,6 @@ func (s *Service) registerProject(ctx context.Context, home string, detected det
 	return err
 }
 
-// loadConfigOrDefault returns the built-in config beside the error of a broken one.
 func loadConfigOrDefault(home, project string) (config.Config, error) {
 	cfg, err := config.Load(home, project)
 	if err != nil {

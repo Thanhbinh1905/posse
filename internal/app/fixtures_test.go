@@ -165,19 +165,6 @@ func (h *upHarness) run(args ...string) int {
 	return cli.Run(args)
 }
 
-func assertLeadMetadataCall(t *testing.T, fake *herdr.Fake, paneID, harness string) {
-	t.Helper()
-	for _, call := range fake.Calls {
-		if call.Method != "pane.report_metadata" || call.Params["pane_id"] != paneID || call.Params["title"] != "Lead: shop" {
-			continue
-		}
-		if call.Params["display_agent"] == harness && call.Params["tokens"] == nil {
-			return
-		}
-	}
-	t.Fatalf("Lead metadata did not preserve its role and show harness %q: %#v", harness, fake.Calls)
-}
-
 func countNoticeKind(notices []store.Notice, kind string) int {
 	count := 0
 	for _, notice := range notices {
@@ -352,7 +339,6 @@ func newUpHarness(t *testing.T, root, cwd string) *upHarness {
 	return harness
 }
 
-// setUpLead runs the Lead setup as the agent `posse up` opened, then ends that agent.
 func (harness *upHarness) setUpLead(t *testing.T) int {
 	t.Helper()
 	for key, value := range harness.service.pendingLead.Env {
@@ -373,10 +359,6 @@ func outcomeCLI(t *testing.T, service *Service, wantCode int, args ...string) st
 		t.Fatalf("%v exit=%d want=%d:\n%s", args, code, wantCode, output)
 	}
 	return output
-}
-
-func paneBusy() error {
-	return &herdr.Error{Code: "agent_pane_busy", Message: "agent target pane w1:p1 is not an available shell"}
 }
 
 func updateBareMain(t *testing.T, fixture *prMergeFixture, filename, contents string) string {

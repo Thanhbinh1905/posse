@@ -97,8 +97,6 @@ func (s *Service) reopenedLead(ctx context.Context, db *store.DB, paneID string)
 	return store.Project{}, false
 }
 
-// isLeadPane reports whether pane carries the Project's Lead label or its
-// recorded agent session.
 func isLeadPane(ctx context.Context, db *store.DB, project store.Project, pane herdr.Pane) bool {
 	if pane.Label == leadPaneLabel(project.Name) {
 		return true

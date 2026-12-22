@@ -114,7 +114,6 @@ func (s *Service) setupProject(ctx context.Context, db *store.DB, setup leadSetu
 	return registerDetected(ctx, db, detected)
 }
 
-// leadReport collects what a Lead must tell the User but can work with.
 type leadReport struct {
 	unreachable []any
 	problems    []any
@@ -132,7 +131,6 @@ func (report *leadReport) add(step string, err error) {
 
 type leadOutcome struct {
 	project store.Project
-	// lead is the running Lead that keeps this agent an observer.
 	lead   herdr.Pane
 	report leadReport
 }
@@ -262,10 +260,6 @@ func (s *Service) labelLead(ctx context.Context, db *store.DB, project store.Pro
 			}
 		}
 	}
-	launches, err := db.LeadLaunches(ctx, project.ID)
-	if err != nil {
-		return err
-	}
 	for _, call := range []struct {
 		method string
 		params map[string]any
@@ -273,7 +267,7 @@ func (s *Service) labelLead(ctx context.Context, db *store.DB, project store.Pro
 		{"pane.rename", map[string]any{"pane_id": lead.PaneID, "label": label}},
 		{"workspace.rename", map[string]any{"workspace_id": lead.WorkspaceID, "label": leadWorkspaceLabel(project)}},
 		{"pane.report_metadata", leadDisplayMetadata(project, lead.PaneID, lead.Agent, "")},
-		{"agent.rename", map[string]any{"target": lead.PaneID, "name": leadAgentName(project.Name, launches)}},
+		{"agent.rename", map[string]any{"target": lead.PaneID, "name": leadAgentName(project.Name, project.LeadLaunches)}},
 	} {
 		if _, err := s.herdrCall(ctx, call.method, call.params); err != nil {
 			return err

@@ -96,26 +96,3 @@ func (a *promptExitAdapter) Call(ctx context.Context, method string, params map[
 	}
 	return result, err
 }
-
-type shellAfterInterruptAdapter struct{ *herdr.Fake }
-
-func (a *promptExitAdapter) Snapshot(ctx context.Context) (herdr.Snapshot, error) {
-	snapshot, err := a.Fake.Snapshot(ctx)
-	if err != nil || !a.exited {
-		return snapshot, err
-	}
-	for index := range snapshot.Panes {
-		snapshot.Panes[index].Agent = ""
-		snapshot.Panes[index].AgentStatus = "unknown"
-	}
-	return snapshot, nil
-}
-
-func (a shellAfterInterruptAdapter) Snapshot(context.Context) (herdr.Snapshot, error) {
-	snapshot := a.SnapshotValue
-	for index := range snapshot.Panes {
-		snapshot.Panes[index].Agent = ""
-		snapshot.Panes[index].AgentStatus = "unknown"
-	}
-	return snapshot, nil
-}

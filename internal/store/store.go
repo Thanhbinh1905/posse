@@ -1089,12 +1089,6 @@ func (db *DB) BindLead(ctx context.Context, project Project, lead LeadBinding) e
 	return tx.Commit()
 }
 
-func (db *DB) LeadLaunches(ctx context.Context, projectID int64) (int, error) {
-	var launches int
-	err := db.QueryRowContext(ctx, `SELECT lead_launches FROM projects WHERE id=?`, projectID).Scan(&launches)
-	return launches, err
-}
-
 func (db *DB) ClearLead(ctx context.Context, projectID int64) error {
 	if _, err := db.ExecContext(ctx, `UPDATE projects SET lead_pane_id='',lead_label='',lead_absent_since=0 WHERE id=?`, projectID); err != nil {
 		return err
@@ -1143,13 +1137,6 @@ func (db *DB) ClearDownProjectLead(ctx context.Context, projectID int64) error {
 
 func (db *DB) SetProjectLead(ctx context.Context, projectID int64, workspaceID, paneID, label string) error {
 	return db.queries.SetProjectLead(ctx, dbgen.SetProjectLeadParams{HerdrWorkspaceID: workspaceID, LeadPaneID: paneID, LeadLabel: label, LastActivityAt: time.Now().UnixMilli(), ID: projectID})
-}
-
-func (db *DB) SetProjectWorkspace(ctx context.Context, projectID int64, workspaceID string) error {
-	if _, err := db.ExecContext(ctx, `UPDATE projects SET herdr_workspace_id=?,lead_pane_id='',lead_label='',lead_absent_since=0 WHERE id=?`, workspaceID, projectID); err != nil {
-		return err
-	}
-	return nil
 }
 
 func (db *DB) MoveProject(ctx context.Context, projectID int64, newRoot, defaultBranch string) error {

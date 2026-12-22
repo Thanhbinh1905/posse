@@ -42,7 +42,6 @@ func pendingFixture(t *testing.T) (string, store.Project, store.Decision) {
 	return home, project, decision
 }
 
-// leadHerdr shows the recorded Lead running in its pane.
 func leadHerdr() *herdr.Fake {
 	fake := herdr.NewFake()
 	fake.SnapshotValue = herdr.Snapshot{Panes: []herdr.Pane{{PaneID: "w1:p1", WorkspaceID: "w1", Label: "posse:shop:lead", Agent: "pi", AgentStatus: "working"}}}

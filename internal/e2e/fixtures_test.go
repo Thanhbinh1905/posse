@@ -227,9 +227,6 @@ func (h *intentCLIHarness) newProject(t *testing.T, name string) *intentProjectF
 	}
 	project, err := db.CreateProject(context.Background(), name, repo, "main")
 	if err == nil {
-		err = db.SetProjectWorkspace(context.Background(), project.ID, workspace.Workspace.WorkspaceID)
-	}
-	if err == nil {
 		err = db.SetProjectLead(context.Background(), project.ID, workspace.Workspace.WorkspaceID, workspace.RootPane.PaneID, "posse:"+name+":lead")
 	}
 	closeErr := db.Close()
