@@ -74,8 +74,21 @@ type reviewComment struct {
 }
 
 type reviewCommentCursor struct {
-	ID string `json:"id,omitempty"`
-	At string `json:"at,omitempty"`
+	ID  string   `json:"id,omitempty"`
+	At  string   `json:"at,omitempty"`
+	IDs []string `json:"ids,omitempty"`
+}
+
+func advanceReviewCommentCursor(cursor *reviewCommentCursor, comment reviewComment) {
+	if comment.ID == "" || comment.CreatedAt == "" {
+		return
+	}
+	if comment.CreatedAt > cursor.At {
+		*cursor = reviewCommentCursor{ID: comment.ID, At: comment.CreatedAt, IDs: []string{comment.ID}}
+	} else if comment.CreatedAt == cursor.At {
+		cursor.ID = comment.ID
+		cursor.IDs = append(cursor.IDs, comment.ID)
+	}
 }
 
 type checkSnapshot struct {
@@ -398,9 +411,7 @@ func makePRObservation(task store.Task, pull *ghPullRequest, now time.Time) (sto
 	}
 	checks.PRAuthor = pull.Author.Login
 	for _, comment := range checks.Comments {
-		if comment.ID != "" && comment.CreatedAt >= checks.LastComment.At {
-			checks.LastComment = reviewCommentCursor{ID: comment.ID, At: comment.CreatedAt}
-		}
+		advanceReviewCommentCursor(&checks.LastComment, comment)
 	}
 	return store.PRObservation{
 		ProjectID: task.ProjectID, TaskID: task.ID, PRURL: task.PRURL,
@@ -437,10 +448,15 @@ func prObservationEffectSince(project store.Project, task store.Task, current, p
 	effect := store.PRObservationEffect{}
 	checks := decodeChecks(current.Checks)
 	previousCursor := decodeChecks(previous.Checks).LastComment
+	seenAtCursor := map[string]bool{previousCursor.ID: true}
+	for _, id := range previousCursor.IDs {
+		seenAtCursor[id] = true
+	}
 	var newComments []reviewComment
 	if previous.ID != 0 {
 		for _, comment := range checks.Comments {
-			if comment.ID != "" && comment.CreatedAt > previousCursor.At && comment.Author.Login != "" && !strings.EqualFold(comment.Author.Login, checks.PRAuthor) && comment.Author.Type == "User" {
+			isNew := comment.CreatedAt > previousCursor.At || comment.CreatedAt == previousCursor.At && !seenAtCursor[comment.ID]
+			if comment.ID != "" && isNew && comment.Author.Login != "" && !strings.EqualFold(comment.Author.Login, checks.PRAuthor) && comment.Author.Type == "User" {
 				newComments = append(newComments, comment)
 			}
 		}
@@ -514,8 +530,19 @@ func (s *Service) applyPRObservation(ctx context.Context, db *store.DB, project 
 	currentChecks, previousChecks := decodeChecks(observation.Checks), decodeChecks(previous.Checks)
 	if previousChecks.LastComment.At > currentChecks.LastComment.At {
 		currentChecks.LastComment = previousChecks.LastComment
-		observation.Checks = marshalJSON(currentChecks)
+	} else if previousChecks.LastComment.At == currentChecks.LastComment.At {
+		seen := make(map[string]bool, len(currentChecks.LastComment.IDs))
+		for _, id := range currentChecks.LastComment.IDs {
+			seen[id] = true
+		}
+		for _, id := range append(previousChecks.LastComment.IDs, previousChecks.LastComment.ID) {
+			if id != "" && !seen[id] {
+				currentChecks.LastComment.IDs = append(currentChecks.LastComment.IDs, id)
+				seen[id] = true
+			}
+		}
 	}
+	observation.Checks = marshalJSON(currentChecks)
 	effect := prObservationEffectSince(project, pr.task, observation, previous)
 	currentChecks.Comments = nil
 	observation.Checks = marshalJSON(currentChecks)

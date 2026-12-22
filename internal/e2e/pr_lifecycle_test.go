@@ -97,6 +97,7 @@ func TestPRWatchNotifiesNewReviewCommentsOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	task := fixture.startAndComplete(t, brief, "t1")
+	stopBackgroundWatch(t, fixture)
 	head := strings.TrimSpace(gitTest(t, fixture.env, fixture.remote, "rev-parse", "refs/heads/posse/t1"))
 	fixture.writeGraphQL(t, "pr1", "OPEN", "SUCCESS", "APPROVED", "MERGEABLE", "", head)
 	state, err := os.ReadFile(fixture.ghState)
@@ -128,14 +129,15 @@ func TestPRWatchNotifiesNewReviewCommentsOnce(t *testing.T) {
 	}) {
 		t.Fatal("PR watch did not persist the preexisting comment cursor")
 	}
+	sameTimestamp := time.Now().UTC().Format(time.RFC3339)
 	pull["comments"] = map[string]any{"nodes": []any{
 		oldComment,
-		map[string]any{"id": "IC_3", "body": "Author comment must be ignored", "createdAt": time.Now().UTC().Format(time.RFC3339Nano), "author": map[string]any{"login": "pr-author", "__typename": "User"}, "url": task.PRURL + "#author"},
-		map[string]any{"id": "IC_4", "body": "Bot comment must be ignored", "createdAt": time.Now().UTC().Format(time.RFC3339Nano), "author": map[string]any{"login": "automation", "__typename": "Bot"}, "url": task.PRURL + "#bot"},
-		map[string]any{"id": "IC_5", "body": "Please fix this edge case before merge.", "createdAt": time.Now().UTC().Format(time.RFC3339Nano), "author": map[string]any{"login": "reviewer", "__typename": "User"}, "url": task.PRURL + "#issuecomment-5"},
+		map[string]any{"id": "IC_3", "body": "Author comment must be ignored", "createdAt": sameTimestamp, "author": map[string]any{"login": "pr-author", "__typename": "User"}, "url": task.PRURL + "#author"},
+		map[string]any{"id": "IC_4", "body": "Bot comment must be ignored", "createdAt": sameTimestamp, "author": map[string]any{"login": "automation", "__typename": "Bot"}, "url": task.PRURL + "#bot"},
+		map[string]any{"id": "IC_5", "body": "Please fix this edge case before merge.", "createdAt": sameTimestamp, "author": map[string]any{"login": "reviewer", "__typename": "User"}, "url": task.PRURL + "#issuecomment-5"},
 	}}
-	pull["reviews"] = map[string]any{"nodes": []any{map[string]any{"id": "RV_1", "body": "Review body only", "createdAt": time.Now().UTC().Format(time.RFC3339Nano), "author": map[string]any{"login": "reviewer", "__typename": "User"}, "url": task.PRURL + "#review-1"}}}
-	pull["reviewThreads"] = map[string]any{"nodes": []any{map[string]any{"comments": map[string]any{"nodes": []any{map[string]any{"id": "RC_1", "body": "Inline comment", "createdAt": time.Now().UTC().Format(time.RFC3339Nano), "author": map[string]any{"login": "reviewer", "__typename": "User"}, "url": task.PRURL + "#diff-1"}}}}}}
+	pull["reviews"] = map[string]any{"nodes": []any{map[string]any{"id": "RV_1", "body": "Review body only", "createdAt": sameTimestamp, "author": map[string]any{"login": "reviewer", "__typename": "User"}, "url": task.PRURL + "#review-1"}}}
+	pull["reviewThreads"] = map[string]any{"nodes": []any{map[string]any{"comments": map[string]any{"nodes": []any{map[string]any{"id": "RC_1", "body": "Inline comment", "createdAt": sameTimestamp, "author": map[string]any{"login": "reviewer", "__typename": "User"}, "url": task.PRURL + "#diff-1"}}}}}}
 	encoded, err = json.Marshal(response)
 	if err != nil {
 		t.Fatal(err)
@@ -190,7 +192,7 @@ func TestPRWatchNotifiesNewReviewCommentsOnce(t *testing.T) {
 		t.Fatalf("second poll raised another review comment Notice: %#v", notices)
 	}
 	pull["comments"].(map[string]any)["nodes"] = append(pull["comments"].(map[string]any)["nodes"].([]any), map[string]any{
-		"id": "IC_6", "body": "A later comment on the same head.", "createdAt": time.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano),
+		"id": "IC_6", "body": "A later comment on the same head.", "createdAt": sameTimestamp,
 		"author": map[string]any{"login": "reviewer", "__typename": "User"}, "url": task.PRURL + "#issuecomment-6",
 	})
 	encoded, err = json.Marshal(response)

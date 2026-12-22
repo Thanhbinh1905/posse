@@ -321,8 +321,7 @@ func gitlabObservationWithChecks(ctx context.Context, forge repositoryForge, tas
 				break
 			}
 			if err != nil {
-				discussions = nil
-				break
+				return store.PRObservation{}, fmt.Errorf("GitLab review discussions response: %w", err)
 			}
 			discussions = append(discussions, discussion)
 		}
@@ -338,9 +337,7 @@ func gitlabObservationWithChecks(ctx context.Context, forge repositoryForge, tas
 				comment.Author.Type = "Bot"
 			}
 			checks.Comments = append(checks.Comments, comment)
-			if comment.CreatedAt >= checks.LastComment.At {
-				checks.LastComment = reviewCommentCursor{ID: comment.ID, At: comment.CreatedAt}
-			}
+			advanceReviewCommentCursor(&checks.LastComment, comment)
 		}
 	}
 	checks.PRAuthor = mr.Author.Username
