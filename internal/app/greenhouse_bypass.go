@@ -16,9 +16,16 @@ import (
 type greenhouseRun struct {
 	ready, active bool
 	state         string
+	workerStep    string
+	prepared      bool
 	nextStep      string
 	findings      string
 }
+
+const (
+	greenhouseUpdateCommand = greenhouseInstallCommand + " && greenhouse stop"
+	greenhouseNewRun        = "Ask the Worker to start a new Greenhouse run"
+)
 
 func readGreenhouseRun(ctx context.Context, home, worktree, head string) (greenhouseRun, error) {
 	binary, err := greenhouseBinary(home)
@@ -36,6 +43,7 @@ func readGreenhouseRun(ctx context.Context, home, worktree, head string) (greenh
 	var inspected struct {
 		Error    string   `json:"error"`
 		Actions  []string `json:"actions"`
+		Blocked  []string `json:"blocked"`
 		Decision struct {
 			Options []string `json:"options"`
 		} `json:"decision"`
@@ -43,7 +51,13 @@ func readGreenhouseRun(ctx context.Context, home, worktree, head string) (greenh
 			Status    string `json:"status"`
 			Stage     string `json:"stage"`
 			Candidate string `json:"candidate"`
-			Findings  []struct {
+			Submitted struct {
+				Head string `json:"head"`
+			} `json:"submitted"`
+			Pause struct {
+				AutoResumeAt string `json:"auto_resume_at"`
+			} `json:"pause"`
+			Findings []struct {
 				ID          string `json:"id"`
 				Priority    string `json:"priority"`
 				File        string `json:"file"`
@@ -51,9 +65,10 @@ func readGreenhouseRun(ctx context.Context, home, worktree, head string) (greenh
 				Explanation string `json:"explanation"`
 			} `json:"findings"`
 			Pipeline struct {
-				Failed string `json:"failed"`
-				Reason string `json:"reason"`
-				Stages []struct {
+				Failed   string `json:"failed"`
+				Reason   string `json:"reason"`
+				Handback string `json:"handback"`
+				Stages   []struct {
 					Name   string `json:"name"`
 					Status string `json:"status"`
 				} `json:"stages"`
@@ -64,8 +79,13 @@ func readGreenhouseRun(ctx context.Context, home, worktree, head string) (greenh
 			} `json:"pipeline"`
 		} `json:"run"`
 		Delivery struct {
-			Current    bool   `json:"current"`
-			PushedHead string `json:"pushed_head"`
+			Current bool `json:"current"`
+			Checks  []struct {
+				Name       string `json:"name"`
+				Status     string `json:"status"`
+				Conclusion string `json:"conclusion"`
+				Head       string `json:"head"`
+			} `json:"checks"`
 		} `json:"delivery"`
 	}
 	if err := json.Unmarshal(output, &inspected); err != nil {
@@ -75,31 +95,76 @@ func readGreenhouseRun(ctx context.Context, home, worktree, head string) (greenh
 		return greenhouseRun{}, fmt.Errorf("greenhouse axi inspect: %s", inspected.Error)
 	}
 	if inspected.Run == nil {
-		return greenhouseRun{state: "Greenhouse has no run for it", findings: "Greenhouse did not review this PR.", nextStep: "Ask the Worker to run the Greenhouse pipeline"}, nil
+		return greenhouseRun{state: "Greenhouse has no run for it", findings: "Greenhouse did not review this PR.", workerStep: "pipeline", nextStep: "Ask the Worker to run the Greenhouse pipeline"}, nil
 	}
 	run, pipeline := *inspected.Run, inspected.Run.Pipeline
 	result := greenhouseRun{
-		ready:  run.Status == "ci-ready" && inspected.Delivery.Current && (run.Candidate == head || inspected.Delivery.PushedHead == head),
-		active: slices.Contains([]string{"running", "cancelling", "writing"}, run.Status),
+		active:   slices.Contains([]string{"running", "cancelling", "writing"}, run.Status) || run.Pause.AutoResumeAt != "",
+		prepared: len(pipeline.Stages) > 0,
 	}
-	result.state = fmt.Sprintf("its Greenhouse run is %q", run.Status)
-	if stage := defaultValue(pipeline.Failed, run.Stage); stage != "" {
-		result.state += " at " + stage
+	failedCheck := ""
+	for _, check := range inspected.Delivery.Checks {
+		if check.Status != "completed" || check.Conclusion != "success" {
+			failedCheck = fmt.Sprintf("%q reports %s", check.Name, defaultValue(check.Conclusion, check.Status))
+			break
+		}
+		if check.Head != run.Candidate {
+			failedCheck = fmt.Sprintf("%q ran on %s, not on the candidate", check.Name, shortSHA(check.Head))
+			break
+		}
 	}
-	result.state += fmt.Sprintf(" with candidate %s, not ci-ready at %s", shortSHA(run.Candidate), shortSHA(head))
-	if pipeline.Reason != "" {
-		result.state += " (" + pipeline.Reason + ")"
+	handedBack := run.Pipeline.Handback == "handed-back"
+	custody := run.Submitted.Head != "" && run.Submitted.Head != run.Candidate && !handedBack &&
+		!slices.Contains([]string{"discarded", "rethought", "restarted"}, run.Status)
+	canHandBack := custody && (run.Candidate == head || slices.Contains(inspected.Actions, "handback"))
+	switch {
+	case run.Status != "ci-ready":
+		result.state = fmt.Sprintf("its Greenhouse run is %q", run.Status)
+		if stage := defaultValue(pipeline.Failed, run.Stage); stage != "" {
+			result.state += " at " + stage
+		}
+		result.state += `, not "ci-ready"`
+		if pipeline.Reason != "" {
+			result.state += " (" + pipeline.Reason + ")"
+		}
+	case run.Candidate != head:
+		result.state = fmt.Sprintf("its Greenhouse run is ci-ready for candidate %s, not for the declared head %s", shortSHA(run.Candidate), shortSHA(head))
+	case failedCheck != "":
+		result.state = "its Greenhouse run is not current: required check " + failedCheck
+	case inspected.Delivery.Current:
+		result.ready = true
+	case canHandBack:
+		result.state = "its Greenhouse run is not current: the branch moved to its candidate without handback"
+	case handedBack:
+		result.state = "its Greenhouse run is not current: this Greenhouse version drops delivery.current after a handback"
+	default:
+		result.state = "its Greenhouse run is not current: delivery.current is false"
+		if len(inspected.Blocked) > 0 {
+			result.state += " (" + strings.Join(inspected.Blocked, "; ") + ")"
+		}
 	}
 	options := slices.DeleteFunc(inspected.Decision.Options, func(option string) bool { return option == "discard" })
+	allowed := func(action string) bool { return slices.Contains(inspected.Actions, action) }
+	const resume = "Ask the Worker to continue the Greenhouse run"
 	switch {
+	case result.active:
+		result.workerStep = "watch"
 	case len(options) > 0:
-		result.nextStep = "Ask the Worker to answer the parked Greenhouse gate (" + strings.Join(options, ", ") + ")"
-	case slices.ContainsFunc(inspected.Actions, func(action string) bool {
-		return slices.Contains([]string{"pipeline", "resolve-conflict", "resume", "rerun", "recover"}, action)
-	}):
-		result.nextStep = "Ask the Worker to continue the Greenhouse run"
-	case slices.Contains(inspected.Actions, "new"):
-		result.nextStep = "Ask the Worker to start a new Greenhouse run"
+		result.workerStep, result.nextStep = "ask", "Ask the Worker to answer the parked Greenhouse gate ("+strings.Join(options, ", ")+")"
+	case allowed("recover"):
+		result.workerStep, result.nextStep = "ask", resume
+	case allowed("resolve-conflict"):
+		result.workerStep, result.nextStep = "resolve-conflict", resume
+	case allowed("rerun"):
+		result.workerStep, result.nextStep = "rerun", resume
+	case allowed("pipeline"), run.Status == "unconfigured":
+		result.workerStep, result.nextStep = "pipeline", resume
+	case run.Status == "ci-ready" && canHandBack:
+		result.workerStep, result.nextStep = "handback", "Ask the Worker to hand back the Greenhouse candidate"
+	case run.Status == "ci-ready" && handedBack && run.Candidate == head && failedCheck == "":
+		result.workerStep, result.nextStep = "update", "Update Greenhouse with `"+greenhouseUpdateCommand+"`"
+	case allowed("new") && !custody:
+		result.workerStep, result.nextStep = "new", greenhouseNewRun
 	}
 	resolved := map[string]bool{}
 	for _, resolution := range pipeline.Resolutions {
@@ -125,6 +190,114 @@ func readGreenhouseRun(ctx context.Context, home, worktree, head string) (greenh
 	return result, nil
 }
 
+// The command holds no double quote, because Posse's TOON output escapes it and
+// the pasted command would break.
+func greenhouseRequestCommand(op string) string {
+	return "greenhouse axi inspect | jq -c --arg op " + op + " '{version:2,op:$op,run_id,input_id,gate_id,expected:.token,action_id:($op+(now|tostring))}' | greenhouse axi"
+}
+
+func (r greenhouseRun) workerCommand(worktree, target, intent string) string {
+	quote := func(text string) string {
+		return shellQuote(strings.NewReplacer("'", "’", `"`, "’", "`", "", `\`, "", "\n", " ").Replace(text))
+	}
+	enter := "cd " + shellQuote(worktree) + " && "
+	start := "git fetch origin " + shellQuote(target) + " && greenhouse axi pipeline --intent " + quote(intent) + " --target " + shellQuote("origin/"+target) + " --wait 8m"
+	switch r.workerStep {
+	case "watch":
+		return enter + "greenhouse axi watch --wait 1m"
+	case "ask":
+		return "posse signal ask " + quote("Greenhouse waits for an answer: "+r.state+". "+r.findings)
+	case "update":
+		return "posse signal ask " + quote("Greenhouse needs an update: "+greenhouseUpdateCommand)
+	case "pipeline":
+		if r.prepared {
+			return enter + "greenhouse axi pipeline --wait 8m"
+		}
+		return enter + start
+	}
+	command := enter + greenhouseRequestCommand(r.workerStep)
+	if r.workerStep == "new" {
+		command += " && " + start
+	}
+	return command
+}
+
+func (s *Service) requireGreenhouseReady(ctx context.Context, db *store.DB, project store.Project, task store.Task, heads map[string]string) (stuck bool, err error) {
+	members := []mergeMember{{project: project, task: task}}
+	if project.Kind == store.ProjectKindWorkspace {
+		views, err := workspaceMembers(ctx, db, project, task)
+		if err != nil {
+			return false, err
+		}
+		members = members[:0]
+		for _, view := range views {
+			members = append(members, mergeMember{name: view.repo.Repo, project: view.project, task: view.task, repo: &view.repo})
+		}
+	}
+	for _, m := range members {
+		head := heads[m.name]
+		if m.task.MergeMode != "greenhouse" || m.merged() || head == "" {
+			continue
+		}
+		if ahead, err := commitsAhead(ctx, m.task.WorktreePath, m.task.BaseRef, head); err != nil || ahead == 0 {
+			continue
+		}
+		run, err := readGreenhouseRun(ctx, s.Home, m.task.WorktreePath, head)
+		if err != nil {
+			return false, cli.Fail("gh_failed", m.label()+"could not read the Greenhouse run: "+err.Error(), "Run `posse signal done` again once `greenhouse axi inspect` answers").WithRetry(true)
+		}
+		if run.ready {
+			continue
+		}
+		if run.workerStep == "" {
+			stuck = true
+			continue
+		}
+		intent := task.Title
+		if brief, err := readTaskBrief(s.Home, project, task); err == nil {
+			intent += ". Done when: " + brief.DoneWhen
+		}
+		return false, cli.Fail("gh_failed", m.label()+run.state,
+			"Run: "+run.workerCommand(m.task.WorktreePath, taskTargetBranch(m.project, m.task), intent),
+			"Then finish the Greenhouse steps of the launch Brief and repeat `posse signal done`")
+	}
+	return stuck, nil
+}
+
+func (s *Service) raiseGreenhouseBlocked(ctx context.Context, db *store.DB, task store.Task, members []mergeMember, heads string) (bool, error) {
+	blocked := false
+	for _, m := range members {
+		if !m.changed || m.merged() || m.task.MergeMode != "greenhouse" {
+			continue
+		}
+		run, err := readGreenhouseRun(ctx, s.Home, m.task.WorktreePath, m.head)
+		if err == nil && run.ready {
+			continue
+		}
+		blocked = true
+		if err != nil || run.active {
+			continue
+		}
+		id := taskIDString(task.Seq)
+		next := "Run `posse send " + id + " 'Run posse signal done again and follow its refusal.'`"
+		switch run.workerStep {
+		case "update":
+			next = run.nextStep
+		case "":
+			next = "Run `posse merge " + id + " --execute` to ask the User about merging without Greenhouse"
+		}
+		_, err = db.RaiseNotice(ctx, store.Notice{
+			ProjectID: task.ProjectID, TaskID: task.ID, Kind: "task_stuck",
+			Summary:  fmt.Sprintf("%s cannot merge: %s%s. %s", task.Title, m.label(), run.state, next),
+			DataJSON: `{"posture":"not_mergeable"}`, CreatedAt: currentTime(),
+		}, "not_mergeable:"+heads)
+		if err != nil {
+			return true, err
+		}
+	}
+	return blocked, nil
+}
+
 func (s *Service) greenhouseGate(ctx context.Context, db *store.DB, task store.Task, m mergeMember, observation store.PRObservation) (bypassDecision int64, err error) {
 	run, err := readGreenhouseRun(ctx, s.Home, m.task.WorktreePath, m.head)
 	if err != nil {
@@ -138,7 +311,7 @@ func (s *Service) greenhouseGate(ctx context.Context, db *store.DB, task store.T
 		return 0, cli.Fail("gh_failed", detail, "Wait for the Worker's Greenhouse run to reach ci-ready at the declared head")
 	}
 	if decodeChecks(observation.Checks).NoCI {
-		return 0, cli.Fail("gh_failed", detail+"; no CI is configured, so it cannot merge without Greenhouse", defaultValue(run.nextStep, "Ask the Worker to start a new Greenhouse run"))
+		return 0, cli.Fail("gh_failed", detail+"; no CI is configured, so it cannot merge without Greenhouse", defaultValue(run.nextStep, greenhouseNewRun))
 	}
 	question := fmt.Sprintf("Merge %s (%s) without Greenhouse? %sCI checks are green at %s, but %s. %s", taskIDString(task.Seq), task.Title, m.label(), shortSHA(m.head), run.state, run.findings)
 	approved, err := db.ApprovedGreenhouseBypass(ctx, task.ID, question)

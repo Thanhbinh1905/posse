@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -251,13 +250,29 @@ func (s *Service) raiseMergeReady(ctx context.Context, db *store.DB, project sto
 			continue
 		}
 		var heads []string
+		for _, m := range members {
+			if m.changed {
+				heads = append(heads, m.name+"="+m.head)
+			}
+		}
+		key := strings.Join(heads, ",")
+		exists, err := db.NoticeOnceExists(ctx, task.ID, "merge_ready", key)
+		if err != nil {
+			return err
+		}
+		if !exists {
+			if blocked, err := s.raiseGreenhouseBlocked(ctx, db, task, members, key); err != nil {
+				return err
+			} else if blocked {
+				continue
+			}
+		}
 		ready := false
 		noCI := false
 		for _, m := range members {
 			if !m.changed {
 				continue
 			}
-			heads = append(heads, m.name+"="+m.head)
 			if m.merged() || m.task.MergeMode == "local" {
 				ready = true
 				continue
@@ -271,20 +286,6 @@ func (s *Service) raiseMergeReady(ctx context.Context, db *store.DB, project sto
 			ready = true
 		}
 		if !ready || requireNoChangesRequested(ctx, db, task) != nil {
-			continue
-		}
-		key := strings.Join(heads, ",")
-		exists, err := db.NoticeOnceExists(ctx, task.ID, "merge_ready", key)
-		if err != nil {
-			return err
-		}
-		if !exists && slices.ContainsFunc(members, func(m mergeMember) bool {
-			if !m.changed || m.merged() || m.task.MergeMode != "greenhouse" {
-				return false
-			}
-			run, err := readGreenhouseRun(ctx, s.Home, m.task.WorktreePath, m.head)
-			return err != nil || !run.ready
-		}) {
 			continue
 		}
 		readySummary := task.Title + " is ready to merge " + shortHeads(heads)
