@@ -59,7 +59,9 @@ func TestPostureNotices(t *testing.T) {
 	exited := f.start(t, "t6", "change", "")
 	background := f.start(t, "t7", "change", "")
 
-	hook(stalled, "claude", "UserPromptSubmit", `{}`)
+	hook(stalled, "pi", "agent_settled", `{}`) // answered with the nudge
+	hook(stalled, "pi", "agent_settled", `{}`)
+	hook(stalled, "pi", "tool_call", `{}`) // a resumed turn with no turn_start
 	hook(idle, "claude", "UserPromptSubmit", `{}`)
 	hook(idle, "claude", "Stop", `{}`)
 	hook(approval, "claude", "UserPromptSubmit", `{}`)
@@ -103,8 +105,8 @@ func TestPostureNotices(t *testing.T) {
 		}
 	}
 	var posture string
-	if err := db.QueryRow(`SELECT json_extract(n.data_json,'$.posture') FROM inbox n JOIN tasks t ON t.id=n.task_id WHERE t.seq=7 AND n.kind='task_stuck'`).Scan(&posture); err != nil || posture != "stalled" {
-		t.Errorf("t7: task_stuck posture %q (%v), want stalled", posture, err)
+	if err := db.QueryRow(`SELECT group_concat(json_extract(n.data_json,'$.posture')||' '||t.agent_status ORDER BY t.seq) FROM inbox n JOIN tasks t ON t.id=n.task_id WHERE t.seq IN (1,7) AND n.kind='task_stuck'`).Scan(&posture); err != nil || posture != "stalled working,stalled idle" {
+		t.Errorf("t1,t7: task_stuck posture and status %q (%v)", posture, err)
 	}
 	var line string
 	if err := db.QueryRow(`SELECT n.summary FROM inbox n JOIN tasks t ON t.id=n.task_id WHERE t.seq=5 AND n.kind='task_quota'`).Scan(&line); err != nil {

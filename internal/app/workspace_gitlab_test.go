@@ -153,7 +153,7 @@ esac
 		t.Fatal(err)
 	}
 	t.Setenv("PWD", f.project.Root)
-	if err := f.service.autoTeardownMergedTasks(context.Background(), f.db, f.project, f.config()); err != nil {
+	if err := f.service.autoTeardownMergedTasks(context.Background(), f.db, f.project, f.config(), 0); err != nil {
 		t.Fatalf("teardown merged workspace Task: %v", err)
 	}
 	if f.state() != stateTornDown {

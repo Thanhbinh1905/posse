@@ -57,7 +57,7 @@ type paneProcessInfo struct {
 	ForegroundProcesses    []paneForegroundProcess `json:"foreground_processes"`
 }
 
-func (s *Service) autoTeardownMergedTasks(ctx context.Context, db *store.DB, project store.Project, cfg config.Config) error {
+func (s *Service) autoTeardownMergedTasks(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, skipTaskID int64) error {
 	if s.Herdr == nil {
 		return nil
 	}
@@ -66,7 +66,7 @@ func (s *Service) autoTeardownMergedTasks(ctx context.Context, db *store.DB, pro
 		return err
 	}
 	for _, task := range tasks {
-		if action, err := db.ActionByTask(ctx, task.ID); err == nil && action.OwnerAlive() {
+		if action, err := db.ActionByTask(ctx, task.ID); task.ID == skipTaskID || err == nil && action.OwnerAlive() {
 			continue
 		} else if err != nil && !store.IsNotFound(err) {
 			return err
