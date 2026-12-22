@@ -2025,7 +2025,7 @@ func (db *DB) loadFacts(ctx context.Context, tasks []Task) error {
 		return err
 	}
 	rows, err := db.QueryContext(ctx, `SELECT t.id, COALESCE(s.kind,''), `+mergingSQL+`,
-		COALESCE((SELECT group_concat(j.value, ', ') FROM events e, json_each(e.data_json, '$.skills') j
+		COALESCE((SELECT group_concat(j.value, ', ') FROM events e, json_each(COALESCE(json_extract(e.data_json, '$.skills'), json_array(json_extract(e.data_json, '$.reason')))) j
 			WHERE e.id=(SELECT MAX(id) FROM events WHERE task_id=t.id AND kind='done_refused')
 			AND e.received_at > COALESCE((SELECT MAX(received_at) FROM events WHERE task_id=t.id AND kind IN ('done','ask','fail')),0)
 			AND e.received_at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id=t.id AND kind IN ('launch','relaunch')),0)),'')
