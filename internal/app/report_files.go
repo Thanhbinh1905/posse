@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
-	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
@@ -236,7 +235,7 @@ func writeTaskFile(ctx *axi.Context, db *store.DB, task store.Task, path string)
 	}
 	contents, ok := files[path]
 	if !ok {
-		return cli.Fail("task_file_not_found", fmt.Sprintf("saved file %q is not listed for %s", path, taskIDString(task.Seq)), "Listed files: "+strings.Join(slices.Sorted(maps.Keys(files)), ", "))
+		return axi.Usage(fmt.Sprintf("saved file %q is not listed for %s", path, taskIDString(task.Seq)), "Listed files: "+strings.Join(slices.Sorted(maps.Keys(files)), ", "))
 	}
 	_, err = ctx.Out.Write(contents)
 	return err
