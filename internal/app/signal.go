@@ -150,14 +150,18 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 					return err
 				}
 				for _, repo := range repos {
+					head := heads[repo.Repo]
+					if head == "" {
+						continue
+					}
 					memberTask := task
 					memberTask.BaseRef, memberTask.TargetBranch = repo.BaseRef, repo.TargetBranch
-					if attributionErr := refuseAgentAttribution(ctx.Context, repo.WorktreePath, heads[repo.Repo], memberTask); attributionErr != nil {
-						return attributionRetry(attributionErr, attributionSignalNext(memberTask))
+					if err := refuseAgentAttribution(ctx.Context, repo.WorktreePath, head, memberTask); err != nil {
+						return err
 					}
 				}
-			} else if attributionErr := refuseAgentAttribution(ctx.Context, task.WorktreePath, heads[""], task); attributionErr != nil {
-				return attributionRetry(attributionErr, attributionSignalNext(task))
+			} else if err := refuseAgentAttribution(ctx.Context, task.WorktreePath, heads[""], task); err != nil {
+				return err
 			}
 		}
 		if task.Type == "review" && !verdictGiven {

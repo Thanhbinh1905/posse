@@ -16,7 +16,7 @@ func TestContractCoreLoopLocal(t *testing.T) {
 	head := f.commit(t, task, "local.txt")
 	gitTest(t, f.env, task.Worktree, "commit", "--amend", "--allow-empty", "-m", "Add local.txt\n\nCo-Authored-By: Claude <noreply@anthropic.com>")
 	attributedHead := f.head(t, task.Worktree, "HEAD")
-	if out, err := f.command(t, task.Worktree, f.workerEnv(t, task), "signal", "done", "Contract result"); err == nil || !strings.Contains(out, "refusing to deliver") || !strings.Contains(out, attributedHead[:7]) || !strings.Contains(out, "Co-Authored-By: Claude") || !strings.Contains(out, "repeat `posse signal done`") {
+	if out, err := f.command(t, task.Worktree, f.workerEnv(t, task), "signal", "done", "Contract result"); err == nil || !strings.Contains(out, "refusing to deliver") || !strings.Contains(out, attributedHead[:7]) || !strings.Contains(out, "Co-Authored-By: Claude") || !strings.Contains(out, "deliver it again as before, then retry the command") {
 		t.Fatalf("done with agent attribution was not refused with repair steps: err=%v\n%s", err, out)
 	}
 	if task := f.show(t, "t1"); task.Declared == "done" {
@@ -77,7 +77,7 @@ func TestContractGreenhouseDoneRejectsAttribution(t *testing.T) {
 		t.Fatalf("Greenhouse-style push did not publish the attributed head: got %s, want %s", pushed, attributedHead)
 	}
 	out, err := f.command(t, task.Worktree, f.workerEnv(t, task), "signal", "done", "Contract result")
-	if err == nil || !strings.Contains(out, "refusing to deliver") || !strings.Contains(out, attributedHead[:7]) || !strings.Contains(out, "Co-Authored-By: Claude") || !strings.Contains(out, "run the delivery pipeline again") {
+	if err == nil || !strings.Contains(out, "refusing to deliver") || !strings.Contains(out, attributedHead[:7]) || !strings.Contains(out, "Co-Authored-By: Claude") || !strings.Contains(out, "deliver it again as before, then retry the command") {
 		t.Fatalf("Greenhouse done with agent attribution was not refused with repair steps: err=%v\n%s", err, out)
 	}
 	t.Logf("Greenhouse done refused before Merge:\n%s", out)
@@ -91,7 +91,7 @@ func TestContractCoreLoopPR(t *testing.T) {
 	gitTest(t, f.env, task.Worktree, "commit", "--amend", "--allow-empty", "-m", "Add pr.txt\n\nCo-Authored-By: Claude <noreply@anthropic.com>")
 	attributedHead := f.head(t, task.Worktree, "HEAD")
 	doneOutput, doneErr := f.command(t, task.Worktree, f.workerEnv(t, task), "signal", "done", "Contract result", "--pr", "https://github.com/acme/shop/pull/17")
-	if doneErr == nil || !strings.Contains(doneOutput, "refusing to deliver") || !strings.Contains(doneOutput, attributedHead[:7]) || !strings.Contains(doneOutput, "Co-Authored-By: Claude") || !strings.Contains(doneOutput, "run `posse publish` again") {
+	if doneErr == nil || !strings.Contains(doneOutput, "refusing to deliver") || !strings.Contains(doneOutput, attributedHead[:7]) || !strings.Contains(doneOutput, "Co-Authored-By: Claude") || !strings.Contains(doneOutput, "deliver it again as before, then retry the command") {
 		t.Fatalf("PR done with agent attribution was not refused: err=%v\n%s", doneErr, doneOutput)
 	}
 	t.Logf("PR done refused before delivery:\n%s", doneOutput)
