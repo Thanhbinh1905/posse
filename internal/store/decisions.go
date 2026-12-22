@@ -143,6 +143,57 @@ func (db *DB) ApprovedMergeQuote(ctx context.Context, taskID int64) (string, err
 	return quote, err
 }
 
+const greenhouseBypassOrigin = "greenhouse-bypass:"
+
+const currentMergeDecisionSQL = ` d.task_id=? AND d.kind='merge' AND d.origin NOT LIKE 'authority:%' AND d.obsolete_at=0
+		AND d.created_at>=(SELECT MAX(received_at) FROM events WHERE task_id=d.task_id AND kind='done')`
+
+// RequireMergeDecision matches a Greenhouse bypass only by its exact question,
+// so changed findings need a new answer.
+func (db *DB) RequireMergeDecision(ctx context.Context, projectID, taskID int64, question string, bypass bool) (Decision, error) {
+	tx, err := db.beginTxWithRetry(ctx)
+	if err != nil {
+		return Decision{}, err
+	}
+	defer tx.Rollback()
+	pending, err := decisionRow(tx.QueryRowContext(ctx, decisionSelect+` WHERE`+currentMergeDecisionSQL+`
+		AND d.answered_at=0 AND (d.origin LIKE ?||'%')=? AND (NOT ? OR d.question=?) ORDER BY d.id DESC LIMIT 1`, taskID, greenhouseBypassOrigin, bypass, bypass, question))
+	if !errors.Is(err, ErrNotFound) {
+		return pending, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE decisions SET obsolete_at=?,obsolete_reason='Replaced by a newer merge Decision'
+		WHERE task_id=? AND kind='merge' AND answered_at=0 AND obsolete_at=0 AND (origin LIKE ?||'%')=?`, time.Now().UnixMilli(), taskID, greenhouseBypassOrigin, bypass); err != nil {
+		return Decision{}, err
+	}
+	var last int64
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(id),0) FROM decisions WHERE task_id=?`, taskID).Scan(&last); err != nil {
+		return Decision{}, err
+	}
+	origin := "no-ci:"
+	if bypass {
+		origin = greenhouseBypassOrigin
+	}
+	decision, err := raiseDecisionTx(ctx, tx, DecisionRequest{ProjectID: projectID, TaskID: taskID, Origin: fmt.Sprintf("%s%d:%d", origin, taskID, last), Kind: "merge", Question: question, Options: []string{"approve", "decline"}})
+	if err != nil {
+		return Decision{}, err
+	}
+	return decision, tx.Commit()
+}
+
+func (db *DB) ApprovedGreenhouseBypass(ctx context.Context, taskID int64, question string) (Decision, error) {
+	return decisionRow(db.QueryRowContext(ctx, decisionSelect+` WHERE`+currentMergeDecisionSQL+`
+		AND d.origin LIKE ?||'%' AND d.question=? AND d.answer='approve' ORDER BY d.id DESC LIMIT 1`, taskID, greenhouseBypassOrigin, question))
+}
+
+func (db *DB) UseGreenhouseBypass(ctx context.Context, id int64, head string) error {
+	_, err := db.ExecContext(ctx, `UPDATE decisions SET answer_reason=json_object('bypassed_head',?) WHERE id=?`, head, id)
+	return err
+}
+
+func (db *DB) UsedGreenhouseBypasses(ctx context.Context, taskID int64) ([]Decision, error) {
+	return db.queryDecisions(ctx, decisionSelect+` WHERE d.task_id=? AND d.origin LIKE ?||'%' AND d.answer_reason<>'' ORDER BY d.id`, taskID, greenhouseBypassOrigin)
+}
+
 func (db *DB) AnswerDecision(ctx context.Context, projectID, id int64, answer, actor, userQuote string) (Decision, error) {
 	tx, err := db.beginTxWithRetry(ctx)
 	if err != nil {
