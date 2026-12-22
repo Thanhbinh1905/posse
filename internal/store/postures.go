@@ -7,6 +7,8 @@ import (
 
 // PostureRow holds the stored facts of one active Task that postures read.
 // Events and the declaration count from the Task's latest launch or relaunch.
+// Turn reads a tool call or skill use as turn_start, because a resumed Pi turn
+// can have no turn_start event (#1907, cause unknown).
 type PostureRow struct {
 	Task
 	TurnID, TurnAt            int64
