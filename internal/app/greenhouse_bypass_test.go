@@ -199,3 +199,38 @@ func TestNoCIMergeAlwaysHasAnAnswerableDecision(t *testing.T) {
 		})
 	}
 }
+
+func TestDoneAndNoticeNameWhyAGreenhouseRunCannotMerge(t *testing.T) {
+	const movedRun = `{"actions":["attach","inspect","new"],"run_id":"r1","run":{"status":"ci-ready","candidate":"HEAD","submitted":{"head":"0ld"},"pipeline":{HANDBACK}},"delivery":{"current":CURRENT,"pushed_head":"HEAD"}}`
+	run := func(handback, current string) string {
+		return strings.NewReplacer("HANDBACK", handback, "CURRENT", current).Replace(movedRun)
+	}
+	for name, tc := range map[string]struct {
+		inspect, refusal, command string
+		notices                   int
+	}{
+		"no handback":                     {run("", "false"), "moved to its candidate without handback", "--arg op handback", 1},
+		"handback on an old Greenhouse":   {run(`"handback":"handed-back"`, "false"), "drops delivery.current after a handback", "go install", 1},
+		"handback on a fixed Greenhouse":  {run(`"handback":"handed-back"`, "true"), "", "", 0},
+		"a listed check without a result": {strings.Replace(run("", "true"), `"pushed_head"`, `"checks":[{"name":"unit","status":"unobserved","head":"HEAD"}],"pushed_head"`, 1), "reports unobserved", "--arg op", 1},
+		"a running run needs no one else": {strings.ReplaceAll(run("", "false"), "ci-ready", "running"), "not \\\"ci-ready\\\"", "greenhouse axi watch", 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newPRMergeFixture(t, "greenhouse", stateDone)
+			f.setGreenhouse(t, tc.inspect)
+			for range 2 {
+				if err := f.service.raiseMergeReady(context.Background(), f.db, f.project); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var notices int
+			if err := f.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM inbox WHERE kind='task_stuck' AND instr(summary,?)>0`, tc.refusal).Scan(&notices); err != nil || notices != tc.notices {
+				t.Fatalf("%d Notices name the reason, want %d: %v", notices, tc.notices, err)
+			}
+			code, output, _ := f.run("signal", "done", "finished", "--pr", "https://github.com/acme/shop/pull/17")
+			if (code != 0) != (tc.refusal != "") || !strings.Contains(output, tc.refusal) || !strings.Contains(output, tc.command) {
+				t.Fatalf("posse signal done exit=%d: %s", code, output)
+			}
+		})
+	}
+}
