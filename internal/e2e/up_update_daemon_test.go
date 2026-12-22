@@ -26,7 +26,9 @@ func TestUpStartsDaemonWithRunningLead(t *testing.T) {
 		command := exec.Command(f.binary, "up")
 		command.Dir, command.Env = f.repo, f.userPaneEnv(f.userBefore)
 		output, err := command.CombinedOutput()
-		requireFailureCode(t, err != nil, string(output), "lead_exists")
+		if err != nil {
+			t.Fatalf("posse up beside the running Lead: %v %s", err, output)
+		}
 		pid := daemon.Running(f.home)
 		t.Logf("posse up: %sdaemon PID: %d", output, pid)
 		if pid == 0 {

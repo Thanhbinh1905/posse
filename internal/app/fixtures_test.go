@@ -352,6 +352,20 @@ func newUpHarness(t *testing.T, root, cwd string) *upHarness {
 	return harness
 }
 
+// setUpLead runs the Lead setup as the agent `posse up` opened, then ends that agent.
+func (harness *upHarness) setUpLead(t *testing.T) int {
+	t.Helper()
+	for key, value := range harness.service.pendingLead.Env {
+		t.Setenv(key, value)
+	}
+	pane := &harness.fake.SnapshotValue.Panes[0]
+	pane.Agent, pane.AgentStatus = "claude", "idle"
+	code := harness.run("up", "--instructions")
+	pane.Agent, pane.AgentStatus = "", ""
+	t.Setenv(leadSetupEnv, "")
+	return code
+}
+
 func outcomeCLI(t *testing.T, service *Service, wantCode int, args ...string) string {
 	t.Helper()
 	code, output := runCLI(t, service, args...)

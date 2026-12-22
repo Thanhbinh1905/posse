@@ -277,7 +277,7 @@ func TestWorkspaceProjectWorkerUsesOrderedSubworkspaceAndTeardown(t *testing.T) 
 	runPosseExpectingFailure(t, f, f.repo, f.leadEnv, "is configured for pr delivery, whose push hook Greenhouse refuses", "start", "--brief", repositoryBrief, "--name", "repository-greenhouse")
 	killServer(t, f.server)
 	f.server = startServer(t, f.client)
-	runPosse(t, f.binary, workspaceRoot, f.env, "up", "--all")
+	runPosse(t, f.binary, workspaceRoot, leadEnv, "up", "--instructions")
 	if !waitForCondition(30*time.Second, func() bool {
 		db, err := store.OpenReadOnly(f.home)
 		if err != nil {

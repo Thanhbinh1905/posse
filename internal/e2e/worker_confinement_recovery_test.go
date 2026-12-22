@@ -99,7 +99,7 @@ func TestUnconfinedOpenCodeWorkerIsNotHeldOrRelaunched(t *testing.T) {
 	if err != nil || status != "submitting" && status != "delivered" {
 		t.Fatalf("OpenCode message state = %q, %v; want submission to proceed", status, err)
 	}
-	runPosse(t, f.binary, f.repo, f.leadEnv, "up", "--all")
+	runPosse(t, f.binary, f.repo, f.leadEnv, "up", "--instructions")
 	restored := f.task(t, "t1")
 	if restored.Launches != task.Launches || restored.PaneID != task.PaneID {
 		t.Fatalf("restore relaunched unconfined OpenCode: before=%#v after=%#v", task, restored)

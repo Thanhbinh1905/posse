@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"encoding/json"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -88,7 +89,14 @@ func TestContractI3ExclusiveSandboxAndLead(t *testing.T) {
 	env := setEnv(f.callerEnv, "HERDR_PANE_ID", workspace.RootPane.PaneID)
 	env = setEnv(env, "HERDR_TAB_ID", workspace.RootPane.TabID)
 	env = setEnv(env, "HERDR_WORKSPACE_ID", workspace.Workspace.WorkspaceID)
-	f.refused(t, f.repo, env, "up", "--name", "shop", "--yes")
+	f.ok(t, f.repo, env, "up")
+	if setup, err := os.ReadFile(filepath.Join(f.root, "lead-setup.log")); err != nil || !strings.HasPrefix(string(setup[strings.LastIndex(string(setup), "state: "):]), "state: observer") {
+		t.Fatalf("an agent beside the running Lead is not an observer: %v\n%s", err, setup)
+	}
+	f.ok(t, f.repo, env, "status", "t1")
+	f.refused(t, f.repo, env, "send", "t1", "An observer must not steer")
+	f.refused(t, f.repo, env, "config", "set", "max_workers", "9")
+	f.refused(t, f.repo, env, "up", "--instructions", "--replace")
 	third := f.start(t, "t3", "change", "")
 	if third.Worktree == first.Worktree || third.Worktree == second.Worktree {
 		t.Fatalf("third Task reused an occupied Sandbox: %+v", third)

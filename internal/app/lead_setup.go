@@ -87,6 +87,8 @@ func (s *Service) setUpLead(ctx *axi.Context, parsed upArgs) error {
 		return blockedUnlessRefused(ctx, err)
 	}
 	if outcome.lead.PaneID != "" {
+		// The running Lead needs the daemon too; its next setup reports a failure.
+		_ = s.startDaemon(ctx.Context, db)
 		return printLeadObserver(ctx, project, outcome.lead)
 	}
 	unreachable, err := s.checkRepositories(ctx, db, home, outcome.project, cfg)

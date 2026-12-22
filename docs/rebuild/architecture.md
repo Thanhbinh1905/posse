@@ -399,7 +399,7 @@ The daemon also removes Task directories with no matching Task row and removes t
 Other cases go elsewhere:
 
 - **Quota.** A `usage_limit` event relaunches on the Profile's `fallback` through a `relaunch` action, in the same Sandbox. The `task_quota` Notice reports it. Without a fallback, only the Notice is raised, and the Lead chooses with `posse relaunch --profile`.
-- **Recovery.** `posse up --all` relaunches active Tasks whose pane is gone, one `relaunch` action each. A failed relaunch raises `task_exited`. Nothing asks.
+- **Recovery.** The Lead setup (section 10) relaunches the active Tasks of its Project that a Herdr restart stopped, one `relaunch` action each and once per Herdr server. A failed relaunch raises `task_exited`. Nothing asks.
 - **Orphan.** When a merged Task has commits beyond the merged head or uncommitted changes, its close stops at step 1 and raises a `discard` Decision that lists them. The Lead starts a new Task from the branch, or the User approves the discard.
 - **Removed kinds.** `review_cap`, `review`, `review_dispute` and `greenhouse_coverage` go with W1. Dependency waits no longer need a Decision. `worker_exited` and `pr_closed` become Notices. `teardown_dependants` goes with dependency waits.
 
@@ -442,7 +442,7 @@ Filesystem paths hold config, preferences, knowledge and transient Task files. T
     cp ~/.local/bin/posse.prev ~/.local/bin/posse
     rm -f <home>/posse.db <home>/posse.db-wal <home>/posse.db-shm
     cp <home>/archive/posse-<ts>.db <home>/posse.db && chmod 600 <home>/posse.db
-    posse up --all
+    posse up    # in each Project folder
 
 **C1 deletions.** The cutover removed 51 legacy tables, 25 old migrations, 8 upgrade files, the schema guard, migration checksums, and the old migration gate with its `posse update --force` flag.
 
@@ -452,7 +452,8 @@ Filesystem paths hold config, preferences, knowledge and transient Task files. T
 
 | Audience | Command | Purpose |
 |---|---|---|
-| User | `posse up [--all]` | Register a Project on first use, start its Lead and the daemon; `--all` restores every Project that is not down |
+| User | `posse up` | Register a Project on first use and open its agent |
+| Lead | `posse up --instructions [--replace --quote <text>]` | Set up the Lead in this agent and print its instructions |
 | User | `posse down [--forget]` | Stop a Project; `--forget` also removes it from the registry |
 | User | `posse update` | Install a release and refresh hooks and skills |
 | Lead | `posse start <brief.md|->` | Admit a Task; use `-` to read the Brief from stdin |
@@ -503,7 +504,7 @@ Every agent-facing command prints TOON only. Human output exists only on `up`, `
 | `merge_needs_approval` | I5 | Ask the User, then `posse decide <id> approve --quote` |
 | `discard_needs_quote` | I2 | Ask the User, then repeat with `--quote` |
 | `sandbox_exists` | I3 | Use the Task's existing Sandbox |
-| `lead_exists` | I3 | Use the live Lead pane named in the error |
+| `lead_exists` | I3 | Use the agent already open in this pane |
 | `skills_unused` | I4 | Invoke the named skills, then repeat `posse signal done` |
 | `usage`, `brief_invalid`, `config_invalid` | | Fix the named argument, field or key |
 | `task_not_found`, `project_not_found`, `decision_not_found`, `decision_answered` | | Use the id `posse status` lists |
@@ -512,6 +513,24 @@ Every agent-facing command prints TOON only. Human output exists only on `up`, `
 | `git_failed`, `gh_failed`, `herdr_unavailable`, `harness_unavailable` | | Fix the tool error quoted in the message, then retry |
 | `systemd_unavailable`, `landlock_unavailable` | | Run on Linux with a user manager, or accept the degraded mode `posse up` reports |
 | `update_failed` | | Follow the step `posse update` names; the archive is kept |
+
+**Lead setup.** `posse up` checks only what the agent needs to open: a Herdr pane that is not a Worker's or another Project's Lead, and an installed agent. It uses no network and waits for no lock. The agent it opens then runs `posse up --instructions`, which prints one state:
+
+| State | Meaning | Leaves when |
+|---|---|---|
+| `setting_up` | The agent is open and has not run the setup. `posse _context` prints it | The setup runs |
+| `lead` | The agent holds the Project. An unreachable git server stays in this state and is listed under `unreachable` | The agent ends, `posse down`, or a takeover |
+| `observer` | Another Lead is running. The agent can only read | That Lead ends, or a takeover |
+| `blocked` | A named cause, such as a locked database or a broken config, stops the setup | The cause is gone and the setup runs again |
+
+- **Rerun.** Running the setup again gives the same result, so it also serves a compaction and a fixed cause.
+- **One Lead.** The setup holds the Lead lock, and one transaction writes the pane, workspace, session and takeover quote. Two agents that run it together leave one Lead and one observer.
+- **Read-only.** The CLI refuses every changing command from an agent that is not the Lead. The instructions only explain it.
+- **Takeover.** `--replace --quote "<User's words>"` stops the running Lead and records the quote. `posse up --replace` typed by the User in a shell needs no quote.
+- **After a Herdr restart.** The Lead's pane label or recorded session identifies the reopened agent, so a new pane id does not matter. The lock file names the last Herdr server whose Workers were relaunched, so a rerun relaunches nothing. Other Projects are untouched.
+- **Down and parked.** Only a `posse up` run after `posse down` or parking reopens the Project.
+
+This replaces the User-only restore of ADR 0035: an agent in the Project restores it, and the daemon still never does.
 
 **Lead instructions outline (1,000 words or fewer).** One file, `internal/project/assets/lead.md`, replaces the composed text of `lead_instructions.go` (about 3,400 words today):
 

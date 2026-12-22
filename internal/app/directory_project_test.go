@@ -76,6 +76,9 @@ func startDirectoryLead(t *testing.T, files map[string]string) (*upHarness, stri
 	if code := harness.run("up", "--claude", "--yes"); code != 0 {
 		t.Fatalf("up: %d\n%s", code, harness.out.String())
 	}
+	if code := harness.setUpLead(t); code != 0 {
+		t.Fatalf("set up the Lead: %d\n%s", code, harness.out.String())
+	}
 	return harness, dir
 }
 
@@ -161,7 +164,7 @@ func TestDirectoryLeadRestartKeepsIdentityAndStatesCapabilities(t *testing.T) {
 		t.Fatalf("restart up: %d\n%s", code, harness.out.String())
 	}
 	t.Chdir(filepath.Join(dir))
-	if code := harness.run("up", "--instructions"); code != 0 {
+	if code := harness.setUpLead(t); code != 0 {
 		t.Fatalf("lead: %d\n%s", code, harness.out.String())
 	}
 	for _, want := range []string{"execution: none", "exploration and planning only", "lowercase-kebab-case-name", "at most 24 characters", "pipeline-per-repo"} {

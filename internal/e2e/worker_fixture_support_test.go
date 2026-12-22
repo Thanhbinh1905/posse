@@ -32,6 +32,11 @@ type workerTabsFixture struct {
 	projectID                int64
 }
 
+// obeyLeadPrompt makes a fake agent run the setup that `posse up` asks for in
+// its start prompt, as a real agent does.
+const obeyLeadPrompt = `case "$*" in *"posse up --instructions"*) posse up --instructions >>"$POSSE_TEST_ROOT/lead-setup.log" 2>&1 ;; esac
+`
+
 type workerTabsOptions struct {
 	manualWatchOwner bool
 	symlinkHome      bool
@@ -240,7 +245,7 @@ HEREDOC' >"$TMPDIR/heredoc.log" 2>&1 && grep -qx 'heredoc body' "$TMPDIR/heredoc
     while [ ! -f "$PWD/.posse-e2e-agent-exit" ]; do sleep 0.05; done
     ;;
   *)
-    while IFS= read -r line; do
+` + obeyLeadPrompt + `    while IFS= read -r line; do
       herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent claude --state working >/dev/null 2>&1
     done
     ;;
@@ -339,20 +344,13 @@ esac
 		snapshot, _ := client.Snapshot(context.Background())
 		t.Fatalf("posse up did not start the Lead agent: %#v", snapshot.Panes)
 	}
-	if !waitForCondition(10*time.Second, func() bool {
-		details, err := fixtureProcessDetails(root)
-		if err != nil {
-			return false
-		}
-		for _, detail := range details {
-			if strings.Contains(detail, " _finalize-lead") {
-				return false
-			}
-		}
-		return true
+	setupLog := filepath.Join(root, "lead-setup.log")
+	if !waitForCondition(20*time.Second, func() bool {
+		output, _ := os.ReadFile(setupLog)
+		return strings.Contains(string(output), "state: lead\n") && strings.Contains(string(output), "\nhelp")
 	}) {
-		details, _ := fixtureProcessDetails(root)
-		t.Fatalf("Lead startup finalizer did not finish: %v", details)
+		output, _ := os.ReadFile(setupLog)
+		t.Fatalf("the agent did not set up the Lead: %s", output)
 	}
 	db, err := store.OpenReadOnly(home)
 	if err != nil {
@@ -380,21 +378,6 @@ esac
 	t.Cleanup(func() {
 		if _, err := client.Call(context.Background(), "pane.close", map[string]any{"pane_id": fixture.leadPaneID}); err != nil {
 			return
-		}
-		if !waitForCondition(2*time.Second, func() bool {
-			processes, err := fixtureProcessDetails(root)
-			if err != nil {
-				return false
-			}
-			for _, process := range processes {
-				if strings.Contains(process, "_finalize-lead") {
-					return false
-				}
-			}
-			return true
-		}) {
-			processes, _ := fixtureProcessDetails(root)
-			t.Errorf("isolated Lead finalizer remained after closing its pane: %v", processes)
 		}
 	})
 	return fixture

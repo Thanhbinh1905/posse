@@ -42,10 +42,17 @@ func pendingFixture(t *testing.T) (string, store.Project, store.Decision) {
 	return home, project, decision
 }
 
+// leadHerdr shows the recorded Lead running in its pane.
+func leadHerdr() *herdr.Fake {
+	fake := herdr.NewFake()
+	fake.SnapshotValue = herdr.Snapshot{Panes: []herdr.Pane{{PaneID: "w1:p1", WorkspaceID: "w1", Label: "posse:shop:lead", Agent: "pi", AgentStatus: "working"}}}
+	return fake
+}
+
 func runJSON(t *testing.T, home string, args ...string) map[string]any {
 	t.Helper()
 	var output bytes.Buffer
-	cli := testService(home, nil).CLI()
+	cli := testService(home, leadHerdr()).CLI()
 	cli.Out, cli.ErrOut = &output, &output
 	if code := cli.Run(args); code != 0 {
 		t.Fatalf("%v = %d: %s", args, code, output.String())
@@ -170,41 +177,9 @@ func TestLeadPrintsPendingBlock(t *testing.T) {
 		t.Fatalf("pending block carries bodies: %s", text)
 	}
 	var output bytes.Buffer
-	cli := testService(home, nil).CLI()
+	cli := testService(home, leadHerdr()).CLI()
 	cli.Out, cli.ErrOut = &output, &output
 	if code := cli.Run([]string{"up", "--instructions"}); code != 0 || !strings.Contains(output.String(), "needs_decision[1]: t1") {
 		t.Fatalf("lead TOON pending block = %d: %s", code, output.String())
-	}
-}
-
-func TestUpAllFromLeadPaneNamesCauseAndFix(t *testing.T) {
-	startWait, startDelay := agentStartBusyWait, agentStartRetryDelay
-	agentStartBusyWait, agentStartRetryDelay = 0, 0
-	t.Cleanup(func() { agentStartBusyWait, agentStartRetryDelay = startWait, startDelay })
-	home, _, project := restoreFixture(t)
-	fake := herdr.NewFake()
-	fake.SnapshotValue = restartedSnapshot(project)
-	fake.Errors["agent.start"] = paneBusy()
-	t.Setenv("HERDR_PANE_ID", project.LeadPaneID)
-	output := &bytes.Buffer{}
-	cli := testService(home, fake).CLI()
-	cli.Out, cli.ErrOut = output, output
-	cli.Run([]string{"up", "--all"})
-	text := output.String()
-	if !strings.Contains(text, "runs in the Lead pane "+project.LeadPaneID) || !strings.Contains(text, "Run `posse up` in the Lead pane of shop") || strings.Contains(text, "Fix the failed Projects") {
-		t.Fatalf("up --all from the Lead pane did not name the cause and fix: %s", text)
-	}
-}
-
-func TestUpAllFromLiveLeadRestoresProject(t *testing.T) {
-	home, _, project := restoreFixture(t)
-	fake := herdr.NewFake()
-	fake.SnapshotValue = claudeLeadSnapshot(project)
-	t.Setenv("HERDR_PANE_ID", project.LeadPaneID)
-	output := &bytes.Buffer{}
-	cli := testService(home, fake).CLI()
-	cli.Out, cli.ErrOut = output, output
-	if code := cli.Run([]string{"up", "--all"}); code != 0 || !strings.Contains(output.String(), "state: restored") || strings.Contains(output.String(), "runs in the Lead pane") {
-		t.Fatalf("up --all from a running Lead = %d: %s", code, output)
 	}
 }

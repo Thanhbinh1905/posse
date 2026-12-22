@@ -48,7 +48,7 @@ func TestInstallerSavedDataFolderReachesFirstTask(t *testing.T) {
 	agent := `#!/bin/sh
 if [ "$1" = "--version" ]; then echo 'claude 0.0.0'; exit 0; fi
 herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent claude --state idle >/dev/null 2>&1
-while IFS= read -r line; do
+` + obeyLeadPrompt + `while IFS= read -r line; do
  printf '%s\n' "$line" >> "$POSSE_TEST_ROOT/prompts.log"
  case "$PWD/" in */tasks/*) herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent claude --state working >/dev/null 2>&1 & ;; esac
 done
@@ -140,7 +140,6 @@ done
 	leadEnv = setEnv(leadEnv, "HERDR_PANE_ID", project.LeadPaneID)
 	leadEnv = setEnv(leadEnv, "HERDR_WORKSPACE_ID", project.HerdrWorkspaceID)
 	hookEnv := setEnv(env, "HERDR_PANE_ID", project.LeadPaneID)
-	// The startup finalizer adopts the Lead shortly after up registers it.
 	var hookOutput []byte
 	if !waitForCondition(35*time.Second, func() bool {
 		hook := exec.Command("sh", "-c", contextHook)

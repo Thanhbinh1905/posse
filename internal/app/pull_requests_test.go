@@ -813,16 +813,17 @@ func TestLeadDoesNotGateMovedWorkerPR(t *testing.T) {
 	}
 }
 
-func TestUpRefusesNoMistakesConfigWithItsReplacement(t *testing.T) {
+func TestLeadSetupNamesTheNoMistakesReplacement(t *testing.T) {
 	fixture := newPRMergeFixture(t, "pr", stateWorking)
 	configPath := filepath.Join(fixture.home, "config.toml")
 	if err := os.WriteFile(configPath, []byte("delivery = \"no-mistakes\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	fixture.service.herdrContext = func() bool { return true }
-	code, output, _ := fixture.run("up", "--claude")
-	if code != 1 || !strings.Contains(output, "config_invalid") || !strings.Contains(output, configPath+": delivery: no-mistakes was removed; use pr") || !strings.Contains(output, "posse config set delivery pr") {
-		t.Fatalf("up did not name the no-mistakes replacement: exit=%d output=%s", code, output)
+	t.Setenv("HERDR_PANE_ID", "w1:p1")
+	t.Chdir(fixture.project.Root)
+	code, output, _ := fixture.run("up", "--instructions")
+	if code != 0 || !strings.Contains(output, "state: blocked") || !strings.Contains(output, configPath+": delivery: no-mistakes was removed; use pr") || !strings.Contains(output, "posse config set delivery pr") {
+		t.Fatalf("the Lead setup did not name the no-mistakes replacement: exit=%d output=%s", code, output)
 	}
 }
 

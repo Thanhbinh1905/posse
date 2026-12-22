@@ -19,7 +19,7 @@ The step is done when you follow `posse up --instructions` or `posse brief`, or 
 
 | Who | Command | Purpose |
 |---|---|---|
-| User | `posse up [--all]` | Register a Project and start its Lead; `--all` restores every Project that is not down |
+| User | `posse up` | Register a Project and open its agent, which sets up the Lead |
 | User | `posse down` | Stop a Project |
 | User | `posse update` | Install a release, refresh hooks and skills |
 | Lead | `posse start <brief.md|->` | Admit a Task; use `-` to read the Brief from stdin |

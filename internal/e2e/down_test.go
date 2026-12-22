@@ -62,12 +62,6 @@ func (f *workerTabsFixture) upInNewWorkspace(t *testing.T) workspaceResult {
 	}) {
 		t.Fatalf("posse up did not start the Lead in its caller pane: %#v", f.snapshot(t).Panes)
 	}
-	if !waitForCondition(30*time.Second, func() bool {
-		pids, err := leadFinalizerPIDs(f.root, f.binary)
-		return err == nil && len(pids) == 0
-	}) {
-		t.Fatal("Lead startup finalizer did not finish")
-	}
 	return workspace
 }
 
@@ -90,22 +84,15 @@ func TestDownKeepsProjectStoppedUntilUp(t *testing.T) {
 	if output := runPosse(t, f.binary, f.root, f.env, "--json"); !strings.Contains(output, `"lead":"down"`) {
 		t.Fatalf("the dashboard did not show the Lead down: %s", output)
 	}
-	if output := runPosse(t, f.binary, f.repo, f.env, "up", "--all"); !strings.Contains(output, "down_projects[1]: shop") {
-		t.Fatalf("up --all did not skip the down Project: %s", output)
-	}
-	f.assertLeadStaysGone(t, "after up --all")
-
 	// Closing what is left of the Lead workspace must not bring it back.
 	if _, err := f.client.Call(context.Background(), "workspace.close", map[string]any{"workspace_id": f.leadWorkspaceID}); err != nil {
 		t.Fatal(err)
 	}
-	runPosse(t, f.binary, f.repo, f.env, "up", "--all")
 	runPosse(t, f.binary, f.repo, f.env, "status")
 	f.assertLeadStaysGone(t, "after its workspace closed")
 
 	killServer(t, f.server)
 	f.server = startServer(t, f.client)
-	runPosse(t, f.binary, f.repo, f.env, "up", "--all")
 	f.assertLeadStaysGone(t, "after a Herdr restart")
 
 	f.upInNewWorkspace(t)
