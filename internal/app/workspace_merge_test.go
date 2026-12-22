@@ -464,7 +464,7 @@ func TestWorkspacePullRequestMemberMergesWhenMerged(t *testing.T) {
 	if err := os.WriteFile(orphanPath, []byte("Member Orphan\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.service.autoTeardownMergedTasks(ctx, f.db, f.project, f.config()); err != nil {
+	if err := f.service.autoTeardownMergedTasks(ctx, f.db, f.project, f.config(), 0); err != nil {
 		t.Fatal(err)
 	}
 	if f.state() != stateMerged {

@@ -496,7 +496,7 @@ func (s *Service) closeTask(ctx *axi.Context, args []string) error {
 			return err
 		}
 		fields := axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: "torn-down"}, {Key: "already_torn_down", Value: true}}
-		return ctx.Print(fields)
+		return ctx.Print(appendBranchState(ctx.Context, db, project, task, fields))
 	}
 	if task.State == store.StateQueued {
 		if err := db.CloseTask(ctx.Context, task.ID, store.ClosedDiscarded); err != nil {
@@ -537,7 +537,7 @@ func (s *Service) closeTask(ctx *axi.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		output := withTeardownDetails(axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: "torn-down"}, {Key: "closed_panes", Value: result.Panes.Closed}, {Key: "foreign_panes", Value: result.Panes.Foreign}, {Key: "branch_removed", Value: result.BranchRemoved}, {Key: "remote_branch_removed", Value: result.RemoteBranchRemoved}}, result)
+		output := withTeardownDetails(append(appendBranchState(ctx.Context, db, project, task, axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: "torn-down"}, {Key: "closed_panes", Value: result.Panes.Closed}, {Key: "foreign_panes", Value: result.Panes.Foreign}}), axi.Field{Key: "remote_branch_removed", Value: result.RemoteBranchRemoved}), result)
 		help, err := discardRecoveryHelp(ctx.Context, db, project, task)
 		if err != nil {
 			return err
@@ -556,7 +556,7 @@ func (s *Service) closeTask(ctx *axi.Context, args []string) error {
 	if task.Merged() {
 		cfg, err = s.prepareProjectForTask(ctx.Context, db, project)
 	} else {
-		cfg, err = s.prepareTaskProject(ctx.Context, db, project, task.ID)
+		cfg, err = s.prepareProjectWithOptions(ctx.Context, db, project, projectPreparationOptions{allowRecovery: true, pollRepositories: true, allowRunningLeadNetworkRecovery: true, deliverMessages: true, teardownTask: &task.ID, closesTeardownTask: true})
 	}
 	if err != nil {
 		return err
@@ -572,7 +572,36 @@ func (s *Service) closeTask(ctx *axi.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	return ctx.Print(withTeardownDetails(axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: "torn-down"}, {Key: "closed_panes", Value: result.Panes.Closed}, {Key: "foreign_panes", Value: result.Panes.Foreign}, {Key: "branch_removed", Value: result.BranchRemoved}, {Key: "remote_branch_removed", Value: result.RemoteBranchRemoved}}, result))
+	return ctx.Print(withTeardownDetails(append(appendBranchState(ctx.Context, db, project, task, axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: "torn-down"}, {Key: "closed_panes", Value: result.Panes.Closed}, {Key: "foreign_panes", Value: result.Panes.Foreign}}), axi.Field{Key: "remote_branch_removed", Value: result.RemoteBranchRemoved}), result))
+}
+
+func appendBranchState(ctx context.Context, db *store.DB, project store.Project, task store.Task, fields axi.Object) axi.Object {
+	if task.Branch == "" {
+		return fields
+	}
+	members := []memberMerge{{target: repoTarget{Root: taskRepositoryRoot(project, task)}}}
+	if project.Kind == store.ProjectKindWorkspace {
+		var err error
+		if members, err = workspaceMembers(ctx, db, project, task); err != nil {
+			return fields
+		}
+	}
+	removed, rows := false, []any(nil)
+	for _, member := range members {
+		_, err := gitOutput(ctx, member.target.Root, "rev-parse", "--verify", "--quiet", "refs/heads/"+task.Branch+"^{commit}")
+		if err != nil && !gitRefMissing(err) {
+			continue
+		}
+		removed = removed || err != nil
+		rows = append(rows, axi.Object{{Key: "repo", Value: member.repo.Repo}, {Key: "removed", Value: err != nil}})
+	}
+	if len(rows) == len(members) {
+		fields = append(fields, axi.Field{Key: "branch_removed", Value: removed})
+		if project.Kind == store.ProjectKindWorkspace {
+			fields = append(fields, axi.Field{Key: "member_branches", Value: rows})
+		}
+	}
+	return fields
 }
 
 func reportedTask(task store.Task) bool {
@@ -590,6 +619,11 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 		option = options[0]
 	}
 	keepBranch := option.keepBranch
+	if len(options) == 0 { // An automatic retry keeps what the latest unfinished close was told to keep.
+		if returnErr = db.QueryRowContext(ctx, `SELECT COALESCE((SELECT json_extract(payload_json,'$.keep_branch') FROM actions WHERE task_id=? AND command='teardown' ORDER BY id DESC LIMIT 1),0)`, task.ID).Scan(&keepBranch); returnErr != nil {
+			return result, returnErr
+		}
+	}
 	if discardable {
 		if strings.TrimSpace(quote) == "" {
 			return result, cli.Fail("discard_needs_quote", "discard requires a recorded User approval quote", "Pass `--discard --quote \"<User's words>\"`")

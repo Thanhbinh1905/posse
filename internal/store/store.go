@@ -477,7 +477,7 @@ func (db *DB) LatestApprovalQuote(ctx context.Context, taskID int64, action stri
 // declared anything. The fail Posse records for a failed start does not count.
 func (db *DB) TaskEverWorked(ctx context.Context, taskID int64) (bool, error) {
 	var worked bool
-	err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM events WHERE task_id=? AND (kind IN ('turn_start','worked','ask','done') OR (kind='fail' AND COALESCE(json_extract(data_json,'$.source'),'')<>'start')))`, taskID).Scan(&worked)
+	err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM events WHERE task_id=? AND (kind IN `+turnRunningSQL+` OR kind IN ('worked','ask','done') OR (kind='fail' AND COALESCE(json_extract(data_json,'$.source'),'')<>'start')))`, taskID).Scan(&worked)
 	return worked, err
 }
 

@@ -5,6 +5,9 @@ package confine
 // RequiredABI is the oldest Landlock ABI that handles REFER and TRUNCATE.
 const RequiredABI = 3
 
+// SignalABI is the oldest Landlock ABI that can scope signals.
+const SignalABI = 6
+
 // MarkerEnv holds Policy.Home in the environment of a confined process.
 const MarkerEnv = "POSSE_LANDLOCK_CONFINE"
 

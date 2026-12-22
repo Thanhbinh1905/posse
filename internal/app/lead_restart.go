@@ -182,7 +182,7 @@ func (s *Service) restartLead(ctx context.Context, db *store.DB, home string, pr
 	if err != nil {
 		return err
 	}
-	leadStart = leadStart.withResume(cfg.Kinds[kind], session)
+	leadStart = leadStart.withResume(kind, cfg.Kinds[kind], session)
 	launch, err := db.NextLeadLaunch(ctx, project.ID)
 	if err != nil {
 		return err

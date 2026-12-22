@@ -400,6 +400,7 @@ type projectPreparationOptions struct {
 	deliverMessages                 bool
 	watchObservation                bool
 	teardownTask                    *int64
+	closesTeardownTask              bool
 	// admitted is set once the watch pass finished its queue refill or moved a
 	// queued Task out of the queue.
 	admitted *bool
@@ -584,7 +585,11 @@ func (s *Service) prepareProjectWithOptions(ctx context.Context, db *store.DB, p
 	}
 	if herdrReady {
 		if options.pollRepositories {
-			if err := s.autoTeardownMergedTasks(ctx, db, project, cfg); err != nil {
+			var skipTaskID int64
+			if options.closesTeardownTask {
+				skipTaskID = *options.teardownTask
+			}
+			if err := s.autoTeardownMergedTasks(ctx, db, project, cfg, skipTaskID); err != nil {
 				return cfg, err
 			}
 			if err := waitForTaskTeardown(ctx, db, project.ID, options.teardownTask); err != nil {
