@@ -1,6 +1,3 @@
--- name: TouchProjectForTask :exec
-UPDATE projects SET last_activity_at = ? WHERE projects.id = (SELECT project_id FROM tasks WHERE tasks.id = ?);
-
 -- name: InsertTask :execresult
 INSERT INTO tasks(
     project_id, seq, type, reviews_task_id, title, pr_title, short_name, state, profile, dispatch_rule,
@@ -10,16 +7,9 @@ INSERT INTO tasks(
     containment_marker, harness, model, skills_json
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
--- name: InsertProject :execresult
-INSERT INTO projects(name, root, status, created_at, last_activity_at)
-VALUES (?, ?, 'active', ?, ?);
-
 -- name: SetProjectLead :exec
 UPDATE projects SET herdr_workspace_id = ?, lead_pane_id = ?, lead_label = ?,
     lead_absent_since = 0, down_at = 0, status = 'active', last_activity_at = ? WHERE id = ?;
-
--- name: ClearProjectLead :exec
-UPDATE projects SET lead_pane_id = '', lead_label = '', lead_absent_since = 0, status = 'missing' WHERE id = ?;
 
 -- name: MarkProjectDown :exec
 UPDATE projects SET down_at = ? WHERE id = ?;
@@ -52,12 +42,6 @@ UPDATE tasks SET herdr_workspace_id = ?, pane_id = ?, updated_at = ? WHERE id = 
 
 -- name: SetTaskContainment :exec
 UPDATE tasks SET containment_marker = ?, updated_at = ? WHERE id = ?;
-
--- name: AllocateTaskLaunch :one
-UPDATE tasks SET launches = launches + 1, updated_at = ? WHERE id = ? RETURNING launches;
-
--- name: AllocateLeadLaunch :one
-UPDATE projects SET lead_launches = lead_launches + 1 WHERE id = ? RETURNING lead_launches;
 
 -- name: UpdateTaskLaunch :exec
 UPDATE tasks SET worktree_path = ?, herdr_workspace_id = ?, pane_id = ?, pane_label = ?,
@@ -217,6 +201,3 @@ WHERE id = ? AND state = 'active';
 UPDATE tasks SET last_worktree_hash = '', last_progress_at = 0, updated_at = ?
 WHERE id = ? AND state = 'active';
 
--- name: InsertNotice :execresult
-INSERT INTO inbox(project_id, task_id, kind, summary, data_json, created_at, delivered_at, acked_at)
-VALUES (?, ?, ?, ?, ?, ?, NULL, NULL);
