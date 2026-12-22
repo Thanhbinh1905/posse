@@ -33,7 +33,14 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 		return err
 	}
 	briefPath := parsed.Flags["brief"]
-	if len(parsed.Positionals) > 1 || len(parsed.Positionals) == 1 && briefPath != "" && parsed.Positionals[0] != briefPath {
+	if len(parsed.Positionals) > 1 {
+		unexpected := parsed.Positionals
+		if briefPath == "" {
+			unexpected = unexpected[1:]
+		}
+		return axi.Usage(fmt.Sprintf("unexpected arguments %q; Task names are lowercase kebab-case, at most 24 characters", strings.Join(unexpected, " ")))
+	}
+	if len(parsed.Positionals) == 1 && briefPath != "" && parsed.Positionals[0] != briefPath {
 		return axi.Usage("start accepts one Brief path; do not pass different positional and --brief paths")
 	}
 	if briefPath == "" && len(parsed.Positionals) == 1 {
