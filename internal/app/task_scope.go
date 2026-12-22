@@ -192,6 +192,9 @@ func (s *Service) taskHarnessUnconfined(ctx context.Context, task store.Task, pa
 		}
 		return false, fmt.Errorf("Worker process %d status lacks NoNewPrivs", process.PID)
 	}
+	if len(info.ForegroundProcesses) > 0 {
+		return false, fmt.Errorf("pane %s has no recognized foreground Worker process", pane.PaneID)
+	}
 	return false, nil
 }
 
