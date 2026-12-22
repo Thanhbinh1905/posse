@@ -127,7 +127,7 @@ func ProviderError(raw []byte) string {
 	}
 	messages, _ := p["messages"].([]any)
 	for i := len(messages) - 1; i >= 0; i-- {
-		if v, ok := messages[i].(map[string]any); ok && text(v, "role") == "assistant" && text(v, "stopReason") == "error" {
+		if v, ok := messages[i].(map[string]any); ok && text(v, "role") == "assistant" && text(v, "stopReason") == "error" && text(v, "errorMessage") != "" {
 			errorText := strings.Join(strings.Fields(text(v, "errorMessage")), " ")
 			if runes := []rune(errorText); len(runes) > 200 {
 				return string(runes[:200])

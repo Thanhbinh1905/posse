@@ -6,6 +6,13 @@ import (
 	"testing"
 )
 
+func TestProviderErrorSkipsEmptyLaterError(t *testing.T) {
+	payload := []byte(`{"messages":[{"role":"assistant","stopReason":"error","errorMessage":"stream disconnected"},{"role":"assistant","stopReason":"error"}]}`)
+	if got := ProviderError(payload); got != "stream disconnected" {
+		t.Fatalf("ProviderError() = %q, want prior non-empty error", got)
+	}
+}
+
 func TestProviderErrorKeepsOnlyOneLineWithinLimit(t *testing.T) {
 	errorText := " provider error\n" + strings.Repeat("x", 250)
 	payload, err := json.Marshal(map[string]any{"messages": []any{map[string]string{"role": "assistant", "stopReason": "error", "errorMessage": errorText}}})
