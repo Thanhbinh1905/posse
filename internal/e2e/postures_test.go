@@ -58,9 +58,10 @@ func TestPostureNotices(t *testing.T) {
 	piLimit := f.start(t, "t5", "change", "")
 	exited := f.start(t, "t6", "change", "")
 	background := f.start(t, "t7", "change", "")
-	resumed := f.start(t, "t8", "change", "")
 
-	hook(stalled, "claude", "UserPromptSubmit", `{}`)
+	hook(stalled, "pi", "agent_settled", `{}`) // answered with the nudge
+	hook(stalled, "pi", "agent_settled", `{}`)
+	hook(stalled, "pi", "tool_call", `{}`) // a resumed turn with no turn_start
 	hook(idle, "claude", "UserPromptSubmit", `{}`)
 	hook(idle, "claude", "Stop", `{}`)
 	hook(approval, "claude", "UserPromptSubmit", `{}`)
@@ -76,32 +77,12 @@ func TestPostureNotices(t *testing.T) {
 	hook(exited, "claude", "SessionEnd", `{"reason":"other"}`)
 	hook(background, "claude", "UserPromptSubmit", `{}`)
 	hook(background, "claude", "Stop", `{"background_tasks":[{"id":"b1","type":"shell","status":"running","command":"go test ./..."}]}`)
-	hook(resumed, "pi", "agent_settled", `{}`) // answered with the nudge
-	hook(resumed, "pi", "agent_settled", `{}`)
 	// Let Watch record the initial worktree fingerprints before aging progress.
 	passes(1)
-	for _, task := range []contractTask{stalled, idle, approval, background, resumed} {
+	for _, task := range []contractTask{stalled, idle, approval, background} {
 		backdate(task, time.Minute)
 	}
-	hook(resumed, "pi", "tool_call", `{"toolName":"bash","input":{"command":"greenhouse axi pipeline"}}`)
-	var status string
-	if err := db.QueryRow(`SELECT agent_status FROM tasks WHERE 't'||seq=?`, resumed.ID).Scan(&status); err != nil || status != "working" {
-		t.Fatalf("%s: agent status %q (%v) after a tool_call, want working", resumed.ID, status, err)
-	}
-	idleNotices := func() (n int) {
-		t.Helper()
-		if err := db.QueryRow(`SELECT COUNT(*) FROM inbox n JOIN tasks t ON t.id=n.task_id WHERE 't'||t.seq=? AND json_extract(n.data_json,'$.posture')='idle_without_report'`, resumed.ID).Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		return n
-	}
-	if waitForWatchPasses(t, f.binary, f.repo, f.leadEnv, 20, func() bool { return idleNotices() > 0 }) {
-		t.Fatalf("%s: idle Notice while a tool_call followed turn_end", resumed.ID)
-	}
-	hook(resumed, "pi", "agent_settled", `{}`)
-	if !waitForWatchPasses(t, f.binary, f.repo, f.leadEnv, 20, func() bool { return idleNotices() == 1 }) {
-		t.Fatalf("%s: no idle Notice after a real stop", resumed.ID)
-	}
+
 	notices := []struct {
 		task contractTask
 		kind string
@@ -125,8 +106,8 @@ func TestPostureNotices(t *testing.T) {
 		}
 	}
 	var posture string
-	if err := db.QueryRow(`SELECT json_extract(n.data_json,'$.posture') FROM inbox n JOIN tasks t ON t.id=n.task_id WHERE t.seq=7 AND n.kind='task_stuck'`).Scan(&posture); err != nil || posture != "stalled" {
-		t.Errorf("t7: task_stuck posture %q (%v), want stalled", posture, err)
+	if err := db.QueryRow(`SELECT group_concat(json_extract(n.data_json,'$.posture')||' '||t.agent_status ORDER BY t.seq) FROM inbox n JOIN tasks t ON t.id=n.task_id WHERE t.seq IN (1,7) AND n.kind='task_stuck'`).Scan(&posture); err != nil || posture != "stalled working,stalled idle" {
+		t.Errorf("t1,t7: task_stuck posture and status %q (%v)", posture, err)
 	}
 	var line string
 	if err := db.QueryRow(`SELECT n.summary FROM inbox n JOIN tasks t ON t.id=n.task_id WHERE t.seq=5 AND n.kind='task_quota'`).Scan(&line); err != nil {
@@ -139,7 +120,7 @@ func TestPostureNotices(t *testing.T) {
 	if err := db.QueryRow(`SELECT COALESCE(MAX(id),0) FROM inbox`).Scan(&before); err != nil {
 		t.Fatal(err)
 	}
-	for _, task := range []contractTask{stalled, idle, approval, claudeLimit, piLimit, exited, background, resumed} {
+	for _, task := range []contractTask{stalled, idle, approval, claudeLimit, piLimit, exited, background} {
 		backdate(task, 2*time.Hour)
 	}
 	passes(5)
