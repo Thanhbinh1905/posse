@@ -170,6 +170,40 @@ func TestResearchCloseTearsDownUnbornRepository(t *testing.T) {
 				if output := runPosse(t, f.binary, f.repo, f.leadEnv, "inbox"); !strings.Contains(output, "Pending batch notice") {
 					t.Fatalf("inbox omitted the fully read batch: %s", output)
 				}
+				testDB, err = store.Open(f.home)
+				if err != nil {
+					t.Fatal(err)
+				}
+				nextNoticeID, err := testDB.CreateNotice(context.Background(), store.Notice{ProjectID: f.projectID, Kind: "test_notice", Summary: "Next batch notice", DataJSON: "{}", CreatedAt: time.Now().UnixMilli()})
+				if closeErr := testDB.Close(); err == nil {
+					err = closeErr
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if output := runPosse(t, f.binary, f.repo, f.leadEnv, "inbox"); !strings.Contains(output, "Next batch notice") {
+					t.Fatalf("inbox did not claim the next batch: %s", output)
+				}
+				testDB, err = store.Open(f.home)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var nextClaimedAt int64
+				if err := testDB.QueryRowContext(context.Background(), `SELECT claimed_at FROM inbox WHERE id=?`, nextNoticeID).Scan(&nextClaimedAt); err != nil {
+					_ = testDB.Close()
+					t.Fatal(err)
+				}
+				var pendingClaimedAt int64
+				if err := testDB.QueryRowContext(context.Background(), `SELECT claimed_at FROM inbox WHERE id=?`, extraNoticeID).Scan(&pendingClaimedAt); err != nil || nextClaimedAt <= pendingClaimedAt {
+					_ = testDB.Close()
+					t.Fatalf("claim batches did not get distinct increasing timestamps: previous=%d next=%d err=%v", pendingClaimedAt, nextClaimedAt, err)
+				}
+				if err := testDB.Close(); err != nil {
+					t.Fatal(err)
+				}
+				if output := runPosse(t, f.binary, f.repo, f.leadEnv, "inbox"); !strings.Contains(output, "Next batch notice") || strings.Contains(output, "Pending batch notice") {
+					t.Fatalf("inbox did not isolate the newest read batch: %s", output)
+				}
 				waitCtx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 				defer cancel()
 				command := exec.CommandContext(waitCtx, f.binary, "inbox", "--wait")
