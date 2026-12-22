@@ -177,19 +177,9 @@ func TestPRWatchNotifiesNewReviewCommentsOnce(t *testing.T) {
 	if found != 1 {
 		t.Fatalf("new comment raised %d pr_review_comments Notices, want 1: %#v", found, notices)
 	}
-	time.Sleep(20 * time.Millisecond)
-	notices, err = fixture.db.Notices(context.Background(), fixture.project.ID, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	found = 0
-	for _, notice := range notices {
-		if notice.TaskID == task.ID && notice.Kind == "pr_review_comments" {
-			found++
-		}
-	}
-	if found != 1 {
-		t.Fatalf("second poll raised another review comment Notice: %#v", notices)
+	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "status", "t1")
+	if found := countReviewCommentNotices(t, fixture, task.ID); found != 1 {
+		t.Fatalf("second poll raised %d review comment Notices", found)
 	}
 	pull["comments"].(map[string]any)["nodes"] = append(pull["comments"].(map[string]any)["nodes"].([]any), map[string]any{
 		"id": "IC_6", "body": "A later comment on the same head.", "createdAt": sameTimestamp,
@@ -204,20 +194,25 @@ func TestPRWatchNotifiesNewReviewCommentsOnce(t *testing.T) {
 	}
 	if !waitForCondition(30*time.Second, func() bool {
 		runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "status", "t1")
-		notices, err = fixture.db.Notices(context.Background(), fixture.project.ID, false)
-		if err != nil {
-			t.Fatal(err)
-		}
-		count := 0
-		for _, notice := range notices {
-			if notice.TaskID == task.ID && notice.Kind == "pr_review_comments" {
-				count++
-			}
-		}
-		return count == 2
+		return countReviewCommentNotices(t, fixture, task.ID) == 2
 	}) {
-		t.Fatalf("later comment on the same head did not raise a second Notice: %#v", notices)
+		t.Fatal("later comment on the same head did not raise a second Notice")
 	}
+}
+
+func countReviewCommentNotices(t *testing.T, fixture *prLifecycleFixture, taskID int64) int {
+	t.Helper()
+	notices, err := fixture.db.Notices(context.Background(), fixture.project.ID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	for _, notice := range notices {
+		if notice.TaskID == taskID && notice.Kind == "pr_review_comments" {
+			count++
+		}
+	}
+	return count
 }
 
 func TestPRMergeLifecycleAndExternalMerge(t *testing.T) {
