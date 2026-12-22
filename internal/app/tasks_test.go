@@ -102,13 +102,14 @@ func TestGreenhouseWorkerProtocolFetchesRemoteTargetAndDiscardsMismatchedRun(t *
 	project := store.Project{Name: "shop", Kind: store.ProjectKindRepo, DefaultBranch: "main"}
 	task := store.Task{Seq: 7, Type: "change", MergeMode: "greenhouse", TargetBranch: "release"}
 	members := []taskMember{{Path: ".", MergeMode: "greenhouse", TargetBranch: "release"}}
-	brief := dispatch.Brief{DoneWhen: "Only Task changes are reviewed"}
+	brief := dispatch.Brief{Title: "fix(start): say Task names are kebab-case", DoneWhen: "Only Task changes are reviewed"}
 
 	protocol := workerProtocol("/posse", project, task, brief, "/scratch", "", members)
 	for _, want := range []string{
 		"run `greenhouse axi inspect`",
 		"If a previous run for this branch has a different target, discard that run with AXI `discard` before starting a new one.",
 		"git fetch origin release",
+		"--title 'fix(start): say Task names are kebab-case'",
 		"--target origin/release",
 	} {
 		if !strings.Contains(protocol, want) {
@@ -117,6 +118,47 @@ func TestGreenhouseWorkerProtocolFetchesRemoteTargetAndDiscardsMismatchedRun(t *
 	}
 	if strings.Contains(protocol, "--target release ") {
 		t.Fatalf("Greenhouse Worker protocol still targets the local branch:\n%s", protocol)
+	}
+}
+
+func TestGreenhousePipelineTitleIsShellQuoted(t *testing.T) {
+	if command := greenhousePipelineSteps("main", "fix(delivery): title", "1857"); !strings.Contains(command, "--intent '<change and Done when>; Fixes issue 1857'") {
+		t.Fatalf("pipeline intent omitted the closing issue: %s", command)
+	}
+	for _, test := range []struct {
+		title  string
+		quoted string
+	}{
+		{"fix(delivery): handle it's $value", `--title 'fix(delivery): handle it'"'"'s $value'`},
+		{"fix(delivery): handle $value", `--title 'fix(delivery): handle $value'`},
+	} {
+		command := greenhousePipelineSteps("main", test.title, "")
+		if !strings.Contains(command, test.quoted+" --target origin/main") {
+			t.Fatalf("pipeline command did not safely quote title %q: %s", test.title, command)
+		}
+	}
+}
+
+func TestValidateGreenhouseTitle(t *testing.T) {
+	for _, title := range []string{
+		"fix(delivery): update task title",
+		"fix(delivery): update task title!",
+	} {
+		if err := validateGreenhouseTitle(title); err != nil {
+			t.Errorf("valid title %q was rejected: %v", title, err)
+		}
+	}
+	for _, title := range []string{
+		"Fix(delivery): update task title",
+		"fix(delivery): ",
+		" fix(delivery): update task title",
+		"fix(delivery): update task title ",
+		"fix(delivery): update\ntask title",
+		"fix(delivery): " + strings.Repeat("a", 190),
+	} {
+		if err := validateGreenhouseTitle(title); err == nil {
+			t.Errorf("invalid title %q was accepted", title)
+		}
 	}
 }
 
@@ -786,7 +828,7 @@ func TestStartDeliveryLeavesGreenhouseMirrorHookFree(t *testing.T) {
 			origin := filepath.Join(filepath.Dir(f.repo), "origin.git")
 			gitTest(t, f.repo, "clone", "--bare", f.repo, origin)
 			gitTest(t, f.repo, "remote", "add", "origin", origin)
-			brief := "---\ntype: change\ntitle: Launch probe\ndone_when: the Worker acts\n"
+			brief := "---\ntype: change\ntitle: fix(test): launch probe\ndone_when: the Worker acts\n"
 			if delivery == "pr" {
 				brief += "delivery: pr\n"
 			}

@@ -153,6 +153,9 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 		if err := requireGreenhouseRepositorySafe(project.Root); err != nil {
 			return cli.Fail("gh_failed", "repository is not safe for Greenhouse pipeline commits: "+err.Error(), "Use `delivery = pr` for this repository")
 		}
+		if err := validateGreenhouseTitle(brief.Title); err != nil {
+			return cli.Fail("brief_invalid", "title "+err.Error())
+		}
 	}
 	if project.Kind == store.ProjectKindRepo && brief.Type == "change" && mode != "local" && originHost(ctx.Context, project.Root) == "" {
 		return cli.Fail("git_failed", "Project "+project.Name+" has no origin remote to open a pull request against", "Add one with `git remote add origin <url>` and push "+project.DefaultBranch+", or remove `delivery: pr` from the Brief to Merge locally")
@@ -219,6 +222,9 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 	}
 	for _, member := range members {
 		if project.Kind == store.ProjectKindWorkspace && brief.Type == "change" && member.MergeMode == "greenhouse" {
+			if err := validateGreenhouseTitle(brief.Title); err != nil {
+				return cli.Fail("brief_invalid", "title "+err.Error())
+			}
 			if err := requireGreenhouseInstalled(home); err != nil {
 				return err
 			}
@@ -1042,9 +1048,9 @@ func workerProtocol(home string, project store.Project, task store.Task, brief d
 	}
 	if greenhouseDelivery {
 		target := taskTargetBranch(project, task)
-		work += "\n\nGreenhouse delivery: " + greenhousePipelineSteps(target) + " Then run `posse signal done \"<summary>\" --pr <delivery.pr_url>`; Posse merges exactly that head. Do not use `posse publish` or `--head`."
+		work += "\n\nGreenhouse delivery: " + greenhousePipelineSteps(target, brief.Title, greenhouseIssueNumber(brief)) + " Then run `posse signal done \"<summary>\" --pr <delivery.pr_url>`; Posse merges exactly that head. Do not use `posse publish` or `--head`."
 	}
-	greenhouseMembers := workspaceGreenhouseProtocol(project, task, members)
+	greenhouseMembers := workspaceGreenhouseProtocol(project, task, brief, members)
 	work += greenhouseMembers
 	if task.Type == "change" {
 		work += "\n\nScope: this Task's changes hold only what Done when needs, and every hunk traces to a Done when item. Put any bug, cleanup or refactor you notice outside that scope in a `friction:` note or a proposed follow-up issue; never fix it on this branch. Before every publish or `done` Signal, read `git diff <base>...HEAD` and revert any hunk that serves no Done when item, including debug prints, whitespace and docstring churn. Review records such a hunk as a P1 finding."
@@ -1091,11 +1097,44 @@ func workerProtocol(home string, project store.Project, task store.Task, brief d
 	return protocol + "\n"
 }
 
-func greenhousePipelineSteps(target string) string {
-	return "after committing the change, run `greenhouse axi inspect`. If a previous run for this branch has a different target, discard that run with AXI `discard` before starting a new one. Fetch the target with `git fetch origin " + target + "`, then start the pipeline with `greenhouse axi pipeline --intent '<change and Done when>' --target origin/" + target + " --wait 8m`. Continue a running pipeline with `greenhouse axi watch --stream <stream> --after <sequence> --wait 1m`; use its snapshot as authoritative. When a decision parks, inspect it with `greenhouse axi inspect`, send the findings word for word in a `posse signal ask` to the Lead, and answer the gate with the Lead's reply using `greenhouse axi decide`. Do not commit while the run is active. Follow every repair and re-review until the run reaches `ci-ready`. If Greenhouse fails or needs recovery, run `posse signal fail` with its reason; do not work around the failed run. Before handback, verify `greenhouse axi inspect --run <run-id>` reports `ci-ready` and current delivery. If `run.candidate` differs from `run.submitted.head`, hand it back with AXI `handback`. Use the current `run_id`, `input_id`, `gate_id` and `token` from inspection. Then push the exact Task branch head with `git push origin HEAD:refs/heads/<task-branch>`; do not create another PR. Verify the Task branch and origin point to `run.candidate`, and the Greenhouse PR and required checks still name that head."
+func greenhousePipelineSteps(target, title, issue string) string {
+	intent := "<change and Done when>"
+	if issue != "" {
+		intent += "; Fixes issue " + issue
+	}
+	return "after committing the change, run `greenhouse axi inspect`. If a previous run for this branch has a different target, discard that run with AXI `discard` before starting a new one. Fetch the target with `git fetch origin " + target + "`, then start the pipeline with `greenhouse axi pipeline --intent '" + intent + "' --title " + shellQuote(title) + " --target origin/" + target + " --wait 8m`. Continue a running pipeline with `greenhouse axi watch --stream <stream> --after <sequence> --wait 1m`; use its snapshot as authoritative. When a decision parks, inspect it with `greenhouse axi inspect`, send the findings word for word in a `posse signal ask` to the Lead, and answer the gate with the Lead's reply using `greenhouse axi decide`. Do not commit while the run is active. Follow every repair and re-review until the run reaches `ci-ready`. If Greenhouse fails or needs recovery, run `posse signal fail` with its reason; do not work around the failed run. Before handback, verify `greenhouse axi inspect --run <run-id>` reports `ci-ready` and current delivery. If `run.candidate` differs from `run.submitted.head`, hand it back with AXI `handback`. Use the current `run_id`, `input_id`, `gate_id` and `token` from inspection. Then push the exact Task branch head with `git push origin HEAD:refs/heads/<task-branch>`; do not create another PR. Verify the Task branch and origin point to `run.candidate`, and the Greenhouse PR and required checks still name that head."
 }
 
-func workspaceGreenhouseProtocol(project store.Project, task store.Task, members []taskMember) string {
+var greenhouseTitlePattern = regexp.MustCompile(`^[a-z][a-z0-9-]*(\([a-zA-Z0-9._/-]+\))?!?: \S.*$`)
+
+func validateGreenhouseTitle(title string) error {
+	if len(title) > 200 {
+		return errors.New("must be at most 200 bytes, for example `fix(delivery): update task title`")
+	}
+	if strings.ContainsAny(title, "\r\n") {
+		return errors.New("must not contain CR or LF, for example `fix(delivery): update task title`")
+	}
+	if strings.TrimSpace(title) != title {
+		return errors.New("must not have leading or trailing whitespace, for example `fix(delivery): update task title`")
+	}
+	if !utf8.ValidString(title) || strings.ContainsRune(title, '\x00') {
+		return errors.New("must contain valid text, for example `fix(delivery): update task title`")
+	}
+	if !greenhouseTitlePattern.MatchString(title) {
+		return errors.New("must match `type(scope): description` conventional-commit form, for example `fix(delivery): update task title`")
+	}
+	return nil
+}
+
+func greenhouseIssueNumber(brief dispatch.Brief) string {
+	issues := issueReferences(brief)
+	if len(issues) == 0 {
+		return ""
+	}
+	return strconv.Itoa(issues[0].Number)
+}
+
+func workspaceGreenhouseProtocol(project store.Project, task store.Task, brief dispatch.Brief, members []taskMember) string {
 	if project.Kind != store.ProjectKindWorkspace || task.Type != "change" {
 		return ""
 	}
@@ -1108,7 +1147,7 @@ func workspaceGreenhouseProtocol(project store.Project, task store.Task, members
 	if len(names) == 0 {
 		return ""
 	}
-	return "\n\nGreenhouse members: " + strings.Join(names, ", ") + ". Greenhouse opens the PR of each one; do not use `posse publish` for them. For each one you changed, run these steps inside its folder, with its target as `<target>`: " + greenhousePipelineSteps("<target>") + " The push in these steps is the only direct push allowed. When every changed member is delivered, run `posse signal done \"<summary>\"` once, with one `--pr <member>=<delivery.pr_url>` per changed Greenhouse member; Posse merges exactly those heads."
+	return "\n\nGreenhouse members: " + strings.Join(names, ", ") + ". Greenhouse opens the PR of each one; do not use `posse publish` for them. For each one you changed, run these steps inside its folder, with its target as `<target>`: " + greenhousePipelineSteps("<target>", task.Title, greenhouseIssueNumber(brief)) + " The push in these steps is the only direct push allowed. When every changed member is delivered, run `posse signal done \"<summary>\"` once, with one `--pr <member>=<delivery.pr_url>` per changed Greenhouse member; Posse merges exactly those heads."
 }
 
 func workspaceProtocol(project store.Project, members []taskMember, rootContext string) string {
