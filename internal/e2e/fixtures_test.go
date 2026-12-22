@@ -248,6 +248,11 @@ func (h *intentCLIHarness) newProject(t *testing.T, name string) *intentProjectF
 	env = setEnv(env, "HERDR_ENV", "1")
 	env = setEnv(env, "HERDR_PANE_ID", workspace.RootPane.PaneID)
 	env = setEnv(env, "HERDR_WORKSPACE_ID", workspace.Workspace.WorkspaceID)
+	h.session.mu.Lock()
+	lead := h.session.panes[workspace.RootPane.PaneID]
+	lead.Agent, lead.AgentStatus = "claude", "working"
+	h.session.panes[workspace.RootPane.PaneID] = lead
+	h.session.mu.Unlock()
 	return &intentProjectFixture{harness: h, root: root, repo: repo, home: home, env: env, project: project, dbPath: filepath.Join(home, "posse.db")}
 }
 

@@ -290,6 +290,9 @@ func (s *Service) upCore(ctx *axi.Context, parsed upArgs) error {
 	if err := refuseForeignLeadWorkspace(snapshot, project, callerPaneID, callerWorkspaceID); err != nil {
 		return err
 	}
+	if !registered && dbErr != nil && parsed.Yes {
+		setup.Register = detected.Name
+	}
 	if !registered && dbErr == nil {
 		cfg, _ := loadConfigOrDefault(home, "")
 		if err := s.confirmRegistration(ctx, detected, cfg, parsed.Yes, "posse up"); err != nil {

@@ -30,7 +30,7 @@ const (
 )
 
 // leadSetup is what `posse up` hands to the agent it opens: the pane, the time,
-// and the name of a new Project the User accepted but Posse could not save.
+// and the name of a new Project the User accepted but `posse up` could not save.
 type leadSetup struct {
 	PaneID    string
 	StartedAt int64

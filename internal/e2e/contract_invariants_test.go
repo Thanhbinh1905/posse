@@ -4,7 +4,6 @@ package e2e
 
 import (
 	"encoding/json"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -89,9 +88,13 @@ func TestContractI3ExclusiveSandboxAndLead(t *testing.T) {
 	env := setEnv(f.callerEnv, "HERDR_PANE_ID", workspace.RootPane.PaneID)
 	env = setEnv(env, "HERDR_TAB_ID", workspace.RootPane.TabID)
 	env = setEnv(env, "HERDR_WORKSPACE_ID", workspace.Workspace.WorkspaceID)
-	f.ok(t, f.repo, env, "up")
-	if setup, err := os.ReadFile(filepath.Join(f.root, "lead-setup.log")); err != nil || !strings.HasPrefix(string(setup[strings.LastIndex(string(setup), "state: "):]), "state: observer") {
-		t.Fatalf("an agent beside the running Lead is not an observer: %v\n%s", err, setup)
+	report := exec.Command("herdr", "pane", "report-agent", workspace.RootPane.PaneID, "--source", "posse.fake", "--agent", "claude", "--state", "working")
+	report.Env = f.env
+	if out, err := report.CombinedOutput(); err != nil {
+		t.Fatalf("report the second agent: %v\n%s", err, out)
+	}
+	if setup := f.ok(t, f.repo, env, "up", "--instructions"); !strings.Contains(setup, "state: observer") {
+		t.Fatalf("an agent beside the running Lead is not an observer:\n%s", setup)
 	}
 	f.ok(t, f.repo, env, "status", "t1")
 	f.refused(t, f.repo, env, "send", "t1", "An observer must not steer")
