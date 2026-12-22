@@ -56,6 +56,29 @@ func TestPRDescriptionChangesUseRemoteDefaultBranchWhenLocalDefaultIsBehind(t *t
 	}
 }
 
+func TestVerificationChecklistPreservesAuthoredFormatting(t *testing.T) {
+	input := "## Not verified\n\n- Not run because the service is offline\n- [ ] go test ./internal/app: not run\n- [x] go vet ./...: passed"
+	if got := verificationChecklist(input); got != input {
+		t.Fatalf("verification text changed: got %q, want %q", got, input)
+	}
+	if got := verificationChecklist(" \n\t"); got != "- [ ] Not run; reason: not supplied" {
+		t.Fatalf("empty verification = %q", got)
+	}
+}
+
+func TestReplaceManagedPublishBodyKeepsOutsideTextAndRejectsMalformedMarkers(t *testing.T) {
+	old := "Human note\n" + publishBodyStart + "\nold Posse text\n" + publishBodyEnd + "\nFollow-up"
+	got, ok := replaceManagedPublishBody(old, publishBodyStart+"\n\nnew Posse text\n\n"+publishBodyEnd+"\n")
+	if !ok || got != "Human note\n"+publishBodyStart+"\n\nnew Posse text\n\n"+publishBodyEnd+"\nFollow-up" {
+		t.Fatalf("replacement = %q, marked=%t", got, ok)
+	}
+	for _, body := range []string{"unmarked", publishBodyStart + " only", publishBodyEnd + " before " + publishBodyStart, publishBodyStart + publishBodyStart + publishBodyEnd} {
+		if result, marked := replaceManagedPublishBody(body, "new"); marked || result != body {
+			t.Fatalf("malformed body changed: got %q marked=%t", result, marked)
+		}
+	}
+}
+
 func TestPublishWritesSevenSectionPullRequestBody(t *testing.T) {
 	fixture := newPRMergeFixture(t, "pr", stateWorking)
 	brief := "---\ntype: change\ntitle: E2E Brief title\ndone_when: commit exists\nissues: [12]\nrefs: [14]\n---\nE2E intent\n"
@@ -81,13 +104,14 @@ func TestPublishWritesSevenSectionPullRequestBody(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expectedBody := "## Summary\n\nWorker completion summary\n\n" +
+	expectedBody := publishBodyStart + "\n\n" +
+		"## Summary\n\nWorker completion summary\n\n" +
 		"## Issue Link\n\nCloses #12\nRefs #14\n\n" +
 		"## Changes\n\n- worker change\n- document proof template\n\n" +
-		"## Verification\n\n- [x] go test ./internal/app -> pass\n- [x] go vet ./... -> pass\n\n" +
+		"## Verification\n\ngo test ./internal/app -> pass\ngo vet ./... -> pass\n\n" +
 		"## Proof\n\n" + proof + "\n\n" +
 		"## Risk And Rollback\n\n" + risk + "\n\n" +
-		"## Documentation\n\n- [x] Documentation updated for this change\n- [ ] CLAUDE.md/AGENTS.md updated if needed\n"
+		"## Documentation\n\n- [x] Documentation updated for this change\n- [ ] CLAUDE.md/AGENTS.md updated if needed\n\n" + publishBodyEnd + "\n"
 	if !strings.Contains(string(log), "--body "+expectedBody) {
 		t.Fatalf("PR body did not match the seven-section template: %q", log)
 	}
@@ -151,13 +175,14 @@ func TestPublishWithoutOptionalBodyFieldsWritesDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expectedBody := "## Summary\n\nWorker completion summary\n\n" +
+	expectedBody := publishBodyStart + "\n\n" +
+		"## Summary\n\nWorker completion summary\n\n" +
 		"## Issue Link\n\n" +
 		"## Changes\n\n- worker change\n\n" +
 		"## Verification\n\n- [ ] Not run; reason: not supplied\n\n" +
 		"## Proof\n\n_No proof supplied._\n\n" +
 		"## Risk And Rollback\n\nRisk: not stated\nRollback: revert this PR\n\n" +
-		"## Documentation\n\n- [ ] Documentation updated for this change\n- [ ] CLAUDE.md/AGENTS.md updated if needed\n"
+		"## Documentation\n\n- [ ] Documentation updated for this change\n- [ ] CLAUDE.md/AGENTS.md updated if needed\n\n" + publishBodyEnd + "\n"
 	if !strings.Contains(string(log), "--body "+expectedBody) {
 		t.Fatalf("PR body did not include the optional-field defaults: %q", log)
 	}
@@ -676,10 +701,29 @@ func TestWorkerPublishesSignalsAndLeadGatesWatchesAndMerges(t *testing.T) {
 	}
 }
 
-func TestWorkerPublishAdoptsExistingPR(t *testing.T) {
+func TestWorkerPublishLeavesUnmarkedPRBodyAlone(t *testing.T) {
 	f := newPRMergeFixture(t, "pr", stateWorking)
 	gitTest(t, f.worktree, "push", "origin", "refs/heads/posse/t1:refs/heads/posse/t1")
-	if err := os.WriteFile(f.ghOpenPRs, []byte(`[{"url":"https://github.com/acme/shop/pull/17","headRefName":"posse/t1","headRefOid":"`+f.headSHA+`"}]`), 0o600); err != nil {
+	body := "Human-written PR body"
+	openPR := fmt.Sprintf(`[{"url":"https://github.com/acme/shop/pull/17","headRefName":"posse/t1","headRefOid":%q,"title":"old title","body":%q}]`, f.headSHA, body)
+	if err := os.WriteFile(f.ghOpenPRs, []byte(openPR), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, output, stderr := f.run("publish", "Worker completion summary"); code != 0 || !strings.Contains(output, "no valid Posse markers") {
+		t.Fatalf("publish did not explain the preserved body: %d %s %s", code, output, stderr)
+	}
+	log, err := os.ReadFile(f.ghLog)
+	if err != nil || !strings.Contains(string(log), "pr edit") || strings.Contains(string(log), "--body") {
+		t.Fatalf("unmarked body was changed or title was not updated: %s (%v)", log, err)
+	}
+}
+
+func TestWorkerPublishAdoptsExistingPR(t *testing.T) {
+	f := newPRMergeFixture(t, "pr", stateWorking)
+	t.Setenv("POSSE_TEST_GH_EDIT_TITLE", filepath.Join(f.root, "gh-edited-title.md"))
+	gitTest(t, f.worktree, "push", "origin", "refs/heads/posse/t1:refs/heads/posse/t1")
+	body := "Human note before\n" + publishBodyStart + "\nold Posse text\n" + publishBodyEnd + "\nHuman note after"
+	if err := os.WriteFile(f.ghOpenPRs, []byte(fmt.Sprintf(`[{"url":"https://github.com/acme/shop/pull/17","headRefName":"posse/t1","headRefOid":%q,"title":"old title","body":%q}]`, f.headSHA, body)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if code, output, stderr := f.run("publish", "Worker completion summary"); code != 0 {
@@ -688,6 +732,14 @@ func TestWorkerPublishAdoptsExistingPR(t *testing.T) {
 	log, _ := os.ReadFile(f.ghLog)
 	if strings.Contains(string(log), "pr create") {
 		t.Fatalf("duplicate PR created: %s", log)
+	}
+	updatedBody, err := os.ReadFile(os.Getenv("POSSE_TEST_GH_EDIT_BODY"))
+	if err != nil || !strings.HasPrefix(string(updatedBody), "Human note before\n"+publishBodyStart) || !strings.HasSuffix(string(updatedBody), publishBodyEnd+"\nHuman note after") || !strings.Contains(string(updatedBody), "Worker completion summary") || strings.Contains(string(updatedBody), "old Posse text") {
+		t.Fatalf("existing PR body was not safely refreshed: %q, err=%v", updatedBody, err)
+	}
+	updatedTitle, err := os.ReadFile(os.Getenv("POSSE_TEST_GH_EDIT_TITLE"))
+	if err != nil || strings.TrimSpace(string(updatedTitle)) == "old title" || strings.TrimSpace(string(updatedTitle)) == "" {
+		t.Fatalf("existing PR title was not refreshed: %q, err=%v", updatedTitle, err)
 	}
 }
 

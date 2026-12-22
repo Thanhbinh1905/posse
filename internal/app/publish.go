@@ -145,7 +145,7 @@ func (s *Service) publish(out *axi.Context, args []string) (returnErr error) {
 		proof:        strings.Join(parsed.Repeated["proof"], "\n\n"),
 		risk:         strings.Join(parsed.Repeated["risk"], "\n\n"),
 	}
-	prURL, _, err := s.findOrCreatePullRequest(out.Context, db, project, task, intent, forge, repoFilter, description)
+	prURL, _, bodyNotice, err := s.findOrCreatePullRequest(out.Context, db, project, task, intent, forge, repoFilter, description)
 	if err != nil {
 		return err
 	}
@@ -159,6 +159,9 @@ func (s *Service) publish(out *axi.Context, args []string) (returnErr error) {
 	}
 	help := "Run `posse signal done \"<summary>\" --pr " + prURL + "`"
 	result := axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "pr_url", Value: prURL}}
+	if bodyNotice != "" {
+		result = append(result, axi.Field{Key: "notice", Value: bodyNotice})
+	}
 	if rewrite {
 		result = append(result, axi.Field{Key: "rewritten", Value: true})
 	}

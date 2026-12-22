@@ -27,7 +27,12 @@ func createPROpenedNotice(ctx context.Context, db *store.DB, project store.Proje
 	return err
 }
 
-func (s *Service) findOrCreatePullRequest(ctx context.Context, db *store.DB, project store.Project, task store.Task, intent store.Action, forge repositoryForge, member string, description publishDescription) (string, bool, error) {
+const (
+	publishBodyStart = "<!-- posse:publish:start -->"
+	publishBodyEnd   = "<!-- posse:publish:end -->"
+)
+
+func (s *Service) findOrCreatePullRequest(ctx context.Context, db *store.DB, project store.Project, task store.Task, intent store.Action, forge repositoryForge, member string, description publishDescription) (string, bool, string, error) {
 	findOrCreate := s.findOrCreateGitHubPullRequest
 	if forge.Kind == "gitlab" {
 		findOrCreate = s.findOrCreateGitLabMR
@@ -35,46 +40,94 @@ func (s *Service) findOrCreatePullRequest(ctx context.Context, db *store.DB, pro
 	return findOrCreate(ctx, db, project, task, intent, forge, member, description)
 }
 
-func (s *Service) findOrCreateGitHubPullRequest(ctx context.Context, db *store.DB, project store.Project, task store.Task, intent store.Action, forge repositoryForge, member string, description publishDescription) (string, bool, error) {
-	args := []string{"pr", "list", "--state", "open", "--head", task.Branch, "--json", "url,headRefName,headRefOid,baseRefName,headRepository", "--limit", "100"}
+func updateExistingPullRequest(ctx context.Context, db *store.DB, intent store.Action, forge repositoryForge, homeFor func() (string, error), prURL, currentTitle, currentBody string, task store.Task, project store.Project, member string, description publishDescription, kind string) (string, bool, string, error) {
+	title, body, err := prDetails(ctx, db, project, task, homeFor, member, description)
+	if err != nil {
+		return "", false, "", err
+	}
+	body, marked := replaceManagedPublishBody(currentBody, body)
+	bodyNotice := ""
+	if !marked {
+		bodyNotice = "PR/MR body was not updated because this PR/MR body has no valid Posse markers. Add both markers to enable safe updates."
+	}
+	if currentTitle == title && (!marked || currentBody == body) {
+		return prURL, false, bodyNotice, nil
+	}
+	args := []string{"pr", "edit", prURL, "--title", title}
+	if marked {
+		args = append(args, "--body", body)
+	}
+	cliName := "gh"
+	if kind == "gitlab" {
+		cliName = "glab"
+		ref, err := forgeReference(prURL, forge)
+		if err != nil {
+			return "", false, "", err
+		}
+		args = []string{"api", "--hostname", forge.Host, "-X", "PUT", "projects/" + url.PathEscape(forge.Path) + "/merge_requests/" + strconv.Itoa(ref), "-f", "title=" + title}
+		if marked {
+			args = append(args, "-f", "description="+body)
+		}
+	}
+	if _, err := runOutputStep(ctx, db, intent, "pr.update", forge.Root, cliName, args...); err != nil {
+		return "", false, "", cli.Fail("gh_failed", "could not update existing PR/MR: "+err.Error(), forgeLoginFix(forge)).WithRetry(true)
+	}
+	return prURL, false, bodyNotice, nil
+}
+
+func replaceManagedPublishBody(current, desired string) (string, bool) {
+	start := strings.Index(current, publishBodyStart)
+	end := strings.Index(current, publishBodyEnd)
+	if start < 0 || end < 0 || end < start || strings.Count(current, publishBodyStart) != 1 || strings.Count(current, publishBodyEnd) != 1 {
+		return current, false
+	}
+	desiredStart := strings.Index(desired, publishBodyStart)
+	desiredEnd := strings.Index(desired, publishBodyEnd) + len(publishBodyEnd)
+	return current[:start] + strings.TrimSpace(desired[desiredStart:desiredEnd]) + current[end+len(publishBodyEnd):], true
+}
+
+func (s *Service) findOrCreateGitHubPullRequest(ctx context.Context, db *store.DB, project store.Project, task store.Task, intent store.Action, forge repositoryForge, member string, description publishDescription) (string, bool, string, error) {
+	args := []string{"pr", "list", "--state", "open", "--head", task.Branch, "--json", "url,headRefName,headRefOid,baseRefName,headRepository,title,body", "--limit", "100"}
 	output, err := runOutputStep(ctx, db, intent, "pr.lookup", project.Root, "gh", args...)
 	if err != nil {
-		return "", false, cli.Fail("gh_failed", "gh pr list --head "+task.Branch+": "+err.Error(), forgeLoginFix(forge)).WithRetry(true)
+		return "", false, "", cli.Fail("gh_failed", "gh pr list --head "+task.Branch+": "+err.Error(), forgeLoginFix(forge)).WithRetry(true)
 	}
 	pulls, err := openPullRequestsForBranch(output, task.Branch)
 	if err != nil {
-		return "", false, cli.Fail("gh_failed", "gh pr list returned invalid data: "+err.Error()).WithRetry(true)
+		return "", false, "", cli.Fail("gh_failed", "gh pr list returned invalid data: "+err.Error()).WithRetry(true)
 	}
 	for _, pull := range pulls {
 		if pull.HeadRepository.NameWithOwner != "" && !strings.EqualFold(pull.HeadRepository.NameWithOwner, forge.Path) {
 			continue
 		}
 		if pull.BaseRefName == "" || pull.BaseRefName == taskTargetBranch(project, task) {
-			return pull.URL, false, nil
+			return updateExistingPullRequest(ctx, db, intent, forge, s.homePath, pull.URL, pull.Title, pull.Body, task, project, member, description, "github")
 		}
 	}
 	title, body, err := prDetails(ctx, db, project, task, s.homePath, member, description)
 	if err != nil {
-		return "", false, err
+		return "", false, "", err
 	}
 	created, err := runOutputStep(ctx, db, intent, "pr.create", project.Root, "gh", "pr", "create", "--base", taskTargetBranch(project, task), "--head", task.Branch, "--title", title, "--body", body)
 	if err != nil {
-		return "", false, cli.Fail("gh_failed", "gh pr create failed", truncate(err.Error(), 1200), forgeLoginFix(forge)).WithRetry(true)
+		return "", false, "", cli.Fail("gh_failed", "gh pr create failed", truncate(err.Error(), 1200), forgeLoginFix(forge)).WithRetry(true)
 	}
 	urlValue, err := pullRequestURLFromOutput(created)
 	if err != nil {
-		return "", false, cli.Fail("gh_failed", "gh pr create did not return a pull request URL: "+strings.TrimSpace(created)).WithRetry(true)
+		return "", false, "", cli.Fail("gh_failed", "gh pr create did not return a pull request URL: "+strings.TrimSpace(created)).WithRetry(true)
 	}
 	if err := validatePullRequestOrigin(ctx, project.Root, urlValue); err != nil {
-		return "", false, err
+		return "", false, "", err
 	}
-	return urlValue, true, nil
+	return urlValue, true, "", nil
 }
 
 type openGitHubPullRequest struct {
 	URL            string `json:"url"`
 	HeadRefName    string `json:"headRefName"`
 	HeadRefOID     string `json:"headRefOid"`
+	Title          string `json:"title"`
+	Body           string `json:"body"`
 	BaseRefName    string `json:"baseRefName"`
 	HeadRepository struct {
 		NameWithOwner string `json:"nameWithOwner"`
@@ -192,7 +245,7 @@ func prDetails(ctx context.Context, db *store.DB, project store.Project, task st
 		"## Risk And Rollback\n\n" + risk,
 		"## Documentation\n\n" + documentation,
 	}
-	body := strings.Join(sections, "\n\n") + "\n"
+	body := publishBodyStart + "\n\n" + strings.Join(sections, "\n\n") + "\n\n" + publishBodyEnd + "\n"
 	title := task.PRTitle
 	if title == "" {
 		title = brief.Title
@@ -201,26 +254,10 @@ func prDetails(ctx context.Context, db *store.DB, project store.Project, task st
 }
 
 func verificationChecklist(value string) string {
-	value = strings.TrimSpace(value)
-	if value == "" {
+	if strings.TrimSpace(value) == "" {
 		return "- [ ] Not run; reason: not supplied"
 	}
-	items := make([]string, 0)
-	for _, line := range strings.Split(value, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		if strings.HasPrefix(line, "- [ ] ") || strings.HasPrefix(line, "- [x] ") || strings.HasPrefix(line, "- [X] ") {
-			items = append(items, line)
-		} else {
-			items = append(items, "- [x] "+line)
-		}
-	}
-	if len(items) == 0 {
-		return "- [ ] Not run; reason: not supplied"
-	}
-	return strings.Join(items, "\n")
+	return value
 }
 
 func documentationChecklistForChangedFiles(files []string) string {
