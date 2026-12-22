@@ -118,6 +118,9 @@ done
 		if got := strings.Count(readTestFile(t, input), text); got != 1 {
 			t.Fatalf("Worker received %q %d times:\n%s", text, got, readTestFile(t, input))
 		}
+		if !strings.Contains(readTestFile(t, input), "Apply it and run `posse signal done` again without asking first") {
+			t.Fatalf("done follow-up omitted its instruction to act without asking:\n%s", readTestFile(t, input))
+		}
 	}
 	for _, path := range []string{input, arguments} {
 		if err := os.WriteFile(path, nil, 0o600); err != nil {
