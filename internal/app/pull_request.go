@@ -81,9 +81,7 @@ func replaceManagedPublishBody(current, desired string) (string, bool) {
 	if start < 0 || end < 0 || end < start || strings.Count(current, publishBodyStart) != 1 || strings.Count(current, publishBodyEnd) != 1 {
 		return current, false
 	}
-	desiredStart := strings.Index(desired, publishBodyStart)
-	desiredEnd := strings.Index(desired, publishBodyEnd) + len(publishBodyEnd)
-	return current[:start] + strings.TrimSpace(desired[desiredStart:desiredEnd]) + current[end+len(publishBodyEnd):], true
+	return current[:start] + strings.TrimSpace(desired) + current[end+len(publishBodyEnd):], true
 }
 
 func (s *Service) findOrCreateGitHubPullRequest(ctx context.Context, db *store.DB, project store.Project, task store.Task, intent store.Action, forge repositoryForge, member string, description publishDescription) (string, bool, string, error) {
