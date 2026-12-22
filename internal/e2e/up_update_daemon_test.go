@@ -7,8 +7,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/thanhbinh1905/posse/internal/daemon"
 )
@@ -38,6 +40,41 @@ func TestUpStartsDaemonWithRunningLead(t *testing.T) {
 		if after.LeadPaneID != before.LeadPaneID || !f.leadRunning(t, "shop") {
 			t.Fatal("posse up replaced or stopped the existing Lead")
 		}
+	}
+}
+
+func TestUpRefusesWorkerPaneFromAnotherHome(t *testing.T) {
+	f := newWorkerTabsFixture(t)
+	task := f.start(t, "t1", "Worker pane takeover", "worker-pane-takeover")
+	if !waitForCondition(10*time.Second, func() bool {
+		pane, found := findPane(f.snapshot(t), task.PaneID, "")
+		return found && pane.Tokens["posse_task_identity"] == task.ContainmentMarker
+	}) {
+		pane, _ := findPane(f.snapshot(t), task.PaneID, "")
+		t.Fatalf("Worker identity token = %q, want %q", pane.Tokens["posse_task_identity"], task.ContainmentMarker)
+	}
+	before, found := findPane(f.snapshot(t), task.PaneID, "")
+	if !found {
+		t.Fatal("Worker pane disappeared before posse up")
+	}
+	workerEnv := f.env
+	workerEnv = setEnv(workerEnv, "HERDR_ENV", "1")
+	workerEnv = setEnv(workerEnv, "HERDR_PANE_ID", task.PaneID)
+	workerEnv = setEnv(workerEnv, "HERDR_WORKSPACE_ID", task.HerdrWorkspaceID)
+	workerEnv = setEnv(workerEnv, "POSSE_HOME", filepath.Join(f.root, "other-posse"))
+	command := exec.Command(f.binary, "up", "--claude", "--name", "other", "--yes")
+	command.Dir, command.Env = task.WorktreePath, workerEnv
+	output, err := command.CombinedOutput()
+	if err == nil || !strings.Contains(string(output), "Worker pane") {
+		t.Fatalf("posse up from foreign Worker pane = %v, %s", err, output)
+	}
+	t.Logf("posse up refusal: %s", output)
+	after, found := findPane(f.snapshot(t), task.PaneID, "")
+	if !found {
+		t.Fatal("posse up closed the Worker pane")
+	}
+	if after.Label != before.Label || after.Title != before.Title || !reflect.DeepEqual(after.Tokens, before.Tokens) {
+		t.Fatalf("Worker pane changed: before=%#v; after=%#v", before, after)
 	}
 }
 
