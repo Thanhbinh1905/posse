@@ -837,6 +837,29 @@ func TestDiscardDecisionApprovedWithQuoteClosesUnmergedPR(t *testing.T) {
 	}
 }
 
+func TestDiscardDecisionKeepsBranchWhenRequested(t *testing.T) {
+	t.Parallel()
+	fixture := newPRLifecycleFixture(t)
+	defer fixture.db.Close()
+	task := prepareDiscardPRTask(t, fixture)
+	fixture.writeGraphQL(t, "pr1", "OPEN", "SUCCESS", "APPROVED", "MERGEABLE", "", task.GatedSHA)
+	runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "status", "t1")
+	fixture.requireNotice(t, "t1", "merge_ready")
+	command := exec.Command(fixture.binary, "close", "t1", "--discard", "--keep-branch")
+	command.Dir, command.Env = fixture.repo, fixture.leadEnv
+	if output, err := command.CombinedOutput(); err == nil || !strings.Contains(string(output), "discard_needs_quote") {
+		t.Fatalf("discard without a quote did not ask the User: err=%v output=%s", err, output)
+	}
+	decisions, err := fixture.db.Decisions(context.Background(), fixture.project.ID, true)
+	if err != nil || len(decisions) != 2 || decisions[1].Kind != "discard" {
+		t.Fatalf("pending discard Decision = %#v, %v", decisions, err)
+	}
+	output := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "decide", strconv.FormatInt(decisions[1].ID, 10), "approve", "--user-approved", "Keep the branch while discarding this Task")
+	if !strings.Contains(output, "branch_removed: false") {
+		t.Fatalf("close output did not report the kept branch: %s", output)
+	}
+}
+
 func TestApprovedDiscardKeepsSandboxHeldWhenPRCloseFails(t *testing.T) {
 	t.Parallel()
 	fixture := newPRLifecycleFixture(t)

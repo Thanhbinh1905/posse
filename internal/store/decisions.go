@@ -13,12 +13,13 @@ import (
 // DecisionRequest identifies one question by an origin unique within a Project.
 // Repeating the same origin returns the original Decision, even after it is answered.
 type DecisionRequest struct {
-	ProjectID int64
-	TaskID    int64
-	Origin    string
-	Kind      string
-	Question  string
-	Options   []string
+	ProjectID    int64
+	TaskID       int64
+	Origin       string
+	Kind         string
+	Question     string
+	Options      []string
+	AnswerReason string
 }
 
 // MergeGrantDecisionObsoleteReason identifies merge Decisions retired by an active Project grant.
@@ -79,9 +80,9 @@ func raiseDecisionTx(ctx context.Context, tx *writeTx, request DecisionRequest) 
 	if err != nil {
 		return Decision{}, err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO decisions(project_id,task_id,origin,question,options_json,created_at,kind)
-		SELECT ?,?,?,?,?,?,? FROM tasks WHERE id=? AND project_id=?
-		ON CONFLICT(project_id,origin) DO NOTHING`, request.ProjectID, request.TaskID, request.Origin, request.Question, string(options), time.Now().UnixMilli(), request.Kind, request.TaskID, request.ProjectID); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO decisions(project_id,task_id,origin,question,options_json,answer_reason,created_at,kind)
+		SELECT ?,?,?,?,?,?,?,? FROM tasks WHERE id=? AND project_id=?
+		ON CONFLICT(project_id,origin) DO NOTHING`, request.ProjectID, request.TaskID, request.Origin, request.Question, string(options), request.AnswerReason, time.Now().UnixMilli(), request.Kind, request.TaskID, request.ProjectID); err != nil {
 		return Decision{}, err
 	}
 	decision, err := decisionRow(tx.QueryRowContext(ctx, decisionSelect+` WHERE project_id=? AND origin=?`, request.ProjectID, request.Origin))
@@ -91,7 +92,7 @@ func raiseDecisionTx(ctx context.Context, tx *writeTx, request DecisionRequest) 
 	if err != nil {
 		return Decision{}, err
 	}
-	if decision.TaskID != request.TaskID || decision.Kind != request.Kind || decision.Question != request.Question || !slices.Equal(request.Options, decision.Options) {
+	if decision.TaskID != request.TaskID || decision.Kind != request.Kind || decision.Question != request.Question || decision.AnswerReason != request.AnswerReason || !slices.Equal(request.Options, decision.Options) {
 		return Decision{}, fmt.Errorf("decision origin %q already belongs to another question", request.Origin)
 	}
 	return decision, nil

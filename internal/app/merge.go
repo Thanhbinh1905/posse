@@ -531,7 +531,7 @@ func (s *Service) closeTask(ctx *axi.Context, args []string) error {
 			if err != nil {
 				return err
 			}
-			return raiseDiscardDecision(ctx.Context, db, project, task, work)
+			return raiseDiscardDecision(ctx.Context, db, project, task, work, parsed.Bool("keep-branch"))
 		}
 		result, err := s.teardownTask(ctx.Context, db, project, cfg, task, true, quote, teardownOptions{keepBranch: parsed.Bool("keep-branch")})
 		if err != nil {
@@ -623,11 +623,11 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 		option = options[0]
 	}
 	keepBranch := option.keepBranch
-	if len(options) == 0 { // An automatic retry keeps what the latest unfinished close was told to keep.
-		if returnErr = db.QueryRowContext(ctx, `SELECT COALESCE((SELECT json_extract(payload_json,'$.keep_branch') FROM actions WHERE task_id=? AND command='teardown' ORDER BY id DESC LIMIT 1),0)`, task.ID).Scan(&keepBranch); returnErr != nil {
-			return result, returnErr
-		}
+	var previousKeepBranch bool
+	if returnErr = db.QueryRowContext(ctx, `SELECT COALESCE((SELECT json_extract(payload_json,'$.keep_branch') FROM actions WHERE task_id=? AND command='teardown' ORDER BY id DESC LIMIT 1),0)`, task.ID).Scan(&previousKeepBranch); returnErr != nil {
+		return result, returnErr
 	}
+	keepBranch = keepBranch || previousKeepBranch
 	if discardable {
 		if strings.TrimSpace(quote) == "" {
 			return result, cli.Fail("discard_needs_quote", "discard requires a recorded User approval quote", "Pass `--discard --quote \"<User's words>\"`")
@@ -824,7 +824,7 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 		if err := s.checkClosedWork(ctx, db, project, task); err != nil {
 			var leftover leftoverWork
 			if errors.As(err, &leftover) {
-				return result, raiseDiscardDecision(ctx, db, project, task, "It merged, but "+string(leftover))
+				return result, raiseDiscardDecision(ctx, db, project, task, "It merged, but "+string(leftover), keepBranch)
 			}
 			return result, err
 		}
@@ -849,7 +849,7 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 			}
 			return nil
 		}); err != nil {
-			return result, raiseDiscardDecision(ctx, db, project, task, "Its Report attachments could not be kept ("+err.Error()+"); repairing the Sandbox and retrying the close keeps them")
+			return result, raiseDiscardDecision(ctx, db, project, task, "Its Report attachments could not be kept ("+err.Error()+"); repairing the Sandbox and retrying the close keeps them", keepBranch)
 		}
 	}
 	if err := s.runActionStep(ctx, db, intent, "task.files.save", func() error {
