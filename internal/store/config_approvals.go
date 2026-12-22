@@ -15,7 +15,7 @@ func (db *DB) RecordConfigApproval(ctx context.Context, projectID int64, key, ac
 	}
 	var storedValue any
 	switch action {
-	case "set", "move":
+	case "set":
 		storedValue = value
 	case "unset":
 		storedValue = nil

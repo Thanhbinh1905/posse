@@ -46,7 +46,6 @@ type Input struct {
 	Path   string `json:"path,omitempty"`
 	Layer  string `json:"layer,omitempty"`
 	Use    string `json:"use,omitempty"`
-	Legacy bool   `json:"legacy,omitempty"`
 }
 
 func Select(role, source string, data []byte) Input {
