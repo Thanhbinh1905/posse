@@ -223,9 +223,12 @@ func (s *Service) preferencesSet(ctx *axi.Context, args []string) error {
 
 func (s *Service) setPreferences(ctx *axi.Context, args []string) error {
 	command := "config set preferences"
-	parsed, err := parseArgs(command, args, map[string]flagSpec{"file": {}, "project": {}, "user-approved": {}})
+	parsed, err := parseArgs(command, args, map[string]flagSpec{"file": {}, "project": {}, "user": {boolean: true}, "user-approved": {}})
 	if err != nil {
 		return err
+	}
+	if parsed.Bool("user") && parsed.Flags["project"] != "" {
+		return axi.Usage("--user and --project cannot be used together")
 	}
 	if len(parsed.Positionals) != 1 || (parsed.Positionals[0] != "lead" && parsed.Positionals[0] != "worker") {
 		return axi.Usage(command + " requires lead|worker")
@@ -243,9 +246,12 @@ func (s *Service) setPreferences(ctx *axi.Context, args []string) error {
 	if err := s.requireConfigCaller(ctx.Context, db); err != nil {
 		return err
 	}
-	project, err := s.preferenceTargetProject(ctx, db, parsed.Flags["project"])
-	if err != nil {
-		return err
+	var project store.Project
+	if !parsed.Bool("user") {
+		project, err = s.preferenceTargetProject(ctx, db, parsed.Flags["project"])
+		if err != nil {
+			return err
+		}
 	}
 	targetPath, legacyPath := preferenceTargetPaths(home, project, role)
 	approvalProjectID, err := s.preferenceApprovalProject(ctx.Context, db, project, parsed.Flags["project"], parsed.Flags["user-approved"])
@@ -259,6 +265,13 @@ func (s *Service) setPreferences(ctx *axi.Context, args []string) error {
 	original, mode, existed, err := configSnapshot(targetPath)
 	if err != nil {
 		return err
+	}
+	previousPath := ""
+	if existed {
+		previousPath = targetPath + ".previous"
+		if err := atomicfile.Write(previousPath, original, 0o600); err != nil {
+			return err
+		}
 	}
 	if err := atomicfile.Write(targetPath, contents, mode); err != nil {
 		return fmt.Errorf("write preferences %s: %w", targetPath, err)
@@ -282,11 +295,9 @@ func (s *Service) setPreferences(ctx *axi.Context, args []string) error {
 	}
 	help += "` to inspect the effective preferences"
 	return ctx.Print(axi.Object{
-		{Key: "scope", Value: preferenceScope(project)},
-		{Key: "role", Value: role},
-		{Key: "file", Value: targetPath},
-		{Key: "bytes", Value: len(contents)},
-		{Key: "approval_recorded", Value: approvalProjectID != 0},
+		{Key: "scope", Value: preferenceScope(project)}, {Key: "role", Value: role},
+		{Key: "file", Value: targetPath}, {Key: "previous_file", Value: previousPath},
+		{Key: "bytes", Value: len(contents)}, {Key: "approval_recorded", Value: approvalProjectID != 0},
 		{Key: "warnings", Value: warnings},
 		{Key: "help", Value: []any{help}},
 	})
