@@ -76,7 +76,7 @@ func refuseAgentAttribution(ctx context.Context, worktree, head string, task sto
 			resolved++
 		}
 	}
-	if resolved == 0 {
+	if _, err := commitsAheadOfBase(ctx, worktree, task.BaseRef); resolved == 0 && err != nil {
 		return cli.Fail("git_failed", "could not resolve the Task base to check commits for agent attribution trailers", strings.Join(bases, ", "))
 	}
 	output, err := gitOutputRaw(ctx, worktree, args...)
