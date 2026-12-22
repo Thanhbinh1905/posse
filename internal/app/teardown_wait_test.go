@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -78,6 +79,37 @@ func TestWatchMaintenanceTreatsActiveTeardownAsRoutine(t *testing.T) {
 		if notice.Kind == "pr_watch_failing" {
 			t.Fatalf("a Teardown in progress raised %#v", notice)
 		}
+	}
+}
+
+func TestMergedTeardownRetriesAfterLiveOwnerStops(t *testing.T) {
+	fixture, task, cfg := newMergedLocalTeardownFixture(t)
+	fake := fixture.service.Herdr.(*herdr.Fake)
+	fake.SnapshotValue.Panes = nil
+	ctx := context.Background()
+	owner := exec.Command("sleep", "30")
+	if err := owner.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = owner.Process.Kill(); _ = owner.Wait() }()
+	if err := fixture.db.StartAction(ctx, fixture.project.ID, task.ID, "teardown", "started", "{}", owner.Process.Pid); err != nil {
+		t.Fatal(err)
+	}
+	intent, err := fixture.db.ActionByTask(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		_ = fixture.db.FailAction(ctx, intent, errors.New("simulated busy lock"))
+	}()
+	_, completedElsewhere, err := fixture.service.teardownMergedTask(ctx, fixture.db, fixture.project, cfg, task)
+	if err != nil || completedElsewhere {
+		t.Fatalf("merged Teardown after its owner stopped: completedElsewhere=%t err=%v", completedElsewhere, err)
+	}
+	current, err := fixture.db.TaskByID(ctx, fixture.project.ID, task.ID)
+	if err != nil || current.State != store.StateClosed {
+		t.Fatalf("Task after Teardown retry = %s, %v", current.State, err)
 	}
 }
 

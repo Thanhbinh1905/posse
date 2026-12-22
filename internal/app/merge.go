@@ -397,6 +397,9 @@ func (s *Service) finishMerge(out *axi.Context, db *store.DB, project store.Proj
 	result := s.mergeResult(current, members, "merged", "", nil, "")
 	crashActionAt("merge", "after", "teardown.ready")
 	teardown, completedElsewhere, err := s.teardownMergedTask(ctx, db, project, cfg, current)
+	if cli.Is(err, "teardown_in_progress") {
+		return out.Print(append(result, axi.Field{Key: "teardown", Value: "in_progress"}, axi.Field{Key: "help", Value: []any{"The daemon will finish Task Teardown"}}))
+	}
 	if err != nil {
 		return err
 	}
@@ -407,34 +410,27 @@ func (s *Service) finishMerge(out *axi.Context, db *store.DB, project store.Proj
 	return out.Print(append(result, axi.Field{Key: "help", Value: []any{"The Task Report remains in its Project record"}}))
 }
 
-// teardownMergedTask reports success only after the Task reaches torn-down.
 func (s *Service) teardownMergedTask(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, task store.Task) (teardownResult, bool, error) {
-	current, err := db.TaskByID(ctx, project.ID, task.ID)
-	if err != nil {
-		return teardownResult{}, false, err
+	waitCtx, cancel := context.WithTimeout(ctx, teardownWaitTimeout)
+	defer cancel()
+	var result teardownResult
+	for {
+		if err := waitForTaskTeardown(waitCtx, db, project.ID, task.ID); err != nil {
+			return result, false, cli.Fail("teardown_in_progress", "Task Teardown is in progress", "Retry after the active Teardown completes").WithRetry(true)
+		}
+		result, err := s.teardownTask(waitCtx, db, project, cfg, task, false, "")
+		if err == nil {
+			return result, result.AlreadyTornDown, nil
+		}
+		if !cli.Is(err, "intent_active", "store_busy", "teardown_incomplete") {
+			return result, false, err
+		}
+		if action, actionErr := db.ActionByTask(ctx, task.ID); actionErr == nil && action.Command != "teardown" {
+			return result, false, err
+		} else if actionErr != nil && !store.IsNotFound(actionErr) {
+			return result, false, actionErr
+		}
 	}
-	if current.State == store.StateClosed {
-		return teardownResult{AlreadyTornDown: true}, true, nil
-	}
-	result, err := s.teardownTask(ctx, db, project, cfg, current, false, "")
-	if err == nil {
-		return result, result.AlreadyTornDown, nil
-	}
-	if !cli.Is(err, "intent_active", "store_busy") {
-		return result, false, err
-	}
-	activeError := err
-	if err := waitForTaskTeardown(ctx, db, project.ID, task.ID); err != nil {
-		return result, false, err
-	}
-	current, err = db.TaskByID(ctx, project.ID, task.ID)
-	if err != nil {
-		return result, false, err
-	}
-	if current.State == store.StateClosed {
-		return teardownResult{AlreadyTornDown: true}, true, nil
-	}
-	return result, false, activeError
 }
 
 func (s *Service) closeTask(ctx *axi.Context, args []string) error {
@@ -551,7 +547,15 @@ func (s *Service) closeTask(ctx *axi.Context, args []string) error {
 	if inPlace && !task.Done() {
 		preserveQuote = quote
 	}
-	result, err := s.teardownTask(ctx.Context, db, project, cfg, task, false, preserveQuote, teardownOptions{keepBranch: parsed.Bool("keep-branch")})
+	var result teardownResult
+	if task.Merged() {
+		result, _, err = s.teardownMergedTask(ctx.Context, db, project, cfg, task)
+	} else {
+		result, err = s.teardownTask(ctx.Context, db, project, cfg, task, false, preserveQuote, teardownOptions{keepBranch: parsed.Bool("keep-branch")})
+	}
+	if cli.Is(err, "teardown_in_progress") {
+		return ctx.Print(axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "state", Value: "teardown_in_progress"}})
+	}
 	if err != nil {
 		return err
 	}
