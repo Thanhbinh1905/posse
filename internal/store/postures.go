@@ -2,7 +2,7 @@ package store
 
 import (
 	"context"
-	"encoding/json"
+	"database/sql"
 )
 
 // PostureRow holds the stored facts of one active Task that postures read.
@@ -63,32 +63,16 @@ LEFT JOIN events u ON u.id=(SELECT e.id FROM events e WHERE e.task_id=t.id AND e
 // RaiseNotice inserts notice unless the Task already has one of its kind
 // with the same once key. It reports whether it inserted.
 func (db *DB) RaiseNotice(ctx context.Context, notice Notice, onceKey string) (bool, error) {
-	tx, err := db.beginTxWithRetry(ctx)
+	result, err := db.ExecContext(ctx, `INSERT INTO inbox(project_id,task_id,kind,summary,data_json,created_at)
+ SELECT ?,?,?,?,json_set(?,'$.once_key',?),? WHERE NOT EXISTS(SELECT 1 FROM inbox
+ WHERE task_id=? AND kind=? AND json_valid(data_json) AND json_extract(data_json,'$.once_key')=?)`,
+		notice.ProjectID, sql.NullInt64{Int64: notice.TaskID, Valid: notice.TaskID != 0}, notice.Kind, notice.Summary, notice.DataJSON, onceKey, notice.CreatedAt,
+		notice.TaskID, notice.Kind, onceKey)
 	if err != nil {
 		return false, err
 	}
-	defer tx.Rollback()
-	var exists bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM inbox WHERE task_id=? AND kind=? AND json_extract(data_json,'$.once_key')=?)`, notice.TaskID, notice.Kind, onceKey).Scan(&exists); err != nil || exists {
-		return false, err
-	}
-	var data map[string]any
-	if err := json.Unmarshal([]byte(notice.DataJSON), &data); err != nil && notice.DataJSON != "" {
-		return false, err
-	}
-	if data == nil {
-		data = map[string]any{}
-	}
-	data["once_key"] = onceKey
-	encoded, err := json.Marshal(data)
-	if err != nil {
-		return false, err
-	}
-	notice.DataJSON = string(encoded)
-	if err := insertNoticeTx(ctx, tx, notice); err != nil {
-		return false, err
-	}
-	if err := tx.Commit(); err != nil {
+	count, err := result.RowsAffected()
+	if err != nil || count == 0 {
 		return false, err
 	}
 	return true, nil
