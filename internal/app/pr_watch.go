@@ -99,7 +99,7 @@ func advanceReviewCommentCursor(cursor *reviewCommentCursor, comment reviewComme
 	}
 	previous, err := time.Parse(time.RFC3339Nano, cursor.At)
 	if err != nil || at.After(previous) {
-		*cursor = reviewCommentCursor{ID: comment.ID, At: comment.CreatedAt, IDs: []string{comment.ID}}
+		*cursor = reviewCommentCursor{ID: comment.ID, At: reviewCommentTimestamp(comment), IDs: []string{comment.ID}}
 	} else if at.Equal(previous) {
 		cursor.ID = comment.ID
 		cursor.IDs = append(cursor.IDs, comment.ID)
