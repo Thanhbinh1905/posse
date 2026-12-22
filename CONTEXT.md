@@ -185,5 +185,5 @@ A bounded, one-time transfer of conversation-only context to a replacement Lead.
 _Avoid_: Memory, Notice handoff, conversation history
 
 **Preferences**:
-User-authored how-to-work guidance for a Lead or Worker, layered from `<POSSE_HOME>/preferences/` and `<POSSE_HOME>/projects/<project>/preferences/`. Project guidance follows User guidance and can change default workflow advice, but cannot grant authority or override runtime obligations. The User writes it with `posse config set preferences`; a Lead's write requires User consent recorded with the quote, and Workers cannot write it. Deprecated `playbook/` paths remain readable until explicitly moved.
+User-authored how-to-work guidance for a Lead or Worker, layered from `<POSSE_HOME>/preferences/` and `<POSSE_HOME>/projects/<project>/preferences/`. Project guidance follows User guidance and can change default workflow advice, but cannot grant authority or override runtime obligations. The User writes it with `posse config set preferences`; a Lead's write requires User consent recorded with the quote, and Workers cannot write it.
 _Avoid_: Playbook, workflow framework, policy

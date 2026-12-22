@@ -21,37 +21,16 @@ type preferenceSource struct {
 	Path    string
 	Content string
 	Exists  bool
-	Legacy  bool
 }
 
 func preferenceSources(home string, project store.Project, role string) ([]preferenceSource, error) {
-	if role == "rider" {
-		return nil, fmt.Errorf("preference role rider was removed; use worker")
-	}
 	if role != "lead" && role != "worker" {
 		return nil, fmt.Errorf("unknown preference role %q", role)
 	}
-	paths := []preferenceSource{
-		{Layer: "User", Path: filepath.Join(home, "playbook", role+".md"), Legacy: true},
-		{Layer: "User", Path: filepath.Join(home, "preferences", role+".md")},
-	}
+	paths := []preferenceSource{{Layer: "User", Path: filepath.Join(home, "preferences", role+".md")}}
 	if project.Name != "" {
 		projectHome := filepath.Join(home, "projects", project.Name)
-		paths = append(paths,
-			preferenceSource{Layer: "Project " + project.Name, Path: filepath.Join(projectHome, "playbook", role+".md"), Legacy: true},
-			preferenceSource{Layer: "Project " + project.Name, Path: filepath.Join(projectHome, "preferences", role+".md")},
-		)
-	}
-	if role == "worker" {
-		var upgraded []preferenceSource
-		for _, source := range paths {
-			legacy := filepath.Join(filepath.Dir(source.Path), "rider.md")
-			if fileExists(legacy) {
-				upgraded = append(upgraded, preferenceSource{Layer: source.Layer, Path: legacy, Legacy: true})
-			}
-			upgraded = append(upgraded, source)
-		}
-		paths = upgraded
+		paths = append(paths, preferenceSource{Layer: "Project " + project.Name, Path: filepath.Join(projectHome, "preferences", role+".md")})
 	}
 	for index := range paths {
 		content, err := os.ReadFile(paths[index].Path)
@@ -79,11 +58,7 @@ func renderedPreferences(sources []preferenceSource) string {
 		if rendered.Len() > 0 {
 			rendered.WriteString("\n\n")
 		}
-		fmt.Fprintf(&rendered, "### %s preferences (`%s`)", source.Layer, source.Path)
-		if source.Legacy {
-			rendered.WriteString(" [deprecated legacy path]")
-		}
-		rendered.WriteString("\n\n")
+		fmt.Fprintf(&rendered, "### %s preferences (`%s`)\n\n", source.Layer, source.Path)
 		rendered.WriteString(content)
 		if !strings.HasSuffix(content, "\n") {
 			rendered.WriteByte('\n')
@@ -130,7 +105,6 @@ func preferenceSourceObject(source preferenceSource) axi.Object {
 		{Key: "path", Value: source.Path},
 		{Key: "status", Value: status},
 		{Key: "content", Value: source.Content},
-		{Key: "deprecated", Value: source.Legacy},
 	}
 }
 
@@ -199,9 +173,6 @@ func (s *Service) showPreferences(ctx *axi.Context, args []string) error {
 		if bytes > preferenceWarningBytes {
 			row = append(row, axi.Field{Key: "warning", Value: fmt.Sprintf("effective preferences are %d bytes; review instructions above approximately %d bytes", bytes, preferenceWarningBytes)})
 		}
-		if hasLegacyPreferences(sources) {
-			warnings = append(warnings, fmt.Sprintf("Legacy playbook paths for %s are still loaded. Use `posse config set preferences --move %s` to move the legacy file when the new destination is absent.", role, role))
-		}
 		roles = append(roles, row)
 	}
 	rolesKey := "preferences"
@@ -215,17 +186,17 @@ func (s *Service) showPreferences(ctx *axi.Context, args []string) error {
 }
 
 func (s *Service) preferencesSet(ctx *axi.Context, args []string) error {
-	if len(args) > 0 && args[0] == "--move" {
-		return s.preferencesMove(ctx, args[1:])
-	}
 	return s.setPreferences(ctx, args)
 }
 
 func (s *Service) setPreferences(ctx *axi.Context, args []string) error {
 	command := "config set preferences"
-	parsed, err := parseArgs(command, args, map[string]flagSpec{"file": {}, "project": {}, "user-approved": {}})
+	parsed, err := parseArgs(command, args, map[string]flagSpec{"file": {}, "project": {}, "user": {boolean: true}, "user-approved": {}})
 	if err != nil {
 		return err
+	}
+	if parsed.Bool("user") && parsed.Flags["project"] != "" {
+		return axi.Usage("--user and --project cannot be used together")
 	}
 	if len(parsed.Positionals) != 1 || (parsed.Positionals[0] != "lead" && parsed.Positionals[0] != "worker") {
 		return axi.Usage(command + " requires lead|worker")
@@ -243,11 +214,14 @@ func (s *Service) setPreferences(ctx *axi.Context, args []string) error {
 	if err := s.requireConfigCaller(ctx.Context, db); err != nil {
 		return err
 	}
-	project, err := s.preferenceTargetProject(ctx, db, parsed.Flags["project"])
-	if err != nil {
-		return err
+	var project store.Project
+	if !parsed.Bool("user") {
+		project, err = s.preferenceTargetProject(ctx, db, parsed.Flags["project"])
+		if err != nil {
+			return err
+		}
 	}
-	targetPath, legacyPath := preferenceTargetPaths(home, project, role)
+	targetPath := preferenceTargetPath(home, project, role)
 	approvalProjectID, err := s.preferenceApprovalProject(ctx.Context, db, project, parsed.Flags["project"], parsed.Flags["user-approved"])
 	if err != nil {
 		return err
@@ -259,6 +233,15 @@ func (s *Service) setPreferences(ctx *axi.Context, args []string) error {
 	original, mode, existed, err := configSnapshot(targetPath)
 	if err != nil {
 		return err
+	}
+	previousPath := ""
+	if existed && len(original) > 0 && string(original) != string(contents) {
+		previousPath = targetPath + ".previous"
+	}
+	if previousPath != "" {
+		if err := atomicfile.Write(previousPath, original, 0o600); err != nil {
+			return fmt.Errorf("preserve previous preferences %s: %w", previousPath, err)
+		}
 	}
 	if err := atomicfile.Write(targetPath, contents, mode); err != nil {
 		return fmt.Errorf("write preferences %s: %w", targetPath, err)
@@ -273,15 +256,12 @@ func (s *Service) setPreferences(ctx *axi.Context, args []string) error {
 		}
 	}
 	warnings := []any{}
-	if fileExists(legacyPath) {
-		warnings = append(warnings, fmt.Sprintf("Legacy preferences remain loaded from %s. Inspect both files with `posse config show preferences`; because the canonical destination now exists, combine their contents manually and remove the legacy file only after confirming the merged preferences.", legacyPath))
-	}
 	help := "Run `posse config show preferences"
 	if project.Name != "" {
 		help += " --project " + project.Name
 	}
 	help += "` to inspect the effective preferences"
-	return ctx.Print(axi.Object{
+	result := axi.Object{
 		{Key: "scope", Value: preferenceScope(project)},
 		{Key: "role", Value: role},
 		{Key: "file", Value: targetPath},
@@ -289,7 +269,11 @@ func (s *Service) setPreferences(ctx *axi.Context, args []string) error {
 		{Key: "approval_recorded", Value: approvalProjectID != 0},
 		{Key: "warnings", Value: warnings},
 		{Key: "help", Value: []any{help}},
-	})
+	}
+	if previousPath != "" {
+		result = append(result, axi.Field{Key: "previous_file", Value: previousPath})
+	}
+	return ctx.Print(result)
 }
 
 func (s *Service) preferenceTargetProject(ctx *axi.Context, db *store.DB, projectName string) (store.Project, error) {
@@ -304,22 +288,12 @@ func (s *Service) preferenceTargetProject(ctx *axi.Context, db *store.DB, projec
 	return project, err
 }
 
-func preferenceTargetPaths(home string, project store.Project, role string) (target, legacy string) {
+func preferenceTargetPath(home string, project store.Project, role string) string {
 	root := home
 	if project.Name != "" {
 		root = filepath.Join(home, "projects", project.Name)
 	}
-	target = filepath.Join(root, "preferences", role+".md")
-	legacy = filepath.Join(root, "playbook", role+".md")
-	if role == "worker" && !fileExists(legacy) {
-		for _, directory := range []string{"preferences", "playbook"} {
-			old := filepath.Join(root, directory, "rider.md")
-			if fileExists(old) {
-				return target, old
-			}
-		}
-	}
-	return target, legacy
+	return filepath.Join(root, "preferences", role+".md")
 }
 
 func preferenceScope(project store.Project) string {
@@ -334,13 +308,11 @@ func fileExists(path string) bool {
 	return err == nil
 }
 
-func hasLegacyPreferences(sources []preferenceSource) bool {
-	for _, source := range sources {
-		if source.Legacy && source.Exists {
-			return true
-		}
+func projectOption(project store.Project) string {
+	if project.Name == "" {
+		return ""
 	}
-	return false
+	return " --project " + project.Name
 }
 
 func (s *Service) preferenceApprovalProject(ctx context.Context, db *store.DB, project store.Project, projectName, quote string) (int64, error) {
@@ -393,7 +365,6 @@ func (s *Service) showPreferencePaths(ctx *axi.Context, args []string) error {
 			{Key: "layer", Value: source.Layer},
 			{Key: "path", Value: source.Path},
 			{Key: "status", Value: status},
-			{Key: "deprecated", Value: source.Legacy},
 		})
 	}
 	warnings := []any{}
@@ -404,86 +375,4 @@ func (s *Service) showPreferencePaths(ctx *axi.Context, args []string) error {
 		{Key: "warnings", Value: warnings},
 		{Key: "help", Value: []any{"Run `posse config show preferences` to inspect effective instructions and source headers"}},
 	})
-}
-
-func (s *Service) preferencesMove(ctx *axi.Context, args []string) error {
-	parsed, err := parseArgs("config set preferences --move", args, map[string]flagSpec{"project": {}, "user-approved": {}})
-	if err != nil {
-		return err
-	}
-	if len(parsed.Positionals) != 1 || (parsed.Positionals[0] != "lead" && parsed.Positionals[0] != "worker") {
-		return axi.Usage("config set preferences --move requires lead|worker")
-	}
-	role := parsed.Positionals[0]
-	db, home, err := s.openDB()
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	if err := s.requireConfigCaller(ctx.Context, db); err != nil {
-		return err
-	}
-	project, err := s.preferenceTargetProject(ctx, db, parsed.Flags["project"])
-	if err != nil {
-		return err
-	}
-	targetPath, legacyPath := preferenceTargetPaths(home, project, role)
-	approvalProjectID, err := s.preferenceApprovalProject(ctx.Context, db, project, parsed.Flags["project"], parsed.Flags["user-approved"])
-	if err != nil {
-		return err
-	}
-	legacyInfo, err := os.Lstat(legacyPath)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return cli.Fail("knowledge_invalid", "no legacy preferences file exists at "+legacyPath, "Run `posse config show preferences --path "+role+"` to inspect the available files")
-		}
-		return err
-	}
-	if !legacyInfo.Mode().IsRegular() {
-		return cli.Fail("knowledge_invalid", "legacy preferences must be a regular file to move: "+legacyPath, "Copy its reviewed contents to the canonical preferences path with `posse config set preferences`")
-	}
-	if _, err := os.Lstat(targetPath); err == nil {
-		return cli.Fail("knowledge_invalid", "refusing to overwrite preferences at "+targetPath, "Review both files, combine their contents with `posse config set preferences`, then remove the legacy file only after confirming the merged preferences")
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(targetPath), 0o700); err != nil {
-		return err
-	}
-	if err := os.Link(legacyPath, targetPath); err != nil {
-		return fmt.Errorf("move legacy preferences without overwriting %s: %w", targetPath, err)
-	}
-	if err := os.Remove(legacyPath); err != nil {
-		if rollbackErr := os.Remove(targetPath); rollbackErr != nil {
-			return errors.Join(fmt.Errorf("remove legacy preferences after copying to %s: %w", targetPath, err), fmt.Errorf("remove duplicate destination: %w", rollbackErr))
-		}
-		return fmt.Errorf("remove legacy preferences after copying to %s: %w", targetPath, err)
-	}
-	if approvalProjectID != 0 {
-		if err := db.RecordConfigApproval(ctx.Context, approvalProjectID, "preferences."+role, "move", targetPath, parsed.Flags["user-approved"]); err != nil {
-			rollbackErr := os.Link(targetPath, legacyPath)
-			if rollbackErr == nil {
-				rollbackErr = os.Remove(targetPath)
-			}
-			if rollbackErr != nil {
-				return errors.Join(err, fmt.Errorf("restore legacy preferences at %s: %w", legacyPath, rollbackErr))
-			}
-			return err
-		}
-	}
-	return ctx.Print(axi.Object{
-		{Key: "scope", Value: preferenceScope(project)},
-		{Key: "role", Value: role},
-		{Key: "from", Value: legacyPath},
-		{Key: "to", Value: targetPath},
-		{Key: "approval_recorded", Value: approvalProjectID != 0},
-		{Key: "help", Value: []any{"Run `posse config show preferences" + projectOption(project) + "` to inspect the result"}},
-	})
-}
-
-func projectOption(project store.Project) string {
-	if project.Name == "" {
-		return ""
-	}
-	return " --project " + project.Name
 }

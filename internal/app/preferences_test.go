@@ -26,11 +26,9 @@ func writePreferenceFile(t *testing.T, home, relative, content string) {
 	}
 }
 
-func TestPreferenceSourcesLayerUserAndProjectWithLegacyFallbacks(t *testing.T) {
+func TestPreferenceSourcesLayerUserAndProject(t *testing.T) {
 	home := t.TempDir()
-	writePreferenceFile(t, home, "playbook/worker.md", "User legacy rules.\n")
 	writePreferenceFile(t, home, "preferences/worker.md", "User preferences.\n")
-	writePreferenceFile(t, home, "projects/stack/playbook/worker.md", "Workspace legacy rules.\n")
 	writePreferenceFile(t, home, "projects/stack/preferences/worker.md", "Workspace preferences.\n")
 	project := store.Project{Name: "stack", Kind: store.ProjectKindWorkspace}
 
@@ -38,28 +36,19 @@ func TestPreferenceSourcesLayerUserAndProjectWithLegacyFallbacks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(sources) != 4 || sources[0].Layer != "User" || sources[1].Layer != "User" || sources[2].Layer != "Project stack" || sources[3].Layer != "Project stack" || !sources[0].Legacy || sources[1].Legacy || !sources[2].Legacy || sources[3].Legacy {
+	if len(sources) != 2 || sources[0].Layer != "User" || sources[1].Layer != "Project stack" {
 		t.Fatalf("preference source order = %#v", sources)
 	}
 	effective := renderedPreferences(sources)
-	markers := []string{"User legacy rules.\n", "User preferences.\n", "Workspace legacy rules.\n", "Workspace preferences.\n"}
-	previous := -1
-	for _, marker := range markers {
-		index := strings.Index(effective, marker)
-		if index <= previous {
-			t.Fatalf("effective preferences omitted or misordered %q: %s", marker, effective)
-		}
-		previous = index
-	}
-	if !strings.Contains(effective, "deprecated legacy path") {
-		t.Fatalf("legacy preference source was not identified: %s", effective)
+	if user := strings.Index(effective, "User preferences.\n"); user < 0 || strings.Index(effective, "Workspace preferences.\n") <= user {
+		t.Fatalf("effective preferences omitted or misordered sources: %s", effective)
 	}
 
 	missing, err := preferenceSources(home, project, "lead")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if renderedPreferences(missing) != "" || len(missing) != 4 {
+	if renderedPreferences(missing) != "" || len(missing) != 2 {
 		t.Fatalf("missing preferences were not empty: sources=%#v effective=%q", missing, renderedPreferences(missing))
 	}
 	for _, source := range missing {
@@ -71,9 +60,9 @@ func TestPreferenceSourcesLayerUserAndProjectWithLegacyFallbacks(t *testing.T) {
 
 func TestPrepareLeadLaunchUsesOnlyLayeredLeadPreferences(t *testing.T) {
 	home := t.TempDir()
-	writePreferenceFile(t, home, "playbook/lead.md", "User lead instruction marker.\n")
-	writePreferenceFile(t, home, "projects/shop/playbook/lead.md", "Project lead instruction marker.\n")
-	writePreferenceFile(t, home, "playbook/worker.md", "Worker-only instruction marker.\n")
+	writePreferenceFile(t, home, "preferences/lead.md", "User lead instruction marker.\n")
+	writePreferenceFile(t, home, "projects/shop/preferences/lead.md", "Project lead instruction marker.\n")
+	writePreferenceFile(t, home, "preferences/worker.md", "Worker-only instruction marker.\n")
 	cfg, err := config.Load(home, "")
 	if err != nil {
 		t.Fatal(err)
@@ -115,8 +104,8 @@ func TestPreferencesShowAndPathExposeEffectiveSources(t *testing.T) {
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	writePreferenceFile(t, home, "playbook/worker.md", "User source marker.\n")
-	writePreferenceFile(t, home, "projects/shop/playbook/worker.md", "Project source marker.\n")
+	writePreferenceFile(t, home, "preferences/worker.md", "User source marker.\n")
+	writePreferenceFile(t, home, "projects/shop/preferences/worker.md", "Project source marker.\n")
 	t.Chdir(repo)
 	service := testService(home, nil)
 
@@ -129,7 +118,7 @@ func TestPreferencesShowAndPathExposeEffectiveSources(t *testing.T) {
 	text := output.String()
 	userIndex := strings.Index(text, "User source marker")
 	projectIndex := strings.Index(text, "Project source marker")
-	if userIndex < 0 || projectIndex <= userIndex || !strings.Contains(text, filepath.Join(home, "playbook", "worker.md")) || !strings.Contains(text, filepath.Join(home, "projects", "shop", "playbook", "worker.md")) {
+	if userIndex < 0 || projectIndex <= userIndex || !strings.Contains(text, filepath.Join(home, "preferences", "worker.md")) || !strings.Contains(text, filepath.Join(home, "projects", "shop", "preferences", "worker.md")) {
 		t.Fatalf("preferences show omitted effective content or sources: %s", text)
 	}
 
@@ -140,9 +129,7 @@ func TestPreferencesShowAndPathExposeEffectiveSources(t *testing.T) {
 		t.Fatalf("preferences path failed: %s", output.String())
 	}
 	for _, path := range []string{
-		filepath.Join(home, "playbook", "worker.md"),
 		filepath.Join(home, "preferences", "worker.md"),
-		filepath.Join(home, "projects", "shop", "playbook", "worker.md"),
 		filepath.Join(home, "projects", "shop", "preferences", "worker.md"),
 	} {
 		if !strings.Contains(output.String(), path) {
@@ -176,40 +163,13 @@ func TestProjectPreferencesChangeLeadAdviceWithoutRebuilding(t *testing.T) {
 	}
 }
 
-func TestPreferencesMoveIsExplicitAndNeverOverwrites(t *testing.T) {
-	f := newPreferenceSetFixture(t)
-	t.Chdir(f.root)
-	legacy := filepath.Join(f.home, "playbook", "lead.md")
-	writePreferenceFile(t, f.home, "playbook/lead.md", "Legacy User preferences.\n")
-	output := runPreferenceSetCLI(t, f.service, 0, "config", "set", "preferences", "--move", "lead")
-	canonical := filepath.Join(f.home, "preferences", "lead.md")
-	contents, err := os.ReadFile(canonical)
-	if err != nil || string(contents) != "Legacy User preferences.\n" {
-		t.Fatalf("explicit move lost content: %q, %v, output=%s", contents, err, output)
-	}
-	if _, err := os.Lstat(legacy); !os.IsNotExist(err) {
-		t.Fatalf("legacy path remains after move: %v", err)
-	}
-
-	writePreferenceFile(t, f.home, "playbook/lead.md", "Second legacy file.\n")
-	if err := os.WriteFile(canonical, []byte("Existing canonical preferences.\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	output = runPreferenceSetCLI(t, f.service, 1, "config", "set", "preferences", "--move", "lead")
-	legacyContents, legacyErr := os.ReadFile(legacy)
-	canonicalContents, canonicalErr := os.ReadFile(canonical)
-	if !strings.Contains(output, "knowledge_invalid") || legacyErr != nil || string(legacyContents) != "Second legacy file.\n" || canonicalErr != nil || string(canonicalContents) != "Existing canonical preferences.\n" {
-		t.Fatalf("move overwrote one of the existing files: legacy=%q/%v canonical=%q/%v output=%s", legacyContents, legacyErr, canonicalContents, canonicalErr, output)
-	}
-}
-
 func TestLeadPreferenceDeliveryPreservesMarkdownForEveryKind(t *testing.T) {
 	const quotedMarkdown = "```sh\nprintf 'two  spaces\\n'\n# Explain why verification is needed.\ngo test ./...\n```\n"
 	const userPreferences = "\n" + quotedMarkdown + "\n  "
 	for _, kind := range []string{"claude", "codex", "pi", "opencode"} {
 		t.Run(kind, func(t *testing.T) {
 			home := t.TempDir()
-			writePreferenceFile(t, home, "playbook/lead.md", userPreferences)
+			writePreferenceFile(t, home, "preferences/lead.md", userPreferences)
 			cfg, err := config.Load(home, "")
 			if err != nil {
 				t.Fatal(err)
@@ -368,8 +328,11 @@ func TestPreferencesSetRequiresAndRecordsLeadConsent(t *testing.T) {
 	const quote = "Please update the Lead instructions for this Project."
 	output = runPreferenceSetCLI(t, f.service, 0, "config", "set", "preferences", "lead", "--file", source, "--project", "shop", "--user-approved", quote)
 	written, err := os.ReadFile(target)
-	if err != nil || string(written) != "Approved instructions.\n" || !strings.Contains(output, "approval_recorded: true") {
-		t.Fatalf("approved Lead write = %q, err=%v, output=%s", written, err, output)
+	previousPath := target + ".previous"
+	previous, previousErr := os.ReadFile(previousPath)
+	previousInfo, infoErr := os.Stat(previousPath)
+	if err != nil || string(written) != "Approved instructions.\n" || !strings.Contains(output, "approval_recorded: true") || !strings.Contains(output, previousPath) || previousErr != nil || string(previous) != "Previous instructions.\n" || infoErr != nil || previousInfo.Mode().Perm() != 0o600 {
+		t.Fatalf("approved Lead write = %q, previous=%q, errors=%v/%v/%v, output=%s", written, previous, err, previousErr, infoErr, output)
 	}
 	db, err := store.Open(f.home)
 	if err != nil {
@@ -383,11 +346,17 @@ func TestPreferencesSetRequiresAndRecordsLeadConsent(t *testing.T) {
 	if key != "preferences.lead" || action != "set" || value != target || recordedQuote != quote {
 		t.Fatalf("preferences approval = key %q action %q value %q quote %q", key, action, value, recordedQuote)
 	}
+
+	output = runPreferenceSetCLI(t, f.service, 0, "config", "set", "preferences", "lead", "--file", source, "--project", "shop", "--user-approved", quote)
+	previous, err = os.ReadFile(previousPath)
+	if err != nil || string(previous) != "Previous instructions.\n" || strings.Contains(output, "previous_file:") {
+		t.Fatalf("unchanged Lead write replaced the previous copy: previous=%q err=%v output=%s", previous, err, output)
+	}
 }
 
 func TestPreferenceContentKeepsExistingLeadInstructionLimit(t *testing.T) {
 	home := t.TempDir()
-	writePreferenceFile(t, home, "playbook/lead.md", strings.Repeat("x", preferenceWarningBytes+100))
+	writePreferenceFile(t, home, "preferences/lead.md", strings.Repeat("x", preferenceWarningBytes+100))
 	cfg, err := config.Load(home, "")
 	if err != nil {
 		t.Fatal(err)
@@ -396,7 +365,7 @@ func TestPreferenceContentKeepsExistingLeadInstructionLimit(t *testing.T) {
 	if _, err := service.prepareLeadLaunch(home, store.Project{Name: "shop"}, cfg, "pi"); err != nil {
 		t.Fatalf("preferences content below the existing Lead startup budget was refused: %v", err)
 	}
-	writePreferenceFile(t, home, "playbook/lead.md", strings.Repeat("x", leadInstructionMaxBytes))
+	writePreferenceFile(t, home, "preferences/lead.md", strings.Repeat("x", leadInstructionMaxBytes))
 	if _, err := service.prepareLeadLaunch(home, store.Project{Name: "shop"}, cfg, "pi"); err == nil || !strings.Contains(err.Error(), "config_invalid") && !strings.Contains(err.Error(), "Lead instructions exceed") {
 		t.Fatalf("preferences content above the existing Lead startup budget was not refused: %v", err)
 	}

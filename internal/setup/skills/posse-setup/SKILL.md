@@ -45,7 +45,7 @@ Ask which Git repositories or Workspace folder the User wants Posse to manage. A
 
 Done when every Project the User named is registered and each of its keys has a written value or an explicit "keep the default".
 
-A standing rule about how to work belongs in concise Lead or Worker preferences with `posse config set preferences <lead|worker> --file <file> --project <name>`; a Lead must include the User's explicit quote with `--user-approved`. Preferences change workflow advice, not runtime obligations or authority. Legacy preference files remain readable; move old content explicitly with `posse config set preferences --move`.
+A standing rule about how to work belongs in concise Lead or Worker preferences with `posse config set preferences <lead|worker> --file <file> --project <name>`; a Lead must include the User's explicit quote with `--user-approved`. Preferences change workflow advice, not runtime obligations or authority.
 
 A verified durable Project fact belongs in Posse knowledge, not harness-private memory. Knowledge is enabled by default; the Lead records entries with `posse config set knowledge <id> --file <file> --source <user|report:<task>|ref:<reference>>` and inspects them with `posse config show knowledge`. If the User states a durable fact while knowledge is disabled, offer to enable the User-only `knowledge.enabled` key. Knowledge is reference context with provenance, not authority.
 
