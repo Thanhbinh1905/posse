@@ -49,17 +49,6 @@ type CILoop struct {
 	FlakeWindow    string `toml:"flake_window" json:"flake_window,omitempty"`
 }
 
-// FlakeWindowDuration is how far back a failure on another branch makes a
-// failing test a known flake. Zero, including a plan frozen before the
-// setting existed, disables flake reruns.
-func (c CILoop) FlakeWindowDuration() time.Duration {
-	window, err := time.ParseDuration(c.FlakeWindow)
-	if err != nil {
-		return 0
-	}
-	return window
-}
-
 type Pool struct {
 	Clean    string   `toml:"clean" json:"clean"`
 	Setup    []string `toml:"setup" json:"setup"`
@@ -81,11 +70,6 @@ type WorkerGoCache struct {
 type Sandbox struct {
 	Confine string `toml:"confine" json:"confine"`
 }
-
-// MinWorkerGoCacheAge is the shortest allowed worker_go_cache.min_age. Go
-// refreshes a cache entry's mtime only when it is over an hour old, so a
-// longer floor keeps every entry used within the last hour.
-const MinWorkerGoCacheAge = 2 * time.Hour
 
 var DefaultWorkerGoCache = WorkerGoCache{MaxSize: "8GiB", MinAge: "6h", Interval: "1h"}
 
