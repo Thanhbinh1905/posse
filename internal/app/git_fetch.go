@@ -17,7 +17,7 @@ const gitFetchAttempts = 4
 // concurrent Worker publishes routinely queue behind each other.
 var fetchLockWaitBudget = 20 * time.Second
 
-const fetchLockBusyReason = "another origin fetch is in progress; retry the operation"
+const fetchLockBusyReason = "another origin fetch is in progress; retry, or find a stopped one with `fuser` on the lock"
 
 func gitFetch(ctx context.Context, root string, args ...string) (string, error) {
 	lock, err := acquireRepositoryFetchLock(ctx, root)

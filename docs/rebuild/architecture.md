@@ -267,7 +267,7 @@ An idle home (no active Task, no open PR) does steps 1 and 2 only, one indexed S
 | Lead harness | Wake |
 |---|---|
 | Claude Code | The Lead keeps one background `posse inbox --wait` without a timeout. Claude Code re-invokes the Lead when it exits, and the Lead starts the next one. |
-| Codex | The daemon claims the rows and runs `codex queue --thread <session> --message <batch>`. |
+| Codex | The daemon claims the rows and runs `codex queue --thread <session> --message <batch>`. If that fails, it releases the rows and types the prompt that other Leads get for unclaimed rows. |
 | Pi | The Lead extension runs a `posse inbox --wait` child and forwards its output verbatim with `pi.sendMessage(..., {triggerTurn: true, deliverAs: "followUp"})`. |
 | OpenCode | The Lead plugin runs `posse inbox --wait` on `session.idle` and forwards the output with `session.prompt`. |
 | Any, as fallback | When a row is unclaimed for 30 s, the Lead's last turn boundary is a turn end and its pane is not focused, the daemon types `[posse] <n> items: run posse inbox` once per batch. |

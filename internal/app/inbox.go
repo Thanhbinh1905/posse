@@ -102,7 +102,7 @@ func (s *Service) inbox(ctx *axi.Context, args []string) error {
 // and OpenCode Leads claim their own Notices through `posse inbox --wait`;
 // the daemon claims a Codex Lead's Notices and queues them into its thread.
 // Any Lead that leaves Notices unclaimed gets one typed prompt per batch.
-func (s *Service) wakeLead(ctx context.Context, db *store.DB, project store.Project, state *watchPassState) error {
+func (s *Service) wakeLead(ctx context.Context, db *store.DB, project store.Project, state *watchPassState) (wakeErr error) {
 	count, newest, oldest, err := db.UnclaimedInbox(ctx, project.ID)
 	if err != nil || count == 0 {
 		return err
@@ -129,10 +129,11 @@ func (s *Service) wakeLead(ctx context.Context, db *store.DB, project store.Proj
 		if err == nil {
 			err = queueCodexPrompt(ctx, project.Root, session, "[posse] Notices:\n"+batch)
 		}
-		if err != nil {
-			return errors.Join(err, db.ReleaseInbox(ctx, project.ID, "lead"))
+		if err == nil {
+			return nil
 		}
-		return nil
+		err = errors.Join(err, db.ReleaseInbox(ctx, project.ID, "lead"))
+		defer func() { wakeErr = errors.Join(err, wakeErr) }()
 	}
 	if newest <= state.promptedThrough || time.Since(time.UnixMilli(oldest)) < inboxFallbackAfter || project.LeadPaneID == "" {
 		return nil
