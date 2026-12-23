@@ -17,9 +17,6 @@ UPDATE projects SET down_at = ? WHERE id = ?;
 -- name: ClearDownProjectLead :exec
 UPDATE projects SET lead_pane_id = '', lead_label = '', lead_absent_since = 0 WHERE id = ? AND down_at != 0;
 
--- name: MoveProject :exec
-UPDATE projects SET root = ?, status = 'active', last_activity_at = ? WHERE id = ?;
-
 -- name: ActiveWorkerCount :one
 SELECT COUNT(*) FROM tasks
 WHERE tasks.project_id = sqlc.arg(project_id) AND tasks.id != sqlc.arg(excluded_task_id) AND state = 'active' AND NOT (EXISTS (SELECT 1 FROM task_members r WHERE r.task_id=tasks.id AND r.state='merged') AND NOT EXISTS (SELECT 1 FROM task_members r WHERE r.task_id=tasks.id AND r.state NOT IN ('merged','unchanged'))) AND (
@@ -47,16 +44,6 @@ UPDATE tasks SET pr_title = ?, updated_at = ? WHERE id = ?;
 SELECT id, kind AS verb, CAST(COALESCE(json_extract(data_json, '$.note'), '') AS TEXT) AS note,
        CAST(json_remove(data_json, '$.note') AS TEXT) AS data_json, received_at AS at FROM events
 WHERE task_id = ? AND kind IN ('done', 'ask', 'fail') ORDER BY id DESC LIMIT ?;
-
--- name: QueueMessage :execresult
-INSERT INTO messages(task_id, body, created_at, status) VALUES (?, ?, ?, 'queued');
-
--- name: OldestQueuedMessage :one
-SELECT id, task_id, body, created_at, COALESCE(delivered_at, 0) AS delivered_at, status
-FROM messages WHERE task_id = ? AND status = 'queued' ORDER BY created_at, id LIMIT 1;
-
--- name: MarkMessageDelivered :exec
-UPDATE messages SET status = 'delivered', delivered_at = ? WHERE id = ? AND status = 'queued';
 
 -- name: Notices :many
 SELECT id, project_id, COALESCE(task_id, 0) AS task_id, kind, summary, data_json,
@@ -105,19 +92,10 @@ WHERE tasks.project_id = ? AND (sqlc.arg(include_finished) OR (tasks.state <> 'c
 -- name: OpenTasks :many
 SELECT * FROM tasks INDEXED BY tasks_project_state_idx WHERE project_id = ? AND state <> 'closed' ORDER BY seq;
 
--- name: TasksInState :many
-SELECT * FROM tasks INDEXED BY tasks_project_state_idx WHERE project_id = ? AND state = ? ORDER BY seq;
-
 -- name: TasksWithPaneLabels :many
 SELECT id, project_id, seq, type, title, short_name, state, worktree_path, pane_id, pane_label, agent_session_kind
 FROM tasks INDEXED BY tasks_project_pane_label_idx
 WHERE project_id = ? AND pane_label IN (SELECT value FROM json_each(sqlc.arg(labels_json))) ORDER BY seq;
-
--- name: TaskStateBySeq :one
-SELECT id, project_id, seq, state FROM tasks INDEXED BY tasks_project_seq_idx WHERE project_id=? AND seq=?;
-
--- name: TaskExistsBySeq :one
-SELECT EXISTS(SELECT 1 FROM tasks INDEXED BY tasks_project_seq_idx WHERE project_id=? AND seq=?);
 
 -- name: OpenTaskSummaries :many
 SELECT id, project_id, seq, title, short_name, state
@@ -144,10 +122,6 @@ GROUP BY t.id ORDER BY t.seq;
 
 -- name: QueuedTaskIDs :many
 SELECT id FROM tasks INDEXED BY tasks_project_state_idx WHERE project_id = ? AND state = 'queued' ORDER BY queue_priority, seq;
-
--- name: MoveQueuedTaskToFront :execrows
-UPDATE tasks SET queue_priority=(SELECT COALESCE(MIN(queued.queue_priority), 0)-1 FROM tasks AS queued WHERE queued.project_id=? AND queued.state='queued')
-WHERE tasks.project_id=? AND tasks.id=? AND tasks.state='queued';
 
 -- name: LiveTasks :many
 SELECT t.id, t.project_id, t.seq, t.type, t.reviews_task_id, t.title, t.state, t.profile, t.harness, t.model, t.skills_json, t.dispatch_rule,
@@ -189,8 +163,3 @@ WHERE id = sqlc.arg(project_id)
 -- name: UpdateProgress :exec
 UPDATE tasks SET last_worktree_hash = ?, last_progress_at = ?, updated_at = ?
 WHERE id = ? AND state = 'active';
-
--- name: ResetProgress :exec
-UPDATE tasks SET last_worktree_hash = '', last_progress_at = 0, updated_at = ?
-WHERE id = ? AND state = 'active';
-
