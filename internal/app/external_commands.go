@@ -31,11 +31,7 @@ func externalCommandTimeoutValue() time.Duration {
 }
 
 func commandOutputArgs(ctx context.Context, cwd, name string, args ...string) (string, error) {
-	return commandOutputArgsWithTimeout(ctx, timeoutForExternalCommand(name, args), cwd, name, args...)
-}
-
-func commandOutputArgsWithTimeout(ctx context.Context, timeout time.Duration, cwd, name string, args ...string) (string, error) {
-	return runExternalCommand(ctx, timeout, cwd, nil, false, name, args...)
+	return runExternalCommand(ctx, timeoutForExternalCommand(name, args), cwd, nil, false, name, args...)
 }
 
 func commandStdoutArgs(ctx context.Context, cwd, name string, args ...string) (string, error) {
@@ -89,7 +85,8 @@ func timeoutForExternalCommand(name string, args []string) time.Duration {
 	}
 	if name == "git" {
 		for _, arg := range args {
-			if arg == "fetch" || arg == "ls-remote" {
+			// A push of ":refs/heads/<branch>" only deletes it, so it sends no objects.
+			if arg == "fetch" || arg == "ls-remote" || strings.HasPrefix(arg, ":refs/heads/") {
 				return externalCommandTimeoutValue()
 			}
 		}

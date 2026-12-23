@@ -5,7 +5,9 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/config"
@@ -43,7 +45,7 @@ func (s *Service) raisePostureNotices(ctx context.Context, db *store.DB, project
 	snapshot, snapshotErr := s.snapshot(ctx)
 	now := time.Now()
 	refused := s.refusalPass("quota", project.ID)
-	var failures []error
+	failures := []error{raiseHungCommandNotices(ctx, db, project, duration(cfg.Defaults.StallAfter), now)}
 	for _, row := range rows {
 		// An unreadable worktree leaves the last change time in place.
 		_ = s.refreshWorktreeChange(ctx, db, project, &row, now)
@@ -66,6 +68,24 @@ func (s *Service) raisePostureNotices(ctx context.Context, db *store.DB, project
 		failures = append(failures, fmt.Errorf("check queued message Notices: %w", snapshotErr))
 	}
 	return errors.Join(failures...)
+}
+
+func raiseHungCommandNotices(ctx context.Context, db *store.DB, project store.Project, stallAfter time.Duration, now time.Time) error {
+	actions, err := db.Actions(ctx, project.ID)
+	for _, action := range actions {
+		quiet := now.Sub(time.UnixMilli(action.UpdatedAt)).Truncate(time.Second)
+		if first, err := db.ActionByTask(ctx, action.TaskID); err != nil || first.ID != action.ID || quiet <= stallAfter || !action.OwnerAlive() {
+			continue
+		}
+		id, command := noticeTaskID(ctx, db, project.ID, action.TaskID), strings.Replace(action.Command, "teardown", "close", 1)
+		stop := fmt.Sprintf("end it with `kill %d` and it can run again", action.ProcessID)
+		if action.ProcessID == os.Getpid() {
+			stop = fmt.Sprintf("its process is the Posse daemon, which serves every Project: ask the User before you end it with `kill %d`, then start it with `posse up --instructions`", action.ProcessID)
+		}
+		_, raiseErr := db.RaiseNotice(ctx, store.Notice{ProjectID: project.ID, TaskID: action.TaskID, Kind: "task_stuck", Summary: fmt.Sprintf("%s: `posse %s` has been running for %s without progress. Run `posse status %s`; if the command is stuck, %s", id, command, quiet, id, stop), DataJSON: `{"posture":"stalled"}`, CreatedAt: now.UnixMilli()}, fmt.Sprintf("command:%d:%d", action.ID, action.UpdatedAt))
+		err = errors.Join(err, raiseErr)
+	}
+	return err
 }
 
 func (s *Service) approvalPromptResolved(ctx context.Context, row store.PostureRow, snapshot herdr.Snapshot, snapshotErr error) bool {
