@@ -26,7 +26,7 @@ func (s *Service) startTaskActionWithInitialStep(ctx context.Context, db *store.
 	err := withSandboxStateLock(ctx, db, func() error {
 		prior, err := db.ActionByTask(ctx, taskID)
 		if err == nil && claimID != 0 {
-			return store.ErrActionOwned
+			return fmt.Errorf("%w: %s at %s", store.ErrActionOwned, prior.Command, prior.Step)
 		}
 		if err == nil && prior.Command == command && (prior.ProcessID == os.Getpid() || !prior.OwnerAlive()) {
 			if prior.ProcessID != os.Getpid() {

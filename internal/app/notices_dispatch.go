@@ -1,10 +1,12 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/config"
@@ -106,7 +108,8 @@ func (s *Service) deliverQueuedMessagesWithConfig(ctx context.Context, db *store
 	return nil
 }
 
-const reopenAttempts = 3
+// reopenWait outlasts the daemon giving up on an abandoned command and is shorter than the default stall_after.
+const reopenAttempts, reopenWait = 3, 10 * time.Minute
 
 // workerClosed reports a Task whose pane is gone or holds only its shell. Herdr
 // can still name the agent of a pane after its process exits.
@@ -123,6 +126,10 @@ func (s *Service) workerClosed(ctx context.Context, snapshot herdr.Snapshot, tas
 // queued message, which the next pass delivers. A message gets a bounded number
 // of attempts and then one Notice.
 func (s *Service) reopenDoneWorkers(ctx context.Context, db *store.DB, home string, project store.Project, cfg config.Config) error {
+	// Each pass keeps only the refusals it sees again, so any other outcome restarts their clock.
+	refused := map[string]int64{}
+	previous, _ := s.reopenRefused.Swap(project.ID, refused)
+	prior, _ := previous.(map[string]int64)
 	taskIDs, err := db.QueuedMessageTaskIDs(ctx, project.ID)
 	if err != nil || project.IsDown() {
 		return err
@@ -166,13 +173,19 @@ func (s *Service) reopenDoneWorkers(ctx context.Context, db *store.DB, home stri
 		cause := errors.New("every attempt was interrupted")
 		if failures < reopenAttempts {
 			_, cause = s.relaunchTaskAttempt(ctx, db, home, project, cfg, task, "", false, 0, messageID)
-			if cause == nil || ctx.Err() != nil || errors.Is(cause, store.ErrStateRace) || cli.Is(cause, "intent_active", "store_busy", "state_changed") {
+			if cause == nil || ctx.Err() != nil {
 				continue
 			}
-			// A refusal before the relaunch began records no attempt. Only store
-			// contention clears without a person.
+			// A refusal that clears by itself is quiet until passes have seen it unchanged for reopenWait.
+			refusal := key + cause.Error()
+			refused[refusal] = cmp.Or(prior[refusal], currentTime())
+			recent := currentTime()-refused[refusal] < reopenWait.Milliseconds()
+			if recent && (errors.Is(cause, store.ErrStateRace) || cli.Is(cause, "intent_active", "store_busy", "state_changed")) {
+				continue
+			}
+			// A refusal before the relaunch began records no attempt.
 			_, failed, err := db.ReopenAttempts(ctx, task.ID)
-			if store.IsNotFound(err) || err == nil && (failed == failures && store.IsOnlyBusy(cause) || failed > failures && failed < reopenAttempts) {
+			if store.IsNotFound(err) || err == nil && (failed == failures && recent && store.IsOnlyBusy(cause) || failed > failures && failed < reopenAttempts) {
 				continue
 			}
 			if err != nil {
