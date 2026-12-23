@@ -255,7 +255,7 @@ func refreshRepoFetchFailureNoticeTx(ctx context.Context, tx *writeTx, projectID
 		if name == "" {
 			name = "Project"
 		}
-		names = append(names, name)
+		names = append(names, name+" ("+failure.Error+")")
 	}
 	summary := "Origin fetch has failed for three consecutive attempts in " + strings.Join(names, ", ")
 	var existingID int64

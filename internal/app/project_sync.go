@@ -174,17 +174,16 @@ func (s *Service) syncRepository(ctx context.Context, db *store.DB, project stor
 	defer func() { _ = unix.Flock(int(lock.Fd()), unix.LOCK_UN) }()
 	remoteRef := "refs/remotes/origin/" + target.DefaultBranch
 	if _, err := gitFetch(ctx, target.Root, "--no-tags", "origin", "+"+target.DefaultBranch+":"+remoteRef); err != nil {
-		// A failed fetch says nothing about whether origin is ahead. Let local
-		// contention retry without adding to the persistent failure streak.
-		if store.IsBusy(err) || ctx.Err() != nil {
+		if ctx.Err() != nil {
 			return result, err
 		}
-		result.Status = "fetch_failed"
-		result.Err = err
-		result.Reason = "could not fetch origin: " + truncate(strings.TrimSpace(err.Error()), 240)
-		if _, recordErr := db.RecordRepoFetchFailure(ctx, project.ID, target.Name, now.UnixMilli(), result.Reason); recordErr != nil {
-			return result, recordErr
+		// A failed fetch says nothing about whether origin is ahead. A held fetch
+		// lock joins the failure streak, because a stopped holder never releases it.
+		reason := "could not fetch origin: " + truncate(strings.TrimSpace(err.Error()), 240)
+		if _, recordErr := db.RecordRepoFetchFailure(ctx, project.ID, target.Name, now.UnixMilli(), reason); recordErr != nil || store.IsBusy(err) {
+			return result, errors.Join(recordErr, err)
 		}
+		result.Status, result.Err, result.Reason = "fetch_failed", err, reason
 		return result, nil
 	}
 	if err := db.RecordRepoFetchSuccess(ctx, project.ID, target.Name, now.UnixMilli()); err != nil {
