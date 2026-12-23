@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/cli"
@@ -62,7 +61,7 @@ func (s *Service) raiseQuotaNotice(ctx context.Context, db *store.DB, project st
 			return nil
 		case err != nil:
 			data["relaunch_error"] = err.Error()
-			reached += fmt.Sprintf("; relaunch with fallback Profile %s failed: %s", fallback, strings.ReplaceAll(err.Error(), "<task>", taskIDString(task.Seq)))
+			reached += fmt.Sprintf("; relaunch with fallback Profile %s failed: %s", fallback, err)
 		default:
 			kind = "quota_fallback"
 			data["worker"] = relaunched.Worker
