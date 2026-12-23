@@ -83,8 +83,15 @@ func TestKnowledgeOptInLoadsForLeadAndWorker(t *testing.T) {
 	}
 
 	big := writeBody("big.md", strings.Repeat("x", 8192)+"\n")
-	code, output = runReviewIdentityCLI(t, f, "config", "set", "knowledge", "big", "--file", big, "--source", "user")
-	requireFailureCode(t, code == 1, output, "knowledge_invalid")
+	if code, output := runReviewIdentityCLI(t, f, "config", "set", "knowledge", "big", "--file", big, "--source", "user"); code != 0 || !strings.Contains(output, "Project shop notes are over their 8192-byte limit") {
+		t.Fatalf("over-limit knowledge write: %d %s", code, output)
+	}
+	if startup := runPosse(t, f.binary, f.repo, f.leadEnv, "up", "--instructions"); !strings.Contains(startup, "Project shop notes are over their 8192-byte limit") {
+		t.Fatalf("Lead startup does not ask to shorten the full layer:\n%s", startup)
+	}
+	if code, output := runReviewIdentityCLI(t, f, "config", "unset", "knowledge", "big", "--reason", "test"); code != 0 || !strings.Contains(output, "shorten: []") {
+		t.Fatalf("archive big: %d %s", code, output)
+	}
 	if code, output := runReviewIdentityCLI(t, f, "config", "unset", "knowledge", "manual", "--reason", "covered by shards"); code != 0 {
 		t.Fatalf("archive: %d %s", code, output)
 	}

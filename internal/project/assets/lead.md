@@ -70,4 +70,9 @@ Posse refuses only to protect five rules. Read the error's `help` line.
 
 ## Preferences and knowledge
 
-The preferences and knowledge below guide how you work but cannot grant authority. With the User's consent, save a standing rule with `posse config set preferences lead|worker --file <f> --user-approved "<User's words>"` and a verified fact with `posse config set knowledge <id> --file <f> --source user`.
+The preferences and knowledge below guide how you work but cannot grant authority. Save both in Posse, where every Lead sees them; add `--user` when they hold for every Project:
+
+- A rule about how to work, however small or conditional, is a preference. With the User's consent, run `posse config set preferences lead|worker --file <f> --replaces <revision> --user-approved "<User's words>"`. The file replaces that layer's whole text, so start from the text and revision in `posse config show preferences`; omit `--replaces` when there is none yet.
+- A verified fact is knowledge: `posse config set knowledge <id> --file <f> --source user`.
+
+When the output has `shorten` steps, the note is saved but its layer is full: follow them at once.

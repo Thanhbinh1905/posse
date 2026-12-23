@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
@@ -44,19 +45,19 @@ type knowledgeEntry struct {
 	ArchiveReason string
 	Body          string
 	Bytes         int
+	Revision      string
 	Shadowed      bool
 	Err           error
 }
 
 type knowledgeBudget struct {
+	Layer       store.Project
 	Limit       int
 	LeadBytes   int
 	WorkerBytes int
 }
 
-func (b knowledgeBudget) Max() int { return max(b.LeadBytes, b.WorkerBytes) }
-
-func (b knowledgeBudget) Over() bool { return b.Max() > b.Limit }
+func (b knowledgeBudget) Over() bool { return max(b.LeadBytes, b.WorkerBytes) > b.Limit }
 
 func knowledgeDir(home string, project store.Project) string {
 	if project.Name == "" {
@@ -124,7 +125,7 @@ func readKnowledgeDir(dir, layer string) ([]knowledgeEntry, error) {
 // parseKnowledgeEntry records a malformed file as an invalid entry instead of
 // failing, so one bad hand edit is reported without blocking Lead startup.
 func parseKnowledgeEntry(id, layer, path string, data []byte) knowledgeEntry {
-	entry := knowledgeEntry{ID: id, Layer: layer, Path: path, Bytes: len(data)}
+	entry := knowledgeEntry{ID: id, Layer: layer, Path: path, Bytes: len(data), Revision: noteRevision(data)}
 	if !knowledgeIDPattern.MatchString(id) {
 		entry.Err = fmt.Errorf("file name must be a knowledge ID matching %s", knowledgeIDPattern)
 		return entry
@@ -261,28 +262,98 @@ func appendKnowledgeInstructions(instructions string, project store.Project, ent
 	return instructions + knowledge
 }
 
-// knowledgeStartupBudget counts each role's rendered preferences and the
-// rendered knowledge it loads. Preferences count but are never evicted.
-func knowledgeStartupBudget(home string, project store.Project, entries []knowledgeEntry, limit int) (knowledgeBudget, error) {
-	budget := knowledgeBudget{Limit: limit}
-	knowledge := len(renderedKnowledge(project, entries))
-	for _, role := range []string{"lead", "worker"} {
-		sources, err := preferenceSources(home, project, role)
+// noteLayerBudget counts what each role loads from one layer. The User layer
+// counts entries a Project shadows, because other Projects load them.
+func noteLayerBudget(home string, layer store.Project, cfg config.Config) (knowledgeBudget, error) {
+	budget := knowledgeBudget{Layer: layer, Limit: cfg.Knowledge.BudgetBytes}
+	knowledge := 0
+	if cfg.Knowledge.Enabled {
+		entries, err := readKnowledgeDir(knowledgeDir(home, layer), knowledgeLayer(layer))
 		if err != nil {
 			return budget, err
 		}
-		size := len(renderedPreferences(sources)) + knowledge
-		if role == "lead" {
-			budget.LeadBytes = size
-		} else {
-			budget.WorkerBytes = size
+		knowledge = len(renderedKnowledge(layer, entries))
+	}
+	for role, size := range map[string]*int{"lead": &budget.LeadBytes, "worker": &budget.WorkerBytes} {
+		sources, err := preferenceSources(home, layer, role)
+		if err != nil {
+			return budget, err
 		}
+		*size = len(renderedPreferences(sources[len(sources)-1:])) + knowledge
 	}
 	return budget, nil
 }
 
+func (b knowledgeBudget) shortenSteps() []any {
+	if !b.Over() {
+		return []any{}
+	}
+	scope, shared := projectOption(b.Layer), ""
+	if b.Layer.Name == "" {
+		scope, shared = " --user", " Every Project loads these notes, so add no detail of this Project."
+	}
+	return []any{
+		fmt.Sprintf("%s notes are over their %d-byte limit (Lead loads %d, Worker loads %d). Shorten them now; the User already agreed to this, so do not ask", knowledgeLayer(b.Layer), b.Limit, b.LeadBytes, b.WorkerBytes),
+		"Read the text and its revision with `posse config show preferences" + projectOption(b.Layer) + "` and `posse config show knowledge <id>" + scope + "`",
+		"Merge duplicates and cut wording. Keep every rule with its names, numbers, prohibitions and exceptions. Load a fact that applies only sometimes with `--when`, and archive only a fact you proved stale." + shared,
+		"Write with `posse config set preferences lead|worker" + scope + " --file <f> --replaces <revision>`, `posse config set knowledge <id>" + scope + " --file <f> --source <same> --verified <same> [--when <same>] --replaces <revision>` or `posse config unset knowledge <id>" + scope + " --reason <why> --replaces <revision>`",
+		"If it cannot fit without losing a rule, leave it over the limit and ask the User what can go. Otherwise tell the User in one plain message what you saved and shortened",
+	}
+}
+
+func noteRevision(contents []byte) string {
+	return fmt.Sprintf("%x", sha256.Sum256(contents))[:12]
+}
+
+// lockNote keeps two Leads from replacing each other's text. The caller holds
+// the returned lock until its write is done.
+func lockNote(ctx context.Context, home, path, revision string) (*os.File, []byte, error) {
+	lock, err := acquireFileLock(ctx, filepath.Join(home, "notes.lock"))
+	if err != nil {
+		return nil, nil, err
+	}
+	current, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		_ = lock.Close()
+		return nil, nil, err
+	}
+	if revision != "" && revision != noteRevision(current) {
+		_ = lock.Close()
+		return nil, nil, cli.Fail("knowledge_invalid", path+" changed after revision "+revision, "Read it again, apply your change to the new text and pass its revision with --replaces")
+	}
+	return lock, current, nil
+}
+
+// leadStartupReserve covers what requireLeadStartupFits does not render: the
+// skills text Codex adds and the headings above a layer's first note.
+const leadStartupReserve = 1500
+
+func requireLeadStartupFits(ctx context.Context, db *store.DB, home string, target store.Project, growth int) error {
+	projects, err := db.Projects(ctx)
+	if err != nil {
+		return err
+	}
+	for _, project := range append(projects, target) {
+		cfg, err := config.Load(home, project.Name)
+		if err != nil || target.Name != "" && project.Name != target.Name {
+			continue // With a broken config, this Lead already starts on built-in settings.
+		}
+		for kind := range cfg.Kinds {
+			text, err := renderLeadInstructions(home, project, cfg, kind)
+			if err != nil {
+				return err
+			}
+			if size := len(text) + leadStartupReserve + growth; growth > 0 && size > leadInstructionMaxBytes {
+				return cli.Fail("knowledge_invalid", fmt.Sprintf("not saved: the Lead startup text of %s would be %d bytes, above %d", preferenceScope(project), size, leadInstructionMaxBytes), "Shorten this note, or first shorten the layers that `posse config show knowledge"+projectOption(project)+"` reports as over, then repeat this command")
+			}
+		}
+	}
+	return nil
+}
+
 func knowledgeBudgetObject(budget knowledgeBudget) axi.Object {
 	return axi.Object{
+		{Key: "layer", Value: knowledgeLayer(budget.Layer)},
 		{Key: "limit_bytes", Value: budget.Limit},
 		{Key: "lead_bytes", Value: budget.LeadBytes},
 		{Key: "worker_bytes", Value: budget.WorkerBytes},
@@ -312,6 +383,7 @@ func knowledgeEntryObject(entry knowledgeEntry, content bool) axi.Object {
 		{Key: "when", Value: entry.When},
 		{Key: "bytes", Value: entry.Bytes},
 		{Key: "path", Value: entry.Path},
+		{Key: "revision", Value: entry.Revision},
 	}
 	if entry.Archived != "" {
 		row = append(row, axi.Field{Key: "archived", Value: entry.Archived}, axi.Field{Key: "archive_reason", Value: entry.ArchiveReason})
@@ -377,10 +449,6 @@ func (s *Service) knowledgeShow(ctx *axi.Context, args []string) error {
 	if len(parsed.Positionals) == 1 {
 		return s.showKnowledgeEntry(ctx, home, scope, entries, parsed.Positionals[0])
 	}
-	budget, err := knowledgeStartupBudget(home, scope.project, entries, scope.settings.Knowledge.BudgetBytes)
-	if err != nil {
-		return err
-	}
 	rows := make([]any, 0, len(entries))
 	for _, entry := range entries {
 		rows = append(rows, knowledgeEntryObject(entry, false))
@@ -390,7 +458,15 @@ func (s *Service) knowledgeShow(ctx *axi.Context, args []string) error {
 		layers = append(layers, scope.project)
 	}
 	archived := 0
+	var budgets axi.Object
+	shorten := []any{}
 	for _, project := range layers {
+		budget, err := noteLayerBudget(home, project, scope.settings)
+		if err != nil {
+			return err
+		}
+		budgets = append(budgets, axi.Field{Key: preferenceScope(project), Value: knowledgeBudgetObject(budget)})
+		shorten = append(shorten, budget.shortenSteps()...)
 		archive, err := readKnowledgeDir(filepath.Join(knowledgeDir(home, project), "archive"), knowledgeLayer(project))
 		if err != nil {
 			return err
@@ -407,13 +483,12 @@ func (s *Service) knowledgeShow(ctx *axi.Context, args []string) error {
 		}
 		enableCommand += ` --user-approved "<User's words>"`
 		help = append(help, "Enable knowledge with `"+enableCommand+"` after explicit User approval")
-	} else if budget.Over() {
-		warnings = append(warnings, fmt.Sprintf("startup knowledge and preferences are %d bytes, above the %d-byte budget; consolidate entries, archive stale or low-use ones, or make conditional ones on-demand", budget.Max(), budget.Limit))
 	}
 	return ctx.Print(axi.Object{
 		{Key: "scope", Value: preferenceScope(scope.project)},
 		{Key: "enabled", Value: scope.settings.Knowledge.Enabled},
-		{Key: "budget", Value: knowledgeBudgetObject(budget)},
+		{Key: "budget", Value: budgets},
+		{Key: "shorten", Value: shorten},
 		{Key: "entries", Value: rows},
 		{Key: "archived", Value: archived},
 		{Key: "warnings", Value: warnings},
@@ -448,7 +523,7 @@ func (s *Service) showKnowledgeEntry(ctx *axi.Context, home string, scope knowle
 
 func (s *Service) knowledgeSet(ctx *axi.Context, args []string) error {
 	command := "config set knowledge"
-	parsed, err := parseArgs(command, args, map[string]flagSpec{"file": {}, "source": {}, "when": {}, "verified": {}, "project": {}, "user": {boolean: true}})
+	parsed, err := parseArgs(command, args, map[string]flagSpec{"file": {}, "source": {}, "when": {}, "verified": {}, "replaces": {}, "project": {}, "user": {boolean: true}})
 	if err != nil {
 		return err
 	}
@@ -490,82 +565,73 @@ func (s *Service) knowledgeSet(ctx *axi.Context, args []string) error {
 		return err
 	}
 	defer db.Close()
-	if err := requireKnowledgeReport(ctx.Context, db, home, scope.target, entry.Source); err != nil {
+	if err := requireKnowledgeReport(ctx.Context, db, home, scope, entry.Source); err != nil {
 		return err
 	}
 	entry.Layer = knowledgeLayer(scope.target)
 	entry.Path = filepath.Join(knowledgeDir(home, scope.target), entry.ID+".md")
 	contents := formatKnowledgeEntry(entry)
-	entry.Bytes = len(contents)
-
-	before, err := knowledgeSources(home, scope.project)
+	entry.Bytes, entry.Revision = len(contents), noteRevision(contents)
+	lock, current, err := lockNote(ctx.Context, home, entry.Path, parsed.Flags["replaces"])
 	if err != nil {
 		return err
 	}
-	after := replaceKnowledgeEntry(before, entry)
-	limit := scope.settings.Knowledge.BudgetBytes
-	beforeBudget, err := knowledgeStartupBudget(home, scope.project, before, limit)
-	if err != nil {
+	defer lock.Close()
+	growth := len(renderedKnowledge(scope.target, []knowledgeEntry{entry}))
+	previousPath := ""
+	if current != nil {
+		growth -= len(renderedKnowledge(scope.target, []knowledgeEntry{parseKnowledgeEntry(entry.ID, entry.Layer, entry.Path, current)}))
+	}
+	if err := requireLeadStartupFits(ctx.Context, db, home, scope.target, growth); err != nil {
 		return err
 	}
-	afterBudget, err := knowledgeStartupBudget(home, scope.project, after, limit)
-	if err != nil {
-		return err
-	}
-	if afterBudget.Over() && afterBudget.Max() > beforeBudget.Max() {
-		return cli.Fail("knowledge_invalid", fmt.Sprintf("writing %s would make startup knowledge and preferences %d bytes, above the %d-byte knowledge.budget_bytes", entry.ID, afterBudget.Max(), limit), "Curate first: consolidate entries, archive stale or low-use ones with `posse config unset knowledge <id> --reason <why>`, or pass --when to load this entry on demand; preferences count toward the budget but are never evicted")
+	if current != nil && string(current) != string(contents) {
+		if previousPath, err = archiveKnowledge(entry.Path, entry.Layer, current, "replaced by a later write"); err != nil {
+			return err
+		}
 	}
 	if err := atomicfile.Write(entry.Path, contents, 0o600); err != nil {
 		return fmt.Errorf("write knowledge %s: %w", entry.Path, err)
 	}
+	budget, err := noteLayerBudget(home, scope.target, scope.settings)
+	if err != nil {
+		return err
+	}
 	return ctx.Print(axi.Object{
 		{Key: "scope", Value: preferenceScope(scope.target)},
 		{Key: "entry", Value: knowledgeEntryObject(entry, false)},
-		{Key: "budget", Value: knowledgeBudgetObject(afterBudget)},
+		{Key: "previous_file", Value: previousPath},
+		{Key: "budget", Value: knowledgeBudgetObject(budget)},
+		{Key: "shorten", Value: budget.shortenSteps()},
 		{Key: "help", Value: []any{"New Lead instructions and new Worker launches load this entry; admitted Tasks keep their snapshot"}},
 	})
 }
 
-func replaceKnowledgeEntry(entries []knowledgeEntry, entry knowledgeEntry) []knowledgeEntry {
-	result := make([]knowledgeEntry, 0, len(entries)+1)
-	for _, existing := range entries {
-		if existing.ID == entry.ID && existing.Layer == entry.Layer {
-			continue
-		}
-		result = append(result, existing)
-	}
-	result = append(result, entry)
-	if entry.Layer == knowledgeLayer(store.Project{}) {
-		// Keep User entries before Project entries and recompute shadowing.
-		sort.SliceStable(result, func(i, j int) bool {
-			return result[i].Layer == entry.Layer && result[j].Layer != entry.Layer
-		})
-	}
-	projectIDs := map[string]bool{}
-	for _, item := range result {
-		if item.Layer != knowledgeLayer(store.Project{}) {
-			projectIDs[item.ID] = true
-		}
-	}
-	for index := range result {
-		result[index].Shadowed = result[index].Layer == knowledgeLayer(store.Project{}) && projectIDs[result[index].ID]
-	}
-	return result
-}
-
 // requireKnowledgeReport keeps Task outcomes in their Reports: a report source
-// must name a Task whose Report already exists.
-func requireKnowledgeReport(ctx context.Context, db *store.DB, home string, target store.Project, source string) error {
+// must name a Task whose Report exists or that a kept entry already cites.
+func requireKnowledgeReport(ctx context.Context, db *store.DB, home string, scope knowledgeScope, source string) error {
 	match := knowledgeReportPattern.FindStringSubmatch(source)
 	if match == nil {
 		return nil
 	}
 	projectName := match[1]
 	if projectName == "" {
-		projectName = target.Name
+		projectName = scope.target.Name
 	}
 	if projectName == "" {
 		return cli.Fail("knowledge_invalid", "a User knowledge entry must name the Report's Project as report:<project>/<task>")
+	}
+	for _, layer := range []store.Project{{}, scope.project, {Name: projectName}} {
+		for _, pattern := range []string{"*.md", "archive/*.md"} {
+			paths, _ := filepath.Glob(filepath.Join(knowledgeDir(home, layer), pattern))
+			for _, path := range paths {
+				data, _ := os.ReadFile(path)
+				cited := parseKnowledgeEntry("entry", "", path, data).Source
+				if cited == "report:"+projectName+"/"+match[2] || layer.Name == projectName && cited == "report:"+match[2] {
+					return nil
+				}
+			}
+		}
 	}
 	project, err := db.ProjectByName(ctx, projectName)
 	if store.IsNotFound(err) {
@@ -622,9 +688,33 @@ func (s *Service) authorizeKnowledgeWrite(ctx *axi.Context, command string, flag
 	return scope, home, nil
 }
 
+func archiveKnowledge(source, layer string, data []byte, reason string) (string, error) {
+	id := strings.TrimSuffix(filepath.Base(source), ".md")
+	entry := parseKnowledgeEntry(id, layer, source, data)
+	today := time.Now().Format(time.DateOnly)
+	// Keep an invalid file's exact bytes; its provenance cannot be parsed.
+	archived := data
+	if entry.Err == nil {
+		entry.Archived, entry.ArchiveReason = today, reason
+		archived = formatKnowledgeEntry(entry)
+	}
+	archiveDir := filepath.Join(filepath.Dir(source), "archive")
+	if err := os.MkdirAll(archiveDir, 0o700); err != nil {
+		return "", err
+	}
+	target := filepath.Join(archiveDir, id+"."+today+".md")
+	for suffix := 2; fileExists(target); suffix++ {
+		target = filepath.Join(archiveDir, fmt.Sprintf("%s.%s.%d.md", id, today, suffix))
+	}
+	if err := atomicfile.Write(target, archived, 0o600); err != nil {
+		return "", fmt.Errorf("write knowledge archive %s: %w", target, err)
+	}
+	return target, nil
+}
+
 func (s *Service) knowledgeArchive(ctx *axi.Context, args []string) error {
 	command := "config unset knowledge"
-	parsed, err := parseArgs(command, args, map[string]flagSpec{"reason": {}, "project": {}, "user": {boolean: true}})
+	parsed, err := parseArgs(command, args, map[string]flagSpec{"reason": {}, "replaces": {}, "project": {}, "user": {boolean: true}})
 	if err != nil {
 		return err
 	}
@@ -640,35 +730,18 @@ func (s *Service) knowledgeArchive(ctx *axi.Context, args []string) error {
 		return err
 	}
 	id := parsed.Positionals[0]
-	dir := knowledgeDir(home, scope.target)
-	source := filepath.Join(dir, id+".md")
-	data, err := os.ReadFile(source)
-	if errors.Is(err, os.ErrNotExist) {
-		return cli.Fail("knowledge_invalid", "no active knowledge entry "+id+" in "+preferenceScope(scope.target), "Run `posse config show knowledge"+projectOption(scope.project)+"` to list entries")
-	}
+	source := filepath.Join(knowledgeDir(home, scope.target), id+".md")
+	lock, data, err := lockNote(ctx.Context, home, source, parsed.Flags["replaces"])
 	if err != nil {
 		return err
 	}
-	entry := parseKnowledgeEntry(id, knowledgeLayer(scope.target), source, data)
-	today := time.Now().Format(time.DateOnly)
-	var archived []byte
-	if entry.Err != nil {
-		// Keep an invalid file's exact bytes; its provenance cannot be parsed.
-		archived = data
-	} else {
-		entry.Archived, entry.ArchiveReason = today, reason
-		archived = formatKnowledgeEntry(entry)
+	defer lock.Close()
+	if data == nil {
+		return cli.Fail("knowledge_invalid", "no active knowledge entry "+id+" in "+preferenceScope(scope.target), "Run `posse config show knowledge"+projectOption(scope.project)+"` to list entries")
 	}
-	archiveDir := filepath.Join(dir, "archive")
-	if err := os.MkdirAll(archiveDir, 0o700); err != nil {
+	target, err := archiveKnowledge(source, knowledgeLayer(scope.target), data, reason)
+	if err != nil {
 		return err
-	}
-	target := filepath.Join(archiveDir, id+"."+today+".md")
-	for suffix := 2; fileExists(target); suffix++ {
-		target = filepath.Join(archiveDir, fmt.Sprintf("%s.%s.%d.md", id, today, suffix))
-	}
-	if err := atomicfile.Write(target, archived, 0o600); err != nil {
-		return fmt.Errorf("write knowledge archive %s: %w", target, err)
 	}
 	if err := os.Remove(source); err != nil {
 		if rollbackErr := os.Remove(target); rollbackErr != nil {
@@ -676,11 +749,7 @@ func (s *Service) knowledgeArchive(ctx *axi.Context, args []string) error {
 		}
 		return fmt.Errorf("remove archived knowledge %s: %w", source, err)
 	}
-	entries, err := knowledgeSources(home, scope.project)
-	if err != nil {
-		return err
-	}
-	budget, err := knowledgeStartupBudget(home, scope.project, entries, scope.settings.Knowledge.BudgetBytes)
+	budget, err := noteLayerBudget(home, scope.target, scope.settings)
 	if err != nil {
 		return err
 	}
@@ -690,6 +759,7 @@ func (s *Service) knowledgeArchive(ctx *axi.Context, args []string) error {
 		{Key: "from", Value: source},
 		{Key: "to", Value: target},
 		{Key: "budget", Value: knowledgeBudgetObject(budget)},
+		{Key: "shorten", Value: budget.shortenSteps()},
 		{Key: "help", Value: []any{"Archived knowledge never loads; its file keeps the original provenance"}},
 	})
 }
