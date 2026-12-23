@@ -162,7 +162,7 @@ func TestClaudeQuotaFallbackPreparesSandboxBeforeRelaunch(t *testing.T) {
 	t.Parallel()
 	fixture := newQuotaFixture(t, [][2]string{
 		{"profiles.primary.harness", "claude"},
-		{"profiles.primary.model", "quota-primary"},
+		{"profiles.primary.model", "quota-opus"},
 		{"profiles.backup.harness", "claude"},
 		{"profiles.backup.model", "quota-dialog"},
 		{"profiles.primary.fallback", "backup"},
@@ -267,9 +267,9 @@ func TestQuotaExhaustionWithoutFallbackRaisesNoticeOnly(t *testing.T) {
 	// The backup Profile also runs out, and it names no fallback.
 	fixture := newQuotaFixture(t, [][2]string{
 		{"profiles.primary.harness", "claude"},
-		{"profiles.primary.model", "quota-primary"},
+		{"profiles.primary.model", "quota-opus"},
 		{"profiles.backup.harness", "claude"},
-		{"profiles.backup.model", "quota-primary"},
+		{"profiles.backup.model", "quota-opus"},
 		{"profiles.primary.fallback", "backup"},
 	})
 	task := fixture.start(t)
@@ -358,14 +358,16 @@ case "$*" in
 esac
 report working
 case " $* " in
-  *" quota-primary "*|*" quota-silent "*)
+  *" quota-primary "*|*" quota-silent "*|*" quota-opus "*)
     printf 'work before the quota ran out\n' > quota-work.txt
     printf 'primary %[1]s %%s\n' "$PWD" >> "$POSSE_TEST_ROOT/quota.log"
     attempt=$(grep -c '^primary ' "$POSSE_TEST_ROOT/quota.log")
     while [ ! -e "$POSSE_TEST_ROOT/emit-quota-$attempt" ]; do sleep 0.02; done
     # A quota-silent harness never reports the end of its turn.
     case " $* " in *" quota-silent "*) ;; *) report idle ;; esac
-    "$POSSE_E2E_POSSE_BIN" _event %[2]s %[3]s %[4]s >> "$POSSE_TEST_ROOT/ingest.log" 2>&1
+    payload=%[4]s
+    case " $* " in *" quota-opus "*) payload=$(printf '%%s' "$payload" | sed 's/session limit/Opus limit/') ;; esac
+    "$POSSE_E2E_POSSE_BIN" _event %[2]s %[3]s "$payload" >> "$POSSE_TEST_ROOT/ingest.log" 2>&1
     ;;
   *)
     if [ -f quota-work.txt ]; then found='found work'; else found='missing work'; fi

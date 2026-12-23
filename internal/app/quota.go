@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/cli"
@@ -11,6 +14,9 @@ import (
 	"github.com/thanhbinh1905/posse/internal/harness"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
+
+// A Claude limit that names no model covers every model on the account.
+var claudeAccountLimit = regexp.MustCompile(`(?i)hit your (?:session|5-hour|weekly|usage) limit`)
 
 func (s *Service) raiseQuotaNotice(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, row store.PostureRow) error {
 	key := fmt.Sprint(row.LimitID)
@@ -36,9 +42,15 @@ func (s *Service) raiseQuotaNotice(ctx context.Context, db *store.DB, project st
 	fallback := cfg.Profiles[task.Profile].Fallback
 	data := map[string]any{"launch": task.Launches, "agent": taskKind(cfg, task), "profile": task.Profile, "limit": limit, "line": line, "resets": resets, "fallback": fallback}
 	kind := "task_quota"
-	if fallback == "" {
+	// Profile arguments are the only per-Profile way to reach another Claude account.
+	sameAccount := row.LimitSource == "claude" && claudeAccountLimit.MatchString(line) && cfg.Profiles[fallback].Kind == "claude" && slices.Equal(cfg.Profiles[fallback].Args, cfg.Profiles[task.Profile].Args)
+	switch {
+	case fallback == "":
 		reached += "; it has no fallback Profile"
-	} else {
+	case sameAccount:
+		// Claude Code continues at the reset by itself only while this process lives.
+		reached += fmt.Sprintf("; fallback Profile %s uses the same Claude account, so it was not started and the Worker keeps its pane to continue at the reset. If it does not continue, or after you switch the Claude account, run `posse relaunch %s`", fallback, taskIDString(task.Seq))
+	default:
 		home, err := s.homePath()
 		if err != nil {
 			return err
@@ -49,7 +61,7 @@ func (s *Service) raiseQuotaNotice(ctx context.Context, db *store.DB, project st
 			return nil
 		case err != nil:
 			data["relaunch_error"] = err.Error()
-			reached += fmt.Sprintf("; relaunch with fallback Profile %s failed: %v", fallback, err)
+			reached += fmt.Sprintf("; relaunch with fallback Profile %s failed: %s", fallback, strings.ReplaceAll(err.Error(), "<task>", taskIDString(task.Seq)))
 		default:
 			kind = "quota_fallback"
 			data["worker"] = relaunched.Worker
