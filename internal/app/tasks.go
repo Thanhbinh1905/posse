@@ -223,7 +223,7 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := s.refuseTmpPaths(home, cfg.Sandbox.Confine, brief.DoneWhen+"\n"+brief.Body); err != nil {
+	if err := s.refuseTmpPaths(home, cfg.Sandbox.Confine, brief.Title+"\n"+brief.DoneWhen+"\n"+brief.Body); err != nil {
 		return err
 	}
 	for _, member := range members {
