@@ -5,6 +5,7 @@ package confine
 import (
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -16,6 +17,15 @@ func Exec(policy Policy, executable string, args, env []string) error {
 	env, err := privateRuntimeEnvironment(env, policy.RuntimeDir)
 	if err != nil {
 		return err
+	}
+	if policy.PrivateTmp != "" {
+		private, _ := os.Lstat(policy.PrivateTmp)
+		if mounted, _ := os.Lstat("/tmp"); !os.SameFile(private, mounted) {
+			return fmt.Errorf("/tmp is not the private directory %s", policy.PrivateTmp)
+		}
+		policy.Writable = append(slices.Clone(policy.Writable), "/tmp")
+		// The launch ignores these for bwrap; exec resets only handled signals.
+		signal.Notify(make(chan os.Signal, 1), syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM)
 	}
 	runtime.LockOSThread()
 	if err := apply(policy); err != nil {
