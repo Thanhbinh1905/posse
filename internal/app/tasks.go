@@ -2056,6 +2056,10 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 	if messageID != 0 {
 		payload["message"] = messageID
 	}
+	// Queued exits match the old pane only, so apply them before it changes.
+	if err := db.ApplyActionEvents(ctx, project.ID); err != nil {
+		return failure(err)
+	}
 	intent, err := s.startTaskActionWithInitialStep(ctx, db, project.ID, task.ID, "relaunch", marshalJSON(payload), "started", limitID+messageID)
 	if err != nil {
 		return failure(actionStartFailure(err))
@@ -2330,6 +2334,9 @@ func (s *Service) markRelaunchedWorking(ctx context.Context, db *store.DB, proje
 	}
 	return track("task.progress", func() error {
 		if err := db.RecordTaskEvent(ctx, current, "worked"); err != nil {
+			return err
+		}
+		if err := db.SettleExitNotices(ctx, taskID); err != nil {
 			return err
 		}
 		observation := current.Observation()

@@ -45,6 +45,13 @@ func (db *DB) ApplyActionEvents(ctx context.Context, projectID int64) error {
 	return tx.Commit()
 }
 
+// SettleExitNotices marks the Task's unread exit Notices read once a new Worker
+// runs.
+func (db *DB) SettleExitNotices(ctx context.Context, taskID int64) error {
+	_, err := db.ExecContext(ctx, `UPDATE inbox SET acked_at=? WHERE task_id=? AND kind='task_exited' AND acked_at IS NULL`, time.Now().UnixMilli(), taskID)
+	return err
+}
+
 func (db *DB) RetryAction(ctx context.Context, action Action, cause error) error {
 	now := time.Now().UnixMilli()
 	tx, err := db.beginTxWithRetry(ctx)
