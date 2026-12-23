@@ -125,7 +125,13 @@ func takeoverApproval(ctx context.Context, db *store.DB, project store.Project, 
 
 func (s *Service) setupProject(ctx context.Context, db *store.DB, setup leadSetup) (store.Project, error) {
 	project, err := s.projectForCWD(ctx, db)
-	if setup.Register == "" || !cli.Is(err, "project_not_found") {
+	if !cli.Is(err, "project_not_found") {
+		return project, err
+	}
+	if setup.Register == "" {
+		if setup.PaneID != "" {
+			err = cli.Fail("project_not_found", "this folder is not registered as a Project", "Ask the User to end this agent and run `posse up` in this folder again; it asks whether to register the folder")
+		}
 		return project, err
 	}
 	dir, err := currentDir()
