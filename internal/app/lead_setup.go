@@ -176,7 +176,7 @@ func (s *Service) bindLead(ctx *axi.Context, db *store.DB, home string, project 
 				return leadOutcome{lead: other}, nil
 			}
 		}
-		return leadOutcome{}, cli.Fail("lead_starting", "another agent is setting up the Lead of Project "+project.Name, "Run `posse up --instructions` again in a moment").WithRetry(true)
+		return leadOutcome{}, cli.Fail("lead_starting", "another agent is setting up the Lead of Project "+project.Name).WithRetry(true)
 	}
 	if err != nil {
 		return leadOutcome{}, err

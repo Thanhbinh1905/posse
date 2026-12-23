@@ -84,7 +84,7 @@ var failures = map[string]failure{
 	"pr_state_changed":        {"", "The pull request changed state", "Inspect the pull request and Task before continuing"},
 	"publish_invalid":         {"", "Cannot publish these commits", "Remove agent attribution from unpublished commits before retrying"},
 	"state_changed":           {"", "The Task cannot resume in its current state", "Run `posse status <task>` and check the available actions"},
-	"lead_starting":           {"I3", "Lead startup is in progress", "Wait for startup to finish, then run `posse up`"},
+	"lead_starting":           {"I3", "Lead startup is in progress", "Run `posse up --instructions` again in a moment"},
 	"lead_workspace_conflict": {"I3", "Another Project owns the workspace", "Start the Project in a separate Herdr workspace"},
 	"work_unmerged":           {"I2", "Closing would lose unmerged work", "Preserve the work or ask the User before discarding it"},
 }
