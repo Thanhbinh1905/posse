@@ -103,15 +103,17 @@ func (s *Service) runDaemon(ctx *axi.Context, args []string) error {
 		}
 		up := false
 		for _, project := range projects {
-			if !projectUp(project) {
-				continue
-			}
-			up = true
 			state := cmp.Or(states[project.ID], &watchPassState{})
 			states[project.ID] = state
 			if !state.running.TryLock() {
+				up = true
 				continue
 			}
+			if !projectUp(project) {
+				state.running.Unlock()
+				continue
+			}
+			up = true
 			done := make(chan struct{})
 			passes.Go(func() {
 				defer close(done)
