@@ -30,6 +30,16 @@ func Run(ctx context.Context, db *store.DB, adapter herdr.Adapter, projectID int
 	budgetCtx, cancel := context.WithTimeout(ctx, ReconcileBudget)
 	defer cancel()
 	defer func() { returnedErr = reconcileError(returnedErr) }()
+	// Read the records before the snapshot. A record that another process changes
+	// after that no longer matches, so an older snapshot cannot overwrite it.
+	project, err := db.ProjectByID(budgetCtx, projectID)
+	if err != nil {
+		return RunResult{}, err
+	}
+	tasks, err := db.LiveTasks(budgetCtx, projectID)
+	if err != nil {
+		return RunResult{}, err
+	}
 	snapshot, err := adapter.Snapshot(budgetCtx)
 	if err != nil {
 		return RunResult{}, err
@@ -45,23 +55,15 @@ func Run(ctx context.Context, db *store.DB, adapter herdr.Adapter, projectID int
 	if len(observeTasks) > 0 {
 		observeTask = observeTasks[0]
 	}
-	return result, reconcileSnapshot(budgetCtx, db, projectID, snapshot, now, observeTask)
+	return result, reconcileSnapshot(budgetCtx, db, project, tasks, snapshot, now, observeTask)
 }
 
-func reconcileSnapshot(ctx context.Context, db *store.DB, projectID int64, snapshot herdr.Snapshot, now time.Time, observeTask func(context.Context, store.Task) error) (returnedErr error) {
+func reconcileSnapshot(ctx context.Context, db *store.DB, project store.Project, tasks []store.Task, snapshot herdr.Snapshot, now time.Time, observeTask func(context.Context, store.Task) error) (returnedErr error) {
 	defer func() { returnedErr = reconcileError(returnedErr) }()
 	ctx, cancelBudget := context.WithTimeout(ctx, ReconcileBudget)
 	defer cancelBudget()
 	if now.IsZero() {
 		now = time.Now()
-	}
-	project, err := db.ProjectByID(ctx, projectID)
-	if err != nil {
-		return err
-	}
-	tasks, err := db.LiveTasks(ctx, projectID)
-	if err != nil {
-		return err
 	}
 	var failures []error
 	if project.LeadPaneID != "" || project.LeadLabel != "" {
@@ -154,7 +156,7 @@ func reconcileTask(ctx context.Context, db *store.DB, project store.Project, tas
 		observation.AgentSession = sessionref.Sanitize("", task.AgentSession)
 		observation.AgentAbsentSince = absentSince
 		observation.AgentStatus, observation.AgentStatusSince = store.AgentStatusNoPane, agentStatusSince(task, store.AgentStatusNoPane, now)
-		return observationFailure(db.UpdateTaskObservation(ctx, task.ID, observation))
+		return observationFailure(db.UpdateTaskObservation(ctx, task, observation))
 	}
 	absentSince := task.AgentAbsentSince
 	agentPresent := pane.Agent != "" || task.AgentStatus != "" && task.AgentStatus != store.AgentStatusNoAgent
@@ -186,7 +188,7 @@ func reconcileTask(ctx context.Context, db *store.DB, project store.Project, tas
 		AgentAbsentSince: absentSince, AgentServerStartedAt: serverStartedAt,
 	}
 	observation.AgentStatus, observation.AgentStatusSince = task.AgentStatus, task.AgentStatusSince
-	return observationFailure(db.UpdateTaskObservation(ctx, task.ID, observation))
+	return observationFailure(db.UpdateTaskObservation(ctx, task, observation))
 }
 
 // agentStatusSince keeps the time Posse first observed status while it holds.
