@@ -227,16 +227,20 @@ func leadPaneLabel(project string) string { return "posse:" + project + ":lead" 
 
 // liveLead is the pane whose agent holds the Project's Lead, other than the
 // caller's. Herdr keeps pane labels across a restart and may reuse a pane id,
-// so the recorded id counts only for a pane without a label.
+// so the recorded id counts only for a pane without a label on the same server.
 func liveLead(snapshot herdr.Snapshot, project store.Project, callerPaneID string) (herdr.Pane, bool) {
 	for _, pane := range snapshot.Panes {
-		recorded := pane.PaneID == project.LeadPaneID && pane.WorkspaceID == project.HerdrWorkspaceID && pane.Label == ""
+		recorded := isRecordedLeadPane(snapshot, project, pane) && pane.WorkspaceID == project.HerdrWorkspaceID
 		if pane.PaneID != callerPaneID && (pane.Label == leadPaneLabel(project.Name) || recorded) &&
 			hasLiveAgent(pane) {
 			return pane, true
 		}
 	}
 	return herdr.Pane{}, false
+}
+
+func isRecordedLeadPane(snapshot herdr.Snapshot, project store.Project, pane herdr.Pane) bool {
+	return pane.Label == "" && pane.PaneID == snapshot.RecordedPane(project.LeadPaneID, project.LeadLabel, project.LeadServer)
 }
 
 func hasLiveAgent(pane herdr.Pane) bool {

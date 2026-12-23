@@ -256,12 +256,12 @@ func (s *Service) requireUserUpdateCaller(ctx context.Context, home string) erro
 	}
 	if db != nil {
 		defer db.Close()
-		if _, err := db.TaskByPane(ctx, paneID); err == nil {
+		if _, err := s.taskByPane(ctx, db, paneID); err == nil {
 			return cli.Fail("update_failed", "a Worker pane cannot install a Posse update", updateInstallHelp)
 		} else if !store.IsNotFound(err) {
 			return cli.Fail("update_failed", "posse cannot verify the pane's role", updateInstallHelp)
 		}
-		if _, err := db.ProjectByLeadPane(ctx, paneID); err == nil {
+		if _, err := s.projectByLeadPane(ctx, db, paneID); err == nil {
 			return cli.Fail("update_failed", "a Lead pane cannot install a Posse update", updateInstallHelp)
 		} else if !store.IsNotFound(err) {
 			return cli.Fail("update_failed", "posse cannot verify the pane's role", updateInstallHelp)

@@ -55,7 +55,7 @@ func (s *Service) context(ctx *axi.Context, args []string) error {
 		})
 		return nil
 	}
-	if project, err := db.ProjectByLeadPane(ctx.Context, paneID); err == nil && s.recordedLeadIsLive(ctx.Context, paneID) {
+	if project, err := s.projectByLeadPane(ctx.Context, db, paneID); err == nil && s.recordedLeadIsLive(ctx.Context, paneID) {
 		return printLeadContext(ctx, "lead", project.Name)
 	}
 	return nil
