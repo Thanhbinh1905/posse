@@ -71,6 +71,9 @@ type reviewComment struct {
 	} `json:"author"`
 }
 
+// noCommentsYet is older than any forge time, so the local clock is never compared with one.
+const noCommentsYet = "0001-01-01T00:00:00Z"
+
 type reviewCommentCursor struct {
 	ID  string   `json:"id,omitempty"`
 	At  string   `json:"at,omitempty"`
@@ -371,7 +374,7 @@ func makePRObservation(task store.Task, pull *ghPullRequest, now time.Time) (sto
 		return store.PRObservation{}, errors.New("GitHub response omitted the pull request target branch")
 	}
 	state := strings.ToUpper(pull.State)
-	checks := checkSnapshot{State: "PENDING"}
+	checks := checkSnapshot{State: "PENDING", LastComment: reviewCommentCursor{At: noCommentsYet}}
 	cancelled := false
 	if pull.StatusCheckRollup != nil {
 		switch strings.ToUpper(pull.StatusCheckRollup.State) {
@@ -435,9 +438,6 @@ func makePRObservation(task store.Task, pull *ghPullRequest, now time.Time) (sto
 	checks.PRAuthor = pull.Author.Login
 	for _, comment := range checks.Comments {
 		advanceReviewCommentCursor(&checks.LastComment, comment)
-	}
-	if checks.LastComment.At == "" {
-		checks.LastComment.At = now.UTC().Truncate(time.Second).Format(time.RFC3339Nano)
 	}
 	return store.PRObservation{
 		ProjectID: task.ProjectID, TaskID: task.ID, PRURL: task.PRURL,

@@ -322,6 +322,7 @@ func gitlabObservationWithChecks(ctx context.Context, forge repositoryForge, tas
 	}
 	var discussions []gitlabDiscussion
 	if commentsErr == nil {
+		checks.LastComment.At = noCommentsYet
 		decoder := json.NewDecoder(strings.NewReader(commentsOutput))
 		for {
 			var discussion gitlabDiscussion
