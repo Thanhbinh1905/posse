@@ -1,6 +1,7 @@
 package dispatch
 
 import (
+	"cmp"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -427,11 +428,7 @@ func parseDependencies(raw string) ([]Dependency, error) {
 		}
 		taskID, milestone, found := strings.Cut(value, ":")
 		if !found || !taskIDPattern.MatchString(taskID) || !oneOf(milestone, "reported", "landed") {
-			example := taskID
-			if !taskIDPattern.MatchString(example) {
-				example = "t12"
-			}
-			return nil, &BriefError{Field: "after", Reason: fmt.Sprintf("%q must be a Task ID followed by reported or landed; write %s:landed (a Change Task) or %s:reported (a Research or Review Task)", value, example, example)}
+			return nil, &BriefError{Field: "after", Reason: fmt.Sprintf("%q must be a Task ID followed by reported or landed; write %[2]s:landed (a Change Task) or %[2]s:reported (a Research or Review Task)", value, cmp.Or(taskIDPattern.FindString(taskID), "t12"))}
 		}
 		if seen[taskID] {
 			return nil, &BriefError{Field: "after", Reason: taskID + " is listed more than once"}
@@ -498,11 +495,7 @@ func parseIssueRefs(raw, field string) ([]IssueRef, error) {
 		refs = append(refs, ref)
 	}
 	if len(refs) == 0 {
-		example := "[12]"
-		if field == "ticket" {
-			example = "12"
-		}
-		return nil, &BriefError{Field: field, Reason: "must list at least one issue; write " + example + " or remove the line"}
+		return nil, &BriefError{Field: field, Reason: "must list at least one issue; write an issue number such as 12, or remove the line"}
 	}
 	return refs, nil
 }

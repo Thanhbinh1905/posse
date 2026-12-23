@@ -854,11 +854,7 @@ func validateTaskDependenciesTx(ctx context.Context, tx *sql.Tx, projectID int64
 		switch dependency.Milestone {
 		case "reported":
 			if predecessorType != "research" && predecessorType != "review" {
-				form := "remove it from after:"
-				if taskType == "change" {
-					form = "write " + dependency.TaskID + ":landed"
-				}
-				return fmt.Errorf("reported prerequisite %s must be a Research or Review Task; %s", dependency.TaskID, form)
+				return fmt.Errorf("reported prerequisite %s must be a Research or Review Task; write %[1]s:landed in a Change Brief, or remove it from after:", dependency.TaskID)
 			}
 		case "landed":
 			if predecessorType != "change" {
@@ -888,11 +884,8 @@ func (db *DB) TaskDependencyStatus(ctx context.Context, projectID int64, depende
 		if errors.Is(err, sql.ErrNoRows) && archivedTask(ctx, db, projectID, mustTaskSequence(dependency.TaskID)) {
 			continue
 		}
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, nil, fmt.Errorf("after: %s is not a Task of this Project; write the ID of an existing Task, such as t12:landed", dependency.TaskID)
-		}
 		if err != nil {
-			return nil, nil, fmt.Errorf("read Task prerequisite %s: %w", dependency.TaskID, err)
+			return nil, nil, fmt.Errorf("after: cannot read Task prerequisite %s; write the ID of an existing Task, such as t12:landed: %w", dependency.TaskID, err)
 		}
 		if !ready {
 			reason := dependency.TaskID + ":" + dependency.Milestone
