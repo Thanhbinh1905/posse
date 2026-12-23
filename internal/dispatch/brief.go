@@ -109,7 +109,7 @@ func parseBriefText(contents string, allowHistoricalMultiIssue, stored bool) (Br
 			continue
 		}
 		if isListItem(line) {
-			return Brief{}, &BriefError{Field: "frontmatter", Reason: fmt.Sprintf("line %d starts a YAML list; YAML lists are unsupported in Brief frontmatter except under done_when", i+1)}
+			return Brief{}, &BriefError{Field: "frontmatter", Reason: fmt.Sprintf("line %d starts a YAML list; YAML lists are unsupported in Brief frontmatter except under done_when; write the list on one line, such as after: [t12:landed] or refs: [12, 13]", i+1)}
 		}
 		key, value, found := strings.Cut(line, ":")
 		if !found {
@@ -137,7 +137,7 @@ func parseBriefText(contents string, allowHistoricalMultiIssue, stored bool) (Br
 		}
 		if oneOf(key, "landing_mode", "merge_mode", "review") {
 			if !stored {
-				return Brief{}, &BriefError{Field: key, Reason: "was removed; use delivery"}
+				return Brief{}, &BriefError{Field: key, Reason: "was removed; use delivery: greenhouse, pr or local"}
 			}
 			if key != "review" {
 				key = "delivery"
@@ -168,20 +168,20 @@ func parseBriefText(contents string, allowHistoricalMultiIssue, stored bool) (Br
 			return Brief{}, &BriefError{Field: key, Reason: "in-place execution was removed; use sandbox"}
 		}
 		if key == "paths" && !allowHistoricalMultiIssue {
-			return Brief{}, &BriefError{Field: key, Reason: "paths was removed; use a Git repository or Workspace Task"}
+			return Brief{}, &BriefError{Field: key, Reason: "paths was removed; use a Git repository or Workspace Task, and remove the line"}
 		}
 		if key == "autonomy" && allowHistoricalMultiIssue {
 			value = regexp.MustCompile(`\bland\s*:`).ReplaceAllString(value, "merge:")
 		}
 		if oneOf(key, "review_rounds", "supersedes", "followups") {
 			if !stored {
-				return Brief{}, &BriefError{Field: key, Reason: "was removed with the built-in Review Loop; nothing replaces it"}
+				return Brief{}, &BriefError{Field: key, Reason: "was removed with the built-in Review Loop; nothing replaces it; remove the line"}
 			}
 			continue
 		}
 		if oneOf(key, "workflow", "workflow_run", "stage") {
 			if !allowHistoricalMultiIssue {
-				return Brief{}, &BriefError{Field: key, Reason: "was removed; staged workflows are no longer supported"}
+				return Brief{}, &BriefError{Field: key, Reason: "was removed; staged workflows are no longer supported; remove the line"}
 			}
 			continue
 		}
@@ -189,7 +189,7 @@ func parseBriefText(contents string, allowHistoricalMultiIssue, stored bool) (Br
 			continue
 		}
 		if !oneOf(key, "type", "title", "done_when", "delivery", "execution", "paths", "review", "base", "target", "review_of", "adopt", "report_kind", "autonomy", "repos", "inputs", "root_context", "ticket", "issues", "refs", "after") {
-			return Brief{}, &BriefError{Field: key, Reason: "unknown Brief field"}
+			return Brief{}, &BriefError{Field: key, Reason: "unknown Brief field; use type, title, done_when, delivery, execution, base, target, review_of, report_kind, autonomy, repos, inputs, root_context, ticket, issues, refs or after"}
 		}
 		if _, exists := values[key]; exists {
 			return Brief{}, &BriefError{Field: key, Reason: "field is repeated"}
@@ -276,14 +276,14 @@ func parseBriefText(contents string, allowHistoricalMultiIssue, stored bool) (Br
 		brief.Refs = refs
 	}
 	if brief.Ticket != nil && brief.Type != "change" {
-		return Brief{}, &BriefError{Field: "ticket", Reason: "is valid only for a Change Task"}
+		return Brief{}, &BriefError{Field: "ticket", Reason: "is valid only for a Change Task; remove the line, or write refs: [12] to link an issue"}
 	}
 	if brief.Type == "change" && len(brief.Issues) > 1 && !allowHistoricalMultiIssue {
 		return Brief{}, &BriefError{Field: "issues", Reason: "a Change Brief may identify only one closing issue; use ticket: <issue>"}
 	}
 	if brief.Ticket != nil && len(brief.Issues) > 0 {
 		if len(brief.Issues) != 1 || brief.Issues[0] != *brief.Ticket {
-			return Brief{}, &BriefError{Field: "issues", Reason: "must contain only the same single issue as ticket:"}
+			return Brief{}, &BriefError{Field: "issues", Reason: "must contain only the same single issue as ticket:; remove the issues: line"}
 		}
 	} else if brief.Type == "change" && brief.Ticket == nil && len(brief.Issues) == 1 {
 		ticket := brief.Issues[0]
@@ -299,7 +299,7 @@ func parseBriefText(contents string, allowHistoricalMultiIssue, stored bool) (Br
 	}
 	for _, ref := range brief.Refs {
 		if previous := seenIssueRefs[ref]; previous != "" {
-			return Brief{}, &BriefError{Field: "refs", Reason: ref.String() + " is already listed in " + previous}
+			return Brief{}, &BriefError{Field: "refs", Reason: ref.String() + " is already listed in " + previous + "; remove it from refs:, and remove refs: if nothing else is listed"}
 		}
 	}
 	if raw, found := values["autonomy"]; found {
@@ -311,28 +311,28 @@ func parseBriefText(contents string, allowHistoricalMultiIssue, stored bool) (Br
 		brief.AutonomyReview = autonomy.Review
 	}
 	if brief.Type == "" {
-		return Brief{}, &BriefError{Field: "type", Reason: "is required"}
+		return Brief{}, &BriefError{Field: "type", Reason: "is required; write type: change, research or review"}
 	}
 	if !oneOf(brief.Type, "change", "research", "review") {
 		return Brief{}, &BriefError{Field: "type", Reason: "must be change, research or review"}
 	}
 	if brief.Type != "change" && (brief.Base != "" || len(brief.BaseByRepo) > 0) {
-		return Brief{}, &BriefError{Field: "base", Reason: "is valid only for a Change Task"}
+		return Brief{}, &BriefError{Field: "base", Reason: "is valid only for a Change Task; remove the line"}
 	}
 	if brief.Type != "change" && (brief.Target != "" || len(brief.TargetByRepo) > 0) {
-		return Brief{}, &BriefError{Field: "target", Reason: "is valid only for a Change Task"}
+		return Brief{}, &BriefError{Field: "target", Reason: "is valid only for a Change Task; remove the line"}
 	}
 	if _, found := values["adopt"]; found && (brief.Type != "change" || !taskIDPattern.MatchString(brief.Adopt)) {
 		return Brief{}, &BriefError{Field: "adopt", Reason: "must name an existing Change Task such as t12"}
 	}
 	if brief.Title == "" {
-		return Brief{}, &BriefError{Field: "title", Reason: "is required"}
+		return Brief{}, &BriefError{Field: "title", Reason: "is required; write one line, such as title: fix(brief): show the form"}
 	}
 	if brief.DoneWhen == "" {
-		return Brief{}, &BriefError{Field: "done_when", Reason: "is required"}
+		return Brief{}, &BriefError{Field: "done_when", Reason: "is required; write done_when: <criterion>, or one - <criterion> per line under done_when:"}
 	}
 	if brief.Execution != "" && !oneOf(brief.Execution, "sandbox", "in-place") {
-		return Brief{}, &BriefError{Field: "execution", Reason: "must be sandbox or in-place"}
+		return Brief{}, &BriefError{Field: "execution", Reason: "must be sandbox"}
 	}
 	if len(brief.Paths) > 0 && brief.Execution != "in-place" {
 		return Brief{}, &BriefError{Field: "paths", Reason: "is valid only with execution: in-place"}
@@ -347,7 +347,7 @@ func parseBriefText(contents string, allowHistoricalMultiIssue, stored bool) (Br
 	}
 	if brief.ReportKind != "" {
 		if brief.Type != "research" {
-			return Brief{}, &BriefError{Field: "report_kind", Reason: "is valid only for a Research Task"}
+			return Brief{}, &BriefError{Field: "report_kind", Reason: "is valid only for a Research Task; remove the line"}
 		}
 		if !oneOf(brief.ReportKind, "spec", "tickets") {
 			return Brief{}, &BriefError{Field: "report_kind", Reason: "must be spec or tickets"}
@@ -358,7 +358,7 @@ func parseBriefText(contents string, allowHistoricalMultiIssue, stored bool) (Br
 			return Brief{}, &BriefError{Field: "review_of", Reason: "is required for a Review Task and must be a Task id such as t12"}
 		}
 	} else if brief.ReviewOf != "" {
-		return Brief{}, &BriefError{Field: "review_of", Reason: "is valid only for a Review Task"}
+		return Brief{}, &BriefError{Field: "review_of", Reason: "is valid only for a Review Task; remove the line"}
 	}
 	return brief, nil
 }
@@ -391,7 +391,7 @@ func parseDoneWhenList(lines []string, start, closing int, stored bool) ([]strin
 		}
 		item := unquote(value)
 		if item == "" {
-			return nil, 0, &BriefError{Field: "done_when", Reason: fmt.Sprintf("line %d is an empty list item", next+1)}
+			return nil, 0, &BriefError{Field: "done_when", Reason: fmt.Sprintf("line %d is an empty list item; write - <criterion> or delete the line", next+1)}
 		}
 		items = append(items, item)
 	}
@@ -405,7 +405,7 @@ var commentTicket = regexp.MustCompile(`^#[0-9]+\b`)
 
 func validateDoneWhenComment(value, comment string, line int) error {
 	if ticket := commentTicket.FindString(comment); ticket != "" && value == unquote(value) {
-		return &BriefError{Field: "done_when", Reason: fmt.Sprintf("line %d treats %s as a comment; quote the entire criterion to keep %s", line, ticket, ticket)}
+		return &BriefError{Field: "done_when", Reason: fmt.Sprintf("line %d treats %s as a comment; quote the entire criterion to keep %s, such as done_when: \"... %s\"", line, ticket, ticket, ticket)}
 	}
 	return nil
 }
@@ -427,7 +427,11 @@ func parseDependencies(raw string) ([]Dependency, error) {
 		}
 		taskID, milestone, found := strings.Cut(value, ":")
 		if !found || !taskIDPattern.MatchString(taskID) || !oneOf(milestone, "reported", "landed") {
-			return nil, &BriefError{Field: "after", Reason: fmt.Sprintf("%q must be a Task ID followed by reported or landed", value)}
+			example := taskID
+			if !taskIDPattern.MatchString(example) {
+				example = "t12"
+			}
+			return nil, &BriefError{Field: "after", Reason: fmt.Sprintf("%q must be a Task ID followed by reported or landed; write %s:landed (a Change Task) or %s:reported (a Research or Review Task)", value, example, example)}
 		}
 		if seen[taskID] {
 			return nil, &BriefError{Field: "after", Reason: taskID + " is listed more than once"}
@@ -436,7 +440,7 @@ func parseDependencies(raw string) ([]Dependency, error) {
 		dependencies = append(dependencies, Dependency{TaskID: taskID, Milestone: milestone})
 	}
 	if len(dependencies) == 0 {
-		return nil, &BriefError{Field: "after", Reason: "must list at least one typed Task prerequisite"}
+		return nil, &BriefError{Field: "after", Reason: "must list at least one typed Task prerequisite; write [t12:landed] or remove the line"}
 	}
 	return dependencies, nil
 }
@@ -480,11 +484,11 @@ func parseIssueRefs(raw, field string) ([]IssueRef, error) {
 			repository = ""
 		}
 		if !issueNumber.MatchString(numberText) {
-			return nil, &BriefError{Field: field, Reason: fmt.Sprintf("%q must use a positive issue number", value)}
+			return nil, &BriefError{Field: field, Reason: fmt.Sprintf("%q must use a positive issue number; write 12, #12 or member#12", value)}
 		}
 		number, err := strconv.Atoi(numberText)
 		if err != nil {
-			return nil, &BriefError{Field: field, Reason: fmt.Sprintf("%q is too large", value)}
+			return nil, &BriefError{Field: field, Reason: fmt.Sprintf("%q is too large; write an issue number such as 12", value)}
 		}
 		ref := IssueRef{Repository: repository, Number: number}
 		if seen[ref] {
@@ -494,7 +498,11 @@ func parseIssueRefs(raw, field string) ([]IssueRef, error) {
 		refs = append(refs, ref)
 	}
 	if len(refs) == 0 {
-		return nil, &BriefError{Field: field, Reason: "must list at least one issue"}
+		example := "[12]"
+		if field == "ticket" {
+			example = "12"
+		}
+		return nil, &BriefError{Field: field, Reason: "must list at least one issue; write " + example + " or remove the line"}
 	}
 	return refs, nil
 }
@@ -515,10 +523,10 @@ func parseBranchSelection(raw, field string) (string, map[string]string, error) 
 			member := unquote(strings.TrimSpace(key))
 			branch := unquote(strings.TrimSpace(value))
 			if !repoName.MatchString(member) {
-				return "", nil, &BriefError{Field: field, Reason: fmt.Sprintf("%q is not a member name", member)}
+				return "", nil, &BriefError{Field: field, Reason: fmt.Sprintf("%q is not a member name; use lowercase letters, digits, - or _, such as {backend: staging}", member)}
 			}
 			if branch == "" {
-				return "", nil, &BriefError{Field: field, Reason: "member branches cannot be empty"}
+				return "", nil, &BriefError{Field: field, Reason: "member branches cannot be empty; write each entry as member: branch, such as {backend: staging}"}
 			}
 			if _, exists := selection[member]; exists {
 				return "", nil, &BriefError{Field: field, Reason: member + " is listed twice"}
@@ -526,7 +534,7 @@ func parseBranchSelection(raw, field string) (string, map[string]string, error) 
 			selection[member] = branch
 		}
 		if len(selection) == 0 {
-			return "", nil, &BriefError{Field: field, Reason: "member map must list at least one branch"}
+			return "", nil, &BriefError{Field: field, Reason: "member map must list at least one branch, such as {backend: staging}"}
 		}
 		return "", selection, nil
 	}
@@ -609,7 +617,7 @@ func parseRepos(raw string) ([]string, error) {
 			continue
 		}
 		if !repoName.MatchString(name) {
-			return nil, &BriefError{Field: "repos", Reason: fmt.Sprintf("%q is not a member name", name)}
+			return nil, &BriefError{Field: "repos", Reason: fmt.Sprintf("%q is not a member name; use lowercase letters, digits, - or _, such as [backend, worker]", name)}
 		}
 		if seen[name] {
 			return nil, &BriefError{Field: "repos", Reason: name + " is listed twice"}
@@ -618,7 +626,7 @@ func parseRepos(raw string) ([]string, error) {
 		repos = append(repos, name)
 	}
 	if len(repos) == 0 {
-		return nil, &BriefError{Field: "repos", Reason: "must name at least one member"}
+		return nil, &BriefError{Field: "repos", Reason: "must name at least one member, such as [backend, worker]"}
 	}
 	return repos, nil
 }
@@ -678,7 +686,7 @@ func parseAutonomy(raw string) (briefAutonomy, error) {
 		for _, part := range strings.Split(raw, ",") {
 			key, value, found := strings.Cut(part, ":")
 			if !found {
-				return briefAutonomy{}, &BriefError{Field: "autonomy", Reason: "must contain key: value entries"}
+				return briefAutonomy{}, &BriefError{Field: "autonomy", Reason: "must contain key: value entries, such as { merge: ask }"}
 			}
 			if err := setAutonomy(&result, strings.TrimSpace(key), unquote(strings.TrimSpace(value))); err != nil {
 				return briefAutonomy{}, err
@@ -700,7 +708,7 @@ func setAutonomy(result *briefAutonomy, key, value string) error {
 		}
 		result.Review = value
 	case "land":
-		return &BriefError{Field: "autonomy.land", Reason: "was removed; use autonomy.merge"}
+		return &BriefError{Field: "autonomy.land", Reason: "was removed; use autonomy.merge, such as autonomy: { merge: ask }"}
 	case "merge":
 		if result.Merge != "" {
 			return &BriefError{Field: "autonomy.merge", Reason: "field is repeated"}
@@ -710,7 +718,7 @@ func setAutonomy(result *briefAutonomy, key, value string) error {
 		}
 		result.Merge = value
 	default:
-		return &BriefError{Field: "autonomy." + key, Reason: "unknown Autonomy field"}
+		return &BriefError{Field: "autonomy." + key, Reason: "unknown Autonomy field; use review or merge"}
 	}
 	return nil
 }
@@ -721,7 +729,7 @@ func ResolveDelivery(brief Brief, mode string, autonomy config.Autonomy, userCho
 	resultMode := mode
 	if brief.Delivery != "" {
 		if !userChoice && mergeRank(brief.Delivery) < mergeRank(mode) {
-			return "", config.Autonomy{}, &BriefError{Field: "delivery", Reason: "cannot loosen the Project delivery"}
+			return "", config.Autonomy{}, &BriefError{Field: "delivery", Reason: "cannot loosen the Project delivery; remove the line or write delivery: " + mode}
 		}
 		resultMode = brief.Delivery
 	}
@@ -733,13 +741,13 @@ func ResolveDelivery(brief Brief, mode string, autonomy config.Autonomy, userCho
 	}
 	if brief.AutonomyReview != "" {
 		if reviewRank(brief.AutonomyReview) > reviewRank(autonomy.Review) {
-			return "", config.Autonomy{}, &BriefError{Field: "autonomy.review", Reason: "cannot grant more Autonomy than the Project"}
+			return "", config.Autonomy{}, &BriefError{Field: "autonomy.review", Reason: "cannot grant more Autonomy than the Project; write review: ask or remove it"}
 		}
 		autonomy.Review = brief.AutonomyReview
 	}
 	if brief.AutonomyMerge != "" {
 		if autonomyMergeRank(brief.AutonomyMerge) > autonomyMergeRank(autonomy.Merge) {
-			return "", config.Autonomy{}, &BriefError{Field: "autonomy.merge", Reason: "cannot grant more Autonomy than the Project"}
+			return "", config.Autonomy{}, &BriefError{Field: "autonomy.merge", Reason: "cannot grant more Autonomy than the Project; write merge: ask or remove it"}
 		}
 		autonomy.Merge = brief.AutonomyMerge
 	}

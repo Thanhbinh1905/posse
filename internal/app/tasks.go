@@ -98,7 +98,11 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 		return cli.Fail("usage", err.Error(), "Retry with `--name "+workerNameRetrySuggestion(name)+"` (lowercase kebab-case, at most 24 characters), or omit `--name` for an automatic name")
 	}
 	if hasLandedPrerequisite(brief.After) && brief.Type != "change" {
-		return cli.Fail("brief_invalid", "after: landed prerequisites are valid only for Change Tasks")
+		form := "write t12:reported for a Research or Review Task, or remove the entry"
+		if brief.Type == "review" {
+			form = "remove the after: line"
+		}
+		return cli.Fail("brief_invalid", "after: landed prerequisites are valid only for Change Tasks; "+form)
 	}
 	unmetDependencies, err := db.UnmetTaskDependencies(ctx.Context, project.ID, brief.After)
 	if err != nil {
@@ -175,7 +179,7 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 		}
 		if reviewed.Type == "research" {
 			if reviewed.ReportKind != "spec" && reviewed.ReportKind != "tickets" {
-				return cli.Fail("brief_invalid", "review_of must identify a Change Task or publication-bound Report")
+				return cli.Fail("brief_invalid", "review_of must identify a Change Task or publication-bound Report; write review_of: t12 with the ID of a Change Task or a spec or tickets Research Task")
 			}
 			if reviewed.State != store.StateClosed {
 				return cli.Fail("brief_invalid", "Report review requires a completed Research Task sealed by Teardown")
@@ -207,7 +211,7 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 			}
 			baseRef = reviewed.Branch
 		} else {
-			return cli.Fail("brief_invalid", "review_of must identify a Change Task or publication-bound Report")
+			return cli.Fail("brief_invalid", "review_of must identify a Change Task or publication-bound Report; write review_of: t12 with the ID of a Change Task or a spec or tickets Research Task")
 		}
 		reviewsTaskID = reviewed.ID
 		reviewedTask = &reviewed

@@ -824,7 +824,7 @@ func validateTaskDependenciesTx(ctx context.Context, tx *sql.Tx, projectID int64
 		return nil
 	}
 	if taskType == "review" {
-		return fmt.Errorf("review readiness comes from review_of; after is not valid for Review Tasks")
+		return fmt.Errorf("review readiness comes from review_of; after is not valid for Review Tasks; remove the after: line")
 	}
 	seen := make(map[int]bool, len(dependencies))
 	for _, dependency := range dependencies {
@@ -854,11 +854,15 @@ func validateTaskDependenciesTx(ctx context.Context, tx *sql.Tx, projectID int64
 		switch dependency.Milestone {
 		case "reported":
 			if predecessorType != "research" && predecessorType != "review" {
-				return fmt.Errorf("reported prerequisite %s must be a Research or Review Task", dependency.TaskID)
+				form := "remove it from after:"
+				if taskType == "change" {
+					form = "write " + dependency.TaskID + ":landed"
+				}
+				return fmt.Errorf("reported prerequisite %s must be a Research or Review Task; %s", dependency.TaskID, form)
 			}
 		case "landed":
 			if predecessorType != "change" {
-				return fmt.Errorf("landed prerequisite %s must be a Change Task", dependency.TaskID)
+				return fmt.Errorf("landed prerequisite %s must be a Change Task; write %s:reported", dependency.TaskID, dependency.TaskID)
 			}
 		default:
 			return fmt.Errorf("invalid prerequisite milestone %q", dependency.Milestone)
@@ -883,6 +887,9 @@ func (db *DB) TaskDependencyStatus(ctx context.Context, projectID int64, depende
 			FROM tasks t WHERE t.project_id=? AND t.seq=?`, dependency.Milestone, projectID, mustTaskSequence(dependency.TaskID)).Scan(&state, &ready)
 		if errors.Is(err, sql.ErrNoRows) && archivedTask(ctx, db, projectID, mustTaskSequence(dependency.TaskID)) {
 			continue
+		}
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil, fmt.Errorf("after: %s is not a Task of this Project; write the ID of an existing Task, such as t12:landed", dependency.TaskID)
 		}
 		if err != nil {
 			return nil, nil, fmt.Errorf("read Task prerequisite %s: %w", dependency.TaskID, err)
