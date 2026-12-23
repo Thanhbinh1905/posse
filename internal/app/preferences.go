@@ -234,7 +234,9 @@ func (s *Service) setPreferences(ctx *axi.Context, args []string) error {
 	}
 	cfg, err := config.Load(home, current.Name)
 	if err != nil {
-		return err
+		if cfg, err = config.Default(); err != nil {
+			return err
+		}
 	}
 	quote, revision := parsed.Flags["user-approved"], parsed.Flags["replaces"]
 	lock, _, err := lockNote(ctx.Context, home, targetPath, revision)
