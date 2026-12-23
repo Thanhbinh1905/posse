@@ -381,6 +381,9 @@ func (s *Service) confirmPrompt(ctx context.Context, paneID, text string, send f
 			// Moving the pane ends the wait, not the agent.
 			if current := s.currentPaneID(ctx, paneID); current != paneID {
 				paneID = current
+				if _, lastErr = s.herdrCall(ctx, "agent.wait", map[string]any{"target": paneID, "until": activity["until"], "timeout_ms": activity["timeout_ms"]}); lastErr == nil {
+					return nil
+				}
 				continue
 			}
 			return lastErr
