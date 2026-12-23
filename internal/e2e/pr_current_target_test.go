@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
@@ -89,6 +90,11 @@ func TestPRMergeDistinguishesCleanAndProtectedBehindPRs(t *testing.T) {
 
 	// The protected-behind PR merges nothing and asks its Worker once to refresh.
 	if err := os.Remove(fixture.ghMerge); err != nil {
+		t.Fatal(err)
+	}
+	// A delivered refresh makes done stale; a working Worker keeps it queued.
+	client := &herdr.Client{Binary: "herdr", Env: fixture.env}
+	if _, err := client.Run(context.Background(), "pane", "report-agent", tasks["t3"].PaneID, "--source", "posse.fake", "--agent", "claude", "--state", "working"); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
