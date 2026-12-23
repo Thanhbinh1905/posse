@@ -108,7 +108,7 @@ func (s *Service) planTaskMembersWithChoice(ctx context.Context, db *store.DB, p
 		member.MergeMode = memberMergeMode(cfg, repo.Name, remote)
 		if brief.Delivery != "" {
 			if !userChoice && mergeRank[brief.Delivery] < mergeRank[member.MergeMode] {
-				return nil, "", cli.Fail("brief_invalid", fmt.Sprintf("delivery %s would loosen member %s from %s", brief.Delivery, name, member.MergeMode), "Remove delivery or tighten it")
+				return nil, "", cli.Fail("brief_invalid", fmt.Sprintf("delivery %s would loosen member %s from %s", brief.Delivery, name, member.MergeMode), "Remove the delivery: line, or write delivery: "+member.MergeMode)
 			}
 			member.MergeMode = brief.Delivery
 		}
@@ -180,7 +180,7 @@ func (s *Service) planRepositoryTaskMember(ctx context.Context, db *store.DB, pr
 	member.MergeMode = memberMergeMode(cfg, "", remote)
 	if brief.Delivery != "" {
 		if !userChoice && mergeRank[brief.Delivery] < mergeRank[member.MergeMode] {
-			return nil, "", cli.Fail("brief_invalid", fmt.Sprintf("delivery %s would loosen member %s from %s", brief.Delivery, repo.Name, member.MergeMode), "Remove delivery or tighten it")
+			return nil, "", cli.Fail("brief_invalid", fmt.Sprintf("delivery %s would loosen member %s from %s", brief.Delivery, repo.Name, member.MergeMode), "Remove the delivery: line, or write delivery: "+member.MergeMode)
 		}
 		member.MergeMode = brief.Delivery
 	}
