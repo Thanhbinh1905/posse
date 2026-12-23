@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -22,11 +23,35 @@ func (s *Service) herdrCall(ctx context.Context, method string, params map[strin
 	if s.Herdr == nil {
 		return nil, cli.Fail("herdr_unavailable", "").WithRetry(true)
 	}
-	result, err := s.Herdr.Call(ctx, method, params)
+	result, err := s.callFollowingPane(ctx, method, params)
 	if err != nil {
 		return nil, fmt.Errorf("call Herdr method %s: %w", method, herdrError(err))
 	}
 	return result, nil
+}
+
+// callFollowingPane repeats an agent read whose pane moved to another workspace.
+// Input does not follow, because typeInto must first check the pane at its new id.
+func (s *Service) callFollowingPane(ctx context.Context, method string, params map[string]any) (json.RawMessage, error) {
+	result, err := s.Herdr.Call(ctx, method, params)
+	target, _ := params["target"].(string)
+	if failure, ok := errors.AsType[*herdr.Error](err); ok && failure.Code == "agent_not_found" && (method == "agent.get" || method == "agent.wait") {
+		if current := s.currentPaneID(ctx, target); current != target {
+			params["target"] = current
+			return s.Herdr.Call(ctx, method, params)
+		}
+	}
+	return result, err
+}
+
+// currentPaneID returns the id Herdr gave a moved pane. Only pane methods accept the old id.
+func (s *Service) currentPaneID(ctx context.Context, paneID string) string {
+	var current struct{ Pane herdr.Pane }
+	raw, err := s.Herdr.Call(ctx, "pane.get", map[string]any{"pane_id": paneID})
+	if err != nil || json.Unmarshal(raw, &current) != nil || current.Pane.PaneID == "" {
+		return paneID
+	}
+	return current.Pane.PaneID
 }
 
 func (s *Service) snapshot(ctx context.Context) (herdr.Snapshot, error) {
@@ -119,6 +144,10 @@ func (s *Service) typeIntoBeforeWithSubmissionGate(ctx context.Context, paneID, 
 	snapshot, err := s.snapshot(ctx)
 	if err != nil {
 		return err
+	}
+	if _, found := paneByID(snapshot.Panes, paneID); !found {
+		paneID = s.currentPaneID(ctx, paneID)
+		params["target"] = paneID
 	}
 	for _, pane := range snapshot.Panes {
 		if pane.PaneID != paneID {
@@ -349,6 +378,14 @@ func (s *Service) confirmPrompt(ctx context.Context, paneID, text string, send f
 			continue
 		}
 		if !cli.Is(lastErr, "agent_timeout", "agent_blocked") {
+			// Moving the pane ends the wait, not the agent.
+			if current := s.currentPaneID(ctx, paneID); current != paneID {
+				paneID = current
+				if _, lastErr = s.herdrCall(ctx, "agent.wait", map[string]any{"target": paneID, "until": activity["until"], "timeout_ms": activity["timeout_ms"]}); lastErr == nil {
+					return nil
+				}
+				continue
+			}
 			return lastErr
 		}
 		if failure := s.codexBlockingPrompt(ctx, paneID); failure != nil {

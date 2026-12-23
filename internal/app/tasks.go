@@ -395,7 +395,8 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 	return s.launchAdmittedTask(ctx, db, home, project, cfg, task, taskID, sequence, intent, plan, brief, resolution, mode, name, members, true, false)
 }
 
-func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string, project store.Project, cfg config.Config, task store.Task, taskID int64, sequence int, intent store.Action, plan store.Plan, brief dispatch.Brief, resolution dispatch.Resolution, mode, name string, members []taskMember, report, requeue bool) error {
+func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string, project store.Project, cfg config.Config, task store.Task, taskID int64, sequence int, intent store.Action, plan store.Plan, brief dispatch.Brief, resolution dispatch.Resolution, mode, name string, members []taskMember, report, requeue bool) (launchErr error) {
+	defer func() { _ = nameTask(launchErr, sequence) }()
 	if err := s.workerConfinementRequired(ctx.Context, db, home, project, cfg.Sandbox.Confine); err != nil {
 		_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, err.Error())
 		return err
@@ -930,7 +931,7 @@ func (s *Service) waitAgent(ctx context.Context, paneID string, anyStatus bool) 
 	var lastErr error
 	for {
 		callCtx, callCancel := context.WithTimeout(ctx, 3*time.Second)
-		raw, err := s.Herdr.Call(callCtx, "agent.get", map[string]any{"target": paneID})
+		raw, err := s.callFollowingPane(callCtx, "agent.get", map[string]any{"target": paneID})
 		callCancel()
 		if err == nil {
 			var response struct {
@@ -1001,6 +1002,9 @@ func (s *Service) waitAgent(ctx context.Context, paneID string, anyStatus bool) 
 func nameTask(err error, sequence int) error {
 	if failure, ok := errors.AsType[*cli.Error](err); ok {
 		failure.Message = strings.ReplaceAll(failure.Message, "<task>", taskIDString(sequence))
+		for index, help := range failure.Help {
+			failure.Help[index] = strings.ReplaceAll(help, "<task>", taskIDString(sequence))
+		}
 	}
 	return err
 }
@@ -1355,6 +1359,7 @@ func (s *Service) send(ctx *axi.Context, args []string) (returnErr error) {
 	if err != nil {
 		return err
 	}
+	defer func() { _ = nameTask(returnErr, task.Seq) }()
 	// Plain sends refresh PR state best-effort to retain the merged-PR guard,
 	// but refresh failures must not prevent delivery using the last observation.
 	if !interrupting && !parsed.Bool("queue") {
@@ -1943,7 +1948,7 @@ func (s *Service) relaunchTask(ctx context.Context, db *store.DB, home string, p
 // relaunchTaskAttempt restarts the Worker. A limitID or messageID names the
 // usage limit or queued message that Posse relaunches for on its own.
 func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home string, project store.Project, cfg config.Config, task store.Task, requestedProfile string, automatic bool, limitID, messageID int64) (relaunchResult, error) {
-	failure := func(err error) (relaunchResult, error) { return relaunchResult{}, err }
+	failure := func(err error) (relaunchResult, error) { return relaunchResult{}, nameTask(err, task.Seq) }
 	if err := s.workerConfinementRequired(ctx, db, home, project, cfg.Sandbox.Confine); err != nil {
 		return failure(err)
 	}
@@ -2012,6 +2017,11 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 	// after a prompt, so a Task that never began working has none to resume.
 	if worked && sessionOwner == sessionref.NormalizeKind(kind) {
 		session = task.SanitizeSession(project.Name, kind, task.AgentSession)
+		// A confined Pi cannot write a session file in the User's directory. The
+		// launch copies that file, and Pi finds the copy by its id.
+		if kind == "pi" && filepath.IsAbs(session) && !strings.Contains(session, "/harness-home/") && s.confinesHarness(cfg.Sandbox.Confine, kind) {
+			_, session, _ = strings.Cut(strings.TrimSuffix(filepath.Base(session), ".jsonl"), "_")
+		}
 	}
 	startArgs := workerAgentArgs(profile, kindConfig, session)
 	launchIdentity := configuredLaunchIdentity(profileName, profile, kindConfig, startArgs)
@@ -2296,7 +2306,7 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 		return failure(err)
 	}
 	if err := s.waitAgentReady(ctx, pane.PaneID); err != nil {
-		return failure(nameTask(err, task.Seq))
+		return failure(err)
 	}
 	if err := track("agent.prompt", func() error { return s.deliverLaunchPromptFocused(ctx, pane.PaneID, relaunchPrompt) }); err != nil {
 		return failure(err)

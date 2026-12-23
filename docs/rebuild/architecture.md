@@ -142,10 +142,10 @@ The event set:
 
 | Posse event | Claude Code 2.1.345 | Codex 0.169.0 | Pi 1.7.0 | OpenCode 1.18.35 |
 |---|---|---|---|---|
-| `turn_start` | `UserPromptSubmit` | `UserPromptSubmit` hook | `agent_start` | `session.status` = `busy` |
+| `turn_start` | `UserPromptSubmit` | `UserPromptSubmit` hook | `agent_start`, or `after_provider_response` with another status after a 429 | `session.status` = `busy` |
 | `turn_end` | `Stop` | `Stop` hook, or `notify` `agent-turn-complete` | `agent_settled` (`aborted` flag) | `session.idle` |
 | `approval_wait` | `Notification` `permission_prompt` | `PermissionRequest` hook | `ui_prompt_start` (Pi has no tool approval) | `permission.asked`, `question.asked` |
-| `usage_limit` | `StopFailure` (matcher `rate_limit`, `billing_error`) | none | `agent_end` with `stopReason = error`, or `after_provider_response` status 429 | `session.status` = `retry` with `message` |
+| `usage_limit` | `StopFailure` (matcher `rate_limit`, `billing_error`) | none | `agent_end` with `stopReason = error`, or `after_provider_response` status 429 | `session.status` = `retry` with `message`, or `session.error`, when the text names a usage limit |
 | `exit` | `SessionEnd` with `reason` | `SessionEnd` hook | `session_shutdown` with `reason` | `server.instance.disposed` |
 | `skill` | `PostToolUse`, tool `Skill`, or `Read` of a `SKILL.md` | `PostToolUse` whose command reads a `SKILL.md` | `tool_call` reading a `SKILL.md` | `tool.execute.after`, tool `skill` or a read of a `SKILL.md` |
 
@@ -399,7 +399,7 @@ The daemon also removes Task directories with no matching Task row and removes t
 
 Other cases go elsewhere:
 
-- **Quota.** A `usage_limit` event relaunches on the Profile's `fallback` through a `relaunch` action, in the same Sandbox. The `task_quota` Notice reports it. Without a fallback, only the Notice is raised, and the Lead chooses with `posse relaunch --profile`. While a Pi turn is open, both wait for its end, or for `stall_after` without an event, because Pi may still retry.
+- **Quota.** A `usage_limit` event relaunches on the Profile's `fallback` through a `relaunch` action, in the same Sandbox. The `task_quota` Notice reports it. Without a fallback, only the Notice is raised, and the Lead chooses with `posse relaunch --profile`. While a Pi or OpenCode turn is open, both wait for its end, or for `stall_after` without an event, because the harness may still retry. An OpenCode retry planned later than `stall_after` is not waited for.
 - **Recovery.** The Lead setup (section 10) relaunches the active Tasks of its Project that a Herdr restart stopped, one `relaunch` action each and once per Herdr server. A failed relaunch raises `task_exited`. Nothing asks.
 - **Orphan.** When a merged Task has commits beyond the merged head or uncommitted changes, its close stops at step 1 and raises a `discard` Decision that lists them. The Lead starts a new Task from the branch, or the User approves the discard.
 - **Removed kinds.** `review_cap`, `review`, `review_dispute` and `greenhouse_coverage` go with W1. Dependency waits no longer need a Decision. `worker_exited` and `pr_closed` become Notices. `teardown_dependants` goes with dependency waits.
