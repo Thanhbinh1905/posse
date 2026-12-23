@@ -280,7 +280,7 @@ An idle home (no active Task, no open PR) does steps 1 and 2 only, one indexed S
 | `task_question` | a Worker asks | Decision id |
 | `task_failed` | a Worker declares failure | event id |
 | `task_exited` | a pane exit matches no action and follows no current done | event id |
-| `task_stuck` | `stalled`, `idle_without_report` or `dependency_closed` starts, a message was not taken, a done Task's settled Greenhouse run cannot pass the merge check, or the Greenhouse daemon did not start before a launch | Task, posture, last event id; declared heads for the merge check; launch number for the daemon |
+| `task_stuck` | `stalled`, `idle_without_report` or `dependency_closed` starts, a command whose process is alive completes no step for `stall_after`, a message was not taken, a done Task's settled Greenhouse run cannot pass the merge check, or the Greenhouse daemon did not start before a launch | Task, posture, last event id; declared heads for the merge check; launch number for the daemon; action id and time of its last step for the command |
 | `task_approval_wait` | `approval_wait` holds for 60 s, unless the pane reads `working`; a Codex hook review holds while its screen shows it or cannot be read | event id |
 | `task_quota` | `usage_limit`; the body says whether a fallback relaunch started | event id |
 | `merge_ready` | a current done first passes checks 1 to 4 of section 7, under either `autonomy.merge` value; under `ask` the body names the `merge` Decision | Task, declared heads and targets |

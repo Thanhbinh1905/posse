@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"os"
 	"os/exec"
 	"strings"
 	"testing"
@@ -88,7 +89,7 @@ func TestApprovalWaitNoticeRequiresOpenPrompt(t *testing.T) {
 // events sent with `posse _event`, and a long idle run raises none.
 func TestPostureNotices(t *testing.T) {
 	f := newContractFixture(t, "local")
-	for _, setting := range [][2]string{{"stall_after", "4s"}, {"idle_after", "2s"}} {
+	for _, setting := range [][2]string{{"stall_after", "4s"}, {"idle_after", "2s"}, {"max_workers", "9"}} {
 		f.ok(t, f.repo, f.env, "config", "set", setting[0], setting[1])
 	}
 	db, err := store.Open(f.home)
@@ -134,6 +135,7 @@ func TestPostureNotices(t *testing.T) {
 	exited := f.start(t, "t6", "change", "")
 	background := f.start(t, "t7", "change", "")
 	piRecovered := f.start(t, "t8", "change", "")
+	hung := f.start(t, "t9", "change", "")
 
 	hook(stalled, "pi", "agent_settled", `{}`) // answered with the nudge
 	hook(stalled, "pi", "agent_settled", `{}`)
@@ -183,6 +185,10 @@ func TestPostureNotices(t *testing.T) {
 	if err := db.QueryRow(`SELECT COUNT(*) FROM events WHERE kind IN ('exit','approval_wait','nudge','tool_call') AND data_json<>'{}'`).Scan(&unread); err != nil || unread != 0 {
 		t.Errorf("%d events keep a hook payload that Posse never reads (%v)", unread, err)
 	}
+	// This test process stands for a live `posse publish` that makes no progress.
+	if _, err := db.Exec(`INSERT INTO actions(project_id,task_id,command,step,owner_pid,updated_at) SELECT project_id,id,'publish','started',?,? FROM tasks WHERE seq=9`, os.Getpid(), time.Now().Add(-time.Minute).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
 	// Let Watch record the initial worktree fingerprints before aging progress.
 	passes(1)
 	for _, task := range []contractTask{stalled, idle, approval, background} {
@@ -192,7 +198,7 @@ func TestPostureNotices(t *testing.T) {
 	notices := []struct {
 		task contractTask
 		kind string
-	}{{stalled, "task_stuck"}, {idle, "task_stuck"}, {piError, "task_stuck"}, {piRecovered, "task_stuck"}, {approval, "task_approval_wait"}, {claudeLimit, "task_quota"}, {exited, "task_exited"}, {background, "task_stuck"}}
+	}{{stalled, "task_stuck"}, {idle, "task_stuck"}, {piError, "task_stuck"}, {piRecovered, "task_stuck"}, {approval, "task_approval_wait"}, {claudeLimit, "task_quota"}, {exited, "task_exited"}, {background, "task_stuck"}, {hung, "task_stuck"}}
 	for _, want := range notices {
 		if !waitForWatchPasses(t, f.binary, f.repo, f.leadEnv, 20, func() bool { return count(want.task, want.kind) >= 1 }) {
 			t.Fatalf("%s: no %s Notice", want.task.ID, want.kind)
@@ -214,6 +220,10 @@ func TestPostureNotices(t *testing.T) {
 	var posture string
 	if err := db.QueryRow(`SELECT group_concat(json_extract(n.data_json,'$.posture')||' '||t.agent_status ORDER BY t.seq) FROM inbox n JOIN tasks t ON t.id=n.task_id WHERE t.seq IN (1,7) AND n.kind='task_stuck'`).Scan(&posture); err != nil || posture != "stalled working,stalled idle" {
 		t.Errorf("t1,t7: task_stuck posture and status %q (%v)", posture, err)
+	}
+	var hangs string
+	if err := db.QueryRow(`SELECT summary FROM inbox WHERE task_id=(SELECT id FROM tasks WHERE seq=9) AND kind='task_stuck'`).Scan(&hangs); err != nil || !strings.HasPrefix(hangs, "t9: `posse publish` has been running for 1m") {
+		t.Errorf("hung command summary = %q (%v)", hangs, err)
 	}
 	if got := count(piError, "task_quota"); got != 0 {
 		t.Errorf("%s: %d task_quota Notices, want 0", piError.ID, got)

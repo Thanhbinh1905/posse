@@ -25,7 +25,7 @@ func (s *Service) startTaskActionWithInitialStep(ctx context.Context, db *store.
 	var action store.Action
 	err := withSandboxStateLock(ctx, db, func() error {
 		prior, err := db.ActionByTask(ctx, taskID)
-		if err == nil && claimID != 0 {
+		if err == nil && (claimID != 0 || daemonProcess && prior.Command != command) {
 			return fmt.Errorf("%w: %s at %s", store.ErrActionOwned, prior.Command, prior.Step)
 		}
 		if err == nil && prior.Command == command && (prior.ProcessID == os.Getpid() || !prior.OwnerAlive()) {
@@ -68,7 +68,8 @@ func (s *Service) startTaskActionWithInitialStep(ctx context.Context, db *store.
 			return action, err
 		}
 		if first.ID == action.ID {
-			return action, nil
+			// The wait behind another command does not count as time without progress.
+			return action, db.UpdateActionStep(ctx, action.ID, os.Getpid(), action.Step)
 		}
 		select {
 		case <-ctx.Done():
@@ -113,10 +114,6 @@ func (s *Service) holdTaskTeardown(ctx context.Context, db *store.DB, taskID int
 	}
 }
 
-func (s *Service) beginActionStep(ctx context.Context, db *store.DB, intent store.Action, step string) error {
-	return db.UpdateActionStep(ctx, intent.ID, os.Getpid(), "in_progress:"+step)
-}
-
 func teardownStepIndex(step string) int {
 	steps := []string{"worker.stop", "task.helpers.stop", "approval.record", "discard.capture", "process.stop", "panes.close", "sandbox.stop", "orphan.snapshot", "report.attachments", "task.files.save", "candidates.remove", "scratch.remove", "sandbox.release", "branch.remove", "task.torn_down", "task.files.remove"}
 	for index, candidate := range steps {
@@ -147,17 +144,13 @@ func (s *Service) runActionStep(ctx context.Context, db *store.DB, intent store.
 			}
 		}
 	}
-	if err := s.beginActionStep(ctx, db, intent, step); err != nil {
+	if err := db.UpdateActionStep(ctx, intent.ID, os.Getpid(), "in_progress:"+step); err != nil {
 		return err
 	}
 	crashActionAt(intent.Command, "before", step)
 	if err := action(); err != nil {
 		return err
 	}
-	return s.completeActionStep(ctx, db, intent, step)
-}
-
-func (s *Service) completeActionStep(ctx context.Context, db *store.DB, intent store.Action, step string) error {
 	if err := db.UpdateActionStep(ctx, intent.ID, os.Getpid(), "done:"+step); err != nil {
 		return err
 	}

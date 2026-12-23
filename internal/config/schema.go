@@ -39,7 +39,7 @@ var keySpecs = []KeySpec{
 	{Key: "skills.review", Type: TypeStringArray, Default: []string{}, Meaning: "Workflow skills Review Task Workers load on top of the platform skills, frozen at admission; entries as in skills.lead."},
 	{Key: "skills.research", Type: TypeStringArray, Default: []string{}, Meaning: "Workflow skills Research Workers load on top of the platform skills, frozen at admission; entries as in skills.lead."},
 	{Key: "max_workers", Type: TypeInteger, Default: 4, Meaning: "Maximum concurrent Workers for a Project."},
-	{Key: "stall_after", Type: TypeDuration, Default: "20m", Meaning: "Time within a turn without a harness event or worktree change before a Worker is stalled."},
+	{Key: "stall_after", Type: TypeDuration, Default: "20m", Meaning: "Time within a turn without a harness event or worktree change before a Worker is stalled, or without progress of a posse command before it is reported."},
 	{Key: "idle_after", Type: TypeDuration, Default: "3m", Meaning: "Time after a Worker's turn ends without a Signal before a Notice is raised."},
 	{Key: "delivery", Type: TypeString, Allowed: []string{"greenhouse", "pr", "local"}, Default: "greenhouse", Meaning: "How Change Task changes are Delivered: greenhouse (a Greenhouse run reviews and repairs the branch and opens a green PR; needs Greenhouse installed), pr (the Worker opens the PR and forge CI gates it) or local (Merge into the local target)."},
 	{Key: "target_branch", Type: TypeString, Default: "", Meaning: "Default PR/MR target branch for Change Tasks; empty uses each repository's default branch."},

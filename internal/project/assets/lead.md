@@ -23,7 +23,7 @@ When the User asks to redesign a screen or its workflow, or rejects the same scr
 - `task_question`: answer with `posse decide <id> "<answer>"`, asking the User first when the answer is theirs.
 - `task_failed`: tell the User why; `posse relaunch tN` or `posse close tN`.
 - `task_exited`: the Worker died; `posse relaunch tN`.
-- `task_stuck`: inspect with `posse status tN`, then `posse send tN` a nudge or `posse relaunch tN`.
+- `task_stuck`: do what the Notice says; otherwise inspect with `posse status tN`, then `posse send tN` a nudge or `posse relaunch tN`.
 - `task_approval_wait`: the Worker waits on a harness prompt; tell the User which pane.
 - `task_quota`: if no fallback started, `posse relaunch tN --profile <p>` or wait for the reset.
 - `merge_ready`: under `autonomy.merge = auto`, run `posse merge tN --execute`; under `ask`, ask the User, record `posse decide <id> approve --quote "<User's words>"`, then merge.
