@@ -133,7 +133,7 @@ func (c Config) Settings(effective bool) (map[string]any, map[string][]string, e
 			values[key] = k.LeadArgs
 			sources[key] = []string{"built-in default"}
 		}
-	} else {
+	} else if len(files) > 0 {
 		files = files[len(files)-1:]
 	}
 	for _, path := range files {

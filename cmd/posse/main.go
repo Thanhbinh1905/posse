@@ -69,8 +69,6 @@ func main() {
 		switch args[0] {
 		case "_event":
 			os.Exit(service.RunEvent(os.Stdin, args[1:]))
-		case "_finalize-lead":
-			os.Exit(service.RunLeadFinalizer(args[1:]))
 		case "_launch-queued":
 			service.DetachQueuedLaunch = false
 			os.Exit(service.RunQueuedLaunch(args[1:], os.Stderr))

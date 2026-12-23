@@ -28,5 +28,5 @@ export default async function (pi) {
 	}
 	const printed = prepared.stdout.match(/^receiver: (.+)$/m)[1];
 	const { default: start } = await import(printed.startsWith('"') ? JSON.parse(printed) : printed);
-	return start(pi);
+	return start(pi, globalCopy);
 }

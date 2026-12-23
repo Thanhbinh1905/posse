@@ -70,12 +70,6 @@ type Retention struct {
 	TaskArtifacts string `toml:"task_artifacts" json:"task_artifacts"`
 }
 
-// Up selects the Projects `posse up --all` restores; nil Projects restores
-// every Project that is not down.
-type Up struct {
-	Projects []string `toml:"projects" json:"projects"`
-}
-
 // WorkerGoCache bounds the Posse-owned Go build cache shared by every Worker.
 // It is valid only in the User config because the cache spans Projects.
 type WorkerGoCache struct {
@@ -194,7 +188,6 @@ type Config struct {
 	Retention           Retention             `toml:"retention" json:"retention"`
 	WorkerGoCache       WorkerGoCache         `toml:"worker_go_cache" json:"worker_go_cache"`
 	Sandbox             Sandbox               `toml:"sandbox" json:"sandbox"`
-	Up                  Up                    `toml:"up" json:"up"`
 	Kinds               map[string]Kind       `toml:"kinds" json:"kinds"`
 	Profiles            map[string]Profile    `toml:"profiles" json:"profiles"`
 	Dispatch            []Rule                `toml:"dispatch_rules" json:"dispatch"`
@@ -317,6 +310,12 @@ func Load(home, projectName string) (Config, error) {
 		return Config{}, issues[0]
 	}
 	return cfg, nil
+}
+
+func Default() (Config, error) {
+	cfg, err := configFromMaps("", nil, "", nil, "")
+	cfg.Files = nil
+	return cfg, err
 }
 
 func loadConfig(home, projectName string) (Config, []error) {

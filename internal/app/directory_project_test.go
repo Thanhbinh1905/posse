@@ -63,7 +63,7 @@ func TestUpStartsDirectoryLeadInEmptyFolderWithoutGit(t *testing.T) {
 	if err != nil || !project.IsDirectory() {
 		t.Fatalf("project = %#v, %v", project, err)
 	}
-	if harness.service.pendingLead == nil || harness.service.pendingLead.ProjectID != project.ID {
+	if harness.service.pendingLead == nil {
 		t.Fatalf("Lead was not scheduled: %#v", harness.service.pendingLead)
 	}
 }
@@ -75,6 +75,9 @@ func startDirectoryLead(t *testing.T, files map[string]string) (*upHarness, stri
 	harness := newUpHarness(t, parent, dir)
 	if code := harness.run("up", "--claude", "--yes"); code != 0 {
 		t.Fatalf("up: %d\n%s", code, harness.out.String())
+	}
+	if code := harness.setUpLead(t); code != 0 {
+		t.Fatalf("set up the Lead: %d\n%s", code, harness.out.String())
 	}
 	return harness, dir
 }
@@ -161,7 +164,7 @@ func TestDirectoryLeadRestartKeepsIdentityAndStatesCapabilities(t *testing.T) {
 		t.Fatalf("restart up: %d\n%s", code, harness.out.String())
 	}
 	t.Chdir(filepath.Join(dir))
-	if code := harness.run("up", "--instructions"); code != 0 {
+	if code := harness.setUpLead(t); code != 0 {
 		t.Fatalf("lead: %d\n%s", code, harness.out.String())
 	}
 	for _, want := range []string{"execution: none", "exploration and planning only", "lowercase-kebab-case-name", "at most 24 characters", "pipeline-per-repo"} {

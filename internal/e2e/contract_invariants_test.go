@@ -88,7 +88,19 @@ func TestContractI3ExclusiveSandboxAndLead(t *testing.T) {
 	env := setEnv(f.callerEnv, "HERDR_PANE_ID", workspace.RootPane.PaneID)
 	env = setEnv(env, "HERDR_TAB_ID", workspace.RootPane.TabID)
 	env = setEnv(env, "HERDR_WORKSPACE_ID", workspace.Workspace.WorkspaceID)
-	f.refused(t, f.repo, env, "up", "--name", "shop", "--yes")
+	report := exec.Command("herdr", "pane", "report-agent", workspace.RootPane.PaneID, "--source", "posse.fake", "--agent", "claude", "--state", "working")
+	report.Env = f.env
+	if out, err := report.CombinedOutput(); err != nil {
+		t.Fatalf("report the second agent: %v\n%s", err, out)
+	}
+	if setup := f.ok(t, f.repo, env, "up", "--instructions"); !strings.Contains(setup, "state: observer") {
+		t.Fatalf("an agent beside the running Lead is not an observer:\n%s", setup)
+	}
+	f.ok(t, f.repo, env, "status", "t1")
+	f.refused(t, f.repo, env, "send", "t1", "An observer must not steer")
+	f.refused(t, f.repo, env, "config", "set", "max_workers", "9")
+	f.refused(t, f.repo, env, "up", "--instructions", "--replace")
+	f.refused(t, f.repo, env, "up", "--replace")
 	third := f.start(t, "t3", "change", "")
 	if third.Worktree == first.Worktree || third.Worktree == second.Worktree {
 		t.Fatalf("third Task reused an occupied Sandbox: %+v", third)
