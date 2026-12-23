@@ -139,14 +139,19 @@ AND COALESCE((
 ), '') NOT IN ('done', 'fail') ORDER BY t.seq;
 
 -- name: UpdateTaskObservation :exec
-UPDATE tasks SET pane_id = ?, herdr_workspace_id = ?, agent_session = ?, agent_session_kind = ?, agent_absent_since = ?, agent_server_started_at = ?,
-    agent_status = CASE WHEN EXISTS(SELECT 1 FROM events WHERE task_id=tasks.id) THEN tasks.agent_status ELSE ? END,
-    agent_status_since = CASE WHEN EXISTS(SELECT 1 FROM events WHERE task_id=tasks.id) THEN tasks.agent_status_since ELSE ? END,
-    updated_at = ? WHERE tasks.id = ? AND (
-        tasks.pane_id IS NOT ? OR herdr_workspace_id IS NOT ? OR agent_session IS NOT ? OR agent_session_kind IS NOT ? OR
-        agent_absent_since IS NOT ? OR agent_server_started_at IS NOT ? OR
-        agent_status IS NOT ? OR agent_status_since IS NOT ?
-    );
+UPDATE tasks SET pane_id = sqlc.arg(pane_id), herdr_workspace_id = sqlc.arg(workspace_id),
+    agent_session = sqlc.arg(agent_session), agent_session_kind = sqlc.arg(agent_session_kind),
+    agent_absent_since = sqlc.arg(agent_absent_since), agent_server_started_at = sqlc.arg(agent_server_started_at),
+    agent_status = CASE WHEN EXISTS(SELECT 1 FROM events WHERE task_id=tasks.id) THEN tasks.agent_status ELSE sqlc.arg(agent_status) END,
+    agent_status_since = CASE WHEN EXISTS(SELECT 1 FROM events WHERE task_id=tasks.id) THEN tasks.agent_status_since ELSE sqlc.arg(agent_status_since) END,
+    updated_at = sqlc.arg(updated_at)
+WHERE tasks.id = sqlc.arg(id)
+    AND tasks.pane_id IS sqlc.arg(expected_pane_id)
+    AND herdr_workspace_id IS sqlc.arg(expected_workspace_id)
+    AND agent_session IS sqlc.arg(expected_agent_session)
+    AND agent_session_kind IS sqlc.arg(expected_agent_session_kind)
+    AND agent_absent_since IS sqlc.arg(expected_agent_absent_since)
+    AND agent_server_started_at IS sqlc.arg(expected_agent_server_started_at);
 
 -- name: UpdateProjectObservation :exec
 UPDATE projects SET lead_pane_id = sqlc.arg(pane_id), herdr_workspace_id = sqlc.arg(workspace_id), lead_absent_since = sqlc.arg(lead_absent_since)
@@ -154,6 +159,7 @@ WHERE id = sqlc.arg(project_id)
     AND lead_pane_id IS sqlc.arg(expected_lead_pane_id)
     AND herdr_workspace_id IS sqlc.arg(expected_workspace_id)
     AND lead_label IS sqlc.arg(expected_lead_label)
+    AND lead_absent_since IS sqlc.arg(expected_lead_absent_since)
     AND (
         lead_pane_id IS NOT sqlc.arg(pane_id) OR
         herdr_workspace_id IS NOT sqlc.arg(workspace_id) OR

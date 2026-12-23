@@ -2301,31 +2301,32 @@ func (task Task) Observation() TaskObservation {
 	}
 }
 
-func (db *DB) UpdateTaskObservation(ctx context.Context, taskID int64, observation TaskObservation) error {
+// UpdateTaskObservation records observation only while the Task still holds the
+// values read in task. The next reconcile observes a Task that changed since.
+func (db *DB) UpdateTaskObservation(ctx context.Context, task Task, observation TaskObservation) error {
 	ctx, cancel := context.WithTimeout(ctx, ObservationWriteBudget)
 	defer cancel()
-	unchanged, err := db.taskObservationMatches(ctx, taskID, observation)
+	unchanged, err := db.taskObservationMatches(ctx, task.ID, observation)
 	if err != nil {
 		return fmt.Errorf("check Task observation: %w", err)
 	}
 	if unchanged {
 		return nil
 	}
-	if err := db.writeTaskObservation(ctx, taskID, observation, time.Now().UnixMilli()); err != nil {
+	if err := db.writeTaskObservation(ctx, task, observation, time.Now().UnixMilli()); err != nil {
 		return fmt.Errorf("write Task observation: %w", err)
 	}
 	return nil
 }
 
-func (db *DB) writeTaskObservation(ctx context.Context, taskID int64, o TaskObservation, updatedAt int64) error {
+func (db *DB) writeTaskObservation(ctx context.Context, task Task, o TaskObservation, updatedAt int64) error {
 	params := dbgen.UpdateTaskObservationParams{
-		PaneID: o.PaneID, HerdrWorkspaceID: o.WorkspaceID, AgentSession: o.AgentSession, AgentSessionKind: o.AgentSessionKind,
+		PaneID: o.PaneID, WorkspaceID: o.WorkspaceID, AgentSession: o.AgentSession, AgentSessionKind: o.AgentSessionKind,
 		AgentAbsentSince: o.AgentAbsentSince, AgentServerStartedAt: o.AgentServerStartedAt,
 		AgentStatus: o.AgentStatus, AgentStatusSince: o.AgentStatusSince,
-		UpdatedAt: updatedAt, ID: taskID,
-		PaneID_2: o.PaneID, HerdrWorkspaceID_2: o.WorkspaceID, AgentSession_2: o.AgentSession, AgentSessionKind_2: o.AgentSessionKind,
-		AgentAbsentSince_2: o.AgentAbsentSince, AgentServerStartedAt_2: o.AgentServerStartedAt,
-		AgentStatus_2: o.AgentStatus, AgentStatusSince_2: o.AgentStatusSince,
+		UpdatedAt: updatedAt, ID: task.ID,
+		ExpectedPaneID: task.PaneID, ExpectedWorkspaceID: task.HerdrWorkspaceID, ExpectedAgentSession: task.AgentSession, ExpectedAgentSessionKind: task.AgentSessionKind,
+		ExpectedAgentAbsentSince: task.AgentAbsentSince, ExpectedAgentServerStartedAt: task.AgentServerStartedAt,
 	}
 	return db.withBusyTimeout(ctx, reconcileWriteBusyTimeoutMillis, func(conn *sql.Conn) error {
 		return dbgen.New(conn).UpdateTaskObservation(ctx, params)
@@ -2361,6 +2362,7 @@ func (db *DB) writeProjectObservation(ctx context.Context, project Project, pane
 	params := dbgen.UpdateProjectObservationParams{
 		PaneID: paneID, WorkspaceID: workspaceID, LeadAbsentSince: absentSince, ProjectID: project.ID,
 		ExpectedLeadPaneID: project.LeadPaneID, ExpectedWorkspaceID: project.HerdrWorkspaceID, ExpectedLeadLabel: project.LeadLabel,
+		ExpectedLeadAbsentSince: project.LeadAbsentSince,
 	}
 	return db.withBusyTimeout(ctx, reconcileWriteBusyTimeoutMillis, func(conn *sql.Conn) error {
 		return dbgen.New(conn).UpdateProjectObservation(ctx, params)
