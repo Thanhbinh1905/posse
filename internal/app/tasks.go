@@ -879,7 +879,7 @@ func taskSequenceOccupied(_ context.Context, _ *store.DB, project store.Project,
 
 var agentReadyWait = 30 * time.Second
 
-var claudeLimitLine = regexp.MustCompile(`You've hit your [^\n]*resets [^\n]*[^\s]`)
+var claudeLimitLine = regexp.MustCompile(`(?i)[^\n]*(?:hit your [^\n]*limit|usage limit|limit to reset)[^\n]*`)
 
 // piReportWait bounds Pi's startup, which took up to 20 seconds on a loaded machine.
 const piReportWait = 90 * time.Second
@@ -961,9 +961,8 @@ func (s *Service) waitAgent(ctx context.Context, paneID string, anyStatus bool) 
 			return ctx.Err()
 		case <-deadline.C:
 			if lastStatus == "blocked" {
-				if screen := s.visibleScreen(ctx, paneID); strings.Contains(screen, "Stop and wait for limit to reset") {
-					limit := claudeLimitLine.FindString(screen)
-					return cli.Fail("agent_blocked", "the started agent in pane "+paneID+" is waiting at Claude's usage limit menu ("+limit+"); after the reset or a Claude account switch, run `posse relaunch <task>`", "Wait for the reset or switch the Claude account, then retry").WithRetry(true)
+				if limit := strings.TrimSpace(claudeLimitLine.FindString(s.visibleScreen(ctx, paneID))); limit != "" {
+					return cli.Fail("agent_blocked", "the started agent in pane "+paneID+" is blocked by a Claude usage limit ("+limit+"); after the reset or a Claude account switch, run `posse relaunch <task>`", "Wait for the reset or switch the Claude account, then retry").WithRetry(true)
 				}
 				return cli.Fail("agent_blocked", "the started agent in pane "+paneID+" is waiting at a dialog, such as a folder trust prompt", "Answer the dialog in pane "+paneID+", then retry").WithRetry(true)
 			}

@@ -48,8 +48,9 @@ func (s *Service) raiseQuotaNotice(ctx context.Context, db *store.DB, project st
 	case fallback == "":
 		reached += "; it has no fallback Profile"
 	case sameAccount:
-		// Claude Code continues at the reset by itself only while this process lives.
-		reached += fmt.Sprintf("; fallback Profile %s uses the same Claude account, so it was not started and the Worker keeps its pane to continue at the reset. If it does not continue, or after you switch the Claude account, run `posse relaunch %s`", fallback, taskIDString(task.Seq))
+		// Claude Code continues at the reset by itself only while this process lives,
+		// and not from its limit menu, which it opens for a reset over a day away.
+		reached += fmt.Sprintf("; fallback Profile %s uses the same Claude account, so it was not started and the Worker keeps its pane. Claude Code continues there by itself shortly after the reset; if the pane shows Claude's limit menu instead, choose \"Wait here, then continue automatically\". After you switch the Claude account, or if it has not continued, run `posse relaunch %s`", fallback, taskIDString(task.Seq))
 	default:
 		home, err := s.homePath()
 		if err != nil {

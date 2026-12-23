@@ -34,6 +34,24 @@ func TestClaudeSessionLimitFallsBackToAnotherProfile(t *testing.T) {
 	runQuotaFallback(t, "claude", "quota-primary", "codex", "You've hit your session limit · resets 7pm", "7pm")
 }
 
+func TestClaudeAccountLimitKeepsTheWorker(t *testing.T) {
+	t.Parallel()
+	fixture := newQuotaFixture(t, [][2]string{{"profiles.primary.harness", "claude"}, {"profiles.primary.model", "quota-primary"}, {"profiles.backup.harness", "claude"}, {"profiles.primary.fallback", "backup"}, {"stall_after", "3s"}, {"idle_after", "3s"}})
+	task := fixture.start(t)
+	fixture.waitNotice(t, "task_quota")
+	time.Sleep(4 * time.Second) // long enough for a stalled or idle Notice
+	runWatchPass(t, fixture.base.binary, fixture.base.repo, fixture.base.leadEnv)
+	notices, kept := noticesForTask(t, fixture.base, task.ID), fixture.base.mustTask(t, "t1")
+	if len(notices) != 1 || kept.Launches != 1 || kept.PaneID != task.PaneID || strings.Contains(notices[0].Summary, "trust") || !strings.Contains(notices[0].Summary, "resets 7pm") || !strings.Contains(notices[0].Summary, "`posse relaunch t1`") {
+		t.Fatalf("account limit: launches=%d pane=%s, was %s, notices=%#v", kept.Launches, kept.PaneID, task.PaneID, notices)
+	}
+	t.Log(notices[0].Summary)
+	runPosse(t, fixture.base.binary, fixture.base.repo, fixture.base.leadEnv, "relaunch", "t1")
+	if current := fixture.base.mustTask(t, "t1"); current.Launches != 2 || legacyState(current) != stateWorking {
+		t.Fatalf("relaunch from the kept pane: launches=%d state=%s", current.Launches, current.State)
+	}
+}
+
 func TestPiUsageLimitFallsBackToAnotherProfile(t *testing.T) {
 	t.Parallel()
 	runQuotaFallback(t, "pi", "quota-primary", "claude", "You have hit your ChatGPT usage limit (plus plan). Try again in ~158 min.", "~158 min")
