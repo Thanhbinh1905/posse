@@ -7,6 +7,10 @@ import (
 	"time"
 )
 
+// A running relaunch holds back the Task's exit Notice: it settles the Notice
+// if the Worker comes back.
+const deliverableInboxSQL = ` AND NOT (kind='task_exited' AND EXISTS(SELECT 1 FROM actions a WHERE a.task_id=inbox.task_id AND a.kind='relaunch' AND a.state='pending'))`
+
 // ClaimInbox claims every unclaimed open Notice of the Project in one
 // statement, so two concurrent claimers never return the same row. A seen
 // claim is one whose output enters the Lead's conversation directly.
@@ -26,7 +30,7 @@ func (db *DB) ClaimInbox(ctx context.Context, projectID int64, session string, s
 		seenAt = sql.NullInt64{Int64: now, Valid: true}
 	}
 	rows, err := tx.QueryContext(ctx, `UPDATE inbox SET claimed_at=?, claim_session=?, acked_at=?
-		WHERE project_id=? AND claimed_at=0 AND acked_at IS NULL
+		WHERE project_id=? AND claimed_at=0 AND acked_at IS NULL`+deliverableInboxSQL+`
 		RETURNING id, project_id, COALESCE(task_id, 0), kind, summary, data_json, created_at`, now, session, seenAt, projectID)
 	if err != nil {
 		return nil, err
@@ -97,7 +101,7 @@ func (db *DB) LastReadInbox(ctx context.Context, projectID int64) ([]Notice, int
 // Project, the newest one's id and when the oldest one was raised.
 func (db *DB) UnclaimedInbox(ctx context.Context, projectID int64) (count, newestID, oldestAt int64, err error) {
 	err = db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(MAX(id), 0), COALESCE(MIN(created_at), 0) FROM inbox
-		WHERE project_id=? AND claimed_at=0 AND acked_at IS NULL`, projectID).Scan(&count, &newestID, &oldestAt)
+		WHERE project_id=? AND claimed_at=0 AND acked_at IS NULL`+deliverableInboxSQL, projectID).Scan(&count, &newestID, &oldestAt)
 	return count, newestID, oldestAt, err
 }
 
