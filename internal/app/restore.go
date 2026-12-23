@@ -109,7 +109,7 @@ func (s *Service) restoreWorkers(ctx context.Context, db *store.DB, home string,
 			// The old Worker may have recorded no exit, so a restore that left no agent reports it.
 			if current, currentErr := db.TaskByID(ctx, project.ID, task.ID); currentErr == nil && !s.paneHasAgentAuthority(ctx, current.PaneID) {
 				key := "restore:" + snapshot.ServerStartedAt
-				failures = errors.Join(failures, db.KeyExitNotices(ctx, task.ID, key, since), db.CreateNoticeOnce(ctx, store.Notice{ProjectID: project.ID, TaskID: task.ID, Kind: "task_exited", Summary: task.Title + ": Worker exited", DataJSON: fmt.Sprintf(`{"task_launches":%d}`, current.Launches), CreatedAt: since}, key))
+				failures = errors.Join(failures, db.KeyExitNotices(ctx, task.ID, key, since), db.CreateNoticeOnce(ctx, store.Notice{ProjectID: project.ID, TaskID: task.ID, Kind: "task_exited", Summary: task.Title + ": Worker exited", DataJSON: fmt.Sprintf(`{"task_launches":%d}`, current.Launches), CreatedAt: time.Now().UnixMilli()}, key))
 			}
 			continue
 		}
