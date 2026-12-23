@@ -406,6 +406,21 @@ func firstNonempty(values ...string) string {
 	return ""
 }
 
+// RecordedPane returns paneID while it can still name the pane Posse recorded
+// under server: on that same server, or while the pane carries label. A Herdr
+// server that lost its session numbers panes from the start again.
+func (s Snapshot) RecordedPane(paneID, label, server string) string {
+	if server == "" || s.ServerStartedAt == "" || server == s.ServerStartedAt {
+		return paneID
+	}
+	for _, pane := range s.Panes {
+		if pane.PaneID == paneID && label != "" && pane.Label == label {
+			return paneID
+		}
+	}
+	return ""
+}
+
 // FindPane finds a posse pane by its label. Herdr renumbers pane ids when it
 // restores a session and reuses workspace ids, so a recorded id can name
 // another pane; an id match counts only for a pane that has no label.

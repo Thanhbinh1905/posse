@@ -54,7 +54,7 @@ func (s *Service) workerCaller(ctx context.Context, home string) bool {
 	panes, _ = s.callerPanes(ctx, panes)
 	for _, paneID := range panes {
 		if paneID != "" {
-			if _, err := db.TaskByPane(ctx, paneID); err == nil {
+			if _, err := s.taskByPane(ctx, db, paneID); err == nil {
 				return true
 			}
 		}

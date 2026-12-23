@@ -264,7 +264,7 @@ func (s *Service) leadCandidate(ctx context.Context, db *store.DB, project store
 		if pane.PaneID == "" {
 			return pane, snapshot, cli.Fail("herdr_unavailable", "Herdr does not show this pane", "Run `posse up` from an active Herdr shell pane")
 		}
-		reopened := isLeadPane(ctx, db, project, pane) || pane.PaneID == project.LeadPaneID && pane.Label == ""
+		reopened := isLeadPane(ctx, db, project, pane) || isRecordedLeadPane(snapshot, project, pane)
 		workspaceID := pane.WorkspaceID
 		if reopened {
 			// The User may move a running Lead next to another Project's Lead.
