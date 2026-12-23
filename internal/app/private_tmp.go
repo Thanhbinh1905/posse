@@ -108,7 +108,7 @@ var tmpPathPattern = regexp.MustCompile("(?:^|[\\s\"'`(=:])(/tmp/[^\\s\"'`<>|;,(
 func (s *Service) refuseTmpPaths(home, root, mode, kind, brief string) error {
 	for _, match := range tmpPathPattern.FindAllStringSubmatch(brief, -1) {
 		path := strings.TrimRight(match[1], ".:/")
-		if _, err := os.Stat(path); err != nil || !s.confinesHarness(mode, kind) {
+		if _, err := os.Stat(path); path == "/tmp" || err != nil || !s.confinesHarness(mode, kind) {
 			continue
 		}
 		if _, failure := privateTmpPrefix(home, []string{home, root}, nil); failure == "" {
