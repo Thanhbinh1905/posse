@@ -246,6 +246,7 @@ func (s *Service) raiseMergeReady(ctx context.Context, db *store.DB, project sto
 	if err != nil {
 		return err
 	}
+	unreadable := s.refusalPass("greenhouse", project.ID)
 	for _, task := range tasks {
 		if task.Type != "change" || task.State != store.StateActive || !task.Done() || task.Merged() {
 			continue
@@ -267,7 +268,7 @@ func (s *Service) raiseMergeReady(ctx context.Context, db *store.DB, project sto
 			return err
 		}
 		if !exists {
-			if blocked, err := s.raiseGreenhouseBlocked(ctx, db, task, members, key); err != nil {
+			if blocked, err := s.raiseGreenhouseBlocked(ctx, db, task, members, key, unreadable); err != nil {
 				return err
 			} else if blocked {
 				continue
