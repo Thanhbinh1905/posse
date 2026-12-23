@@ -78,11 +78,11 @@ func raiseHungCommandNotices(ctx context.Context, db *store.DB, project store.Pr
 			continue
 		}
 		id, command := noticeTaskID(ctx, db, project.ID, action.TaskID), strings.Replace(action.Command, "teardown", "close", 1)
-		summary := fmt.Sprintf("%s: `posse %s` has been running for %s without progress. Run `posse status %s`; if the command is stuck, end it with `kill %d` and it can run again", id, command, quiet, id, action.ProcessID)
+		stop := fmt.Sprintf("end it with `kill %d` and it can run again", action.ProcessID)
 		if action.ProcessID == os.Getpid() {
-			summary += ". This process is the Posse daemon: after it ends, start it with `posse up --instructions`"
+			stop = fmt.Sprintf("its process is the Posse daemon, which serves every Project: ask the User before you end it with `kill %d`, then start it with `posse up --instructions`", action.ProcessID)
 		}
-		_, raiseErr := db.RaiseNotice(ctx, store.Notice{ProjectID: project.ID, TaskID: action.TaskID, Kind: "task_stuck", Summary: summary, DataJSON: `{"posture":"stalled"}`, CreatedAt: now.UnixMilli()}, fmt.Sprintf("command:%d:%d", action.ID, action.UpdatedAt))
+		_, raiseErr := db.RaiseNotice(ctx, store.Notice{ProjectID: project.ID, TaskID: action.TaskID, Kind: "task_stuck", Summary: fmt.Sprintf("%s: `posse %s` has been running for %s without progress. Run `posse status %s`; if the command is stuck, %s", id, command, quiet, id, stop), DataJSON: `{"posture":"stalled"}`, CreatedAt: now.UnixMilli()}, fmt.Sprintf("command:%d:%d", action.ID, action.UpdatedAt))
 		err = errors.Join(err, raiseErr)
 	}
 	return err
