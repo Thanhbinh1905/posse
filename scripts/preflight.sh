@@ -29,6 +29,16 @@ version_of() {
   printf '%s\n' "${name%%_*}"
 }
 
+# worktree_tree writes the worktree, untracked files included, as a git tree.
+# It works on a copy of the index; -p keeps the mtime git compares files with.
+worktree_tree() {
+  index=$(mktemp)
+  cp -p "$(git rev-parse --git-path index)" "$index"
+  GIT_INDEX_FILE=$index git add --all
+  GIT_INDEX_FILE=$index git write-tree
+  rm -f "$index"
+}
+
 lint() {
   step "line ceilings"
   scripts/rebuild-metrics.sh --check "$PREFLIGHT_BASE" || fail "a line ceiling is exceeded"
@@ -50,8 +60,9 @@ lint() {
   scripts/staticcheck.sh || fail "staticcheck failed"
 
   step "generated code"
+  before=$(worktree_tree)
   go generate ./... || fail "go generate failed"
-  git diff --exit-code || fail "go generate changed files; commit the regenerated output"
+  git diff --exit-code "$before" "$(worktree_tree)" || fail "go generate changed files; commit the regenerated output"
 
   step "new migration timestamp versions"
   base_migrations=$(git ls-tree -r --name-only "$base" "$migrations_dir/")
