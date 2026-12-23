@@ -102,11 +102,16 @@ func (s *Service) callerTask(ctx context.Context, db *store.DB) (task store.Task
 }
 
 func (s *Service) taskByPane(ctx context.Context, db *store.DB, paneID string) (store.Task, error) {
-	task, err := db.TaskByPane(ctx, paneID)
-	if err == nil && !s.stillRecorded(ctx, paneID, task.PaneLabel, task.AgentServerStartedAt) {
-		return store.Task{}, sql.ErrNoRows
+	tasks, err := db.TasksByPane(ctx, paneID)
+	if err != nil {
+		return store.Task{}, err
 	}
-	return task, err
+	for _, task := range tasks {
+		if s.stillRecorded(ctx, paneID, task.PaneLabel, task.AgentServerStartedAt) {
+			return task, nil
+		}
+	}
+	return store.Task{}, sql.ErrNoRows
 }
 
 func (s *Service) projectByLeadPane(ctx context.Context, db *store.DB, paneID string) (store.Project, error) {

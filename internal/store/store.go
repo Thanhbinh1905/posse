@@ -1179,9 +1179,6 @@ func (db *DB) UpdateTaskLaunch(ctx context.Context, taskID int64, worktreePath, 
 	if err := db.queries.WithTx(tx.Tx).UpdateTaskLaunch(ctx, dbgen.UpdateTaskLaunchParams{WorktreePath: worktreePath, HerdrWorkspaceID: workspaceID, PaneID: paneID, PaneLabel: paneLabel, AgentName: agentName, UpdatedAt: now, ID: taskID}); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE tasks SET pane_id='' WHERE id<>? AND pane_id=?`, taskID, paneID); err != nil {
-		return err
-	}
 	if _, err := tx.ExecContext(ctx, `UPDATE task_members SET worktree_path=?,updated_at=? WHERE task_id=? AND repo=(SELECT p.name FROM projects p JOIN tasks t ON t.project_id=p.id WHERE t.id=? AND p.kind='repo')`, worktreePath, now, taskID, taskID); err != nil {
 		return err
 	}
@@ -1951,9 +1948,16 @@ func (db *DB) TaskByID(ctx context.Context, projectID, id int64) (Task, error) {
 	return db.taskWithFacts(ctx, row, err)
 }
 
-func (db *DB) TaskByPane(ctx context.Context, paneID string) (Task, error) {
-	row, err := db.queries.TaskByPane(ctx, paneID)
-	return db.taskWithFacts(ctx, row, err)
+func (db *DB) TasksByPane(ctx context.Context, paneID string) ([]Task, error) {
+	rows, err := db.queries.TasksByPane(ctx, paneID)
+	if err != nil {
+		return nil, err
+	}
+	tasks := make([]Task, 0, len(rows))
+	for _, row := range rows {
+		tasks = append(tasks, db.taskFromDB(row))
+	}
+	return tasks, db.loadFacts(ctx, tasks)
 }
 
 func (db *DB) SandboxPaths(ctx context.Context) ([]string, error) {
