@@ -221,7 +221,11 @@ func TestLeadShortensFullPreferencesWithoutQuote(t *testing.T) {
 	t.Chdir(f.repo)
 	t.Setenv("HERDR_ENV", "1")
 	t.Setenv("HERDR_PANE_ID", "w1:p1")
-	full := strings.Repeat("Never deploy on Friday.\n", 400)
+	// Only the shop Project loads knowledge, and only with it is the layer full.
+	writePreferenceFile(t, f.home, "config.toml", "[knowledge]\nenabled = false\n")
+	writePreferenceFile(t, f.home, "projects/shop/config.toml", "[knowledge]\nenabled = true\n")
+	writePreferenceFile(t, f.home, "knowledge/fact.md", "---\nsource: user\nverified: 2026-10-01\nload: always\n---\nA fact.\n")
+	full := strings.Repeat("Never deploy on Friday.\n", 330)
 	writePreferenceFile(t, f.home, "preferences/lead.md", full)
 	target := filepath.Join(f.home, "preferences", "lead.md")
 	set := func(code int, content, revision string) string {

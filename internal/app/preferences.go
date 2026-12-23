@@ -219,19 +219,20 @@ func (s *Service) setPreferences(ctx *axi.Context, args []string) error {
 	if err := s.refuseReadOnlyAgent(ctx.Context, db); err != nil {
 		return err
 	}
-	var project store.Project
-	if !parsed.Bool("user") {
-		project, err = s.preferenceTargetProject(ctx, db, parsed.Flags["project"])
-		if err != nil {
-			return err
-		}
+	current, err := s.preferenceTargetProject(ctx, db, parsed.Flags["project"])
+	if err != nil {
+		return err
+	}
+	project := current
+	if parsed.Bool("user") {
+		project = store.Project{}
 	}
 	targetPath := preferenceTargetPath(home, project, role)
 	contents, err := os.ReadFile(sourcePath)
 	if err != nil {
 		return fmt.Errorf("read preferences source %s: %w", sourcePath, err)
 	}
-	cfg, err := config.Load(home, project.Name)
+	cfg, err := config.Load(home, current.Name)
 	if err != nil {
 		return err
 	}
