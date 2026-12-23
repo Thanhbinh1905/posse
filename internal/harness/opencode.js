@@ -11,7 +11,7 @@ export const PosseEvents = async () => {
   return {
     dispose: async () => { await record("dispose", { reason: "instance_disposed" }); },
     event: async ({ event }) => {
-      if (["session.status", "session.idle", "permission.asked", "question.asked", "server.instance.disposed"].includes(event.type)) {
+      if (["session.status", "session.idle", "session.error", "permission.asked", "question.asked", "server.instance.disposed"].includes(event.type)) {
         await record(event.type, event);
       }
     },

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // Map translates native hook names without inferring state from terminal output.
@@ -58,6 +59,7 @@ func Map(source, name string, raw []byte) (kind, skill string) {
 		case "session_shutdown":
 			kind = "exit"
 		case "after_provider_response":
+			kind = "turn_start"
 			if p["status"] == float64(429) {
 				kind = "usage_limit"
 			}
@@ -91,6 +93,10 @@ func Map(source, name string, raw []byte) (kind, skill string) {
 				if isUsageLimit(text(status, "message")) {
 					kind = "usage_limit"
 				}
+			}
+		case "session.error":
+			if isUsageLimit(text(object(object(props, "error"), "data"), "message")) {
+				kind = "usage_limit"
 			}
 		case "session.idle":
 			kind = "turn_end"
@@ -185,6 +191,14 @@ func Background(raw string) bool {
 	return false
 }
 
+// NextRetry is when OpenCode sends the request of a retry status again.
+func NextRetry(raw string) time.Time {
+	var p map[string]any
+	_ = json.Unmarshal([]byte(raw), &p)
+	next, _ := object(object(p, "properties"), "status")["next"].(float64)
+	return time.UnixMilli(int64(next))
+}
+
 var resetPattern = regexp.MustCompile(`(?i)"reset_time"\s*:\s*"([^"]+)"|\b(?:resets?(?: after| at| in)?|try again(?: in| at)?)\s+([^()"\\]+?)\s*(?:[()".\\]|$)`)
 
 func UsageLimit(source, raw string) (message, resets string) {
@@ -201,7 +215,8 @@ func UsageLimit(source, raw string) (message, resets string) {
 			}
 		}
 	case "opencode":
-		message = text(object(object(p, "properties"), "status"), "message")
+		props := object(p, "properties")
+		message = text(object(props, "status"), "message") + text(object(object(props, "error"), "data"), "message")
 	}
 	message = strings.Join(strings.Fields(message), " ")
 	if match := resetPattern.FindStringSubmatch(message); match != nil {

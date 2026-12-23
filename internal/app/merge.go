@@ -479,7 +479,7 @@ func (s *Service) teardownTaskAndWait(ctx context.Context, db *store.DB, project
 	}
 }
 
-func (s *Service) closeTask(ctx *axi.Context, args []string) error {
+func (s *Service) closeTask(ctx *axi.Context, args []string) (returnErr error) {
 	parsed, err := parseArgs("close", args, map[string]flagSpec{"discard": {boolean: true}, "keep-branch": {boolean: true}, "quote": {}, "user-approved": {}})
 	if err != nil {
 		return err
@@ -503,6 +503,7 @@ func (s *Service) closeTask(ctx *axi.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	defer func() { _ = nameTask(returnErr, task.Seq) }()
 	if task.Done() && !task.Merging {
 		needsPRPoll := task.PRURL != ""
 		if project.HasMembers() {

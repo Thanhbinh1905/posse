@@ -86,8 +86,10 @@ func (s *Service) raiseTaskPostureNotice(ctx context.Context, db *store.DB, proj
 	case slices.Contains(postures, task.Exited):
 		return nil
 	case slices.Contains(postures, task.UsageLimited):
-		// Pi may still retry inside an open turn, and its error text follows the bare 429.
-		if row.LimitSource == "pi" && row.Turn == "turn_start" && now.Sub(time.UnixMilli(row.LastAt)) <= duration(cfg.Defaults.StallAfter) {
+		// Pi and OpenCode may still retry inside an open turn, and Pi's error text
+		// follows the bare 429. OpenCode also waits hours for a reset, which is no retry.
+		retries := row.LimitSource == "pi" || row.LimitSource == "opencode" && harness.NextRetry(row.LimitData).Sub(now) <= duration(cfg.Defaults.StallAfter)
+		if retries && row.Turn == "turn_start" && now.Sub(time.UnixMilli(row.LastAt)) <= duration(cfg.Defaults.StallAfter) {
 			return nil
 		}
 		return s.raiseQuotaNotice(ctx, db, project, cfg, row)
