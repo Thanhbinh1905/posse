@@ -931,7 +931,7 @@ func (s *Service) waitAgent(ctx context.Context, paneID string, anyStatus bool) 
 	var lastErr error
 	for {
 		callCtx, callCancel := context.WithTimeout(ctx, 3*time.Second)
-		raw, err := s.Herdr.Call(callCtx, "agent.get", map[string]any{"target": paneID})
+		raw, err := s.callFollowingPane(callCtx, "agent.get", map[string]any{"target": paneID})
 		callCancel()
 		if err == nil {
 			var response struct {
