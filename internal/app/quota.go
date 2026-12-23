@@ -16,7 +16,7 @@ import (
 )
 
 // A Claude limit that names no model covers every model on the account.
-var claudeAccountLimit = regexp.MustCompile(`(?i)hit your (?:session|5-hour|weekly|usage) limit`)
+var claudeAccountLimit = regexp.MustCompile(`(?i)hit your (?:(?:session|5-hour|weekly|usage) )?limit`)
 
 func (s *Service) raiseQuotaNotice(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, row store.PostureRow) error {
 	key := fmt.Sprint(row.LimitID)
