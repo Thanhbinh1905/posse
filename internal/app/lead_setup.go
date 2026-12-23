@@ -457,6 +457,6 @@ func printLeadBlocked(ctx *axi.Context, err error) error {
 		{Key: "cause", Value: err.Error()},
 		{Key: "help", Value: append(help,
 			"You are not the Lead yet and must not follow the Lead instructions. Tell the User this cause and its next step in plain words",
-			"Then run `posse up --instructions` again; it makes you the Lead once the cause is gone")},
+			"Then run the same command again; it makes you the Lead once the cause is gone")},
 	})
 }
