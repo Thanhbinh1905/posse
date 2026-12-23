@@ -30,11 +30,12 @@ func (s *Service) herdrCall(ctx context.Context, method string, params map[strin
 	return result, nil
 }
 
-// callFollowingPane repeats an agent call whose pane moved to another workspace.
+// callFollowingPane repeats an agent read whose pane moved to another workspace.
+// Input does not follow, because typeInto must first check the pane at its new id.
 func (s *Service) callFollowingPane(ctx context.Context, method string, params map[string]any) (json.RawMessage, error) {
 	result, err := s.Herdr.Call(ctx, method, params)
 	target, _ := params["target"].(string)
-	if failure, ok := errors.AsType[*herdr.Error](err); ok && failure.Code == "agent_not_found" {
+	if failure, ok := errors.AsType[*herdr.Error](err); ok && failure.Code == "agent_not_found" && (method == "agent.get" || method == "agent.wait") {
 		if current := s.currentPaneID(ctx, target); current != target {
 			params["target"] = current
 			return s.Herdr.Call(ctx, method, params)
@@ -143,6 +144,10 @@ func (s *Service) typeIntoBeforeWithSubmissionGate(ctx context.Context, paneID, 
 	snapshot, err := s.snapshot(ctx)
 	if err != nil {
 		return err
+	}
+	if _, found := paneByID(snapshot.Panes, paneID); !found {
+		paneID = s.currentPaneID(ctx, paneID)
+		params["target"] = paneID
 	}
 	for _, pane := range snapshot.Panes {
 		if pane.PaneID != paneID {
