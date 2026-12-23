@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/herdr"
@@ -102,8 +103,14 @@ func (s *Service) restoreWorkers(ctx context.Context, db *store.DB, home string,
 				continue
 			}
 		}
+		since := time.Now().UnixMilli()
 		if _, err := s.relaunchTaskAttempt(ctx, db, home, project, cfg, task, "", true, 0, 0); err != nil {
 			failures = errors.Join(failures, fmt.Errorf("restore %s: %w", taskIDString(task.Seq), err))
+			// The old Worker may have recorded no exit, so a restore that left no agent reports it.
+			if current, currentErr := db.TaskByID(ctx, project.ID, task.ID); currentErr == nil && !s.paneHasAgentAuthority(ctx, current.PaneID) {
+				key := "restore:" + snapshot.ServerStartedAt
+				failures = errors.Join(failures, db.KeyExitNotices(ctx, task.ID, key, since), db.CreateNoticeOnce(ctx, store.Notice{ProjectID: project.ID, TaskID: task.ID, Kind: "task_exited", Summary: task.Title + ": Worker exited", DataJSON: fmt.Sprintf(`{"task_launches":%d}`, current.Launches), CreatedAt: since}, key))
+			}
 			continue
 		}
 		restored = append(restored, taskDisplayName(task))

@@ -52,6 +52,13 @@ func (db *DB) SettleExitNotices(ctx context.Context, taskID int64) error {
 	return err
 }
 
+// KeyExitNotices gives the exit Notices a failed restore already has its
+// once_key, so that CreateNoticeOnce adds no second one.
+func (db *DB) KeyExitNotices(ctx context.Context, taskID int64, key string, since int64) error {
+	_, err := db.ExecContext(ctx, `UPDATE inbox SET data_json=json_set(data_json,'$.once_key',?) WHERE task_id=? AND kind='task_exited' AND (acked_at IS NULL OR acked_at>=?)`, key, taskID, since)
+	return err
+}
+
 func (db *DB) RetryAction(ctx context.Context, action Action, cause error) error {
 	now := time.Now().UnixMilli()
 	tx, err := db.beginTxWithRetry(ctx)
