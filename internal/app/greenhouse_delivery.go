@@ -2,10 +2,14 @@ package app
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/config"
@@ -39,6 +43,38 @@ func greenhouseBinary(home string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("greenhouse is not installed on PATH or in ~/.local/bin")
+}
+
+// A confined Worker cannot write the Greenhouse state home, so it can use a
+// running daemon but not start one.
+func ensureGreenhouseDaemon(ctx context.Context, db *store.DB, home string, task store.Task) {
+	if task.Type != "change" || task.MergeMode != "greenhouse" {
+		return
+	}
+	fix := "Fix the cause, then run `greenhouse axi inspect` outside a Task to start it"
+	binary, err := greenhouseBinary(home)
+	if err != nil {
+		fix = "Install it with `" + greenhouseInstallCommand + "`, then run `greenhouse axi inspect` outside a Task"
+	} else {
+		const limit = 20 * time.Second
+		startCtx, cancel := context.WithTimeout(ctx, limit)
+		defer cancel()
+		command := exec.CommandContext(startCtx, binary, "axi", "inspect")
+		command.Dir, command.WaitDelay = "/", time.Second
+		command.Env = replaceEnvironment(os.Environ(), "PATH", effectiveUserShellPath(home, os.Getenv("PATH")))
+		var output []byte
+		output, err = command.Output()
+		var answer struct{ Error string }
+		if err != nil && startCtx.Err() != nil {
+			err = fmt.Errorf("no answer within %s", limit)
+			fix = "Update it with `" + greenhouseInstallCommand + "`, then run `greenhouse axi inspect` outside a Task to see the cause"
+		} else if err != nil && json.Unmarshal(output, &answer) == nil && answer.Error != "" {
+			err = errors.New(answer.Error)
+		}
+	}
+	if err != nil {
+		_, _ = db.RaiseNotice(ctx, store.Notice{ProjectID: task.ProjectID, TaskID: task.ID, Kind: "task_stuck", Summary: fmt.Sprintf("%s cannot be reviewed, because Greenhouse did not start: %v. %s", task.Title, err, fix), DataJSON: `{"posture":"greenhouse_unavailable"}`, CreatedAt: currentTime()}, fmt.Sprintf("greenhouse_unavailable:%d", task.Launches))
+	}
 }
 
 // Greenhouse opens pull requests only on github.com.

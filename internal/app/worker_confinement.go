@@ -145,6 +145,7 @@ type harnessLayout struct {
 	// protected files are copied read-only into the config directory. The
 	// directory has no write rule, so the Worker cannot replace them.
 	protected []string
+	defaults  map[string]string // content of protected files the User lacks
 	// seeded files start as a copy of the User's file and stay writable.
 	seeded map[string]func(userHome, userDir string) string
 	// refreshed names top-level keys of a seeded JSON file that every launch
@@ -170,6 +171,7 @@ var harnessLayouts = map[string]harnessLayout{
 			return envOr("PI_CODING_AGENT_DIR", filepath.Join(userHome, ".pi", "agent"))
 		},
 		protected: []string{"auth.json", "settings.json", "models.json", "AGENTS.md"},
+		defaults:  map[string]string{"auth.json": "{}"},
 		seeded: map[string]func(string, string) string{
 			"models-store.json": inUserDir("models-store.json"),
 			"trust.json":        inUserDir("trust.json"),
@@ -576,30 +578,22 @@ func readRegularFile(path string, follow bool) ([]byte, error) {
 }
 
 // ensureRegularFile refuses a symlink or non-regular file at path, creating an
-// empty file when create is set and the path is missing. O_NONBLOCK keeps a
-// FIFO from blocking the open before its type is checked.
+// empty file when create is set and the path is missing. It never opens an
+// existing file: closing a descriptor of posse.db would drop the POSIX locks
+// of this process's own SQLite connection.
 func ensureRegularFile(path string, create bool) error {
-	const inspect = unix.O_RDONLY | unix.O_NONBLOCK | unix.O_NOFOLLOW | unix.O_CLOEXEC
-	fd, err := unix.Open(path, inspect, 0)
-	if errors.Is(err, unix.ENOENT) && create {
-		fd, err = unix.Open(path, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
-		if errors.Is(err, unix.EEXIST) {
-			fd, err = unix.Open(path, inspect, 0)
+	if create {
+		if file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600); err == nil {
+			return file.Close()
+		} else if !errors.Is(err, fs.ErrExist) {
+			return err
 		}
 	}
-	if err != nil {
-		return err
-	}
-	var stat unix.Stat_t
-	statErr := unix.Fstat(fd, &stat)
-	_ = unix.Close(fd)
-	if statErr != nil {
-		return statErr
-	}
-	if stat.Mode&unix.S_IFMT != unix.S_IFREG {
+	info, err := os.Lstat(path)
+	if err == nil && !info.Mode().IsRegular() {
 		return errors.New("not a regular file")
 	}
-	return nil
+	return err
 }
 
 // buildHarnessConfig rebuilds the harness config directory from the User's
@@ -621,6 +615,9 @@ func buildHarnessConfig(layout harnessLayout, userDir, userHome, configDir, stat
 	for _, name := range layout.protected {
 		taken[name], taken[name+".lock"] = true, true
 		data, err := readRegularFile(filepath.Join(userDir, name), true)
+		if content := layout.defaults[name]; content != "" && errors.Is(err, fs.ErrNotExist) {
+			data, err = []byte(content), nil
+		}
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}

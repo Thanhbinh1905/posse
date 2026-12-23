@@ -557,6 +557,7 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 		_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, err.Error())
 		return err
 	}
+	ensureGreenhouseDaemon(ctx.Context, db, home, task)
 	err = s.runActionStep(ctx.Context, db, intent, "agent.start", func() error {
 		return s.launchAgent(ctx.Context, opened.PaneID, workerName, kind, argsForAgent, workerEnv, filepath.Join(taskHome, "agent-launch.sh"))
 	})
@@ -1999,7 +2000,7 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 	prepareChanged := kindChanged || kindConfig.Prepare != ""
 	session := ""
 	sessionOwner := sessionref.NormalizeKind(task.AgentSessionKind)
-	if sessionOwner == "" && sessionref.Sanitize("", task.AgentSession) != "" {
+	if sessionOwner == "" && task.SanitizeSession(project.Name, "", task.AgentSession) != "" {
 		sessionOwner = sessionref.NormalizeKind(taskKind(cfg, task))
 	}
 	worked, err := db.TaskEverWorked(ctx, task.ID)
@@ -2010,7 +2011,7 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 	// An agent reports its session when it starts but persists it only
 	// after a prompt, so a Task that never began working has none to resume.
 	if worked && sessionOwner == sessionref.NormalizeKind(kind) {
-		session = agentSessionID(kind, task.AgentSession)
+		session = task.SanitizeSession(project.Name, kind, task.AgentSession)
 	}
 	startArgs := workerAgentArgs(profile, kindConfig, session)
 	launchIdentity := configuredLaunchIdentity(profileName, profile, kindConfig, startArgs)
@@ -2292,6 +2293,7 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 	if err != nil {
 		return failure(err)
 	}
+	ensureGreenhouseDaemon(ctx, db, home, task)
 	if err := track("agent.start", func() error {
 		return s.launchAgent(ctx, pane.PaneID, workerName, kind, startArgs, workerEnv, filepath.Join(filepath.Dir(relaunchPath), "agent-launch.sh"))
 	}); err != nil {

@@ -153,7 +153,7 @@ func reconcileTask(ctx context.Context, db *store.DB, project store.Project, tas
 			absentSince = now.UnixMilli()
 		}
 		observation := task.Observation()
-		observation.AgentSession = sessionref.Sanitize("", task.AgentSession)
+		observation.AgentSession = task.SanitizeSession(project.Name, "", task.AgentSession)
 		observation.AgentAbsentSince = absentSince
 		observation.AgentStatus, observation.AgentStatusSince = store.AgentStatusNoPane, agentStatusSince(task, store.AgentStatusNoPane, now)
 		return observationFailure(db.UpdateTaskObservation(ctx, task, observation))
@@ -164,9 +164,9 @@ func reconcileTask(ctx context.Context, db *store.DB, project store.Project, tas
 	sessionKind := task.AgentSessionKind
 	// A session without an agent name has no safe owner kind to persist.
 	if pane.Agent != "" {
-		session = sessionref.Sanitize(pane.Agent, task.AgentSession)
+		session = task.SanitizeSession(project.Name, pane.Agent, task.AgentSession)
 		if len(pane.AgentSession) > 0 && string(pane.AgentSession) != "null" {
-			if reported := sessionref.Sanitize(pane.Agent, string(pane.AgentSession)); reported != "" {
+			if reported := task.SanitizeSession(project.Name, pane.Agent, string(pane.AgentSession)); reported != "" {
 				session = reported
 				sessionKind = sessionref.NormalizeKind(pane.Agent)
 			}
