@@ -529,6 +529,7 @@ Every agent-facing command prints TOON only. Human output exists only on `up`, `
 - **Read-only.** The CLI refuses every changing command from an agent that is not the Lead. The instructions only explain it.
 - **Takeover.** `--replace --quote "<User's words>"` stops the running Lead and records the quote. A User who types `posse up --replace` in a shell approves with that command: it needs no quote, it covers the Lead that runs at that moment, and it works once. The `lead_takeover` event marks it `approval: typed_command`, and a quote `approval: user_words`. Posse refuses the command without a quote when an agent runs it, or when it cannot tell.
 - **After a Herdr restart.** The Lead's pane label or recorded session identifies the reopened agent, so a new pane id does not matter. The lock file names the last Herdr server whose Workers were relaunched, so a rerun relaunches nothing. Other Projects are untouched.
+- **After a pane move.** Herdr gives a moved pane a new id, while its processes keep the old `HERDR_PANE_ID`. Posse finds the caller's pane by the pane shell that the process descends from, so a moved Lead or Worker keeps its role and another agent that names its pane id gains nothing. A moved Lead may share a workspace with another Project's Lead.
 - **Down and parked.** Only a `posse up` run after `posse down` or parking reopens the Project.
 
 This replaces the User-only restore of ADR 0035: an agent in the Project restores it, and the daemon still never does.

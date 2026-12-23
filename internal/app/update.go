@@ -240,15 +240,16 @@ func (s *Service) requireUserUpdateCaller(ctx context.Context, home string) erro
 	if s.herdrContext == nil || !s.herdrContext() {
 		return nil
 	}
-	paneID := os.Getenv("HERDR_PANE_ID")
-	if paneID == "" {
+	inheritedPane := os.Getenv("HERDR_PANE_ID")
+	if inheritedPane == "" {
 		return cli.Fail("update_failed", "posse cannot identify this Herdr pane", updateInstallHelp)
 	}
 	for _, ancestor := range processAncestors(procRoot, os.Getpid()) {
-		if inherited := ancestor.env["HERDR_PANE_ID"]; inherited != "" && inherited != paneID {
+		if inherited := ancestor.env["HERDR_PANE_ID"]; inherited != "" && inherited != inheritedPane {
 			return cli.Fail("update_failed", "this process inherited a different Herdr pane", updateInstallHelp)
 		}
 	}
+	paneID := s.callerPane(ctx)
 	db, err := store.OpenReadOnly(home)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return cli.Fail("update_failed", "posse cannot verify the pane's role", updateInstallHelp)

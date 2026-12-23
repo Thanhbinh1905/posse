@@ -18,10 +18,10 @@ func (s *Service) context(ctx *axi.Context, args []string) error {
 	if len(args) != 0 {
 		return nil
 	}
-	paneID := os.Getenv("HERDR_PANE_ID")
-	if paneID == "" {
+	if os.Getenv("HERDR_PANE_ID") == "" {
 		return nil
 	}
+	paneID := s.callerPane(ctx.Context)
 	opened := os.Getenv(workerHomeEnv) == "" && leadSetupFromEnv().PaneID != ""
 	home, err := s.homePath()
 	if err != nil {
@@ -41,7 +41,7 @@ func (s *Service) context(ctx *axi.Context, args []string) error {
 	if opened {
 		return printLeadContext(ctx, "setting_up", os.Getenv("POSSE_PROJECT"))
 	}
-	if task, err := db.TaskByPane(ctx.Context, paneID); err == nil {
+	if task, err := s.callerTask(ctx.Context, db); err == nil {
 		project, err := db.ProjectByID(ctx.Context, task.ProjectID)
 		if err != nil {
 			return nil

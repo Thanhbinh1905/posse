@@ -2470,25 +2470,18 @@ func isGitProcessName(name string) bool {
 }
 
 func (s *Service) workerTask(ctx context.Context, db *store.DB) (store.Task, error) {
-	if paneID := os.Getenv("HERDR_PANE_ID"); paneID != "" {
-		task, err := db.TaskByPane(ctx, paneID)
-		if err == nil {
-			return task, nil
-		}
-		if !store.IsNotFound(err) {
-			return store.Task{}, err
-		}
-		if _, leadErr := db.ProjectByLeadPane(ctx, paneID); leadErr == nil {
-			return store.Task{}, fmt.Errorf("calling pane is a Project Lead, not a Worker")
-		} else if !store.IsNotFound(leadErr) {
-			return store.Task{}, leadErr
-		}
+	task, err := s.callerTask(ctx, db)
+	if err == nil || !store.IsNotFound(err) {
+		return task, err
+	}
+	if s.configCaller(ctx, db).role == "lead" {
+		return store.Task{}, fmt.Errorf("calling pane is a Project Lead, not a Worker")
 	}
 	dir, err := currentDir()
 	if err != nil {
 		return store.Task{}, err
 	}
-	task, err := taskForPath(ctx, db, dir)
+	task, err = taskForPath(ctx, db, dir)
 	if err != nil {
 		return store.Task{}, err
 	}
