@@ -56,7 +56,7 @@ func (db *DB) SettleExitNotices(ctx context.Context, taskID int64) error {
 // once_key, so that CreateNoticeOnce adds no second one. They are dated after
 // the relaunch, which is where the Task's failure reason is read from.
 func (db *DB) KeyExitNotices(ctx context.Context, taskID int64, key string, since int64) error {
-	_, err := db.ExecContext(ctx, `UPDATE inbox SET data_json=json_set(data_json,'$.once_key',?),created_at=? WHERE task_id=? AND kind='task_exited' AND (acked_at IS NULL OR acked_at>=?)`, key, time.Now().UnixMilli(), taskID, since)
+	_, err := db.ExecContext(ctx, `UPDATE inbox SET data_json=json_set(data_json,'$.once_key',?),created_at=? WHERE task_id=? AND kind='task_exited' AND (acked_at IS NULL OR acked_at>=? OR json_extract(data_json,'$.once_key')=?)`, key, time.Now().UnixMilli(), taskID, since, key)
 	return err
 }
 
