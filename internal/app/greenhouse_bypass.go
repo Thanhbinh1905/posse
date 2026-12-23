@@ -322,7 +322,7 @@ func (s *Service) refuseFailDuringGreenhouseResume(ctx context.Context, db *stor
 			continue
 		}
 		return cli.Fail("gh_failed", mergeMember{name: member.repo.Repo}.label()+"Greenhouse paused: "+run.state+"; automatic resume at "+run.autoResumeAt,
-			"Run `greenhouse axi watch --run "+run.id+" --wait 5m`", "Run `posse signal ask \"<reason unrelated to Greenhouse>\"` if the problem is unrelated to Greenhouse")
+			"Run `greenhouse axi watch --run "+run.id+" --wait 1m` and repeat it until the run resumes", "Run `posse signal ask \"<reason unrelated to Greenhouse>\"` if the problem is unrelated to Greenhouse")
 	}
 	return nil
 }
