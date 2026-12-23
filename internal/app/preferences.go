@@ -11,10 +11,14 @@ import (
 	"github.com/thanhbinh1905/posse/internal/atomicfile"
 	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/cli"
+	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
 const preferenceWarningBytes = 4 * 1024
+
+// shortenConsent is recorded in place of a quote when a Lead shortens a full layer (#1963).
+const shortenConsent = "standing consent: shorten a full layer without changing a rule"
 
 type preferenceSource struct {
 	Layer   string
@@ -104,6 +108,7 @@ func preferenceSourceObject(source preferenceSource) axi.Object {
 		{Key: "layer", Value: source.Layer},
 		{Key: "path", Value: source.Path},
 		{Key: "status", Value: status},
+		{Key: "revision", Value: noteRevision([]byte(source.Content))},
 		{Key: "content", Value: source.Content},
 	}
 }
@@ -191,7 +196,7 @@ func (s *Service) preferencesSet(ctx *axi.Context, args []string) error {
 
 func (s *Service) setPreferences(ctx *axi.Context, args []string) error {
 	command := "config set preferences"
-	parsed, err := parseArgs(command, args, map[string]flagSpec{"file": {}, "project": {}, "user": {boolean: true}, "user-approved": {}})
+	parsed, err := parseArgs(command, args, map[string]flagSpec{"file": {}, "replaces": {}, "project": {}, "user": {boolean: true}, "user-approved": {}})
 	if err != nil {
 		return err
 	}
@@ -214,31 +219,61 @@ func (s *Service) setPreferences(ctx *axi.Context, args []string) error {
 	if err := s.refuseReadOnlyAgent(ctx.Context, db); err != nil {
 		return err
 	}
-	var project store.Project
-	if !parsed.Bool("user") {
-		project, err = s.preferenceTargetProject(ctx, db, parsed.Flags["project"])
-		if err != nil {
-			return err
-		}
-	}
-	targetPath := preferenceTargetPath(home, project, role)
-	approvalProjectID, err := s.preferenceApprovalProject(ctx.Context, db, project, parsed.Flags["project"], parsed.Flags["user-approved"])
+	current, err := s.preferenceTargetProject(ctx, db, parsed.Flags["project"])
 	if err != nil {
 		return err
 	}
+	project := current
+	if parsed.Bool("user") {
+		project = store.Project{}
+	}
+	targetPath := preferenceTargetPath(home, project, role)
 	contents, err := os.ReadFile(sourcePath)
 	if err != nil {
 		return fmt.Errorf("read preferences source %s: %w", sourcePath, err)
 	}
+	cfg, err := config.Load(home, current.Name)
+	if err != nil {
+		if cfg, err = config.Default(); err != nil {
+			return err
+		}
+	}
+	quote, revision := parsed.Flags["user-approved"], parsed.Flags["replaces"]
+	lock, _, err := lockNote(ctx.Context, home, targetPath, revision)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	original, mode, existed, err := configSnapshot(targetPath)
 	if err != nil {
 		return err
+	}
+	budget, err := noteLayerBudget(home, project, cfg)
+	if err != nil {
+		return err
+	}
+	if quote == "" && revision != "" && budget.Over() && len(contents) < len(original) && strings.TrimSpace(string(contents)) != "" {
+		quote = shortenConsent
+	}
+	approvalProjectID, err := s.preferenceApprovalProject(ctx.Context, db, project, parsed.Flags["project"], quote)
+	if err != nil {
+		return err
+	}
+	if role == "lead" {
+		if err := requireLeadStartupFits(ctx.Context, db, home, project, len(contents)-len(original)); err != nil {
+			return err
+		}
 	}
 	previousPath := ""
 	if existed && len(original) > 0 && string(original) != string(contents) {
 		previousPath = targetPath + ".previous"
 	}
 	if previousPath != "" {
+		if older, err := os.ReadFile(previousPath); err == nil && string(older) != string(original) {
+			if err := os.Rename(previousPath, previousPath+"."+noteRevision(older)); err != nil {
+				return err
+			}
+		}
 		if err := atomicfile.Write(previousPath, original, 0o600); err != nil {
 			return fmt.Errorf("preserve previous preferences %s: %w", previousPath, err)
 		}
@@ -247,13 +282,15 @@ func (s *Service) setPreferences(ctx *axi.Context, args []string) error {
 		return fmt.Errorf("write preferences %s: %w", targetPath, err)
 	}
 	if approvalProjectID != 0 {
-		quote := parsed.Flags["user-approved"]
 		if err := db.RecordConfigApproval(ctx.Context, approvalProjectID, "preferences."+role, "set", targetPath, quote); err != nil {
 			if rollbackErr := restoreConfigFile(targetPath, original, existed, mode); rollbackErr != nil {
 				return errors.Join(err, fmt.Errorf("restore previous preferences: %w", rollbackErr))
 			}
 			return err
 		}
+	}
+	if budget, err = noteLayerBudget(home, project, cfg); err != nil {
+		return err
 	}
 	warnings := []any{}
 	help := "Run `posse config show preferences"
@@ -266,7 +303,10 @@ func (s *Service) setPreferences(ctx *axi.Context, args []string) error {
 		{Key: "role", Value: role},
 		{Key: "file", Value: targetPath},
 		{Key: "bytes", Value: len(contents)},
+		{Key: "revision", Value: noteRevision(contents)},
 		{Key: "approval_recorded", Value: approvalProjectID != 0},
+		{Key: "budget", Value: knowledgeBudgetObject(budget)},
+		{Key: "shorten", Value: budget.shortenSteps()},
 		{Key: "warnings", Value: warnings},
 		{Key: "help", Value: []any{help}},
 	}

@@ -413,6 +413,13 @@ func (s *Service) printLeadInstructions(ctx *axi.Context, db *store.DB, home str
 		{Key: "instructions", Value: instructions},
 		{Key: "pending", Value: pending},
 	}
+	for _, layer := range []store.Project{{}, project} {
+		budget, err := noteLayerBudget(home, layer, cfg)
+		if err != nil {
+			return err
+		}
+		help = append(help, budget.shortenSteps()...)
+	}
 	if len(report.unreachable) > 0 {
 		result = append(result, axi.Field{Key: "unreachable", Value: report.unreachable})
 		help = append(help, "Tell the User: \"I'm the Lead. I can't reach the git server of <repo>, so new Tasks there will wait.\" Everything else works")
