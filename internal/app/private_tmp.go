@@ -17,9 +17,8 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
-// privateTmpPrefix returns the shell text that runs a command under bwrap with
-// directory as its /tmp, after one trial run, or without one on an error.
-// visible lists paths the Worker must reach.
+// privateTmpPrefix tries bwrap once and returns the shell text that runs a command
+// with directory as its /tmp. visible lists paths the Worker must reach.
 func privateTmpPrefix(directory string, visible, mounts []string) (string, error) {
 	const failed = "/tmp is read-only in Workers: %s. %s, then relaunch the Worker"
 	for _, path := range visible {
