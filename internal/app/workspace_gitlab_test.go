@@ -32,6 +32,7 @@ printf '%s\n' "$*" >> "$POSSE_TEST_GLAB_LOG"
 case "$*" in
   *"merge_requests?state=opened"*) if [ -n "${POSSE_TEST_GLAB_LIST:-}" ]; then cat "$POSSE_TEST_GLAB_LIST"; else printf '[]\n'; fi ;;
   *"/approvals"*) printf '{"approved":true,"approvals_left":0}\n' ;;
+  *"/merge_requests/17/discussions?per_page=100"*) cat "$POSSE_TEST_GLAB_DISCUSSIONS" ;;
   *"/merge_requests/17"*) cat "$POSSE_TEST_GLAB_STATE" ;;
   "mr create "*) printf 'https://gitlab.com/group/worker/-/merge_requests/17\n' ;;
   "mr merge "*)
@@ -122,8 +123,27 @@ esac
 		t.Fatalf("worker MR not gated: %#v", f.repos())
 	}
 	writeMR("opened", "success")
+	discussions := filepath.Join(f.root, "discussions.ndjson")
+	if err := os.WriteFile(discussions, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("POSSE_TEST_GLAB_DISCUSSIONS", discussions)
 	if err := f.service.pollProjectPullRequests(context.Background(), f.db, f.project, f.config(), true); err != nil {
 		t.Fatal(err)
+	}
+	if err := os.WriteFile(discussions, []byte(`{"id":"discussion-1","notes":[{"id":41,"type":"DiscussionNote","body":"Please check this line.","created_at":"2030-01-01T00:00:01Z","updated_at":"2030-01-01T00:00:01Z","system":false,"resolvable":false,"noteable_iid":17,"author":{"username":"reviewer"}},{"id":42,"type":"DiscussionNote","body":"Bot output","created_at":"2030-01-01T00:00:02Z","updated_at":"2030-01-01T00:00:02Z","system":false,"resolvable":false,"noteable_iid":17,"author":{"username":"project_7_bot_abc"}},{"id":43,"type":"DiscussionNote","body":"Legacy bot output","created_at":"2030-01-01T00:00:02Z","updated_at":"2030-01-01T00:00:02Z","system":false,"resolvable":false,"noteable_iid":17,"author":{"username":"group_8_bot"}},{"id":44,"type":"DiscussionNote","body":"System event","created_at":"2030-01-01T00:00:03Z","updated_at":"2030-01-01T00:00:03Z","system":true,"resolvable":false,"noteable_iid":17,"author":{"username":"reviewer"}}]}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.service.pollProjectPullRequests(context.Background(), f.db, f.project, f.config(), true); err != nil {
+		t.Fatal(err)
+	}
+	notices, err := f.db.Notices(context.Background(), f.project.ID, true)
+	if err != nil || countNoticeKind(notices, "pr_review_comments") != 1 {
+		t.Fatalf("GitLab discussions raised wrong Notices: %#v err=%v", notices, err)
+	}
+	notice := notices[len(notices)-1]
+	if !strings.Contains(notice.Summary, "reviewer commented: Please check this line.") || strings.Contains(notice.Summary, "Bot output") || strings.Contains(notice.Summary, "Legacy bot output") || strings.Contains(notice.Summary, "System event") || !strings.Contains(notice.DataJSON, "#note_41") {
+		t.Fatalf("GitLab Notice did not use real note fields: %#v", notice)
 	}
 	observation, err := f.db.LatestMemberPRObservation(context.Background(), f.task.ID, "worker")
 	if err != nil || observation.MergedInto != "staging" {
@@ -163,7 +183,7 @@ esac
 	if err := f.service.pollProjectPullRequests(context.Background(), f.db, f.project, f.config(), true); err != nil {
 		t.Fatal(err)
 	}
-	notices, err := f.db.Notices(context.Background(), f.project.ID, true)
+	notices, err = f.db.Notices(context.Background(), f.project.ID, true)
 	if err != nil || countNoticeKind(notices, "pr_merged") != 1 {
 		t.Fatalf("post-merge Notices = %#v err=%v, want one pr_merged Notice", notices, err)
 	}
