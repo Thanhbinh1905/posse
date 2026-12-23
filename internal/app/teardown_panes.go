@@ -460,10 +460,10 @@ func taskAgentMatchesPane(snapshot herdr.Snapshot, project store.Project, task s
 	if nameless == nil || namelessCount != 1 || hasNamedAgent {
 		return false
 	}
-	return namelessAgentMatchesTaskSession(*nameless, task, pane)
+	return namelessAgentMatchesTaskSession(*nameless, project.Name, task, pane)
 }
 
-func namelessAgentMatchesTaskSession(agent herdr.Agent, task store.Task, pane herdr.Pane) bool {
+func namelessAgentMatchesTaskSession(agent herdr.Agent, project string, task store.Task, pane herdr.Pane) bool {
 	expectedKind := sessionref.NormalizeKind(task.AgentSessionKind)
 	if expectedKind == "" || task.PaneID == "" || pane.PaneID != task.PaneID || !pathInside(pane.CWD, task.WorktreePath) {
 		return false
@@ -481,12 +481,12 @@ func namelessAgentMatchesTaskSession(agent herdr.Agent, task store.Task, pane he
 	if sessionref.NormalizeKind(agentKind) != expectedKind {
 		return false
 	}
-	expectedSession := agentSessionID(task.AgentSessionKind, task.AgentSession)
+	expectedSession := task.SanitizeSession(project, task.AgentSessionKind, task.AgentSession)
 	if expectedSession == "" {
 		return false
 	}
-	agentSession := agentSessionID(agentKind, agent.SessionID)
-	paneSession := agentSessionID(agentKind, string(pane.AgentSession))
+	agentSession := task.SanitizeSession(project, agentKind, agent.SessionID)
+	paneSession := task.SanitizeSession(project, agentKind, string(pane.AgentSession))
 	if agentSession != "" && paneSession != "" && agentSession != paneSession {
 		return false
 	}

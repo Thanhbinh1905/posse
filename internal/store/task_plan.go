@@ -12,6 +12,7 @@ import (
 
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/dispatch"
+	"github.com/thanhbinh1905/posse/internal/sessionref"
 )
 
 // The Brief keeps the resolved refs and input digests that cannot be recovered
@@ -58,6 +59,15 @@ func (t Task) AdmittedPlan() (*Plan, error) {
 		}
 	}
 	return plan, nil
+}
+
+// SanitizeSession also accepts sessions a confined Worker keeps in its Task's harness-home.
+func (t Task) SanitizeSession(project, agent, raw string) string {
+	if t.db == nil {
+		return sessionref.Sanitize(agent, raw)
+	}
+	home, _ := filepath.EvalSymlinks(filepath.Dir(t.db.Path)) // an empty home matches no absolute path
+	return sessionref.Sanitize(agent, raw, filepath.Join(home, "projects", project, "tasks", fmt.Sprintf("t%d", t.Seq), "harness-home", "config"))
 }
 
 // AdmittedBrief reads the Brief without opening the selected files and skill assets.

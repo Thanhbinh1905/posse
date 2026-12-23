@@ -111,14 +111,15 @@ func useDefaultSessionRoots(t *testing.T) {
 	}
 }
 
-func TestSanitizeAcceptsOnlySessionsOfAConfinedWorker(t *testing.T) {
+func TestSanitizeAcceptsSessionsOfOnlyTheGivenPrivateConfig(t *testing.T) {
 	useDefaultSessionRoots(t)
-	config := "/srv/posse/projects/shop/tasks/t1/harness-home/config/"
-	if path := config + "sessions/--shop--/session.jsonl"; Sanitize("pi", path) != path || Sanitize("", path) != path || Sanitize("claude", path) != "" {
-		t.Fatal("a confined Pi session must be accepted for Pi only")
+	config := "/srv/posse/projects/shop/tasks/t1/harness-home/config"
+	path := config + "/sessions/--shop--/session.jsonl"
+	if Sanitize("pi", path, config) != path || Sanitize("", path, config) != path || Sanitize("claude", path, config) != "" || Sanitize("pi", path) != "" {
+		t.Fatal("a private Pi session must be accepted for Pi, and only with its config directory")
 	}
-	for _, path := range []string{config + "auth.json", config + "sessions/../auth.json"} {
-		if got := Sanitize("pi", path); got != "" {
+	for _, path := range []string{config + "/auth.json", config + "/sessions/../auth.json", "/srv/posse/projects/shop/tasks/t2/harness-home/config/sessions/s.jsonl"} {
+		if got := Sanitize("pi", path, config); got != "" {
 			t.Errorf("Sanitize(%q) = %q, want empty", path, got)
 		}
 	}

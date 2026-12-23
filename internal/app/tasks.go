@@ -1999,7 +1999,7 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 	prepareChanged := kindChanged || kindConfig.Prepare != ""
 	session := ""
 	sessionOwner := sessionref.NormalizeKind(task.AgentSessionKind)
-	if sessionOwner == "" && sessionref.Sanitize("", task.AgentSession) != "" {
+	if sessionOwner == "" && task.SanitizeSession(project.Name, "", task.AgentSession) != "" {
 		sessionOwner = sessionref.NormalizeKind(taskKind(cfg, task))
 	}
 	worked, err := db.TaskEverWorked(ctx, task.ID)
@@ -2010,7 +2010,7 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 	// An agent reports its session when it starts but persists it only
 	// after a prompt, so a Task that never began working has none to resume.
 	if worked && sessionOwner == sessionref.NormalizeKind(kind) {
-		session = agentSessionID(kind, task.AgentSession)
+		session = task.SanitizeSession(project.Name, kind, task.AgentSession)
 	}
 	startArgs := workerAgentArgs(profile, kindConfig, session)
 	launchIdentity := configuredLaunchIdentity(profileName, profile, kindConfig, startArgs)

@@ -10,8 +10,6 @@ import (
 
 var plainID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$`)
 
-var confinedConfig = regexp.MustCompile(`^/.*/projects/[^/]+/tasks/t[0-9]+/harness-home/config/`)
-
 // NormalizeKind maps harness aliases to the kind Herdr sessions are recorded under.
 func NormalizeKind(kind string) string {
 	switch strings.ToLower(strings.TrimSpace(kind)) {
@@ -25,15 +23,15 @@ func NormalizeKind(kind string) string {
 }
 
 // Sanitize extracts a resumable session reference from Herdr's session value.
-// It accepts plain IDs and paths contained in the named harness's session store.
-func Sanitize(agent, raw string) string {
+// It accepts plain IDs and paths in the named harness's session store, also below configs.
+func Sanitize(agent, raw string, configs ...string) string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" || raw == "null" || raw == "{}" {
 		return ""
 	}
 	var scalar string
 	if json.Unmarshal([]byte(raw), &scalar) == nil {
-		return validReference(agent, scalar)
+		return validReference(agent, scalar, configs)
 	}
 	var value struct {
 		Agent       string `json:"agent"`
@@ -46,7 +44,7 @@ func Sanitize(agent, raw string) string {
 			return ""
 		}
 		for _, candidate := range []string{value.Value, value.SessionID, value.SessionPath} {
-			if reference := validReference(agent, candidate); reference != "" {
+			if reference := validReference(agent, candidate, configs); reference != "" {
 				return reference
 			}
 		}
@@ -55,10 +53,10 @@ func Sanitize(agent, raw string) string {
 	if json.Valid([]byte(raw)) {
 		return ""
 	}
-	return validReference(agent, raw)
+	return validReference(agent, raw, configs)
 }
 
-func validReference(agent, candidate string) string {
+func validReference(agent, candidate string, configs []string) string {
 	candidate = strings.TrimSpace(candidate)
 	if candidate == "" || strings.ContainsAny(candidate, "\x00\r\n") {
 		return ""
@@ -73,15 +71,16 @@ func validReference(agent, candidate string) string {
 	if err != nil {
 		return ""
 	}
-	candidate = filepath.Clean(candidate)
-	for _, root := range sessionDirectories(agent, home) {
-		// A confined Worker keeps its sessions in its Task's private config directory.
-		if private := confinedConfig.FindString(candidate); private != "" {
-			root = filepath.Join(private, filepath.Base(root))
+	roots := sessionDirectories(agent, home)
+	for _, root := range roots {
+		for _, config := range configs {
+			roots = append(roots, filepath.Join(config, filepath.Base(root)))
 		}
-		relative, err := filepath.Rel(root, candidate)
+	}
+	for _, root := range roots {
+		relative, err := filepath.Rel(root, filepath.Clean(candidate))
 		if err == nil && relative != "." && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
-			return candidate
+			return filepath.Clean(candidate)
 		}
 	}
 	return ""

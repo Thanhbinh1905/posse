@@ -145,8 +145,7 @@ type harnessLayout struct {
 	// protected files are copied read-only into the config directory. The
 	// directory has no write rule, so the Worker cannot replace them.
 	protected []string
-	// defaults fills missing protected files that the harness would create.
-	defaults map[string]string
+	defaults  map[string]string // content of protected files the User lacks
 	// seeded files start as a copy of the User's file and stay writable.
 	seeded map[string]func(userHome, userDir string) string
 	// refreshed names top-level keys of a seeded JSON file that every launch
@@ -584,11 +583,9 @@ func readRegularFile(path string, follow bool) ([]byte, error) {
 // of this process's own SQLite connection.
 func ensureRegularFile(path string, create bool) error {
 	if create {
-		file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-		if err == nil {
+		if file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600); err == nil {
 			return file.Close()
-		}
-		if !errors.Is(err, fs.ErrExist) {
+		} else if !errors.Is(err, fs.ErrExist) {
 			return err
 		}
 	}
