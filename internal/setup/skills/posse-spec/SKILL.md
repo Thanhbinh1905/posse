@@ -20,11 +20,11 @@ The input is a lock card with status `done` in `<drafts>/<topic>.md` (`<drafts>`
    - **Testing**: the highest seam and the fewest seams that prove done_when.
    - **Deferred / not-do**: mandatory; carries the lock card's Cut list.
    For a one-way door (schema, public API, file format), propose two structurally different options and let the User choose. Otherwise offer no alternatives.
-   For a large one-way door, offer the `posse-arena` skill instead of the two options.
+   For a large one-way door, run the `posse-arena` skill instead of the two options.
    Done when every section is filled or explicitly empty.
 4. **Approve by area.** The User approves or strikes each area; that is the only review. A strike that changes direction sends the idea back to `posse-sharpen`.
    Done when every remaining area is approved and the User locks the spec; then set the spec status to `done`.
 5. **Publish** the spec as one parent issue labelled `ready-for-agent` with the forge CLI, and record its URL in the draft.
    Done when the issue URL is in the draft.
 
-The User decides the next stage. Offer the `posse-tickets` skill, or Build when the spec is one ticket, in one line; never start a Worker yourself.
+The User decides the next stage. Offer the `posse-tickets` skill, or Build when the spec is one ticket, in one line; never start a Change Worker yourself.

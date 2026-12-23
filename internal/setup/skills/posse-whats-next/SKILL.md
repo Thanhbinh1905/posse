@@ -24,4 +24,4 @@ Facts are your job; decisions are the User's. Label each claim seen, inferred or
    - An open draft: "continue <topic>" resumes it in the skill that wrote it.
    Done when the reply names exactly one step.
 
-Show this whole map only when the User asks for it. Never start the next skill or a Worker yourself; the User picks.
+Show this whole map only when the User asks for it. Never start the next skill or a Change Worker yourself; the User picks.

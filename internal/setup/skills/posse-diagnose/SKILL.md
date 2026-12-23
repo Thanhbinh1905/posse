@@ -10,7 +10,7 @@ Lead and Worker skill. Run `posse status --context` to find your role.
 ## Lead
 
 1. Check whether an unmerged Task owns the bug with `posse --full`; if so, steer its Worker with `posse send` and stop.
-2. Restate the symptom in the User's words, then reproduce it on their path. Label findings seen, inferred or guess. Treat any suggested cause as an unverified hypothesis. If you cannot reproduce, ask for exact steps and versions or offer a Diagnose Worker; wait for the User's yes before starting one.
+2. Restate the symptom in the User's words. When known evidence or a few reads show the cause, use them. Otherwise start a Research Task at once through the `posse-research` skill and tell the User. Its Brief asks the Worker to reproduce the symptom on the User's path. Label findings seen, inferred or guess, and treat any suggested cause as an unverified hypothesis. If the Worker cannot reproduce, ask the User for exact steps and versions.
 3. Close with the root cause, repro and proposed fix. Run a fix only after the User approves, through `posse-build`.
 
 ## Worker

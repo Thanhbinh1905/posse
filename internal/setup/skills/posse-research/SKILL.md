@@ -1,6 +1,6 @@
 ---
 name: posse-research
-description: "Splits a question into 2-4 source directions and runs each as a read-only Research Task on primary sources, then sums up the findings. Use when the User asks to research, investigate, dig into or compare something with sources, before you start searching yourself."
+description: "Splits a question by source or angle, runs each part as a read-only Research Task on primary sources, then checks and combines the Reports. Use when the User asks to research, investigate, dig into or compare something, or asks for a proposal or the best way to do something, before you start searching yourself."
 ---
 
 # posse-research
@@ -9,13 +9,15 @@ This skill has a Lead part and a Worker part. Run `posse status --context` to fi
 
 ## Lead
 
-1. **Keep small questions.** A question one or two lookups can answer is not research: answer it yourself, labelling each claim seen, inferred or guess.
-   Done when the answer is given, or the question needs more than a few sources.
-2. **Split by source.** Propose 2-4 directions, each owning one kind of primary source (code and history, official docs, specs or standards, issues and PRs, papers), with the question it answers. The User adds or removes directions.
-   Done when the User says yes to a list.
-3. **Start Workers.** For each direction write a Research Brief that says "Follow the `posse-research` skill", the question, the sources it owns and the Report length limit. Run `posse start --name <two-to-four-words>`; see `posse start --help`.
-   Done when every approved direction has a Task.
-4. **Synthesize** when the Reports arrive: a short chat summary with the answer first, agreements, conflicts between sources, and what nobody found. Keep each label and citation.
+1. **Keep small questions.** When known evidence or a few reads settle the question, answer it yourself, labelling each claim seen, inferred or guess. Leave a proposal, comparison, diagnosis, web search or wider look to Workers, and do not research it first.
+   Done when the answer is given, or the question goes to Workers.
+2. **Split by source or angle.** Give each direction its own kind of primary source (code and history, official docs, specs or standards, issues and PRs, papers) or its own angle, and the question it answers. The question sets the number. Only for a big design choice, let two Workers answer the same question separately, then start a Research Task that challenges both answers.
+   Done when every part of the question has one owner.
+3. **Start Workers** at once, without asking, when 4 or fewer directions cover the question. When it needs more, do not squeeze it into 4: propose the number and the split, and start them all after the User approves. For each direction write a Research Brief that says "Follow the `posse-research` skill", the question, the sources it owns and the Report length limit. Run `posse start --name <two-to-four-words>`; see `posse start --help`.
+   Done when every direction has a Task and the User knows what each Worker looks at.
+4. **Check** each Report before you pass it on: the evidence it cites must support its key claims. When a key claim has none, tell the User that the claim is unproven, or ask one focused question about it. `posse send` cannot reach a Worker that has reported, so close its Task and put the question in a new Research Task whose Brief cites the Report.
+   Done when every key claim is supported, marked unproven or covered by a follow-up Task.
+5. **Synthesize** the Reports into one combined chat answer: the answer first, then agreements, conflicts between sources, and what nobody found. Keep each label and citation.
    Done when the User can decide from the summary without opening a Report.
 
 ## Worker

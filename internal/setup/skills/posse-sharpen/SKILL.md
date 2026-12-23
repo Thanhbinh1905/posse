@@ -9,7 +9,7 @@ Lead skill. If `posse status --context` says you are a Worker, follow your Brief
 
 The output is a lock card for the Spec stage, not a Worker Brief. Keep it in the draft `<drafts>/<topic>.md` (`<drafts>` is the `pending.drafts` path that `posse up --instructions` prints): a status line (`in-progress`, `done` or `dropped`), then one line per decision. "Continue <topic>" resumes from the draft.
 
-1. **Gate.** Read the input: the chat, or an issue with all its comments (an owner comment may defer it). A complete ready-for-agent spec ticket needs no sharpening; say so and stop. Look up every fact yourself and prototype what is observable; ask the User only for decisions.
+1. **Gate.** Read the input: the chat, or an issue with all its comments (an owner comment may defer it). A complete ready-for-agent spec ticket needs no sharpening; say so and stop. Look up facts that a few reads settle, start Research Tasks through the `posse-research` skill for the rest, and prototype what is observable; ask the User only for decisions.
    Done when you know which lock card fields are still open.
 2. **Name fuzzy terms.** List each word in the input that is vague or that the codebase uses for something else, and pin its meaning as a stated assumption. Ask only when the code does not settle it.
    Done when every term in the lock card has one meaning.
@@ -27,4 +27,4 @@ Ceiling: 3 rounds. At the ceiling never start a fourth: lock what is settled, tu
 
 Drop it: when the idea turns out not worth building, say so with a one-line reason. After the User agrees, set the draft status to `dropped` with that reason and stop.
 
-The User decides the next stage. Offer it in one line, such as the `posse-spec` skill to write a spec; never start a spec or a Worker yourself.
+The User decides the next stage. Offer it in one line, such as the `posse-spec` skill to write a spec; never start a spec or a Change Worker yourself.
