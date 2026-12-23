@@ -37,15 +37,14 @@ func privateTmpPrefix(directory string, visible, mounts []string) (string, error
 	}
 	// bwrap must outlive a harness that handles the same signal, because it
 	// leads the pane's process group. confine.Exec restores the defaults.
-	prefix := "trap '' HUP INT TERM\ncase $SSH_AUTH_SOCK in /tmp/*) posse_agent=$SSH_AUTH_SOCK ;; *) posse_agent= ;; esac\nexec "
+	// An earlier launch could have left a symlink where the agent socket goes.
+	prefix := "trap '' HUP INT TERM\nposse_agent=; case $SSH_AUTH_SOCK in /tmp/*) posse_agent=${SSH_AUTH_SOCK#/tmp/}; rm -rf -- " + shellQuote(directory) + "/\"${posse_agent%%/*}\" ;; esac\nexec "
 	for _, argument := range command {
 		prefix += shellQuote(argument) + " "
 	}
-	agent := shellQuote(filepath.Join(filepath.Dir(directory), "ssh", "agent"))
-	return prefix + `${posse_agent:+--bind-try "$posse_agent" ` + agent + ` --setenv SSH_AUTH_SOCK ` + agent + `} -- `, nil
+	return prefix + `${posse_agent:+--bind-try "$SSH_AUTH_SOCK" "$SSH_AUTH_SOCK"} -- `, nil
 }
 
-// privateTmpRequired reports a missing private /tmp: strict refuses, auto raises one Notice.
 func (s *Service) privateTmpRequired(ctx context.Context, db *store.DB, home string, project store.Project, mode string) error {
 	if _, err := confine.ABI(); err != nil || !s.confinesWorkers(mode) {
 		return nil
@@ -64,9 +63,8 @@ var sshConfigPattern = regexp.MustCompile(`Reading configuration data (\S+)`)
 
 // sshConfigMounts mounts User-owned copies over root's ssh configuration, which
 // the namespace shows as owned by nobody and ssh then refuses.
-func sshConfigMounts(copies string) []string {
+func sshConfigMounts(copies string) (mounts []string) {
 	output, _ := exec.Command("ssh", "-vG", "localhost").CombinedOutput()
-	var mounts []string
 	for _, match := range sshConfigPattern.FindAllStringSubmatch(string(output), -1) {
 		path, err := filepath.EvalSymlinks(match[1])
 		if err != nil || unix.Access(path, unix.W_OK) == nil {

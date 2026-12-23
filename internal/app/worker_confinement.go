@@ -345,6 +345,8 @@ func workerConfinementEnvironment(home, sandbox, scratch, taskHome, kind, mode s
 	prefix, err := privateTmpPrefix(tmpDir, append([]string{home, posse, target}, writable...), sshConfigMounts(sshDir))
 	if err == nil {
 		policy.PrivateTmp = tmpDir
+	} else if _, unavailable := privateTmpPrefix(home, nil, nil); unavailable == nil && mode == "strict" {
+		return nil, cli.Fail("landlock_unavailable", err.Error())
 	}
 	executable, err := createWorkerExecutableAlias(taskHome, command, target)
 	if err != nil {
