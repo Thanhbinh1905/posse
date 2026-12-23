@@ -46,7 +46,7 @@ type Service struct {
 	teardownMu           sync.Mutex
 	teardowns            map[string]chan struct{}
 	unreportedPi         sync.Map // pane ID to the readiness limit Pi missed
-	reopenRefused        sync.Map // Project ID to when each reopen refusal was first seen
+	refused              sync.Map // step and Project ID to when each refusal was first seen
 	taskContainmentSetup func(context.Context, store.Task, string) error
 	checkQueuedBranch    func(context.Context, *store.DB, store.Project, string, []taskMember) error
 	// DetachQueuedLaunch runs each queued Task start in its own session. The
