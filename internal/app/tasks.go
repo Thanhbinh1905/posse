@@ -1387,7 +1387,8 @@ func (s *Service) send(ctx *axi.Context, args []string) (returnErr error) {
 			}
 		}
 	}
-	if task.State == store.StateClosed || task.Merged() || task.Done() && task.Type != "change" {
+	// A sealed Report cannot change, so a close that stopped after sealing is final.
+	if task.State == store.StateClosed || task.Merged() || task.ReportDigest != "" {
 		nextStep := "Create a new Change Task with `posse start - --name <short> < brief.md` to continue the work"
 		message := "Task is closed or merged and has no Worker to instruct"
 		if task.Type == "research" {
@@ -1396,9 +1397,6 @@ func (s *Service) send(ctx *axi.Context, args []string) (returnErr error) {
 			if task.State != store.StateClosed {
 				nextStep = "Run `posse close " + taskIDString(task.Seq) + "` to finish it, then " + researchTaskFollowUpHelp(task)
 			}
-		} else if task.Type == "review" && task.State != store.StateClosed {
-			message = "Review Task has reported and has no Worker to instruct"
-			nextStep = "Run `posse close " + taskIDString(task.Seq) + "` to finish it"
 		}
 		return cli.Fail("message_not_ready", message, nextStep)
 	}
@@ -1440,12 +1438,12 @@ func (s *Service) send(ctx *axi.Context, args []string) (returnErr error) {
 			return paneErr
 		}
 		closed := false
-		if completedChangeTask(task) {
+		if task.Done() {
 			if closed, err = s.workerClosed(ctx.Context, snapshot, task); err != nil {
 				return err
 			}
 		}
-		if !completedChangeTask(task) || found && pane.Agent != "" && !closed {
+		if !task.Done() || found && pane.Agent != "" && !closed {
 			if !found || pane.Agent == "" {
 				err = cli.Fail("worker_exited", "Worker process is not available in its pane")
 			} else {
@@ -1471,7 +1469,7 @@ func (s *Service) send(ctx *axi.Context, args []string) (returnErr error) {
 		if err := s.regenerateProjects(ctx.Context, db); err != nil {
 			return err
 		}
-		if completedChangeTask(task) {
+		if task.Done() {
 			snapshot, err := s.snapshot(ctx.Context)
 			if err != nil {
 				return err
@@ -1604,7 +1602,7 @@ func (s *Service) send(ctx *axi.Context, args []string) (returnErr error) {
 	if delivered {
 		state = "delivered"
 	} else {
-		if (reason == "agent_not_ready" || reason == "worker_exited") && completedChangeTask(task) {
+		if (reason == "agent_not_ready" || reason == "worker_exited") && task.Done() {
 			if closed, err := s.workerClosed(ctx.Context, snapshot, task); err != nil {
 				return err
 			} else if closed {
@@ -1631,13 +1629,6 @@ func (s *Service) send(ctx *axi.Context, args []string) (returnErr error) {
 		help = append(help, "Herdr accepted the prompt; instruction execution is unconfirmed")
 	}
 	return ctx.Print(axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "message", Value: messageID}, {Key: "state", Value: state}, {Key: "reason", Value: reason}, {Key: "help", Value: help}})
-}
-
-// completedChangeTask reports a Change Task whose Worker finished but still
-// accepts follow-ups. Recovery does not restart its Worker; a queued message
-// does.
-func completedChangeTask(task store.Task) bool {
-	return task.Type == "change" && task.Done()
 }
 
 func workerReopeningQueued(task store.Task, messageID int64) axi.Object {
@@ -1960,9 +1951,9 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 		return failure(store.ErrStateRace)
 	}
 	task = current
-	// A completed Change Task keeps its state, so only an explicit relaunch
+	// A done Task keeps its state, so only an explicit relaunch
 	// brings its Worker back for follow-ups.
-	completed := completedChangeTask(task) && !automatic
+	completed := task.Done() && !automatic
 	if !recoverableTask(task) && !completed {
 		return failure(cli.Fail("state_changed", "Task in state "+string(task.State)+" cannot be relaunched"))
 	}
@@ -2360,7 +2351,7 @@ func (s *Service) markRelaunchedWorking(ctx context.Context, db *store.DB, proje
 
 func relaunchBody(task store.Task, gitStateReport string, messages []store.Message, olderPath string) []byte {
 	text := "You were interrupted. Re-read `launch.md`, inspect `git status` and `git log`, continue the Task, and report with `posse signal`.\n"
-	if completedChangeTask(task) {
+	if task.Done() {
 		text = "Your Worker was restarted after this Task was declared done, so that done is no longer current. Re-read `launch.md` and inspect `git status` and `git log`, but do not change the work on your own. If the work is still complete, declare done again; otherwise wait for Lead instructions, which arrive as Posse envelopes.\n"
 	}
 	return relaunchText(text+relaunchSandboxLine(task), gitStateReport, messages, olderPath)

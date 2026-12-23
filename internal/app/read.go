@@ -873,7 +873,7 @@ func (s *Service) taskStatus(ctx *axi.Context, args []string) error {
 		switch {
 		case taskNeedsUser(task):
 			help = append(help, "Relaunch with `posse relaunch "+commandName+"`; the relaunched Worker receives each undeliverable instruction in its relaunch prompt")
-		case task.State == store.StateClosed || task.Merged() || reportedTask(task):
+		case task.State == store.StateClosed || task.Merged() || task.ReportDigest != "":
 			help = append(help, "Create a new Change Task, then resend each undeliverable instruction with `posse send <task> <message>`")
 		default:
 			if hasUndeliverableMessages {

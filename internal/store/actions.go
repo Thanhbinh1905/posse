@@ -88,7 +88,7 @@ func (db *DB) StartAction(ctx context.Context, projectID, taskID int64, command,
 		}
 		if claim.Message != 0 {
 			var eligible bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks t JOIN messages m ON m.task_id=t.id WHERE t.id=? AND t.type='change' AND t.launches=?
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks t JOIN messages m ON m.task_id=t.id WHERE t.id=? AND t.launches=?
  AND `+currentDoneSQL+` AND NOT (`+taskMergedSQL+`) AND m.id=? AND m.status='queued')`, taskID, claim.Launch, claim.Message).Scan(&eligible); err != nil {
 				return err
 			}
