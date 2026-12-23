@@ -5,9 +5,11 @@ package e2e
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
@@ -108,5 +110,36 @@ func TestPRMergeDistinguishesCleanAndProtectedBehindPRs(t *testing.T) {
 	var refreshes int
 	if err := fixture.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM messages WHERE task_id=? AND body LIKE '%is behind%'`, tasks["t3"].ID).Scan(&refreshes); err != nil || refreshes != 1 {
 		t.Fatalf("behind t3 refresh messages = %d, %v; want 1", refreshes, err)
+	}
+
+	// The Worker takes the request and declares done without updating.
+	if err := os.WriteFile(filepath.Join(fixture.root, "pause-fix-commit"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Run(context.Background(), "pane", "report-agent", tasks["t3"].PaneID, "--source", "posse.fake", "--agent", "claude", "--state", "idle"); err != nil {
+		t.Fatal(err)
+	}
+	if !waitForCondition(20*time.Second, func() bool { return !fixture.mustTask(t, "t3").Done() }) {
+		t.Fatal("t3 did not receive the request")
+	}
+	workerEnv := setEnv(fixture.env, "HERDR_PANE_ID", tasks["t3"].PaneID)
+	// Signal is refused while the delivery is still being recorded.
+	worktree := fixture.mustTask(t, "t3").WorktreePath
+	if !waitForCondition(20*time.Second, func() bool {
+		command := exec.Command(fixture.binary, "signal", "done", "Nothing to change", "--pr", "https://github.com/acme/shop/pull/19")
+		command.Dir, command.Env = worktree, workerEnv
+		return command.Run() == nil
+	}) {
+		t.Fatal("t3 Worker could not declare done again")
+	}
+	for range 2 {
+		output := runPosse(t, fixture.binary, fixture.repo, fixture.leadEnv, "merge", "t3", "--execute")
+		if !strings.Contains(output, "outcome: deferred") {
+			t.Fatalf("t3 did not defer after the second done: %s", output)
+		}
+	}
+	var n int
+	if err := fixture.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM messages WHERE task_id=? AND body LIKE '%is behind%'`, tasks["t3"].ID).Scan(&n); err != nil || n != 2 {
+		t.Fatalf("refresh messages after a done without an update = %d; want 2", n)
 	}
 }

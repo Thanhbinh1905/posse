@@ -5,12 +5,13 @@ import (
 	"time"
 )
 
-// QueueMessageOnce queues body for an active Task unless the Task already
-// has a message with the same body.
+// QueueMessageOnce queues body for an active Task unless the same body is
+// still pending, or was delivered after the latest done.
 func (db *DB) QueueMessageOnce(ctx context.Context, taskID int64, body string) error {
 	_, err := db.ExecContext(ctx, `INSERT INTO messages(task_id, body, created_at, status, wait_for_idle)
 SELECT ?, ?, ?, 'queued', 1 WHERE EXISTS(SELECT 1 FROM tasks WHERE id=? AND state='active')
-AND NOT EXISTS(SELECT 1 FROM messages WHERE task_id=? AND body=?)`, taskID, body, time.Now().UnixMilli(), taskID, taskID, body)
+AND NOT EXISTS(SELECT 1 FROM messages WHERE task_id=? AND body=? AND (status NOT IN ('delivered','abandoned_at_teardown')
+OR delivered_at>(SELECT MAX(received_at) FROM events WHERE task_id=? AND kind='done')))`, taskID, body, time.Now().UnixMilli(), taskID, taskID, body, taskID)
 	return err
 }
 
