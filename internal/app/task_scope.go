@@ -30,7 +30,7 @@ const (
 	taskPaneStopGrace    = 3 * time.Second
 )
 
-const taskScopeDegradedNotice = "No systemd --user manager: Teardown stops a Worker only through its pane's process groups. A process the Worker detaches with setsid can outlive its Task, or hold Teardown while it uses the Sandbox."
+const taskScopeDegradedNotice = "No systemd --user manager: Teardown stops a Worker through its pane's process groups and, on Linux, the Task marker in each process's environment. A process that clears its environment can outlive its Task, or hold Teardown while it uses the Sandbox."
 
 func taskScopePrefix(home string) string {
 	sum := sha256.Sum256([]byte(filepath.Clean(home)))
@@ -114,10 +114,11 @@ func processInTask(pid int, home, project string, task store.Task) bool {
 	return err == nil && slices.Contains(strings.Split(string(environ), "\x00"), "POSSE_TASK_ID="+task.ContainmentMarker)
 }
 
-// The pane process groups are the only stop without a user manager, and the
-// one for a Task launched before scopes or a pane Herdr restored.
+// The pane process groups and the Task marker are the only stops without a
+// user manager. Groups also stop pre-scope Tasks and panes Herdr restored.
 func (s *Service) stopTaskProcesses(ctx context.Context, home string, project store.Project, task store.Task) error {
-	if systemdUserManagerReachable(ctx) {
+	scoped := systemdUserManagerReachable(ctx)
+	if scoped {
 		if err := s.stopTaskScope(ctx, project, task, taskScopeUnit(home, project.Name, task.Seq)); err != nil {
 			return err
 		}
@@ -130,6 +131,32 @@ func (s *Service) stopTaskProcesses(ctx context.Context, home string, project st
 		if err := stopPaneProcessGroups(info); err != nil {
 			return err
 		}
+	}
+	if scoped {
+		return nil
+	}
+	return stopMarkedTaskProcesses(home, project.Name, task)
+}
+
+// Processes outside the pane's groups can still write after the shell exits.
+func stopMarkedTaskProcesses(home, project string, task store.Task) error {
+	pids, grace := taskProcessIDs(home, project, task), agentStopGrace
+	for _, signal := range []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL} {
+		for _, pid := range pids {
+			if handle, err := openSandboxProcessHandle(pid); err == nil {
+				if processInTask(pid, home, project, task) { // The pid can have been reused.
+					_ = handle.Signal(signal) // A failure leaves it listed below.
+				}
+				_ = handle.Close()
+			}
+		}
+		for deadline := time.Now().Add(grace); len(pids) > 0 && time.Now().Before(deadline); pids = taskProcessIDs(home, project, task) {
+			time.Sleep(50 * time.Millisecond)
+		}
+		grace = taskScopeStopTimeout
+	}
+	if len(pids) > 0 {
+		return fmt.Errorf("task processes %v did not stop", pids)
 	}
 	return nil
 }
