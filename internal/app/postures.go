@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -69,8 +70,6 @@ func (s *Service) raisePostureNotices(ctx context.Context, db *store.DB, project
 	return errors.Join(failures...)
 }
 
-// raiseHungCommandNotices reports the command that holds a Task, in any state of
-// the Task, once its live process has completed no step for stallAfter.
 func raiseHungCommandNotices(ctx context.Context, db *store.DB, project store.Project, stallAfter time.Duration, now time.Time) error {
 	actions, err := db.Actions(ctx, project.ID)
 	for _, action := range actions {
@@ -80,6 +79,9 @@ func raiseHungCommandNotices(ctx context.Context, db *store.DB, project store.Pr
 		}
 		id, command := noticeTaskID(ctx, db, project.ID, action.TaskID), strings.Replace(action.Command, "teardown", "close", 1)
 		summary := fmt.Sprintf("%s: `posse %s` has been running for %s without progress. Run `posse status %s`; if the command is stuck, end it with `kill %d` and it can run again", id, command, quiet, id, action.ProcessID)
+		if action.ProcessID == os.Getpid() {
+			summary += ". This process is the Posse daemon: after it ends, start it with `posse up --instructions`"
+		}
 		_, raiseErr := db.RaiseNotice(ctx, store.Notice{ProjectID: project.ID, TaskID: action.TaskID, Kind: "task_stuck", Summary: summary, DataJSON: `{"posture":"stalled"}`, CreatedAt: now.UnixMilli()}, fmt.Sprintf("command:%d:%d", action.ID, action.UpdatedAt))
 		err = errors.Join(err, raiseErr)
 	}
