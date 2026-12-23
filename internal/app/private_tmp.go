@@ -38,11 +38,12 @@ func privateTmpPrefix(directory string, visible, mounts []string) (string, error
 	}
 	// bwrap must outlive a harness that handles the same signal, because it
 	// leads the pane's process group. confine.Exec restores the defaults.
-	prefix := "trap '' HUP INT TERM\nexec "
-	for _, argument := range append(command, "--") {
+	prefix := "trap '' HUP INT TERM\ncase $SSH_AUTH_SOCK in /tmp/*) posse_agent=$SSH_AUTH_SOCK ;; *) posse_agent= ;; esac\nexec "
+	for _, argument := range command {
 		prefix += shellQuote(argument) + " "
 	}
-	return prefix, nil
+	agent := shellQuote(filepath.Join(filepath.Dir(directory), "ssh", "agent"))
+	return prefix + `${posse_agent:+--bind-try "$posse_agent" ` + agent + ` --setenv SSH_AUTH_SOCK ` + agent + `} -- `, nil
 }
 
 // privateTmpRequired reports a missing private /tmp: strict refuses, auto raises one Notice.
