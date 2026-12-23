@@ -280,7 +280,7 @@ func (s *Service) upCore(ctx *axi.Context, parsed upArgs) error {
 		return cli.Fail("user_only", "an agent cannot approve `posse up --replace` for the User", takeoverHelp, "A User who sees this in a shell runs `posse up --replace --quote \"<their words>\"`")
 	}
 	if leadSetupFromEnv().PaneID == callerPaneID {
-		return cli.Fail("lead_exists", "`posse up` already opened the agent in this pane", "Run `posse up --instructions` to set up the Lead; a takeover adds `--replace --quote \"<User's words>\"`")
+		return cli.Fail("lead_exists", "`posse up` already opened the agent in this pane")
 	}
 	setup := leadSetup{PaneID: callerPaneID, StartedAt: time.Now().UnixMilli()}
 	var detected detectedProject
@@ -317,7 +317,7 @@ func (s *Service) upCore(ctx *axi.Context, parsed upArgs) error {
 	}
 	lead, running := liveLead(snapshot, project, "")
 	if running && lead.PaneID == callerPaneID && !parsed.Replace {
-		return cli.Fail("lead_exists", fmt.Sprintf("Project %s already has a %s Lead running in this pane", project.Name, lead.Agent), "Run `posse up --instructions` in that agent to set up the Lead again")
+		return cli.Fail("lead_exists", fmt.Sprintf("Project %s already has a %s Lead running in this pane", project.Name, lead.Agent))
 	}
 	cfg, cfgErr := loadConfigOrDefault(home, project.Name)
 	warnConfig(ctx, cfg)

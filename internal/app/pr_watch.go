@@ -31,9 +31,21 @@ type ghPullRequest struct {
 			RequiredStatusCheckContexts []string `json:"requiredStatusCheckContexts"`
 		} `json:"refUpdateRule"`
 	} `json:"baseRef"`
-	Mergeable         string                `json:"mergeable"`
-	MergeStateStatus  string                `json:"mergeStateStatus"`
-	ReviewDecision    string                `json:"reviewDecision"`
+	Mergeable        string                 `json:"mergeable"`
+	MergeStateStatus string                 `json:"mergeStateStatus"`
+	ReviewDecision   string                 `json:"reviewDecision"`
+	Author           struct{ Login string } `json:"author"`
+	Comments         struct {
+		Nodes []reviewComment `json:"nodes"`
+	} `json:"comments"`
+	Reviews struct {
+		Nodes []struct {
+			reviewComment
+			Comments struct {
+				Nodes []reviewComment `json:"nodes"`
+			} `json:"comments"`
+		} `json:"nodes"`
+	} `json:"reviews"`
 	MergeCommit       *struct{ OID string } `json:"mergeCommit"`
 	StatusCheckRollup *struct {
 		State    string `json:"state"`
@@ -48,11 +60,68 @@ type failedCheck struct {
 	URL  string `json:"url"`
 }
 
+type reviewComment struct {
+	ID        string `json:"id"`
+	Body      string `json:"body"`
+	CreatedAt string `json:"createdAt"`
+	URL       string `json:"url"`
+	Author    struct {
+		Login string `json:"login"`
+		Type  string `json:"__typename"`
+	} `json:"author"`
+}
+
+// noCommentsYet is older than any forge time, so the local clock is never compared with one.
+const noCommentsYet = "0001-01-01T00:00:00Z"
+
+type reviewCommentCursor struct {
+	ID  string   `json:"id,omitempty"`
+	At  string   `json:"at,omitempty"`
+	IDs []string `json:"ids,omitempty"`
+}
+
+func advanceReviewCommentCursor(cursor *reviewCommentCursor, comment reviewComment) {
+	if comment.ID == "" {
+		return
+	}
+	at, err := time.Parse(time.RFC3339Nano, comment.CreatedAt)
+	if err != nil {
+		return
+	}
+	previous, err := time.Parse(time.RFC3339Nano, cursor.At)
+	if err != nil || at.After(previous) {
+		*cursor = reviewCommentCursor{ID: comment.ID, At: comment.CreatedAt, IDs: []string{comment.ID}}
+	} else if at.Equal(previous) {
+		cursor.ID = comment.ID
+		cursor.IDs = append(cursor.IDs, comment.ID)
+	}
+}
+
+func reviewCursorAt(cursor reviewCommentCursor) time.Time {
+	at, _ := time.Parse(time.RFC3339Nano, cursor.At)
+	return at
+}
+
+func reviewCommentAfter(comment reviewComment, cursor reviewCommentCursor, seen map[string]bool) bool {
+	at, err := time.Parse(time.RFC3339Nano, comment.CreatedAt)
+	if err != nil {
+		return false
+	}
+	previous, err := time.Parse(time.RFC3339Nano, cursor.At)
+	if err != nil {
+		return false
+	}
+	return at.After(previous) || at.Equal(previous) && !seen[comment.ID]
+}
+
 type checkSnapshot struct {
-	State    string        `json:"state"`
-	Running  bool          `json:"running,omitempty"`
-	NoCI     bool          `json:"no_ci,omitempty"`
-	Failures []failedCheck `json:"failures"`
+	State       string              `json:"state"`
+	LastComment reviewCommentCursor `json:"last_comment,omitempty"`
+	Comments    []reviewComment     `json:"comments,omitempty"`
+	PRAuthor    string              `json:"pr_author,omitempty"`
+	Running     bool                `json:"running,omitempty"`
+	NoCI        bool                `json:"no_ci,omitempty"`
+	Failures    []failedCheck       `json:"failures"`
 }
 
 // watchedPR is one open delivery: a repository Project's Task, or one member
@@ -197,7 +266,7 @@ func (s *Service) observePullRequests(ctx context.Context, db *store.DB, project
 			failures = append(failures, err.Error())
 			continue
 		}
-		fields = append(fields, fmt.Sprintf(`pr%d: pullRequest(number: %d) { url state headRefOid baseRefName baseRef { refUpdateRule { requiredStatusCheckContexts } } mergeable mergeStateStatus reviewDecision mergeCommit { oid }
+		fields = append(fields, fmt.Sprintf(`pr%d: pullRequest(number: %d) { url state headRefOid baseRefName author { login } comments(last: 100) { nodes { id body createdAt url author { login __typename } } } reviews(last: 100) { nodes { id body createdAt: submittedAt url author { login __typename } comments(last: 100) { nodes { id body url author { login __typename } } } } } baseRef { refUpdateRule { requiredStatusCheckContexts } } mergeable mergeStateStatus reviewDecision mergeCommit { oid }
     statusCheckRollup { state contexts(first: 100) { nodes { __typename ... on CheckRun { name status conclusion detailsUrl } ... on StatusContext { context state targetUrl } } } } }`, pr.task.Seq, number))
 	}
 	if len(fields) == 0 {
@@ -305,7 +374,7 @@ func makePRObservation(task store.Task, pull *ghPullRequest, now time.Time) (sto
 		return store.PRObservation{}, errors.New("GitHub response omitted the pull request target branch")
 	}
 	state := strings.ToUpper(pull.State)
-	checks := checkSnapshot{State: "PENDING"}
+	checks := checkSnapshot{State: "PENDING", LastComment: reviewCommentCursor{At: noCommentsYet}}
 	cancelled := false
 	if pull.StatusCheckRollup != nil {
 		switch strings.ToUpper(pull.StatusCheckRollup.State) {
@@ -358,6 +427,18 @@ func makePRObservation(task store.Task, pull *ghPullRequest, now time.Time) (sto
 	if strings.EqualFold(pull.MergeStateStatus, "BEHIND") {
 		mergeable = "BEHIND"
 	}
+	checks.Comments = append(checks.Comments, pull.Comments.Nodes...)
+	for _, review := range pull.Reviews.Nodes {
+		checks.Comments = append(checks.Comments, review.reviewComment)
+		for _, inline := range review.Comments.Nodes {
+			inline.CreatedAt = review.CreatedAt
+			checks.Comments = append(checks.Comments, inline)
+		}
+	}
+	checks.PRAuthor = pull.Author.Login
+	for _, comment := range checks.Comments {
+		advanceReviewCommentCursor(&checks.LastComment, comment)
+	}
 	return store.PRObservation{
 		ProjectID: task.ProjectID, TaskID: task.ID, PRURL: task.PRURL,
 		HeadSHA: pull.HeadRefOID, State: state, Checks: marshalJSON(checks),
@@ -386,8 +467,25 @@ func taskHeadInTarget(ctx context.Context, project store.Project, task store.Tas
 }
 
 func prObservationEffect(project store.Project, task store.Task, current store.PRObservation) store.PRObservationEffect {
+	return prObservationEffectSince(project, task, current, store.PRObservation{})
+}
+
+func prObservationEffectSince(project store.Project, task store.Task, current, previous store.PRObservation) store.PRObservationEffect {
 	effect := store.PRObservationEffect{}
 	checks := decodeChecks(current.Checks)
+	previousCursor := decodeChecks(previous.Checks).LastComment
+	seenAtCursor := map[string]bool{previousCursor.ID: true}
+	for _, id := range previousCursor.IDs {
+		seenAtCursor[id] = true
+	}
+	var newComments []reviewComment
+	if previous.ID != 0 && previousCursor.At != "" {
+		for _, comment := range checks.Comments {
+			if comment.ID != "" && strings.TrimSpace(comment.Body) != "" && reviewCommentAfter(comment, previousCursor, seenAtCursor) && comment.Author.Login != "" && !strings.EqualFold(comment.Author.Login, checks.PRAuthor) && comment.Author.Type == "User" {
+				newComments = append(newComments, comment)
+			}
+		}
+	}
 	addNotice := func(kind, summary string, extra map[string]any) {
 		data := map[string]any{"url": current.PRURL, "head_sha": current.HeadSHA}
 		for key, value := range extra {
@@ -407,6 +505,14 @@ func prObservationEffect(project store.Project, task store.Task, current store.P
 	case "CLOSED":
 		addNotice("pr_closed", task.Title+": pull request closed without merging", nil)
 	case "OPEN":
+		if len(newComments) > 0 {
+			parts := make([]string, 0, len(newComments))
+			for _, comment := range newComments {
+				parts = append(parts, comment.Author.Login+" commented: "+truncate(strings.Join(strings.Fields(comment.Body), " "), 160))
+			}
+			last := newComments[len(newComments)-1]
+			addNotice("pr_review_comments", task.Title+": "+strings.Join(parts, "; "), map[string]any{"comment_id": last.ID, "comment_url": last.URL})
+		}
 		if len(checks.Failures) > 0 && !checks.Running {
 			names := failedCheckNames(checks.Failures)
 			addNotice("pr_checks_failed", task.Title+": required checks failed on "+shortSHA(current.HeadSHA)+": "+names, map[string]any{"checks": checks.Failures})
@@ -440,7 +546,38 @@ func (s *Service) applyPRObservation(ctx context.Context, db *store.DB, project 
 			}
 		}
 	}
-	effect := prObservationEffect(project, pr.task, observation)
+	var previous store.PRObservation
+	if pr.repo == "" {
+		previous, _ = db.LatestPRObservation(ctx, pr.task.ID)
+	} else {
+		previous, _ = db.LatestMemberPRObservation(ctx, pr.task.ID, pr.repo)
+	}
+	currentChecks, previousChecks := decodeChecks(observation.Checks), decodeChecks(previous.Checks)
+	if currentChecks.LastComment.At == "" {
+		if previousChecks.LastComment.At != "" {
+			currentChecks.LastComment = previousChecks.LastComment
+		} else {
+			currentChecks.LastComment.At = time.UnixMilli(observation.ObservedAt).UTC().Truncate(time.Second).Format(time.RFC3339Nano)
+		}
+	}
+	if reviewCursorAt(previousChecks.LastComment).After(reviewCursorAt(currentChecks.LastComment)) {
+		currentChecks.LastComment = previousChecks.LastComment
+	} else if previousChecks.LastComment.At == currentChecks.LastComment.At {
+		seen := make(map[string]bool, len(currentChecks.LastComment.IDs))
+		for _, id := range currentChecks.LastComment.IDs {
+			seen[id] = true
+		}
+		for _, id := range append(previousChecks.LastComment.IDs, previousChecks.LastComment.ID) {
+			if id != "" && !seen[id] {
+				currentChecks.LastComment.IDs = append(currentChecks.LastComment.IDs, id)
+				seen[id] = true
+			}
+		}
+	}
+	observation.Checks = marshalJSON(currentChecks)
+	effect := prObservationEffectSince(project, pr.task, observation, previous)
+	currentChecks.Comments = nil
+	observation.Checks = marshalJSON(currentChecks)
 	if observation.State == "MERGED" && !landed {
 		effect = store.PRObservationEffect{}
 	}

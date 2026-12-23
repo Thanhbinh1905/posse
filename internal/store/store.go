@@ -653,10 +653,6 @@ func (db *DB) CreateTaskWithSequence(ctx context.Context, projectID int64, proje
 	return db.createTaskWithSequence(ctx, projectID, projectName, task, "", 0, occupied, 0)
 }
 
-func (db *DB) CreateTaskWithSequenceAndIntent(ctx context.Context, projectID int64, projectName string, task Task, command string, processID int, occupied func(int) (bool, error)) (int64, int, error) {
-	return db.createTaskWithSequenceAndIntentWithinLimit(ctx, projectID, projectName, task, command, processID, 0, occupied)
-}
-
 func (db *DB) CreateTaskWithSequenceAndIntentWithinLimit(ctx context.Context, projectID int64, projectName string, task Task, command string, processID, maxWorkers int, occupied func(int) (bool, error)) (int64, int, error) {
 	return db.createTaskWithSequenceAndIntentWithinLimit(ctx, projectID, projectName, task, command, processID, maxWorkers, occupied)
 }
@@ -823,23 +819,26 @@ func validateTaskDependenciesTx(ctx context.Context, tx *sql.Tx, projectID int64
 	if len(dependencies) == 0 {
 		return nil
 	}
+	refuse := func(format string, args ...any) error {
+		return &dispatch.BriefError{Field: "after", Reason: fmt.Sprintf(format, args...)}
+	}
 	if taskType == "review" {
-		return fmt.Errorf("review readiness comes from review_of; after is not valid for Review Tasks")
+		return refuse("is not valid for Review Tasks, whose readiness comes from review_of; remove the line")
 	}
 	seen := make(map[int]bool, len(dependencies))
 	for _, dependency := range dependencies {
 		predecessorSequence, parseErr := strconv.Atoi(strings.TrimPrefix(dependency.TaskID, "t"))
 		if parseErr != nil || predecessorSequence < 1 {
-			return fmt.Errorf("invalid Task prerequisite %q", dependency.TaskID)
+			return refuse("invalid Task prerequisite %q; write a Task ID such as t12:landed", dependency.TaskID)
 		}
 		if predecessorSequence == taskSequence {
-			return fmt.Errorf("Task cannot depend on itself")
+			return refuse("Task cannot depend on itself; remove the entry")
 		}
 		if predecessorSequence > taskSequence {
-			return fmt.Errorf("Task prerequisite %s cannot refer to a future Task", dependency.TaskID)
+			return refuse("Task prerequisite %s cannot refer to a future Task; name an earlier Task, such as t12:landed", dependency.TaskID)
 		}
 		if seen[predecessorSequence] {
-			return fmt.Errorf("Task prerequisite %s is duplicated", dependency.TaskID)
+			return refuse("Task prerequisite %s is duplicated; keep one entry", dependency.TaskID)
 		}
 		seen[predecessorSequence] = true
 		var predecessorType string
@@ -848,23 +847,30 @@ func validateTaskDependenciesTx(ctx context.Context, tx *sql.Tx, projectID int64
 		if errors.Is(err, sql.ErrNoRows) && archivedTask(ctx, tx, projectID, predecessorSequence) {
 			continue
 		}
+		if errors.Is(err, sql.ErrNoRows) {
+			return unknownPrerequisite(dependency.TaskID)
+		}
 		if err != nil {
-			return fmt.Errorf("unknown Task prerequisite %s", dependency.TaskID)
+			return fmt.Errorf("read Task prerequisite %s: %w", dependency.TaskID, err)
 		}
 		switch dependency.Milestone {
 		case "reported":
 			if predecessorType != "research" && predecessorType != "review" {
-				return fmt.Errorf("reported prerequisite %s must be a Research or Review Task", dependency.TaskID)
+				return refuse("reported prerequisite %s must be a Research or Review Task; write %[1]s:landed in a Change Brief, or remove the after: entry", dependency.TaskID)
 			}
 		case "landed":
 			if predecessorType != "change" {
-				return fmt.Errorf("landed prerequisite %s must be a Change Task", dependency.TaskID)
+				return refuse("landed prerequisite %s must be a Change Task; write %s:reported", dependency.TaskID, dependency.TaskID)
 			}
 		default:
-			return fmt.Errorf("invalid prerequisite milestone %q", dependency.Milestone)
+			return refuse("invalid prerequisite milestone %q; write reported or landed", dependency.Milestone)
 		}
 	}
 	return nil
+}
+
+func unknownPrerequisite(taskID string) error {
+	return &dispatch.BriefError{Field: "after", Reason: taskID + " is not a Task of this Project; write the ID of an existing Task, such as t12:landed"}
 }
 
 func (db *DB) UnmetTaskDependencies(ctx context.Context, projectID int64, dependencies []dispatch.Dependency) ([]string, error) {
@@ -883,6 +889,9 @@ func (db *DB) TaskDependencyStatus(ctx context.Context, projectID int64, depende
 			FROM tasks t WHERE t.project_id=? AND t.seq=?`, dependency.Milestone, projectID, mustTaskSequence(dependency.TaskID)).Scan(&state, &ready)
 		if errors.Is(err, sql.ErrNoRows) && archivedTask(ctx, db, projectID, mustTaskSequence(dependency.TaskID)) {
 			continue
+		}
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil, unknownPrerequisite(dependency.TaskID)
 		}
 		if err != nil {
 			return nil, nil, fmt.Errorf("read Task prerequisite %s: %w", dependency.TaskID, err)
@@ -972,14 +981,6 @@ type Project struct {
 	DownAt           int64  `toml:"down_at"`
 	CreatedAt        int64  `toml:"created_at"`
 	LastActivityAt   int64  `toml:"last_activity_at"`
-}
-
-func (db *DB) NextTaskLaunch(ctx context.Context, taskID int64) (int, error) {
-	var profile string
-	if err := db.QueryRowContext(ctx, `SELECT profile FROM tasks WHERE id=?`, taskID).Scan(&profile); err != nil {
-		return 0, err
-	}
-	return db.NextTaskLaunchWithIdentity(ctx, taskID, profile, "", false)
 }
 
 // NextTaskLaunchWithIdentity atomically allocates a launch number and records
@@ -1111,13 +1112,6 @@ func (db *DB) BindLead(ctx context.Context, project Project, lead LeadBinding) e
 	return tx.Commit()
 }
 
-func (db *DB) ClearLead(ctx context.Context, projectID int64) error {
-	if _, err := db.ExecContext(ctx, `UPDATE projects SET lead_pane_id='',lead_label='',lead_absent_since=0 WHERE id=?`, projectID); err != nil {
-		return err
-	}
-	return nil
-}
-
 func (db *DB) CreateProject(ctx context.Context, name, root, defaultBranch string) (Project, error) {
 	tx, err := db.beginTxWithRetry(ctx)
 	if err != nil {
@@ -1159,21 +1153,6 @@ func (db *DB) ClearDownProjectLead(ctx context.Context, projectID int64) error {
 
 func (db *DB) SetProjectLead(ctx context.Context, projectID int64, workspaceID, paneID, label string) error {
 	return db.queries.SetProjectLead(ctx, dbgen.SetProjectLeadParams{HerdrWorkspaceID: workspaceID, LeadPaneID: paneID, LeadLabel: label, LastActivityAt: time.Now().UnixMilli(), ID: projectID})
-}
-
-func (db *DB) MoveProject(ctx context.Context, projectID int64, newRoot, defaultBranch string) error {
-	tx, err := db.beginTxWithRetry(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if err := db.queries.WithTx(tx.Tx).MoveProject(ctx, dbgen.MoveProjectParams{Root: newRoot, LastActivityAt: time.Now().UnixMilli(), ID: projectID}); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE members SET default_branch=?, updated_at=? WHERE project_id=? AND path='.'`, defaultBranch, time.Now().UnixMilli(), projectID); err != nil {
-		return err
-	}
-	return tx.Commit()
 }
 
 func (db *DB) ActiveWorkerCount(ctx context.Context, projectID int64) (int, error) {
@@ -1544,19 +1523,6 @@ func (db *DB) QueueInterruptMessage(ctx context.Context, taskID int64, body, tok
 	return messageID, nil
 }
 
-func (db *DB) WithdrawQueuedMessage(ctx context.Context, messageID int64) (Message, bool, error) {
-	result, err := db.ExecContext(ctx, `UPDATE messages SET status='withdrawn' WHERE id=? AND status='queued'`, messageID)
-	if err != nil {
-		return Message{}, false, err
-	}
-	count, err := result.RowsAffected()
-	if err != nil {
-		return Message{}, false, err
-	}
-	message, err := db.MessageByID(ctx, messageID)
-	return message, count == 1, err
-}
-
 // DeliverUndeliverableMessages marks the messages a failed or lost Worker never
 // received as delivered, because a relaunch hands them to its replacement in
 // the relaunch prompt.
@@ -1600,11 +1566,6 @@ WHERE task_id=? AND claim_token=? AND status IN ('claimed','interrupting','submi
 
 func (db *DB) ReleaseMessageClaims(ctx context.Context, taskID int64, token string, exceptID int64) error {
 	_, err := db.ExecContext(ctx, `UPDATE messages SET status='queued',claim_token='',claimed_at=0 WHERE task_id=? AND status='claimed' AND claim_token=? AND (?=0 OR id<>?)`, taskID, token, exceptID, exceptID)
-	return err
-}
-
-func (db *DB) RollbackMessageSubmission(ctx context.Context, messageID int64, token string) error {
-	_, err := db.ExecContext(ctx, `UPDATE messages SET status='queued',delivered_at=0,claim_token='',claimed_at=0 WHERE id=? AND status='submitting' AND claim_token=?`, messageID, token)
 	return err
 }
 
@@ -1977,18 +1938,6 @@ func (db *DB) Task(ctx context.Context, projectID int64, identifier string) (Tas
 	return db.taskWithFacts(ctx, row, err)
 }
 
-func (db *DB) TaskStateBySeq(ctx context.Context, projectID int64, seq int) (Task, error) {
-	row, err := db.queries.TaskStateBySeq(ctx, dbgen.TaskStateBySeqParams{ProjectID: projectID, Seq: int64(seq)})
-	if err != nil {
-		return Task{}, err
-	}
-	return Task{ID: row.ID, ProjectID: row.ProjectID, Seq: int(row.Seq), State: State(row.State)}, nil
-}
-
-func (db *DB) TaskExistsBySeq(ctx context.Context, projectID int64, seq int) (bool, error) {
-	return db.queries.TaskExistsBySeq(ctx, dbgen.TaskExistsBySeqParams{ProjectID: projectID, Seq: int64(seq)})
-}
-
 func (db *DB) TaskByID(ctx context.Context, projectID, id int64) (Task, error) {
 	row, err := db.queries.TaskByID(ctx, dbgen.TaskByIDParams{ProjectID: projectID, ID: id})
 	return db.taskWithFacts(ctx, row, err)
@@ -2183,20 +2132,6 @@ func (db *DB) OpenTasks(ctx context.Context, projectID int64) ([]Task, error) {
 	return tasks, db.loadFacts(ctx, tasks)
 }
 
-// TasksInState reads one state's Tasks from the Project state index, so
-// per-command maintenance does not load the Project's torn-down history.
-func (db *DB) TasksInState(ctx context.Context, projectID int64, state State) ([]Task, error) {
-	rows, err := db.queries.TasksInState(ctx, dbgen.TasksInStateParams{ProjectID: projectID, State: string(state)})
-	if err != nil {
-		return nil, err
-	}
-	tasks := make([]Task, 0, len(rows))
-	for _, row := range rows {
-		tasks = append(tasks, db.taskFromDB(row))
-	}
-	return tasks, db.loadFacts(ctx, tasks)
-}
-
 // TasksWithPaneLabels returns the Project's Tasks, in any state, whose pane
 // label is one of labels. Callers matching live panes read only the Tasks
 // those panes can belong to rather than the Project's whole history.
@@ -2266,21 +2201,6 @@ func (db *DB) QueuedMessageTaskIDs(ctx context.Context, projectID int64) ([]int6
 
 func (db *DB) QueuedTaskIDs(ctx context.Context, projectID int64) ([]int64, error) {
 	return db.queries.QueuedTaskIDs(ctx, projectID)
-}
-
-func (db *DB) MoveQueuedTaskToFront(ctx context.Context, projectID, taskID int64) error {
-	rows, err := db.queries.MoveQueuedTaskToFront(ctx, dbgen.MoveQueuedTaskToFrontParams{ProjectID: projectID, ProjectID_2: projectID, ID: taskID})
-	if err != nil {
-		return err
-	}
-	if rows == 0 {
-		task, err := db.TaskByID(ctx, projectID, taskID)
-		if err != nil {
-			return err
-		}
-		return fmt.Errorf("Task t%d is %s, not queued", task.Seq, task.State)
-	}
-	return nil
 }
 
 func (db *DB) ProjectNeedsPass(ctx context.Context, projectID int64) (bool, error) {
@@ -2490,21 +2410,16 @@ func (db *DB) UpdateProgress(ctx context.Context, taskID int64, worktreeHash str
 	return db.queries.UpdateProgress(ctx, dbgen.UpdateProgressParams{LastWorktreeHash: worktreeHash, LastProgressAt: at, UpdatedAt: at, ID: taskID})
 }
 
-func (db *DB) ResetProgress(ctx context.Context, taskID int64) error {
-	return db.queries.ResetProgress(ctx, dbgen.ResetProgressParams{UpdatedAt: time.Now().UnixMilli(), ID: taskID})
-}
-
 type Notice struct {
-	ID                int64
-	ProjectID         int64
-	TaskID            int64
-	Kind              string
-	Summary           string
-	DataJSON          string
-	CreatedAt         int64
-	DeliveredAt       int64
-	AckedAt           int64
-	CommandNotifiedAt int64
+	ID          int64
+	ProjectID   int64
+	TaskID      int64
+	Kind        string
+	Summary     string
+	DataJSON    string
+	CreatedAt   int64
+	DeliveredAt int64
+	AckedAt     int64
 }
 
 func (db *DB) CreateNotice(ctx context.Context, notice Notice) (int64, error) {
@@ -2519,62 +2434,4 @@ func (db *DB) CreateNotice(ctx context.Context, notice Notice) (int64, error) {
 	return id, nil
 }
 
-// CreateNoticeIfNoneOpen inserts the Notice only when the Project has no
-// unacknowledged Notice of the same kind, in one statement so concurrent
-// processes cannot both insert. It reports whether a row was created.
-func (db *DB) CreateNoticeIfNoneOpen(ctx context.Context, notice Notice) (bool, error) {
-	if notice.DataJSON == "" {
-		notice.DataJSON = "{}"
-	}
-	tx, err := db.beginTxWithRetry(ctx)
-	if err != nil {
-		return false, err
-	}
-	defer tx.Rollback()
-	var exists bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM inbox WHERE project_id=? AND kind=? AND acked_at IS NULL)`, notice.ProjectID, notice.Kind).Scan(&exists); err != nil || exists {
-		return false, err
-	}
-	if err := insertNoticeTx(ctx, tx, notice); err != nil {
-		return false, err
-	}
-	if err := tx.Commit(); err != nil {
-		return false, err
-	}
-	return true, nil
-}
-
 func IsNotFound(err error) bool { return errors.Is(err, sql.ErrNoRows) }
-
-var ErrProjectNotEmpty = errors.New("project has Tasks")
-
-func (db *DB) DeleteEmptyProject(ctx context.Context, projectID int64) error {
-	tx, err := db.beginTxWithRetry(ctx)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	var tasks int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM tasks WHERE project_id=?`, projectID).Scan(&tasks); err != nil {
-		return err
-	}
-	if tasks != 0 {
-		return ErrProjectNotEmpty
-	}
-	if err := deleteProjectReferences(ctx, tx, projectID); err != nil {
-		return err
-	}
-	result, err := tx.ExecContext(ctx, `DELETE FROM projects WHERE id=?`, projectID)
-	if err != nil {
-		return projectReferenceConstraint(err)
-	}
-	if deleted, err := result.RowsAffected(); err != nil {
-		return err
-	} else if deleted == 0 {
-		return sql.ErrNoRows
-	}
-	if err := projectReferenceConstraint(tx.Commit()); err != nil {
-		return err
-	}
-	return nil
-}

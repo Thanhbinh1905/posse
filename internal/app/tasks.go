@@ -98,11 +98,11 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 		return cli.Fail("usage", err.Error(), "Retry with `--name "+workerNameRetrySuggestion(name)+"` (lowercase kebab-case, at most 24 characters), or omit `--name` for an automatic name")
 	}
 	if hasLandedPrerequisite(brief.After) && brief.Type != "change" {
-		return cli.Fail("brief_invalid", "after: landed prerequisites are valid only for Change Tasks")
+		return cli.Fail("brief_invalid", "after: landed prerequisites are valid only for Change Tasks; remove the entry, or in a Research Brief write t12:reported for a Research or Review Task")
 	}
 	unmetDependencies, err := db.UnmetTaskDependencies(ctx.Context, project.ID, brief.After)
 	if err != nil {
-		return cli.Fail("brief_invalid", err.Error())
+		return briefFailure(err)
 	}
 	var excludedTaskID int64
 
@@ -175,7 +175,7 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 		}
 		if reviewed.Type == "research" {
 			if reviewed.ReportKind != "spec" && reviewed.ReportKind != "tickets" {
-				return cli.Fail("brief_invalid", "review_of must identify a Change Task or publication-bound Report")
+				return cli.Fail("brief_invalid", "review_of must identify a Change Task or publication-bound Report; write review_of: t12 with the ID of a Change Task or a spec or tickets Research Task")
 			}
 			if reviewed.State != store.StateClosed {
 				return cli.Fail("brief_invalid", "Report review requires a completed Research Task sealed by Teardown")
@@ -207,7 +207,7 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 			}
 			baseRef = reviewed.Branch
 		} else {
-			return cli.Fail("brief_invalid", "review_of must identify a Change Task or publication-bound Report")
+			return cli.Fail("brief_invalid", "review_of must identify a Change Task or publication-bound Report; write review_of: t12 with the ID of a Change Task or a spec or tickets Research Task")
 		}
 		reviewsTaskID = reviewed.ID
 		reviewedTask = &reviewed
@@ -370,7 +370,7 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 		return cli.Fail("state_changed", "Task sequence changed while its branch was being admitted", "Retry `posse start`; Posse will check the new Task-bound branch before creating the Task").WithRetry(true)
 	}
 	if err != nil {
-		return err
+		return briefFailure(err)
 	}
 	if queued {
 		if err := s.regenerateProjects(ctx.Context, db); err != nil {
@@ -762,6 +762,16 @@ func workerNameRetrySuggestion(name string) string {
 		slug = "task"
 	}
 	return slug + workerRetryNameSuffix
+}
+
+// briefFailure reports a refused Brief field as brief_invalid and keeps every
+// other error as it is.
+func briefFailure(err error) error {
+	var refusal *dispatch.BriefError
+	if errors.As(err, &refusal) {
+		return cli.Fail("brief_invalid", refusal.Error())
+	}
+	return err
 }
 
 func hasLandedPrerequisite(dependencies []dispatch.Dependency) bool {

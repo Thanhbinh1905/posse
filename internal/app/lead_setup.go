@@ -176,7 +176,7 @@ func (s *Service) bindLead(ctx *axi.Context, db *store.DB, home string, project 
 				return leadOutcome{lead: other}, nil
 			}
 		}
-		return leadOutcome{}, cli.Fail("lead_starting", "another agent is setting up the Lead of Project "+project.Name, "Run `posse up --instructions` again in a moment").WithRetry(true)
+		return leadOutcome{}, cli.Fail("lead_starting", "another agent is setting up the Lead of Project "+project.Name).WithRetry(true)
 	}
 	if err != nil {
 		return leadOutcome{}, err
@@ -457,6 +457,6 @@ func printLeadBlocked(ctx *axi.Context, err error) error {
 		{Key: "cause", Value: err.Error()},
 		{Key: "help", Value: append(help,
 			"You are not the Lead yet and must not follow the Lead instructions. Tell the User this cause and its next step in plain words",
-			"Then run `posse up --instructions` again; it makes you the Lead once the cause is gone")},
+			"Then run the same command again; it makes you the Lead once the cause is gone")},
 	})
 }

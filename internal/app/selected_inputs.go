@@ -51,7 +51,7 @@ func freezeSelectedInputs(project store.Project, members []taskMember, selection
 			}
 		}
 		if !filepath.IsLocal(relative) || filepath.Clean(relative) != relative || relative == "." {
-			return nil, fmt.Errorf("input path %q must be a relative exact file path", selection.Path)
+			return nil, fmt.Errorf("input path %q must be a relative exact file path, such as docs/api.md=API contract", selection.Path)
 		}
 		for _, component := range strings.Split(filepath.ToSlash(relative), "/") {
 			if component == ".git" || component == ".posse" || component == "launch.md" || component == "brief.md" {

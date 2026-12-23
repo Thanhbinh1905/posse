@@ -75,7 +75,6 @@ func (launch leadLaunch) withResume(kindName string, kind config.Kind, session s
 	return launch
 }
 
-// restoreWorkers restarts the unfinished Workers that a Herdr restart stopped.
 func (s *Service) restoreWorkers(ctx context.Context, db *store.DB, home string, project store.Project, cfg config.Config, snapshot herdr.Snapshot) error {
 	tasks, err := db.LiveTasks(ctx, project.ID)
 	if err != nil {

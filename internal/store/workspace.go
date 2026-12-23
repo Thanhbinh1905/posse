@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"time"
 )
 
@@ -110,41 +109,6 @@ func (db *DB) CreateWorkspaceProject(ctx context.Context, name, root string, rep
 	}
 	project := Project{ID: id, Name: name, Root: root, Kind: ProjectKindWorkspace, Status: "active", CreatedAt: now, LastActivityAt: now}
 	return project, nil
-}
-
-var ErrDirectoryProjectBusy = errors.New("directory Project has unfinished Tasks")
-
-// ConvertDirectoryProject turns a Directory Project into a repo or workspace
-// Project in place, so its id, name and root stay the same.
-func (db *DB) ConvertDirectoryProject(ctx context.Context, projectID int64, kind, defaultBranch string, repos []ProjectRepo) error {
-	tx, err := db.beginTxWithRetry(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	var unfinished bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks t WHERE t.project_id=? AND t.state<>'closed' AND NOT (`+taskMergedSQL+`) AND NOT (t.type<>'change' AND `+currentDoneSQL+`))`, projectID).Scan(&unfinished); err != nil {
-		return err
-	}
-	if unfinished {
-		return ErrDirectoryProjectBusy
-	}
-	now := time.Now().UnixMilli()
-	result, err := tx.ExecContext(ctx, `UPDATE projects SET kind=?, last_activity_at=? WHERE id=? AND kind=?`, kind, now, projectID, ProjectKindDirectory)
-	if err != nil {
-		return err
-	}
-	if changed, err := result.RowsAffected(); err != nil {
-		return err
-	} else if changed != 1 {
-		return fmt.Errorf("project %d is no longer a Directory Project: %w", projectID, ErrNotFound)
-	}
-	for _, repo := range repos {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO members(project_id, name, path, default_branch, status, created_at, updated_at, origin_host) VALUES (?, ?, ?, ?, 'active', ?, ?, ?)`, projectID, repo.Name, repo.Path, repo.DefaultBranch, now, now, repo.OriginHost); err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
 }
 
 // ProjectRepos lists a Project's members by name, including missing ones.
