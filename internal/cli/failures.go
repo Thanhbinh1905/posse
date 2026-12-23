@@ -33,7 +33,7 @@ var failures = map[string]failure{
 	"merge_needs_approval":       {"I5", "Merge needs User approval", "Ask the User; `posse decide <id> approve --quote \"<User's words>\"` answers a pending Merge Decision"},
 	"discard_needs_quote":        {"I2", "Discard needs the User's words", "Ask the User, then repeat with `--quote`"},
 	"sandbox_exists":             {"I3", "The Task branch is already in use", "Use the existing Sandbox or choose a fresh branch"},
-	"lead_exists":                {"I3", "A Lead already owns the Project or workspace", "Use the Lead pane the error names"},
+	"lead_exists":                {"I3", "A Lead already owns the Project or workspace", "Run `posse up --instructions` in the agent in this pane to set up the Lead; a takeover adds `--replace --quote \"<User's words>\"`"},
 	"skills_unused":              {"I4", "Configured skills have not run", "Invoke each named skill once before done. If a skill does not apply, read it, state why you stopped in the done summary, then repeat `posse signal done`"},
 	"usage":                      {"", "Invalid command arguments", "Run `posse <command> --help` and correct the arguments"},
 	"brief_invalid":              {"", "Invalid Task input", "Correct the named field in the Brief or Report and retry"},
@@ -84,7 +84,7 @@ var failures = map[string]failure{
 	"pr_state_changed":        {"", "The pull request changed state", "Inspect the pull request and Task before continuing"},
 	"publish_invalid":         {"", "Cannot publish these commits", "Remove agent attribution from unpublished commits before retrying"},
 	"state_changed":           {"", "The Task cannot resume in its current state", "Run `posse status <task>` and check the available actions"},
-	"lead_starting":           {"I3", "Lead startup is in progress", "Wait for startup to finish, then run `posse up`"},
+	"lead_starting":           {"I3", "Lead startup is in progress", "Run the same `posse up --instructions` command, with the same flags, again in a moment"},
 	"lead_workspace_conflict": {"I3", "Another Project owns the workspace", "Start the Project in a separate Herdr workspace"},
 	"work_unmerged":           {"I2", "Closing would lose unmerged work", "Preserve the work or ask the User before discarding it"},
 }

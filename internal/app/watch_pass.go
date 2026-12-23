@@ -21,7 +21,7 @@ func (s *Service) watchPass(ctx *axi.Context, args []string) error {
 		return err
 	}
 	if daemon.Running(home) == 0 {
-		return cli.Fail("lead_missing", "no Posse daemon is running to serve the pass", "Run `posse up` to start it, then retry")
+		return cli.Fail("lead_missing", "no Posse daemon is running to serve the pass", "Run `posse up --instructions` to start it, then retry")
 	}
 	if err := daemon.RequestPass(ctx.Context, home, 5*time.Minute); err != nil {
 		return cli.Fail("lead_missing", err.Error(), "Retry once the Posse daemon runs").WithRetry(true)
