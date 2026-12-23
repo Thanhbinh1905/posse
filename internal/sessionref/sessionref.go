@@ -10,6 +10,8 @@ import (
 
 var plainID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$`)
 
+var confinedConfig = regexp.MustCompile(`^/.*/projects/[^/]+/tasks/t[0-9]+/harness-home/config/`)
+
 // NormalizeKind maps harness aliases to the kind Herdr sessions are recorded under.
 func NormalizeKind(kind string) string {
 	switch strings.ToLower(strings.TrimSpace(kind)) {
@@ -71,10 +73,15 @@ func validReference(agent, candidate string) string {
 	if err != nil {
 		return ""
 	}
+	candidate = filepath.Clean(candidate)
 	for _, root := range sessionDirectories(agent, home) {
-		relative, err := filepath.Rel(root, filepath.Clean(candidate))
+		// A confined Worker keeps its sessions in its Task's private config directory.
+		if private := confinedConfig.FindString(candidate); private != "" {
+			root = filepath.Join(private, filepath.Base(root))
+		}
+		relative, err := filepath.Rel(root, candidate)
 		if err == nil && relative != "." && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
-			return filepath.Clean(candidate)
+			return candidate
 		}
 	}
 	return ""

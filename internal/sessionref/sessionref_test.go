@@ -110,3 +110,16 @@ func useDefaultSessionRoots(t *testing.T) {
 		t.Setenv(variable, "")
 	}
 }
+
+func TestSanitizeAcceptsOnlySessionsOfAConfinedWorker(t *testing.T) {
+	useDefaultSessionRoots(t)
+	config := "/srv/posse/projects/shop/tasks/t1/harness-home/config/"
+	if path := config + "sessions/--shop--/session.jsonl"; Sanitize("pi", path) != path || Sanitize("", path) != path || Sanitize("claude", path) != "" {
+		t.Fatal("a confined Pi session must be accepted for Pi only")
+	}
+	for _, path := range []string{config + "auth.json", config + "sessions/../auth.json"} {
+		if got := Sanitize("pi", path); got != "" {
+			t.Errorf("Sanitize(%q) = %q, want empty", path, got)
+		}
+	}
+}
