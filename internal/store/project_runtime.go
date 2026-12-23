@@ -30,12 +30,13 @@ func (db *DB) SetProjectLeadAgent(ctx context.Context, projectID int64, lead Lea
 // session keeps the recorded one for the same kind, since harnesses report
 // their session only after startup. Every reconcile observes the Lead, so an
 // unchanged observation only reads: an upsert takes the write lock even when
-// its WHERE skips the update.
-func (db *DB) ObserveProjectLeadAgent(ctx context.Context, projectID int64, lead LeadAgent) error {
+// its WHERE skips the update. It writes only while project still has the Lead
+// that the observation saw.
+func (db *DB) ObserveProjectLeadAgent(ctx context.Context, project Project, lead LeadAgent) error {
 	if lead.Kind == "" {
 		return nil
 	}
-	recorded, err := db.ProjectLeadAgent(ctx, projectID)
+	recorded, err := db.ProjectLeadAgent(ctx, project.ID)
 	if err != nil {
 		return err
 	}
@@ -44,7 +45,7 @@ func (db *DB) ObserveProjectLeadAgent(ctx context.Context, projectID int64, lead
 	}
 	return db.withBusyTimeout(ctx, reconcileWriteBusyTimeoutMillis, func(conn *sql.Conn) error {
 		_, err := conn.ExecContext(ctx, `UPDATE projects SET lead_session=CASE WHEN ?2<>'' OR ?1<>lead_harness THEN ?2 ELSE lead_session END,lead_harness=?1
- WHERE id=?3 AND (lead_harness<>?1 OR (?2<>'' AND lead_session<>?2))`, lead.Kind, lead.Session, projectID)
+ WHERE id=?3 AND lead_pane_id=?4 AND lead_launches=?5 AND (lead_harness<>?1 OR (?2<>'' AND lead_session<>?2))`, lead.Kind, lead.Session, project.ID, project.LeadPaneID, project.LeadLaunches)
 		return err
 	})
 }

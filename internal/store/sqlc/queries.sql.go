@@ -836,59 +836,6 @@ func (q *Queries) TaskByID(ctx context.Context, arg TaskByIDParams) (Task, error
 	return i, err
 }
 
-const taskByPane = `-- name: TaskByPane :one
-SELECT id, project_id, seq, type, reviews_task_id, title, state, close_reason, profile, harness, model, skills_json, dispatch_rule, autonomy_land, plan_json, plan_revision, queue_priority, branch, worktree_path, herdr_workspace_id, pane_id, pane_label, short_name, agent_name, agent_session, agent_session_kind, agent_server_started_at, agent_status, agent_status_since, agent_absent_since, launches, pr_title, last_worktree_hash, last_progress_at, report_kind, report_digest, report_manifest_json, containment_marker, created_at, updated_at FROM tasks
-WHERE pane_id = ? AND state != 'closed' ORDER BY id DESC LIMIT 1
-`
-
-func (q *Queries) TaskByPane(ctx context.Context, paneID string) (Task, error) {
-	row := q.db.QueryRowContext(ctx, taskByPane, paneID)
-	var i Task
-	err := row.Scan(
-		&i.ID,
-		&i.ProjectID,
-		&i.Seq,
-		&i.Type,
-		&i.ReviewsTaskID,
-		&i.Title,
-		&i.State,
-		&i.CloseReason,
-		&i.Profile,
-		&i.Harness,
-		&i.Model,
-		&i.SkillsJson,
-		&i.DispatchRule,
-		&i.AutonomyMerge,
-		&i.PlanJson,
-		&i.PlanRevision,
-		&i.QueuePriority,
-		&i.Branch,
-		&i.WorktreePath,
-		&i.HerdrWorkspaceID,
-		&i.PaneID,
-		&i.PaneLabel,
-		&i.ShortName,
-		&i.AgentName,
-		&i.AgentSession,
-		&i.AgentSessionKind,
-		&i.AgentServerStartedAt,
-		&i.AgentStatus,
-		&i.AgentStatusSince,
-		&i.AgentAbsentSince,
-		&i.Launches,
-		&i.PrTitle,
-		&i.LastWorktreeHash,
-		&i.LastProgressAt,
-		&i.ReportKind,
-		&i.ReportDigest,
-		&i.ReportManifestJson,
-		&i.ContainmentMarker,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
-}
-
 const taskByWorktree = `-- name: TaskByWorktree :one
 SELECT id, project_id, seq, type, reviews_task_id, title, state, close_reason, profile, harness, model, skills_json, dispatch_rule, autonomy_land, plan_json, plan_revision, queue_priority, branch, worktree_path, herdr_workspace_id, pane_id, pane_label, short_name, agent_name, agent_session, agent_session_kind, agent_server_started_at, agent_status, agent_status_since, agent_absent_since, launches, pr_title, last_worktree_hash, last_progress_at, report_kind, report_digest, report_manifest_json, containment_marker, created_at, updated_at FROM tasks
 WHERE worktree_path = ? AND state != 'closed' ORDER BY id DESC LIMIT 1
@@ -1006,6 +953,75 @@ type TasksParams struct {
 
 func (q *Queries) Tasks(ctx context.Context, arg TasksParams) ([]Task, error) {
 	rows, err := q.db.QueryContext(ctx, tasks, arg.ProjectID, arg.IncludeFinished)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Task{}
+	for rows.Next() {
+		var i Task
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProjectID,
+			&i.Seq,
+			&i.Type,
+			&i.ReviewsTaskID,
+			&i.Title,
+			&i.State,
+			&i.CloseReason,
+			&i.Profile,
+			&i.Harness,
+			&i.Model,
+			&i.SkillsJson,
+			&i.DispatchRule,
+			&i.AutonomyMerge,
+			&i.PlanJson,
+			&i.PlanRevision,
+			&i.QueuePriority,
+			&i.Branch,
+			&i.WorktreePath,
+			&i.HerdrWorkspaceID,
+			&i.PaneID,
+			&i.PaneLabel,
+			&i.ShortName,
+			&i.AgentName,
+			&i.AgentSession,
+			&i.AgentSessionKind,
+			&i.AgentServerStartedAt,
+			&i.AgentStatus,
+			&i.AgentStatusSince,
+			&i.AgentAbsentSince,
+			&i.Launches,
+			&i.PrTitle,
+			&i.LastWorktreeHash,
+			&i.LastProgressAt,
+			&i.ReportKind,
+			&i.ReportDigest,
+			&i.ReportManifestJson,
+			&i.ContainmentMarker,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const tasksByPane = `-- name: TasksByPane :many
+SELECT id, project_id, seq, type, reviews_task_id, title, state, close_reason, profile, harness, model, skills_json, dispatch_rule, autonomy_land, plan_json, plan_revision, queue_priority, branch, worktree_path, herdr_workspace_id, pane_id, pane_label, short_name, agent_name, agent_session, agent_session_kind, agent_server_started_at, agent_status, agent_status_since, agent_absent_since, launches, pr_title, last_worktree_hash, last_progress_at, report_kind, report_digest, report_manifest_json, containment_marker, created_at, updated_at FROM tasks
+WHERE pane_id = ? AND state != 'closed' ORDER BY id DESC
+`
+
+func (q *Queries) TasksByPane(ctx context.Context, paneID string) ([]Task, error) {
+	rows, err := q.db.QueryContext(ctx, tasksByPane, paneID)
 	if err != nil {
 		return nil, err
 	}

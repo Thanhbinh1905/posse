@@ -68,9 +68,9 @@ WHERE project_id = sqlc.arg(project_id) AND (
 SELECT * FROM tasks
 WHERE project_id = ? AND id = ?;
 
--- name: TaskByPane :one
+-- name: TasksByPane :many
 SELECT * FROM tasks
-WHERE pane_id = ? AND state != 'closed' ORDER BY id DESC LIMIT 1;
+WHERE pane_id = ? AND state != 'closed' ORDER BY id DESC;
 
 -- name: SandboxPaths :many
 SELECT t.worktree_path FROM tasks t JOIN projects p ON p.id = t.project_id

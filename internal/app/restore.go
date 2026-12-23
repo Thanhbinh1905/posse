@@ -34,7 +34,7 @@ func observeLeadAgent(ctx context.Context, db *store.DB, project store.Project, 
 			return nil
 		}
 		kind := sessionref.NormalizeKind(pane.Agent)
-		return db.ObserveProjectLeadAgent(ctx, project.ID, store.LeadAgent{Kind: kind, Session: agentSessionID(kind, string(pane.AgentSession))})
+		return db.ObserveProjectLeadAgent(ctx, project, store.LeadAgent{Kind: kind, Session: agentSessionID(kind, string(pane.AgentSession))})
 	}
 	return nil
 }
@@ -94,11 +94,11 @@ func (s *Service) restoreWorkers(ctx context.Context, db *store.DB, home string,
 		running := task.AgentServerStartedAt == snapshot.ServerStartedAt && hasLiveAgent(pane) || task.AgentServerStartedAt == "" && paneAgentRunning(pane)
 		if found && running {
 			unconfined, err := s.taskHarnessUnconfined(ctx, task, pane, cfg.Sandbox.Confine, taskKind(cfg, task))
-			if err != nil {
+			if err != nil && !missingPaneError(err) {
 				failures = errors.Join(failures, fmt.Errorf("restore %s: %w", taskIDString(task.Seq), err))
 				continue
 			}
-			if !unconfined {
+			if err == nil && !unconfined {
 				continue
 			}
 		}

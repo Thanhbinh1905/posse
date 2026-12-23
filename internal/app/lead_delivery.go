@@ -291,7 +291,7 @@ func (s *Service) inPiLeadPane(ctx context.Context, home string) bool {
 	defer db.Close()
 	project, found := s.reopenedLead(ctx, db, paneID)
 	if !found {
-		if project, err = db.ProjectByLeadPane(ctx, paneID); err != nil {
+		if project, err = s.projectByLeadPane(ctx, db, paneID); err != nil {
 			return false
 		}
 	}

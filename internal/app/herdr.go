@@ -581,21 +581,37 @@ func agentStopPaneChanged(paneID string) error {
 	return cli.Fail("harness_unavailable", fmt.Sprintf("the foreground process in pane %s changed while stopping the Worker", paneID), "Preserve the replacement agent, then retry").WithRetry(true)
 }
 
-// paneHasAgentAuthority reports whether Herdr 0.9.1 holds an agent record that
-// rejects agent.start in the pane: a detected agent's, kept after it exits, or
-// a pending launch's, kept for 30 seconds when its agent stops undetected.
+// paneHasAgentAuthority reports whether Herdr 0.9.1 holds an agent record in
+// the pane: a detected agent's, kept after it exits, or a pending launch's,
+// kept for 30 seconds when its agent stops undetected.
 func (s *Service) paneHasAgentAuthority(ctx context.Context, paneID string) bool {
+	active, _ := s.paneAgentRecord(ctx, paneID)
+	return active
+}
+
+// paneRefusesAgentStart also counts the agent name that a pane keeps across a
+// Herdr restart: Herdr rejects agent.start in every named pane.
+func (s *Service) paneRefusesAgentStart(ctx context.Context, paneID string) bool {
+	active, named := s.paneAgentRecord(ctx, paneID)
+	return active || named
+}
+
+func (s *Service) paneAgentRecord(ctx context.Context, paneID string) (active, named bool) {
 	raw, err := s.herdrCall(ctx, "agent.get", map[string]any{"target": paneID})
 	if err != nil {
-		return false
+		return false, false
 	}
 	var response struct {
 		Agent struct {
 			Agent         string `json:"agent"`
+			Name          string `json:"name"`
 			LaunchPending bool   `json:"launch_pending"`
 		} `json:"agent"`
 	}
-	return json.Unmarshal(raw, &response) == nil && (response.Agent.Agent != "" || response.Agent.LaunchPending)
+	if json.Unmarshal(raw, &response) != nil {
+		return false, false
+	}
+	return response.Agent.Agent != "" || response.Agent.LaunchPending, response.Agent.Name != ""
 }
 
 func (s *Service) paneAgentAuthority(ctx context.Context, paneID, expectedKind string) (string, uint64, bool) {
