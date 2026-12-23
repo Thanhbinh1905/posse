@@ -53,7 +53,7 @@ func (s *Service) workerConfinementRequired(ctx context.Context, db *store.DB, h
 	if abi < confine.SignalABI && s.confinesWorkers(mode) {
 		_, _ = db.RaiseNotice(ctx, store.Notice{ProjectID: project.ID, Kind: "signals_not_covered", Summary: fmt.Sprintf("Workers can stop programs outside their Task: this kernel has Landlock ABI %d, and limiting signals needs ABI %d (Linux 6.12)", abi, confine.SignalABI), DataJSON: `{}`, CreatedAt: currentTime()}, "signals_not_covered")
 	}
-	return s.privateTmpRequired(ctx, db, home, project, mode)
+	return s.privateTmpPreflight(home, project, mode)
 }
 
 // confinesWorkers is false for the fake harnesses of an E2E binary in auto
@@ -342,11 +342,9 @@ func workerConfinementEnvironment(home, sandbox, scratch, taskHome, kind, mode s
 	if err != nil {
 		return nil, fmt.Errorf("resolve %s for Worker confinement: %w", command, err)
 	}
-	prefix, err := privateTmpPrefix(tmpDir, append([]string{home, posse, target}, writable...), sshConfigMounts(sshDir))
-	if err == nil {
+	prefix, tmpFailure := privateTmpPrefix(tmpDir, append([]string{home, posse, target}, writable...), sshConfigMounts(sshDir))
+	if tmpFailure == "" {
 		policy.PrivateTmp = tmpDir
-	} else if _, unavailable := privateTmpPrefix(home, nil, nil); unavailable == nil && mode == "strict" {
-		return nil, cli.Fail("landlock_unavailable", err.Error())
 	}
 	executable, err := createWorkerExecutableAlias(taskHome, command, target)
 	if err != nil {
@@ -369,6 +367,7 @@ func workerConfinementEnvironment(home, sandbox, scratch, taskHome, kind, mode s
 		"GOTELEMETRY":      "off",
 		"GOCACHE":          cache,
 		"GOMODCACHE":       modCache,
+		privateTmpError:    tmpFailure,
 	}
 	for key, value := range workerGitConfigEnvironment() {
 		env[key] = value

@@ -552,6 +552,7 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 		gitRoot = ""
 	}
 	workerEnv, err := s.workerLaunchEnvironment(home, worktreePath, scratchPath, taskHome, kind, "", cfg.Sandbox.Confine, project.ID, workerGitRepositories(worktreePath, gitRoot, project.HasMembers(), members))
+	err = requirePrivateTmp(ctx.Context, db, project.ID, cfg.Sandbox.Confine, workerEnv, err)
 	if err != nil {
 		_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, err.Error())
 		return err
@@ -2269,6 +2270,7 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 		gitRepositories = []workerGitRepository{{sandbox: task.WorktreePath, root: taskRepositoryRoot(project, task)}}
 	}
 	workerEnv, err := s.workerLaunchEnvironment(home, task.WorktreePath, scratchPath, filepath.Dir(relaunchPath), kind, session, cfg.Sandbox.Confine, project.ID, gitRepositories)
+	err = requirePrivateTmp(ctx, db, project.ID, cfg.Sandbox.Confine, workerEnv, err)
 	if err != nil {
 		return failure(err)
 	}

@@ -19,11 +19,11 @@ import (
 
 // privateTmpPrefix tries bwrap once and returns the shell text that runs a command
 // with directory as its /tmp. visible lists paths the Worker must reach.
-func privateTmpPrefix(directory string, visible, mounts []string) (string, error) {
+func privateTmpPrefix(directory string, visible, mounts []string) (prefix, failure string) {
 	const failed = "/tmp is read-only in Workers: %s. %s, then relaunch the Worker"
 	for _, path := range visible {
 		if pathWithin("/tmp", path) {
-			return "exec ", fmt.Errorf(failed, "a private /tmp would hide "+path, "Move it out of /tmp")
+			return "exec ", fmt.Sprintf(failed, "a private /tmp would hide "+path, "Move it out of /tmp")
 		}
 	}
 	// Ubuntu's AppArmor profile lets only this path create the namespace.
@@ -33,29 +33,53 @@ func privateTmpPrefix(directory string, visible, mounts []string) (string, error
 	}
 	command := append([]string{bwrap, "--dev-bind", "/", "/", "--bind", directory, "/tmp"}, mounts...)
 	if output, err := exec.Command(bwrap, append(command[1:], "--", "true")...).CombinedOutput(); err != nil {
-		return "exec ", fmt.Errorf(failed, strings.TrimSpace(fmt.Sprint(err, " ", string(output))), "Install the bubblewrap package and allow bwrap to create user namespaces")
+		return "exec ", fmt.Sprintf(failed, strings.TrimSpace(fmt.Sprint(err, " ", string(output))), "Install the bubblewrap package and allow bwrap to create user namespaces")
 	}
-	// bwrap must outlive a harness that handles the same signal, because it
-	// leads the pane's process group. confine.Exec restores the defaults.
-	// An earlier launch could have left a symlink where the agent socket goes.
-	prefix := "trap '' HUP INT TERM\nposse_agent=; case $SSH_AUTH_SOCK in /tmp/*) posse_agent=${SSH_AUTH_SOCK#/tmp/}; rm -rf -- " + shellQuote(directory) + "/\"${posse_agent%%/*}\" ;; esac\nexec "
+	prefix = fmt.Sprintf(privateTmpScript, shellQuote(directory))
 	for _, argument := range command {
 		prefix += shellQuote(argument) + " "
 	}
-	return prefix + `${posse_agent:+--bind-try "$SSH_AUTH_SOCK" "$SSH_AUTH_SOCK"} -- `, nil
+	return prefix + `${posse_agent:+--bind-try "$posse_agent" "$posse_agent"} -- `, ""
 }
 
-func (s *Service) privateTmpRequired(ctx context.Context, db *store.DB, home string, project store.Project, mode string) error {
-	if _, err := confine.ABI(); err != nil || !s.confinesWorkers(mode) {
+// bwrap must outlive a harness that handles the same signal, because it leads
+// the pane's process group. confine.Exec restores the defaults.
+// Herdr sets SSH_AUTH_SOCK to a symlink to the agent's socket. A socket in /tmp
+// gets a mount point, unless the Worker left a symlink or a directory there.
+const privateTmpScript = `trap '' HUP INT TERM
+posse_agent=$(readlink -f -- "$SSH_AUTH_SOCK" 2>/dev/null)
+[ -S "$posse_agent" ] || posse_agent=
+case "$SSH_AUTH_SOCK $posse_agent" in /tmp/*" /"* | *" /tmp/"*) export SSH_AUTH_SOCK="$posse_agent" ;; esac
+posse_mount=%s/${posse_agent#/tmp/}
+case $posse_agent in /tmp/*) { [ "$(readlink -m -- "$posse_mount")" = "$posse_mount" ] && mkdir -p -- "${posse_mount%%/*}" && touch -- "$posse_mount" && [ -f "$posse_mount" ]; } 2>/dev/null || posse_agent= ;;
+*) posse_agent= ;; esac
+exec `
+
+// privateTmpPreflight lets strict refuse before Posse changes the Task.
+func (s *Service) privateTmpPreflight(home string, project store.Project, mode string) error {
+	if mode != "strict" || !s.confinesWorkers(mode) {
 		return nil
 	}
 	posse, _ := os.Executable()
-	_, err := privateTmpPrefix(home, []string{home, project.Root, posse, os.Getenv("GOMODCACHE")}, nil)
-	if err != nil && mode == "strict" {
-		return cli.Fail("landlock_unavailable", err.Error())
-	} else if err != nil {
-		_, _ = db.RaiseNotice(ctx, store.Notice{ProjectID: project.ID, Kind: "private_tmp_unavailable", Summary: err.Error(), DataJSON: `{}`, CreatedAt: currentTime()}, "private_tmp_unavailable")
+	if _, failure := privateTmpPrefix(home, []string{home, project.Root, posse, os.Getenv("GOMODCACHE")}, nil); failure != "" {
+		return cli.Fail("landlock_unavailable", failure)
 	}
+	return nil
+}
+
+const privateTmpError = "POSSE_PRIVATE_TMP_ERROR" // requirePrivateTmp removes it
+
+// requirePrivateTmp checks the result of workerLaunchEnvironment. Without a
+// private /tmp, strict refuses the launch and auto raises one Notice.
+func requirePrivateTmp(ctx context.Context, db *store.DB, projectID int64, mode string, env map[string]string, launchErr error) error {
+	failure := env[privateTmpError]
+	delete(env, privateTmpError)
+	if _, err := confine.ABI(); err != nil || failure == "" {
+		return launchErr
+	} else if mode == "strict" {
+		return cli.Fail("landlock_unavailable", failure)
+	}
+	_, _ = db.RaiseNotice(ctx, store.Notice{ProjectID: projectID, Kind: "private_tmp_unavailable", Summary: failure, DataJSON: `{}`, CreatedAt: currentTime()}, "private_tmp_unavailable")
 	return nil
 }
 
@@ -87,7 +111,7 @@ func (s *Service) refuseTmpPaths(home, mode, brief string) error {
 		if _, err := os.Stat(path); err != nil || !s.confinesWorkers(mode) {
 			continue
 		}
-		if _, err := privateTmpPrefix(home, []string{home}, nil); err == nil {
+		if _, failure := privateTmpPrefix(home, []string{home}, nil); failure == "" {
 			return cli.Fail("brief_invalid", "The Brief names "+path+", but the Worker has its own /tmp and cannot read it", "Move the file out of /tmp and name the new path")
 		}
 	}
