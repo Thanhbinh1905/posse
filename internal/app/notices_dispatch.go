@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/config"
@@ -106,7 +107,8 @@ func (s *Service) deliverQueuedMessagesWithConfig(ctx context.Context, db *store
 	return nil
 }
 
-const reopenAttempts = 3
+// reopenWait is shorter than the default stall_after, whose Notice names no cause.
+const reopenAttempts, reopenWait = 3, 5 * time.Minute
 
 // workerClosed reports a Task whose pane is gone or holds only its shell. Herdr
 // can still name the agent of a pane after its process exits.
@@ -166,13 +168,25 @@ func (s *Service) reopenDoneWorkers(ctx context.Context, db *store.DB, home stri
 		cause := errors.New("every attempt was interrupted")
 		if failures < reopenAttempts {
 			_, cause = s.relaunchTaskAttempt(ctx, db, home, project, cfg, task, "", false, 0, messageID)
-			if cause == nil || ctx.Err() != nil || errors.Is(cause, store.ErrStateRace) || cli.Is(cause, "intent_active", "store_busy", "state_changed") {
+			if cause == nil || ctx.Err() != nil {
 				continue
 			}
-			// A refusal before the relaunch began records no attempt. Only store
-			// contention clears without a person.
+			// A refusal that clears by itself is quiet while the message or the command in its way is this recent.
+			message, err := db.OldestQueuedMessage(ctx, task.ID)
+			if err != nil && !store.IsNotFound(err) {
+				return err
+			}
+			action, err := db.ActionByTask(ctx, task.ID)
+			if err != nil && !store.IsNotFound(err) {
+				return err
+			}
+			recent := currentTime()-max(message.CreatedAt, action.UpdatedAt) < reopenWait.Milliseconds()
+			if recent && (errors.Is(cause, store.ErrStateRace) || cli.Is(cause, "intent_active", "store_busy", "state_changed")) {
+				continue
+			}
+			// A refusal before the relaunch began records no attempt.
 			_, failed, err := db.ReopenAttempts(ctx, task.ID)
-			if store.IsNotFound(err) || err == nil && (failed == failures && store.IsOnlyBusy(cause) || failed > failures && failed < reopenAttempts) {
+			if store.IsNotFound(err) || err == nil && (failed == failures && recent && store.IsOnlyBusy(cause) || failed > failures && failed < reopenAttempts) {
 				continue
 			}
 			if err != nil {
