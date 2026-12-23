@@ -92,12 +92,12 @@ func TestRealPiWorkerKeepsItsConversation(t *testing.T) {
 	f.server = startServer(t, f.client)
 	f.leadEnv = f.userPaneEnv(f.upInNewWorkspace(t))
 	ensureFixtureDaemon(t, f.binary, f.repo, f.leadEnv)
-	// posse up can fail to restore the Worker (#1985), so the User relaunches it.
 	if !waitForCondition(60*time.Second, func() bool {
-		_, err := runPosseAllowFailure(f, f.repo, f.leadEnv, "relaunch", "t1")
-		return err == nil
+		restored := f.task(t, "t1")
+		pane, found := findPane(f.snapshot(t), restored.PaneID, "")
+		return restored.Launches == 3 && found && pane.Agent == "pi"
 	}) {
-		t.Fatal("the Worker did not come back after the Herdr restart")
+		t.Fatal("posse up did not restore the Worker after the Herdr restart")
 	}
 	message("after a Herdr restart", "MARK-THREE")
 
