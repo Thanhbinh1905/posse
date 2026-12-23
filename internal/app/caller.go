@@ -2,8 +2,10 @@ package app
 
 import (
 	"context"
+	"database/sql"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -51,6 +53,54 @@ func callerEvidence() (panes []string, agent bool) {
 	return panes, agent
 }
 
+// callerPanes returns the ids of the pane this process runs in, the current id
+// first. Herdr gives a moved pane a new id and still resolves the old one, which
+// its processes keep in HERDR_PANE_ID, so the pane whose shell this process
+// descends from decides. A detached process has only its inherited ids.
+func (s *Service) callerPanes(ctx context.Context, inherited []string) (panes []string, verified bool) {
+	first := slices.IndexFunc(inherited, func(pane string) bool { return pane != "" })
+	if first < 0 || s.Herdr == nil {
+		return inherited, false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	ancestry := map[int]bool{os.Getpid(): true}
+	for _, process := range processAncestors(procRoot, os.Getpid()) {
+		ancestry[process.pid] = true
+	}
+	named, err := s.paneProcesses(ctx, inherited[first])
+	if err == nil && named.PaneID != "" && ancestry[named.ShellPID] {
+		return []string{named.PaneID, inherited[first]}, true
+	}
+	if snapshot, err := s.Herdr.Snapshot(ctx); err == nil {
+		for _, pane := range snapshot.Panes {
+			if info, err := s.paneProcesses(ctx, pane.PaneID); err == nil && ancestry[info.ShellPID] {
+				return []string{pane.PaneID}, true
+			}
+		}
+	}
+	return inherited, false
+}
+
+func (s *Service) callerPane(ctx context.Context) string {
+	panes, _ := s.callerPanes(ctx, []string{os.Getenv("HERDR_PANE_ID")})
+	return panes[0]
+}
+
+func (s *Service) callerTask(ctx context.Context, db *store.DB) (task store.Task, err error) {
+	err = sql.ErrNoRows
+	panes, _ := s.callerPanes(ctx, []string{os.Getenv("HERDR_PANE_ID")})
+	for _, pane := range panes {
+		if pane == "" {
+			continue
+		}
+		if task, err = db.TaskByPane(ctx, pane); !store.IsNotFound(err) {
+			return task, err
+		}
+	}
+	return task, err
+}
+
 func plainShellPane(snapshot herdr.Snapshot, paneID string) bool {
 	for _, pane := range snapshot.Panes {
 		if pane.PaneID == paneID {
@@ -62,8 +112,12 @@ func plainShellPane(snapshot herdr.Snapshot, paneID string) bool {
 
 // typedInShell reports whether every sign says that a person typed this command
 // in a shell pane. Missing evidence counts as an agent.
-func typedInShell(snapshot herdr.Snapshot) bool {
+func (s *Service) typedInShell(ctx context.Context, snapshot herdr.Snapshot) bool {
 	panes, agent := callerEvidence()
+	panes, verified := s.callerPanes(ctx, panes)
+	if verified {
+		panes = panes[:1]
+	}
 	for _, pane := range panes {
 		agent = agent || pane != "" && !plainShellPane(snapshot, pane)
 	}
@@ -72,6 +126,7 @@ func typedInShell(snapshot herdr.Snapshot) bool {
 
 func (s *Service) configCaller(ctx context.Context, db *store.DB) caller {
 	panes, agent := callerEvidence()
+	panes, verified := s.callerPanes(ctx, panes)
 	var lead caller
 	var unboundPane string
 	for _, pane := range panes {
@@ -86,6 +141,9 @@ func (s *Service) configCaller(ctx context.Context, db *store.DB) caller {
 		}
 		if project, err := db.ProjectByLeadPane(ctx, pane); err == nil && lead.role == "" {
 			lead = caller{role: "lead", projectID: project.ID, paneID: pane}
+			if verified {
+				lead.paneID = panes[0]
+			}
 		}
 	}
 	if lead.role != "" {

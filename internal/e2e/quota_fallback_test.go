@@ -34,6 +34,24 @@ func TestClaudeSessionLimitFallsBackToAnotherProfile(t *testing.T) {
 	runQuotaFallback(t, "claude", "quota-primary", "codex", "You've hit your session limit · resets 7pm", "7pm")
 }
 
+func TestClaudeAccountLimitKeepsTheWorker(t *testing.T) {
+	t.Parallel()
+	fixture := newQuotaFixture(t, [][2]string{{"profiles.primary.harness", "claude"}, {"profiles.primary.model", "quota-primary"}, {"profiles.backup.harness", "claude"}, {"profiles.primary.fallback", "backup"}, {"stall_after", "3s"}, {"idle_after", "3s"}})
+	task := fixture.start(t)
+	fixture.waitNotice(t, "task_quota")
+	time.Sleep(4 * time.Second) // long enough for a stalled or idle Notice
+	runWatchPass(t, fixture.base.binary, fixture.base.repo, fixture.base.leadEnv)
+	notices, kept := noticesForTask(t, fixture.base, task.ID), fixture.base.mustTask(t, "t1")
+	if len(notices) != 1 || kept.Launches != 1 || kept.PaneID != task.PaneID || strings.Contains(notices[0].Summary, "trust") || !strings.Contains(notices[0].Summary, "resets 7pm") || !strings.Contains(notices[0].Summary, "`posse relaunch t1`") {
+		t.Fatalf("account limit: launches=%d pane=%s, was %s, notices=%#v", kept.Launches, kept.PaneID, task.PaneID, notices)
+	}
+	t.Log(notices[0].Summary)
+	runPosse(t, fixture.base.binary, fixture.base.repo, fixture.base.leadEnv, "relaunch", "t1")
+	if current := fixture.base.mustTask(t, "t1"); current.Launches != 2 || legacyState(current) != stateWorking {
+		t.Fatalf("relaunch from the kept pane: launches=%d state=%s", current.Launches, current.State)
+	}
+}
+
 func TestPiUsageLimitFallsBackToAnotherProfile(t *testing.T) {
 	t.Parallel()
 	runQuotaFallback(t, "pi", "quota-primary", "claude", "You have hit your ChatGPT usage limit (plus plan). Try again in ~158 min.", "~158 min")
@@ -162,7 +180,7 @@ func TestClaudeQuotaFallbackPreparesSandboxBeforeRelaunch(t *testing.T) {
 	t.Parallel()
 	fixture := newQuotaFixture(t, [][2]string{
 		{"profiles.primary.harness", "claude"},
-		{"profiles.primary.model", "quota-primary"},
+		{"profiles.primary.model", "quota-opus"},
 		{"profiles.backup.harness", "claude"},
 		{"profiles.backup.model", "quota-dialog"},
 		{"profiles.primary.fallback", "backup"},
@@ -267,9 +285,9 @@ func TestQuotaExhaustionWithoutFallbackRaisesNoticeOnly(t *testing.T) {
 	// The backup Profile also runs out, and it names no fallback.
 	fixture := newQuotaFixture(t, [][2]string{
 		{"profiles.primary.harness", "claude"},
-		{"profiles.primary.model", "quota-primary"},
+		{"profiles.primary.model", "quota-opus"},
 		{"profiles.backup.harness", "claude"},
-		{"profiles.backup.model", "quota-primary"},
+		{"profiles.backup.model", "quota-opus"},
 		{"profiles.primary.fallback", "backup"},
 	})
 	task := fixture.start(t)
@@ -358,14 +376,16 @@ case "$*" in
 esac
 report working
 case " $* " in
-  *" quota-primary "*|*" quota-silent "*)
+  *" quota-primary "*|*" quota-silent "*|*" quota-opus "*)
     printf 'work before the quota ran out\n' > quota-work.txt
     printf 'primary %[1]s %%s\n' "$PWD" >> "$POSSE_TEST_ROOT/quota.log"
     attempt=$(grep -c '^primary ' "$POSSE_TEST_ROOT/quota.log")
     while [ ! -e "$POSSE_TEST_ROOT/emit-quota-$attempt" ]; do sleep 0.02; done
     # A quota-silent harness never reports the end of its turn.
     case " $* " in *" quota-silent "*) ;; *) report idle ;; esac
-    "$POSSE_E2E_POSSE_BIN" _event %[2]s %[3]s %[4]s >> "$POSSE_TEST_ROOT/ingest.log" 2>&1
+    payload=%[4]s
+    case " $* " in *" quota-opus "*) payload=$(printf '%%s' "$payload" | sed 's/session limit/Opus limit/') ;; esac
+    "$POSSE_E2E_POSSE_BIN" _event %[2]s %[3]s "$payload" >> "$POSSE_TEST_ROOT/ingest.log" 2>&1
     ;;
   *)
     if [ -f quota-work.txt ]; then found='found work'; else found='missing work'; fi

@@ -291,10 +291,8 @@ func (s *Service) projectForCWD(ctx context.Context, db *store.DB) (store.Projec
 	if err != nil || found {
 		return project, err
 	}
-	if paneID := os.Getenv("HERDR_PANE_ID"); paneID != "" {
-		if task, taskErr := db.TaskByPane(ctx, paneID); taskErr == nil {
-			return db.ProjectByID(ctx, task.ProjectID)
-		}
+	if task, taskErr := s.callerTask(ctx, db); taskErr == nil {
+		return db.ProjectByID(ctx, task.ProjectID)
 	}
 	if project, found, err := s.projectForHomeFolder(ctx, db, dir); err != nil || found {
 		return project, err

@@ -280,7 +280,7 @@ func (s *Service) piLead(ctx *axi.Context, args []string) error {
 }
 
 func (s *Service) inPiLeadPane(ctx context.Context, home string) bool {
-	paneID := os.Getenv("HERDR_PANE_ID")
+	paneID := s.callerPane(ctx)
 	if paneID == "" {
 		return false
 	}
