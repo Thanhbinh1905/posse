@@ -102,7 +102,7 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 	}
 	unmetDependencies, err := db.UnmetTaskDependencies(ctx.Context, project.ID, brief.After)
 	if err != nil {
-		return cli.Fail("brief_invalid", err.Error())
+		return briefFailure(err)
 	}
 	var excludedTaskID int64
 
@@ -367,7 +367,7 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 		return cli.Fail("state_changed", "Task sequence changed while its branch was being admitted", "Retry `posse start`; Posse will check the new Task-bound branch before creating the Task").WithRetry(true)
 	}
 	if err != nil {
-		return err
+		return briefFailure(err)
 	}
 	if queued {
 		if err := s.regenerateProjects(ctx.Context, db); err != nil {
@@ -759,6 +759,16 @@ func workerNameRetrySuggestion(name string) string {
 		slug = "task"
 	}
 	return slug + workerRetryNameSuffix
+}
+
+// briefFailure reports a refused Brief field as brief_invalid and keeps every
+// other error as it is.
+func briefFailure(err error) error {
+	var refusal *dispatch.BriefError
+	if errors.As(err, &refusal) {
+		return cli.Fail("brief_invalid", refusal.Error())
+	}
+	return err
 }
 
 func hasLandedPrerequisite(dependencies []dispatch.Dependency) bool {

@@ -819,23 +819,26 @@ func validateTaskDependenciesTx(ctx context.Context, tx *sql.Tx, projectID int64
 	if len(dependencies) == 0 {
 		return nil
 	}
+	refuse := func(format string, args ...any) error {
+		return &dispatch.BriefError{Field: "after", Reason: fmt.Sprintf(format, args...)}
+	}
 	if taskType == "review" {
-		return fmt.Errorf("review readiness comes from review_of; after is not valid for Review Tasks; remove the after: line")
+		return refuse("is not valid for Review Tasks, whose readiness comes from review_of; remove the line")
 	}
 	seen := make(map[int]bool, len(dependencies))
 	for _, dependency := range dependencies {
 		predecessorSequence, parseErr := strconv.Atoi(strings.TrimPrefix(dependency.TaskID, "t"))
 		if parseErr != nil || predecessorSequence < 1 {
-			return fmt.Errorf("invalid Task prerequisite %q", dependency.TaskID)
+			return refuse("invalid Task prerequisite %q; write a Task ID such as t12:landed", dependency.TaskID)
 		}
 		if predecessorSequence == taskSequence {
-			return fmt.Errorf("Task cannot depend on itself")
+			return refuse("Task cannot depend on itself; remove the entry")
 		}
 		if predecessorSequence > taskSequence {
-			return fmt.Errorf("Task prerequisite %s cannot refer to a future Task", dependency.TaskID)
+			return refuse("Task prerequisite %s cannot refer to a future Task; name an earlier Task, such as t12:landed", dependency.TaskID)
 		}
 		if seen[predecessorSequence] {
-			return fmt.Errorf("Task prerequisite %s is duplicated", dependency.TaskID)
+			return refuse("Task prerequisite %s is duplicated; keep one entry", dependency.TaskID)
 		}
 		seen[predecessorSequence] = true
 		var predecessorType string
@@ -844,23 +847,30 @@ func validateTaskDependenciesTx(ctx context.Context, tx *sql.Tx, projectID int64
 		if errors.Is(err, sql.ErrNoRows) && archivedTask(ctx, tx, projectID, predecessorSequence) {
 			continue
 		}
+		if errors.Is(err, sql.ErrNoRows) {
+			return unknownPrerequisite(dependency.TaskID)
+		}
 		if err != nil {
-			return fmt.Errorf("unknown Task prerequisite %s", dependency.TaskID)
+			return fmt.Errorf("read Task prerequisite %s: %w", dependency.TaskID, err)
 		}
 		switch dependency.Milestone {
 		case "reported":
 			if predecessorType != "research" && predecessorType != "review" {
-				return fmt.Errorf("reported prerequisite %s must be a Research or Review Task; write %[1]s:landed in a Change Brief, or remove the after: entry", dependency.TaskID)
+				return refuse("reported prerequisite %s must be a Research or Review Task; write %[1]s:landed in a Change Brief, or remove the after: entry", dependency.TaskID)
 			}
 		case "landed":
 			if predecessorType != "change" {
-				return fmt.Errorf("landed prerequisite %s must be a Change Task; write %s:reported", dependency.TaskID, dependency.TaskID)
+				return refuse("landed prerequisite %s must be a Change Task; write %s:reported", dependency.TaskID, dependency.TaskID)
 			}
 		default:
-			return fmt.Errorf("invalid prerequisite milestone %q", dependency.Milestone)
+			return refuse("invalid prerequisite milestone %q; write reported or landed", dependency.Milestone)
 		}
 	}
 	return nil
+}
+
+func unknownPrerequisite(taskID string) error {
+	return &dispatch.BriefError{Field: "after", Reason: taskID + " is not a Task of this Project; write the ID of an existing Task, such as t12:landed"}
 }
 
 func (db *DB) UnmetTaskDependencies(ctx context.Context, projectID int64, dependencies []dispatch.Dependency) ([]string, error) {
@@ -880,8 +890,11 @@ func (db *DB) TaskDependencyStatus(ctx context.Context, projectID int64, depende
 		if errors.Is(err, sql.ErrNoRows) && archivedTask(ctx, db, projectID, mustTaskSequence(dependency.TaskID)) {
 			continue
 		}
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil, unknownPrerequisite(dependency.TaskID)
+		}
 		if err != nil {
-			return nil, nil, fmt.Errorf("after: cannot read Task prerequisite %s; write the ID of an existing Task, such as t12:landed: %w", dependency.TaskID, err)
+			return nil, nil, fmt.Errorf("read Task prerequisite %s: %w", dependency.TaskID, err)
 		}
 		if !ready {
 			reason := dependency.TaskID + ":" + dependency.Milestone
