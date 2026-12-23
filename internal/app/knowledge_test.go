@@ -167,7 +167,7 @@ func TestKnowledgeLoadsWithProvenanceAndNoAuthority(t *testing.T) {
 	}
 }
 
-func TestKnowledgeBudgetRefusesGrowthUntilCurated(t *testing.T) {
+func TestFullLayerSavesNotesAndAsksToShorten(t *testing.T) {
 	f := newPreferenceSetFixture(t)
 	enableKnowledge(t, f.home, 0)
 	t.Chdir(f.repo)
@@ -175,15 +175,20 @@ func TestKnowledgeBudgetRefusesGrowthUntilCurated(t *testing.T) {
 	first := writeKnowledgeBody(t, f.root, strings.Repeat("a", 250)+"\n")
 	runPreferenceSetCLI(t, f.service, 0, "config", "set", "knowledge", "first", "--file", first, "--source", "user")
 	second := writeKnowledgeBody(t, f.root, strings.Repeat("b", 250)+"\n")
-	output := runPreferenceSetCLI(t, f.service, 1, "config", "set", "knowledge", "second", "--file", second, "--source", "user")
-	if !strings.Contains(output, "knowledge_invalid") || !strings.Contains(output, "preferences count toward the budget but are never evicted") {
-		t.Fatalf("over-budget write was not refused with curation help: %s", output)
+	output := runPreferenceSetCLI(t, f.service, 0, "config", "set", "knowledge", "second", "--file", second, "--source", "user")
+	if !strings.Contains(output, "Project shop notes are over their 8192-byte limit") || !strings.Contains(composeShopLead(t, f), strings.Repeat("b", 250)) {
+		t.Fatalf("over-limit write was not saved with shorten steps: %s", output)
 	}
-	if fileExists(filepath.Join(f.home, "projects", "shop", "knowledge", "second.md")) {
-		t.Fatal("refused write left an entry")
+	output = runPreferenceSetCLI(t, f.service, 0, "config", "set", "knowledge", "shared", "--file", writeKnowledgeBody(t, f.root, "Shared fact.\n"), "--source", "user", "--user")
+	if !strings.Contains(output, "layer: User") || !strings.Contains(output, "shorten: []") {
+		t.Fatalf("full Project notes counted against the User layer: %s", output)
 	}
-	// The same entry still fits as an on-demand note: only its index line loads.
-	runPreferenceSetCLI(t, f.service, 0, "config", "set", "knowledge", "second", "--file", second, "--source", "user", "--when", "when b matters")
+	// The same entry fits as an on-demand note: only its index line loads.
+	second = writeKnowledgeBody(t, f.root, strings.Repeat("b", 250)+"\n")
+	output = runPreferenceSetCLI(t, f.service, 0, "config", "set", "knowledge", "second", "--file", second, "--source", "user", "--when", "when b matters")
+	if !strings.Contains(output, "shorten: []") || !fileExists(filepath.Join(f.home, "projects", "shop", "knowledge", "archive", "second."+nowDate()+".md")) {
+		t.Fatalf("rewrite did not bring the layer under its limit and keep the old text: %s", output)
+	}
 
 	output = runPreferenceSetCLI(t, f.service, 0, "config", "unset", "knowledge", "first", "--reason", "superseded by second")
 	archive := filepath.Join(f.home, "projects", "shop", "knowledge", "archive", "first."+nowDate()+".md")
@@ -194,21 +199,56 @@ func TestKnowledgeBudgetRefusesGrowthUntilCurated(t *testing.T) {
 	runPreferenceSetCLI(t, f.service, 0, "config", "unset", "knowledge", "second", "--reason", "stale")
 	runPreferenceSetCLI(t, f.service, 0, "config", "set", "knowledge", "second", "--file", second, "--source", "user")
 	runPreferenceSetCLI(t, f.service, 0, "config", "unset", "knowledge", "second", "--reason", "stale again")
-	if !fileExists(filepath.Join(f.home, "projects", "shop", "knowledge", "archive", "second."+nowDate()+".2.md")) {
+	if !fileExists(filepath.Join(f.home, "projects", "shop", "knowledge", "archive", "second."+nowDate()+".3.md")) {
 		t.Fatal("a second archive of the same ID overwrote the first")
 	}
 	if text := composeShopLead(t, f); strings.Contains(text, strings.Repeat("a", 250)) || strings.Contains(text, strings.Repeat("b", 250)) {
 		t.Fatalf("archived knowledge loaded:\n%s", text)
 	}
 
-	// Preferences alone over budget block knowledge growth but are kept.
-	writePreferenceFile(t, f.home, "projects/shop/preferences/lead.md", strings.Repeat("p", 8300)+"\n")
-	output = runPreferenceSetCLI(t, f.service, 1, "config", "set", "knowledge", "third", "--file", first, "--source", "user")
-	if !strings.Contains(output, "knowledge_invalid") {
-		t.Fatalf("preferences did not count toward the budget: %s", output)
+	// No note may push the Lead startup text past what a Lead can load.
+	huge := writeKnowledgeBody(t, f.root, strings.Repeat("h", 25000)+"\n")
+	for _, args := range [][]string{{"knowledge", "huge", "--source", "user"}, {"knowledge", "huge", "--source", "user", "--user"}, {"preferences", "lead"}, {"preferences", "lead", "--user"}} {
+		output = runPreferenceSetCLI(t, f.service, 1, append([]string{"config", "set"}, append(args, "--file", huge)...)...)
+		if !strings.Contains(output, "not saved: the Lead startup text") {
+			t.Fatalf("%v was not refused: %s", args, output)
+		}
 	}
-	if !strings.Contains(composeShopLead(t, f), strings.Repeat("p", 8300)) {
-		t.Fatal("preferences were evicted")
+}
+
+func TestLeadShortensFullPreferencesWithoutQuote(t *testing.T) {
+	f := newPreferenceSetFixture(t)
+	t.Chdir(f.repo)
+	t.Setenv("HERDR_ENV", "1")
+	t.Setenv("HERDR_PANE_ID", "w1:p1")
+	full := strings.Repeat("Never deploy on Friday.\n", 400)
+	writePreferenceFile(t, f.home, "preferences/lead.md", full)
+	target := filepath.Join(f.home, "preferences", "lead.md")
+	set := func(code int, content, revision string) string {
+		t.Helper()
+		return runPreferenceSetCLI(t, f.service, code, "config", "set", "preferences", "lead", "--user", "--file", writeKnowledgeBody(t, f.root, content), "--replaces", revision)
+	}
+	revision := noteRevision([]byte(full))
+	if output := set(1, full+"New rule.\n", revision); !strings.Contains(output, "user_only") {
+		t.Fatalf("a Lead added a rule without a quote: %s", output)
+	}
+	half := full[:len(full)-240]
+	set(0, half, revision)
+	if output := set(1, "Never deploy on Friday.\n", revision); !strings.Contains(output, "changed after revision "+revision) {
+		t.Fatalf("a stale shortening replaced a newer one: %s", output)
+	}
+	set(0, "Never deploy on Friday.\n", noteRevision([]byte(half)))
+	for path, want := range map[string]string{target: "Never deploy on Friday.\n", target + ".previous": half, target + ".previous." + revision: full} {
+		if got, err := os.ReadFile(path); err != nil || string(got) != want {
+			t.Fatalf("%s holds %d bytes, want %d: %v", path, len(got), len(want), err)
+		}
+	}
+	if output := set(1, "Deploy.\n", noteRevision([]byte("Never deploy on Friday.\n"))); !strings.Contains(output, "user_only") {
+		t.Fatalf("a Lead rewrote a layer that fits without a quote: %s", output)
+	}
+	var quote string
+	if err := openStore(t, f.home).QueryRowContext(context.Background(), `SELECT DISTINCT json_extract(data_json,'$.user_quote') FROM events WHERE kind='config_set'`).Scan(&quote); err != nil || quote != shortenConsent {
+		t.Fatalf("shortening recorded %q: %v", quote, err)
 	}
 }
 
@@ -244,6 +284,12 @@ func TestKnowledgeSourcesPointToReportsNotLiveState(t *testing.T) {
 	}
 	runPreferenceSetCLI(t, f.service, 0, "config", "set", "knowledge", "outcome", "--file", body, "--source", "report:t3")
 	runPreferenceSetCLI(t, f.service, 0, "config", "set", "knowledge", "outcome", "--file", body, "--source", "report:shop/t3", "--user")
+
+	// t4's Report is gone, but the entry that cites it can still be rewritten and moved.
+	writePreferenceFile(t, f.home, "projects/shop/knowledge/old.md", "---\nsource: report:t4\nverified: 2026-10-01\nload: always\n---\nOld fact.\n")
+	runPreferenceSetCLI(t, f.service, 0, "config", "set", "knowledge", "old", "--file", body, "--source", "report:t4")
+	runPreferenceSetCLI(t, f.service, 0, "config", "unset", "knowledge", "old", "--reason", "moved")
+	runPreferenceSetCLI(t, f.service, 0, "config", "set", "knowledge", "moved", "--file", body, "--source", "report:shop/t4", "--user")
 }
 
 func TestWorkerKnowledgeIsFrozenAtAdmission(t *testing.T) {
