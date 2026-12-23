@@ -21,7 +21,7 @@ import (
 // directory as its /tmp, after one trial run, or without one on an error.
 // visible lists paths the Worker must reach.
 func privateTmpPrefix(directory string, visible, mounts []string) (string, error) {
-	const failed = "Programs that write to /tmp fail in Workers: %s. %s, then relaunch the Worker"
+	const failed = "/tmp is read-only in Workers: %s. %s, then relaunch the Worker"
 	for _, path := range visible {
 		if pathWithin("/tmp", path) {
 			return "exec ", fmt.Errorf(failed, "a private /tmp would hide "+path, "Move it out of /tmp")
