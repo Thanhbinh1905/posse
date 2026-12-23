@@ -138,17 +138,22 @@ func (s *Service) stopTaskProcesses(ctx context.Context, home string, project st
 	return stopMarkedTaskProcesses(home, project.Name, task)
 }
 
+// The handle pins the process before the recheck, so a reused pid is not signalled.
+func signalTaskProcess(pid int, home, project string, task store.Task, signal syscall.Signal) bool {
+	handle, err := openSandboxProcessHandle(pid)
+	if err != nil {
+		return false // It exited.
+	}
+	defer handle.Close()
+	return processInTask(pid, home, project, task) && handle.Signal(signal) == nil
+}
+
 // Processes outside the pane's groups can still write after the shell exits.
 func stopMarkedTaskProcesses(home, project string, task store.Task) error {
 	pids, grace := taskProcessIDs(home, project, task), agentStopGrace
 	for _, signal := range []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL} {
 		for _, pid := range pids {
-			if handle, err := openSandboxProcessHandle(pid); err == nil {
-				if processInTask(pid, home, project, task) { // The pid can have been reused.
-					_ = handle.Signal(signal) // A failure leaves it listed below.
-				}
-				_ = handle.Close()
-			}
+			signalTaskProcess(pid, home, project, task, signal) // A failure leaves it listed below.
 		}
 		for deadline := time.Now().Add(grace); len(pids) > 0 && time.Now().Before(deadline); pids = taskProcessIDs(home, project, task) {
 			time.Sleep(50 * time.Millisecond)
@@ -361,7 +366,7 @@ func stopTaskHarnessDaemons(home string, project store.Project, task store.Task)
 		for index, arg := range args {
 			daemon = daemon || filepath.Base(arg) == "codex" && slices.Contains(args[index+1:min(index+3, len(args))], "app-server")
 		}
-		if !daemon || syscall.Kill(pid, syscall.SIGTERM) != nil {
+		if !daemon || !signalTaskProcess(pid, home, project.Name, task, syscall.SIGTERM) {
 			continue
 		}
 		for deadline := time.Now().Add(5 * time.Second); store.ProcessAlive(pid); time.Sleep(50 * time.Millisecond) {
