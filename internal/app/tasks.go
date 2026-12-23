@@ -223,6 +223,9 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := s.refuseTmpPaths(home, cfg.Sandbox.Confine, brief.DoneWhen+"\n"+brief.Body); err != nil {
+		return err
+	}
 	for _, member := range members {
 		if project.Kind == store.ProjectKindWorkspace && brief.Type == "change" && member.MergeMode == "greenhouse" {
 			if err := validateGreenhouseTitle(brief.Title); err != nil {
@@ -393,7 +396,7 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 }
 
 func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string, project store.Project, cfg config.Config, task store.Task, taskID int64, sequence int, intent store.Action, plan store.Plan, brief dispatch.Brief, resolution dispatch.Resolution, mode, name string, members []taskMember, report, requeue bool) error {
-	if err := s.workerConfinementRequired(ctx.Context, db, project.ID, cfg.Sandbox.Confine); err != nil {
+	if err := s.workerConfinementRequired(ctx.Context, db, home, project, cfg.Sandbox.Confine); err != nil {
 		_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, err.Error())
 		return err
 	}
@@ -1114,7 +1117,7 @@ func workerProtocol(home string, project store.Project, task store.Task, brief d
 	}
 	isolation := "Run any Herdr or posse experiment against an isolated Herdr server and a POSSE_HOME under a temp dir (unset every HERDR_* variable, then point XDG_CONFIG_HOME and POSSE_HOME there); never touch panes, tabs or workspaces you did not create. Never touch the User's session (`systemctl --user`, `loginctl`). Avoid `rm` with globs or shell-expanded targets and other shell commands whose target cannot be resolved statically; Claude Code stops at a dialog for them even without a permission prompt."
 	workerCache := workerGoBuildCachePath(home)
-	temporaryFiles := fmt.Sprintf("Use the Posse-owned Task scratch directory `%s` for every temporary file, repro fixture, test home and Task-specific cache. Posse exports `TMPDIR`, `GOTMPDIR`, `TMP` and `TEMP` to this directory. Do not write temporary data to `/tmp` or the Sandbox. Go builds use the shared Posse-owned `GOCACHE` at `%s`, which is shared across Tasks and periodically pruned; `GOMODCACHE` remains the user's shared module cache. Do not create per-Task Go caches.", scratchPath, workerCache)
+	temporaryFiles := fmt.Sprintf("Use the Posse-owned Task scratch directory `%s` for every temporary file, repro fixture, test home and Task-specific cache. Posse exports `TMPDIR`, `GOTMPDIR`, `TMP` and `TEMP` to this directory. Do not write temporary data to `/tmp` or the Sandbox. A tool that hard-codes `/tmp` can use it: unless writing there fails, `/tmp` belongs to this Task alone and is deleted when the Task closes. The User and the Lead cannot open a path there, and you cannot see a file they name there; ask for another path. Go builds use the shared Posse-owned `GOCACHE` at `%s`, which is shared across Tasks and periodically pruned; `GOMODCACHE` remains the user's shared module cache. Do not create per-Task Go caches.", scratchPath, workerCache)
 	evidenceInstruction := "Change evidence belongs in `posse publish --proof-file`."
 	greenhouseMember := merge == "greenhouse"
 	for _, member := range members {
@@ -1916,7 +1919,7 @@ func (s *Service) relaunchTask(ctx context.Context, db *store.DB, home string, p
 // usage limit or queued message that Posse relaunches for on its own.
 func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home string, project store.Project, cfg config.Config, task store.Task, requestedProfile string, automatic bool, limitID, messageID int64) (relaunchResult, error) {
 	failure := func(err error) (relaunchResult, error) { return relaunchResult{}, err }
-	if err := s.workerConfinementRequired(ctx, db, project.ID, cfg.Sandbox.Confine); err != nil {
+	if err := s.workerConfinementRequired(ctx, db, home, project, cfg.Sandbox.Confine); err != nil {
 		return failure(err)
 	}
 	current, err := db.TaskByID(ctx, project.ID, task.ID)

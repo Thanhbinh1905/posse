@@ -29,6 +29,8 @@ type Policy struct {
 	// RuntimeDir replaces XDG_RUNTIME_DIR, whose sockets reach the User's
 	// service manager. It lies beneath a Writable directory.
 	RuntimeDir string `json:"runtime_dir,omitempty"`
+	// PrivateTmp must be mounted as /tmp, which is then writable.
+	PrivateTmp string `json:"private_tmp,omitempty"`
 	// Home is the Posse home whose files, other than Files, stay read-only.
 	Home string `json:"home"`
 }

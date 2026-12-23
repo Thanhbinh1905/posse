@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -76,8 +77,11 @@ func (s *Service) verifyWorkerForeground(ctx context.Context, paneID, agent stri
 	if err != nil {
 		return cli.Fail("worker_exited", "Worker process is not available in its pane: "+err.Error())
 	}
-	name, _, found := foregroundProcess(info, info.ForegroundProcessGroup)
-	if info.ForegroundProcessGroup <= 1 || !found || !processRunsAgent(name, info.ForegroundProcesses, info.ForegroundProcessGroup, agent) {
+	name, _, _ := foregroundProcess(info, info.ForegroundProcessGroup)
+	runsAgent := slices.ContainsFunc(info.ForegroundProcesses, func(process paneForegroundProcess) bool {
+		return (process.PID == info.ForegroundProcessGroup || name == "bwrap") && processRunsAgent(process.Name, info.ForegroundProcesses, process.PID, agent)
+	})
+	if info.ForegroundProcessGroup <= 1 || !runsAgent {
 		return cli.Fail("worker_exited", "Worker process is not the pane's foreground process", "Run `posse relaunch <task>` to restart the Worker")
 	}
 	if _, _, err := store.ProcessIdentityForPID(info.ForegroundProcessGroup); err != nil {

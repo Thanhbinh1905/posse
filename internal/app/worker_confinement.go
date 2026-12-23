@@ -45,15 +45,15 @@ func workerGitRepositories(sandbox, root string, workspace bool, members []taskM
 // workerConfinementRequired reports whether a Worker launch must stop because
 // sandbox.confine = strict and the kernel cannot enforce the policy. A kernel
 // that cannot scope signals raises one Notice per Project.
-func (s *Service) workerConfinementRequired(ctx context.Context, db *store.DB, projectID int64, mode string) error {
+func (s *Service) workerConfinementRequired(ctx context.Context, db *store.DB, home string, project store.Project, mode string) error {
 	abi, err := confine.ABI()
 	if err != nil && mode == "strict" {
 		return cli.Fail("landlock_unavailable", err.Error())
 	}
 	if abi < confine.SignalABI && s.confinesWorkers(mode) {
-		_, _ = db.RaiseNotice(ctx, store.Notice{ProjectID: projectID, Kind: "signals_not_covered", Summary: fmt.Sprintf("Workers can stop programs outside their Task: this kernel has Landlock ABI %d, and limiting signals needs ABI %d (Linux 6.12)", abi, confine.SignalABI), DataJSON: `{}`, CreatedAt: currentTime()}, "signals_not_covered")
+		_, _ = db.RaiseNotice(ctx, store.Notice{ProjectID: project.ID, Kind: "signals_not_covered", Summary: fmt.Sprintf("Workers can stop programs outside their Task: this kernel has Landlock ABI %d, and limiting signals needs ABI %d (Linux 6.12)", abi, confine.SignalABI), DataJSON: `{}`, CreatedAt: currentTime()}, "signals_not_covered")
 	}
-	return nil
+	return s.privateTmpRequired(ctx, db, home, project, mode)
 }
 
 // confinesWorkers is false for the fake harnesses of an E2E binary in auto
@@ -279,8 +279,8 @@ func workerConfinementEnvironment(home, sandbox, scratch, taskHome, kind, mode s
 	harnessHome := filepath.Join(taskHome, "harness-home")
 	binDir := filepath.Join(harnessHome, "bin")
 	configDir := filepath.Join(harnessHome, "config")
-	stateDir := filepath.Join(harnessHome, "state")
-	for _, dir := range []string{harnessHome, binDir, stateDir, filepath.Join(taskHome, "scratch")} {
+	stateDir, tmpDir, sshDir := filepath.Join(harnessHome, "state"), filepath.Join(harnessHome, "tmp"), filepath.Join(harnessHome, "ssh")
+	for _, dir := range []string{harnessHome, binDir, stateDir, tmpDir, sshDir, filepath.Join(taskHome, "scratch")} {
 		if err := ensurePrivateDirectory(dir); err != nil {
 			return nil, err
 		}
@@ -333,10 +333,6 @@ func workerConfinementEnvironment(home, sandbox, scratch, taskHome, kind, mode s
 	if layout.lockDirectories {
 		policy.LockDirectories = []string{configDir}
 	}
-	encoded, err := json.Marshal(policy)
-	if err != nil {
-		return nil, err
-	}
 	posse, err := os.Executable()
 	if err != nil {
 		return nil, err
@@ -346,11 +342,19 @@ func workerConfinementEnvironment(home, sandbox, scratch, taskHome, kind, mode s
 	if err != nil {
 		return nil, fmt.Errorf("resolve %s for Worker confinement: %w", command, err)
 	}
+	prefix, err := privateTmpPrefix(tmpDir, append([]string{home, posse, target}, writable...), sshConfigMounts(sshDir))
+	if err == nil {
+		policy.PrivateTmp = tmpDir
+	}
 	executable, err := createWorkerExecutableAlias(taskHome, command, target)
 	if err != nil {
 		return nil, fmt.Errorf("prepare %s executable for Worker confinement: %w", command, err)
 	}
-	shim := "#!/bin/sh\nexec " + shellQuote(posse) + " _confine " + shellQuote(string(encoded)) + " " + shellQuote(executable) + " \"$@\"\n"
+	encoded, err := json.Marshal(policy)
+	if err != nil {
+		return nil, err
+	}
+	shim := "#!/bin/sh\n" + prefix + shellQuote(posse) + " _confine " + shellQuote(string(encoded)) + " " + shellQuote(executable) + " \"$@\"\n"
 	if err := replaceFile(filepath.Join(binDir, command), []byte(shim), 0o700); err != nil {
 		return nil, err
 	}
