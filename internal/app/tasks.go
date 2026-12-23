@@ -2020,13 +2020,6 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 		if task.ReviewsTaskID == 0 {
 			return failure(cli.Fail("brief_invalid", "Review Task has no recorded Change Task"))
 		}
-		author, err := db.TaskByID(ctx, project.ID, task.ReviewsTaskID)
-		if err != nil {
-			return failure(err)
-		}
-		if author.Type != "change" {
-			return failure(cli.Fail("brief_invalid", "Review Task does not reference a Change Task"))
-		}
 		var refusals []string
 		if refusal := reviewSessionOverrideReason(kind, workerAgentArgs(profile, kindConfig, "")); refusal != "" {
 			refusals = append(refusals, refusal)
