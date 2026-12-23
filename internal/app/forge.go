@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"strconv"
 	"strings"
@@ -137,6 +138,21 @@ func gitlabAPI(ctx context.Context, forge repositoryForge, endpoint string) (str
 	return commandOutputArgs(ctx, forge.Root, "glab", "api", "--hostname", forge.Host, "projects/"+url.PathEscape(forge.Path)+"/"+endpoint)
 }
 
+func gitlabPaginatedAPI(ctx context.Context, forge repositoryForge, endpoint string) (string, error) {
+	return commandOutputArgs(ctx, forge.Root, "glab", "api", "--hostname", forge.Host, "--paginate", "--output", "ndjson", "projects/"+url.PathEscape(forge.Path)+"/"+endpoint)
+}
+
+func gitlabBotUsername(username string) bool {
+	parts := strings.Split(username, "_")
+	if len(parts) != 3 && len(parts) != 4 || parts[0] != "project" && parts[0] != "group" || parts[2] != "bot" {
+		return false
+	}
+	if _, err := strconv.Atoi(parts[1]); err != nil {
+		return false
+	}
+	return len(parts) == 3 || parts[3] != ""
+}
+
 func gitlabMR(ctx context.Context, forge repositoryForge, number int) (gitlabMergeRequest, error) {
 	output, err := gitlabAPI(ctx, forge, "merge_requests/"+strconv.Itoa(number))
 	if err != nil {
@@ -151,7 +167,10 @@ func gitlabMR(ctx context.Context, forge repositoryForge, number int) (gitlabMer
 
 // Keeps GitLab REST shape at the forge boundary.
 type gitlabMergeRequest struct {
-	WebURL            string `json:"web_url"`
+	WebURL string `json:"web_url"`
+	Author struct {
+		Username string `json:"username"`
+	} `json:"author"`
 	Title             string `json:"title"`
 	Description       string `json:"description"`
 	State             string `json:"state"`
@@ -289,6 +308,49 @@ func gitlabObservationWithChecks(ctx context.Context, forge repositoryForge, tas
 	} else if mr.MergeStatus == "mergeable" {
 		mergeable = "MERGEABLE"
 	}
+	commentsOutput, commentsErr := gitlabPaginatedAPI(ctx, forge, "merge_requests/"+strconv.Itoa(number)+"/discussions?per_page=100")
+	type gitlabDiscussion struct {
+		Notes []struct {
+			ID        int64  `json:"id"`
+			Body      string `json:"body"`
+			CreatedAt string `json:"created_at"`
+			System    bool   `json:"system"`
+			Author    struct {
+				Username string `json:"username"`
+			} `json:"author"`
+		} `json:"notes"`
+	}
+	var discussions []gitlabDiscussion
+	if commentsErr == nil {
+		checks.LastComment.At = noCommentsYet
+		decoder := json.NewDecoder(strings.NewReader(commentsOutput))
+		for {
+			var discussion gitlabDiscussion
+			err := decoder.Decode(&discussion)
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			if err != nil {
+				return store.PRObservation{}, fmt.Errorf("GitLab review discussions response: %w", err)
+			}
+			discussions = append(discussions, discussion)
+		}
+	}
+	for _, discussion := range discussions {
+		for _, note := range discussion.Notes {
+			if note.System || note.ID == 0 {
+				continue
+			}
+			comment := reviewComment{ID: strconv.FormatInt(note.ID, 10), Body: note.Body, CreatedAt: note.CreatedAt, URL: mr.WebURL + "#note_" + strconv.FormatInt(note.ID, 10)}
+			comment.Author.Login, comment.Author.Type = note.Author.Username, "User"
+			if gitlabBotUsername(note.Author.Username) {
+				comment.Author.Type = "Bot"
+			}
+			checks.Comments = append(checks.Comments, comment)
+			advanceReviewCommentCursor(&checks.LastComment, comment)
+		}
+	}
+	checks.PRAuthor = mr.Author.Username
 	encoded := marshalJSON(checks)
 	commit := gitlabMergedCommit(mr)
 	return store.PRObservation{ProjectID: task.ProjectID, TaskID: task.ID, PRURL: task.PRURL, HeadSHA: mr.SHA, State: state, Checks: encoded, Review: review, Mergeable: mergeable, MergeCommit: commit, MergedInto: mr.TargetBranch, ObservedAt: now}, nil
