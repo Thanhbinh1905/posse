@@ -201,7 +201,7 @@ func (s *Service) configUnset(ctx *axi.Context, args []string) error {
 
 func (s *Service) configApprovalProject(ctx context.Context, db *store.DB, key, projectName, quote string) (int64, error) {
 	if !config.IsUserOnly(key) {
-		return 0, nil
+		return 0, s.refuseReadOnlyAgent(ctx, db)
 	}
 	return s.requireUserApproval(ctx, db, key, projectName, quote)
 }
@@ -291,13 +291,6 @@ func validateConfigContents(home, projectName string, updated []byte) error {
 			return &copy
 		}
 		return issue
-	}
-	return nil
-}
-
-func (s *Service) requireConfigCaller(ctx context.Context, db *store.DB) error {
-	if s.configCallerRole(ctx, db) == "worker" {
-		return cli.Fail("lead_only", "this command is reserved for the Lead or User")
 	}
 	return nil
 }

@@ -189,9 +189,6 @@ func (s *Service) launchAgent(ctx context.Context, paneID, name, kind string, ar
 				break
 			}
 		}
-		if insertAt == len(args) && insertAt > 0 && args[insertAt-1] == codexOpeningPrompt {
-			insertAt--
-		}
 		args = append(args[:insertAt], append(updateCheck, args[insertAt:]...)...)
 	}
 	command := agentCLIName(kind)
@@ -307,16 +304,6 @@ func (s *Service) deliverLaunchPrompt(ctx context.Context, paneID, text string) 
 func (s *Service) deliverLaunchPromptFocused(ctx context.Context, paneID, text string) error {
 	return s.confirmPrompt(ctx, paneID, text, func(ctx context.Context, method string, params map[string]any) error {
 		return s.typeIntoFocused(ctx, paneID, method, params, nil)
-	})
-}
-
-// deliverLeadPrompt is deliverLaunchPrompt for a Lead started in the pane that
-// ran `posse up`. That pane is focused by design, so the focused-pane guard
-// that protects Worker panes from typing over the User does not apply.
-func (s *Service) deliverLeadPrompt(ctx context.Context, paneID, text string) error {
-	return s.confirmPrompt(ctx, paneID, text, func(ctx context.Context, method string, params map[string]any) error {
-		_, err := s.herdrCall(ctx, method, params)
-		return err
 	})
 }
 

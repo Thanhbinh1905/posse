@@ -599,9 +599,13 @@ func (s *Service) authorizeKnowledgeWrite(ctx *axi.Context, command string, flag
 		return knowledgeScope{}, "", err
 	}
 	role := s.configCallerRole(ctx.Context, db)
+	refusal := s.refuseReadOnlyAgent(ctx.Context, db)
 	db.Close()
 	if role == "worker" {
 		return knowledgeScope{}, "", cli.Fail("lead_only", "Workers cannot write knowledge", "Report the fact to the Lead in your Signal or Report")
+	}
+	if refusal != nil {
+		return knowledgeScope{}, "", refusal
 	}
 	scope, home, err := s.resolveKnowledgeScope(ctx, command, flags)
 	if err != nil {

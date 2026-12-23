@@ -1042,13 +1042,73 @@ func (db *DB) TaskLaunchIdentities(ctx context.Context, taskID int64) ([]TaskLau
 	return identities, rows.Err()
 }
 
-func (db *DB) NextLeadLaunch(ctx context.Context, projectID int64) (int, error) {
-	var launches int
-	err := db.QueryRowContext(ctx, `UPDATE projects SET lead_launches=lead_launches+1 WHERE id=? RETURNING lead_launches`, projectID).Scan(&launches)
+// LeadBinding is one Lead: its pane and the agent in it. An empty Agent.Kind
+// keeps the recorded agent, for a Lead whose pane id changed.
+type LeadBinding struct {
+	WorkspaceID string
+	PaneID      string
+	Label       string
+	Agent       LeadAgent
+	Takeover    Takeover
+}
+
+const (
+	ApprovalUserWords    = "user_words"
+	ApprovalTypedCommand = "typed_command"
+)
+
+// Takeover is the User's approval to replace the Lead in ReplacedPane. Approval
+// says whether Quote is a sentence of the User or the command they typed.
+type Takeover struct {
+	ReplacedPane string
+	Quote        string
+	Approval     string
+}
+
+// TypedTakeoverUsed reports whether the agent that `posse up` opened in this
+// pane at openedAt already took over on the command the User typed.
+func (db *DB) TypedTakeoverUsed(ctx context.Context, projectID int64, paneID string, openedAt int64) (bool, error) {
+	var used bool
+	err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM events WHERE kind='lead_takeover' AND project_id=? AND pane_id=? AND received_at>=? AND data_json->>'$.approval'=?)`, projectID, paneID, openedAt, ApprovalTypedCommand).Scan(&used)
+	return used, err
+}
+
+// BindLead replaces the Lead read in project in one step, and with it the
+// User's words that allowed a takeover. It fails with ErrStateRace if another
+// Lead was bound since that read. Herdr may reuse a pane id after a restart, so
+// every other Project or Task that still records this one loses it. Such a
+// Project keeps its workspace and session: they identify its own reopened Lead.
+func (db *DB) BindLead(ctx context.Context, project Project, lead LeadBinding) error {
+	tx, err := db.beginTxWithRetry(ctx)
 	if err != nil {
-		return 0, err
+		return err
 	}
-	return launches, nil
+	defer tx.Rollback()
+	now := time.Now().UnixMilli()
+	result, err := tx.ExecContext(ctx, `UPDATE projects SET herdr_workspace_id=?1,lead_pane_id=?2,lead_label=?3,
+ lead_launches=lead_launches+(?4<>''),lead_session=CASE WHEN ?4='' THEN lead_session ELSE ?5 END,lead_harness=CASE WHEN ?4='' THEN lead_harness ELSE ?4 END,
+ lead_absent_since=0,down_at=0,status='active',last_activity_at=?6 WHERE id=?7 AND lead_pane_id=?8 AND down_at=?9 AND lead_launches=?10`,
+		lead.WorkspaceID, lead.PaneID, lead.Label, lead.Agent.Kind, lead.Agent.Session, now, project.ID, project.LeadPaneID, project.DownAt, project.LeadLaunches)
+	if err != nil {
+		return err
+	}
+	if changed, err := result.RowsAffected(); err != nil {
+		return err
+	} else if changed == 0 {
+		return fmt.Errorf("%w: the Lead of Project %s changed", ErrStateRace, project.Name)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE projects SET lead_pane_id='' WHERE id<>? AND lead_pane_id=?`, project.ID, lead.PaneID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE tasks SET pane_id='' WHERE pane_id=?`, lead.PaneID); err != nil {
+		return err
+	}
+	if lead.Takeover.Quote != "" {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO events(source,kind,project_id,pane_id,data_json,received_at) VALUES('posse','lead_takeover',?,?,json_object('replaced_pane',?,'user_quote',?,'approval',?),?)`, project.ID, lead.PaneID, lead.Takeover.ReplacedPane, lead.Takeover.Quote, lead.Takeover.Approval, now); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (db *DB) ClearLead(ctx context.Context, projectID int64) error {
@@ -1099,13 +1159,6 @@ func (db *DB) ClearDownProjectLead(ctx context.Context, projectID int64) error {
 
 func (db *DB) SetProjectLead(ctx context.Context, projectID int64, workspaceID, paneID, label string) error {
 	return db.queries.SetProjectLead(ctx, dbgen.SetProjectLeadParams{HerdrWorkspaceID: workspaceID, LeadPaneID: paneID, LeadLabel: label, LastActivityAt: time.Now().UnixMilli(), ID: projectID})
-}
-
-func (db *DB) SetProjectWorkspace(ctx context.Context, projectID int64, workspaceID string) error {
-	if _, err := db.ExecContext(ctx, `UPDATE projects SET herdr_workspace_id=?,lead_pane_id='',lead_label='',lead_absent_since=0 WHERE id=?`, workspaceID, projectID); err != nil {
-		return err
-	}
-	return nil
 }
 
 func (db *DB) MoveProject(ctx context.Context, projectID int64, newRoot, defaultBranch string) error {

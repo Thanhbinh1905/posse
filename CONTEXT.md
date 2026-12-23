@@ -121,7 +121,7 @@ _Avoid_: Hang, freeze, wedge
 The cleanup that follows Task closure. Posse stops the Worker and removes its Sandbox after Merge, reporting or discard. Discarding unmerged work requires the User's quote.
 
 **Restore**:
-The User's explicit `posse up --all` that brings back the Lead and Workers of every Project that is not down after Herdr stopped them; Posse never restores agents on its own. A restored Lead keeps the agent kind and session that were running.
+What the Lead setup does after a Herdr restart: it makes the reopened agent the Lead again, also in a new pane, and relaunches the unfinished Workers of that Project once. Only an agent in the Project starts it; the daemon never restores agents on its own.
 _Avoid_: Auto-recovery, recover
 
 **Project**:

@@ -158,12 +158,12 @@ func TestLeadLaunchByKind(t *testing.T) {
 	}
 
 	claude := launch("claude")
-	if !equalStrings(claude.Args, []string{"--settings", claudeNoAttributionSettings, "--dangerously-skip-permissions", "--append-system-prompt-file", instructions, "--plugin-dir", skillRoots[0], "--plugin-dir", filepath.Join(home, "projects", "shop", "claude-lowkey", "claude_lowkey")}) || claude.TypedPrompt != "" {
+	if !equalStrings(claude.Args, []string{"--settings", claudeNoAttributionSettings, "--dangerously-skip-permissions", "--append-system-prompt-file", instructions, "--plugin-dir", skillRoots[0], "--plugin-dir", filepath.Join(home, "projects", "shop", "claude-lowkey", "claude_lowkey")}) || !equalStrings(claude.Opening, []string{leadSetupPrompt}) {
 		t.Fatalf("claude launch = %#v", claude)
 	}
 
 	codex := launch("codex")
-	if len(codex.Args) != 6 || !equalStrings(codex.Args[:4], []string{"--dangerously-bypass-approvals-and-sandbox", "--sandbox", "danger-full-access", "-c"}) || !strings.HasPrefix(codex.Args[4], "developer_instructions=\"# Posse Lead\\n\\nYou are the Lead of Project shop.") || !strings.Contains(codex.Args[4], filepath.Join(skillRoots[0], "skills", "{name}", "SKILL.md")) || strings.Contains(codex.Args[4], "\n") || codex.Args[5] != codexOpeningPrompt || codex.TypedPrompt != "" {
+	if len(codex.Args) != 5 || !equalStrings(codex.Args[:4], []string{"--dangerously-bypass-approvals-and-sandbox", "--sandbox", "danger-full-access", "-c"}) || !strings.HasPrefix(codex.Args[4], "developer_instructions=\"# Posse Lead\\n\\nYou are the Lead of Project shop.") || !strings.Contains(codex.Args[4], filepath.Join(skillRoots[0], "skills", "{name}", "SKILL.md")) || strings.Contains(codex.Args[4], "\n") || !equalStrings(codex.Opening, []string{leadSetupPrompt}) {
 		t.Fatalf("codex launch = %#v", codex)
 	}
 	for _, rule := range []string{"Posse queues each batch of Notices", "Never poll", "end your turn and let that message wake you."} {
@@ -173,7 +173,7 @@ func TestLeadLaunchByKind(t *testing.T) {
 	}
 	pi := launch("pi")
 	extension := filepath.Join(home, "projects", "shop", "lead-pi-extension.ts")
-	if !equalStrings(pi.Args, append([]string{"--append-system-prompt", instructions, "--extension", extension}, skills.PiArgs...)) || pi.TypedPrompt != "" {
+	if !equalStrings(pi.Args, append([]string{"--append-system-prompt", instructions, "--extension", extension}, skills.PiArgs...)) || !equalStrings(pi.Opening, []string{leadSetupPrompt}) {
 		t.Fatalf("pi launch = %#v", pi)
 	}
 	contents, err := os.ReadFile(extension)
@@ -261,7 +261,7 @@ func TestOpenCodeLeadLaunchAndPluginConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !equalStrings(launch.Args, []string{"--auto", "--mini", "--model", "provider/model", "--prompt", codexOpeningPrompt}) || !launch.StartsBusy || launch.TypedPrompt != "" {
+	if !equalStrings(launch.Args, []string{"--auto", "--mini", "--model", "provider/model"}) || !equalStrings(launch.Opening, []string{"--prompt", leadSetupPrompt}) {
 		t.Fatalf("OpenCode launch = %#v", launch)
 	}
 	if !strings.Contains(strings.Join(launch.Args, " "), "--auto") {
@@ -435,23 +435,11 @@ func TestUpCodexExecsWithItsOpeningPromptAndTypesNothing(t *testing.T) {
 		t.Fatalf("up --codex: code=%d output=%s", code, output.String())
 	}
 	plan := service.pendingLead
-	if plan == nil || plan.NeedsPrompt || len(plan.Args) < 2 || plan.Args[len(plan.Args)-1] != codexOpeningPrompt || !equalStrings(plan.Args[:2], []string{"--dangerously-bypass-approvals-and-sandbox", "--sandbox"}) {
+	if plan == nil || len(plan.Args) < 2 || plan.Args[len(plan.Args)-1] != leadSetupPrompt || !equalStrings(plan.Args[:2], []string{"--dangerously-bypass-approvals-and-sandbox", "--sandbox"}) {
 		t.Fatalf("codex Lead exec plan = %#v", plan)
 	}
 	if fake.CallCount("agent.prompt") != 0 {
 		t.Fatalf("up --codex typed into the Lead pane: %#v", fake.Calls)
-	}
-}
-
-func TestWaitLeadStartedAcceptsABusyStart(t *testing.T) {
-	fake := herdr.NewFake()
-	fake.Results["agent.get"] = json.RawMessage(`{"agent":{"agent_status":"working","launch_pending":true}}`)
-	service := testService(t.TempDir(), fake)
-	if err := service.waitLeadStarted(context.Background(), "w1:p1", leadLaunch{StartsBusy: true}); err != nil {
-		t.Fatalf("busy start: %v", err)
-	}
-	if fake.CallCount("agent.get") != 1 {
-		t.Fatalf("busy start polled %d times", fake.CallCount("agent.get"))
 	}
 }
 

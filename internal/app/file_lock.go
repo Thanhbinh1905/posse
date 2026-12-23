@@ -36,7 +36,7 @@ func acquireLeadLock(ctx context.Context, home, project string) (*os.File, error
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
 	}
-	return acquireFileLockWithin(ctx, filepath.Join(dir, "lead.lock"), 0)
+	return acquireFileLockWithin(ctx, filepath.Join(dir, "lead.lock"), leadLockWait)
 }
 
 func acquireAdmissionLock(ctx context.Context, projectHome string) (*os.File, error) {

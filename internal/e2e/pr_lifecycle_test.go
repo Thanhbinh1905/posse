@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -1396,7 +1395,7 @@ turn() {
   "$POSSE_E2E_POSSE_BIN" _event claude "$event" '{}' >/dev/null 2>&1
 }
 herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent claude --state idle >/dev/null 2>&1
-if [ -e "$POSSE_TEST_ROOT/exit-before-brief" ]; then
+` + obeyLeadPrompt + `if [ -e "$POSSE_TEST_ROOT/exit-before-brief" ]; then
   i=0; while herdr agent get "$HERDR_PANE_ID" 2>/dev/null | grep -q '"launch_pending":true' && [ $i -lt 1000 ]; do sleep 0.02; i=$((i+1)); done
   herdr pane release-agent "$HERDR_PANE_ID" --source posse.fake --agent claude >/dev/null 2>&1
   exit 0
@@ -1584,7 +1583,6 @@ esac
 	}
 	client := &herdr.Client{Binary: "herdr", Env: append([]string(nil), env...)}
 	startServer(t, client)
-	t.Cleanup(func() { stopLeadFinalizers(t, root, binary) })
 	if err := client.CheckProtocol(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -1601,17 +1599,15 @@ esac
 	callerEnv = setEnv(callerEnv, "HERDR_TAB_ID", workspace.RootPane.TabID)
 	callerEnv = setEnv(callerEnv, "HERDR_SOCKET_PATH", herdr.SocketPath(env))
 	if liveLead {
-		// Run up inside the shell so its finalizer execs the fake Lead in
+		// Run up inside the shell so it execs the fake Lead in
 		// the actual pane. A detached CLI leaves no foreground agent to prompt.
 		if _, err := client.Run(context.Background(), "pane", "run", workspace.RootPane.PaneID, "posse up --name shop --yes"); err != nil {
 			t.Fatal(err)
 		}
 	} else {
-		// This mode calls up outside the pane and has no live Lead to answer
-		// its detached startup finalizer. Stop it now; it otherwise waits 30s
-		// after a Herdr restart and outlives cleanup.
+		// This mode calls up outside the pane, so the agent sets up the Lead
+		// and ends with its closed stdin.
 		runPRLifecycleUp(t, binary, repo, callerEnv)
-		stopLeadFinalizers(t, root, binary)
 	}
 	return &prLifecycleFixture{
 		root: root, repo: repo, remote: remote, home: home, binary: binary,
@@ -1709,74 +1705,6 @@ func paneForegroundMatches(raw json.RawMessage, want string) bool {
 		}
 	}
 	return false
-}
-
-// A detached Lead finalizer can outlive a failed fixture startup. Stop only
-// finalizers matching this fixture's binary and isolated state paths.
-func stopLeadFinalizers(t *testing.T, root, binary string) {
-	t.Helper()
-	pids, err := leadFinalizerPIDs(root, binary)
-	if err != nil {
-		t.Errorf("find isolated Lead finalizers: %v", err)
-		return
-	}
-	for _, pid := range pids {
-		if err := syscall.Kill(pid, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
-			t.Errorf("stop isolated Lead finalizer %d: %v", pid, err)
-		}
-	}
-	if waitForCondition(2*time.Second, func() bool {
-		pids, err = leadFinalizerPIDs(root, binary)
-		return err == nil && len(pids) == 0
-	}) {
-		return
-	}
-	// A finalizer stuck in an RPC must not survive fixture shutdown.
-	for _, pid := range pids {
-		if err := syscall.Kill(pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
-			t.Errorf("kill isolated Lead finalizer %d: %v", pid, err)
-		}
-	}
-	if !waitForCondition(2*time.Second, func() bool {
-		pids, err = leadFinalizerPIDs(root, binary)
-		return err == nil && len(pids) == 0
-	}) {
-		t.Errorf("isolated Lead finalizers remain after shutdown: pids=%v err=%v", pids, err)
-	}
-}
-
-func leadFinalizerPIDs(root, binary string) ([]int, error) {
-	if runtime.GOOS != "linux" {
-		return nil, nil
-	}
-	entries, err := os.ReadDir("/proc")
-	if err != nil {
-		return nil, err
-	}
-	var pids []int
-	for _, entry := range entries {
-		pid, err := strconv.Atoi(entry.Name())
-		if err != nil {
-			continue
-		}
-		cmdline, err := os.ReadFile(filepath.Join("/proc", entry.Name(), "cmdline"))
-		if err != nil {
-			continue
-		}
-		args := strings.Split(string(cmdline), "\x00")
-		if len(args) < 2 || args[0] != binary || args[1] != "_finalize-lead" {
-			continue
-		}
-		environ, err := os.ReadFile(filepath.Join("/proc", entry.Name(), "environ"))
-		if err != nil {
-			continue
-		}
-		values := "\x00" + string(environ)
-		if strings.Contains(values, "\x00POSSE_TEST_ROOT="+root+"\x00") && strings.Contains(values, "\x00XDG_CONFIG_HOME="+filepath.Join(root, "xdg")+"\x00") {
-			pids = append(pids, pid)
-		}
-	}
-	return pids, nil
 }
 
 func (fixture *prLifecycleFixture) exitWorker(t *testing.T, taskID string) {
