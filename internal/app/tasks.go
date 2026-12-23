@@ -565,6 +565,7 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 	} else {
 		err = s.waitAgentReady(ctx.Context, opened.PaneID)
 	}
+	err = nameTask(err, sequence)
 	if err == nil && !openingPrompt {
 		err = s.runActionStep(ctx.Context, db, intent, "agent.prompt", func() error {
 			return s.deliverLaunchPromptFocused(ctx.Context, opened.PaneID, openingText)
@@ -990,6 +991,13 @@ func (s *Service) waitAgent(ctx context.Context, paneID string, anyStatus bool) 
 		case <-ticker.C:
 		}
 	}
+}
+
+func nameTask(err error, sequence int) error {
+	if failure, ok := errors.AsType[*cli.Error](err); ok {
+		failure.Message = strings.ReplaceAll(failure.Message, "<task>", taskIDString(sequence))
+	}
+	return err
 }
 
 func (s *Service) failSpawn(ctx context.Context, db *store.DB, project store.Project, id int64, title, reason string) error {
@@ -2275,7 +2283,7 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 		return failure(err)
 	}
 	if err := s.waitAgentReady(ctx, pane.PaneID); err != nil {
-		return failure(err)
+		return failure(nameTask(err, task.Seq))
 	}
 	if err := track("agent.prompt", func() error { return s.deliverLaunchPromptFocused(ctx, pane.PaneID, relaunchPrompt) }); err != nil {
 		return failure(err)
